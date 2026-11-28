@@ -5,6 +5,7 @@ pub type Settings {
 
 pub type Place {
     keyed: Option[Keyed],
+    call_window: Option[CallWindow],
 }
 
 pub type Keyed {
@@ -12,7 +13,26 @@ pub type Keyed {
     recover_max: Option[u8],
 }
 
-pub type Source: send = Default | HostTemplate | PlaceInstance
+pub type CallWindow {
+    calls: Option[u64],
+    item_bytes: Option[u64],
+    reclaim_delay_ms: Option[u64],
+}
+
+pub type Window: shareable + send {
+    calls: u64,
+    byte_count: u64,
+    reclaim_ns: u64,
+}
+
+pub type Source: shareable + cross + send = Default | HostTemplate | PlaceInstance
+
+pub type WindowOrigin: shareable + cross + send {
+    document: String,
+    place: String,
+    calls: Source,
+    item_bytes: Source,
+}
 
 pub type Refusal = Data(document: String, place: String, detail: std.data.DataError) | UnknownPlace(
     document: String, place: String) | Range(document: String, place: String, source: Source,
@@ -23,6 +43,8 @@ pub opaque type BoundPlace: shareable + send {
     recovery_ns: u64,
     max_refusals: u8,
     first_tick: Option[u64],
+    window: Window,
+    window_origin: Option[WindowOrigin],
 }
 
 type Setting {
@@ -38,6 +60,30 @@ type Setting {
 }
 
 const NS_PER_MS: u64 = 1000000u64
+
+fn window_calls() -> Setting {
+    Setting(key: "place.call_window.calls", anchor: "place-call-window-calls", value_type: "u64",
+        unit: "calls", default_value: 4096u64, min: 1u64, max: 4294967295u64,
+        effect: "Caps outstanding call credit across the Place. Old grants keep their backing until returned.",
+        refusal: "Refuses a value outside the range of usable call counts in hirsel.5 Credit and Welcome frames, or a window the Place pool cannot fund for one call.")
+}
+
+fn window_bytes() -> Setting {
+    Setting(key: "place.call_window.item_bytes", anchor: "place-call-window-item-bytes",
+        value_type: "u64", unit: "bytes", default_value: 786432u64,
+        min: runner.CALL_FRAME_HEADER_BYTES + runner.LOCAL_ITEM_HEADER_BYTES,
+        max: 18446744073709551615u64 / runner.WIRE_OWNER_LIMIT,
+        effect: "Caps outstanding encoded item bytes across the Place. Old grants keep their backing until returned.",
+        refusal: "Refuses a value below the smallest Call frame or above the range that keeps the sum of peer demands representable in the hirsel.5 byte share width. The pool must fund one call with the smaller of this limit and the maximum frame payload after fixed charges.")
+}
+
+fn reclaim_delay() -> Setting {
+    Setting(key: "place.call_window.reclaim_delay_ms", anchor: "place-call-window-reclaim-delay-ms",
+        value_type: "u64", unit: "milliseconds", default_value: 30000u64, min: 1u64,
+        max: 18446744073709551615u64 / NS_PER_MS,
+        effect: "Sets the time a peer has to forfeit excess unused credit. A running timer keeps its deadline.",
+        refusal: "Refuses zero, an unrepresentable duration or a first deadline outside the activation clock's range.")
+}
 
 fn recover_ms() -> Setting {
     Setting(key: "place.keyed.recover_ms", anchor: "place-keyed-recover-ms", value_type: "u64",
@@ -56,7 +102,17 @@ fn recover_max() -> Setting {
 
 pub fn defaults() -> BoundPlace {
     BoundPlace(recovery_ns: recover_ms().default_value * NS_PER_MS, max_refusals: int.narrow(
-        recover_max().default_value), first_tick: None)
+        recover_max().default_value), first_tick: None, window: Window(
+        calls: window_calls().default_value, byte_count: window_bytes().default_value,
+        reclaim_ns: reclaim_delay().default_value * NS_PER_MS), window_origin: None)
+}
+
+pub fn call_window(settings: BoundPlace) -> Window {
+    settings.window
+}
+
+pub fn call_window_origin(settings: BoundPlace) -> Option[WindowOrigin] {
+    clone(settings.window_origin)
 }
 
 pub fn recovery_timing(settings: BoundPlace) -> (u64, Option[u64]) {
@@ -73,13 +129,6 @@ pub fn read(input: Bytes, limits: std.data.Limits, document: String, place: Stri
     let settings = std.data.decode(witness, input, limits) ?=> |take detail| Data(document: clone(
         document), place: clone(place), detail: take detail)
     resolve(settings, document, place, declared_places, now_ns)
-}
-
-fn keyed(input: Option[Keyed]) -> Keyed {
-    if let Some(settings) = input {
-        return clone(settings)
-    }
-    Keyed(recover_ms: None, recover_max: None)
 }
 
 fn selected[T: plain](instance: Option[T], template: Option[T], default_value: T) -> (T, Source) {
@@ -99,11 +148,12 @@ fn range(setting: Setting, value: u64, source: Source, document: String, place: 
 
 pub fn resolve(settings: Settings, document: String, place: String, declared_places: List[String],
     now_ns: u64) -> Result[BoundPlace, Refusal] {
-    let template = match settings.place_template {
-        Some(template) => keyed(template.keyed),
-        None => keyed(None),
+    let empty = Place(keyed: None, call_window: None)
+    let template: Place = match settings.place_template {
+        Some(template) => clone(template),
+        None => empty,
     }
-    let instance = match settings.places {
+    let instance: Place = match settings.places {
         Some(places) => {
             for (name, _) in places {
                 if !list.contains(declared_places, name) {
@@ -111,18 +161,27 @@ pub fn resolve(settings: Settings, document: String, place: String, declared_pla
                 }
             }
             match map.get(places, place) {
-                Some(instance) => keyed(instance.keyed),
-                None => keyed(None),
+                Some(instance) => clone(instance),
+                None => empty,
             }
         },
-        None => keyed(None),
+        None => empty,
+    }
+    let empty_keyed = Keyed(recover_ms: None, recover_max: None)
+    let instance_keyed = match instance.keyed {
+        Some(own) => own,
+        None => empty_keyed,
+    }
+    let template_keyed = match template.keyed {
+        Some(inherited) => inherited,
+        None => empty_keyed,
     }
     let period_spec = recover_ms()
     let count_spec = recover_max()
-    let (period, period_source) = selected(instance.recover_ms, template.recover_ms,
+    let (period, period_source) = selected(instance_keyed.recover_ms, template_keyed.recover_ms,
         period_spec.default_value)
-    let (count, count_source) = selected(instance.recover_max, template.recover_max, int.narrow(
-        count_spec.default_value))
+    let (count, count_source) = selected(instance_keyed.recover_max, template_keyed.recover_max,
+        int.narrow(count_spec.default_value))
     let Some(period_ns) = int.checked_mul(period, NS_PER_MS) else {
         return Error(range(period_spec, period, period_source, document, place))
     }
@@ -137,7 +196,48 @@ pub fn resolve(settings: Settings, document: String, place: String, declared_pla
         return Error(Deadline(document: clone(document), place: clone(place), source: period_source,
             key: clone(period_spec.key), period_ns: period_ns, now_ns: now_ns))
     }
-    Ok(BoundPlace(recovery_ns: period_ns, max_refusals: count, first_tick: Some(first_tick)))
+    let (window, take origin) = resolve_window(instance.call_window, template.call_window, document,
+        place, now_ns)?
+    Ok(BoundPlace(recovery_ns: period_ns, max_refusals: count, first_tick: Some(first_tick), window,
+        window_origin: Some(take origin)))
+}
+
+fn resolve_window(instance: Option[CallWindow], template: Option[CallWindow], document: String,
+    place: String, now_ns: u64) -> Result[(Window, WindowOrigin), Refusal] {
+    let empty = CallWindow(calls: None, item_bytes: None, reclaim_delay_ms: None)
+    let own = match instance {
+        Some(own) => own,
+        None => empty,
+    }
+    let inherited = match template {
+        Some(inherited) => inherited,
+        None => empty,
+    }
+    let call_spec = window_calls()
+    let byte_spec = window_bytes()
+    let delay_spec = reclaim_delay()
+    let (calls, calls_source) = selected(own.calls, inherited.calls, call_spec.default_value)
+    let (byte_count, bytes_source) = selected(own.item_bytes, inherited.item_bytes,
+        byte_spec.default_value)
+    let (delay, delay_source) = selected(own.reclaim_delay_ms, inherited.reclaim_delay_ms,
+        delay_spec.default_value)
+    if calls < call_spec.min || calls > call_spec.max {
+        return Error(range(call_spec, calls, calls_source, document, place))
+    }
+    if byte_count < byte_spec.min || byte_count > byte_spec.max {
+        return Error(range(byte_spec, byte_count, bytes_source, document, place))
+    }
+    if delay < delay_spec.min || delay > delay_spec.max {
+        return Error(range(delay_spec, delay, delay_source, document, place))
+    }
+    let reclaim_ns = delay * NS_PER_MS
+    let Some(_) = int.checked_add(now_ns, reclaim_ns) else {
+        return Error(Deadline(document: clone(document), place: clone(place), source: delay_source,
+            key: clone(delay_spec.key), period_ns: reclaim_ns, now_ns: now_ns))
+    }
+    Ok((Window(calls: calls, byte_count: byte_count, reclaim_ns: reclaim_ns), WindowOrigin(
+        document: clone(document), place: clone(place), calls: calls_source,
+        item_bytes: bytes_source)))
 }
 
 pub fn reference() -> String {
@@ -145,14 +245,14 @@ pub fn reference() -> String {
     string.push(mut output, "<!-- Generated by core/tools/settings_reference.py. -->\n\n")
     string.push(mut output,
         "Resolve a Place's `.hcfg` document with `runner.operator.read` before opening it. Supply the active Place name and all Place names the program declares. `UnknownPlace` identifies any undeclared Place named in the document. Settings for declared inactive Places are ignored. Pass the result to `runner.with_place_settings` for a managed Place or to `runner.operate_http_with_settings` for an HTTP Place.\n")
-    for setting in[recover_ms(), recover_max()] {
+    for setting in[recover_ms(), recover_max(), window_calls(), window_bytes(), reclaim_delay()] {
         string.push(mut output, "\n<a id=\"")
         string.push(mut output, setting.anchor)
         string.push(mut output, "\"></a>\n\n## `")
         string.push(mut output, setting.key)
         string.push(mut output, "`\n\n")
         string.push(mut output,
-            "Runner binds this setting for a Place with keyed recovery at activation. The Place owner can override the default. The value is a `")
+            "Runner binds this setting at Place activation. The Place owner can override the default. The value is a `")
         string.push(mut output, setting.value_type)
         string.push(mut output, "` in ")
         string.push(mut output, setting.unit)

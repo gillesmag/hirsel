@@ -78,18 +78,19 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
         ServicePlan, u16] {
         wire_service_allocate(mut context, held, take plan)
     }
+    let window = operator.call_window(operator.defaults())
     let allocation: Result[(Sender[WireAllocation[WireSession[()]]], Sender[CreditRelease], Task[
         ()]), Capacity] = start_wire_pool(tasks, config, clock, wire_connection_pool_bytes(config),
-        2u64, take allocate)
+        2u64, window, take allocate)
     let (take pool, take releases, take pooling) = result.unwrap(take allocation)
     let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks,
         config, string.new())
     let completion = result.unwrap(OwnerCompletion(to: take to, id: 1u64, abandoned: 0u64))
     let job = WireAccept(arrival: Socket(take socket, peer.ip), accepted: host.mono_ns(clock),
         wire_slot: take pending_slot, proxies: list.new(), service: box.new(take service),
-        publisher: take pub_input, c: config, clock: clock, tasks: tasks, control: None,
-        completion: take completion, allocation: take pool, credit_returns: take releases,
-        report: None)
+        publisher: take pub_input, c: config, reclaim_ns: window.reclaim_ns, clock: clock,
+        tasks: tasks, control: None, completion: take completion, allocation: take pool,
+        credit_returns: take releases, report: None)
     let allowance = WIRE_OWNER_FLOOR + wire_connection_pool_bytes(config)
     let serve: fn(take WireAccept[WireSession[()]]) -> Result[(), std.wsock.Error] waits =
         wire_accepted

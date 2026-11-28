@@ -34,11 +34,13 @@ pub type Frame: codec + send = Hello(Option[Bytes], List[Want], WindowWant) | Ca
     Part]) | Window(u64, WindowWant, u64, u64) | Credit(u64, CallCredit) | WindowRefused(u64, u32,
     u32)
 
-const CALL_FRAME_HEADER_BYTES: u64 = 12u64
+pub const CALL_FRAME_HEADER_BYTES: u64 = 12u64
 
 const CALL_ITEM_HEADER_BYTES: u64 = 36u64
 
-const LOCAL_ITEM_HEADER_BYTES: u64 = 20u64
+pub const LOCAL_ITEM_HEADER_BYTES: u64 = 20u64
+
+const WIRE_FRAME_MAX: u64 = 262144u64
 
 const BATCH_HEADER_BYTES: u64 = 28u64
 
@@ -347,21 +349,31 @@ fn exceeds(name: String, value: u64, limit: u64) -> Option[StartError] {
     Some(Exceeds(Bound(name: clone(name), value: value, limit: limit)))
 }
 
-fn session_problem(c: WireConfig, max_sessions: u64, target_size: u64) -> Option[StartError] {
+fn place_wire_window(c: WireConfig, max_sessions: u64, target_size: u64,
+    settings: operator.BoundPlace) -> Result[operator.Window, StartError] {
     if max_sessions == 0u64 {
-        return Some(Missing("max_sessions"))
+        return Error(Missing("max_sessions"))
     }
     if max_sessions > WIRE_OWNER_LIMIT {
-        return exceeds("max_sessions", max_sessions, WIRE_OWNER_LIMIT)
+        return Error(Exceeds(Bound(name: "max_sessions", value: max_sessions,
+            limit: WIRE_OWNER_LIMIT)))
     }
-    wire_problem(c, target_size)
+    if let Some(take problem) = wire_problem(c, target_size) {
+        return Error(take problem)
+    }
+    let window = operator.call_window(settings)
+    if let Some(shortage) = wire_credit_budget(c, c.n_pool, max_sessions, window) {
+        return Error(Open(Operator(UnderfundedWindow(shortage, operator.call_window_origin(
+            settings)))))
+    }
+    Ok(window)
 }
 
 // The first WireConfig setting a session cannot run with. The place's one Registry is
 // the serving task's (serving_bytes), not a session's.
 fn wire_problem(c: WireConfig, target_size: u64) -> Option[StartError] {
-    if c.socket.max_frame > 262144u64 {
-        return exceeds("socket.max_frame", c.socket.max_frame, 262144u64)
+    if c.socket.max_frame > WIRE_FRAME_MAX {
+        return exceeds("socket.max_frame", c.socket.max_frame, WIRE_FRAME_MAX)
     }
     if c.socket.pending_max > 1024u64 {
         return exceeds("socket.pending_max", c.socket.pending_max, 1024u64)

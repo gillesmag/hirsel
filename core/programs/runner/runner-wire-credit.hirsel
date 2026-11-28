@@ -1,10 +1,4 @@
-const PLACE_WINDOW_CALLS: u64 = 4096u64
-
-pub const PLACE_WINDOW_BYTES: u64 = 786432u64
-
 const CREDIT_ITEM_BYTES: u64 = 8420u64
-
-const CREDIT_RECLAIM_MS: u64 = 30000u64
 
 const WIRE_OWNER_INBOX: u64 = 5u64
 
@@ -190,11 +184,6 @@ fn credit_gap(target: CreditAmount, held: CreditAmount) -> CreditAmount {
         byte_count: int.saturating_sub(target.byte_count, held.byte_count))
 }
 
-fn max_credit_item(frame_max: u64, backing: u64) -> u64 {
-    order.min(int.saturating_sub(frame_max, CALL_FRAME_HEADER_BYTES), order.min(PLACE_WINDOW_BYTES,
-        int.saturating_sub(backing, CREDIT_ITEM_BYTES) / 2u64))
-}
-
 type CreditRaise: send = WaitForHead | Raised(CreditAmount)
 
 fn credit_head_need(window: CallWindow) -> CreditAmount {
@@ -244,7 +233,7 @@ type PlaceCredit: send {
     callers: Map[Bytes, u64],
     demand: CreditAmount,
     held: CreditAmount,
-    call_max: u64,
+    limit: CreditAmount,
     caller_max: u64,
     backing_max: u64,
     session_max: u64,
@@ -256,12 +245,12 @@ type PlaceCredit: send {
     reclaiming_head: u64,
 }
 
-fn place_credit(stream_max: u64, caller_max: u64, backing_max: u64, session_max: u64) ->
+fn place_credit(limit: CreditAmount, caller_max: u64, backing_max: u64, session_max: u64) ->
     PlaceCredit {
     PlaceCredit(peers: map.new(), orders: list.new(), waiting: list.new(), callers: map.new(),
-        demand: NO_CREDIT, held: NO_CREDIT, call_max: order.min(stream_max, PLACE_WINDOW_CALLS),
-        caller_max, backing_max, session_max, scratch: 0u64, reader_scratch: map.new(),
-        live_count: 0u64, next_epoch: 0u64, next_wait: 0u64, reclaiming_head: 0u64)
+        demand: NO_CREDIT, held: NO_CREDIT, limit, caller_max, backing_max, session_max,
+        scratch: 0u64, reader_scratch: map.new(), live_count: 0u64, next_epoch: 0u64,
+        next_wait: 0u64, reclaiming_head: 0u64)
 }
 
 fn wire_scratch_held(book: PlaceCredit, epoch: u64) -> u64 {
@@ -315,13 +304,13 @@ fn window_demand(want: WindowWant) -> CreditAmount {
 }
 
 fn credit_demand_fits(book: PlaceCredit) -> bool {
-    credit_within(book.demand, CreditAmount(calls: book.call_max, byte_count: PLACE_WINDOW_BYTES))
+    credit_within(book.demand, book.limit)
 }
 
 fn credit_change_demand(mut book: PlaceCredit, epoch: u64, before: CreditAmount,
     after: CreditAmount) -> bool {
     let fit = credit_demand_fits(book)
-    let cap = CreditAmount(calls: book.call_max, byte_count: PLACE_WINDOW_BYTES)
+    let cap = book.limit
     // Each peer contributes at most the place cap. The owner limit bounds the sum.
     let share = credit_min(after, cap)
     book.demand = credit_add(credit_left(book.demand, credit_min(before, cap)), share)
@@ -372,8 +361,8 @@ fn credit_divide(mut book: PlaceCredit) {
         wants_calls[at] = int.saturating_add(wants_calls[at], int.widen(peer.window.want.calls))
         wants_bytes[at] = int.saturating_add(wants_bytes[at], peer.window.want.byte_count)
     }
-    let callers_calls = credit_shares(take wants_calls, book.call_max)
-    let callers_bytes = credit_shares(take wants_bytes, PLACE_WINDOW_BYTES)
+    let callers_calls = credit_shares(take wants_calls, book.limit.calls)
+    let callers_bytes = credit_shares(take wants_bytes, book.limit.byte_count)
     for i in 0u64 .. list.len(peers) {
         let epochs: List[u64] = clone(peers[i])
         let mut calls: List[u64] = list.new()
@@ -481,8 +470,9 @@ fn credit_raises(mut book: PlaceCredit) -> List[(u64, CallCredit)] {
             continue
         }
         let caller_held = credit_caller_held(book, peer.caller)
-        let available = CreditAmount(calls: order.min(book.call_max - book.held.calls,
-            book.caller_max - caller_held), byte_count: PLACE_WINDOW_BYTES - book.held.byte_count)
+        let available = CreditAmount(calls: order.min(book.limit.calls - book.held.calls,
+            book.caller_max - caller_held), byte_count: book.limit.byte_count -
+            book.held.byte_count)
         let backing = order.min(book.backing_max - book.scratch - credit_backing(book.held),
             book.session_max - wire_scratch_held(book, epoch) - credit_backing(credit_outstanding(
             peer.window)))
@@ -721,8 +711,8 @@ fn credit_reclaim_room(book: PlaceCredit, epoch: u64, oldest: CreditPeer) -> Rec
         needed) > book.session_max - wire_scratch_held(book, epoch) - credit_backing(held) {
         return NO_RECLAIM
     }
-    let place = credit_gap(needed, CreditAmount(calls: book.call_max - book.held.calls,
-        byte_count: PLACE_WINDOW_BYTES - book.held.byte_count))
+    let place = credit_gap(needed, CreditAmount(calls: book.limit.calls - book.held.calls,
+        byte_count: book.limit.byte_count - book.held.byte_count))
     let caller_calls = int.saturating_sub(needed.calls, book.caller_max - credit_caller_held(book,
         oldest.caller))
     let backing = int.saturating_sub(credit_backing(needed), book.backing_max - book.scratch -

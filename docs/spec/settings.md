@@ -1,6 +1,6 @@
 # Operator settings
 
-## Settings contract (built for `place.keyed`; other owners specified, not built)
+## Settings contract (built for `place.keyed` and `place.call_window`; other owners specified, not built)
 
 ### SET-1: Declaration and scope
 

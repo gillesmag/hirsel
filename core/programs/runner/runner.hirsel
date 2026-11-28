@@ -405,9 +405,7 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
         Some(ms) => Some(ms),
         None => configured_idle
     }
-    if let Some(take problem) = session_problem(wire_config, limit, launch.target.size) {
-        return Error(take problem)
-    }
+    let credit_window = place_wire_window(wire_config, limit, launch.target.size, made.settings)?
     let watch = status_watch(take watching)?
     let mut current = copy_status(latest.read(status))
     let mut opening_read: Bytes = list.new()
@@ -560,11 +558,11 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
                         option.unwrap(replace(mut unused_listener_inputs, None))
                     let target = string.from(current.target)
                     let serving_config = ServePlace(listener: take listener, config: wire_config,
-                        tasks: tasks, clock: clock, random: random, wire: take session_wire,
-                        grants: take serve_grants, max_sessions: limit, proxies: take addresses,
-                        target: take target, publisher: take pub_to, placing: share_placing(made),
-                        n_place: n_place, rooms, head: channel.sender(head_to),
-                        inbox: take from_serve, to: channel.sender(serve_to),
+                        window: credit_window, tasks: tasks, clock: clock, random: random,
+                        wire: take session_wire, grants: take serve_grants, max_sessions: limit,
+                        proxies: take addresses, target: take target, publisher: take pub_to,
+                        placing: share_placing(made), n_place: n_place, rooms, head: channel.sender(
+                        head_to), inbox: take from_serve, to: channel.sender(serve_to),
                         events: channel.sender(to), drain: latest.handle(drain),
                         status: latest.handle(status), idle: idle, first_write: match hosting {
                         Some(host) => Some(channel.sender(host.ack)),

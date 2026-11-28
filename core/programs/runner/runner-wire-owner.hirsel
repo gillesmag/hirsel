@@ -3,6 +3,7 @@ type WireOwner[C: send]: send {
     service: Box[Service[C]],
     publisher: Sender[PubIn],
     config: WireConfig,
+    reclaim_ns: u64,
     clock: Clock,
     tasks: Tasks,
     managed: Option[OwnerControl],
@@ -55,6 +56,7 @@ type WireLoop[C: send] {
     credit_sent: Option[CreditUpdate],
     credit_end: Option[u64],
     credit_alarm: Option[Task[()]],
+    reclaim_ns: u64,
     c: WireConfig,
     clock: Clock,
     tasks: Tasks,
@@ -121,7 +123,8 @@ fn wire_owner_setup[C: send](take x: WireOwner[C], pool: Sender[WireAllocation[C
     take returns: Sender[CreditRelease]) -> Result[(WireLoop[C], Box[Service[C]]), Result[(),
     std.wsock.Error]] waits {
     let WireOwner(upgraded: take up, service: take initial_service, publisher: take pub_to,
-        config: c, clock: clock, tasks: tasks, managed: take managed, allocate: _) = take x
+        config: c, reclaim_ns, clock: clock, tasks: tasks, managed: take managed, allocate: _) =
+        take x
     let std.wsock.Upgraded(reader: take reader, writer: take writer, source: source, timers: timers,
         pending: take pending, ..) = take up
     let lease = Some(take pending)
@@ -185,7 +188,7 @@ fn wire_owner_setup[C: send](take x: WireOwner[C], pool: Sender[WireAllocation[C
     }
     let st = WireLoop(apply_input: apply_input, work: take work, window_lease: None,
         credit_returns: take returns, credit_write: None, credit_sent: None, credit_end: None,
-        credit_alarm: None, c: c, clock: clock, tasks: tasks, managed: take managed,
+        credit_alarm: None, reclaim_ns, c: c, clock: clock, tasks: tasks, managed: take managed,
         pub_to: take pub_to, to: take to, inbox: take inbox, credit: take credit, out: out,
         first_write: take first_write, done: None, encoded_to: take encoded_to,
         encoded_from: take encoded_from, allocation_to: take allocation_to,
@@ -964,7 +967,10 @@ fn wire_credit_sent[C: send](mut st: WireLoop[C], pool: Sender[WireAllocation[C]
     if !wire_excess(sent.grant, observed) {
         wire_clear_reclaim(mut st)
     } else if none(st.credit_end) {
-        let end = std.clock.deadline_after_ms(elapsed_from, CREDIT_RECLAIM_MS)
+        let Some(end) = int.checked_add(elapsed_from, st.reclaim_ns) else {
+            // No monotonic reading can reach this deadline.
+            return
+        }
         st.credit_end = Some(end)
         st.credit_alarm = Some(std.clock.alarm(st.tasks, st.clock, end, st.to, wire_event(
             CreditExpired(end))))

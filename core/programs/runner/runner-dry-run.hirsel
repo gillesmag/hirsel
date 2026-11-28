@@ -31,15 +31,52 @@ fn run_store_op[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G,
     }
 }
 
-// Why `hirsel store verify` or `repair` ends nonzero: problems found, or
-// (repair only) an export lease held by a deploy preparing from the store.
-pub type OperatorRefusal: shareable + cross = Unverified(u64)
+pub type OperatorRefusal: shareable + cross = Unverified(u64) | UnderfundedWindow(WindowBudget,
+    Option[operator.WindowOrigin])
+
+fn window_setting_source(source: operator.Source) -> String {
+    match source {
+        Default => "default",
+        HostTemplate => "host template",
+        PlaceInstance => "Place assignment",
+    }
+}
 
 fn push_operator_refusal(mut line: String, refusal: OperatorRefusal) {
-    let Unverified(problems) = refusal
-    string.push(mut line, "store verify found ")
-    string.push_u64(mut line, problems)
-    string.push(mut line, " problems")
+    match refusal {
+        Unverified(problems) => {
+            string.push(mut line, "store verify found ")
+            string.push_u64(mut line, problems)
+            string.push(mut line, " problems")
+        },
+        UnderfundedWindow(budget, from) => {
+            string.push(mut line, "place.call_window.calls and place.call_window.item_bytes")
+            if let Some(origin) = from {
+                string.push(mut line, " for ")
+                string.push(mut line, origin.place)
+                string.push(mut line, " in ")
+                string.push(mut line, origin.document)
+                string.push(mut line, " (calls: ")
+                string.push(mut line, window_setting_source(origin.calls))
+                string.push(mut line, ", item_bytes: ")
+                string.push(mut line, window_setting_source(origin.item_bytes))
+                string.push(mut line, ")")
+            } else {
+                string.push(mut line, " (Place defaults)")
+            }
+            string.push(mut line, " cannot fund one call: ")
+            push_capacity(mut line, window_budget_capacity(budget))
+            string.push(mut line, " (service job ")
+            string.push_u64(mut line, budget.service_job)
+            string.push(mut line, ", credit returns ")
+            string.push_u64(mut line, budget.credit_returns)
+            string.push(mut line, ", call backing ")
+            string.push_u64(mut line, budget.call_record)
+            string.push(mut line, ", item buffers ")
+            string.push_u64(mut line, budget.item_buffers)
+            string.push(mut line, ")")
+        },
+    }
 }
 
 fn operate_dry_run[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],

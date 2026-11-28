@@ -166,7 +166,7 @@ fn open_of_image(problem: OpenImage) -> OpenError {
         TriggerNoGrant(first) => TriggerNoGrant(clone(first)),
         CallNotGranted(first) => CallNotGranted(clone(first)),
         Unsettled(image) => Unsettled(result.unwrap(std.codec.decode(codec, image))),
-        Operator(first) => Operator(first),
+        Operator(first) => Operator(clone(first)),
     }
 }
 

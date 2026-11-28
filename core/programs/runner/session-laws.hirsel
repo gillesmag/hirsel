@@ -2,8 +2,9 @@
 pub fn law_pool_holds_writer_bytes(tasks: Tasks, clock: Clock) -> bool waits {
     let config = wire_defaults(0u64)
     let allocated: Result[(Sender[WireAllocation[()]], Sender[CreditRelease], Task[()]), Capacity] =
-        start_wire_pool(tasks, config, clock, 80u64 + wire_return_fixed(2u64), 2u64, fn(
-        mut context: (), take plan: ServiceAllocation) -> Result[ServicePlan, u16] {
+        start_wire_pool(tasks, config, clock, 80u64 + wire_return_fixed(2u64), 2u64,
+        operator.call_window(operator.defaults()), fn(mut context: (),
+        take plan: ServiceAllocation) -> Result[ServicePlan, u16] {
         Error(1013u16)
     })
     let (pool, returns, take pooled_task) = result.unwrap(take allocated)
@@ -246,8 +247,9 @@ pub fn law_pool_releases_cancelled_reader(tasks: Tasks, clock: Clock, random: Ra
     // A second live lease leaves room for a duplicate refund to add a token.
     let other_slot = option.unwrap(result.unwrap(std.wsock.acquire(pending)))
     let allocated: Result[(Sender[WireAllocation[()]], Sender[CreditRelease], Task[()]), Capacity] =
-        start_wire_pool(tasks, config, clock, 2097152u64, 4u64, fn(mut context: (),
-        take plan: ServiceAllocation) -> Result[ServicePlan, u16] {
+        start_wire_pool(tasks, config, clock, 2097152u64, 4u64, operator.call_window(
+        operator.defaults()), fn(mut context: (), take plan: ServiceAllocation) -> Result[
+        ServicePlan, u16] {
         Error(1013u16)
     })
     let (pool, returns, take pooled_task) = result.unwrap(take allocated)
@@ -365,15 +367,174 @@ fn credit_window_balanced(book: PlaceCredit) -> bool {
     for (_, peer) in book.peers {
         outstanding = credit_add(outstanding, credit_outstanding(peer.window))
     }
-    outstanding == book.held && outstanding.calls <= book.call_max && outstanding.byte_count <=
-        PLACE_WINDOW_BYTES
+    outstanding == book.held && credit_within(outstanding, book.limit)
+}
+
+fn window_settings(input: Bytes, now_ns: u64) -> Result[operator.BoundPlace, operator.Refusal] {
+    let mut declared: List[String] = list.new()
+    list.push(mut declared, string.from("wire"))
+    operator.read(input, recovery_settings_limits(), "wire.hcfg", "wire", declared, now_ns)
+}
+
+@test
+fn call_window_call_range() -> Result[(), String] {
+    let input =
+        b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(calls: Some(0))))))"
+    match window_settings(input, 0u64) {
+        Error(Range(key, value: 0u64, min: 1u64, ..)) if key == "place.call_window.calls" => Ok(()),
+        _ => Error("a window without any call credit must refuse"),
+    }
+}
+
+@test
+fn call_window_codec_range() -> Result[(), String] {
+    let input =
+        b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(calls: Some(4294967296))))))"
+    match window_settings(input, 0u64) {
+        Error(Range(key, value: 4294967296u64, max: 4294967295u64, ..)) if key ==
+            "place.call_window.calls" => Ok(()),
+        _ => Error("a share count wider than the hirsel.5 field must refuse"),
+    }
+}
+
+@test
+fn call_window_byte_floor() -> Result[(), String] {
+    let input =
+        b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(calls: Some(1), item_bytes: Some(31))))))"
+    match window_settings(input, 0u64) {
+        Error(Range(key, value: 31u64, min: 32u64, ..)) if key == "place.call_window.item_bytes" =>
+            Ok(()),
+        _ => Error("a window smaller than a minimum Call frame must refuse"),
+    }
+}
+
+@test
+fn call_window_byte_ceiling() -> Result[(), String] {
+    let input =
+        b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(item_bytes: Some(1844674407370956))))))"
+    match window_settings(input, 0u64) {
+        Error(Range(key, value: 1844674407370956u64, max: 1844674407370955u64, ..)) if key ==
+            "place.call_window.item_bytes" => Ok(()),
+        _ => Error("the sum of all peer demands must fit the ledger's byte counter"),
+    }
+}
+
+@test
+fn call_window_reclaim_zero() -> Result[(), String] {
+    let zero =
+        b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(reclaim_delay_ms: Some(0))))))"
+    match window_settings(zero, 0u64) {
+        Error(Range(key, value: 0u64, min: 1u64, ..)) if key ==
+            "place.call_window.reclaim_delay_ms" => Ok(()),
+        _ => Error("zero reclaim delay must refuse"),
+    }
+}
+
+@test
+fn call_window_reclaim_conversion() -> Result[(), String] {
+    let overflow =
+        b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(reclaim_delay_ms: Some(18446744073710))))))"
+    match window_settings(overflow, 0u64) {
+        Error(Range(key, value: 18446744073710u64, ..)) if key ==
+            "place.call_window.reclaim_delay_ms" => Ok(()),
+        _ => Error("an overflowing milliseconds-to-nanoseconds conversion must refuse"),
+    }
+}
+
+@test
+fn call_window_reclaim_deadline() -> Result[(), String] {
+    let input =
+        b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_ms: Some(1))), call_window: Some(CallWindow(reclaim_delay_ms: Some(2))))))"
+    match window_settings(input, 18446744073708051615u64) {
+        Error(Deadline(key, period_ns: 2000000u64, ..)) if key ==
+            "place.call_window.reclaim_delay_ms" => Ok(()),
+        _ => Error("the reclaim deadline must fit the activation clock"),
+    }
+}
+
+@test
+fn call_window_funding_floor() -> Result[(), String] {
+    let config = wire_defaults(0u64)
+    let settings = result.unwrap(window_settings(
+        b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(calls: Some(1), item_bytes: Some(40))))))",
+        0u64))
+    let window = operator.call_window(settings)
+    let sessions = 1u64
+    match wire_credit_budget(config, 100000u64, sessions, window) {
+        Some(shortage) if shortage.call_record == 8420u64 && shortage.item_buffers == 80u64 => (),
+        _ => return Error("the activation must fund the call record and both item buffers"),
+    }
+    if !none(wire_credit_budget(config, 2097152u64, sessions, window)) {
+        return Error("a pool with backing for the progress unit must accept the window")
+    }
+    Ok(())
+}
+
+@test
+fn call_window_share_falls_with_calls_outstanding() -> Result[(), String] {
+    let settings = result.unwrap(window_settings(
+        b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(calls: Some(5), item_bytes: Some(500))))), places: Some([(\"wire\", Place(call_window: Some(CallWindow(calls: Some(4), item_bytes: Some(400)))))]))",
+        0u64))
+    let window = operator.call_window(settings)
+    let mutual = CreditAmount(calls: window.calls, byte_count: window.byte_count)
+    let mut book = place_credit(mutual, 4u64, 100000u64, 100000u64)
+    let want = WindowWant(calls: 4u32, byte_count: 400u64, head_bytes: 100u32)
+    let first = credit_join(mut book, b"a", want)
+    let _ = credit_raises(mut book)
+    let one = CreditAmount(calls: 1u64, byte_count: 100u64)
+    if credit_available(book, first) != CreditAmount(calls: 4u64, byte_count: 400u64) ||
+        !credit_arrived(mut book, first, one) {
+        return Error("the first peer did not get the configured window")
+    }
+    let second = credit_join(mut book, b"b", want)
+    let _ = credit_raises(mut book)
+    if credit_available(book, second) != NO_CREDIT {
+        return Error("the new share issued credit still held by the first peer")
+    }
+    let old = CreditAmount(calls: 3u64, byte_count: 300u64)
+    if !credit_arrived(mut book, first, old) {
+        return Error("the share reduction confiscated an existing grant")
+    }
+    let half = CreditAmount(calls: 2u64, byte_count: 200u64)
+    credit_finished(mut book, first, half)
+    let _ = credit_raises(mut book)
+    if credit_available(book, second) != half {
+        return Error("released room was not granted under the new share")
+    }
+    credit_finished(mut book, first, one)
+    let _ = credit_raises(mut book)
+    if credit_available(book, second) != half {
+        return Error("a new grant exceeded the new share")
+    }
+    Ok(())
+}
+
+@test
+fn call_window_removed_keys() -> Result[(), String] {
+    for input in[
+        b"operator.Settings(place_template: Some(Place(call_window_calls: Some(4))))",
+        b"operator.Settings(place_template: Some(Place(call_window_calls: Some(4), call_window: Some(CallWindow(calls: Some(4))))))",
+        b"operator.Settings(place_template: Some(Place(call_window_bytes: Some(400))))",
+        b"operator.Settings(place_template: Some(Place(call_window_bytes: Some(400), call_window: Some(CallWindow(item_bytes: Some(400))))))",
+        b"operator.Settings(place_template: Some(Place(reclaim_delay: Some(30))))",
+        b"operator.Settings(place_template: Some(Place(reclaim_delay: Some(30), call_window: Some(CallWindow(reclaim_delay_ms: Some(30))))))",
+    ] {
+        match window_settings(input, 0u64) {
+            Error(Data(detail: std.data.DataError(reason: Invalid(reason), ..), ..)) if reason ==
+                "unknown field" => (),
+            _ => return Error("a retired spelling must be an unknown field"),
+        }
+    }
+    Ok(())
 }
 
 fn idle_floor_fifo() -> bool {
-    let item = CreditAmount(calls: 1u64, byte_count: PLACE_WINDOW_BYTES / 3u64)
+    let byte_limit = 786432u64
+    let item = CreditAmount(calls: 1u64, byte_count: byte_limit / 3u64)
     let want = WindowWant(calls: 1u32, byte_count: item.byte_count, head_bytes: int.narrow(
         item.byte_count))
-    let mut book = place_credit(4u64, 1u64, WIRE_SESSION_CEILING, WIRE_SESSION_CEILING)
+    let mut book = place_credit(CreditAmount(calls: 4u64, byte_count: byte_limit), 1u64,
+        WIRE_SESSION_CEILING, WIRE_SESSION_CEILING)
     for caller in 1u8 .. 5u8 {
         let mut key: Bytes = list.with_capacity(1u64)
         list.push(mut key, caller)
@@ -419,7 +580,8 @@ fn parked_share_blocks_head() -> bool {
     let parked = 192u64 * 1024u64
     let item_bytes = 200u32 * 1024u32
     let want = WindowWant(calls: 1u32, byte_count: parked, head_bytes: 0u32)
-    let mut book = place_credit(8u64, 2u64, WIRE_SESSION_CEILING, WIRE_SESSION_CEILING)
+    let mut book = place_credit(CreditAmount(calls: 8u64, byte_count: 786432u64), 2u64,
+        WIRE_SESSION_CEILING, WIRE_SESSION_CEILING)
     let mut owners: Map[u64, CreditOwner] = map.new()
     for caller in 1u8 .. 4u8 {
         let mut key: Bytes = list.with_capacity(1u64)
@@ -464,13 +626,15 @@ fn raise_bytes_first() -> bool {
 }
 
 fn large_head_release() -> bool {
-    let small = CreditAmount(calls: 1u64, byte_count: PLACE_WINDOW_BYTES / 4u64)
+    let byte_limit = 786432u64
+    let small = CreditAmount(calls: 1u64, byte_count: byte_limit / 4u64)
     let small_want = WindowWant(calls: 1u32, byte_count: small.byte_count, head_bytes: int.narrow(
         small.byte_count))
     let empty_want = WindowWant(calls: 0u32, byte_count: 0u64, head_bytes: 0u32)
     // This ledger fixture allows one frame to carry an item as large as the place window.
-    let head = PLACE_WINDOW_BYTES
-    let mut book = place_credit(8u64, 2u64, WIRE_SESSION_CEILING, WIRE_SESSION_CEILING)
+    let head = byte_limit
+    let limit = CreditAmount(calls: 8u64, byte_count: byte_limit)
+    let mut book = place_credit(limit, 2u64, WIRE_SESSION_CEILING, WIRE_SESSION_CEILING)
     for caller in 1u8 .. 5u8 {
         let mut key: Bytes = list.with_capacity(1u64)
         list.push(mut key, caller)
@@ -511,7 +675,8 @@ fn large_head_release() -> bool {
 fn credit_head_demands() -> bool {
     let amount = CreditAmount(calls: 1u64, byte_count: 100u64)
     let want = WindowWant(calls: 1u32, byte_count: 100u64, head_bytes: 100u32)
-    let mut book = place_credit(4u64, 4u64, WIRE_SESSION_CEILING, WIRE_SESSION_CEILING)
+    let mut book = place_credit(CreditAmount(calls: 4u64, byte_count: 400u64), 4u64,
+        WIRE_SESSION_CEILING, WIRE_SESSION_CEILING)
     let epoch = credit_join(mut book, b"a", want)
     let _ = credit_raises(mut book)
     let replacement = WindowWant(calls: 1u32, byte_count: 80u64, head_bytes: 80u32)
