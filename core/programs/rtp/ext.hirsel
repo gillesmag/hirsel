@@ -251,7 +251,17 @@ fn valid_value(value: Bytes, from: u64, len: u64, k: Kind) -> bool {
         // libwebrtc RtpVideoLayersAllocationExtension: a single 0 byte is the
         // empty allocation; `allocation` reads the rest of the grammar.
         VideoLayersAllocation => return len >= 1 && len <= 255,
-        PlayoutDelay => return len == 3,
+        // 12-bit MIN then 12-bit MAX. libwebrtc's VideoPlayoutDelay refuses MIN
+        // above MAX.
+        PlayoutDelay => {
+            if len != 3 {
+                return false
+            }
+            let a: u16 = int.widen(value[from])
+            let b: u16 = int.widen(value[from + 1])
+            let c: u16 = int.widen(value[from + 2])
+            return ((a << 4) | (b >> 4)) <= (((b & 15) << 8) | c)
+        },
         VideoOrientation => return len == 1,
         AbsCaptureTime => return len == 8 || len == 16,
         _ => {},
@@ -321,19 +331,13 @@ pub fn orientation(pkt: Bytes, h: header.Header, e: Element) -> Result[u8, Error
     Ok(pkt[e.at])
 }
 
-// 12-bit MIN then 12-bit MAX, in 10 ms units. libwebrtc's VideoPlayoutDelay
-// refuses MIN above MAX, so the reader does too.
+// 12-bit MIN then 12-bit MAX, in 10 ms units.
 pub fn playout_delay(pkt: Bytes, h: header.Header, e: Element) -> Result[(u16, u16), Error] {
     check_value(pkt, h, e, PlayoutDelay)?
     let a: u16 = int.widen(pkt[e.at])
     let b: u16 = int.widen(pkt[e.at + 1])
     let c: u16 = int.widen(pkt[e.at + 2])
-    let min = (a << 4) | (b >> 4)
-    let max = ((b & 15) << 8) | c
-    if min > max {
-        return Error(Value(PlayoutDelay))
-    }
-    Ok((min, max))
+    Ok(((a << 4) | (b >> 4), ((b & 15) << 8) | c))
 }
 
 // The UQ32.32 NTP capture timestamp, and the Q32.32 estimated capture clock
@@ -622,6 +626,11 @@ pub fn put(mut w: ExtWriter, m: ExtMap, k: Kind, value: Bytes, from: u64, len: u
     }
     if !fits(value, from, len) || !valid_value(value, from, len, k) {
         return Error(Value(k))
+    }
+    if k == VideoLayersAllocation {
+        let Some(_) = parse_allocation(value, from, from + len) else {
+            return Error(Value(k))
+        }
     }
     copy_element(mut w, m.form, id, value, from, len)
 }

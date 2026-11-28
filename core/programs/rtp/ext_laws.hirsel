@@ -40,9 +40,14 @@ fn refused_layers(value: Bytes) {
     let Error(Value(VideoLayersAllocation)) = layers_of(pkt) else {
         fail("malformed allocation accepted")
     }
+    let mut w = ext.writer()
+    let Error(Value(VideoLayersAllocation)) = ext.put(mut w, video_map(), VideoLayersAllocation,
+        value, 0, list.len(value)) else {
+        fail("malformed allocation written")
+    }
 }
 
-/// bug: Misread or miswrite the CVO byte, the playout-delay MIN and MAX, the abs-capture-time timestamp or its signed clock offset, or any field of a layers allocation: its stream index, per-stream masks, temporal counts, leb128 rates, sizes, or the empty allocation; or accept a value libwebrtc refuses.
+/// bug: Misread or miswrite the CVO byte, the playout-delay MIN and MAX, the abs-capture-time timestamp or its signed clock offset, or any field of a layers allocation: its stream index, per-stream masks, temporal counts, leb128 rates, sizes, or the empty allocation; or accept a value libwebrtc refuses, on read or through the generic writer.
 /// oracle: libwebrtc docs/native-code/rtp-hdrext/{video-layers-allocation00,playout-delay,abs-capture-time}/README.md at b2946b39 and 3GPP TS 26.114 section 7.4.5, each value decoded by hand below; and two VLA packets Chromium 156 sent (2682's capture, rig/vla_scan.py), decoded by hand from the same README.
 @test
 fn video_extension_values() -> Result[(), ()] {
@@ -82,6 +87,10 @@ fn video_extension_values() -> Result[(), ()] {
     let Error(Value(PlayoutDelay)) = ext.playout_delay(swapped, result.unwrap(header.parse(
         swapped)), ext.Element(id: 5, at: 17, len: 3)) else {
         fail("playout MIN above MAX accepted")
+    }
+    let mut generic = ext.writer()
+    let Error(Value(PlayoutDelay)) = ext.put(mut generic, m, PlayoutDelay, swapped, 17, 3) else {
+        fail("playout MIN above MAX written")
     }
     let short_capture =
         b"\x90\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xbe\xde\x00\x04\x6b\x01\x23\x45\x67\x89\xab\xcd\xef\x00\x00\x00\x00\x00\x00\x00"

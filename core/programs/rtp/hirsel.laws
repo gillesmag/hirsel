@@ -1,7 +1,7 @@
 hirsel.laws 1
 rtp@1/bwe/aimd_steps src=7d67c168247e5369 sig=15c810127a30cc1d run=c2c0c6612d4cbb79 bug=c0320e00415bfaa3 oracle=d46f4d3dac0401fa rows=pending
-rtp@1/bwe/loss_vector src=0450ad4d5fde1908 sig=f7dbe4e6eb925750 run=c2c0c6612d4cbb79 bug=a804148346a31c56 oracle=1e37ecbea6532655 rows=pending
-rtp@1/bwe/probe_result src=450bdf76ced4826f sig=dbed5f7f4956ea37 run=c2c0c6612d4cbb79 bug=27a617b25088ced1 oracle=8b47b79523c0e831 rows=pending
+rtp@1/bwe/loss_vector src=a6af7a65fa8b8af3 sig=8c51ba325024c7b8 run=c2c0c6612d4cbb79 bug=2cfdee5afd742e46 oracle=62ae96f395f1c541 rows=pending
+rtp@1/bwe/probe_result src=a24c5b6c970243ce sig=dbed5f7f4956ea37 run=c2c0c6612d4cbb79 bug=1e84d983070af68f oracle=e9265e89b2f13b42 rows=pending
 rtp@1/bwe/trendline_flat src=dc6dbbdbab100bde sig=79c6d44486d1af44 run=c2c0c6612d4cbb79 bug=c4d7d149fa80523a oracle=e571d6e10abcd9f1 rows=pending
 rtp@1/bwe/trendline_overuse src=e87e1f1727b8e258 sig=fa5b56e470fae007 run=c2c0c6612d4cbb79 bug=a7fdc063ba1076d4 oracle=67f7a08a08084569 rows=pending
 rtp@1/laws/bounded_views src=6b3367e1ba0b90c2 sig=48ff5807df4c2988 run=c2c0c6612d4cbb79 bug=67cd72d855126d45 oracle=04d23f904e0ec381 rows=pending
@@ -13,8 +13,8 @@ rtp@1/laws/header_chrome_vector src=17d7ca0b144ad659 sig=5b09dcaf2f3fe7df run=c2
 rtp@1/laws/history_lookup src=e5ded7e240eae7d5 sig=bf7f4e8a7330e205 run=c2c0c6612d4cbb79 bug=526cecf53d81cac7 oracle=34c566211d01d93f rows=pending
 rtp@1/laws/index_estimate src=66e6aea29c64e4ed sig=c26f0fe69e5833f5 run=c2c0c6612d4cbb79 bug=40ddfef863011736 oracle=f04e60f22e9e11c3 rows=pending
 rtp@1/laws/keyframe_coalesce src=9fd5a61bfca16315 sig=fe8aa4f08313fcf2 run=c2c0c6612d4cbb79 bug=f63d71bbaba24dc5 oracle=4fac3a19351961e4 rows=pending
-rtp@1/laws/nack_pairs src=ca935b4059b7a25e sig=97b3f7757eef94c5 run=c2c0c6612d4cbb79 bug=e04e36c545be7fdc oracle=d3e56b204489c76b rows=pending
-rtp@1/laws/pacer_spacing src=05e9443f4729c100 sig=df09cfa6d197b94b run=c2c0c6612d4cbb79 bug=788ee78ac492c7f9 oracle=426dcbc8aaa8536e rows=pending
+rtp@1/laws/nack_pairs src=f9402125375e0bd5 sig=97b3f7757eef94c5 run=c2c0c6612d4cbb79 bug=c02cd43b2cc8f86b oracle=d3e56b204489c76b rows=pending
+rtp@1/laws/pacer_spacing src=21a8b961b36fd5a3 sig=df09cfa6d197b94b run=c2c0c6612d4cbb79 bug=cc2969da55d8f816 oracle=b423d8380b84a4af rows=pending
 rtp@1/laws/padding_counts src=aff74e460b677878 sig=211d7b25d8275457 run=c2c0c6612d4cbb79 bug=458edda0f4aac832 oracle=cb09ac157a61d470 rows=pending
 rtp@1/laws/reception_report src=f12aa8ea38dc41cd sig=f378f2467c633ec9 run=c2c0c6612d4cbb79 bug=a6d44245ff175dd3 oracle=3c98d995e956e2ea rows=pending
 rtp@1/laws/red_parse src=2cd198fc4145c5af sig=02f2aa461904d780 run=c2c0c6612d4cbb79 bug=8d3e30c4f2e238b7 oracle=2bf3ad1065d46628 rows=pending
@@ -34,7 +34,7 @@ rtp@1/laws/simulcast_switch src=7944e77b7b085d6d sig=a4dd4d4a670eefca run=c2c0c6
 rtp@1/laws/svc_masks src=7a9755032b53d910 sig=0c80bbe53afcd650 run=c2c0c6612d4cbb79 bug=97d1f95781f408bc oracle=d058b06600bf4bf2 rows=pending
 rtp@1/laws/twcc_chunks src=5167e2067a74b52d sig=93d9d0113f3cb9de run=c2c0c6612d4cbb79 bug=1a61c5072fb2babb oracle=e747f10f97c62930 rows=pending
 rtp@1/laws/twcc_report_bytes src=439260e14c036495 sig=9ce45535d1c0be67 run=c2c0c6612d4cbb79 bug=7ad8cd5ac94e9d69 oracle=31c9563c2e41242b rows=pending
-rtp@1/laws/video_extension_values src=5159a037b3fd7843 sig=78a1b50b8f79833a run=c2c0c6612d4cbb79 bug=40ae34c6ae679621 oracle=f4ed2b24664a8f83 rows=pending
+rtp@1/laws/video_extension_values src=943b6d6338e97554 sig=39335a14ba0dee0d run=c2c0c6612d4cbb79 bug=60745600416b7623 oracle=f4ed2b24664a8f83 rows=pending
 rtp@1/net/congestion_backoff src=e11c344661e2c063 sig=71630b143d066699 run=c7b2a52baff70a63 bug=df3fe147860eaa9f oracle=f81128d7e2680dad rows=pending
 rtp@1/net/inherent_loss_does_not_collapse src=5d57b6c0ecea0690 sig=3961cde054901e57 run=c7b2a52baff70a63 bug=00216c77c2454291 oracle=792f976da61fc557 rows=pending
 rtp@1/net/nack_recovery_under_loss src=44e78ed3661e89fd sig=1d08a7f74701ba99 run=c7b2a52baff70a63 bug=3f81871bad776d65 oracle=b9967398ff74d81c rows=pending

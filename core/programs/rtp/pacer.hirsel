@@ -248,9 +248,6 @@ fn due(now_ns: u64, debt: f64, r: f64) -> u64 {
     if !float.gt(debt, 0.0) {
         return now_ns
     }
-    if !float.gt(r, 0.0) {
-        return 0xffffffffffffffff
-    }
     let ns = float.ceil(debt * 8.0 * SECOND_NS / r)
     let converted: Result[u64, FloatError] = float.to_int(ns)
     match converted {
@@ -281,6 +278,13 @@ fn take_head[Q](mut p: Pacer[Q], k: u64) -> Q {
 
 pub fn poll[Q](mut p: Pacer[Q], now_ns: u64) -> Next[Q] {
     let r = rate(p, now_ns)
+    // A zero rate holds zero debt.
+    if !float.gt(r, 0.0) {
+        p.debt = 0.0
+    }
+    if p.padding_bps == 0 {
+        p.padding_debt = 0.0
+    }
     // The poll clock only moves forward: a poll from the past drains nothing.
     match p.last_ns {
         None => {

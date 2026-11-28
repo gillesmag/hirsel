@@ -145,8 +145,8 @@ fn probe_case(limited: bool, lost: u64) -> Bwe {
     b
 }
 
-/// bug: Measure a probe off RTP-9: count lost members, subtract the wrong edge size, accept a cluster below 80% received, or leave a loss limit standing after a probe result; or pace the cluster off RTP-10's size, spacing or end.
-/// oracle: RTP-9's rate arithmetic, by hand. Cluster rate min(2 * 1,000,000, 3,000,000) = 2,000,000; probe max(200, 2,000,000 / 8,000) = 250 bytes, 20 header + 230 pad, 1 ms apart; it ends with the 16th, the first at least 5th and 15 ms after the first. 13 of 16 received (5, 9, 12 lost) >= 80%: bytes 3,250, send (3,250 - 250) * 8 / 0.015 = 1,600,000, receive (3,250 - 250) * 8 / 0.01875 = 1,280,000, so A = 1,280,000. Rate control only stamps (R = 26,000 bits / 0.15 s, 1.5 R + 10,000 < A). A loss estimate of 900,000 in Decreasing, set once the cluster is out, is reset to the delay estimate by the probe result (the start phase does not apply: 3 lost of 16 is above 0.1%), and this first feedback only opens an observation, so the target is A. With 12 received (75%) there is no result.
+/// bug: Measure a probe off RTP-9: count lost members, subtract the wrong edge size, accept a cluster below 80% received, leave a loss limit standing after a probe result, or drop a member inside the reserve so that the cluster is never measured; or pace the cluster off RTP-10's size, spacing or end.
+/// oracle: RTP-9's rate arithmetic, by hand. Cluster rate min(2 * 1,000,000, 3,000,000) = 2,000,000; probe max(200, 2,000,000 / 8,000) = 250 bytes, 20 header + 230 pad, 1 ms apart; it ends with the 16th, the first at least 5th and 15 ms after the first. 13 of 16 received (5, 9, 12 lost) >= 80%: bytes 3,250, send (3,250 - 250) * 8 / 0.015 = 1,600,000, receive (3,250 - 250) * 8 / 0.01875 = 1,280,000, so A = 1,280,000. Rate control only stamps (R = 26,000 bits / 0.15 s, 1.5 R + 10,000 < A). A loss estimate of 900,000 in Decreasing, set once the cluster is out, is reset to the delay estimate by the probe result (the start phase does not apply: 3 lost of 16 is above 0.1%), and this first feedback only opens an observation, so the target is A. With 12 received (75%) there is no result. A cluster at 426,667 bit/s reserves floor(426,667 * 15 / 1,600,000) + 2 = 4 + 2 = 6 members; six 200-byte members sent 3 ms and arriving 4 ms apart end at the sixth (15 ms after the first): send 8 * 1,000 / 0.015 = 533,333, receive 8 * 1,000 / 0.020 = 400,000, so A = 400,000 from 300,000.
 @test
 fn probe_result() -> Result[(), ()] {
     let b = probe_case(false, (1u64 << 5) | (1u64 << 9) | (1u64 << 12))
@@ -160,6 +160,26 @@ fn probe_result() -> Result[(), ()] {
     let short = probe_case(false, (1u64 << 5) | (1u64 << 9) | (1u64 << 12) | (1u64 << 14))
     if !float.eq(short.a, 1000000.0) || short.probing != None {
         fail("a cluster with 75% received gave a result")
+    }
+    let ms = 1000000u64
+    let mut six = bwe(Config(start_bps: 300000, min_bps: 10000, max_bps: 100000000))
+    let Some(c) = probe(mut six, 426667, 0) else {
+        fail("no cluster for a want above the target")
+    }
+    if c.rate_bps != 426667 {
+        fail("cluster rate")
+    }
+    let mut acked: List[twcc.Acked] = list.with_capacity(8)
+    let mut k = 0u64
+    while k < 6 {
+        probe_sent(mut six, 0, 100 + k)
+        list.push(mut acked, twcc.Acked(index: 100 + k, sent_ns: 3 * k * ms, size: 200,
+            arrived_us: Some(int.narrow(4000 * k))))
+        k += 1
+    }
+    on_acked(mut six, view acked, 25 * ms, None)
+    if six.probing != None || float.to_bits64(six.a) != float.to_bits64(400000.0) {
+        fail("the sixth member of a six-member reserve")
     }
     Ok(())
 }
@@ -208,10 +228,17 @@ fn state_code(s: LossState) -> u8 {
     }
 }
 
-/// bug: Port LossBasedBweV2 off RTP-9: a wrong observation span or sending rate, temporal weights, instant upper bound, inherent-loss bounds or Newton step, a candidate set or objective that picks another candidate, the no-increase rule, the acked-rate lower bound, the hold, the recovery window or a state transition.
-/// oracle: str0m 2ada76a src/bwe/loss_controller.rs run offline (vectors/loss_vector.py builds the file standalone and prints these tables) over the same packets: 110 steps of 100 ms in five phases at 1%, 8%, 30%, 0% and 3% loss, packet g lost when (g * 7919) % 1000 is below the per mille. States agree exactly; the estimate within 0.1% or 2 bit/s, and the inherent loss within 0.0005, for the f64 against Q16 rounding.
+/// bug: Port LossBasedBweV2 off RTP-9: a wrong observation span or sending rate, temporal weights, instant upper bound, inherent-loss bounds or Newton step, a candidate set or objective that picks another candidate, the no-increase rule, the acked-rate lower bound, the hold, the recovery window, a state transition, or a ramp-up term counted in units other than whole milliseconds.
+/// oracle: str0m 2ada76a src/bwe/loss_controller.rs run offline (vectors/loss_vector.py builds the file standalone and prints these tables) over the same packets: 110 steps of 100 ms in five phases at 1%, 8%, 30%, 0% and 3% loss, packet g lost when (g * 7919) % 1000 is below the per mille. States agree exactly; the estimate within 0.1% or 2 bit/s, and the inherent loss within 0.0005, for the f64 against Q16 rounding. The candidate bound's ramp-up term is RTP-9's, by hand: 1.999999 ms since the reduction is 1 whole ms, so the bound is 10,000,000 + 1,000,000 * 1 / 1,000 = 10,001,000.
 @test
 fn loss_vector() -> Result[(), ()] {
+    let mut ramp = loss_bwe(30000, 10000000, 3000000)
+    ramp.acked = Some(1000000)
+    ramp.reduced = Some(0)
+    ramp.last = Some(1999999)
+    if candidate_upper(ramp) != 10001000 {
+        fail("ramp-up time not in whole milliseconds")
+    }
     let mut l = loss_bwe(30000, 10000000, 3000000)
     let mut g = 0u64
     let mut k = 0u64

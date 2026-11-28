@@ -81,9 +81,13 @@ pub fn on_packet(mut l: Losses, index: u64, at_ns: u64) -> Gap {
     }
     // The highest's own slot belongs to highest - window, so a duplicate of
     // the highest touches nothing.
-    if index < l.highest && l.highest - index <= w {
-        std.bitset.clear(mut l.missing, index % w)
+    if index == l.highest {
+        return Tracked
     }
+    if l.highest - index > w {
+        return Reset
+    }
+    std.bitset.clear(mut l.missing, index % w)
     Tracked
 }
 

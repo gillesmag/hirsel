@@ -28,7 +28,9 @@ type Member {
 // The outstanding cluster and when probe() answered it.
 type Probing: key {
     cluster: Cluster,
-    at_ns: u64
+    at_ns: u64,
+    // The most members the cluster takes.
+    reserve: u64
 }
 
 // An arrival group: send times in whole ms from the send origin, arrival
@@ -571,17 +573,15 @@ pub fn probe(mut b: Bwe, want_bps: u64, now_ns: u64) -> Option[Cluster] {
     }
     let c = Cluster(id: b.next_id, rate_bps: rate, packets: PROBE_PACKETS, min_ns: PROBE_MIN_NS)
     b.next_id = int.wrapping_add(b.next_id, 1u32)
-    b.probing = Some(Probing(cluster: c, at_ns: now_ns))
-    list.clear(mut b.members)
     // Every probe is at least 200 bytes and the pacer sends them at the
-    // cluster rate, so a 15 ms cluster has at most rate * 15 ms / 1600 + 2.
-    let most = rate / 1600 * 15 / 1000 + 2
-    let wide: u64 = int.widen(PROBE_PACKETS)
-    list.reserve(mut b.members, if most > wide {
-        most
-    } else {
-        wide
-    })
+    // cluster rate, so a 15 ms cluster has at most rate * 15 ms / 1600 + 2,
+    // and never fewer than its packet minimum. The product is taken in two
+    // parts so that it cannot overflow.
+    let most = rate / 1600000 * 15 + rate % 1600000 * 15 / 1600000 + 2
+    let reserve = order.max(most, int.widen(PROBE_PACKETS))
+    b.probing = Some(Probing(cluster: c, at_ns: now_ns, reserve: reserve))
+    list.clear(mut b.members)
+    list.reserve(mut b.members, reserve)
     Some(c)
 }
 
@@ -598,9 +598,9 @@ pub fn probe_sent(mut b: Bwe, id: u32, index: u64) {
     if n > 0 && index <= b.members[n - 1].index {
         return
     }
-    // probe() sized the list for the most probes the pacer sends in one
+    // probe() reserved room for the most probes the pacer sends in one
     // cluster; a caller that sends more is not running this cluster.
-    if n == list.capacity(b.members) {
+    if n == p.reserve {
         return
     }
     list.push(mut b.members, Member(index: index, reported: false, sent_ns: 0, size: 0,

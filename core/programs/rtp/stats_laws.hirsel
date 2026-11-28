@@ -11,7 +11,7 @@ fn arrive(mut l: loss.Losses, index: u64) {
     }
 }
 
-// The packing half of nack_pairs.
+// The packing half of nack_pairs, and RTP-6's window bounds.
 fn nack_packing() {
     // The four losses of the parse half pack back into its one pair.
     let mut l = result.unwrap(loss.losses(nack_config(64), 196507, 0))
@@ -42,6 +42,16 @@ fn nack_packing() {
     if loss.due(mut ring, 0, None, 16, mut pairs) != Done(Some(100 * MS)) || list.len(pairs) != 1 ||
         pairs[0] != (3u16, 1u16) {
         fail("NACK window ring")
+    }
+    // 1 is below the window [2, 5] of highest 6: Reset, with 3 and 4 still
+    // asked once and waiting.
+    if loss.on_packet(mut ring, 1, 0) != Reset {
+        fail("an arrival below the window")
+    }
+    list.clear(mut pairs)
+    if loss.due(mut ring, 50 * MS, None, 16, mut pairs) != Done(Some(100 * MS)) || list.len(
+        pairs) != 0 {
+        fail("an arrival below the window changed the window")
     }
     // 12 after 6 leaves 5 missing, more than the window holds.
     if loss.on_packet(mut ring, 12, 0) != Reset {

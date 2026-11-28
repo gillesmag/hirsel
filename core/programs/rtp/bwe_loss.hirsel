@@ -238,7 +238,7 @@ fn candidate_upper(l: LossBwe) -> i64 {
     }
     if let (Some(last), Some(reduced)) = (l.last, l.reduced) {
         let since = lmin(RAMPUP_NS, lmax(last - reduced, 0))
-        upper += acked * (since / 1000) / 1000000
+        upper += acked * (since / 1000000) / 1000
     }
     upper
 }
