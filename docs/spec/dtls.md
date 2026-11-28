@@ -1,61 +1,49 @@
 # DTLS and SRTP
 
-The toolchain ships `dtls@1` and `srtp@1`.
+The `dtls@1` and `srtp@1` packages use the following wire profiles.
 
-Two pure Hirsel packages sit over [TLS-8](tls.md#tls-8-packet-ciphers-and-key-agreement) and
-under any program that carries real-time media over UDP ([NET-15 to NET-17](net.md#udp)):
+| Subject | Normative edition and sections |
+|---|---|
+| DTLS 1.2 records, datagram boundaries, protection and replay | [RFC 6347 §4.1](https://www.rfc-editor.org/rfc/rfc6347#section-4.1) and [RFC 5246 §6.2](https://www.rfc-editor.org/rfc/rfc5246#section-6.2) |
+| Cookies, message sequencing, fragmentation, flights, ChangeCipherSpec and transcript | [RFC 6347 §§4.2.1–4.2.6](https://www.rfc-editor.org/rfc/rfc6347#section-4.2.1) |
+| TLS 1.2 alerts, handshake messages and version selection | [RFC 5246 §§7.2–7.4 and Appendix E.1](https://www.rfc-editor.org/rfc/rfc5246#section-7.2) |
+| ECDHE-ECDSA, groups and signatures | [RFC 8422 §§2.1, 3.1 and 5](https://www.rfc-editor.org/rfc/rfc8422#section-2.1) |
+| AES-GCM and ChaCha20-Poly1305 suites | [RFC 5289 §3.2](https://www.rfc-editor.org/rfc/rfc5289#section-3.2), [RFC 5288 §3](https://www.rfc-editor.org/rfc/rfc5288#section-3), [RFC 7905 §2](https://www.rfc-editor.org/rfc/rfc7905#section-2) |
+| Extended Master Secret (EMS) and initial renegotiation indication | [RFC 7627 §§3–5.2](https://www.rfc-editor.org/rfc/rfc7627#section-3), [RFC 5746 §§3.2, 3.4 and 3.6](https://www.rfc-editor.org/rfc/rfc5746#section-3.2) |
+| SRTP negotiation and directional exporter | [RFC 5764 §§4.1–4.2](https://www.rfc-editor.org/rfc/rfc5764#section-4) |
+| Certificate fingerprints and setup roles | [RFC 8122 §§5–6](https://www.rfc-editor.org/rfc/rfc8122#section-5), [RFC 5763 §5](https://www.rfc-editor.org/rfc/rfc5763#section-5), [RFC 4145 §4.1](https://www.rfc-editor.org/rfc/rfc4145#section-4.1) |
+| ICE connectivity checks | [RFC 8445 §7](https://www.rfc-editor.org/rfc/rfc8445#section-7) |
+| RTP headers and retransmission | [RFC 3550 §§5.1 and 5.3.1](https://www.rfc-editor.org/rfc/rfc3550#section-5.1), [RFC 4588 §§4–5](https://www.rfc-editor.org/rfc/rfc4588#section-4) |
+| SRTP/SRTCP packets, rollover, replay and AES-CM/HMAC | [RFC 3711 §§3.1, 3.3–3.4, 4.1–4.3 and Appendix A](https://www.rfc-editor.org/rfc/rfc3711#section-3.1) |
+| AEAD SRTP and SRTCP | [RFC 7714 §§8–10 and 14.2](https://www.rfc-editor.org/rfc/rfc7714#section-8) |
 
-- `core/programs/dtls/`: a sans-IO DTLS 1.2 endpoint
-  ([RFC 6347](https://www.rfc-editor.org/rfc/rfc6347)) for ECDHE-ECDSA AEAD suites, with
-  certificate-fingerprint pinning ([RFC 8122](https://www.rfc-editor.org/rfc/rfc8122)), the
-  SDP `setup` role rule, and the one-use `use_srtp` exporter
-  ([RFC 5764](https://www.rfc-editor.org/rfc/rfc5764)).
-- `core/programs/srtp/`: SRTP and SRTCP sessions
-  ([RFC 3711](https://www.rfc-editor.org/rfc/rfc3711), [RFC 7714](https://www.rfc-editor.org/rfc/rfc7714))
-  over TLS-8 schedules: header parsing, the rollover counter, the replay window and the SRTCP
-  trailer.
-
-Both are general primitives. They name no application, room, participant or media kind.
-A selective forwarder, a recorder, a media gateway and a test peer use the same operations.
-Neither package reaches `Foreign` code, so `hirsel test --sim` and recording and replay hold
-for every program built on them ([FFI-8](foreign.md)). Neither performs I/O: the caller owns
-sockets, clocks and demultiplexing. [RTC-3](webrtc.md#rtc-3-peersession) owns UDP prefix classification when DTLS shares
-a media port. DTLS validates the record after routing.
-
-**What TLS-8 already fixes, and these packages do not repeat.** Key agreement, the TLS 1.2
-PRF, the master secret with and without EMS, the key block, Finished values, the
-`EXTRACTOR-dtls_srtp` exporter, the SRTP KDF, every nonce layout, and sender ownership live
-in TLS-8. Its vectors (PC2, PC10) are the oracle for those values. The laws here cover only
-what the libraries add: message framing, flights, the transcript, header boundaries, the
-rollover counter, replay and the SRTCP trailer.
-
-The endpoint negotiates DTLS 1.2, including when a client offers both DTLS
-1.3 and DTLS 1.2. TLS-8 also supplies DTLS 1.3 packet operations.
+[TLS-8](tls.md#tls-8-packet-ciphers-and-key-agreement) owns key agreement,
+schedules, derivation, packet nonces and sender ownership. Both packages
+are sans-IO Hirsel and support simulation and explicit recording and replay
+under [FFI-8](foreign.md). DTLS-9 defines the caller's responsibilities.
 
 ## DTLS
 
 ### DTLS-1: Scope
 
-One `Endpoint` holds one DTLS 1.2 association with one peer address. It implements:
+An `Endpoint` serves one peer address and one DTLS 1.2 association. It
+supports the full ECDHE-ECDSA handshake and protected application data.
 
-| item | Supported profile | reference |
-|---|---|---|
-| version | DTLS 1.2 (`{254, 253}`) only. A ClientHello body's `client_version` is `{254, 253}` or newer (DTLS-5 Versions); `{254, 255}` appears only in record headers sent before the version is fixed (DTLS-4 Framing) and in HelloVerifyRequest's `server_version` | RFC 6347 §4.1, §4.2.1 |
-| cipher suites | `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256` (0xC02B), `TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384` (0xC02C), `TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256` (0xCCA9): TLS-8's `Suite12` | RFC 5289, RFC 7905 |
-| groups | `x25519` (0x001D), `secp256r1` (0x0017): TLS-8's `Group` | RFC 8422 |
-| own signature | `ecdsa_secp256r1_sha256` (0x0403), with a P-256 key from `secret.p256_key` | RFC 8422 §5.4 |
-| peer signature | 0x0403 over a P-256 key, `ecdsa_secp384r1_sha384` (0x0503) over a P-384 key, both strict DER (`p256.verify_der`, `p384.verify_der`) | RFC 8422 |
-| extensions | `supported_groups` (10), `ec_point_formats` (11, uncompressed only), `signature_algorithms` (13), `use_srtp` (14), `extended_master_secret` (23), `renegotiation_info` (0xFF01, empty only) | RFC 5764 §9, RFC 7627 §5.1, RFC 5746 |
-| Extended Master Secret | required: a peer that does not negotiate it fails the handshake | RFC 7627 §5.2 |
-| client certificate | always requested by the server and always sent by the client | RFC 8122 §6.2 |
-| HelloVerifyRequest cookie | stateless, by `admit` before any `Endpoint` exists, or skipped for an ICE-verified address (DTLS-5 Admission) | RFC 6347 §4.2.1 |
-| application data | sealed records in epoch 1, for a caller that tunnels a protocol over DTLS | RFC 6347 §4.1 |
+| Item | Profile |
+|---|---|
+| Cipher suites | `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256` (0xC02B), `TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384` (0xC02C), `TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256` (0xCCA9) |
+| Groups | X25519 (0x001D) and secp256r1 (0x0017) |
+| Local signature | ECDSA with a P-256 key and SHA-256 (0x0403) |
+| Peer signature | Strict DER ECDSA, 0x0403 with P-256 or 0x0503 with P-384 and SHA-384 |
+| Extensions | `supported_groups` (10), `ec_point_formats` (11, uncompressed only), `signature_algorithms` (13), `use_srtp` (14), `extended_master_secret` (23), `renegotiation_info` (0xFF01, empty only) |
+| Compression | Null only |
 
-The endpoint explicitly refuses the following: renegotiation (a ClientHello after the handshake
-gets a warning `no_renegotiation` (100) alert and changes nothing), session resumption and
-tickets (a non-empty `session_id` or `SessionTicket` from a client is ignored, and the
-server always sends an empty `session_id`), PSK, RSA, DHE, CBC and CCM suites, compression
-other than null, `srtp_mki` (a non-empty MKI fails the handshake), and DTLS 1.0.
+EMS is compulsory to bind the master secret to this handshake. Both peers
+must present a certificate and prove possession of its key. DTLS-5 defines
+negotiation and refusals. PSK, RSA, DHE, CBC and CCM are outside the profile.
+The server ignores client session IDs and tickets and sends an empty session
+ID. A renegotiating ClientHello receives warning `no_renegotiation` (100)
+and leaves the association intact. DTLS-4 governs stale records.
 
 ### DTLS-2: Types
 
@@ -66,20 +54,20 @@ pub type HashFunc = Sha256 | Sha384 | Sha512
 pub type Fingerprint { hash: HashFunc, digest: Bytes }
 
 pub type Config {
-    suites: List[schedule.Suite12],      // in preference order; non-empty
-    groups: List[secret.Group],          // in preference order; non-empty
-    srtp: List[schedule.SrtpProfile],    // in preference order; empty: no use_srtp
-    mtu: u16,                            // largest datagram sent; 256 to 65,507; default 1,200
-    start_rto_ns: u64,                   // default 1 s
-    max_rto_ns: u64,                     // default 60 s
-    retries: u8,                         // retransmissions per flight; default 7
-    handshake_ns: u64,                   // whole handshake deadline; default 60 s
-    max_message: u32,                    // largest handshake message reassembled; default 16,384
-    max_ahead: u16                       // future handshake fragments held; default 32
+    suites: List[schedule.Suite12],
+    groups: List[secret.Group],
+    srtp: List[schedule.SrtpProfile],
+    mtu: u16,
+    start_rto_ns: u64,
+    max_rto_ns: u64,
+    retries: u8,
+    handshake_ns: u64,
+    max_message: u32,
+    max_ahead: u16
 }
 
-pub opaque type Identity                // a P-256 signing key and its certificate DER
-pub opaque type Endpoint                // one association; holds TLS-8 resources, so it is move-only
+pub opaque type Identity
+pub opaque type Endpoint
 
 pub type State = Handshaking | Connected | Closed(Close)
 pub type Close = Local | PeerClosed | PeerAlert(u8) | SentAlert(u8) | Timeout
@@ -115,455 +103,344 @@ pub fn take_srtp(mut e: Endpoint) -> Result[schedule.Schedule, DtlsError]
 pub fn discards(e: Endpoint) -> Discards
 ```
 
-`now` is nanoseconds on the caller's monotonic clock. A `now` smaller than an earlier call's
-is `Config`, with no effect. `Random` is the source the endpoint draws its 32-byte hello
-random, its key share and its ECDSA signature from (randomness, DTLS-8). The endpoint keeps
-no `Random`; the caller passes one at every call that can start a flight.
+#### Settings
 
-`Config` is checked at construction: an empty `suites` or `groups`, a duplicate entry, an
-`mtu` outside 256 to 65,507, `start_rto_ns` of 0 or above `max_rto_ns`, `handshake_ns` of 0,
-or `max_message` below 2,048 is `Config`. No field is silently clamped.
+`defaults()` supplies the DTLS configuration. The caller supplies the
+three SRTP stream limits to each session. Rows marked package policy have
+no per-endpoint or per-session argument.
+
+| Setting | Default or policy value | Meaning and accepted range |
+|---|---|---|
+| `suites` | AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 | Nonempty preference list from DTLS-1 |
+| `groups` | X25519, P-256 | Nonempty preference list from DTLS-1 |
+| `srtp` | AEAD AES-128-GCM, AEAD AES-256-GCM, AES-CM/HMAC-SHA1-80 | Preference list from SRTP-1. Empty disables the extension. |
+| `mtu` | 1,200 bytes | Largest outgoing datagram, 256 through 65,507 bytes inclusive |
+| `start_rto_ns` | 1 s | Positive initial retransmission interval, at most `max_rto_ns` |
+| `max_rto_ns` | 60 s | Maximum retransmission interval |
+| `retries` | 7 | Retransmissions per unanswered flight |
+| `handshake_ns` | 60 s | Positive deadline interval for the whole handshake, including pinning |
+| `max_message` | 16,384 bytes | Largest reassembled handshake body, at least 2,048 bytes |
+| `max_ahead` | 32 | Shared count of held records, early application data and ahead fragments |
+| Transcript budget | 3 × `max_message` | Package policy, in bytes including canonical handshake headers |
+| `COOKIE_BUCKET_NS` | 60 s | Package policy, width of an admission time bucket |
+| Cookie age | Current and previous bucket | Package policy, relative to the verifier's time |
+| DTLS replay width | 64 records | Package policy for epoch 1, the recommended default in RFC 6347 §4.1.2.6 |
+| SRTP replay width | 128 indices | Package policy for each RTP and RTCP window, above the minimum in RFC 3711 §3.3.2 |
+| `send_streams`, `receive_streams`, `ended_streams` | Explicit | Maximum live send SSRCs, live receive SSRCs and retained receive SSRCs respectively |
+
+Construction returns `Config` on an out-of-range field or a duplicate in
+any preference list. It never clamps a value. The caller supplies monotonic
+nanoseconds for `now`. A time earlier than the endpoint's last call returns
+`Config` without effect.
 
 ### DTLS-3: Sans-IO driving
 
-The endpoint is driven by three calls:
+- `receive` takes one complete datagram from the peer, processes its records
+  in wire order and appends delivered plaintext to `data`. It returns the
+  number of bytes appended. Handshake progress can queue a flight for `poll`.
+- `poll` starts the client's first flight. `Send(n)` appends one datagram of
+  at most `mtu` bytes. Insufficient spare returns `Capacity` before issue
+  and keeps the datagram queued. `WakeAt(t)` means the queue is empty and
+  the caller must poll at or after `t`. Such a poll services the timer first.
+  `Idle` means the queue is empty and no timer is armed.
+- `send` requires `Connected` or returns `NotConnected` while handshaking.
+  It seals application data in epoch 1, splits at `mtu`, appends the
+  datagrams to `out` and returns the byte count.
 
-- **`receive(mut e, now, r, datagram, mut data)`** takes one whole UDP datagram from the
-  peer. It processes every record in it in order (a datagram may hold several, RFC 6347
-  §4.1.1). Decrypted application data is appended to `data`'s spare and its length is the
-  result. Handshake progress queues the next flight, which `poll` then hands out. A record
-  that cannot be used is discarded and counted (DTLS-6); a discard is never an error.
-- **`poll(mut e, now, r, mut out)`** hands out queued work. `Send(n)` appends one datagram of
-  `n` bytes, at most `mtu`, to `out`; the caller sends it and polls again. `WakeAt(t)` says
-  nothing is queued and the endpoint wants a `poll` at or after `t` (a retransmission or the
-  handshake deadline). `Idle` says nothing is queued and no timer is armed. A `poll` at or
-  after a `WakeAt` time runs that timer first. An `out` whose spare is shorter than the next
-  datagram is `Capacity` before issue, with the datagram kept.
-- **`send(mut e, data, mut out)`** seals `data` as application-data records in epoch 1,
-  splitting at `mtu`, and appends the datagrams to `out`, answering the bytes appended. It is
-  `NotConnected` before `Connected`.
+The transition to `Connected` occurs once, after the peer's handshake
+signature and Finished verify and its leaf matches a pin (DTLS-7).
+Authenticated application data arriving earlier waits for this transition
+under the shared `max_ahead` limit. Beyond the limit it is `overflow`.
+No call delivers application data before `Connected`.
 
-Application data is never delivered before `Connected`. An epoch-1 application-data record
-that authenticates while the endpoint is still `Handshaking` (the peer finished first, or
-`expect` has not been called) is held with the early records of DTLS-4 Epochs, within
-`max_ahead`, and delivered only once the state is `Connected`; past the bound it is
-`overflow`. An epoch-0 application-data record is `malformed`.
-
-A client starts its handshake at its first `poll`. Every `DtlsError` from `receive`, `poll`
-or `send` other than `Capacity`, `Config` and `NotConnected` is **fatal**: the state becomes
-`Closed`, every later call answers `Closed(c)`, and the caller drops the endpoint. Transient
-conditions (malformed, replayed, tampered or stale records) are discards, never errors, as
-in dimpl (`src/lib.rs:80`).
-
-State moves `Handshaking` to `Connected` once, and then to `Closed`. `Connected` means all
-of: the peer's Finished verified, the peer's certificate signature over the handshake
-verified, and the certificate's digest equal to one of the fingerprints given to `expect`
-(DTLS-7).
+Discards (DTLS-6) do not fail the call. Errors from `receive`, `poll` or
+`send` are fatal except for `Capacity`, `Config` and `NotConnected`.
+After a fatal error the state is `Closed(c)` and subsequent driving calls
+return `Closed(c)`.
 
 ### DTLS-4: Records
 
-**Framing.** A record is the 13-byte `DTLSPlaintext` header (type, version, epoch, 48-bit
-sequence number, length) and a fragment (RFC 6347 §4.1). The endpoint accepts content
-types 20 (change_cipher_spec), 21 (alert), 22 (handshake) and 23 (application_data). A
-record whose length runs past the datagram, whose version is not `{254, 253}`, or whose
-type is other is discarded as `malformed`, with the rest of the datagram discarded too,
-since its boundaries are lost. One exception: an epoch-0 handshake record received before
-the version is fixed may carry `{254, 255}`. For a server that is every ClientHello
-record; for a client, every record before the ServerHello is processed. OpenSSL stamps
-`{254, 255}` on all records it writes under its version-flexible `DTLS_*_method` until a
-version is chosen (`ssl/record/rec_layer_d1.c:929-931`, and `ssl/d1_lib.c:1111` for
-`DTLSv1_listen`), and `openssl s_server -dtls1_2` and `s_client -dtls1_2` use that method
-(`apps/s_server.c:2245`), so its ClientHellos and HelloVerifyRequests carry it. Hirsel
-writes `{254, 255}` on the HelloVerifyRequest record and `{254, 253}` on every other
-record.
+Use RFC 6347 §4.1 for record framing. Accepted content types are
+ChangeCipherSpec (20), alert (21), handshake (22) and application data (23).
+A bad type, length or record version counts as `malformed` and discards
+the remainder of the datagram.
 
-**Epochs.** Epoch 0 carries the plaintext handshake. Epoch 1 is protected by the `dtls12`
-schedule's `Application` space: one sealer, issued with domain 0 and floor 0, and one opener.
-The endpoint seals with TLS-8's DTLS 1.2 rows: for AES-GCM it writes the record number
-`epoch ‖ seq` as the 8-byte explicit nonce, and `extra` is the 13 bytes
-`epoch ‖ seq ‖ type ‖ version ‖ plaintext length` (RFC 6347 §4.1.2.1, RFC 5246 §6.2.3.3).
-Record sequence numbers start at 0 in each epoch and increase by one per record sent, every
-retransmission included (RFC 6347 §4.2.4), so the sealer's counter is always increasing. The
-one exception is a `Cookie` server's HelloVerifyRequest and first ServerHello (DTLS-5
-Admission), which are epoch 0 and never sealed. A
-record in epoch 1 that arrives before the endpoint has epoch-1 keys or before the peer's
-ChangeCipherSpec (a Finished overtaking the ChangeCipherSpec) is held, at most `max_ahead`
-records counted with handshake fragments, and processed once the keys exist and that
-ChangeCipherSpec has arrived; past that it is discarded as `overflow` and
-retransmission recovers it. An epoch-1 record longer than a sealed 16,384-byte plaintext
-(16,384 + 8 + 16 = 16,408 bytes) is `tampered` and never held, so held records stay
-bounded by `max_ahead` times that size. A record in any other epoch is `stale_epoch`.
+The DTLS 1.2 record version is 0xFEFD. Before version selection, the server also accepts
+0xFEFF on an epoch-0 ClientHello and the client accepts it on epoch-0
+handshake records before processing ServerHello. This permits peers to use
+a version-flexible initial record header. Only the outgoing HelloVerifyRequest
+record uses 0xFEFF. DTLS-5 specifies the hello body versions.
 
-**Replay.** Record epoch 1 has a 64-record sliding window (RFC 6347 §4.1.2.6), as in dimpl's
-`ReplayWindow` (`src/window.rs`). A record whose number is in the window and already
-marked, or below it, is discarded as `replayed` before decryption. The window is updated only
-after the record authenticates. **Record epoch 0 keeps no replay window.** Its records cannot
-authenticate, so a window there would let one forged record numbered `2^48 − 1` push every
-later genuine epoch-0 record below the window and stall the handshake until `Timeout`.
-Instead an unauthenticated record number changes no state at all: handshake messages are
-deduplicated by `message_seq` and fragment range (DTLS-5 Fragmentation), a repeated
-ChangeCipherSpec is a no-op, and alerts follow Alerts below. Once the peer's
-ChangeCipherSpec has arrived, every epoch-0 record except a repeated ChangeCipherSpec is
-discarded as `stale_epoch`: nothing genuine can follow it in epoch 0, and acting on a forged
-one would let anyone on the path close the handshake with 10, or make the endpoint seal one
-alert for each 12-byte fragment of a datagram. After `Connected`, every
-epoch-0 record is discarded as `stale_epoch`; the only retransmission an endpoint answers
-then is the authenticated one in DTLS-5 Final flights.
+Epoch 0 carries the plaintext handshake. An unauthenticated record number
+cannot advance a replay window. Message sequence and fragment range
+identify repeated handshake messages. Epoch-0 application data is
+`malformed`. A repeated ChangeCipherSpec has no effect. After the peer's
+ChangeCipherSpec, it is the only epoch-0 record still accepted. All other epoch-0 records are
+`stale_epoch`. Once connected, every epoch-0 record is `stale_epoch`.
 
-**Invalid records.** A record that fails authentication is discarded as `tampered` and
-sends no alert (RFC 6347 §4.1.2.7). The association continues.
+Epoch 1 uses the TLS-8 DTLS 1.2 application space, domain and initial
+floor zero. Record numbers start at zero per epoch and increase on every
+transmission, including retransmissions, subject to DTLS-5 cookie numbering.
+For AES-GCM the sender uses the epoch and sequence as the explicit nonce.
+The authenticated fields follow RFC 6347 §4.1.2 and RFC 5246 §6.2.3.3.
 
-**Alerts.** A received authenticated (epoch-1) fatal alert (level 2), or a received
-authenticated `close_notify` (0), closes the endpoint as `PeerAlert(n)` or `PeerClosed`. A
-warning alert other than `close_notify` is ignored. Before the peer's ChangeCipherSpec has
-arrived (and thus before the peer's Finished verifies), a plaintext epoch-0 fatal alert or
-`close_notify` is counted in `early_alert` and dropped instead of closing, so an off-path
-sender cannot abort a handshake in progress; the handshake timer still ends a dead
-handshake. Once the peer's ChangeCipherSpec has arrived, any epoch-0 alert is discarded as
-`stale_epoch` and only authenticated epoch-1 alerts act. When the endpoint fails a handshake
-it queues one fatal alert record with the description the table in DTLS-5 gives, protected
-if epoch 1 is active, and closes as `SentAlert(n)`. `close` queues `close_notify` and closes
-as `Local`.
+An epoch-1 record arriving before the keys and peer ChangeCipherSpec are
+both available waits under `max_ahead`. Excess records count as `overflow`.
+A fragment longer than the TLS plaintext limit plus the largest explicit
+nonce and tag in DTLS-1 counts as `tampered` even before keys are available.
+The bound on held ciphertext fragment bytes is this maximum size times
+`max_ahead`. Records in any other epoch count as `stale_epoch`.
+
+For epoch 1, a record below the DTLS replay window or already marked in it
+counts as `replayed` before opening. Only authentication advances the
+window. Authentication failure counts as `tampered`, sends no alert and
+leaves the association open (RFC 6347 §§4.1.2.6–4.1.2.7).
+
+An authenticated fatal alert closes as `PeerAlert(n)`. Authenticated
+`close_notify` closes as `PeerClosed`. Other warnings have no effect.
+Before the peer's ChangeCipherSpec, a plaintext fatal alert or
+`close_notify` counts as `early_alert` and leaves the handshake running.
+Only authenticated alerts can close the association. Local `close` queues
+`close_notify` and closes as `Local`.
 
 ### DTLS-5: Handshake and flights
 
-**Flights.** The full handshake is RFC 6347 §4.2.4's six flights, with the optional
-cookie exchange as flights 1 and 2:
+#### Admission
 
-| flight | sender | messages |
-|---|---|---|
-| 1 | client | ClientHello |
-| 2 | server | HelloVerifyRequest (only under `Cookie`) |
-| 3 | client | ClientHello with the cookie (only under `Cookie`) |
-| 4 | server | ServerHello, Certificate, ServerKeyExchange, CertificateRequest, ServerHelloDone |
-| 5 | client | Certificate, ClientKeyExchange, CertificateVerify, ChangeCipherSpec, Finished |
-| 6 | server | ChangeCipherSpec, Finished |
+`Verified` authorizes the server to skip the cookie exchange only when the
+caller has already verified the source address, for example with an ICE
+connectivity check authenticated under the peer's credentials. For every
+unproven address, call `admit` before constructing an endpoint. It requires
+no identity, randomness or per-address state.
 
-**Message order.** Every message in the table is required, and each side accepts the
-peer's messages only in this order (RFC 5246 §7.3, §7.4.8, §7.4.9; RFC 6347 §4.2.4):
+Only the first record of the datagram can earn a reply. It must be an
+epoch-0 ClientHello with message sequence 0 or 1. Its first fragment must
+start at offset zero and include the complete cookie field.
 
-- **Server receives:** ClientHello (epoch 0); then Certificate, ClientKeyExchange,
-  CertificateVerify, ChangeCipherSpec (all epoch 0); then Finished in epoch 1.
-- **Client receives:** HelloVerifyRequest (only before any ServerHello, and only in answer
-  to a ClientHello), then ServerHello, Certificate, ServerKeyExchange, CertificateRequest,
-  ServerHelloDone (all epoch 0); then ChangeCipherSpec (epoch 0); then Finished in epoch 1.
-
-A handshake message whose type is not the next one this list expects, or a Finished in epoch
-0, is `unexpected_message` (10). A Finished in epoch 1 that arrives before the peer's
-ChangeCipherSpec is not refused: DTLS-4 Records holds it until that ChangeCipherSpec. A
-ChangeCipherSpec that arrives before the messages this list puts ahead of it is not refused
-either: it is discarded as `overflow` and the peer's retransmission brings it again, since
-plain reordering on UDP delivers it early (OpenSSL `ssl/record/rec_layer_d1.c` 649-657).
-This cannot skip CertificateVerify: the server derives no keys before one verifies, so a
-flight 5 without it never connects and ends in `Timeout`. In
-particular a non-empty client Certificate followed by anything other than
-ClientKeyExchange and then CertificateVerify is 10: CertificateVerify is the only proof
-that the peer holds the certificate's key, since a certificate and its fingerprint are
-public. An empty client Certificate (RFC 5246 §7.4.6 lets a client send one) is
-`bad_certificate` (42). A server flight 4 without ServerKeyExchange is 10. No message is
-optional, so the state machine holds no "skipped" branch. Retransmitted copies of messages
-already processed are recognised by `message_seq` before the order check and never fail it.
-
-**ClientHello.** The client sends `client_version` `{254, 253}`, a fresh 32-byte random
-drawn from `r`, an empty `session_id`, an empty cookie at first, `Config.suites` in order,
-null compression, and the extensions of DTLS-1. `use_srtp` lists `Config.srtp` in order with
-an empty MKI and is left out when `Config.srtp` is empty.
-
-**Versions.** The server reads a ClientHello's body `client_version`. `{254, 253}`, or a
-newer DTLS version (major 254, minor below 253), is answered as DTLS 1.2 (RFC 5246
-Appendix E.1: the server answers with the highest version both support). `{254, 255}` is a
-DTLS 1.0 client, and so is `{254, 254}` or any other value: each is `protocol_version` (70),
-since the only version both could share is unsupported here, as dimpl refuses it
-(`src/dtls12/server.rs:355`). The HelloVerifyRequest's `server_version` is `{254, 255}`
-(RFC 6347 §4.2.1 SHOULD; OpenSSL writes `DTLS1_VERSION` at `ssl/statem/statem_srvr.c:1896`,
-dimpl at `src/dtls12/server.rs:400`); a client accepts `{254, 255}` or `{254, 253}` there,
-as dimpl does (`src/dtls12/client.rs:422`). A ServerHello's `server_version` other than
-`{254, 253}` is 70.
-
-**Server choice.** The server picks the first entry of its own `suites` the client offered,
-the first of its own `groups` the client offered, and the first of its own `srtp` profiles
-the client offered. It fails with `handshake_failure` (40) when no suite or group is shared,
-when the client does not offer `extended_master_secret`, when the client's
-`signature_algorithms` lacks 0x0403 (the server's only signature), or when `Config.srtp` is
-non-empty and no profile is shared. It fails with `illegal_parameter` (47) when the client's `srtp_mki`
-is non-empty, or `use_srtp` lists no profile or an odd number of bytes. A ClientHello
-carrying `supported_versions` is answered as DTLS 1.2: the server ignores that extension and
-any `key_share` and replies with a 1.2 ServerHello (law `offered_13_negotiates_12`).
-
-**Server flight.** ServerHello carries the chosen suite, `use_srtp` with the one chosen
-profile and an empty MKI (RFC 5764 §4.1.1), `extended_master_secret`, `renegotiation_info`
-empty, and `ec_point_formats` with uncompressed only. Certificate carries the identity's one
-DER certificate. ServerKeyExchange carries the server's key share for the chosen group
-(`secret.key_share`) and the ECDSA signature, by `secret.sign(key, P256, r, ..)` then
-re-encoded as DER, over `client_random ‖ server_random ‖ 0x03 ‖ named_curve ‖ point length ‖
-point` (RFC 8422 §5.4). CertificateRequest lists `ecdsa_sign` (64) and signature algorithms
-0x0403 and 0x0503, with no certificate authorities.
-
-**Client flight.** The client checks the server's ServerHello (the suite, group and profile
-are ones it offered; `extended_master_secret` is present; `use_srtp` is present exactly when
-the client offered it; it fails with `illegal_parameter` otherwise, or `handshake_failure`
-for a missing EMS or a missing `use_srtp` (RFC 5764 §4.1.1 lets a server decline it, and
-this client then has no keys for media); a CertificateRequest whose algorithms lack 0x0403
-is also `handshake_failure`), takes the public key from the server's
-certificate (`std.x509_key`, below), verifies the ServerKeyExchange signature (a failure is
-`decrypt_error` (51)), creates its key share, sends its Certificate, ClientKeyExchange with
-its public point, CertificateVerify, ChangeCipherSpec and Finished. The server verifies the
-client's certificate signature over the transcript (`decrypt_error` on failure), its
-Finished (`decrypt_error`), and answers with flight 6.
-
-**Keys.** After ClientKeyExchange each side calls `schedule.dtls12(suite, side, 1, take
-share, peer point, client_random, server_random, Some(session_hash))`, where
-`session_hash` is the transcript hash through ClientKeyExchange (RFC 7627 §4). `finished`
-and `verify_finished` compute and check the Finished values. A delivered `Invalid` from
-`dtls12` (an invalid peer point) fails with `illegal_parameter`. A delivered `Issued` from
-the agreement registry fails with `handshake_failure` and surfaces as `Schedule(Issued)`.
-
-**Transcript.** The transcript is every handshake message sent and received from the
-ClientHello that the server answers with flight 4 onwards, excluding HelloVerifyRequest and
-the ClientHello before it (RFC 6347 §4.2.1). Each message enters it once, in DTLS form: its
-12-byte header with `fragment_offset` 0 and `fragment_length` equal to `length`, then its body,
-however it was fragmented on the wire (RFC 6347 §4.2.6). Retransmitted copies do not enter
-it again. The endpoint keeps the transcript bytes (CertificateVerify signs them raw, RFC 5246
-§7.4.8, and the hash depends on the suite chosen after ClientHello) and frees them at
-`Connected`. Its size is bounded by `3 × max_message`; a larger transcript fails with
-`handshake_failure`.
-
-**Fragmentation.** A handshake message longer than fits one datagram is split into fragments
-(RFC 6347 §4.2.3) that each fit, with the record header and, in epoch 1, the 16-byte tag
-counted, and under the AES-GCM suites the 8-byte explicit nonce too (TLS-8's DTLS 1.2
-rows; ChaCha20-Poly1305 has none). Several whole records go into one datagram while they fit
-`mtu`. On receipt each message is reassembled by `message_seq` from fragments in any order,
-overlapping or duplicated. A fragment whose `length` differs from an earlier fragment of
-the same message, whose range runs past `length`, or whose `length` exceeds `max_message`
-fails the handshake with `illegal_parameter`. A fragment of a message more than one ahead of
-the next expected one is held up to `max_ahead` fragments and then discarded as `overflow`.
-A fragment of a message already processed is a retransmission (below).
-
-**Timers.** A flight is retransmitted whole (RFC 6347 §4.2.4). The first transmission arms
-the retransmission timer at `start_rto_ns`. Each expiry resends the flight with fresh record
-numbers and doubles the timer, up to `max_rto_ns` (RFC 6347 §4.2.4.1). After `retries`
-retransmissions of one flight with no answer, the next expiry closes the endpoint as
-`Timeout`. Receiving any part of the peer's next flight stops the timer. A flight that was
-answered without being retransmitted resets the next flight's timer to `start_rto_ns`; a
-flight that needed a retransmission keeps the doubled value for the next flight (§4.2.4.1).
-`handshake_ns` after the first flight is sent (client), or after the first `receive` that
-keeps any part of a ClientHello (server), an endpoint still `Handshaking` closes as
-`Timeout`. A server that holds only fragments answers `poll` with `WakeAt` for that
-deadline, never `Idle`. There is no jitter: every
-time is a pure function of the inputs, so sim traces are exact.
-
-**Final flights.** The server sends the last flight (6). It keeps flight 6 after
-`Connected` until the endpoint is dropped or closed, and resends it once for each
-retransmitted client Finished that authenticates in epoch 1 under a record number it has not
-seen (§4.2.4). That is the only trigger. A retransmitted flight 5 spanning several records
-or datagrams carries one Finished, so it gets exactly one flight 6. Its epoch-0 part
-(Certificate, ClientKeyExchange, CertificateVerify, ChangeCipherSpec) is `stale_epoch`
-after `Connected` (DTLS-4 Replay) and triggers nothing, so no unauthenticated datagram
-makes the server seal or send. A replayed Finished record is `replayed` by the epoch-1
-window. The client, once it has flight 6, discards a retransmitted flight 4 as
-`stale_epoch`. A server that receives a retransmitted flight 3 while
-waiting for flight 5 resends flight 4. Every other retransmitted message is ignored.
-
-**Admission (cookies).** `server(.., Verified)` skips flights 2 and 3: the caller attests the
-peer address is proven, for example by an ICE connectivity check that carried
-`MESSAGE-INTEGRITY` under the peer's credentials ([RFC 8445](https://www.rfc-editor.org/rfc/rfc8445)).
-For an unproven address the caller runs **`admit(key, now, peer, datagram, mut out)` before it
-builds anything**. `admit` is a pure function: it takes no `Endpoint`, no `Identity` and no
-`Random`, and it keeps nothing, so a sender spoofing many source addresses makes the
-caller allocate nothing per address. It reads only the first record of `datagram`:
-
-- `Reply(n)`: the record is an epoch-0 handshake record holding a ClientHello fragment with
-  `fragment_offset` 0 that reaches at least through the cookie field, and the cookie is
-  empty or wrong. `admit` appends one HelloVerifyRequest datagram of `n` = 60 bytes to `out`
-  and the caller sends it to `peer`.
-- `Admitted`: the same, and the cookie is right. The caller builds
-  `server(take id, c, peer, Cookie(key))` and passes it the same datagram through `receive`.
-- `Discard`: anything else (not a ClientHello, a later fragment, a first fragment cut before
-  the cookie, malformed framing, an `out` without 60 bytes spare). Nothing is sent.
-
-The cookie is `HMAC-SHA256(key, bucket ‖ address bytes ‖ client_random)` (32 bytes,
-`std.hmac.sha256`), where `bucket` is the big-endian `u64` coarse time bucket
-`now / COOKIE_BUCKET_NS` (`COOKIE_BUCKET_NS` = 60 s) and the address bytes are the peer
-`Addr`'s family byte, address and big-endian port. A cookie is right when it equals the
-current bucket's value or (when `bucket > 0`) the previous bucket's value in constant time
-(`std.hmac.equal`), giving every cookie a 60–120 s validity window and refusing cookies from
-two buckets ago. A `Cookie` server checks the cookie again on the first ClientHello it
-receives: one that is not right is discarded as `malformed` and gets no reply, so a caller
-that skips `admit` never sends flight 4 to an unproven address.
-
-**A fragmented ClientHello.** The cookie field follows only the version, random and
-`session_id`, before the suites and extensions, so `admit` judges the first fragment alone, as
-OpenSSL's `DTLSv1_listen` does (`ssl/d1_lib.c:1015-1026`: "we only look at the first
-ClientHello fragment and require that the cookie must be contained within it"). The later
-fragments of a cookieless ClientHello are `Discard`; the client resends the whole message
-with the cookie. Once `admit` answers `Admitted`, the server endpoint exists and
-reassembles the rest of that ClientHello under DTLS-5 Fragmentation, so a large
-DTLS 1.3-style ClientHello still connects under `Cookie`.
-
-**No amplification.** The smallest datagram that earns a reply is 13 (record header) + 12
-(handshake header) + 2 (`client_version`) + 32 (random) + 1 (`session_id` length, 0) + 1
-(cookie length, 0) = 61 bytes. The reply is 13 + 12 + 2 (`server_version`) + 1 (cookie
-length) + 32 = 60 bytes, and `admit` answers at most one per datagram. The
-HelloVerifyRequest takes its record sequence number from the ClientHello record it answers
-(RFC 6347 §4.2.1), since `admit` keeps no counter, and its `message_seq` is 0. The
-ServerHello and the rest of flight 4 take the cookie ClientHello's record sequence number for
-their first record and continue from its `message_seq` (1). After that the
-server's record numbers continue from the copied one, and its message numbers from 1. A
-ClientHello whose `message_seq` is above 1 is `Discard`, as in OpenSSL
-(`ssl/d1_lib.c:1009-1013`): a first ClientHello is 0 and its cookie copy 1, and admitting
-`0xFFFF` would push flight 4's numbering past 16 bits.
-
-**Deviations in the cookie.** dimpl binds the cookie to the client random only
-(`src/dtls12/server.rs:1217`); binding the address and time bucket too means a cookie seen
-on one path or from an earlier lease cannot admit a ClientHello from another address or
-after two 60 s buckets. RFC 6347 §4.2.1 says the cookie SHOULD also cover the version,
-`session_id`, cipher suites and compression methods; this one does not, which is harmless
-here because the transcript starts at the cookie ClientHello, so a client that changes those
-fields after the cookie only negotiates on its own second ClientHello. Rotating the key
-immediately invalidates even in-window cookies: the caller passes a new key to `admit` and
-`server`.
-
-**Failures.** Each handshake failure sends one fatal alert and closes as `SentAlert(n)`:
-
-| failure | alert |
+| Result | Caller action |
 |---|---|
-| no shared suite or group, no EMS, no shared SRTP profile, `use_srtp` offered but not answered, no 0x0403 in the peer's `signature_algorithms` or CertificateRequest, transcript too large | `handshake_failure` (40) |
-| malformed or contradictory message, non-empty MKI, invalid peer point, fragment inconsistency, an answered extension that was not offered | `illegal_parameter` (47) |
-| a message out of the order in Message order, including a skipped CertificateVerify or ServerKeyExchange and a Finished in epoch 0 | `unexpected_message` (10) |
-| peer certificate missing, empty or not P-256/P-384 ECDSA, or fingerprint mismatch | `bad_certificate` (42) |
-| a signature or Finished that does not verify, including a CertificateVerify by a key other than the certificate's | `decrypt_error` (51) |
-| a ClientHello `client_version` older than DTLS 1.2, or a ServerHello version other than DTLS 1.2 | `protocol_version` (70) |
+| `Reply(n)` | An absent or invalid cookie earns one HelloVerifyRequest. Send the appended bytes to the source address. |
+| `Admitted` | Construct a `Cookie(key)` server and pass the same datagram to `receive`. The endpoint reassembles the remaining fragments. |
+| `Discard` | Send nothing. This includes malformed framing, later or insufficient first fragments and insufficient reply space. |
+
+Admission never amplifies a datagram. The shortest eligible request occupies
+61 bytes. The reply occupies 60 bytes, copies the request's record sequence
+and has message sequence zero. Flight 4 starts at the cookie ClientHello's
+record and message sequence numbers and continues from them.
+
+The cookie is HMAC-SHA256 over the big-endian u64 bucket, address family,
+address, big-endian port and client random, in that order. The bucket is
+`now / COOKIE_BUCKET_NS`. The verifier uses constant-time digest equality
+over the buckets allowed by the cookie age policy, excluding negative
+buckets. Rotating the key for both `admit` and `server` invalidates cookies
+issued under the prior key. A `Cookie` server independently checks its first
+ClientHello. A failed check counts as `malformed` and earns no reply.
+
+RFC 6347 §4.2.1 recommends also binding the version, session ID, suites and
+compression methods. Hirsel binds the address, time bucket and random so
+admission can process a first fragment through the cookie field. Negotiation
+and the transcript use the ClientHello that passes admission.
+
+#### Negotiation
+
+The client's initial ClientHello has body version 0xFEFD, a fresh hello
+random, empty session ID and cookie, null compression, and the DTLS-1
+extensions. It offers the configured preferences in order. A nonempty
+`srtp` list adds `use_srtp` with an empty MKI.
+
+The server accepts a ClientHello body with major 254 and minor at most
+253, including an offer carrying `supported_versions` and `key_share`.
+It ignores those two extensions and selects DTLS 1.2. ServerHello must
+carry 0xFEFD. HelloVerifyRequest carries 0xFEFF as recommended by RFC 6347
+§4.2.1. The client accepts either 0xFEFF or 0xFEFD in that message.
+
+The server selects the first shared entry in each of its configured
+nonempty preference lists. ServerHello carries the selected suite, EMS, empty
+`renegotiation_info`, uncompressed point format and, when negotiated,
+one SRTP profile with an empty MKI. If the client offered SRTP it requires
+the server to select a profile. RFC 5764 §4.1.1 permits the server to
+decline, but that would leave the client without media keys.
+
+#### Required messages
+
+RFC 6347 §4.2.4 defines the flights and RFC 5246 §§7.3–7.4 defines message
+order. The cookie exchange is optional only under the admission rule.
+HelloVerifyRequest must answer a ClientHello before ServerHello. The
+server's handshake flight requires ServerHello, Certificate, ServerKeyExchange,
+CertificateRequest and ServerHelloDone in that order. Each side sends its
+identity's single DER certificate. CertificateRequest asks for `ecdsa_sign`
+(64), lists 0x0403 and 0x0503 and names no certificate authorities.
+
+The client's final flight requires Certificate, ClientKeyExchange and
+CertificateVerify before ChangeCipherSpec and Finished. The server's
+final flight requires ChangeCipherSpec and Finished. Only Finished is in
+epoch 1. The client checks the selected suite, group and profile against its
+offer and verifies the signed ServerKeyExchange. The server requires a
+nonempty client certificate and verifies CertificateVerify before deriving
+keys. Both sides verify Finished.
+
+The session hash ends at ClientKeyExchange (RFC 7627 §§3–4). Use RFC 6347
+§§4.2.1 and 4.2.6 for the first transcript message, canonical fragment
+headers and duplicate exclusion. The transcript budget in DTLS-2 bounds
+the canonical transcript.
+
+Pack whole records into a datagram while they fit `mtu`. RFC 6347 §4.2.3
+governs fragmentation and reassembly. Count the record header, tag and any
+explicit nonce against the datagram limit. Reassembly accepts reordered,
+overlapping and duplicate fragments. Inconsistent fragments, ranges beyond
+the declared body or a body larger than `max_message` fail the handshake.
+Fragments more than one message ahead share `max_ahead` with held records.
+Excess fragments count as `overflow`. Already processed message sequences
+are retransmissions and do not fail the order check.
+
+A premature ChangeCipherSpec counts as `overflow`, allowing retransmission
+to recover from reordering. An early protected Finished follows DTLS-4.
+Neither can substitute for a missing CertificateVerify. A flight ending
+without proof of possession cannot connect and times out in the absence
+of further messages.
+
+#### Retransmission and deadlines
+
+The first flight starts with `start_rto_ns`. Each expiry resends the whole
+flight with fresh record numbers and doubles the interval up to `max_rto_ns`.
+After `retries` unanswered retransmissions, the next expiry closes as
+`Timeout`. Any part of the next peer flight stops the retransmission timer.
+RFC 6347 §4.2.4 keeps the timer running on partial reads. Hirsel uses
+the absolute handshake deadline to bound the wait for the rest.
+An answer without retransmission resets the next flight's interval to
+`start_rto_ns`. Otherwise the next flight keeps the backed-off interval.
+Timers have no jitter.
+
+The absolute `handshake_ns` deadline starts with the client's first flight
+or the server's first retained ClientHello fragment. Even a server holding
+only fragments returns `WakeAt` for that deadline. An endpoint still
+`Handshaking` at expiry closes as `Timeout`, including while awaiting pins.
+
+Until close or drop, the connected server resends its final flight exactly
+once for each retransmitted client Finished that authenticates with a fresh
+epoch-1 record number. No other input triggers this response. A server
+waiting for flight 5 resends flight 4 on a retransmitted flight 3. Other
+retransmitted messages are ignored, subject to the DTLS-4 discard rules.
+
+#### Fatal alerts
+
+A handshake failure queues one fatal alert, protected when epoch 1 is
+active, and closes as `SentAlert(n)`. DTLS-8 maps failures from TLS-8.
+The profile groups an unsolicited ServerHello extension with other invalid
+selections under alert 47. RFC 5246 §7.4.1.4 prescribes alert 110.
+
+| Alert | Condition |
+|---|---|
+| `unexpected_message` (10) | A message out of the required order, including a skipped ServerKeyExchange or CertificateVerify, or Finished in epoch 0 |
+| `handshake_failure` (40) | No shared suite, group or required SRTP profile, an unanswered SRTP offer, missing EMS, no 0x0403 in the peer's signature algorithms or CertificateRequest, or transcript budget exceeded |
+| `bad_certificate` (42) | Missing or empty peer certificate, unsupported leaf key, or pin mismatch |
+| `illegal_parameter` (47) | Malformed or contradictory message, nonempty MKI, empty or odd-length SRTP profile vector, an unoffered selection or extension, invalid peer point, or fragment inconsistency or size violation |
+| `decrypt_error` (51) | Handshake signature or Finished verification failed |
+| `protocol_version` (70) | ClientHello or ServerHello body version outside the accepted range for that message |
 
 ### DTLS-6: Discards
 
-Every datagram or record the endpoint drops without failing is counted in `discards(e)`:
-`malformed` (framing), `replayed` (window), `tampered` (authentication), `stale_epoch`
-(an epoch it holds no keys for and cannot hold), `overflow` (the `max_ahead` bound), and
-`early_alert` (plaintext epoch-0 fatal alert or `close_notify` before the peer's
-ChangeCipherSpec). A dropped datagram never changes any other state. These counts are the
-observable cost of noise and attack traffic; nothing is dropped silently.
+`discards(e)` counts each dropped datagram or record. A drop changes no
+other state. DTLS-4 and DTLS-5 specify when to drop the rest of a datagram
+or wait for retransmission.
+
+| Counter | Cause |
+|---|---|
+| `malformed` | Invalid framing, unexpected plaintext application data or failed endpoint admission |
+| `replayed` | Duplicate or too-old protected record |
+| `tampered` | Failed record authentication or oversized protected fragment |
+| `stale_epoch` | Epoch the endpoint can neither process nor hold |
+| `overflow` | Shared ahead limit reached or premature ChangeCipherSpec |
+| `early_alert` | Plaintext fatal alert or close notification before peer ChangeCipherSpec |
 
 ### DTLS-7: Certificates, fingerprints and roles
 
-**Identity.** `identity(take key, take certificate, r)` pairs a P-256 signing key (policy
-`sign(p256)`, from `secret.p256_key`) with its DER certificate, as
-[`std.x509_build.self_signed_p256`](../../core/std/api/x509_build.md) makes it. It checks
-that the certificate's subject public key is the key's point (by signing a fixed message
-with `secret.sign(key, P256, r, ..)`, which needs the `Random`, and verifying with
-`p256.verify` against the certificate's key) and is `Config` otherwise; a `sign` error maps
-as DTLS-8's table gives it.
+`identity` requires a `sign(p256)` key and a DER certificate with that
+public point. It uses the caller's `Random` to check possession and returns
+`Config` on mismatch. DTLS-8 maps signing errors.
+[`std.x509_build.self_signed_p256`](../../core/std/api/x509_build.md)
+can supply the certificate. `share_identity` grants the same signing
+authority and certificate to another endpoint without signing again.
+Dropping either identity leaves the other usable.
 
-**One certificate, many endpoints.** `client` and `server` take an `Identity`, so each
-endpoint holds one. `share_identity(i)` makes another `Identity` for the same key and
-certificate, through `secret.share` on the key ([TLS-5](tls.md#tls-5-secrets)) and a copy
-of the certificate bytes, without signing again. A server that answers many peers under one
-certificate (one `a=fingerprint` in all its SDP) builds one `Identity` once and shares it
-per admitted peer. Sharing grants no new use: the key keeps its `sign(p256)` policy, and
-dropping one endpoint's identity leaves the others working. The
-endpoint never validates a certificate chain, name or validity period: in this model the
-peer is authenticated by the fingerprint that the signalling channel carried
-([RFC 8122 §6.2](https://www.rfc-editor.org/rfc/rfc8122#section-6.2)).
+The peer identity is the leaf key extracted by `std.x509_key` and pinned
+through signalling. The endpoint does not validate chains, names or
+validity periods. `fingerprint(i, h)` hashes the entire DER certificate
+with the chosen hash. `fingerprint_text` appends the RFC 8122 §5 attribute
+value using `sha-256`, `sha-384` or `sha-512` and uppercase hex pairs.
+`parse_fingerprint` takes the value after `fingerprint:`. It accepts
+either case in the name and digits and returns `Fingerprint` on any other
+hash, malformed pair or incorrect digest length.
 
-**Reading a certificate's key.** `std.x509_key` extracts the leaf's public key for the
-configured DTLS identity profile.
+`expect` accepts the signalling pins once, before or after the handshake
+messages arrive. A second call returns `Fingerprint`. When both pins and
+the peer certificate are available, the first `receive` or `poll` compares
+them. Any matching digest in the supplied list suffices. RFC 8122 §5.1
+selects fingerprints made with the most preferred offered hash. A caller
+applying that SDP rule passes the selected set to `expect`. A mismatch
+causes the DTLS-5 certificate alert. While waiting for pins the endpoint
+stays `Handshaking` and answers retransmissions under the DTLS-5 deadline.
 
-**Fingerprints.** `fingerprint(i, h)` returns the observed leaf certificate digest, the hash `h` over its whole DER. `fingerprint_text(f, mut out)` appends RFC 8122 §5's form:
-`sha-256`, `sha-384` or `sha-512`, a space, and the digest as uppercase hexadecimal byte
-pairs separated by colons. `parse_fingerprint(text)` reads the same form after the
-`fingerprint:` attribute name: the hash name case-insensitively, the hex in either case (a
-reader is liberal; RFC 8122's grammar requires uppercase on output), and refuses any other
-hash name, a digest of the wrong length, or malformed pairs as `Fingerprint`. SHA-1 and
-SHA-224, though in RFC 8122's registry, are refused: no current peer offers only those.
+`negotiate_setup` returns the **offerer's** side. The active peer is the
+client. RFC 5763 §5 requires an actpass offer. The helper also resolves
+complementary fixed roles under RFC 4145 §4.1.
 
-**Pinning.** `expect(mut e, take fingerprints)` supplies the expected peer leaf certificate digests from signaling;
-any one matching suffices (RFC 8122 §5 allows several). It may be called before the
-handshake or after it has completed, because an answer can outrace signalling (RFC 8122
-§6.2). Until it has been called, a completed handshake stays `Handshaking`: no application
-data is delivered, `take_srtp` is `NotConnected`, and the endpoint keeps answering
-retransmissions. The `handshake_ns` deadline (DTLS-5 Timers) still runs while it waits: an
-endpoint whose `expect` has not come by then closes as `Timeout`. When the peer's certificate is known and fingerprints are given, the first
-`receive` or `poll` compares them. A mismatch fails with `bad_certificate` (42), as RFC 8122
-§6.2 requires of both sides. A second `expect` is `Fingerprint`. Fingerprints and the peer
-certificate are public data; the comparison need not be constant time.
-
-**Roles.** `negotiate_setup(offer, answer)` applies the SDP `setup` rule
-([RFC 5763 §5](https://www.rfc-editor.org/rfc/rfc5763#section-5), RFC 8122 §6.2) and
-answers the **offerer's** DTLS side. The `active` endpoint is the DTLS client.
-
-| offer | answer | offerer is |
+| Offer | Answer | Result |
 |---|---|---|
-| `ActPass` | `Active` | `Server` |
-| `ActPass` | `Passive` | `Client` |
-| `Active` | `Passive` | `Client` |
-| `Passive` | `Active` | `Server` |
-| anything else (`ActPass` in an answer, two equal roles) | | `Setup` error |
-
-The answerer's side is the other one. The caller passes the side to `client` or `server`.
-Neither package reads SDP: the caller extracts `a=setup` and `a=fingerprint` and passes them
-here.
+| `ActPass` or `Passive` | `Active` | `Server` |
+| `ActPass` or `Active` | `Passive` | `Client` |
+| Any other pairing | | `Setup` error |
 
 ### DTLS-8: Keys, randomness and revocation
 
-**The exporter.** `take_srtp(mut e)` is defined once the endpoint is `Connected` and
-negotiated a profile. It calls TLS-8's `schedule.srtp(s, profile)` on the endpoint's `dtls12`
-schedule and gives the caller the SRTP schedule, whose sending keys are this side's and
-receiving keys the peer's (RFC 5764 §4.2). A second call is `Taken`, from TLS-8's `Issued`.
-An endpoint that negotiated no profile answers `NoSrtp`. `srtp_profile(e)` names the profile.
+`take_srtp` requires `Connected` and a negotiated profile. It returns
+`NotConnected` while handshaking or `NoSrtp` when connected without SRTP.
+`srtp_profile` identifies the negotiated profile. The only key material
+the endpoint releases is one move-only SRTP schedule from the RFC 5764
+§4.2 exporter. The local half sends and the peer's half receives.
 
-**Nothing leaks.** The endpoint holds its share, schedule, sealer and opener for its whole
-life, and no operation returns a sealer, an opener or a `dtls12` schedule. The only key
-material that leaves is the SRTP schedule from `take_srtp`, which is itself move-only.
+Dropping the endpoint ends all authority to seal or open DTLS records
+under this association. An exported media session has its own lifetime
+(SRTP-5). Drop both to revoke DTLS and SRTP synchronously.
 
-**Revocation.** Dropping the `Endpoint` drops its schedule, sealer and opener, after which
-nothing can seal or open a record of that association. Dropping an SRTP `Session` (SRTP-2)
-does the same for media. A caller that must stop forwarding synchronously therefore drops
-both objects, and the drop is the fence: there is no other handle to stop. TLS-8 sealers and
-openers keep working after their schedule drops, which is why neither package ever hands one
-out.
+The endpoint draws the hello random, ephemeral key share and ECDSA signing
+randomness from the caller's `Random` on each call that needs them. The
+identity key and signing randomness must have matching host or virtual
+provenance. In simulation each endpoint needs its own stream. Repeating
+an agreement on the same side can cause TLS-8 to refuse the second issue.
 
-**Randomness.** Every draw (the hello random, `key_share`, ECDSA `sign`) uses the `r` the
-caller passes. Under TLS-8, `sign(P256)` of a key drawn from a host `Random` with a virtual
-`Random` is `Denied`, so an endpoint is passed the same kind of `Random` its identity key was
-made with: host keys with host randomness, simulated keys with a virtual stream. A mismatch
-fails the handshake with `handshake_failure` and surfaces as `Key(Denied)`. Under simulation
-each endpoint needs its own stream: two same-side handshakes that draw the same seed agree on
-the same value, and TLS-8's agreement registry refuses the second with `Issued`.
-
-**Errors from the layers below.**
-
-| below | value | Endpoint outcome |
-|---|---|---|
-| `secret.key_share`, `secret.sign` | `Capacity(c)` | `Capacity(c)` from the call that started the flight; the flight is not sent and the endpoint stays usable, so the next `poll` retries |
-| `secret.sign` | `Denied`, `Invalid` | fatal `Key(..)`, alert 40 |
-| `schedule.dtls12` | `Invalid` delivered | fatal, alert 47 |
-| `schedule.dtls12` | `Issued` delivered | fatal `Schedule(Issued)`, alert 40 |
-| `schedule.*` | `Capacity(c)` before issue | `Capacity(c)`; retried at the next call |
-| `schedule.srtp` | `Issued` | `Taken` |
-| `packet.seal` | `Range` (2^48 records in epoch 1) | fatal `Packet(Range)`, closes with `close_notify` |
-| `packet.seal` | `Capacity(c)` | `Capacity(c)`, record not sent |
-| `packet.open` | `Tampered`, `Range` | discard, `tampered` |
-| `packet.seal` | `Reused`, `TooLong` | cannot happen: the endpoint numbers records itself and splits at `mtu` |
+| TLS-8 result | Endpoint outcome |
+|---|---|
+| Key share or signing `Capacity(c)` | Return `Capacity(c)`, send none of the flight and retry on the next poll |
+| Signing `Denied` (including mismatched randomness) or `Invalid` | Fatal `Key(..)`, alert 40 |
+| DTLS schedule `Invalid` | Fatal, alert 47 |
+| DTLS schedule `Issued` | Fatal `Schedule(Issued)`, alert 40 |
+| Schedule `Capacity(c)` before issue | Return `Capacity(c)` and retry on the next call |
+| SRTP exporter `Issued` | Return `Taken` |
+| Record seal `Range` at epoch-1 sequence exhaustion | Fatal `Packet(Range)`, close with `close_notify` |
+| Record seal `Capacity(c)` | Return `Capacity(c)` without sending the record |
+| Record open `Tampered` or `Range` | Count `tampered` |
+| Record seal `Reused` or `TooLong` | Unreachable for records numbered and split by the endpoint |
 
 ### DTLS-9: What the caller does
 
-The caller owns the socket and the clock, demultiplexes datagrams by first byte, decides
-when to construct the endpoint (after ICE selects a path, or at once for an offerer that must
-listen first), runs `admit` on each datagram from an unproven address and builds a server
-only on `Admitted`, passes the setup side and the fingerprints from signalling, calls `poll` until
-`Idle` or `WakeAt` after every `receive`, and polls again at `WakeAt`. Once `Connected`, it
-calls `take_srtp` and builds an SRTP `Session`. Lifetime limits beyond the handshake (rekey)
-require a new endpoint for a new association.
+The caller owns the socket and clock, classifies shared-port datagrams by
+first byte ([RTC-3](webrtc.md#rtc-3-peersession)), and chooses when to
+construct the endpoint subject to DTLS-5 admission. DTLS validates records
+after routing. The caller extracts SDP setup and fingerprints, uses DTLS-7
+to choose `client` or `server`, and supplies the pins. After each
+`receive`, poll until `Idle` or `WakeAt`, then poll at the requested time.
+For media, take the exporter after connection and pass it to SRTP-2.
+Rekeying requires a new association.
 
 ## SRTP
 
 ### SRTP-1: Scope
 
-One `Session` protects and unprotects the RTP and RTCP of one association, under one
-TLS-8 SRTP schedule per direction. It supports `AEAD_AES_128_GCM` and `AEAD_AES_256_GCM`
-(RFC 7714) and `AES_CM_128_HMAC_SHA1_80` (RFC 3711), TLS-8's `SrtpProfile`. The keys come
-from `dtls.take_srtp` (both directions in one schedule) or from two TLS-8 imports (one
-`srtp_import(send)` and one `srtp_import(receive)`), for keys signalled another way. No MKI,
-no key derivation rate other than 0, no `AES_CM_128_HMAC_SHA1_32`, no NULL cipher.
+A `Session` protects and opens one association's RTP and RTCP. It accepts
+`AEAD_AES_128_GCM`, `AEAD_AES_256_GCM` and `AES_CM_128_HMAC_SHA1_80`.
+The profile uses an empty MKI and key derivation rate zero. The short
+HMAC-SHA1 tag profile and NULL cipher are outside the profile.
 
 ### SRTP-2: Types
 
@@ -576,7 +453,7 @@ pub type SrtpError = Discarded(Discard) | Reused | Exhausted | Streams | Retired
 pub type Limits { send_streams: u32, receive_streams: u32, ended_streams: u32 }
 pub type Opened { length: u64, ssrc: u32, index: u64 }
 
-pub opaque type Session                 // holds TLS-8 sealers and openers; move-only
+pub opaque type Session
 
 pub fn session(take s: schedule.Schedule, p: schedule.SrtpProfile, l: Limits) -> Result[Session, SrtpError]
 pub fn session_pair(take send: schedule.Schedule, take receive: schedule.Schedule, p: schedule.SrtpProfile, l: Limits) -> Result[Session, SrtpError]
@@ -592,170 +469,124 @@ pub fn unprotect_rtcp(mut s: Session, mut buf: Bytes) -> Result[u64, SrtpError]
 pub fn tag_room(p: schedule.SrtpProfile) -> u64
 ```
 
-`session` takes a schedule holding both directions (from `take_srtp`); `session_pair` takes
-a `send` import and a `receive` import of the same profile. A schedule of the wrong
-direction or profile is `Direction`. The send and receive keys differ. Under DTLS-SRTP they
-always do: they are the client's and the server's halves of the exporter. Under imports they
-are two separately issued secrets, and that they differ is the caller's obligation: two
-independently designated secrets can hold the same bytes, and `session_pair` does not
-compare them, because an equality probe on key material would be a key oracle. Nothing in a
-`Session` lets a received packet's
-context serve sending, or the reverse.
+`session` takes the DTLS-8 bidirectional schedule. `session_pair` takes
+one TLS-8 send import and one receive import of the same profile. A wrong
+direction or profile is `Direction`. The caller must import distinct
+sending and receiving keys. The package provides no key-equality probe
+and neither direction authorizes the other.
 
 ### SRTP-3: Streams, ROC and sending
 
-**Send streams.** Each SSRC a session sends on has a sealer for `Rtp` and one for `Rtcp`,
-issued from the schedule at the SSRC's first packet (TLS-8 domain = SSRC), plus its highest
-sent index, ROC and SRTCP index. At most `send_streams` SSRCs exist at once; one more is
-`Streams`, before issue. `end_send(ssrc)` frees the stream's sealers but keeps the SSRC
-marked: TLS-8 never issues a domain twice with the same sending schedule, so a later packet on an ended
-SSRC is `Retired`. A sender that needs a new stream uses a new SSRC.
+A sending SSRC has independent RTP and RTCP indices under its TLS-8
+domain. A new SSRC exceeding `send_streams` returns `Streams` before
+issue. `end_send` frees the slot and retires that SSRC for the sending
+schedule's lifetime. Reuse returns `Retired`.
 
-**Starting a send stream.** `send_from(ssrc, roc, seq, srtcp)` places a stream before its
-first packet: the first RTP packet is estimated against `2^16 × roc + seq` and may equal it
-(the `Rtp` sealer is issued with that index as its TLS-8 `floor`), and the first SRTCP index
-is `srtcp` (the `Rtcp` sealer's floor), which must be below `2^31`. Without it a stream
-starts at ROC 0 with `s_l` equal to its first SEQ, and SRTCP index 0. `send_from` on an SSRC
-that has already sent, or has ended, is `Retired`: a start can never lower a floor.
+`send_from(ssrc, roc, seq, srtcp)` sets the initial RTP estimate and floor
+to `2^16 × roc + seq`. The first packet may use that index. The first
+SRTCP index is `srtcp`, which must fit 31 bits. With no explicit start,
+RTP begins at ROC zero with its first sequence number and SRTCP at index
+zero. Starting an already used or ended SSRC returns `Retired`.
 
-**Sending index.** SRTP calls `rtp.seq.estimate` ([RTP-2](rtp.md#rtp-2-extended-sequence-numbers))
-with the highest sent index and the wire SEQ. `Before` maps to `Reused` and `Beyond`
-maps to `Exhausted`. The sealer refuses an index at or below the highest index it sealed (TLS-8
-sender ownership), so `protect_rtp` of an index at or below the highest sent is `Reused`
-before issue, with `buf` unchanged and no counter consumed. This is a real constraint on
-callers:
+[RTP-2](rtp.md#rtp-2-extended-sequence-numbers) owns the extended index
+estimate against the highest sent index (RFC 3711 §3.3.1 and Appendix A).
+On send, `Before` is `Reused`
+and `Beyond` is `Exhausted`. Every seal after the first requires an index
+above the highest sent. Otherwise `Reused` leaves the buffer and counter
+unchanged. Resending on the original SSRC uses the already protected
+bytes. [RTP-11](rtp.md#rtp-11-stream-rewriting-and-layer-switching)
+owns late-packet mapping and the negotiated RTX-or-drop rule.
 
-- A forwarder preserves the packet's mapped media sequence number in source order (RTP-11).
-  For Late(index, ts), send an RFC 4588 repair only if RTX was negotiated for that format.
-  Use the low 16 bits of index as OSN, the mapped timestamp and marker, and the RTX SSRC,
-  payload type and next RTX sequence number. Otherwise drop the packet. Never allocate a new
-  media sequence number to a late packet.
-- A retransmission on the original SSRC resends the bytes already protected (TLS-8: a
-  protocol never seals the same number twice); a retransmission that must be sealed again goes
-  on a separate retransmission SSRC with its own sequence (RFC 4588).
+`protect_rtp` uses the RFC 3550 header boundary, including CSRCs and header
+extensions. A truncated header or version other than 2 returns
+`Discarded(Malformed)` with the buffer unchanged. The header stays clear
+and authenticated. RFC 3711 §§3.1 and 4.2 and RFC 7714 §8 govern payload
+and padding protection, ROC authentication and the tag. The call requires
+`tag_room(p)` spare bytes (16 for AEAD, 10 for CM) or returns `Short`
+before issue. Success returns the protected length.
 
-The index `2^48 − 1` seals, and the next is `Exhausted`: the session must be replaced
-(RFC 7714 §8.4). Nothing wraps.
+`protect_rtp_into` takes the SSRC and sequence number from `header`.
+It appends that header, the ciphertext of `src[from..]` and the tag to
+`dst` and returns the number of bytes appended. Callers can share the
+source payload across sessions without copying it before encryption.
 
-**Protecting RTP.** `protect_rtp(mut s, mut buf)` parses the header: version 2, then
-`12 + 4 × CC` bytes, then, when X is set, the 4-byte extension header and `4 × length` bytes.
-A header that runs past `buf`, or a version other than 2, is `Malformed` with `buf`
-unchanged. The whole header, extension included, is authenticated and not encrypted; the
-payload and any padding (inside the payload, RFC 3711 §3.1) are encrypted. For AEAD, `seal`
-with `aad_at = 0`, `at` = header length, empty `extra`. For CM, `extra` is the 4-byte ROC
-(RFC 3711 §4.2). The tag (16 or 10 bytes) is appended to `buf`; `buf` must have
-`tag_room(p)` bytes spare, or it is `Short` before issue. The result is the protected length.
+`protect_rtcp` takes the sender SSRC from the first RTCP header. A compound
+shorter than eight bytes or with version other than 2 is `Discarded(Malformed)`.
+The sender always encrypts (`E = 1`). RFC 3711 §3.4 and RFC 7714 §9.2
+define the two trailer layouts and their authenticated fields. The call needs
+`tag_room(p) + 4` spare bytes and advances the SRTCP index on success.
+The last 48-bit RTP index and last 31-bit SRTCP index each seal once.
+The next index returns `Exhausted`.
 
-**Fan-out.** `protect_rtp_into(mut s, header, src, from, mut dst)` appends `header` to `dst`,
-then the ciphertext of `src[from..]` and the tag, through TLS-8's `seal_into`, and answers
-the bytes appended. The SSRC and sequence come from `header`. One shared payload is
-encrypted once per receiving session without being copied first.
-
-**Protecting RTCP.** `protect_rtcp(mut s, mut buf)` reads the sender SSRC at bytes 4..7 of
-the first RTCP packet (a compound shorter than 8 bytes, or version other than 2, is
-`Malformed`). It uses and then increments that stream's SRTCP index, starting at 0 or at
-`send_from`'s `srtcp`, and always encrypts (`E = 1`). Under AEAD the first 8 bytes followed
-by `E ‖ index` form the AAD, and `E ‖ index` follows the tag on the wire (RFC 7714 §9).
-Under CM it seals with the first 8 bytes as AAD and `extra` = `E ‖ index`, then moves the
-10-byte tag 4 bytes on and
-writes `E ‖ index` before it (RFC 3711 §3.4). `buf` must have `tag_room(p) + 4` spare.
-Index `2^31 − 1` seals and the next is `Exhausted`. Nothing wraps.
+On an established stream, `protect_rtp`, `protect_rtp_into`,
+`unprotect_rtp`, `protect_rtcp` and `unprotect_rtcp` allocate nothing.
 
 ### SRTP-4: Receiving, ROC estimation and replay
 
-**Receive streams.** A receive stream is keyed by SSRC and holds ROC, `s_l` (highest
-wire SEQ of the highest authenticated RTP index) and a replay window of 128 indices for RTP, plus a 128-entry window for
-the SRTCP index. Openers are stateless (TLS-8), so the session holds one `Rtp` and one
-`Rtcp` opener. A packet on an unknown SSRC is authenticated first, with ROC 0 and `s_l` =
-its SEQ (RFC 3711 §3.3.1), or with the values `receive_from` set; only a packet that
-authenticates creates the stream. When `receive_streams` streams exist, an authenticated
-packet on a new SSRC is `Streams` and creates nothing. `receive_from(ssrc, roc, seq, srtcp)`
-places a stream before its first packet (RTP estimated against `2^16 × roc + seq`, SRTCP
-window starting at `srtcp`); on an SSRC that has a live stream or a kept entry (below) it is
-`Retired`, so it can never lower a replay floor.
+Each receiving SSRC has separate RTP and SRTCP replay windows of the
+SRTP replay width in DTLS-2. Without an explicit start the first RTP
+estimate uses ROC zero and the packet's sequence number. An unknown SSRC
+claims a live slot only after authentication. If `receive_streams` is
+full, an authenticated packet on a new SSRC returns `Streams` without
+creating a stream.
 
-**Ending a receive stream.** `end_receive(ssrc)` frees the stream's windows but keeps, for
-that SSRC, the highest authenticated RTP index and the highest authenticated SRTCP index:
-the same key still opens every packet ever recorded on it, so forgetting them would let a
-recorded packet authenticate and be delivered again (RFC 3711 §3.3.2). A later RTP packet
-whose estimate against the kept index is at or below it, or a later SRTCP packet whose index
-is at or below its kept index, is `TooOld`. One above authenticates first and then resumes
-the stream: both windows start empty and both kept indices stay as floors. Until a packet of
-a kind authenticates on the resumed stream, that kind is estimated and checked against its
-kept index; an RTP packet that authenticates sets the ROC its estimate gave. Whichever kind
-resumed it, an RTP index at or below the kept RTP index and an SRTCP index at or below the
-kept SRTCP index remain `TooOld`, though they lie inside the new windows. If
-`receive_streams` streams exist, that packet is `Streams` and the entry is unchanged. A kept
-entry lasts as long as the session: a resume does not free it, and ending that SSRC again
-raises its two indices. At most `ended_streams` entries exist; an `end_receive` of an SSRC
-without one, beyond that, is `Streams` and leaves the stream open, windows and all, so the
-bound never costs replay protection.
+`receive_from` seeds the RTP estimate and initial floor with
+`2^16 × roc + seq` and sets the SRTCP floor to `srtcp`. A live or
+retained SSRC returns `Retired`. On receive, RTP-2's `Before` and
+`Beyond` both mean `Discarded(TooOld)`.
 
-**Index estimate.** SRTP calls `rtp.seq.estimate` ([RTP-2](rtp.md#rtp-2-extended-sequence-numbers))
-on receive as well as send. On receive, both `Before` and `Beyond` map to `TooOld`.
+Before opening, an index below the window is `Discarded(TooOld)` and a
+marked index is `Discarded(Replayed)`. Both leave the buffer unchanged.
+Only authentication marks an index and advances the window or rollover
+counter. Failed authentication leaves both windows and the estimate intact. The next RTP estimate uses the highest authenticated RTP
+index, including its ROC.
 
-**Replay.** Before opening, an index more than 127 below the highest authenticated index is
-`TooOld`, and one inside the window already marked is `Replayed`. Both are discards with
-`buf` unchanged. After `open` authenticates, the window marks the index, and if `i` is the
-new highest, `s_l` becomes SEQ and ROC becomes `v` (RFC 3711 §3.3.2). A packet that fails
-authentication changes nothing: neither the window nor ROC moves, so a forged packet with a
-far-ahead index cannot push genuine packets out of the window. The window is 128, as in
-str0m's `SeqNoWindow` (`src/rtp/seq_no_window.rs`); RFC 3711 asks for at least 64.
+`end_receive` releases the live slot and retains the highest authenticated
+index of **each** kind for the session's lifetime. Either kind can resume
+the SSRC with an authenticated packet above its retained index. Both
+windows then start empty of prior receipts, but both retained indices
+remain exclusive floors. An index at or below its retained value is
+`Discarded(TooOld)`, even inside a resumed window. Until a kind receives
+a new authenticated packet it uses its own retained reference. RTP
+continues with the ROC of the authenticated estimate.
 
-**Unprotecting RTP.** `unprotect_rtp(mut s, mut buf)` parses the header as protection does,
-checks replay, opens with domain = SSRC and the estimated index (`extra` = the 4-byte `v` for
-CM), truncates the tag and answers `Opened`: the plaintext length, the SSRC and the
-authenticated 48-bit extended RTP index. Every stateful RTP operation downstream takes that index, never
-one it estimated itself from an unauthenticated packet. A failed open is
-`Discarded(Tampered)`, with `buf`'s length unchanged and, per TLS-8, its ciphertext range
-zeroed. A packet shorter than its header plus tag is `Malformed`.
+If the live limit prevents resumption, return `Streams` and preserve the
+retained entry. Resuming never frees that entry. Ending the SSRC again
+raises its floors. If a new retained entry would exceed `ended_streams`,
+`end_receive` returns `Streams` and leaves the stream open with both
+windows intact.
 
-**Unprotecting RTCP.** `unprotect_rtcp(mut s, mut buf)` reads `E ‖ index` from the end
-(AEAD: the last 4 bytes, after the tag; CM: the 4 bytes before the 10-byte tag, and moves the
-tag back over them before `open`), checks the SRTCP window of the sender SSRC (an index more
-than 127 below the highest authenticated one is `TooOld`, a marked one `Replayed`). It
-authenticates `E ‖ index` when opening the compound and returns the plaintext length. As
-for RTP, the SRTCP window marks an index and moves its highest only after `open` authenticates, so a
-forged far-ahead SRTCP index moves nothing. `E = 0` is accepted: the
-compound was authenticated, not encrypted (RFC 3711 §3.4), and is returned as it is.
+`unprotect_rtp` rejects a packet shorter than its header plus tag as
+`Discarded(Malformed)`. On success it removes the tag and returns
+`Opened` with the plaintext length, SSRC and authenticated 48-bit extended
+index. Stateful RTP operations use this index. On authentication failure
+it returns `Discarded(Tampered)`, preserves the buffer length and zeroes
+the ciphertext range under TLS-8.
+
+`unprotect_rtcp` authenticates the compound and its trailer index under the
+SSRC's SRTCP window. It accepts both encrypted compounds and authenticated
+clear compounds (`E = 0`, RFC 3711 §3.4 and RFC 7714 §9.3). On success it
+removes the trailer and tag and returns the plaintext length.
 
 ### SRTP-5: Revocation and lifetime
 
-Dropping a `Session` drops every sealer and opener it holds; no operation hands one out. A
-session dropped mid-stream cannot protect or unprotect another packet. Rekeying is a new
-DTLS association and a new session. When any stream reaches `Exhausted` the caller replaces
-the session; the library never resets an index.
+A session never releases a sealer or opener. Dropping it ends all ability
+to protect or open packets with its authority. Replace the session on
+`Exhausted`. Indices never wrap or reset. DTLS rekeying uses DTLS-9 and
+a new session.
 
 ### SRTP-6: Errors from TLS-8
 
-| below | value | Session outcome |
-|---|---|---|
-| `schedule.sealer` | `Issued` (SSRC already in the ledger) | `Retired` |
-| `schedule.sealer`, `schedule.opener` | `Invalid` (wrong direction) | `Direction` |
-| `schedule.*` | `Capacity(c)` | `Capacity(c)`, before issue, nothing changed |
-| `packet.seal` | `Reused` | `Reused` |
-| `packet.seal` | `Range` | `Exhausted` |
-| `packet.seal` | `TooLong` (CM, over 2^20 bytes) | `Malformed` |
-| `packet.seal`, `packet.open` | `Capacity(c)` | `Capacity(c)` |
-| `packet.open` | `Tampered`, `Range` | `Discarded(Tampered)` |
-
-## Consumer contract coverage
-
-The package rules and law names are listed below.
-
-| requirement | where | laws |
-|---|---|---|
-| DTLS 1.2 flights and retransmit | DTLS-5 Flights, Timers, Final flights | `flight_timer_schedule`, `final_flight_resent`, `handshake_survives_loss` |
-| SDP certificate fingerprint via `x509_build` | DTLS-7 Identity, Fingerprints, Pinning; DTLS-5 Message order | `fingerprint_pins_peer`, `possession_before_keys`, `interop_openssl` |
-| negotiated roles | DTLS-7 Roles | `setup_roles` |
-| `use_srtp` exporter | DTLS-5 Server choice, DTLS-8 The exporter | `interop_openssl`, `exporter_once_after_pin`, `possession_before_keys` |
-| SRTP/SRTCP AES-GCM and AES-CM/HMAC | SRTP-1, SRTP-3, SRTP-4 | `rtp_header_boundary`, `srtcp_trailer_order` |
-| independent in and out keys | SRTP-2, DTLS-8 | `directions_independent` |
-| SSRC, ROC and the replay window | SRTP-3, SRTP-4 | `roc_rollover`, `replay_window`, `sender_index_monotone`, `streams_after_auth` |
-| invalidates DTLS state on revocation | DTLS-8 Revocation, SRTP-5 | structural: no operation returns a sealer or opener; dropping is the fence |
-
-The rest of the contract (RTP forwarding, dynacast, the `revoke` call itself, ICE, rooms)
-belongs to media-rtp and media-webrtc-sfu, which consume these two packages.
+| TLS-8 result | Session outcome |
+|---|---|
+| Sealer `Issued` for an SSRC | `Retired` |
+| Sealer or opener `Invalid` for direction | `Direction` |
+| Schedule `Capacity(c)` | `Capacity(c)` before issue, without state change |
+| Seal `Reused` | `Reused` |
+| Seal `Range` | `Exhausted` |
+| Seal `TooLong` (CM payload over 2^20 bytes) | `Discarded(Malformed)` |
+| Seal or open `Capacity(c)` | `Capacity(c)` |
+| Open `Tampered` or `Range` | `Discarded(Tampered)` |
 
 ## Build laws
 
@@ -764,11 +595,4 @@ belongs to media-rtp and media-webrtc-sfu, which consume these two packages.
 - [DTLS OpenSSL and dimpl interoperability runner](../../core/programs/dtls/interop.py)
 - [SRTP laws](../../core/programs/srtp/laws.hirsel)
 - [SRTP packet vectors](../../core/programs/srtp/vectors.hirsel)
-
-## Cost targets
-
-- **SRTP: 0 allocations per packet.** `protect_rtp`, `protect_rtp_into`, `unprotect_rtp`,
-  `protect_rtcp` and `unprotect_rtcp` on an established stream allocate nothing. The
-  measurement is a counted allocator over 10^6 packets of 1,200 bytes per operation and
-  profile, after setup. Stream creation and session construction are outside it.
-[SRTP cost runner](../../bench/srtp/cost.py).
+- [SRTP allocation check](../../bench/srtp/cost.py)
