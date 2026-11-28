@@ -163,14 +163,16 @@ them may contain such values.
 | `DGRAM_RECV` | datagram ordinal; spare capacity; `until` | the appended bytes, the packet's length and the truncation flag, or the error |
 | `CLOSE` of a `Proc`, pipe half or Unix socket | the ordinal and part, as for every dropped host handle | the outcome |
 
-A replay starts no process and opens no socket. It matches each `CLOSE` by its ordinal and
-part, not by its position among the frames: a handle's drop may come earlier or later than
-it did in the recording, because when a value is dropped is not an observation the
-program's meaning fixes. Ordinals are allocated in delivery order and never reused, so the
-match is exact. A `CLOSE` contributes no scheduler event. A `CLOSE` the recording does not hold for that ordinal and part, or a
-recorded `CLOSE` whose handle the replay never drops before the run ends, ends the replay
-`Diverged`, the second at the run's end. It then changes local ownership only: nothing is killed,
-closed or unlinked on the host. A delivery that its issue could not have produced, such as a
+A replay starts no process and opens no socket. It matches an unordered handle drop
+once by its close operation, object ordinal and part. This rule covers `CLOSE`,
+`CLOSE_ENTRIES`, `CLOSE_SERVED` and `CLOSE_CALL`, with one exception: a host-issued
+`UdpSocket` uses an ordered provider `CLOSE`
+([NET-16](spec/net.md#net-16-udp-sockets-and-batches)). Object ordinals are never reused.
+An unordered close contributes no scheduler event. An independent drop can cross a
+checkpoint or another input. Any release, refund or retirement the stream records still applies at
+its own position. An unmatched drop ends replay `Diverged` at the drop. An unused
+recorded close ends replay `Diverged` at the run's end. A matched drop changes only
+local ownership. A delivery that its issue could not have produced, such as a
 packet whose length and flag contradict its room, is `Corrupt`
 ([child process replay](spec/exec.md#exec-8-exec-at-the-replay-point-and-served-exec)).
 
@@ -587,8 +589,8 @@ position whether or not mail was pending, so the count does not depend on when o
 posted. Only a post from another unit is taken; a refund one task of the unit posts to
 another task's limit in the same unit is recomputed. Several take points can
 fall between two events. A `TAKE` carries the gap in committed events since the previous
-frame and the stream's count of in-operation take points. The count starts at zero and
-resets only when the stream commits an event. Each in-operation take point adds one, even
+ordered logical frame in its stream and the count of in-operation take points. The count
+starts at zero and resets only when the stream commits an event. Each in-operation take point adds one, even
 when nothing arrives. A take at a scheduler pump carries the count reached so far. If
 the count is zero and an empty receive visits one take point before a silent park, a take
 at the following pump has gap zero and count one. A `TAKE` also carries its
@@ -596,8 +598,9 @@ at the following pump has gap zero and count one. A `TAKE` also carries its
 at the count's in-operation position and one at the next pump after it have the same gap
 and count. Replay applies every `TAKE` recorded for a position when it reaches that
 position, in stream order: a kind 0 take at the in-operation position with that count, and
-a kind 1 take at the first scheduler pump after it, which is the idle pump when every task
-of the unit waits. A `TAKE` adds no event, poll or provider operation, so recording still
+a kind 1 take at the first scheduler pump at that position once the take is next in the
+stream and any preceding silent dispatch has returned. The idle pump serves a unit
+whose tasks all wait. A `TAKE` adds no event, poll or provider operation, so recording still
 changes no program observation ([Laws](#laws)). Its body is one of:
 
 | arrival | what the `TAKE` holds |
@@ -690,11 +693,18 @@ another live task in the unit writes a `TURN` before the task runs. Dispatch ord
 which task spends the last step ([MEM-30](spec/budgets.md#mem-30-step-bounds)).
 Resuming the same turn in place requires no new dispatch.
 
-While a tape is being recorded, every FIFO dispatch that returns to the scheduler without
-committing an event or writing a frame gets exactly one `TURN` naming the dispatched task,
-whatever local wait it enters. The recorder writes it before taking the next input. A shared-step dispatch
-already wrote its frame at entry. Only an active recorder reads or compares the event
-counter and frame position on the dispatch path to detect a silent turn.
+A FIFO dispatch is **silent** if the task's tape group at selection commits no event and
+processes no ordered logical frame before return to the scheduler, apart from that
+dispatch's own `TURN`. All logical frames are ordered except the handle drops matched by ordinal
+and part in [What a recording holds](#what-a-recording-holds). Reading ahead to find or
+skip a close does not consume an ordered frame. A `DATA` chunk belongs to its carrier,
+and a `REPEAT` represents its expanded choices. Scheduler inputs between dispatches
+fall outside both turns.
+
+While a tape is being recorded, each silent FIFO dispatch gets exactly one `TURN` naming
+the dispatched task, whether it parks or requeues. A shared-step dispatch already wrote
+its marker at entry. Otherwise the recorder writes it at return, before the next input.
+Only an active recorder checks for silence on the recording dispatch path.
 
 Replay follows arrival order within each stream. A due `TURN` holds later input in that
 stream. Under FIFO the running task gives up the processor at its ordinary boundary, even
@@ -705,10 +715,10 @@ Any head outside that group runs in queue order and leaves its marker pending.
 
 Replay consumes the matching marker at dispatch. A shared-step dispatch requires a due
 marker naming a ready task that shares the bound. An unshared FIFO task with a marker must
-return to the scheduler without committing an event or consuming another frame in its
-stream. Only then may replay take the next input in that stream. A mismatch in dispatch
-or arrival order is `Diverged(Schedule)`, including a silent FIFO dispatch without its
-marker or a pending marker that no remaining dispatch can satisfy.
+complete a silent dispatch. Until it returns, replay holds the following ordered input
+in that stream. A mismatch in dispatch or arrival order is `Diverged(Schedule)`,
+including a silent FIFO dispatch without its marker or a pending marker that no
+remaining dispatch can satisfy.
 
 A helper's grant is the step bound its entry holds. Its `END` and its owner's helper-end
 `TAKE` both carry its **residual**, the steps of the grant it left unused (0 when it received
@@ -722,8 +732,8 @@ A send is an output, so its item is checked, not stored: 16 bytes or fewer liter
 longer as a digest, as every sent buffer is. Whether a send is accepted at once, and whether
 a `try_send` finds room, depends on how far another unit has received, so it is an input
 and comes from the stream. A `CLOSE` of the last client or of an inbox is matched by its
-ordinal and part, not by its position, as **Child processes and Unix sockets** in
-[What a recording holds](#what-a-recording-holds) says for every dropped handle. A refund
+ordinal and part, not by its position, as specified in
+[What a recording holds](#what-a-recording-holds). A refund
 a unit sends to another unit is no frame in the sender's stream: the sender's replay
 recomputes it from the charges and the drops it checks, and drops it at the other unit's
 mailbox as it drops published arrivals. The unit that receives it takes it as a `refund`
@@ -772,10 +782,8 @@ functions, granted capabilities, `Secret`s (other than derived or unwrapped), `K
 ordinal the entry gives it. Helper-end survivors are kept by their owner under their `SurvivorName` and released at the recorded `LastRelease`, `SharedRelease`, foreign `RETIRED`, or tag-9 `Refund` take (during replay, the limit forest holds real foreign refund posts and credits each refund at its take). Waiting sends (`CONN_SEND` `ISSUE`) enter a pending-send ledger resolved by their tag-3 settlement take (`Accepted`, `Closed`, or `Withdrawn`), returning detached crossing sockets on refusal. When every started stream has its verdict, the replay writes the
 lines that are not `Sealed`, as below, and exits 1 if it wrote any, else 0. A helper end's `TAKE` that names
 no helper the unit spawned, or carries a value of another layout than the handle's result
-type, ends the replay `Diverged(Take)` at the `TAKE`. A kind 0 take applies at the unit's
-next take point; a kind 1 take applies at the scheduler's pump, which pumps instead of
-waiting while that `TAKE` is the unit's next frame, since the unit's waits for its helpers
-are then not outside waits. What this build does not replay yet stops the replay with
+type, ends the replay `Diverged(Take)` at the `TAKE`. The unit pumps when a scheduler
+take is due, even if every task waits for a helper. What this build does not replay yet stops the replay with
 `replay: refused: WHY` and exit 2 for the whole replay, as a refusal at open does: an entry, result or item holding a `Schedule`, a
 `Sealer`, an `Opener`, a `HeaderMask`, a `UdpSocket`, a foreign `Shared` holder whose payload holds owners, or a `Secret` derived or unwrapped in another unit (its
 designation does not say whether the program held its parent's bytes); and an entry, result or item holding a capability of
@@ -814,7 +822,7 @@ specified to produce, a stream for every helper that started.
 
 | verdict | meaning |
 | --- | --- |
-| `Diverged(Take)` | a recorded take cannot apply at its position (the unit holds no inbox, waiting send or helper with that ordinal, or the item's layout does not match the receiving type); or the unit passes a recorded take's position without reaching its take point; or every task of the unit waits and its next frame is neither a `TAKE` at this point nor a delivery, wake or `END` |
+| `Diverged(Take)` | a recorded take cannot apply at its position (the unit holds no inbox, waiting send or helper with that ordinal, or the item's layout does not match the receiving type); or the unit passes a recorded take's position without reaching its take point; or every task waits and the unit can neither reach its next frame nor make further progress. An unsatisfiable dispatch marker gives `Diverged(Schedule)` |
 
 A verdict other than `Sealed` ends that unit's replay at its position, as for a run today.
 The other units go on to their own ends, since none takes its inputs from it. When every
@@ -987,7 +995,7 @@ task bit is 0, because a take names no task. Then:
 
 | field | width |
 |---|---|
-| gap | `varint`: events since the previous frame, as a `WAKE`'s |
+| gap | `varint` event gap, as for `WAKE` |
 | point | `u8`: 0 an in-operation take point, 1 a scheduler pump |
 | count | `varint`: the take point's count |
 | body | a carrier holding the arrival tag `u8` and the fields below |
@@ -1041,9 +1049,9 @@ task bit is 0, because a take names no task. Then:
   again. Any other position is `Corrupt`.
 
 **`TURN` frames.** A shared-step or silent FIFO `TURN` has kind 15 and adds no
-scheduler event. The head byte is followed by the gap since the previous frame in
-committed events, as an unsigned varint. If this is the block's first task ID or the
-ID differs from the last one in the block, the writer sets bit `0x10` (head `0x1F`)
+scheduler event. The unsigned varint after the head byte gives the gap in committed
+events since the stream's previous ordered logical frame, or since entry for the first.
+If this is the block's first task ID or the ID differs from the last one in the block, the writer sets bit `0x10` (head `0x1F`)
 and writes the stable unit-local task ID as an unsigned varint after the gap. For a
 repeated ID the head is `0x0F` and the gap is the last field. An arrival recorded
 immediately after a silent turn at the same coordinate has gap zero.
@@ -1069,9 +1077,8 @@ total length 0; 1 for a call or a released notice, with the call id as `value` a
 payload, the nine call words as `u64`s then the call's whole payload. Any other `written`,
 or a `written` 1 payload shorter than 72 bytes, is `Corrupt`. `CALL_WORD`, `CALL_PAYLOAD`
 and `CALL_PAYLOAD_PREFIX` are no frames and are answered from it. `PORT_REPLY` and a port
-fill are `OP`s whose `Args` cover the reply word and bytes; `CLOSE_SERVED` and `CLOSE_CALL`
-are checked as `CLOSE` is. The `PORT_NEXT` payload is its total
-length `varint`, then the first `bytes` chunk, then `DATA` continuations as for a carrier.
+fill are `OP`s whose `Args` cover the reply word and bytes. The `PORT_NEXT` payload is its
+total length `varint`, then the first `bytes` chunk, then `DATA` continuations as for a carrier.
 The first chunk is empty only when the total length is 0. A nonzero total length with an
 empty first chunk is `Corrupt` in its stream.
 
@@ -1245,8 +1252,9 @@ prefix through the launch arguments to find and verify the pin.
 - Buffered issue arguments start with tag 18 and two varint spare capacities. The
   second is zero for single-buffer operations. The remaining operands follow in the
   usual literal or digest encoding.
-- A `CLOSE` is an immediate OP with task zero. Its frame keeps its position for
-  diagnostics. Replay matches it by ordinal and part.
+- An unordered handle drop is an immediate `OP` with task zero. Its frame keeps its
+  position for diagnostics and frame references. The host-issued `UdpSocket` close
+  carries the literal argument byte `03` and the issuing task.
 - The `GRANT` frame of a `Stdin`, `Stdout` or `Stderr` grant holds its terminal byte.
 - The `GRANT` frame of an `Exec` grant holds the total profile snapshot length, then its
   first payload chunk. `DATA` frames carry the remaining bytes.
@@ -1274,8 +1282,8 @@ recording. It runs against a controlled provider that the run's configuration ch
 | property | bug caught | verification setup |
 |---|---|---|
 | **Recording changes nothing** | recording machinery that adds a charge, a step, a poll or a second read, or leaks into a build without recording | For a corpus of small programs with scripted providers and ordered senders, run the build without recording, the recording build with recording off and the same build with recording on, on both engines. Their outputs, outcomes, cause sites and chains, `Capacity` refusals, step counts and provider call logs are equal. The executable built without recording defines no symbol of the recording runtime. |
-| **Divergence ends replay at its position** | a replay that continues past a mismatch, or reports it to the program | Record a run, then replay it with the program edited to keep a dropped handle open, omit its last send, send different bytes, or read into a buffer too small for a recorded delivery. Each replay ends `Diverged` at the exact frame position, exits 1, and records zero provider calls. Replays that drop a handle at a different point or read into a larger buffer still end `Sealed`. |
-| **FIFO arrival order at one event coordinate** (PLANNED) | replay takes a completion on the wrong side of a silent dispatch | In the tape replay harness, record both orders at one event coordinate. Deliver the completion before FIFO dispatches the deferred receiver in one run and after the receiver parks in the other. Replay each tape and check the order of dispatch and delivery against its recording. |
+| **Divergence ends replay at its position** | a replay that continues past a mismatch, or reports it to the program | Record a run, then replay it with the program edited to keep a dropped handle open, omit its last send, send different bytes, or read into a buffer too small for a recorded delivery. Each replay ends `Diverged` at the exact frame position, exits 1, and records zero provider calls. Replays that move an independent unordered drop or read into a larger buffer still end `Sealed`. |
+| **FIFO arrival order at one event coordinate** (PLANNED) | replay takes a completion on the wrong side of a silent dispatch | In the tape replay harness, record both orders at one event coordinate. Deliver the completion before FIFO dispatches the deferred receiver in one run and after the receiver parks in the other. Replay each tape and check the order of dispatch and delivery against its recording. With unshared FIFO tasks A then B, have A drop an independent taped handle and requeue at an eventless checkpoint. Check that A has exactly one `TURN` before B's clock `OP`. Move the drop to A's resumption on replay and require `Sealed`. |
 | **Complete Place transfer replay** (PLANNED) | a later schedule divergence escapes a prefix replay | In the tape replay harness, freshly record the `keynote2` Place workload through account setup, concurrent transfers, balance verification and shutdown. Replay the whole recording and require `Sealed` at its natural end. |
 | **Replay is offline** | replay reaching the host or needing keys | Record an HTTPS GET against a loopback server. Replay it with a refuse-all inner provider, the server stopped, and the roots file removed. The response bytes, the protocol and the peer digest equal the recorded run's, and the inner provider records zero calls. |
 | **Replay without the secret** | replay reading the secret's source | Replay a recorded run that sent a `Secret` ([TLS verification](spec/tls.md#laws)) with the environment variable unset. The run starts, its outputs match byte for byte, and the inner provider records zero calls. |
