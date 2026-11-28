@@ -58,7 +58,7 @@ These goals decide between designs. A rule that would break one of them is wrong
 | [Syntax](syntax.md) | LANG-1 to LANG-5 |
 | [Language](language.md) | LANG-6 to LANG-21 |
 | [Ownership](ownership.md) | OWN-1 to OWN-26 |
-| [Memory](memory.md) | MEM-1 to MEM-18, MEM-29; performance targets MEM-31 to MEM-32 |
+| [Memory](memory.md) | MEM-1 to MEM-18, MEM-29, with engine references at MEM-31 and MEM-32 |
 | [Budgets](budgets.md) | MEM-19 to MEM-28, MEM-30, MEM-33, MEM-34 |
 | [Failure](failure.md) | FAIL-1 to FAIL-17 |
 | [Tasks](tasks.md) | CONC-1 to CONC-15, CONC-17 |
@@ -70,6 +70,7 @@ These goals decide between designs. A rule that would break one of them is wrong
 | [Profiling](profiling.md) | |
 | [Packages](packages.md) | |
 | [Launch](launch.md) | |
+| [Operator settings](settings.md) | SET-1 to SET-5 (specified, not built) |
 | [Foreign calls](foreign.md) | FFI-1 to FFI-16 |
 | [Process creation](exec.md) | EXEC-1 to EXEC-8 |
 | [In-process code loading](packing.md) | PACK-1 to PACK-17 |
@@ -86,10 +87,9 @@ These goals decide between designs. A rule that would break one of them is wrong
 [Worked examples](../examples.md) show eight complete programs and their outcomes.
 
 Each rule is a `### ID: Title` heading followed by one normative statement and, where it
-refuses programs, the smallest accepted and refused programs. MEM-31 and MEM-32 keep rule
-headings but are non-normative performance targets
-([performance targets](memory.md#performance-targets)). Rule IDs are numbered from
-1 within each rule family, and each term is defined once, in bold, where it is
+refuses programs, the smallest accepted and refused programs. MEM-31 and MEM-32 point to
+the owning rules and implementation notes in [Engine references](memory.md#engine-references).
+Rule IDs stay stable, and each term is defined once, in bold, where it is
 introduced. A refusal comment `// refused: ID` names the rule a refusal cites. The
 [transition table](ownership.md#own-26-the-transition-table) is the single authority for
 what every operation does to ownership, charges and failures. Examples are informative.
