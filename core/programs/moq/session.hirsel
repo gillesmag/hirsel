@@ -180,7 +180,8 @@ fn send_setup[D](mut s: Session, mut io: LinkIo[D], mut out: List[Event]) {
 }
 
 pub fn accept_setup[D](mut s: Session, mut io: LinkIo[D], take ok: Result[Scope, u64]) {
-    if s.phase == Ended {
+    // MOQ-2: the first decision fixes the scope for the session's lifetime.
+    if s.phase == Ended || s.scope != None {
         return
     }
     match take ok {

@@ -257,6 +257,13 @@ fn rig_settle(mut rig: RelayRig, now: u64, auto_auth: bool) {
 /// server-side session to `rig.r` under `scope`. Returns the index into `rig.peers`.
 fn rig_add_peer(mut rig: RelayRig, seed: u64, role: moq.Role, take scope: moq.Scope,
     lim: moq.Limits, now: u64) -> u64 {
+    let offered: moq.Scope = clone(scope)
+    rig_add_peer_offering(mut rig, seed, role, take scope, take offered, lim, now)
+}
+
+/// `rig_add_peer` whose SETUP decision grants `scope` while `relay_add` is offered `offered`.
+fn rig_add_peer_offering(mut rig: RelayRig, seed: u64, role: moq.Role, take scope: moq.Scope,
+    take offered: moq.Scope, lim: moq.Limits, now: u64) -> u64 {
     let idx = list.len(rig.peers)
     let pa = peer_addr(int.narrow(idx))
     let q = result.unwrap(quic.endpoint(provide.random(seed), relay_endpoint_config(4), None))
@@ -289,8 +296,8 @@ fn rig_add_peer(mut rig: RelayRig, seed: u64, role: moq.Role, take scope: moq.Sc
         mut tevs)
     let mut sevs: List[moq.Event] = list.new()
     moq.receive(mut ss, mut rig.io, now + 2, tevs, mut sevs)
-    moq.accept_setup(mut ss, mut rig.io, Ok(clone(scope)))
-    let rid = moq.relay_add(mut rig.r, take ss, take scope)
+    moq.accept_setup(mut ss, mut rig.io, Ok(take scope))
+    let rid = moq.relay_add(mut rig.r, take ss, take offered)
     rig.peer_rids[idx] = rid
     rig_settle(mut rig, now + 3, false)
     if role == Publisher {
@@ -464,9 +471,11 @@ fn relay_preserves_stream_order() -> Result[(), ()] {
 }
 
 /// bug: 1,000 subscribers cause more than one upstream SUBSCRIBE per publisher, fan-out copies
-/// payloads, two scopes share an upstream subscription or cache, or an unauthorized request
-/// triggers upstream subscribe / cache read.
-/// oracle: moqt-23 §7.3, §7.5, and MOQ-6 (M4 + M11 relay upstream teardown).
+/// payloads, two scopes share an upstream subscription or cache, an unauthorized request
+/// triggers upstream subscribe / cache read, relay_add moves a session out of the scope its
+/// SETUP decision granted, or a downstream SUBSCRIBE is accepted when its upstream request
+/// could not be opened.
+/// oracle: moqt-23 §7.3, §7.4, §7.5, and MOQ-6 (M4 + M11 relay upstream teardown).
 @test
 fn one_upstream_per_track() -> Result[(), ()] {
     let lim = moq.Limits(requests: 1200, tracks: 16, control_bytes: 65535, object_bytes: 65536,
@@ -478,7 +487,8 @@ fn one_upstream_per_track() -> Result[(), ()] {
     let sc_b = moq.default_scope(b"tenant-b", b"/live")
     let pub1 = rig_add_peer(mut rig, 1102, Publisher, clone(sc_a), lim, 0)
     let pub_b = rig_add_peer(mut rig, 1103, Publisher, clone(sc_b), lim, 10)
-    let sub_a = rig_add_peer(mut rig, 1104, Subscriber, clone(sc_a), lim, 20)
+    // sub_a's SETUP decision granted tenant-a; the relay is then offered tenant-b for it.
+    let sub_a = rig_add_peer_offering(mut rig, 1104, Subscriber, clone(sc_a), clone(sc_b), lim, 20)
     let sub_b = rig_add_peer(mut rig, 1105, Subscriber, clone(sc_b), lim, 30)
     let tr = track(ns1(b"chan"), b"main")
     // 1. Unauthorized request MUST NOT open upstream SUBSCRIBE or read cache.
@@ -491,7 +501,10 @@ fn one_upstream_per_track() -> Result[(), ()] {
     let mut auth_sid = 0u32
     let mut auth_rid: moq.RequestId = RequestId(0)
     for ev in rig.events {
-        if let Authorize(session: s, id: rid, ..) = ev {
+        if let Authorize(session: s, id: rid, scope: asc, ..) = ev {
+            if asc != sc_a {
+                fail("relay_add replaced the scope the SETUP decision granted")
+            }
             auth_sid = s
             auth_rid = rid
         }

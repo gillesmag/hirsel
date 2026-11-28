@@ -68,7 +68,8 @@ pub fn relay(limits: RelayLimits) -> Relay {
         upstream_opened: 0)
 }
 
-/// Add a session to the relay under its authorized `scope` (MOQ-1).
+/// Add a session to the relay under the scope its SETUP decision fixed (MOQ-2), or under `scope`
+/// when the session has no decision yet.
 /// A session whose local role is `Subscriber` (i.e. the relay subscribes to a remote publisher)
 /// is automatically registered as an upstream publisher for its scope.
 pub fn relay_add(mut r: Relay, take s: Session, take scope: Scope) -> u32 {
@@ -78,8 +79,14 @@ pub fn relay_add(mut r: Relay, take s: Session, take scope: Scope) -> u32 {
     let id = r.next_session
     r.next_session += 1
     let is_pub = s.role == Subscriber
+    // MOQ-6: a session whose SETUP decision fixed a scope keeps it. `scope` applies only to a
+    // session added before that decision.
+    let granted = match session_scope(s) {
+        Some(take g) => take g,
+        None => take scope,
+    }
     map.insert(mut r.links, s.link, list.len(r.sessions))
-    list.push(mut r.sessions, RelaySession(id: id, scope: take scope, sess: take s,
+    list.push(mut r.sessions, RelaySession(id: id, scope: take granted, sess: take s,
         is_publisher: is_pub, alive: true))
     id
 }

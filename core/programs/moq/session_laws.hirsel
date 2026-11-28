@@ -327,7 +327,9 @@ fn cancel_frees_state() -> Result[(), ()] {
 }
 
 /// bug: MoQ fails to run over WebTransport, accepts SETUP without DATAGRAM extension, fails to
-/// narrow REQUEST_OK/REQUEST_UPDATE per request kind (moq.md:337), or accepts malformed tracks.
+/// narrow REQUEST_OK/REQUEST_UPDATE per request kind (moq.md:337), accepts malformed tracks, or
+/// lets a second accept_setup replace an established session's scope, or holds a request type
+/// that reaches no application decision, or keeps its SETUP token after the SETUP is sent.
 /// oracle: docs/spec/moq.md MOQ-1..MOQ-4, MOQ-9, and moqt-23 §6.2, §9.1, §9.3, §9.5, §12.1.
 @test
 fn session_native_webtransport_and_refusals() -> Result[(), ()] {
@@ -353,6 +355,13 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     }
     if !saw_setup {
         fail("server did not surface SETUP authority, path and token")
+    }
+    // A later decision does not replace the scope the first one fixed.
+    if let Some(mut ss) = server.sess {
+        moq.accept_setup(mut ss, mut server.io, Ok(moq.default_scope(b"other.test", b"/admin")))
+        if moq.session_scope(ss) != Some(moq.default_scope(b"moq.test", b"/app")) {
+            fail("second accept_setup replaced the established session scope")
+        }
     }
     let tr = track(ns2(b"ns", b"live"), b"audio")
     let _ = if let Some(mut cs) = client.sess {
