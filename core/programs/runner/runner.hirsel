@@ -1487,6 +1487,7 @@ type Worker: send {
     digest: store.RequestDigest,
     version: u64,
     outcome: DeliveryOutcome,
+    first: CallWaiter,
     waiters: List[CallWaiter]
 }
 
@@ -2389,20 +2390,15 @@ fn release_held[G: send, H: shareable + inert + send](mut hd: Head[G, H], wait: 
                         Some(take x) => take x,
                         None => continue,
                     }
-                    let Worker(p: p, digest: _, version: _, outcome: take o,
-                        waiters: take waiters) = take w
-                    let mut remaining = list.len(waiters)
-                    let mut outcome = take o
-                    for take recipient in waiters {
-                        remaining -= 1u64
-                        let reply = if remaining == 0u64 {
-                            replace(mut outcome, Immediate(Abandoned))
-                        } else {
-                            clone(outcome)
-                        }
-                        list.push(mut answers, call_answer(take recipient, stream, p, take reply,
-                            false))
+                    let Worker(p: p, outcome: take outcome, first: take first,
+                        waiters: take waiters, ..) = take w
+                    let mut last = take first
+                    for take next in waiters {
+                        let recipient = replace(mut last, take next)
+                        list.push(mut answers, call_answer(take recipient, stream, p, clone(
+                            outcome), false))
                     }
+                    list.push(mut answers, call_answer(take last, stream, p, take outcome, false))
                 }
                 publish_release(mut hd, durable_release(take at, take answers))
                 match sweep_head_streams(mut hd.db, hd.busy, hd.waiting) {

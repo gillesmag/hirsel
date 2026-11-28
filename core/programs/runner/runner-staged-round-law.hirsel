@@ -736,10 +736,9 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     map.insert(mut peer.owner.held, take held_slot, take held_entry)
     let reply_payload: Bytes = clone(b"2")
     let who = option.unwrap(peer.owner.joined)
-    let mut waiters: List[CallWaiter] = list.with_capacity(1u64)
-    list.push(mut waiters, CallWaiter(owner: who, target: WireReply(channel.sender(peer.to), None)))
+    let first = CallWaiter(owner: who, target: WireReply(channel.sender(peer.to), None))
     let held_worker = Worker(p: 0u64, digest: req_digest, version: v, outcome: Immediate(Returned(
-        clone(reply_payload))), waiters: take waiters)
+        clone(reply_payload))), first: take first, waiters: list.new())
     map.insert(mut hd.busy, clone(raw_stream), take held_worker)
     list.push(mut hd.group, StreamReply(take raw_stream))
     hd.last = Some(done_b2.ticket)

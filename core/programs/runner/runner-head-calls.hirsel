@@ -165,11 +165,10 @@ fn worker[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Requ
     take o: DeliveryOutcome, t: store.Ticket, version: u64) -> Result[(), store.Error] {
     let owner = latest.read(q.identity).number
     let Request(stream: take stream, p: p, digest: d, reply_to: take to, ..) = take q
-    let mut waiters: List[CallWaiter] = list.new()
-    list.push(mut waiters, CallWaiter(owner: owner, target: take to))
+    let first = CallWaiter(owner: owner, target: take to)
     let named: Bytes = clone(stream)
     map.insert(mut hd.busy, take named, Worker(p: p, digest: d, version: version, outcome: take o,
-        waiters: take waiters))
+        first: take first, waiters: list.new()))
     list.push(mut hd.group, StreamReply(take stream))
     hd.last = Some(t)
     Ok(())

@@ -130,7 +130,7 @@ runner@1/runner/test_wire_admission src=3dcaa74a1f1665d1 sig=df14deed8b327793 ru
 runner@1/runner/test_wire_replacement_generation src=faaf4295f7e386fc sig=0eb0b5ae62521f17 run=dbf6722727633166 bug=- oracle=- rows=pending
 runner@1/runner/test_wire_session src=fd64bf253aaf0aba sig=3ac87e30e4e12852 run=c9049a952ba23a49 bug=- oracle=- rows=pending
 runner@1/runner/test_wire_write src=3ea790cde2c04d1f sig=2bf73481396cb622 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
-runner@1/runner/test_zero_mutation_behind_latch src=a49ebdb667f2d760 sig=b484dabd9e009029 run=ea720f3846592392 bug=- oracle=- rows=pending
+runner@1/runner/test_zero_mutation_behind_latch src=1798ee2f173f21c9 sig=bd157607791317bb run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/trigger_scan_classes src=aae04de0087d0572 sig=84cc9699b252999e run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/waiter_set_not_installed_after_promotion src=751cf7d06e9f1e91 sig=11c92dd255cfeea7 run=607dcf6bff52df2b bug=- oracle=- rows=pending
 runner@1/runner/webhook_executes_trigger_on_http_head src=e4d38fb24849b9b2 sig=5e4ff69e9e6b2cbc run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
