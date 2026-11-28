@@ -1,6 +1,6 @@
 // CAS-2 wire framing: 8-byte media datagram header, link control stream (urgency 0)
 // messages, and per-room stream (urgency 1) messages.
-pub const WIRE_VERSION: u32 = 1
+pub const WIRE_VERSION: u32 = 2
 
 pub const MEDIA_HEADER_LEN: u64 = 8
 
@@ -32,9 +32,10 @@ pub type RoomMsg = RoomOpen(room_num: u32, term: u64, seq: u64) | AdmitReq(room_
     term: u64, seq: u64, layer_num: u32, on: bool) | WantedMask(room_num: u32, term: u64, seq: u64,
     participant: u64, epoch: u64, pub_slot: u32, mask: u8) | SwitchReq(room_num: u32, term: u64,
     seq: u64, layer_num: u32, fir: bool) | Score(room_num: u32, term: u64, seq: u64,
-    participant: u64, epoch: u64, score: i64, murmur: i64) | SenderReport(room_num: u32, term: u64,
-    seq: u64, layer_num: u32, ntp_hi: u32, ntp_lo: u32, rtp_ts: u32, packets: u32, octets: u32)
-    | Nack(room_num: u32, term: u64, seq: u64, layer_num: u32, rtp_seqs: List[u16])
+    participant: u64, epoch: u64, pub_slot: u32, score: i64, murmur: i64) | SenderReport(
+    room_num: u32, term: u64, seq: u64, layer_num: u32, ntp_hi: u32, ntp_lo: u32, rtp_ts: u32,
+    packets: u32, octets: u32) | Nack(room_num: u32, term: u64, seq: u64, layer_num: u32,
+    rtp_seqs: List[u16])
 
 /// CAS-2: prepend the 8-byte media header `(room_num: u32, layer_num: u32)` to `rtp`.
 pub fn write_media_datagram(room_num: u32, layer_num: u32, rtp_pkt: Bytes, mut out: Bytes) {
@@ -278,12 +279,14 @@ pub fn encode_room_msg(msg: RoomMsg, mut out: Bytes) -> Result[(), WireError] {
             }, mut body)?
             6
         },
-        Score(room_num: r, term: t, seq: s, participant: p, epoch: ep, score: sc, murmur: mu) => {
+        Score(room_num: r, term: t, seq: s, participant: p, epoch: ep, pub_slot: ps, score: sc,
+            murmur: mu) => {
             put_v(int.widen(r), mut body)?
             put_v(t, mut body)?
             put_v(s, mut body)?
             put_v(p, mut body)?
             put_v(ep, mut body)?
+            put_v(int.widen(ps), mut body)?
             list.put_word_be(mut body, zigzag_encode(sc))
             list.put_word_be(mut body, zigzag_encode(mu))
             7
@@ -571,14 +574,15 @@ pub fn decode_room_msg(tag: u64, body: Bytes, start: u64, end: u64) -> Result[Ro
             let s = get_v(body, mut at, end)?
             let p = get_v(body, mut at, end)?
             let ep = get_v(body, mut at, end)?
+            let ps = get_u32(body, mut at, end)?
             if end - at != 16 {
                 return Error(Malformed)
             }
             let sc_u: u64 = list.word_be(body, at)
             let mu_u: u64 = list.word_be(body, at + 8)
             at += 16
-            Score(room_num: r, term: t, seq: s, participant: p, epoch: ep, score: zigzag_decode(
-                sc_u), murmur: zigzag_decode(mu_u))
+            Score(room_num: r, term: t, seq: s, participant: p, epoch: ep, pub_slot: ps,
+                score: zigzag_decode(sc_u), murmur: zigzag_decode(mu_u))
         },
         8 => {
             let r = get_u32(body, mut at, end)?

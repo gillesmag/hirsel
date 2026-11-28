@@ -807,6 +807,14 @@ fn scored(mut r: Router, pi: u64, now: u64, mut out: peer.Outbox) -> Result[(), 
             units = units | (1u64 << int.widen(s.home))
         }
     }
+    if let Some(cascade) = r.score_cascade {
+        let bit = 1u64 << int.widen(cascade)
+        if r.publications[pi].origin == Remote(via: cascade) {
+            units = units & ~bit
+        } else {
+            units = units | bit
+        }
+    }
     let here: u64 = int.widen(r.unit)
     for u in 0u64 .. 64 {
         if (units >> u) & 1 == 1 && u != here {

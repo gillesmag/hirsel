@@ -15,8 +15,6 @@ pub const MAX_EVENTS_PER_DRAIN: u64 = 256
 /// one maximal frame and its header, so a full frame always fits.
 const MAX_RX_BUFFERED: u64 = MAX_FRAME_LEN + 16
 
-const MTU_PROBE_TAG: u64 = 0xffffffffffffffff
-
 pub const ERR_MALFORMED_CTRL: u64 = 0xca01
 
 pub const ERR_MALFORMED_ROOM: u64 = 0xca02
@@ -122,7 +120,6 @@ pub opaque type LinkHub {
     peer_pins: List[PeerPins],
     links: List[PeerLink],
     counts: LinkCounts,
-    mtu_probe: Shared[Bytes],
     quic_events: List[quic.Event],
     send: LinkSendBatch,
     discarded_staged: u64
@@ -224,15 +221,12 @@ pub fn link_hub(local_node: NodeId, r: Random, limits: LinkLimits,
     let flat_pins = flatten_peer_pins(bindings)
     let transport = cascade_transport(limits, Some(take flat_pins))
     let ep = quic.endpoint(r, take cfg, Some((take identity, take transport))) ?=> |e| Quic(e)
-    let mut probe: Bytes = list.with_capacity(MIN_MTU_PAYLOAD)
-    list.fill(mut probe, MIN_MTU_PAYLOAD, 0)
     let send = LinkSendBatch(wire: list.with_capacity(LINK_SEND_BATCH * mtu),
         tx: list.with_capacity(LINK_SEND_BATCH), outputs: list.with_capacity(LINK_SEND_BATCH))
     Ok(LinkHub(node: local_node, limits: limits, ep: take ep, peer_pins: take bindings,
         links: list.new(), counts: LinkCounts(unknown_layer: 0, malformed_datagram: 0,
         mtu_refused: 0, streams_opened: 0, datagrams_sent: 0, datagrams_received: 0,
-        rx_bytes_shifted: 0), mtu_probe: shared.new(take probe), quic_events: list.new(),
-        send: take send, discarded_staged: 0))
+        rx_bytes_shifted: 0), quic_events: list.new(), send: take send, discarded_staged: 0))
 }
 
 /// Update the accepting side's allowed `(NodeId, pins)` bindings (e.g. from `directory.peer_pins`).
@@ -446,37 +440,32 @@ fn count_link_layers(l: PeerLink) -> u64 {
     total
 }
 
-/// Check whether DPLPMTUD on link `h` has validated a path MTU that fits `MIN_MTU_PAYLOAD` (1,400 B).
-pub fn mtu_ready(mut hub: LinkHub, h: quic.ConnectionHandle) -> bool {
+fn media_capacity(hub: LinkHub, i: u64) -> u64 {
+    if !hub.links[i].connected {
+        return 0
+    }
+    quic.max_datagram_payload(hub.ep, hub.links[i].handle)
+}
+
+/// Whether link `h` currently meets the 1,400-byte validated payload floor.
+pub fn mtu_ready(hub: LinkHub, h: quic.ConnectionHandle) -> bool {
     let Some(i) = link_at(hub, h) else {
         return false
     }
-    if !hub.links[i].connected {
-        return false
-    }
-    if hub.links[i].mtu_ready {
-        return true
-    }
-    let probe = shared.share(hub.mtu_probe)
-    let p = quic.Priority(urgency: 7, then_high: 0, order: 0, then: 0)
-    match quic.send_datagram(mut hub.ep, h, quic.framed_from(quic.payload_whole(take probe)), p,
-        quic.DatagramTag(owner: 0, tag: MTU_PROBE_TAG)) {
-        Ok(()) => {
-            let _ = quic.drop_datagrams(mut hub.ep, h, quic.DatagramTag(owner: 0,
-                tag: MTU_PROBE_TAG))
-            hub.links[i].mtu_ready = true
-            true
-        },
-        Error(_) => false,
-    }
+    media_capacity(hub, i) >= MIN_MTU_PAYLOAD
 }
 
 /// Send one canonical RTP packet as a QUIC datagram tagged with `room_num` (CAS-2, QUIC-7).
 /// Prepends the 8-byte `(room_num, layer_num)` header into a `quic.FramedSlice` with zero
-/// payload copies. Refused with `MtuTooSmall` until DPLPMTUD validates >= 1,400 bytes.
+/// payload copies. Refused with `MtuTooSmall` if the path misses the floor or the
+/// framed packet exceeds its current validated QUIC capacity.
 pub fn send_media(mut hub: LinkHub, h: quic.ConnectionHandle, room_num: u32, layer_num: u32,
     take rtp: quic.PayloadSlice) -> Result[(), LinkError] {
-    if !mtu_ready(mut hub, h) {
+    let capacity = match link_at(hub, h) {
+        Some(i) => media_capacity(hub, i),
+        None => 0,
+    }
+    if capacity < MIN_MTU_PAYLOAD || quic.payload_len(rtp) > capacity - MEDIA_HEADER_LEN {
         hub.counts.mtu_refused += 1
         return Error(MtuTooSmall)
     }
@@ -498,13 +487,6 @@ pub fn send_media(mut hub: LinkHub, h: quic.ConnectionHandle, room_num: u32, lay
         Ok(()) => {
             hub.counts.datagrams_sent += 1
             Ok(())
-        },
-        Error(TooLarge(_)) => {
-            if let Some(i) = link_at(hub, h) {
-                hub.links[i].mtu_ready = false
-            }
-            hub.counts.mtu_refused += 1
-            Error(MtuTooSmall)
         },
         Error(e) => Error(Quic(e)),
     }
@@ -673,14 +655,14 @@ pub fn process_events(mut hub: LinkHub, take raw: List[quic.Event], mut out: Lis
     for i in 0u64 .. list.len(hub.links) {
         serve_pending(mut hub, i, mut out)
     }
-    // Check DPLPMTUD readiness on connected links not yet marked ready.
+    // Report transitions to ready, including after the path falls below the floor.
     for i in 0u64 .. list.len(hub.links) {
-        if hub.links[i].connected && !hub.links[i].mtu_ready {
+        let ready = media_capacity(hub, i) >= MIN_MTU_PAYLOAD
+        if ready && !hub.links[i].mtu_ready {
             let h = hub.links[i].handle
-            if mtu_ready(mut hub, h) {
-                list.push(mut out, LinkMtuReady(handle: h))
-            }
+            list.push(mut out, LinkMtuReady(handle: h))
         }
+        hub.links[i].mtu_ready = ready
     }
 }
 

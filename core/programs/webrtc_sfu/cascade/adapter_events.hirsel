@@ -3,6 +3,7 @@
 /// - `Media`: canonicalize a local publication's packet to `quic.PayloadSlice` and forward on links.
 /// - `Layers`: forward the router's coalesced published wanted mask upstream as `WantedMask`.
 /// - `Key`: forward the router's coalesced keyframe request upstream as `SwitchReq`.
+/// - `Score`: forward a local audio publication's RTC-6 score over the room stream.
 /// - `Sender`: forward a local publication's RTCP Sender Report over the room stream.
 pub fn carried(mut a: CascadeAdapter, mut hub: LinkHub, now: router.MonotonicNs,
     take msg: router.Carried) {
@@ -102,6 +103,29 @@ pub fn carried(mut a: CascadeAdapter, mut hub: LinkHub, now: router.MonotonicNs,
                 }
             }
         },
+        Score(room: room, publication: pub_id, src: owner, score: score, murmur: murmur) => {
+            let Some(ri) = find_room_by_id(a, room) else {
+                return
+            }
+            let Some(info) = router.observer_publication(a.obs, room, pub_id) else {
+                return
+            }
+            if info.origin == Remote(via: a.unit) || info.owner != owner || router.observer_fenced(
+                a.obs, room, owner) {
+                return
+            }
+            let key = pub_key_of(owner, pub_id)
+            if a.rooms[ri].role == Edge {
+                if a.rooms[ri].edge_attached {
+                    if let Some(h) = a.rooms[ri].home_handle {
+                        let rn = a.rooms[ri].edge_room_num
+                        send_score(mut a, mut hub, ri, h, rn, key, score, murmur)
+                    }
+                }
+                return
+            }
+            forward_score_to_edges(mut a, mut hub, ri, None, key, score, murmur)
+        },
         Sender(room: room, publication: pub_id, owner: owner, source: source, info: sr_info) => {
             let Some(ri) = find_room_by_id(a, room) else {
                 return
@@ -165,6 +189,27 @@ fn send_upstream_wanted_if_changed(mut a: CascadeAdapter, mut hub: LinkHub, ri: 
     a.rooms[ri].next_room_seq += 1
     let _ = send_room_msg(mut hub, src_h, src_rn, WantedMask(room_num: src_rn, term: term, seq: seq,
         participant: key.participant, epoch: key.epoch, pub_slot: key.pub_slot, mask: mask))
+}
+
+fn send_score(mut a: CascadeAdapter, mut hub: LinkHub, ri: u64, h: quic.ConnectionHandle, rn: u32,
+    key: PubKey, score: i64, murmur: i64) {
+    let term = a.rooms[ri].term
+    let seq = a.rooms[ri].next_room_seq
+    a.rooms[ri].next_room_seq += 1
+    let _ = send_room_msg(mut hub, h, rn, Score(room_num: rn, term: term, seq: seq,
+        participant: key.participant, epoch: key.epoch, pub_slot: key.pub_slot, score: score,
+        murmur: murmur))
+}
+
+fn forward_score_to_edges(mut a: CascadeAdapter, mut hub: LinkHub, ri: u64, skip: Option[
+    quic.ConnectionHandle], key: PubKey, score: i64, murmur: i64) {
+    for ei in 0u64 .. list.len(a.rooms[ri].edges) {
+        let h = a.rooms[ri].edges[ei].handle
+        if skip != Some(h) && a.rooms[ri].edges[ei].attached {
+            let rn = a.rooms[ri].edges[ei].room_num
+            send_score(mut a, mut hub, ri, h, rn, key, score, murmur)
+        }
+    }
 }
 
 fn forward_sr_to_edges(mut a: CascadeAdapter, mut hub: LinkHub, ri: u64, skip: Option[
@@ -526,6 +571,37 @@ fn on_room_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
             if let Some(ei) = find_edge(a.rooms[ri], h) {
                 set_edge_wanted_mask(mut a.rooms[ri].edges[ei], key, mask)
                 recompute_key_demand(mut a, ri, key)
+            }
+        },
+        Score(room_num: msg_room, term: term, seq: _, participant: p, epoch: ep, pub_slot: ps,
+            score: score, murmur: murmur) => {
+            if term < a.rooms[ri].term {
+                a.fence.stale_msgs_ignored += 1
+            }
+            if msg_room != rn || term != a.rooms[ri].term {
+                return
+            }
+            let owner: peer.Gen = Gen(id: p, epoch: ep)
+            if router.observer_fenced(a.obs, room, owner) {
+                return
+            }
+            let key = PubKey(participant: p, epoch: ep, pub_slot: ps)
+            for pi in 0u64 .. list.len(a.rooms[ri].remote_links) {
+                if a.rooms[ri].remote_links[pi].source_handle != h ||
+                    a.rooms[ri].remote_links[pi].source_room_num != rn ||
+                    a.rooms[ri].remote_links[pi].key != key || a.rooms[ri].remote_links[pi].kind !=
+                    Opus {
+                    continue
+                }
+                let pub_id = a.rooms[ri].remote_links[pi].pub_id
+                if let Some(id) = pub_id {
+                    post_carried(mut a, 0, Score(room: room, publication: id, src: owner,
+                        score: score, murmur: murmur))
+                }
+                if a.rooms[ri].role == Home {
+                    forward_score_to_edges(mut a, mut hub, ri, Some(h), key, score, murmur)
+                }
+                return
             }
         },
         SenderReport(room_num: _, term: term, seq: _, layer_num: ln, ntp_hi: hi, ntp_lo: lo,

@@ -301,6 +301,7 @@ type K3EdgeAStats: send {
     sub_high_total: u64,
     pub2_total: u64,
     sr_matched: bool,
+    score_matched: bool,
     subscribed_packet: bool,
     unsubscribed_packet: bool
 }
@@ -406,7 +407,8 @@ fn k3_edge_a_task(take cfg: K3EdgeACfg) -> K3EdgeAStats waits {
     let mut second_layer: Option[(u32, u32)] = None
     let mut subscribe_seq = 100u64
     let mut stats = K3EdgeAStats(sub_low_total: 0, sub_mid_total: 0, sub_high_total: 0,
-        pub2_total: 0, sr_matched: false, subscribed_packet: false, unsubscribed_packet: false)
+        pub2_total: 0, sr_matched: false, score_matched: false, subscribed_packet: false,
+        unsubscribed_packet: false)
     let mut events: List[cascade.LinkEvent] = list.new()
     let end = 2500 * MS
     while host.mono_ns(clock) < end {
@@ -493,6 +495,14 @@ fn k3_edge_a_task(take cfg: K3EdgeACfg) -> K3EdgeAStats waits {
             }
         }
     }
+    let first = cascade.PubKey(participant: 1, epoch: 1, pub_slot: 41)
+    let second = cascade.PubKey(participant: 1, epoch: 1, pub_slot: 42)
+    if let Some(p1) = cascade.remote_pub_id(n.a, b"room-k3", first) {
+        if let Some(p2) = cascade.remote_pub_id(n.a, b"room-k3", second) {
+            stats.score_matched = router.speaker_score(n.r, K_ROOM, p1) == Some(0) &&
+                router.speaker_score(n.r, K_ROOM, p2) == Some(13816)
+        }
+    }
     stats
 }
 
@@ -557,6 +567,10 @@ fn k3_edge_b_task(take cfg: K3EdgeBCfg) -> K3EdgeBStats waits {
                         1), Vp8, 3, cur)
                     pub2_id = knode_publish_synthetic(mut n, mut hub, K_ROOM, who, 1, PublicationId(
                         2), Vp8, 1, cur)
+                    let _ = knode_publish_synthetic(mut n, mut hub, K_ROOM, who, 2, PublicationId(
+                        41), Opus, 1, cur)
+                    let _ = knode_publish_synthetic(mut n, mut hub, K_ROOM, who, 3, PublicationId(
+                        42), Opus, 1, cur)
                     knode_pump(mut n, mut hub, cur)
                     published_ok = true
                 }
@@ -567,6 +581,9 @@ fn k3_edge_b_task(take cfg: K3EdgeBCfg) -> K3EdgeBStats waits {
             let sc_u32: u32 = int.widen(sent_count)
             let ts: u32 = 90000u32 + sc_u32 * 3000u32
             if sent_count == 0 {
+                let score = router.Carried(carry: Score(room: K_ROOM, publication: PublicationId(
+                    42), src: who, score: 13816, murmur: 14000), packet: shared.share(n.empty))
+                cascade.carried(mut n.a, mut hub, router.MonotonicNs(ns: cur), take score)
                 knode_inject_sr(mut n, mut hub, K_ROOM, pub1_id, who, 0, cascade.SrTiming(
                     ntp_hi: 0x11223344, ntp_lo: 0x55667788, rtp_ts: 90000, packets: 1, octets: 200),
                     cur)
@@ -620,9 +637,10 @@ fn k3_edge_b_task(take cfg: K3EdgeBCfg) -> K3EdgeBStats waits {
 /// publisher), reflects packets back to the source edge, fails to keep remote demand
 /// alive while local demand holds or pause after `pause_delay_ms`, fails to assign
 /// canonical participant IDs at home, drops RTCP SRs, or ignores a peer's layer
-/// subscription changes.
-/// oracle: docs/spec/sfu_cascade.md K3 and CAS-3, driven through real `router.Router`
-/// + `cascade.CascadeAdapter`.
+/// subscription changes, or applies a score to the wrong publication of one participant.
+/// oracle: docs/spec/sfu_cascade.md K3 and CAS-2/3, driven through real `router.Router`
+/// + `cascade.CascadeAdapter`. A score for the second audio publication crosses both
+/// links and changes only that publication on the receiving edge.
 @test
 fn one_copy_per_layer_per_node(tasks: Tasks) -> Result[(), ()] waits {
     let script = std.sim.world.Script(tail_seed: 303, streams: list.new())
@@ -690,6 +708,9 @@ fn one_copy_per_layer_per_node(tasks: Tasks) -> Result[(), ()] waits {
     }
     if !a_s.sr_matched {
         fail("forwarded RTCP SR timing did not reach edge A")
+    }
+    if !a_s.score_matched {
+        fail("the second audio publication alone did not receive its RTC-6 score")
     }
     Ok(())
 }

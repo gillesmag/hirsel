@@ -724,6 +724,12 @@ pub fn accept(mut r: Router, now: u64, take msg: Carried, mut out: peer.Outbox) 
             }
             r.publications[pi].voice.score = score
             r.publications[pi].voice.murmur = murmur
+            if let Some(cascade) = r.score_cascade {
+                if r.publications[pi].home == r.unit && r.publications[pi].origin == Remote(
+                    via: cascade) {
+                    return scored(mut r, pi, now, mut out)
+                }
+            }
             heard(mut r, room, now)
             gate(mut r, room, now, mut out)
         },

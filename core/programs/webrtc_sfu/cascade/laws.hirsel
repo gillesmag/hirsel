@@ -194,6 +194,10 @@ fn k9_edge_task(take cfg: K9EdgePlan) -> Result[K9EdgeOut, String] waits {
                 },
                 LinkMtuReady(handle: h) => {
                     if h == h_home {
+                        if out.mtu_ready {
+                            return Error(
+                                "oversize RTP caused a second readiness event on the same path")
+                        }
                         out.mtu_ready = true
                     }
                 },
@@ -230,6 +234,20 @@ fn k9_edge_task(take cfg: K9EdgePlan) -> Result[K9EdgeOut, String] waits {
             }
             if let Error(_) = cascade.send_media(mut hub, h_home, 1, 99, take slice2) {
                 return Error("send_media layer 99 failed")
+            }
+            // The 1,472-byte UDP limit includes QUIC overhead, so 1,460 bytes of
+            // RTP plus the eight-byte room header cannot fit even after validation.
+            let oversize = make_canon_rtp(Vp8, 2, 93000, 0x11223344, 1448)
+            let before = cascade.link_counts(hub)
+            if let Error(MtuTooSmall) = cascade.send_media(mut hub, h_home, 1, 1,
+                cascade.canon_slice(take oversize)) {
+                let after = cascade.link_counts(hub)
+                if after.mtu_refused != before.mtu_refused + 1 || after.datagrams_sent !=
+                    before.datagrams_sent {
+                    return Error("oversize RTP was not counted once and kept out of the send queue")
+                }
+            } else {
+                return Error("oversize RTP did not receive MtuTooSmall")
             }
             sent = true
         }
@@ -292,11 +310,13 @@ fn k9_rogue_task(take cfg: K9RoguePlan) -> bool waits {
 
 /// bug: a node presenting a certificate the directory does not list is allowed to
 /// establish a cascade link or open a stream, either when dialing or when dialed; or
-/// canonical RTP rewrite or unannounced-layer drop fails on a valid pinned link.
-/// oracle: docs/spec/sfu_cascade.md K9 and QUIC-3: unpinned peers fail the handshake
+/// canonical RTP rewrite or unannounced-layer drop fails on a valid pinned link,
+/// or one oversized packet is sent or incorrectly makes the validated link unready.
+/// oracle: docs/spec/sfu_cascade.md K9, CAS-2 and QUIC-3: unpinned peers fail the handshake
 /// with `Refused(Pin)` in both roles with 0 streams opened; pinned peers connect over
 /// ALPN `hirsel-cascade-1`, pass the 1,400-byte MTU check, rewrite RTP to canonical PT
-/// 97 (VP8), deliver announced layers and drop unannounced layers.
+/// 97 (VP8), deliver announced layers and drop unannounced layers. A room datagram
+/// larger than the validated QUIC payload is counted and refused without a readiness change.
 @test
 fn unpinned_node_refused(tasks: Tasks) -> Result[(), ()] waits {
     let script = std.sim.world.Script(tail_seed: 909, streams: list.new())

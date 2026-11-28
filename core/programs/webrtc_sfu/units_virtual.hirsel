@@ -39,6 +39,7 @@ pub fn set_cascade(mut u: Unit, v: VirtualUnit) -> Result[(), router.RouterError
         return Error(Exists)
     }
     u.cascade = Some(v)
+    router.set_score_cascade(mut u.r, v.index)
     u.virtual_mask = u.virtual_mask | (1u64 << idx)
     Ok(())
 }

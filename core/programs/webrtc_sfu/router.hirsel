@@ -333,6 +333,7 @@ pub opaque type Router {
     clock: Clock,
     // This unit's index among the media units (0 on a single unit).
     unit: u16,
+    score_cascade: Option[u16],
     rooms: List[Room],
     roster: List[Seat],
     members: List[Member],
@@ -382,12 +383,17 @@ pub fn router(r: Random, clock: Clock) -> Router {
 
 /// The router of media unit `unit` (RTC-5, at most 64 units).
 pub fn on_unit(r: Random, clock: Clock, unit: u16) -> Router {
-    Router(random: r, clock: clock, unit: unit, rooms: list.new(), roster: list.new(),
-        members: list.new(), publications: list.new(), downs: list.new(), rows: list.new(),
-        next_publication: 1, next_handle: int.widen(unit), counts: Counts(unrequested: 0,
-        ring_misses: 0, unparsed: 0, unmapped: 0, refused: 0, unknown: 0, stale: 0, over_open: 0),
-        posts: list.new(), parked: list.new(), empty: shared.new(list.new()), notices: list.new(),
-        moved: false, rates: None, opens: full(), pool: None)
+    Router(random: r, clock: clock, unit: unit, score_cascade: None, rooms: list.new(),
+        roster: list.new(), members: list.new(), publications: list.new(), downs: list.new(),
+        rows: list.new(), next_publication: 1, next_handle: int.widen(unit), counts: Counts(
+        unrequested: 0, ring_misses: 0, unparsed: 0, unmapped: 0, refused: 0, unknown: 0, stale: 0,
+        over_open: 0), posts: list.new(), parked: list.new(), empty: shared.new(list.new()),
+        notices: list.new(), moved: false, rates: None, opens: full(), pool: None)
+}
+
+/// Route RTC-6 score changes to the configured cascade door.
+pub fn set_score_cascade(mut r: Router, unit: u16) {
+    r.score_cascade = Some(unit)
 }
 
 pub fn counts(r: Router) -> Counts {

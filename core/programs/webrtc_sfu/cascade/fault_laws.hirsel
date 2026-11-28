@@ -741,9 +741,17 @@ fn cascade_total_law(pkt: Bytes) -> Result[(), String] {
 }
 
 /// bug: Trap, overflow, slice past the buffer, or accept a Cascade frame or control/room message that does not re-encode to the consumed wire prefix.
-/// oracle: CAS-2 wire encoders (`write_media_datagram`, `encode_link_msg`, `encode_room_msg`), independent of the decoders.
+/// oracle: CAS-2 wire encoders (`write_media_datagram`, `encode_link_msg`, `encode_room_msg`), independent of the decoders. CAS-2 requires a publication slot in a Score body.
 @test
 fn cascade_wire_totality_property() -> Result[(), ()] {
+    // Room 1, term 1, sequence 1, participant 1, epoch 1, score 0, murmur 0.
+    let missing_slot =
+        b"\x01\x01\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+    if let Error(Malformed) = cascade.decode_room_msg(7, missing_slot, 0, 21) {
+        ()
+    } else {
+        fail("accepted a Score with no publication slot")
+    }
     let mut c = std.prop.config()
     c.cases = 160
     std.prop.check(c, cascade_wire_gen(), cascade_total_law)
