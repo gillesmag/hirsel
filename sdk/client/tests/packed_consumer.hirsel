@@ -18,6 +18,11 @@ fn packed_reply(take _arg: ()) -> Result[Reply[u32], Capacity] {
     Ok(Value(Some(None), 9007199254740993u64))
 }
 
+fn packed_recovered(mut _tx: store.Tx, _h: Handles, _caller: store.Caller, take _arg: ()) -> Result[
+    Reply[u32], Never] {
+    Ok(result.unwrap(packed_reply(())))
+}
+
 fn query_table(h: Handles) -> store.Table[u64, Item] {
     clone(h.items)
 }
@@ -53,6 +58,8 @@ fn place(mut registry: runner.Registry[(), Handles]) -> Result[(), runner.Regist
     let note: std.codec.Codec[Note] = std.codec.of()
     runner.room(mut registry, code.describe(packed_room), query_slots()?, cursor, note,
         runner.RoomBounds(peers: 4u32, state: 8u32, message: 64u32), 1024u64, 1024u64,
+        runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut registry, code.describe(packed_recovered), 65536u64,
         runner.DEFAULT_STEPS)
 }
 
@@ -76,12 +83,11 @@ type Publisher: send {
 fn first_batch(take publisher: Publisher) -> runner.Frame waits {
     let Publisher(head: take head, post: take post) = take publisher
     let owner = runner.fixture_owner(post, store.Caller(issuer: 2u8, subject: list.new()))
-    let mut key: Bytes = list.new()
-    list.append(mut key, code.identity(code.describe(packed_rows)))
-    std.codec.put_u64(result.unwrap(std.codec.schema_fingerprint(std.codec.of_unit())), mut key)
+    let identity = code.identity(code.describe(packed_rows))
+    let args_fp = result.unwrap(std.codec.schema_fingerprint(std.codec.of_unit()))
     let result_schema = result.unwrap(runner.query_result_schema(std.codec.of_unit(), result.unwrap(
         query_slots())))
-    std.codec.put_u64(std.codec.fingerprint_of(result_schema), mut key)
+    let key = runner.entry_key(identity, args_fp, std.codec.fingerprint_of(result_schema), None)
     runner.fixture_subscribe(owner, 0u32, take key, list.new())
     let frame: runner.Frame = match result.unwrap(runner.fixture_receive(owner)) {
         Batched(runner.KeyedBatch(version: v, complete: take complete, rows: take rows,
@@ -94,7 +100,7 @@ fn first_batch(take publisher: Publisher) -> runner.Frame waits {
             }
             let mut groups: List[runner.Group] = list.new()
             list.push(mut groups, runner.Group(sub: 0u32, value: list.new(), rows: take members))
-            Batch(v, take complete, take groups, list.new())
+            Batch(v, take complete, take groups, list.new(), list.new())
         },
         _ => fail("expected the place's initial Batch"),
     }
@@ -128,6 +134,10 @@ fn payload(out: Stdout, clock: Clock, random: Random, tasks: Tasks) -> Result[()
     result.unwrap(std.codec.encode(codec, reply, mut reply_bytes))
     let mut encoded: Bytes = list.new()
     result.unwrap(std.codec.put_with(reply_bytes, std.codec.of_bytes(), mut encoded))
+    let mut recovered_bytes: Bytes = list.new()
+    let recovery_codec: std.codec.Codec[Result[Reply[u32], Never]] = std.codec.of()
+    result.unwrap(std.codec.encode(recovery_codec, Ok(reply), mut recovered_bytes))
+    result.unwrap(std.codec.put_with(recovered_bytes, std.codec.of_bytes(), mut encoded))
     let frame_codec: std.codec.Codec[runner.Frame] = std.codec.of()
     result.unwrap(std.codec.encode(frame_codec, batch, mut encoded))
     match stdout.write_bytes(out, encoded) {

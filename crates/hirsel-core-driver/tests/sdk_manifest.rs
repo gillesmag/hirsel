@@ -1,9 +1,7 @@
 hirsel_guard::install!();
 
-use hirsel_core_driver::CheckRequest;
-use hirsel_core_resolve::{ModuleSource, PackageManifest};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 fn run(command: &mut Command) -> Vec<u8> {
@@ -18,54 +16,30 @@ fn run(command: &mut Command) -> Vec<u8> {
     output.stdout
 }
 
-fn source(file: PathBuf, module: &str) -> ModuleSource {
-    ModuleSource {
-        file,
-        modules: module.split('.').map(str::to_owned).collect(),
-        foreign: None,
-        signatures: false,
-        captured: None,
-    }
-}
-
 #[test]
 fn sdk_manifest_round_trips_the_packed_consumer() {
     let package_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = package_dir.join("../..").canonicalize().unwrap();
     let work = tempfile::tempdir().unwrap();
     let store = work.path().join("store");
-    let mut request = CheckRequest::libraries(&root.join("core"), &store).unwrap();
-    let package = |name: &str| hirsel_core_ids::PackageId {
-        name: name.into(),
-        version: "1".into(),
-    };
-    let library = |name: &str, dependencies: &[&str]| {
-        let dir = root.join("core/programs").join(name);
-        let manifest: hirsel_config_schema::pkg_v1::Package =
-            hirsel_config_schema::read_file(&dir.join("hirsel.hcfg")).unwrap();
-        PackageManifest {
-            package: package(name),
-            sources: manifest
-                .sources
-                .iter()
-                .map(|(file, module)| source(dir.join(file), module.as_str()))
-                .collect(),
-            dependencies: dependencies.iter().map(|name| package(name)).collect(),
-            namespace: None,
-            toolchain: false,
-        }
-    };
-    let mut runner = library("runner", &["core", "std", "store"]);
-    runner.sources.push(source(
-        root.join("sdk/client/tests/packed_consumer.hirsel"),
-        "packed_consumer",
-    ));
-    request
-        .inputs
-        .packages
-        .extend([library("store", &["core", "std"]), runner]);
-    let inputs = work.path().join("inputs.json");
-    std::fs::write(&inputs, serde_json::to_vec(&request.inputs).unwrap()).unwrap();
+    let libraries = work.path().join("libraries");
+    let programs = libraries.join("programs");
+    let fixture = programs.join("client");
+    std::fs::create_dir_all(&fixture).unwrap();
+    for name in ["core", "std"] {
+        std::os::unix::fs::symlink(root.join("core").join(name), libraries.join(name)).unwrap();
+    }
+    for name in ["store", "runner"] {
+        copy_tree(&root.join("core/programs").join(name), &programs.join(name));
+    }
+    std::fs::write(
+        programs.join("hirsel.hcfg"),
+        "pkg_v1.Workspace(members: [\"store\", \"runner\", \"client\"])\n",
+    )
+    .unwrap();
+    let source = root.join("sdk/client/tests/packed_consumer");
+    std::fs::copy(source.with_extension("hirsel"), fixture.join("main.hirsel")).unwrap();
+    std::fs::copy(source.with_extension("hcfg"), fixture.join("hirsel.hcfg")).unwrap();
 
     let hirsel = package_dir
         .join(env!("CARGO_BIN_EXE_hirsel"))
@@ -82,11 +56,12 @@ fn sdk_manifest_round_trips_the_packed_consumer() {
             "--backend",
             "cranelift",
         ])
-        .arg("--inputs")
-        .arg(&inputs)
+        .arg(&fixture)
+        .arg("--libraries")
+        .arg(&libraries)
         .arg("--runtime")
         .arg(runtime)
-        .args(["--entry", "runner@1/packed_consumer/main"])
+        .args(["--entry", "local/sdk_test@1/packed_consumer/main"])
         .args([
             "--grant", "Stdout", "--grant", "Clock", "--grant", "Random", "--grant", "Tasks",
         ])
@@ -125,9 +100,11 @@ fn sdk_manifest_round_trips_the_packed_consumer() {
     }));
 
     let unit = json!({"key": false, "root": [0], "definitions": []});
-    let [reply, rows, room] = entries.as_slice() else {
-        panic!("entries are packed_reply, packed_rows, packed_room: {entries:?}")
+    let [reply, rows, room, recovered] = entries.as_slice() else {
+        panic!("expected the four packed consumer entries: {entries:?}")
     };
+    assert_eq!(recovered["name"], "packed_recovered");
+    assert_eq!(recovered["kind"], "transact");
     assert_eq!(reply["name"], "packed_reply");
     assert_eq!(reply["kind"], "compute");
     assert_eq!(reply["args"], unit);
@@ -138,7 +115,7 @@ fn sdk_manifest_round_trips_the_packed_consumer() {
             "key": false,
             "root": [19, 0],
             "definitions": [{
-                "name": "runner.packed_consumer.Reply",
+                "name": "local/sdk_test.packed_consumer.Reply",
                 "arguments": [[5]],
                 "kind": 1,
                 "body": [
@@ -164,7 +141,7 @@ fn sdk_manifest_round_trips_the_packed_consumer() {
                 "key": false,
                 "root": [19, 0],
                 "definitions": [{
-                    "name": "runner.packed_consumer.Item",
+                    "name": "local/sdk_test.packed_consumer.Item",
                     "arguments": [],
                     "kind": 0,
                     "body": [
@@ -190,7 +167,7 @@ fn sdk_manifest_round_trips_the_packed_consumer() {
                 "key": false,
                 "root": [19, 0],
                 "definitions": [{
-                    "name": "runner.packed_consumer.Cursor",
+                    "name": "local/sdk_test.packed_consumer.Cursor",
                     "arguments": [],
                     "kind": 0,
                     "body": [
@@ -203,7 +180,7 @@ fn sdk_manifest_round_trips_the_packed_consumer() {
                 "key": false,
                 "root": [19, 0],
                 "definitions": [{
-                    "name": "runner.packed_consumer.Note",
+                    "name": "local/sdk_test.packed_consumer.Note",
                     "arguments": [],
                     "kind": 1,
                     "body": [
@@ -331,7 +308,7 @@ fn swift_sdk_writes_one_projection_and_refuses_target_dependent_entries() {
     assert_eq!(decoded.as_object().unwrap().len(), 3);
     assert!(decoded.get("launch").is_none());
     let entries = decoded["entries"].as_array().unwrap();
-    assert_eq!(entries.len(), 3);
+    assert_eq!(entries.len(), 4);
     assert!(entries.iter().all(|e| e.get("revision").is_none()));
     assert_eq!(entries[0]["name"], "packed_reply");
     let enums = &entries[0]["result"]["definitions"][0]["body"];

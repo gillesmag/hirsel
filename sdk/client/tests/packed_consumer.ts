@@ -44,7 +44,9 @@ const {bind, identity, kind, tables, want} = await import('./generated/entries.j
 const produced = await readFile(new URL('./payload.bin', import.meta.url));
 const replyEnd = 4 + produced.readUInt32LE();
 const payload = produced.subarray(4, replyEnd);
-const batch = produced.subarray(replyEnd);
+const recoveredEnd = replyEnd + 4 + produced.readUInt32LE(replyEnd);
+const recoveredPayload = produced.subarray(replyEnd + 4, recoveredEnd);
+const batch = produced.subarray(recoveredEnd);
 const caller = {issuer: 2, subject: new Uint8Array(16).fill(1)};
 let diagnostic: (error: Error) => void = console.error;
 
@@ -54,7 +56,8 @@ async function memoryStorageIsolation() {
   const storage = new MemoryStorage(), key = 'pending-' + '0'.repeat(32);
   const record: Installation['streams'][string] = {
     caller, next: 0n, retired: false, minter: null, sent: false,
-    pending: {p: 0n, want: {identity: new Uint8Array([1]), args_fp: 1n, result_fp: 2n},
+    pending: {p: 0n, want: {identity: new Uint8Array([1]), args_fp: 1n, result_fp: 2n,
+      recovery: {tag: 'Some', value: {tag: 'Recovered'}}},
       args: new Uint8Array([7]), slot: 0, inflight: false, untouched: true, remintsLeft: 1},
   };
   await storage.write({version: 5, installation: 2n, generation: 1n, directory: [key], streams: {[key]: record}});
@@ -72,8 +75,13 @@ async function memoryStorageIsolation() {
 await memoryStorageIsolation();
 
 type SentCall = {stream: {t: bigint; n: bigint}; p: bigint; args: Uint8Array};
+const grant = {calls: 0n, byte_count: 0n, share_calls: 16, share_bytes: 262144n};
+const welcome: Frame = {tag: 'Welcome', values: [
+  caller, 1n, grant, 262144, 0n, identity.digest, identity.target, identity.n_place, 14000000n, 5184000000n,
+]};
 function openSocket(captured?: SentCall[], onSend?: () => void): Socket {
   let version = 1n;
+  let credit = grant;
   const emit = (frame: Frame) => {
     const data = Frame.encode(frame);
     queueMicrotask(() => socket.onmessage?.({data}));
@@ -81,12 +89,19 @@ function openSocket(captured?: SentCall[], onSend?: () => void): Socket {
   const socket: Socket = {
     binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null,
     send(data) {
-      onSend?.();
       const frame = Frame.decode(data);
       if (frame.tag === 'Hello') {
         assert.deepEqual(frame.values[1], want);
-        emit({tag: 'Welcome', values: [caller, 1, 262144n, identity.digest, identity.target, identity.n_place, 14000000n, 5184000000n]});
+        emit(welcome);
         want.forEach((_, i) => emit({tag: 'Placed', value: {tag: 'Ready', value: i}}));
+      } else if (frame.tag === 'Window') {
+        const [epoch, requested, usedCalls, usedBytes] = frame.values;
+        const calls = usedCalls + BigInt(requested.calls), bytes = usedBytes + requested.byte_count;
+        if (calls > credit.calls || bytes > credit.byte_count) {
+          credit = {...grant, calls: calls > credit.calls ? calls : credit.calls,
+            byte_count: bytes > credit.byte_count ? bytes : credit.byte_count};
+          emit({tag: 'Credit', values: [epoch, credit]});
+        }
       } else if (frame.tag === 'Subscribe') {
         const [id, slot, args] = frame.values;
         assert.equal(id, 0);
@@ -98,11 +113,16 @@ function openSocket(captured?: SentCall[], onSend?: () => void): Socket {
         queueMicrotask(() => socket.onmessage?.({data: batch}));
       } else {
         assert.equal(frame.tag, 'Call');
-        const [stream, p, slot, , args] = frame.values;
-        assert.equal(slot, 0);
+        onSend?.();
+        const [calls, local] = frame.values;
+        assert.equal(calls.length, 1);
+        assert.equal(local.length, 0);
+        const {stream, p, slot, arg: args} = calls[0];
+        assert.ok(slot === 0 || slot === 3);
         if (captured) captured.push({stream, p, args: args.slice()});
         else assert.deepEqual(args, new Uint8Array());
-        emit({tag: 'Batch', values: [version, [], [], [{stream, p, outcome: {tag: 'Returned', value: payload}}]]});
+        const reply = slot === 3 ? recoveredPayload : payload;
+        emit({tag: 'Batch', values: [version, [], [], [{stream, p, outcome: {tag: 'Returned', value: reply}}], []]});
       }
     },
     close() {},
@@ -112,6 +132,13 @@ function openSocket(captured?: SentCall[], onSend?: () => void): Socket {
 }
 
 const wireCounts = {callEncodes: 0, batchDecodes: 0, sends: 0};
+let logicalWrites = 0;
+class CountedNodeStorage extends NodeStorage {
+  override async write(...args: Parameters<NodeStorage['write']>) {
+    if (countExchange) logicalWrites++;
+    await super.write(...args);
+  }
+}
 const clientFrame = {
   encode(frame: Frame) {
     if (countExchange && frame.tag === 'Call') wireCounts.callEncodes++;
@@ -126,7 +153,7 @@ const clientFrame = {
 const client = await Client.open({
   url: 'ws://scripted', frame: clientFrame, wants: want, kinds: kind, identity,
   socket: () => openSocket(undefined, () => { if (countExchange) wireCounts.sends++; }),
-  storage: new NodeStorage('state'), onDiagnostic: message => diagnostic(new Error(message)),
+  storage: new CountedNodeStorage('state'), onDiagnostic: message => diagnostic(new Error(message)),
 });
 try {
   await client.whenReady();
@@ -136,23 +163,33 @@ try {
     tag: 'Returned', value: {tag: 'Value', values: [{tag: 'Some', value: {tag: 'None'}}, 9007199254740993n]},
   };
   assert.deepEqual(await api.call.packed_consumer.packed_reply(undefined), expected);
+  const recovered = {
+    tag: 'Returned', value: {tag: 'Ok', value: expected.value},
+  };
+  assert.deepEqual(await api.call.packed_consumer.packed_recovered(undefined), recovered);
   const clone = globalThis.structuredClone;
   let clones = 0;
   globalThis.structuredClone = value => { clones++; return clone(value); };
   countExchange = true;
   try {
-    assert.deepEqual(await api.call.packed_consumer.packed_reply(undefined), expected);
+    assert.deepEqual(await api.call.packed_consumer.packed_recovered(undefined), recovered);
   } finally {
     countExchange = false;
     globalThis.structuredClone = clone;
   }
-  assert.deepEqual({
-    argumentEncodes: codecCounts.get(codec.Args0)?.encodes,
-    resultDecodes: codecCounts.get(codec.Result0)?.decodes,
+  const codecOperations = {
+    argumentEncodes: codecCounts.get(codec.Args3)?.encodes,
+    resultDecodes: codecCounts.get(codec.Result3)?.decodes,
     ...wireCounts,
-  }, {argumentEncodes: 1, resultDecodes: 1, callEncodes: 1, batchDecodes: 1, sends: 1},
+  };
+  assert.deepEqual(codecOperations, {argumentEncodes: 1, resultDecodes: 1, callEncodes: 1, batchDecodes: 1, sends: 1},
   'one steady-state packed exchange must perform each client codec operation and wire send once');
   assert.equal(clones, 0, 'steady-state dispatch/settle must not deep-clone lane state');
+  assert.ok(logicalWrites > 0 && logicalWrites <= 3,
+    `one steady-state packed exchange must make 1–3 logical writes, got ${logicalWrites}`);
+  console.log(JSON.stringify({workload: 'sdk.client:packed_consumer', counts: {
+    ...codecOperations, clones, logicalWrites,
+  }}));
 
   // Raw wire calls own their input bytes on submission.
   const captured: SentCall[] = [];
@@ -162,7 +199,7 @@ try {
   });
   await raw.whenReady();
   const input = Buffer.from([7]);
-  const result = raw.call(want[0], input, bytes => bytes);
+  const result = raw.call(want[3], input, bytes => bytes);
   input[0] = 99;
   assert.equal((await result).tag, 'Returned');
   assert.deepEqual(captured[0]?.args, new Uint8Array([7]), 'mutating submitted args must not alter the wire request');
@@ -190,7 +227,7 @@ try {
   });
   await aborted.whenReady();
   armed = true;
-  void aborted.call(want[0], new Uint8Array(), bytes => bytes).catch(() => {});
+  void aborted.call(want[3], new Uint8Array(), bytes => bytes).catch(() => {});
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.ok(committed, 'the first dispatch write should commit before the aborted write');
   assert.deepEqual(await inner.read(), committed, 'aborted write must not expose partial mutations');
@@ -253,14 +290,14 @@ const roomSocket = (): Socket => {
     send(data) {
       const frame = Frame.decode(data);
       if (frame.tag === 'Hello') {
-        emit({tag: 'Welcome', values: [caller, 1, 262144n, identity.digest, identity.target, identity.n_place, 14000000n, 5184000000n]});
+        emit(welcome);
         want.forEach((_, i) => emit({tag: 'Placed', value: {tag: 'Ready', value: i}}));
       } else if (frame.tag === 'Set' || frame.tag === 'Send' || frame.tag === 'Subscribe' || frame.tag === 'Unsubscribe') {
         sent.push(frame);
         if (frame.tag === 'Subscribe') {
           const [id, slot] = frame.values;
           assert.equal(slot, 2);
-          emit({tag: 'Batch', values: [1n, [id], [{sub: id, value: codec.Value2.encode({tag: 'Join'}), rows: []}], []]});
+          emit({tag: 'Batch', values: [1n, [id], [{sub: id, value: codec.Value2.encode({tag: 'Join'}), rows: []}], [], []]});
         }
       }
     },
