@@ -202,7 +202,8 @@ The answer preserves section count, order and MIDs. A rejected or `Application` 
 is rejected. A live `BundleOnly` section uses the BUNDLE transport port in the answer.
 The group lists only accepted MIDs, in offer order. The server receives on a
 client-created `sendonly` or `sendrecv` section and sends on `recvonly` or a section it
-created. A receive-only first offer is valid. Its sending sections acquire down-tracks
+created. It answers a client-created `sendrecv` section `recvonly`. A receive-only
+first offer is valid. Its sending sections acquire down-tracks
 on subscription. Admission to publish is governed by RTC-8.
 
 | Offered item | What the server accepts |
@@ -317,8 +318,9 @@ Classification gives no authority. Each reader drops and counts a short header
 A STUN Binding request must match an admitted member's ufrag in `USERNAME` and pass
 `MESSAGE-INTEGRITY` under that session's ICE password before it can select or move a path. Failure sends nothing and
 leaves the selected path unchanged. DTLS, RTP and RTCP outside a selected 5-tuple
-are dropped and counted. A session awaiting admission has no path or ufrag in this
-lookup. A refused admission releases its parked session.
+are dropped and counted. A session awaiting admission is parked on its home unit
+and has no path or ufrag in this lookup. A refused admission releases its parked
+session.
 
 The DTLS 1.2 server pins the offered fingerprint with `expect`. Mismatch fails the
 handshake as `Fingerprint`. The home unit shares a self-signed P-256 certificate
@@ -457,8 +459,8 @@ sending section to its copy of a publication.
 
 ### Control and datagram delivery
 
-Each media unit runs one router on its socket. The signaling unit submits changes with
-`units.call` or `begin` and `finished`. The affected session's home unit applies a
+Each media unit runs one router on its socket. The control unit is the unit running
+the RTC-8 adapter. It submits changes with `units.call` or `begin` and `finished`. The affected session's home unit applies a
 change first. Refusal stops it there. The control unit propagates success to the other
 units. Completion requires all their acknowledgements.
 
@@ -616,7 +618,8 @@ SID zero or no `L`). H.264 uses IDR or SPS, the slice's `pic_parameter_set_id`
 and the matching SPS and PPS. AV1 uses `N` with the Dependency Descriptor.
 The descriptor or marker identifies frame boundaries. H.264's `after_end`
 uses the newest index, timestamp and marker for that encoding, cleared on
-restart. Before any packet, a unit may start. On another source, use only
+restart. Before any packet of an encoding, a packet may start an access unit.
+On another source, use only
 the parameter sets it presents. The first packet forwarded from the new source
 clears the prior source's sets.
 
@@ -642,8 +645,8 @@ does not fit, keeping the packet.
   the highest spatial ID of the leg's current target after the switch decision.
   Use VP9 `E` at the target SID, or AV1 last-packet-in-frame at the target's
   maximum spatial ID. Local and remote legs use the same rule.
-- The marker packet carries the latest orientation byte on a fresh packet
-  of any encoding of the publication. This preserves rotation on receivers
+- Every packet a leg sends with the marker carries the publication's current
+  orientation: the latest byte received on a fresh packet of any of its encodings. This preserves rotation on receivers
   that take it from the last packet, even when the publisher sends orientation
   only on changes or keyframes. Repairs carry their original orientation.
 - `set_playout` applies the requested fixed min/max delay to every media packet,
@@ -671,7 +674,7 @@ its measured rate first. Video starts off for this calculation. In ascending
 publication ID, raise each leg by one encoding per round, from the lowest up
 to the target. Skip dropped encodings while a live step exists. With none
 available from `Off`, use the lowest. Preserve the target spatial and temporal
-layers at a lower encoding.
+layers at a lower encoding. The result is the leg's effective target.
 
 A step costs the increase above the previous encoding's rate, floored at
 zero. Use the publisher's planned rate where known and its measured rate
@@ -758,18 +761,19 @@ contribute no duration. A strictly newer timestamp contributes its step to
 uses the fallback level, and an empty packet without a level uses 127 (silence).
 
 When `level ≤ ACTIVE_LEVEL`, add the duration to `active` and keep its loudest
-level. At `observed ≥ WINDOW_MS`, compute the following with signed integer
-arithmetic and all durations in the same units.
+level. At `observed ≥ WINDOW_MS` the window closes. Compute the following with
+signed integer arithmetic and all durations in the same units.
 
-- If `active ≥ ACTIVE_MS`, `lin = floor(amp(loudest) · active / window)`.
+- If `active ≥ ACTIVE_MS`, `lin = floor(amp(loudest) · active / WINDOW_MS)`.
   Add `floor((lin − score) · smoothing weight)` to the score. Floor rounds
   toward negative infinity.
-- Otherwise set the score to zero. Start a fresh window with zero durations
-  and loudest level 127. After `SILENT_NS` without a packet, reset the whole
-  window and both scores.
+- Otherwise set the score to zero.
+- In both cases start a fresh window with zero durations and loudest level 127.
+- After `SILENT_NS` without a packet, reset the whole window and both scores.
 - A publication is speaking when `score ≥ amp(ACTIVE_LEVEL)`. Compute its
   murmur by the same rules using `AUDIBLE_LEVEL`, the faintest nonzero Q16
-  amplitude. Only audio gate vacancies use the murmur.
+  amplitude, in place of `ACTIVE_LEVEL`, with its own duration and loudest
+  level. Only audio gate vacancies use the murmur.
 
 Rank speaking publications by descending score, then ascending participant ID and
 publication ID. `Event.Speakers(room, top, count)` reports a changed top list on a
@@ -878,8 +882,9 @@ pub type RoomOut[M]: send = ToPeer(u32, M) | ToRoom(M)
 the admitted roster with its callers and rights. It runs once per admission
 `(incarnation, peer)`. Both offer and publication admission use the returned
 `PeerRights`. Same-incarnation recovery preserves those rights for a continuing
-seat. With `publish = false`, any non-rejected sending audio or video section
-receives `Refused(12, ForOffer(version))` before a build or ledger reservation.
+seat. With `publish = false`, an offer with any non-rejected `sendonly` or
+`sendrecv` audio or video section receives `Refused(12, ForOffer(version))`
+before a build or ledger reservation.
 The seat stays waiting and can offer receive-only sections.
 
 The [Runner room protocol](../../core/programs/runner/RUNNER-SPEC.md) owns admission
@@ -937,8 +942,9 @@ application messages fail the room codec check before the adapter.
 
 ### Renegotiation and departure
 
-Collisions from one receive produce one re-offer with all affected sender SSRCs,
-their negotiated pairings and the next origin version as the `Offer` version.
+Collisions from one receive produce one re-offer. It names the current SSRCs of
+every track the session sends, not only the changed ones, with their negotiated
+pairings and the next origin version as the `Offer` version.
 The home unit sends it through the control unit to the affected peer alone.
 The peer's answer returns to the home unit. Drop either carry for a fenced
 participant. An answer requires a matching outstanding version and SDP accepted
@@ -947,7 +953,8 @@ by RTC-2. `Refused(code, ForOffer(version))` refuses the matching server offer.
 On refused re-offer the home leaves the session unchanged and raises `Shut`.
 The adapter revokes the admission and sends `Fenced` only after the fence.
 Until then the session runs under the old agreement. The seat waits at the
-next epoch for a fresh offer. A server offer during signaling loss is refused.
+next epoch for a fresh offer. A server offer raised during signaling loss cannot
+be delivered and has the same result as a refused one.
 A full media inbox drops an offer or answer carry, leaving the offer outstanding.
 
 `Left` or absence from a proven roster revokes that admission. The application
@@ -1208,8 +1215,8 @@ scratch. Each session remembers every SSRC it draws.
 
 Unit 0 serializes reservations before posting allocating work. `Open` needs a
 room slot and enough free bytes on every eligible unit for its room share plus
-one participant. A configured virtual unit must fit its projection. Reserve
-only the shares at Open. Failure gives `Refused(Rooms)` or `Refused(Bytes(unit,
+one participant. The room share is `replicated`, plus `control` on unit 0.
+A configured virtual unit must fit its projection. Reserve only the shares at Open. Failure gives `Refused(Rooms)` or `Refused(Bytes(unit,
 need, free))` without a partial allocation. Reserve a join when queuing its
 `Build`. Refund on failure or discard. A remote subscription reserves its own
 term. Concurrent requests cannot both consume the same free bytes. Admission
