@@ -4,7 +4,9 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::address::{Binding, Group, contained_address, foreign_address};
 use hirsel_core_ir::decode::Debit;
 use hirsel_core_ir::normal::{DecodedBody, Slot};
-use hirsel_core_ir::release_recipe::{Backend, ForeignFunction, GrantKind, ObjectRef, Recipe};
+use hirsel_core_ir::release_recipe::{
+    Backend, Export, ForeignFunction, GrantKind, ObjectRef, Recipe, Role,
+};
 use hirsel_core_ir::{Identity, Param};
 use hirsel_core_layout::{Scalar, Ty};
 use sha2::{Digest, Sha256};
@@ -128,12 +130,30 @@ pub(super) fn check(
     groups: &[Group],
     bodies: &[Body],
     semantics: &impl BackendSemantics,
-    budget: &Debit<'_>,
-) -> Result<(), AdmissionError> {
+    retained: &Debit<'_>,
+) -> Result<Vec<Vec<usize>>, AdmissionError> {
+    let scratch = retained.scratch();
+    let budget = &scratch;
     let GroupIndex { members, addresses } = index(recipe, groups, budget)?;
-    let entry = *addresses
-        .get(&recipe.address)
-        .ok_or(AdmissionError::Missing(recipe.address))?;
+    let mut main = None;
+    let mut previous = None;
+    charge_rows::<MemberIndex>(budget, recipe.exports.len())?;
+    let mut roots = Vec::with_capacity(recipe.exports.len());
+    for export in &recipe.exports {
+        budget.check()?;
+        let conflict = || AdmissionError::Conflict(Box::new(export.identity.clone()));
+        if previous.replace(export.name.as_str()) == Some(export.name.as_str())
+            || (export.name == "main") != (export.role == Role::Serve)
+        {
+            return Err(conflict());
+        }
+        let member = *addresses.get(&export.address).ok_or_else(conflict)?;
+        if export.role == Role::Serve {
+            main = Some(member);
+        }
+        roots.push(member);
+    }
+    let entry = main.ok_or(AdmissionError::Binding("missing Serve export named main"))?;
     let mut foreign = ForeignIndex::new(recipe, budget)?;
 
     charge_rows::<bool>(budget, groups.len() + bodies.len())?;
@@ -147,17 +167,14 @@ pub(super) fn check(
     let member_count = addresses.len();
     charge_map::<&Identity, BoundIdentity>(budget, member_count)?;
     let mut identities = HashMap::with_capacity(member_count);
-    reached_groups[entry.group] = true;
-    pending.push(entry.group);
+    for root in &roots {
+        if !std::mem::replace(&mut reached_groups[root.group], true) {
+            pending.push(root.group);
+        }
+    }
     let mut binding = None;
     let mut conflict = None;
     let mut unsupported = None;
-
-    if let Some(body) = members[entry.group][entry.member].body
-        && bodies[body].identity != recipe.entry
-    {
-        binding = Some("entry identity differs from its body");
-    }
 
     while let Some(group) = pending.pop() {
         let rows = &groups[group].members;
@@ -294,6 +311,12 @@ pub(super) fn check(
     if let Some(address) = foreign.extra() {
         return Err(AdmissionError::Extra(address));
     }
+    for (export, root) in recipe.exports.iter().zip(&roots) {
+        let body = members[root.group][root.member]
+            .body
+            .expect("walked export");
+        check_export(recipe, export, &bodies[body])?;
+    }
     if let Some(reason) = binding {
         return Err(AdmissionError::Binding(reason));
     }
@@ -355,7 +378,90 @@ pub(super) fn check(
     for body in bodies {
         check_engine_tags(&body.decoded, backend, semantics, budget)?;
     }
+    export_groups(roots, &out, retained)
+}
+
+fn check_export(recipe: &Recipe, export: &Export, body: &Body) -> Result<(), AdmissionError> {
+    let declaration = body.annex.3.as_ref();
+    if body.identity != export.identity
+        || Export::signature(body.signature, declaration) != export.signature
+    {
+        return Err(AdmissionError::Binding("export differs from its member"));
+    }
+    if export.role == Role::Serve {
+        return if declaration.is_none() {
+            Ok(())
+        } else {
+            Err(AdmissionError::Binding(
+                "Serve export carries a factory declaration",
+            ))
+        };
+    }
+    let Some(declaration) = declaration.filter(|decl| decl.public && !decl.waits) else {
+        return Err(AdmissionError::Binding(
+            "export requires a public non-waiting declaration",
+        ));
+    };
+    let allowed = match export.role {
+        Role::Replay => {
+            let module = &body.decoded.module;
+            let signature = &module.signatures[module.functions[0].signature.index()];
+            let replay_result = signature.dest.is_some_and(|ty| {
+                let name = &module.types[ty.index()].name;
+                name.starts_with("runner@1/runner/ReplayEntry[") && name.ends_with(']')
+            });
+            declaration.parameters == 0
+                && declaration.capability_kinds == 0
+                && replay_result
+                && recipe
+                    .toolchain
+                    .iter()
+                    .any(|package| package.is_toolchain_runner(true))
+                && recipe.foreign_modules.is_empty()
+        }
+        Role::Publish => declaration.capability_kinds == 0,
+        Role::Serve => unreachable!(),
+    };
+    if !allowed || body.annex.1.is_some() {
+        return Err(AdmissionError::Binding(
+            "member does not fit its export role",
+        ));
+    }
     Ok(())
+}
+
+fn export_groups(
+    roots: Vec<MemberIndex>,
+    out: &[Vec<usize>],
+    retained: &Debit<'_>,
+) -> Result<Vec<Vec<usize>>, AdmissionError> {
+    let budget = retained.scratch();
+    charge_rows::<usize>(&budget, out.len())?;
+    let mut marked = vec![usize::MAX; out.len()];
+    charge_rows::<Vec<usize>>(retained, roots.len())?;
+    let mut exports = Vec::with_capacity(roots.len());
+    for (row, root) in roots.into_iter().enumerate() {
+        let mut reached = Vec::new();
+        marked[root.group] = row;
+        retained.reserve(&mut reached, 1)?;
+        reached.push(root.group);
+        let mut cursor = 0;
+        while let Some(&group) = reached.get(cursor) {
+            budget.check()?;
+            for &child in &out[group] {
+                budget.check()?;
+                if marked[child] != row {
+                    marked[child] = row;
+                    retained.reserve(&mut reached, 1)?;
+                    reached.push(child);
+                }
+            }
+            cursor += 1;
+        }
+        reached.sort_unstable();
+        exports.push(reached);
+    }
+    Ok(exports)
 }
 
 fn index(

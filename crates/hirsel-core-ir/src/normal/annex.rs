@@ -1,6 +1,39 @@
 //! A body's annex: its positions and hints, in the body's row orders.
 use super::*;
 
+/// Source signature facts that are erased by lowering but required for role admission.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExportDeclaration {
+    pub public: bool,
+    pub waits: bool,
+    /// Includes parameters that lower to no words.
+    pub parameters: u32,
+    /// The capabilities carried by the parameter types, in GrantKind bit order.
+    pub capability_kinds: u16,
+    /// PACK-15 closed source signature and adapter.
+    pub adapter: ContentHash,
+}
+
+impl Wire for ExportDeclaration {
+    fn write(&self, out: &mut Write<'_, '_, '_>) {
+        self.public.write(out);
+        self.waits.write(out);
+        self.parameters.write(out);
+        self.capability_kinds.write(out);
+        self.adapter.write(out);
+    }
+
+    fn read(input: &mut Read<'_, '_>) -> DecodeResult<Self> {
+        Ok(Self {
+            public: Wire::read(input)?,
+            waits: Wire::read(input)?,
+            parameters: Wire::read(input)?,
+            capability_kinds: Wire::read(input)?,
+            adapter: Wire::read(input)?,
+        })
+    }
+}
+
 /// A parameter of the checked entry declaration, before lowering to a word.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EntryParameter {
@@ -24,6 +57,7 @@ pub struct Annex(
     pub Option<Vec<EntryParameter>>,
     /// A program entry's error description (PROG-3), opaque to the IR.
     pub Option<Vec<u8>>,
+    pub Option<ExportDeclaration>,
 );
 
 impl Wire for EntryParameter {
@@ -69,6 +103,7 @@ impl Annex {
             out.count(error.len());
             out.raw(error);
         }
+        self.3.write(&mut out);
         out.bytes
     }
 
@@ -108,6 +143,7 @@ impl Annex {
                 Ok(input.take(n)?.to_vec())
             })
             .transpose()?;
+        let export = Option::<ExportDeclaration>::read(&mut input)?;
         input.end()?;
         let parameters_match = (error.is_none() || parameters.is_some())
             && parameters.as_ref().is_none_or(|parameters| {
@@ -116,6 +152,12 @@ impl Annex {
                 })
             });
         let matches = parameters_match
+            && export.as_ref().is_none_or(|export| {
+                body.functions.first().is_some_and(|entry| {
+                    export.parameters as usize
+                        >= body.signatures[entry.signature.index()].params.len()
+                })
+            })
             && functions.len() == body.functions.len()
             && functions
                 .iter()
@@ -159,7 +201,7 @@ impl Annex {
         if !matches {
             return Err(DecodeError::Malformed("annex does not match body"));
         }
-        Ok(Self(functions, parameters, error))
+        Ok(Self(functions, parameters, error, export))
     }
 
     pub fn hash(&self) -> ContentHash {

@@ -18,6 +18,7 @@ pub struct PackExportDecl {
     pub signature: ContentHash,
     pub waits: bool,
     pub module: Arc<hirsel_core_ir::Module>,
+    pub(crate) declaration: Option<hirsel_core_ir::normal::ExportDeclaration>,
 }
 
 pub(crate) fn declared(request: &crate::CheckRequest) -> Option<BTreeMap<String, ProgramExport>> {
@@ -38,7 +39,7 @@ pub(crate) fn declared(request: &crate::CheckRequest) -> Option<BTreeMap<String,
 pub(crate) fn check(
     exports: Option<&BTreeMap<String, ProgramExport>>,
     program: &Program<'_>,
-    product: &CheckProduct,
+    product: &mut CheckProduct,
     test_sources: impl Iterator<Item = SourceId>,
 ) -> io::Result<()> {
     let Some(exports) = exports.filter(|rows| !rows.is_empty()) else {
@@ -68,6 +69,9 @@ pub(crate) fn check(
         if function.waits {
             return Err(fail("export must not be waits"));
         }
+        let capabilities = function.params.iter().fold(0, |mask, p| {
+            mask | crate::reachability::authority::held_capabilities(program, p.ty)
+        });
         match export.role {
             ProgramExportRole::Replay => {
                 let replay = matches!(program.types.kind(function.result),
@@ -82,28 +86,33 @@ pub(crate) fn check(
                 }
             }
             ProgramExportRole::Publish => {
-                if function
-                    .params
-                    .iter()
-                    .any(|p| crate::reachability::authority::holds_capability(program, p.ty))
-                {
+                if capabilities != 0 {
                     return Err(fail("Publish cannot take a capability parameter"));
                 }
             }
         }
-        if !product.pack_exports.contains_key(&export.path) {
+        let Some(meta) = product.pack_exports.get_mut(&export.path) else {
             return Err(fail("export requires a closed PACK-15 signature"));
-        }
+        };
+        meta.declaration = Some(hirsel_core_ir::normal::ExportDeclaration {
+            public: true,
+            waits: function.waits,
+            parameters: u32::try_from(function.params.len())
+                .map_err(|_| fail("export has too many source parameters"))?,
+            capability_kinds: capabilities,
+            adapter: meta.signature,
+        });
     }
     Ok(())
 }
 
 impl CheckProduct {
-    pub(crate) fn check_program_export_reach(
+    pub(crate) fn walk_program_exports(
         &self,
         entry: &DefPath,
         reached: &Reachable<'_>,
         options: &crate::NativeOptions,
+        mut visit: impl FnMut(&str, &ProgramExport, &Reachable<'_>) -> Result<(), NativeStop>,
     ) -> Result<(), NativeStop> {
         let instances = reached.require()?;
         if self
@@ -129,7 +138,7 @@ impl CheckProduct {
         );
         let mut foreign = reached.foreign_functions().next().is_some();
         let mut replay = false;
-        for export in self.program_exports.iter().flat_map(BTreeMap::values) {
+        for (name, export) in self.program_exports.iter().flatten() {
             if &export.path == entry {
                 return Err(NativeStop::Entry(
                     "program.exports: the selected entry has role Serve".into(),
@@ -144,6 +153,7 @@ impl CheckProduct {
             let reach = self.reachable_recipe(&export.path, options)?;
             reach.require()?;
             foreign |= reach.foreign_functions().next().is_some();
+            visit(name, export, &reach)?;
         }
         if foreign && replay {
             return Err(NativeStop::Entry(

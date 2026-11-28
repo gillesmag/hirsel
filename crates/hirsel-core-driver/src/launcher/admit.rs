@@ -62,6 +62,9 @@ pub(crate) fn read_recipe(
     code.open(ObjectKind::Recipe, root)?
         .take(max.saturating_add(1))
         .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 <= max && Recipe::obsolete_root(&bytes, root) {
+        return Err(hirsel_core_ir::decode::DecodeError::Unsupported("code frame version").into());
+    }
     if bytes.len() as u64 > max || Recipe::hash(&bytes) != root {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,

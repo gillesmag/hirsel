@@ -6,7 +6,7 @@ use crate::code_store::CodeStore;
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::address::{Binding, Group, Member};
 use hirsel_core_ir::normal;
-use hirsel_core_ir::release_recipe::{Backend, BodyRef, Launch, ObjectRef, Recipe};
+use hirsel_core_ir::release_recipe::{Backend, BodyRef, Export, Launch, ObjectRef, Recipe};
 use hirsel_core_ir::{FuncId, Identity};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -56,6 +56,7 @@ impl ReleaseFixture {
         let mut bodies: Vec<BodyRef> = Vec::new();
         let mut slot_identities: Vec<Vec<Identity>> = Vec::new();
         let mut names: Vec<Identity> = Vec::new();
+        let mut entry_signature = None;
         let sources = hirsel_core_ir::source::SourceMap::default();
         let positions = sources.positions();
 
@@ -65,6 +66,7 @@ impl ReleaseFixture {
             });
             let (body, mut annex) = normal::encode_with_annex(&module, FuncId(0), &positions);
             if def_path == entry_path {
+                entry_signature = Some(normal::signature(&module, FuncId(0)));
                 annex.1 = Some(vec![]);
                 annex.2 = Some(U8_ERROR_DESCRIPTION.to_vec());
             }
@@ -124,8 +126,11 @@ impl ReleaseFixture {
         sorted_bodies.sort_by_key(|r| r.body.hash);
 
         let recipe = Recipe {
-            entry: identity(entry_path),
-            address: Group::member_address(entry_group_ref.hash, 0),
+            exports: vec![Export::serve(
+                identity(entry_path),
+                Group::member_address(entry_group_ref.hash, 0),
+                entry_signature.unwrap(),
+            )],
             groups,
             bodies: sorted_bodies,
             foreign_modules: vec![],

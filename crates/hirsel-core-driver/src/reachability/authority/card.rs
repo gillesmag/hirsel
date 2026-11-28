@@ -232,8 +232,8 @@ fn held(program: &Program<'_>, ty: TyId, active: &mut BTreeSet<TyId>) -> u32 {
     result
 }
 
-pub(crate) fn holds_capability(program: &Program<'_>, ty: TyId) -> bool {
-    held(program, ty, &mut BTreeSet::new()) & !FUNCTION != 0
+pub(crate) fn held_capabilities(program: &Program<'_>, ty: TyId) -> u16 {
+    (held(program, ty, &mut BTreeSet::new()) & !FUNCTION) as u16
 }
 
 #[cfg(test)]

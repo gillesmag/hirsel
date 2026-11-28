@@ -277,8 +277,11 @@ int main(int argc, char **argv) {
     fs::create_dir_all(&objects).unwrap();
     let records = Records::open(&objects).unwrap();
     let recipe = release_recipe::Recipe {
-        entry: Identity::plain(DefPath::from_full("app@1/main/main").unwrap()),
-        address: ContentHash([0; 32]),
+        exports: vec![hirsel_core_ir::release_recipe::Export::serve(
+            Identity::plain(DefPath::from_full("app@1/main/main").unwrap()),
+            ContentHash([0; 32]),
+            ContentHash::default(),
+        )],
         groups: vec![],
         bodies: vec![],
         foreign_modules: vec![],
@@ -895,8 +898,7 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
     let fresh_annex = fixture.recipe.bodies[0].annex;
     fixture.publish_object(&code, ObjectKind::Body, fresh_body);
     let recipe = |groups, bodies| Recipe {
-        entry: Identity::plain(DefPath::from_full("app@1/main/main").unwrap()),
-        address: ContentHash([0; 32]),
+        exports: fixture.recipe.exports.clone(),
         groups,
         bodies,
         foreign_modules: vec![],

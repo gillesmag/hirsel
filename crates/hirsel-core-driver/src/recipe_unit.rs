@@ -169,7 +169,12 @@ impl Publication {
         &self,
         options: &NativeOptions,
     ) -> Result<(NativeOptions, EntryDecl), NativeStop> {
-        let annex = &self.units[&self.recipe.entry].annex;
+        let annex = &self.units[&self
+            .recipe
+            .serve()
+            .expect("a checked recipe has main")
+            .identity]
+            .annex;
         let parameters = annex
             .1
             .as_deref()
@@ -208,7 +213,11 @@ impl Publication {
         }
         archive::describe(
             units,
-            &self.recipe.entry,
+            &self
+                .recipe
+                .serve()
+                .expect("a checked recipe has main")
+                .identity,
             &self.recipe.launch,
             self.addresses.iter().map(|(identity, &address)| {
                 (identity.digest(), hirsel_core_ir::code_revision(address))

@@ -3,7 +3,7 @@ use crate::code_store::CodeStore;
 use hirsel_core_ids::DefPath;
 use hirsel_core_ir::address::{Binding, Member};
 use hirsel_core_ir::normal::Site;
-use hirsel_core_ir::release_recipe::{BodyRef, Launch};
+use hirsel_core_ir::release_recipe::{BodyRef, Export, Launch};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -109,8 +109,11 @@ impl Fixture {
     fn new(entry: &str) -> Self {
         Self {
             recipe: Recipe {
-                entry: identity(entry),
-                address: ContentHash::default(),
+                exports: vec![Export::serve(
+                    identity(entry),
+                    ContentHash::default(),
+                    ContentHash::default(),
+                )],
                 groups: vec![],
                 bodies: vec![],
                 foreign_modules: vec![],
@@ -133,7 +136,7 @@ impl Fixture {
     pub(crate) fn leaf() -> Self {
         let mut fixture = Self::new("entry");
         let entry = fixture.body("entry", "()", "", "return");
-        fixture.recipe.address = fixture.group(&[(entry, vec![])], 0);
+        fixture.recipe.exports[0].address = fixture.group(&[(entry, vec![])], 0);
         fixture
     }
 
@@ -442,7 +445,8 @@ fn m2_requires_exact_closure() {
     let mut fixture = Fixture::new("entry");
     let root = fixture.body("entry", "()", &uses("f"), "call f1 g0 ()\nreturn");
     let missing = ContentHash([7; 32]);
-    fixture.recipe.address = fixture.group(&[(root, vec![Binding::External(missing)])], 0);
+    fixture.recipe.exports[0].address =
+        fixture.group(&[(root, vec![Binding::External(missing)])], 0);
     let error = failure(harness.admit(&fixture));
     assert!(
         matches!(error, AdmissionError::Missing(hash) if hash == missing),
@@ -458,7 +462,8 @@ fn m3_checks_bound_identity() {
     let wrong = fixture.body("g", "()", "", "return");
     let wrong = fixture.group(&[(wrong, vec![])], 0);
     let entry = fixture.body("entry", "()", &uses("f"), "call f1 g0 ()\nreturn");
-    fixture.recipe.address = fixture.group(&[(entry, vec![Binding::External(wrong)])], 0);
+    fixture.recipe.exports[0].address =
+        fixture.group(&[(entry, vec![Binding::External(wrong)])], 0);
     let error = failure(harness.admit(&fixture));
     assert!(
         matches!(
@@ -476,7 +481,7 @@ fn m4_requires_canonical_groups() {
     let mut fixture = Fixture::new("g");
     let f = fixture.body("f", "()", &uses("g"), "call f1 g0 ()\nreturn");
     let g = fixture.body("g", "()", &uses("f"), "call f1 g0 ()\nreturn");
-    fixture.recipe.address = fixture.group(
+    fixture.recipe.exports[0].address = fixture.group(
         &[
             (g, vec![Binding::Internal(1)]),
             (f, vec![Binding::Internal(0)]),
@@ -495,7 +500,8 @@ fn m4_requires_canonical_groups() {
     let mut fixture = Fixture::new("f");
     let f = fixture.body("f", "()", &uses("g"), "call f1 g0 ()\nreturn");
     let g = fixture.body("g", "()", "", "return");
-    fixture.recipe.address = fixture.group(&[(f, vec![Binding::Internal(1)]), (g, vec![])], 0);
+    fixture.recipe.exports[0].address =
+        fixture.group(&[(f, vec![Binding::Internal(1)]), (g, vec![])], 0);
     let error = failure(harness.admit(&fixture));
     assert!(
         matches!(
@@ -508,7 +514,7 @@ fn m4_requires_canonical_groups() {
     let mut fixture = Fixture::new("f");
     let f = fixture.body("f", "()", &uses("g"), "call f1 g0 ()\nreturn");
     let g = fixture.body("g", "()", &uses("f"), "call f1 g0 ()\nreturn");
-    fixture.recipe.address = fixture.group(
+    fixture.recipe.exports[0].address = fixture.group(
         &[
             (f, vec![Binding::Internal(1)]),
             (g, vec![Binding::Internal(0)]),
@@ -540,7 +546,7 @@ fn m5_requires_coherent_identities_and_signatures() {
         &(uses("f") + "inst n2 = app@1/main/g [] []\nfn f2 = n2 g0 extern\n"),
         "call f1 g0 ()\ncall f2 g0 ()\nreturn",
     );
-    fixture.recipe.address = fixture.group(
+    fixture.recipe.exports[0].address = fixture.group(
         &[(entry, vec![Binding::External(f1), Binding::External(g)])],
         0,
     );
@@ -554,7 +560,7 @@ fn m5_requires_coherent_identities_and_signatures() {
     let f = fixture.body("f", "(u64)", "", "return");
     let f = fixture.group(&[(f, vec![])], 0);
     let entry = fixture.body("entry", "()", &uses("f"), "call f1 g0 ()\nreturn");
-    fixture.recipe.address = fixture.group(&[(entry, vec![Binding::External(f)])], 0);
+    fixture.recipe.exports[0].address = fixture.group(&[(entry, vec![Binding::External(f)])], 0);
     let error = failure(harness.admit(&fixture));
     assert!(
         matches!(error, AdmissionError::Conflict(ref id) if **id == identity("f")),
@@ -595,8 +601,8 @@ fn m6_requires_canonical_object_frames() {
         annex: second,
     });
     let mut uleb = fixture.recipe.encode();
-    // The first identity text starts immediately after the recipe headers.
-    let len = b"HIRRECIP\0\x03\x00\x04\x00".len();
+    // The export count starts immediately after the recipe headers.
+    let len = b"HIRRECIP\0\x06\x00\x05\x00".len();
     uleb.splice(len..=len, [uleb[len] | 128, 0]);
     let mut trailing = fixture.recipe.encode();
     trailing.push(0);
@@ -655,7 +661,8 @@ fn m7_requires_exact_backend_semantics() {
     for version in [1, 2] {
         let mut fixture = Fixture::new("entry");
         let body = fixture.body("entry", "()", "", "builtin_use core@1/float/widen\nreturn");
-        fixture.recipe.address = fixture.group(&[(body, vec![Binding::Builtin(version)])], 0);
+        fixture.recipe.exports[0].address =
+            fixture.group(&[(body, vec![Binding::Builtin(version)])], 0);
         let result = harness.run(limits(), &semantics, |peer| fixture.send(peer));
         if version == 1 {
             let error = failure(result);
@@ -691,7 +698,7 @@ fn m7_requires_exact_backend_semantics() {
             "sig g1 = (u64) -> (u64)",
             "v0: u64 = const 7\nv1: u64 = call rt.map_hash_word g1 (v0)\nreturn",
         );
-        fixture.recipe.address = fixture.group(&[(body, vec![])], 0);
+        fixture.recipe.exports[0].address = fixture.group(&[(body, vec![])], 0);
         assert_eq!(fixture.recipe.bodies.len(), 1);
         let release = harness.admit(&fixture).unwrap();
         assert_eq!(release.release().recipe(), &fixture.recipe);
@@ -719,7 +726,7 @@ return
 b2:
 return",
         );
-        fixture.recipe.address = fixture.group(&[(body, vec![])], 0);
+        fixture.recipe.exports[0].address = fixture.group(&[(body, vec![])], 0);
         let release = harness.admit(&fixture).unwrap();
         assert_eq!(release.release().recipe(), &fixture.recipe);
         for tag in 60..=64 {
@@ -739,45 +746,9 @@ return",
 }
 
 #[test]
-fn a_current_recipe_cannot_admit_an_old_normal_form_body() {
+fn admit_refuses() {
     let harness = Harness::new(LARGE);
-    let mut fixture = Fixture::new("entry");
-    let callee = fixture.body("old", "()", "", "return");
-    let mut old = fixture
-        .objects
-        .remove(&ObjectKey {
-            kind: ObjectKind::Body,
-            hash: callee.body.hash,
-        })
-        .unwrap();
-    old[..10].copy_from_slice(b"HIRBODY\0\x03\0");
-    fixture.recipe.bodies.clear();
-    let old = BodyRef {
-        body: fixture.object(ObjectKind::Body, old),
-        annex: callee.annex,
-    };
-    fixture.recipe.bodies.push(old);
-    let callee = fixture.group(&[(old, vec![])], 0);
-    let entry = fixture.body("entry", "()", &uses("old"), "call f1 g0 ()\nreturn");
-    fixture.recipe.address = fixture.group(&[(entry, vec![Binding::External(callee)])], 0);
-    assert!(matches!(
-        failure(harness.admit(&fixture)),
-        AdmissionError::Unsupported("code frame version")
-    ));
-
-    // A retained executable can still be launched with its admitted envelope.
-    // The same old recipe version is refused at a new admission.
-    let mut prior = fixture.recipe.encode();
-    prior[11..13].copy_from_slice(&2u16.to_le_bytes());
-    let error = failure(harness.run(limits(), &NativeSemantics, |peer| {
-        request(peer, Recipe::hash(&prior), &prior);
-        assert!(read_need(peer).is_none());
-    }));
-    assert!(matches!(error, AdmissionError::Unsupported(reason) if reason.contains("Republish")));
-    assert_eq!(
-        Recipe::decode_retained(&prior, &Debit::unlimited()).unwrap(),
-        fixture.recipe
-    );
+    fixture_body::assert_retired_frames(&harness);
 }
 
 fn refused_before_need(
@@ -1004,7 +975,8 @@ fn sender_streams_only_need_in_dependency_order() {
     let callee_address = fixture.group(&[(callee, vec![])], 0);
     let callee_group = fixture.recipe.groups[0];
     let entry = fixture.body("entry", "()", &uses("callee"), "call f1 g0 ()\nreturn");
-    fixture.recipe.address = fixture.group(&[(entry, vec![Binding::External(callee_address)])], 0);
+    fixture.recipe.exports[0].address =
+        fixture.group(&[(entry, vec![Binding::External(callee_address)])], 0);
     let entry_group = *fixture
         .recipe
         .groups
@@ -1063,9 +1035,10 @@ fn sender_streams_only_need_in_dependency_order() {
         &NativeSemantics,
     )
     .unwrap();
-    let (verified_root, recipe, groups, bodies) = local.into_parts();
+    let (verified_root, recipe, groups, bodies, reached) = local.into_parts();
+    assert_eq!(reached, vec![vec![0, 1]]);
     assert_eq!(verified_root, root);
-    assert_eq!(recipe.address, fixture.recipe.address);
+    assert_eq!(recipe.exports[0].address, fixture.recipe.exports[0].address);
     assert_eq!(groups.len(), 2);
     assert_eq!(bodies.len(), 2);
 

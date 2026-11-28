@@ -1,0 +1,790 @@
+//! Assemble the serving closure from a checked publication.
+use super::*;
+
+pub(super) fn launch_options(
+    recipe: &Recipe,
+    parameters: &[EntryParameter],
+    error: Option<crate::entry_show::ErrorShown>,
+    options: &NativeOptions,
+) -> Result<(NativeOptions, EntryDecl), NativeStop> {
+    if options.recording
+        && let Some(reason) = crate::reachability::foreign_recording_refusal(recipe)
+    {
+        return Err(NativeStop::ForeignRecording {
+            reason,
+            site: recipe
+                .serve()
+                .expect("a checked recipe has main")
+                .identity
+                .definition
+                .to_string(),
+        });
+    }
+    let mut options = options.clone();
+    options.target.clone_from(&recipe.launch.target);
+    options.backend = match recipe.launch.backend {
+        wire::Backend::Cranelift => Backend::Cranelift,
+        wire::Backend::Llvm => Backend::Llvm,
+    };
+    options.root_limit = recipe.launch.root_limit;
+    options.directories.clear();
+    options.grant_mask = 0;
+    options.net_rules.clear();
+    options.unix_roots.clear();
+    options.secret_grants.clear();
+    options.cred_grants.clear();
+    options.foreign_grants.clear();
+    let configured_exec = std::mem::take(&mut options.exec_grants);
+    options.env_patterns = None;
+    if parameters.len() != recipe.launch.grants.len() {
+        return Err(NativeStop::Entry(
+            "grant bindings do not match main parameters".into(),
+        ));
+    }
+    let mut next = [0usize; GRANT_NAMES.len()];
+    for (i, (binding, parameter)) in recipe.launch.grants.iter().zip(parameters).enumerate() {
+        let name = &parameter.name;
+        let kind = binding.kind;
+        let index = next[kind as usize];
+        next[kind as usize] += 1;
+        let values = &binding.values;
+        let invalid = || NativeStop::Entry(format!("invalid recipe binding for parameter {i}"));
+        if i != binding.ordinal as usize {
+            return Err(invalid());
+        }
+        if kind == GrantKind::Foreign {
+            let [interface] = values.as_slice() else {
+                return Err(invalid());
+            };
+            options.foreign_grants.insert(interface.clone());
+            continue;
+        }
+        match kind {
+            GrantKind::Exec => match values.as_slice() {
+                [] => {}
+                [file, names @ ..] if !names.is_empty() && options.exec_grants.len() == index => {
+                    options.exec_grants.push(crate::exec_launch::Binding {
+                        request: hirsel_core_net::exec::Request::parse(&format!(
+                            "{file} {}",
+                            names.join(",")
+                        ))
+                        .map_err(|_| invalid())?,
+                        policy: Some(binding.policy.ok_or_else(invalid)?.0),
+                        workdir: configured_exec
+                            .get(index)
+                            .filter(|configured| {
+                                configured.request.file == *file
+                                    && configured.request.names == names
+                                    && configured.policy == binding.policy.map(|policy| policy.0)
+                            })
+                            .and_then(|configured| configured.workdir.clone()),
+                    });
+                }
+                _ => return Err(invalid()),
+            },
+            GrantKind::Dir => match values.as_slice() {
+                [] => {}
+                [path] if options.directories.len() == index => {
+                    options.directories.push(path.clone())
+                }
+                _ => return Err(invalid()),
+            },
+            GrantKind::Net if index == 0 && !values.is_empty() => {
+                let grant = hirsel_core_net::NetGrant::parse(values).map_err(NativeStop::Entry)?;
+                options.net_rules = grant.rules;
+                options.unix_roots = grant.roots;
+                options.grant_mask |= 1 << kind as u8;
+            }
+            GrantKind::Env => match values.as_slice() {
+                [] => {}
+                [patterns] if index == 0 => {
+                    options.env_patterns =
+                        Some(hirsel_core_net::EnvPatterns::parse(patterns).ok_or_else(invalid)?);
+                    options.grant_mask |= 1 << kind as u8;
+                }
+                _ => return Err(invalid()),
+            },
+            GrantKind::Secret => match values.as_slice() {
+                [] => {}
+                [source, patterns] => options.secret_grants.push(
+                    hirsel_core_net::SecretGrant::new(name, source, patterns)
+                        .ok_or_else(invalid)?,
+                ),
+                _ => return Err(invalid()),
+            },
+            GrantKind::Cred => match values.as_slice() {
+                [] => {}
+                [source, policy] => options.cred_grants.push(
+                    hirsel_core_net::CredGrant::new(name, source, policy).map_err(|_| invalid())?,
+                ),
+                _ => return Err(invalid()),
+            },
+            GrantKind::Args if values.as_slice() == ["Args"] => {}
+            _ if values.is_empty() => {}
+            _ if index == 0 && values.as_slice() == [grant_name(kind)] => {
+                options.grant_mask |= 1 << kind as u8
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    Ok((
+        options,
+        EntryDecl {
+            exit: recipe.launch.exit_status,
+            parameters: parameters.to_vec(),
+            error,
+        },
+    ))
+}
+
+#[cfg(test)]
+pub(super) fn read_object(
+    store: &CodeStore,
+    kind: ObjectKind,
+    expected: wire::ObjectRef,
+) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut file = store.open(kind, expected.hash)?;
+    if file.len() != expected.len {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "code object length mismatch",
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take(expected.len.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != expected.len || kind.hash(&bytes) != expected.hash {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "code object hash mismatch",
+        ));
+    }
+    Ok(bytes)
+}
+
+impl Publication {
+    pub fn root(&self) -> ContentHash {
+        self.root
+    }
+
+    pub fn recipe(&self) -> &Recipe {
+        &self.recipe
+    }
+
+    pub fn open(
+        store: &CodeStore,
+        root: ContentHash,
+        limits: &AdmissionLimits,
+    ) -> Result<Self, AdmissionError> {
+        admit_local(store, root, limits, &NativeSemantics).map(Self::from_verified)
+    }
+
+    /// Consume admission's decoded data. Host callers retain the collection
+    /// lease until the assembly record and image are durably rooted.
+    pub fn from_verified(mut release: VerifiedRelease) -> Self {
+        let link_archives = std::mem::take(&mut release.link_archives);
+        let (root, recipe, groups, decoded, reached) = release.into_parts();
+        let entry_index = recipe
+            .exports
+            .iter()
+            .position(|export| export.role == Role::Serve)
+            .expect("an admitted recipe has main");
+        let serving = &reached[entry_index];
+        let mut bodies: BTreeMap<_, _> = recipe
+            .bodies
+            .iter()
+            .copied()
+            .zip(decoded)
+            .map(|(code, (body, annex))| (code.body.hash, (code, body, annex)))
+            .collect();
+        let mut units = BTreeMap::new();
+        let mut addresses = BTreeMap::new();
+        for (index, (reference, group)) in recipe.groups.iter().zip(groups).enumerate() {
+            if serving.binary_search(&index).is_err() {
+                continue;
+            }
+            for (i, member) in group.members.into_iter().enumerate() {
+                let (code, body, annex) = bodies.remove(&member.body).expect("admitted body");
+                let identity = body
+                    .identity(FuncId(0), &Debit::unlimited())
+                    .expect("admitted identity");
+                let address = Group::member_address(reference.hash, i as u32);
+                addresses.insert(identity.clone(), address);
+                let builtins = body
+                    .slots
+                    .iter()
+                    .zip(member.slots)
+                    .filter_map(|(slot, binding)| {
+                        let Binding::Builtin(number) = binding else {
+                            return None;
+                        };
+                        let target = match slot {
+                            Slot::Builtin(definition) => Identity::plain(definition.clone()),
+                            Slot::External(function) => body
+                                .identity(*function, &Debit::unlimited())
+                                .expect("admitted slot identity"),
+                        };
+                        let address =
+                            hirsel_core_ir::builtin_address(&target).expect("admitted builtin");
+                        addresses.insert(target, address);
+                        Some(number)
+                    })
+                    .collect();
+                units.insert(
+                    identity,
+                    Unit {
+                        code,
+                        module: UnitModule::Decoded(Box::new(body.module)),
+                        values: None,
+                        annex,
+                        builtins,
+                        memo: None,
+                        coverage: None,
+                    },
+                );
+            }
+        }
+        Self {
+            root,
+            recipe,
+            units,
+            memos: BTreeMap::new(),
+            index: None,
+            addresses: Arc::new(addresses),
+            link_archives,
+            ungranted: Vec::new(),
+        }
+    }
+}
+
+/// The object of `instance`'s module under `key`: stored in one of
+/// `store`'s layers (an installed image's prebuilt objects under the user's
+/// store, `Store::over`), else emitted now from `module` and published in
+/// `store`'s own layer.
+fn object<'m>(
+    store: &Store,
+    options: &NativeOptions,
+    key: ContentHash,
+    instance: &Identity,
+    module: impl FnOnce() -> Result<Cow<'m, Module>, NativeStop>,
+) -> Result<ObjectProduct, NativeStop> {
+    let found = crate::store::remote::load_shared(store, options, key)?;
+    let (held, debug, compiled) = match found {
+        Some((bare, debug, bytes)) => ((bare, bytes), debug, false),
+        None => {
+            let module = module()?;
+            let object = emit_unit(&module, || module.link_symbols(), options, key, instance)
+                .map_err(|message| NativeStop::Emit {
+                    definition: instance.definition.clone(),
+                    message,
+                })?;
+            let bare = crate::store::remote::publish(store, options, key, &object)?;
+            let debug = object.debug.map(Arc::new);
+            ((bare, object.bytes.into()), debug, true)
+        }
+    };
+    Ok(ObjectProduct::shared(
+        (instance.clone(), key),
+        store,
+        held,
+        debug,
+        compiled,
+    ))
+}
+
+/// Where a library image's store holds the objects an installation
+/// prebuilt, under the keys a program's build computes.
+pub(crate) const LIBRARY_OBJECTS: &str = "native";
+
+/// The identity of the emitter a recipe's objects are made by under
+/// `options`, linking the runtime whose identity is `runtime`.
+fn emitter(
+    options: &NativeOptions,
+    runtime: ContentHash,
+    target: &hirsel_core_layout::Target,
+) -> io::Result<ContentHash> {
+    let emission = environment(options, runtime)?;
+    key(
+        "hirsel.recipe-emitter.v1",
+        &(
+            &emission,
+            target.cpu(),
+            target.llvm_features(),
+            options.optimize
+                && matches!(options.backend, Backend::Llvm)
+                && std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE").is_some(),
+        ),
+    )
+}
+
+/// The key of a bound unit's object: every input of its emission. An
+/// installation's prebuild and a program's assembly both key by it.
+fn unit_object_key(
+    emitter: ContentHash,
+    identity: &Identity,
+    module: &Module,
+    builtins: &[u32],
+) -> io::Result<ContentHash> {
+    let object = (emitter, identity, module, builtins);
+    match &module.coverage_rebound {
+        None => key("hirsel.recipe-native-object.v2", &object),
+        // An edit can move a key and keep a body and its annex.
+        Some(rebound) => key("hirsel.recipe-native-object.v2", &(object, rebound)),
+    }
+}
+
+impl CheckProduct {
+    /// Emit the recipe object of every plain instance in `instances` (each
+    /// materialized in `materialized`) under `options` into `store`, as a
+    /// development build of a program reaching it emits it. A store only
+    /// adds what it lacks; the number of objects emitted now.
+    pub(crate) fn prebuild_recipe_objects(
+        &self,
+        instances: &[Identity],
+        materialized: &crate::instances::InstanceSet,
+        options: &NativeOptions,
+        store: &Store,
+    ) -> Result<usize, NativeStop> {
+        let items = instances
+            .iter()
+            .map(|i| materialized.get(i).ir().map(anchored_items))
+            .collect::<io::Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        let sources = self.native_sources(&items)?;
+        let positions = sources.positions();
+        let mut units = BTreeMap::new();
+        for identity in instances {
+            let instance = materialized.get(identity);
+            units.insert(
+                identity.clone(),
+                prepare_unit(instance.ir()?, instance.function, &positions),
+            );
+        }
+        bind_annexes(&mut units, &BTreeMap::new(), &BTreeMap::new(), true, None)?;
+        let target = hirsel_core_layout::Target::from_triple(&options.target)
+            .filter(|_| options.backend.supports_target(&options.target))
+            .ok_or_else(|| {
+                NativeStop::Entry(format!("unsupported prebuild target {}", options.target))
+            })?;
+        let (tools, _) =
+            crate::tool_inputs::toolchain(&options.link, &options.target, &options.runtime)?;
+        let emitter = emitter(options, tools.runtime, &target)?;
+        let mut compiled = 0;
+        for (identity, unit) in &units {
+            let key = unit_object_key(emitter, identity, unit.module(), &unit.builtins)?;
+            let object = object(store, options, key, identity, || {
+                Ok(Cow::Borrowed(unit.module()))
+            })?;
+            compiled += usize::from(object.compiled);
+        }
+        Ok(compiled)
+    }
+}
+
+impl Publication {
+    pub fn assemble(
+        self,
+        options: &NativeOptions,
+        counters: crate::reach::ReachCounters,
+    ) -> Result<BuildProduct, NativeStop> {
+        self.assemble_with(options, counters, None)
+    }
+
+    /// Assemble with prebuilt objects from the library image's store.
+    pub(crate) fn assemble_with(
+        self,
+        options: &NativeOptions,
+        counters: crate::reach::ReachCounters,
+        library: Option<&Path>,
+    ) -> Result<BuildProduct, NativeStop> {
+        let std = self.std_side(options, library)?;
+        self.assemble_over(options, counters, std, library)
+    }
+
+    /// The separately lowered release std an optimised LLVM build of this
+    /// publication under `options` takes ([`std_side`]), prebuilt in
+    /// `library` (a library image's store) or not; None for any other.
+    pub(crate) fn std_side(
+        &self,
+        options: &NativeOptions,
+        library: Option<&Path>,
+    ) -> Result<Option<StdSide>, NativeStop> {
+        let (options, _) = self.launch(options)?;
+        if !options.llvm_release() {
+            return Ok(None);
+        }
+        std_side(
+            &self.units,
+            &self
+                .recipe
+                .serve()
+                .expect("a checked recipe has main")
+                .identity,
+            library,
+            &options,
+        )
+        .map(Some)
+    }
+
+    /// Assemble the program; an optimised LLVM build over `std`, the
+    /// separately lowered release std ([`Self::std_side`]), which every such
+    /// build takes and no other does: the program holds none of its exports'
+    /// bodies and calls each by its exported symbol. The side comes from
+    /// `library` (a library image's store) when its std product prebuilt it.
+    pub(crate) fn assemble_over(
+        mut self,
+        options: &NativeOptions,
+        counters: crate::reach::ReachCounters,
+        std: Option<StdSide>,
+        library: Option<&Path>,
+    ) -> Result<BuildProduct, NativeStop> {
+        let _phase = crate::meter::trace::span("native assembly");
+        let mut counters = counters;
+        counters.std_lowered = std.as_ref().map_or(0, |std| std.lowered);
+        let manifest = (options.output_kind == OutputKind::StaticLibrary)
+            .then(|| self.describe())
+            .transpose()?;
+        let entry_identity = self
+            .recipe
+            .serve()
+            .expect("a checked recipe has main")
+            .identity
+            .clone();
+        let (options, decl) = self.launch(options)?;
+        let target = hirsel_core_layout::Target::from_triple(&options.target)
+            .filter(|_| options.backend.supports_target(&options.target))
+            .ok_or_else(|| {
+                NativeStop::Entry(format!("unsupported recipe target {}", options.target))
+            })?;
+        let (tools, link) = match &options.observed {
+            Some(observed) => observed.as_ref().clone(),
+            None => {
+                crate::tool_inputs::toolchain(&options.link, &options.target, &options.runtime)?
+            }
+        };
+        let optimised = options.llvm_release();
+        if optimised != std.is_some() {
+            return Err(NativeStop::Entry(
+                "an optimised LLVM build, and only one, assembles over a release std".into(),
+            ));
+        }
+        if let Some(std) = &std {
+            self.units
+                .retain(|identity, _| identity == &entry_identity || !std.roots.contains(identity));
+        }
+        let entry = &self
+            .recipe
+            .serve()
+            .expect("a checked recipe has main")
+            .identity;
+        let sources_digest = source_bindings(
+            std.as_ref(),
+            (self.recipe.bodies.iter()).flat_map(|b| [&b.body.hash.0[..], &b.annex.hash.0[..]]),
+        )?;
+        let no_points = BTreeMap::new();
+        let Bindings {
+            sources,
+            key: sources_key,
+            rebased,
+            mut bound,
+        } = bind_annexes(
+            &mut self.units,
+            &self.memos,
+            std.as_ref().map_or(&no_points, |std| &std.points),
+            true,
+            Some(std.as_ref().map(|std| std.key)),
+        )?;
+        counters.source_map_rebased = u64::from(rebased);
+        let root = &self.units[entry];
+        let (abi, cleanup) = bound_entry_abi(&decl, &entry.definition, root.module(), FuncId(0))
+            .map_err(NativeStop::Entry)?;
+        let root_body = root.code.body.hash;
+        // Native bodies and lent std code can operate on the same live Map.
+        let emitter = emitter(&options, tools.runtime, &target)?;
+        use std::os::unix::ffi::OsStrExt;
+        let image = archive::toolchain_image(&options, tools.image)?;
+        let fingerprint = key(
+            "hirsel.assembly-environment.v2",
+            &(
+                std.as_ref().map(|std| std.key),
+                // The bodies the program imports shape its code.
+                std.as_ref().and_then(|std| std.lent.key()),
+                emitter,
+                image,
+                tools.runtime,
+                tools.environment,
+                link.identity,
+                options.debug_lines,
+                options.recording,
+                &options.replay,
+                options
+                    .logical_charge_report
+                    .as_ref()
+                    .map(|path| path.as_os_str().as_bytes()),
+            ),
+        )?;
+        let store = Store::cas(&options.cas)?;
+        let layered = library.map_or_else(|| store.clone(), |root| store.clone().over(root));
+        let mut release_sites = Vec::new();
+        let mut release_debug_sites = Vec::new();
+        let mut remarks = Vec::new();
+        let (mut objects, closed_image, launch_digest_unused) = if let Some(std) = std {
+            drop(bound);
+            let emitted = release::release_objects(
+                self.units,
+                entry,
+                std,
+                &options,
+                tools.runtime,
+                &store,
+                options.output_kind == OutputKind::Executable
+                    && link.uses_hirsel_launcher(&options.link),
+            )?;
+            release_sites = emitted.release_sites;
+            release_debug_sites = emitted.release_debug_sites;
+            remarks = emitted.remarks;
+            (
+                emitted.objects,
+                emitted.closed_image,
+                emitted.launch_digest_unused,
+            )
+        } else {
+            // Every unit in identity order, as one map of them gives it.
+            let mut all = self
+                .units
+                .into_iter()
+                .map(|(identity, unit)| (identity, Ok(unit)))
+                .chain(
+                    self.memos
+                        .into_iter()
+                        .map(|(identity, hit)| (identity, Err(hit))),
+                )
+                .collect::<Vec<_>>();
+            all.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+            let mut objects = Vec::with_capacity(all.len());
+            let mut kept = BTreeMap::new();
+            for (identity, unit) in all {
+                match unit {
+                    Ok(Unit {
+                        module,
+                        values,
+                        annex,
+                        code,
+                        builtins,
+                        memo,
+                        coverage,
+                    }) => {
+                        let mut module = module.into_bound(&annex, &identity);
+                        if let Some(decisions) = coverage {
+                            let symbol = hirsel_core_ir::symbol(identity.digest());
+                            module.coverage_rebound = Some(Arc::new([(symbol, decisions)].into()));
+                            // A body whose blocks are not its source's is
+                            // refused here, before any engine flags it.
+                            hirsel_core_ir::coverage::fragment(&module)
+                                .map_err(NativeStop::Coverage)?;
+                        }
+                        drop(annex);
+                        let object_key = unit_object_key(emitter, &identity, &module, &builtins)?;
+                        objects.push(object(&layered, &options, object_key, &identity, || {
+                            Ok(Cow::Owned(module))
+                        })?);
+                        if let (Some(memo), Some(bound)) = (memo, bound.remove(&identity)) {
+                            let object = |object: ObjectRef| (object.hash, object.len);
+                            kept.insert(
+                                memo,
+                                Arc::new(Memo {
+                                    values: values.as_deref().unwrap_or_default().to_vec(),
+                                    body: object(code.body),
+                                    annex: object(code.annex),
+                                    builtins,
+                                    points: bound.points,
+                                    anchored: bound.anchored,
+                                    object: (emitter, object_key),
+                                }),
+                            );
+                        }
+                    }
+                    Err((memo_key, memo)) => {
+                        let index = self
+                            .index
+                            .as_ref()
+                            .expect("a memo's publication keeps an index");
+                        let (object_key, decoded) = if memo.object.0 == emitter {
+                            (memo.object.1, None)
+                        } else {
+                            let module = index.module(&identity, &memo)?;
+                            let key = unit_object_key(emitter, &identity, &module, &memo.builtins)?;
+                            (key, Some(module))
+                        };
+                        objects.push(object(&layered, &options, object_key, &identity, || {
+                            match decoded {
+                                Some(module) => Ok(Cow::Owned(module)),
+                                None => index.module(&identity, &memo).map(Cow::Owned),
+                            }
+                        })?);
+                        let memo = if memo.object.0 == emitter {
+                            memo
+                        } else {
+                            Arc::new(Memo {
+                                object: (emitter, object_key),
+                                ..(*memo).clone()
+                            })
+                        };
+                        kept.insert(memo_key, memo);
+                    }
+                }
+            }
+            if let Some(index) = &self.index
+                && kept != index.read.units
+            {
+                let written = UnitIndex {
+                    schema: UNIT_INDEX_SCHEMA,
+                    units: kept,
+                };
+                publish(&store, index.key, &crate::encode(&written)?)?;
+            }
+            (objects, false, false)
+        };
+        let cleanup = if let Some(module) = cleanup {
+            let id = cleanup_identity(&module);
+            let k = key("hirsel.recipe-entry-cleanup.v1", &(emitter, root_body))?;
+            objects.push(object(&store, &options, k, &id, || {
+                Ok(Cow::Borrowed(&module))
+            })?);
+            Some(id.symbol())
+        } else {
+            None
+        };
+        let plan = crate::native_entry::Plan::new(
+            entry.symbol(),
+            entry.definition.to_string(),
+            &abi,
+            cleanup,
+            launch_digest_unused,
+            &options,
+        )?
+        .with_place(crate::native_entry::reaches_place(
+            self.addresses.keys().map(|i| &i.definition),
+            |package| self.recipe.toolchain.contains(package),
+        ))
+        .with_store_teardown(options.store_teardown, self.addresses.keys())
+        .with_release_sites(&release_sites, &release_debug_sites, &remarks)
+        .with_foreign(&self.recipe.foreign_modules, Some(&self.link_archives))
+        .with_manifest(manifest);
+        let result = link_objects(
+            &plan,
+            &[],
+            &objects,
+            &self.link_archives,
+            None,
+            &options,
+            sources_digest,
+            || Ok((sources, sources_key)),
+            image,
+            link,
+            closed_image,
+            counters,
+            |_| Ok(0),
+            self.recipe
+                .serve()
+                .expect("a checked recipe has main")
+                .address,
+            || {
+                Ok(Arc::unwrap_or_clone(self.addresses)
+                    .into_iter()
+                    .map(|(id, address)| (id, hirsel_core_ir::code_revision(address)))
+                    .collect())
+            },
+            Some((self.root, fingerprint)),
+        )?;
+        match result {
+            Linked::Built(product) => Ok(product),
+            Linked::Damaged(_, _, _) => Err(NativeStop::Link(
+                "recipe object cache changed during link".into(),
+            )),
+        }
+    }
+}
+
+pub(crate) fn parse_root(text: &str) -> Result<ContentHash, &'static str> {
+    const ERROR: &str = "recipe hash must contain 64 lowercase hexadecimal digits";
+    if text.len() != 64
+        || !text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(ERROR);
+    }
+    let mut hash = [0; 32];
+    for (i, byte) in hash.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).map_err(|_| ERROR)?;
+    }
+    Ok(ContentHash(hash))
+}
+
+#[cfg(test)]
+impl Publication {
+    /// The B4 fixture installs a second version of the inline widening
+    /// operation. The serialized body does not change, just the version
+    /// binding and the backend's emitted constant in this closed fixture.
+    pub(crate) fn bump_inline_builtin(&mut self, store: &CodeStore) {
+        let unit = self
+            .units
+            .get_mut(
+                &self
+                    .recipe
+                    .serve()
+                    .expect("a checked recipe has main")
+                    .identity,
+            )
+            .unwrap();
+        let UnitModule::Decoded(module) = &mut unit.module else {
+            unreachable!("the entry is prepared during publication");
+        };
+        let builtin = module.functions[0]
+            .body
+            .as_ref()
+            .unwrap()
+            .insts
+            .iter()
+            .filter_map(|instruction| match instruction {
+                hirsel_core_ir::Inst::BuiltinUse { definition } => Some(definition),
+                _ => None,
+            })
+            .position(|definition| definition.is_core("float.widen"))
+            .unwrap();
+        let mut old = 0;
+        for instruction in module.functions[0].body.as_mut().unwrap().insts.iter_mut() {
+            if let hirsel_core_ir::Inst::Const { bits, .. } = instruction
+                && *bits == 7.0f32.to_bits() as u64
+            {
+                *bits = 8.0f32.to_bits() as u64;
+                old += 1;
+            }
+        }
+        assert_eq!(old, 1, "B4 modifies the designated inline input");
+        assert_eq!(self.recipe.groups.len(), 1);
+        let frame = read_object(store, ObjectKind::Group, self.recipe.groups[0]).unwrap();
+        let mut group = Group::decode(&frame, &Debit::unlimited()).unwrap();
+        assert_eq!(group.members.len(), 1);
+        let Binding::Builtin(number) = &mut group.members[0].slots[builtin] else {
+            panic!("B4 expects the inline widening builtin");
+        };
+        assert_eq!(*number, unit.builtins[builtin]);
+        *number += 1;
+        unit.builtins[builtin] = *number;
+        let group = store.put(ObjectKind::Group, &group.encode()).unwrap();
+        self.recipe.groups[0] = group;
+        let main = &mut self.recipe.exports[0];
+        main.address = Group::member_address(group.hash, 0);
+        Arc::make_mut(&mut self.addresses).insert(main.identity.clone(), main.address);
+        self.root = store
+            .put(ObjectKind::Recipe, &self.recipe.encode())
+            .unwrap()
+            .hash;
+    }
+}

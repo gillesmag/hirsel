@@ -26,7 +26,7 @@ fn launch_grants_match_entry_capability_types() {
     let mut fixture = Fixture::new("entry");
     let interface = "app@1/main/B";
     let body = fixture.foreign_entry(interface, "", "return");
-    fixture.recipe.address = fixture.group(&[(body, vec![])], 0);
+    fixture.recipe.exports[0].address = fixture.group(&[(body, vec![])], 0);
 
     fixture.recipe.launch.grants = vec![GrantBinding {
         ordinal: 0,
@@ -77,7 +77,7 @@ fn foreign_archive_objects_follow_grant_inventory_and_raw_pins() {
     );
     let mut fixture = Fixture::new("entry");
     let body = fixture.foreign_entry("ffi_laws@1/laws/Laws", "", "return");
-    fixture.recipe.address = fixture.group(&[(body, vec![])], 0);
+    fixture.recipe.exports[0].address = fixture.group(&[(body, vec![])], 0);
     fixture.recipe.launch.grants.push(GrantBinding {
         ordinal: 0,
         kind: GrantKind::Foreign,
@@ -153,9 +153,25 @@ fn foreign_archive_objects_follow_grant_inventory_and_raw_pins() {
     fixture.recipe.foreign_archives.push(archive);
     let externs = "inst n1 = app@1/native/f [] []\nfn f1 = n1 g0 extern\n";
     let body = fixture.foreign_entry("app@1/main/I", externs, "call f1 g0 (v0)\nreturn");
-    fixture.recipe.address = fixture.group(&[(body, vec![Binding::External(address)])], 0);
+    fixture.recipe.exports[0].address =
+        fixture.group(&[(body, vec![Binding::External(address)])], 0);
     let error = failure(admit(&fixture, b"abc")).to_string();
     assert!(error.ends_with("is not an indexed ar archive"), "{error}");
+    let mut with_replay = Fixture {
+        recipe: fixture.recipe.clone(),
+        objects: fixture.objects.clone(),
+    };
+    with_replay.add_factory(
+        hirsel_core_ir::release_recipe::Role::Replay,
+        super::fixture_body::replay_declaration(),
+        false,
+    );
+    assert!(matches!(
+        admit(&with_replay, b"abc"),
+        Err(AdmissionError::Binding(
+            "member does not fit its export role"
+        ))
+    ));
 
     // An exact FFI-9 address and matching identity cannot substitute for the
     // slot's machine signature. A recipe may otherwise make the shared bridge
@@ -169,7 +185,8 @@ fn foreign_archive_objects_follow_grant_inventory_and_raw_pins() {
         "sig g1 = (u64) -> (f64)\ninst n1 = app@1/native/f [] []\nfn f1 = n1 g1 extern\n",
         "v1: f64 = call f1 g1 (v0)\nreturn",
     );
-    wrong_abi.recipe.address = wrong_abi.group(&[(body, vec![Binding::External(address)])], 0);
+    wrong_abi.recipe.exports[0].address =
+        wrong_abi.group(&[(body, vec![Binding::External(address)])], 0);
     assert!(matches!(
         admit(&wrong_abi, b"abc"),
         Err(AdmissionError::Binding(
@@ -280,7 +297,8 @@ fn foreign_archive_contents_count_against_decoded_bytes() {
     fixture.recipe.foreign_archives.push(archive);
     let externs = "inst n1 = app@1/native/f [] []\nfn f1 = n1 g0 extern\n";
     let body = fixture.foreign_entry("app@1/main/I", externs, "call f1 g0 (v0)\nreturn");
-    fixture.recipe.address = fixture.group(&[(body, vec![Binding::External(address)])], 0);
+    fixture.recipe.exports[0].address =
+        fixture.group(&[(body, vec![Binding::External(address)])], 0);
 
     let harness = Harness::new(LARGE);
     let admit = |decoded_bytes| {

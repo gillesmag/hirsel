@@ -8,9 +8,9 @@ use crate::normal::{
 };
 use hirsel_core_ids::{ContentHash, DefPath, PackageId};
 
-const MAGIC: &[u8] = b"HIRRECIP\0\x05\x00";
+const MAGIC: &[u8] = b"HIRRECIP\0\x06\x00";
 const NORMAL_FORM: u16 = crate::normal::VERSION;
-pub const HASH_DOMAIN: &str = "hirsel.release-recipe.v5";
+pub const HASH_DOMAIN: &str = "hirsel.release-recipe.v6";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObjectRef {
@@ -128,9 +128,51 @@ pub struct Launch {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Recipe {
-    pub entry: Identity,
+pub struct Export {
+    pub name: String,
+    pub role: Role,
+    pub identity: Identity,
     pub address: ContentHash,
+    pub signature: ContentHash,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub enum Role {
+    Serve = 0,
+    Replay = 1,
+    Publish = 2,
+}
+
+impl Export {
+    pub fn serve(identity: Identity, address: ContentHash, signature: ContentHash) -> Self {
+        Self {
+            name: "main".into(),
+            role: Role::Serve,
+            identity,
+            address,
+            signature,
+        }
+    }
+
+    pub fn signature(
+        abi: ContentHash,
+        declaration: Option<&crate::normal::ExportDeclaration>,
+    ) -> ContentHash {
+        match declaration {
+            None => abi,
+            Some(declaration) => ContentHash::of_parts(
+                "hirsel.release-export-signature.v1",
+                [&abi.0[..], &declaration.adapter.0],
+            ),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Recipe {
+    /// In ascending name order, with exactly one Serve row named main.
+    pub exports: Vec<Export>,
     /// In strictly increasing hash order.
     pub groups: Vec<ObjectRef>,
     /// In strictly increasing body hash order.
@@ -303,6 +345,22 @@ impl ForeignLeaf {
 }
 
 impl Recipe {
+    pub fn serve(&self) -> Option<&Export> {
+        self.exports
+            .iter()
+            .find(|export| export.role == Role::Serve && export.name == "main")
+    }
+
+    /// Identify obsolete objects by their old domain only to return Unsupported.
+    pub fn obsolete_root(bytes: &[u8], root: ContentHash) -> bool {
+        let domain = match bytes.get(..MAGIC.len()) {
+            Some(b"HIRRECIP\0\x04\x00") => "hirsel.release-recipe.v4",
+            Some(b"HIRRECIP\0\x05\x00") => "hirsel.release-recipe.v5",
+            _ => return false,
+        };
+        ContentHash::of_parts(domain, [bytes]) == root
+    }
+
     pub fn has_foreign(&self) -> bool {
         !self.foreign_modules.is_empty()
             || !self.foreign_archives.is_empty()
@@ -318,8 +376,14 @@ impl Recipe {
     pub fn encode(&self) -> Vec<u8> {
         let mut bytes = MAGIC.to_vec();
         bytes.extend_from_slice(&NORMAL_FORM.to_le_bytes());
-        bytes.extend_from_slice(&encode_identity(&self.entry));
-        bytes.extend_from_slice(&self.address.0);
+        uleb(&mut bytes, self.exports.len() as u64);
+        for export in &self.exports {
+            text(&mut bytes, &export.name);
+            bytes.push(export.role as u8);
+            bytes.extend_from_slice(&encode_identity(&export.identity));
+            bytes.extend_from_slice(&export.address.0);
+            bytes.extend_from_slice(&export.signature.0);
+        }
         uleb(&mut bytes, self.groups.len() as u64);
         for group in &self.groups {
             group.encode(&mut bytes);
@@ -400,8 +464,33 @@ impl Recipe {
     }
 
     fn decode_fields(mut input: Read<'_, '_>) -> DecodeResult<Self> {
-        let entry = Wire::read(&mut input)?;
-        let address = Wire::read(&mut input)?;
+        let mut previous = None;
+        let count = input.count()?;
+        let exports = input.read_vec(count, |input| {
+            let at = input.remaining();
+            let name: String = Wire::read(input)?;
+            if name.is_empty() {
+                return Err(invalid("empty export name"));
+            }
+            let end = at.len() - input.remaining().len();
+            let bytes = &at[end - name.len()..end];
+            if previous.replace(bytes).is_some_and(|prev| prev > bytes) {
+                return Err(invalid("unordered exports"));
+            }
+            let role = match u8::read(input)? {
+                0 => Role::Serve,
+                1 => Role::Replay,
+                2 => Role::Publish,
+                _ => return Err(DecodeError::Unsupported("export role")),
+            };
+            Ok(Export {
+                name,
+                role,
+                identity: Wire::read(input)?,
+                address: Wire::read(input)?,
+                signature: Wire::read(input)?,
+            })
+        })?;
         let mut prev = None;
         let count = input.count()?;
         let groups = input.read_vec(count, |input| {
@@ -511,8 +600,7 @@ impl Recipe {
         })?;
         input.end()?;
         Ok(Self {
-            entry,
-            address,
+            exports,
             groups,
             bodies,
             values,
@@ -540,8 +628,11 @@ mod tests {
     #[test]
     fn release_recipe_canonical_frame() {
         let recipe = Recipe {
-            entry: Identity::plain(DefPath::from_full("app@1/main/main").unwrap()),
-            address: ContentHash([1; 32]),
+            exports: vec![Export::serve(
+                Identity::plain(DefPath::from_full("app@1/main/main").unwrap()),
+                ContentHash([1; 32]),
+                ContentHash([11; 32]),
+            )],
             groups: vec![ObjectRef {
                 hash: ContentHash([2; 32]),
                 len: 300,
@@ -635,8 +726,9 @@ mod tests {
             },
         };
         // Independent frame, including two-byte ULEB for the group's length.
-        let mut bytes = b"HIRRECIP\0\x05\0\x05\0\x0fapp@1/main/main\0\0".to_vec();
+        let mut bytes = b"HIRRECIP\0\x06\0\x05\0\x01\x04main\0\x0fapp@1/main/main\0\0".to_vec();
         bytes.extend_from_slice(&[1; 32]);
+        bytes.extend_from_slice(&[11; 32]);
         bytes.push(1);
         bytes.extend_from_slice(&[2; 32]);
         let length = bytes.len();
@@ -682,12 +774,14 @@ mod tests {
         wasm[at] = 2;
         assert_eq!(decode(&wasm), Err(invalid("invalid foreign containment")));
 
-        let mut version_four = bytes.clone();
-        version_four[9] = 4;
-        assert_eq!(
-            decode(&version_four),
-            Err(DecodeError::Unsupported("code frame version"))
-        );
+        for obsolete in [4, 5] {
+            let mut retired = bytes.clone();
+            retired[9] = obsolete;
+            assert_eq!(
+                decode(&retired),
+                Err(DecodeError::Unsupported("code frame version"))
+            );
+        }
         let mut extra_archive = recipe.clone();
         extra_archive.foreign_archives.swap(0, 1);
         assert_eq!(

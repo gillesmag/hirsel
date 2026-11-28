@@ -984,7 +984,10 @@ pub(crate) fn foreign_recording_refusal(
     let function = functions
         .map(|f| &f.identity.definition)
         .min_by_key(|path| path.definition_identity())?;
-    Some(recording_refusal(&recipe.entry.definition, function))
+    Some(recording_refusal(
+        &recipe.serve()?.identity.definition,
+        function,
+    ))
 }
 
 fn recording_refusal(entry: &DefPath, function: impl std::fmt::Display) -> String {

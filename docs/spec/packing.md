@@ -855,7 +855,7 @@ Compute, granted, transact, query and fenced-attempt entries retain their regist
 order, identities, schemas, authority checks, store replay and bounds. Local typed
 calls use PACK-15 directly. A wire or journal boundary still runs its declared codec.
 
-The installed image is the serving realization of a v5 recipe: it is emitted from the
+The installed image is the serving realization of a v6 recipe: it is emitted from the
 `Serve` export's closure only and holds no `Replay` factory, no object reached only from
 one, no per-Place replay state and no replay directory commitment
 ([launch](launch.md#release-recipe-and-host-assembly), "Serving image"). Offline

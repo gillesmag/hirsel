@@ -1,0 +1,398 @@
+//! Foreign leaves and the recipe's ordered launch grants.
+use super::*;
+
+type Selected<'a> = BTreeMap<ContentHash, &'a ForeignArchiveCapture>;
+
+pub(super) struct ForeignRelease {
+    pub(super) modules: Vec<ForeignLeaf>,
+    pub(super) archives: Vec<ObjectRef>,
+    pub(super) grants: Vec<GrantBinding>,
+    pub(super) link_archives: LinkArchives,
+}
+
+impl CheckProduct {
+    pub(super) fn release_foreign(
+        &self,
+        entry: &DefPath,
+        functions: &BTreeSet<Identity>,
+        options: &NativeOptions,
+        decl: &EntryDecl,
+        store: &CodeStore,
+    ) -> Result<ForeignRelease, NativeStop> {
+        let mut selected = BTreeMap::new();
+        let target = options.target.as_str();
+        for interface in &options.foreign_grants {
+            if !self
+                .foreign_headers
+                .values()
+                .any(|(path, _)| path.to_string() == *interface)
+            {
+                return Err(NativeStop::Entry(format!(
+                    "unknown grant Foreign={interface}"
+                )));
+            }
+        }
+        let mut modules = self.foreign_modules(functions)?;
+        let native_link = if modules.is_empty() || options.runtime.as_os_str().is_empty() {
+            None
+        } else {
+            let (tools, link) =
+                crate::tool_inputs::toolchain(&options.link, target, &options.runtime)?;
+            Some((link, contained::PartCache::new(options, tools.image)?))
+        };
+        let link =
+            (native_link.as_ref()).map(|(link, cache)| (options.runtime.as_path(), link, cache));
+        let (reached_archives, link_archives) =
+            self.check_foreign_archives(&modules, target, link)?;
+        selected.extend(reached_archives);
+        let grants = bindings(entry, decl, options, |interface| {
+            let mut functions = self
+                .foreign_headers
+                .iter()
+                .filter(|(_, (path, _))| path.to_string() == interface);
+            let (function, _) = functions
+                .next()
+                .ok_or_else(|| NativeStop::Entry(format!("unknown grant Foreign={interface}")))?;
+            if functions.any(|(other, _)| {
+                other.0.package != function.0.package || other.0.modules != function.0.modules
+            }) {
+                return Err(NativeStop::Entry(format!(
+                    "FFI-4: two foreign modules name {interface}"
+                )));
+            }
+            let (module, capture) = self.foreign_capture(function)?;
+            // A contained grant binds its module's pin (FFI-16).
+            let row = match &capture.code {
+                ForeignCode::Wasm(module) => module,
+                ForeignCode::Native(archives) => select(&module, archives, target)?,
+            };
+            let object = archive_ref(row);
+            selected.insert(object.hash, row);
+            Ok(object)
+        })?;
+
+        for leaf in modules.values_mut() {
+            leaf.functions
+                .sort_by_cached_key(|f| normal::encode_identity(&f.identity));
+        }
+
+        let archives = selected
+            .into_values()
+            .map(|row| {
+                let object = store.put(ObjectKind::ForeignArchive, &row.bytes)?;
+                if object.hash.0 != row.pin {
+                    return Err(AdmissionError::Hash(ContentHash(row.pin)).into());
+                }
+                Ok(object)
+            })
+            .collect::<Result<_, NativeStop>>()?;
+        let mut modules = modules.into_values().collect::<Vec<_>>();
+        modules.sort_by_cached_key(|leaf| {
+            normal::encode_identity(&Identity::plain(leaf.module.clone()))
+        });
+        Ok(ForeignRelease {
+            modules,
+            archives,
+            grants,
+            link_archives,
+        })
+    }
+
+    pub(in crate::native) fn reached_foreign_modules(
+        &self,
+        reached: &Reachable<'_>,
+    ) -> Result<BTreeMap<String, ForeignLeaf>, NativeStop> {
+        self.foreign_modules(&reached.materialized.foreign)
+    }
+
+    fn foreign_modules(
+        &self,
+        functions: &BTreeSet<Identity>,
+    ) -> Result<BTreeMap<String, ForeignLeaf>, NativeStop> {
+        let mut modules = BTreeMap::new();
+        for identity in functions {
+            let function = &identity.definition;
+            let (module, capture) = self.foreign_capture(function)?;
+            let (_, header) = self.foreign_headers.get(function).ok_or_else(|| {
+                NativeStop::Entry(format!("no checked foreign header for {function}"))
+            })?;
+            let leaf = modules
+                .entry(module.definition_identity())
+                .or_insert_with(|| ForeignLeaf {
+                    module,
+                    symbols: capture.symbols.clone(),
+                    code: recipe_code(capture),
+                    functions: Vec::new(),
+                });
+            leaf.functions.push(ForeignFunction {
+                identity: identity.clone(),
+                header: header.clone(),
+            });
+        }
+        Ok(modules)
+    }
+
+    pub(crate) fn bind_foreign_addresses(
+        &self,
+        instances: &mut crate::instances::InstanceSet,
+    ) -> io::Result<()> {
+        let modules = self
+            .foreign_modules(&instances.foreign)
+            .map_err(io::Error::other)?;
+        for leaf in modules.values() {
+            let (_, capture) = self
+                .foreign_capture(&leaf.functions[0].identity.definition)
+                .map_err(io::Error::other)?;
+            let address = contained::addresses(leaf, capture);
+            instances.foreign_addresses.extend(
+                leaf.functions
+                    .iter()
+                    .map(|function| (function.identity.clone(), address(function))),
+            );
+        }
+        Ok(())
+    }
+
+    fn check_foreign_archives<'a>(
+        &'a self,
+        modules: &BTreeMap<String, ForeignLeaf>,
+        target: &str,
+        link: Option<contained::Link<'_>>,
+    ) -> Result<(Selected<'a>, LinkArchives), NativeStop> {
+        let cache = link.map(|(_, _, cache)| cache);
+        let mut selected = BTreeMap::new();
+        let mut sealed = LinkArchives::default();
+        for leaf in modules.values() {
+            let function = &leaf.functions[0].identity.definition;
+            let row = match &self.foreign_capture(function)?.1.code {
+                ForeignCode::Wasm(module) => {
+                    let artifact = contained::compile_module(leaf, module, target, cache)?;
+                    sealed.contain(ContentHash(module.pin), artifact);
+                    selected.insert(ContentHash(module.pin), module);
+                    continue;
+                }
+                ForeignCode::Native(archives) => select(&leaf.module, archives, target)?,
+            };
+            let object = archive_ref(row);
+            sealed.admit(
+                object,
+                leaf,
+                target,
+                Some(&row.path),
+                &Debit::unlimited(),
+                || Ok(row.bytes.to_vec()),
+            )?;
+            selected.insert(object.hash, row);
+        }
+        let mut symbols = sealed.definitions(&Debit::unlimited())?;
+        if let Some((runtime, link, _)) = link {
+            symbols.check_tool_inputs(runtime, link)?;
+        }
+        Ok((selected, sealed))
+    }
+
+    pub(in crate::native) fn preflight_foreign_link(
+        &self,
+        reached: &Reachable<'_>,
+        options: &NativeOptions,
+        inputs: &crate::native::NativeInputs,
+    ) -> Result<LinkArchives, NativeStop> {
+        // A recording build of native-reaching code is refused after this (FFI-8).
+        if reached.materialized.foreign.is_empty()
+            || options.recording && reached.native_foreign_functions(self).next().is_some()
+        {
+            return Ok(LinkArchives::default());
+        }
+        reached.require()?;
+        let cache = contained::PartCache::new(options, inputs.toolchain.image)?;
+        let (_, sealed) = self.check_foreign_archives(
+            &self.reached_foreign_modules(reached)?,
+            &options.target,
+            Some((&options.runtime, &inputs.recipe, &cache)),
+        )?;
+        Ok(sealed)
+    }
+
+    /// A function of a contained module (FFI-10).
+    pub(crate) fn is_contained(&self, function: &DefPath) -> bool {
+        self.foreign_capture(function)
+            .is_ok_and(|(_, capture)| capture.wasm().is_some())
+    }
+
+    fn foreign_capture(
+        &self,
+        function: &DefPath,
+    ) -> Result<(DefPath, &ForeignModuleCapture), NativeStop> {
+        let path = &function.0;
+        let capture = self
+            .foreign_inputs
+            .get(&path.package)
+            .and_then(|modules| modules.get(&path.modules));
+        let (Some(capture), Some((name, parent))) = (capture, path.modules.split_last()) else {
+            return Err(NativeStop::Entry(format!(
+                "no captured foreign table for {function}"
+            )));
+        };
+        let module = DefPath(hirsel_core_ids::ItemPath {
+            package: path.package.clone(),
+            modules: parent.to_vec(),
+            name: name.clone(),
+        });
+        Ok((module, capture))
+    }
+}
+
+fn bindings(
+    entry: &DefPath,
+    decl: &EntryDecl,
+    options: &NativeOptions,
+    mut archive: impl FnMut(&str) -> Result<ObjectRef, NativeStop>,
+) -> Result<Vec<GrantBinding>, NativeStop> {
+    crate::native::recipe_grants::refuse_unmatched_grants(
+        &entry.to_string(),
+        &decl.parameters,
+        options,
+    )?;
+    let mut next = [0usize; GRANT_NAMES.len()];
+    let mut bound = Vec::new();
+    for (ordinal, param) in decl.parameters.iter().enumerate() {
+        if let Some(interface) = param.foreign_interface() {
+            bound.push(GrantBinding {
+                ordinal: ordinal as u32,
+                kind: GrantKind::Foreign,
+                values: vec![interface.to_owned()],
+                archive: Some(archive(interface)?),
+                policy: None,
+            });
+            continue;
+        }
+        let tag = param
+            .ty
+            .strip_prefix("core@1/core/")
+            .and_then(kind)
+            .ok_or_else(|| {
+                NativeStop::Entry(format!("unsupported provider parameter {}", param.ty))
+            })?;
+        let kind = GrantKind::from_tag(tag).expect("runtime grant kind");
+        if kind == GrantKind::Foreign {
+            return Err(NativeStop::Entry(
+                "Foreign entry grant needs an interface".into(),
+            ));
+        }
+        let index = next[usize::from(tag)];
+        next[usize::from(tag)] += 1;
+        let mut policy = None;
+        let values = match kind {
+            GrantKind::Exec => match options.exec_grants.get(index) {
+                Some(grant) => {
+                    policy = Some(ContentHash(grant.digest()?));
+                    std::iter::once(grant.request.file.clone())
+                        .chain(grant.request.names.iter().cloned())
+                        .collect()
+                }
+                None => Vec::new(),
+            },
+            GrantKind::Dir => options
+                .directories
+                .get(index)
+                .iter()
+                .map(|s| (*s).clone())
+                .collect(),
+            GrantKind::Net if index == 0 => options
+                .unix_roots
+                .iter()
+                .map(|(label, path)| format!("UnixRoot {label} {path}"))
+                .chain(options.net_rules.iter().map(net_rule))
+                .collect(),
+            GrantKind::Env if index == 0 => options
+                .env_patterns
+                .iter()
+                .map(hirsel_core_net::EnvPatterns::text)
+                .collect(),
+            GrantKind::Secret => options
+                .secret_grants
+                .iter()
+                .find(|grant| grant.parameter == param.name)
+                .map_or_else(Vec::new, |grant| {
+                    vec![grant.source.clone(), grant.policy.clone()]
+                }),
+            GrantKind::Cred => options
+                .cred_grants
+                .iter()
+                .find(|grant| grant.parameter == param.name)
+                .map_or_else(Vec::new, |grant| {
+                    vec![grant.source.clone(), grant.policy.clone()]
+                }),
+            GrantKind::Args => vec![grant_name(kind).to_owned()],
+            _ if index == 0 && options.grant_mask & (1 << tag) != 0 => {
+                vec![grant_name(kind).to_owned()]
+            }
+            _ => Vec::new(),
+        };
+        bound.push(GrantBinding {
+            ordinal: ordinal as u32,
+            kind,
+            values,
+            archive: None,
+            policy,
+        });
+    }
+    Ok(bound)
+}
+
+pub(crate) fn display_grants(recipe: &Recipe) -> Vec<String> {
+    let mut grants = Vec::new();
+    for grant in &recipe.launch.grants {
+        match grant.kind {
+            GrantKind::Exec => {
+                if let [file, names @ ..] = grant.values.as_slice() {
+                    grants.push(format!("Exec={file} {}", names.join(",")));
+                }
+            }
+            GrantKind::Dir | GrantKind::Net | GrantKind::Env | GrantKind::Foreign => grants.extend(
+                grant
+                    .values
+                    .iter()
+                    .map(|v| format!("{}={v}", grant_name(grant.kind))),
+            ),
+            GrantKind::Secret if !grant.values.is_empty() => grants.push("Secret".into()),
+            GrantKind::Cred => {
+                if let [source, _] = grant.values.as_slice() {
+                    grants.push(format!("Cred={source}"));
+                }
+            }
+            GrantKind::Args => {}
+            _ => grants.extend(grant.values.iter().cloned()),
+        }
+    }
+    grants.sort();
+    grants
+}
+
+pub(crate) fn foreign_grant_refusal(
+    recipe: &Recipe,
+    approved: &BTreeSet<String>,
+) -> Option<String> {
+    let interface = crate::foreign_archive::native_bindings(recipe)
+        .filter_map(|grant| grant.values.first())
+        .find(|interface| !approved.contains(*interface))?;
+    Some(format!(
+        "the recipe grants Foreign={interface}; pass --grant Foreign={interface}"
+    ))
+}
+
+pub(crate) fn foreign_grant_lines(
+    recipe: &Recipe,
+    root: ContentHash,
+) -> impl Iterator<Item = String> + '_ {
+    crate::foreign_archive::native_bindings(recipe).filter_map(move |grant| {
+        let archive = grant.archive?;
+        let interface = grant.values.first()?;
+        Some(format!(
+            "foreign: {interface}: target {}, archive sha256 {}, recipe {}",
+            recipe.launch.target,
+            selection(archive.hash),
+            selection(root),
+        ))
+    })
+}

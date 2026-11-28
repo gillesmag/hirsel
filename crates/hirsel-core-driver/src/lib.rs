@@ -972,9 +972,8 @@ impl Driver {
                 let want_export = request.entry.as_ref() == Some(&fd.path)
                     || pack_exports.contains(&fd.path)
                     || program_exports
-                        .iter()
-                        .flatten()
-                        .any(|(_, x)| x.path == fd.path);
+                        .as_ref()
+                        .is_some_and(|rows| rows.values().any(|row| row.path == fd.path));
                 if want_export
                     && fd.body.is_some()
                     && !fd.is_test
@@ -996,6 +995,7 @@ impl Driver {
                                 signature: meta.signature,
                                 waits: meta.waits,
                                 module: Arc::new(em.module),
+                                declaration: None,
                             },
                         );
                     }
@@ -1006,7 +1006,7 @@ impl Driver {
                 .zip(&sources)
                 .filter_map(|(module, source)| source.5.then_some(module.source));
             if let Err(error) =
-                program_exports::check(program_exports.as_ref(), &p, &result, test_sources)
+                program_exports::check(program_exports.as_ref(), &p, &mut result, test_sources)
             {
                 return Err(checked::RejectedCheck::with_product(result, error));
             }

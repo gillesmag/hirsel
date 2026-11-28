@@ -1,13 +1,15 @@
 use crate::launcher::{admit::grant_diff, session::Grants};
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::Identity;
-use hirsel_core_ir::release_recipe::Recipe;
-use hirsel_core_ir::release_recipe::{Backend, GrantBinding, GrantKind, Launch};
+use hirsel_core_ir::release_recipe::{Backend, Export, GrantBinding, GrantKind, Launch, Recipe};
 
 fn recipe(grants: &[(GrantKind, &[&str])]) -> Recipe {
     Recipe {
-        entry: Identity::plain(DefPath::from_full("app@1/main/main").unwrap()),
-        address: ContentHash::default(),
+        exports: vec![Export::serve(
+            Identity::plain(DefPath::from_full("app@1/main/main").unwrap()),
+            ContentHash::default(),
+            ContentHash::default(),
+        )],
         groups: vec![],
         bodies: vec![],
         values: vec![],

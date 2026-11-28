@@ -55,8 +55,8 @@ pub(crate) fn decoded_closure_hash(
 pub const VERSION: u16 = 5;
 const BODY_MAGIC: &[u8] = b"HIRBODY\0\x05\x00";
 pub const BODY_HASH_DOMAIN: &str = "hirsel.code-body.v5";
-pub const ANNEX_HASH_DOMAIN: &str = "hirsel.code-annex.v4";
-const ANNEX_MAGIC: &[u8] = b"HIRANNEX\0\x04\x00";
+pub const ANNEX_HASH_DOMAIN: &str = "hirsel.code-annex.v5";
+const ANNEX_MAGIC: &[u8] = b"HIRANNEX\0\x05\x00";
 const SIGNATURE_DOMAIN: &str = "hirsel.code-signature.v2";
 
 mod results;
@@ -68,7 +68,7 @@ pub use retained::{assembly_module, prepare_retained_assembly, retain, retained_
 mod annex;
 pub(crate) mod wire;
 use annex::annex_in_order;
-pub use annex::{Annex, EntryParameter};
+pub use annex::{Annex, EntryParameter, ExportDeclaration};
 use charge::{PlanMeter, reserve};
 pub(crate) use charge::{charge_identity, charge_shape};
 use wire::{Read, Tagged, Wire, Write};
@@ -531,7 +531,7 @@ pub fn encode_with_annex(
     let body = encode_with_orders(module, root, |order| {
         annex.push(order.map(|order| function_annex(module, &order, sources)));
     });
-    (body, Annex(annex, None, None))
+    (body, Annex(annex, None, None, None))
 }
 
 /// Prepare the canonical module and its diagnostic data for assembly.

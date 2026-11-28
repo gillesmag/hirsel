@@ -212,7 +212,7 @@ mod build_identity {
         let mut rows = Vec::new();
         for (source, line) in [(original, 2), (edited.as_str(), 3)] {
             let release = publish(source, dir.path(), &options, &code);
-            rows.push((release.root, release.recipe.address));
+            rows.push((release.root, release.recipe.serve().unwrap().address));
             let artifact = Publication::open(
                 &code,
                 release.root,
@@ -265,10 +265,18 @@ mod assembly_environment {
         // Edit a linked startup diagnostic in place. Its bytes reach the image
         // on both object formats, and the archive member offsets remain valid.
         let diagnostic = b"not started: ";
-        assert!(original.0.windows(diagnostic.len()).any(|word| word == diagnostic));
+        assert!(
+            original
+                .0
+                .windows(diagnostic.len())
+                .any(|word| word == diagnostic)
+        );
         let mut archive = std::fs::read(&input).unwrap();
         let mut remaining = archive.as_mut_slice();
-        while let Some(at) = remaining.windows(diagnostic.len()).position(|word| word == diagnostic) {
+        while let Some(at) = remaining
+            .windows(diagnostic.len())
+            .position(|word| word == diagnostic)
+        {
             remaining[at] = b'N';
             remaining = &mut remaining[at + diagnostic.len()..];
         }

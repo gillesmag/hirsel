@@ -434,7 +434,7 @@ is not a declared `Publish` export is refused, even when the request gives its c
 address, identity or hash, and so is a `Serve` or `Replay` export named as one. Who may
 invoke a `Publish` export is an explicit owner authorization, never the ability to name it.
 The Store-side invocation path, and what such a call may touch, are not specified here; a
-v5 host admits `Publish` exports (step 6 walks their closures) and invokes none. A later role
+v6 host admits `Publish` exports (step 6 walks their closures) and invokes none. A later role
 is added as one more row of this table with its own signature, grant and authorization
 rules. Its tag is new to the closed set, so under the one-reader rule it is a new recipe
 version; the export row (name, role, member identity, address, closed signature) keeps its
@@ -461,12 +461,29 @@ So exchanging the paths given to two `Dir` parameters changes R. The
 manifest's sorted `grants` strings are derived from the bindings for display and comparison;
 nothing is assembled or launched from them.
 
-Its root is `R = H("hirsel.release-recipe.v5", recipe)`; the version is 5, and versions 1 (no
-foreign parts), 2 (no toolchain part), 3 (no values) and 4 (one entry, `main`, and no exports)
-are never read or written. A host refuses a v4 recipe as `Unsupported`; it is republished
-from source to obtain v5 and replay support. A place's `place`, `migrate`, handle
-and launch code is reached from `main`, so the closure covers it. Code reached only from a
-`Replay` export, the factory and any helper only it calls, is in the closure too.
+Its root is `R = H("hirsel.release-recipe.v6", recipe)`. The header is `HIRRECIP`, a zero
+byte, the 16-bit little-endian version 6 and the 16-bit normal-form version. The export
+directory starts with its unsigned LEB128 row count. A row encodes the name as
+length-prefixed UTF-8, the role as one byte (0 Serve, 1 Replay, 2 Publish), the member's
+PROG-10 identity, its 32-byte address and its 32-byte signature digest. Serve records the
+member's closed CoreIR ABI signature digest. A Replay or Publish row records
+`H("hirsel.release-export-signature.v1", abi_digest, adapter_digest)` with two framed parts.
+The member's annex supplies `adapter_digest`, the checked PACK-15 signature digest.
+
+After its ordinary PROG-10 fields, an annex has a boolean presence byte for the export
+declaration. When present, it holds in order the public and `waits` booleans, the source
+parameter count including parameters erased by lowering (u32), a capability-kind mask in
+grant-tag order (u16) and the 32-byte PACK-15 signature digest. Integers here are
+little-endian. Serve uses its startup parameter declaration. Replay and Publish use the
+export declaration and carry no startup parameters. The annex decoder requires the source
+parameter count to cover every lowered ABI input. The host checks the export digest against
+the decoded member's ABI and annex. It requires a public, non-waiting declaration with a
+zero capability mask for both roles. For Replay, it also requires zero source parameters
+and checks the lowered result type for the toolchain runner's `ReplayEntry`.
+
+A host refuses a version 4 or 5 recipe as `Unsupported`. A host reading one of these recipes
+to restore an assembly record refuses to start and names the record. Redeploy from source
+onto fresh host state. Version 6 uses the FFI-16 leaf encoding.
 
 **Serving image.** Assembly emits native code from the
 closure of the `Serve` export alone: no group, body or value reached only from a `Replay`
@@ -667,7 +684,7 @@ itself ("Recording a group" below; [recording](../recording.md)).
   `UnresolvedUpload`; a read the projection cannot answer is `Outside`. Materialized replay
   code may be cached under the key (R, export name, toolchain fingerprint), like a native object.
 - **Commands.** `hirsel replay WITNESS --candidate DIR [--entry NAME]`<!-- doc-ref: planned -->
-  runs the package at DIR against a witness: it builds DIR's v5 recipe locally and selects
+  runs the package at DIR against a witness: it builds DIR's v6 recipe locally and selects
   its only `Replay` export, or the one `--entry` names when DIR declares several; a package
   with none, or several and no `--entry`, is refused before anything runs. `Outside` and
   `UnresolvedUpload` are reported as such. No serving path makes a witness, because a Store
@@ -779,7 +796,7 @@ image; `admit_refuses` covers each refusal above, and nothing is assembled until
 pass; `shared_digest`, where two recipes sharing one digest and one recipe with two digests
 each keep their own record, bytes and allowance through a host restart and a collection;
 `site_only_change`, where a moved comment keeps every address, changes R, and the failure sites
-reported move with it. Untested until v5 is built: `serving_image_has_no_replay_code`, where the serving executable's symbols
+reported move with it. The deferred PACK-17 law `serving_image_has_no_replay_code` checks that the serving executable's symbols
 and data hold no object reached only from a `Replay` export and its dormant Places hold no
 per-Place replay state (PACK-17); `replay_export_roles`, where a `Replay` export with a
 parameter, a `waits` factory, a recipe with a foreign leaf and a `Replay` export, and two

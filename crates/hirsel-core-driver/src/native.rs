@@ -21,7 +21,7 @@ pub(crate) mod link_input;
 mod module;
 #[path = "object_product.rs"]
 mod object_product;
-#[path = "recipe_native.rs"]
+#[path = "release_publication.rs"]
 pub(crate) mod recipe_build;
 #[path = "recipe_grants.rs"]
 pub(crate) mod recipe_grants;
@@ -650,7 +650,7 @@ impl CheckProduct {
         reached: &Reachable<'_>,
         options: &NativeOptions,
     ) -> Result<BuildProduct, NativeStop> {
-        self.check_program_export_reach(entry, reached, options)?;
+        self.walk_program_exports(entry, reached, options, |_, _, _| Ok(()))?;
         let options = &options.with_bound_exec()?;
         let mut refused = BTreeSet::new();
         let mut rebuild = BTreeSet::new();

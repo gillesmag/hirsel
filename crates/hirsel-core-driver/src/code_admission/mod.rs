@@ -245,10 +245,17 @@ pub struct VerifiedRelease {
     recipe: Recipe,
     groups: Vec<Group>,
     bodies: Vec<Body>,
+    export_groups: Vec<Vec<usize>>,
     pub(crate) link_archives: crate::foreign_archive::LinkArchives,
 }
 
-pub type VerifiedParts = (ContentHash, Recipe, Vec<Group>, Vec<(DecodedBody, Annex)>);
+pub type VerifiedParts = (
+    ContentHash,
+    Recipe,
+    Vec<Group>,
+    Vec<(DecodedBody, Annex)>,
+    Vec<Vec<usize>>,
+);
 
 impl VerifiedRelease {
     pub fn root(&self) -> ContentHash {
@@ -279,7 +286,13 @@ impl VerifiedRelease {
             .into_iter()
             .map(|body| (body.decoded, body.annex))
             .collect();
-        (self.root, self.recipe, self.groups, bodies)
+        (
+            self.root,
+            self.recipe,
+            self.groups,
+            bodies,
+            self.export_groups,
+        )
     }
 }
 
@@ -408,7 +421,7 @@ impl AdmissionStore {
     ) -> Result<AdmittedRelease<'_>, AdmissionError> {
         let mut exchange = Exchange::new(connection, deadline);
         let (root, recipe_bytes) = exchange.recipe(limits.recipe_bytes)?;
-        check_hash(Recipe::hash(&recipe_bytes), root)?;
+        check_recipe_hash(&recipe_bytes, root)?;
         if attested.is_some_and(|attested| attested != root) {
             return Err(AdmissionError::Malformed(
                 "the recipe is not the attested root",
@@ -490,7 +503,7 @@ fn verify_release(
     if recipe.has_foreign() {
         check_foreign_archive_inventory(&recipe, &budget.scratch())?;
     }
-    closure::check(&recipe, &groups, &bodies, semantics, &budget.scratch())?;
+    let export_groups = closure::check(&recipe, &groups, &bodies, semantics, budget)?;
     let values = decode_rows(&recipe.values, budget, |object, budget| {
         let raw = load(ObjectKind::Value, object, budget)?;
         Ok(hirsel_core_ir::static_data::decode_value_object(
@@ -546,6 +559,7 @@ fn verify_release(
         recipe,
         groups,
         bodies,
+        export_groups,
         link_archives,
     })
 }
@@ -887,9 +901,20 @@ fn read_verified(
     if file.read(&mut [0; 1]).map_err(AdmissionError::Io)? != 0 {
         return Err(AdmissionError::Hash(object.hash));
     }
-    check_hash(kind.hash(&bytes), object.hash)?;
+    if kind == ObjectKind::Recipe {
+        check_recipe_hash(&bytes, object.hash)?;
+    } else {
+        check_hash(kind.hash(&bytes), object.hash)?;
+    }
     budget.check()?;
     Ok(bytes)
+}
+
+fn check_recipe_hash(bytes: &[u8], root: ContentHash) -> Result<(), AdmissionError> {
+    if Recipe::obsolete_root(bytes, root) {
+        return Err(AdmissionError::Unsupported("code frame version"));
+    }
+    check_hash(Recipe::hash(bytes), root)
 }
 
 fn check_hash(actual: ContentHash, expected: ContentHash) -> Result<(), AdmissionError> {

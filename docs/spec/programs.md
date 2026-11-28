@@ -495,8 +495,8 @@ entry's annex in a recipe also carries the entry's checked parameter types and t
 startup diagnostics, and,
 when its error type is not `Exit`, the description of that type its PROG-3 line is written from;
 no other annex carries either. The annex
-starts with `HIRANNEX`, a zero byte and its version 4 as a 16-bit little-endian number, is
-hashed under `hirsel.code-annex.v4` and never enters an address.
+starts with `HIRANNEX`, a zero byte and its version 5 as a 16-bit little-endian number, is
+hashed under `hirsel.code-annex.v5` and never enters an address.
 
 **Groups.** Addresses are computed for each build from the whole reach of its program, after
 the reach walk, from each instance's body hash and the ordered identities of its slots. They are

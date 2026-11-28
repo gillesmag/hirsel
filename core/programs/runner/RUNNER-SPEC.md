@@ -22,9 +22,11 @@ Evidence marks:
 
 The v2.2 and v2.3 texts are RUNNER-SPEC-v2.2.md and RUNNER-SPEC-v2.3.md. **v2.4** rules on R1's five gaps (runner-build-1033, followups.md 2026-11-16 "R1 gaps") against STORE-SPEC v2.9 and REPLAY-SPEC v2.1, by reading; no model behaviour changed, so no model was re-run. Models are in `models/`, their outputs in `models/evidence/`. Probes are in `programs/`, their outcomes in `probes.txt`. The v2 and v2.1 change tables are in CHANGES-HISTORY.md, and the v2.1 text is RUNNER-SPEC-v2.1.md.
 
-## CHANGES-v2.95 (recorded code resolves through a release's declared `Replay` export; lane release-recipe-v5-exports-spec-3521)
+## CHANGES-v2.95 (typed release exports)
 
-§7 step 3: recorded-code mode resolves its code from a verified installed v5 release (launch.md "Release recipe and host assembly", "Exports" and "Recorded-code replay") and outside a launch of the writer's own image never from a serving image, a granted `main`, an entry revision or an image digest alone. `tape check` also requires equal replay directory commitments. L30 gains the `digest_inferred_code` mutant. Text only; not yet built.
+Release recipe v6 declares typed exports. A candidate replay selects a declared `Replay`
+export from the candidate package. Section 7 defines tape replay of a served call. See
+[Release recipe and host assembly](../../../docs/spec/launch.md#release-recipe-and-host-assembly).
 
 ## CHANGES-v2.94 (call credit replaces q; lane s4-call-window-spec-3519)
 
@@ -1256,7 +1258,7 @@ The v2.9 text is RUNNER-SPEC-v2.9.md.
 | 4 | The built Frame carries the stream | **ADOPTED** | A session may use several streams of its principal, so every outcome row names its stream. Wire table in §3: Call carries `stream: u32`, and Batch's outcome rows are `(stream: u32, p: u64, Outcome)`. The store's stream key is `principal ‖ stream` (u32 big-endian). The internal Frame `{version, stream, p, outcome}` is the same row. N8 re-issued for TS-SDK. | §3 |
 | 5 | An `Error` reply under the S5 stand-in is a reply-only commit with a version | **CONFIRMED; this is the rule** | **Rule:** every position's `Returned` (including `Returned(Error(e))`) and `Failed` is backed by a durable reply at a version v, and is delivered under V4 in the first frame at d ≥ v. For `Error`, v is the version of the streams-only COMMIT frame that keeps the reply (STORE-SPEC F2, `Undone.ticket`). The stand-in's abort-then-reply-only commit is the store's control `no_d3_two_commits` (0 failures there): the same versions and replies, one more commit, so it is correct until S5 lands and then becomes one commit. `Refused`, `Superseded` and `Abandoned` have no reply and no version of their own (V1, V3). This is REPLAY-SPEC v2.1 R5's rule too: every step outcome commits a reply before `tape.answer`. | READ STORE-SPEC v2.9 F2 and §1.3; REPLAY-SPEC v2.1 R5 |
 | — | STORE-SPEC v2.9 (Q1 a refused checkpoint, Q2 no COMMIT encode in memory, Q3 twins) | **no runner change** | Q1: schema commits, `fork` and `adopt` may now return `Full(c)` when a cut is refused; `handles` passes it up and open fails with `Store(Full)`, as any store error. Q1a: a task's `bytes n` is a root allowance, not a stack size; the "64 KiB stack" in v2.3 is the runtime's fixed fiber stack (`fiber.rs USABLE`), a different thing, so v2.3's text stands. Q2: a memory store's `recorded` is None already (§7). | READ |
-| — | REPLAY-SPEC v2.1 R1: `Unknown(RevisionUnknown)` waits on `code.revision` | (v2.95: recorded code now resolves through an installed v5 release's `Replay` export, launch.md "Recorded-code replay"; until that resolver is built, recorded-code mode keeps the rule that follows.) **Until it exists**, re-execution "under the recorded code" returns `Unknown(RevisionUnknown)` for every position, and re-execution under an explicitly chosen candidate runs and returns `Same` or `Different`. **No R1 or R2 law depends on it**; only R5 does. | READ |
+| — | REPLAY-SPEC v2.1 R1: `Unknown(RevisionUnknown)` waits on `code.revision` | (Superseded by §7, Recording.) **Until it exists**, re-execution "under the recorded code" returns `Unknown(RevisionUnknown)` for every position, and re-execution under an explicitly chosen candidate runs and returns `Same` or `Different`. **No R1 or R2 law depends on it**; only R5 does. | READ |
 
 ## CHANGES-v2.3 (from R0, runner-build-1033)
 
