@@ -21,11 +21,11 @@ ROOT = Path(__file__).resolve().parents[2]
 DARWIN_TARGET = 'aarch64-apple-darwin'
 # Packages collected for the Mac-day corpus, including the foreign link refusals.
 DARWIN_HARVEST = (
-    'dtls', 'ffi_laws', 'h264', 'image_core', 'image_pipeline',
+    'dtls', 'ffi_laws',
     'jwtbind', 'mcp', 'media_bits', 'media_container', 'media_record', 'platform',
     'postgres', 'rtp', 'rtp_jitter', 'runner', 'search', 'sframe', 'spatial',
     'sqlite', 'srtp', 'store', 'stun_ice', 'toml', 'turn', 'tz', 'vector',
-    'video_packager', 'webrtc_sfu', 'xml', 'yaml',
+    'webrtc_sfu', 'xml', 'yaml',
 )
 
 

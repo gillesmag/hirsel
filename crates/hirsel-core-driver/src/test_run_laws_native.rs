@@ -196,7 +196,7 @@ fn c3() -> Result[(), ()] {
 #[test]
 fn law_lock_of_a_package_stays_beside_its_manifest() {
     // bug: naming a directory inside a package wrote the package's inventory over that
-    // directory's own lock, dropping its rows (core/programs/opus/vectors).
+    // directory's own lock, dropping its rows while staging the Opus RFC vectors.
     let law = PackageLaw::new();
     law.app("app", "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [(\"laws.hirsel\", \"main\")], root_limit: Some(67108864), grants: [], runs: [])),");
     law.write("app/laws.hirsel", PROP_LAW_PACKAGE);

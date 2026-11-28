@@ -94,6 +94,7 @@ sys.exit(index.read_text() != 'current')
         self.git('update-ref', 'refs/remotes/origin/main', self.base)
         self.preflights = dict(check_file_lengths=lambda root: True, check_boundaries=lambda root: True,
                                check_target=lambda root: True, check_runners=lambda root: True,
+                               check_spec_narration=lambda root, *, blocking: True,
                                apple_check=SimpleNamespace(rust_changed=lambda: True, check=lambda: 0))
         for active in [patch.multiple(fmt, **self.preflights),
                        patch.multiple(fmt, ROOT=self.root, BUCK2=buck, RUSTFMT=rustfmt)]:
@@ -243,9 +244,9 @@ sys.exit(index.read_text() != 'current')
         self.assertEqual(self.formatter_invocations_with(path), [])
 
     def test_modified_foreign_source_is_checked_in_signature_mode(self):
-        path = 'core/programs/av1/native.hirsel'
-        self.write('core/programs/av1/hirsel.hcfg', '''pkg_v1.Package(
-    name: "hirsel.ai/av1",
+        path = 'core/programs/ffi_laws/native.hirsel'
+        self.write('core/programs/ffi_laws/hirsel.hcfg', '''pkg_v1.Package(
+    name: "hirsel.ai/ffi_laws",
     version: "1.0.0",
     charge: ChargeV1,
     sources: [("native.hirsel", "native")],

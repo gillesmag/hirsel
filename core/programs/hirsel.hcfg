@@ -1,7 +1,6 @@
 pkg_v1.Workspace(
     members: [
         "auth",
-        "av1",
         "blob",
         "checkbox",
         "cli",
@@ -10,11 +9,6 @@ pkg_v1.Workspace(
         "effect",
         "ffi_laws",
         "fleet",
-        "h264",
-        "image_core",
-        "image_jpeg",
-        "image_pipeline",
-        "image_webp",
         "inbox",
         "jwtbind",
         "lease_directory",
@@ -23,7 +17,6 @@ pkg_v1.Workspace(
         "media_container",
         "media_record",
         "moq",
-        "opus",
         "platform",
         "postgres",
         "quic",
@@ -48,10 +41,6 @@ pkg_v1.Workspace(
         "turn",
         "tz",
         "vector",
-        "video_packager",
-        "video_thumb",
-        "video_transcode",
-        "video_yuv",
         "wasm_laws",
         "webrtc_sfu",
         "webtransport",
@@ -60,8 +49,4 @@ pkg_v1.Workspace(
         "xml",
         "yaml",
     ],
-    dependencies: Some([
-        ("media_bits", Path(package: "media_bits", major: 1, path: "media_bits", authority: [])),
-        ("media_container", Path(package: "media_container", major: 1, path: "media_container", authority: [Dir])),
-    ]),
 )

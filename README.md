@@ -179,8 +179,6 @@ and `hirsel.lock` v2 records the resolved dependencies.
 
 ### Libraries
 
-- [video_packager](core/programs/video_packager/) — CMAF, HLS, and DASH media packaging.
-- [image_core](core/programs/image_core/) — image probing and transforms, PNG and QOI encoding and decoding, and GIF decoding. AVIF support covers muxing and demuxing encoded AV1 data. Pixel decoding is outside that API.
 - [vector](core/programs/vector/) — exact and IVF-RaBitQ top-k nearest neighbours over a `store` table, read from a transaction.
 - [spatial](core/programs/spatial/) — Hilbert-curve spatial indexing over a `store` table.
 - [jwtbind](core/programs/jwtbind/) — JWT verification and runner caller binding.
@@ -195,8 +193,6 @@ and `hirsel.lock` v2 records the resolved dependencies.
 
 ### C bindings (`Foreign`)
 
-- [opus](core/programs/opus/), [av1](core/programs/av1/), [h264](core/programs/h264/) — thin C FFI wrappers for Opus, AV1, and H.264 codecs (used with [video_yuv](core/programs/video_yuv/), [video_thumb](core/programs/video_thumb/), and [video_transcode](core/programs/video_transcode/)).
-- [image_jpeg](core/programs/image_jpeg/), [image_webp](core/programs/image_webp/) — thin C FFI wrappers for JPEG and WebP codecs (used with [image_pipeline](core/programs/image_pipeline/)).
 - [sqlite](core/programs/sqlite/) — SQLite bindings with explicit `Foreign` capabilities.
 
 ### Applications
@@ -214,6 +210,7 @@ build against an installed toolchain.
 
 - [archive](https://github.com/hirsel-lang/archive) (`hirsel.ai/archive`) — reads and writes TAR and ZIP archives with explicit safety limits.
 - [search](https://github.com/hirsel-lang/search) (`hirsel.ai/hybrid`) — fuses ranked lists by exact reciprocal rank fusion.
+- [codecs](https://github.com/hirsel-lang/codecs) (`hirsel.ai/av1`, `hirsel.ai/opus`, `hirsel.ai/video_yuv`, `hirsel.ai/h264`, `hirsel.ai/image_core`, `hirsel.ai/image_jpeg`, `hirsel.ai/image_webp`, `hirsel.ai/video_packager`, `hirsel.ai/image_pipeline`, `hirsel.ai/video_thumb`, `hirsel.ai/video_transcode`) — libraries for audio, video and image codecs, processing and media packaging.
 - [lash-hirsel](https://github.com/hirsel-lang/lash-hirsel) — durable LLM agent harness and its notes example app.
 - [hirsel-gallery](https://github.com/hirsel-lang/hirsel-gallery) — showcase apps and examples.
 - [hirsel-site](https://github.com/hirsel-lang/hirsel-site) — the hirsel.ai website, written in Hirsel.
@@ -230,7 +227,6 @@ Repository examples (run from a checkout of this repo):
 - [SQLite](core/programs/sqlite/example.hirsel) binds a customer ID and reads the total from an in-memory database.
 - [MCP](core/programs/mcp/example.hirsel) decodes a tool-list reply and reads the tool name.
 - [Search](core/programs/search/example.hirsel) declares search on a `store` table of recipes and queries it in the writing transaction for the published match.
-- [JPEG](core/programs/image_jpeg/vectors/example.hirsel), [WebP](core/programs/image_webp/vectors/example.hirsel), [HLS](core/programs/video_packager/example.hirsel), and [Opus](core/programs/opus/vectors/example.hirsel) media codec and packaging examples.
 
 Run the package examples from the repository root with the `hirsel` binary:
 
@@ -239,13 +235,7 @@ hirsel test core/programs/postgres --libraries core --filter select_answer
 hirsel test core/programs/sqlite --libraries core --filter sum_orders
 hirsel test core/programs/mcp --libraries core --filter read_tool_catalog
 hirsel test core/programs/search --libraries core --filter find_document
-hirsel test core/programs/video_packager --libraries core --filter hls_cmaf
 ```
-
-The codec examples run with the [JPEG](core/programs/image_jpeg/test-vectors.sh),
-[WebP](core/programs/image_webp/test-vectors.sh), and
-[Opus](core/programs/opus/test-vectors.sh) vector scripts. Each script lists the
-reference inputs it needs.
 
 ## Benchmarks
 

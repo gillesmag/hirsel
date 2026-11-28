@@ -41,20 +41,12 @@ SDK_INPUTS = ("//:core-driver-runtime-pic", "//tools/buck2:sdk-node", "//tools/b
               "//tools/buck2:sdk-node-types", "//tools/buck2:sdk-undici-types")
 FOREIGN_GRANTS = {
     "ffi_laws": ("Foreign=hirsel.ai/ffi_laws@1/laws/Laws",),
-    "h264": ("Foreign=hirsel.ai/h264@1/h264/H264",),
-    "image_pipeline": (
-        "Foreign=hirsel.ai/image_jpeg@1/image_jpeg/Jpeg",
-        "Foreign=hirsel.ai/image_webp@1/webp/Webp",
-        "Foreign=hirsel.ai/av1@1/av1/DecoderCodec",
-        "Foreign=hirsel.ai/av1@1/av1/EncoderCodec",
-        "Foreign=hirsel.ai/video_yuv@1/video_yuv/Yuv",
-    ),
     "sqlite": ("Foreign=hirsel.ai/sqlite@1/sqlite/Sqlite",),
 }
 # Package IDs renamed by aa5cd037. A pre-cutover baseline still covers these laws.
 SCOPED_LAW_PACKAGES = frozenset((
-    "ffi_laws", "h264", "image_core", "image_pipeline", "jwtbind",
-    "postgres", "spatial", "sqlite", "toml", "tz", "vector", "video_packager",
+    "ffi_laws", "jwtbind",
+    "postgres", "spatial", "sqlite", "toml", "tz", "vector",
     "xml", "yaml",
 ))
 STORE_LAWS_MOVED_TO_MANIFEST = (

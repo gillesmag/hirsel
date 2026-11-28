@@ -26,12 +26,6 @@ source = "member:effect"
 edges = ["runner@1", "std@1", "store@1"]
 
 [[package]]
-id = "hirsel.ai/av1@1"
-version = "1.0.0"
-source = "member:av1"
-edges = []
-
-[[package]]
 id = "hirsel.ai/blob@1"
 version = "1.0.0"
 source = "member:blob"
@@ -60,42 +54,6 @@ id = "hirsel.ai/fleet@1"
 version = "1.0.0"
 source = "member:fleet"
 edges = ["hirsel.ai/compute@1", "lease_directory@1", "quic@1", "runner@1", "std@1", "store@1"]
-
-[[package]]
-id = "hirsel.ai/h264@1"
-version = "1.0.0"
-source = "member:h264"
-edges = ["media_bits@1", "std@1"]
-
-[[package]]
-id = "hirsel.ai/image_core@1"
-version = "1.0.0"
-source = "member:image_core"
-edges = ["media_bits@1", "media_container@1", "std@1"]
-
-[[package]]
-id = "hirsel.ai/image_jpeg@1"
-version = "1.0.0"
-source = "member:image_jpeg"
-edges = ["hirsel.ai/image_core@1"]
-
-[[package]]
-id = "hirsel.ai/image_pipeline@1"
-version = "1.0.0"
-source = "member:image_pipeline"
-edges = ["hirsel.ai/av1@1", "hirsel.ai/image_core@1", "hirsel.ai/image_jpeg@1", "hirsel.ai/image_webp@1", "hirsel.ai/video_yuv@1", "media_bits@1", "std@1"]
-
-[[package]]
-id = "hirsel.ai/image_webp@1"
-version = "1.0.0"
-source = "member:image_webp"
-edges = ["hirsel.ai/image_core@1"]
-
-[[package]]
-id = "hirsel.ai/opus@1"
-version = "1.0.0"
-source = "member:opus"
-edges = []
 
 [[package]]
 id = "hirsel.ai/postgres@1"
@@ -174,30 +132,6 @@ id = "hirsel.ai/vector@1"
 version = "1.0.0"
 source = "member:vector"
 edges = ["std@1", "store@1"]
-
-[[package]]
-id = "hirsel.ai/video_packager@1"
-version = "1.0.0"
-source = "member:video_packager"
-edges = ["media_bits@1", "media_container@1", "std@1"]
-
-[[package]]
-id = "hirsel.ai/video_thumb@1"
-version = "1.0.0"
-source = "member:video_thumb"
-edges = ["hirsel.ai/av1@1", "hirsel.ai/h264@1", "hirsel.ai/image_core@1", "hirsel.ai/image_pipeline@1", "hirsel.ai/image_webp@1", "hirsel.ai/video_yuv@1", "media_bits@1", "media_container@1", "std@1"]
-
-[[package]]
-id = "hirsel.ai/video_transcode@1"
-version = "1.0.0"
-source = "member:video_transcode"
-edges = ["hirsel.ai/av1@1", "hirsel.ai/h264@1", "hirsel.ai/video_packager@1", "hirsel.ai/video_yuv@1", "media_bits@1", "media_container@1", "std@1"]
-
-[[package]]
-id = "hirsel.ai/video_yuv@1"
-version = "1.0.0"
-source = "member:video_yuv"
-edges = []
 
 [[package]]
 id = "hirsel.ai/wasm_laws@1"
