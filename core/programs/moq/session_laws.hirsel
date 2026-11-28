@@ -363,6 +363,25 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
             fail("second accept_setup replaced the established session scope")
         }
     }
+    // A request type with no application decision is refused, not parked.
+    let ns_req = if let Some(mut cs) = client.sess {
+        result.unwrap(moq.publish_namespace(mut cs, mut client.io, 5, ns1(b"announce"), Some(
+            b"ns-secret")))
+    } else {
+        fail("missing client")
+    }
+    settle_pair(mut client, mut server, 6)
+    let mut ns_refused = false
+    for ev in client.events {
+        if let Done(id: id, code: code) = ev {
+            if id == ns_req && code == moq.REQ_NOT_SUPPORTED {
+                ns_refused = true
+            }
+        }
+    }
+    if !ns_refused {
+        fail("PUBLISH_NAMESPACE was held without a decision instead of refused NOT_SUPPORTED")
+    }
     let tr = track(ns2(b"ns", b"live"), b"audio")
     let _ = if let Some(mut cs) = client.sess {
         result.unwrap(moq.subscribe(mut cs, mut client.io, 10, clone(tr), NoFilter, 32, Some(

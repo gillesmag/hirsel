@@ -228,8 +228,7 @@ pub fn transport_config(limits: Limits) -> quic.TransportConfig {
 
 type SessionPhase: key = Connecting | AwaitingSetup | AwaitingAccept | Established | Ended
 
-type ReqKind: key = ReqSubscribe | ReqPublish | ReqFetch | ReqTrackStatus | ReqPublishNamespace
-    | ReqSubscribeNamespace | ReqSubscribeTracks
+type ReqKind: key = ReqSubscribe | ReqPublish | ReqFetch | ReqPublishNamespace
 
 type ReqState: key = Pending | Active | Closing
 

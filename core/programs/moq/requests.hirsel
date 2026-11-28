@@ -108,6 +108,21 @@ fn send_request_error[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream, 
     }
 }
 
+/// MOQ-2: `Event` carries no decision for TRACK_STATUS, PUBLISH_NAMESPACE, SUBSCRIBE_NAMESPACE
+/// or SUBSCRIBE_TRACKS, so each is refused with NOT_SUPPORTED (moqt-23 §9) and holds no state.
+fn refuse_unsupported[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream, id: u64,
+    params: List[codec.Param], mut out: List[Event]) {
+    if !check_peer_request_id(mut s, id) {
+        fail_session(mut s, mut io, ERR_INVALID_REQUEST_ID, b"invalid request id", mut out)
+        return
+    }
+    if let Error(code) = extract_req_token(params) {
+        fail_session(mut s, mut io, code, b"bad auth token", mut out)
+        return
+    }
+    send_request_error(mut s, mut io, stream, REQ_NOT_SUPPORTED, b"request type not supported")
+}
+
 fn bidi_head_readable[D](mut s: Session, mut io: LinkIo[D], idx: u64, mut out: List[Event]) {
     let stream = s.peer_bidi_heads[idx].stream
     let max_cap = local_max_control(s) + 32
@@ -333,73 +348,17 @@ fn open_peer_request[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream,
                 request_readable(mut s, mut io, idx, mut out)
             }
         },
-        TrackStatus(id: id, track: track, params: params) => {
-            if !check_peer_request_id(mut s, id) {
-                fail_session(mut s, mut io, ERR_INVALID_REQUEST_ID, b"invalid request id", mut out)
-                return
-            }
-            if let Error(code) = extract_req_token(params) {
-                fail_session(mut s, mut io, code, b"bad auth token", mut out)
-                return
-            }
-            let req = ReqStream(stream: stream, id: id, kind: ReqTrackStatus, local: false,
-                state: Pending, track: Some(track), prefix: None, alias: None, filter: NoFilter,
-                priority: 128, group_order: Ascending, paused: false, sub_obj_timeout_ms: 0,
-                sub_sg_timeout_ms: 0, pub_obj_timeout_ms: 0, pub_sg_timeout_ms: 0,
-                default_pub_priority: 128, base_group: None, streams_sent: 0, pending_updates: 0,
-                rx_buf: take rest, rx_fin: fin, tx_fin: false)
-            list.push(mut s.requests, take req)
+        TrackStatus(id: id, params: params, ..) => {
+            refuse_unsupported(mut s, mut io, stream, id, params, mut out)
         },
-        PublishNamespace(id: id, prefix: prefix, params: params) => {
-            if !check_peer_request_id(mut s, id) {
-                fail_session(mut s, mut io, ERR_INVALID_REQUEST_ID, b"invalid request id", mut out)
-                return
-            }
-            if let Error(code) = extract_req_token(params) {
-                fail_session(mut s, mut io, code, b"bad auth token", mut out)
-                return
-            }
-            let req = ReqStream(stream: stream, id: id, kind: ReqPublishNamespace, local: false,
-                state: Pending, track: None, prefix: Some(prefix), alias: None, filter: NoFilter,
-                priority: 128, group_order: Ascending, paused: false, sub_obj_timeout_ms: 0,
-                sub_sg_timeout_ms: 0, pub_obj_timeout_ms: 0, pub_sg_timeout_ms: 0,
-                default_pub_priority: 128, base_group: None, streams_sent: 0, pending_updates: 0,
-                rx_buf: take rest, rx_fin: fin, tx_fin: false)
-            list.push(mut s.requests, take req)
+        PublishNamespace(id: id, params: params, ..) => {
+            refuse_unsupported(mut s, mut io, stream, id, params, mut out)
         },
-        SubscribeNamespace(id: id, prefix: prefix, params: params) => {
-            if !check_peer_request_id(mut s, id) {
-                fail_session(mut s, mut io, ERR_INVALID_REQUEST_ID, b"invalid request id", mut out)
-                return
-            }
-            if let Error(code) = extract_req_token(params) {
-                fail_session(mut s, mut io, code, b"bad auth token", mut out)
-                return
-            }
-            let req = ReqStream(stream: stream, id: id, kind: ReqSubscribeNamespace, local: false,
-                state: Pending, track: None, prefix: Some(prefix), alias: None, filter: NoFilter,
-                priority: 128, group_order: Ascending, paused: false, sub_obj_timeout_ms: 0,
-                sub_sg_timeout_ms: 0, pub_obj_timeout_ms: 0, pub_sg_timeout_ms: 0,
-                default_pub_priority: 128, base_group: None, streams_sent: 0, pending_updates: 0,
-                rx_buf: take rest, rx_fin: fin, tx_fin: false)
-            list.push(mut s.requests, take req)
+        SubscribeNamespace(id: id, params: params, ..) => {
+            refuse_unsupported(mut s, mut io, stream, id, params, mut out)
         },
-        SubscribeTracks(id: id, prefix: prefix, params: params) => {
-            if !check_peer_request_id(mut s, id) {
-                fail_session(mut s, mut io, ERR_INVALID_REQUEST_ID, b"invalid request id", mut out)
-                return
-            }
-            if let Error(code) = extract_req_token(params) {
-                fail_session(mut s, mut io, code, b"bad auth token", mut out)
-                return
-            }
-            let req = ReqStream(stream: stream, id: id, kind: ReqSubscribeTracks, local: false,
-                state: Pending, track: None, prefix: Some(prefix), alias: None, filter: NoFilter,
-                priority: 128, group_order: Ascending, paused: false, sub_obj_timeout_ms: 0,
-                sub_sg_timeout_ms: 0, pub_obj_timeout_ms: 0, pub_sg_timeout_ms: 0,
-                default_pub_priority: 128, base_group: None, streams_sent: 0, pending_updates: 0,
-                rx_buf: take rest, rx_fin: fin, tx_fin: false)
-            list.push(mut s.requests, take req)
+        SubscribeTracks(id: id, params: params, ..) => {
+            refuse_unsupported(mut s, mut io, stream, id, params, mut out)
         },
         _ => {
             // MOQ-2: a message type opening a bidi stream that may not is PROTOCOL_VIOLATION.
@@ -412,8 +371,8 @@ fn open_peer_request[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream,
 /// moqt-23 §9.3).
 fn check_request_ok_narrow(kind: ReqKind, is_update_ok: bool, params: List[codec.Param],
     properties: List[codec.KeyValue]) -> Result[(), u64] {
-    let allow_largest = is_update_ok || kind == ReqFetch || kind == ReqTrackStatus
-    let allow_props = !is_update_ok && (kind == ReqFetch || kind == ReqTrackStatus)
+    let allow_largest = is_update_ok || kind == ReqFetch
+    let allow_props = !is_update_ok && kind == ReqFetch
     for p in params {
         let code = codec.param_code(p)
         if code == 0x09 && !allow_largest {
@@ -440,9 +399,6 @@ fn check_request_update_narrow(kind: ReqKind, params: List[codec.Param]) -> Resu
             0x32),
         ReqFetch => (1 << 0x03) | (1 << 0x20),
         ReqPublishNamespace => 1 << 0x03,
-        ReqSubscribeNamespace => (1 << 0x03) | (1 << 0x34),
-        ReqSubscribeTracks => (1 << 0x03) | (1 << 0x11) | (1 << 0x29) | (1 << 0x34),
-        ReqTrackStatus => return Error(ERR_UNEXPECTED_MESSAGE),
     }
     for p in params {
         let code = codec.param_code(p)
@@ -714,24 +670,6 @@ fn on_request_message[D](mut s: Session, mut io: LinkIo[D], idx: u64, take msg: 
                 }
             }
         },
-        NamespaceFound(..) => {
-            if kind != ReqSubscribeNamespace {
-                fail_session(mut s, mut io, ERR_UNEXPECTED_MESSAGE, b"unexpected namespace",
-                    mut out)
-            }
-        },
-        NamespaceDone(..) => {
-            if kind != ReqSubscribeNamespace {
-                fail_session(mut s, mut io, ERR_UNEXPECTED_MESSAGE, b"unexpected namespace_done",
-                    mut out)
-            }
-        },
-        PublishSkipped(..) => {
-            if kind != ReqSubscribeTracks {
-                fail_session(mut s, mut io, ERR_UNEXPECTED_MESSAGE, b"unexpected publish_skipped",
-                    mut out)
-            }
-        },
         Goaway(uri: uri, ..) => {
             if !is_client(s) && list.len(uri) > 0 {
                 fail_session(mut s, mut io, ERR_ROLE_VIOLATION, b"server got goaway uri", mut out)
@@ -811,11 +749,7 @@ pub fn accept[D](mut s: Session, mut io: LinkIo[D], id: RequestId, ok: Result[()
                 s.requests[idx].state = Active
                 let _ = codec.write_message(RequestOk(params: list.new(), properties: list.new()),
                     s.peer_max_control, mut wire)
-                let fin = kind == ReqTrackStatus
-                if fin {
-                    s.requests[idx].tx_fin = true
-                }
-                enqueue_raw(mut s, mut io, stream, take wire, fin)
+                enqueue_raw(mut s, mut io, stream, take wire, false)
             }
         },
         Error(code) => {
