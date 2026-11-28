@@ -291,9 +291,12 @@ fn advance(mut r: Relay, now_ns: u64) -> Result[(), TurnError] {
     Ok(())
 }
 
-/// Expire what is due and answer the next expiry. A clock that went back changes nothing.
+/// Expire what is due and answer the next expiry. A clock that went back changes nothing:
+/// the answer is WakeAt the time the relay already reached, and every queued Close stays.
 pub fn relay_poll(mut r: Relay, now: Now) -> Poll {
-    let _ = advance(mut r, now.mono_ns)
+    if let Error(_) = advance(mut r, now.mono_ns) {
+        return WakeAt(r.last_ns)
+    }
     if list.len(r.closing) != 0 {
         return Close(list.remove(mut r.closing, 0))
     }

@@ -14,7 +14,7 @@ turn@1/laws/quota_and_capacity src=0e3e6ad6a803429d sig=359f454577e1d215 run=c2c
 turn@1/laws/retransmit_schedule src=5620dc6a9694dcee sig=cf99a4861c8bb657 run=c2c0c6612d4cbb79 bug=137bc2662447c1a7 oracle=ad78e61507804df8 rows=pending
 turn@1/laws/revoke_drops_paths src=09ac6033d08954cd sig=2cd1a78cce2e174f run=c2c0c6612d4cbb79 bug=2f79ff85d4769471 oracle=0ea7df8f89c46f29 rows=pending
 turn@1/laws/sim_relay_loss src=65d645b7d0b5c416 sig=9dac6a7fa8962e0b run=c7b2a52baff70a63 bug=0320b41a3ba9ecce oracle=d59f09d88c2e6420 rows=pending
-turn@1/laws/stream_framing src=1f6ed940faa397ce sig=496a503deee53b99 run=c7b2a52baff70a63 bug=dc6a646e111cb8a4 oracle=335f0991f5c8f163 rows=pending
+turn@1/laws/stream_framing src=bb0936aec03c8298 sig=496a503deee53b99 run=c7b2a52baff70a63 bug=dc6a646e111cb8a4 oracle=335f0991f5c8f163 rows=pending
 turn@1/laws/unsupported_answers src=a31672cd9896a2e2 sig=02dbbd484a4acf35 run=c2c0c6612d4cbb79 bug=d6737bfeb078ac88 oracle=74fe3c35bad9f67a rows=pending
 turn@1/laws/userhash_vector src=556b4004ff9b6825 sig=8b53d202423f641d run=c2c0c6612d4cbb79 bug=3242c69d6fc5b466 oracle=1c949b07f68d020c rows=pending
 turn@1/laws/vopr_allocations_keep_their_tuple src=36a76c331b34344d sig=ba0e4e6378ded8a7 run=579dcac8588fe904 bug=6788082c0a2f2e1c oracle=9ca7108d7db21e5b rows=pending

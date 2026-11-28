@@ -299,7 +299,7 @@ fn sim_link(take input: SimLink) waits {
 /// bug: a framer that frames ChannelData without its stream padding, takes the PROXY v2
 /// signature, a bad length or a bad cookie for a STUN header and waits for up to 65,552
 /// bytes, or loses a message split across or joined within receives; a relay that never
-/// closes a stream with no allocation.
+/// closes a stream with no allocation, or loses a queued Close to a poll whose clock went back.
 /// oracle: RFC 8656 section 12.5 (ChannelData padded to 4 on a stream), RFC 8489 section 5
 /// (length a multiple of 4, cookie 0x2112A442), the PROXY v2 signature
 /// 0D 0A 0D 0A 00 0D 0A 51 55 49 54 0A, and TURN-7's stream_allocate_s, by hand.
@@ -347,6 +347,8 @@ fn stream_framing(tasks: Tasks) -> Result[(), turn.TurnError] waits {
     let Close(13) = turn.relay_poll(mut rl, ns(129 * S)) else {
         fail("a disconnected stream changed the order of surviving idle closes")
     }
+    // TURN-3: a poll with the clock gone back has no effect, so the queued Close stays.
+    let _ = turn.relay_poll(mut rl, ns(128 * S))
     let Close(4) = turn.relay_poll(mut rl, ns(129 * S)) else {
         fail("the remaining idle stream was not closed")
     }
