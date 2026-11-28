@@ -477,8 +477,10 @@ fn first_keyed_refusal_uses_reserved_reply(d: Dir, random: Random, tasks: Tasks)
     let (time, take clock_handle) = provide.clock(0u64, 100u64)
     let input =
         b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_ms: Some(10), recover_max: Some(2))))), places: Some([(\"checkout\", Place(keyed: Some(Keyed(recover_max: Some(1)))))]))"
+    let mut declared_places: List[String] = list.new()
+    list.push(mut declared_places, string.from("checkout"))
     let settings = result.unwrap(operator.read(input, recovery_settings_limits(), "serving.hcfg",
-        "checkout", host.mono_ns(time)))
+        "checkout", declared_places, host.mono_ns(time)))
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let definition: HttpOpPlace = code.describe(front_place)
@@ -536,9 +538,25 @@ fn keyed_recovery_refuses_invalid_settings() -> Result[(), ()] {
     let limits = recovery_settings_limits()
     let document = "serving.hcfg"
     let place = "checkout"
+    let mut declared_places: List[String] = list.new()
+    list.push(mut declared_places, string.from(place))
+    list.push(mut declared_places, string.from("returns"))
+    let unknown_place =
+        b"operator.Settings(places: Some([(\"checkout\", Place()), (\"chekout\", Place())]))"
+    match operator.read(unknown_place, limits, document, place, declared_places, 0u64) {
+        Error(UnknownPlace(document: file, place: name)) if file == document && name == "chekout" =>
+            (),
+        _ => fail("the settings refusal did not name the undeclared Place and its document"),
+    }
+    let inactive_place =
+        b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_ms: Some(1))))), places: Some([(\"returns\", Place(keyed: Some(Keyed(recover_ms: Some(0)))))]))"
+    match operator.read(inactive_place, limits, document, place, declared_places, 0u64) {
+        Ok(settings) if operator.recovery_timing(settings) == (1000000u64, Some(1000000u64)) => (),
+        _ => fail("the declared inactive Place interfered with the active Place's template"),
+    }
     let zero_count =
         b"operator.Settings(places: Some([(\"checkout\", Place(keyed: Some(Keyed(recover_max: Some(0)))))]))"
-    match operator.read(zero_count, limits, document, place, 0u64) {
+    match operator.read(zero_count, limits, document, place, declared_places, 0u64) {
         Error(Range(document: file, place: target, source: PlaceInstance, key, value: 0, min: 1,
             max: 255)) if file == document && target == place && key == "place.keyed.recover_max" =>
             (),
@@ -546,21 +564,21 @@ fn keyed_recovery_refuses_invalid_settings() -> Result[(), ()] {
     }
     let zero_ms =
         b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_ms: Some(0))))))"
-    match operator.read(zero_ms, limits, document, place, 0u64) {
+    match operator.read(zero_ms, limits, document, place, declared_places, 0u64) {
         Error(Range(source: HostTemplate, key, value: 0, min: 1, ..)) if key ==
             "place.keyed.recover_ms" => (),
         _ => fail("a zero interval did not name its host template assignment"),
     }
     let overflow =
         b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_ms: Some(18446744073710))))))"
-    match operator.read(overflow, limits, document, place, 0u64) {
+    match operator.read(overflow, limits, document, place, declared_places, 0u64) {
         Error(Range(key, value: 18446744073710, max: 18446744073709, ..)) if key ==
             "place.keyed.recover_ms" => (),
         _ => fail("the settings resolver accepted a nanosecond conversion that overflows"),
     }
     let one_ms =
         b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_ms: Some(1))))))"
-    match operator.read(one_ms, limits, document, place, 18446744073709551614u64) {
+    match operator.read(one_ms, limits, document, place, declared_places, 18446744073709551614u64) {
         Error(Deadline(key, now_ns: 18446744073709551614, period_ns: 1000000, ..)) if key ==
             "place.keyed.recover_ms" => (),
         _ => fail(
@@ -568,21 +586,21 @@ fn keyed_recovery_refuses_invalid_settings() -> Result[(), ()] {
     }
     let duplicate =
         b"operator.Settings(places: Some([(\"checkout\", Place()), (\"checkout\", Place())]))"
-    match operator.read(duplicate, limits, document, place, 0u64) {
+    match operator.read(duplicate, limits, document, place, declared_places, 0u64) {
         Error(Data(detail: error, ..)) if !none(error.related) => (),
         _ => fail("the repeated Place setting did not report both spans"),
     }
     for input in[b"operator.Settings(keyed: Some(Keyed()))", b"operator.Settings(windows: None)",
         b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_max: Some(256))))))",
         b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_ms: Some(Seconds(1)))))))"] {
-        match operator.read(input, limits, document, place, 0u64) {
+        match operator.read(input, limits, document, place, declared_places, 0u64) {
             Error(Data(detail: std.data.DataError(reason: Invalid(_), ..), ..)) => (),
             _ => fail("typed decode accepted an unsupported key, owner or value"),
         }
     }
     let mut underfunded = limits
     underfunded.input_bytes = 1u64
-    match operator.read(one_ms, underfunded, document, place, 0u64) {
+    match operator.read(one_ms, underfunded, document, place, declared_places, 0u64) {
         Error(Data(detail: std.data.DataError(reason: Limit(_), ..), ..)) => (),
         _ => fail("the settings decoder ignored its input budget"),
     }
@@ -593,8 +611,10 @@ fn keyed_recovery_refuses_invalid_settings() -> Result[(), ()] {
 fn keyed_refusal_ceiling_does_not_wrap() -> Result[(), ()] {
     let maximum =
         b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_max: Some(255))))))"
+    let mut declared_places: List[String] = list.new()
+    list.push(mut declared_places, string.from("checkout"))
     let settings = result.unwrap(operator.read(maximum, recovery_settings_limits(), "serving.hcfg",
-        "checkout", 0u64))
+        "checkout", declared_places, 0u64))
     let mut queue = new_claim_queue(settings)
     for attempt in 1u64 .. 255u64 {
         if recovery_refused(mut queue, b"claim") {
