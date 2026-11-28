@@ -26,6 +26,7 @@ mod timers;
 pub(crate) use timers::with_sample;
 pub(crate) use timers::{HostDeadline, TimerSample};
 mod dispatch;
+pub(in crate::tasks) use dispatch::TestChooser;
 mod poll;
 pub(in crate::tasks) use poll::wait_alone;
 mod secret_sink;

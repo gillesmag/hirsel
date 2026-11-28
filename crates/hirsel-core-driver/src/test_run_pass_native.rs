@@ -258,3 +258,87 @@ fn rejected() -> Result[(), ()] { Error(()) }
     assert_eq!(run(&with_dir, 0), "pass cached local/app@1/main/good\n");
     assert!(!missing.exists());
 }
+
+#[test]
+fn closed_test_scheduler_visits_both_mailbox_orders() {
+    let law = PackageLaw::new();
+    law.manifest(
+        "app",
+        "local/app",
+        "1.0.0",
+        r#"sources: [("main.hirsel", "main")],
+dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+tests: Some(Tests(sources: [], root_limit: Some(67108864), grants: [Tasks, Env(["HIRSEL_TEST_SIM_SEED"])], runs: [])),"#,
+    );
+    law.write(
+        "app/main.hirsel",
+        r#"fn send_value(take input: (Sender[u64], u64)) waits {
+    let (take tx, n) = take input
+    result.unwrap(channel.send(tx, n))
+}
+
+@test
+fn choose(tasks: Tasks, env: Env) -> Result[(), u64] waits {
+    let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let left = task.spawn(tasks, bytes 4096, (channel.sender(tx), 10u64), send_value)
+    let right = task.spawn(tasks, bytes 4096, (take tx, 20u64), send_value)
+    let first = result.unwrap(channel.receive(rx))
+    let second = result.unwrap(channel.receive(rx))
+    result.unwrap(task.join(take left))
+    result.unwrap(task.join(take right))
+    let observed = 100 * first + second
+    let expected = match std.sim.world.test_seed(env) {
+        Some(0) => 2010u64,
+        Some(4) => 1020u64,
+        None => 1020u64,
+        _ => fail("unexpected test seed")
+    }
+    if observed == expected { Ok(()) } else { Error(observed) }
+}
+
+@test
+fn control() -> Result[(), ()] { Ok(()) }
+"#,
+    );
+    let run = |seed: Option<&str>, jobs, force, live| {
+        let mut args = vec!["test", "app", "--json", "--test-timeout", "300", "-j", jobs];
+        if let Some(seed) = seed {
+            args.extend(["--seed", seed]);
+        }
+        if force {
+            args.push("--rerun");
+        }
+        let mut cmd = law.command(&args, "packages");
+        cmd.env_remove("LD_LIBRARY_PATH");
+        if live {
+            cmd.env("HIRSEL_UNTIED", "2");
+        } else {
+            cmd.env_remove("HIRSEL_UNTIED");
+        }
+        let out = PackageLaw::pass(PackageLaw::output(cmd));
+        let result: serde_json::Value = serde_json::from_str(&out).unwrap();
+        result["tests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["definition"] == "local/app@1/main/choose")
+            .unwrap()
+            .clone()
+    };
+    // The v1 stream gives rank one for seed zero and rank zero for seed four.
+    // The guest checks both messages, including which sender wins the mailbox.
+    for seed in [Some("0"), Some("4"), None] {
+        let serial = run(seed, "1", false, false);
+        assert_eq!(serial["source"], "executed", "{serial}");
+        let concurrent = run(seed, "4", true, false);
+        assert_eq!(concurrent["source"], "executed", "{concurrent}");
+        assert_eq!(serial["stdout"], concurrent["stdout"]);
+        let warm = run(seed, "4", false, false);
+        assert_eq!(warm["source"], "cached", "{warm}");
+        assert_eq!(warm["stdout"], serial["stdout"]);
+    }
+    for _ in 0..2 {
+        let stress = run(Some("4"), "4", false, true);
+        assert_eq!(stress["source"], "executed", "{stress}");
+    }
+}

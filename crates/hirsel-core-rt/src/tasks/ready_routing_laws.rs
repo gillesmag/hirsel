@@ -72,6 +72,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             next: 1,
             warm: ptr::null_mut(),
             provider: SchedulerProvider::default(),
+            test_chooser: None,
             script: None,
             readies: Readies::for_unit(crate::units::current()),
             ready_tokens: Vec::new(),

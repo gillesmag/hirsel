@@ -406,6 +406,7 @@ unsafe fn trim_run_heap(root: *mut Task) {
     }
 }
 
+use host_input::TestChooser;
 use stop::{recycle_ended, release_idle, switch_to_idle, switch_to_idle_exit, switch_to_task};
 
 struct Scheduler {
@@ -425,6 +426,7 @@ struct Scheduler {
     /// Tasks dispatched since the last network idle, whose parked stacks may
     /// hold pages below their live frames.
     warm: *mut Task,
+    test_chooser: Option<TestChooser>,
     provider: SchedulerProvider,
     #[cfg(any(test, feature = "testing"))]
     script: Option<Arc<crate::schedule_script::ScheduleScript>>,
@@ -576,32 +578,6 @@ impl Scheduler {
             self.tail = task;
         }
     }
-    unsafe fn unlink_ready(&mut self, task: *mut Task) -> *mut Task {
-        // SAFETY: Ready is queued in one of these two lists; idle owns both.
-        unsafe {
-            for (head, tail) in [
-                (&mut self.head, &mut self.tail),
-                (&mut self.deferred, &mut self.deferred_tail),
-            ] {
-                let mut link = head as *mut *mut Task;
-                let mut before = ptr::null_mut();
-                while !(*link).is_null() {
-                    if *link == task {
-                        *link = (*task).ready;
-                        if *tail == task {
-                            *tail = before;
-                        }
-                        (*task).ready = ptr::null_mut();
-                        return task;
-                    }
-                    before = *link;
-                    link = &raw mut (**link).ready;
-                }
-            }
-        }
-        unreachable!("ready task has lost its queue");
-    }
-
     /// A pending request moves only its registered target, and only if the
     /// cancellation point is allowed to observe it.
     unsafe fn wake_cancelled(&mut self, task: *mut Task) {
@@ -3108,6 +3084,15 @@ unsafe fn run_root_scheduler(
         all: ptr::null_mut(),
         next: 1,
         warm: ptr::null_mut(),
+        test_chooser: if unit.is_none() {
+            #[cfg(feature = "record")]
+            let unrecorded = group.is_none();
+            #[cfg(not(feature = "record"))]
+            let unrecorded = true;
+            unrecorded.then(TestChooser::from_launch).flatten()
+        } else {
+            None
+        },
         provider,
         #[cfg(any(test, feature = "testing"))]
         script: crate::schedule_script::installed(),

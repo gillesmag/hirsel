@@ -459,7 +459,10 @@ impl TestSession {
                 units.push(Unit::new(test.clone(), seed, configured));
             }
         }
-        let snapshot = if prepare.explain || prepare.cache.is_some() {
+        let snapshot = if prepare.explain
+            || prepare.cache.is_some()
+            || *sim && corpus.is_none() && !*replay
+        {
             let configured = units.iter().take(tests.len());
             let tests = configured
                 .map(|unit| {

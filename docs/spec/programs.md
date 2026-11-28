@@ -151,6 +151,14 @@ seed-only environment supplies the runner's seed or its absence. Native foreign 
 a native foreign grant requires execution ([FFI-8](foreign.md#ffi-8-a-program-that-reaches-foreign-code-is-never-recorded-replayed-or-reused)).
 Live or unsupported launches execute.
 
+An unseeded determined run dispatches ready tasks in queue order. A seeded
+determined run visits each ready round in an order chosen by the runner's
+versioned schedule stream, separate from the program's seed draws. The ready
+set at the start of a round is finite. Each task in it gets one dispatch before
+tasks newly readied in that round can dispatch. Virtual timer ties follow
+registration order. A launch that permits helper units or external readiness
+keeps its configured scheduling and executes.
+
 The pass key covers the test identity and entry ABI, retained code and site annexes,
 constant slots and foreign bindings, effective grant bindings and limits, native
 toolchain and run profile, seed, requested observations and execution timeout. An absent

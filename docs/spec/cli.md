@@ -405,6 +405,11 @@ a checked Git revision. It reports differences in reached instances and launch i
 Every requested test remains in the plan. A comparison reports changes independently
 of whether the current pass is in the store.
 
+A seeded determined run also derives a closed single-unit dispatch schedule
+from its seed. The schedule stream is independent of the world seed supplied
+to the program. Runs that use host readiness or request live interleavings
+keep their configured dispatcher.
+
 `--test-cache DIR` selects the trusted host pass store. By default it is
 `hirsel/core-packages/test-results` under the user's cache directory.
 `--rerun` executes the selected tests. `--test-timeout` bounds child execution.

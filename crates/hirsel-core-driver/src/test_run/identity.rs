@@ -40,7 +40,6 @@ fn outside(callee: Callee) -> Option<&'static str> {
     };
     match op {
         RtOp::SpawnUnit { .. } => Some("helper unit"),
-        RtOp::ReceiveUntil { .. } | RtOp::ConnReceiveUntil { .. } => Some("timed wait"),
         RtOp::LaunchWord | RtOp::LaunchHandle | RtOp::DescribeEmit => Some("launch metadata"),
         RtOp::CodeLoad | RtOp::CodeBind => Some("loaded code"),
         RtOp::Closed(i) if hirsel_core_ir::CLOSED.get(usize::from(i)).is_none() => {
@@ -281,7 +280,7 @@ pub(super) fn test_key(
             foreign,
             launch,
             crate::native_entry::policy(options),
-            "closed-fifo-v1",
+            hirsel_core_ids::launch::TEST_SCHEDULE_ENV,
             laws,
             timeout,
         ),

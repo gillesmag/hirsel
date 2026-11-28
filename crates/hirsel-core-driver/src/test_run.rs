@@ -127,6 +127,7 @@ impl Runner {
             "HIRSEL_LAWS",
             coverage::ENV,
             SEED_ENV,
+            hirsel_core_ids::launch::TEST_SCHEDULE_ENV,
             property_corpus::ENV,
         ] {
             command.env_remove(name);
@@ -411,6 +412,9 @@ impl CheckProduct {
         }
         if let Some(seed) = seed {
             command.env(SEED_ENV, seed.to_string());
+            if plan.is_some_and(|plan| plan.inputs.is_some()) {
+                command.env(hirsel_core_ids::launch::TEST_SCHEDULE_ENV, seed.to_string());
+            }
         }
         let observe = laws.is_some() && !foreign;
         let sites = observe
