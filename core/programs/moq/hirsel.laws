@@ -10,7 +10,7 @@ moq@1/laws/dedup_and_switchover src=cc42cc7447dd43a2 sig=12662bcc6906f84b run=c2
 moq@1/laws/delivery_timeouts_start_and_stop_apart src=6ee0e8c0c9a947c7 sig=93da1ece585c2eac run=c2c0c6612d4cbb79 bug=794668d87f32bfd5 oracle=b9aed96b9dc5e124 rows=pending
 moq@1/laws/mixed_relay_routes_pooled_sessions_and_fences_track src=e7874e070de33556 sig=8f76961506088c6e run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 moq@1/laws/object_bytes_and_no_preread_reserve src=1fbccfedd745bdc0 sig=de795436a23473ab run=c2c0c6612d4cbb79 bug=eeace234acba2054 oracle=527f2251e28c1027 rows=pending
-moq@1/laws/one_upstream_per_track src=1b4bc381b372140c sig=83f1d4bd6ff72389 run=c2c0c6612d4cbb79 bug=2b6f0ea71843f863 oracle=724e14e11e99dd0c rows=pending
+moq@1/laws/one_upstream_per_track src=5043a8959b79de77 sig=f477cc4eb7ce200a run=c2c0c6612d4cbb79 bug=2b6f0ea71843f863 oracle=724e14e11e99dd0c rows=pending
 moq@1/laws/priority_order src=08ade6344e95733e sig=9c595ed8c2c54398 run=c2c0c6612d4cbb79 bug=075d69650f947f6f oracle=6749c8065d032e08 rows=pending
 moq@1/laws/relay_never_sees_plaintext src=afd3d680101650bc sig=2ed169f833093e42 run=c2c0c6612d4cbb79 bug=f04ae2e1650b024e oracle=451446b511c5db7b rows=pending
 moq@1/laws/relay_preserves_stream_order src=9d9d9d38ef63fafd sig=f81775cc661be461 run=c2c0c6612d4cbb79 bug=db6460d6d5956891 oracle=c3b7cbd2d7659e67 rows=pending

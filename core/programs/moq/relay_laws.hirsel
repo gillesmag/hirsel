@@ -577,6 +577,34 @@ fn one_upstream_per_track() -> Result[(), ()] {
     if moq.relay_upstream_count(rig.r) != 2 {
         fail("cancelling last subscriber of tenant-b did not end its upstream request")
     }
+    // 6. A publisher session with one request slot: the second track's upstream SUBSCRIBE cannot
+    //    open, so its downstream SUBSCRIBE fails with UNAVAILABLE instead of being accepted.
+    let sc_c = moq.default_scope(b"tenant-c", b"/live")
+    let one_req = moq.Limits(requests: 1, tracks: 16, control_bytes: 65535, object_bytes: 65536,
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
+    batch_t += 20 * MS_NS
+    let _ = rig_add_peer(mut rig, 1107, Publisher, clone(sc_c), one_req, batch_t)
+    batch_t += 20 * MS_NS
+    let sub_c = rig_add_peer(mut rig, 1108, Subscriber, clone(sc_c), lim, batch_t)
+    batch_t += 20 * MS_NS
+    let _ = peer_subscribe(mut rig.peers[sub_c], batch_t, clone(tr), NoFilter, 10, None)
+    batch_t += 20 * MS_NS
+    rig_settle(mut rig, batch_t, true)
+    let starved = peer_subscribe(mut rig.peers[sub_c], batch_t, track(ns1(b"chan"), b"second"),
+        NoFilter, 10, None)
+    batch_t += 20 * MS_NS
+    rig_settle(mut rig, batch_t, true)
+    let mut unavailable = false
+    for ev in rig.peers[sub_c].events {
+        if let Done(id: id, code: code) = ev {
+            if id == starved && code == moq.REQ_UNAVAILABLE {
+                unavailable = true
+            }
+        }
+    }
+    if !unavailable {
+        fail("downstream SUBSCRIBE was accepted although no upstream request could be opened")
+    }
     let _ = unauth_req
     Ok(())
 }

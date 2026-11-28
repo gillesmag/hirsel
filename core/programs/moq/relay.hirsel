@@ -102,7 +102,7 @@ pub fn relay_mark_publisher[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid: u
     for ti in 0u64 .. list.len(r.tracks) {
         if r.tracks[ti].scope == sc && !r.tracks[ti].malformed && list.len(
             r.tracks[ti].downstream) > 0 {
-            ensure_upstream_for_pub(mut r, mut io, now, ti, sid)
+            let _ = ensure_upstream_for_pub(mut r, mut io, now, ti, sid)
         }
     }
 }
@@ -225,7 +225,7 @@ pub fn relay_receive[D](mut r: Relay, mut io: LinkIo[D], now: u64, events: List[
             for ti in 0u64 .. list.len(r.tracks) {
                 if r.tracks[ti].scope == sc && !r.tracks[ti].malformed && list.len(
                     r.tracks[ti].downstream) > 0 {
-                    ensure_upstream_for_pub(mut r, mut io, now, ti, sid)
+                    let _ = ensure_upstream_for_pub(mut r, mut io, now, ti, sid)
                 }
             }
         }
@@ -341,10 +341,15 @@ pub fn relay_authorize[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid_in: u32
                         accept(mut r.sessions[si].sess, mut io, req_id, Error(REQ_MALFORMED_TRACK))
                         return
                     }
+                    // Aggregate upstream SUBSCRIBE: one per matching publisher in `sc`. MOQ-2
+                    // (moqt-23 §7.4): no upstream request could be opened, so the downstream
+                    // request fails with UNAVAILABLE.
+                    if !ensure_all_upstreams(mut r, mut io, now, ti) {
+                        accept(mut r.sessions[si].sess, mut io, req_id, Error(REQ_UNAVAILABLE))
+                        return
+                    }
                     accept(mut r.sessions[si].sess, mut io, req_id, Ok(()))
                     list.push(mut r.tracks[ti].downstream, DownstreamSub(session: sid, id: req_id))
-                    // Aggregate upstream SUBSCRIBE: one per matching publisher in `sc`.
-                    ensure_all_upstreams(mut r, mut io, now, ti)
                 },
                 AuthFetch => {
                     // MOQ-6: FETCH is served strictly from cache (no upstream request).
@@ -379,7 +384,8 @@ fn has_upstream(rt: RelayTrack, pub_sess: u32) -> bool {
     false
 }
 
-fn ensure_all_upstreams[D](mut r: Relay, mut io: LinkIo[D], now: u64, ti: u64) {
+/// False when a matching publisher refused the upstream request and the track has no upstream.
+fn ensure_all_upstreams[D](mut r: Relay, mut io: LinkIo[D], now: u64, ti: u64) -> bool {
     let sc: Scope = clone(r.tracks[ti].scope)
     let mut pub_ids: List[u32] = list.new()
     for rs in r.sessions {
@@ -387,28 +393,35 @@ fn ensure_all_upstreams[D](mut r: Relay, mut io: LinkIo[D], now: u64, ti: u64) {
             list.push(mut pub_ids, rs.id)
         }
     }
+    let mut refused = false
     for pid in pub_ids {
-        ensure_upstream_for_pub(mut r, mut io, now, ti, pid)
+        if !ensure_upstream_for_pub(mut r, mut io, now, ti, pid) {
+            refused = true
+        }
     }
+    !refused || list.len(r.tracks[ti].upstream) > 0
 }
 
-fn ensure_upstream_for_pub[D](mut r: Relay, mut io: LinkIo[D], now: u64, ti: u64, pub_sess: u32) {
+/// False when the publisher session could not open the upstream request.
+fn ensure_upstream_for_pub[D](mut r: Relay, mut io: LinkIo[D], now: u64, ti: u64, pub_sess: u32) ->
+    bool {
     if has_upstream(r.tracks[ti], pub_sess) {
-        return
+        return true
     }
     let Some(si) = rsess_index(r, pub_sess) else {
-        return
+        return true
     }
     if !r.sessions[si].alive || !is_established(r.sessions[si].sess) {
-        return
+        return true
     }
     let tr: codec.TrackName = clone(r.tracks[ti].track)
     match subscribe(mut r.sessions[si].sess, mut io, now, tr, NoFilter, 128, None) {
         Ok(req_id) => {
             list.push(mut r.tracks[ti].upstream, UpstreamSub(pub_session: pub_sess, req_id: req_id))
             r.upstream_opened += 1
+            true
         },
-        Error(_) => {},
+        Error(_) => false,
     }
 }
 
