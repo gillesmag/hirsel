@@ -5,6 +5,20 @@ fn claim_replay_failed(_stop: Stop) -> Bytes {
     b"failed"
 }
 
+fn verdict_is(got: Verdict, want: Verdict) -> bool {
+    verdict_code(got) == verdict_code(want)
+}
+
+fn verdict_code(v: Verdict) -> u8 {
+    match v {
+        Same => 0u8,
+        Different(Reply) => 1u8,
+        Different(Writes) => 2u8,
+        Unknown(StateGone) => 3u8,
+        _ => 9u8,
+    }
+}
+
 @test
 fn claim_replay_reconstructs_keyed_call(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
@@ -21,12 +35,11 @@ fn claim_replay_reconstructs_keyed_call(d: Dir, c: Clock, r: Random, tasks: Task
     let record = KeyedCallRecord(entry: b"charge", args: b"args", revision: None,
         code: b"0123456789abcdef")
     let plan = Plan(n_e: 1048576, s_e: 30000, reply_max: 64)
-    let no_stream_record: Option[CallRecord] = None
     let Accepted(one) = admit_claim(mut db, first, digest, b"args", Some(clone(policy)))? else {
         fail("first admit")
     }
-    let done = serve(mut db, keyed_completion(take one, clone(record)), plan, clone(
-        no_stream_record), rows, fn(mut tx: Tx, data: Table[u64, u64]) -> Result[Bytes, Bytes] {
+    let done = serve(mut db, keyed_completion(take one, clone(record)), plan, rows, fn(mut tx: Tx,
+        data: Table[u64, u64]) -> Result[Bytes, Bytes] {
         let _ = result.unwrap(put(mut tx, data, 1u64, 77u64))
         Ok(b"done")
     })
@@ -38,8 +51,8 @@ fn claim_replay_reconstructs_keyed_call(d: Dir, c: Clock, r: Random, tasks: Task
     let Accepted(two) = admit_claim(mut db, second, digest, b"args", Some(clone(policy)))? else {
         fail("second admit")
     }
-    let denied = serve(mut db, keyed_completion(take two, clone(record)), plan,
-        take no_stream_record, rows, fn(mut tx: Tx, data: Table[u64, u64]) -> Result[Bytes, Bytes] {
+    let denied = serve(mut db, keyed_completion(take two, clone(record)), plan, rows, fn(mut tx: Tx,
+        data: Table[u64, u64]) -> Result[Bytes, Bytes] {
         let _ = result.unwrap(put(mut tx, data, 2u64, 88u64))
         Error(b"denied")
     })
@@ -175,15 +188,13 @@ fn claim_replay_reads_upload_by_reference(d: Dir, c: Clock, r: Random, tasks: Ta
     let record = KeyedCallRecord(entry: b"upload", args: clone(reference), revision: None,
         code: b"0123456789abcdef")
     let plan = Plan(n_e: 1048576, s_e: 1000000, reply_max: 64)
-    let no_stream_record: Option[CallRecord] = None
     let Accepted(one) = admit_claim(mut db, first, digest, reference, Some(clone(policy)))? else {
         fail("by-reference admit")
     }
     durable(mut db, claim_ticket(one))?
     let before = accounts(db).journal
-    let done = serve(mut db, keyed_completion(take one, clone(record)), plan, take no_stream_record,
-        (copy_env(b), copy_env(reference)), fn(mut tx: Tx, env: (Blobs[u64], Bytes)) -> Result[
-        Bytes, Bytes] {
+    let done = serve(mut db, keyed_completion(take one, clone(record)), plan, (copy_env(b),
+        copy_env(reference)), fn(mut tx: Tx, env: (Blobs[u64], Bytes)) -> Result[Bytes, Bytes] {
         claim_replay_upload_entry(mut tx, env.0, env.1)
     })
     let Ok(Committed(success)) = done else {

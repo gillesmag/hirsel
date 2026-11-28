@@ -101,7 +101,6 @@ pkg_v1.Package(
             ("steps_public_laws.hirsel", "steps_public"),
             ("signup.hirsel", "signup"),
             ("runner_laws.hirsel", "runner_laws"),
-            ("runner_reexec_laws.hirsel", "runner"),
             ("runner_declaration_law.hirsel", "runner"),
             ("runner_calls.hirsel", "runner_calls"),
             ("runner-call-query-slots.hirsel", "runner_calls"),

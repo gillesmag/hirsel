@@ -122,9 +122,9 @@ fn deliver_call_miss(db: Db, primary: pages.PageTree, bases: pages.TailBases,
 
 // One serve attempt over the pin map `drive_served` holds. A latched
 // attempt's stage is discarded by the driver, so it is not read here.
-fn draft_call(db: Db, complete: Completion, ci: CallInfo, plan: Plan, rec: Option[CallRecord],
-    attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
-    format.TieredFrame]], body: scoped[view] fn(mut Tx) -> Result[Bytes, Bytes]) -> DraftedCall {
+fn draft_call(db: Db, complete: Completion, ci: CallInfo, plan: Plan, attempt: Option[core.Cell[
+    pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    body: scoped[view] fn(mut Tx) -> Result[Bytes, Bytes]) -> DraftedCall {
     let caught = isolate(fn() -> Result[Result[CallDraft, Capacity], OutOfTime] {
         let perform = scoped fn() -> Result[CallDraft, Capacity] {
             let keep: Option[fn(ServeReply) -> bool] = None
@@ -133,7 +133,7 @@ fn draft_call(db: Db, complete: Completion, ci: CallInfo, plan: Plan, rec: Optio
                 let mut staged = draft_body(db, indexes.index_registry(db.indexes),
                     pages.holder_heads(db.holders)[0].roots, ci, keep, None, issued, attempt, pins,
                     scoped fn(mut tx: Tx) -> Result[Bytes, ServeReply] {
-                    stage_reply(mut tx, complete, rec, plan.reply_max, keyed_completion_credit(db,
+                    stage_reply(mut tx, complete, plan.reply_max, keyed_completion_credit(db,
                         complete), body)
                 })
                 if let Error(take failure) = prepare_writer_pages(db, pages.holder_heads(
@@ -148,7 +148,7 @@ fn draft_call(db: Db, complete: Completion, ci: CallInfo, plan: Plan, rec: Optio
             let mut pending = (take draft)?
             // Encoding spends the call's steps and the head's frame bytes.
             if let Error(problem) = frame_draft(db, pages.holder_heads(
-                db.holders)[0].roots.collections, ci, rec, None, false, mut pending.finished) {
+                db.holders)[0].roots.collections, ci, None, None, false, mut pending.finished) {
                 pending.finished = RolledBack(Aborted(Undone(value: StoreFailure(Full(Allocation(
                     problem))), ticket: None)))
             }
@@ -193,9 +193,9 @@ type DraftedCall {
 type DraftRefusal = AdmissionBytes(Capacity) | DraftStopped(Stop)
 
 fn metered_draft(db: Db, complete: Completion, ci: CallInfo, plan: Plan, grant: CallReserve,
-    rec: Option[CallRecord], attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[
-    pager.TieredCacheKey, Arc[format.TieredFrame]], body: scoped[view] fn(mut Tx) -> Result[Bytes,
-    Bytes]) -> Result[DraftedCall, DraftRefusal] {
+    attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
+    format.TieredFrame]], body: scoped[view] fn(mut Tx) -> Result[Bytes, Bytes]) -> Result[
+    DraftedCall, DraftRefusal] {
     // These synchronous scopes cannot lose task room between admission and use.
     // Refund the admission before encoding, so frame bytes come from the head.
     let admitted = bound bytes grant.retained {
@@ -205,7 +205,7 @@ fn metered_draft(db: Db, complete: Completion, ci: CallInfo, plan: Plan, grant: 
         return Error(AdmissionBytes(problem))
     }
     let metered = bound steps grant.steps {
-        draft_call(db, complete, ci, plan, rec, attempt, pins, body)
+        draft_call(db, complete, ci, plan, attempt, pins, body)
     }
     match take metered {
         Error(limit) => Error(DraftStopped(OutOfSteps(limit.steps))),

@@ -147,14 +147,13 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
         return Error(())
     }
     let plan = Plan(n_e: 65536, s_e: 1048576, reply_max: 8)
-    let failed = result.unwrap(serve(mut db, take second, plan, Some(take record), (), fn(mut tx,
-        unused_env) -> Result[Bytes, Bytes] {
+    let failed = result.unwrap(serve(mut db, take second, plan, (), fn(mut tx, unused_env) ->
+        Result[Bytes, Bytes] {
         fail("body intentionally stopped before its reply")
     }))
     let Failed(take pend, Raised(5)) = take failed else {
         return Error(())
     }
-    let attempted = pend.attempted
     let padding = result.unwrap(run(mut db, None, rows, fn(mut tx, call_env) -> Result[(), Error] {
         let mut body: Bytes = list.with_capacity(3669)
         list.fill(mut body, 3669, 7u8)
@@ -187,7 +186,7 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     }
     // Two section heads (47 including the frame header), one data put
     // (31 bytes) and the 84-byte reply op. Nothing reaches the journal.
-    let refused = serve(mut db, take first, plan, None, rows, fn(mut tx, call_env) -> Result[Bytes,
+    let refused = serve(mut db, take first, plan, rows, fn(mut tx, call_env) -> Result[Bytes,
         Bytes] {
         let empty: Bytes = list.new()
         if let Error(_) = put(mut tx, call_env, 4, empty) {
@@ -203,12 +202,12 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     let Abandoned(_) = result.unwrap(admit_law_stream(mut db, first_stream, 0, digest)) else {
         return Error(())
     }
-    // The 360-byte vector in L29(d) without its 64-byte data section.
+    // A 37-byte frame header and 5-byte Streams section head carry an 84-byte reply op.
     let settle_refusal = conclude(mut db, take pend, types.key_word(7), Resident)
     let Error(Before(Full(Journal(problem)), Some(take retry))) = take settle_refusal else {
         return Error(())
     }
-    if problem.requested != 16781688 || problem.available != 16781392 || db.frame_seq != frames ||
+    if problem.requested != 16781518 || problem.available != 16781392 || db.frame_seq != frames ||
         version(snapshot(db)) != before {
         return Error(())
     }
@@ -217,18 +216,14 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     let Committed(receipt) = answered else {
         return Error(())
     }
-    if receipt.reply != types.key_word(7) {
+    if receipt.reply != types.key_word(7) || version(snapshot(db)) != before + 1 {
         return Error(())
     }
-    let observed = result.unwrap(recorded(db, main_branch(db), before + 1))
-    let Some(saved) = observed else {
+    result.unwrap(durable(mut db, receipt.ticket))
+    let Duplicate(saved) = result.unwrap(admit_law_stream(mut db, other_stream, 0, digest)) else {
         return Error(())
     }
-    if let Some(Raised) = saved.stop {} else {
-        return Error(())
-    }
-    if saved.settle != 1 || saved.base + 1 != attempted.id.version || saved.at != attempted.at ||
-        saved.seed != attempted.seed {
+    if saved.reply != types.key_word(7) {
         return Error(())
     }
     if let Error(_) = close(take db) {
@@ -420,7 +415,6 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
         return false
     }
     let ci = next_call_info(db)
-    let no_record: Option[CallRecord] = None
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     let s_e = 200000u64
     // The least n_e that admits the body.
@@ -428,8 +422,8 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
     let mut high = 65536u64
     while low < high {
         let mid = (low + high) / 2
-        let drafted = draft_call(db, complete, ci, Plan(n_e: mid, s_e: s_e, reply_max: 64),
-            no_record, None, no_pins, scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+        let drafted = draft_call(db, complete, ci, Plan(n_e: mid, s_e: s_e, reply_max: 64), None,
+            no_pins, scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
             latch_body(mut tx, k, 0)
         })
         match drafted.stage {
@@ -454,8 +448,8 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
     let mut most = s_e
     while least < most {
         let mid = (least + most + 1) / 2
-        let drafted = draft_call(db, complete, ci, plan, no_record, None, no_pins, scoped fn(
-            mut tx: Tx) -> Result[Bytes, Bytes] {
+        let drafted = draft_call(db, complete, ci, plan, None, no_pins, scoped fn(mut tx: Tx) ->
+            Result[Bytes, Bytes] {
             latch_body(mut tx, k, mid)
         })
         match drafted.stage {
@@ -468,8 +462,8 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
         }
     }
     let saturated = least
-    let full = draft_call(db, complete, ci, plan, no_record, None, no_pins, scoped fn(mut tx: Tx) ->
-        Result[Bytes, Bytes] {
+    let full = draft_call(db, complete, ci, plan, None, no_pins, scoped fn(mut tx: Tx) -> Result[
+        Bytes, Bytes] {
         latch_body(mut tx, k, saturated)
     })
     match full.stage {
@@ -479,8 +473,8 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
     // The outer scope also pays the metered_draft entry.
     let short_grant = CallReserve(retained: grant.retained, steps: attempt_steps - 1u64)
     let short = bound steps attempt_steps {
-        metered_draft(db, complete, ci, plan, short_grant, no_record, None, no_pins, scoped fn(
-            mut tx: Tx) -> Result[Bytes, Bytes] {
+        metered_draft(db, complete, ci, plan, short_grant, None, no_pins, scoped fn(mut tx: Tx) ->
+            Result[Bytes, Bytes] {
             latch_body(mut tx, k, saturated)
         })
     }
@@ -490,8 +484,8 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
     }
     let wide_grant = CallReserve(retained: grant.retained, steps: plan.s_e + 7u64)
     let granted = bound steps attempt_steps + 200u64 {
-        metered_draft(db, complete, ci, plan, wide_grant, no_record, None, no_pins, scoped fn(
-            mut tx: Tx) -> Result[Bytes, Bytes] {
+        metered_draft(db, complete, ci, plan, wide_grant, None, no_pins, scoped fn(mut tx: Tx) ->
+            Result[Bytes, Bytes] {
             latch_body(mut tx, k, saturated)
         })
     }

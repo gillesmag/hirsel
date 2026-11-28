@@ -230,51 +230,6 @@ fn law_finish(mut law: LawDb, a: triggers.Attempt, terminal: triggers.Terminal) 
     law_commit(mut law.db, take written)
 }
 
-// Law 1 uses the demo's welcome provider on both sides of the cut.
-pub fn journal_law_steps_reexecution(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    let mut law = law_open(d, c, r, tasks)
-    let id = law_signup(mut law)
-    let first = law_attempt(mut law, id, string.as_bytes("r1"))
-    let (take services, take mailing, take billing) = signup.scripted_services(tasks)
-    let mail: signup.Port = Welcome(channel.sender(services.mail))
-    let (take unwrapped_services, take unwrapped_mail, take unwrapped_pay) =
-        signup.scripted_services(tasks)
-    let raw_mail: signup.Port = Welcome(channel.sender(unwrapped_services.mail))
-    if let Ok(1u64) = signup.send_welcome(raw_mail, "ada@example.test") {} else {
-        return false
-    }
-    let send = code.describe(signup.send_welcome)
-    let sent = outside_request(0u64, "ada@example.test", send, First)
-    if let Ready = law_control(mut law, first, Enter(clone(sent))) {} else {
-        return false
-    }
-    let receipt = signup.send_welcome(mail, "ada@example.test")
-    let _ = law_control(mut law, first, law_receipt(take sent, receipt))
-    let mut reopened = law_reopen(take law)
-    let second = law_attempt(mut reopened, id, string.as_bytes("r1"))
-    let observed = law_control(mut reopened, second, Enter(outside_request(0u64, "ada@example.test",
-        send, First)))
-    let got: Result[u64, signup.WriteError] = law_replay(observed)
-    // The next scripted send gets receipt 2. An unwrapped repeat would already
-    // have used that receipt and this probe would get 3.
-    let no_repeat = match signup.send_welcome(mail, "probe@example.test") {
-        Ok(n) => n == 2u64,
-        _ => false
-    }
-    let repeated = match signup.send_welcome(raw_mail, "ada@example.test") {
-        Ok(2u64) => true,
-        _ => false
-    }
-    let _ = take unwrapped_mail
-    let _ = take unwrapped_pay
-    let _ = take mailing
-    let _ = take billing
-    match got {
-        Ok(1u64) => no_repeat && repeated && triggers.number(second) == 2u64,
-        _ => false
-    }
-}
-
 fn law_history_call(mut db: store.Db, stream: store.StreamKey, position: u64) -> u64 waits {
     let entry = string.as_bytes("history-control")
     let request: Bytes = list.new()
@@ -283,13 +238,9 @@ fn law_history_call(mut db: store.Db, stream: store.StreamKey, position: u64) ->
     let Admitted(take token) = take admitted else {
         fail("step law: history setup")
     }
-    let mut code_bytes: Bytes = list.new()
-    list.fill(mut code_bytes, 16u64, 0u8)
-    let record = store.CallRecord(key: clone(entry), args: take request, stream: clone(stream),
-        revision: None, code: take code_bytes)
     let plan = store.Plan(n_e: 65536u64, s_e: 65536u64, reply_max: 16u64)
-    let served = store.serve(mut db, take token, plan, Some(take record), (), fn(mut tx,
-        unused_env) -> Result[Bytes, Bytes] {
+    let served = store.serve(mut db, take token, plan, (), fn(mut tx, unused_env) -> Result[Bytes,
+        Bytes] {
         Ok(list.new())
     })
     let Ok(Committed(receipt)) = served else {
@@ -299,8 +250,7 @@ fn law_history_call(mut db: store.Db, stream: store.StreamKey, position: u64) ->
     store.version(store.snapshot(db))
 }
 
-// Law 2. The checkpoint's retained state contains the step row even though
-// the journal no longer supplies call history at that version.
+// Law 2. The checkpoint retains the step row even after the stream advances.
 pub fn journal_law_steps_own_rows(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let mut law = law_open(d, c, r, tasks)
     let id = law_enroll(mut law, 1u64)
@@ -308,19 +258,11 @@ pub fn journal_law_steps_own_rows(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let effect = law_transaction(mut law, first, 0u64, code.describe(law_bump), 7u64)
     let stream = store.StreamKey(caller: store.Caller(issuer: 2u8, subject: clone(
         b"recorded-history")), id: store.StreamId(t: store.keyed_time(law.db), n: 0u64))
-    let before = law_history_call(mut law.db, stream, 0u64)
+    let _ = law_history_call(mut law.db, stream, 0u64)
     let _ = law_history_call(mut law.db, stream, 1u64)
-    let before_cut = result.unwrap(store.recorded(law.db, store.main_branch(law.db), before))
-    if let None = before_cut {
-        return false
-    }
     let cut = result.unwrap(store.checkpoint(mut law.db))
     result.unwrap(store.durable(mut law.db, cut))
     let mut reopened = law_reopen(take law)
-    let history = result.unwrap(store.recorded(reopened.db, store.main_branch(reopened.db), before))
-    if let Some(_) = history {
-        return false
-    }
     let request = store.request_digest(string.as_bytes("history-control"), list.new())
     if let Ok(HistoryUnavailable) = store.admit(mut reopened.db, stream, 0u64, request) {} else {
         return false
@@ -754,16 +696,6 @@ pub fn journal_law_steps_transaction_child(d: Dir, c: Clock, r: Random, tasks: T
     match present {
         Some(pending) => triggers.pending_id(pending) == child,
         None => false
-    }
-}
-
-@test
-fn journal_test_steps_reexecution(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
-    if journal_law_steps_reexecution(d, c, r, tasks) {
-        Ok(())
-    } else {
-        Error(())
     }
 }
 

@@ -62,13 +62,11 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
 fn execute[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incoming: Request,
     take complete: store.Completion) -> Result[(), store.Error] waits {
     let mut q = take incoming
-    let tried = run_effect(mut hd.db, hd.replay_identity, hd.r, hd.h, mut q, take complete)
+    let tried = run_effect(mut hd.db, hd.r, hd.h, mut q, take complete)
     let ran = match take tried {
-        Ok(Served(take result)) => take result,
-        Ok(Unregistered(take pending_run)) => return reply_only(mut hd, take q, take pending_run,
+        Served(take result) => take result,
+        Unregistered(take pending_run) => return reply_only(mut hd, take q, take pending_run,
             Failed(Gone)),
-        Error(Full(_)) => return refuse_admitted(mut hd, take q, Overloaded),
-        Error(take problem) => return Error(take problem),
     }
     settle_served(mut hd, take q, take ran)
 }

@@ -488,7 +488,6 @@ pkg_v1.Package(
             ("store_scrub_origin_law.hirsel", "store"),
             ("store_sim_disk_laws.hirsel", "store"),
             ("store_layout_laws.hirsel", "store"),
-            ("store_reexec_laws.hirsel", "store"),
         ],
         limit: 67108864,
         grants: [

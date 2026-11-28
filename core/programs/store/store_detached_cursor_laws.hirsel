@@ -65,8 +65,7 @@ fn detached_cursor_uses_the_served_step_budget(c: Clock) -> Result[(), Error] wa
     let ci = next_call_info(db)
     let start = tx_start(db)
     let plan = Plan(n_e: 1048576, s_e: 1048576, reply_max: 16)
-    let Ok(Committed(done)) = serve(mut db, take complete, plan, None, t,
-        detached_cursor_reply) else {
+    let Ok(Committed(done)) = serve(mut db, take complete, plan, t, detached_cursor_reply) else {
         return Error(Missing("detached cursor live call"))
     }
     // A literal single-leaf projection. Only key 7 and its interval are granted.

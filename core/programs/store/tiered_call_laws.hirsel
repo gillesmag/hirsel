@@ -179,7 +179,7 @@ fn l63_serve_rerun(mut db: Db, handles: (Table[u64, u32], Table[u64, u32])) -> R
         fail("L63: the serve call is admitted")
     }
     let requests = pager.replace_requests(mut db.pager, None)
-    let unserved = serve(mut db, take first, plan, None, copy_env(handles), body)
+    let unserved = serve(mut db, take first, plan, copy_env(handles), body)
     let _ = pager.replace_requests(mut db.pager, take requests)
     let Error(Before(Io(Closed), _)) = unserved else {
         fail("L63: a served miss with no pager is Before(Io(Closed))")
@@ -189,7 +189,7 @@ fn l63_serve_rerun(mut db: Db, handles: (Table[u64, u32], Table[u64, u32])) -> R
         fail("L63: the unserved call is handed back as Abandoned")
     }
     let partition = pager.replace_writer_pin_bytes(mut db.pager, 1)
-    let refused = serve(mut db, take starved, plan, None, copy_env(handles), body)
+    let refused = serve(mut db, take starved, plan, copy_env(handles), body)
     let _ = pager.replace_writer_pin_bytes(mut db.pager, partition)
     let Ok(NoRoom(_, Cache(_))) = refused else {
         fail("L63: a served call over its pin partition is NoRoom(Cache)")
@@ -198,7 +198,7 @@ fn l63_serve_rerun(mut db: Db, handles: (Table[u64, u32], Table[u64, u32])) -> R
     let Abandoned(take again) = admit_law_stream(mut db, stream, 0, request)? else {
         fail("L63: the refused call is handed back as Abandoned")
     }
-    let parked = serve(mut db, take again, plan, None, copy_env(handles), body)
+    let parked = serve(mut db, take again, plan, copy_env(handles), body)
     let Ok(Committed(receipt)) = l63_settle(mut db, take parked, handles, body) else {
         fail("L63: the served call commits after the delivered miss")
     }
@@ -286,7 +286,7 @@ fn l63_moved_head(mut db: Db, handles: (Table[u64, u32], Table[u64, u32])) -> Re
     let Admitted(take first) = admit_law_stream(mut db, stream, 0, request)? else {
         fail("L63: the parking call is admitted")
     }
-    let parked = serve(mut db, take first, plan, None, copy_env(handles), l63_parking_body)
+    let parked = serve(mut db, take first, plan, copy_env(handles), l63_parking_body)
     let Ok(Parked(take p)) = take parked else {
         fail("L63: a served call's first miss parks it")
     }
@@ -338,11 +338,11 @@ fn l63_revoke_race(mut db: Db, handles: (Table[u64, u32], Table[u64, u32])) -> R
         q_stream))? else {
         fail("L63: Q is admitted")
     }
-    let Ok(Parked(take p)) = serve(mut db, take p_first, plan, None, copy_env(handles),
+    let Ok(Parked(take p)) = serve(mut db, take p_first, plan, copy_env(handles),
         l63_parking_body) else {
         fail("L63: P's first miss parks it")
     }
-    let Ok(Parked(take q)) = serve(mut db, take q_first, plan, None, copy_env(handles),
+    let Ok(Parked(take q)) = serve(mut db, take q_first, plan, copy_env(handles),
         l63_parking_body) else {
         fail("L63: Q's first miss parks it")
     }
@@ -468,8 +468,7 @@ fn l63_parked_prior(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
     let Admitted(take first) = admit_law_stream(mut db, stream, 0, request)? else {
         fail("L63 (d): A is admitted")
     }
-    let Ok(Parked(take a)) = serve(mut db, take first, plan, None, copy_env(rows),
-        l63_prior_body) else {
+    let Ok(Parked(take a)) = serve(mut db, take first, plan, copy_env(rows), l63_prior_body) else {
         fail("L63 (d): A's miss of Cold key 4 parks it")
     }
     let Committed(inserted) = run(mut db, Some(100000), copy_env(rows), fn(mut tx: Tx,
@@ -732,7 +731,7 @@ fn l63_schedule(mut db: Db, handles: (Table[u64, u32], Table[u64, u32]), seed: u
                 fail("L63 schedule: admission writes at most one version")
             }
             model.head = admitted
-            match serve(mut db, take first, plan, None, copy_env(env), l63_schedule_body) {
+            match serve(mut db, take first, plan, copy_env(env), l63_schedule_body) {
                 Ok(Parked(take p)) => {
                     // vopr probe
                     let _ = std.prop.sometimes("park", true)

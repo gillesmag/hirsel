@@ -319,15 +319,14 @@ fn run_claim_recovery[G: send, H: shareable + inert + send](mut hd: Head[G, H],
                     hd.replay_identity)?
                 let plan = store.Plan(n_e: activation.n_e, s_e: activation.s_e,
                     reply_max: store.CLAIM_DONE_MAX)
-                let no_record: Option[store.CallRecord] = None
                 (go.serve)(mut hd.db, store.keyed_completion(take completion, take record), plan,
-                    take no_record, hd.h, run.caller, mut run.arguments)
+                    hd.h, run.caller, mut run.arguments)
             }
             return recovery_settlement(mut hd, mut state, take run, take ran)
         }
     }
     let record = claim_run_record(activation, run.arguments, None, hd.replay_identity)?
-    let untried = store.untried(store.keyed_completion(take completion, take record), None,
+    let untried = store.untried(store.keyed_completion(take completion, take record),
         store.next_call_info(hd.db))
     conclude_recovered(mut hd, mut state.queue, take run, take untried, Failed(Gone))
 }

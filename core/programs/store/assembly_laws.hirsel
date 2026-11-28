@@ -277,8 +277,7 @@ fn settle_fault_at(mut tx: Tx, attempted_at: u64) -> Result[Bytes, Bytes] {
     Ok(types.key_word(19))
 }
 
-// L33/AM6. Two intervening commits put the attempted base three versions
-// behind the settle frame. Set the previous times to known wall-clock floors,
+// L33/AM6. Two intervening commits advance the head before settling the reply. Set the previous times to known wall-clock floors,
 // one minute ahead of the open's keyed time: far enough to dominate the wall
 // clock, and well inside stream retention, so the stream born at the open
 // does not age (§1.8: it ages when t ≤ at − retention_ms).
@@ -319,12 +318,12 @@ fn settled_callinfo_case(d: Dir, c: Clock, r: Random, tasks: Tasks, room_refusal
     } else {
         original_at
     }
-    let tried = serve(mut db, take complete, plan, Some(take rec), fault_at, fn(mut tx, call_env) ->
-        Result[Bytes, Bytes] {
+    let tried = serve(mut db, take complete, plan, fault_at, fn(mut tx, call_env) -> Result[Bytes,
+        Bytes] {
         settle_fault_at(mut tx, call_env)
     })
-    let (take stopped, way) = match take tried {
-        Ok(Failed(take pending_run, Raised(2u32))) if !room_refusal => (take pending_run, 1u8),
+    let stopped = match take tried {
+        Ok(Failed(take pending_run, Raised(2u32))) if !room_refusal => take pending_run,
         // entry(k, v) = 62 + r8(k) + r8(v) (§1.11). The 26-byte stream row
         // costs 142 admitted (value 41) and 150 replied (value 41 + 8). The
         // admit also wrote the 10-byte caller row (value 9), 94, and the
@@ -332,13 +331,10 @@ fn settled_callinfo_case(d: Dir, c: Clock, r: Random, tasks: Tasks, room_refusal
         // hold 142 + 94 + 86 = 322 and the reply needs 150 + 94 + 86 = 330.
         // Its frame uses journal credit, so the resident refusal requests 330.
         Ok(NoRoom(take pending_run, Resident(reason))) if room_refusal && reason.requested == 330 &&
-            reason.available == 322 => (take pending_run, 2u8),
+            reason.available == 322 => take pending_run,
         _ => return false,
     }
     if version(snapshot(db)) != 1 || stream_now(db, stream) != (0u64, 1u64) {
-        return false
-    }
-    if let Some(_) = result.unwrap(recorded(db, main_branch(db), 2)) {
         return false
     }
     db.accounting.ceiling = options.resident_limit
@@ -363,13 +359,8 @@ fn settled_callinfo_case(d: Dir, c: Clock, r: Random, tasks: Tasks, room_refusal
     result.unwrap(durable(mut db, receipt.ticket))
     result.unwrap(close(take db))
     let mut reopened = result.unwrap(open(tasks, dir, c, r, options))
-    let line = main_branch(reopened)
-    let Some(found) = result.unwrap(recorded(reopened, line, 4)) else {
-        return false
-    }
-    let ctx = call_info(reopened.store, 0, 2, original_at, original_at)
-    if found.settle != way || found.base != 1 || found.at != original_at || found.seed !=
-        ctx.seed || pages.holder_heads(reopened.holders)[0].at != original_at + 1u64 {
+    if version(snapshot(reopened)) != 4 || pages.holder_heads(reopened.holders)[0].at !=
+        original_at + 1u64 {
         return false
     }
     let duplicate = result.unwrap(admit_law_stream(mut reopened, stream, 0, request))

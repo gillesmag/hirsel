@@ -23,53 +23,6 @@ pub fn wake_report_main(a: Args, process: Process, err: Stderr, d: Dir, c: Clock
     runner.main(a, process, err, tasks, c, code.describe(place), code.describe(schema), run)
 }
 
-pub fn law_calls_recorded(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
-    let mut name = string.with_capacity(64u64)
-    string.push(mut name, "runner-recorded-")
-    let dir = result.unwrap(host.mkdtemp(d, mut name))
-    let db = result.unwrap(store.open(tasks, dir, c, r, disk_options()))
-    let mut token: Bytes = list.new()
-    // The Drive's streams are born at a keyed time between these two wall readings.
-    let from = host.wall_ms(c)
-    if !served_on(take db, c, tasks, n, r, mut token, 0u64, drive_recorded) {
-        return false
-    }
-    let to = host.wall_ms(c)
-    let mut o = disk_options()
-    o.create = false
-    let again = result.unwrap(store.open(tasks, dir, c, r, o))
-    let b = store.main_branch(again)
-    for v in 1u64 .. 9u64 {
-        let got = result.unwrap(store.recorded(again, b, v))
-        let held = if v == 3u64 {
-            record_is(got, k_write(), 10u64, 0u64, token, from, to)
-        } else if v == 5u64 {
-            record_is(got, k_refuse(), 7u64, 1u64, token, from, to)
-        } else if v == 7u64 {
-            record_is(got, k_crash(), 2u64, 2u64, token, from, to)
-        } else {
-            match got {
-                None => true,
-                Some(_) => false,
-            }
-        }
-        if !held {
-            return false
-        }
-    }
-    result.unwrap(store.close(take again))
-    true
-}
-
-@test
-fn test_calls_recorded(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if law_calls_recorded(d, c, r, tasks, n) {
-        Ok(())
-    } else {
-        Error(())
-    }
-}
-
 // L3 (§8): a Failed position re-sent k times runs its handler exactly once. A Failed
 // run's effects are aborted, so no row the body writes survives to count its runs
 // (followups to runner-spec-1020). The count is tally's TRY_SEND events, which the

@@ -68,57 +68,7 @@ fn test_l70_tiered_open_at_floor(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     if done.value != Some(30) {
         fail("L70: the reopened Cold row 3 reads 30")
     }
-    l70_reexecute_cold_read(mut reopened, rows_again)?
     close(take reopened)
-}
-
-fn l70_reexecute_cold_read(mut db: Db, rows: Table[u64, u32]) -> Result[(), Error] waits {
-    let plan = Plan(n_e: 65536, s_e: 65536, reply_max: 16)
-    let (take complete, take record) = reexecute_admit(mut db, 81)
-    let read = fn(mut tx: Tx, handle: Table[u64, u32]) -> Result[Bytes, Bytes] {
-        match fetch(tx, handle, 3u64) {
-            Ok(Some(value)) => Ok(types.key_word(int.widen(value))),
-            _ => Error(types.key_word(0)),
-        }
-    }
-    let body = fn(mut tx: Tx, env: (Table[u64, u32], fn(mut Tx, Table[u64, u32]) -> Result[Bytes,
-        Bytes])) -> Result[Bytes, Bytes] {
-        (env.1)(mut tx, env.0)
-    }
-    // The Cold read parks the call until its delivery lands (§13.3a).
-    let served = serve(mut db, take complete, plan, Some(take record), (copy_env(rows), read), body)
-    let Ok(Committed(receipt)) = l63_settle(mut db, take served, (copy_env(rows), read),
-        body) else {
-        fail("L62: serve must record the Tiered read")
-    }
-    durable(mut db, receipt.ticket)?
-    if receipt.reply != types.key_word(30) {
-        fail("L62: the recorded reply must come from the Cold row")
-    }
-    let before = version(snapshot(db))
-    let failed = fn(_stop: Stop) -> Bytes {
-        types.key_word(0)
-    }
-    let replay_read = fn(_record: Recorded, mut tx: Tx, env: (Table[u64, u32], fn(mut Tx, Table[u64,
-        u32]) -> Result[Bytes, Bytes])) -> Result[Bytes, Bytes] {
-        (env.1)(mut tx, env.0)
-    }
-    let requests = pager.replace_requests(mut db.pager, None)
-    let unserved = reexecute(db, main_branch(db), before, plan, failed, (copy_env(rows), read),
-        replay_read)
-    let _ = pager.replace_requests(mut db.pager, take requests)
-    let Ok(Unknown(StateGone)) = unserved else {
-        fail("L62: a replay miss with no pager must be Unknown(StateGone)")
-    }
-    let answer = reexecute(db, main_branch(db), before, plan, failed, (copy_env(rows), read),
-        replay_read)?
-    let Same = answer else {
-        fail("L62: reexecute must deliver the Cold miss and compare the recorded reply")
-    }
-    if version(snapshot(db)) != before {
-        fail("L62: reexecute must not publish")
-    }
-    Ok(())
 }
 
 // L68 (e2) through the real cut (§13.6a "The tiered-write-2188 sequence"):

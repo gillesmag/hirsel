@@ -2359,25 +2359,17 @@ fn encode_entry_reply(mut tx: store.Tx, take result: Ran) -> Result[Bytes, Bytes
 
 type Effect = Served(Result[store.Served, store.ServeError]) | Unregistered(store.Pending)
 
-fn run_effect[G: send, H: shareable + inert + send](mut db: store.Db, identity: Bytes,
-    locations: Registry[G, H], handles: H, mut q: Request, take complete: store.Completion) ->
-    Result[Effect, store.Error] waits {
+fn run_effect[G: send, H: shareable + inert + send](mut db: store.Db, locations: Registry[G, H],
+    handles: H, mut q: Request, take complete: store.Completion) -> Effect waits {
     match registered_adapter(locations, q.key) {
-        Some(Transact(n, s, revision, _, go)) => {
-            let key = replace(mut q.key, list.new())
-            let rec = record_request(take key, q, revision, n, s, identity)?
+        Some(Transact(n, s, _, _, go)) => {
             // The stored Outcome adds a four-byte tag and a four-byte length.
             let plan = store.Plan(n_e: n, s_e: s, reply_max: MAX_RETURNED_BYTES + 8u64)
-            let served = (go.serve)(mut db, take complete, plan, Some(take rec), handles, q.caller,
-                mut q.arg)
-            if let Ok(Parked(_)) = served {
-                q.key = clone(go.key)
-            }
-            Ok(Served(take served))
+            Served((go.serve)(mut db, take complete, plan, handles, q.caller, mut q.arg))
         },
         _ => {
             let attempted = store.next_call_info(db)
-            Ok(Unregistered(store.untried(take complete, None, attempted)))
+            Unregistered(store.untried(take complete, attempted))
         },
     }
 }

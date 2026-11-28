@@ -1,5 +1,5 @@
 fn inline_transfer(db: Db, complete: Completion, n: u64, s: u64) -> DraftedCall {
-    draft_call(db, complete, next_call_info(db), Plan(n_e: n, s_e: s, reply_max: 64), None, None,
+    draft_call(db, complete, next_call_info(db), Plan(n_e: n, s_e: s, reply_max: 64), None,
         map.new(), fn(mut tx: Tx) -> Result[Bytes, Bytes] {
         match put_bytes(mut tx, 1, types.key_word(1), types.key_word(49)) {
             Ok(()) => (),

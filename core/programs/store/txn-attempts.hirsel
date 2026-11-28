@@ -66,11 +66,3 @@ pub fn call_checked(revision: Option[Bytes], code_bytes: Bytes) -> Result[(), ty
     }
     Ok(())
 }
-
-pub fn check_completion_record(keyed: bool, raw: Bytes, issuer: u8, subject: Bytes, t: u64, n: u64,
-    revision: Option[Bytes], code_bytes: Bytes) -> Result[(), types.Failure] {
-    if keyed || !format.stream_record_matches(raw, issuer, subject, t, n) {
-        return Error(Foreign)
-    }
-    call_checked(revision, code_bytes)
-}

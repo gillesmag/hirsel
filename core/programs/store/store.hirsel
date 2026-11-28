@@ -605,7 +605,6 @@ pub type Reserve = Resident | Claim
 
 pub opaque type Pending {
     completion: Completion,
-    record: Option[CallRecord],
     attempted: CallInfo,
     stop: Option[StopKind],
 }
@@ -624,9 +623,8 @@ pub fn stream_retention_ms(db: Db) -> u64 {
     db.call_streams.stream_retention_ms
 }
 
-pub fn untried(take complete: Completion, take rec: Option[CallRecord], attempted: CallInfo) ->
-    Pending {
-    Pending(completion: take complete, record: take rec, attempted: attempted, stop: None)
+pub fn untried(take complete: Completion, attempted: CallInfo) -> Pending {
+    Pending(completion: take complete, attempted: attempted, stop: None)
 }
 
 fn registered_completion(db: Db, complete: Completion) -> Result[(), ServeError] {
@@ -662,9 +660,8 @@ fn serve_after(take result: Result[(), Error]) -> Result[(), ServeError] {
     }
 }
 
-fn save_reply(mut tx: Tx, complete: Completion, output: Bytes, rec: Option[CallRecord],
-    settlement: Option[format.Settlement], credit: Option[format.KeyedCredit]) -> Result[(),
-    Error] {
+fn save_reply(mut tx: Tx, complete: Completion, output: Bytes, settlement: Option[
+    format.Settlement], credit: Option[format.KeyedCredit]) -> Result[(), Error] {
     if let Some(keyed) = complete.keyed {
         let Some(remaining) = credit else {
             fail("store: keyed completion must apply its terminal credit")
@@ -674,23 +671,13 @@ fn save_reply(mut tx: Tx, complete: Completion, output: Bytes, rec: Option[CallR
         return stage_claim_reply(mut tx, complete.stream, complete.request,
             keyed.policy.retention_ms, output, remaining, Some(take call))
     }
-    let size = if let Some(_) = txn.tx_frame_bytes(tx.inner) {
-        match rec {
-            Some(value) => format.call_section_bytes(value.key, value.args, value.revision,
-                value.code, settlement),
-            None => 0u64,
-        }
-    } else {
-        0u64
-    }
     let (take key, take value) = failure_result_from_rep(txn.reply_row(tx.inner, complete.stream,
         complete.p, output))?
-    failure_result_from_rep(txn.stream_write(mut tx.inner, take key, take value, size))
+    failure_result_from_rep(txn.stream_write(mut tx.inner, take key, take value, 0))
 }
 
-fn stage_reply(mut tx: Tx, complete: Completion, rec: Option[CallRecord], reply_max: u64,
-    credit: Option[format.KeyedCredit], body: scoped[view] fn(mut Tx) -> Result[Bytes, Bytes]) ->
-    Result[Bytes, ServeReply] {
+fn stage_reply(mut tx: Tx, complete: Completion, reply_max: u64, credit: Option[format.KeyedCredit],
+    body: scoped[view] fn(mut Tx) -> Result[Bytes, Bytes]) -> Result[Bytes, ServeReply] {
     let returned = body(mut tx)
     if let Some(problem) = txn.take_tx_refusal(mut tx.inner) {
         return Error(BodyStop(OutOfBytes(problem)))
@@ -710,7 +697,7 @@ fn stage_reply(mut tx: Tx, complete: Completion, rec: Option[CallRecord], reply_
         return Error(BodyStop(OutOfBytes(Capacity(requested: list.len(output),
             available: reply_max))))
     }
-    match save_reply(mut tx, complete, output, rec, None, credit) {
+    match save_reply(mut tx, complete, output, None, credit) {
         Ok(()) => (),
         Error(Full(Allocation(problem))) => return Error(BodyStop(OutOfBytes(problem))),
         Error(take problem) => return Error(StoreFailure(take problem)),
@@ -722,21 +709,19 @@ fn stage_reply(mut tx: Tx, complete: Completion, rec: Option[CallRecord], reply_
     }
 }
 
-pub fn serve[E: inert](mut db: Db, take complete: Completion, plan: Plan, take rec: Option[
-    CallRecord], env: E, body: fn(mut Tx, E) -> Result[Bytes, Bytes]) -> Result[Served,
-    ServeError] waits {
+pub fn serve[E: inert](mut db: Db, take complete: Completion, plan: Plan, env: E, body: fn(mut Tx,
+    E) -> Result[Bytes, Bytes]) -> Result[Served, ServeError] waits {
     serve_before(journal_poll(mut db))?
     serve_before(healthy(db))?
     registered_completion(db, complete)?
-    serve_before(check_completion_record(complete, rec))?
     let wall = host.wall_ms(db.clock)
     let Some(grant) = call_reserves(plan) else {
         return Error(Before(Limit(Transaction), None))
     }
     let first = txn.CallRun(id: None, attempts: 0, pins: pager.empty_tiered_pins(call_pin_root(db,
         0), pager.pin_partition(db.pager)), pending: None, crowded: false)
-    drive_served(mut db, take complete, plan, grant, take rec, wall, take first, scoped fn(
-        mut tx: Tx) -> Result[Bytes, Bytes] {
+    drive_served(mut db, take complete, plan, grant, wall, take first, scoped fn(mut tx: Tx) ->
+        Result[Bytes, Bytes] {
         body(mut tx, env)
     })
 }
@@ -795,7 +780,6 @@ pub fn conclude(mut db: Db, take pending_run: Pending, take output: Bytes, reser
     serve_before(journal_poll(mut db))?
     serve_before(healthy(db))?
     registered_completion(db, pending_run.completion)?
-    serve_before(check_completion_record(pending_run.completion, pending_run.record))?
     let now = host.wall_ms(db.clock)
     let attempted = pending_run.attempted
     let way = match pending_run.stop {
@@ -813,12 +797,11 @@ pub fn conclude(mut db: Db, take pending_run: Pending, take output: Bytes, reser
     let attempt: Option[core.Cell[pager.TieredTouchSet]] = None
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     let credit = keyed_completion_credit(db, pending_run.completion)
-    let draft = stage_call(mut db, 0, now, None, keep, pending_run.record, settlement, false,
-        attempt, no_pins, scoped fn(mut tx: Tx) -> Result[Bytes, ServeReply] {
+    let draft = stage_call(mut db, 0, now, None, keep, None, settlement, false, attempt, no_pins,
+        scoped fn(mut tx: Tx) -> Result[Bytes, ServeReply] {
         let held: Bytes = clone(output)
         let moved = take held
-        match save_reply(mut tx, pending_run.completion, output, pending_run.record, settlement,
-            credit) {
+        match save_reply(mut tx, pending_run.completion, output, settlement, credit) {
             Ok(()) => Ok(take moved),
             Error(Full(Allocation(problem))) => Error(BodyStop(OutOfBytes(problem))),
             Error(take problem) => Error(StoreFailure(take problem)),
@@ -2113,7 +2096,6 @@ pub fn law_call_reserve(c: Clock) -> bool waits {
     let request = request_digest(key, key)
     let stream_name = StreamKey(caller: Caller(issuer: 2u8, subject: take key), id: StreamId(
         t: keyed_time(db), n: 0u64))
-    let no_record: Option[CallRecord] = None
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     for fault in[false, true] {
         let p = if fault {
@@ -2128,8 +2110,8 @@ pub fn law_call_reserve(c: Clock) -> bool waits {
         let ci = next_call_info(db)
         // One step is the call of metered_draft outside its own reserve.
         let rejected = bound steps step_total {
-            metered_draft(db, complete, ci, plan, grant, no_record, None, no_pins, scoped fn(
-                mut tx: Tx) -> Result[Bytes, Bytes] {
+            metered_draft(db, complete, ci, plan, grant, None, no_pins, scoped fn(mut tx: Tx) ->
+                Result[Bytes, Bytes] {
                 reserve_tx(mut tx, fault)
             })
         }
@@ -2140,8 +2122,8 @@ pub fn law_call_reserve(c: Clock) -> bool waits {
             _ => return false,
         }
         let admitted = bound steps step_total + 1u64 {
-            metered_draft(db, complete, ci, plan, grant, no_record, None, no_pins, scoped fn(
-                mut tx: Tx) -> Result[Bytes, Bytes] {
+            metered_draft(db, complete, ci, plan, grant, None, no_pins, scoped fn(mut tx: Tx) ->
+                Result[Bytes, Bytes] {
                 reserve_tx(mut tx, fault)
             })
         }
@@ -2154,7 +2136,7 @@ pub fn law_call_reserve(c: Clock) -> bool waits {
             _ => return false,
         }
         let short = bound bytes byte_total - 1u64 {
-            serve(mut db, take complete, plan, None, fault, fn(mut tx, should_fail) -> Result[Bytes,
+            serve(mut db, take complete, plan, fault, fn(mut tx, should_fail) -> Result[Bytes,
                 Bytes] {
                 reserve_tx(mut tx, should_fail)
             })
@@ -2171,8 +2153,8 @@ pub fn law_call_reserve(c: Clock) -> bool waits {
             return false
         }
         let exact = bound bytes byte_total {
-            serve(mut db, take completion, plan, None, fault, fn(mut tx, should_fail) -> Result[
-                Bytes, Bytes] {
+            serve(mut db, take completion, plan, fault, fn(mut tx, should_fail) -> Result[Bytes,
+                Bytes] {
                 reserve_tx(mut tx, should_fail)
             })
         }
@@ -2198,7 +2180,7 @@ pub fn law_call_reserve(c: Clock) -> bool waits {
     // MEM-24: log 24, issued cell 8, info flag 8, fetched-row map cell 24, view cell 136.
     // Option[TxView] is 8 + PageTree 64 + four u64s 32 + two options 32.
     // An 800-byte reply leaves 24 of 1024. Its stored row needs round8(41 + 800) = 848.
-    let kept_inside = match serve(mut db, take complete, small, None, (), fn(mut tx, unused_env) ->
+    let kept_inside = match serve(mut db, take complete, small, (), fn(mut tx, unused_env) ->
         Result[Bytes, Bytes] {
         let mut output: Bytes = list.with_capacity(800)
         list.fill(mut output, 800, 7u8)
@@ -2262,11 +2244,10 @@ fn reserve_settles_pin(c: Clock, rows: u64, plan: Plan) -> bool waits {
         return false
     }
     let ci = next_call_info(db)
-    let no_record: Option[CallRecord] = None
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     let short = bound steps grant.steps {
-        metered_draft(db, complete, ci, plan, grant, no_record, None, no_pins, fn(mut tx: Tx) ->
-            Result[Bytes, Bytes] {
+        metered_draft(db, complete, ci, plan, grant, None, no_pins, fn(mut tx: Tx) -> Result[Bytes,
+            Bytes] {
             Ok(types.key_word(7))
         })
     }
@@ -2276,8 +2257,7 @@ fn reserve_settles_pin(c: Clock, rows: u64, plan: Plan) -> bool waits {
         },
         _ => return false,
     }
-    match serve(mut db, take complete, plan, None, (), fn(mut tx, unused_env) -> Result[Bytes,
-        Bytes] {
+    match serve(mut db, take complete, plan, (), fn(mut tx, unused_env) -> Result[Bytes, Bytes] {
         Ok(types.key_word(7))
     }) {
         Ok(Committed(receipt)) => receipt.reply == types.key_word(7) && accounts(db).exact &&
@@ -2303,18 +2283,4 @@ type Finished[R, A] = txn.Finished[R, A, Outcome[R, A], Error]
 fn publish_row[V](id: u32, registered: Readers[V], c: Change) -> Result[Option[Bytes], Error] {
     failure_result_from_rep(txn.publish_row(id, registered.codec, registered.current,
         registered.older, c.value))
-}
-
-fn check_completion_record(complete: Completion, rec: Option[CallRecord]) -> Result[(), Error] {
-    if let Some(c) = rec {
-        let keyed = if let Some(_) = complete.keyed {
-            true
-        } else {
-            false
-        }
-        return failure_result_from_rep(txn.check_completion_record(keyed, complete.stream,
-            c.stream.caller.issuer, c.stream.caller.subject, c.stream.id.t, c.stream.id.n,
-            c.revision, c.code))
-    }
-    Ok(())
 }

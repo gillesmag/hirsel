@@ -619,7 +619,7 @@ fn test_unique_conflict_atomic(c: Clock) -> Result[(), Error] waits {
         return Error(MigrationFault)
     }
     let plan = Plan(n_e: 1048576, s_e: 1048576, reply_max: 16)
-    let served = serve(mut db, take complete, plan, None, items, fn(mut tx, handle) -> Result[Bytes,
+    let served = serve(mut db, take complete, plan, items, fn(mut tx, handle) -> Result[Bytes,
         Bytes] {
         result.unwrap(put_conflict_sequence(mut tx, handle))
         Error(types.key_word(7))
@@ -636,8 +636,8 @@ fn test_unique_conflict_atomic(c: Clock) -> Result[(), Error] waits {
         return Error(MigrationFault)
     }
     let staged_base = version(snapshot(db))
-    let next_result = serve(mut db, take next_completion, plan, None, items, fn(mut tx, handle) ->
-        Result[Bytes, Bytes] {
+    let next_result = serve(mut db, take next_completion, plan, items, fn(mut tx, handle) -> Result[
+        Bytes, Bytes] {
         result.unwrap(put_conflict_sequence(mut tx, handle))
         Ok(types.key_word(8))
     })
