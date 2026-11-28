@@ -1120,7 +1120,7 @@ credential (`Error(())`, 401).
 Keyed claims are Store control state (F2). A successful body commits its application effects
 and terminal control writes together. An application error or failed run commits only the
 control writes, including its reply. The journal and checkpoint carry the keyed trees.
-No Store commit carries a call record (STORE AP1a).
+See STORE AP1a for the commit payload.
 
 Let `O = len8 ‖ op`, `C = issuer u8 ‖ len8 ‖ subject` and `Q = O ‖ C ‖ len8 ‖ key`. Here
 each `len8` prefixes its following bytes. Use `o`, `c` and `q` for their maximum encoded
@@ -1225,8 +1225,7 @@ other claims commit and snapshots retain the old roots. Charge its row at maximu
 or reply size at admission. Reserve both expiry insertions without taking credit for
 deleting `claim_open`. `frame_max(claim)` is the journal frame and section headers plus four
 control edits at their format overhead and bounded payloads: put `claims(q, 41 + DONE_MAX)`,
-put `claim_exp(e, 0)`, put `claim_pexp(p, 0)` and delete `claim_open(q)`. It includes no
-call record.
+put `claim_exp(e, 0)`, put `claim_pexp(p, 0)` and delete `claim_open(q)`.
 
 Let `n_max = floor(resident_limit / 70) + 1` and `h = 1 + ceil(log2(n_max))`. Four tree
 edits, each with up to `6h + 2` stamps at the Store's 32 KiB page allowance, bound the
