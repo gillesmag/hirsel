@@ -1,0 +1,17 @@
+# Hirsel decisions
+
+## 2026-11-28 20:05Z — Store cursor observation
+
+Lane 3608 replaces `core@1/log/append_sampled` with
+`core@1/log/cursor_reads` in the Store hook allowlist. A served call has
+no observation buffer and writes no witness evidence. Detached `.hrep` replay
+records cursor keys and bounds in storage it supplies before the call. Both
+paths must use the same guest cursor step budget.
+
+The 17:45Z ruling still governs `Samples`, `SampleBuffer`, `samples` and
+`finish_samples`. Detached replay uses all four to allocate, fill and read
+its buffer. Remove each allowlist entry in the commit that removes its last use.
+
+The observation buffer is private to an attempt. Its layout can change
+independently of the `.hrep` wire format. A change to the wire bytes must bump
+the version and refuse the old format.
