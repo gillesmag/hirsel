@@ -362,6 +362,11 @@ Target names follow Cargo's targets, all in the root package:
   The runtime refuses to record there, since it cannot establish the mount's
   source ancestry, so the launcher puts
   `CARGO_TARGET_TMPDIR` and `TMPDIR` on the action's private `/dev/shm`.
+- The launcher puts `XDG_CACHE_HOME` and `XDG_DATA_HOME` in a separate owned
+  directory under `/tmp`, which the pool binds to the action's disk scratch.
+  Set `HIRSEL_TEST_CACHE_ROOT` to use another disk directory. The launcher
+  refuses a tmpfs cache root and removes the owned directory on exit unless
+  `HIRSEL_KEEP_TEST_SCRATCH` retains a failed action's scratch.
 - First-party binaries carry an `$ORIGIN`-relative RPATH to
   `tools/buck2/toolchains/llvm-files/lib`, so a test's child processes find
   libLLVM with a cleared environment; tests on the pool carry that directory

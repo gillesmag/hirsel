@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 
-PREFIXES = ('hirsel-action-', 'hirsel-native-inputs-', 'hirsel-report-', 'hirsel-test-')
+PREFIXES = ('hirsel-action-', 'hirsel-cache-', 'hirsel-native-inputs-', 'hirsel-report-', 'hirsel-test-')
 STALE_SECONDS = 24 * 60 * 60
 
 

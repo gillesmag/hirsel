@@ -323,6 +323,7 @@ assert (scratch / os.environ['TOKEN']).read_text() == 'owned'
                     pipe.close()
 
     def test_failure_after_native_creation_cleans_both_patterns_and_keep_retains(self):
+        cache_root = self.enterContext(tempfile.TemporaryDirectory(dir='/tmp'))
         environment = self.root / 'native-environment.tsv'
         environment.write_text('')
         materializer = self.root / 'materialize.py'
@@ -333,7 +334,8 @@ assert (scratch / os.environ['TOKEN']).read_text() == 'owned'
         for status, keep in ((17, ''), (0, '1'), (17, '1')):
             with self.subTest(status=status, keep=keep):
                 env = self.env | dict(HIRSEL_NATIVE_ENVIRONMENT=str(environment),
-                                      HIRSEL_PRIVATE_NATIVE_INPUTS=str(materializer), HIRSEL_KEEP_TEST_SCRATCH=keep)
+                                      HIRSEL_PRIVATE_NATIVE_INPUTS=str(materializer), HIRSEL_KEEP_TEST_SCRATCH=keep,
+                                      HIRSEL_TEST_CACHE_ROOT=cache_root)
                 env.pop('HIRSEL_TEST_BINARY', None)
                 env['FIXTURE_STATUS'] = str(status)
                 run = subprocess.run(['sh', str(LAUNCHER), 'harness'], cwd=self.root,
@@ -341,6 +343,7 @@ assert (scratch / os.environ['TOKEN']).read_text() == 'owned'
                 self.assertEqual(run.returncode, status, run.stderr)
                 native, cache = map(Path, run.stdout.splitlines())
                 scratch = Path(os.readlink(self.root / 'tmp'))
+                self.assertEqual(cache.parent.parent, Path(cache_root))
                 retained = bool(status and keep)
                 for path in (native, cache, scratch):
                     self.assertEqual(path.exists(), retained)
@@ -724,19 +727,22 @@ class LauncherCache(LauncherFixture):
                               capture_output=True, text=True)
 
     def test_unset_empty_and_unwritable_cache_variables_are_action_owned(self):
+        shm = Path(self.enterContext(tempfile.TemporaryDirectory(dir='/dev/shm')))
         shared = self.root / 'shared'
         shared.mkdir()
         blocked = self.root / 'blocked'
         blocked.write_text('not a directory')
         for value in (None, '', str(blocked), str(shared)):
             env = self.env.copy()
+            env.pop('HIRSEL_TEST_CACHE_ROOT', None)
+            env['TMPDIR'] = str(shm)
             for key in ('HOME', 'XDG_CACHE_HOME'):
                 env.pop(key, None)
                 if value is not None:
                     env[key] = value
             env['XDG_DATA_HOME'] = str(shared / 'data')
             run = self.launch_probe('''
-import json, os, tempfile
+import json, os, subprocess, tempfile
 from pathlib import Path
 cache = Path(os.environ['XDG_CACHE_HOME'])
 assert cache.is_absolute() and cache.is_dir()
@@ -745,16 +751,27 @@ for key in ('XDG_CACHE_HOME', 'XDG_DATA_HOME'):
     path = Path(os.environ[key]); path.mkdir(parents=True, exist_ok=True)
     (path / 'written').write_text('owned')
 leaked = tempfile.mkdtemp(prefix='.tmp')
-print(json.dumps(dict(cache=str(cache), data=os.environ['XDG_DATA_HOME'], leaked=leaked)))
+filesystem = subprocess.check_output(['stat', '-f', '-c', '%T', cache], text=True).strip()
+print(json.dumps(dict(cache=str(cache), data=os.environ['XDG_DATA_HOME'], leaked=leaked,
+                      filesystem=filesystem)))
 ''', env=env)
             self.assertEqual(run.returncode, 0, run.stderr)
             paths = json.loads(run.stdout)
-            action = Path(paths['cache']).parent
-            self.assertEqual(Path(paths['data']).parent, action)
-            self.assertEqual(Path(paths['leaked']).parent.parent, action)
+            cache = Path(paths['cache']).parent
+            action = Path(paths['leaked']).parent.parent
+            self.assertEqual(Path(paths['data']).parent, cache)
+            self.assertEqual(cache.parent, Path('/tmp'))
+            self.assertNotEqual(paths['filesystem'], 'tmpfs')
+            self.assertEqual(action.parent, shm)
+            self.assertFalse(cache.exists())
             self.assertFalse(action.exists())
             self.assertEqual(list(shared.iterdir()), [])
             self.assertEqual(blocked.read_text(), 'not a directory')
+
+        run = self.launch_probe("print('probe ran')\n", env=self.env | {'HIRSEL_TEST_CACHE_ROOT': str(shm)})
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertIn(f'cache root {shm} is on tmpfs', run.stderr)
+        self.assertEqual(run.stdout, '')
 
     def test_failure_and_filtered_empty_shard_clean_up_and_preserve_exit(self):
         for args, env in [((), {}), (('only-this',), dict(HIRSEL_TEST_DEDICATED_CASE='removed'))]:

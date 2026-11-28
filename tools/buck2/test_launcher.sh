@@ -72,9 +72,19 @@ root="$(pwd)"
 # Keep SDK copies on the executor's original scratch filesystem, before the
 # recording tests select their ancestry-safe /dev/shm TMPDIR.
 native_inputs_tmp="${TMPDIR:-/tmp}"
+# The pool binds the operation's disk scratch at /tmp. Use the same default
+# on the host, where the caller can set TMPDIR to /dev/shm.
+cache_root="${HIRSEL_TEST_CACHE_ROOT:-/tmp}"
+mkdir -p -- "$cache_root"
+cache_fs="$(stat -f -c %T -- "$cache_root")"
+if [ "$cache_fs" = tmpfs ]; then
+  printf 'test_launcher.sh: cache root %s is on tmpfs. Set HIRSEL_TEST_CACHE_ROOT to a disk directory.\n' "$cache_root" >&2
+  exit 2
+fi
 scratch_owner="$(realpath "${HIRSEL_SCRATCH_OWNER:-$root/tools/buck2/scratch.py}")"
 scratch=""
-action_cache=""
+action_scratch=""
+cache_scratch=""
 private_native_inputs=""
 cleanup_scratch() {
   status=$?
@@ -82,7 +92,7 @@ cleanup_scratch() {
   if [ "$status" -ne 0 ]; then
     keep_scratch="${HIRSEL_KEEP_TEST_SCRATCH:-}"
   fi
-  for owned in "$private_native_inputs" "$action_cache" "$scratch"; do
+  for owned in "$private_native_inputs" "$cache_scratch" "$action_scratch" "$scratch"; do
     [ -n "$owned" ] || continue
     if python3 "$scratch_owner" release "$owned" '' "$$" "$keep_scratch"; then
       [ -z "$keep_scratch" ] || printf 'Kept failed test scratch at %s\n' "$owned" >&2
@@ -122,11 +132,12 @@ else
 fi
 # Put even anonymous tempfile directories under an owned action directory.
 # The shared checkout symlink above only serves compile-time CARGO_TARGET_TMPDIR.
-action_cache="$(python3 "$scratch_owner" create "$action_root" hirsel-action- "$$" '')"
+action_scratch="$(python3 "$scratch_owner" create "$action_root" hirsel-action- "$$" '')"
+cache_scratch="$(python3 "$scratch_owner" create "$cache_root" hirsel-cache- "$$" '')"
 native_input_materializer=""
-export TMPDIR="$action_cache/tmp"
-export XDG_CACHE_HOME="$action_cache/cache"
-export XDG_DATA_HOME="$action_cache/data"
+export TMPDIR="$action_scratch/tmp"
+export XDG_CACHE_HOME="$cache_scratch/cache"
+export XDG_DATA_HOME="$cache_scratch/data"
 mkdir -m 700 "$TMPDIR" "$XDG_CACHE_HOME"
 if [ -n "${LLVM_SYS_231_PREFIX:-}" ]; then
   LLVM_SYS_231_PREFIX="$(cd "$LLVM_SYS_231_PREFIX" && pwd)"
@@ -328,7 +339,7 @@ run_harness() (
   expected="$(printf '%s\n' "$HIRSEL_TEST_FILTER_CASES" |
     awk -v target="$TEST_TARGET" '$1 == target {print $2}' | LC_ALL=C sort)"
   unset HIRSEL_TEST_FILTER_CASES
-  logfile="$action_cache/libtest-results"
+  logfile="$action_scratch/libtest-results"
   status=0
   "$harness" --logfile "$logfile" "$@" || status=$?
   if [ "${requested_logfile+x}" = x ] && [ -f "$logfile" ]; then
