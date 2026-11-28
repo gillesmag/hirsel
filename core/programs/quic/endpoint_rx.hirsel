@@ -221,10 +221,9 @@ fn admit(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut credit: u64, h: cod
         NoToken => true,
         _ => false,
     }
-    let (original, retried, validated) = match take verdict {
-        Retried(take odcid) => (take odcid, true, true),
-        Address => (clone(dcid), false, true),
-        _ => (clone(dcid), false, false),
+    let (original, retried) = match take verdict {
+        Retried(take odcid) => (take odcid, true),
+        _ => (clone(dcid), false),
     }
     if !retried && h.destination.len < 8 {
         dropped(mut e.drops, MalformedHeader)
@@ -263,7 +262,7 @@ fn admit(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut credit: u64, h: cod
             if retried {
                 c.retry_source = Some(clone(dcid))
             }
-            c.validated = validated
+            c.validated = retried
             c.path_received = credit
             credit = 0
             let _ = accept_packet(mut c, now, h, opened, wire, e.plain, e.random, e.config.max_mtu,

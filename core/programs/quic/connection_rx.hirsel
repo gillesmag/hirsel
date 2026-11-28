@@ -117,8 +117,8 @@ fn apply_frame(mut c: Connection, now: u64, kind: codec.PacketKind, f: codec.Fra
             frame: frame))),
         ApplicationClose(code: code, ..) => Ok(PeerClose(Application(code: code))),
         NewToken(_) => {
-            // RFC 9000 §19.7: only a server sends NEW_TOKEN. A client has no way yet to
-            // present a kept token on a later connection, so it acknowledges and drops it.
+            // RFC 9000 §19.7: only a server sends NEW_TOKEN. Hirsel does not use the
+            // token for later address validation, so a client acknowledges and drops it.
             if let Server = c.side {
                 return Error(Wire(0x0a, 0x07))
             }

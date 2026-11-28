@@ -64,11 +64,6 @@ pub fn set_initial_token(mut e: Endpoint, c: ConnectionHandle, take token: Bytes
     enqueue_ready(mut e, i)
 }
 
-/// Q7 seam: the NEW_TOKEN token this server would issue to `peer` at `now`.
-pub fn mint_address_token(e: Endpoint, peer: Addr, now: u64) -> Bytes {
-    seal_token(e.random, e.config.token_key, TOKEN_ADDRESS, peer, b"", b"", now)
-}
-
 /// Q13 seam: scale the §6.6 confidentiality limits down (update at `update_at` seals
 /// under one key, close at `limit`) and block or allow key updates.
 pub fn set_aead_limits(mut e: Endpoint, c: ConnectionHandle, update_at: u64, limit: u64,

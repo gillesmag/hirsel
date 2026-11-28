@@ -5,9 +5,6 @@ const OTHER_PORT: Addr = Addr(ip: V4(0x7f000001u32), port: 24103)
 /// 10 s in nanoseconds: QUIC-4's Retry token lifetime.
 const TEN_S: u64 = 10000000000
 
-/// 10 min in nanoseconds: QUIC-4's NEW_TOKEN address token lifetime.
-const TEN_MIN: u64 = 600000000000
-
 fn retry_server(seed: u64, member: u16, members: u16) -> quic.Endpoint {
     let mut config = endpoint_config()
     config.retry = Always
@@ -234,53 +231,6 @@ fn foreign_tokens_refused() {
     quic.set_initial_token(mut b.client, b.handle, quic.initial_token(a.client, a.handle))
     let d = second_initial(mut b, 3)
     refused_invalid_token(mut server, mut b, d, CLIENT_ADDR, 3)
-    // A NEW_TOKEN token relabeled as a Retry token.
-    let mut c = get_retry(mut server, 47)
-    let mut address = quic.mint_address_token(server, CLIENT_ADDR, 1)
-    address[0] = 0x01
-    quic.set_initial_token(mut c.client, c.handle, take address)
-    let d2 = second_initial(mut c, 3)
-    refused_invalid_token(mut server, mut c, d2, CLIENT_ADDR, 3)
-    // A Retry token relabeled as a NEW_TOKEN token, on a first Initial: it is ignored
-    // (§8.1.3), so the server answers as if no token was sent, with a Retry.
-    let mut relabeled = quic.initial_token(a.client, a.handle)
-    relabeled[0] = 0x02
-    let mut fresh = seeded_client(48)
-    let h = result.unwrap(quic.connect(mut fresh, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
-        None, transport_config(None)))
-    quic.set_initial_token(mut fresh, h, take relabeled)
-    let mut events: List[quic.Event] = list.new()
-    for d3 in drain(mut fresh, 1) {
-        deliver(mut server, 2, CLIENT_ADDR, d3, mut events)
-    }
-    let replies = drain(mut server, 2)
-    if list.len(replies) != 1 || replies[0][0] & 0xf0 != 0xf0 || quic.live_connections(server) !=
-        0 {
-        fail("a token that is not a valid NEW_TOKEN token is ignored and Retry follows")
-    }
-}
-
-fn address_tokens_validate() {
-    // A valid NEW_TOKEN token from the IP it was issued to skips the Retry (§8.1.3);
-    // from another IP it is ignored and the server sends a Retry.
-    let mut server = retry_server(17, 0, 1)
-    let token = quic.mint_address_token(server, CLIENT_ADDR, 1)
-    let mut client = seeded_client(49)
-    let h = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
-        None, transport_config(None)))
-    quic.set_initial_token(mut client, h, clone(token))
-    let first = drain(mut client, 1)
-    let mut events: List[quic.Event] = list.new()
-    deliver(mut server, 2, OTHER_IP, first[0], mut events)
-    let replies = drain(mut server, 2)
-    if list.len(replies) != 1 || replies[0][0] & 0xf0 != 0xf0 || quic.live_connections(server) !=
-        0 {
-        fail("a NEW_TOKEN token from another IP is ignored")
-    }
-    deliver(mut server, 2, CLIENT_ADDR, first[0], mut events)
-    if quic.live_connections(server) != 1 {
-        fail("a NEW_TOKEN token from its IP admits the connection without a Retry")
-    }
 }
 
 fn group_members_share_tokens() {
@@ -304,50 +254,32 @@ fn initial_with_token(seed: u64, take token: Bytes) -> Bytes {
     clone(first[0])
 }
 
-fn expired_address_token_loses_validation() {
-    let issuer = retry_server(21, 0, 2)
-    let token = quic.mint_address_token(issuer, CLIENT_ADDR, 1)
+fn type_02_token_is_tokenless() {
+    // A token of retired type 0x02, sealed for CLIENT_ADDR at 1 under the endpoint key in
+    // endpoint_config: type ‖ salt ‖ ChaCha20-Poly1305(issue time), exactly QUIC-4's old
+    // NEW_TOKEN wire shape. It is not ours now, so it must count as no token.
+    let token =
+        b"\x02\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x1a\xc2\xaa\x41\xa7\x93\x35\x86\x2a\x03\x04\x60\x6e\x24\xfd\x6f\xab\xe7\xa3\x6c\x63\x43\x7c\x73"
+    let mut server = retry_server(17, 0, 1)
     let mut events: List[quic.Event] = list.new()
-    let mut peer = retry_server(22, 1, 2)
-    let boundary = 1 + TEN_MIN
-    deliver(mut peer, boundary, OTHER_PORT, initial_with_token(65, clone(token)), mut events)
-    let Some((_, validated, _, _, _)) = quic.path_state(peer, ConnectionHandle(0)) else {
-        fail("NEW_TOKEN should admit a connection at the 10 min boundary")
-    }
-    if !validated {
-        fail("NEW_TOKEN should validate the address at the 10 min boundary")
-    }
-    let _ = drain(mut peer, boundary)
-    let expired = boundary + 1
-    let replay = initial_with_token(66, take token)
-    deliver(mut peer, expired, OTHER_PORT, replay, mut events)
-    let replies = drain(mut peer, expired)
-    if quic.live_connections(peer) != 1 || list.len(replies) != 1 || replies[0][0] & 0xf0 != 0xf0 {
-        fail("expired NEW_TOKEN should trigger Retry without admitting the connection")
-    }
-    let mut config = endpoint_config()
-    config.retry = Never
-    let mut direct = result.unwrap(quic.endpoint(provide.random(23), take config, Some((
-        p256_identity(false), transport_config(None)))))
-    deliver(mut direct, expired, OTHER_PORT, replay, mut events)
-    let Some((_, replay_validated, _, _, _)) = quic.path_state(direct, ConnectionHandle(0)) else {
-        fail("expired NEW_TOKEN should admit an unvalidated connection under RetryPolicy.Never")
-    }
-    if replay_validated {
-        fail("expired NEW_TOKEN should not validate the address under RetryPolicy.Never")
+    deliver(mut server, 2, CLIENT_ADDR, initial_with_token(50, take token), mut events)
+    let replies = drain(mut server, 2)
+    if list.len(replies) != 1 || replies[0][0] & 0xf0 != 0xf0 || quic.live_connections(server) !=
+        0 {
+        fail("a well-formed type 0x02 token is ignored and Retry follows")
     }
 }
 
 /// bug: a Retry keeps per-Initial state, carries a bad tag or the wrong DCID, or the
 /// client's later transport-parameter check fails on it; a Retry token is accepted from
-/// another address or port, on another connection, after its lifetime or relabeled from
-/// a NEW_TOKEN token; a bad NEW_TOKEN token is refused instead of ignored; a member of a
-/// group cannot open another member's token; an expired NEW_TOKEN still validates an address.
-/// A new Initial gets Retry when either connection admission limit is already full.
+/// another address or port, on another connection or after its lifetime; a well-formed
+/// type 0x02 token validates the address instead of counting as no token; a member of a
+/// group cannot open another member's token. A new Initial gets Retry when either
+/// connection admission limit is already full.
 /// oracle: RFC 9000 §8.1.2, §8.1.3, §17.2.5 and §20.1 (INVALID_TOKEN = 0x0b), RFC 9001
-/// §5.8 with its published key and nonce, and QUIC-4's 10 s Retry and 10 min NEW_TOKEN
-/// lifetimes and CONNECTION_REFUSED (0x02) at either limit. The Retry is parsed and its
-/// tag checked here, not by the endpoint.
+/// §5.8 with its published key and nonce, and QUIC-4's 10 s Retry lifetime and
+/// CONNECTION_REFUSED (0x02) at either limit. The Retry is parsed and its tag checked
+/// here, not by the endpoint.
 @test
 fn retry_validates_address() -> Result[(), ()] {
     limits_precede_retry(1, 1, true)
@@ -356,8 +288,7 @@ fn retry_validates_address() -> Result[(), ()] {
     spoofed_initials_keep_nothing()
     replayed_tokens_refused()
     foreign_tokens_refused()
-    address_tokens_validate()
     group_members_share_tokens()
-    expired_address_token_loses_validation()
+    type_02_token_is_tokenless()
     Ok(())
 }
