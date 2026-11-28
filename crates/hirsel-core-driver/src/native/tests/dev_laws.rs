@@ -17,6 +17,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "place_starter.rs"]
+mod place_starter;
+
 const ALLOWANCE: u64 = 8 << 20;
 const FIXTURE: &str = include_str!("../../testdata/dev_place.hirsel");
 

@@ -207,7 +207,16 @@ fn encode(rows: &Rows) -> String {
     bytes
 }
 
-pub(crate) fn scaffold() -> String {
+pub(crate) fn scaffold(dependencies: &[&str]) -> String {
+    use crate::package_content::{toolchain_bindings, toolchain_closure};
+    let edges: Vec<_> = dependencies
+        .iter()
+        .map(|&name| Id {
+            name: name.into(),
+            major: 1,
+        })
+        .collect();
+    let toolchain = toolchain_closure(&edges);
     let mut rows = BTreeMap::from([(
         Id {
             name: "local/app".into(),
@@ -217,13 +226,23 @@ pub(crate) fn scaffold() -> String {
             version: Some("1.0.0".into()),
             root: None,
             source: "member:.".into(),
-            edges: vec![Id {
-                name: "std".into(),
-                major: 1,
-            }],
+            edges,
             tested: Vec::new(),
         },
     )]);
+    for id in toolchain {
+        let edges = toolchain_bindings(&id).unwrap().into_keys().collect();
+        rows.insert(
+            id,
+            Row {
+                version: None,
+                root: None,
+                source: "toolchain".into(),
+                edges,
+                tested: Vec::new(),
+            },
+        );
+    }
     std_row(&mut rows);
     encode(&rows)
 }

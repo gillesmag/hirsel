@@ -3,6 +3,7 @@ toolchain_v1.Packages(
     packages: [
         "store",
         "runner",
+        "jwtbind",
         "lease_directory",
         "effect",
         "inbox",

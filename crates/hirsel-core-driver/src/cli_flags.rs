@@ -155,6 +155,7 @@ flags! {
     ProfileFront ["--profile-front"] => "Include nested published-image work in --metrics (adds profiling overhead).";
     Image ["--image"] "DIRECTORY" => "Load a published library image.";
     Lib ["--lib"] => "Create lib.hirsel and a runnable main that exercises it.";
+    Place ["--place"] => "Create a Runner Place with a local issuer, blobs, and a browser client.";
     Admission ["--admission"] "FILE" => "Admission envelope the host declares for uploaded releases.";
     MaxPlaces ["--max-places"] "N" => "Groups the platform host keeps live at once.";
     IdleMs ["--idle-ms"] "MS" => "Idle time after which a serving group is stopped.";

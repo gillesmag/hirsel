@@ -74,6 +74,8 @@ def distribution_gates(out, call, Raw, reads, slots):
                             embed=True))
     out.append("\n" + call("hirsel_toolchain_packages", name="toolchain-packages", hirsel="//:hirsel-core-driver-bin-hirsel",
                             packages=toolchain_packages(reads, reads.root)))
+    out.append("\n" + call("hirsel_toolchain_packages", name="place-starter-packages",
+                            hirsel="//:hirsel-core-driver-bin-hirsel", packages=["store", "runner", "jwtbind"]))
     sfu_packages = ("dtls", "lease_directory", "media_bits", "moq", "quic", "rtp", "rtp_jitter", "runner", "sframe",
                     "srtp", "store", "stun_ice", "turn", "webrtc_sfu", "webtransport")
     sources = ["core/core/**/*.hirsel", "core/std/**/*.hirsel"]

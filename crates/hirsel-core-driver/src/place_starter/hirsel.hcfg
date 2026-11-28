@@ -1,0 +1,28 @@
+pkg_v1.Package(
+    name: "local/app",
+    version: "1.0.0",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main"), ("auth.hirsel", "auth"), ("blobs.hirsel", "blobs")],
+    dependencies: [
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("store", Toolchain(package: "store", major: 1, authority: [])),
+        ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+        ("jwtbind", Toolchain(package: "jwtbind", major: 1, authority: [])),
+    ],
+    program: Some(Program(
+        exports: Some([("replay", Export(role: Replay, function: "replay"))]),
+        limit: Some(1610612736),
+        grants: Some([
+            Dir("."),
+            Dir("web"),
+            Clock,
+            Random,
+            Tasks,
+            Process,
+            Stderr,
+            Net(Listen(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535)),
+        ]),
+    )),
+    tests: Some(Tests(sources: [("tests.hirsel", "main")], limit: 67108864, grants: [Clock, Random],
+        runs: [])),
+)

@@ -1,5 +1,5 @@
 pkg_v1.Package(
-    name: "hirsel.ai/jwtbind",
+    name: "jwtbind",
     version: "1.0.0",
     charge: ChargeV1,
     sources: [("jwtbind.hirsel", "jwtbind")],
@@ -25,8 +25,8 @@ pkg_v1.Package(
             Dir("."),
         ],
         runs: [
-            ("hirsel.ai/jwtbind@1/jwtbind/jwt_default_place", TestRun(limit: Some(1342177280))),
-            ("hirsel.ai/jwtbind@1/jwtbind/jwt_hmac_bind", TestRun(limit: Some(1342177280))),
+            ("jwtbind@1/jwtbind/jwt_default_place", TestRun(limit: Some(1342177280))),
+            ("jwtbind@1/jwtbind/jwt_hmac_bind", TestRun(limit: Some(1342177280))),
         ],
     )),
 )

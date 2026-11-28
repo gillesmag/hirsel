@@ -92,12 +92,6 @@ source = "member:image_webp"
 edges = ["hirsel.ai/image_core@1"]
 
 [[package]]
-id = "hirsel.ai/jwtbind@1"
-version = "1.0.0"
-source = "member:jwtbind"
-edges = ["runner@1", "std@1", "store@1"]
-
-[[package]]
 id = "hirsel.ai/opus@1"
 version = "1.0.0"
 source = "member:opus"
@@ -155,7 +149,7 @@ edges = ["platform@1", "std@1"]
 id = "hirsel.ai/store_crash@1"
 version = "1.0.0"
 source = "member:store-crash"
-edges = ["hirsel.ai/jwtbind@1", "platform@1", "runner@1", "std@1", "store@1"]
+edges = ["jwtbind@1", "platform@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "hirsel.ai/tlog@1"
@@ -240,6 +234,12 @@ id = "inbox@1"
 version = "1.0.0"
 source = "member:inbox"
 edges = ["effect@1", "runner@1", "std@1", "store@1"]
+
+[[package]]
+id = "jwtbind@1"
+version = "1.0.0"
+source = "member:jwtbind"
+edges = ["runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "lease_directory@1"

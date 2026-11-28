@@ -20,6 +20,11 @@ struct Reader {
     buffered: Vec<u8>,
 }
 
+pub(super) enum Incoming {
+    Binary(Vec<u8>),
+    Close(Vec<u8>),
+}
+
 fn accept_key(key: &str) -> String {
     base64(&sha1(
         format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
@@ -75,7 +80,7 @@ impl Reader {
         Ok(())
     }
 
-    fn message(&mut self, other: &Sender) -> Result<Option<Vec<u8>>, Error> {
+    fn message(&mut self, other: &Sender) -> Result<Incoming, Error> {
         let mut partial: Option<Vec<u8>> = None;
         loop {
             self.need(2)?;
@@ -125,18 +130,18 @@ impl Reader {
                 0 if let Some(message) = &mut partial => {
                     message.append(&mut payload);
                     if fin {
-                        return Ok(partial);
+                        return Ok(Incoming::Binary(partial.unwrap()));
                     }
                 }
                 2 if partial.is_none() => {
                     if fin {
-                        return Ok(Some(payload));
+                        return Ok(Incoming::Binary(payload));
                     }
                     partial = Some(payload);
                 }
                 8 => {
                     other.frame(8, &payload)?;
-                    return Ok(None);
+                    return Ok(Incoming::Close(payload));
                 }
                 9 => other.frame(10, &payload)?,
                 10 => {}
@@ -187,7 +192,7 @@ impl Sender {
 
 pub(super) struct Socket {
     sender: Arc<Sender>,
-    pub(super) incoming: mpsc::Receiver<Vec<u8>>,
+    pub(super) incoming: mpsc::Receiver<Incoming>,
     reader: Option<JoinHandle<()>>,
 }
 
@@ -201,8 +206,12 @@ impl Socket {
         let output = Arc::clone(&sender);
         let (messages, incoming) = mpsc::sync_channel(1);
         let task = thread::Builder::new().spawn(move || {
-            while let Ok(Some(message)) = reader.message(&output) {
+            while let Ok(message) = reader.message(&output) {
+                let closing = matches!(message, Incoming::Close(_));
                 if messages.send(message).is_err() {
+                    break;
+                }
+                if closing {
                     break;
                 }
             }
@@ -277,6 +286,10 @@ impl Socket {
 
     pub(super) fn send(&self, raw: &[u8]) -> Result<(), Error> {
         self.sender.frame(2, raw)
+    }
+
+    pub(super) fn close(&self, payload: &[u8]) -> Result<(), Error> {
+        self.sender.frame(8, payload)
     }
 }
 

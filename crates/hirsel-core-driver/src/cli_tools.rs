@@ -256,10 +256,25 @@ Hirsel is a new language—do not guess Rust, Zig, or Go syntax.
 - Repeat `mut` and `take` modes at call sites; unmarked parameters are views.
 - Annotate `let` bindings of literals or generic calls (`let n: u64 = 0`); never shadow names.
 - Pass capabilities (`Stdout`, `Clock`, `Dir`, `Net`) as parameters; mark functions `waits` iff they call something that waits.
+
+## Project changes
+
+- Replace superseded Hirsel formats, wire revisions, APIs, persisted records, identities, and configs in the same change.
+- Refuse old artifacts with an unsupported error. Re-create them using the new format. Keep one reader and writer, without migrations, compatibility adapters, fallbacks, or rollout flags.
 ";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Scaffold {
+    Application,
+    Library,
+    Place,
+}
+
+#[path = "place_starter/mod.rs"]
+mod place_starter;
+
 /// Scaffold a Hirsel package into a new or existing directory without clobbering existing files.
-pub fn scaffold(directory: &Path, library: bool) -> std::io::Result<()> {
+pub fn scaffold(directory: &Path, template: Scaffold) -> std::io::Result<()> {
     use std::io::Write;
     match std::fs::metadata(directory) {
         Ok(meta) if meta.is_dir() => {}
@@ -277,6 +292,7 @@ pub fn scaffold(directory: &Path, library: bool) -> std::io::Result<()> {
         }
         Err(error) => return Err(error),
     }
+    let library = template == Scaffold::Library;
     let main = if library {
         "pub fn main() -> Result[(), Exit] {\n    if lib.answer() == 42 {\n        Ok(())\n    } else {\n        Error(Exit(status: 1))\n    }\n}\n"
     } else {
@@ -292,7 +308,7 @@ pub fn scaffold(directory: &Path, library: bool) -> std::io::Result<()> {
         .into_iter()
         .chain(library.then_some("lib.hirsel"));
     let manifest = crate::package_dir::scaffold_manifest(sources);
-    let required: Vec<(&str, &str)> = [
+    let basic: Vec<(&str, &str)> = [
         (crate::package_dir::MANIFEST, manifest.as_str()),
         ("main.hirsel", main),
         ("tests.hirsel", test),
@@ -300,7 +316,18 @@ pub fn scaffold(directory: &Path, library: bool) -> std::io::Result<()> {
     .into_iter()
     .chain(library.then_some(("lib.hirsel", lib)))
     .collect();
-    for (name, _) in &required {
+    let place = (template == Scaffold::Place)
+        .then(place_starter::Starter::new)
+        .transpose()?;
+    let required = match &place {
+        Some(starter) => starter.files(),
+        None => basic,
+    };
+    for name in required
+        .iter()
+        .map(|(name, _)| *name)
+        .chain(place.as_ref().map(|_| place_starter::ISSUER_KEY))
+    {
         if directory.join(name).exists() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -311,6 +338,10 @@ pub fn scaffold(directory: &Path, library: bool) -> std::io::Result<()> {
             ));
         }
     }
+    if let Some(starter) = &place {
+        std::fs::create_dir_all(directory.join("web"))?;
+        starter.write_key(directory)?;
+    }
     for (name, source) in required {
         std::fs::OpenOptions::new()
             .write(true)
@@ -319,7 +350,14 @@ pub fn scaffold(directory: &Path, library: bool) -> std::io::Result<()> {
             .write_all(source.as_bytes())?;
     }
     for (name, content) in [
-        (".gitignore", SCAFFOLD_GITIGNORE),
+        (
+            ".gitignore",
+            if template == Scaffold::Place {
+                place_starter::GITIGNORE
+            } else {
+                SCAFFOLD_GITIGNORE
+            },
+        ),
         ("AGENTS.md", SCAFFOLD_AGENTS_MD),
     ] {
         match std::fs::OpenOptions::new()
@@ -335,13 +373,13 @@ pub fn scaffold(directory: &Path, library: bool) -> std::io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn print_scaffold_summary(directory: &str, library: bool) {
+pub(crate) fn print_scaffold_summary(directory: &str, template: Scaffold) {
     println!(
         "Created {} at {directory}",
-        if library {
-            "library with example main"
-        } else {
-            "application"
+        match template {
+            Scaffold::Library => "library with example main",
+            Scaffold::Application => "application",
+            Scaffold::Place => "Runner Place",
         }
     );
     println!("\nNext steps:");
@@ -349,8 +387,16 @@ pub(crate) fn print_scaffold_summary(directory: &str, library: bool) {
         println!("  cd {directory}");
     }
     println!("  hirsel check");
-    println!("  hirsel run");
+    if template != Scaffold::Place {
+        println!("  hirsel run");
+    }
     println!("  hirsel test");
+    if template == Scaffold::Place {
+        println!("  hirsel sdk ts . --output .bindings");
+        println!("  npm run web");
+        println!("  hirsel dev");
+        println!("  node login.mjs       # Paste the token into the local page");
+    }
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 use crate::cli::{Action, parse};
-use crate::cli_tools::scaffold;
+use crate::cli_tools::{Scaffold, scaffold};
 use crate::inspect::{Inspection, doc_comment};
 use crate::installation::{resolve_version, spec_url_for};
 use hirsel_core_syntax::{ParseMode, Symbols, parse as parse_syntax};
@@ -11,7 +11,7 @@ fn scaffold_in_existing_git_directory_preserves_existing_files_and_refuses_clobb
     std::fs::create_dir(root.join(".git")).unwrap();
     std::fs::write(root.join("README.md"), "# Existing Repo\n").unwrap();
 
-    scaffold(root, false).unwrap();
+    scaffold(root, Scaffold::Application).unwrap();
 
     assert!(root.join("hirsel.hcfg").is_file());
     assert!(root.join("main.hirsel").is_file());
@@ -30,7 +30,7 @@ fn scaffold_in_existing_git_directory_preserves_existing_files_and_refuses_clobb
     assert!(agents.contains("hirsel explain <RULE>"));
     assert!(agents.contains("hirsel inspect --std --module <name> --interface"));
 
-    let err = scaffold(root, false).unwrap_err();
+    let err = scaffold(root, Scaffold::Application).unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
     assert!(err.to_string().contains("hirsel.hcfg"), "{err}");
 }
@@ -43,7 +43,7 @@ fn scaffold_keeps_existing_gitignore_and_agents_md_and_refuses_existing_main_wit
     std::fs::write(root.join(".gitignore"), "custom-ignore\n").unwrap();
     std::fs::write(root.join("AGENTS.md"), "# Custom Agents\n").unwrap();
 
-    scaffold(root, false).unwrap();
+    scaffold(root, Scaffold::Application).unwrap();
     assert_eq!(
         std::fs::read_to_string(root.join(".gitignore")).unwrap(),
         "custom-ignore\n"
@@ -55,7 +55,7 @@ fn scaffold_keeps_existing_gitignore_and_agents_md_and_refuses_existing_main_wit
 
     let dir2 = tempfile::tempdir().unwrap();
     std::fs::write(dir2.path().join("main.hirsel"), "// keep me\n").unwrap();
-    let err = scaffold(dir2.path(), false).unwrap_err();
+    let err = scaffold(dir2.path(), Scaffold::Application).unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
     assert!(err.to_string().contains("main.hirsel"), "{err}");
     assert!(!dir2.path().join("hirsel.hcfg").exists());

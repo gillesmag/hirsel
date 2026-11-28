@@ -273,6 +273,12 @@ A resident compiler takes each request's transport permission from that request
 connection and no name lookup on that request's behalf, even while it serves an ordinary
 request at the same time; there is no process-wide offline switch.
 
+## Creating packages
+
+| Form | Does |
+|---|---|
+| `hirsel new DIR [--lib \| --place]` | Creates an application, a library with a runnable main (`--lib`), or a Runner Place with a local issuer, simulated object storage, a browser client, tests, and a group descriptor (`--place`). The flags are mutually exclusive. |
+
 ## Dev loop
 
 `hirsel dev` rebuilds a local Place as its sources change and keeps its store across

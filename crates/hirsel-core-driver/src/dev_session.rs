@@ -11,7 +11,10 @@ use std::{
     time::Duration,
 };
 
-use super::{Error, STOP, transport::Socket};
+use super::{
+    Error, STOP,
+    transport::{Incoming, Socket},
+};
 
 pub(super) struct Release {
     pub(super) generation: u64,
@@ -24,7 +27,8 @@ pub(super) type Current = Arc<Mutex<Option<Arc<Release>>>>;
 struct Session {
     hello: Option<Value>,
     subs: BTreeMap<u32, Value>,
-    pending: BTreeSet<(u32, u64)>,
+    pending: BTreeSet<(u64, u64, u64)>,
+    local: BTreeSet<u64>,
     welcomes: usize,
     version: u64,
 }
@@ -37,6 +41,21 @@ fn number(value: &Value) -> Result<u32, Error> {
 
 fn send(socket: &Socket, codec: &Schema, frame: &Value) -> Result<(), Error> {
     socket.send(&encode(codec, frame)?)
+}
+
+fn stored_key(item: &Value) -> Option<(u64, u64, u64)> {
+    Some((
+        item["stream"]["t"].as_u64()?,
+        item["stream"]["n"].as_u64()?,
+        item["p"].as_u64()?,
+    ))
+}
+
+fn authentication_close(payload: &[u8]) -> bool {
+    let Some(&[high, low]) = payload.get(..2) else {
+        return false;
+    };
+    matches!(u16::from_be_bytes([high, low]), 1008 | 4401)
 }
 
 impl Session {
@@ -55,23 +74,35 @@ impl Session {
                 self.subs.insert(number(&values[0])?, frame);
             }
             Some("Unsubscribe") if self.hello.is_some() => {
-                self.subs.remove(&number(&values[0])?);
+                self.subs.remove(&number(&frame["value"])?);
             }
             Some("Call") if self.hello.is_some() => {
-                let stream = number(&values[0])?;
-                let p = values[1].as_u64().ok_or("missing call position")?;
+                let calls = values[0].as_array().ok_or("missing stored calls")?;
+                let local = values[1].as_array().ok_or("missing local calls")?;
                 if upstream.is_none() {
-                    return self.outcomes(
-                        codec,
-                        client,
-                        [json!({
-                            "stream": stream, "p": p,
-                            "outcome": {"tag":"Refused", "value":{"tag":"Overloaded"}},
-                        })],
-                    );
+                    let refused = json!({"tag":"Refused", "value":{"tag":"Overloaded"}});
+                    let stored = calls
+                        .iter()
+                        .map(
+                            |item| json!({"stream":item["stream"],"p":item["p"],"outcome":refused}),
+                        )
+                        .collect();
+                    let local = local
+                        .iter()
+                        .map(|item| json!({"id":item["id"],"outcome":refused}))
+                        .collect();
+                    return self.outcomes(codec, client, stored, local);
                 }
-                self.pending.insert((stream, p));
+                for call in calls {
+                    self.pending
+                        .insert(stored_key(call).ok_or("missing stored call position")?);
+                }
+                for call in local {
+                    self.local
+                        .insert(call["id"].as_u64().ok_or("missing local call id")?);
+                }
             }
+            Some("Window" | "Set" | "Send") if self.hello.is_some() => {}
             _ => return Err("unexpected frame from a development client".into()),
         }
         if let Some(upstream) = upstream {
@@ -88,8 +119,13 @@ impl Session {
                 self.version = values[0].as_u64().ok_or("missing batch version")?;
                 let index = if frame["tag"] == "Batch" { 3 } else { 1 };
                 for done in values[index].as_array().into_iter().flatten() {
-                    if let (Ok(stream), Some(p)) = (number(&done["stream"]), done["p"].as_u64()) {
-                        self.pending.remove(&(stream, p));
+                    if let Some(key) = stored_key(done) {
+                        self.pending.remove(&key);
+                    }
+                }
+                for done in values[index + 1].as_array().into_iter().flatten() {
+                    if let Some(id) = done["id"].as_u64() {
+                        self.local.remove(&id);
                     }
                 }
             }
@@ -104,25 +140,35 @@ impl Session {
         client.send(raw)
     }
 
-    fn outcomes<const N: usize>(
+    fn outcomes(
         &self,
         codec: &Schema,
         client: &Socket,
-        done: [Value; N],
+        done: Vec<Value>,
+        local: Vec<Value>,
     ) -> Result<(), Error> {
         send(
             client,
             codec,
-            &json!({"tag":"Batch", "values":[self.version, [], [], done.as_slice()]}),
+            &json!({"tag":"Batch", "values":[self.version, [], [], done, local]}),
         )
     }
 
     fn interrupted(&mut self, codec: &Schema, client: &Socket) -> Result<(), Error> {
-        for (stream, p) in std::mem::take(&mut self.pending) {
+        for (t, n, p) in std::mem::take(&mut self.pending) {
             self.outcomes(
                 codec,
                 client,
-                [json!({"stream":stream,"p":p,"outcome":{"tag":"InDoubt"}})],
+                vec![json!({"stream":{"t":t,"n":n},"p":p,"outcome":{"tag":"InDoubt"}})],
+                Vec::new(),
+            )?;
+        }
+        for id in std::mem::take(&mut self.local) {
+            self.outcomes(
+                codec,
+                client,
+                Vec::new(),
+                vec![json!({"id":id,"outcome":{"tag":"InDoubt"}})],
             )?;
         }
         Ok(())
@@ -166,13 +212,17 @@ impl Session {
             if let Some(entry) = candidates.next()
                 && candidates.next().is_none()
             {
-                *want = json!({"identity":hex::encode(&entry.identity),"args_fp":entry.args_fp,"result_fp":entry.result_fp});
+                want["identity"] = json!(hex::encode(&entry.identity));
+                want["result_fp"] = json!(entry.result_fp);
             }
         }
         let replies = 1 + wants.len();
         send(upstream, codec, &hello)?;
         for i in 0..replies {
-            let raw = upstream.incoming.recv_timeout(Duration::from_secs(5))?;
+            let Incoming::Binary(raw) = upstream.incoming.recv_timeout(Duration::from_secs(5))?
+            else {
+                return Err("Place closed while restoring a development session".into());
+            };
             let frame = decode(codec, &raw)?;
             let expected = if i == 0 { "Welcome" } else { "Placed" };
             if frame["tag"] != expected {
@@ -221,8 +271,11 @@ pub(super) fn serve(
         }
         if let Some(connected) = &upstream {
             match connected.incoming.try_recv() {
-                Ok(raw) => session.from_server(&codec, &raw, &client)?,
-                Err(TryRecvError::Disconnected) => {
+                Ok(Incoming::Binary(raw)) => session.from_server(&codec, &raw, &client)?,
+                Ok(Incoming::Close(payload)) if authentication_close(&payload) => {
+                    return client.close(&payload);
+                }
+                Ok(Incoming::Close(_)) | Err(TryRecvError::Disconnected) => {
                     drop(upstream.take());
                     session.interrupted(&codec, &client)?;
                 }
@@ -230,7 +283,10 @@ pub(super) fn serve(
             }
         }
         match client.incoming.recv_timeout(Duration::from_millis(10)) {
-            Ok(raw) => session.from_client(&codec, &raw, upstream.as_ref(), &client)?,
+            Ok(Incoming::Binary(raw)) => {
+                session.from_client(&codec, &raw, upstream.as_ref(), &client)?;
+            }
+            Ok(Incoming::Close(_)) => return Ok(()),
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
         }

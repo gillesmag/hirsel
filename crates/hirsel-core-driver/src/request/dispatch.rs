@@ -191,13 +191,23 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
                 .positional
                 .as_deref()
                 .ok_or("new requires a package directory")?;
-            let library = request.options.contains(&NewOption::Lib);
-            crate::cli::scaffold(Path::new(directory), library)?;
+            let template = match request.options.as_slice() {
+                [] => crate::cli::Scaffold::Application,
+                [NewOption::Lib] => crate::cli::Scaffold::Library,
+                [NewOption::Place] => crate::cli::Scaffold::Place,
+                _ => return Err("--lib and --place are mutually exclusive".into()),
+            };
+            crate::cli::scaffold(Path::new(directory), template)?;
+            let dependencies: &[_] = if template == crate::cli::Scaffold::Place {
+                &["jwtbind", "runner", "std", "store"]
+            } else {
+                &["std"]
+            };
             crate::fs::atomic_write(
                 &Path::new(directory).join("hirsel.lock"),
-                crate::package_lock::scaffold().as_bytes(),
+                crate::package_lock::scaffold(dependencies).as_bytes(),
             )?;
-            crate::cli_tools::print_scaffold_summary(directory, library);
+            crate::cli_tools::print_scaffold_summary(directory, template);
             conclude(Outcome::Exit(0))
         }
         Invocation::Fmt(request) => {

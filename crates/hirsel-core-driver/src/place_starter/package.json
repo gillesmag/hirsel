@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {"web": "npx --yes --package=typescript@5.9.3 tsc -p tsconfig.json"}
+}

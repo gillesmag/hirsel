@@ -83,6 +83,35 @@ hirsel test
 hirsel run
 ```
 
+### Start a Runner Place
+
+The Place starter includes a notes table, a live browser view, a local JWT
+issuer, and a simulated S3 bucket. With Node.js 22 or later installed, run:
+
+```sh
+hirsel new app --place
+cd app
+hirsel check
+hirsel test --test-timeout 300
+hirsel sdk ts . --output .bindings
+npm run web
+hirsel dev
+```
+
+Open the address printed by `hirsel dev`. In another terminal in the project
+directory, run `node login.mjs` and paste the token into the sign-in form. Sign
+in from a second tab to see notes update as you save them. Use the blob controls
+to upload and download a sample file. The notes persist in the dev Store. The
+simulated bucket starts empty each time the Place starts.
+
+For a private deployment, copy the built `web/` directory to the group workdir
+and set its paths and listener in `group.hcfg`. With the host context selected,
+run `hirsel deploy . --create group.hcfg --wait` and approve the creation and
+admission plans.
+Keep `.dev-issuer.jwk` private and local. The starter's listener and issuer are
+for local development. Configure your own issuer and object storage before
+using the Place publicly.
+
 See [docs/PRIMER.md](docs/PRIMER.md) for the language in one page,
 [docs/COOKBOOK.md](docs/COOKBOOK.md) for tested recipes, and
 [docs/building.md](docs/building.md) for CLI options, capabilities, recording/replay, and

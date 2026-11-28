@@ -1,5 +1,5 @@
 //! Each command selects its argument schema and the request it constructs.
-pub use crate::cli_tools::scaffold;
+pub use crate::cli_tools::{Scaffold, scaffold};
 
 #[path = "cli_requests.rs"]
 mod requests;
@@ -313,8 +313,8 @@ commands! {
         Compiler(CompilerOption), None:
             EmbedRuntime, ExecHelper, RecordingRuntime, ProfRuntime, ProfRecordingRuntime, ObservedRuntime, ObservedRecordingRuntime,
             Install, LinkKit, HELP, Json, Name, Runtime, Target, Store, Metrics, Image;
-    "new", "new <package-dir> [--lib]", "Create a runnable application or library with an example main.";
-        New(NewOption), One: HELP, Lib;
+    "new", "new <package-dir> [--lib | --place]", "Create a runnable application, library, or Runner Place.";
+        New(NewOption), One: HELP, Lib, Place;
     "env", "env [--json] [options]", "Report the compiler and selected installation, products and runtime.";
         Compiler(CompilerOption), None: HELP, Json, CoreProduct, Runtime, Target;
     "fmt", "fmt [--check] [--signatures|--data] <FILE|DIR|--stdin>", "Format a source file, a source directory, or standard input.";

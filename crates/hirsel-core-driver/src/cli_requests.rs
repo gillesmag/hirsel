@@ -263,6 +263,7 @@ pub enum TapeOption {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NewOption {
     Lib,
+    Place,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,0 +1,111 @@
+const MAX_BLOB: u64 = 4096u64
+
+const BLOB_JOB_BYTES: u64 = 4194304u64
+
+const BLOB_KEY: String = "sample"
+
+pub type Error: codec + send = Forbidden | Size | Unavailable
+
+// Both ends of the simulated connection use the same fixed SigV4 date.
+const ACCESS: String = "place-starter"
+
+pub type Endpoint: send {
+    net: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    key: Secret,
+}
+
+pub fn share(endpoint: Endpoint) -> Endpoint {
+    Endpoint(net: endpoint.net, clock: endpoint.clock, random: endpoint.random,
+        tasks: endpoint.tasks, key: secret.share(endpoint.key))
+}
+
+fn drive(take input: std.sim.world.World) waits {
+    let mut world = take input
+    std.sim.world.run(mut world)
+}
+
+pub fn start(random: Random, tasks: Tasks) -> (Endpoint, Task[std.sim.s3.Report], Task[()]) {
+    let address = Addr(ip: V4(0x7f000001u32), port: 8080u16)
+    let mut network = std.sim.net.new(std.sim.net.defaults())
+    let mut ips: List[Ip] = list.new()
+    list.push(mut ips, address.ip)
+    std.sim.net.resolve_as(mut network, "s3.test", take ips)
+    let mut material: Bytes = list.with_capacity(32u64)
+    host.random(random, mut material)
+    let key = result.unwrap(secret.seal(take material, "kdf"))
+    let day_key = result.unwrap(std.sigv4.scope_signing_key(key, "20130524", "us-east-1", "s3"))
+    let signing_key = result.unwrap(secret.narrow(day_key, "verify"))
+    let mut faults: List[std.sim.s3.Fault] = list.new()
+    list.push(mut faults, Clean)
+    let config = std.sim.s3.Config(address: address, cut: None, network: take network,
+        after_resolve: None, credential: "place-starter/20130524/us-east-1/s3/aws4_request",
+        signing_key: take signing_key, faults: take faults, holds: list.new(),
+        exists_status: 412u16, fragment_bytes: 4096u64, max_body: MAX_BLOB)
+    let (take world, clock) = std.sim.world.new(1u64, 0u64, 1369353600000u64)
+    let driver = task.spawn(tasks, bytes 65536u64, take world, drive)
+    let (take simulator, take server) = std.sim.s3.start_service(tasks, take config,
+        std.sim.world.plan(1u64), clock, 131072u64, 8388608u64)
+    (Endpoint(net: std.sim.s3.endpoint_network(simulator), clock: clock, random: random,
+        tasks: tasks, key: take key), take server, take driver)
+}
+
+fn client(endpoint: Endpoint) -> Result[std.object.Client, Error] waits {
+    let bucket = std.object.Bucket(endpoint: "http://s3.test:8080", aws_region: "us-east-1",
+        bucket: "starter", prefix: "demo", style: Path)
+    let credentials = cred.from_secret(ACCESS, secret.share(endpoint.key), "")
+    let deadline = clock.deadline_after_ms(host.mono_ns(endpoint.clock), 2000u64)
+    Ok(std.object.start(endpoint.net, endpoint.tasks, take bucket, take credentials, None, System,
+        endpoint.clock, endpoint.random, std.object.LaneConfig(requested_lanes: 1u64,
+        lane_bytes: 1048576u64), deadline) ?=> |_| Unavailable)
+}
+
+pub fn upload(grant: main.Grant, caller: runner.Caller, take payload: Bytes) -> Result[Result[(),
+    Error], Capacity] waits {
+    let Blob(endpoint) = view grant else {
+        return Ok(Error(Forbidden))
+    }
+    if !auth.can_edit(caller) {
+        return Ok(Error(Forbidden))
+    }
+    if list.len(payload) == 0u64 || list.len(payload) > MAX_BLOB {
+        return Ok(Error(Size))
+    }
+    let Ok(take opened) = client(endpoint) else {
+        return Ok(Error(Unavailable))
+    }
+    let mut objects = take opened
+    let deadline = std.object.deadline_after_ms(objects, 2000u64)
+    let (take saved, _) = std.object.store(mut objects, BLOB_KEY, take payload, deadline)
+    match take saved {
+        Ok(_) => Ok(Ok(())),
+        Error(_) => Ok(Error(Unavailable)),
+    }
+}
+
+pub fn download(grant: main.Grant, caller: runner.Caller, take _input: ()) -> Result[Result[Bytes,
+    Error], Capacity] waits {
+    let Blob(endpoint) = view grant else {
+        return Ok(Error(Forbidden))
+    }
+    if !auth.can_edit(caller) {
+        return Ok(Error(Forbidden))
+    }
+    let Ok(take opened) = client(endpoint) else {
+        return Ok(Error(Unavailable))
+    }
+    let mut objects = take opened
+    let deadline = std.object.deadline_after_ms(objects, 2000u64)
+    let (take found, take payload) = std.object.fetch(mut objects, BLOB_KEY, list.with_capacity(
+        MAX_BLOB), deadline)
+    match take found {
+        Ok(_) => Ok(Ok(take payload)),
+        Error(_) => Ok(Error(Unavailable)),
+    }
+}
+
+pub fn job_bytes() -> u64 {
+    BLOB_JOB_BYTES
+}
