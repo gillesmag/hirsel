@@ -723,6 +723,8 @@ const DATA_ROWS_CHUNKS: u64 = 1u64 << 62
 pub type DataRows: shareable + send {
     count_word: u64,
     first: Inline[format.DataOp, 2],
+    // Fetch locations follow the two inline operations while they keep their slots.
+    paths: Inline[Option[std.page_inline.RowPath], 2],
     rest: List[format.DataOp]
 }
 
@@ -731,7 +733,7 @@ pub fn new_data_rows() -> DataRows {
         format.DataOp(key: list.new(), value: None, trim: None, prior: None),
         format.DataOp(key: list.new(), value: None, trim: None, prior: None),
     ]
-    DataRows(count_word: 0, first: take first, rest: list.new())
+    DataRows(count_word: 0, first: take first, paths: [None, None], rest: list.new())
 }
 
 pub fn data_row_count(rows: DataRows) -> u64 {

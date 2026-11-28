@@ -155,3 +155,68 @@ pub fn write(mut raw: Bytes, key: Bytes, data: Bytes, fit: Fit) {
     put16(mut raw, value + 1, value_width)
     list.copy_from_slice(mut raw, value + 3, data)
 }
+
+/// A hint for a later inline edit. Zero selects the normal key search.
+pub opaque type RowPath: key {
+    slots: u64
+}
+
+/// Look up a resident row, retaining its descent in one word when it fits.
+/// Each 16-bit digit is one plus a child or leaf slot, root first at the low end.
+pub fn lookup_with_path(root: Arc[page.Page], key: Bytes) -> (Option[View[Bytes]],
+    RowPath) in root {
+    let image = page.image_of(root)
+    if let Some(slot) = page.descend(image, key) {
+        let Some(HotPage(kid)) = page.child_slot(root, slot) else {
+            fail("page: cold child requires a resolver")
+        }
+        let (found, path) = lookup_with_path(kid, key)
+        if path.slots == 0 || path.slots >> 48 != 0 {
+            return (found, RowPath(slots: 0))
+        }
+        return (found, RowPath(slots: (path.slots << 16) | (slot + 1)))
+    }
+    let (slot, hit) = page.search(image, key)
+    if hit {
+        (page.value_at(root, slot), RowPath(slots: slot + 1))
+    } else {
+        (None, RowPath(slots: 0))
+    }
+}
+
+pub type Location = NoLocation | Below(u64, bool, Option[RowPath]) | AtRow(u64, bool)
+
+/// Resolve one step of an inline edit in its collection map or row tree.
+pub fn locate(image: page.Image, collection: Bytes, key: Bytes, path: Option[RowPath]) -> Location {
+    if page.key_domain(image) == CollectionMap {
+        if let Some(slot) = page.descend(image, collection) {
+            return Below(slot, page.count(image) > 1, path)
+        }
+        let (slot, hit) = page.search(image, collection)
+        if hit {
+            return Below(slot, false, path)
+        }
+        return NoLocation
+    }
+    if let Some(held) = path {
+        if held.slots != 0 {
+            let slot = (held.slots & 65535) - 1
+            if page.level(image) != 0 {
+                let rest = held.slots >> 16
+                if rest == 0 {
+                    return NoLocation
+                }
+                return Below(slot, page.count(image) > 1, Some(RowPath(slots: rest)))
+            }
+            if page.leaf_key_matches(image, slot, key) {
+                return AtRow(slot, true)
+            }
+            return NoLocation
+        }
+    }
+    if let Some(slot) = page.descend(image, key) {
+        return Below(slot, page.count(image) > 1, None)
+    }
+    let (slot, hit) = page.search(image, key)
+    AtRow(slot, hit)
+}

@@ -3745,8 +3745,10 @@ pub fn inline_plan(slot: u64) -> InlinePlan {
         capacity: 0, buffer: None, shadow: None)
 }
 
+/// Plan an edit, optionally reusing the collection-relative descent from its fetch.
 pub fn plan_inline_row(mut plan: InlinePlan, root: Arc[Page], collection: Bytes, key: Bytes,
-    data: Bytes, inline: u64, row: u64, batch: bool, sibling: bool, mut charge_bytes: u64) -> bool {
+    data: Bytes, inline: u64, row: u64, batch: bool, sibling: bool, path: Option[
+    page_inline.RowPath], mut charge_bytes: u64) -> bool {
     let image = image_of(root)
     let map_page = key_domain(image) == CollectionMap
     let fresh = list.len(plan.children) == 0 && list.len(plan.rows) == 0
@@ -3770,38 +3772,25 @@ pub fn plan_inline_row(mut plan: InlinePlan, root: Arc[Page], collection: Bytes,
             }
         }
     }
-    let sought = if map_page {
-        view collection
-    } else {
-        view key
-    }
-    let edge = if let Some(slot) = descend(image, sought) {
-        Some((slot, count(image) > 1))
-    } else if map_page {
-        let (slot, hit) = search(image, collection)
-        if !hit {
-            return false
-        }
-        Some((slot, false))
-    } else {
-        None
-    }
-    if let Some((slot, siblings)) = edge {
-        let Some(HotPage(kid)) = child_slot(root, slot) else {
-            return false
-        }
-        let n = list.len(plan.children)
-        if n == 0 || plan.children[n - 1].slot != slot {
-            list.push(mut plan.children, inline_plan(slot))
-        }
-        let last = list.len(plan.children) - 1
-        return plan_inline_row(mut plan.children[last], kid, collection, key, data, inline, row,
-            batch, siblings, mut charge_bytes)
+    let (slot, hit) = match page_inline.locate(image, collection, key, path) {
+        NoLocation => return false,
+        Below(slot, siblings, remaining) => {
+            let Some(HotPage(kid)) = child_slot(root, slot) else {
+                return false
+            }
+            let n = list.len(plan.children)
+            if n == 0 || plan.children[n - 1].slot != slot {
+                list.push(mut plan.children, inline_plan(slot))
+            }
+            let last = list.len(plan.children) - 1
+            return plan_inline_row(mut plan.children[last], kid, collection, key, data, inline, row,
+                batch, siblings, remaining, mut charge_bytes)
+        },
+        AtRow(slot, hit) => (slot, hit),
     }
     if root.loose || list.len(data) > inline {
         return false
     }
-    let (slot, hit) = search(image, key)
     let previous = if hit {
         entry_at(image, slot)
     } else {
@@ -4020,6 +4009,11 @@ pub type CursorRow: send {
     key: Bytes,
     value: Arc[Bytes],
     collection: Option[Arc[Page]]
+}
+
+/// Whether this leaf holds the full encoded key at the given slot.
+pub fn leaf_key_matches(image: Image, slot: u64, key: Bytes) -> bool {
+    level(image) == 0 && slot < count(image) && compare_leaf_key(image, slot, key) == Equal
 }
 
 fn compare_leaf_key(image: Image, slot: u64, key: Bytes) -> Order {

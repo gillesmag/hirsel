@@ -12,7 +12,8 @@ fn inline_rows(tree: pages.PageTree, rows: pages.DataRows, order: format.DataOrd
     let mut end = 0u64
     let mut batch = false
     for i in 0u64 .. count {
-        let row = pager.ordered_row(rows, order, i)
+        let slot = pager.ordered_slot(order, i)
+        let row = pages.data_row(rows, slot)
         let Some(raw) = view row.value else {
             return false
         }
@@ -41,8 +42,13 @@ fn inline_rows(tree: pages.PageTree, rows: pages.DataRows, order: format.DataOrd
             }
             batch = end > i + 1
         }
+        let path = if slot < 2 {
+            rows.paths[slot]
+        } else {
+            None
+        }
         if !std.page.plan_inline_row(mut node, tree.root, collection, list.slice(row.key, prefix,
-            list.len(row.key)), format.staged_bytes(raw), tree.inline, i, batch, false,
+            list.len(row.key)), format.staged_bytes(raw), tree.inline, i, batch, false, path,
             mut charge_bytes) {
             return false
         }

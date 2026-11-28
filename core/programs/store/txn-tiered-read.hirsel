@@ -1,8 +1,9 @@
 // The base prior and write height found by a fetch of a resident table row.
 type FetchedRow {
     stamp: u64,
-    height: u64,
+    path: std.page_inline.RowPath,
     charge: u64,
+    height: u32,
     prior: u32
 }
 
@@ -20,24 +21,26 @@ fn fetch_base[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -
         4)) else {
         return Ok(None)
     }
-    if pages.collection_descriptor(descriptor).kind == CellCollection {
+    let kind = pages.collection_descriptor(descriptor).kind
+    if kind == CellCollection {
         return Ok(pages.get_page_row(tree, key))
     }
-    let value = std.page.lookup(root, list.slice(key, 4, list.len(key)))
+    let inner = list.slice(key, 4, list.len(key))
     if let Some(cache) = view tx.fetched {
-        let kind = pages.collection_descriptor(descriptor).kind
         if kind == TableCollection || kind == IndexCollection {
-            let row = FetchedRow(stamp: pages.tree_stamp(tree), height: tree_height(tree) +
-                int.widen(std.page.level(std.page.image_of(root))) + 1, charge: match value {
+            let (value, path) = std.page_inline.lookup_with_path(root, inner)
+            let height = tree_height(tree) + int.widen(std.page.level(std.page.image_of(root))) + 1
+            let row = FetchedRow(stamp: pages.tree_stamp(tree), path, charge: match value {
                 Some(raw) => entry(key, raw),
                 None => 0u64,
-            }, prior: format.stored_prior(value))
+            }, height: int.truncate(height), prior: format.stored_prior(value))
             let mut entries = cell.replace(cache, map.new())
             map.insert(mut entries, types.copied(key)?, take row)
             cell.set(cache, take entries)
+            return Ok(value)
         }
     }
-    Ok(value)
+    Ok(std.page.lookup(root, inner))
 }
 
 fn tx_page_row[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -> Result[Option[

@@ -475,10 +475,17 @@ pub fn put_frame[Event: inert + shareable + send](tx: TxState[Event], key: Bytes
 pub fn apply_put[Event: inert + shareable + send](mut tx: TxState[Event], take p: Bytes,
     take val: Bytes, tail: bool) -> Result[(), types.Failure] {
     let charge = memory_data_charge(tx, p, val)
-    let (old_charge, height, prior) = put_charge(mut tx, p)?
+    let (old_charge, height, prior, path) = put_charge(mut tx, p)?
     let _ = reserve_ids(mut tx, height)?
     let value = pages.stage_value(take val, tx_roots(tx).collections.inline)
     let (slot_order, replaced) = save_table_op(mut tx, take p, Some(take value), prior)?
+    let slot = match replaced {
+        Some(existing) => existing,
+        None => pages.data_row_count(tx.ops.rows) - 1,
+    }
+    if slot < 2 {
+        tx.ops.rows.paths[slot] = path
+    }
     mark_tx_view_slot(tx.view_tree, list.len(tx.below), replaced)
     if tail {
         tx.frame_tail = slot_order
@@ -506,7 +513,7 @@ pub fn stage_chunk[Event: inert + shareable + send](mut tx: TxState[Event], take
     list.put_word_le(mut stored, width)
     list.append(mut stored, chunk)
     let charge = memory_data_charge(tx, key, stored)
-    let (old_charge, height, prior) = put_charge(mut tx, key)?
+    let (old_charge, height, prior, _) = put_charge(mut tx, key)?
     let _ = reserve_ids(mut tx, height)?
     let (slot, replaced) = save_table_op(mut tx, take key, Some(PendingChunk(arc.new(take stored))),
         prior)?
@@ -556,7 +563,7 @@ fn cached_write_height[Event: inert + shareable + send](tx: TxState[Event], held
 }
 
 fn put_charge[Event: inert + shareable + send](mut tx: TxState[Event], key: Bytes) -> Result[(u64,
-    u64, Option[u32]), types.Failure] {
+    u64, Option[u32], Option[std.page_inline.RowPath]), types.Failure] {
     if let Some(_) = tx.attempt {
         let previous = transaction_row(tx, key)?
         let height = transaction_write_height(tx, key)?
@@ -568,7 +575,7 @@ fn put_charge[Event: inert + shareable + send](mut tx: TxState[Event], key: Byte
             0u64
         } else {
             charge
-        }, height, None))
+        }, height, None, None))
     }
     if let Some(cache) = view tx.fetched {
         let mut entries = cell.replace(cache, map.new())
@@ -587,7 +594,7 @@ fn put_charge[Event: inert + shareable + send](mut tx: TxState[Event], key: Byte
                     0u64
                 } else {
                     charge
-                }, row.height, prior))
+                }, int.widen(row.height), prior, Some(row.path)))
             }
         }
     }
@@ -621,7 +628,7 @@ fn put_charge[Event: inert + shareable + send](mut tx: TxState[Event], key: Byte
     } else {
         previous
     }
-    Ok((old, cached_write_height(tx, held), prior))
+    Ok((old, cached_write_height(tx, held), prior, None))
 }
 
 fn row_refund[Event: inert + shareable + send](tx: TxState[Event], key: Bytes, value: Bytes) ->

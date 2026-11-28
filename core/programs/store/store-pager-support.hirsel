@@ -177,12 +177,15 @@ fn write_frame(mut out: Bytes, store: types.StoreKey, branch: u32, version: u64,
 
 pub fn ordered_row(ops: pages.DataRows, order: format.DataOrder, slot_order: u64) -> View[
     format.DataOp] in ops {
-    let slot = match order {
+    pages.data_row(ops, ordered_slot(order, slot_order))
+}
+
+pub fn ordered_slot(order: format.DataOrder, slot_order: u64) -> u64 {
+    match order {
         InOrder => slot_order,
         ReversePair => 1 - slot_order,
         SortedSlots(slots) => slots[slot_order],
     }
-    pages.data_row(ops, slot)
 }
 
 fn encode_data_ops(mut payload: Bytes, base: Option[View[pages.PageTree]], prior_stamp: Option[u64],
