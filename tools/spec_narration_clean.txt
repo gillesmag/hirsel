@@ -1,3 +1,4 @@
+core/programs/store/STORE-SPEC.md
 docs/spec/budgets.md
 docs/spec/capabilities.md
 docs/spec/compute.md

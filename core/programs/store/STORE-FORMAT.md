@@ -25,10 +25,9 @@ All integers are little-endian unless marked BE. "str" means a u16 length follow
 - So a frame is valid only in the one place its writer put it: a copy from another store, another file or another offset fails its check.
 - Copy-forward (§3.5) recomputes the check of each node it moves.
 
-**Why xxh3-64** (E1, ruled 2026-11-16):
+**Checksum.**
 - xxh3-64 is fast on short inputs. The frame check hashes the file identity, role, sequence, and frame offset with the header and payload so it detects misplaced frames.
-- It is 64 bits.
-- It is the checksum of the compiler store and the tape, so the project has one checksum.
+- - It is the checksum of the compiler store and the tape, so the project has one checksum.
 - Detection is probabilistic: about 2⁻⁶⁴ per damaged frame (E4).
 - It is library code: `std.check` (E7), not a core operation.
 
@@ -72,52 +71,52 @@ All integers are little-endian unless marked BE. "str" means a u16 length follow
 
 ### Directory recovery and installation (AP21)
 
-**AP21. Open: validate the format-3 graph, then resolve live edges by location (B3, M3, S6, S7, T12; built).** A parsed MANIFEST and the pages decoded from its files are a **validated inventory and live graph** only after steps 0–4. Every consumer takes that validated value or a projection of it, never the raw MANIFEST fields:
+**AP21. Validate the selected graph and resolve live edges by location.** A parsed MANIFEST and the pages decoded from its files are a **validated inventory and live graph** only after steps 0–4. Every consumer takes that validated value or a projection of it, never the raw MANIFEST fields:
 - writer open, which builds the trees and the location table from it (step 5);
 - a follower, which attaches the holder roots for entry replay, with packs resolved through the checkpoint's LOCATE rows (§12.2, §12.5);
-- cleanup's retirement, which removes a pack only if it is a seq of the validated R that no lease holds, after O1 has selected the MANIFEST;
+- cleanup's retirement, which removes only files in the AP21 step 7 removal set after O1 has selected the MANIFEST;
 - an install's pre-activation check (§11.1 T10), which runs steps 0–4 over the private packs it wrote and the prospective MANIFEST, before the rename and before activation, with NEW's limits, taking the installed generation's packs as settled (below);
-- the prepare opener (§3.5a), which runs steps 0–4 over the EXPORT's captured MANIFEST and packs before it replays the export prefix, and removes nothing (v2.40 C-7).
+- the prepare opener (§3.5a), which runs steps 0–4 over the EXPORT's captured MANIFEST and packs before it replays the export prefix, and removes nothing.
 
 `std.page.decode` checks one payload. Location, frame identity and class belong to this procedure. The opening task runs it before the writer serves any call, so the paused writer starts from the validated value and keeps it current only through its own cuts (AP16). No reserve, plan or hand-off state is built.
-0. **Resolve the two lists and validate their files first (N8, S6, S7).**
-   - **Bound each read before making it (v2.40 C-7).** For each PagePtr a list read follows, first require `len` ≤ 8,384, and require `offset` + 16 + `len` ≤ the file's length by checked u64 arithmetic (`Corrupt(Malformed)` otherwise). Only after the read do AP20's five checks confirm the target, and the streamed PAGE-head confirmation (T12, below) still follows.
+0. **Resolve the metadata trees and validate their packs.**
+   - **Bound each read before making it.** For each PagePtr a list read follows, first require `len` ≤ 8,384, and require `offset` + 16 + `len` ≤ the file's length by checked u64 arithmetic (`Corrupt(Malformed)` otherwise). Only after the read do AP20's five checks confirm the target, and the streamed PAGE-head confirmation (T12, below) still follows.
    - Resolve the `packs` root by exact location with AP20's five checks, reading only that frame (16 + `len` bytes at `offset`), and require its stamp below `next_stamp`. Decode the page (AP3), apply the order rule, and follow its branch edges the same way. Each read is one PAGE frame, at most 16 + 8,384 = 8,400 bytes (8,384 is the payload limit).
    - Check every row's shape (AP14) and strict seq order within each list, across leaves as within one.
-   - Let L be the listed seqs and C the distinct class-2 seqs the pack list reaches. Require L and C disjoint, and every seq of L ∪ C below `next_pack` (`Corrupt(Malformed)` otherwise). This happens before any removal and after O1 has selected this MANIFEST.
+   - Let L be the listed seqs and C the distinct class-2 seqs the metadata roots reach. Require L and C disjoint, and every seq of L ∪ C below `next_pack` (`Corrupt(Malformed)` otherwise). This happens before any removal and after O1 has selected this MANIFEST.
    - **The file then confirms the pointer reads (T12).** Each reached list page enters, by stamp, the one reached-stamp table that step 3 also uses for data pages. A stamp reached at two locations, in either graph or across them, is `Corrupt(Malformed)`, and one location reached twice is marked once (each list keeps its own strict row-order traversal). The table's entries are grouped by file and sorted by offset.
    - Then stream each pack of C once, front to back, through a fixed 65,536-byte chunk buffer, with the checksum state carried across chunks. Check its HEADER and every frame as step 2 checks a listed pack's: retired kinds, wrong-class kinds, unknown MUST, stamps below `next_stamp`, and §2.7's extension limits, `UNKNOWN_LIMIT` per frame and `UNKNOWN_ROOM` per file, so a skippable extension larger than one PAGE read is still checked in chunks. Record each PAGE head's offset, and merge those offsets with the file's reached offsets: every reached offset must be a PAGE head that the stream visited (`Corrupt(Malformed)` otherwise).
    - Sum the file's PAGE payload bytes, which is its `bytes` for selection (AP16). Only reached pages are decoded.
-1. Read each listed pack whole, bounded at 72 + `frames` × (16 + the class's payload limit: 8,384 for class 0, 16,711,688 for class 1) + `UNKNOWN_ROOM`, by checked arithmetic (V2). Check its HEADER.
+1. For each Memory pack read the whole file. Section 13.7 governs Tiered packs. Bound a Memory read at 72 + `frames` × (16 + the class's payload limit: 8,384 for class 0, 16,711,688 for class 1) + `UNKNOWN_ROOM`, by checked arithmetic (V2). Check its HEADER.
 2. Frame-check every frame. Refuse a retired kind (`Unsupported`) and a wrong-class kind (`Corrupt(Kind)`). For every PAGE and BLOB frame, read its stamp and require it below `next_stamp` (`Corrupt(Malformed)`), whether or not the frame is live. Index the frames by offset. Check `frames` and `bytes` (AP14).
 3. Resolve each MANIFEST root by its PagePtr, by exact location, with AP20's five checks. Decode that page (AP3) and resolve its owning edges the same way: branch children, map-leaf collection roots, and BlobRefs (AP8). Apply the order rule to each page edge (AP20). A page reached twice by one location is one page, shared. A stamp reached at two locations, in the data graph or across it and the list graph (step 0's table), is `Corrupt(Malformed)`.
 4. Frames not reached are dead. They are never decoded beyond step 2, and their edges are never followed, so a dead frame may repeat a live stamp or name a retired pack.
-5. Build the `Arc[Page]` values children first, then attach every branch and pin root. Then rebuild the location table and the pack inventory from the validated graph (AP16): one record per reached stamp, the `live` and `bytes` of each pack of L and C, and R as the historical retirement set where applicable. Then replay the journal (§3.4, in the order below).
-**Open order (AP21, Format 15 amendment to §3.4).** The steps run in this order. A failure ends the open, and nothing that comes after the failing step runs:
-0. **Options.** Apply §3.4 step 0 before LOCK. Step 2 resolves the frame limit for the journal floor.
-1. **Lock**, as built.
+5. Build the `Arc[Page]` values children first, then attach every branch and pin root. Then rebuild the location table and the pack inventory from the validated graph (AP16): one record per reached stamp, the `live` and `bytes` of each pack of L and C, and the carried removals defined by AP16 when applicable. Then replay the journal (§3.4, in the order below).
+**Open order (AP21, §3.4).** The steps run in this order. A failure ends the open, and nothing that comes after the failing step runs:
+0. **Options.** Apply §3.4 step 0 and AP1’s first HEADER check for an existing Directory Store before LOCK. Step 2 resolves the frame limit for the journal floor.
+1. **Lock.** Acquire the Directory writer lock (§3.4 step 1).
 2. **MANIFEST.** For genesis, check AP15's floor using AP4a's selected frame limit before writing AP14's fields. Otherwise read `MANIFEST`. A payload over `MANIFEST_LIMIT` is refused before it is decoded. Decode the HEADER, the MANIFEST and any FENCE. A requirement the opener does not support ends the open here. Resolve AP4a's recorded limits and check AP15's floor before O1 or cleanup.
-3. **O1**, as built (§3.4 step 2b).
+3. **O1.** Sync the selected directory entry (§3.4 step 2b).
 4. **Validate.** AP21 steps 0–4 over the selected MANIFEST and its files. A failure is `Corrupt`, `Dangling` or `Unsupported`, and nothing has been removed.
 5. **Rebuild.** AP21 graph step 5, from the selected MANIFEST. Keep temporary allocation and inventory private.
 6. **Journal.** Run §3.4 step 5's bounded segment scan and replay in order, with the segment fences, END, successor `prev_end` and torn-tail decision unchanged. Collect J (§3.5) from each accepted COMMIT. Validate its direct references before accepting the recovered state. A bad or missing pack behind a valid frame fails recovery, even beyond END. It cannot turn that frame into a torn tail. D6 concerns damage to the journal frame itself. U is the saturating sum of the admitted event lengths.
-7. **Cleanup, from the validated base and replay prefix** (H2, Format 15). A bound Directory first includes the durable receipts of §15.7 in this inventory and follows its segment rule. An unbound Directory removes:
+7. **Cleanup, from the validated base and replay prefix** (H2). A bound Directory first includes the durable receipts of §15.7 in this inventory and follows its segment rule. An unbound Directory removes:
    - `MANIFEST.tmp`;
-   - every dead or temporary pack file found by streaming the store directory (`host.entries` / `host.next_entries`) in O(1) memory (a 1,024-byte entry buffer and a 64-entry sorted batch, closing `HostEntries` before unlinking each batch): every canonical `p-<seq>.tmp` (seq ≥ 1) and every canonical `p-<seq>` (seq ≥ 1) not in the validated positive inventory L ∪ C ∪ J (skipping directories, symlinks and non-canonical names). Because a normal open holds no lease, this reclaims step-6 crash orphans, formerly leased carried packs, and non-contiguous leftovers at or above `next_pack` in one pass;
+   - every dead or temporary pack file found by streaming the store directory (`host.entries` / `host.next_entries`) in O(1) memory (a 1,024-byte entry buffer and a 64-entry sorted batch, closing `HostEntries` before unlinking each batch): every canonical `p-<seq>.tmp` (seq ≥ 1) and every canonical `p-<seq>` (seq ≥ 1) not in the validated positive inventory L ∪ C ∪ J (skipping directories, symlinks and non-canonical names). Because a normal open holds no lease, this reclaims step-6 crash orphans, carried packs whose leases have ended, and non-contiguous leftovers at or above `next_pack` in one pass;
    - the segments [`prev_first`, `first_live`) with their `.end` files.
 
-   NotFound is ignored, and any other failure (including a directory-listing `IoError`) is `Io(e)`, as built. The open starts with an empty carried set and with no deferred segment d (AP16).
+   NotFound is ignored, and any other failure (including a directory-listing `IoError`) is `Io(e)`. The open starts with an empty carried set and with no deferred segment d (AP16).
 8. **Account.** Recover the exact logical account. Existing resident rows retain their grants under AP15 **Open**, including when their total exceeds the writer's new limit.
-9. **Rotate**, as built (§3.4 step 8). Set `since` = 0 (AP15).
-10. **Streams**, as built.
-11. **Tasks.** Spawn the journal task alone. There is no checkpoint task (AP16).
+9. **Rotate** under §3.4 step 8. Set `since` = 0 (AP15).
+10. **Streams.** Recover stream state under §3.4 step 9.
+11. **Tasks.** Start the journal worker. AP16 assigns cuts to the writer.
 
 Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsupported`), a capacity refusal (`Full(cause)`), and an I/O failure (`Io(e)`).
 - **The prepare opener (§3.5a)** runs steps 0–4 of AP21 over the EXPORT's captured MANIFEST and packs, with the opener's own limits, before it replays the export prefix. It removes nothing from any directory. A validation failure there is the prepare's `Store(e)`, with e AP21's error.
 - **NEW's private output** is validated by T10's step 2 (§11.1) and AP16 step 4: AP21 steps 0–4 run over the packs the install wrote and over the prospective MANIFEST, before the rename.
-- **Settled packs at a cut (v2.131, store-catchup-pause-2758).** The install's check reads only the packs its cut wrote, the seqs at or above the installed `next_pack` (a cut writes no lower seq, §2.6). In Format 15 a previously journal-only pack adopted by this cut counts as new for prepublication validation. Only an exact, already listed installed pack qualifies for its class’s **settled** check; an allocator watermark alone cannot settle a pack. Step 0 still runs in full: every list tree and every class-2 file. For a settled pack, steps 1–2 read no file: its `packs` row in the prospective MANIFEST must equal the installed inventory's row for that seq in `class`, `frames`, `payload_bytes` and `index`, else `Corrupt(Malformed)`. In step 3, an edge into a settled pack ends the descent: the pack must be listed with the edge's class (0 for a page, 1 for a blob), else `Corrupt(Malformed)`, and the installed record map must hold the stamp, else `Dangling`, at exactly the edge's place (pack, offset, length, checksum and stamp; a blob's length is 8 + `len`), else `Corrupt(Checksum)`.
+- **Settled packs at a cut.** The install's check reads only the packs its cut wrote, the seqs at or above the installed `next_pack` (a cut writes no lower seq, §2.6). A journal-only pack adopted by this cut counts as new for prepublication validation. Only an exact, already listed installed pack qualifies for its class’s **settled** check; an allocator watermark alone cannot settle a pack. Step 0 still runs in full: every list tree and every class-2 file. For a settled pack, steps 1–2 read no file: its `packs` row in the prospective MANIFEST must equal the installed inventory's row for that seq in `class`, `frames`, `payload_bytes` and `index`, else `Corrupt(Malformed)`. In step 3, an edge into a settled pack ends the descent: the pack must be listed with the edge's class (0 for a page, 1 for a blob), else `Corrupt(Malformed)`, and the installed record map must hold the stamp, else `Dangling`, at exactly the edge's place (pack, offset, length, checksum and stamp; a blob's length is 8 + `len`), else `Corrupt(Checksum)`.
   - **What it proves.** The record map holds exactly the frames the installed generation reaches, at their locations (AP16), and packs are immutable once listed. So every frame NEW reaches in a settled pack is a frame the installed generation reaches at the same place, and the bytes below it are the installed generation's bytes. Every frame the cut wrote is read and checked in full, with its edges into settled packs matched to the record map. So the install adds no byte to what an open reaches that this check has not read: a fault NEW could meet in a settled pack is a fault the installed generation already has. Such a fault is not the install's to find. Open never takes settled packs (it passes no installed generation), so its full AP21 still refuses the store at that frame (L-IX catch-up's damaged case).
-  - **Cuts under an export lease (v2.133).** On a Directory store, every cut made while an export lease is held runs this same check, without target limits, over the packs it wrote before its MANIFEST rename: the import pin's cuts (`keep_import`'s and each `apply_round`'s, which need the lease) and every other cut, plain checkpoints included. The installed generation includes the import pin (§3.5a "The kept import"), so its packs are settled like main's. A checkpoint writes main's dirty pages and, when it relocates a sparse pack's members whatever holds them (§2.6), import frames too, so the import pin's cuts alone would not cover the packs an install settles. With every leased cut checked, every class-0 or class-1 pack written after the export copy was read back once by the cut that wrote it, while OLD serves; packs that existed at the copy were read by the prepare opener's full walk. The export copy itself is the reason for the lease condition: a cut with no lease is not walked, and its packs are read at the next open. A refused check is a cut that did not publish: the store stays open and its next cut writes the same pack seqs through `.tmp` and rename. What this leaves open is a pack that changes on disk after its one read; open's full AP21 still finds it (L-IX catch-up's settled case). An objects@1 writer's cut runs neither this check nor the install's, so this paragraph is about Directory stores.
+  - **Cuts under an export lease.** On a Directory store, every cut made while an export lease is held runs this same check, without target limits, over the packs it wrote before its MANIFEST rename: the import pin's cuts (`keep_import`'s and each `apply_round`'s, which need the lease) and every other cut, plain checkpoints included. The installed generation includes the import pin (§3.5a "The kept import"), so its packs are settled like main's. A checkpoint writes main's dirty pages and, when it relocates a sparse pack's members whatever holds them (§2.6), import frames too, so the import pin's cuts alone would not cover the packs an install settles. With every leased cut checked, every class-0 or class-1 pack written after the export copy was read back once by the cut that wrote it, while OLD serves; packs that existed at the copy were read by the prepare opener's full walk. The export copy itself is the reason for the lease condition: a cut with no lease is not walked, and its packs are read at the next open. A refused check is a cut that did not publish: the store stays open and its next cut writes the same pack seqs through `.tmp` and rename. What this leaves open is a pack that changes on disk after its one read; open's full AP21 still finds it (L-IX catch-up's settled case). An objects@1 writer's cut runs neither this check nor the install's, so this paragraph is about Directory stores.
   - **Cost.** The check is linear in the cut's output and the list trees, not in the store. A catch-up install that writes a few MiB checks a few MiB.
 
 <a id="directory-files"></a>
@@ -139,7 +138,7 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 |---|---|---|---|
 | 0 | 8 | magic | `HIRSTORE`, else `Header` |
 | 8 | 4 | format u32 | the format word in §11.1 AP1 |
-| 12 | 1 | role u8 | 1 manifest, 2 journal segment (and an objects@1 entry), 3 pack, 4 end file, 7 the objects@1 `head` (v2.46), 8 an objects@1 locator chunk (v2.47); must match the file's or object's name |
+| 12 | 1 | role u8 | 1 manifest, 2 journal segment (and an objects@1 entry), 3 pack, 4 end file, 7 the objects@1 `head`, 8 an objects@1 locator chunk; must match the file's or object's name |
 | 13 | 1 | authority u8 | 0 = log (unchanged for every existing directory store), 1 = objects, 2 = sim (§12.1), the same in every file of the store; a memory store writes no file. 3–255 are `Unsupported` |
 | 14 | 2 | zero | |
 | 16 | 16 | identity | equal to the manifest's, else `Header` (a file from another store) |
@@ -156,7 +155,7 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 | branch | u32 |
 | version | u64: must equal the branch head + 1 during replay, else `Gap(version)` |
 | at | u64 milliseconds |
-| sections | u8 count, 1–4; each section is: tag u8, strictly ascending (the catalog never appears). Tags 0 (data) and 1 (streams) are ops u32, then ops. Tag 2 is the stream control row (format 6, below) and tag 3 the keyed edits ([HTTP K-4](../../../docs/spec/http.md#k-4-the-store-control-extension)). No section carries a call (AP1a). |
+| sections | u8 count, 1–4; each section is: tag u8, strictly ascending (the catalog never appears). Tags 0 (data) and 1 (streams) are ops u32, then ops. Tag 2 is the stream control row and tag 3 the keyed edits ([HTTP K-4](../../../docs/spec/http.md#k-4-the-store-control-extension)). No section carries a call (AP1a). |
 | op | tag u8 (1 put, 2 delete), key bytes, value bytes only when tag = 1 |
 
 <a id="end-fields"></a>
@@ -186,15 +185,15 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 |---|---|---|---|
 | 0 | 4 | attempt count u32 | 16 |
 | 4 | 16 | attempt | |
-| 20 | 8 | store_hi u64 | as built (the PREPARED HEADER's store) |
-| 28 | 8 | store_lo u64 | as built |
+| 20 | 8 | store_hi u64 | High half of the PREPARED HEADER's StoreId |
+| 28 | 8 | store_lo u64 | Low half of that StoreId |
 | 36 | 8 | opened u64 | the HEADER's seq |
 | 44 | 4 | branch u32 | 0 |
-| 48 | 8 | head u64 | as built |
+| 48 | 8 | head u64 | |
 | 56 | 4 | next_table u32 | non-zero |
-| 60 | 8 | activation u64 | as built |
-| 68 | 8 | terminal u64 | as built |
-| 76 | 8 | end u64 | as built |
+| 60 | 8 | activation u64 | |
+| 68 | 8 | terminal u64 | |
+| 76 | 8 | end u64 | |
 | 84 | 4 | describe count u32 | d ≥ 1 |
 | 88 | d | describe | |
 | 88 + d | 4 | release count u32 | 32 |
@@ -205,7 +204,7 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 | 168 + d | 8 | pack_bytes u64 | NEW's |
 | 176 + d | 8 | checkpoint_bytes u64 | NEW's |
 | 184 + d | 8 | journal_limit u64 | NEW's |
-| 192 + d | 4 or 28 | limits | v2.141 (AP4a): u32 tag 0 for `None` (NEW adopts the store's recorded limits), or u32 tag 1 then frame, value and meta u64. Install refuses `Some(l)` unequal to the installing store's limits as `LimitsDiffer` |
+| 192 + d | 4 or 28 | limits | AP4a uses u32 tag 0 for `None` (NEW adopts the store's recorded limits), or u32 tag 1 then frame, value and meta u64. Install refuses `Some(l)` unequal to the installing store's limits as `LimitsDiffer` |
 | 196 + d + q | 4 | next_table u32 | ≥ `base.next_table`; q is 0 for `None`, 24 for `Some` |
 | 200 + d + q | 8 | changes u64 | the 0x0082 frame count |
 | 208 + d + q | 8 | ranges u64 | the 0x0083 frame count |
@@ -264,6 +263,7 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 | parent | u32 | names a live branch |
 | forked_at | u64 | equals the parent's head version at this point of replay |
 | name | str, 0–255 bytes | no live branch has this name |
+| watermark | u64 | Nonzero. Raise the stamp counter to at least this value (§13.1). |
 
 <a id="tiered-pack-index"></a>
 
@@ -272,10 +272,10 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 | Field | Size | Rule |
 |---|---|---|
 | offset | u64 | the frame head's offset; strictly increasing across the pack's rows |
-| len | u32 | the payload length (AP20 `len`): `PagePtr.len` for a PAGE, and 8 + `BlobRef.len` for a BLOB, whose payload is the blob's stamp u64 followed by the value (AP8; v2.59) |
+| len | u32 | the payload length (AP20 `len`): `PagePtr.len` for a PAGE, and 8 + `BlobRef.len` for a BLOB, whose payload is the blob's stamp u64 followed by the value  |
 | kind | u8 | PAGE or BLOB |
 | collection | u32 | the owning collection's id |
-| stamp | u64 | a PAGE's header stamp; for a BLOB, the blob's own stamp, the first 8 bytes of its payload, which its BlobRef also carries (AP8; v2.59, astra 1990 #10) |
+| stamp | u64 | a PAGE's header stamp; for a BLOB, the blob's own stamp, the first 8 bytes of its payload, which its BlobRef also carries  |
 | shared | u16 | bytes of the previous row's key shared by this row's key; 0 on each frame's first row |
 | suffix | u16 + bytes | the rest of the key |
 
@@ -283,9 +283,9 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 
 ## Bucket object names and frames (§12.2)
 
-**Every objects@1 object is a format-3 file (AP1).**
+**Every objects@1 object uses the AP1 format.**
 - Its HEADER carries `authority` 1 and its creating `epoch`, which is non-zero only on objects@1.
-- Frame checks keep §2.1's 33-byte binding unchanged: `identity ‖ role ‖ seq ‖ offset`, with `seq` the HEADER's (a position, generation or pack seq). **The binding never contains an object name, so it is not circular** (Astra #1, Fable F8).
+- Frame checks keep §2.1's 33-byte binding unchanged: `identity ‖ role ‖ seq ‖ offset`, with `seq` the HEADER's (a position, generation or pack seq). **The binding never contains an object name, so it is not circular**.
 - An object's **digest** is xxh3-64 (seed 0) over its complete bytes, from offset 0 to its end, computed after every frame is sealed. The digest appears in the object's name and in whatever references it (LINK, HEAD, MARK, LOCATE). A reader recomputes it over the bytes it read, and a mismatch is `Corrupt(Fault{file: name, offset: 0, why: Checksum})`.
 - A HEADER whose `role`, `seq` or `epoch` differs from the name's is `Corrupt(Header)`. So a copy moved to another position's or epoch's name fails before its digest is compared.
 
@@ -297,34 +297,34 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 | `e-<position>-<epoch>-<digest>` | 2 | one entry: HEADER(seq = position, `prev_end` 0) ‖ LINK ‖ body frames | create-only |
 | `m-<generation>-<epoch>-<digest>` | 1 | a MANIFEST (AP14) | create-only |
 | `p-<seq>-<epoch>-<digest>` | 3 | a pack (class 0, 1 or 2) | create-only multipart (`upload(NoClobber)`, `parts`, `complete`) |
-| `l-<position>-<epoch>-<digest>` | 8 | a locator chunk: HEADER(seq = the position of the CHECKPOINT entry that first wrote it) ‖ one LOCATE frame (v2.47, "The pack locator") | create-only |
+| `l-<position>-<epoch>-<digest>` | 8 | a locator chunk: HEADER(seq = the position of the CHECKPOINT entry that first wrote it) ‖ one LOCATE frame ("The pack locator") | create-only |
 
-- **Create-only everywhere** (Astra #20). Every entry, MANIFEST, pack and chunk is written with `If-None-Match: *`, and a name is never written twice with different bytes:
+- **Create-only everywhere**. Every entry, MANIFEST, pack and chunk is written with `If-None-Match: *`, and a name is never written twice with different bytes:
   - one holder writes an entry's (position, epoch) once. An epoch has one holder, and a holder that cannot finish an entry write is poisoned, so it never writes that position again;
   - a holder never reuses a pack seq or MANIFEST generation within its epoch, including numbers consumed by refused cuts. Its counters only move up during an open, and the MANIFEST's `next_pack` is at least every seq it used. A retry at the same prospective checkpoint position can create a chunk under a distinct digest. The abandoned chunk is absent from the retained locators. It becomes a reclaim candidate under rule 4 once a later checkpoint has passed its position, or under rule 3 after another holder takes over (§12.6);
   - a different epoch gives a different name.
 
   A create answered `Exists` (412) is resolved by one GET. Exactly this holder's bytes are `Created`. Any other bytes are `Corrupt(Fault{file: name, offset: 0, why: Malformed})`, refused before publication. Nothing is ever overwritten.
-- **Multipart completion is not a PUT retry (Astra #18).** `complete` with `If-None-Match: *` has these outcomes:
+- **Multipart completion is not a PUT retry.** `complete` with `If-None-Match: *` has these outcomes:
   - a well-formed `CompleteMultipartUploadResult` is `Created`;
   - an HTTP 200 whose body is an `Error` element is that error, never success;
   - 412 is `Exists` and is resolved by the one GET above;
   - 409 (`ConditionalRequestConflict`), `NoSuchUpload`, or an `Uncertain` reply resolves as follows. A GET finds the key: exact bytes are `Created`, and other bytes are `Corrupt(.. Malformed)`. NotFound **restarts the upload with a fresh upload id and the same immutable bytes**, within the cut's remaining budget. Replaying a completion on a spent upload id is never done.
 
   When the budget ends, the cut is refused with `Remote(e)`. Nothing is published, AP16 loses nothing, the holder stays healthy, and the next trigger retries the cut.
-- **The head's bytes differ for every (epoch, holder, position).** The residual assumption is stated as §2.1 states one for checksums: the provider's validator for two distinct head bodies is equal only with negligible probability while an old request can still arrive (Astra #17). This is a provider requirement (v2.77). The store compares tags only for equality and never reads one as a digest of the body. Q5's exact readback covers a 412. The validator assumption covers only an `Applied` reply, which is never read back.
+- **The head's bytes differ for every (epoch, holder, position).** The residual assumption is stated as §2.1 states one for checksums: the provider's validator for two distinct head bodies is equal only with negligible probability while an old request can still arrive. This is a provider requirement. The store compares tags only for equality and never reads one as a digest of the body. Q5's exact readback covers a 412. The validator assumption covers only an `Applied` reply, which is never read back.
 
-**Frames of objects@1** (all MUST, all format 5 under §2.7 rules 1–5):
+**Frames of objects@1** (all MUST under §2.7 rules 1–5):
 
 | Frame | Kind | Payload |
 |---|---|---|
-| CLAIM | 0x0040, 24 B | `epoch u64 ‖ holder.hi u64 ‖ holder.lo u64` (v2.43's layout, unchanged) |
-| AUTHORITY | **0x00D0**, ≤ 64 KiB | `style u8` (0 virtual-hosted, 1 path-style; any other value is `Corrupt(Malformed)`), then `endpoint`, `aws_region`, `bucket` and `prefix`, each a u16 LE length and that many bytes of UTF-8. `endpoint` is 1–2,048 bytes, `aws_region` 0–64, `bucket` 3–63 and `prefix` 0–1,024. Then the **level declaration**: `count u8` (1–16), and for each level, weakest first, `name` (a u16 length and 1–64 bytes of UTF-8, unique) and `survives u8` (0 the process, 1 a host crash, 2 a holder change). On objects@1 `count` is 1 and `survives` is 2. On sim@1 (v2.73) every level but the last has `survives` 0 and the last has 2. A recorded sim@1 declaration that breaks this is `Corrupt(Malformed)`. Leftover bytes, a field outside its range, invalid UTF-8, a count of 0 or over 16, a duplicate name, or a `survives` above 2 is `Corrupt(Malformed)`. Genesis refuses a grant whose fields exceed these ranges with `Limit(Name)` before any request. It is config, never a credential. |
-| MARK | 0x0090, ≤ 8,213 bytes | `generation u64 ‖ m_epoch u64 ‖ m_digest u64 ‖ m_len u64` (the MANIFEST's name and length), `floor u64`, `depth u8` (0–3, the locator's depth), `count u32` (0–254), the checkpoint’s activation (u64 LE) and binding (32 bytes), then `count` rows `position u64 ‖ epoch u64 ‖ digest u64 ‖ len u64`. The rows are **every earlier retained checkpoint**, one row each, the oldest included, ascending by position, all below this entry's position (§12.6). The entry itself is retained implicitly. `floor` is the smallest retained position: the first row's position, or this entry's own position when `count` is 0 (v2.48, Delta #2). A MARK is 85 + 32·count bytes, at most 8,213. |
-| HEAD | 0x00A0, **136 B** | thirteen u64 LE, then 32 bytes. In order: `epoch`, `holder.hi`, `holder.lo`, `activation`, `position`, **`entry_epoch`**, `len`, `digest` (the latest entry is `e-<position>-<entry_epoch>-<digest>`, of length `len`), `c_position`, `c_epoch`, `c_len`, `c_digest` (the latest CHECKPOINT entry), `floor`, then **`binding`** (32 bytes, §12.1; named `image` before v2.55, same bytes and place). The store identity is in the HEADER. |
+| CLAIM | 0x0040, 24 B | `epoch u64 ‖ holder.hi u64 ‖ holder.lo u64` |
+| AUTHORITY | **0x00D0**, ≤ 64 KiB | `style u8` (0 virtual-hosted, 1 path-style; any other value is `Corrupt(Malformed)`), then `endpoint`, `aws_region`, `bucket` and `prefix`, each a u16 LE length and that many bytes of UTF-8. `endpoint` is 1–2,048 bytes, `aws_region` 0–64, `bucket` 3–63 and `prefix` 0–1,024. Then the **level declaration**: `count u8` (1–16), and for each level, weakest first, `name` (a u16 length and 1–64 bytes of UTF-8, unique) and `survives u8` (0 the process, 1 a host crash, 2 a holder change). On objects@1 `count` is 1 and `survives` is 2. On sim@1  every level but the last has `survives` 0 and the last has 2. A recorded sim@1 declaration that breaks this is `Corrupt(Malformed)`. Leftover bytes, a field outside its range, invalid UTF-8, a count of 0 or over 16, a duplicate name, or a `survives` above 2 is `Corrupt(Malformed)`. Genesis refuses a grant whose fields exceed these ranges with `Limit(Name)` before any request. It is config, never a credential. |
+| MARK | 0x0090, ≤ 8,213 bytes | `generation u64 ‖ m_epoch u64 ‖ m_digest u64 ‖ m_len u64` (the MANIFEST's name and length), `floor u64`, `depth u8` (0–3, the locator's depth), `count u32` (0–254), the checkpoint’s activation (u64 LE) and binding (32 bytes), then `count` rows `position u64 ‖ epoch u64 ‖ digest u64 ‖ len u64`. The rows are **every earlier retained checkpoint**, one row each, the oldest included, ascending by position, all below this entry's position (§12.6). The entry itself is retained implicitly. `floor` is the smallest retained position: the first row's position, or this entry's own position when `count` is 0 (Delta #2). A MARK is 85 + 32·count bytes, at most 8,213. |
+| HEAD | 0x00A0, **136 B** | thirteen u64 LE, then 32 bytes. In order: `epoch`, `holder.hi`, `holder.lo`, `activation`, `position`, **`entry_epoch`**, `len`, `digest` (the latest entry is `e-<position>-<entry_epoch>-<digest>`, of length `len`), `c_position`, `c_epoch`, `c_len`, `c_digest` (the latest CHECKPOINT entry), `floor`, then **`binding`** (32 bytes, §12.1). The store identity is in the HEADER. |
 | LINK | 0x00B0, 24 B | `prev_epoch u64 ‖ prev_len u64 ‖ prev_digest u64`, naming the entry at position − 1. All zero at position 1. |
 | LOCATE | 0x00C0, ≤ 1 MiB | rows of 32 B, at most 32,768 per frame. At depth 0 each row is `seq u64 ‖ epoch u64 ‖ len u64 ‖ digest u64`, naming a pack, ascending strictly by seq. At depth d ≥ 1 each row is `position u64 ‖ epoch u64 ‖ len u64 ‖ digest u64`, naming a depth-(d − 1) chunk object `l-<position>-<epoch>-<digest>` and its length, in seq order of the rows they hold. |
-| ORIGIN | 0x00E0, **49 B** | `epoch u64 ‖ attempt [16] ‖ class u8 ‖ permit_epoch u64 ‖ permit_attempt [16]` (v2.166, Format 11). After AUTHORITY and any ATTACH, before the binding's frames; rules O1–O4 in §12.3 "ORIGIN" |
+| ORIGIN | 0x00E0, **49 B** | `epoch u64 ‖ attempt [16] ‖ class u8 ‖ permit_epoch u64 ‖ permit_attempt [16]`. After AUTHORITY and any ATTACH, before the binding's frames; rules O1–O4 in §12.3 "ORIGIN" |
 
 Leaf rows ascend strictly by seq across every chunk of a level, and a reader checks that order across chunk boundaries.
 
@@ -359,7 +359,7 @@ ATTACH (0x0100) and the host stream's own keys and frames (`reg`, `b-`, `x-`, `p
 
 ### Preview pack encodings (§15.7)
 
-| Format 15 field | Binding |
+| Field | Binding |
 |---|---|
 | Pack-list row, keyed by seq | After the AP14/§13.1 29-byte value, append a source tag u8. Local (0) ends the row. Foreign (1) adds parent StoreId (16 bytes in HEADER order), incarnation (16 bytes), origin pack epoch, whole sealed length and whole-pack xxh3 (three u64 LE). Unknown tags, invalid lengths or duplicate seqs are malformed. Class, frame count, byte counts and PACK_INDEX offset keep their meanings. |
 | Exact archive key | The origin's source kind, row seq, epoch and digest encode precisely the existing §15.7 pack name. Directory requires epoch zero. Prefix it with the row's parent and incarnation after validating them against `RESTORE_ORIGIN`. Free-form keys, endpoints, paths and redirects have no wire representation. |
