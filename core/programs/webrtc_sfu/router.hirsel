@@ -26,6 +26,8 @@ pub type BootMs: key + cross {
     ms: u64
 }
 
+pub type RoutingLease: cross = AwaitingLease | Leased(deadline_ms: BootMs, guard_ms: u32)
+
 /// Monotonic nanoseconds for transport and media timing.
 pub type MonotonicNs: key {
     ns: u64
@@ -216,9 +218,8 @@ type Room {
     heard: bool,
     tick: u64,
     top: List[u64],
-    // CAS-5: shared lease clock deadline and guard window checked where media leaves.
-    lease_deadline_ms: Option[BootMs],
-    lease_guard_ms: u32
+    // CAS-5: only cascade rooms require a lease.
+    lease: Option[RoutingLease]
 }
 
 // The home unit's 5-tuple table (RTC-3): the selected path of each local session.
@@ -252,8 +253,8 @@ pub type Change: cross = Open(room: peer.RoomId, limits: RoomLimits) | Close(roo
     who: peer.Gen, from: PublicationId, to: PublicationId, target: Target) | Unsubscribe(
     room: peer.RoomId, who: peer.Gen, p: PublicationId) | Leave(room: peer.RoomId, who: peer.Gen)
     | Revoke(room: peer.RoomId, id: u64, epoch: u64) | Suspend(room: peer.RoomId, cause: Cause,
-    on: bool) | SetLease(room: peer.RoomId, deadline_ms: Option[BootMs], guard_ms: u32) | Playout(
-    room: peer.RoomId, who: peer.Gen, p: PublicationId, delay: Option[peer.Delay])
+    on: bool) | SetLease(room: peer.RoomId, lease: RoutingLease) | Playout(room: peer.RoomId,
+    who: peer.Gen, p: PublicationId, delay: Option[peer.Delay])
 
 /// What a unit answers when it has applied a change.
 pub type Answer: cross = Done | Shaped(id: PublicationId, shape: Shape)
@@ -589,7 +590,7 @@ fn open(mut r: Router, room: peer.RoomId, limits: RoomLimits) -> Result[(), Rout
     list.try_reserve(mut r.rooms, 1) ?=> |c| Capacity(c)
     list.push(mut r.rooms, Room(id: room, limits: limits, causes: 0, stale: 0, full: 0,
         over_rate: 0, ids: take ids, fenced: take fences, heard: false, tick: 0, top: list.new(),
-        lease_deadline_ms: None, lease_guard_ms: 0))
+        lease: None))
     Ok(())
 }
 

@@ -326,7 +326,12 @@ fn k3_home_task(take cfg: K3HomeCfg) -> K3HomeStats waits {
     let mut rlim = k_room_limits()
     rlim.pause_delay_ms = 200
     knode_open_room(mut n, mut hub, K_ROOM, rlim, 0)
-    result.unwrap(cascade.open_home_room(mut n.a, K_ROOM, b"room-k3", 1, rlim))
+    let mut dir = cascade.sim_directory(clock, lim.drift_ppm)
+    cascade.set_lease_ms(mut dir, 3000)
+    let term = result.unwrap(cascade.claim(mut dir, b"room-k3", nid, 0))
+    result.unwrap(cascade.open_home_room(mut n.a, K_ROOM, b"room-k3", term, rlim))
+    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-k3"))
+    knode_pump(mut n, mut hub, 0)
     let b_id = cascade.node_id(b"edge-b-k3")
     let pub1_key = cascade.PubKey(participant: 1, epoch: 1, pub_slot: 1)
     let mut home_subbed = false
@@ -816,8 +821,16 @@ fn k7_home_task(take cfg: K3HomeCfg) -> K7HomeStats waits {
     let r_clean: peer.RoomId = RoomId(2)
     knode_open_room(mut n, mut hub, r_shaped, k_room_limits(), 0)
     knode_open_room(mut n, mut hub, r_clean, k_room_limits(), 0)
-    result.unwrap(cascade.open_home_room(mut n.a, r_shaped, b"room-shaped", 1, k_room_limits()))
-    result.unwrap(cascade.open_home_room(mut n.a, r_clean, b"room-clean", 1, k_room_limits()))
+    let mut dir = cascade.sim_directory(clock, lim.drift_ppm)
+    cascade.set_lease_ms(mut dir, 4000)
+    let shaped_term = result.unwrap(cascade.claim(mut dir, b"room-shaped", nid, 0))
+    let clean_term = result.unwrap(cascade.claim(mut dir, b"room-clean", nid, 0))
+    result.unwrap(cascade.open_home_room(mut n.a, r_shaped, b"room-shaped", shaped_term,
+        k_room_limits()))
+    result.unwrap(cascade.open_home_room(mut n.a, r_clean, b"room-clean", clean_term,
+        k_room_limits()))
+    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-shaped"))
+    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-clean"))
     let owner: peer.Gen = Gen(id: 1, epoch: 1)
     let p_shaped = knode_publish_synthetic(mut n, mut hub, r_shaped, owner, 0, PublicationId(1),
         Vp8, 3, 0)
@@ -1085,8 +1098,6 @@ fn attach_cost_is_exact() -> Result[(), ()] {
         let real_ok = bound bytes cost.cascade {
             let r = cascade.open_home_room(mut real_a, RoomId(1), b"room-real", 1, lim)
             if let Ok(()) = r {
-                cascade.enable_leases(mut real_a, b"room-real", router.BootMs(ms: 10000),
-                    list.new())
                 let key = cascade.PubKey(participant: 1, epoch: 1, pub_slot: 1)
                 let pkt = cascade.canon_slice(make_canon_rtp(Vp8, 1, 90000, 0x1, 32))
                 cascade.repair_record(mut real_a, 0, key, 0, 1, take pkt, 1000)

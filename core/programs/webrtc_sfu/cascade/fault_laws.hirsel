@@ -11,7 +11,7 @@ const K6_EDGE_A2_ADDR: Addr = Addr(ip: V4(0x0a070003), port: 4562)
 /// oracle: docs/spec/sfu_cascade.md K5 and CAS-1: every message carrying `term < room.term`
 /// is refused and counted stale, and an old home's `LeaseGrant` extends no lease.
 @test
-fn stale_term_ignored() -> Result[(), ()] {
+fn stale_term_ignored() -> Result[(), ()] waits {
     let lim = cascade.default_link_limits()
     let edge_id = cascade.node_id(b"edge-k5")
     let (_, clock) = std.sim.world.new(505, 0, 0)
@@ -23,13 +23,15 @@ fn stale_term_ignored() -> Result[(), ()] {
     let h_old: quic.ConnectionHandle = ConnectionHandle(0)
     // Open room at term 1, then advance to term 2 (edge learned new term from directory/new home).
     result.unwrap(cascade.open_home_room(mut n.a, K_ROOM, b"room-k5", 1, k_room_limits()))
-    cascade.enable_leases(mut n.a, b"room-k5", router.BootMs(ms: 1000), list.new())
+    let mut dir = cascade.sim_directory(clock, lim.drift_ppm)
+    let _ = result.unwrap(cascade.claim(mut dir, b"room-k5", edge_id, 0))
+    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-k5"))
     knode_pump(mut n, mut hub, 0)
     cascade.advance_room_term(mut n.a, mut hub, b"room-k5", 2, router.MonotonicNs(ns: 100 * MS))
     knode_pump(mut n, mut hub, 100 * MS)
-    // After advancing to term 2, old term's lease ended (deadline 0, suspended with Term).
-    if cascade.room_lease_deadline(n.a, b"room-k5") != Some(router.BootMs(ms: 0)) ||
-        !cascade.room_lease_suspended(n.a, b"room-k5") {
+    // After advancing to term 2, the old term's deadline is gone and Term is suspended.
+    if cascade.room_lease_deadline(n.a, b"room-k5") != None || !cascade.room_lease_suspended(n.a,
+        b"room-k5") {
         fail("advancing to term 2 did not end old term's lease")
     }
     // Old home (still in term 1) sends a fence-free Attach, WantedMask, media, and LeaseGrant(term: 1).
@@ -48,7 +50,7 @@ fn stale_term_ignored() -> Result[(), ()] {
     if cascade.attach_refusal_count(n.a) == 0 {
         fail("stale term 1 Attach was not refused")
     }
-    if cascade.room_lease_deadline(n.a, b"room-k5") != Some(router.BootMs(ms: 0)) {
+    if cascade.room_lease_deadline(n.a, b"room-k5") != None {
         fail("old home's term 1 LeaseGrant extended the edge's lease in term 2")
     }
     if list.len(knode_take_delivered(mut n)) != 0 {
@@ -73,8 +75,8 @@ fn stale_term_ignored() -> Result[(), ()] {
         }
     }
     knode_pump(mut n, mut hub, 600 * MS)
-    if cascade.room_lease_deadline(n.a, b"room-k5") != Some(router.BootMs(ms: 0)) ||
-        cascade.lease_allows_media(n.a, b"room-k5", router.BootMs(ms: 600)) {
+    if cascade.room_lease_deadline(n.a, b"room-k5") != None || cascade.lease_allows_media(n.a,
+        b"room-k5", router.BootMs(ms: 600)) {
         fail("term 2 media allowed before LeaseGrant")
     }
     Ok(())
@@ -151,12 +153,13 @@ fn k6_home_task(take cfg: K6HomePlan) -> K6HomeOut waits {
     knode_open_room(mut n, mut hub, r1, k_room_limits(), 0)
     knode_open_room(mut n, mut hub, r2, k_room_limits(), 0)
     let mut dir = cascade.sim_directory(clock, lim.drift_ppm)
+    cascade.set_lease_ms(mut dir, 30000)
     let _ = result.unwrap(cascade.claim(mut dir, b"room-k6-1", nid, 0))
     let _ = result.unwrap(cascade.claim(mut dir, b"room-k6-2", nid, 0))
     result.unwrap(cascade.open_home_room(mut n.a, r1, b"room-k6-1", 1, k_room_limits()))
     result.unwrap(cascade.open_home_room(mut n.a, r2, b"room-k6-2", 1, k_room_limits()))
-    cascade.enable_leases(mut n.a, b"room-k6-1", router.BootMs(ms: 30000), list.new())
-    cascade.enable_leases(mut n.a, b"room-k6-2", router.BootMs(ms: 30000), list.new())
+    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-k6-1"))
+    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-k6-2"))
     let owner_p: peer.Gen = Gen(id: 10, epoch: 1)
     let owner_q: peer.Gen = Gen(id: 20, epoch: 1)
     let pid_p = knode_publish_synthetic(mut n, mut hub, r1, owner_p, 0, PublicationId(1), Vp8, 1, 0)
@@ -303,7 +306,6 @@ fn k6_edge_task(take cfg: K6EdgePlan) -> K6EdgeOut waits {
             if got_up && !attached1 {
                 let _ = result.unwrap(cascade.attach_edge_room(mut n.a, mut hub1, r1, b"room-k6-1",
                     h1, 1, k_room_limits()))
-                cascade.enable_leases(mut n.a, b"room-k6-1", router.BootMs(ms: 0), list.new())
                 knode_pump(mut n, mut hub1, cur)
                 attached1 = true
             }
@@ -354,7 +356,6 @@ fn k6_edge_task(take cfg: K6EdgePlan) -> K6EdgeOut waits {
                     h2, 1))
                 let _ = result.unwrap(cascade.attach_edge_room(mut n.a, mut hub2, r2, b"room-k6-2",
                     h2, 1, k_room_limits()))
-                cascade.enable_leases(mut n.a, b"room-k6-2", router.BootMs(ms: 0), list.new())
                 knode_pump(mut n, mut hub2, cur)
                 reattached = true
             }

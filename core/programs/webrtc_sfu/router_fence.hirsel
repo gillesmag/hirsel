@@ -144,13 +144,14 @@ pub fn purge(r: Router, mut out: peer.Outbox) -> u64 {
     n - kept
 }
 
-/// CAS-5: Set or clear a room's lease deadline (suspend-inclusive milliseconds) and
-/// `guard_ms` on this media unit. Checked where media leaves, regardless of the control unit.
+/// CAS-5: Set the room's lease on this media unit. An absent deadline blocks media.
 pub fn set_lease_deadline(mut r: Router, room: peer.RoomId, deadline_ms: Option[BootMs],
     guard_ms: u32) {
     if let Some(ri) = room_at(r, room) {
-        r.rooms[ri].lease_deadline_ms = deadline_ms
-        r.rooms[ri].lease_guard_ms = guard_ms
+        r.rooms[ri].lease = Some(match deadline_ms {
+            Some(dl) => Leased(deadline_ms: dl, guard_ms: guard_ms),
+            None => AwaitingLease,
+        })
     }
 }
 
@@ -168,8 +169,13 @@ pub fn lease_expired_room(r: Router, room: peer.RoomId, now: BootMs) -> bool {
     let Some(ri) = room_at(r, room) else {
         return true
     }
-    match r.rooms[ri].lease_deadline_ms {
-        Some(dl) => lease_deadline_passed(now, dl, r.rooms[ri].lease_guard_ms),
+    lease_blocks_media(r.rooms[ri].lease, now)
+}
+
+fn lease_blocks_media(lease: Option[RoutingLease], now: BootMs) -> bool {
+    match lease {
+        Some(AwaitingLease) => true,
+        Some(Leased(deadline_ms: dl, guard_ms: guard)) => lease_deadline_passed(now, dl, guard),
         None => false,
     }
 }
@@ -331,12 +337,11 @@ fn change(mut r: Router, now: u64, take c: Change, fmtp: Option[Shared[Bytes]],
             hold(mut r, room, cause_bit(cause), on, mut out)?
             Ok(Done)
         },
-        SetLease(room: room, deadline_ms: deadline_ms, guard_ms: guard_ms) => {
+        SetLease(room: room, lease: lease) => {
             let Some(ri) = room_at(r, room) else {
                 return Error(NoRoom)
             }
-            r.rooms[ri].lease_deadline_ms = deadline_ms
-            r.rooms[ri].lease_guard_ms = guard_ms
+            r.rooms[ri].lease = Some(lease)
             let _ = purge_at(r, boot_time(r.clock), mut out)
             Ok(Done)
         },

@@ -39,7 +39,11 @@ fn k4_home_task(take cfg: K3HomeCfg) -> K4HomeOut waits {
         take c), take pins, 8))
     let mut n = new_knode(clock, 4011, nid, lim)
     knode_open_room(mut n, mut hub, K_ROOM, k_room_limits(), 0)
-    result.unwrap(cascade.open_home_room(mut n.a, K_ROOM, b"room-k4", 1, k_room_limits()))
+    let mut dir = cascade.sim_directory(clock, lim.drift_ppm)
+    let term = result.unwrap(cascade.claim(mut dir, b"room-k4", nid, 0))
+    result.unwrap(cascade.open_home_room(mut n.a, K_ROOM, b"room-k4", term, k_room_limits()))
+    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-k4"))
+    knode_pump(mut n, mut hub, 0)
     let pub1 = cascade.PubKey(participant: 1, epoch: 1, pub_slot: 1)
     let mut local_pli_sent = false
     let mut events: List[cascade.LinkEvent] = list.new()

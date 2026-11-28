@@ -63,7 +63,7 @@ type ObservedRoom {
     id: peer.RoomId,
     seq: u64,
     causes: u8,
-    lease: Option[(BootMs, u32)],
+    lease: Option[RoutingLease],
     seats: List[ObservedSeat],
     publications: List[ObservedPublication],
     downs: List[DownInfo]
@@ -189,7 +189,10 @@ pub fn observer_fences(o: Observer, room: peer.RoomId) -> List[(u64, u64)] {
 
 pub fn observer_lease(o: Observer, room: peer.RoomId) -> Option[(BootMs, u32)] {
     let i = observed_room(o, room)?
-    o.rooms[i].lease
+    match o.rooms[i].lease {
+        Some(Leased(deadline_ms: dl, guard_ms: guard)) => Some((dl, guard)),
+        _ => None,
+    }
 }
 
 pub fn observer_causes(o: Observer, room: peer.RoomId) -> u8 {
@@ -235,9 +238,9 @@ pub fn observer_fenced(o: Observer, room: peer.RoomId, who: peer.Gen) -> bool {
     }
 }
 
-pub fn observer_set_lease(mut o: Observer, room: peer.RoomId, lease: Option[(BootMs, u32)]) {
+pub fn observer_set_lease(mut o: Observer, room: peer.RoomId, lease: RoutingLease) {
     if let Some(i) = observed_room(o, room) {
-        o.rooms[i].lease = lease
+        o.rooms[i].lease = Some(lease)
     }
 }
 
@@ -248,10 +251,7 @@ pub fn observer_routing_allowed(o: Observer, room: peer.RoomId, now: BootMs) -> 
     if o.rooms[i].causes != 0 {
         return false
     }
-    match o.rooms[i].lease {
-        Some((deadline, guard)) => !lease_deadline_passed(now, deadline, guard),
-        None => true,
-    }
+    !lease_blocks_media(o.rooms[i].lease, now)
 }
 
 /// Apply an Order after its first unit has accepted it. Refused calls may
@@ -382,11 +382,8 @@ fn project(mut r: ObservedRoom, home: u16, c: Change) -> Result[Answer, RouterEr
                 r.causes & ~bit
             }
         },
-        SetLease(deadline_ms: dl, guard_ms: g, ..) => {
-            r.lease = match dl {
-                Some(d) => Some((d, g)),
-                None => None,
-            }
+        SetLease(lease: lease, ..) => {
+            r.lease = Some(lease)
         },
         _ => (),
     }

@@ -508,10 +508,6 @@ fn run_single(a: Args, dir: Dir, clock: Clock, random: Random, out: Stdout) -> R
     let start_ns = host.mono_ns(clock)
     let _ = result.unwrap(k10_apply(mut n, mut hub, start_ns, Open(room: K10_ROOM,
         limits: k10_room_limits())))
-    result.unwrap(webrtc_sfu.cascade.open_home_room(mut n.a, K10_ROOM, room_name(), 1,
-        k10_room_limits()))
-    webrtc_sfu.cascade.enable_leases(mut n.a, room_name(), webrtc_sfu.router.BootMs(
-        ms: webrtc_sfu.router.boot_time(clock).ms + duration_ms + 30000), list.new())
     register_local_participants(mut n, mut hub, start_ns)
     let mut local_srs: List[Option[webrtc_sfu.cascade.SrTiming]] = list.with_capacity(p_count)
     list.fill(mut local_srs, p_count, None)
@@ -582,10 +578,13 @@ fn run_home(a: Args, net: Net, dir: Dir, clock: Clock, random: Random, out: Stdo
     let start_ns = host.mono_ns(clock)
     let _ = result.unwrap(k10_apply(mut n, mut hub, start_ns, Open(room: K10_ROOM,
         limits: k10_room_limits())))
-    result.unwrap(webrtc_sfu.cascade.open_home_room(mut n.a, K10_ROOM, room_name(), 1,
+    let mut directory = webrtc_sfu.cascade.sim_directory(clock, lim.drift_ppm)
+    let term = result.unwrap(webrtc_sfu.cascade.claim(mut directory, room_name(), nid, 0))
+    result.unwrap(webrtc_sfu.cascade.open_home_room(mut n.a, K10_ROOM, room_name(), term,
         k10_room_limits()))
-    webrtc_sfu.cascade.enable_leases(mut n.a, room_name(), webrtc_sfu.router.BootMs(
-        ms: webrtc_sfu.router.boot_time(clock).ms + duration_ms + 30000), list.new())
+    let _ = result.unwrap(webrtc_sfu.cascade.home_renew_term(mut n.a, mut directory, room_name()))
+    let renew_period_ms: u64 = int.widen(lim.lease_ms / 3)
+    let mut next_renew_ms = webrtc_sfu.router.boot_time(clock).ms + renew_period_ms
     register_local_participants(mut n, mut hub, start_ns)
     let mut local_srs: List[Option[webrtc_sfu.cascade.SrTiming]] = list.with_capacity(p_count)
     list.fill(mut local_srs, p_count, None)
@@ -602,6 +601,12 @@ fn run_home(a: Args, net: Net, dir: Dir, clock: Clock, random: Random, out: Stdo
     let mut events: List[webrtc_sfu.cascade.LinkEvent] = list.new()
     while host.mono_ns(clock) < end_ns {
         let now = host.mono_ns(clock)
+        let boot_ms = webrtc_sfu.router.boot_time(clock).ms
+        if boot_ms >= next_renew_ms {
+            let _ = result.unwrap(webrtc_sfu.cascade.home_renew_term(mut n.a, mut directory,
+                room_name()))
+            next_renew_ms = boot_ms + renew_period_ms
+        }
         let until = order.min(now + 2 * MS, end_ns)
         webrtc_sfu.cascade.enforce_leases(mut n.a, mut hub, webrtc_sfu.router.MonotonicNs(ns: now))
         let _ = webrtc_sfu.cascade.drive_links(mut hub, clock, mut sock, until, mut events)
@@ -703,8 +708,6 @@ fn run_edge(a: Args, net: Net, dir: Dir, clock: Clock, random: Random, out: Stdo
         if got_up && !attached {
             let _ = result.unwrap(webrtc_sfu.cascade.attach_edge_room(mut n.a, mut hub, K10_ROOM,
                 room_name(), h, 1, k10_room_limits()))
-            webrtc_sfu.cascade.enable_leases(mut n.a, room_name(), webrtc_sfu.router.BootMs(ms: 0),
-                list.new())
             register_local_participants(mut n, mut hub, cur)
             attached = true
         }

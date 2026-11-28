@@ -309,6 +309,7 @@ pub fn open_home_room(mut a: CascadeAdapter, room: peer.RoomId, room_name: Bytes
         next_admit_id: 1, next_remote_section: 0, local_layers: list.new(),
         local_wanted: list.new(), remote_links: list.new(), edges: list.new(), next_ctrl_seq: 1,
         next_room_seq: 1))
+    enable_leases(mut a, room_name, list.new())
     Ok(())
 }
 
@@ -331,6 +332,7 @@ pub fn attach_edge_room(mut a: CascadeAdapter, mut hub: LinkHub, room: peer.Room
         edge_attached: false, next_admit_id: 1, next_remote_section: 0, local_layers: list.new(),
         local_wanted: list.new(), remote_links: list.new(), edges: list.new(), next_ctrl_seq: 2,
         next_room_seq: 1))
+    enable_leases(mut a, room_name, list.new())
     let _ = find_congestion(mut a, home_handle)
     Ok(rn)
 }
