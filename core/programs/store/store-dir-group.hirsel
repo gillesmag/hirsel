@@ -22,16 +22,22 @@ pub fn group_payload(reserve: u64) -> u64 {
 }
 
 pub fn group_storage(reserve: u64) -> u64 {
-    2 * journal_group_room(group_payload(reserve)) + option.unwrap(charge.boxed(bytes[Bytes])) + option.unwrap(charge.boxed(bytes[Option[Bytes]])) + option.unwrap(charge.boxed(bytes[GroupMark]))
+    2 * journal_group_room(group_payload(reserve)) + option.unwrap(charge.boxed(bytes[Bytes])) +
+        option.unwrap(charge.boxed(bytes[Option[Bytes]])) + option.unwrap(charge.boxed(
+        bytes[GroupMark]))
 }
 
-pub fn group_head(group_commits: u32, group_bytes: u32, header: Bytes, clock: Clock, take returned: Receiver[Bytes]) -> GroupHead {
+pub fn group_head(group_commits: u32, group_bytes: u32, header: Bytes, clock: Clock,
+    take returned: Receiver[Bytes]) -> GroupHead {
     let limit = group_payload(int.widen(group_bytes))
     let room = journal_group_room(limit)
     let (take first, take spare) = bytebuf.file_pair(room)
     let mut active = take first
     list.append(mut active, header)
-    GroupHead(active: cell.new(take active), spare: cell.new(Some(take spare)), returned: take returned, max_frames: group_commits, max_bytes: limit, clock: clock, mark: cell.new(GroupMark(frames: 0, prefix: int.truncate(list.len(header)), size: 0, last_frame: 0)))
+    GroupHead(active: cell.new(take active), spare: cell.new(Some(take spare)),
+        returned: take returned, max_frames: group_commits, max_bytes: limit, clock: clock,
+        mark: cell.new(GroupMark(frames: 0, prefix: int.truncate(list.len(header)), size: 0,
+        last_frame: 0)))
 }
 
 fn acquire_spare(group: GroupHead, wait: bool) -> Result[Option[Bytes], types.Failure] waits {
@@ -51,11 +57,13 @@ fn acquire_spare(group: GroupHead, wait: bool) -> Result[Option[Bytes], types.Fa
     }
 }
 
-pub fn seal_group(group: GroupHead, sender: Sender[DirJournalMsg], wait: bool, reason: GroupClose) -> Result[(), types.Failure] waits {
+pub fn seal_group(group: GroupHead, sender: Sender[DirJournalMsg], wait: bool,
+    reason: GroupClose) -> Result[(), types.Failure] waits {
     seal_group_keep(group, sender, wait, 0, reason)
 }
 
-pub fn seal_group_keep(group: GroupHead, sender: Sender[DirJournalMsg], wait: bool, draft: u64, reason: GroupClose) -> Result[(), types.Failure] waits {
+pub fn seal_group_keep(group: GroupHead, sender: Sender[DirJournalMsg], wait: bool, draft: u64,
+    reason: GroupClose) -> Result[(), types.Failure] waits {
     let mark = cell.get(group.mark)
     if mark.frames == 0 {
         return Ok(())
@@ -70,8 +78,10 @@ pub fn seal_group_keep(group: GroupHead, sender: Sender[DirJournalMsg], wait: bo
     list.append(mut next, list.slice(sealed, used - used % 4096, used + draft))
     list.truncate(mut sealed, used)
     cell.set(group.active, take next)
-    cell.set(group.mark, GroupMark(frames: 0, prefix: int.truncate(used % 4096), size: 0, last_frame: mark.last_frame))
-    match channel.send(sender, Group(take sealed, mark.last_frame, mark.size, mark.frames, reason, host.mono_ns(group.clock))) {
+    cell.set(group.mark, GroupMark(frames: 0, prefix: int.truncate(used % 4096), size: 0,
+        last_frame: mark.last_frame))
+    match channel.send(sender, Group(take sealed, mark.last_frame, mark.size, mark.frames, reason,
+        host.mono_ns(group.clock))) {
         Ok(()) => Ok(()),
         Error(_) => Error(Poisoned(Closed)),
     }
@@ -93,7 +103,8 @@ pub fn group_buffer(group: GroupHead) -> View[core.Cell[Bytes]] in group {
 }
 
 pub fn copy_draft(group: GroupHead, size: u64) -> Result[Bytes, Capacity] {
-    cell.with(group.active, (group_used(cell.get(group.mark)), size), fn(mut active: Bytes, take at: (u64, u64)) -> Result[Bytes, Capacity] {
+    cell.with(group.active, (group_used(cell.get(group.mark)), size), fn(mut active: Bytes,
+        take at: (u64, u64)) -> Result[Bytes, Capacity] {
         let mut frame: Bytes = list.with_capacity(at.1 + format.BINDING_BYTES)
         list.append(mut frame, list.slice(active, at.0, at.0 + at.1))
         Ok(take frame)
@@ -105,7 +116,8 @@ fn append_bytes(mut into: Bytes, take input: (u64, Bytes)) {
     list.append(mut into, input.1)
 }
 
-pub fn append_frame(group: GroupHead, sender: Sender[DirJournalMsg], take raw: Bytes, number: u64) -> Result[(), types.Failure] waits {
+pub fn append_frame(group: GroupHead, sender: Sender[DirJournalMsg], take raw: Bytes,
+    number: u64) -> Result[(), types.Failure] waits {
     let size = list.len(raw)
     if cell.get(group.mark).size + size > group.max_bytes {
         seal_group(group, sender, true, Size)?
@@ -123,8 +135,10 @@ pub fn append_frame(group: GroupHead, sender: Sender[DirJournalMsg], take raw: B
         }
         list.append(mut next, list.slice(raw, size - order.min(size, tail), size))
         cell.set(group.active, take next)
-        cell.set(group.mark, GroupMark(frames: 0, prefix: int.truncate(tail), size: 0, last_frame: number))
-        return match channel.send(sender, Oversized(take block, take raw, number, host.mono_ns(group.clock))) {
+        cell.set(group.mark, GroupMark(frames: 0, prefix: int.truncate(tail), size: 0,
+            last_frame: number))
+        return match channel.send(sender, Oversized(take block, take raw, number, host.mono_ns(
+            group.clock))) {
             Ok(()) => Ok(()),
             Error(_) => Error(Poisoned(Closed)),
         }
@@ -133,9 +147,11 @@ pub fn append_frame(group: GroupHead, sender: Sender[DirJournalMsg], take raw: B
     publish_frame(group, sender, size, number)
 }
 
-pub fn publish_frame(group: GroupHead, sender: Sender[DirJournalMsg], size: u64, number: u64) -> Result[(), types.Failure] waits {
+pub fn publish_frame(group: GroupHead, sender: Sender[DirJournalMsg], size: u64, number: u64) ->
+    Result[(), types.Failure] waits {
     let prior = cell.get(group.mark)
-    let mark = GroupMark(frames: prior.frames + 1, prefix: prior.prefix, size: prior.size + size, last_frame: number)
+    let mark = GroupMark(frames: prior.frames + 1, prefix: prior.prefix, size: prior.size + size,
+        last_frame: number)
     cell.set(group.mark, mark)
     if mark.frames >= group.max_frames || mark.size >= group.max_bytes {
         seal_group(group, sender, true, Size)?
@@ -144,7 +160,8 @@ pub fn publish_frame(group: GroupHead, sender: Sender[DirJournalMsg], size: u64,
 }
 
 pub fn reset_header(group: GroupHead, take header: Bytes) {
-    let initial = GroupMark(frames: 0, prefix: int.truncate(list.len(header)), size: 0, last_frame: cell.get(group.mark).last_frame)
+    let initial = GroupMark(frames: 0, prefix: int.truncate(list.len(header)), size: 0,
+        last_frame: cell.get(group.mark).last_frame)
     cell.set(group.mark, initial)
     cell.with(group.active, take header, fn(mut active: Bytes, take raw: Bytes) {
         list.clear(mut active)

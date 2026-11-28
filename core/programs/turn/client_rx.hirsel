@@ -80,7 +80,8 @@ fn pick_algorithm(packet: Bytes, v: stun_ice.Range) -> Option[Algorithm] {
 
 /// A 401 or 438 to a request without integrity: take REALM, NONCE and the algorithm,
 /// derive the key once for that realm and algorithm, and retry tx. false: discard it.
-fn take_challenge(mut c: Client, i: u64, packet: Bytes, fields: List[stun_ice.Attr]) -> Result[bool, TurnError] {
+fn take_challenge(mut c: Client, i: u64, packet: Bytes, fields: List[stun_ice.Attr]) -> Result[bool,
+    TurnError] {
     let (Some(realm), Some(n)) = (find(fields, stun_ice.REALM), find(fields, stun_ice.NONCE)) else {
         return Ok(false)
     }
@@ -158,14 +159,18 @@ fn set_lifetime(mut c: Client, now_ns: u64, lifetime: u32) {
     }
     c.renewal = Due(now_ns + ahead)
     if let Allocated(a) = c.state {
-        c.state = Allocated(Allocation(relayed: a.relayed, mapped: a.mapped, expires_ns: now_ns + life))
+        c.state = Allocated(Allocation(relayed: a.relayed, mapped: a.mapped, expires_ns: now_ns +
+            life))
     }
 }
 
-fn succeeded(mut c: Client, i: u64, packet: Bytes, fields: List[stun_ice.Attr], now_ns: u64) -> Result[Received, TurnError] {
+fn succeeded(mut c: Client, i: u64, packet: Bytes, fields: List[stun_ice.Attr], now_ns: u64) ->
+    Result[Received, TurnError] {
     match ended(mut c, i) {
         AllocateJob => {
-            let (Some(relayed), Some(mapped), Some(lifetime)) = (find(fields, stun_ice.XOR_RELAYED_ADDRESS), find(fields, XOR_MAPPED_ADDRESS), lifetime_of(packet, fields)) else {
+            let (Some(relayed), Some(mapped), Some(lifetime)) = (find(fields,
+                stun_ice.XOR_RELAYED_ADDRESS), find(fields, XOR_MAPPED_ADDRESS), lifetime_of(packet,
+                fields)) else {
                 return Error(fail(mut c, Rejected(0)))
             }
             let r = stun_ice.xor_addr(packet, relayed) ?=> Wire
@@ -221,7 +226,8 @@ fn discard_unauthenticated(mut c: Client) -> Result[Received, TurnError] {
     Ok(Discarded)
 }
 
-fn response(mut c: Client, now: Now, h: stun_ice.Header, packet: Bytes) -> Result[Received, TurnError] {
+fn response(mut c: Client, now: Now, h: stun_ice.Header, packet: Bytes) -> Result[Received,
+    TurnError] {
     let Some(i) = find_tx(c, h.transaction, h.method) else {
         c.discards.stray += 1
         return Ok(Discarded)
@@ -316,7 +322,8 @@ fn data_indication(mut c: Client, packet: Bytes) -> Result[Received, TurnError] 
         c.discards.malformed += 1
         return Ok(Discarded)
     }
-    let (Some(p), Some(d)) = (find(fields, stun_ice.XOR_PEER_ADDRESS), find(fields, stun_ice.DATA)) else {
+    let (Some(p), Some(d)) = (find(fields, stun_ice.XOR_PEER_ADDRESS), find(fields,
+        stun_ice.DATA)) else {
         c.discards.malformed += 1
         return Ok(Discarded)
     }
@@ -346,7 +353,8 @@ fn channel_data(mut c: Client, packet: Bytes) -> Received {
 }
 
 /// One whole datagram, or one whole message from the stream framer.
-pub fn receive(mut c: Client, now: Now, r: Random, mut packet: Bytes) -> Result[Received, TurnError] {
+pub fn receive(mut c: Client, now: Now, r: Random, mut packet: Bytes) -> Result[Received,
+    TurnError] {
     if let Some(f) = closed_failure(c) {
         return Error(Closed(f))
     }

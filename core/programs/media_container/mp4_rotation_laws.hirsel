@@ -3,9 +3,11 @@ fn probe_rotation(matrix: Inline[u32, 9], degrees: i32) waits {
     track.matrix = matrix
     let mut tracks: List[mp4.MuxTrack] = list.with_capacity(1)
     list.push(mut tracks, take track)
-    let headers = result.unwrap(mp4.write_vod(1000, 125, tracks, 10, mp4.MuxLimits(metadata_bytes: 65536, sample_count: 3)))
+    let headers = result.unwrap(mp4.write_vod(1000, 125, tracks, 10, mp4.MuxLimits(
+        metadata_bytes: 65536, sample_count: 3)))
     let size = 46 + list.len(headers.suffix)
-    let input = result.unwrap(mp4.video_probe(size, mp4.VodLimits(metadata_bytes: 65536, top_boxes: 3, tracks: 1), scoped fn(at: u64, n: u64) -> Result[Bytes, mp4.VodError] {
+    let input = result.unwrap(mp4.video_probe(size, mp4.VodLimits(metadata_bytes: 65536,
+        top_boxes: 3, tracks: 1), scoped fn(at: u64, n: u64) -> Result[Bytes, mp4.VodError] {
         let mut raw: Bytes = list.with_capacity(n)
         if at == 46 {
             list.append(mut raw, list.slice(headers.suffix, 0, n))

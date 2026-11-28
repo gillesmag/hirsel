@@ -1,12 +1,12 @@
 hirsel.laws 1
-srtp@1/laws/capacity_sweep_session src=5433592d68f50ddb sig=86d18b5593a02840 run=acdd7fe37d41c86f bug=9c97e97d60f0d546 oracle=90fd6cebbeea5ccf rows=pending
-srtp@1/laws/directions_independent src=b3edd24cbced500f sig=aad0fac75dda62bb run=acdd7fe37d41c86f bug=123139bfa1eeaaea oracle=158f746cc562a68b rows=pending
-srtp@1/laws/fan_out_into src=21df87c2058da517 sig=3adc69c8629d8fe1 run=acdd7fe37d41c86f bug=f1999c0d6ce5b11b oracle=71fa2a0a61140d19 rows=pending
-srtp@1/laws/replay_window src=865ce73f1ef5f02c sig=0a27cc8ee8a6dee2 run=acdd7fe37d41c86f bug=61687d0226eeeab8 oracle=1cdd642948c2d063 rows=pending
-srtp@1/laws/roc_rollover src=b5e8cb5a38bb8ebc sig=d44ec2bf666e1dab run=acdd7fe37d41c86f bug=56a8bd687ab98f21 oracle=518b2d3e76e2b6b3 rows=pending
+srtp@1/laws/capacity_sweep_session src=44a19aaf262dfde9 sig=86d18b5593a02840 run=acdd7fe37d41c86f bug=9c97e97d60f0d546 oracle=90fd6cebbeea5ccf rows=pending
+srtp@1/laws/directions_independent src=eb2725411aafd545 sig=aad0fac75dda62bb run=acdd7fe37d41c86f bug=123139bfa1eeaaea oracle=158f746cc562a68b rows=pending
+srtp@1/laws/fan_out_into src=2f705de175c59b87 sig=3adc69c8629d8fe1 run=acdd7fe37d41c86f bug=f1999c0d6ce5b11b oracle=71fa2a0a61140d19 rows=pending
+srtp@1/laws/replay_window src=f4c2b0c3b8c7c78b sig=0a27cc8ee8a6dee2 run=acdd7fe37d41c86f bug=61687d0226eeeab8 oracle=1cdd642948c2d063 rows=pending
+srtp@1/laws/roc_rollover src=89bdfb40a2200be6 sig=d44ec2bf666e1dab run=acdd7fe37d41c86f bug=56a8bd687ab98f21 oracle=518b2d3e76e2b6b3 rows=pending
 srtp@1/laws/rtp_header_boundary src=bc79edde6e963fe1 sig=8cbb8a4c36e11ac1 run=acdd7fe37d41c86f bug=73c88675c0f4af3e oracle=e125cd6c20a9c80a rows=pending
 srtp@1/laws/rtx_protected src=d7e5c6ca64d772bb sig=887d04f77f178e40 run=acdd7fe37d41c86f bug=99c9d3c9a8213a8a oracle=37ba626de94d5a83 rows=pending
 srtp@1/laws/sender_index_monotone src=c6591842c370d9cb sig=359b4786c6b818f3 run=acdd7fe37d41c86f bug=019765b78d98d1e6 oracle=1a19edd511be9cbf rows=pending
-srtp@1/laws/srtcp_trailer_order src=ed69fb887656064e sig=bee9a48f60b31f1e run=acdd7fe37d41c86f bug=f9bab803932ce08c oracle=a1cde9656737ffa3 rows=pending
-srtp@1/laws/srtp_record_totality_property src=3dc3ee46c10ef897 sig=44718f305d88c92b run=acdd7fe37d41c86f bug=6bad3456dce96a1f oracle=ea20fec0c5c79ec1 rows=pending
-srtp@1/laws/streams_after_auth src=89a9095f7098617f sig=9a53a1e155e1dfc6 run=acdd7fe37d41c86f bug=07577f770bf02c81 oracle=3e4f336beb60424b rows=pending
+srtp@1/laws/srtcp_trailer_order src=6cff76fcf455adec sig=bee9a48f60b31f1e run=acdd7fe37d41c86f bug=f9bab803932ce08c oracle=a1cde9656737ffa3 rows=pending
+srtp@1/laws/srtp_record_totality_property src=8ea9ded4f0d23351 sig=44718f305d88c92b run=acdd7fe37d41c86f bug=6bad3456dce96a1f oracle=ea20fec0c5c79ec1 rows=pending
+srtp@1/laws/streams_after_auth src=eacb846f10a9ffb6 sig=9a53a1e155e1dfc6 run=acdd7fe37d41c86f bug=07577f770bf02c81 oracle=3e4f336beb60424b rows=pending

@@ -53,11 +53,23 @@ fn ignored(text: String) -> bool {
 // a first-pos at the size and a zero suffix are unsatisfiable.
 // expect: run http_object_ranges() = true
 fn http_object_ranges() -> bool {
-    span("bytes=0-499", 0, 500) && span("bytes=500-999", 500, 1000) && span("bytes=-500", 9500, 10000) && span("bytes=9500-", 9500, 10000) && ignored("bytes=0-0,-1") && ignored("bytes= 0-999, 4500-5499, -1000") && ignored("bytes=500-600,601-999") && span("bytes=0-0", 0, 1) && span("Bytes=9999-99999999999999999999999", 9999, 10000) && span("bytes=-20000", 0, 10000) && span("bytes= 1-1 ", 1, 2) && unsatisfiable("bytes=10000-") && unsatisfiable("bytes=10000-10001") && unsatisfiable("bytes=-0") && ignored("bytes=5-4") && ignored("items=0-1") && ignored("bytes=") && ignored("bytes=-") && ignored("bytes=1-2x") && ignored("bytes=--1")
+    span("bytes=0-499", 0, 500) && span("bytes=500-999", 500, 1000) && span("bytes=-500", 9500,
+        10000) && span("bytes=9500-", 9500, 10000) && ignored("bytes=0-0,-1") && ignored(
+        "bytes= 0-999, 4500-5499, -1000") && ignored("bytes=500-600,601-999") && span("bytes=0-0",
+        0, 1) && span("Bytes=9999-99999999999999999999999", 9999, 10000) && span("bytes=-20000", 0,
+        10000) && span("bytes= 1-1 ", 1, 2) && unsatisfiable("bytes=10000-") && unsatisfiable(
+        "bytes=10000-10001") && unsatisfiable("bytes=-0") && ignored("bytes=5-4") && ignored(
+        "items=0-1") && ignored("bytes=") && ignored("bytes=-") && ignored("bytes=1-2x") && ignored(
+        "bytes=--1")
 }
 
 fn blob_config() -> http.Config {
-    http.Config(ingress: list.new(), sockets_max: 2, http_max: 2, upgrades_max: 0, conns_max: 2, ip_sockets_max: 2, refuse_max: 1, refuse_ms: 5, inbox_cap: 2, head_max: 8192, fields_max: 64, pipeline_max: 8192, body_inline: 1024, body_max: 1024, out_cap: 512, handler_bytes: 262144, first_head_ms: 1000, idle_ms: 1000, head_ms: 1000, body_ms: 1000, handler_ms: 2000, write_ms: 4000, drain_ms: 10, linger_ms: 5, drain_max: 16, streams_max: 1, state_max: 0, reads_max: 0, heartbeat_ms: 10, lease_ms: 8000)
+    http.Config(ingress: list.new(), sockets_max: 2, http_max: 2, upgrades_max: 0, conns_max: 2,
+        ip_sockets_max: 2, refuse_max: 1, refuse_ms: 5, inbox_cap: 2, head_max: 8192,
+        fields_max: 64, pipeline_max: 8192, body_inline: 1024, body_max: 1024, out_cap: 512,
+        handler_bytes: 262144, first_head_ms: 1000, idle_ms: 1000, head_ms: 1000, body_ms: 1000,
+        handler_ms: 2000, write_ms: 4000, drain_ms: 10, linger_ms: 5, drain_max: 16, streams_max: 1,
+        state_max: 0, reads_max: 0, heartbeat_ms: 10, lease_ms: 8000)
 }
 
 type Blobs: send {
@@ -66,12 +78,15 @@ type Blobs: send {
 
 // The caller's access rule, decided before the helper: one bearer token reads
 // any key under /blob/.
-fn blob_route(req: http.Request, scratch: Region, mut out: http.Responder, s: Blobs) -> Result[http.Outcome, http.HandlerError] waits {
-    let access: http_object.Access = match (http.field(req, b"authorization"), http.capture(req, "key")) {
+fn blob_route(req: http.Request, scratch: Region, mut out: http.Responder, s: Blobs) -> Result[
+    http.Outcome, http.HandlerError] waits {
+    let access: http_object.Access = match (http.field(req, b"authorization"), http.capture(req,
+        "key")) {
         (Some(token), Some(key)) if token == b"Bearer reader" => Granted(string.from(key)),
         _ => Denied,
     }
-    let limits = http_object.Limits(room: stream.Bounds(event_max: 64, producer_bytes: 4096, producer_steps: 1000000), open_ms: 1000, idle_ms: 1000)
+    let limits = http_object.Limits(room: stream.Bounds(event_max: 64, producer_bytes: 4096,
+        producer_steps: 1000000), open_ms: 1000, idle_ms: 1000)
     http_object.serve(req, s.opener, take access, limits)
 }
 
@@ -87,11 +102,13 @@ fn serve_blobs(take job: BlobJob) waits {
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take l)
     let mut routes: router.Builder[Blobs] = router.builder()
-    result.unwrap(router.add(mut routes, "GET", "/blob/{key}", router.Route(handler: blob_route, body_max: None, upgrade_bytes: None, stream_bytes: Some(65536), steps: None)))
+    result.unwrap(router.add(mut routes, "GET", "/blob/{key}", router.Route(handler: blob_route,
+        body_max: None, upgrade_bytes: None, stream_bytes: Some(65536), steps: None)))
     let make: scoped[view] fn() -> Blobs = fn() -> Blobs {
         Blobs(opener: object.share_opener(base))
     }
-    result.unwrap(http.serve_with_factory(take listeners, c, tasks, blob_config(), result.unwrap(router.build(take routes)), 65536, make, None))
+    result.unwrap(http.serve_with_factory(take listeners, c, tasks, blob_config(), result.unwrap(
+        router.build(take routes)), 65536, make, None))
 }
 
 fn loopback_server(take input: (Listener, sim.s3.Loopback, Clock)) waits {
@@ -105,9 +122,12 @@ fn loopback_server(take input: (Listener, sim.s3.Loopback, Clock)) waits {
 fn object_client(n: Net, c: Clock, tasks: Tasks, at: Addr) -> object.Client waits {
     let mut endpoint = string.from("http://127.0.0.1:")
     string.push_u64(mut endpoint, int.widen(at.port))
-    let bucket = object.Bucket(endpoint: take endpoint, aws_region: string.from("us-east-1"), bucket: string.from("bucket"), prefix: string.from(""), style: Path)
+    let bucket = object.Bucket(endpoint: take endpoint, aws_region: string.from("us-east-1"),
+        bucket: string.from("bucket"), prefix: string.from(""), style: Path)
     let credentials_set = cred.from_secret(ACCESS_KEY, root(), "")
-    result.unwrap(object.start(n, tasks, take bucket, take credentials_set, None, System, c, provide.random(7), object.LaneConfig(requested_lanes: 2, lane_bytes: 1048576), after_ms(host.mono_ns(c), 1000)))
+    result.unwrap(object.start(n, tasks, take bucket, take credentials_set, None, System, c,
+        provide.random(7), object.LaneConfig(requested_lanes: 2, lane_bytes: 1048576), after_ms(
+        host.mono_ns(c), 1000)))
 }
 
 type Harness {
@@ -116,7 +136,8 @@ type Harness {
     tasks_held: List[Task[()]]
 }
 
-fn front(n: Net, c: Clock, tasks: Tasks, client: object.Client, mut held: List[Task[()]]) -> Addr waits {
+fn front(n: Net, c: Clock, tasks: Tasks, client: object.Client, mut held: List[Task[()]]) ->
+    Addr waits {
     let (listener, address) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 4))
     let job = BlobJob(listener: take listener, clock: c, tasks, opener: object.opener(client))
     list.push(mut held, task.spawn(tasks, bytes 4194304, take job, serve_blobs))
@@ -127,11 +148,14 @@ fn front(n: Net, c: Clock, tasks: Tasks, client: object.Client, mut held: List[T
 // front of it.
 fn harness(n: Net, c: Clock, tasks: Tasks) -> Harness waits {
     let (listener, store_at) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
-    let bucket = sim.s3.Loopback(bucket: string.from("bucket"), access_key: string.from(ACCESS_KEY), aws_region: string.from("us-east-1"), root: root(), exists_status: 412, max_body: 65536)
+    let bucket = sim.s3.Loopback(bucket: string.from("bucket"), access_key: string.from(ACCESS_KEY),
+        aws_region: string.from("us-east-1"), root: root(), exists_status: 412, max_body: 65536)
     let mut held: List[Task[()]] = list.with_capacity(2)
-    list.push(mut held, task.spawn(tasks, bytes 4194304, (take listener, take bucket, c), loopback_server))
+    list.push(mut held, task.spawn(tasks, bytes 4194304, (take listener, take bucket, c),
+        loopback_server))
     let mut client = object_client(n, c, tasks, store_at)
-    let (stored, _) = object.store(mut client, "blob", object_bytes(), after_ms(host.mono_ns(c), 1000))
+    let (stored, _) = object.store(mut client, "blob", object_bytes(), after_ms(host.mono_ns(c),
+        1000))
     if let Error(_) = stored {
         fail("the bucket refused the object")
     }
@@ -197,7 +221,8 @@ fn dechunk(wire: Bytes, from: u64, mut body: Bytes) -> bool {
     let mut at = from
     loop {
         let mut line_end = at
-        while line_end + 1 < list.len(wire) && !(wire[line_end] == b'\r' && wire[line_end + 1] == b'\n') {
+        while line_end + 1 < list.len(wire) && !(wire[line_end] == b'\r' && wire[line_end + 1] ==
+            b'\n') {
             line_end += 1
         }
         if line_end + 1 >= list.len(wire) || line_end == at {
@@ -304,10 +329,14 @@ fn http_object_partial(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     if list.len(tags) != 1 || list.len(tags[0]) < 2 || tags[0][0] != b'"' {
         return false
     }
-    let whole_ok = whole.status == 200 && whole.whole && whole.body == object_bytes() && has(whole, b"Accept-Ranges", b"bytes") && absent(whole.wire, whole.head, b"Content-Range")
-    let first_ok = first.status == 206 && first.whole && first.body == slice_of(500, 1000) && has(first, b"Content-Range", b"bytes 500-999/10000") && has(first, b"ETag", tags[0])
-    let tail_ok = tail.status == 206 && tail.whole && tail.body == slice_of(9500, 10000) && has(tail, b"Content-Range", b"bytes 9500-9999/10000")
-    let multi_ok = multi.status == 200 && multi.whole && multi.body == object_bytes() && absent(multi.wire, multi.head, b"Content-Range")
+    let whole_ok = whole.status == 200 && whole.whole && whole.body == object_bytes() && has(whole,
+        b"Accept-Ranges", b"bytes") && absent(whole.wire, whole.head, b"Content-Range")
+    let first_ok = first.status == 206 && first.whole && first.body == slice_of(500, 1000) && has(
+        first, b"Content-Range", b"bytes 500-999/10000") && has(first, b"ETag", tags[0])
+    let tail_ok = tail.status == 206 && tail.whole && tail.body == slice_of(9500, 10000) && has(
+        tail, b"Content-Range", b"bytes 9500-9999/10000")
+    let multi_ok = multi.status == 200 && multi.whole && multi.body == object_bytes() && absent(
+        multi.wire, multi.head, b"Content-Range")
     whole_ok && first_ok && tail_ok && multi_ok && missing.status == 404
 }
 
@@ -324,7 +353,8 @@ fn http_object_conditions(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     string.push(mut probe, "Range: bytes=0-0\r\n")
     let tagged = get(n, c, h, "/blob/blob", probe)
     let tags = field_values(tagged.wire, tagged.head, b"ETag")
-    if tagged.status != 206 || !tagged.whole || tagged.body != slice_of(0, 1) || list.len(tags) != 1 {
+    if tagged.status != 206 || !tagged.whole || tagged.body != slice_of(0, 1) || list.len(tags) !=
+        1 {
         finish(take h)
         return false
     }
@@ -350,10 +380,12 @@ fn http_object_conditions(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let stale_beyond = get(n, c, h, "/blob/blob", stale_past)
     finish(take h)
     let beyond_ok = beyond.status == 416 && has(beyond, b"Content-Range", b"bytes */10000")
-    let kept_ok = kept.status == 206 && kept.whole && kept.body == slice_of(0, 10) && has(kept, b"Content-Range", b"bytes 0-9/10000")
+    let kept_ok = kept.status == 206 && kept.whole && kept.body == slice_of(0, 10) && has(kept,
+        b"Content-Range", b"bytes 0-9/10000")
     let changed_ok = changed.status == 200 && changed.whole && changed.body == object_bytes()
     let weak_ok = weak_tag.status == 200 && weak_tag.whole && weak_tag.body == object_bytes()
-    let stale_ok = stale_beyond.status == 200 && stale_beyond.whole && stale_beyond.body == object_bytes()
+    let stale_ok = stale_beyond.status == 200 && stale_beyond.whole && stale_beyond.body ==
+        object_bytes()
     beyond_ok && kept_ok && changed_ok && weak_ok && stale_ok
 }
 
@@ -401,7 +433,8 @@ fn flood_store(take job: FloodJob) waits {
         if n >= 4 && list.slice(ask, n - 4, n) == b"\r\n\r\n" {
             break
         }
-        match host.recv_bounded(mut input, mut ask, 4096 - n, At(c, after_ms(host.mono_ns(c), 1000))) {
+        match host.recv_bounded(mut input, mut ask, 4096 - n, At(c, after_ms(host.mono_ns(c),
+            1000))) {
             Ok(0) => return,
             Ok(_) => {},
             Error(_) => return,
@@ -416,8 +449,10 @@ fn flood_store(take job: FloodJob) waits {
         return
     }
     let prover = result.unwrap(sim.s3.proof_key(root()))
-    let proof = sim.s3_wire.hex(result.unwrap(secret.hmac_sha256(prover, sim.s3.proof_message(values[0]))))
-    let mut answer = string.from("HTTP/1.1 200 OK\r\nContent-Length: 4096\r\nETag: \"f\"\r\nx-hirsel-sim-proof: ")
+    let proof = sim.s3_wire.hex(result.unwrap(secret.hmac_sha256(prover, sim.s3.proof_message(
+        values[0]))))
+    let mut answer = string.from(
+        "HTTP/1.1 200 OK\r\nContent-Length: 4096\r\nETag: \"f\"\r\nx-hirsel-sim-proof: ")
     string.push(mut answer, proof)
     string.push(mut answer, "\r\n\r\n")
     send_all(mut output, string.as_bytes(answer), At(c, after_ms(host.mono_ns(c), 1000)))
@@ -433,7 +468,8 @@ fn flood_store(take job: FloodJob) waits {
         } else {
             report_at
         }
-        match host.send_pair(mut output, list.slice(block, 0, order.min(64, 4096 - accepted)), b"", At(c, until)) {
+        match host.send_pair(mut output, list.slice(block, 0, order.min(64, 4096 - accepted)), b"",
+            At(c, until)) {
             Ok(0) => return,
             Ok(n) => {
                 accepted += n
@@ -464,14 +500,16 @@ fn http_object_backpressure(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (listener, store_at) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
     let mut held: List[Task[()]] = list.with_capacity(2)
-    list.push(mut held, task.spawn(tasks, bytes 262144, FloodJob(listener: take listener, clock: c, report: take tx), flood_store))
+    list.push(mut held, task.spawn(tasks, bytes 262144, FloodJob(listener: take listener, clock: c,
+        report: take tx), flood_store))
     let client = object_client(n, c, tasks, store_at)
     let address = front(n, c, tasks, client, mut held)
     let h = Harness(front: address, client: take client, tasks_held: take held)
     let (r, w) = net.split(result.unwrap(host.connect(n, h.front, Never)))
     let mut input = take r
     let mut output = take w
-    send_all(mut output, request("/blob/big", "Authorization: Bearer reader\r\n"), At(c, after_ms(host.mono_ns(c), 100)))
+    send_all(mut output, request("/blob/big", "Authorization: Bearer reader\r\n"), At(c, after_ms(
+        host.mono_ns(c), 100)))
     let accepted = match channel.receive(rx) {
         Ok(value) => value,
         Error(_) => 18446744073709551615,

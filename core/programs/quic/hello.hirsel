@@ -217,7 +217,9 @@ pub fn read_client_hello(data: Bytes) -> Result[ClientOffer, Error] {
         None => return Error(NoApplicationProtocol),
     }
     let parameters = bytes_at(data, required(ext, TRANSPORT_PARAMETERS)?)
-    Ok(ClientOffer(random: take random, suites: take suites, groups: take groups, signatures: take signatures, shares: take shares, name: take name, alpn: take alpn, parameters: take parameters))
+    Ok(ClientOffer(random: take random, suites: take suites, groups: take groups,
+        signatures: take signatures, shares: take shares, name: take name, alpn: take alpn,
+        parameters: take parameters))
 }
 
 fn hello_prefix(mut out: Bytes, random: Bytes) {
@@ -233,7 +235,8 @@ fn share_entry(group: secret.Group, public: Bytes) -> Result[Bytes, Error] {
     Ok(take share)
 }
 
-fn client_hello(random: Bytes, group: secret.Group, public: Bytes, name: Bytes, protocols: List[Bytes], parameters: Bytes, cookie: Option[Bytes]) -> Result[Bytes, Error] {
+fn client_hello(random: Bytes, group: secret.Group, public: Bytes, name: Bytes, protocols: List[
+    Bytes], parameters: Bytes, cookie: Option[Bytes]) -> Result[Bytes, Error] {
     let mut body: Bytes = list.new()
     hello_prefix(mut body, random)
     list.append(mut body, b"\x00\x06\x13\x01\x13\x02\x13\x03\x01\x00")
@@ -270,7 +273,8 @@ pub fn read_server_hello(data: Bytes) -> Result[ServerHello, Error] {
     let mut r = reader(data)
     let version = read_uint(data, mut r, 2)?
     let random = read_range(mut r, 32)?
-    let retry_random = b"\xcf\x21\xad\x74\xe5\x9a\x61\x11\xbe\x1d\x8c\x02\x1e\x65\xb8\x91\xc2\xa2\x11\x16\x7a\xbb\x8c\x5e\x07\x9e\x09\xe2\xc8\xa8\x33\x9c"
+    let retry_random =
+        b"\xcf\x21\xad\x74\xe5\x9a\x61\x11\xbe\x1d\x8c\x02\x1e\x65\xb8\x91\xc2\xa2\x11\x16\x7a\xbb\x8c\x5e\x07\x9e\x09\xe2\xc8\xa8\x33\x9c"
     let retry = list.compare_bytes(list.slice(data, random.at, random.end), retry_random) == Equal
     let session = read_vector(data, mut r, 1)?
     let suite = suite_from(int.narrow(read_uint(data, mut r, 2)?))?
@@ -319,7 +323,8 @@ pub fn read_server_hello(data: Bytes) -> Result[ServerHello, Error] {
                 } else {
                     65
                 }
-                if remaining(point) != size || (group_code(group) == P256_CODE && data[point.at] != 4) {
+                if remaining(point) != size || (group_code(group) == P256_CODE && data[point.at] !=
+                    4) {
                     return Error(IllegalParameter)
                 }
                 bytes_at(data, point)
@@ -330,10 +335,12 @@ pub fn read_server_hello(data: Bytes) -> Result[ServerHello, Error] {
         None if retry && cookie != None => (None, b""),
         None => return Error(MissingExtension),
     }
-    Ok(ServerHello(suite: suite, group: group, public: take public, retry: retry, cookie: take cookie))
+    Ok(ServerHello(suite: suite, group: group, public: take public, retry: retry,
+        cookie: take cookie))
 }
 
-fn server_hello(random: Bytes, suite: schedule.Suite13, group: secret.Group, public: Bytes) -> Result[Bytes, Error] {
+fn server_hello(random: Bytes, suite: schedule.Suite13, group: secret.Group, public: Bytes) ->
+    Result[Bytes, Error] {
     let mut body: Bytes = list.new()
     hello_prefix(mut body, random)
     list.put_word_be(mut body, suite_code(suite))
@@ -345,7 +352,8 @@ fn server_hello(random: Bytes, suite: schedule.Suite13, group: secret.Group, pub
     encode_message(SERVER_HELLO, body)
 }
 
-fn read_encrypted_extensions(data: Bytes, offered: List[Bytes], named: bool, ids: PeerConnectionIds) -> Result[(Bytes, TransportParameters), Error] {
+fn read_encrypted_extensions(data: Bytes, offered: List[Bytes], named: bool,
+    ids: PeerConnectionIds) -> Result[(Bytes, TransportParameters), Error] {
     let mut r = reader(data)
     let ext = extensions(data, mut r)?
     exact(r)?

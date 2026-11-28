@@ -93,7 +93,8 @@ fn model_all_small_sizes() -> bool {
                 return false
             }
             mask |= bit
-            if i > 0 && (xs[i - 1] / 100 > xs[i] / 100 || (xs[i - 1] / 100 == xs[i] / 100 && xs[i - 1] % 100 > id)) {
+            if i > 0 && (xs[i - 1] / 100 > xs[i] / 100 || (xs[i - 1] / 100 == xs[i] / 100 && xs[i -
+                1] % 100 > id)) {
                 return false
             }
         }

@@ -16,7 +16,8 @@ pub fn new(rate: u64, history: u64, min_us: u64, max_us: u64) -> Playout {
     if rate == 0 || history == 0 || min_us > max_us {
         fail("rtp_jitter playout needs a rate, a history and min_us <= max_us")
     }
-    Playout(rate: rate, history: history, min_us: min_us, max_us: max_us, transits: list.new(), next: 0)
+    Playout(rate: rate, history: history, min_us: min_us, max_us: max_us, transits: list.new(),
+        next: 0)
 }
 
 // ts is the packet's extended RTP timestamp.

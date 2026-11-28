@@ -35,15 +35,21 @@ pub type Config {
 
 pub type AuthMethod = Trust | Cleartext | Md5 | Gss | Sspi | Other(i32) | NoScram
 
-pub type ProtocolError = Length | Tag(u8) | Truncated | Fields | AuthenticationOrder | UnverifiedServer | SslReply(u8) | CancelReply
+pub type ProtocolError = Length | Tag(u8) | Truncated | Fields | AuthenticationOrder
+    | UnverifiedServer | SslReply(u8) | CancelReply
 
-pub type Error = Protocol(ProtocolError) | Network(NetError) | OutcomeUnknown(NetError) | EndOfStream | MissingAlpn | TlsRequired | UpgradeUnavailable | UnsupportedAuthentication(AuthMethod) | Scram(secret.ScramError) | Encoding | Sql(SqlError) | Fatal(SqlError) | InvalidRequest | RequestTooLarge | NoAddress | ConnectionClosed | CancelUnavailable
+pub type Error = Protocol(ProtocolError) | Network(NetError) | OutcomeUnknown(NetError)
+    | EndOfStream | MissingAlpn | TlsRequired | UpgradeUnavailable | UnsupportedAuthentication(
+    AuthMethod) | Scram(secret.ScramError) | Encoding | Sql(SqlError) | Fatal(SqlError)
+    | InvalidRequest | RequestTooLarge | NoAddress | ConnectionClosed | CancelUnavailable
 
 pub type Transaction: key = Idle | InTransaction | Failed
 
-pub type Param = Null | Bool(bool) | Int2(i16) | Int4(i32) | Int8(i64) | Float8(f64) | Text(String) | UntypedText(String) | Bytea(Bytes)
+pub type Param = Null | Bool(bool) | Int2(i16) | Int4(i32) | Int8(i64) | Float8(f64) | Text(String)
+    | UntypedText(String) | Bytea(Bytes)
 
-pub type Value = Null | Bool(bool) | Int2(i16) | Int4(i32) | Int8(i64) | Float8(f64) | Text | Bytea | OtherText
+pub type Value = Null | Bool(bool) | Int2(i16) | Int4(i32) | Int8(i64) | Float8(f64) | Text | Bytea
+    | OtherText
 
 pub type Field {
     oid: u32,
@@ -188,7 +194,8 @@ fn send(mut w: WriteHalf, b: Bytes, until: Until) -> Result[(), Error] waits {
     Ok(())
 }
 
-fn fill(mut r: ReadHalf, mut b: Bytes, end: u64, header: bool, until: Until) -> Result[(), Error] waits {
+fn fill(mut r: ReadHalf, mut b: Bytes, end: u64, header: bool, until: Until) -> Result[(),
+    Error] waits {
     while list.len(b) < end {
         let remaining = end - list.len(b)
         match host.recv_bounded(mut r, mut b, remaining, until) {
@@ -222,7 +229,8 @@ fn body_limit(tag: u8) -> u64 {
     }
 }
 
-fn frame(mut r: ReadHalf, mut body: Bytes, expected: Bytes, until: Until) -> Result[u8, Error] waits {
+fn frame(mut r: ReadHalf, mut body: Bytes, expected: Bytes, until: Until) -> Result[u8,
+    Error] waits {
     let mut header: Bytes = list.with_capacity(5)
     fill(mut r, mut header, 5, true, until)?
     let wire: u32 = list.word_be(header, 1)
@@ -330,7 +338,8 @@ fn notify(b: Bytes) -> Result[(), Error] {
     consumed(b, at)
 }
 
-fn receive(mut s: Session, mut buf: Bytes, expected: Bytes, until: Until) -> Result[u8, Error] waits {
+fn receive(mut s: Session, mut buf: Bytes, expected: Bytes, until: Until) -> Result[u8,
+    Error] waits {
     loop {
         let tag = frame(mut s.reader, mut buf, expected, until)?
         match tag {
@@ -431,7 +440,8 @@ fn auth_reply(mut s: Session, mut b: Bytes, kind: i32, until: Until) -> Result[(
     Ok(())
 }
 
-fn authenticate(mut s: Session, mut b: Bytes, password: Secret, nonce: Bytes, until: Until) -> Result[(), Error] waits {
+fn authenticate(mut s: Session, mut b: Bytes, password: Secret, nonce: Bytes, until: Until) ->
+    Result[(), Error] waits {
     if receive(mut s, mut b, b"RE", until)? == b'E' {
         return startup_error(b)
     }
@@ -546,7 +556,8 @@ fn request_tls(take socket: Socket, until: Until) -> Result[Socket, Error] waits
     }
 }
 
-fn encrypted_halves(n: Net, take socket: Socket, hostname: String, trust: Trust, until: Until, mode: TlsMode) -> Result[(ReadHalf, WriteHalf), Error] waits {
+fn encrypted_halves(n: Net, take socket: Socket, hostname: String, trust: Trust, until: Until,
+    mode: TlsMode) -> Result[(ReadHalf, WriteHalf), Error] waits {
     let upgraded = if mode == StartTls {
         request_tls(take socket, until)?
     } else {
@@ -558,7 +569,8 @@ fn encrypted_halves(n: Net, take socket: Socket, hostname: String, trust: Trust,
     }
     // On SSLRequest the bounded read admitted only 'S'. TLS checks the
     // socket for unread plaintext before sending its first handshake byte.
-    let (take reader, take writer, handshake) = match tls.connect(n, take upgraded, hostname, trust, alpn, until) {
+    let (take reader, take writer, handshake) = match tls.connect(n, take upgraded, hostname, trust,
+        alpn, until) {
         Ok((take r, take w, h)) => (take r, take w, h),
         Error(e) => return Error(transport(e)),
     }
@@ -570,17 +582,23 @@ fn encrypted_halves(n: Net, take socket: Socket, hostname: String, trust: Trust,
     Ok((take reader, take writer))
 }
 
-fn secure(n: Net, take socket: Socket, address: Addr, hostname: String, trust: Trust, until: Until, mode: TlsMode) -> Result[Session, Error] waits {
+fn secure(n: Net, take socket: Socket, address: Addr, hostname: String, trust: Trust, until: Until,
+    mode: TlsMode) -> Result[Session, Error] waits {
     let (take reader, take writer) = encrypted_halves(n, take socket, hostname, trust, until, mode)?
     let saved = match trust {
         System => SystemTrust,
         Roots(pem) => PinnedRoots(bytes_copy(pem)),
     }
-    let destination = CancelTarget(address, hostname: string.from(hostname), trust: take saved, mode)
-    Ok(Session(reader: take reader, writer: take writer, transaction: Idle, portal_open: false, parameters: Parameters(server_version: None, client_encoding: None, standard_conforming_strings: None), target: Some(take destination), backend: None, retire: false))
+    let destination = CancelTarget(address, hostname: string.from(hostname), trust: take saved,
+        mode)
+    Ok(Session(reader: take reader, writer: take writer, transaction: Idle, portal_open: false,
+        parameters: Parameters(server_version: None, client_encoding: None,
+        standard_conforming_strings: None), target: Some(take destination), backend: None,
+        retire: false))
 }
 
-fn login(take session: Session, user: String, database: String, password: Secret, nonce: Bytes, until: Until) -> Result[Conn, Error] waits {
+fn login(take session: Session, user: String, database: String, password: Secret, nonce: Bytes,
+    until: Until) -> Result[Conn, Error] waits {
     let mut s = take session
     let startup = startup_packet(user, database)
     send(mut s.writer, startup, until)?
@@ -621,15 +639,18 @@ fn valid_host(host: String) -> bool {
                 return false
             }
             start = i + 1
-        } else if !std.int.is_ascii_digit(raw[i]) && !std.int.is_ascii_alpha(raw[i]) && raw[i] != b'-' {
+        } else if !std.int.is_ascii_digit(raw[i]) && !std.int.is_ascii_alpha(raw[i]) && raw[i] !=
+            b'-' {
             return false
         }
     }
     true
 }
 
-fn connect_with(net: Net, tls_trust: Trust, config: Config, mode: TlsMode) -> Result[Conn, Error] waits {
-    if !valid_host(config.host) || !valid_startup_value(config.user) || !valid_startup_value(config.database) {
+fn connect_with(net: Net, tls_trust: Trust, config: Config, mode: TlsMode) -> Result[Conn,
+    Error] waits {
+    if !valid_host(config.host) || !valid_startup_value(config.user) || !valid_startup_value(
+        config.database) {
         return Error(InvalidRequest)
     }
     let until = At(config.clock, config.deadline)
@@ -638,7 +659,8 @@ fn connect_with(net: Net, tls_trust: Trust, config: Config, mode: TlsMode) -> Re
     let mut entropy: Bytes = list.with_capacity(18)
     host.random(config.random, mut entropy)
     let nonce = std.base64.encode_string(entropy)
-    login(take session, config.user, config.database, config.password, string.as_bytes(nonce), until)
+    login(take session, config.user, config.database, config.password, string.as_bytes(nonce),
+        until)
 }
 
 fn startup_ready(mut s: Session, mut b: Bytes, until: Until) -> Result[(), Error] waits {
@@ -825,7 +847,8 @@ fn bind_results(mut b: Bytes, columns: List[u32]) {
 }
 
 /// Prepare a lazy exchange bounded by an absolute monotonic deadline, including every pull and drain.
-pub fn query(mut conn: Conn, sql: String, params: List[Param], clock: Clock, deadline: u64) -> Result[Rows, Error] {
+pub fn query(mut conn: Conn, sql: String, params: List[Param], clock: Clock, deadline: u64) ->
+    Result[Rows, Error] {
     let close_first = match conn.live {
         Some(s) => s.portal_open,
         None => return Error(ConnectionClosed),
@@ -843,7 +866,9 @@ pub fn query(mut conn: Conn, sql: String, params: List[Param], clock: Clock, dea
     let b = bind_parameters(params)?
     let p = parse_packet(sql, types, close_first)
     let live = replace(mut conn.live, None)
-    Ok(Rows(live: take live, until: At(clock, deadline), phase: Unstarted, parse: take p, bind: take b, types: take types, columns: list.new(), returns_rows: false, fetched: 0, row: Row(body: list.new(), cells: list.new()), affected: 0))
+    Ok(Rows(live: take live, until: At(clock, deadline), phase: Unstarted, parse: take p,
+        bind: take b, types: take types, columns: list.new(), returns_rows: false, fetched: 0,
+        row: Row(body: list.new(), cells: list.new()), affected: 0))
 }
 
 fn parameter_description(b: Bytes, types: List[u32]) -> Result[(), Error] {
@@ -1005,7 +1030,9 @@ fn command_count(b: Bytes) -> Result[i64, Error] {
         }
         return count_at(b, split + 3, end)
     }
-    if equal(command, b"SELECT") || equal(command, b"UPDATE") || equal(command, b"DELETE") || equal(command, b"MERGE") || equal(command, b"FETCH") || equal(command, b"MOVE") || equal(command, b"COPY") {
+    if equal(command, b"SELECT") || equal(command, b"UPDATE") || equal(command, b"DELETE") || equal(
+        command, b"MERGE") || equal(command, b"FETCH") || equal(command, b"MOVE") || equal(command,
+        b"COPY") {
         if split == end {
             return Error(fields())
         }
@@ -1062,19 +1089,22 @@ pub fn cancel_token(mut rows: Rows) -> Result[CancelToken, Error] {
 
 /// Send CancelRequest to the saved TCP peer under the original TLS policy.
 /// EOF ends the request. Observe the query's outcome on the original cursor.
-pub fn cancel(net: Net, take token: CancelToken, clock: Clock, deadline: u64) -> Result[(), Error] waits {
+pub fn cancel(net: Net, take token: CancelToken, clock: Clock, deadline: u64) -> Result[(),
+    Error] waits {
     let CancelToken(target: take destination, pid, key) = take token
     let until = At(clock, deadline)
     let socket = match host.connect(net, destination.address, until) {
         Ok(take handle) => take handle,
         Error(e) => return Error(transport(e)),
     }
-    let CancelTarget(address: _, hostname: take hostname, trust: take saved, mode) = take destination
+    let CancelTarget(address: _, hostname: take hostname, trust: take saved, mode) =
+        take destination
     let trust: Trust = match take saved {
         SystemTrust => System,
         PinnedRoots(take pem) => Roots(take pem),
     }
-    let (take reader, take writer) = encrypted_halves(net, take socket, hostname, trust, until, mode)?
+    let (take reader, take writer) = encrypted_halves(net, take socket, hostname, trust, until,
+        mode)?
     let mut output = take writer
     let mut prefix: Bytes = list.with_capacity(12)
     list.put_word_be(mut prefix, 16u32)
@@ -1116,7 +1146,8 @@ pub fn finish(take rows: Rows) -> Conn {
     Conn(live: None)
 }
 
-pub fn execute(mut conn: Conn, sql: String, params: List[Param], clock: Clock, deadline: u64) -> Result[i64, Error] waits {
+pub fn execute(mut conn: Conn, sql: String, params: List[Param], clock: Clock, deadline: u64) ->
+    Result[i64, Error] waits {
     let mut rows = query(mut conn, sql, params, clock, deadline)?
     loop {
         match next(mut rows) {

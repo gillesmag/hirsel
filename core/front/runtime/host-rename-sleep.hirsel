@@ -6,7 +6,9 @@ pub fn main(d: Dir, clock: Clock) -> Result[(), Exit] waits {
     result.unwrap(host.rename(d, "old", "new"))
     let mut g = result.unwrap(host.open(d, "new", Read))
     let mut b: Bytes = list.with_capacity(2)
-    if result.unwrap(host.read(mut g, mut b)) != 2u64 { return Error(Exit(status: 1)) }
+    if result.unwrap(host.read(mut g, mut b)) != 2u64 {
+        return Error(Exit(status: 1))
+    }
     result.unwrap(host.close(take g))
     let now = host.mono_ns(clock)
     host.sleep_until(clock, now)

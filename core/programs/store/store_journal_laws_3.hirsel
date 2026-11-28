@@ -4,7 +4,8 @@ pub fn journal_law_call_vector() -> bool {
     list.fill(mut value, 32, 4u8)
     let key = result.unwrap(failure_result_from_rep(catalog.logical_key(1, types.key_word(7))))
     let mut data: pages.DataRows = pages.new_data_rows()
-    pages.push_data_row(mut data, format.DataOp(key: take key, value: Some(PageValue(take value)), trim: None, prior: None))
+    pages.push_data_row(mut data, format.DataOp(key: take key, value: Some(PageValue(take value)),
+        trim: None, prior: None))
     let mut stream_value: Bytes = list.new()
     result.unwrap(format.le(mut stream_value, 1, 8))
     list.fill(mut stream_value, 32, 5u8)
@@ -12,16 +13,32 @@ pub fn journal_law_call_vector() -> bool {
     list.fill(mut stream_value, 8, 3u8)
     let stream = law_stream_bytes(b"stream00", 0u64)
     let mut streams: pages.DataRows = pages.new_data_rows()
-    pages.push_data_row(mut streams, format.DataOp(key: result.unwrap(failure_result_from_rep(types.copied(stream))), value: Some(PageValue(take stream_value)), trim: None, prior: None))
+    pages.push_data_row(mut streams, format.DataOp(key: result.unwrap(failure_result_from_rep(
+        types.copied(stream))), value: Some(PageValue(take stream_value)), trim: None, prior: None))
     let mut entry_key: Bytes = list.new()
     list.fill(mut entry_key, 32, 1u8)
     let mut args: Bytes = list.new()
     list.fill(mut args, 16, 2u8)
-    let call = Some(format.CallSection(record: format.CallRecordRep(key: result.unwrap(failure_result_from_rep(types.copied(entry_key))), args: result.unwrap(failure_result_from_rep(types.copied(args))), stream: option.unwrap(format.parse_stream_key(stream)), revision: Some(revision_vector()), code: code_vector()), settlement: None))
-    let ci = CallInfo(id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: 257), at: 1234, seed: 0)
+    let call = Some(format.CallSection(record: format.CallRecordRep(key: result.unwrap(
+        failure_result_from_rep(types.copied(entry_key))), args: result.unwrap(
+        failure_result_from_rep(types.copied(args))), stream: option.unwrap(format.parse_stream_key(
+        stream)), revision: Some(revision_vector()), code: code_vector()), settlement: None))
+    let ci = CallInfo(id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: 257), at: 1234,
+        seed: 0)
     let raw = result.unwrap(encode_sections(ci, mut data, streams, call, 7, 72))
     // L29 (d): independent layout from AP1a's fields, checked with libxxhash XXH3.
-    let expected: Inline[u8, 335] =[17, 0, 1, 0, 63, 1, 0, 0, 144, 45, 149, 40, 173, 54, 177, 241, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 210, 4, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 1, 12, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 34, 0, 0, 0, 0, 0, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 0, 0, 0, 3, 26, 0, 0, 0, 2, 8, 115, 116, 114, 101, 97, 109, 48, 48, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 49, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 2, 3, 3, 3, 3, 3, 3, 3, 3, 32, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 16, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 32, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 48, 0, 0, 0, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 0]
+    let expected: Inline[u8, 335] =[17, 0, 1, 0, 63, 1, 0, 0, 144, 45, 149, 40, 173, 54, 177, 241,
+        0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 210, 4, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 1, 12, 0, 0,
+        0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 34, 0, 0, 0, 0, 0, 4, 4, 4, 4, 4, 4, 4,
+        4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 0, 0, 0, 3,
+        26, 0, 0, 0, 2, 8, 115, 116, 114, 101, 97, 109, 48, 48, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 49, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
+        5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 2, 3, 3, 3, 3, 3, 3, 3, 3, 32, 0, 0,
+        0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 16, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 32, 0, 0, 0, 0, 1, 2, 3,
+        4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+        28, 29, 30, 31, 48, 0, 0, 0, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
+        9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 0]
     if list.len(raw) != 335 {
         return false
     }
@@ -32,13 +49,18 @@ pub fn journal_law_call_vector() -> bool {
     }
     for way in 1u64 .. 3 {
         let settle: u8 = int.truncate(way)
-        let record = format.CallRecordRep(key: result.unwrap(failure_result_from_rep(types.copied(entry_key))), args: result.unwrap(failure_result_from_rep(types.copied(args))), stream: option.unwrap(format.parse_stream_key(stream)), revision: Some(revision_vector()), code: code_vector())
-        let context = format.Settlement(way: settle, base: 256, at: 1122, seed: 3344, stop: if way == 1 {
+        let record = format.CallRecordRep(key: result.unwrap(failure_result_from_rep(types.copied(
+            entry_key))), args: result.unwrap(failure_result_from_rep(types.copied(args))),
+            stream: option.unwrap(format.parse_stream_key(stream)), revision: Some(
+            revision_vector()), code: code_vector())
+        let context = format.Settlement(way: settle, base: 256, at: 1122, seed: 3344,
+            stop: if way == 1 {
             Some(Raised)
         } else {
             None
         })
-        let shifted = result.unwrap(encode_sections(ci, mut data, streams, Some(format.CallSection(record: take record, settlement: Some(context))), 7, 72))
+        let shifted = result.unwrap(encode_sections(ci, mut data, streams, Some(format.CallSection(
+            record: take record, settlement: Some(context))), 7, 72))
         let checksum = if way == 1 {
             7732084696176172798u64
         } else {
@@ -49,16 +71,20 @@ pub fn journal_law_call_vector() -> bool {
         } else {
             359u64
         }
-        if list.len(shifted) != width || format.read_le(shifted, 8, 8) != checksum || shifted[334] != settle {
+        if list.len(shifted) != width || format.read_le(shifted, 8, 8) != checksum ||
+            shifted[334] != settle {
             return false
         }
-        if format.word_be(shifted, 335) != 256 || format.word_be(shifted, 343) != 1122 || format.word_be(shifted, 351) != 3344 {
+        if format.word_be(shifted, 335) != 256 || format.word_be(shifted, 343) != 1122 ||
+            format.word_be(shifted, 351) != 3344 {
             return false
         }
-        let call_commit = result.unwrap(journal_decode_commit("j-7", list.slice(shifted, 16, width)))
+        let call_commit = result.unwrap(journal_decode_commit("j-7", list.slice(shifted, 16,
+            width)))
         match call_commit.call {
             Some(decoded_call) => match decoded_call.settlement {
-                Some(actual) => if actual.way != settle || actual.base != 256 || actual.at != 1122 || actual.seed != 3344 || (way == 1 && shifted[359] != 1u8) {
+                Some(actual) => if actual.way != settle || actual.base != 256 || actual.at !=
+                    1122 || actual.seed != 3344 || (way == 1 && shifted[359] != 1u8) {
                     return false
                 },
                 None => return false,
@@ -68,19 +94,26 @@ pub fn journal_law_call_vector() -> bool {
     }
     // Without the replay identity the entry's two allowances remain.
     let available = code_vector()
-    let without_identity = Some(format.CallSection(record: format.CallRecordRep(key: result.unwrap(failure_result_from_rep(types.copied(entry_key))), args: result.unwrap(failure_result_from_rep(types.copied(args))), stream: option.unwrap(format.parse_stream_key(stream)), revision: Some(revision_vector()), code: result.unwrap(failure_result_from_rep(types.copied(list.slice(available, 0, 16))))), settlement: None))
+    let without_identity = Some(format.CallSection(record: format.CallRecordRep(key: result.unwrap(
+        failure_result_from_rep(types.copied(entry_key))), args: result.unwrap(
+        failure_result_from_rep(types.copied(args))), stream: option.unwrap(format.parse_stream_key(
+        stream)), revision: Some(revision_vector()), code: result.unwrap(failure_result_from_rep(
+        types.copied(list.slice(available, 0, 16))))), settlement: None))
     let short = result.unwrap(encode_sections(ci, mut data, streams, without_identity, 7, 72))
     if list.len(short) != 303 {
         return false
     }
     match result.unwrap(journal_decode_commit("j-7", list.slice(short, 16, 303))).call {
-        Some(c) => if c.record.code != list.slice(available, 0, 16) || !revision_is_vector(c.record.revision) {
+        Some(c) => if c.record.code != list.slice(available, 0, 16) || !revision_is_vector(
+            c.record.revision) {
             return false
         },
         None => return false,
     }
     // None is a zero length: 4 bytes, not 36, and reads back as None.
-    let no_revision = Some(format.CallSection(record: format.CallRecordRep(key: take entry_key, args: take args, stream: option.unwrap(format.parse_stream_key(stream)), revision: None, code: code_vector()), settlement: None))
+    let no_revision = Some(format.CallSection(record: format.CallRecordRep(key: take entry_key,
+        args: take args, stream: option.unwrap(format.parse_stream_key(stream)), revision: None,
+        code: code_vector()), settlement: None))
     let bare = result.unwrap(encode_sections(ci, mut data, streams, no_revision, 7, 72))
     if list.len(bare) != 303 {
         return false
@@ -105,7 +138,8 @@ fn journal_test_call_vector() -> Result[(), ()] {
 
 // S3's producer fixture feeds the final three-section encoder and the normal
 // handoff. S5 adds record/reply's public validation on this same frame shape.
-fn journal_fixture_call(mut db: Db, i: u64, large: bool, take revision: Option[Bytes]) -> Result[Ticket, Error] waits {
+fn journal_fixture_call(mut db: Db, i: u64, large: bool, take revision: Option[Bytes]) -> Result[
+    Ticket, Error] waits {
     // Y1: every Frame sender drains acks first, as run_on does at its start;
     // a W2 cut's write failure arrives here as Poisoned.
     journal_poll(mut db)?
@@ -122,33 +156,43 @@ fn journal_fixture_call(mut db: Db, i: u64, large: bool, take revision: Option[B
         8u64
     }, 3u8)
     let mut streams: pages.DataRows = pages.new_data_rows()
-    pages.push_data_row(mut streams, format.DataOp(key: result.unwrap(failure_result_from_rep(types.copied(stream))), value: Some(PageValue(take value)), trim: None, prior: None))
+    pages.push_data_row(mut streams, format.DataOp(key: result.unwrap(failure_result_from_rep(
+        types.copied(stream))), value: Some(PageValue(take value)), trim: None, prior: None))
     let mut entry_key: Bytes = list.new()
     list.fill(mut entry_key, 32, 1u8)
     let mut args: Bytes = list.new()
     list.fill(mut args, 16, 2u8)
-    let checked = CallRecord(key: take entry_key, args: take args, stream: option.unwrap(optional_stream_key_from_rep(format.parse_stream_key(stream))), revision: take revision, code: code_vector())
+    let checked = CallRecord(key: take entry_key, args: take args, stream: option.unwrap(
+        optional_stream_key_from_rep(format.parse_stream_key(stream))), revision: take revision,
+        code: code_vector())
     call_checked(checked)?
     let call = Some(format.CallSection(record: call_record_to_rep(take checked), settlement: None))
-    let ci = call_info(db.store, pages.holder_heads(db.holders)[i].id, pages.holder_heads(db.holders)[i].head + 1, pages.holder_heads(db.holders)[i].at + 1, pages.holder_heads(db.holders)[i].at)
+    let ci = call_info(db.store, pages.holder_heads(db.holders)[i].id, pages.holder_heads(
+        db.holders)[i].head + 1, pages.holder_heads(db.holders)[i].at + 1, pages.holder_heads(
+        db.holders)[i].at)
     let mut data: pages.DataRows = pages.new_data_rows()
-    let raw = result.unwrap(encode_sections(ci, mut data, streams, call, file_seq(db), file_end(db)))
+    let raw = result.unwrap(encode_sections(ci, mut data, streams, call, file_seq(db), file_end(
+        db)))
     let size = list.len(raw)
     let commit = {
         let payload = list.slice(raw, 16, size)
         result.unwrap(journal_decode_commit("fixture", payload))
     }
-    let mut replay = failure_result_from_rep(pager.journal_replay(failure_result_from_rep(types.capacity(current_state(db)))?, pages.holder_next_node(db.holders), limits_to_rep(db.limits)))?
+    let mut replay = failure_result_from_rep(pager.journal_replay(failure_result_from_rep(
+        types.capacity(current_state(db)))?, pages.holder_next_node(db.holders), limits_to_rep(
+        db.limits)))?
     result.unwrap(journal_apply("fixture", mut replay, Commit(take commit)))
     let roots = pages.share_roots(replay.state.tips[i].roots)
     let old_bytes = manifest.keyed_root_record_bytes(pages.holder_heads(db.holders)[i].roots.keyed)
     let count_bytes = manifest.keyed_root_record_bytes(roots.keyed)
-    pages.replace_head(mut db.holders, i, take roots, replay.state.tips[i].head, replay.state.tips[i].at, old_bytes, count_bytes)
+    pages.replace_head(mut db.holders, i, take roots, replay.state.tips[i].head,
+        replay.state.tips[i].at, old_bytes, count_bytes)
     pages.set_next_node(mut db.holders, replay.next_node)
     db.accounting.changes += 1
     db.accounting.resident = result.unwrap(pages.state_account(replay.state))
     db.frame_seq += 1
-    let commit_ticket = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0, 0))
+    let commit_ticket = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq,
+        0, 0))
     edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
         advance_frame_offset(mut state, size)
     })
@@ -181,7 +225,9 @@ fn journal_recorded_case(d: Dir, c: Clock, r: Random, tasks: Tasks, refuse: bool
     // The journal has not had a blocking turn since handoff. Only the
     // write barrier makes this answer independent of when it drains.
     match result.unwrap(recorded(db, br, head)) {
-        Some(captured) => if list.len(captured.record.key) != 32 || list.len(captured.record.args) != 16 || captured.record.stream.caller.subject != b"stream00" || !revision_is_vector(captured.record.revision) {
+        Some(captured) => if list.len(captured.record.key) != 32 || list.len(
+            captured.record.args) != 16 || captured.record.stream.caller.subject != b"stream00" ||
+            !revision_is_vector(captured.record.revision) {
             return false
         },
         None => return false
@@ -189,7 +235,8 @@ fn journal_recorded_case(d: Dir, c: Clock, r: Random, tasks: Tasks, refuse: bool
     if refuse {
         for _ in 0u64 .. 2 {
             let segment = file_seq(db)
-            match disk_cut_state(mut db, NoHolderChange, scoped fn(mut raw: Bytes, context: format.DiskContext, fence: u32) -> Result[(), Error] {
+            match disk_cut_state(mut db, NoHolderChange, scoped fn(mut raw: Bytes,
+                context: format.DiskContext, fence: u32) -> Result[(), Error] {
                 failure_result_from_rep(types.capacity(bound bytes 0 {
                     seal_page_manifest_file(mut raw, context, fence)
                 }))?
@@ -216,7 +263,8 @@ fn settle_body(mut tx: Tx, s: Bytes) -> Result[(), u64] {
     if let Error(_) = put_bytes(mut tx, 1, types.key_word(9), types.key_word(5)) {
         return Error(1)
     }
-    if let Error(_) = reply_recorded(mut tx, 2, result.unwrap(failure_result_from_rep(types.copied(string.as_bytes("r2")))), call_for(s, 32)) {
+    if let Error(_) = reply_recorded(mut tx, 2, result.unwrap(failure_result_from_rep(types.copied(
+        string.as_bytes("r2")))), call_for(s, 32)) {
         return Error(2)
     }
     Ok(())
@@ -224,7 +272,8 @@ fn settle_body(mut tx: Tx, s: Bytes) -> Result[(), u64] {
 
 // put_one's commit through run, which hands its frame to the journal.
 fn put_run(mut db: Db, k: u64, v: u64) -> bool waits {
-    let outcome = run(mut db, None, (copy_env(k), copy_env(v)), fn(mut tx, call_env) -> Result[(), Error] {
+    let outcome = run(mut db, None, (copy_env(k), copy_env(v)), fn(mut tx, call_env) -> Result[(),
+        Error] {
         put_bytes(mut tx, 1, types.key_word(call_env.0), types.key_word(call_env.1))
     })
     match take outcome {
@@ -291,11 +340,13 @@ pub fn journal_law_streams(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wa
         Abandoned(t) => ticket(t),
         _ => return false
     }
-    if again.open != open_number(db) || again.open == first.open || pages.holder_heads(db.holders)[0].head != head + 1 {
+    if again.open != open_number(db) || again.open == first.open || pages.holder_heads(
+        db.holders)[0].head != head + 1 {
         return false
     }
     match result.unwrap(admit_law_stream(mut db, s, 0, ours)) {
-        Abandoned(complete) => if ticket(complete).open != again.open || journal_mark(ticket(complete)) != journal_mark(again) {
+        Abandoned(complete) => if ticket(complete).open != again.open || journal_mark(ticket(
+            complete)) != journal_mark(again) {
             return false
         },
         _ => return false
@@ -312,7 +363,8 @@ pub fn journal_law_streams(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wa
         if let Error(_) = put_bytes(mut tx, 1, types.key_word(1), types.key_word(11)) {
             return Error(1)
         }
-        if let Error(_) = reply_recorded(mut tx, 0, result.unwrap(failure_result_from_rep(types.copied(string.as_bytes("r0")))), call_for(call_env, 32)) {
+        if let Error(_) = reply_recorded(mut tx, 0, result.unwrap(failure_result_from_rep(
+            types.copied(string.as_bytes("r0")))), call_for(call_env, 32)) {
             return Error(2)
         }
         Ok(())
@@ -339,7 +391,8 @@ pub fn journal_law_streams(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wa
         if let Error(_) = put_bytes(mut tx, 1, types.key_word(2), types.key_word(22)) {
             return Error(1)
         }
-        if let Error(_) = reply_recorded(mut tx, 1, result.unwrap(failure_result_from_rep(types.copied(string.as_bytes("r1")))), call_for(call_env, 32)) {
+        if let Error(_) = reply_recorded(mut tx, 1, result.unwrap(failure_result_from_rep(
+            types.copied(string.as_bytes("r1")))), call_for(call_env, 32)) {
             return Error(2)
         }
         Error(5)
@@ -354,7 +407,8 @@ pub fn journal_law_streams(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wa
         },
         None => return false
     }
-    if let Some(_) = pages.get_page_row(pages.holder_heads(db.holders)[0].roots.collections, result.unwrap(failure_result_from_rep(catalog.logical_key(1, types.key_word(2))))) {
+    if let Some(_) = pages.get_page_row(pages.holder_heads(db.holders)[0].roots.collections,
+        result.unwrap(failure_result_from_rep(catalog.logical_key(1, types.key_word(2))))) {
         return false
     }
     // I4 with a pin: three overwrites of key 9 leave obsolete charges.
@@ -376,9 +430,11 @@ pub fn journal_law_streams(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wa
     result.unwrap(durable(mut db, final_item))
     let wall = host.wall_ms(db.clock)
     let keep_reply: Option[fn(u64) -> bool] = None
-    let attempt = pager.call_attempt(pages.tiered_collections(pages.holder_heads(db.holders)[0].roots.collections.root), pager.pin_partition(db.pager), 0)
+    let attempt = pager.call_attempt(pages.tiered_collections(pages.holder_heads(
+        db.holders)[0].roots.collections.root), pager.pin_partition(db.pager), 0)
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
-    let figure = match stage(mut db, 0, wall, None, keep_reply, attempt, no_pins, fn(mut tx: Tx) -> Result[(), u64] {
+    let figure = match stage(mut db, 0, wall, None, keep_reply, attempt, no_pins, fn(mut tx: Tx) ->
+        Result[(), u64] {
         settle_body(mut tx, s)
     }) {
         Ran(ran) => ran.live,
@@ -407,7 +463,8 @@ pub fn journal_law_streams(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wa
     if stream_now(after, s) != (2u64, 2u64) || !stream_reply_is(after, s, string.as_bytes("r2")) {
         return false
     }
-    match pages.get_page_row(pages.holder_heads(after.holders)[0].roots.collections, result.unwrap(failure_result_from_rep(catalog.logical_key(1, types.key_word(9))))) {
+    match pages.get_page_row(pages.holder_heads(after.holders)[0].roots.collections, result.unwrap(
+        failure_result_from_rep(catalog.logical_key(1, types.key_word(9))))) {
         Some(v) => if decode_word(v) != 5 {
             return false
         },
@@ -454,7 +511,8 @@ fn journal_test_streams(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
 }
 
 fn step_row(s: Snapshot, t: Table[u64, u64], k: u64) -> Option[u64] waits {
-    let seen = result.unwrap(look(law_reader(s), s, None, (copy_env(k), copy_env(t)), fn(tx, call_env) -> Result[Option[u64], Error] {
+    let seen = result.unwrap(look(law_reader(s), s, None, (copy_env(k), copy_env(t)), fn(tx,
+        call_env) -> Result[Option[u64], Error] {
         fetch(tx, call_env.1, call_env.0)
     }))
     match take seen {
@@ -493,7 +551,8 @@ pub fn journal_law_step_stop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
     let live_bytes = db.accounting.resident
     let frames = db.frame_seq
     let end = file_end(db)
-    let ran = result.unwrap(run(mut db, Some(65536u64), t, fn(mut tx, call_env) -> Result[(), Error] {
+    let ran = result.unwrap(run(mut db, Some(65536u64), t, fn(mut tx, call_env) -> Result[(),
+        Error] {
         put(mut tx, call_env, 7u64, 70u64)?
         loop {}
     }))
@@ -503,7 +562,8 @@ pub fn journal_law_step_stop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
         },
         _ => return false
     }
-    if pages.holder_heads(db.holders)[0].head != before || db.accounting.resident != live_bytes || db.frame_seq != frames || file_end(db) != end {
+    if pages.holder_heads(db.holders)[0].head != before || db.accounting.resident != live_bytes ||
+        db.frame_seq != frames || file_end(db) != end {
         return false
     }
     let main = main_branch(db)
@@ -531,7 +591,8 @@ pub fn journal_law_step_stop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
     }
     let unbounded_bytes = file_end(db) - open_end
     let bounded_end = file_end(db)
-    let bounded = result.unwrap(run(mut db, Some(1048576u64), t, fn(mut tx, call_env) -> Result[u64, Error] {
+    let bounded = result.unwrap(run(mut db, Some(1048576u64), t, fn(mut tx, call_env) -> Result[u64,
+        Error] {
         put(mut tx, call_env, 9u64, 90u64)?
         Ok(5u64)
     }))
@@ -543,7 +604,8 @@ pub fn journal_law_step_stop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
         },
         _ => return false
     }
-    if pages.holder_heads(db.holders)[0].head != before + 2 || file_end(db) - bounded_end != unbounded_bytes || unbounded_bytes == 0 {
+    if pages.holder_heads(db.holders)[0].head != before + 2 || file_end(db) - bounded_end !=
+        unbounded_bytes || unbounded_bytes == 0 {
         return false
     }
     result.unwrap(durable(mut db, final_item))
@@ -551,7 +613,9 @@ pub fn journal_law_step_stop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
     let mut after = result.unwrap(open(tasks, dir, c, r, options))
     let t2 = result.unwrap(table(mut after, "steps", std.codec.key_u64(), std.codec.of_u64()))
     let s = snapshot(after)
-    let good = pages.holder_heads(after.holders)[0].head == before + 2 && step_row(s, t2, 7) == None && step_row(s, t2, 1) == Some(10u64) && step_row(s, t2, 8) == Some(80u64) && step_row(s, t2, 9) == Some(90u64)
+    let good = pages.holder_heads(after.holders)[0].head == before + 2 && step_row(s, t2, 7) ==
+        None && step_row(s, t2, 1) == Some(10u64) && step_row(s, t2, 8) == Some(80u64) && step_row(
+        s, t2, 9) == Some(90u64)
     result.unwrap(close(take after))
     good
 }
@@ -566,11 +630,13 @@ fn journal_test_step_stop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
 }
 
 pub fn journal_law_recorded_barrier(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    journal_recorded_case(disk_test_directory(d), c, r, tasks, false) && journal_recorded_case(disk_test_directory(d), c, r, tasks, true)
+    journal_recorded_case(disk_test_directory(d), c, r, tasks, false) && journal_recorded_case(
+        disk_test_directory(d), c, r, tasks, true)
 }
 
 @test
-fn journal_test_recorded_barrier(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
+fn journal_test_recorded_barrier(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    ()] waits {
     if journal_law_recorded_barrier(d, c, r, tasks) {
         Ok(())
     } else {
@@ -601,7 +667,8 @@ pub fn journal_law_ack_channel(d: Dir, c: Clock, r: Random, tasks: Tasks) -> boo
     let t = result.unwrap(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     let br = main_branch(db)
     for k in 0u64 .. 8 {
-        match result.unwrap(run(mut db, None, (copy_env(t), copy_env(k)), fn(mut tx, call_env) -> Result[(), Error] {
+        match result.unwrap(run(mut db, None, (copy_env(t), copy_env(k)), fn(mut tx, call_env) ->
+            Result[(), Error] {
             put(mut tx, call_env.0, call_env.1, call_env.1 + 10)
         })) {
             Committed(_) => {},
@@ -625,7 +692,8 @@ fn journal_ack_held(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
     let mut db = open(tasks, d, c, r, journal_ack_options())?
     let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     for k in 0u64 .. 4 {
-        let committed = run(mut db, None, (copy_env(t), copy_env(k)), fn(mut tx, call_env) -> Result[(), Error] {
+        let committed = run(mut db, None, (copy_env(t), copy_env(k)), fn(mut tx, call_env) ->
+            Result[(), Error] {
             put(mut tx, call_env.0, call_env.1, call_env.1 + 10)
         })?
         match take committed {
@@ -679,7 +747,8 @@ type JournalCancelInput: send {
 }
 
 fn journal_cancel_owner(take input: JournalCancelInput) -> Result[(), Error] waits {
-    journal_crash_write(input.d, input.c, input.r, input.tasks, input.out, "journal-cancel", JOURNAL_IMMEDIATE_CADENCE)
+    journal_crash_write(input.d, input.c, input.r, input.tasks, input.out, "journal-cancel",
+        JOURNAL_IMMEDIATE_CADENCE)
 }
 
 // L4/X1: a queued frame is acked before a successor can bind its end.
@@ -704,7 +773,8 @@ pub fn journal_law_rotation(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool w
     if queue_accounting(disk_state(db)).journaled != wanted {
         return false
     }
-    let header = option.unwrap(result.unwrap(failure_result_from_rep(manifest.journal_header(d, store_key_to_rep(db.store), previous_seq + 1, None))))
+    let header = option.unwrap(result.unwrap(failure_result_from_rep(manifest.journal_header(d,
+        store_key_to_rep(db.store), previous_seq + 1, None))))
     if header.prev_end != pending_end {
         return false
     }
@@ -726,7 +796,8 @@ pub fn journal_law_rotation(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool w
     let reopened = result.unwrap(open(tasks, d, c, r, options))
     let sh = view t
     for k in 0u64 .. 3 {
-        if result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh, k)) != Some(k + 10) {
+        if result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh, k)) !=
+            Some(k + 10) {
             return false
         }
     }
@@ -838,7 +909,8 @@ pub fn journal_law_changes_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks)
 }
 
 @test
-fn journal_test_changes_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
+fn journal_test_changes_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    ()] waits {
     if journal_law_changes_checkpoint(disk_test_directory(d), c, r, tasks) {
         Ok(())
     } else {
@@ -846,12 +918,14 @@ fn journal_test_changes_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     }
 }
 
-fn journal_boundary_case(d: Dir, c: Clock, r: Random, tasks: Tasks, final_item: u64, accepted: bool) -> bool waits {
+fn journal_boundary_case(d: Dir, c: Clock, r: Random, tasks: Tasks, final_item: u64,
+    accepted: bool) -> bool waits {
     let mut options = journal_crash_options()
     options.resident_limit = 134217728
     let mut db = result.unwrap(open(tasks, d, c, r, options))
     result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
-    let done = result.unwrap(run(mut db, None, final_item, fn(mut tx, call_env) -> Result[u64, Error] {
+    let done = result.unwrap(run(mut db, None, final_item, fn(mut tx, call_env) -> Result[u64,
+        Error] {
         for k in 0u64 .. 16 {
             let size = if k == 15 {
                 call_env
@@ -871,12 +945,15 @@ fn journal_boundary_case(d: Dir, c: Clock, r: Random, tasks: Tasks, final_item: 
     }))
     match take done {
         Committed(x) => {
-            if !accepted || x.value != 15729082 + final_item || pages.holder_heads(db.holders)[0].head != 2 {
+            if !accepted || x.value != 15729082 + final_item || pages.holder_heads(
+                db.holders)[0].head != 2 {
                 return false
             }
             result.unwrap(durable(mut db, x.ticket))
         },
-        Aborted(Undone(value: Limit(Transaction), ticket: None)) => if accepted || pages.holder_heads(db.holders)[0].head != 1 || page_row_count(pages.holder_heads(db.holders)[0].roots.collections) != 0 {
+        Aborted(Undone(value: Limit(Transaction), ticket: None)) => if accepted ||
+            pages.holder_heads(db.holders)[0].head != 1 || page_row_count(pages.holder_heads(
+            db.holders)[0].roots.collections) != 0 {
             return false
         },
         _ => return false
@@ -919,7 +996,8 @@ fn journal_boundary_case(d: Dir, c: Clock, r: Random, tasks: Tasks, final_item: 
     }
     if accepted {
         for k in 0u64 .. 16 {
-            let found = option.unwrap(result.unwrap(get_raw(snapshot(reopened), 1, types.key_word(k))))
+            let found = option.unwrap(result.unwrap(get_raw(snapshot(reopened), 1, types.key_word(
+                k))))
             let expected_size = if k == 15 {
                 final_item
             } else {
@@ -942,7 +1020,9 @@ fn journal_boundary_case(d: Dir, c: Clock, r: Random, tasks: Tasks, final_item: 
 // L29: the journal applies the hand-derived payload boundary.
 // The whole 16MiB boundary frame is replayed, rather than only decoded.
 pub fn journal_law_frame_size_boundary(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    journal_boundary_case(disk_test_directory(d), c, r, tasks, 1048213, true) && journal_boundary_case(disk_test_directory(d), c, r, tasks, 1048214, true) && journal_boundary_case(disk_test_directory(d), c, r, tasks, 1048215, false)
+    journal_boundary_case(disk_test_directory(d), c, r, tasks, 1048213, true) &&
+        journal_boundary_case(disk_test_directory(d), c, r, tasks, 1048214, true) &&
+        journal_boundary_case(disk_test_directory(d), c, r, tasks, 1048215, false)
 }
 
 @test

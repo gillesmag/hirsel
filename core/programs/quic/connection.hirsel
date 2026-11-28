@@ -46,15 +46,24 @@ pub type PeerParams {
 
 pub type Output = Transmit(to: Addr, at: u64, len: u64, ecn: u8, send_at: u64) | Wake(at: u64)
 
-pub type Event = Connected(c: ConnectionHandle, alpn: String) | Opened(ConnectionHandle, StreamId) | Readable(ConnectionHandle, StreamId) | Writable(ConnectionHandle, StreamId) | Acked(ConnectionHandle, StreamId) | Reset(c: ConnectionHandle, s: StreamId, code: u64, final_size: u64) | Stopped(ConnectionHandle, StreamId, u64) | Datagram(ConnectionHandle, PayloadSlice) | Closed(ConnectionHandle, CloseReason)
+pub type Event = Connected(c: ConnectionHandle, alpn: String) | Opened(ConnectionHandle, StreamId)
+    | Readable(ConnectionHandle, StreamId) | Writable(ConnectionHandle, StreamId) | Acked(
+    ConnectionHandle, StreamId) | Reset(c: ConnectionHandle, s: StreamId, code: u64,
+    final_size: u64) | Stopped(ConnectionHandle, StreamId, u64) | Datagram(ConnectionHandle,
+    PayloadSlice) | Closed(ConnectionHandle, CloseReason)
 
-pub type CloseReason = Transport(code: u64, frame: u64) | Application(code: u64) | Idle | Reset | Refused(Refusal)
+pub type CloseReason = Transport(code: u64, frame: u64) | Application(code: u64) | Idle | Reset
+    | Refused(Refusal)
 
 pub type Refusal = Version | Alpn | Pin | Limit(u32) | Token | Certificate
 
-pub type QuicError = Config | Limit | Handshake(handshake.Error) | UnknownConnection | UnknownStream | StreamState | StreamReset(u64) | TooLarge(u64) | Unsupported
+pub type QuicError = Config | Limit | Handshake(handshake.Error) | UnknownConnection | UnknownStream
+    | StreamState | StreamReset(u64) | TooLarge(u64) | Unsupported
 
-pub type DropReason: key = DatagramTooShort | SmallInitial | SmallUnsupportedVersion | VersionNegotiation | UnsupportedVersion | MalformedHeader | UnknownConnection | WrongPath | SampleTooShort | KeysUnavailable | PacketProtection | Duplicate | Draining | Gaps | ReceiveBuffer | DatagramBuffer | DatagramLate | Truncated
+pub type DropReason: key = DatagramTooShort | SmallInitial | SmallUnsupportedVersion
+    | VersionNegotiation | UnsupportedVersion | MalformedHeader | UnknownConnection | WrongPath
+    | SampleTooShort | KeysUnavailable | PacketProtection | Duplicate | Draining | Gaps
+    | ReceiveBuffer | DatagramBuffer | DatagramLate | Truncated
 
 const MAX_NUMBER: u64 = (1u64 << 62) - 1
 
@@ -199,7 +208,10 @@ fn protocols(t: TransportConfig) -> List[Bytes] {
     take out
 }
 
-fn new_connection(handle: ConnectionHandle, side: schedule.Side, peer: Addr, take local_id: Bytes, take initial_id: Bytes, take original_id: Bytes, take peer_id: Bytes, take transport: TransportConfig, take server_id: Option[handshake.Identity], mtu: u16, now: u64) -> Result[Connection, QuicError] {
+fn new_connection(handle: ConnectionHandle, side: schedule.Side, peer: Addr, take local_id: Bytes,
+    take initial_id: Bytes, take original_id: Bytes, take peer_id: Bytes,
+    take transport: TransportConfig, take server_id: Option[handshake.Identity], mtu: u16,
+    now: u64) -> Result[Connection, QuicError] {
     let mut initial = new_space()
     let Ok(take initial_schedule) = schedule.quic_initial(side, initial_id) else {
         return Error(Config)
@@ -219,7 +231,17 @@ fn new_connection(handle: ConnectionHandle, side: schedule.Side, peer: Addr, tak
     let cap = inflight_capacity(transport.send_bytes)
     let mut rec = recovery.new(algorithm, BASE_MTU, server)
     recovery.reserve_application(mut rec, cap)
-    let mut c = Connection(handle: handle, side: side, peer: peer, local_id: take local_id, initial_id: take initial_id, original_id: take original_id, retry_source: None, peer_id: take peer_id, authenticated: false, initial: take initial, encrypted: new_space(), application: new_space(), tls: None, transport: take transport, server_id: take server_id, params: None, peer_pin: None, handshake_done: false, done_acked: false, life: Open, deadline: None, idle_rearmed: false, recovery: take rec, wake: None, streams: no_streams(), reset: b"", peer_reset: None, validated: !server, path_received: 0, path_sent: 0, keys: no_key_update(), probe: None, probing_only: false, stream_packets: 0, mtu: base_mtu(), tx_payload: list.with_capacity(order.max(int.widen(mtu), BASE_MTU)), rx_ack_ranges: list.with_capacity(64), ack_acked: list.with_capacity(order.min(cap, 128)), ack_lost: list.with_capacity(16))
+    let mut c = Connection(handle: handle, side: side, peer: peer, local_id: take local_id,
+        initial_id: take initial_id, original_id: take original_id, retry_source: None,
+        peer_id: take peer_id, authenticated: false, initial: take initial, encrypted: new_space(),
+        application: new_space(), tls: None, transport: take transport, server_id: take server_id,
+        params: None, peer_pin: None, handshake_done: false, done_acked: false, life: Open,
+        deadline: None, idle_rearmed: false, recovery: take rec, wake: None, streams: no_streams(),
+        reset: b"", peer_reset: None, validated: !server, path_received: 0, path_sent: 0,
+        keys: no_key_update(), probe: None, probing_only: false, stream_packets: 0, mtu: base_mtu(),
+        tx_payload: list.with_capacity(order.max(int.widen(mtu), BASE_MTU)),
+        rx_ack_ranges: list.with_capacity(64), ack_acked: list.with_capacity(order.min(cap, 128)),
+        ack_lost: list.with_capacity(16))
     refresh_idle(mut c, now)
     Ok(take c)
 }
@@ -288,7 +310,8 @@ fn transport_close(code: u64, frame: u64) -> CloseFrame {
     CloseFrame(code: code, frame: frame, application: false, reason: b"")
 }
 
-fn refuse(mut c: Connection, now: u64, code: u64, frame: u64, reason: CloseReason, mut events: List[Event]) {
+fn refuse(mut c: Connection, now: u64, code: u64, frame: u64, reason: CloseReason, mut events: List[
+    Event]) {
     start_closing(mut c, now, transport_close(code, frame))
     list.push(mut events, Closed(c.handle, reason))
 }
@@ -332,7 +355,8 @@ fn confirm(mut c: Connection, now: u64) {
 }
 
 /// Apply recovery's verdict to the frames those packets carried.
-fn settle(mut c: Connection, now: u64, index: u64, acked: List[u64], lost: List[u64], mut events: List[Event]) {
+fn settle(mut c: Connection, now: u64, index: u64, acked: List[u64], lost: List[u64],
+    mut events: List[Event]) {
     let done = match index {
         0 => settle_space(mut c.initial, acked, lost),
         1 => settle_space(mut c.encrypted, acked, lost),

@@ -1,6 +1,11 @@
 // expect: Deadlock
 // The sole task holds the sender while waiting for its own empty channel.
-resource type Marker { out: Stdout } drop(r) { result.unwrap(stdout.write(r.out, "cleanup")) }
+resource type Marker {
+    out: Stdout
+} drop(r) {
+    result.unwrap(stdout.write(r.out, "cleanup"))
+}
+
 pub fn main(out: Stdout) -> Result[(), Exit] waits {
     let marker = result.unwrap(Marker(out: out))
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)

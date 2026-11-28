@@ -6,7 +6,8 @@
 // ending the incarnation, a 404 whose head moved (restart attempt), a 404
 // retired empty for X (skip to `low_seq`), or a batch read with whether X
 // had frames in it.
-pub type TailBatch = TailAbsent | TailBeyond | TailTerm | TailHeadMoved | TailSkipTo(u64) | TailRead(bool)
+pub type TailBatch = TailAbsent | TailBeyond | TailTerm | TailHeadMoved | TailSkipTo(u64)
+    | TailRead(bool)
 
 pub type TailStop = StopAbsent | StopBeyond | StopTerm | StopHeadMoved
 
@@ -25,10 +26,12 @@ pub fn stream_tail_buffers() -> Result[TailBuffers, types.Failure] {
 
 // One range GET of `key` into `into`, its bytes [lo, hi) charged before the
 // request. `None` is a 404: the batch is not yet created (§12.11.8).
-pub fn stream_tail_range(mut client: std.object.Client, key: String, lo: u64, hi: u64, mut into: Bytes, deadline: u64) -> Result[Option[()], types.Failure] waits {
+pub fn stream_tail_range(mut client: std.object.Client, key: String, lo: u64, hi: u64,
+    mut into: Bytes, deadline: u64) -> Result[Option[()], types.Failure] waits {
     list.clear(mut into)
     types.capacity(list.try_reserve(mut into, hi - lo))?
-    let (take outcome, take buffer) = std.object.fetch_range(mut client, key, lo, hi, replace(mut into, list.new()), deadline)
+    let (take outcome, take buffer) = std.object.fetch_range(mut client, key, lo, hi, replace(
+        mut into, list.new()), deadline)
     into = take buffer
     match take outcome {
         Ok(_) => Ok(Some(())),
@@ -40,7 +43,10 @@ pub fn stream_tail_range(mut client: std.object.Client, key: String, lo: u64, hi
 // §12.11.8 404 table: a 404 on `(inc, seq)` is never an end of stream by
 // itself. Issues GET `reg` then GET X's `head`, both after the 404, and decides
 // retired-skip, head-moved restart, single re-GET, or not-yet-created stop.
-pub fn stream_resolve_404(mut client: std.object.Client, mut lane: StreamLane, mut buffers: TailBuffers, place_prefix: String, head_witness: Bytes, key: String, inc: u64, seq: u64, in_sealed_range: bool, seen_higher_batch: bool, deadline: u64) -> Result[Option[TailBatch], types.Failure] waits {
+pub fn stream_resolve_404(mut client: std.object.Client, mut lane: StreamLane,
+    mut buffers: TailBuffers, place_prefix: String, head_witness: Bytes, key: String, inc: u64,
+    seq: u64, in_sealed_range: bool, seen_higher_batch: bool, deadline: u64) -> Result[Option[
+    TailBatch], types.Failure] waits {
     stream_reg_read(mut lane, mut client, deadline)?
     let head_key = stream_key(place_prefix, "head")
     let mut head_scratch: Bytes = list.new()
@@ -61,7 +67,8 @@ pub fn stream_resolve_404(mut client: std.object.Client, mut lane: StreamLane, m
         None => false,
     }
     if in_sealed_range || seen_higher_batch || below_covers {
-        if let Some(()) = stream_tail_range(mut client, key, 0, format.STREAM_INDEX_PROBE, mut buffers.index, deadline)? {
+        if let Some(()) = stream_tail_range(mut client, key, 0, format.STREAM_INDEX_PROBE,
+            mut buffers.index, deadline)? {
             return Ok(None)
         }
         return Error(format.disk_fault(key, 0, Absent))
@@ -86,7 +93,8 @@ pub type ClaimStream {
 
 // Runs `body` with the client's prefix at the bucket's top, where the stream
 // root is named from (§12.11.1), and puts the Place's prefix back.
-pub fn stream_at_root[R, E](mut client: std.object.Client, body: scoped fn(mut std.object.Client) -> Result[R, E] waits) -> Result[R, E] waits {
+pub fn stream_at_root[R, E](mut client: std.object.Client, body: scoped fn(mut std.object.Client) ->
+    Result[R, E] waits) -> Result[R, E] waits {
     let place = std.object.set_prefix(mut client, string.new())
     let result = body(mut client)
     let _ = std.object.set_prefix(mut client, take place)

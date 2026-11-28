@@ -22,7 +22,8 @@ pub const MAX_DISTANCE: u8 = 2
 // Walk the headers of the RED payload `pkt[from .. from + len]`. Each block found
 // is pushed to `out` in payload order when `collect`, the primary last; a header
 // or a block length that runs past the payload is refused before any is pushed.
-fn walk(pkt: Bytes, from: u64, len: u64, collect: bool, mut out: List[Block]) -> Result[Block, Error] {
+fn walk(pkt: Bytes, from: u64, len: u64, collect: bool, mut out: List[Block]) -> Result[Block,
+    Error] {
     if from > list.len(pkt) || len > list.len(pkt) - from || len == 0 {
         return Error(Short)
     }
@@ -125,7 +126,8 @@ pub fn ring(depth: u8) -> Result[Ring, Capacity] {
 /// The heap bytes `ring(depth)` reserves beyond the `Ring` value (RTC-10 `room_cost`).
 pub fn ring_heap(depth: u8) -> u64 {
     let n: u64 = int.widen(depth)
-    option.unwrap(charge.seq(bytes[Bytes], n)) + n * option.unwrap(charge.seq(1u64, MAX_BLOCK)) + option.unwrap(charge.seq(bytes[u64], n)) + option.unwrap(charge.seq(bytes[u32], n))
+    option.unwrap(charge.seq(bytes[Bytes], n)) + n * option.unwrap(charge.seq(1u64, MAX_BLOCK)) +
+        option.unwrap(charge.seq(bytes[u64], n)) + option.unwrap(charge.seq(bytes[u32], n))
 }
 
 /// Keep the primary `pkt[from .. from + len]` of the packet at `index` and
@@ -168,7 +170,8 @@ fn past(r: Ring, index: u64, ts: u32, back: u64, since: u64) -> Option[u64] {
 /// behind it (at most `MAX_DISTANCE`, none before `since`) as redundant blocks,
 /// oldest first. Every block is tagged `pt`. Nothing is appended when `out` lacks
 /// room; the result is the payload's length.
-pub fn write(mut out: Bytes, pt: u8, r: Ring, index: u64, ts: u32, pkt: Bytes, from: u64, len: u64, most: u8, since: u64) -> Result[u64, Capacity] {
+pub fn write(mut out: Bytes, pt: u8, r: Ring, index: u64, ts: u32, pkt: Bytes, from: u64, len: u64,
+    most: u8, since: u64) -> Result[u64, Capacity] {
     let d: u64 = int.widen(order.min(most, MAX_DISTANCE))
     let mut size = 1 + len
     let mut back = d

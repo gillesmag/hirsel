@@ -4,7 +4,8 @@ pub opaque type Registry: send {
 
 pub type Action: send = Inspect | Use | MarkReady | Delete
 
-type Request: send = Open(String, Sender[Option[String]]) | Access(String, Option[String], Action, Sender[Result[(), u16]])
+type Request: send = Open(String, Sender[Option[String]]) | Access(String, Option[String], Action,
+    Sender[Result[(), u16]])
 
 type Session: send {
     id: String,
@@ -23,7 +24,8 @@ type Table: send {
 
 /// Starts a registry with a fixed session limit and a lifetime measured from initialize.
 /// Keep the task alive while the server is serving.
-pub fn start(tasks: Tasks, clock: Clock, random: Random, limit: u16, lifetime_ms: u64) -> Result[(Registry, Task[()]), Capacity] {
+pub fn start(tasks: Tasks, clock: Clock, random: Random, limit: u16, lifetime_ms: u64) -> Result[(
+    Registry, Task[()]), Capacity] {
     let (to, from): (Sender[Request], Receiver[Request]) = channel.new(16)
     let rows: u64 = int.widen(limit)
     let table = Table(requests: take from, clock, random, limit: rows, lifetime_ms)
@@ -71,11 +73,13 @@ fn create(table: Table, mut rows: List[Session], version: String, now: u64) -> O
         return None
     }
     let expires = std.clock.deadline_after_ms(now, table.lifetime_ms)
-    list.push(mut rows, Session(id: string.from(id), version: string.from(version), expires, ready: false))
+    list.push(mut rows, Session(id: string.from(id), version: string.from(version), expires,
+        ready: false))
     Some(take id)
 }
 
-fn check(mut rows: List[Session], id: String, version: Option[String], action: Action, now: u64) -> Result[(), u16] {
+fn check(mut rows: List[Session], id: String, version: Option[String], action: Action, now: u64) ->
+    Result[(), u16] {
     let Some(i) = find(rows, id) else {
         return Error(404)
     }
@@ -134,9 +138,11 @@ pub fn open(registry: Registry, version: String) -> Option[String] waits {
     }
 }
 
-pub fn access(registry: Registry, take id: String, take version: Option[String], action: Action) -> Result[(), u16] waits {
+pub fn access(registry: Registry, take id: String, take version: Option[String], action: Action) ->
+    Result[(), u16] waits {
     let (to, from): (Sender[Result[(), u16]], Receiver[Result[(), u16]]) = channel.new(1)
-    if let Error(_) = channel.send(registry.requests, Access(take id, take version, action, take to)) {
+    if let Error(_) = channel.send(registry.requests, Access(take id, take version, action,
+        take to)) {
         return Error(503)
     }
     match channel.receive(from) {

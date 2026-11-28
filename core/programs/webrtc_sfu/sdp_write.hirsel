@@ -333,7 +333,8 @@ fn valid_id(id: Id, is_rid: bool) -> bool {
     false
 }
 
-fn validate_streams(streams: List[Stream], rs: List[Rid], dir: RidDir, index: u8) -> Result[(), SdpError] {
+fn validate_streams(streams: List[Stream], rs: List[Rid], dir: RidDir, index: u8) -> Result[(),
+    SdpError] {
     let mut seen: List[u8] = list.new()
     for s in streams {
         if list.len(s.alternatives) == 0 || list.len(s.alternatives) != list.len(s.paused) {
@@ -351,7 +352,8 @@ fn validate_streams(streams: List[Stream], rs: List[Rid], dir: RidDir, index: u8
 }
 
 fn validate_section(s: Section, index: u8) -> Result[(), SdpError] {
-    if !token(s.protocol) || !valid_text(s.msid) || !valid_text(s.connection) || !connection(s.connection) {
+    if !token(s.protocol) || !valid_text(s.msid) || !valid_text(s.connection) || !connection(
+        s.connection) {
         return Error(Malformed(0))
     }
     if let Port(0) = s.port {
@@ -401,7 +403,8 @@ fn validate_section(s: Section, index: u8) -> Result[(), SdpError] {
         } else {
             1
         }
-        if f.clock != clock || f.channels != channels || !valid_text(f.fmtp) || (list.len(f.fmtp) != 0 && space(f.fmtp[0])) {
+        if f.clock != clock || f.channels != channels || !valid_text(f.fmtp) || (list.len(f.fmtp) !=
+            0 && space(f.fmtp[0])) {
             return Error(Malformed(0))
         }
         if f.codec == Rtx {
@@ -421,7 +424,8 @@ fn validate_section(s: Section, index: u8) -> Result[(), SdpError] {
     let mut ids: List[u8] = list.new()
     let mut exts: List[Ext] = list.new()
     for e in s.extmaps {
-        if e.id == 0 || list_has(ids, e.id) || list_has(exts, e.ext) || (e.ext != AudioLevel && e.vad != None) {
+        if e.id == 0 || list_has(ids, e.id) || list_has(exts, e.ext) || (e.ext != AudioLevel &&
+            e.vad != None) {
             return Error(ExtmapConflict(e.id))
         }
         add(mut ids, e.id)?
@@ -486,7 +490,8 @@ fn validate_description(d: Description) -> Result[(), SdpError] {
     if list.len(d.tls_id) != 0 && !token(d.tls_id) {
         return Error(Malformed(0))
     }
-    if list.len(d.ice_options) != 0 && (!valid_text(d.ice_options) || list.len(words(d.ice_options)) == 0) {
+    if list.len(d.ice_options) != 0 && (!valid_text(d.ice_options) || list.len(words(
+        d.ice_options)) == 0) {
         return Error(Malformed(0))
     }
     let mut seen: List[u8] = list.new()

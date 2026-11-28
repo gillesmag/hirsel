@@ -36,13 +36,16 @@ fn small_place(mut r: Calls) -> Result[(), runner.RegisterError] {
 
 fn small_keys() -> List[Bytes] {
     let mut wanted: List[Bytes] = list.new()
-    list.push(mut wanted, key_of(code.identity(code.describe(small_put)), std.codec.of_u64(), reply()))
+    list.push(mut wanted, key_of(code.identity(code.describe(small_put)), std.codec.of_u64(),
+        reply()))
     list.push(mut wanted, key_of(code.identity(code.describe(kept)), std.codec.of_u64(), reply()))
     wanted
 }
 
-fn small_dialed_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, ()], Capacity] {
-    let mut config = local_config(supplied, code.describe(small_place), code.describe(schema), runner.Stop(lag_ms: 0u64, grace_ms: 2000u64))
+fn small_dialed_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, ()],
+    Capacity] {
+    let mut config = local_config(supplied, code.describe(small_place), code.describe(schema),
+        runner.Stop(lag_ms: 0u64, grace_ms: 2000u64))
     config.n_place = 131072u64
     config.n_publisher = 131072u64
     config.session.n_pool = 524288u64
@@ -61,10 +64,12 @@ fn small_options() -> store.Options {
     o
 }
 
-pub fn law_local_small_place_budget(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), String] waits {
+pub fn law_local_small_place_budget(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
+    net: Net) -> Result[(), String] waits {
     let mut dir_name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
-    let run = start_local_with(dir, take dir_name, small_dialed_place, 60000u64, SMALL_PLACE_BUDGET, small_options(), clock, random, tasks, net)
+    let run = start_local_with(dir, take dir_name, small_dialed_place, 60000u64, SMALL_PLACE_BUDGET,
+        small_options(), clock, random, tasks, net)
     let held = match local.route(run.door, A) {
         Ok(take lease) => take lease,
         Error(Full) => {
@@ -77,7 +82,8 @@ pub fn law_local_small_place_budget(parent: Dir, clock: Clock, random: Random, t
     let mut socket = local_wire().socket
     socket.max_frame = 16384u64
     let dialer = option.unwrap(local.dialer(held))
-    let client = match runner.wire_client.connect_dial(tasks, take dialer, clock, random, wanted, Some(runner.ingress.credential(random)), socket) {
+    let client = match runner.wire_client.connect_dial(tasks, take dialer, clock, random, wanted,
+        Some(runner.ingress.credential(random)), socket) {
         Ok(take connected) => take connected,
         Error(_) => fail("2890: the small place refused its session"),
     }
@@ -100,6 +106,7 @@ pub fn law_local_small_place_budget(parent: Dir, clock: Clock, random: Random, t
 }
 
 @test
-fn test_local_small_place_budget(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), String] waits {
+fn test_local_small_place_budget(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
+    net: Net) -> Result[(), String] waits {
     law_local_small_place_budget(parent, clock, random, tasks, net)
 }

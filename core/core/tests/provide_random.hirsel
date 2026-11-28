@@ -53,7 +53,8 @@ fn random_tape_whole_draws_and_charge() -> bool {
     }
     let mut rest: Bytes = list.with_capacity(3)
     host.random(tape, mut rest)
-    random_tape_retains_charge() && bounds && list.len(first) == 1 && first[0] == 0x66 && list.len(rest) == 3 && rest[0] == 0x6f && rest[1] == 0x75 && rest[2] == 0x72
+    random_tape_retains_charge() && bounds && list.len(first) == 1 && first[0] == 0x66 && list.len(
+        rest) == 3 && rest[0] == 0x6f && rest[1] == 0x75 && rest[2] == 0x72
 }
 
 // expect: run random_fills_owned_capacity() = true

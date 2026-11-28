@@ -58,7 +58,8 @@ fn line_end(text: Bytes, at: u64, eof: bool) -> Result[Next, Error] {
 /// Alloc: GROWTH of fields only. Cost: O(record length) per call. Grow the
 /// input buffer geometrically when retrying a long record.
 /// Ex: `let next = csv.record(buf, at, csv.Dialect(delimiter: 44, crlf: false), true, mut fields)?`.
-pub fn record(text: Bytes, at: u64, d: Dialect, eof: bool, mut fields: List[Field]) -> Result[Next, Error] {
+pub fn record(text: Bytes, at: u64, d: Dialect, eof: bool, mut fields: List[Field]) -> Result[Next,
+    Error] {
     list.clear(mut fields)
     check_delimiter(d)
     let n = list.len(text)

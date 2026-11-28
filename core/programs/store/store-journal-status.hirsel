@@ -57,7 +57,8 @@ fn queue_accounting(state: DiskState) -> View[journal.QueueAccounting] in state 
     }
 }
 
-fn edit_accounting[R](mut state: DiskState, edit: scoped fn(mut journal.QueueAccounting) -> R) -> R {
+fn edit_accounting[R](mut state: DiskState, edit: scoped fn(mut journal.QueueAccounting) -> R) ->
+    R {
     match state.backend {
         DirBackend(mut directory) => journal.edit_accounting(mut directory, edit),
         ObjectBackend(mut queue) => object_writer.edit_accounting(mut queue, edit),
@@ -178,7 +179,8 @@ fn wait_for_frame_room(mut db: Db, frame: Option[format.DraftFrame]) -> Result[(
                         InGroup(n) => n,
                         Detached(_) => 0u64
                     }
-                    match journal.seal_group_keep(journal.draft_group(directory), journal.dir_sender(directory), true, keep, Size) {
+                    match journal.seal_group_keep(journal.draft_group(directory),
+                        journal.dir_sender(directory), true, keep, Size) {
                         Ok(()) => false,
                         Error(_) => true,
                     }
@@ -245,7 +247,8 @@ fn durable_groups(mut db: Db, t: Ticket) -> Result[u64, Error] waits {
 }
 
 fn journal_ack(mut db: Db, take ack: JournalAck) -> Result[(), Error] {
-    write_disk(mut db.disk, take ack, scoped fn(mut state: DiskState, take incoming: JournalAck) -> Result[(), Error] {
+    write_disk(mut db.disk, take ack, scoped fn(mut state: DiskState, take incoming: JournalAck) ->
+        Result[(), Error] {
         match take incoming {
             Journaled(n, bytes_out) => {
                 edit_accounting(mut state, scoped fn(mut queue: journal.QueueAccounting) {
@@ -268,7 +271,8 @@ fn journal_ack(mut db: Db, take ack: JournalAck) -> Result[(), Error] {
                 Error(failure_from_rep(take reported))
             },
             Broken(e) => {
-                edit_accounting(mut state, scoped fn(mut queue: journal.QueueAccounting) -> Result[(), Error] {
+                edit_accounting(mut state, scoped fn(mut queue: journal.QueueAccounting) -> Result[
+                    (), Error] {
                     if let None = queue.poison {
                         queue.poison = Some(e)
                     }
@@ -309,11 +313,13 @@ fn journal_poll_groups(mut db: Db) -> Result[u64, Error] {
     Ok(groups)
 }
 
-fn open_directory(tasks: Tasks, d: Dir, c: Clock, r: Random, options: Options, cadence_spec: journal.JournalCadence) -> Result[Db, Error] waits {
+fn open_directory(tasks: Tasks, d: Dir, c: Clock, r: Random, options: Options,
+    cadence_spec: journal.JournalCadence) -> Result[Db, Error] waits {
     if let Bucket(_) = options.authority {
         return Error(Unsupported(1))
     }
-    failure_result_from_rep(object_writer.open_checks(options.group_commits, options.group_bytes, optional_limits_to_rep(options.limits), options.checkpoint_bytes, options.journal_limit))?
+    failure_result_from_rep(object_writer.open_checks(options.group_commits, options.group_bytes,
+        optional_limits_to_rep(options.limits), options.checkpoint_bytes, options.journal_limit))?
     let session = disk_session(d, c, r, options)?
     open_started(tasks, d, c, r, options, cadence_spec, take session, None)
 }
@@ -329,7 +335,8 @@ fn drain_close_journal(mut db: Db) -> Result[(), Error] waits {
     if let Some(_) = journal_poison(db) {
         return Ok(())
     }
-    let last_frame = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0, 0))
+    let last_frame = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0,
+        0))
     durable(mut db, last_frame)
 }
 
@@ -383,8 +390,10 @@ pub fn close(take db: Db) -> Result[(), Error] waits {
         None => None,
     }
     match take backend {
-        ObjectBackend(take writer) => failure_result_from_rep(object_writer.close_worker(take writer, take prior)),
-        DirBackend(take directory) => failure_result_from_rep(journal.close_directory(take directory, take prior)),
+        ObjectBackend(take writer) => failure_result_from_rep(object_writer.close_worker(
+            take writer, take prior)),
+        DirBackend(take directory) => failure_result_from_rep(journal.close_directory(
+            take directory, take prior)),
     }
 }
 

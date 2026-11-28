@@ -4,7 +4,8 @@ pub type Tx {
     text: String
 }
 
-pub fn adapt_mtv[A: codec, R: codec, E: codec](f: StaticFn[fn(mut Tx, take A, u64) -> Result[R, E]], mut tx: Tx, take a: A, n: u64) -> Result[R, E] {
+pub fn adapt_mtv[A: codec, R: codec, E: codec](f: StaticFn[fn(mut Tx, take A, u64) -> Result[R, E]],
+    mut tx: Tx, take a: A, n: u64) -> Result[R, E] {
     let _ = code.identity(f)
     let invoke = code.callable(f)
     invoke(mut tx, take a, n)
@@ -36,7 +37,8 @@ pub fn text_mtv_run() -> u64 {
 }
 
 // expect: run text_mtv_run() = 32
-pub fn adapt_mvt[A: codec, R: codec, E: codec](f: StaticFn[fn(mut Tx, u64, take A) -> Result[R, E]], mut tx: Tx, n: u64, take a: A) -> Result[R, E] {
+pub fn adapt_mvt[A: codec, R: codec, E: codec](f: StaticFn[fn(mut Tx, u64, take A) -> Result[R, E]],
+    mut tx: Tx, n: u64, take a: A) -> Result[R, E] {
     let _ = code.identity(f)
     let invoke = code.callable(f)
     invoke(mut tx, n, take a)
@@ -68,7 +70,8 @@ pub fn text_mvt_run() -> u64 {
 }
 
 // expect: run text_mvt_run() = 32
-pub fn adapt_tmv[A: codec, R: codec, E: codec](f: StaticFn[fn(take A, mut Tx, u64) -> Result[R, E]], take a: A, mut tx: Tx, n: u64) -> Result[R, E] {
+pub fn adapt_tmv[A: codec, R: codec, E: codec](f: StaticFn[fn(take A, mut Tx, u64) -> Result[R, E]],
+    take a: A, mut tx: Tx, n: u64) -> Result[R, E] {
     let _ = code.identity(f)
     let invoke = code.callable(f)
     invoke(take a, mut tx, n)
@@ -100,7 +103,8 @@ pub fn text_tmv_run() -> u64 {
 }
 
 // expect: run text_tmv_run() = 32
-pub fn adapt_tvm[A: codec, R: codec, E: codec](f: StaticFn[fn(take A, u64, mut Tx) -> Result[R, E]], take a: A, n: u64, mut tx: Tx) -> Result[R, E] {
+pub fn adapt_tvm[A: codec, R: codec, E: codec](f: StaticFn[fn(take A, u64, mut Tx) -> Result[R, E]],
+    take a: A, n: u64, mut tx: Tx) -> Result[R, E] {
     let _ = code.identity(f)
     let invoke = code.callable(f)
     invoke(take a, n, mut tx)
@@ -132,7 +136,8 @@ pub fn text_tvm_run() -> u64 {
 }
 
 // expect: run text_tvm_run() = 32
-pub fn adapt_vmt[A: codec, R: codec, E: codec](f: StaticFn[fn(u64, mut Tx, take A) -> Result[R, E]], n: u64, mut tx: Tx, take a: A) -> Result[R, E] {
+pub fn adapt_vmt[A: codec, R: codec, E: codec](f: StaticFn[fn(u64, mut Tx, take A) -> Result[R, E]],
+    n: u64, mut tx: Tx, take a: A) -> Result[R, E] {
     let _ = code.identity(f)
     let invoke = code.callable(f)
     invoke(n, mut tx, take a)
@@ -164,7 +169,8 @@ pub fn text_vmt_run() -> u64 {
 }
 
 // expect: run text_vmt_run() = 32
-pub fn adapt_vtm[A: codec, R: codec, E: codec](f: StaticFn[fn(u64, take A, mut Tx) -> Result[R, E]], n: u64, take a: A, mut tx: Tx) -> Result[R, E] {
+pub fn adapt_vtm[A: codec, R: codec, E: codec](f: StaticFn[fn(u64, take A, mut Tx) -> Result[R, E]],
+    n: u64, take a: A, mut tx: Tx) -> Result[R, E] {
     let _ = code.identity(f)
     let invoke = code.callable(f)
     invoke(n, take a, mut tx)

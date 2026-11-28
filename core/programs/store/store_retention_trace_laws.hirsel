@@ -78,7 +78,8 @@ fn rt_has(xs: List[u64], v: u64) -> bool {
 // The installed generation's listed class-3/4 packs, in sequence order.
 fn rt_listed(db: Db) -> List[u64] {
     let mut xs: List[u64] = list.new()
-    let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values, Unbounded, Unbounded)
+    let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
+        Unbounded, Unbounded)
     while let Some((seq, pack)) = std.omap.next(mut inventory) {
         if pack.class == 3 || pack.class == 4 {
             list.push(mut xs, seq)
@@ -166,7 +167,8 @@ fn rt_cut(db: Db, root: Dir, mut st: CsimState) -> Result[(), String] waits {
     Ok(())
 }
 
-fn rt_cut_row(db: Db, root: Dir, at: u64, residency: String, mut t: RtTrace) -> Result[(), String] waits {
+fn rt_cut_row(db: Db, root: Dir, at: u64, residency: String, mut t: RtTrace) -> Result[(),
+    String] waits {
     let listed = rt_listed(db)
     for seq in listed {
         map.insert(mut t.tiered, seq, ())
@@ -300,7 +302,8 @@ fn rt_plan() -> CsimPlan {
     list.push(mut steps, CsimStep(op: CS_CRASH, a: 0, b: 0))
     list.push(mut steps, CsimStep(op: CS_CUT, a: 0, b: 0))
     let weights: Inline[u64, 16] =[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    CsimPlan(options: take options, weights, faults: std.sim.world.WriteFaults(corrupt: 0, misdirect: 0, lost_write: 0), script_permille: 0, steps: take steps)
+    CsimPlan(options: take options, weights, faults: std.sim.world.WriteFaults(corrupt: 0,
+        misdirect: 0, lost_write: 0), script_permille: 0, steps: take steps)
 }
 
 // The crash sim's oracles (a)-(d) hold over the plan, and its trace goes to
@@ -308,7 +311,8 @@ fn rt_plan() -> CsimPlan {
 // StoreRetention; the nightly board's laws stage runs that check.
 @test
 fn test_store_retention_trace(tasks: Tasks, out: Stdout) -> Result[(), ()] waits {
-    let case = std.prop.Case(value: rt_plan(), index: 0, world_seed: std.prop.world_seed(3215, 0), tasks)
+    let case = std.prop.Case(value: rt_plan(), index: 0, world_seed: std.prop.world_seed(3215, 0),
+        tasks)
     match csim_run(take case, Some(rt_new())) {
         Ok(Some(t)) => {
             let _ = stdout.write(out, t.out)

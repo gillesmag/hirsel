@@ -133,7 +133,9 @@ fn number_words_keep_grammar_and_range() -> bool {
     }
     // Array: 9 header +10 and13 Num bytes +8 offset bytes =40. Skipping a
     // non-digit word would swallow the comma or close instead of ending a token.
-    size_of("[0.125,12345678]") == 40 && not_finite_at("[12345678e999x,0]") == 1 && size_of("-12345678.125e+2") == 21 && syntax_at("12345678+1") == 8 && syntax_at("000000000000000000001") == 1
+    size_of("[0.125,12345678]") == 40 && not_finite_at("[12345678e999x,0]") == 1 && size_of(
+        "-12345678.125e+2") == 21 && syntax_at("12345678+1") == 8 && syntax_at(
+        "000000000000000000001") == 1
 }
 
 // expect: run lone_low_surrogate() = 1
@@ -179,7 +181,10 @@ fn truncated_literal() -> u64 {
 // first-byte branch breaks the unknown non-ASCII head instead of returning Syntax.
 // expect: run keyword_dispatch_and_bad_heads() = true
 fn keyword_dispatch_and_bad_heads() -> bool {
-    size_of("[null,true,false]") == 24 && syntax_at("nxll") == 0 && syntax_at("truX") == 0 && syntax_at("falsX") == 0 && syntax_at("n") == 0 && syntax_at("tru") == 0 && syntax_at("fals") == 0 && syntax_at("truex") == 4 && syntax_at("1x") == 1 && not_finite_at("1e999x") == 0 && syntax_at("€€") == 0 && syntax_at(" [€€]") == 2
+    size_of("[null,true,false]") == 24 && syntax_at("nxll") == 0 && syntax_at("truX") == 0 &&
+        syntax_at("falsX") == 0 && syntax_at("n") == 0 && syntax_at("tru") == 0 && syntax_at(
+        "fals") == 0 && syntax_at("truex") == 4 && syntax_at("1x") == 1 && not_finite_at(
+        "1e999x") == 0 && syntax_at("€€") == 0 && syntax_at(" [€€]") == 2
 }
 
 // JSON keywords are ASCII byte sequences. A malformed UTF-8-containing token is
@@ -187,7 +192,9 @@ fn keyword_dispatch_and_bad_heads() -> bool {
 // A String-slice prefix probe faults instead; accepting just n/t/f also fails these.
 // expect: run literal_keywords_compare_bytes() = true
 fn literal_keywords_compare_bytes() -> bool {
-    syntax_at("nu€") == 0 && syntax_at("tr€") == 0 && syntax_at("fal€") == 0 && syntax_at("n🙂") == 0 && syntax_at("[tr€]") == 1 && syntax_at("falset") == 5 && size_of("null") == 1 && size_of("true") == 1 && size_of("false") == 1
+    syntax_at("nu€") == 0 && syntax_at("tr€") == 0 && syntax_at("fal€") == 0 && syntax_at("n🙂") ==
+        0 && syntax_at("[tr€]") == 1 && syntax_at("falset") == 5 && size_of("null") == 1 && size_of(
+        "true") == 1 && size_of("false") == 1
 }
 
 /// Whether v is a number spelled w.
@@ -308,7 +315,8 @@ fn equal_keys_order_by_ordinal() -> bool {
 // expect: run print_nested_round_trip() = true
 fn print_nested_round_trip() -> bool {
     region r {
-        let doc = result.unwrap(json.parse(r, " {\"b\": [null, false, true, -0.50e+2], \"b\":{}, \"a\": []} "))
+        let doc = result.unwrap(json.parse(r,
+            " {\"b\": [null, false, true, -0.50e+2], \"b\":{}, \"a\": []} "))
         let mut out = string.from("prefix:")
         let _ = json.push_json(mut out, doc)
         let expected = "{\"b\":[null,false,true,-0.50e+2],\"b\":{},\"a\":[]}"
@@ -324,7 +332,8 @@ fn print_nested_round_trip() -> bool {
 // expect: run print_escapes_round_trip() = true
 fn print_escapes_round_trip() -> bool {
     region r {
-        let doc = result.unwrap(json.parse(r, "{\"\\u0000\\u001f\":\"é\\b\\t\\n\\f\\r\\\"\\\\/😀\"}"))
+        let doc = result.unwrap(json.parse(r,
+            "{\"\\u0000\\u001f\":\"é\\b\\t\\n\\f\\r\\\"\\\\/😀\"}"))
         let mut out = string.new()
         let _ = json.push_json(mut out, doc)
         let expected = "{\"\\u0000\\u001f\":\"é\\b\\t\\n\\f\\r\\\"\\\\/😀\"}"
@@ -343,7 +352,8 @@ fn parse_admission_order() -> bool {
                 Error(Syntax(3)) => true,
                 _ => false,
             }
-            let bad_key = match json.parse_tree("{\"abcdef\\q\":0}", fn() -> Result[(), json.Error] {
+            let bad_key = match json.parse_tree("{\"abcdef\\q\":0}", fn() -> Result[(),
+                json.Error] {
                 Ok(())
             }, fn(take node: json.TreeValue[()]) {
                 drop(take node)
@@ -440,11 +450,13 @@ fn printed(src: String, limit: u64, requested: u64, available: u64) -> bool {
 }
 
 fn print_capacity_prefixes() -> bool {
-    printed("\"a\\nb\"", 0, 8, 0) && printed("\"a\\nb\"", 8, 8, 0) && printed("\"abc\\u0000\"", 16, 16, 8)
+    printed("\"a\\nb\"", 0, 8, 0) && printed("\"a\\nb\"", 8, 8, 0) && printed("\"abc\\u0000\"", 16,
+        16, 8)
 }
 
 fn read_named_values(s: String, mut cursor: json.Cursor) -> Result[List[f64], json.Error] {
-    json.record_of(s, mut cursor, list.new(), fn(key: String, input: String, mut c: json.Cursor, mut values: List[f64]) -> Result[(), json.Error] {
+    json.record_of(s, mut cursor, list.new(), fn(key: String, input: String, mut c: json.Cursor,
+        mut values: List[f64]) -> Result[(), json.Error] {
         if key == "xy" {
             values = json.list_of(input, mut c, json.read_f64)?
         } else {
@@ -467,7 +479,9 @@ fn decode_refuses(s: String) -> bool {
 fn typed_record_decode() -> bool {
     let source = " {\"unused\":[false,{\"a\":null}],\"x\u{005c}u0079\":[-2.5,3e1]} "
     let values = result.unwrap(json.decode(source, read_named_values))
-    list.len(values) == 2 && float.to_bits64(values[0]) == float.to_bits64(-2.5) && float.to_bits64(values[1]) == float.to_bits64(30.0) && decode_refuses("{\"xy\":[],\"unused\":[true,]}") && decode_refuses("{\"xy\":[false]}") && decode_refuses("{\"xy\":[]}{}")
+    list.len(values) == 2 && float.to_bits64(values[0]) == float.to_bits64(-2.5) && float.to_bits64(
+        values[1]) == float.to_bits64(30.0) && decode_refuses("{\"xy\":[],\"unused\":[true,]}") &&
+        decode_refuses("{\"xy\":[false]}") && decode_refuses("{\"xy\":[]}{}")
 }
 
 type JsonTestExpectation = AcceptJson | RefuseJson | RefuseJsonSyntax | RefuseJsonNumber
@@ -489,7 +503,8 @@ fn decode_json_fixture(hex: String) -> Bytes {
     let n = string.byte_len(hex)
     let mut input: Bytes = list.with_capacity(n / 2)
     for i in 0u64 .. n / 2 {
-        let byte: u8 = int.narrow(result.unwrap(int.parse_uint(string.slice(hex, 2 * i, 2 * i + 2), 16)))
+        let byte: u8 = int.narrow(result.unwrap(int.parse_uint(string.slice(hex, 2 * i, 2 * i + 2),
+            16)))
         list.push(mut input, byte)
     }
     take input
@@ -689,9 +704,15 @@ fn typed_json_profile_round_trips() -> bool {
     let mut series: List[u16] = list.new()
     list.push(mut series, 2u16)
     list.push(mut series, 0u16)
-    let value = ProfileRow(unit: (), flag: true, scalar: '😀', a8: 255, a16: 65535, a32: 4294967295, a64: 18446744073709551615, b8: -128, b16: -32768, b32: -2147483648, b64: -9223372036854775808, narrow: 1.0000001, wide: float.from_bits64(0x8000000000000000), label: string.from("é\n/\"\\\u{001f}"), payload: take payload, series: take series, lookup: take lookup, maybe: None, outcome: Ok(()), choice: Multiple(7, false))
-    let alternative = " { \"choice\": {\"Multiple\": [7,false]}, \"outcome\": {\"ok\":null}, \"lookup\":[[\"10\",\"ten\"],[\"2\",\"two\"]], \"series\":[2,0], \"payload\":\"TQ==\", \"label\":\"é\\n\\/\\\"\\\\\\u001f\", \"wide\":-0.0e4, \"narrow\":1.0000000596046448, \"b64\":\"-9223372036854775808\", \"b32\":-2147483648, \"b16\":-32768, \"b8\":-128, \"a64\":\"18446744073709551615\", \"a32\":4294967295, \"a16\":65535, \"a8\":255, \"scalar\":\"\\uD83D\\uDE00\", \"flag\":true, \"unit\":null } "
-    let canonical = "{\"unit\":null,\"flag\":true,\"scalar\":\"😀\",\"a8\":255,\"a16\":65535,\"a32\":4294967295,\"a64\":\"18446744073709551615\",\"b8\":-128,\"b16\":-32768,\"b32\":-2147483648,\"b64\":\"-9223372036854775808\",\"narrow\":1.0000001,\"wide\":-0,\"label\":\"é\\u000A/\\\"\\\\\\u001F\",\"payload\":\"TQ==\",\"series\":[2,0],\"lookup\":[[\"10\",\"ten\"],[\"2\",\"two\"]],\"maybe\":null,\"outcome\":{\"ok\":null},\"choice\":{\"Multiple\":[7,false]}}"
+    let value = ProfileRow(unit: (), flag: true, scalar: '😀', a8: 255, a16: 65535, a32: 4294967295,
+        a64: 18446744073709551615, b8: -128, b16: -32768, b32: -2147483648,
+        b64: -9223372036854775808, narrow: 1.0000001, wide: float.from_bits64(0x8000000000000000),
+        label: string.from("é\n/\"\\\u{001f}"), payload: take payload, series: take series,
+        lookup: take lookup, maybe: None, outcome: Ok(()), choice: Multiple(7, false))
+    let alternative =
+        " { \"choice\": {\"Multiple\": [7,false]}, \"outcome\": {\"ok\":null}, \"lookup\":[[\"10\",\"ten\"],[\"2\",\"two\"]], \"series\":[2,0], \"payload\":\"TQ==\", \"label\":\"é\\n\\/\\\"\\\\\\u001f\", \"wide\":-0.0e4, \"narrow\":1.0000000596046448, \"b64\":\"-9223372036854775808\", \"b32\":-2147483648, \"b16\":-32768, \"b8\":-128, \"a64\":\"18446744073709551615\", \"a32\":4294967295, \"a16\":65535, \"a8\":255, \"scalar\":\"\\uD83D\\uDE00\", \"flag\":true, \"unit\":null } "
+    let canonical =
+        "{\"unit\":null,\"flag\":true,\"scalar\":\"😀\",\"a8\":255,\"a16\":65535,\"a32\":4294967295,\"a64\":\"18446744073709551615\",\"b8\":-128,\"b16\":-32768,\"b32\":-2147483648,\"b64\":\"-9223372036854775808\",\"narrow\":1.0000001,\"wide\":-0,\"label\":\"é\\u000A/\\\"\\\\\\u001F\",\"payload\":\"TQ==\",\"series\":[2,0],\"lookup\":[[\"10\",\"ten\"],[\"2\",\"two\"]],\"maybe\":null,\"outcome\":{\"ok\":null},\"choice\":{\"Multiple\":[7,false]}}"
     let f: json.Format[ProfileRow] = result.unwrap(json.typed())
     profile_law(f, value, alternative, canonical)
 }
@@ -712,9 +733,13 @@ type ProfileAlternates: codec {
 // B-4's other variant/option forms and the Number::toString exponent edges.
 // expect: run typed_json_profile_variants_and_floats() = true
 fn typed_json_profile_variants_and_floats() -> bool {
-    let value = ProfileAlternates(empty: Empty, single: Single('x'), present: Some(9), failed: Error(()), low: 1e-7, fixed: 1e-6, high: 1e21, nan: float.from_bits32(0x7fc00000), inf: float.from_bits64(0x7ff0000000000000), neg_inf: float.from_bits32(0xff800000))
-    let alternative = "{\"empty\":\"\\u0045mpty\",\"single\":{\"Single\":\"\\u0078\"},\"present\":9,\"failed\":{\"error\":null},\"low\":0.0000001,\"fixed\":1E-06,\"high\":1000000000000000000000,\"nan\":\"NaN\",\"inf\":\"Infinity\",\"neg_inf\":\"-Infinity\"}"
-    let canonical = "{\"empty\":\"Empty\",\"single\":{\"Single\":\"x\"},\"present\":9,\"failed\":{\"error\":null},\"low\":1e-7,\"fixed\":0.000001,\"high\":1e+21,\"nan\":\"NaN\",\"inf\":\"Infinity\",\"neg_inf\":\"-Infinity\"}"
+    let value = ProfileAlternates(empty: Empty, single: Single('x'), present: Some(9),
+        failed: Error(()), low: 1e-7, fixed: 1e-6, high: 1e21, nan: float.from_bits32(0x7fc00000),
+        inf: float.from_bits64(0x7ff0000000000000), neg_inf: float.from_bits32(0xff800000))
+    let alternative =
+        "{\"empty\":\"\\u0045mpty\",\"single\":{\"Single\":\"\\u0078\"},\"present\":9,\"failed\":{\"error\":null},\"low\":0.0000001,\"fixed\":1E-06,\"high\":1000000000000000000000,\"nan\":\"NaN\",\"inf\":\"Infinity\",\"neg_inf\":\"-Infinity\"}"
+    let canonical =
+        "{\"empty\":\"Empty\",\"single\":{\"Single\":\"x\"},\"present\":9,\"failed\":{\"error\":null},\"low\":1e-7,\"fixed\":0.000001,\"high\":1e+21,\"nan\":\"NaN\",\"inf\":\"Infinity\",\"neg_inf\":\"-Infinity\"}"
     let f: json.Format[ProfileAlternates] = result.unwrap(json.typed())
     profile_law(f, value, alternative, canonical)
 }
@@ -733,7 +758,8 @@ type ProfileDepth: codec = Stop | Next(List[ProfileDepth])
 // expect: run typed_json_profile_refusals() = true
 fn typed_json_profile_refusals() -> bool {
     let f: json.Format[ProfileBad] = result.unwrap(json.typed())
-    let duplicate = match json.decode_typed(f, typed_input("{\"wide\":\"1\",\"\\u0077ide\":\"2\"}"), 65536) {
+    let duplicate = match json.decode_typed(f, typed_input("{\"wide\":\"1\",\"\\u0077ide\":\"2\"}"),
+        65536) {
         Error(Input(12, path, DuplicateMember)) => path == "/wide",
         _ => false,
     }
@@ -753,7 +779,8 @@ fn typed_json_profile_refusals() -> bool {
         Error(Input(_, path, ExpectedValue)) => path == "/label",
         _ => false,
     }
-    let overflow = match json.decode_typed(f, typed_input("{\"real\":1.7976931348623159e308}"), 65536) {
+    let overflow = match json.decode_typed(f, typed_input("{\"real\":1.7976931348623159e308}"),
+        65536) {
         Error(Input(8, path, InvalidNumber)) => path == "/real",
         _ => false,
     }
@@ -778,7 +805,8 @@ fn typed_json_profile_refusals() -> bool {
     let mut items: List[ProfileDepth] = list.new()
     list.push(mut items, take nested)
     let mut starts: u64 = 0
-    let bad_depth = match json.encode_typed(f_deep, Next(take items), mut wire_value, scoped fn(n: u64) {
+    let bad_depth = match json.encode_typed(f_deep, Next(take items), mut wire_value, scoped fn(
+        n: u64) {
         starts = n
     }, scoped fn(byte: u8) {
         if byte != 0 {
@@ -788,7 +816,8 @@ fn typed_json_profile_refusals() -> bool {
         Error(DepthLimit) => starts == 0,
         _ => false,
     }
-    duplicate && unknown && bare && padding && surrogate && overflow && depth && good_depth && bad_depth
+    duplicate && unknown && bare && padding && surrogate && overflow && depth && good_depth &&
+        bad_depth
 }
 
 // The output starts with an existing byte, and é uses two bytes on the wire.
@@ -827,7 +856,8 @@ fn typed_json_buffer_helpers() -> bool {
             false
         }
     })
-    n == 10 && encoded == "\"é\\u000A\"" && decoded == text && refused && out == typed_input("!\"é\\u000A\"") && match (take enter, caught(take in_bound)) {
+    n == 10 && encoded == "\"é\\u000A\"" && decoded == text && refused && out == typed_input(
+        "!\"é\\u000A\"") && match (take enter, caught(take in_bound)) {
         (Ok(Ok(Ok(true))), Some(c)) => c.available == 0,
         _ => false,
     }
@@ -875,17 +905,20 @@ fn interop_ignored_members(format: json.Format[InteropRecord]) -> bool {
         Error(Input(11, path, ExpectedValue)) => path == "/x/1",
         _ => false,
     }
-    result.unwrap(json.to_string(format, good)) == "{}" && boundary && far && escaped && literal && nested && malformed
+    result.unwrap(json.to_string(format, good)) == "{}" && boundary && far && escaped && literal &&
+        nested && malformed
 }
 
 fn interop_record_commas(format: json.Format[InteropRecord]) -> bool {
-    let value = result.unwrap(json.from_string(format, "{\"d\":false,\"c\":null,\"b\":7,\"x\":{\"b\":true}}", 65536))
+    let value = result.unwrap(json.from_string(format,
+        "{\"d\":false,\"c\":null,\"b\":7,\"x\":{\"b\":true}}", 65536))
     result.unwrap(json.to_string(format, value)) == "{\"b\":7,\"d\":false}"
 }
 
 fn interop_numbers_and_maps() -> bool {
     let map_format: json.Format[Map[String, u64]] = result.unwrap(json.interop())
-    let value = result.unwrap(json.from_string(map_format, "{\"z\":18446744073709551615,\"a\":0}", 65536))
+    let value = result.unwrap(json.from_string(map_format, "{\"z\":18446744073709551615,\"a\":0}",
+        65536))
     let encoded = result.unwrap(json.to_string(map_format, value))
     let decoded = match (map.get(value, "z"), map.get(value, "a")) {
         (Some(z), Some(a)) => z == 18446744073709551615 && a == 0,
@@ -907,7 +940,10 @@ fn interop_numbers_and_maps() -> bool {
     }
     let other_map: json.Format[Map[u8, bool]] = result.unwrap(json.interop())
     let pairs = result.unwrap(json.from_string(other_map, "[[4,true]]", 65536))
-    encoded == "{\"z\":18446744073709551615,\"a\":0}" && decoded && duplicate && minimum == -9223372036854775808 && result.unwrap(json.to_string(i64_format, minimum)) == "-9223372036854775808" && quoted && too_big && result.unwrap(json.to_string(other_map, pairs)) == "[[4,true]]"
+    encoded == "{\"z\":18446744073709551615,\"a\":0}" && decoded && duplicate && minimum ==
+        -9223372036854775808 && result.unwrap(json.to_string(i64_format, minimum)) ==
+        "-9223372036854775808" && quoted && too_big && result.unwrap(json.to_string(other_map,
+        pairs)) == "[[4,true]]"
 }
 
 fn interop_closed() -> bool {
@@ -933,7 +969,8 @@ fn interop_closed() -> bool {
         Error(NonFinite) => true,
         _ => false,
     }
-    let nan = match json.push_typed(real, float.from_bits64(0x7ff8000000000000), mut out, mut scratch) {
+    let nan = match json.push_typed(real, float.from_bits64(0x7ff8000000000000), mut out,
+        mut scratch) {
         Error(NonFinite) => true,
         _ => false,
     }
@@ -943,7 +980,8 @@ fn interop_closed() -> bool {
 // expect: run typed_json_interop_contract() = true
 fn typed_json_interop_contract() -> bool {
     let format: json.Format[InteropRecord] = result.unwrap(json.interop())
-    interop_ignored_members(format) && interop_record_commas(format) && interop_numbers_and_maps() && interop_closed()
+    interop_ignored_members(format) && interop_record_commas(format) &&
+        interop_numbers_and_maps() && interop_closed()
 }
 
 fn cursor_item(s: String, mut c: json.Cursor) -> Result[u64, json.Error] {
@@ -955,7 +993,8 @@ fn cursor_item(s: String, mut c: json.Cursor) -> Result[u64, json.Error] {
         },
         JsonNull => {
             let mut called = false
-            let item = json.read_option(s, mut c, scoped fn(input: String, mut cursor: json.Cursor) -> Result[u64, json.Error] {
+            let item = json.read_option(s, mut c, scoped fn(input: String,
+                mut cursor: json.Cursor) -> Result[u64, json.Error] {
                 called = true
                 json.read_u64(input, mut cursor)
             })?
@@ -1044,7 +1083,9 @@ fn cursor_writer() -> bool {
 
 // expect: run json_streaming_contract() = true
 fn json_streaming_contract() -> bool {
-    let items = result.unwrap(json.decode("[false,true, null,18446744073709551615, \"\\ud83d\\ude00\", [null], {\"\\u0061\": 1 } ]", fn(s: String, mut c: json.Cursor) -> Result[List[u64], json.Error] {
+    let items = result.unwrap(json.decode(
+        "[false,true, null,18446744073709551615, \"\\ud83d\\ude00\", [null], {\"\\u0061\": 1 } ]",
+        fn(s: String, mut c: json.Cursor) -> Result[List[u64], json.Error] {
         json.list_of(s, mut c, cursor_item)
     }))
     if list.len(items) != 7 {
@@ -1081,8 +1122,10 @@ fn dom_numbers(doc: json.Json) -> bool {
     let Some(text) = json.pointer(doc, "/a~1b/~01/4") else {
         return false
     }
-    match (json.as_i64(low), json.as_u64(high), json.as_f64(zero), json.as_i64(high), json.as_u64(low), json.as_i64(fraction), json.as_f64(text)) {
-        (Some(i), Some(u), Some(f), None, None, None, None) => i == -9223372036854775808 && u == 18446744073709551615 && float.to_bits64(f) == 0x8000000000000000,
+    match (json.as_i64(low), json.as_u64(high), json.as_f64(zero), json.as_i64(high), json.as_u64(
+        low), json.as_i64(fraction), json.as_f64(text)) {
+        (Some(i), Some(u), Some(f), None, None, None, None) => i == -9223372036854775808 && u ==
+            18446744073709551615 && float.to_bits64(f) == 0x8000000000000000,
         _ => false,
     }
 }
@@ -1090,7 +1133,8 @@ fn dom_numbers(doc: json.Json) -> bool {
 // expect: run json_compact_helpers() = true
 fn json_compact_helpers() -> bool {
     region r {
-        let doc = result.unwrap(json.parse(r, "{\"\":true,\"a/b\":{\"~1\":[-9223372036854775808,18446744073709551615,-0,1.0,\"2\"]},\"copy\":0,\"a~2b\":null,\"\\u0063opy\":1}"))
+        let doc = result.unwrap(json.parse(r,
+            "{\"\":true,\"a/b\":{\"~1\":[-9223372036854775808,18446744073709551615,-0,1.0,\"2\"]},\"copy\":0,\"a~2b\":null,\"\\u0063opy\":1}"))
         let duplicates = match json.pointer(doc, "") {
             Some(Obj(ms)) => json.has_duplicates(json.index(ms)),
             _ => false,
@@ -1103,7 +1147,10 @@ fn json_compact_helpers() -> bool {
             Some(True) => true,
             _ => false,
         }
-        duplicates && unique && empty && dom_numbers(doc) && missing_pointer(doc, "/copy") && missing_pointer(doc, "/a~2b") && missing_pointer(doc, "copy") && missing_pointer(doc, "/a~1b/~01/00") && missing_pointer(doc, "/a~1b/~01/-") && missing_pointer(doc, "/a~1b/~01/5")
+        duplicates && unique && empty && dom_numbers(doc) && missing_pointer(doc, "/copy") &&
+            missing_pointer(doc, "/a~2b") && missing_pointer(doc, "copy") && missing_pointer(doc,
+            "/a~1b/~01/00") && missing_pointer(doc, "/a~1b/~01/-") && missing_pointer(doc,
+            "/a~1b/~01/5")
     }
 }
 
@@ -1146,21 +1193,51 @@ const SCHEMA_EXAMPLES: u64 = 15
 
 fn schema_example(i: u64) -> SchemaExample {
     match i {
-        0 => SchemaExample(document: "{\"name\":\"a\",\"wide\":18446744073709551615,\"payload\":\"TQ==\",\"values\":[-32768,32767],\"choice\":\"Empty\",\"tree\":\"Leaf\"}", validates: true, decodes: true),
-        1 => SchemaExample(document: "{\"name\":\"a\",\"wide\":0,\"payload\":\"\",\"values\":[],\"choice\":{\"Single\":\"é\"},\"tree\":{\"Branch\":[\"Leaf\",{\"Branch\":[]}]},\"maybe\":null,\"score\":1}", validates: true, decodes: true),
-        2 => SchemaExample(document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"TWE=\",\"values\":[0],\"choice\":{\"Multiple\":[1,true]},\"tree\":\"Leaf\",\"maybe\":false}", validates: true, decodes: true),
-        3 => SchemaExample(document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"TWFu\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\",\"extra\":{}}", validates: false, decodes: true),
-        4 => SchemaExample(document: "{\"wide\":1,\"payload\":\"TWFu\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\"}", validates: false, decodes: false),
-        5 => SchemaExample(document: "{\"name\":\"a\",\"wide\":18446744073709551616,\"payload\":\"TWFu\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\"}", validates: false, decodes: false),
-        6 => SchemaExample(document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"TR==\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\"}", validates: false, decodes: false),
-        7 => SchemaExample(document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"TQ==\\n\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\"}", validates: false, decodes: false),
-        8 => SchemaExample(document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[32768],\"choice\":\"Empty\",\"tree\":\"Leaf\"}", validates: false, decodes: false),
-        9 => SchemaExample(document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Empty\":null},\"tree\":\"Leaf\"}", validates: false, decodes: false),
-        10 => SchemaExample(document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Single\":\"ab\"},\"tree\":\"Leaf\"}", validates: false, decodes: false),
-        11 => SchemaExample(document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Multiple\":[1]},\"tree\":\"Leaf\"}", validates: false, decodes: false),
-        12 => SchemaExample(document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Multiple\":[1,true,null]},\"tree\":\"Leaf\"}", validates: false, decodes: false),
-        13 => SchemaExample(document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Multiple\":[1,true],\"extra\":0},\"tree\":\"Leaf\"}", validates: false, decodes: false),
-        14 => SchemaExample(document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":\"Empty\",\"tree\":{\"Branch\":[\"Missing\"]}}", validates: false, decodes: false),
+        0 => SchemaExample(
+            document: "{\"name\":\"a\",\"wide\":18446744073709551615,\"payload\":\"TQ==\",\"values\":[-32768,32767],\"choice\":\"Empty\",\"tree\":\"Leaf\"}",
+            validates: true, decodes: true),
+        1 => SchemaExample(
+            document: "{\"name\":\"a\",\"wide\":0,\"payload\":\"\",\"values\":[],\"choice\":{\"Single\":\"é\"},\"tree\":{\"Branch\":[\"Leaf\",{\"Branch\":[]}]},\"maybe\":null,\"score\":1}",
+            validates: true, decodes: true),
+        2 => SchemaExample(
+            document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"TWE=\",\"values\":[0],\"choice\":{\"Multiple\":[1,true]},\"tree\":\"Leaf\",\"maybe\":false}",
+            validates: true, decodes: true),
+        3 => SchemaExample(
+            document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"TWFu\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\",\"extra\":{}}",
+            validates: false, decodes: true),
+        4 => SchemaExample(
+            document: "{\"wide\":1,\"payload\":\"TWFu\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\"}",
+            validates: false, decodes: false),
+        5 => SchemaExample(
+            document: "{\"name\":\"a\",\"wide\":18446744073709551616,\"payload\":\"TWFu\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\"}",
+            validates: false, decodes: false),
+        6 => SchemaExample(
+            document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"TR==\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\"}",
+            validates: false, decodes: false),
+        7 => SchemaExample(
+            document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"TQ==\\n\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\"}",
+            validates: false, decodes: false),
+        8 => SchemaExample(
+            document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[32768],\"choice\":\"Empty\",\"tree\":\"Leaf\"}",
+            validates: false, decodes: false),
+        9 => SchemaExample(
+            document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Empty\":null},\"tree\":\"Leaf\"}",
+            validates: false, decodes: false),
+        10 => SchemaExample(
+            document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Single\":\"ab\"},\"tree\":\"Leaf\"}",
+            validates: false, decodes: false),
+        11 => SchemaExample(
+            document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Multiple\":[1]},\"tree\":\"Leaf\"}",
+            validates: false, decodes: false),
+        12 => SchemaExample(
+            document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Multiple\":[1,true,null]},\"tree\":\"Leaf\"}",
+            validates: false, decodes: false),
+        13 => SchemaExample(
+            document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Multiple\":[1,true],\"extra\":0},\"tree\":\"Leaf\"}",
+            validates: false, decodes: false),
+        14 => SchemaExample(
+            document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":\"Empty\",\"tree\":{\"Branch\":[\"Missing\"]}}",
+            validates: false, decodes: false),
         _ => fail("JSON Schema example index"),
     }
 }
@@ -1169,7 +1246,8 @@ fn schema_annotations() -> List[(String, String)] {
     let mut annotations: List[(String, String)] = list.with_capacity(3)
     list.push(mut annotations, ("", "Tool arguments"))
     list.push(mut annotations, ("/properties/name", "A \"quoted\" name\n"))
-    list.push(mut annotations, ("/properties/choice/oneOf/2/properties/Multiple/prefixItems/1", "Switch"))
+    list.push(mut annotations, ("/properties/choice/oneOf/2/properties/Multiple/prefixItems/1",
+        "Switch"))
     take annotations
 }
 
@@ -1194,7 +1272,10 @@ fn typed_json_schema_contract() -> bool {
     let schema = schema_text(format)
     region r {
         let doc = result.unwrap(json.parse(r, schema))
-        if !schema_description_at(doc, "/description", "Tool arguments") || !schema_description_at(doc, "/properties/name/description", "A \"quoted\" name\n") || !schema_description_at(doc, "/properties/choice/oneOf/2/properties/Multiple/prefixItems/1/description", "Switch") {
+        if !schema_description_at(doc, "/description", "Tool arguments") || !schema_description_at(
+            doc, "/properties/name/description", "A \"quoted\" name\n") || !schema_description_at(
+            doc, "/properties/choice/oneOf/2/properties/Multiple/prefixItems/1/description",
+            "Switch") {
             return false
         }
     }
@@ -1243,7 +1324,8 @@ fn typed_json_schema_contract() -> bool {
 // compact renderings are Python's json module's, not this module's. Rows are
 // `id class selector input projection schedules` with hex fields and `-` for an empty one.
 // Regenerate: tools/decoder-fuzz/fixtures.py rows json --write.
-const REVIEWED_JSON: String = "accepted-control-escapes accepted 0 225c75303030315c745c225c5c5c2f22 225c75303030315c745c225c5c2f22 -\naccepted-depth-128 accepted 0 5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d 5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d -\naccepted-empty-containers accepted 0 5b7b7d2c5b5d5d 5b7b7d2c5b5d5d -\naccepted-object-spaced accepted 0 207b20226b22203a205b2031202c207b20227822203a20227922207d205d202c0d0a09227a22203a20225c75303065395c6e22207d20 7b226b223a5b312c7b2278223a2279227d5d2c227a223a22c3a95c6e227d -\naccepted-scalars accepted 0 5b6e756c6c2c747275652c66616c73652c302c2d312c312e352c2261225d 5b6e756c6c2c747275652c66616c73652c302c2d312c312e352c2261225d -\naccepted-surrogate-pair accepted 0 225c75643833645c756465303022 22f09f988022 -\naccepted-utf8-text accepted 0 7b22d0bad0bbd18ed187223a22d0b7d0bdd0b0d187d0b5d0bdd0b8d0b5222c226e223a3132333435363738393031323334353637383930313233343536373839307d 7b22d0bad0bbd18ed187223a22d0b7d0bdd0b0d187d0b5d0bdd0b8d0b5222c226e223a3132333435363738393031323334353637383930313233343536373839307d -\nrefused-depth-129 depth 0 5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d - -\nrefused-not-finite not-finite 0 5b31653939395d - -\nrefused-syntax-empty syntax 0 - - -\nrefused-syntax-leading-zero syntax 0 3031 - -\nrefused-syntax-raw-control syntax 0 22610a6222 - -\nrefused-syntax-trailing-comma syntax 0 5b312c5d - -\nrefused-syntax-trailing-value syntax 0 7b7d2078 - -\nrefused-syntax-truncated syntax 0 7b2261223a - -\nrefused-utf8 utf8 0 22ff22 - -\n"
+const REVIEWED_JSON: String =
+    "accepted-control-escapes accepted 0 225c75303030315c745c225c5c5c2f22 225c75303030315c745c225c5c2f22 -\naccepted-depth-128 accepted 0 5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d 5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d -\naccepted-empty-containers accepted 0 5b7b7d2c5b5d5d 5b7b7d2c5b5d5d -\naccepted-object-spaced accepted 0 207b20226b22203a205b2031202c207b20227822203a20227922207d205d202c0d0a09227a22203a20225c75303065395c6e22207d20 7b226b223a5b312c7b2278223a2279227d5d2c227a223a22c3a95c6e227d -\naccepted-scalars accepted 0 5b6e756c6c2c747275652c66616c73652c302c2d312c312e352c2261225d 5b6e756c6c2c747275652c66616c73652c302c2d312c312e352c2261225d -\naccepted-surrogate-pair accepted 0 225c75643833645c756465303022 22f09f988022 -\naccepted-utf8-text accepted 0 7b22d0bad0bbd18ed187223a22d0b7d0bdd0b0d187d0b5d0bdd0b8d0b5222c226e223a3132333435363738393031323334353637383930313233343536373839307d 7b22d0bad0bbd18ed187223a22d0b7d0bdd0b0d187d0b5d0bdd0b8d0b5222c226e223a3132333435363738393031323334353637383930313233343536373839307d -\nrefused-depth-129 depth 0 5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d - -\nrefused-not-finite not-finite 0 5b31653939395d - -\nrefused-syntax-empty syntax 0 - - -\nrefused-syntax-leading-zero syntax 0 3031 - -\nrefused-syntax-raw-control syntax 0 22610a6222 - -\nrefused-syntax-trailing-comma syntax 0 5b312c5d - -\nrefused-syntax-trailing-value syntax 0 7b7d2078 - -\nrefused-syntax-truncated syntax 0 7b2261223a - -\nrefused-utf8 utf8 0 22ff22 - -\n"
 
 fn reviewed_json_class(e: json.Error) -> u8 {
     match e {
@@ -1331,7 +1413,8 @@ fn reviewed_json() -> u64 {
         let projection = reviewed_bytes(reviewed_field(row, mut next))
         let (first, shown) = reviewed_json_case(clone(raw))
         let (second, replayed) = reviewed_json_case(take raw)
-        if first != second || shown != replayed || reviewed_json_name(first) != class || string.as_bytes(shown) != projection {
+        if first != second || shown != replayed || reviewed_json_name(first) != class ||
+            string.as_bytes(shown) != projection {
             fail(string.from(id))
         }
         completed += 1

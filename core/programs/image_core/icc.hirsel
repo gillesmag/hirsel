@@ -1,6 +1,7 @@
 // Resolve the color space of the embedded ICC profile. A separate inflated
 // limit keeps profile handling bounded without allocating during probe.
-pub fn embedded_color_space(input: Bytes, limits: Limits, max_profile_bytes: u64) -> Result[Option[ColorSpace], Error] {
+pub fn embedded_color_space(input: Bytes, limits: Limits, max_profile_bytes: u64) -> Result[Option[
+    ColorSpace], Error] {
     if list.len(input) > limits.max_bytes {
         return Error(ByteLimit)
     }
@@ -12,7 +13,8 @@ pub fn embedded_color_space(input: Bytes, limits: Limits, max_profile_bytes: u64
     }
 }
 
-fn embedded_color_inner(input: Bytes, limits: Limits, max_profile_bytes: u64) -> Result[Option[ColorSpace], Error] {
+fn embedded_color_inner(input: Bytes, limits: Limits, max_profile_bytes: u64) -> Result[Option[
+    ColorSpace], Error] {
     let header = probe_header(input, limits)?
     if let Some(profile) = header.icc_profile {
         let color = match profile.storage {
@@ -171,7 +173,8 @@ fn icc_primary(input: Bytes, at: u64, size: u64, index: u64, display_p3: bool) -
         return false
     }
     // D50-adapted RGB matrix columns, in ICC s15Fixed16 units.
-    let matrix: Inline[i32, 18] =[28579, 14582, 913, 25236, 46981, 6364, 9377, 3973, 46804, 33758, 15806, -69, 19134, 45366, 2745, 10299, 4363, 51405]
+    let matrix: Inline[i32, 18] =[28579, 14582, 913, 25236, 46981, 6364, 9377, 3973, 46804, 33758,
+        15806, -69, 19134, 45366, 2745, 10299, 4363, 51405]
     let offset: u64 = (if display_p3 {
         9u64
     } else {
@@ -220,7 +223,8 @@ fn icc_srgb_transfer(input: Bytes, at: u64, size: u64) -> bool {
         let fraction: i64 = int.narrow(position % (count - 1))
         let step: i64 = int.narrow(count - 1)
         let high = order.min(base + 1, 255)
-        let expected = (SRGB_TO_LINEAR[base] * (step - fraction) + SRGB_TO_LINEAR[high] * fraction + step / 2) / step
+        let expected = (SRGB_TO_LINEAR[base] * (step - fraction) + SRGB_TO_LINEAR[high] * fraction +
+            step / 2) / step
         let actual: i64 = int.widen(tiff_short(input, at + 12 + i * 2, false))
         if int.abs(actual - expected) > 32 {
             return false

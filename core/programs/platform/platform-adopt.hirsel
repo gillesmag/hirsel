@@ -2,7 +2,8 @@ fn restore_listener_available(h: Host, listen: String) -> bool waits {
     let Ok(rd) = store.reader(h.db, 0u64) else {
         return false
     }
-    let Ok(take scanned) = store.scan(rd, store.snapshot(h.db), h.t.groups, Unbounded, Unbounded) else {
+    let Ok(take scanned) = store.scan(rd, store.snapshot(h.db), h.t.groups, Unbounded,
+        Unbounded) else {
         return false
     }
     let mut rows = take scanned
@@ -16,17 +17,20 @@ fn restore_listener_available(h: Host, listen: String) -> bool waits {
     }
 }
 
-fn check_restored_peers(tx: store.Tx, tables: Tables, name: String, listener: String, child: store.StoreId) -> Result[(), Refused] {
+fn check_restored_peers(tx: store.Tx, tables: Tables, name: String, listener: String,
+    child: store.StoreId) -> Result[(), Refused] {
     let mut peers = store.range(tx, tables.groups, Unbounded, Unbounded) ?=> |e| Store(take e)
     while let Some((peer_name, peer)) = st(store.next_in(tx, mut peers))? {
-        if peer_name != name && (peer.listen == listener || peer.store_id == Some((child.hi, child.lo))) {
+        if peer_name != name && (peer.listen == listener || peer.store_id == Some((child.hi,
+            child.lo))) {
             return Error(Exists)
         }
     }
     Ok(())
 }
 
-fn prepare_adopted_launch(input: operator.Input, key: Bytes, digest: Bytes, witness: Option[Bytes]) -> Result[Option[(store.StoreId, RestoredLaunch)], Refused] {
+fn prepare_adopted_launch(input: operator.Input, key: Bytes, digest: Bytes, witness: Option[
+    Bytes]) -> Result[Option[(store.StoreId, RestoredLaunch)], Refused] {
     let RecoveredInput(recovered) = view input else {
         if let Some(_) = witness {
             return Error(Denied("unexpected recovery evidence"))
@@ -43,7 +47,8 @@ fn prepare_adopted_launch(input: operator.Input, key: Bytes, digest: Bytes, witn
         return Error(Denied("invalid approved boundary"))
     }
     let child = store.StoreId(hi: recovered.child.hi, lo: recovered.child.lo)
-    if desc.digest != digest || child == token.parent || token.parent.hi != recovered.parent.hi || token.parent.lo != recovered.parent.lo {
+    if desc.digest != digest || child == token.parent || token.parent.hi != recovered.parent.hi ||
+        token.parent.lo != recovered.parent.lo {
         return Error(Denied("restored assembly or provenance"))
     }
     let Some(hash) = std.hex.decode(string.as_bytes(recovered.release_binding)) else {
@@ -60,10 +65,14 @@ fn prepare_adopted_launch(input: operator.Input, key: Bytes, digest: Bytes, witn
     Ok(Some((child, take intent)))
 }
 
-fn install_first(mut h: Host, name: String, d: Admitting, key: Bytes, fetch_ns: u64, assemble_ns: u64, restored: Option[(store.StoreId, RestoredLaunch)], now: Now, mut out: List[launcher.Request]) waits {
+fn install_first(mut h: Host, name: String, d: Admitting, key: Bytes, fetch_ns: u64,
+    assemble_ns: u64, restored: Option[(store.StoreId, RestoredLaunch)], now: Now, mut out: List[
+    launcher.Request]) waits {
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(assemble_ns), store.copy_env(d), store.copy_env(fetch_ns), store.copy_env(key), store.copy_env(name), store.copy_env(t), store.copy_env(restored)), fn(mut tx, call_env) -> Result[(), Refused] {
+        store.run(mut h.db, None, (store.copy_env(assemble_ns), store.copy_env(d), store.copy_env(
+            fetch_ns), store.copy_env(key), store.copy_env(name), store.copy_env(t), store.copy_env(
+            restored)), fn(mut tx, call_env) -> Result[(), Refused] {
             let Some(found) = st(store.fetch(tx, call_env.5 .groups, call_env.4))? else {
                 return Error(Unknown)
             }
@@ -84,17 +93,21 @@ fn install_first(mut h: Host, name: String, d: Admitting, key: Bytes, fetch_ns: 
             }
             g.source = installed_source(tx, call_env.5, call_env.1 .request)?
             st(store.put(mut tx, call_env.5 .groups, call_env.4, g))?
-            st(store.put(mut tx, call_env.5 .wake, call_env.4, WakeRow(wake: Clean(None), gen: 0u64)))?
-            let report = operator.Report(fetch_ns: Some(call_env.2), assemble_ns: Some(call_env.0), pause: NotStarted, preview: operator.no_preview())
+            st(store.put(mut tx, call_env.5 .wake, call_env.4, WakeRow(wake: Clean(None),
+                gen: 0u64)))?
+            let report = operator.Report(fetch_ns: Some(call_env.2), assemble_ns: Some(call_env.0),
+                pause: NotStarted, preview: operator.no_preview())
             if let Some(_) = call_env.6 {
-                let Some(found_request) = st(store.fetch(tx, call_env.5 .requests, call_env.1 .request))? else {
+                let Some(found_request) = st(store.fetch(tx, call_env.5 .requests,
+                    call_env.1 .request))? else {
                     return Error(Unknown)
                 }
                 let mut saved = found_request
                 saved.status = Done(AwaitStorePhase(report))
                 return st(store.put(mut tx, call_env.5 .requests, call_env.1 .request, saved))
             }
-            finish_request(mut tx, call_env.5, call_env.4, call_env.1 .request, InstalledPhase(g.activation, clone(call_env.3), report))
+            finish_request(mut tx, call_env.5, call_env.4, call_env.1 .request, InstalledPhase(
+                g.activation, clone(call_env.3), report))
         })
     }
     list.push(mut out, Release(d.attempt))

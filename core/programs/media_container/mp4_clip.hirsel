@@ -75,7 +75,8 @@ fn track_samples(vod: Vod, index: u64, mut remaining: u64) -> Result[List[VodSam
         Ok(()) => {},
         Error(_) => return Error(Container(ResourceLimit)),
     }
-    clip_error(vod_samples(vod, index, expected, scoped fn(sample: VodSample) -> Result[(), VodError] {
+    clip_error(vod_samples(vod, index, expected, scoped fn(sample: VodSample) -> Result[(),
+        VodError] {
         list.push(mut samples, sample)
         Ok(())
     }))?
@@ -91,7 +92,8 @@ fn take_span(mut spans: List[FileRange], start: u64, end: u64) {
     }
 }
 
-fn tracks_plan(vod: Vod, index: u64, mut input: List[VodSample], selection: Option[ClipTrack], mut cursor: u64, mut spans: List[FileRange]) -> Result[MuxTrack, ClipError] {
+fn tracks_plan(vod: Vod, index: u64, mut input: List[VodSample], selection: Option[ClipTrack],
+    mut cursor: u64, mut spans: List[FileRange]) -> Result[MuxTrack, ClipError] {
     let track = vod.tracks[index].info
     let media: Media = match track.kind {
         Video(width: width, height: height, ..) => Video(int.narrow(width), int.narrow(height)),
@@ -116,9 +118,11 @@ fn tracks_plan(vod: Vod, index: u64, mut input: List[VodSample], selection: Opti
                 return Error(InvalidWindow)
             }
             if s.delay != 0 {
-                list.push(mut edits, Edit(duration: s.delay, media_time: -1, rate_integer: 1, rate_fraction: 0))
+                list.push(mut edits, Edit(duration: s.delay, media_time: -1, rate_integer: 1,
+                    rate_fraction: 0))
             }
-            list.push(mut edits, Edit(duration: s.duration, media_time: time, rate_integer: 1, rate_fraction: 0))
+            list.push(mut edits, Edit(duration: s.duration, media_time: time, rate_integer: 1,
+                rate_fraction: 0))
             (s.first, s.end, s.delay + s.duration)
         },
         None => {
@@ -147,7 +151,9 @@ fn tracks_plan(vod: Vod, index: u64, mut input: List[VodSample], selection: Opti
         samples[i - first] = sample
     }
     list.truncate(mut samples, end - first)
-    Ok(MuxTrack(id: track.id, timescale: track.timescale, media: media, matrix: track.matrix, movie_duration: movie_length, sample_entry: take entry, edits: take edits, samples: take samples))
+    Ok(MuxTrack(id: track.id, timescale: track.timescale, media: media, matrix: track.matrix,
+        movie_duration: movie_length, sample_entry: take entry, edits: take edits,
+        samples: take samples))
 }
 
 // The payload ranges follow the returned prefix. Append the suffix after
@@ -164,7 +170,8 @@ pub fn remux_vod(vod: Vod, limits: MuxLimits) -> Result[RemuxPlan, ClipError] {
     }
     let movie = vod.movie
     let headers = clip_error(write_vod(movie.timescale, movie.duration, tracks, cursor, limits))?
-    Ok(RemuxPlan(headers: take headers, payload: take payload, source_start: 0, duration: movie.duration, timescale: movie.timescale))
+    Ok(RemuxPlan(headers: take headers, payload: take payload, source_start: 0,
+        duration: movie.duration, timescale: movie.timescale))
 }
 
 fn track_timeline(vod: Vod, index: u64, track: TrackIndex) -> Result[Timeline, ClipError] {
@@ -196,12 +203,14 @@ fn track_timeline(vod: Vod, index: u64, track: TrackIndex) -> Result[Timeline, C
 }
 
 /// Visits sync sample ranges with their edited presentation time in milliseconds.
-pub fn vod_sync_samples(vod: Vod, index: u64, max_samples: u64, receive: scoped fn(u64, VodSample)) -> Result[(), ClipError] {
+pub fn vod_sync_samples(vod: Vod, index: u64, max_samples: u64, receive: scoped fn(u64,
+    VodSample)) -> Result[(), ClipError] {
     let track = clip_error(vod_track(vod, index))?
     let map = track_timeline(vod, index, track)?
     let movie_scale = vod.movie.timescale
     let span = scale_ticks(map.span, movie_scale, track.timescale, true)?
-    clip_error(visit_samples(vod, index, max_samples, true, scoped fn(sample: VodSample) -> Result[(), VodError] {
+    clip_error(visit_samples(vod, index, max_samples, true, scoped fn(sample: VodSample) -> Result[
+        (), VodError] {
         match sync_time(sample, map, span, movie_scale, track.timescale) {
             Ok(Some(time)) => receive(time, sample),
             Ok(None) => {},
@@ -211,7 +220,8 @@ pub fn vod_sync_samples(vod: Vod, index: u64, max_samples: u64, receive: scoped 
     }))
 }
 
-fn sync_time(sample: VodSample, map: Timeline, span: u64, movie_scale: u32, track_scale: u32) -> Result[Option[u64], ClipError] {
+fn sync_time(sample: VodSample, map: Timeline, span: u64, movie_scale: u32, track_scale: u32) ->
+    Result[Option[u64], ClipError] {
     let pts = presentation(sample)?
     let Some(time): Option[u64] = int.try_narrow(pts) else {
         return Ok(None)
@@ -269,7 +279,8 @@ fn nal_length(vod: Vod, index: u64, codec: u32) -> Result[u64, ClipError] {
     Ok(width)
 }
 
-fn idr_sample(sample: VodSample, codec: u32, width: u64, mut budget: u64, read: scoped fn(u64, u64) -> Result[Bytes, VodError] waits) -> Result[bool, ClipError] waits {
+fn idr_sample(sample: VodSample, codec: u32, width: u64, mut budget: u64, read: scoped fn(u64,
+    u64) -> Result[Bytes, VodError] waits) -> Result[bool, ClipError] waits {
     if width == 0 {
         return Ok(true)
     }
@@ -318,7 +329,9 @@ fn idr_sample(sample: VodSample, codec: u32, width: u64, mut budget: u64, read: 
     Ok(false)
 }
 
-fn clip_key(vod: Vod, index: u64, video: List[VodSample], map: Timeline, request: u64, nal_limit: u64, read: scoped fn(u64, u64) -> Result[Bytes, VodError] waits) -> Result[(u64, u64, u64), ClipError] waits {
+fn clip_key(vod: Vod, index: u64, video: List[VodSample], map: Timeline, request: u64,
+    nal_limit: u64, read: scoped fn(u64, u64) -> Result[Bytes, VodError] waits) -> Result[(u64, u64,
+    u64), ClipError] waits {
     let movie = vod.movie
     let track = vod.tracks[index].info
     if request < map.delay {
@@ -338,7 +351,8 @@ fn clip_key(vod: Vod, index: u64, video: List[VodSample], map: Timeline, request
             let pts = presentation(sample)?
             if pts >= 0 {
                 let time: u64 = int.truncate(pts)
-                if time >= best && time <= wanted && idr_sample(sample, track.codec, width, mut nal_budget, read)? {
+                if time >= best && time <= wanted && idr_sample(sample, track.codec, width,
+                    mut nal_budget, read)? {
                     best = time
                     chosen = Some((i, time))
                 }
@@ -355,7 +369,9 @@ fn clip_key(vod: Vod, index: u64, video: List[VodSample], map: Timeline, request
     Ok((first, time, anchor))
 }
 
-fn clip_track_samples(movie: MovieInfo, track: TrackIndex, source: List[VodSample], timeline: Timeline, anchor: u64, stop: u64, key: Option[(u64, u64)]) -> Result[Option[ClipTrack], ClipError] {
+fn clip_track_samples(movie: MovieInfo, track: TrackIndex, source: List[VodSample],
+    timeline: Timeline, anchor: u64, stop: u64, key: Option[(u64, u64)]) -> Result[Option[
+    ClipTrack], ClipError] {
     let start = if anchor > timeline.delay {
         anchor
     } else {
@@ -372,7 +388,8 @@ fn clip_track_samples(movie: MovieInfo, track: TrackIndex, source: List[VodSampl
     }
     let start_delta = scale_ticks(start - timeline.delay, movie.timescale, track.timescale, false)?
     let stop_delta = scale_ticks(end - timeline.delay, movie.timescale, track.timescale, true)?
-    let (Some(media_start), Some(media_end)) = (int.checked_add(timeline.media_start, start_delta), int.checked_add(timeline.media_start, stop_delta)) else {
+    let (Some(media_start), Some(media_end)) = (int.checked_add(timeline.media_start, start_delta),
+        int.checked_add(timeline.media_start, stop_delta)) else {
         return Error(InvalidWindow)
     }
     let Some(until): Option[i64] = int.try_narrow(media_end) else {
@@ -388,7 +405,8 @@ fn clip_track_samples(movie: MovieInfo, track: TrackIndex, source: List[VodSampl
         if last == first {
             return Error(InvalidWindow)
         }
-        return Ok(Some(ClipTrack(first: first, end: last, delay: start - anchor, duration: end - start, media_start: selected_time)))
+        return Ok(Some(ClipTrack(first: first, end: last, delay: start - anchor, duration: end -
+            start, media_start: selected_time)))
     }
     let beginning: i64 = int.narrow(media_start)
     let mut first: Option[u64] = None
@@ -427,12 +445,14 @@ fn clip_track_samples(movie: MovieInfo, track: TrackIndex, source: List[VodSampl
             first_decode -= 1
         }
     }
-    Ok(Some(ClipTrack(first: first_decode, end: last, delay: start - anchor, duration: end - start, media_start: media_start)))
+    Ok(Some(ClipTrack(first: first_decode, end: last, delay: start - anchor, duration: end - start,
+        media_start: media_start)))
 }
 
 // Aligns the start to the preceding AVC/HEVC IDR or AV1/VP9 sync sample.
 // The range reader is used only for length prefixes and NAL headers.
-pub fn clip_vod(vod: Vod, start_ms: u64, end_ms: u64, limits: ClipLimits, read: scoped fn(u64, u64) -> Result[Bytes, VodError] waits) -> Result[RemuxPlan, ClipError] waits {
+pub fn clip_vod(vod: Vod, start_ms: u64, end_ms: u64, limits: ClipLimits, read: scoped fn(u64,
+    u64) -> Result[Bytes, VodError] waits) -> Result[RemuxPlan, ClipError] waits {
     if start_ms >= end_ms {
         return Error(InvalidWindow)
     }
@@ -467,7 +487,8 @@ pub fn clip_vod(vod: Vod, start_ms: u64, end_ms: u64, limits: ClipLimits, read: 
     let picture = vod.tracks[index].info
     let mut video = track_samples(vod, index, mut remaining)?
     let timeline = track_timeline(vod, index, picture)?
-    let (first, key_pts, anchor) = clip_key(vod, index, video, timeline, start, limits.nal_headers, read)?
+    let (first, key_pts, anchor) = clip_key(vod, index, video, timeline, start, limits.nal_headers,
+        read)?
     let clip_length = stop - anchor
     let mut tracks: List[MuxTrack] = list.new()
     let mut spans: List[FileRange] = list.new()
@@ -475,7 +496,8 @@ pub fn clip_vod(vod: Vod, start_ms: u64, end_ms: u64, limits: ClipLimits, read: 
     for i in 0u64 .. list.len(vod.tracks) {
         let info = vod.tracks[i].info
         if i == index {
-            if let Some(s) = clip_track_samples(movie, info, video, timeline, anchor, stop, Some((first, key_pts)))? {
+            if let Some(s) = clip_track_samples(movie, info, video, timeline, anchor, stop, Some((
+                first, key_pts)))? {
                 let chosen = tracks_plan(vod, i, mut video, Some(s), mut cursor, mut spans)?
                 list.push(mut tracks, take chosen)
             } else {
@@ -484,12 +506,14 @@ pub fn clip_vod(vod: Vod, start_ms: u64, end_ms: u64, limits: ClipLimits, read: 
         } else {
             let mut audio = track_samples(vod, i, mut remaining)?
             let audio_time = track_timeline(vod, i, info)?
-            if let Some(s) = clip_track_samples(movie, info, audio, audio_time, anchor, stop, None)? {
+            if let Some(s) = clip_track_samples(movie, info, audio, audio_time, anchor, stop,
+                None)? {
                 let chosen = tracks_plan(vod, i, mut audio, Some(s), mut cursor, mut spans)?
                 list.push(mut tracks, take chosen)
             }
         }
     }
     let headers = clip_error(write_vod(movie.timescale, clip_length, tracks, cursor, limits.mux))?
-    Ok(RemuxPlan(headers: take headers, payload: take spans, source_start: anchor, duration: clip_length, timescale: movie.timescale))
+    Ok(RemuxPlan(headers: take headers, payload: take spans, source_start: anchor,
+        duration: clip_length, timescale: movie.timescale))
 }

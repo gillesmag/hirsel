@@ -22,7 +22,8 @@ fn make_set(mut c: std.object.Client, until: u64) -> Result[(), std.object.Error
     Ok(())
 }
 
-fn read_set(mut c: std.object.Client, time: Clock, until: u64, out: Stdout) -> Result[(), Exit] waits {
+fn read_set(mut c: std.object.Client, time: Clock, until: u64, out: Stdout) -> Result[(),
+    Exit] waits {
     let mut buffers: List[Bytes] = list.with_capacity(PARTS)
     for _ in 0u64 .. PARTS {
         list.push(mut buffers, list.with_capacity(PART_BYTES))
@@ -49,7 +50,8 @@ fn read_set(mut c: std.object.Client, time: Clock, until: u64, out: Stdout) -> R
     Ok(())
 }
 
-pub fn main(net: Net, time: Clock, tasks: Tasks, random: Random, root: Secret, a: Args, out: Stdout) -> Result[(), Exit] waits {
+pub fn main(net: Net, time: Clock, tasks: Tasks, random: Random, root: Secret, a: Args,
+    out: Stdout) -> Result[(), Exit] waits {
     let Some(operation) = args.get(a, 0) else {
         return Error(Exit(status: 2))
     }
@@ -72,10 +74,13 @@ pub fn main(net: Net, time: Clock, tasks: Tasks, random: Random, root: Secret, a
         return Error(Exit(status: 2))
     }
     let lanes: u64 = result.unwrap(int.parse(lanes_text))
-    let bucket = std.object.Bucket(endpoint: string.from(endpoint), aws_region: string.from(region_name), bucket: string.from(bucket_name), prefix: string.from(prefix), style: Path)
+    let bucket = std.object.Bucket(endpoint: string.from(endpoint), aws_region: string.from(
+        region_name), bucket: string.from(bucket_name), prefix: string.from(prefix), style: Path)
     let credentials_set = cred.from_secret(string.from(access_id), secret.share(root), string.new())
     let end = clock.deadline_after_ms(host.mono_ns(time), 180000)
-    let mut client = match std.object.start(net, tasks, take bucket, take credentials_set, None, System, time, random, std.object.LaneConfig(requested_lanes: lanes, lane_bytes: 1048576), end) {
+    let mut client = match std.object.start(net, tasks, take bucket, take credentials_set, None,
+        System, time, random, std.object.LaneConfig(requested_lanes: lanes, lane_bytes: 1048576),
+        end) {
         Ok(take c) => take c,
         Error(_) => return Error(Exit(status: 3)),
     }

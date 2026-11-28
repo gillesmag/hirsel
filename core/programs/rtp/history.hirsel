@@ -41,7 +41,8 @@ pub fn history_heap[P](slots: u32, of: Option[P]) -> u64 {
 
 pub fn put[P](mut h: History[P], index: u64, at_ns: u64, take p: P) -> Option[P] {
     let i = index % columns.len(h.slots)
-    let Slot(value: take old, ..) = columns.set(mut h.slots, i, Slot(index: index, sent: at_ns, resent: EMPTY, value: Some(p)))
+    let Slot(value: take old, ..) = columns.set(mut h.slots, i, Slot(index: index, sent: at_ns,
+        resent: EMPTY, value: Some(p)))
     old
 }
 
@@ -50,7 +51,8 @@ pub fn get[P](mut h: History[P], index: u64, now_ns: u64, min_resend_ns: u64) ->
         return BeforeSwitch
     }
     let i = index % columns.len(h.slots)
-    if index == EMPTY || h.slots.index[i] != index || (now_ns > h.slots.sent[i] && now_ns - h.slots.sent[i] > h.max_age_ns) {
+    if index == EMPTY || h.slots.index[i] != index || (now_ns > h.slots.sent[i] && now_ns -
+        h.slots.sent[i] > h.max_age_ns) {
         return Missing
     }
     let last = h.slots.resent[i]

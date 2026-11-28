@@ -1,6 +1,7 @@
 // test-vectors
 fn limits() -> data.Limits {
-    data.Limits(input_bytes: 1048576, depth: 64, nodes: 131072, collection: 65536, decoded_bytes: 4194304, comparison_bytes: 16777216, diagnostics: 1)
+    data.Limits(input_bytes: 1048576, depth: 64, nodes: 131072, collection: 65536,
+        decoded_bytes: 4194304, comparison_bytes: 16777216, diagnostics: 1)
 }
 
 // expect: run proposal_roots() = true
@@ -35,31 +36,42 @@ fn proposal_roots() -> bool {
         return false
     }
     let path_ok = match dep {
-        Path(package: package, major: 1, path: path, authority: authority) => package == "local/ffi_laws" && path == "../ffi_laws" && list.len(authority) == 0,
+        Path(package: package, major: 1, path: path, authority: authority) => package ==
+            "local/ffi_laws" && path == "../ffi_laws" && list.len(authority) == 0,
         _ => false,
     }
     let package_ok = p.name == "local/app" && p.version == "1.0.0" && match p.charge {
         ChargeV1 => true,
         _ => false
-    } && map.len(p.sources) == 1 && main == "main" && map.len(p.dependencies) == 1 && path_ok && absent(p.program) && absent(p.tests) && absent(p.foreign) && absent(p.selections)
-    let workspace_ok = list.len(w.members) == 2 && w.members[0] == "app" && w.members[1] == "ffi_laws" && absent(w.charge) && absent(w.dependencies) && absent(w.root_package) && absent(w.selections)
+    } && map.len(p.sources) == 1 && main == "main" && map.len(p.dependencies) == 1 && path_ok &&
+        absent(p.program) && absent(p.tests) && absent(p.foreign) && absent(p.selections)
+    let workspace_ok = list.len(w.members) == 2 && w.members[0] == "app" && w.members[1] ==
+        "ffi_laws" && absent(w.charge) && absent(w.dependencies) && absent(w.root_package) &&
+        absent(w.selections)
     let context_ok = match context {
-        Host(state: state, catalog_id: id, principal: Uid(1001)) => state == "/srv/hirsel/lab" && id == "94ca5f976fff4830bf575ca41a870fc6",
+        Host(state: state, catalog_id: id, principal: Uid(1001)) => state == "/srv/hirsel/lab" &&
+            id == "94ca5f976fff4830bf575ca41a870fc6",
         _ => false,
     }
-    let config_ok = context_ok && map.len(c.contexts) == 1 && c.default_context == Some("lab") && list.len(c.routes) == 0 && absent(c.cache)
+    let config_ok = context_ok && map.len(c.contexts) == 1 && c.default_context == Some("lab") &&
+        list.len(c.routes) == 0 && absent(c.cache)
     let clock = match g.grants[0] {
         Clock => true,
         _ => false
     }
-    let group_ok = g.name == "orders" && g.tenant == "sales" && g.listen == "127.0.0.1:8400" && g.store == "/srv/orders/store" && g.workdir == "/srv/orders" && !g.trusted && g.memory_bytes == Some(268435456u64) && list.len(g.grants) == 1 && clock && list.len(g.package_roots) == 0 && list.len(g.args) == 0 && absent(g.front) && absent(g.recording) && absent(g.retention)
+    let group_ok = g.name == "orders" && g.tenant == "sales" && g.listen == "127.0.0.1:8400" &&
+        g.store == "/srv/orders/store" && g.workdir == "/srv/orders" && !g.trusted &&
+        g.memory_bytes == Some(268435456u64) && list.len(g.grants) == 1 && clock && list.len(
+        g.package_roots) == 0 && list.len(g.args) == 0 && absent(g.front) && absent(g.recording) &&
+        absent(g.retention)
     let mut keys: List[String] = list.new()
     let mut values: List[String] = list.new()
     for (key, value) in s.labels {
         list.push(mut keys, clone(key));
         list.push(mut values, clone(value))
     }
-    let labels_ok = list.len(keys) == 2 && keys[0] == "region" && values[0] == "eu" && keys[1] == "role" && values[1] == "writer"
+    let labels_ok = list.len(keys) == 2 && keys[0] == "region" && values[0] == "eu" && keys[1] ==
+        "role" && values[1] == "writer"
     let credential_ok = match s.credential {
         Some(Binding(label)) => label == "orders_api",
         _ => false
@@ -78,7 +90,8 @@ fn proposal_roots() -> bool {
     let timeout = match s.timeout {
         Sec(n) => n == 2
     }
-    let site_ok = s.banner == "orders ready" && timeout && tier && list.len(s.grants) == 2 && dir && site_clock && labels_ok && credential_ok && s.retries == 3
+    let site_ok = s.banner == "orders ready" && timeout && tier && list.len(s.grants) == 2 && dir &&
+        site_clock && labels_ok && credential_ok && s.retries == 3
     package_ok && workspace_ok && config_ok && group_ok && site_ok
 }
 
@@ -96,7 +109,8 @@ type Keys {
 // expect: run duplicate_spans() = true
 fn duplicate_spans() -> bool {
     let w: data.Witness[Keys] = data.witness("app")
-    let Error(e) = data.decode(w, b"app.Keys(labels: [(\"a\", 1), (\"\\u{61}\", 2)])", limits()) else {
+    let Error(e) = data.decode(w, b"app.Keys(labels: [(\"a\", 1), (\"\\u{61}\", 2)])",
+        limits()) else {
         return false
     }
     let duplicate = match e.reason {
@@ -106,7 +120,8 @@ fn duplicate_spans() -> bool {
     let Some(first) = e.related else {
         return false
     }
-    duplicate && list.len(e.path) == 1 && e.path[0] == "labels" && e.primary.start == 29 && e.primary.end == 37 && first.start == 19 && first.end == 22
+    duplicate && list.len(e.path) == 1 && e.path[0] == "labels" && e.primary.start == 29 &&
+        e.primary.end == 37 && first.start == 19 && first.end == 22
 }
 
 fn refused(w: data.Witness[Keys], input: Bytes, l: data.Limits, why: String) -> bool {
@@ -140,7 +155,8 @@ fn explicit_limits() -> bool {
 fn wrong_root[T](w: data.Witness[T], source: Bytes, end: u64) -> bool {
     match data.decode(w, source, limits()) {
         Error(e) => match e.reason {
-            Invalid(reason) => reason == "wrong nominal root" && e.primary.start == 0 && e.primary.end == end && list.len(e.path) == 0 && match e.related {
+            Invalid(reason) => reason == "wrong nominal root" && e.primary.start == 0 &&
+                e.primary.end == end && list.len(e.path) == 0 && match e.related {
                 None => true,
                 _ => false
             },
@@ -157,7 +173,9 @@ fn fixture_errors() -> bool {
     let user: data.Witness[Config] = data.witness("user_v1")
     let group: data.Witness[Group] = data.witness("host_v1")
     let app: data.Witness[Site] = data.witness("orders_v1")
-    wrong_root(ws, package_bytes(), 14) && wrong_root(user, workspace_bytes(), 16) && wrong_root(group, config_bytes(), 14) && wrong_root(app, group_bytes(), 13) && wrong_root(pkg, site_bytes(), 14)
+    wrong_root(ws, package_bytes(), 14) && wrong_root(user, workspace_bytes(), 16) && wrong_root(
+        group, config_bytes(), 14) && wrong_root(app, group_bytes(), 13) && wrong_root(pkg,
+        site_bytes(), 14)
 }
 
 fn fits(w: data.Witness[Keys], source: Bytes, room: u64) -> bool {

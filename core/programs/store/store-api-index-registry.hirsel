@@ -8,7 +8,8 @@ type DeclaredExtractor[J, K, V, P]: send {
     cover_row: bool
 }
 
-fn extract_declared[J, K, V, P](extractor: DeclaredExtractor[J, K, V, P], raw: Bytes, primary: Bytes) -> Result[indexes.IndexValue, Error] {
+fn extract_declared[J, K, V, P](extractor: DeclaredExtractor[J, K, V, P], raw: Bytes,
+    primary: Bytes) -> Result[indexes.IndexValue, Error] {
     let t = view extractor.table
     let k = failure_result_from_rep(catalog.decoded(std.codec.decode_key(t.key, primary)))?
     let v = row_value(t.readers, t.id, raw)?
@@ -55,19 +56,26 @@ fn extract_declared[J, K, V, P](extractor: DeclaredExtractor[J, K, V, P], raw: B
     Ok(indexes.IndexValue(keys: take keys, payload: take payload, sums: list.new()))
 }
 
-fn declare_binding[J, K, V, P](t: Table[K, V], record: indexes.Catalog, kind: IndexKind, by: StaticFn[fn(K, V) -> Result[List[J], Capacity]], key: std.codec.Key[J], take project: Option[catalog.IndexProjection[K, V, P]], cover_row: bool) -> indexes.IndexRegistration {
-    let extractor: DeclaredExtractor[J, K, V, P] = DeclaredExtractor(table: clone(t), kind: kind, id: record.id, key: key, by: by, project: take project, cover_row: cover_row)
-    let extract: own[send] fn(Bytes, Bytes) -> Result[indexes.IndexValue, types.Failure] = fn(raw: Bytes, primary: Bytes) -> Result[indexes.IndexValue, types.Failure] {
+fn declare_binding[J, K, V, P](t: Table[K, V], record: indexes.Catalog, kind: IndexKind,
+    by: StaticFn[fn(K, V) -> Result[List[J], Capacity]], key: std.codec.Key[J],
+    take project: Option[catalog.IndexProjection[K, V, P]], cover_row: bool) ->
+    indexes.IndexRegistration {
+    let extractor: DeclaredExtractor[J, K, V, P] = DeclaredExtractor(table: clone(t), kind: kind,
+        id: record.id, key: key, by: by, project: take project, cover_row: cover_row)
+    let extract: own[send] fn(Bytes, Bytes) -> Result[indexes.IndexValue, types.Failure] = fn(
+        raw: Bytes, primary: Bytes) -> Result[indexes.IndexValue, types.Failure] {
         failure_result_to_rep(extract_declared(extractor, raw, primary))
     }
-    indexes.index_registration(t.id, t.readers.current, record, take extract, indexes.entry_key_end(key))
+    indexes.index_registration(t.id, t.readers.current, record, take extract, indexes.entry_key_end(
+        key))
 }
 
 /// An index's build state (STORE-SPEC §1.2). Backfilling's cursor is the
 /// last primary key whose entries are complete, None before the first
 /// chunk. Failed keeps the two primary keys a chunk found under one Unique
 /// key. Only Public serves reads. `attention` reports it per index.
-pub type IndexState: codec + shareable + send = Backfilling(Option[Bytes]) | Public | Failed(Bytes, Bytes)
+pub type IndexState: codec + shareable + send = Backfilling(Option[Bytes]) | Public | Failed(Bytes,
+    Bytes)
 
 // The state tag is an index record's last byte, so a read checks Public
 // without decoding the record.
@@ -75,8 +83,10 @@ fn copied_state(state: IndexState) -> Result[IndexState, Error] {
     Ok(match state {
         Public => Public,
         Backfilling(None) => Backfilling(None),
-        Backfilling(Some(cursor)) => Backfilling(Some(failure_result_from_rep(types.copied(cursor))?)),
-        Failed(first, second) => Failed(failure_result_from_rep(types.copied(first))?, failure_result_from_rep(types.copied(second))?),
+        Backfilling(Some(cursor)) => Backfilling(Some(failure_result_from_rep(types.copied(
+            cursor))?)),
+        Failed(first, second) => Failed(failure_result_from_rep(types.copied(first))?,
+            failure_result_from_rep(types.copied(second))?),
     })
 }
 
@@ -111,8 +121,10 @@ fn take_le(raw: Bytes, mut at: u64, width: u64) -> Result[u64, Error] {
     failure_result_from_rep(indexes.take_le(raw, mut at, width))
 }
 
-fn edit_frame(ops: pages.DataOps, below: List[Arc[pages.Staged]], extra: u64, key: Bytes, value_size: Option[u64], frame: Option[u64], transaction: u64) -> Result[Option[u64], Error] {
-    failure_result_from_rep(indexes.edit_frame(ops, below, extra, key, value_size, frame, transaction))
+fn edit_frame(ops: pages.DataOps, below: List[Arc[pages.Staged]], extra: u64, key: Bytes,
+    value_size: Option[u64], frame: Option[u64], transaction: u64) -> Result[Option[u64], Error] {
+    failure_result_from_rep(indexes.edit_frame(ops, below, extra, key, value_size, frame,
+        transaction))
 }
 
 fn entry_kind(shape: indexes.IndexShape) -> Result[IndexKind, Error] {
@@ -141,7 +153,8 @@ fn public_index_state(state: indexes.BuildState) -> Result[IndexState, Error] {
     })
 }
 
-fn extract_index(extractor: indexes.RegisteredIndex, raw: Bytes, primary: Bytes) -> Result[indexes.IndexValue, Error] {
+fn extract_index(extractor: indexes.RegisteredIndex, raw: Bytes, primary: Bytes) -> Result[
+    indexes.IndexValue, Error] {
     failure_result_from_rep(indexes.extract_row(extractor, raw, primary))
 }
 

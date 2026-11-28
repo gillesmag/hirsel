@@ -29,10 +29,14 @@ pub type Session: codec + send {
 }
 
 pub fn declare(mut d: store.Declare) -> Result[Tables, store.Error] {
-    Ok(Tables(sessions: table(mut d, "auth.sessions")?, ceremonies: table(mut d, "auth.ceremony")?, providers: table(mut d, "auth.jwks")?, credentials: table(mut d, "auth.credentials")?, generations: table(mut d, "auth.credential-generations")?, invalidations: table(mut d, "auth.invalidations")?))
+    Ok(Tables(sessions: table(mut d, "auth.sessions")?, ceremonies: table(mut d, "auth.ceremony")?,
+        providers: table(mut d, "auth.jwks")?, credentials: table(mut d, "auth.credentials")?,
+        generations: table(mut d, "auth.credential-generations")?, invalidations: table(mut d,
+        "auth.invalidations")?))
 }
 
-fn table[V: codec](mut d: store.Declare, name: String) -> Result[store.Table[String, V], store.Error] {
+fn table[V: codec](mut d: store.Declare, name: String) -> Result[store.Table[String, V],
+    store.Error] {
     let value: std.codec.Codec[V] = std.codec.of()
     let def = store.declare_table(mut d, name, std.codec.key_string(), value)?
     store.finish(mut d, take def)
@@ -64,18 +68,21 @@ pub fn fresh(r: Random) -> (String, Registration) {
     (take raw, Registration(id: take id, digest: digest_of(secret_part)))
 }
 
-pub fn create(mut tx: store.Tx, t: Tables, registration: Registration, principal: Bytes, ttl_ms: u64) -> Result[(), Error] {
+pub fn create(mut tx: store.Tx, t: Tables, registration: Registration, principal: Bytes,
+    ttl_ms: u64) -> Result[(), Error] {
     let info = store.info(mut tx)
     let Some(end) = int.checked_add(info.at, ttl_ms) else {
         return Error(Rejected)
     }
-    if string.byte_len(registration.id) != 22 || list.len(registration.digest) != 32 || ttl_ms == 0 || list.len(principal) == 0 || list.len(principal) > runner.SUBJECT_MAX {
+    if string.byte_len(registration.id) != 22 || list.len(registration.digest) != 32 || ttl_ms ==
+        0 || list.len(principal) == 0 || list.len(principal) > runner.SUBJECT_MAX {
         return Error(Rejected)
     }
     if let Some(_) = store.fetch(tx, t.sessions, registration.id) ?=> |_| Unavailable {
         return Error(Rejected)
     }
-    let row = Row(origin: info.id.store, digest: clone(registration.digest), subject: clone(principal), expires_at_ms: end)
+    let row = Row(origin: info.id.store, digest: clone(registration.digest), subject: clone(
+        principal), expires_at_ms: end)
     store.put(mut tx, t.sessions, registration.id, row) ?=> |_| Unavailable
     Ok(())
 }
@@ -93,17 +100,20 @@ fn parts(cookie: String) -> Result[(String, Bytes), Error] {
     Ok((clone(id), digest_of(text)))
 }
 
-fn live(id: String, row: Option[Row], origin: store.StoreId, now_ms: u64) -> Result[Session, Error] {
+fn live(id: String, row: Option[Row], origin: store.StoreId, now_ms: u64) -> Result[Session,
+    Error] {
     let Some(value) = view row else {
         return Error(Rejected)
     }
     if value.origin != origin || now_ms >= value.expires_at_ms {
         return Error(Rejected)
     }
-    Ok(Session(origin: origin, id: clone(id), subject: clone(value.subject), expires_at_ms: value.expires_at_ms))
+    Ok(Session(origin: origin, id: clone(id), subject: clone(value.subject),
+        expires_at_ms: value.expires_at_ms))
 }
 
-fn checked(id: String, digest: Bytes, row: Option[Row], origin: store.StoreId, now_ms: u64) -> Result[Session, Error] {
+fn checked(id: String, digest: Bytes, row: Option[Row], origin: store.StoreId, now_ms: u64) ->
+    Result[Session, Error] {
     let Some(value) = view row else {
         return Error(Rejected)
     }
@@ -122,7 +132,9 @@ pub fn verify(mut tx: store.Tx, t: Tables, cookie: String) -> Result[Session, Er
 
 /// For a Runner bind mint. The recorded caller carries the public lookup id.
 /// The adapter reads the session again under the writer lock.
-pub fn bind_session(reader: store.Reader, snap: store.Snapshot, t: Tables, cookie: String, issuer: u8, clock: Clock, service: Sender[std.stream_watch.Probe]) -> Result[runner.LiveBinding, runner.BindRefusal] waits {
+pub fn bind_session(reader: store.Reader, snap: store.Snapshot, t: Tables, cookie: String,
+    issuer: u8, clock: Clock, service: Sender[std.stream_watch.Probe]) -> Result[runner.LiveBinding,
+    runner.BindRefusal] waits {
     if issuer < 2 {
         return Error(Rejected)
     }
@@ -130,7 +142,8 @@ pub fn bind_session(reader: store.Reader, snap: store.Snapshot, t: Tables, cooki
     let row = store.get(reader, snap, t.sessions, id) ?=> |_| Unavailable
     let (origin, _) = store.table_identity(t.sessions)
     let session = checked(id, digest, row, origin, host.wall_ms(clock)) ?=> |_| Rejected
-    let caller = runner.BoundCaller(caller: store.Caller(issuer: issuer, subject: clone(string.as_bytes(id))), expires_at_ms: Some(session.expires_at_ms))
+    let caller = runner.BoundCaller(caller: store.Caller(issuer: issuer, subject: clone(
+        string.as_bytes(id))), expires_at_ms: Some(session.expires_at_ms))
     watched(service, Local(Invalidation(origin, id: take id)), take caller, clock)
 }
 
@@ -168,7 +181,8 @@ type Env[H, A, R, E]: send {
     handler: StaticFn[fn(mut store.Tx, H, Proof, take A) -> Result[R, E]]
 }
 
-fn current(mut tx: store.Tx, t: Tables, issuer: u8, caller: runner.Caller) -> Result[Session, Error] {
+fn current(mut tx: store.Tx, t: Tables, issuer: u8, caller: runner.Caller) -> Result[Session,
+    Error] {
     if issuer < 2 || caller.issuer != issuer || list.len(caller.subject) != 22 {
         return Error(Rejected)
     }
@@ -178,22 +192,30 @@ fn current(mut tx: store.Tx, t: Tables, issuer: u8, caller: runner.Caller) -> Re
     live(id, row, info.id.store, info.at)
 }
 
-fn adapt[H, A, R, E](mut tx: store.Tx, h: H, caller: runner.Caller, take input: A, env: Env[H, A, R, E]) -> Result[R, E] {
-    let session = current(mut tx, (code.callable(env.tables))(h), env.issuer, caller) ?=> |why| (code.callable(env.refuse))(why)
+fn adapt[H, A, R, E](mut tx: store.Tx, h: H, caller: runner.Caller, take input: A, env: Env[H, A, R,
+    E]) -> Result[R, E] {
+    let session = current(mut tx, (code.callable(env.tables))(h), env.issuer,
+        caller) ?=> |why| (code.callable(env.refuse))(why)
     (code.callable(env.authorize))(tx, h, session, input)?
     (code.callable(env.handler))(mut tx, h, Proof(session: view session), take input)
 }
 
-pub fn transact[G: send, H: shareable + inert + send, A: codec, R: codec, E: codec](mut reg: runner.Registry[G, H], issuer: u8, tables: StaticFn[fn(H) -> Tables], authorize: StaticFn[fn(store.Tx, H, Session, A) -> Result[(), E]], refuse: StaticFn[fn(Error) -> E], handler: StaticFn[fn(mut store.Tx, H, Proof, take A) -> Result[R, E]], bytes_max: u64, steps_max: u64) -> Result[(), runner.RegisterError] {
+pub fn transact[G: send, H: shareable + inert + send, A: codec, R: codec, E: codec](
+    mut reg: runner.Registry[G, H], issuer: u8, tables: StaticFn[fn(H) -> Tables],
+    authorize: StaticFn[fn(store.Tx, H, Session, A) -> Result[(), E]], refuse: StaticFn[fn(Error) ->
+    E], handler: StaticFn[fn(mut store.Tx, H, Proof, take A) -> Result[R, E]], bytes_max: u64,
+    steps_max: u64) -> Result[(), runner.RegisterError] {
     if issuer < 2 {
         return Error(Bounds)
     }
-    runner.transact_via(mut reg, handler, Env(issuer, tables, authorize, refuse, handler), adapt, bytes_max, steps_max)
+    runner.transact_via(mut reg, handler, Env(issuer, tables, authorize, refuse, handler), adapt,
+        bytes_max, steps_max)
 }
 
 /// Authorize a locally dispatched write with a cookie before calling the handler.
 /// Runner wire handlers use transact so their recorded inputs omit the cookie.
-pub fn with_session[R](mut tx: store.Tx, t: Tables, cookie: String, handler: scoped fn(mut store.Tx, Proof) -> Result[R, Error]) -> Result[R, Error] {
+pub fn with_session[R](mut tx: store.Tx, t: Tables, cookie: String, handler: scoped fn(mut store.Tx,
+    Proof) -> Result[R, Error]) -> Result[R, Error] {
     let session = verify(mut tx, t, cookie)?
     handler(mut tx, Proof(session: view session))
 }

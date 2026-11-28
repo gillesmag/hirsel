@@ -28,9 +28,11 @@ fn drain_datagrams(mut e: quic.Endpoint, now: u64) -> List[Bytes] {
 /// sends two probes per space from the second consecutive PTO onward.
 @test
 fn server_pto_probes_initial_and_handshake_together() -> Result[(), ()] {
-    let mut server = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((p256_identity(false), long_idle()))))
+    let mut server = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((
+        p256_identity(false), long_idle()))))
     let mut client = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), None))
-    let _ = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, long_idle()))
+    let _ = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
+        None, long_idle()))
     let mut at_server: List[quic.Event] = list.new()
     let client_init = drain_datagrams(mut client, 0)
     // Deliver three copies of the client's 1,200-byte Initial (duplicates still credit
@@ -39,7 +41,8 @@ fn server_pto_probes_initial_and_handshake_together() -> Result[(), ()] {
         for d in client_init {
             let mut wire: Bytes = clone(d)
             let len = list.len(wire)
-            quic.receive_datagram(mut server, 10 * MS, CLIENT_ADDR, 0, mut wire, 0, len, mut at_server)
+            quic.receive_datagram(mut server, 10 * MS, CLIENT_ADDR, 0, mut wire, 0, len,
+                mut at_server)
         }
     }
     // Drop the server's entire initial flight (Initial + Handshake).
@@ -89,9 +92,11 @@ fn server_pto_probes_initial_and_handshake_together() -> Result[(), ()] {
 /// (Application PTO retransmits unacknowledged STREAM data).
 @test
 fn application_pto_retransmits_stream_and_confirms_on_1rtt_ack() -> Result[(), ()] {
-    let mut server = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((p256_identity(false), q9_transport()))))
+    let mut server = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((
+        p256_identity(false), q9_transport()))))
     let mut client = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), None))
-    let ch = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, q9_transport()))
+    let ch = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(
+        old_digest()), None, q9_transport()))
     let mut at_client: List[quic.Event] = list.new()
     let mut at_server: List[quic.Event] = list.new()
     // Exchange handshake, dropping server's first 1-RTT packet (HANDSHAKE_DONE).
@@ -127,13 +132,15 @@ fn application_pto_retransmits_stream_and_confirms_on_1rtt_ack() -> Result[(), (
     for d in drain_datagrams(mut client, now) {
         let mut wire: Bytes = clone(d)
         let len = list.len(wire)
-        quic.receive_datagram(mut server, now + 10 * MS, CLIENT_ADDR, 0, mut wire, 0, len, mut at_server)
+        quic.receive_datagram(mut server, now + 10 * MS, CLIENT_ADDR, 0, mut wire, 0, len,
+            mut at_server)
     }
     now += 10 * MS
     for d in drain_datagrams(mut server, now) {
         let mut wire: Bytes = clone(d)
         let len = list.len(wire)
-        quic.receive_datagram(mut client, now + 10 * MS, SERVER_ADDR, 0, mut wire, 0, len, mut at_client)
+        quic.receive_datagram(mut client, now + 10 * MS, SERVER_ADDR, 0, mut wire, 0, len,
+            mut at_client)
     }
     now += 10 * MS
     // Now open a second stream, write a request, and drop its 1-RTT datagram.
@@ -159,7 +166,8 @@ fn application_pto_retransmits_stream_and_confirms_on_1rtt_ack() -> Result[(), (
         }
         let mut wire: Bytes = clone(d)
         let len = list.len(wire)
-        quic.receive_datagram(mut server, now + 10 * MS, CLIENT_ADDR, 0, mut wire, 0, len, mut at_server)
+        quic.receive_datagram(mut server, now + 10 * MS, CLIENT_ADDR, 0, mut wire, 0, len,
+            mut at_server)
     }
     let mut got_stream: Option[(quic.ConnectionHandle, quic.StreamId)] = None
     for event in at_server {
@@ -189,9 +197,11 @@ fn application_pto_retransmits_stream_and_confirms_on_1rtt_ack() -> Result[(), (
 /// waiting for its own PTO.
 @test
 fn server_resends_initial_crypto_on_duplicate_client_initial() -> Result[(), ()] {
-    let mut server = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((p256_identity(false), long_idle()))))
+    let mut server = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((
+        p256_identity(false), long_idle()))))
     let mut client = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), None))
-    let _ = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, long_idle()))
+    let _ = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
+        None, long_idle()))
     let mut at_client: List[quic.Event] = list.new()
     let mut at_server: List[quic.Event] = list.new()
     let mut server_rx = 0u64
@@ -252,14 +262,16 @@ fn server_resends_initial_crypto_on_duplicate_client_initial() -> Result[(), ()]
         fail("server exceeded 3x anti-amplification budget on duplicate Initial")
     }
     if !resent_initial || !resent_handshake {
-        fail("server did not immediately resend ServerHello and Handshake on duplicate client Initial")
+        fail(
+            "server did not immediately resend ServerHello and Handshake on duplicate client Initial")
     }
     // Deliver the server's immediate resend to the client (one RTT later) and verify the
     // handshake completes without ever waiting for the server's PTO.
     for d in reply {
         let mut wire: Bytes = clone(d)
         let len = list.len(wire)
-        quic.receive_datagram(mut client, 1025 * MS, SERVER_ADDR, 0, mut wire, 0, len, mut at_client)
+        quic.receive_datagram(mut client, 1025 * MS, SERVER_ADDR, 0, mut wire, 0, len,
+            mut at_client)
     }
     for d in drain_datagrams(mut client, 1025 * MS) {
         let mut wire: Bytes = clone(d)
@@ -269,7 +281,8 @@ fn server_resends_initial_crypto_on_duplicate_client_initial() -> Result[(), ()]
     for d in drain_datagrams(mut server, 170 * MS) {
         let mut wire: Bytes = clone(d)
         let len = list.len(wire)
-        quic.receive_datagram(mut client, 1045 * MS, SERVER_ADDR, 0, mut wire, 0, len, mut at_client)
+        quic.receive_datagram(mut client, 1045 * MS, SERVER_ADDR, 0, mut wire, 0, len,
+            mut at_client)
     }
     if !connected(at_client) || !connected(at_server) {
         fail("handshake did not complete within one RTT of duplicate client Initial")

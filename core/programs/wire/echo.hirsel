@@ -1,6 +1,7 @@
 // Protocol-only echo endpoint. The runner's binary-only policy and Hello
 // admission are layered above wsock by its session owner.
-type Notice: send = Frame(std.websocket.Event, u64) | Timer(std.wsock.Due, u64) | Failed(std.wsock.Error)
+type Notice: send = Frame(std.websocket.Event, u64) | Timer(std.wsock.Due, u64) | Failed(
+    std.wsock.Error)
 
 type Reading: send {
     reader: std.wsock.Reader,
@@ -51,14 +52,16 @@ fn reader(take job: Reading) -> std.wsock.Reader waits {
 }
 
 fn close_code(code: u16) -> std.websocket.Control {
-    let mut payload = std.websocket.Control(data:[0; 125], len: 2)
+    let mut payload = std.websocket.Control(data: [0; 125], len: 2)
     payload.data[0] = int.truncate(code >> 8)
     payload.data[1] = int.truncate(code)
     payload
 }
 
-fn echo(take upgraded: std.wsock.Upgraded, clock: Clock, tasks: Tasks, config: std.wsock.Config) -> Result[(), std.wsock.Error] waits {
-    let std.wsock.Upgraded(reader: input, writer: initial_writer, source: _, timers: initial_time, pending: slot, ..) = take upgraded
+fn echo(take upgraded: std.wsock.Upgraded, clock: Clock, tasks: Tasks, config: std.wsock.Config) ->
+    Result[(), std.wsock.Error] waits {
+    let std.wsock.Upgraded(reader: input, writer: initial_writer, source: _, timers: initial_time,
+        pending: slot, ..) = take upgraded
     let mut time = take initial_time
     std.wsock.welcomed(mut time)
     std.wsock.hello_accepted(take slot)
@@ -193,7 +196,8 @@ fn echo(take upgraded: std.wsock.Upgraded, clock: Clock, tasks: Tasks, config: s
                     Some(std.wsock.encode(mut output, true, 9, payload_bytes)?)
                 } else if !closing {
                     match replace(mut held, None) {
-                        Some((opcode, take payload_bytes)) => Some(std.wsock.encode(mut output, true, opcode, payload_bytes)?),
+                        Some((opcode, take payload_bytes)) => Some(std.wsock.encode(mut output,
+                            true, opcode, payload_bytes)?),
                         None => None
                     }
                 } else {
@@ -260,7 +264,8 @@ fn announce(out: Stdout, port: u16) waits {
     let _ = stdout.write(out, line)
 }
 
-fn serve(n: Net, clock: Clock, tasks: Tasks, out: Stdout, config: std.wsock.Config) -> Result[(), std.wsock.Error] waits {
+fn serve(n: Net, clock: Clock, tasks: Tasks, out: Stdout, config: std.wsock.Config) -> Result[(),
+    std.wsock.Error] waits {
     let pool = std.wsock.pending(config)?
     let listened = host.listen(n, Addr(ip: V4(0x7f000001), port: 0u16), 128)
     let (listener, address) = match listened {
@@ -301,7 +306,8 @@ pub fn main(n: Net, clock: Clock, tasks: Tasks, out: Stdout) -> Result[(), std.w
     serve(n, clock, tasks, out, config)
 }
 
-pub fn idle_probe(n: Net, clock: Clock, tasks: Tasks, out: Stdout) -> Result[(), std.wsock.Error] waits {
+pub fn idle_probe(n: Net, clock: Clock, tasks: Tasks, out: Stdout) -> Result[(),
+    std.wsock.Error] waits {
     let mut config = std.wsock.defaults()
     config.max_frame = 16777216
     config.idle_ms = 250
@@ -309,21 +315,25 @@ pub fn idle_probe(n: Net, clock: Clock, tasks: Tasks, out: Stdout) -> Result[(),
 }
 
 // Used by the same wire harness against an independent RFC 6455 peer.
-pub fn client_probe(n: Net, clock: Clock, random: Random, a: Args) -> Result[(), std.wsock.Error] waits {
+pub fn client_probe(n: Net, clock: Clock, random: Random, a: Args) -> Result[(),
+    std.wsock.Error] waits {
     let arg = option.unwrap(args.get(a, 0u64))
     let wide = result.unwrap(std.int.parse_uint(arg, 10u32))
     if wide == 0u64 || wide > 65535u64 {
         return Error(Protocol(1002u16))
     }
     let port: u16 = int.truncate(wide)
-    let socket = match host.connect(n, Addr(ip: V4(0x7f000001), port: port), At(clock, host.mono_ns(clock) + 5000000000)) {
+    let socket = match host.connect(n, Addr(ip: V4(0x7f000001), port: port), At(clock, host.mono_ns(
+        clock) + 5000000000)) {
         Ok(take s) => take s,
         Error(e) => return Error(Network(e))
     }
     let mut authority = string.from("localhost:")
     string.push(mut authority, arg)
-    let connected = std.wsock.client(take socket, string.as_bytes(authority), std.wsock.defaults(), clock, random)?
-    let std.wsock.Connected(reader: input, writer: output, outgoing: encoding, timers: time) = take connected
+    let connected = std.wsock.client(take socket, string.as_bytes(authority), std.wsock.defaults(),
+        clock, random)?
+    let std.wsock.Connected(reader: input, writer: output, outgoing: encoding, timers: time) =
+        take connected
     let mut receiving = take input
     let mut writing = take output
     let mut encoder = take encoding

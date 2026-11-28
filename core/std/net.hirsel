@@ -1,6 +1,7 @@
 /// Accepts the expected TCP peer, closing unrelated connections. Each accept
 /// uses the same absolute deadline.
-pub fn accept_from(mut listener: Listener, expected: Addr, until: Until) -> Result[Socket, NetError] waits {
+pub fn accept_from(mut listener: Listener, expected: Addr, until: Until) -> Result[Socket,
+    NetError] waits {
     loop {
         let (take socket, peer) = host.accept(mut listener, until)?
         if peer == expected && net.peer_addr(socket)? == expected {
@@ -24,7 +25,8 @@ fn release_write(take w: WriteHalf) {}
 /// release the read owner. O(received bytes), fixed 8192-byte scratch. Reset,
 /// cancellation and deadline are reported; allocation refusal still releases
 /// both halves. No new provider operation. Ex: `net.finish(take w, take r, c, end)?`.
-pub fn finish(take w: WriteHalf, take r: ReadHalf, c: Clock, deadline_ns: u64) -> Result[(), FinishError] waits {
+pub fn finish(take w: WriteHalf, take r: ReadHalf, c: Clock, deadline_ns: u64) -> Result[(),
+    FinishError] waits {
     release_write(take w)
     let mut scratch: Bytes = list.with_capacity(8192)
     let mut input = take r

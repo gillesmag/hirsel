@@ -24,10 +24,13 @@ fn awaits(p: Option[operator.Phase], added: String, removed: String) -> bool {
 // The operator decides request d's grant diff on a new connection: the decision the host
 // shows (an empty Admission-stage one when it shows none) with its grants replaced by `diff`,
 // under `verdict`. Gives the connection.
-fn decide_on(mut r: Rig, d: Bytes, take diff: launcher.Grants, take verdict: operator.Verdict) -> u64 waits {
+fn decide_on(mut r: Rig, d: Bytes, take diff: launcher.Grants, take verdict: operator.Verdict) ->
+    u64 waits {
     let mut shown = match status_of(mut r, d) {
         Some(AwaitDecision(x)) => x,
-        _ => operator.Decision(gate_toolchain: None, tree: None, root: None, stage: AdmissionStage, grants: launcher.no_grants(), approvals: None, migration: None, triggers: operator.no_triggers()),
+        _ => operator.Decision(gate_toolchain: None, tree: None, root: None, stage: AdmissionStage,
+            grants: launcher.no_grants(), approvals: None, migration: None,
+            triggers: operator.no_triggers()),
     }
     shown.grants = take diff
     decide_with(mut r, d, take shown, take verdict)
@@ -35,7 +38,8 @@ fn decide_on(mut r: Rig, d: Bytes, take diff: launcher.Grants, take verdict: ope
 
 // The operator sends Decide(d, decision, verdict) on a new connection; the rig's
 // attempt becomes any the host assigned. Gives the connection.
-fn decide_with(mut r: Rig, d: Bytes, take decision: operator.Decision, take verdict: operator.Verdict) -> u64 waits {
+fn decide_with(mut r: Rig, d: Bytes, take decision: operator.Decision,
+    take verdict: operator.Verdict) -> u64 waits {
     r.conns += 1u64
     let conn = r.conns
     let hash = match request_row(r.h, d) {
@@ -56,9 +60,12 @@ fn decide_with(mut r: Rig, d: Bytes, take decision: operator.Decision, take verd
 fn trigger_report_of(chosen: Option[runner.fate.HeldFate]) -> Bytes {
     let c: std.codec.Codec[runner.TriggerReport] = std.codec.of()
     let mut rows: List[runner.TriggerScanRow] = list.new()
-    list.push(mut rows, runner.TriggerScanRow(class: Held, kind: Transact, path: bytes_of(4u64, 7u8), schema: bytes_of(4u64, 8u8), hold: Some(Cut), fate: chosen, count: 2u64, earliest_due: 9u64))
+    list.push(mut rows, runner.TriggerScanRow(class: Held, kind: Transact, path: bytes_of(4u64,
+        7u8), schema: bytes_of(4u64, 8u8), hold: Some(Cut), fate: chosen, count: 2u64,
+        earliest_due: 9u64))
     let mut out: Bytes = list.new()
-    let _ = std.codec.encode(c, runner.TriggerReport(rows: take rows, unmatched: list.new()), mut out)
+    let _ = std.codec.encode(c, runner.TriggerReport(rows: take rows, unmatched: list.new()),
+        mut out)
     out
 }
 
@@ -105,23 +112,28 @@ fn unsettled_deploy(c: Clock, rnd: Random) waits {
     to_export(mut u, old, preview_answer(image_two(), release_two()))
     old_says(mut u, old, PlaceExported(1u64, "export-1"))
     let ua = u.a
-    helper_answers(mut u, helper_child(old, PrepareMode(ua, "export-1", list.new())), trigger_report_of(None))
-    expect(asked_of(u, 3u64) == 1u64 && imports_of(u) == 0u64 && still_preparing(u), "L54: an unsettled report did not abort OLD's export once before any import")
+    helper_answers(mut u, helper_child(old, PrepareMode(ua, "export-1", list.new())),
+        trigger_report_of(None))
+    expect(asked_of(u, 3u64) == 1u64 && imports_of(u) == 0u64 && still_preparing(u),
+        "L54: an unsettled report did not abort OLD's export once before any import")
     old_says(mut u, old, PlaceAborted)
     let held = match status_of(mut u, held_d) {
         Some(AwaitDecision(x)) => Some(x),
         _ => None,
     }
     let Some(shown) = held else {
-        expect(false, "L54: an unsettled report did not hold the deploy for the operator's decision")
+        expect(false,
+            "L54: an unsettled report did not hold the deploy for the operator's decision")
         unplug(mut u)
         return
     }
     let report_ok = match shown.stage {
-        PreparedStage => list.len(shown.triggers.rows) == 1u64 && shown.triggers.rows[0u64].fate == None && operator.shows_held(shown),
+        PreparedStage => list.len(shown.triggers.rows) == 1u64 && shown.triggers.rows[0u64].fate ==
+            None && operator.shows_held(shown),
         _ => false,
     }
-    expect(report_ok && asked_of(u, 3u64) == 1u64 && imports_of(u) == 0u64 && old_serves(u), "L54: the held decision does not carry the trigger report, or OLD stopped serving")
+    expect(report_ok && asked_of(u, 3u64) == 1u64 && imports_of(u) == 0u64 && old_serves(u),
+        "L54: the held decision does not carry the trigger report, or OLD stopped serving")
     let mut decision = take shown
     for round in 0u64 .. 2u64 {
         let mut release_all = runner.fate.none()
@@ -131,26 +143,32 @@ fn unsettled_deploy(c: Clock, rnd: Random) waits {
         assembled_new(mut u)
         let a = u.a
         helper_answers(mut u, helper_child(old, DescribeMode(a)), describe_answer())
-        helper_answers(mut u, helper_child(old, PreviewMode(a, list.new())), preview_answer(image_two(), release_two()))
+        helper_answers(mut u, helper_child(old, PreviewMode(a, list.new())), preview_answer(
+            image_two(), release_two()))
         old_says(mut u, old, PlaceExported(1u64, "export-2"))
         let offered = if round == 0u64 {
             trigger_report_of(Some(Cancel))
         } else {
             trigger_answer()
         }
-        helper_answers(mut u, helper_child(old, PrepareMode(a, "export-2", list.new())), take offered)
+        helper_answers(mut u, helper_child(old, PrepareMode(a, "export-2", list.new())),
+            take offered)
         if round == 0u64 {
             old_says(mut u, old, PlaceAborted)
             let Some(AwaitDecision(next)) = status_of(mut u, held_d) else {
                 fail("a different held fate did not return a current plan")
             }
-            expect(next.triggers.rows[0u64].fate == Some(Cancel) && imports_of(u) == 0u64 && asked_of(u, 2u64) == 0u64, "a changed held fate reached OLD")
+            expect(next.triggers.rows[0u64].fate == Some(Cancel) && imports_of(u) == 0u64 &&
+                asked_of(u, 2u64) == 0u64, "a changed held fate reached OLD")
             decision = clone(next)
         }
     }
     let fates = prepare_fates(u)
-    expect(list.len(fates) == 3u64 && std.hex.encode(fates[0u64]) == "0000000000000000" && std.hex.encode(fates[1u64]) == "010000000000000000000000" && fates[2u64] == fates[1u64], "L54: the repeated prepare did not get the decision's fates")
-    let cut = apply(mut u, Got(Placed(clone(old), PlaceImported(image_two(), runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new())))))
+    expect(list.len(fates) == 3u64 && std.hex.encode(fates[0u64]) == "0000000000000000" &&
+        std.hex.encode(fates[1u64]) == "010000000000000000000000" && fates[2u64] == fates[1u64],
+        "L54: the repeated prepare did not get the decision's fates")
+    let cut = apply(mut u, Got(Placed(clone(old), PlaceImported(image_two(),
+        runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new())))))
     pump(mut u, take cut)
     answer(mut u, old, PlaceInstalled(2u64, true))
     expect(is_installed(status_of(mut u, held_d)), "L54: the decided deploy was not Installed")
@@ -159,13 +177,16 @@ fn unsettled_deploy(c: Clock, rnd: Random) waits {
 
 // One exported entry: Transact, `identity` and code revision `revision`.
 fn entry_of(identity: u8, revision: u8) -> runner.Exported {
-    let described = runner.Described(kind: Transact, identity: bytes_of(32u64, identity), args: list.new(), result: list.new())
-    runner.Exported(described: described, args_fp: 0u64, result_fp: 0u64, revision: bytes_of(32u64, revision), slots: list.new(), value: list.new())
+    let described = runner.Described(kind: Transact, identity: bytes_of(32u64, identity),
+        args: list.new(), result: list.new())
+    runner.Exported(described: described, args_fp: 0u64, result_fp: 0u64, revision: bytes_of(32u64,
+        revision), slots: list.new(), value: list.new())
 }
 
 // A Describe of image `digest` exporting `entries`.
 fn describing(digest: Bytes, take entries: List[runner.Exported]) -> runner.Describe {
-    runner.Describe(digest: clone(digest), target: "t", n_place: 1u64, revision: clone(digest), exported: take entries, tables: list.new(), bindings: list.new())
+    runner.Describe(digest: clone(digest), target: "t", n_place: 1u64, revision: clone(digest),
+        exported: take entries, tables: list.new(), bindings: list.new())
 }
 
 // L54 `deploy_preview` (launch.md "Deploy preview"): the deploy's report shows what NEW
@@ -204,10 +225,12 @@ fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
     }
     let pc: std.codec.Codec[runner.Preview] = std.codec.of()
     let mut preview_bytes: Bytes = list.new()
-    let _ = std.codec.encode(pc, runner.Preview(describe: describing(image_two(), take now), release: release_two(), answers: take answers), mut preview_bytes)
+    let _ = std.codec.encode(pc, runner.Preview(describe: describing(image_two(), take now),
+        release: release_two(), answers: take answers), mut preview_bytes)
     helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())), clone(preview_bytes))
     old_says(mut r, old, PlaceExported(1u64, "export-1"))
-    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())), trigger_answer())
+    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())),
+        trigger_answer())
     expect(imports_of(r) == 0u64, "a prepare child selected a fate without consent")
     old_says(mut r, old, PlaceAborted)
     let mut choices = runner.fate.none()
@@ -219,16 +242,21 @@ fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
     helper_answers(mut r, helper_child(old, DescribeMode(repeated)), take described)
     helper_answers(mut r, helper_child(old, PreviewMode(repeated, list.new())), take preview_bytes)
     old_says(mut r, old, PlaceExported(1u64, "export-2"))
-    helper_answers(mut r, helper_child(old, PrepareMode(repeated, "export-2", list.new())), trigger_answer())
-    let cut = apply(mut r, Got(Placed(clone(old), PlaceImported(image_two(), runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new())))))
+    helper_answers(mut r, helper_child(old, PrepareMode(repeated, "export-2", list.new())),
+        trigger_answer())
+    let cut = apply(mut r, Got(Placed(clone(old), PlaceImported(image_two(),
+        runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new())))))
     pump(mut r, take cut)
     answer(mut r, old, PlaceInstalled(2u64, true))
     expect(committed_once(r), "L54: the proposed source did not install NEW once")
     let mut recovered = restart(take r, 4u64)
-    expect(is_installed(status_of(mut recovered, publication)), "L54: restart lost the installed result")
+    expect(is_installed(status_of(mut recovered, publication)),
+        "L54: restart lost the installed result")
     let _ = begin_with(mut recovered, publication, submitted)
-    expect(admits(recovered) == 0u64 && committed_once(recovered), "L54: retry after install started another deploy")
-    let shown: operator.Preview = match store.get(result.unwrap(store.reader(recovered.h.db, 0u64)), store.snapshot(recovered.h.db), recovered.h.t.deploys, "g") {
+    expect(admits(recovered) == 0u64 && committed_once(recovered),
+        "L54: retry after install started another deploy")
+    let shown: operator.Preview = match store.get(result.unwrap(store.reader(recovered.h.db, 0u64)),
+        store.snapshot(recovered.h.db), recovered.h.t.deploys, "g") {
         Ok(Some(row)) => clone(row.preview),
         _ => operator.no_preview(),
     }
@@ -242,12 +270,16 @@ fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
         for i in 0u64 .. 4u64 {
             let (id, change) = want[i]
             let line = shown.entries[i]
-            entries_ok = entries_ok && line.identity == bytes_of(32u64, id) && change_tag(line.change) == change
+            entries_ok = entries_ok && line.identity == bytes_of(32u64, id) && change_tag(
+                line.change) == change
         }
     }
-    expect(entries_ok, "L54: the entry diff is not exactly 1 unchanged, 2 changed, 3 added, 4 removed")
+    expect(entries_ok,
+        "L54: the entry diff is not exactly 1 unchanged, 2 changed, 3 added, 4 removed")
     let rows = view shown.triggers.rows
-    let triggers_ok = list.len(rows) == 1u64 && rows[0u64].count == 2u64 && rows[0u64].earliest_due == 9u64 && rows[0u64].path == bytes_of(4u64, 7u8) && rows[0u64].fate == Some(Release)
+    let triggers_ok = list.len(rows) == 1u64 && rows[0u64].count == 2u64 &&
+        rows[0u64].earliest_due == 9u64 && rows[0u64].path == bytes_of(4u64, 7u8) &&
+        rows[0u64].fate == Some(Release)
     expect(triggers_ok, "L54: the report does not carry the prepare child's trigger report")
     // A prepare child that exits 0 without its report fails the deploy before OLD imports.
     let mut q = rig(c, rnd, 4u64)
@@ -258,9 +290,11 @@ fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
     old_says(mut q, old2, PlaceExported(1u64, "export-1"))
     let qa = q.a
     finish(mut q, helper_child(old2, PrepareMode(qa, "export-1", list.new())), Code(0i32), None)
-    expect(asked_of(q, 3u64) == 1u64 && still_preparing(q), "L54: a prepare without its trigger report did not abort OLD's export")
+    expect(asked_of(q, 3u64) == 1u64 && still_preparing(q),
+        "L54: a prepare without its trigger report did not abort OLD's export")
     old_says(mut q, old2, PlaceAborted)
-    expect(failed_with(q, "prepare ended without its trigger report"), "L54: a prepare without its trigger report went on to the import")
+    expect(failed_with(q, "prepare ended without its trigger report"),
+        "L54: a prepare without its trigger report went on to the import")
     source_refusals(c, rnd)
     unsettled_deploy(c, rnd)
     Ok(())
@@ -286,7 +320,8 @@ fn release_source(grant: String, required_id: u8) -> operator.Input {
     if grant != "" {
         list.push(mut grants, string.from(grant))
     }
-    let m = launcher.Manifest(package: ".", grants: take grants, dirs: list.new(), required_entries: take required, files: list.new())
+    let m = launcher.Manifest(package: ".", grants: take grants, dirs: list.new(),
+        required_entries: take required, files: list.new())
     let codec: std.codec.Codec[launcher.Manifest] = std.codec.of()
     let mut out: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, m, mut out))
@@ -311,15 +346,21 @@ fn source_refusals(c: Clock, rnd: Random) waits {
     let granted = request_id(52u64)
     let _ = begin_with(mut r, granted, release_source("Clock", 2u8))
     source_admitted(mut r, grants_of("Clock", ""))
-    expect(awaits(status_of(mut r, granted), "Clock", "") && asked_of(r, 4u64) == 0u64 && old_serves(r), "L54: the grant widening neither held before assembly nor left OLD serving")
+    expect(awaits(status_of(mut r, granted), "Clock", "") && asked_of(r, 4u64) == 0u64 &&
+        old_serves(r), "L54: the grant widening neither held before assembly nor left OLD serving")
     let _ = decide_on(mut r, granted, grants_of("Clock", ""), Refuse)
-    expect(phase_failed(status_of(mut r, granted), DeniedClass, "the operator refused the decision") && old_serves(r), "L54: refused grant diff did not end against OLD")
+    expect(phase_failed(status_of(mut r, granted), DeniedClass,
+        "the operator refused the decision") && old_serves(r),
+        "L54: refused grant diff did not end against OLD")
     let ill_typed = request_id(53u64)
     let _ = begin_with(mut r, ill_typed, release_source("", 2u8))
     let mut events: List[launcher.Event] = list.new()
-    list.push(mut events, AdmissionFailed(r.a, Uncompiled("main.hirsel:1:37-41: LANG-11 found `u64`")))
+    list.push(mut events, AdmissionFailed(r.a, Uncompiled(
+        "main.hirsel:1:37-41: LANG-11 found `u64`")))
     feed(mut r, take events)
-    expect(phase_failed(status_of(mut r, ill_typed), UncompiledClass, "main.hirsel:1:37-41: LANG-11 found `u64`") && old_serves(r), "L54: bad proposed source lost the checker refusal or replaced OLD")
+    expect(phase_failed(status_of(mut r, ill_typed), UncompiledClass,
+        "main.hirsel:1:37-41: LANG-11 found `u64`") && old_serves(r),
+        "L54: bad proposed source lost the checker refusal or replaced OLD")
     let missing = request_id(54u64)
     let _ = begin_with(mut r, missing, release_source("", 2u8))
     source_admitted(mut r, launcher.no_grants())
@@ -328,12 +369,16 @@ fn source_refusals(c: Clock, rnd: Random) waits {
     let old = child_of("g", incarnation, 1u64)
     let a = r.a
     helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
-    helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())), preview_answer(image_two(), release_two()))
-    expect(phase_failed(status_of(mut r, missing), UncompiledClass, "candidate removes or changes a required release entry") && old_serves(r) && asked_of(r, 1u64) == 0u64, "L54: a missing release entry reached export")
+    helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())), preview_answer(image_two(),
+        release_two()))
+    expect(phase_failed(status_of(mut r, missing), UncompiledClass,
+        "candidate removes or changes a required release entry") && old_serves(r) && asked_of(r,
+        1u64) == 0u64, "L54: a missing release entry reached export")
     let reopened = restart(take r, 4u64)
     let refused_status = match request_row(reopened.h, granted) {
         Ok(Some(saved)) => match saved.status {
-            Done(FailedPhase(DeniedClass, detail, _)) => detail == "the operator refused the decision",
+            Done(FailedPhase(DeniedClass, detail, _)) => detail ==
+                "the operator refused the decision",
             _ => false,
         },
         _ => false,
@@ -351,7 +396,8 @@ fn slice2_missing_fate(c: Clock, rnd: Random) -> Result[(), ()] waits {
     to_export(mut r, old, preview_answer(image_two(), release_two()))
     old_says(mut r, old, PlaceExported(1u64, "export-1"))
     let a = r.a
-    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())), trigger_report_of(None))
+    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())),
+        trigger_report_of(None))
     old_says(mut r, old, PlaceAborted)
     let d: Bytes = clone(r.req)
     let mut b = restart(take r, 4u64)
@@ -386,13 +432,15 @@ fn slice2_recheck_at_commit(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let _ = begin_input(mut resumed, d, AttestedBegin(image_two()), true)
     expect(!same_attempt(a, resumed.a), "restart reused an interrupted resumed attempt")
     let mut displayed: List[launcher.Event] = list.new()
-    list.push(mut displayed, Admitted(resumed.a, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), "foreign: a"))
+    list.push(mut displayed, Admitted(resumed.a, image_two(), summary_of(1u64, 1u64,
+        launcher.no_grants()), "foreign: a"))
     feed(mut resumed, take displayed)
     let _ = decide_on(mut resumed, d, launcher.no_grants(), Approve(runner.fate.none()))
     let mut after = restart(take resumed, 4u64)
     let _ = begin_input(mut after, d, AttestedBegin(image_two()), true)
     let mut changed: List[launcher.Event] = list.new()
-    list.push(mut changed, Admitted(after.a, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), "foreign: b"))
+    list.push(mut changed, Admitted(after.a, image_two(), summary_of(1u64, 1u64,
+        launcher.no_grants()), "foreign: b"))
     feed(mut after, take changed)
     let Some(AwaitDecision(fresh)) = status_of(mut after, d) else {
         fail("changed display did not hold after restart")
@@ -400,7 +448,8 @@ fn slice2_recheck_at_commit(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let Some(content) = view fresh.approvals else {
         fail("changed display absent")
     }
-    expect(content.text == "foreign: b" && asked_of(after, 4u64) == 0u64, "changed display passed a recovered approval")
+    expect(content.text == "foreign: b" && asked_of(after, 4u64) == 0u64,
+        "changed display passed a recovered approval")
     unplug(mut after)
     let mut migration = rig(c, rnd, 4u64)
     add(mut migration, "g", "t")
@@ -416,14 +465,18 @@ fn slice2_recheck_at_commit(c: Clock, rnd: Random) -> Result[(), ()] waits {
             source_admitted(mut migration, launcher.no_grants())
             assembled_new(mut migration)
             let next_attempt = migration.a
-            helper_answers(mut migration, helper_child(old, DescribeMode(next_attempt)), describe_answer())
-            helper_answers(mut migration, helper_child(old, PreviewMode(next_attempt, list.new())), preview_answer(image_two(), release_two()))
+            helper_answers(mut migration, helper_child(old, DescribeMode(next_attempt)),
+                describe_answer())
+            helper_answers(mut migration, helper_child(old, PreviewMode(next_attempt, list.new())),
+                preview_answer(image_two(), release_two()))
             inventory[0u64] = image_two()
         }
         old_says(mut migration, old, PlaceExported(1u64, "export-1"))
         let importing = migration.a
-        helper_answers(mut migration, helper_child(old, PrepareMode(importing, "export-1", list.new())), plan_bytes(operator.no_triggers()))
-        old_says(mut migration, old, PlaceImported(image_two(), runner.ImportedMigration(digest: image_two(), changes: clone(inventory))))
+        helper_answers(mut migration, helper_child(old, PrepareMode(importing, "export-1",
+            list.new())), plan_bytes(operator.no_triggers()))
+        old_says(mut migration, old, PlaceImported(image_two(), runner.ImportedMigration(
+            digest: image_two(), changes: clone(inventory))))
         old_says(mut migration, old, PlaceAborted)
         expect(asked_of(migration, 2u64) == 0u64, "unapproved migration reached cutover")
         let Some(AwaitDecision(plan)) = status_of(mut migration, id) else {

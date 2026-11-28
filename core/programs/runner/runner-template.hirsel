@@ -5,12 +5,17 @@
 // starts a task under `bytes n` that holds the grant. A transact slot has two: the
 // session's check (rule 5: decode the argument, keep nothing) and the head's run, with the
 // entry's step bound and its code.revision, which each call record carries (R5, §7).
-type Slot[G: send, H: shareable + inert + send]: send = Compute(own[send] fn(Bytes) -> Outcome) | Granted(own[send] fn() -> GrantedLaunch[G]) | Transact(u64, u64, Option[Bytes], own[send] fn(Bytes) -> Option[Refusal], TransactAdapters[H]) | Query(u64, u64, QueryEntry[H]) | Fenced(u64, u64, own[send] fn(mut store.Db, H, triggers.Tables, triggers.Attempt, Bytes) -> Result[store.Outcome[Outcome, FencedRefusal], store.Error] waits)
+type Slot[G: send, H: shareable + inert + send]: send = Compute(own[send] fn(Bytes) -> Outcome)
+    | Granted(own[send] fn() -> GrantedLaunch[G]) | Transact(u64, u64, Option[Bytes], own[send] fn(
+    Bytes) -> Option[Refusal], TransactAdapters[H]) | Query(u64, u64, QueryEntry[H]) | Fenced(u64,
+    u64, own[send] fn(mut store.Db, H, triggers.Tables, triggers.Attempt, Bytes) -> Result[
+    store.Outcome[Outcome, FencedRefusal], store.Error] waits)
 
 // One granted call's launcher, made from its slot where the Registry is and called by the
 // task that holds the grant (§3 "One Registry").
 type GrantedLaunch[G: send]: send {
-    go: own[send] fn(Tasks, take JobGrant[G], take Caller, take Bytes, take Option[JobReport]) -> Result[Task[Outcome], Capacity]
+    go: own[send] fn(Tasks, take JobGrant[G], take Caller, take Bytes, take Option[JobReport]) ->
+        Result[Task[Outcome], Capacity]
 }
 
 // What registration derives from a place's `place` fn under `bytes n_place`: plain data,
@@ -52,18 +57,22 @@ pub opaque type Registry[G: send, H: shareable + inert + send]: send {
 }
 
 pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
-    let empty: Template[G] = Template(exported: list.new(), rows: list.new(), by_key: map.new(), bindings: list.new(), keyed: map.new(), gone: map.new())
-    Registry(t: arc.new(take empty), replay: false, at: 0u64, seen: 0u64, slots: list.new(), trigger_tables: None)
+    let empty: Template[G] = Template(exported: list.new(), rows: list.new(), by_key: map.new(),
+        bindings: list.new(), keyed: map.new(), gone: map.new())
+    Registry(t: arc.new(take empty), replay: false, at: 0u64, seen: 0u64, slots: list.new(),
+        trigger_tables: None)
 }
 
 // A fresh Registry that makes adapters against `t`.
 fn replaying[G: send, H: shareable + inert + send](t: Arc[Template[G]]) -> Registry[G, H] {
-    Registry(t: arc.share(t), replay: true, at: 0u64, seen: 0u64, slots: list.new(), trigger_tables: None)
+    Registry(t: arc.share(t), replay: true, at: 0u64, seen: 0u64, slots: list.new(),
+        trigger_tables: None)
 }
 
 // Changes the Template; a shared one is copied first (arc.update), so no other Registry
 // sees the change.
-fn edit_template[G: send, H: shareable + inert + send](mut r: Registry[G, H], f: scoped fn(mut Template[G])) {
+fn edit_template[G: send, H: shareable + inert + send](mut r: Registry[G, H], f: scoped fn(
+    mut Template[G])) {
     arc.update(mut r.t, f)
 }
 
@@ -78,7 +87,9 @@ fn exported_count[G: send, H: shareable + inert + send](r: Registry[G, H]) -> u6
 }
 
 // The next slot's key and, while building, its description; `derive` runs only then.
-fn entry_described[G: send, H: shareable + inert + send](r: Registry[G, H], mark: Bytes, derive: scoped fn() -> Result[(Bytes, Exported), RegisterError]) -> Result[(Bytes, Option[Exported]), RegisterError] {
+fn entry_described[G: send, H: shareable + inert + send](r: Registry[G, H], mark: Bytes,
+    derive: scoped fn() -> Result[(Bytes, Exported), RegisterError]) -> Result[(Bytes, Option[
+    Exported]), RegisterError] {
     if r.replay {
         let key = replayed_key(r, mark)?
         return Ok((take key, None))
@@ -90,7 +101,8 @@ fn entry_described[G: send, H: shareable + inert + send](r: Registry[G, H], mark
 // The key the build gave the slot at the replay's ordinal. A replay that registers another
 // StaticFn there, or more slots than the build, is refused rather than bound to a key
 // derived for a different entry.
-fn replayed_key[G: send, H: shareable + inert + send](r: Registry[G, H], mark: Bytes) -> Result[Bytes, RegisterError] {
+fn replayed_key[G: send, H: shareable + inert + send](r: Registry[G, H], mark: Bytes) -> Result[
+    Bytes, RegisterError] {
     if r.at >= list.len(r.t.rows) {
         return Error(Diverged(r.at))
     }
@@ -103,7 +115,8 @@ fn replayed_key[G: send, H: shareable + inert + send](r: Registry[G, H], mark: B
 }
 
 // Registration order indexes both the installation's route table and its adapters.
-fn registered_ordinal[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) -> Option[u64] {
+fn registered_ordinal[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) ->
+    Option[u64] {
     let at = map.get(r.t.by_key, key)?
     if at < list.len(r.slots) {
         Some(at)
@@ -112,17 +125,21 @@ fn registered_ordinal[G: send, H: shareable + inert + send](r: Registry[G, H], k
     }
 }
 
-fn registered_adapter[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) -> Option[View[Slot[G, H]]] in r {
+fn registered_adapter[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) ->
+    Option[View[Slot[G, H]]] in r {
     let at = registered_ordinal(r, key)?
     Some(view r.slots[at].adapter)
 }
 
-fn argument_check[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) -> Option[CheckedArgument] {
+fn argument_check[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) -> Option[
+    CheckedArgument] {
     let at = registered_ordinal(r, key)?
     r.slots[at].argument
 }
 
-fn insert[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes, mark: Bytes, take d: Option[Exported], take s: Slot[G, H], take argument: Option[CheckedArgument]) -> Result[(), RegisterError] {
+fn insert[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes, mark: Bytes,
+    take d: Option[Exported], take s: Slot[G, H], take argument: Option[CheckedArgument]) -> Result[
+    (), RegisterError] {
     if !r.replay {
         if map.contains(r.t.by_key, key) {
             return Error(AlreadyRegistered(take key))
@@ -153,7 +170,8 @@ fn insert[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key:
 // each replay the place's one `place` function against that Template under `bytes n_place`
 // (`instantiate`), so their lists are the same list; the serving task's Registry is built
 // once and every session plans against it.
-fn placed[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64) -> Result[Registry[G, H], RegisterError] {
+fn placed[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) -> Result[(),
+    RegisterError]], n_place: u64) -> Result[Registry[G, H], RegisterError] {
     let go = code.callable(place)
     let ran = isolate(scoped fn() -> Result[Result[Registry[G, H], RegisterError], Capacity] {
         bound bytes n_place {
@@ -199,15 +217,18 @@ fn launch_n_place[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[
     }
 }
 
-pub fn placing_of[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S]) -> Placing[G, H] {
+pub fn placing_of[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S]) ->
+    Placing[G, H] {
     placing_at(p.place, launch_n_place(p))
 }
 
-fn registered_placing[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64, r: Registry[G, H]) -> Placing[G, H] {
+fn registered_placing[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G,
+    H]) -> Result[(), RegisterError]], n_place: u64, r: Registry[G, H]) -> Placing[G, H] {
     Placing(place: place, n_place: n_place, made: Ok((arc.share(r.t), fold_rooms(r))))
 }
 
-fn placing_at[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64) -> Placing[G, H] {
+fn placing_at[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) ->
+    Result[(), RegisterError]], n_place: u64) -> Placing[G, H] {
     match placed(place, n_place) {
         Ok(r) => registered_placing(place, n_place, r),
         Error(take e) => Placing(place: place, n_place: n_place, made: Error(take e)),
@@ -215,7 +236,8 @@ fn placing_at[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Regis
 }
 
 // Whether `held` was made for p's place under the n_place p launches with, so p may run on it.
-pub fn placing_fits[G: send, H: shareable + inert + send, S: send](held: Placing[G, H], p: PlaceConfig[G, H, S]) -> bool {
+pub fn placing_fits[G: send, H: shareable + inert + send, S: send](held: Placing[G, H],
+    p: PlaceConfig[G, H, S]) -> bool {
     held.place == p.place && held.n_place == launch_n_place(p)
 }
 
@@ -229,7 +251,8 @@ pub fn share_placing[G: send, H: shareable + inert + send](p: Placing[G, H]) -> 
 
 // A Registry whose adapters this task calls: `place` replayed against the shared Template
 // under `bytes n_place`, deriving no key or schema.
-fn instantiate[G: send, H: shareable + inert + send](p: Placing[G, H]) -> Result[Registry[G, H], RegisterError] {
+fn instantiate[G: send, H: shareable + inert + send](p: Placing[G, H]) -> Result[Registry[G, H],
+    RegisterError] {
     let t = match p.made {
         Ok(kept) => arc.share(kept.0),
         Error(e) => return Error(clone(e)),

@@ -13,12 +13,14 @@ pub fn unwrap(h: header.Header, pkt: Bytes) -> Result[Rtx, header.Error] {
 
 // Write the header, then `body` more bytes behind it, or append nothing. A
 // refusal names the whole packet's length.
-fn write_with(f: header.Fields, w: View[ext.ExtWriter], body: u64, mut out: Bytes) -> Result[u64, header.WriteError] {
+fn write_with(f: header.Fields, w: View[ext.ExtWriter], body: u64, mut out: Bytes) -> Result[u64,
+    header.WriteError] {
     let start = list.len(out)
     let available = list.capacity(out) - start
     let head = match header.write(f, w, mut out) {
         Ok(n) => n,
-        Error(Capacity(c)) => return Error(Capacity(Capacity(requested: c.requested + body, available: available))),
+        Error(Capacity(c)) => return Error(Capacity(Capacity(requested: c.requested + body,
+            available: available))),
         Error(e) => return Error(e),
     }
     if body > available - head {
@@ -29,7 +31,8 @@ fn write_with(f: header.Fields, w: View[ext.ExtWriter], body: u64, mut out: Byte
     Ok(head)
 }
 
-pub fn write(f: header.Fields, w: View[ext.ExtWriter], osn: u16, pre: Bytes, payload: Bytes, from: u64, len: u64, mut out: Bytes) -> Result[u64, header.WriteError] {
+pub fn write(f: header.Fields, w: View[ext.ExtWriter], osn: u16, pre: Bytes, payload: Bytes,
+    from: u64, len: u64, mut out: Bytes) -> Result[u64, header.WriteError] {
     let rest = list.slice(payload, from, from + len)
     let start = list.len(out)
     let head = write_with(f, w, 2 + list.len(pre) + len, mut out)?
@@ -41,7 +44,8 @@ pub fn write(f: header.Fields, w: View[ext.ExtWriter], osn: u16, pre: Bytes, pay
     Ok(head)
 }
 
-pub fn write_probe(f: header.Fields, w: View[ext.ExtWriter], pad: u8, mut out: Bytes) -> Result[u64, header.WriteError] {
+pub fn write_probe(f: header.Fields, w: View[ext.ExtWriter], pad: u8, mut out: Bytes) -> Result[u64,
+    header.WriteError] {
     if pad == 0 {
         return Error(Form)
     }

@@ -74,7 +74,9 @@ fn ack_delay_ns(c: Connection, field: u64) -> u64 {
     int.saturating_mul(field << exponent, 1000)
 }
 
-fn apply_frame(mut c: Connection, now: u64, kind: codec.PacketKind, f: codec.Frame, input: Bytes, ack_ranges: List[codec.AckRange], mut acked: List[u64], mut lost: List[u64], mut events: List[Event]) -> Result[FrameEffect, ConnectionFailure] {
+fn apply_frame(mut c: Connection, now: u64, kind: codec.PacketKind, f: codec.Frame, input: Bytes,
+    ack_ranges: List[codec.AckRange], mut acked: List[u64], mut lost: List[u64], mut events: List[
+    Event]) -> Result[FrameEffect, ConnectionFailure] {
     let level = packet_level(kind)
     match f {
         Padding(_) => Ok(Quiet),
@@ -91,7 +93,8 @@ fn apply_frame(mut c: Connection, now: u64, kind: codec.PacketKind, f: codec.Fra
             if let Application = level {
                 note_phase_ack(mut c.keys, ack_ranges)
             }
-            recovery.on_ack_into(mut c.recovery, now, index, ack_ranges, ack_delay_ns(c, a.delay), a.ecn, mut acked, mut lost)
+            recovery.on_ack_into(mut c.recovery, now, index, ack_ranges, ack_delay_ns(c, a.delay),
+                a.ecn, mut acked, mut lost)
             settle(mut c, now, index, acked, lost, mut events)
             if let Application = level {
                 if let Client = c.side {
@@ -110,7 +113,8 @@ fn apply_frame(mut c: Connection, now: u64, kind: codec.PacketKind, f: codec.Fra
             }
             Ok(ElicitsAck)
         },
-        TransportClose(code: code, frame_type: frame, ..) => Ok(PeerClose(Transport(code: code, frame: frame))),
+        TransportClose(code: code, frame_type: frame, ..) => Ok(PeerClose(Transport(code: code,
+            frame: frame))),
         ApplicationClose(code: code, ..) => Ok(PeerClose(Application(code: code))),
         NewToken(_) => {
             // RFC 9000 §19.7: only a server sends NEW_TOKEN. A client has no way yet to
@@ -129,7 +133,8 @@ fn apply_frame(mut c: Connection, now: u64, kind: codec.PacketKind, f: codec.Fra
             Ok(ElicitsAck)
         },
         NewConnectionId(sequence: seq, retire_prior_to: prior, id: id, reset_token: token) => {
-            new_connection_id(mut c, seq, prior, list.slice(input, id.at, id.at + id.len), list.slice(input, token.at, token.at + token.len))?
+            new_connection_id(mut c, seq, prior, list.slice(input, id.at, id.at + id.len),
+                list.slice(input, token.at, token.at + token.len))?
             Ok(ElicitsAck)
         },
         RetireConnectionId(seq) => {
@@ -158,22 +163,29 @@ fn codec_failure(e: codec.CodecError) -> ConnectionFailure {
     }
 }
 
-fn apply_packet(mut c: Connection, now: u64, kind: codec.PacketKind, input: Bytes, opened: OpenedPacket, random: Random, mtu: u16, ecn: u8, mut events: List[Event]) -> Result[(), ConnectionFailure] {
+fn apply_packet(mut c: Connection, now: u64, kind: codec.PacketKind, input: Bytes,
+    opened: OpenedPacket, random: Random, mtu: u16, ecn: u8, mut events: List[Event]) -> Result[(),
+    ConnectionFailure] {
     let mut ack_ranges = replace(mut c.rx_ack_ranges, list.new())
     let mut acked = replace(mut c.ack_acked, list.new())
     let mut lost = replace(mut c.ack_lost, list.new())
-    let outcome = apply_packet_with(mut c, now, kind, input, opened, random, mtu, ecn, mut ack_ranges, mut acked, mut lost, mut events)
+    let outcome = apply_packet_with(mut c, now, kind, input, opened, random, mtu, ecn,
+        mut ack_ranges, mut acked, mut lost, mut events)
     c.rx_ack_ranges = take ack_ranges
     c.ack_acked = take acked
     c.ack_lost = take lost
     outcome
 }
 
-fn apply_packet_with(mut c: Connection, now: u64, kind: codec.PacketKind, input: Bytes, opened: OpenedPacket, random: Random, mtu: u16, ecn: u8, mut ack_ranges: List[codec.AckRange], mut acked: List[u64], mut lost: List[u64], mut events: List[Event]) -> Result[(), ConnectionFailure] {
+fn apply_packet_with(mut c: Connection, now: u64, kind: codec.PacketKind, input: Bytes,
+    opened: OpenedPacket, random: Random, mtu: u16, ecn: u8, mut ack_ranges: List[codec.AckRange],
+    mut acked: List[u64], mut lost: List[u64], mut events: List[Event]) -> Result[(),
+    ConnectionFailure] {
     if let Error(_) = codec.check_reserved_bits(kind, opened.first) {
         return Error(Wire(0x0a, 0))
     }
-    let Ok(frame_reader) = codec.frames(input, codec.Span(at: 0, len: list.len(input)), kind, int.widen(c.transport.max_datagram_frame)) else {
+    let Ok(frame_reader) = codec.frames(input, codec.Span(at: 0, len: list.len(input)), kind,
+        int.widen(c.transport.max_datagram_frame)) else {
         return Error(Wire(0x0a, 0))
     }
     let mut r = take frame_reader
@@ -195,7 +207,8 @@ fn apply_packet_with(mut c: Connection, now: u64, kind: codec.PacketKind, input:
                 }
             }
         }
-        match apply_frame(mut c, now, kind, f, input, ack_ranges, mut acked, mut lost, mut events)? {
+        match apply_frame(mut c, now, kind, f, input, ack_ranges, mut acked, mut lost,
+            mut events)? {
             Quiet => (),
             ElicitsAck => {
                 ack = true
@@ -241,7 +254,8 @@ fn apply_packet_with(mut c: Connection, now: u64, kind: codec.PacketKind, input:
     Ok(())
 }
 
-fn open_for_connection(c: Connection, h: codec.Header, mut wire: Bytes, mut plain: Bytes) -> Result[OpenedPacket, DropReason] {
+fn open_for_connection(c: Connection, h: codec.Header, mut wire: Bytes, mut plain: Bytes) -> Result[
+    OpenedPacket, DropReason] {
     match h.kind {
         Initial => open_packet(c.initial, c.keys, h, mut wire, mut plain),
         Handshake => open_packet(c.encrypted, c.keys, h, mut wire, mut plain),
@@ -250,7 +264,9 @@ fn open_for_connection(c: Connection, h: codec.Header, mut wire: Bytes, mut plai
     }
 }
 
-fn accept_packet(mut c: Connection, now: u64, h: codec.Header, opened: OpenedPacket, wire: Bytes, plain: Bytes, random: Random, mtu: u16, ecn: u8, mut events: List[Event]) -> Result[(), DropReason] {
+fn accept_packet(mut c: Connection, now: u64, h: codec.Header, opened: OpenedPacket, wire: Bytes,
+    plain: Bytes, random: Random, mtu: u16, ecn: u8, mut events: List[Event]) -> Result[(),
+    DropReason] {
     if let Closing(mut reply) = c.life {
         reply.pending = true
         reply.max_bytes = h.packet.len
@@ -270,7 +286,8 @@ fn accept_packet(mut c: Connection, now: u64, h: codec.Header, opened: OpenedPac
     }
     match apply_packet(mut c, now, h.kind, plain, opened, random, mtu, ecn, mut events) {
         Ok(()) => (),
-        Error(Wire(code, frame)) => refuse(mut c, now, code, frame, Transport(code: code, frame: frame), mut events),
+        Error(Wire(code, frame)) => refuse(mut c, now, code, frame, Transport(code: code,
+            frame: frame), mut events),
         Error(Tls(e)) => refuse(mut c, now, handshake.error_code(e), 0, tls_reason(e), mut events),
         Error(Lost(reason)) => return Error(reason),
     }

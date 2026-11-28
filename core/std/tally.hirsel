@@ -137,7 +137,8 @@ pub fn read[T: plain](mut t: Tally[T]) -> T {
 /// schedule. Waits for every issued handle. Events: one receive per message plus one.
 /// Ex: `let total = std.tally.finish(take hits)`
 pub fn finish[T: send](take t: Tally[T]) -> T waits {
-    let Tally(tx: take tx, rx: take rx, slots: take slots0, cap: _, start: first, combine: f) = take t
+    let Tally(tx: take tx, rx: take rx, slots: take slots0, cap: _, start: first, combine: f) =
+        take t
     {
         let closed = take tx
     }

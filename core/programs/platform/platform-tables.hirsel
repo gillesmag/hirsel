@@ -23,17 +23,21 @@ pub opaque type Tables {
     reservations: store.Table[String, ReservationRow],
 }
 
-fn declared[K, V](mut d: store.Declare, name: String, take key: std.codec.Key[K], take value: std.codec.Codec[V]) -> Result[store.Table[K, V], store.Error] {
+fn declared[K, V](mut d: store.Declare, name: String, take key: std.codec.Key[K],
+    take value: std.codec.Codec[V]) -> Result[store.Table[K, V], store.Error] {
     let table = store.declare_table(mut d, name, take key, take value)?
     store.finish(mut d, take table)
 }
 
 pub fn declare_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
     Ok(Tables(
-        name_generations: declared(mut d, "platform.name_generations", std.codec.key_string(), std.codec.of_u64())?,
+        name_generations: declared(mut d, "platform.name_generations", std.codec.key_string(),
+            std.codec.of_u64())?,
         groups: declared(mut d, "platform.groups", std.codec.key_string(), std.codec.of())?,
-        restored_groups: declared(mut d, "platform.restored_groups", std.codec.key_u64(), std.codec.of())?,
-        activations: declared(mut d, "platform.activations", activation_key(), std.codec.of_bytes())?,
+        restored_groups: declared(mut d, "platform.restored_groups", std.codec.key_u64(),
+            std.codec.of())?,
+        activations: declared(mut d, "platform.activations", activation_key(),
+            std.codec.of_bytes())?,
         wake: declared(mut d, "platform.wake", std.codec.key_string(), std.codec.of())?,
         dirty: declared(mut d, "platform.dirty", std.codec.key_string(), std.codec.of_u64())?,
         due: declared(mut d, "platform.due", due_key(), std.codec.of_u8())?,
@@ -48,7 +52,9 @@ pub fn declare_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
         retired: declared(mut d, "platform.retired", std.codec.key_string(), std.codec.of())?,
         blobs: declared(mut d, "platform.blobs", std.codec.key_bytes(), std.codec.of_bytes())?,
         node: declared(mut d, "platform.node", std.codec.key_u64(), std.codec.of())?,
-        assignments: declared(mut d, "platform.assignments", std.codec.key_string(), std.codec.of())?,
-        reservations: declared(mut d, "platform.reservations", std.codec.key_string(), std.codec.of())?,
+        assignments: declared(mut d, "platform.assignments", std.codec.key_string(),
+            std.codec.of())?,
+        reservations: declared(mut d, "platform.reservations", std.codec.key_string(),
+            std.codec.of())?,
     ))
 }

@@ -34,7 +34,8 @@ type JwtClient: send {
 }
 
 fn jwt_client(take d: JwtClient) -> String waits {
-    let JwtClient(tasks: tasks, net: n, clock: c, random: r, head: take head, post: take post, wire: take session_wire, token: take token) = take d
+    let JwtClient(tasks: tasks, net: n, clock: c, random: r, head: take head, post: take post,
+        wire: take session_wire, token: take token) = take d
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, body_key(0u64))
     let mut config = runner.wire_defaults(524288u64)
@@ -42,7 +43,8 @@ fn jwt_client(take d: JwtClient) -> String waits {
     config.budget = 65536u64
     config.socket.max_frame = 32768u64
     let no_grants: Option[runner.CallGrant[JwtGrant]] = None
-    let pair = runner.wire_client.pair_config(tasks, n, c, r, take session_wire, take no_grants, head, post, code.describe(jwt_place), keys, Some(take token), config, 2097152u64)
+    let pair = runner.wire_client.pair_config(tasks, n, c, r, take session_wire, take no_grants,
+        head, post, code.describe(jwt_place), keys, Some(take token), config, 2097152u64)
     let (take wire, take server) = match take pair {
         Ok(take connected) => take connected,
         Error(Allocation(_)) => return "L68: client allocation refused",
@@ -54,9 +56,11 @@ fn jwt_client(take d: JwtClient) -> String waits {
     let birth = host.wall_ms(c)
     let mut answered = true
     for p in 0u64 .. 2u64 {
-        runner.wire_client.send_frame(wire, Call(store.StreamId(t: birth, n: 7u64), p, 0u32, 5000u32, u64_bytes(p)))
+        runner.wire_client.send_frame(wire, Call(store.StreamId(t: birth, n: 7u64), p, 0u32,
+            5000u32, u64_bytes(p)))
         let ok = match runner.wire_client.next(wire) {
-            Ok(Batch(_, _, _, ds)) => list.len(ds) == 1u64 && ds[0u64].stream == store.StreamId(t: birth, n: 7u64) && ds[0u64].p == p && same(ds[0u64].outcome, returned(Ok(p))),
+            Ok(Batch(_, _, _, ds)) => list.len(ds) == 1u64 && ds[0u64].stream == store.StreamId(
+                t: birth, n: 7u64) && ds[0u64].p == p && same(ds[0u64].outcome, returned(Ok(p))),
             _ => false,
         }
         answered = answered && ok
@@ -75,7 +79,8 @@ fn jwt_client(take d: JwtClient) -> String waits {
     ""
 }
 
-pub fn no_jwt_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net) -> Result[(), Exit] waits {
+pub fn no_jwt_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net) -> Result[(),
+    Exit] waits {
     let Some(document) = args.get(argv, 0u64) else {
         fail("L68: no JWKS argument")
     }
@@ -84,28 +89,35 @@ pub fn no_jwt_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: 
     }
     let jwks: String = clone(document)
     let token: Bytes = clone(string.as_bytes(credential))
-    let issuer = jwtbind.issuer_defaults(string.from("https://issuer.example"), string.from("place-a"), 9u8, std.jwt.allow(Es256))
+    let issuer = jwtbind.issuer_defaults(string.from("https://issuer.example"), string.from(
+        "place-a"), 9u8, std.jwt.allow(Es256))
     let v = match jwtbind.verifier(take issuer, Static(take jwks), n, System, c, r, tasks) {
         Ok(take v) => take v,
         Error(_) => fail("L68: the fixture JWKS was refused"),
     }
-    let given: runner.Grants[JwtGrant, (), JwtGrant] = runner.Grants(attempt: None, call: None, claim: None, bind: Some(runner.Mint(seed: JwtGrant(jwt: jwtbind.grant(v)), mint: jwt_bind_mint, mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)))
+    let given: runner.Grants[JwtGrant, (), JwtGrant] = runner.Grants(attempt: None, call: None,
+        claim: None, bind: Some(runner.Mint(seed: JwtGrant(jwt: jwtbind.grant(v)),
+        mint: jwt_bind_mint, mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)))
     let binds = runner.grant_task(tasks, (), take given)
-    let session_wire = runner.grant_binds_of(binds, runner.wire(code.describe(jwt_bound), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS))
+    let session_wire = runner.grant_binds_of(binds, runner.wire(code.describe(jwt_bound),
+        jwtbind.BIND_BYTES, jwtbind.BIND_STEPS))
     let mut db = result.unwrap(store.open(tasks, d, c, r, options()))
     result.unwrap(install_data(mut db))
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
     let mail = result.unwrap(runner.mailbox(4u64))
-    let seed = JwtClient(tasks: tasks, net: n, clock: c, random: r, head: take head, post: runner.post(mail), wire: take session_wire, token: take token)
+    let seed = JwtClient(tasks: tasks, net: n, clock: c, random: r, head: take head,
+        post: runner.post(mail), wire: take session_wire, token: take token)
     let driving = task.spawn(tasks, bytes 33554432u64, take seed, jwt_client)
-    result.unwrap(runner.place_head(take db, code.describe(jwt_place), N_PLACE, None, code.describe(schema), take inbox, take mail, tasks, 1048576u64))
+    result.unwrap(runner.place_head(take db, code.describe(jwt_place), N_PLACE, None, code.describe(
+        schema), take inbox, take mail, tasks, 1048576u64))
     clean(result.unwrap(task.join(take driving)))
     runner.stop_grants(Some(take binds))
     let mut o = options()
     o.create = false
     let mut again = result.unwrap(store.open(tasks, d, c, r, o))
     let h = result.unwrap(open_data(again))
-    let total = result.unwrap(store.get(result.unwrap(store.reader(again, 0u64)), store.snapshot(again), h.t, 0u64))
+    let total = result.unwrap(store.get(result.unwrap(store.reader(again, 0u64)), store.snapshot(
+        again), h.t, 0u64))
     want(total == Some(2u64), "L68: two effects must be durable")
     let ticket = result.unwrap(store.checkpoint(mut again))
     result.unwrap(store.durable(mut again, ticket))

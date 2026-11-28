@@ -6,7 +6,8 @@ fn claim_replay_failed(_stop: Stop) -> Bytes {
 }
 
 @test
-fn claim_replay_reconstructs_keyed_call(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn claim_replay_reconstructs_keyed_call(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let directory = disk_test_directory(d)
     let mut options = journal_crash_options()
     options.resident_limit = 134217728
@@ -17,13 +18,15 @@ fn claim_replay_reconstructs_keyed_call(d: Dir, c: Clock, r: Random, tasks: Task
     let policy = claim_law_policy()
     let first = claim_law_key(b"one")
     let second = claim_law_key(b"two")
-    let record = KeyedCallRecord(entry: b"charge", args: b"args", revision: None, code: b"0123456789abcdef")
+    let record = KeyedCallRecord(entry: b"charge", args: b"args", revision: None,
+        code: b"0123456789abcdef")
     let plan = Plan(n_e: 1048576, s_e: 30000, reply_max: 64)
     let no_stream_record: Option[CallRecord] = None
     let Accepted(one) = admit_claim(mut db, first, digest, b"args", Some(clone(policy)))? else {
         fail("first admit")
     }
-    let done = serve(mut db, keyed_completion(take one, clone(record)), plan, clone(no_stream_record), rows, fn(mut tx: Tx, data: Table[u64, u64]) -> Result[Bytes, Bytes] {
+    let done = serve(mut db, keyed_completion(take one, clone(record)), plan, clone(
+        no_stream_record), rows, fn(mut tx: Tx, data: Table[u64, u64]) -> Result[Bytes, Bytes] {
         let _ = result.unwrap(put(mut tx, data, 1u64, 77u64))
         Ok(b"done")
     })
@@ -35,7 +38,8 @@ fn claim_replay_reconstructs_keyed_call(d: Dir, c: Clock, r: Random, tasks: Task
     let Accepted(two) = admit_claim(mut db, second, digest, b"args", Some(clone(policy)))? else {
         fail("second admit")
     }
-    let denied = serve(mut db, keyed_completion(take two, clone(record)), plan, take no_stream_record, rows, fn(mut tx: Tx, data: Table[u64, u64]) -> Result[Bytes, Bytes] {
+    let denied = serve(mut db, keyed_completion(take two, clone(record)), plan,
+        take no_stream_record, rows, fn(mut tx: Tx, data: Table[u64, u64]) -> Result[Bytes, Bytes] {
         let _ = result.unwrap(put(mut tx, data, 2u64, 88u64))
         Error(b"denied")
     })
@@ -58,32 +62,43 @@ fn claim_replay_reconstructs_keyed_call(d: Dir, c: Clock, r: Random, tasks: Task
     }
     let parts = claim_key_parts(claim)?
     let call = replay_record(source)
-    if call.claim != Some(clone(claim)) || claim != claim_key_bytes(first)? || parts.op != first.op || parts.caller != first.caller || parts.key != first.key || call.record.key != b"charge" || call.record.args != b"args" || call.record.stream.caller != first.caller || call.record.code != record.code || call.base + 1 != success_mark {
+    if call.claim != Some(clone(claim)) || claim != claim_key_bytes(first)? || parts.op !=
+        first.op || parts.caller != first.caller || parts.key != first.key || call.record.key !=
+        b"charge" || call.record.args != b"args" || call.record.stream.caller != first.caller ||
+        call.record.code != record.code || call.base + 1 != success_mark {
         fail("the keyed replay source changed the call's identity")
     }
-    let same = reexecute_claim(db, success_mark, plan, claim_replay_failed, rows, fn(_call, mut tx, data) -> Result[Bytes, Bytes] {
+    let same = reexecute_claim(db, success_mark, plan, claim_replay_failed, rows, fn(_call, mut tx,
+        data) -> Result[Bytes, Bytes] {
         let _ = result.unwrap(put(mut tx, data, 1u64, 77u64))
         Ok(b"done")
     })?
-    let other_reply = reexecute_claim(db, success_mark, plan, claim_replay_failed, rows, fn(_call, mut tx, data) -> Result[Bytes, Bytes] {
+    let other_reply = reexecute_claim(db, success_mark, plan, claim_replay_failed, rows, fn(_call,
+        mut tx, data) -> Result[Bytes, Bytes] {
         let _ = result.unwrap(put(mut tx, data, 1u64, 77u64))
         Ok(b"gone")
     })?
-    let other_write = reexecute_claim(db, success_mark, plan, claim_replay_failed, rows, fn(_call, mut tx, data) -> Result[Bytes, Bytes] {
+    let other_write = reexecute_claim(db, success_mark, plan, claim_replay_failed, rows, fn(_call,
+        mut tx, data) -> Result[Bytes, Bytes] {
         let _ = result.unwrap(put(mut tx, data, 1u64, 78u64))
         Ok(b"done")
     })?
-    let kept = reexecute_claim(db, error_mark, plan, claim_replay_failed, rows, fn(_call, mut tx, data) -> Result[Bytes, Bytes] {
+    let kept = reexecute_claim(db, error_mark, plan, claim_replay_failed, rows, fn(_call, mut tx,
+        data) -> Result[Bytes, Bytes] {
         let _ = result.unwrap(put(mut tx, data, 2u64, 88u64))
         Error(b"denied")
     })?
-    let kept_changed = reexecute_claim(db, error_mark, plan, claim_replay_failed, rows, fn(_call, mut tx, data) -> Result[Bytes, Bytes] {
+    let kept_changed = reexecute_claim(db, error_mark, plan, claim_replay_failed, rows, fn(_call,
+        mut tx, data) -> Result[Bytes, Bytes] {
         Ok(b"denied")
     })?
-    let unrecorded = reexecute_claim(db, success_mark - 1, plan, claim_replay_failed, rows, fn(_call, mut tx, data) -> Result[Bytes, Bytes] {
+    let unrecorded = reexecute_claim(db, success_mark - 1, plan, claim_replay_failed, rows, fn(
+        _call, mut tx, data) -> Result[Bytes, Bytes] {
         Ok(b"done")
     })?
-    if !verdict_is(same, Same) || !verdict_is(other_reply, Different(Reply)) || !verdict_is(other_write, Different(Writes)) || !verdict_is(kept, Same) || !verdict_is(kept_changed, Same) {
+    if !verdict_is(same, Same) || !verdict_is(other_reply, Different(Reply)) || !verdict_is(
+        other_write, Different(Writes)) || !verdict_is(kept, Same) || !verdict_is(kept_changed,
+        Same) {
         fail("a keyed re-run gave the wrong verdict")
     }
     let Unknown(NotRecorded) = unrecorded else {
@@ -123,19 +138,22 @@ fn claim_replay_upload_entry(mut tx: Tx, b: Blobs[u64], reference: Bytes) -> Res
 // call's frame does not grow with the body, and the re-run reads the body
 // through the reference on the recorded base.
 @test
-fn claim_replay_reads_upload_by_reference(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn claim_replay_reads_upload_by_reference(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let directory = disk_test_directory(d)
     let mut options = journal_crash_options()
     options.resident_limit = 134217728
     let mut db = open(tasks, directory, c, r, options)?
     let mut schema = declare(db, Migrate)?
-    let b = declare_blobs(mut schema, "bodies", std.codec.key_u64(), BlobLimits(chunk: BLOB_LAW_CHUNK, max: 65536))?
+    let b = declare_blobs(mut schema, "bodies", std.codec.key_u64(), BlobLimits(
+        chunk: BLOB_LAW_CHUNK, max: 65536))?
     let _ = seal(mut db, take schema)?
     let u = blob_law_begin(mut db, b)?
     let _ = blob_law_append(mut db, b, u, 0, 8, 1024)?
     let staged = blob_law_append(mut db, b, u, 8, 1, 100)?
     let reference = blob_ref(staged)?
-    if list.len(reference) != BLOB_REF_BYTES || blob_ref_info(reference)? != staged || staged.size != 8292 {
+    if list.len(reference) != BLOB_REF_BYTES || blob_ref_info(reference)? != staged ||
+        staged.size != 8292 {
         fail("the reference does not name the staged upload")
     }
     let mut expected = 0u64
@@ -154,7 +172,8 @@ fn claim_replay_reads_upload_by_reference(d: Dir, c: Clock, r: Random, tasks: Ta
     let digest = request_digest(b"upload", reference)
     let policy = claim_law_policy()
     let first = claim_law_key(b"body")
-    let record = KeyedCallRecord(entry: b"upload", args: clone(reference), revision: None, code: b"0123456789abcdef")
+    let record = KeyedCallRecord(entry: b"upload", args: clone(reference), revision: None,
+        code: b"0123456789abcdef")
     let plan = Plan(n_e: 1048576, s_e: 1000000, reply_max: 64)
     let no_stream_record: Option[CallRecord] = None
     let Accepted(one) = admit_claim(mut db, first, digest, reference, Some(clone(policy)))? else {
@@ -162,7 +181,9 @@ fn claim_replay_reads_upload_by_reference(d: Dir, c: Clock, r: Random, tasks: Ta
     }
     durable(mut db, claim_ticket(one))?
     let before = accounts(db).journal
-    let done = serve(mut db, keyed_completion(take one, clone(record)), plan, take no_stream_record, (copy_env(b), copy_env(reference)), fn(mut tx: Tx, env: (Blobs[u64], Bytes)) -> Result[Bytes, Bytes] {
+    let done = serve(mut db, keyed_completion(take one, clone(record)), plan, take no_stream_record,
+        (copy_env(b), copy_env(reference)), fn(mut tx: Tx, env: (Blobs[u64], Bytes)) -> Result[
+        Bytes, Bytes] {
         claim_replay_upload_entry(mut tx, env.0, env.1)
     })
     let Ok(Committed(success)) = done else {
@@ -184,13 +205,15 @@ fn claim_replay_reads_upload_by_reference(d: Dir, c: Clock, r: Random, tasks: Ta
     if attached != Some(clone(staged)) {
         fail("the kept_call call did not attach the named upload")
     }
-    let same = reexecute_claim(db, mark, plan, claim_replay_failed, copy_env(b), fn(call, mut tx, target) -> Result[Bytes, Bytes] {
+    let same = reexecute_claim(db, mark, plan, claim_replay_failed, copy_env(b), fn(call, mut tx,
+        target) -> Result[Bytes, Bytes] {
         claim_replay_upload_entry(mut tx, target, call.record.args)
     })?
     let mut other: BlobInfo = clone(staged)
     other.digest = blob_chunk_digest(b"another body")
     let other_reference = blob_ref(other)?
-    let renamed = reexecute_claim(db, mark, plan, claim_replay_failed, (copy_env(b), copy_env(other_reference)), fn(_call, mut tx, env) -> Result[Bytes, Bytes] {
+    let renamed = reexecute_claim(db, mark, plan, claim_replay_failed, (copy_env(b), copy_env(
+        other_reference)), fn(_call, mut tx, env) -> Result[Bytes, Bytes] {
         claim_replay_upload_entry(mut tx, env.0, env.1)
     })?
     if !verdict_is(same, Same) || !verdict_is(renamed, Different(Reply)) {
@@ -199,7 +222,8 @@ fn claim_replay_reads_upload_by_reference(d: Dir, c: Clock, r: Random, tasks: Ta
     let Ok(source) = prepare_reexecute_claim(db, mark)? else {
         fail("the upload claim has no replay source")
     }
-    let Some(witness) = capture_witness(db, source, plan, b, fn(call, mut tx, target) -> Result[Bytes, Bytes] {
+    let Some(witness) = capture_witness(db, source, plan, b, fn(call, mut tx, target) -> Result[
+        Bytes, Bytes] {
         claim_replay_upload_entry(mut tx, target, call.record.args)
     })? else {
         fail("the upload claim has no witness")
@@ -211,8 +235,10 @@ fn claim_replay_reads_upload_by_reference(d: Dir, c: Clock, r: Random, tasks: Ta
         }
     }
     let mut detached = declare_witness(witness)?
-    let named = declare_blobs(mut detached, "bodies", std.codec.key_u64(), BlobLimits(chunk: BLOB_LAW_CHUNK, max: 65536))?
-    let missing = replay_witness(witness, take detached, plan, claim_replay_failed, named, fn(call, mut tx, target) -> Result[Bytes, Bytes] {
+    let named = declare_blobs(mut detached, "bodies", std.codec.key_u64(), BlobLimits(
+        chunk: BLOB_LAW_CHUNK, max: 65536))?
+    let missing = replay_witness(witness, take detached, plan, claim_replay_failed, named, fn(call,
+        mut tx, target) -> Result[Bytes, Bytes] {
         claim_replay_upload_entry(mut tx, target, call.record.args)
     })?
     let UnresolvedUpload = missing else {

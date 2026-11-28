@@ -50,7 +50,8 @@ fn demux_avif_inner(input: Bytes, limits: Limits) -> Result[AvifImage, Error] {
         return Error(UnknownFormat)
     }
     let header = probe_avif_boxes(input, limits)?
-    let mut tables = AvifTables(primary: 0, alpha: 0, iloc: empty_range(), iinf: empty_range(), iprp: empty_range(), idat: empty_range())
+    let mut tables = AvifTables(primary: 0, alpha: 0, iloc: empty_range(), iinf: empty_range(),
+        iprp: empty_range(), idat: empty_range())
     let n = list.len(input)
     let mut at = 0u64
     while at < n {
@@ -60,7 +61,8 @@ fn demux_avif_inner(input: Bytes, limits: Limits) -> Result[AvifImage, Error] {
             avif_tables(input, media_container.mp4.box_body(box) + 4, at, mut tables)?
         }
     }
-    if tables.primary == 0 || tables.iloc.start == 0 || tables.iinf.start == 0 || tables.iprp.start == 0 {
+    if tables.primary == 0 || tables.iloc.start == 0 || tables.iinf.start == 0 ||
+        tables.iprp.start == 0 {
         return Error(Malformed)
     }
     let primary = avif_item(input, tables, tables.primary, header, limits)?
@@ -238,7 +240,8 @@ fn avif_location(input: Bytes, tables: AvifTables, id: u16) -> Result[ByteRange,
             return Error(Truncated)
         }
         if item == id {
-            if found.end != 0 || extents != 1 || data_reference != 0 || method > 1 || index_size != 0 {
+            if found.end != 0 || extents != 1 || data_reference != 0 || method > 1 || index_size !=
+                0 {
                 return Error(Unsupported)
             }
             let offset = avif_uint(input, at, end, offset_size)?
@@ -248,7 +251,8 @@ fn avif_location(input: Bytes, tables: AvifTables, id: u16) -> Result[ByteRange,
             } else {
                 BoxRange(start: 0, end: list.len(input))
             }
-            if base > range.end - range.start || offset > range.end - range.start - base || len == 0 || len > range.end - range.start - base - offset {
+            if base > range.end - range.start || offset > range.end - range.start - base || len ==
+                0 || len > range.end - range.start - base - offset {
                 return Error(Malformed)
             }
             let first = range.start + base + offset
@@ -271,14 +275,16 @@ fn avif_in_mdat(input: Bytes, range: BoxRange) -> Result[(), Error] {
     while at < n {
         let box = avif_box(input, at, n)?
         at = media_container.mp4.box_next(box)
-        if media_container.mp4.box_kind(box) == 0x6d646174 && range.start >= media_container.mp4.box_body(box) && range.end <= at {
+        if media_container.mp4.box_kind(box) == 0x6d646174 && range.start >=
+            media_container.mp4.box_body(box) && range.end <= at {
             return Ok(())
         }
     }
     Error(Malformed)
 }
 
-fn avif_item(input: Bytes, tables: AvifTables, id: u16, canvas: ImageInfo, limits: Limits) -> Result[AvifItem, Error] {
+fn avif_item(input: Bytes, tables: AvifTables, id: u16, canvas: ImageInfo, limits: Limits) ->
+    Result[AvifItem, Error] {
     avif_item_type(input, tables.iinf, id)?
     let payload = avif_location(input, tables, id)?
     let (config, color) = avif_item_config(input, tables.iprp, id, id != tables.primary, canvas)?
@@ -288,7 +294,8 @@ fn avif_item(input: Bytes, tables: AvifTables, id: u16, canvas: ImageInfo, limit
     Ok(AvifItem(payload: payload, config: config, nclx: color))
 }
 
-fn avif_item_config(input: Bytes, iprp: BoxRange, id: u16, alpha: bool, canvas: ImageInfo) -> Result[(ByteRange, Option[AvifColor]), Error] {
+fn avif_item_config(input: Bytes, iprp: BoxRange, id: u16, alpha: bool, canvas: ImageInfo) ->
+    Result[(ByteRange, Option[AvifColor]), Error] {
     let mut at = iprp.start
     let mut props = empty_range()
     let mut associations = empty_range()
@@ -357,14 +364,16 @@ fn avif_item_config(input: Bytes, iprp: BoxRange, id: u16, alpha: bool, canvas: 
                         return Error(Malformed)
                     }
                     config = unique_range(config, body, boundary)?
-                } else if kind == 0x636f6c72 && boundary - body >= 4 && (list.word_be(input, body) : u32) == 0x6e636c78 {
+                } else if kind == 0x636f6c72 && boundary - body >= 4 && (list.word_be(input,
+                    body) : u32) == 0x6e636c78 {
                     if boundary - body != 11 || input[body + 10] & 127 != 0 {
                         return Error(Malformed)
                     }
                     if let Some(_) = color {
                         return Error(Malformed)
                     }
-                    color = Some(AvifColor(matrix: tiff_short(input, body + 8, false), full_range: input[body + 10] == 128))
+                    color = Some(AvifColor(matrix: tiff_short(input, body + 8, false),
+                        full_range: input[body + 10] == 128))
                 } else if kind == 0x69737065 {
                     let (w, h) = avif_ispe(input, body, boundary)?
                     if extent || w != canvas.width || h != canvas.height {

@@ -11,12 +11,14 @@ fn l70_open_options(resident: u64) -> Result[Options, Error] {
 }
 
 @test
-fn test_l70_tiered_open_at_floor(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_l70_tiered_open_at_floor(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let floor = 182375272u64
     let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
-    let Committed(_) = run(mut db, None, copy_env(rows), fn(mut tx: Tx, handle: Table[u64, u32]) -> Result[(), Error] {
+    let Committed(_) = run(mut db, None, copy_env(rows), fn(mut tx: Tx, handle: Table[u64, u32]) ->
+        Result[(), Error] {
         put(mut tx, handle, 1u64, 10u32)?
         put(mut tx, handle, 3u64, 30u32)?
         put(mut tx, handle, 5u64, 50u32)
@@ -39,7 +41,8 @@ fn test_l70_tiered_open_at_floor(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     let mut page_record = take selected
     page_record.account_tiered = 258
     let memory_bytes = page_record.account_memory
-    failure_result_from_rep(manifest.publish_page_manifest_bytes(d, failure_result_from_rep(manifest.disk_page_manifest_bytes(id, page_record))?))?
+    failure_result_from_rep(manifest.publish_page_manifest_bytes(d, failure_result_from_rep(
+        manifest.disk_page_manifest_bytes(id, page_record))?))?
     let below = l70_open_options(floor - 1)?
     if below.cache_bytes != 0 {
         fail("L70: one byte below the floor no Tiered plan is feasible")
@@ -56,7 +59,8 @@ fn test_l70_tiered_open_at_floor(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
         fail("L70: the reopened logical account includes the Tiered total")
     }
     let rows_again = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u32())?
-    let Committed(done) = run(mut reopened, Some(100000), copy_env(rows_again), fn(mut tx: Tx, handle: Table[u64, u32]) -> Result[Option[u32], Error] {
+    let Committed(done) = run(mut reopened, Some(100000), copy_env(rows_again), fn(mut tx: Tx,
+        handle: Table[u64, u32]) -> Result[Option[u32], Error] {
         fetch(tx, handle, 3u64)
     })? else {
         fail("L70: a read of the reopened Tiered collection commits")
@@ -77,12 +81,14 @@ fn l70_reexecute_cold_read(mut db: Db, rows: Table[u64, u32]) -> Result[(), Erro
             _ => Error(types.key_word(0)),
         }
     }
-    let body = fn(mut tx: Tx, env: (Table[u64, u32], fn(mut Tx, Table[u64, u32]) -> Result[Bytes, Bytes])) -> Result[Bytes, Bytes] {
+    let body = fn(mut tx: Tx, env: (Table[u64, u32], fn(mut Tx, Table[u64, u32]) -> Result[Bytes,
+        Bytes])) -> Result[Bytes, Bytes] {
         (env.1)(mut tx, env.0)
     }
     // The Cold read parks the call until its delivery lands (§13.3a).
     let served = serve(mut db, take complete, plan, Some(take record), (copy_env(rows), read), body)
-    let Ok(Committed(receipt)) = l63_settle(mut db, take served, (copy_env(rows), read), body) else {
+    let Ok(Committed(receipt)) = l63_settle(mut db, take served, (copy_env(rows), read),
+        body) else {
         fail("L62: serve must record the Tiered read")
     }
     durable(mut db, receipt.ticket)?
@@ -93,16 +99,19 @@ fn l70_reexecute_cold_read(mut db: Db, rows: Table[u64, u32]) -> Result[(), Erro
     let failed = fn(_stop: Stop) -> Bytes {
         types.key_word(0)
     }
-    let replay_read = fn(_record: Recorded, mut tx: Tx, env: (Table[u64, u32], fn(mut Tx, Table[u64, u32]) -> Result[Bytes, Bytes])) -> Result[Bytes, Bytes] {
+    let replay_read = fn(_record: Recorded, mut tx: Tx, env: (Table[u64, u32], fn(mut Tx, Table[u64,
+        u32]) -> Result[Bytes, Bytes])) -> Result[Bytes, Bytes] {
         (env.1)(mut tx, env.0)
     }
     let requests = pager.replace_requests(mut db.pager, None)
-    let unserved = reexecute(db, main_branch(db), before, plan, failed, (copy_env(rows), read), replay_read)
+    let unserved = reexecute(db, main_branch(db), before, plan, failed, (copy_env(rows), read),
+        replay_read)
     let _ = pager.replace_requests(mut db.pager, take requests)
     let Ok(Unknown(StateGone)) = unserved else {
         fail("L62: a replay miss with no pager must be Unknown(StateGone)")
     }
-    let answer = reexecute(db, main_branch(db), before, plan, failed, (copy_env(rows), read), replay_read)?
+    let answer = reexecute(db, main_branch(db), before, plan, failed, (copy_env(rows), read),
+        replay_read)?
     let Same = answer else {
         fail("L62: reexecute must deliver the Cold miss and compare the recorded reply")
     }
@@ -118,12 +127,14 @@ fn l70_reexecute_cold_read(mut db: Db, rows: Table[u64, u32]) -> Result[(), Erro
 // Production apply is not wired yet, so the Hot leaf is built by hand from
 // the Memory leaf the fixture sealed, with only row 3's value byte changed.
 @test
-fn test_l68_cut_emits_hot_tiered_write(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_l68_cut_emits_hot_tiered_write(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let floor = 182375272u64
     let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
-    let Committed(_) = run(mut db, None, copy_env(rows), fn(mut tx: Tx, handle: Table[u64, u32]) -> Result[(), Error] {
+    let Committed(_) = run(mut db, None, copy_env(rows), fn(mut tx: Tx, handle: Table[u64, u32]) ->
+        Result[(), Error] {
         put(mut tx, handle, 1u64, 10u32)?
         put(mut tx, handle, 3u64, 30u32)?
         put(mut tx, handle, 5u64, 50u32)
@@ -132,7 +143,8 @@ fn test_l68_cut_emits_hot_tiered_write(d: Dir, c: Clock, r: Random, tasks: Tasks
     }
     let id = failure_result_from_rep(catalog.prefix(rows.id))?
     let memory_leaf = {
-        let Some((here, _)) = std.page.collection_entry(pages.holder_heads(db.holders)[0u64].roots.collections.root, id) else {
+        let Some((here, _)) = std.page.collection_entry(pages.holder_heads(
+            db.holders)[0u64].roots.collections.root, id) else {
             fail("L68: the fixture has no collection")
         }
         arc.share(here)
@@ -163,9 +175,11 @@ fn test_l68_cut_emits_hot_tiered_write(d: Dir, c: Clock, r: Random, tasks: Tasks
     let mut hot = arc.share(memory_leaf)
     let mut draw = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let first = draw
-    failure_result_from_rep(pages.page_result(std.page.insert(mut hot, row_key, take written, None, 1024, first, mut draw)))?
+    failure_result_from_rep(pages.page_result(std.page.insert(mut hot, row_key, take written, None,
+        1024, first, mut draw)))?
     let mut tree = pages.share_page_tree(pages.holder_heads(db.holders)[0u64].roots.collections)
-    failure_result_from_rep(pages.page_result(std.page.install_tiered_root(mut tree.root, id, HotPage(arc.share(hot)), mut draw)))?
+    failure_result_from_rep(pages.page_result(std.page.install_tiered_root(mut tree.root, id,
+        HotPage(arc.share(hot)), mut draw)))?
     pages.set_head_collection(mut db.holders, 0u64, take tree)
     pages.set_next_node(mut db.holders, draw - 1)
     let _ = checkpoint(mut db)?
@@ -175,7 +189,8 @@ fn test_l68_cut_emits_hot_tiered_write(d: Dir, c: Clock, r: Random, tasks: Tasks
         fail("L68: the cut publishes the Tiered account of the three rows")
     }
     let rows_again = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u32())?
-    let Committed(done) = run(mut reopened, Some(100000), copy_env(rows_again), fn(mut tx: Tx, handle: Table[u64, u32]) -> Result[(Option[u32], Option[u32]), Error] {
+    let Committed(done) = run(mut reopened, Some(100000), copy_env(rows_again), fn(mut tx: Tx,
+        handle: Table[u64, u32]) -> Result[(Option[u32], Option[u32]), Error] {
         Ok((fetch(tx, handle, 3u64)?, fetch(tx, handle, 5u64)?))
     })? else {
         fail("L68: a read of the reopened Tiered collection commits")
@@ -191,7 +206,8 @@ fn l68_cold_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64) -> Resul
     let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
-    let Committed(_) = run(mut db, None, copy_env(rows), fn(mut tx: Tx, handle: Table[u64, u32]) -> Result[(), Error] {
+    let Committed(_) = run(mut db, None, copy_env(rows), fn(mut tx: Tx, handle: Table[u64, u32]) ->
+        Result[(), Error] {
         put(mut tx, handle, 1u64, 10u32)?
         put(mut tx, handle, 3u64, 30u32)?
         put(mut tx, handle, 5u64, 50u32)
@@ -210,9 +226,12 @@ fn l68_cold_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64) -> Resul
     close(take db)
 }
 
-fn l68_write_rows(mut db: Db, put_key: u64, put_value: u32, deleted: Option[u64]) -> Result[(), Error] waits {
+fn l68_write_rows(mut db: Db, put_key: u64, put_value: u32, deleted: Option[u64]) -> Result[(),
+    Error] waits {
     let handle_rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
-    let Committed(_) = run(mut db, Some(100000), copy_env((handle_rows, put_key, put_value, deleted)), fn(mut tx: Tx, env: (Table[u64, u32], u64, u32, Option[u64])) -> Result[(), Error] {
+    let Committed(_) = run(mut db, Some(100000), copy_env((handle_rows, put_key, put_value,
+        deleted)), fn(mut tx: Tx, env: (Table[u64, u32], u64, u32, Option[u64])) -> Result[(),
+        Error] {
         put(mut tx, env.0, env.1, env.2)?
         if let Some(removed) = env.3 {
             let _ = delete(mut tx, env.0, removed)?
@@ -226,7 +245,8 @@ fn l68_write_rows(mut db: Db, put_key: u64, put_value: u32, deleted: Option[u64]
 
 fn l68_read_rows(mut db: Db) -> Result[(Option[u32], Option[u32], Option[u32]), Error] waits {
     let rows_again = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
-    let Committed(done) = run(mut db, Some(100000), copy_env(rows_again), fn(mut tx: Tx, handle: Table[u64, u32]) -> Result[(Option[u32], Option[u32], Option[u32]), Error] {
+    let Committed(done) = run(mut db, Some(100000), copy_env(rows_again), fn(mut tx: Tx,
+        handle: Table[u64, u32]) -> Result[(Option[u32], Option[u32], Option[u32]), Error] {
         Ok((fetch(tx, handle, 1u64)?, fetch(tx, handle, 3u64)?, fetch(tx, handle, 5u64)?))
     })? else {
         fail("L68: a read of the reopened Tiered collection commits")
@@ -238,7 +258,8 @@ fn l68_read_rows(mut db: Db) -> Result[(Option[u32], Option[u32], Option[u32]), 
 // delete edit the class-3 leaf through the Tiered plan, the cut emits the
 // edited leaf, and a reopen reads the acknowledged rows back.
 @test
-fn test_l68_served_write_to_cold_tiered(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_l68_served_write_to_cold_tiered(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let floor = 182375272u64
     l68_cold_rows(d, c, r, tasks, floor)?
     let mut cold = open(tasks, d, c, r, l70_open_options(floor)?)?
@@ -263,13 +284,15 @@ fn test_l68_served_write_to_cold_tiered(d: Dir, c: Clock, r: Random, tasks: Task
 // pack is written. The reopen reads 31 from the journal's overlay, and the
 // next cut, which reuses the orphan's pack name, publishes it.
 @test
-fn test_l68_refused_cut_keeps_acknowledged_write(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_l68_refused_cut_keeps_acknowledged_write(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
+    Result[(), Error] waits {
     let floor = 182375272u64
     l68_cold_rows(d, c, r, tasks, floor)?
     let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
     l68_write_rows(mut db, 3u64, 31u32, None)?
     let installed = manifest.pack_next(disk_state(db).packs)
-    match disk_cut_state(mut db, NoHolderChange, scoped fn(mut raw: Bytes, context: format.DiskContext, fence: u32) -> Result[(), Error] {
+    match disk_cut_state(mut db, NoHolderChange, scoped fn(mut raw: Bytes,
+        context: format.DiskContext, fence: u32) -> Result[(), Error] {
         failure_result_from_rep(types.capacity(bound bytes 0 {
             seal_page_manifest_file(mut raw, context, fence)
         }))?
@@ -280,7 +303,8 @@ fn test_l68_refused_cut_keeps_acknowledged_write(d: Dir, c: Clock, r: Random, ta
     if manifest.pack_next(disk_state(db).packs) != installed {
         fail("L68: the refused cut publishes nothing")
     }
-    let orphan = failure_result_from_rep(manifest.disk_read_file(d, failure_result_from_rep(manifest.paged_pack_path(installed))?, 4194304))?
+    let orphan = failure_result_from_rep(manifest.disk_read_file(d, failure_result_from_rep(
+        manifest.paged_pack_path(installed))?, 4194304))?
     if list.len(orphan) <= 72 {
         fail("L68: the refused cut wrote its class-3 pack before the rename")
     }
@@ -303,7 +327,8 @@ fn test_l68_refused_cut_keeps_acknowledged_write(d: Dir, c: Clock, r: Random, ta
 // the overlay to the Cold tree, then reruns; the following checkpoint
 // publishes all three edits and the reopen reads them from class-3 leaves.
 @test
-fn test_l68_fold_cut_publishes_replayed_writes(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_l68_fold_cut_publishes_replayed_writes(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
+    (), Error] waits {
     let floor = 182375272u64
     l68_cold_rows(d, c, r, tasks, floor)?
     let mut cold = open(tasks, d, c, r, l70_open_options(floor)?)?
@@ -338,14 +363,16 @@ fn test_l68_fold_cut_publishes_replayed_writes(d: Dir, c: Clock, r: Random, task
 // is 0. The replaced Cold leaf R is filed dead on main, since no holder
 // reaches it: its pack's `live` loses exactly R's length.
 @test
-fn test_l68_fold_cut_publishes_emptied_table(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_l68_fold_cut_publishes_emptied_table(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
+    (), Error] waits {
     let floor = 182375272u64
     l68_cold_rows(d, c, r, tasks, floor)?
     let mut cold = open(tasks, d, c, r, l70_open_options(floor)?)?
     let rows = table(mut cold, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let leaf = l69_cold_root(cold, rows.id)?
     let laid = l69_pack_live(cold, leaf.pack)
-    let Committed(_) = run(mut cold, Some(100000), copy_env(rows), fn(mut tx: Tx, handle: Table[u64, u32]) -> Result[(), Error] {
+    let Committed(_) = run(mut cold, Some(100000), copy_env(rows), fn(mut tx: Tx, handle: Table[u64,
+        u32]) -> Result[(), Error] {
         for key in[1u64, 3u64, 5u64] {
             let _ = delete(mut tx, handle, key)?
         }
@@ -361,7 +388,8 @@ fn test_l68_fold_cut_publishes_emptied_table(d: Dir, c: Clock, r: Random, tasks:
     let _ = checkpoint(mut replayed)?
     close(take replayed)?
     let reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
-    if accounts(reopened).tiered != 0 || l69_pack_live(reopened, leaf.pack) != laid - int.widen(leaf.len) {
+    if accounts(reopened).tiered != 0 || l69_pack_live(reopened, leaf.pack) != laid - int.widen(
+        leaf.len) {
         fail("L68: the fold cut files the emptied table's Cold leaf dead")
     }
     let mut reading = reopened
@@ -378,12 +406,14 @@ fn test_l68_fold_cut_publishes_emptied_table(d: Dir, c: Clock, r: Random, tasks:
 // which loads the damaged first leaf: `run` returns `Corrupt` with `why`
 // Malformed (§13.3), naming that leaf's pack and offset.
 @test
-fn test_f3_corrupt_fold_refuses_the_call(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_f3_corrupt_fold_refuses_the_call(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let floor = 182375272u64
     let events = l87_cold_log(d, c, r, tasks, floor, 120, 48)?
     let mut cold = open(tasks, d, c, r, l70_open_options(floor)?)?
     let (leaf, _) = l87_first_leaf(d, cold, events.binding.id)?
-    let Committed(_) = run(mut cold, Some(100000), copy_env(events), fn(mut tx: Tx, log: Log[Bytes]) -> Result[(), Error] {
+    let Committed(_) = run(mut cold, Some(100000), copy_env(events), fn(mut tx: Tx, log: Log[
+        Bytes]) -> Result[(), Error] {
         trim_before(mut tx, log, 1)
     })? else {
         fail("F3: the journaled trim commits")
@@ -395,7 +425,8 @@ fn test_f3_corrupt_fold_refuses_the_call(d: Dir, c: Clock, r: Random, tasks: Tas
     raw[flipped] = raw[flipped] ^ 1u8
     failure_result_from_rep(manifest.disk_write_synced(d, name, raw))?
     let mut replayed = open(tasks, d, c, r, l70_open_options(floor)?)?
-    let attempt = run(mut replayed, Some(100000), copy_env(events), fn(mut tx: Tx, log: Log[Bytes]) -> Result[(), Error] {
+    let attempt = run(mut replayed, Some(100000), copy_env(events), fn(mut tx: Tx, log: Log[
+        Bytes]) -> Result[(), Error] {
         let _ = append(mut tx, log, b"after")?
         Ok(())
     })
@@ -421,7 +452,8 @@ fn test_f3_corrupt_fold_refuses_the_call(d: Dir, c: Clock, r: Random, tasks: Tas
 // figure taken over the pre-fold roots sees one shared Cold stamp and
 // counts only the head's 172.
 @test
-fn test_l68_fold_cut_counts_pinned_cold_root(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_l68_fold_cut_counts_pinned_cold_root(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
+    (), Error] waits {
     let floor = 182375272u64
     l68_cold_rows(d, c, r, tasks, floor)?
     let mut cold = open(tasks, d, c, r, l70_open_options(floor)?)?

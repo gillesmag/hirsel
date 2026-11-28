@@ -25,14 +25,17 @@ fn original_prepared_read(mut file: HostFile, n: u64) -> Result[Bytes, Error] wa
     Ok(take out)
 }
 
-fn original_prepared_frame[T](mut input: transfer.PreparedInput, kind: u16, codec: std.codec.Codec[T]) -> Result[T, DeployError] waits {
+fn original_prepared_frame[T](mut input: transfer.PreparedInput, kind: u16, codec: std.codec.Codec[
+    T]) -> Result[T, DeployError] waits {
     let raw = scratch_result(original_prepared_read(mut input.file, 16u64))?
     let n = format.read_le(raw, 4u64, 4u64)
-    if format.read_le(raw, 0u64, 2u64) != int.widen(kind) || format.read_le(raw, 2u64, 2u64) != 1u64 || n > option.unwrap(manifest.disk_kind_limit(kind)) {
+    if format.read_le(raw, 0u64, 2u64) != int.widen(kind) || format.read_le(raw, 2u64, 2u64) !=
+        1u64 || n > option.unwrap(manifest.disk_kind_limit(kind)) {
         return Error(ImportMalformed)
     }
     let encoded = scratch_result(original_prepared_read(mut input.file, n))?
-    let check = deploy_result(failure_result_from_rep(types.capacity(format.disk_check(input.ctx, input.offset, list.slice(raw, 0u64, 8u64), encoded))))?
+    let check = deploy_result(failure_result_from_rep(types.capacity(format.disk_check(input.ctx,
+        input.offset, list.slice(raw, 0u64, 8u64), encoded))))?
     if check != format.read_le(raw, 8u64, 8u64) {
         return Error(ImportMalformed)
     }
@@ -46,15 +49,22 @@ fn original_prepared_frame[T](mut input: transfer.PreparedInput, kind: u16, code
 }
 
 fn original_validate_prepared(d: Dir) -> Result[ValidatedImport, DeployError] waits {
-    let mut file = scratch_result(failure_result_from_rep(manifest.disk_io(host.open(d, "PREPARED", Read))))?
+    let mut file = scratch_result(failure_result_from_rep(manifest.disk_io(host.open(d, "PREPARED",
+        Read))))?
     let header = scratch_result(original_prepared_read(mut file, 72u64))?
-    let head = deploy_result(failure_result_from_rep(manifest.disk_read_header("PREPARED", header, 6, None, optional_store_key_to_rep(None))))?
+    let head = deploy_result(failure_result_from_rep(manifest.disk_read_header("PREPARED", header,
+        6, None, optional_store_key_to_rep(None))))?
     let mut digest = std.sha256.start()
     std.sha256.add(mut digest, header, 0u64, 72u64)
-    let mut input = transfer.PreparedInput(file: take file, ctx: head.context, offset: 72u64, digest: take digest, peek: None)
+    let mut input = transfer.PreparedInput(file: take file, ctx: head.context, offset: 72u64,
+        digest: take digest, peek: None)
     let metadata_codec: std.codec.Codec[transfer.PreparedMeta] = std.codec.of()
     let meta = original_prepared_frame(mut input, 0x0081, metadata_codec)?
-    if list.len(meta.base.attempt) != 16 || meta.base.store_hi != head.context.store.hi || meta.base.store_lo != head.context.store.lo || meta.base.opened != head.context.seq || meta.base.branch != 0 || meta.base.next_table == 0 || meta.next_table < meta.base.next_table || list.len(meta.target.digest) != 32 || list.len(meta.target.release) != 32 || list.len(meta.target.describe) == 0 {
+    if list.len(meta.base.attempt) != 16 || meta.base.store_hi != head.context.store.hi ||
+        meta.base.store_lo != head.context.store.lo || meta.base.opened != head.context.seq ||
+        meta.base.branch != 0 || meta.base.next_table == 0 || meta.next_table <
+        meta.base.next_table || list.len(meta.target.digest) != 32 || list.len(
+        meta.target.release) != 32 || list.len(meta.target.describe) == 0 {
         return Error(ImportMalformed)
     }
     // These fixtures contain only the header and metadata frame.
@@ -62,19 +72,23 @@ fn original_validate_prepared(d: Dir) -> Result[ValidatedImport, DeployError] wa
         return Error(ImportMalformed)
     }
     let delta: List[transfer.CatalogChange] = list.new()
-    let needed = deploy_result(failure_result_from_rep(transfer.changed_ranges(delta, meta.base.next_table, meta.next_table)))?
+    let needed = deploy_result(failure_result_from_rep(transfer.changed_ranges(delta,
+        meta.base.next_table, meta.next_table)))?
     if list.len(needed) != meta.ranges {
         return Error(ImportMalformed)
     }
     let ranges: List[transfer.ValidatedRange] = list.new()
     let mut extra: Bytes = list.new()
     deploy_result(failure_result_from_rep(types.capacity(list.try_reserve(mut extra, 1))))?
-    if scratch_result(failure_result_from_rep(manifest.disk_io(host.read(mut input.file, mut extra))))? != 0 {
+    if scratch_result(failure_result_from_rep(manifest.disk_io(host.read(mut input.file,
+        mut extra))))? != 0 {
         return Error(ImportMalformed)
     }
     let transfer.PreparedInput(file: take done, digest: take hashed, ..) = take input
     scratch_result(failure_result_from_rep(manifest.disk_io(host.close(take done))))?
-    Ok(ValidatedImport(meta: take meta, delta: take delta, ranges: take ranges, rewrites: list.new(), digest: std.sha256.finish(hashed), charge: 0, source_map: list.new(), dir: None, rewrites_checked: false))
+    Ok(ValidatedImport(meta: take meta, delta: take delta, ranges: take ranges,
+        rewrites: list.new(), digest: std.sha256.finish(hashed), charge: 0, source_map: list.new(),
+        dir: None, rewrites_checked: false))
 }
 
 fn prepared_imports_match(a: ValidatedImport, b: ValidatedImport) -> bool {
@@ -83,7 +97,8 @@ fn prepared_imports_match(a: ValidatedImport, b: ValidatedImport) -> bool {
     let mut right: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, a.meta, mut left))
     result.unwrap(std.codec.encode(codec, b.meta, mut right))
-    left == right && a.digest == b.digest && a.charge == b.charge && list.len(a.delta) == 0 && list.len(b.delta) == 0 && list.len(a.ranges) == 0 && list.len(b.ranges) == 0
+    left == right && a.digest == b.digest && a.charge == b.charge && list.len(a.delta) == 0 &&
+        list.len(b.delta) == 0 && list.len(a.ranges) == 0 && list.len(b.ranges) == 0
 }
 
 // R1: a refused admission in shared read code raises Capacity; Store disk reads
@@ -92,7 +107,8 @@ fn prepared_imports_match(a: ValidatedImport, b: ValidatedImport) -> bool {
 // bound inside the child keeps each read's limit exact.
 type LawRead[R] = ReadReturned(R) | ReadRaised(Capacity) | ReadLost
 
-fn joined_read[X: send, R: send](tasks: Tasks, take job: X, f: fn(take X) -> Result[R, Capacity] waits) -> LawRead[R] waits {
+fn joined_read[X: send, R: send](tasks: Tasks, take job: X, f: fn(take X) -> Result[R,
+    Capacity] waits) -> LawRead[R] waits {
     let running = task.spawn(tasks, bytes 1048576, take job, f)
     match task.join(take running) {
         Ok(Ok(take seen)) => ReadReturned(take seen),
@@ -144,7 +160,8 @@ fn refusal_side(r: LawRead[Result[ValidatedImport, DeployError]]) -> u64 {
 // code, where production must raise as well. Production allocations raise
 // under R1 and so name no side; any side production does name must be the
 // reference's.
-fn same_side(reference: LawRead[Result[ValidatedImport, DeployError]], production: LawRead[Result[ValidatedImport, DeployError]]) -> bool {
+fn same_side(reference: LawRead[Result[ValidatedImport, DeployError]], production: LawRead[Result[
+    ValidatedImport, DeployError]]) -> bool {
     let want = refusal_side(reference)
     let got = refusal_side(production)
     if want == 0 {
@@ -160,7 +177,8 @@ type PreparedRead: send {
     original: bool
 }
 
-fn law_prepared_read(take job: PreparedRead) -> Result[Result[ValidatedImport, DeployError], Capacity] waits {
+fn law_prepared_read(take job: PreparedRead) -> Result[Result[ValidatedImport, DeployError],
+    Capacity] waits {
     bound bytes job.limit {
         if job.original {
             original_validate_prepared(job.d)
@@ -172,8 +190,10 @@ fn law_prepared_read(take job: PreparedRead) -> Result[Result[ValidatedImport, D
 
 fn prepared_read_boundary_sweep(d: Dir, tasks: Tasks) -> bool waits {
     for limit in 120u64 .. 641u64 {
-        let before = joined_read(tasks, PreparedRead(d: d, limit: limit, original: true), law_prepared_read)
-        let after = joined_read(tasks, PreparedRead(d: d, limit: limit, original: false), law_prepared_read)
+        let before = joined_read(tasks, PreparedRead(d: d, limit: limit, original: true),
+            law_prepared_read)
+        let after = joined_read(tasks, PreparedRead(d: d, limit: limit, original: false),
+            law_prepared_read)
         let agrees = match read_refusal(before) {
             Some(a) => match after {
                 ReadReturned(Ok(_)) => true,
@@ -181,7 +201,8 @@ fn prepared_read_boundary_sweep(d: Dir, tasks: Tasks) -> bool waits {
                     // Same refusal, and the same side: a reference raise (shared
                     // code) must raise in production too; a refusal the reference
                     // returns on a side must come back on that side, or raised.
-                    Some(b) => a.requested == b.requested && a.available == b.available && same_side(before, after),
+                    Some(b) => a.requested == b.requested && a.available == b.available &&
+                        same_side(before, after),
                     None => false,
                 },
             },
@@ -231,7 +252,8 @@ pub fn disk_law_import_read_boundaries(d: Dir, c: Clock, tasks: Tasks) -> bool w
     // read's 8-byte admission comes back as a value on the scratch side.
     let short_export = joined_read(tasks, ExportRead(d: d, c: c, limit: 256), law_export_read)
     match take short_export {
-        ReadReturned(Some(Scratch(Full(Allocation(admission))))) => if admission.requested != 8 || admission.available != 0 {
+        ReadReturned(Some(Scratch(Full(Allocation(admission))))) => if admission.requested != 8 ||
+            admission.available != 0 {
             return false
         },
         _ => return false,
@@ -272,16 +294,28 @@ pub fn disk_law_import_read_boundaries(d: Dir, c: Clock, tasks: Tasks) -> bool w
         _ => return false,
     }
     let ctx = format.DiskContext(store: store_key_to_rep(StoreId(hi: 1, lo: 2)), role: 6, seq: 3)
-    let mut prepared_file = result.unwrap(failure_result_from_rep(transfer.open_frames(d, "PREPARED", ctx)))
-    let meta = transfer.PreparedMeta(base: transfer.ExportStampRep(attempt: install_fixture_bytes(16, 7), store_hi: 1, store_lo: 2, opened: 3, branch: 0, head: 0, next_table: 1, activation: 0, binding: export_binding_bytes([0; 32]), terminal: 3, end: 72), target: transfer.PreparedTargetRep(describe: install_fixture_bytes(32, 21), release: install_fixture_bytes(32, 22), digest: install_fixture_bytes(32, 23), resident_limit: 1048576, pack_bytes: 1048576, checkpoint_bytes: 67108864, journal_limit: 268435456, limits: None), next_table: 1, changes: 0, ranges: 0)
+    let mut prepared_file = result.unwrap(failure_result_from_rep(transfer.open_frames(d,
+        "PREPARED", ctx)))
+    let meta = transfer.PreparedMeta(base: transfer.ExportStampRep(attempt: install_fixture_bytes(
+        16, 7), store_hi: 1, store_lo: 2, opened: 3, branch: 0, head: 0, next_table: 1,
+        activation: 0, binding: export_binding_bytes([0; 32]), terminal: 3, end: 72),
+        target: transfer.PreparedTargetRep(describe: install_fixture_bytes(32, 21),
+        release: install_fixture_bytes(32, 22), digest: install_fixture_bytes(32, 23),
+        resident_limit: 1048576, pack_bytes: 1048576, checkpoint_bytes: 67108864,
+        journal_limit: 268435456, limits: None), next_table: 1, changes: 0, ranges: 0)
     let codec: std.codec.Codec[transfer.PreparedMeta] = std.codec.of()
-    result.unwrap(failure_result_from_rep(transfer.write_prepared_frame(mut prepared_file, 0x0081, codec, meta)))
+    result.unwrap(failure_result_from_rep(transfer.write_prepared_frame(mut prepared_file, 0x0081,
+        codec, meta)))
     result.unwrap(failure_result_from_rep(transfer.finish_frames(take prepared_file)))
     // AP1b: a 32-byte description and no limits made a 248-byte payload.
     // Format 14 adds a u32 length and 32 binding bytes before the options.
     // The 284-byte payload starts at 88, and the four options start at 316.
-    let bytes_on_disk = result.unwrap(failure_result_from_rep(manifest.disk_read_paged_file(d, "PREPARED", 372)))
-    if list.len(bytes_on_disk) != 372 || format.read_le(bytes_on_disk, 72, 2) != 0x0081 || format.read_le(bytes_on_disk, 76, 4) != 284 || format.read_le(bytes_on_disk, 316, 8) != 1048576 || format.read_le(bytes_on_disk, 324, 8) != 1048576 || format.read_le(bytes_on_disk, 332, 8) != 67108864 || format.read_le(bytes_on_disk, 340, 8) != 268435456 {
+    let bytes_on_disk = result.unwrap(failure_result_from_rep(manifest.disk_read_paged_file(d,
+        "PREPARED", 372)))
+    if list.len(bytes_on_disk) != 372 || format.read_le(bytes_on_disk, 72, 2) != 0x0081 ||
+        format.read_le(bytes_on_disk, 76, 4) != 284 || format.read_le(bytes_on_disk, 316, 8) !=
+        1048576 || format.read_le(bytes_on_disk, 324, 8) != 1048576 || format.read_le(bytes_on_disk,
+        332, 8) != 67108864 || format.read_le(bytes_on_disk, 340, 8) != 268435456 {
         return false
     }
     if !prepared_read_boundary_sweep(d, tasks) {
@@ -291,7 +325,8 @@ pub fn disk_law_import_read_boundaries(d: Dir, c: Clock, tasks: Tasks) -> bool w
         Ok(take checked) => take checked,
         _ => return false,
     }
-    if imported.meta.base.attempt != meta.base.attempt || imported.meta.target.describe != meta.target.describe {
+    if imported.meta.base.attempt != meta.base.attempt || imported.meta.target.describe !=
+        meta.target.describe {
         return false
     }
     let mut with_extra = result.unwrap(host.open(d, "PREPARED", Append))
@@ -333,11 +368,13 @@ fn rewrite_law_schema(mut _migration: Migration) -> Result[(), Error] {
 }
 
 // rewrite with its due index, declared in `mode`.
-fn rewrite_law_declare(mut db: Db, mode: Mode) -> Result[(Table[u64, RewriteLawRow], Index[u64, u64, RewriteLawRow, ()]), Error] waits {
+fn rewrite_law_declare(mut db: Db, mode: Mode) -> Result[(Table[u64, RewriteLawRow], Index[u64, u64,
+    RewriteLawRow, ()]), Error] waits {
     let codec: std.codec.Codec[RewriteLawRow] = std.codec.of()
     let mut d = declare(db, mode)?
     let mut declared = declare_table(mut d, "rewrite", std.codec.key_u64(), codec)?
-    let due = index(mut d, mut declared, "due", Many, code.describe(rewrite_law_due), std.codec.key_u64())?
+    let due = index(mut d, mut declared, "due", Many, code.describe(rewrite_law_due),
+        std.codec.key_u64())?
     let rows = finish(mut d, take declared)?
     let _ = seal(mut db, take d)?
     Ok((take rows, take due))
@@ -348,7 +385,8 @@ fn rewrite_law_declare(mut db: Db, mode: Mode) -> Result[(Table[u64, RewriteLawR
 fn rewrite_law_declared(mut d: Declare) -> Result[(), Error] {
     let codec: std.codec.Codec[RewriteLawRow] = std.codec.of()
     let mut declared = declare_table(mut d, "rewrite", std.codec.key_u64(), codec)?
-    let _ = index(mut d, mut declared, "due", Many, code.describe(rewrite_law_due), std.codec.key_u64())?
+    let _ = index(mut d, mut declared, "due", Many, code.describe(rewrite_law_due),
+        std.codec.key_u64())?
     let _ = finish(mut d, take declared)?
     Ok(())
 }
@@ -359,7 +397,8 @@ fn rewrite_law_stage(db: Db, tasks: Tasks) -> Result[StagedMigration, Error] wai
     finish_migration(db, take d)
 }
 
-fn rewrite_law_stage_export(source: Preparation, tasks: Tasks) -> Result[StagedMigration, Error] waits {
+fn rewrite_law_stage_export(source: Preparation, tasks: Tasks) -> Result[StagedMigration,
+    Error] waits {
     let mut d = declare_export(source, tasks, None)?
     rewrite_law_declared(mut d)?
     finish_export_declaration(source, take d)
@@ -378,17 +417,23 @@ fn rewrite_law_refusals(mut staged: StagedMigration, rows: Table[u64, RewriteLaw
 
 fn rewrite_law_replace(mut migration: Migration) -> Result[(), Error] {
     let codec: std.codec.Codec[RewriteLawRow] = std.codec.of()
-    migrate_table(mut migration, "rewrite", std.codec.key_u64(), codec, "rewrite", std.codec.key_u64(), codec, fn(k: u64, row: RewriteLawRow) -> Result[Option[(u64, RewriteLawRow)], Capacity] {
+    migrate_table(mut migration, "rewrite", std.codec.key_u64(), codec, "rewrite",
+        std.codec.key_u64(), codec, fn(k: u64, row: RewriteLawRow) -> Result[Option[(u64,
+        RewriteLawRow)], Capacity] {
         Ok(Some((k, clone(row))))
     })
 }
 
 fn rewrite_law_target() -> PreparedTarget {
-    PreparedTarget(describe: install_fixture_bytes(32, 66), release: install_fixture_bytes(32, 67), digest: install_fixture_bytes(32, 68), resident_limit: 2097152, pack_bytes: 1048576, checkpoint_bytes: 4096, journal_limit: 16781392, limits: None)
+    PreparedTarget(describe: install_fixture_bytes(32, 66), release: install_fixture_bytes(32, 67),
+        digest: install_fixture_bytes(32, 68), resident_limit: 2097152, pack_bytes: 1048576,
+        checkpoint_bytes: 4096, journal_limit: 16781392, limits: None)
 }
 
-fn rewrite_law_append(d: Dir, base: Bytes, id: u32, keys: (u64, Option[u64]), truncated: bool) -> Result[(), DeployError] waits {
-    let header = deploy_result(failure_result_from_rep(manifest.disk_read_header("PREPARED", base, 6, None, optional_store_key_to_rep(None))))?
+fn rewrite_law_append(d: Dir, base: Bytes, id: u32, keys: (u64, Option[u64]), truncated: bool) ->
+    Result[(), DeployError] waits {
+    let header = deploy_result(failure_result_from_rep(manifest.disk_read_header("PREPARED", base,
+        6, None, optional_store_key_to_rep(None))))?
     let mut payload: Bytes = list.new()
     let row_count: u32 = if let Some(_) = keys.1 {
         2u32
@@ -410,8 +455,10 @@ fn rewrite_law_append(d: Dir, base: Bytes, id: u32, keys: (u64, Option[u64]), tr
         list.put_word_le(mut payload, 10u64)
         list.put_word_le(mut payload, 5u64)
     }
-    let frame = deploy_result(failure_result_from_rep(types.capacity(format.disk_seal(header.context, list.len(base), 0x0085, 1, payload))))?
-    let mut file = scratch_result(failure_result_from_rep(manifest.disk_io(host.open(d, "PREPARED", Write))))?
+    let frame = deploy_result(failure_result_from_rep(types.capacity(format.disk_seal(
+        header.context, list.len(base), 0x0085, 1, payload))))?
+    let mut file = scratch_result(failure_result_from_rep(manifest.disk_io(host.open(d, "PREPARED",
+        Write))))?
     match host.write(mut file, base) {
         Error(problem) => return Error(Scratch(Io(problem.error))),
         Ok(()) => (),
@@ -443,32 +490,37 @@ fn rewrite_law_import_refused(mut db: Db, scratch: Dir, base: u64) -> () waits {
 
 // rewrite_law_replace's migration with the due index declared on the new
 // table, staged from the export.
-fn rewrite_law_replace_indexed(source: Preparation, tasks: Tasks) -> Result[StagedMigration, Error] waits {
+fn rewrite_law_replace_indexed(source: Preparation, tasks: Tasks) -> Result[StagedMigration,
+    Error] waits {
     let codec: std.codec.Codec[RewriteLawRow] = std.codec.of()
     let mut d = declare_export(source, tasks, Some(code.describe(rewrite_law_replace)))?
     let mut declared = declare_table(mut d, "rewrite", std.codec.key_u64(), codec)?
-    let _ = index(mut d, mut declared, "due", Many, code.describe(rewrite_law_due), std.codec.key_u64())?
+    let _ = index(mut d, mut declared, "due", Many, code.describe(rewrite_law_due),
+        std.codec.key_u64())?
     let _ = finish(mut d, take declared)?
     finish_export_declaration(source, take d)
 }
 
 // L51 (e″), v2.103: a rewrite on a table the staging replaces edits the staged
 // range and writes no 0x0085 row. The frame walk reads only the §2.1 headers.
-fn rewrite_law_staged_range(mut db: Db, d: Dir, c: Clock, tasks: Tasks, old_rows: Table[u64, RewriteLawRow]) -> Result[(), DeployError] waits {
+fn rewrite_law_staged_range(mut db: Db, d: Dir, c: Clock, tasks: Tasks, old_rows: Table[u64,
+    RewriteLawRow]) -> Result[(), DeployError] waits {
     let codec: std.codec.Codec[RewriteLawRow] = std.codec.of()
     let prior = snapshot(db)
     let attempt = install_fixture_bytes(16, 9)
     let (scratch, base) = crash_install_prepared(mut db, d, c, tasks, attempt)?
     let mut source = open_export(scratch, c, attempt, disk_crash_options("install"))?
     let mut staged = deploy_result(rewrite_law_replace_indexed(source, tasks))?
-    let rows = deploy_result(catalog_handle(source.db.store, staged.plan.schema.roots.catalog, "rewrite", std.codec.key_u64(), codec))?
+    let rows = deploy_result(catalog_handle(source.db.store, staged.plan.schema.roots.catalog,
+        "rewrite", std.codec.key_u64(), codec))?
     if rows.id == old_rows.id {
         fail("L51(e″): the staging did not replace the table")
     }
     rewrite_law_refusals(mut staged, rows)
     deploy_result(stage_rewrite(mut staged, rows, 1, RewriteLawRow(due: 10, body: 6)))?
     write_prepared(mut source, staged, scratch, rewrite_law_target())?
-    let file = scratch_result(failure_result_from_rep(manifest.disk_read_paged_file(scratch, "PREPARED", 1048576)))?
+    let file = scratch_result(failure_result_from_rep(manifest.disk_read_paged_file(scratch,
+        "PREPARED", 1048576)))?
     let mut at = 72u64
     let mut final_kind = 0u64
     while at + 16 <= list.len(file) {
@@ -516,11 +568,14 @@ fn rewrite_law_staged_range(mut db: Db, d: Dir, c: Clock, tasks: Tasks, old_rows
 }
 
 @test
-fn disk_test_activation_rewrites(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), DeployError] waits {
-    let mut db = deploy_result(open(tasks, disk_test_directory(d), c, r, disk_crash_options("install")))?
+fn disk_test_activation_rewrites(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    DeployError] waits {
+    let mut db = deploy_result(open(tasks, disk_test_directory(d), c, r, disk_crash_options(
+        "install")))?
     let codec: std.codec.Codec[RewriteLawRow] = std.codec.of()
     let (rows, due) = deploy_result(rewrite_law_declare(mut db, Migrate))?
-    let Committed(_) = result.unwrap(run(mut db, None, copy_env(rows), fn(mut tx: Tx, t: Table[u64, RewriteLawRow]) -> Result[(), Error] {
+    let Committed(_) = result.unwrap(run(mut db, None, copy_env(rows), fn(mut tx: Tx, t: Table[u64,
+        RewriteLawRow]) -> Result[(), Error] {
         put(mut tx, t, 1, RewriteLawRow(due: 10, body: 1))?
         put(mut tx, t, 2, RewriteLawRow(due: 20, body: 2))
     })) else {
@@ -534,16 +589,20 @@ fn disk_test_activation_rewrites(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     let attempt = install_fixture_bytes(16, 7)
     let (scratch, base) = crash_install_prepared(mut db, d, c, tasks, attempt)?
     let mut source = open_export(scratch, c, attempt, disk_crash_options("install"))?
-    let exported_rows = deploy_result(catalog_handle(source.db.store, pages.holder_heads(source.db.holders)[0].roots.catalog, "rewrite", std.codec.key_u64(), codec))?
-    let replaced = deploy_result(stage_export_migration(source, tasks, code.describe(rewrite_law_replace)))?
+    let exported_rows = deploy_result(catalog_handle(source.db.store, pages.holder_heads(
+        source.db.holders)[0].roots.catalog, "rewrite", std.codec.key_u64(), codec))?
+    let replaced = deploy_result(stage_export_migration(source, tasks, code.describe(
+        rewrite_law_replace)))?
     write_prepared(mut source, replaced, scratch, rewrite_law_target())?
-    let replacement = scratch_result(failure_result_from_rep(manifest.disk_read_paged_file(scratch, "PREPARED", 1048576)))?
+    let replacement = scratch_result(failure_result_from_rep(manifest.disk_read_paged_file(scratch,
+        "PREPARED", 1048576)))?
     rewrite_law_append(scratch, replacement, exported_rows.id, (1u64, None), false)?
     rewrite_law_import_refused(mut db, scratch, base)
     let mut staged = deploy_result(rewrite_law_stage_export(source, tasks))?
     rewrite_law_refusals(mut staged, exported_rows)
     write_prepared(mut source, staged, scratch, rewrite_law_target())?
-    let empty = scratch_result(failure_result_from_rep(manifest.disk_read_paged_file(scratch, "PREPARED", 1048576)))?
+    let empty = scratch_result(failure_result_from_rep(manifest.disk_read_paged_file(scratch,
+        "PREPARED", 1048576)))?
     // The 72-byte HEADER and the 16-byte frame head precede the 284-byte 0x0081 payload.
     if list.len(empty) != 372 {
         fail("L51(e″): preparation without rewrites has a suffix")
@@ -560,9 +619,11 @@ fn disk_test_activation_rewrites(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     }
     deploy_result(stage_rewrite(mut staged, exported_rows, 1, RewriteLawRow(due: 10, body: 5)))?
     rewrite_law_append(scratch, empty, exported_rows.id, (1u64, None), false)?
-    let expected = scratch_result(failure_result_from_rep(manifest.disk_read_paged_file(scratch, "PREPARED", 1048576)))?
+    let expected = scratch_result(failure_result_from_rep(manifest.disk_read_paged_file(scratch,
+        "PREPARED", 1048576)))?
     write_prepared(mut source, staged, scratch, rewrite_law_target())?
-    let coded = scratch_result(failure_result_from_rep(manifest.disk_read_paged_file(scratch, "PREPARED", 1048576)))?
+    let coded = scratch_result(failure_result_from_rep(manifest.disk_read_paged_file(scratch,
+        "PREPARED", 1048576)))?
     if coded != expected {
         fail("L51(e″): wrong rewrite frame bytes")
     }

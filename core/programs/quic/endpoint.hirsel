@@ -3,7 +3,8 @@ type Stateless {
     wire: Bytes
 }
 
-type Staged = StatelessReply | Packet(slot: u64, handle: ConnectionHandle, kind: codec.PacketKind, packet: StagedPacket)
+type Staged = StatelessReply | Packet(slot: u64, handle: ConnectionHandle, kind: codec.PacketKind,
+    packet: StagedPacket)
 
 const NO_SLOT: u64 = 0xffffffffffffffff
 
@@ -176,8 +177,10 @@ pub opaque type Endpoint {
     slot_visits: u64
 }
 
-pub fn endpoint(r: Random, take c: EndpointConfig, take server: Option[(handshake.Identity, TransportConfig)]) -> Result[Endpoint, QuicError] {
-    if c.members == 0 || c.member >= c.members || c.cid_len < 3 || c.cid_len > 20 || c.max_mtu < 1200 || c.max_mtu > 65527 {
+pub fn endpoint(r: Random, take c: EndpointConfig, take server: Option[(handshake.Identity,
+    TransportConfig)]) -> Result[Endpoint, QuicError] {
+    if c.members == 0 || c.member >= c.members || c.cid_len < 3 || c.cid_len > 20 || c.max_mtu <
+        1200 || c.max_mtu > 65527 {
         return Error(Config)
     }
     if c.limits.unvalidated > c.limits.connections {
@@ -188,7 +191,16 @@ pub fn endpoint(r: Random, take c: EndpointConfig, take server: Option[(handshak
             return Error(Config)
         }
     }
-    Ok(Endpoint(random: r, config: take c, server: take server, connections: list.new(), handle_slots: map.new(), free_slots: list.new(), ready_head: NO_SLOT, ready_tail: NO_SLOT, ready_len: 0, ready_prev: list.new(), ready_next: list.new(), in_ready: list.new(), timeout_heap: new_heap(), wake_heap: new_heap(), due_slots: list.with_capacity(DRIVE_BATCH), limit_hit_slots: list.new(), in_limit_hit: list.new(), cids: map.new(), initial_cids: map.new(), next_handle: 0, unconfirmed: 0, live: 0, stateless: list.new(), staged: list.with_capacity(DRIVE_BATCH), staged_frames: list.with_capacity(DRIVE_BATCH * 4), drops: map.new(), plain: list.with_capacity(65527), tail: list.with_capacity(16), reset_peers: map.new(), datagram_room: 0, drive_out: b"", drive_tx: list.new(), drive_udp: list.new(), drive_in: b"", drive_packets: list.new(), slot_visits: 0))
+    Ok(Endpoint(random: r, config: take c, server: take server, connections: list.new(),
+        handle_slots: map.new(), free_slots: list.new(), ready_head: NO_SLOT, ready_tail: NO_SLOT,
+        ready_len: 0, ready_prev: list.new(), ready_next: list.new(), in_ready: list.new(),
+        timeout_heap: new_heap(), wake_heap: new_heap(), due_slots: list.with_capacity(DRIVE_BATCH),
+        limit_hit_slots: list.new(), in_limit_hit: list.new(), cids: map.new(),
+        initial_cids: map.new(), next_handle: 0, unconfirmed: 0, live: 0, stateless: list.new(),
+        staged: list.with_capacity(DRIVE_BATCH), staged_frames: list.with_capacity(DRIVE_BATCH * 4),
+        drops: map.new(), plain: list.with_capacity(65527), tail: list.with_capacity(16),
+        reset_peers: map.new(), datagram_room: 0, drive_out: b"", drive_tx: list.new(),
+        drive_udp: list.new(), drive_in: b"", drive_packets: list.new(), slot_visits: 0))
 }
 
 /// Total connection-slot visits performed by endpoint scheduling, lookup and timer scans.
@@ -411,10 +423,13 @@ fn add_connection(mut e: Endpoint, take c: Connection) {
     enqueue_ready(mut e, slot)
 }
 
-pub fn connect(mut e: Endpoint, now: u64, to: Addr, take name: String, take pins: List[handshake.Pin], take identity: Option[handshake.Identity], take t: TransportConfig) -> Result[ConnectionHandle, QuicError] {
+pub fn connect(mut e: Endpoint, now: u64, to: Addr, take name: String, take pins: List[
+    handshake.Pin], take identity: Option[handshake.Identity], take t: TransportConfig) -> Result[
+    ConnectionHandle, QuicError] {
     let handle = reserve_handle(e)?
     let original = random_id(e.random, 8)
-    let mut c = new_connection(handle, Client, to, draw_local_id(e), clone(original), clone(original), take original, take t, None, e.config.max_mtu, now)?
+    let mut c = new_connection(handle, Client, to, draw_local_id(e), clone(original), clone(
+        original), take original, take t, None, e.config.max_mtu, now)?
     start_client(mut c, e.random, e.config.max_mtu, take name, take pins, take identity)?
     add_connection(mut e, take c)
     Ok(handle)
@@ -467,7 +482,9 @@ pub fn peer_params(e: Endpoint, id: ConnectionHandle) -> Option[PeerParams] {
     let Some(p) = c.params else {
         return None
     }
-    Some(PeerParams(max_idle_ms: p.max_idle_ms, max_udp_payload: p.max_udp_payload, max_ack_delay_ms: p.max_ack_delay_ms, max_datagram_frame: p.max_datagram_frame, reset_stream_at: p.reset_stream_at, active_cid_limit: p.active_cid_limit))
+    Some(PeerParams(max_idle_ms: p.max_idle_ms, max_udp_payload: p.max_udp_payload,
+        max_ack_delay_ms: p.max_ack_delay_ms, max_datagram_frame: p.max_datagram_frame,
+        reset_stream_at: p.reset_stream_at, active_cid_limit: p.active_cid_limit))
 }
 
 /// RFC 9002 §6.2.1's PTO, max_ack_delay included and without backoff.
@@ -490,7 +507,8 @@ pub fn close(mut e: Endpoint, id: ConnectionHandle, code: u64, take reason: Byte
         if !open_life(c) {
             return
         }
-        c.life = Closing(Closing(wire: CloseFrame(code: order.min(code, MAX_NUMBER), frame: 0, application: true, reason: take reason), pending: true, max_bytes: 65527))
+        c.life = Closing(Closing(wire: CloseFrame(code: order.min(code, MAX_NUMBER), frame: 0,
+            application: true, reason: take reason), pending: true, max_bytes: 65527))
         c.deadline = None
         changed = true
     }

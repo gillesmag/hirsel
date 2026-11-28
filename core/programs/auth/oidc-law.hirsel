@@ -1,6 +1,7 @@
 const ISS: String = "https://issuer.test"
 
-const JWKS: String = "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}]}"
+const JWKS: String =
+    "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}]}"
 
 type ExchangePeer: send {
     net: Served[NetOp],
@@ -60,7 +61,8 @@ fn token_peer(take peer: ExchangePeer) -> bool waits {
                 let n = provide.fill(mut service, mut c, string.as_bytes(response))
                 result.unwrap(provide.reply(mut service, take c, provide.net_reply(Count(n))))
                 let txt = result.unwrap(string.from_utf8(take headers))
-                return slots == 2 && string.find(txt, 0, "POST /token HTTP/1.1") != None && string.find(txt, 0, "&code_verifier=") != None
+                return slots == 2 && string.find(txt, 0, "POST /token HTTP/1.1") != None &&
+                    string.find(txt, 0, "&code_verifier=") != None
             },
             Released(..) => Done,
             _ => fail("unexpected issuer operation"),
@@ -71,9 +73,11 @@ fn token_peer(take peer: ExchangePeer) -> bool waits {
 }
 
 fn signed_id(r: Random, nonce: String) -> String {
-    let key = option.unwrap(std.hex.decode(b"302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"))
+    let key = option.unwrap(std.hex.decode(
+        b"302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"))
     let signer = std.jwt.signer(EdDsa, r, result.unwrap(secret.seal(take key, "sign(ed25519)")))
-    let mut claims = string.from("{\"iss\":\"https://issuer.test\",\"sub\":\"42\",\"aud\":\"client\",\"iat\":900,\"exp\":1100,\"nonce\":")
+    let mut claims = string.from(
+        "{\"iss\":\"https://issuer.test\",\"sub\":\"42\",\"aud\":\"client\",\"iat\":900,\"exp\":1100,\"nonce\":")
     std.json.push_quoted(mut claims, nonce)
     string.push(mut claims, "}")
     result.unwrap(std.jwt.sign_jwt(signer, claims))
@@ -86,8 +90,10 @@ fn oidc_exchange_and_consume(r: Random, tasks: Tasks) -> Result[(), store.Error]
     let t = store.bind_declaration(mut db, Migrate, auth.declare)?
     let (take browser, take seed) = auth.fresh_challenge(r)
     let start: (auth.Tables, auth.ChallengeSeed) = (clone(t), take seed)
-    let issued = store.run(mut db, None, start, fn(mut tx, env) -> Result[auth.OidcRequest, auth.Error] {
-        let p = auth.Provider(issuer: ISS, client_id: "client", token_endpoint: "https://issuer.test/token", redirect_uri: "https://client.test/cb")
+    let issued = store.run(mut db, None, start, fn(mut tx, env) -> Result[auth.OidcRequest,
+        auth.Error] {
+        let p = auth.Provider(issuer: ISS, client_id: "client",
+            token_endpoint: "https://issuer.test/token", redirect_uri: "https://client.test/cb")
         auth.cache_provider(mut tx, env.0, p, JWKS, 1100000)?
         auth.begin_oidc(mut tx, env.0, ISS, env.1, 60000)
     })?
@@ -112,13 +118,17 @@ fn oidc_exchange_and_consume(r: Random, tasks: Tasks) -> Result[(), store.Error]
     string.push(mut reply, "\r\n\r\n")
     string.push(mut reply, json)
     let (n, port) = provide.net(bytes 65536)
-    let remote = task.spawn(tasks, bytes 1048576, ExchangePeer(net: take port, reply: take reply), token_peer)
-    let token = result.unwrap(auth.exchange_oidc(store.reader(db, store.READER_PIN_MIN)?, store.snapshot(db), t, prompt.challenge.state, browser, "code", n, tasks, c, System, 1000000000))
+    let remote = task.spawn(tasks, bytes 1048576, ExchangePeer(net: take port, reply: take reply),
+        token_peer)
+    let token = result.unwrap(auth.exchange_oidc(store.reader(db, store.READER_PIN_MIN)?,
+        store.snapshot(db), t, prompt.challenge.state, browser, "code", n, tasks, c, System,
+        1000000000))
     if token != fixture || !result.unwrap(task.join(take remote)) {
         fail("OIDC exchange")
     }
     let wrong = signed_id(r, "other")
-    let verification: (auth.Tables, String, String, String, String) = (take t, clone(prompt.challenge.state), take browser, take token, take wrong)
+    let verification: (auth.Tables, String, String, String, String) = (take t, clone(
+        prompt.challenge.state), take browser, take token, take wrong)
     let verified = store.run(mut db, None, verification, fn(mut tx, env) -> Result[(), auth.Error] {
         if let Ok(_) = auth.finish_oidc(mut tx, env.0, env.1, env.2, env.4) {
             fail("accepted wrong nonce")

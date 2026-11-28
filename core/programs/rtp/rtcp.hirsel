@@ -20,7 +20,8 @@ pub type Block: key {
     dlsr: u32
 }
 
-pub type Item: key = Sr(SenderInfo, u8) | Rr(u32, u8) | Sdes(u8) | Bye(u8, Option[(u64, u64)]) | Nack(u32, u32) | Twcc(u32, u32) | Pli(u32, u32) | Fir(u32) | Other(u8, u8)
+pub type Item: key = Sr(SenderInfo, u8) | Rr(u32, u8) | Sdes(u8) | Bye(u8, Option[(u64, u64)])
+    | Nack(u32, u32) | Twcc(u32, u32) | Pli(u32, u32) | Fir(u32) | Other(u8, u8)
 
 // at is the packet's first byte, body the first byte after its 4-byte header,
 // end the end of its unpadded body and len the length of the datagram.
@@ -71,7 +72,8 @@ fn round4(n: u64) -> u64 {
 
 // Walk an SDES body of count chunks over [body, end). Answers the first CNAME
 // of the chunk whose SSRC is want, if any.
-fn sdes_walk(pkt: Bytes, body: u64, end: u64, count: u8, want: Option[u32]) -> Result[Option[(u64, u64)], Error] {
+fn sdes_walk(pkt: Bytes, body: u64, end: u64, count: u8, want: Option[u32]) -> Result[Option[(u64,
+    u64)], Error] {
     let mut pos = body
     let mut found: Option[(u64, u64)] = None
     let mut i = 0u8
@@ -157,7 +159,8 @@ fn bye_reason(pkt: Bytes, body: u64, end: u64, count: u8) -> Result[Option[(u64,
 }
 
 fn sender_info(pkt: Bytes, at: u64) -> SenderInfo {
-    SenderInfo(ssrc: list.word_be(pkt, at), ntp: list.word_be(pkt, at + 4), rtp: list.word_be(pkt, at + 12), packets: list.word_be(pkt, at + 16), octets: list.word_be(pkt, at + 20))
+    SenderInfo(ssrc: list.word_be(pkt, at), ntp: list.word_be(pkt, at + 4), rtp: list.word_be(pkt,
+        at + 12), packets: list.word_be(pkt, at + 16), octets: list.word_be(pkt, at + 20))
 }
 
 // The item of one packet whose unpadded body is [body, end).
@@ -183,7 +186,8 @@ fn item(pkt: Bytes, pt: u8, count: u8, padded: bool, body: u64, end: u64) -> Res
     if pt == BYE {
         return Ok(Bye(count, bye_reason(pkt, body, end, count)?))
     }
-    let feedback = (pt == RTPFB && (count == 1 || count == 15)) || (pt == PSFB && (count == 1 || count == 4))
+    let feedback = (pt == RTPFB && (count == 1 || count == 15)) || (pt == PSFB && (count == 1 ||
+        count == 4))
     if !feedback {
         return Ok(Other(pt, count))
     }
@@ -327,7 +331,9 @@ pub fn block(pkt: Bytes, p: Packet, i: u8) -> Result[Block, Error] {
     } else {
         raw
     }
-    Ok(Block(ssrc: list.word_be(pkt, at), fraction: pkt[at + 4], lost: int.truncate(wide), highest: list.word_be(pkt, at + 8), jitter: list.word_be(pkt, at + 12), lsr: list.word_be(pkt, at + 16), dlsr: list.word_be(pkt, at + 20)))
+    Ok(Block(ssrc: list.word_be(pkt, at), fraction: pkt[at + 4], lost: int.truncate(wide),
+        highest: list.word_be(pkt, at + 8), jitter: list.word_be(pkt, at + 12), lsr: list.word_be(
+        pkt, at + 16), dlsr: list.word_be(pkt, at + 20)))
 }
 
 pub fn cname(pkt: Bytes, p: Packet, ssrc: u32) -> Result[Option[(u64, u64)], Error] {
@@ -412,7 +418,8 @@ fn put_block(mut out: Bytes, b: Block) {
 
 // One SR or RR with up to 31 blocks, then an RR under the same SSRC for each
 // further 31.
-fn write_reports(info: Option[SenderInfo], ssrc: u32, blocks: View[List[Block]], mut out: Bytes) -> Result[u64, WriteError] {
+fn write_reports(info: Option[SenderInfo], ssrc: u32, blocks: View[List[Block]], mut out: Bytes) ->
+    Result[u64, WriteError] {
     let n = list.len(blocks)
     for b in blocks {
         if b.lost < LOST_MIN || b.lost > LOST_MAX {
@@ -467,7 +474,8 @@ fn write_reports(info: Option[SenderInfo], ssrc: u32, blocks: View[List[Block]],
     Ok(size)
 }
 
-pub fn write_sr(info: SenderInfo, blocks: View[List[Block]], mut out: Bytes) -> Result[u64, WriteError] {
+pub fn write_sr(info: SenderInfo, blocks: View[List[Block]], mut out: Bytes) -> Result[u64,
+    WriteError] {
     write_reports(Some(info), info.ssrc, blocks, mut out)
 }
 
@@ -503,7 +511,8 @@ pub fn write_bye(ssrc: u32, mut out: Bytes) -> Result[u64, WriteError] {
     Ok(8)
 }
 
-pub fn write_nack(sender: u32, media: u32, pairs: View[List[(u16, u16)]], mut out: Bytes) -> Result[u64, WriteError] {
+pub fn write_nack(sender: u32, media: u32, pairs: View[List[(u16, u16)]], mut out: Bytes) -> Result[
+    u64, WriteError] {
     let n = list.len(pairs)
     // A NACK holds at least one entry, and its length word counts 2^16 words.
     if n == 0 || n > 65533 {

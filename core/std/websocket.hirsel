@@ -36,7 +36,8 @@ fn is_field(b: Bytes, h: http1.Head, name: String, value: String) -> bool {
 fn connection(b: Bytes, h: http1.Head) -> bool {
     for i in 0u64 .. h.count {
         let f = h.fields[i]
-        if http1.equal_ascii(part(b, f.name), string.as_bytes("connection")) && http1.contains(part(b, f.value), string.as_bytes("upgrade")) {
+        if http1.equal_ascii(part(b, f.name), string.as_bytes("connection")) && http1.contains(part(
+            b, f.value), string.as_bytes("upgrade")) {
             return true
         }
     }
@@ -73,7 +74,8 @@ fn offers_protocol(b: Bytes, wanted: Bytes) -> bool {
 
 fn require_protocol(b: Bytes, h: http1.Head, protocol: String) -> Result[(), u16] {
     if let Some(span) = field(b, h, "sec-websocket-protocol")? {
-        if list.len(string.as_bytes(protocol)) != 0 && offers_protocol(part(b, span), string.as_bytes(protocol)) {
+        if list.len(string.as_bytes(protocol)) != 0 && offers_protocol(part(b, span),
+            string.as_bytes(protocol)) {
             return Ok(())
         }
     }
@@ -120,7 +122,8 @@ fn server_key(b: Bytes, h: http1.Head) -> Result[http1.Span, u16] {
 /// Checks a parsed RFC 6455 request head and returns the challenge key span.
 /// The HTTP route owns the path and body-framing checks. Pass Some(protocol)
 /// to require an exact, case-sensitive subprotocol offer.
-pub fn accept_head(b: Bytes, h: http1.Head, subprotocol: Option[String]) -> Result[http1.Span, u16] {
+pub fn accept_head(b: Bytes, h: http1.Head, subprotocol: Option[String]) -> Result[http1.Span,
+    u16] {
     let key = server_key(b, h)?
     if let Some(protocol) = subprotocol {
         require_protocol(b, h, protocol)?
@@ -175,7 +178,8 @@ pub fn server_head(b: Bytes, h: http1.Head) -> Upgrade {
     }
     let challenge = accept(part(b, key))
     let mut out: Bytes = list.new()
-    list.append(mut out, string.as_bytes("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "))
+    list.append(mut out, string.as_bytes(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "))
     list.append(mut out, challenge)
     list.append(mut out, b"\r\nSec-WebSocket-Protocol: hirsel.4\r\n\r\n")
     Upgraded(h.end, take out)
@@ -199,7 +203,8 @@ pub fn client(b: Bytes, key: Bytes, offered_protocol: bool) -> Checked {
     if h.version == 1 && h.status >= 400 && h.status <= 599 {
         return Failed(h.status)
     }
-    if h.status != 101 || h.version != 1 || !connection(b, h) || !is_field(b, h, "upgrade", "websocket") {
+    if h.status != 101 || h.version != 1 || !connection(b, h) || !is_field(b, h, "upgrade",
+        "websocket") {
         return Failed(400)
     }
     let s = match field(b, h, "sec-websocket-accept") {
@@ -240,7 +245,8 @@ pub fn request(host: Bytes, nonce: Bytes, offer_protocol: bool) -> Result[Bytes,
     let mut out: Bytes = list.new()
     list.append(mut out, string.as_bytes("GET /hirsel HTTP/1.1\r\nHost: "))
     list.append(mut out, host)
-    list.append(mut out, string.as_bytes("\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "))
+    list.append(mut out, string.as_bytes(
+        "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "))
     base64.encode(nonce, mut out)
     list.append(mut out, string.as_bytes("\r\n"))
     if offer_protocol {
@@ -258,7 +264,8 @@ pub type Control: send {
     len: u64
 }
 
-pub type Event: send = Need | Text(Bytes) | Message(Bytes) | Ping(Control) | Pong(Control) | Closed(Control) | Reject(u16) | Ended
+pub type Event: send = Need | Text(Bytes) | Message(Bytes) | Ping(Control) | Pong(Control) | Closed(
+    Control) | Reject(u16) | Ended
 
 pub opaque type Decoder: send {
     role: Role,
@@ -294,7 +301,10 @@ fn check_max(max_frame: u64) {
 /// No allocation until payload bytes arrive. Ex: `websocket.decoder(Server, 262144)`.
 pub fn decoder(role: Role, max_frame: u64) -> Decoder {
     check_max(max_frame)
-    Decoder(role, max: max_frame, header:[0; 14], have: 0, need: 2, length_end: 2, ready: false, length: 0, received: 0, opcode: 0, fin: false, masked: false, fragmented: false, message: list.new(), text: false, utf8: fresh_utf8(), control: Control(data:[0; 125], len: 0), frames: 0, ended: false)
+    Decoder(role, max: max_frame, header: [0; 14], have: 0, need: 2, length_end: 2, ready: false,
+        length: 0, received: 0, opcode: 0, fin: false, masked: false, fragmented: false,
+        message: list.new(), text: false, utf8: fresh_utf8(), control: Control(data: [0; 125],
+        len: 0), frames: 0, ended: false)
 }
 
 /// Completed physical frames, including non-final data fragments. O(1), no
@@ -327,7 +337,7 @@ type Utf8: send {
 }
 
 fn fresh_utf8() -> Utf8 {
-    Utf8(tail:[0; 3])
+    Utf8(tail: [0; 3])
 }
 
 fn validate_fragment(utf: Utf8, b: Bytes) -> Option[Utf8] {
@@ -428,7 +438,8 @@ fn header_check(mut d: Decoder) -> u16 {
     if a & 112 != 0 || (d.role == Server && !d.masked) || (d.role == Client && d.masked) {
         return 1002
     }
-    if d.opcode != 0 && d.opcode != 1 && d.opcode != 2 && d.opcode != 8 && d.opcode != 9 && d.opcode != 10 {
+    if d.opcode != 0 && d.opcode != 1 && d.opcode != 2 && d.opcode != 8 && d.opcode != 9 &&
+        d.opcode != 10 {
         return 1002
     }
     if d.opcode >= 8 && (!d.fin || b & 127 > 125) {
@@ -630,7 +641,8 @@ pub fn next(mut d: Decoder, b: Bytes, mut cursor: u64) -> Event {
                 list.append(mut d.message, input)
             }
             if d.text {
-                let checked = validate_fragment(d.utf8, list.slice(d.message, start, list.len(d.message)))
+                let checked = validate_fragment(d.utf8, list.slice(d.message, start, list.len(
+                    d.message)))
                 let Some(validated) = checked else {
                     return reject(mut d, 1007)
                 }
@@ -668,14 +680,16 @@ pub opaque type Encoder: send {
 /// Ex: `websocket.encoder(Client, 262144)`.
 pub fn encoder(role: Role, max_frame: u64) -> Encoder {
     check_max(max_frame)
-    Encoder(role, max: max_frame, fragmented: false, total: 0, text: false, utf8: fresh_utf8(), closed: false)
+    Encoder(role, max: max_frame, fragmented: false, total: 0, text: false, utf8: fresh_utf8(),
+        closed: false)
 }
 
 /// Appends one frame to out; validates the opcode, fragmentation, close and
 /// size limits before writing. Error carries the close code. Refused allocation
 /// raises Capacity. Caller retains out and its send cursor until fully written.
 /// O(payload); max_frame + 14 output bytes. Ex: `websocket.encode(mut e, true, 2, payload, mask, mut out)?`.
-pub fn encode(mut e: Encoder, fin: bool, opcode: u8, payload: Bytes, mask: Inline[u8, 4], mut out: Bytes) -> Result[(), u16] {
+pub fn encode(mut e: Encoder, fin: bool, opcode: u8, payload: Bytes, mask: Inline[u8, 4],
+    mut out: Bytes) -> Result[(), u16] {
     if e.closed {
         return Error(1002)
     }
@@ -708,7 +722,7 @@ pub fn encode(mut e: Encoder, fin: bool, opcode: u8, payload: Bytes, mask: Inlin
         return Error(1009)
     }
     if opcode == 8 {
-        let mut c = Control(data:[0; 125], len: n)
+        let mut c = Control(data: [0; 125], len: n)
         for i in 0u64 .. n {
             c.data[i] = payload[i]
         }

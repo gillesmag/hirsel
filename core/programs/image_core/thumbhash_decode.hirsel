@@ -19,7 +19,8 @@ fn thumb_ratio(value: u32, scale: f64) -> f64 {
     v / scale
 }
 
-fn thumb_unpack(hash: Bytes, dc: f64, scale: f64, nx: u64, ny: u64, mut cursor: u64) -> Result[HashBand, Error] {
+fn thumb_unpack(hash: Bytes, dc: f64, scale: f64, nx: u64, ny: u64, mut cursor: u64) -> Result[
+    HashBand, Error] {
     let mut ac: Inline[f64, 28] =[0.0; 28]
     let mut count = 0u64
     for y in 0u64 .. ny {
@@ -77,14 +78,18 @@ fn decode_thumbhash_inner(hash: Bytes, limits: Limits) -> Result[Raster, Error] 
     } else {
         10
     }
-    let l = thumb_unpack(hash, thumb_ratio(header & 63, 63.0), thumb_ratio((header >> 18) & 31, 31.0), nx, ny, mut cursor)?
-    let p = thumb_unpack(hash, thumb_ratio((header >> 6) & 63, 31.5) - 1.0, 1.25 * thumb_ratio((layout >> 3) & 63, 63.0), 3, 3, mut cursor)?
-    let q = thumb_unpack(hash, thumb_ratio((header >> 12) & 63, 31.5) - 1.0, 1.25 * thumb_ratio((layout >> 9) & 63, 63.0), 3, 3, mut cursor)?
+    let l = thumb_unpack(hash, thumb_ratio(header & 63, 63.0), thumb_ratio((header >> 18) & 31,
+        31.0), nx, ny, mut cursor)?
+    let p = thumb_unpack(hash, thumb_ratio((header >> 6) & 63, 31.5) - 1.0, 1.25 * thumb_ratio(
+        (layout >> 3) & 63, 63.0), 3, 3, mut cursor)?
+    let q = thumb_unpack(hash, thumb_ratio((header >> 12) & 63, 31.5) - 1.0, 1.25 * thumb_ratio(
+        (layout >> 9) & 63, 63.0), 3, 3, mut cursor)?
     let a = if alpha {
         let packed: u32 = int.widen(hash[5])
-        thumb_unpack(hash, thumb_ratio(packed & 15, 15.0), thumb_ratio(packed >> 4, 15.0), 5, 5, mut cursor)?
+        thumb_unpack(hash, thumb_ratio(packed & 15, 15.0), thumb_ratio(packed >> 4, 15.0), 5, 5,
+            mut cursor)?
     } else {
-        HashBand(dc: 1.0, scale: 0.0, count: 0, ac:[0.0; 28])
+        HashBand(dc: 1.0, scale: 0.0, count: 0, ac: [0.0; 28])
     }
     if (cursor + 1) / 2 != list.len(hash) {
         return Error(Malformed)
@@ -127,7 +132,8 @@ fn thumb_cosine(position: u64, size: f64) -> Inline[f64, 7] {
     cosines
 }
 
-fn thumb_transform(band: HashBand, fx: Inline[f64, 7], fy: Inline[f64, 7], nx: u64, ny: u64) -> f64 {
+fn thumb_transform(band: HashBand, fx: Inline[f64, 7], fy: Inline[f64, 7], nx: u64, ny: u64) ->
+    f64 {
     let mut result = band.dc
     let mut at = 0u64
     for y in 0u64 .. ny {

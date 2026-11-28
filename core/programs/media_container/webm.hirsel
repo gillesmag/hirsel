@@ -1,5 +1,6 @@
 // EBML framing and Matroska blocks. Offsets are local to a caller byte window.
-pub type Error = Truncated | InvalidVint | InvalidElement | InvalidBlock | InvalidTrack | Unsupported | ShortBuffer
+pub type Error = Truncated | InvalidVint | InvalidElement | InvalidBlock | InvalidTrack
+    | Unsupported | ShortBuffer
 
 pub opaque type Element {
     id: u32,
@@ -164,7 +165,8 @@ fn add_delta(value: u64, delta: i64) -> Result[u64, Error] {
     Ok(value - negative)
 }
 
-fn lace_sizes(input: Bytes, limit: u64, mut at: u64, mode: u8, mut sizes: Inline[u64, 256]) -> Result[u64, Error] {
+fn lace_sizes(input: Bytes, limit: u64, mut at: u64, mode: u8, mut sizes: Inline[u64, 256]) ->
+    Result[u64, Error] {
     if mode == 0 {
         sizes[0] = limit - at
         return Ok(1)
@@ -215,7 +217,8 @@ fn lace_sizes(input: Bytes, limit: u64, mut at: u64, mode: u8, mut sizes: Inline
     Ok(count)
 }
 
-fn frames(input: Bytes, b: Element, base: i64, in_group: bool, mut info: Frame, receive: scoped fn(Frame, Bytes)) -> Result[(), Error] {
+fn frames(input: Bytes, b: Element, base: i64, in_group: bool, mut info: Frame, receive: scoped fn(
+    Frame, Bytes)) -> Result[(), Error] {
     let id = read_vint(input, b.body, b.next, 8)?
     if id.value == 0 || b.next - b.body - id.width < 3 {
         return Error(InvalidBlock)
@@ -257,7 +260,8 @@ fn frames(input: Bytes, b: Element, base: i64, in_group: bool, mut info: Frame, 
 }
 
 fn empty_frame() -> Frame {
-    Frame(track: 0, timestamp: 0, key: true, invisible: false, discardable: false, duration: None, discard_padding: 0, lace_index: 0, lace_count: 1)
+    Frame(track: 0, timestamp: 0, key: true, invisible: false, discardable: false, duration: None,
+        discard_padding: 0, lace_index: 0, lace_count: 1)
 }
 
 fn sint(input: Bytes, lo: u64, hi: u64) -> Result[i64, Error] {
@@ -269,7 +273,8 @@ fn sint(input: Bytes, lo: u64, hi: u64) -> Result[i64, Error] {
     Ok(int.truncate(word))
 }
 
-fn group_frames(input: Bytes, group: Element, base: i64, receive: scoped fn(Frame, Bytes)) -> Result[(), Error] {
+fn group_frames(input: Bytes, group: Element, base: i64, receive: scoped fn(Frame, Bytes)) ->
+    Result[(), Error] {
     let mut at = group.body
     let mut block: Option[Element] = None
     let mut info = empty_frame()
@@ -299,12 +304,14 @@ fn group_frames(input: Bytes, group: Element, base: i64, receive: scoped fn(Fram
 }
 
 fn segment_child(id: u32) -> bool {
-    id == CLUSTER || id == 0x114d9b74 || id == 0x1549a966 || id == 0x1654ae6b || id == 0x1c53bb6b || id == 0x1941a469 || id == 0x1043a770 || id == 0x1254c367
+    id == CLUSTER || id == 0x114d9b74 || id == 0x1549a966 || id == 0x1654ae6b || id == 0x1c53bb6b ||
+        id == 0x1941a469 || id == 0x1043a770 || id == 0x1254c367
 }
 
 // Read a Cluster. For unknown-sized clusters, use eof only at the actual end
 // of the enclosing Segment. Laced frames share the block timestamp.
-pub fn read_cluster(input: Bytes, at: u64, limit: u64, eof: bool, receive: scoped fn(Frame, Bytes)) -> Result[u64, Error] {
+pub fn read_cluster(input: Bytes, at: u64, limit: u64, eof: bool, receive: scoped fn(Frame,
+    Bytes)) -> Result[u64, Error] {
     let cluster = read_element(input, at, limit)?
     if cluster.id != CLUSTER {
         return Error(InvalidElement)
@@ -571,7 +578,8 @@ pub fn write_init(mut out: Bytes, scale: u64, tracks: List[Track]) -> Result[(),
 
 // Emit a complete Cluster and SimpleBlock prefix for one frame. Follow it with
 // exactly size bytes. Neither building the prefix nor sending it copies frame data.
-pub fn write_frame(mut out: Bytes, track: u64, timestamp: u64, key: bool, size: u64) -> Result[(), Error] {
+pub fn write_frame(mut out: Bytes, track: u64, timestamp: u64, key: bool, size: u64) -> Result[(),
+    Error] {
     if track == 0 || track > MAX_SIZE || timestamp > 0x7fffffffffffffff || size > MAX_SIZE - 32 {
         return Error(InvalidBlock)
     }
@@ -599,7 +607,8 @@ pub fn write_frame(mut out: Bytes, track: u64, timestamp: u64, key: bool, size: 
 
 // Write a keyframe BlockGroup with signed DiscardPadding in nanoseconds. The
 // padding is trailing metadata. Send this prefix, the frame, then the suffix.
-pub fn write_padded_frame(mut prefix: Bytes, mut suffix: Bytes, track: u64, timestamp: u64, size: u64, padding: i64) -> Result[(), Error] {
+pub fn write_padded_frame(mut prefix: Bytes, mut suffix: Bytes, track: u64, timestamp: u64,
+    size: u64, padding: i64) -> Result[(), Error] {
     if track == 0 || track > MAX_SIZE || timestamp > 0x7fffffffffffffff || size > MAX_SIZE - 64 {
         return Error(InvalidBlock)
     }

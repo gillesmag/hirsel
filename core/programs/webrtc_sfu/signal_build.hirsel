@@ -57,7 +57,8 @@ fn host_candidate(at: Addr) -> Result[Bytes, router.RouterError] {
 /// names this unit's certificate fingerprint and address and fresh ICE credentials. A
 /// peer without publish rights that offers a sending section is refused rather than
 /// silently downgraded (RTC-8).
-pub fn build(h: Home, r: Random, b: Build) -> Result[(peer.PeerSession, Built), router.RouterError] {
+pub fn build(h: Home, r: Random, b: Build) -> Result[(peer.PeerSession, Built),
+    router.RouterError] {
     let print = dtls.fingerprint(h.id, Sha256)
     let mut fingerprint: Inline[u8, 32] =[0u8; 32]
     for i in 0u64 .. 32 {
@@ -74,7 +75,9 @@ pub fn build(h: Home, r: Random, b: Build) -> Result[(peer.PeerSession, Built), 
     } else {
         (hex_of(r, UFRAG_BYTES), hex_of(r, PWD_BYTES))
     }
-    let local = sdp.LocalEnd(origin_session: origin >> 2, origin_version: 1, port: h.at.port, ice_ufrag: take ufrag, ice_pwd: take pwd, fingerprint: fingerprint, tls_id: hex_of(r, 8), candidate: host_candidate(h.at)?)
+    let local = sdp.LocalEnd(origin_session: origin >> 2, origin_version: 1, port: h.at.port,
+        ice_ufrag: take ufrag, ice_pwd: take pwd, fingerprint: fingerprint, tls_id: hex_of(r, 8),
+        candidate: host_candidate(h.at)?)
     let mut offer = sdp.description()
     sdp.parse(b.offer, mut offer) ?=> |take e| Peer(Sdp(e))
     let mut reply = sdp.description()
@@ -91,11 +94,13 @@ pub fn build(h: Home, r: Random, b: Build) -> Result[(peer.PeerSession, Built), 
             list.push(mut recvs, k)
         }
         if agreed.sections[i].send {
-            list.push(mut sends, (k, agreed.sections[i].media, sdp.Id(name: agreed.sections[i].mid, len: agreed.sections[i].mid_len)))
+            list.push(mut sends, (k, agreed.sections[i].media, sdp.Id(name: agreed.sections[i].mid,
+                len: agreed.sections[i].mid_len)))
         }
     }
     let mut answer: Bytes = list.new()
     sdp.write(reply, mut answer) ?=> |take e| Peer(Sdp(e))
-    let session = peer.open(take local, dtls.share_identity(h.id), r, h.at, h.limits, agreed, b.who) ?=> |take e| Peer(e)
+    let session = peer.open(take local, dtls.share_identity(h.id), r, h.at, h.limits, agreed,
+        b.who) ?=> |take e| Peer(e)
     Ok((take session, Built(answer: take answer, recvs: take recvs, sends: take sends)))
 }

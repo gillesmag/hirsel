@@ -32,17 +32,23 @@ fn check_pixels(raster: image_core.image.Raster, rgb: Bytes, max_error: u64, mea
     }
 }
 
-fn check_case(codecs: pipeline.Codecs, name: String, raw: String, accept: Bytes, format: pipeline.OutputFormat, limits: image_core.image.Limits, target: image_core.image.Size, transform: pipeline.Transform) waits {
+fn check_case(codecs: pipeline.Codecs, name: String, raw: String, accept: Bytes,
+    format: pipeline.OutputFormat, limits: image_core.image.Limits, target: image_core.image.Size,
+    transform: pipeline.Transform) waits {
     let rgb = load(raw)
     let decoded = result.unwrap(pipeline.decode(codecs, load(name), target, limits, 8388608))
-    let resized = result.unwrap(image_core.image.resize(decoded.raster, target.width, target.height, Lanczos3, limits))
+    let resized = result.unwrap(image_core.image.resize(decoded.raster, target.width, target.height,
+        Lanczos3, limits))
     check_pixels(resized, rgb, 12, 3)
-    let output = result.unwrap(pipeline.render(codecs, load(name), transform, accept, limits, 8388608))
-    if output.format != format || output.width != 96 || output.height != 64 || output.thumbhash_len < 5 || output.thumbhash_len > 25 {
+    let output = result.unwrap(pipeline.render(codecs, load(name), transform, accept, limits,
+        8388608))
+    if output.format != format || output.width != 96 || output.height != 64 ||
+        output.thumbhash_len < 5 || output.thumbhash_len > 25 {
         fail("wrong negotiated result or ThumbHash length")
     }
     let pipeline.ResultImage(content: take packet, ..) = take output
-    let pipeline.DecodedImage(raster: take pixels, ..) = result.unwrap(pipeline.decode(codecs, take packet, target, limits, 8388608))
+    let pipeline.DecodedImage(raster: take pixels, ..) = result.unwrap(pipeline.decode(codecs,
+        take packet, target, limits, 8388608))
     check_pixels(pixels, rgb, 18, 5)
 }
 
@@ -50,12 +56,19 @@ fn check_accept() {
     let jpeg: Option[pipeline.OutputFormat] = Some(OutputJpeg)
     let avif: Option[pipeline.OutputFormat] = Some(OutputAvif)
     let webp: Option[pipeline.OutputFormat] = Some(OutputWebp)
-    if pipeline.negotiate(b"") != jpeg || pipeline.negotiate(b"image/jpeg, image/webp, image/avif") != avif || pipeline.negotiate(b"IMAGE/WEBP, image/jpeg") != webp || pipeline.negotiate(b"image/jpeg;q=0.8, image/avif;q=0.1") != jpeg || pipeline.negotiate(b"image/*, image/avif;q=0") != webp || pipeline.negotiate(b"*/*;q=0.8, image/*;q=0, image/jpeg;q=0.1") != jpeg || pipeline.negotiate(b"image/png, image/jpeg;q=0") != None {
+    if pipeline.negotiate(b"") != jpeg || pipeline.negotiate(
+        b"image/jpeg, image/webp, image/avif") != avif || pipeline.negotiate(
+        b"IMAGE/WEBP, image/jpeg") != webp || pipeline.negotiate(
+        b"image/jpeg;q=0.8, image/avif;q=0.1") != jpeg || pipeline.negotiate(
+        b"image/*, image/avif;q=0") != webp || pipeline.negotiate(
+        b"*/*;q=0.8, image/*;q=0, image/jpeg;q=0.1") != jpeg || pipeline.negotiate(
+        b"image/png, image/jpeg;q=0") != None {
         fail("Accept preference differs from the hand-derived table")
     }
 }
 
-fn check_signatures(codecs: pipeline.Codecs, transform: pipeline.Transform, limits: image_core.image.Limits) waits {
+fn check_signatures(codecs: pipeline.Codecs, transform: pipeline.Transform,
+    limits: image_core.image.Limits) waits {
     let key = result.unwrap(secret.seal(string.into_bytes("fixture-key"), "mac"))
     let digest = std.sha256.hash(load("jpeg.image"))
     let signed = load_path("signed.path")
@@ -69,12 +82,14 @@ fn check_signatures(codecs: pipeline.Codecs, transform: pipeline.Transform, limi
     let Error(PipelineSignature) = pipeline.verify_url(key, load_path("unsigned.path")) else {
         fail("accepted an unsigned transform")
     }
-    let Error(PipelineSignature) = pipeline.render_signed(codecs, key, signed, load("webp.image"), b"image/jpeg", limits, 8388608) else {
+    let Error(PipelineSignature) = pipeline.render_signed(codecs, key, signed, load("webp.image"),
+        b"image/jpeg", limits, 8388608) else {
         fail("accepted a different source for the signed transform")
     }
 }
 
-fn check_thumbnails(codecs: pipeline.Codecs, target: image_core.image.Size, limits: image_core.image.Limits) waits {
+fn check_thumbnails(codecs: pipeline.Codecs, target: image_core.image.Size,
+    limits: image_core.image.Limits) waits {
     let fitting = result.unwrap(pipeline.decode(codecs, load("exif.jpg"), target, limits, 8388608))
     if let EmbeddedThumbnail = fitting.source {} else {
         fail("ignored the fitting EXIF thumbnail")
@@ -96,11 +111,13 @@ fn check_geometry(codecs: pipeline.Codecs, limits: image_core.image.Limits) wait
     // QOI RGBA literal followed by a run. The eight source pixels have
     // alpha 128. An unmodified interior pixel stays at 128 through the
     // resize and lossless WebP alpha plane. The new border has alpha 0.
-    let qoi = b"qoif\x00\x00\x00\x04\x00\x00\x00\x02\x04\x00\xff\x46\x8c\x30\x80\xc6\x00\x00\x00\x00\x00\x00\x00\x01"
+    let qoi =
+        b"qoif\x00\x00\x00\x04\x00\x00\x00\x02\x04\x00\xff\x46\x8c\x30\x80\xc6\x00\x00\x00\x00\x00\x00\x00\x01"
     let crop = image_core.image.Rect(x: 2, y: 1, width: 4, height: 2)
     let pad = pipeline.Padding(width: 8, height: 6, x: 1, y: 3, rgba: 0)
     let transform = pipeline.Transform(width: 8, height: 4, crop: Some(crop), pad: Some(pad))
-    let pipeline.ResultImage(content: take webp, ..) = result.unwrap(pipeline.render(codecs, take qoi, transform, b"image/webp", limits, 8388608))
+    let pipeline.ResultImage(content: take webp, ..) = result.unwrap(pipeline.render(codecs,
+        take qoi, transform, b"image/webp", limits, 8388608))
     let size = image_core.image.Size(width: 8, height: 6)
     let decoded = result.unwrap(pipeline.decode(codecs, take webp, size, limits, 8388608))
     if decoded.raster.width != 8 || decoded.raster.height != 6 {
@@ -121,18 +138,26 @@ fn check_geometry(codecs: pipeline.Codecs, limits: image_core.image.Limits) wait
 }
 
 @test
-fn pipeline_oracles(jpeg: Foreign[image_jpeg.Jpeg], webp: Foreign[image_webp.webp.Webp], av1_decode: Foreign[av1.DecoderCodec], av1_encode: Foreign[av1.EncoderCodec], yuv: Foreign[video_yuv.Yuv]) -> Result[(), ()] waits {
-    let codecs = pipeline.Codecs(jpeg: jpeg, webp: webp, av1_decode: av1_decode, av1_encode: av1_encode, yuv: yuv)
-    let limits = image_core.image.Limits(max_bytes: 1048576, max_header_bytes: 131072, max_pixels: 100000, max_frames: 1, max_steps: 33554432)
+fn pipeline_oracles(jpeg: Foreign[image_jpeg.Jpeg], webp: Foreign[image_webp.webp.Webp],
+    av1_decode: Foreign[av1.DecoderCodec], av1_encode: Foreign[av1.EncoderCodec], yuv: Foreign[
+    video_yuv.Yuv]) -> Result[(), ()] waits {
+    let codecs = pipeline.Codecs(jpeg: jpeg, webp: webp, av1_decode: av1_decode,
+        av1_encode: av1_encode, yuv: yuv)
+    let limits = image_core.image.Limits(max_bytes: 1048576, max_header_bytes: 131072,
+        max_pixels: 100000, max_frames: 1, max_steps: 33554432)
     let target = image_core.image.Size(width: 96, height: 64)
     let transform = pipeline.Transform(width: 96, height: 64, crop: None, pad: None)
     check_accept()
     check_signatures(codecs, transform, limits)
     check_thumbnails(codecs, target, limits)
     check_geometry(codecs, limits)
-    check_case(codecs, "jpeg.image", "jpeg.rgb", b"image/jpeg", OutputJpeg, limits, target, transform)
-    check_case(codecs, "webp.image", "webp.rgb", b"image/webp", OutputWebp, limits, target, transform)
-    check_case(codecs, "avif.image", "avif.rgb", b"image/avif", OutputAvif, limits, target, transform)
-    check_case(codecs, "avif-full.image", "avif-full.rgb", b"image/avif", OutputAvif, limits, target, transform)
+    check_case(codecs, "jpeg.image", "jpeg.rgb", b"image/jpeg", OutputJpeg, limits, target,
+        transform)
+    check_case(codecs, "webp.image", "webp.rgb", b"image/webp", OutputWebp, limits, target,
+        transform)
+    check_case(codecs, "avif.image", "avif.rgb", b"image/avif", OutputAvif, limits, target,
+        transform)
+    check_case(codecs, "avif-full.image", "avif-full.rgb", b"image/avif", OutputAvif, limits,
+        target, transform)
     Ok(())
 }

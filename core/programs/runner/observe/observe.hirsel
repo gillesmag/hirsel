@@ -15,9 +15,12 @@ pub type Send: codec + send {
     at: u64
 }
 
-pub type Refusal: codec + send = ObsNoEntry | ObsMalformed(runner.Bad) | ObsOverloaded | ObsDeadline | ObsBudget(runner.Room) | ObsNotAllowed | ObsRequestMismatch | ObsHistoryUnavailable | ObsStreamFuture(u64)
+pub type Refusal: codec + send = ObsNoEntry | ObsMalformed(runner.Bad) | ObsOverloaded | ObsDeadline
+    | ObsBudget(runner.Room) | ObsNotAllowed | ObsRequestMismatch | ObsHistoryUnavailable
+    | ObsStreamFuture(u64)
 
-pub type Outcome: codec + send = ObsReturned(Bytes) | ObsFailed(runner.Fault) | ObsRefused(Refusal) | ObsAbandoned | ObsInDoubt
+pub type Outcome: codec + send = ObsReturned(Bytes) | ObsFailed(runner.Fault) | ObsRefused(Refusal)
+    | ObsAbandoned | ObsInDoubt
 
 pub type Reply: codec + send {
     conn: u64,
@@ -60,7 +63,8 @@ pub type Wire: codec + send {
     frame: Bytes
 }
 
-pub type Obs: codec + send = Sent(Send) | Got(Reply) | Closed(Close) | Ran(Run) | Pos(Position) | Task(TaskEvent) | Tx(Wire) | Rx(Wire) | Opened(u64)
+pub type Obs: codec + send = Sent(Send) | Got(Reply) | Closed(Close) | Ran(Run) | Pos(Position)
+    | Task(TaskEvent) | Tx(Wire) | Rx(Wire) | Opened(u64)
 
 pub type Mode: codec = Safety | Liveness | Coverage
 
@@ -79,7 +83,8 @@ pub type Failure: codec {
     to: u64
 }
 
-pub type Verdict: codec = Held(u64) | Vacuous | Failed(Failure) | Incomplete(u64) | Unavailable(String)
+pub type Verdict: codec = Held(u64) | Vacuous | Failed(Failure) | Incomplete(u64) | Unavailable(
+    String)
 
 pub type Assessment: codec {
     conn: u64,
@@ -105,7 +110,8 @@ pub type Identity {
 pub type Runs = Map[Bytes, List[Run]]
 
 pub fn count(take name: String, mode: Mode, clock: bool, digest: bool, ran: bool) -> Count {
-    Count(clause: Clause(name: take name, mode: mode, clock: clock, digest: digest, ran: ran), hits: 0u64, pending: 0u64, failure: None)
+    Count(clause: Clause(name: take name, mode: mode, clock: clock, digest: digest, ran: ran),
+        hits: 0u64, pending: 0u64, failure: None)
 }
 
 pub fn own[T: codec](x: T) -> T {
@@ -150,7 +156,8 @@ pub fn identity(c: Count, answers: List[Identity], runs: Runs, h: Header) -> Ver
                 }
             }
             if found && digest != a.digest || !found && h.complete {
-                v = Failed(Failure(clause: own(c.clause.name), key: own(a.key), from: a.from, to: a.to))
+                v = Failed(Failure(clause: own(c.clause.name), key: own(a.key), from: a.from,
+                    to: a.to))
                 break
             }
             if !found {
@@ -161,20 +168,23 @@ pub fn identity(c: Count, answers: List[Identity], runs: Runs, h: Header) -> Ver
     v
 }
 
-pub fn mismatches(c: Count, answers: List[Identity], bindings: Map[Bytes, Bytes], h: Header) -> Verdict {
+pub fn mismatches(c: Count, answers: List[Identity], bindings: Map[Bytes, Bytes], h: Header) ->
+    Verdict {
     let mut v = verdict(c, h)
     if h.has_digest && h.has_ran {
         for a in answers {
             match map.get(bindings, a.slot) {
                 Some(binding) => {
                     if binding == a.digest {
-                        v = Failed(Failure(clause: own(c.clause.name), key: own(a.key), from: a.from, to: a.to))
+                        v = Failed(Failure(clause: own(c.clause.name), key: own(a.key),
+                            from: a.from, to: a.to))
                         break
                     }
                 },
                 None => {
                     if h.complete {
-                        v = Failed(Failure(clause: own(c.clause.name), key: own(a.key), from: a.from, to: a.to))
+                        v = Failed(Failure(clause: own(c.clause.name), key: own(a.key),
+                            from: a.from, to: a.to))
                     } else {
                         v = Incomplete(1u64)
                     }
@@ -257,7 +267,13 @@ pub type State {
 }
 
 pub fn state() -> State {
-    State(pending: map.new(), connections: map.new(), delivery: count("J3", Liveness, false, false, false), index: 0u64, waiting: map.new(), closed: map.new(), identity: count("J1", Safety, false, true, true), once: count("J2", Safety, false, false, false), after_close: count("J4", Safety, false, false, false), deadline: count("J5", Safety, true, false, false), mismatch: count("J6", Safety, false, true, true), grace: 1000u64, timing: true, sends: list.new(), by_conn: map.new(), answers: list.new(), mismatches: list.new(), runs: map.new(), bindings: map.new())
+    State(pending: map.new(), connections: map.new(), delivery: count("J3", Liveness, false, false,
+        false), index: 0u64, waiting: map.new(), closed: map.new(), identity: count("J1", Safety,
+        false, true, true), once: count("J2", Safety, false, false, false), after_close: count("J4",
+        Safety, false, false, false), deadline: count("J5", Safety, true, false, false),
+        mismatch: count("J6", Safety, false, true, true), grace: 1000u64, timing: true,
+        sends: list.new(), by_conn: map.new(), answers: list.new(), mismatches: list.new(),
+        runs: map.new(), bindings: map.new())
 }
 
 // Real sockets preserve ordering but add transit and scheduler delay. The
@@ -289,7 +305,8 @@ pub fn step(mut s: State, e: Obs) {
             let k = key(a.conn, a.stream, a.p)
             let n = number(s.pending, k)
             let row = list.len(s.sends)
-            list.push(mut s.sends, Tracked(key: own(k), at: s.index, done: false, slot: key(0u64, a.stream, a.p), digest: clone(a.digest), deadline: a.deadline))
+            list.push(mut s.sends, Tracked(key: own(k), at: s.index, done: false, slot: key(0u64,
+                a.stream, a.p), digest: clone(a.digest), deadline: a.deadline))
             let mut rows = match map.remove(mut s.by_conn, a.conn) {
                 Some(take old) => take old,
                 None => list.new()
@@ -300,7 +317,8 @@ pub fn step(mut s: State, e: Obs) {
                 Some(take old) => take old,
                 None => deque.new()
             }
-            deque.push_back(mut q, Pending(at: s.index, deadline: a.deadline, issued: a.at, row: row))
+            deque.push_back(mut q, Pending(at: s.index, deadline: a.deadline, issued: a.at,
+                row: row))
             map.insert(mut s.waiting, own(k), take q)
             map.insert(mut s.pending, take k, n + 1u64)
             let total = number(s.connections, a.conn)
@@ -346,7 +364,8 @@ pub fn step(mut s: State, e: Obs) {
                                 } else {
                                     if s.sends[row].deadline <= p.issued {
                                         s.deadline.hits += 1u64
-                                        failed(mut s.deadline, own(s.sends[row].key), s.sends[row].at, s.index)
+                                        failed(mut s.deadline, own(s.sends[row].key),
+                                            s.sends[row].at, s.index)
                                     }
                                     i += 1u64
                                 }
@@ -360,7 +379,9 @@ pub fn step(mut s: State, e: Obs) {
                     }
                     if accepted {
                         s.identity.hits += 1u64
-                        list.push(mut s.answers, Identity(slot: own(s.sends[p.row].slot), key: own(s.sends[p.row].key), digest: own(s.sends[p.row].digest), version: a.version, from: p.at, to: s.index))
+                        list.push(mut s.answers, Identity(slot: own(s.sends[p.row].slot), key: own(
+                            s.sends[p.row].key), digest: own(s.sends[p.row].digest),
+                            version: a.version, from: p.at, to: s.index))
                     }
                     let mismatched = match a.outcome {
                         ObsRefused(ObsRequestMismatch) => true,
@@ -368,11 +389,14 @@ pub fn step(mut s: State, e: Obs) {
                     }
                     if mismatched {
                         s.mismatch.hits += 1u64
-                        list.push(mut s.mismatches, Identity(slot: own(s.sends[p.row].slot), key: own(s.sends[p.row].key), digest: own(s.sends[p.row].digest), version: a.version, from: p.at, to: s.index))
+                        list.push(mut s.mismatches, Identity(slot: own(s.sends[p.row].slot),
+                            key: own(s.sends[p.row].key), digest: own(s.sends[p.row].digest),
+                            version: a.version, from: p.at, to: s.index))
                     }
                     if abandoned {
                         s.deadline.hits += 1u64
-                        if (!s.timing && a.at < p.deadline) || (s.timing && a.at > p.deadline && a.at - p.deadline > s.grace) {
+                        if (!s.timing && a.at < p.deadline) || (s.timing && a.at > p.deadline &&
+                            a.at - p.deadline > s.grace) {
                             failed(mut s.deadline, own(k), p.at, s.index)
                         }
                     }
@@ -432,7 +456,8 @@ pub fn finish(s: State, h: Header) -> List[Verdict] {
     if h.complete && s.delivery.pending > 0u64 {
         for p in s.sends {
             if !p.done {
-                delivery = Failed(Failure(clause: "J3", key: own(p.key), from: p.at, to: s.index - 1u64))
+                delivery = Failed(Failure(clause: "J3", key: own(p.key), from: p.at, to: s.index -
+                    1u64))
                 break
             }
         }
@@ -446,8 +471,10 @@ pub fn finish(s: State, h: Header) -> List[Verdict] {
 
 pub fn law_prefix() -> bool {
     let mut trace: List[Obs] = list.new()
-    list.push(mut trace, Sent(Send(conn: 0u64, stream: list.new(), p: 0u64, digest: list.new(), deadline: 10u64, at: 0u64)))
-    list.push(mut trace, Got(Reply(conn: 0u64, stream: list.new(), p: 0u64, version: 0u64, outcome: ObsAbandoned, at: 10u64)))
+    list.push(mut trace, Sent(Send(conn: 0u64, stream: list.new(), p: 0u64, digest: list.new(),
+        deadline: 10u64, at: 0u64)))
+    list.push(mut trace, Got(Reply(conn: 0u64, stream: list.new(), p: 0u64, version: 0u64,
+        outcome: ObsAbandoned, at: 10u64)))
     let mut s = state()
     for i in 0u64 .. list.len(trace) / 2u64 {
         step(mut s, trace[i])
@@ -516,7 +543,8 @@ fn write_assessment(err: Stderr, take events: List[Obs], end: Obs, wire: bool) -
 }
 
 fn sent(deadline: u64) -> Obs {
-    Sent(Send(conn: 1u64, stream: list.new(), p: 0u64, digest: list.new(), deadline: deadline, at: 0u64))
+    Sent(Send(conn: 1u64, stream: list.new(), p: 0u64, digest: list.new(), deadline: deadline,
+        at: 0u64))
 }
 
 fn got(at: u64, take o: Outcome) -> Obs {

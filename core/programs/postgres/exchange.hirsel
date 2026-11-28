@@ -42,7 +42,8 @@ fn start_exchange(mut rows: Rows, mut s: Session) -> Result[bool, Error] waits {
         return drain_error(mut rows, mut s, false)
     }
     s.portal_open = false
-    if receive(mut s, mut rows.row.body, b"1E", until)? == b'E' || receive(mut s, mut rows.row.body, b"tE", until)? == b'E' {
+    if receive(mut s, mut rows.row.body, b"1E", until)? == b'E' || receive(mut s, mut rows.row.body,
+        b"tE", until)? == b'E' {
         return drain_error(mut rows, mut s, false)
     }
     parameter_description(rows.row.body, rows.types)?

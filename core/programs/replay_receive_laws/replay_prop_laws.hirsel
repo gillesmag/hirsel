@@ -270,7 +270,8 @@ fn directed_ops(width: u64, floor: u64, jump: u64) -> List[Offer] {
     // Interleave a walk on context 0 with one from index zero on context 1.
     let mut long: List[Offer] = list.new()
     let mut gaps: List[u64] = list.new()
-    for g in[0u64, 1u64, 63u64, 64u64, 65u64, 100u64, 127u64, 128u64, 129u64, width - 1u64, width, width + 1u64, 9000u64, 32000u64, 70000u64] {
+    for g in[0u64, 1u64, 63u64, 64u64, 65u64, 100u64, 127u64, 128u64, 129u64, width - 1u64, width,
+        width + 1u64, 9000u64, 32000u64, 70000u64] {
         list.push(mut gaps, g)
     }
     walk(mut long, 0, top, gaps, width)
@@ -321,8 +322,10 @@ fn show_replay_case(c: ReplayCase, mut out: String) {
 
 const WIDTHS: Inline[u64, 9] =[64, 65, 100, 128, 129, 191, 192, 4095, 4096]
 
-fn replay_case(width: u64, floor: u64, jump: u64, signal: Option[u64], take estimates: List[EstimateDraw]) -> ReplayCase {
-    ReplayCase(estimates: take estimates, ops: directed_ops(width, floor, jump), width, floor, jump, signal)
+fn replay_case(width: u64, floor: u64, jump: u64, signal: Option[u64], take estimates: List[
+    EstimateDraw]) -> ReplayCase {
+    ReplayCase(estimates: take estimates, ops: directed_ops(width, floor, jump), width, floor, jump,
+        signal)
 }
 
 fn replay_case_gen() -> std.prop.Gen[ReplayCase] {
@@ -492,7 +495,8 @@ fn dtls_trace(ops: List[Offer]) -> Result[(), String] {
             return Error(miss("DTLS", "record event differs from the model", at, op))
         }
         let d = dtls.record_discards(r)
-        if d.replayed != replayed || d.tampered != tampered || d.overflow != overflow || d.malformed != 0 {
+        if d.replayed != replayed || d.tampered != tampered || d.overflow != overflow ||
+            d.malformed != 0 {
             return Error(miss("DTLS", "discard counts differ from the model", at, op))
         }
     }
@@ -544,7 +548,8 @@ fn srtp_trace(ops: List[Offer], signal: Option[u64]) -> Result[(), String] {
                 }
             }
             let ssrc = ssrc_of(2 * s)
-            let (take rtp_seal, take rtcp_seal) = result.unwrap(schedule.sealer_pair(mut send, Rtp, Rtcp, int.widen(ssrc), 0, 0))
+            let (take rtp_seal, take rtcp_seal) = result.unwrap(schedule.sealer_pair(mut send, Rtp,
+                Rtcp, int.widen(ssrc), 0, 0))
             let mut rs = take rtp_seal
             let mut cs = take rtcp_seal
             for i in sorted(take rtp_indices) {
@@ -556,7 +561,8 @@ fn srtp_trace(ops: List[Offer], signal: Option[u64]) -> Result[(), String] {
         }
     }
     let other = srtp_key("srtp_import(send)", true)
-    let mut session = result.unwrap(srtp.session_pair(take other, srtp_key("srtp_import(receive)", false), AeadAes128Gcm, SRTP_LIMITS))
+    let mut session = result.unwrap(srtp.session_pair(take other, srtp_key("srtp_import(receive)",
+        false), AeadAes128Gcm, SRTP_LIMITS))
     let mut m = model(128, 6)
     let mut f = Floors(reference: list.new(), minimum: list.new(), live: list.new())
     for _ in 0u64 .. 6 {
@@ -768,7 +774,9 @@ fn boundary() -> Result[(), String] {
     // Hand-derived receipts at the top of u64, width 4096.
     let max = 0xffffffffffffffffu64
     let mut w = result.unwrap(std.replay.window(4096))
-    let steps: Inline[(u64, std.replay.Receipt), 10] =[(max - 8192, Fresh), (max - 8191, Fresh), (max - 4096, Fresh), (max - 4097, Fresh), (max, Fresh), (max - 4095, Fresh), (max, Duplicate), (max - 4096, TooOld), (max - 4097, TooOld), (max - 4095, Duplicate)]
+    let steps: Inline[(u64, std.replay.Receipt), 10] =[(max - 8192, Fresh), (max - 8191, Fresh), (
+        max - 4096, Fresh), (max - 4097, Fresh), (max, Fresh), (max - 4095, Fresh), (max,
+        Duplicate), (max - 4096, TooOld), (max - 4097, TooOld), (max - 4095, Duplicate)]
     for (index, wanted) in steps {
         if std.replay.seen(w, index) != wanted || std.replay.mark(mut w, index) != wanted {
             return Error(string.from("a receipt near the top of u64"))

@@ -27,7 +27,8 @@ fn transcript_hash(log: Transcript, suite: schedule.Suite13) -> Bytes {
     take out
 }
 
-fn retry_transcript(mut log: Transcript, suite: schedule.Suite13, message: Bytes) -> Result[(), Error] {
+fn retry_transcript(mut log: Transcript, suite: schedule.Suite13, message: Bytes) -> Result[(),
+    Error] {
     // RFC 8446 §4.4.1 replaces ClientHello1 with synthetic message_hash.
     let first = encode_message(MESSAGE_HASH, transcript_hash(log, suite))?
     log = transcript()
@@ -36,7 +37,8 @@ fn retry_transcript(mut log: Transcript, suite: schedule.Suite13, message: Bytes
     Ok(())
 }
 
-fn derive_keys(suite: schedule.Suite13, side: schedule.Side, take key: secret.KeyShare, public: Bytes, log: Transcript) -> Result[schedule.Schedule, Error] {
+fn derive_keys(suite: schedule.Suite13, side: schedule.Side, take key: secret.KeyShare,
+    public: Bytes, log: Transcript) -> Result[schedule.Schedule, Error] {
     match schedule.tls13(Quic(suite), side, take key, public, transcript_hash(log, suite)) {
         Ok(take s) => Ok(take s),
         Error((error, take returned)) => {
@@ -49,7 +51,8 @@ fn derive_keys(suite: schedule.Suite13, side: schedule.Side, take key: secret.Ke
     }
 }
 
-fn finished(s: schedule.Schedule, of: schedule.Side, log: Transcript, suite: schedule.Suite13) -> Result[Bytes, Error] {
+fn finished(s: schedule.Schedule, of: schedule.Side, log: Transcript, suite: schedule.Suite13) ->
+    Result[Bytes, Error] {
     let hash = transcript_hash(log, suite)
     let mut proof: Bytes = list.with_capacity(list.len(hash))
     if let Error(_) = schedule.finished(s, of, hash, mut proof) {
@@ -58,7 +61,8 @@ fn finished(s: schedule.Schedule, of: schedule.Side, log: Transcript, suite: sch
     encode_message(FINISHED, proof)
 }
 
-fn verify_finished(s: schedule.Schedule, of: schedule.Side, log: Transcript, suite: schedule.Suite13, proof: Bytes) -> Result[(), Error] {
+fn verify_finished(s: schedule.Schedule, of: schedule.Side, log: Transcript,
+    suite: schedule.Suite13, proof: Bytes) -> Result[(), Error] {
     let hash = transcript_hash(log, suite)
     if list.len(proof) != list.len(hash) {
         return Error(DecodeError)

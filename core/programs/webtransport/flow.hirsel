@@ -72,7 +72,8 @@ fn release_credit(mut x: Window, n: u64, initial: u64, maximum: u64) -> Option[u
 
 fn release_bytes(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, n: u64) {
     if flow(w, i) {
-        if let Some(next) = release_credit(mut w.conns[i].sessions[k].rx.data, n, w.limits.data, h3_wire.MAX_VARINT) {
+        if let Some(next) = release_credit(mut w.conns[i].sessions[k].rx.data, n, w.limits.data,
+            h3_wire.MAX_VARINT) {
             send_credit(mut w, mut e, i, k, h3_wire.CAPSULE_WT_MAX_DATA, next)
         }
     }
@@ -83,10 +84,12 @@ fn release_stream(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, id: qui
         return
     }
     if bidi_of(id) {
-        if let Some(next) = release_credit(mut w.conns[i].sessions[k].rx.bidi, 1, w.limits.streams_bidi, MAX_STREAMS) {
+        if let Some(next) = release_credit(mut w.conns[i].sessions[k].rx.bidi, 1,
+            w.limits.streams_bidi, MAX_STREAMS) {
             send_credit(mut w, mut e, i, k, h3_wire.CAPSULE_WT_MAX_STREAMS_BIDI, next)
         }
-    } else if let Some(next) = release_credit(mut w.conns[i].sessions[k].rx.uni, 1, w.limits.streams_uni, MAX_STREAMS) {
+    } else if let Some(next) = release_credit(mut w.conns[i].sessions[k].rx.uni, 1,
+        w.limits.streams_uni, MAX_STREAMS) {
         send_credit(mut w, mut e, i, k, h3_wire.CAPSULE_WT_MAX_STREAMS_UNI, next)
     }
 }
@@ -99,7 +102,8 @@ fn flow_error(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, mut out: Li
 }
 
 /// Charge the growth in a stream's body offset, even across a gap or a reset.
-fn charge_received(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, j: u64, offset: u64, mut out: List[Event]) -> bool {
+fn charge_received(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, j: u64, offset: u64,
+    mut out: List[Event]) -> bool {
     if !flow(w, i) {
         return true
     }
@@ -120,7 +124,8 @@ fn charge_received(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, j: u64
     true
 }
 
-fn wt_readable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, id: quic.StreamId, mut out: List[Event]) {
+fn wt_readable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, id: quic.StreamId,
+    mut out: List[Event]) {
     let s = handle_of(w, i, k)
     let j = option.unwrap(stream_index(w.conns[i].sessions[k], id))
     let offset = quic.received(e, w.conns[i].handle, id)
@@ -148,7 +153,8 @@ fn finish_recv(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, j: u64, id
     settle_stream(mut w, mut e, i, k, id, true, false)
 }
 
-fn discard_readable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, j: u64, id: quic.StreamId) {
+fn discard_readable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, j: u64,
+    id: quic.StreamId) {
     let c = w.conns[i].handle
     let mut scratch: Bytes = list.with_capacity(4096)
     loop {
@@ -169,7 +175,8 @@ fn discard_readable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, j: u6
     finish_recv(mut w, mut e, i, k, j, id)
 }
 
-fn wt_reset(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, id: quic.StreamId, r: ResetInfo, mut out: List[Event]) {
+fn wt_reset(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, id: quic.StreamId, r: ResetInfo,
+    mut out: List[Event]) {
     let s = handle_of(w, i, k)
     let j = option.unwrap(stream_index(w.conns[i].sessions[k], id))
     if !charge_received(mut w, mut e, i, k, j, r.size, mut out) {
@@ -183,7 +190,8 @@ fn wt_reset(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, id: quic.Stre
         discard_readable(mut w, mut e, i, k, j, id)
         return
     }
-    list.push(mut out, Reset(s: s, stream: id, code: h3_wire.application_code_of(r.code), final_size: r.size))
+    list.push(mut out, Reset(s: s, stream: id, code: h3_wire.application_code_of(r.code),
+        final_size: r.size))
     // A zero-capacity read reports the reset once the reliable prefix has been consumed.
     let mut empty: Bytes = list.new()
     if let Error(_) = quic.read(mut e, w.conns[i].handle, id, mut empty) {
@@ -233,7 +241,8 @@ fn wake_session_writers(mut w: Endpoint, i: u64, k: u64, mut out: List[Event]) {
     }
 }
 
-fn refund_reset(mut w: Endpoint, e: quic.Endpoint, i: u64, k: u64, id: quic.StreamId, mut out: List[Event]) {
+fn refund_reset(mut w: Endpoint, e: quic.Endpoint, i: u64, k: u64, id: quic.StreamId, mut out: List[
+    Event]) {
     if !flow(w, i) {
         return
     }
@@ -249,13 +258,17 @@ fn refund_reset(mut w: Endpoint, e: quic.Endpoint, i: u64, k: u64, id: quic.Stre
 }
 
 fn flow_capsule(kind: u64) -> bool {
-    kind == h3_wire.CAPSULE_WT_MAX_DATA || kind == h3_wire.CAPSULE_WT_DATA_BLOCKED || kind == h3_wire.CAPSULE_WT_MAX_STREAMS_BIDI || kind == h3_wire.CAPSULE_WT_MAX_STREAMS_UNI || kind == h3_wire.CAPSULE_WT_STREAMS_BLOCKED_BIDI || kind == h3_wire.CAPSULE_WT_STREAMS_BLOCKED_UNI
+    kind == h3_wire.CAPSULE_WT_MAX_DATA || kind == h3_wire.CAPSULE_WT_DATA_BLOCKED || kind ==
+        h3_wire.CAPSULE_WT_MAX_STREAMS_BIDI || kind == h3_wire.CAPSULE_WT_MAX_STREAMS_UNI || kind ==
+        h3_wire.CAPSULE_WT_STREAMS_BLOCKED_BIDI || kind == h3_wire.CAPSULE_WT_STREAMS_BLOCKED_UNI
 }
 
 /// Apply a flow-control capsule. CONNECT delivers these in order, so repeated or
 /// decreasing maxima are errors (§5.6.2 and §5.6.4).
-fn apply_credit(mut w: Endpoint, i: u64, k: u64, kind: u64, value: u64, mut out: List[Event]) -> bool {
-    if kind != h3_wire.CAPSULE_WT_MAX_DATA && kind != h3_wire.CAPSULE_WT_DATA_BLOCKED && value > MAX_STREAMS {
+fn apply_credit(mut w: Endpoint, i: u64, k: u64, kind: u64, value: u64, mut out: List[Event]) ->
+    bool {
+    if kind != h3_wire.CAPSULE_WT_MAX_DATA && kind != h3_wire.CAPSULE_WT_DATA_BLOCKED && value >
+        MAX_STREAMS {
         return false
     }
     if kind == h3_wire.CAPSULE_WT_MAX_DATA {

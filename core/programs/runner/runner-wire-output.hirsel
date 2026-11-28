@@ -19,7 +19,8 @@ fn wire_units[G: send](s: WireSession[G]) -> u64 {
 fn wire_output_charge(f: Frame, reserved: bool) -> u64 {
     // Slot and V1 marks already hold the outcome reserve through handoff.
     match f {
-        Batch(_, complete, groups, done) => 24u64 + 4u64 * list.len(complete) + retained_groups_charge(groups) + (if reserved {
+        Batch(_, complete, groups, done) => 24u64 + 4u64 * list.len(complete) +
+            retained_groups_charge(groups) + (if reserved {
             0u64
         } else {
             wire_done_bytes(done)
@@ -41,27 +42,34 @@ fn wire_queued_bytes(output: List[WireOutput]) -> u64 {
     size
 }
 
-fn wire_queue_external(mut work: WireWork, c: WireConfig, take frame: Frame, check: Option[u64]) -> Result[(), std.wsock.Error] {
+fn wire_queue_external(mut work: WireWork, c: WireConfig, take frame: Frame, check: Option[u64]) ->
+    Result[(), std.wsock.Error] {
     if wire_output_size(frame) > c.socket.max_frame {
         return Error(Protocol(1009u16))
     }
-    if list.len(work.output) >= 1u64 + c.q || wire_queued_bytes(work.output) + wire_output_charge(frame, false) > c.budget {
+    if list.len(work.output) >= 1u64 + c.q || wire_queued_bytes(work.output) + wire_output_charge(
+        frame, false) > c.budget {
         return Error(Busy)
     }
-    let item = WireOutput(frame: take frame, encoded: list.new(), tapes: list.new(), marks: list.new(), generations: list.new(), external: true, check: check)
+    let item = WireOutput(frame: take frame, encoded: list.new(), tapes: list.new(),
+        marks: list.new(), generations: list.new(), external: true, check: check)
     list.push(mut work.output, take item)
     Ok(())
 }
 
-fn wire_queue(mut output: List[WireOutput], take frame: Frame, take marks: List[WireMark], take generations: List[(u32, u64)]) {
+fn wire_queue(mut output: List[WireOutput], take frame: Frame, take marks: List[WireMark],
+    take generations: List[(u32, u64)]) {
     wire_queue_checked(mut output, take frame, take marks, take generations, None)
 }
 
-fn wire_queue_checked(mut output: List[WireOutput], take frame: Frame, take marks: List[WireMark], take generations: List[(u32, u64)], check: Option[u64]) {
-    list.push(mut output, WireOutput(frame: take frame, encoded: list.new(), tapes: list.new(), marks: take marks, generations: take generations, external: false, check: check))
+fn wire_queue_checked(mut output: List[WireOutput], take frame: Frame, take marks: List[WireMark],
+    take generations: List[(u32, u64)], check: Option[u64]) {
+    list.push(mut output, WireOutput(frame: take frame, encoded: list.new(), tapes: list.new(),
+        marks: take marks, generations: take generations, external: false, check: check))
 }
 
-fn wire_refused[G: send](mut s: WireSession[G], mut work: WireWork, stream: StreamId, p: u64, take why: Refusal) -> Result[(), u16] {
+fn wire_refused[G: send](mut s: WireSession[G], mut work: WireWork, stream: StreamId, p: u64,
+    take why: Refusal) -> Result[(), u16] {
     if s.refusals >= 1u64 + s.config.q {
         return Error(1008u16)
     }
@@ -71,19 +79,23 @@ fn wire_refused[G: send](mut s: WireSession[G], mut work: WireWork, stream: Stre
     let mut marks: List[WireMark] = list.new()
     list.push(mut marks, V1)
     let version = s.last
-    wire_queue(mut work.output, Batch(version, list.new(), list.new(), take done), take marks, list.new())
+    wire_queue(mut work.output, Batch(version, list.new(), list.new(), take done), take marks,
+        list.new())
     Ok(())
 }
 
-fn wire_row[G: send](mut s: WireSession[G], mut work: WireWork, key: Bytes, stream: StreamId, p: u64, version: u64, take outcome: Outcome) {
+fn wire_row[G: send](mut s: WireSession[G], mut work: WireWork, key: Bytes, stream: StreamId,
+    p: u64, version: u64, take outcome: Outcome) {
     let mut done: List[Done] = list.new()
     list.push(mut done, Done(stream: stream, p: p, outcome: take outcome))
     let mut marks: List[WireMark] = list.new()
     list.push(mut marks, Unit(clone(key)))
-    wire_queue(mut work.output, Batch(version, list.new(), list.new(), take done), take marks, list.new())
+    wire_queue(mut work.output, Batch(version, list.new(), list.new(), take done), take marks,
+        list.new())
 }
 
-fn wire_reset[G: send](mut s: WireSession[G], mut output: List[WireOutput], version: u64) -> Result[(), u16] {
+fn wire_reset[G: send](mut s: WireSession[G], mut output: List[WireOutput], version: u64) -> Result[
+    (), u16] {
     if s.reset_seen {
         return Error(1008u16)
     }
@@ -91,7 +103,8 @@ fn wire_reset[G: send](mut s: WireSession[G], mut output: List[WireOutput], vers
     wire_reset_rows(mut s, mut output, version, list.new(), list.new())
 }
 
-fn wire_reset_rows[G: send](mut s: WireSession[G], mut output: List[WireOutput], version: u64, take latest_done: List[Done], take latest_marks: List[WireMark]) -> Result[(), u16] {
+fn wire_reset_rows[G: send](mut s: WireSession[G], mut output: List[WireOutput], version: u64,
+    take latest_done: List[Done], take latest_marks: List[WireMark]) -> Result[(), u16] {
     let mut done: List[Done] = list.new()
     let mut marks: List[WireMark] = list.new()
     let all = replace(mut output, list.new())
@@ -173,7 +186,9 @@ fn wire_current_output(active: List[(u32, u64)], take output: WireOutput) -> Opt
 fn wire_supersede(mut output: List[WireOutput], replacing: List[(u32, u64)]) {
     let mut kept = 0u64
     for index in 0u64 .. list.len(output) {
-        let empty = WireOutput(frame: Reset(0u64, list.new()), encoded: list.new(), tapes: list.new(), marks: list.new(), generations: list.new(), external: false, check: None)
+        let empty = WireOutput(frame: Reset(0u64, list.new()), encoded: list.new(),
+            tapes: list.new(), marks: list.new(), generations: list.new(), external: false,
+            check: None)
         let queued = list.set(mut output, index, take empty)
         if let Some(take current) = wire_superseded(take queued, replacing) {
             let _ = list.set(mut output, kept, take current)
@@ -209,10 +224,13 @@ fn wire_superseded(take output: WireOutput, replacing: List[(u32, u64)]) -> Opti
     filter_output_groups(take next, gone, false)
 }
 
-fn wire_prune_output[G: send](mut s: WireSession[G], mut output: List[WireOutput], retired: Option[u32]) {
+fn wire_prune_output[G: send](mut s: WireSession[G], mut output: List[WireOutput], retired: Option[
+    u32]) {
     let mut kept = 0u64
     for index in 0u64 .. list.len(output) {
-        let empty = WireOutput(frame: Reset(0u64, list.new()), encoded: list.new(), tapes: list.new(), marks: list.new(), generations: list.new(), external: false, check: None)
+        let empty = WireOutput(frame: Reset(0u64, list.new()), encoded: list.new(),
+            tapes: list.new(), marks: list.new(), generations: list.new(), external: false,
+            check: None)
         let queued = list.set(mut output, index, take empty)
         if !queued.external {
             if let Ended(sub, _) = queued.frame {
@@ -244,7 +262,8 @@ fn wire_take_output[G: send](s: WireSession[G], mut work: WireWork) -> Result[Op
             break take current
         }
     }
-    let WireOutput(frame: take pending_frame, encoded: take packed_done, tapes: take tapes, marks: take marks, check: check, ..) = take selected
+    let WireOutput(frame: take pending_frame, encoded: take packed_done, tapes: take tapes,
+        marks: take marks, check: check, ..) = take selected
     let f = if work.splice {
         work.packing = take tapes
         work.encoded = take packed_done
@@ -305,7 +324,8 @@ fn wire_sent[G: send](mut s: WireSession[G], mut work: WireWork) {
     }
 }
 
-fn wire_update[G: send](mut s: WireSession[G], mut work: WireWork, take upd: Update) -> Result[(), u16] {
+fn wire_update[G: send](mut s: WireSession[G], mut work: WireWork, take upd: Update) -> Result[(),
+    u16] {
     let mut completed: List[u64] = list.new()
     let result = wire_stage_update(mut s, mut work.output, mut completed, work.drain, take upd)
     for id in completed {
@@ -314,7 +334,9 @@ fn wire_update[G: send](mut s: WireSession[G], mut work: WireWork, take upd: Upd
     result
 }
 
-fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput], mut completed: List[u64], drain: Option[Latest[Option[DrainWindow]]], take upd: Update) -> Result[(), u16] {
+fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput],
+    mut completed: List[u64], drain: Option[Latest[Option[DrainWindow]]], take upd: Update) ->
+    Result[(), u16] {
     let Update(version: at, content: take content, outcomes: take answers) = take upd
     let mut done: List[Done] = list.new()
     let mut marks: List[WireMark] = list.new()
@@ -322,9 +344,11 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
     let pack = none(content) && all_encoded(answers)
     for take answer in answers {
         if pack {
-            wire_encoded_answer(mut s, mut completed, drain, take answer, mut packed_rows, mut marks)?
+            wire_encoded_answer(mut s, mut completed, drain, take answer, mut packed_rows,
+                mut marks)?
         } else {
-            wire_answer(mut s, mut completed, drain, unpack_delivery(take answer), mut done, mut marks)?
+            wire_answer(mut s, mut completed, drain, unpack_delivery(take answer), mut done,
+                mut marks)?
         }
     }
     let current = match content {
@@ -359,10 +383,12 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
                 if !reset.read_failed {
                     s.reset_seen = true
                 }
-                return wire_reset_rows(mut s, mut output, version, staged_done(take done, take packed_rows), take marks)
+                return wire_reset_rows(mut s, mut output, version, staged_done(take done,
+                    take packed_rows), take marks)
             },
             Content(take owed) => {
-                let OweContent(generations: take stamps, complete: take complete, groups: take groups, ended: take stopped, ..) = take owed
+                let OweContent(generations: take stamps, complete: take complete,
+                    groups: take groups, ended: take stopped, ..) = take owed
                 s.completes += list.len(complete)
                 generations = take stamps
                 let _ = wire_drop_stale(mut generations, s.subs)
@@ -390,10 +416,12 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
                 return Error(1008u16)
             }
             s.reset_seen = true
-            return wire_reset_rows(mut s, mut output, version, staged_done(take done, take packed_rows), take marks)
+            return wire_reset_rows(mut s, mut output, version, staged_done(take done,
+                take packed_rows), take marks)
         }
         for sub in live_complete {
-            wire_end(mut s, mut output, sub, Refused(Budget(Room(requested: requested, available: allowance))))
+            wire_end(mut s, mut output, sub, Refused(Budget(Room(requested: requested,
+                available: allowance))))
         }
         live_complete = list.new()
         live_groups = list.new()
@@ -408,8 +436,10 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
         }
         wire_supersede(mut output, replacing)
     }
-    if list.len(live_groups) != 0u64 || list.len(live_complete) != 0u64 || list.len(done) != 0u64 || list.len(packed_rows) != 0u64 {
-        let charge = 24u64 + 4u64 * list.len(live_complete) + cached_charge(live_groups) + (if list.len(marks) != 0u64 {
+    if list.len(live_groups) != 0u64 || list.len(live_complete) != 0u64 || list.len(done) != 0u64 ||
+        list.len(packed_rows) != 0u64 {
+        let charge = 24u64 + 4u64 * list.len(live_complete) + cached_charge(live_groups) +
+            (if list.len(marks) != 0u64 {
             0u64
         } else {
             wire_done_bytes(done)
@@ -421,7 +451,8 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
                     return Error(1008u16)
                 }
                 s.reset_seen = true
-                return wire_reset_rows(mut s, mut output, version, staged_done(take done, take packed_rows), take marks)
+                return wire_reset_rows(mut s, mut output, version, staged_done(take done,
+                    take packed_rows), take marks)
             }
         }
         let check = if list.len(live_groups) != 0u64 || list.len(live_complete) != 0u64 {
@@ -430,7 +461,9 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
             None
         }
         let frame: Frame = Batch(version, take live_complete, list.new(), take done)
-        list.push(mut output, WireOutput(frame: take frame, encoded: take packed_rows, tapes: take live_groups, marks: take marks, generations: take generations, external: false, check: check))
+        list.push(mut output, WireOutput(frame: take frame, encoded: take packed_rows,
+            tapes: take live_groups, marks: take marks, generations: take generations,
+            external: false, check: check))
     }
     for take e in ended {
         let TerminalUpdate(sub, generation, version: checked_at, outcome: take why) = take e
@@ -442,7 +475,9 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
     Ok(())
 }
 
-fn wire_answer[G: send](mut s: WireSession[G], mut completed: List[u64], drain: Option[Latest[Option[DrainWindow]]], told: KeyedDone, mut done: List[Done], mut marks: List[WireMark]) -> Result[(), u16] {
+fn wire_answer[G: send](mut s: WireSession[G], mut completed: List[u64], drain: Option[Latest[
+    Option[DrainWindow]]], told: KeyedDone, mut done: List[Done], mut marks: List[WireMark]) ->
+    Result[(), u16] {
     if wire_cut_at(drain, s.clock) {
         return Ok(())
     }

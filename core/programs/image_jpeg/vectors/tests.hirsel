@@ -9,7 +9,8 @@ fn buffer(size: u64) -> Bytes {
 }
 
 fn limits(max_header_bytes: u64) -> image_core.image.Limits {
-    image_core.image.Limits(max_bytes: 1048576, max_header_bytes: max_header_bytes, max_pixels: 1000000, max_frames: 1, max_steps: 16777472)
+    image_core.image.Limits(max_bytes: 1048576, max_header_bytes: max_header_bytes,
+        max_pixels: 1000000, max_frames: 1, max_steps: 16777472)
 }
 
 fn dimensions(mut decoder: image_jpeg.Decoder) -> image_core.image.Size waits {
@@ -21,17 +22,20 @@ fn dimensions(mut decoder: image_jpeg.Decoder) -> image_core.image.Size waits {
     fail("decoder header made no progress")
 }
 
-fn check_decode(f: Foreign[image_jpeg.Jpeg], take input: Bytes, expected: Bytes, eighths: u32, window: u32) waits {
+fn check_decode(f: Foreign[image_jpeg.Jpeg], take input: Bytes, expected: Bytes, eighths: u32,
+    window: u32) waits {
     let source = result.unwrap(image_jpeg.probe(input, limits(131072)))
     let target = if eighths == 8 {
         source
     } else {
-        image_core.image.Size(width: ((source.width * eighths + 7) / 8) / 2, height: ((source.height * eighths + 7) / 8) / 2)
+        image_core.image.Size(width: ((source.width * eighths + 7) / 8) / 2,
+            height: ((source.height * eighths + 7) / 8) / 2)
     }
     if image_jpeg.shrink_eighths(source, target) != eighths {
         fail("wrong DCT scale")
     }
-    let mut decoder = result.unwrap(image_jpeg.decoder(f, take input, target, limits(131072), 2097152))
+    let mut decoder = result.unwrap(image_jpeg.decoder(f, take input, target, limits(131072),
+        2097152))
     let size = dimensions(mut decoder)
     let width: u32 = list.word_be(expected, 0)
     let height: u32 = list.word_be(expected, 4)
@@ -55,7 +59,8 @@ fn check_decode(f: Foreign[image_jpeg.Jpeg], take input: Bytes, expected: Bytes,
                 if window > 16 && n != window && at + count != list.len(expected) {
                     fail("helper returned before filling its output window")
                 }
-                if n == 0 || n > window || at + count > list.len(expected) || list.slice(rgb, 0, count) != list.slice(expected, at, at + count) {
+                if n == 0 || n > window || at + count > list.len(expected) || list.slice(rgb, 0,
+                    count) != list.slice(expected, at, at + count) {
                     fail("decoded RGB differs from libjpeg")
                 }
                 at += count
@@ -65,7 +70,8 @@ fn check_decode(f: Foreign[image_jpeg.Jpeg], take input: Bytes, expected: Bytes,
     fail("decoder did not finish")
 }
 
-fn check_encode(f: Foreign[image_jpeg.Jpeg], rgb: Bytes, expected: Bytes, size: image_core.image.Size, mode: u32, window: u64) waits {
+fn check_encode(f: Foreign[image_jpeg.Jpeg], rgb: Bytes, expected: Bytes,
+    size: image_core.image.Size, mode: u32, window: u64) waits {
     let sampling: image_jpeg.Sampling = if mode % 2 == 0 {
         S444
     } else {
@@ -76,7 +82,8 @@ fn check_encode(f: Foreign[image_jpeg.Jpeg], rgb: Bytes, expected: Bytes, size: 
     } else {
         Progressive
     }
-    let mut encoder = result.unwrap(image_jpeg.encoder(f, size, 95, sampling, coding, 2097152, buffer(524288)))
+    let mut encoder = result.unwrap(image_jpeg.encoder(f, size, 95, sampling, coding, 2097152,
+        buffer(524288)))
     let stride: u64 = int.widen(3 * size.width)
     let mut at = 0u64
     for _ in 0u64 .. 4096 {
@@ -104,7 +111,8 @@ fn check_encode(f: Foreign[image_jpeg.Jpeg], rgb: Bytes, expected: Bytes, size: 
 }
 
 fn check_limits(f: Foreign[image_jpeg.Jpeg], take input: Bytes, big_app: Bytes) {
-    let bomb: Bytes = b"\xff\xd8\xff\xc0\x00\x0b\x08\xc3\x50\xc3\x50\x01\x01\x11\x00\xff\xda\x00\x02"
+    let bomb: Bytes =
+        b"\xff\xd8\xff\xc0\x00\x0b\x08\xc3\x50\xc3\x50\x01\x01\x11\x00\xff\xda\x00\x02"
     let size = image_core.image.Size(width: 800, height: 600)
     if let Error(Limit) = image_jpeg.probe(bomb, limits(131072)) {
         ()
@@ -167,6 +175,7 @@ fn libjpeg_vectors(f: Foreign[image_jpeg.Jpeg], dir: Dir) -> Result[(), ()] wait
         string.push(mut name, ".jpg")
         check_encode(f, rgb, load(dir, name), size, int.narrow(mode), 16)
     }
-    check_encode(f, load(dir, "wide.rgb"), load(dir, "wide.jpg"), image_core.image.Size(width: 2048, height: 37), 0, 37)
+    check_encode(f, load(dir, "wide.rgb"), load(dir, "wide.jpg"), image_core.image.Size(width: 2048,
+        height: 37), 0, 37)
     Ok(())
 }

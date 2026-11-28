@@ -1,6 +1,7 @@
 // STORE §12.2: the live client's transport. The store never asks which
 // company runs the endpoint; conditional writes are checked at genesis.
-pub fn history_check_endpoint(mut client: std.object.Client, deadline: u64) -> Result[(), types.Failure] waits {
+pub fn history_check_endpoint(mut client: std.object.Client, deadline: u64) -> Result[(),
+    types.Failure] waits {
     if std.object.simulated(client) {
         return Ok(())
     }
@@ -21,19 +22,24 @@ pub fn history_check_endpoint(mut client: std.object.Client, deadline: u64) -> R
     Ok(())
 }
 
-pub fn history_check_namespace(capture: HistoryCapture, client: std.object.Client) -> Result[(), types.Failure] {
+pub fn history_check_namespace(capture: HistoryCapture, client: std.object.Client) -> Result[(),
+    types.Failure] {
     manifest.disk_allocation(scoped fn() -> Result[(), types.Failure] {
         let live_bytes = std.object.bucket_config(client)
-        if capture.config.place.bucket != live_bytes.bucket || capture.config.place.prefix != live_bytes.prefix {
+        if capture.config.place.bucket != live_bytes.bucket || capture.config.place.prefix !=
+            live_bytes.prefix {
             return Error(Foreign)
         }
         Ok(())
     })
 }
 
-pub fn history_probe_head(mut client: std.object.Client, cached_tag: std.object.ETag, mut scratch: Bytes, deadline: u64) -> Result[Option[(HistoryCapture, std.object.ETag)], types.Failure] waits {
+pub fn history_probe_head(mut client: std.object.Client, cached_tag: std.object.ETag,
+    mut scratch: Bytes, deadline: u64) -> Result[Option[(HistoryCapture, std.object.ETag)],
+    types.Failure] waits {
     list.clear(mut scratch)
-    let (take outcome, take body) = std.object.fetch_if_changed(mut client, "head", cached_tag, replace(mut scratch, list.new()), deadline)
+    let (take outcome, take body) = std.object.fetch_if_changed(mut client, "head", cached_tag,
+        replace(mut scratch, list.new()), deadline)
     scratch = take body
     match take outcome {
         Ok(None) => Ok(None),
@@ -50,9 +56,12 @@ pub fn history_probe_head(mut client: std.object.Client, cached_tag: std.object.
     }
 }
 
-pub fn history_probe_head_attach(mut client: std.object.Client, cached_tag: std.object.ETag, mut scratch: Bytes, deadline: u64) -> Result[Option[(HistoryCapture, std.object.ETag)], types.Failure] waits {
+pub fn history_probe_head_attach(mut client: std.object.Client, cached_tag: std.object.ETag,
+    mut scratch: Bytes, deadline: u64) -> Result[Option[(HistoryCapture, std.object.ETag)],
+    types.Failure] waits {
     list.clear(mut scratch)
-    let (take outcome, take body) = std.object.fetch_if_changed(mut client, "head", cached_tag, replace(mut scratch, list.new()), deadline)
+    let (take outcome, take body) = std.object.fetch_if_changed(mut client, "head", cached_tag,
+        replace(mut scratch, list.new()), deadline)
     scratch = take body
     match take outcome {
         Ok(None) => Ok(None),

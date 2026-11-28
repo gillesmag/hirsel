@@ -53,16 +53,19 @@ fn parity_arm(take wired: fixture.Fixture, clock: Clock, reports: Receiver[u64])
 
 pub fn law_local_dial_parity(clock: Clock, random: Random, tasks: Tasks, net: Net) -> bool waits {
     let (socket_report, socket_reports): (Sender[u64], Receiver[u64]) = channel.new(16u64)
-    let socketed = result.unwrap(fixture.start(probe_settings(clock, random, tasks, net, socket_report, false), 5000u64))
+    let socketed = result.unwrap(fixture.start(probe_settings(clock, random, tasks, net,
+        socket_report, false), 5000u64))
     let over_tcp = parity_arm(take socketed, clock, socket_reports)
     let (dial_report, dial_reports): (Sender[u64], Receiver[u64]) = channel.new(16u64)
-    let dialed = result.unwrap(fixture.start_dialed(probe_settings(clock, random, tasks, net, dial_report, false), 5000u64))
+    let dialed = result.unwrap(fixture.start_dialed(probe_settings(clock, random, tasks, net,
+        dial_report, false), 5000u64))
     let over_dial = parity_arm(take dialed, clock, dial_reports)
     over_tcp && over_dial
 }
 
 @test
-fn test_local_dial_parity(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), ()] waits {
+fn test_local_dial_parity(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
+    ()] waits {
     if law_local_dial_parity(clock, random, tasks, net) {
         Ok(())
     } else {

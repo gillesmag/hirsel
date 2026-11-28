@@ -38,7 +38,7 @@ pub fn datagram_prefix(d: Datagram, payload_len: u64) -> Result[Option[DatagramP
     if list.len(d.properties) != 0 {
         return Ok(None)
     }
-    let mut p = DatagramPrefix(data:[0; 64], len: 0, copy_capacity: 0)
+    let mut p = DatagramPrefix(data: [0; 64], len: 0, copy_capacity: 0)
     prefix_vi64(mut p, flags)
     prefix_vi64(mut p, d.alias)
     prefix_vi64(mut p, d.group)

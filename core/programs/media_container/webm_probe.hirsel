@@ -44,7 +44,8 @@ fn webm_error[T](take value: Result[T, Error]) -> Result[T, ProbeError] {
     }
 }
 
-fn read_exact(at: u64, n: u64, read: scoped fn(u64, u64) -> Result[Bytes, ProbeError] waits) -> Result[Bytes, ProbeError] waits {
+fn read_exact(at: u64, n: u64, read: scoped fn(u64, u64) -> Result[Bytes, ProbeError] waits) ->
+    Result[Bytes, ProbeError] waits {
     let raw = read(at, n)?
     if list.len(raw) != n {
         return Error(ProbeReadFailed)
@@ -52,7 +53,8 @@ fn read_exact(at: u64, n: u64, read: scoped fn(u64, u64) -> Result[Bytes, ProbeE
     Ok(take raw)
 }
 
-fn read_vint_prefix(at: u64, end: u64, max_width: u64, mut header: Bytes, read: scoped fn(u64, u64) -> Result[Bytes, ProbeError] waits) -> Result[u64, ProbeError] waits {
+fn read_vint_prefix(at: u64, end: u64, max_width: u64, mut header: Bytes, read: scoped fn(u64,
+    u64) -> Result[Bytes, ProbeError] waits) -> Result[u64, ProbeError] waits {
     if at >= end {
         return Error(ProbeFraming(Truncated))
     }
@@ -77,7 +79,8 @@ fn read_vint_prefix(at: u64, end: u64, max_width: u64, mut header: Bytes, read: 
     Ok(width)
 }
 
-fn sparse_element(at: u64, end: u64, read: scoped fn(u64, u64) -> Result[Bytes, ProbeError] waits) -> Result[Element, ProbeError] waits {
+fn sparse_element(at: u64, end: u64, read: scoped fn(u64, u64) -> Result[Bytes,
+    ProbeError] waits) -> Result[Element, ProbeError] waits {
     let mut header: Bytes = list.with_capacity(12)
     let id = read_vint_prefix(at, end, 4, mut header, read)?
     let _ = read_vint_prefix(at + id, end, 8, mut header, read)?
@@ -111,7 +114,8 @@ fn webm_duration(input: Bytes, info: Element) -> Result[Option[f64], ProbeError]
     Ok(duration)
 }
 
-fn read_probe_tracks(input: Bytes, tracks: Element, limit: u64) -> Result[List[ProbeTrack], ProbeError] {
+fn read_probe_tracks(input: Bytes, tracks: Element, limit: u64) -> Result[List[ProbeTrack],
+    ProbeError] {
     let mut found: List[ProbeTrack] = list.new()
     let mut ids: Map[u64, bool] = map.new()
     let mut at = tracks.body
@@ -139,7 +143,8 @@ fn read_probe_tracks(input: Bytes, tracks: Element, limit: u64) -> Result[List[P
                 return Error(ProbeFraming(InvalidTrack))
             }
             map.insert(mut ids, info.number, true)
-            list.push(mut found, ProbeTrack(track: info, codec: take codec, private_data: take config))
+            list.push(mut found, ProbeTrack(track: info, codec: take codec,
+                private_data: take config))
         }
         at = e.next
     }
@@ -149,7 +154,8 @@ fn read_probe_tracks(input: Bytes, tracks: Element, limit: u64) -> Result[List[P
     Ok(take found)
 }
 
-fn segment_metadata(e: Element, mut remaining: u64, read: scoped fn(u64, u64) -> Result[Bytes, ProbeError] waits) -> Result[Bytes, ProbeError] waits {
+fn segment_metadata(e: Element, mut remaining: u64, read: scoped fn(u64, u64) -> Result[Bytes,
+    ProbeError] waits) -> Result[Bytes, ProbeError] waits {
     let n = e.next - e.body
     if n > remaining || !e.known_size {
         return Error(ProbeLimit)
@@ -175,7 +181,8 @@ fn find_cluster(clusters: List[ElementRange], at: u64) -> Result[ElementRange, P
     Error(ProbeFraming(InvalidElement))
 }
 
-fn cue_position(input: Bytes, e: Element, base: u64, time: u64, clusters: List[ElementRange]) -> Result[Cue, ProbeError] {
+fn cue_position(input: Bytes, e: Element, base: u64, time: u64, clusters: List[ElementRange]) ->
+    Result[Cue, ProbeError] {
     let mut cursor = e.body
     let mut track = 0u64
     let mut position: Option[u64] = None
@@ -209,10 +216,12 @@ fn cue_position(input: Bytes, e: Element, base: u64, time: u64, clusters: List[E
     if track == 0 {
         return Error(ProbeFraming(InvalidElement))
     }
-    Ok(Cue(time: time, track: track, cluster_start: start, cluster_end: span.end, relative_position: relative))
+    Ok(Cue(time: time, track: track, cluster_start: start, cluster_end: span.end,
+        relative_position: relative))
 }
 
-fn read_cues(input: Bytes, segment_base: u64, clusters: List[ElementRange]) -> Result[List[Cue], ProbeError] {
+fn read_cues(input: Bytes, segment_base: u64, clusters: List[ElementRange]) -> Result[List[Cue],
+    ProbeError] {
     let mut cues: List[Cue] = list.new()
     let limit = list.len(input)
     let mut at = 0u64
@@ -254,14 +263,16 @@ fn read_cues(input: Bytes, segment_base: u64, clusters: List[ElementRange]) -> R
 
 // Scans Segment and element headers, Info, Tracks and Cues. Cluster bodies
 // remain unread. Unknown-size Clusters have no sparse skip and are refused.
-pub fn video_probe(file_size: u64, limits: ProbeLimits, read: scoped fn(u64, u64) -> Result[Bytes, ProbeError] waits) -> Result[WebmProbe, ProbeError] waits {
+pub fn video_probe(file_size: u64, limits: ProbeLimits, read: scoped fn(u64, u64) -> Result[Bytes,
+    ProbeError] waits) -> Result[WebmProbe, ProbeError] waits {
     let ebml = sparse_element(0, file_size, read)?
     if ebml.id != 0x1a45dfa3 || !ebml.known_size {
         return Error(ProbeFraming(InvalidElement))
     }
     let mut remaining = limits.metadata_bytes
     let header = segment_metadata(ebml, mut remaining, read)?
-    webm_error(doctype(header, Element(id: ebml.id, body: 0, next: list.len(header), known_size: true)))?
+    webm_error(doctype(header, Element(id: ebml.id, body: 0, next: list.len(header),
+        known_size: true)))?
     let segment = sparse_element(ebml.next, file_size, read)?
     if segment.id != SEGMENT {
         return Error(ProbeFraming(InvalidElement))
@@ -320,7 +331,8 @@ pub fn video_probe(file_size: u64, limits: ProbeLimits, read: scoped fn(u64, u64
         Some(take raw) => read_cues(raw, segment.body, clusters)?,
         None => list.new(),
     }
-    Ok(WebmProbe(info: WebmInfo(file_size: file_size, timestamp_scale: scale, duration_ticks: duration), tracks: take found, cues: take cues))
+    Ok(WebmProbe(info: WebmInfo(file_size: file_size, timestamp_scale: scale,
+        duration_ticks: duration), tracks: take found, cues: take cues))
 }
 
 pub fn probe_info(probe: WebmProbe) -> WebmInfo {
@@ -331,7 +343,8 @@ pub fn probe_tracks(probe: WebmProbe) -> u64 {
     list.len(probe.tracks)
 }
 
-pub fn probe_track(probe: WebmProbe, index: u64, receive: scoped fn(TrackInfo, Bytes, Bytes)) -> Result[(), ProbeError] {
+pub fn probe_track(probe: WebmProbe, index: u64, receive: scoped fn(TrackInfo, Bytes, Bytes)) ->
+    Result[(), ProbeError] {
     if index >= list.len(probe.tracks) {
         return Error(ProbeFraming(InvalidTrack))
     }
@@ -346,7 +359,8 @@ pub fn probe_cues(probe: WebmProbe, receive: scoped fn(Cue)) {
     }
 }
 
-fn sparse_block(group: Element, read: scoped fn(u64, u64) -> Result[Bytes, ProbeError] waits) -> Result[Option[Element], ProbeError] waits {
+fn sparse_block(group: Element, read: scoped fn(u64, u64) -> Result[Bytes, ProbeError] waits) ->
+    Result[Option[Element], ProbeError] waits {
     let mut at = group.body
     let mut block: Option[Element] = None
     let mut reference = false
@@ -372,7 +386,8 @@ fn sparse_block(group: Element, read: scoped fn(u64, u64) -> Result[Bytes, Probe
     }
 }
 
-fn cue_payload(cue: Cue, block: Element, base: i64, max_bytes: u64, read: scoped fn(u64, u64) -> Result[Bytes, ProbeError] waits) -> Result[Option[Bytes], ProbeError] waits {
+fn cue_payload(cue: Cue, block: Element, base: i64, max_bytes: u64, read: scoped fn(u64, u64) ->
+    Result[Bytes, ProbeError] waits) -> Result[Option[Bytes], ProbeError] waits {
     let mut track: Bytes = list.with_capacity(8)
     let width = read_vint_prefix(block.body, block.next, 8, mut track, read)?
     let id = webm_error(read_vint(track, 0, width, 8))?
@@ -388,7 +403,8 @@ fn cue_payload(cue: Cue, block: Element, base: i64, max_bytes: u64, read: scoped
     }
     let flags = prefix[2]
     let timestamp: u64 = int.truncate(time)
-    if id.value != cue.track || time < 0 || timestamp != cue.time || (block.id == SIMPLE_BLOCK && (flags & 128) == 0) || (flags & 8) != 0 {
+    if id.value != cue.track || time < 0 || timestamp != cue.time || (block.id == SIMPLE_BLOCK &&
+        (flags & 128) == 0) || (flags & 8) != 0 {
         return Ok(None)
     }
     if (flags & 0x76) != 0 || (block.id == BLOCK && (flags & 0x81) != 0) {
@@ -407,7 +423,8 @@ fn cue_payload(cue: Cue, block: Element, base: i64, max_bytes: u64, read: scoped
 
 /// Reads the visible, unlaced keyframe identified by a Cue. A Cue with no
 /// relative position uses block headers and timestamps to locate its frame.
-pub fn read_cue(cue: Cue, max_bytes: u64, read: scoped fn(u64, u64) -> Result[Bytes, ProbeError] waits) -> Result[Bytes, ProbeError] waits {
+pub fn read_cue(cue: Cue, max_bytes: u64, read: scoped fn(u64, u64) -> Result[Bytes,
+    ProbeError] waits) -> Result[Bytes, ProbeError] waits {
     let cluster = sparse_element(cue.cluster_start, cue.cluster_end, read)?
     if cluster.id != CLUSTER || !cluster.known_size || cluster.next != cue.cluster_end {
         return Error(ProbeFraming(InvalidElement))
@@ -439,7 +456,8 @@ pub fn read_cue(cue: Cue, max_bytes: u64, read: scoped fn(u64, u64) -> Result[By
                 return Error(ProbeFraming(InvalidElement))
             }
             base = Some(ticks)
-        } else if (at == limit || limit == cluster.next) && (e.id == SIMPLE_BLOCK || e.id == GROUP) {
+        } else if (at == limit || limit == cluster.next) && (e.id == SIMPLE_BLOCK || e.id ==
+            GROUP) {
             let Some(ticks) = base else {
                 return Error(ProbeFraming(InvalidElement))
             }

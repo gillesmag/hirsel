@@ -1,12 +1,14 @@
 pub type Route[S: send]: shareable + send {
-    handler: fn(http.Request, Region, mut http.Responder, S) -> Result[http.Outcome, http.HandlerError] waits,
+    handler: fn(http.Request, Region, mut http.Responder, S) -> Result[http.Outcome,
+        http.HandlerError] waits,
     body_max: Option[u64],
     upgrade_bytes: Option[u64],
     stream_bytes: Option[u64],
     steps: Option[u64]
 }
 
-pub fn raw[S: send](handler: fn(http.Request, Region, mut http.Responder, S) -> Result[http.Outcome, http.HandlerError] waits) -> Route[S] {
+pub fn raw[S: send](handler: fn(http.Request, Region, mut http.Responder, S) -> Result[http.Outcome,
+    http.HandlerError] waits) -> Route[S] {
     Route(handler, body_max: None, upgrade_bytes: None, stream_bytes: None, steps: None)
 }
 
@@ -128,12 +130,14 @@ fn parse(pattern: String) -> Result[Pattern, AddError] {
     Ok(Pattern(pieces: take pieces, tail: take tail))
 }
 
-pub fn add[S: send](mut b: Builder[S], method: String, pattern: String, take route: Route[S]) -> Result[(), AddError] {
+pub fn add[S: send](mut b: Builder[S], method: String, pattern: String, take route: Route[S]) ->
+    Result[(), AddError] {
     add_tagged(mut b, method, pattern, 0u64, take route)
 }
 
 /// Adds a route with an application tag read from the matched Request.
-pub fn add_tagged[S: send](mut b: Builder[S], method: String, pattern: String, tag: u64, take route: Route[S]) -> Result[(), AddError] {
+pub fn add_tagged[S: send](mut b: Builder[S], method: String, pattern: String, tag: u64,
+    take route: Route[S]) -> Result[(), AddError] {
     add_with_finish(mut b, method, pattern, tag, take route, None)
 }
 
@@ -144,7 +148,8 @@ pub fn clear_tags[S: send](mut b: Builder[S]) {
     }
 }
 
-pub fn add_with_finish[S: send](mut b: Builder[S], method: String, pattern: String, tag: u64, take route: Route[S], finished: Option[fn(S)]) -> Result[(), AddError] {
+pub fn add_with_finish[S: send](mut b: Builder[S], method: String, pattern: String, tag: u64,
+    take route: Route[S], finished: Option[fn(S)]) -> Result[(), AddError] {
     let raw_bytes = string.as_bytes(method)
     if list.len(raw_bytes) == 0 {
         return Error(InvalidMethod)
@@ -154,7 +159,8 @@ pub fn add_with_finish[S: send](mut b: Builder[S], method: String, pattern: Stri
             return Error(InvalidMethod)
         }
     }
-    let entry = Entry(method: string.from(method), pattern: parse(pattern)?, route: take route, tag: tag, finished: finished)
+    let entry = Entry(method: string.from(method), pattern: parse(pattern)?, route: take route,
+        tag: tag, finished: finished)
     list.push(mut b.entries, take entry)
     Ok(())
 }
@@ -264,7 +270,8 @@ pub fn build[S: send](take b: Builder[S]) -> Result[Router[S], RouteConflict] {
     let Builder(entries: take entries) = take b
     for i in 0u64 .. list.len(entries) {
         for j in 0u64 .. i {
-            if entries[i].method == entries[j].method && relationship(entries[i].pattern, entries[j].pattern) == Conflict {
+            if entries[i].method == entries[j].method && relationship(entries[i].pattern,
+                entries[j].pattern) == Conflict {
                 return Error(RouteConflict())
             }
         }
@@ -274,7 +281,8 @@ pub fn build[S: send](take b: Builder[S]) -> Result[Router[S], RouteConflict] {
         let entry = view entries[i]
         let method = string.into_bytes(string.from(entry.method))
         let first = MethodRoutes(literals: map.new(), parameters: list.new())
-        map.update_or_insert(mut methods, take method, take first, scoped fn(mut routes: MethodRoutes) {
+        map.update_or_insert(mut methods, take method, take first, scoped fn(
+            mut routes: MethodRoutes) {
             if let Some(take path) = literal_path(entry.pattern) {
                 map.insert(mut routes.literals, take path, i)
             } else {
@@ -308,7 +316,8 @@ fn matches(p: Pattern, path: List[String]) -> bool {
     true
 }
 
-pub fn select[S: send](r: Router[S], method: Bytes, path: List[String]) -> Option[View[Entry[S]]] in r {
+pub fn select[S: send](r: Router[S], method: Bytes, path: List[String]) -> Option[View[Entry[
+    S]]] in r {
     if let Some(entry) = select_method(r, method, path) {
         return Some(entry)
     }
@@ -318,7 +327,8 @@ pub fn select[S: send](r: Router[S], method: Bytes, path: List[String]) -> Optio
     None
 }
 
-fn select_method[S: send](r: Router[S], method: Bytes, path: List[String]) -> Option[View[Entry[S]]] in r {
+fn select_method[S: send](r: Router[S], method: Bytes, path: List[String]) -> Option[View[Entry[
+    S]]] in r {
     let Some(routes) = map.get(r.methods, method) else {
         return None
     }
@@ -329,7 +339,8 @@ fn select_method[S: send](r: Router[S], method: Bytes, path: List[String]) -> Op
     let mut selected = end
     for i in routes.parameters {
         let p = view r.entries[i].pattern
-        if matches(p, path) && (selected == end || relationship(p, r.entries[selected].pattern) == LeftSpecific) {
+        if matches(p, path) && (selected == end || relationship(p, r.entries[selected].pattern) ==
+            LeftSpecific) {
             selected = i
         }
     }

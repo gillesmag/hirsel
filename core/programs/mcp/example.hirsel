@@ -1,6 +1,7 @@
 @test
 fn read_tool_catalog() -> Result[(), ()] {
-    let wire = "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"resultType\":\"complete\",\"tools\":[{\"name\":\"echo\",\"inputSchema\":{\"type\":\"object\"}}]}}"
+    let wire =
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"resultType\":\"complete\",\"tools\":[{\"name\":\"echo\",\"inputSchema\":{\"type\":\"object\"}}]}}"
     let Reply(id, take body) = rpc.incoming(wire)? else {
         return Error(())
     }
@@ -10,7 +11,8 @@ fn read_tool_catalog() -> Result[(), ()] {
     let Ok(listed) = metadata.tools(body) else {
         return Error(())
     }
-    if list.len(listed.tools) != 1 || list.len(listed.rejected) != 0 || metadata.tool_name(listed.tools[0]) != "echo" {
+    if list.len(listed.tools) != 1 || list.len(listed.rejected) != 0 || metadata.tool_name(
+        listed.tools[0]) != "echo" {
         fail("expected the catalog's echo tool")
     }
     Ok(())

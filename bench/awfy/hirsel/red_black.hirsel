@@ -14,7 +14,7 @@ pub type Tree[K: plain, V: plain] {
 
 pub fn new[K: plain, V: plain]() -> Result[Tree[K, V], Capacity] {
     let mut links: List[Links] = list.new()
-    list.push(mut links, Links(children:[0, 0], parent: 0, red: false))
+    list.push(mut links, Links(children: [0, 0], parent: 0, red: false))
     Ok(Tree(root: 0, links: take links, entries: list.new()))
 }
 
@@ -48,7 +48,8 @@ pub fn entry[K: plain, V: plain](tree: Tree[K, V], index: u64) -> (K, V) {
     copy tree.entries[index - 1]
 }
 
-pub fn find[K: plain, V: plain](tree: Tree[K, V], key: K, compare: scoped fn(K, K) -> Order) -> u64 {
+pub fn find[K: plain, V: plain](tree: Tree[K, V], key: K, compare: scoped fn(K, K) -> Order) ->
+    u64 {
     let mut node = tree.root
     while node != 0 {
         let (stored, _) = entry(tree, node)
@@ -124,7 +125,8 @@ fn balance_insert(mut links: List[Links], mut root: u64, inserted: u64) {
     links[root].red = false
 }
 
-pub fn put[K: plain, V: plain](mut tree: Tree[K, V], key: K, value: V, compare: scoped fn(K, K) -> Order) -> Result[Option[V], Capacity] {
+pub fn put[K: plain, V: plain](mut tree: Tree[K, V], key: K, value: V, compare: scoped fn(K, K) ->
+    Order) -> Result[Option[V], Capacity] {
     let mut node = tree.root
     let mut parent = 0u64
     let mut side = 0u64
@@ -149,7 +151,7 @@ pub fn put[K: plain, V: plain](mut tree: Tree[K, V], key: K, value: V, compare: 
     list.reserve(mut tree.entries, 1)
     list.reserve(mut tree.links, 1)
     list.push(mut tree.entries, (key, copy value))
-    list.push(mut tree.links, Links(children:[0, 0], parent: parent, red: true))
+    list.push(mut tree.links, Links(children: [0, 0], parent: parent, red: true))
     if parent == 0 {
         tree.root = index
     } else {

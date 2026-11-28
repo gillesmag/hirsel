@@ -48,8 +48,10 @@ fn bucket_stream_claim_admission(c: Clock, r: Random, tasks: Tasks) -> Result[()
     // B's hold and PUT 4 B's abandon. Each is held at the service until the
     // law's release GET, so the law reads the held row between them.
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(2)
-    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(reg), from: 3, count: 1, until: Requested("GET", "q4-release", 1), then: Apply))
-    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(reg), from: 4, count: 1, until: Requested("GET", "q4-abandon", 1), then: Apply))
+    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(reg), from: 3, count: 1,
+        until: Requested("GET", "q4-release", 1), then: Apply))
+    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(reg), from: 4, count: 1,
+        until: Requested("GET", "q4-abandon", 1), then: Apply))
     let s = bucket_law_sim_holds(tasks, c, 89, None, list.new(), take holds, std.sim.world.plan(89))
     let outcome = stream_q4_run(s, tasks, r, reg)
     let report = bucket_law_report(take s)
@@ -83,7 +85,8 @@ fn bucket_stream_claim_admission(c: Clock, r: Random, tasks: Tasks) -> Result[()
     let Some(final) = map.get(report.objects, reg) else {
         fail("L90-Q4: `reg` is gone")
     }
-    let body = failure_result_from_rep(manifest.stream_register_decode(final.data, host_stream_id_to_rep(stream_law_sid()), 0))?
+    let body = failure_result_from_rep(manifest.stream_register_decode(final.data,
+        host_stream_id_to_rep(stream_law_sid()), 0))?
     for row in body.rows {
         if row.abandoned || row.token == store_key_to_rep(token) {
             fail("L90-Q4: B's Abandoned row outlived A's unhold")
@@ -93,16 +96,20 @@ fn bucket_stream_claim_admission(c: Clock, r: Random, tasks: Tasks) -> Result[()
 }
 
 // The rows of `reg` as the service holds them now.
-fn stream_q4_rows(s: BucketSim, tasks: Tasks, reg: String) -> Result[List[format.RegRow], Error] waits {
+fn stream_q4_rows(s: BucketSim, tasks: Tasks, reg: String) -> Result[List[format.RegRow],
+    Error] waits {
     let mut client = stream_service_client(s, tasks, 98, "", "us-east-1")?
     let mut raw: Bytes = list.with_capacity(256)
-    let _ = failure_result_from_rep(history.history_fetch(mut client, reg, mut raw, std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)))?
-    let mut body = failure_result_from_rep(manifest.stream_register_decode(raw, host_stream_id_to_rep(stream_law_sid()), 0))?
+    let _ = failure_result_from_rep(history.history_fetch(mut client, reg, mut raw,
+        std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)))?
+    let mut body = failure_result_from_rep(manifest.stream_register_decode(raw,
+        host_stream_id_to_rep(stream_law_sid()), 0))?
     Ok(replace(mut body.rows, list.new()))
 }
 
 // The one row of `reg` carrying B's hold, by its state.
-fn stream_q4_one(rows: List[format.RegRow], abandoned: bool, take why: String) -> Result[StoreId, Error] {
+fn stream_q4_one(rows: List[format.RegRow], abandoned: bool, take why: String) -> Result[StoreId,
+    Error] {
     if list.len(rows) != 1 || rows[0].abandoned != abandoned {
         fail(take why)
     }
@@ -110,22 +117,27 @@ fn stream_q4_one(rows: List[format.RegRow], abandoned: bool, take why: String) -
     Ok(store_key_from_rep(row.token))
 }
 
-fn stream_q4_run(s: BucketSim, tasks: Tasks, r: Random, reg: String) -> Result[StoreId, Error] waits {
+fn stream_q4_run(s: BucketSim, tasks: Tasks, r: Random, reg: String) -> Result[StoreId,
+    Error] waits {
     let plan = stream_service_plan(4)
     let mut service = stream_service_start(s, tasks, s.time, r, plan)?
     // X is made standalone with its table declared, since a schema seal is a
     // cut and an attached Place does not cut; A then attaches it (§12.11.5,
     // "No ATTACH").
     let client_x = stream_service_client(s, tasks, 84, "p1/", "us-east-1")?
-    let mut made = open_authority(tasks, object_authority(take client_x, "bucket", BUCKET_LAW_OP_MS), s.time, r, bucket_order_options(true)) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut made = open_authority(tasks, object_authority(take client_x, "bucket",
+        BUCKET_LAW_OP_MS), s.time, r, bucket_order_options(true)) ?=> |Refusal(error: take problem,
+        ..)| take problem
     let _ = bucket_law_rows_table(mut made)?
     close(take made)?
     let slot_a = journal_slot(mut service)?
     let client_a = stream_service_client(s, tasks, 85, "p1/", "us-east-1")?
-    let attached_a = streamed(object_authority(take client_a, "bucket", BUCKET_LAW_OP_MS), take slot_a)?
+    let attached_a = streamed(object_authority(take client_a, "bucket", BUCKET_LAW_OP_MS),
+        take slot_a)?
     let mut options = bucket_order_options(true)
     options.head_poll_ms = 1000
-    let mut a = open_authority(tasks, take attached_a, s.time, r, options) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut a = open_authority(tasks, take attached_a, s.time, r, options) ?=> |Refusal(
+        error: take problem, ..)| take problem
     stream_service_marker(s, tasks, string.from("q4-start"))?
     // n = 3: rows 1 and 2 are n - 2 and n - 1, and one row's charge is
     // r1 - r0, so B's limit holds n - 1 with half a row to spare.
@@ -134,7 +146,8 @@ fn stream_q4_run(s: BucketSim, tasks: Tasks, r: Random, reg: String) -> Result[S
     bucket_law_commit(mut a, 2)?
     let r1 = a.accounting.resident
     let slot_b = journal_slot(mut service)?
-    let claimant = Q4Claimant(endpoint: s.endpoint, clock: s.time, tasks, r, slot: take slot_b, limit: r1 + (r1 - r0) / 2)
+    let claimant = Q4Claimant(endpoint: s.endpoint, clock: s.time, tasks, r, slot: take slot_b,
+        limit: r1 + (r1 - r0) / 2)
     let running = task.spawn(tasks, bytes 33554432, take claimant, stream_q4_claim)
     // B has pre-scanned and sent its hold; A acks n before the hold applies.
     result.unwrap(std.sim.s3.requested(s.endpoint, "PUT", reg, 3))
@@ -142,13 +155,15 @@ fn stream_q4_run(s: BucketSim, tasks: Tasks, r: Random, reg: String) -> Result[S
     stream_service_marker(s, tasks, string.from("q4-release"))?
     // B's hold has applied and its abandon waits at the service.
     result.unwrap(std.sim.s3.requested(s.endpoint, "PUT", reg, 4))
-    let held = stream_q4_one(stream_q4_rows(s, tasks, reg)?, false, string.from("L90-Q4: `reg` does not hold B's one Held row before its abandon"))?
+    let held = stream_q4_one(stream_q4_rows(s, tasks, reg)?, false, string.from(
+        "L90-Q4: `reg` does not hold B's one Held row before its abandon"))?
     stream_service_marker(s, tasks, string.from("q4-abandon"))?
     match task.join(take running) {
         Ok(take ended) => ended?,
         Error(_) => fail("L90-Q4: B's task failed"),
     }
-    let abandoned = stream_q4_one(stream_q4_rows(s, tasks, reg)?, true, string.from("L90-Q4: B's row is not the one Abandoned row after B fails"))?
+    let abandoned = stream_q4_one(stream_q4_rows(s, tasks, reg)?, true, string.from(
+        "L90-Q4: B's row is not the one Abandoned row after B fails"))?
     if abandoned != held {
         fail("L90-Q4: B abandoned a token other than the one it held")
     }
@@ -158,10 +173,12 @@ fn stream_q4_run(s: BucketSim, tasks: Tasks, r: Random, reg: String) -> Result[S
     close(take a)?
     let slot_c = journal_slot(mut service)?
     let client_c = stream_service_client(s, tasks, 87, "p1/", "us-east-1")?
-    let attached_c = streamed(object_authority(take client_c, "bucket", BUCKET_LAW_OP_MS), take slot_c)?
+    let attached_c = streamed(object_authority(take client_c, "bucket", BUCKET_LAW_OP_MS),
+        take slot_c)?
     let mut options_c = bucket_order_options(false)
     options_c.head_poll_ms = 1000
-    let mut later = open_authority(tasks, take attached_c, s.time, r, options_c) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut later = open_authority(tasks, take attached_c, s.time, r, options_c) ?=> |Refusal(
+        error: take problem, ..)| take problem
     if bucket_law_rows(mut later)? != 4 {
         fail("L90-Q4: a later claimant does not read X through n + 1")
     }
@@ -179,7 +196,8 @@ fn bucket_stream_set_prefix_listing(c: Clock, r: Random, tasks: Tasks) -> Result
     let s = bucket_law_sim_holds(tasks, c, 93, None, list.new(), list.new(), std.sim.world.plan(93))
     let mut client = stream_service_client(s, tasks, 93, "p1/", "us-east-1")?
     let due = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
-    let (stored, _) = std.object.store(mut client, "one", string.into_bytes(string.from("payload")), due)
+    let (stored, _) = std.object.store(mut client, "one", string.into_bytes(string.from("payload")),
+        due)
     let _ = stored ?=> |problem| Remote(problem)
     let old = std.object.set_prefix(mut client, string.from("p1/o"))
     let mut found: List[std.object.Entry] = list.with_capacity(2)
@@ -194,21 +212,27 @@ fn bucket_stream_set_prefix_listing(c: Clock, r: Random, tasks: Tasks) -> Result
 }
 
 @test
-fn bucket_stream_claim_reuses_grant_after_conflict(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn bucket_stream_claim_reuses_grant_after_conflict(c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let reg_key = stream_service_key(string.from("reg"))
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(2)
-    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from("p1/head"), from: 5, count: 1, until: Requested("GET", "conflict-release", 1), then: Apply))
-    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from(reg_key), from: 5, count: 1, until: Requested("GET", "retry-release", 1), then: Apply))
-    let sim = bucket_law_sim_holds(tasks, c, 3267, None, list.new(), take holds, std.sim.world.plan(3267))
+    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from("p1/head"), from: 5,
+        count: 1, until: Requested("GET", "conflict-release", 1), then: Apply))
+    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from(reg_key), from: 5,
+        count: 1, until: Requested("GET", "retry-release", 1), then: Apply))
+    let sim = bucket_law_sim_holds(tasks, c, 3267, None, list.new(), take holds, std.sim.world.plan(
+        3267))
     let mut service = stream_unhold_service(sim, tasks, r, 4)?
     stream_unhold_make_place(sim, tasks, r)?
     let mut incumbent = stream_unhold_open_attached(sim, tasks, r, mut service, 85)?
     bucket_law_commit(mut incumbent, 1)?
     let slot = journal_slot(mut service)?
-    let job = UnholdClaimant(endpoint: sim.endpoint, clock: sim.time, tasks, r, slot: take slot, seed: 241, expect_rows: Some(1), close_after: true)
+    let job = UnholdClaimant(endpoint: sim.endpoint, clock: sim.time, tasks, r, slot: take slot,
+        seed: 241, expect_rows: Some(1), close_after: true)
     let challenger = task.spawn(tasks, bytes 33554432, take job, stream_unhold_claim_task)
     result.unwrap(std.sim.s3.requested(sim.endpoint, "PUT", "p1/head", 5))
-    let token = stream_q4_one(stream_q4_rows(sim, tasks, reg_key)?, false, string.from("the first claim did not have a Held token"))?
+    let token = stream_q4_one(stream_q4_rows(sim, tasks, reg_key)?, false, string.from(
+        "the first claim did not have a Held token"))?
     stream_claim_advance_same_pair(sim, tasks)?
     stream_service_marker(sim, tasks, string.from("conflict-release"))?
     result.unwrap(std.sim.s3.requested(sim.endpoint, "PUT", reg_key, 5))
@@ -245,7 +269,8 @@ fn stream_claim_advance_same_pair(sim: BucketSim, tasks: Tasks) -> Result[(), Er
     let due = std.object.deadline_after_ms(client, UNHOLD_OP_MS)
     let mut witness: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
     let tag = history.history_fetch_head(mut client, mut witness, due) ?=> |problem| Remote(problem)
-    let (take observed, take previous) = failure_result_from_rep(history.history_decode_head_attach(witness))?
+    let (take observed, take previous) = failure_result_from_rep(history.history_decode_head_attach(
+        witness))?
     let Some(take attach) = take previous else {
         fail("the incumbent was not attached")
     }
@@ -253,8 +278,10 @@ fn stream_claim_advance_same_pair(sim: BucketSim, tasks: Tasks) -> Result[(), Er
     advanced.settles += 1
     let authority_end = failure_result_from_rep(history.history_authority_end(witness))?
     let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
-    let candidate = failure_result_from_rep(history.prepare_register_head(mut raw, observed.head, list.slice(witness, 240, authority_end), Some(take advanced)))?
-    if let RegisterClaimApplied(_) = history.write_prepared_register(mut client, Match(tag), take candidate, mut raw, mut witness, due) {
+    let candidate = failure_result_from_rep(history.prepare_register_head(mut raw, observed.head,
+        list.slice(witness, 240, authority_end), Some(take advanced)))?
+    if let RegisterClaimApplied(_) = history.write_prepared_register(mut client, Match(tag),
+        take candidate, mut raw, mut witness, due) {
         Ok(())
     } else {
         fail("the incumbent's same-pair head write did not apply")

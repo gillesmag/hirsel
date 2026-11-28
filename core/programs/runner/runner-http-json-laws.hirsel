@@ -30,7 +30,8 @@ fn http_law_json_plan[T: codec](ca: std.codec.Codec[T]) -> std.json.JsonPlan {
     result.unwrap(std.json.prepare_schema(result.unwrap(std.codec.describe(ca)), Strict))
 }
 
-fn http_law_round_trip(c: Clock, plan: std.json.JsonPlan, input: String, binary: Bytes, canonical: Bytes) waits {
+fn http_law_round_trip(c: Clock, plan: std.json.JsonPlan, input: String, binary: Bytes,
+    canonical: Bytes) waits {
     let from_input = result.unwrap(std.json.wire_bytes(plan, input))
     if from_input != binary {
         fail("L12 decoded bytes differ from the hand-derived bytes")
@@ -49,14 +50,25 @@ fn http_law_round_trip(c: Clock, plan: std.json.JsonPlan, input: String, binary:
 fn test_l12(c: Clock) -> Result[(), ()] waits {
     let one: std.codec.Codec[HttpLawArg] = std.codec.of()
     let corpus = http_law_json_plan(one)
-    http_law_round_trip(c, corpus, "{\"request\":\"Unit\"}", b"\x00\x00\x00\x00", b"{\"request\":\"Unit\"}")
-    http_law_round_trip(c, corpus, "{\"request\":{\"Collections\":[\"AP8=\",[1,256],[[\"9\",null],[\"-0\",null],[\"2\",null]]]}}", b"\x02\x00\x00\x00\x02\x00\x00\x00\x00\xff\x02\x00\x00\x00\x01\x00\x00\x01\x03\x00\x00\x00\x01\x00\x00\x009\x02\x00\x00\x00-0\x01\x00\x00\x002", b"{\"request\":{\"Collections\":[\"AP8=\",[1,256],[[\"9\",null],[\"-0\",null],[\"2\",null]]]}}")
-    http_law_round_trip(c, corpus, "{\"request\":{\"Optional\":null}}", b"\x03\x00\x00\x00\x00\x00\x00\x00", b"{\"request\":{\"Optional\":null}}")
-    http_law_round_trip(c, corpus, "{\"request\":{\"ResultValue\":{\"error\":\"x\"}}}", b"\x04\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00x", b"{\"request\":{\"ResultValue\":{\"error\":\"x\"}}}")
-    http_law_round_trip(c, corpus, "{\"request\":{\"Validated\":9}}", b"\x05\x00\x00\x00\x09", b"{\"request\":{\"Validated\":9}}")
+    http_law_round_trip(c, corpus, "{\"request\":\"Unit\"}", b"\x00\x00\x00\x00",
+        b"{\"request\":\"Unit\"}")
+    http_law_round_trip(c, corpus,
+        "{\"request\":{\"Collections\":[\"AP8=\",[1,256],[[\"9\",null],[\"-0\",null],[\"2\",null]]]}}",
+        b"\x02\x00\x00\x00\x02\x00\x00\x00\x00\xff\x02\x00\x00\x00\x01\x00\x00\x01\x03\x00\x00\x00\x01\x00\x00\x009\x02\x00\x00\x00-0\x01\x00\x00\x002",
+        b"{\"request\":{\"Collections\":[\"AP8=\",[1,256],[[\"9\",null],[\"-0\",null],[\"2\",null]]]}}")
+    http_law_round_trip(c, corpus, "{\"request\":{\"Optional\":null}}",
+        b"\x03\x00\x00\x00\x00\x00\x00\x00", b"{\"request\":{\"Optional\":null}}")
+    http_law_round_trip(c, corpus, "{\"request\":{\"ResultValue\":{\"error\":\"x\"}}}",
+        b"\x04\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00x",
+        b"{\"request\":{\"ResultValue\":{\"error\":\"x\"}}}")
+    http_law_round_trip(c, corpus, "{\"request\":{\"Validated\":9}}", b"\x05\x00\x00\x00\x09",
+        b"{\"request\":{\"Validated\":9}}")
     let scalars: std.codec.Codec[HttpLawScalars] = std.codec.of()
     let scalar_plan = http_law_json_plan(scalars)
-    http_law_round_trip(c, scalar_plan, "{\"text\":\"h\\u00e9\",\"double\":\"NaN\",\"single\":-0,\"h\":\"-4\",\"g\":-3,\"f\":-2,\"e\":-1,\"d\":\"9007199254740993\",\"c\":305419896,\"b\":4660,\"a\":255,\"scalar\":\"\\u03bb\",\"flag\":true,\"unit\":null}", b"\x01\xbb\x03\x00\x00\xff\x34\x12\x78\x56\x34\x12\x01\x00\x00\x00\x00\x00\x20\x00\xff\xfe\xff\xfd\xff\xff\xff\xfc\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x80\x00\x00\x00\x00\x00\x00\xf8\x7f\x03\x00\x00\x00h\xc3\xa9", b"{\"unit\":null,\"flag\":true,\"scalar\":\"\xce\xbb\",\"a\":255,\"b\":4660,\"c\":305419896,\"d\":\"9007199254740993\",\"e\":-1,\"f\":-2,\"g\":-3,\"h\":\"-4\",\"single\":-0,\"double\":\"NaN\",\"text\":\"h\xc3\xa9\"}")
+    http_law_round_trip(c, scalar_plan,
+        "{\"text\":\"h\\u00e9\",\"double\":\"NaN\",\"single\":-0,\"h\":\"-4\",\"g\":-3,\"f\":-2,\"e\":-1,\"d\":\"9007199254740993\",\"c\":305419896,\"b\":4660,\"a\":255,\"scalar\":\"\\u03bb\",\"flag\":true,\"unit\":null}",
+        b"\x01\xbb\x03\x00\x00\xff\x34\x12\x78\x56\x34\x12\x01\x00\x00\x00\x00\x00\x20\x00\xff\xfe\xff\xfd\xff\xff\xff\xfc\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x80\x00\x00\x00\x00\x00\x00\xf8\x7f\x03\x00\x00\x00h\xc3\xa9",
+        b"{\"unit\":null,\"flag\":true,\"scalar\":\"\xce\xbb\",\"a\":255,\"b\":4660,\"c\":305419896,\"d\":\"9007199254740993\",\"e\":-1,\"f\":-2,\"g\":-3,\"h\":\"-4\",\"single\":-0,\"double\":\"NaN\",\"text\":\"h\xc3\xa9\"}")
     let f32_codec: std.codec.Codec[f32] = std.codec.of()
     let f32_plan = http_law_json_plan(f32_codec)
     // The decimal is just above the f32 midpoint. Rounding to f64 first
@@ -102,7 +114,8 @@ type HttpLawEmptyMap: codec {
 
 type HttpLawBlank: codec {}
 
-type HttpLawLongVariant: codec = VeryLongVariantNameDeliberatelyLongerThanItsFourByteCodecTag(HttpLawLeaf) | StopHere
+type HttpLawLongVariant: codec = VeryLongVariantNameDeliberatelyLongerThanItsFourByteCodecTag(
+    HttpLawLeaf) | StopHere
 
 type HttpLawLeaf: codec {
     empty: HttpLawBlank,
@@ -113,14 +126,18 @@ fn http_law_unit[A: codec](take _arg: A) -> Result[(), Capacity] {
     Ok(())
 }
 
-fn http_law_check_shape[A: codec](definition: StaticFn[fn(take A) -> Result[(), Capacity]], field: String, expected: u8) {
+fn http_law_check_shape[A: codec](definition: StaticFn[fn(take A) -> Result[(), Capacity]],
+    field: String, expected: u8) {
     let mut r: Registry[(), ()] = registry()
     result.unwrap(compute(mut r, definition, 65536u64, DEFAULT_STEPS))
     let k = http_law_key(r.t.exported[0u64])
     let mut inputs: List[FieldSource] = list.with_capacity(1u64)
     list.push(mut inputs, FieldSource(field: string.from(field), source: Body))
-    let binding = HttpBinding(op: "check", method: Post, path: "/check", entry: take k, fields: take inputs, mode: Read, ok_status: 200u16, error_status: 422u16, body_max: 65536u64, arg_max: 65536u64, deadline_ms: 1000u64, steps: DEFAULT_STEPS)
-    if let Error(InvalidBinding(BindError(check: Shape(_, issue), ..))) = bind(mut r, take binding) {
+    let binding = HttpBinding(op: "check", method: Post, path: "/check", entry: take k,
+        fields: take inputs, mode: Read, ok_status: 200u16, error_status: 422u16,
+        body_max: 65536u64, arg_max: 65536u64, deadline_ms: 1000u64, steps: DEFAULT_STEPS)
+    if let Error(InvalidBinding(BindError(check: Shape(_, issue), ..))) = bind(mut r,
+        take binding) {
         if issue == expected {
             return
         }
@@ -138,10 +155,14 @@ fn http_law_within_bound(c: Clock, plan: std.json.JsonPlan, binary: Bytes) waits
 
 @test
 fn test_l13(c: Clock) -> Result[(), ()] waits {
-    let nested_option: StaticFn[fn(take HttpLawDoubleOption) -> Result[(), Capacity]] = code.describe(http_law_unit)
-    let tuple_value: StaticFn[fn(take HttpLawTupleField) -> Result[(), Capacity]] = code.describe(http_law_unit)
-    let empty_items: StaticFn[fn(take HttpLawEmptyList) -> Result[(), Capacity]] = code.describe(http_law_unit)
-    let empty_pairs: StaticFn[fn(take HttpLawEmptyMap) -> Result[(), Capacity]] = code.describe(http_law_unit)
+    let nested_option: StaticFn[fn(take HttpLawDoubleOption) -> Result[(), Capacity]] =
+        code.describe(http_law_unit)
+    let tuple_value: StaticFn[fn(take HttpLawTupleField) -> Result[(), Capacity]] = code.describe(
+        http_law_unit)
+    let empty_items: StaticFn[fn(take HttpLawEmptyList) -> Result[(), Capacity]] = code.describe(
+        http_law_unit)
+    let empty_pairs: StaticFn[fn(take HttpLawEmptyMap) -> Result[(), Capacity]] = code.describe(
+        http_law_unit)
     http_law_check_shape(nested_option, "nested", 2u8)
     http_law_check_shape(tuple_value, "pair", 1u8)
     http_law_check_shape(empty_items, "entries", 3u8)
@@ -152,13 +173,15 @@ fn test_l13(c: Clock) -> Result[(), ()] waits {
     broken.op = "duplicate"
     broken.path = "/duplicate"
     list.push(mut broken.fields, FieldSource(field: "request", source: Query))
-    if let Error(InvalidBinding(BindError(check: Fields, ..))) = bind(mut registered, take broken) {} else {
+    if let Error(InvalidBinding(BindError(check: Fields, ..))) = bind(mut registered,
+        take broken) {} else {
         fail("L13 accepted multiple sources for one field")
     }
     let blank: std.codec.Codec[HttpLawBlank] = std.codec.of()
     http_law_within_bound(c, http_law_json_plan(blank), b"")
     let map_of_unit: std.codec.Codec[Map[String, ()]] = std.codec.of()
-    http_law_within_bound(c, http_law_json_plan(map_of_unit), b"\x02\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00x")
+    http_law_within_bound(c, http_law_json_plan(map_of_unit),
+        b"\x02\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00x")
     let recursive: std.codec.Codec[HttpLawLongVariant] = std.codec.of()
     let plan = http_law_json_plan(recursive)
     let mut binary: Bytes = list.new()
@@ -217,7 +240,8 @@ fn http_law_key_projection(c: Clock) waits {
     }
     list.clear(mut canonical)
     result.unwrap(canonical_http_key(other_key, other_codec, other, mut canonical))
-    if http_law_emit(c, http_law_json_plan(other_codec), canonical).payload != b"{\"partition\":9}" {
+    if http_law_emit(c, http_law_json_plan(other_codec), canonical).payload !=
+        b"{\"partition\":9}" {
         fail("L13 lost the partition field name")
     }
     let ordered_schema = result.unwrap(std.codec.key_schema(first_key))
@@ -225,10 +249,15 @@ fn http_law_key_projection(c: Clock) waits {
         fail("L13 ordered schemas differ")
     }
     let mut declared: List[SlotSchema] = list.with_capacity(1u64)
-    list.push(mut declared, SlotSchema(name: "key", kind: Table(), key: take ordered_schema, key_json: result.unwrap(std.codec.schema(first_codec)), value: b"\x03\x00\x00\x00\x00\x00"))
+    list.push(mut declared, SlotSchema(name: "key", kind: Table(), key: take ordered_schema,
+        key_json: result.unwrap(std.codec.schema(first_codec)), value: b"\x03\x00\x00\x00\x00\x00"))
     let mut exports: List[Exported] = list.with_capacity(1u64)
-    list.push(mut exports, Exported(described: Described(kind: Query, identity: b"key-schema", args: list.new(), result: list.new()), args_fp: 0u64, result_fp: 0u64, revision: list.new(), slots: take declared, value: list.new()))
-    let mut description = Describe(digest: list.new(), target: "", n_place: 65536u64, revision: b"11111111111111111111111111111111", exported: take exports, tables: list.new(), bindings: list.new())
+    list.push(mut exports, Exported(described: Described(kind: Query, identity: b"key-schema",
+        args: list.new(), result: list.new()), args_fp: 0u64, result_fp: 0u64, revision: list.new(),
+        slots: take declared, value: list.new()))
+    let mut description = Describe(digest: list.new(), target: "", n_place: 65536u64,
+        revision: b"11111111111111111111111111111111", exported: take exports, tables: list.new(),
+        bindings: list.new())
     let original_digest = result.unwrap(identity_digest(description))
     description.exported[0u64].slots[0u64].key_json = result.unwrap(std.codec.schema(other_codec))
     if original_digest == result.unwrap(identity_digest(description)) {
@@ -237,7 +266,8 @@ fn http_law_key_projection(c: Clock) waits {
     let display_key: std.codec.Key[HttpDisplayKey] = std.codec.key_of()
     let display_codec: std.codec.Codec[HttpDisplayKey] = std.codec.of()
     let mut ordered: Bytes = list.new()
-    std.codec.encode_key(display_key, HttpDisplayKey(sort: "ignored", label: "displayed"), mut ordered)
+    std.codec.encode_key(display_key, HttpDisplayKey(sort: "ignored", label: "displayed"),
+        mut ordered)
     list.clear(mut canonical)
     result.unwrap(canonical_http_key(display_key, display_codec, ordered, mut canonical))
     if http_law_emit(c, http_law_json_plan(display_codec), canonical).payload != b"\"displayed\"" {

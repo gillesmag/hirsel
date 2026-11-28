@@ -5,7 +5,9 @@
 // When the registered group is cold (no running serving child), the host answers
 // `BackupOfflineAnswer(g.store)` so the CLI backs up the stopped store directly.
 fn empty_vol() -> Vol {
-    Vol(run: None, cut: None, count: 0u64, retry_at: None, failing: false, failed_before_ready: None, last: string.new(), reprobe: false, cause: None, deposed: None, prep: None, admit: None, backup: None)
+    Vol(run: None, cut: None, count: 0u64, retry_at: None, failing: false,
+        failed_before_ready: None, last: string.new(), reprobe: false, cause: None, deposed: None,
+        prep: None, admit: None, backup: None)
 }
 
 // The volatile state of one group, by value: read it, change it, put it back.
@@ -71,15 +73,18 @@ fn backup_ask(mut h: Host, conn: u64, name: String, mut out: List[launcher.Reque
             let seq = h.next_backup
             h.next_backup += 1u64
             let a = launcher.Attempt(hi: 1u64, lo: seq)
-            set_backup(mut h, name, Some(BackupWait(conn: conn, incarnation: g.incarnation, gen: gen, attempt: a)))
-            list.push(mut out, Command(child_of(name, g.incarnation, gen), HostBackup(attempt_bytes(a))))
+            set_backup(mut h, name, Some(BackupWait(conn: conn, incarnation: g.incarnation,
+                gen: gen, attempt: a)))
+            list.push(mut out, Command(child_of(name, g.incarnation, gen), HostBackup(attempt_bytes(
+                a))))
         },
         Some(_) => refuse(mut h, conn, BusyClass, "the group's serving place is starting"),
         None => say(mut h, conn, BackupOfflineAnswer(string.from(g.store)), true),
     }
 }
 
-fn backup_placed(mut h: Host, name: String, incarnation: u64, gen: u64, reply: runner.HostReply) -> bool {
+fn backup_placed(mut h: Host, name: String, incarnation: u64, gen: u64, reply: runner.HostReply) ->
+    bool {
     let Some(b) = backup_of(h, name) else {
         return false
     }
@@ -90,7 +95,8 @@ fn backup_placed(mut h: Host, name: String, incarnation: u64, gen: u64, reply: r
         PlaceBackedUp(hi, lo, head, export) => {
             set_backup(mut h, name, None)
             if export_name(export) {
-                say(mut h, b.conn, BackupAnswer(group_of(name, incarnation), hi, lo, head, string.from(export)), true)
+                say(mut h, b.conn, BackupAnswer(group_of(name, incarnation), hi, lo, head,
+                    string.from(export)), true)
             } else {
                 refuse(mut h, b.conn, StoreClass, "backup: an invalid export name")
             }

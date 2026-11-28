@@ -89,7 +89,8 @@ fn csim_fail(st: CsimState, what: String) -> String {
         }
     }
     csim_show_evidence(st.ev, mut text)
-    string.push(mut text, "; replay: hirsel test core/programs/store --libraries core --exact store@1/store/test_store_crash_sim --seed <sim seed>")
+    string.push(mut text,
+        "; replay: hirsel test core/programs/store --libraries core --exact store@1/store/test_store_crash_sim --seed <sim seed>")
     take text
 }
 
@@ -168,7 +169,8 @@ fn csim_record(mut st: CsimState, take w: CsimWorld) {
 // An error from a step. Under an active fault it makes the step's effect
 // uncertain: its world (if any) stays possible and the driver crashes.
 // Otherwise it fails the law.
-fn csim_error(mut st: CsimState, what: String, e: Error, take maybe: Option[CsimWorld]) -> Result[CsimNext, String] {
+fn csim_error(mut st: CsimState, what: String, e: Error, take maybe: Option[CsimWorld]) -> Result[
+    CsimNext, String] {
     csim_drain(mut st)
     if !csim_excused(st.ev, e) {
         let mut text = string.from(what)
@@ -200,7 +202,8 @@ fn csim_read_error(mut st: CsimState, what: String, bad: CsimRead) -> Result[Csi
 }
 
 // (b): every head, fork, pin and held Snapshot reads its reference rows.
-fn csim_check_views(db: Db, rows: Table[u64, Bytes], mut st: CsimState) -> Result[CsimNext, String] waits {
+fn csim_check_views(db: Db, rows: Table[u64, Bytes], mut st: CsimState) -> Result[CsimNext,
+    String] waits {
     let expected = csim_last(st.history)
     let seen = match csim_observe(db, rows) {
         Ok(take w) => take w,
@@ -217,7 +220,8 @@ fn csim_check_views(db: Db, rows: Table[u64, Bytes], mut st: CsimState) -> Resul
         st.stats[18] += 1
         match csim_read(db, rows, st.held[i].snap) {
             Ok(got) => if !csim_rows_equal(got, st.held[i].rows) {
-                let mut text = string.from("(b) a held Snapshot no longer reads what it captured: store ")
+                let mut text = string.from(
+                    "(b) a held Snapshot no longer reads what it captured: store ")
                 csim_show_rows(got, mut text)
                 string.push(mut text, " reference ")
                 csim_show_rows(st.held[i].rows, mut text)
@@ -231,7 +235,8 @@ fn csim_check_views(db: Db, rows: Table[u64, Bytes], mut st: CsimState) -> Resul
 
 // (a): the reopened store is one allowed world of the history.
 // `mark` is how many journal receipts were drained before the open.
-fn csim_recovered(db: Db, rows: Table[u64, Bytes], mut st: CsimState, mark: u64) -> Result[bool, String] waits {
+fn csim_recovered(db: Db, rows: Table[u64, Bytes], mut st: CsimState, mark: u64) -> Result[bool,
+    String] waits {
     let after_cut = replace(mut st.cut, false)
     let observed = csim_observe(db, rows)
     csim_drain(mut st)
@@ -318,9 +323,11 @@ type CsimTx {
     edits: List[(u64, Option[u8])]
 }
 
-fn csim_commit(mut db: Db, b: Branch, rows: Table[u64, Bytes], edits: List[(u64, Option[u8])]) -> Result[Option[Ticket], Error] waits {
+fn csim_commit(mut db: Db, b: Branch, rows: Table[u64, Bytes], edits: List[(u64, Option[u8])]) ->
+    Result[Option[Ticket], Error] waits {
     let job = CsimTx(table: clone(rows), edits: clone(edits))
-    let outcome = run_on(mut db, b, Some(CSIM_TX_STEPS), copy_env(job), fn(mut tx: Tx, env: CsimTx) -> Result[(), Error] {
+    let outcome = run_on(mut db, b, Some(CSIM_TX_STEPS), copy_env(job), fn(mut tx: Tx,
+        env: CsimTx) -> Result[(), Error] {
         for (k, edit) in env.edits {
             match edit {
                 Some(e) => put(mut tx, env.table, k, csim_value(k, e))?,
@@ -343,7 +350,8 @@ fn csim_pick_head(w: CsimWorld, n: u64) -> String {
     clone(names[n % list.len(names)])
 }
 
-fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: Options, rows: Table[u64, Bytes], mut st: CsimState, step: CsimStep) -> Result[CsimNext, String] waits {
+fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: Options,
+    rows: Table[u64, Bytes], mut st: CsimState, step: CsimStep) -> Result[CsimNext, String] waits {
     let cur = csim_last(st.history)
     let a = step.a
     let b = step.b
@@ -417,9 +425,11 @@ fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: 
                     map.insert(mut st.tiered_names, clone(name), 1)
                 }
                 let Some(handle) = csim_branch(db, source) else {
-                    return Error(csim_fail(st, "a head in the reference has no branch in the store"))
+                    return Error(csim_fail(st,
+                        "a head in the reference has no branch in the store"))
                 }
-                let s = snapshot_of(db, handle) ?=> |e| csim_fail(st, "snapshot_of refused a live head")
+                let s = snapshot_of(db, handle) ?=> |e| csim_fail(st,
+                    "snapshot_of refused a live head")
                 let Some(rows_now) = map.get(cur.heads, source) else {
                     fail("crash sim: picked head is in the reference")
                 }
@@ -468,7 +478,8 @@ fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: 
                 rt_held(gone.snap, "drop", mut st)
             }
             rt_held(s, "capture", mut st)
-            list.push(mut st.held, CsimHeld(snap: take s, rows: map_copy(rows_now), tiered: from_tiered))
+            list.push(mut st.held, CsimHeld(snap: take s, rows: map_copy(rows_now),
+                tiered: from_tiered))
             Ok(Go)
         },
         op if op == CS_RELEASE => {
@@ -518,9 +529,11 @@ fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: 
                     map.insert(mut st.tiered_names, clone(name), 1)
                 }
                 let Some(handle) = csim_branch(db, source) else {
-                    return Error(csim_fail(st, "a head in the reference has no branch in the store"))
+                    return Error(csim_fail(st,
+                        "a head in the reference has no branch in the store"))
                 }
-                let s = snapshot_of(db, handle) ?=> |e| csim_fail(st, "snapshot_of refused a live head")
+                let s = snapshot_of(db, handle) ?=> |e| csim_fail(st,
+                    "snapshot_of refused a live head")
                 let Some(rows_now) = map.get(cur.heads, source) else {
                     fail("crash sim: picked head is in the reference")
                 }
@@ -599,7 +612,8 @@ fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: 
                 },
             }
         },
-        op if op == CS_BACKUP => csim_backup(mut db, tasks, c, r, root, options, rows, mut st, step),
+        op if op == CS_BACKUP => csim_backup(mut db, tasks, c, r, root, options, rows, mut st,
+            step),
         op if op == CS_CRASH => Ok(Crash),
         op if op == CS_POWER => Ok(Power),
         _ => Ok(Reopen),
@@ -609,7 +623,8 @@ fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: 
 // (c): a backup leased at main's head, with a commit after the lease, then
 // restored and opened, reads exactly main's rows at the lease (Memory or
 // Tiered, M3b-S4).
-fn csim_backup(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: Options, rows: Table[u64, Bytes], mut st: CsimState, step: CsimStep) -> Result[CsimNext, String] waits {
+fn csim_backup(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: Options,
+    rows: Table[u64, Bytes], mut st: CsimState, step: CsimStep) -> Result[CsimNext, String] waits {
     let cur = csim_last(st.history)
     let Some(leased) = map.get(cur.heads, "") else {
         fail("crash sim: main is in the reference")
@@ -700,7 +715,8 @@ fn csim_backup(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options
         return csim_error(mut st, "close of the restored backup", e, None)
     }
     if !csim_rows_equal(got, leased_rows) {
-        let mut text = string.from("(c) the restored backup differs from main at the lease: restored ")
+        let mut text = string.from(
+            "(c) the restored backup differs from main at the lease: restored ")
         csim_show_rows(got, mut text)
         string.push(mut text, " reference ")
         csim_show_rows(leased_rows, mut text)
@@ -737,26 +753,34 @@ fn csim_case(take case: std.prop.Case[CsimPlan]) -> Result[(), String] waits {
 }
 
 // One crash-sim case; with a recorder, the retention trace it observed.
-fn csim_run(take case: std.prop.Case[CsimPlan], take trace: Option[RtTrace]) -> Result[Option[RtTrace], String] waits {
+fn csim_run(take case: std.prop.Case[CsimPlan], take trace: Option[RtTrace]) -> Result[Option[
+    RtTrace], String] waits {
     let (take kept, _) = csim_run_outcomes(take case, take trace)?
     Ok(take kept)
 }
 
 // The same, with the verified outcome counts.
-fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTrace]) -> Result[(Option[RtTrace], Inline[u64, 5]), String] waits {
+fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTrace]) -> Result[(
+    Option[RtTrace], Inline[u64, 5]), String] waits {
     let std.prop.Case(value: take plan, world_seed, tasks, ..) = take case
     let (c, _hand) = provide.clock(0, 0)
     let r = provide.random(world_seed)
     let write_faults = plan.faults.corrupt + plan.faults.misdirect + plan.faults.lost_write > 0
-    let mut st = CsimState(history: list.new(), held: list.new(), tiered: 0, write_faults, damage_seen: false, tap: None, ev: csim_evidence(int.widen(plan.options.group_commits)), floor: 0, tiered_names: map.new(), faulted: false, stats: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], at: 0, note: string.new(), outcomes: [0, 0, 0, 0, 0], cut: false, trace: take trace)
+    let mut st = CsimState(history: list.new(), held: list.new(), tiered: 0, write_faults,
+        damage_seen: false, tap: None, ev: csim_evidence(int.widen(plan.options.group_commits)),
+        floor: 0, tiered_names: map.new(), faulted: false, stats: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0], at: 0, note: string.new(), outcomes: [0, 0, 0, 0, 0],
+        cut: false, trace: take trace)
     list.push(mut st.history, csim_empty())
     // A clean setup mount: the store directory and the one table.
-    let (clean, clean_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(world_seed), CSIM_ROOM)
+    let (clean, clean_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(
+        world_seed), CSIM_ROOM)
     host.mkdir(clean, "s") ?=> |_| "crash sim: setup mkdir failed"
     host.sync_dir(clean) ?=> |_| "crash sim: setup sync_dir failed"
     let rows = {
         let setup_dir = host.open_dir(clean, "s") ?=> |_| "crash sim: setup open_dir failed"
-        let mut db = open(tasks, setup_dir, c, r, clone(plan.options)) ?=> |_| "crash sim: setup open failed"
+        let mut db = open(tasks, setup_dir, c, r, clone(
+            plan.options)) ?=> |_| "crash sim: setup open failed"
         let t = csim_schema(mut db) ?=> |_| "crash sim: setup schema failed"
         close(take db) ?=> |_| "crash sim: setup close failed"
         take t
@@ -773,10 +797,12 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
         if epoch > CSIM_STEPS + 16 {
             return Error(csim_fail(st, "the store never reopened"))
         }
-        let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(CSIM_TAP)
+        let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) =
+            channel.new(CSIM_TAP)
         st.tap = Some(take rx)
         st.ev.seen = std.sim.fs.torn_writes(image)
-        let (root, server) = sim_disk_mount_tapped(tasks, c, take image, csim_mount_plan(plan, world_seed, epoch), CSIM_ROOM, Some(take tx))
+        let (root, server) = sim_disk_mount_tapped(tasks, c, take image, csim_mount_plan(plan,
+            world_seed, epoch), CSIM_ROOM, Some(take tx))
         let mut power = false
         while !power && !done {
             if !tidy {
@@ -835,7 +861,8 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
                 let step = plan.steps[st.at]
                 st.note = string.from(csim_op_name(step.op))
                 st.stats[step.op] += 1
-                after = match csim_step(mut db, tasks, c, r, root, plan.options, rows, mut st, step) {
+                after = match csim_step(mut db, tasks, c, r, root, plan.options, rows, mut st,
+                    step) {
                     Ok(n) => n,
                     Error(text) => {
                         // The law's own failure, not the teardown check's.
@@ -869,7 +896,8 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
                             csim_ack(mut st)
                             st.note = string.from("final reopen")
                             let final_mark = list.len(st.ev.journal)
-                            let final_dir = host.open_dir(root, "s") ?=> |_| csim_fail(st, "open_dir failed")
+                            let final_dir = host.open_dir(root, "s") ?=> |_| csim_fail(st,
+                                "open_dir failed")
                             let final_open = open(tasks, final_dir, c, r, clone(plan.options))
                             csim_drain(mut st)
                             match take final_open {
@@ -935,7 +963,8 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
         csim_drain(mut st)
         st.tap = None
         if std.sim.fs.receipts_dropped(image) != 0 {
-            return Error(csim_fail(st, "unresolved: the disk's receipt tap overflowed, so the fault evidence is incomplete"))
+            return Error(csim_fail(st,
+                "unresolved: the disk's receipt tap overflowed, so the fault evidence is incomplete"))
         }
         st.damage_seen = false
         if power {
@@ -967,7 +996,15 @@ fn csim_seed(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] waits {
 // after Tiered and back, Io(Closed) after a reopen). Add those seeds back
 // when their fixes land. With --seed (nightly-vopr.sh, the soak tier) the
 // test runs that one seed.
-const CSIM_QUICK: Inline[u64, 166] =[0, 1, 2, 3, 4, 5, 8, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 27, 29, 30, 32, 33, 34, 35, 36, 38, 39, 40, 41, 42, 43, 44, 45, 46, 48, 50, 51, 52, 53, 54, 55, 56, 58, 59, 60, 61, 62, 63, 64, 65, 66, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 80, 81, 82, 83, 84, 85, 86, 87, 89, 90, 91, 92, 93, 94, 95, 97, 100, 101, 103, 104, 106, 107, 108, 109, 110, 111, 112, 114, 115, 116, 117, 118, 120, 121, 122, 123, 126, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 140, 141, 142, 143, 146, 147, 148, 149, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 166, 167, 168, 169, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 187, 188, 189, 190, 191, 193, 194, 195, 196, 197, 198, 199]
+const CSIM_QUICK: Inline[u64, 166] =[0, 1, 2, 3, 4, 5, 8, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 21,
+    22, 23, 24, 25, 27, 29, 30, 32, 33, 34, 35, 36, 38, 39, 40, 41, 42, 43, 44, 45, 46, 48, 50, 51,
+    52, 53, 54, 55, 56, 58, 59, 60, 61, 62, 63, 64, 65, 66, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77,
+    78, 80, 81, 82, 83, 84, 85, 86, 87, 89, 90, 91, 92, 93, 94, 95, 97, 100, 101, 103, 104, 106,
+    107, 108, 109, 110, 111, 112, 114, 115, 116, 117, 118, 120, 121, 122, 123, 126, 128, 129, 130,
+    131, 132, 133, 134, 135, 136, 137, 138, 140, 141, 142, 143, 146, 147, 148, 149, 152, 153, 154,
+    155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 166, 167, 168, 169, 172, 173, 174, 175, 176,
+    177, 178, 179, 180, 181, 182, 183, 184, 185, 187, 188, 189, 190, 191, 193, 194, 195, 196, 197,
+    198, 199]
 
 @test
 fn test_store_crash_sim(tasks: Tasks, seed_grant: Env) -> Result[(), String] waits {

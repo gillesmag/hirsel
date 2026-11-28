@@ -172,7 +172,8 @@ type TableExpect: send {
 
 type TableVerdict: send = TableImpossible(u64) | TableReachable(TableExpect)
 
-type TableSeen: send = SeenAccept(u64) | SeenRetained | SeenDiverged(u64) | SeenCorrupt(String, u64) | SeenDeadline | SeenOther(String)
+type TableSeen: send = SeenAccept(u64) | SeenRetained | SeenDiverged(u64) | SeenCorrupt(String, u64)
+    | SeenDeadline | SeenOther(String)
 
 type TableTrace: send {
     walks: u64,
@@ -214,7 +215,9 @@ fn table_cell(slot: u64) -> TableCell {
         list.push(mut digits, rest % size)
         rest = rest / size
     }
-    TableCell(entry: digits[0], position: digits[1], successor: digits[2], header: digits[3], end: digits[4], at: digits[5], fault: digits[6], walk: digits[7], fence: digits[8], previous: digits[9], predecessor: digits[10])
+    TableCell(entry: digits[0], position: digits[1], successor: digits[2], header: digits[3],
+        end: digits[4], at: digits[5], fault: digits[6], walk: digits[7], fence: digits[8],
+        previous: digits[9], predecessor: digits[10])
 }
 
 fn table_push_value(mut out: String, axis: u64, value: u64) {
@@ -407,7 +410,8 @@ fn table_verdict(cell: TableCell) -> TableVerdict {
     // A first-live S that is absent leaves no segment, and the fence is the
     // terminal segment's (§3.3b step 2), so nothing can refuse a capture.
     let first_live = cell.predecessor == TABLE_FIRST_LIVE
-    let leaves_none = first_live && cell.header == TABLE_BAD && cell.successor == TABLE_NO_SUCCESSOR && !certified
+    let leaves_none = first_live && cell.header == TABLE_BAD && cell.successor ==
+        TABLE_NO_SUCCESSOR && !certified
     if !owner && leaves_none && cell.fence != TABLE_GRANTED {
         return TableImpossible(TABLE_NO_SEGMENT_TO_FENCE)
     }

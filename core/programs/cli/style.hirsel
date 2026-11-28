@@ -3,7 +3,8 @@
 pub type ColorChoice: key = Auto | Always | Never
 
 /// The 16 named terminal colours.
-pub type Color: key = Black | Red | Green | Yellow | Blue | Magenta | Cyan | White | BrightBlack | BrightRed | BrightGreen | BrightYellow | BrightBlue | BrightMagenta | BrightCyan | BrightWhite
+pub type Color: key = Black | Red | Green | Yellow | Blue | Magenta | Cyan | White | BrightBlack
+    | BrightRed | BrightGreen | BrightYellow | BrightBlue | BrightMagenta | BrightCyan | BrightWhite
 
 /// A text style: a foreground colour and bold, dim and underline.
 pub type Style: key {
@@ -45,7 +46,8 @@ fn nonempty(v: Var) -> Option[View[String]] in v {
 
 // The decision itself: --color, then NO_COLOR, then CLICOLOR_FORCE, then CLICOLOR=0, then
 // TERM unset or dumb (skipped when TERM is not granted), then whether the stream is a terminal.
-fn decide(asked: ColorChoice, no_color: Var, clicolor: Var, force: Var, term: Var, terminal: bool) -> bool {
+fn decide(asked: ColorChoice, no_color: Var, clicolor: Var, force: Var, term: Var,
+    terminal: bool) -> bool {
     match asked {
         Always => return true,
         Never => return false,
@@ -78,7 +80,8 @@ fn decide(asked: ColorChoice, no_color: Var, clicolor: Var, force: Var, term: Va
 /// from `source` (without it, as if each were not granted), and whether the stream is a
 /// terminal (`stdout.is_terminal(out)` or `stderr.is_terminal(err)`).
 pub fn color(asked: ColorChoice, source: Option[Env], terminal: bool) -> bool {
-    decide(asked, read_var(source, "NO_COLOR"), read_var(source, "CLICOLOR"), read_var(source, "CLICOLOR_FORCE"), read_var(source, "TERM"), terminal)
+    decide(asked, read_var(source, "NO_COLOR"), read_var(source, "CLICOLOR"), read_var(source,
+        "CLICOLOR_FORCE"), read_var(source, "TERM"), terminal)
 }
 
 fn code_of(c: Color) -> u64 {

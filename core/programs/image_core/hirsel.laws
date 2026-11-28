@@ -1,8 +1,8 @@
 hirsel.laws 1
-hirsel.ai/image_core@1/tests/gif_and_avif_reference src=7fead05261c8febb sig=56e531ea84204f54 run=acdd7fe37d41c86f bug=- oracle=- rows=pending
-hirsel.ai/image_core@1/tests/icc_color_and_inflate_limit src=b06bd1cd988c46d6 sig=bf4afdf294d6a124 run=acdd7fe37d41c86f bug=- oracle=- rows=pending
-hirsel.ai/image_core@1/tests/png_and_qoi_reference_pixels src=d62a165d5932a197 sig=07d431118cde320a run=acdd7fe37d41c86f bug=- oracle=- rows=pending
-hirsel.ai/image_core@1/tests/probe_headers_and_bombs src=58120802a2b0083b sig=9b24f8b33090f811 run=acdd7fe37d41c86f bug=- oracle=- rows=pending
-hirsel.ai/image_core@1/tests/resize_and_geometry_reference src=a6ab5ed547db8398 sig=102c8e0d44b13a5c run=acdd7fe37d41c86f bug=- oracle=- rows=pending
-hirsel.ai/image_core@1/tests/simd_filters_and_resize_reference src=1eaa7b500396eae4 sig=c9646424ccfa7096 run=acdd7fe37d41c86f bug=- oracle=- rows=pending
+hirsel.ai/image_core@1/tests/gif_and_avif_reference src=bb46c61d36af7a39 sig=56e531ea84204f54 run=acdd7fe37d41c86f bug=- oracle=- rows=pending
+hirsel.ai/image_core@1/tests/icc_color_and_inflate_limit src=a3cb8275ee2a84e7 sig=bf4afdf294d6a124 run=acdd7fe37d41c86f bug=- oracle=- rows=pending
+hirsel.ai/image_core@1/tests/png_and_qoi_reference_pixels src=5a1f2869cc072a52 sig=07d431118cde320a run=acdd7fe37d41c86f bug=- oracle=- rows=pending
+hirsel.ai/image_core@1/tests/probe_headers_and_bombs src=3a12810a175feacd sig=9b24f8b33090f811 run=acdd7fe37d41c86f bug=- oracle=- rows=pending
+hirsel.ai/image_core@1/tests/resize_and_geometry_reference src=ee61a74524155afc sig=102c8e0d44b13a5c run=acdd7fe37d41c86f bug=- oracle=- rows=pending
+hirsel.ai/image_core@1/tests/simd_filters_and_resize_reference src=2b0120e38ccdcf0f sig=c9646424ccfa7096 run=acdd7fe37d41c86f bug=- oracle=- rows=pending
 hirsel.ai/image_core@1/tests/thumbhash_and_dhash_reference src=fd3f6dab8594159b sig=31ca00286b61a6e9 run=acdd7fe37d41c86f bug=- oracle=- rows=pending

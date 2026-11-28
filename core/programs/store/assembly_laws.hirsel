@@ -9,26 +9,31 @@ fn assembly_bucket(_k: u64, v: u64) -> Result[List[u64], Capacity] {
 
 pub fn law_assembly_indexed_recreate(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64)))
-    let (first, first_ix) = result.unwrap(law_indexed(mut db, "t", std.codec.key_u64(), std.codec.of_u64(), "i", code.describe(assembly_bucket), std.codec.key_u64()))
+    let (first, first_ix) = result.unwrap(law_indexed(mut db, "t", std.codec.key_u64(),
+        std.codec.of_u64(), "i", code.describe(assembly_bucket), std.codec.key_u64()))
     let mut t = first
     let mut ix = first_ix
     for i in 0u64 .. 2 {
-        let done = store.run(mut db, None, (copy_env(t), copy_env(i)), fn(mut tx, call_env) -> Result[(), store.Error] {
+        let done = store.run(mut db, None, (copy_env(t), copy_env(i)), fn(mut tx, call_env) ->
+            Result[(), store.Error] {
             store.put(mut tx, call_env.0, 1, call_env.1)
         })
         match take done {
             Ok(Committed(_)) => {},
             _ => return false
         }
-        if result.unwrap(store.get(result.unwrap(reader(db, 0u64)), store.snapshot(db), t, 1)) != Some(i) {
+        if result.unwrap(store.get(result.unwrap(reader(db, 0u64)), store.snapshot(db), t, 1)) !=
+            Some(i) {
             return false
         }
-        let mut rows = result.unwrap(store.find(result.unwrap(reader(db, 0u64)), store.snapshot(db), ix, Unbounded, Unbounded))
+        let mut rows = result.unwrap(store.find(result.unwrap(reader(db, 0u64)), store.snapshot(db),
+            ix, Unbounded, Unbounded))
         if result.unwrap(store.next(law_reader(rows.capture), mut rows)) != Some((1u64, i)) {
             return false
         }
         result.unwrap(law_drop(mut db, tasks))
-        let (again, again_ix) = result.unwrap(law_indexed(mut db, "t", std.codec.key_u64(), std.codec.of_u64(), "i", code.describe(assembly_bucket), std.codec.key_u64()))
+        let (again, again_ix) = result.unwrap(law_indexed(mut db, "t", std.codec.key_u64(),
+            std.codec.of_u64(), "i", code.describe(assembly_bucket), std.codec.key_u64()))
         t = again
         ix = again_ix
     }
@@ -84,7 +89,9 @@ pub fn law_shared_payload_copy(c: Clock) -> bool {
         } else {
             i
         }
-        if list.len(old) != 1024 || old[0] != int.narrow(i) || old[1023] != int.narrow(i) || list.len(current) != 1024 || current[0] != int.narrow(expected) || current[1023] != int.narrow(expected) {
+        if list.len(old) != 1024 || old[0] != int.narrow(i) || old[1023] != int.narrow(i) ||
+            list.len(current) != 1024 || current[0] != int.narrow(expected) || current[1023] !=
+            int.narrow(expected) {
             return false
         }
     }
@@ -100,7 +107,8 @@ fn test_shared_payload_copy(c: Clock) -> Result[(), ()] {
     }
 }
 
-fn pages_match(s: Snapshot, sh: Table[u64, u64], ix: Index[u64, u64, u64, ()], indexed: bool, limits: Limits) -> bool waits {
+fn pages_match(s: Snapshot, sh: Table[u64, u64], ix: Index[u64, u64, u64, ()], indexed: bool,
+    limits: Limits) -> bool waits {
     let table_model: Inline[(u64, u64), 5] =[(2, 5), (3, 9), (4, 2), (5, 13), (6, 6)]
     let index_model: Inline[(u64, u64), 5] =[(2, 5), (3, 9), (5, 13), (4, 2), (6, 6)]
     let expected = if indexed {
@@ -177,10 +185,12 @@ fn page_empty(take page: Page[u64, u64]) -> bool {
 pub fn law_keyset_pages(c: Clock, tasks: Tasks) -> bool waits {
     let mut db = test_db(c, 1073741824)
     result.unwrap(law_table(mut db, "pages", std.codec.key_u64(), std.codec.of_u64()))
-    let (original, ix) = result.unwrap(law_indexed(mut db, "pages", std.codec.key_u64(), std.codec.of_u64(), "bucket", code.describe(bucket), std.codec.key_u64()))
+    let (original, ix) = result.unwrap(law_indexed(mut db, "pages", std.codec.key_u64(),
+        std.codec.of_u64(), "bucket", code.describe(bucket), std.codec.key_u64()))
     let sh: Table[u64, u64] = clone(original)
     let written = run(mut db, None, original, fn(mut tx, call_env) -> Result[(), Error] {
-        let inserted: Inline[(u64, u64), 7] =[(5, 13), (3, 9), (7, 3), (1, 8), (6, 6), (2, 5), (4, 2)]
+        let inserted: Inline[(u64, u64), 7] =[(5, 13), (3, 9), (7, 3), (1, 8), (6, 6), (2, 5), (4,
+            2)]
         for (key, value) in inserted {
             put(mut tx, call_env, key, value)?
         }
@@ -195,42 +205,56 @@ pub fn law_keyset_pages(c: Clock, tasks: Tasks) -> bool waits {
     for row_limit in 1u64 .. 4 {
         for byte_limit in byte_limits {
             let limits = Limits(rows: row_limit, byte_limit: byte_limit)
-            if !pages_match(held, sh, ix, false, limits) || !pages_match(held, sh, ix, true, limits) {
+            if !pages_match(held, sh, ix, false, limits) || !pages_match(held, sh, ix, true,
+                limits) {
                 return false
             }
         }
     }
     let one = Limits(rows: 1, byte_limit: 22)
-    if !page_empty(result.unwrap(scan_page(result.unwrap(reader(db, 0u64)), held, sh, Excluded(5), Included(5), one))) || !page_empty(result.unwrap(find_page(result.unwrap(reader(db, 0u64)), held, ix, Included(1), Excluded(1), one))) {
+    if !page_empty(result.unwrap(scan_page(result.unwrap(reader(db, 0u64)), held, sh, Excluded(5),
+        Included(5), one))) || !page_empty(result.unwrap(find_page(result.unwrap(reader(db, 0u64)),
+        held, ix, Included(1), Excluded(1), one))) {
         return false
     }
     let zero_rows = Limits(rows: 0, byte_limit: 22)
     let zero_bytes = Limits(rows: 1, byte_limit: 0)
-    if !page_missing(scan_page(result.unwrap(reader(db, 0u64)), held, sh, Unbounded, Unbounded, zero_rows), "rows") || !page_missing(find_page(result.unwrap(reader(db, 0u64)), held, ix, Unbounded, Unbounded, zero_bytes), "bytes") || !page_missing(scan_next(result.unwrap(reader(db, 0u64)), held, sh, page_token(result.unwrap(scan_page(result.unwrap(reader(db, 0u64)), held, sh, Unbounded, Unbounded, one))), zero_bytes), "bytes") || !page_missing(find_next(result.unwrap(reader(db, 0u64)), held, ix, page_token(result.unwrap(find_page(result.unwrap(reader(db, 0u64)), held, ix, Unbounded, Unbounded, one))), zero_rows), "rows") {
+    if !page_missing(scan_page(result.unwrap(reader(db, 0u64)), held, sh, Unbounded, Unbounded,
+        zero_rows), "rows") || !page_missing(find_page(result.unwrap(reader(db, 0u64)), held, ix,
+        Unbounded, Unbounded, zero_bytes), "bytes") || !page_missing(scan_next(result.unwrap(reader(
+        db, 0u64)), held, sh, page_token(result.unwrap(scan_page(result.unwrap(reader(db, 0u64)),
+        held, sh, Unbounded, Unbounded, one))), zero_bytes), "bytes") || !page_missing(find_next(
+        result.unwrap(reader(db, 0u64)), held, ix, page_token(result.unwrap(find_page(result.unwrap(
+        reader(db, 0u64)), held, ix, Unbounded, Unbounded, one))), zero_rows), "rows") {
         return false
     }
     result.unwrap(law_drop(mut db, tasks))
     result.unwrap(law_table(mut db, "pages", std.codec.key_u64(), std.codec.of_u64()))
-    let (newer, fresh_ix) = result.unwrap(law_indexed(mut db, "pages", std.codec.key_u64(), std.codec.of_u64(), "bucket", code.describe(bucket), std.codec.key_u64()))
+    let (newer, fresh_ix) = result.unwrap(law_indexed(mut db, "pages", std.codec.key_u64(),
+        std.codec.of_u64(), "bucket", code.describe(bucket), std.codec.key_u64()))
     let fresh_shape = view newer
     let current = snapshot(db)
-    match scan_next(result.unwrap(reader(db, 0u64)), current, fresh_shape, page_token(result.unwrap(scan_page(result.unwrap(reader(db, 0u64)), held, sh, Unbounded, Unbounded, one))), one) {
+    match scan_next(result.unwrap(reader(db, 0u64)), current, fresh_shape, page_token(result.unwrap(
+        scan_page(result.unwrap(reader(db, 0u64)), held, sh, Unbounded, Unbounded, one))), one) {
         Ok(Moved(head)) => if head != version(current) {
             return false
         },
         _ => return false
     }
-    match find_next(result.unwrap(reader(db, 0u64)), current, fresh_ix, page_token(result.unwrap(find_page(result.unwrap(reader(db, 0u64)), held, ix, Unbounded, Unbounded, one))), one) {
+    match find_next(result.unwrap(reader(db, 0u64)), current, fresh_ix, page_token(result.unwrap(
+        find_page(result.unwrap(reader(db, 0u64)), held, ix, Unbounded, Unbounded, one))), one) {
         Ok(Moved(head)) => if head != version(current) {
             return false
         },
         _ => return false
     }
-    match scan_next(result.unwrap(reader(db, 0u64)), held, fresh_shape, page_token(result.unwrap(scan_page(result.unwrap(reader(db, 0u64)), held, sh, Unbounded, Unbounded, one))), one) {
+    match scan_next(result.unwrap(reader(db, 0u64)), held, fresh_shape, page_token(result.unwrap(
+        scan_page(result.unwrap(reader(db, 0u64)), held, sh, Unbounded, Unbounded, one))), one) {
         Error(Stale(1)) => {},
         _ => return false
     }
-    match find_next(result.unwrap(reader(db, 0u64)), held, fresh_ix, page_token(result.unwrap(find_page(result.unwrap(reader(db, 0u64)), held, ix, Unbounded, Unbounded, one))), one) {
+    match find_next(result.unwrap(reader(db, 0u64)), held, fresh_ix, page_token(result.unwrap(
+        find_page(result.unwrap(reader(db, 0u64)), held, ix, Unbounded, Unbounded, one))), one) {
         Error(Stale(2)) => true,
         _ => false
     }
@@ -271,7 +295,8 @@ fn test_settled_callinfo(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
     }
 }
 
-fn settled_callinfo_case(d: Dir, c: Clock, r: Random, tasks: Tasks, room_refusal: bool) -> bool waits {
+fn settled_callinfo_case(d: Dir, c: Clock, r: Random, tasks: Tasks, room_refusal: bool) ->
+    bool waits {
     let dir = disk_test_directory(d)
     let options = journal_crash_options()
     let mut db = result.unwrap(open(tasks, dir, c, r, options))
@@ -294,7 +319,8 @@ fn settled_callinfo_case(d: Dir, c: Clock, r: Random, tasks: Tasks, room_refusal
     } else {
         original_at
     }
-    let tried = serve(mut db, take complete, plan, Some(take rec), fault_at, fn(mut tx, call_env) -> Result[Bytes, Bytes] {
+    let tried = serve(mut db, take complete, plan, Some(take rec), fault_at, fn(mut tx, call_env) ->
+        Result[Bytes, Bytes] {
         settle_fault_at(mut tx, call_env)
     })
     let (take stopped, way) = match take tried {
@@ -305,7 +331,8 @@ fn settled_callinfo_case(d: Dir, c: Clock, r: Random, tasks: Tasks, room_refusal
         // Place control row (empty key, value 17), 86 (§1.8). The streams
         // hold 142 + 94 + 86 = 322 and the reply needs 150 + 94 + 86 = 330.
         // Its frame uses journal credit, so the resident refusal requests 330.
-        Ok(NoRoom(take pending_run, Resident(reason))) if room_refusal && reason.requested == 330 && reason.available == 322 => (take pending_run, 2u8),
+        Ok(NoRoom(take pending_run, Resident(reason))) if room_refusal && reason.requested == 330 &&
+            reason.available == 322 => (take pending_run, 2u8),
         _ => return false,
     }
     if version(snapshot(db)) != 1 || stream_now(db, stream) != (0u64, 1u64) {
@@ -317,7 +344,8 @@ fn settled_callinfo_case(d: Dir, c: Clock, r: Random, tasks: Tasks, room_refusal
     db.accounting.ceiling = options.resident_limit
     pages.set_head_at(mut db.holders, 0, original_at + 1u64)
     for _ in 0u64 .. 2 {
-        let advanced = result.unwrap(run(mut db, None, (), fn(mut tx, unused_env) -> Result[(), ()] {
+        let advanced = result.unwrap(run(mut db, None, (), fn(mut tx, unused_env) -> Result[(),
+            ()] {
             let _ = info(mut tx)
             Ok(())
         }))
@@ -340,7 +368,8 @@ fn settled_callinfo_case(d: Dir, c: Clock, r: Random, tasks: Tasks, room_refusal
         return false
     }
     let ctx = call_info(reopened.store, 0, 2, original_at, original_at)
-    if found.settle != way || found.base != 1 || found.at != original_at || found.seed != ctx.seed || pages.holder_heads(reopened.holders)[0].at != original_at + 1u64 {
+    if found.settle != way || found.base != 1 || found.at != original_at || found.seed !=
+        ctx.seed || pages.holder_heads(reopened.holders)[0].at != original_at + 1u64 {
         return false
     }
     let duplicate = result.unwrap(admit_law_stream(mut reopened, stream, 0, request))

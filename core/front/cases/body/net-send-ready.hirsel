@@ -21,7 +21,8 @@ fn net_exchange(take n: Net) -> u64 waits {
     let (rh, wh) = net.split(take socket)
     let mut r = take rh
     let mut w = take wh
-    let sent = result.unwrap(host.send_pair(mut w, string.as_bytes("he"), string.as_bytes("llo"), Never))
+    let sent = result.unwrap(host.send_pair(mut w, string.as_bytes("he"), string.as_bytes("llo"),
+        Never))
     result.unwrap(host.recv_ready(mut r, Never))
     let _ = take r
     let _ = take w

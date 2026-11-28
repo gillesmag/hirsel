@@ -3,7 +3,8 @@ const MAX_CERT_SECONDS: i64 = 14 * 86400
 
 const ROTATE_SECONDS: i64 = 13 * 86400
 
-pub type CertificateError = Lifetime | Key(KeyError) | Certificate(std.x509_build.BuildError) | State | Quic(quic.QuicError)
+pub type CertificateError = Lifetime | Key(KeyError) | Certificate(std.x509_build.BuildError)
+    | State | Quic(quic.QuicError)
 
 pub opaque type BrowserIdentity {
     identity: quic.handshake.Identity,
@@ -20,7 +21,8 @@ type BrowserRotation {
 /// Mint a browser identity. W3C WebTransport §6.4 permits P-256 and a validity
 /// period of at most two weeks for serverCertificateHashes. name is a DNS name
 /// or IP address and appears in subjectAltName.
-pub fn browser_identity(r: Random, serial: u64, name: String, not_before: std.time.Timestamp, not_after: std.time.Timestamp) -> Result[BrowserIdentity, CertificateError] {
+pub fn browser_identity(r: Random, serial: u64, name: String, not_before: std.time.Timestamp,
+    not_after: std.time.Timestamp) -> Result[BrowserIdentity, CertificateError] {
     let first_second = std.time.unix_secs(not_before)
     let end = std.time.unix_secs(not_after)
     if end <= first_second || end - first_second > MAX_CERT_SECONDS {
@@ -38,8 +40,10 @@ pub fn browser_identity(r: Random, serial: u64, name: String, not_before: std.ti
     }
     // QUICHE's fingerprint verifier requires X.509 extensions. Build a server
     // leaf with a subjectAltName and sign it with its own key.
-    let issuer = std.x509_build.Issuer(key: take key, public: clone(public), common_name: string.from(name))
-    let der = match std.x509_build.leaf_p256(issuer, r, public, serial, name, names, not_before, not_after) {
+    let issuer = std.x509_build.Issuer(key: take key, public: clone(public),
+        common_name: string.from(name))
+    let der = match std.x509_build.leaf_p256(issuer, r, public, serial, name, names, not_before,
+        not_after) {
         Ok(take der) => take der,
         Error(err) => return Error(Certificate(err)),
     }
@@ -47,12 +51,16 @@ pub fn browser_identity(r: Random, serial: u64, name: String, not_before: std.ti
     let digest = std.sha256.hash(der)
     let mut chain: List[Bytes] = list.with_capacity(1)
     list.push(mut chain, take der)
-    let identity: quic.handshake.Identity = Identity(chain: take chain, key: take identity_key, alg: P256)
-    Ok(BrowserIdentity(identity: take identity, digest: digest, rotate_at: order.min(first_second + ROTATE_SECONDS, end)))
+    let identity: quic.handshake.Identity = Identity(chain: take chain, key: take identity_key,
+        alg: P256)
+    Ok(BrowserIdentity(identity: take identity, digest: digest, rotate_at: order.min(first_second +
+        ROTATE_SECONDS, end)))
 }
 
 /// Start a QUIC server with the current identity and publish both certificate pins.
-pub fn browser_server(mut w: Endpoint, r: Random, take config: quic.EndpointConfig, take current: BrowserIdentity, take next: BrowserIdentity) -> Result[quic.Endpoint, CertificateError] {
+pub fn browser_server(mut w: Endpoint, r: Random, take config: quic.EndpointConfig,
+    take current: BrowserIdentity, take next: BrowserIdentity) -> Result[quic.Endpoint,
+    CertificateError] {
     if let Some(_) = w.certificates {
         return Error(State)
     }
@@ -69,12 +77,14 @@ pub fn browser_server(mut w: Endpoint, r: Random, take config: quic.EndpointConf
 }
 
 /// Old connections keep their TLS state. Only new connections use the promoted identity.
-pub fn rotate(mut w: Endpoint, mut e: quic.Endpoint, take next: BrowserIdentity) -> Result[(), CertificateError] {
+pub fn rotate(mut w: Endpoint, mut e: quic.Endpoint, take next: BrowserIdentity) -> Result[(),
+    CertificateError] {
     if let Some(mut pair) = w.certificates {
         if next.digest == pair.next.digest || next.digest == pair.current {
             return Error(State)
         }
-        let BrowserIdentity(identity: take identity, digest: digest, rotate_at: due) = replace(mut pair.next, take next)
+        let BrowserIdentity(identity: take identity, digest: digest, rotate_at: due) = replace(
+            mut pair.next, take next)
         quic.set_identity(mut e, take identity)
         pair.current = digest
         pair.rotate_at = due

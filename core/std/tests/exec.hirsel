@@ -26,9 +26,12 @@ fn run_until_escalates_seeded(tasks: Tasks, seed: u64) -> bool waits {
     let (parent, trigger) = provide.process()
     let alarm = sim.io.stop_at(tasks, time, stop_at, take trigger)
     let (e, port) = provide.exec(bytes 32)
-    let program = sim.exec.Program(name: "stubborn", exit: IgnoreTerm, stdout: list.new(), stderr: list.new())
-    let server = task.spawn(tasks, bytes 4096, sim.exec.Server(program: take program, time: time, port: take port), sim.exec.serve)
-    let l = Launch(program: "stubborn", args: list.new(), env: list.new(), dir: "work", path: "", stdin: Discard, stdout: Discard, stderr: Discard)
+    let program = sim.exec.Program(name: "stubborn", exit: IgnoreTerm, stdout: list.new(),
+        stderr: list.new())
+    let server = task.spawn(tasks, bytes 4096, sim.exec.Server(program: take program, time: time,
+        port: take port), sim.exec.serve)
+    let l = Launch(program: "stubborn", args: list.new(), env: list.new(), dir: "work", path: "",
+        stdin: Discard, stdout: Discard, stderr: Discard)
     let Spawned(take proc, _, _, _) = result.unwrap(exec.spawn(e, l))
     let mut child = take proc
     host.stopped(parent)
@@ -43,7 +46,8 @@ fn run_until_escalates_seeded(tasks: Tasks, seed: u64) -> bool waits {
     let report = result.unwrap(task.join(take server))
     result.unwrap(task.join(take alarm))
     result.unwrap(task.join(take driver))
-    stopped && report.terms == 1 && report.kills == 1 && report.term_at == Some(deadline) && report.killed_at == Some(deadline + grace) && report.reaped_at == Some(deadline + grace)
+    stopped && report.terms == 1 && report.kills == 1 && report.term_at == Some(deadline) &&
+        report.killed_at == Some(deadline + grace) && report.reaped_at == Some(deadline + grace)
 }
 
 type CloseAt: send {
@@ -70,9 +74,12 @@ fn run_until_exits_early_seeded(tasks: Tasks, seed: u64) -> bool waits {
     let at = 8 + seed % 128
     let driver = task.spawn(tasks, bytes 0, take world, drive)
     let (e, port) = provide.exec(bytes 64)
-    let program = sim.exec.Program(name: "input", exit: Input(list.new()), stdout: list.new(), stderr: list.new())
-    let server = task.spawn(tasks, bytes 4096, sim.exec.Server(program: take program, time: time, port: take port), sim.exec.serve)
-    let l = Launch(program: "input", args: list.new(), env: list.new(), dir: "work", path: "", stdin: Piped, stdout: Discard, stderr: Discard)
+    let program = sim.exec.Program(name: "input", exit: Input(list.new()), stdout: list.new(),
+        stderr: list.new())
+    let server = task.spawn(tasks, bytes 4096, sim.exec.Server(program: take program, time: time,
+        port: take port), sim.exec.serve)
+    let l = Launch(program: "input", args: list.new(), env: list.new(), dir: "work", path: "",
+        stdin: Piped, stdout: Discard, stderr: Discard)
     let Spawned(take proc, take stdin, _, _) = result.unwrap(exec.spawn(e, l))
     let input = option.unwrap(take stdin)
     let closer = task.spawn(tasks, bytes 0, CloseAt(stdin: take input, time, at), close_at)
@@ -103,9 +110,12 @@ fn output_drains_past_limits_seeded(tasks: Tasks, seed: u64) -> bool waits {
     let (time, hand) = provide.clock(0, 0)
     let _ = take hand
     let (e, port) = provide.exec(bytes 256)
-    let program = sim.exec.Program(name: "report", exit: Input(list.new()), stdout: drain_bytes("hello"), stderr: drain_bytes("oops"))
-    let server = task.spawn(tasks, bytes 4096, sim.exec.Server(program: take program, time: time, port: take port), sim.exec.serve)
-    let l = Launch(program: "report", args: list.new(), env: list.new(), dir: "work", path: "", stdin: Piped, stdout: Piped, stderr: Piped)
+    let program = sim.exec.Program(name: "report", exit: Input(list.new()), stdout: drain_bytes(
+        "hello"), stderr: drain_bytes("oops"))
+    let server = task.spawn(tasks, bytes 4096, sim.exec.Server(program: take program, time: time,
+        port: take port), sim.exec.serve)
+    let l = Launch(program: "report", args: list.new(), env: list.new(), dir: "work", path: "",
+        stdin: Piped, stdout: Piped, stderr: Piped)
     let captured = result.unwrap(exec.output(tasks, e, l, bytes cap, bytes 0, Never))
     let report = result.unwrap(task.join(take server))
     let exited = match captured.termination {
@@ -113,5 +123,7 @@ fn output_drains_past_limits_seeded(tasks: Tasks, seed: u64) -> bool waits {
         _ => false,
     }
     let prefix = list.starts_with(drain_bytes("hello"), captured.stdout.data)
-    exited && prefix && list.len(captured.stdout.data) == cap && captured.stdout.truncated == (cap < 5) && list.len(captured.stderr.data) == 0 && captured.stderr.truncated && report.stdout_bytes == 5 && report.stderr_bytes == 4
+    exited && prefix && list.len(captured.stdout.data) == cap && captured.stdout.truncated == (cap <
+        5) && list.len(captured.stderr.data) == 0 && captured.stderr.truncated &&
+        report.stdout_bytes == 5 && report.stderr_bytes == 4
 }

@@ -23,8 +23,10 @@ fn http_response_wire_head() -> bool {
     let mut r = result.unwrap(response(204, b"unexpected", false))
     result.unwrap(content_type(mut r, ApplicationJson))
     let mut cache = date_cache()
-    let first = "HTTP/1.0 204 No Content\r\nContent-Type: application/json\r\nConnection: keep-alive\r\nDate: Tue, 29 Feb 2000 00:00:00 GMT\r\n\r\n"
-    let next = "HTTP/1.0 204 No Content\r\nContent-Type: application/json\r\nConnection: keep-alive\r\nDate: Tue, 29 Feb 2000 00:00:01 GMT\r\n\r\n"
+    let first =
+        "HTTP/1.0 204 No Content\r\nContent-Type: application/json\r\nConnection: keep-alive\r\nDate: Tue, 29 Feb 2000 00:00:00 GMT\r\n\r\n"
+    let next =
+        "HTTP/1.0 204 No Content\r\nContent-Type: application/json\r\nConnection: keep-alive\r\nDate: Tue, 29 Feb 2000 00:00:01 GMT\r\n\r\n"
     let walls =[951782400000u64, 951782400999u64, 951782401000u64, 951782400000u64]
     for i in 0u64 .. 4u64 {
         result.unwrap(response_head(mut out, r, 0, false, walls[i], mut cache))
@@ -41,12 +43,14 @@ fn http_response_wire_head() -> bool {
     // days, so year 10000 starts after 2,932,897 days. Its first millisecond
     // is 2,932,897 * 86,400 * 1,000. The previous day is Friday because
     // 2,932,896 mod 7 is 1 and the epoch was Thursday.
-    let last = "HTTP/1.0 204 No Content\r\nContent-Type: application/json\r\nConnection: keep-alive\r\nDate: Fri, 31 Dec 9999 23:59:59 GMT\r\n\r\n"
+    let last =
+        "HTTP/1.0 204 No Content\r\nContent-Type: application/json\r\nConnection: keep-alive\r\nDate: Fri, 31 Dec 9999 23:59:59 GMT\r\n\r\n"
     result.unwrap(response_head(mut out, r, 0, false, 253402300799999, mut cache))
     if out != string.as_bytes(last) {
         return false
     }
-    let prefix = "HTTP/1.0 204 No Content\r\nContent-Type: application/json\r\nConnection: keep-alive\r\n"
+    let prefix =
+        "HTTP/1.0 204 No Content\r\nContent-Type: application/json\r\nConnection: keep-alive\r\n"
     if let Error(DateInvalid) = response_head(mut out, r, 0, false, 253402300800000, mut cache) {
         return out == string.as_bytes(prefix) && cache.second == Some(253402300799)
     }
@@ -66,9 +70,12 @@ fn http_absolute_authority() -> bool {
         Some(s) => s,
         None => return false,
     }
-    let spans_match = part(raw, auth) == string.as_bytes("[2001:0DB8::7]:65535") && part(raw, meta.path) == string.as_bytes("/a") && part(raw, meta.query) == string.as_bytes("raw=%ff")
-    let names_valid = valid_authority(string.as_bytes("LocalHost:80")) && valid_authority(string.as_bytes("abcdefgh%20.example"))
-    let bad_names_refused = !valid_authority(b"abcdefg\xc1.example") && !valid_authority(string.as_bytes("abcdefgh%2G.example"))
+    let spans_match = part(raw, auth) == string.as_bytes("[2001:0DB8::7]:65535") && part(raw,
+        meta.path) == string.as_bytes("/a") && part(raw, meta.query) == string.as_bytes("raw=%ff")
+    let names_valid = valid_authority(string.as_bytes("LocalHost:80")) && valid_authority(
+        string.as_bytes("abcdefgh%20.example"))
+    let bad_names_refused = !valid_authority(b"abcdefg\xc1.example") && !valid_authority(
+        string.as_bytes("abcdefgh%2G.example"))
     spans_match && names_valid && bad_names_refused
 }
 
@@ -87,11 +94,19 @@ fn request_refused(raw: Bytes, status: u16) -> bool {
 // CONNECT and authority-form are 501. Unsupported expectations are 417.
 // expect: run http_request_policy_refusals() = true
 fn http_request_policy_refusals() -> bool {
-    let mixed = b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 0\r\nExpect: later\r\nTransfer-Encoding: chunked\r\n\r\n"
+    let mixed =
+        b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 0\r\nExpect: later\r\nTransfer-Encoding: chunked\r\n\r\n"
     if !request_refused(mixed, 417) {
         return false
     }
-    request_refused(b"GET / HTTP/1.1\r\n\r\n", 400) && request_refused(b"GET / HTTP/1.1\r\nHost: a\r\nhost: a\r\n\r\n", 400) && request_refused(b"GET http://other/ HTTP/1.1\r\nHost: a:65536\r\n\r\n", 400) && request_refused(b"GET http://[1::2::3]/ HTTP/1.1\r\nHost: a\r\n\r\n", 400) && request_refused(b"CONNECT a:80 HTTP/1.1\r\nHost: a\r\n\r\n", 501) && request_refused(b"GET a:80 HTTP/1.1\r\nHost: a\r\n\r\n", 501) && request_refused(b"GET * HTTP/1.1\r\nHost: a\r\n\r\n", 400) && request_refused(b"POST / HTTP/1.1\r\nHost: a\r\nExpect: later\r\n\r\n", 417)
+    request_refused(b"GET / HTTP/1.1\r\n\r\n", 400) && request_refused(
+        b"GET / HTTP/1.1\r\nHost: a\r\nhost: a\r\n\r\n", 400) && request_refused(
+        b"GET http://other/ HTTP/1.1\r\nHost: a:65536\r\n\r\n", 400) && request_refused(
+        b"GET http://[1::2::3]/ HTTP/1.1\r\nHost: a\r\n\r\n", 400) && request_refused(
+        b"CONNECT a:80 HTTP/1.1\r\nHost: a\r\n\r\n", 501) && request_refused(
+        b"GET a:80 HTTP/1.1\r\nHost: a\r\n\r\n", 501) && request_refused(
+        b"GET * HTTP/1.1\r\nHost: a\r\n\r\n", 400) && request_refused(
+        b"POST / HTTP/1.1\r\nHost: a\r\nExpect: later\r\n\r\n", 417)
 }
 
 fn bad_path(s: String) -> bool {
@@ -106,7 +121,9 @@ fn bad_path(s: String) -> bool {
 // expect: run http_segment_boundaries() = true
 fn http_segment_boundaries() -> bool {
     let decoded = result.unwrap(router.request_segments(string.as_bytes("/a%2fb/%C3%A9/")))
-    list.len(decoded) == 3 && decoded[0] == "a/b" && decoded[1] == "é" && decoded[2] == "" && bad_path("//") && bad_path("/./") && bad_path("/.%2e/") && bad_path("/%c0%80") && bad_path("/%2")
+    list.len(decoded) == 3 && decoded[0] == "a/b" && decoded[1] == "é" && decoded[2] == "" &&
+        bad_path("//") && bad_path("/./") && bad_path("/.%2e/") && bad_path("/%c0%80") && bad_path(
+        "/%2")
 }
 
 // A 200 head with an empty body has a 17-byte status line and a 19-byte
@@ -154,11 +171,14 @@ fn query_lookup(raw_target: Bytes, key: String) -> Result[Option[String], QueryE
     result.unwrap(router.add(mut configured, "GET", "/", router.raw(query_noop)))
     let routing = result.unwrap(router.build(take configured))
     let entry = option.unwrap(router.select(routing, b"GET", list.new()))
-    let req = Request(input: view input, head: view h, meta, segments: list.new(), route: view entry.pattern, route_tag: 0, inline_body: None, deadline: 0, stop: None, state_max: 0, out_cap: 0)
+    let req = Request(input: view input, head: view h, meta, segments: list.new(),
+        route: view entry.pattern, route_tag: 0, inline_body: None, deadline: 0, stop: None,
+        state_max: 0, out_cap: 0)
     query_param(req, key)
 }
 
-fn query_noop(req: Request, scratch: Region, mut out: Responder, state: ()) -> Result[Outcome, HandlerError] {
+fn query_noop(req: Request, scratch: Region, mut out: Responder, state: ()) -> Result[Outcome,
+    HandlerError] {
     Ok(Reply(response(204, b"", false)?))
 }
 
@@ -196,7 +216,8 @@ fn http_query_param_contract() -> bool {
     duplicate && escaped_duplicate && invalid && escape && plus && empty && absent
 }
 
-fn typed_response_matches[T: codec](format: json.Format[T], value: T, expected: String) -> bool waits {
+fn typed_response_matches[T: codec](format: json.Format[T], value: T, expected: String) ->
+    bool waits {
     let shared: Arc[json.Format[T]] = arc.new(clone(format))
     let manual_json = result.unwrap(json.to_string(format, value))
     let mut manual = result.unwrap(response(200, copy_bytes(string.as_bytes(manual_json)), false))
@@ -211,11 +232,13 @@ fn typed_response_matches[T: codec](format: json.Format[T], value: T, expected: 
     let mut chunk: Bytes = list.with_capacity(8)
     match typed.body {
         JsonBody(binary, plan, root, offset, length) => {
-            let written = result.unwrap(json.write_wire(plan, root, list.slice(binary, offset, list.len(binary)), mut chunk, scoped fn(data: Bytes) -> bool {
+            let written = result.unwrap(json.write_wire(plan, root, list.slice(binary, offset,
+                list.len(binary)), mut chunk, scoped fn(data: Bytes) -> bool {
                 list.append(mut body, data)
                 true
             }))
-            written && length == list.len(body) && typed_head == manual_head && body == string.as_bytes(manual_json) && body == string.as_bytes(expected)
+            written && length == list.len(body) && typed_head == manual_head && body ==
+                string.as_bytes(manual_json) && body == string.as_bytes(expected)
         },
         _ => false,
     }
@@ -229,5 +252,9 @@ fn http_typed_response_contract() -> bool waits {
     let wide: json.Format[u64] = result.unwrap(json.typed())
     let real: json.Format[f64] = result.unwrap(json.typed())
     let interop: json.Format[u64] = result.unwrap(json.interop())
-    typed_response_matches(text, "é\n/\"\\\u{001f}", "\"é\\u000A/\\\"\\\\\\u001F\"") && typed_response_matches(payload, b"M", "\"TQ==\"") && typed_response_matches(wide, 18446744073709551615u64, "\"18446744073709551615\"") && typed_response_matches(real, float.from_bits64(0x8000000000000000), "-0") && typed_response_matches(interop, 18446744073709551615u64, "18446744073709551615")
+    typed_response_matches(text, "é\n/\"\\\u{001f}", "\"é\\u000A/\\\"\\\\\\u001F\"") &&
+        typed_response_matches(payload, b"M", "\"TQ==\"") && typed_response_matches(wide,
+        18446744073709551615u64, "\"18446744073709551615\"") && typed_response_matches(real,
+        float.from_bits64(0x8000000000000000), "-0") && typed_response_matches(interop,
+        18446744073709551615u64, "18446744073709551615")
 }

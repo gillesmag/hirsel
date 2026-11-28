@@ -80,7 +80,8 @@ pub fn enroll(mut h: Host, node: u64) -> Result[(), Refused] waits {
     let row = NodeRow(enrolled: Some(node), incarnation: h.node.incarnation)
     let r = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(row), store.copy_env(t)), fn(mut tx, call_env) -> Result[(), Refused] {
+        store.run(mut h.db, None, (store.copy_env(row), store.copy_env(t)), fn(mut tx, call_env) ->
+            Result[(), Refused] {
             st(store.put(mut tx, call_env.1 .node, 0u64, call_env.0))?
             Ok(())
         })
@@ -122,13 +123,16 @@ pub fn assignment_message(a: Assignment) -> Bytes {
 // generation. The assignment row and the group's turn to `Dirty` commit together, so a
 // restart finds the place `Dirty` and probes it (§14.5); a full host commits neither. The
 // same generation again is a no-op.
-pub fn assign(mut h: Host, a: Assignment, sig: Bytes, key: Bytes) -> Result[List[launcher.Request], Refused] waits {
+pub fn assign(mut h: Host, a: Assignment, sig: Bytes, key: Bytes) -> Result[List[launcher.Request],
+    Refused] waits {
     let r = assign_turn(mut h, a, sig, key)
     turned_result(mut h, take r)
 }
 
-fn assign_turn(mut h: Host, a: Assignment, sig: Bytes, key: Bytes) -> Result[List[launcher.Request], Refused] waits {
-    if list.len(key) != 32u64 || list.len(sig) != 64u64 || !ed25519.verify(key, assignment_message(a), sig) {
+fn assign_turn(mut h: Host, a: Assignment, sig: Bytes, key: Bytes) -> Result[List[launcher.Request],
+    Refused] waits {
+    if list.len(key) != 32u64 || list.len(sig) != 64u64 || !ed25519.verify(key, assignment_message(
+        a), sig) {
         return Error(Denied("assignment signature"))
     }
     if h.node.enrolled != Some(a.node) {
@@ -142,7 +146,9 @@ fn assign_turn(mut h: Host, a: Assignment, sig: Bytes, key: Bytes) -> Result[Lis
     let row = AssignmentRow(incarnation: a.incarnation, generation: a.generation)
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(a.group), store.copy_env(row), store.copy_env(now_s), store.copy_env(t)), fn(mut tx, call_env) -> Result[Option[(GroupRow, u64)], Refused] {
+        store.run(mut h.db, None, (store.copy_env(a.group), store.copy_env(row), store.copy_env(
+            now_s), store.copy_env(t)), fn(mut tx, call_env) -> Result[Option[(GroupRow, u64)],
+            Refused] {
             let Some(found) = st(store.fetch(tx, call_env.3 .groups, call_env.0))? else {
                 return Error(Unknown)
             }
@@ -179,8 +185,10 @@ fn assign_turn(mut h: Host, a: Assignment, sig: Bytes, key: Bytes) -> Result[Lis
         return Ok(take out)
     }
     let c = host_config(h)?
-    list.push(mut out, serving_launch(a.group, g, gen, g.activation, g.assembly, c.idle_ms, None, None))
-    set_run(mut h, a.group, Some(Run(gen: gen, phase: Requested, selected: launcher.Selection(activation: g.activation, assembly: clone(g.assembly)))))
+    list.push(mut out, serving_launch(a.group, g, gen, g.activation, g.assembly, c.idle_ms, None,
+        None))
+    set_run(mut h, a.group, Some(Run(gen: gen, phase: Requested, selected: launcher.Selection(
+        activation: g.activation, assembly: clone(g.assembly)))))
     dequeue(mut h, a.group)
     Ok(take out)
 }
@@ -240,7 +248,8 @@ pub fn reserve(mut h: Host, r: Reservation, sig: Bytes, key: Bytes) -> Result[()
 }
 
 fn reserve_turn(mut h: Host, r: Reservation, sig: Bytes, key: Bytes) -> Result[(), Refused] waits {
-    if list.len(key) != 32u64 || list.len(sig) != 64u64 || !ed25519.verify(key, reservation_message(r), sig) {
+    if list.len(key) != 32u64 || list.len(sig) != 64u64 || !ed25519.verify(key, reservation_message(
+        r), sig) {
         return Error(Denied("reservation signature"))
     }
     if h.node.enrolled != Some(r.node) {
@@ -249,10 +258,12 @@ fn reserve_turn(mut h: Host, r: Reservation, sig: Bytes, key: Bytes) -> Result[(
     if r.incarnation != h.node.incarnation {
         return Error(WrongIncarnation(h.node.incarnation))
     }
-    let row = ReservationRow(incarnation: r.incarnation, generation: r.generation, capacity: r.capacity)
+    let row = ReservationRow(incarnation: r.incarnation, generation: r.generation,
+        capacity: r.capacity)
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(r.group), store.copy_env(row), store.copy_env(t)), fn(mut tx, call_env) -> Result[(), Refused] {
+        store.run(mut h.db, None, (store.copy_env(r.group), store.copy_env(row), store.copy_env(t)),
+            fn(mut tx, call_env) -> Result[(), Refused] {
             if let Some(done) = st(store.fetch(tx, call_env.2 .assignments, call_env.0))? {
                 if done.generation >= call_env.1 .generation {
                     return Error(Stale(done.generation))

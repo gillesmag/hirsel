@@ -1,8 +1,10 @@
 // The peer's unidirectional streams (RFC 9114 §6.2): its control stream, carrying SETTINGS
 // first and then GOAWAY and push frames, and its QPACK encoder and decoder streams.
-fn typed(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId, kind: u64, mut out: List[Event]) {
+fn typed(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId, kind: u64, mut out: List[
+    Event]) {
     let c = w.conns[i].handle
-    if kind == h3_wire.STREAM_CONTROL || kind == h3_wire.STREAM_QPACK_ENCODER || kind == h3_wire.STREAM_QPACK_DECODER {
+    if kind == h3_wire.STREAM_CONTROL || kind == h3_wire.STREAM_QPACK_ENCODER || kind ==
+        h3_wire.STREAM_QPACK_DECODER {
         let seen = if kind == h3_wire.STREAM_CONTROL {
             w.conns[i].control
         } else if kind == h3_wire.STREAM_QPACK_ENCODER {
@@ -101,10 +103,13 @@ fn control_frames(mut w: Endpoint, mut e: quic.Endpoint, i: u64, mut out: List[E
         if !w.conns[i].settings && h.kind != h3_wire.FRAME_SETTINGS {
             return h3_wire.H3_MISSING_SETTINGS
         }
-        if h.kind == h3_wire.FRAME_DATA || h.kind == h3_wire.FRAME_HEADERS || h.kind == h3_wire.FRAME_PUSH_PROMISE || h.kind == h3_wire.SIGNAL_WT_BIDI || h3_wire.reserved_frame(h.kind) {
+        if h.kind == h3_wire.FRAME_DATA || h.kind == h3_wire.FRAME_HEADERS || h.kind ==
+            h3_wire.FRAME_PUSH_PROMISE || h.kind == h3_wire.SIGNAL_WT_BIDI ||
+            h3_wire.reserved_frame(h.kind) {
             return h3_wire.H3_FRAME_UNEXPECTED
         }
-        let handled = h.kind == h3_wire.FRAME_SETTINGS || h.kind == h3_wire.FRAME_GOAWAY || h.kind == h3_wire.FRAME_MAX_PUSH_ID || h.kind == h3_wire.FRAME_CANCEL_PUSH
+        let handled = h.kind == h3_wire.FRAME_SETTINGS || h.kind == h3_wire.FRAME_GOAWAY ||
+            h.kind == h3_wire.FRAME_MAX_PUSH_ID || h.kind == h3_wire.FRAME_CANCEL_PUSH
         if !handled {
             list.drop_prefix(mut w.conns[i].control_buf, h.head)
             w.conns[i].control_skip = h.len
@@ -144,7 +149,8 @@ fn control_frames(mut w: Endpoint, mut e: quic.Endpoint, i: u64, mut out: List[E
 
 /// GOAWAY, MAX_PUSH_ID and CANCEL_PUSH (RFC 9114 §7.2.3, §7.2.6, §7.2.7); returns an H3
 /// error code, or 0.
-fn control_value(mut w: Endpoint, mut e: quic.Endpoint, i: u64, kind: u64, n: u64, mut out: List[Event]) -> u64 {
+fn control_value(mut w: Endpoint, mut e: quic.Endpoint, i: u64, kind: u64, n: u64, mut out: List[
+    Event]) -> u64 {
     if kind == h3_wire.FRAME_CANCEL_PUSH {
         // We never promise a push nor allow one with MAX_PUSH_ID, so every push id is
         // H3_ID_ERROR.
@@ -205,7 +211,8 @@ fn setting_or_zero(s: h3_wire.Settings, id: u64) -> u64 {
 
 /// The peer's SETTINGS (RFC 9114 §7.2.4.2, RFC 9220 §3, RFC 9297 §2.1.1, draft-17 §3.1);
 /// returns an H3 error code, or 0.
-fn peer_settings(mut w: Endpoint, mut e: quic.Endpoint, i: u64, s: h3_wire.Settings, mut out: List[Event]) -> u64 {
+fn peer_settings(mut w: Endpoint, mut e: quic.Endpoint, i: u64, s: h3_wire.Settings, mut out: List[
+    Event]) -> u64 {
     let datagram = setting_or_zero(s, h3_wire.SETTINGS_H3_DATAGRAM)
     let connect_protocol = setting_or_zero(s, h3_wire.SETTINGS_ENABLE_CONNECT_PROTOCOL)
     let enabled = setting_or_zero(s, h3_wire.SETTINGS_WT_ENABLED)
@@ -273,7 +280,8 @@ fn peer_settings(mut w: Endpoint, mut e: quic.Endpoint, i: u64, s: h3_wire.Setti
 
 /// The peer's QPACK streams (RFC 9204 §4.2): with a table capacity of 0, the encoder stream
 /// may only set the capacity to 0 and the decoder stream only cancel streams.
-fn qpack_readable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId, mut out: List[Event]) {
+fn qpack_readable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId, mut out: List[
+    Event]) {
     let c = w.conns[i].handle
     let encoder = w.conns[i].encoder == Some(id)
     loop {

@@ -30,7 +30,8 @@ pub type Group: codec + send {
 
 // A child's role. The store-holding roles take the group's next `gen`; the others are
 // keyed by their deploy attempt (§14.1).
-pub type Role: codec + send = Install(u64) | Serving(u64) | Describe(Attempt) | Preview(Attempt) | Prepare(Attempt)
+pub type Role: codec + send = Install(u64) | Serving(u64) | Describe(Attempt) | Preview(Attempt)
+    | Prepare(Attempt)
 
 // A child's identity, (group, incarnation, gen or attempt, role).
 pub type Child: codec + send {
@@ -53,7 +54,8 @@ pub type Serve: codec + send {
 
 // What the child runs, by mode (launch.md "Child modes"). Preview carries OLD's entry
 // list; prepare carries the export name OLD answered.
-pub type Mode: codec + send = InstallMode(u64, InstallKind, Bytes) | ServingMode(u64, Serve) | DescribeMode(Attempt) | PreviewMode(Attempt, Bytes) | PrepareMode(Attempt, String, Bytes)
+pub type Mode: codec + send = InstallMode(u64, InstallKind, Bytes) | ServingMode(u64, Serve)
+    | DescribeMode(Attempt) | PreviewMode(Attempt, Bytes) | PrepareMode(Attempt, String, Bytes)
 
 // A recorded serving launch: the 16-byte recording ID whose catalog pin the host made
 // durable before this start, and the designated recording destination.
@@ -78,7 +80,8 @@ pub type Launch: codec + send {
 // which the launcher publishes with the normal checker and then admits as a publication
 // (launch.md "Publish and assemble"). A source's bool asks for the law gate (launch.md
 // "The law gate"): its tests run in the publish scratch after H and before H is admitted.
-pub type Input: codec + send = Attested(Bytes) | Publication(Bytes) | Source(Bytes, bool) | Recovered(Bytes)
+pub type Input: codec + send = Attested(Bytes) | Publication(Bytes) | Source(Bytes, bool)
+    | Recovered(Bytes)
 
 // Submitted source: the files of a workspace whose root holds its `hirsel.hcfg` and
 // `hirsel.lock`, the package directory to publish within it, and the `--grant` and `--dir`
@@ -244,7 +247,8 @@ pub type Approvals: codec + send {
 // One object the launcher needs, by kind and 32-byte hash.
 // BlobKey names a source file's bytes by SHA-256; only the host asks for it, on the operator
 // socket (launch.md "Source by content").
-pub type Wanted: codec + send = GroupKey(Bytes) | BodyKey(Bytes) | AnnexKey(Bytes) | ArchiveKey(Bytes) | ValueKey(Bytes) | BlobKey(Bytes)
+pub type Wanted: codec + send = GroupKey(Bytes) | BodyKey(Bytes) | AnnexKey(Bytes) | ArchiveKey(
+    Bytes) | ValueKey(Bytes) | BlobKey(Bytes)
 
 // A grant diff (launch.md "Publish and assemble"): the sorted grant lines a new recipe
 // holds that the old one lacks, and the sorted lines of the old one it drops. A line is one
@@ -290,7 +294,8 @@ pub type Green: codec + send {
 // tests were not all green (one row per such test, with its outcome), or a gate whose
 // resident compiler session was lost: never green and never durable, the request is
 // admitted again (launch.md "The law gate" step 4).
-pub type Failure: codec + send = Denied(String) | Invalid(String) | Unassembled(String) | Uncompiled(String) | Exhausted(String) | Red(List[String]) | GateLost(String)
+pub type Failure: codec + send = Denied(String) | Invalid(String) | Unassembled(String)
+    | Uncompiled(String) | Exhausted(String) | Red(List[String]) | GateLost(String)
 
 // A cutover the launcher forwarded to OLD and still holds, by (OLD, attempt).
 pub type CutoverKey: codec + send {
@@ -352,14 +357,16 @@ pub type ChildState: codec + send {
     answer: Option[runner.HostReply]
 }
 
-pub type Refusal: codec + send = Held | Retiring | UnknownGroup | Mismatch | Image(String) | Spawn(String) | Unbuilt(String)
+pub type Refusal: codec + send = Held | Retiring | UnknownGroup | Mismatch | Image(String) | Spawn(
+    String) | Unbuilt(String)
 
 pub type Event: codec + send =
 // The answer to Hello: every child the launcher has, every readable cold listener, and
 // every cutover it still holds.
 Inventory(List[ChildState], List[Group], List[CutoverKey])
 // The answer to Start, and to a repeated Start with the same identity.
-    | Launched(Child, Phase) | Refused(Child, Refusal) | Ended(Child, End) | Arrived(Group) | Bound(Group) | BindFailed(Group, String) | Closed(Group) | Retired(Group)
+    | Launched(Child, Phase) | Refused(Child, Refusal) | Ended(Child, End) | Arrived(Group) | Bound(
+    Group) | BindFailed(Group, String) | Closed(Group) | Retired(Group)
 // A serving child's private endpoint reply, or an install child's stdout result.
     | Placed(Child, runner.HostReply) | Fenced | Collected(u64)
 // A describe or preview child's answer, read from its standard output after it exited 0
@@ -373,7 +380,8 @@ Inventory(List[ChildState], List[Group], List[CutoverKey])
 // and assembly times in nanoseconds. The launcher holds the attempt's reservation.
     | Assembled(Attempt, Bytes, Bytes, u64, u64) | AdmissionFailed(Attempt, Failure)
 // OLD's answer to the cutover forwarded for this attempt, or Uncertain if OLD ended first.
-    | CutoverResult(Child, Attempt, runner.HostReply) | RecoveredAssembly(Attempt, Bytes, Bytes, u64, u64, Bytes)
+    | CutoverResult(Child, Attempt, runner.HostReply) | RecoveredAssembly(Attempt, Bytes, Bytes,
+    u64, u64, Bytes)
 
 pub fn role_of(m: Mode) -> Role {
     match m {
@@ -466,7 +474,8 @@ pub opaque type Fake {
 }
 
 pub fn fake() -> Fake {
-    Fake(children: list.new(), listeners: list.new(), cutovers: list.new(), forwards: 0u64, fenced: false)
+    Fake(children: list.new(), listeners: list.new(), cutovers: list.new(), forwards: 0u64,
+        fenced: false)
 }
 
 fn find_held(f: Fake, old: Child) -> Option[u64] {
@@ -524,7 +533,8 @@ fn cutover(mut f: Fake, take old: Child, take command: runner.HostCommand, mut o
     }
     if let Some(i) = find_key(f, old, a) {
         if f.cutovers[i].command != sent {
-            push_event(mut out, Placed(take old, PlaceRefused("a different cutover for this attempt")))
+            push_event(mut out, Placed(take old, PlaceRefused(
+                "a different cutover for this attempt")))
         } else if let Some(r) = f.cutovers[i].reply {
             push_event(mut out, CutoverResult(take old, a, clone(r)))
         }
@@ -539,7 +549,8 @@ fn cutover(mut f: Fake, take old: Child, take command: runner.HostCommand, mut o
         return
     }
     f.forwards += 1u64
-    list.push(mut f.cutovers, Held(key: CutoverKey(old: take old, attempt: a), command: take sent, reply: None))
+    list.push(mut f.cutovers, Held(key: CutoverKey(old: take old, attempt: a), command: take sent,
+        reply: None))
 }
 
 // OLD answers the cutover it holds.
@@ -637,7 +648,8 @@ fn one_launch(f: Fake, launch: Launch) -> bool {
     let mut named = false
     for i in 0u64 .. list.len(f.children) {
         let kept = f.children[i].state
-        if same_group(kept.child.group, launch.group) && live(kept.phase) && holds_store(kept.child.role) {
+        if same_group(kept.child.group, launch.group) && live(kept.phase) && holds_store(
+            kept.child.role) {
             holders += 1u64
             if let (Serving(g), Some(old)) = (kept.child.role, candidate) {
                 if g == old {
@@ -679,7 +691,8 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         },
         Bind(take g, _) => {
             if let None = find_listener(f, g) {
-                list.push(mut f.listeners, Listener(group: clone(g), readable: false, reported: false, retiring: false))
+                list.push(mut f.listeners, Listener(group: clone(g), readable: false,
+                    reported: false, retiring: false))
             }
             push_event(mut out, Bound(take g))
         },
@@ -708,7 +721,8 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                 Some(take why) => push_event(mut out, Refused(take child, take why)),
                 None => {
                     let selected = match launch.mode {
-                        ServingMode(_, serve) => Some(Selection(activation: serve.activation, assembly: clone(launch.assembly))),
+                        ServingMode(_, serve) => Some(Selection(activation: serve.activation,
+                            assembly: clone(launch.assembly))),
                         _ => None,
                     }
                     let Launch(mode: take mode, ..) = take launch
@@ -717,7 +731,9 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                         ServingMode(_, Serve(move_envelope: take payload, ..)) => take payload,
                         _ => list.new(),
                     }
-                    list.push(mut f.children, Kept(state: ChildState(child: clone(child), phase: Started, selection: take selected, answer: None), move_envelope: take envelope))
+                    list.push(mut f.children, Kept(state: ChildState(child: clone(child),
+                        phase: Started, selection: take selected, answer: None),
+                        move_envelope: take envelope))
                     push_event(mut out, Launched(take child, Started))
                 },
             }

@@ -19,7 +19,8 @@ fn pack_cache_scan(d: Dir, requested: u64, evict: bool) -> Result[u64, types.Fai
             let size: u16 = list.word_le(buf, offset + 1)
             let from = offset + 3
             offset = from + int.widen(size)
-            if kind == 1u8 || kind == 2u8 || size < 60u16 || size > 104u16 || buf[from] != b'p' || (size > 60u16 && buf[from + 60] != b'-') {
+            if kind == 1u8 || kind == 2u8 || size < 60u16 || size > 104u16 || buf[from] != b'p' ||
+                (size > 60u16 && buf[from + 60] != b'-') {
                 continue
             }
             let path = types.capacity(bound bytes 104 {
@@ -92,7 +93,8 @@ fn pack_cache_write(cache: pager.ObjectsCache, path: String, raw: Bytes, with_tr
     drop(take locked)
 }
 
-fn pack_cache_stage(cache: pager.ObjectsCache, path: String, width: u64) -> Option[(std.file.Lock, HostFile)] waits {
+fn pack_cache_stage(cache: pager.ObjectsCache, path: String, width: u64) -> Option[(std.file.Lock,
+    HostFile)] waits {
     if width > cache.capacity_bytes {
         return None
     }
@@ -116,7 +118,8 @@ fn pack_cache_stage(cache: pager.ObjectsCache, path: String, width: u64) -> Opti
     Some((take locked, take file))
 }
 
-fn history_read_pack(mut client: std.object.Client, path: String, reference: pages.HistoryRef, cache: pager.ObjectsCache, mut raw: Bytes, deadline: u64) -> Result[(), types.Failure] waits {
+fn history_read_pack(mut client: std.object.Client, path: String, reference: pages.HistoryRef,
+    cache: pager.ObjectsCache, mut raw: Bytes, deadline: u64) -> Result[(), types.Failure] waits {
     if history.pack_cache_read(cache, path, reference.len, Some(reference.digest), mut raw) {
         return Ok(())
     }

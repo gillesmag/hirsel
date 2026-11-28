@@ -8,11 +8,13 @@ pub type Incarnation: key + send = Incarnation(Inline[u8, 16])
 // Each room Part is its head, then its Joined, Message and Left entries in that order, then
 // PartEnd. Lost says messages were dropped: before a Part's head when the relay reports a gap,
 // or alone when the session or membership ended, after which nothing more of it arrives.
-pub type RoomIn[M]: send = Part(Incarnation, u64, bool, bool) | PartEnd | Joined(u32, store.Caller) | Left(u32) | Message(u32, M) | Lost
+pub type RoomIn[M]: send = Part(Incarnation, u64, bool, bool) | PartEnd | Joined(u32, store.Caller)
+    | Left(u32) | Message(u32, M) | Lost
 
 pub type RoomOut[M]: send = ToPeer(u32, M) | ToRoom(M)
 
-pub type RoomError: send = Connect(std.wsock.Error) | Encode(std.codec.EncodeError) | Decode(std.codec.DecodeError) | Disorder(u64, u64) | Closed
+pub type RoomError: send = Connect(std.wsock.Error) | Encode(std.codec.EncodeError) | Decode(
+    std.codec.DecodeError) | Disorder(u64, u64) | Closed
 
 // The roster as the relay has told it. A Part from another incarnation replaces it. A
 // `complete` Part on the same incarnation starts a new membership's image: each peer it shows
@@ -165,7 +167,8 @@ pub fn apply(mut r: Roster, part: runner.Part) -> Result[Change, RoomError] {
 // head, Joined, Message and Left entries, and PartEnd. A full Part (the room had no seat)
 // carries no roster and appends nothing. Every message is decoded before anything is applied,
 // so a Part that fails applies nothing.
-pub fn take_part[M: codec](mut m: Member, message: std.codec.Codec[M], part: runner.Part, mut into: List[RoomIn[M]]) -> Result[(), RoomError] {
+pub fn take_part[M: codec](mut m: Member, message: std.codec.Codec[M], part: runner.Part,
+    mut into: List[RoomIn[M]]) -> Result[(), RoomError] {
     if part.complete {
         m.you = None
         m.full = false
@@ -188,7 +191,8 @@ pub fn take_part[M: codec](mut m: Member, message: std.codec.Codec[M], part: run
     if part.gap != 0u32 {
         list.push(mut into, Lost)
     }
-    list.push(mut into, Part(incarnation_of(part.incarnation), part.revision, part.complete, part.snapshot))
+    list.push(mut into, Part(incarnation_of(part.incarnation), part.revision, part.complete,
+        part.snapshot))
     for (peer, caller) in part.joined {
         list.push(mut into, Joined(peer, clone(caller)))
     }
@@ -204,8 +208,10 @@ pub fn take_part[M: codec](mut m: Member, message: std.codec.Codec[M], part: run
 }
 
 fn connect(d: Dial) -> Result[wire_client.Conn, RoomError] waits {
-    let conn = wire_client.connect_for(d.tasks, d.net, d.address, d.clock, d.random, d.keys, clone(d.token), d.socket, d.within_ms, d.idle_ms) ?=> |e| Connect(e)
-    if let Error(_) = channel.send(conn.to, Send(Subscribe(ROOM_SUB, d.entry, clone(d.arg), None))) {
+    let conn = wire_client.connect_for(d.tasks, d.net, d.address, d.clock, d.random, d.keys, clone(
+        d.token), d.socket, d.within_ms, d.idle_ms) ?=> |e| Connect(e)
+    if let Error(_) = channel.send(conn.to, Send(Subscribe(ROOM_SUB, d.entry, clone(d.arg),
+        None))) {
         let _ = wire_client.close(take conn)
         return Error(Closed)
     }
@@ -262,7 +268,8 @@ fn ended[M](mut room: Room[M], mut into: List[RoomIn[M]]) waits {
 // Reads the session's next frame and appends what it says of the room (take_part). Returns
 // false once the session or the membership has ended, after appending Lost. A Part out of
 // order, or a message that does not decode, ends the session and returns the error after Lost.
-pub fn next[M: codec](mut room: Room[M], mut into: List[RoomIn[M]]) -> Result[bool, RoomError] waits {
+pub fn next[M: codec](mut room: Room[M], mut into: List[RoomIn[M]]) -> Result[bool,
+    RoomError] waits {
     let Some(conn) = replace(mut room.conn, None) else {
         return Ok(false)
     }
@@ -273,7 +280,8 @@ pub fn next[M: codec](mut room: Room[M], mut into: List[RoomIn[M]]) -> Result[bo
 
 // `next` without waiting for a frame: true with nothing appended when none has come. A
 // service that drives the room from a media loop polls it once a turn (RTC-8, S7).
-pub fn try_next[M: codec](mut room: Room[M], mut into: List[RoomIn[M]]) -> Result[bool, RoomError] waits {
+pub fn try_next[M: codec](mut room: Room[M], mut into: List[RoomIn[M]]) -> Result[bool,
+    RoomError] waits {
     let Some(conn) = replace(mut room.conn, None) else {
         return Ok(false)
     }
@@ -285,7 +293,8 @@ pub fn try_next[M: codec](mut room: Room[M], mut into: List[RoomIn[M]]) -> Resul
     took(mut room, take frame, mut into)
 }
 
-fn took[M: codec](mut room: Room[M], take frame: Result[runner.Frame, ReceiveError], mut into: List[RoomIn[M]]) -> Result[bool, RoomError] waits {
+fn took[M: codec](mut room: Room[M], take frame: Result[runner.Frame, ReceiveError], mut into: List[
+    RoomIn[M]]) -> Result[bool, RoomError] waits {
     let parts = match take frame {
         Ok(Live(take parts)) => take parts,
         Ok(Ended(sub, _)) => {

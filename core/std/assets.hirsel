@@ -71,7 +71,8 @@ fn trim(raw: Bytes) -> View[Bytes] in raw {
 fn weight(parameter: Bytes) -> Option[u16] {
     let p = trim(parameter)
     let n = list.len(p)
-    if n < 3 || n > 7 || (p[0] != b'q' && p[0] != b'Q') || p[1] != b'=' || (p[2] != b'0' && p[2] != b'1') {
+    if n < 3 || n > 7 || (p[0] != b'q' && p[0] != b'Q') || p[1] != b'=' || (p[2] != b'0' && p[2] !=
+        b'1') {
         return None
     }
     let whole = p[2] == b'1'
@@ -248,7 +249,8 @@ fn field(mut reply: http.Response, name: String, value: String) -> Result[(), ht
     http.header(mut reply, owned(name)?, owned(value)?)
 }
 
-fn file_reply(req: http.Request, item: Entry, immutable: bool) -> Result[http.Response, http.HandlerError] {
+fn file_reply(req: http.Request, item: Entry, immutable: bool) -> Result[http.Response,
+    http.HandlerError] {
     let Some(selected) = choose(item, qualities(req)) else {
         let mut unavailable = http.response(406, list.new(), false)?
         field(mut unavailable, "Vary", "Accept-Encoding")?

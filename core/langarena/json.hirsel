@@ -30,7 +30,8 @@ fn prepare(n: u64) -> Result[Document, helper.Error] {
         string.push_i64(mut name, int.widen(helper.next_int(mut g, 10000)))
         let mut opts: Map[String, (i32, bool)] = map.new()
         map.insert(mut opts, string.from("1"), (1i32, true))
-        list.push(mut coordinates, NamedCoordinate(point: Coordinate(x, y, z), name: take name, opts: take opts))
+        list.push(mut coordinates, NamedCoordinate(point: Coordinate(x, y, z), name: take name,
+            opts: take opts))
     }
     Ok(Document(coordinates: take coordinates, info: "some info"))
 }
@@ -40,7 +41,8 @@ fn write_options(w: std.json.Writer, depth: u64, opts: Map[String, (i32, bool)])
         for (key, opt) in opts {
             let (count, enabled) = opt
             std.json.write_member(object, mut fields, key)
-            std.json.array(object, fields.depth, scoped fn(array: std.json.Writer, mut values: std.json.Items) {
+            std.json.array(object, fields.depth, scoped fn(array: std.json.Writer,
+                mut values: std.json.Items) {
                 std.json.element(array, mut values)
                 std.json.write_i64(array, int.widen(count))
                 std.json.element(array, mut values)
@@ -70,7 +72,8 @@ fn render(data: Document) -> Result[String, helper.Error] {
     std.json.write(mut out, false, scoped fn(w: std.json.Writer) {
         std.json.object(w, 0, scoped fn(object: std.json.Writer, mut fields: std.json.Items) {
             std.json.write_member(object, mut fields, "coordinates")
-            std.json.array(object, fields.depth, scoped fn(array: std.json.Writer, mut values: std.json.Items) {
+            std.json.array(object, fields.depth, scoped fn(array: std.json.Writer,
+                mut values: std.json.Items) {
                 for c in data.coordinates {
                     std.json.element(array, mut values)
                     write_coordinate(array, values.depth, c)
@@ -119,7 +122,9 @@ fn coordinate(j: std.json.Json) -> Result[Coordinate, helper.Error] {
 }
 
 fn read_coordinate(s: String, mut cursor: std.json.Cursor) -> Result[Coordinate, std.json.Error] {
-    std.json.record_of(s, mut cursor, Coordinate(x: 0.0, y: 0.0, z: 0.0), fn(key: String, input: String, mut value: std.json.Cursor, mut c: Coordinate) -> Result[(), std.json.Error] {
+    std.json.record_of(s, mut cursor, Coordinate(x: 0.0, y: 0.0, z: 0.0), fn(key: String,
+        input: String, mut value: std.json.Cursor, mut c: Coordinate) -> Result[(),
+        std.json.Error] {
         if key == "x" {
             c.x = std.json.read_f64(input, mut value)?
         } else if key == "y" {
@@ -139,7 +144,9 @@ type Coordinates {
 }
 
 fn read_coordinates(s: String, mut cursor: std.json.Cursor) -> Result[Coordinates, std.json.Error] {
-    std.json.record_of(s, mut cursor, Coordinates(items: list.new(), found: false), fn(key: String, input: String, mut value: std.json.Cursor, mut c: Coordinates) -> Result[(), std.json.Error] {
+    std.json.record_of(s, mut cursor, Coordinates(items: list.new(), found: false), fn(key: String,
+        input: String, mut value: std.json.Cursor, mut c: Coordinates) -> Result[(),
+        std.json.Error] {
         if key == "coordinates" && !c.found {
             c.items = std.json.list_of(input, mut value, read_coordinate)?
             c.found = true
@@ -193,7 +200,8 @@ fn average_dom(j: std.json.Json) -> Result[Coordinate, helper.Error] {
     Ok(mean(x, y, z, seq.len(items)))
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32, helper.Error] {
+pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
+    helper.Error] {
     if name != "Json::Generate" && name != "Json::ParseDom" && name != "Json::ParseMapping" {
         return Error(UnknownTask)
     }
@@ -236,7 +244,8 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
+        helper.Error] {
         dispatch(c, n, w, i)
     })
 }

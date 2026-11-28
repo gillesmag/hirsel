@@ -9,7 +9,8 @@ fn table_header(input: Bytes, b: BoxHeader, max_version: u32) -> Result[bool, Vo
     Ok(flags != 0)
 }
 
-fn run_totals(input: Bytes, t: Table, samples: u64, accumulate_time: bool) -> Result[u64, VodError] {
+fn run_totals(input: Bytes, t: Table, samples: u64, accumulate_time: bool) -> Result[u64,
+    VodError] {
     let mut total = 0u64
     let mut ticks = 0u64
     for i in 0u64 .. t.count {
@@ -147,7 +148,8 @@ fn read_tables(input: Bytes, stbl: BoxHeader) -> Result[(SampleTables, u32, u64)
         }
         at = b.next
     }
-    let (Some(timing), Some(maps), Some(lengths), Some(offsets)) = (times, mapping, sizes, chunks) else {
+    let (Some(timing), Some(maps), Some(lengths), Some(offsets)) = (times, mapping, sizes,
+        chunks) else {
         return Error(BadTable)
     }
     let duration = run_totals(input, timing, lengths.count, true)?
@@ -168,7 +170,9 @@ fn read_tables(input: Bytes, stbl: BoxHeader) -> Result[(SampleTables, u32, u64)
         }
     }
     check_mapping(input, maps, offsets.count, lengths.count)?
-    Ok((SampleTables(times: timing, composition: ctts, signed_composition: signed_composition, sync: sync, mapping: maps, sizes: lengths, fixed_size: fixed_size, chunks: offsets, chunk_width: chunk_width), int.narrow(lengths.count), duration))
+    Ok((SampleTables(times: timing, composition: ctts, signed_composition: signed_composition,
+        sync: sync, mapping: maps, sizes: lengths, fixed_size: fixed_size, chunks: offsets,
+        chunk_width: chunk_width), int.narrow(lengths.count), duration))
 }
 
 pub type VodSample {
@@ -225,11 +229,13 @@ fn media_range(media: List[FileRange], offset: u64) -> Result[FileRange, VodErro
 
 // Visits a track's samples in decode order. The callback receives file
 // positions only after their full byte ranges have been checked against mdat.
-pub fn vod_samples(vod: Vod, track: u64, max_samples: u64, receive: scoped fn(VodSample) -> Result[(), VodError]) -> Result[(), VodError] {
+pub fn vod_samples(vod: Vod, track: u64, max_samples: u64, receive: scoped fn(VodSample) -> Result[
+    (), VodError]) -> Result[(), VodError] {
     visit_samples(vod, track, max_samples, false, receive)
 }
 
-fn visit_samples(vod: Vod, track: u64, max_samples: u64, sync_only: bool, receive: scoped fn(VodSample) -> Result[(), VodError]) -> Result[(), VodError] {
+fn visit_samples(vod: Vod, track: u64, max_samples: u64, sync_only: bool, receive: scoped fn(
+    VodSample) -> Result[(), VodError]) -> Result[(), VodError] {
     if track >= list.len(vod.tracks) {
         return Error(BadMovie)
     }
@@ -296,7 +302,8 @@ fn visit_samples(vod: Vod, track: u64, max_samples: u64, sync_only: bool, receiv
                 }
             }
             if !sync_only || sync {
-                receive(VodSample(offset: offset, size: size, decode_time: dts, duration: duration, composition_offset: cto, sync: sync))?
+                receive(VodSample(offset: offset, size: size, decode_time: dts, duration: duration,
+                    composition_offset: cto, sync: sync))?
             }
             let step: u64 = int.widen(duration)
             dts += step

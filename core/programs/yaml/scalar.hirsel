@@ -201,7 +201,8 @@ fn append_breaks(mut out: String, count: u64) {
 
 // Flow folding consumes horizontal padding. A non-empty run of blank lines
 // contributes one LF per blank line. An escaped break contributes no space.
-fn quote_break(s: String, mut p: Reader, mut out: String, floor: u64, escaped: bool) -> Result[(), Error] {
+fn quote_break(s: String, mut p: Reader, mut out: String, floor: u64, escaped: bool) -> Result[(),
+    Error] {
     break_line(s, mut p)
     let mut empty = 0u64
     loop {
@@ -324,7 +325,10 @@ fn plain(s: String, mut p: Reader, floor: u64, mode: Mode) -> Result[String, Err
     let start = p.at
     let first = byte(s, start)
     let flow = mode == Flow
-    if first == b'#' || separated(first) || flow_punctuation(first) || first == b'@' || first == 96 || first == b'|' || first == b'>' || first == b'%' || first == b'!' || first == b'&' || ((first == b'-' || first == b'?' || first == b':') && (separated(byte(s, start + 1)) || (flow && flow_punctuation(byte(s, start + 1))))) {
+    if first == b'#' || separated(first) || flow_punctuation(first) || first == b'@' || first ==
+        96 || first == b'|' || first == b'>' || first == b'%' || first == b'!' || first == b'&' ||
+        ((first == b'-' || first == b'?' || first == b':') && (separated(byte(s, start + 1)) ||
+        (flow && flow_punctuation(byte(s, start + 1))))) {
         return Error(Syntax(start))
     }
     let mut out = string.new()
@@ -336,7 +340,8 @@ fn plain(s: String, mut p: Reader, floor: u64, mode: Mode) -> Result[String, Err
             if is_bom(s, p.at) {
                 return Error(InvalidCharacter(p.at))
             }
-            if (b == b':' && (mode == Key && indicator(s, p.at, b':') || flow && flow_colon(s, p.at))) || (flow && flow_punctuation(b)) {
+            if (b == b':' && (mode == Key && indicator(s, p.at, b':') || flow && flow_colon(s,
+                p.at))) || (flow && flow_punctuation(b)) {
                 break
             }
             if b == b'#' && p.at > segment && white(byte(s, p.at - 1)) {
@@ -368,7 +373,9 @@ fn plain(s: String, mut p: Reader, floor: u64, mode: Mode) -> Result[String, Err
             horizontal(s, mut p)
             if !line_break(byte(s, p.at)) {
                 let next = byte(s, p.at)
-                if next == 0 || next == b'#' || indent < floor || boundary(s, p) || (flow && (flow_punctuation(next) || flow_colon(s, p.at))) || (!flow && (block_pair(s, p.at) || (indent == 0 && indicator(s, p.at, b'-')))) {
+                if next == 0 || next == b'#' || indent < floor || boundary(s, p) || (flow &&
+                    (flow_punctuation(next) || flow_colon(s, p.at))) || (!flow && (block_pair(s,
+                    p.at) || (indent == 0 && indicator(s, p.at, b'-')))) {
                     p.at = previous
                     p.line = previous_line
                 }

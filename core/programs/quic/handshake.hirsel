@@ -21,7 +21,8 @@ pub type Flight {
     encrypted: Bytes
 }
 
-type Stage: key = AwaitServerHello | AwaitExtensions | AwaitRequestOrCertificate | AwaitCertificate | AwaitVerify | AwaitFinished | Complete | Failed
+type Stage: key = AwaitServerHello | AwaitExtensions | AwaitRequestOrCertificate | AwaitCertificate
+    | AwaitVerify | AwaitFinished | Complete | Failed
 
 pub opaque type Handshake {
     stage: Stage,
@@ -57,20 +58,27 @@ fn key_share(r: Random, group: secret.Group, mut public: Bytes) -> Result[secret
     }
 }
 
-pub fn start_client(random: Random, take config: ClientConfig) -> Result[(Handshake, Flight), Error] {
+pub fn start_client(random: Random, take config: ClientConfig) -> Result[(Handshake, Flight),
+    Error] {
     let client_random = draw_random(random)
     let parameters = write_parameters(config.parameters, Client)?
     let group = config.group
     let mut public: Bytes = list.with_capacity(65)
     let share = key_share(random, group, mut public)?
-    let initial = client_hello(client_random, group, public, config.name, config.protocols, parameters, None)?
+    let initial = client_hello(client_random, group, public, config.name, config.protocols,
+        parameters, None)?
     let mut log = transcript()
     record(mut log, initial)
-    let h = Handshake(stage: AwaitServerHello, side: Client, suite: Aes128GcmSha256, group: group, client: Some(take config), client_signatures: None, pins: list.new(), random: random, client_random: take client_random, retried: false, share: Some(take share), public: take public, keys: None, log: take log, peer_key: Invalid, pin: None, alpn: b"", peer_parameters: None)
+    let h = Handshake(stage: AwaitServerHello, side: Client, suite: Aes128GcmSha256, group: group,
+        client: Some(take config), client_signatures: None, pins: list.new(), random: random,
+        client_random: take client_random, retried: false, share: Some(take share),
+        public: take public, keys: None, log: take log, peer_key: Invalid, pin: None, alpn: b"",
+        peer_parameters: None)
     Ok((take h, Flight(initial: take initial, encrypted: b"")))
 }
 
-fn choose_suite(preferences: List[schedule.Suite13], offered: List[u16]) -> Result[schedule.Suite13, Error] {
+fn choose_suite(preferences: List[schedule.Suite13], offered: List[u16]) -> Result[schedule.Suite13,
+    Error] {
     for suite in preferences {
         if has_code(offered, suite_code(suite)) {
             return Ok(suite)
@@ -84,7 +92,8 @@ fn choose_share(offer: ClientOffer) -> Result[(secret.Group, Bytes), Error] {
     for group in groups {
         if let Some(point) = map.get(offer.shares, group_code(group)) {
             let n = list.len(point)
-            if (group_code(group) == X25519_CODE && n == 32) || (group_code(group) == P256_CODE && n == 65 && point[0] == 4) {
+            if (group_code(group) == X25519_CODE && n == 32) || (group_code(group) == P256_CODE &&
+                n == 65 && point[0] == 4) {
                 let mut peer: Bytes = list.with_capacity(n)
                 list.append(mut peer, point)
                 return Ok((group, take peer))
@@ -109,7 +118,8 @@ fn send(mut log: Transcript, mut out: Bytes, wire: Bytes) {
 }
 
 /// Start a server from a complete Initial ClientHello. The server uses an offered share.
-pub fn accept_client(random: Random, config: ServerConfig, ids: PeerConnectionIds, wire: Bytes) -> Result[(Handshake, Flight), Error] {
+pub fn accept_client(random: Random, config: ServerConfig, ids: PeerConnectionIds, wire: Bytes) ->
+    Result[(Handshake, Flight), Error] {
     let message = only_message(wire)?
     if message.kind != CLIENT_HELLO {
         return Error(UnexpectedMessage)
@@ -136,7 +146,8 @@ pub fn accept_client(random: Random, config: ServerConfig, ids: PeerConnectionId
     record(mut log, initial)
     let mut keys = derive_keys(suite, Server, take share, peer, log)?
     let mut encrypted: Bytes = list.new()
-    send(mut log, mut encrypted, encrypted_extensions(alpn, write_parameters(config.parameters, Server)?)?)
+    send(mut log, mut encrypted, encrypted_extensions(alpn, write_parameters(config.parameters,
+        Server)?)?)
     let (stage, pins) = match config.client_pins {
         Some(pins) => {
             send(mut log, mut encrypted, certificate_request()?)
@@ -154,11 +165,15 @@ pub fn accept_client(random: Random, config: ServerConfig, ids: PeerConnectionId
     if let Error(_) = schedule.application(mut keys, transcript_hash(log, suite)) {
         return Error(LocalFailure)
     }
-    let h = Handshake(stage: stage, side: Server, suite: suite, group: group, client: None, client_signatures: None, pins: take pins, random: random, client_random: b"", retried: false, share: None, public: b"", keys: Some(take keys), log: take log, peer_key: Invalid, pin: None, alpn: take alpn, peer_parameters: Some(take peer_parameters))
+    let h = Handshake(stage: stage, side: Server, suite: suite, group: group, client: None,
+        client_signatures: None, pins: take pins, random: random, client_random: b"",
+        retried: false, share: None, public: b"", keys: Some(take keys), log: take log,
+        peer_key: Invalid, pin: None, alpn: take alpn, peer_parameters: Some(take peer_parameters))
     Ok((take h, Flight(initial: take initial, encrypted: take encrypted)))
 }
 
-fn receive_hello(mut h: Handshake, message: Message, wire: Bytes, mut flight: Flight) -> Result[(), Error] {
+fn receive_hello(mut h: Handshake, message: Message, wire: Bytes, mut flight: Flight) -> Result[(),
+    Error] {
     let hello = read_server_hello(message.body)?
     if h.retried && (hello.retry || suite_code(hello.suite) != suite_code(h.suite)) {
         return Error(IllegalParameter)
@@ -181,7 +196,8 @@ fn receive_hello(mut h: Handshake, message: Message, wire: Bytes, mut flight: Fl
         }
         retry_transcript(mut h.log, h.suite, wire)?
         let parameters = write_parameters(c.parameters, Client)?
-        let initial = client_hello(h.client_random, h.group, h.public, c.name, c.protocols, parameters, hello.cookie)?
+        let initial = client_hello(h.client_random, h.group, h.public, c.name, c.protocols,
+            parameters, hello.cookie)?
         record(mut h.log, initial)
         flight.initial = take initial
         h.retried = true
@@ -201,12 +217,14 @@ fn receive_hello(mut h: Handshake, message: Message, wire: Bytes, mut flight: Fl
     Ok(())
 }
 
-fn receive_extensions(mut h: Handshake, message: Message, wire: Bytes, ids: PeerConnectionIds) -> Result[(), Error] {
+fn receive_extensions(mut h: Handshake, message: Message, wire: Bytes, ids: PeerConnectionIds) ->
+    Result[(), Error] {
     let c = match h.client {
         Some(config) => config,
         None => return Error(LocalFailure),
     }
-    let (alpn, params) = read_encrypted_extensions(message.body, c.protocols, list.len(c.name) != 0, ids)?
+    let (alpn, params) = read_encrypted_extensions(message.body, c.protocols, list.len(c.name) != 0,
+        ids)?
     h.alpn = take alpn
     h.peer_parameters = Some(take params)
     record(mut h.log, wire)
@@ -233,7 +251,8 @@ fn receive_certificate(mut h: Handshake, message: Message, wire: Bytes) -> Resul
     Ok(())
 }
 
-fn client_authentication(mut h: Handshake, mut out: Bytes, signatures: List[u16]) -> Result[(), Error] {
+fn client_authentication(mut h: Handshake, mut out: Bytes, signatures: List[u16]) -> Result[(),
+    Error] {
     let config = match h.client {
         Some(config) => config,
         None => return Error(LocalFailure),
@@ -253,7 +272,8 @@ fn client_authentication(mut h: Handshake, mut out: Bytes, signatures: List[u16]
     Ok(())
 }
 
-fn receive_finished(mut h: Handshake, message: Message, wire: Bytes, mut flight: Flight) -> Result[(), Error] {
+fn receive_finished(mut h: Handshake, message: Message, wire: Bytes, mut flight: Flight) -> Result[
+    (), Error] {
     let of: schedule.Side = match h.side {
         Client => Server,
         Server => Client,
@@ -280,7 +300,8 @@ fn receive_finished(mut h: Handshake, message: Message, wire: Bytes, mut flight:
     Ok(())
 }
 
-fn advance(mut h: Handshake, space: packet.Space, ids: PeerConnectionIds, wire: Bytes, mut flight: Flight) -> Result[(), Error] {
+fn advance(mut h: Handshake, space: packet.Space, ids: PeerConnectionIds, wire: Bytes,
+    mut flight: Flight) -> Result[(), Error] {
     let message = only_message(wire)?
     let expected: packet.Space = match h.stage {
         AwaitServerHello => Initial,
@@ -294,8 +315,10 @@ fn advance(mut h: Handshake, space: packet.Space, ids: PeerConnectionIds, wire: 
         _ => return Error(UnexpectedMessage),
     }
     match h.stage {
-        AwaitServerHello if message.kind == SERVER_HELLO => receive_hello(mut h, message, wire, mut flight),
-        AwaitExtensions if message.kind == ENCRYPTED_EXTENSIONS => receive_extensions(mut h, message, wire, ids),
+        AwaitServerHello if message.kind == SERVER_HELLO => receive_hello(mut h, message, wire,
+            mut flight),
+        AwaitExtensions if message.kind == ENCRYPTED_EXTENSIONS => receive_extensions(mut h,
+            message, wire, ids),
         AwaitRequestOrCertificate if message.kind == CERTIFICATE_REQUEST => {
             let signatures = read_certificate_request(message.body)?
             h.client_signatures = Some(take signatures)
@@ -303,7 +326,8 @@ fn advance(mut h: Handshake, space: packet.Space, ids: PeerConnectionIds, wire: 
             h.stage = AwaitCertificate
             Ok(())
         },
-        _ if (h.stage == AwaitRequestOrCertificate || h.stage == AwaitCertificate) && message.kind == CERTIFICATE => receive_certificate(mut h, message, wire),
+        _ if (h.stage == AwaitRequestOrCertificate || h.stage == AwaitCertificate) &&
+            message.kind == CERTIFICATE => receive_certificate(mut h, message, wire),
         AwaitVerify if message.kind == CERTIFICATE_VERIFY => {
             let of: schedule.Side = match h.side {
                 Client => Server,
@@ -314,7 +338,8 @@ fn advance(mut h: Handshake, space: packet.Space, ids: PeerConnectionIds, wire: 
             h.stage = AwaitFinished
             Ok(())
         },
-        AwaitFinished if message.kind == FINISHED => receive_finished(mut h, message, wire, mut flight),
+        AwaitFinished if message.kind == FINISHED => receive_finished(mut h, message, wire,
+            mut flight),
         Complete if message.kind == NEW_SESSION_TICKET => {
             match h.side {
                 Client => Ok(()),
@@ -326,7 +351,8 @@ fn advance(mut h: Handshake, space: packet.Space, ids: PeerConnectionIds, wire: 
 }
 
 /// Feed one complete message in order. A refusal permanently ends the handshake.
-pub fn receive(mut h: Handshake, space: packet.Space, ids: PeerConnectionIds, wire: Bytes) -> Result[Flight, Error] {
+pub fn receive(mut h: Handshake, space: packet.Space, ids: PeerConnectionIds, wire: Bytes) ->
+    Result[Flight, Error] {
     let mut flight = Flight(initial: b"", encrypted: b"")
     match advance(mut h, space, ids, wire, mut flight) {
         Ok(()) => Ok(take flight),
@@ -371,14 +397,16 @@ pub fn handshake_opener(h: Handshake) -> Result[packet.Opener, schedule.Schedule
     }
 }
 
-pub fn handshake_sealer(mut h: Handshake, domain: u64, floor: u64) -> Result[packet.Sealer, schedule.ScheduleError] {
+pub fn handshake_sealer(mut h: Handshake, domain: u64, floor: u64) -> Result[packet.Sealer,
+    schedule.ScheduleError] {
     match h.keys {
         Some(mut k) => schedule.sealer(mut k, Handshake, domain, floor),
         None => Error(Invalid),
     }
 }
 
-pub fn handshake_mask(h: Handshake, local: bool) -> Result[packet.HeaderMask, schedule.ScheduleError] {
+pub fn handshake_mask(h: Handshake, local: bool) -> Result[packet.HeaderMask,
+    schedule.ScheduleError] {
     match h.keys {
         Some(k) => schedule.header_mask(k, Handshake, local),
         None => Error(Invalid),

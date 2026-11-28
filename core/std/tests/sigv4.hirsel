@@ -27,7 +27,9 @@ fn request(token: bool, plaintext: bool, checksum: bool) -> sigv4.Request {
     let payload: sigv4.Payload = if plaintext {
         Plaintext
     } else {
-        Sha256([0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24, 0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55])
+        Sha256([0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f,
+            0xb9, 0x24, 0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b,
+            0x78, 0x52, 0xb8, 0x55])
     }
     sigv4.Request(method: if plaintext {
         "PUT"
@@ -51,7 +53,8 @@ fn rotate(take job: Rotation) waits {
     }
 }
 
-fn correct(keys: sigv4.SigningKeys, now: u64, r: sigv4.Request, expected: String, mut scratch: Bytes, mut out: Bytes) -> bool {
+fn correct(keys: sigv4.SigningKeys, now: u64, r: sigv4.Request, expected: String,
+    mut scratch: Bytes, mut out: Bytes) -> bool {
     result.unwrap(sigv4.authorize(keys, now, SIGNED_AT, "AKIDEXAMPLE", r, mut scratch, mut out))
     out == string.as_bytes(expected)
 }
@@ -60,41 +63,51 @@ fn correct(keys: sigv4.SigningKeys, now: u64, r: sigv4.Request, expected: String
 fn aws_signatures_and_key_rotation(tasks: Tasks) -> bool waits {
     let (c, h) = provide.clock(0, SIGNED_AT)
     let mut hand = take h
-    let root = result.unwrap(secret.seal(string.into_bytes("wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"), "kdf"))
+    let root = result.unwrap(secret.seal(string.into_bytes(
+        "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"), "kdf"))
     let signer = result.unwrap(sigv4.open(c, take root, "us-east-1", "service"))
     let keys = sigv4.share_keys(signer)
     let mut scratch: Bytes = list.with_capacity(512)
     let mut out: Bytes = list.with_capacity(256)
     let vanilla = request(false, false, false)
     let session = request(true, false, false)
-    let expected_vanilla = "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31"
-    let expected_session = "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date;x-amz-security-token, Signature=07ec1639c89043aa0e3e2de82b96708f198cceab042d4a97044c66dd9f74e7f8"
-    let expected_plaintext = "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-checksum-crc32c;x-amz-date;x-amz-security-token, Signature=cb4d1aaa9a6dcf212f62952c7a97c8e1525fb64d22e688c8fc71727b37fcd5f2"
-    if !correct(keys, SIGNED_AT, vanilla, expected_vanilla, mut scratch, mut out) || !correct(keys, SIGNED_AT, session, expected_session, mut scratch, mut out) {
+    let expected_vanilla =
+        "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31"
+    let expected_session =
+        "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date;x-amz-security-token, Signature=07ec1639c89043aa0e3e2de82b96708f198cceab042d4a97044c66dd9f74e7f8"
+    let expected_plaintext =
+        "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-checksum-crc32c;x-amz-date;x-amz-security-token, Signature=cb4d1aaa9a6dcf212f62952c7a97c8e1525fb64d22e688c8fc71727b37fcd5f2"
+    if !correct(keys, SIGNED_AT, vanilla, expected_vanilla, mut scratch, mut out) || !correct(keys,
+        SIGNED_AT, session, expected_session, mut scratch, mut out) {
         return false
     }
     let (prefix, suffix) = option.unwrap(string.split_once(expected_vanilla, "AKIDEXAMPLE"))
     let mut compatible = string.from(prefix)
     string.push(mut compatible, "tid_example-1")
     string.push(mut compatible, suffix)
-    result.unwrap(sigv4.authorize(keys, SIGNED_AT, SIGNED_AT, "tid_example-1", vanilla, mut scratch, mut out))
+    result.unwrap(sigv4.authorize(keys, SIGNED_AT, SIGNED_AT, "tid_example-1", vanilla, mut scratch,
+        mut out))
     if out != string.as_bytes(compatible) {
         return false
     }
-    if let Error(InvalidRequest) = sigv4.authorize(keys, SIGNED_AT, SIGNED_AT, "bad/id", vanilla, mut scratch, mut out) {} else {
+    if let Error(InvalidRequest) = sigv4.authorize(keys, SIGNED_AT, SIGNED_AT, "bad/id", vanilla,
+        mut scratch, mut out) {} else {
         return false
     }
     // Independent Python hashlib.sha256 and hmac.digest over the AWS key
     // and a plaintext canonical request containing the checksum and token.
-    if !correct(keys, SIGNED_AT, request(true, true, true), expected_plaintext, mut scratch, mut out) {
+    if !correct(keys, SIGNED_AT, request(true, true, true), expected_plaintext, mut scratch,
+        mut out) {
         return false
     }
-    match sigv4.authorize(keys, SIGNED_AT, SIGNED_AT, "AKIDEXAMPLE", request(true, true, false), mut scratch, mut out) {
+    match sigv4.authorize(keys, SIGNED_AT, SIGNED_AT, "AKIDEXAMPLE", request(true, true, false),
+        mut scratch, mut out) {
         Error(MissingChecksum) => {},
         _ => return false,
     }
     let (to, from): (Sender[sigv4.SigningKeys], Receiver[sigv4.SigningKeys]) = channel.new(1)
-    let timer = task.spawn(tasks, bytes 65536, Rotation(c, signer: take signer, to: take to), rotate)
+    let timer = task.spawn(tasks, bytes 65536, Rotation(c, signer: take signer, to: take to),
+        rotate)
     clock.set_wall(mut hand, MIDNIGHT - 1)
     let _ = clock.idle(mut hand)
     match channel.try_receive(from) {

@@ -5,18 +5,21 @@ pub type TieredProbePath {
     slots: List[u64]
 }
 
-fn probe_frame_matches(pack: u64, row: manifest.PackIndexRow, target: format.TieredTarget) -> Result[bool, types.Failure] {
+fn probe_frame_matches(pack: u64, row: manifest.PackIndexRow, target: format.TieredTarget) ->
+    Result[bool, types.Failure] {
     let expected = format.tiered_frame_id(target)
     if expected.pack != pack || expected.offset != row.offset {
         return Ok(false)
     }
-    if expected.len != int.widen(row.len) || expected.kind != int.widen(row.kind) || expected.stamp != row.stamp {
+    if expected.len != int.widen(row.len) || expected.kind != int.widen(row.kind) ||
+        expected.stamp != row.stamp {
         return Error(format.disk_fault(manifest.paged_pack_path(pack)?, row.offset, Malformed))
     }
     Ok(true)
 }
 
-fn probe_routing_key(pack: u64, row: manifest.PackIndexRow) -> Result[View[Bytes], types.Failure] in row {
+fn probe_routing_key(pack: u64, row: manifest.PackIndexRow) -> Result[View[Bytes],
+    types.Failure] in row {
     if list.len(row.key) < 4 {
         return Error(format.disk_fault(manifest.paged_pack_path(pack)?, row.offset, Malformed))
     }
@@ -27,7 +30,8 @@ fn probe_routing_key(pack: u64, row: manifest.PackIndexRow) -> Result[View[Bytes
     Ok(list.slice(row.key, 4, list.len(row.key)))
 }
 
-fn probe_tiered_path(cut: TieredPageSource, root: std.page.Slot, pack: u64, row: manifest.PackIndexRow) -> Result[Option[TieredProbePath], types.Failure] waits {
+fn probe_tiered_path(cut: TieredPageSource, root: std.page.Slot, pack: u64,
+    row: manifest.PackIndexRow) -> Result[Option[TieredProbePath], types.Failure] waits {
     let key = probe_routing_key(pack, row)?
     let mut edge: std.page.Slot = clone(root)
     let mut expected_level: Option[u8] = None
@@ -50,7 +54,8 @@ fn probe_tiered_path(cut: TieredPageSource, root: std.page.Slot, pack: u64, row:
         let height = std.page.level(image)
         if let Some(wanted) = expected_level {
             if height != wanted {
-                return Error(format.disk_fault(manifest.paged_pack_path(pack)?, row.offset, Malformed))
+                return Error(format.disk_fault(manifest.paged_pack_path(pack)?, row.offset,
+                    Malformed))
             }
         }
         if let Some(ptr) = matched {
@@ -73,7 +78,8 @@ fn probe_tiered_path(cut: TieredPageSource, root: std.page.Slot, pack: u64, row:
                             let _ = fold_frame_at(cut, TieredBlob(ptr))?
                             types.capacity(list.try_reserve(mut slots, 1))?
                             list.push(mut slots, slot)
-                            return Ok(Some(TieredProbePath(target: TieredBlob(ptr), slots: take slots)))
+                            return Ok(Some(TieredProbePath(target: TieredBlob(ptr),
+                                slots: take slots)))
                         }
                     }
                 }
@@ -83,7 +89,8 @@ fn probe_tiered_path(cut: TieredPageSource, root: std.page.Slot, pack: u64, row:
     }
 }
 
-pub fn probe_deferred_root(cut: TieredPageSource, queued: format.TieredTarget, pack: u64, row: manifest.PackIndexRow) -> Result[Option[TieredProbePath], types.Failure] waits {
+pub fn probe_deferred_root(cut: TieredPageSource, queued: format.TieredTarget, pack: u64,
+    row: manifest.PackIndexRow) -> Result[Option[TieredProbePath], types.Failure] waits {
     match queued {
         TieredPage(ptr) => probe_tiered_path(cut, ColdPage(ptr), pack, row),
         TieredBlob(ptr) => {

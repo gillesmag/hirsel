@@ -26,11 +26,14 @@ fn component(parts: IndexedSpan[std.json.Json], at: u64) -> u64 {
 }
 
 fn date_matches(day: std.time.Date, parts: IndexedSpan[std.json.Json]) -> bool {
-    component(parts, 0) == int.widen(std.time.year(day)) && component(parts, 1) == int.widen(std.time.month(day)) && component(parts, 2) == int.widen(std.time.day(day))
+    component(parts, 0) == int.widen(std.time.year(day)) && component(parts, 1) == int.widen(
+        std.time.month(day)) && component(parts, 2) == int.widen(std.time.day(day))
 }
 
 fn time_matches(clock: toml.Time, parts: IndexedSpan[std.json.Json], at: u64) -> bool {
-    component(parts, at) == int.widen(clock.hour) && component(parts, at + 1) == int.widen(clock.minute) && component(parts, at + 2) == int.widen(clock.second) && component(parts, at + 3) == int.widen(clock.nanos)
+    component(parts, at) == int.widen(clock.hour) && component(parts, at + 1) == int.widen(
+        clock.minute) && component(parts, at + 2) == int.widen(clock.second) && component(parts,
+        at + 3) == int.widen(clock.nanos)
 }
 
 fn scalar_matches[in a](actual: toml.Value, fields: IndexedSpan[std.json.Member] in a) -> bool {
@@ -56,9 +59,12 @@ fn scalar_matches[in a](actual: toml.Value, fields: IndexedSpan[std.json.Member]
         (Float(bits), Num(_)) => kind == "float" && bits == number(payload),
         (Date(day), Arr(parts)) => kind == "date-local" && date_matches(day, parts),
         (LocalTime(clock), Arr(parts)) => kind == "time-local" && time_matches(clock, parts, 0),
-        (LocalDateTime(day, clock), Arr(parts)) => kind == "datetime-local" && date_matches(day, parts) && time_matches(clock, parts, 3),
+        (LocalDateTime(day, clock), Arr(parts)) => kind == "datetime-local" && date_matches(day,
+            parts) && time_matches(clock, parts, 3),
         (OffsetDateTime(day, clock, offset), Arr(parts)) => {
-            kind == "datetime" && date_matches(day, parts) && time_matches(clock, parts, 3) && (component(parts, 7) == 1) == offset.negative && component(parts, 8) == int.widen(offset.minutes)
+            kind == "datetime" && date_matches(day, parts) && time_matches(clock, parts, 3) &&
+                (component(parts, 7) == 1) == offset.negative && component(parts, 8) == int.widen(
+                offset.minutes)
         },
         _ => false,
     }

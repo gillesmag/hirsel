@@ -119,34 +119,65 @@ fn hold_install(mut phase: store.Migration) -> Result[(), store.Error] {
 }
 
 // H4 uses the same registry and durable counter as the W2 crash scenarios.
-pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, process: Process, errors: Stderr) -> Result[(), Exit] waits {
-    let serve = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, process: Process,
+    errors: Stderr) -> Result[(), Exit] waits {
+    let serve = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended,
+        runner.MainError] waits {
         let mut wire = runner.wire_defaults(131072u64)
         wire.n_pool = 4194304u64
         wire.socket.max_frame = 131072u64
         let mut disk = options()
         disk.lock_wait_ms = 10000u64
-        let migration: StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits] = match args.get(argv, 0u64) {
+        let migration: StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits] =
+            match args.get(argv, 0u64) {
             Some(arg) if arg == "hold-install" => code.describe(hold_install),
             _ => code.describe(migrate),
         }
-        let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d), sizes: store.Overrides(resident_limit: Some(disk.resident_limit), journal_limit: Some(disk.journal_limit), checkpoint_bytes: Some(disk.checkpoint_bytes), pack_bytes: Some(disk.pack_bytes), group_bytes: Some(int.widen(disk.group_bytes)), group_commits: Some(disk.group_commits), lock_wait_ms: Some(disk.lock_wait_ms), cache_bytes: None, writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None, limits: None), selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(place), n_place: N_PLACE, on_migrate: Some(migration), schema: code.describe(schema), session: wire, max_sessions: 4u64, proxies: list.new(), n_publisher: 3145728u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()), triggers: None, idle: None)
-        let ended = runner.operate_report(take config, take stopping, result.unwrap(runner.status_root()), None, errors) ?=> Start
+        let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d),
+            sizes: store.Overrides(resident_limit: Some(disk.resident_limit), journal_limit: Some(
+            disk.journal_limit), checkpoint_bytes: Some(disk.checkpoint_bytes), pack_bytes: Some(
+            disk.pack_bytes), group_bytes: Some(int.widen(disk.group_bytes)), group_commits: Some(
+            disk.group_commits), lock_wait_ms: Some(disk.lock_wait_ms), cache_bytes: None,
+            writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None,
+            limits: None), selection: (runner.launch_selection(argv) ?=> Usage),
+            place: code.describe(place), n_place: N_PLACE, on_migrate: Some(migration),
+            schema: code.describe(schema), session: wire, max_sessions: 4u64, proxies: list.new(),
+            n_publisher: 3145728u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n,
+            tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+            wire: Some(runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()),
+            triggers: None, idle: None)
+        let ended = runner.operate_report(take config, take stopping, result.unwrap(
+            runner.status_root()), None, errors) ?=> Start
         Ok(ended)
     }
     runner.main(argv, process, errors, tasks, c, code.describe(place), code.describe(schema), serve)
 }
 
 // T1's executable uses a smaller configured allowance than its hosted recipe.
-pub fn identity_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, process: Process, errors: Stderr) -> Result[(), Exit] waits {
-    let serve = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+pub fn identity_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net,
+    process: Process, errors: Stderr) -> Result[(), Exit] waits {
+    let serve = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended,
+        runner.MainError] waits {
         let n_place = 524288u64
         let mut wire = runner.wire_defaults(65536u64)
         wire.n_pool = 4194304u64
         let mut disk = options()
         disk.lock_wait_ms = 10000u64
-        let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d), sizes: store.Overrides(resident_limit: Some(disk.resident_limit), journal_limit: Some(disk.journal_limit), checkpoint_bytes: Some(disk.checkpoint_bytes), pack_bytes: Some(disk.pack_bytes), group_bytes: Some(int.widen(disk.group_bytes)), group_commits: Some(disk.group_commits), lock_wait_ms: Some(disk.lock_wait_ms), cache_bytes: None, writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None, limits: None), selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(place), n_place: n_place, on_migrate: Some(code.describe(migrate)), schema: code.describe(schema), session: wire, max_sessions: 4u64, proxies: list.new(), n_publisher: 3145728u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()), triggers: None, idle: None)
-        let ended = runner.operate_report(take config, take stopping, result.unwrap(runner.status_root()), None, errors) ?=> Start
+        let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d),
+            sizes: store.Overrides(resident_limit: Some(disk.resident_limit), journal_limit: Some(
+            disk.journal_limit), checkpoint_bytes: Some(disk.checkpoint_bytes), pack_bytes: Some(
+            disk.pack_bytes), group_bytes: Some(int.widen(disk.group_bytes)), group_commits: Some(
+            disk.group_commits), lock_wait_ms: Some(disk.lock_wait_ms), cache_bytes: None,
+            writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None,
+            limits: None), selection: (runner.launch_selection(argv) ?=> Usage),
+            place: code.describe(place), n_place: n_place, on_migrate: Some(code.describe(migrate)),
+            schema: code.describe(schema), session: wire, max_sessions: 4u64, proxies: list.new(),
+            n_publisher: 3145728u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n,
+            tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+            wire: Some(runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()),
+            triggers: None, idle: None)
+        let ended = runner.operate_report(take config, take stopping, result.unwrap(
+            runner.status_root()), None, errors) ?=> Start
         Ok(ended)
     }
     runner.main(argv, process, errors, tasks, c, code.describe(place), code.describe(schema), serve)
@@ -256,10 +287,12 @@ type SecretClient: send {
 }
 
 fn secret_client(take d: SecretClient) -> String waits {
-    let SecretClient(tasks: tasks, net: n, clock: c, random: r, head: take head, post: take post, token: take token) = take d
+    let SecretClient(tasks: tasks, net: n, clock: c, random: r, head: take head, post: take post,
+        token: take token) = take d
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, body_key(0u64))
-    let pair = runner.wire_client.pair_ingress(tasks, n, c, r, head, post, code.describe(place), keys, Some(take token), 1u64, 2097152u64)
+    let pair = runner.wire_client.pair_ingress(tasks, n, c, r, head, post, code.describe(place),
+        keys, Some(take token), 1u64, 2097152u64)
     let (take wire, take server) = match take pair {
         Ok(take connected) => take connected,
         Error(Allocation(_)) => return "L31: client allocation refused",
@@ -271,9 +304,11 @@ fn secret_client(take d: SecretClient) -> String waits {
     let birth = host.wall_ms(c)
     let mut answered = true
     for p in 0u64 .. 2u64 {
-        runner.wire_client.send_frame(wire, Call(store.StreamId(t: birth, n: 7u64), p, 0u32, 5000u32, u64_bytes(p)))
+        runner.wire_client.send_frame(wire, Call(store.StreamId(t: birth, n: 7u64), p, 0u32,
+            5000u32, u64_bytes(p)))
         let ok = match runner.wire_client.next(wire) {
-            Ok(Batch(_, _, _, ds)) => list.len(ds) == 1u64 && ds[0u64].stream == store.StreamId(t: birth, n: 7u64) && ds[0u64].p == p && same(ds[0u64].outcome, returned(Ok(p))),
+            Ok(Batch(_, _, _, ds)) => list.len(ds) == 1u64 && ds[0u64].stream == store.StreamId(
+                t: birth, n: 7u64) && ds[0u64].p == p && same(ds[0u64].outcome, returned(Ok(p))),
             _ => false,
         }
         answered = answered && ok
@@ -292,22 +327,26 @@ fn secret_client(take d: SecretClient) -> String waits {
     ""
 }
 
-pub fn no_secret_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net) -> Result[(), Exit] waits {
+pub fn no_secret_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net) -> Result[
+    (), Exit] waits {
     let encoded = option.unwrap(args.get(argv, 0u64))
     let token = option.unwrap(std.base64.decode(string.as_bytes(encoded)))
     let mut db = result.unwrap(store.open(tasks, d, c, r, options()))
     result.unwrap(install_data(mut db))
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
     let mail = result.unwrap(runner.mailbox(4u64))
-    let seed = SecretClient(tasks: tasks, net: n, clock: c, random: r, head: take head, post: runner.post(mail), token: take token)
+    let seed = SecretClient(tasks: tasks, net: n, clock: c, random: r, head: take head,
+        post: runner.post(mail), token: take token)
     let driving = task.spawn(tasks, bytes 33554432u64, take seed, secret_client)
-    result.unwrap(runner.place_head(take db, code.describe(place), N_PLACE, None, code.describe(schema), take inbox, take mail, tasks, 1048576u64))
+    result.unwrap(runner.place_head(take db, code.describe(place), N_PLACE, None, code.describe(
+        schema), take inbox, take mail, tasks, 1048576u64))
     clean(result.unwrap(task.join(take driving)))
     let mut o = options()
     o.create = false
     let mut again = result.unwrap(store.open(tasks, d, c, r, o))
     let h = result.unwrap(open_data(again))
-    let total = result.unwrap(store.get(result.unwrap(store.reader(again, 0u64)), store.snapshot(again), h.t, 0u64))
+    let total = result.unwrap(store.get(result.unwrap(store.reader(again, 0u64)), store.snapshot(
+        again), h.t, 0u64))
     want(total == Some(2u64), "L31: two effects must be durable")
     let ticket = result.unwrap(store.checkpoint(mut again))
     result.unwrap(store.durable(mut again, ticket))
@@ -358,12 +397,14 @@ fn later(calls: List[Pos], x: Pos) -> bool {
 fn send_call(cn: runner.wire_client.Conn, x: Pos, mut t: Tally) waits {
     let stream: u32 = int.narrow(x.stream)
     let slot: u32 = int.narrow(x.body)
-    let request: runner.Frame = Call(store.StreamId(t: 0u64, n: int.widen(stream)), x.p, slot, 4294967295u32, u64_bytes(x.k))
+    let request: runner.Frame = Call(store.StreamId(t: 0u64, n: int.widen(stream)), x.p, slot,
+        4294967295u32, u64_bytes(x.k))
     list.push(mut t.pending, clone(x))
     runner.wire_client.send_frame(cn, take request)
 }
 
-fn accept_answer(mut pending: List[Pos], calls: List[Pos], session: u64, answer: runner.Done) -> bool {
+fn accept_answer(mut pending: List[Pos], calls: List[Pos], session: u64, answer: runner.Done) ->
+    bool {
     for at in 0u64 .. list.len(pending) {
         let x = pending[at]
         if x.from == session && x.stream == answer.stream.n && x.p == answer.p {
@@ -387,16 +428,20 @@ fn runner_crash_answer_oracle() {
     list.push(mut pending, clone(calls[0u64]))
     list.push(mut pending, clone(calls[1u64]))
     list.push(mut pending, clone(calls[3u64]))
-    let both = runner.Done(stream: store.StreamId(t: 0u64, n: 0u64), p: 0u64, outcome: returned(Ok(1u64)))
+    let both = runner.Done(stream: store.StreamId(t: 0u64, n: 0u64), p: 0u64, outcome: returned(Ok(
+        1u64)))
     want(accept_answer(mut pending, calls, 0u64, both), "oracle: first session's p0 was rejected")
     want(accept_answer(mut pending, calls, 1u64, both), "oracle: second session's p0 was rejected")
     want(!accept_answer(mut pending, calls, 0u64, both), "oracle: a repeated p0 answered p1")
-    let next = runner.Done(stream: store.StreamId(t: 0u64, n: 0u64), p: 1u64, outcome: returned(Ok(3u64)))
-    want(accept_answer(mut pending, calls, 0u64, next) && list.len(pending) == 0u64, "oracle: p1 did not clear the remaining send")
+    let next = runner.Done(stream: store.StreamId(t: 0u64, n: 0u64), p: 1u64, outcome: returned(Ok(
+        3u64)))
+    want(accept_answer(mut pending, calls, 0u64, next) && list.len(pending) == 0u64,
+        "oracle: p1 did not clear the remaining send")
 }
 
 // One Batch from session i, or false once it ends or sends another frame.
-fn heard(cn: runner.wire_client.Conn, i: u64, calls: List[Pos], out: Stdout, mut t: Tally) -> bool waits {
+fn heard(cn: runner.wire_client.Conn, i: u64, calls: List[Pos], out: Stdout, mut t: Tally) ->
+    bool waits {
     let (v, done) = match runner.wire_client.next(cn) {
         Ok(Batch(version, _, _, take done)) => (version, take done),
         Ok(_) => {
@@ -494,7 +539,8 @@ type Accept: send {
 }
 
 fn accept(take seed: Accept) -> () waits {
-    let Accept(listener: take listener, input: input, tasks: tasks, clock: c, random: random, head: take head, post: take post, sessions: sessions) = take seed
+    let Accept(listener: take listener, input: input, tasks: tasks, clock: c, random: random,
+        head: take head, post: take post, sessions: sessions) = take seed
     let mut l = take listener
     let mut config = runner.wire_defaults(65536u64)
     // The replay sends up to three calls per owner. Reserve those outcomes
@@ -507,19 +553,24 @@ fn accept(take seed: Accept) -> () waits {
     for _ in 0u64 .. sessions {
         let mut port: Bytes = list.with_capacity(2u64)
         while list.len(port) < 2u64 {
-            want(result.unwrap(stdin.read(input, mut port, Never)) != 0, "runner_crash: missing client port")
+            want(result.unwrap(stdin.read(input, mut port, Never)) != 0,
+                "runner_crash: missing client port")
         }
         let low: u16 = int.widen(port[0])
         let high: u16 = int.widen(port[1])
         let peer = Addr(ip: V4(0x7f000001u32), port: low | (high << 8))
         let socket = result.unwrap(std.net.accept_from(mut l, peer, Never))
         let lease = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
-        let up = result.unwrap(std.wsock.server(take socket, take lease, peer.ip, list.new(), config.socket, c, host.mono_ns(c)))
+        let up = result.unwrap(std.wsock.server(take socket, take lease, peer.ip, list.new(),
+            config.socket, c, host.mono_ns(c)))
         let no_grants: Option[runner.CallGrant[()]] = None
         let crash_wire = runner.ingress.bound_wire(binds)
         let bind_term = runner.bind_owner_bytes(crash_wire)
-        let service = runner.wire_target_service(random, take crash_wire, take no_grants, head, c, tasks, config, "crash fixture")
-        let owner = result.unwrap(runner.serve_connection(tasks, take up, take service, result.unwrap(runner.wire_place_allocator(code.describe(place), N_PLACE)), post, config, c, bind_term))
+        let service = runner.wire_target_service(random, take crash_wire, take no_grants, head, c,
+            tasks, config, "crash fixture")
+        let owner = result.unwrap(runner.serve_connection(tasks, take up, take service,
+            result.unwrap(runner.wire_place_allocator(code.describe(place), N_PLACE)), post, config,
+            c, bind_term))
         list.push(mut owners, take owner)
     }
     for take owner in owners {
@@ -528,16 +579,20 @@ fn accept(take seed: Accept) -> () waits {
     runner.stop_grants(Some(take binds))
 }
 
-fn served(take db: store.Db, selection: runner.Selection, c: Clock, r: Random, tasks: Tasks, n: Net, input: Stdin, out: Stdout, sessions: u64) -> Result[(), runner.OpenError] waits {
-    let (listener, address) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0u16), 16u16))
+fn served(take db: store.Db, selection: runner.Selection, c: Clock, r: Random, tasks: Tasks, n: Net,
+    input: Stdin, out: Stdout, sessions: u64) -> Result[(), runner.OpenError] waits {
+    let (listener, address) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0u16),
+        16u16))
     let mut port = string.from("PORT ")
     string.push_u64(mut port, int.widen(address.port))
     result.unwrap(stdout.write(out, port))
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
     let mail = result.unwrap(runner.mailbox(4u64))
-    let seed = Accept(listener: take listener, input: input, tasks: tasks, clock: c, random: r, head: take head, post: runner.post(mail), sessions: sessions)
+    let seed = Accept(listener: take listener, input: input, tasks: tasks, clock: c, random: r,
+        head: take head, post: runner.post(mail), sessions: sessions)
     let mut driving = task.spawn(tasks, bytes 33554432u64, take seed, accept)
-    let opened = runner.place_head_selected(take db, selection, code.describe(place), N_PLACE, None, code.describe(schema), take inbox, take mail, tasks, 1048576u64)
+    let opened = runner.place_head_selected(take db, selection, code.describe(place), N_PLACE, None,
+        code.describe(schema), take inbox, take mail, tasks, 1048576u64)
     if let Error(_) = opened {
         task.cancel(mut driving)
     }
@@ -568,7 +623,8 @@ fn remember(out: Stdout, principal: Bytes) waits {
     result.unwrap(stdout.write(out, result.unwrap(string.from_utf8(take line))))
 }
 
-fn drive(c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdout, port: u16, sessions: u64, take calls: List[Pos], take principal: Option[Bytes], armed: bool) -> String waits {
+fn drive(c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdout, port: u16, sessions: u64,
+    take calls: List[Pos], take principal: Option[Bytes], armed: bool) -> String waits {
     let mut connections: List[runner.wire_client.Conn] = list.new()
     let credential = match take principal {
         Some(take given) => take given,
@@ -585,7 +641,8 @@ fn drive(c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdout, port: u16, sess
         let mut message = string.from("PEER ")
         string.push_u64(mut message, int.widen(source.port))
         result.unwrap(stdout.write(out, message))
-        let cn = result.unwrap(runner.wire_client.connect_socket(tasks, take socket, c, r, keys, Some(clone(credential)), std.wsock.defaults(), until, 5000u64))
+        let cn = result.unwrap(runner.wire_client.connect_socket(tasks, take socket, c, r, keys,
+            Some(clone(credential)), std.wsock.defaults(), until, 5000u64))
         remember(out, credential)
         list.push(mut connections, take cn)
     }
@@ -606,7 +663,8 @@ fn count(d: Dir, c: Clock, r: Random, tasks: Tasks) -> (u64, u64) waits {
     let mut db = result.unwrap(store.open(tasks, d, c, r, o))
     let h = result.unwrap(open_data(db))
     let v = store.version(store.snapshot(db))
-    let n = match result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db), h.t, 0u64)) {
+    let n = match result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db),
+        h.t, 0u64)) {
         Some(n) => n,
         None => 0u64,
     }
@@ -622,7 +680,8 @@ type DeadlinePlace: send {
 }
 
 fn deadline_place(take fixture: DeadlinePlace) -> Result[runner.Ended, runner.StartError] waits {
-    let DeadlinePlace(config: take config, stop: take stop, status: take status, watch: take watch) = take fixture
+    let DeadlinePlace(config: take config, stop: take stop, status: take status,
+        watch: take watch) = take fixture
     runner.operate(take config, take stop, status, Some(take watch))
 }
 
@@ -637,11 +696,14 @@ fn prior_place(mut r: Calls) -> Result[(), runner.RegisterError] {
 fn check_prior_activation(description: Bytes, row: runner.ReleaseRecord) {
     let describe: std.codec.Codec[runner.Describe] = std.codec.of()
     let decoded = result.unwrap(std.codec.decode(describe, description))
-    want(list.len(decoded.exported) == 1u64 && decoded.exported[0u64].described.identity == code.identity(code.describe(bump)), "activation: incorrect prior release")
-    want(row.release == result.unwrap(runner.release_digest(decoded.exported)) && row.digest == decoded.digest, "activation: prior release history differs from its description")
+    want(list.len(decoded.exported) == 1u64 && decoded.exported[0u64].described.identity ==
+        code.identity(code.describe(bump)), "activation: incorrect prior release")
+    want(row.release == result.unwrap(runner.release_digest(decoded.exported)) && row.digest ==
+        decoded.digest, "activation: prior release history differs from its description")
 }
 
-fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdout, phase: String, uncut: bool, genesis: bool) -> () waits {
+fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdout, phase: String,
+    uncut: bool, genesis: bool) -> () waits {
     let codec: std.codec.Codec[Bytes] = std.codec.of_list()
     if phase == "init" {
         let mut db = result.unwrap(store.open(tasks, d, c, r, options()))
@@ -679,29 +741,42 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
             1u32
         })), "activation and fence disagree")
         if activated || !genesis {
-            let table = result.unwrap(store.system_table(db, "hirsel.runner.activation", std.codec.key_u8(), codec))
-            let current = option.unwrap(result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), snap, table, 0u8)))
-            let previous = result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), snap, table, 1u8))
-            let releases: store.Table[u64, runner.ReleaseRecord] = result.unwrap(store.system_table(db, "hirsel.runner.releases", std.codec.key_u64(), std.codec.of()))
-            let history = result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), snap, releases, base + 1u64))
+            let table = result.unwrap(store.system_table(db, "hirsel.runner.activation",
+                std.codec.key_u8(), codec))
+            let current = option.unwrap(result.unwrap(store.get(result.unwrap(store.reader(db,
+                0u64)), snap, table, 0u8)))
+            let previous = result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), snap,
+                table, 1u8))
+            let releases: store.Table[u64, runner.ReleaseRecord] = result.unwrap(store.system_table(
+                db, "hirsel.runner.releases", std.codec.key_u64(), std.codec.of()))
+            let history = result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), snap,
+                releases, base + 1u64))
             if activated {
                 if genesis {
                     if let Some(_) = previous {
                         fail("genesis: unexpected previous release")
                     }
                 } else {
-                    let prior = option.unwrap(result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), snap, releases, base)))
+                    let prior = option.unwrap(result.unwrap(store.get(result.unwrap(store.reader(db,
+                        0u64)), snap, releases, base)))
                     check_prior_activation(option.unwrap(take previous), prior)
                 }
                 let describe: std.codec.Codec[runner.Describe] = std.codec.of()
                 let decoded = result.unwrap(std.codec.decode(describe, current))
-                want(list.len(decoded.exported) == 3u64 && decoded.exported[0u64].described.identity == code.identity(code.describe(bump)) && decoded.exported[1u64].described.identity == code.identity(code.describe(deny)) && decoded.exported[2u64].described.identity == code.identity(code.describe(trip)), "activation: incorrect new release")
+                want(list.len(decoded.exported) == 3u64 &&
+                    decoded.exported[0u64].described.identity == code.identity(code.describe(
+                    bump)) && decoded.exported[1u64].described.identity == code.identity(
+                    code.describe(deny)) && decoded.exported[2u64].described.identity ==
+                    code.identity(code.describe(trip)), "activation: incorrect new release")
                 let row = option.unwrap(take history)
-                want(row.release == result.unwrap(runner.release_digest(decoded.exported)) && row.digest == decoded.digest, "activation: new release history differs from current")
+                want(row.release == result.unwrap(runner.release_digest(decoded.exported)) &&
+                    row.digest == decoded.digest,
+                    "activation: new release history differs from current")
                 let _ = result.unwrap(store.checkpoint(mut db))
                 chosen = Current(version)
             } else {
-                let prior = option.unwrap(result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), snap, releases, base)))
+                let prior = option.unwrap(result.unwrap(store.get(result.unwrap(store.reader(db,
+                    0u64)), snap, releases, base)))
                 check_prior_activation(current, prior)
                 want(previous == None, "activation: previous changed without a new activation")
                 if let Some(_) = history {
@@ -725,7 +800,8 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
         }
     }
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let (watch, watcher): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) = channel.new(1u64)
+    let (watch, watcher): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
+        channel.new(1u64)
     let mut wire = runner.wire_defaults(131072u64)
     wire.n_pool = 4194304u64
     let placing = if phase == "init" {
@@ -733,13 +809,25 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
     } else {
         code.describe(place)
     }
-    let settings: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d), sizes: store.Overrides(resident_limit: Some(existing.resident_limit), journal_limit: None, checkpoint_bytes: None, pack_bytes: Some(existing.pack_bytes), group_bytes: Some(int.widen(existing.group_bytes)), group_commits: Some(existing.group_commits), lock_wait_ms: Some(existing.lock_wait_ms), cache_bytes: None, writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None, limits: None), selection: take chosen, place: placing, n_place: N_PLACE, on_migrate: Some(code.describe(migrate)), schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(), n_publisher: 1048576u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()), triggers: None, idle: None)
+    let settings: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d),
+        sizes: store.Overrides(resident_limit: Some(existing.resident_limit), journal_limit: None,
+        checkpoint_bytes: None, pack_bytes: Some(existing.pack_bytes), group_bytes: Some(int.widen(
+        existing.group_bytes)), group_commits: Some(existing.group_commits), lock_wait_ms: Some(
+        existing.lock_wait_ms), cache_bytes: None, writer_pin_bytes: None, dirty_bytes: None,
+        pager_task_bytes: None, readers: None, limits: None), selection: take chosen,
+        place: placing, n_place: N_PLACE, on_migrate: Some(code.describe(migrate)),
+        schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(),
+        n_publisher: 1048576u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n,
+        tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        wire: Some(runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()),
+        triggers: None, idle: None)
     let installing = match settings.selection {
         Install(_) => true,
         _ => false
     }
     let allowance = deadline_disk_bytes(settings)
-    let seed = DeadlinePlace(config: take settings, stop: take stopping, status: result.unwrap(runner.status_root()), watch: take watch)
+    let seed = DeadlinePlace(config: take settings, stop: take stopping, status: result.unwrap(
+        runner.status_root()), watch: take watch)
     let running = task.spawn(tasks, bytes allowance, take seed, deadline_place)
     // A standalone install completes durably without publishing a serving phase.
     if installing {
@@ -768,7 +856,8 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
     }
     if phase == "read" {
         let db = result.unwrap(store.open(tasks, d, c, r, existing))
-        want(store.version(store.snapshot(db)) == expected_version, "activation: wrong write count on restart")
+        want(store.version(store.snapshot(db)) == expected_version,
+            "activation: wrong write count on restart")
         want(store.fence_level(db) == 1, "activation: a later cut lost the fence")
         result.unwrap(store.close(take db))
     }
@@ -778,13 +867,16 @@ fn unreachable_schema(mut _catalog: store.Declare) -> Result[Hd, store.Error] {
     fail("a refused opener called handles")
 }
 
-fn refused_open(d: Dir, c: Clock, r: Random, tasks: Tasks, selected: runner.Selection, allowance: u64, v: u64) -> () waits {
+fn refused_open(d: Dir, c: Clock, r: Random, tasks: Tasks, selected: runner.Selection,
+    allowance: u64, v: u64) -> () waits {
     let db = result.unwrap(store.open(tasks, d, c, r, options()))
     let (_sender, from): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(1u64)
     let mail = result.unwrap(runner.mailbox(1u64))
-    let tried = runner.place_head_selected(take db, selected, code.describe(place), allowance, None, code.describe(unreachable_schema), take from, take mail, tasks, 1048576u64)
+    let tried = runner.place_head_selected(take db, selected, code.describe(place), allowance, None,
+        code.describe(unreachable_schema), take from, take mail, tasks, 1048576u64)
     match take tried {
-        Error(NotCurrent(Active(found, _, _))) => want(found == v, "activation: wrong active version"),
+        Error(NotCurrent(Active(found, _, _))) => want(found == v,
+            "activation: wrong active version"),
         _ => fail("activation: unexpected selection result")
     }
     let reopened = result.unwrap(store.open(tasks, d, c, r, options()))
@@ -792,7 +884,8 @@ fn refused_open(d: Dir, c: Clock, r: Random, tasks: Tasks, selected: runner.Sele
     result.unwrap(store.close(take reopened))
 }
 
-fn unavailable_identity(d: Dir, c: Clock, r: Random, tasks: Tasks, grow: bool, phase: String, out: Stdout) -> () waits {
+fn unavailable_identity(d: Dir, c: Clock, r: Random, tasks: Tasks, grow: bool, phase: String,
+    out: Stdout) -> () waits {
     if phase == "init" {
         let db = result.unwrap(store.open(tasks, d, c, r, options()))
         result.unwrap(store.close(take db))
@@ -805,14 +898,18 @@ fn unavailable_identity(d: Dir, c: Clock, r: Random, tasks: Tasks, grow: bool, p
         } else {
             Current(0u64)
         }
-        let (_sender, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(1u64)
-        let attempted = runner.place_head_selected(take db, chosen, code.describe(place), N_PLACE, None, code.describe(unreachable_schema), take inbox, result.unwrap(runner.mailbox(1u64)), tasks, 1048576u64)
+        let (_sender, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(
+            1u64)
+        let attempted = runner.place_head_selected(take db, chosen, code.describe(place), N_PLACE,
+            None, code.describe(unreachable_schema), take inbox, result.unwrap(runner.mailbox(
+            1u64)), tasks, 1048576u64)
         match take attempted {
             Error(IdentityUnknown) => result.unwrap(stdout.write(out, "DONE")),
             _ => fail("disk install accepted an unavailable identity"),
         }
     } else {
-        want(store.version(store.snapshot(db)) == 0u64 && store.fence_level(db) == 0, "identity refusal committed the install")
+        want(store.version(store.snapshot(db)) == 0u64 && store.fence_level(db) == 0,
+            "identity refusal committed the install")
         result.unwrap(store.close(take db))
     }
 }
@@ -823,15 +920,28 @@ fn deadline_disk_bytes(config: runner.PlaceConfig[(), Hd, ()]) -> u64 {
     result.unwrap(runner.operate_bytes(config)) + 2 * 1048576u64 + store.planned_bytes(plan)
 }
 
-fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: Net, take stopping: Receiver[()], twice: bool) -> runner.Ended waits {
-    let (watch, watcher): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) = channel.new(1u64)
+fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: Net,
+    take stopping: Receiver[()], twice: bool) -> runner.Ended waits {
+    let (watch, watcher): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
+        channel.new(1u64)
     let status = result.unwrap(runner.status_root())
     let mut wire = runner.wire_defaults(131072u64)
     wire.n_pool = 4194304u64
     wire.socket.max_frame = 65536u64
-    let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d), sizes: store.Overrides(resident_limit: Some(1048576u64), journal_limit: None, checkpoint_bytes: Some(4194304u64), pack_bytes: Some(512u64), group_bytes: Some(1048576u64), group_commits: Some(2u32), lock_wait_ms: None, cache_bytes: None, writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None, limits: None), selection: Current(0u64), place: code.describe(place), n_place: N_PLACE, on_migrate: Some(code.describe(migrate)), schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(), n_publisher: 1048576u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 10000u64, grace_ms: 100u64), wire: Some(runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()), triggers: None, idle: None)
+    let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d),
+        sizes: store.Overrides(resident_limit: Some(1048576u64), journal_limit: None,
+        checkpoint_bytes: Some(4194304u64), pack_bytes: Some(512u64), group_bytes: Some(1048576u64),
+        group_commits: Some(2u32), lock_wait_ms: None, cache_bytes: None, writer_pin_bytes: None,
+        dirty_bytes: None, pager_task_bytes: None, readers: None, limits: None), selection: Current(
+        0u64), place: code.describe(place), n_place: N_PLACE, on_migrate: Some(code.describe(
+        migrate)), schema: code.describe(schema), session: wire, max_sessions: 1u64,
+        proxies: list.new(), n_publisher: 1048576u64, listen: Tcp(Addr(ip: V4(0x7f000001u32),
+        port: 0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 10000u64,
+        grace_ms: 100u64), wire: Some(runner.ingress.binding()), grants: Some(
+        runner.ingress.bind_grants()), triggers: None, idle: None)
     let allowance = deadline_disk_bytes(config)
-    let seed = DeadlinePlace(config: take config, stop: take stopping, status: latest.handle(status), watch: take watch)
+    let seed = DeadlinePlace(config: take config, stop: take stopping, status: latest.handle(
+        status), watch: take watch)
     let running = task.spawn(tasks, bytes allowance, take seed, deadline_place)
     let phases = result.unwrap(channel.receive(watcher))
     loop {
@@ -844,10 +954,12 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, body_key(0u64))
     let credential = runner.ingress.credential(r)
-    let connection = result.unwrap(runner.wire_client.connect(tasks, n, status_address(latest.read(status)), c, r, keys, Some(clone(credential)), wire.socket))
+    let connection = result.unwrap(runner.wire_client.connect(tasks, n, status_address(latest.read(
+        status)), c, r, keys, Some(clone(credential)), wire.socket))
     remember(out, credential)
     result.unwrap(stdout.write(out, "FREEZE"))
-    runner.wire_client.send_frame(connection, Call(store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32, 10000u32, u64_bytes(9u64)))
+    runner.wire_client.send_frame(connection, Call(store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32,
+        10000u32, u64_bytes(9u64)))
     let watchdog = host.mono_ns(c) + 5000000000u64
     while let Error(_) = stdout.write(out, "FROZEN?") {
         let now = host.mono_ns(c)
@@ -892,8 +1004,10 @@ fn deadline_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args) -> () 
     let data = result.unwrap(open_data(db))
     let named = option.unwrap(decode_fixture_token(option.unwrap(args.get(argv, 4u64))))
     let given = result.unwrap(runner.ingress.caller((), named))
-    let stream = store.StreamKey(caller: clone(given.caller), id: store.StreamId(t: store.keyed_time(db), n: 0u64))
-    want(match result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db), data.t, 0u64)) {
+    let stream = store.StreamKey(caller: clone(given.caller), id: store.StreamId(
+        t: store.keyed_time(db), n: 0u64))
+    want(match result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db),
+        data.t, 0u64)) {
         None => true,
         _ => false
     }, "runner-deadline: frozen effect reached disk")
@@ -906,11 +1020,13 @@ fn deadline_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args) -> () 
     result.unwrap(store.close(take db))
 }
 
-pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, n: Net, input: Stdin) -> Result[(), Exit] waits {
+pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, n: Net,
+    input: Stdin) -> Result[(), Exit] waits {
     let phase = option.unwrap(args.get(argv, 0u64))
     let scenario = option.unwrap(args.get(argv, 1u64))
     if scenario == "runner-activation" || scenario == "runner-activation-genesis" {
-        activation_pairs(d, c, r, tasks, n, out, string.from(phase), option.unwrap(args.get(argv, 2u64)) == "new", scenario == "runner-activation-genesis")
+        activation_pairs(d, c, r, tasks, n, out, string.from(phase), option.unwrap(args.get(argv,
+            2u64)) == "new", scenario == "runner-activation-genesis")
         return Ok(())
     }
     if scenario == "runner-unavailable-genesis" || scenario == "runner-unavailable-install" {
@@ -925,7 +1041,8 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, 
             runner_crash_answer_oracle()
             clean(drive(c, r, tasks, n, out, port, 1u64, list.new(), take principal, false))
         } else if mode == "write" {
-            let verdict = drive(c, r, tasks, n, out, port, 2u64, positions(scenario), take principal, scenario == "poison-segment")
+            let verdict = drive(c, r, tasks, n, out, port, 2u64, positions(scenario),
+                take principal, scenario == "poison-segment")
             if verdict != "unanswered" {
                 clean(take verdict)
             } else if scenario != "poison-segment" {
@@ -966,7 +1083,8 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, 
         // The data table is version 1 and the initial activation is version 2.
         let opened = served(take db, Current(2u64), c, r, tasks, n, input, out, 2u64)
         match opened {
-            Ok(()) => want(scenario != "poison-segment", "runner_crash: a failed journal sync did not stop the head"),
+            Ok(()) => want(scenario != "poison-segment",
+                "runner_crash: a failed journal sync did not stop the head"),
             Error(_) => (),
         }
         return Ok(())

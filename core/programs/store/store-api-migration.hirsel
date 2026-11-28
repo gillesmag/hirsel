@@ -50,7 +50,13 @@ type SchemaPlan: send {
 }
 
 fn schema_plan(db: Db) -> SchemaPlan {
-    SchemaPlan(schema: catalog.schema_plan(pages.share_roots(pages.holder_heads(db.holders)[0].roots), pages.holder_next_node(db.holders), catalog.next_table_id(db.schema), db.accounting.resident, db.accounting.ceiling, retaining(db), db.limits.value), store: db.store, bindings: indexes.empty_bindings(), chunk_freed: None, step_rows: list.new(), step_drift: false, migrate_sources: list.new(), pending_migrates: list.new(), pending_indexes: list.new(), preview: None, staged_map: pages.share_page_tree(pages.holder_heads(db.holders)[0].roots.collections))
+    SchemaPlan(schema: catalog.schema_plan(pages.share_roots(pages.holder_heads(
+        db.holders)[0].roots), pages.holder_next_node(db.holders), catalog.next_table_id(db.schema),
+        db.accounting.resident, db.accounting.ceiling, retaining(db), db.limits.value),
+        store: db.store, bindings: indexes.empty_bindings(), chunk_freed: None,
+        step_rows: list.new(), step_drift: false, migrate_sources: list.new(),
+        pending_migrates: list.new(), pending_indexes: list.new(), preview: None,
+        staged_map: pages.share_page_tree(pages.holder_heads(db.holders)[0].roots.collections))
 }
 
 type MigrationJob: send {
@@ -62,10 +68,12 @@ type MigrationJob: send {
 }
 
 fn prepare_migration(take job: MigrationJob) -> () waits {
-    let MigrationJob(plan: take plan, child_cut: take child_cut, opened: opened, configure: configure, answer: take answer) = take job
+    let MigrationJob(plan: take plan, child_cut: take child_cut, opened: opened,
+        configure: configure, answer: take answer) = take job
     let mut working = Migration(plan: take plan)
     let result = (code.callable(configure))(mut working)
-    let completed: Result[(SchemaPlan, Option[transfer.ChildCutContext]), Error] = match take result {
+    let completed: Result[(SchemaPlan, Option[transfer.ChildCutContext]), Error] =
+        match take result {
         Ok(()) => {
             let Migration(plan: take committed, ..) = take working
             let mut finished = take committed
@@ -85,20 +93,27 @@ fn prepare_migration(take job: MigrationJob) -> () waits {
     let _ = channel.send(answer, take completed)
 }
 
-pub fn stage_migration(db: Db, tasks: Tasks, configure: StaticFn[fn(mut Migration) -> Result[(), Error] waits]) -> Result[StagedMigration, Error] waits {
+pub fn stage_migration(db: Db, tasks: Tasks, configure: StaticFn[fn(mut Migration) -> Result[(),
+    Error] waits]) -> Result[StagedMigration, Error] waits {
     healthy(db)?
     let plan = stage_migration_plan(db, tasks, configure, schema_plan(db))?
     Ok(staged_migration(db, take plan, false, list.new()))
 }
 
-fn stage_migration_plan(db: Db, tasks: Tasks, configure: StaticFn[fn(mut Migration) -> Result[(), Error] waits], take plan: SchemaPlan) -> Result[SchemaPlan, Error] waits {
-    let (take built, _) = stage_migration_plan_with(db, tasks, configure, take plan, None, open_number(db))?
+fn stage_migration_plan(db: Db, tasks: Tasks, configure: StaticFn[fn(mut Migration) -> Result[(),
+    Error] waits], take plan: SchemaPlan) -> Result[SchemaPlan, Error] waits {
+    let (take built, _) = stage_migration_plan_with(db, tasks, configure, take plan, None,
+        open_number(db))?
     Ok(take built)
 }
 
-fn stage_migration_plan_with(db: Db, tasks: Tasks, configure: StaticFn[fn(mut Migration) -> Result[(), Error] waits], take plan: SchemaPlan, take child_cut: Option[transfer.ChildCutContext], opened: u64) -> Result[(SchemaPlan, Option[transfer.ChildCutContext]), Error] waits {
-    let (answer, from): (Sender[Result[(SchemaPlan, Option[transfer.ChildCutContext]), Error]], Receiver[Result[(SchemaPlan, Option[transfer.ChildCutContext]), Error]]) = channel.new(1)
-    let job = MigrationJob(plan: take plan, child_cut: take child_cut, opened: opened, configure: configure, answer: take answer)
+fn stage_migration_plan_with(db: Db, tasks: Tasks, configure: StaticFn[fn(mut Migration) -> Result[
+    (), Error] waits], take plan: SchemaPlan, take child_cut: Option[transfer.ChildCutContext],
+    opened: u64) -> Result[(SchemaPlan, Option[transfer.ChildCutContext]), Error] waits {
+    let (answer, from): (Sender[Result[(SchemaPlan, Option[transfer.ChildCutContext]), Error]],
+        Receiver[Result[(SchemaPlan, Option[transfer.ChildCutContext]), Error]]) = channel.new(1)
+    let job = MigrationJob(plan: take plan, child_cut: take child_cut, opened: opened,
+        configure: configure, answer: take answer)
     // The callback can wait, so its fault boundary is a task (FAIL-14).
     // An empty task result costs 288 B (MEM-24). Use the parent's remaining
     // grant for this phase and release the unused portion before the cut.
@@ -123,7 +138,8 @@ fn stage_migration_plan_with(db: Db, tasks: Tasks, configure: StaticFn[fn(mut Mi
     result.unwrap(channel.receive(from))
 }
 
-pub fn run_migration(mut db: Db, tasks: Tasks, configure: StaticFn[fn(mut Migration) -> Result[(), Error] waits]) -> Result[(), Error] waits {
+pub fn run_migration(mut db: Db, tasks: Tasks, configure: StaticFn[fn(mut Migration) -> Result[(),
+    Error] waits]) -> Result[(), Error] waits {
     let StagedMigration(plan: take plan, ..) = stage_migration(db, tasks, configure)?
     if plan.schema.changed {
         let _ = publish_schema_plan(mut db, take plan)?
@@ -155,7 +171,8 @@ pub type MigrationBackfill: send {
     outcome: BackfillOutcome
 }
 
-pub type MigrationChange = CollectionAdded(DeclaredCollection) | CollectionDropped(DeclaredCollection) | CollectionRenamed(DeclaredCollection, String)
+pub type MigrationChange = CollectionAdded(DeclaredCollection) | CollectionDropped(
+    DeclaredCollection) | CollectionRenamed(DeclaredCollection, String)
 
 pub type MigrationPreview {
     changes: List[MigrationChange],
@@ -165,7 +182,9 @@ pub type MigrationPreview {
 
 // Run the ordinary migration operations against shared roots. Only the
 // diagnostics leave this function. No staged roots can be installed.
-pub fn preview_migration[H](db: Db, tasks: Tasks, configure: Option[StaticFn[fn(mut Migration) -> Result[(), Error] waits]], schema: StaticFn[fn(mut Declare) -> Result[H, Error]]) -> Result[MigrationPreview, Error] waits {
+pub fn preview_migration[H](db: Db, tasks: Tasks, configure: Option[StaticFn[fn(mut Migration) ->
+    Result[(), Error] waits]], schema: StaticFn[fn(mut Declare) -> Result[H, Error]]) -> Result[
+    MigrationPreview, Error] waits {
     healthy(db)?
     let mut plan = schema_plan(db)
     plan.preview = Some(list.new())
@@ -182,19 +201,23 @@ pub fn preview_migration[H](db: Db, tasks: Tasks, configure: Option[StaticFn[fn(
         Ok(()) => None,
         Error(take problem) => Some(take problem),
     }
-    let catalog_delta = preview_catalog_changes(pages.holder_heads(db.holders)[0].roots.catalog, declared.plan.schema.roots.catalog)?
+    let catalog_delta = preview_catalog_changes(pages.holder_heads(db.holders)[0].roots.catalog,
+        declared.plan.schema.roots.catalog)?
     let Declare(plan: SchemaPlan(preview: take records, ..), ..) = take declared
-    Ok(MigrationPreview(changes: take catalog_delta, backfills: option.unwrap(take records), failure: take failure))
+    Ok(MigrationPreview(changes: take catalog_delta, backfills: option.unwrap(take records),
+        failure: take failure))
 }
 
 fn catalog_descriptions(catalog_tree: pages.PageTree) -> Result[List[DeclaredCollection], Error] {
-    let mut rows = failure_result_from_rep(pages.open_page_range(catalog_tree, None, true, false, None))?
+    let mut rows = failure_result_from_rep(pages.open_page_range(catalog_tree, None, true, false,
+        None))?
     let mut descriptions: List[DeclaredCollection] = list.new()
     while let Some((key, raw)) = failure_result_from_rep(catalog.next_page_range(mut rows))? {
         let stored = decode_catalog(raw)?
         let kind = pages.descriptor_kind_byte(indexes.catalog_kind(stored.record))
         let name = failure_result_from_rep(catalog.catalog_collection_name(key, kind))?
-        list.push(mut descriptions, DeclaredCollection(name: take name, id: stored.id, owner: stored.owner, kind))
+        list.push(mut descriptions, DeclaredCollection(name: take name, id: stored.id,
+            owner: stored.owner, kind))
     }
     Ok(take descriptions)
 }
@@ -207,7 +230,8 @@ fn catalog_positions(descriptions: List[DeclaredCollection]) -> Map[u32, u64] {
     take positions
 }
 
-fn preview_catalog_changes(before: pages.PageTree, after: pages.PageTree) -> Result[List[MigrationChange], Error] {
+fn preview_catalog_changes(before: pages.PageTree, after: pages.PageTree) -> Result[List[
+    MigrationChange], Error] {
     let old = catalog_descriptions(before)?
     let new = catalog_descriptions(after)?
     let old_positions = catalog_positions(old)
@@ -219,7 +243,8 @@ fn preview_catalog_changes(before: pages.PageTree, after: pages.PageTree) -> Res
             Some(i) => {
                 let current = new[i]
                 if previous.name != current.name {
-                    list.push(mut catalog_delta, CollectionRenamed(clone(previous), clone(current.name)))
+                    list.push(mut catalog_delta, CollectionRenamed(clone(previous), clone(
+                        current.name)))
                 }
             },
         }
@@ -232,6 +257,8 @@ fn preview_catalog_changes(before: pages.PageTree, after: pages.PageTree) -> Res
     Ok(take catalog_delta)
 }
 
-fn keep_schema(mut plan: SchemaPlan, take roots: pages.Roots, live_bytes: u64, next_table: u32) -> Result[(), Error] {
-    failure_result_from_rep(catalog.keep_schema(mut plan.schema, take roots, live_bytes, next_table))
+fn keep_schema(mut plan: SchemaPlan, take roots: pages.Roots, live_bytes: u64, next_table: u32) ->
+    Result[(), Error] {
+    failure_result_from_rep(catalog.keep_schema(mut plan.schema, take roots, live_bytes,
+        next_table))
 }

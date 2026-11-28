@@ -18,11 +18,14 @@ fn segment_reference(input: Bytes, at: u64) -> SegmentReference {
     let size: u32 = list.word_be(input, at)
     let duration: u32 = list.word_be(input, at + 4)
     let sap: u32 = list.word_be(input, at + 8)
-    SegmentReference(index: (size >> 31) != 0, size: size & 0x7fffffff, duration: duration, starts_with_sap: (sap >> 31) != 0, sap_type: int.narrow((sap >> 28) & 7), sap_delta: sap & 0x0fffffff)
+    SegmentReference(index: (size >> 31) != 0, size: size & 0x7fffffff, duration: duration,
+        starts_with_sap: (sap >> 31) != 0, sap_type: int.narrow((sap >> 28) & 7), sap_delta: sap &
+        0x0fffffff)
 }
 
 // file_at is the absolute offset of the sidx header at at in input.
-pub fn read_sidx(input: Bytes, at: u64, file_at: u64, file_size: u64, receive: scoped fn(SegmentReference, FileRange, u64)) -> Result[SegmentIndex, VodError] {
+pub fn read_sidx(input: Bytes, at: u64, file_at: u64, file_size: u64, receive: scoped fn(
+    SegmentReference, FileRange, u64)) -> Result[SegmentIndex, VodError] {
     let b = vod_box(input, at, list.len(input))?
     let n = b.next - b.body
     if b.kind != 0x73696478 || n < 24 {
@@ -88,10 +91,12 @@ pub fn read_sidx(input: Bytes, at: u64, file_at: u64, file_size: u64, receive: s
         cursor += size
         tick += duration
     }
-    Ok(SegmentIndex(reference_id: list.word_be(input, b.body + 4), timescale: scale, earliest_presentation: earliest, first_offset: offset))
+    Ok(SegmentIndex(reference_id: list.word_be(input, b.body + 4), timescale: scale,
+        earliest_presentation: earliest, first_offset: offset))
 }
 
-pub fn write_sidx(mut out: Bytes, index: SegmentIndex, refs: List[SegmentReference]) -> Result[(), VodError] {
+pub fn write_sidx(mut out: Bytes, index: SegmentIndex, refs: List[SegmentReference]) -> Result[(),
+    VodError] {
     let count = list.len(refs)
     if index.timescale == 0 || count > 65535 {
         return Error(BadTable)

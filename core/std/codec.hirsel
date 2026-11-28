@@ -15,7 +15,8 @@
 /// SEM-10's decode errors; each u64 is a byte offset, into the writer's schema for
 /// `Schema` and into the decoded bytes otherwise. `Value(i)`: the `from` of a `via` codec
 /// refused the value that starts at i.
-pub type DecodeError = Truncated(u64) | Invalid(u64) | Utf8(u64) | Duplicate(u64) | Trailing(u64) | Schema(u64) | Value(u64)
+pub type DecodeError = Truncated(u64) | Invalid(u64) | Utf8(u64) | Duplicate(u64) | Trailing(u64)
+    | Schema(u64) | Value(u64)
 
 /// An encoder could not represent a count in the format's u32 field.
 pub type EncodeError = CountOverflow(u64)
@@ -35,20 +36,29 @@ pub opaque type Codec[T]: shareable + send {
 
 /// An opaque codec from its parts.
 /// Ex: `codec.make(code.describe(row_encode), code.describe(row_decode), code.describe(row_schema), 9)`
-pub fn make[T](e: StaticFn[fn(T, mut Bytes) -> Result[(), EncodeError]], d: StaticFn[fn(Bytes, mut u64) -> Result[T, DecodeError]], w: StaticFn[fn(mut Schema, Codec[T]) -> Result[(), EncodeError]], n: u64) -> Codec[T] {
+pub fn make[T](e: StaticFn[fn(T, mut Bytes) -> Result[(), EncodeError]], d: StaticFn[fn(Bytes,
+    mut u64) -> Result[T, DecodeError]], w: StaticFn[fn(mut Schema, Codec[T]) -> Result[(),
+    EncodeError]], n: u64) -> Codec[T] {
     make_derived(e, d, w, n, false)
 }
 
 /// An opaque codec from its parts, with an explicit empty flag.
-pub fn make_derived[T](e: StaticFn[fn(T, mut Bytes) -> Result[(), EncodeError]], d: StaticFn[fn(Bytes, mut u64) -> Result[T, DecodeError]], w: StaticFn[fn(mut Schema, Codec[T]) -> Result[(), EncodeError]], n: u64, empty: bool) -> Codec[T] {
-    Codec(encoder: e, decoder: d, describer: w, smallest: n, empty: empty, structural: false, validator: None)
+pub fn make_derived[T](e: StaticFn[fn(T, mut Bytes) -> Result[(), EncodeError]], d: StaticFn[fn(
+    Bytes, mut u64) -> Result[T, DecodeError]], w: StaticFn[fn(mut Schema, Codec[T]) -> Result[(),
+    EncodeError]], n: u64, empty: bool) -> Codec[T] {
+    Codec(encoder: e, decoder: d, describer: w, smallest: n, empty: empty, structural: false,
+        validator: None)
 }
 
-fn storage_make[T](e: StaticFn[fn(T, mut Bytes) -> Result[(), EncodeError]], d: StaticFn[fn(Bytes, mut u64) -> Result[T, DecodeError]], w: StaticFn[fn(mut Schema, Codec[T]) -> Result[(), EncodeError]], n: u64, empty: bool) -> Codec[T] {
-    Codec(encoder: e, decoder: d, describer: w, smallest: n, empty: empty, structural: true, validator: None)
+fn storage_make[T](e: StaticFn[fn(T, mut Bytes) -> Result[(), EncodeError]], d: StaticFn[fn(Bytes,
+    mut u64) -> Result[T, DecodeError]], w: StaticFn[fn(mut Schema, Codec[T]) -> Result[(),
+    EncodeError]], n: u64, empty: bool) -> Codec[T] {
+    Codec(encoder: e, decoder: d, describer: w, smallest: n, empty: empty, structural: true,
+        validator: None)
 }
 
-fn storage_checked[T](take c: Codec[T], check: StaticFn[fn(Bytes, mut u64) -> Result[(), DecodeError]]) -> Codec[T] {
+fn storage_checked[T](take c: Codec[T], check: StaticFn[fn(Bytes, mut u64) -> Result[(),
+    DecodeError]]) -> Codec[T] {
     let mut checked = take c
     checked.validator = Some(check)
     take checked
@@ -74,12 +84,14 @@ pub fn validate[T](c: Codec[T], b: Bytes) -> Result[(), DecodeError] {
 /// decode bytes to another value: a default literal, a `via` `to` or `from` body, or any
 /// codec they reach (SEM-10). None when the program was assembled without revisions.
 pub fn revision[T](c: Codec[T]) -> Option[Bytes] {
-    codec_storage.revisions(code.revision(c.encoder), code.revision(c.decoder), code.revision(c.describer))
+    codec_storage.revisions(code.revision(c.encoder), code.revision(c.decoder), code.revision(
+        c.describer))
 }
 
 /// A key codec's revision, as `revision` gives a codec's.
 pub fn key_revision[T](k: Key[T]) -> Option[Bytes] {
-    codec_storage.revisions(code.revision(k.encoder), code.revision(k.decoder), code.revision(k.describer))
+    codec_storage.revisions(code.revision(k.encoder), code.revision(k.decoder), code.revision(
+        k.describer))
 }
 
 /// SHA-256 storage identity under SEM-10. Opaque and via parts need code revisions.
@@ -293,7 +305,8 @@ pub fn put_f64(x: f64, mut out: Bytes) {
 pub fn take_f64(b: Bytes, mut at: u64) -> Result[f64, DecodeError] {
     need(b, at, 8)?
     let x = list.word_le(b, at)
-    if x & 0x7ff0000000000000 == 0x7ff0000000000000 && x & 0xfffffffffffff != 0 && x != 0x7ff8000000000000 {
+    if x & 0x7ff0000000000000 == 0x7ff0000000000000 && x & 0xfffffffffffff != 0 && x !=
+        0x7ff8000000000000 {
         return Error(Invalid(at))
     }
     at += 8
@@ -440,7 +453,8 @@ pub fn take_list[T](b: Bytes, mut at: u64, c: Codec[T]) -> Result[List[T], Decod
     Ok(take xs)
 }
 
-pub fn put_map[K: key, V](m: Map[K, V], ck: Codec[K], cv: Codec[V], mut out: Bytes) -> Result[(), EncodeError] {
+pub fn put_map[K: key, V](m: Map[K, V], ck: Codec[K], cv: Codec[V], mut out: Bytes) -> Result[(),
+    EncodeError] {
     put_count(map.len(m), mut out)?
     for (k, v) in m {
         (code.callable(ck.encoder))(k, mut out)?
@@ -451,7 +465,8 @@ pub fn put_map[K: key, V](m: Map[K, V], ck: Codec[K], cv: Codec[V], mut out: Byt
 
 /// The count, then key and value per entry in insertion order; a key equal to an earlier
 /// one is Duplicate at the key.
-pub fn take_map[K: key, V](b: Bytes, mut at: u64, ck: Codec[K], cv: Codec[V]) -> Result[Map[K, V], DecodeError] {
+pub fn take_map[K: key, V](b: Bytes, mut at: u64, ck: Codec[K], cv: Codec[V]) -> Result[Map[K, V],
+    DecodeError] {
     let n = take_count(b, mut at, ck.smallest + cv.smallest)?
     let mut m: Map[K, V] = map.new()
     map.reserve(mut m, n)
@@ -491,7 +506,8 @@ pub fn take_option[T](b: Bytes, mut at: u64, c: Codec[T]) -> Result[Option[T], D
     Ok(Some(take v))
 }
 
-pub fn put_result[T, E](x: Result[T, E], ct: Codec[T], ce: Codec[E], mut out: Bytes) -> Result[(), EncodeError] {
+pub fn put_result[T, E](x: Result[T, E], ct: Codec[T], ce: Codec[E], mut out: Bytes) -> Result[(),
+    EncodeError] {
     match x {
         Ok(v) => {
             put_tag(0, mut out)
@@ -504,7 +520,8 @@ pub fn put_result[T, E](x: Result[T, E], ct: Codec[T], ce: Codec[E], mut out: By
     }
 }
 
-pub fn take_result[T, E](b: Bytes, mut at: u64, ct: Codec[T], ce: Codec[E]) -> Result[Result[T, E], DecodeError] {
+pub fn take_result[T, E](b: Bytes, mut at: u64, ct: Codec[T], ce: Codec[E]) -> Result[Result[T, E],
+    DecodeError] {
     let start = at
     if take_tag(b, mut at, 2)? == 0 {
         let v = take_payload(b, mut at, ct, start)?
@@ -518,7 +535,8 @@ pub fn take_result[T, E](b: Bytes, mut at: u64, ct: Codec[T], ce: Codec[E]) -> R
 /// Error from it is dropped and the result is Value where the R began (SEM-10). Encoding
 /// needs no step of its own: `to` returns a view anchored to its argument, which no
 /// callable type holds (LANG-13), so a generated encode is `put_with(to(x), c, mut out)`.
-pub fn take_via[T, R, E](b: Bytes, mut at: u64, c: Codec[R], from: fn(take R) -> Result[T, E]) -> Result[T, DecodeError] {
+pub fn take_via[T, R, E](b: Bytes, mut at: u64, c: Codec[R], from: fn(take R) -> Result[T, E]) ->
+    Result[T, DecodeError] {
     let start = at
     let r = take_with(b, mut at, c)?
     match from(take r) {
@@ -613,13 +631,15 @@ pub fn of[T: codec]() -> Codec[T] {
 // elements, so a value encodes as the same type does as a field.
 /// The codec of List[E]: the u32 count, then each element. Ex: `let c: Codec[List[u64]] = codec.of()`
 pub fn of_list[E: codec]() -> Codec[List[E]] {
-    storage_make(code.describe(list_encode), code.describe(list_decode), code.describe(describe_list), 4, false)
+    storage_make(code.describe(list_encode), code.describe(list_decode), code.describe(
+        describe_list), 4, false)
 }
 
 /// The codec of Bytes (List[u8]), which `of` resolves to at List[u8]: the u32 count, then
 /// the bytes, moved in bulk. Its bytes, charges, failures and schema are of_list's at u8.
 pub fn of_bytes() -> Codec[Bytes] {
-    storage_make(code.describe(put_bytes), code.describe(take_bytes), code.describe(describe_bytes), 4, false)
+    storage_make(code.describe(put_bytes), code.describe(take_bytes), code.describe(describe_bytes),
+        4, false)
 }
 
 /// The count, then the bytes. out grows as pushing them one by one grows it, by one
@@ -674,19 +694,22 @@ fn describe_bytes(mut s: Schema, _c: Codec[Bytes]) -> Result[(), EncodeError] {
 
 /// The codec of Option[E]: tag 0 for None, or tag 1 then the value.
 pub fn of_option[E: codec]() -> Codec[Option[E]] {
-    storage_make(code.describe(option_encode), code.describe(option_decode), code.describe(describe_option), 4, false)
+    storage_make(code.describe(option_encode), code.describe(option_decode), code.describe(
+        describe_option), 4, false)
 }
 
 /// The codec of Map[K, V]: the u32 count, then key and value per entry in insertion order.
 pub fn of_map[K: key + codec, V: codec]() -> Codec[Map[K, V]] {
-    storage_make(code.describe(map_encode), code.describe(map_decode), code.describe(describe_map), 4, false)
+    storage_make(code.describe(map_encode), code.describe(map_decode), code.describe(describe_map),
+        4, false)
 }
 
 /// The codec of Result[T, E]: tag 0 then the Ok value, or tag 1 then the Error value.
 pub fn of_result[T: codec, E: codec]() -> Codec[Result[T, E]] {
     let ct: Codec[T] = of()
     let ce: Codec[E] = of()
-    storage_make(code.describe(result_encode), code.describe(result_decode), code.describe(describe_result), 4, ct.empty && ce.empty)
+    storage_make(code.describe(result_encode), code.describe(result_decode), code.describe(
+        describe_result), 4, ct.empty && ce.empty)
 }
 
 fn list_encode[E: codec](xs: List[E], mut out: Bytes) -> Result[(), EncodeError] {
@@ -727,7 +750,8 @@ fn map_decode[K: key + codec, V: codec](b: Bytes, mut at: u64) -> Result[Map[K, 
     take_map(b, mut at, ck, cv)
 }
 
-fn describe_map[K: key + codec, V: codec](mut s: Schema, _c: Codec[Map[K, V]]) -> Result[(), EncodeError] {
+fn describe_map[K: key + codec, V: codec](mut s: Schema, _c: Codec[Map[K, V]]) -> Result[(),
+    EncodeError] {
     let ck: Codec[K] = of()
     let cv: Codec[V] = of()
     schema_map(mut s, ck, cv)
@@ -743,7 +767,8 @@ fn result_decode[T: codec, E: codec](b: Bytes, mut at: u64) -> Result[Result[T, 
     take_result(b, mut at, ct, ce)
 }
 
-fn describe_result[T: codec, E: codec](mut s: Schema, _c: Codec[Result[T, E]]) -> Result[(), EncodeError] {
+fn describe_result[T: codec, E: codec](mut s: Schema, _c: Codec[Result[T, E]]) -> Result[(),
+    EncodeError] {
     let ct: Codec[T] = of()
     let ce: Codec[E] = of()
     schema_result(mut s, ct, ce)
@@ -756,7 +781,8 @@ fn encode_unit(x: (), mut out: Bytes) -> Result[(), EncodeError] {
 }
 
 pub fn of_unit() -> Codec[()] {
-    storage_make(code.describe(encode_unit), code.describe(take_unit), code.describe(describe_unit), 0, false)
+    storage_make(code.describe(encode_unit), code.describe(take_unit), code.describe(describe_unit),
+        0, false)
 }
 
 fn take_never(b: Bytes, mut at: u64) -> Result[Never, DecodeError] {
@@ -775,7 +801,8 @@ fn encode_never(x: Never, mut out: Bytes) -> Result[(), EncodeError] {
 }
 
 pub fn of_never() -> Codec[Never] {
-    storage_make(code.describe(encode_never), code.describe(take_never), code.describe(describe_never), 0, true)
+    storage_make(code.describe(encode_never), code.describe(take_never), code.describe(
+        describe_never), 0, true)
 }
 
 fn encode_bool(x: bool, mut out: Bytes) -> Result[(), EncodeError] {
@@ -784,7 +811,8 @@ fn encode_bool(x: bool, mut out: Bytes) -> Result[(), EncodeError] {
 }
 
 pub fn of_bool() -> Codec[bool] {
-    storage_make(code.describe(encode_bool), code.describe(take_bool), code.describe(describe_bool), 1, false)
+    storage_make(code.describe(encode_bool), code.describe(take_bool), code.describe(describe_bool),
+        1, false)
 }
 
 fn encode_char(x: char, mut out: Bytes) -> Result[(), EncodeError] {
@@ -793,7 +821,8 @@ fn encode_char(x: char, mut out: Bytes) -> Result[(), EncodeError] {
 }
 
 pub fn of_char() -> Codec[char] {
-    storage_make(code.describe(encode_char), code.describe(take_char), code.describe(describe_char), 4, false)
+    storage_make(code.describe(encode_char), code.describe(take_char), code.describe(describe_char),
+        4, false)
 }
 
 fn encode_u8(x: u8, mut out: Bytes) -> Result[(), EncodeError] {
@@ -802,7 +831,8 @@ fn encode_u8(x: u8, mut out: Bytes) -> Result[(), EncodeError] {
 }
 
 pub fn of_u8() -> Codec[u8] {
-    storage_make(code.describe(encode_u8), code.describe(take_u8), code.describe(describe_u8), 1, false)
+    storage_make(code.describe(encode_u8), code.describe(take_u8), code.describe(describe_u8), 1,
+        false)
 }
 
 fn encode_u16(x: u16, mut out: Bytes) -> Result[(), EncodeError] {
@@ -811,7 +841,8 @@ fn encode_u16(x: u16, mut out: Bytes) -> Result[(), EncodeError] {
 }
 
 pub fn of_u16() -> Codec[u16] {
-    storage_make(code.describe(encode_u16), code.describe(take_u16), code.describe(describe_u16), 2, false)
+    storage_make(code.describe(encode_u16), code.describe(take_u16), code.describe(describe_u16), 2,
+        false)
 }
 
 fn encode_u32(x: u32, mut out: Bytes) -> Result[(), EncodeError] {
@@ -820,7 +851,8 @@ fn encode_u32(x: u32, mut out: Bytes) -> Result[(), EncodeError] {
 }
 
 pub fn of_u32() -> Codec[u32] {
-    storage_make(code.describe(encode_u32), code.describe(take_u32), code.describe(describe_u32), 4, false)
+    storage_make(code.describe(encode_u32), code.describe(take_u32), code.describe(describe_u32), 4,
+        false)
 }
 
 fn encode_u64(x: u64, mut out: Bytes) -> Result[(), EncodeError] {
@@ -829,7 +861,8 @@ fn encode_u64(x: u64, mut out: Bytes) -> Result[(), EncodeError] {
 }
 
 pub fn of_u64() -> Codec[u64] {
-    storage_make(code.describe(encode_u64), code.describe(take_u64), code.describe(describe_u64), 8, false)
+    storage_make(code.describe(encode_u64), code.describe(take_u64), code.describe(describe_u64), 8,
+        false)
 }
 
 fn encode_i8(x: i8, mut out: Bytes) -> Result[(), EncodeError] {
@@ -838,7 +871,8 @@ fn encode_i8(x: i8, mut out: Bytes) -> Result[(), EncodeError] {
 }
 
 pub fn of_i8() -> Codec[i8] {
-    storage_make(code.describe(encode_i8), code.describe(take_i8), code.describe(describe_i8), 1, false)
+    storage_make(code.describe(encode_i8), code.describe(take_i8), code.describe(describe_i8), 1,
+        false)
 }
 
 fn encode_i16(x: i16, mut out: Bytes) -> Result[(), EncodeError] {
@@ -847,7 +881,8 @@ fn encode_i16(x: i16, mut out: Bytes) -> Result[(), EncodeError] {
 }
 
 pub fn of_i16() -> Codec[i16] {
-    storage_make(code.describe(encode_i16), code.describe(take_i16), code.describe(describe_i16), 2, false)
+    storage_make(code.describe(encode_i16), code.describe(take_i16), code.describe(describe_i16), 2,
+        false)
 }
 
 fn encode_i32(x: i32, mut out: Bytes) -> Result[(), EncodeError] {
@@ -856,7 +891,8 @@ fn encode_i32(x: i32, mut out: Bytes) -> Result[(), EncodeError] {
 }
 
 pub fn of_i32() -> Codec[i32] {
-    storage_make(code.describe(encode_i32), code.describe(take_i32), code.describe(describe_i32), 4, false)
+    storage_make(code.describe(encode_i32), code.describe(take_i32), code.describe(describe_i32), 4,
+        false)
 }
 
 fn encode_i64(x: i64, mut out: Bytes) -> Result[(), EncodeError] {
@@ -865,7 +901,8 @@ fn encode_i64(x: i64, mut out: Bytes) -> Result[(), EncodeError] {
 }
 
 pub fn of_i64() -> Codec[i64] {
-    storage_make(code.describe(encode_i64), code.describe(take_i64), code.describe(describe_i64), 8, false)
+    storage_make(code.describe(encode_i64), code.describe(take_i64), code.describe(describe_i64), 8,
+        false)
 }
 
 fn encode_f32(x: f32, mut out: Bytes) -> Result[(), EncodeError] {
@@ -874,7 +911,8 @@ fn encode_f32(x: f32, mut out: Bytes) -> Result[(), EncodeError] {
 }
 
 pub fn of_f32() -> Codec[f32] {
-    storage_make(code.describe(encode_f32), code.describe(take_f32), code.describe(describe_f32), 4, false)
+    storage_make(code.describe(encode_f32), code.describe(take_f32), code.describe(describe_f32), 4,
+        false)
 }
 
 fn encode_f64(x: f64, mut out: Bytes) -> Result[(), EncodeError] {
@@ -883,16 +921,19 @@ fn encode_f64(x: f64, mut out: Bytes) -> Result[(), EncodeError] {
 }
 
 pub fn of_f64() -> Codec[f64] {
-    storage_make(code.describe(encode_f64), code.describe(take_f64), code.describe(describe_f64), 8, false)
+    storage_make(code.describe(encode_f64), code.describe(take_f64), code.describe(describe_f64), 8,
+        false)
 }
 
 pub fn of_string() -> Codec[String] {
-    storage_make(code.describe(put_string), code.describe(take_string), code.describe(describe_string), 4, false)
+    storage_make(code.describe(put_string), code.describe(take_string), code.describe(
+        describe_string), 4, false)
 }
 
 /// DecodeError's codec, as the derive writes a sum's: a store can keep a refusal.
 pub fn of_decode_error() -> Codec[DecodeError] {
-    storage_make(code.describe(decode_error_encode), code.describe(decode_error_decode), code.describe(decode_error_schema), 12, false)
+    storage_make(code.describe(decode_error_encode), code.describe(decode_error_decode),
+        code.describe(decode_error_schema), 12, false)
 }
 
 fn decode_error_encode(x: DecodeError, mut out: Bytes) -> Result[(), EncodeError] {
@@ -1059,7 +1100,8 @@ fn storage_family(mut data: Bytes, family: String, version: u32) {
     put_u32(version, mut data)
 }
 
-fn schema_atom(mut s: Schema, tag: u8, family: String, version: u32, key_family: String, key_version: u32) {
+fn schema_atom(mut s: Schema, tag: u8, family: String, version: u32, key_family: String,
+    key_version: u32) {
     if let Some(g) = s.storage {
         if codec_storage.is_key(g) {
             storage_family(mut s.cur, key_family, key_version)
@@ -1096,7 +1138,8 @@ fn storage_to[T](_owner: Codec[T], _to: fn(T)) -> StaticFn[fn(T)] {
 
 const VIA_RULE: u32 = 1
 
-fn storage_via[T, R, E](mut s: Schema, c: Codec[R], _owner: Codec[T], to: StaticFn[fn(T)], from: StaticFn[fn(take R) -> Result[T, E]]) -> Result[(), EncodeError] {
+fn storage_via[T, R, E](mut s: Schema, c: Codec[R], _owner: Codec[T], to: StaticFn[fn(T)],
+    from: StaticFn[fn(take R) -> Result[T, E]]) -> Result[(), EncodeError] {
     storage_nominal(mut s, "via", VIA_RULE)
     schema_of(mut s, c)?
     let (Some(a), Some(b)) = (code.revision(to), code.revision(from)) else {
@@ -1227,7 +1270,8 @@ pub fn schema_string(mut s: Schema) {
 pub fn schema_of[T](mut s: Schema, c: Codec[T]) -> Result[(), EncodeError] {
     if storage_mode(s) {
         if !c.structural {
-            storage_external(mut s, codec_storage.opaque_fingerprint(revision(c), c.smallest, c.empty))
+            storage_external(mut s, codec_storage.opaque_fingerprint(revision(c), c.smallest,
+                c.empty))
             return Ok(())
         }
         let marker: StaticFn[fn(T)] = code.describe(storage_type)
@@ -1459,7 +1503,8 @@ fn push_plain(mut xs: List[u64], x: u64) {
 }
 
 fn builder() -> Schema {
-    Schema(cur: list.new(), saved: list.new(), open: list.new(), keys: list.new(), defs: list.new(), defaults: list.new(), storage: None)
+    Schema(cur: list.new(), saved: list.new(), open: list.new(), keys: list.new(), defs: list.new(),
+        defaults: list.new(), storage: None)
 }
 
 fn built[T](c: Codec[T]) -> Result[Schema, EncodeError] {
@@ -1537,7 +1582,8 @@ pub fn schema_defaults(s: Schema) -> View[List[SchemaDefault]] in s {
 }
 
 /// Restores a description from canonical schema bytes and its separately encoded defaults.
-pub fn restore_schema(raw: Bytes, take defaults: List[SchemaDefault]) -> Result[Schema, DecodeError] {
+pub fn restore_schema(raw: Bytes, take defaults: List[SchemaDefault]) -> Result[Schema,
+    DecodeError] {
     let mut offsets: List[u64] = list.new()
     let root = scan(raw, 0u64, list.len(raw), mut offsets) ?=> Schema
     let mut defs: List[Bytes] = list.with_capacity(list.len(offsets))
@@ -1559,7 +1605,8 @@ pub fn restore_schema(raw: Bytes, take defaults: List[SchemaDefault]) -> Result[
     }
     let mut expression: Bytes = list.with_capacity(list.len(raw) - root)
     list.append(mut expression, list.slice(raw, root, list.len(raw)))
-    Ok(Schema(cur: take expression, saved: list.new(), open: list.new(), keys: list.new(), defs: take defs, defaults: take defaults, storage: None))
+    Ok(Schema(cur: take expression, saved: list.new(), open: list.new(), keys: list.new(),
+        defs: take defs, defaults: take defaults, storage: None))
 }
 
 /// The stable fingerprint of c's schema: CRC-64-AVRO (Rabin) of its bytes, so equal
@@ -1941,7 +1988,8 @@ fn definition(mut p: Plan, wd: u64, rd: u64) -> Result[u64, u64] {
 // tombstone is a field it lacks. Then the reader's fields from the writer or a default.
 // Identity (1): the same fields in the same order, copied as they come; otherwise (0)
 // the record's fields are relinked in the reader's order when it ends.
-fn record_node(mut p: Plan, wd: u64, rd: u64, ws: List[(bool, u64, u64)], rs: List[(bool, u64, u64)]) -> Result[u64, u64] {
+fn record_node(mut p: Plan, wd: u64, rd: u64, ws: List[(bool, u64, u64)], rs: List[(bool, u64,
+    u64)]) -> Result[u64, u64] {
     let index = list.len(p.ops)
     let mut wn: u64 = 0
     for (live, _, _) in ws {
@@ -2052,7 +2100,8 @@ fn default_of(p: Plan, def: u64, name_at: u64) -> u64 {
 // removed resolves, and a value holding it is Schema at the writer's entry for it; a
 // variant the writer removed resolves whatever the reader has, and a value holding it is
 // Invalid at its tag. The reader may append variants.
-fn sum_node(mut p: Plan, wk: u64, ws: List[(bool, u64, u64)], rs: List[(bool, u64, u64)]) -> Result[u64, u64] {
+fn sum_node(mut p: Plan, wk: u64, ws: List[(bool, u64, u64)], rs: List[(bool, u64, u64)]) -> Result[
+    u64, u64] {
     let wn = list.len(ws)
     if wn > list.len(rs) {
         return Error(wk)
@@ -2146,7 +2195,8 @@ fn mark_empty(mut ops: List[u64]) {
                 1 => (node + 2, false),
                 3 => (node + 2, false),
                 2 => (node + 3, false),
-                4 => (node + 3, ops[ops[node + 1]] >= EMPTY_NODE && ops[ops[node + 2]] >= EMPTY_NODE),
+                4 => (node + 3, ops[ops[node + 1]] >= EMPTY_NODE && ops[ops[node + 2]] >=
+                    EMPTY_NODE),
                 5 => {
                     let n = ops[node + 1]
                     (node + 2 + n, empty_fields(ops, node + 2, n, 1))
@@ -2226,7 +2276,8 @@ pub fn resolve[T](c: Codec[T], writer: Bytes) -> Result[Reader[T], DecodeError] 
         Error(e) => return Error(Schema(e))
     }
     let defaults = replace(mut s.defaults, list.new())
-    let mut p = Plan(all: take all, wlen, wdefs: take wdefs, rdefs: take rdefs, ops: list.new(), memo: map.new(), tasks: list.new(), defaults: take defaults, has_never: false)
+    let mut p = Plan(all: take all, wlen, wdefs: take wdefs, rdefs: take rdefs, ops: list.new(),
+        memo: map.new(), tasks: list.new(), defaults: take defaults, has_never: false)
     if let Error(e) = compile(mut p, wroot, rroot) {
         return Error(Schema(e))
     }
@@ -2366,7 +2417,8 @@ fn tag_word(mut o: Out, x: u32) {
 
 // Checks the writer's bytes by the plan and writes the reader's layout into o; the
 // offset where the value ends. marks: (offset in o.raw, offset in b) of each via value.
-fn transcode(ops: List[u64], defaults: List[SchemaDefault], b: Bytes, start: u64, mut o: Out, mut marks: List[(u64, u64)]) -> Result[u64, DecodeError] {
+fn transcode(ops: List[u64], defaults: List[SchemaDefault], b: Bytes, start: u64, mut o: Out,
+    mut marks: List[(u64, u64)]) -> Result[u64, DecodeError] {
     let mut stack: List[Frame] = list.new()
     let mut at = start
     let mut next: u64 = 0
@@ -2506,7 +2558,8 @@ fn transcode(ops: List[u64], defaults: List[SchemaDefault], b: Bytes, start: u64
 
 // The record's runs in the reader's order after `before`, each reader field the writer's
 // run or a default's new chunk; a removed field's run is left out.
-fn relink(ops: List[u64], node: u64, before: u64, runs: List[u64], defaults: List[SchemaDefault], mut o: Out) {
+fn relink(ops: List[u64], node: u64, before: u64, runs: List[u64], defaults: List[SchemaDefault],
+    mut o: Out) {
     let wn = ops[node + 2]
     let rn = ops[node + 3 + 2 * wn]
     o.last = before
@@ -2615,7 +2668,8 @@ pub fn key_of[T]() -> Key[T] {
 }
 
 fn key_unit() -> Key[()] {
-    Key(encoder: code.describe(put_unit), decoder: code.describe(take_unit), describer: code.describe(key_schema_unit), structural: true)
+    Key(encoder: code.describe(put_unit), decoder: code.describe(take_unit),
+        describer: code.describe(key_schema_unit), structural: true)
 }
 
 fn key_schema_unit(mut s: Schema) -> Result[(), EncodeError] {
@@ -2648,7 +2702,8 @@ fn schema_desc(mut s: Schema) {
 }
 
 /// A key codec from its parts. Ex: `codec.key_make(code.describe(id_put), code.describe(id_take), code.describe(id_schema))`
-pub fn key_make[T](e: StaticFn[fn(T, mut Bytes) -> ()], d: StaticFn[fn(Bytes, mut u64) -> Result[T, DecodeError]], w: StaticFn[fn(mut Schema) -> Result[(), EncodeError]]) -> Key[T] {
+pub fn key_make[T](e: StaticFn[fn(T, mut Bytes) -> ()], d: StaticFn[fn(Bytes, mut u64) -> Result[T,
+    DecodeError]], w: StaticFn[fn(mut Schema) -> Result[(), EncodeError]]) -> Key[T] {
     Key(encoder: e, decoder: d, describer: w, structural: false)
 }
 
@@ -2889,7 +2944,8 @@ fn schema_bytes_type(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_u8() -> Key[u8] {
-    Key(encoder: code.describe(put_key_u8), decoder: code.describe(take_key_u8), describer: code.describe(key_schema_u8), structural: true)
+    Key(encoder: code.describe(put_key_u8), decoder: code.describe(take_key_u8),
+        describer: code.describe(key_schema_u8), structural: true)
 }
 
 fn key_schema_u8(mut s: Schema) -> Result[(), EncodeError] {
@@ -2898,7 +2954,8 @@ fn key_schema_u8(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_u16() -> Key[u16] {
-    Key(encoder: code.describe(put_key_u16), decoder: code.describe(take_key_u16), describer: code.describe(key_schema_u16), structural: true)
+    Key(encoder: code.describe(put_key_u16), decoder: code.describe(take_key_u16),
+        describer: code.describe(key_schema_u16), structural: true)
 }
 
 fn key_schema_u16(mut s: Schema) -> Result[(), EncodeError] {
@@ -2907,7 +2964,8 @@ fn key_schema_u16(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_u32() -> Key[u32] {
-    Key(encoder: code.describe(put_key_u32), decoder: code.describe(take_key_u32), describer: code.describe(key_schema_u32), structural: true)
+    Key(encoder: code.describe(put_key_u32), decoder: code.describe(take_key_u32),
+        describer: code.describe(key_schema_u32), structural: true)
 }
 
 fn key_schema_u32(mut s: Schema) -> Result[(), EncodeError] {
@@ -2916,7 +2974,8 @@ fn key_schema_u32(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_u64() -> Key[u64] {
-    Key(encoder: code.describe(put_key_u64), decoder: code.describe(take_key_u64), describer: code.describe(key_schema_u64), structural: true)
+    Key(encoder: code.describe(put_key_u64), decoder: code.describe(take_key_u64),
+        describer: code.describe(key_schema_u64), structural: true)
 }
 
 fn key_schema_u64(mut s: Schema) -> Result[(), EncodeError] {
@@ -2925,7 +2984,8 @@ fn key_schema_u64(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_i8() -> Key[i8] {
-    Key(encoder: code.describe(put_key_i8), decoder: code.describe(take_key_i8), describer: code.describe(key_schema_i8), structural: true)
+    Key(encoder: code.describe(put_key_i8), decoder: code.describe(take_key_i8),
+        describer: code.describe(key_schema_i8), structural: true)
 }
 
 fn key_schema_i8(mut s: Schema) -> Result[(), EncodeError] {
@@ -2934,7 +2994,8 @@ fn key_schema_i8(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_i16() -> Key[i16] {
-    Key(encoder: code.describe(put_key_i16), decoder: code.describe(take_key_i16), describer: code.describe(key_schema_i16), structural: true)
+    Key(encoder: code.describe(put_key_i16), decoder: code.describe(take_key_i16),
+        describer: code.describe(key_schema_i16), structural: true)
 }
 
 fn key_schema_i16(mut s: Schema) -> Result[(), EncodeError] {
@@ -2943,7 +3004,8 @@ fn key_schema_i16(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_i32() -> Key[i32] {
-    Key(encoder: code.describe(put_key_i32), decoder: code.describe(take_key_i32), describer: code.describe(key_schema_i32), structural: true)
+    Key(encoder: code.describe(put_key_i32), decoder: code.describe(take_key_i32),
+        describer: code.describe(key_schema_i32), structural: true)
 }
 
 fn key_schema_i32(mut s: Schema) -> Result[(), EncodeError] {
@@ -2952,7 +3014,8 @@ fn key_schema_i32(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_i64() -> Key[i64] {
-    Key(encoder: code.describe(put_key_i64), decoder: code.describe(take_key_i64), describer: code.describe(key_schema_i64), structural: true)
+    Key(encoder: code.describe(put_key_i64), decoder: code.describe(take_key_i64),
+        describer: code.describe(key_schema_i64), structural: true)
 }
 
 fn key_schema_i64(mut s: Schema) -> Result[(), EncodeError] {
@@ -2961,7 +3024,8 @@ fn key_schema_i64(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_bool() -> Key[bool] {
-    Key(encoder: code.describe(put_key_bool), decoder: code.describe(take_key_bool), describer: code.describe(key_schema_bool), structural: true)
+    Key(encoder: code.describe(put_key_bool), decoder: code.describe(take_key_bool),
+        describer: code.describe(key_schema_bool), structural: true)
 }
 
 fn key_schema_bool(mut s: Schema) -> Result[(), EncodeError] {
@@ -2970,11 +3034,13 @@ fn key_schema_bool(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_bytes() -> Key[Bytes] {
-    Key(encoder: code.describe(put_key_bytes), decoder: code.describe(take_key_bytes), describer: code.describe(schema_bytes_type), structural: true)
+    Key(encoder: code.describe(put_key_bytes), decoder: code.describe(take_key_bytes),
+        describer: code.describe(schema_bytes_type), structural: true)
 }
 
 pub fn key_string() -> Key[String] {
-    Key(encoder: code.describe(put_key_string), decoder: code.describe(take_key_string), describer: code.describe(key_schema_string), structural: true)
+    Key(encoder: code.describe(put_key_string), decoder: code.describe(take_key_string),
+        describer: code.describe(key_schema_string), structural: true)
 }
 
 fn key_schema_string(mut s: Schema) -> Result[(), EncodeError] {

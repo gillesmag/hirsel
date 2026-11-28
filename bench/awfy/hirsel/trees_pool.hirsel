@@ -1,6 +1,8 @@
 // AWFY JavaScript storage.js. Each document owns its descriptors and child slots.
 // A TreeRef is a one-based descriptor index, with zero for an empty leaf slot.
-type TreeRef { index: u32 }
+type TreeRef {
+    index: u32
+}
 
 type Tree {
     start: u32,
@@ -13,7 +15,11 @@ type Document {
 }
 
 fn build(mut doc: Document, depth: u32, mut seed: u32) -> Result[TreeRef, Capacity] {
-    let count = if depth == 1 { small.next_random(mut seed) % 10 + 1 } else { 4u32 }
+    let count = if depth == 1 {
+        small.next_random(mut seed) % 10 + 1
+    } else {
+        4u32
+    }
     let start = list.len(doc.slots)
     let tree = Tree(start: int.narrow(start), count: count)
     let handle = TreeRef(index: int.narrow(list.len(doc.trees) + 1))

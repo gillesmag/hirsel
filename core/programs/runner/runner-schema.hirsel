@@ -1,23 +1,37 @@
-fn migration_declaration(db: store.Db, tasks: Tasks, on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]]) -> Result[store.Declare, store.Error] waits {
+fn migration_declaration(db: store.Db, tasks: Tasks, on_migrate: Option[StaticFn[fn(
+    mut store.Migration) -> Result[(), store.Error] waits]]) -> Result[store.Declare,
+    store.Error] waits {
     match on_migrate {
         Some(callback) => store.declare_migration(db, tasks, callback),
         None => store.declare(db, Migrate),
     }
 }
 
-fn open_place_schema[H: shareable + inert + send](mut db: store.Db, schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]]) -> Result[H, store.Error] waits {
+fn open_place_schema[H: shareable + inert + send](mut db: store.Db, schema: StaticFn[fn(
+    mut store.Declare) -> Result[H, store.Error]]) -> Result[H, store.Error] waits {
     let mut declaration = store.declare(db, Open)?
     let h = (code.callable(schema))(mut declaration)?
     let _ = store.seal(mut db, take declaration)?
     Ok(take h)
 }
 
-fn head_prepare[G: send, H: shareable + inert + send](mut db: store.Db, selection: Selection, persistent: bool, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]], n_place: u64, tasks: Tasks) -> Result[(Registry[G, H], H, Bytes, Bytes), OpenError] waits {
+fn head_prepare[G: send, H: shareable + inert + send](mut db: store.Db, selection: Selection,
+    persistent: bool, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]], n_place: u64,
+    tasks: Tasks) -> Result[(Registry[G, H], H, Bytes, Bytes), OpenError] waits {
     let registered = placed(place, n_place)
-    head_prepare_registered(mut db, selection, persistent, place, take registered, on_migrate, schema, n_place, tasks, None)
+    head_prepare_registered(mut db, selection, persistent, place, take registered, on_migrate,
+        schema, n_place, tasks, None)
 }
 
-fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.Db, selection: Selection, persistent: bool, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], take registration: Result[Registry[G, H], RegisterError], on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]], n_place: u64, tasks: Tasks, take prepared: Option[(Bytes, ReleaseRecord)]) -> Result[(Registry[G, H], H, Bytes, Bytes), OpenError] waits {
+fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.Db,
+    selection: Selection, persistent: bool, place: StaticFn[fn(mut Registry[G, H]) -> Result[(),
+    RegisterError]], take registration: Result[Registry[G, H], RegisterError], on_migrate: Option[
+    StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]], schema: StaticFn[fn(
+    mut store.Declare) -> Result[H, store.Error]], n_place: u64, tasks: Tasks,
+    take prepared: Option[(Bytes, ReleaseRecord)]) -> Result[(Registry[G, H], H, Bytes, Bytes),
+    OpenError] waits {
     if !store.is_disk(db) {
         let reg = (take registration) ?=> Place
         let identity = activation_identity(code.identity(place), on_migrate, code.identity(schema))?
@@ -118,8 +132,10 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
     settle_held(db, mut stage, selection, reg, h, current, n_place)?
     let version = store.version(store.snapshot(db)) + 1u64
     let release_codec: std.codec.Codec[ReleaseRecord] = std.codec.of()
-    activation_result(store.stage_activation(mut stage, version, current, description, release_codec, record))?
-    if let Error(take problem) = store.install_bound_activation(mut db, take stage, version, record.binding) {
+    activation_result(store.stage_activation(mut stage, version, current, description,
+        release_codec, record))?
+    if let Error(take problem) = store.install_bound_activation(mut db, take stage, version,
+        record.binding) {
         if let InstallAt(_, _) = selection {
             return Error(InstallUncertain(take problem))
         }
@@ -139,12 +155,15 @@ fn activation_result[T](take answer: Result[T, store.Error]) -> Result[T, OpenEr
     }
 }
 
-fn activation_identity(place_id: Bytes, on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]], schema_id: Bytes) -> Result[Bytes, OpenError] {
+fn activation_identity(place_id: Bytes, on_migrate: Option[StaticFn[fn(mut store.Migration) ->
+    Result[(), store.Error] waits]], schema_id: Bytes) -> Result[Bytes, OpenError] {
     let launch = launch_digest() ?=> |problem| Store(Full(Allocation(problem)))
     activation_identity_for(take launch, place_id, on_migrate, schema_id)
 }
 
-fn activation_identity_for(take launch: Bytes, place_id: Bytes, on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]], schema_id: Bytes) -> Result[Bytes, OpenError] {
+fn activation_identity_for(take launch: Bytes, place_id: Bytes, on_migrate: Option[StaticFn[fn(
+    mut store.Migration) -> Result[(), store.Error] waits]], schema_id: Bytes) -> Result[Bytes,
+    OpenError] {
     let migrate_id: Bytes = match on_migrate {
         Some(callback) => clone(code.identity(callback)),
         None => list.new(),
@@ -155,7 +174,8 @@ fn activation_identity_for(take launch: Bytes, place_id: Bytes, on_migrate: Opti
     }
 }
 
-fn replay_identity_of(take launch: Bytes, place_id: Bytes, migrate_id: Bytes, schema_id: Bytes) -> Result[Bytes, Capacity] {
+fn replay_identity_of(take launch: Bytes, place_id: Bytes, migrate_id: Bytes, schema_id: Bytes) ->
+    Result[Bytes, Capacity] {
     if list.len(launch) == 0 {
         return Ok(list.new())
     }
@@ -179,7 +199,8 @@ fn replay_identity_of(take launch: Bytes, place_id: Bytes, migrate_id: Bytes, sc
 fn push_undeclared_schema(mut line: String, name: String) {
     string.push(mut line, "undeclared table or index: ")
     string.push(mut line, name)
-    string.push(mut line, ". Declare it in schema, or remove it during an upgrade. For a table, call store.drop_named_table in on_migrate. For an index, omit it from its table's declaration.")
+    string.push(mut line,
+        ". Declare it in schema, or remove it during an upgrade. For a table, call store.drop_named_table in on_migrate. For an index, omit it from its table's declaration.")
 }
 
 fn close_store(take db: store.Db) -> Result[(), OpenError] waits {
@@ -192,7 +213,9 @@ fn close_store(take db: store.Db) -> Result[(), OpenError] waits {
 // The activation fate of a disk install (RUNNER-SPEC §14.6): every held row is
 // rewritten in the activation's own staging, or the install is refused
 // `Unsettled` before it stages any activation.
-fn settle_held[G: send, H: shareable + inert + send](db: store.Db, mut stage: store.StagedMigration, selection: Selection, reg: Registry[G, H], h: H, current: Option[Bytes], n_place: u64) -> Result[(), OpenError] waits {
+fn settle_held[G: send, H: shareable + inert + send](db: store.Db, mut stage: store.StagedMigration,
+    selection: Selection, reg: Registry[G, H], h: H, current: Option[Bytes], n_place: u64) ->
+    Result[(), OpenError] waits {
     let Some(tables) = (declared_triggers(reg, h, store.snapshot(db)) ?=> Store) else {
         return Ok(())
     }
@@ -270,8 +293,11 @@ pub fn launch_selection(a: Args) -> Result[Selection, Exit] {
 
 // Installation shares the serving head's open and activation, then closes the store
 // before it sends proof. No publisher, triggers, or listener start for this launch.
-fn operate_install[G: send, H: shareable + inert + send, S: send](placing: Placing[G, H], take p: PlaceConfig[G, H, S], take options: store.Options, selection: Selection, n_place: u64) -> Result[u64, StartError] waits {
-    let PlaceConfig(backing: take backing, tasks: tasks, clock: clock, random: random, on_migrate: on_migrate, schema: schema, ..) = take p
+fn operate_install[G: send, H: shareable + inert + send, S: send](placing: Placing[G, H],
+    take p: PlaceConfig[G, H, S], take options: store.Options, selection: Selection,
+    n_place: u64) -> Result[u64, StartError] waits {
+    let PlaceConfig(backing: take backing, tasks: tasks, clock: clock, random: random,
+        on_migrate: on_migrate, schema: schema, ..) = take p
     let persistent = persistent_backing(backing)
     let typed = match selection {
         InstallAt(_, _) => true,
@@ -287,7 +313,8 @@ fn operate_install[G: send, H: shareable + inert + send, S: send](placing: Placi
     if let Some((hi, lo)) = expected {
         opening.expect = Some(store.StoreId(hi, lo))
     }
-    let (take db, take temporary) = open_backing(take backing, opening, tasks, clock, random) ?=> backing_start_error
+    let (take db, take temporary) = open_backing(take backing, opening, tasks, clock,
+        random) ?=> backing_start_error
     let mut opened = take db
     if let Some(id) = expected {
         let actual = store.identity_words(opened)
@@ -296,7 +323,8 @@ fn operate_install[G: send, H: shareable + inert + send, S: send](placing: Placi
             return Error(Open(StoreMismatch(id, actual)))
         }
     }
-    let installed: Result[u64, StartError] = match head_prepare_registered(mut opened, selection, persistent, placing.place, instantiate(placing), on_migrate, schema, n_place, tasks, None) {
+    let installed: Result[u64, StartError] = match head_prepare_registered(mut opened, selection,
+        persistent, placing.place, instantiate(placing), on_migrate, schema, n_place, tasks, None) {
         Ok(_) => if persistent {
             match activation_version(opened) {
                 Ok(version) => Ok(version),
@@ -321,7 +349,8 @@ fn finish_install(take result: Result[u64, StartError]) -> Result[Ended, StartEr
     if let Error(Open(Store(Superseded(actual)))) = result {
         let codec: std.codec.Codec[HostReply] = std.codec.of()
         let mut out: Bytes = list.new()
-        if let Ok(()) = std.codec.encode(codec, PlaceDeposed(actual.epoch, clone(actual.holder)), mut out) {
+        if let Ok(()) = std.codec.encode(codec, PlaceDeposed(actual.epoch, clone(actual.holder)),
+            mut out) {
             let _ = launch_emit(out)
         }
         return Ok(Deposed(clone(actual)))

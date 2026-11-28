@@ -15,7 +15,8 @@ pub opaque type Body: send {
     wire_end: bool
 }
 
-pub fn coding_of(h: http_client.ResponseHead, offer: bool) -> Result[Option[http_client.ContentCoding], http_client.FetchError] {
+pub fn coding_of(h: http_client.ResponseHead, offer: bool) -> Result[Option[
+    http_client.ContentCoding], http_client.FetchError] {
     let code = http_client.status(h)
     if !offer || code == 204 || code == 304 {
         return Ok(None)
@@ -56,7 +57,8 @@ pub fn encoded_limit(max: u64) -> u64 {
     int.saturating_add(max, 5 * blocks + 131072)
 }
 
-fn refill(mut b: Body, mut conn: http_client.Connection) -> Result[(), http_client.FetchError] waits {
+fn refill(mut b: Body, mut conn: http_client.Connection) -> Result[(),
+    http_client.FetchError] waits {
     list.drop_prefix(mut b.input, b.cursor)
     b.cursor = 0
     b.wire_end = result.map_err(http_client.read(mut conn, mut b.input), http_error)? == 0
@@ -84,7 +86,8 @@ fn zstd_error(take e: zstd.ZstdError) -> http_client.FetchError {
     }
 }
 
-fn next_frame(mut b: Body, kind: http_client.ContentCoding, mut conn: http_client.Connection) -> Result[bool, http_client.FetchError] waits {
+fn next_frame(mut b: Body, kind: http_client.ContentCoding, mut conn: http_client.Connection) ->
+    Result[bool, http_client.FetchError] waits {
     if b.cursor == list.len(b.input) && !b.wire_end {
         refill(mut b, mut conn)?
     }
@@ -114,12 +117,15 @@ fn next_frame(mut b: Body, kind: http_client.ContentCoding, mut conn: http_clien
 
 fn step(mut b: Body, mut into: Bytes) -> Result[flate.Step, http_client.FetchError] {
     match b.decoder {
-        Flate(mut d) => result.map_err(flate.decode_step_bounded(mut d, b.input, b.cursor, list.len(b.input), mut into, b.remaining), flate_error),
-        Zstd(mut d) => result.map_err(zstd.decode_step(mut d, b.input, b.cursor, list.len(b.input), mut into), zstd_error),
+        Flate(mut d) => result.map_err(flate.decode_step_bounded(mut d, b.input, b.cursor, list.len(
+            b.input), mut into, b.remaining), flate_error),
+        Zstd(mut d) => result.map_err(zstd.decode_step(mut d, b.input, b.cursor, list.len(b.input),
+            mut into), zstd_error),
     }
 }
 
-pub fn read_coded(mut b: Body, kind: http_client.ContentCoding, mut conn: http_client.Connection, mut into: Bytes) -> Result[u64, http_client.FetchError] waits {
+pub fn read_coded(mut b: Body, kind: http_client.ContentCoding, mut conn: http_client.Connection,
+    mut into: Bytes) -> Result[u64, http_client.FetchError] waits {
     loop {
         if host.mono_ns(b.clock) >= b.deadline {
             return Error(Http(Deadline))
@@ -155,13 +161,15 @@ pub fn read_coded(mut b: Body, kind: http_client.ContentCoding, mut conn: http_c
 }
 
 /// A decoder for one response body of at most `max` decoded bytes.
-pub fn body(kind: http_client.ContentCoding, max: u64, max_window: u64, clock: Clock, deadline: u64) -> Body {
+pub fn body(kind: http_client.ContentCoding, max: u64, max_window: u64, clock: Clock,
+    deadline: u64) -> Body {
     let decoder: Decoder = match kind {
         Gzip => Flate(flate.decoder(Gzip)),
         Deflate => Flate(flate.decoder(Zlib)),
         Zstd => Zstd(zstd.decoder_bounded(max_window, max)),
     }
-    Body(decoder: take decoder, input: list.with_capacity(8192), cursor: 0, consumed: 0, remaining: max, clock, deadline, boundary: false, wire_end: false)
+    Body(decoder: take decoder, input: list.with_capacity(8192), cursor: 0, consumed: 0,
+        remaining: max, clock, deadline, boundary: false, wire_end: false)
 }
 
 fn http_error(take e: http_client.Error) -> http_client.FetchError {

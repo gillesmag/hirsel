@@ -14,7 +14,8 @@ fn read_span[K: send](job: ReadJob[K], offset: u64, length: u64) -> Result[Bytes
     let Some(span) = store.blob_span(job.info, offset, length) else {
         return Error(())
     }
-    let Some(take chunk) = (store.blob_read(job.reader, job.snapshot, job.collection, job.info, span.first) ?=> |_| ()) else {
+    let Some(take chunk) = (store.blob_read(job.reader, job.snapshot, job.collection, job.info,
+        span.first) ?=> |_| ()) else {
         return Error(())
     }
     let end = span.skip + order.min(span.len, list.len(chunk) - span.skip)
@@ -55,11 +56,13 @@ fn read_worker[K: send](take worker: Worker[K]) waits {
 /// scope and give routes a sender for its bounded job queue. Each worker
 /// holds a snapshot through the transfer and releases it when pulls close.
 /// The byte budget must cover one Store read and one sliced chunk.
-pub fn serve_reads[K: send](take jobs: Receiver[ReadJob[K]], tasks: Tasks, workers: u64, bytes_per_worker: u64) waits {
+pub fn serve_reads[K: send](take jobs: Receiver[ReadJob[K]], tasks: Tasks, workers: u64,
+    bytes_per_worker: u64) waits {
     if workers == 0 {
         return
     }
-    let (idle, available): (Sender[Sender[ReadJob[K]]], Receiver[Sender[ReadJob[K]]]) = channel.new(workers)
+    let (idle, available): (Sender[Sender[ReadJob[K]]], Receiver[Sender[ReadJob[K]]]) = channel.new(
+        workers)
     let mut active: List[Task[()]] = list.with_capacity(workers)
     for _ in 0u64 .. workers {
         let (to, from): (Sender[ReadJob[K]], Receiver[ReadJob[K]]) = channel.new(1)
@@ -86,7 +89,8 @@ fn tag(info: store.BlobInfo) -> Bytes {
     take quoted
 }
 
-fn refusal(status: u16, expiry: Option[u64], take guard: Option[std.stream_watch.Guard]) -> Result[std.http.Outcome, std.http.HandlerError] {
+fn refusal(status: u16, expiry: Option[u64], take guard: Option[std.stream_watch.Guard]) -> Result[
+    std.http.Outcome, std.http.HandlerError] {
     let mut reply = std.http.response(status, b"", false)?
     std.http.guard_read(mut reply, take guard, expiry)
     Ok(Reply(take reply))
@@ -94,11 +98,15 @@ fn refusal(status: u16, expiry: Option[u64], take guard: Option[std.stream_watch
 
 /// Serves the attached value at snapshot. Transfer work starts only for a
 /// body-bearing response and fails closed if the read queue is full.
-pub fn serve[K: send](req: std.http.Request, take reader: store.Reader, take snapshot: store.Snapshot, collection: store.Blobs[K], key: K, take filename: Option[Bytes], room: std.stream.Bounds, random: Random, take access: Access, jobs: Sender[ReadJob[K]]) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+pub fn serve[K: send](req: std.http.Request, take reader: store.Reader,
+    take snapshot: store.Snapshot, collection: store.Blobs[K], key: K, take filename: Option[Bytes],
+    room: std.stream.Bounds, random: Random, take access: Access, jobs: Sender[ReadJob[K]]) ->
+    Result[std.http.Outcome, std.http.HandlerError] waits {
     let (expiry, take guard): (Option[u64], Option[std.stream_watch.Guard]) = match take access {
         Denied => return refusal(403, None, None),
         Public => (None, None),
-        Bound(runner.LiveBinding(binding, guard: take guard)) => (binding.expires_at_ms, take guard),
+        Bound(runner.LiveBinding(binding, guard: take guard)) => (binding.expires_at_ms,
+            take guard),
     }
     let info = match store.blob_info(reader, snapshot, collection, key) {
         Ok(Some(take found)) => take found,
@@ -106,10 +114,12 @@ pub fn serve[K: send](req: std.http.Request, take reader: store.Reader, take sna
         Error(_) => return refusal(503, expiry, take guard),
     }
     let (pull, pulls): (Sender[std.stream.Read], Receiver[std.stream.Read]) = channel.new(1)
-    let src = std.http_object.Source(size: info.size, etag: tag(info), filename: take filename, pull: take pull)
+    let src = std.http_object.Source(size: info.size, etag: tag(info), filename: take filename,
+        pull: take pull)
     let outcome = std.http_object.serve_source(req, take src, room, random, expiry, take guard)?
     if let Stream(_) = outcome {
-        let job: ReadJob[K] = ReadJob(reader: take reader, snapshot: take snapshot, collection: clone(collection), info: take info, pulls: take pulls)
+        let job: ReadJob[K] = ReadJob(reader: take reader, snapshot: take snapshot,
+            collection: clone(collection), info: take info, pulls: take pulls)
         if let Error(_) = channel.try_send(jobs, take job) {
             return refusal(503, None, None)
         }

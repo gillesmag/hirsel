@@ -13,17 +13,20 @@ fn fixture(mut out: Bytes, id: u32, scale: u32, w: u16) -> packager.Rendition {
     list.push(mut samples, sample(scale / 2, 3, true))
     list.push(mut samples, sample(scale, 5, false))
     let first = result.unwrap(packager.write_segment(mut out, track, 7, 0, samples, 8, limit))
-    let second = result.unwrap(packager.write_segment(mut out, track, 8, int.widen(scale + scale / 2), samples, 8, limit))
+    let second = result.unwrap(packager.write_segment(mut out, track, 8, int.widen(scale + scale /
+        2), samples, 8, limit))
     let mut segments: List[packager.Segment] = list.with_capacity(2)
     list.push(mut segments, first)
     list.push(mut segments, second)
-    result.unwrap(packager.rendition(id, track, Avc1(b"\x01\x42\xc0\x1e\xff\xe0\x00"), take segments))
+    result.unwrap(packager.rendition(id, track, Avc1(b"\x01\x42\xc0\x1e\xff\xe0\x00"),
+        take segments))
 }
 
 fn write_vod_example(mut prefix: Bytes, limit: packager.ManifestLimit) -> packager.Rendition {
     let first = fixture(mut prefix, 1, 1000, 160)
     let media = result.unwrap(packager.hls_media(first, false, limit))
-    if media != "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:7\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:1.500000000,\n7.m4s\n#EXTINF:1.500000000,\n8.m4s\n#EXT-X-ENDLIST\n" {
+    if media !=
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:7\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:1.500000000,\n7.m4s\n#EXTINF:1.500000000,\n8.m4s\n#EXT-X-ENDLIST\n" {
         fail("media playlist differs from the two 1.5 s segments")
     }
     take first

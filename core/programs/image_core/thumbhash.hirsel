@@ -139,7 +139,8 @@ fn thumbhash_inner(raster: Raster, limits: Limits) -> Result[Bytes, Error] {
         let red = r * (1.0 - opacity) + thumb_channel(raster.rgba, at, opacity)
         let green = g * (1.0 - opacity) + thumb_channel(raster.rgba, at + 1, opacity)
         let blue = b * (1.0 - opacity) + thumb_channel(raster.rgba, at + 2, opacity)
-        list.push(mut src, Lpqa(l: (red + green + blue) / 3.0, p: (red + green) / 2.0 - blue, q: red - green, a: opacity))
+        list.push(mut src, Lpqa(l: (red + green + blue) / 3.0, p: (red + green) / 2.0 - blue,
+            q: red - green, a: opacity))
     }
     let l = thumb_band(src, w, h, order.max(3, lx), order.max(3, ly), 0)
     let p = thumb_band(src, w, h, 3, 3, 1)
@@ -150,12 +151,14 @@ fn thumbhash_inner(raster: Raster, limits: Limits) -> Result[Bytes, Error] {
     } else {
         lx
     })
-    let header = thumb_int(63.0 * l.dc) | (thumb_int(31.5 + 31.5 * p.dc) << 6) | (thumb_int(31.5 + 31.5 * q.dc) << 12) | (thumb_int(31.0 * l.scale) << 18) | (if transparent {
+    let header = thumb_int(63.0 * l.dc) | (thumb_int(31.5 + 31.5 * p.dc) << 6) | (thumb_int(31.5 +
+        31.5 * q.dc) << 12) | (thumb_int(31.0 * l.scale) << 18) | (if transparent {
         0x800000
     } else {
         0
     })
-    let extra = short | (thumb_int(63.0 * p.scale) << 3) | (thumb_int(63.0 * q.scale) << 9) | (if landscape {
+    let extra = short | (thumb_int(63.0 * p.scale) << 3) | (thumb_int(63.0 * q.scale) << 9) |
+        (if landscape {
         0x8000
     } else {
         0
@@ -175,10 +178,11 @@ fn thumbhash_inner(raster: Raster, limits: Limits) -> Result[Bytes, Error] {
         if limits.max_bytes < 6 {
             return Error(ByteLimit)
         }
-        list.push(mut hash, int.narrow(thumb_int(15.0 * band.dc) | (thumb_int(15.0 * band.scale) << 4)))
+        list.push(mut hash, int.narrow(thumb_int(15.0 * band.dc) | (thumb_int(15.0 * band.scale) <<
+            4)))
         band
     } else {
-        HashBand(dc: 1.0, scale: 0.0, count: 0, ac:[0.0; 28])
+        HashBand(dc: 1.0, scale: 0.0, count: 0, ac: [0.0; 28])
     }
     let count = l.count + p.count + q.count + a.count
     if list.len(hash) + (count + 1) / 2 > limits.max_bytes {

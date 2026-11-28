@@ -21,7 +21,8 @@ type FanLeg {
 fn pub_offer() -> Bytes {
     let mut b = minimal_head(b" a")
     list.append(mut b, minimal_video(b"96 97", b"a", true))
-    list.append(mut b, b"a=sendonly\na=rtpmap:96 VP8/90000\na=rtpmap:97 rtx/90000\na=fmtp:97 apt=96\na=rtcp-fb:96 nack\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\n")
+    list.append(mut b,
+        b"a=sendonly\na=rtpmap:96 VP8/90000\na=rtpmap:97 rtx/90000\na=fmtp:97 apt=96\na=rtcp-fb:96 nack\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\n")
     take b
 }
 
@@ -96,19 +97,24 @@ fn fanout_run(net: Net, clock: Clock) waits {
     let (bp, a) = join_unit(mut h, 0, 7610, pub_offer(), gen_of(1), addr_of(1), b"ufragpub", MARK_F)
     let _ = ok_or_say(a, "the publisher was not admitted")
     let mut legs: List[FanLeg] = list.new()
-    for (id, unit, mid, pt, mid_id) in[(2u64, 0u16, b"s1", 100u8, 4u8), (3u64, 0u16, b"s2", 102u8, 6u8), (4u64, 1u16, b"s3", 104u8, 8u8), (5u64, 1u16, b"s4", 106u8, 10u8)] {
+    for (id, unit, mid, pt, mid_id) in[(2u64, 0u16, b"s1", 100u8, 4u8), (3u64, 0u16, b"s2", 102u8,
+        6u8), (4u64, 1u16, b"s3", 104u8, 8u8), (5u64, 1u16, b"s4", 106u8, 10u8)] {
         let n: u32 = int.narrow(id)
         let mut ufrag: Bytes = b"ufragsub"
         list.append(mut ufrag, decimal(int.narrow(id)))
-        let (i, joined) = join_unit(mut h, unit, 7620 + 10 * id, leg_offer(mid, pt, pt + 1, mid_id, mid_id + 1), gen_of(id), addr_of(n), ufrag, 0)
+        let (i, joined) = join_unit(mut h, unit, 7620 + 10 * id, leg_offer(mid, pt, pt + 1, mid_id,
+            mid_id + 1), gen_of(id), addr_of(n), ufrag, 0)
         let _ = ok_or_say(joined, "a subscriber was not admitted")
-        list.push(mut legs, FanLeg(i: i, unit: unit, mid: copy_of(mid), pt: pt, rtx_pt: pt + 1, mid_id: mid_id, twcc_id: mid_id + 1, ssrc: 0, rtx: 0))
+        list.push(mut legs, FanLeg(i: i, unit: unit, mid: copy_of(mid), pt: pt, rtx_pt: pt + 1,
+            mid_id: mid_id, twcc_id: mid_id + 1, ssrc: 0, rtx: 0))
     }
-    let pa = published(ok_or_say(call(mut h, Publish(room: room, who: gen_of(1), section: 0, id: PublicationId(0), shape: None)), "publish"))
+    let pa = published(ok_or_say(call(mut h, Publish(room: room, who: gen_of(1), section: 0,
+        id: PublicationId(0), shape: None)), "publish"))
     let base: router.Target = Layer(encoding: 0, spatial: 0, temporal: 0)
     for k in 0u64 .. 4 {
         let who = h.peers[legs[k].i].c.who
-        let _ = ok_or_say(call(mut h, Subscribe(room: room, who: who, p: pa, section: 0, target: base)), "subscribe")
+        let _ = ok_or_say(call(mut h, Subscribe(room: room, who: who, p: pa, section: 0,
+            target: base)), "subscribe")
         let tracks = if legs[k].unit == 0 {
             router.track_ssrcs(units.router_of(h.w.u0), room, who, pa)
         } else {
@@ -150,10 +156,12 @@ fn fanout_run(net: Net, clock: Clock) waits {
             }
             let (s0, t0) = first
             let wide: u32 = int.widen(k)
-            if g.h.seq != plus(s0, k) || g.h.ts != later(t0, 3000 * wide) || g.h.pt != leg.pt || !g.h.marker {
+            if g.h.seq != plus(s0, k) || g.h.ts != later(t0, 3000 * wide) || g.h.pt != leg.pt ||
+                !g.h.marker {
                 fail("a rewritten header is not the hand-derived one")
             }
-            expect_exts(g, leg, k, "a leg carries another MID, extension ID or transport number than its own")
+            expect_exts(g, leg, k,
+                "a leg carries another MID, extension ID or transport number than its own")
             if !same(payload_of(g), source_body(FIRST_SRC + k)) {
                 fail("a leg's packet does not open to the publisher's payload")
             }
@@ -186,10 +194,12 @@ fn fanout_run(net: Net, clock: Clock) waits {
             let g = got_of(s)
             let body = payload_of(g)
             let osn: u16 = list.word_be(body, 0)
-            if g.h.pt != s3.rtx_pt || osn != plus(n3, 5) || g.h.ts != later(t3, 15000) || !same(list.slice(body, 2, list.len(body)), source_body(FIRST_SRC + 5)) {
+            if g.h.pt != s3.rtx_pt || osn != plus(n3, 5) || g.h.ts != later(t3, 15000) || !same(
+                list.slice(body, 2, list.len(body)), source_body(FIRST_SRC + 5)) {
                 fail("the repair is not RTX of the sixth packet")
             }
-            expect_exts(g, s3, 20, "the repair carries another MID or transport number than the leg's next")
+            expect_exts(g, s3, 20,
+                "the repair carries another MID or transport number than the leg's next")
             repairs += 1
         }
     }
@@ -217,14 +227,17 @@ fn fanout_run(net: Net, clock: Clock) waits {
                 last_ts = g.h.ts
                 last_at = s.at
             }
-            if s.to == h.peers[leg.i].c.at && s.kind == KIND_RTCP && s.ssrc == leg.ssrc && list.len(s.pkt) >= 28 && s.pkt[1] == 200 && packets == 20 {
+            if s.to == h.peers[leg.i].c.at && s.kind == KIND_RTCP && s.ssrc == leg.ssrc && list.len(
+                s.pkt) >= 28 && s.pkt[1] == 200 && packets == 20 {
                 let ntp: u64 = list.word_be(s.pkt, 8)
                 let ts: u32 = list.word_be(s.pkt, 16)
                 let count: u32 = list.word_be(s.pkt, 20)
                 let size: u32 = list.word_be(s.pkt, 24)
                 let d = s.at - last_at
-                let elapsed: u32 = int.narrow((d / 1000000000) * 90000 + ((d % 1000000000) * 90000) / 1000000000)
-                if ntp != ntp_of(s.at) || ts != later(last_ts, elapsed) || count != packets || size != octets {
+                let elapsed: u32 = int.narrow((d / 1000000000) * 90000 + ((d % 1000000000) *
+                    90000) / 1000000000)
+                if ntp != ntp_of(s.at) || ts != later(last_ts, elapsed) || count != packets ||
+                    size != octets {
                     fail("a down-track's SR does not match the media its leg was sent")
                 }
                 checked = true
@@ -264,7 +277,8 @@ fn fanout_across_units(tasks: Tasks) -> Result[(), router.RouterError] waits {
 // its leg is paced.
 fn av1_paced_offer() -> Bytes {
     let mut b = av1_offer(b"y", b"a=recvonly")
-    list.append(mut b, b"a=extmap:5 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\n")
+    list.append(mut b,
+        b"a=extmap:5 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\n")
     take b
 }
 
@@ -300,18 +314,23 @@ fn av1_units_run(net: Net, clock: Clock) waits {
     let mut h = hall(net, clock, 7800)
     let room = room_id()
     let _ = ok_or_say(call(mut h, Open(room: room, limits: room_limits())), "open")
-    let (bp, a) = join_unit(mut h, 0, 7810, vectors.av1_l3t3_offer(), gen_of(1), addr_of(1), b"ufragpub", 0)
+    let (bp, a) = join_unit(mut h, 0, 7810, vectors.av1_l3t3_offer(), gen_of(1), addr_of(1),
+        b"ufragpub", 0)
     let _ = ok_or_say(a, "the publisher was not admitted")
     // S1T1 on the publisher's unit and on unit 1, and S2T2 on unit 1.
     let mut subs: List[(u64, u32)] = list.new()
-    let pa = published(ok_or_say(call(mut h, Publish(room: room, who: gen_of(1), section: 0, id: PublicationId(0), shape: None)), "publish"))
-    for (id, unit, s, t) in[(2u64, 0u16, 1u8, 1u8), (3u64, 1u16, 1u8, 1u8), (4u64, 1u16, 2u8, 2u8)] {
+    let pa = published(ok_or_say(call(mut h, Publish(room: room, who: gen_of(1), section: 0,
+        id: PublicationId(0), shape: None)), "publish"))
+    for (id, unit, s, t) in[(2u64, 0u16, 1u8, 1u8), (3u64, 1u16, 1u8, 1u8), (4u64, 1u16, 2u8,
+        2u8)] {
         let mut ufrag: Bytes = b"ufragav"
         list.append(mut ufrag, decimal(int.narrow(id)))
-        let (i, joined) = join_unit(mut h, unit, 7820 + 10 * id, av1_paced_offer(), gen_of(id), addr_of(int.narrow(id)), ufrag, 0)
+        let (i, joined) = join_unit(mut h, unit, 7820 + 10 * id, av1_paced_offer(), gen_of(id),
+            addr_of(int.narrow(id)), ufrag, 0)
         let _ = ok_or_say(joined, "a subscriber was not admitted")
         let who = h.peers[i].c.who
-        let _ = ok_or_say(call(mut h, Subscribe(room: room, who: who, p: pa, section: 0, target: Layer(encoding: 0, spatial: s, temporal: t))), "subscribe")
+        let _ = ok_or_say(call(mut h, Subscribe(room: room, who: who, p: pa, section: 0,
+            target: Layer(encoding: 0, spatial: s, temporal: t))), "subscribe")
         let tracks = if unit == 0 {
             router.track_ssrcs(units.router_of(h.w.u0), room, who, pa)
         } else {
@@ -393,7 +412,8 @@ fn socket_drain(mut h: Hall, i: u64) -> List[(Addr, Bytes)] waits {
         list.clear(mut rx)
         list.clear(mut batch)
         let now = host.mono_ns(h.clock)
-        let n = match host.udp_recv(mut h.peers[i].sock, mut rx, mut batch, At(h.clock, now + 2 * MS)) {
+        let n = match host.udp_recv(mut h.peers[i].sock, mut rx, mut batch, At(h.clock, now + 2 *
+            MS)) {
             Ok(n) => n,
             Error(_) => 0,
         }
@@ -416,12 +436,15 @@ fn loopback_run(net: Net, clock: Clock) waits {
     let _ = ok_or_say(call(mut h, Open(room: room, limits: room_limits())), "open")
     let (bp, a) = join_unit(mut h, 0, 7710, pub_offer(), gen_of(1), LOOPBACK, b"ufragpub", MARK_F)
     let _ = ok_or_say(a, "the publisher was not admitted")
-    let (bs, b) = join_unit(mut h, 1, 7720, leg_offer(b"s1", 100, 101, 4, 5), gen_of(2), LOOPBACK, b"ufragsub2", 0)
+    let (bs, b) = join_unit(mut h, 1, 7720, leg_offer(b"s1", 100, 101, 4, 5), gen_of(2), LOOPBACK,
+        b"ufragsub2", 0)
     let _ = ok_or_say(b, "the subscriber was not admitted")
-    let pa = published(ok_or_say(call(mut h, Publish(room: room, who: gen_of(1), section: 0, id: PublicationId(0), shape: None)), "publish"))
+    let pa = published(ok_or_say(call(mut h, Publish(room: room, who: gen_of(1), section: 0,
+        id: PublicationId(0), shape: None)), "publish"))
     let base: router.Target = Layer(encoding: 0, spatial: 0, temporal: 0)
     let who = h.peers[bs].c.who
-    let _ = ok_or_say(call(mut h, Subscribe(room: room, who: who, p: pa, section: 0, target: base)), "subscribe")
+    let _ = ok_or_say(call(mut h, Subscribe(room: room, who: who, p: pa, section: 0, target: base)),
+        "subscribe")
     let (ssrc, _) = option.unwrap(router.track_ssrcs(units.router_of(h.w.u1), room, who, pa))
     let _ = socket_drain(mut h, bs)
     // Bursts of three, so the units' receive and send batches hold several datagrams.
@@ -452,9 +475,11 @@ fn loopback_run(net: Net, clock: Clock) waits {
         if kind != KIND_RTP {
             continue
         }
-        let mut s = Seen(unit: 1, to: h.peers[bs].c.at, kind: kind, ssrc: 0, seq: 0, pt: 0, mark: 0, n: 0, after: false, at: 0, txn: 0, pkt: list.new())
+        let mut s = Seen(unit: 1, to: h.peers[bs].c.at, kind: kind, ssrc: 0, seq: 0, pt: 0, mark: 0,
+            n: 0, after: false, at: 0, txn: 0, pkt: list.new())
         look(mut h.peers[bs].c.cs, d, mut s)
-        if s.kind != KIND_RTP || s.ssrc != ssrc || s.pt != 100 || s.mark != MARK_F || s.n != FIRST_SRC + k {
+        if s.kind != KIND_RTP || s.ssrc != ssrc || s.pt != 100 || s.mark != MARK_F || s.n !=
+            FIRST_SRC + k {
             fail("a packet on the subscriber's socket is not the next forwarded one")
         }
         k += 1
@@ -484,13 +509,15 @@ fn units_on_loopback(net: Net, clock: Clock) -> Result[(), router.RouterError] w
 /// bug: a UDP refusal clears the unit's doorbell even though the receiver was never woken.
 /// oracle: a second send on an allowed socket wakes the worker with no intervening post.
 @test
-fn doorbell_retries_after_refusal(network: Net, clock: Clock) -> Result[(), router.RouterError] waits {
+fn doorbell_retries_after_refusal(network: Net, clock: Clock) -> Result[(),
+    router.RouterError] waits {
     let options = UdpOptions(slots: 8, slot_bytes: 1536)
     let (take socket0, first) = result.unwrap(host.udp_bind(network, LOOPBACK, options))
     let (take socket1, second) = result.unwrap(host.udp_bind(network, LOOPBACK, options))
     let (take socket2, third) = result.unwrap(host.udp_bind(network, LOOPBACK, options))
     let mut rules: List[Rule] = list.new()
-    list.push(mut rules, Rule(dir: UdpBind, prefix: LOOPBACK.ip, bits: 32, ports: (0, 65535), reach: Any))
+    list.push(mut rules, Rule(dir: UdpBind, prefix: LOOPBACK.ip, bits: 32, ports: (0, 65535),
+        reach: Any))
     let narrow = result.unwrap(net.narrow(network, rules))
     let (take socket, _) = result.unwrap(host.udp_bind(narrow, LOOPBACK, options))
     let mut denied = take socket
@@ -519,22 +546,26 @@ fn doorbell_retries_after_refusal(network: Net, clock: Clock) -> Result[(), rout
 /// a legal 1,500-byte packet before the router receives it.
 /// oracle: 17 session batches of 64 fit together, and loopback preserves all 1,500 bytes.
 @test
-fn media_queue_holds_the_unit_burst(network: Net, clock: Clock) -> Result[(), router.RouterError] waits {
+fn media_queue_holds_the_unit_burst(network: Net, clock: Clock) -> Result[(),
+    router.RouterError] waits {
     let queues = units.media_queues(17)
     let opts = option.unwrap(units.udp_options(queues.socket_slots, queues.datagram_bytes))
     let (take rx, destination) = result.unwrap(host.udp_bind(network, LOOPBACK, opts))
     let (take tx, _) = result.unwrap(host.udp_bind(network, LOOPBACK, opts))
     let mut from = take tx
     let mut into = take rx
-    let (doors, take control, take media_in) = units.inboxes_with(destination, 0, 1, units.ONE_ROOM, queues)?
+    let (doors, take control, take media_in) = units.inboxes_with(destination, 0, 1, units.ONE_ROOM,
+        queues)?
     let opus = shared.new(copy_of(b"stereo=1"))
-    let control_message = units.ControlMessage(step: Order(room: room_id(), seq: 1, change: Open(room: room_id(), limits: room_limits())), opus_fmtp: Some(take opus))
+    let control_message = units.ControlMessage(step: Order(room: room_id(), seq: 1, change: Open(
+        room: room_id(), limits: room_limits())), opus_fmtp: Some(take opus))
     let Ok(()) = conn.try_send(doors.control, take control_message) else {
         fail("the control inbox refused an inline order with shared parameters")
     }
     let held = shared.new(copy_of(b""))
     for _ in 0u64 .. 1088u64 {
-        let post = router.Carried(carry: Shut(room: room_id(), src: gen_of(1)), packet: shared.share(held))
+        let post = router.Carried(carry: Shut(room: room_id(), src: gen_of(1)),
+            packet: shared.share(held))
         let Ok(()) = conn.try_send(doors.media, take post) else {
             fail("the media inbox refused a funded burst")
         }

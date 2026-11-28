@@ -30,10 +30,12 @@ fn amp_end(take plan: AmpEnd) -> AmpTrace waits {
     let mut socket = take given
     let mut e = if client {
         let mut c = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), None))
-        let _ = result.unwrap(quic.connect(mut c, 0, SIM_SERVER, "server", cert_pin(old_digest()), None, long_idle()))
+        let _ = result.unwrap(quic.connect(mut c, 0, SIM_SERVER, "server", cert_pin(old_digest()),
+            None, long_idle()))
         take c
     } else {
-        result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((large_identity(), long_idle()))))
+        result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((large_identity(),
+            long_idle()))))
     }
     let mut trace = AmpTrace(steps: list.new())
     let mut events: List[quic.Event] = list.new()
@@ -74,7 +76,8 @@ fn amp_end(take plan: AmpEnd) -> AmpTrace waits {
         list.clear(mut events)
         list.clear(mut data)
         list.clear(mut packets)
-        match host.udp_recv(mut socket, mut data, mut packets, At(clock, order.max(wake, now + 1))) {
+        match host.udp_recv(mut socket, mut data, mut packets, At(clock, order.max(wake, now +
+            1))) {
             Ok(_) => (),
             Error(TimedOut) => (),
             Error(_) => fail("sim.udp receive failed"),
@@ -111,12 +114,15 @@ fn amplification_never_exceeds_three(tasks: Tasks) -> Result[(), ()] waits {
     config.delay_ns = 50 * MS
     let (vnet, take port) = provide.net(bytes 1048576)
     let (take world, clock) = std.sim.world.new(1, 0, 0)
-    let sim = std.sim.udp.Server(config, plan: std.sim.world.plan_from(script, 0), world: take world, clock, tasks, port: take port, captures: list.new())
+    let sim = std.sim.udp.Server(config, plan: std.sim.world.plan_from(script, 0),
+        world: take world, clock, tasks, port: take port, captures: list.new())
     let served = task.spawn(tasks, bytes 8388608, take sim, std.sim.udp.serve)
     let (take client_socket, _) = result.unwrap(host.udp_bind(vnet, SIM_CLIENT, SIM_SOCKET))
     let (take server_socket, _) = result.unwrap(host.udp_bind(vnet, SIM_SERVER, SIM_SOCKET))
-    let client_task = task.spawn(tasks, bytes 16777216, AmpEnd(client: true, clock, socket: take client_socket), amp_end)
-    let server_task = task.spawn(tasks, bytes 16777216, AmpEnd(client: false, clock, socket: take server_socket), amp_end)
+    let client_task = task.spawn(tasks, bytes 16777216, AmpEnd(client: true, clock,
+        socket: take client_socket), amp_end)
+    let server_task = task.spawn(tasks, bytes 16777216, AmpEnd(client: false, clock,
+        socket: take server_socket), amp_end)
     let _ = result.unwrap(task.join(take client_task))
     let s = result.unwrap(task.join(take server_task))
     result.unwrap(task.join(take served))
@@ -202,9 +208,11 @@ fn drain_sizes(mut e: quic.Endpoint, now: u64) -> List[u64] {
 /// trailing zero padding), and §14.1 (servers pad only ack-eliciting Initial packets).
 @test
 fn padded_initial_datagram_credits_full_udp_length() -> Result[(), ()] {
-    let mut server = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((large_identity(), long_idle()))))
+    let mut server = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((
+        large_identity(), long_idle()))))
     let mut client = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), None))
-    let _ = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, long_idle()))
+    let _ = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
+        None, long_idle()))
     let mut out: Bytes = list.with_capacity(4096)
     let mut outputs: List[quic.Output] = list.with_capacity(8)
     let _ = quic.poll(mut client, 0, mut out, mut outputs)
@@ -218,7 +226,8 @@ fn padded_initial_datagram_credits_full_udp_length() -> Result[(), ()] {
     quic.committed(mut client, 0, 1)
     let mut at = 0u64
     let h = result.unwrap(codec.read_header(initial, mut at, list.len(initial), 8))
-    let dcid: Bytes = clone(list.slice(initial, h.destination.at, h.destination.at + h.destination.len))
+    let dcid: Bytes = clone(list.slice(initial, h.destination.at, h.destination.at +
+        h.destination.len))
     let scid: Bytes = clone(list.slice(initial, h.source.at, h.source.at + h.source.len))
     let mut events: List[quic.Event] = list.new()
     let len0 = list.len(initial)

@@ -1,4 +1,5 @@
-pub type Error = Container(media_container.mp4.Error) | InvalidSegment | InvalidLadder | UnsupportedEncryption | BudgetExceeded
+pub type Error = Container(media_container.mp4.Error) | InvalidSegment | InvalidLadder
+    | UnsupportedEncryption | BudgetExceeded
 
 // These modes reserve the sample-encryption entry point; TLS-8 defines no sample cipher yet.
 pub type Encryption = Clear | Cbcs | Cenc
@@ -32,14 +33,17 @@ pub type Rendition {
 }
 
 /// Derives the manifest codec token from the same configuration as the sample entry.
-pub fn rendition(id: u32, track: media_container.mp4.Track, config: media_bits.codec.Config, take segments: List[Segment]) -> Result[Rendition, Error] {
+pub fn rendition(id: u32, track: media_container.mp4.Track, config: media_bits.codec.Config,
+    take segments: List[Segment]) -> Result[Rendition, Error] {
     match media_bits.codec.codec_string(config) {
-        Ok(take codec) => Ok(Rendition(id: id, track: track, codec: take codec, segments: take segments)),
+        Ok(take codec) => Ok(Rendition(id: id, track: track, codec: take codec,
+            segments: take segments)),
         Error(_) => Error(InvalidLadder),
     }
 }
 
-pub fn write_init(mut out: Bytes, track: media_container.mp4.Track, entry: Bytes, encryption: Encryption) -> Result[(), Error] {
+pub fn write_init(mut out: Bytes, track: media_container.mp4.Track, entry: Bytes,
+    encryption: Encryption) -> Result[(), Error] {
     match encryption {
         Clear => container(media_container.mp4.write_init(mut out, track, entry)),
         _ => Error(UnsupportedEncryption),
@@ -82,11 +86,15 @@ fn presentation_time(decode: u64, offset: i32) -> Result[u64, Error] {
 
 // The caller supplies one closed GOP (or an audio-only run) and the exact
 // length of its payload. Write the returned prefix followed by that payload.
-pub fn write_segment(mut out: Bytes, track: media_container.mp4.Track, number: u32, decode_start: u64, samples: List[media_container.mp4.Sample], payload_bytes: u64, limit: SegmentLimit) -> Result[Segment, Error] {
+pub fn write_segment(mut out: Bytes, track: media_container.mp4.Track, number: u32,
+    decode_start: u64, samples: List[media_container.mp4.Sample], payload_bytes: u64,
+    limit: SegmentLimit) -> Result[Segment, Error] {
     write_chunk(mut out, track, number, decode_start, samples, payload_bytes, limit, true)
 }
 
-fn write_chunk(mut out: Bytes, track: media_container.mp4.Track, number: u32, decode_start: u64, samples: List[media_container.mp4.Sample], payload_bytes: u64, limit: SegmentLimit, require_sync: bool) -> Result[Segment, Error] {
+fn write_chunk(mut out: Bytes, track: media_container.mp4.Track, number: u32, decode_start: u64,
+    samples: List[media_container.mp4.Sample], payload_bytes: u64, limit: SegmentLimit,
+    require_sync: bool) -> Result[Segment, Error] {
     let count = list.len(samples)
     if count == 0 || number == 0 || track.timescale == 0 {
         return Error(InvalidSegment)
@@ -120,12 +128,14 @@ fn write_chunk(mut out: Bytes, track: media_container.mp4.Track, number: u32, de
         }
         decode = add_ticks(decode, duration)?
     }
-    if octets != payload_bytes || end - start > 0xffffffff || (independent(track, first) && start != first_time) {
+    if octets != payload_bytes || end - start > 0xffffffff || (independent(track, first) && start !=
+        first_time) {
         return Error(InvalidSegment)
     }
     container(media_container.mp4.write_fragment(mut out, track.id, number, decode_start, samples))?
     let framed = octets + list.len(out)
-    Ok(Segment(track: track, number: number, decode_start: decode_start, decode_end: decode, start: start, end: end, octets: framed, first: first))
+    Ok(Segment(track: track, number: number, decode_start: decode_start, decode_end: decode,
+        start: start, end: end, octets: framed, first: first))
 }
 
 pub fn iframe_payload_bytes(segment: Segment) -> u64 {
@@ -142,7 +152,8 @@ pub fn write_iframe(mut out: Bytes, segment: Segment) -> Result[(), Error] {
     first.duration = int.narrow(segment.end - segment.start)
     let mut samples: List[media_container.mp4.Sample] = list.with_capacity(1)
     list.push(mut samples, first)
-    container(media_container.mp4.write_fragment(mut out, segment.track.id, segment.number, segment.decode_start, samples))
+    container(media_container.mp4.write_fragment(mut out, segment.track.id, segment.number,
+        segment.decode_start, samples))
 }
 
 fn codec_token(codec: String) -> bool {
@@ -151,7 +162,8 @@ fn codec_token(codec: String) -> bool {
         return false
     }
     for c in octets {
-        if !(c >= b'a' && c <= b'z' || c >= b'A' && c <= b'Z' || c >= b'0' && c <= b'9' || c == b'.' || c == b'-') {
+        if !(c >= b'a' && c <= b'z' || c >= b'A' && c <= b'Z' || c >= b'0' && c <= b'9' || c ==
+            b'.' || c == b'-') {
             return false
         }
     }
@@ -178,7 +190,8 @@ fn same_track(a: media_container.mp4.Track, b: media_container.mp4.Track) -> boo
 }
 
 fn validate(r: Rendition) -> Result[(), Error] {
-    if r.id == 0 || r.track.id == 0 || r.track.timescale == 0 || list.len(r.segments) == 0 || !codec_token(r.codec) {
+    if r.id == 0 || r.track.id == 0 || r.track.timescale == 0 || list.len(r.segments) == 0 ||
+        !codec_token(r.codec) {
         return Error(InvalidLadder)
     }
     if let Video(w, h) = r.track.media {
@@ -192,7 +205,8 @@ fn validate(r: Rendition) -> Result[(), Error] {
     let mut decode = first.decode_start
     for s in r.segments {
         let n: u64 = int.widen(s.number)
-        if !same_track(s.track, r.track) || s.start != next || s.decode_start != decode || n != number {
+        if !same_track(s.track, r.track) || s.start != next || s.decode_start != decode || n !=
+            number {
             return Error(InvalidLadder)
         }
         next = s.end

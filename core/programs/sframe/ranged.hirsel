@@ -66,7 +66,8 @@ fn emit_nals(nals: ranges.Nals, body: Bytes, n: u64, wire: bool, mut out: Bytes)
     }
 }
 
-pub fn seal_ranged(mut s: Sender, layout: ranges.Layout, metadata: Bytes, frame: Bytes, mut out: Bytes) -> Result[Sealed, SframeError] {
+pub fn seal_ranged(mut s: Sender, layout: ranges.Layout, metadata: Bytes, frame: Bytes,
+    mut out: Bytes) -> Result[Sealed, SframeError] {
     if is_rfc(s.framing) {
         return Error(Framing)
     }
@@ -83,7 +84,8 @@ pub fn seal_ranged(mut s: Sender, layout: ranges.Layout, metadata: Bytes, frame:
         bare_nals(frame) ?=> |c| Capacity(c)
     }
     let n = list.len(nals.work)
-    if !ranges.canonical(layout, n, s.limits.ranges) || (annexb && !ranges.starts_clear(nals, layout)) {
+    if !ranges.canonical(layout, n, s.limits.ranges) || (annexb && !ranges.starts_clear(nals,
+        layout)) {
         return Error(Invalid)
     }
     let h = Header(kid: s.kid, ctr: s.next)
@@ -126,11 +128,13 @@ pub fn seal_ranged(mut s: Sender, layout: ranges.Layout, metadata: Bytes, frame:
     Ok(Sealed(kid: h.kid, ctr: h.ctr, len: list.len(out) - start))
 }
 
-pub fn open_ranged(mut r: Receiver, metadata: Bytes, frame: Bytes, mut out: Bytes) -> Result[Opened, OpenError] {
+pub fn open_ranged(mut r: Receiver, metadata: Bytes, frame: Bytes, mut out: Bytes) -> Result[Opened,
+    OpenError] {
     if is_rfc(r.framing) {
         return Error(Discarded(Malformed))
     }
-    if list.len(frame) > ranges.wire_bound(r.framing, r.limits.frame + ranges.trailer_bound(r.limits)) {
+    if list.len(frame) > ranges.wire_bound(r.framing, r.limits.frame + ranges.trailer_bound(
+        r.limits)) {
         return Error(Discarded(Malformed))
     }
     let annexb = is_annexb(r.framing)
@@ -156,7 +160,8 @@ pub fn open_ranged(mut r: Receiver, metadata: Bytes, frame: Bytes, mut out: Byte
     if hlen >= tail {
         return Error(Discarded(Malformed))
     }
-    let Some(layout) = ranges.decode_layout(nals.work, hstart + hlen, n - 2, body_len, r.limits.ranges) else {
+    let Some(layout) = ranges.decode_layout(nals.work, hstart + hlen, n - 2, body_len,
+        r.limits.ranges) else {
         return Error(Discarded(Malformed))
     }
     if annexb && !ranges.starts_clear(nals, layout) {

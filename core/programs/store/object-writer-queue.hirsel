@@ -1,4 +1,10 @@
-pub type JournalMsg: send = Frame(Bytes, u64) | Barrier | IdleCheck | ObjectPause(Sender[ObjectJournalStart], Receiver[ObjectJournalStart]) | ObjectFresh(Sender[Result[(), types.Failure]], u64) | ObjectSkipFence(Sender[Result[(), types.Failure]]) | ObjectExportRead(journal.ObjectExportFetch) | ObjectArchiveFetch(history.ArchiveFetchReq) | StreamAnswer(journal.SlotAck) | ObjectClose(Sender[Result[(), types.Failure]]) | ArchiveSettleTick | ArchiveSettleNow(Sender[Result[ArchiveObservedState, types.Failure]]) | SetArchiveReclaim(Option[ObjectArchiveReclaimConfig])
+pub type JournalMsg: send = Frame(Bytes, u64) | Barrier | IdleCheck | ObjectPause(Sender[
+    ObjectJournalStart], Receiver[ObjectJournalStart]) | ObjectFresh(Sender[Result[(),
+    types.Failure]], u64) | ObjectSkipFence(Sender[Result[(), types.Failure]]) | ObjectExportRead(
+    journal.ObjectExportFetch) | ObjectArchiveFetch(history.ArchiveFetchReq) | StreamAnswer(
+    journal.SlotAck) | ObjectClose(Sender[Result[(), types.Failure]]) | ArchiveSettleTick
+    | ArchiveSettleNow(Sender[Result[ArchiveObservedState, types.Failure]]) | SetArchiveReclaim(
+    Option[ObjectArchiveReclaimConfig])
 
 pub type ObjectAck: send = ObjectJournaled(u64, u64, u64) | ObjectBroken(types.Failure)
 
@@ -48,8 +54,13 @@ fn journal_channels(group_count: u64) -> JournalChannels {
     let (frames, queued): (Sender[JournalMsg], Receiver[JournalMsg]) = channel.new(group_count * 2)
     // One ack per frame, for the queued and grouped frames, the handoff
     // and byte-split frames, and a final failure (Y1).
-    let (acks, received): (Sender[ObjectAck], Receiver[ObjectAck]) = channel.new(group_count * 3 + 3)
-    let (written_send, written_receive): (Sender[journal.WriteNotice], Receiver[journal.WriteNotice]) = channel.new(2)
+    let (acks, received): (Sender[ObjectAck], Receiver[ObjectAck]) = channel.new(group_count * 3 +
+        3)
+    let (written_send, written_receive): (Sender[journal.WriteNotice], Receiver[
+        journal.WriteNotice]) = channel.new(2)
     let (synced_send, synced_receive): (Sender[()], Receiver[()]) = channel.new(1)
-    JournalChannels(frames: take frames, queued: take queued, acks: take acks, received: take received, written_send: take written_send, written_receive: take written_receive, synced_send: take synced_send, synced_receive: take synced_receive)
+    JournalChannels(frames: take frames, queued: take queued, acks: take acks,
+        received: take received, written_send: take written_send,
+        written_receive: take written_receive, synced_send: take synced_send,
+        synced_receive: take synced_receive)
 }

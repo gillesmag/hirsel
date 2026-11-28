@@ -4,7 +4,8 @@ const U24_MAX: u64 = 0xffffff
 
 const HELLO_VERIFY_REQUEST: u8 = 3
 
-pub type HandshakeError = IllegalParameter | HandshakeFailure | Capacity(Capacity) | Record(RecordError)
+pub type HandshakeError = IllegalParameter | HandshakeFailure | Capacity(Capacity) | Record(
+    RecordError)
 
 pub type FragmentEvent = Buffered | Duplicate | Retransmission | FragmentOverflow
 
@@ -78,11 +79,13 @@ fn fragment_at(b: Bytes, at: u64, max_message: u64) -> Result[Fragment, Handshak
     if total > max_message || offset > total || count > total - offset || count > len - start {
         return Error(IllegalParameter)
     }
-    Ok(Fragment(kind: b[at], sequence: sequence, total: total, offset: offset, start: start, end: start + count))
+    Ok(Fragment(kind: b[at], sequence: sequence, total: total, offset: offset, start: start,
+        end: start + count))
 }
 
 pub fn reassembly(first_sequence: u16, max_message: u32) -> Reassembly {
-    Reassembly(expected: int.widen(first_sequence), max_message: int.widen(max_message), pending: list.new())
+    Reassembly(expected: int.widen(first_sequence), max_message: int.widen(max_message),
+        pending: list.new())
 }
 
 fn partial_index(r: Reassembly, sequence: u16) -> Option[u64] {
@@ -108,7 +111,8 @@ fn partial(f: Fragment, epoch: u16) -> Result[PartialMessage, HandshakeError] {
     handshake_room(mut received, f.total)?
     list.fill(mut body, f.total, 0)
     list.fill(mut received, f.total, 0)
-    Ok(PartialMessage(kind: f.kind, sequence: f.sequence, epoch: epoch, body: take body, received: take received, remaining: f.total, ahead_fragments: 0))
+    Ok(PartialMessage(kind: f.kind, sequence: f.sequence, epoch: epoch, body: take body,
+        received: take received, remaining: f.total, ahead_fragments: 0))
 }
 
 fn check_overlap(p: PartialMessage, f: Fragment, input: Bytes) -> Result[u64, HandshakeError] {
@@ -137,7 +141,8 @@ fn merge(mut p: PartialMessage, f: Fragment, input: Bytes, new_bytes: u64, far: 
 /// Feed each handshake fragment in the record. A complete message can be read
 /// with next_message and is acknowledged with message_done. Retransmission does not
 /// re-enter the transcript.
-pub fn receive_fragment(mut r: Reassembly, mut layer: Records, mut a: Ahead, epoch: u16, input: Bytes, mut at: u64) -> Result[FragmentEvent, HandshakeError] {
+pub fn receive_fragment(mut r: Reassembly, mut layer: Records, mut a: Ahead, epoch: u16,
+    input: Bytes, mut at: u64) -> Result[FragmentEvent, HandshakeError] {
     let f = fragment_at(input, at, r.max_message)?
     let sequence: u64 = int.widen(f.sequence)
     if sequence < r.expected {
@@ -240,7 +245,8 @@ pub fn clear_transcript(mut t: Transcript) {
 }
 
 /// Append a new, order-checked message in its canonical unfragmented form.
-pub fn append_transcript(mut t: Transcript, kind: u8, sequence: u16, body: Bytes) -> Result[(), HandshakeError] {
+pub fn append_transcript(mut t: Transcript, kind: u8, sequence: u16, body: Bytes) -> Result[(),
+    HandshakeError] {
     if kind == HELLO_VERIFY_REQUEST {
         return Ok(())
     }
@@ -257,12 +263,14 @@ pub fn append_transcript(mut t: Transcript, kind: u8, sequence: u16, body: Bytes
 
 /// Write the next fragment into the current datagram. A full datagram can be
 /// emitted and retried with the same offset. True means the message is complete.
-pub fn write_handshake_record(mut r: Records, mtu: u16, kind: u8, sequence: u16, body: Bytes, mut offset: u64, mut out: Bytes) -> Result[bool, HandshakeError] {
+pub fn write_handshake_record(mut r: Records, mtu: u16, kind: u8, sequence: u16, body: Bytes,
+    mut offset: u64, mut out: Bytes) -> Result[bool, HandshakeError] {
     let protected = sending_protected(r)
     write_handshake_record_in(mut r, mtu, protected, kind, sequence, body, mut offset, mut out)
 }
 
-pub fn write_handshake_record_in(mut r: Records, mtu: u16, protected: bool, kind: u8, sequence: u16, body: Bytes, mut offset: u64, mut out: Bytes) -> Result[bool, HandshakeError] {
+pub fn write_handshake_record_in(mut r: Records, mtu: u16, protected: bool, kind: u8, sequence: u16,
+    body: Bytes, mut offset: u64, mut out: Bytes) -> Result[bool, HandshakeError] {
     let total = list.len(body)
     if total > U24_MAX || offset > total {
         return Error(IllegalParameter)

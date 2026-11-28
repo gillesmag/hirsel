@@ -50,7 +50,8 @@ pub type DeferredIndexBuild: send {
 
 // Filters `sources` to new tables present in `delta` whose source is a base
 // table (< `base_next_table`), sorted strictly increasing by `target`.
-pub fn export_source_map(delta: List[CatalogChange], base_next_table: u32, sources: List[MigrateSource]) -> Result[List[MigrateSource], types.Failure] {
+pub fn export_source_map(delta: List[CatalogChange], base_next_table: u32, sources: List[
+    MigrateSource]) -> Result[List[MigrateSource], types.Failure] {
     if list.len(sources) == 0 {
         return Ok(list.new())
     }
@@ -58,7 +59,8 @@ pub fn export_source_map(delta: List[CatalogChange], base_next_table: u32, sourc
     for change in delta {
         if let Some(raw) = view change.after {
             let record = indexes.decode_catalog(raw)?
-            if indexes.catalog_kind(record.record) == TableCollection && record.id >= base_next_table {
+            if indexes.catalog_kind(record.record) == TableCollection && record.id >=
+                base_next_table {
                 map.insert(mut new_tables, record.id, ())
             }
         }
@@ -76,7 +78,9 @@ pub fn export_source_map(delta: List[CatalogChange], base_next_table: u32, sourc
 }
 
 // Extracts every collection's (id -> (kind, residency)) from a CollectionMap root.
-fn collect_base_descriptors(root: Arc[std.page.Page], mut out: Map[u32, (std.page_descriptor.CollectionKind, std.page_descriptor.Residency)]) -> Result[(), types.Failure] {
+fn collect_base_descriptors(root: Arc[std.page.Page], mut out: Map[u32, (
+    std.page_descriptor.CollectionKind, std.page_descriptor.Residency)]) -> Result[(),
+    types.Failure] {
     let image = std.page.image_of(root)
     let height = std.page.level(image)
     for slot in 0u64 .. std.page.count(image) {
@@ -93,13 +97,16 @@ fn collect_base_descriptors(root: Arc[std.page.Page], mut out: Map[u32, (std.pag
     Ok(())
 }
 
-pub fn base_descriptors_from_tree(tree: pages.PageTree) -> Result[Map[u32, (std.page_descriptor.CollectionKind, std.page_descriptor.Residency)], types.Failure] {
-    let mut out: Map[u32, (std.page_descriptor.CollectionKind, std.page_descriptor.Residency)] = map.new()
+pub fn base_descriptors_from_tree(tree: pages.PageTree) -> Result[Map[u32, (
+    std.page_descriptor.CollectionKind, std.page_descriptor.Residency)], types.Failure] {
+    let mut out: Map[u32, (std.page_descriptor.CollectionKind, std.page_descriptor.Residency)] =
+        map.new()
     collect_base_descriptors(tree.root, mut out)?
     Ok(take out)
 }
 
-fn read_disk_file_bounded(mut file: HostFile, name: String, limit: u64) -> Result[Bytes, types.Failure] waits {
+fn read_disk_file_bounded(mut file: HostFile, name: String, limit: u64) -> Result[Bytes,
+    types.Failure] waits {
     let mut out: Bytes = list.new()
     let mut chunk: Bytes = list.with_capacity(16384)
     loop {
@@ -118,7 +125,9 @@ fn read_disk_file_bounded(mut file: HostFile, name: String, limit: u64) -> Resul
 
 // Installs a collection entry with an explicit residency and rebuilt
 // descriptor into `tree` (supports both HotPage and ColdPage roots).
-pub fn put_collection_with_residency(mut tree: pages.PageTree, key: Bytes, take slot: Option[std.page.Slot], rows: u64, charge: u64, kind: u8, residency: std.page_descriptor.Residency, private_from: u64, mut ids: u64) -> Result[(), types.Failure] {
+pub fn put_collection_with_residency(mut tree: pages.PageTree, key: Bytes, take slot: Option[
+    std.page.Slot], rows: u64, charge: u64, kind: u8, residency: std.page_descriptor.Residency,
+    private_from: u64, mut ids: u64) -> Result[(), types.Failure] {
     if residency == ResidentMemory {
         let built: Option[Arc[std.page.Page]] = match take slot {
             Some(HotPage(page)) => Some(take page),
@@ -137,14 +146,16 @@ pub fn put_collection_with_residency(mut tree: pages.PageTree, key: Bytes, take 
                 4 => pages.log_record(empty_root, 0, 0, ResidentTiered)?,
                 _ => pages.rooted_collection_record(empty_root, kind, ResidentTiered)?,
             }
-            pages.page_result(std.page.insert(mut tree.root, key, record, Some(take empty_root), tree.inline, private_from, mut ids))
+            pages.page_result(std.page.insert(mut tree.root, key, record, Some(take empty_root),
+                tree.inline, private_from, mut ids))
         },
         Some(HotPage(page)) => {
             let record = match kind {
                 4 => pages.log_record(page, 0, rows, ResidentTiered)?,
                 _ => pages.rooted_collection_record(page, kind, ResidentTiered)?,
             }
-            pages.page_result(std.page.insert(mut tree.root, key, record, Some(take page), tree.inline, private_from, mut ids))
+            pages.page_result(std.page.insert(mut tree.root, key, record, Some(take page),
+                tree.inline, private_from, mut ids))
         },
         Some(ColdPage(ptr)) => {
             // A map entry's pointer names its child's stamp, so the entry goes
@@ -152,16 +163,20 @@ pub fn put_collection_with_residency(mut tree: pages.PageTree, key: Bytes, take 
             // install_tiered_root then replaces with the Cold root.
             let stand_in = std.page.empty(0, ptr.stamp, Collection)
             let record = pages.collection_header(ptr.stamp, rows, charge, kind, ResidentTiered)?
-            pages.page_result(std.page.insert(mut tree.root, key, record, Some(take stand_in), tree.inline, private_from, mut ids))?
-            pages.page_result(std.page.install_tiered_root(mut tree.root, key, ColdPage(ptr), mut ids))
+            pages.page_result(std.page.insert(mut tree.root, key, record, Some(take stand_in),
+                tree.inline, private_from, mut ids))?
+            pages.page_result(std.page.install_tiered_root(mut tree.root, key, ColdPage(ptr),
+                mut ids))
         },
     }
 }
 
-pub fn define_empty_tiered_collection(mut tree: pages.PageTree, id: u32, kind: u8, mut final_item: u64) -> Result[(), types.Failure] {
+pub fn define_empty_tiered_collection(mut tree: pages.PageTree, id: u32, kind: u8,
+    mut final_item: u64) -> Result[(), types.Failure] {
     let first = catalog.stamp_after(final_item)?
     let mut draw = first
-    put_collection_with_residency(mut tree, catalog.prefix(id)?, None, 0, 0, kind, ResidentTiered, first, mut draw)?
+    put_collection_with_residency(mut tree, catalog.prefix(id)?, None, 0, 0, kind, ResidentTiered,
+        first, mut draw)?
     pages.canonical_tree(mut tree)?
     final_item = draw - 1
     Ok(())
@@ -187,7 +202,8 @@ pub fn tiered_tree_hot_bytes(tree: pages.PageTree) -> Result[u64, types.Failure]
 // Validates the 0x008B source-map frame against `delta` and `base_next_table`
 // (§13.10a): strictly increasing targets, each target a new table in `delta`,
 // each source < `base_next_table`.
-pub fn validate_source_map(source_map: List[MigrateSource], delta: List[CatalogChange], base_next_table: u32) -> Result[(), DeployFailure] {
+pub fn validate_source_map(source_map: List[MigrateSource], delta: List[CatalogChange],
+    base_next_table: u32) -> Result[(), DeployFailure] {
     if list.len(source_map) == 0 {
         return Ok(())
     }
@@ -195,7 +211,8 @@ pub fn validate_source_map(source_map: List[MigrateSource], delta: List[CatalogC
     for change in delta {
         if let Some(raw) = view change.after {
             let record = deploy_result(indexes.decode_catalog(raw))?
-            if indexes.catalog_kind(record.record) == TableCollection && record.id >= base_next_table {
+            if indexes.catalog_kind(record.record) == TableCollection && record.id >=
+                base_next_table {
                 map.insert(mut new_tables, record.id, ())
             }
         }
@@ -218,7 +235,10 @@ pub fn validate_source_map(source_map: List[MigrateSource], delta: List[CatalogC
 // Derives each shipped range's residency from OLD's base descriptors and the
 // 0x008B source map (§13.10a "Residency of a shipped range"). Validates that
 // every source in `source_map` is a base table when `check_sources` is true.
-pub fn derive_range_residencies(base: Map[u32, (std.page_descriptor.CollectionKind, std.page_descriptor.Residency)], needed: List[RangeChange], source_map: List[MigrateSource], base_next_table: u32, check_sources: bool) -> Result[List[std.page_descriptor.Residency], DeployFailure] {
+pub fn derive_range_residencies(base: Map[u32, (std.page_descriptor.CollectionKind,
+    std.page_descriptor.Residency)], needed: List[RangeChange], source_map: List[MigrateSource],
+    base_next_table: u32, check_sources: bool) -> Result[List[std.page_descriptor.Residency],
+    DeployFailure] {
     let mut source_by_target: Map[u32, u32] = map.new()
     for item in source_map {
         if check_sources {
@@ -292,7 +312,8 @@ pub fn derive_range_residencies(base: Map[u32, (std.page_descriptor.CollectionKi
 
 // Helper for reading an optional 0x008B source-map frame after the 0x0083
 // inventory frames without disturbing the following 0x0084/0x0085 frame.
-pub fn read_optional_source_map(mut input: PreparedInput) -> Result[List[MigrateSource], DeployFailure] waits {
+pub fn read_optional_source_map(mut input: PreparedInput) -> Result[List[MigrateSource],
+    DeployFailure] waits {
     let mut first: Bytes = list.with_capacity(1)
     if scratch_result(manifest.disk_io(host.read(mut input.file, mut first)))? == 0 {
         return Ok(list.new())
@@ -325,8 +346,10 @@ pub fn table_is_tiered(tree: pages.PageTree, table_id: u32) -> Result[bool, type
 // Reads only MANIFEST and the class-0 CollectionMap pages of main's root in `d`
 // to learn base collection residencies during Pass 1 when `validate_prepared(d)`
 // runs without OLD's `Db`. Returns empty map when `d` has no `MANIFEST`.
-pub fn read_export_base_descriptors(d: Dir, id: types.StoreKey) -> Result[Map[u32, (std.page_descriptor.CollectionKind, std.page_descriptor.Residency)], types.Failure] waits {
-    let mut out: Map[u32, (std.page_descriptor.CollectionKind, std.page_descriptor.Residency)] = map.new()
+pub fn read_export_base_descriptors(d: Dir, id: types.StoreKey) -> Result[Map[u32, (
+    std.page_descriptor.CollectionKind, std.page_descriptor.Residency)], types.Failure] waits {
+    let mut out: Map[u32, (std.page_descriptor.CollectionKind, std.page_descriptor.Residency)] =
+        map.new()
     let manifest_raw = match host.open(d, "MANIFEST", Read) {
         Ok(take fd) => {
             let mut file = take fd
@@ -338,7 +361,8 @@ pub fn read_export_base_descriptors(d: Dir, id: types.StoreKey) -> Result[Map[u3
         Error(NotFound) => return Ok(take out),
         Error(problem) => return Error(Io(problem)),
     }
-    let (owner, take page_record) = manifest.disk_allocation(scoped fn() -> Result[(types.StoreKey, manifest.PageManifest), types.Failure] {
+    let (owner, take page_record) = manifest.disk_allocation(scoped fn() -> Result[(types.StoreKey,
+        manifest.PageManifest), types.Failure] {
         manifest.disk_read_page_manifest("MANIFEST", manifest_raw)
     })?
     if !types.same(owner.hi, owner.lo, id.hi, id.lo) || list.len(page_record.branches) == 0 {
@@ -352,7 +376,9 @@ pub fn read_export_base_descriptors(d: Dir, id: types.StoreKey) -> Result[Map[u3
     Ok(take out)
 }
 
-fn read_collection_map_descriptors(d: Dir, id: types.StoreKey, ptr: std.page.PagePtr, mut out: Map[u32, (std.page_descriptor.CollectionKind, std.page_descriptor.Residency)]) -> Result[(), types.Failure] waits {
+fn read_collection_map_descriptors(d: Dir, id: types.StoreKey, ptr: std.page.PagePtr, mut out: Map[
+    u32, (std.page_descriptor.CollectionKind, std.page_descriptor.Residency)]) -> Result[(),
+    types.Failure] waits {
     if ptr.stamp == 0 {
         return Ok(())
     }
@@ -361,11 +387,15 @@ fn read_collection_map_descriptors(d: Dir, id: types.StoreKey, ptr: std.page.Pag
     let width: u64 = int.widen(ptr.len)
     let wire = manifest.read_disk_bytes(mut file, path, ptr.offset, 16 + width)?
     manifest.disk_io(host.close(take file))?
-    let (height, take children, take found_descs) = manifest.disk_allocation(scoped fn() -> Result[(u8, List[std.page.PagePtr], List[(u32, std.page_descriptor.CollectionKind, std.page_descriptor.Residency)]), types.Failure] {
-        let image = pages.page_result(std.page.decode(types.copied(list.slice(wire, 16, 16 + width))?, CollectionMap))?
+    let (height, take children, take found_descs) = manifest.disk_allocation(scoped fn() -> Result[(
+        u8, List[std.page.PagePtr], List[(u32, std.page_descriptor.CollectionKind,
+        std.page_descriptor.Residency)]), types.Failure] {
+        let image = pages.page_result(std.page.decode(types.copied(list.slice(wire, 16, 16 +
+            width))?, CollectionMap))?
         let lvl = std.page.level(image)
         let mut kids: List[std.page.PagePtr] = list.new()
-        let mut descs: List[(u32, std.page_descriptor.CollectionKind, std.page_descriptor.Residency)] = list.new()
+        let mut descs: List[(u32, std.page_descriptor.CollectionKind,
+            std.page_descriptor.Residency)] = list.new()
         for slot in 0u64 .. std.page.count(image) {
             if lvl != 0 {
                 if let Some(PageEdge(child)) = std.page.owning_edge(image, slot) {

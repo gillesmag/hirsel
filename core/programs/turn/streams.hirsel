@@ -109,7 +109,8 @@ fn idle_after(r: Relay, from_ns: u64) -> u64 {
 
 /// Once per accepted stream, before its first from_client. local is the address the client
 /// connected to and source the client's (behind H1, the PROXY v2 destination and source).
-pub fn connected(mut r: Relay, conn: u64, local: Addr, source: Addr, now: Now) -> Result[(), TurnError] {
+pub fn connected(mut r: Relay, conn: u64, local: Addr, source: Addr, now: Now) -> Result[(),
+    TurnError] {
     advance(mut r, now.mono_ns)?
     if let Some(_) = conn_index(r, conn) {
         return Error(Config)
@@ -132,7 +133,8 @@ pub fn connected(mut r: Relay, conn: u64, local: Addr, source: Addr, now: Now) -
     list.try_reserve(mut r.conns, 1) ?=> Capacity
     list.try_reserve(mut r.closing, 1) ?=> Capacity
     let idle = idle_after(r, now.mono_ns)
-    list.push(mut r.conns, Conn(id: conn, local: local, client: source, family: family, prefix: prefix, idle_ns: idle))
+    list.push(mut r.conns, Conn(id: conn, local: local, client: source, family: family,
+        prefix: prefix, idle_ns: idle))
     r.due_ns = order.min(r.due_ns, idle)
     Ok(())
 }

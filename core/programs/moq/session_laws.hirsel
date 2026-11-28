@@ -6,11 +6,13 @@ const MOQ_CLIENT_ADDR: Addr = Addr(ip: V4(0x7f000001u32), port: 25101)
 const MOQ_SERVER_ADDR: Addr = Addr(ip: V4(0x7f000001u32), port: 25102)
 
 fn moq_cert() -> Bytes {
-    option.unwrap(std.hex.decode(b"308201043081aba003020102020101300a06082a8648ce3d040302300c310a300806035504030c0171301e170d3236313132363030303030305a170d3236313132373030303030305a300c310a300806035504030c01713059301306072a8648ce3d020106082a8648ce3d030107034200045ecbe4d1a6330a44c8f7ef951d4bf165e6c6b721efada985fb41661bc6e7fd6c8734640c4998ff7e374b06ce1a64a2ecd82ab036384fb83d9a79b127a27d5032300a06082a8648ce3d040302034800304502203ae1fbb72d234a6ce188c8693380ed8526f5b7fc48e3a19f12b3eefc486199a50221009a76d6d74202fdfd262bc39acea04d8d6a9924558f8e0672fbdf1e7bcfc0a537"))
+    option.unwrap(std.hex.decode(
+        b"308201043081aba003020102020101300a06082a8648ce3d040302300c310a300806035504030c0171301e170d3236313132363030303030305a170d3236313132373030303030305a300c310a300806035504030c01713059301306072a8648ce3d020106082a8648ce3d030107034200045ecbe4d1a6330a44c8f7ef951d4bf165e6c6b721efada985fb41661bc6e7fd6c8734640c4998ff7e374b06ce1a64a2ecd82ab036384fb83d9a79b127a27d5032300a06082a8648ce3d040302034800304502203ae1fbb72d234a6ce188c8693380ed8526f5b7fc48e3a19f12b3eefc486199a50221009a76d6d74202fdfd262bc39acea04d8d6a9924558f8e0672fbdf1e7bcfc0a537"))
 }
 
 fn moq_digest() -> Inline[u8, 32] {
-    [22, 152, 95, 217, 108, 32, 99, 25, 28, 177, 201, 36, 198, 124, 23, 187, 129, 43, 78, 68, 81, 35, 158, 172, 159, 56, 49, 60, 242, 53, 214, 166]
+    [22, 152, 95, 217, 108, 32, 99, 25, 28, 177, 201, 36, 198, 124, 23, 187, 129, 43, 78, 68, 81,
+        35, 158, 172, 159, 56, 49, 60, 242, 53, 214, 166]
 }
 
 fn moq_identity() -> quic.handshake.Identity {
@@ -20,7 +22,8 @@ fn moq_identity() -> quic.handshake.Identity {
     }
     list.push(mut scalar, 3)
     let mut point: Bytes = list.with_capacity(65)
-    let key = result.unwrap(secret.p256_key(provide.random_tape(take scalar), "sign(p256)", mut point))
+    let key = result.unwrap(secret.p256_key(provide.random_tape(take scalar), "sign(p256)",
+        mut point))
     let mut chain: List[Bytes] = list.with_capacity(1)
     list.push(mut chain, moq_cert())
     Identity(chain: take chain, key: take key, alg: P256)
@@ -35,11 +38,14 @@ fn moq_pins() -> List[quic.handshake.Pin] {
 fn moq_endpoint_config() -> quic.EndpointConfig {
     let reset = result.unwrap(secret.seal(b"MOQ reset key", "mac"))
     let token = result.unwrap(secret.seal(b"MOQ token key", "kdf"))
-    quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: 1200, retry: Never, reset_key: take reset, token_key: take token, limits: quic.EndpointLimits(connections: 16, unvalidated: 16, datagram_bytes: 131072))
+    quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: 1200, retry: Never,
+        reset_key: take reset, token_key: take token, limits: quic.EndpointLimits(connections: 16,
+        unvalidated: 16, datagram_bytes: 131072))
 }
 
 fn moq_limits() -> moq.Limits {
-    moq.Limits(requests: 16, tracks: 16, control_bytes: 65535, object_bytes: 65536, filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
+    moq.Limits(requests: 16, tracks: 16, control_bytes: 65535, object_bytes: 65536,
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
 }
 
 fn wt_limits() -> webtransport.Limits {
@@ -47,7 +53,9 @@ fn wt_limits() -> webtransport.Limits {
     list.push(mut auths, "server")
     let mut origins: List[String] = list.new()
     list.push(mut origins, "https://good.example")
-    webtransport.Limits(authorities: take auths, origins: take origins, require_origin: false, sessions: 8, sessions_per_connection: 4, pending_connects: 4, streams_bidi: 16, streams_uni: 32, data: 131072, buffered: 8, buffered_datagrams: 8, header_bytes: 4096)
+    webtransport.Limits(authorities: take auths, origins: take origins, require_origin: false,
+        sessions: 8, sessions_per_connection: 4, pending_connects: 4, streams_bidi: 16,
+        streams_uni: 32, data: 131072, buffered: 8, buffered_datagrams: 8, header_bytes: 4096)
 }
 
 type Peer {
@@ -60,41 +68,52 @@ type Peer {
     wt_events: List[webtransport.Event]
 }
 
-fn native_session(mut io: moq.LinkIo[moq.MixedDriver], c: quic.ConnectionHandle, side: schedule.Side, role: moq.Role, limits: moq.Limits) -> moq.Session {
+fn native_session(mut io: moq.LinkIo[moq.MixedDriver], c: quic.ConnectionHandle,
+    side: schedule.Side, role: moq.Role, limits: moq.Limits) -> moq.Session {
     let link = option.unwrap(moq.native_link(mut io.driver, c))
     option.unwrap(moq.link_session(io, link, side, role, limits))
 }
 
-fn web_session(mut io: moq.LinkIo[moq.MixedDriver], s: webtransport.SessionHandle, side: schedule.Side, role: moq.Role, limits: moq.Limits) -> moq.Session {
+fn web_session(mut io: moq.LinkIo[moq.MixedDriver], s: webtransport.SessionHandle,
+    side: schedule.Side, role: moq.Role, limits: moq.Limits) -> moq.Session {
     let link = option.unwrap(moq.web_link(mut io.driver, s))
     option.unwrap(moq.link_session(io, link, side, role, limits))
 }
 
 fn native_server(seed: u64, limits: moq.Limits) -> Peer {
     let t = moq.transport_config(limits)
-    let q = result.unwrap(quic.endpoint(provide.random(seed), moq_endpoint_config(), Some((moq_identity(), take t))))
-    Peer(io: moq.mixed_driver(take q, None, 32), sess: None, pooled: None, pooled_events: list.new(), events: list.new(), raw: list.new(), wt_events: list.new())
+    let q = result.unwrap(quic.endpoint(provide.random(seed), moq_endpoint_config(), Some((
+        moq_identity(), take t))))
+    Peer(io: moq.mixed_driver(take q, None, 32), sess: None, pooled: None,
+        pooled_events: list.new(), events: list.new(), raw: list.new(), wt_events: list.new())
 }
 
 fn native_client(seed: u64) -> Peer {
     let q = result.unwrap(quic.endpoint(provide.random(seed), moq_endpoint_config(), None))
-    Peer(io: moq.mixed_driver(take q, None, 32), sess: None, pooled: None, pooled_events: list.new(), events: list.new(), raw: list.new(), wt_events: list.new())
+    Peer(io: moq.mixed_driver(take q, None, 32), sess: None, pooled: None,
+        pooled_events: list.new(), events: list.new(), raw: list.new(), wt_events: list.new())
 }
 
 fn wt_server(seed: u64) -> Peer {
     let l = wt_limits()
     let t = webtransport.transport(l)
-    let q = result.unwrap(quic.endpoint(provide.random(seed), moq_endpoint_config(), Some((moq_identity(), take t))))
-    Peer(io: moq.mixed_driver(take q, Some(webtransport.endpoint(take l)), 32), sess: None, pooled: None, pooled_events: list.new(), events: list.new(), raw: list.new(), wt_events: list.new())
+    let q = result.unwrap(quic.endpoint(provide.random(seed), moq_endpoint_config(), Some((
+        moq_identity(), take t))))
+    Peer(io: moq.mixed_driver(take q, Some(webtransport.endpoint(take l)), 32), sess: None,
+        pooled: None, pooled_events: list.new(), events: list.new(), raw: list.new(),
+        wt_events: list.new())
 }
 
 fn wt_client(seed: u64) -> Peer {
     let l = wt_limits()
     let q = result.unwrap(quic.endpoint(provide.random(seed), moq_endpoint_config(), None))
-    Peer(io: moq.mixed_driver(take q, Some(webtransport.endpoint(take l)), 32), sess: None, pooled: None, pooled_events: list.new(), events: list.new(), raw: list.new(), wt_events: list.new())
+    Peer(io: moq.mixed_driver(take q, Some(webtransport.endpoint(take l)), 32), sess: None,
+        pooled: None, pooled_events: list.new(), events: list.new(), raw: list.new(),
+        wt_events: list.new())
 }
 
-fn deliver_peer(mut from: Peer, mut to: Peer, from_addr: Addr, now: u64, mut wire: Bytes, mut packets: List[quic.Output]) -> u64 {
+fn deliver_peer(mut from: Peer, mut to: Peer, from_addr: Addr, now: u64, mut wire: Bytes,
+    mut packets: List[quic.Output]) -> u64 {
     list.clear(mut wire)
     list.clear(mut packets)
     let _ = quic.poll(mut from.io.driver.q, now, mut wire, mut packets)
@@ -108,7 +127,8 @@ fn deliver_peer(mut from: Peer, mut to: Peer, from_addr: Addr, now: u64, mut wir
     let mut qevents: List[quic.Event] = list.new()
     for output in packets {
         if let Transmit(at: at, len: len, ..) = output {
-            quic.receive_datagram(mut to.io.driver.q, now, from_addr, 0, mut wire, at, len, mut qevents)
+            quic.receive_datagram(mut to.io.driver.q, now, from_addr, 0, mut wire, at, len,
+                mut qevents)
         }
     }
     let has_wt = match to.io.driver.w {
@@ -163,8 +183,10 @@ fn first_quic_conn(events: List[quic.Event]) -> quic.ConnectionHandle {
     fail("no QUIC connection")
 }
 
-fn establish_native(mut client: Peer, mut server: Peer, limits: moq.Limits, auth: Bytes, path: Bytes, tok: Option[Bytes]) {
-    let cc = result.unwrap(quic.connect(mut client.io.driver.q, 0, MOQ_SERVER_ADDR, "server", moq_pins(), None, moq.transport_config(limits)))
+fn establish_native(mut client: Peer, mut server: Peer, limits: moq.Limits, auth: Bytes,
+    path: Bytes, tok: Option[Bytes]) {
+    let cc = result.unwrap(quic.connect(mut client.io.driver.q, 0, MOQ_SERVER_ADDR, "server",
+        moq_pins(), None, moq.transport_config(limits)))
     let mut cs = native_session(mut client.io, cc, Client, Both, limits)
     moq.configure_setup(mut cs, clone(auth), clone(path), clone(tok))
     client.sess = Some(take cs)
@@ -182,8 +204,11 @@ fn establish_native(mut client: Peer, mut server: Peer, limits: moq.Limits, auth
     settle_pair(mut client, mut server, 4)
 }
 
-fn make_obj(take tr: codec.TrackName, group: u64, sg: u64, id: u64, mode: moq.Mode, prio: u8, take payload: Bytes) -> moq.Object {
-    moq.Object(track: take tr, group: group, subgroup: sg, id: id, mode: mode, publisher_priority: prio, status: Normal, properties: b"", payload: quic.payload_whole(shared.new(take payload)))
+fn make_obj(take tr: codec.TrackName, group: u64, sg: u64, id: u64, mode: moq.Mode, prio: u8,
+    take payload: Bytes) -> moq.Object {
+    moq.Object(track: take tr, group: group, subgroup: sg, id: id, mode: mode,
+        publisher_priority: prio, status: Normal, properties: b"", payload: quic.payload_whole(
+        shared.new(take payload)))
 }
 
 fn received_objects(events: List[moq.Event]) -> List[moq.Object] {
@@ -249,7 +274,8 @@ fn cancel_frees_state() -> Result[(), ()] {
     establish_native(mut client, mut server, lim, b"example.com", b"/live", Some(b"tok-1"))
     let tr = track(ns1(b"room"), b"video")
     let req_id = if let Some(mut cs) = client.sess {
-        result.unwrap(moq.subscribe(mut cs, mut client.io, 10, clone(tr), NoFilter, 10, Some(b"sub-tok")))
+        result.unwrap(moq.subscribe(mut cs, mut client.io, 10, clone(tr), NoFilter, 10, Some(
+            b"sub-tok")))
     } else {
         fail("missing client session")
     }
@@ -265,7 +291,8 @@ fn cancel_frees_state() -> Result[(), ()] {
         }
     }
     if let Some(mut ss) = server.sess {
-        result.unwrap(moq.publish(mut ss, mut server.io, 13, make_obj(clone(tr), 1, 0, 0, Subgroup, 64, b"frame-0")))
+        result.unwrap(moq.publish(mut ss, mut server.io, 13, make_obj(clone(tr), 1, 0, 0, Subgroup,
+            64, b"frame-0")))
     }
     settle_pair(mut client, mut server, 14)
     let got = received_objects(client.events)
@@ -329,7 +356,8 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     }
     let tr = track(ns2(b"ns", b"live"), b"audio")
     let _ = if let Some(mut cs) = client.sess {
-        result.unwrap(moq.subscribe(mut cs, mut client.io, 10, clone(tr), NoFilter, 32, Some(b"req-secret")))
+        result.unwrap(moq.subscribe(mut cs, mut client.io, 10, clone(tr), NoFilter, 32, Some(
+            b"req-secret")))
     } else {
         fail("missing client")
     }
@@ -352,8 +380,10 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     }
     settle_pair(mut client, mut server, 12)
     if let Some(mut ss) = server.sess {
-        result.unwrap(moq.publish(mut ss, mut server.io, 13, make_obj(clone(tr), 2, 0, 0, Datagram, 40, b"dg-0")))
-        result.unwrap(moq.publish(mut ss, mut server.io, 14, make_obj(clone(tr), 2, 0, 0, Datagram, 40, b"dg-0")))
+        result.unwrap(moq.publish(mut ss, mut server.io, 13, make_obj(clone(tr), 2, 0, 0, Datagram,
+            40, b"dg-0")))
+        result.unwrap(moq.publish(mut ss, mut server.io, 14, make_obj(clone(tr), 2, 0, 0, Datagram,
+            40, b"dg-0")))
     }
     settle_pair(mut client, mut server, 15)
     let got_dg = received_objects(client.events)
@@ -361,7 +391,8 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
         fail("datagram object not delivered or duplicate not deduplicated")
     }
     if let Some(mut ss) = server.sess {
-        result.unwrap(moq.publish(mut ss, mut server.io, 16, make_obj(clone(tr), 2, 0, 0, Datagram, 40, b"evil")))
+        result.unwrap(moq.publish(mut ss, mut server.io, 16, make_obj(clone(tr), 2, 0, 0, Datagram,
+            40, b"evil")))
     }
     settle_pair(mut client, mut server, 17)
     if !has_malformed(client.events, clone(tr)) {
@@ -378,7 +409,8 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     let mut protos: List[String] = list.new()
     list.push(mut protos, moq.ALPN)
     let csh = if let Some(mut w) = wc.io.driver.w {
-        result.unwrap(webtransport.connect(mut w, mut wc.io.driver.q, 0, MOQ_SERVER_ADDR, "https://server/moq", moq_pins(), take protos))
+        result.unwrap(webtransport.connect(mut w, mut wc.io.driver.q, 0, MOQ_SERVER_ADDR,
+            "https://server/moq", moq_pins(), take protos))
     } else {
         fail("missing wt client")
     }
@@ -393,7 +425,8 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     }
     let ssh = option.unwrap(ssh_opt)
     if let Some(mut w) = ws.io.driver.w {
-        result.unwrap(webtransport.answer(mut w, mut ws.io.driver.q, ssh, Accept(protocol: Some(moq.ALPN), headers: list.new())))
+        result.unwrap(webtransport.answer(mut w, mut ws.io.driver.q, ssh, Accept(protocol: Some(
+            moq.ALPN), headers: list.new())))
     }
     ws.sess = Some(web_session(mut ws.io, ssh, Server, Both, lim))
     wc.sess = Some(web_session(mut wc.io, csh, Client, Both, lim))
@@ -415,7 +448,8 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     }
     settle_pair(mut wc, mut ws, 6)
     if let Some(mut ss) = ws.sess {
-        result.unwrap(moq.publish(mut ss, mut ws.io, 7, make_obj(clone(wt_tr), 0, 0, 0, Subgroup, 20, b"wt-hello")))
+        result.unwrap(moq.publish(mut ss, mut ws.io, 7, make_obj(clone(wt_tr), 0, 0, 0, Subgroup,
+            20, b"wt-hello")))
     }
     settle_pair(mut wc, mut ws, 8)
     let wt_got = received_objects(wc.events)
@@ -425,7 +459,8 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     // 4. Refusals: second SETUP -> PROTOCOL_VIOLATION; narrowed REQUEST_UPDATE -> INVALID_PARAMETER.
     let mut rc = native_client(401)
     let mut rs = native_server(402, lim)
-    let rcc = result.unwrap(quic.connect(mut rc.io.driver.q, 0, MOQ_SERVER_ADDR, "server", moq_pins(), None, moq.transport_config(lim)))
+    let rcc = result.unwrap(quic.connect(mut rc.io.driver.q, 0, MOQ_SERVER_ADDR, "server",
+        moq_pins(), None, moq.transport_config(lim)))
     settle_pair(mut rc, mut rs, 1)
     let rsc = first_quic_conn(rs.raw)
     rs.sess = Some(native_session(mut rs.io, rsc, Server, Both, lim))
@@ -436,8 +471,10 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     }
     let ctrl = result.unwrap(quic.open(mut rc.io.driver.q, rcc, false))
     let mut two_setups: Bytes = list.new()
-    result.unwrap(codec.write_message(Setup(options: list.new()), codec.DEFAULT_MAX_CONTROL, mut two_setups))
-    result.unwrap(codec.write_message(Setup(options: list.new()), codec.DEFAULT_MAX_CONTROL, mut two_setups))
+    result.unwrap(codec.write_message(Setup(options: list.new()), codec.DEFAULT_MAX_CONTROL,
+        mut two_setups))
+    result.unwrap(codec.write_message(Setup(options: list.new()), codec.DEFAULT_MAX_CONTROL,
+        mut two_setups))
     let _ = result.unwrap(quic.write(mut rc.io.driver.q, rcc, ctrl, two_setups, false))
     settle_pair(mut rc, mut rs, 2)
     if !has_closed(rs.events, moq.ERR_PROTOCOL_VIOLATION) {
@@ -445,7 +482,8 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     }
     let mut nc = native_client(501)
     let mut ns_srv = native_server(502, lim)
-    let ncc = result.unwrap(quic.connect(mut nc.io.driver.q, 0, MOQ_SERVER_ADDR, "server", moq_pins(), None, moq.transport_config(lim)))
+    let ncc = result.unwrap(quic.connect(mut nc.io.driver.q, 0, MOQ_SERVER_ADDR, "server",
+        moq_pins(), None, moq.transport_config(lim)))
     settle_pair(mut nc, mut ns_srv, 1)
     let nsc = first_quic_conn(ns_srv.raw)
     ns_srv.sess = Some(native_session(mut ns_srv.io, nsc, Server, Both, lim))
@@ -456,7 +494,8 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     }
     let nctrl = result.unwrap(quic.open(mut nc.io.driver.q, ncc, false))
     let mut one_setup: Bytes = list.new()
-    result.unwrap(codec.write_message(Setup(options: list.new()), codec.DEFAULT_MAX_CONTROL, mut one_setup))
+    result.unwrap(codec.write_message(Setup(options: list.new()), codec.DEFAULT_MAX_CONTROL,
+        mut one_setup))
     let _ = result.unwrap(quic.write(mut nc.io.driver.q, ncc, nctrl, one_setup, false))
     settle_pair(mut nc, mut ns_srv, 2)
     if let Some(mut ss) = ns_srv.sess {
@@ -465,10 +504,12 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     settle_pair(mut nc, mut ns_srv, 3)
     let bidi = result.unwrap(quic.open(mut nc.io.driver.q, ncc, true))
     let mut fetch_and_bad_upd: Bytes = list.new()
-    result.unwrap(codec.write_message(Fetch(id: 0, track: track(ns1(b"a"), b"b"), params: list.new()), codec.DEFAULT_MAX_CONTROL, mut fetch_and_bad_upd))
+    result.unwrap(codec.write_message(Fetch(id: 0, track: track(ns1(b"a"), b"b"),
+        params: list.new()), codec.DEFAULT_MAX_CONTROL, mut fetch_and_bad_upd))
     let mut bad_ps: List[codec.Param] = list.new()
     list.push(mut bad_ps, TrackNamespacePrefix(ns1(b"x")))
-    result.unwrap(codec.write_message(RequestUpdate(id: 2, params: take bad_ps), codec.DEFAULT_MAX_CONTROL, mut fetch_and_bad_upd))
+    result.unwrap(codec.write_message(RequestUpdate(id: 2, params: take bad_ps),
+        codec.DEFAULT_MAX_CONTROL, mut fetch_and_bad_upd))
     let _ = result.unwrap(quic.write(mut nc.io.driver.q, ncc, bidi, fetch_and_bad_upd, false))
     settle_pair(mut nc, mut ns_srv, 4)
     if !has_closed(ns_srv.events, moq.ERR_INVALID_PARAMETER) {
@@ -479,7 +520,8 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     let mut ds = native_server(602, lim)
     let mut no_dg = moq.transport_config(lim)
     no_dg.max_datagram_frame = 0
-    let _ = result.unwrap(quic.connect(mut dc.io.driver.q, 0, MOQ_SERVER_ADDR, "server", moq_pins(), None, take no_dg))
+    let _ = result.unwrap(quic.connect(mut dc.io.driver.q, 0, MOQ_SERVER_ADDR, "server", moq_pins(),
+        None, take no_dg))
     settle_pair(mut dc, mut ds, 1)
     let dsc = first_quic_conn(ds.raw)
     let mut dss = native_session(mut ds.io, dsc, Server, Both, lim)
@@ -492,13 +534,15 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     // 6. Narrowing REQUEST_OK (moq.md:337): PUBLISH_NAMESPACE_OK carrying LARGEST_OBJECT is INVALID_PARAMETER.
     let mut oc = native_client(701)
     let mut os = native_server(702, lim)
-    let occ = result.unwrap(quic.connect(mut oc.io.driver.q, 0, MOQ_SERVER_ADDR, "server", moq_pins(), None, moq.transport_config(lim)))
+    let occ = result.unwrap(quic.connect(mut oc.io.driver.q, 0, MOQ_SERVER_ADDR, "server",
+        moq_pins(), None, moq.transport_config(lim)))
     oc.sess = Some(native_session(mut oc.io, occ, Client, Both, lim))
     settle_pair(mut oc, mut os, 1)
     let osc = first_quic_conn(os.raw)
     let sctrl = result.unwrap(quic.open(mut os.io.driver.q, osc, false))
     let mut srv_setup: Bytes = list.new()
-    result.unwrap(codec.write_message(Setup(options: list.new()), codec.DEFAULT_MAX_CONTROL, mut srv_setup))
+    result.unwrap(codec.write_message(Setup(options: list.new()), codec.DEFAULT_MAX_CONTROL,
+        mut srv_setup))
     let _ = result.unwrap(quic.write(mut os.io.driver.q, osc, sctrl, srv_setup, false))
     settle_pair(mut oc, mut os, 2)
     let _ = if let Some(mut cs) = oc.sess {
@@ -520,7 +564,8 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     let mut bad_ok_ps: List[codec.Param] = list.new()
     list.push(mut bad_ok_ps, LargestObject(loc(1, 0)))
     let mut bad_ok_wire: Bytes = list.new()
-    result.unwrap(codec.write_message(RequestOk(params: take bad_ok_ps, properties: list.new()), codec.DEFAULT_MAX_CONTROL, mut bad_ok_wire))
+    result.unwrap(codec.write_message(RequestOk(params: take bad_ok_ps, properties: list.new()),
+        codec.DEFAULT_MAX_CONTROL, mut bad_ok_wire))
     let _ = result.unwrap(quic.write(mut os.io.driver.q, osc, bad_ok_stream, bad_ok_wire, false))
     settle_pair(mut oc, mut os, 5)
     if !has_closed(oc.events, moq.ERR_INVALID_PARAMETER) {
@@ -535,7 +580,8 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
 fn session_object_limits_and_fetch_extremes() -> Result[(), ()] {
     let lim = moq_limits()
     // 1. Subgroup stream declaring length 2^64 - 1, then 1 byte: ends offending session, relay survives.
-    let rlim = moq.RelayLimits(cache_groups: 8, cache_bytes: 131072, per_track_cache_bytes: 131072, max_objects_per_group: 32, max_object_bytes: 16384)
+    let rlim = moq.RelayLimits(cache_groups: 8, cache_bytes: 131072, per_track_cache_bytes: 131072,
+        max_objects_per_group: 32, max_object_bytes: 16384)
     let mut rig = new_relay_rig(2101, lim, rlim, 8)
     let sc = moq.default_scope(b"sec.test", b"/p0-1")
     let bad_pub = rig_add_peer(mut rig, 2102, Publisher, clone(sc), lim, 0)
@@ -549,11 +595,14 @@ fn session_object_limits_and_fetch_extremes() -> Result[(), ()] {
     rig_settle(mut rig, 32, true)
     let bad_cc = first_quic_conn(rig.peers[bad_pub].raw)
     let bad_st = result.unwrap(quic.open(mut rig.peers[bad_pub].io.driver.q, bad_cc, false))
-    let sh = codec.SubgroupHeader(alias: 0, group: 1, subgroup: ZeroSubgroup, priority: Some(10), properties: false, end_of_group: false, first_object: true)
+    let sh = codec.SubgroupHeader(alias: 0, group: 1, subgroup: ZeroSubgroup, priority: Some(10),
+        properties: false, end_of_group: false, first_object: true)
     let mut swire: Bytes = list.new()
     result.unwrap(codec.write_subgroup_header(sh, mut swire))
-    result.unwrap(codec.write_subgroup_object(codec.SubgroupObject(id: 0, properties: list.new(), length: 0xffffffffffffffff, status: Normal), sh, None, mut swire))
-    let _ = result.unwrap(quic.write(mut rig.peers[bad_pub].io.driver.q, bad_cc, bad_st, swire, false))
+    result.unwrap(codec.write_subgroup_object(codec.SubgroupObject(id: 0, properties: list.new(),
+        length: 0xffffffffffffffff, status: Normal), sh, None, mut swire))
+    let _ = result.unwrap(quic.write(mut rig.peers[bad_pub].io.driver.q, bad_cc, bad_st, swire,
+        false))
     rig_settle(mut rig, 33, true)
     let _ = quic.write(mut rig.peers[bad_pub].io.driver.q, bad_cc, bad_st, b"\x00", false)
     rig_settle(mut rig, 34, true)
@@ -569,7 +618,8 @@ fn session_object_limits_and_fetch_extremes() -> Result[(), ()] {
     if !bad_ended {
         fail("subgroup length 2^64 - 1 did not close offending session with FIELD_LENGTH_EXCEEDED")
     }
-    peer_publish(mut rig.peers[good_pub], 35, make_obj(clone(tr), 2, 0, 0, Subgroup, 10, b"still-alive"), true)
+    peer_publish(mut rig.peers[good_pub], 35, make_obj(clone(tr), 2, 0, 0, Subgroup, 10,
+        b"still-alive"), true)
     rig_settle(mut rig, 36, true)
     let got_good = received_objects(rig.peers[sub_i].events)
     if list.len(got_good) != 1 || got_good[0].group != 2 {
@@ -581,7 +631,8 @@ fn session_object_limits_and_fetch_extremes() -> Result[(), ()] {
     establish_native(mut fc, mut fs, lim, b"sec.test", b"/fetch-len", None)
     let ftr = track(ns1(b"p01"), b"fetch")
     let freq = if let Some(mut cs) = fc.sess {
-        result.unwrap(moq.fetch(mut cs, mut fc.io, 10, clone(ftr), loc(0, 0), loc(10, 0), 10, Ascending, None))
+        result.unwrap(moq.fetch(mut cs, mut fc.io, 10, clone(ftr), loc(0, 0), loc(10, 0), 10,
+            Ascending, None))
     } else {
         fail("missing fc")
     }
@@ -597,7 +648,9 @@ fn session_object_limits_and_fetch_extremes() -> Result[(), ()] {
     let mut fwire: Bytes = list.new()
     result.unwrap(codec.write_fetch_header(raw_fid, mut fwire))
     let mut fwr = codec.fetch_state(Ascending)
-    result.unwrap(codec.write_fetch_entry(FetchedObject(codec.FetchObject(location: loc(1, 0), subgroup: Some(0), priority: 10, properties: list.new(), length: 0xffffffffffffffff)), mut fwr, mut fwire))
+    result.unwrap(codec.write_fetch_entry(FetchedObject(codec.FetchObject(location: loc(1, 0),
+        subgroup: Some(0), priority: 10, properties: list.new(), length: 0xffffffffffffffff)),
+        mut fwr, mut fwire))
     let _ = result.unwrap(quic.write(mut fs.io.driver.q, fsc, fst, fwire, false))
     settle_pair(mut fc, mut fs, 13)
     let _ = quic.write(mut fs.io.driver.q, fsc, fst, b"\x00", false)
@@ -611,7 +664,8 @@ fn session_object_limits_and_fetch_extremes() -> Result[(), ()] {
     establish_native(mut dc, mut ds, lim, b"sec.test", b"/fetch-desc", None)
     let dtr = track(ns1(b"p01"), b"desc")
     let dreq = if let Some(mut cs) = dc.sess {
-        result.unwrap(moq.fetch(mut cs, mut dc.io, 10, clone(dtr), loc(0, 0), loc(0xffffffffffffffff, 0xffffffffffffffff), 10, Descending, None))
+        result.unwrap(moq.fetch(mut cs, mut dc.io, 10, clone(dtr), loc(0, 0), loc(
+            0xffffffffffffffff, 0xffffffffffffffff), 10, Descending, None))
     } else {
         fail("missing dc")
     }
@@ -627,8 +681,10 @@ fn session_object_limits_and_fetch_extremes() -> Result[(), ()] {
     let mut dwire: Bytes = list.new()
     result.unwrap(codec.write_fetch_header(raw_did, mut dwire))
     let mut dwr = codec.fetch_state(Descending)
-    result.unwrap(codec.write_fetch_entry(EndOfRange(kind: UnknownRange, end: loc(0xffffffffffffffff, 0)), mut dwr, mut dwire))
-    result.unwrap(codec.write_fetch_entry(EndOfRange(kind: UnknownRange, end: loc(0xfffffffffffffffe, 0)), mut dwr, mut dwire))
+    result.unwrap(codec.write_fetch_entry(EndOfRange(kind: UnknownRange, end: loc(
+        0xffffffffffffffff, 0)), mut dwr, mut dwire))
+    result.unwrap(codec.write_fetch_entry(EndOfRange(kind: UnknownRange, end: loc(
+        0xfffffffffffffffe, 0)), mut dwr, mut dwire))
     let _ = result.unwrap(quic.write(mut ds.io.driver.q, dsc, dst, dwire, true))
     settle_pair(mut dc, mut ds, 13)
     if let Some(cs) = dc.sess {
@@ -674,7 +730,8 @@ fn moq_room_left(most: u64) -> u64 {
 @test
 fn object_bytes_and_no_preread_reserve() -> Result[(), ()] {
     // 1. Subgroup header declaring object_bytes + 1 is refused and reserved bytes do not rise.
-    let lim_a = moq.Limits(requests: 16, tracks: 16, control_bytes: 65535, object_bytes: 262144, filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
+    let lim_a = moq.Limits(requests: 16, tracks: 16, control_bytes: 65535, object_bytes: 262144,
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
     let mut ca = native_client(2501)
     let mut sa = native_server(2502, lim_a)
     establish_native(mut ca, mut sa, lim_a, b"sec.test", b"/p1-1a", None)
@@ -692,10 +749,12 @@ fn object_bytes_and_no_preread_reserve() -> Result[(), ()] {
     settle_pair(mut ca, mut sa, 12)
     let sac = first_quic_conn(sa.raw)
     let sast = result.unwrap(quic.open(mut sa.io.driver.q, sac, false))
-    let sh_a = codec.SubgroupHeader(alias: 0, group: 1, subgroup: ZeroSubgroup, priority: Some(10), properties: false, end_of_group: false, first_object: true)
+    let sh_a = codec.SubgroupHeader(alias: 0, group: 1, subgroup: ZeroSubgroup, priority: Some(10),
+        properties: false, end_of_group: false, first_object: true)
     let mut wire_a: Bytes = list.new()
     result.unwrap(codec.write_subgroup_header(sh_a, mut wire_a))
-    result.unwrap(codec.write_subgroup_object(codec.SubgroupObject(id: 0, properties: list.new(), length: lim_a.object_bytes + 1, status: Normal), sh_a, None, mut wire_a))
+    result.unwrap(codec.write_subgroup_object(codec.SubgroupObject(id: 0, properties: list.new(),
+        length: lim_a.object_bytes + 1, status: Normal), sh_a, None, mut wire_a))
     let most = 4194304u64
     let Ok(drop_a) = (bound bytes most {
         let before = moq_room_left(most)
@@ -714,7 +773,8 @@ fn object_bytes_and_no_preread_reserve() -> Result[(), ()] {
     }
     // 2. Subgroup and fetch headers declaring 1 MiB (<= object_bytes) with 0 payload bytes
     //    do NOT pre-reserve 1 MiB before payload bytes arrive.
-    let lim_b = moq.Limits(requests: 16, tracks: 16, control_bytes: 65535, object_bytes: 1048576, filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
+    let lim_b = moq.Limits(requests: 16, tracks: 16, control_bytes: 65535, object_bytes: 1048576,
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
     let mut cb = native_client(2601)
     let mut sb = native_server(2602, lim_b)
     establish_native(mut cb, mut sb, lim_b, b"sec.test", b"/p1-1b", None)
@@ -725,7 +785,8 @@ fn object_bytes_and_no_preread_reserve() -> Result[(), ()] {
         fail("missing cb")
     }
     let freq_b = if let Some(mut cs) = cb.sess {
-        result.unwrap(moq.fetch(mut cs, mut cb.io, 10, clone(tr_b), loc(0, 0), loc(10, 0), 10, Ascending, None))
+        result.unwrap(moq.fetch(mut cs, mut cb.io, 10, clone(tr_b), loc(0, 0), loc(10, 0), 10,
+            Ascending, None))
     } else {
         fail("missing cb fetch")
     }
@@ -739,16 +800,20 @@ fn object_bytes_and_no_preread_reserve() -> Result[(), ()] {
     settle_pair(mut cb, mut sb, 12)
     let sbc = first_quic_conn(sb.raw)
     let sg_st = result.unwrap(quic.open(mut sb.io.driver.q, sbc, false))
-    let sh_b = codec.SubgroupHeader(alias: 0, group: 1, subgroup: ZeroSubgroup, priority: Some(10), properties: false, end_of_group: false, first_object: true)
+    let sh_b = codec.SubgroupHeader(alias: 0, group: 1, subgroup: ZeroSubgroup, priority: Some(10),
+        properties: false, end_of_group: false, first_object: true)
     let mut wire_sg: Bytes = list.new()
     result.unwrap(codec.write_subgroup_header(sh_b, mut wire_sg))
-    result.unwrap(codec.write_subgroup_object(codec.SubgroupObject(id: 0, properties: list.new(), length: lim_b.object_bytes, status: Normal), sh_b, None, mut wire_sg))
+    result.unwrap(codec.write_subgroup_object(codec.SubgroupObject(id: 0, properties: list.new(),
+        length: lim_b.object_bytes, status: Normal), sh_b, None, mut wire_sg))
     let moq.RequestId(raw_fb) = freq_b
     let ft_st = result.unwrap(quic.open(mut sb.io.driver.q, sbc, false))
     let mut wire_ft: Bytes = list.new()
     result.unwrap(codec.write_fetch_header(raw_fb, mut wire_ft))
     let mut wr_fb = codec.fetch_state(Ascending)
-    result.unwrap(codec.write_fetch_entry(FetchedObject(codec.FetchObject(location: loc(1, 0), subgroup: Some(0), priority: 10, properties: list.new(), length: lim_b.object_bytes)), mut wr_fb, mut wire_ft))
+    result.unwrap(codec.write_fetch_entry(FetchedObject(codec.FetchObject(location: loc(1, 0),
+        subgroup: Some(0), priority: 10, properties: list.new(), length: lim_b.object_bytes)),
+        mut wr_fb, mut wire_ft))
     let Ok(drop_b) = (bound bytes most {
         let before = moq_room_left(most)
         let _ = result.unwrap(quic.write(mut sb.io.driver.q, sbc, sg_st, wire_sg, false))
@@ -768,7 +833,8 @@ fn object_bytes_and_no_preread_reserve() -> Result[(), ()] {
         fail("receiver pre-reserved peer-declared object length before payload bytes arrived")
     }
     // 3. A legitimate 70 KiB object within object_bytes grows on demand and delivers intact.
-    let lim_c = moq.Limits(requests: 16, tracks: 16, control_bytes: 65535, object_bytes: 131072, filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
+    let lim_c = moq.Limits(requests: 16, tracks: 16, control_bytes: 65535, object_bytes: 131072,
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
     let mut cc = native_client(2701)
     let mut sc = native_server(2702, lim_c)
     establish_native(mut cc, mut sc, lim_c, b"sec.test", b"/p1-1c", None)
@@ -787,7 +853,8 @@ fn object_bytes_and_no_preread_reserve() -> Result[(), ()] {
     let mut big: Bytes = list.with_capacity(70000)
     list.fill(mut big, 70000, 0x5au8)
     if let Some(mut ss) = sc.sess {
-        result.unwrap(moq.publish(mut ss, mut sc.io, 13, make_obj(clone(tr_c), 1, 0, 0, Subgroup, 10, take big)))
+        result.unwrap(moq.publish(mut ss, mut sc.io, 13, make_obj(clone(tr_c), 1, 0, 0, Subgroup,
+            10, take big)))
     }
     for step in 0u64 .. 40 {
         let t = 14 + step * 10 * MS_NS
@@ -862,7 +929,9 @@ fn deliver_ingress_request(mut client: Peer, mut server: Peer, n: u64) {
         fail("wrong delivered object count")
     }
     let o = objects[n - 1]
-    if o.track != tr || o.group != n || o.subgroup != 0 || o.id != 0 || o.mode != Subgroup || o.publisher_priority != 10 || o.status != Normal || o.properties != b"" || quic.payload_bytes(o.payload) != name {
+    if o.track != tr || o.group != n || o.subgroup != 0 || o.id != 0 || o.mode != Subgroup ||
+        o.publisher_priority != 10 || o.status != Normal || o.properties != b"" ||
+        quic.payload_bytes(o.payload) != name {
         fail("peer received different subgroup data")
     }
 }
@@ -881,7 +950,8 @@ fn ingress_snapshot(p: Peer) -> IngressSnapshot {
     if !moq.is_established(s) {
         fail("live session closed")
     }
-    IngressSnapshot(events: list.len(p.events), requests: moq.active_requests(s), subscriptions: moq.active_subscriptions(s), available: ingress_room())
+    IngressSnapshot(events: list.len(p.events), requests: moq.active_requests(s),
+        subscriptions: moq.active_subscriptions(s), available: ingress_room())
 }
 
 fn peer_schedule(tasks: Tasks, row: moq.IngressRow) -> (IngressSnapshot, IngressSnapshot) waits {
@@ -913,13 +983,15 @@ fn two_sessions_preserve_peer(tasks: Tasks) -> Result[(), ()] waits {
     let control = result.unwrap(bound bytes 33554432 {
         peer_schedule(tasks, BOnly)
     })
-    let rows: Inline[moq.IngressRow, 7] =[BadType, ShortFin, NoCell, CountedNoCell, Checked, NoSteps, CancelDecode]
+    let rows: Inline[moq.IngressRow, 7] =[BadType, ShortFin, NoCell, CountedNoCell, Checked,
+        NoSteps, CancelDecode]
     for row in rows {
         let actual = result.unwrap(bound bytes 33554432 {
             peer_schedule(tasks, row)
         })
         if actual != control {
-            fail("B events, committed requests, subscriptions or available bytes differ from the control")
+            fail(
+                "B events, committed requests, subscriptions or available bytes differ from the control")
         }
     }
     Ok(())

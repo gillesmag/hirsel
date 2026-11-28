@@ -24,7 +24,8 @@
 // Reading text. `text.as_string(t)` views a Str, a Num's spelling or a key as a String with
 // no copy, so every string reader prints or compares it (`text.as_string(k) == step`).
 @compact(u32)
-pub type Json = Null | False | True | Num(Text) | Str(Text) | Arr(IndexedSpan[Json]) | Obj(IndexedSpan[Member])
+pub type Json = Null | False | True | Num(Text) | Str(Text) | Arr(IndexedSpan[Json]) | Obj(
+    IndexedSpan[Member])
 
 /// One object member: its decoded key, then its value.
 @compact(u32)
@@ -40,7 +41,8 @@ pub type Member {
 /// the sizing pass encountered a 129th nested array or object. WrongKind(i)
 /// means a cursor reader expected another kind at i. IntegerRange(i) means
 /// the integer at i does not fit the requested width.
-pub type Error = Syntax(u64) | NotFinite(u64) | Build(BuildError) | Depth | WrongKind(u64) | IntegerRange(u64)
+pub type Error = Syntax(u64) | NotFinite(u64) | Build(BuildError) | Depth | WrongKind(u64)
+    | IntegerRange(u64)
 
 const MAX_DEPTH: u64 = 128
 
@@ -71,7 +73,8 @@ pub fn size(s: String) -> Result[u64, Error] {
 pub fn parse(r: Region, s: String) -> Result[Json in r, Error] {
     let n = size(s)?
     let mut i: u64 = 0
-    match build_stream_in(r, bytes n, fn(take w: core.Writer[Json, in r]) -> Result[Child[Json], BuildError] {
+    match build_stream_in(r, bytes n, fn(take w: core.Writer[Json, in r]) -> Result[Child[Json],
+        BuildError] {
         write_value(s, mut i, take w)
     }) {
         Ok(take b) => Ok(finish(take b)),
@@ -89,7 +92,8 @@ pub type ValueKind: key = JsonNull | JsonBool | JsonNumber | JsonString | JsonAr
 
 /// Decodes one whole JSON value, allowing leading and trailing JSON whitespace.
 /// The reader composes record_of, list_of and the scalar readers for its type.
-pub fn decode[T](s: String, read: scoped fn(String, mut Cursor) -> Result[T, Error]) -> Result[T, Error] {
+pub fn decode[T](s: String, read: scoped fn(String, mut Cursor) -> Result[T, Error]) -> Result[T,
+    Error] {
     let mut c = Cursor(at: 0)
     let value = read(s, mut c)?
     skip(s, mut c.at)
@@ -100,7 +104,8 @@ pub fn decode[T](s: String, read: scoped fn(String, mut Cursor) -> Result[T, Err
 }
 
 /// Reads an array directly into a list of decoded elements.
-pub fn list_of[T](s: String, mut c: Cursor, item: scoped fn(String, mut Cursor) -> Result[T, Error]) -> Result[List[T], Error] {
+pub fn list_of[T](s: String, mut c: Cursor, item: scoped fn(String, mut Cursor) -> Result[T,
+    Error]) -> Result[List[T], Error] {
     opening(s, mut c.at, b'[')?
     let mut out: List[T] = list.new()
     if !ends(s, mut c.at, b']') {
@@ -118,7 +123,8 @@ pub fn list_of[T](s: String, mut c: Cursor, item: scoped fn(String, mut Cursor) 
 /// Reads an object into a caller's record. The callback consumes each field
 /// value using the provided cursor, or uses skip_value for an unknown field.
 /// Keys are decoded JSON strings. Fields visit in wire order, including duplicates.
-pub fn record_of[T](s: String, mut c: Cursor, take seed: T, field: scoped fn(String, String, mut Cursor, mut T) -> Result[(), Error]) -> Result[T, Error] {
+pub fn record_of[T](s: String, mut c: Cursor, take seed: T, field: scoped fn(String, String,
+    mut Cursor, mut T) -> Result[(), Error]) -> Result[T, Error] {
     opening(s, mut c.at, b'{')?
     let mut value = take seed
     if !ends(s, mut c.at, b'}') {
@@ -139,7 +145,8 @@ pub fn record_of[T](s: String, mut c: Cursor, take seed: T, field: scoped fn(Str
 }
 
 /// One owned JSON node with children already constructed as T.
-pub type TreeValue[T] = Null | False | True | Num(String) | Str(String) | Arr(List[T]) | Obj(Map[String, T])
+pub type TreeValue[T] = Null | False | True | Num(String) | Str(String) | Arr(List[T]) | Obj(Map[
+    String, T])
 
 /// Parses one JSON value into the caller's owned tree, using the same input
 /// grammar and error offsets as size. Calls before in preorder, before reading
@@ -148,7 +155,8 @@ pub type TreeValue[T] = Null | False | True | Num(String) | Str(String) | Arr(Li
 /// Fails: before's first error, or wrap of the first syntax, number or Capacity error.
 /// Alloc: owned strings, lists and maps as consumed by make. Cost: O(input bytes)
 /// plus callbacks and map insertions.
-pub fn parse_tree[T, E](s: String, before: scoped fn() -> Result[(), E], make: scoped fn(take TreeValue[T]) -> T, wrap: scoped fn(take Error) -> E) -> Result[T, E] {
+pub fn parse_tree[T, E](s: String, before: scoped fn() -> Result[(), E], make: scoped fn(
+    take TreeValue[T]) -> T, wrap: scoped fn(take Error) -> E) -> Result[T, E] {
     let mut i: u64 = 0
     let value = tree_value(s, mut i, before, make, wrap)?
     skip(s, mut i)
@@ -158,7 +166,8 @@ pub fn parse_tree[T, E](s: String, before: scoped fn() -> Result[(), E], make: s
     Ok(take value)
 }
 
-fn tree_value[T, E](s: String, mut i: u64, before: scoped fn() -> Result[(), E], make: scoped fn(take TreeValue[T]) -> T, wrap: scoped fn(take Error) -> E) -> Result[T, E] {
+fn tree_value[T, E](s: String, mut i: u64, before: scoped fn() -> Result[(), E], make: scoped fn(
+    take TreeValue[T]) -> T, wrap: scoped fn(take Error) -> E) -> Result[T, E] {
     before()?
     skip(s, mut i)
     let value_at = i
@@ -279,7 +288,8 @@ fn expect_kind(s: String, from: u64, expected: ValueKind) -> Result[(u64, u64), 
 }
 
 /// Consumes null as None. Calls read_some for any other value.
-pub fn read_option[T](s: String, mut c: Cursor, read_some: scoped fn(String, mut Cursor) -> Result[T, Error]) -> Result[Option[T], Error] {
+pub fn read_option[T](s: String, mut c: Cursor, read_some: scoped fn(String, mut Cursor) -> Result[
+    T, Error]) -> Result[Option[T], Error] {
     let mut pos = c.at
     skip(s, mut pos)
     if at(s, pos) == b'n' {
@@ -446,7 +456,8 @@ fn indent_line(w: json.Writer, depth: u64) {
     }
 }
 
-fn container(w: json.Writer, depth: u64, open: String, close: String, body: scoped fn(json.Writer, mut Items)) {
+fn container(w: json.Writer, depth: u64, open: String, close: String, body: scoped fn(json.Writer,
+    mut Items)) {
     append_raw(w, open)
     let mut items = Items(depth: depth + 1, first: true)
     body(w, mut items)
@@ -627,7 +638,8 @@ fn quoted_escape(escapes: String, c: u8) -> View[String] in escapes {
 }
 
 // The short escapes occupy the first 14 bytes, followed by fixed-width control escapes.
-const ESCAPES: String = "\\\"\\\\\\b\\t\\n\\f\\r\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\u0008\\u0009\\u000a\\u000b\\u000c\\u000d\\u000e\\u000f\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f"
+const ESCAPES: String =
+    "\\\"\\\\\\b\\t\\n\\f\\r\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\u0008\\u0009\\u000a\\u000b\\u000c\\u000d\\u000e\\u000f\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f"
 
 /// Finds the last member of ms whose key equals k, as a view of its value.
 /// Returns None when no member matches. Alloc: none. Cost: one pass.
@@ -1219,7 +1231,8 @@ fn hex4(s: String, p: u64) -> Result[u32, Error] {
 // Writing pass. It runs only on input that `size` has accepted, and s is frozen for the
 // call, so every check it would repeat has already passed. Where a branch cannot be
 // reached, it fails (FOR SPEC 7).
-fn write_value[in r](s: String, mut i: u64, take w: core.Writer[Json, in r]) -> Result[Child[Json], BuildError] {
+fn write_value[in r](s: String, mut i: u64, take w: core.Writer[Json, in r]) -> Result[Child[Json],
+    BuildError] {
     skip(s, mut i)
     let c = at(s, i)
     if c == b'n' {
@@ -1232,15 +1245,18 @@ fn write_value[in r](s: String, mut i: u64, take w: core.Writer[Json, in r]) -> 
         i += 5
         emit(take w, False)
     } else if c == b'"' {
-        emit(take w, Str(emit(fn(take t: core.Writer[Text, in r]) -> Result[Child[Text], BuildError] {
+        emit(take w, Str(emit(fn(take t: core.Writer[Text, in r]) -> Result[Child[Text],
+            BuildError] {
             write_string(s, mut i, take t)
         })))
     } else if c == b'[' {
         i += 1
-        emit(take w, Arr(emit(fn(take xs: core.Writer[IndexedSpan[Json], in r]) -> Result[Child[IndexedSpan[Json]], BuildError] {
+        emit(take w, Arr(emit(fn(take xs: core.Writer[IndexedSpan[Json], in r]) -> Result[Child[
+            IndexedSpan[Json]], BuildError] {
             skip(s, mut i)
             while at(s, i) != b']' {
-                writer.append(mut xs, fn(take x: core.Writer[Json, in r]) -> Result[Child[Json], BuildError] {
+                writer.append(mut xs, fn(take x: core.Writer[Json, in r]) -> Result[Child[Json],
+                    BuildError] {
                     write_value(s, mut i, take x)
                 })?
                 skip(s, mut i)
@@ -1253,16 +1269,20 @@ fn write_value[in r](s: String, mut i: u64, take w: core.Writer[Json, in r]) -> 
         })))
     } else if c == b'{' {
         i += 1
-        emit(take w, Obj(emit(fn(take ms: core.Writer[IndexedSpan[Member], in r]) -> Result[Child[IndexedSpan[Member]], BuildError] {
+        emit(take w, Obj(emit(fn(take ms: core.Writer[IndexedSpan[Member], in r]) -> Result[Child[
+            IndexedSpan[Member]], BuildError] {
             skip(s, mut i)
             while at(s, i) != b'}' {
-                writer.append(mut ms, fn(take m: core.Writer[Member, in r]) -> Result[Child[Member], BuildError] {
+                writer.append(mut ms, fn(take m: core.Writer[Member, in r]) -> Result[Child[Member],
+                    BuildError] {
                     skip(s, mut i)
                     emit(take m, Member(
-                        key: emit(fn(take t: core.Writer[Text, in r]) -> Result[Child[Text], BuildError] {
+                        key: emit(fn(take t: core.Writer[Text, in r]) -> Result[Child[Text],
+                            BuildError] {
                             write_string(s, mut i, take t)
                         }),
-                        value: emit(fn(take v: core.Writer[Json, in r]) -> Result[Child[Json], BuildError] {
+                        value: emit(fn(take v: core.Writer[Json, in r]) -> Result[Child[Json],
+                            BuildError] {
                             skip(s, mut i)
                             i += 1
                             write_value(s, mut i, take v)
@@ -1311,7 +1331,8 @@ fn decoded_string_part(s: String, mut i: u64) -> Result[DecodedStringPart, Error
 
 /// At the opening '"': writes the decoded string, then closes it. Each run
 /// between escapes is one push and each escape is one scalar.
-fn write_string[in r](s: String, mut i: u64, take t: core.Writer[Text, in r]) -> Result[Child[Text], BuildError] {
+fn write_string[in r](s: String, mut i: u64, take t: core.Writer[Text, in r]) -> Result[Child[Text],
+    BuildError] {
     i += 1
     while at(s, i) != b'"' {
         let part = match decoded_string_part(s, mut i) {
@@ -1374,7 +1395,8 @@ fn is_number_byte(x: u8) -> bool {
 }
 
 fn is_escape(e: u8) -> bool {
-    e == b'"' || e == b'\\' || e == b'/' || e == b'b' || e == b'f' || e == b'n' || e == b'r' || e == b't'
+    e == b'"' || e == b'\\' || e == b'/' || e == b'b' || e == b'f' || e == b'n' || e == b'r' || e ==
+        b't'
 }
 
 /// The char of an ASCII byte.
@@ -1402,7 +1424,8 @@ pub type JsonPlan: shareable + send {
 
 pub type Profile: key = Strict | Interop
 
-pub type Shape: shareable + send = Atom(u8) | Array(u64) | Pairs(u64, u64) | Optional(u64) | Outcome(u64, u64) | Record(List[Field]) | Sum(List[Variant]) | Via(u64)
+pub type Shape: shareable + send = Atom(u8) | Array(u64) | Pairs(u64, u64) | Optional(u64)
+    | Outcome(u64, u64) | Record(List[Field]) | Sum(List[Variant]) | Via(u64)
 
 pub type Field: shareable + send {
     name: String,
@@ -1424,11 +1447,13 @@ pub type ShapeFact: shareable + send {
 
 pub type SchemaIssue = Tuple | NullableOption | EmptyListElement | EmptyMapEntry | NonConsumingCycle
 
-pub type InputIssue = InvalidUtf8 | ExpectedValue | InvalidNumber | InvalidBase64 | UnknownMember | DuplicateMember | MissingMember | DepthLimit | CodecValue(codec.DecodeError)
+pub type InputIssue = InvalidUtf8 | ExpectedValue | InvalidNumber | InvalidBase64 | UnknownMember
+    | DuplicateMember | MissingMember | DepthLimit | CodecValue(codec.DecodeError)
 
 /// Input offsets are byte offsets in the original JSON. Paths use RFC 6901
 /// JSON Pointer, with the empty string denoting the root.
-pub type TypedError = Input(u64, String, InputIssue) | Schema(u8, SchemaIssue) | CodecFormat(codec.EncodeError) | LengthOverflow | Capacity(Capacity)
+pub type TypedError = Input(u64, String, InputIssue) | Schema(u8, SchemaIssue) | CodecFormat(
+    codec.EncodeError) | LengthOverflow | Capacity(Capacity)
 
 /// Prepares the B-4 JSON profile of T. The format can be reused across values.
 pub fn typed[T: codec]() -> Result[Format[T], TypedError] {
@@ -1445,7 +1470,8 @@ pub type SchemaWriteError = json_schema.SchemaWriteError
 
 /// Appends one JSON Schema draft 2020-12 document for the format's wire shape.
 /// An annotation error leaves out intact.
-pub fn schema[T](format: Format[T], annotations: List[(String, String)], mut out: Bytes) -> Result[(), SchemaWriteError] {
+pub fn schema[T](format: Format[T], annotations: List[(String, String)], mut out: Bytes) -> Result[
+    (), SchemaWriteError] {
     json_schema.write(format.plan, annotations, mut out)
 }
 
@@ -1475,7 +1501,8 @@ fn uses_codec_key_check(plan: JsonPlan) -> bool {
 }
 
 /// Prepares a schema and its encoded defaults for B-4 wire values.
-pub fn prepare_schema(take description: codec.Schema, profile: Profile) -> Result[JsonPlan, TypedError] {
+pub fn prepare_schema(take description: codec.Schema, profile: Profile) -> Result[JsonPlan,
+    TypedError] {
     json_schema.prepare(take description, profile)
 }
 
@@ -1511,7 +1538,8 @@ type SourceMark {
 
 /// Decodes one UTF-8 JSON value under format. The byte bound accounts for
 /// scratch codec bytes, source locations and the actual codec decoder.
-pub fn decode_typed[T](format: Format[T], take input: Bytes, byte_limit: u64) -> Result[T, TypedError] {
+pub fn decode_typed[T](format: Format[T], take input: Bytes, byte_limit: u64) -> Result[T,
+    TypedError] {
     let s = match string.from_utf8(take input) {
         Ok(take s) => take s,
         Error(b) => match utf8.validate(b) {
@@ -1557,8 +1585,11 @@ pub fn wire_bytes(plan: JsonPlan, input: String) -> Result[Bytes, TypedError] {
     Ok(take out)
 }
 
-fn read_wire(plan: JsonPlan, s: String, mode: ReadMode) -> Result[(Bytes, TypedLocations, u64), TypedError] {
-    let mut d = ReadTyped(pos: 0, path: list.new(), declarations: list.new(), mark_tokens: list.new(), marks: list.new(), mode, parts: list.new(), seen_fields: bitset.new(0), reordered: list.new())
+fn read_wire(plan: JsonPlan, s: String, mode: ReadMode) -> Result[(Bytes, TypedLocations, u64),
+    TypedError] {
+    let mut d = ReadTyped(pos: 0, path: list.new(), declarations: list.new(),
+        mark_tokens: list.new(), marks: list.new(), mode, parts: list.new(),
+        seen_fields: bitset.new(0), reordered: list.new())
     skip(s, mut d.pos)
     let start = d.pos
     let mut out: Bytes = list.new()
@@ -1567,11 +1598,14 @@ fn read_wire(plan: JsonPlan, s: String, mode: ReadMode) -> Result[(Bytes, TypedL
     if d.pos != string.byte_len(s) {
         return Error(typed_input_issue(s, d, d.pos, ExpectedValue))
     }
-    let ReadTyped(declarations: take declarations, mark_tokens: take mark_tokens, marks: take marks, ..) = take d
-    Ok((take out, TypedLocations(declarations: take declarations, mark_tokens: take mark_tokens, marks: take marks), start))
+    let ReadTyped(declarations: take declarations, mark_tokens: take mark_tokens, marks: take marks,
+        ..) = take d
+    Ok((take out, TypedLocations(declarations: take declarations, mark_tokens: take mark_tokens,
+        marks: take marks), start))
 }
 
-fn codec_input_error[T](s: String, d: TypedLocations, start: u64, e: codec.DecodeError) -> Result[T, TypedError] {
+fn codec_input_error[T](s: String, d: TypedLocations, start: u64, e: codec.DecodeError) -> Result[T,
+    TypedError] {
     let (pos, key) = match e {
         Duplicate(p) => (p, true),
         Value(p) => (p, false),
@@ -1579,7 +1613,8 @@ fn codec_input_error[T](s: String, d: TypedLocations, start: u64, e: codec.Decod
     }
     for mark in d.marks {
         if mark.pos == pos && mark.key == key {
-            let path = render_pointer(s, d.declarations, list.slice(d.mark_tokens, mark.path_start, mark.path_end))
+            let path = render_pointer(s, d.declarations, list.slice(d.mark_tokens, mark.path_start,
+                mark.path_end))
             return Error(Input(mark.source, take path, CodecValue(e)))
         }
     }
@@ -1645,7 +1680,8 @@ fn source_mark(mut d: ReadTyped, pos: u64, key: bool) {
     }
     let path_start = list.len(d.mark_tokens)
     list.append(mut d.mark_tokens, d.path)
-    list.push(mut d.marks, SourceMark(pos, source: d.pos, path_start, path_end: list.len(d.mark_tokens), key))
+    list.push(mut d.marks, SourceMark(pos, source: d.pos, path_start, path_end: list.len(
+        d.mark_tokens), key))
 }
 
 const TYPED_DEPTH: u64 = 64
@@ -1679,7 +1715,8 @@ fn text_input(s: String) -> TypedInput in s {
     TypedInput(source: view s, decoded: string.new())
 }
 
-fn typed_string[in a](mut input: TypedInput in a, colon: bool, mut d: ReadTyped) -> Result[View[String], TypedError] in input {
+fn typed_string[in a](mut input: TypedInput in a, colon: bool, mut d: ReadTyped) -> Result[View[
+    String], TypedError] in input {
     if at(input.source, d.pos) != b'"' {
         return Error(typed_input_issue(input.source, d, d.pos, ExpectedValue))
     }
@@ -1697,7 +1734,8 @@ fn typed_string[in a](mut input: TypedInput in a, colon: bool, mut d: ReadTyped)
     Ok(view input.decoded)
 }
 
-fn remember_member(s: String, mut seen: Map[String, ()], take name: String, pos: u64, d: ReadTyped) -> Result[(), TypedError] {
+fn remember_member(s: String, mut seen: Map[String, ()], take name: String, pos: u64,
+    d: ReadTyped) -> Result[(), TypedError] {
     if let Some(_) = map.get(seen, name) {
         return Error(typed_input_issue(s, d, pos, DuplicateMember))
     }
@@ -1766,7 +1804,8 @@ fn patch_typed_count(mut out: Bytes, start: u64, n: u64) -> Result[(), TypedErro
     Ok(())
 }
 
-fn read_shape(plan: JsonPlan, shape: u64, s: String, depth: u64, mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedError] {
+fn read_shape(plan: JsonPlan, shape: u64, s: String, depth: u64, mut d: ReadTyped,
+    mut out: Bytes) -> Result[(), TypedError] {
     skip(s, mut d.pos)
     let form = plan.facts[shape].form
     if form != shape {
@@ -1813,7 +1852,8 @@ fn read_base64(s: String, mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedE
     Ok(())
 }
 
-fn read_sequence(plan: JsonPlan, item: u64, value: Option[u64], s: String, depth: u64, mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedError] {
+fn read_sequence(plan: JsonPlan, item: u64, value: Option[u64], s: String, depth: u64,
+    mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedError] {
     open_typed(s, depth, b'[', mut d)?
     let start = list.len(out)
     codec.put_u32(0, mut out)
@@ -1881,7 +1921,8 @@ pub fn string_map(plan: JsonPlan, key: u64) -> bool {
     }
 }
 
-fn read_string_map(plan: JsonPlan, value: u64, s: String, depth: u64, mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedError] {
+fn read_string_map(plan: JsonPlan, value: u64, s: String, depth: u64, mut d: ReadTyped,
+    mut out: Bytes) -> Result[(), TypedError] {
     open_typed(s, depth, b'{', mut d)?
     let start = list.len(out)
     codec.put_u32(0, mut out)
@@ -1925,7 +1966,8 @@ fn single_member_end(s: String, name: String, mut d: ReadTyped) -> Result[(), Ty
     Error(typed_input_issue(s, d, start, UnknownMember))
 }
 
-fn read_outcome(plan: JsonPlan, ok: u64, err: u64, s: String, depth: u64, mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedError] {
+fn read_outcome(plan: JsonPlan, ok: u64, err: u64, s: String, depth: u64, mut d: ReadTyped,
+    mut out: Bytes) -> Result[(), TypedError] {
     open_typed(s, depth, b'{', mut d)?
     skip(s, mut d.pos)
     let start = d.pos
@@ -1964,7 +2006,8 @@ fn field_index(fields: List[Field], name: String) -> Option[u64] {
 
 // Append field runs in input order. Only records that need reordering or defaults
 // copy their bytes. The scratch slot and bit ranges nest with read_record calls.
-fn read_record(plan: JsonPlan, definition: u64, fields: List[Field], s: String, depth: u64, mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedError] {
+fn read_record(plan: JsonPlan, definition: u64, fields: List[Field], s: String, depth: u64,
+    mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedError] {
     open_typed(s, depth, b'{', mut d)?
     let count = list.len(fields)
     let start = list.len(out)
@@ -1993,7 +2036,8 @@ fn read_record(plan: JsonPlan, definition: u64, fields: List[Field], s: String, 
                 let field_start = list.len(out)
                 let marks = list.len(d.marks)
                 read_shape(plan, fields[i].shape, s, depth + 1, mut d, mut out)?
-                d.parts[parts + i] = RecordPart(start: field_start, end: list.len(out), marks, mark_end: list.len(d.marks))
+                d.parts[parts + i] = RecordPart(start: field_start, end: list.len(out), marks,
+                    mark_end: list.len(d.marks))
             } else {
                 if plan.profile == Strict {
                     return Error(typed_input_issue(s, d, member_at, UnknownMember))
@@ -2015,7 +2059,8 @@ fn read_record(plan: JsonPlan, definition: u64, fields: List[Field], s: String, 
     Ok(())
 }
 
-fn reorder_record(plan: JsonPlan, definition: u64, fields: List[Field], s: String, start: u64, parts: u64, bits: u64, mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedError] {
+fn reorder_record(plan: JsonPlan, definition: u64, fields: List[Field], s: String, start: u64,
+    parts: u64, bits: u64, mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedError] {
     list.clear(mut d.reordered)
     list.append(mut d.reordered, list.slice(out, start, list.len(out)))
     list.truncate(mut out, start)
@@ -2028,7 +2073,8 @@ fn reorder_record(plan: JsonPlan, definition: u64, fields: List[Field], s: Strin
             for mark in part.marks .. part.mark_end {
                 d.marks[mark].pos = dest + (d.marks[mark].pos - part.start)
             }
-        } else if let Some(value) = codec.schema_default(plan.description, definition, fields[i].name) {
+        } else if let Some(value) = codec.schema_default(plan.description, definition,
+            fields[i].name) {
             list.append(mut out, value)
         } else if let Optional(_) = plan.shapes[plan.facts[fields[i].shape].form] {
             if fields[i].shape != plan.facts[fields[i].shape].form {
@@ -2045,7 +2091,8 @@ fn reorder_record(plan: JsonPlan, definition: u64, fields: List[Field], s: Strin
     Ok(())
 }
 
-fn read_sum(plan: JsonPlan, variants: List[Variant], s: String, depth: u64, mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedError] {
+fn read_sum(plan: JsonPlan, variants: List[Variant], s: String, depth: u64, mut d: ReadTyped,
+    mut out: Bytes) -> Result[(), TypedError] {
     let wrapped = at(s, d.pos) == b'{'
     if wrapped {
         open_typed(s, depth, b'{', mut d)?
@@ -2091,7 +2138,8 @@ fn read_sum(plan: JsonPlan, variants: List[Variant], s: String, depth: u64, mut 
     Error(typed_input_issue(s, d, start, UnknownMember))
 }
 
-fn read_atom(profile: Profile, op: u8, s: String, mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedError] {
+fn read_atom(profile: Profile, op: u8, s: String, mut d: ReadTyped, mut out: Bytes) -> Result[(),
+    TypedError] {
     let start = d.pos
     match op {
         0 => {
@@ -2169,7 +2217,8 @@ fn canonical_decimal(s: String) -> bool {
     start < n && (b[start] != b'0' || n == 1)
 }
 
-fn read_integer(profile: Profile, op: u8, s: String, mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedError] {
+fn read_integer(profile: Profile, op: u8, s: String, mut d: ReadTyped, mut out: Bytes) -> Result[(),
+    TypedError] {
     let start = d.pos
     if profile == Strict && (op == 6 || op == 10) {
         let mut input = text_input(s)
@@ -2215,13 +2264,15 @@ fn read_small_unsigned(s: String, limit: u64, mut d: ReadTyped) -> Result[u64, T
     Ok(value)
 }
 
-fn put_integer(s: String, op: u8, spelling: String, start: u64, d: ReadTyped, mut out: Bytes) -> Result[(), TypedError] {
+fn put_integer(s: String, op: u8, spelling: String, start: u64, d: ReadTyped, mut out: Bytes) ->
+    Result[(), TypedError] {
     if !canonical_decimal(spelling) {
         return Error(typed_input_issue(s, d, start, InvalidNumber))
     }
     match op {
         6 => {
-            let n = read_integer_value(s, (int.parse(spelling) : Result[u64, ParseError]), start, d)?
+            let n = read_integer_value(s, (int.parse(spelling) : Result[u64, ParseError]), start,
+                d)?
             codec.put_u64(n, mut out)
         },
         7 => {
@@ -2229,29 +2280,34 @@ fn put_integer(s: String, op: u8, spelling: String, start: u64, d: ReadTyped, mu
             codec.put_i8(n, mut out)
         },
         8 => {
-            let n = read_integer_value(s, (int.parse(spelling) : Result[i16, ParseError]), start, d)?
+            let n = read_integer_value(s, (int.parse(spelling) : Result[i16, ParseError]), start,
+                d)?
             codec.put_i16(n, mut out)
         },
         9 => {
-            let n = read_integer_value(s, (int.parse(spelling) : Result[i32, ParseError]), start, d)?
+            let n = read_integer_value(s, (int.parse(spelling) : Result[i32, ParseError]), start,
+                d)?
             codec.put_i32(n, mut out)
         },
         _ => {
-            let n = read_integer_value(s, (int.parse(spelling) : Result[i64, ParseError]), start, d)?
+            let n = read_integer_value(s, (int.parse(spelling) : Result[i64, ParseError]), start,
+                d)?
             codec.put_i64(n, mut out)
         },
     }
     Ok(())
 }
 
-fn read_integer_value[T](s: String, take parsed: Result[T, ParseError], start: u64, d: ReadTyped) -> Result[T, TypedError] {
+fn read_integer_value[T](s: String, take parsed: Result[T, ParseError], start: u64, d: ReadTyped) ->
+    Result[T, TypedError] {
     match take parsed {
         Ok(take n) => Ok(take n),
         Error(_) => Error(typed_input_issue(s, d, start, InvalidNumber)),
     }
 }
 
-fn read_float(profile: Profile, op: u8, s: String, mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedError] {
+fn read_float(profile: Profile, op: u8, s: String, mut d: ReadTyped, mut out: Bytes) -> Result[(),
+    TypedError] {
     let start = d.pos
     if profile == Strict && at(s, start) == b'"' {
         let mut input = text_input(s)
@@ -2319,11 +2375,13 @@ pub fn typed_length[T](format: Format[T], binary: Bytes) -> Result[u64, TypedWri
 
 /// Streams a codec value to send, one byte at a time, and returns its length.
 /// Run typed_length first to check depth and obtain the length before writing.
-pub fn write_typed[T](format: Format[T], binary: Bytes, send: scoped fn(u8)) -> Result[u64, TypedWriteError] {
+pub fn write_typed[T](format: Format[T], binary: Bytes, send: scoped fn(u8)) -> Result[u64,
+    TypedWriteError] {
     stream_typed(format, binary, send, CheckAndWrite)
 }
 
-fn stream_typed[T](format: Format[T], binary: Bytes, send: scoped fn(u8), pass: WritePass) -> Result[u64, TypedWriteError] {
+fn stream_typed[T](format: Format[T], binary: Bytes, send: scoped fn(u8), pass: WritePass) ->
+    Result[u64, TypedWriteError] {
     let w = TypedWriter(byte: scoped fn(x: u8) {
         send(x)
     }, pass)
@@ -2333,7 +2391,8 @@ fn stream_typed[T](format: Format[T], binary: Bytes, send: scoped fn(u8), pass: 
 /// Encodes value into caller-owned scratch, measures it, then streams it. A
 /// caller can reserve scratch ahead of time and reuse it across calls. The
 /// length pass runs before start or send. No JSON buffer is allocated.
-pub fn encode_typed[T](format: Format[T], value: T, mut scratch: Bytes, start: scoped fn(u64), send: scoped fn(u8)) -> Result[u64, TypedWriteError] {
+pub fn encode_typed[T](format: Format[T], value: T, mut scratch: Bytes, start: scoped fn(u64),
+    send: scoped fn(u8)) -> Result[u64, TypedWriteError] {
     let length = measure_typed(format, value, mut scratch)?
     start(length)
     stream_typed(format, scratch, send, WriteMeasured)
@@ -2352,7 +2411,8 @@ pub fn to_string[T](format: Format[T], value: T) -> Result[String, TypedWriteErr
 
 /// Appends one typed JSON value and returns its byte length. Measures and
 /// reserves the entire append before changing the contents of out.
-pub fn push_typed[T](format: Format[T], value: T, mut out: Bytes, mut scratch: Bytes) -> Result[u64, TypedWriteError] {
+pub fn push_typed[T](format: Format[T], value: T, mut out: Bytes, mut scratch: Bytes) -> Result[u64,
+    TypedWriteError] {
     let length = measure_typed(format, value, mut scratch)?
     if let None = int.checked_add(list.len(out), length) {
         return Error(LengthOverflow)
@@ -2364,7 +2424,8 @@ pub fn push_typed[T](format: Format[T], value: T, mut out: Bytes, mut scratch: B
 }
 
 /// Encodes one value for the measured wire writer and shares its prepared plan.
-pub fn encode_wire[T](format: Format[T], value: T) -> Result[(Bytes, Arc[JsonPlan]), TypedWriteError] {
+pub fn encode_wire[T](format: Format[T], value: T) -> Result[(Bytes, Arc[JsonPlan]),
+    TypedWriteError] {
     let mut binary: Bytes = list.new()
     encode_binary(format, value, mut binary)?
     Ok((take binary, arc.share(format.plan)))
@@ -2375,7 +2436,8 @@ fn encode_binary[T](format: Format[T], value: T, mut binary: Bytes) -> Result[()
     Ok(())
 }
 
-fn measure_typed[T](format: Format[T], value: T, mut scratch: Bytes) -> Result[u64, TypedWriteError] {
+fn measure_typed[T](format: Format[T], value: T, mut scratch: Bytes) -> Result[u64,
+    TypedWriteError] {
     list.clear(mut scratch)
     encode_binary(format, value, mut scratch)?
     typed_length(format, scratch)
@@ -2435,10 +2497,11 @@ type WriteCursor {
     pending: Option[u64],
 }
 
-type WritePiece = One(u8) | Two(u8, u8) | NullPiece | OutcomeKey(bool) | Scalar(u8) | InteropKey(bool) | TextBytes(u64, u64) | RecordKey(u64, u64, bool) | VariantKey(u64, u64, u64)
+type WritePiece = One(u8) | Two(u8, u8) | NullPiece | OutcomeKey(bool) | Scalar(u8) | InteropKey(
+    bool) | TextBytes(u64, u64) | RecordKey(u64, u64, bool) | VariantKey(u64, u64, u64)
 
 fn write_cursor(root: u64) -> WriteCursor {
-    WriteCursor(frames:[(0, 0); 64], top: 0, depth: 0, pos: 0, pending: Some(root))
+    WriteCursor(frames: [(0, 0); 64], top: 0, depth: 0, pos: 0, pending: Some(root))
 }
 
 fn open_write(mut cursor: WriteCursor) -> Result[(), TypedWriteError] {
@@ -2456,7 +2519,8 @@ fn emit_frame(mut cursor: WriteCursor, node: u64, kind: u64, state: u64) {
     cursor.top += 1
 }
 
-fn next_piece(plan: JsonPlan, binary: Bytes, mut cursor: WriteCursor) -> Result[Option[WritePiece], TypedWriteError] {
+fn next_piece(plan: JsonPlan, binary: Bytes, mut cursor: WriteCursor) -> Result[Option[WritePiece],
+    TypedWriteError] {
     loop {
         if let Some(node) = cursor.pending {
             cursor.pending = None
@@ -2514,7 +2578,8 @@ fn next_piece(plan: JsonPlan, binary: Bytes, mut cursor: WriteCursor) -> Result[
                 },
                 Sum(variants) => {
                     let tag_at = cursor.pos
-                    let tag: u64 = int.widen(binary_read(codec.take_tag(binary, mut cursor.pos, int.narrow(list.len(variants))))?)
+                    let tag: u64 = int.widen(binary_read(codec.take_tag(binary, mut cursor.pos,
+                        int.narrow(list.len(variants))))?)
                     let variant = variants[tag]
                     if !variant.live {
                         return Error(Binary(Invalid(tag_at)))
@@ -2639,7 +2704,8 @@ fn next_piece(plan: JsonPlan, binary: Bytes, mut cursor: WriteCursor) -> Result[
     }
 }
 
-fn end_piece(mut cursor: WriteCursor, piece: WritePiece, levels: u64) -> Result[Option[WritePiece], TypedWriteError] {
+fn end_piece(mut cursor: WriteCursor, piece: WritePiece, levels: u64) -> Result[Option[WritePiece],
+    TypedWriteError] {
     cursor.top -= 1
     cursor.depth -= levels
     Ok(Some(piece))
@@ -2649,7 +2715,8 @@ fn write_profile(plan: JsonPlan, binary: Bytes, w: TypedWriter) -> Result[u64, T
     write_profile_at(plan, plan.root, binary, w)
 }
 
-fn write_profile_at(plan: JsonPlan, root: u64, binary: Bytes, w: TypedWriter) -> Result[u64, TypedWriteError] {
+fn write_profile_at(plan: JsonPlan, root: u64, binary: Bytes, w: TypedWriter) -> Result[u64,
+    TypedWriteError] {
     let mut cursor = write_cursor(root)
     let mut length: u64 = 0
     while let Some(piece) = next_piece(plan, binary, mut cursor)? {
@@ -2658,7 +2725,8 @@ fn write_profile_at(plan: JsonPlan, root: u64, binary: Bytes, w: TypedWriter) ->
     Ok(length)
 }
 
-fn render_piece(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece, w: TypedWriter, mut length: u64) -> Result[(), TypedWriteError] {
+fn render_piece(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece, w: TypedWriter,
+    mut length: u64) -> Result[(), TypedWriteError] {
     match piece {
         One(c) => output_byte(w, mut length, c),
         Two(a, b) => {
@@ -2775,7 +2843,8 @@ fn write_base64(w: TypedWriter, mut length: u64, b: Bytes) -> Result[(), TypedWr
 }
 
 fn base64_group(b: Bytes, offset: u64) -> (u8, u8, u8, u8) {
-    let alphabet = string.as_bytes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+    let alphabet = string.as_bytes(
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
     let a: u64 = int.widen(b[offset])
     let more = list.len(b) - offset
     let mid: u64 = if more >= 2 {
@@ -2806,7 +2875,8 @@ pub fn wire_length(plan: JsonPlan, root: u64, binary: Bytes) -> Result[u64, Type
 
 /// Writes JSON measured by wire_length, reusing the caller's output buffer.
 /// Stops on the first rejected chunk. The depth stack uses 1024 bytes.
-pub fn write_wire(plan: JsonPlan, root: u64, binary: Bytes, mut chunk: Bytes, flush: scoped fn(Bytes) -> bool waits) -> Result[bool, TypedWriteError] waits {
+pub fn write_wire(plan: JsonPlan, root: u64, binary: Bytes, mut chunk: Bytes, flush: scoped fn(
+    Bytes) -> bool waits) -> Result[bool, TypedWriteError] waits {
     list.clear(mut chunk)
     if list.capacity(chunk) == 0u64 {
         return Ok(false)
@@ -2820,7 +2890,8 @@ pub fn write_wire(plan: JsonPlan, root: u64, binary: Bytes, mut chunk: Bytes, fl
     Ok(list.len(chunk) == 0u64 || flush(chunk))
 }
 
-fn stream_piece(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece, mut chunk: Bytes, flush: scoped fn(Bytes) -> bool waits) -> Result[bool, TypedWriteError] waits {
+fn stream_piece(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece, mut chunk: Bytes,
+    flush: scoped fn(Bytes) -> bool waits) -> Result[bool, TypedWriteError] waits {
     match piece {
         TextBytes(lo, hi) => Ok(stream_base64(list.slice(binary, lo, hi), mut chunk, flush)),
         Scalar(13u8) => {
@@ -2838,7 +2909,8 @@ fn stream_piece(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece, 
             let lo = pos
             binary_read(codec.need(binary, lo, n))?
             pos += n
-            Ok(stream_quoted(list.slice(binary, lo, lo + n), mut chunk, flush) && stream_byte(b':', mut chunk, flush))
+            Ok(stream_quoted(list.slice(binary, lo, lo + n), mut chunk, flush) && stream_byte(b':',
+                mut chunk, flush))
         },
         RecordKey(id, field, comma) => {
             let Record(fields) = plan.shapes[id] else {
@@ -2847,7 +2919,8 @@ fn stream_piece(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece, 
             if comma && !stream_byte(b',', mut chunk, flush) {
                 return Ok(false)
             }
-            Ok(stream_quoted(string.as_bytes(fields[field].name), mut chunk, flush) && stream_byte(b':', mut chunk, flush))
+            Ok(stream_quoted(string.as_bytes(fields[field].name), mut chunk, flush) && stream_byte(
+                b':', mut chunk, flush))
         },
         VariantKey(id, tag, count) => {
             let Sum(variants) = plan.shapes[id] else {
@@ -2896,14 +2969,17 @@ fn stream_byte(byte: u8, mut chunk: Bytes, flush: scoped fn(Bytes) -> bool waits
     true
 }
 
-fn stream_quoted(text: Bytes, mut chunk: Bytes, flush: scoped fn(Bytes) -> bool waits) -> bool waits {
+fn stream_quoted(text: Bytes, mut chunk: Bytes, flush: scoped fn(Bytes) -> bool waits) ->
+    bool waits {
     if !stream_byte(b'"', mut chunk, flush) {
         return false
     }
     for byte in text {
         if byte < 32u8 {
             let (a, b) = hex.encode_byte(byte, true)
-            if !stream_byte(b'\\', mut chunk, flush) || !stream_byte(b'u', mut chunk, flush) || !stream_byte(b'0', mut chunk, flush) || !stream_byte(b'0', mut chunk, flush) || !stream_byte(a, mut chunk, flush) || !stream_byte(b, mut chunk, flush) {
+            if !stream_byte(b'\\', mut chunk, flush) || !stream_byte(b'u', mut chunk, flush) ||
+                !stream_byte(b'0', mut chunk, flush) || !stream_byte(b'0', mut chunk, flush) ||
+                !stream_byte(a, mut chunk, flush) || !stream_byte(b, mut chunk, flush) {
                 return false
             }
         } else {
@@ -2918,20 +2994,23 @@ fn stream_quoted(text: Bytes, mut chunk: Bytes, flush: scoped fn(Bytes) -> bool 
     stream_byte(b'"', mut chunk, flush)
 }
 
-fn stream_base64(binary: Bytes, mut chunk: Bytes, flush: scoped fn(Bytes) -> bool waits) -> bool waits {
+fn stream_base64(binary: Bytes, mut chunk: Bytes, flush: scoped fn(Bytes) -> bool waits) ->
+    bool waits {
     if !stream_byte(b'"', mut chunk, flush) {
         return false
     }
     for i in 0u64 .. (list.len(binary) + 2u64) / 3u64 {
         let (a, b, c, d) = base64_group(binary, i * 3u64)
-        if !stream_byte(a, mut chunk, flush) || !stream_byte(b, mut chunk, flush) || !stream_byte(c, mut chunk, flush) || !stream_byte(d, mut chunk, flush) {
+        if !stream_byte(a, mut chunk, flush) || !stream_byte(b, mut chunk, flush) || !stream_byte(c,
+            mut chunk, flush) || !stream_byte(d, mut chunk, flush) {
             return false
         }
     }
     stream_byte(b'"', mut chunk, flush)
 }
 
-fn write_atom(profile: Profile, op: u8, binary: Bytes, mut pos: u64, w: TypedWriter, mut length: u64) -> Result[(), TypedWriteError] {
+fn write_atom(profile: Profile, op: u8, binary: Bytes, mut pos: u64, w: TypedWriter,
+    mut length: u64) -> Result[(), TypedWriteError] {
     match op {
         0 => output_literal(w, mut length, "null"),
         1 => if binary_read(codec.take_bool(binary, mut pos))? {
@@ -2941,8 +3020,10 @@ fn write_atom(profile: Profile, op: u8, binary: Bytes, mut pos: u64, w: TypedWri
         },
         2 => write_char(w, mut length, binary_read(codec.take_char(binary, mut pos))?),
         3 => write_unsigned(w, mut length, int.widen(binary_read(codec.take_u8(binary, mut pos))?)),
-        4 => write_unsigned(w, mut length, int.widen(binary_read(codec.take_u16(binary, mut pos))?)),
-        5 => write_unsigned(w, mut length, int.widen(binary_read(codec.take_u32(binary, mut pos))?)),
+        4 => write_unsigned(w, mut length, int.widen(binary_read(codec.take_u16(binary,
+            mut pos))?)),
+        5 => write_unsigned(w, mut length, int.widen(binary_read(codec.take_u32(binary,
+            mut pos))?)),
         6 => {
             let value = binary_read(codec.take_u64(binary, mut pos))?
             if profile == Interop {
@@ -3021,7 +3102,8 @@ fn write_signed(w: TypedWriter, mut length: u64, n: i64) -> Result[(), TypedWrit
     }
 }
 
-fn write_nonfinite(profile: Profile, w: TypedWriter, mut length: u64, v: f64) -> Result[(), TypedWriteError] {
+fn write_nonfinite(profile: Profile, w: TypedWriter, mut length: u64, v: f64) -> Result[(),
+    TypedWriteError] {
     if profile == Interop {
         return Error(NonFinite)
     }
@@ -3037,7 +3119,8 @@ fn write_nonfinite(profile: Profile, w: TypedWriter, mut length: u64, v: f64) ->
 
 // ECMA-262 Number::toString's decimal layout, with the source width's
 // shortest digits. Keep the sign bit when the coefficient is zero.
-fn write_decimal(w: TypedWriter, mut length: u64, negative: bool, coefficient: u64, exponent: i64) -> Result[(), TypedWriteError] {
+fn write_decimal(w: TypedWriter, mut length: u64, negative: bool, coefficient: u64,
+    exponent: i64) -> Result[(), TypedWriteError] {
     if negative {
         output_byte(w, mut length, b'-')?
     }
@@ -3089,9 +3172,11 @@ fn write_decimal(w: TypedWriter, mut length: u64, negative: bool, coefficient: u
 }
 
 /// A malformed operation, unresolved pointer, failed assertion, or result build failure.
-pub type PatchError = InvalidPatch | InvalidOperation(u64) | InvalidPointer(u64) | MissingTarget(u64) | MoveIntoChild(u64) | TestFailed(u64) | PatchResult(Error)
+pub type PatchError = InvalidPatch | InvalidOperation(u64) | InvalidPointer(u64) | MissingTarget(
+    u64) | MoveIntoChild(u64) | TestFailed(u64) | PatchResult(Error)
 
-type PatchNode = PNull | PFalse | PTrue | PNum(String) | PStr(String) | PArr(List[PatchNode]) | PObj(List[PatchMember])
+type PatchNode = PNull | PFalse | PTrue | PNum(String) | PStr(String) | PArr(List[PatchNode])
+    | PObj(List[PatchMember])
 
 type PatchMember {
     key: String,
@@ -3142,7 +3227,8 @@ fn patch_node(j: Json) -> PatchNode {
         Obj(xs) => {
             let mut fields: List[PatchMember] = list.with_capacity(seq.len(xs))
             for m in xs {
-                list.push(mut fields, PatchMember(key: string.from(text.as_string(m.key)), node: patch_node(m.value)))
+                list.push(mut fields, PatchMember(key: string.from(text.as_string(m.key)),
+                    node: patch_node(m.value)))
             }
             PObj(take fields)
         },
@@ -3166,7 +3252,8 @@ fn patch_copy(j: PatchNode) -> PatchNode {
         PObj(xs) => {
             let mut fields: List[PatchMember] = list.with_capacity(list.len(xs))
             for m in xs {
-                list.push(mut fields, PatchMember(key: string.from(m.key), node: patch_copy(m.node)))
+                list.push(mut fields, PatchMember(key: string.from(m.key), node: patch_copy(
+                    m.node)))
             }
             PObj(take fields)
         },
@@ -3221,21 +3308,24 @@ fn patch_tokens(s: String, op: u64) -> Result[List[String], PatchError] {
     }
 }
 
-fn patch_required[in a](ms: IndexedSpan[Member] in a, key: String, op: u64) -> Result[View[Json], PatchError] in ms {
+fn patch_required[in a](ms: IndexedSpan[Member] in a, key: String, op: u64) -> Result[View[Json],
+    PatchError] in ms {
     match pointer_member(ms, key) {
         Some(value) => Ok(value),
         None => Error(InvalidOperation(op)),
     }
 }
 
-fn patch_path[in a](ms: IndexedSpan[Member] in a, key: String, op: u64) -> Result[List[String], PatchError] {
+fn patch_path[in a](ms: IndexedSpan[Member] in a, key: String, op: u64) -> Result[List[String],
+    PatchError] {
     let Str(s) = patch_required(ms, key, op)? else {
         return Error(InvalidOperation(op))
     }
     patch_tokens(text.as_string(s), op)
 }
 
-fn patch_step(take current: Option[PatchNode], spec: Json, op: u64) -> Result[Option[PatchNode], PatchError] {
+fn patch_step(take current: Option[PatchNode], spec: Json, op: u64) -> Result[Option[PatchNode],
+    PatchError] {
     let Obj(ms) = spec else {
         return Error(InvalidOperation(op))
     }
@@ -3263,7 +3353,8 @@ fn patch_step(take current: Option[PatchNode], spec: Json, op: u64) -> Result[Op
     Ok(Some(take next))
 }
 
-fn patch_apply[in a](take tree: PatchNode, action: String, ms: IndexedSpan[Member] in a, path: List[String], op: u64) -> Result[PatchNode, PatchError] {
+fn patch_apply[in a](take tree: PatchNode, action: String, ms: IndexedSpan[Member] in a, path: List[
+    String], op: u64) -> Result[PatchNode, PatchError] {
     if action == "add" || action == "replace" {
         let value = patch_required(ms, "value", op)?
         return patch_put(take tree, path, patch_node(value), action == "add", op)
@@ -3310,7 +3401,8 @@ fn patch_prefix(from: List[String], path: List[String]) -> bool {
     true
 }
 
-fn patch_test(tree: PatchNode, path: List[String], expected: Json, op: u64) -> Result[bool, PatchError] {
+fn patch_test(tree: PatchNode, path: List[String], expected: Json, op: u64) -> Result[bool,
+    PatchError] {
     let value = patch_lookup(tree, path, 0, op)?
     Ok(patch_equal(value, expected))
 }
@@ -3320,12 +3412,14 @@ fn patch_require_target(tree: PatchNode, path: List[String], op: u64) -> Result[
     Ok(())
 }
 
-fn patch_select_copy(tree: PatchNode, path: List[String], op: u64) -> Result[PatchNode, PatchError] {
+fn patch_select_copy(tree: PatchNode, path: List[String], op: u64) -> Result[PatchNode,
+    PatchError] {
     let value = patch_lookup(tree, path, 0, op)?
     Ok(patch_copy(value))
 }
 
-fn patch_lookup(j: PatchNode, path: List[String], depth: u64, op: u64) -> Result[View[PatchNode], PatchError] in j {
+fn patch_lookup(j: PatchNode, path: List[String], depth: u64, op: u64) -> Result[View[PatchNode],
+    PatchError] in j {
     if depth == list.len(path) {
         return Ok(view j)
     }
@@ -3375,7 +3469,8 @@ fn patch_index(token: String, n: u64, adding: bool, op: u64) -> Result[u64, Patc
     Ok(i)
 }
 
-fn patch_put(take tree: PatchNode, path: List[String], take value: PatchNode, add: bool, op: u64) -> Result[PatchNode, PatchError] {
+fn patch_put(take tree: PatchNode, path: List[String], take value: PatchNode, add: bool, op: u64) ->
+    Result[PatchNode, PatchError] {
     patch_depth(value, list.len(path))?
     patch_edit(take tree, path, 0, Some(take value), add, op)
 }
@@ -3403,7 +3498,8 @@ fn patch_depth(j: PatchNode, depth: u64) -> Result[(), PatchError] {
     Ok(())
 }
 
-fn patch_edit(take j: PatchNode, path: List[String], depth: u64, take value: Option[PatchNode], add: bool, op: u64) -> Result[PatchNode, PatchError] {
+fn patch_edit(take j: PatchNode, path: List[String], depth: u64, take value: Option[PatchNode],
+    add: bool, op: u64) -> Result[PatchNode, PatchError] {
     if depth == list.len(path) {
         return match take value {
             Some(take node) => Ok(take node),
@@ -3420,7 +3516,8 @@ fn patch_edit(take j: PatchNode, path: List[String], depth: u64, take value: Opt
                     if leaf {
                         match take value {
                             Some(take node) => {
-                                let _ = list.set(mut xs, i, PatchMember(key: string.from(token), node: take node))
+                                let _ = list.set(mut xs, i, PatchMember(key: string.from(token),
+                                    node: take node))
                             },
                             None => {
                                 let _ = list.remove(mut xs, i)

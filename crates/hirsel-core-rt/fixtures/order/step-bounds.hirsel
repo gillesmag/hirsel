@@ -18,59 +18,103 @@
 fn loop_count(k: u64, form: u64) -> u64 {
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(16)
     let mut xs: List[u64] = list.new()
-    for i in 0u64 .. 3u64 { let _ = list.push(mut xs, i) }
+    for i in 0u64 .. 3u64 {
+        let _ = list.push(mut xs, i)
+    }
     let _ = bound steps k {
         if form == 0 {
-            loop { let _ = channel.try_send(tx, 1u64) }
+            loop {
+                let _ = channel.try_send(tx, 1u64)
+            }
         } else if form == 1 {
             let mut i = 0u64
-            while i < 3 { let _ = channel.try_send(tx, 1u64); i += 1 }
+            while i < 3 {
+                let _ = channel.try_send(tx, 1u64);
+                i += 1
+            }
         } else if form == 2 {
-            for _ in 0u64 .. 3u64 { let _ = channel.try_send(tx, 1u64) }
+            for _ in 0u64 .. 3u64 {
+                let _ = channel.try_send(tx, 1u64)
+            }
         } else if form == 3 {
-            loop { let _ = channel.try_send(tx, 1u64); continue }
+            loop {
+                let _ = channel.try_send(tx, 1u64);
+                continue
+            }
         } else {
-            for _ in xs { let _ = channel.try_send(tx, 1u64) }
+            for _ in xs {
+                let _ = channel.try_send(tx, 1u64)
+            }
         }
     }
     let mut count = 0u64
-    while let Ok(_) = channel.try_receive(rx) { count += 1 }
+    while let Ok(_) = channel.try_receive(rx) {
+        count += 1
+    }
     count
 }
+
 fn exact(k: u64) -> u64 {
     let mut xs: List[u64] = list.new()
     let _ = list.push(mut xs, 7u64)
-    match (bound steps k { list.get(xs, 0) }) {
+    match (bound steps k {
+        list.get(xs, 0)
+    }) {
         Ok(Some(v)) => v,
         Error(e) => e.steps,
         _ => 99,
     }
 }
-fn leaf() -> u64 { 7 }
+
+fn leaf() -> u64 {
+    7
+}
+
 fn nested(n: u64) -> u64 {
     match (bound steps n {
-        let _ = bound steps 4 { for _ in 0u64 .. 3u64 { leaf(); } }
+        let _ = bound steps 4 {
+            for _ in 0u64 .. 3u64 {
+                leaf();
+            }
+        }
         leaf()
     }) {
         Ok(v) => v,
         Error(e) => e.steps,
     }
 }
+
 fn reservation() -> u64 {
     match (bound steps 3 {
-        match (bound steps 4 { fail("not entered") }) {
+        match (bound steps 4 {
+            fail("not entered")
+        }) {
             Error(e) => e.steps,
             _ => 0,
         }
-    }) { Ok(4) => 1, _ => 0 }
+    }) {
+        Ok(4) => 1,
+        _ => 0
+    }
 }
-fn spin() { loop {} }
+
+fn spin() {
+    loop {}
+}
+
 fn isolate_stop() -> u64 {
-    match (bound steps 50 { loop { let _ = isolate(fn() { spin() }) } }) {
+    match (bound steps 50 {
+        loop {
+            let _ = isolate(fn() {
+                spin()
+            })
+        }
+    }) {
         Error(e) => e.steps,
         _ => 0,
     }
 }
+
 // A callable call is one step; isolate's call and its callback entry are two.
 // expect: reference run callback(0) = 0
 // expect: reference run callback(1) = 7
@@ -94,16 +138,25 @@ fn isolate_stop() -> u64 {
 // Catching a used root primary retains its replacement cell (FAIL-16).
 // expect: reference run isolated_mixed(0) = 12 trace 0 used 32
 fn callback(k: u64) -> u64 {
-    match (bound steps k { let f = fn() -> u64 { 7 }; f() }) {
+    match (bound steps k {
+        let f = fn() -> u64 {
+            7
+        };
+        f()
+    }) {
         Ok(v) => v,
         Error(e) => e.steps,
     }
 }
+
 fn shared_callback(n: u64) -> u64 {
     let mut count = 0u64
-    while count < n { count += 1 }
+    while count < n {
+        count += 1
+    }
     count
 }
+
 // The call and three latches take four Steps. The same target runs outside
 // the scope first. Its standalone root supplies the other cache build order.
 // expect: reference run callback_both(3) = 133
@@ -111,14 +164,19 @@ fn shared_callback(n: u64) -> u64 {
 fn callback_both(k: u64) -> u64 {
     let f = code.callable(code.describe(shared_callback))
     let first = f(3)
-    match (bound steps k { f(3) }) {
+    match (bound steps k {
+        f(3)
+    }) {
         Ok(v) => first * 10 + v,
         Error(e) => first * 10 + e.steps + 100,
     }
 }
+
 pub fn unbounded() -> Result[(), Exit] {
     let f = code.callable(code.describe(shared_callback))
-    if f(3) != 3 { return Error(Exit(status: 1)) }
+    if f(3) != 3 {
+        return Error(Exit(status: 1))
+    }
     // MEM-28. The nine-byte literal fits at its logical charge on every build.
     let admitted = bound bytes 16 {
         let value: FrozenBytes = b"abcdefghi"
@@ -130,6 +188,7 @@ pub fn unbounded() -> Result[(), Exit] {
         _ => Error(Exit(status: 2)),
     }
 }
+
 pub fn bounded() -> Result[(), Exit] {
     // Three loop iterations cannot fit in two steps. A roomy bound lets the
     // same callable complete after its unbound call.
@@ -143,12 +202,14 @@ pub fn bounded() -> Result[(), Exit] {
 fn stage_body(take state: (), key: u64, n: u64) -> ((), Option[u64]) {
     ((), Some(shared_callback(n)))
 }
+
 // The owner has no lexical bound. The descriptor's stage can spend only two
 // Steps, so the call with three latches never publishes an Item.
 pub fn flow_step_owner() -> Result[(), Exit] waits {
     let mut f = flow.new()
     let (sink, out): (Sink[u64], Into[u64]) = result.unwrap(flow.sink(mut f))
-    let stage = result.unwrap(flow.stage(mut f, out, 1, bytes 0, steps 2, (), code.describe(stage_body)))
+    let stage = result.unwrap(flow.stage(mut f, out, 1, bytes 0, steps 2, (), code.describe(
+        stage_body)))
     let p = result.unwrap(flow.port(mut f, stage, 1))
     match flow.push(mut f, p, 7, 3u64) {
         Ok => (),
@@ -167,31 +228,54 @@ pub fn flow_step_owner() -> Result[(), Exit] waits {
         Ok(()) => Error(Exit(status: 4)),
     }
 }
+
 fn core_callback(k: u64) -> u64 {
-    match (bound steps k { isolate(fn() -> u64 { 7 }) }) {
+    match (bound steps k {
+        isolate(fn() -> u64 {
+            7
+        })
+    }) {
         Ok(Ok(Ok(v))) => v,
         Error(e) => e.steps,
         _ => 99,
     }
 }
-resource type Marker { id: u64 } drop(m) {}
+
+resource type Marker {
+    id: u64
+} drop(m) {}
+
 fn finalizer(k: u64) -> u64 {
-    match (bound steps k { let m = result.unwrap(Marker(id: 7)); 7u64 }) {
+    match (bound steps k {
+        let m = result.unwrap(Marker(id: 7));
+        7u64
+    }) {
         Ok(v) => v,
         Error(e) => e.steps,
     }
 }
+
 fn glue(n: u64) -> u64 {
     let mut xs: List[u64] = list.new()
-    for i in 0u64 .. n { let _ = list.push(mut xs, i) }
-    match (bound steps 1 { let copied: List[u64] = clone(xs); let _ = take copied; 7u64 }) {
+    for i in 0u64 .. n {
+        let _ = list.push(mut xs, i)
+    }
+    match (bound steps 1 {
+        let copied: List[u64] = clone(xs);
+        let _ = take copied;
+        7u64
+    }) {
         Ok(v) => v,
         Error(e) => e.steps,
     }
 }
+
 fn worker(take tx: Sender[u64]) {
-    loop { let _ = channel.try_send(tx, 1u64) }
+    loop {
+        let _ = channel.try_send(tx, 1u64)
+    }
 }
+
 fn shared_spawn_budget(tasks: Tasks) -> u64 waits {
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(32)
     let _ = bound steps 18 {
@@ -203,10 +287,16 @@ fn shared_spawn_budget(tasks: Tasks) -> u64 waits {
         let _ = task.join(take second)
     }
     let mut count = 0u64
-    while let Ok(_) = channel.try_receive(rx) { count += 1 }
+    while let Ok(_) = channel.try_receive(rx) {
+        count += 1
+    }
     count
 }
-fn crunch(take n: u64) -> u64 { spin_to(n) }
+
+fn crunch(take n: u64) -> u64 {
+    spin_to(n)
+}
+
 fn unequal_shares(tasks: Tasks, budget: u64) -> u64 waits {
     let done = bound steps budget {
         let big = task.spawn(tasks, bytes 4096, 900u64, crunch)
@@ -217,9 +307,18 @@ fn unequal_shares(tasks: Tasks, budget: u64) -> u64 waits {
             _ => 0,
         }
     }
-    match done { Ok(v) => v, Error(_) => 0 }
+    match done {
+        Ok(v) => v,
+        Error(_) => 0
+    }
 }
-resource type Failing { d: u64 } drop(f) { let _ = 1u64 / f.d }
+
+resource type Failing {
+    d: u64
+} drop(f) {
+    let _ = 1u64 / f.d
+}
+
 fn mixed(d: u64) {
     let _ = bound steps 1 {
         let f = result.unwrap(Failing(d: 0))
@@ -239,24 +338,34 @@ fn exhausted_finalizer(n: u64, d: u64) {
         let _ = 1u64 / d
     }
 }
+
 pub fn failure_before_slice() -> Result[(), Exit] {
     exhausted_finalizer(65535, 0)
     Ok(())
 }
+
 pub fn failure_at_slice() -> Result[(), Exit] {
     exhausted_finalizer(65536, 0)
     Ok(())
 }
+
 pub fn failure_after_slice() -> Result[(), Exit] {
     exhausted_finalizer(65537, 0)
     Ok(())
 }
+
 fn isolated_mixed(d: u64) -> u64 {
-    match isolate(fn() { mixed(d) }) {
+    match isolate(fn() {
+        mixed(d)
+    }) {
         Ok(Error(cs)) => {
             let mut kinds = 0u64
             for c in cs {
-                kinds = kinds * 10 + match c.kind { Division => 1u64, OutOfTime => 2u64, _ => 9u64 }
+                kinds = kinds * 10 + match c.kind {
+                    Division => 1u64,
+                    OutOfTime => 2u64,
+                    _ => 9u64
+                }
             }
             kinds
         },
@@ -272,37 +381,69 @@ fn sort_callback(k: u64) -> u64 {
     let _ = list.push(mut xs, 1u64)
     match (bound steps k {
         let mut ys = take xs
-        let _ = list.sort_stable(mut ys, fn(a: u64, b: u64) -> Order { Equal })
+        let _ = list.sort_stable(mut ys, fn(a: u64, b: u64) -> Order {
+            Equal
+        })
         7u64
     }) {
         Ok(v) => v,
         Error(e) => e.steps,
     }
 }
+
 // S1, S2, S6 and S7: five loop forms send 3 each. The children send 6 in all.
 // hand-derived try-send: 21
 pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
-    if callback_both(3) != 133 || callback_both(4) != 33 { return Error(Exit(status: 2)) }
-    if loop_count(5, 0) == 3 && loop_count(5, 1) == 3 && loop_count(5, 2) == 3 && loop_count(5, 3) == 3 && loop_count(5, 4) == 3 && callback(1) == 7 && core_callback(1) == 1 && core_callback(2) == 7 && finalizer(1) == 1 && finalizer(2) == 7 && glue(0) == 1 && glue(100) == 1 && sort_callback(1) == 1 && sort_callback(2) == 7 && isolate_stop() == 50 && optimized_spin() == 1000 && chunk_range(8, 3) == 3 && chunk_range(8, 8) == 7 && chunk_range(100000, 65536) == 65536 && chunk_list(3) == 3 && merged_calls(1) == 1 && merged_calls(2) == 7 && chunk_nested(1, 9) == 9 && chunk_nested(1, 10) == 7 && chunk_nested(7000, 65536) == 65536 && shared_spawn_budget(tasks) == 6 && unequal_shares(tasks, 1100) == 960 && unequal_shares(tasks, 950) == 0 && isolated_mixed(0) == 12 && mixed_chain(tasks) && partial_sweep() {
+    if callback_both(3) != 133 || callback_both(4) != 33 {
+        return Error(Exit(status: 2))
+    }
+    if loop_count(5, 0) == 3 && loop_count(5, 1) == 3 && loop_count(5, 2) == 3 && loop_count(5,
+        3) == 3 && loop_count(5, 4) == 3 && callback(1) == 7 && core_callback(1) == 1 &&
+        core_callback(2) == 7 && finalizer(1) == 1 && finalizer(2) == 7 && glue(0) == 1 && glue(
+        100) == 1 && sort_callback(1) == 1 && sort_callback(2) == 7 && isolate_stop() == 50 &&
+        optimized_spin() == 1000 && chunk_range(8, 3) == 3 && chunk_range(8, 8) == 7 && chunk_range(
+        100000, 65536) == 65536 && chunk_list(3) == 3 && merged_calls(1) == 1 && merged_calls(2) ==
+        7 && chunk_nested(1, 9) == 9 && chunk_nested(1, 10) == 7 && chunk_nested(7000, 65536) ==
+        65536 && shared_spawn_budget(tasks) == 6 && unequal_shares(tasks, 1100) == 960 &&
+        unequal_shares(tasks, 950) == 0 && isolated_mixed(0) == 12 && mixed_chain(tasks) &&
+        partial_sweep() {
         Ok(())
-    } else { Error(Exit(status: 1)) }
+    } else {
+        Error(Exit(status: 1))
+    }
 }
 
-fn caught_child(take d: u64) -> u64 { isolated_mixed(d) }
+fn caught_child(take d: u64) -> u64 {
+    isolated_mixed(d)
+}
+
 // The outer isolate catches a Division-primary chain with secondary OutOfTime.
 // expect: reference run mixed_chain(0) = true
 fn mixed_chain(tasks: Tasks) -> bool waits {
     let h = task.spawn(tasks, bytes 4096, 0u64, caught_child)
-    match task.join(take h) { Ok(12) => true, _ => false }
+    match task.join(take h) {
+        Ok(12) => true,
+        _ => false
+    }
 }
 
 // MEM-30: the build must meter an infinite loop even without effects.
 pub fn fuel_stops_infinite_loop() -> Result[(), Exit] {
-    if optimized_spin() == 1000 { Ok(()) } else { Error(Exit(status: 1)) }
+    if optimized_spin() == 1000 {
+        Ok(())
+    } else {
+        Error(Exit(status: 1))
+    }
 }
+
 // expect: reference run optimized_spin() = 1000
 fn optimized_spin() -> u64 {
-    match (bound steps 1000 { loop {} }) { Error(e) => e.steps, _ => 0 }
+    match (bound steps 1000 {
+        loop {}
+    }) {
+        Error(e) => e.steps,
+        _ => 0
+    }
 }
 
 // Whole chunks cannot stop early. A short window takes the checked copy and
@@ -317,22 +458,41 @@ fn optimized_spin() -> u64 {
 fn chunk_range(n: u64, budget: u64) -> u64 {
     match (bound steps budget {
         let mut sum = 0u64
-        for x in 0u64 .. n { sum = sum ^ x }
+        for x in 0u64 .. n {
+            sum = sum ^ x
+        }
         7u64
-    }) { Error(e) => e.steps, Ok(v) => v }
+    }) {
+        Error(e) => e.steps,
+        Ok(v) => v
+    }
 }
+
 fn chunk_list(budget: u64) -> u64 {
     let mut xs: List[u64] = list.new()
-    for x in 0u64 .. 8u64 { let _ = list.push(mut xs, x) }
+    for x in 0u64 .. 8u64 {
+        let _ = list.push(mut xs, x)
+    }
     match (bound steps budget {
         let mut sum = 0u64
-        for x in xs { sum = sum ^ x }
+        for x in xs {
+            sum = sum ^ x
+        }
         7u64
-    }) { Error(e) => e.steps, Ok(v) => v }
+    }) {
+        Error(e) => e.steps,
+        Ok(v) => v
+    }
 }
+
 fn merged_calls(budget: u64) -> u64 {
-    match (bound steps budget { let a = leaf(); let b = leaf(); a ^ b ^ 7u64 }) {
-        Error(e) => e.steps, Ok(v) => v,
+    match (bound steps budget {
+        let a = leaf();
+        let b = leaf();
+        a ^ b ^ 7u64
+    }) {
+        Error(e) => e.steps,
+        Ok(v) => v,
     }
 }
 
@@ -345,10 +505,15 @@ fn chunk_nested(n: u64, budget: u64) -> u64 {
         let mut sum = 0u64
         for x in 0u64 .. n {
             sum = sum ^ leaf()
-            for y in 0u32 .. 8u32 { sum = sum ^ (sum >> 1u64) }
+            for y in 0u32 .. 8u32 {
+                sum = sum ^ (sum >> 1u64)
+            }
         }
         7u64
-    }) { Error(e) => e.steps, Ok(v) => v }
+    }) {
+        Error(e) => e.steps,
+        Ok(v) => v
+    }
 }
 
 // Each call of the depth-six binary tree is one Step, 127 in all. A bound of
@@ -368,6 +533,7 @@ fn tree(mut count: u64, depth: u64) {
         tree(mut count, depth - 1)
     }
 }
+
 fn partial_tree(s: u64) -> u64 {
     match (bound steps s {
         let mut count = 0u64
@@ -378,11 +544,18 @@ fn partial_tree(s: u64) -> u64 {
         Error(e) => e.steps,
     }
 }
+
 fn partial_sweep() -> bool {
     let mut s = 0u64
     while s < 129 {
-        let want = if s < 127 { s } else { 1127 }
-        if partial_tree(s) != want { return false }
+        let want = if s < 127 {
+            s
+        } else {
+            1127
+        }
+        if partial_tree(s) != want {
+            return false
+        }
         s += 1
     }
     true
@@ -401,12 +574,19 @@ fn burst(tx: Sender[u64], n: u64) -> u64 {
     }
     sent
 }
+
 fn drain(rx: Receiver[u64]) -> u64 {
     let mut count = 0u64
-    while let Ok(_) = channel.try_receive(rx) { count += 1 }
+    while let Ok(_) = channel.try_receive(rx) {
+        count += 1
+    }
     count
 }
-fn burst_task(take tx: Sender[u64]) { let _ = burst(tx, 20) }
+
+fn burst_task(take tx: Sender[u64]) {
+    let _ = burst(tx, 20)
+}
+
 // A loop trip is a send and a latch, so r Steps left at burst's loop send
 // ceil(r/2) times. The sender copy, the spawn and the join take three of the
 // eleven the child shares. Its entry and the call to burst leave six: three
@@ -425,24 +605,34 @@ fn route_spawn(tasks: Tasks) -> u64 waits {
     }
     first * 100 + drain(rx)
 }
+
 // The call by function value and the call to burst leave seven of nine.
 // expect: reference run route_closure(0) = 2004
 fn route_closure(seed: u64) -> u64 {
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(64)
-    let f = fn(t: Sender[u64], n: u64) -> u64 { burst(t, n) }
+    let f = fn(t: Sender[u64], n: u64) -> u64 {
+        burst(t, n)
+    }
     let _ = f(tx, 20 + seed)
     let first = drain(rx)
-    let _ = bound steps 9 { f(tx, 20 + seed) }
+    let _ = bound steps 9 {
+        f(tx, 20 + seed)
+    }
     first * 100 + drain(rx)
 }
+
 // Sorting two values compares them once. One sort instance and comparator
 // run in both contexts.
 fn sort_bursts(tx: Sender[u64], seed: u64) {
     let mut xs: List[u64] = list.new()
     let _ = list.push(mut xs, 2u64)
     let _ = list.push(mut xs, 1u64)
-    let _ = list.sort_stable(mut xs, fn(a: u64, b: u64) -> Order { let _ = burst(tx, 20 + seed); Equal })
+    let _ = list.sort_stable(mut xs, fn(a: u64, b: u64) -> Order {
+        let _ = burst(tx, 20 + seed);
+        Equal
+    })
 }
+
 // The call to sort_bursts, its four core calls, the comparator's entry and
 // the call to burst leave nine of sixteen: five sends.
 // expect: reference run route_callback(0) = 2005
@@ -450,29 +640,50 @@ fn route_callback(seed: u64) -> u64 {
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(64)
     sort_bursts(tx, seed)
     let first = drain(rx)
-    let _ = bound steps 16 { sort_bursts(tx, seed) }
+    let _ = bound steps 16 {
+        sort_bursts(tx, seed)
+    }
     first * 100 + drain(rx)
 }
-resource type Burst { tx: Sender[u64] } drop(b) { let _ = burst(b.tx, 20) }
+
+resource type Burst {
+    tx: Sender[u64]
+} drop(b) {
+    let _ = burst(b.tx, 20)
+}
+
 // The constructor's unwrap, the finalizer's entry and its call to burst leave
 // six of nine: three sends.
 // expect: reference run route_finalizer(0) = 2003
 fn route_finalizer(seed: u64) -> u64 {
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(64)
     let a = channel.sender(tx)
-    let _ = { let held = result.unwrap(Burst(tx: take a)); seed }
+    let _ = {
+        let held = result.unwrap(Burst(tx: take a));
+        seed
+    }
     let first = drain(rx)
     let b = channel.sender(tx)
-    let _ = bound steps 9 { let held = result.unwrap(Burst(tx: take b)); seed }
+    let _ = bound steps 9 {
+        let held = result.unwrap(Burst(tx: take b));
+        seed
+    }
     first * 100 + drain(rx)
 }
-type Gate: send { tx: Sender[u64], ready: Sender[u64], go: Receiver[u64] }
+
+type Gate: send {
+    tx: Sender[u64],
+    ready: Sender[u64],
+    go: Receiver[u64]
+}
+
 // The child blocks on go and resumes when the parent sends.
 fn gated(take g: Gate) waits {
     let _ = channel.try_send(g.ready, 1u64)
     let _ = channel.receive(g.go)
     let _ = burst(g.tx, 20)
 }
+
 fn gate_round(tasks: Tasks, tx: Sender[u64]) waits {
     let (ready, ready_rx): (Sender[u64], Receiver[u64]) = channel.new(1)
     let (go, go_rx): (Sender[u64], Receiver[u64]) = channel.new(1)
@@ -482,6 +693,7 @@ fn gate_round(tasks: Tasks, tx: Sender[u64]) waits {
     let _ = channel.try_send(go, 1u64)
     let _ = task.join(take h)
 }
+
 // The call to gate_round, its three core calls and the spawn take five of the
 // sixteen both share. The parent's receive, the child's entry, ready send and
 // receive, the parent's go send and join, and the call to burst leave four:
@@ -491,37 +703,65 @@ fn route_resumed(tasks: Tasks) -> u64 waits {
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(64)
     gate_round(tasks, tx)
     let first = drain(rx)
-    let _ = bound steps 16 { gate_round(tasks, tx) }
+    let _ = bound steps 16 {
+        gate_round(tasks, tx)
+    }
     first * 100 + drain(rx)
 }
+
 fn spin_to(n: u64) -> u64 {
     let mut i = 0u64
-    while i < n { i += 1 }
+    while i < n {
+        i += 1
+    }
     i
 }
+
 // This callback crosses a step slice. Every iteration costs at least one
 // step, so fewer than n steps must stop regardless of the call's charge.
 // expect: reference run route_slice(70000) = 11
 fn route_slice(n: u64) -> u64 {
     let f = code.callable(code.describe(spin_to))
     let _ = f(n)
-    let fits = match (bound steps 200000 { f(n) }) { Ok(v) => if v == n { 1u64 } else { 0 }, Error(_) => 0 }
-    let stops = match (bound steps (n - 1) { f(n) }) { Error(e) => if e.steps == n - 1 { 10u64 } else { 0 }, Ok(_) => 0 }
+    let fits = match (bound steps 200000 {
+        f(n)
+    }) {
+        Ok(v) => if v == n {
+            1u64
+        } else {
+            0
+        },
+        Error(_) => 0
+    }
+    let stops = match (bound steps(n - 1) {
+        f(n)
+    }) {
+        Error(e) => if e.steps == n - 1 {
+            10u64
+        } else {
+            0
+        },
+        Ok(_) => 0
+    }
     fits + stops
 }
+
 fn route_preserves_bound(count: u64) -> bool {
     // The unbounded pass sends all twenty. The tight pass cannot complete
     // all twenty loop iterations, though its prefix is build-specific.
     count >= 2000 && count < 2020
 }
+
 fn routes_hold(tasks: Tasks) -> bool waits {
-    route_preserves_bound(route_spawn(tasks))
-        && route_preserves_bound(route_closure(0))
-        && route_preserves_bound(route_callback(0))
-        && route_preserves_bound(route_finalizer(0))
-        && route_preserves_bound(route_resumed(tasks))
-        && route_slice(70000) == 11
+    route_preserves_bound(route_spawn(tasks)) && route_preserves_bound(route_closure(0)) &&
+        route_preserves_bound(route_callback(0)) && route_preserves_bound(route_finalizer(0)) &&
+        route_preserves_bound(route_resumed(tasks)) && route_slice(70000) == 11
 }
+
 pub fn routes(tasks: Tasks) -> Result[(), Exit] waits {
-    if routes_hold(tasks) { Ok(()) } else { Error(Exit(status: 1)) }
+    if routes_hold(tasks) {
+        Ok(())
+    } else {
+        Error(Exit(status: 1))
+    }
 }

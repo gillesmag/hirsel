@@ -6,7 +6,9 @@ pub type Setup: key = Active | Passive | ActPass
 
 pub type Codec: key = Opus | Vp8 | Vp9 | H264 | Av1 | Rtx | Red | Ulpfec | Flexfec
 
-pub type Ext: key = Mid | RidExtension | RepairedRid | AudioLevel | AbsSendTime | TransportCc | DependencyDescriptor | VideoLayersAllocation | PlayoutDelay | VideoOrientation | AbsCaptureTime
+pub type Ext: key = Mid | RidExtension | RepairedRid | AudioLevel | AbsSendTime | TransportCc
+    | DependencyDescriptor | VideoLayersAllocation | PlayoutDelay | VideoOrientation
+    | AbsCaptureTime
 
 pub type Vad: key = VadOn | VadOff
 
@@ -101,7 +103,10 @@ pub type Description {
     end_of_candidates: bool
 }
 
-pub type SdpError = TooLarge | Malformed(u64) | NoBundle | NotBundled(u8) | NoRtcpMux(u8) | NoMid(u8) | NoFingerprint | WrongFingerprint | NoIceCredentials | ExtmapConflict(u8) | PayloadConflict(u8) | TooManySections | TooManyFormats(u8) | TooManyRids(u8) | BadRid(u8) | AnswerMismatch(u8) | AssociationChanged | Capacity(Capacity)
+pub type SdpError = TooLarge | Malformed(u64) | NoBundle | NotBundled(u8) | NoRtcpMux(u8) | NoMid(
+    u8) | NoFingerprint | WrongFingerprint | NoIceCredentials | ExtmapConflict(u8)
+    | PayloadConflict(u8) | TooManySections | TooManyFormats(u8) | TooManyRids(u8) | BadRid(u8)
+    | AnswerMismatch(u8) | AssociationChanged | Capacity(Capacity)
 
 /// The longest SDP text `parse` reads and `write` emits (RTC-1 Bounds).
 pub const TEXT_LIMIT: u64 = 32000
@@ -113,11 +118,18 @@ const FORMAT_LIMIT: u64 = 32
 const RID_LIMIT: u64 = 4
 
 pub fn description() -> Description {
-    Description(origin_session: 0, origin_version: 0, bundle: list.new(), ice_ufrag: b"", ice_pwd: b"", ice_lite: false, ice_options: b"", mixed_extmaps: false, fingerprint:[0; 32], setup: ActPass, tls_id: b"", sections: list.new(), candidates: list.new(), end_of_candidates: false)
+    Description(origin_session: 0, origin_version: 0, bundle: list.new(), ice_ufrag: b"",
+        ice_pwd: b"", ice_lite: false, ice_options: b"", mixed_extmaps: false, fingerprint: [0; 32],
+        setup: ActPass, tls_id: b"", sections: list.new(), candidates: list.new(),
+        end_of_candidates: false)
 }
 
 fn empty_section(media: Media, port: Port, take protocol: Bytes) -> Section {
-    Section(media: media, protocol: take protocol, fallback: b"", connection: b"IN IP4 0.0.0.0", port: port, mid:[0; 16], mid_len: 0, dir: SendRecv, formats: list.new(), extmaps: list.new(), mixed_extmaps: false, rids: list.new(), simulcast: empty_simulcast(), ssrcs: list.new(), rtx_pairs: list.new(), fec_pairs: list.new(), msid: b"", rtcp_mux: false, rtcp_rsize: false)
+    Section(media: media, protocol: take protocol, fallback: b"", connection: b"IN IP4 0.0.0.0",
+        port: port, mid: [0; 16], mid_len: 0, dir: SendRecv, formats: list.new(),
+        extmaps: list.new(), mixed_extmaps: false, rids: list.new(), simulcast: empty_simulcast(),
+        ssrcs: list.new(), rtx_pairs: list.new(), fec_pairs: list.new(), msid: b"", rtcp_mux: false,
+        rtcp_rsize: false)
 }
 
 fn empty_simulcast() -> Simulcast {
@@ -319,7 +331,8 @@ fn same_parameters(a: Bytes, b: Bytes) -> bool {
             }
             let y = bb[j]
             let y_at = delimiter(y, 0, b'=')
-            if y_at < list.len(y) && same(key, trim(list.slice(y, 0, y_at))) && same(value, trim(list.slice(y, y_at + 1, list.len(y)))) {
+            if y_at < list.len(y) && same(key, trim(list.slice(y, 0, y_at))) && same(value, trim(
+                list.slice(y, y_at + 1, list.len(y)))) {
                 used[j] = true
                 found = true
                 break
@@ -334,7 +347,8 @@ fn same_parameters(a: Bytes, b: Bytes) -> bool {
 
 fn connection(b: Bytes) -> bool {
     let fields = words(b)
-    list.len(fields) == 3 && same(fields[0], b"IN") && (same(fields[1], b"IP4") || same(fields[1], b"IP6")) && token(fields[2])
+    list.len(fields) == 3 && same(fields[0], b"IN") && (same(fields[1], b"IP4") || same(fields[1],
+        b"IP6")) && token(fields[2])
 }
 
 fn token(b: Bytes) -> bool {
@@ -353,7 +367,7 @@ fn identifier(b: Bytes, rid: bool) -> Option[Id] {
     if list.len(b) > 16 || !token(b) {
         return None
     }
-    let mut id = Id(name:[0; 16], len: int.narrow(list.len(b)))
+    let mut id = Id(name: [0; 16], len: int.narrow(list.len(b)))
     for i in 0 .. list.len(b) {
         let c = b[i]
         let l = ascii_lower(c)
@@ -419,8 +433,10 @@ fn ext_uri(ext: Ext) -> Bytes {
         AudioLevel => b"urn:ietf:params:rtp-hdrext:ssrc-audio-level",
         AbsSendTime => b"http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time",
         TransportCc => b"http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
-        DependencyDescriptor => b"https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension",
-        VideoLayersAllocation => b"http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00",
+        DependencyDescriptor =>
+            b"https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension",
+        VideoLayersAllocation =>
+            b"http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00",
         PlayoutDelay => b"http://www.webrtc.org/experiments/rtp-hdrext/playout-delay",
         VideoOrientation => b"urn:3gpp:video-orientation",
         AbsCaptureTime => b"http://www.webrtc.org/experiments/rtp-hdrext/abs-capture-time",

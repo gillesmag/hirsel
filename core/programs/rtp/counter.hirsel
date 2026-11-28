@@ -46,14 +46,16 @@ pub fn counter(width: u8, mode: Mode, slots: u32) -> Result[Counter, Capacity] {
     list.fill(mut keys, n, 0i64)
     list.fill(mut outs, n, 0u64)
     list.fill(mut states, n, EMPTY)
-    Ok(Counter(width: width, mode: mode, keys: keys, outs: outs, states: states, cursor: 0, evicted: false, evicted_max: 0, next: 0, emitted: false, high: None, offset: None))
+    Ok(Counter(width: width, mode: mode, keys: keys, outs: outs, states: states, cursor: 0,
+        evicted: false, evicted_max: 0, next: 0, emitted: false, high: None, offset: None))
 }
 
 /// The heap bytes `counter(_, _, slots)` reserves beyond the `Counter` value
 /// (RTC-10 `room_cost`).
 pub fn counter_heap(slots: u32) -> u64 {
     let n: u64 = int.widen(slots)
-    option.unwrap(charge.seq(bytes[i64], n)) + option.unwrap(charge.seq(bytes[u64], n)) + option.unwrap(charge.seq(bytes[u8], n))
+    option.unwrap(charge.seq(bytes[i64], n)) + option.unwrap(charge.seq(bytes[u64], n)) +
+        option.unwrap(charge.seq(bytes[u8], n))
 }
 
 fn period(c: Counter) -> u64 {
@@ -120,7 +122,8 @@ fn nearest(high: i64, wire: u64, width: u8) -> i64 {
     high + step
 }
 
-pub fn forward(mut c: Counter, key: i64, value: Option[u64], width: u8) -> Result[u64, CounterError] {
+pub fn forward(mut c: Counter, key: i64, value: Option[u64], width: u8) -> Result[u64,
+    CounterError] {
     if let Some(i) = find(c, key) {
         if c.states[i] == EMITTED {
             return Ok(c.outs[i])

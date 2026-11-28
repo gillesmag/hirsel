@@ -17,5 +17,6 @@ fn nanoid_bias_law() -> bool {
     let mut too_much_randomness: Bytes = list.new()
     list.fill(mut too_much_randomness, 1048577, 0)
     let random_limit = nanoid.generate(1, too_much_randomness) == Error(RandomLimit)
-    rejects_boundary && skips_boundary && default_alphabet && duplicates && too_small && too_long && empty && all_symbols && random_limit
+    rejects_boundary && skips_boundary && default_alphabet && duplicates && too_small && too_long &&
+        empty && all_symbols && random_limit
 }

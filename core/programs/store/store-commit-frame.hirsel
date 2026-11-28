@@ -1,19 +1,42 @@
-fn encode_staged(ci: CallInfo, base: Option[View[pages.PageTree]], prior_stamp: Option[u64], tiered: Option[View[List[Option[format.TieredDataDelta]]]], mut ops: pages.DataRows, order: format.DataOrder, tail: u64, streams: pages.DataRows, call: Option[format.CallSection], rec: Option[CallRecord], settlement: Option[format.Settlement], keyed: Option[format.KeyedDraft], seq: u64, offset: u64, frame_limit: u64) -> Result[Bytes, Capacity] {
+fn encode_staged(ci: CallInfo, base: Option[View[pages.PageTree]], prior_stamp: Option[u64],
+    tiered: Option[View[List[Option[format.TieredDataDelta]]]], mut ops: pages.DataRows,
+    order: format.DataOrder, tail: u64, streams: pages.DataRows, call: Option[format.CallSection],
+    rec: Option[CallRecord], settlement: Option[format.Settlement], keyed: Option[
+    format.KeyedDraft], seq: u64, offset: u64, frame_limit: u64) -> Result[Bytes, Capacity] {
     let mut empty: Bytes = list.new()
-    let encoded = encode_staged_at(mut empty, 0, ci, base, prior_stamp, tiered, mut ops, order, tail, streams, call, rec, settlement, keyed, seq, offset, frame_limit)?
+    let encoded = encode_staged_at(mut empty, 0, ci, base, prior_stamp, tiered, mut ops, order,
+        tail, streams, call, rec, settlement, keyed, seq, offset, frame_limit)?
     match take encoded {
         Detached(take raw) => Ok(take raw),
         InGroup(_) => fail("store: detached encoder has no group space"),
     }
 }
 
-fn encode_staged_at(mut active: Bytes, available: u64, ci: CallInfo, base: Option[View[pages.PageTree]], prior_stamp: Option[u64], tiered: Option[View[List[Option[format.TieredDataDelta]]]], mut ops: pages.DataRows, order: format.DataOrder, tail: u64, streams: pages.DataRows, call: Option[format.CallSection], rec: Option[CallRecord], settlement: Option[format.Settlement], keyed: Option[format.KeyedDraft], seq: u64, offset: u64, frame_limit: u64) -> Result[format.DraftFrame, Capacity] {
+fn encode_staged_at(mut active: Bytes, available: u64, ci: CallInfo, base: Option[View[
+    pages.PageTree]], prior_stamp: Option[u64], tiered: Option[View[List[Option[
+    format.TieredDataDelta]]]], mut ops: pages.DataRows, order: format.DataOrder, tail: u64,
+    streams: pages.DataRows, call: Option[format.CallSection], rec: Option[CallRecord],
+    settlement: Option[format.Settlement], keyed: Option[format.KeyedDraft], seq: u64, offset: u64,
+    frame_limit: u64) -> Result[format.DraftFrame, Capacity] {
     if let Some(record) = rec {
-        return pager.encode_frame(mut active, available, store_key_to_rep(ci.id.store), ci.id.branch, ci.id.version, ci.at, base, prior_stamp, tiered, mut ops, order, tail, streams, Some(format.CallView(key: view record.key, args: view record.args, issuer: record.stream.caller.issuer, subject: view record.stream.caller.subject, t: record.stream.id.t, n: record.stream.id.n, revision: view record.revision, code: view record.code)), settlement, keyed, seq, offset, frame_limit)
+        return pager.encode_frame(mut active, available, store_key_to_rep(ci.id.store),
+            ci.id.branch, ci.id.version, ci.at, base, prior_stamp, tiered, mut ops, order, tail,
+            streams, Some(format.CallView(key: view record.key, args: view record.args,
+            issuer: record.stream.caller.issuer, subject: view record.stream.caller.subject,
+            t: record.stream.id.t, n: record.stream.id.n, revision: view record.revision,
+            code: view record.code)), settlement, keyed, seq, offset, frame_limit)
     }
     match call {
-        Some(section) => pager.encode_frame(mut active, available, store_key_to_rep(ci.id.store), ci.id.branch, ci.id.version, ci.at, base, prior_stamp, tiered, mut ops, order, tail, streams, Some(format.CallView(key: view section.record.key, args: view section.record.args, issuer: section.record.stream.caller.issuer, subject: view section.record.stream.caller.subject, t: section.record.stream.id.t, n: section.record.stream.id.n, revision: view section.record.revision, code: view section.record.code)), section.settlement, keyed, seq, offset, frame_limit),
-        None => pager.encode_frame(mut active, available, store_key_to_rep(ci.id.store), ci.id.branch, ci.id.version, ci.at, base, prior_stamp, tiered, mut ops, order, tail, streams, None, None, keyed, seq, offset, frame_limit),
+        Some(section) => pager.encode_frame(mut active, available, store_key_to_rep(ci.id.store),
+            ci.id.branch, ci.id.version, ci.at, base, prior_stamp, tiered, mut ops, order, tail,
+            streams, Some(format.CallView(key: view section.record.key,
+            args: view section.record.args, issuer: section.record.stream.caller.issuer,
+            subject: view section.record.stream.caller.subject, t: section.record.stream.id.t,
+            n: section.record.stream.id.n, revision: view section.record.revision,
+            code: view section.record.code)), section.settlement, keyed, seq, offset, frame_limit),
+        None => pager.encode_frame(mut active, available, store_key_to_rep(ci.id.store),
+            ci.id.branch, ci.id.version, ci.at, base, prior_stamp, tiered, mut ops, order, tail,
+            streams, None, None, keyed, seq, offset, frame_limit),
     }
 }
 
@@ -37,7 +60,8 @@ type GroupDraft {
     available: u64
 }
 
-fn write_group_draft(mut active: Bytes, take input: GroupDraft) -> Result[(GroupDraft, format.DraftFrame), Capacity] {
+fn write_group_draft(mut active: Bytes, take input: GroupDraft) -> Result[(GroupDraft,
+    format.DraftFrame), Capacity] {
     let mut draft = take input
     list.truncate(mut active, draft.start)
     let encoded = {
@@ -45,7 +69,9 @@ fn write_group_draft(mut active: Bytes, take input: GroupDraft) -> Result[(Group
             Some(rows) => Some(view rows),
             None => None,
         }
-        encode_staged_at(mut active, draft.available, draft.ci, Some(view draft.base), Some(draft.stamp), deltas, mut draft.ops, draft.order, draft.tail, draft.streams, draft.call, draft.rec, draft.settlement, draft.keyed, draft.seq, draft.offset, draft.frame_limit)?
+        encode_staged_at(mut active, draft.available, draft.ci, Some(view draft.base), Some(
+            draft.stamp), deltas, mut draft.ops, draft.order, draft.tail, draft.streams, draft.call,
+            draft.rec, draft.settlement, draft.keyed, draft.seq, draft.offset, draft.frame_limit)?
     }
     Ok((take draft, take encoded))
 }

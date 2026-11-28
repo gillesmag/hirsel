@@ -16,7 +16,9 @@ fn run_sim_clocks(take input: SimClockDriver) waits {
     std.sim.world.drive(take clocks, tasks)
 }
 
-type WirePayload = WireClaim(move_kernel.ClaimAuth) | WireContinue(move_kernel.ClaimAuth) | WireJanitor(move_kernel.ClaimAuth) | WireReply(move_kernel.Id16, move_kernel.SinkOutcome) | WireProbe(u64, u64)
+type WirePayload = WireClaim(move_kernel.ClaimAuth) | WireContinue(move_kernel.ClaimAuth)
+    | WireJanitor(move_kernel.ClaimAuth) | WireReply(move_kernel.Id16, move_kernel.SinkOutcome)
+    | WireProbe(u64, u64)
 
 type HostState {
     node_id: u64,
@@ -27,12 +29,14 @@ type HostState {
 }
 
 fn make_host(node_id: u64, pair: Option[move_kernel.HeadPair]) -> HostState {
-    HostState(node_id: node_id, incarnation: 1, recorded_pair: pair, parked_deposed: false, retry_attempts: 0)
+    HostState(node_id: node_id, incarnation: 1, recorded_pair: pair, parked_deposed: false,
+        retry_attempts: 0)
 }
 
 // Execute a single objects@1 writer open on the simulated shared bucket register.
 // Enforces ClaimAuth precondition before any write, fresh holder per open, and ORIGIN O1/O3.
-fn sim_open_writer(mut reg: MockRegister, mut host: HostState, auth: move_kernel.ClaimAuth) -> move_kernel.SinkOutcome {
+fn sim_open_writer(mut reg: MockRegister, mut host: HostState, auth: move_kernel.ClaimAuth) ->
+    move_kernel.SinkOutcome {
     match mock_cas(mut reg, auth) {
         Ok(new_head) => {
             host.recorded_pair = Some(new_head.pair)
@@ -61,7 +65,8 @@ fn sim_three_stale_open_races_with_message_hold(tasks: Tasks) -> Result[(), ()] 
     let mut reg = mock_register_genesis()
     // Advance Place to epoch 8 on host A (node 1) via local Continue restarts.
     for k in 2u64 .. 9u64 {
-        let cont = move_kernel.ClaimAuth(expect: Some(reg.head.pair), attempt: move_kernel.id16_from_u64(900 + k), class: Continue)
+        let cont = move_kernel.ClaimAuth(expect: Some(reg.head.pair),
+            attempt: move_kernel.id16_from_u64(900 + k), class: Continue)
         let _ = result.unwrap(mock_cas(mut reg, cont))
     }
     if reg.head.pair.epoch != 8 {
@@ -83,21 +88,25 @@ fn sim_three_stale_open_races_with_message_hold(tasks: Tasks) -> Result[(), ()] 
     let Some(auth_b) = find_issued_claim(acts1) else {
         fail(take repro_line)
     }
-    std.sim.message.send(mut q, std.sim.message.Message(from: 0, to: 2, name: "move_claim", value: WireClaim(auth_b)))
+    std.sim.message.send(mut q, std.sim.message.Message(from: 0, to: 2, name: "move_claim",
+        value: WireClaim(auth_b)))
     // B's move_claim MUST be held right now.
     if let Some(_) = std.sim.message.receive(mut q, 2) {
         fail("move_claim to B was not held by std.sim.message")
     }
     // A's janitor starts in-flight while head was still epoch 8, held until after C wins.
-    let janitor_auth = move_kernel.ClaimAuth(expect: Some(epoch8_pair), attempt: move_kernel.id16_from_u64(5001), class: Continue)
-    std.sim.message.send(mut q, std.sim.message.Message(from: 1, to: 1, name: "janitor_claim", value: WireJanitor(janitor_auth)))
+    let janitor_auth = move_kernel.ClaimAuth(expect: Some(epoch8_pair),
+        attempt: move_kernel.id16_from_u64(5001), class: Continue)
+    std.sim.message.send(mut q, std.sim.message.Message(from: 1, to: 1, name: "janitor_claim",
+        value: WireJanitor(janitor_auth)))
     // Recovery contender C receives its claim immediately and wins epoch 9!
     let (st2, acts2) = move_kernel.step(take st, RequestRecovery(3, 1, 1, 1))
     st = take st2
     let Some(auth_c) = find_issued_claim(acts2) else {
         fail(take repro_line)
     }
-    std.sim.message.send(mut q, std.sim.message.Message(from: 0, to: 3, name: "move_claim", value: WireClaim(auth_c)))
+    std.sim.message.send(mut q, std.sim.message.Message(from: 0, to: 3, name: "move_claim",
+        value: WireClaim(auth_c)))
     let Some(msg_c) = std.sim.message.receive(mut q, 3) else {
         fail(take repro_line)
     }
@@ -134,7 +143,8 @@ fn sim_three_stale_open_races_with_message_hold(tasks: Tasks) -> Result[(), ()] 
         fail("delayed A->B move stole epoch 9 from C")
     }
     // Race 2: Drive clocks across A's pause; A wakes with stale pair (8, h8) and tries local retries -> refused + parked.
-    let driver = task.spawn(tasks, bytes 65536, SimClockDriver(clocks: take clocks, tasks), run_sim_clocks)
+    let driver = task.spawn(tasks, bytes 65536, SimClockDriver(clocks: take clocks, tasks),
+        run_sim_clocks)
     host.sleep_until(clk_ctrl, 1250)
     let a_during_pause = host.mono_ns(clk_a)
     host.sleep_until(clk_ctrl, 1600)
@@ -150,7 +160,8 @@ fn sim_three_stale_open_races_with_message_hold(tasks: Tasks) -> Result[(), ()] 
             let Some(stale_pair) = host_a.recorded_pair else {
                 fail("A lost recorded pair")
             }
-            let retry_auth = move_kernel.ClaimAuth(expect: Some(stale_pair), attempt: move_kernel.id16_from_u64(6000 + r), class: Continue)
+            let retry_auth = move_kernel.ClaimAuth(expect: Some(stale_pair),
+                attempt: move_kernel.id16_from_u64(6000 + r), class: Continue)
             host_a.retry_attempts += 1
             let out_a = sim_open_writer(mut reg, mut host_a, retry_auth)
             if let ClaimDeposed(actual_a) = out_a {
@@ -209,7 +220,8 @@ fn sim_lost_head_write_before_claim_settles_readonly(tasks: Tasks) -> Result[(),
     }
     let out_b = sim_open_writer(mut reg, mut host_b, auth_b)
     // B's reply is held (lost in flight before CLAIM).
-    std.sim.message.send(mut q, std.sim.message.Message(from: 2, to: 0, name: "claim_reply", value: WireReply(auth_b.attempt, out_b)))
+    std.sim.message.send(mut q, std.sim.message.Message(from: 2, to: 0, name: "claim_reply",
+        value: WireReply(auth_b.attempt, out_b)))
     if let Some(_) = std.sim.message.receive(mut q, 0) {
         fail("claim_reply should be held")
     }
@@ -220,7 +232,8 @@ fn sim_lost_head_write_before_claim_settles_readonly(tasks: Tasks) -> Result[(),
         fail("ClaimUndecided must keep permit open")
     }
     // Before controller reads head, B locally restarts (Continue -> epoch 3), copying permit_attempt (O3).
-    let b_cont = move_kernel.ClaimAuth(expect: Some(reg.head.pair), attempt: move_kernel.id16_from_u64(1001), class: Continue)
+    let b_cont = move_kernel.ClaimAuth(expect: Some(reg.head.pair),
+        attempt: move_kernel.id16_from_u64(1001), class: Continue)
     let h3 = result.unwrap(mock_cas(mut reg, b_cont))
     if h3.pair.epoch != 3 {
         fail("expected epoch 3 after B Continue")
@@ -259,7 +272,8 @@ fn sim_lost_head_write_before_claim_settles_readonly(tasks: Tasks) -> Result[(),
     let Some(auth_x) = find_issued_claim(acts_b1) else {
         fail("expected ClaimAuth X")
     }
-    let a_jan = move_kernel.ClaimAuth(expect: Some(reg2.head.pair), attempt: move_kernel.id16_from_u64(2001), class: Continue)
+    let a_jan = move_kernel.ClaimAuth(expect: Some(reg2.head.pair),
+        attempt: move_kernel.id16_from_u64(2001), class: Continue)
     let _ = result.unwrap(mock_cas(mut reg2, a_jan))
     if let Error(_) = mock_cas(mut reg2, auth_x) {} else {
         fail("X must fail after A janitor won epoch 2")
@@ -276,7 +290,8 @@ fn sim_lost_head_write_before_claim_settles_readonly(tasks: Tasks) -> Result[(),
     if !saw_dead || st_b2.incumbent_node != 1 || list.len(st_b2.open_permits) != 0 {
         fail("HeadRead failed to settle janitor-preempted X as Dead")
     }
-    let driver = task.spawn(tasks, bytes 65536, SimClockDriver(clocks: take clocks, tasks), run_sim_clocks)
+    let driver = task.spawn(tasks, bytes 65536, SimClockDriver(clocks: take clocks, tasks),
+        run_sim_clocks)
     host.sleep_until(clk0, 10)
     let _ = host.mono_ns(clk_b)
     result.unwrap(task.join(take driver))
@@ -324,7 +339,8 @@ fn sim_sieve_stale_controller_and_scoped_barrier(tasks: Tasks) -> Result[(), ()]
         fail("Place 2 failed to move while Place 1 was in barrier")
     }
     // Drive clocks past Controller 2's barrier window (6000) and then past Controller 1's pause (7000).
-    let driver = task.spawn(tasks, bytes 65536, SimClockDriver(clocks: take clocks, tasks), run_sim_clocks)
+    let driver = task.spawn(tasks, bytes 65536, SimClockDriver(clocks: take clocks, tasks),
+        run_sim_clocks)
     host.sleep_until(clk_c2, 6100)
     let c1_still_paused = host.mono_ns(clk_c1)
     host.sleep_until(clk_c2, 7500)
@@ -368,13 +384,15 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
     let Some(auth1) = find_issued_claim(acts2) else {
         fail("Acto edit 1 did not authorize move")
     }
-    list.push(mut trace, std.model.Seen(hint: LAuth, seen: register_model.RegObs(epoch: 1, attempt: auth1.attempt.lo, permit_attempt: 0, class: register_model.CLASS_PERMIT)))
+    list.push(mut trace, std.model.Seen(hint: LAuth, seen: register_model.RegObs(epoch: 1,
+        attempt: auth1.attempt.lo, permit_attempt: 0, class: register_model.CLASS_PERMIT)))
     // Acto mid-move desired edit: operator changes desired_node -> 3 (gen 2) while move 1->2 is STILL OPEN!
     // Must update desired_node/gen WITHOUT dropping open permit 1 or authorizing a conflicting expect.
     let (s3, _) = move_kernel.step(take st, DesiredEdit(3, 2))
     let (s4, acts4) = move_kernel.step(take s3, RequestMove(3, 1, 2, 1))
     st = take s4
-    if st.desired_node != 3 || st.desired_generation != 2 || list.len(st.open_permits) != 1 || find_issued_claim(acts4) != None {
+    if st.desired_node != 3 || st.desired_generation != 2 || list.len(st.open_permits) != 1 ||
+        find_issued_claim(acts4) != None {
         fail("Acto mid-move edit broke Rule F1 or dropped open permit")
     }
     // Stale out-of-order edit (gen 1) and duplicate edit (gen 2) must not regress desired state.
@@ -392,10 +410,14 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
         fail("K11 Crash+Restart did not replay open permit 1")
     }
     let h2 = result.unwrap(mock_cas(mut reg, auth1))
-    list.push(mut trace, std.model.Seen(hint: LCasWon, seen: register_model.RegObs(epoch: h2.pair.epoch, attempt: auth1.attempt.lo, permit_attempt: auth1.attempt.lo, class: register_model.CLASS_PERMIT)))
+    list.push(mut trace, std.model.Seen(hint: LCasWon, seen: register_model.RegObs(
+        epoch: h2.pair.epoch, attempt: auth1.attempt.lo, permit_attempt: auth1.attempt.lo,
+        class: register_model.CLASS_PERMIT)))
     let (s9, _) = move_kernel.step(take st, HeadRead(h2))
     st = take s9
-    list.push(mut trace, std.model.Seen(hint: LSettleWon, seen: register_model.RegObs(epoch: h2.pair.epoch, attempt: auth1.attempt.lo, permit_attempt: auth1.attempt.lo, class: register_model.CLASS_PERMIT)))
+    list.push(mut trace, std.model.Seen(hint: LSettleWon, seen: register_model.RegObs(
+        epoch: h2.pair.epoch, attempt: auth1.attempt.lo, permit_attempt: auth1.attempt.lo,
+        class: register_model.CLASS_PERMIT)))
     // Now that permit 1 is settled, reconcile toward desired_node = 3 (gen 2) -> succeeds cleanly.
     let target_node = st.desired_node
     let target_gen = st.desired_generation
@@ -404,12 +426,18 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
     let Some(auth2) = find_issued_claim(acts10) else {
         fail("Acto reconcile to desired node 3 failed after settlement")
     }
-    list.push(mut trace, std.model.Seen(hint: LAuth, seen: register_model.RegObs(epoch: 2, attempt: auth2.attempt.lo, permit_attempt: auth1.attempt.lo, class: register_model.CLASS_PERMIT)))
+    list.push(mut trace, std.model.Seen(hint: LAuth, seen: register_model.RegObs(epoch: 2,
+        attempt: auth2.attempt.lo, permit_attempt: auth1.attempt.lo,
+        class: register_model.CLASS_PERMIT)))
     let h3 = result.unwrap(mock_cas(mut reg, auth2))
-    list.push(mut trace, std.model.Seen(hint: LCasWon, seen: register_model.RegObs(epoch: h3.pair.epoch, attempt: auth2.attempt.lo, permit_attempt: auth2.attempt.lo, class: register_model.CLASS_PERMIT)))
+    list.push(mut trace, std.model.Seen(hint: LCasWon, seen: register_model.RegObs(
+        epoch: h3.pair.epoch, attempt: auth2.attempt.lo, permit_attempt: auth2.attempt.lo,
+        class: register_model.CLASS_PERMIT)))
     let (s11, _) = move_kernel.step(take st, HeadRead(h3))
     st = take s11
-    list.push(mut trace, std.model.Seen(hint: LSettleWon, seen: register_model.RegObs(epoch: h3.pair.epoch, attempt: auth2.attempt.lo, permit_attempt: auth2.attempt.lo, class: register_model.CLASS_PERMIT)))
+    list.push(mut trace, std.model.Seen(hint: LSettleWon, seen: register_model.RegObs(
+        epoch: h3.pair.epoch, attempt: auth2.attempt.lo, permit_attempt: auth2.attempt.lo,
+        class: register_model.CLASS_PERMIT)))
     // Rollback edit (desired_node = 1, gen 3) converges back to node 1 cleanly.
     let (s12, _) = move_kernel.step(take st, DesiredEdit(1, 3))
     let (s13, acts13) = move_kernel.step(take s12, RequestMove(1, 1, 3, 1))
@@ -417,11 +445,17 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
     let Some(auth3) = find_issued_claim(acts13) else {
         fail("Acto rollback edit failed to authorize")
     }
-    list.push(mut trace, std.model.Seen(hint: LAuth, seen: register_model.RegObs(epoch: 3, attempt: auth3.attempt.lo, permit_attempt: auth2.attempt.lo, class: register_model.CLASS_PERMIT)))
+    list.push(mut trace, std.model.Seen(hint: LAuth, seen: register_model.RegObs(epoch: 3,
+        attempt: auth3.attempt.lo, permit_attempt: auth2.attempt.lo,
+        class: register_model.CLASS_PERMIT)))
     let h4 = result.unwrap(mock_cas(mut reg, auth3))
-    list.push(mut trace, std.model.Seen(hint: LCasWon, seen: register_model.RegObs(epoch: h4.pair.epoch, attempt: auth3.attempt.lo, permit_attempt: auth3.attempt.lo, class: register_model.CLASS_PERMIT)))
+    list.push(mut trace, std.model.Seen(hint: LCasWon, seen: register_model.RegObs(
+        epoch: h4.pair.epoch, attempt: auth3.attempt.lo, permit_attempt: auth3.attempt.lo,
+        class: register_model.CLASS_PERMIT)))
     let (s14, _) = move_kernel.step(take st, HeadRead(h4))
-    list.push(mut trace, std.model.Seen(hint: LSettleWon, seen: register_model.RegObs(epoch: h4.pair.epoch, attempt: auth3.attempt.lo, permit_attempt: auth3.attempt.lo, class: register_model.CLASS_PERMIT)))
+    list.push(mut trace, std.model.Seen(hint: LSettleWon, seen: register_model.RegObs(
+        epoch: h4.pair.epoch, attempt: auth3.attempt.lo, permit_attempt: auth3.attempt.lo,
+        class: register_model.CLASS_PERMIT)))
     if s14.incumbent_node != 1 || s14.desired_node != 1 || list.len(s14.open_permits) != 0 {
         fail("Acto rollback did not converge to node 1")
     }
@@ -436,7 +470,9 @@ type Sm1TraceClaim: codec + key {
     class: move_kernel.ClaimClass
 }
 
-type Sm1TraceEvent: codec + key = Sm1AuthPrimary(u64, Sm1TraceClaim) | Sm1AuthRecovery(u64, Sm1TraceClaim) | Sm1SpawnContinue(Sm1TraceClaim) | Sm1ExecCas(Sm1TraceClaim, bool) | Sm1ReadSettle
+type Sm1TraceEvent: codec + key = Sm1AuthPrimary(u64, Sm1TraceClaim) | Sm1AuthRecovery(u64,
+    Sm1TraceClaim) | Sm1SpawnContinue(Sm1TraceClaim) | Sm1ExecCas(Sm1TraceClaim, bool)
+    | Sm1ReadSettle
 
 type Sm1TraceState: codec + key {
     place_id: u64,
@@ -473,66 +509,83 @@ fn sm1_snapshot(reg: MockRegister, st: move_kernel.State) -> Sm1TraceState {
 @test
 fn sim_sm1_trace_export_ndjson_and_itf(out: Stdout) -> Result[(), ()] waits {
     // K9 opt-in check: None capture skips encoding and allocation.
-    let mut disabled: Option[std.sim.trace.Tape[Sm1TraceEvent, move_kernel.Action, Sm1TraceState]] = None
+    let mut disabled: Option[std.sim.trace.Tape[Sm1TraceEvent, move_kernel.Action, Sm1TraceState]] =
+        None
     let no_acts: List[move_kernel.Action] = list.new()
-    let no_claim = Sm1TraceClaim(attempt: 1001, expect: move_kernel.HeadPair(epoch: 1, holder: move_kernel.id16_from_u64(1)), class: Continue)
-    result.unwrap(std.sim.trace.record(mut disabled, Sm1SpawnContinue(no_claim), no_acts, Sm1TraceState(place_id: 1, epoch: 1, holder: move_kernel.id16_from_u64(1), origin_epoch: 1, permit_attempt: 0, incumbent: 1, open_count: 0)))
+    let no_claim = Sm1TraceClaim(attempt: 1001, expect: move_kernel.HeadPair(epoch: 1,
+        holder: move_kernel.id16_from_u64(1)), class: Continue)
+    result.unwrap(std.sim.trace.record(mut disabled, Sm1SpawnContinue(no_claim), no_acts,
+        Sm1TraceState(place_id: 1, epoch: 1, holder: move_kernel.id16_from_u64(1), origin_epoch: 1,
+        permit_attempt: 0, incumbent: 1, open_count: 0)))
     let None = disabled else {
         fail("K9: None capture must remain None")
     }
     let mut reg = mock_register_genesis()
     let mut st = move_kernel.init_state(1, 1, 1, 1, reg.head)
-    let mut capture: Option[std.sim.trace.Tape[Sm1TraceEvent, move_kernel.Action, Sm1TraceState]] = Some(result.unwrap(std.sim.trace.start(3045)))
+    let mut capture: Option[std.sim.trace.Tape[Sm1TraceEvent, move_kernel.Action, Sm1TraceState]] =
+        Some(result.unwrap(std.sim.trace.start(3045)))
     // 1. AuthPrimary(2)
     let (s1, acts1) = move_kernel.step(take st, RequestMove(2, 1, 1, 1))
     st = take s1
     let Some(auth1) = find_issued_claim(acts1) else {
         fail("SM1: missing auth1")
     }
-    result.unwrap(std.sim.trace.record(mut capture, Sm1AuthPrimary(2, sm1_claim(auth1)), acts1, sm1_snapshot(reg, st)))
+    result.unwrap(std.sim.trace.record(mut capture, Sm1AuthPrimary(2, sm1_claim(auth1)), acts1,
+        sm1_snapshot(reg, st)))
     // 2. AuthRecovery(3) sharing expect=(1, 1)
     let (s2, acts2) = move_kernel.step(take st, RequestRecovery(3, 1, 1, 1))
     st = take s2
     let Some(auth2) = find_issued_claim(acts2) else {
         fail("SM1: missing auth2")
     }
-    result.unwrap(std.sim.trace.record(mut capture, Sm1AuthRecovery(3, sm1_claim(auth2)), acts2, sm1_snapshot(reg, st)))
+    result.unwrap(std.sim.trace.record(mut capture, Sm1AuthRecovery(3, sm1_claim(auth2)), acts2,
+        sm1_snapshot(reg, st)))
     // 3. SpawnContinue on incumbent 1 at epoch 1
-    let cont1 = move_kernel.ClaimAuth(expect: Some(reg.head.pair), attempt: move_kernel.id16_from_u64(1001), class: Continue)
-    result.unwrap(std.sim.trace.record(mut capture, Sm1SpawnContinue(sm1_claim(cont1)), no_acts, sm1_snapshot(reg, st)))
+    let cont1 = move_kernel.ClaimAuth(expect: Some(reg.head.pair),
+        attempt: move_kernel.id16_from_u64(1001), class: Continue)
+    result.unwrap(std.sim.trace.record(mut capture, Sm1SpawnContinue(sm1_claim(cont1)), no_acts,
+        sm1_snapshot(reg, st)))
     // 4. ExecCas(auth2 -> wins epoch 2!)
     let _ = result.unwrap(mock_cas(mut reg, auth2))
-    result.unwrap(std.sim.trace.record(mut capture, Sm1ExecCas(sm1_claim(auth2), true), no_acts, sm1_snapshot(reg, st)))
+    result.unwrap(std.sim.trace.record(mut capture, Sm1ExecCas(sm1_claim(auth2), true), no_acts,
+        sm1_snapshot(reg, st)))
     // 5. ExecCas(auth1 -> delayed A->B Superseded!)
     if let Error(_) = mock_cas(mut reg, auth1) {} else {
         fail("SM1: delayed auth1 should be Superseded")
     }
-    result.unwrap(std.sim.trace.record(mut capture, Sm1ExecCas(sm1_claim(auth1), false), no_acts, sm1_snapshot(reg, st)))
+    result.unwrap(std.sim.trace.record(mut capture, Sm1ExecCas(sm1_claim(auth1), false), no_acts,
+        sm1_snapshot(reg, st)))
     // 6. ExecCas(cont1 -> in-flight janitor Superseded!)
     if let Error(_) = mock_cas(mut reg, cont1) {} else {
         fail("SM1: janitor cont1 should be Superseded")
     }
-    result.unwrap(std.sim.trace.record(mut capture, Sm1ExecCas(sm1_claim(cont1), false), no_acts, sm1_snapshot(reg, st)))
+    result.unwrap(std.sim.trace.record(mut capture, Sm1ExecCas(sm1_claim(cont1), false), no_acts,
+        sm1_snapshot(reg, st)))
     // 7. ReadSettle via HeadRead -> settles incumbent=3, open_permits=0
     let (s3, acts3) = move_kernel.step(take st, HeadRead(reg.head))
     st = take s3
     result.unwrap(std.sim.trace.record(mut capture, Sm1ReadSettle, acts3, sm1_snapshot(reg, st)))
     // 8-9. Post-move Continue restart on C (epoch 3, preserving permit_attempt=2)
-    let cont2 = move_kernel.ClaimAuth(expect: Some(reg.head.pair), attempt: move_kernel.id16_from_u64(1002), class: Continue)
-    result.unwrap(std.sim.trace.record(mut capture, Sm1SpawnContinue(sm1_claim(cont2)), no_acts, sm1_snapshot(reg, st)))
+    let cont2 = move_kernel.ClaimAuth(expect: Some(reg.head.pair),
+        attempt: move_kernel.id16_from_u64(1002), class: Continue)
+    result.unwrap(std.sim.trace.record(mut capture, Sm1SpawnContinue(sm1_claim(cont2)), no_acts,
+        sm1_snapshot(reg, st)))
     let h3 = result.unwrap(mock_cas(mut reg, cont2))
     let (s4, acts4) = move_kernel.step(take st, LocalRestartObserved(3, 2, h3))
     st = take s4
-    result.unwrap(std.sim.trace.record(mut capture, Sm1ExecCas(sm1_claim(cont2), true), acts4, sm1_snapshot(reg, st)))
+    result.unwrap(std.sim.trace.record(mut capture, Sm1ExecCas(sm1_claim(cont2), true), acts4,
+        sm1_snapshot(reg, st)))
     // 10-12. Second move 3 -> 1 at epoch 3 -> epoch 4 + ReadSettle
     let (s5, acts5) = move_kernel.step(take st, RequestMove(1, 2, 2, 1))
     st = take s5
     let Some(auth3) = find_issued_claim(acts5) else {
         fail("SM1: missing auth3")
     }
-    result.unwrap(std.sim.trace.record(mut capture, Sm1AuthPrimary(1, sm1_claim(auth3)), acts5, sm1_snapshot(reg, st)))
+    result.unwrap(std.sim.trace.record(mut capture, Sm1AuthPrimary(1, sm1_claim(auth3)), acts5,
+        sm1_snapshot(reg, st)))
     let _ = result.unwrap(mock_cas(mut reg, auth3))
-    result.unwrap(std.sim.trace.record(mut capture, Sm1ExecCas(sm1_claim(auth3), true), no_acts, sm1_snapshot(reg, st)))
+    result.unwrap(std.sim.trace.record(mut capture, Sm1ExecCas(sm1_claim(auth3), true), no_acts,
+        sm1_snapshot(reg, st)))
     let (s6, acts6) = move_kernel.step(take st, HeadRead(reg.head))
     st = take s6
     result.unwrap(std.sim.trace.record(mut capture, Sm1ReadSettle, acts6, sm1_snapshot(reg, st)))
@@ -588,9 +641,12 @@ fn sim_sm1_trace_export_ndjson_and_itf(out: Stdout) -> Result[(), ()] waits {
         }
     }
     // Verify lossless >2^53 integer export (9007199254740993 = 2^53 + 1) in both NDJSON and ITF.
-    let mut hi_cap: Option[std.sim.trace.Tape[Sm1TraceEvent, move_kernel.Action, Sm1TraceState]] = Some(result.unwrap(std.sim.trace.start(9007199254740993)))
+    let mut hi_cap: Option[std.sim.trace.Tape[Sm1TraceEvent, move_kernel.Action, Sm1TraceState]] =
+        Some(result.unwrap(std.sim.trace.start(9007199254740993)))
     let hi_holder = move_kernel.Id16(lo: 9007199254740993, hi: 18446744073709551615)
-    result.unwrap(std.sim.trace.record(mut hi_cap, Sm1ReadSettle, no_acts, Sm1TraceState(place_id: 1, epoch: 9007199254740993, holder: hi_holder, origin_epoch: 9007199254740993, permit_attempt: 9007199254740993, incumbent: 1, open_count: 0)))
+    result.unwrap(std.sim.trace.record(mut hi_cap, Sm1ReadSettle, no_acts, Sm1TraceState(
+        place_id: 1, epoch: 9007199254740993, holder: hi_holder, origin_epoch: 9007199254740993,
+        permit_attempt: 9007199254740993, incumbent: 1, open_count: 0)))
     let Some(hi_tape) = hi_cap else {
         fail("SM1 hi_tape missing")
     }
@@ -604,7 +660,8 @@ fn sim_sm1_trace_export_ndjson_and_itf(out: Stdout) -> Result[(), ()] waits {
         let Some(h_v) = std.json.pointer(nd_doc, "/state/holder/hi") else {
             fail("SM1 NDJSON u64::MAX holder missing")
         }
-        if std.json.as_u64(ep_v) != Some(9007199254740993) || std.json.as_u64(h_v) != Some(18446744073709551615) {
+        if std.json.as_u64(ep_v) != Some(9007199254740993) || std.json.as_u64(h_v) != Some(
+            18446744073709551615) {
             fail("SM1 NDJSON lost precision on >2^53 integer")
         }
         let itf_doc = result.unwrap(std.json.parse(r_hi, hi_itf))

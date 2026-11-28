@@ -5,7 +5,8 @@ pub opaque type BrowserOrigin: shareable + send {
 
 pub fn browser_origin(value: String) -> Result[BrowserOrigin, Error] {
     let uri = std.uri.parse(value) ?=> |_| Rejected
-    if !std.string.starts_with(value, "https://") || uri.host == None || uri.path.start != uri.path.end || uri.userinfo != None || uri.query != None || uri.fragment != None {
+    if !std.string.starts_with(value, "https://") || uri.host == None || uri.path.start !=
+        uri.path.end || uri.userinfo != None || uri.query != None || uri.fragment != None {
         return Error(Rejected)
     }
     Ok(BrowserOrigin(text: clone(value)))
@@ -20,10 +21,13 @@ fn one_field(req: std.http.Request, name: Bytes, expected: Bytes) -> bool {
 
 /// Check ambient credentials before dispatch. A long-lived GET uses check_stream.
 pub fn check_request(req: std.http.Request, origin: BrowserOrigin) -> Result[(), Error] {
-    request_policy(std.http.method(req), std.http.field(req, b"cookie") != None, std.http.field(req, b"upgrade") != None, one_field(req, b"origin", string.as_bytes(origin.text)), one_field(req, b"sec-fetch-site", b"same-origin"))
+    request_policy(std.http.method(req), std.http.field(req, b"cookie") != None, std.http.field(req,
+        b"upgrade") != None, one_field(req, b"origin", string.as_bytes(origin.text)), one_field(req,
+        b"sec-fetch-site", b"same-origin"))
 }
 
-fn request_policy(method: Bytes, cookie: bool, upgrade: bool, origin_matches: bool, same_site: bool) -> Result[(), Error] {
+fn request_policy(method: Bytes, cookie: bool, upgrade: bool, origin_matches: bool,
+    same_site: bool) -> Result[(), Error] {
     if !cookie || (!upgrade && (method == b"GET" || method == b"HEAD" || method == b"OPTIONS")) {
         return Ok(())
     }
@@ -35,10 +39,13 @@ fn request_policy(method: Bytes, cookie: bool, upgrade: bool, origin_matches: bo
 
 /// A cookie that opens a long-lived response requires same-origin evidence.
 pub fn check_stream(req: std.http.Request, origin: BrowserOrigin) -> Result[(), Error] {
-    stream_policy(std.http.method(req), std.http.field(req, b"cookie") != None, std.http.field(req, b"upgrade") != None, std.http.field(req, b"origin") != None, one_field(req, b"origin", string.as_bytes(origin.text)), one_field(req, b"sec-fetch-site", b"same-origin"))
+    stream_policy(std.http.method(req), std.http.field(req, b"cookie") != None, std.http.field(req,
+        b"upgrade") != None, std.http.field(req, b"origin") != None, one_field(req, b"origin",
+        string.as_bytes(origin.text)), one_field(req, b"sec-fetch-site", b"same-origin"))
 }
 
-fn stream_policy(method: Bytes, cookie: bool, upgrade: bool, has_origin: bool, origin_matches: bool, same_site: bool) -> Result[(), Error] {
+fn stream_policy(method: Bytes, cookie: bool, upgrade: bool, has_origin: bool, origin_matches: bool,
+    same_site: bool) -> Result[(), Error] {
     // Browsers omit Origin on a same-origin fetch GET. An upgrade or mutation
     // always requires it, and a supplied Origin must match exactly.
     let browser_get = method == b"GET" && !upgrade && !has_origin

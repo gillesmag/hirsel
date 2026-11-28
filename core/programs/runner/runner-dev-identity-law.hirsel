@@ -7,20 +7,25 @@ fn dev_vector_bytes(byte: u8) -> Bytes {
 }
 
 fn dev_vector_description(which: u64) -> Describe {
-    let entry_shape = Described(kind: Query, identity: b"example/query", args: b"request", result: b"answer")
+    let entry_shape = Described(kind: Query, identity: b"example/query", args: b"request",
+        result: b"answer")
     let mut schemas: List[SlotSchema] = list.new()
-    list.push(mut schemas, SlotSchema(name: "rows", kind: Table(), key: b"key", key_json: b"json", value: if which == 3u64 {
+    list.push(mut schemas, SlotSchema(name: "rows", kind: Table(), key: b"key", key_json: b"json",
+        value: if which == 3u64 {
         b"u32"
     } else {
         b"u64"
     }))
     let mut exported: List[Exported] = list.new()
-    list.push(mut exported, Exported(described: take entry_shape, args_fp: 11u64, result_fp: 23u64, revision: dev_vector_bytes(3u8), slots: take schemas, value: b"value schema"))
+    list.push(mut exported, Exported(described: take entry_shape, args_fp: 11u64, result_fp: 23u64,
+        revision: dev_vector_bytes(3u8), slots: take schemas, value: b"value schema"))
     let route = HttpBinding(op: "read", method: Get, path: if which == 2u64 {
         "/changed"
     } else {
         "/read"
-    }, entry: b"example/query", fields: list.new(), mode: Read, ok_status: 200u16, error_status: 422u16, body_max: 0u64, arg_max: 4096u64, deadline_ms: 1000u64, steps: DEFAULT_STEPS)
+    }, entry: b"example/query", fields: list.new(), mode: Read, ok_status: 200u16,
+        error_status: 422u16, body_max: 0u64, arg_max: 4096u64, deadline_ms: 1000u64,
+        steps: DEFAULT_STEPS)
     let mut bindings: List[HttpDescribe] = list.new()
     list.push(mut bindings, HttpDescribe(binding: take route, defaults: list.new()))
     let (image, target) = if which == 4u64 {
@@ -32,7 +37,8 @@ fn dev_vector_description(which: u64) -> Describe {
         8388608u64
     } else {
         16777216u64
-    }, revision: dev_vector_bytes(7u8), exported: take exported, tables: list.new(), bindings: take bindings)
+    }, revision: dev_vector_bytes(7u8), exported: take exported, tables: list.new(),
+        bindings: take bindings)
 }
 
 @test

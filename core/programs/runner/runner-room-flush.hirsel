@@ -12,7 +12,8 @@ fn relay_peer_id(relay: RoomRelay, peer: RoomPeer) -> u32 {
     }
 }
 
-fn room_diff(relay: RoomRelay, peers: List[Option[RoomPeer]], member: RoomMember, position: u64) -> RoomDiff {
+fn room_diff(relay: RoomRelay, peers: List[Option[RoomPeer]], member: RoomMember, position: u64) ->
+    RoomDiff {
     let previous = member.told[position]
     if let Some(peer) = peers[position] {
         if let Some(seat) = room_desk_slot(relay, peer.session, peer.seat) {
@@ -27,7 +28,8 @@ fn room_diff(relay: RoomRelay, peers: List[Option[RoomPeer]], member: RoomMember
             } else {
                 8u64
             }
-            return RoomDiff(peer: current, joined_bytes: join_size, state_bytes: current_size, left: previous != 0u32 && previous != current)
+            return RoomDiff(peer: current, joined_bytes: join_size, state_bytes: current_size,
+                left: previous != 0u32 && previous != current)
         }
     }
     RoomDiff(peer: 0u32, joined_bytes: 0u64, state_bytes: 0u64, left: previous != 0u32)
@@ -41,7 +43,8 @@ fn room_diff_size(diff: RoomDiff) -> u64 {
     }
 }
 
-fn room_head_message(relay: RoomRelay, peers: List[Option[RoomPeer]], member: RoomMember, mut ring: RoomRing, mut lost: u32) -> Option[(u64, RingMessage)] {
+fn room_head_message(relay: RoomRelay, peers: List[Option[RoomPeer]], member: RoomMember,
+    mut ring: RoomRing, mut lost: u32) -> Option[(u64, RingMessage)] {
     let mut at = 0u64
     while at < ring.used {
         let entry = room_ring_message(ring, at)
@@ -76,7 +79,9 @@ type RoomPartSlots {
 
 // Reserve the head message and its sender's diff before visiting other slots.
 // The roster buffer holds the new peer id for each selected slot, or None.
-fn reserve_room_part(relay: RoomRelay, peers: List[Option[RoomPeer]], member: RoomMember, room_bytes: u64, head: Option[RingMessage], mut selected: List[Option[u32]]) -> Option[RoomPartSlots] {
+fn reserve_room_part(relay: RoomRelay, peers: List[Option[RoomPeer]], member: RoomMember,
+    room_bytes: u64, head: Option[RingMessage], mut selected: List[Option[u32]]) -> Option[
+    RoomPartSlots] {
     let you_bytes = if member.complete && member.peer != 0u32 {
         4u64
     } else {
@@ -122,7 +127,8 @@ fn reserve_room_part(relay: RoomRelay, peers: List[Option[RoomPeer]], member: Ro
     Some(plan)
 }
 
-fn room_write_joins(relay: RoomRelay, peers: List[Option[RoomPeer]], member: RoomMember, selected: List[Option[u32]], mut out: Bytes) {
+fn room_write_joins(relay: RoomRelay, peers: List[Option[RoomPeer]], member: RoomMember,
+    selected: List[Option[u32]], mut out: Bytes) {
     let count_at = list.len(out)
     std.codec.put_u32(0u32, mut out)
     let mut count = 0u32
@@ -149,7 +155,8 @@ fn room_write_joins(relay: RoomRelay, peers: List[Option[RoomPeer]], member: Roo
     list.set_word_le(mut out, count_at, count)
 }
 
-fn room_write_states(relay: RoomRelay, peers: List[Option[RoomPeer]], selected: List[Option[u32]], mut out: Bytes) {
+fn room_write_states(relay: RoomRelay, peers: List[Option[RoomPeer]], selected: List[Option[u32]],
+    mut out: Bytes) {
     let count_at = list.len(out)
     std.codec.put_u32(0u32, mut out)
     let mut count = 0u32
@@ -193,7 +200,9 @@ fn room_write_left(member: RoomMember, selected: List[Option[u32]], mut out: Byt
     list.set_word_le(mut out, count_at, count)
 }
 
-fn room_write_messages(relay: RoomRelay, peers: List[Option[RoomPeer]], member: RoomMember, selected: List[Option[u32]], mut ring: RoomRing, mut out: Bytes, mut available: u64, mut dropped: u32) {
+fn room_write_messages(relay: RoomRelay, peers: List[Option[RoomPeer]], member: RoomMember,
+    selected: List[Option[u32]], mut ring: RoomRing, mut out: Bytes, mut available: u64,
+    mut dropped: u32) {
     let count_at = list.len(out)
     std.codec.put_u32(0u32, mut out)
     let mut count = 0u32
@@ -202,13 +211,15 @@ fn room_write_messages(relay: RoomRelay, peers: List[Option[RoomPeer]], member: 
         let entry = room_ring_message(ring, at)
         let len: u64 = int.widen(entry.len)
         let next = at + ROOM_RING_HEADER + len
-        if !entry.consumed && entry.room_slot == member.room_slot && entry.recv_adm == member.admission {
+        if !entry.consumed && entry.room_slot == member.room_slot && entry.recv_adm ==
+            member.admission {
             let sender: u64 = int.widen(entry.from_slot)
             let current = match peers[sender] {
                 Some(peer) => relay_peer_id(relay, peer),
                 None => 0u32
             }
-            let seen = member.told[sender] == entry.from_peer || selected[sender] == Some(entry.from_peer)
+            let seen = member.told[sender] == entry.from_peer || selected[sender] == Some(
+                entry.from_peer)
             if seen {
                 let width = 9u64 + len
                 if width > available {
@@ -230,9 +241,11 @@ fn room_write_messages(relay: RoomRelay, peers: List[Option[RoomPeer]], member: 
 
 type RoomFlushResult = NoPart | BufferFull(u32) | FullPart | DataPart(RoomPartSlots)
 
-fn room_flush_part(relay: RoomRelay, seat: RoomSeat, room_index: Option[u64], mut ring: RoomRing, mut live: RoomLiveBuffer, mut selected: List[Option[u32]]) -> RoomFlushResult {
+fn room_flush_part(relay: RoomRelay, seat: RoomSeat, room_index: Option[u64], mut ring: RoomRing,
+    mut live: RoomLiveBuffer, mut selected: List[Option[u32]]) -> RoomFlushResult {
     let member = view seat.member
-    let identity = RoomPartIdentity(sub: member.sub, instance: member.grant.instance, member_epoch: member.grant.member_epoch, admission: member.admission)
+    let identity = RoomPartIdentity(sub: member.sub, instance: member.grant.instance,
+        member_epoch: member.grant.member_epoch, admission: member.admission)
     if room_denied(member.grant.grant) {
         return NoPart
     }
@@ -250,7 +263,8 @@ fn room_flush_part(relay: RoomRelay, seat: RoomSeat, room_index: Option[u64], mu
     let peers = view roster.peers
     let mut gap = member.gap
     let head = room_head_message(relay, peers, member, mut ring, mut gap)
-    if !member.complete && member.lost == 0u32 && gap == 0u32 && room_no_head(head) && !list.contains(member.changed, ROOM_STATE_PENDING) {
+    if !member.complete && member.lost == 0u32 && gap == 0u32 && room_no_head(head) &&
+        !list.contains(member.changed, ROOM_STATE_PENDING) {
         return NoPart
     }
     let message: Option[RingMessage] = if member.state_turn {
@@ -261,7 +275,8 @@ fn room_flush_part(relay: RoomRelay, seat: RoomSeat, room_index: Option[u64], mu
             None => None
         }
     }
-    let Some(plan) = reserve_room_part(relay, peers, member, room_live_available(live), message, mut selected) else {
+    let Some(plan) = reserve_room_part(relay, peers, member, room_live_available(live), message,
+        mut selected) else {
         return BufferFull(gap)
     }
     if member.state_turn && plan.blocked_state {
@@ -287,10 +302,12 @@ fn room_flush_part(relay: RoomRelay, seat: RoomSeat, room_index: Option[u64], mu
             None
         }
         // Every roster change marks its slot. An unblocked plan includes every pending slot.
-        room_part_start(mut out, member.sub, member.complete, you, roster.incarnation, roster.revision, !plan.blocked_state)
+        room_part_start(mut out, member.sub, member.complete, you, roster.incarnation,
+            roster.revision, !plan.blocked_state)
         room_write_joins(relay, peers, member, selected, mut out)
         room_write_states(relay, peers, selected, mut out)
-        room_write_messages(relay, peers, member, selected, mut ring, mut out, mut room_to_send, mut gap)
+        room_write_messages(relay, peers, member, selected, mut ring, mut out, mut room_to_send,
+            mut gap)
         room_write_left(member, selected, mut out)
         room_part_end(mut out, gap, member.lost, false)
     })
@@ -331,7 +348,8 @@ fn room_no_head(head: Option[(u64, RingMessage)]) -> bool {
     }
 }
 
-fn reconcile_room_senders(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession, position: u8) -> Option[u64] {
+fn reconcile_room_senders(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession,
+    position: u8) -> Option[u64] {
     let room_index = {
         let member = room_desk_slot(relay, id, position)?
         find_room(relay.rooms, member.key)?
@@ -345,7 +363,8 @@ fn reconcile_room_senders(mut relay: RoomRelay, rounds: Latest[RoundAt], id: Roo
 }
 
 fn room_desk_flush(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession) {
-    let Some(start_pos) = map.update(mut relay.desks, id, scoped fn(mut desk: Box[RoomDesk]) -> u64 {
+    let Some(start_pos) = map.update(mut relay.desks, id, scoped fn(mut desk: Box[RoomDesk]) ->
+        u64 {
         if list.len(desk.free) == 0u64 {
             return ROOMS_PER_SESSION
         }
@@ -377,7 +396,8 @@ fn room_desk_flush(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSessio
         let result = {
             let seat = room_desk_slot(relay, id, int.narrow(current))
             match seat {
-                Some(member) => room_flush_part(relay, member, room_index, mut ring, mut live, mut selected),
+                Some(member) => room_flush_part(relay, member, room_index, mut ring, mut live,
+                    mut selected),
                 None => NoPart
             }
         }

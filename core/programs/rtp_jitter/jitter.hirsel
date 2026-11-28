@@ -50,7 +50,9 @@ pub fn new(config: Config) -> Jitter {
     if config.window == 0 || config.window > 32768 {
         fail("rtp_jitter window must be 1 to 32768 packets")
     }
-    Jitter(config: config, started: false, fixed: false, since: 0, floor: 0, highest: 0, slots: list.new(), head: 0, prev: None, gap_lo: 0, gap_hi: 0, ts_started: false, ts_high: 0, needs_key: true, requested: false)
+    Jitter(config: config, started: false, fixed: false, since: 0, floor: 0, highest: 0,
+        slots: list.new(), head: 0, prev: None, gap_lo: 0, gap_hi: 0, ts_started: false, ts_high: 0,
+        needs_key: true, requested: false)
 }
 
 fn video(j: Jitter) -> bool {
@@ -96,7 +98,8 @@ pub fn window_bytes(window: u64, packet: u64) -> u64 {
     int.saturating_add(slots_bytes, int.saturating_mul(window, payload_bytes))
 }
 
-pub fn push(mut j: Jitter, seq: u16, ts: u32, marker: bool, take payload: Bytes, now_us: u64, mut out: List[Event]) {
+pub fn push(mut j: Jitter, seq: u16, ts: u32, marker: bool, take payload: Bytes, now_us: u64,
+    mut out: List[Event]) {
     if !j.started {
         j.started = true
         j.since = now_us
@@ -162,7 +165,8 @@ fn lower(mut j: Jitter, index: u64) {
 }
 
 fn released(j: Jitter, index: u64, since: u64, now_us: u64, finishing: bool) -> bool {
-    finishing || j.highest - index >= j.config.window || int.saturating_sub(now_us, since) >= j.config.max_wait_us
+    finishing || j.highest - index >= j.config.window || int.saturating_sub(now_us, since) >=
+        j.config.max_wait_us
 }
 
 fn pop(mut j: Jitter, n: u64) {
@@ -275,7 +279,8 @@ fn run(j: Jitter, ts: u32, now_us: u64, finishing: bool) -> Option[Run] {
 fn advance(mut j: Jitter, now_us: u64, finishing: bool, mut out: List[Event]) {
     loop {
         if !j.fixed {
-            if finishing || j.highest + 1 - j.floor >= j.config.window || int.saturating_sub(now_us, j.since) >= j.config.max_wait_us {
+            if finishing || j.highest + 1 - j.floor >= j.config.window || int.saturating_sub(now_us,
+                j.since) >= j.config.max_wait_us {
                 j.fixed = true
             } else {
                 break

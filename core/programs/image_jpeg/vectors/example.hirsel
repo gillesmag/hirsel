@@ -1,5 +1,6 @@
 @test
-fn decode_rgb_strips(f: Foreign[image_jpeg.Jpeg], fixtures: Dir) -> Result[(), image_jpeg.Error] waits {
+fn decode_rgb_strips(f: Foreign[image_jpeg.Jpeg], fixtures: Dir) -> Result[(),
+    image_jpeg.Error] waits {
     let input = load(fixtures, "baseline.jpg")
     let budget = limits(131072)
     let header = result.unwrap(image_core.image.probe(input, budget))

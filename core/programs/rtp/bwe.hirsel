@@ -127,14 +127,20 @@ fn ms_of_us(us: i64) -> f64 {
 /// The heap bytes `bwe` reserves beyond the `Bwe` value (RTC-10 `room_cost`): the
 /// delay trend's points and the loss estimator's observation window.
 pub fn bwe_heap() -> u64 {
-    option.unwrap(charge.seq(bytes[Point], WINDOW + 1)) + option.unwrap(charge.seq(bytes[Observation], OBSERVATION_SLOTS))
+    option.unwrap(charge.seq(bytes[Point], WINDOW + 1)) + option.unwrap(charge.seq(
+        bytes[Observation], OBSERVATION_SLOTS))
 }
 
 pub fn bwe(c: Config) -> Bwe {
     let min: f64 = float.from_int(c.min_bps)
     let max: f64 = float.from_int(c.max_bps)
     let start: f64 = float.from_int(c.start_bps)
-    Bwe(min: min, max: max, origin: None, current: None, previous: None, seen: 0, accumulated: 0.0, smoothed: 0.0, zero: None, points: list.with_capacity(WINDOW + 1), gamma: 12.5, trend: 0.0, over: None, stamped: None, usage: Normal, window: list.new(), state: Increase, a: clamp(start, min, max), changed: None, rtt: None, avg: None, var: 0.4, loss: loss_bwe(int.narrow(c.min_bps), int.narrow(c.max_bps), int.narrow(order.min(order.max(c.start_bps, c.min_bps), c.max_bps))), first: None, next_id: 0, probing: None, members: list.new())
+    Bwe(min: min, max: max, origin: None, current: None, previous: None, seen: 0, accumulated: 0.0,
+        smoothed: 0.0, zero: None, points: list.with_capacity(WINDOW + 1), gamma: 12.5, trend: 0.0,
+        over: None, stamped: None, usage: Normal, window: list.new(), state: Increase, a: clamp(
+        start, min, max), changed: None, rtt: None, avg: None, var: 0.4, loss: loss_bwe(int.narrow(
+        c.min_bps), int.narrow(c.max_bps), int.narrow(order.min(order.max(c.start_bps, c.min_bps),
+        c.max_bps))), first: None, next_id: 0, probing: None, members: list.new())
 }
 
 // The delay estimate as whole bit/s.
@@ -220,7 +226,8 @@ fn group(mut b: Bwe, sent_ns: u64, at: i64) {
     }
     let send: i64 = int.narrow(((sent_ns - origin) / 1000 + 500) / 1000)
     let Some(g) = b.current else {
-        b.current = Some(Group(first_send: send, first_arrival: at, last_send: send, last_arrival: at))
+        b.current = Some(Group(first_send: send, first_arrival: at, last_send: send,
+            last_arrival: at))
         return
     }
     if send < g.first_send {
@@ -228,9 +235,11 @@ fn group(mut b: Bwe, sent_ns: u64, at: i64) {
     }
     let send_delta = send - g.last_send
     let arrival_delta = at - g.last_arrival
-    let joins = send_delta == 0 || (arrival_delta - send_delta * 1000 < 0 && arrival_delta <= 5000 && at - g.first_arrival < 100000) || send - g.first_send <= 5
+    let joins = send_delta == 0 || (arrival_delta - send_delta * 1000 < 0 && arrival_delta <=
+        5000 && at - g.first_arrival < 100000) || send - g.first_send <= 5
     if joins {
-        b.current = Some(Group(first_send: g.first_send, first_arrival: g.first_arrival, last_send: if send > g.last_send {
+        b.current = Some(Group(first_send: g.first_send, first_arrival: g.first_arrival,
+            last_send: if send > g.last_send {
             send
         } else {
             g.last_send
@@ -243,7 +252,8 @@ fn group(mut b: Bwe, sent_ns: u64, at: i64) {
     }
     if let Some(prev) = b.previous {
         let s: f64 = float.from_int(g.last_send - prev.last_send)
-        delta(mut b, s, ms_of_us(g.last_arrival - prev.last_arrival), g.last_arrival, g.last_arrival)
+        delta(mut b, s, ms_of_us(g.last_arrival - prev.last_arrival), g.last_arrival,
+            g.last_arrival)
     }
     b.previous = Some(g)
     b.current = Some(Group(first_send: send, first_arrival: at, last_send: send, last_arrival: at))
@@ -593,7 +603,8 @@ pub fn probe_sent(mut b: Bwe, id: u32, index: u64) {
     if n == list.capacity(b.members) {
         return
     }
-    list.push(mut b.members, Member(index: index, reported: false, sent_ns: 0, size: 0, arrived: None))
+    list.push(mut b.members, Member(index: index, reported: false, sent_ns: 0, size: 0,
+        arrived: None))
 }
 
 // Record feedback for an outstanding cluster's member: members are sorted by
@@ -612,7 +623,8 @@ fn member(mut b: Bwe, a: twcc.Acked) {
                 Some(at) => Some(at),
                 None => a.arrived_us,
             }
-            b.members[mid] = Member(index: m.index, reported: true, sent_ns: a.sent_ns, size: a.size, arrived: arrived)
+            b.members[mid] = Member(index: m.index, reported: true, sent_ns: a.sent_ns,
+                size: a.size, arrived: arrived)
             return
         }
         if m.index < a.index {

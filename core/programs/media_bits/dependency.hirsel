@@ -1,5 +1,6 @@
 // AV1 RTP payload format Appendix A.8. The input is the RTP extension value.
-pub type Error = Truncated | InvalidStructure | MissingStructure | UnknownTemplate | ExtensionTooLong
+pub type Error = Truncated | InvalidStructure | MissingStructure | UnknownTemplate
+    | ExtensionTooLong
 
 pub type Resolution {
     width: u64,
@@ -30,8 +31,10 @@ pub opaque type Structure {
 }
 
 pub fn empty() -> Structure {
-    let template = Template(spatial: 0, temporal: 0, indications: 0, refs_start: 0, refs_end: 0, chains:[0; 4])
-    Structure(offset: 0, targets: 0, count: 0, chain_count: 0, active: 0, templates:[template; 64], protectors:[0; 32], resolutions:[None; 4], refs:[0; 408])
+    let template = Template(spatial: 0, temporal: 0, indications: 0, refs_start: 0, refs_end: 0,
+        chains: [0; 4])
+    Structure(offset: 0, targets: 0, count: 0, chain_count: 0, active: 0, templates: [template; 64],
+        protectors: [0; 32], resolutions: [None; 4], refs: [0; 408])
 }
 
 pub opaque type References = TemplateRefs(u64, u64) | CustomRefs(u64) | NoRefs
@@ -200,7 +203,8 @@ fn read_structure(data: Bytes, mut at: u64) -> Result[Structure, Error] {
     structure.chain_count = nonsymmetric(data, mut at, structure.targets + 1)?
     if structure.chain_count > 0 {
         for index in 0u64 .. structure.targets {
-            structure.protectors[index] = int.narrow(nonsymmetric(data, mut at, structure.chain_count)?)
+            structure.protectors[index] = int.narrow(nonsymmetric(data, mut at,
+                structure.chain_count)?)
         }
         for index in 0u64 .. structure.count {
             structure.templates[index].chains = chain_diffs(data, mut at, structure.chain_count, 4)?
@@ -227,7 +231,8 @@ fn custom_reference(data: Bytes, mut at: u64) -> Result[Option[u64], Error] {
 }
 
 // Iterate frame differences with the same input and structure used by parse.
-pub fn next_reference(data: Bytes, structure: View[Structure], mut cursor: References) -> Result[Option[u64], Error] {
+pub fn next_reference(data: Bytes, structure: View[Structure], mut cursor: References) -> Result[
+    Option[u64], Error] {
     match cursor {
         TemplateRefs(start, end) => {
             if start == end {
@@ -251,7 +256,8 @@ pub fn next_reference(data: Bytes, structure: View[Structure], mut cursor: Refer
     }
 }
 
-fn read_frame(data: Bytes, structure: View[Structure], header: u8, flags: u8, mut at: u64) -> Result[Frame, Error] {
+fn read_frame(data: Bytes, structure: View[Structure], header: u8, flags: u8, mut at: u64) ->
+    Result[Frame, Error] {
     if structure.count == 0 {
         return Error(MissingStructure)
     }
@@ -286,7 +292,11 @@ fn read_frame(data: Bytes, structure: View[Structure], header: u8, flags: u8, mu
     // Appendix A.8.3 requires receivers to ignore zero_padding.
     let spatial: u64 = int.widen(template.spatial)
     let number: u16 = list.word_be(data, 1)
-    Ok(Frame(first: (header & 128) != 0, last: (header & 64) != 0, template_id: id, number: number, spatial: template.spatial, temporal: template.temporal, resolution: structure.resolutions[spatial], active_targets: active, decode_target_count: structure.targets, indications: dtis, references: refs, chain_count: structure.chain_count, chains: chains))
+    Ok(Frame(first: (header & 128) != 0, last: (header & 64) != 0, template_id: id, number: number,
+        spatial: template.spatial, temporal: template.temporal,
+        resolution: structure.resolutions[spatial], active_targets: active,
+        decode_target_count: structure.targets, indications: dtis, references: refs,
+        chain_count: structure.chain_count, chains: chains))
 }
 
 // A successful new structure or active-target update affects later descriptors.

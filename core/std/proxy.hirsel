@@ -3,7 +3,8 @@ pub type Header {
     destination: Addr
 }
 
-pub type Refusal = Untrusted | Missing | Malformed | Local | Family | TooLong | Silent | Ended | Failed(NetError)
+pub type Refusal = Untrusted | Missing | Malformed | Local | Family | TooLong | Silent | Ended
+    | Failed(NetError)
 
 pub type Step = Need(u64) | Done(Header, u64)
 
@@ -21,7 +22,8 @@ const fixed_size: u64 = 16
 
 /// Checks the trusted prefixes and the byte limit for required PROXY v2 headers.
 /// Use DEFAULT_HEADER_MAX and DEFAULT_HEADER_MS for the standard limits.
-pub fn config(trusted: List[ingress_policy.Prefix], header_max: u64, header_ms: u64) -> Result[Config, ()] {
+pub fn config(trusted: List[ingress_policy.Prefix], header_max: u64, header_ms: u64) -> Result[
+    Config, ()] {
     let count = list.len(trusted)
     if count == 0 || header_max < 28 || header_max > 65551 {
         return Error(())
@@ -34,7 +36,8 @@ pub fn config(trusted: List[ingress_policy.Prefix], header_max: u64, header_ms: 
 /// Reads the required PROXY v2 header from an accepted plain TCP socket.
 /// Checks the peer before reading and closes the socket on every refusal.
 /// Waits under one deadline from accepted_ns. Allocates the header buffer.
-pub fn accept(take s: Socket, peer: Addr, c: Config, time: Clock, accepted_ns: u64) -> Result[(Socket, Header), Refusal] waits {
+pub fn accept(take s: Socket, peer: Addr, c: Config, time: Clock, accepted_ns: u64) -> Result[(
+    Socket, Header), Refusal] waits {
     if !ingress_policy.trusted(peer.ip, c.trusted) {
         return Error(Untrusted)
     }
@@ -132,8 +135,10 @@ pub fn step(b: Bytes, header_max: u64) -> Result[Step, Refusal] {
         let destination = Addr(ip: V4(list.word_be(b, 20)), port: list.word_be(b, 26))
         Header(source: source, destination: destination)
     } else {
-        let source = Addr(ip: V6(list.word_be(b, 16), list.word_be(b, 24)), port: list.word_be(b, 48))
-        let destination = Addr(ip: V6(list.word_be(b, 32), list.word_be(b, 40)), port: list.word_be(b, 50))
+        let source = Addr(ip: V6(list.word_be(b, 16), list.word_be(b, 24)), port: list.word_be(b,
+            48))
+        let destination = Addr(ip: V6(list.word_be(b, 32), list.word_be(b, 40)), port: list.word_be(
+            b, 50))
         Header(source: source, destination: destination)
     }
     Ok(Done(header, end))

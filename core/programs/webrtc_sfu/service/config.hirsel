@@ -20,7 +20,10 @@ pub type Config {
     relay_sockets: webrtc_sfu.signal.RelaySocketPlan
 }
 
-pub type ConfigError = UnknownFlag(String) | MissingValue(String) | InvalidAddress(String) | InvalidInteger(String, ParseError) | RequiredPositive(String) | UnitCount | OwnerLimit | MediaPorts | MediaAddress | RepairWindow | DtlsTransport | RelaySockets | MediaBudget(unit: u16, need: u64, available: u64)
+pub type ConfigError = UnknownFlag(String) | MissingValue(String) | InvalidAddress(String)
+    | InvalidInteger(String, ParseError) | RequiredPositive(String) | UnitCount | OwnerLimit
+    | MediaPorts | MediaAddress | RepairWindow | DtlsTransport | RelaySockets | MediaBudget(
+    unit: u16, need: u64, available: u64)
 
 type Settings {
     listen: Addr,
@@ -61,7 +64,12 @@ fn parsed[T](name: String, take r: Result[T, ParseError]) -> Result[T, ConfigErr
 /// flag wins. All values must parse and the resulting room, media and relay plans must fit.
 pub fn parse(a: Args) -> Result[Config, ConfigError] {
     let dtls_defaults = webrtc_sfu.peer.DTLS_DEFAULT
-    let mut s = Settings(listen: Addr(ip: V4(0x7f000001u32), port: 7800u16), media: Addr(ip: V4(0x7f000001u32), port: 7810u16), units: 2u16, turn: Addr(ip: V4(0x7f000001u32), port: 3478u16), rooms: 0u32, participants: 0u16, unit_bytes: 0u64, down_tracks: 0u16, dtls_mtu: dtls_defaults.mtu, dtls_message_bytes: dtls_defaults.max_message, repair_pps: webrtc_sfu.peer.DEFAULT_REPAIR.packets_per_second, relay_allocations: 0u16, audio_forward: 0u8, seconds: 0u64)
+    let mut s = Settings(listen: Addr(ip: V4(0x7f000001u32), port: 7800u16), media: Addr(ip: V4(
+        0x7f000001u32), port: 7810u16), units: 2u16, turn: Addr(ip: V4(0x7f000001u32),
+        port: 3478u16), rooms: 0u32, participants: 0u16, unit_bytes: 0u64, down_tracks: 0u16,
+        dtls_mtu: dtls_defaults.mtu, dtls_message_bytes: dtls_defaults.max_message,
+        repair_pps: webrtc_sfu.peer.DEFAULT_REPAIR.packets_per_second, relay_allocations: 0u16,
+        audio_forward: 0u8, seconds: 0u64)
     let mut i = 0u64
     while i < args.len(a) {
         let name = option.unwrap(args.get(a, i))
@@ -128,7 +136,8 @@ fn plan(s: Settings) -> Result[Config, ConfigError] {
     let rooms: u64 = int.widen(s.rooms)
     let participants: u64 = int.widen(s.participants)
     let owners = rooms * (2u64 * participants + 1u64)
-    let Some(relay_bytes) = runner.room_relay_bytes(owners, int.widen(s.rooms), WIRE_PEERS, ROOM_ARG_BYTES) else {
+    let Some(relay_bytes) = runner.room_relay_bytes(owners, int.widen(s.rooms), WIRE_PEERS,
+        ROOM_ARG_BYTES) else {
         return Error(OwnerLimit)
     }
     let Some(last) = int.checked_add(s.media.port, s.units - 1u16) else {
@@ -147,38 +156,51 @@ fn plan(s: Settings) -> Result[Config, ConfigError] {
         return Error(DtlsTransport)
     }
     let queues = webrtc_sfu.units.media_queues(pool_limits.sessions)
-    let Some(relay_sockets) = webrtc_sfu.signal.relay_socket_plan(s.relay_allocations, queues.datagram_bytes, s.repair_pps) else {
+    let Some(relay_sockets) = webrtc_sfu.signal.relay_socket_plan(s.relay_allocations,
+        queues.datagram_bytes, s.repair_pps) else {
         return Error(RelaySockets)
     }
     check_media_budget(s, limits, session, pool_limits, queues)?
-    Ok(Config(listen: s.listen, media_ip, media_lo: s.media.port, media_hi: last, turn: s.turn, seconds: s.seconds, owners, relay_bytes, limits, session, pool: pool_limits, queues, relay_sockets))
+    Ok(Config(listen: s.listen, media_ip, media_lo: s.media.port, media_hi: last, turn: s.turn,
+        seconds: s.seconds, owners, relay_bytes, limits, session, pool: pool_limits, queues,
+        relay_sockets))
 }
 
-fn media_plan(s: Settings, repair: webrtc_sfu.peer.RepairProfile, repair_slots: u32) -> (webrtc_sfu.router.RoomLimits, webrtc_sfu.peer.PeerLimits, webrtc_sfu.signal.PoolLimits) {
+fn media_plan(s: Settings, repair: webrtc_sfu.peer.RepairProfile, repair_slots: u32) -> (
+    webrtc_sfu.router.RoomLimits, webrtc_sfu.peer.PeerLimits, webrtc_sfu.signal.PoolLimits) {
     let tracks: u32 = int.widen(s.down_tracks)
     let ids = int.saturating_mul(s.participants, 4u16)
-    let limits = webrtc_sfu.router.RoomLimits(participants: s.participants, ids: ids, publications: 8, down_tracks: tracks, audio_forward: s.audio_forward, pause_delay_ms: 1000, pause: false)
+    let limits = webrtc_sfu.router.RoomLimits(participants: s.participants, ids: ids,
+        publications: 8, down_tracks: tracks, audio_forward: s.audio_forward, pause_delay_ms: 1000,
+        pause: false)
     let mut transport = webrtc_sfu.peer.DTLS_DEFAULT
     transport.mtu = s.dtls_mtu
     transport.max_message = s.dtls_message_bytes
     let packets: u64 = int.widen(repair_slots)
     let rtx_bytes = packets * webrtc_sfu.peer.SLOT
-    let session = webrtc_sfu.peer.PeerLimits(sections: 16, down_tracks: s.down_tracks, rtx_bytes: rtx_bytes, pacer_packets: 256, start_bps: 300000, dtls_transport: transport, repair_profile: repair)
+    let session = webrtc_sfu.peer.PeerLimits(sections: 16, down_tracks: s.down_tracks,
+        rtx_bytes: rtx_bytes, pacer_packets: 256, start_bps: 300000, dtls_transport: transport,
+        repair_profile: repair)
     let units: u32 = int.widen(s.units)
     let participants: u32 = int.widen(s.participants)
     let sessions = (s.rooms * participants + units - 1) / units
-    let pool = webrtc_sfu.signal.PoolLimits(units: s.units, unit_bytes: s.unit_bytes, rooms: s.rooms, sessions: sessions, inflight: webrtc_sfu.signal.INFLIGHT, media_take: 1024, room_pps: 100000, open_pps: None)
+    let pool = webrtc_sfu.signal.PoolLimits(units: s.units, unit_bytes: s.unit_bytes,
+        rooms: s.rooms, sessions: sessions, inflight: webrtc_sfu.signal.INFLIGHT, media_take: 1024,
+        room_pps: 100000, open_pps: None)
     (limits, session, pool)
 }
 
-fn check_media_budget(s: Settings, limits: webrtc_sfu.router.RoomLimits, session: webrtc_sfu.peer.PeerLimits, pool: webrtc_sfu.signal.PoolLimits, queues: webrtc_sfu.units.MediaQueues) -> Result[(), ConfigError] {
+fn check_media_budget(s: Settings, limits: webrtc_sfu.router.RoomLimits,
+    session: webrtc_sfu.peer.PeerLimits, pool: webrtc_sfu.signal.PoolLimits,
+    queues: webrtc_sfu.units.MediaQueues) -> Result[(), ConfigError] {
     let cost = webrtc_sfu.signal.room_cost(limits, session)
     let sessions = int.saturating_mul(cost.per_session, int.widen(pool.sessions))
     let mut per_session = sessions
     if s.units > 1 {
         let count: u64 = int.widen(pool.sessions)
         let remote_tracks = count * int.widen(s.down_tracks)
-        per_session = int.saturating_add(per_session, int.saturating_mul(cost.per_remote, remote_tracks))
+        per_session = int.saturating_add(per_session, int.saturating_mul(cost.per_remote,
+            remote_tracks))
     }
     for k in 0u16 .. s.units {
         let share = if k == 0 {
@@ -196,7 +218,8 @@ fn check_media_budget(s: Settings, limits: webrtc_sfu.router.RoomLimits, session
     Ok(())
 }
 
-const USAGE: String = "usage: service --rooms N --participants N --unit-bytes N --down-tracks N --relay-allocations N [--listen IP:PORT] [--media IP:PORT] [--units N] [--turn IP:PORT] [--dtls-mtu N] [--dtls-message-bytes N] [--repair-pps N] [--audio-forward N] [--seconds N]"
+const USAGE: String =
+    "usage: service --rooms N --participants N --unit-bytes N --down-tracks N --relay-allocations N [--listen IP:PORT] [--media IP:PORT] [--units N] [--turn IP:PORT] [--dtls-mtu N] [--dtls-message-bytes N] [--repair-pps N] [--audio-forward N] [--seconds N]"
 
 /// Preserves the command's startup diagnostics for each typed refusal.
 pub fn message(e: ConfigError) -> String {

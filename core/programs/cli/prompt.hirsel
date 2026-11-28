@@ -4,7 +4,8 @@ pub opaque type PromptInput {
     lines: std.io.Lines
 }
 
-pub type PromptError = PromptUnavailable | PromptRead(std.io.Error) | PromptWrite(WriteError) | PromptSecret(stdin.SecretReadError)
+pub type PromptError = PromptUnavailable | PromptRead(std.io.Error) | PromptWrite(WriteError)
+    | PromptSecret(stdin.SecretReadError)
 
 /// Prepare a reader to reuse for successive prompts. Buffered input stays in the reader.
 pub fn prompt_input(i: Stdin, max_bytes: u64) -> PromptInput {
@@ -26,7 +27,8 @@ fn prompt_text(err: Stderr, message: String) -> Result[(), PromptError] waits {
 
 /// Write a sanitized prompt on stderr and read one UTF-8 line without its ending.
 /// Returns None at EOF and PromptUnavailable when input is disabled or stdin is a pipe.
-pub fn prompt_line(mut reader: PromptInput, err: Stderr, message: String, no_input: bool) -> Result[Option[String], PromptError] waits {
+pub fn prompt_line(mut reader: PromptInput, err: Stderr, message: String, no_input: bool) -> Result[
+    Option[String], PromptError] waits {
     if !can_prompt(reader.input, no_input) {
         return Error(PromptUnavailable)
     }
@@ -42,7 +44,8 @@ pub fn prompt_line(mut reader: PromptInput, err: Stderr, message: String, no_inp
 /// Write a sanitized prompt on stderr and read one line from the terminal with echo off,
 /// as a Secret with policy `uses`. Returns None at EOF and PromptUnavailable when input
 /// is disabled or stdin is a pipe. The line goes to the host, never to program memory.
-pub fn prompt_secret(i: Stdin, err: Stderr, message: String, uses: String, no_input: bool) -> Result[Option[Secret], PromptError] waits {
+pub fn prompt_secret(i: Stdin, err: Stderr, message: String, uses: String, no_input: bool) ->
+    Result[Option[Secret], PromptError] waits {
     if !can_prompt(i, no_input) {
         return Error(PromptUnavailable)
     }
@@ -57,7 +60,8 @@ pub fn prompt_secret(i: Stdin, err: Stderr, message: String, uses: String, no_in
 
 /// With --yes, return true without prompting. Without a terminal or with --no-input,
 /// return false. Read y/yes case-insensitively. Any other answer or EOF counts as no.
-pub fn confirm(mut reader: PromptInput, err: Stderr, question: String, assume_yes: bool, no_input: bool) -> Result[bool, PromptError] waits {
+pub fn confirm(mut reader: PromptInput, err: Stderr, question: String, assume_yes: bool,
+    no_input: bool) -> Result[bool, PromptError] waits {
     if assume_yes {
         return Ok(true)
     }

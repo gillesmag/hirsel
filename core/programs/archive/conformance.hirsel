@@ -18,7 +18,8 @@ fn written_tar(reverse: bool) -> Bytes waits {
         list.push(mut members, take long)
     }
     let mut output: Bytes = list.new()
-    let size = result.unwrap(tar.write(members, limits.defaults(), scoped fn(index: u64, at: u64, n: u64) -> Result[Bytes, limits.Error] {
+    let size = result.unwrap(tar.write(members, limits.defaults(), scoped fn(index: u64, at: u64,
+        n: u64) -> Result[Bytes, limits.Error] {
         let data: Bytes = if (index == 0) != reverse {
             fixture_text()
         } else {
@@ -39,7 +40,8 @@ fn written_zip(wide: bool) -> Bytes waits {
     list.push(mut files, zip.Input(name: b"d.txt", method: Deflate, body: fixture_text()))
     list.push(mut files, zip.Input(name: b"z.txt", method: Zstd, body: fixture_text()))
     let mut output: Bytes = list.new()
-    let size = result.unwrap(zip.write(files, limits.defaults(), wide, scoped fn(chunk: Bytes) -> Result[(), limits.Error] {
+    let size = result.unwrap(zip.write(files, limits.defaults(), wide, scoped fn(chunk: Bytes) ->
+        Result[(), limits.Error] {
         list.append(mut output, chunk)
         Ok(())
     }))
@@ -54,7 +56,8 @@ fn check(ok: bool, message: String) {
 }
 
 fn range(data: Bytes, at: u64, n: u64) -> Result[Bytes, limits.Error] {
-    check(at <= list.len(data) && n <= list.len(data) - at, "reader requested a range past end of input")
+    check(at <= list.len(data) && n <= list.len(data) - at,
+        "reader requested a range past end of input")
     Ok(clone(list.slice(data, at, at + n)))
 }
 
@@ -62,14 +65,16 @@ fn read_tar(data: Bytes, name: Bytes, expected: Bytes, seconds: i64, nanos: u32)
     let mut count = 0u64
     let mut cursor = 0u64
     let mut received: Bytes = list.new()
-    result.unwrap(tar.read(list.len(data), limits.defaults(), 0, scoped fn(at: u64, n: u64) -> Result[Bytes, limits.Error] {
+    result.unwrap(tar.read(list.len(data), limits.defaults(), 0, scoped fn(at: u64, n: u64) ->
+        Result[Bytes, limits.Error] {
         check(at == cursor, "TAR source requests must be contiguous")
         cursor += n
         range(data, at, n)
     }, scoped fn(event: tar.Event) -> Result[(), limits.Error] {
         match event {
             TarEntry(member) => {
-                check(member.name == name && member.kind == Regular && member.size == list.len(expected), "TAR member")
+                check(member.name == name && member.kind == Regular && member.size == list.len(
+                    expected), "TAR member")
                 check(member.mtime.seconds == seconds && member.mtime.nanos == nanos, "TAR mtime")
                 check(member.uid == 0 && member.gid == 0, "TAR ownership")
                 count += 1
@@ -106,7 +111,8 @@ fn read_zip(data: Bytes, expected: List[Expected], forward: bool, depth: u64) wa
                 }
                 check(count < list.len(expected), "extra ZIP member")
                 let row = view expected[count]
-                check(member.name == row.name && member.kind == Regular && member.size == list.len(row.body), "ZIP member")
+                check(member.name == row.name && member.kind == Regular && member.size == list.len(
+                    row.body), "ZIP member")
                 count += 1
             },
             ZipData(chunk) => {
@@ -124,11 +130,13 @@ fn read_zip(data: Bytes, expected: List[Expected], forward: bool, depth: u64) wa
     } else {
         result.unwrap(zip.read(size, caps, depth, read, receive))
     }
-    check(count == list.len(expected) && count > 0 && received == expected[count - 1].body, "ZIP final body")
+    check(count == list.len(expected) && count > 0 && received == expected[count - 1].body,
+        "ZIP final body")
 }
 
 fn zip_result(data: Bytes, caps: limits.Limits, depth: u64) -> Result[(), limits.Error] waits {
-    zip.read(list.len(data), caps, depth, scoped fn(at: u64, n: u64) -> Result[Bytes, limits.Error] {
+    zip.read(list.len(data), caps, depth, scoped fn(at: u64, n: u64) -> Result[Bytes,
+        limits.Error] {
         range(data, at, n)
     }, scoped fn(_event: zip.Event) -> Result[(), limits.Error] {
         Ok(())
@@ -136,12 +144,14 @@ fn zip_result(data: Bytes, caps: limits.Limits, depth: u64) -> Result[(), limits
 }
 
 fn refusals(inflated: Bytes, nested: Bytes) waits {
-    let names: Inline[Bytes, 8] =[b"../leaf", b"a/../leaf", b"/leaf", b"C:leaf", b"a\\..\\leaf", b"nul\x00byte", b"//server/share", b"a/.. /leaf"]
+    let names: Inline[Bytes, 8] =[b"../leaf", b"a/../leaf", b"/leaf", b"C:leaf", b"a\\..\\leaf",
+        b"nul\x00byte", b"//server/share", b"a/.. /leaf"]
     for name in names {
         check(limits.path(name, 32) == Error(UnsafePath), "unsafe archive path")
     }
     check(limits.link(b"../elsewhere", 32) == Error(UnsafeLink), "unsafe archive link")
-    check(limits.record_start(31, 32, 40) == Error(Overlap), "local record overlaps its predecessor")
+    check(limits.record_start(31, 32, 40) == Error(Overlap),
+        "local record overlaps its predecessor")
     check(limits.record_start(40, 32, 40) == Error(Overlap), "local record overlaps directory")
     check(limits.record_start(32, 32, 40) == Ok(()), "adjacent local records")
     let mut caps = limits.defaults()
@@ -169,7 +179,8 @@ fn refusals(inflated: Bytes, nested: Bytes) waits {
     let mut is_inner = false
     caps = limits.defaults()
     caps.depth = 1
-    result.unwrap(zip.read(list.len(nested), caps, 0, scoped fn(at: u64, n: u64) -> Result[Bytes, limits.Error] {
+    result.unwrap(zip.read(list.len(nested), caps, 0, scoped fn(at: u64, n: u64) -> Result[Bytes,
+        limits.Error] {
         range(nested, at, n)
     }, scoped fn(event: zip.Event) -> Result[(), limits.Error] {
         match event {
@@ -184,7 +195,8 @@ fn refusals(inflated: Bytes, nested: Bytes) waits {
         }
         Ok(())
     }))
-    check(list.len(inner) == 124 && zip_result(inner, caps, 1) == Error(DepthLimit), "nested ZIP depth limit")
+    check(list.len(inner) == 124 && zip_result(inner, caps, 1) == Error(DepthLimit),
+        "nested ZIP depth limit")
     result.unwrap(zip_result(inner, limits.defaults(), 1))
     let mut corrupt = local_zip()
     corrupt[list.len(corrupt) - 1] ^= 1
@@ -228,9 +240,11 @@ fn archive_conformance() -> Result[(), ()] waits {
     let narrow = written_zip(false)
     read_zip(wide, expected, false, 0)
     read_zip(narrow, expected, false, 0)
-    check(wide == python_checked_zip64() && narrow == python_checked_zip32(), "Python ZIP extraction fixture")
+    check(wide == python_checked_zip64() && narrow == python_checked_zip32(),
+        "Python ZIP extraction fixture")
     let ordered = written_tar(false)
-    check(ordered == written_tar(true) && ordered == python_checked_tar(), "reproducible TAR and Python extraction fixture")
+    check(ordered == written_tar(true) && ordered == python_checked_tar(),
+        "reproducible TAR and Python extraction fixture")
     refusals(info, nested_zip())
     Ok(())
 }

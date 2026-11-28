@@ -160,7 +160,8 @@ fn unity_matrix(mut out: Bytes) {
 // header and codec configuration, with data_reference_index 1.
 pub fn write_init(mut out: Bytes, track: Track, sample_entry: Bytes) -> Result[(), Error] {
     let n = list.len(sample_entry)
-    if n > 0xffffffff - 1024 || n < 16 || track.id == 0 || track.id == 0xffffffff || track.timescale == 0 {
+    if n > 0xffffffff - 1024 || n < 16 || track.id == 0 || track.id == 0xffffffff ||
+        track.timescale == 0 {
         return Error(InvalidTrack)
     }
     let entry = read_box(sample_entry, 0, n, true)?
@@ -270,7 +271,8 @@ pub fn write_init(mut out: Bytes, track: Track, sample_entry: Bytes) -> Result[(
 
 // Emit moof and the mdat box header. Follow it with the caller's sample bytes
 // in list order. No payload is read or copied by this function.
-pub fn write_fragment(mut out: Bytes, track_id: u32, sequence: u32, decode_time: u64, samples: List[Sample]) -> Result[(), Error] {
+pub fn write_fragment(mut out: Bytes, track_id: u32, sequence: u32, decode_time: u64, samples: List[
+    Sample]) -> Result[(), Error] {
     let count = list.len(samples)
     if track_id == 0 || count == 0 || count > (0x7fffffff - 108) / 16 {
         return Error(InvalidFragment)
@@ -412,7 +414,8 @@ fn decode_time_box(input: Bytes, b: BoxHeader) -> Result[u64, Error] {
     Error(InvalidFragment)
 }
 
-fn run(input: Bytes, b: BoxHeader, moof_at: u64, mdat: BoxHeader, mut offset: u64, mut track: FragmentTrack, sample: scoped fn(Timing, Bytes)) -> Result[(), Error] {
+fn run(input: Bytes, b: BoxHeader, moof_at: u64, mdat: BoxHeader, mut offset: u64,
+    mut track: FragmentTrack, sample: scoped fn(Timing, Bytes)) -> Result[(), Error] {
     if b.next - b.body < 8 {
         return Error(InvalidFragment)
     }
@@ -492,7 +495,9 @@ fn run(input: Bytes, b: BoxHeader, moof_at: u64, mdat: BoxHeader, mut offset: u6
             return Error(InvalidFragment)
         }
         let end_sample = offset + size
-        sample(Timing(track: track.id, decode_time: track.decode_time, duration: duration, flags: sample_flags, composition_offset: composition_offset), list.slice(input, offset, end_sample))
+        sample(Timing(track: track.id, decode_time: track.decode_time, duration: duration,
+            flags: sample_flags, composition_offset: composition_offset), list.slice(input, offset,
+            end_sample))
         offset = end_sample
         track.decode_time = time_after
     }
@@ -502,7 +507,8 @@ fn run(input: Bytes, b: BoxHeader, moof_at: u64, mdat: BoxHeader, mut offset: u6
 // Demux a single-traf movie fragment followed by its mdat. Defaults are the
 // values of the track's trex. Each callback loans one verified byte range.
 // A later malformed run may return an error after earlier samples were emitted.
-pub fn read_fragment(input: Bytes, at: u64, eof: bool, defaults: Defaults, sample: scoped fn(Timing, Bytes)) -> Result[u64, Error] {
+pub fn read_fragment(input: Bytes, at: u64, eof: bool, defaults: Defaults, sample: scoped fn(Timing,
+    Bytes)) -> Result[u64, Error] {
     let limit = list.len(input)
     let moof = read_box(input, at, limit, eof)?
     if moof.kind != MOOF {
@@ -531,7 +537,8 @@ pub fn read_fragment(input: Bytes, at: u64, eof: bool, defaults: Defaults, sampl
     Ok(mdat.next)
 }
 
-fn demux_track(input: Bytes, traf: BoxHeader, moof_at: u64, mdat: BoxHeader, defaults: Defaults, sample: scoped fn(Timing, Bytes)) -> Result[(), Error] {
+fn demux_track(input: Bytes, traf: BoxHeader, moof_at: u64, mdat: BoxHeader, defaults: Defaults,
+    sample: scoped fn(Timing, Bytes)) -> Result[(), Error] {
     let first = read_box(input, traf.body, traf.next, true)?
     if first.kind != TFHD {
         return Error(InvalidFragment)

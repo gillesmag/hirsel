@@ -62,7 +62,8 @@ pub fn decode_xml(mut out: String, data: String) -> Result[(), Error] {
             if begin_at >= list.len(octets) {
                 return Error(Fatal(Malformed))
             }
-            let scalar = match int.parse_uint(string.slice(name, begin_at, list.len(octets)), radix) {
+            let scalar = match int.parse_uint(string.slice(name, begin_at, list.len(octets)),
+                radix) {
                 Ok(n) => n,
                 Error(_) => return Error(Fatal(Malformed)),
             }

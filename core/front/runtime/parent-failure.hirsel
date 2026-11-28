@@ -1,5 +1,8 @@
 // FAIL-8/CONC-8: parent failure cancels a sleeping child and delivers Failed.
-type Pair:send { tasks: Tasks, clock: Clock }
+type Pair: send {
+    tasks: Tasks,
+    clock: Clock
+}
 
 fn sleeper(take c: Clock) waits {
     host.sleep_until(c, 18446744073709551615u64)
@@ -16,7 +19,11 @@ fn parent(take x: Pair) waits {
 pub fn main(tasks: Tasks, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
     let mut h = task.spawn(tasks, bytes 16384, Pair(tasks: tasks, clock: clock), parent)
     match task.join(take h) {
-        Error(Failed(take causes)) => { let _ = take causes; result.unwrap(stdout.write(out, "F")); Ok(()) },
+        Error(Failed(take causes)) => {
+            let _ = take causes;
+            result.unwrap(stdout.write(out, "F"));
+            Ok(())
+        },
         _ => Error(Exit(status: 8))
     }
 }

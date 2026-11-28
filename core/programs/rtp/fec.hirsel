@@ -31,7 +31,8 @@ pub opaque type Group {
 pub fn group() -> Result[Group, Capacity] {
     let mut body: Bytes = list.new()
     list.try_reserve(mut body, LONGEST)?
-    Ok(Group(ssrc: 0, base: 0, mask: 0, count: 0, size: 0, head: 0, length: 0, ts: 0, last: 0, body: take body))
+    Ok(Group(ssrc: 0, base: 0, mask: 0, count: 0, size: 0, head: 0, length: 0, ts: 0, last: 0,
+        body: take body))
 }
 
 /// The heap bytes `group` reserves beyond the `Group` value (RTC-10 `room_cost`).

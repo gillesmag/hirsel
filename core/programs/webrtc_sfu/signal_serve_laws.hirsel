@@ -1,14 +1,17 @@
 // ---- The S7 service end to end (RTC-8 over the runner's room relay) ----
 // The service (`signal.serve_pool` with one room, two units on loopback) and a browser's signaling, both
 // `runner.room_client[signal.Signal]` sessions of one room in a running place.
-fn sfu_admit(tx: store.Tx, unused: (), author: runner.Caller, take argument: ()) -> Result[runner.Answer[runner.Grant], Capacity] {
+fn sfu_admit(tx: store.Tx, unused: (), author: runner.Caller, take argument: ()) -> Result[
+    runner.Answer[runner.Grant], Capacity] {
     Ok(runner.Answer(value: Join, covers: runner.covers()))
 }
 
 fn sfu_room(mut reg: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
     let state: std.codec.Codec[List[Bytes]] = std.codec.of()
     let message: std.codec.Codec[signal.Signal] = std.codec.of()
-    runner.room(mut reg, code.describe(sfu_admit), runner.slots(), state, message, runner.RoomBounds(peers: 9u32, state: runner.STATE_MAX, message: runner.MESSAGE_MAX), 4096u64, 1024u64, runner.DEFAULT_STEPS)
+    runner.room(mut reg, code.describe(sfu_admit), runner.slots(), state, message,
+        runner.RoomBounds(peers: 9u32, state: runner.STATE_MAX, message: runner.MESSAGE_MAX),
+        4096u64, 1024u64, runner.DEFAULT_STEPS)
 }
 
 fn sfu_schema(mut d: store.Declare) -> Result[(), store.Error] {
@@ -19,12 +22,20 @@ fn sfu_place(c: Clock, random: Random, tasks: Tasks, net: Net) -> runner.PlaceCo
     let mut config = runner.wire_defaults(262144u64)
     config.n_pool = 33554432u64
     config.n_relay = 4194304u64
-    runner.PlaceConfig(backing: Memory, sizes: store.derived_sizes(), selection: Current(0u64), place: code.describe(sfu_room), n_place: 1048576u64, on_migrate: None, schema: code.describe(sfu_schema), session: config, max_sessions: 4u64, proxies: list.new(), n_publisher: 4194304u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net, tasks, clock: c, random, stop: runner.Stop(lag_ms: 1u64, grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None)
+    runner.PlaceConfig(backing: Memory, sizes: store.derived_sizes(), selection: Current(0u64),
+        place: code.describe(sfu_room), n_place: 1048576u64, on_migrate: None,
+        schema: code.describe(sfu_schema), session: config, max_sessions: 4u64, proxies: list.new(),
+        n_publisher: 4194304u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net, tasks,
+        clock: c, random, stop: runner.Stop(lag_ms: 1u64, grace_ms: 1000u64), wire: None,
+        grants: None, triggers: None, idle: None)
 }
 
-fn sfu_dial(tasks: Tasks, net: Net, c: Clock, random: Random, address: Addr) -> runner.room_client.Dial {
+fn sfu_dial(tasks: Tasks, net: Net, c: Clock, random: Random, address: Addr) ->
+    runner.room_client.Dial {
     let keys = result.unwrap(runner.fixture.entry_keys(code.describe(sfu_room)))
-    runner.room_client.Dial(tasks, net, address, clock: c, random, keys, token: None, socket: runner.wire_defaults(262144u64).socket, entry: 0u32, arg: list.new(), within_ms: 5000u64, idle_ms: 3000u64)
+    runner.room_client.Dial(tasks, net, address, clock: c, random, keys, token: None,
+        socket: runner.wire_defaults(262144u64).socket, entry: 0u32, arg: list.new(),
+        within_ms: 5000u64, idle_ms: 3000u64)
 }
 
 type Browser: send {
@@ -39,8 +50,10 @@ type Browser: send {
 // The browser joins, offers to the room once the service is in it, and returns the
 // answer's SDP text.
 fn browse(take b: Browser) -> Option[Bytes] waits {
-    let Browser(tasks: tasks, net: net, clock: clock, random: random, address: address, until: until) = take b
-    let entry: Result[runner.room_client.Room[signal.Signal], runner.room_client.RoomError] = runner.room_client.join(sfu_dial(tasks, net, clock, random, address))
+    let Browser(tasks: tasks, net: net, clock: clock, random: random, address: address,
+        until: until) = take b
+    let entry: Result[runner.room_client.Room[signal.Signal], runner.room_client.RoomError] =
+        runner.room_client.join(sfu_dial(tasks, net, clock, random, address))
     let mut room = match take entry {
         Ok(take r) => take r,
         Error(_) => return None,
@@ -56,7 +69,8 @@ fn browse(take b: Browser) -> Option[Bytes] waits {
         }
         let m = runner.room_client.member(room)
         if !offered && m.you != None && list.len(m.roster.peers) >= 2 {
-            let _ = runner.room_client.send(mut room, ToRoom(Offer(1, unit_offer(2, b"96", b"97", b"1", b"3"))))
+            let _ = runner.room_client.send(mut room, ToRoom(Offer(1, unit_offer(2, b"96", b"97",
+                b"1", b"3"))))
             offered = true
         }
         for take e in replace(mut into, list.new()) {
@@ -142,12 +156,14 @@ fn bridge_order(take work: BridgeOrders) -> bool waits {
 /// SHA-256 fingerprint other than zero, and one host candidate on 127.0.0.1 at a
 /// nonzero port: a bound unit's, since the binds ask port 0.
 @test
-fn service_answers_over_the_room(c: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), u64] waits {
+fn service_answers_over_the_room(c: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
+    u64] waits {
     let running = runner.fixture.start(sfu_place(c, random, tasks, net), 5000u64) ?=> |_| 1u64
     let address = option.unwrap(runner.fixture.status(running).addr)
     let start = host.mono_ns(c)
     let until = start + 4000 * MS
-    let browser = task.spawn(tasks, bytes 16777216, Browser(tasks: tasks, net: net, clock: c, random: random, address: address, until: until), browse)
+    let browser = task.spawn(tasks, bytes 16777216, Browser(tasks: tasks, net: net, clock: c,
+        random: random, address: address, until: until), browse)
     let embed = signal.Embed(wrap: fn(take s: signal.Signal) -> signal.Signal {
         take s
     }, unwrap: fn(take s: signal.Signal) -> Option[signal.Signal] {
@@ -158,16 +174,33 @@ fn service_answers_over_the_room(c: Clock, random: Random, tasks: Tasks, net: Ne
     let mut binds: List[Addr] = list.new()
     list.push(mut binds, loopback(0))
     list.push(mut binds, loopback(0))
-    let (order_to, orders): (Sender[signal.PoolOrder[signal.Signal]], Receiver[signal.PoolOrder[signal.Signal]]) = channel.new(1u64)
-    let (reports, reported): (Sender[signal.PoolReport], Receiver[signal.PoolReport]) = channel.new(16u64)
-    let _ = channel.send(order_to, Open(name: signal.room_name(b"room"), dial: sfu_dial(tasks, net, c, random, address), limits: revoke_limits(), embed: take embed))
-    let limits = signal.PoolLimits(units: 2, unit_bytes: 67108864, rooms: 1, sessions: 8, inflight: 1, media_take: 1024, room_pps: 100000, open_pps: None)
+    let (order_to, orders): (Sender[signal.PoolOrder[signal.Signal]], Receiver[signal.PoolOrder[
+        signal.Signal]]) = channel.new(1u64)
+    let (reports, reported): (Sender[signal.PoolReport], Receiver[signal.PoolReport]) = channel.new(
+        16u64)
+    let _ = channel.send(order_to, Open(name: signal.room_name(b"room"), dial: sfu_dial(tasks, net,
+        c, random, address), limits: revoke_limits(), embed: take embed))
+    let limits = signal.PoolLimits(units: 2, unit_bytes: 67108864, rooms: 1, sessions: 8,
+        inflight: 1, media_take: 1024, room_pps: 100000, open_pps: None)
     let (take key, take certificate) = signal.unit_certificate(random, c) ?=> |_| 7u64
     let (take ckey, take ccert) = signal.unit_certificate(random, c) ?=> |_| 7u64
-    let bridge_link = bridge.BridgeLink(bind: loopback(0), config: bridge.BridgeConfig(unit: 2, window: 16, max_wait_us: 5000, max_frame_bytes: 512, mode: StreamsAndDatagrams), endpoint: m12_ep_cfg(), certificate: take certificate, key: take key, algorithm: P256, web_origin: None, moq: m12_moq_limits(), links: 4, authority: "sfu.bridge", path: "/room", transport_bytes: 8388608)
-    let cascade_link = cascade.CascadeLink(bind: loopback(0), unit: 3, node: cascade.node_id(b"pool-casc"), limits: cascade.default_link_limits(), certificate: take ccert, key: take ckey, algorithm: P256, cert_pins: list.new(), max_connections: 4, transport_bytes: 8388608)
-    let bridge_orders = task.spawn(tasks, bytes 1048576, BridgeOrders(clock: c, until: until, orders: take order_to, reports: take reported), bridge_order)
-    let pool = signal.Pool(tasks: tasks, net: net, clock: c, random: random, binds: binds, policy: sdp.default_policy(), session: peer.PeerLimits(sections: 8, down_tracks: 4, rtx_bytes: 1048576, pacer_packets: 64, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR), limits: limits, timing: signal.DEFAULT_TIMING, queues: units.DEFAULT_MEDIA_QUEUES, orders: take orders, reports: take reports, until: until, relay: None, bridge: Some(take bridge_link), cascade: Some(take cascade_link))
+    let bridge_link = bridge.BridgeLink(bind: loopback(0), config: bridge.BridgeConfig(unit: 2,
+        window: 16, max_wait_us: 5000, max_frame_bytes: 512, mode: StreamsAndDatagrams),
+        endpoint: m12_ep_cfg(), certificate: take certificate, key: take key, algorithm: P256,
+        web_origin: None, moq: m12_moq_limits(), links: 4, authority: "sfu.bridge", path: "/room",
+        transport_bytes: 8388608)
+    let cascade_link = cascade.CascadeLink(bind: loopback(0), unit: 3, node: cascade.node_id(
+        b"pool-casc"), limits: cascade.default_link_limits(), certificate: take ccert,
+        key: take ckey, algorithm: P256, cert_pins: list.new(), max_connections: 4,
+        transport_bytes: 8388608)
+    let bridge_orders = task.spawn(tasks, bytes 1048576, BridgeOrders(clock: c, until: until,
+        orders: take order_to, reports: take reported), bridge_order)
+    let pool = signal.Pool(tasks: tasks, net: net, clock: c, random: random, binds: binds,
+        policy: sdp.default_policy(), session: peer.PeerLimits(sections: 8, down_tracks: 4,
+        rtx_bytes: 1048576, pacer_packets: 64, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT,
+        repair_profile: peer.DEFAULT_REPAIR), limits: limits, timing: signal.DEFAULT_TIMING,
+        queues: units.DEFAULT_MEDIA_QUEUES, orders: take orders, reports: take reports,
+        until: until, relay: None, bridge: Some(take bridge_link), cascade: Some(take cascade_link))
     let served = signal.serve_pool(take pool)
     let answer = result.unwrap(task.join(take browser))
     let bridge_ok = result.unwrap(task.join(take bridge_orders))
@@ -194,7 +227,8 @@ fn service_answers_over_the_room(c: Clock, random: Random, tasks: Tasks, net: Ne
     }
     // "1 1 udp 2130706431 127.0.0.1 <port> typ host"
     let words = sdp_words(d.candidates[0])
-    if list.len(words) != 8 || !same(words[4], b"127.0.0.1") || same(words[5], b"0") || !same(words[7], b"host") {
+    if list.len(words) != 8 || !same(words[4], b"127.0.0.1") || same(words[5], b"0") || !same(
+        words[7], b"host") {
         return Error(6u64)
     }
     Ok(())

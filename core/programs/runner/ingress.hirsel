@@ -13,7 +13,8 @@ pub fn caller(_seed: (), supplied: Bytes) -> Result[runner.BoundCaller, runner.B
     for i in 0u64 .. 16u64 {
         list.push(mut subject, digest[i])
     }
-    Ok(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject), expires_at_ms: None))
+    Ok(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
+        expires_at_ms: None))
 }
 
 pub fn binding() -> runner.Wire[()] {
@@ -22,7 +23,8 @@ pub fn binding() -> runner.Wire[()] {
 
 // The unit G each bind of `binding` takes (RUNNER-SPEC v2.70 F4): this binding
 // needs no authority, so its bind mint makes ().
-fn unit_grant[H: shareable + inert + send](_seed: (), _handles: H, _input: ()) -> Result[(), Capacity] {
+fn unit_grant[H: shareable + inert + send](_seed: (), _handles: H, _input: ()) -> Result[(),
+    Capacity] {
     Ok(())
 }
 

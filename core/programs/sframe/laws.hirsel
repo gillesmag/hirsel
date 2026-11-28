@@ -121,21 +121,26 @@ fn held(take r: Result[(), (sframe.SframeError, schedule.Schedule)]) {
     }
 }
 
-fn sender_at(framing: ranges.Framing, id: u64, ctr: u64, base: Bytes, l: sframe.Limits) -> sframe.Sender {
-    let mut s = made(sframe.sender(suite(), framing, Fixed(id), sending(base, id, 0), 0, sframe.Mark(ctr, volume: 0), l))
+fn sender_at(framing: ranges.Framing, id: u64, ctr: u64, base: Bytes, l: sframe.Limits) ->
+    sframe.Sender {
+    let mut s = made(sframe.sender(suite(), framing, Fixed(id), sending(base, id, 0), 0,
+        sframe.Mark(ctr, volume: 0), l))
     let _ = result.unwrap(sframe.reserve(mut s, 1 << 20, 1 << 34))
     take s
 }
 
-fn ratchet_sender(generation: u64, bits: u8, step: u64, at: u64, base: Bytes, l: sframe.Limits) -> sframe.Sender {
+fn ratchet_sender(generation: u64, bits: u8, step: u64, at: u64, base: Bytes, l: sframe.Limits) ->
+    sframe.Sender {
     let scheme: sframe.Scheme = Ratcheted(sframe.Ratchet(generation, bits, step))
     let keys = sending(base, generation << int.widen(bits), int.widen(bits))
-    let mut s = made(sframe.sender(suite(), Rfc, scheme, take keys, at, sframe.Mark(ctr: 0, volume: 0), l))
+    let mut s = made(sframe.sender(suite(), Rfc, scheme, take keys, at, sframe.Mark(ctr: 0,
+        volume: 0), l))
     let _ = result.unwrap(sframe.reserve(mut s, 1 << 20, 1 << 34))
     take s
 }
 
-fn receiver_for(framing: ranges.Framing, id: u64, base: Bytes, floor: u64, l: sframe.Limits) -> sframe.Receiver {
+fn receiver_for(framing: ranges.Framing, id: u64, base: Bytes, floor: u64, l: sframe.Limits) ->
+    sframe.Receiver {
     let mut r = result.unwrap(sframe.receiver(suite(), framing, l))
     result.unwrap(sframe.install(mut r, id, receiving(base), floor))
     take r
@@ -173,7 +178,8 @@ fn kid_label(prefix: String, kid: u64) -> Bytes {
 
 fn forge(base: Bytes, kid: u64, ctr: u64, metadata: Bytes, plain: Bytes) -> Bytes {
     let prk = inline32(std.hmac.sha256(b"", base), 32)
-    let key = result.unwrap(secret.seal(expand1(prk, kid_label("SFrame 1.0 Secret key ", kid), 16), "aead(aes128-gcm)"))
+    let key = result.unwrap(secret.seal(expand1(prk, kid_label("SFrame 1.0 Secret key ", kid), 16),
+        "aead(aes128-gcm)"))
     let mut iv = expand1(prk, kid_label("SFrame 1.0 Secret salt ", kid), 12)
     for i in 0u64 .. 8 {
         let b: u8 = int.truncate(ctr >> (8 * (7 - i)))
@@ -255,19 +261,22 @@ fn seal_rfc(mut s: sframe.Sender, metadata: Bytes, plain: Bytes) -> Bytes {
     out
 }
 
-fn open_rfc(mut r: sframe.Receiver, metadata: Bytes, frame: Bytes) -> Result[sframe.Opened, sframe.OpenError] {
+fn open_rfc(mut r: sframe.Receiver, metadata: Bytes, frame: Bytes) -> Result[sframe.Opened,
+    sframe.OpenError] {
     let mut out = room(list.len(frame))
     sframe.open(mut r, metadata, frame, mut out)
 }
 
-fn open_any(mut r: sframe.Receiver, framing: ranges.Framing, metadata: Bytes, frame: Bytes, mut out: Bytes) -> Result[sframe.Opened, sframe.OpenError] {
+fn open_any(mut r: sframe.Receiver, framing: ranges.Framing, metadata: Bytes, frame: Bytes,
+    mut out: Bytes) -> Result[sframe.Opened, sframe.OpenError] {
     match framing {
         Rfc => sframe.open(mut r, metadata, frame, mut out),
         Ranged(_) => sframe.open_ranged(mut r, metadata, frame, mut out),
     }
 }
 
-fn seal_any(mut s: sframe.Sender, framing: ranges.Framing, layout: ranges.Layout, metadata: Bytes, frame: Bytes, mut out: Bytes) -> Result[sframe.Sealed, sframe.SframeError] {
+fn seal_any(mut s: sframe.Sender, framing: ranges.Framing, layout: ranges.Layout, metadata: Bytes,
+    frame: Bytes, mut out: Bytes) -> Result[sframe.Sealed, sframe.SframeError] {
     match framing {
         Rfc => sframe.seal(mut s, metadata, frame, mut out),
         Ranged(_) => sframe.seal_ranged(mut s, layout, metadata, frame, mut out),
@@ -462,9 +471,11 @@ fn header_vectors() -> Result[(), ()] {
         let h = sframe.Header(kid: c.kid, ctr: c.ctr)
         let mut out = room(17)
         let n = result.unwrap(sframe.encode_header(h, mut out))
-        check(out == want && n == list.len(want) && sframe.header_len(h) == n, "encode_header differs from C.1")
+        check(out == want && n == list.len(want) && sframe.header_len(h) == n,
+            "encode_header differs from C.1")
         match sframe.decode_header(want, 0) {
-            Ok((d, len)) => check(d.kid == c.kid && d.ctr == c.ctr && len == n, "decode_header differs from C.1"),
+            Ok((d, len)) => check(d.kid == c.kid && d.ctr == c.ctr && len == n,
+                "decode_header differs from C.1"),
             Error(_) => fail("a C.1 header is refused"),
         }
         for cut in 0u64 .. list.len(want) {
@@ -495,20 +506,25 @@ fn rfc_c3() -> Result[(), ()] {
     let base = unhex("000102030405060708090a0b0c0d0e0f")
     let metadata = unhex("4945544620534672616d65205747")
     let plain = unhex("64726166742d696574662d736672616d652d656e63")
-    let want = unhex("9901234567b7412c2513a1b66dbb48841bbaf17f598751176ad847681a69c6d0b091c07018ce4adb34eb")
-    check(forge(base, 0x123, 0x4567, metadata, plain) == want, "the laws' RFC 9605 forger differs from C.3")
-    let mut s = made(sframe.sender(suite(), Rfc, Fixed(0x123), sending(base, 0x123, 0), 0, sframe.Mark(ctr: 0x4567, volume: 0), sframe.limits()))
+    let want = unhex(
+        "9901234567b7412c2513a1b66dbb48841bbaf17f598751176ad847681a69c6d0b091c07018ce4adb34eb")
+    check(forge(base, 0x123, 0x4567, metadata, plain) == want,
+        "the laws' RFC 9605 forger differs from C.3")
+    let mut s = made(sframe.sender(suite(), Rfc, Fixed(0x123), sending(base, 0x123, 0), 0,
+        sframe.Mark(ctr: 0x4567, volume: 0), sframe.limits()))
     let _ = result.unwrap(sframe.reserve(mut s, 1, 16))
     let mut out = room(64)
     let sealed = result.unwrap(sframe.seal(mut s, metadata, plain, mut out))
-    check(out == want && sealed.len == list.len(want) && sealed.ctr == 0x4567, "C.3 ciphertext differs")
+    check(out == want && sealed.len == list.len(want) && sealed.ctr == 0x4567,
+        "C.3 ciphertext differs")
     let mut r = receiver_for(Rfc, 0x123, base, 0, sframe.limits())
     let mut changed = copy_of(metadata)
     changed[0] = changed[0] ^ 1u8
     check(tampered(open_rfc(mut r, changed, want)), "changed metadata is not Tampered")
     let mut back = room(64)
     let o = result.unwrap(sframe.open(mut r, metadata, want, mut back))
-    check(back == plain && o.kid == 0x123 && o.ctr == 0x4567 && o.len == list.len(plain), "C.3 open differs")
+    check(back == plain && o.kid == 0x123 && o.ctr == 0x4567 && o.len == list.len(plain),
+        "C.3 open differs")
     Ok(())
 }
 
@@ -594,12 +610,14 @@ fn round_trip() -> Result[(), ()] {
         let mut out = room(most_out + 1)
         list.push(mut out, 0xeeu8)
         let done = result.unwrap(seal_any(mut s, framing, layout, metadata, frame, mut out))
-        check(done.len == list.len(out) - 1 && done.ctr == ctr && done.kid == id, "Sealed does not describe the appended bytes")
+        check(done.len == list.len(out) - 1 && done.ctr == ctr && done.kid == id,
+            "Sealed does not describe the appended bytes")
         let wire = copy_of(list.slice(out, 1, list.len(out)))
         let mut r = receiver_for(framing, id, key, 0, l)
         let mut back = room(2 * list.len(frame) + 16)
         let o = open_ok(open_any(mut r, framing, metadata, wire, mut back))
-        check(back == frame && o.len == list.len(frame) && o.ctr == ctr, "open of seal is not the frame")
+        check(back == frame && o.len == list.len(frame) && o.ctr == ctr,
+            "open of seal is not the frame")
     }
     for c in ranged_cases() {
         let framing: ranges.Framing = if c.annexb {
@@ -660,7 +678,8 @@ fn tamper_case(framing: ranges.Framing, seed: u8) {
         check(!opened(open_any(mut r, framing, metadata, bad, mut back)), "a one-bit flip opens")
     }
     let mut back = room(256)
-    check(tampered(open_any(mut r, framing, unhex("0a0b0d"), out, mut back)), "changed metadata is not Tampered")
+    check(tampered(open_any(mut r, framing, unhex("0a0b0d"), out, mut back)),
+        "changed metadata is not Tampered")
     let mut again = room(256)
     let _ = result.unwrap(open_any(mut r, framing, metadata, out, mut again))
     check(again == frame, "the genuine frame does not open after the flips")
@@ -695,11 +714,13 @@ fn layout_binding() -> Result[(), ()] {
         check(tries < 5000, "no ciphertext byte equal to the clear byte")
         if out[1] == 0x41u8 {
             let n = list.len(out)
-            check(out[n - 5] == 1u8 && out[n - 4] == 0u8 && out[n - 3] == 1u8, "enc({(0,1)}) is not 01 00 01")
+            check(out[n - 5] == 1u8 && out[n - 4] == 0u8 && out[n - 3] == 1u8,
+                "enc({(0,1)}) is not 01 00 01")
             out[n - 4] = 1u8
             let mut r = receiver_for(Ranged(Bare), 1, counting(), 0, l)
             let mut back = room(64)
-            check(tampered(sframe.open_ranged(mut r, b"", out, mut back)), "a relaid frame is not Tampered")
+            check(tampered(sframe.open_ranged(mut r, b"", out, mut back)),
+                "a relaid frame is not Tampered")
             return Ok(())
         }
     }
@@ -812,7 +833,8 @@ fn replay_window() -> Result[(), ()] {
             let n = list.len(forged)
             forged[n - 1] = forged[n - 1] ^ 1u8
             check(!opened(open_rfc(mut r, b"", forged)), "a forged frame opens")
-            check(opened(open_rfc(mut r, b"", frame_at(high + 1))), "a forged frame moved the window")
+            check(opened(open_rfc(mut r, b"", frame_at(high + 1))),
+                "a forged frame moved the window")
         }
     }
     floor_cases()
@@ -824,18 +846,24 @@ fn floor_cases() {
     let l = sframe.Limits(frame: 4096, window: 64, keys: 16, ranges: 4, jump: 64)
     {
         let mut r = receiver_for(Rfc, 5, base_of(3), 10, l)
-        check(too_far(open_rfc(mut r, b"", frame_at(75))), "a first frame more than jump above the floor is not TooFar")
-        check(opened(open_rfc(mut r, b"", frame_at(74))), "a first frame jump above the floor does not open")
+        check(too_far(open_rfc(mut r, b"", frame_at(75))),
+            "a first frame more than jump above the floor is not TooFar")
+        check(opened(open_rfc(mut r, b"", frame_at(74))),
+            "a first frame jump above the floor does not open")
     }
     let open_l = sframe.limits()
     {
-        let follow = sframe.Follow(generation: 3, bits: 4, step: 5, at: 5, forward: 2, keep: 2, floor: 4)
+        let follow = sframe.Follow(generation: 3, bits: 4, step: 5, at: 5, forward: 2, keep: 2,
+            floor: 4)
         let mut r = follower(follow, steps(counting(), 5), open_l)
-        check(too_old(open_rfc(mut r, b"", step_frame(5, 3))), "install_ratcheted ignores Follow.floor")
-        check(opened(open_rfc(mut r, b"", step_frame(5, 4))), "a frame at Follow.floor does not open")
+        check(too_old(open_rfc(mut r, b"", step_frame(5, 3))),
+            "install_ratcheted ignores Follow.floor")
+        check(opened(open_rfc(mut r, b"", step_frame(5, 4))),
+            "a frame at Follow.floor does not open")
         held(sframe.advance(mut r, 4, 3, 8, receiving(steps(counting(), 8)), 8, 7))
         check(too_old(open_rfc(mut r, b"", step_frame(8, 6))), "advance ignores its floor")
-        check(opened(open_rfc(mut r, b"", step_frame(8, 7))), "a frame at advance's floor does not open")
+        check(opened(open_rfc(mut r, b"", step_frame(8, 7))),
+            "a frame at advance's floor does not open")
     }
     let mut r = receiver_for(Rfc, 5, base_of(3), 0, open_l)
     let first = frame_at(20)
@@ -848,7 +876,8 @@ fn floor_cases() {
 }
 
 // ---------------------------------------------------------------- S1
-fn seal_result(mut s: sframe.Sender, plain: Bytes, spare: u64) -> Result[sframe.Sealed, sframe.SframeError] {
+fn seal_result(mut s: sframe.Sender, plain: Bytes, spare: u64) -> Result[sframe.Sealed,
+    sframe.SframeError] {
     let mut out = room(spare)
     sframe.seal(mut s, b"", plain, mut out)
 }
@@ -858,7 +887,8 @@ fn seal_result(mut s: sframe.Sender, plain: Bytes, spare: u64) -> Result[sframe.
 @test
 fn sender_counters() -> Result[(), ()] {
     let l = sframe.limits()
-    let mut s = made(sframe.sender(suite(), Rfc, Fixed(1), sending(base_of(1), 1, 0), 0, sframe.Mark(ctr: 0, volume: 0), l))
+    let mut s = made(sframe.sender(suite(), Rfc, Fixed(1), sending(base_of(1), 1, 0), 0,
+        sframe.Mark(ctr: 0, volume: 0), l))
     match seal_result(mut s, b"abc", 64) {
         Error(Unreserved) => {},
         _ => fail("a fresh sender seals"),
@@ -866,7 +896,8 @@ fn sender_counters() -> Result[(), ()] {
     let mark = result.unwrap(sframe.reserve(mut s, 10, 1000))
     check(mark.ctr == 10 && mark.volume == 1000, "the ceiling is not the reservation")
     match seal_result(mut s, b"abc", 19) {
-        Error(Capacity(c)) => check(c.requested == 20 && c.available == 19, "Capacity names the wrong sizes"),
+        Error(Capacity(c)) => check(c.requested == 20 && c.available == 19,
+            "Capacity names the wrong sizes"),
         _ => fail("a short spare is not Capacity"),
     }
     // KID 1 and CTR 0 make a 1-byte header, so 40 bytes of metadata need a 41-byte AAD scratch.
@@ -879,12 +910,16 @@ fn sender_counters() -> Result[(), ()] {
             _ => false,
         }
     })
-    check(scratch && list.len(out) == 0, "an AAD scratch one byte short is not Capacity, or out changed")
-    check(result.unwrap(seal_result(mut s, b"abc", 20)).ctr == 0, "a Capacity refusal consumed a CTR")
+    check(scratch && list.len(out) == 0,
+        "an AAD scratch one byte short is not Capacity, or out changed")
+    check(result.unwrap(seal_result(mut s, b"abc", 20)).ctr == 0,
+        "a Capacity refusal consumed a CTR")
     {
-        let mut resumed = made(sframe.sender(suite(), Rfc, Fixed(1), sending(base_of(2), 1, 0), 0, mark, l))
+        let mut resumed = made(sframe.sender(suite(), Rfc, Fixed(1), sending(base_of(2), 1, 0), 0,
+            mark, l))
         let _ = result.unwrap(sframe.reserve(mut resumed, 1, 1000))
-        check(result.unwrap(seal_result(mut resumed, b"abc", 64)).ctr == 10, "a resumed sender does not start at its ceiling")
+        check(result.unwrap(seal_result(mut resumed, b"abc", 64)).ctr == 10,
+            "a resumed sender does not start at its ceiling")
     }
     for _ in 1u64 .. 10 {
         let _ = result.unwrap(seal_result(mut s, b"abc", 64))
@@ -894,16 +929,19 @@ fn sender_counters() -> Result[(), ()] {
         _ => fail("a seal past the reserved CTR"),
     }
     {
-        let mut last = made(sframe.sender(suite(), Rfc, Fixed(1), sending(base_of(3), 1, 0), 0, sframe.Mark(ctr: 0xfffffffffffffffe, volume: 0), l))
+        let mut last = made(sframe.sender(suite(), Rfc, Fixed(1), sending(base_of(3), 1, 0), 0,
+            sframe.Mark(ctr: 0xfffffffffffffffe, volume: 0), l))
         let _ = result.unwrap(sframe.reserve(mut last, 5, 100))
-        check(result.unwrap(seal_result(mut last, b"", 64)).ctr == 0xfffffffffffffffe, "the last CTR is refused")
+        check(result.unwrap(seal_result(mut last, b"", 64)).ctr == 0xfffffffffffffffe,
+            "the last CTR is refused")
         match seal_result(mut last, b"", 64) {
             Error(Exhausted) => {},
             _ => fail("CTR 2^64 - 1 is used"),
         }
     }
     {
-        let mut full = made(sframe.sender(suite(), Rfc, Fixed(1), sending(base_of(4), 1, 0), 0, sframe.Mark(ctr: 0, volume: (1 << 34) - 2), l))
+        let mut full = made(sframe.sender(suite(), Rfc, Fixed(1), sending(base_of(4), 1, 0), 0,
+            sframe.Mark(ctr: 0, volume: (1 << 34) - 2), l))
         let _ = result.unwrap(sframe.reserve(mut full, 5, 2))
         let _ = result.unwrap(seal_result(mut full, b"", 64))
         match seal_result(mut full, b"", 64) {
@@ -912,7 +950,8 @@ fn sender_counters() -> Result[(), ()] {
         }
     }
     {
-        let mut over = made(sframe.sender(suite(), Rfc, Fixed(1), sending(base_of(5), 1, 0), 0, sframe.Mark(ctr: 0, volume: (1 << 34) + 1), l))
+        let mut over = made(sframe.sender(suite(), Rfc, Fixed(1), sending(base_of(5), 1, 0), 0,
+            sframe.Mark(ctr: 0, volume: (1 << 34) + 1), l))
         match sframe.reserve(mut over, 5, 5) {
             Error(Exhausted) => {},
             _ => fail("a sender resumed past the volume limit reserves"),
@@ -937,14 +976,16 @@ fn volume_cases() {
         let framing = framing_of(k)
         for n in[16u64, 17u64] {
             let seed: u8 = int.truncate(6 + 2 * k + n - 16)
-            let mut s = made(sframe.sender(suite(), framing, Fixed(1), sending(base_of(seed), 1, 0), 0, sframe.Mark(ctr: 0, volume: (1 << 34) - 3), l))
+            let mut s = made(sframe.sender(suite(), framing, Fixed(1), sending(base_of(seed), 1, 0),
+                0, sframe.Mark(ctr: 0, volume: (1 << 34) - 3), l))
             let _ = result.unwrap(sframe.reserve(mut s, 5, 8))
             let mut plain: Bytes = list.new()
             list.fill(mut plain, n, 0x42u8)
             let mut out = room(128)
             match seal_any(mut s, framing, ranges.none(), b"", plain, mut out) {
                 Ok(_) => check(n == 16, "a seal costing 4 units passed a limit 3 away"),
-                Error(Exhausted) => check(n == 17, "a seal costing 3 units is Exhausted 3 from the limit"),
+                Error(Exhausted) => check(n == 17,
+                    "a seal costing 3 units is Exhausted 3 from the limit"),
                 _ => fail("an unexpected seal refusal at the volume limit"),
             }
         }

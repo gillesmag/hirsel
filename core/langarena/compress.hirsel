@@ -412,7 +412,8 @@ type HuffEncoded {
     frequencies: List[i32]
 }
 
-fn node(frequency: i32, byte: u8, leaf: bool, take left: Option[Box[Huff]], take right: Option[Box[Huff]]) -> Result[Box[Huff], helper.Error] {
+fn node(frequency: i32, byte: u8, leaf: bool, take left: Option[Box[Huff]], take right: Option[Box[
+    Huff]]) -> Result[Box[Huff], helper.Error] {
     Ok(box.new(Huff(frequency, byte, leaf, left: take left, right: take right)))
 }
 
@@ -559,8 +560,12 @@ fn huff_decode(encoded: HuffEncoded) -> Result[Bytes, helper.Error] {
     }
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32, helper.Error] {
-    if name != "Compress::BWTEncode" && name != "Compress::BWTDecode" && name != "Compress::LZWEncode" && name != "Compress::LZWDecode" && name != "Compress::ArithEncode" && name != "Compress::ArithDecode" && name != "Compress::HuffEncode" && name != "Compress::HuffDecode" {
+pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
+    helper.Error] {
+    if name != "Compress::BWTEncode" && name != "Compress::BWTDecode" && name !=
+        "Compress::LZWEncode" && name != "Compress::LZWDecode" && name != "Compress::ArithEncode" &&
+        name != "Compress::ArithDecode" && name != "Compress::HuffEncode" && name !=
+        "Compress::HuffDecode" {
         return Error(UnknownTask)
     }
     let size = helper.config_i64(config, "size")?
@@ -614,14 +619,16 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
         }
         checksum = int.wrapping_add(checksum, int.narrow(n))
     }
-    if (name == "Compress::BWTDecode" || name == "Compress::LZWDecode" || name == "Compress::ArithDecode" || name == "Compress::HuffDecode") && decoded == input {
+    if (name == "Compress::BWTDecode" || name == "Compress::LZWDecode" || name ==
+        "Compress::ArithDecode" || name == "Compress::HuffDecode") && decoded == input {
         checksum = int.wrapping_add(checksum, 100000u32)
     }
     Ok(checksum)
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
+        helper.Error] {
         dispatch(c, n, w, i)
     })
 }

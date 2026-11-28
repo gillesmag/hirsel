@@ -4,7 +4,8 @@ pub type Route: send {
     front: Option[operator.Front]
 }
 
-pub type FrontError: send = NoNames | InvalidName(String) | NameTaken(String) | InvalidListener(String) | InvalidCertificates | InvalidIdleTimeout
+pub type FrontError: send = NoNames | InvalidName(String) | NameTaken(String) | InvalidListener(
+    String) | InvalidCertificates | InvalidIdleTimeout
 
 // One catalog snapshot, with the configured listener of each group still accepting routes.
 pub fn routing_table(h: Host) -> Result[List[Route], Refused] waits {
@@ -46,7 +47,8 @@ fn front_name_valid(name: String) -> bool {
             width = 0u64
         } else {
             let hyphen = b == b'-'
-            if width == 63u64 || (!(int.is_ascii_alpha(b) || int.is_ascii_digit(b)) && !(hyphen && width > 0u64)) {
+            if width == 63u64 || (!(int.is_ascii_alpha(b) || int.is_ascii_digit(b)) && !(hyphen &&
+                width > 0u64)) {
                 return false
             }
             width += 1u64
@@ -67,7 +69,8 @@ fn front_listener_valid(listen: String) -> bool {
     let Ok(parsed) = std.uri.parse(endpoint) else {
         return false
     }
-    if parsed.userinfo != None || parsed.path.start != parsed.path.end || parsed.query != None || parsed.fragment != None {
+    if parsed.userinfo != None || parsed.path.start != parsed.path.end || parsed.query != None ||
+        parsed.fragment != None {
         return false
     }
     let Some(port) = std.uri.port_number(endpoint, parsed) else {
@@ -79,7 +82,8 @@ fn front_listener_valid(listen: String) -> bool {
             let host = string.slice(endpoint, span.start, span.end)
             host != "0.0.0.0" && front_name_valid(host)
         },
-        Some(Ip6(span)) => match std.net.parse_ip(list.slice(string.as_bytes(endpoint), span.start, span.end)) {
+        Some(Ip6(span)) => match std.net.parse_ip(list.slice(string.as_bytes(endpoint), span.start,
+            span.end)) {
             Ok(V6(0u64, 0u64)) => false,
             Ok(_) => true,
             Error(_) => false,
@@ -108,7 +112,8 @@ fn check_front(listen: String, front: operator.Front) -> Result[(), FrontError] 
 }
 
 // Check in the same transaction that claims the group's name and inserts its row.
-fn check_front_registration(tx: store.Tx, t: Tables, listen: String, front: Option[operator.Front]) -> Result[(), Refused] {
+fn check_front_registration(tx: store.Tx, t: Tables, listen: String, front: Option[
+    operator.Front]) -> Result[(), Refused] {
     let Some(f) = view front else {
         return Ok(())
     }
@@ -133,7 +138,8 @@ fn check_front_registration(tx: store.Tx, t: Tables, listen: String, front: Opti
 
 /// Render a TLS front on port 443. Supply an HAProxy PEM file or directory and
 /// an idle timeout longer than each stream listener's own idle rule.
-pub fn haproxy(routes: List[Route], certificates: String, idle_ms: u32) -> Result[String, FrontError] {
+pub fn haproxy(routes: List[Route], certificates: String, idle_ms: u32) -> Result[String,
+    FrontError] {
     if string.byte_len(certificates) == 0u64 {
         return Error(InvalidCertificates)
     }
@@ -176,7 +182,8 @@ pub fn haproxy(routes: List[Route], certificates: String, idle_ms: u32) -> Resul
             string.push(mut backends, "\nbackend front_group_")
             string.push_u64(mut backends, i)
             match f.forward {
-                Http => string.push(mut backends, "\n    mode http\n    http-request set-header X-Forwarded-For %[src]\n"),
+                Http => string.push(mut backends,
+                    "\n    mode http\n    http-request set-header X-Forwarded-For %[src]\n"),
                 Stream => string.push(mut backends, "\n    mode tcp\n"),
             }
             string.push(mut backends, "    server listener ")
@@ -187,7 +194,8 @@ pub fn haproxy(routes: List[Route], certificates: String, idle_ms: u32) -> Resul
             string.push(mut backends, "\n")
         }
     }
-    string.push(mut config, "    default_backend front_default\n\nbackend front_default\n    mode tcp\n    tcp-request content reject\n")
+    string.push(mut config,
+        "    default_backend front_default\n\nbackend front_default\n    mode tcp\n    tcp-request content reject\n")
     string.push(mut config, backends)
     Ok(take config)
 }

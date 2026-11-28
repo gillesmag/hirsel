@@ -34,12 +34,14 @@ fn wake_restart_reordered_ends(c: Clock, rnd: Random, seed_grant: Env) -> Result
         let next = gen + 1u64
         let take successor = restart_bare(take r, 4u64)
         r = take successor
-        expect(gens(r, "g") == one(next) && is_dirty(r, "g", next), "restart: expected one successor")
+        expect(gens(r, "g") == one(next) && is_dirty(r, "g", next),
+            "restart: expected one successor")
         for _ in 0u64 .. 2u64 + std.sim.world.pick(mut plan, 5u64) {
             let e = delayed[std.sim.world.pick(mut plan, list.len(delayed))]
             let more = apply(mut r, Got(clone(e)))
             pump(mut r, take more)
-            expect(gens(r, "g") == one(next) && is_dirty(r, "g", next), "restart: stale end changed the owner")
+            expect(gens(r, "g") == one(next) && is_dirty(r, "g", next),
+                "restart: stale end changed the owner")
         }
     }
     let due = T0 + 500u64

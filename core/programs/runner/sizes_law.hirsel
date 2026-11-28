@@ -36,7 +36,8 @@ fn derived_budgets() -> Result[(), String] {
     let mib = 1048576u64
     let o = store.derived_sizes()
     let memory = maximal_plan(Memory, share, o)
-    if memory.resident_limit != share - mib || memory.pack_bytes != 0u64 || memory.checkpoint_bytes != 0u64 || memory.journal_limit != 0u64 {
+    if memory.resident_limit != share - mib || memory.pack_bytes != 0u64 ||
+        memory.checkpoint_bytes != 0u64 || memory.journal_limit != 0u64 {
         fail("L60: Memory size formula")
     }
     let _ = result.unwrap(store.planned(Memory, 2 * mib, o))
@@ -52,7 +53,9 @@ fn derived_budgets() -> Result[(), String] {
     }
     // Directory derives pack and checkpoint from a sixteenth of its share.
     let directory = maximal_plan(Directory, share, o)
-    if directory.pack_bytes != share / 16 || directory.checkpoint_bytes != directory.pack_bytes || directory.journal_limit != directory.checkpoint_bytes + store.FRAME_LIMIT || directory.group_bytes != 4194304u32 {
+    if directory.pack_bytes != share / 16 || directory.checkpoint_bytes != directory.pack_bytes ||
+        directory.journal_limit != directory.checkpoint_bytes + store.FRAME_LIMIT ||
+        directory.group_bytes != 4194304u32 {
         fail("L60: Directory size formula")
     }
     let config = std.object.LaneConfig(requested_lanes: 3, lane_bytes: mib)
@@ -96,7 +99,8 @@ fn derived_budgets() -> Result[(), String] {
             if short.need != floor || short.have != floor - 1 {
                 fail("L60: Bucket floor")
             }
-            expect_size_part(short.parts, "client_lanes", option.unwrap(std.object.lane_reservation(config)))
+            expect_size_part(short.parts, "client_lanes", option.unwrap(std.object.lane_reservation(
+                config)))
             let mut put_room = 0u64
             for part in short.parts {
                 if part.0 == "put_buffer" {
@@ -106,7 +110,8 @@ fn derived_budgets() -> Result[(), String] {
             if put_room < option.unwrap(opts.pack_bytes) {
                 fail("L60: cut shortage must include PUT room")
             }
-            expect_size_part(short.parts, "follower_service", option.unwrap(store.service_bytes(list.new())))
+            expect_size_part(short.parts, "follower_service", option.unwrap(store.service_bytes(
+                list.new())))
             expect_size_part(short.parts, "follower_starter", store.follower_starter_bytes())
         },
         _ => fail("L60: below Bucket floor"),

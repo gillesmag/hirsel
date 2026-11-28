@@ -1,6 +1,9 @@
 fn owe_content_view(o: Owe) -> OweContent {
     match o.body {
-        Content(content) => OweContent(generations: clone(content.generations), complete: clone(content.complete), rows: clone(content.rows), groups: clone(content.groups), ended: clone(content.ended), group_bytes: content.group_bytes, frame_limit: content.frame_limit),
+        Content(content) => OweContent(generations: clone(content.generations), complete: clone(
+            content.complete), rows: clone(content.rows), groups: clone(content.groups),
+            ended: clone(content.ended), group_bytes: content.group_bytes,
+            frame_limit: content.frame_limit),
         Reset(_) => empty_owe_content(),
     }
 }
@@ -34,7 +37,8 @@ fn wire_law_open[G: send](mut s: WireSession[G], take caller: Caller) {
 }
 
 // Tests seed an already-open session one entry at a time.
-fn wire_know[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G, H], take key: Bytes) {
+fn wire_know[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G, H],
+    take key: Bytes) {
     if let Open(caller: _, entries: mut entries, ..) = s.handshake {
         list.push(mut entries, wire_known_entry(r, take key))
     } else {

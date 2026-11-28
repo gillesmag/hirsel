@@ -304,7 +304,10 @@ fn handle(tasks: Tasks) -> u64 waits {
 }
 
 pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
-    if child(tasks) == 8 && handle(tasks) == 10 && guard() == 12 && nested_pattern() == 46 && propagate() == 109 && isolated() == 14 && finalized() == 9 && for_captured() == 18 && generic() == 34 && stored() == 8 && recursion() == 14 && string_capture() == 7 && arc_capture() == 9 && owned_arc_capture() == 10 && region_view() == 30 {
+    if child(tasks) == 8 && handle(tasks) == 10 && guard() == 12 && nested_pattern() == 46 &&
+        propagate() == 109 && isolated() == 14 && finalized() == 9 && for_captured() == 18 &&
+        generic() == 34 && stored() == 8 && recursion() == 14 && string_capture() == 7 &&
+        arc_capture() == 9 && owned_arc_capture() == 10 && region_view() == 30 {
         Ok(())
     } else {
         Error(Exit(status: 1))

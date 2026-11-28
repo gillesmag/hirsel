@@ -16,50 +16,66 @@ fn seal(take b: Bytes, uses: String) -> Secret {
 }
 
 // RFC 7515 A.1: header {"typ":"JWT",CRLF "alg":"HS256"}, the JWT payload and its HMAC.
-const A1: String = "eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+const A1: String =
+    "eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 
-const A1_PAYLOAD: String = "eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ"
+const A1_PAYLOAD: String =
+    "eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ"
 
-const A1_K: String = "AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow"
+const A1_K: String =
+    "AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow"
 
 const A1_EXP: u64 = 1300819380
 
 // RFC 7515 A.2.
-const A2: String = "eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.cC4hiUPoj9Eetdgtv3hF80EGrhuB__dzERat0XF9g2VtQgr9PJbu3XOiZj5RZmh7AAuHIm4Bh-0Qc_lF5YKt_O8W2Fp5jujGbds9uJdbF9CUAr7t1dnZcAcQjbKBYNX4BAynRFdiuB--f_nZLgrnbyTyWzO75vRK5h6xBArLIARNPvkSjtQBMHlb1L07Qe7K0GarZRmB_eSN9383LcOLn6_dO--xi12jzDwusC-eOkHWEsqtFZESc6BfI7noOPqvhJ1phCnvWh6IeYI2w9QOYEUipUTI8np6LbgGY9Fs98rqVt5AXLIhWkWywlVmtVrBp0igcN_IoypGlUPQGe77Rw"
+const A2: String =
+    "eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.cC4hiUPoj9Eetdgtv3hF80EGrhuB__dzERat0XF9g2VtQgr9PJbu3XOiZj5RZmh7AAuHIm4Bh-0Qc_lF5YKt_O8W2Fp5jujGbds9uJdbF9CUAr7t1dnZcAcQjbKBYNX4BAynRFdiuB--f_nZLgrnbyTyWzO75vRK5h6xBArLIARNPvkSjtQBMHlb1L07Qe7K0GarZRmB_eSN9383LcOLn6_dO--xi12jzDwusC-eOkHWEsqtFZESc6BfI7noOPqvhJ1phCnvWh6IeYI2w9QOYEUipUTI8np6LbgGY9Fs98rqVt5AXLIhWkWywlVmtVrBp0igcN_IoypGlUPQGe77Rw"
 
-const A2_N: String = "ofgWCuLjybRlzo0tZWJjNiuSfb4p4fAkd_wWJcyQoTbji9k0l8W26mPddxHmfHQp-Vaw-4qPCJrcS2mJPMEzP1Pt0Bm4d4QlL-yRT-SFd2lZS-pCgNMsD1W_YpRPEwOWvG6b32690r2jZ47soMZo9wGzjb_7OMg0LOL-bSf63kpaSHSXndS5z5rexMdbBYUsLA9e-KXBdQOS-UTo7WTBEMa2R2CapHg665xsmtdVMTBQY4uDZlxvb3qCo5ZwKh9kG4LT6_I5IhlJH7aGhyxXFvUK-DWNmoudF8NAco9_h9iaGNj8q2ethFkMLs91kzk2PAcDTW9gb54h4FRWyuXpoQ"
+const A2_N: String =
+    "ofgWCuLjybRlzo0tZWJjNiuSfb4p4fAkd_wWJcyQoTbji9k0l8W26mPddxHmfHQp-Vaw-4qPCJrcS2mJPMEzP1Pt0Bm4d4QlL-yRT-SFd2lZS-pCgNMsD1W_YpRPEwOWvG6b32690r2jZ47soMZo9wGzjb_7OMg0LOL-bSf63kpaSHSXndS5z5rexMdbBYUsLA9e-KXBdQOS-UTo7WTBEMa2R2CapHg665xsmtdVMTBQY4uDZlxvb3qCo5ZwKh9kG4LT6_I5IhlJH7aGhyxXFvUK-DWNmoudF8NAco9_h9iaGNj8q2ethFkMLs91kzk2PAcDTW9gb54h4FRWyuXpoQ"
 
 // The A.2 private key as PKCS#8 (core/core/tests/provide.hirsel's encoding).
-const A2_PKCS8: String = "308204bd020100300d06092a864886f70d0101010500048204a7308204a30201000282010100a1f8160ae2e3c9b465ce8d2d656263362b927dbe29e1f02477fc1625cc90a136e38bd93497c5b6ea63dd7711e67c7429f956b0fb8a8f089adc4b69893cc1333f53edd019b87784252fec914fe4857769594bea4280d32c0f55bf62944f130396bc6e9bdf6ebdd2bda3678eeca0c668f701b38dbffb38c8342ce2fe6d27fade4a5a4874979dd4b9cf9adec4c75b05852c2c0f5ef8a5c1750392f944e8ed64c110c6b647609aa4783aeb9c6c9ad755313050638b83665c6f6f7a82a396702a1f641b82d3ebf2392219491fb686872c5716f50af8358d9a8b9d17c340728f7f87d89a18d8fcab67ad84590c2ecf759339363c07034d6f606f9e21e05456cae5e9a102030100010282010012ae71a469cd0a2bc37e526c4500571f1d61751d64e949707b62590f9d0ba57c963c401e3fcf2f2cd3bdec88e503bfc6439b0b28c82f7d3797671f5213eed8c15a25d8d5cea0025ee3ab2e8b7f79216fc63bea562753b40644c6a15127d9b2954540a0bbe1a30556982d4e9fde5f6425f14d4b713441b55dc73b9b4aedcc92ace3927e37f57d0cfd5e7581fa512c8f4961a9eb0b80f8a80746728a55ff46471f3425063b9d53642f5ede1e84d613081afa5c22d051285bd63b943b565d898a05685413e53c3c6c6525ff1fe34e3ddc70f0d56450fda48ba12e104e9deb9fb81881e1c4bdf25d9247f450c865927968e77334f4414f75a750e139546e3a8a739d02818100e01cc410eb48a6655d54464d0aa4bb6da0b872b774a6a9d11ffe480778f0ddb7311a7e902ef9c4b5f75476262ba8176cb35979f014372a1a2829e4136bd001d07c3f3f2e4f25d4c934f63c7109fba2e67628a0dc9a73c6058e6def22dcd50950e711ddc16d5586f2a7fa75ea8494c18083e0b65742f8a0d5e73fb2d970f0194702818100b903c47e0995b632f4532cb1f3c199145d5f3ae9c7dfeedc7a92a6b47e29c61b42a07aa95a64fc600999c5a7b01e01c08cb62ca756527bbcc56078fb0baba5ed38de2d07990ff6300faeadeb6c039a97bf1e507e4e7040fa78db8257c8b112ed5e59c3cd092fe5d4e5b51275d41281072a5e785ebaf3dae3709203133f5159d702818007029f577024ab9fcc1590c56429d6fb0ce5f820a8f375a866f9cb430093783bfcbb396e4529e6ef52374022dd86ba84d9ef58931beec5d05fa53fcf23b633f8538a9eed51e87b097830a39f5d92937be6024b55db36f7e0c09dcbb72975387f615afbb6cb36bbabe7793c2b03ceab66dbb931baf50b55ec9af9311d001d628d0281810087ff7afa62b547fee0961b2e9bcd5d6718d39d8ca73db6691f38998de78771762c5da68cc243a5383b166bb23dc570e84706ca801ef5f6bae6236a0aafa3770e8f54d1a8da1c5f8d2899f082331ddb0f5c8f3dfffa4c8d97102bdafe082a118da6633988880e4b55599ce67af26ebfa5b2c14a9de7b2c4dd96abddd2d2224c7502818021877b0c73a1ad6bf19303d0b11336b4e82b8db72b7efb50262a5df8395cc7256eb8cf6c40b7608d5936a32dba174126a527062ead8ca305fb7e177f409437c9dcb9718ed82018bcef0f7720a2c475f9db26da0e3cb516d084eb25178e828d5cabd49bb3161ac0181fa7f821e80e7ad37936f9943054ad092921ee2c592e4375"
+const A2_PKCS8: String =
+    "308204bd020100300d06092a864886f70d0101010500048204a7308204a30201000282010100a1f8160ae2e3c9b465ce8d2d656263362b927dbe29e1f02477fc1625cc90a136e38bd93497c5b6ea63dd7711e67c7429f956b0fb8a8f089adc4b69893cc1333f53edd019b87784252fec914fe4857769594bea4280d32c0f55bf62944f130396bc6e9bdf6ebdd2bda3678eeca0c668f701b38dbffb38c8342ce2fe6d27fade4a5a4874979dd4b9cf9adec4c75b05852c2c0f5ef8a5c1750392f944e8ed64c110c6b647609aa4783aeb9c6c9ad755313050638b83665c6f6f7a82a396702a1f641b82d3ebf2392219491fb686872c5716f50af8358d9a8b9d17c340728f7f87d89a18d8fcab67ad84590c2ecf759339363c07034d6f606f9e21e05456cae5e9a102030100010282010012ae71a469cd0a2bc37e526c4500571f1d61751d64e949707b62590f9d0ba57c963c401e3fcf2f2cd3bdec88e503bfc6439b0b28c82f7d3797671f5213eed8c15a25d8d5cea0025ee3ab2e8b7f79216fc63bea562753b40644c6a15127d9b2954540a0bbe1a30556982d4e9fde5f6425f14d4b713441b55dc73b9b4aedcc92ace3927e37f57d0cfd5e7581fa512c8f4961a9eb0b80f8a80746728a55ff46471f3425063b9d53642f5ede1e84d613081afa5c22d051285bd63b943b565d898a05685413e53c3c6c6525ff1fe34e3ddc70f0d56450fda48ba12e104e9deb9fb81881e1c4bdf25d9247f450c865927968e77334f4414f75a750e139546e3a8a739d02818100e01cc410eb48a6655d54464d0aa4bb6da0b872b774a6a9d11ffe480778f0ddb7311a7e902ef9c4b5f75476262ba8176cb35979f014372a1a2829e4136bd001d07c3f3f2e4f25d4c934f63c7109fba2e67628a0dc9a73c6058e6def22dcd50950e711ddc16d5586f2a7fa75ea8494c18083e0b65742f8a0d5e73fb2d970f0194702818100b903c47e0995b632f4532cb1f3c199145d5f3ae9c7dfeedc7a92a6b47e29c61b42a07aa95a64fc600999c5a7b01e01c08cb62ca756527bbcc56078fb0baba5ed38de2d07990ff6300faeadeb6c039a97bf1e507e4e7040fa78db8257c8b112ed5e59c3cd092fe5d4e5b51275d41281072a5e785ebaf3dae3709203133f5159d702818007029f577024ab9fcc1590c56429d6fb0ce5f820a8f375a866f9cb430093783bfcbb396e4529e6ef52374022dd86ba84d9ef58931beec5d05fa53fcf23b633f8538a9eed51e87b097830a39f5d92937be6024b55db36f7e0c09dcbb72975387f615afbb6cb36bbabe7793c2b03ceab66dbb931baf50b55ec9af9311d001d628d0281810087ff7afa62b547fee0961b2e9bcd5d6718d39d8ca73db6691f38998de78771762c5da68cc243a5383b166bb23dc570e84706ca801ef5f6bae6236a0aafa3770e8f54d1a8da1c5f8d2899f082331ddb0f5c8f3dfffa4c8d97102bdafe082a118da6633988880e4b55599ce67af26ebfa5b2c14a9de7b2c4dd96abddd2d2224c7502818021877b0c73a1ad6bf19303d0b11336b4e82b8db72b7efb50262a5df8395cc7256eb8cf6c40b7608d5936a32dba174126a527062ead8ca305fb7e177f409437c9dcb9718ed82018bcef0f7720a2c475f9db26da0e3cb516d084eb25178e828d5cabd49bb3161ac0181fa7f821e80e7ad37936f9943054ad092921ee2c592e4375"
 
 // The A.2 public key as an RFC 7468 SubjectPublicKeyInfo PEM, the bytes a
 // key-confusion attacker uses as an HMAC secret.
-const A2_PEM: String = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAofgWCuLjybRlzo0tZWJj\nNiuSfb4p4fAkd/wWJcyQoTbji9k0l8W26mPddxHmfHQp+Vaw+4qPCJrcS2mJPMEz\nP1Pt0Bm4d4QlL+yRT+SFd2lZS+pCgNMsD1W/YpRPEwOWvG6b32690r2jZ47soMZo\n9wGzjb/7OMg0LOL+bSf63kpaSHSXndS5z5rexMdbBYUsLA9e+KXBdQOS+UTo7WTB\nEMa2R2CapHg665xsmtdVMTBQY4uDZlxvb3qCo5ZwKh9kG4LT6/I5IhlJH7aGhyxX\nFvUK+DWNmoudF8NAco9/h9iaGNj8q2ethFkMLs91kzk2PAcDTW9gb54h4FRWyuXp\noQIDAQAB\n-----END PUBLIC KEY-----\n"
+const A2_PEM: String =
+    "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAofgWCuLjybRlzo0tZWJj\nNiuSfb4p4fAkd/wWJcyQoTbji9k0l8W26mPddxHmfHQp+Vaw+4qPCJrcS2mJPMEz\nP1Pt0Bm4d4QlL+yRT+SFd2lZS+pCgNMsD1W/YpRPEwOWvG6b32690r2jZ47soMZo\n9wGzjb/7OMg0LOL+bSf63kpaSHSXndS5z5rexMdbBYUsLA9e+KXBdQOS+UTo7WTB\nEMa2R2CapHg665xsmtdVMTBQY4uDZlxvb3qCo5ZwKh9kG4LT6/I5IhlJH7aGhyxX\nFvUK+DWNmoudF8NAco9/h9iaGNj8q2ethFkMLs91kzk2PAcDTW9gb54h4FRWyuXp\noQIDAQAB\n-----END PUBLIC KEY-----\n"
 
 // RFC 7515 A.3.
-const A3: String = "eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.DtEhU3ljbEg8L38VWAfUAqOyKAM6-Xx-F4GawxaepmXFCgfTjDxw5djxLa8ISlSApmWQxfKTUJqPP3-Kg6NU1Q"
+const A3: String =
+    "eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.DtEhU3ljbEg8L38VWAfUAqOyKAM6-Xx-F4GawxaepmXFCgfTjDxw5djxLa8ISlSApmWQxfKTUJqPP3-Kg6NU1Q"
 
 // RFC 8037 A.4, and its A.1 private and A.2 public key.
-const ED: String = "eyJhbGciOiJFZERTQSJ9.RXhhbXBsZSBvZiBFZDI1NTE5IHNpZ25pbmc.hgyY0il_MGCjP0JzlnLWG1PPOt7-09PGcvMg3AIbQR6dWbhijcNR4ki4iylGjg5BhVsPt9g7sVvpAr_MuM0KAg"
+const ED: String =
+    "eyJhbGciOiJFZERTQSJ9.RXhhbXBsZSBvZiBFZDI1NTE5IHNpZ25pbmc.hgyY0il_MGCjP0JzlnLWG1PPOt7-09PGcvMg3AIbQR6dWbhijcNR4ki4iylGjg5BhVsPt9g7sVvpAr_MuM0KAg"
 
-const ED_JWK: String = "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\n\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}"
+const ED_JWK: String =
+    "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\n\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}"
 
 // RFC 8037 A.1 key, signed with Python cryptography over the hand-written
 // header {"alg":"EdDSA","kid":"rfc8037","typ":"at+jwt"} and claims
 // {"iss":"fixture","aud":"place","sub":"user-42","exp":200}.
-const ED_JWT: String = "eyJhbGciOiJFZERTQSIsImtpZCI6InJmYzgwMzciLCJ0eXAiOiJhdCtqd3QifQ.eyJpc3MiOiJmaXh0dXJlIiwiYXVkIjoicGxhY2UiLCJzdWIiOiJ1c2VyLTQyIiwiZXhwIjoyMDB9.3b1jweL07MhTRmDO6sm9UnqZKc6VkLTmjd5HWX_I-_6CaifNM1w5aMnlzlLqTaEmQzKuEdywLLDBBJnzjtoQCA"
+const ED_JWT: String =
+    "eyJhbGciOiJFZERTQSIsImtpZCI6InJmYzgwMzciLCJ0eXAiOiJhdCtqd3QifQ.eyJpc3MiOiJmaXh0dXJlIiwiYXVkIjoicGxhY2UiLCJzdWIiOiJ1c2VyLTQyIiwiZXhwIjoyMDB9.3b1jweL07MhTRmDO6sm9UnqZKc6VkLTmjd5HWX_I-_6CaifNM1w5aMnlzlLqTaEmQzKuEdywLLDBBJnzjtoQCA"
 
-const ED_PRIVATE_JWK: String = "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\n\"d\":\"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A\",\n\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}"
+const ED_PRIVATE_JWK: String =
+    "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\n\"d\":\"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A\",\n\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}"
 
 // RFC 8410 section 7's PKCS#8 v1 prefix, then RFC 8037 A.1's d.
-const ED_PKCS8: String = "302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+const ED_PKCS8: String =
+    "302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
 
 // RFC 7517 A.1, A.2 (its private members) and A.3.
-const SET_PUBLIC: String = "{\"keys\":[{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"MKBCTNIcKUSDii11ySs3526iDZ8AiTo7Tu6KPAqv7D4\",\"y\":\"4Etl6SRW2YiLUrN5vfvVHuhp7x8PxltmWWlbbM4IFyM\",\"use\":\"enc\",\"kid\":\"1\"},{\"kty\":\"RSA\",\"n\": \"0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw\",\"e\":\"AQAB\",\"alg\":\"RS256\",\"kid\":\"2011-04-29\"}]}"
+const SET_PUBLIC: String =
+    "{\"keys\":[{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"MKBCTNIcKUSDii11ySs3526iDZ8AiTo7Tu6KPAqv7D4\",\"y\":\"4Etl6SRW2YiLUrN5vfvVHuhp7x8PxltmWWlbbM4IFyM\",\"use\":\"enc\",\"kid\":\"1\"},{\"kty\":\"RSA\",\"n\": \"0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw\",\"e\":\"AQAB\",\"alg\":\"RS256\",\"kid\":\"2011-04-29\"}]}"
 
-const SET_PRIVATE_RSA: String = "{\"keys\":[{\"kty\":\"RSA\",\"n\":\"0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw\",\"e\":\"AQAB\",\"d\":\"X4cTteJY_gn4FYPsXB8rdXix5vwsg1FLN5E3EaG6RJoVH-HLLKD9M7dx5oo7GURknchnrRweUkC7hT5fJLM0WbFAKNLWY2vv7B6NqXSzUvxT0_YSfqijwp3RTzlBaCxWp4doFk5N2o8Gy_nHNKroADIkJ46pRUohsXywbReAdYaMwFs9tv8d_cPVY3i07a3t8MN6TNwm0dSawm9v47UiCl3Sk5ZiG7xojPLu4sbg1U2jx4IBTNBznbJSzFHK66jT8bgkuqsk0GjskDJk19Z4qwjwbsnn4j2WBii3RL-Us2lGVkY8fkFzme1z0HbIkfz0Y6mqnOYtqc0X4jfcKoAC8Q\",\"alg\":\"RS256\",\"kid\":\"2011-04-29\"}]}"
+const SET_PRIVATE_RSA: String =
+    "{\"keys\":[{\"kty\":\"RSA\",\"n\":\"0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw\",\"e\":\"AQAB\",\"d\":\"X4cTteJY_gn4FYPsXB8rdXix5vwsg1FLN5E3EaG6RJoVH-HLLKD9M7dx5oo7GURknchnrRweUkC7hT5fJLM0WbFAKNLWY2vv7B6NqXSzUvxT0_YSfqijwp3RTzlBaCxWp4doFk5N2o8Gy_nHNKroADIkJ46pRUohsXywbReAdYaMwFs9tv8d_cPVY3i07a3t8MN6TNwm0dSawm9v47UiCl3Sk5ZiG7xojPLu4sbg1U2jx4IBTNBznbJSzFHK66jT8bgkuqsk0GjskDJk19Z4qwjwbsnn4j2WBii3RL-Us2lGVkY8fkFzme1z0HbIkfz0Y6mqnOYtqc0X4jfcKoAC8Q\",\"alg\":\"RS256\",\"kid\":\"2011-04-29\"}]}"
 
-const SET_SYMMETRIC: String = "{\"keys\":[{\"kty\":\"oct\",\"alg\":\"A128KW\",\"k\":\"GawgguFyGrWKav7AX4VKUg\"},{\"kty\":\"oct\",\"k\":\"AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow\",\"kid\":\"HMAC key used in JWS spec Appendix A.1 example\"}]}"
+const SET_SYMMETRIC: String =
+    "{\"keys\":[{\"kty\":\"oct\",\"alg\":\"A128KW\",\"k\":\"GawgguFyGrWKav7AX4VKUg\"},{\"kty\":\"oct\",\"k\":\"AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow\",\"kid\":\"HMAC key used in JWS spec Appendix A.1 example\"}]}"
 
 fn hs_key() -> jwt.Key {
     jwt.hmac_key(seal(b64(A1_K), "mac"))
@@ -70,7 +86,8 @@ fn a2_key() -> jwt.Key {
 }
 
 fn rules(now: u64, leeway: u64, take iss: Option[String], take aud: Option[String]) -> jwt.Rules {
-    jwt.Rules(allow: jwt.allow(Hs256), now_secs: now, leeway_secs: leeway, iss: take iss, aud: take aud, require_exp: true)
+    jwt.Rules(allow: jwt.allow(Hs256), now_secs: now, leeway_secs: leeway, iss: take iss,
+        aud: take aud, require_exp: true)
 }
 
 // A token whose header and payload are header_json and payload_json, and
@@ -122,15 +139,19 @@ fn jwt_error(take r: Result[jwt.Jwt, jwt.Error]) -> Option[jwt.Error] {
 // PY
 const HS384_KEY: String = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v"
 
-const HS384_JWT: String = "eyJhbGciOiJIUzM4NCIsInR5cCI6IkpXVCJ9.eyJleHAiOjIwMDB9.syYs9ytrLz3Y-29iRttjdH2fkdjqeF0983ZXZiDtCT-TwS5h7M4Y6aIS1t44T4F-"
+const HS384_JWT: String =
+    "eyJhbGciOiJIUzM4NCIsInR5cCI6IkpXVCJ9.eyJleHAiOjIwMDB9.syYs9ytrLz3Y-29iRttjdH2fkdjqeF0983ZXZiDtCT-TwS5h7M4Y6aIS1t44T4F-"
 
 const HS384_SHORT_KEY: String = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4"
 
-const HS512_KEY: String = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-Pw"
+const HS512_KEY: String =
+    "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-Pw"
 
-const HS512_JWT: String = "eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJleHAiOjIwMDB9.hXzHG-kmm4Bl_KCDOK8wD-wcEf0CS5R7l43gGO6fhq0Wo45XRLQ4q5Jv5pSpzmW8oEITTfYvY6E880ayKlK--w"
+const HS512_JWT: String =
+    "eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJleHAiOjIwMDB9.hXzHG-kmm4Bl_KCDOK8wD-wcEf0CS5R7l43gGO6fhq0Wo45XRLQ4q5Jv5pSpzmW8oEITTfYvY6E880ayKlK--w"
 
-const HS512_SHORT_KEY: String = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-"
+const HS512_SHORT_KEY: String =
+    "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-"
 
 fn hs2_roundtrip(alg: jwt.Alg, key: String, short_key: String, expected: String) -> bool {
     let signer = jwt.signer(alg, provide.random(0), seal(b64(key), "mac"))
@@ -138,17 +159,20 @@ fn hs2_roundtrip(alg: jwt.Alg, key: String, short_key: String, expected: String)
         return false
     }
     let verifier = jwt.hmac_key(seal(b64(key), "verify"))
-    let policy = jwt.Rules(allow: jwt.allow(alg), now_secs: 1000, leeway_secs: 0, iss: None, aud: None, require_exp: true)
+    let policy = jwt.Rules(allow: jwt.allow(alg), now_secs: 1000, leeway_secs: 0, iss: None,
+        aud: None, require_exp: true)
     let Ok(value) = jwt.verify_jwt(expected, policy, verifier) else {
         return false
     }
     if value.header.alg != alg || value.claims.exp != Some(2000u64) {
         return false
     }
-    let Error(BadKey) = jwt.sign_jwt(jwt.signer(alg, provide.random(0), seal(b64(short_key), "mac")), "{\"exp\":2000}") else {
+    let Error(BadKey) = jwt.sign_jwt(jwt.signer(alg, provide.random(0), seal(b64(short_key),
+        "mac")), "{\"exp\":2000}") else {
         return false
     }
-    let Error(BadKey) = jwt.verify_jws(expected, jwt.allow(alg), jwt.hmac_key(seal(b64(short_key), "verify"))) else {
+    let Error(BadKey) = jwt.verify_jws(expected, jwt.allow(alg), jwt.hmac_key(seal(b64(short_key),
+        "verify"))) else {
         return false
     }
     let mut jwk = string.from("{\"kty\":\"oct\",\"alg\":\"")
@@ -174,7 +198,8 @@ fn jwt_law() -> u64 {
     if jws.payload != b64(A1_PAYLOAD) || jws.header.typ != Some(string.from("JWT")) {
         return 1
     }
-    let Ok(token) = jwt.verify_jwt(A1, rules(A1_EXP - 1, 0, Some(string.from("joe")), None), hs_key()) else {
+    let Ok(token) = jwt.verify_jwt(A1, rules(A1_EXP - 1, 0, Some(string.from("joe")), None),
+        hs_key()) else {
         return 2
     }
     if token.claims.exp != Some(A1_EXP) || token.claims.iss != Some(string.from("joe")) {
@@ -195,7 +220,8 @@ fn jwt_law() -> u64 {
         return 5
     }
     // 6. RFC 7515 A.3 (ES256, P1363 r || s) verifies; one flipped bit does not.
-    let es_key = result.unwrap(jwt.p256_key(b64("f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU"), b64("x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0")))
+    let es_key = result.unwrap(jwt.p256_key(b64("f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU"), b64(
+        "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0")))
     let Ok(_) = jwt.verify_jws(A3, jwt.allow(Es256), es_key) else {
         return 6
     }
@@ -214,7 +240,8 @@ fn jwt_law() -> u64 {
         return 7
     }
     let eds = jwt.signer(EdDsa, provide.random(0), seal(unhex(ED_PKCS8), "sign(ed25519)"))
-    if !signed(jwt.sign_jws(eds, "{\"alg\":\"EdDSA\"}", string.as_bytes("Example of Ed25519 signing")), ED) {
+    if !signed(jwt.sign_jws(eds, "{\"alg\":\"EdDSA\"}", string.as_bytes(
+        "Example of Ed25519 signing")), ED) {
         return 8
     }
     match jwt.jwk(ED_PRIVATE_JWK) {
@@ -248,7 +275,8 @@ fn jwt_law() -> u64 {
         return 11
     }
     // 12. Two keys with one kid, or no kid and two keys: never a guess.
-    let twins = "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"a\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"},{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"a\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}]}"
+    let twins =
+        "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"a\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"},{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"a\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}]}"
     let pair = result.unwrap(jwt.jwks(twins))
     match jwt.find(pair, Some(string.from("a"))) {
         Error(AmbiguousKey) => {},
@@ -276,11 +304,13 @@ fn jwt_law() -> u64 {
     }
     // 14. Key confusion: HS256 under the RS256 key's public PEM bytes, against
     // that RSA key with both algorithms allowed.
-    let confused = forged("{\"alg\":\"HS256\"}", "{\"iss\":\"joe\",\"exp\":1300819380}", string.as_bytes(A2_PEM))
+    let confused = forged("{\"alg\":\"HS256\"}", "{\"iss\":\"joe\",\"exp\":1300819380}",
+        string.as_bytes(A2_PEM))
     let hs_alg: jwt.Alg = Hs256
     let mut hs_too: List[jwt.Alg] = list.new()
     list.push(mut hs_too, hs_alg)
-    match jws_error(jwt.verify_jws(confused, jwt.Allow(first: Rs256, rest: take hs_too), a2_key())) {
+    match jws_error(jwt.verify_jws(confused, jwt.Allow(first: Rs256, rest: take hs_too),
+        a2_key())) {
         Some(WrongKey) => {},
         _ => return 14,
     }
@@ -296,10 +326,12 @@ fn jwt_law() -> u64 {
     // a present aud with no audience required is refused (RFC 7519 4.1.3).
     let k = b64(A1_K)
     let aud = forged("{\"alg\":\"HS256\"}", "{\"aud\":[\"a\",\"b\"],\"exp\":1300819380}", k)
-    let Ok(_) = jwt.verify_jwt(aud, rules(A1_EXP - 1, 0, None, Some(string.from("b"))), hs_key()) else {
+    let Ok(_) = jwt.verify_jwt(aud, rules(A1_EXP - 1, 0, None, Some(string.from("b"))),
+        hs_key()) else {
         return 16
     }
-    match jwt_error(jwt.verify_jwt(aud, rules(A1_EXP - 1, 0, None, Some(string.from("c"))), hs_key())) {
+    match jwt_error(jwt.verify_jwt(aud, rules(A1_EXP - 1, 0, None, Some(string.from("c"))),
+        hs_key())) {
         Some(Mismatch(Aud)) => {},
         _ => return 16,
     }
@@ -371,7 +403,9 @@ fn jwt_ed25519_key_law() -> u64 {
     if !small_order_key(unhex("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f")) {
         return 2
     }
-    for y in["0000000000000000000000000000000000000000000000000000000000000000", "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05", "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a"] {
+    for y in["0000000000000000000000000000000000000000000000000000000000000000",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a"] {
         let mut x = unhex(y)
         if !small_order_key(x) {
             return 3
@@ -463,7 +497,8 @@ type PublicKeysSeed: shareable + send {
 fn jwt_public_keys_law() -> u64 {
     let ed = jwk_with_metadata("{\"kid\":\"rfc8037\",\"alg\":\"EdDSA\",")
     let rsa = rsa_jwk("AQAB")
-    let ec = "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU\",\"y\":\"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0\"}"
+    let ec =
+        "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU\",\"y\":\"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0\"}"
     let mut r = rules(100, 0, Some(string.from("fixture")), Some(string.from("place")))
     let mixed = result.unwrap(jwt.jwks_public(jwks_document(jwk_pair(ed, jwk_pair(rsa, ec)))))
     let shared = arc.new(PublicKeysSeed(keys: take mixed, allow: jwt.allow(EdDsa)))
@@ -477,7 +512,8 @@ fn jwt_public_keys_law() -> u64 {
     let Ok(ed_jwt) = jwt.verify_jwt_public(ED_JWT, r, seed.keys) else {
         return 1
     }
-    if ed_jwt.header.typ != Some(string.from("at+jwt")) || ed_jwt.claims.sub != Some(string.from("user-42")) || ed_jwt.claims.exp != Some(200u64) {
+    if ed_jwt.header.typ != Some(string.from("at+jwt")) || ed_jwt.claims.sub != Some(string.from(
+        "user-42")) || ed_jwt.claims.exp != Some(200u64) {
         return 1
     }
     let one = result.unwrap(jwt.jwks_public(jwks_document(ed)))
@@ -534,7 +570,8 @@ fn jwt_public_keys_law() -> u64 {
     if ec_jwt.claims.exp != Some(1300819380u64) {
         return 10
     }
-    let unusable = result.unwrap(jwt.jwks_public(jwks_document("{\"kty\":\"EC\",\"crv\":\"P-384\"}")))
+    let unusable = result.unwrap(jwt.jwks_public(jwks_document(
+        "{\"kty\":\"EC\",\"crv\":\"P-384\"}")))
     if jwt.public_len(unusable) != 0 {
         return 11
     }
@@ -546,7 +583,9 @@ fn jwt_public_keys_law() -> u64 {
         Error(PrivateKey) => {},
         _ => return 12,
     }
-    for oct in["{\"kty\":\"oct\",\"alg\":\"A128KW\",\"use\":\"enc\",\"key_ops\":[\"wrapKey\"],\"k\":\"GawgguFyGrWKav7AX4VKUg\"}", "{\"kty\":\"oct\",\"alg\":\"HS256\",\"k\":\"AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow\"}"] {
+    for oct in[
+        "{\"kty\":\"oct\",\"alg\":\"A128KW\",\"use\":\"enc\",\"key_ops\":[\"wrapKey\"],\"k\":\"GawgguFyGrWKav7AX4VKUg\"}",
+        "{\"kty\":\"oct\",\"alg\":\"HS256\",\"k\":\"AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow\"}"] {
         match jwt.jwks_public(jwks_document(jwk_pair(ec, oct))) {
             Error(UnsupportedKey) => {},
             _ => return 13,
@@ -557,7 +596,9 @@ fn jwt_public_keys_law() -> u64 {
 
 // expect: run jwt_jwk_key_ops_law() = 0
 fn jwt_jwk_key_ops_law() -> u64 {
-    for fields in["{\"key_ops\":[\"verify\",\"verify\"],", "{\"use\":\"sig\",\"key_ops\":[\"verify\",\"decrypt\"],", "{\"use\":\"enc\",\"key_ops\":[\"verify\"],"] {
+    for fields in["{\"key_ops\":[\"verify\",\"verify\"],",
+        "{\"use\":\"sig\",\"key_ops\":[\"verify\",\"decrypt\"],",
+        "{\"use\":\"enc\",\"key_ops\":[\"verify\"],"] {
         match jwt.jwk(jwk_with_metadata(fields)) {
             Error(BadKey) => {},
             _ => return 1,
@@ -670,7 +711,8 @@ fn hmac_minimum(alg: jwt.Alg, minimum: u64) -> u64 {
         return 2
     }
     for n in[0u64, minimum - 1] {
-        let short_signer = jwt.signer(alg, provide.random(0), seal(clone(list.slice(raw, 0, n)), "mac"))
+        let short_signer = jwt.signer(alg, provide.random(0), seal(clone(list.slice(raw, 0, n)),
+            "mac"))
         match jwt.sign_jwt(short_signer, "{}") {
             Error(BadKey) => {},
             _ => return 3,
@@ -694,7 +736,8 @@ fn jwt_hmac_key_law() -> u64 {
 // classes and projections are a Python reference's (hmac, base64, json), not this module's.
 // Rows are `id class selector input projection schedules` with hex fields and `-` for an
 // empty one. Regenerate: tools/decoder-fuzz/fixtures.py rows jwt --write.
-const REVIEWED_JWT: String = "accepted-rfc7515-a1 accepted 0 65794a30655841694f694a4b563151694c41304b49434a68624763694f694a49557a49314e694a392e65794a7063334d694f694a71623255694c41304b49434a6c654841694f6a457a4d4441344d546b7a4f44417344516f67496d6830644841364c79396c654746746347786c4c6d4e76625339706331397962323930496a7030636e566c66512e64426a66744a655a344356502d6d4239324b3237756862554a55317031725f775731674657464f456a586b 616c673d4853323536206973733d6a6f65206578703d3133303038313933383020636c61696d733d3762323236393733373332323361323236613666363532323263306430613230323236353738373032323361333133333330333033383331333933333338333032633064306132303232363837343734373033613266326636353738363136643730366336353265363336663664326636393733356637323666366637343232336137343732373536353764 -\naccepted-signed-claims accepted 0 65794a68624763694f694a49557a49314e694973496e523563434936496b705856434a392e65794a7063334d694f694a6a62334a7764584d694c434a7a645749694f694a6a59584e6c4c5449694c434a6c654841694f6a457a4d4441344d546b304d444173496d35695a6949364d544d774d4467784f544d334f53776961574630496a6f784d7a41774f4445354d44417766512e6d424e5072383248536645666b4244656871304e513172654e793953775672504d5579757330686a714c59 616c673d4853323536206973733d636f72707573206578703d3133303038313934303020636c61696d733d3762323236393733373332323361323236333666373237303735373332323263323237333735363232323361323236333631373336353264333232323263323236353738373032323361333133333330333033383331333933343330333032633232366536323636323233613331333333303330333833313339333333373339326332323639363137343232336133313333333033303338333133393330333033303764 -\nrefused-alg-hs384 unsupported 0 65794a68624763694f694a49557a4d344e434a392e65794a7063334d694f694a6a62334a7764584d694c434a6c654841694f6a457a4d4441344d546b304d4442392e6268685f506d364b4e4b7339584855394f784536424134685958596d616b68783767765437465a513773766d7859566b39344e41746c33464e43395a68786b61 - -\nrefused-alg-none unsupported 0 65794a68624763694f694a756232356c496e302e65794a7063334d694f694a6a62334a7764584d694c434a6c654841694f6a457a4d4441344d546b304d4442392e - -\nrefused-audience-unasked mismatch 0 65794a68624763694f694a49557a49314e694973496e523563434936496b705856434a392e65794a7063334d694f694a6a62334a7764584d694c434a6c654841694f6a457a4d4441344d546b304d444173496d46315a434936496d567363325633614756795a534a392e306753357545786f305654337664786a65784e575457536f424e62626f5756554843483969675a56723841 - -\nrefused-claims-array malformed 0 65794a68624763694f694a49557a49314e694973496e523563434936496b705856434a392e577a457a4d4441344d546b304d4442642e5471766b324a6c666646737a55796c4d5756445f6d69366b51307535314a7544385a3376416557526e3159 - -\nrefused-crit unsupported 0 65794a68624763694f694a49557a49314e694973496d4e79615851694f6c73695a586877496c3073496d5634634349364d544d774d4467784f5451774d48302e65794a7063334d694f694a6a62334a7764584d694c434a6c654841694f6a457a4d4441344d546b304d4442392e4f692d64445453685338785541794d4c5750454c767778684c64314b55346a514145687955744f31377477 - -\nrefused-expired-at-exp expired 0 65794a68624763694f694a49557a49314e694973496e523563434936496b705856434a392e65794a7063334d694f694a6a62334a7764584d694c434a6c654841694f6a457a4d4441344d546b7a4e7a6c392e4d65766262734d64377932594548577844644365567438444b3937417673484666637756396443656d4a55 - -\nrefused-header-not-base64url malformed 0 212121212e65794a7063334d694f694a71623255694c41304b49434a6c654841694f6a457a4d4441344d546b7a4f44417344516f67496d6830644841364c79396c654746746347786c4c6d4e76625339706331397962323930496a7030636e566c66512e64426a66744a655a344356502d6d4239324b3237756862554a55317031725f775731674657464f456a586b - -\nrefused-header-truncated-json malformed 0 65794a68624763694f672e65794a7063334d694f694a6a62334a7764584d694c434a6c654841694f6a457a4d4441344d546b304d4442392e6b5154525075747a317775347459585a65726d41527979574d2d566872593068757a444c766f696e6a5845 - -\nrefused-missing-exp mismatch 0 65794a68624763694f694a49557a49314e694973496e523563434936496b705856434a392e65794a7063334d694f694a6a62334a7764584d6966512e645267527574534f4e6d4a6c4172587134367a6d644444734f59534c32706a33744478376b4c586d793777 - -\nrefused-not-text not-text 0 fffe2e65794a7063334d694f694a71623255694c41304b49434a6c654841694f6a457a4d4441344d546b7a4f44417344516f67496d6830644841364c79396c654746746347786c4c6d4e76625339706331397962323930496a7030636e566c66512e64426a66744a655a344356502d6d4239324b3237756862554a55317031725f775731674657464f456a586b - -\nrefused-not-yet-valid-nbf not-yet-valid 0 65794a68624763694f694a49557a49314e694973496e523563434936496b705856434a392e65794a7063334d694f694a6a62334a7764584d694c434a6c654841694f6a457a4d4441344d546b304d444173496d35695a6949364d544d774d4467784f544d344d48302e535a615275626267585f4d643549674a5138614e70635358484b6d70454c32347746483375724d4f6a6930 - -\nrefused-signature-flipped bad-signature 0 65794a30655841694f694a4b563151694c41304b49434a68624763694f694a49557a49314e694a392e65794a7063334d694f694a71623255694c41304b49434a6c654841694f6a457a4d4441344d546b7a4f44417344516f67496d6830644841364c79396c654746746347786c4c6d4e76625339706331397962323930496a7030636e566c66512e65426a66744a655a344356502d6d4239324b3237756862554a55317031725f775731674657464f456a586b - -\nrefused-signature-other-key bad-signature 0 65794a68624763694f694a49557a49314e694973496e523563434936496b705856434a392e65794a7063334d694f694a6a62334a7764584d694c434a6c654841694f6a457a4d4441344d546b304d4442392e57316c7359446d3244325243332d646555354a6547773437706a7049677050496c6f6e625146353739734d - -\nrefused-two-segments malformed 0 65794a30655841694f694a4b563151694c41304b49434a68624763694f694a49557a49314e694a392e65794a7063334d694f694a71623255694c41304b49434a6c654841694f6a457a4d4441344d546b7a4f44417344516f67496d6830644841364c79396c654746746347786c4c6d4e76625339706331397962323930496a7030636e566c6651 - -\n"
+const REVIEWED_JWT: String =
+    "accepted-rfc7515-a1 accepted 0 65794a30655841694f694a4b563151694c41304b49434a68624763694f694a49557a49314e694a392e65794a7063334d694f694a71623255694c41304b49434a6c654841694f6a457a4d4441344d546b7a4f44417344516f67496d6830644841364c79396c654746746347786c4c6d4e76625339706331397962323930496a7030636e566c66512e64426a66744a655a344356502d6d4239324b3237756862554a55317031725f775731674657464f456a586b 616c673d4853323536206973733d6a6f65206578703d3133303038313933383020636c61696d733d3762323236393733373332323361323236613666363532323263306430613230323236353738373032323361333133333330333033383331333933333338333032633064306132303232363837343734373033613266326636353738363136643730366336353265363336663664326636393733356637323666366637343232336137343732373536353764 -\naccepted-signed-claims accepted 0 65794a68624763694f694a49557a49314e694973496e523563434936496b705856434a392e65794a7063334d694f694a6a62334a7764584d694c434a7a645749694f694a6a59584e6c4c5449694c434a6c654841694f6a457a4d4441344d546b304d444173496d35695a6949364d544d774d4467784f544d334f53776961574630496a6f784d7a41774f4445354d44417766512e6d424e5072383248536645666b4244656871304e513172654e793953775672504d5579757330686a714c59 616c673d4853323536206973733d636f72707573206578703d3133303038313934303020636c61696d733d3762323236393733373332323361323236333666373237303735373332323263323237333735363232323361323236333631373336353264333232323263323236353738373032323361333133333330333033383331333933343330333032633232366536323636323233613331333333303330333833313339333333373339326332323639363137343232336133313333333033303338333133393330333033303764 -\nrefused-alg-hs384 unsupported 0 65794a68624763694f694a49557a4d344e434a392e65794a7063334d694f694a6a62334a7764584d694c434a6c654841694f6a457a4d4441344d546b304d4442392e6268685f506d364b4e4b7339584855394f784536424134685958596d616b68783767765437465a513773766d7859566b39344e41746c33464e43395a68786b61 - -\nrefused-alg-none unsupported 0 65794a68624763694f694a756232356c496e302e65794a7063334d694f694a6a62334a7764584d694c434a6c654841694f6a457a4d4441344d546b304d4442392e - -\nrefused-audience-unasked mismatch 0 65794a68624763694f694a49557a49314e694973496e523563434936496b705856434a392e65794a7063334d694f694a6a62334a7764584d694c434a6c654841694f6a457a4d4441344d546b304d444173496d46315a434936496d567363325633614756795a534a392e306753357545786f305654337664786a65784e575457536f424e62626f5756554843483969675a56723841 - -\nrefused-claims-array malformed 0 65794a68624763694f694a49557a49314e694973496e523563434936496b705856434a392e577a457a4d4441344d546b304d4442642e5471766b324a6c666646737a55796c4d5756445f6d69366b51307535314a7544385a3376416557526e3159 - -\nrefused-crit unsupported 0 65794a68624763694f694a49557a49314e694973496d4e79615851694f6c73695a586877496c3073496d5634634349364d544d774d4467784f5451774d48302e65794a7063334d694f694a6a62334a7764584d694c434a6c654841694f6a457a4d4441344d546b304d4442392e4f692d64445453685338785541794d4c5750454c767778684c64314b55346a514145687955744f31377477 - -\nrefused-expired-at-exp expired 0 65794a68624763694f694a49557a49314e694973496e523563434936496b705856434a392e65794a7063334d694f694a6a62334a7764584d694c434a6c654841694f6a457a4d4441344d546b7a4e7a6c392e4d65766262734d64377932594548577844644365567438444b3937417673484666637756396443656d4a55 - -\nrefused-header-not-base64url malformed 0 212121212e65794a7063334d694f694a71623255694c41304b49434a6c654841694f6a457a4d4441344d546b7a4f44417344516f67496d6830644841364c79396c654746746347786c4c6d4e76625339706331397962323930496a7030636e566c66512e64426a66744a655a344356502d6d4239324b3237756862554a55317031725f775731674657464f456a586b - -\nrefused-header-truncated-json malformed 0 65794a68624763694f672e65794a7063334d694f694a6a62334a7764584d694c434a6c654841694f6a457a4d4441344d546b304d4442392e6b5154525075747a317775347459585a65726d41527979574d2d566872593068757a444c766f696e6a5845 - -\nrefused-missing-exp mismatch 0 65794a68624763694f694a49557a49314e694973496e523563434936496b705856434a392e65794a7063334d694f694a6a62334a7764584d6966512e645267527574534f4e6d4a6c4172587134367a6d644444734f59534c32706a33744478376b4c586d793777 - -\nrefused-not-text not-text 0 fffe2e65794a7063334d694f694a71623255694c41304b49434a6c654841694f6a457a4d4441344d546b7a4f44417344516f67496d6830644841364c79396c654746746347786c4c6d4e76625339706331397962323930496a7030636e566c66512e64426a66744a655a344356502d6d4239324b3237756862554a55317031725f775731674657464f456a586b - -\nrefused-not-yet-valid-nbf not-yet-valid 0 65794a68624763694f694a49557a49314e694973496e523563434936496b705856434a392e65794a7063334d694f694a6a62334a7764584d694c434a6c654841694f6a457a4d4441344d546b304d444173496d35695a6949364d544d774d4467784f544d344d48302e535a615275626267585f4d643549674a5138614e70635358484b6d70454c32347746483375724d4f6a6930 - -\nrefused-signature-flipped bad-signature 0 65794a30655841694f694a4b563151694c41304b49434a68624763694f694a49557a49314e694a392e65794a7063334d694f694a71623255694c41304b49434a6c654841694f6a457a4d4441344d546b7a4f44417344516f67496d6830644841364c79396c654746746347786c4c6d4e76625339706331397962323930496a7030636e566c66512e65426a66744a655a344356502d6d4239324b3237756862554a55317031725f775731674657464f456a586b - -\nrefused-signature-other-key bad-signature 0 65794a68624763694f694a49557a49314e694973496e523563434936496b705856434a392e65794a7063334d694f694a6a62334a7764584d694c434a6c654841694f6a457a4d4441344d546b304d4442392e57316c7359446d3244325243332d646555354a6547773437706a7049677050496c6f6e625146353739734d - -\nrefused-two-segments malformed 0 65794a30655841694f694a4b563151694c41304b49434a68624763694f694a49557a49314e694a392e65794a7063334d694f694a71623255694c41304b49434a6c654841694f6a457a4d4441344d546b7a4f44417344516f67496d6830644841364c79396c654746746347786c4c6d4e76625339706331397962323930496a7030636e566c6651 - -\n"
 
 const REVIEWED_JWT_NOW: u64 = 1300819379
 
@@ -785,7 +828,8 @@ fn reviewed_jwt_case(take raw: Bytes) -> (u8, String) {
                 (9u8, string.new())
             }
         },
-        (Ok(seen), Ok(t)) => if reviewed_jwt_tagged(token) && seen.payload == string.as_bytes(t.claims.json) {
+        (Ok(seen), Ok(t)) => if reviewed_jwt_tagged(token) && seen.payload == string.as_bytes(
+            t.claims.json) {
             (0u8, reviewed_jwt_shown(t))
         } else {
             (9u8, string.new())
@@ -828,7 +872,8 @@ fn reviewed_jwt() -> u64 {
         let projection = reviewed_bytes(reviewed_field(row, mut next))
         let (first, shown) = reviewed_jwt_case(clone(raw))
         let (second, replayed) = reviewed_jwt_case(take raw)
-        if first != second || shown != replayed || reviewed_jwt_name(first) != class || string.as_bytes(shown) != projection {
+        if first != second || shown != replayed || reviewed_jwt_name(first) != class ||
+            string.as_bytes(shown) != projection {
             fail(string.from(id))
         }
         completed += 1

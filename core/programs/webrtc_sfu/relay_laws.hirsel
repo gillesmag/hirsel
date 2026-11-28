@@ -17,7 +17,8 @@ const MINT_UNIX: u64 = 1700000000
 
 fn plan() -> signal.RelayPlan {
     let mut ranges: List[turn.Allow] = list.new()
-    list.push(mut ranges, turn.Allow(prefix: turn.Prefix(ip: V4(0xc0000201), bits: 32), ports_lo: 5000, ports_hi: 5000))
+    list.push(mut ranges, turn.Allow(prefix: turn.Prefix(ip: V4(0xc0000201), bits: 32),
+        ports_lo: 5000, ports_hi: 5000))
     let mut host: List[Ip] = list.new()
     // Co-located: the SFU's own address is one of the relay host's addresses.
     list.push(mut host, V4(0xc0000201))
@@ -54,7 +55,8 @@ type Leg {
     fd: turn.Framer
 }
 
-fn relay_leg(mut rl: turn.Relay, now: turn.Now, stream: bool, source: Addr, conn: u64, creds: signal.SessionCredentials) -> Leg {
+fn relay_leg(mut rl: turn.Relay, now: turn.Now, stream: bool, source: Addr, conn: u64,
+    creds: signal.SessionCredentials) -> Leg {
     let o = if stream {
         result.unwrap(turn.connected(mut rl, conn, RELAY_LISTEN, source, now))
         turn.Origin(ingress: Stream(conn), client: source)
@@ -62,7 +64,8 @@ fn relay_leg(mut rl: turn.Relay, now: turn.Now, stream: bool, source: Addr, conn
         turn.Origin(ingress: Udp(RELAY_LISTEN), client: source)
     }
     let cl = relay_client(stream, creds)
-    Leg(cl: take cl, o: o, stream: stream, up: list.new(), down: list.new(), fu: turn.framer(), fd: turn.framer())
+    Leg(cl: take cl, o: o, stream: stream, up: list.new(), down: list.new(), fu: turn.framer(),
+        fd: turn.framer())
 }
 
 fn relay_client(stream: bool, creds: signal.SessionCredentials) -> turn.Client {
@@ -111,7 +114,8 @@ fn to_browser(mut l: Leg, now: turn.Now, rnd: Random, raw: Bytes) -> List[(Addr,
 }
 
 /// Browser to relay: answers the datagrams the relay sends to peers; replies go back down.
-fn to_relay(mut rl: turn.Relay, mut l: Leg, now: turn.Now, rnd: Random, raw: Bytes) -> List[(Addr, Addr, Bytes)] {
+fn to_relay(mut rl: turn.Relay, mut l: Leg, now: turn.Now, rnd: Random, raw: Bytes) -> List[(Addr,
+    Addr, Bytes)] {
     let mut sent: List[(Addr, Addr, Bytes)] = list.new()
     for m in messages(l.stream, mut l.fu, mut l.up, raw) {
         let mut packet = copy_of(m)
@@ -121,7 +125,8 @@ fn to_relay(mut rl: turn.Relay, mut l: Leg, now: turn.Now, rnd: Random, raw: Byt
             Reply(_, n) => {
                 let _ = to_browser(mut l, now, rnd, list.slice(out, 0, n))
             },
-            ToPeer(relayed, to, r) => list.push(mut sent, (relayed, to, copy_of(list.slice(packet, r.lo, r.hi)))),
+            ToPeer(relayed, to, r) => list.push(mut sent, (relayed, to, copy_of(list.slice(packet,
+                r.lo, r.hi)))),
             _ => (),
         }
     }
@@ -152,7 +157,8 @@ fn relayed_of(l: Leg) -> Addr {
 @test
 fn relay_plan_binds_the_seventeenth_allocation(network: Net) -> Result[(), turn.TurnError] waits {
     let sockets_plan = option.unwrap(signal.relay_socket_plan(17, 1500, 2500))
-    let (take sockets, take addresses) = signal.bind_relay_pool(network, LOOPBACK.ip, sockets_plan) ?=> |_| Config
+    let (take sockets, take addresses) = signal.bind_relay_pool(network, LOOPBACK.ip,
+        sockets_plan) ?=> |_| Config
     let terms = signal.relay_config(plan())?
     let rnd = provide.random(6017)
     let mut rl = turn.relay(take terms, rnd, master("kdf"), master("mac"), clone(addresses))?
@@ -191,38 +197,44 @@ fn relay_plan_binds_the_seventeenth_allocation(network: Net) -> Result[(), turn.
 }
 
 /// The browser sends payload to peer through its allocation; answers what reached a peer.
-fn browser_send(mut rl: turn.Relay, mut l: Leg, now: turn.Now, rnd: Random, peer_at: Addr, payload: Bytes) -> List[(Addr, Addr, Bytes)] {
+fn browser_send(mut rl: turn.Relay, mut l: Leg, now: turn.Now, rnd: Random, peer_at: Addr,
+    payload: Bytes) -> List[(Addr, Addr, Bytes)] {
     let n = list.len(payload)
     let mut slot: Bytes = list.with_capacity(turn.HEADROOM + n + 3)
     list.fill(mut slot, turn.HEADROOM, 0)
     list.append(mut slot, payload)
     list.fill(mut slot, turn.HEADROOM + n + 3, 0)
-    let range = result.unwrap(turn.send_to(mut l.cl, peer_at, mut slot, turn.HEADROOM, turn.HEADROOM + n))
+    let range = result.unwrap(turn.send_to(mut l.cl, peer_at, mut slot, turn.HEADROOM,
+        turn.HEADROOM + n))
     to_relay(mut rl, mut l, now, rnd, list.slice(slot, range.lo, range.hi))
 }
 
 /// A datagram from peer_at to the relayed address; answers what the browser took.
-fn peer_send(mut rl: turn.Relay, mut l: Leg, now: turn.Now, rnd: Random, relayed: Addr, peer_at: Addr, payload: Bytes) -> List[(Addr, Bytes)] {
+fn peer_send(mut rl: turn.Relay, mut l: Leg, now: turn.Now, rnd: Random, relayed: Addr,
+    peer_at: Addr, payload: Bytes) -> List[(Addr, Bytes)] {
     let n = list.len(payload)
     let mut slot: Bytes = list.with_capacity(turn.HEADROOM + n + 3)
     list.fill(mut slot, turn.HEADROOM, 0)
     list.append(mut slot, payload)
     list.fill(mut slot, turn.HEADROOM + n + 3, 0)
-    match result.unwrap(turn.from_peer(mut rl, now, relayed, peer_at, mut slot, turn.HEADROOM, turn.HEADROOM + n)) {
+    match result.unwrap(turn.from_peer(mut rl, now, relayed, peer_at, mut slot, turn.HEADROOM,
+        turn.HEADROOM + n)) {
         ToClient(_, r) => to_browser(mut l, now, rnd, list.slice(slot, r.lo, r.hi)),
         _ => list.new(),
     }
 }
 
 /// The SFU's datagrams in out, each sent from SFU_MEDIA to the relayed address.
-fn sfu_out(mut rl: turn.Relay, mut l: Leg, now: turn.Now, rnd: Random, relayed: Addr, out: peer.Outbox) -> List[(Addr, Bytes)] {
+fn sfu_out(mut rl: turn.Relay, mut l: Leg, now: turn.Now, rnd: Random, relayed: Addr,
+    out: peer.Outbox) -> List[(Addr, Bytes)] {
     let mut got: List[(Addr, Bytes)] = list.new()
     for tx in out.pkts {
         let UdpTx(to, at, len, ecn: _) = tx
         if to != relayed {
             fail("the SFU answered other than the relayed address")
         }
-        for (from, payload) in peer_send(mut rl, mut l, now, rnd, relayed, SFU_MEDIA, list.slice(out.data, at, at + len)) {
+        for (from, payload) in peer_send(mut rl, mut l, now, rnd, relayed, SFU_MEDIA, list.slice(
+            out.data, at, at + len)) {
             list.push(mut got, (from, copy_of(payload)))
         }
     }
@@ -266,7 +278,8 @@ fn relay_only_over(stream: bool, seed: u64) {
         fail("the subject is not hex(incarnation) - peer")
     }
     // Signaling holds the master with mac, the relay place the same master with kdf.
-    let creds = result.unwrap(signal.mint_session(master("mac"), provide.random(seed + 10), subject, MINT_UNIX, plan()))
+    let creds = result.unwrap(signal.mint_session(master("mac"), provide.random(seed + 10), subject,
+        MINT_UNIX, plan()))
     let c = result.unwrap(signal.relay_config(plan()))
     let mut pool: List[Addr] = list.new()
     list.push(mut pool, RELAY_POOL_1)
@@ -291,9 +304,11 @@ fn relay_only_over(stream: bool, seed: u64) {
     for i in 0u64 .. 32 {
         n.remote_fingerprint[i] = d[i]
     }
-    let limits = peer.PeerLimits(sections: 8, down_tracks: 4, rtx_bytes: 1048576, pacer_packets: 64, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR)
+    let limits = peer.PeerLimits(sections: 8, down_tracks: 4, rtx_bytes: 1048576, pacer_packets: 64,
+        start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR)
     let who = peer.Participant(gen: Gen(id: 1, epoch: 1), room: RoomId(7))
-    let mut p = result.unwrap(peer.open(sfu_local(creds), take server_id, provide.random(seed + 2), SFU_MEDIA, limits, n, who))
+    let mut p = result.unwrap(peer.open(sfu_local(creds), take server_id, provide.random(seed + 2),
+        SFU_MEDIA, limits, n, who))
     let mut out = result.unwrap(peer.outbox(65536, 64))
     // ICE: the browser's nomination arrives from the relayed address and selects it.
     let mut pkt: Bytes = list.with_capacity(576)
@@ -302,9 +317,12 @@ fn relay_only_over(stream: bool, seed: u64) {
     list.fill(mut scratch, 576, 0)
     let mut ice_user = copy_of(creds.ice_ufrag)
     list.append(mut ice_user, b":remote")
-    let check = stun_ice.Check(role: stun_ice.IceRole(role: Controlling, tie: 7), priority: 0x6e0001ff, nominate: true)
-    let k = result.unwrap(stun_ice.binding_request(stun_ice.Transaction(high: 1, low: 2), ice_user, Some(check), Sha1, true, creds.ice_pwd, mut pkt, mut scratch))
-    let mut slot = at_sfu(browser_send(mut rl, mut l, now, rnd, SFU_MEDIA, list.slice(pkt, 0, k)), relayed, "the nomination did not reach the SFU from the relayed address")
+    let check = stun_ice.Check(role: stun_ice.IceRole(role: Controlling, tie: 7),
+        priority: 0x6e0001ff, nominate: true)
+    let k = result.unwrap(stun_ice.binding_request(stun_ice.Transaction(high: 1, low: 2), ice_user,
+        Some(check), Sha1, true, creds.ice_pwd, mut pkt, mut scratch))
+    let mut slot = at_sfu(browser_send(mut rl, mut l, now, rnd, SFU_MEDIA, list.slice(pkt, 0, k)),
+        relayed, "the nomination did not reach the SFU from the relayed address")
     if let Ok(Replied) = peer.receive(mut p, 0, relayed, mut slot, mut out) {} else {
         fail("the relayed nomination was not answered")
     }
@@ -315,7 +333,8 @@ fn relay_only_over(stream: bool, seed: u64) {
     peer.clear_outbox(mut out)
     let mut answered = 0u64
     for (from, payload) in answer {
-        if from == SFU_MEDIA && list.len(payload) >= 20 && payload[0] == 0x01 && payload[1] == 0x01 {
+        if from == SFU_MEDIA && list.len(payload) >= 20 && payload[0] == 0x01 && payload[1] ==
+            0x01 {
             answered += 1
         }
     }
@@ -351,8 +370,10 @@ fn relay_only_over(stream: bool, seed: u64) {
     }
     let profile = option.unwrap(dtls.srtp_profile(dc))
     let keys = result.unwrap(dtls.take_srtp(mut dc))
-    let mut cs = result.unwrap(srtp.session(take keys, profile, srtp.Limits(send_streams: 8, receive_streams: 8, ended_streams: 8)))
-    let mut m = at_sfu(browser_send(mut rl, mut l, now, rnd, SFU_MEDIA, media(mut cs, MEDIA_SSRC, 1, b"a", 96)), relayed, "media did not reach the SFU")
+    let mut cs = result.unwrap(srtp.session(take keys, profile, srtp.Limits(send_streams: 8,
+        receive_streams: 8, ended_streams: 8)))
+    let mut m = at_sfu(browser_send(mut rl, mut l, now, rnd, SFU_MEDIA, media(mut cs, MEDIA_SSRC, 1,
+        b"a", 96)), relayed, "media did not reach the SFU")
     let Ok(Media(_)) = peer.receive(mut p, MS, relayed, mut m, mut out) else {
         fail("the relayed media was not taken")
     }
@@ -371,7 +392,8 @@ fn relay_only_over(stream: bool, seed: u64) {
     pump(mut rl, mut l, now, rnd)
     let mut probe: Bytes = list.with_capacity(turn.HEADROOM + 4)
     list.fill(mut probe, turn.HEADROOM + 4, 0)
-    let Error(Unpermitted(_)) = turn.send_to(mut l.cl, OUTSIDE, mut probe, turn.HEADROOM, turn.HEADROOM + 1) else {
+    let Error(Unpermitted(_)) = turn.send_to(mut l.cl, OUTSIDE, mut probe, turn.HEADROOM,
+        turn.HEADROOM + 1) else {
         fail("a relay-only policy permitted an address outside the SFU")
     }
     // TURN-9: signaling forwards the revoke to the relay place as a codec value.
@@ -384,13 +406,16 @@ fn relay_only_over(stream: bool, seed: u64) {
     let mut wire: Bytes = list.new()
     result.unwrap(std.codec.encode(co, rv, mut wire))
     let arrived = result.unwrap(std.codec.decode(co, wire))
-    if result.unwrap(signal.apply_revoke(mut rl, arrived, revoked_at)) != 1 || turn.relay_counts(rl).allocations != 0 {
+    if result.unwrap(signal.apply_revoke(mut rl, arrived, revoked_at)) != 1 || turn.relay_counts(
+        rl).allocations != 0 {
         fail("the revoke did not delete the subject's one allocation")
     }
-    if list.len(browser_send(mut rl, mut l, revoked_at, rnd, SFU_MEDIA, b"after")) != 0 || list.len(peer_send(mut rl, mut l, revoked_at, rnd, relayed, SFU_MEDIA, b"after")) != 0 {
+    if list.len(browser_send(mut rl, mut l, revoked_at, rnd, SFU_MEDIA, b"after")) != 0 || list.len(
+        peer_send(mut rl, mut l, revoked_at, rnd, relayed, SFU_MEDIA, b"after")) != 0 {
         fail("a revoked allocation still relays")
     }
-    let mut again = relay_leg(mut rl, revoked_at, stream, Addr(ip: V4(0xc6336401), port: 50004), 2, creds)
+    let mut again = relay_leg(mut rl, revoked_at, stream, Addr(ip: V4(0xc6336401), port: 50004), 2,
+        creds)
     pump(mut rl, mut again, revoked_at, rnd)
     let Closed(Credentials) = turn.client_state(again.cl) else {
         fail("a revoked subject allocated again")
@@ -408,10 +433,14 @@ fn idle_relay_waits_until_shutdown(tasks: Tasks, out: Stdout) -> Result[(), turn
     let mut time = take hand
     let (net, port) = provide.net(bytes 4194304)
     let mut served = take port
-    let (revoke, revokes): (Sender[signal.RelayRevoke], Receiver[signal.RelayRevoke]) = channel.new(1)
+    let (revoke, revokes): (Sender[signal.RelayRevoke], Receiver[signal.RelayRevoke]) = channel.new(
+        1)
     let (ready, started): (Sender[()], Receiver[()]) = channel.new(1)
-    let job = turn_runtime.Start(net, clock: test_clock, random: provide.random(1), tasks, out, listen, master: master("mac kdf"), nonce: master("mac"), plan: plan(), sockets, revokes: take revokes, ready: take ready, until)
-    let relay = task.spawn(tasks, bytes turn_runtime.reserve_bytes(sockets), take job, turn_runtime.run)
+    let job = turn_runtime.Start(net, clock: test_clock, random: provide.random(1), tasks, out,
+        listen, master: master("mac kdf"), nonce: master("mac"), plan: plan(), sockets,
+        revokes: take revokes, ready: take ready, until)
+    let relay = task.spawn(tasks, bytes turn_runtime.reserve_bytes(sockets), take job,
+        turn_runtime.run)
     let mut binds = 0u64
     let mut pending: List[Call[NetOp]] = list.new()
     while let Some(take request) = provide.next(mut served) {
@@ -422,10 +451,12 @@ fn idle_relay_waits_until_shutdown(tasks: Tasks, out: Stdout) -> Result[(), turn
                 } else {
                     Addr(ip: listen.ip, port: int.narrow(50000u64 + binds))
                 }
-                result.unwrap(provide.reply(mut served, take request, provide.net_reply(UdpSockets(first: 1 + binds, count: 1, addr))))
+                result.unwrap(provide.reply(mut served, take request, provide.net_reply(UdpSockets(
+                    first: 1 + binds, count: 1, addr))))
                 binds += 1
             },
-            Listen(addr: address, backlog: _) => result.unwrap(provide.reply(mut served, take request, provide.net_reply(Listener(100, address)))),
+            Listen(addr: address, backlog: _) => result.unwrap(provide.reply(mut served,
+                take request, provide.net_reply(Listener(100, address)))),
             UdpRecv(socket: 1, ..) => list.push(mut pending, take request),
             Accept(listener: 100) => list.push(mut pending, take request),
             _ => fail("idle relay touched an allocation socket"),
@@ -471,11 +502,13 @@ fn relay_net_drain(mut net: RelayNet) waits {
                     _ => fail("the virtual relay bound an extra socket"),
                 }
                 net.binds += 1
-                result.unwrap(provide.reply(mut net.port, take op, provide.net_reply(UdpSockets(first: net.binds, count: 1, addr))))
+                result.unwrap(provide.reply(mut net.port, take op, provide.net_reply(UdpSockets(
+                    first: net.binds, count: 1, addr))))
                 continue
             },
             Listen(addr: addr, backlog: _) => {
-                result.unwrap(provide.reply(mut net.port, take op, provide.net_reply(Listener(4, addr))))
+                result.unwrap(provide.reply(mut net.port, take op, provide.net_reply(Listener(4,
+                    addr))))
                 continue
             },
             Accept(listener: listener) => listener,
@@ -568,18 +601,24 @@ fn relay_net_datagram(mut net: RelayNet, client: turn.Client, payload: Bytes) {
 /// bug: a TCP client that stops reading parks the relay inside its write, keeping another client's queued media from reaching it.
 /// oracle: a virtual Net holds one TCP write pending and delivers media to both bound allocations. The stalled connection releases both socket halves within 100 ms and the healthy client receives its original media bytes.
 @test
-fn stalled_turn_stream_releases_healthy_media(tasks: Tasks, out: Stdout) -> Result[(), turn.TurnError] waits {
+fn stalled_turn_stream_releases_healthy_media(tasks: Tasks, out: Stdout) -> Result[(),
+    turn.TurnError] waits {
     let until = 1000u64 * MS
     let sockets = option.unwrap(signal.relay_socket_plan(2, 1200, 1))
     let (test_clock, take hand) = provide.clock(0, MINT_UNIX * 1000)
     let mut time = take hand
     let (net, take port) = provide.net(bytes 4194304)
-    let mut served = RelayNet(port: take port, pending: map.new(), binds: 0, slow_read_closed: false, slow_write_closed: false)
-    let (revoke, revokes): (Sender[signal.RelayRevoke], Receiver[signal.RelayRevoke]) = channel.new(1)
+    let mut served = RelayNet(port: take port, pending: map.new(), binds: 0,
+        slow_read_closed: false, slow_write_closed: false)
+    let (revoke, revokes): (Sender[signal.RelayRevoke], Receiver[signal.RelayRevoke]) = channel.new(
+        1)
     let (ready, started): (Sender[()], Receiver[()]) = channel.new(1)
     let rnd = provide.random(11)
-    let job = turn_runtime.Start(net, clock: test_clock, random: rnd, tasks, out, listen: RELAY_LISTEN, master: master("mac kdf"), nonce: master("mac"), plan: plan(), sockets, revokes: take revokes, ready: take ready, until)
-    let relay = task.spawn(tasks, bytes turn_runtime.reserve_bytes(sockets), take job, turn_runtime.run)
+    let job = turn_runtime.Start(net, clock: test_clock, random: rnd, tasks, out,
+        listen: RELAY_LISTEN, master: master("mac kdf"), nonce: master("mac"), plan: plan(),
+        sockets, revokes: take revokes, ready: take ready, until)
+    let relay = task.spawn(tasks, bytes turn_runtime.reserve_bytes(sockets), take job,
+        turn_runtime.run)
     relay_net_drain(mut served)
     result.unwrap(channel.try_receive(started))
     let slow = relay_net_open(mut served, 5, rnd)
@@ -597,7 +636,8 @@ fn stalled_turn_stream_releases_healthy_media(tasks: Tasks, out: Stdout) -> Resu
     }
     clock.advance_to(mut time, due)
     relay_net_drain(mut served)
-    let Error(Withdrawn) = provide.reply(mut served.port, take stalled, provide.net_reply(Count(0))) else {
+    let Error(Withdrawn) = provide.reply(mut served.port, take stalled, provide.net_reply(Count(
+        0))) else {
         fail("the stalled write stayed live after its deadline")
     }
     if !served.slow_read_closed || !served.slow_write_closed {

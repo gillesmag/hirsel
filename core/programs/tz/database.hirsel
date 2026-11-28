@@ -28,7 +28,8 @@ fn validate_name(name: Bytes) -> Result[(), Error] {
             }
             depth += 1
             start = i + 1
-        } else if !int.is_ascii_alpha(byte) && !int.is_ascii_digit(byte) && byte != b'_' && byte != b'+' && byte != b'-' {
+        } else if !int.is_ascii_alpha(byte) && !int.is_ascii_digit(byte) && byte != b'_' && byte !=
+            b'+' && byte != b'-' {
             return Error(InvalidName)
         }
     }

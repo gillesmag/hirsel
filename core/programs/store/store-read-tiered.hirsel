@@ -1,12 +1,21 @@
-pub fn read_tiered_point[R](source: pager.TieredPageSource, root_grant: Arc[pager.TieredReaderGrant], root: pager.TieredPinRoot, tree: pages.PageTree, logical: Bytes, decode_row: scoped[view] fn(Option[View[Bytes]]) -> Result[R, types.Failure]) -> Result[R, types.Failure] waits {
-    read_tiered_point_with(pager.page_backend(source), source.packs, source.next_stamp, source.deadline, root_grant, root, tree, logical, decode_row)
+pub fn read_tiered_point[R](source: pager.TieredPageSource, root_grant: Arc[
+    pager.TieredReaderGrant], root: pager.TieredPinRoot, tree: pages.PageTree, logical: Bytes,
+    decode_row: scoped[view] fn(Option[View[Bytes]]) -> Result[R, types.Failure]) -> Result[R,
+    types.Failure] waits {
+    read_tiered_point_with(pager.page_backend(source), source.packs, source.next_stamp,
+        source.deadline, root_grant, root, tree, logical, decode_row)
 }
 
-pub fn read_tiered_point_with[R](take backend: pager.TieredPageBackend, packs: std.omap.OMap[u64, pages.TieredPagerPack], next_stamp: u64, deadline: u64, root_grant: Arc[pager.TieredReaderGrant], root: pager.TieredPinRoot, tree: pages.PageTree, logical: Bytes, decode_row: scoped[view] fn(Option[View[Bytes]]) -> Result[R, types.Failure]) -> Result[R, types.Failure] waits {
+pub fn read_tiered_point_with[R](take backend: pager.TieredPageBackend, packs: std.omap.OMap[u64,
+    pages.TieredPagerPack], next_stamp: u64, deadline: u64, root_grant: Arc[
+    pager.TieredReaderGrant], root: pager.TieredPinRoot, tree: pages.PageTree, logical: Bytes,
+    decode_row: scoped[view] fn(Option[View[Bytes]]) -> Result[R, types.Failure]) -> Result[R,
+    types.Failure] waits {
     if list.len(logical) < 4 {
         return decode_row(None)
     }
-    let Some((edge, descriptor)) = std.page.collection_slot(tree.root, list.slice(logical, 0, 4)) else {
+    let Some((edge, descriptor)) = std.page.collection_slot(tree.root, list.slice(logical, 0,
+        4)) else {
         return decode_row(None)
     }
     if pages.collection_descriptor(descriptor).kind == LogCollection {
@@ -21,7 +30,10 @@ pub fn read_tiered_point_with[R](take backend: pager.TieredPageBackend, packs: s
     }
     if let Some(row) = pager.tiered_replayed_row(tree, logical) {
         if let ReplayDirect(place) = view row.now {
-            return retry_tiered_read_with(take backend, packs, next_stamp, deadline, root_grant, root, logical, None, TieredPoint, scoped fn(attempt: core.Cell[pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[R, types.Failure] {
+            return retry_tiered_read_with(take backend, packs, next_stamp, deadline, root_grant,
+                root, logical, None, TieredPoint, scoped fn(attempt: core.Cell[
+                pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[
+                format.TieredFrame]]) -> Result[R, types.Failure] {
                 let resident = pager.tiered_pinned_blob(attempt, visible, format.direct_ref(place))?
                 decode_row(Some(view resident))
             })
@@ -33,7 +45,9 @@ pub fn read_tiered_point_with[R](take backend: pager.TieredPageBackend, packs: s
         return decode_row(stored)
     }
     let key = list.slice(logical, 4, list.len(logical))
-    retry_tiered_read_with(take backend, packs, next_stamp, deadline, root_grant, root, key, None, TieredPoint, scoped fn(attempt: core.Cell[pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[R, types.Failure] {
+    retry_tiered_read_with(take backend, packs, next_stamp, deadline, root_grant, root, key, None,
+        TieredPoint, scoped fn(attempt: core.Cell[pager.TieredTouchSet], visible: Map[
+        pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[R, types.Failure] {
         pager.tiered_reading(attempt, ValuesAt)
         let backing = pager.TieredBorrowedRoot(edge: view edge, pins: view visible)
         let stored = pager.tiered_point_bytes(attempt, backing, key)?
@@ -41,11 +55,21 @@ pub fn read_tiered_point_with[R](take backend: pager.TieredPageBackend, packs: s
     })
 }
 
-pub fn retry_tiered_read[R](source: pager.TieredPageSource, root_grant: Arc[pager.TieredReaderGrant], root: pager.TieredPinRoot, key: Bytes, upper: Option[View[Bytes]], direction: pager.TieredDirection, read: scoped[view] fn(core.Cell[pager.TieredTouchSet], Map[pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[R, types.Failure]) -> Result[R, types.Failure] waits {
-    retry_tiered_read_with(pager.page_backend(source), source.packs, source.next_stamp, source.deadline, root_grant, root, key, upper, direction, read)
+pub fn retry_tiered_read[R](source: pager.TieredPageSource, root_grant: Arc[
+    pager.TieredReaderGrant], root: pager.TieredPinRoot, key: Bytes, upper: Option[View[Bytes]],
+    direction: pager.TieredDirection, read: scoped[view] fn(core.Cell[pager.TieredTouchSet], Map[
+    pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[R, types.Failure]) -> Result[R,
+    types.Failure] waits {
+    retry_tiered_read_with(pager.page_backend(source), source.packs, source.next_stamp,
+        source.deadline, root_grant, root, key, upper, direction, read)
 }
 
-pub fn retry_tiered_read_with[R](take backend: pager.TieredPageBackend, packs: std.omap.OMap[u64, pages.TieredPagerPack], next_stamp: u64, deadline: u64, root_grant: Arc[pager.TieredReaderGrant], root: pager.TieredPinRoot, key: Bytes, upper: Option[View[Bytes]], direction: pager.TieredDirection, read: scoped[view] fn(core.Cell[pager.TieredTouchSet], Map[pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[R, types.Failure]) -> Result[R, types.Failure] waits {
+pub fn retry_tiered_read_with[R](take backend: pager.TieredPageBackend, packs: std.omap.OMap[u64,
+    pages.TieredPagerPack], next_stamp: u64, deadline: u64, root_grant: Arc[
+    pager.TieredReaderGrant], root: pager.TieredPinRoot, key: Bytes, upper: Option[View[Bytes]],
+    direction: pager.TieredDirection, read: scoped[view] fn(core.Cell[pager.TieredTouchSet], Map[
+    pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[R, types.Failure]) -> Result[R,
+    types.Failure] waits {
     let mut pins = pager.empty_tiered_pins(root, root_grant.pin_bytes)
     let mut pending: Option[(format.TieredTarget, types.Failure)] = None
     loop {
@@ -57,7 +81,8 @@ pub fn retry_tiered_read_with[R](take backend: pager.TieredPageBackend, packs: s
             pager.tiered_window(pins)
         }
         let attempt = pager.tiered_attempt(root_grant.pin_bytes, window)
-        let isolated = manifest.disk_allocation(scoped fn() -> Result[Result[R, types.Failure], types.Failure] {
+        let isolated = manifest.disk_allocation(scoped fn() -> Result[Result[R, types.Failure],
+            types.Failure] {
             Ok(read(attempt, pins.frames))
         })
         // The latch is read first: a latched attempt reruns however the
@@ -70,7 +95,8 @@ pub fn retry_tiered_read_with[R](take backend: pager.TieredPageBackend, packs: s
                     SeekUpper => option.unwrap(upper),
                     SeekOperation => view key,
                 }
-                object_writer.serve_tiered_miss_with(backend, packs, next_stamp, deadline, root, state, sought, direction, Some(arc.share(root_grant)), mut pins, mut pending)?
+                object_writer.serve_tiered_miss_with(backend, packs, next_stamp, deadline, root,
+                    state, sought, direction, Some(arc.share(root_grant)), mut pins, mut pending)?
             },
             Some(AttemptPinLimit(problem)) => return Error(Full(Cache(problem))),
             Some(AttemptAllocation(problem)) => return Error(Full(Allocation(problem))),
@@ -83,13 +109,17 @@ pub fn retry_tiered_read_with[R](take backend: pager.TieredPageBackend, packs: s
     }
 }
 
-pub fn tiered_snapshot_row[K, V, R: shareable + send](attempt: core.Cell[pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]], tree: pages.PageTree, decoder: RowDecoder[K, R], row_key: Bytes, raw: Bytes, remaining: Option[u64], decode: fn(R, u32, Bytes) -> Result[V, types.Failure]) -> Result[Option[((K, V), u64)], types.Failure] {
+pub fn tiered_snapshot_row[K, V, R: shareable + send](attempt: core.Cell[pager.TieredTouchSet],
+    visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]], tree: pages.PageTree,
+    decoder: RowDecoder[K, R], row_key: Bytes, raw: Bytes, remaining: Option[u64], decode: fn(R,
+    u32, Bytes) -> Result[V, types.Failure]) -> Result[Option[((K, V), u64)], types.Failure] {
     let (take key, take owner) = decode_row_key(decoder, row_key, raw)?
     let keep = fn(observed: Bytes) -> Result[(), types.Failure] {
         Ok(())
     }
     if let Some(primary) = view owner {
-        let Some((edge, descriptor)) = std.page.collection_slot(tree.root, list.slice(primary, 0, 4)) else {
+        let Some((edge, descriptor)) = std.page.collection_slot(tree.root, list.slice(primary, 0,
+            4)) else {
             return Error(Stale(decoder.table))
         }
         if pages.collection_descriptor(descriptor).residency == ResidentMemory {
@@ -98,15 +128,21 @@ pub fn tiered_snapshot_row[K, V, R: shareable + send](attempt: core.Cell[pager.T
             }
             return finish_row(decoder, take key, primary, value, remaining, decode, keep)
         }
-        let value = pager.tiered_snapshot_primary(attempt, visible, tree, edge, primary, decoder.table)?
+        let value = pager.tiered_snapshot_primary(attempt, visible, tree, edge, primary,
+            decoder.table)?
         finish_row(decoder, take key, primary, value, remaining, decode, keep)
     } else {
         finish_row(decoder, take key, row_key, raw, remaining, decode, keep)
     }
 }
 
-pub fn read_tiered_scan[K, V, R: shareable + send](source: pager.TieredPageSource, grant: Arc[pager.TieredReaderGrant], root: pager.TieredPinRoot, tree: pages.PageTree, edge: std.page.Slot, descriptor: Bytes, collection: u32, take low: Bytes, take high: Bytes, reverse: bool, decoder: RowDecoder[K, R], decode: fn(R, u32, Bytes) -> Result[V, types.Failure]) -> Result[Option[(Bytes, (K, V))], types.Failure] waits {
-    let (take start, take stop) = pager.tiered_scan_bounds(descriptor, collection, take low, take high)?
+pub fn read_tiered_scan[K, V, R: shareable + send](source: pager.TieredPageSource, grant: Arc[
+    pager.TieredReaderGrant], root: pager.TieredPinRoot, tree: pages.PageTree, edge: std.page.Slot,
+    descriptor: Bytes, collection: u32, take low: Bytes, take high: Bytes, reverse: bool,
+    decoder: RowDecoder[K, R], decode: fn(R, u32, Bytes) -> Result[V, types.Failure]) -> Result[
+    Option[(Bytes, (K, V))], types.Failure] waits {
+    let (take start, take stop) = pager.tiered_scan_bounds(descriptor, collection, take low,
+        take high)?
     if start >= stop {
         return Ok(None)
     }
@@ -124,13 +160,16 @@ pub fn read_tiered_scan[K, V, R: shareable + send](source: pager.TieredPageSourc
     } else {
         TieredForward
     }
-    retry_tiered_read(source, grant, root, list.slice(hint, 4, list.len(hint)), None, direction, scoped fn(attempt: core.Cell[pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[Option[(Bytes, (K, V))], types.Failure] {
+    retry_tiered_read(source, grant, root, list.slice(hint, 4, list.len(hint)), None, direction,
+        scoped fn(attempt: core.Cell[pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[
+        format.TieredFrame]]) -> Result[Option[(Bytes, (K, V))], types.Failure] {
         pager.tiered_reading(attempt, if reverse {
             ValuesNone
         } else {
             ValuesFrom
         })
-        let Some((take key, take raw)) = pager.tiered_scan_row(attempt, visible, edge, collection, overlay, start, stop, reverse)? else {
+        let Some((take key, take raw)) = pager.tiered_scan_row(attempt, visible, edge, collection,
+            overlay, start, stop, reverse)? else {
             return Ok(None)
         }
         let result = tiered_snapshot_row(attempt, visible, tree, decoder, key, raw, None, decode)?
@@ -139,7 +178,11 @@ pub fn read_tiered_scan[K, V, R: shareable + send](source: pager.TieredPageSourc
     })
 }
 
-pub fn snapshot_scan_step[K, V, R: shareable + send](r: ReaderState, tree: pages.PageTree, inventory: pages.TieredReadInventory, opened: u64, branch: u32, edge: std.page.Slot, descriptor: Bytes, collection: u32, low: Bytes, high: Bytes, previous_key: Option[Bytes], reverse: bool, decoder: RowDecoder[K, R], decode: fn(R, u32, Bytes) -> Result[V, types.Failure]) -> Result[Option[(Bytes, (K, V))], types.Failure] waits {
+pub fn snapshot_scan_step[K, V, R: shareable + send](r: ReaderState, tree: pages.PageTree,
+    inventory: pages.TieredReadInventory, opened: u64, branch: u32, edge: std.page.Slot,
+    descriptor: Bytes, collection: u32, low: Bytes, high: Bytes, previous_key: Option[Bytes],
+    reverse: bool, decoder: RowDecoder[K, R], decode: fn(R, u32, Bytes) -> Result[V,
+    types.Failure]) -> Result[Option[(Bytes, (K, V))], types.Failure] waits {
     let mut start = types.copied(low)?
     let mut stop = types.copied(high)?
     if let Some(previous) = previous_key {
@@ -150,6 +193,8 @@ pub fn snapshot_scan_step[K, V, R: shareable + send](r: ReaderState, tree: pages
             list.push(mut start, 0u8)
         }
     }
-    let (take source, take grant, root) = snapshot_pager(r, inventory, opened, branch, pages.tree_stamp(tree))?
-    read_tiered_scan(source, grant, root, tree, edge, descriptor, collection, take start, take stop, reverse, decoder, decode)
+    let (take source, take grant, root) = snapshot_pager(r, inventory, opened, branch,
+        pages.tree_stamp(tree))?
+    read_tiered_scan(source, grant, root, tree, edge, descriptor, collection, take start, take stop,
+        reverse, decoder, decode)
 }

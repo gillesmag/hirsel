@@ -48,7 +48,8 @@ fn long_key_vector(mut scratch: Bytes) -> Result[(), stun_ice.Error] {
     let h = stun_ice.header(packet)?
     let mut fields: List[stun_ice.Attr] = list.with_capacity(4)
     let integrity = stun_ice.attrs(packet, mut fields)?
-    if h.method != 1 || h.class != Request || h.length != 96 || integrity != Sha1 || list.len(fields) != 4 {
+    if h.method != 1 || h.class != Request || h.length != 96 || integrity != Sha1 || list.len(
+        fields) != 4 {
         fail("RFC 5769 long-term request framing")
     }
     let key_bytes = md5_key()
@@ -62,7 +63,8 @@ fn long_key_vector(mut scratch: Bytes) -> Result[(), stun_ice.Error] {
     let mut builder = stun_ice.start(h.method, h.class, h.transaction, mut out)?
     for i in 0u64 .. 3 {
         let attr = fields[i]
-        stun_ice.add(mut builder, attr.kind, list.slice(packet, attr.value.lo, attr.value.hi), mut out)?
+        stun_ice.add(mut builder, attr.kind, list.slice(packet, attr.value.lo, attr.value.hi),
+            mut out)?
     }
     let count = stun_ice.finish(take builder, Sha1, key, false, mut out, mut scratch)?
     if count != 116 || list.compare_bytes(out, packet) != Equal {
@@ -109,7 +111,9 @@ fn binding_vectors() -> Result[(), stun_ice.Error] {
     let Some(role) = req.role else {
         fail("RFC 5769 request role missing")
     }
-    if req.transaction != TX || !req.fingerprint || req.nominate || role.role != Controlled || role.tie != 0x932ff9b151263b36 || list.compare_bytes(list.slice(request(), username.lo, username.hi), b"evtj:h6vY") != Equal {
+    if req.transaction != TX || !req.fingerprint || req.nominate || role.role != Controlled ||
+        role.tie != 0x932ff9b151263b36 || list.compare_bytes(list.slice(request(), username.lo,
+        username.hi), b"evtj:h6vY") != Equal {
         fail("RFC 5769 request attributes")
     }
     if let Some(0x6e0001ff) = req.priority {} else {
@@ -123,7 +127,8 @@ fn binding_vectors() -> Result[(), stun_ice.Error] {
     let Some(a6) = v6.mapped else {
         fail("RFC 5769 IPv6 address missing")
     }
-    if a4.port != IP4.port || a6.port != IP6.port || v4.transaction != TX || v6.transaction != TX || !v4.fingerprint || !v6.fingerprint {
+    if a4.port != IP4.port || a6.port != IP6.port || v4.transaction != TX || v6.transaction != TX ||
+        !v4.fingerprint || !v6.fingerprint {
         fail("RFC 5769 Binding response addresses")
     }
     if let V4(0xc0000201) = a4.ip {} else {
@@ -209,7 +214,8 @@ fn arrive(mut socket: UdpSocket, clock: Clock) -> Datagram waits {
 }
 
 /// Deliver the next datagram on the base to the agent, then answer its source.
-fn answer(mut agent: stun_ice.Lite, mut socket: UdpSocket, base: Addr, clock: Clock, mut output: Bytes, mut scratch: Bytes) -> Result[Addr, stun_ice.IceError] waits {
+fn answer(mut agent: stun_ice.Lite, mut socket: UdpSocket, base: Addr, clock: Clock,
+    mut output: Bytes, mut scratch: Bytes) -> Result[Addr, stun_ice.IceError] waits {
     let check = arrive(mut socket, clock)
     let attempt = bound bytes 0 {
         stun_ice.lite_receive(mut agent, base, check.from, check.payload, mut output, mut scratch)
@@ -239,7 +245,8 @@ fn lite_nat_rebinding(tasks: Tasks) -> Result[(), stun_ice.IceError] waits {
     // The peer's NAT moves its mapping from port 46000 to 46100 between checks.
     let (network, take port) = provide.net(bytes 65536)
     let (take world, clock) = std.sim.world.new(2334, 0, 0)
-    let server = std.sim.udp.Server(config: std.sim.udp.defaults(), plan: std.sim.world.plan(2334), world: take world, clock, tasks, port: take port, captures: list.new())
+    let server = std.sim.udp.Server(config: std.sim.udp.defaults(), plan: std.sim.world.plan(2334),
+        world: take world, clock, tasks, port: take port, captures: list.new())
     let served = task.spawn(tasks, bytes 1048576, take server, std.sim.udp.serve)
     let mut lite_socket = bind(network, base)
     let mut original = bind(network, Addr(ip: peer_ip, port: 46000))
@@ -410,20 +417,24 @@ fn selected(agent: stun_ice.Agent, now: u64) -> bool {
 fn full_connectivity() -> Result[(), stun_ice.IceError] {
     let mut agent = new_full()?
     configure_peer(mut agent)?
-    stun_ice.full_add_remote(mut agent, stun_ice.Candidate(component: 1, address: PEER_A, foundation: 2, priority: 0x6e0001ff))?
-    stun_ice.full_add_remote(mut agent, stun_ice.Candidate(component: 1, address: PEER_B, foundation: 2, priority: 0x6e0000ff))?
+    stun_ice.full_add_remote(mut agent, stun_ice.Candidate(component: 1, address: PEER_A,
+        foundation: 2, priority: 0x6e0001ff))?
+    stun_ice.full_add_remote(mut agent, stun_ice.Candidate(component: 1, address: PEER_B,
+        foundation: 2, priority: 0x6e0000ff))?
     let mut scratch: Bytes = list.with_capacity(160)
     list.fill(mut scratch, 160, 0)
     let mut output: Bytes = list.with_capacity(128)
     list.fill(mut output, 128, 0)
-    let reply = stun_ice.full_receive(mut agent, BASE, PEER_A, conflicting_check(), 0, entropy(98), mut output, mut scratch)?
+    let reply = stun_ice.full_receive(mut agent, BASE, PEER_A, conflicting_check(), 0, entropy(98),
+        mut output, mut scratch)?
     expect_reply(reply, output, conflict_reply())
     if stun_ice.full_role(agent) != Controlled {
         fail("lower controlled tiebreaker did not retain its role")
     }
     let first = stun_ice.full_poll(mut agent, 0, entropy(101), mut output, mut scratch)?
     expect_send(first, output, 46000, first_check())
-    let _ = stun_ice.full_receive(mut agent, BASE, PEER_A, first_conflict(), 1, entropy(99), mut output, mut scratch)?
+    let _ = stun_ice.full_receive(mut agent, BASE, PEER_A, first_conflict(), 1, entropy(99),
+        mut output, mut scratch)?
     if stun_ice.full_role(agent) != Controlling {
         fail("authenticated 487 did not switch the check-sender to controlling")
     }
@@ -435,32 +446,41 @@ fn full_connectivity() -> Result[(), stun_ice.IceError] {
     expect_send(new_role, output, 46000, retried_check())
     let retry = stun_ice.full_poll(mut agent, 550000000, entropy(999), mut output, mut scratch)?
     expect_send(retry, output, 46000, retried_check())
-    let _ = stun_ice.full_receive(mut agent, BASE, PEER_A, first_failure(), 551000000, entropy(99), mut output, mut scratch)?
+    let _ = stun_ice.full_receive(mut agent, BASE, PEER_A, first_failure(), 551000000, entropy(99),
+        mut output, mut scratch)?
     let backup = stun_ice.full_poll(mut agent, 600000000, entropy(103), mut output, mut scratch)?
     expect_send(backup, output, 46100, backup_check())
-    let _ = stun_ice.full_receive(mut agent, BASE, PEER_B, backup_success(), 601000000, entropy(99), mut output, mut scratch)?
+    let _ = stun_ice.full_receive(mut agent, BASE, PEER_B, backup_success(), 601000000, entropy(99),
+        mut output, mut scratch)?
     if selected(agent, 601000000) {
         fail("ordinary check selected an unnominated pair")
     }
-    let nomination = stun_ice.full_poll(mut agent, 650000000, entropy(104), mut output, mut scratch)?
+    let nomination = stun_ice.full_poll(mut agent, 650000000, entropy(104), mut output,
+        mut scratch)?
     expect_send(nomination, output, 46100, backup_nomination())
-    let _ = stun_ice.full_receive(mut agent, BASE, PEER_B, nomination_success(), 651000000, entropy(99), mut output, mut scratch)?
+    let _ = stun_ice.full_receive(mut agent, BASE, PEER_B, nomination_success(), 651000000, entropy(
+        99), mut output, mut scratch)?
     if !selected(agent, 651000000) || selected(agent, 30651000000) {
         fail("nominated route did not have a 30-second consent window")
     }
-    let first_probe = stun_ice.full_poll(mut agent, 4651000000, entropy(105), mut output, mut scratch)?
+    let first_probe = stun_ice.full_poll(mut agent, 4651000000, entropy(105), mut output,
+        mut scratch)?
     expect_send(first_probe, output, 46100, consent_probe())
-    let _ = stun_ice.full_receive(mut agent, BASE, PEER_A, consent_success(), 4652000000, entropy(99), mut output, mut scratch)?
+    let _ = stun_ice.full_receive(mut agent, BASE, PEER_A, consent_success(), 4652000000, entropy(
+        99), mut output, mut scratch)?
     if selected(agent, 30651000000) {
         fail("wrong source address extended consent")
     }
-    let _ = stun_ice.full_receive(mut agent, BASE, PEER_B, consent_success(), 4653000000, entropy(99), mut output, mut scratch)?
+    let _ = stun_ice.full_receive(mut agent, BASE, PEER_B, consent_success(), 4653000000, entropy(
+        99), mut output, mut scratch)?
     if !selected(agent, 30651000000) || selected(agent, 34653000000) {
         fail("consent renewal did not use the authenticated response time")
     }
-    let second_probe = stun_ice.full_poll(mut agent, 8651000000, entropy(106), mut output, mut scratch)?
+    let second_probe = stun_ice.full_poll(mut agent, 8651000000, entropy(106), mut output,
+        mut scratch)?
     expect_send(second_probe, output, 46100, consent_second())
-    let _ = stun_ice.full_receive(mut agent, BASE, PEER_B, consent_revoked(), 8652000000, entropy(99), mut output, mut scratch)?
+    let _ = stun_ice.full_receive(mut agent, BASE, PEER_B, consent_revoked(), 8652000000, entropy(
+        99), mut output, mut scratch)?
     if selected(agent, 8652000000) {
         fail("authenticated 403 did not revoke consent")
     }
@@ -471,7 +491,8 @@ fn controlled_nomination(mut output: Bytes, mut scratch: Bytes) -> Result[(), st
     let mut agent = new_full()?
     let nomination = lite_nominate()
     let attempt = bound bytes 0 {
-        stun_ice.full_receive(mut agent, BASE, PEER_B, nomination, 0, entropy(99), mut output, mut scratch)
+        stun_ice.full_receive(mut agent, BASE, PEER_B, nomination, 0, entropy(99), mut output,
+            mut scratch)
     }
     let reply = match attempt {
         Ok(verdict) => verdict?,
@@ -484,7 +505,8 @@ fn controlled_nomination(mut output: Bytes, mut scratch: Bytes) -> Result[(), st
     }
     let triggered = stun_ice.full_poll(mut agent, 0, entropy(201), mut output, mut scratch)?
     expect_send(triggered, output, 46100, triggered_check())
-    let _ = stun_ice.full_receive(mut agent, BASE, PEER_B, triggered_success(), 1, entropy(99), mut output, mut scratch)?
+    let _ = stun_ice.full_receive(mut agent, BASE, PEER_B, triggered_success(), 1, entropy(99),
+        mut output, mut scratch)?
     if !selected(agent, 1) {
         fail("reciprocal check did not complete the pre-answer nomination")
     }
@@ -531,7 +553,8 @@ fn lite_peer_signaling() -> Result[(), stun_ice.IceError] {
 fn long_term_key_vectors() -> Result[(), stun_ice.Error] {
     let password = b"TheMatrIX"
     let parent = result.unwrap(secret.seal(take password, "digest"))
-    let prefix = b"\xe3\x83\x9e\xe3\x83\x88\xe3\x83\xaa\xe3\x83\x83\xe3\x82\xaf\xe3\x82\xb9:example.org:"
+    let prefix =
+        b"\xe3\x83\x9e\xe3\x83\x88\xe3\x83\xaa\xe3\x83\x83\xe3\x82\xaf\xe3\x82\xb9:example.org:"
     let md5 = result.unwrap(secret.derive_digest(parent, Md5, prefix, Raw, b"", "mac"))
     let sha256 = result.unwrap(secret.derive_digest(parent, Sha256, prefix, Raw, b"", "mac"))
     let mut scratch: Bytes = list.with_capacity(160)
@@ -555,14 +578,17 @@ fn minted_credentials() -> Result[(), stun_ice.Error] {
     let mut raw: Bytes = list.with_capacity(20)
     list.fill(mut raw, 20, 0x0b)
     let master = result.unwrap(secret.seal(take raw, "kdf"))
-    let password = result.unwrap(secret.derive_hmac_sha256(master, b"", b"1700000000:alice", "digest"))
+    let password = result.unwrap(secret.derive_hmac_sha256(master, b"", b"1700000000:alice",
+        "digest"))
     let prefix = b"1700000000:alice:example.org:"
     let md5 = result.unwrap(secret.derive_digest(password, Md5, prefix, Base64, b"", "mac"))
     let sha256 = result.unwrap(secret.derive_digest(password, Sha256, prefix, Base64, b"", "mac"))
     let mut scratch: Bytes = list.with_capacity(128)
     list.fill(mut scratch, 128, 0)
-    let allocate_sha1 = b"\x00\x03\x00\x54\x21\x12\xa4\x42\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x00\x19\x00\x04\x11\x00\x00\x00\x00\x06\x00\x101700000000:alice\x00\x14\x00\x0bexample.org\x00\x00\x15\x00\x0brelay-nonce\x00\x00\x08\x00\x14\x43\xef\xe6\x40\xe2\x5d\xa9\xa3\x98\xca\x32\x85\x81\xbb\xfe\x5c\x9f\xf5\xb5\x24"
-    let allocate_sha256 = b"\x00\x03\x00\x68\x21\x12\xa4\x42\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x00\x19\x00\x04\x11\x00\x00\x00\x00\x06\x00\x101700000000:alice\x00\x14\x00\x0bexample.org\x00\x00\x15\x00\x0brelay-nonce\x00\x00\x1d\x00\x04\x00\x02\x00\x00\x00\x1c\x00\x20\x75\xb6\xfb\x19\x60\xaf\x43\x3e\xe9\x08\xd2\xdf\x97\x02\x4d\xc6\x95\xc1\x8e\xcf\xe1\x64\x90\x08\x26\x79\x87\x4f\x49\x8e\x62\xd6"
+    let allocate_sha1 =
+        b"\x00\x03\x00\x54\x21\x12\xa4\x42\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x00\x19\x00\x04\x11\x00\x00\x00\x00\x06\x00\x101700000000:alice\x00\x14\x00\x0bexample.org\x00\x00\x15\x00\x0brelay-nonce\x00\x00\x08\x00\x14\x43\xef\xe6\x40\xe2\x5d\xa9\xa3\x98\xca\x32\x85\x81\xbb\xfe\x5c\x9f\xf5\xb5\x24"
+    let allocate_sha256 =
+        b"\x00\x03\x00\x68\x21\x12\xa4\x42\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x00\x19\x00\x04\x11\x00\x00\x00\x00\x06\x00\x101700000000:alice\x00\x14\x00\x0bexample.org\x00\x00\x15\x00\x0brelay-nonce\x00\x00\x1d\x00\x04\x00\x02\x00\x00\x00\x1c\x00\x20\x75\xb6\xfb\x19\x60\xaf\x43\x3e\xe9\x08\xd2\xdf\x97\x02\x4d\xc6\x95\xc1\x8e\xcf\xe1\x64\x90\x08\x26\x79\x87\x4f\x49\x8e\x62\xd6"
     if stun_ice.verify_key(allocate_sha1, Long(take md5), mut scratch)? != Sha1 {
         fail("minted MD5 credentials did not verify Allocate")
     }
@@ -593,8 +619,10 @@ fn kd4_digest_policy() -> Result[(), ()] {
     if let Error(Invalid) = secret.derive_digest(digest, Sha256, b"", Raw, b"", "mac") {} else {
         fail("secret.derive_digest allowed hashing the digest key directly")
     }
-    let tag = b"\x60\xe4\x31\x59\x1e\xe0\xb6\x7f\x0d\x8a\x26\xaa\xcb\xf5\xb7\x7f\x8e\x0b\xc6\x21\x37\x28\xc5\x14\x05\x46\x04\x0f\x0e\xe3\x7f\x54"
-    if !result.unwrap(secret.verify_hmac_sha256(kdf, b"Test Using Larger Than Block-Size Key - Hash Key First", tag)) {
+    let tag =
+        b"\x60\xe4\x31\x59\x1e\xe0\xb6\x7f\x0d\x8a\x26\xaa\xcb\xf5\xb7\x7f\x8e\x0b\xc6\x21\x37\x28\xc5\x14\x05\x46\x04\x0f\x0e\xe3\x7f\x54"
+    if !result.unwrap(secret.verify_hmac_sha256(kdf,
+        b"Test Using Larger Than Block-Size Key - Hash Key First", tag)) {
         fail("verify kdf did not verify RFC 4231 case 6")
     }
     let mut ikm: Bytes = list.with_capacity(22)
@@ -620,7 +648,8 @@ fn kd4_digest_policy() -> Result[(), ()] {
             let data = b"\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\x01"
             let okm_key = result.unwrap(secret.derive_hmac_sha256(child, opad, data, "mac"))
             // HMAC-SHA256 over "x" keyed by the first 32 bytes of RFC 5869 A.1's OKM.
-            let okm_tag = b"\x21\xc3\xca\xa7\xe9\x6e\x59\xbc\xc0\x74\x06\x4f\xdd\x5d\x71\x35\x72\x35\xaf\xfa\xe8\xb7\x4d\x81\xf5\x66\x4a\x76\xfb\x2e\x8b\x54"
+            let okm_tag =
+                b"\x21\xc3\xca\xa7\xe9\x6e\x59\xbc\xc0\x74\x06\x4f\xdd\x5d\x71\x35\x72\x35\xaf\xfa\xe8\xb7\x4d\x81\xf5\x66\x4a\x76\xfb\x2e\x8b\x54"
             if result.unwrap(secret.verify_hmac_sha256(okm_key, b"x", okm_tag)) {
                 fail("a digest child holding kdf reproduced RFC 5869 A.1's HKDF child")
             }
@@ -658,7 +687,10 @@ fn stun_round_gen() -> std.prop.Gen[StunRoundDraw] {
         for _ in 0u64 .. len {
             list.push(mut nonce, int.narrow(97 + std.prop.below(mut src, 26)))
         }
-        StunRoundDraw(method: int.narrow(std.prop.below(mut src, 4096)), class, tx: stun_ice.Transaction(high: int.truncate(std.prop.word(mut src)), low: std.prop.word(mut src)), addr: Addr(ip: V4(int.truncate(std.prop.word(mut src))), port: int.truncate(std.prop.word(mut src))), nonce: take nonce)
+        StunRoundDraw(method: int.narrow(std.prop.below(mut src, 4096)), class,
+            tx: stun_ice.Transaction(high: int.truncate(std.prop.word(mut src)), low: std.prop.word(
+            mut src)), addr: Addr(ip: V4(int.truncate(std.prop.word(mut src))), port: int.truncate(
+            std.prop.word(mut src))), nonce: take nonce)
     }, show_stun_round)
 }
 
@@ -703,7 +735,8 @@ fn stun_round_law(d: StunRoundDraw) -> Result[(), String] {
         Ok(a) => a,
         Error(_) => return Error(string.from("written XOR address did not parse")),
     }
-    if a != d.addr || list.compare_bytes(list.slice(out, attrs[1].value.lo, attrs[1].value.hi), d.nonce) != Equal {
+    if a != d.addr || list.compare_bytes(list.slice(out, attrs[1].value.lo, attrs[1].value.hi),
+        d.nonce) != Equal {
         return Error(string.from("attribute values did not round trip"))
     }
     Ok(())

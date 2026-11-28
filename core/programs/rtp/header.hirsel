@@ -1,6 +1,7 @@
 pub type Error = Short | Version | Csrc | Extension | Padding | Buffer | Index
 
-pub type Block = NoBlock | OneByte(at: u64, len: u64) | TwoByte(at: u64, len: u64) | Opaque(profile: u16, at: u64, len: u64)
+pub type Block = NoBlock | OneByte(at: u64, len: u64) | TwoByte(at: u64, len: u64) | Opaque(
+    profile: u16, at: u64, len: u64)
 
 pub type Header {
     marker: bool,
@@ -62,7 +63,9 @@ pub fn parse(pkt: Bytes) -> Result[Header, Error] {
         }
         end = at + size
     }
-    Ok(Header(marker: (pkt[1] & 128) != 0, pt: pkt[1] & 127, seq: list.word_be(pkt, 2), ts: list.word_be(pkt, 4), ssrc: list.word_be(pkt, 8), csrcs: cc, padded: (flags & 32) != 0, block: block, end: end, len: len))
+    Ok(Header(marker: (pkt[1] & 128) != 0, pt: pkt[1] & 127, seq: list.word_be(pkt, 2),
+        ts: list.word_be(pkt, 4), ssrc: list.word_be(pkt, 8), csrcs: cc, padded: (flags & 32) != 0,
+        block: block, end: end, len: len))
 }
 
 pub fn payload(h: Header, pkt: Bytes) -> Result[(u64, u64), Error] {

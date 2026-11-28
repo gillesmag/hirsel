@@ -96,11 +96,13 @@ fn held_writer(err: Stderr) -> Result[(), Exit] waits {
     Error(Exit(status: 75u8))
 }
 
-fn backup(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+fn backup(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, err: Stderr) ->
+    Result[(), Exit] waits {
     let (take selected, take budget) = match store.prepare_backup(from, to, c) {
         Ok(take prepared) => take prepared,
         Error(Store(Held)) => return held_writer(err),
-        Error(Store(Full(Allocation(cause)))) => return capture_part_shortage(err, "backup", cause, "bootstrap"),
+        Error(Store(Full(Allocation(cause)))) => return capture_part_shortage(err, "backup", cause,
+            "bootstrap"),
         Error(Store(Corrupt(found))) => return backup_fault(err, found),
         Error(e) => return refused(err, deploy_refusal(e)),
     }
@@ -117,8 +119,10 @@ fn backup(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, er
             finished(out, "backup", stamp)
         },
         Ok(None) => backup_writer(from, to, c, r, tasks, take attempt, out, err),
-        Error(BackupCheck(CheckBudget(cause))) => capture_shortage(err, "backup", cause, budget.parts),
-        Error(BackupCheck(CheckRepeats(cause))) => capture_part_shortage(err, "backup", cause, "repeats"),
+        Error(BackupCheck(CheckBudget(cause))) => capture_shortage(err, "backup", cause,
+            budget.parts),
+        Error(BackupCheck(CheckRepeats(cause))) => capture_part_shortage(err, "backup", cause,
+            "repeats"),
         Error(BackupCheck(CheckStore(Corrupt(found)))) => backup_fault(err, found),
         Error(BackupCheck(CheckStore(Io(Other(24))))) => refused(err, "Io(Other(24)): EMFILE"),
         Error(BackupCheck(CheckStore(e))) => refused(err, store_refusal(e)),
@@ -126,7 +130,8 @@ fn backup(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, er
     }
 }
 
-fn backup_writer(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, take attempt: Bytes, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+fn backup_writer(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, take attempt: Bytes,
+    out: Stdout, err: Stderr) -> Result[(), Exit] waits {
     let options = match store.sized(Directory, 2147483648u64) {
         Ok(take sized) => take sized,
         Error(_) => return refused(err, "Full"),
@@ -210,7 +215,8 @@ fn format_scrub_round(round: store.ScrubRound) -> String {
     take text
 }
 
-fn describe_fact(fact: store.DescribeLine, stats: bool, out: Stdout, err: Stderr) -> Result[(), store.Error] waits {
+fn describe_fact(fact: store.DescribeLine, stats: bool, out: Stdout, err: Stderr) -> Result[(),
+    store.Error] waits {
     let rendered = match fact {
         DescribeHead(id, head) => {
             let mut text = string.from("store ")
@@ -282,7 +288,8 @@ fn describe_fact(fact: store.DescribeLine, stats: bool, out: Stdout, err: Stderr
     }
 }
 
-fn capture_shortage(err: Stderr, verb: String, c: Capacity, parts: List[store.Part]) -> Result[(), Exit] waits {
+fn capture_shortage(err: Stderr, verb: String, c: Capacity, parts: List[store.Part]) -> Result[(),
+    Exit] waits {
     let mut text = string.from("hirsel store: refused: ")
     string.push(mut text, full_refusal(Allocation(c)))
     string.push(mut text, ": ")
@@ -298,13 +305,16 @@ fn capture_shortage(err: Stderr, verb: String, c: Capacity, parts: List[store.Pa
         let _ = stderr.write(err, detail)
     }
     if verb == "verify" {
-        let _ = stderr.write(err, "hirsel store: the release that serves this store can verify it: hirsel store verify DIR --release EXE\n")
+        let _ = stderr.write(err,
+            "hirsel store: the release that serves this store can verify it: hirsel store verify DIR --release EXE\n")
     } else if verb == "backup" {
-        let _ = stderr.write(err, "hirsel store: try the serving place with hirsel store backup --state S --group G TARGET\n")
+        let _ = stderr.write(err,
+            "hirsel store: try the serving place with hirsel store backup --state S --group G TARGET\n")
     } else {
         let mut remedy = string.from("hirsel store: the need is ")
         string.push_u64(mut remedy, c.requested)
-        string.push(mut remedy, " bytes in the fixed 1 GiB store_tool root; no store_tool route reads a catalog this large\n")
+        string.push(mut remedy,
+            " bytes in the fixed 1 GiB store_tool root; no store_tool route reads a catalog this large\n")
         let _ = stderr.write(err, remedy)
     }
     Error(Exit(status: 1u8))
@@ -325,7 +335,8 @@ fn describe(d: Dir, c: Clock, verb: String, out: Stdout, err: Stderr) -> Result[
         }
         let budget = store.capture_need(prepared)
         let result = bound bytes budget.total {
-            store.describe_capture(take prepared, scoped fn(fact: store.DescribeLine) -> Result[(), store.Error] waits {
+            store.describe_capture(take prepared, scoped fn(fact: store.DescribeLine) -> Result[(),
+                store.Error] waits {
                 describe_fact(fact, stats, out, err)
             })
         }
@@ -382,7 +393,8 @@ fn verify_fault(out: Stdout, fault: store.Fault) -> Result[(), store.Error] wait
     }
 }
 
-fn capture_part_shortage(err: Stderr, verb: String, cause: Capacity, name: String) -> Result[(), Exit] waits {
+fn capture_part_shortage(err: Stderr, verb: String, cause: Capacity, name: String) -> Result[(),
+    Exit] waits {
     let mut parts: List[store.Part] = list.with_capacity(1)
     list.push(mut parts, store.Part(name: clone(name), amount: cause.requested))
     capture_shortage(err, verb, cause, parts)
@@ -395,7 +407,8 @@ fn verify_done(out: Stdout, totals: store.CheckTotals) -> Result[(), Exit] waits
     string.push_u64(mut text, totals.pages)
     string.push(mut text, " pages, checked ")
     string.push_u64(mut text, totals.journal)
-    string.push(mut text, " journal bytes (frames only; priors, trim dropped and uncertain fork keyed surcharge not checked, verify --release checks them), ")
+    string.push(mut text,
+        " journal bytes (frames only; priors, trim dropped and uncertain fork keyed surcharge not checked, verify --release checks them), ")
     string.push_u64(mut text, totals.faults)
     string.push(mut text, " faults\n")
     say(out, text)?
@@ -409,22 +422,26 @@ fn verify_image(d: Dir, c: Clock, out: Stdout, err: Stderr) -> Result[(), Exit] 
     let prepared = match store.prepare(d, c, Check) {
         Ok(take found) => take found,
         Error(Held) => return held_writer(err),
-        Error(Full(Allocation(cause))) => return capture_part_shortage(err, "verify", cause, "bootstrap"),
+        Error(Full(Allocation(cause))) => return capture_part_shortage(err, "verify", cause,
+            "bootstrap"),
         Error(Corrupt(take found)) => {
             verify_fault(out, found) ?=> |_| Exit(status: 1u8)
-            return verify_done(out, store.CheckTotals(scrubbed: 0, pages: 0, journal: 0, faults: 1, repeats: 0))
+            return verify_done(out, store.CheckTotals(scrubbed: 0, pages: 0, journal: 0, faults: 1,
+                repeats: 0))
         },
         Error(Io(Other(24))) => return refused(err, "Io(Other(24)): EMFILE, 0 open packs"),
         Error(e) => return refused(err, store_refusal(e)),
     }
     let budget = store.capture_need(prepared)
-    let totals = match store.check_capture(take prepared, scoped fn(found: store.Fault) -> Result[(), store.Error] waits {
+    let totals = match store.check_capture(take prepared, scoped fn(found: store.Fault) -> Result[
+        (), store.Error] waits {
         verify_fault(out, found)
     }) {
         Ok(take found) => take found,
         Error(CheckBudget(cause)) => return capture_shortage(err, "verify", cause, budget.parts),
         Error(CheckRepeats(cause)) => return capture_part_shortage(err, "verify", cause, "repeats"),
-        Error(CheckStore(Io(Other(24)))) => return refused(err, "Io(Other(24)): EMFILE, 0 open packs"),
+        Error(CheckStore(Io(Other(24)))) => return refused(err,
+            "Io(Other(24)): EMFILE, 0 open packs"),
         Error(CheckStore(e)) => return refused(err, store_refusal(e)),
     }
     let mut text = string.from("hirsel store verify needs ")
@@ -436,7 +453,8 @@ fn verify_image(d: Dir, c: Clock, out: Stdout, err: Stderr) -> Result[(), Exit] 
     verify_done(out, totals)
 }
 
-pub fn main(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, err: Stderr, argv: Args) -> Result[(), Exit] waits {
+pub fn main(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, err: Stderr,
+    argv: Args) -> Result[(), Exit] waits {
     let Some(verb) = args.get(argv, 0u64) else {
         return Error(Exit(status: 2u8))
     }

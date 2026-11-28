@@ -15,7 +15,10 @@ fn tiered_staged_value(op: format.DataOp) -> Result[pages.ReplayValue, types.Fai
     }
 }
 
-fn tiered_stage_collection_edit(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[format.TieredFrame]], staged: pages.PageTree, logical: format.DataOp, prior: u32, private_from: u64, mut next_stamp: u64) -> Result[(Arc[std.page.Page], Bytes, format.TieredDataDelta), types.Failure] {
+fn tiered_stage_collection_edit(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey,
+    Arc[format.TieredFrame]], staged: pages.PageTree, logical: format.DataOp, prior: u32,
+    private_from: u64, mut next_stamp: u64) -> Result[(Arc[std.page.Page], Bytes,
+    format.TieredDataDelta), types.Failure] {
     let id = list.slice(logical.key, 0, 4)
     let Some((root, descriptor)) = std.page.collection_slot(staged.root, id) else {
         return Error(Stale(list.word_be(id, 0)))
@@ -28,13 +31,16 @@ fn tiered_stage_collection_edit(attempt: core.Cell[TieredTouchSet], visible: Map
     if let Some(trim) = logical.trim {
         let limits = descriptor_bounds(descriptor)
         let before = fields.row_bytes
-        let (take ready, dropped) = stage_tiered_trim(attempt, visible, root, empty_root, limits, before, trim.floor, mut next_stamp)?
-        let revised = pages.log_record(ready, trim.floor, order.max(limits.next, trim.floor), ResidentTiered)?
+        let (take ready, dropped) = stage_tiered_trim(attempt, visible, root, empty_root, limits,
+            before, trim.floor, mut next_stamp)?
+        let revised = pages.log_record(ready, trim.floor, order.max(limits.next, trim.floor),
+            ResidentTiered)?
         return Ok((take ready, take revised, TieredDropped(dropped)))
     }
     let key = list.slice(logical.key, 4, list.len(logical.key))
     let value = tiered_staged_value(logical)?
-    let ready = stage_tiered_row(attempt, visible, root, empty_root, key, value, staged.inline, kind == LogCollection, private_from, mut next_stamp)?
+    let ready = stage_tiered_row(attempt, visible, root, empty_root, key, value, staged.inline,
+        kind == LogCollection, private_from, mut next_stamp)?
     let revised = if kind == LogCollection {
         let limits = descriptor_bounds(descriptor)
         pages.log_record(ready, limits.first, catalog.stamp_after(limits.next)?, ResidentTiered)?
@@ -44,7 +50,8 @@ fn tiered_stage_collection_edit(attempt: core.Cell[TieredTouchSet], visible: Map
     Ok((take ready, take revised, TieredPrior(prior)))
 }
 
-fn tiered_wait_for_fold(attempt: core.Cell[TieredTouchSet], base: pages.PageTree, operations: pages.DataRows, order: format.DataOrder) -> Result[(), types.Failure] {
+fn tiered_wait_for_fold(attempt: core.Cell[TieredTouchSet], base: pages.PageTree,
+    operations: pages.DataRows, order: format.DataOrder) -> Result[(), types.Failure] {
     if tiered_stopped(attempt) {
         return Error(Missed)
     }
@@ -64,7 +71,9 @@ fn tiered_wait_for_fold(attempt: core.Cell[TieredTouchSet], base: pages.PageTree
 
 // The original root supplies every previous value. Sequential edits take
 // siblings from the private candidate's shape, including after an earlier merge.
-pub fn prepare_tiered_writes(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[format.TieredFrame]], base: pages.PageTree, operations: pages.DataRows, order: format.DataOrder, first_stamp: u64) -> Result[TieredWritePlan, types.Failure] {
+pub fn prepare_tiered_writes(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
+    format.TieredFrame]], base: pages.PageTree, operations: pages.DataRows, order: format.DataOrder,
+    first_stamp: u64) -> Result[TieredWritePlan, types.Failure] {
     tiered_wait_for_fold(attempt, base, operations, order)?
     let mut staged = pages.share_page_tree(base)
     let mut deltas: List[Option[format.TieredDataDelta]] = list.new()
@@ -91,8 +100,10 @@ pub fn prepare_tiered_writes(attempt: core.Cell[TieredTouchSet], visible: Map[Ti
             None => tiered_plan_prior(attempt, visible, base, op.key)?,
             Some(_) => 0u32,
         }
-        let (take ready, take revised, delta) = tiered_stage_collection_edit(attempt, visible, staged, op, prior, first_stamp, mut draw)?
-        pages.page_result(std.page.insert(mut staged.root, id, revised, Some(take ready), inline, first_stamp, mut draw))?
+        let (take ready, take revised, delta) = tiered_stage_collection_edit(attempt, visible,
+            staged, op, prior, first_stamp, mut draw)?
+        pages.page_result(std.page.insert(mut staged.root, id, revised, Some(take ready), inline,
+            first_stamp, mut draw))?
         restore_planned_root(mut staged.root, id, first_stamp, visible, mut draw)?
         list.push(mut deltas, Some(delta))
         note_planned_collection(mut touched, id, match op.trim {
@@ -107,7 +118,8 @@ pub fn prepare_tiered_writes(attempt: core.Cell[TieredTouchSet], visible: Map[Ti
 
 // A loaded Cold page the edit left unchanged goes back to its location, as
 // the fold's restore does, so the cut never re-emits a stamp it already has.
-pub fn restore_planned_root(mut root: Arc[std.page.Page], id: Bytes, first_stamp: u64, visible: Map[TieredCacheKey, Arc[format.TieredFrame]], mut draw: u64) -> Result[(), types.Failure] {
+pub fn restore_planned_root(mut root: Arc[std.page.Page], id: Bytes, first_stamp: u64, visible: Map[
+    TieredCacheKey, Arc[format.TieredFrame]], mut draw: u64) -> Result[(), types.Failure] {
     let held: Option[Arc[std.page.Page]] = match std.page.collection_slot(root, id) {
         Some((HotPage(page), _)) => Some(arc.share(page)),
         _ => None,
@@ -125,7 +137,8 @@ type PlannedCollection {
     trimmed: bool
 }
 
-fn note_planned_collection(mut touched: List[PlannedCollection], id: Bytes, trimmed: bool) -> Result[(), types.Failure] {
+fn note_planned_collection(mut touched: List[PlannedCollection], id: Bytes, trimmed: bool) ->
+    Result[(), types.Failure] {
     let noted = list.len(touched)
     if noted != 0 && list.compare_bytes(touched[noted - 1].id, id) == Equal {
         if trimmed {
@@ -142,7 +155,9 @@ fn note_planned_collection(mut touched: List[PlannedCollection], id: Bytes, trim
 // frames each touched collection's deciding root reached and its planned
 // root no longer does. A floor's detached subtrees and blobs are dropped
 // rows; loaded pages and the edges a write replaced are replaced rows.
-fn planned_freed(base: pages.PageTree, staged: pages.PageTree, touched: List[PlannedCollection], first_stamp: u64, visible: Map[TieredCacheKey, Arc[format.TieredFrame]]) -> Result[TieredFreed, types.Failure] {
+fn planned_freed(base: pages.PageTree, staged: pages.PageTree, touched: List[PlannedCollection],
+    first_stamp: u64, visible: Map[TieredCacheKey, Arc[format.TieredFrame]]) -> Result[TieredFreed,
+    types.Failure] {
     let mut freed = no_tiered_freed()
     for collection in touched {
         let Some((before, _)) = std.page.collection_slot(base.root, collection.id) else {
@@ -168,7 +183,9 @@ fn planned_freed(base: pages.PageTree, staged: pages.PageTree, touched: List[Pla
     Ok(take freed)
 }
 
-pub fn plan_tiered_edits(base: pages.PageTree, attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[format.TieredFrame]], ops: pages.DataRows, order: format.DataOrder, first: u64) -> Result[Option[TieredWritePlan], types.Failure] {
+pub fn plan_tiered_edits(base: pages.PageTree, attempt: core.Cell[TieredTouchSet], visible: Map[
+    TieredCacheKey, Arc[format.TieredFrame]], ops: pages.DataRows, order: format.DataOrder,
+    first: u64) -> Result[Option[TieredWritePlan], types.Failure] {
     for slot in 0u64 .. pages.data_row_count(ops) {
         if tiered_data_key(base, pages.data_row(ops, slot).key) {
             return Ok(Some(prepare_tiered_writes(attempt, visible, base, ops, order, first)?))

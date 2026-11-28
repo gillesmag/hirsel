@@ -26,11 +26,18 @@ pub type Request {
     headers: List[(String, String)]
 }
 
-pub type Verdict = Accept(protocol: Option[String], headers: List[(String, String)]) | Refuse(status: u16)
+pub type Verdict = Accept(protocol: Option[String], headers: List[(String, String)]) | Refuse(
+    status: u16)
 
 pub type Refusal = Status(u16) | Pin
 
-pub type Event = Requested(SessionHandle, Request) | Ready(s: SessionHandle, protocol: Option[String]) | Refused(s: SessionHandle, reason: Refusal) | Stream(s: SessionHandle, stream: quic.StreamId, bidi: bool) | Readable(SessionHandle, quic.StreamId) | Writable(SessionHandle, quic.StreamId) | Reset(s: SessionHandle, stream: quic.StreamId, code: Option[u32], final_size: u64) | Stopped(s: SessionHandle, stream: quic.StreamId, code: Option[u32]) | Acked(SessionHandle, quic.StreamId) | Datagram(SessionHandle, quic.PayloadSlice) | Draining(SessionHandle) | Closed(s: SessionHandle, code: u32, reason: Bytes)
+pub type Event = Requested(SessionHandle, Request) | Ready(s: SessionHandle, protocol: Option[
+    String]) | Refused(s: SessionHandle, reason: Refusal) | Stream(s: SessionHandle,
+    stream: quic.StreamId, bidi: bool) | Readable(SessionHandle, quic.StreamId) | Writable(
+    SessionHandle, quic.StreamId) | Reset(s: SessionHandle, stream: quic.StreamId, code: Option[
+    u32], final_size: u64) | Stopped(s: SessionHandle, stream: quic.StreamId, code: Option[u32])
+    | Acked(SessionHandle, quic.StreamId) | Datagram(SessionHandle, quic.PayloadSlice) | Draining(
+    SessionHandle) | Closed(s: SessionHandle, code: u32, reason: Bytes)
 
 /// UnknownSession names no session this endpoint holds; State is a call the session's phase
 /// does not allow (an answer to a session already answered); Url is a connect URL that is not
@@ -40,7 +47,8 @@ pub type WtError = UnknownSession | State | Url | Blocked | Quic(quic.QuicError)
 /// A session's phase. Server: Reading until its HEADERS frame is whole, Held until the
 /// peer's SETTINGS arrive (draft-17 §3.1), Asked until answer, then Live. Client: Unsent
 /// until the server's SETTINGS allow a CONNECT, Awaiting its response, then Live.
-type Phase = Reading | Held(List[qpack.Field]) | Asked | Live | Unsent(authority: String, path: String, protocols: List[String]) | Awaiting
+type Phase = Reading | Held(List[qpack.Field]) | Asked | Live | Unsent(authority: String,
+    path: String, protocols: List[String]) | Awaiting
 
 type Draft: key = Draft17 | Legacy2b603742 | Legacy07c671706a
 
@@ -157,7 +165,8 @@ pub opaque type Endpoint {
 const SETTINGS_MAX: u64 = 4096
 
 pub fn endpoint(take limits: Limits) -> Endpoint {
-    Endpoint(limits: take limits, conns: list.new(), live: 0, now: 0, backlog: list.new(), dropped: 0, certificates: None)
+    Endpoint(limits: take limits, conns: list.new(), live: 0, now: 0, backlog: list.new(),
+        dropped: 0, certificates: None)
 }
 
 /// The QUIC transport both roles use: draft-17 §3.1 needs QUIC datagrams and RESET_STREAM_AT;
@@ -172,7 +181,11 @@ pub fn transport(limits: Limits) -> quic.TransportConfig {
     let header: u64 = int.widen(limits.header_bytes)
     let sessions = order.max(per, 1)
     let window = order.max(limits.data, 65536) * sessions + 4 * header + 65536
-    quic.TransportConfig(max_idle_ms: 30000, initial_max_data: window, initial_max_stream_data: order.max(limits.data, 65536), max_streams_bidi: (limits.streams_bidi + 1) * sessions + held + buffered, max_streams_uni: limits.streams_uni * sessions + 3 + buffered, max_datagram_frame: 65535, send_bytes: window, max_gaps: 32, cc: Cubic, alpn: take alpn, client_pins: None)
+    quic.TransportConfig(max_idle_ms: 30000, initial_max_data: window,
+        initial_max_stream_data: order.max(limits.data, 65536),
+        max_streams_bidi: (limits.streams_bidi + 1) * sessions + held + buffered,
+        max_streams_uni: limits.streams_uni * sessions + 3 + buffered, max_datagram_frame: 65535,
+        send_bytes: window, max_gaps: 32, cc: Cubic, alpn: take alpn, client_pins: None)
 }
 
 fn conn_index(w: Endpoint, c: quic.ConnectionHandle) -> Option[u64] {
@@ -194,7 +207,11 @@ fn session_index(conn: Conn, id: quic.StreamId) -> Option[u64] {
 }
 
 fn new_conn(handle: quic.ConnectionHandle, client: bool) -> Conn {
-    Conn(handle: handle, client: client, up: false, settings: false, draft: None, peer_credit: credit(0, 0, 0), destination: None, goaway: None, control: None, encoder: None, decoder: None, local: list.new(), control_buf: list.with_capacity(SETTINGS_MAX + 16), control_skip: 0, decoder_buf: list.with_capacity(16), heads: list.new(), parked: list.new(), parked_datagrams: list.new(), peer_bidi_next: 0, sessions: list.new(), out: list.new())
+    Conn(handle: handle, client: client, up: false, settings: false, draft: None,
+        peer_credit: credit(0, 0, 0), destination: None, goaway: None, control: None, encoder: None,
+        decoder: None, local: list.new(), control_buf: list.with_capacity(SETTINGS_MAX + 16),
+        control_skip: 0, decoder_buf: list.with_capacity(16), heads: list.new(), parked: list.new(),
+        parked_datagrams: list.new(), peer_bidi_next: 0, sessions: list.new(), out: list.new())
 }
 
 /// The largest capsule read whole: WT_CLOSE_SESSION's code and 1,024-byte reason (draft-17
@@ -202,7 +219,9 @@ fn new_conn(handle: quic.ConnectionHandle, client: bool) -> Conn {
 const CAPSULE_MAX: u64 = 1048
 
 fn new_session(id: quic.StreamId, take phase: Phase, cap: u64) -> Session {
-    Session(id: id, draft: Draft17, phase: take phase, buf: list.with_capacity(cap), skip: 0, data_left: 0, caps: list.with_capacity(CAPSULE_MAX), cap_skip: 0, drained: false, streams: list.new(), rx: credit(0, 0, 0), tx: credit(0, 0, 0))
+    Session(id: id, draft: Draft17, phase: take phase, buf: list.with_capacity(cap), skip: 0,
+        data_left: 0, caps: list.with_capacity(CAPSULE_MAX), cap_skip: 0, drained: false,
+        streams: list.new(), rx: credit(0, 0, 0), tx: credit(0, 0, 0))
 }
 
 /// Whether the application holds this session: it was emitted as Requested (server) or
@@ -239,7 +258,8 @@ fn datagram_owner(sid: u64) -> u64 {
 /// Forget session k; emits Closed when the application holds it. Each of its streams is
 /// reset and stopped with WT_SESSION_GONE (draft-17 §6); the datagrams it queued and has
 /// not committed are dropped, and the streams and datagrams buffered for it go too (WT-4).
-fn end_session(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, notify: bool, code: u32, take reason: Bytes, mut out: List[Event]) {
+fn end_session(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, notify: bool, code: u32,
+    take reason: Bytes, mut out: List[Event]) {
     if counts_live(w.conns[i], k) {
         w.live -= 1
     }
@@ -299,7 +319,8 @@ fn drop_conn(mut w: Endpoint, i: u64, pin_refused: bool, mut out: List[Event]) {
 }
 
 /// Write data on a stream, keeping what quic does not take for its next Writable.
-fn send(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId, take data: Bytes, fin: bool) {
+fn send(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId, take data: Bytes,
+    fin: bool) {
     for k in 0u64 .. list.len(w.conns[i].out) {
         if w.conns[i].out[k].id == id {
             list.append(mut w.conns[i].out[k].data, data)
@@ -353,7 +374,8 @@ fn start(mut w: Endpoint, mut e: quic.Endpoint, i: u64, mut out: List[Event]) {
     list.push(mut pairs, (h3_wire.SETTINGS_WT_INITIAL_MAX_STREAMS_UNI, w.limits.streams_uni))
     list.push(mut pairs, (h3_wire.SETTINGS_WT_INITIAL_MAX_STREAMS_BIDI, w.limits.streams_bidi))
     list.push(mut pairs, (h3_wire.SETTINGS_WT_INITIAL_MAX_DATA, w.limits.data))
-    for kind in[h3_wire.STREAM_CONTROL, h3_wire.STREAM_QPACK_ENCODER, h3_wire.STREAM_QPACK_DECODER] {
+    for kind in[h3_wire.STREAM_CONTROL, h3_wire.STREAM_QPACK_ENCODER,
+        h3_wire.STREAM_QPACK_DECODER] {
         let id = match quic.open(mut e, c, false) {
             Ok(id) => id,
             Error(_) => {
@@ -381,7 +403,8 @@ fn flow(w: Endpoint, i: u64) -> bool {
     local_flow(w.limits) && offers_flow(w.conns[i].peer_credit)
 }
 
-pub fn receive(mut w: Endpoint, mut e: quic.Endpoint, now: u64, events: List[quic.Event], mut out: List[Event]) {
+pub fn receive(mut w: Endpoint, mut e: quic.Endpoint, now: u64, events: List[quic.Event],
+    mut out: List[Event]) {
     w.now = now
     take_backlog(mut w, mut out)
     for event in events {
@@ -485,7 +508,8 @@ fn opened(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId, mut 
     if bidi && !w.conns[i].client && n + 4 > w.conns[i].peer_bidi_next {
         w.conns[i].peer_bidi_next = n + 4
     }
-    list.push(mut w.conns[i].heads, Head(id: id, bidi: bidi, buf: list.with_capacity(8), kind: None, kind_len: 0, reset: None))
+    list.push(mut w.conns[i].heads, Head(id: id, bidi: bidi, buf: list.with_capacity(8), kind: None,
+        kind_len: 0, reset: None))
     head_readable(mut w, mut e, i, list.len(w.conns[i].heads) - 1, mut out)
 }
 
@@ -506,7 +530,8 @@ fn head_index(conn: Conn, id: quic.StreamId) -> Option[u64] {
     None
 }
 
-fn readable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId, mut out: List[Event]) {
+fn readable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId, mut out: List[
+    Event]) {
     if let Some(h) = head_index(w.conns[i], id) {
         head_readable(mut w, mut e, i, h, mut out)
         return
@@ -530,14 +555,17 @@ fn readable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId, mu
 
 /// Our queued bytes go first; a WT stream whose header is out is Writable for the
 /// application.
-fn writable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId, mut out: List[Event]) {
+fn writable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId, mut out: List[
+    Event]) {
     flush(mut w, mut e, i, id)
     if queued(w.conns[i], id) {
         return
     }
     if let Some(k) = owner(w.conns[i], id) {
         let j = option.unwrap(stream_index(w.conns[i].sessions[k], id))
-        if w.conns[i].sessions[k].streams[j].send && !w.conns[i].sessions[k].streams[j].fin_queued && w.conns[i].sessions[k].streams[j].waiting == 0 {
+        if w.conns[i].sessions[k].streams[j].send &&
+            !w.conns[i].sessions[k].streams[j].fin_queued &&
+            w.conns[i].sessions[k].streams[j].waiting == 0 {
             list.push(mut out, Writable(handle_of(w, i, k), id))
         }
     }
@@ -554,13 +582,15 @@ fn queued(conn: Conn, id: quic.StreamId) -> bool {
 
 /// STOP_SENDING on our critical stream is H3_CLOSED_CRITICAL_STREAM; on a WT stream quic
 /// has reset our side and the application hears of it.
-fn stopped(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId, code: u64, mut out: List[Event]) {
+fn stopped(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId, code: u64,
+    mut out: List[Event]) {
     if list.contains(w.conns[i].local, id) {
         fail_conn(mut w, mut e, i, h3_wire.H3_CLOSED_CRITICAL_STREAM, mut out)
         return
     }
     if let Some(k) = owner(w.conns[i], id) {
-        list.push(mut out, Stopped(s: handle_of(w, i, k), stream: id, code: h3_wire.application_code_of(code)))
+        list.push(mut out, Stopped(s: handle_of(w, i, k), stream: id,
+            code: h3_wire.application_code_of(code)))
         refund_reset(mut w, e, i, k, id, mut out)
         settle_stream(mut w, mut e, i, k, id, false, true)
     }
@@ -569,8 +599,10 @@ fn stopped(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId, cod
 /// A reset critical stream is H3_CLOSED_CRITICAL_STREAM; a reset CONNECT stream ends its
 /// session (WT-3 step 5). A stream whose header is still arriving reads what RESET_STREAM_AT
 /// kept first, so a WT stream reset after its header surfaces as Stream then Reset.
-fn stream_gone(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId, code: u64, final_size: u64, mut out: List[Event]) {
-    if w.conns[i].control == Some(id) || w.conns[i].encoder == Some(id) || w.conns[i].decoder == Some(id) {
+fn stream_gone(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId, code: u64,
+    final_size: u64, mut out: List[Event]) {
+    if w.conns[i].control == Some(id) || w.conns[i].encoder == Some(id) || w.conns[i].decoder ==
+        Some(id) {
         fail_conn(mut w, mut e, i, h3_wire.H3_CLOSED_CRITICAL_STREAM, mut out)
         return
     }
@@ -604,7 +636,8 @@ fn conn_holds(w: Endpoint, c: quic.ConnectionHandle, i: u64) -> bool {
 }
 
 /// Read what a stream holds onto buf, up to buf's capacity; returns whether it ended.
-fn read_more(mut e: quic.Endpoint, c: quic.ConnectionHandle, id: quic.StreamId, mut buf: Bytes) -> Result[bool, quic.QuicError] {
+fn read_more(mut e: quic.Endpoint, c: quic.ConnectionHandle, id: quic.StreamId, mut buf: Bytes) ->
+    Result[bool, quic.QuicError] {
     loop {
         if list.len(buf) >= list.capacity(buf) {
             return Ok(false)

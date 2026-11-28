@@ -11,7 +11,8 @@ fn cluster_key(random: Random) -> quic.handshake.Identity {
     let key = result.unwrap(secret.p256_key(random, "sign(p256)", mut point))
     let start = option.unwrap(std.time.from_unix(1704067200, 0))
     let end = option.unwrap(std.time.from_unix(2524608000, 0))
-    let cert = result.unwrap(std.x509_build.self_signed_p256(key, random, point, 1, "fleet", start, end))
+    let cert = result.unwrap(std.x509_build.self_signed_p256(key, random, point, 1, "fleet", start,
+        end))
     let mut chain: List[Bytes] = list.new()
     list.push(mut chain, take cert)
     Identity(chain: take chain, key: take key, alg: P256)
@@ -19,20 +20,27 @@ fn cluster_key(random: Random) -> quic.handshake.Identity {
 
 fn copy_key(id: quic.handshake.Identity) -> quic.handshake.Identity {
     match id {
-        Identity(chain: chain, key: key, alg: alg) => Identity(chain: clone(chain), key: secret.share(key), alg: alg),
+        Identity(chain: chain, key: key, alg: alg) => Identity(chain: clone(chain),
+            key: secret.share(key), alg: alg),
     }
 }
 
 fn bind_host(network: Net, ip: u32) -> (UdpSocket, Addr) waits {
     let mut rules: List[Rule] = list.new()
-    list.push(mut rules, Rule(dir: UdpBind, prefix: V4(ip), bits: 32, ports: (0, 65535), reach: Any))
-    list.push(mut rules, Rule(dir: UdpSend, prefix: V4(0x7f000000), bits: 8, ports: (0, 65535), reach: Any))
+    list.push(mut rules, Rule(dir: UdpBind, prefix: V4(ip), bits: 32, ports: (0, 65535),
+        reach: Any))
+    list.push(mut rules, Rule(dir: UdpSend, prefix: V4(0x7f000000), bits: 8, ports: (0, 65535),
+        reach: Any))
     let local_net = result.unwrap(net.narrow(network, rules))
-    result.unwrap(host.udp_bind(local_net, Addr(ip: V4(ip), port: 0), UdpOptions(slots: 64, slot_bytes: 1536)))
+    result.unwrap(host.udp_bind(local_net, Addr(ip: V4(ip), port: 0), UdpOptions(slots: 64,
+        slot_bytes: 1536)))
 }
 
-fn test_host(clock: Clock, random: Random, node: u64, incarnation: u64, take key: quic.handshake.Identity, take sock: UdpSocket, take initial: roster.Roster) -> TestHost {
-    let hub = result.unwrap(roster.open_links(clock, random, node, incarnation, 0, take key, take initial))
+fn test_host(clock: Clock, random: Random, node: u64, incarnation: u64,
+    take key: quic.handshake.Identity, take sock: UdpSocket, take initial: roster.Roster) ->
+    TestHost {
+    let hub = result.unwrap(roster.open_links(clock, random, node, incarnation, 0, take key,
+        take initial))
     TestHost(hub: take hub, socket: take sock, incoming: list.new())
 }
 
@@ -50,8 +58,10 @@ fn cluster_directory(clock: Clock, random: Random) -> DirectoryFixture waits {
     let mut decl = result.unwrap(store.declare(db, Migrate))
     let handles = result.unwrap(directory.directory_u64_schema(mut decl))
     let _ = result.unwrap(store.seal(mut db, take decl))
-    let cfg = directory.DirectoryConfig(partition_id: 1, drift_ppm: 200, default_lease_ns: 24000000000, max_lease_cap_ns: 60000000000)
-    let init = result.unwrap(store.run(mut db, None, (store.copy_env(handles), cfg), fn(mut tx, input) -> Result[Result[directory.PartitionMeta, directory.DirError], store.Error] {
+    let cfg = directory.DirectoryConfig(partition_id: 1, drift_ppm: 200,
+        default_lease_ns: 24000000000, max_lease_cap_ns: 60000000000)
+    let init = result.unwrap(store.run(mut db, None, (store.copy_env(handles), cfg), fn(mut tx,
+        input) -> Result[Result[directory.PartitionMeta, directory.DirError], store.Error] {
         Ok(directory.init_partition_tx(mut tx, input.0, input.1, 0u64, 999u64))
     }))
     let Committed(take done) = take init else {
@@ -61,8 +71,10 @@ fn cluster_directory(clock: Clock, random: Random) -> DirectoryFixture waits {
     let init_result: Result[directory.PartitionMeta, directory.DirError] = clone(done.value)
     let _ = result.unwrap(take init_result)
     let now = std.clock.boot_ns(clock)
-    let req = directory.ClaimReq(key: 42u64, holder_node: 2, holder_incarnation: 7, expect_term: 0, lease_ns: 24000000000, holder_boot_ns: now, reported_drift_ppm: 200, payload: b"room-42")
-    let _ = result.unwrap(directory.durable_claim(mut db, handles, directory.DirSession(dir_epoch: 1, takeover_boot_ns: now, quarantine_until_boot_ns: now), clock, req))
+    let req = directory.ClaimReq(key: 42u64, holder_node: 2, holder_incarnation: 7, expect_term: 0,
+        lease_ns: 24000000000, holder_boot_ns: now, reported_drift_ppm: 200, payload: b"room-42")
+    let _ = result.unwrap(directory.durable_claim(mut db, handles, directory.DirSession(
+        dir_epoch: 1, takeover_boot_ns: now, quarantine_until_boot_ns: now), clock, req))
     DirectoryFixture(db: take db, handles: take handles)
 }
 
@@ -71,7 +83,8 @@ fn lease(d: DirectoryFixture) -> directory.LeaseRow waits {
     option.unwrap(result.unwrap(store.get(reader, store.snapshot(d.db), d.handles.leases, 42u64)))
 }
 
-fn admit_round(mut root: TestHost, clock: Clock, mut db: store.Db, cell: store.Cell[roster.Roster]) waits {
+fn admit_round(mut root: TestHost, clock: Clock, mut db: store.Db, cell: store.Cell[
+    roster.Roster]) waits {
     tick(mut root, clock)
     for event in root.incoming {
         if let Admission(req) = event {
@@ -100,7 +113,8 @@ fn check_time(clock: Clock, start: u64, why: String) {
 
 // A lookup is one authenticated request and one reply containing the actual
 // durable Directory row. Measure through application receipt and decoding.
-fn lookup_rpc(mut caller: TestHost, node: u64, mut root: TestHost, clock: Clock, d: DirectoryFixture, nonce: u64) -> (directory.LeaseRow, u64) waits {
+fn lookup_rpc(mut caller: TestHost, node: u64, mut root: TestHost, clock: Clock,
+    d: DirectoryFixture, nonce: u64) -> (directory.LeaseRow, u64) waits {
     let start = host.mono_ns(clock)
     result.unwrap(roster.rpc(mut caller.hub, 0, nonce, b"lookup:42"))
     while true {
@@ -118,7 +132,8 @@ fn lookup_rpc(mut caller: TestHost, node: u64, mut root: TestHost, clock: Clock,
         tick(mut root, clock)
         for event in root.incoming {
             if let Message(node: from, incarnation: inc, nonce: id, data: data) = event {
-                if from != node || inc != 5 + node || id != nonce || list.compare_bytes(data, b"lookup:42") != Equal {
+                if from != node || inc != 5 + node || id != nonce || list.compare_bytes(data,
+                    b"lookup:42") != Equal {
                     fail("directory lookup identity or nonce")
                 }
                 let row = lease(d)
@@ -164,7 +179,8 @@ fn fleet_expired_udp_polls_keep_draining(network: Net, clock: Clock) -> Result[(
         while true {
             match host.udp_recv(mut receiver, mut received, mut packets, At(clock, 0)) {
                 Ok(1) => break,
-                Error(TimedOut) => check_time(clock, start, "expired receives stopped draining loopback"),
+                Error(TimedOut) => check_time(clock, start,
+                    "expired receives stopped draining loopback"),
                 _ => fail("unexpected expired receive result"),
             }
         }
@@ -192,7 +208,8 @@ fn queue_create_burst(mut hub: roster.HostLinks) {
 /// bug: Accept peer-declared node identity, stale incarnation or a revoked QUIC handle, or distribute different membership and directory views across live nodes.
 /// oracle: FLT-3 and FLT-6. Three distinct kernel loopback sockets see the controller's committed roster and room 42 term 1, an unpinned key and stale restart change no row, and both survivors drop the revoked peer.
 @test
-fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout) -> Result[(), ()] waits {
+fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout) -> Result[(),
+    ()] waits {
     let (take s0, a0) = bind_host(network, 0x7f000001)
     let (take s1, a1) = bind_host(network, 0x7f000002)
     let (take s2, a2) = bind_host(network, 0x7f000003)
@@ -204,10 +221,14 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     let mut decl = result.unwrap(store.declare(db, Migrate))
     let cell = result.unwrap(roster.declare(mut decl))
     let _ = result.unwrap(store.seal(mut db, take decl))
-    let _ = result.unwrap(roster.commit(mut db, cell, Invite(node: 0, pin: result.unwrap(roster.identity_pin(k0)), listen: roster.listen_addr(a0))))
-    let _ = result.unwrap(roster.commit(mut db, cell, Invite(node: 1, pin: result.unwrap(roster.identity_pin(k1)), listen: roster.listen_addr(a1))))
-    let _ = result.unwrap(roster.commit(mut db, cell, Invite(node: 2, pin: result.unwrap(roster.identity_pin(k2)), listen: roster.listen_addr(a2))))
-    let mut root = test_host(clock, random, 0, 5, take k0, take s0, result.unwrap(roster.load(db, cell)))
+    let _ = result.unwrap(roster.commit(mut db, cell, Invite(node: 0, pin: result.unwrap(
+        roster.identity_pin(k0)), listen: roster.listen_addr(a0))))
+    let _ = result.unwrap(roster.commit(mut db, cell, Invite(node: 1, pin: result.unwrap(
+        roster.identity_pin(k1)), listen: roster.listen_addr(a1))))
+    let _ = result.unwrap(roster.commit(mut db, cell, Invite(node: 2, pin: result.unwrap(
+        roster.identity_pin(k2)), listen: roster.listen_addr(a2))))
+    let mut root = test_host(clock, random, 0, 5, take k0, take s0, result.unwrap(roster.load(db,
+        cell)))
     let own = result.unwrap(roster.bootstrap(root.hub))
     let seed = result.unwrap(roster.admit(mut root.hub, mut db, cell, own))
     let mut initial = roster.empty()
@@ -217,7 +238,8 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     let mut original: Bytes = list.new()
     result.unwrap(std.codec.encode(co, before, mut original))
     let (take wrong_socket, _) = bind_host(network, 0x7f000004)
-    let mut wrong = test_host(clock, random, 2, 7, cluster_key(random), take wrong_socket, clone(initial))
+    let mut wrong = test_host(clock, random, 2, 7, cluster_key(random), take wrong_socket, clone(
+        initial))
     let began = host.mono_ns(clock)
     let mut refused = false
     while !refused {
@@ -238,7 +260,8 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
         fail("unpinned join changed durable state")
     }
     let (take mislabeled_socket, _) = bind_host(network, 0x7f000004)
-    let mut mislabeled = test_host(clock, random, 2, 7, copy_key(k1), take mislabeled_socket, clone(initial))
+    let mut mislabeled = test_host(clock, random, 2, 7, copy_key(k1), take mislabeled_socket, clone(
+        initial))
     refused = false
     let labeling = host.mono_ns(clock)
     while !refused {
@@ -262,7 +285,8 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     let mut b = test_host(clock, random, 1, 6, take k1, take s1, clone(initial))
     let mut c = test_host(clock, random, 2, 7, take k2, take s2, clone(initial))
     let start = host.mono_ns(clock)
-    while !converged(b, root) || !converged(c, root) || !roster.connected(b.hub, 2) || !roster.connected(c.hub, 1) {
+    while !converged(b, root) || !converged(c, root) || !roster.connected(b.hub, 2) ||
+        !roster.connected(c.hub, 1) {
         admit_round(mut root, clock, mut db, cell)
         tick(mut b, clock)
         tick(mut c, clock)
@@ -270,7 +294,8 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     }
     timed_value(out, "join_roster_ns", host.mono_ns(clock) - start)
     let expected = lease(d)
-    if expected.holder_node != 2 || expected.holder_incarnation != 7 || expected.term != 1 || list.compare_bytes(expected.payload, b"room-42") != Equal {
+    if expected.holder_node != 2 || expected.holder_incarnation != 7 || expected.term != 1 ||
+        list.compare_bytes(expected.payload, b"room-42") != Equal {
         fail("room 42 initial durable view")
     }
     let mut times: List[u64] = list.new()
@@ -309,7 +334,8 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
         tick(mut c, clock)
         check_time(clock, revoking, "survivor did not learn revocation")
     }
-    if roster.connected(root.hub, 1) || roster.connected(c.hub, 1) || !roster.connected(root.hub, 2) {
+    if roster.connected(root.hub, 1) || roster.connected(c.hub, 1) || !roster.connected(root.hub,
+        2) {
         fail("revocation did not isolate exactly the removed node")
     }
     if let Ok(()) = roster.rpc(mut c.hub, 1, 101, b"x") {

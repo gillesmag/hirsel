@@ -1,5 +1,6 @@
 fn inline_transfer(db: Db, complete: Completion, n: u64, s: u64) -> DraftedCall {
-    draft_call(db, complete, next_call_info(db), Plan(n_e: n, s_e: s, reply_max: 64), None, None, map.new(), fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+    draft_call(db, complete, next_call_info(db), Plan(n_e: n, s_e: s, reply_max: 64), None, None,
+        map.new(), fn(mut tx: Tx) -> Result[Bytes, Bytes] {
         match put_bytes(mut tx, 1, types.key_word(1), types.key_word(49)) {
             Ok(()) => (),
             Error(_) => return Error(types.key_word(1)),
@@ -57,7 +58,8 @@ fn inline_meter_arm(c: Clock, held: bool, neighbours: u64) -> Result[(u64, u64),
         }
     }
     let stream = law_stream_name(types.key_word(7), keyed_time(db))
-    let Admitted(take complete) = admit(mut db, stream, 0, request_digest(b"meter", b"transfer"))? else {
+    let Admitted(take complete) = admit(mut db, stream, 0, request_digest(b"meter",
+        b"transfer"))? else {
         return Error(Missing("admit transfer"))
     }
     let prior: Option[Snapshot] = if held {
@@ -88,7 +90,8 @@ fn inline_meter_arm(c: Clock, held: bool, neighbours: u64) -> Result[(u64, u64),
         return Error(Missing("ready transfer"))
     }
     let copies = match accepted.inline_plan {
-        Some(plan) => std.page.inline_shadow_pages(plan.data) + std.page.inline_shadow_pages(plan.streams),
+        Some(plan) => std.page.inline_shadow_pages(plan.data) + std.page.inline_shadow_pages(
+            plan.streams),
         None => return Error(Missing("transfer materialized replacement trees")),
     }
     // One collection-map leaf, one two-account leaf, and one stream leaf.
@@ -117,7 +120,8 @@ fn inline_meter_arm(c: Clock, held: bool, neighbours: u64) -> Result[(u64, u64),
 @test
 fn test_as_if_alone_page_edits(c: Clock) -> Result[(), Error] waits {
     let alone = inline_meter_arm(c, false, 0)?
-    if inline_meter_arm(c, true, 0)? != alone || inline_meter_arm(c, false, 63)? != alone || inline_meter_arm(c, true, 63)? != alone {
+    if inline_meter_arm(c, true, 0)? != alone || inline_meter_arm(c, false, 63)? != alone ||
+        inline_meter_arm(c, true, 63)? != alone {
         return Error(Missing("snapshot or neighbours changed the byte or step boundary"))
     }
     Ok(())

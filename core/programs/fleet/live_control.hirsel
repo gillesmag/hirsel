@@ -29,7 +29,8 @@ pub fn control_declare(mut d: store.Declare) -> Result[store.Table[u64, PlaceRow
 }
 
 /// Load the committed place rows. A restarted controller resumes from them.
-pub fn control_open(db: store.Db, me: u64, take table: store.Table[u64, PlaceRow]) -> Result[Control, MoveError] waits {
+pub fn control_open(db: store.Db, me: u64, take table: store.Table[u64, PlaceRow]) -> Result[
+    Control, MoveError] waits {
     let reader = store.reader(db, 1048576) ?=> |_| Storage
     let snap = store.snapshot(db)
     let mut rows: List[Option[PlaceRow]] = list.new()
@@ -42,8 +43,10 @@ pub fn control_open(db: store.Db, me: u64, take table: store.Table[u64, PlaceRow
     Ok(Control(me, table: take table, rows: take rows, sent_at: take sent_at))
 }
 
-fn save(mut c: Control, mut db: store.Db, i: u64, take row: PlaceRow) -> Result[(), MoveError] waits {
-    let ran = store.run(mut db, None, (store.copy_env(c.table), i + 1, store.copy_env(row)), fn(mut tx, input) -> Result[(), store.Error] {
+fn save(mut c: Control, mut db: store.Db, i: u64, take row: PlaceRow) -> Result[(),
+    MoveError] waits {
+    let ran = store.run(mut db, None, (store.copy_env(c.table), i + 1, store.copy_env(row)), fn(
+        mut tx, input) -> Result[(), store.Error] {
         store.put(mut tx, input.0, input.1, clone(input.2))
     }) ?=> |_| Storage
     let Committed(take done) = take ran else {
@@ -68,7 +71,8 @@ pub fn control_bytes(db: store.Db, c: Control) -> Result[Bytes, MoveError] waits
 }
 
 /// Record the genesis holder of a place. The host creates it with the same pair.
-pub fn assign(mut c: Control, mut db: store.Db, place: u64, node: u64, incarnation: u64, holder: move_kernel.Id16) -> Result[move_kernel.HeadPair, MoveError] waits {
+pub fn assign(mut c: Control, mut db: store.Db, place: u64, node: u64, incarnation: u64,
+    holder: move_kernel.Id16) -> Result[move_kernel.HeadPair, MoveError] waits {
     let Some(i) = slot(place) else {
         return Error(UnknownPlace)
     }
@@ -76,7 +80,8 @@ pub fn assign(mut c: Control, mut db: store.Db, place: u64, node: u64, incarnati
         return Error(Busy)
     }
     let head = move_kernel.HeadView(pair: move_kernel.HeadPair(epoch: 1, holder), origin: None)
-    let row = PlaceRow(kernel: move_kernel.init_state(place, 1, node, incarnation, head), head, source: node, seal: None, release: None)
+    let row = PlaceRow(kernel: move_kernel.init_state(place, 1, node, incarnation, head), head,
+        source: node, seal: None, release: None)
     save(mut c, mut db, i, take row)?
     Ok(head.pair)
 }
@@ -111,7 +116,8 @@ fn issued(k: move_kernel.State) -> Option[(u64, move_kernel.ClaimAuth)] {
 }
 
 /// Authorize a move of `place` to `target`. The permit row is durable on return.
-pub fn request_move(mut c: Control, mut db: store.Db, hub: roster.HostLinks, place: u64, target: u64) -> Result[move_kernel.Id16, MoveError] waits {
+pub fn request_move(mut c: Control, mut db: store.Db, hub: roster.HostLinks, place: u64,
+    target: u64) -> Result[move_kernel.Id16, MoveError] waits {
     let Some(i) = slot(place) else {
         return Error(UnknownPlace)
     }
@@ -132,12 +138,14 @@ pub fn request_move(mut c: Control, mut db: store.Db, hub: roster.HostLinks, pla
         return Error(Busy)
     }
     let source = row.kernel.incumbent_node
-    let (take kernel, _) = move_kernel.step(row.kernel, RequestMove(target, m.incarnation, row.kernel.desired_generation + 1, 0))
+    let (take kernel, _) = move_kernel.step(row.kernel, RequestMove(target, m.incarnation,
+        row.kernel.desired_generation + 1, 0))
     if list.len(kernel.open_permits) != 1 || list.len(row.kernel.open_permits) != 0 {
         return Error(Busy)
     }
     let attempt = kernel.open_permits[0].attempt
-    save(mut c, mut db, i, PlaceRow(kernel: take kernel, head: row.head, source, seal: None, release: None))?
+    save(mut c, mut db, i, PlaceRow(kernel: take kernel, head: row.head, source, seal: None,
+        release: None))?
     c.sent_at[i] = 0
     Ok(attempt)
 }
@@ -186,7 +194,8 @@ pub fn drained(c: Control, node: u64) -> bool {
 
 /// Repeat the pending datagram of every moving place, and start a move for
 /// each place whose holder the roster marks `Draining`.
-pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: roster.HostLinks, clock: Clock) -> Result[(), MoveError] waits {
+pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: roster.HostLinks, clock: Clock) ->
+    Result[(), MoveError] waits {
     let now = host.mono_ns(clock)
     for i in 0u64 .. PLACES {
         let current: Option[PlaceRow] = clone(c.rows[i])
@@ -199,7 +208,8 @@ pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: roster.HostLinks,
                 None => true,
             }
             if gone {
-                save(mut c, mut db, i, PlaceRow(kernel: clone(row.kernel), head: row.head, source: row.source, seal: None, release: None))?
+                save(mut c, mut db, i, PlaceRow(kernel: clone(row.kernel), head: row.head,
+                    source: row.source, seal: None, release: None))?
                 continue
             }
         }
@@ -223,7 +233,8 @@ pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: roster.HostLinks,
         if let Some((target, auth)) = issued(row.kernel) {
             match row.seal {
                 None => send(mut hub, row.source, 0, MoveFreeze(i + 1, auth.attempt, target)),
-                Some(seal) => send(mut hub, target, 0, MoveClaim(i + 1, auth, row.source, clone(seal))),
+                Some(seal) => send(mut hub, target, 0, MoveClaim(i + 1, auth, row.source, clone(
+                    seal))),
             }
         }
     }
@@ -233,7 +244,9 @@ pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: roster.HostLinks,
 // The fence. A claim installs epoch + 1 only for the open permit's own target
 // at the permitted incarnation, on the exact expected pair, after the source
 // sealed. Every refusal returns before the first write.
-fn cas(mut c: Control, mut db: store.Db, hub: roster.HostLinks, from: u64, incarnation: u64, place: u64, auth: move_kernel.ClaimAuth, holder: move_kernel.Id16) -> Result[Option[Wire], MoveError] waits {
+fn cas(mut c: Control, mut db: store.Db, hub: roster.HostLinks, from: u64, incarnation: u64,
+    place: u64, auth: move_kernel.ClaimAuth, holder: move_kernel.Id16) -> Result[Option[Wire],
+    MoveError] waits {
     let Some(i) = slot(place) else {
         return Ok(None)
     }
@@ -253,12 +266,14 @@ fn cas(mut c: Control, mut db: store.Db, hub: roster.HostLinks, from: u64, incar
     let Some(m) = roster.member(hub, from) else {
         return Ok(refused)
     }
-    if m.status != Serving || m.incarnation != incarnation || auth.class != Permit || auth.expect != Some(actual) || row.seal == None {
+    if m.status != Serving || m.incarnation != incarnation || auth.class != Permit || auth.expect !=
+        Some(actual) || row.seal == None {
         return Ok(refused)
     }
     let mut permitted = false
     for p in row.kernel.open_permits {
-        if p.attempt == auth.attempt && p.target_node == from && p.target_incarnation == incarnation && p.expect == actual {
+        if p.attempt == auth.attempt && p.target_node == from && p.target_incarnation ==
+            incarnation && p.expect == actual {
             permitted = true
         }
     }
@@ -266,18 +281,21 @@ fn cas(mut c: Control, mut db: store.Db, hub: roster.HostLinks, from: u64, incar
         return Ok(refused)
     }
     let epoch = actual.epoch + 1
-    let head = move_kernel.HeadView(pair: move_kernel.HeadPair(epoch, holder), origin: Some(move_kernel.next_origin(row.head.origin, epoch, auth.attempt, Permit)))
+    let head = move_kernel.HeadView(pair: move_kernel.HeadPair(epoch, holder), origin: Some(
+        move_kernel.next_origin(row.head.origin, epoch, auth.attempt, Permit)))
     let (take kernel, _) = move_kernel.step(row.kernel, HeadRead(head))
     if kernel.incumbent_node != from || list.len(kernel.open_permits) != 0 {
         return Error(Storage)
     }
-    save(mut c, mut db, i, PlaceRow(kernel: take kernel, head, source: row.source, seal: None, release: Some(Pending(attempt: auth.attempt, node: row.source))))?
+    save(mut c, mut db, i, PlaceRow(kernel: take kernel, head, source: row.source, seal: None,
+        release: Some(Pending(attempt: auth.attempt, node: row.source))))?
     c.sent_at[i] = 0
     Ok(Some(MoveWon(place, auth.attempt, head)))
 }
 
 /// Apply one authenticated datagram. `from` and `incarnation` are link-pinned.
-pub fn control_message(mut c: Control, mut db: store.Db, mut hub: roster.HostLinks, from: u64, incarnation: u64, nonce: u64, data: Bytes) -> Result[(), MoveError] waits {
+pub fn control_message(mut c: Control, mut db: store.Db, mut hub: roster.HostLinks, from: u64,
+    incarnation: u64, nonce: u64, data: Bytes) -> Result[(), MoveError] waits {
     let Some(take msg) = decode(data) else {
         return Ok(())
     }
@@ -290,14 +308,17 @@ pub fn control_message(mut c: Control, mut db: store.Db, mut hub: roster.HostLin
             let Some(take row) = take current else {
                 return Ok(())
             }
-            if from != row.source || row.seal != None || list.len(row.kernel.open_permits) == 0 || row.kernel.open_permits[0].attempt != attempt {
+            if from != row.source || row.seal != None || list.len(row.kernel.open_permits) == 0 ||
+                row.kernel.open_permits[0].attempt != attempt {
                 return Ok(())
             }
-            save(mut c, mut db, i, PlaceRow(kernel: clone(row.kernel), head: row.head, source: row.source, seal: Some(take seal), release: None))?
+            save(mut c, mut db, i, PlaceRow(kernel: clone(row.kernel), head: row.head,
+                source: row.source, seal: Some(take seal), release: None))?
             c.sent_at[i] = 0
         },
         MoveCas(place, auth, holder) => {
-            if let Some(take reply) = cas(mut c, mut db, hub, from, incarnation, place, auth, holder)? {
+            if let Some(take reply) = cas(mut c, mut db, hub, from, incarnation, place, auth,
+                holder)? {
                 send(mut hub, from, nonce, take reply)
             }
         },
@@ -310,7 +331,8 @@ pub fn control_message(mut c: Control, mut db: store.Db, mut hub: roster.HostLin
                 return Ok(())
             }
             if row.release == Some(Pending(attempt, node: from)) {
-                save(mut c, mut db, i, PlaceRow(kernel: clone(row.kernel), head: row.head, source: row.source, seal: None, release: None))?
+                save(mut c, mut db, i, PlaceRow(kernel: clone(row.kernel), head: row.head,
+                    source: row.source, seal: None, release: None))?
             }
         },
         _ => (),

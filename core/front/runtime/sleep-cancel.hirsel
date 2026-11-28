@@ -9,7 +9,11 @@ pub fn main(tasks: Tasks, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
     host.sleep_until(clock, now + 1_000_000u64)
     task.cancel(mut h)
     match task.join(take h) {
-        Error(Cancelled(take causes)) => { let _ = take causes; result.unwrap(stdout.write(out, "C")); Ok(()) },
+        Error(Cancelled(take causes)) => {
+            let _ = take causes;
+            result.unwrap(stdout.write(out, "C"));
+            Ok(())
+        },
         _ => Error(Exit(status: 7))
     }
 }

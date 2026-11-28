@@ -27,31 +27,41 @@ fn unpacked(image: page.Image, slot: u64, key: Bytes, value: Bytes) -> bool {
     }
 }
 
-fn check_leaf(expected: Bytes, id: u64, domain: page.Domain, k0: u64, v0: Bytes, k1: u64, v1: Bytes) -> bool {
+fn check_leaf(expected: Bytes, id: u64, domain: page.Domain, k0: u64, v0: Bytes, k1: u64,
+    v1: Bytes) -> bool {
     let mut rows: List[page.Entry] = list.with_capacity(2)
     list.push(mut rows, inline_row(be(k0), clone(v0)))
     list.push(mut rows, inline_row(be(k1), clone(v1)))
     let encoded = result.unwrap(page.encode(rows, 0, id, domain))
     let decoded = result.unwrap(page.decode(clone(expected), domain))
-    page.payload(encoded) == expected && page.stamp(decoded) == id && page.level(decoded) == 0 && page.count(decoded) == 2 && unpacked(decoded, 0, be(k0), v0) && unpacked(decoded, 1, be(k1), v1)
+    page.payload(encoded) == expected && page.stamp(decoded) == id && page.level(decoded) == 0 &&
+        page.count(decoded) == 2 && unpacked(decoded, 0, be(k0), v0) && unpacked(decoded, 1, be(k1),
+        v1)
 }
 
 // expect: run leaf_a() = true
 fn leaf_a() -> bool {
-    let expected = hex("000002000700000005000000000000003700000000000000000000000000000100010006000000070000000100020006000000090000001f002b00")
-    check_leaf(expected, 5, Collection, 1, hex("000007000000"), 2, hex("000009000000")) && check.xxh3(expected, 0, 59) == 0x7ea83212bab36260
+    let expected = hex(
+        "000002000700000005000000000000003700000000000000000000000000000100010006000000070000000100020006000000090000001f002b00")
+    check_leaf(expected, 5, Collection, 1, hex("000007000000"), 2, hex("000009000000")) &&
+        check.xxh3(expected, 0, 59) == 0x7ea83212bab36260
 }
 
 // expect: run leaf_b() = true
 fn leaf_b() -> bool {
-    let expected = hex("0000020007000000070000000000000037000000000000000000000000000001000300060000000b00000001000400060000000d0000001f002b00")
-    check_leaf(expected, 7, Collection, 3, hex("00000b000000"), 4, hex("00000d000000")) && check.xxh3(expected, 0, 59) == 0x5b7778306daed154
+    let expected = hex(
+        "0000020007000000070000000000000037000000000000000000000000000001000300060000000b00000001000400060000000d0000001f002b00")
+    check_leaf(expected, 7, Collection, 3, hex("00000b000000"), 4, hex("00000d000000")) &&
+        check.xxh3(expected, 0, 59) == 0x5b7778306daed154
 }
 
 // expect: run pack_list_leaf() = true
 fn pack_list_leaf() -> bool {
-    let expected = hex("00000200070000000c000000000000005500000000000000000000000000000100030015000003000000060100000000000006010000000000000100040015000101000000090400000000000009040000000000001f003a00")
-    check_leaf(expected, 12, Unprefixed, 3, hex("000300000006010000000000000601000000000000"), 4, hex("010100000009040000000000000904000000000000")) && check.xxh3(expected, 0, 89) == 0x94793e19991ff346
+    let expected = hex(
+        "00000200070000000c000000000000005500000000000000000000000000000100030015000003000000060100000000000006010000000000000100040015000101000000090400000000000009040000000000001f003a00")
+    check_leaf(expected, 12, Unprefixed, 3, hex("000300000006010000000000000601000000000000"), 4,
+        hex("010100000009040000000000000904000000000000")) && check.xxh3(expected, 0, 89) ==
+        0x94793e19991ff346
 }
 
 fn keyed(suffix: String) -> Bytes {
@@ -83,21 +93,28 @@ fn bisects(image: page.Image, stored: List[Bytes], key: Bytes) -> bool {
 // bytes or in width, at most eight bytes and past eight.
 // expect: run search_short_suffixes() = true
 fn search_short_suffixes() -> bool {
-    let suffixes =["", "00", "0000", "01", "0100", "0102030405060708", "010203040506070809", "ff", "ff00ff"]
+    let suffixes =["", "00", "0000", "01", "0100", "0102030405060708", "010203040506070809", "ff",
+        "ff00ff"]
     let mut rows: List[page.Entry] = list.new()
     let mut stored: List[Bytes] = list.new()
     for s in suffixes {
         list.push(mut rows, inline_row(keyed(string.from(s)), hex("00")))
         list.push(mut stored, keyed(string.from(s)))
     }
-    let image = result.unwrap(page.decode(clone(page.payload(result.unwrap(page.encode(rows, 0, 1, Collection)))), Collection))
-    let probes =["", "00", "000000", "0000", "0001", "01", "0101", "0100", "00ff", "02", "0102030405060707", "0102030405060708", "0102030405060709", "01020304050607", "010203040506070800", "010203040506070809", "fe", "ff", "ff00", "ff00ff", "ff00ff00", "ffff"]
+    let image = result.unwrap(page.decode(clone(page.payload(result.unwrap(page.encode(rows, 0, 1,
+        Collection)))), Collection))
+    let probes =["", "00", "000000", "0000", "0001", "01", "0101", "0100", "00ff", "02",
+        "0102030405060707", "0102030405060708", "0102030405060709", "01020304050607",
+        "010203040506070800", "010203040506070809", "fe", "ff", "ff00", "ff00ff", "ff00ff00",
+        "ffff"]
     for s in probes {
         if !bisects(image, stored, keyed(string.from(s))) {
             return false
         }
     }
-    bisects(image, stored, hex("6b6b6b6b6b6b6b")) && bisects(image, stored, hex("6b6b6b6b6b6b6b6a")) && bisects(image, stored, hex("6b6b6b6b6b6b6b6c")) && bisects(image, stored, hex("6b6b6b6b6b6b6b6aff"))
+    bisects(image, stored, hex("6b6b6b6b6b6b6b")) && bisects(image, stored, hex(
+        "6b6b6b6b6b6b6b6a")) && bisects(image, stored, hex("6b6b6b6b6b6b6b6c")) && bisects(image,
+        stored, hex("6b6b6b6b6b6b6b6aff"))
 }
 
 // The ten-byte keys disagree in both bytes after the first word. The first of
@@ -135,7 +152,8 @@ fn branch_ok(image: page.Image, slot: u64, key: Bytes, ptr: page.PagePtr) -> boo
 
 // expect: run branch() = true
 fn branch() -> bool {
-    let expected = hex("010002000800000009000000000000008c0000000000000000000000000000030000030000000000000048000000000000003b0000006062b3ba1232a87e05000000000000000200000000000000ac000000000000000000030000000000000093000000000000003b00000054d1ae6d3078775b07000000000000000200000000000000ac0000000000000020005600")
+    let expected = hex(
+        "010002000800000009000000000000008c0000000000000000000000000000030000030000000000000048000000000000003b0000006062b3ba1232a87e05000000000000000200000000000000ac000000000000000000030000000000000093000000000000003b00000054d1ae6d3078775b07000000000000000200000000000000ac0000000000000020005600")
     let a = page.PagePtr(pack: 3, offset: 72, len: 59, checksum: 0x7ea83212bab36260, stamp: 5)
     let b = page.PagePtr(pack: 3, offset: 147, len: 59, checksum: 0x5b7778306daed154, stamp: 7)
     let ptr = hex("030000000000000048000000000000003b0000006062b3ba1232a87e0500000000000000")
@@ -144,7 +162,11 @@ fn branch() -> bool {
     list.push(mut rows, branch_row(result.unwrap(page.separator(be(2), be(3))), b))
     let encoded = result.unwrap(page.encode(rows, 1, 9, Collection))
     let decoded = result.unwrap(page.decode(clone(expected), Collection))
-    page.payload(encoded) == expected && page.level(decoded) == 1 && page.stamp(decoded) == 9 && page.count(decoded) == 2 && branch_ok(decoded, 0, list.new(), a) && branch_ok(decoded, 1, be(3), b) && page.descend(decoded, list.new()) == Some(0) && page.descend(decoded, be(2)) == Some(0) && page.descend(decoded, be(3)) == Some(1) && page.descend(decoded, be(4)) == Some(1) && page.encode_ptr(a) == ptr && result.unwrap(page.decode_ptr(ptr)) == a
+    page.payload(encoded) == expected && page.level(decoded) == 1 && page.stamp(decoded) == 9 &&
+        page.count(decoded) == 2 && branch_ok(decoded, 0, list.new(), a) && branch_ok(decoded, 1,
+        be(3), b) && page.descend(decoded, list.new()) == Some(0) && page.descend(decoded, be(2)) ==
+        Some(0) && page.descend(decoded, be(3)) == Some(1) && page.descend(decoded, be(4)) == Some(
+        1) && page.encode_ptr(a) == ptr && result.unwrap(page.decode_ptr(ptr)) == a
 }
 
 fn reference_blob() -> page.BlobRef {
@@ -173,7 +195,10 @@ fn blob_payload() -> bool {
     let decoded = result.unwrap(page.decode_blob(clone(expected)))
     let ref_bytes = blob_ref_bytes()
     let r = reference_blob()
-    result.unwrap(page.encode_blob(11, value)) == expected && list.len(expected) == 1033 && decoded.stamp == 11 && decoded.value == value && check.xxh3(decoded.value, 0, 1025) == r.checksum && page.encode_ref(r) == ref_bytes && result.unwrap(page.decode_ref(ref_bytes)) == r
+    result.unwrap(page.encode_blob(11, value)) == expected && list.len(expected) == 1033 &&
+        decoded.stamp == 11 && decoded.value == value && check.xxh3(decoded.value, 0, 1025) ==
+        r.checksum && page.encode_ref(r) == ref_bytes && result.unwrap(page.decode_ref(
+        ref_bytes)) == r
 }
 
 // expect: run blob_leaf() = true
@@ -188,7 +213,8 @@ fn blob_leaf() -> bool {
     let actual = result.unwrap(page.encode(rows, 0, 13, Unprefixed))
     let row = option.unwrap(page.entry(decoded, 0))
     match row.cell {
-        BlobValue(b) => b == r && row.key == hex("78") && page.payload(actual) == expected && page.stamp(decoded) == 13 && page.count(decoded) == 1,
+        BlobValue(b) => b == r && row.key == hex("78") && page.payload(actual) == expected &&
+            page.stamp(decoded) == 13 && page.count(decoded) == 1,
         _ => false,
     }
 }
@@ -203,7 +229,8 @@ fn malformed(raw: Bytes, domain: page.Domain) -> bool {
 
 // expect: run malformed_slots() = true
 fn malformed_slots() -> bool {
-    let good = hex("000002000700000005000000000000003700000000000000000000000000000100010006000000070000000100020006000000090000001f002b00")
+    let good = hex(
+        "000002000700000005000000000000003700000000000000000000000000000100010006000000070000000100020006000000090000001f002b00")
     let mut alias: Bytes = clone(good)
     let mut dangling: Bytes = clone(good)
     let mut wide: Bytes = clone(good)
@@ -215,7 +242,8 @@ fn malformed_slots() -> bool {
             return false
         }
     }
-    malformed(alias, Collection) && malformed(dangling, Collection) && malformed(wide, Collection) && malformed(good, CollectionMap)
+    malformed(alias, Collection) && malformed(dangling, Collection) && malformed(wide,
+        Collection) && malformed(good, CollectionMap)
 }
 
 // Build packed AP3 payloads from their field widths so the decoder's oracle
@@ -295,7 +323,8 @@ fn sealed_page_trial(sample: (u64, (u64, u64))) -> Result[(), String] {
     list.fill(mut value, trial % 9, int.narrow(stamp % 251))
     let high = hex("ab02")
     let low = hex("ab01")
-    let mut leaf = sealed_pair(0, stamp, prefix, sealed_inline(hex("ab00"), value), sealed_inline(low, value))
+    let mut leaf = sealed_pair(0, stamp, prefix, sealed_inline(hex("ab00"), value), sealed_inline(
+        low, value))
     // Both slots share another prefix byte. An edit to the first key reverses
     // their order without invalidating the payload's local structure.
     leaf[at + 3] = 2
@@ -307,7 +336,8 @@ fn sealed_page_trial(sample: (u64, (u64, u64))) -> Result[(), String] {
     let mut low_key: Bytes = clone(prefix)
     list.append(mut high_key, high)
     list.append(mut low_key, low)
-    if page.stamp(decoded) != stamp || page.count(decoded) != 2 || !unpacked(decoded, 0, high_key, value) || !unpacked(decoded, 1, low_key, value) {
+    if page.stamp(decoded) != stamp || page.count(decoded) != 2 || !unpacked(decoded, 0, high_key,
+        value) || !unpacked(decoded, 1, low_key, value) {
         return Error(string.from("the well-formed leaf changed its slots"))
     }
     let flip: u8 = int.narrow(trial % 255 + 1)
@@ -322,10 +352,12 @@ fn sealed_page_trial(sample: (u64, (u64, u64))) -> Result[(), String] {
     list.set_word_le(mut alias, len - 2, first_slot)
     bad_tag[at + 4] = 2
     list.set_word_le(mut bad_width, at + 5, 1025u16)
-    if !malformed(alias, Collection) || !malformed(bad_tag, Collection) || !malformed(bad_width, Collection) || !malformed(list.slice(leaf, 0, trial % len), Collection) {
+    if !malformed(alias, Collection) || !malformed(bad_tag, Collection) || !malformed(bad_width,
+        Collection) || !malformed(list.slice(leaf, 0, trial % len), Collection) {
         return Error(string.from("AP3 admitted an alias, invalid inline value or truncated heap"))
     }
-    let mut branch_image = sealed_pair(1, stamp, prefix, sealed_branch(list.new(), stamp), sealed_branch(low, stamp + 1))
+    let mut branch_image = sealed_pair(1, stamp, prefix, sealed_branch(list.new(), stamp),
+        sealed_branch(low, stamp + 1))
     let ptr = page.PagePtr(pack: 0, offset: 0, len: 0, checksum: 0, stamp: stamp + 1)
     if let Ok(take image) = page.decode(clone(branch_image), Unprefixed) {
         if page.level(image) != 1 || !branch_ok(image, 1, low_key, ptr) {
@@ -360,12 +392,14 @@ fn sealed_page_trial(sample: (u64, (u64, u64))) -> Result[(), String] {
     let mut descriptor: Bytes = list.new()
     list.fill(mut descriptor, 52, 0)
     list.append(mut descriptor, hex("01000000"))
-    let mut descriptors = sealed_pair(0, stamp, hex("000000"), sealed_inline(hex("01"), descriptor), sealed_inline(hex("02"), descriptor))
+    let mut descriptors = sealed_pair(0, stamp, hex("000000"), sealed_inline(hex("01"), descriptor),
+        sealed_inline(hex("02"), descriptor))
     if let Error(_) = page.decode(clone(descriptors), CollectionMap) {
         return Error(string.from("AP3 refused four-byte collection keys with table descriptors"))
     }
     if !decodes_locally(descriptors, CollectionMap, flip) {
-        return Error(string.from("an edited collection map leaf trapped or left AP3's local outcomes"))
+        return Error(string.from(
+            "an edited collection map leaf trapped or left AP3's local outcomes"))
     }
     let layout = 24u64 + 3 + 2 + 1 + 1 + 2 + 54
     descriptors[layout] = 1
@@ -384,7 +418,8 @@ fn sealed_page_trial(sample: (u64, (u64, u64))) -> Result[(), String] {
 fn malformed_sealed_page_property() -> bool {
     let mut config = prop.config()
     config.cases = 64
-    let sample = prop.pair(prop.u64_in(1, 65535), prop.pair(prop.u64_in(0, 12), prop.u64_in(0, 255)))
+    let sample = prop.pair(prop.u64_in(1, 65535), prop.pair(prop.u64_in(0, 12), prop.u64_in(0,
+        255)))
     if let Ok(()) = prop.check(config, take sample, sealed_page_trial) {
         true
     } else {
@@ -457,7 +492,8 @@ fn compare_sealed(holder: Arc[page.Page], rows: List[(u64, u64)]) -> bool {
     let wire_prefix: u16 = list.word_le(raw, 4)
     let wire_dead: u16 = list.word_le(raw, 6)
     let prefix: u64 = int.widen(wire_prefix)
-    prefix == p && wire_dead == 0 && list.len(raw) == 24 + p + n * (7 + 8 - p + 96) && matches_model(decoded, rows)
+    prefix == p && wire_dead == 0 && list.len(raw) == 24 + p + n * (7 + 8 - p + 96) &&
+        matches_model(decoded, rows)
 }
 
 // expect: run edit_model() = true
@@ -483,7 +519,8 @@ fn edit_model() -> bool {
                     return false
                 }
             } else {
-                result.unwrap(page.insert(mut holder, wire_key, model_value(step), None, 1024, 1, mut next))
+                result.unwrap(page.insert(mut holder, wire_key, model_value(step), None, 1024, 1,
+                    mut next))
             }
             rows = model(rows, key, step, deleting)
             if !matches_model(page.image_of(holder), rows) {
@@ -520,11 +557,13 @@ fn private_blob_slots() -> bool {
     result.unwrap(page.insert_shared(mut holder, be(3), last, 0, 1, mut next))
     result.unwrap(page.insert_shared(mut holder, be(2), middle, 0, 1, mut next))
     let held = arc.share(holder)
-    if !result.unwrap(page.remove(mut holder, be(1), 1, mut next)) || page.count(page.image_of(held)) != 3 || body_number(page.image_of(held), 0, 20) != 0 {
+    if !result.unwrap(page.remove(mut holder, be(1), 1, mut next)) || page.count(page.image_of(
+        held)) != 3 || body_number(page.image_of(held), 0, 20) != 0 {
         return false
     }
     drop(take held)
-    if body_number(page.image_of(holder), 0, 22) != 0 || body_number(page.image_of(holder), 1, 21) != 1 || page.body(holder, 2) != None {
+    if body_number(page.image_of(holder), 0, 22) != 0 || body_number(page.image_of(holder), 1,
+        21) != 1 || page.body(holder, 2) != None {
         return false
     }
     // Replace one live blob with an inline row, then append another out of slot order.
@@ -535,7 +574,8 @@ fn private_blob_slots() -> bool {
     let disk = result.unwrap(page.decode(clone(page.payload(image)), Collection))
     let zero = option.unwrap(page.body(holder, 0))
     let one = option.unwrap(page.body(holder, 1))
-    list.len(order) == 2 && order[0u64] == 1 && order[1u64] == 0 && body_number(disk, 0, replacement_stamp) == 0 && body_number(disk, 2, 21) == 1 && zero == last && one == first
+    list.len(order) == 2 && order[0u64] == 1 && order[1u64] == 0 && body_number(disk, 0,
+        replacement_stamp) == 0 && body_number(disk, 2, 21) == 1 && zero == last && one == first
 }
 
 fn long_key(byte: u8, common: bool) -> Bytes {
@@ -555,7 +595,8 @@ fn bulk_rows(n: u64, common: bool) -> List[page.Row] {
     for i in 0u64 .. n {
         let mut value: Bytes = list.with_capacity(1024)
         list.fill(mut value, 1024, 255)
-        list.push(mut rows, page.Row(key: long_key(int.narrow(i), common), value: take value, charge: 5182))
+        list.push(mut rows, page.Row(key: long_key(int.narrow(i), common), value: take value,
+            charge: 5182))
     }
     rows
 }
@@ -568,16 +609,19 @@ fn child_stamp(root: Arc[page.Page], at: u64) -> u64 {
 // expect: run bulk_merge_tail() = true
 fn bulk_merge_tail() -> bool {
     let mut next = 100u64
-    let root = option.unwrap(result.unwrap(page.bulk(bulk_rows(3, true), Unprefixed, 1024, mut next)))
+    let root = option.unwrap(result.unwrap(page.bulk(bulk_rows(3, true), Unprefixed, 1024,
+        mut next)))
     let image = page.image_of(root)
-    if next != 107 || page.stamp(image) != 103 || page.level(image) != 1 || page.count(image) != 3 || list.len(page.payload(image)) != 4289 {
+    if next != 107 || page.stamp(image) != 103 || page.level(image) != 1 || page.count(image) !=
+        3 || list.len(page.payload(image)) != 4289 {
         return false
     }
     for i in 0u64 .. 3 {
         let leaf = option.unwrap(page.child(root, i))
         let data = page.image_of(leaf)
         let key = long_key(int.narrow(i), true)
-        if page.stamp(data) != 100 + i || page.count(data) != 1 || list.len(page.payload(data)) != 5151 || page.search(data, key) != (0, true) || page.descend(image, key) != Some(i) {
+        if page.stamp(data) != 100 + i || page.count(data) != 1 || list.len(page.payload(data)) !=
+            5151 || page.search(data, key) != (0, true) || page.descend(image, key) != Some(i) {
             return false
         }
     }
@@ -588,17 +632,23 @@ fn bulk_merge_tail() -> bool {
 fn bulk_borrow_tail() -> bool {
     // With one-byte separators, 24 + 56n + (n - 1) fits 71 children.
     let mut next = 100u64
-    let root = option.unwrap(result.unwrap(page.bulk(bulk_rows(72, false), Unprefixed, 1024, mut next)))
+    let root = option.unwrap(result.unwrap(page.bulk(bulk_rows(72, false), Unprefixed, 1024,
+        mut next)))
     let a = option.unwrap(page.child(root, 0))
     let b = option.unwrap(page.child(root, 1))
     let image = page.image_of(root)
     let right_first = option.unwrap(page.entry(page.image_of(b), 0))
     let root_second = option.unwrap(page.entry(image, 1))
-    if next != 245 || page.level(image) != 2 || page.stamp(image) != 174 || page.count(image) != 2 || page.count(page.image_of(a)) != 70 || page.count(page.image_of(b)) != 2 || child_stamp(a, 69) != 169 || child_stamp(b, 0) != 170 || list.len(right_first.key) != 0 || root_second.key != hex("46") {
+    if next != 245 || page.level(image) != 2 || page.stamp(image) != 174 || page.count(image) !=
+        2 || page.count(page.image_of(a)) != 70 || page.count(page.image_of(b)) != 2 || child_stamp(
+        a, 69) != 169 || child_stamp(b, 0) != 170 || list.len(right_first.key) != 0 ||
+        root_second.key != hex("46") {
         return false
     }
     match root_second.cell {
-        Child(desc) => desc.child.stamp == 173 && desc.rows == 2 && desc.charge == 10364 && page.descend(image, long_key(69, false)) == Some(0) && page.descend(image, long_key(70, false)) == Some(1),
+        Child(desc) => desc.child.stamp == 173 && desc.rows == 2 && desc.charge == 10364 &&
+            page.descend(image, long_key(69, false)) == Some(0) && page.descend(image, long_key(70,
+            false)) == Some(1),
         _ => false,
     }
 }
@@ -623,13 +673,15 @@ fn bulk_blob_leaf() -> bool {
     list.set_word_le(mut sum, 0, check.xxh3(hex("78797a"), 0, 3))
     list.append(mut expected, sum)
     list.append(mut expected, hex("00000000000000000000000000000000000018002000"))
-    page.payload(page.image_of(root)) == expected && option.unwrap(page.lookup(root, hex("79"))) == hex("78797a") && option.unwrap(page.lookup(root, hex("78"))) == hex("6162")
+    page.payload(page.image_of(root)) == expected && option.unwrap(page.lookup(root, hex("79"))) ==
+        hex("78797a") && option.unwrap(page.lookup(root, hex("78"))) == hex("6162")
 }
 
 // expect: run split_and_branch_delete() = true
 fn split_and_branch_delete() -> bool {
     let mut next = 100u64
-    let mut root = option.unwrap(result.unwrap(page.bulk(bulk_rows(3, true), Unprefixed, 1024, mut next)))
+    let mut root = option.unwrap(result.unwrap(page.bulk(bulk_rows(3, true), Unprefixed, 1024,
+        mut next)))
     let mut value: Bytes = list.with_capacity(1024)
     list.fill(mut value, 1024, 255)
     // Four oversize leaves require a 2/2 branch split under AP3.
@@ -645,7 +697,8 @@ fn split_and_branch_delete() -> bool {
     }
     // Removing child zero leaves a unary branch. Merging restores the
     // separator before key 2, and the now-unary root collapses.
-    if !result.unwrap(page.remove(mut root, long_key(0, true), 1, mut next)) || page.level(page.image_of(root)) != 1 || page.count(page.image_of(root)) != 3 {
+    if !result.unwrap(page.remove(mut root, long_key(0, true), 1, mut next)) || page.level(
+        page.image_of(root)) != 1 || page.count(page.image_of(root)) != 3 {
         return false
     }
     let slot0 = option.unwrap(page.entry(page.image_of(root), 0))
@@ -653,11 +706,13 @@ fn split_and_branch_delete() -> bool {
     if list.len(slot0.key) != 0 || slot1.key != long_key(2, true) || child_stamp(root, 0) != 101 {
         return false
     }
-    if !result.unwrap(page.remove(mut root, long_key(3, true), 1, mut next)) || !result.unwrap(page.remove(mut root, long_key(2, true), 1, mut next)) {
+    if !result.unwrap(page.remove(mut root, long_key(3, true), 1, mut next)) || !result.unwrap(
+        page.remove(mut root, long_key(2, true), 1, mut next)) {
         return false
     }
     let (take sealed, _) = result.unwrap(page.seal(root))
-    page.level(sealed) == 0 && page.count(sealed) == 1 && list.len(page.payload(sealed)) == 5151 && page.stamp(sealed) == 101 && option.unwrap(page.lookup(root, long_key(1, true))) == value
+    page.level(sealed) == 0 && page.count(sealed) == 1 && list.len(page.payload(sealed)) == 5151 &&
+        page.stamp(sealed) == 101 && option.unwrap(page.lookup(root, long_key(1, true))) == value
 }
 
 // expect: run collection_map_leaf() = true
@@ -681,7 +736,8 @@ fn collection_map_leaf() -> bool {
     let root = result.unwrap(page.attach(take decoded, take kids, list.new()))
     let mut wrong: Bytes = clone(expected)
     wrong[87u64] = 1
-    child_stamp(root, 0) == 0 && (if let Error(UnsupportedPage) = page.decode(take wrong, CollectionMap) {
+    child_stamp(root, 0) == 0 && (if let Error(UnsupportedPage) = page.decode(take wrong,
+        CollectionMap) {
         true
     } else {
         false

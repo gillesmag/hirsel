@@ -1,7 +1,8 @@
 // L51(h). Keep enough capacity in the name index, then force only branch
 // storage to grow under the zero-byte grant.
 @test
-fn journal_test_fork_preparation(c: Clock, d: Dir, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn journal_test_fork_preparation(c: Clock, d: Dir, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let mut mem = memory(c, r, result.unwrap(sized(Memory, 1074790400u64)))
     let slots = list.capacity(pages.holder_heads(mem.holders))
     for id in 1u64 .. slots {
@@ -19,7 +20,8 @@ fn journal_test_fork_preparation(c: Clock, d: Dir, r: Random, tasks: Tasks) -> R
         Ok(Error(Full(Allocation(_)))) => (),
         _ => return Error(Foreign),
     }
-    if pages.holder_next_branch(mem.holders) != before || list.len(pages.holder_heads(mem.holders)) != slots {
+    if pages.holder_next_branch(mem.holders) != before || list.len(pages.holder_heads(
+        mem.holders)) != slots {
         return Error(Foreign)
     }
     if let Some(_) = branch(mem, "") {
@@ -28,9 +30,11 @@ fn journal_test_fork_preparation(c: Clock, d: Dir, r: Random, tasks: Tasks) -> R
     close(take mem)?
     let root = disk_test_directory(d)
     let mut db = open(tasks, root, c, r, journal_crash_options())?
-    let (take sender, take receiver): (Sender[journal.DirJournalMsg], Receiver[journal.DirJournalMsg]) = channel.new(1)
+    let (take sender, take receiver): (Sender[journal.DirJournalMsg], Receiver[
+        journal.DirJournalMsg]) = channel.new(1)
     let _ = take receiver
-    let original = write_disk(mut db.disk, take sender, scoped fn(mut state: DiskState, take disconnected: Sender[journal.DirJournalMsg]) -> Sender[journal.DirJournalMsg] {
+    let original = write_disk(mut db.disk, take sender, scoped fn(mut state: DiskState,
+        take disconnected: Sender[journal.DirJournalMsg]) -> Sender[journal.DirJournalMsg] {
         match state.backend {
             DirBackend(mut directory) => journal.replace_sender(mut directory, take disconnected),
             ObjectBackend(_) => fail("expected Directory"),
@@ -64,27 +68,37 @@ fn fork_limit_manifest() -> manifest.PageManifest {
     let padding = string.repeat("x", 249)
     for i in 0u64 .. 43575 {
         let name = result.unwrap(manifest.disk_path("", 100000 + i, padding))
-        list.push(mut page_record.pins, manifest.LocatedPin(owner: ApplicationPin, name: take name, branch: 0, version: 0, roots: clone(roots), watermark: 1))
+        list.push(mut page_record.pins, manifest.LocatedPin(owner: ApplicationPin, name: take name,
+            branch: 0, version: 0, roots: clone(roots), watermark: 1))
     }
-    list.push(mut page_record.pins, manifest.LocatedPin(owner: ApplicationPin, name: string.repeat("b", 143), branch: 0, version: 0, roots: clone(roots), watermark: 1))
-    list.push(mut page_record.pins, manifest.LocatedPin(owner: ApplicationPin, name: string.repeat("c", 144), branch: 0, version: 0, roots: clone(roots), watermark: 1))
+    list.push(mut page_record.pins, manifest.LocatedPin(owner: ApplicationPin, name: string.repeat(
+        "b", 143), branch: 0, version: 0, roots: clone(roots), watermark: 1))
+    list.push(mut page_record.pins, manifest.LocatedPin(owner: ApplicationPin, name: string.repeat(
+        "c", 144), branch: 0, version: 0, roots: clone(roots), watermark: 1))
     take page_record
 }
 
-fn fork_limit_image(d: Dir, id: StoreId, attempt: Bytes, name: String, end: u64) -> Result[(), DeployError] waits {
+fn fork_limit_image(d: Dir, id: StoreId, attempt: Bytes, name: String, end: u64) -> Result[(),
+    DeployError] waits {
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 1)
-    deploy_result(failure_result_from_rep(manifest.disk_write_synced(d, "j-1", result.unwrap(format.disk_header_bytes(ctx, 0, 0)))))?
+    deploy_result(failure_result_from_rep(manifest.disk_write_synced(d, "j-1", result.unwrap(
+        format.disk_header_bytes(ctx, 0, 0)))))?
     deploy_result(fork_test_append(d, id, 1, 72, 1, name))?
-    let stamp = ExportStamp(attempt: result.unwrap(failure_result_from_rep(types.copied(attempt))), store_hi: id.hi, store_lo: id.lo, opened: 1, branch: 0, head: 0, next_table: 1, activation: 0, binding: export_binding_bytes([0; 32]), terminal: 1, end: end)
-    deploy_result(failure_result_from_rep(manifest.disk_write_synced(d, "EXPORT", deploy_result(export_bytes(stamp))?)))
+    let stamp = ExportStamp(attempt: result.unwrap(failure_result_from_rep(types.copied(attempt))),
+        store_hi: id.hi, store_lo: id.lo, opened: 1, branch: 0, head: 0, next_table: 1,
+        activation: 0, binding: export_binding_bytes([0; 32]), terminal: 1, end: end)
+    deploy_result(failure_result_from_rep(manifest.disk_write_synced(d, "EXPORT", deploy_result(
+        export_bytes(stamp))?)))
 }
 
 @test
-fn journal_test_fork_meta_limit(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), DeployError] waits {
+fn journal_test_fork_meta_limit(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    DeployError] waits {
     let child = disk_test_directory(d)
     let options = journal_crash_options()
     let id = StoreId(hi: 1, lo: 2)
-    deploy_result(failure_result_from_rep(manifest.disk_publish_manifest(child, store_key_to_rep(id), fork_limit_manifest())))?
+    deploy_result(failure_result_from_rep(manifest.disk_publish_manifest(child, store_key_to_rep(
+        id), fork_limit_manifest())))?
     let mut attempt: Bytes = list.with_capacity(16)
     list.fill(mut attempt, 16, 2u8)
     fork_limit_image(child, id, attempt, "betas", 119)?
@@ -99,12 +113,14 @@ fn journal_test_fork_meta_limit(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     }
     fork_limit_image(child, id, attempt, "beta", 118)?
     let exported = open_export(child, c, attempt, options)?
-    if pages.holder_record_bytes(exported.db.holders) != 16777216 || option.unwrap(branch(exported.db, "beta")).id != 1 {
+    if pages.holder_record_bytes(exported.db.holders) != 16777216 || option.unwrap(branch(
+        exported.db, "beta")).id != 1 {
         fail("export lost the equality FORK")
     }
     deploy_result(failure_result_from_rep(manifest.disk_io(host.remove(child, "EXPORT"))))?
     let mut db = deploy_result(open(tasks, child, c, r, options))?
-    if pages.holder_record_bytes(db.holders) != 16777216 || queue_accounting(disk_state(db)).uncovered != 46 {
+    if pages.holder_record_bytes(db.holders) != 16777216 || queue_accounting(disk_state(
+        db)).uncovered != 46 {
         fail("open lost the equality FORK")
     }
     let beta = option.unwrap(branch(db, "beta"))
@@ -114,12 +130,14 @@ fn journal_test_fork_meta_limit(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
         Error(Limit(Manifest)) => (),
         _ => fail("over-limit live fork was accepted"),
     }
-    if db.frame_seq != 0 || pages.holder_next_branch(db.holders) != 2 || pages.holder_record_bytes(db.holders) != 16777069 {
+    if db.frame_seq != 0 || pages.holder_next_branch(db.holders) != 2 || pages.holder_record_bytes(
+        db.holders) != 16777069 {
         fail("refused live fork changed branch metadata")
     }
     let (refork, _) = deploy_result(fork(mut db, "beta", held))?
     let _ = deploy_result(checkpoint(mut db))?
-    let page_record = deploy_result(failure_result_from_rep(manifest.disk_read_file(child, "MANIFEST", 16777560)))?
+    let page_record = deploy_result(failure_result_from_rep(manifest.disk_read_file(child,
+        "MANIFEST", 16777560)))?
     if format.read_le(page_record, 76, 4) != 16777452 {
         fail("cut encoded the wrong fork record total")
     }
@@ -131,8 +149,10 @@ fn journal_test_fork_meta_limit(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     }
     let fitting = string.repeat("q", 17)
     let _ = deploy_result(pin(mut db, fitting, held))?
-    let pinned_manifest = deploy_result(failure_result_from_rep(manifest.disk_read_file(child, "MANIFEST", 16777560)))?
-    if pages.holder_record_bytes(db.holders) != 16777216 || format.read_le(pinned_manifest, 76, 4) != 16777452 {
+    let pinned_manifest = deploy_result(failure_result_from_rep(manifest.disk_read_file(child,
+        "MANIFEST", 16777560)))?
+    if pages.holder_record_bytes(db.holders) != 16777216 || format.read_le(pinned_manifest, 76,
+        4) != 16777452 {
         fail("cut encoded the wrong pin record total")
     }
     deploy_result(close(take db))
@@ -141,7 +161,8 @@ fn journal_test_fork_meta_limit(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
 // L51(d). Each stored value is six bytes. The same retained versions charge
 // 260 + 3*86 after recovery, and 260 + 4*86 before the live account is settled.
 @test
-fn journal_test_fork_same_roots(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), DeployError] waits {
+fn journal_test_fork_same_roots(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    DeployError] waits {
     let mut options = journal_crash_options()
     options.resident_limit = 710
     let mut db = deploy_result(open(tasks, disk_test_directory(d), c, r, options))?
@@ -158,7 +179,8 @@ fn journal_test_fork_same_roots(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     let old = snapshot(db)
     let _ = deploy_result(pin(mut db, "pin", old))?
     for value in 3u32 .. 5 {
-        let updated = deploy_result(run(mut db, None, (copy_env(rows), copy_env(value)), fn(mut tx, call_env) -> Result[(), Error] {
+        let updated = deploy_result(run(mut db, None, (copy_env(rows), copy_env(value)), fn(mut tx,
+            call_env) -> Result[(), Error] {
             put(mut tx, call_env.0, 2, call_env.1)
         }))?
         let Committed(_) = updated else {
@@ -167,7 +189,8 @@ fn journal_test_fork_same_roots(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     }
     let mut attempt: Bytes = list.with_capacity(16)
     list.fill(mut attempt, 16, 3u8)
-    let captured = begin_export_copy(mut db, disk_test_directory(d), result.unwrap(failure_result_from_rep(types.copied(attempt))), 0)?
+    let captured = begin_export_copy(mut db, disk_test_directory(d), result.unwrap(
+        failure_result_from_rep(types.copied(attempt))), 0)?
     let exported = export_copy(take captured)?
     deploy_result(failure_result_from_rep(manifest.disk_io(host.remove(exported.dir, "EXPORT"))))?
     let mut reopened = deploy_result(open(tasks, exported.dir, c, r, options))?
@@ -176,7 +199,8 @@ fn journal_test_fork_same_roots(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     let loaded = snapshot(reopened)
     let (direct, _) = deploy_result(fork(mut db, name, live_bytes))?
     let (from_disk, _) = deploy_result(fork(mut reopened, name, loaded))?
-    if direct.id != 1 || from_disk.id != 1 || accounts(db).logical != 604 || accounts(db).exact || accounts(reopened).logical != 518 || !accounts(reopened).exact {
+    if direct.id != 1 || from_disk.id != 1 || accounts(db).logical != 604 || accounts(db).exact ||
+        accounts(reopened).logical != 518 || !accounts(reopened).exact {
         return Error(ExportMismatch)
     }
     release_export(mut db, attempt)
@@ -188,7 +212,8 @@ fn journal_test_fork_same_roots(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
 // cut covers both. An allocation refusal during planning leaves both in
 // the original segment.
 @test
-fn journal_test_fork_threshold(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn journal_test_fork_threshold(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let mut options = journal_crash_options()
     options.checkpoint_bytes = 110
     for refuse in[false, true] {
@@ -215,7 +240,8 @@ fn journal_test_fork_threshold(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
         } else {
             previous + 1
         }
-        if !covered(db, receipt.mark) || journal_mark(receipt) != 2 || file_seq(db) != expected_segment || queue_accounting(disk_state(db)).since_cut != 0 {
+        if !covered(db, receipt.mark) || journal_mark(receipt) != 2 || file_seq(db) !=
+            expected_segment || queue_accounting(disk_state(db)).since_cut != 0 {
             return Error(Foreign)
         }
         let expected_journal = if refuse {
@@ -223,7 +249,8 @@ fn journal_test_fork_threshold(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
         } else {
             0u64
         }
-        if queue_accounting(disk_state(db)).uncovered != expected_journal || db.accounting.checkpointed != (if refuse {
+        if queue_accounting(disk_state(db)).uncovered != expected_journal ||
+            db.accounting.checkpointed != (if refuse {
             generation
         } else {
             generation + 1
@@ -232,7 +259,9 @@ fn journal_test_fork_threshold(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
         }
         close(take db)?
         let reopened = open(tasks, child, c, r, options)?
-        if option.unwrap(branch(reopened, "beta")).id != 1 || queue_accounting(disk_state(reopened)).uncovered != expected_journal || get(result.unwrap(reader(reopened, 0u64)), snapshot_of(reopened, beta)?, rows, 1)? != Some(11u64) {
+        if option.unwrap(branch(reopened, "beta")).id != 1 || queue_accounting(disk_state(
+            reopened)).uncovered != expected_journal || get(result.unwrap(reader(reopened, 0u64)),
+            snapshot_of(reopened, beta)?, rows, 1)? != Some(11u64) {
             return Error(Foreign)
         }
         close(take reopened)?
@@ -243,7 +272,8 @@ fn journal_test_fork_threshold(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
 // L51(g), at full page size. The distinct blobs force one pack per row and
 // more than one branch of pack-list pages. The manifest still holds 383 bytes.
 @test
-fn journal_test_fork_pack_lists(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn journal_test_fork_pack_lists(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let child = disk_test_directory(d)
     let mut options = journal_crash_options()
     options.resident_limit = 33554432
@@ -260,19 +290,23 @@ fn journal_test_fork_pack_lists(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
         list.fill(mut raw, 1016, 0u8)
         list.push(mut values, std.page.Row(key: types.key_word(key), value: take raw, charge: 1108))
     }
-    pages.edit_head_collection_with_stamp(mut db.holders, 0, scoped fn(mut tree: pages.PageTree, mut stamp: u64) -> Result[(), Error] {
-        failure_result_from_rep(catalog.bulk_store_collection(mut tree, rows.id, 1, values, mut stamp))
+    pages.edit_head_collection_with_stamp(mut db.holders, 0, scoped fn(mut tree: pages.PageTree,
+        mut stamp: u64) -> Result[(), Error] {
+        failure_result_from_rep(catalog.bulk_store_collection(mut tree, rows.id, 1, values,
+            mut stamp))
     })?
     let first = manifest.pack_next(disk_state(db).packs)
     let _ = checkpoint(mut db)?
     let after = manifest.pack_next(disk_state(db).packs)
     let page_record = failure_result_from_rep(manifest.disk_read_file(child, "MANIFEST", 471))?
-    if format.read_le(page_record, 76, 4) != 383 || std.page.level(std.page.image_of(manifest.pack_lists(disk_state(db).packs).packs)) < 2 {
+    if format.read_le(page_record, 76, 4) != 383 || std.page.level(std.page.image_of(
+        manifest.pack_lists(disk_state(db).packs).packs)) < 2 {
         return Error(Foreign)
     }
     let held = snapshot(db)
     let (beta, receipt) = fork(mut db, "beta", held)?
-    if beta.id != 1 || !covered(db, receipt.mark) || manifest.pack_next(disk_state(db).packs) != after {
+    if beta.id != 1 || !covered(db, receipt.mark) || manifest.pack_next(disk_state(db).packs) !=
+        after {
         return Error(Foreign)
     }
     let id = db.store
@@ -280,25 +314,32 @@ fn journal_test_fork_pack_lists(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     // A class-2 pack can be present before its MANIFEST replaces the old one.
     let orphan = failure_result_from_rep(manifest.paged_pack_path(after))?
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 3, seq: after)
-    let mut orphan_wire = failure_result_from_rep(types.capacity(format.disk_header_bytes(ctx, 0, 0)))?
+    let mut orphan_wire = failure_result_from_rep(types.capacity(format.disk_header_bytes(ctx, 0,
+        0)))?
     let prior_list = page_list_pack_vector()
     let unused_page = list.slice(prior_list, 88, list.len(prior_list))
-    list.append(mut orphan_wire, failure_result_from_rep(types.capacity(format.disk_seal(ctx, 72, 33, 1, unused_page)))?)
+    list.append(mut orphan_wire, failure_result_from_rep(types.capacity(format.disk_seal(ctx, 72,
+        33, 1, unused_page)))?)
     failure_result_from_rep(manifest.disk_write_synced(child, orphan, orphan_wire))?
     let reopened = open(tasks, child, c, r, options)?
-    if failure_result_from_rep(journal.disk_exists(child, orphan))? || option.unwrap(branch(reopened, "beta")).id != 1 || std.page.level(std.page.image_of(manifest.pack_lists(disk_state(reopened).packs).packs)) < 2 {
+    if failure_result_from_rep(journal.disk_exists(child, orphan))? || option.unwrap(branch(
+        reopened, "beta")).id != 1 || std.page.level(std.page.image_of(manifest.pack_lists(
+        disk_state(reopened).packs).packs)) < 2 {
         return Error(Foreign)
     }
     let mut blob_count = 0u64
     for seq in first .. after {
-        let Some(pack) = manifest.disk_index_get(manifest.pack_locations(disk_state(reopened).packs).packs, seq) else {
+        let Some(pack) = manifest.disk_index_get(manifest.pack_locations(disk_state(
+            reopened).packs).packs, seq) else {
             continue
         }
         if pack.class != 1 {
             continue
         }
-        let wire = failure_result_from_rep(manifest.disk_read_file(child, failure_result_from_rep(manifest.paged_pack_path(seq))?, 1126))?
-        if list.len(wire) != 1126 || format.read_le(wire, 72, 2) != 34 || format.read_le(wire, 76, 4) != 1038 || pack.live != 1038 || pack.payload_bytes != 1038 || pack.frames != 1 {
+        let wire = failure_result_from_rep(manifest.disk_read_file(child, failure_result_from_rep(
+            manifest.paged_pack_path(seq))?, 1126))?
+        if list.len(wire) != 1126 || format.read_le(wire, 72, 2) != 34 || format.read_le(wire, 76,
+            4) != 1038 || pack.live != 1038 || pack.payload_bytes != 1038 || pack.frames != 1 {
             return Error(Foreign)
         }
         blob_count += 1
@@ -333,7 +374,8 @@ fn journal_is_poisoned[T](take response: Result[T, Error]) -> bool {
 }
 
 fn journal_put_ticket(mut db: Db, t: Table[u64, u64], key: u64) -> Result[Ticket, Error] waits {
-    let committed = run(mut db, None, (copy_env(key), copy_env(t)), fn(mut tx, call_env) -> Result[(), Error] {
+    let committed = run(mut db, None, (copy_env(key), copy_env(t)), fn(mut tx, call_env) -> Result[
+        (), Error] {
         put(mut tx, call_env.1, call_env.0, call_env.0 + 10)
     })?
     match take committed {
@@ -348,7 +390,8 @@ fn journal_place_idle_turn(take signal: Receiver[()]) waits {
 
 // group_commits = 1: the group ends at its cap without finding the queue
 // empty, so the next probe must find it empty and write END before waiting.
-fn journal_place_idle(d: Dir, tasks: Tasks, mut db: Db, t: Table[u64, u64], out: Option[Stdout]) -> Result[bool, Error] waits {
+fn journal_place_idle(d: Dir, tasks: Tasks, mut db: Db, t: Table[u64, u64], out: Option[Stdout]) ->
+    Result[bool, Error] waits {
     let saved = journal_put_ticket(mut db, t, 0)?
     durable(mut db, saved)?
     if let Some(o) = out {
@@ -359,7 +402,8 @@ fn journal_place_idle(d: Dir, tasks: Tasks, mut db: Db, t: Table[u64, u64], out:
     let turn = task.spawn(tasks, bytes 4096, take signal, journal_place_idle_turn)
     result.unwrap(channel.send(wake, ()))
     result.unwrap(task.join(take turn))
-    let boundary = failure_result_from_rep(journal.disk_end(d, store_key_to_rep(db.store), file_seq(db)))?
+    let boundary = failure_result_from_rep(journal.disk_end(d, store_key_to_rep(db.store), file_seq(
+        db)))?
     // HEADER (72) + COMMIT with DATA section (42) + the format-5 put:
     // tag and lengths (9), prior (4), prefixed key (12), tagged row (10).
     Ok(boundary == Some(149u64))
@@ -369,7 +413,8 @@ pub fn journal_law_place_idle(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool
     let mut options = journal_crash_options()
     options.group_commits = 1
     let mut db = result.unwrap(journal_legacy_open(tasks, d, c, r, options))
-    let commit_ticket = result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
+    let commit_ticket = result.unwrap(law_table(mut db, "rows", std.codec.key_u64(),
+        std.codec.of_u64()))
     result.unwrap(durable(mut db, commit_ticket))
     let rows = result.unwrap(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     let good = result.unwrap(journal_place_idle(d, tasks, mut db, rows, None))
@@ -386,7 +431,8 @@ fn journal_test_place_idle(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     }
 }
 
-fn journal_poison_write(mut db: Db, t: Table[u64, u64], out: Stdout, scenario: String) -> bool waits {
+fn journal_poison_write(mut db: Db, t: Table[u64, u64], out: Stdout, scenario: String) ->
+    bool waits {
     let pack = scenario == "poison-pack"
     if !pack {
         result.unwrap(stdout.write(out, "ARM"))
@@ -499,7 +545,8 @@ fn journal_sync_count(take db: Db, t: Table[u64, u64], out: Stdout) -> Result[()
     close(take owned)
 }
 
-fn journal_crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, scenario: String, cadence_spec: journal.JournalCadence) -> Result[(), Error] waits {
+fn journal_crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, scenario: String,
+    cadence_spec: journal.JournalCadence) -> Result[(), Error] waits {
     let mut options = journal_crash_options()
     if scenario == "journal-place-idle" {
         options.group_commits = 1
@@ -544,7 +591,8 @@ fn journal_crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, s
             Committed(_) => {},
             _ => fail("cut input refused")
         }
-        let next_path = failure_result_from_rep(types.capacity(manifest.disk_path("j-", file_seq(db) + 1, "")))?
+        let next_path = failure_result_from_rep(types.capacity(manifest.disk_path("j-", file_seq(
+            db) + 1, "")))?
         if !journal_is_poisoned(checkpoint(mut db)) {
             fail("cut missed prior sync failure")
         }
@@ -559,7 +607,8 @@ fn journal_crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, s
     if scenario == "journal-sync-count" {
         return journal_sync_count(take db, t, out)
     }
-    if scenario == "poison-segment" || scenario == "poison-end" || scenario == "poison-pack" || scenario == "poison-write" {
+    if scenario == "poison-segment" || scenario == "poison-end" || scenario == "poison-pack" ||
+        scenario == "poison-write" {
         if !journal_poison_write(mut db, t, out, scenario) {
             fail("poison contract")
         }
@@ -572,7 +621,8 @@ fn journal_crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, s
     // rows, and three commits share one durable before any is acknowledged.
     let pair = scenario == "journal-group"
     for k in 0u64 .. 6 {
-        let committed = run(mut db, None, (copy_env(t), copy_env(k), pair), fn(mut tx, call_env) -> Result[(), Error] {
+        let committed = run(mut db, None, (copy_env(t), copy_env(k), pair), fn(mut tx, call_env) ->
+            Result[(), Error] {
             put(mut tx, call_env.0, call_env.1, call_env.1 + 10)?
             if call_env.2 {
                 put(mut tx, call_env.0, call_env.1 + 100, call_env.1 + 110)?
@@ -607,7 +657,8 @@ fn journal_crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, s
     close(take db)
 }
 
-fn journal_crash_fork_write(take writer: Db, rows: Table[u64, u64], out: Stdout, fork_case: ForkCrash) -> Result[(), Error] waits {
+fn journal_crash_fork_write(take writer: Db, rows: Table[u64, u64], out: Stdout,
+    fork_case: ForkCrash) -> Result[(), Error] waits {
     let mut db = take writer
     let initial = run(mut db, None, rows, fn(mut tx, call_env) -> Result[(), Error] {
         put(mut tx, call_env, 1, 11)
@@ -647,7 +698,8 @@ fn journal_crash_fork_write(take writer: Db, rows: Table[u64, u64], out: Stdout,
     }
     result.unwrap(stdout.write(out, "CHILD RETURNED"))
     if let ForkUnwrittenChild = fork_case {
-        if journal_is_poisoned(durable(mut db, child.ticket)) && journal_is_poisoned(close(take db)) {
+        if journal_is_poisoned(durable(mut db, child.ticket)) && journal_is_poisoned(close(
+            take db)) {
             return Ok(())
         }
         fail("child commit escaped the injected write failure")
@@ -663,7 +715,8 @@ fn journal_crash_fork_write(take writer: Db, rows: Table[u64, u64], out: Stdout,
     close(take db)
 }
 
-fn journal_crash_fork_read(mut db: Db, rows: Table[u64, u64], minimum: u64, fork_case: ForkCrash) -> Result[bool, Error] waits {
+fn journal_crash_fork_read(mut db: Db, rows: Table[u64, u64], minimum: u64, fork_case: ForkCrash) ->
+    Result[bool, Error] waits {
     let main = snapshot(db)
     let main_version = version(main)
     if main_version < 1 || main_version > 3 {
@@ -687,12 +740,15 @@ fn journal_crash_fork_read(mut db: Db, rows: Table[u64, u64], minimum: u64, fork
     let beta = branch(db, "beta")
     let mut event_count = main_version
     if let Some(b) = beta {
-        if b.id != 1 || main_version < 2 || pages.holder_next_branch(db.holders) != 2 || pages.holder_heads(db.holders)[1].parent != 0 || pages.holder_heads(db.holders)[1].forked_at != 2 {
+        if b.id != 1 || main_version < 2 || pages.holder_next_branch(db.holders) != 2 ||
+            pages.holder_heads(db.holders)[1].parent != 0 || pages.holder_heads(
+            db.holders)[1].forked_at != 2 {
             return Ok(false)
         }
         let child = snapshot_of(db, b)?
         let child_head = version(child)
-        if child_head < 2 || child_head > 4 || get(law_reader(child), child, rows, 1)? != Some(11u64) || get(law_reader(child), child, rows, 2)? != (if child_head >= 3 {
+        if child_head < 2 || child_head > 4 || get(law_reader(child), child, rows, 1)? != Some(
+            11u64) || get(law_reader(child), child, rows, 2)? != (if child_head >= 3 {
             Some(22u64)
         } else {
             None
@@ -746,7 +802,8 @@ fn journal_crash_fork_read(mut db: Db, rows: Table[u64, u64], minimum: u64, fork
             return Ok(false)
         }
         durable(mut db, done.ticket)?
-        if get(result.unwrap(reader(db, 0u64)), snapshot_of(db, old)?, rows, 9)? != Some(99u64) || get(result.unwrap(reader(db, 0u64)), snapshot_of(db, gamma)?, rows, 9)? != None {
+        if get(result.unwrap(reader(db, 0u64)), snapshot_of(db, old)?, rows, 9)? != Some(99u64) ||
+            get(result.unwrap(reader(db, 0u64)), snapshot_of(db, gamma)?, rows, 9)? != None {
             return Ok(false)
         }
         let _ = delete_branch(mut db, old)?
@@ -760,7 +817,8 @@ fn journal_crash_fork_read(mut db: Db, rows: Table[u64, u64], minimum: u64, fork
     Ok(true)
 }
 
-fn journal_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, minimum: u64, scenario: String) -> Result[bool, Error] waits {
+fn journal_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, minimum: u64, scenario: String) ->
+    Result[bool, Error] waits {
     let mut options = journal_crash_options()
     options.create = false
     let mut db = open(tasks, d, c, r, options)?
@@ -778,7 +836,9 @@ fn journal_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, minimum: u64, s
     }
     let sh = view t
     let head = pages.holder_heads(db.holders)[0].head
-    let final_item = if scenario == "orphan-end" || scenario == "poison-cut" || scenario == "poison-segment" || scenario == "poison-end" || scenario == "poison-pack" || scenario == "poison-write" || scenario == "journal-place-idle" {
+    let final_item = if scenario == "orphan-end" || scenario == "poison-cut" || scenario ==
+        "poison-segment" || scenario == "poison-end" || scenario == "poison-pack" || scenario ==
+        "poison-write" || scenario == "journal-place-idle" {
         2u64
     } else if scenario == "journal-place-split" || scenario == "journal-place-short" {
         // B was issued: its direct write's first sector also carries A's tail,
@@ -842,7 +902,8 @@ fn journal_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, minimum: u64, s
 
 // Test-only entry: the existing W2 adapter runs init, a cut/failure, then an
 // independent prefix oracle whose minimum comes only from returned durable.
-pub fn journal_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout) -> Result[(), Exit] waits {
+pub fn journal_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout) ->
+    Result[(), Exit] waits {
     let phase = option.unwrap(args.get(argv, 0))
     let (scenario, cadence_spec) = journal_crash_cadence(option.unwrap(args.get(argv, 1)))
     if scenario == "journal-keyed" {
@@ -873,7 +934,8 @@ pub fn journal_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args,
         result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
         if orphan_end {
             let t = result.unwrap(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
-            let written = result.unwrap(run(mut db, None, t, fn(mut tx, call_env) -> Result[(), Error] {
+            let written = result.unwrap(run(mut db, None, t, fn(mut tx, call_env) -> Result[(),
+                Error] {
                 put(mut tx, call_env, 0, 10)
             }))
             match take written {
@@ -957,7 +1019,9 @@ pub fn journal_law_options(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wa
         },
         _ => return false
     }
-    if result.unwrap(failure_result_from_rep(journal.disk_exists(d, "LOCK"))) || result.unwrap(failure_result_from_rep(journal.disk_exists(d, "MANIFEST"))) || result.unwrap(failure_result_from_rep(journal.disk_exists(d, "j-1"))) {
+    if result.unwrap(failure_result_from_rep(journal.disk_exists(d, "LOCK"))) || result.unwrap(
+        failure_result_from_rep(journal.disk_exists(d, "MANIFEST"))) || result.unwrap(
+        failure_result_from_rep(journal.disk_exists(d, "j-1"))) {
         return false
     }
     options.group_commits = 1
@@ -968,7 +1032,9 @@ pub fn journal_law_options(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wa
         },
         _ => return false
     }
-    if result.unwrap(failure_result_from_rep(journal.disk_exists(d, "LOCK"))) || result.unwrap(failure_result_from_rep(journal.disk_exists(d, "MANIFEST"))) || result.unwrap(failure_result_from_rep(journal.disk_exists(d, "j-1"))) {
+    if result.unwrap(failure_result_from_rep(journal.disk_exists(d, "LOCK"))) || result.unwrap(
+        failure_result_from_rep(journal.disk_exists(d, "MANIFEST"))) || result.unwrap(
+        failure_result_from_rep(journal.disk_exists(d, "j-1"))) {
         return false
     }
     options.group_commits = 0
@@ -985,7 +1051,9 @@ pub fn journal_law_options(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wa
     let sh = view t
     result.unwrap(close(take db))
     let reopened = result.unwrap(open(tasks, d, c, r, options))
-    let good = result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh, 1)) == Some(11u64) && result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh, 2)) == Some(22u64)
+    let good = result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh,
+        1)) == Some(11u64) && result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(
+        reopened), sh, 2)) == Some(22u64)
     result.unwrap(close(take reopened))
     good
 }

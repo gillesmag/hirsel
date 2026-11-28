@@ -17,7 +17,8 @@ fn watch_stop(take seed: IncomingStop) -> () waits {
     let _ = channel.send(seed.to, StopRequested)
 }
 
-fn publish_phase(status: Latest[Status], watch: Option[Sender[Phase]], observer: Option[StatusObserver], mut current: Status, phase: Phase) -> Result[(), StartError] waits {
+fn publish_phase(status: Latest[Status], watch: Option[Sender[Phase]], observer: Option[
+    StatusObserver], mut current: Status, phase: Phase) -> Result[(), StartError] waits {
     current.phase = phase
     let copied: Status = clone(current)
     let value = take copied
@@ -32,7 +33,8 @@ fn publish_phase(status: Latest[Status], watch: Option[Sender[Phase]], observer:
     Ok(())
 }
 
-fn status_watch(take watch: Option[Sender[Receiver[Phase]]]) -> Result[Option[Sender[Phase]], StartError] {
+fn status_watch(take watch: Option[Sender[Receiver[Phase]]]) -> Result[Option[Sender[Phase]],
+    StartError] {
     match take watch {
         Some(take handoff) => {
             let (to, from): (Sender[Phase], Receiver[Phase]) = channel.new(6u64)
@@ -45,7 +47,8 @@ fn status_watch(take watch: Option[Sender[Receiver[Phase]]]) -> Result[Option[Se
     }
 }
 
-pub type PlaceEvent: cross = StartDecided(u64, Option[(core.Client[()], u64)]) | StatusChanged(u64, Shared[StatusImage], Option[std.wsock.Dialer]) | PlaceDown(u64, Shared[EndImage])
+pub type PlaceEvent: cross = StartDecided(u64, Option[(core.Client[()], u64)]) | StatusChanged(u64,
+    Shared[StatusImage], Option[std.wsock.Dialer]) | PlaceDown(u64, Shared[EndImage])
 
 pub type StatusObserver: send {
     job: u64,
@@ -83,19 +86,31 @@ fn status_image(s: Status) -> Result[Shared[StatusImage], StartError] {
     let mut attention: Bytes = list.new()
     let codec: std.codec.Codec[store.Attention] = std.codec.of()
     std.codec.encode(codec, s.store, mut attention) ?=> |_| Missing("status image")
-    Ok(shared.new(StatusImage(phase: s.phase, digest: clone(s.digest), target: string.from(s.target), n_place: s.n_place, release: clone(s.release), activation: s.activation, store_id: s.store_id, retain_from: s.retain_from, addr: s.addr, attention: take attention, upkeep: s.upkeep)))
+    Ok(shared.new(StatusImage(phase: s.phase, digest: clone(s.digest), target: string.from(
+        s.target), n_place: s.n_place, release: clone(s.release), activation: s.activation,
+        store_id: s.store_id, retain_from: s.retain_from, addr: s.addr, attention: take attention,
+        upkeep: s.upkeep)))
 }
 
 pub fn status_of_image(s: Shared[StatusImage]) -> Status {
     let codec: std.codec.Codec[store.Attention] = std.codec.of()
-    Status(phase: s.phase, digest: clone(s.digest), target: string.from(s.target), n_place: s.n_place, release: clone(s.release), activation: s.activation, store_id: s.store_id, retain_from: s.retain_from, addr: s.addr, store: result.unwrap(std.codec.decode(codec, s.attention)), upkeep: s.upkeep)
+    Status(phase: s.phase, digest: clone(s.digest), target: string.from(s.target),
+        n_place: s.n_place, release: clone(s.release), activation: s.activation,
+        store_id: s.store_id, retain_from: s.retain_from, addr: s.addr, store: result.unwrap(
+        std.codec.decode(codec, s.attention)), upkeep: s.upkeep)
 }
 
 // Ends keep the full StartError that unload and watch return. The only open
 // error with a noncross field is the install report's list of owned groups.
-type OpenImage: shareable + cross = Store(store.Error) | Place(RegisterError) | Migrate(store.Error) | NotCurrent(FoundActivation) | IdentityUnknown | StoreMismatch((u64, u64), (u64, u64)) | PublisherStopped | InstallVersion(u64) | PredecessorChanged(Bytes) | InstallUncertain(store.Error) | KeyedOpDropped(store.DroppedClaimOp) | KeyedOpQuotaChanged(Bytes, u64, u64) | KeyedOpChanged(Bytes, String) | KeyedNoGrant(Bytes) | BindNoGrant | TriggerNoGrant(Bytes) | CallNotGranted(Bytes) | Unsettled(Bytes) | Operator(OperatorRefusal)
+type OpenImage: shareable + cross = Store(store.Error) | Place(RegisterError) | Migrate(store.Error)
+    | NotCurrent(FoundActivation) | IdentityUnknown | StoreMismatch((u64, u64), (u64, u64))
+    | PublisherStopped | InstallVersion(u64) | PredecessorChanged(Bytes) | InstallUncertain(
+    store.Error) | KeyedOpDropped(store.DroppedClaimOp) | KeyedOpQuotaChanged(Bytes, u64, u64)
+    | KeyedOpChanged(Bytes, String) | KeyedNoGrant(Bytes) | BindNoGrant | TriggerNoGrant(Bytes)
+    | CallNotGranted(Bytes) | Unsettled(Bytes) | Operator(OperatorRefusal)
 
-type StartImage: shareable + cross = Open(OpenImage) | Listen(NetError) | Missing(String) | Exceeds(Bound) | Full(Capacity)
+type StartImage: shareable + cross = Open(OpenImage) | Listen(NetError) | Missing(String) | Exceeds(
+    Bound) | Full(Capacity)
 
 pub opaque type EndImage: shareable + cross {
     result: Result[Ended, StartImage]

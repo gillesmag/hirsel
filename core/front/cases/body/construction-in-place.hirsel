@@ -160,7 +160,8 @@ fn result_writes_once(n: u64) -> u64 {
 fn spare_slot_writes_once(n: u64) -> u64 {
     let mut xs: List[Eight] = list.with_capacity(1)
     list.push(mut xs, eight(n))
-    xs[0].a + 2 * xs[0].b + 3 * xs[0].c + 4 * xs[0].d + 5 * xs[0].e + 6 * xs[0].f + 7 * xs[0].g + 8 * xs[0].h
+    xs[0].a + 2 * xs[0].b + 3 * xs[0].c + 4 * xs[0].d + 5 * xs[0].e + 6 * xs[0].f + 7 * xs[0].g +
+        8 * xs[0].h
 }
 
 fn collection_order() -> u64 {

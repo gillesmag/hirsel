@@ -32,7 +32,8 @@ fn bucket_counter(tx: store.Tx, h: Hd, take _arg: ()) -> Result[runner.Answer[u6
 
 fn bucket_place(mut r: Calls) -> Result[(), runner.RegisterError] {
     place(mut r)?
-    runner.query(mut r, code.describe(bucket_counter), runner.slots(), 65536u64, runner.DEFAULT_STEPS)
+    runner.query(mut r, code.describe(bucket_counter), runner.slots(), 65536u64,
+        runner.DEFAULT_STEPS)
 }
 
 // fleet.md genesis/adopt: this harness is the local operator of its own
@@ -44,10 +45,14 @@ fn operator_adopt(r: Random) -> store.ClaimAuth {
     store.ClaimAuth(expect: None, attempt: take attempt, class: Adopt)
 }
 
-fn bucket_config(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[runner.PlaceConfig[(), Hd, ()], Exit] {
-    let spot = std.object.Bucket(endpoint: bucket_endpoint(argv), aws_region: "us-east-1", bucket: "bucket-t1", prefix: "", style: Path)
+fn bucket_config(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[
+    runner.PlaceConfig[(), Hd, ()], Exit] {
+    let spot = std.object.Bucket(endpoint: bucket_endpoint(argv), aws_region: "us-east-1",
+        bucket: "bucket-t1", prefix: "", style: Path)
     let credentials = std.cred.from_secret(string.from(BUCKET_ACCESS), secret.share(key), "")
-    let backing = runner.BucketBacking(net: n, place: take spot, credentials: take credentials, lanes: std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64), level: "bucket", op_ms: 30000u64, cache: None, claim_auth: Some(operator_adopt(r)))
+    let backing = runner.BucketBacking(net: n, place: take spot, credentials: take credentials,
+        lanes: std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+        level: "bucket", op_ms: 30000u64, cache: None, claim_auth: Some(operator_adopt(r)))
     let mut wire = runner.wire_defaults(65536u64)
     wire.n_pool = 4194304u64
     let selection = runner.launch_selection(argv)?
@@ -56,7 +61,16 @@ fn bucket_config(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: 
     } else {
         None
     }
-    Ok(runner.PlaceConfig(backing: Bucket(take backing), sizes: store.Overrides(resident_limit: None, journal_limit: None, checkpoint_bytes: None, pack_bytes: None, group_bytes: Some(65536u64), group_commits: groups, lock_wait_ms: None, cache_bytes: None, writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None, limits: None), selection: selection, place: code.describe(bucket_place), n_place: 524288u64, on_migrate: Some(code.describe(migrate)), schema: code.describe(schema), session: wire, max_sessions: 4u64, proxies: list.new(), n_publisher: 3145728u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()), triggers: None, idle: None))
+    Ok(runner.PlaceConfig(backing: Bucket(take backing), sizes: store.Overrides(
+        resident_limit: None, journal_limit: None, checkpoint_bytes: None, pack_bytes: None,
+        group_bytes: Some(65536u64), group_commits: groups, lock_wait_ms: None, cache_bytes: None,
+        writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None,
+        limits: None), selection: selection, place: code.describe(bucket_place), n_place: 524288u64,
+        on_migrate: Some(code.describe(migrate)), schema: code.describe(schema), session: wire,
+        max_sessions: 4u64, proxies: list.new(), n_publisher: 3145728u64, listen: Tcp(Addr(ip: V4(
+        0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(
+        lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.ingress.binding()), grants: Some(
+        runner.ingress.bind_grants()), triggers: None, idle: None))
 }
 
 fn say(out: Stdout, take line: String) waits {
@@ -66,12 +80,15 @@ fn say(out: Stdout, take line: String) waits {
 }
 
 fn bucket_sim(key: Secret, c: Clock, n: Net, out: Stdout) -> Result[(), Exit] waits {
-    let (take listener, at) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0u16), 64u16))
+    let (take listener, at) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0u16),
+        64u16))
     let mut line = string.from("PORT ")
     string.push_u64(mut line, int.widen(at.port))
     say(out, take line)
     let mut serving = take listener
-    let service = std.sim.s3.Loopback(bucket: "bucket-t1", access_key: string.from(BUCKET_ACCESS), aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16, max_body: 16777216u64)
+    let service = std.sim.s3.Loopback(bucket: "bucket-t1", access_key: string.from(BUCKET_ACCESS),
+        aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
+        max_body: 16777216u64)
     let _ = std.sim.s3.serve_loopback(mut serving, take service, c)
     Error(Exit(status: 1u8))
 }
@@ -81,16 +98,20 @@ fn live_counter(cn: runner.wire_client.Conn, out: Stdout) -> u64 waits {
     let Ok(Batch(_, complete, groups, outcomes)) = runner.wire_client.next(cn) else {
         fail("L61: missing initial Batch")
     }
-    want(list.len(complete) == 1u64 && complete[0u64] == 1u32 && list.len(outcomes) == 0u64, "L61: initial completion")
-    want(list.len(groups) == 1u64 && groups[0u64].sub == 1u32 && list.len(groups[0u64].rows) == 0u64, "L61: initial value-only group")
+    want(list.len(complete) == 1u64 && complete[0u64] == 1u32 && list.len(outcomes) == 0u64,
+        "L61: initial completion")
+    want(list.len(groups) == 1u64 && groups[0u64].sub == 1u32 && list.len(groups[0u64].rows) ==
+        0u64, "L61: initial value-only group")
     let number = result.unwrap(std.codec.decode(std.codec.of_u64(), groups[0u64].value))
     say(out, "SUBSCRIBED")
     number
 }
 
 // One bump at stream 0 position p. If subscribed, observe both the group and outcome.
-fn bump_once(cn: runner.wire_client.Conn, p: u64, observed: Option[(Stdout, u64)]) -> Option[(bool, u64)] waits {
-    runner.wire_client.send_frame(cn, Call(store.StreamId(t: 0u64, n: 0u64), p, 0u32, 30000u32, u64_bytes(p)))
+fn bump_once(cn: runner.wire_client.Conn, p: u64, observed: Option[(Stdout, u64)]) -> Option[(bool,
+    u64)] waits {
+    runner.wire_client.send_frame(cn, Call(store.StreamId(t: 0u64, n: 0u64), p, 0u32, 30000u32,
+        u64_bytes(p)))
     let mut published: Option[u64] = None
     let mut replied: Option[(bool, u64)] = None
     loop {
@@ -98,9 +119,11 @@ fn bump_once(cn: runner.wire_client.Conn, p: u64, observed: Option[(Stdout, u64)
             Ok(Batch(at, complete, groups, done)) => {
                 if let Some((out, expected_count)) = observed {
                     if list.len(groups) != 0u64 {
-                        want(published == None && list.len(complete) == 0u64 && list.len(groups) == 1u64, "L61: expected one delta group")
+                        want(published == None && list.len(complete) == 0u64 && list.len(groups) ==
+                            1u64, "L61: expected one delta group")
                         let group = view groups[0u64]
-                        want(group.sub == 1u32 && list.len(group.rows) == 0u64 && group.value == u64_bytes(expected_count), "L61: counter group bytes")
+                        want(group.sub == 1u32 && list.len(group.rows) == 0u64 && group.value ==
+                            u64_bytes(expected_count), "L61: counter group bytes")
                         published = Some(at)
                         let mut line = string.from("GROUP ")
                         string.push_u64(mut line, at)
@@ -137,10 +160,12 @@ fn say_ended(out: Stdout, take running: Task[Result[runner.Ended, runner.StartEr
     say(out, take line)
 }
 
-fn bucket_hold(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Net, input: Stdin, out: Stdout) -> Result[(), Exit] waits {
+fn bucket_hold(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Net, input: Stdin,
+    out: Stdout) -> Result[(), Exit] waits {
     let config = bucket_config(argv, key, c, r, tasks, n)?
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let (watch, watching): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) = channel.new(1u64)
+    let (watch, watching): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
+        channel.new(1u64)
     let status = result.unwrap(runner.status_root())
     let lanes = {
         let Bucket(backing) = view config.backing else {
@@ -151,8 +176,10 @@ fn bucket_hold(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Ne
     // Size the Store at 81 MiB, then add Runner's 1 MiB keep and a
     // fixture MiB outside the head.
     let plan = result.unwrap(store.planned(Bucket(lanes), 81 * 1048576u64, config.sizes))
-    let allowance = result.unwrap(runner.operate_bytes(config)) + 2 * 1048576u64 + store.planned_bytes(plan)
-    let fixture = DeadlinePlace(config: take config, stop: take stopping, status: latest.handle(status), watch: take watch)
+    let allowance = result.unwrap(runner.operate_bytes(config)) + 2 * 1048576u64 +
+        store.planned_bytes(plan)
+    let fixture = DeadlinePlace(config: take config, stop: take stopping, status: latest.handle(
+        status), watch: take watch)
     let running = task.spawn(tasks, bytes allowance, take fixture, deadline_place)
     let Ok(phases) = channel.receive(watching) else {
         say_ended(out, take running)
@@ -185,7 +212,8 @@ fn bucket_hold(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Ne
         let counter = runner.client.query_entry(code.describe(bucket_counter), runner.slots())
         list.push(mut keys, runner.client.entry_key(counter))
     }
-    let cn = result.unwrap(runner.wire_client.connect(tasks, n, option.unwrap(seen.addr), c, r, keys, Some(runner.ingress.credential(r)), std.wsock.defaults()))
+    let cn = result.unwrap(runner.wire_client.connect(tasks, n, option.unwrap(seen.addr), c, r,
+        keys, Some(runner.ingress.credential(r)), std.wsock.defaults()))
     let observed = if release_check {
         Some((out, live_counter(cn, out) + 1u64))
     } else {
@@ -233,22 +261,27 @@ fn bucket_hold(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Ne
     Ok(())
 }
 
-fn bucket_follow(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdout) waits {
-    let bucket = std.object.Bucket(endpoint: bucket_endpoint(argv), aws_region: "us-east-1", bucket: "bucket-t1", prefix: "", style: Path)
+fn bucket_follow(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Net,
+    out: Stdout) waits {
+    let bucket = std.object.Bucket(endpoint: bucket_endpoint(argv), aws_region: "us-east-1",
+        bucket: "bucket-t1", prefix: "", style: Path)
     let credential = std.cred.from_secret(string.from(BUCKET_ACCESS), secret.share(key), "")
     let lanes = std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
     let due = std.clock.deadline_after_ms(host.mono_ns(c), 30000u64)
-    let connected = result.unwrap(std.object.start(n, tasks, take bucket, take credential, None, System, c, r, lanes, due))
+    let connected = result.unwrap(std.object.start(n, tasks, take bucket, take credential, None,
+        System, c, r, lanes, due))
     // Leave half the fixture limit for the client and the native harness.
     let sizing = result.unwrap(store.sized(Bucket(lanes), runtime.root_limit() / 2))
     let plan = result.unwrap(store.follower_plan(Bucket(lanes), sizing))
     let mut plans: List[store.FollowerPlan] = list.with_capacity(1)
     list.push(mut plans, clone(plan))
-    let service = result.unwrap(store.follower_service(tasks, option.unwrap(store.service_bytes(plans))))
+    let service = result.unwrap(store.follower_service(tasks, option.unwrap(store.service_bytes(
+        plans))))
     let owner = result.unwrap(store.follower_owner(service))
     let slot = result.unwrap(store.follower_slot(owner, plan))
     let mut ids = store.followers()
-    let mut mirror = result.unwrap(store.follower(mut ids, take slot, store.object_authority(take connected, "bucket", 30000u64), c, sizing.expect))
+    let mut mirror = result.unwrap(store.follower(mut ids, take slot, store.object_authority(
+        take connected, "bucket", 30000u64), c, sizing.expect))
     let image = result.unwrap(store.fresh(mut mirror, due))
     let mut declaration = store.declare_follower(mirror)
     let handle = result.unwrap(schema(mut declaration))
@@ -268,7 +301,8 @@ fn bucket_follow(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: 
     say(out, take line)
 }
 
-pub fn bucket_main(c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, process: Process, errors: Stderr, input: Stdin, out: Stdout, key: Secret) -> Result[(), Exit] waits {
+pub fn bucket_main(c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, process: Process,
+    errors: Stderr, input: Stdin, out: Stdout, key: Secret) -> Result[(), Exit] waits {
     if has_flag(argv, "--sim") {
         return bucket_sim(key, c, n, out)
     }
@@ -279,30 +313,48 @@ pub fn bucket_main(c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, proces
     if has_flag(argv, "--hold") {
         return bucket_hold(argv, key, c, r, tasks, n, input, out)
     }
-    let serve = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+    let serve = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended,
+        runner.MainError] waits {
         let config = bucket_config(argv, key, c, r, tasks, n) ?=> Usage
-        let ended = runner.operate_report(take config, take stopping, result.unwrap(runner.status_root()), None, errors) ?=> Start
+        let ended = runner.operate_report(take config, take stopping, result.unwrap(
+            runner.status_root()), None, errors) ?=> Start
         Ok(ended)
     }
-    runner.main(argv, process, errors, tasks, c, code.describe(bucket_place), code.describe(schema), serve)
+    runner.main(argv, process, errors, tasks, c, code.describe(bucket_place), code.describe(schema),
+        serve)
 }
 
 // §12.4 uses the live Process grant, including under the crash adapter's
 // substituted directory and stdout providers.
-pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, n: Net, process: Process, errors: Stderr) -> Result[(), Exit] waits {
+pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, n: Net,
+    process: Process, errors: Stderr) -> Result[(), Exit] waits {
     let phase = option.unwrap(args.get(argv, 0u64))
     let scenario = option.unwrap(args.get(argv, 1u64))
     if scenario == "runner-stop-early" {
         result.unwrap(stdout.write(out, "EARLY"))
         host.stopped(process)
-        let start = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+        let start = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended,
+            runner.MainError] waits {
             let mut wire = runner.wire_defaults(131072u64)
             wire.n_pool = 4194304u64
-            let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d), sizes: store.Overrides(resident_limit: Some(1048576u64), journal_limit: None, checkpoint_bytes: Some(4194304u64), pack_bytes: Some(512u64), group_bytes: Some(1048576u64), group_commits: Some(2u32), lock_wait_ms: None, cache_bytes: None, writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None, limits: None), selection: Current(0u64), place: code.describe(place), n_place: N_PLACE, on_migrate: Some(code.describe(migrate)), schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(), n_publisher: 1048576u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()), triggers: None, idle: None)
-            let ended = runner.operate_report(take config, take stopping, result.unwrap(runner.status_root()), None, errors) ?=> Start
+            let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d),
+                sizes: store.Overrides(resident_limit: Some(1048576u64), journal_limit: None,
+                checkpoint_bytes: Some(4194304u64), pack_bytes: Some(512u64), group_bytes: Some(
+                1048576u64), group_commits: Some(2u32), lock_wait_ms: None, cache_bytes: None,
+                writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None,
+                limits: None), selection: Current(0u64), place: code.describe(place),
+                n_place: N_PLACE, on_migrate: Some(code.describe(migrate)), schema: code.describe(
+                schema), session: wire, max_sessions: 1u64, proxies: list.new(),
+                n_publisher: 1048576u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)),
+                net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64,
+                grace_ms: 1000u64), wire: Some(runner.ingress.binding()), grants: Some(
+                runner.ingress.bind_grants()), triggers: None, idle: None)
+            let ended = runner.operate_report(take config, take stopping, result.unwrap(
+                runner.status_root()), None, errors) ?=> Start
             Ok(ended)
         }
-        return runner.main(argv, process, errors, tasks, c, code.describe(place), code.describe(schema), start)
+        return runner.main(argv, process, errors, tasks, c, code.describe(place), code.describe(
+            schema), start)
     }
     if phase == "init" {
         let mut db = result.unwrap(store.open(tasks, d, c, r, options()))
@@ -311,10 +363,12 @@ pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Std
         result.unwrap(store.close(take db))
     } else if phase == "write" {
         let twice = scenario == "runner-stop-twice"
-        let start = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+        let start = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended,
+            runner.MainError] waits {
             Ok(freeze_until_stop(d, c, r, tasks, out, n, take stopping, twice))
         }
-        return runner.main(argv, process, errors, tasks, c, code.describe(place), code.describe(schema), start)
+        return runner.main(argv, process, errors, tasks, c, code.describe(place), code.describe(
+            schema), start)
     } else {
         deadline_reopen(d, c, r, tasks, argv)
     }

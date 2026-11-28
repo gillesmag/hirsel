@@ -35,7 +35,8 @@ fn coalesced_wire(tasks: Tasks, law: fn(Net, Clock, Tasks) -> bool waits) -> boo
 }
 
 fn serve_requests(take job: RequestServer) waits {
-    let RequestServer(listener: take listener, clock, tasks, config: take config, routes: take routes) = take job
+    let RequestServer(listener: take listener, clock, tasks, config: take config,
+        routes: take routes) = take job
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
     result.unwrap(http.serve(take listeners, clock, tasks, take config, take routes, ()))
@@ -54,9 +55,11 @@ fn request_config() -> http.Config {
     take config
 }
 
-fn listen_requests(n: Net, c: Clock, tasks: Tasks, take config: http.Config, take routes: router.Builder[()]) -> (Task[()], Addr) waits {
+fn listen_requests(n: Net, c: Clock, tasks: Tasks, take config: http.Config,
+    take routes: router.Builder[()]) -> (Task[()], Addr) waits {
     let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
-    let job = RequestServer(listener: take listener, clock: c, tasks, config: take config, routes: result.unwrap(router.build(take routes)))
+    let job = RequestServer(listener: take listener, clock: c, tasks, config: take config,
+        routes: result.unwrap(router.build(take routes)))
     (task.spawn(tasks, bytes 262144, take job, serve_requests), addr)
 }
 
@@ -82,20 +85,23 @@ fn exchange(n: Net, c: Clock, addr: Addr, head: Bytes, tail: Bytes) -> Bytes wai
     take received
 }
 
-fn read_buffered_post(req: http.Request, scratch: Region, mut body: http.Body, state: ()) -> Result[http.Outcome, http.HandlerError] waits {
+fn read_buffered_post(req: http.Request, scratch: Region, mut body: http.Body, state: ()) -> Result[
+    http.Outcome, http.HandlerError] waits {
     if http.inline_body(req) == None {
         return Ok(Reply(http.response(400, b"body was not buffered with the head", true)?))
     }
     let mut first: Bytes = list.with_capacity(2)
     let mut rest: Bytes = list.with_capacity(4)
-    if http.read(mut body, mut first) != Ok(2) || http.read(mut body, mut rest) != Ok(3) || http.read(mut body, mut rest) != Ok(0) {
+    if http.read(mut body, mut first) != Ok(2) || http.read(mut body, mut rest) != Ok(3) ||
+        http.read(mut body, mut rest) != Ok(0) {
         return Ok(Reply(http.response(500, b"unexpected body read", true)?))
     }
     list.append(mut first, rest)
     Ok(Reply(http.response(200, take first, false)?))
 }
 
-fn skip_body(req: http.Request, scratch: Region, mut body: http.Body, state: ()) -> Result[http.Outcome, http.HandlerError] {
+fn skip_body(req: http.Request, scratch: Region, mut body: http.Body, state: ()) -> Result[
+    http.Outcome, http.HandlerError] {
     Ok(Reply(http.response(204, b"", false)?))
 }
 
@@ -126,16 +132,19 @@ fn buffered_binary_post(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         return false
     }
     // The fully buffered body exceeds the drain budget but needs no socket reads.
-    let pipeline = b"POST /skip HTTP/1.1\r\nHost: a\r\nContent-Length: 17\r\n\r\nabcdefghijklmnopqGET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+    let pipeline =
+        b"POST /skip HTTP/1.1\r\nHost: a\r\nContent-Length: 17\r\n\r\nabcdefghijklmnopqGET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
     let replies = exchange(n, c, addr, pipeline, b"")
     if http1.response(replies, mut reply) != Complete || reply.status != 204 {
         return false
     }
     let second = list.slice(replies, reply.end, list.len(replies))
-    http1.response(second, mut reply) == Complete && reply.status == 204 && reply.end == list.len(second)
+    http1.response(second, mut reply) == Complete && reply.status == 204 && reply.end == list.len(
+        second)
 }
 
-fn request_relay_reply(req: http.Request, scratch: Region, mut out: http.Responder, state: ()) -> Result[http.Outcome, http.HandlerError] {
+fn request_relay_reply(req: http.Request, scratch: Region, mut out: http.Responder, state: ()) ->
+    Result[http.Outcome, http.HandlerError] {
     let fields = http.relay_fields(req)
     let mut expected: List[(Bytes, Bytes)] = list.with_capacity(4)
     list.push(mut expected, (b"X-Repeat", b"one"))
@@ -161,10 +170,12 @@ fn peer_and_relay_fields(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut routes: router.Builder[()] = router.builder()
     result.unwrap(router.add(mut routes, "POST", "/relay", router.raw(request_relay_reply)))
     let (_server, addr) = listen_requests(n, c, tasks, take cfg, take routes)
-    let wire = b"POST /relay HTTP/1.1\r\nHost: a\r\nX-Repeat: one\r\nX-Forwarded-For: 192.0.2.1\r\nX-First: drop\r\nConnection: x-FIRST, \tkeep-alive\r\nKeep-Alive: timeout=1\r\nProxy-Authorization: Basic drop\r\nTE: trailers\r\nContent-Length: 0\r\nx-repeat: two\r\nX-Second: drop\r\ncOnNeCtIoN: close, X-SECOND\r\nContent-Type: application/octet-stream\r\n\r\n"
+    let wire =
+        b"POST /relay HTTP/1.1\r\nHost: a\r\nX-Repeat: one\r\nX-Forwarded-For: 192.0.2.1\r\nX-First: drop\r\nConnection: x-FIRST, \tkeep-alive\r\nKeep-Alive: timeout=1\r\nProxy-Authorization: Basic drop\r\nTE: trailers\r\nContent-Length: 0\r\nx-repeat: two\r\nX-Second: drop\r\ncOnNeCtIoN: close, X-SECOND\r\nContent-Type: application/octet-stream\r\n\r\n"
     let response = exchange(n, c, addr, wire, b"")
     let mut head = http1.head()
-    http1.response(response, mut head) == Complete && head.status == 204 && head.end == list.len(response)
+    http1.response(response, mut head) == Complete && head.status == 204 && head.end == list.len(
+        response)
 }
 
 // expect: run http_route_body_limits(tasks) = true
@@ -184,7 +195,9 @@ fn route_body_limits(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     tight.body_max = Some(1)
     result.unwrap(router.add(mut routes, "POST", "/tight", take tight))
     let (_server, addr) = listen_requests(n, c, tasks, take cfg, take routes)
-    for (path, length, status) in[("/up", 5u64, 200u16), ("/up", 6u64, 413u16), ("/default", 3u64, 204u16), ("/default", 4u64, 413u16), ("/absent", 4u64, 413u16), ("/tight", 1u64, 204u16), ("/tight", 2u64, 413u16)] {
+    for (path, length, status) in[("/up", 5u64, 200u16), ("/up", 6u64, 413u16), ("/default", 3u64,
+        204u16), ("/default", 4u64, 413u16), ("/absent", 4u64, 413u16), ("/tight", 1u64, 204u16), (
+        "/tight", 2u64, 413u16)] {
         let mut head = string.from("POST ")
         string.push(mut head, path)
         string.push(mut head, " HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: ")

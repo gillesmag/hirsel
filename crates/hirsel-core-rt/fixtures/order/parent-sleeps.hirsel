@@ -1,5 +1,8 @@
 // The parent sleeps while a child is runnable.
-fn child(take out: Stdout) waits { result.unwrap(stdout.write(out, "c")) }
+fn child(take out: Stdout) waits {
+    result.unwrap(stdout.write(out, "c"))
+}
+
 pub fn main(tasks: Tasks, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
     let h = task.spawn(tasks, bytes 4096, out, child)
     result.unwrap(stdout.write(out, "P"))

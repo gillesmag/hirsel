@@ -34,11 +34,13 @@ type SessionLines {
 }
 
 fn transport() -> Transport {
-    Transport(ufrag: None, pwd: None, fingerprint: None, setup: None, tls_id: None, ice_options: None, candidates: list.new(), ended: false)
+    Transport(ufrag: None, pwd: None, fingerprint: None, setup: None, tls_id: None,
+        ice_options: None, candidates: list.new(), ended: false)
 }
 
 fn blank_format(pt: u8) -> Format {
-    Format(pt: pt, codec: Opus, clock: 0, channels: 1, fmtp: b"", apt: None, nack: false, pli: false, fir: false, twcc: false)
+    Format(pt: pt, codec: Opus, clock: 0, channels: 1, fmtp: b"", apt: None, nack: false,
+        pli: false, fir: false, twcc: false)
 }
 
 fn mline(b: Bytes, index: u8, dir: Direction, at: u64) -> Result[Draft, SdpError] {
@@ -91,7 +93,8 @@ fn mline(b: Bytes, index: u8, dir: Direction, at: u64) -> Result[Draft, SdpError
         }
         s.fallback = clone(fields[3])
     }
-    Ok(Draft(section: take s, transport: transport(), payloads: take ps, dependencies: list.new(), simulcast: None))
+    Ok(Draft(section: take s, transport: transport(), payloads: take ps, dependencies: list.new(),
+        simulcast: None))
 }
 
 fn payload_index(ps: List[Payload], pt: u8) -> Option[u64] {
@@ -207,7 +210,8 @@ fn supported_codec(value: Bytes) -> Option[(Codec, u32, u8)] {
         } else {
             1
         }
-        if ascii_same(fields[0], codec_name(codec)) && clock == expected_clock && channels == expected_channels {
+        if ascii_same(fields[0], codec_name(codec)) && clock == expected_clock && channels ==
+            expected_channels {
             return Some((codec, int.narrow(clock), int.narrow(channels)))
         }
     }
@@ -282,7 +286,9 @@ fn parse_extmap(b: Bytes, at: u64, mut out: List[Extmap]) -> Result[(), SdpError
         }
         dir = Some(d)
     }
-    for ext in[Mid, RidExtension, RepairedRid, AudioLevel, AbsSendTime, TransportCc, DependencyDescriptor, VideoLayersAllocation, PlayoutDelay, VideoOrientation, AbsCaptureTime] {
+    for ext in[Mid, RidExtension, RepairedRid, AudioLevel, AbsSendTime, TransportCc,
+        DependencyDescriptor, VideoLayersAllocation, PlayoutDelay, VideoOrientation,
+        AbsCaptureTime] {
         if same(fields[1], ext_uri(ext)) {
             let mut vad: Option[Vad] = None
             if ext == AudioLevel {
@@ -327,7 +333,8 @@ fn parse_rid(b: Bytes, index: u8, mut d: Draft) -> Result[(), SdpError] {
     if let Some(_) = rid_index(d.section.rids, id, dir) {
         return Error(BadRid(index))
     }
-    let mut r = Rid(id: id.name, len: id.len, dir: dir, pts: list.new(), depend: list.new(), unresolved: list.new(), restrictions: b"")
+    let mut r = Rid(id: id.name, len: id.len, dir: dir, pts: list.new(), depend: list.new(),
+        unresolved: list.new(), restrictions: b"")
     let mut dependencies: List[Id] = list.new()
     let start = skip_space(b, dir_end)
     if start < list.len(b) {
@@ -378,7 +385,8 @@ fn rid_index(rs: List[Rid], id: Id, dir: RidDir) -> Option[u8] {
     None
 }
 
-fn parse_streams(b: Bytes, rs: List[Rid], dir: RidDir, index: u8) -> Result[List[Stream], SdpError] {
+fn parse_streams(b: Bytes, rs: List[Rid], dir: RidDir, index: u8) -> Result[List[Stream],
+    SdpError] {
     let mut out: List[Stream] = list.new()
     let mut seen: List[u8] = list.new()
     for item in pieces(b, b';') {
@@ -436,9 +444,11 @@ fn finish_section(mut draft: Draft, index: u8) -> Result[(), SdpError] {
         let mut i: u64 = 0
         while i < list.len(fields) {
             if same(fields[i], b"send") && list.len(draft.section.simulcast.send) == 0 {
-                draft.section.simulcast.send = parse_streams(fields[i + 1], draft.section.rids, RidSend, index)?
+                draft.section.simulcast.send = parse_streams(fields[i + 1], draft.section.rids,
+                    RidSend, index)?
             } else if same(fields[i], b"recv") && list.len(draft.section.simulcast.recv) == 0 {
-                draft.section.simulcast.recv = parse_streams(fields[i + 1], draft.section.rids, RidRecv, index)?
+                draft.section.simulcast.recv = parse_streams(fields[i + 1], draft.section.rids,
+                    RidRecv, index)?
             } else {
                 return Error(BadRid(index))
             }
@@ -565,7 +575,8 @@ fn origin(b: Bytes, at: u64, mut d: Description) -> Result[(), SdpError] {
     Ok(())
 }
 
-fn session_line(kind: u8, b: Bytes, at: u64, mut lines: SessionLines, mut out: Description) -> Result[(), SdpError] {
+fn session_line(kind: u8, b: Bytes, at: u64, mut lines: SessionLines, mut out: Description) ->
+    Result[(), SdpError] {
     if kind == b'v' {
         if lines.version || !same(b, b"0") {
             return Error(Malformed(at))
@@ -713,7 +724,8 @@ fn inherit_bytes(own_level: Option[Bytes], enclosing: Option[Bytes]) -> Option[B
     }
 }
 
-fn finish_transport(tag: Transport, session: Transport, mut d: Description) -> Result[(), SdpError] {
+fn finish_transport(tag: Transport, session: Transport, mut d: Description) -> Result[(),
+    SdpError] {
     let Some(ufrag) = inherit_bytes(tag.ufrag, session.ufrag) else {
         return Error(NoIceCredentials)
     }
@@ -752,7 +764,8 @@ fn finish_transport(tag: Transport, session: Transport, mut d: Description) -> R
     Ok(())
 }
 
-fn emit_section(mut draft: Draft, mut out: Description, mut ts: List[Transport]) -> Result[(), SdpError] {
+fn emit_section(mut draft: Draft, mut out: Description, mut ts: List[Transport]) -> Result[(),
+    SdpError] {
     finish_section(mut draft, int.narrow(list.len(out.sections)))?
     add(mut ts, clone(draft.transport))?
     add(mut out.sections, clone(draft.section))
@@ -765,7 +778,8 @@ pub fn parse(text: Bytes, mut out: Description) -> Result[(), SdpError] {
     list.clear(mut out.sections)
     out.ice_lite = false
     out.mixed_extmaps = false
-    let mut session = SessionLines(version: false, origin: false, name: false, time: false, bundle: None, dir: SendRecv, connection: b"IN IP4 0.0.0.0", transport: transport())
+    let mut session = SessionLines(version: false, origin: false, name: false, time: false,
+        bundle: None, dir: SendRecv, connection: b"IN IP4 0.0.0.0", transport: transport())
     let mut ts: List[Transport] = list.new()
     let mut active: Option[Draft] = None
     let mut start: u64 = 0
@@ -813,7 +827,8 @@ pub fn parse(text: Bytes, mut out: Description) -> Result[(), SdpError] {
                 } else {
                     split
                 }
-                section_attr(list.slice(b, 0, split), list.slice(b, lo, list.len(b)), int.narrow(list.len(out.sections)), at, mut draft)?
+                section_attr(list.slice(b, 0, split), list.slice(b, lo, list.len(b)), int.narrow(
+                    list.len(out.sections)), at, mut draft)?
             }
         } else {
             session_line(kind, b, at, mut session, mut out)?

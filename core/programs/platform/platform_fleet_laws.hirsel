@@ -7,13 +7,15 @@
 @test
 fn node_incarnation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 2u64)
-    expect(host_incarnation(r.h) == 1u64 && enrolled(r.h) == None, "node: a new catalog is not unenrolled at incarnation 1")
+    expect(host_incarnation(r.h) == 1u64 && enrolled(r.h) == None,
+        "node: a new catalog is not unenrolled at incarnation 1")
     must(enroll(mut r.h, 7u64), "enroll")
     let r2 = restart(take r, 2u64)
     expect(host_incarnation(r2.h) == 2u64, "node: a restart did not raise the incarnation to 2")
     expect(enrolled(r2.h) == Some(7u64), "node: the enrollment did not outlive a restart")
     let mut r3 = restart(take r2, 2u64)
-    expect(host_incarnation(r3.h) == 3u64, "node: a second restart did not raise the incarnation to 3")
+    expect(host_incarnation(r3.h) == 3u64,
+        "node: a second restart did not raise the incarnation to 3")
     let other = match enroll(mut r3.h, 8u64) {
         Error(Denied(_)) => true,
         _ => false
@@ -63,29 +65,37 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     add(mut r, "a", "t")
     let before = launches(r, "a")
     let first = Assignment(group: "a", node: 7u64, incarnation: 1u64, generation: 1u64)
-    let forged = match assign(mut r.h, Assignment(group: "a", node: 7u64, incarnation: 1u64, generation: 2u64), signed_a_7_1_1(), fleet_key()) {
+    let forged = match assign(mut r.h, Assignment(group: "a", node: 7u64, incarnation: 1u64,
+        generation: 2u64), signed_a_7_1_1(), fleet_key()) {
         Error(Denied(_)) => true,
         _ => false
     }
-    expect(forged && launches(r, "a") == before, "assignment: a signature over another generation was accepted")
-    let other = match assign(mut r.h, Assignment(group: "a", node: 8u64, incarnation: 1u64, generation: 1u64), signed_a_8_1_1(), fleet_key()) {
+    expect(forged && launches(r, "a") == before,
+        "assignment: a signature over another generation was accepted")
+    let other = match assign(mut r.h, Assignment(group: "a", node: 8u64, incarnation: 1u64,
+        generation: 1u64), signed_a_8_1_1(), fleet_key()) {
         Error(Denied(_)) => true,
         _ => false
     }
-    expect(other && launches(r, "a") == before, "assignment: an assignment to node 8 woke node 7's group")
+    expect(other && launches(r, "a") == before,
+        "assignment: an assignment to node 8 woke node 7's group")
     let reqs = must(assign(mut r.h, first, signed_a_7_1_1(), fleet_key()), "assign")
     pump(mut r, take reqs)
-    expect(launches(r, "a") == before + 1u64, "assignment: a signed assignment did not wake its group")
+    expect(launches(r, "a") == before + 1u64,
+        "assignment: a signed assignment did not wake its group")
     let again = must(assign(mut r.h, first, signed_a_7_1_1(), fleet_key()), "assign again")
     pump(mut r, take again)
-    expect(launches(r, "a") == before + 1u64, "assignment: a replay of the same generation woke the group again")
+    expect(launches(r, "a") == before + 1u64,
+        "assignment: a replay of the same generation woke the group again")
     let mut r2 = restart(take r, 4u64)
     let stale_boot = match assigned(assign(mut r2.h, first, signed_a_7_1_1(), fleet_key())) {
         WrongIncarnation(n) => n == 2u64,
         _ => false
     }
-    expect(stale_boot, "assignment: a restarted host accepted an assignment signed for its previous incarnation")
-    let below = match assigned(assign(mut r2.h, Assignment(group: "a", node: 7u64, incarnation: 2u64, generation: 0u64), signed_a_7_2_0(), fleet_key())) {
+    expect(stale_boot,
+        "assignment: a restarted host accepted an assignment signed for its previous incarnation")
+    let below = match assigned(assign(mut r2.h, Assignment(group: "a", node: 7u64,
+        incarnation: 2u64, generation: 0u64), signed_a_7_2_0(), fleet_key())) {
         Stale(n) => n == 1u64,
         _ => false
     }
@@ -151,15 +161,19 @@ fn reservation_slot(g: u64, c: u64) -> Reservation {
 fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 3u64)
     must(enroll(mut r.h, 7u64), "enroll")
-    let wide = Reservation(group: "n", node: 7u64, incarnation: 1u64, generation: 1u64, capacity: 2u64)
-    expect(accepted(reserved(reserve(mut r.h, reservation_slot(1u64, 2u64), reserve_m_1_2(), fleet_key()))), "reservation: m gen 1 refused")
-    expect(accepted(reserved(reserve(mut r.h, reservation_slot(2u64, 2u64), reserve_m_2_2(), fleet_key()))), "reservation: m gen 2 refused: its gen 1 slots were counted twice")
+    let wide = Reservation(group: "n", node: 7u64, incarnation: 1u64, generation: 1u64,
+        capacity: 2u64)
+    expect(accepted(reserved(reserve(mut r.h, reservation_slot(1u64, 2u64), reserve_m_1_2(),
+        fleet_key()))), "reservation: m gen 1 refused")
+    expect(accepted(reserved(reserve(mut r.h, reservation_slot(2u64, 2u64), reserve_m_2_2(),
+        fleet_key()))), "reservation: m gen 2 refused: its gen 1 slots were counted twice")
     let full = match reserved(reserve(mut r.h, wide, reserve_n_1_2(), fleet_key())) {
         Some(Full(Count(k))) => k == 3u64,
         _ => false
     }
     expect(full, "reservation: n's 2 slots fit beside m's 2 under max_places 3")
-    let stale = match reserved(reserve(mut r.h, reservation_slot(1u64, 2u64), reserve_m_1_2(), fleet_key())) {
+    let stale = match reserved(reserve(mut r.h, reservation_slot(1u64, 2u64), reserve_m_1_2(),
+        fleet_key())) {
         Some(Stale(k)) => k == 2u64,
         _ => false
     }
@@ -167,11 +181,14 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // m's assignment consumes its reservation: m takes 1 slot, 2 are free.
     add(mut r, "m", "t")
     add(mut r, "a", "t")
-    let reqs = must(assign(mut r.h, Assignment(group: "m", node: 7u64, incarnation: 1u64, generation: 2u64), assign_m_2(), fleet_key()), "assign m")
+    let reqs = must(assign(mut r.h, Assignment(group: "m", node: 7u64, incarnation: 1u64,
+        generation: 2u64), assign_m_2(), fleet_key()), "assign m")
     pump(mut r, take reqs)
     op_wake(mut r, "a")
-    let n1 = Reservation(group: "n", node: 7u64, incarnation: 1u64, generation: 1u64, capacity: 1u64)
-    expect(accepted(reserved(reserve(mut r.h, n1, reserve_n_1_1(), fleet_key()))), "reservation: m's assignment did not release its reservation")
+    let n1 = Reservation(group: "n", node: 7u64, incarnation: 1u64, generation: 1u64,
+        capacity: 1u64)
+    expect(accepted(reserved(reserve(mut r.h, n1, reserve_n_1_1(), fleet_key()))),
+        "reservation: m's assignment did not release its reservation")
     // Two live places and n's slot fill the host: an ordinary wake is refused.
     add(mut r, "b", "t")
     let held = match woken(wake(mut r.h, "b", r.now)) {
@@ -181,6 +198,7 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(held, "reservation: a wake took a slot n holds")
     // A restart ends incarnation 1 and every reservation it made.
     let mut r2 = restart(take r, 3u64)
-    expect(accepted(woken(wake(mut r2.h, "b", r2.now))), "reservation: a reservation outlived its incarnation")
+    expect(accepted(woken(wake(mut r2.h, "b", r2.now))),
+        "reservation: a reservation outlived its incarnation")
     Ok(())
 }

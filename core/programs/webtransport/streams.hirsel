@@ -9,7 +9,8 @@ type Pull = Got(u64) | More | Ended
 type Place = At(u64) | Wait | Gone
 
 /// Read one varint onto buf, one byte at a time until its first byte gives its length.
-fn pull_varint(mut e: quic.Endpoint, c: quic.ConnectionHandle, id: quic.StreamId, mut buf: Bytes) -> Pull {
+fn pull_varint(mut e: quic.Endpoint, c: quic.ConnectionHandle, id: quic.StreamId, mut buf: Bytes) ->
+    Pull {
     loop {
         let have = list.len(buf)
         let need = if have == 0 {
@@ -60,8 +61,10 @@ fn head_readable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, h: u64, mut out:
         }
         let bidi = w.conns[i].heads[h].bidi
         if let Some(_) = w.conns[i].heads[h].kind {
-            let Head(buf: buf, kind_len: kind_len, reset: info, ..) = list.remove(mut w.conns[i].heads, h)
-            let stream = Parked(id: id, sid: v, since: w.now, header: kind_len + list.len(buf), reset: info)
+            let Head(buf: buf, kind_len: kind_len, reset: info, ..) = list.remove(
+                mut w.conns[i].heads, h)
+            let stream = Parked(id: id, sid: v, since: w.now, header: kind_len + list.len(buf),
+                reset: info)
             wt_stream(mut w, mut e, i, stream, mut out)
             return
         }
@@ -87,7 +90,8 @@ fn head_readable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, h: u64, mut out:
 
 /// A client bidirectional stream that is not a WT stream is a request (RFC 9114 §4.1); its
 /// first frame type is already read.
-fn request_stream(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId, take first: Bytes, mut out: List[Event]) {
+fn request_stream(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId,
+    take first: Bytes, mut out: List[Event]) {
     let quic.StreamId(n) = id
     if let Some(g) = w.conns[i].goaway {
         if n >= g {
@@ -125,7 +129,8 @@ fn place(conn: Conn, sid: u64) -> Place {
 }
 
 /// A peer WT stream whose header named session sid (WT-4).
-fn wt_stream(mut w: Endpoint, mut e: quic.Endpoint, i: u64, take stream: Parked, mut out: List[Event]) {
+fn wt_stream(mut w: Endpoint, mut e: quic.Endpoint, i: u64, take stream: Parked, mut out: List[
+    Event]) {
     if stream.sid & 3 != 0 {
         // draft-17 §4: a session id is a client-initiated bidirectional stream id.
         fail_conn(mut w, mut e, i, h3_wire.H3_ID_ERROR, mut out)
@@ -148,12 +153,16 @@ fn wt_stream(mut w: Endpoint, mut e: quic.Endpoint, i: u64, take stream: Parked,
     }
 }
 
-fn owned_stream(id: quic.StreamId, header: u64, recv_header: u64, recv: bool, can_send: bool) -> Owned {
-    Owned(id: id, header: header, recv_header: recv_header, received: 0, written: 0, fin_queued: false, consumed: 0, discarded: false, reset: false, waiting: 0, recv: recv, send: can_send)
+fn owned_stream(id: quic.StreamId, header: u64, recv_header: u64, recv: bool, can_send: bool) ->
+    Owned {
+    Owned(id: id, header: header, recv_header: recv_header, received: 0, written: 0,
+        fin_queued: false, consumed: 0, discarded: false, reset: false, waiting: 0, recv: recv,
+        send: can_send)
 }
 
 /// The stream belongs to live session k; the bytes after its header may already be here.
-fn attach(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, stream: Parked, mut out: List[Event]) -> bool {
+fn attach(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, stream: Parked, mut out: List[
+    Event]) -> bool {
     let id = stream.id
     let bidi = bidi_of(id)
     let c = w.conns[i].handle
@@ -277,7 +286,8 @@ fn earliest(a: Option[u64], b: u64) -> u64 {
 
 /// A QUIC datagram: the quarter stream id of its session's CONNECT stream, then the payload
 /// (RFC 9297 §2.1, draft-17 §4.5).
-fn on_datagram(mut w: Endpoint, mut e: quic.Endpoint, i: u64, slice: quic.PayloadSlice, mut out: List[Event]) {
+fn on_datagram(mut w: Endpoint, mut e: quic.Endpoint, i: u64, slice: quic.PayloadSlice,
+    mut out: List[Event]) {
     let data = quic.payload_bytes(slice)
     let mut at = 0u64
     let Some(quarter) = h3_wire.read_varint(data, mut at, list.len(data)) else {
@@ -301,7 +311,8 @@ fn on_datagram(mut w: Endpoint, mut e: quic.Endpoint, i: u64, slice: quic.Payloa
                 w.dropped += 1
                 return
             }
-            list.push(mut w.conns[i].parked_datagrams, ParkedDatagram(sid: sid, data: take payload, since: w.now))
+            list.push(mut w.conns[i].parked_datagrams, ParkedDatagram(sid: sid, data: take payload,
+                since: w.now))
         },
         Gone => {
             w.dropped += 1
@@ -331,7 +342,8 @@ fn stream_index(session: Session, id: quic.StreamId) -> Option[u64] {
 }
 
 /// Close a half of session k's stream id; a fully closed stream returns one stream credit.
-fn settle_stream(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, id: quic.StreamId, recv_done: bool, send_done: bool) {
+fn settle_stream(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, id: quic.StreamId,
+    recv_done: bool, send_done: bool) {
     if let Some(j) = stream_index(w.conns[i].sessions[k], id) {
         if recv_done {
             w.conns[i].sessions[k].streams[j].recv = false

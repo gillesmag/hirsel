@@ -17,13 +17,17 @@ pub fn credentials(c: Cred, until: Until) -> Result[Credentials, CredError] wait
 }
 
 /// The record of a static key from a Secret grant: it never expires.
-pub fn from_secret(take access_key_id: String, take secret: Secret, take session_token: String) -> Credentials {
-    Credentials(access_key_id: take access_key_id, secret: take secret, session_token: take session_token, expires_ns: 18446744073709551615u64)
+pub fn from_secret(take access_key_id: String, take secret: Secret, take session_token: String) ->
+    Credentials {
+    Credentials(access_key_id: take access_key_id, secret: take secret,
+        session_token: take session_token, expires_ns: 18446744073709551615u64)
 }
 
-fn fetch_into(c: Cred, key_id_bytes: u64, token_bytes: u64, until: Until) -> Result[Credentials, CredError] waits {
+fn fetch_into(c: Cred, key_id_bytes: u64, token_bytes: u64, until: Until) -> Result[Credentials,
+    CredError] waits {
     let mut key_id = string.with_capacity(key_id_bytes)
     let mut token = string.with_capacity(token_bytes)
     let (secret, expires_ns) = cred.fetch(c, mut key_id, mut token, until)?
-    Ok(Credentials(access_key_id: take key_id, secret: take secret, session_token: take token, expires_ns: expires_ns))
+    Ok(Credentials(access_key_id: take key_id, secret: take secret, session_token: take token,
+        expires_ns: expires_ns))
 }

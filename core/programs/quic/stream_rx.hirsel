@@ -16,7 +16,8 @@ fn stream_frame_type(offset: u64, fin: bool, explicit_len: bool) -> u64 {
 
 /// Find or open the stream a peer frame names (§3.2: opening a stream opens every lower
 /// one of its type). None: a stream already retired, whose late frames are ignored.
-fn peer_stream(mut st: Streams, id: u64, frame: u64, handle: ConnectionHandle, mut events: List[Event]) -> Result[Option[u64], ConnectionFailure] {
+fn peer_stream(mut st: Streams, id: u64, frame: u64, handle: ConnectionHandle, mut events: List[
+    Event]) -> Result[Option[u64], ConnectionFailure] {
     if let Some(i) = find(st, id) {
         return Ok(Some(i))
     }
@@ -64,7 +65,9 @@ fn peer_stream(mut st: Streams, id: u64, frame: u64, handle: ConnectionHandle, m
 /// A STREAM frame. Past stream or connection credit is FLOW_CONTROL_ERROR; a frame that
 /// would make one more out-of-order range than max_gaps, or that the pool cannot hold, is
 /// dropped with its packet, unacknowledged, as if lost (QUIC-5).
-fn receive_stream(mut st: Streams, handle: ConnectionHandle, id: u64, offset: u64, fin: bool, data: Bytes, frame: u64, mut events: List[Event]) -> Result[Option[DropReason], ConnectionFailure] {
+fn receive_stream(mut st: Streams, handle: ConnectionHandle, id: u64, offset: u64, fin: bool,
+    data: Bytes, frame: u64, mut events: List[Event]) -> Result[Option[DropReason],
+    ConnectionFailure] {
     let Some(i) = peer_stream(mut st, id, frame, handle, mut events)? else {
         return Ok(None)
     }
@@ -128,7 +131,8 @@ fn receive_stream(mut st: Streams, handle: ConnectionHandle, id: u64, offset: u6
 /// RESET_STREAM (reliable 0) or RESET_STREAM_AT. The final size counts against credit; a
 /// changed code is STREAM_STATE_ERROR, a changed final size FINAL_SIZE_ERROR, and a larger
 /// reliable size than one already seen is ignored (reliable-stream-reset-11 §5).
-fn receive_reset(mut st: Streams, handle: ConnectionHandle, id: u64, code: u64, final_size: u64, reliable: u64, frame: u64, mut events: List[Event]) -> Result[(), ConnectionFailure] {
+fn receive_reset(mut st: Streams, handle: ConnectionHandle, id: u64, code: u64, final_size: u64,
+    reliable: u64, frame: u64, mut events: List[Event]) -> Result[(), ConnectionFailure] {
     let Some(i) = peer_stream(mut st, id, frame, handle, mut events)? else {
         return Ok(())
     }
@@ -162,7 +166,8 @@ fn receive_reset(mut st: Streams, handle: ConnectionHandle, id: u64, code: u64, 
                     release = order.max(r.read, prev.reliable) - order.max(r.read, reliable)
                     trim_runs_above(mut r.runs, reliable)
                     release_pages_from(mut st.pool, mut r, reliable)
-                    r.reset = Some(StreamReset(code: code, reliable: reliable, final_size: final_size))
+                    r.reset = Some(StreamReset(code: code, reliable: reliable,
+                        final_size: final_size))
                 }
             },
             None => {
@@ -189,7 +194,8 @@ fn receive_reset(mut st: Streams, handle: ConnectionHandle, id: u64, code: u64, 
 }
 
 /// STOP_SENDING: report it and answer with RESET_STREAM carrying its code (§3.5).
-fn receive_stop(mut st: Streams, handle: ConnectionHandle, id: u64, code: u64, mut events: List[Event]) -> Result[(), ConnectionFailure] {
+fn receive_stop(mut st: Streams, handle: ConnectionHandle, id: u64, code: u64, mut events: List[
+    Event]) -> Result[(), ConnectionFailure] {
     let Some(i) = peer_stream(mut st, id, 0x05, handle, mut events)? else {
         return Ok(())
     }
@@ -212,7 +218,8 @@ fn receive_stop(mut st: Streams, handle: ConnectionHandle, id: u64, code: u64, m
     Ok(())
 }
 
-fn receive_max_stream_data(mut st: Streams, handle: ConnectionHandle, id: u64, limit: u64, mut events: List[Event]) -> Result[(), ConnectionFailure] {
+fn receive_max_stream_data(mut st: Streams, handle: ConnectionHandle, id: u64, limit: u64,
+    mut events: List[Event]) -> Result[(), ConnectionFailure] {
     let Some(i) = peer_stream(mut st, id, 0x11, handle, mut events)? else {
         return Ok(())
     }
@@ -235,7 +242,8 @@ fn receive_max_stream_data(mut st: Streams, handle: ConnectionHandle, id: u64, l
     Ok(())
 }
 
-fn receive_max_data(mut st: Streams, handle: ConnectionHandle, limit: u64, mut events: List[Event]) {
+fn receive_max_data(mut st: Streams, handle: ConnectionHandle, limit: u64, mut events: List[
+    Event]) {
     if limit <= st.peer_max_data {
         return
     }
@@ -268,11 +276,13 @@ fn wake_writers(mut st: Streams, handle: ConnectionHandle, mut events: List[Even
 }
 
 /// Apply one peer stream-layer frame. Some(reason) drops the whole packet as if lost.
-fn stream_frame(mut st: Streams, handle: ConnectionHandle, f: codec.Frame, input: Bytes, mut events: List[Event]) -> Result[Option[DropReason], ConnectionFailure] {
+fn stream_frame(mut st: Streams, handle: ConnectionHandle, f: codec.Frame, input: Bytes,
+    mut events: List[Event]) -> Result[Option[DropReason], ConnectionFailure] {
     match f {
         Stream(stream: id, offset: offset, fin: fin, explicit_len: explicit_len, data: data) => {
             let frame = stream_frame_type(offset, fin, explicit_len)
-            receive_stream(mut st, handle, id, offset, fin, list.slice(input, data.at, data.at + data.len), frame, mut events)
+            receive_stream(mut st, handle, id, offset, fin, list.slice(input, data.at, data.at +
+                data.len), frame, mut events)
         },
         ResetStream(stream: id, code: code, final_size: final_size) => {
             receive_reset(mut st, handle, id, code, final_size, 0, 0x04, mut events)?

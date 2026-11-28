@@ -7,10 +7,13 @@ pub type Limits {
 }
 
 pub fn defaults() -> Limits {
-    Limits(max_bytes: 1048576, max_depth: 128, max_attributes: 128, max_name_bytes: 1024, max_steps: 8388608)
+    Limits(max_bytes: 1048576, max_depth: 128, max_attributes: 128, max_name_bytes: 1024,
+        max_steps: 8388608)
 }
 
-pub type Error = Syntax | BadEncoding | UnsupportedEncoding | BadCharacter | BadNamespace | UnknownEntity | DtdForbidden | ByteLimit | DepthLimit | AttributeLimit | NameLimit | StepLimit | Resources(Capacity) | ParserFailed
+pub type Error = Syntax | BadEncoding | UnsupportedEncoding | BadCharacter | BadNamespace
+    | UnknownEntity | DtdForbidden | ByteLimit | DepthLimit | AttributeLimit | NameLimit | StepLimit
+    | Resources(Capacity) | ParserFailed
 
 pub type Name {
     qualified: String,
@@ -34,7 +37,8 @@ pub type Instruction {
     data: String
 }
 
-pub type Event = Start(Element) | End(String) | Text(String) | Comment(String) | ProcessingInstruction(Instruction)
+pub type Event = Start(Element) | End(String) | Text(String) | Comment(String)
+    | ProcessingInstruction(Instruction)
 
 type Frame {
     qualified: String,
@@ -76,7 +80,8 @@ pub fn reader(take input: Bytes, limits: Limits) -> Result[Parser, Error] {
         return Error(ByteLimit)
     }
     let (enc, bom) = encoding(input)
-    let mut p = Parser(input: take input, at: 0, enc: enc, limits: limits, steps: limits.max_steps, phase: BeforeRoot, empty_end: false, stack: list.new(), bindings: list.new())
+    let mut p = Parser(input: take input, at: 0, enc: enc, limits: limits, steps: limits.max_steps,
+        phase: BeforeRoot, empty_end: false, stack: list.new(), bindings: list.new())
     advance(mut p, bom)?
     if starts(p, b"<?xml") && space(unit(p.input, p.enc, p.at + 5 * unit_width(p.enc))) {
         declaration(mut p)?
@@ -418,7 +423,8 @@ fn colon_at(qualified: String) -> Option[u64] {
 
 fn split_name(qualified: String) -> Result[(String, String), Error] {
     match colon_at(qualified) {
-        Some(i) => Ok((copy_text(string.slice(qualified, 0, i))?, copy_text(string.slice(qualified, i + 1, string.byte_len(qualified)))?)),
+        Some(i) => Ok((copy_text(string.slice(qualified, 0, i))?, copy_text(string.slice(qualified,
+            i + 1, string.byte_len(qualified)))?)),
         None => Ok(("", copy_text(qualified)?)),
     }
 }
@@ -463,7 +469,8 @@ fn binding(mut p: Parser, prefix: String) -> Result[String, Error] {
 
 fn declare(mut p: Parser, prefix: String, uri: String) -> Result[(), Error] {
     charge(mut p, string.byte_len(uri))?
-    if prefix == "xmlns" || uri == XMLNS_URI || (prefix == "xml") != (uri == XML_URI) || (prefix != "" && uri == "") {
+    if prefix == "xmlns" || uri == XMLNS_URI || (prefix == "xml") != (uri == XML_URI) || (prefix !=
+        "" && uri == "") {
         return Error(BadNamespace)
     }
     let prefix_copy = copy_text(prefix)?
@@ -486,7 +493,8 @@ fn resolved(mut p: Parser, take qualified: String, attribute: bool) -> Result[Na
     } else {
         binding(mut p, prefix)?
     }
-    Ok(Name(qualified: take qualified, prefix: take prefix, local: take local, namespace_uri: take uri))
+    Ok(Name(qualified: take qualified, prefix: take prefix, local: take local,
+        namespace_uri: take uri))
 }
 
 fn start_tag(mut p: Parser) -> Result[Event, Error] {
@@ -541,7 +549,8 @@ fn start_tag(mut p: Parser) -> Result[Event, Error] {
         let RawAttribute(qualified: take raw_name, value: take value) = take item
         let name = resolved(mut p, take raw_name, true)?
         for prior in attributes {
-            if same(mut p, name.local, prior.name.local)? && same(mut p, name.namespace_uri, prior.name.namespace_uri)? {
+            if same(mut p, name.local, prior.name.local)? && same(mut p, name.namespace_uri,
+                prior.name.namespace_uri)? {
                 return Error(BadNamespace)
             }
         }

@@ -1,7 +1,9 @@
 // The constructed branch has two leaves. Print observations from the public map API.
 fn lean_diff_leaf(stamp: u64, count: u64, first_key: u64) -> Arc[std.omap.Node[u64, u64]] {
     let mut kv: List[u64] = list.new()
-    for offset in 0u64..count { list.push(mut kv, first_key + offset) }
+    for offset in 0u64 .. count {
+        list.push(mut kv, first_key + offset)
+    }
     std.omap.leaf(stamp, kv, kv)
 }
 
@@ -27,7 +29,7 @@ pub fn lean_diff_omap(out: Stdout) -> Result[(), ()] waits {
     let mut text_out = string.new()
     let empty: std.omap.OMap[u64, u64] = std.omap.new()
     lean_diff_omap_row(mut text_out, std.omap.snapshot(empty))
-    for i in 0u64..32u64 {
+    for i in 0u64 .. 32u64 {
         let left = lean_diff_leaf(10u64, i + 1u64, 0u64)
         let right = lean_diff_leaf(20u64, 32u64 - i, 32u64)
         let first = std.omap.from_root(Some(arc.share(left)))

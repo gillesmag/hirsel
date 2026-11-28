@@ -30,7 +30,9 @@ fn stop_commands(r: Rig, name: String) -> u64 {
 fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 2u64)
     // Register a group with a store path; while cold, BackupAsk answers BackupOfflineAnswer.
-    let spec = NewGroup(name: "g", tenant: "t", workdir: "g", author: Trusted, listen: "127.0.0.1:0", front: None, store: "/var/hirsel/g", memory: None, assembly: image(), activation: 1u64, args: list.new(), record: None)
+    let spec = NewGroup(name: "g", tenant: "t", workdir: "g", author: Trusted,
+        listen: "127.0.0.1:0", front: None, store: "/var/hirsel/g", memory: None, assembly: image(),
+        activation: 1u64, args: list.new(), record: None)
     let reqs = must(add_group(mut r.h, spec), "add_group")
     pump(mut r, take reqs)
     r.conns += 1u64
@@ -39,13 +41,15 @@ fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Res
     let cold_got = got_on(r, cold_conn)
     expect(list.len(cold_got) == 1u64, "cold backup should get one answer")
     match cold_got[0u64] {
-        BackupOfflineAnswer(path) => expect(path == "/var/hirsel/g", "cold backup should return registered store path"),
+        BackupOfflineAnswer(path) => expect(path == "/var/hirsel/g",
+            "cold backup should return registered store path"),
         _ => fail("cold backup did not return BackupOfflineAnswer"),
     }
     // Wake the group and bring its serving place to Ready.
     op_wake(mut r, "g")
     let live = last(r, "g")
-    let ready = runner.PlaceReady(version: 1u64, store_hi: 11u64, store_lo: 22u64, release: image(), retain_from: 1u64, ready_ns: SECOND_NS, read: list.new())
+    let ready = runner.PlaceReady(version: 1u64, store_hi: 11u64, store_lo: 22u64, release: image(),
+        retain_from: 1u64, ready_ns: SECOND_NS, read: list.new())
     old_says(mut r, live, PlaceOpened(ready))
     // Send BackupAsk while Ready: host forwards HostBackup without stopping the child.
     r.conns += 1u64
@@ -65,7 +69,8 @@ fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Res
     expect(list.len(online_got) == 1u64, "online backup should get one answer")
     match online_got[0u64] {
         BackupAnswer(grp, hi, lo, head, name) => {
-            expect(grp.name == "g" && hi == 11u64 && lo == 22u64 && head == 42u64 && name == "backup-abc123", "BackupAnswer fields disagreed with PlaceBackedUp")
+            expect(grp.name == "g" && hi == 11u64 && lo == 22u64 && head == 42u64 && name ==
+                "backup-abc123", "BackupAnswer fields disagreed with PlaceBackedUp")
         },
         _ => fail("online backup did not return BackupAnswer"),
     }
@@ -84,14 +89,16 @@ fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Res
     let final_got = got_on(r, after_drop)
     expect(list.len(final_got) == 1u64, "backup after hangup should get one answer")
     match final_got[0u64] {
-        BackupAnswer(_, _, _, head, name) => expect(head == 43u64 && name == "backup-def456", "wrong BackupAnswer after hangup"),
+        BackupAnswer(_, _, _, head, name) => expect(head == 43u64 && name == "backup-def456",
+            "wrong BackupAnswer after hangup"),
         _ => fail("backup after hangup did not return BackupAnswer"),
     }
     // Unknown group refuses UnknownGroupClass.
     r.conns += 1u64
     let missing_conn = r.conns
     send(mut r, missing_conn, BackupAsk("nope"))
-    expect(errored(r, missing_conn, UnknownGroupClass), "unknown group backup was not refused UnknownGroup")
+    expect(errored(r, missing_conn, UnknownGroupClass),
+        "unknown group backup was not refused UnknownGroup")
     let Rig(h: take h, ..) = take r
     let _ = close(take h)
     Ok(())

@@ -85,7 +85,8 @@ fn destructured_run() -> u64 {
 }
 
 pub fn main() -> Result[(), Exit] {
-    if reset_run() == 12u64 && self_run() == 24u64 && part_run() == 25u64 && destructured_run() == 24u64 {
+    if reset_run() == 12u64 && self_run() == 24u64 && part_run() == 25u64 && destructured_run() ==
+        24u64 {
         Ok(())
     } else {
         Error(Exit(status: 1))

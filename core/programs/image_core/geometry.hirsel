@@ -87,7 +87,8 @@ pub fn crop(source: Raster, area: Rect, limits: Limits) -> Result[Raster, Error]
 fn crop_inner(source: Raster, area: Rect, limits: Limits) -> Result[Raster, Error] {
     check_raster(source, limits)?
     check_size(area.width, area.height, 1, limits)?
-    if area.x >= source.width || area.y >= source.height || area.width > source.width - area.x || area.height > source.height - area.y {
+    if area.x >= source.width || area.y >= source.height || area.width > source.width - area.x ||
+        area.height > source.height - area.y {
         return Error(Malformed)
     }
     let len = rgba_size(area.width, area.height)?
@@ -105,7 +106,8 @@ fn crop_inner(source: Raster, area: Rect, limits: Limits) -> Result[Raster, Erro
 }
 
 // The fill color is an RGBA word in big-endian byte order.
-pub fn pad(source: Raster, width: u32, height: u32, x: u32, y: u32, fill: u32, limits: Limits) -> Result[Raster, Error] {
+pub fn pad(source: Raster, width: u32, height: u32, x: u32, y: u32, fill: u32, limits: Limits) ->
+    Result[Raster, Error] {
     match (bound steps limits.max_steps {
         pad_inner(source, width, height, x, y, fill, limits)
     }) {
@@ -114,7 +116,8 @@ pub fn pad(source: Raster, width: u32, height: u32, x: u32, y: u32, fill: u32, l
     }
 }
 
-fn pad_inner(source: Raster, width: u32, height: u32, x: u32, y: u32, fill: u32, limits: Limits) -> Result[Raster, Error] {
+fn pad_inner(source: Raster, width: u32, height: u32, x: u32, y: u32, fill: u32, limits: Limits) ->
+    Result[Raster, Error] {
     check_raster(source, limits)?
     check_size(width, height, 1, limits)?
     if x >= width || y >= height || source.width > width - x || source.height > height - y {
@@ -132,13 +135,15 @@ fn pad_inner(source: Raster, width: u32, height: u32, x: u32, y: u32, fill: u32,
     let sh: u64 = int.widen(source.height)
     for row in 0u64 .. sh {
         let at = (row + top) * w + left
-        list.copy_from_slice(mut output, at * 4, list.slice(source.rgba, row * sw * 4, (row + 1) * sw * 4))
+        list.copy_from_slice(mut output, at * 4, list.slice(source.rgba, row * sw * 4, (row + 1) *
+            sw * 4))
     }
     Ok(Raster(width: width, height: height, rgba: take output))
 }
 
 // Porter-Duff source-over in linear light, clipped to the destination.
-pub fn composite(dest: Raster, source: Raster, x: i64, y: i64, limits: Limits) -> Result[Raster, Error] {
+pub fn composite(dest: Raster, source: Raster, x: i64, y: i64, limits: Limits) -> Result[Raster,
+    Error] {
     match (bound steps limits.max_steps {
         composite_inner(dest, source, x, y, limits)
     }) {
@@ -147,7 +152,8 @@ pub fn composite(dest: Raster, source: Raster, x: i64, y: i64, limits: Limits) -
     }
 }
 
-fn composite_inner(dest: Raster, source: Raster, x: i64, y: i64, limits: Limits) -> Result[Raster, Error] {
+fn composite_inner(dest: Raster, source: Raster, x: i64, y: i64, limits: Limits) -> Result[Raster,
+    Error] {
     let len = check_raster(dest, limits)?
     check_raster(source, limits)?
     let mut output = alloc_bytes(len)?
@@ -169,7 +175,9 @@ fn composite_inner(dest: Raster, source: Raster, x: i64, y: i64, limits: Limits)
                     let front = premultiply(source.rgba, src)
                     let back = premultiply(dest.rgba, dst)
                     let factor = 65535 - front.a
-                    let mixed = LinearPixel(r: front.r + (back.r * factor + 32767) / 65535, g: front.g + (back.g * factor + 32767) / 65535, b: front.b + (back.b * factor + 32767) / 65535, a: front.a + (back.a * factor + 32767) / 65535)
+                    let mixed = LinearPixel(r: front.r + (back.r * factor + 32767) / 65535,
+                        g: front.g + (back.g * factor + 32767) / 65535, b: front.b + (back.b *
+                        factor + 32767) / 65535, a: front.a + (back.a * factor + 32767) / 65535)
                     list.set_word_be(mut output, dst, straight(mixed))
                 }
             }

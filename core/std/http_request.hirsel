@@ -17,7 +17,10 @@ pub fn text(mut out: Bytes, data: String) -> Result[(), http_client.Error] {
 }
 
 pub fn reserved(name: Bytes) -> bool {
-    http1.equal_ascii(name, string.as_bytes("host")) || http1.equal_ascii(name, string.as_bytes("content-length")) || http1.equal_ascii(name, string.as_bytes("transfer-encoding")) || http1.equal_ascii(name, string.as_bytes("trailer")) || http1.equal_ascii(name, string.as_bytes("expect")) || http1.equal_ascii(name, string.as_bytes("upgrade"))
+    http1.equal_ascii(name, string.as_bytes("host")) || http1.equal_ascii(name, string.as_bytes(
+        "content-length")) || http1.equal_ascii(name, string.as_bytes("transfer-encoding")) ||
+        http1.equal_ascii(name, string.as_bytes("trailer")) || http1.equal_ascii(name,
+        string.as_bytes("expect")) || http1.equal_ascii(name, string.as_bytes("upgrade"))
 }
 
 pub fn field_prefix(mut out: Bytes, name: Bytes, value: Bytes) -> Result[(), http_client.Error] {
@@ -67,7 +70,8 @@ pub fn sealed(segments: List[http_client.Segment]) -> bool {
 
 /// Appends the plain segments and marks each protected one at its place,
 /// numbering secrets from `first`; returns the next number.
-pub fn body_segments(mut out: Bytes, mut marks: List[u64], segments: List[http_client.Segment], first: u64) -> Result[u64, http_client.Error] {
+pub fn body_segments(mut out: Bytes, mut marks: List[u64], segments: List[http_client.Segment],
+    first: u64) -> Result[u64, http_client.Error] {
     let mut next = first
     for segment in segments {
         match segment {
@@ -86,7 +90,8 @@ pub fn body_segments(mut out: Bytes, mut marks: List[u64], segments: List[http_c
 }
 
 /// The secrets `marks` places, in its order: protected fields, then the body.
-pub fn secret_list(headers: List[http_client.Header], body: Option[View[List[http_client.Segment]]], count: u64) -> List[Secret] {
+pub fn secret_list(headers: List[http_client.Header], body: Option[View[List[http_client.Segment]]],
+    count: u64) -> List[Secret] {
     let mut secrets: List[Secret] = list.with_capacity(count)
     for f in headers {
         if let Protected(_, credential) = f.value {
@@ -105,7 +110,9 @@ pub fn secret_list(headers: List[http_client.Header], body: Option[View[List[htt
 
 /// Writes the head into `out`, and a body that holds a secret after it.
 /// Every secret's place goes into `marks`.
-pub fn encode_head(mut out: Bytes, mut marks: List[u64], authority: String, method: String, target: String, headers: List[http_client.Header], upload: Upload, body: Option[View[List[http_client.Segment]]], unframed: bool) -> Result[EncodedHead, http_client.Error] {
+pub fn encode_head(mut out: Bytes, mut marks: List[u64], authority: String, method: String,
+    target: String, headers: List[http_client.Header], upload: Upload, body: Option[View[List[
+    http_client.Segment]]], unframed: bool) -> Result[EncodedHead, http_client.Error] {
     list.clear(mut out)
     if method == "" || method == "CONNECT" {
         return Error(InvalidRequest)

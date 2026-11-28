@@ -80,14 +80,18 @@ pub fn default_policy() -> Policy {
     for codec in[Vp8, Vp9, H264, Av1, Flexfec] {
         list.push(mut video, codec)
     }
-    for ext in[Mid, RidExtension, RepairedRid, AudioLevel, AbsSendTime, TransportCc, DependencyDescriptor, VideoLayersAllocation, PlayoutDelay, VideoOrientation, AbsCaptureTime] {
+    for ext in[Mid, RidExtension, RepairedRid, AudioLevel, AbsSendTime, TransportCc,
+        DependencyDescriptor, VideoLayersAllocation, PlayoutDelay, VideoOrientation,
+        AbsCaptureTime] {
         list.push(mut exts, ext)
     }
     Policy(audio: take audio, video: take video, exts: take exts, max_sections: 64, simulcast: true)
 }
 
 pub fn negotiated(local: LocalEnd) -> Negotiated {
-    Negotiated(remote_ufrag: b"", remote_pwd: b"", remote_fingerprint:[0; 32], remote_setup: Active, tls_id: b"", local: clone(local), mixed_extmaps: false, sections: list.new())
+    Negotiated(remote_ufrag: b"", remote_pwd: b"", remote_fingerprint: [0; 32],
+        remote_setup: Active, tls_id: b"", local: clone(local), mixed_extmaps: false,
+        sections: list.new())
 }
 
 pub fn begin_local(mut state: Signaling, version: u64) -> Result[(), SdpError] {
@@ -126,11 +130,15 @@ pub fn check_answer_version(state: Signaling, version: u64) -> Result[(), SdpErr
 }
 
 fn same_remote(current: Negotiated, d: Description) -> bool {
-    same(current.remote_ufrag, d.ice_ufrag) && same(current.remote_pwd, d.ice_pwd) && current.remote_fingerprint == d.fingerprint && same(current.tls_id, d.tls_id)
+    same(current.remote_ufrag, d.ice_ufrag) && same(current.remote_pwd, d.ice_pwd) &&
+        current.remote_fingerprint == d.fingerprint && same(current.tls_id, d.tls_id)
 }
 
 fn same_local(current: LocalEnd, local: LocalEnd) -> bool {
-    same(current.ice_ufrag, local.ice_ufrag) && same(current.ice_pwd, local.ice_pwd) && current.fingerprint == local.fingerprint && same(current.tls_id, local.tls_id) && current.port == local.port && same(current.candidate, local.candidate) && current.origin_session == local.origin_session
+    same(current.ice_ufrag, local.ice_ufrag) && same(current.ice_pwd, local.ice_pwd) &&
+        current.fingerprint == local.fingerprint && same(current.tls_id, local.tls_id) &&
+        current.port == local.port && same(current.candidate, local.candidate) &&
+        current.origin_session == local.origin_session
 }
 
 fn matched(old: Section, s: Section) -> bool {
@@ -139,7 +147,9 @@ fn matched(old: Section, s: Section) -> bool {
 
 fn local_connection(local: LocalEnd) -> Result[Bytes, SdpError] {
     let fields = words(local.candidate)
-    if list.len(fields) < 8 || !same(fields[1], b"1") || !ascii_same(fields[2], b"udp") || decimal(fields[5], 65535) != Some(int.widen(local.port)) || !same(fields[6], b"typ") || !same(fields[7], b"host") {
+    if list.len(fields) < 8 || !same(fields[1], b"1") || !ascii_same(fields[2], b"udp") || decimal(
+        fields[5], 65535) != Some(int.widen(local.port)) || !same(fields[6], b"typ") || !same(
+        fields[7], b"host") {
         return Error(Malformed(0))
     }
     let ip = std.net.parse_ip(fields[4])
@@ -155,7 +165,8 @@ fn local_connection(local: LocalEnd) -> Result[Bytes, SdpError] {
 }
 
 fn local_description(local: LocalEnd, setup: Setup) -> Result[Description, SdpError] {
-    if local.port == 0 || !token(local.ice_ufrag) || !token(local.ice_pwd) || !token(local.tls_id) || list.len(local.candidate) == 0 || !valid_text(local.candidate) {
+    if local.port == 0 || !token(local.ice_ufrag) || !token(local.ice_pwd) || !token(
+        local.tls_id) || list.len(local.candidate) == 0 || !valid_text(local.candidate) {
         return Error(NoIceCredentials)
     }
     let mut d = description()
@@ -231,7 +242,8 @@ fn put_formats(policy: Policy, offered: Section, mut out: List[Format]) -> Resul
         }
         // RTP-14: `flexfec-03` is kept on a video section the router only sends on,
         // when the policy lists it and the section keeps a media format.
-        if f.codec == Flexfec && offered.media == Video && offered.dir == RecvOnly && list_has(policy.video, Flexfec) {
+        if f.codec == Flexfec && offered.media == Video && offered.dir == RecvOnly && list_has(
+            policy.video, Flexfec) {
             for base in offered.formats {
                 if supports(policy, offered.media, base) {
                     keep = true
@@ -263,16 +275,19 @@ fn describes_av1(s: Section, mixed: bool) -> bool {
         if f.codec == Av1 {
             return true
         }
-        if has_recv(s.dir) && f.codec != Rtx && f.codec != Red && f.codec != Ulpfec && f.codec != Flexfec {
+        if has_recv(s.dir) && f.codec != Rtx && f.codec != Red && f.codec != Ulpfec && f.codec !=
+            Flexfec {
             return false
         }
     }
     false
 }
 
-fn put_extmaps(policy: Policy, offered: Section, dir: Direction, av1: bool, mut out: List[Extmap]) -> Result[(), SdpError] {
+fn put_extmaps(policy: Policy, offered: Section, dir: Direction, av1: bool, mut out: List[
+    Extmap]) -> Result[(), SdpError] {
     for orig in offered.extmaps {
-        if (!list_has(policy.exts, orig.ext) && orig.ext != Mid) || (orig.ext == DependencyDescriptor && !av1) {
+        if (!list_has(policy.exts, orig.ext) && orig.ext != Mid) || (orig.ext ==
+            DependencyDescriptor && !av1) {
             continue
         }
         let mut e: Extmap = clone(orig)
@@ -410,8 +425,13 @@ fn choose_rids(enabled: bool, sent: Section, mut s: Section) -> Result[RidDrops,
     Ok(drops)
 }
 
-fn agreed_section(index: u8, s: Section, remote: Section, drops: RidDrops, down_track: bool, mixed: bool) -> Agreed {
-    Agreed(index: index, mid: s.mid, mid_len: s.mid_len, media: s.media, recv: s.port != Rejected && has_recv(s.dir), send: s.port != Rejected && has_send(s.dir), formats: clone(s.formats), extmaps: clone(s.extmaps), ext_form: ext_form(s, mixed), rids: clone(s.rids), streams: clone(s.simulcast.recv), rid_drops: drops, local: clone(s), down_track: down_track, remote_ssrcs: clone(remote.ssrcs), remote_rtx: clone(remote.rtx_pairs))
+fn agreed_section(index: u8, s: Section, remote: Section, drops: RidDrops, down_track: bool,
+    mixed: bool) -> Agreed {
+    Agreed(index: index, mid: s.mid, mid_len: s.mid_len, media: s.media, recv: s.port != Rejected &&
+        has_recv(s.dir), send: s.port != Rejected && has_send(s.dir), formats: clone(s.formats),
+        extmaps: clone(s.extmaps), ext_form: ext_form(s, mixed), rids: clone(s.rids),
+        streams: clone(s.simulcast.recv), rid_drops: drops, local: clone(s), down_track: down_track,
+        remote_ssrcs: clone(remote.ssrcs), remote_rtx: clone(remote.rtx_pairs))
 }
 
 fn set_remote(d: Description, mut n: Negotiated) {
@@ -434,7 +454,8 @@ fn reject_section(orig: Section, mut s: Section) {
     }
 }
 
-pub fn answer(policy: Policy, current: Option[Negotiated], remote: Description, local: LocalEnd, mut out: Description, mut agreed: Negotiated) -> Result[(), SdpError] {
+pub fn answer(policy: Policy, current: Option[Negotiated], remote: Description, local: LocalEnd,
+    mut out: Description, mut agreed: Negotiated) -> Result[(), SdpError] {
     validate_description(remote)?
     if remote.setup == Passive {
         return Error(AssociationChanged)
@@ -447,7 +468,8 @@ pub fn answer(policy: Policy, current: Option[Negotiated], remote: Description, 
             return Error(AssociationChanged)
         }
         for i in 0 .. list.len(old.sections) {
-            if i >= list.len(remote.sections) || !matched(old.sections[i].local, remote.sections[i]) {
+            if i >= list.len(remote.sections) || !matched(old.sections[i].local,
+                remote.sections[i]) {
                 return Error(AnswerMismatch(int.narrow(i)))
             }
         }
@@ -471,8 +493,10 @@ pub fn answer(policy: Policy, current: Option[Negotiated], remote: Description, 
             }
         }
         let mut drops = drop_rids()
-        if orig.port != Rejected && orig.media != Application && same(orig.protocol, b"UDP/TLS/RTP/SAVPF") {
-            s.dir = directions(orig.dir == RecvOnly || (was_sending && has_recv(orig.dir)), has_send(orig.dir))
+        if orig.port != Rejected && orig.media != Application && same(orig.protocol,
+            b"UDP/TLS/RTP/SAVPF") {
+            s.dir = directions(orig.dir == RecvOnly || (was_sending && has_recv(orig.dir)),
+                has_send(orig.dir))
             put_formats(policy, orig, mut s.formats)?
         }
         if list.len(s.formats) == 0 {
@@ -529,7 +553,8 @@ fn next_mid(sections: List[Section]) -> Id {
     }
 }
 
-fn track_section(policy: Policy, source: TrackSource, s: Section, index: u8, port: u16, mixed: bool) -> Result[Section, SdpError] {
+fn track_section(policy: Policy, source: TrackSource, s: Section, index: u8, port: u16,
+    mixed: bool) -> Result[Section, SdpError] {
     let mut out = empty_section(source.media, Port(port), clone(s.protocol))
     out.mid = s.mid
     out.mid_len = s.mid_len
@@ -580,15 +605,19 @@ fn track_section(policy: Policy, source: TrackSource, s: Section, index: u8, por
     Ok(take out)
 }
 
-fn append_track(policy: Policy, current: Negotiated, source: TrackSource, local: LocalEnd, mut d: Description) -> Result[(), SdpError] {
+fn append_track(policy: Policy, current: Negotiated, source: TrackSource, local: LocalEnd,
+    mut d: Description) -> Result[(), SdpError] {
     for i in 0 .. list.len(current.sections) {
-        if current.sections[i].down_track && d.sections[i].media == source.media && d.sections[i].port != Rejected && d.sections[i].dir == Inactive {
-            let replacement = track_section(policy, source, d.sections[i], int.narrow(i), local.port, d.mixed_extmaps)?
+        if current.sections[i].down_track && d.sections[i].media == source.media &&
+            d.sections[i].port != Rejected && d.sections[i].dir == Inactive {
+            let replacement = track_section(policy, source, d.sections[i], int.narrow(i),
+                local.port, d.mixed_extmaps)?
             let _ = list.set(mut d.sections, i, take replacement)
             return Ok(())
         }
     }
-    if list.len(d.sections) >= SECTION_LIMIT || list.len(d.sections) >= int.widen(policy.max_sections) {
+    if list.len(d.sections) >= SECTION_LIMIT || list.len(d.sections) >= int.widen(
+        policy.max_sections) {
         return Error(TooManySections)
     }
     let index: u8 = int.narrow(list.len(d.sections))
@@ -635,7 +664,8 @@ fn append_track(policy: Policy, current: Negotiated, source: TrackSource, local:
     add(mut d.sections, take section)
 }
 
-pub fn offer(policy: Policy, current: Negotiated, local: LocalEnd, adds: List[SendSection], mut out: Description) -> Result[(), SdpError] {
+pub fn offer(policy: Policy, current: Negotiated, local: LocalEnd, adds: List[SendSection],
+    mut out: Description) -> Result[(), SdpError] {
     if !same_local(current.local, local) {
         return Error(AssociationChanged)
     }
@@ -679,7 +709,9 @@ fn valid_answer_direction(sent: Direction, remote: Direction) -> bool {
 fn offered_format(sent: List[Format], a: Format) -> Option[u64] {
     for i in 0u64 .. list.len(sent) {
         let f = sent[i]
-        if f.pt == a.pt && same_encoding(f, a) && (a.codec == Opus || same_parameters(f.fmtp, a.fmtp)) && (!a.nack || f.nack) && (!a.pli || f.pli) && (!a.fir || f.fir) && (!a.twcc || f.twcc) {
+        if f.pt == a.pt && same_encoding(f, a) && (a.codec == Opus || same_parameters(f.fmtp,
+            a.fmtp)) && (!a.nack || f.nack) && (!a.pli || f.pli) && (!a.fir || f.fir) && (!a.twcc ||
+            f.twcc) {
             return Some(i)
         }
     }
@@ -696,7 +728,8 @@ fn narrow_local(sent: Section, remote: Section, index: u8) -> Result[Section, Sd
         s.dir = Inactive
         return Ok(take s)
     }
-    if sent.port == Rejected || !valid_answer_direction(sent.dir, remote.dir) || list.len(remote.formats) == 0 {
+    if sent.port == Rejected || !valid_answer_direction(sent.dir, remote.dir) || list.len(
+        remote.formats) == 0 {
         return Error(AnswerMismatch(index))
     }
     list.clear(mut s.formats)
@@ -738,7 +771,8 @@ fn narrow_local(sent: Section, remote: Section, index: u8) -> Result[Section, Sd
     Ok(take s)
 }
 
-pub fn accept_answer(current: Negotiated, sent: Description, remote: Description, mut agreed: Negotiated) -> Result[(), SdpError] {
+pub fn accept_answer(current: Negotiated, sent: Description, remote: Description,
+    mut agreed: Negotiated) -> Result[(), SdpError] {
     validate_description(sent)?
     validate_description(remote)?
     if !same_remote(current, remote) || remote.setup != Active {
@@ -761,12 +795,14 @@ pub fn accept_answer(current: Negotiated, sent: Description, remote: Description
         let index: u8 = int.narrow(i)
         let mut narrowed = narrow_local(sent.sections[i], remote.sections[i], index)?
         let mixed = remote.mixed_extmaps || remote.sections[i].mixed_extmaps
-        if narrowed.port != Rejected && mixed && !(sent.mixed_extmaps || sent.sections[i].mixed_extmaps) {
+        if narrowed.port != Rejected && mixed && !(sent.mixed_extmaps ||
+            sent.sections[i].mixed_extmaps) {
             return Error(AnswerMismatch(index))
         }
         narrowed.mixed_extmaps = narrowed.port != Rejected && mixed && !n.mixed_extmaps
         let down = i >= list.len(current.sections) || current.sections[i].down_track
-        let mut a = agreed_section(index, narrowed, remote.sections[i], drop_rids(), down, n.mixed_extmaps)
+        let mut a = agreed_section(index, narrowed, remote.sections[i], drop_rids(), down,
+            n.mixed_extmaps)
         if a.recv {
             for j in 0u64 .. list.len(a.formats) {
                 if a.formats[j].codec == Opus {
@@ -780,7 +816,8 @@ pub fn accept_answer(current: Negotiated, sent: Description, remote: Description
     Ok(())
 }
 
-pub fn receive_answer(version: u64, current: Negotiated, sent: Description, remote: Description, mut state: Signaling, mut agreed: Negotiated) -> Result[(), SdpError] {
+pub fn receive_answer(version: u64, current: Negotiated, sent: Description, remote: Description,
+    mut state: Signaling, mut agreed: Negotiated) -> Result[(), SdpError] {
     check_answer_version(state, version)?
     if version != sent.origin_version {
         return Error(AnswerMismatch(0))

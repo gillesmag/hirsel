@@ -1,6 +1,9 @@
-pub type TieredPagerSource: send = PagerDirectory(Dir) | PagerBucket(std.object.Opener, u64, Option[ObjectsCache]) | PreviewDirectory(Dir, PreviewRead) | PreviewBucket(std.object.Opener, u64, Option[ObjectsCache], PreviewRead)
+pub type TieredPagerSource: send = PagerDirectory(Dir) | PagerBucket(std.object.Opener, u64, Option[
+    ObjectsCache]) | PreviewDirectory(Dir, PreviewRead) | PreviewBucket(std.object.Opener, u64,
+    Option[ObjectsCache], PreviewRead)
 
-pub type TieredPagerInput = PagerLocal(Dir, Option[PreviewRead]) | PagerObjects(std.object.Opener, u64, Option[ObjectsCache], Option[PreviewRead])
+pub type TieredPagerInput = PagerLocal(Dir, Option[PreviewRead]) | PagerObjects(std.object.Opener,
+    u64, Option[ObjectsCache], Option[PreviewRead])
 
 pub fn pager_preview(input: TieredPagerInput) -> Option[View[PreviewRead] in input] {
     match input {
@@ -59,7 +62,11 @@ pub type TieredPointDelivery: send {
 
 // PagerKick only wakes a pager blocked on its inbox so that it looks at the
 // writer slot (§13.3a); it carries nothing.
-pub type TieredPagerMessage: send = PagerRead(TieredPagerTarget, Sender[Result[Arc[format.TieredFrame], types.Failure]]) | PagerPoint(TieredPointDemand, Sender[Result[TieredPointDelivery, types.Failure]]) | PagerReserve(u64, Sender[Result[Arc[TieredReaderGrant], types.Failure]]) | PagerIndex(TieredIndexRequest, Sender[Result[Arc[Bytes], types.Failure]]) | PagerKick
+pub type TieredPagerMessage: send = PagerRead(TieredPagerTarget, Sender[Result[Arc[
+    format.TieredFrame], types.Failure]]) | PagerPoint(TieredPointDemand, Sender[Result[
+    TieredPointDelivery, types.Failure]]) | PagerReserve(u64, Sender[Result[Arc[TieredReaderGrant],
+    types.Failure]]) | PagerIndex(TieredIndexRequest, Sender[Result[Arc[Bytes], types.Failure]])
+    | PagerKick
 
 pub type TieredPagerStart: send {
     store: types.StoreKey,
@@ -91,24 +98,31 @@ pub type TieredPagerFunding {
 // Demands a store's open pager queues before a sender waits (§13.2).
 pub const TIERED_PAGER_QUEUE: u64 = 4
 
-pub fn pager_reader_grant(requests: Sender[TieredPagerMessage], pin_bytes: u64) -> Result[Arc[TieredReaderGrant], types.Failure] waits {
+pub fn pager_reader_grant(requests: Sender[TieredPagerMessage], pin_bytes: u64) -> Result[Arc[
+    TieredReaderGrant], types.Failure] waits {
     check_reader_pin_bytes(pin_bytes)?
-    let (answer, granted) = manifest.disk_allocation(fn() -> Result[(Sender[Result[Arc[TieredReaderGrant], types.Failure]], Receiver[Result[Arc[TieredReaderGrant], types.Failure]]), types.Failure] {
+    let (answer, granted) = manifest.disk_allocation(fn() -> Result[(Sender[Result[Arc[
+        TieredReaderGrant], types.Failure]], Receiver[Result[Arc[TieredReaderGrant],
+        types.Failure]]), types.Failure] {
         Ok(channel.new(1))
     })?
     channel.send(requests, PagerReserve(pin_bytes, take answer)) ?=> |_| Io(Closed)
     channel.receive(granted) ?=> |_| Io(Closed)
 }
 
-pub fn tiered_point_delivery(requests: Sender[TieredPagerMessage], take demand: TieredPointDemand) -> Result[TieredPointDelivery, types.Failure] waits {
-    let (answer, delivered) = manifest.disk_allocation(fn() -> Result[(Sender[Result[TieredPointDelivery, types.Failure]], Receiver[Result[TieredPointDelivery, types.Failure]]), types.Failure] {
+pub fn tiered_point_delivery(requests: Sender[TieredPagerMessage],
+    take demand: TieredPointDemand) -> Result[TieredPointDelivery, types.Failure] waits {
+    let (answer, delivered) = manifest.disk_allocation(fn() -> Result[(Sender[Result[
+        TieredPointDelivery, types.Failure]], Receiver[Result[TieredPointDelivery, types.Failure]]),
+        types.Failure] {
         Ok(channel.new(1))
     })?
     channel.send(requests, PagerPoint(take demand, take answer)) ?=> |_| Io(Closed)
     channel.receive(delivered) ?=> |_| Io(Closed)
 }
 
-pub fn tiered_point_continuation(frame: format.TieredFrame, key: Bytes, direction: TieredDirection, expected_level: Option[u8]) -> Result[Option[(format.TieredTarget, u8)], types.Failure] {
+pub fn tiered_point_continuation(frame: format.TieredFrame, key: Bytes, direction: TieredDirection,
+    expected_level: Option[u8]) -> Result[Option[(format.TieredTarget, u8)], types.Failure] {
     let TieredImage(page) = view frame.payload else {
         return Ok(None)
     }
@@ -116,7 +130,8 @@ pub fn tiered_point_continuation(frame: format.TieredFrame, key: Bytes, directio
     let height = std.page.level(image)
     if let Some(expected) = expected_level {
         if height != expected {
-            return Error(format.disk_fault(manifest.paged_pack_path(frame.identity.pack)?, frame.identity.offset, Malformed))
+            return Error(format.disk_fault(manifest.paged_pack_path(frame.identity.pack)?,
+                frame.identity.offset, Malformed))
         }
     }
     let Some(slot) = tiered_continuation_slot(page, key, direction) else {
@@ -129,7 +144,8 @@ pub fn tiered_point_continuation(frame: format.TieredFrame, key: Bytes, directio
 }
 
 // The child slot a demand descends to from a branch page.
-fn tiered_continuation_slot(page: Arc[std.page.Page], key: Bytes, direction: TieredDirection) -> Option[u64] {
+fn tiered_continuation_slot(page: Arc[std.page.Page], key: Bytes, direction: TieredDirection) ->
+    Option[u64] {
     let image = std.page.image_of(page)
     let Some(sought) = std.page.descend(image, key) else {
         return None
@@ -151,7 +167,8 @@ fn tiered_continuation_slot(page: Arc[std.page.Page], key: Bytes, direction: Tie
 // The leaves a scan's demand reads ahead when the pager's descent reads the
 // parent of the leaf it descends to (§13.3): the window beyond that leaf. A
 // frame above the leaves' parents, or a demand with no read-ahead, names none.
-pub fn tiered_descent_ahead(frame: format.TieredFrame, key: Bytes, direction: TieredDirection, ahead: TieredAhead) -> List[format.TieredTarget] {
+pub fn tiered_descent_ahead(frame: format.TieredFrame, key: Bytes, direction: TieredDirection,
+    ahead: TieredAhead) -> List[format.TieredTarget] {
     let Ahead(window, reverse) = ahead else {
         return list.new()
     }
@@ -203,7 +220,8 @@ pub fn tiered_cold_value(page: Arc[std.page.Page], slot: u64) -> Option[format.T
 }
 
 // A delivered leaf: its page when the frame is a level-0 PAGE.
-pub fn tiered_delivered_leaf(frame: format.TieredFrame) -> Option[View[Arc[std.page.Page]] in frame] {
+pub fn tiered_delivered_leaf(frame: format.TieredFrame) -> Option[View[Arc[
+    std.page.Page]] in frame] {
     let TieredImage(page) = view frame.payload else {
         return None
     }
@@ -215,7 +233,8 @@ pub fn tiered_delivered_leaf(frame: format.TieredFrame) -> Option[View[Arc[std.p
 
 // Adds a forward scan's later values, rows `from` on of a delivered leaf, to
 // `later` while their charges fit in `room`; false once one does not.
-pub fn tiered_later_values(page: Arc[std.page.Page], from: u64, mut room: u64, mut later: List[format.TieredTarget]) -> Result[bool, types.Failure] {
+pub fn tiered_later_values(page: Arc[std.page.Page], from: u64, mut room: u64, mut later: List[
+    format.TieredTarget]) -> Result[bool, types.Failure] {
     for slot in from .. std.page.count(std.page.image_of(page)) {
         let Some(take value) = tiered_cold_value(page, slot) else {
             continue
@@ -231,16 +250,21 @@ pub fn tiered_later_values(page: Arc[std.page.Page], from: u64, mut room: u64, m
     Ok(true)
 }
 
-pub fn tiered_pager_demand_target(demand: TieredPointDemand, edge: format.TieredTarget) -> Result[TieredPagerTarget, types.Failure] {
+pub fn tiered_pager_demand_target(demand: TieredPointDemand, edge: format.TieredTarget) -> Result[
+    TieredPagerTarget, types.Failure] {
     tiered_pager_target(demand.packs, demand.next_stamp, demand.deadline, demand.direction, edge)
 }
 
-fn tiered_pager_target(packs: std.omap.OMap[u64, pages.TieredPagerPack], next_stamp: u64, deadline: u64, direction: TieredDirection, edge: format.TieredTarget) -> Result[TieredPagerTarget, types.Failure] {
+fn tiered_pager_target(packs: std.omap.OMap[u64, pages.TieredPagerPack], next_stamp: u64,
+    deadline: u64, direction: TieredDirection, edge: format.TieredTarget) -> Result[
+    TieredPagerTarget, types.Failure] {
     let facts = format.tiered_frame_id(edge)
     let Some(pack) = std.omap.get(packs, facts.pack) else {
-        return Error(format.disk_fault(manifest.paged_pack_path(facts.pack)?, facts.offset, Dangling(facts.stamp)))
+        return Error(format.disk_fault(manifest.paged_pack_path(facts.pack)?, facts.offset,
+            Dangling(facts.stamp)))
     }
-    Ok(TieredPagerTarget(edge: clone(edge), direction: direction, inventory: pack.inventory, object: pack.object, next_stamp: next_stamp, deadline: deadline))
+    Ok(TieredPagerTarget(edge: clone(edge), direction: direction, inventory: pack.inventory,
+        object: pack.object, next_stamp: next_stamp, deadline: deadline))
 }
 
 pub fn share_page_requests(source: TieredPageSource) -> Option[Sender[TieredPagerMessage]] {

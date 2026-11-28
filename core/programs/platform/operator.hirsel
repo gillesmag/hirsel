@@ -37,7 +37,8 @@ pub fn reply_wire_bytes(body: Bytes) -> u64 {
 }
 
 // The byte budget for a connection's unsent frames can hold one maximum-size reply.
-pub const QUEUE_BYTES: u64 = REPLY_BYTES + ((REPLY_BYTES + PART_BYTES - 1u64) / PART_BYTES) * (FRAME_HEADER + PART_HEADER)
+pub const QUEUE_BYTES: u64 = REPLY_BYTES + ((REPLY_BYTES + PART_BYTES - 1u64) / PART_BYTES) *
+    (FRAME_HEADER + PART_HEADER)
 
 // A recorded group's tapes: each serving start writes `dir`/<recording ID in hex>.tape,
 // and its pin lasts `retention_s` seconds from the start.
@@ -91,11 +92,13 @@ pub type Recovery: codec + send {
     assembly: Option[Bytes],
 }
 
-pub type Input: codec + send = AttestedInput(Bytes) | PublicationInput(Bytes) | SourceInput(Bytes) | RecoveredInput(Recovery)
+pub type Input: codec + send = AttestedInput(Bytes) | PublicationInput(Bytes) | SourceInput(Bytes)
+    | RecoveredInput(Recovery)
 
 // What a Begin deploys: a Register's inputs, with a source carrying whether it asks for the
 // law gate (launch.md "The law gate"). Only a source can be gated, and a Register never is.
-pub type BeginInput: codec + send = AttestedBegin(Bytes) | PublicationBegin(Bytes) | SourceBegin(Bytes, bool)
+pub type BeginInput: codec + send = AttestedBegin(Bytes) | PublicationBegin(Bytes) | SourceBegin(
+    Bytes, bool)
 
 // A Begin input as the request deploys it, and whether its source asks for the law gate.
 pub fn begin_parts(input: BeginInput) -> (Input, bool) {
@@ -170,11 +173,17 @@ BeginAsk(Bytes, Precondition, BeginInput, List[String], List[String], bool)
 // Read the catalog StoreId. The connection remains open for the pinned exchange.
     | IdentifyAsk
 // Compare the StoreId on the host that executes the enclosed request.
-    | PinnedAsk(u64, u64, Bytes) | ObserveGroupAsk(String) | PlanAsk(Bytes) | WorkloadsAsk(Option[String]) | WorkloadAsk(String, Option[u64]) | EventsAsk(launcher.Group, Option[EventPosition]) | HistoricalAsk(String, Option[u64], u64) | RetireAsk(Bytes, Precondition)
+    | PinnedAsk(u64, u64, Bytes) | ObserveGroupAsk(String) | PlanAsk(Bytes) | WorkloadsAsk(Option[
+    String]) | WorkloadAsk(String, Option[u64]) | EventsAsk(launcher.Group, Option[EventPosition])
+    | HistoricalAsk(String, Option[u64], u64) | RetireAsk(Bytes, Precondition)
 
-pub type Health: codec + send = ServingHealth | StartingHealth | ColdHealth | FailedHealth | UnknownHealth
+pub type Health: codec + send = ServingHealth | StartingHealth | ColdHealth | FailedHealth
+    | UnknownHealth
 
-pub type OperationPhase: codec + send = InputOperationPhase | AdmissionOperationPhase | ConfirmOperationPhase | AssemblyOperationPhase | PrepareOperationPhase | PendingOperationPhase | UndecidedOperationPhase | DecisionOperationPhase | InstalledOperationPhase | FailedOperationPhase | RetiringOperationPhase | RetiredOperationPhase | OpeningOperationPhase
+pub type OperationPhase: codec + send = InputOperationPhase | AdmissionOperationPhase
+    | ConfirmOperationPhase | AssemblyOperationPhase | PrepareOperationPhase | PendingOperationPhase
+    | UndecidedOperationPhase | DecisionOperationPhase | InstalledOperationPhase
+    | FailedOperationPhase | RetiringOperationPhase | RetiredOperationPhase | OpeningOperationPhase
 
 pub type OperationObservation: codec + send {
     request: Bytes,
@@ -197,7 +206,8 @@ pub type EventPosition: codec + send {
     sequence: u64
 }
 
-pub type Lifecycle: codec + send = ReadyLifecycle | StoppedLifecycle | StartFailedLifecycle | InstalledLifecycle | OperationLifecycle(OperationPhase)
+pub type Lifecycle: codec + send = ReadyLifecycle | StoppedLifecycle | StartFailedLifecycle
+    | InstalledLifecycle | OperationLifecycle(OperationPhase)
 
 pub type RequestId: codec + send {
     first: u64,
@@ -229,7 +239,8 @@ pub type EventPage: codec + send {
 pub type Resolved: codec + send = Found(Bytes) | Gone
 
 // How a write pause is known in an Installed report.
-pub type Pause: codec + send = NotStarted | AwaitWrite | Measured(u64) | MeasurementLost | StartFailed(String)
+pub type Pause: codec + send = NotStarted | AwaitWrite | Measured(u64) | MeasurementLost
+    | StartFailed(String)
 
 // How NEW changes one entry, by code identity (launch.md "Deploy preview"): an entry OLD
 // lacks, one NEW lacks, or one both export whose `code.revision` differs or is equal.
@@ -259,7 +270,8 @@ pub fn no_triggers() -> runner.TriggerReport {
 }
 
 pub fn no_preview() -> Preview {
-    Preview(grants: launcher.no_grants(), entries: list.new(), triggers: no_triggers(), migration: None)
+    Preview(grants: launcher.no_grants(), entries: list.new(), triggers: no_triggers(),
+        migration: None)
 }
 
 // A deploy's timing and preview: fetch and assembly nanoseconds, the write pause, and the
@@ -275,11 +287,14 @@ pub type Report: codec + send {
 // 3 UnknownGroup, 4 Conflict, 5 Busy, 6 Full, 7 Invalid, 8 Unassembled, 9 Store,
 // 10 Uncompiled, 11 NotInstalledAfterRecovery, 12 Exhausted, 13 Red (a gated source whose
 // tests were not all green).
-pub type Class: codec + send = ProtocolClass | DeniedClass | UnknownRequestClass | UnknownGroupClass | ConflictClass | BusyClass | FullClass | InvalidClass | UnassembledClass | StoreClass | UncompiledClass | NotInstalledClass | ExhaustedClass | RedClass | UnknownActivationClass
+pub type Class: codec + send = ProtocolClass | DeniedClass | UnknownRequestClass | UnknownGroupClass
+    | ConflictClass | BusyClass | FullClass | InvalidClass | UnassembledClass | StoreClass
+    | UncompiledClass | NotInstalledClass | ExhaustedClass | RedClass | UnknownActivationClass
 
 // Which facts a decision has computed: the admission facts only (grants, approvals), or
 // every fact after prepare.
-pub type DecisionStage: codec + send = AdmissionStage | PreparedStage | CreationStage | RetirementStage
+pub type DecisionStage: codec + send = AdmissionStage | PreparedStage | CreationStage
+    | RetirementStage
 
 // R's Foreign and Exec lines and the exact display text, held only for an editor's request.
 pub type Approvals: codec + send {
@@ -335,7 +350,11 @@ pub fn shows_held(d: Decision) -> bool {
 // 7 Installed(v, assembly, report), 8 Failed(class, detail, report), 9 AwaitDecision(decision).
 // Installed and Failed are terminal. AwaitDecision holds no attempt: the request waits for
 // the operator's Decide on exactly that decision.
-pub type Phase: codec + send = AwaitInput(launcher.Attempt) | AdmittingPhase(launcher.Attempt) | AwaitConfirm(launcher.Attempt) | AssemblingPhase(launcher.Attempt) | PreparingPhase(launcher.Attempt) | PendingPhase(launcher.Attempt, u64) | UndecidedPhase(launcher.Attempt, u64, String) | InstalledPhase(u64, Bytes, Report) | FailedPhase(Class, String, Report) | AwaitDecision(Decision) | RetiringPhase | RetiredPhase | AwaitStorePhase(Report)
+pub type Phase: codec + send = AwaitInput(launcher.Attempt) | AdmittingPhase(launcher.Attempt)
+    | AwaitConfirm(launcher.Attempt) | AssemblingPhase(launcher.Attempt) | PreparingPhase(
+    launcher.Attempt) | PendingPhase(launcher.Attempt, u64) | UndecidedPhase(launcher.Attempt, u64,
+    String) | InstalledPhase(u64, Bytes, Report) | FailedPhase(Class, String, Report)
+    | AwaitDecision(Decision) | RetiringPhase | RetiredPhase | AwaitStorePhase(Report)
 
 // One host reply. Tags: 0 State, 1 Need, 2 Display, 3 Pin, 4 Error, 5 GroupInfo, 6 Part,
 // 7 Backup, 8 BackupOffline.
@@ -345,7 +364,8 @@ StateAnswer(Bytes, launcher.Group, Input, Phase)
 // Need(D, A, keys, last): one part of the verifier's missing set.
     | NeedAnswer(Bytes, launcher.Attempt, List[launcher.Wanted], bool)
 // Display(D, A, R, text): the exact Foreign and Exec text to confirm for verified R.
-    | DisplayAnswer(Bytes, launcher.Attempt, Bytes, String) | PinAnswer(Resolved) | ErrorAnswer(Class, String) | GroupAnswer(launcher.Group)
+    | DisplayAnswer(Bytes, launcher.Attempt, Bytes, String) | PinAnswer(Resolved) | ErrorAnswer(
+    Class, String) | GroupAnswer(launcher.Group)
 // Part(total, offset, bytes): one in-order chunk of an encoded reply larger than a frame.
     | PartAnswer(u64, u64, Bytes)
 // Backup(group, store_hi, store_lo, head, export_name): a live place copied its backup image
@@ -353,7 +373,9 @@ StateAnswer(Bytes, launcher.Group, Input, Phase)
     | BackupAnswer(launcher.Group, u64, u64, u64, String)
 // BackupOffline(store_path): the registered group has no running serving place; the CLI backs
 // up `store_path` offline.
-    | BackupOfflineAnswer(String) | CatalogAnswer(u64, u64) | PreconditionAnswer(Precondition) | PlanAnswer(DeployPlan, Bytes) | WorkloadsAnswer(List[Workload], Option[String]) | WorkloadAnswer(Workload) | EventsAnswer(EventPage) | HistoricalAnswer(Precondition, Bytes)
+    | BackupOfflineAnswer(String) | CatalogAnswer(u64, u64) | PreconditionAnswer(Precondition)
+    | PlanAnswer(DeployPlan, Bytes) | WorkloadsAnswer(List[Workload], Option[String])
+    | WorkloadAnswer(Workload) | EventsAnswer(EventPage) | HistoricalAnswer(Precondition, Bytes)
 
 pub fn terminal(p: Phase) -> bool {
     match p {
@@ -430,7 +452,8 @@ pub fn send_frame(mut output: WriteHalf, body: Bytes, until: Until) -> bool wait
 
 // Open one operator exchange and read its first answer. Source Begin carries its whole
 // input, so a complete admission keeps running after this connection closes.
-pub fn exchange(n: Net, root: String, path: String, ask: Ask, until: Until) -> Option[Answer] waits {
+pub fn exchange(n: Net, root: String, path: String, ask: Ask, until: Until) -> Option[
+    Answer] waits {
     let Ok(take socket) = host.connect_unix(n, root, path, until) else {
         return None
     }

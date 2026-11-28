@@ -17,7 +17,8 @@ pub type PoolBounds: key {
 pub fn pool_bounds(units: u64, rooms: u64, sessions: u64, session: peer.PeerLimits) -> PoolBounds {
     let by_rooms = int.saturating_mul(rooms, 65535u64)
     let by_units = int.saturating_mul(units, sessions)
-    PoolBounds(rooms: rooms, seats: order.min(by_rooms, by_units), sessions: sessions, publications: int.widen(session.sections), downs: int.widen(session.down_tracks))
+    PoolBounds(rooms: rooms, seats: order.min(by_rooms, by_units), sessions: sessions,
+        publications: int.widen(session.sections), downs: int.widen(session.down_tracks))
 }
 
 /// What `reserve_pool` allocates: every pool-wide row list at its bound. A seat has at
@@ -84,8 +85,10 @@ pub fn room_replicated(limits: RoomLimits) -> u64 {
     let ids: u64 = int.widen(limits.ids)
     let participants: u64 = int.widen(limits.participants)
     let rows = participants * int.widen(limits.publications)
-    let publication = cost_seq(bytes[Encoding], ENCODINGS_MAX) + rtp.red.ring_heap(rtp.red.MAX_DISTANCE)
-    cost_seq(bytes[u64], ids) + cost_seq(bytes[Option[u64]], ids) + cost_seq(bytes[u64], TOP) + rows * publication
+    let publication = cost_seq(bytes[Encoding], ENCODINGS_MAX) + rtp.red.ring_heap(
+        rtp.red.MAX_DISTANCE)
+    cost_seq(bytes[u64], ids) + cost_seq(bytes[Option[u64]], ids) + cost_seq(bytes[u64], TOP) +
+        rows * publication
 }
 
 /// What one admitted participant adds on its home unit beyond its session's heap
@@ -95,7 +98,8 @@ pub fn room_replicated(limits: RoomLimits) -> u64 {
 pub fn member_bytes(limits: RoomLimits, session: peer.PeerLimits) -> u64 {
     let n = session.rtx_bytes / RING_SLOT
     let slots = int.saturating_mul(n, cost_seq(1, RING_SLOT))
-    let rtx_ring = int.saturating_add(int.saturating_add(saturated(charge.seq(bytes[Bytes], n)), slots), saturated(charge.seq(bytes[u64], n)))
+    let rtx_ring = int.saturating_add(int.saturating_add(saturated(charge.seq(bytes[Bytes], n)),
+        slots), saturated(charge.seq(bytes[u64], n)))
     int.saturating_mul(int.widen(limits.publications), rtx_ring)
 }
 

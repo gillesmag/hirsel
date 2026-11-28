@@ -24,16 +24,19 @@ type Credential: codec {
     backed_up: bool
 }
 
-pub fn begin_registration(mut tx: store.Tx, t: Tables, rp: RelyingParty, proof: Proof, seed: ChallengeSeed, ttl_ms: u64) -> Result[Challenge, Error] {
+pub fn begin_registration(mut tx: store.Tx, t: Tables, rp: RelyingParty, proof: Proof,
+    seed: ChallengeSeed, ttl_ms: u64) -> Result[Challenge, Error] {
     let handle = subject(proof)
     if list.len(handle) > 64 {
         return Error(Rejected)
     }
     let generation = credential_generation(tx, t, rp.rp_id, handle)?
-    open_challenge(mut tx, t, seed, Enroll(clone(rp.rp_id), clone(rp.origin.text), clone(handle), generation), ttl_ms)
+    open_challenge(mut tx, t, seed, Enroll(clone(rp.rp_id), clone(rp.origin.text), clone(handle),
+        generation), ttl_ms)
 }
 
-pub fn begin_assertion(mut tx: store.Tx, t: Tables, rp: RelyingParty, seed: ChallengeSeed, ttl_ms: u64) -> Result[Challenge, Error] {
+pub fn begin_assertion(mut tx: store.Tx, t: Tables, rp: RelyingParty, seed: ChallengeSeed,
+    ttl_ms: u64) -> Result[Challenge, Error] {
     open_challenge(mut tx, t, seed, Assert(clone(rp.rp_id), clone(rp.origin.text)), ttl_ms)
 }
 
@@ -47,7 +50,8 @@ type ClientData {
 
 fn client_fields(s: String, mut cursor: std.json.Cursor) -> Result[ClientData, std.json.Error] {
     let seed = ClientData(kind: "", challenge: "", origin: "", cross: false, names: std.set.new())
-    std.json.record_of(s, mut cursor, take seed, fn(k: String, txt: String, mut v: std.json.Cursor, mut data: ClientData) -> Result[(), std.json.Error] {
+    std.json.record_of(s, mut cursor, take seed, fn(k: String, txt: String, mut v: std.json.Cursor,
+        mut data: ClientData) -> Result[(), std.json.Error] {
         if !std.set.insert(mut data.names, clone(k)) || k == "topOrigin" {
             return Error(Syntax(0))
         }
@@ -104,7 +108,8 @@ fn credential_id(rp_id: String, raw: Bytes) -> Result[String, Error] {
     Ok(take text)
 }
 
-pub fn finish_registration(mut tx: store.Tx, t: Tables, state: String, browser: String, proof: Proof, raw_id: Bytes, client_data: Bytes, attestation: Bytes) -> Result[(), Error] {
+pub fn finish_registration(mut tx: store.Tx, t: Tables, state: String, browser: String,
+    proof: Proof, raw_id: Bytes, client_data: Bytes, attestation: Bytes) -> Result[(), Error] {
     let row = pending(mut tx, t, state, browser)?
     let Enroll(rp_id, origin, handle, generation) = view row.purpose else {
         return Error(Rejected)
@@ -130,12 +135,15 @@ pub fn finish_registration(mut tx: store.Tx, t: Tables, state: String, browser: 
     if generation != credential_generation(tx, t, rp_id, handle)? {
         return Error(Rejected)
     }
-    let record = Credential(handle: clone(handle), generation: generation, key: cose(data, mut at)?, count: list.word_be(data, 33), eligible: f & 8 != 0, backed_up: f & 16 != 0)
+    let record = Credential(handle: clone(handle), generation: generation, key: cose(data, mut at)?,
+        count: list.word_be(data, 33), eligible: f & 8 != 0, backed_up: f & 16 != 0)
     store.put(mut tx, t.credentials, id, record) ?=> |_| Unavailable
     consume(mut tx, t, state)
 }
 
-pub fn finish_assertion(mut tx: store.Tx, t: Tables, state: String, browser: String, raw_id: Bytes, user_handle: Bytes, client_data: Bytes, authenticator_data: Bytes, signature: Bytes) -> Result[Bytes, Error] {
+pub fn finish_assertion(mut tx: store.Tx, t: Tables, state: String, browser: String, raw_id: Bytes,
+    user_handle: Bytes, client_data: Bytes, authenticator_data: Bytes, signature: Bytes) -> Result[
+    Bytes, Error] {
     let row = pending(mut tx, t, state, browser)?
     let Assert(rp_id, origin) = view row.purpose else {
         return Error(Rejected)
@@ -150,7 +158,8 @@ pub fn finish_assertion(mut tx: store.Tx, t: Tables, state: String, browser: Str
     let Some(take saved) = take found else {
         return Error(Rejected)
     }
-    if user_handle != saved.handle || saved.generation != credential_generation(tx, t, rp_id, saved.handle)? || (f & 8 != 0) != saved.eligible {
+    if user_handle != saved.handle || saved.generation != credential_generation(tx, t, rp_id,
+        saved.handle)? || (f & 8 != 0) != saved.eligible {
         return Error(Rejected)
     }
     let hash = std.sha256.hash(client_data)
@@ -174,7 +183,8 @@ pub fn finish_assertion(mut tx: store.Tx, t: Tables, state: String, browser: Str
     Ok(clone(record.handle))
 }
 
-fn credential_generation(tx: store.Tx, t: Tables, rp_id: String, handle: Bytes) -> Result[u64, Error] {
+fn credential_generation(tx: store.Tx, t: Tables, rp_id: String, handle: Bytes) -> Result[u64,
+    Error] {
     let name = credential_id(rp_id, handle)?
     match store.fetch(tx, t.generations, name) ?=> |_| Unavailable {
         Some(value) => Ok(value),
@@ -184,7 +194,8 @@ fn credential_generation(tx: store.Tx, t: Tables, rp_id: String, handle: Bytes) 
 
 /// Call only after independent recovery authorization. Invalidates all of the
 /// handle's keys and any outstanding enrollment for this relying party.
-pub fn recover_credentials(mut tx: store.Tx, t: Tables, rp: RelyingParty, handle: Bytes) -> Result[(), Error] {
+pub fn recover_credentials(mut tx: store.Tx, t: Tables, rp: RelyingParty, handle: Bytes) -> Result[
+    (), Error] {
     let name = credential_id(rp.rp_id, handle)?
     let generation = credential_generation(tx, t, rp.rp_id, handle)?
     let Some(next) = int.checked_add(generation, 1u64) else {
@@ -194,7 +205,8 @@ pub fn recover_credentials(mut tx: store.Tx, t: Tables, rp: RelyingParty, handle
     Ok(())
 }
 
-pub fn remove_credential(mut tx: store.Tx, t: Tables, rp: RelyingParty, proof: Proof, raw_id: Bytes) -> Result[(), Error] {
+pub fn remove_credential(mut tx: store.Tx, t: Tables, rp: RelyingParty, proof: Proof,
+    raw_id: Bytes) -> Result[(), Error] {
     let id = credential_id(rp.rp_id, raw_id)?
     let found = store.fetch(tx, t.credentials, id) ?=> |_| Unavailable
     let Some(saved) = view found else {

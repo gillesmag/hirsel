@@ -1,11 +1,13 @@
-fn law_describe_ticket(mut db: store.Db, outcome: store.Outcome[(), store.Error]) -> Result[(), store.Error] waits {
+fn law_describe_ticket(mut db: store.Db, outcome: store.Outcome[(), store.Error]) -> Result[(),
+    store.Error] waits {
     if let Committed(done) = outcome {
         return store.durable(mut db, done.ticket)
     }
     fail("describe fixture did not commit")
 }
 
-fn law_describe_matches_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mask_appends: bool) -> Result[(), store.Error] waits {
+fn law_describe_matches_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mask_appends: bool) ->
+    Result[(), store.Error] waits {
     let options = result.unwrap(store.sized(Directory, 268435456))
     let mut db = store.open(tasks, d, c, r, options)?
     let mut schema = store.declare(db, Migrate)?
@@ -23,7 +25,8 @@ fn law_describe_matches_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mask_app
     let cut = store.snapshot(db)
     let (child, forked) = store.fork(mut db, "child", cut)?
     store.durable(mut db, forked)?
-    let child_write = store.run_on(mut db, child, None, items, fn(mut tx, t) -> Result[(), store.Error] {
+    let child_write = store.run_on(mut db, child, None, items, fn(mut tx, t) -> Result[(),
+        store.Error] {
         store.put(mut tx, t, 3u64, 33u64)
     })?
     law_describe_ticket(mut db, child_write)?
@@ -36,7 +39,8 @@ fn law_describe_matches_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mask_app
         })?
         law_describe_ticket(mut db, first)?
     }
-    let changed = store.run(mut db, None, (items, single, history, mask_appends), fn(mut tx, env) -> Result[(), store.Error] {
+    let changed = store.run(mut db, None, (items, single, history, mask_appends), fn(mut tx, env) ->
+        Result[(), store.Error] {
         store.put(mut tx, env.0, 1u64, 111u64)?
         let _ = store.delete(mut tx, env.0, 2u64)?
         store.cell_set(mut tx, env.1, 7u64)?
@@ -70,7 +74,8 @@ fn law_describe_matches_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mask_app
     store.close(take db)?
     let prepared = store.prepare(d, c, Describe)?
     let observed: core.Cell[List[(u32, u64, u64)]] = cell.new(list.new())
-    let described = store.describe_capture(take prepared, scoped fn(fact: store.DescribeLine) -> Result[(), store.Error] {
+    let described = store.describe_capture(take prepared, scoped fn(fact: store.DescribeLine) ->
+        Result[(), store.Error] {
         if let DescribeCollection(row) = fact {
             cell.with(observed, (row.id, row.rows, row.charge), fn(mut rows, take found) {
                 list.push(mut rows, found)
@@ -98,7 +103,8 @@ fn law_describe_matches_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mask_app
 }
 
 @test
-fn describe_matches_open(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Error] waits {
+fn describe_matches_open(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    store.Error] waits {
     let mut name = string.with_capacity(64)
     string.push(mut name, "capture-a-")
     let a = result.unwrap(host.mkdtemp(d, mut name))
@@ -112,7 +118,8 @@ fn describe_matches_open(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
 // T13: persisted scrub-round history appears in `hirsel store stats` with the
 // exact operator receipt line `last complete round: versions a..b, N bytes, E errors`.
 @test
-fn stats_prints_persisted_scrub_round(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Error] waits {
+fn stats_prints_persisted_scrub_round(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    store.Error] waits {
     let mut name = string.with_capacity(64)
     string.push(mut name, "scrub-stats-")
     let dir = result.unwrap(host.mkdtemp(d, mut name))
@@ -130,7 +137,8 @@ fn stats_prints_persisted_scrub_round(d: Dir, c: Clock, r: Random, tasks: Tasks)
     })?
     law_describe_ticket(mut db, wrote)?
     let _ = store.checkpoint(mut db)?
-    let cfg = store.ScrubConfig(target_ms: 10000u64, max_rate_bps: 1000000u64, slice_bytes: 65536u64, min_rate_bps: 100000u64)
+    let cfg = store.ScrubConfig(target_ms: 10000u64, max_rate_bps: 1000000u64,
+        slice_bytes: 65536u64, min_rate_bps: 100000u64)
     let mut pacer = store.begin_scrub_pacer(db, cfg, 1000u64)?
     let mut now = 1000u64
     let mut completed_round: Option[store.ScrubRound] = None
@@ -148,9 +156,11 @@ fn stats_prints_persisted_scrub_round(d: Dir, c: Clock, r: Random, tasks: Tasks)
     store.close(take db)?
     let prepared = store.prepare(dir, c, Describe)?
     let rendered: core.Cell[Option[String]] = cell.new(None)
-    let _ = store.describe_capture(take prepared, scoped fn(fact: store.DescribeLine) -> Result[(), store.Error] {
+    let _ = store.describe_capture(take prepared, scoped fn(fact: store.DescribeLine) -> Result[(),
+        store.Error] {
         if let DescribeScrubRound(found) = fact {
-            cell.with(rendered, format_scrub_round(found), fn(mut slot: Option[String], take line: String) {
+            cell.with(rendered, format_scrub_round(found), fn(mut slot: Option[String],
+                take line: String) {
                 slot = Some(take line)
             })
         }
@@ -172,7 +182,8 @@ fn stats_prints_persisted_scrub_round(d: Dir, c: Clock, r: Random, tasks: Tasks)
 // The adoption receipt is operator input. A parent at the selected version has
 // the right rows and release, but no fresh-child provenance in its manifest.
 @test
-fn test_la9_adoption_checks_restore_origin(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Error] waits {
+fn test_la9_adoption_checks_restore_origin(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    store.Error] waits {
     let mut src_name = string.with_capacity(64)
     string.push(mut src_name, "la9-")
     let src = result.unwrap(host.mkdtemp(d, mut src_name))

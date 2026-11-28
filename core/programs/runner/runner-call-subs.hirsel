@@ -33,7 +33,9 @@ fn keyed(take outcomes: List[runner.Done]) -> List[runner.KeyedDone] {
 
 fn projected(take f: runner.Frame) -> runner.Down {
     match take f {
-        Batch(v, take complete, take groups, take outcomes) => Batched(runner.KeyedBatch(version: v, complete: take complete, rows: runner.publication_rows(take groups), outcomes: keyed(take outcomes))),
+        Batch(v, take complete, take groups, take outcomes) => Batched(runner.KeyedBatch(version: v,
+            complete: take complete, rows: runner.publication_rows(take groups), outcomes: keyed(
+            take outcomes))),
         Ended(sub, take o) => Ended(sub, take o),
         Reset(v, take outcomes) => KeyedReset(v, keyed(take outcomes)),
         _ => fail("calls: unexpected wire frame"),
@@ -50,7 +52,8 @@ fn down(cn: Conn) -> runner.Down waits {
     }
     match take got {
         Ok(take d) => take d,
-        Error(_) => Batched(runner.KeyedBatch(version: NEVER, complete: list.new(), rows: list.new(), outcomes: list.new())),
+        Error(_) => Batched(runner.KeyedBatch(version: NEVER, complete: list.new(),
+            rows: list.new(), outcomes: list.new())),
     }
 }
 
@@ -69,7 +72,8 @@ fn subscribe(cn: Conn, sub: u32, take key: Bytes) -> () waits {
     let mut arg: Bytes = list.new()
     result.unwrap(std.codec.encode(ca, 0u32, mut arg))
     match cn {
-        Socket(wire, _, _) => wire_client.send_frame(wire, Subscribe(sub, wire_client.slot(client_keys(), key), take arg, None)),
+        Socket(wire, _, _) => wire_client.send_frame(wire, Subscribe(sub, wire_client.slot(
+            client_keys(), key), take arg, None)),
         Held(owner) => runner.fixture_subscribe(owner, sub, take key, take arg),
     }
 }
@@ -83,19 +87,22 @@ fn unsubscribe(cn: Conn, sub: u32) -> () waits {
 
 // A content Batch at `version`: `complete` as given, no outcome, and exactly sub's rows for
 // `keys`, in order.
-fn content(d: runner.Down, version: u64, complete: Option[u32], sub: u32, want_keys: List[u8]) -> bool {
+fn content(d: runner.Down, version: u64, complete: Option[u32], sub: u32, want_keys: List[u8]) ->
+    bool {
     match d {
         Batched(b) => {
             let completes = match complete {
                 Some(c) => list.len(b.complete) == 1u64 && b.complete[0] == c,
                 None => list.len(b.complete) == 0u64,
             }
-            if b.version != version || !completes || list.len(b.outcomes) != 0u64 || list.len(b.rows) != list.len(want_keys) {
+            if b.version != version || !completes || list.len(b.outcomes) != 0u64 || list.len(
+                b.rows) != list.len(want_keys) {
                 return false
             }
             let mut i = 0u64
             while i < list.len(want_keys) {
-                if b.rows[i].sub != sub || b.rows[i].key != data_key(want_keys[i]) || b.rows[i].value != Some(data_value(want_keys[i])) {
+                if b.rows[i].sub != sub || b.rows[i].key != data_key(want_keys[i]) ||
+                    b.rows[i].value != Some(data_value(want_keys[i])) {
                     return false
                 }
                 i += 1u64
@@ -124,17 +131,22 @@ fn drive_subs_wired(take d: Drive) -> () waits {
     ask(s0, d.clock, 0u64, 0u64, k_write(), u64_arg(10u64), LATER)
     want(written(frame(s0), 3u64), "wired: write(10) at 3")
     subscribe(s0, 1u32, k_everything())
-    want(content(down(s0), 3u64, Some(1u32), 1u32, keys(10u8, 1u8)), "wired: Subscribe 1 is one Batch at 3 naming it (L17)")
+    want(content(down(s0), 3u64, Some(1u32), 1u32, keys(10u8, 1u8)),
+        "wired: Subscribe 1 is one Batch at 3 naming it (L17)")
     ask(s0, d.clock, 0u64, 1u64, k_write(), u64_arg(20u64), LATER)
     want(match down(s0) {
-        Batched(b) => b.version == 5u64 && list.len(b.complete) == 0u64 && list.len(b.rows) == 1u64 && b.rows[0].sub == 1u32 && b.rows[0].key == data_key(20u8) && b.rows[0].value == Some(data_value(20u8)) && list.len(b.outcomes) == 1u64 && b.outcomes[0].stream == sid(0u64) && b.outcomes[0].p == 1u64 && ok_value(b.outcomes[0].outcome) == Some(5u64),
+        Batched(b) => b.version == 5u64 && list.len(b.complete) == 0u64 && list.len(b.rows) ==
+            1u64 && b.rows[0].sub == 1u32 && b.rows[0].key == data_key(20u8) && b.rows[0].value ==
+            Some(data_value(20u8)) && list.len(b.outcomes) == 1u64 && b.outcomes[0].stream == sid(
+            0u64) && b.outcomes[0].p == 1u64 && ok_value(b.outcomes[0].outcome) == Some(5u64),
         _ => false,
     }, "wired: row 20 and the outcome are in the same Batch at 5")
     unsubscribe(s0, 1u32)
     ask(s0, d.clock, 0u64, 2u64, k_write(), u64_arg(30u64), LATER)
     want(written(frame(s0), 7u64), "wired: write(30) at 7, with no row after Unsubscribe 1")
     subscribe(s0, 2u32, k_everything())
-    want(content(down(s0), 7u64, Some(2u32), 2u32, keys(10u8, 3u8)), "wired: Subscribe 2 is one Batch at 7 naming it")
+    want(content(down(s0), 7u64, Some(2u32), 2u32, keys(10u8, 3u8)),
+        "wired: Subscribe 2 is one Batch at 7 naming it")
     subscribe(s0, 3u32, k_write())
     want(match down(s0) {
         Ended(sub, o) => sub == 3u32 && is(o, Refused(NoEntry)),
@@ -180,7 +192,8 @@ fn cache() -> Cache {
 fn apply(mut c: Cache, take d: runner.Down) {
     match take d {
         Batched(take x) => {
-            let runner.KeyedBatch(version: version, complete: complete, rows: take rows, outcomes: _) = take x
+            let runner.KeyedBatch(version: version, complete: complete, rows: take rows,
+                outcomes: _) = take x
             want(version != NEVER, "repair: A's channel closed")
             let replaces = list.len(complete) == 1u64 && complete[0] == 1u32
             want(replaces || list.len(complete) == 0u64, "repair: A's complete names only sub 1")
@@ -228,7 +241,8 @@ fn wrote(b: Conn, clock: Clock, i: u64) -> () waits {
     ask(b, clock, 0u64, i, k_write(), u64_arg(i), LATER)
     let v = 3u64 + 2u64 * i
     want(match down(b) {
-        Batched(x) => x.version == v && list.len(x.rows) == 1u64 && list.len(x.outcomes) == 1u64 && x.outcomes[0].p == i && ok_value(x.outcomes[0].outcome) == Some(v),
+        Batched(x) => x.version == v && list.len(x.rows) == 1u64 && list.len(x.outcomes) == 1u64 &&
+            x.outcomes[0].p == i && ok_value(x.outcomes[0].outcome) == Some(v),
         _ => false,
     }, "never_blocks: B's row and outcome arrive in their round while A is full")
 }
@@ -259,7 +273,8 @@ fn drive_publisher_never_blocks(take d: Drive) -> () waits {
     let b = conn(d, 1u64)
     subscribe(a, 1u32, k_everything())
     subscribe(b, 1u32, k_everything())
-    want(content(down(b), 1u64, Some(1u32), 1u32, list.new()), "never_blocks: B's empty initial Batch at 1")
+    want(content(down(b), 1u64, Some(1u32), 1u32, list.new()),
+        "never_blocks: B's empty initial Batch at 1")
     stall(b, d.clock, 0u64)
     let mut c = cache()
     let mut n = STALL_WRITES
@@ -291,7 +306,8 @@ fn drive_repair_delivered(take d: Drive) -> () waits {
     let b = conn(d, 1u64)
     subscribe(a, 1u32, k_everything())
     subscribe(b, 1u32, k_everything())
-    want(content(down(b), 1u64, Some(1u32), 1u32, list.new()), "repair: B's empty initial Batch at 1")
+    want(content(down(b), 1u64, Some(1u32), 1u32, list.new()),
+        "repair: B's empty initial Batch at 1")
     let mut c = cache()
     stall(b, d.clock, 0u64)
     quiet_repair(a, mut c, STALL_WRITES)
@@ -361,7 +377,8 @@ type Image {
 fn follow(mut i: Image, take d: runner.Down, who: String) {
     match take d {
         Batched(take x) => {
-            let runner.KeyedBatch(version: version, complete: complete, rows: take rows, outcomes: _) = take x
+            let runner.KeyedBatch(version: version, complete: complete, rows: take rows,
+                outcomes: _) = take x
             want(version != NEVER, clone(who))
             if list.len(complete) != 0u64 {
                 want(list.len(complete) == 1u64 && complete[0] == 1u32, clone(who))
@@ -386,7 +403,8 @@ fn follow(mut i: Image, take d: runner.Down, who: String) {
 
 // Follow `cn` until its image is at `version` with at least `completes` completes, then
 // check it holds exactly `ks`, each with write(k)'s value.
-fn image_at(cn: Conn, mut i: Image, version: u64, completes: u64, ks: List[u64], take who: String) -> () waits {
+fn image_at(cn: Conn, mut i: Image, version: u64, completes: u64, ks: List[u64],
+    take who: String) -> () waits {
     while i.at != version || i.completes < completes {
         follow(mut i, down(cn), clone(who))
     }
@@ -424,12 +442,16 @@ fn drive_query_as_caller(take d: Drive) -> () waits {
     subscribe(b, 1u32, k_mine())
     let mut ia = Image(rows: map.new(), at: 0u64, completes: 0u64)
     let mut ib = Image(rows: map.new(), at: 0u64, completes: 0u64)
-    image_at(a, mut ia, 3u64, 1u64, key_list(Some(1u64), None), string.from("query_as: A's initial image is {1} at 3"))
-    image_at(b, mut ib, 3u64, 1u64, list.new(), string.from("query_as: B's initial image is empty at 3"))
+    image_at(a, mut ia, 3u64, 1u64, key_list(Some(1u64), None), string.from(
+        "query_as: A's initial image is {1} at 3"))
+    image_at(b, mut ib, 3u64, 1u64, list.new(), string.from(
+        "query_as: B's initial image is empty at 3"))
     put_at(w, d.clock, 1u64, 0u64)
     put_at(w, d.clock, 2u64, 3u64)
-    image_at(a, mut ia, 7u64, 1u64, key_list(Some(1u64), Some(3u64)), string.from("query_as: A's image after the rerun is {1, 3} at 7"))
-    image_at(b, mut ib, 7u64, 1u64, key_list(Some(3u64), None), string.from("query_as: B's image after the rerun is {3} at 7"))
+    image_at(a, mut ia, 7u64, 1u64, key_list(Some(1u64), Some(3u64)), string.from(
+        "query_as: A's image after the rerun is {1, 3} at 7"))
+    image_at(b, mut ib, 7u64, 1u64, key_list(Some(3u64), None), string.from(
+        "query_as: B's image after the rerun is {3} at 7"))
     let mut shared: List[u64] = list.new()
     for p in 3u64 .. 3u64 + STALL_WRITES {
         let k = 97u64 + p
@@ -443,8 +465,10 @@ fn drive_query_as_caller(take d: Drive) -> () waits {
         list.push(mut own_a, k)
         list.push(mut own_b, k)
     }
-    image_at(a, mut ia, last, 2u64, own_a, string.from("query_as: A's repaired image holds key 1 and the stall"))
-    image_at(b, mut ib, last, 2u64, own_b, string.from("query_as: B's repaired image holds the stall without key 1"))
+    image_at(a, mut ia, last, 2u64, own_a, string.from(
+        "query_as: A's repaired image holds key 1 and the stall"))
+    image_at(b, mut ib, last, 2u64, own_b, string.from(
+        "query_as: B's repaired image holds the stall without key 1"))
     hang(take a)
     hang(take b)
     hang(take w)

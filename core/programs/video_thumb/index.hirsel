@@ -1,4 +1,8 @@
-pub type Error = Probe(media_container.probe.Error) | Mp4(media_container.mp4.VodError) | Edit(media_container.mp4.ClipError) | Webm(media_container.webm.ProbeError) | Avc(h264.Error) | Av1(av1.Av1Error) | Yuv(video_yuv.YuvError) | Image(image_core.image.Error) | Pipeline(image_pipeline.pipeline.PipelineError) | Limit | Unsupported | BadPacket | NoKeyframe | BadLayout
+pub type Error = Probe(media_container.probe.Error) | Mp4(media_container.mp4.VodError) | Edit(
+    media_container.mp4.ClipError) | Webm(media_container.webm.ProbeError) | Avc(h264.Error) | Av1(
+    av1.Av1Error) | Yuv(video_yuv.YuvError) | Image(image_core.image.Error) | Pipeline(
+    image_pipeline.pipeline.PipelineError) | Limit | Unsupported | BadPacket | NoKeyframe
+    | BadLayout
 
 type Codec = H264 | Av1Codec
 
@@ -60,16 +64,19 @@ fn compare_keys(a: Key, b: Key) -> Order {
     }
 }
 
-fn make_index(size: image_core.image.Size, matrix: video_yuv.Matrix, orientation: u8, codec: Codec, take config: Bytes, take entries: List[Key]) -> Result[Index, Error] {
+fn make_index(size: image_core.image.Size, matrix: video_yuv.Matrix, orientation: u8, codec: Codec,
+    take config: Bytes, take entries: List[Key]) -> Result[Index, Error] {
     let mut keys = take entries
     if list.len(keys) == 0 {
         return Error(NoKeyframe)
     }
     list.sort_stable(mut keys, compare_keys)
-    Ok(Index(size: size, matrix: matrix, orientation: orientation, codec: codec, config: take config, keys: take keys))
+    Ok(Index(size: size, matrix: matrix, orientation: orientation, codec: codec,
+        config: take config, keys: take keys))
 }
 
-fn video_matrix(height: u32, colour: Option[media_container.track.Colour]) -> Result[video_yuv.Matrix, Error] {
+fn video_matrix(height: u32, colour: Option[media_container.track.Colour]) -> Result[
+    video_yuv.Matrix, Error] {
     if let Some(c) = colour {
         if c.full_range == Some(true) || c.transfer == 16 || c.transfer == 18 {
             return Error(Unsupported)
@@ -144,8 +151,10 @@ fn mp4_index(vod: media_container.mp4.Vod, max_samples: u64) -> Result[Index, Er
             _ => return Error(Unsupported),
         }
         let mut keys: List[Key] = list.new()
-        match media_container.mp4.vod_sync_samples(vod, i, max_samples, scoped fn(time: u64, sample: media_container.mp4.VodSample) {
-            list.push(mut keys, Key(time_ms: time, location: Mp4Sample(sample.offset, int.widen(sample.size))))
+        match media_container.mp4.vod_sync_samples(vod, i, max_samples, scoped fn(time: u64,
+            sample: media_container.mp4.VodSample) {
+            list.push(mut keys, Key(time_ms: time, location: Mp4Sample(sample.offset, int.widen(
+                sample.size))))
         }) {
             Ok(()) => {},
             Error(e) => return Error(Edit(e)),
@@ -160,7 +169,8 @@ fn webm_index(vod: media_container.webm.WebmProbe, max_cues: u64) -> Result[Inde
     let scale = media_container.webm.probe_info(vod).timestamp_scale
     for i in 0u64 .. media_container.webm.probe_tracks(vod) {
         let mut selected: Option[(u64, image_core.image.Size, Codec, Bytes)] = None
-        webm_result(media_container.webm.probe_track(vod, i, scoped fn(info: media_container.webm.TrackInfo, codec: Bytes, config: Bytes) {
+        webm_result(media_container.webm.probe_track(vod, i, scoped fn(
+            info: media_container.webm.TrackInfo, codec: Bytes, config: Bytes) {
             if let Video(width: width, height: height, ..) = info.kind {
                 if info.codec_delay == 0 {
                     let narrow_width: Option[u32] = int.try_narrow(width)
@@ -172,7 +182,8 @@ fn webm_index(vod: media_container.webm.WebmProbe, max_cues: u64) -> Result[Inde
                             } else {
                                 H264
                             }
-                            selected = Some((info.number, image_core.image.Size(width: w, height: h), kind, owned_bytes(config)))
+                            selected = Some((info.number, image_core.image.Size(width: w,
+                                height: h), kind, owned_bytes(config)))
                         }
                     }
                 }
@@ -195,7 +206,8 @@ fn webm_index(vod: media_container.webm.WebmProbe, max_cues: u64) -> Result[Inde
             if failed {
                 return Error(Limit)
             }
-            return make_index(size, video_matrix(size.height, None)?, 1, codec, take config, take keys)
+            return make_index(size, video_matrix(size.height, None)?, 1, codec, take config,
+                take keys)
         }
     }
     Error(Unsupported)
@@ -203,7 +215,8 @@ fn webm_index(vod: media_container.webm.WebmProbe, max_cues: u64) -> Result[Inde
 
 /// Builds an index without reading media payload. The caller supplies exact
 /// ranges from one immutable object, using pread or an HTTP Range reader.
-pub fn index(file_size: u64, limits: IndexLimits, read: scoped fn(u64, u64) -> Result[Bytes, media_container.probe.Error] waits) -> Result[Index, Error] waits {
+pub fn index(file_size: u64, limits: IndexLimits, read: scoped fn(u64, u64) -> Result[Bytes,
+    media_container.probe.Error] waits) -> Result[Index, Error] waits {
     match probe_result(media_container.probe.video_probe(file_size, limits.container, read))? {
         Mp4Vod(vod) => mp4_index(vod, limits.samples),
         WebmVod(vod) => webm_index(vod, limits.samples),
@@ -228,7 +241,8 @@ fn key_index(source: Index, time_ms: u64) -> Result[u64, Error] {
     }
 }
 
-fn read_packet(location: Location, cap: u64, read: scoped fn(u64, u64) -> Result[Bytes, media_container.probe.Error] waits) -> Result[Bytes, Error] waits {
+fn read_packet(location: Location, cap: u64, read: scoped fn(u64, u64) -> Result[Bytes,
+    media_container.probe.Error] waits) -> Result[Bytes, Error] waits {
     match location {
         Mp4Sample(at, n) => {
             if n > cap {
@@ -242,7 +256,8 @@ fn read_packet(location: Location, cap: u64, read: scoped fn(u64, u64) -> Result
         },
         WebmCue(cue) => {
             let mut read_error: Option[media_container.probe.Error] = None
-            let result = media_container.webm.read_cue(cue, cap, scoped fn(at: u64, n: u64) -> Result[Bytes, media_container.webm.ProbeError] waits {
+            let result = media_container.webm.read_cue(cue, cap, scoped fn(at: u64, n: u64) ->
+                Result[Bytes, media_container.webm.ProbeError] waits {
                 match read(at, n) {
                     Ok(take raw) => Ok(take raw),
                     Error(e) => {

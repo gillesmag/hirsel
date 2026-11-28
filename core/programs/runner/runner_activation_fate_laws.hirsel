@@ -3,7 +3,8 @@
 // expected row comes from §14.6's rules: Release leaves a held row `Waiting`
 // with NEW's stamp, Cancel leaves it `Waiting` with `cancel` set and its old
 // stamp, and every other row is byte-identical.
-fn fate_law_run(ctx: TriggerContext, caller: Caller, take unused: u64) -> Result[u64, Capacity] waits {
+fn fate_law_run(ctx: TriggerContext, caller: Caller, take unused: u64) -> Result[u64,
+    Capacity] waits {
     match trigger_boundary(ctx) {
         Ok(()) => Ok(triggers.number(trigger_attempt(ctx))),
         _ => fail("L70: unexpected boundary result"),
@@ -64,13 +65,19 @@ type FateLawRows: send {
 
 fn fate_law_entries(with_f: bool) -> triggers.Entries {
     let mut listed = triggers.empty_entries()
-    result.unwrap(triggers.allow(mut listed, result.unwrap(triggers.granted(code.describe(fate_law_a)))))
-    result.unwrap(triggers.allow(mut listed, result.unwrap(triggers.granted(code.describe(fate_law_b)))))
-    result.unwrap(triggers.allow(mut listed, result.unwrap(triggers.granted(code.describe(fate_law_c)))))
-    result.unwrap(triggers.allow(mut listed, result.unwrap(triggers.granted(code.describe(fate_law_d)))))
-    result.unwrap(triggers.allow(mut listed, result.unwrap(triggers.granted(code.describe(fate_law_e)))))
+    result.unwrap(triggers.allow(mut listed, result.unwrap(triggers.granted(code.describe(
+        fate_law_a)))))
+    result.unwrap(triggers.allow(mut listed, result.unwrap(triggers.granted(code.describe(
+        fate_law_b)))))
+    result.unwrap(triggers.allow(mut listed, result.unwrap(triggers.granted(code.describe(
+        fate_law_c)))))
+    result.unwrap(triggers.allow(mut listed, result.unwrap(triggers.granted(code.describe(
+        fate_law_d)))))
+    result.unwrap(triggers.allow(mut listed, result.unwrap(triggers.granted(code.describe(
+        fate_law_e)))))
     if with_f {
-        result.unwrap(triggers.allow(mut listed, result.unwrap(triggers.granted(code.describe(fate_law_f)))))
+        result.unwrap(triggers.allow(mut listed, result.unwrap(triggers.granted(code.describe(
+            fate_law_f)))))
     }
     take listed
 }
@@ -93,7 +100,8 @@ fn fate_law_flags(flags: List[String]) -> fate.Fates {
 }
 
 fn fate_law_row(db: store.Db, t: triggers.Tables, id: triggers.Id) -> triggers.Pending waits {
-    let Some(take row) = result.unwrap(triggers.pending_at(result.unwrap(store.reader(db, 0u64)), store.snapshot(db), t, id)) else {
+    let Some(take row) = result.unwrap(triggers.pending_at(result.unwrap(store.reader(db, 0u64)),
+        store.snapshot(db), t, id)) else {
         fail("L70: row is missing")
     }
     take row
@@ -115,16 +123,24 @@ fn fate_law_path(name: String) -> Bytes {
 
 // Builds A to F under r1 (stamps r0 and r1 as §14.7's L70 row describes), and
 // returns them with attempt 1 of A, whose step 0 has committed.
-fn fate_law_setup(mut db: store.Db, t: triggers.Tables, h: TriggerLawTables, reg: Registry[TriggerContext, TriggerLawTables], r1: Bytes) -> (FateLawRows, triggers.Attempt) waits {
+fn fate_law_setup(mut db: store.Db, t: triggers.Tables, h: TriggerLawTables, reg: Registry[
+    TriggerContext, TriggerLawTables], r1: Bytes) -> (FateLawRows, triggers.Attempt) waits {
     let r0 = trigger_scan_law_bytes(32u64, 7u8)
     let listed = fate_law_entries(true)
-    let written = store.run(mut db, None, (store.copy_env(t), store.copy_env(listed)), fn(mut tx, env) -> Result[FateLawRows, triggers.Error] {
-        let a = triggers.write(mut tx, env.0, env.1, triggers.granted(code.describe(fate_law_a)) ?=> |_| MissingEntry, 0u64, At(1u64))?
-        let b = triggers.write(mut tx, env.0, env.1, triggers.granted(code.describe(fate_law_b)) ?=> |_| MissingEntry, 0u64, At(2u64))?
-        let c = triggers.write(mut tx, env.0, env.1, triggers.granted(code.describe(fate_law_c)) ?=> |_| MissingEntry, 0u64, At(3u64))?
-        let d = triggers.write(mut tx, env.0, env.1, triggers.granted(code.describe(fate_law_d)) ?=> |_| MissingEntry, 0u64, At(4u64))?
-        let e = triggers.write(mut tx, env.0, env.1, triggers.granted(code.describe(fate_law_e)) ?=> |_| MissingEntry, 0u64, At(5u64))?
-        let f = triggers.write(mut tx, env.0, env.1, triggers.granted(code.describe(fate_law_f)) ?=> |_| MissingEntry, 0u64, At(6u64))?
+    let written = store.run(mut db, None, (store.copy_env(t), store.copy_env(listed)), fn(mut tx,
+        env) -> Result[FateLawRows, triggers.Error] {
+        let a = triggers.write(mut tx, env.0, env.1, triggers.granted(code.describe(
+            fate_law_a)) ?=> |_| MissingEntry, 0u64, At(1u64))?
+        let b = triggers.write(mut tx, env.0, env.1, triggers.granted(code.describe(
+            fate_law_b)) ?=> |_| MissingEntry, 0u64, At(2u64))?
+        let c = triggers.write(mut tx, env.0, env.1, triggers.granted(code.describe(
+            fate_law_c)) ?=> |_| MissingEntry, 0u64, At(3u64))?
+        let d = triggers.write(mut tx, env.0, env.1, triggers.granted(code.describe(
+            fate_law_d)) ?=> |_| MissingEntry, 0u64, At(4u64))?
+        let e = triggers.write(mut tx, env.0, env.1, triggers.granted(code.describe(
+            fate_law_e)) ?=> |_| MissingEntry, 0u64, At(5u64))?
+        let f = triggers.write(mut tx, env.0, env.1, triggers.granted(code.describe(
+            fate_law_f)) ?=> |_| MissingEntry, 0u64, At(6u64))?
         Ok(FateLawRows(a: a, b: b, c: c, d: d, e: e, f: f))
     })
     let rows = result.unwrap(trigger_commit(take written)).value
@@ -132,7 +148,9 @@ fn fate_law_setup(mut db: store.Db, t: triggers.Tables, h: TriggerLawTables, reg
     let pb = fate_law_row(db, t, rows.b)
     let pc = fate_law_row(db, t, rows.c)
     let pf = fate_law_row(db, t, rows.f)
-    let started = store.run(mut db, None, (store.copy_env(t), store.copy_env(r0), store.copy_env(r1), store.copy_env(pa), store.copy_env(pb), store.copy_env(pc), store.copy_env(pf), store.copy_env(rows.e)), fn(mut tx, env) -> Result[triggers.Attempt, triggers.Error] {
+    let started = store.run(mut db, None, (store.copy_env(t), store.copy_env(r0), store.copy_env(
+        r1), store.copy_env(pa), store.copy_env(pb), store.copy_env(pc), store.copy_env(pf),
+        store.copy_env(rows.e)), fn(mut tx, env) -> Result[triggers.Attempt, triggers.Error] {
         let Body(first) = triggers.start(mut tx, env.0, env.3, env.2)? else {
             return Error(StaleAttempt)
         }
@@ -152,21 +170,25 @@ fn fate_law_setup(mut db: store.Db, t: triggers.Tables, h: TriggerLawTables, reg
     let a1 = result.unwrap(trigger_commit(take started)).value
     let key = result.unwrap(trigger_law_entry_key())
     let arg = result.unwrap(trigger_law_argument(7u64))
-    match result.unwrap(apply_attempt(mut db, reg, h, t, store.Caller(issuer: 0u8, subject: list.new()), a1, key, arg)) {
+    match result.unwrap(apply_attempt(mut db, reg, h, t, store.Caller(issuer: 0u8,
+        subject: list.new()), a1, key, arg)) {
         Committed(_) => (),
         _ => fail("L70: A's step 0 did not commit"),
     }
     (rows, a1)
 }
 
-fn fate_law_unsettled(mut db: store.Db, t: triggers.Tables, rows: FateLawRows, flags: List[String], before: List[Bytes], tasks: Tasks) -> fate.HeldReport waits {
+fn fate_law_unsettled(mut db: store.Db, t: triggers.Tables, rows: FateLawRows, flags: List[String],
+    before: List[Bytes], tasks: Tasks) -> fate.HeldReport waits {
     let version = store.version(store.snapshot(db))
     let activation = result.unwrap(current_description(db))
-    let refused = head_prepare(mut db, Install(fate_law_flags(flags)), false, code.describe(fate_law_r2), None, code.describe(trigger_law_schema), 1048576u64, tasks)
+    let refused = head_prepare(mut db, Install(fate_law_flags(flags)), false, code.describe(
+        fate_law_r2), None, code.describe(trigger_law_schema), 1048576u64, tasks)
     let Error(Unsettled(take report)) = take refused else {
         fail("L70 (c): an unsettled install was not refused Unsettled")
     }
-    if store.version(store.snapshot(db)) != version || result.unwrap(current_description(db)) != activation {
+    if store.version(store.snapshot(db)) != version || result.unwrap(current_description(db)) !=
+        activation {
         fail("L70 (c): the refused install published a cut")
     }
     if fate_law_bytes(db, t, rows) != before {
@@ -175,7 +197,8 @@ fn fate_law_unsettled(mut db: store.Db, t: triggers.Tables, rows: FateLawRows, f
     take report
 }
 
-fn fate_law_group(g: fate.HeldGroup, name: String, hold: fate.HeldBy, chosen: Option[fate.HeldFate]) -> bool {
+fn fate_law_group(g: fate.HeldGroup, name: String, hold: fate.HeldBy, chosen: Option[
+    fate.HeldFate]) -> bool {
     g.path == fate_law_path(name) && g.hold == hold && g.fate == chosen && g.count == 1u64
 }
 
@@ -184,12 +207,15 @@ fn fate_law_report(report: fate.HeldReport, chosen: Option[fate.HeldFate], unmat
     if list.len(held) != 4u64 || report.unmatched != unmatched {
         fail("L70 (c): wrong held groups or unmatched paths")
     }
-    if !fate_law_group(held[0u64], "fate_law_a", Cut, chosen) || !fate_law_group(held[1u64], "fate_law_b", Request(false), chosen) || !fate_law_group(held[2u64], "fate_law_c", Revision(false), chosen) || !fate_law_group(held[3u64], "fate_law_f", Cut, chosen) {
+    if !fate_law_group(held[0u64], "fate_law_a", Cut, chosen) || !fate_law_group(held[1u64],
+        "fate_law_b", Request(false), chosen) || !fate_law_group(held[2u64], "fate_law_c", Revision(
+        false), chosen) || !fate_law_group(held[3u64], "fate_law_f", Cut, chosen) {
         fail("L70 (c): wrong held group")
     }
 }
 
-fn fate_law_done(mut head: Head[TriggerContext, TriggerLawTables], inbox: Receiver[HeadInput], expected: u64) waits {
+fn fate_law_done(mut head: Head[TriggerContext, TriggerLawTables], inbox: Receiver[HeadInput],
+    expected: u64) waits {
     if !result.unwrap(advance_triggers(mut head)) {
         fail("L70 (a): a due row did not advance")
     }
@@ -206,7 +232,8 @@ fn fate_law_done(mut head: Head[TriggerContext, TriggerLawTables], inbox: Receiv
     result.unwrap(trigger_done(mut head, a, take answer, false))
 }
 
-fn fate_law_returned(head: Head[TriggerContext, TriggerLawTables], id: triggers.Id, expected: u64) -> bool waits {
+fn fate_law_returned(head: Head[TriggerContext, TriggerLawTables], id: triggers.Id,
+    expected: u64) -> bool waits {
     let Some(Returned(raw)) = trigger_law_outcome(head, id) else {
         return false
     }
@@ -219,7 +246,8 @@ fn activation_settles_held(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     let dir = triggers.law_directory(d)
     let n_place = 1048576u64
     let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
-    let (take reg1, take h, _, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false, code.describe(fate_law_r1), None, code.describe(trigger_law_schema), n_place, tasks))
+    let (take reg1, take h, _, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
+        code.describe(fate_law_r1), None, code.describe(trigger_law_schema), n_place, tasks))
     let t: triggers.Tables = clone(h.triggers)
     let r1 = result.unwrap(trigger_stamp(reg1.t.exported, reg1.t.bindings, n_place))
     let r2 = {
@@ -234,7 +262,8 @@ fn activation_settles_held(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     // (c) No default: no fates, and a typo beside an `all` fate.
     let bare = fate_law_unsettled(mut db, t, rows, list.new(), before, tasks)
     fate_law_report(bare, None, list.new())
-    let typo = fate_law_unsettled(mut db, t, rows, fate_law_two(string.from("--hirsel-held=release"), string.from("--hirsel-held-entry=no.such=cancel")), before, tasks)
+    let typo = fate_law_unsettled(mut db, t, rows, fate_law_two(string.from(
+        "--hirsel-held=release"), string.from("--hirsel-held-entry=no.such=cancel")), before, tasks)
     let mut typo_paths: List[Bytes] = list.new()
     list.push(mut typo_paths, clone(string.as_bytes("no.such")))
     fate_law_report(typo, Some(Release), typo_paths)
@@ -243,18 +272,22 @@ fn activation_settles_held(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     string.push(mut entry_flag, "runner@1/runner/fate_law_c")
     string.push(mut entry_flag, "=cancel")
     let version = store.version(store.snapshot(db))
-    let (take reg2, take h2, _, _) = result.unwrap(head_prepare(mut db, Install(fate_law_flags(fate_law_two(string.from("--hirsel-held=release"), take entry_flag))), false, code.describe(fate_law_r2), None, code.describe(trigger_law_schema), n_place, tasks))
+    let (take reg2, take h2, _, _) = result.unwrap(head_prepare(mut db, Install(fate_law_flags(
+        fate_law_two(string.from("--hirsel-held=release"), take entry_flag))), false, code.describe(
+        fate_law_r2), None, code.describe(trigger_law_schema), n_place, tasks))
     if store.version(store.snapshot(db)) != version + 1u64 {
         fail("L70 (a): the settle is not the activation's one commit")
     }
     for (id, attempt) in[(rows.a, 1u64), (rows.b, 2u64), (rows.f, 1u64)] {
         let row = fate_law_row(db, t, id)
-        if !triggers.waiting(row) || !triggers.stamped(row, r2) || triggers.attempts(row) != attempt || triggers.cancelling(row) {
+        if !triggers.waiting(row) || !triggers.stamped(row, r2) || triggers.attempts(row) !=
+            attempt || triggers.cancelling(row) {
             fail("L70 (a): a released row is not Waiting at r2 with its attempt")
         }
     }
     let cancelled = fate_law_row(db, t, rows.c)
-    if !triggers.waiting(cancelled) || !triggers.cancelling(cancelled) || triggers.stamped(cancelled, r1) || triggers.stamped(cancelled, r2) || triggers.attempts(cancelled) != 1u64 {
+    if !triggers.waiting(cancelled) || !triggers.cancelling(cancelled) || triggers.stamped(
+        cancelled, r1) || triggers.stamped(cancelled, r2) || triggers.attempts(cancelled) != 1u64 {
         fail("L70 (a): C is not a Waiting cancel with its r0 stamp")
     }
     let after = fate_law_bytes(db, t, rows)
@@ -265,11 +298,17 @@ fn activation_settles_held(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
     let config = trigger_law_config(fate_law_entries(false))
     let running = trigger_law_grant_task(tasks, h2)
-    let drive = result.unwrap(make_trigger_drive(clone(t), c, tasks, take to, r2, take config, trigger_law_attempts(running)))
+    let drive = result.unwrap(make_trigger_drive(clone(t), c, tasks, take to, r2, take config,
+        trigger_law_attempts(running)))
     let (out, published): (Sender[PubIn], Receiver[PubIn]) = channel.new(32u64)
-    let mut head = Head(db: take db, publish_images: true, anonymous: anonymous_streams(), r: take reg2, replay_identity: list.new(), h: arc.new(take h2), out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: Some(take drive), parked: list.new(), recovery: None, upkeep: upkeep())
+    let mut head = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
+        r: take reg2, replay_identity: list.new(), h: arc.new(take h2), out: take out,
+        busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(),
+        wakes: false, minted: 0u64, cut: false, trigger_drive: Some(take drive), parked: list.new(),
+        recovery: None, upkeep: upkeep())
     let selected = option.unwrap(replace(mut head.trigger_drive, None))
-    let late = trigger_effect(mut head, selected.tables, selected.author, a1, result.unwrap(trigger_law_entry_key()), result.unwrap(trigger_law_argument(9u64)))
+    let late = trigger_effect(mut head, selected.tables, selected.author, a1, result.unwrap(
+        trigger_law_entry_key()), result.unwrap(trigger_law_argument(9u64)))
     head.trigger_drive = Some(take selected)
     match late {
         Ok(Error(StaleAttempt)) => (),
@@ -293,7 +332,8 @@ fn activation_settles_held(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     if result.unwrap(advance_triggers(mut head)) {
         fail("L70 (a): a row is left")
     }
-    if !fate_law_returned(head, rows.a, 2u64) || !fate_law_returned(head, rows.b, 3u64) || !fate_law_returned(head, rows.d, 1u64) {
+    if !fate_law_returned(head, rows.a, 2u64) || !fate_law_returned(head, rows.b, 3u64) ||
+        !fate_law_returned(head, rows.d, 1u64) {
         fail("L70 (a): wrong returned attempt")
     }
     if let Some(Cancelled) = trigger_law_outcome(head, rows.c) {} else {

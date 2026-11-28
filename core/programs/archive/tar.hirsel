@@ -212,7 +212,8 @@ fn pax_records(mut pax: Pax, data: Bytes, mut budget: limits.Budget) -> Result[(
             } else {
                 Some(pax_time(data, lo, newline)?)
             })
-        } else if (list.len(key) >= 10 && list.slice(key, 0, 10) == b"GNU.sparse") || key == b"SCHILY.realsize" {
+        } else if (list.len(key) >= 10 && list.slice(key, 0, 10) == b"GNU.sparse") || key ==
+            b"SCHILY.realsize" {
             return Error(Unsupported)
         }
         at += size
@@ -234,7 +235,8 @@ fn preferred[T: plain](value: Option[Option[T]], global: Option[Option[T]], fall
     }
 }
 
-fn preferred_bytes(value: Option[Option[Bytes]], global: Option[Option[Bytes]], take fallback: Bytes) -> Bytes {
+fn preferred_bytes(value: Option[Option[Bytes]], global: Option[Option[Bytes]],
+    take fallback: Bytes) -> Bytes {
     match value {
         Some(Some(x)) => clone(x),
         Some(None()) => take fallback,
@@ -275,7 +277,9 @@ fn member(block: Bytes, pax: Pax, global: Pax, max_depth: u64) -> Result[Member,
     }
     let seconds: i64 = int.narrow(octal(block, 136, 12)?)
     let mtime = preferred(pax.mtime, global.mtime, Time(seconds: seconds, nanos: 0))
-    Ok(Member(name: take actual, kind: kind, size: size, link_name: take link_name, mode: octal(block, 100, 8)?, uid: octal(block, 108, 8)?, gid: octal(block, 116, 8)?, uname: field(block, 265, 32)?, gname: field(block, 297, 32)?, mtime: mtime))
+    Ok(Member(name: take actual, kind: kind, size: size, link_name: take link_name, mode: octal(
+        block, 100, 8)?, uid: octal(block, 108, 8)?, gid: octal(block, 116, 8)?, uname: field(block,
+        265, 32)?, gname: field(block, 297, 32)?, mtime: mtime))
 }
 
 fn padding(size: u64) -> u64 {
@@ -284,7 +288,9 @@ fn padding(size: u64) -> u64 {
 
 const CHUNK: u64 = 32768
 
-fn read_members(size: u64, caps: limits.Limits, mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits, receive: scoped fn(Event) -> Result[(), limits.Error] waits) -> Result[(), limits.Error] waits {
+fn read_members(size: u64, caps: limits.Limits, mut budget: limits.Budget, source: scoped fn(u64,
+    u64) -> Result[Bytes, limits.Error] waits, receive: scoped fn(Event) -> Result[(),
+    limits.Error] waits) -> Result[(), limits.Error] waits {
     let mut at = 0u64
     let mut pax = empty_pax()
     let mut global = empty_pax()
@@ -359,7 +365,9 @@ fn read_members(size: u64, caps: limits.Limits, mut budget: limits.Budget, sourc
 
 /// Read source ranges in increasing order and emit a header followed by body chunks.
 /// The caller commits any effects after a successful return.
-pub fn read(size: u64, caps: limits.Limits, depth: u64, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits, receive: scoped fn(Event) -> Result[(), limits.Error] waits) -> Result[(), limits.Error] waits {
+pub fn read(size: u64, caps: limits.Limits, depth: u64, source: scoped fn(u64, u64) -> Result[Bytes,
+    limits.Error] waits, receive: scoped fn(Event) -> Result[(), limits.Error] waits) -> Result[(),
+    limits.Error] waits {
     let mut budget = limits.new_budget(caps, size, depth)?
     read_members(size, caps, mut budget, source, receive)
 }

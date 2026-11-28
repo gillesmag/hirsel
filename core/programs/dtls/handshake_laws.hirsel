@@ -11,7 +11,8 @@ fn party(seed: u64) -> Party {
     let key = result.unwrap(secret.p256_key(r, "sign(p256)", mut point))
     let start = option.unwrap(std.time.from_unix(1704067200, 0))
     let end = option.unwrap(std.time.from_unix(2524608000, 0))
-    let der = result.unwrap(std.x509_build.self_signed_p256(key, r, point, seed, "dtls.test", start, end))
+    let der = result.unwrap(std.x509_build.self_signed_p256(key, r, point, seed, "dtls.test", start,
+        end))
     let mut certificate: Bytes = list.with_capacity(list.len(der))
     list.append(mut certificate, der)
     Party(id: result.unwrap(dtls.identity(take key, take der, r)), certificate: take certificate)
@@ -87,7 +88,8 @@ fn exporter_once_after_pin() -> Result[(), ()] {
     let Party(id: take client_id, certificate: client_certificate) = take a
     let Party(id: take server_id, certificate: server_certificate) = take b
     let mut client = result.unwrap(dtls.client(take client_id, dtls.defaults(), address(1)))
-    let mut server = result.unwrap(dtls.server(take server_id, dtls.defaults(), address(2), Verified))
+    let mut server = result.unwrap(dtls.server(take server_id, dtls.defaults(), address(2),
+        Verified))
     result.unwrap(dtls.expect(mut client, pin_list(server_certificate)))
     if let Error(NotConnected) = dtls.take_srtp(mut client) {} else {
         fail("SRTP keys before Connected")
@@ -128,7 +130,8 @@ fn exporter_once_after_pin() -> Result[(), ()] {
     let rc2 = provide.random(23)
     let rs2 = provide.random(24)
     let mut plain_client = result.unwrap(dtls.client(take plain_client_id, no_srtp(), address(3)))
-    let mut plain_server = result.unwrap(dtls.server(take plain_server_id, no_srtp(), address(4), Verified))
+    let mut plain_server = result.unwrap(dtls.server(take plain_server_id, no_srtp(), address(4),
+        Verified))
     result.unwrap(dtls.expect(mut plain_client, pin_list(plain_server_certificate)))
     result.unwrap(dtls.expect(mut plain_server, pin_list(plain_client_certificate)))
     run(mut plain_client, rc2, mut plain_server, rs2, 0)
@@ -195,7 +198,8 @@ fn hello_body(cookie: Bytes) -> Bytes {
     list.push(mut b, int.narrow(list.len(cookie)))
     list.append(mut b, cookie)
     list.append(mut b, unhex("0002c02b0100"))
-    list.append(mut b, unhex("0028000a00040002001d000b00020100000d000400020403000e0005000200070000170000ff01000100"))
+    list.append(mut b, unhex(
+        "0028000a00040002001d000b00020100000d000400020403000e0005000200070000170000ff01000100"))
     b
 }
 
@@ -242,13 +246,23 @@ fn discards_quietly(datagram: Bytes) {
 /// bucket (0), address bytes (family 4, address, port) and client random.
 @test
 fn cookie_bounds_unproven_address() -> Result[(), ()] {
-    let cookies =["0cc70d2c3ebe50ee3dc106452fca88382f781b8ac721e26ec16797f67e8a8e8a", "5e7a71bb4c140ff58622a77c0ca1326b0bb1edbe9d50fb42c0d36be69fb78344", "cedd20f1d9f3846c634f532ab511a402a240fd822078022b1d8e04212faa944d", "39f70e59539a565bce530d264e801331b336a86a4b3ba7693765907a6074d0fb", "053e6d1daee4104d4441412565a93d51c1c9a68a50231fcab221dc33980e97d8", "44235859a75e109278349befc617b736e51997a73046c699aa45d203b90bade1", "7ed0d813be907d639d8e7046d1041d89e6841c559d5763712ba45c1bda75bf77", "8104b802c7b3ec7bb031fadad7a1536f7f1639e061556091beeac35183f181de", "482373353d04ceb44d0ee36174650af25c1b61137ce3a27e0b8cea9a6594955a", "c82cb2812d343b199520bc0089595a01813d375fad60dd8fe17156f0623b4140"]
+    let cookies =["0cc70d2c3ebe50ee3dc106452fca88382f781b8ac721e26ec16797f67e8a8e8a",
+        "5e7a71bb4c140ff58622a77c0ca1326b0bb1edbe9d50fb42c0d36be69fb78344",
+        "cedd20f1d9f3846c634f532ab511a402a240fd822078022b1d8e04212faa944d",
+        "39f70e59539a565bce530d264e801331b336a86a4b3ba7693765907a6074d0fb",
+        "053e6d1daee4104d4441412565a93d51c1c9a68a50231fcab221dc33980e97d8",
+        "44235859a75e109278349befc617b736e51997a73046c699aa45d203b90bade1",
+        "7ed0d813be907d639d8e7046d1041d89e6841c559d5763712ba45c1bda75bf77",
+        "8104b802c7b3ec7bb031fadad7a1536f7f1639e061556091beeac35183f181de",
+        "482373353d04ceb44d0ee36174650af25c1b61137ce3a27e0b8cea9a6594955a",
+        "c82cb2812d343b199520bc0089595a01813d375fad60dd8fe17156f0623b4140"]
     for i in 0u64 .. 10 {
         let n: u32 = int.narrow(i + 1)
         replies(whole_hello(i + 1, 0, b""), address(n), verify_request(i + 1, cookies[i]))
     }
     // A cookie made for address 2 presented from address 11.
-    replies(whole_hello(40, 1, unhex(cookies[1])), address(11), verify_request(40, "b1019e5e032bfe964d77b8f503aad20b3da7aab9e5f9551163a2303437a6a214"))
+    replies(whole_hello(40, 1, unhex(cookies[1])), address(11), verify_request(40,
+        "b1019e5e032bfe964d77b8f503aad20b3da7aab9e5f9551163a2303437a6a214"))
     let plain = hello_body(b"")
     let total = list.len(plain)
     let through_cookie = plain_record(22, 30, hs_fragment(1, total, 0, 0, list.slice(plain, 0, 36)))
@@ -261,7 +275,8 @@ fn cookie_bounds_unproven_address() -> Result[(), ()] {
         fail("60-byte first fragment")
     }
     discards_quietly(short)
-    discards_quietly(plain_record(22, 32, hs_fragment(1, total, 0, 36, list.slice(plain, 36, total))))
+    discards_quietly(plain_record(22, 32, hs_fragment(1, total, 0, 36, list.slice(plain, 36,
+        total))))
     let body = hello_body(unhex("c823235fa5963b82b0bcac000a58ea327555365645d2599d097f1499a6529419"))
     let size = list.len(body)
     let first = plain_record(22, 7, hs_fragment(1, size, 1, 0, list.slice(body, 0, 80)))
@@ -273,7 +288,8 @@ fn cookie_bounds_unproven_address() -> Result[(), ()] {
     let a = party(31)
     let Party(id: take waiting_id, ..) = take a
     let rw = provide.random(41)
-    let mut waiting = result.unwrap(dtls.server(take waiting_id, dtls.defaults(), address(20), Cookie(cookie_key())))
+    let mut waiting = result.unwrap(dtls.server(take waiting_id, dtls.defaults(), address(20),
+        Cookie(cookie_key())))
     let mut data: Bytes = list.new()
     let t = 5 * SECOND
     if result.unwrap(dtls.receive(mut waiting, t, rw, first, mut data)) != 0 {
@@ -290,7 +306,8 @@ fn cookie_bounds_unproven_address() -> Result[(), ()] {
     let b = party(32)
     let Party(id: take whole_id, ..) = take b
     let rs = provide.random(42)
-    let mut server = result.unwrap(dtls.server(take whole_id, dtls.defaults(), address(20), Cookie(cookie_key())))
+    let mut server = result.unwrap(dtls.server(take whole_id, dtls.defaults(), address(20), Cookie(
+        cookie_key())))
     let _ = result.unwrap(dtls.receive(mut server, 0, rs, first, mut data))
     let _ = result.unwrap(dtls.receive(mut server, 0, rs, second, mut data))
     let flight = drain(mut server, rs, 0)
@@ -299,13 +316,15 @@ fn cookie_bounds_unproven_address() -> Result[(), ()] {
     }
     let lead = flight[0]
     // Record number 7 in bytes 5..11, then ServerHello (2) with message_seq 1 at 17..19.
-    if list.slice(lead, 3, 11) != unhex("0000000000000007") || lead[13] != 2 || list.slice(lead, 17, 19) != unhex("0001") {
+    if list.slice(lead, 3, 11) != unhex("0000000000000007") || lead[13] != 2 || list.slice(lead, 17,
+        19) != unhex("0001") {
         fail("flight 4 numbering")
     }
     let c = party(33)
     let Party(id: take skipped_id, ..) = take c
     let rk = provide.random(43)
-    let mut skipped = result.unwrap(dtls.server(take skipped_id, dtls.defaults(), address(1), Cookie(cookie_key())))
+    let mut skipped = result.unwrap(dtls.server(take skipped_id, dtls.defaults(), address(1),
+        Cookie(cookie_key())))
     let _ = dtls.receive(mut skipped, 0, rk, whole_hello(1, 0, b""), mut data)
     if list.len(drain(mut skipped, rk, 0)) != 0 || dtls.discards(skipped).malformed != 1 {
         fail("a Cookie server answered without a right cookie")
@@ -443,15 +462,26 @@ fn fresh_server(seed: u64) -> dtls.Endpoint {
 /// RFC 7627 by hand: 40, 47, 40, 40, 70, 47, 40, 51, 10, 42, 10.
 @test
 fn refusals() -> Result[(), ()] {
-    hello_refused(51, hello_record("fefd", "000a00040002001d000b00020100000d000400020403000e00050002000700ff01000100"), 40, "ClientHello without EMS")
-    hello_refused(52, hello_record("fefd", "000a00040002001d000b00020100000d000400020403000e000600020007010000170000ff01000100"), 47, "non-empty srtp_mki")
-    hello_refused(53, hello_record("fefd", "000a00040002001d000b00020100000d000400020403000e0005000200020000170000ff01000100"), 40, "no shared SRTP profile")
-    hello_refused(54, hello_record("fefd", "000a00040002001d000b00020100000d000400020503000e0005000200070000170000ff01000100"), 40, "no 0x0403")
-    hello_refused(55, hello_record("feff", "000a00040002001d000b00020100000d000400020403000e0005000200070000170000ff01000100"), 70, "client_version {254, 255}")
+    hello_refused(51, hello_record("fefd",
+        "000a00040002001d000b00020100000d000400020403000e00050002000700ff01000100"), 40,
+        "ClientHello without EMS")
+    hello_refused(52, hello_record("fefd",
+        "000a00040002001d000b00020100000d000400020403000e000600020007010000170000ff01000100"), 47,
+        "non-empty srtp_mki")
+    hello_refused(53, hello_record("fefd",
+        "000a00040002001d000b00020100000d000400020403000e0005000200020000170000ff01000100"), 40,
+        "no shared SRTP profile")
+    hello_refused(54, hello_record("fefd",
+        "000a00040002001d000b00020100000d000400020503000e0005000200070000170000ff01000100"), 40,
+        "no 0x0403")
+    hello_refused(55, hello_record("feff",
+        "000a00040002001d000b00020100000d000400020403000e0005000200070000170000ff01000100"), 70,
+        "client_version {254, 255}")
     let rc6 = provide.random(61)
     let mut c6 = fresh_client(61)
     let _ = drain(mut c6, rc6, 0)
-    let _ = deliver(mut c6, rc6, 0, single(server_hello_record("c030", "00170000ff01000100000e00050002000700")))
+    let _ = deliver(mut c6, rc6, 0, single(server_hello_record("c030",
+        "00170000ff01000100000e00050002000700")))
     refused(mut c6, rc6, 47, "ServerHello suite not offered")
     let rc7 = provide.random(62)
     let mut c7 = fresh_client(62)
@@ -501,7 +531,8 @@ fn refusals() -> Result[(), ()] {
     let mut empty: List[Bytes] = list.new()
     for i in 0u64 .. list.len(flight10) {
         if is_plain_message(flight10[i], 11) {
-            list.push(mut empty, plain_record(22, 90, hs_fragment(11, 3, seq_of(flight10[i]), 0, unhex("000000"))))
+            list.push(mut empty, plain_record(22, 90, hs_fragment(11, 3, seq_of(flight10[i]), 0,
+                unhex("000000"))))
         } else {
             list.push(mut empty, owned(flight10[i]))
         }
@@ -520,7 +551,8 @@ fn refusals() -> Result[(), ()] {
         // An epoch-0 Finished ahead of the ChangeCipherSpec; after it, DTLS-4 would
         // discard it as stale_epoch.
         if flight11[i][0] == 20 {
-            list.push(mut early, plain_record(22, 91, hs_fragment(20, 12, finished_seq, 0, unhex("000000000000000000000000"))))
+            list.push(mut early, plain_record(22, 91, hs_fragment(20, 12, finished_seq, 0, unhex(
+                "000000000000000000000000"))))
         }
         if flight11[i][0] != 22 || flight11[i][4] != 1 {
             list.push(mut early, owned(flight11[i]))
@@ -605,12 +637,14 @@ fn not_connected(mut server: dtls.Endpoint) {
 
 /// Client C: a hand-built flight 5 that presents A's Certificate. `signed` adds a
 /// CertificateVerify under C's own key; without it the Finished takes its message_seq.
-fn impostor(seed: u64, certificate: Bytes, take holder: List[dtls.Fingerprint], signed: bool, code: u8) {
+fn impostor(seed: u64, certificate: Bytes, take holder: List[dtls.Fingerprint], signed: bool,
+    code: u8) {
     let mut server = fresh_server(seed)
     result.unwrap(dtls.expect(mut server, take holder))
     let rs = provide.random(seed + 1)
     let rc = provide.random(seed + 2)
-    let hello = hello_record("fefd", "000a00040002001d000b00020100000d000400020403000e0005000200070000170000ff01000100")
+    let hello = hello_record("fefd",
+        "000a00040002001d000b00020100000d000400020403000e0005000200070000170000ff01000100")
     let mut log: Bytes = list.with_capacity(4096)
     list.append(mut log, list.slice(hello, 13, list.len(hello)))
     let _ = deliver(mut server, rs, 0, single(hello))
@@ -639,7 +673,8 @@ fn impostor(seed: u64, certificate: Bytes, take holder: List[dtls.Fingerprint], 
     let exchange_message = hs_fragment(16, 33, 2, 0, exchange)
     list.append(mut log, certificate_message)
     list.append(mut log, exchange_message)
-    let mut keys = result.unwrap(schedule.dtls12(Aes128GcmSha256, Client, 1, take share, server_point, hello_random(), server_random, Some(digest_bytes(log))))
+    let mut keys = result.unwrap(schedule.dtls12(Aes128GcmSha256, Client, 1, take share,
+        server_point, hello_random(), server_random, Some(digest_bytes(log))))
     let mut w = dtls.records(2)
     let mut datagrams: List[Bytes] = list.new()
     for message in[certificate_message, exchange_message] {
@@ -671,7 +706,8 @@ fn impostor(seed: u64, certificate: Bytes, take holder: List[dtls.Fingerprint], 
     let mut tail: Bytes = list.with_capacity(1200)
     let _ = result.unwrap(dtls.write_record(mut w, 1200, 20, b"\x01", mut tail))
     result.unwrap(dtls.start_sending_protected(mut w, mut keys, Aes128GcmSha256))
-    let _ = result.unwrap(dtls.write_record(mut w, 1200, 22, hs_fragment(20, 12, finished_seq, 0, verify_data), mut tail))
+    let _ = result.unwrap(dtls.write_record(mut w, 1200, 22, hs_fragment(20, 12, finished_seq, 0,
+        verify_data), mut tail))
     // C believes itself connected and seals media under the keys it derived.
     dtls.records_connected(mut w)
     let _ = result.unwrap(dtls.write_record(mut w, 1200, 23, b"stolen media", mut tail))
@@ -749,7 +785,8 @@ fn one_flight_six(flight: List[Bytes], after: u64) -> u64 {
         fail("flight 5 answered by other than one datagram")
     }
     let parts = records_in(flight)
-    if list.len(parts) != 2 || parts[0][0] != 20 || epoch_of(parts[0]) != 0 || parts[1][0] != 22 || epoch_of(parts[1]) != 1 {
+    if list.len(parts) != 2 || parts[0][0] != 20 || epoch_of(parts[0]) != 0 || parts[1][0] != 22 ||
+        epoch_of(parts[1]) != 1 {
         fail("flight 6 shape")
     }
     let n = record_number(parts[1])
@@ -818,7 +855,8 @@ fn final_flight_resent() -> Result[(), ()] {
         }
     }
     let after = dtls.discards(server)
-    if after.replayed != before.replayed + 1 || after.stale_epoch <= before.stale_epoch || after.tampered != before.tampered {
+    if after.replayed != before.replayed + 1 || after.stale_epoch <= before.stale_epoch ||
+        after.tampered != before.tampered {
         fail("replayed Certificate and Finished discard classes")
     }
     let client_before = dtls.discards(client)
@@ -828,7 +866,8 @@ fn final_flight_resent() -> Result[(), ()] {
         fail("retransmitted flight 4 answered")
     }
     let client_after = dtls.discards(client)
-    if client_after.stale_epoch != client_before.stale_epoch + list.len(flight4_records) || !is_connected(client) {
+    if client_after.stale_epoch != client_before.stale_epoch + list.len(flight4_records) ||
+        !is_connected(client) {
         fail("flight 4 at the connected client")
     }
     Ok(())
@@ -844,7 +883,8 @@ fn replay_mid_handshake() {
     let Party(id: take client_id, certificate: client_certificate) = take a
     let Party(id: take server_id, certificate: server_certificate) = take b
     let mut client = result.unwrap(dtls.client(take client_id, dtls.defaults(), address(1)))
-    let mut server = result.unwrap(dtls.server(take server_id, dtls.defaults(), address(2), Verified))
+    let mut server = result.unwrap(dtls.server(take server_id, dtls.defaults(), address(2),
+        Verified))
     result.unwrap(dtls.expect(mut client, pin_list(server_certificate)))
     result.unwrap(dtls.expect(mut server, pin_list(client_certificate)))
     let _ = deliver(mut server, rs, 0, drain(mut client, rc, 0))
@@ -888,7 +928,8 @@ fn replay_mid_handshake() {
 @test
 fn offered_13_negotiates_12() -> Result[(), ()] {
     // supported_versions {254, 252} {254, 253}; key_share with one x25519 share.
-    let offer = hello_record("fefd", "000a00040002001d000b00020100000d000400020403000e0005000200070000170000ff01000100002b000504fefcfefd003300260024001d00201111111111111111111111111111111111111111111111111111111111111111")
+    let offer = hello_record("fefd",
+        "000a00040002001d000b00020100000d000400020403000e0005000200070000170000ff01000100002b000504fefcfefd003300260024001d00201111111111111111111111111111111111111111111111111111111111111111")
     let mut server = fresh_server(111)
     let rs = provide.random(112)
     let _ = deliver(mut server, rs, 0, single(offer))
@@ -904,7 +945,8 @@ fn offered_13_negotiates_12() -> Result[(), ()] {
             let suite: u16 = list.word_be(h, at)
             let ext_len: u16 = list.word_be(h, at + 3)
             let ext_end: u64 = int.widen(ext_len)
-            if list.slice(h, 25, 27) != unhex("fefd") || suite != 0xc02b || at + 5 + ext_end != list.len(h) {
+            if list.slice(h, 25, 27) != unhex("fefd") || suite != 0xc02b || at + 5 + ext_end !=
+                list.len(h) {
                 fail("ServerHello version, suite or length")
             }
             let mut x = at + 5

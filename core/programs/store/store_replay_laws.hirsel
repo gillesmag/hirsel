@@ -1,7 +1,8 @@
 // Collection-map values start with a 36-byte PagePtr. Its location and stamp
 // can differ after replay. Everything after it, including the row charge,
 // an inline Cell value and a Log's bounds, remains part of the comparison.
-fn replay_law_same_rows(a: Arc[std.page.Page], b: Arc[std.page.Page], collection_map: bool) -> bool {
+fn replay_law_same_rows(a: Arc[std.page.Page], b: Arc[std.page.Page], collection_map: bool) ->
+    bool {
     let mut source = std.page.cursor_open(a, None, true, false)
     let mut replayed = std.page.cursor_open(b, None, true, false)
     let start = if collection_map {
@@ -13,7 +14,8 @@ fn replay_law_same_rows(a: Arc[std.page.Page], b: Arc[std.page.Page], collection
         let Some(other) = std.page.cursor_next(mut replayed) else {
             return false
         }
-        if row.key != other.key || list.slice(row.value, start, list.len(row.value)) != list.slice(other.value, start, list.len(other.value)) {
+        if row.key != other.key || list.slice(row.value, start, list.len(row.value)) != list.slice(
+            other.value, start, list.len(other.value)) {
             return false
         }
         if collection_map {
@@ -69,7 +71,8 @@ fn replay_law_compare(primary: pages.Tip, replayed: pages.Tip) {
     }
 }
 
-fn replay_law_capture(db: Db, d: Dir, c: Clock, floor: u64, wanted: u64) -> Result[(), Error] waits {
+fn replay_law_capture(db: Db, d: Dir, c: Clock, floor: u64, wanted: u64) -> Result[(),
+    Error] waits {
     let primary = failure_result_from_rep(types.capacity(current_state(db)))?
     let tip = view primary.tips[0]
     if db.accounting.checkpointed != floor || tip.head != wanted {
@@ -78,7 +81,8 @@ fn replay_law_capture(db: Db, d: Dir, c: Clock, floor: u64, wanted: u64) -> Resu
     journal_law_await_end(db)?;
     let mut progress = object_writer.LogCaptureProgress(next_id: 1, last: None)
     let due = clock.deadline_after_ms(host.mono_ns(c), 1000)
-    let Some(take replayed) = log_follow_capture(d, c, due, mut progress, Some(db.store), db.accounting.ceiling, None)? else {
+    let Some(take replayed) = log_follow_capture(d, c, due, mut progress, Some(db.store),
+        db.accounting.ceiling, None)? else {
         replay_law_mismatch(tip, "journal capture")
     }
     replay_law_compare(tip, replayed.state.tips[0])
@@ -92,14 +96,17 @@ fn replay_law_capture(db: Db, d: Dir, c: Clock, floor: u64, wanted: u64) -> Resu
 }
 
 @test
-fn journal_test_live_replay_versions(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn journal_test_live_replay_versions(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let dir = disk_test_directory(d)
     let mut options = journal_crash_options()
     options.pack_bytes = 65536
     let mut db = open_directory(tasks, dir, c, r, options, JOURNAL_LAW_NAMED_END_CADENCE)?
     let mut declaring = declare(db, Migrate)?
-    let mut declared_rows = declare_table(mut declaring, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let _ = index(mut declaring, mut declared_rows, "by_v", Many, code.describe(crash_value), std.codec.key_u64())?
+    let mut declared_rows = declare_table(mut declaring, "rows", std.codec.key_u64(),
+        std.codec.of_u64())?
+    let _ = index(mut declaring, mut declared_rows, "by_v", Many, code.describe(crash_value),
+        std.codec.key_u64())?
     let rows = finish(mut declaring, take declared_rows)?
     let cell = declare_cell(mut declaring, "cell", std.codec.of_bytes())?
     let events = declare_log(mut declaring, "events", std.codec.of_u64(), Forever)?
@@ -108,7 +115,9 @@ fn journal_test_live_replay_versions(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     let floor = db.accounting.checkpointed
     replay_law_capture(db, dir, c, floor, base)?
     for step in 0u64 .. 4 {
-        let outcome = run(mut db, None, (copy_env(rows), copy_env(cell), copy_env(events), step), fn(mut tx: Tx, env: (Table[u64, u64], Cell[Bytes], Log[u64], u64)) -> Result[(), Error] {
+        let outcome = run(mut db, None, (copy_env(rows), copy_env(cell), copy_env(events), step),
+            fn(mut tx: Tx, env: (Table[u64, u64], Cell[Bytes], Log[u64], u64)) -> Result[(),
+            Error] {
             let (data, value, history, turn) = copy_env(env)
             if turn == 3 {
                 let _ = delete(mut tx, data, 1)?

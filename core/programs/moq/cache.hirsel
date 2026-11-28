@@ -8,7 +8,9 @@ pub type RelayLimits: key {
     max_object_bytes: u64
 }
 
-pub type RelayEvent = Authorize(session: u32, id: RequestId, scope: Scope, track: codec.TrackName, token: Option[Bytes]) | Evicted(scope: Scope, track: codec.TrackName, groups: u32, size: u64) | Ended(session: u32, code: u64)
+pub type RelayEvent = Authorize(session: u32, id: RequestId, scope: Scope, track: codec.TrackName,
+    token: Option[Bytes]) | Evicted(scope: Scope, track: codec.TrackName, groups: u32, size: u64)
+    | Ended(session: u32, code: u64)
 
 /// One cached object in a group, holding a zero-copy Shared[Bytes] payload and its exact
 /// MEM-24 logical charge.
@@ -51,12 +53,14 @@ fn new_cache(limits: RelayLimits) -> Cache {
 
 /// MEM-24 logical size of one cached object: fixed record overhead + properties + payload.
 pub fn object_logical_size(o: Object) -> u64 {
-    4 * bytes[CachedObj] + retained_properties(o.properties) + track_storage(o.track) + quic.payload_retained_bytes(o.payload)
+    4 * bytes[CachedObj] + retained_properties(o.properties) + track_storage(o.track) +
+        quic.payload_retained_bytes(o.payload)
 }
 
 fn track_storage(t: codec.TrackName) -> u64 {
     let codec.Namespace(parts) = view t.ns
-    let mut n = rounded_bytes(list.capacity(parts) * bytes[Bytes]) + rounded_bytes(list.capacity(t.name))
+    let mut n = rounded_bytes(list.capacity(parts) * bytes[Bytes]) + rounded_bytes(list.capacity(
+        t.name))
     for p in parts {
         n += rounded_bytes(list.capacity(p))
     }
@@ -84,7 +88,9 @@ fn ensure_cache_track(mut c: Cache, take scope: Scope, take tr: codec.TrackName)
     if let Some(i) = cache_track_index(c, scope, tr) {
         return i
     }
-    list.push(mut c.tracks, CacheTrack(scope: take scope, track: take tr, groups: list.new(), used: 0, evicted_through: None, malformed: false, track_end: None, group_ends: list.new(), subgroups: list.new()))
+    list.push(mut c.tracks, CacheTrack(scope: take scope, track: take tr, groups: list.new(),
+        used: 0, evicted_through: None, malformed: false, track_end: None, group_ends: list.new(),
+        subgroups: list.new()))
     list.len(c.tracks) - 1
 }
 
@@ -133,7 +139,10 @@ fn cache_check_object(c: Cache, ti: u64, o: Object) -> CacheCheck {
     if let Some(gi) = cache_group_index(c.tracks[ti], o.group) {
         for co in c.tracks[ti].groups[gi].objects {
             if co.obj.id == o.id {
-                let same = co.obj.mode == o.mode && co.obj.subgroup == o.subgroup && co.obj.publisher_priority == o.publisher_priority && co.obj.status == o.status && co.obj.properties == o.properties && payload_eq(co.obj.payload, o.payload)
+                let same = co.obj.mode == o.mode && co.obj.subgroup == o.subgroup &&
+                    co.obj.publisher_priority == o.publisher_priority && co.obj.status ==
+                    o.status && co.obj.properties == o.properties && payload_eq(co.obj.payload,
+                    o.payload)
                 if same {
                     return Duplicate
                 }
@@ -205,7 +214,8 @@ fn cache_insert(mut c: Cache, ti: u64, take o: Object, mut out: List[RelayEvent]
             if list.len(c.tracks[ti].subgroups) >= 512 {
                 let _ = list.remove(mut c.tracks[ti].subgroups, 0)
             }
-            list.push(mut c.tracks[ti].subgroups, SubgroupMeta(group: o.group, subgroup: o.subgroup, priority: o.publisher_priority, final_obj: None))
+            list.push(mut c.tracks[ti].subgroups, SubgroupMeta(group: o.group, subgroup: o.subgroup,
+                priority: o.publisher_priority, final_obj: None))
         }
     }
     if o.status == EndOfGroup {
@@ -215,7 +225,8 @@ fn cache_insert(mut c: Cache, ti: u64, take o: Object, mut out: List[RelayEvent]
         c.tracks[ti].track_end = Some(codec.Location(group: o.group, object: o.id))
     }
     let charge = object_logical_size(o)
-    if charge > c.limits.max_object_bytes || charge > c.limits.per_track_cache_bytes || charge > c.limits.cache_bytes || c.limits.cache_groups == 0 || c.limits.max_objects_per_group == 0 {
+    if charge > c.limits.max_object_bytes || charge > c.limits.per_track_cache_bytes || charge >
+        c.limits.cache_bytes || c.limits.cache_groups == 0 || c.limits.max_objects_per_group == 0 {
         return
     }
     let need_new_group = cache_group_index(c.tracks[ti], o.group) == None
@@ -288,7 +299,8 @@ fn cache_insert(mut c: Cache, ti: u64, take o: Object, mut out: List[RelayEvent]
 /// Build FETCH reply entries from cache for `(scope, tr)` covering `[from, to]`.
 /// Missing / evicted ranges are emitted as `ReplyUnknown` (End of Unknown Range, §11.4.2),
 /// never as non-existent objects (MOQ-6 / M9).
-fn cache_fetch_entries(c: Cache, scope: Scope, tr: codec.TrackName, from: codec.Location, to: codec.Location) -> List[FetchReplyEntry] {
+fn cache_fetch_entries(c: Cache, scope: Scope, tr: codec.TrackName, from: codec.Location,
+    to: codec.Location) -> List[FetchReplyEntry] {
     let mut entries: List[FetchReplyEntry] = list.new()
     if loc_gt(from, to) {
         return take entries
@@ -310,7 +322,8 @@ fn cache_fetch_entries(c: Cache, scope: Scope, tr: codec.TrackName, from: codec.
         }
         if g > cursor_g {
             // Groups [cursor_g .. g - 1] are not in cache -> End of Unknown Range.
-            list.push(mut entries, ReplyUnknown(end: codec.Location(group: g - 1, object: 0xffffffffffffffff)))
+            list.push(mut entries, ReplyUnknown(end: codec.Location(group: g - 1,
+                object: 0xffffffffffffffff)))
             cursor_g = g
             cursor_o = 0
         }

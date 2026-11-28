@@ -16,7 +16,8 @@ fn write[in r](take w: Writer[Doc, in r], s: String) -> Result[Child[Doc], Build
 }
 
 fn make(r: Region, s: String) -> Doc in r {
-    let b = result.unwrap(build_stream_in(r, bytes 128, fn(take w: Writer[Doc, in r]) -> Result[Child[Doc], BuildError] {
+    let b = result.unwrap(build_stream_in(r, bytes 128, fn(take w: Writer[Doc, in r]) -> Result[
+        Child[Doc], BuildError] {
         write(take w, s)
     }))
     finish(take b)

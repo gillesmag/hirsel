@@ -29,7 +29,9 @@ fn key_pair() -> (quic.Endpoint, quic.Endpoint, quic.ConnectionHandle, quic.Conn
 
 /// Write ROUND bytes on `id` from one side and run both ends, a millisecond a step so the
 /// pacer and timers move, until the other side has read exactly them. Returns the time.
-fn carry(mut client: quic.Endpoint, mut server: quic.Endpoint, c: quic.ConnectionHandle, s: quic.ConnectionHandle, id: quic.StreamId, client_sends: bool, seed: u64, now: u64, mut at_server: List[quic.Event], mut at_client: List[quic.Event]) -> u64 {
+fn carry(mut client: quic.Endpoint, mut server: quic.Endpoint, c: quic.ConnectionHandle,
+    s: quic.ConnectionHandle, id: quic.StreamId, client_sends: bool, seed: u64, now: u64,
+    mut at_server: List[quic.Event], mut at_client: List[quic.Event]) -> u64 {
     let data = pattern(ROUND, seed)
     let written = if client_sends {
         result.unwrap(quic.write(mut client, c, id, data, false))
@@ -59,7 +61,8 @@ fn carry(mut client: quic.Endpoint, mut server: quic.Endpoint, c: quic.Connectio
     t
 }
 
-fn run_at(mut client: quic.Endpoint, mut server: quic.Endpoint, t: u64, mut at_server: List[quic.Event], mut at_client: List[quic.Event]) {
+fn run_at(mut client: quic.Endpoint, mut server: quic.Endpoint, t: u64, mut at_server: List[
+    quic.Event], mut at_client: List[quic.Event]) {
     quic.timeout(mut client, t, mut at_client)
     quic.timeout(mut server, t, mut at_server)
     settle(mut client, mut server, t, mut at_server, mut at_client)
@@ -87,7 +90,8 @@ fn updates_both_ways() {
         quic.set_aead_limits(mut server, s, server_at, NEVER, false)
         let (ci, ca) = quic.key_updates(client, c)
         let (si, sa) = quic.key_updates(server, s)
-        t = carry(mut client, mut server, c, s, id, client_sends, round, t, mut at_server, mut at_client) + MS
+        t = carry(mut client, mut server, c, s, id, client_sends, round, t, mut at_server,
+            mut at_client) + MS
         let (ci2, ca2) = quic.key_updates(client, c)
         let (si2, sa2) = quic.key_updates(server, s)
         let initiated = if client_sends {
@@ -104,7 +108,8 @@ fn updates_both_ways() {
     if ci < 2 || si < 2 || closes(at_server) || closes(at_client) {
         fail("each side did not initiate two key updates on a live connection")
     }
-    if quic.drop_count(server, PacketProtection) != 0 || quic.drop_count(client, PacketProtection) != 0 {
+    if quic.drop_count(server, PacketProtection) != 0 || quic.drop_count(client,
+        PacketProtection) != 0 {
         fail("a packet sealed across a key update failed to open")
     }
 }
@@ -204,7 +209,8 @@ fn forged_phase_changes_nothing() {
     hand(mut server, 2, CLIENT_ADDR, genuine[0], mut events)
     let mut into: Bytes = list.with_capacity(100)
     let (n, _) = result.unwrap(quic.read(mut server, s, id, mut into))
-    if n != 100 || into != sent || quic.drop_count(server, PacketProtection) != 1 || closes(events) {
+    if n != 100 || into != sent || quic.drop_count(server, PacketProtection) != 1 || closes(
+        events) {
         fail("the genuine packet did not open after a forged phase flip")
     }
 }
@@ -223,7 +229,8 @@ fn aead_limits() {
     quic.set_aead_limits(mut server, s, NEVER, NEVER, false)
     let mut t = 2 * MS
     for round in 0u64 .. 3 {
-        t = carry(mut client, mut server, c, s, id, true, round, t, mut at_server, mut at_client) + MS
+        t = carry(mut client, mut server, c, s, id, true, round, t, mut at_server, mut at_client) +
+            MS
     }
     quic.timeout(mut client, t, mut at_client)
     let (ci, _) = quic.key_updates(client, c)

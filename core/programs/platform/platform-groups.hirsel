@@ -24,11 +24,14 @@ pub type RestoredLaunch: codec + send {
     accepted: bool
 }
 
-pub fn add_restored_group(mut h: Host, spec: NewGroup, restored: store.Restored, description: runner.Describe) -> Result[List[launcher.Request], Refused] waits {
+pub fn add_restored_group(mut h: Host, spec: NewGroup, restored: store.Restored,
+    description: runner.Describe) -> Result[List[launcher.Request], Refused] waits {
     let selected = restored.point
     let child = restored.child
-    let intent = restored_launch(spec.assembly, spec.activation, selected.activation, selected.binding, description)?
-    let added = add_group_turn(mut h, spec, Some((child, take intent)), (), fn(mut tx: store.Tx, unused: ()) -> Result[(), store.Error] {
+    let intent = restored_launch(spec.assembly, spec.activation, selected.activation,
+        selected.binding, description)?
+    let added = add_group_turn(mut h, spec, Some((child, take intent)), (), fn(mut tx: store.Tx,
+        unused: ()) -> Result[(), store.Error] {
         Ok(())
     })
     turned_result(mut h, take added)
@@ -44,15 +47,20 @@ pub fn add_group(mut h: Host, spec: NewGroup) -> Result[List[launcher.Request], 
 
 // Adds a group and commits `also`'s writes in the same transaction, so a catalog the
 // caller keeps in the host's store names exactly the groups the host has.
-pub fn add_group_with[E: inert](mut h: Host, spec: NewGroup, env: E, also: fn(mut store.Tx, E) -> Result[(), store.Error]) -> Result[List[launcher.Request], Refused] waits {
+pub fn add_group_with[E: inert](mut h: Host, spec: NewGroup, env: E, also: fn(mut store.Tx, E) ->
+    Result[(), store.Error]) -> Result[List[launcher.Request], Refused] waits {
     let r = add_group_turn(mut h, spec, None, env, also)
     turned_result(mut h, take r)
 }
 
-fn add_group_turn[E: inert](mut h: Host, spec: NewGroup, restore: Option[(store.StoreId, RestoredLaunch)], env: E, also: fn(mut store.Tx, E) -> Result[(), store.Error]) -> Result[List[launcher.Request], Refused] waits {
+fn add_group_turn[E: inert](mut h: Host, spec: NewGroup, restore: Option[(store.StoreId,
+    RestoredLaunch)], env: E, also: fn(mut store.Tx, E) -> Result[(), store.Error]) -> Result[List[
+    launcher.Request], Refused] waits {
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, ((also, store.copy_env(env)), store.copy_env(spec), store.copy_env(t), store.copy_env(restore)), fn(mut tx, call_env) -> Result[GroupRow, Refused] {
+        store.run(mut h.db, None, ((also, store.copy_env(env)), store.copy_env(spec),
+            store.copy_env(t), store.copy_env(restore)), fn(mut tx, call_env) -> Result[GroupRow,
+            Refused] {
             if let Some(_) = st(store.fetch(tx, call_env.2 .groups, call_env.1 .name))? {
                 return Error(Exists)
             }
@@ -71,12 +79,20 @@ fn add_group_turn[E: inert](mut h: Host, spec: NewGroup, restore: Option[(store.
             } else {
                 None
             }
-            let g = GroupRow(tenant: string.from(call_env.1 .tenant), workdir: string.from(call_env.1 .workdir), author: call_env.1 .author, listen: string.from(call_env.1 .listen), front: clone(call_env.1 .front), store: string.from(call_env.1 .store), memory: call_env.1 .memory, assembly: clone(call_env.1 .assembly), activation: call_env.1 .activation, retained: list.new(), recovery: None, store_id: expected_id, store_claim: None, incarnation: meta.next_incarnation, retiring: None, args: clone(call_env.1 .args), record: clone(call_env.1 .record), packages: list.new(), source: None)
+            let g = GroupRow(tenant: string.from(call_env.1 .tenant), workdir: string.from(
+                call_env.1 .workdir), author: call_env.1 .author, listen: string.from(
+                call_env.1 .listen), front: clone(call_env.1 .front), store: string.from(
+                call_env.1 .store), memory: call_env.1 .memory, assembly: clone(
+                call_env.1 .assembly), activation: call_env.1 .activation, retained: list.new(),
+                recovery: None, store_id: expected_id, store_claim: None,
+                incarnation: meta.next_incarnation, retiring: None, args: clone(call_env.1 .args),
+                record: clone(call_env.1 .record), packages: list.new(), source: None)
             meta.next_incarnation += 1u64
             st(store.put(mut tx, call_env.2 .meta, 0u64, meta))?
             st(store.put(mut tx, call_env.2 .name_generations, call_env.1 .name, g.incarnation))?
             st(store.put(mut tx, call_env.2 .groups, call_env.1 .name, g))?
-            st(store.put(mut tx, call_env.2 .wake, call_env.1 .name, WakeRow(wake: Clean(None), gen: 0u64)))?
+            st(store.put(mut tx, call_env.2 .wake, call_env.1 .name, WakeRow(wake: Clean(None),
+                gen: 0u64)))?
             u.groups += 1u64
             st(store.put(mut tx, call_env.2 .usage, call_env.1 .tenant, u))?
             st((call_env.0 .0)(mut tx, call_env.0 .1))?
@@ -91,22 +107,28 @@ fn add_group_turn[E: inert](mut h: Host, spec: NewGroup, restore: Option[(store.
 
 // Removes a group (§14.5 "Removing a group"): a Clean one at once; a Dirty one, failing or
 // not, is retired: a durable mark, then `Retire`, then one transaction at `Retired`.
-pub fn remove(mut h: Host, name: String, disposition: Disposition) -> Result[List[launcher.Request], Refused] waits {
-    remove_with(mut h, name, disposition, (), fn(mut tx: store.Tx, unused: ()) -> Result[(), store.Error] {
+pub fn remove(mut h: Host, name: String, disposition: Disposition) -> Result[List[launcher.Request],
+    Refused] waits {
+    remove_with(mut h, name, disposition, (), fn(mut tx: store.Tx, unused: ()) -> Result[(),
+        store.Error] {
         Ok(())
     })
 }
 
 // Removes a group and commits `also`'s writes in the transaction that removes or retires it.
-pub fn remove_with[E: inert](mut h: Host, name: String, disposition: Disposition, env: E, also: fn(mut store.Tx, E) -> Result[(), store.Error]) -> Result[List[launcher.Request], Refused] waits {
+pub fn remove_with[E: inert](mut h: Host, name: String, disposition: Disposition, env: E, also: fn(
+    mut store.Tx, E) -> Result[(), store.Error]) -> Result[List[launcher.Request], Refused] waits {
     let r = remove_turn(mut h, name, disposition, env, also)
     turned_result(mut h, take r)
 }
 
-fn remove_turn[E: inert](mut h: Host, name: String, disposition: Disposition, env: E, also: fn(mut store.Tx, E) -> Result[(), store.Error]) -> Result[List[launcher.Request], Refused] waits {
+fn remove_turn[E: inert](mut h: Host, name: String, disposition: Disposition, env: E, also: fn(
+    mut store.Tx, E) -> Result[(), store.Error]) -> Result[List[launcher.Request], Refused] waits {
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, ((also, store.copy_env(env)), store.copy_env(disposition), store.copy_env(name), store.copy_env(t)), fn(mut tx, call_env) -> Result[(GroupRow, bool), Refused] {
+        store.run(mut h.db, None, ((also, store.copy_env(env)), store.copy_env(disposition),
+            store.copy_env(name), store.copy_env(t)), fn(mut tx, call_env) -> Result[(GroupRow,
+            bool), Refused] {
             let Some(found_g) = st(store.fetch(tx, call_env.3 .groups, call_env.2))? else {
                 return Error(Unknown)
             }
@@ -171,17 +193,26 @@ fn encoded_len[T](c: std.codec.Codec[T], x: T) -> Option[u64] {
 pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
     let max = 18446744073709551615u64
     let name_key = encoded_key_len(std.codec.key_string(), spec.name)
-    let g = GroupRow(tenant: string.from(spec.tenant), workdir: string.from(spec.workdir), author: spec.author, listen: string.from(spec.listen), front: clone(spec.front), store: string.from(spec.store), memory: spec.memory, assembly: clone(spec.assembly), activation: max, retained: list.new(), recovery: None, store_id: Some((max, max)), store_claim: None, incarnation: max, retiring: Some(Delete), args: clone(spec.args), record: clone(spec.record), packages: list.new(), source: None)
+    let g = GroupRow(tenant: string.from(spec.tenant), workdir: string.from(spec.workdir),
+        author: spec.author, listen: string.from(spec.listen), front: clone(spec.front),
+        store: string.from(spec.store), memory: spec.memory, assembly: clone(spec.assembly),
+        activation: max, retained: list.new(), recovery: None, store_id: Some((max, max)),
+        store_claim: None, incarnation: max, retiring: Some(Delete), args: clone(spec.args),
+        record: clone(spec.record), packages: list.new(), source: None)
     let groups: std.codec.Codec[GroupRow] = std.codec.of()
     let wakes: std.codec.Codec[WakeRow] = std.codec.of()
     let retirements: std.codec.Codec[Retired] = std.codec.of()
     let dirty_wake = encoded_len(wakes, WakeRow(wake: Dirty(max), gen: max))?
     let clean_wake = encoded_len(wakes, WakeRow(wake: Clean(Some(max)), gen: max))?
     let mut total = store.resident_row_bytes(name_key, encoded_len(groups, g)?)
-    total = int.checked_add(total, store.resident_row_bytes(name_key, order.max(dirty_wake, clean_wake)))?
-    total = int.checked_add(total, store.resident_row_bytes(name_key, encoded_len(std.codec.of_u64(), max)?))?
-    total = int.checked_add(total, store.resident_row_bytes(encoded_key_len(due_key(), DueKey(at: max, name: string.from(spec.name))), encoded_len(std.codec.of_u8(), 0u8)?))?
-    int.checked_add(total, store.resident_row_bytes(name_key, encoded_len(retirements, Retired(workdir: string.from(spec.workdir), disposition: Delete))?))
+    total = int.checked_add(total, store.resident_row_bytes(name_key, order.max(dirty_wake,
+        clean_wake)))?
+    total = int.checked_add(total, store.resident_row_bytes(name_key, encoded_len(
+        std.codec.of_u64(), max)?))?
+    total = int.checked_add(total, store.resident_row_bytes(encoded_key_len(due_key(), DueKey(
+        at: max, name: string.from(spec.name))), encoded_len(std.codec.of_u8(), 0u8)?))?
+    int.checked_add(total, store.resident_row_bytes(name_key, encoded_len(retirements, Retired(
+        workdir: string.from(spec.workdir), disposition: Delete))?))
 }
 
 fn st[T](take r: Result[T, store.Error]) -> Result[T, Refused] {
@@ -193,7 +224,8 @@ fn st[T](take r: Result[T, store.Error]) -> Result[T, Refused] {
 
 // Commits a decision. The caller may act on it within the turn; the turn's end makes it
 // durable before any request or answer it decided leaves the host.
-fn decided[R](mut h: Host, take attempted: Result[store.Outcome[R, Refused], store.Error]) -> Result[R, Refused] {
+fn decided[R](mut h: Host, take attempted: Result[store.Outcome[R, Refused], store.Error]) ->
+    Result[R, Refused] {
     match take attempted {
         Ok(Committed(store.Done(value: take value, ticket: ticket, ..))) => {
             h.unsynced = Some(ticket)
@@ -209,9 +241,11 @@ fn decided[R](mut h: Host, take attempted: Result[store.Outcome[R, Refused], sto
     }
 }
 
-fn drop_rows(mut tx: store.Tx, t: Tables, name: String, g: GroupRow, due: Option[u64], dirty: bool, disposition: Disposition) -> Result[(), Refused] {
+fn drop_rows(mut tx: store.Tx, t: Tables, name: String, g: GroupRow, due: Option[u64], dirty: bool,
+    disposition: Disposition) -> Result[(), Refused] {
     if let Some(d) = st(store.fetch(tx, t.active, name))? {
-        finish_request(mut tx, t, name, d, FailedPhase(UnknownGroupClass, "the group was removed", operator.no_report()))?
+        finish_request(mut tx, t, name, d, FailedPhase(UnknownGroupClass, "the group was removed",
+            operator.no_report()))?
     }
     let _ = st(store.delete(mut tx, t.groups, name))?
     let _ = st(store.delete(mut tx, t.restored_groups, g.incarnation))?
@@ -231,10 +265,13 @@ fn drop_rows(mut tx: store.Tx, t: Tables, name: String, g: GroupRow, due: Option
         u.live -= 1u64
     }
     st(store.put(mut tx, t.usage, g.tenant, u))?
-    st(store.put(mut tx, t.retired, name, Retired(workdir: string.from(g.workdir), disposition: disposition)))
+    st(store.put(mut tx, t.retired, name, Retired(workdir: string.from(g.workdir),
+        disposition: disposition)))
 }
 
-fn restored_launch(assembly: Bytes, activation: u64, selected_activation: u64, selected_binding: Inline[u8, 32], description: runner.Describe) -> Result[RestoredLaunch, Refused] {
+fn restored_launch(assembly: Bytes, activation: u64, selected_activation: u64,
+    selected_binding: Inline[u8, 32], description: runner.Describe) -> Result[RestoredLaunch,
+    Refused] {
     let Some(binding) = binding_of(description) else {
         return Error(Denied("invalid restore Describe"))
     }
@@ -251,5 +288,6 @@ fn restored_launch(assembly: Bytes, activation: u64, selected_activation: u64, s
         return Error(Denied("unactivated restore binding"))
     }
     let release = runner.described_release(description) ?=> |_| Denied("restore Describe")
-    Ok(RestoredLaunch(activation: selected_activation, assembly: clone(assembly), binding: take binding, release: take release, accepted: false))
+    Ok(RestoredLaunch(activation: selected_activation, assembly: clone(assembly),
+        binding: take binding, release: take release, accepted: false))
 }

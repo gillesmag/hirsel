@@ -1,4 +1,5 @@
-pub type CollectionKind: key = TableCollection | IndexCollection | CellCollection | LogCollection | BlobsCollection
+pub type CollectionKind: key = TableCollection | IndexCollection | CellCollection | LogCollection
+    | BlobsCollection
 
 pub type Residency: key = ResidentMemory | ResidentTiered
 
@@ -27,7 +28,8 @@ pub fn fields(raw: Bytes, at: u64, width: u64) -> Result[CollectionDescriptor, p
         1 => ResidentTiered,
         _ => return Error(MalformedPage),
     }
-    Ok(CollectionDescriptor(kind, residency, rows: list.word_le(raw, at + 36), row_bytes: list.word_le(raw, at + 44)))
+    Ok(CollectionDescriptor(kind, residency, rows: list.word_le(raw, at + 36),
+        row_bytes: list.word_le(raw, at + 44)))
 }
 
 /// Read the fixed fields of a collection-map value.
@@ -64,7 +66,8 @@ pub fn validate(raw: Bytes, at: u64, width: u64) -> Result[(), page.Error] {
                 if ptr.stamp != 0 || rows != 1 || charge != page.row_charge(4, ilen) {
                     return Error(MalformedPage)
                 }
-            } else if (ptr.stamp == 0 && (rows != 0 || charge != 0)) || (ptr.stamp != 0 && rows != 1) {
+            } else if (ptr.stamp == 0 && (rows != 0 || charge != 0)) || (ptr.stamp != 0 && rows !=
+                1) {
                 return Error(MalformedPage)
             }
         },

@@ -1,6 +1,5 @@
 // Runner place fixture for the embedded Exec laws (EMB-3 "Exec in an
 // embedded launch"): one granted entry whose mode picks the law.
-
 type PlaceTables: shareable + send {
     items: store.Table[u64, Bytes],
 }
@@ -19,7 +18,8 @@ fn place_schema(mut d: store.Declare) -> Result[PlaceTables, store.Error] {
 fn close_child(take child: Proc) {}
 
 fn launch(take program: String, take args: List[Bytes], stdin: Stdio) -> Launch {
-    Launch(program: program, args: args, env: list.new(), dir: "work", path: "", stdin: stdin, stdout: Discard, stderr: Discard)
+    Launch(program: program, args: args, env: list.new(), dir: "work", path: "", stdin: stdin,
+        stdout: Discard, stderr: Discard)
 }
 
 fn sleeper() -> List[Bytes] {
@@ -45,7 +45,11 @@ fn exec_law(g: PlaceGrant, _caller: store.Caller, take mode: u64) -> Result[u64,
         close_child(take child)
         return Ok(21u64)
     }
-    let stdin = if mode == 0u64 { Piped } else { Discard }
+    let stdin = if mode == 0u64 {
+        Piped
+    } else {
+        Discard
+    }
     let Spawned(proc, input, _, _) = match exec.spawn(e, launch("true", list.new(), stdin)) {
         Ok(take s) => take s,
         Error(_) => return Ok(10u64),
@@ -58,7 +62,8 @@ fn exec_law(g: PlaceGrant, _caller: store.Caller, take mode: u64) -> Result[u64,
     close_child(take child)
     if mode == 0u64 {
         let mut pipe = option.unwrap(take input)
-        return match host.send_pair(mut pipe, string.into_bytes("x"), string.into_bytes(""), Never) {
+        return match host.send_pair(mut pipe, string.into_bytes("x"), string.into_bytes(""),
+            Never) {
             Error(_) => Ok(1u64),
             Ok(_) => Ok(12u64),
         }
@@ -85,11 +90,13 @@ fn bind_caller(_g: PlaceGrant, supplied: Bytes) -> Result[runner.BoundCaller, ru
 
 fn call_entries() -> runner.triggers.Entries {
     let mut listed = runner.triggers.empty_entries()
-    result.unwrap(runner.triggers.allow(mut listed, result.unwrap(runner.triggers.granted(code.describe(exec_law)))))
+    result.unwrap(runner.triggers.allow(mut listed, result.unwrap(runner.triggers.granted(
+        code.describe(exec_law)))))
     take listed
 }
 
-fn place_registration(mut r: runner.Registry[PlaceGrant, PlaceTables]) -> Result[(), runner.RegisterError] {
+fn place_registration(mut r: runner.Registry[PlaceGrant, PlaceTables]) -> Result[(),
+    runner.RegisterError] {
     runner.granted(mut r, code.describe(exec_law), 131072u64, runner.DEFAULT_STEPS)
 }
 
@@ -106,16 +113,19 @@ pub fn main(
 ) -> Result[(), Exit] waits {
     let reg = code.describe(place_registration)
     let schema = code.describe(place_schema)
-    runner.main(a, process, errors, tasks, c, reg, schema, scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+    runner.main(a, process, errors, tasks, c, reg, schema, scoped fn(take stop: Receiver[()]) ->
+        Result[runner.Ended, runner.MainError] waits {
         let call_mint = runner.CallMint(
-            mint: runner.Mint(seed: PlaceSeed(exec: e), mint: mint_call, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS),
+            mint: runner.Mint(seed: PlaceSeed(exec: e), mint: mint_call, mint_bytes: 65536u64,
+                mint_steps: runner.DEFAULT_STEPS),
             entries: call_entries(),
         )
         let grants: runner.Grants[PlaceGrant, PlaceTables, PlaceSeed] = runner.Grants(
             attempt: None,
             call: Some(take call_mint),
             claim: None,
-            bind: Some(runner.Mint(seed: PlaceSeed(exec: e), mint: mint_bind, mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)),
+            bind: Some(runner.Mint(seed: PlaceSeed(exec: e), mint: mint_bind, mint_bytes: 4096u64,
+                mint_steps: runner.DEFAULT_STEPS)),
         )
         let mut sess = runner.wire_defaults(131072u64)
         sess.n_relay = 262144u64
@@ -144,6 +154,7 @@ pub fn main(
             triggers: None,
             idle: None,
         )
-        Ok(runner.operate_report(take cfg, take stop, result.unwrap(runner.status_root()), None, errors) ?=> Start)
+        Ok(runner.operate_report(take cfg, take stop, result.unwrap(runner.status_root()), None,
+            errors) ?=> Start)
     })
 }

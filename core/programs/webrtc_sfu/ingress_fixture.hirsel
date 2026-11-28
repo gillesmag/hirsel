@@ -1,4 +1,5 @@
-pub type IngressRow: key = BOnly | ValidMedia | BadAuthAndReplay | TypedParseRefusal | NoCell | CountedNoCell | Checked | NoSteps | CancelDecode
+pub type IngressRow: key = BOnly | ValidMedia | BadAuthAndReplay | TypedParseRefusal | NoCell
+    | CountedNoCell | Checked | NoSteps | CancelDecode
 
 fn fixture_increment(n: u64) -> u64 {
     n + 1
@@ -27,7 +28,8 @@ pub fn ingress_overflow_site() -> Site {
 
 // Run the real SRTP open, pure RTP decode inside `isolate`, and `finish_rtp_in` owner
 // commit while counting post-auth decoder body entries and exercising boundary controls.
-pub fn ingress_fixture_rtp(mut p: PeerSession, now: u64, mut slot: Bytes, row: IngressRow, expected_site: Site, mut out: Outbox) -> u64 {
+pub fn ingress_fixture_rtp(mut p: PeerSession, now: u64, mut slot: Bytes, row: IngressRow,
+    expected_site: Site, mut out: Outbox) -> u64 {
     let Some(Ok(opened)) = open_rtp(mut p, mut slot) else {
         fail("fixture RTP packet failed SRTP authentication")
     }
@@ -69,7 +71,9 @@ pub fn ingress_fixture_rtp(mut p: PeerSession, now: u64, mut slot: Bytes, row: I
                     let Ok(Nothing) = done else {
                         fail("typed post-auth RTP refusal did not return Ok(Nothing)")
                     }
-                    if p.drops.malformed != before_drops.malformed + 1 || p.drops.srtp != before_drops.srtp || p.drops.ingress_failure != before_drops.ingress_failure || p.drops.capacity != before_drops.capacity {
+                    if p.drops.malformed != before_drops.malformed + 1 || p.drops.srtp !=
+                        before_drops.srtp || p.drops.ingress_failure !=
+                        before_drops.ingress_failure || p.drops.capacity != before_drops.capacity {
                         fail("typed post-auth RTP refusal moved the wrong drop counter")
                     }
                     if let Some(_) = take_ingress_failure(mut p) {
@@ -80,7 +84,9 @@ pub fn ingress_fixture_rtp(mut p: PeerSession, now: u64, mut slot: Bytes, row: I
                     let Error(Capacity(_)) = done else {
                         fail("entry refusal did not return Capacity")
                     }
-                    if p.drops.capacity != before_drops.capacity + 1 || p.drops.malformed != before_drops.malformed || p.drops.srtp != before_drops.srtp || p.drops.ingress_failure != before_drops.ingress_failure {
+                    if p.drops.capacity != before_drops.capacity + 1 || p.drops.malformed !=
+                        before_drops.malformed || p.drops.srtp != before_drops.srtp ||
+                        p.drops.ingress_failure != before_drops.ingress_failure {
                         fail("entry refusal moved the wrong drop counter")
                     }
                     if let Some(_) = take_ingress_failure(mut p) {
@@ -91,7 +97,9 @@ pub fn ingress_fixture_rtp(mut p: PeerSession, now: u64, mut slot: Bytes, row: I
                     let Error(IngressFailure) = done else {
                         fail("caught decoder failure did not return IngressFailure")
                     }
-                    if p.drops.ingress_failure != before_drops.ingress_failure + 1 || p.drops.malformed != before_drops.malformed || p.drops.srtp != before_drops.srtp || p.drops.capacity != before_drops.capacity {
+                    if p.drops.ingress_failure != before_drops.ingress_failure + 1 ||
+                        p.drops.malformed != before_drops.malformed || p.drops.srtp !=
+                        before_drops.srtp || p.drops.capacity != before_drops.capacity {
                         fail("caught decoder failure moved the wrong drop counter")
                     }
                     let Some(take causes) = take_ingress_failure(mut p) else {
@@ -120,7 +128,8 @@ pub fn ingress_fixture_rtp(mut p: PeerSession, now: u64, mut slot: Bytes, row: I
         },
         _ => fail("request byte scope refused"),
     }
-    if p.control != before_control || list.len(p.inbound) != before_inbound || list.len(out.pkts) != before_pkts {
+    if p.control != before_control || list.len(p.inbound) != before_inbound || list.len(out.pkts) !=
+        before_pkts {
         fail("refused or failed RTP decode mutated collision, bindings or outbox")
     }
     cell.get(entered)

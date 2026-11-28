@@ -7,7 +7,9 @@ type Element {
 }
 
 fn make_list(mut pool: List[Element], size: i64) -> Result[u64, Capacity] {
-    if size == 0 { return Ok(NONE) }
+    if size == 0 {
+        return Ok(NONE)
+    }
     let node = list.len(pool)
     list.push(mut pool, Element(value: size, next: NONE))
     let rest = make_list(mut pool, size - 1)?
@@ -19,7 +21,9 @@ fn shorter(pool: List[Element], first: u64, second: u64) -> bool {
     let mut left = first
     let mut right = second
     while right != NONE {
-        if left == NONE { return true }
+        if left == NONE {
+            return true
+        }
         left = pool[left].next
         right = pool[right].next
     }
@@ -27,13 +31,22 @@ fn shorter(pool: List[Element], first: u64, second: u64) -> bool {
 }
 
 fn tail(pool: List[Element], x: u64, y: u64, z: u64) -> u64 {
-    if !shorter(pool, y, x) { return z }
-    if x == NONE || y == NONE || z == NONE { return NONE }
-    tail(pool, tail(pool, pool[x].next, y, z), tail(pool, pool[y].next, z, x), tail(pool, pool[z].next, x, y))
+    if !shorter(pool, y, x) {
+        return z
+    }
+    if x == NONE || y == NONE || z == NONE {
+        return NONE
+    }
+    tail(pool, tail(pool, pool[x].next, y, z), tail(pool, pool[y].next, z, x), tail(pool,
+        pool[z].next, x, y))
 }
 
 fn length(pool: List[Element], node: u64) -> u64 {
-    if node == NONE { 0 } else { 1 + length(pool, pool[node].next) }
+    if node == NONE {
+        0
+    } else {
+        1 + length(pool, pool[node].next)
+    }
 }
 
 pub fn list_benchmark(first: u64) -> Result[u64, Capacity] {
@@ -62,7 +75,9 @@ fn push(mut towers: Towers, disk: u64, pile: u64) -> bool {
 
 fn move_top(mut towers: Towers, from: u64, to: u64) -> bool {
     let disk = towers.piles[from]
-    if disk == NONE { return false }
+    if disk == NONE {
+        return false
+    }
     towers.piles[from] = towers.disks[disk].next
     towers.disks[disk].next = NONE
     towers.moves += 1
@@ -74,7 +89,8 @@ fn move_disks(mut towers: Towers, count: u64, from: u64, to: u64) -> bool {
         move_top(mut towers, from, to)
     } else {
         let other = 3 - from - to
-        move_disks(mut towers, count - 1, from, other) && move_top(mut towers, from, to) && move_disks(mut towers, count - 1, other, to)
+        move_disks(mut towers, count - 1, from, other) && move_top(mut towers, from, to) &&
+            move_disks(mut towers, count - 1, other, to)
     }
 }
 
@@ -85,7 +101,13 @@ pub fn towers_benchmark(count: u64) -> Result[u64, Capacity] {
         size -= 1
         let disk = list.len(towers.disks)
         list.push(mut towers.disks, Element(value: size, next: NONE))
-        if !push(mut towers, disk, 0) { return Ok(0) }
+        if !push(mut towers, disk, 0) {
+            return Ok(0)
+        }
     }
-    Ok(if move_disks(mut towers, count, 0, 1) { towers.moves } else { 0 })
+    Ok(if move_disks(mut towers, count, 0, 1) {
+        towers.moves
+    } else {
+        0
+    })
 }

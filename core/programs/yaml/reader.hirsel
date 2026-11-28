@@ -39,7 +39,8 @@ fn indicator(s: String, at: u64, b: u8) -> bool {
 }
 
 fn marker(s: String, p: Reader, mark: u8) -> bool {
-    p.at == p.line && byte(s, p.at) == mark && byte(s, p.at + 1) == mark && byte(s, p.at + 2) == mark && separated(byte(s, p.at + 3))
+    p.at == p.line && byte(s, p.at) == mark && byte(s, p.at + 1) == mark && byte(s, p.at + 2) ==
+        mark && separated(byte(s, p.at + 3))
 }
 
 fn boundary(s: String, p: Reader) -> bool {
@@ -114,7 +115,8 @@ fn check_characters(s: String) -> Result[(), Error] {
     let mut at = 0u64
     while let Some((c, next)) = string.next_scalar(s, at) {
         let cp = char.to_u32(c)
-        if (cp < 32 && cp != 9 && cp != 10 && cp != 13) || (cp >= 127 && cp <= 159 && cp != 133) || cp == 0xfffe || cp == 0xffff {
+        if (cp < 32 && cp != 9 && cp != 10 && cp != 13) || (cp >= 127 && cp <= 159 && cp != 133) ||
+            cp == 0xfffe || cp == 0xffff {
             return Error(InvalidCharacter(at))
         }
         at = next
@@ -187,7 +189,8 @@ fn read_stream(s: String, depth: u64) -> Result[List[Value], Error] {
     Ok(take documents)
 }
 
-fn block_node(s: String, mut p: Reader, depth: u64, floor: u64, indentless: bool) -> Result[Value, Error] {
+fn block_node(s: String, mut p: Reader, depth: u64, floor: u64, indentless: bool) -> Result[Value,
+    Error] {
     let start = p.at
     let start_line = p.line
     if block_pair(s, start) {
@@ -259,7 +262,8 @@ fn block_sequence(s: String, mut p: Reader, depth: u64, indent: u64) -> Result[V
     Ok(Sequence(take items))
 }
 
-fn block_child(s: String, mut p: Reader, depth: u64, indent: u64, indentless: bool, compact: bool) -> Result[Value, Error] {
+fn block_child(s: String, mut p: Reader, depth: u64, indent: u64, indentless: bool,
+    compact: bool) -> Result[Value, Error] {
     let sep = p.at
     let start_line = p.line
     horizontal(s, mut p)
@@ -267,7 +271,8 @@ fn block_child(s: String, mut p: Reader, depth: u64, indent: u64, indentless: bo
         finish(s, mut p)?
         lines(s, mut p)?
         let column = space_indent(s, p.line)
-        if byte(s, p.at) == 0 || boundary(s, p) || column <= indent && !(indentless && column == indent && indicator(s, p.at, b'-')) {
+        if byte(s, p.at) == 0 || boundary(s, p) || column <= indent && !(indentless && column ==
+            indent && indicator(s, p.at, b'-')) {
             return Ok(Null)
         }
     }
@@ -319,7 +324,8 @@ fn block_mapping(s: String, mut p: Reader, depth: u64, indent: u64) -> Result[Va
         } else {
             let key = inline_node(s, mut p, depth, indent, Key)?
             horizontal(s, mut p)
-            if !simple_key_width(s, at, p.at) || p.line + indent != at || !indicator(s, p.at, b':') {
+            if !simple_key_width(s, at, p.at) || p.line + indent != at || !indicator(s, p.at,
+                b':') {
                 return Error(Syntax(p.at))
             }
             take key
@@ -400,21 +406,24 @@ fn block_pair(s: String, start: u64) -> bool {
         } else if b == b'#' && (at == start || white(byte(s, at - 1))) {
             return false
         } else if !white(b) {
-            token_start = nesting > 0 && (b == b',' || b == b':' || (b == b'?' && separated(byte(s, at + 1))))
+            token_start = nesting > 0 && (b == b',' || b == b':' || (b == b'?' && separated(byte(s,
+                at + 1))))
         }
         at += 1
     }
     false
 }
 
-fn inline_node(s: String, mut p: Reader, depth: u64, floor: u64, mode: Mode) -> Result[Value, Error] {
+fn inline_node(s: String, mut p: Reader, depth: u64, floor: u64, mode: Mode) -> Result[Value,
+    Error] {
     let start = p.at
     let props = properties(s, mut p, mode, floor)?
     let value = inline_body(s, mut p, depth, floor, mode, props)?
     apply_properties(mut p, props, take value, start)
 }
 
-fn inline_body(s: String, mut p: Reader, depth: u64, floor: u64, mode: Mode, props: Properties) -> Result[Value, Error] {
+fn inline_body(s: String, mut p: Reader, depth: u64, floor: u64, mode: Mode, props: Properties) ->
+    Result[Value, Error] {
     let start = p.at
     let b = byte(s, start)
     let empty_flow = mode == Flow && (b == b',' || b == b']' || b == b'}' || flow_colon(s, start))
@@ -454,13 +463,15 @@ fn flow_space(s: String, mut p: Reader, floor: u64) -> Result[(), Error] {
         break_line(s, mut p)
         crossed = true
     }
-    if boundary(s, p) || (crossed && space_indent(s, p.line) < floor && byte(s, p.at) != b']' && byte(s, p.at) != b'}') {
+    if boundary(s, p) || (crossed && space_indent(s, p.line) < floor && byte(s, p.at) != b']' &&
+        byte(s, p.at) != b'}') {
         return Error(Syntax(p.at))
     }
     Ok(())
 }
 
-fn flow_collection(s: String, mut p: Reader, depth: u64, floor: u64, mapping: bool) -> Result[Value, Error] {
+fn flow_collection(s: String, mut p: Reader, depth: u64, floor: u64, mapping: bool) -> Result[Value,
+    Error] {
     let close = if mapping {
         b'}'
     } else {
@@ -493,7 +504,8 @@ fn flow_collection(s: String, mut p: Reader, depth: u64, floor: u64, mapping: bo
         flow_space(s, mut p, floor)?
         let json_key = b == b'"' || b == b'\'' || b == b'[' || b == b'{'
         let colon = flow_colon(s, p.at) || json_key && byte(s, p.at) == b':'
-        if colon && !mapping && !explicit && (p.line != first_line || !simple_key_width(s, key_start, p.at)) {
+        if colon && !mapping && !explicit && (p.line != first_line || !simple_key_width(s,
+            key_start, p.at)) {
             return Error(Syntax(p.at))
         }
         if mapping || explicit || colon {

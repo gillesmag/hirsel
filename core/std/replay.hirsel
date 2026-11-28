@@ -36,7 +36,7 @@ pub fn window(n: u64) -> Result[Window, WindowError] {
         list.try_reserve(mut wide, count) ?=> |c| Capacity(c)
         list.fill(mut wide, count, 0u64)
     }
-    Ok(Window(width: n, highest: None, inline:[0u64; 2], wide: take wide))
+    Ok(Window(width: n, highest: None, inline: [0u64; 2], wide: take wide))
 }
 
 /// The highest committed index, or None before the first mark. Cost: O(1).

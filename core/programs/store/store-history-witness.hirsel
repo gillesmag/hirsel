@@ -1,8 +1,11 @@
-pub type HistoryWitness = HistoryEvicted(HistoryCapture) | HistoryWitnessLost | HistoryWitnessDeadline
+pub type HistoryWitness = HistoryEvicted(HistoryCapture) | HistoryWitnessLost
+    | HistoryWitnessDeadline
 
 // A missing pack, manifest or chunk belongs to the checkpoint that named
 // it. Checking another retained locator would answer for a different capture.
-pub fn history_witness(mut client: std.object.Client, capture: HistoryHead, required_pair: Option[HistoryPair], file: String, missing_seq: Option[u64], mut observed: Bytes, deadline: u64) -> Result[HistoryWitness, types.Failure] waits {
+pub fn history_witness(mut client: std.object.Client, capture: HistoryHead, required_pair: Option[
+    HistoryPair], file: String, missing_seq: Option[u64], mut observed: Bytes, deadline: u64) ->
+    Result[HistoryWitness, types.Failure] waits {
     while std.object.deadline_after_ms(client, 0) < deadline {
         let _ = history_fetch(mut client, "head", mut observed, deadline)?
         if let Some(pair) = required_pair {

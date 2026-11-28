@@ -22,14 +22,17 @@ pub type Transport: key {
     max_ahead: u16
 }
 
-pub const DEFAULT_TRANSPORT: Transport = Transport(mtu: 1200, start_rto_ns: 1000000000, max_rto_ns: 60000000000, retries: 7, handshake_ns: 60000000000, max_message: 16384, max_ahead: 32)
+pub const DEFAULT_TRANSPORT: Transport = Transport(mtu: 1200, start_rto_ns: 1000000000,
+    max_rto_ns: 60000000000, retries: 7, handshake_ns: 60000000000, max_message: 16384,
+    max_ahead: 32)
 
 pub type State = Handshaking | Connected | Closed(Close)
 
 pub type Poll = Send(u64) | WakeAt(u64) | Idle
 
 /// Which peer message the order of DTLS-5 Message order admits next.
-type Want = ServerHello | ServerCertificate | ServerKeyExchange | Request | HelloDone | ClientHello | ClientCertificate | ClientKeyExchange | Verify | CipherSpec | PeerFinished | Done
+type Want = ServerHello | ServerCertificate | ServerKeyExchange | Request | HelloDone | ClientHello
+    | ClientCertificate | ClientKeyExchange | Verify | CipherSpec | PeerFinished | Done
 
 /// Work that draws randomness or keys and is retried whole after a Capacity refusal.
 type Build = Nothing | FirstHello | ClientFinal | ServerFirst | ServerKeys | ServerFinal
@@ -113,7 +116,10 @@ pub fn config_for(transport: Transport) -> Config {
     list.push(mut srtp, AeadAes128Gcm)
     list.push(mut srtp, AeadAes256Gcm)
     list.push(mut srtp, Aes128CmHmacSha1_80)
-    Config(suites: take suites, groups: take groups, srtp: take srtp, mtu: transport.mtu, start_rto_ns: transport.start_rto_ns, max_rto_ns: transport.max_rto_ns, retries: transport.retries, handshake_ns: transport.handshake_ns, max_message: transport.max_message, max_ahead: transport.max_ahead)
+    Config(suites: take suites, groups: take groups, srtp: take srtp, mtu: transport.mtu,
+        start_rto_ns: transport.start_rto_ns, max_rto_ns: transport.max_rto_ns,
+        retries: transport.retries, handshake_ns: transport.handshake_ns,
+        max_message: transport.max_message, max_ahead: transport.max_ahead)
 }
 
 /// The receive-side handshake budget for a bounded datagram envelope. Two messages
@@ -171,7 +177,10 @@ fn profile_codes(c: Config) -> List[u16] {
 fn valid(c: Config) -> bool {
     let mtu: u64 = int.widen(c.mtu)
     let max_message: u64 = int.widen(c.max_message)
-    list.len(c.suites) != 0 && list.len(c.groups) != 0 && distinct(suite_codes(c)) && distinct(group_codes(c)) && distinct(profile_codes(c)) && mtu >= 256 && mtu <= 65507 && c.start_rto_ns != 0 && c.start_rto_ns <= c.max_rto_ns && c.handshake_ns != 0 && max_message >= 2048
+    list.len(c.suites) != 0 && list.len(c.groups) != 0 && distinct(suite_codes(c)) && distinct(
+        group_codes(c)) && distinct(profile_codes(c)) && mtu >= 256 && mtu <= 65507 &&
+        c.start_rto_ns != 0 && c.start_rto_ns <= c.max_rto_ns && c.handshake_ns != 0 &&
+        max_message >= 2048
 }
 
 fn copied(b: Bytes) -> Bytes {
@@ -193,12 +202,23 @@ fn config_copy(c: Config) -> Config {
     for i in 0u64 .. list.len(c.srtp) {
         list.push(mut srtp, c.srtp[i])
     }
-    Config(suites: take suites, groups: take groups, srtp: take srtp, mtu: c.mtu, start_rto_ns: c.start_rto_ns, max_rto_ns: c.max_rto_ns, retries: c.retries, handshake_ns: c.handshake_ns, max_message: c.max_message, max_ahead: c.max_ahead)
+    Config(suites: take suites, groups: take groups, srtp: take srtp, mtu: c.mtu,
+        start_rto_ns: c.start_rto_ns, max_rto_ns: c.max_rto_ns, retries: c.retries,
+        handshake_ns: c.handshake_ns, max_message: c.max_message, max_ahead: c.max_ahead)
 }
 
-fn endpoint(side: schedule.Side, take id: Identity, c: Config, peer: Addr, a: Admission, build: Build, want: Want) -> Endpoint {
+fn endpoint(side: schedule.Side, take id: Identity, c: Config, peer: Addr, a: Admission,
+    build: Build, want: Want) -> Endpoint {
     let start = c.start_rto_ns
-    Endpoint(side: side, id: take id, c: config_copy(c), peer: peer, admission: a, proven: false, closed: None, connected: false, layer: records(0), early: ahead(c.max_ahead), rx: reassembly(0, c.max_message), log: transcript(c.max_message), want: want, build: build, next_seq: 0, verify_seen: false, client_random: list.new(), server_random: list.new(), cookie: list.new(), suite: Aes128GcmSha256, group: X25519, profile: None, share: None, peer_point: list.new(), peer_certificate: None, peer_key: list.new(), peer_p384: false, session_hash: list.new(), keys: None, pins: None, pinned: false, finished: false, flight: list.new(), out: queue(), timer: Timer(armed: false, at: 0, rto: start, resent: 0, triggered: false, unsent: false), deadline: None, last: 0)
+    Endpoint(side: side, id: take id, c: config_copy(c), peer: peer, admission: a, proven: false,
+        closed: None, connected: false, layer: records(0), early: ahead(c.max_ahead),
+        rx: reassembly(0, c.max_message), log: transcript(c.max_message), want: want, build: build,
+        next_seq: 0, verify_seen: false, client_random: list.new(), server_random: list.new(),
+        cookie: list.new(), suite: Aes128GcmSha256, group: X25519, profile: None, share: None,
+        peer_point: list.new(), peer_certificate: None, peer_key: list.new(), peer_p384: false,
+        session_hash: list.new(), keys: None, pins: None, pinned: false, finished: false,
+        flight: list.new(), out: queue(), timer: Timer(armed: false, at: 0, rto: start, resent: 0,
+        triggered: false, unsent: false), deadline: None, last: 0)
 }
 
 pub fn client(take id: Identity, c: Config, peer: Addr) -> Result[Endpoint, DtlsError] {
@@ -208,7 +228,8 @@ pub fn client(take id: Identity, c: Config, peer: Addr) -> Result[Endpoint, Dtls
     Ok(endpoint(Client, take id, c, peer, Verified, FirstHello, ServerHello))
 }
 
-pub fn server(take id: Identity, c: Config, peer: Addr, a: Admission) -> Result[Endpoint, DtlsError] {
+pub fn server(take id: Identity, c: Config, peer: Addr, a: Admission) -> Result[Endpoint,
+    DtlsError] {
     if !valid(c) {
         return Error(Config)
     }
@@ -366,7 +387,8 @@ fn transcript_back(mut e: Endpoint, mark: u64) {
 }
 
 fn outgoing(kind: u8, sequence: u16, protected: bool, take body: Bytes) -> Outgoing {
-    Outgoing(cipher_spec: false, kind: kind, sequence: sequence, protected: protected, body: take body)
+    Outgoing(cipher_spec: false, kind: kind, sequence: sequence, protected: protected,
+        body: take body)
 }
 
 fn cipher_spec() -> Outgoing {
@@ -415,7 +437,8 @@ fn queue_flight(mut e: Endpoint) -> Result[(), Failure] {
             let kind = e.flight[i].kind
             let sequence = e.flight[i].sequence
             while true {
-                match write_handshake_record_in(mut e.layer, mtu, protected, kind, sequence, e.flight[i].body, mut offset, mut d) {
+                match write_handshake_record_in(mut e.layer, mtu, protected, kind, sequence,
+                    e.flight[i].body, mut offset, mut d) {
                     Ok(true) => break,
                     Ok(false) => flush(mut e, mut d)?,
                     Error(Record(DatagramFull)) if list.len(d) != 0 => flush(mut e, mut d)?,

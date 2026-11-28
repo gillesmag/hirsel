@@ -51,7 +51,9 @@ fn message_hold_and_clock_pause(tasks: Tasks) -> bool waits {
     host.sleep_until(peer, 135)
     let resumed = host.mono_ns(node)
     result.unwrap(task.join(take driver))
-    if immediate.value != 8 || !blocked || epoch.name != "new epoch" || epoch.value != 9 || delayed.name != "move" || delayed.value != 8 || paused != 1010 || still_paused != 1010 || resumed != 1022 {
+    if immediate.value != 8 || !blocked || epoch.name != "new epoch" || epoch.value != 9 ||
+        delayed.name != "move" || delayed.value != 8 || paused != 1010 || still_paused != 1010 ||
+        resumed != 1022 {
         fail(take repro)
     }
     repro == "sim seed 34; pause clock 0 [10, 30); hold \"move\" 1->0 until \"takeover\""

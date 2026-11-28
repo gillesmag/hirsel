@@ -59,7 +59,10 @@ fn transport(server: bool) -> quic.TransportConfig {
     } else {
         0
     }
-    quic.TransportConfig(max_idle_ms: 30000, initial_max_data: WINDOW, initial_max_stream_data: STREAM_WINDOW, max_streams_bidi: streams, max_streams_uni: 0, max_datagram_frame: 0, send_bytes: SEND_BYTES, max_gaps: 32, cc: Cubic, alpn: take alpn, client_pins: None)
+    quic.TransportConfig(max_idle_ms: 30000, initial_max_data: WINDOW,
+        initial_max_stream_data: STREAM_WINDOW, max_streams_bidi: streams, max_streams_uni: 0,
+        max_datagram_frame: 0, send_bytes: SEND_BYTES, max_gaps: 32, cc: Cubic, alpn: take alpn,
+        client_pins: None)
 }
 
 fn endpoint_config(r: Random, retry: bool) -> quic.EndpointConfig {
@@ -71,7 +74,9 @@ fn endpoint_config(r: Random, retry: bool) -> quic.EndpointConfig {
         Always
     } else {
         Never
-    }, reset_key: result.unwrap(secret.seal(take reset, "mac")), token_key: result.unwrap(secret.seal(take token, "kdf")), limits: quic.EndpointLimits(connections: 1024, unvalidated: 1024, datagram_bytes: 0))
+    }, reset_key: result.unwrap(secret.seal(take reset, "mac")), token_key: result.unwrap(
+        secret.seal(take token, "kdf")), limits: quic.EndpointLimits(connections: 1024,
+        unvalidated: 1024, datagram_bytes: 0))
 }
 
 /// The runner's chain and key, as run_endpoint.sh converted them to DER.
@@ -105,7 +110,8 @@ fn requested(request: Bytes) -> Option[String] {
         return None
     }
     let mut end: u64 = 5
-    while end < list.len(request) && request[end] != b'\r' && request[end] != b'\n' && request[end] != b' ' {
+    while end < list.len(request) && request[end] != b'\r' && request[end] != b'\n' &&
+        request[end] != b' ' {
         if request[end] == b'/' {
             return None
         }
@@ -131,7 +137,8 @@ fn find(exchanges: List[Exchange], c: quic.ConnectionHandle, s: quic.StreamId) -
 
 /// Read everything that has arrived on a stream onto `into`; true once FIN is reached.
 /// quic.read fills spare capacity only, so each pass reads into `buf`.
-fn read_all(mut e: quic.Endpoint, c: quic.ConnectionHandle, s: quic.StreamId, mut buf: Bytes, mut into: Bytes) -> Result[bool, quic.QuicError] {
+fn read_all(mut e: quic.Endpoint, c: quic.ConnectionHandle, s: quic.StreamId, mut buf: Bytes,
+    mut into: Bytes) -> Result[bool, quic.QuicError] {
     while true {
         list.clear(mut buf)
         let (n, fin) = quic.read(mut e, c, s, mut buf)?
@@ -160,7 +167,8 @@ fn write_pending(mut e: quic.Endpoint, mut exchanges: List[Exchange]) {
         while exchanges[i].writing {
             let at = exchanges[i].sent
             let end = order.min(size, at + CHUNK)
-            let written = quic.write(mut e, c, s, list.slice(exchanges[i].body, at, end), end == size)
+            let written = quic.write(mut e, c, s, list.slice(exchanges[i].body, at, end), end ==
+                size)
             match written {
                 Ok(n) => {
                     exchanges[i].sent += n
@@ -203,16 +211,19 @@ fn bind(n: Net, out: Stdout, port: u16) -> UdpSocket waits {
     }
 }
 
-fn serve(n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, hq: Dir, testcase: String, count: u64) -> Result[(), Exit] waits {
+fn serve(n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, hq: Dir, testcase: String,
+    count: u64) -> Result[(), Exit] waits {
     let id = identity(hq, count)
-    let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, testcase == "retry"), Some((take id, transport(true)))))
+    let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, testcase == "retry"), Some((
+        take id, transport(true)))))
     let mut socket = bind(n, out, 443)
     say(out, "listening 443")
     let mut exchanges: List[Exchange] = list.new()
     let mut events: List[quic.Event] = list.new()
     let mut buf: Bytes = list.with_capacity(CHUNK)
     while true {
-        if let Error(_) = quic.drive(mut e, clock, mut socket, host.mono_ns(clock) + SECOND, mut events) {
+        if let Error(_) = quic.drive(mut e, clock, mut socket, host.mono_ns(clock) + SECOND,
+            mut events) {
             say(out, "udp error")
         }
         for event in events {
@@ -220,12 +231,14 @@ fn serve(n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, hq: Dir, testca
                 Connected(c: c, ..) => say(out, "connected"),
                 Opened(c, s) => {
                     if find(exchanges, c, s) == None {
-                        list.push(mut exchanges, Exchange(c: c, s: Some(s), name: "", request: b"", body: b"", sent: 0, writing: false, done: false, received: false))
+                        list.push(mut exchanges, Exchange(c: c, s: Some(s), name: "", request: b"",
+                            body: b"", sent: 0, writing: false, done: false, received: false))
                     }
                 },
                 Readable(c, s) => {
                     if find(exchanges, c, s) == None {
-                        list.push(mut exchanges, Exchange(c: c, s: Some(s), name: "", request: b"", body: b"", sent: 0, writing: false, done: false, received: false))
+                        list.push(mut exchanges, Exchange(c: c, s: Some(s), name: "", request: b"",
+                            body: b"", sent: 0, writing: false, done: false, received: false))
                     }
                     let i = option.unwrap(find(exchanges, c, s))
                     if exchanges[i].received {
@@ -273,21 +286,26 @@ fn serve(n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, hq: Dir, testca
 }
 
 /// One connection fetching `names`; Ok once every reply is in /downloads.
-fn fetch(mut e: quic.Endpoint, mut socket: UdpSocket, clock: Clock, out: Stdout, downloads: Dir, to: Addr, take server: String, pin: String, names: List[String]) -> Result[(), Exit] waits {
-    let c = result.unwrap(quic.connect(mut e, host.mono_ns(clock), to, take server, pins(pin), None, transport(false)))
+fn fetch(mut e: quic.Endpoint, mut socket: UdpSocket, clock: Clock, out: Stdout, downloads: Dir,
+    to: Addr, take server: String, pin: String, names: List[String]) -> Result[(), Exit] waits {
+    let c = result.unwrap(quic.connect(mut e, host.mono_ns(clock), to, take server, pins(pin), None,
+        transport(false)))
     let mut exchanges: List[Exchange] = list.with_capacity(list.len(names))
     for name in names {
         let mut request = string.from("GET /")
         string.push(mut request, name)
         string.push(mut request, "\r\n")
-        list.push(mut exchanges, Exchange(c: c, s: None, name: string.from(name), request: b"", body: string.into_bytes(take request), sent: 0, writing: false, done: false, received: false))
+        list.push(mut exchanges, Exchange(c: c, s: None, name: string.from(name), request: b"",
+            body: string.into_bytes(take request), sent: 0, writing: false, done: false,
+            received: false))
     }
     let mut connected = false
     let mut left = list.len(names)
     let mut events: List[quic.Event] = list.new()
     let mut buf: Bytes = list.with_capacity(CHUNK)
     while left > 0 {
-        if let Error(_) = quic.drive(mut e, clock, mut socket, host.mono_ns(clock) + SECOND, mut events) {
+        if let Error(_) = quic.drive(mut e, clock, mut socket, host.mono_ns(clock) + SECOND,
+            mut events) {
             say(out, "udp error")
         }
         for event in events {
@@ -303,7 +321,8 @@ fn fetch(mut e: quic.Endpoint, mut socket: UdpSocket, clock: Clock, out: Stdout,
                         }
                         match read_all(mut e, rc, s, mut buf, mut exchanges[i].request) {
                             Ok(true) => {
-                                if let Error(_) = std.file.write(downloads, exchanges[i].name, exchanges[i].request) {
+                                if let Error(_) = std.file.write(downloads, exchanges[i].name,
+                                    exchanges[i].request) {
                                     say(out, "cannot write the download")
                                     return Error(Exit(status: 1))
                                 }
@@ -347,7 +366,8 @@ fn fetch(mut e: quic.Endpoint, mut socket: UdpSocket, clock: Clock, out: Stdout,
     Ok(())
 }
 
-fn client(a: Args, n: Net, clock: Clock, r: Random, out: Stdout, downloads: Dir, testcase: String) -> Result[(), Exit] waits {
+fn client(a: Args, n: Net, clock: Clock, r: Random, out: Stdout, downloads: Dir,
+    testcase: String) -> Result[(), Exit] waits {
     let ip = match std.net.parse_ip(string.as_bytes(argument(a, 2))) {
         Ok(ip) => ip,
         Error(_) => fail("bad server address"),
@@ -373,7 +393,8 @@ fn client(a: Args, n: Net, clock: Clock, r: Random, out: Stdout, downloads: Dir,
     fetch(mut e, mut socket, clock, out, downloads, to, take server, pin, names)
 }
 
-pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, downloads: Dir, hq: Dir) -> Result[(), Exit] waits {
+pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, downloads: Dir,
+    hq: Dir) -> Result[(), Exit] waits {
     let role = argument(a, 0)
     let testcase = argument(a, 1)
     if role == "server" {

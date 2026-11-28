@@ -461,45 +461,62 @@ fn current_manifest_vector_law() -> Result[(), Error] {
     m.deferred_next = 55
     m.sweep = manifest.SweepCursor(position: 88, epoch: 99, digest: 101)
     let roots: pages.LocatedRoots = clone(m.branches[0].roots)
-    list.push(mut m.pins, manifest.LocatedPin(owner: ProjectorPin, name: "p", branch: 0, version: 9, roots: roots, watermark: 92))
+    list.push(mut m.pins, manifest.LocatedPin(owner: ProjectorPin, name: "p", branch: 0, version: 9,
+        roots: roots, watermark: 92))
     let raw = failure_result_from_rep(manifest.disk_page_manifest_bytes(store_key_to_rep(id), m))?
     if raw != current_manifest_vector() {
         return Error(Foreign)
     }
     let (_, take parsed) = disk_read_page_manifest(path, raw)?
-    if manifest.manifest_account(parsed) != 120 || parsed.account_memory != 37 || parsed.account_tiered != 83 || parsed.lineage != m.lineage || parsed.deferred_frees != m.deferred_frees || parsed.deferred_next != 55 || parsed.sweep.position != 88 || parsed.sweep.epoch != 99 || parsed.sweep.digest != 101 || parsed.pins[0].owner != ProjectorPin || parsed.pins[0].watermark != 92 || failure_result_from_rep(manifest.disk_page_manifest_bytes(store_key_to_rep(id), parsed))? != raw {
+    if manifest.manifest_account(parsed) != 120 || parsed.account_memory != 37 ||
+        parsed.account_tiered != 83 || parsed.lineage != m.lineage || parsed.deferred_frees !=
+        m.deferred_frees || parsed.deferred_next != 55 || parsed.sweep.position != 88 ||
+        parsed.sweep.epoch != 99 || parsed.sweep.digest != 101 || parsed.pins[0].owner !=
+        ProjectorPin || parsed.pins[0].watermark != 92 || failure_result_from_rep(
+        manifest.disk_page_manifest_bytes(store_key_to_rep(id), parsed))? != raw {
         return Error(Foreign)
     }
     let payload = list.slice(raw, 88, list.len(raw))
-    if !disk_corrupt(failure_result_from_rep(manifest.decode_page_manifest(path, list.slice(payload, 0, list.len(payload) - 1), 1))) {
+    if !disk_corrupt(failure_result_from_rep(manifest.decode_page_manifest(path, list.slice(payload,
+        0, list.len(payload) - 1), 1))) {
         return Error(Foreign)
     }
     let mut invalid_owner = failure_result_from_rep(types.copied(payload))?
     invalid_owner[383] = 0
-    if !disk_corrupt(failure_result_from_rep(manifest.decode_page_manifest(path, invalid_owner, 1))) {
+    if !disk_corrupt(failure_result_from_rep(manifest.decode_page_manifest(path, invalid_owner,
+        1))) {
         return Error(Foreign)
     }
     let mut bound_payload = failure_result_from_rep(types.copied(payload))?
     list.set_word_le(mut bound_payload, 160, 0x0123456789abcdefu64)
-    let bound_parsed = failure_result_from_rep(manifest.decode_page_manifest(path, bound_payload, 1))?
+    let bound_parsed = failure_result_from_rep(manifest.decode_page_manifest(path, bound_payload,
+        1))?
     if bound_parsed.binding_id != 0x0123456789abcdefu64 {
         return Error(Foreign)
     }
     let mut bound_manifest: manifest.PageManifest = clone(m)
     bound_manifest.binding_id = 0x0123456789abcdefu64
-    let bound_raw = failure_result_from_rep(manifest.disk_page_manifest_bytes(store_key_to_rep(id), bound_manifest))?
+    let bound_raw = failure_result_from_rep(manifest.disk_page_manifest_bytes(store_key_to_rep(id),
+        bound_manifest))?
     let (_, take bound_roundtrip) = disk_read_page_manifest(path, bound_raw)?
     if bound_roundtrip.binding_id != 0x0123456789abcdefu64 {
         return Error(Foreign)
     }
-    let token = format.RestoreBoundary(source_kind: 0, base_ordinal: 8, base_digest: 71, unit: 12, epoch: 0, unit_digest: 72, frame_end: 300)
-    bound_manifest.origin = Some(manifest.RestoreOrigin(parent: types.StoreKey(hi: 3, lo: 4), binding_id: 0, branch: 2, version: 9, at: 100, boundary: token, attempt: [7; 16], capture_attempt: [19; 16], intent: Successor))
-    let child_raw = failure_result_from_rep(manifest.disk_page_manifest_bytes(store_key_to_rep(id), bound_manifest))?
+    let token = format.RestoreBoundary(source_kind: 0, base_ordinal: 8, base_digest: 71, unit: 12,
+        epoch: 0, unit_digest: 72, frame_end: 300)
+    bound_manifest.origin = Some(manifest.RestoreOrigin(parent: types.StoreKey(hi: 3, lo: 4),
+        binding_id: 0, branch: 2, version: 9, at: 100, boundary: token, attempt: [7; 16],
+        capture_attempt: [19; 16], intent: Successor))
+    let child_raw = failure_result_from_rep(manifest.disk_page_manifest_bytes(store_key_to_rep(id),
+        bound_manifest))?
     let (_, take child) = disk_read_page_manifest(path, child_raw)?
     let Some(origin) = child.origin else {
         fail("a restored MANIFEST lost RESTORE_ORIGIN")
     }
-    if list.len(child_raw) != list.len(bound_raw) + 166 || origin.parent != types.StoreKey(hi: 3, lo: 4) || origin.binding_id != 0 || origin.branch != 2 || origin.version != 9 || origin.at != 100 || origin.boundary != token || origin.attempt !=[7u8; 16] || origin.capture_attempt !=[19u8; 16] {
+    if list.len(child_raw) != list.len(bound_raw) + 166 || origin.parent != types.StoreKey(hi: 3,
+        lo: 4) || origin.binding_id != 0 || origin.branch != 2 || origin.version != 9 ||
+        origin.at != 100 || origin.boundary != token || origin.attempt !=[7u8; 16] ||
+        origin.capture_attempt !=[19u8; 16] {
         fail("RESTORE_ORIGIN changed its parent, selected transition or attempt")
     }
     let mut overflow = failure_result_from_rep(types.copied(payload))?
@@ -511,17 +528,21 @@ fn current_manifest_vector_law() -> Result[(), Error] {
 }
 
 fn format14_pack_row_law() -> Result[(), Error] {
-    let expected: Inline[u8, 30] =[4, 2, 0, 0, 0, 82, 4, 0, 0, 0, 0, 0, 0, 58, 6, 0, 0, 0, 0, 0, 0, 220, 5, 0, 0, 0, 0, 0, 0, 0]
+    let expected: Inline[u8, 30] =[4, 2, 0, 0, 0, 82, 4, 0, 0, 0, 0, 0, 0, 58, 6, 0, 0, 0, 0, 0, 0,
+        220, 5, 0, 0, 0, 0, 0, 0, 0]
     let mut raw: Bytes = list.with_capacity(30)
     for byte in expected {
         list.push(mut raw, byte)
     }
     let pack = failure_result_from_rep(manifest.pack_record("p-6", 72, raw))?
-    if pack.class != 4 || pack.frames != 2 || pack.live != 1106 || pack.payload_bytes != 1594 || pack.index != 1500 || manifest.encode_pack_row(pack) != raw {
+    if pack.class != 4 || pack.frames != 2 || pack.live != 1106 || pack.payload_bytes != 1594 ||
+        pack.index != 1500 || manifest.encode_pack_row(pack) != raw {
         return Error(Foreign)
     }
     let _ = list.set(mut raw, 0, 0u8)
-    if !disk_corrupt(failure_result_from_rep(manifest.pack_record("p-6", 72, raw))) || !disk_corrupt(failure_result_from_rep(manifest.pack_record("p-6", 72, list.slice(raw, 0, 21)))) {
+    if !disk_corrupt(failure_result_from_rep(manifest.pack_record("p-6", 72, raw))) ||
+        !disk_corrupt(failure_result_from_rep(manifest.pack_record("p-6", 72, list.slice(raw, 0,
+        21)))) {
         return Error(Foreign)
     }
     Ok(())
@@ -541,8 +562,10 @@ fn format14_index_law() -> Result[(), Error] {
     let first = std.page.BlobRef(stamp: 17, len: 1025, checksum: 0, pack: 6, offset: 72, body: 0)
     let second = std.page.BlobRef(stamp: 19, len: 65, checksum: 0, pack: 6, offset: 1121, body: 1)
     let mut rows: List[manifest.PackIndexRow] = list.new()
-    list.push(mut rows, manifest.blob_index_row(first, 7, failure_result_from_rep(types.copied(key))?))
-    list.push(mut rows, manifest.blob_index_row(second, 7, failure_result_from_rep(types.copied(other))?))
+    list.push(mut rows, manifest.blob_index_row(first, 7, failure_result_from_rep(types.copied(
+        key))?))
+    list.push(mut rows, manifest.blob_index_row(second, 7, failure_result_from_rep(types.copied(
+        other))?))
     let mut out: Bytes = list.new()
     list.fill(mut out, 1500, 0u8)
     let at = failure_result_from_rep(manifest.append_pack_index(mut out, ctx, rows))?
@@ -552,27 +575,38 @@ fn format14_index_law() -> Result[(), Error] {
     let second_at = list.len(out)
     let mut remaining: List[manifest.PackIndexRow] = list.new()
     let third = std.page.BlobRef(stamp: 21, len: 4, checksum: 0, pack: 6, offset: 1210, body: 2)
-    list.push(mut remaining, manifest.blob_index_row(third, 7, failure_result_from_rep(types.copied(key))?))
-    failure_result_from_rep(manifest.append_pack_index_frame(mut out, ctx, at, remaining, 0, 1, 47))?
+    list.push(mut remaining, manifest.blob_index_row(third, 7, failure_result_from_rep(types.copied(
+        key))?))
+    failure_result_from_rep(manifest.append_pack_index_frame(mut out, ctx, at, remaining, 0, 1,
+        47))?
     if list.slice(out, second_at, list.len(out)) != following_wire {
         return Error(Foreign)
     }
     let frame = failure_result_from_rep(manifest.disk_read_frame(path, ctx, out, at))?
     let payload = list.slice(out, frame.payload, frame.end)
     let mut final_item = 0u64
-    let parsed = failure_result_from_rep(manifest.decode_pack_index(path, at, payload, mut final_item))?
-    let tail = failure_result_from_rep(manifest.decode_pack_index(path, second_at, list.slice(following_wire, 16, list.len(following_wire)), mut final_item))?
-    if frame.kind != 0x0023 || frame.flags != 1 || parsed.prev != 0 || list.len(parsed.rows) != 2 || parsed.rows[0].offset != 72 || parsed.rows[0].len != 1033 || parsed.rows[0].kind != 0x22 || parsed.rows[0].collection != 7 || parsed.rows[0].stamp != 17 || parsed.rows[0].key != key || parsed.rows[1].len != 73 || parsed.rows[1].key != other || tail.prev != at || tail.rows[0].key != key || final_item != 1210 {
+    let parsed = failure_result_from_rep(manifest.decode_pack_index(path, at, payload,
+        mut final_item))?
+    let tail = failure_result_from_rep(manifest.decode_pack_index(path, second_at, list.slice(
+        following_wire, 16, list.len(following_wire)), mut final_item))?
+    if frame.kind != 0x0023 || frame.flags != 1 || parsed.prev != 0 || list.len(parsed.rows) != 2 ||
+        parsed.rows[0].offset != 72 || parsed.rows[0].len != 1033 || parsed.rows[0].kind != 0x22 ||
+        parsed.rows[0].collection != 7 || parsed.rows[0].stamp != 17 || parsed.rows[0].key != key ||
+        parsed.rows[1].len != 73 || parsed.rows[1].key != other || tail.prev != at ||
+        tail.rows[0].key != key || final_item != 1210 {
         return Error(Foreign)
     }
     let mut corrupt = failure_result_from_rep(types.copied(payload))?
     let _ = list.set(mut corrupt, 37, 1u8)
     final_item = 0
-    if !disk_corrupt(failure_result_from_rep(manifest.decode_pack_index(path, at, corrupt, mut final_item))) || !disk_corrupt(failure_result_from_rep(manifest.decode_pack_index(path, at, list.slice(payload, 0, list.len(payload) - 1), mut final_item))) {
+    if !disk_corrupt(failure_result_from_rep(manifest.decode_pack_index(path, at, corrupt,
+        mut final_item))) || !disk_corrupt(failure_result_from_rep(manifest.decode_pack_index(path,
+        at, list.slice(payload, 0, list.len(payload) - 1), mut final_item))) {
         return Error(Foreign)
     }
     final_item = 72
-    if !disk_corrupt(failure_result_from_rep(manifest.decode_pack_index(path, at, payload, mut final_item))) {
+    if !disk_corrupt(failure_result_from_rep(manifest.decode_pack_index(path, at, payload,
+        mut final_item))) {
         return Error(Foreign)
     }
     let page_ctx = format.DiskContext(store: store_key_to_rep(id), role: 3, seq: 7)
@@ -584,8 +618,10 @@ fn format14_index_law() -> Result[(), Error] {
     list.push(mut page_rows, manifest.page_index_row(ptr, 9, take page_key))
     let mut page_out: Bytes = list.new()
     list.fill(mut page_out, 135, 0u8)
-    let page_at = failure_result_from_rep(manifest.append_pack_index(mut page_out, page_ctx, page_rows))?
-    if page_at != 135 || list.slice(page_out, page_at, list.len(page_out)) != format14_page_index() {
+    let page_at = failure_result_from_rep(manifest.append_pack_index(mut page_out, page_ctx,
+        page_rows))?
+    if page_at != 135 || list.slice(page_out, page_at, list.len(page_out)) !=
+        format14_page_index() {
         return Error(Foreign)
     }
     Ok(())
@@ -600,7 +636,8 @@ fn disk_test_format14() -> Result[(), Error] {
 
 // Format 15 references resolve through corpus_directory_files, the same bytes
 // used by test_frozen_format_corpus. Regenerate with fixtures.py rows store-format15 --write.
-const REVIEWED_STORE_FORMAT15: String = "accepted-blob-index accepted 4 010000000000000000000000480000000000000011000000220b0000001100000000000000000015000000000b0200000000000000050000000000000001 05000000000000003e00000000000000000000000000000048000000000000004800000011220000000b00000000000000110000000b0200000000000000050000000000000001 -\naccepted-direct-blob-op4 accepted 2 000000000000000000000000000000000000000001000100000004150000000000000b020000000000000005000000000000000100000000110000000000000009000000000000001300000000000000060000000000000048000000000000000000000000000000b7000000000000001600000000000000 0300000000000000780000000000000000000000000000000000000000000000110000000000000009000000000000001300000000000000060000000000000048000000000000000000000000000000b700000000000000160000000b0200000000000000050000000000000001 -\naccepted-foreign-pack-row accepted 1 04010000001100000000000000b700000000000000690000000000000001030000000000000004000000000000000102030405060708090a0b0c0d0e0f100700000000000000b7000000000000001600000000000000 020400000001000000000000001100000000000000b70000000000000069000000000000000300000000000000040102030405060708090a0b0c0d0e0f10000000000000000700000000000000b70000000000000016 -\naccepted-local-pack-row accepted 1 04010000001100000000000000b700000000000000690000000000000000 010400000001000000000000001100000000000000b70000000000000069 -\naccepted-manifest-identity accepted 0 @directory/MANIFEST 00000000000000000f00000000000002f2956df45cbf4b7ef6413dd10b3e66528200000000000000050000000000000267000000000000000b0000000000000005 -\naccepted-page-index accepted 3 @directory/p-8 040000000000000164000000000000000000000000000000480000000000000048000000bf210000000200000000000002580000000200000000000000000000000000000000 -\nrefused-invalid-pack-tag malformed 1 04010000001100000000000000b700000000000000690000000000000002 0000000000000000 -\nrefused-short-direct-descriptor truncated 2 000000000000000000000000000000000000000001000100000004150000000000000b020000000000000005000000000000000100000000110000000000000009000000000000001300000000000000060000000000000048000000000000000000000000000000b70000000000000016000000000000 0000000000000038 -\nrefused-short-manifest truncated 0 0100 0000000000000000 -\n"
+const REVIEWED_STORE_FORMAT15: String =
+    "accepted-blob-index accepted 4 010000000000000000000000480000000000000011000000220b0000001100000000000000000015000000000b0200000000000000050000000000000001 05000000000000003e00000000000000000000000000000048000000000000004800000011220000000b00000000000000110000000b0200000000000000050000000000000001 -\naccepted-direct-blob-op4 accepted 2 000000000000000000000000000000000000000001000100000004150000000000000b020000000000000005000000000000000100000000110000000000000009000000000000001300000000000000060000000000000048000000000000000000000000000000b7000000000000001600000000000000 0300000000000000780000000000000000000000000000000000000000000000110000000000000009000000000000001300000000000000060000000000000048000000000000000000000000000000b700000000000000160000000b0200000000000000050000000000000001 -\naccepted-foreign-pack-row accepted 1 04010000001100000000000000b700000000000000690000000000000001030000000000000004000000000000000102030405060708090a0b0c0d0e0f100700000000000000b7000000000000001600000000000000 020400000001000000000000001100000000000000b70000000000000069000000000000000300000000000000040102030405060708090a0b0c0d0e0f10000000000000000700000000000000b70000000000000016 -\naccepted-local-pack-row accepted 1 04010000001100000000000000b700000000000000690000000000000000 010400000001000000000000001100000000000000b70000000000000069 -\naccepted-manifest-identity accepted 0 @directory/MANIFEST 00000000000000000f00000000000002f2956df45cbf4b7ef6413dd10b3e66528200000000000000050000000000000267000000000000000b0000000000000005 -\naccepted-page-index accepted 3 @directory/p-8 040000000000000164000000000000000000000000000000480000000000000048000000bf210000000200000000000002580000000200000000000000000000000000000000 -\nrefused-invalid-pack-tag malformed 1 04010000001100000000000000b700000000000000690000000000000002 0000000000000000 -\nrefused-short-direct-descriptor truncated 2 000000000000000000000000000000000000000001000100000004150000000000000b020000000000000005000000000000000100000000110000000000000009000000000000001300000000000000060000000000000048000000000000000000000000000000b70000000000000016000000000000 0000000000000038 -\nrefused-short-manifest truncated 0 0100 0000000000000000 -\n"
 
 fn reviewed_store_input(field: String) -> Bytes {
     if string.starts_with(field, "@directory/") {
@@ -647,7 +684,8 @@ fn reviewed_store_pack(raw: Bytes) -> Result[Bytes, types.Failure] {
 fn reviewed_store_direct(raw: Bytes) -> Result[Bytes, types.Failure] {
     let path = "direct COMMIT"
     let mut ops = format.capture_data_ops(path, raw)?
-    let Some(CaptureDirect(key_at, key_len, prior, d)) = format.capture_next_op(path, raw, 1024, mut ops)? else {
+    let Some(CaptureDirect(key_at, key_len, prior, d)) = format.capture_next_op(path, raw, 1024,
+        mut ops)? else {
         fail("reviewed Format 15 COMMIT lacked op 4")
     }
     if ops.at != list.len(raw) || ops.left != 0 {
@@ -708,7 +746,8 @@ fn reviewed_store_decode(surface: u8, raw: Bytes) -> Result[Bytes, types.Failure
             let (id, take m) = manifest.disk_read_page_manifest("MANIFEST", raw)?
             let mut shown: Bytes = list.new()
             list.push(mut shown, 0u8)
-            for value in[format.DISK_FORMAT, list.len(raw), id.hi, id.lo, m.generation, m.next_stamp, m.next_pack, m.first_live] {
+            for value in[format.DISK_FORMAT, list.len(raw), id.hi, id.lo, m.generation,
+                m.next_stamp, m.next_pack, m.first_live] {
                 list.put_word_be(mut shown, value)
             }
             Ok(take shown)
@@ -745,7 +784,8 @@ fn reviewed_store_field(row: String, mut at: u64) -> View[String] in row {
     string.slice(row, start, end)
 }
 
-fn reviewed_store_matches(actual: String, observed_bytes: Bytes, expected: String, fields: Bytes) -> bool {
+fn reviewed_store_matches(actual: String, observed_bytes: Bytes, expected: String, fields: Bytes) ->
+    bool {
     actual == expected && observed_bytes == fields
 }
 
@@ -774,7 +814,8 @@ fn reviewed_store_format15() -> Result[(), ()] {
         }
         let (class, take first) = reviewed_store_case(surface, raw)
         let (replayed, take second) = reviewed_store_case(surface, raw)
-        if class != replayed || first != second || !reviewed_store_matches(class, first, expected, fields) {
+        if class != replayed || first != second || !reviewed_store_matches(class, first, expected,
+            fields) {
             fail(string.from(id))
         }
         // Feed a wrong expectation through the same comparison.

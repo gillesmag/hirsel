@@ -63,7 +63,8 @@ fn host_denied(d: Dir) -> bool waits {
     host_row(d, mut scratch, long, "", "")
 }
 
-fn host_row(d: Dir, mut scratch: String, p: String, parent: String, grandparent: String) -> bool waits {
+fn host_row(d: Dir, mut scratch: String, p: String, parent: String, grandparent: String) ->
+    bool waits {
     string.clear(mut scratch)
     let sub = result.unwrap(dir.create_temp(d, mut scratch))
     if grandparent != "" {
@@ -117,7 +118,8 @@ fn fault_offsets() -> bool {
 // Kills treating any valid multi-component path as a name, or treating a leading dot as invalid.
 // expect: run one_name() = true
 fn one_name() -> bool {
-    path.is_name("...") && path.is_name(".é") && path.is_name("a\\b") && !path.is_name("") && !path.is_name(".") && !path.is_name("..") && !path.is_name("a/b") && !path.is_name("a\0b")
+    path.is_name("...") && path.is_name(".é") && path.is_name("a\\b") && !path.is_name("") &&
+        !path.is_name(".") && !path.is_name("..") && !path.is_name("a/b") && !path.is_name("a\0b")
 }
 
 // P3. Join contract in core/std/api/path.md and core/std/path.hirsel.
@@ -174,7 +176,10 @@ fn dot_row(p: String, stem: String, take extension: Option[String]) -> bool {
 fn rust_dot_rules() -> bool {
     dot_row("foo.rs", "foo", Some("rs"))
     // Rust's file_prefix gives "foo". Hirsel's stem uses the last dot, like file_stem.
-        && dot_row("foo.tar.gz", "foo.tar", Some("gz")) && dot_row(".config", ".config", None) && dot_row(".config.toml", ".config", Some("toml")) && dot_row(".bashrc", ".bashrc", None) && dot_row("a.", "a", Some("")) && dot_row(".a.b", ".a", Some("b")) && dot_row("..a", ".", Some("a"))
+        && dot_row("foo.tar.gz", "foo.tar", Some("gz")) && dot_row(".config", ".config", None) &&
+        dot_row(".config.toml", ".config", Some("toml")) && dot_row(".bashrc", ".bashrc", None) &&
+        dot_row("a.", "a", Some("")) && dot_row(".a.b", ".a", Some("b")) && dot_row("..a", ".",
+        Some("a"))
 }
 
 fn split_row(p: String, take parent: Option[String], name: String) -> bool {
@@ -190,7 +195,9 @@ fn go_split_tables() -> bool {
     // Go Split gives an empty directory. There is no parent of a single component.
         && split_row("a", None, "a")
     // Go Dir gives ".". There is no parent of a single component.
-        && split_row("abc", None, "abc") && split_row("abc/def", Some("abc"), "def") && split_row("a/b/.x", Some("a/b"), ".x") && split_row("a/b/c.", Some("a/b"), "c.") && split_row("a/b/c.x", Some("a/b"), "c.x")
+        && split_row("abc", None, "abc") && split_row("abc/def", Some("abc"), "def") && split_row(
+        "a/b/.x", Some("a/b"), ".x") && split_row("a/b/c.", Some("a/b"), "c.") && split_row(
+        "a/b/c.x", Some("a/b"), "c.x")
 }
 
 // P4 and P5. Retired SEM-3-path-go-run.hir:85-89, from Go src/path/path_test.go:152-158.
@@ -211,7 +218,10 @@ fn go_extension_rows() -> bool {
 // Kills accepting a byte prefix that ends within a component or returning an empty rest on equality.
 // expect: run component_strip() = true
 fn component_strip() -> bool {
-    optional_text(path.strip_base("ab/c", "a"), None) && optional_text(path.strip_base("a/b", "a/b"), None) && optional_text(path.strip_base("a/b/c", "a/b"), Some("c")) && optional_text(path.strip_base("a/b/c", "a"), Some("b/c")) && optional_text(path.strip_base("é/子/文", "é/子"), Some("文"))
+    optional_text(path.strip_base("ab/c", "a"), None) && optional_text(path.strip_base("a/b",
+        "a/b"), None) && optional_text(path.strip_base("a/b/c", "a/b"), Some("c")) && optional_text(
+        path.strip_base("a/b/c", "a"), Some("b/c")) && optional_text(path.strip_base("é/子/文",
+        "é/子"), Some("文"))
 }
 
 // Go src/path/path_test.go and src/path/filepath/path_test.go.

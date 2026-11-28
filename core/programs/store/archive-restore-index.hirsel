@@ -1,6 +1,8 @@
 // Read the linked pages in reverse publication order. Consumers retain the
 // compact references and fetch individual pages in source order as needed.
-pub fn archive_index_page(mut sink: std.object.Client, store: types.StoreKey, inc: Inline[u8, 16], kind: u8, ref: format.ArchiveIndexRefRep, deadline: u64) -> Result[format.ArchiveIndexSegmentRep, types.Failure] waits {
+pub fn archive_index_page(mut sink: std.object.Client, store: types.StoreKey, inc: Inline[u8, 16],
+    kind: u8, ref: format.ArchiveIndexRefRep, deadline: u64) -> Result[
+    format.ArchiveIndexSegmentRep, types.Failure] waits {
     let key = format.archive_key(store, inc, format.archive_index_rel(ref.ordinal, ref.digest))
     if ref.len > format.ARCHIVE_INDEX_LIMIT || ref.len < 88 || ref.ordinal == 0 {
         return Error(format.disk_fault(key, 0, Malformed))
@@ -12,7 +14,8 @@ pub fn archive_index_page(mut sink: std.object.Client, store: types.StoreKey, in
         return Error(format.disk_fault(key, 29, Header))
     }
     match page.prev {
-        Some(prev) if prev.ordinal != ref.ordinal - 1 => return Error(format.disk_fault(key, 72, Order)),
+        Some(prev) if prev.ordinal != ref.ordinal - 1 => return Error(format.disk_fault(key, 72,
+            Order)),
         None if ref.ordinal != 1 => return Error(format.disk_fault(key, 72, Order)),
         _ => (),
     }
@@ -26,7 +29,9 @@ pub type RestoreIndex: send {
     intervals: List[format.ArchiveIntervalRep]
 }
 
-fn restore_append_intervals(mut out: List[format.ArchiveIntervalRep], incoming: List[format.ArchiveIntervalRep], floor: format.ArchiveBaseRowRep, kind: u8) -> Result[(), types.Failure] {
+fn restore_append_intervals(mut out: List[format.ArchiveIntervalRep], incoming: List[
+    format.ArchiveIntervalRep], floor: format.ArchiveBaseRowRep, kind: u8) -> Result[(),
+    types.Failure] {
     let mut i = list.len(incoming)
     while i > 0 {
         i -= 1
@@ -49,12 +54,14 @@ fn restore_append_intervals(mut out: List[format.ArchiveIntervalRep], incoming: 
             format.archive_base_summary(iv.first_base)
         }
         types.capacity(list.try_reserve(mut out, 1))?
-        list.push(mut out, format.ArchiveIntervalRep(first_base: take first, through: iv.through, closed_by_gap: iv.closed_by_gap))
+        list.push(mut out, format.ArchiveIntervalRep(first_base: take first, through: iv.through,
+            closed_by_gap: iv.closed_by_gap))
     }
     Ok(())
 }
 
-pub fn archive_restore_index(mut sink: std.object.Client, head: format.ArchiveHeadRep, deadline: u64) -> Result[RestoreIndex, types.Failure] waits {
+pub fn archive_restore_index(mut sink: std.object.Client, head: format.ArchiveHeadRep,
+    deadline: u64) -> Result[RestoreIndex, types.Failure] waits {
     let mut result_pages: List[format.ArchiveIndexRefRep] = list.new()
     let mut intervals: List[format.ArchiveIntervalRep] = list.new()
     let Some(floor) = view head.floor_base else {
@@ -76,14 +83,16 @@ pub fn archive_restore_index(mut sink: std.object.Client, head: format.ArchiveHe
     restore_append_intervals(mut intervals, head.intervals, floor, head.source_kind)?
     let mut cursor = tail
     loop {
-        let page = archive_index_page(mut sink, head.store, head.incarnation, head.source_kind, cursor, deadline)?
+        let page = archive_index_page(mut sink, head.store, head.incarnation, head.source_kind,
+            cursor, deadline)?
         restore_append_intervals(mut intervals, page.spilled_intervals, floor, head.source_kind)?
         types.capacity(list.try_reserve(mut result_pages, 1))?
         list.push(mut result_pages, cursor)
         if cursor.ordinal == stop {
             let mut found = false
             for row in page.bases {
-                if row.base_ordinal == floor.base_ordinal && !row.pack_continuation && row.digest == floor.digest && row.frontier.first_index_ordinal == stop {
+                if row.base_ordinal == floor.base_ordinal && !row.pack_continuation && row.digest ==
+                    floor.digest && row.frontier.first_index_ordinal == stop {
                     found = true
                 }
             }
@@ -97,7 +106,9 @@ pub fn archive_restore_index(mut sink: std.object.Client, head: format.ArchiveHe
         }
         cursor = prev
     }
-    if list.len(intervals) == 0 || intervals[list.len(intervals) - 1].first_base.base_ordinal != floor.base_ordinal || Some(intervals[0u64].through) != head.through || intervals[0u64].closed_by_gap != head.open_gap {
+    if list.len(intervals) == 0 || intervals[list.len(intervals) - 1].first_base.base_ordinal !=
+        floor.base_ordinal || Some(intervals[0u64].through) != head.through ||
+        intervals[0u64].closed_by_gap != head.open_gap {
         return Error(format.disk_fault("archive-head", 72, Order))
     }
     Ok(RestoreIndex(pages: take result_pages, intervals: take intervals))

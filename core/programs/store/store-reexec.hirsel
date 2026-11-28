@@ -13,7 +13,8 @@ pub type Recorded {
 
 pub type Difference = Reply | Writes
 
-pub type UnknownReason = NoEntry | ArgsUnresolved | StateGone | RevisionUnknown | NotRecorded | Effects | AdmissionRefused | Residency
+pub type UnknownReason = NoEntry | ArgsUnresolved | StateGone | RevisionUnknown | NotRecorded
+    | Effects | AdmissionRefused | Residency
 
 pub type Verdict = Same | Different(Difference) | Unknown(UnknownReason)
 
@@ -25,14 +26,18 @@ fn recorded_call(id: StoreId, b: Branch, commit: format.JournalCommit) -> Option
     }
     let context = match section.settlement {
         Some(current) => current,
-        None => format.Settlement(way: 0, base: commit.version - 1, at: commit.at, seed: call_info(id, b.id, commit.version, commit.at, commit.at).seed, stop: None)
+        None => format.Settlement(way: 0, base: commit.version - 1, at: commit.at, seed: call_info(
+            id, b.id, commit.version, commit.at, commit.at).seed, stop: None)
     }
-    Some(Recorded(record: call_record_from_rep(clone(section.record)), claim: None, settle: context.way, branch: b, base: context.base, at: context.at, seed: context.seed, stop: optional_stop_kind_from_rep(context.stop)))
+    Some(Recorded(record: call_record_from_rep(clone(section.record)), claim: None,
+        settle: context.way, branch: b, base: context.base, at: context.at, seed: context.seed,
+        stop: optional_stop_kind_from_rep(context.stop)))
 }
 
 // The committed frame of `wanted` on `b`, read from the live journal. A
 // version the last cut covers, and every version of a memory store, is None.
-fn recorded_commit(db: Db, b: Branch, wanted: u64) -> Result[Option[format.JournalCommit], Error] waits {
+fn recorded_commit(db: Db, b: Branch, wanted: u64) -> Result[Option[format.JournalCommit],
+    Error] waits {
     healthy(db)?
     let i = branch_index(db, b)?
     let Some(state) = view db.disk else {
@@ -66,7 +71,8 @@ fn recorded_commit(db: Db, b: Branch, wanted: u64) -> Result[Option[format.Journ
             Error(e) => return Error(Io(e))
         }
         let mut source = failure_result_from_rep(journal.journal_input(take file, false))?
-        let following = failure_result_from_rep(journal.journal_following(d, store_key_to_rep(db.store), seq, None))?
+        let following = failure_result_from_rep(journal.journal_following(d, store_key_to_rep(
+            db.store), seq, None))?
         let boundary = match following {
             Some(h) => Some(h.prev_end),
             None => failure_result_from_rep(journal.disk_end(d, store_key_to_rep(db.store), seq))?
@@ -76,7 +82,9 @@ fn recorded_commit(db: Db, b: Branch, wanted: u64) -> Result[Option[format.Journ
             None => true
         }
         let mut search: Option[format.JournalCommit] = None
-        let _ = journal_scan(mut source, path, db.store, seq, 72, boundary, final_item, mut search, scoped fn(mut found: Option[format.JournalCommit], take event: format.JournalEvent) -> Result[(), Error] {
+        let _ = journal_scan(mut source, path, db.store, seq, 72, boundary, final_item, mut search,
+            scoped fn(mut found: Option[format.JournalCommit], take event: format.JournalEvent) ->
+            Result[(), Error] {
             let Commit(take commit) = take event else {
                 return Ok(())
             }
@@ -113,8 +121,10 @@ fn base_roots(db: Db, b: Branch, base: u64) -> Result[Option[pages.Roots], Error
         None => None
     }
     let none = manifest.new_page_locations()
-    let validated = walk_directory_preview(d, id, take page_record, true, false, manifest.SettledPacks(below: 0, locations: view none), preview)?
-    let (take selected, take state) = failure_result_from_rep(txn.replay_base_state(take validated))?
+    let validated = walk_directory_preview(d, id, take page_record, true, false,
+        manifest.SettledPacks(below: 0, locations: view none), preview)?
+    let (take selected, take state) = failure_result_from_rep(txn.replay_base_state(
+        take validated))?
     let mut replay = failure_result_from_rep(pager.journal_replay_manifest(take state, selected))?
     let direct = manifest.direct_packs(disk.packs)
     if std.omap.len(direct.stamps.values) != 0 {
@@ -122,9 +132,11 @@ fn base_roots(db: Db, b: Branch, base: u64) -> Result[Option[pages.Roots], Error
         while let Some((stamp, _)) = std.omap.next(mut stamps) {
             replay.next_node = order.max(replay.next_node, stamp)
         }
-        let inventory = failure_result_from_rep(history.recovered_tiered_inventory(manifest.pack_locations(disk.packs), None, selected.generation, selected.next_stamp))?
+        let inventory = failure_result_from_rep(history.recovered_tiered_inventory(
+            manifest.pack_locations(disk.packs), None, selected.generation, selected.next_stamp))?
         let mut private = pager.disk_pager_state(None)
-        seed_direct_snapshots(disk.packs, Some(take inventory), selected.generation, replay.next_node, mut replay.state, mut private)?
+        seed_direct_snapshots(disk.packs, Some(take inventory), selected.generation,
+            replay.next_node, mut replay.state, mut private)?
     }
     for tip in replay.state.tips {
         if tip.id == b.id && tip.head > base {
@@ -140,7 +152,8 @@ fn base_roots(db: Db, b: Branch, base: u64) -> Result[Option[pages.Roots], Error
             Error(e) => return Error(Io(e))
         }
         let mut source = failure_result_from_rep(journal.journal_input(take file, false))?
-        let following = failure_result_from_rep(journal.journal_following(d, store_key_to_rep(id), seq, None))?
+        let following = failure_result_from_rep(journal.journal_following(d, store_key_to_rep(id),
+            seq, None))?
         let boundary = match following {
             Some(h) => Some(h.prev_end),
             None => failure_result_from_rep(journal.disk_end(d, store_key_to_rep(id), seq))?
@@ -149,7 +162,9 @@ fn base_roots(db: Db, b: Branch, base: u64) -> Result[Option[pages.Roots], Error
             Some(_) => false,
             None => true
         }
-        let scanned = journal_scan(mut source, path, id, seq, 72, boundary, final_item, mut held, scoped fn(mut at: txn.BaseReplay, take event: format.JournalEvent) -> Result[(), Error] waits {
+        let scanned = journal_scan(mut source, path, id, seq, 72, boundary, final_item, mut held,
+            scoped fn(mut at: txn.BaseReplay, take event: format.JournalEvent) -> Result[(),
+            Error] waits {
             if at.stopped {
                 return Ok(())
             }
@@ -159,10 +174,12 @@ fn base_roots(db: Db, b: Branch, base: u64) -> Result[Option[pages.Roots], Error
                         at.stopped = true
                         return Ok(())
                     }
-                    let ready = directory_replay_event(d, id, at.replay, preview, Commit(take commit))?
+                    let ready = directory_replay_event(d, id, at.replay, preview, Commit(
+                        take commit))?
                     journal_apply(path, mut at.replay, take ready)
                 },
-                Fork(take encoded) => failure_result_from_rep(journal.journal_apply_fork(path, mut at.replay, take encoded)),
+                Fork(take encoded) => failure_result_from_rep(journal.journal_apply_fork(path,
+                    mut at.replay, take encoded)),
             }
         })
         let consumed_file = format.take_journal_file(take source)
@@ -206,14 +223,19 @@ type RerunTrace {
 // Section 7 step 3: the body on `base` under the recorded CallInfo, bounded as
 // `serve` bounds it. Nothing is committed; an application error keeps no
 // data writes (F2).
-fn rerun_attempt[R](start: txn.TxStart, bases: pages.TailBases, tiered_bytes: u64, registry: indexes.IndexRegistry, base: pages.Roots, ci: CallInfo, plan: Plan, call: Recorded, attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]], mut trace: Option[RerunTrace], body: scoped[view] fn(Recorded, mut Tx) -> Result[R, R]) -> Rerun[R] {
+fn rerun_attempt[R](start: txn.TxStart, bases: pages.TailBases, tiered_bytes: u64,
+    registry: indexes.IndexRegistry, base: pages.Roots, ci: CallInfo, plan: Plan, call: Recorded,
+    attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
+    format.TieredFrame]], mut trace: Option[RerunTrace], body: scoped[view] fn(Recorded, mut Tx) ->
+    Result[R, R]) -> Rerun[R] {
     let reads: Option[core.Log[Read]] = if let Some(_) = trace {
         Some(log.new())
     } else {
         None
     }
     let values: txn.ValueSink[Read] = match trace {
-        Some(kept) => txn.ValueSink(point: witness_point_event, observed: Some(log.samples(kept.sample_bytes)), unresolved_upload: if kept.detached {
+        Some(kept) => txn.ValueSink(point: witness_point_event, observed: Some(log.samples(
+            kept.sample_bytes)), unresolved_upload: if kept.detached {
             Some(cell.new(false))
         } else {
             None
@@ -244,7 +266,8 @@ fn rerun_attempt[R](start: txn.TxStart, bases: pages.TailBases, tiered_bytes: u6
         }
     })
     if let Some(mut kept) = trace {
-        let txn.ValueSink(observed: take observed, unresolved_upload: take missing, ..) = take values
+        let txn.ValueSink(observed: take observed, unresolved_upload: take missing, ..) =
+            take values
         if let Some(take flag) = take missing {
             kept.unresolved_upload = cell.into_inner(take flag)
         }
@@ -308,21 +331,28 @@ fn rerun_attempt[R](start: txn.TxStart, bases: pages.TailBases, tiered_bytes: u6
     RanTo(take output, take writes)
 }
 
-fn rerun[R](db: Db, registry: indexes.IndexRegistry, base: pages.Roots, ci: CallInfo, plan: Plan, call: Recorded, body: scoped[view] fn(Recorded, mut Tx) -> Result[R, R]) -> Result[Rerun[R], Error] waits {
-    let root = capture_pin_root(open_number(db), ci.id.branch, base.collections, pages.holder_bases(db.holders))
+fn rerun[R](db: Db, registry: indexes.IndexRegistry, base: pages.Roots, ci: CallInfo, plan: Plan,
+    call: Recorded, body: scoped[view] fn(Recorded, mut Tx) -> Result[R, R]) -> Result[Rerun[R],
+    Error] waits {
+    let root = capture_pin_root(open_number(db), ci.id.branch, base.collections, pages.holder_bases(
+        db.holders))
     let mut pins = pager.empty_tiered_pins(root, pager.pin_partition(db.pager))
     let mut pending: Option[(format.TieredTarget, types.Failure)] = None
     loop {
-        let attempt = pager.call_attempt(captured_tiered(base.collections, pages.holder_bases(db.holders), ci.id.branch), pager.pin_partition(db.pager), pager.tiered_window(pins))
+        let attempt = pager.call_attempt(captured_tiered(base.collections, pages.holder_bases(
+            db.holders), ci.id.branch), pager.pin_partition(db.pager), pager.tiered_window(pins))
         let mut untraced: Option[RerunTrace] = None
-        let reran = rerun_attempt(tx_start(db), pages.holder_bases(db.holders), db.accounting.tiered, registry, base, ci, plan, call, attempt, pins.frames, mut untraced, body)
+        let reran = rerun_attempt(tx_start(db), pages.holder_bases(db.holders),
+            db.accounting.tiered, registry, base, ci, plan, call, attempt, pins.frames,
+            mut untraced, body)
         let Some(state) = pager.call_attempt_finish(take attempt) else {
             return Ok(take reran)
         }
         match state.stopped {
             None => return Ok(take reran),
             Some(AttemptMiss(_)) => {
-                match deliver_call_miss(db, base.collections, pages.holder_bases(db.holders), state, mut pins, mut pending) {
+                match deliver_call_miss(db, base.collections, pages.holder_bases(db.holders), state,
+                    mut pins, mut pending) {
                     Ok(()) => (),
                     Error(Full(_)) => return Ok(RoomRefused),
                     Error(Io(_)) => return Ok(RoomRefused),
@@ -346,7 +376,8 @@ pub opaque type ReplaySource {
     base: pages.Roots
 }
 
-fn replay_source(db: Db, b: Branch, v: u64) -> Result[Result[ReplaySource, UnknownReason], Error] waits {
+fn replay_source(db: Db, b: Branch, v: u64) -> Result[Result[ReplaySource, UnknownReason],
+    Error] waits {
     let Some(commit) = recorded_commit(db, b, v)? else {
         return Ok(Error(StateGone))
     }
@@ -363,7 +394,8 @@ fn replay_source(db: Db, b: Branch, v: u64) -> Result[Result[ReplaySource, Unkno
         return Ok(Error(StateGone))
     }
     let format.JournalCommit(data: take writes, ..) = take commit
-    Ok(Ok(ReplaySource(store: db.store, open: open_number(db), reply, writes: txn.journal_writes(writes), call: take call, base: take base)))
+    Ok(Ok(ReplaySource(store: db.store, open: open_number(db), reply, writes: txn.journal_writes(
+        writes), call: take call, base: take base)))
 }
 
 // A claim key is `len8 ‖ op ‖ issuer ‖ len8 ‖ subject ‖ len8 ‖ key` (http.md K-4).
@@ -371,9 +403,12 @@ pub fn claim_key_parts(claim: Bytes) -> Result[ClaimKey, Error] {
     let op_end = failure_result_from_rep(txn.claim_op_end(claim))?
     let principal_end = failure_result_from_rep(txn.claim_principal_end(claim, op_end))?
     let op = failure_result_from_rep(types.copied(list.slice(claim, 1, op_end)))?
-    let subject = failure_result_from_rep(types.copied(list.slice(claim, op_end + 2, principal_end)))?
-    let key = failure_result_from_rep(types.copied(list.slice(claim, principal_end + 1, list.len(claim))))?
-    Ok(ClaimKey(op: take op, caller: Caller(issuer: claim[op_end], subject: take subject), key: take key))
+    let subject = failure_result_from_rep(types.copied(list.slice(claim, op_end + 2,
+        principal_end)))?
+    let key = failure_result_from_rep(types.copied(list.slice(claim, principal_end + 1, list.len(
+        claim))))?
+    Ok(ClaimKey(op: take op, caller: Caller(issuer: claim[op_end], subject: take subject),
+        key: take key))
 }
 
 // The keyed call that `v` on main recorded. Its claim key is the key of the
@@ -387,19 +422,28 @@ fn claim_replay_source(db: Db, v: u64) -> Result[Result[ReplaySource, UnknownRea
     claim_source_from_commit(db, b, take commit)
 }
 
-fn claim_source_from_commit(db: Db, b: Branch, take commit: format.JournalCommit) -> Result[Result[ReplaySource, UnknownReason], Error] waits {
+fn claim_source_from_commit(db: Db, b: Branch, take commit: format.JournalCommit) -> Result[Result[
+    ReplaySource, UnknownReason], Error] waits {
     let mut found: Option[Recorded] = None
     for edit in commit.keyed {
         if let Some(section) = edit.call {
             let context = match section.settlement {
                 Some(current) => current,
-                None => format.Settlement(way: 0, base: commit.version - 1, at: commit.at, seed: call_info(db.store, b.id, commit.version, commit.at, commit.at).seed, stop: None),
+                None => format.Settlement(way: 0, base: commit.version - 1, at: commit.at,
+                    seed: call_info(db.store, b.id, commit.version, commit.at, commit.at).seed,
+                    stop: None),
             }
             let parts = claim_key_parts(edit.key)?
             let keyed = keyed_call_record_from_rep(clone(section.record))
-            let KeyedCallRecord(entry: take entry_key, args: take args, revision: take revision, code: take code) = take keyed
-            let record = CallRecord(key: take entry_key, args: take args, stream: StreamKey(caller: clone(parts.caller), id: StreamId(t: 0, n: 0)), revision: take revision, code: take code)
-            found = Some(Recorded(record: take record, claim: Some(failure_result_from_rep(types.copied(edit.key))?), settle: context.way, branch: b, base: context.base, at: context.at, seed: context.seed, stop: optional_stop_kind_from_rep(context.stop)))
+            let KeyedCallRecord(entry: take entry_key, args: take args, revision: take revision,
+                code: take code) = take keyed
+            let record = CallRecord(key: take entry_key, args: take args, stream: StreamKey(
+                caller: clone(parts.caller), id: StreamId(t: 0, n: 0)), revision: take revision,
+                code: take code)
+            found = Some(Recorded(record: take record, claim: Some(failure_result_from_rep(
+                types.copied(edit.key))?), settle: context.way, branch: b, base: context.base,
+                at: context.at, seed: context.seed, stop: optional_stop_kind_from_rep(
+                context.stop)))
             break
         }
     }
@@ -416,7 +460,8 @@ fn claim_source_from_commit(db: Db, b: Branch, take commit: format.JournalCommit
         return Ok(Error(StateGone))
     }
     let format.JournalCommit(data: take writes, ..) = take commit
-    Ok(Ok(ReplaySource(store: db.store, open: open_number(db), reply, writes: txn.journal_writes(writes), call: take call, base: take base)))
+    Ok(Ok(ReplaySource(store: db.store, open: open_number(db), reply, writes: txn.journal_writes(
+        writes), call: take call, base: take base)))
 }
 
 // Strip the claim-row envelope while the validated journal frame is in scope.
@@ -438,17 +483,22 @@ fn claim_reply_digest(commit: format.JournalCommit, call: Recorded) -> Option[In
 
 // RUNNER-SPEC §7: run on a private copy of the attempted base, under the
 // original CallInfo, and compare the committed reply and writes.
-fn replay_run(db: Db, registry: indexes.IndexRegistry, source: ReplaySource, plan: Plan, failed: scoped fn(Stop) -> Result[Bytes, Error], body: scoped[view] fn(Recorded, mut Tx) -> Result[Bytes, Bytes]) -> Result[Verdict, Error] waits {
+fn replay_run(db: Db, registry: indexes.IndexRegistry, source: ReplaySource, plan: Plan,
+    failed: scoped fn(Stop) -> Result[Bytes, Error], body: scoped[view] fn(Recorded, mut Tx) ->
+    Result[Bytes, Bytes]) -> Result[Verdict, Error] waits {
     let call = view source.call
-    let ci = CallInfo(id: CallId(store: db.store, branch: call.branch.id, version: call.base + 1), at: call.at, seed: call.seed)
+    let ci = CallInfo(id: CallId(store: db.store, branch: call.branch.id, version: call.base + 1),
+        at: call.at, seed: call.seed)
     let reran = rerun(db, registry, source.base, ci, plan, call, body)?
     replay_verdict(source, plan, take reran, failed)
 }
 
-fn replay_verdict(source: ReplaySource, plan: Plan, take reran: Rerun[Bytes], failed: scoped fn(Stop) -> Result[Bytes, Error]) -> Result[Verdict, Error] {
+fn replay_verdict(source: ReplaySource, plan: Plan, take reran: Rerun[Bytes], failed: scoped fn(
+    Stop) -> Result[Bytes, Error]) -> Result[Verdict, Error] {
     let call = view source.call
     let metered: Rerun[Bytes] = match take reran {
-        RanTo(output, _) if list.len(output) > plan.reply_max => Halted(OutOfBytes(Capacity(requested: list.len(output), available: plan.reply_max))),
+        RanTo(output, _) if list.len(output) > plan.reply_max => Halted(OutOfBytes(Capacity(
+            requested: list.len(output), available: plan.reply_max))),
         take within => take within,
     }
     let rerun_stop: Option[StopKind] = match metered {
@@ -477,10 +527,12 @@ fn replay_verdict(source: ReplaySource, plan: Plan, take reran: Rerun[Bytes], fa
     Ok(Same)
 }
 
-pub fn reexecute[E: inert](db: Db, b: Branch, v: u64, plan: Plan, failed: fn(Stop) -> Bytes, env: E, body: fn(Recorded, mut Tx, E) -> Result[Bytes, Bytes]) -> Result[Verdict, Error] waits {
+pub fn reexecute[E: inert](db: Db, b: Branch, v: u64, plan: Plan, failed: fn(Stop) -> Bytes, env: E,
+    body: fn(Recorded, mut Tx, E) -> Result[Bytes, Bytes]) -> Result[Verdict, Error] waits {
     let selected = replay_source(db, b, v)?
     match take selected {
-        Ok(take source) => replay_run(db, indexes.index_registry(db.indexes), source, plan, scoped fn(stop: Stop) -> Result[Bytes, Error] {
+        Ok(take source) => replay_run(db, indexes.index_registry(db.indexes), source, plan,
+            scoped fn(stop: Stop) -> Result[Bytes, Error] {
             Ok(failed(stop))
         }, scoped fn(call: Recorded, mut tx: Tx) -> Result[Bytes, Bytes] {
             body(call, mut tx, env)
@@ -490,10 +542,12 @@ pub fn reexecute[E: inert](db: Db, b: Branch, v: u64, plan: Plan, failed: fn(Sto
 }
 
 // As `reexecute`, for the keyed call main's `v` recorded.
-pub fn reexecute_claim[E: inert](db: Db, v: u64, plan: Plan, failed: fn(Stop) -> Bytes, env: E, body: fn(Recorded, mut Tx, E) -> Result[Bytes, Bytes]) -> Result[Verdict, Error] waits {
+pub fn reexecute_claim[E: inert](db: Db, v: u64, plan: Plan, failed: fn(Stop) -> Bytes, env: E,
+    body: fn(Recorded, mut Tx, E) -> Result[Bytes, Bytes]) -> Result[Verdict, Error] waits {
     let selected = claim_replay_source(db, v)?
     match take selected {
-        Ok(take source) => replay_run(db, indexes.index_registry(db.indexes), source, plan, scoped fn(stop: Stop) -> Result[Bytes, Error] {
+        Ok(take source) => replay_run(db, indexes.index_registry(db.indexes), source, plan,
+            scoped fn(stop: Stop) -> Result[Bytes, Error] {
             Ok(failed(stop))
         }, scoped fn(call: Recorded, mut tx: Tx) -> Result[Bytes, Bytes] {
             body(call, mut tx, env)
@@ -503,13 +557,15 @@ pub fn reexecute_claim[E: inert](db: Db, v: u64, plan: Plan, failed: fn(Stop) ->
 }
 
 // Prepare handles on the same historical catalog the attempt will read.
-pub fn prepare_reexecute(db: Db, b: Branch, v: u64) -> Result[Result[ReplaySource, UnknownReason], Error] waits {
+pub fn prepare_reexecute(db: Db, b: Branch, v: u64) -> Result[Result[ReplaySource, UnknownReason],
+    Error] waits {
     replay_source(db, b, v)
 }
 
 // As `prepare_reexecute`, for the keyed call main's `v` recorded.
 // `reexecute_with` then runs it; `replay_claim` gives its claim key.
-pub fn prepare_reexecute_claim(db: Db, v: u64) -> Result[Result[ReplaySource, UnknownReason], Error] waits {
+pub fn prepare_reexecute_claim(db: Db, v: u64) -> Result[Result[ReplaySource, UnknownReason],
+    Error] waits {
     claim_replay_source(db, v)
 }
 
@@ -538,11 +594,18 @@ pub fn declare_replay(db: Db, source: ReplaySource) -> Result[Declare, Error] {
     if !replay_source_matches(db, source) {
         return Error(Foreign)
     }
-    replay_schema(source, pages.holder_next_node(db.holders), catalog.next_table_id(db.schema), db.accounting.ceiling, db.limits.value, is_disk(db))
+    replay_schema(source, pages.holder_next_node(db.holders), catalog.next_table_id(db.schema),
+        db.accounting.ceiling, db.limits.value, is_disk(db))
 }
 
-fn replay_schema(source: ReplaySource, next_node: u64, next_table: u32, ceiling: u64, value: u64, disk: bool) -> Result[Declare, Error] {
-    let plan = SchemaPlan(schema: catalog.schema_plan(pages.share_roots(source.base), next_node, next_table, 0, ceiling, true, value), store: source.store, bindings: indexes.empty_bindings(), chunk_freed: None, step_rows: list.new(), step_drift: false, migrate_sources: list.new(), pending_migrates: list.new(), pending_indexes: list.new(), preview: None, staged_map: pages.share_page_tree(source.base.collections))
+fn replay_schema(source: ReplaySource, next_node: u64, next_table: u32, ceiling: u64, value: u64,
+    disk: bool) -> Result[Declare, Error] {
+    let plan = SchemaPlan(schema: catalog.schema_plan(pages.share_roots(source.base), next_node,
+        next_table, 0, ceiling, true, value), store: source.store,
+        bindings: indexes.empty_bindings(), chunk_freed: None, step_rows: list.new(),
+        step_drift: false, migrate_sources: list.new(), pending_migrates: list.new(),
+        pending_indexes: list.new(), preview: None, staged_map: pages.share_page_tree(
+        source.base.collections))
     Ok(new_declaration(Open, replay_declaration_base(source), take plan, disk))
 }
 
@@ -556,13 +619,15 @@ pub opaque type ReplayBody {
     run: own fn(Recorded, mut Tx) -> Result[Bytes, Bytes]
 }
 
-pub fn replay_body[E: inert](take env: E, body: fn(Recorded, mut Tx, E) -> Result[Bytes, Bytes]) -> ReplayBody {
+pub fn replay_body[E: inert](take env: E, body: fn(Recorded, mut Tx, E) -> Result[Bytes, Bytes]) ->
+    ReplayBody {
     ReplayBody(run: fn(call: Recorded, mut tx: Tx) -> Result[Bytes, Bytes] {
         body(call, mut tx, env)
     })
 }
 
-fn replay_bindings(source: ReplaySource, take selected: Declare) -> Result[indexes.IndexRegistry, Error] {
+fn replay_bindings(source: ReplaySource, take selected: Declare) -> Result[indexes.IndexRegistry,
+    Error] {
     let Open = selected.mode else {
         return Error(Foreign)
     }
@@ -574,38 +639,47 @@ fn replay_bindings(source: ReplaySource, take selected: Declare) -> Result[index
     Ok(indexes.declared_index_registry(take bindings))
 }
 
-pub fn reexecute_body(db: Db, source: ReplaySource, take selected: Declare, plan: Plan, failed: fn(Stop) -> Result[Bytes, Error], body: ReplayBody) -> Result[Verdict, Error] waits {
+pub fn reexecute_body(db: Db, source: ReplaySource, take selected: Declare, plan: Plan, failed: fn(
+    Stop) -> Result[Bytes, Error], body: ReplayBody) -> Result[Verdict, Error] waits {
     if !replay_source_matches(db, source) {
         return Error(Foreign)
     }
     let registry = replay_bindings(source, take selected)?
-    replay_run(db, registry, source, plan, failed, scoped fn(call: Recorded, mut tx: Tx) -> Result[Bytes, Bytes] {
+    replay_run(db, registry, source, plan, failed, scoped fn(call: Recorded, mut tx: Tx) -> Result[
+        Bytes, Bytes] {
         (body.run)(call, mut tx)
     })
 }
 
-pub fn reexecute_with[Env: inert](db: Db, source: ReplaySource, take selected: Declare, plan: Plan, failed: fn(Stop) -> Result[Bytes, Error], env: Env, body: fn(Recorded, mut Tx, Env) -> Result[Bytes, Bytes]) -> Result[Verdict, Error] waits {
+pub fn reexecute_with[Env: inert](db: Db, source: ReplaySource, take selected: Declare, plan: Plan,
+    failed: fn(Stop) -> Result[Bytes, Error], env: Env, body: fn(Recorded, mut Tx, Env) -> Result[
+    Bytes, Bytes]) -> Result[Verdict, Error] waits {
     if !replay_source_matches(db, source) {
         return Error(Foreign)
     }
     let registry = replay_bindings(source, take selected)?
-    replay_run(db, registry, source, plan, failed, scoped fn(call: Recorded, mut tx: Tx) -> Result[Bytes, Bytes] {
+    replay_run(db, registry, source, plan, failed, scoped fn(call: Recorded, mut tx: Tx) -> Result[
+        Bytes, Bytes] {
         body(call, mut tx, env)
     })
 }
 
 // Run a read-only projection at the recorded base with the same entry bounds.
-pub type ReplayProjection[R] = Projected(R) | ProjectionUnavailable(UnknownReason) | ProjectionStopped
+pub type ReplayProjection[R] = Projected(R) | ProjectionUnavailable(UnknownReason)
+    | ProjectionStopped
 
-pub fn project_recorded[E: inert, R](db: Db, b: Branch, v: u64, plan: Plan, env: E, body: fn(Tx, E) -> R) -> Result[ReplayProjection[R], Error] waits {
+pub fn project_recorded[E: inert, R](db: Db, b: Branch, v: u64, plan: Plan, env: E, body: fn(Tx,
+    E) -> R) -> Result[ReplayProjection[R], Error] waits {
     let loaded = replay_source(db, b, v)?
     let source = match take loaded {
         Ok(take retained) => take retained,
         Error(reason) => return Ok(ProjectionUnavailable(reason)),
     }
     let call = view source.call
-    let ci = CallInfo(id: CallId(store: db.store, branch: call.branch.id, version: call.base + 1), at: call.at, seed: call.seed)
-    let projected = rerun(db, indexes.index_registry(db.indexes), source.base, ci, plan, call, scoped fn(call_record: Recorded, mut tx: Tx) -> Result[R, R] {
+    let ci = CallInfo(id: CallId(store: db.store, branch: call.branch.id, version: call.base + 1),
+        at: call.at, seed: call.seed)
+    let projected = rerun(db, indexes.index_registry(db.indexes), source.base, ci, plan, call,
+        scoped fn(call_record: Recorded, mut tx: Tx) -> Result[R, R] {
         Ok(body(tx, env))
     })?
     match take projected {
@@ -633,9 +707,14 @@ pub fn recorded_claim(db: Db, wanted: u64) -> Result[Option[RecordedClaim], Erro
         if let Some(section) = edit.call {
             let context = match section.settlement {
                 Some(current) => current,
-                None => format.Settlement(way: 0, base: commit.version - 1, at: commit.at, seed: call_info(db.store, 0, commit.version, commit.at, commit.at).seed, stop: None),
+                None => format.Settlement(way: 0, base: commit.version - 1, at: commit.at,
+                    seed: call_info(db.store, 0, commit.version, commit.at, commit.at).seed,
+                    stop: None),
             }
-            return Ok(Some(RecordedClaim(claim: failure_result_from_rep(types.copied(edit.key))?, call: keyed_call_record_from_rep(clone(section.record)), settle: context.way, base: context.base, at: context.at, seed: context.seed, stop: optional_stop_kind_from_rep(context.stop))))
+            return Ok(Some(RecordedClaim(claim: failure_result_from_rep(types.copied(edit.key))?,
+                call: keyed_call_record_from_rep(clone(section.record)), settle: context.way,
+                base: context.base, at: context.at, seed: context.seed,
+                stop: optional_stop_kind_from_rep(context.stop))))
         }
     }
     Ok(None)
@@ -646,12 +725,15 @@ fn stream_reply_digest(commit: format.JournalCommit, stream: StreamKey) -> Optio
     Some(std.sha256.hash(list.slice(raw, 41, list.len(raw))))
 }
 
-fn recorded_reply(commit: format.JournalCommit, stream: StreamKey) -> Option[View[Bytes]] in commit {
-    txn.recorded_reply(commit, stream.caller.issuer, stream.caller.subject, stream.id.t, stream.id.n)
+fn recorded_reply(commit: format.JournalCommit, stream: StreamKey) -> Option[View[
+    Bytes]] in commit {
+    txn.recorded_reply(commit, stream.caller.issuer, stream.caller.subject, stream.id.t,
+        stream.id.n)
 }
 
 fn replay_declaration_base(source: ReplaySource) -> catalog.DeclarationBase {
-    txn.replay_declaration_base(types.StoreKey(hi: source.store.hi, lo: source.store.lo), source.open, source.call.base, source.base.catalog)
+    txn.replay_declaration_base(types.StoreKey(hi: source.store.hi, lo: source.store.lo),
+        source.open, source.call.base, source.base.catalog)
 }
 
 pub fn recorded(db: Db, b: Branch, wanted: u64) -> Result[Option[Recorded], Error] waits {

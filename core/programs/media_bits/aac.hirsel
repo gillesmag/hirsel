@@ -2,7 +2,8 @@
 pub type Error = Truncated | InvalidHeader | Unsupported
 
 fn rate(index: u8) -> Result[u32, Error] {
-    let rates: Inline[u32, 13] =[96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350]
+    let rates: Inline[u32, 13] =[96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000,
+        12000, 11025, 8000, 7350]
     let at: u64 = int.widen(index)
     if at >= 13 {
         return Error(InvalidHeader)
@@ -68,7 +69,10 @@ pub fn parse_adts(input: Bytes) -> Result[Adts, Error] {
     }
     let fullness_hi: u16 = int.widen(input[5] & 31)
     let fullness_lo: u16 = int.widen(input[6] >> 2)
-    Ok(Adts(mpeg2: mpeg2, object_type: object_type, sample_rate: rate((parameters >> 2) & 15)?, channel_configuration: channels, frame_size: frame_size, header_size: header_size, raw_blocks: raw_blocks, buffer_fullness: (fullness_hi << 6) | fullness_lo, crc_present: crc))
+    Ok(Adts(mpeg2: mpeg2, object_type: object_type, sample_rate: rate((parameters >> 2) & 15)?,
+        channel_configuration: channels, frame_size: frame_size, header_size: header_size,
+        raw_blocks: raw_blocks, buffer_fullness: (fullness_hi << 6) | fullness_lo,
+        crc_present: crc))
 }
 
 fn bits(input: Bytes, mut at: u64, width: u64) -> Result[u32, Error] {
@@ -177,5 +181,6 @@ pub fn parse_asc(input: Bytes) -> Result[AudioSpecificConfig, Error] {
             }
         }
     }
-    Ok(AudioSpecificConfig(object_type: kind, sample_rate: hz, channel_configuration: channels, output_sample_rate: output, sbr: sbr, parametric_stereo: ps, short_frame: short_frame))
+    Ok(AudioSpecificConfig(object_type: kind, sample_rate: hz, channel_configuration: channels,
+        output_sample_rate: output, sbr: sbr, parametric_stereo: ps, short_frame: short_frame))
 }

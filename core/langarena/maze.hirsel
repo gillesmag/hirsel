@@ -253,7 +253,8 @@ fn astar(m: Maze) -> Result[List[(u64, u64)], helper.Error] {
     Ok(list.new())
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32, helper.Error] {
+pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
+    helper.Error] {
     if name != "Maze::Generator" && name != "Maze::BFS" && name != "Maze::AStar" {
         return Error(UnknownTask)
     }
@@ -296,7 +297,8 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
+        helper.Error] {
         dispatch(c, n, w, i)
     })
 }

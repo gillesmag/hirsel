@@ -1,12 +1,20 @@
 // expect: returned
 // The root joins the receiver while a timer will send its input.
-type Timer:send { tx: Sender[u64], clock: Clock }
-fn child(take rx: Receiver[u64]) waits { let _ = channel.receive(rx) }
+type Timer: send {
+    tx: Sender[u64],
+    clock: Clock
+}
+
+fn child(take rx: Receiver[u64]) waits {
+    let _ = channel.receive(rx)
+}
+
 fn timer(take t: Timer) waits {
     let Timer(tx: tx, clock: clock) = take t
     host.sleep_until(clock, host.mono_ns(clock) + 20_000_000u64)
     result.unwrap(channel.send(tx, 7u64))
 }
+
 pub fn main(tasks: Tasks, clock: Clock) -> Result[(), Exit] waits {
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
     let h = task.spawn(tasks, bytes 4096, take rx, child)

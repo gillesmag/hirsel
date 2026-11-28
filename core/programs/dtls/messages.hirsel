@@ -434,7 +434,9 @@ fn parse_client_hello(b: Bytes) -> Result[Offer, u8] {
     if !null {
         return Error(ILLEGAL_PARAMETER)
     }
-    let mut offer = Offer(version: version, random: take random, cookie: copy_of(b, cookie), suites: take suites, groups: list.new(), signs_p256: false, ems: false, has_srtp: false, srtp: list.new())
+    let mut offer = Offer(version: version, random: take random, cookie: copy_of(b, cookie),
+        suites: take suites, groups: list.new(), signs_p256: false, ems: false, has_srtp: false,
+        srtp: list.new())
     if r.at < r.end {
         let Some(found_e) = read_vector(b, mut r, 2) else {
             return Error(ILLEGAL_PARAMETER)
@@ -594,7 +596,8 @@ fn parse_key_exchange(b: Bytes) -> Result[KeyExchange, u8] {
     if curve_type != 3 || point.at == point.end || r.at != r.end {
         return Error(ILLEGAL_PARAMETER)
     }
-    Ok(KeyExchange(group: group, point: copy_of(b, point), params_end: params_end, algorithm: algorithm, signature: copy_of(b, signature)))
+    Ok(KeyExchange(group: group, point: copy_of(b, point), params_end: params_end,
+        algorithm: algorithm, signature: copy_of(b, signature)))
 }
 
 /// RFC 5246 section 7.4.4: ecdsa_sign and 0x0403 must be acceptable to the server.

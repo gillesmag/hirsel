@@ -13,7 +13,8 @@ fn peer_fresh(h: HostLinks, node: u64) -> bool {
         return true
     }
     let now = std.clock.boot_ns(h.clock)
-    now < h.fresh_until[advisory.roster_slot(node)] && now < h.fresh_until[advisory.roster_slot(h.local)]
+    now < h.fresh_until[advisory.roster_slot(node)] && now < h.fresh_until[advisory.roster_slot(
+        h.local)]
 }
 
 fn may_rpc(h: HostLinks, node: u64) -> bool {
@@ -65,7 +66,8 @@ fn observe(mut h: HostLinks, m: Member, sample: Observation, authority: u64) {
     }
     let slot = advisory.roster_slot(m.node)
     if let Some(old) = h.observations[slot] {
-        if old.controller_incarnation > authority || (old.controller_incarnation == authority && old.stamp >= sample.stamp) {
+        if old.controller_incarnation > authority || (old.controller_incarnation == authority &&
+            old.stamp >= sample.stamp) {
             return
         }
     }
@@ -74,6 +76,7 @@ fn observe(mut h: HostLinks, m: Member, sample: Observation, authority: u64) {
 }
 
 fn send_row(mut h: HostLinks, dst: u64, m: Member) {
-    let sample = Observation(controller_incarnation: h.incarnation, stamp: std.clock.boot_ns(h.clock), state: health(h, m.node))
+    let sample = Observation(controller_incarnation: h.incarnation, stamp: std.clock.boot_ns(
+        h.clock), state: health(h, m.node))
     let _ = transmit(mut h, dst, Row(m, sample))
 }

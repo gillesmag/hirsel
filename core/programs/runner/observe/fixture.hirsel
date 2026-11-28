@@ -48,7 +48,8 @@ pub fn encoded(a: Request) -> Bytes {
 
 pub fn law_digest() -> bool {
     // Python hashlib over the section 1.8 domain and two empty u32-length fields.
-    let expected: Inline[u8, 32] =[13, 143, 47, 79, 130, 12, 211, 105, 198, 35, 67, 133, 75, 7, 71, 44, 193, 167, 249, 81, 17, 172, 68, 71, 127, 198, 76, 73, 98, 178, 180, 227]
+    let expected: Inline[u8, 32] =[13, 143, 47, 79, 130, 12, 211, 105, 198, 35, 67, 133, 75, 7, 71,
+        44, 193, 167, 249, 81, 17, 172, 68, 71, 127, 198, 76, 73, 98, 178, 180, 227]
     let empty: Bytes = list.new()
     let got = digest(empty, empty)
     if list.len(got) != 32u64 {
@@ -64,7 +65,8 @@ pub fn law_digest() -> bool {
     got != digest(empty, other)
 }
 
-pub fn record(mut tx: store.Tx, h: Handles, author: runner.Caller, take a: Request) -> Result[Recorded, u32] {
+pub fn record(mut tx: store.Tx, h: Handles, author: runner.Caller, take a: Request) -> Result[
+    Recorded, u32] {
     match k_record(mut tx, h, observe.own(a)) {
         Ok(v) => Ok(Recorded(request: take a, version: v)),
         Error(_) => Error(1u32),
@@ -90,7 +92,8 @@ pub fn law_record(out: Stdout, c: Clock, r: Random) -> bool waits {
     let h = result.unwrap(schema(mut declaration))
     let _ = result.unwrap(store.seal(mut db, take declaration))
     let a = Request(stream: list.new(), p: 0u64, arg: list.new())
-    let ran = store.run(mut db, None, (store.copy_env(h), store.copy_env(a)), fn(mut tx, call_env) -> Result[u64, store.Error] {
+    let ran = store.run(mut db, None, (store.copy_env(h), store.copy_env(a)), fn(mut tx,
+        call_env) -> Result[u64, store.Error] {
         k_record(mut tx, call_env.0, observe.own(call_env.1))
     })
     match ran {
@@ -98,9 +101,11 @@ pub fn law_record(out: Stdout, c: Clock, r: Random) -> bool waits {
         _ => return false
     }
     let held = store.snapshot(db)
-    match store.get(result.unwrap(store.reader(db, 0u64)), held, h.ran, observe.key(0u64, a.stream, a.p)) {
+    match store.get(result.unwrap(store.reader(db, 0u64)), held, h.ran, observe.key(0u64, a.stream,
+        a.p)) {
         Ok(Some(saved)) => {
-            let e: observe.Obs = Ran(observe.Run(stream: observe.own(saved.stream), p: saved.p, digest: digest(entry(), encoded(saved)), version: store.version(held)))
+            let e: observe.Obs = Ran(observe.Run(stream: observe.own(saved.stream), p: saved.p,
+                digest: digest(entry(), encoded(saved)), version: store.version(held)))
             let co: std.codec.Codec[observe.Obs] = std.codec.of()
             let mut b: Bytes = list.new()
             result.unwrap(std.codec.encode(co, e, mut b))

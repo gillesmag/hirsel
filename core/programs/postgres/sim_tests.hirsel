@@ -1,4 +1,5 @@
-type Script: key + send = StartupError | TruncatedFrame | ReadyDeadline | FatalDuringSync | CommaHost | SelectAnswer | ParameterDiagnostics | FlightFusion
+type Script: key + send = StartupError | TruncatedFrame | ReadyDeadline | FatalDuringSync
+    | CommaHost | SelectAnswer | ParameterDiagnostics | FlightFusion
 
 type Link: send {
     port: Served[NetOp],
@@ -31,7 +32,8 @@ fn serve_link(take input: Link) waits {
     let mut addresses: List[Ip] = list.new()
     list.push(mut addresses, V4(2130706433))
     std.sim.net.resolve_as(mut link, string.from(HOSTNAME), take addresses)
-    std.sim.net.handshake_as(mut link, string.from(HOSTNAME), Ok(Handshake(protocol: Some(0), peer: (0, 0, 0, 0))))
+    std.sim.net.handshake_as(mut link, string.from(HOSTNAME), Ok(Handshake(protocol: Some(0),
+        peer: (0, 0, 0, 0))))
     let _ = std.sim.net.serve(link, mut plan, clock, take port)
 }
 
@@ -93,9 +95,12 @@ fn expect_eof(mut reader: ReadHalf) waits {
 // RFC 5802's transcript and RFC 7677's SHA-256, salt and password.
 fn authenticate(mut reader: ReadHalf, mut writer: WriteHalf) waits {
     send_frame(mut writer, b'R', b"\x00\x00\x00\x0aSCRAM-SHA-256\0\0")
-    expect_frame(mut reader, b'p', b"SCRAM-SHA-256\0\x00\x00\x00\x20y,,n=,r=r80dezmoIOL0Zbmhap54bk9F")
-    send_frame(mut writer, b'R', b"\x00\x00\x00\x0br=r80dezmoIOL0Zbmhap54bk9Fserver,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096")
-    expect_frame(mut reader, b'p', b"c=eSws,r=r80dezmoIOL0Zbmhap54bk9Fserver,p=LY2b9lfpn5RqWqaU2lXtid80HdtlYDoOV7SwHiKpXJw=")
+    expect_frame(mut reader, b'p',
+        b"SCRAM-SHA-256\0\x00\x00\x00\x20y,,n=,r=r80dezmoIOL0Zbmhap54bk9F")
+    send_frame(mut writer, b'R',
+        b"\x00\x00\x00\x0br=r80dezmoIOL0Zbmhap54bk9Fserver,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096")
+    expect_frame(mut reader, b'p',
+        b"c=eSws,r=r80dezmoIOL0Zbmhap54bk9Fserver,p=LY2b9lfpn5RqWqaU2lXtid80HdtlYDoOV7SwHiKpXJw=")
     send_frame(mut writer, b'R', b"\x00\x00\x00\x0cv=em6DIq9C4iPIoxN/tOiluHhoB+pdiUzCYdNSkSvrCno=")
     send_frame(mut writer, b'R', b"\x00\x00\x00\x00")
     send_frame(mut writer, b'S', b"client_encoding\0UTF8\0")
@@ -113,12 +118,14 @@ fn peer(take input: Peer) waits {
     let mut reader = take r
     let mut writer = take w
     // PostgreSQL 17 §53.7 StartupMessage. 58 bytes including the length word.
-    expect_bytes(mut reader, b"\x00\x00\x00\x3a\x00\x03\x00\x00user\0user\0database\0postgres\0client_encoding\0UTF8\0\0")
+    expect_bytes(mut reader,
+        b"\x00\x00\x00\x3a\x00\x03\x00\x00user\0user\0database\0postgres\0client_encoding\0UTF8\0\0")
     match script {
         StartupError => {
             // §§53.2.1, 53.7, 53.8 and Appendix A. A startup refusal can
             // precede authentication. Field V is the unlocalized severity.
-            send_frame(mut writer, b'E', b"SGRAVE\0VFATAL\0C3D000\0Mdatabase does not exist\0Dscripted detail\0\0")
+            send_frame(mut writer, b'E',
+                b"SGRAVE\0VFATAL\0C3D000\0Mdatabase does not exist\0Dscripted detail\0\0")
         },
         TruncatedFrame => {
             // §§53.1.1 and 53.2.9. Length 68 promises 64 body bytes.
@@ -161,7 +168,8 @@ fn peer(take input: Peer) waits {
             send_frame(mut writer, b'1', b"")
             send_frame(mut writer, b't', b"\0\0")
             // One int4 column, with no source table or typmod.
-            send_frame(mut writer, b'T', b"\0\x01answer\0\0\0\0\0\0\0\0\0\0\x17\0\x04\xff\xff\xff\xff\0\0")
+            send_frame(mut writer, b'T',
+                b"\0\x01answer\0\0\0\0\0\0\0\0\0\0\x17\0\x04\xff\xff\xff\xff\0\0")
             expect_frame(mut reader, b'B', b"hirsel_rows\0\0\0\0\0\0\0\x01\0\x01")
             expect_frame(mut reader, b'E', b"hirsel_rows\0\0\0\0\x10")
             expect_frame(mut reader, b'H', b"")
@@ -178,19 +186,22 @@ fn peer(take input: Peer) waits {
             authenticate(mut reader, mut writer)
             send_frame(mut writer, b'Z', b"I")
             // int4 is declared. PostgreSQL infers uuid for the second parameter.
-            expect_frame(mut reader, b'P', b"\0INSERT INTO mixed VALUES ($1, $2)\0\0\x02\0\0\0\x17\0\0\0\0")
+            expect_frame(mut reader, b'P',
+                b"\0INSERT INTO mixed VALUES ($1, $2)\0\0\x02\0\0\0\x17\0\0\0\0")
             expect_frame(mut reader, b'D', b"S\0")
             expect_frame(mut reader, b'H', b"")
             send_frame(mut writer, b'1', b"")
             send_frame(mut writer, b't', b"\0\x02\0\0\0\x17\0\0\x0b\x86")
             send_frame(mut writer, b'n', b"")
             // Two input formats: 1 for binary int4, 0 for text uuid. No result formats.
-            expect_frame(mut reader, b'B', b"hirsel_rows\0\0\0\x02\0\x01\0\0\0\x02\0\0\0\x04\0\0\0\x2a\0\0\0\x2412345678-1234-5678-abcd-1234567890ab\0\0")
+            expect_frame(mut reader, b'B',
+                b"hirsel_rows\0\0\0\x02\0\x01\0\0\0\x02\0\0\0\x04\0\0\0\x2a\0\0\0\x2412345678-1234-5678-abcd-1234567890ab\0\0")
             expect_frame(mut reader, b'E', b"hirsel_rows\0\0\0\0\x10")
             expect_frame(mut reader, b'C', b"Phirsel_rows\0")
             expect_frame(mut reader, b'S', b"")
             send_frame(mut writer, b'2', b"")
-            send_frame(mut writer, b'E', b"VERROR\0C23514\0Mcheck failed\0Ddetail\0nmixed_check\0tmixed\0ctoken\0Huse another token\0P31\0qextension\0\0")
+            send_frame(mut writer, b'E',
+                b"VERROR\0C23514\0Mcheck failed\0Ddetail\0nmixed_check\0tmixed\0ctoken\0Huse another token\0P31\0qextension\0\0")
             send_frame(mut writer, b'Z', b"I")
             expect_frame(mut reader, b'X', b"")
         },
@@ -203,8 +214,10 @@ fn peer(take input: Peer) waits {
             expect_frame(mut reader, b'H', b"")
             send_frame(mut writer, b'1', b"")
             send_frame(mut writer, b't', b"\0\x01\0\0\x0b\x86")
-            send_frame(mut writer, b'T', b"\0\x01uuid\0\0\0\0\0\0\0\0\0\x0b\x86\0\x10\xff\xff\xff\xff\0\0")
-            expect_frame(mut reader, b'B', b"hirsel_rows\0\0\0\x01\0\0\0\x01\0\0\0\x03bad\0\x01\0\0")
+            send_frame(mut writer, b'T',
+                b"\0\x01uuid\0\0\0\0\0\0\0\0\0\x0b\x86\0\x10\xff\xff\xff\xff\0\0")
+            expect_frame(mut reader, b'B',
+                b"hirsel_rows\0\0\0\x01\0\0\0\x01\0\0\0\x03bad\0\x01\0\0")
             expect_frame(mut reader, b'E', b"hirsel_rows\0\0\0\0\x10")
             expect_frame(mut reader, b'H', b"")
             send_frame(mut writer, b'E', b"VERROR\0C22P02\0Minvalid input syntax for type uuid\0\0")
@@ -231,7 +244,8 @@ fn peer(take input: Peer) waits {
             expect_frame(mut reader, b'H', b"")
             send_frame(mut writer, b'1', b"")
             send_frame(mut writer, b't', b"\0\0")
-            send_frame(mut writer, b'T', b"\0\x01n\0\0\0\0\0\0\0\0\0\0\x17\0\x04\xff\xff\xff\xff\0\0")
+            send_frame(mut writer, b'T',
+                b"\0\x01n\0\0\0\0\0\0\0\0\0\0\x17\0\x04\xff\xff\xff\xff\0\0")
             expect_frame(mut reader, b'B', b"hirsel_rows\0\0\0\0\0\0\0\x01\0\x01")
             expect_frame(mut reader, b'E', b"hirsel_rows\0\0\0\0\x10")
             expect_frame(mut reader, b'H', b"")
@@ -275,12 +289,15 @@ fn client(net: Net, address: Addr, clock: Clock, script: Script, own_deadline: b
     } else {
         string.from(HOSTNAME)
     }
-    let config = postgres.Config(host: take hostname, port: address.port, user: string.from("user"), database: string.from("postgres"), password: result.unwrap(secret.seal(take password, "tls_send(postgres.test)")), random: provide.random(0), clock: clock, deadline: DEADLINE)
+    let config = postgres.Config(host: take hostname, port: address.port, user: string.from("user"),
+        database: string.from("postgres"), password: result.unwrap(secret.seal(take password,
+        "tls_send(postgres.test)")), random: provide.random(0), clock: clock, deadline: DEADLINE)
     let opened = postgres.connect(net, System, config)
     match script {
         StartupError => match take opened {
             Error(Fatal(e)) => {
-                if e.sqlstate != "3D000" || e.severity != "FATAL" || e.message != "database does not exist" {
+                if e.sqlstate != "3D000" || e.severity != "FATAL" || e.message !=
+                    "database does not exist" {
                     fail("startup ErrorResponse lost its SQLSTATE, severity or message")
                 }
                 if let Some(detail) = e.detail {
@@ -295,7 +312,8 @@ fn client(net: Net, address: Addr, clock: Clock, script: Script, own_deadline: b
         },
         CommaHost => match take opened {
             Error(InvalidRequest) => {},
-            _ => fail("a host that is not one DNS name or IP literal must be refused before dialing"),
+            _ => fail(
+                "a host that is not one DNS name or IP literal must be refused before dialing"),
         },
         TruncatedFrame => match take opened {
             Error(Protocol(Truncated)) => {},
@@ -340,8 +358,12 @@ fn client(net: Net, address: Addr, clock: Clock, script: Script, own_deadline: b
             let mut params: List[postgres.Param] = list.new()
             list.push(mut params, Int4(42))
             list.push(mut params, UntypedText(string.from("12345678-1234-5678-abcd-1234567890ab")))
-            if let Error(Sql(e)) = postgres.execute(mut conn, "INSERT INTO mixed VALUES ($1, $2)", params, clock, DEADLINE + 10) {
-                if e.sqlstate != "23514" || !optional_text_is(e.constraint, "mixed_check") || !optional_text_is(e.table, "mixed") || !optional_text_is(e.column, "token") || !optional_text_is(e.hint, "use another token") || option.unwrap(e.position) != 31 {
+            if let Error(Sql(e)) = postgres.execute(mut conn, "INSERT INTO mixed VALUES ($1, $2)",
+                params, clock, DEADLINE + 10) {
+                if e.sqlstate != "23514" || !optional_text_is(e.constraint, "mixed_check") ||
+                    !optional_text_is(e.table, "mixed") || !optional_text_is(e.column, "token") ||
+                    !optional_text_is(e.hint, "use another token") || option.unwrap(e.position) !=
+                    31 {
                     fail("SQL ErrorResponse lost one of its structured fields")
                 }
             } else {
@@ -357,17 +379,20 @@ fn client(net: Net, address: Addr, clock: Clock, script: Script, own_deadline: b
             let deadline = DEADLINE + 10
             let mut invalid: List[postgres.Param] = list.new()
             list.push(mut invalid, UntypedText(string.from("bad")))
-            if let Error(Sql(e)) = postgres.execute(mut conn, "SELECT $1::uuid", invalid, clock, deadline) {
+            if let Error(Sql(e)) = postgres.execute(mut conn, "SELECT $1::uuid", invalid, clock,
+                deadline) {
                 if e.sqlstate != "22P02" {
                     fail("failed Bind must return the server's SQLSTATE")
                 }
             } else {
                 fail("failed Bind must recover through Sync")
             }
-            if result.unwrap(postgres.execute(mut conn, "UPDATE items SET n = 10", list.new(), clock, deadline)) != 1 {
+            if result.unwrap(postgres.execute(mut conn, "UPDATE items SET n = 10", list.new(),
+                clock, deadline)) != 1 {
                 fail("NoData exchange must recover the update count")
             }
-            let mut rows = result.unwrap(postgres.query(mut conn, "SELECT generate_series(1, 17) AS n", list.new(), clock, deadline))
+            let mut rows = result.unwrap(postgres.query(mut conn,
+                "SELECT generate_series(1, 17) AS n", list.new(), clock, deadline))
             for value in 1i32 .. 18 {
                 if !result.unwrap(postgres.next(mut rows)) {
                     fail("batch ended before all 17 rows")
@@ -405,9 +430,11 @@ fn simulate(tasks: Tasks, seed: u64, script: Script, own_deadline: bool) waits {
     let plan = std.sim.world.detach(mut world)
     let timer = task.spawn(tasks, bytes 65536, take world, drive_clock)
     let (net, port) = provide.net(bytes 4096)
-    let link = task.spawn(tasks, bytes 4194304, Link(port: take port, clock: clock, plan: take plan), serve_link)
+    let link = task.spawn(tasks, bytes 4194304, Link(port: take port, clock: clock,
+        plan: take plan), serve_link)
     let (listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(2130706433), port: 0), 1))
-    let server = task.spawn(tasks, bytes 262144, Peer(listener: take listener, script: script, own_deadline: own_deadline), peer)
+    let server = task.spawn(tasks, bytes 262144, Peer(listener: take listener, script: script,
+        own_deadline: own_deadline), peer)
     client(net, address, clock, script, own_deadline)
     result.unwrap(task.join(take server))
     result.unwrap(task.join(take link))

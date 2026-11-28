@@ -26,7 +26,8 @@ fn witness_law_value(k: u64) -> Bytes {
 fn witness_law_fill(mut db: Db, t: Table[u64, Bytes]) -> Result[(), Error] waits {
     let mut from = 0u64
     while from < WITNESS_LAW_ROWS {
-        let Committed(_) = run(mut db, Some(WITNESS_LAW_STEPS), (copy_env(t), from), fn(mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
+        let Committed(_) = run(mut db, Some(WITNESS_LAW_STEPS), (copy_env(t), from), fn(mut tx: Tx,
+            env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
             for k in env.1 .. env.1 + 500 {
                 put(mut tx, env.0, k, witness_law_value(k))?
             }
@@ -107,16 +108,21 @@ fn witness_law_entry(mut tx: Tx, t: Table[u64, Bytes], extra: Option[u64]) -> Re
 
 fn witness_law_serve(mut db: Db, t: Table[u64, Bytes]) -> Result[u64, Error] waits {
     let key = claim_law_key(b"one")
-    let record = KeyedCallRecord(entry: b"charge", args: b"args", revision: Some(b"0123456789abcdef0123456789abcdef"), code: b"0123456789abcdef0123456789abcdef0123456789abcdef")
+    let record = KeyedCallRecord(entry: b"charge", args: b"args", revision: Some(
+        b"0123456789abcdef0123456789abcdef"),
+        code: b"0123456789abcdef0123456789abcdef0123456789abcdef")
     let no_stream_record: Option[CallRecord] = None
-    let Accepted(claimed) = admit_claim(mut db, key, request_digest(b"charge", b"args"), b"args", Some(claim_law_policy()))? else {
+    let Accepted(claimed) = admit_claim(mut db, key, request_digest(b"charge", b"args"), b"args",
+        Some(claim_law_policy()))? else {
         return Error(Missing("witness law: admit"))
     }
-    let first = serve(mut db, keyed_completion(take claimed, take record), witness_law_plan(), take no_stream_record, t, fn(mut tx: Tx, data: Table[u64, Bytes]) -> Result[Bytes, Bytes] {
+    let first = serve(mut db, keyed_completion(take claimed, take record), witness_law_plan(),
+        take no_stream_record, t, fn(mut tx: Tx, data: Table[u64, Bytes]) -> Result[Bytes, Bytes] {
         witness_law_entry(mut tx, data, None)
     })
     // A Tiered miss parks the call until the pager delivers its frame.
-    let served = l63_settle(mut db, take first, t, fn(mut tx: Tx, data: Table[u64, Bytes]) -> Result[Bytes, Bytes] {
+    let served = l63_settle(mut db, take first, t, fn(mut tx: Tx, data: Table[u64, Bytes]) ->
+        Result[Bytes, Bytes] {
         witness_law_entry(mut tx, data, None)
     })
     let Ok(Committed(done)) = served else {
@@ -147,7 +153,8 @@ fn witness_law_without(w: Witness, stamp: u64) -> Witness {
     let mut thinner: Witness = clone(w)
     thinner.touches.resident = take resident
     thinner.touches.frames = take frames
-    thinner.source.base = result.unwrap(witness_roots(w.source.base, thinner.touches, w.start.ids + 1099511627776u64))
+    thinner.source.base = result.unwrap(witness_roots(w.source.base, thinner.touches, w.start.ids +
+        1099511627776u64))
     take thinner
 }
 
@@ -183,7 +190,8 @@ fn witness_law_replay(w: Witness, extra: Option[u64]) -> Result[SliceVerdict, Er
     let mut schema = declare_witness(w)?
     let declared = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let t = finish(mut schema, take declared)?
-    replay_witness(w, take schema, witness_law_plan(), witness_law_failed, (copy_env(t), extra), fn(_call, mut tx, env) -> Result[Bytes, Bytes] {
+    replay_witness(w, take schema, witness_law_plan(), witness_law_failed, (copy_env(t), extra), fn(
+        _call, mut tx, env) -> Result[Bytes, Bytes] {
         witness_law_entry(mut tx, env.0, env.1)
     })
 }
@@ -204,7 +212,8 @@ fn witness_law_outside(got: SliceVerdict) -> bool {
 }
 
 @test
-fn witness_replays_resident_call_from_its_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn witness_replays_resident_call_from_its_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
+    Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let mut db = open(tasks, directory, c, r, result.unwrap(sized(Directory, 2147483648u64)))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
@@ -216,11 +225,15 @@ fn witness_replays_resident_call_from_its_pages(d: Dir, c: Clock, r: Random, tas
     }
     // Off: the re-run keeps no trace, and a Hot call has no touch record.
     let call = replay_record(source)
-    let ci = CallInfo(id: CallId(store: db.store, branch: call.branch.id, version: call.base + 1), at: call.at, seed: call.seed)
-    let attempt = pager.call_attempt(captured_tiered(source.base.collections, pages.holder_bases(db.holders), ci.id.branch), pager.pin_partition(db.pager), 0)
+    let ci = CallInfo(id: CallId(store: db.store, branch: call.branch.id, version: call.base + 1),
+        at: call.at, seed: call.seed)
+    let attempt = pager.call_attempt(captured_tiered(source.base.collections, pages.holder_bases(
+        db.holders), ci.id.branch), pager.pin_partition(db.pager), 0)
     let mut off: Option[RerunTrace] = None
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
-    let quiet = rerun_attempt(tx_start(db), pages.holder_bases(db.holders), db.accounting.tiered, indexes.index_registry(db.indexes), source.base, ci, witness_law_plan(), call, attempt, no_pins, mut off, scoped fn(_recorded: Recorded, mut tx: Tx) -> Result[Bytes, Bytes] {
+    let quiet = rerun_attempt(tx_start(db), pages.holder_bases(db.holders), db.accounting.tiered,
+        indexes.index_registry(db.indexes), source.base, ci, witness_law_plan(), call, attempt,
+        no_pins, mut off, scoped fn(_recorded: Recorded, mut tx: Tx) -> Result[Bytes, Bytes] {
         witness_law_entry(mut tx, rows, None)
     })
     let RanTo(original, _) = take quiet else {
@@ -232,21 +245,25 @@ fn witness_replays_resident_call_from_its_pages(d: Dir, c: Clock, r: Random, tas
     if let Some(_) = attempt {
         return Error(Missing("witness law: a Hot call carries a touch record"))
     }
-    let plain = reexecute_claim(db, mark, witness_law_plan(), witness_law_failed, rows, fn(_call, mut tx, data) -> Result[Bytes, Bytes] {
+    let plain = reexecute_claim(db, mark, witness_law_plan(), witness_law_failed, rows, fn(_call,
+        mut tx, data) -> Result[Bytes, Bytes] {
         witness_law_entry(mut tx, data, None)
     })?
     if !verdict_is(plain, Same) {
         return Error(Missing("witness law: the plain re-execution"))
     }
     // On: the closure is a strict part of the table, with one of its two bodies.
-    let Some(w) = capture_witness(db, source, witness_law_plan(), rows, fn(_call, mut tx, data) -> Result[Bytes, Bytes] {
+    let Some(w) = capture_witness(db, source, witness_law_plan(), rows, fn(_call, mut tx, data) ->
+        Result[Bytes, Bytes] {
         witness_law_entry(mut tx, data, None)
     })? else {
         return Error(Missing("witness law: no witness"))
     }
     // Exercise the capture observer on the intact base before testing the
     // projected pages. A different reply here isolates a metering change.
-    let intact = rerun_capture(db, indexes.index_registry(db.indexes), tx_start(db), source.base, pages.holder_bases(db.holders), ci, witness_law_plan(), call, scoped fn(_recorded: Recorded, mut tx: Tx) -> Result[Bytes, Bytes] {
+    let intact = rerun_capture(db, indexes.index_registry(db.indexes), tx_start(db), source.base,
+        pages.holder_bases(db.holders), ci, witness_law_plan(), call, scoped fn(_recorded: Recorded,
+        mut tx: Tx) -> Result[Bytes, Bytes] {
         witness_law_entry(mut tx, rows, None)
     })?
     let Captured(reran: take traced, ..) = take intact
@@ -263,11 +280,13 @@ fn witness_replays_resident_call_from_its_pages(d: Dir, c: Clock, r: Random, tas
     let stamps = witness_resident(w)
     let mut kept: Map[u64, ()] = map.new()
     witness_law_kept(source.base.collections.root, mut kept)
-    let Some((HotPage(root), _)) = std.page.collection_slot(source.base.collections.root, failure_result_from_rep(catalog.prefix(rows.id))?) else {
+    let Some((HotPage(root), _)) = std.page.collection_slot(source.base.collections.root,
+        failure_result_from_rep(catalog.prefix(rows.id))?) else {
         return Error(Missing("witness law: the table root"))
     }
     let total = witness_law_pages(root)
-    if std.page.level(std.page.image_of(root)) == 0 || list.len(stamps) >= total || list.len(witness_bodies(w)) != 1 || list.len(witness_frames(w)) != 0 {
+    if std.page.level(std.page.image_of(root)) == 0 || list.len(stamps) >= total || list.len(
+        witness_bodies(w)) != 1 || list.len(witness_frames(w)) != 0 {
         return Error(Missing("witness law: the closure is not a strict part of the table"))
     }
     close(take db)?
@@ -276,7 +295,8 @@ fn witness_replays_resident_call_from_its_pages(d: Dir, c: Clock, r: Random, tas
     // for the count, while its 200-byte payload has no place in the file.
     let counted_only = witness_law_value(42)
     for offset in 0u64 .. list.len(portable) {
-        if list.starts_with_at(portable, offset, counted_only) || list.starts_with_at(portable, offset, b"overlay-count-only-value-canary") {
+        if list.starts_with_at(portable, offset, counted_only) || list.starts_with_at(portable,
+            offset, b"overlay-count-only-value-canary") {
             return Error(Missing("file retained an unobserved sibling payload"))
         }
     }
@@ -327,11 +347,13 @@ fn witness_replays_resident_call_from_its_pages(d: Dir, c: Clock, r: Random, tas
 // frames the completing attempt touched, PAGE and BLOB, and the replay takes
 // no reader grant.
 @test
-fn witness_replays_tiered_call_from_its_frames(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn witness_replays_tiered_call_from_its_frames(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
+    (), Error] waits {
     let directory = disk_test_directory(d)
     let mut overrides = derived_sizes()
     overrides.resident_limit = Some(182375272u64)
-    let options = sized_with(Directory, 2147483648u64, overrides) ?=> |_| Missing("witness law: tiered sizing")
+    let options = sized_with(Directory, 2147483648u64, overrides) ?=> |_| Missing(
+        "witness law: tiered sizing")
     let mut first = open(tasks, directory, c, r, options)?
     let _ = law_table(mut first, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let filled = table(mut first, "rows", std.codec.key_u64(), std.codec.of_bytes())?
@@ -344,7 +366,8 @@ fn witness_replays_tiered_call_from_its_frames(d: Dir, c: Clock, r: Random, task
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     // The historical root for this CALL overlays the checkpoint with this
     // journal write. The CALL counts it without opening the new value.
-    let Committed(edit) = run(mut db, Some(WITNESS_LAW_STEPS), rows, fn(mut tx: Tx, t: Table[u64, Bytes]) -> Result[(), Error] {
+    let Committed(edit) = run(mut db, Some(WITNESS_LAW_STEPS), rows, fn(mut tx: Tx, t: Table[u64,
+        Bytes]) -> Result[(), Error] {
         put(mut tx, t, 43u64, b"overlay-count-only-value-canary")
     })? else {
         return Error(Missing("witness law: post-checkpoint edit"))
@@ -354,7 +377,8 @@ fn witness_replays_tiered_call_from_its_frames(d: Dir, c: Clock, r: Random, task
     let Ok(source) = prepare_reexecute_claim(db, mark)? else {
         return Error(Missing("witness law: replay source"))
     }
-    let Some(w) = capture_witness(db, source, witness_law_plan(), rows, fn(_call, mut tx, data) -> Result[Bytes, Bytes] {
+    let Some(w) = capture_witness(db, source, witness_law_plan(), rows, fn(_call, mut tx, data) ->
+        Result[Bytes, Bytes] {
         witness_law_entry(mut tx, data, None)
     })? else {
         return Error(Missing("witness law: no witness"))
@@ -375,7 +399,8 @@ fn witness_replays_tiered_call_from_its_frames(d: Dir, c: Clock, r: Random, task
     // for the count, while its 200-byte payload has no place in the file.
     let counted_only = witness_law_value(42)
     for offset in 0u64 .. list.len(portable) {
-        if list.starts_with_at(portable, offset, counted_only) || list.starts_with_at(portable, offset, b"overlay-count-only-value-canary") {
+        if list.starts_with_at(portable, offset, counted_only) || list.starts_with_at(portable,
+            offset, b"overlay-count-only-value-canary") {
             return Error(Missing("file retained an unobserved sibling payload"))
         }
     }
@@ -430,8 +455,10 @@ fn witness_point_preserves_append_steps() -> Result[(), Error] {
 }
 
 @test
-fn witness_inline_cell_descriptors_keep_only_opened_payloads(d: Dir, clock: Clock, random: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = open(tasks, disk_test_directory(d), clock, random, result.unwrap(sized(Directory, 2147483648u64)))?
+fn witness_inline_cell_descriptors_keep_only_opened_payloads(d: Dir, clock: Clock, random: Random,
+    tasks: Tasks) -> Result[(), Error] waits {
+    let mut db = open(tasks, disk_test_directory(d), clock, random, result.unwrap(sized(Directory,
+        2147483648u64)))?
     let mut declaration = declare(db, Migrate)?
     let opened = declare_cell(mut declaration, "opened", std.codec.of_bytes())?
     let sibling = declare_cell(mut declaration, "sibling", std.codec.of_bytes())?
@@ -439,13 +466,17 @@ fn witness_inline_cell_descriptors_keep_only_opened_payloads(d: Dir, clock: Cloc
     let _ = cell_law_commit(mut db, opened, b"opened-cell")?
     let _ = cell_law_commit(mut db, sibling, b"sibling-cell-secret")?
     let key = claim_law_key(b"cell")
-    let Accepted(claim) = admit_claim(mut db, key, request_digest(b"read", b""), b"", Some(claim_law_policy()))? else {
+    let Accepted(claim) = admit_claim(mut db, key, request_digest(b"read", b""), b"", Some(
+        claim_law_policy()))? else {
         return Error(Missing("cell witness claim admission"))
     }
-    let record = KeyedCallRecord(entry: b"read", args: b"", revision: None, code: b"0123456789abcdef")
+    let record = KeyedCallRecord(entry: b"read", args: b"", revision: None,
+        code: b"0123456789abcdef")
     let none_record: Option[CallRecord] = None
     let cells: (Cell[Bytes], Cell[Bytes]) = (clone(opened), clone(sibling))
-    let Ok(Committed(done)) = serve(mut db, keyed_completion(take claim, take record), witness_law_plan(), take none_record, cells, fn(mut tx: Tx, pair: (Cell[Bytes], Cell[Bytes])) -> Result[Bytes, Bytes] {
+    let Ok(Committed(done)) = serve(mut db, keyed_completion(take claim, take record),
+        witness_law_plan(), take none_record, cells, fn(mut tx: Tx, pair: (Cell[Bytes], Cell[
+        Bytes])) -> Result[Bytes, Bytes] {
         result.unwrap(cell_set(mut tx, pair.1, b"sibling-cell-secret"))
         Ok(option.unwrap(result.unwrap(cell_fetch(tx, pair.0))))
     }) else {
@@ -455,14 +486,16 @@ fn witness_inline_cell_descriptors_keep_only_opened_payloads(d: Dir, clock: Cloc
     let Ok(source) = prepare_reexecute_claim(db, version(snapshot(db)))? else {
         return Error(Missing("cell witness source"))
     }
-    let Some(w) = capture_witness(db, source, witness_law_plan(), cells, fn(_record: Recorded, mut tx: Tx, pair: (Cell[Bytes], Cell[Bytes])) -> Result[Bytes, Bytes] {
+    let Some(w) = capture_witness(db, source, witness_law_plan(), cells, fn(_record: Recorded,
+        mut tx: Tx, pair: (Cell[Bytes], Cell[Bytes])) -> Result[Bytes, Bytes] {
         result.unwrap(cell_set(mut tx, pair.1, b"sibling-cell-secret"))
         Ok(option.unwrap(result.unwrap(cell_fetch(tx, pair.0))))
     })? else {
         return Error(Missing("cell witness unavailable"))
     }
     close(take db)?
-    let Some((_, descriptor)) = std.page.collection_slot(w.source.base.collections.root, sibling.key) else {
+    let Some((_, descriptor)) = std.page.collection_slot(w.source.base.collections.root,
+        sibling.key) else {
         return Error(Missing("cell witness lost sibling descriptor"))
     }
     let Some(blank) = pages.inline_cell(descriptor) else {
@@ -477,7 +510,9 @@ fn witness_inline_cell_descriptors_keep_only_opened_payloads(d: Dir, clock: Cloc
         let mut selected = declare_witness(w)?
         let a = declare_cell(mut selected, "opened", std.codec.of_bytes())?
         let b = declare_cell(mut selected, "sibling", std.codec.of_bytes())?
-        let verdict = replay_witness(w, take selected, witness_law_plan(), witness_law_failed, (take a, take b, candidate), fn(_record: Recorded, mut tx: Tx, choice: (Cell[Bytes], Cell[Bytes], bool)) -> Result[Bytes, Bytes] {
+        let verdict = replay_witness(w, take selected, witness_law_plan(), witness_law_failed, (
+            take a, take b, candidate), fn(_record: Recorded, mut tx: Tx, choice: (Cell[Bytes],
+            Cell[Bytes], bool)) -> Result[Bytes, Bytes] {
             if choice.2 {
                 return Ok(option.unwrap(result.unwrap(cell_fetch(tx, choice.1))))
             }

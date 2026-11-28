@@ -1,6 +1,7 @@
 // test-of: std.object
 // test-reason: Script the shared reply queue and meter the calling task without charging its payloads or lane setup.
-fn batch_test_client(clock: Clock, width: u64) -> (Requests, List[Receiver[LaneMessage]], Sender[LaneEvent]) {
+fn batch_test_client(clock: Clock, width: u64) -> (Requests, List[Receiver[LaneMessage]], Sender[
+    LaneEvent]) {
     let mut lanes: List[Sender[LaneMessage]] = list.with_capacity(width)
     let mut inputs: List[Receiver[LaneMessage]] = list.with_capacity(width)
     let (tx, rx): (Sender[LaneEvent], Receiver[LaneEvent]) = channel.new(width + 1)
@@ -11,7 +12,9 @@ fn batch_test_client(clock: Clock, width: u64) -> (Requests, List[Receiver[LaneM
     }
     let bucket = Bucket(endpoint: "", aws_region: "", bucket: "batch", prefix: "", style: Path)
     let monitor = RequestMonitor(lanes: list.new(), renewal: None)
-    let requests = Requests(bucket: take bucket, simulated: true, proven: true, lanes: take lanes, lane_bytes: 0, output: take rx, next: 0, serial: 20, random: provide.random(1), entropy: list.new(), path: string.new(), clock, monitor: take monitor)
+    let requests = Requests(bucket: take bucket, simulated: true, proven: true, lanes: take lanes,
+        lane_bytes: 0, output: take rx, next: 0, serial: 20, random: provide.random(1),
+        entropy: list.new(), path: string.new(), clock, monitor: take monitor)
     (take requests, take inputs, take tx)
 }
 
@@ -65,14 +68,17 @@ fn batch_test_answer(job: Job, count: u64, faults: bool, download: bool) -> Resu
     Ok(Object(take meta))
 }
 
-fn batch_test_reply(output: Sender[LaneEvent], lane: u64, take request: Job, count: u64, faults: bool, download: bool) -> bool waits {
+fn batch_test_reply(output: Sender[LaneEvent], lane: u64, take request: Job, count: u64,
+    faults: bool, download: bool) -> bool waits {
     let status = batch_test_answer(request, count, faults, download)
-    let Job(ticket, path: take path, data: take body, entries: take entries, op, lo, ..) = take request
+    let Job(ticket, path: take path, data: take body, entries: take entries, op, lo, ..) =
+        take request
     let mut data = take body
     if op == S3FetchRange {
         list.push(mut data, int.truncate(lo))
     }
-    let reply = Reply(lane, ticket, path: take path, result: take status, data: take data, entries: take entries)
+    let reply = Reply(lane, ticket, path: take path, result: take status, data: take data,
+        entries: take entries)
     match channel.send(output, Finished(take reply)) {
         Ok(()) => true,
         Error(_) => false,
@@ -81,7 +87,8 @@ fn batch_test_reply(output: Sender[LaneEvent], lane: u64, take request: Job, cou
 
 // Reply in reverse lane order in each wave. Inject the old ticket only once
 // the new request is pending, after the caller's initial queue drain.
-fn batch_test_peer(take setup: (List[Receiver[LaneMessage]], Sender[LaneEvent], u64, bool, bool)) waits {
+fn batch_test_peer(take setup: (List[Receiver[LaneMessage]], Sender[LaneEvent], u64, bool,
+    bool)) waits {
     let (take inputs, take output, count, faults, download) = take setup
     let width = list.len(inputs)
     if download {
@@ -98,7 +105,8 @@ fn batch_test_peer(take setup: (List[Receiver[LaneMessage]], Sender[LaneEvent], 
             return
         }
         if i == 0 && faults {
-            let stale = Reply(lane, ticket: 19, path: string.new(), result: Error(TooLarge), data: b"stale", entries: list.new())
+            let stale = Reply(lane, ticket: 19, path: string.new(), result: Error(TooLarge),
+                data: b"stale", entries: list.new())
             if let Error(_) = channel.send(output, Finished(take stale)) {
                 return
             }
@@ -123,17 +131,20 @@ fn batch_test_ranges(count: u64, invalid: bool) -> List[GetRange] {
     for i in 0u64 .. count {
         let mut b: Bytes = list.with_capacity(16)
         list.push(mut b, int.truncate(i))
-        list.push(mut ranges, GetRange(key: "object", lo: i, hi: i + 1, buffer: take b, deadline: 100))
+        list.push(mut ranges, GetRange(key: "object", lo: i, hi: i + 1, buffer: take b,
+            deadline: 100))
         if invalid && i == 0 {
             let mut rejected: Bytes = list.with_capacity(16)
             list.push(mut rejected, 255u8)
-            list.push(mut ranges, GetRange(key: "object", lo: 9, hi: 8, buffer: take rejected, deadline: 100))
+            list.push(mut ranges, GetRange(key: "object", lo: 9, hi: 8, buffer: take rejected,
+                deadline: 100))
         }
     }
     take ranges
 }
 
-fn batch_test_ranges_ok(rows: List[(Result[Meta, Error], Bytes)], count: u64, invalid: bool) -> bool {
+fn batch_test_ranges_ok(rows: List[(Result[Meta, Error], Bytes)], count: u64, invalid: bool) ->
+    bool {
     let mut index = 0u64
     let mut good = 0u64
     for row in rows {
@@ -149,7 +160,8 @@ fn batch_test_ranges_ok(rows: List[(Result[Meta, Error], Bytes)], count: u64, in
             let Ok(meta) = status else {
                 return false
             }
-            if meta.size != count || list.len(data) != 2 || list.capacity(data) != 16 || data[0] != int.truncate(good) || data[1] != int.truncate(good) {
+            if meta.size != count || list.len(data) != 2 || list.capacity(data) != 16 || data[0] !=
+                int.truncate(good) || data[1] != int.truncate(good) {
                 return false
             }
             good += 1
@@ -189,14 +201,16 @@ fn batch_test_bodies_ok(bodies: List[Bytes], count: u64) -> bool {
 fn batch_test_upload(count: u64) -> Upload {
     let mut receipts: List[PartReceipt] = list.with_capacity(count + 1)
     list.push(mut receipts, PartReceipt(size: 11, tag: batch_test_tag(65)))
-    Upload(path: "/batch/object", upload_id: "one/two+three", put_id: [0u8; 16], mode: Overwrite, committed: 1, parts: take receipts)
+    Upload(path: "/batch/object", upload_id: "one/two+three", put_id: [0u8; 16], mode: Overwrite,
+        committed: 1, parts: take receipts)
 }
 
 // expect: run ranges_reorder_skip_invalid_and_ignore_cancelled_tickets(tasks) = true
 fn ranges_reorder_skip_invalid_and_ignore_cancelled_tickets(tasks: Tasks) -> bool waits {
     let (clock, hand) = provide.clock(0, 0)
     let (take requests, take inputs, take output) = batch_test_client(clock, 8)
-    let peer = task.spawn(tasks, bytes 65536, (take inputs, take output, 16u64, true, false), batch_test_peer)
+    let peer = task.spawn(tasks, bytes 65536, (take inputs, take output, 16u64, true, false),
+        batch_test_peer)
     let mut c = attach(take requests, None)
     let zero = fetch_ranges(mut c, batch_test_ranges(1, false), 0)
     let rows = fetch_ranges(mut c, batch_test_ranges(16, true), 8)
@@ -206,18 +220,21 @@ fn ranges_reorder_skip_invalid_and_ignore_cancelled_tickets(tasks: Tasks) -> boo
     let Error(Precondition) = status else {
         return false
     }
-    list.len(zero) == 1 && list.len(data) == 1 && data[0] == 0u8 && list.capacity(data) == 16 && batch_test_ranges_ok(rows, 16, true)
+    list.len(zero) == 1 && list.len(data) == 1 && data[0] == 0u8 && list.capacity(data) == 16 &&
+        batch_test_ranges_ok(rows, 16, true)
 }
 
 // expect: run multipart_uses_first_input_error_and_reports_failed_abort(tasks) = true
 fn multipart_uses_first_input_error_and_reports_failed_abort(tasks: Tasks) -> bool waits {
     let (clock, hand) = provide.clock(0, 0)
     let (take requests, take inputs, take output) = batch_test_client(clock, 8)
-    let peer = task.spawn(tasks, bytes 65536, (take inputs, take output, 16u64, true, false), batch_test_peer)
+    let peer = task.spawn(tasks, bytes 65536, (take inputs, take output, 16u64, true, false),
+        batch_test_peer)
     let mut c = attach(take requests, None)
     let mut u = batch_test_upload(16)
     let (status, take bodies) = parts(mut c, mut u, batch_test_bodies(16), 100)
-    let rolled_back = list.len(u.parts) == 1 && u.parts[0].size == 11 && u.parts[0].tag == batch_test_tag(65)
+    let rolled_back = list.len(u.parts) == 1 && u.parts[0].size == 11 && u.parts[0].tag ==
+        batch_test_tag(65)
     let cleanup = abort(mut c, take u, 100)
     let _ = take c
     result.unwrap(task.join(take peer))
@@ -231,7 +248,8 @@ fn multipart_uses_first_input_error_and_reports_failed_abort(tasks: Tasks) -> bo
 fn multipart_download_keeps_sparse_buffers_and_first_error(tasks: Tasks) -> bool waits {
     let (clock, hand) = provide.clock(0, 0)
     let (take requests, take inputs, take output) = batch_test_client(clock, 8)
-    let peer = task.spawn(tasks, bytes 65536, (take inputs, take output, 8u64, false, true), batch_test_peer)
+    let peer = task.spawn(tasks, bytes 65536, (take inputs, take output, 8u64, false, true),
+        batch_test_peer)
     let mut supplied: List[Bytes] = list.with_capacity(10)
     list.push(mut supplied, list.with_capacity(1))
     list.push(mut supplied, b"full")
@@ -246,7 +264,8 @@ fn multipart_download_keeps_sparse_buffers_and_first_error(tasks: Tasks) -> bool
     let Error(NotFound) = status else {
         return false
     }
-    if list.len(back) != 10 || back[1] != b"full" || list.len(back[9]) != 0 || list.capacity(back[9]) != 32 {
+    if list.len(back) != 10 || back[1] != b"full" || list.len(back[9]) != 0 || list.capacity(
+        back[9]) != 32 {
         return false
     }
     for i in 0u64 .. 8 {
@@ -281,7 +300,8 @@ fn batch_test_parts_bound(take input: (Requests, Upload, List[Bytes], u64)) -> b
         let (status, take back) = parts(mut c, mut u, take bodies, 100)
         let mut receipts_ok = list.len(u.parts) == count + 1
         for i in 0u64 .. count {
-            receipts_ok = receipts_ok && u.parts[i + 1].size == 1 && u.parts[i + 1].tag == batch_test_tag(int.truncate(i + 1))
+            receipts_ok = receipts_ok && u.parts[i + 1].size == 1 && u.parts[i + 1].tag ==
+                batch_test_tag(int.truncate(i + 1))
         }
         let Ok(()) = status else {
             return false
@@ -290,14 +310,18 @@ fn batch_test_parts_bound(take input: (Requests, Upload, List[Bytes], u64)) -> b
     })
 }
 
-fn batch_test_trial(tasks: Tasks, width: u64, count: u64, multipart: bool, room: u64) -> bool waits {
+fn batch_test_trial(tasks: Tasks, width: u64, count: u64, multipart: bool, room: u64) ->
+    bool waits {
     let (clock, hand) = provide.clock(0, 0)
     let (take requests, take inputs, take output) = batch_test_client(clock, width)
-    let peer = task.spawn(tasks, bytes 65536, (take inputs, take output, count, false, false), batch_test_peer)
+    let peer = task.spawn(tasks, bytes 65536, (take inputs, take output, count, false, false),
+        batch_test_peer)
     let caller = if multipart {
-        task.spawn(tasks, bytes 1048576, (take requests, batch_test_upload(count), batch_test_bodies(count), room), batch_test_parts_bound)
+        task.spawn(tasks, bytes 1048576, (take requests, batch_test_upload(count),
+            batch_test_bodies(count), room), batch_test_parts_bound)
     } else {
-        task.spawn(tasks, bytes 1048576, (take requests, batch_test_ranges(count, false), room, width), batch_test_ranges_bound)
+        task.spawn(tasks, bytes 1048576, (take requests, batch_test_ranges(count, false), room,
+            width), batch_test_ranges_bound)
     }
     let verdict = task.join(take caller)
     result.unwrap(task.join(take peer))
@@ -324,7 +348,8 @@ fn batch_test_output_rows(count: u64) -> u64 {
 fn batch_test_scratch_bound(tasks: Tasks, width: u64) -> bool waits {
     let room = 128 * width
     for count in[8u64, 32u64, 128u64] {
-        if !batch_test_trial(tasks, width, count, false, batch_test_output_rows(count) + room) || !batch_test_trial(tasks, width, count, true, room) {
+        if !batch_test_trial(tasks, width, count, false, batch_test_output_rows(count) + room) ||
+            !batch_test_trial(tasks, width, count, true, room) {
             return false
         }
     }
@@ -365,7 +390,8 @@ fn opener_dispatch_scratch_is_lane_bounded(tasks: Tasks) -> bool waits {
             let o = opener(c)
             let peer = task.spawn(tasks, bytes 65536, (take inputs, count), opener_batch_peer)
             let scratch = option.unwrap(charge.seq(bytes[(RangeReply, u64)], width))
-            let room = batch_test_output_rows(count) + scratch + width * (ISOLATED_REPLY_BYTES + 128)
+            let room = batch_test_output_rows(count) + scratch + width * (ISOLATED_REPLY_BYTES +
+                128)
             let ranges = batch_test_ranges(count, false)
             let checked = bound bytes room {
                 let rows = read_ranges(o, take ranges, width)

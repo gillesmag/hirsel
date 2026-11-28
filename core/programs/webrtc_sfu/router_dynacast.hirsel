@@ -3,7 +3,13 @@
 // bandwidth-limited effective target, the Q16 speaker scores, the control unit's
 // 400 ms speaker ticks, and the `audio_forward` gate.
 // amp(l) = round(65536 · 10^(-l / 20)) for l from 0 to 127 (RTC-6).
-const AMP: Inline[i64, 128] =[65536, 58409, 52057, 46396, 41350, 36854, 32846, 29274, 26090, 23253, 20724, 18471, 16462, 14672, 13076, 11654, 10387, 9257, 8250, 7353, 6554, 5841, 5206, 4640, 4135, 3685, 3285, 2927, 2609, 2325, 2072, 1847, 1646, 1467, 1308, 1165, 1039, 926, 825, 735, 655, 584, 521, 464, 414, 369, 328, 293, 261, 233, 207, 185, 165, 147, 131, 117, 104, 93, 83, 74, 66, 58, 52, 46, 41, 37, 33, 29, 26, 23, 21, 18, 16, 15, 13, 12, 10, 9, 8, 7, 7, 6, 5, 5, 4, 4, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+const AMP: Inline[i64, 128] =[65536, 58409, 52057, 46396, 41350, 36854, 32846, 29274, 26090, 23253,
+    20724, 18471, 16462, 14672, 13076, 11654, 10387, 9257, 8250, 7353, 6554, 5841, 5206, 4640, 4135,
+    3685, 3285, 2927, 2609, 2325, 2072, 1847, 1646, 1467, 1308, 1165, 1039, 926, 825, 735, 655, 584,
+    521, 464, 414, 369, 328, 293, 261, 233, 207, 185, 165, 147, 131, 117, 104, 93, 83, 74, 66, 58,
+    52, 46, 41, 37, 33, 29, 26, 23, 21, 18, 16, 15, 13, 12, 10, 9, 8, 7, 7, 6, 5, 5, 4, 4, 3, 3, 3,
+    2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0]
 
 // The loudest level that counts as active, -35 dBov.
 const ACTIVE_LEVEL: u8 = 35
@@ -46,7 +52,8 @@ type Voice {
 }
 
 fn quiet() -> Voice {
-    Voice(score: 0, murmur: 0, observed: 0, active: 0, loudest: 127, audible: 0, peak: 127, highest: None, last: 0)
+    Voice(score: 0, murmur: 0, observed: 0, active: 0, loudest: 127, audible: 0, peak: 127,
+        highest: None, last: 0)
 }
 
 fn speaking(v: Voice) -> bool {
@@ -127,7 +134,8 @@ fn local_mask(r: Router, pi: u64) -> u8 {
         let pending = peer.pending(r.members[mi].session, track)
         for e in 0u64 .. n {
             let src = source_id(id, int.narrow(e))
-            if pending == Some(src) || peer.current_layer(r.members[mi].session, track, src) != None {
+            if pending == Some(src) || peer.current_layer(r.members[mi].session, track, src) !=
+                None {
                 mask = mask | (1u64 << e)
             }
         }
@@ -150,7 +158,8 @@ fn want(mut r: Router, pi: u64, now: u64) {
         let room = r.publications[pi].room
         let id = r.publications[pi].id
         let owner = r.publications[pi].owner
-        post_bare(mut r, home, Wanted(room: room, publication: id, src: owner, unit: unit, mask: mask))
+        post_bare(mut r, home, Wanted(room: room, publication: id, src: owner, unit: unit,
+            mask: mask))
     }
 }
 
@@ -195,7 +204,8 @@ fn set_demand(mut r: Router, pi: u64, unit: u16, mask: u8, now: u64) {
 }
 
 /// Update virtual transport demand for `p` on its home unit (CAS-3).
-pub fn set_publication_demand(mut r: Router, room: peer.RoomId, p: PublicationId, unit: u16, mask: u8, now: u64) -> Result[(), RouterError] {
+pub fn set_publication_demand(mut r: Router, room: peer.RoomId, p: PublicationId, unit: u16,
+    mask: u8, now: u64) -> Result[(), RouterError] {
     if unit >= UNITS_MAX {
         return Error(Limit(int.widen(UNITS_MAX)))
     }
@@ -205,7 +215,8 @@ pub fn set_publication_demand(mut r: Router, room: peer.RoomId, p: PublicationId
     if r.publications[pi].home != r.unit {
         let home = r.publications[pi].home
         let owner = r.publications[pi].owner
-        post_bare(mut r, home, Demand(room: room, publication: p, src: owner, unit: unit, mask: mask))
+        post_bare(mut r, home, Demand(room: room, publication: p, src: owner, unit: unit,
+            mask: mask))
         return Ok(())
     }
     set_demand(mut r, pi, unit, mask, now)
@@ -348,7 +359,8 @@ fn id_of(p: PublicationId) -> u64 {
 // down-track whose result changed, and `force`, is pointed at it. When one stays below
 // the encoding its target can reach, the member's `want` is the rate that carries
 // every target plus a quarter, for `dynamics` to probe toward; otherwise it is 0.
-fn allocate(mut r: Router, mi: u64, force: Option[u64], now: u64, mut out: peer.Outbox) -> Result[(), RouterError] {
+fn allocate(mut r: Router, mi: u64, force: Option[u64], now: u64, mut out: peer.Outbox) -> Result[
+    (), RouterError] {
     let room = r.members[mi].who.room
     let who = r.members[mi].who.gen
     let estimate = peer.target_bps(r.members[mi].session)
@@ -557,7 +569,8 @@ fn forwardable(p: Publication, t: Target) -> Target {
 // index is not the encoding it came on is not this section's stream order and is
 // left alone; the empty allocation names no stream. An active stream's planned rate
 // replaces its measured one; a published stream it leaves inactive is stopped.
-fn planned(mut r: Router, pi: u64, encoding: u8, plan: peer.Plan, now: u64, mut out: peer.Outbox) -> Result[(), RouterError] {
+fn planned(mut r: Router, pi: u64, encoding: u8, plan: peer.Plan, now: u64, mut out: peer.Outbox) ->
+    Result[(), RouterError] {
     if plan.active != 0 && plan.stream != encoding {
         return Ok(())
     }
@@ -586,7 +599,8 @@ fn stopped(r: Router, pi: u64) -> u8 {
     let mut mask = 0u64
     for e in 0u64 .. list.len(r.publications[pi].encodings) {
         let empty = r.publications[pi].encodings[e].empty
-        let unmeasured = r.publications[pi].encodings[e].rate == 0 && r.publications[pi].encodings[e].planned == 0
+        let unmeasured = r.publications[pi].encodings[e].rate == 0 &&
+            r.publications[pi].encodings[e].planned == 0
         let silent = empty >= STOP_WINDOWS || (empty > 0 && unmeasured)
         if r.publications[pi].encodings[e].on && (r.publications[pi].encodings[e].idle || silent) {
             mask = mask | (1u64 << e)
@@ -598,7 +612,8 @@ fn stopped(r: Router, pi: u64) -> u8 {
 // The home unit's dropped mask follows the stopped streams: a change reallocates
 // the local subscribers, as a changed rate (`moved`) does, and points again each
 // down-track the mask moved.
-fn drops(mut r: Router, pi: u64, moved: bool, now: u64, mut out: peer.Outbox) -> Result[(), RouterError] {
+fn drops(mut r: Router, pi: u64, moved: bool, now: u64, mut out: peer.Outbox) -> Result[(),
+    RouterError] {
     let before = r.publications[pi].dropped
     let after = stopped(r, pi)
     r.publications[pi].dropped = after
@@ -614,7 +629,8 @@ fn drops(mut r: Router, pi: u64, moved: bool, now: u64, mut out: peer.Outbox) ->
 // Point again each local down-track of publication `pi` whose effective encoding is
 // in `bits`, which the dropped mask moved: it switches at the next switch point of
 // the encoding it now forwards, whose keyframe `point` asks for. The local mask follows.
-fn repoint(mut r: Router, pi: u64, bits: u8, now: u64, mut out: peer.Outbox) -> Result[(), RouterError] {
+fn repoint(mut r: Router, pi: u64, bits: u8, now: u64, mut out: peer.Outbox) -> Result[(),
+    RouterError] {
     let room = r.publications[pi].room
     let id = r.publications[pi].id
     let wide: u64 = int.widen(bits)
@@ -669,7 +685,8 @@ fn rebalance(mut r: Router, now: u64, mut out: peer.Outbox) -> Result[(), Router
 // window it arrives in, and a closing window sets the rate of every encoding that
 // had packets in it. The others keep theirs, and a published one counts the window
 // toward its stop; its next packet resumes it.
-fn measure(mut r: Router, pi: u64, e: u64, len: u64, now: u64, mut out: peer.Outbox) -> Result[(), RouterError] {
+fn measure(mut r: Router, pi: u64, e: u64, len: u64, now: u64, mut out: peer.Outbox) -> Result[(),
+    RouterError] {
     let start = match r.publications[pi].window {
         Some(t) => t,
         None => {
@@ -682,7 +699,8 @@ fn measure(mut r: Router, pi: u64, e: u64, len: u64, now: u64, mut out: peer.Out
         for k in 0u64 .. list.len(r.publications[pi].encodings) {
             let n = r.publications[pi].encodings[k].counted
             if n == 0 {
-                if r.publications[pi].encodings[k].on && r.publications[pi].encodings[k].empty < STOP_WINDOWS {
+                if r.publications[pi].encodings[k].on && r.publications[pi].encodings[k].empty <
+                    STOP_WINDOWS {
                     r.publications[pi].encodings[k].empty += 1
                 }
                 continue
@@ -708,7 +726,8 @@ fn measure(mut r: Router, pi: u64, e: u64, len: u64, now: u64, mut out: peer.Out
 
 // ---- Scores ----
 // RTC-6: unmeasured audio uses -80 dBov, which contributes only to the murmur.
-fn observe(mut r: Router, pi: u64, m: peer.MediaIn, now: u64, mut out: peer.Outbox) -> Result[(), RouterError] {
+fn observe(mut r: Router, pi: u64, m: peer.MediaIn, now: u64, mut out: peer.Outbox) -> Result[(),
+    RouterError] {
     if r.publications[pi].codec != Opus || r.publications[pi].clock == 0 {
         return Ok(())
     }
@@ -791,7 +810,8 @@ fn scored(mut r: Router, pi: u64, now: u64, mut out: peer.Outbox) -> Result[(), 
     let here: u64 = int.widen(r.unit)
     for u in 0u64 .. 64 {
         if (units >> u) & 1 == 1 && u != here {
-            post_bare(mut r, int.narrow(u), Score(room: room, publication: id, src: owner, score: score, murmur: murmur))
+            post_bare(mut r, int.narrow(u), Score(room: room, publication: id, src: owner,
+                score: score, murmur: murmur))
         }
     }
     heard(mut r, room, now)
@@ -834,7 +854,8 @@ fn above(r: Router, a: u64, b: u64, faint: bool) -> bool {
 
 // The `n`-th best speaking publication of `room` (from 0), leaving out `skip`'s; with
 // `faint`, the `n`-th best by `murmur` of those audible but not speaking.
-fn ranked(r: Router, room: peer.RoomId, skip: Option[peer.Gen], n: u64, faint: bool) -> Option[u64] {
+fn ranked(r: Router, room: peer.RoomId, skip: Option[peer.Gen], n: u64, faint: bool) -> Option[
+    u64] {
     let mut last: Option[u64] = None
     for _ in 0u64 .. n + 1 {
         let mut best: Option[u64] = None
@@ -897,7 +918,8 @@ fn forwarded(r: Router, room: peer.RoomId, sub: peer.Gen, pi: u64, n: u64) -> bo
 // the publications that take its subscriber's `n` slots (`forwarded`), and is held at
 // `Off` otherwise.
 // Opus switches at the next packet.
-fn gate(mut r: Router, room: peer.RoomId, now: u64, mut out: peer.Outbox) -> Result[(), RouterError] {
+fn gate(mut r: Router, room: peer.RoomId, now: u64, mut out: peer.Outbox) -> Result[(),
+    RouterError] {
     let Some(ri) = room_at(r, room) else {
         return Ok(())
     }

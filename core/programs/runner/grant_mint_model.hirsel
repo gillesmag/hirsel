@@ -84,7 +84,8 @@ fn add_requests(mut requests: List[Request], u: Use, asks: List[Ask]) {
 
 // own_bytes is (attempt, call, claim, bind). v2.67's one allowance is their sum, so
 // both variants have the same total room.
-fn place(shared: bool, own_bytes: List[u64], attempts: List[Ask], calls: List[Ask], claims: List[Ask], binds: List[Ask]) -> Place {
+fn place(shared: bool, own_bytes: List[u64], attempts: List[Ask], calls: List[Ask], claims: List[
+    Ask], binds: List[Ask]) -> Place {
     let mut requests: List[Request] = list.new()
     add_requests(mut requests, Attempt, attempts)
     add_requests(mut requests, Call, calls)
@@ -346,15 +347,21 @@ fn grant_model(take start: Place, laws: List[Law]) -> std.model.Model[Place, Gra
     let mut always: List[std.model.Always[Place, GrantAction]] = list.new()
     for law in laws {
         match law {
-            Contained => list.push(mut always, std.model.Always(label: string.from("mint_fault_fails_only_its_own_request"), holds: fault_contained)),
-            Unblocked => list.push(mut always, std.model.Always(label: string.from("due_attempt_never_blocked_by_call"), holds: attempt_unblocked)),
+            Contained => list.push(mut always, std.model.Always(label: string.from(
+                "mint_fault_fails_only_its_own_request"), holds: fault_contained)),
+            Unblocked => list.push(mut always, std.model.Always(label: string.from(
+                "due_attempt_never_blocked_by_call"), holds: attempt_unblocked)),
         }
     }
     let mut sometimes: List[std.model.Sometimes[Place]] = list.new()
-    list.push(mut sometimes, std.model.Sometimes(label: string.from("attempt_runs_while_calls_saturate"), holds: attempt_while_calls_saturate))
-    list.push(mut sometimes, std.model.Sometimes(label: string.from("call_out_of_own_bytes"), holds: call_out_of_own_bytes))
-    list.push(mut sometimes, std.model.Sometimes(label: string.from("served_after_contained_failure"), holds: served_after_contained_failure))
-    list.push(mut sometimes, std.model.Sometimes(label: string.from("served_after_refusal"), holds: served_after_refusal))
+    list.push(mut sometimes, std.model.Sometimes(label: string.from(
+        "attempt_runs_while_calls_saturate"), holds: attempt_while_calls_saturate))
+    list.push(mut sometimes, std.model.Sometimes(label: string.from("call_out_of_own_bytes"),
+        holds: call_out_of_own_bytes))
+    list.push(mut sometimes, std.model.Sometimes(label: string.from(
+        "served_after_contained_failure"), holds: served_after_contained_failure))
+    list.push(mut sometimes, std.model.Sometimes(label: string.from("served_after_refusal"),
+        holds: served_after_refusal))
     std.model.Model(
         init: take init,
         start: Open,
@@ -539,11 +546,13 @@ fn mint_case(shared: bool, events: List[MintEvent]) -> MintCase {
                     3 => Refuses,
                     _ => Plain,
                 })
-                list.push(mut trace, std.model.Seen(hint: MintStep, seen: Record(use: u, serial: record % 100, saw: answer_for(events, record))))
+                list.push(mut trace, std.model.Seen(hint: MintStep, seen: Record(use: u,
+                    serial: record % 100, saw: answer_for(events, record))))
             },
             MintAnswer(record, saw) => {
                 if saw == SawG && record / 100 != 2 {
-                    list.push(mut trace, std.model.Seen(hint: EndStep, seen: Record(use: kind_use(record / 100), serial: record % 100, saw: SawDrop)))
+                    list.push(mut trace, std.model.Seen(hint: EndStep, seen: Record(use: kind_use(
+                        record / 100), serial: record % 100, saw: SawDrop)))
                 }
             },
         }
@@ -553,11 +562,13 @@ fn mint_case(shared: bool, events: List[MintEvent]) -> MintCase {
     list.push(mut rooms, order.max(list.len(asks[0]), 1))
     list.push(mut rooms, 1u64)
     list.push(mut rooms, order.max(list.len(asks[2]), 1))
-    MintCase(start: place(shared, rooms, clone(asks[1]), clone(asks[0]), list.new(), clone(asks[2])), trace: take trace)
+    MintCase(start: place(shared, rooms, clone(asks[1]), clone(asks[0]), list.new(), clone(
+        asks[2])), trace: take trace)
 }
 
 /// Checks a law's mint log against the per-use mints.
 pub fn check_mints(events: List[MintEvent]) -> Result[(), ()] {
     let MintCase(start: take start, trace: take trace) = mint_case(false, events)
-    std.model.conforms_check(grant_model(take start, all_laws()), grant_bounds(), grant_boundary(), trace)
+    std.model.conforms_check(grant_model(take start, all_laws()), grant_bounds(), grant_boundary(),
+        trace)
 }

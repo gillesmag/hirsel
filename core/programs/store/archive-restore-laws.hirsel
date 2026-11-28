@@ -1,5 +1,6 @@
 @test
-fn test_la4_archive_target_resolution(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_la4_archive_target_resolution(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 33471)
     let outcome = restore_law_archived(d, sim, tasks, r)
     let report = bucket_law_report(take sim)
@@ -12,7 +13,8 @@ fn test_la4_archive_target_resolution(d: Dir, c: Clock, r: Random, tasks: Tasks)
     Ok(())
 }
 
-fn restore_law_archived(d: Dir, sim: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn restore_law_archived(d: Dir, sim: BucketSim, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     let dir1 = disk_test_directory(d)
     let mut a_opts = archive_options(1, DF_OP_MS)
     a_opts.archive_ms = 60000
@@ -31,16 +33,20 @@ fn restore_law_archived(d: Dir, sim: BucketSim, tasks: Tasks, r: Random) -> Resu
     let _ = archive_step(mut db)?
     std.clock.sleep_ns(sim.time, 25000000)
     let _ = archive_drain(mut db, 8)?
-    let RestorePresent(interior) = plan_archive_restore(mut probe_sink, store_id, Version(0, first_write), DF_OP_MS)? else {
+    let RestorePresent(interior) = plan_archive_restore(mut probe_sink, store_id, Version(0,
+        first_write), DF_OP_MS)? else {
         fail("L-A4: missing first commit")
     }
-    let RestorePresent(tip) = plan_archive_restore(mut probe_sink, store_id, Latest, DF_OP_MS)? else {
+    let RestorePresent(tip) = plan_archive_restore(mut probe_sink, store_id, Latest,
+        DF_OP_MS)? else {
         fail("L-A4: missing Directory terminal")
     }
-    if interior.version != first_write || interior.token.boundary.frame_end >= tip.token.boundary.frame_end || tip.version != version(snapshot(db)) {
+    if interior.version != first_write || interior.token.boundary.frame_end >=
+        tip.token.boundary.frame_end || tip.version != version(snapshot(db)) {
         fail("L-A4: wrong interior or latest Directory boundary")
     }
-    let RestorePresent(fixed) = plan_archive_restore(mut probe_sink, store_id, Boundary(interior.token), DF_OP_MS)? else {
+    let RestorePresent(fixed) = plan_archive_restore(mut probe_sink, store_id, Boundary(
+        interior.token), DF_OP_MS)? else {
         fail("L-A4: exact token was lost")
     }
     if fixed.version != first_write || fixed.token != interior.token {
@@ -64,7 +70,8 @@ fn restore_law_archived(d: Dir, sim: BucketSim, tasks: Tasks, r: Random) -> Resu
     let dst = arch_law_sink_client(sim, tasks, 106, "restore-archive/obj/")?
     let mut obj_probe = arch_law_sink_client(sim, tasks, 107, "restore-archive/obj/")?
     let authority = archived(object_authority(take place, "bucket", DF_OP_MS), take dst, a_opts)?
-    let mut obj_db = match open_authority(tasks, take authority, sim.time, r, exit_open_opts(true, 4)) {
+    let mut obj_db = match open_authority(tasks, take authority, sim.time, r, exit_open_opts(true,
+        4)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
@@ -78,7 +85,8 @@ fn restore_law_archived(d: Dir, sim: BucketSim, tasks: Tasks, r: Random) -> Resu
     let Some(ocur) = head.through else {
         fail("missing Bucket through")
     }
-    let RestorePresent(obj_tip) = plan_archive_restore(mut obj_probe, obj_id, Latest, DF_OP_MS)? else {
+    let RestorePresent(obj_tip) = plan_archive_restore(mut obj_probe, obj_id, Latest,
+        DF_OP_MS)? else {
         fail("L-A4: missing Bucket terminal")
     }
     if obj_tip.version != version(snapshot(obj_db)) || obj_tip.token.boundary.unit != ocur.ordinal {
@@ -86,7 +94,8 @@ fn restore_law_archived(d: Dir, sim: BucketSim, tasks: Tasks, r: Random) -> Resu
     }
     let target_dir = disk_test_directory(d)
     let granted = arch_law_sink_client(sim, tasks, 111, "restore-archive/obj/")?
-    let receipt = match restore_from_archive(tasks, take granted, obj_id, target_dir, sim.time, r, opts_for_archive_child(), Boundary(obj_tip.token),[9; 16], DF_OP_MS) {
+    let receipt = match restore_from_archive(tasks, take granted, obj_id, target_dir, sim.time, r,
+        opts_for_archive_child(), Boundary(obj_tip.token),[9; 16], DF_OP_MS) {
         Ok(take created) => take created,
         Error(Store(take e)) => return Error(take e),
         Error(Scratch(take e)) => return Error(take e),
@@ -105,7 +114,8 @@ fn opts_for_archive_child() -> Options {
 }
 
 @test
-fn test_la5_backup_fresh_child(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), DeployError] waits {
+fn test_la5_backup_fresh_child(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    DeployError] waits {
     let source_dir = disk_test_directory(d)
     let exported = disk_test_directory(d)
     let child_dir = disk_test_directory(d)
@@ -139,14 +149,16 @@ fn test_la5_backup_fresh_child(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     let RestorePresent(other_copy) = plan_backup_restore(separate, Version(0, wanted))? else {
         fail("missing separately captured version")
     }
-    if other_copy.token.boundary != result_child.point.token.boundary || other_copy.token.capture_attempt == result_child.point.token.capture_attempt {
+    if other_copy.token.boundary != result_child.point.token.boundary ||
+        other_copy.token.capture_attempt == result_child.point.token.capture_attempt {
         fail("fixture did not capture the same cut twice")
     }
     match restore(tasks, separate, child_dir, c, r, opts, Boundary(other_copy.token), attempt) {
         Error(Scratch(Exists(_))) => (),
         _ => fail("a different EXPORT capture resumed the reservation"),
     }
-    let independent = restore(tasks, exported, disk_test_directory(d), c, r, opts, Boundary(branch_point.token),[29; 16])?
+    let independent = restore(tasks, exported, disk_test_directory(d), c, r, opts, Boundary(
+        branch_point.token),[29; 16])?
     if independent.point.branch != 0 || independent.child == result_child.child {
         fail("fresh boundary restore did not select main")
     }
@@ -163,7 +175,8 @@ fn test_la5_backup_fresh_child(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
         Error(Foreign) => (),
         _ => fail("parent table worked on child"),
     }
-    let child_rows = deploy_result(table(mut child, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
+    let child_rows = deploy_result(table(mut child, "rows", std.codec.key_u64(),
+        std.codec.of_bytes()))?
     if let None = deploy_result(get(read_child, snapshot(child), child_rows, 1u64))? {
         fail("selected row missing")
     }
@@ -171,8 +184,10 @@ fn test_la5_backup_fresh_child(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
         fail("child included later row")
     }
     let next_version = wanted + 1
-    let seed = splitmix64(splitmix64(splitmix64(splitmix64(result_child.child.hi) ^ result_child.child.lo) ^ 0u64) ^ next_version)
-    let Committed(written) = deploy_result(run(mut child, None, copy_env(child_rows), fn(mut tx: Tx, own: Table[u64, Bytes]) -> Result[u64, Error] {
+    let seed = splitmix64(splitmix64(splitmix64(splitmix64(result_child.child.hi) ^
+        result_child.child.lo) ^ 0u64) ^ next_version)
+    let Committed(written) = deploy_result(run(mut child, None, copy_env(child_rows), fn(mut tx: Tx,
+        own: Table[u64, Bytes]) -> Result[u64, Error] {
         let entropy = info(mut tx).seed
         put(mut tx, own, 3, b"child")?
         Ok(entropy)
@@ -188,7 +203,8 @@ fn test_la5_backup_fresh_child(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     let mut sources = followers()
     let owner = deploy_result(follower_owner(service))?
     let slot = deploy_result(follower_slot(owner, plan))?
-    let mut replica = deploy_result(follower(mut sources, take slot, log_authority(child_dir), c, Some(result_child.child)))?
+    let mut replica = deploy_result(follower(mut sources, take slot, log_authority(child_dir), c,
+        Some(result_child.child)))?
     match at_least(mut replica, parent_position, host.mono_ns(c)) {
         Error(Foreign) => (),
         _ => fail("parent Position was accepted by the restored child"),
@@ -200,7 +216,8 @@ fn test_la5_backup_fresh_child(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
 
 // Drive the writer with a backward clock, then adopt a fork at its last
 // recorded time. An ordinary checkpoint after adoption has the same main row.
-fn restore_law_ties(mut db: Db, rows: Table[u64, Bytes], mut sink: std.object.Client, later: u64) -> Result[(), Error] waits {
+fn restore_law_ties(mut db: Db, rows: Table[u64, Bytes], mut sink: std.object.Client, later: u64) ->
+    Result[(), Error] waits {
     let base_view = snapshot(db)
     let (child, born) = fork(mut db, "history", base_view)?
     durable(mut db, born)?
@@ -208,7 +225,8 @@ fn restore_law_ties(mut db: Db, rows: Table[u64, Bytes], mut sink: std.object.Cl
     let keep: Option[fn(Error) -> bool] = None
     for i in 0u64 .. 2 {
         let stamp_time = later - i
-        let Committed(done) = append_transaction_at(mut db, slot, stamp_time, None, keep, scoped fn(mut tx: Tx) -> Result[(), Error] {
+        let Committed(done) = append_transaction_at(mut db, slot, stamp_time, None, keep, scoped fn(
+            mut tx: Tx) -> Result[(), Error] {
             put(mut tx, rows, i + 14, b"tied")
         })? else {
             fail("fork write")
@@ -225,13 +243,15 @@ fn restore_law_ties(mut db: Db, rows: Table[u64, Bytes], mut sink: std.object.Cl
     let RestorePresent(last_live) = resolve_at(mut sink, parent, child.id, later, DF_OP_MS)? else {
         fail("last live child")
     }
-    let RestorePresent(same) = plan_archive_restore(mut sink, parent, Version(child.id, wanted), DF_OP_MS)? else {
+    let RestorePresent(same) = plan_archive_restore(mut sink, parent, Version(child.id, wanted),
+        DF_OP_MS)? else {
         fail("child version")
     }
     let Future(high) = resolve_at(mut sink, parent, child.id, later + 1, DF_OP_MS)? else {
         fail("child future")
     }
-    if last_live.token != same.token || high.token != last_live.token || last_live.version != wanted || last_live.at != later || last_live.token.boundary.frame_end == 0 {
+    if last_live.token != same.token || high.token != last_live.token || last_live.version !=
+        wanted || last_live.at != later || last_live.token.boundary.frame_end == 0 {
         fail("child tie selected removal")
     }
     let RestorePresent(on_main) = resolve_at(mut sink, parent, 0, later, DF_OP_MS)? else {
@@ -240,16 +260,21 @@ fn restore_law_ties(mut db: Db, rows: Table[u64, Bytes], mut sink: std.object.Cl
     let RestorePresent(end_cut) = plan_archive_restore(mut sink, parent, Latest, DF_OP_MS)? else {
         fail("ordinary cut")
     }
-    if on_main.token.boundary.base_ordinal <= last_live.token.boundary.base_ordinal || on_main.token.boundary.frame_end != 0 || on_main.version != wanted || on_main.token.boundary.base_ordinal >= end_cut.token.boundary.base_ordinal {
+    if on_main.token.boundary.base_ordinal <= last_live.token.boundary.base_ordinal ||
+        on_main.token.boundary.frame_end != 0 || on_main.version != wanted ||
+        on_main.token.boundary.base_ordinal >= end_cut.token.boundary.base_ordinal {
         fail("main tie selected an ordinary cut")
     }
-    let _ = law_pair(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes(), "replacement", std.codec.key_u64(), std.codec.of_bytes())?
+    let _ = law_pair(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes(), "replacement",
+        std.codec.key_u64(), std.codec.of_bytes())?
     let schema_version = version(snapshot(db))
     let _ = archive_drain(mut db, 32)?
-    let RestorePresent(schema_point) = plan_archive_restore(mut sink, parent, Version(0, schema_version), DF_OP_MS)? else {
+    let RestorePresent(schema_point) = plan_archive_restore(mut sink, parent, Version(0,
+        schema_version), DF_OP_MS)? else {
         fail("schema version")
     }
-    if schema_point.token.boundary.base_ordinal <= end_cut.token.boundary.base_ordinal || schema_point.token.boundary.frame_end != 0 {
+    if schema_point.token.boundary.base_ordinal <= end_cut.token.boundary.base_ordinal ||
+        schema_point.token.boundary.frame_end != 0 {
         fail("schema transition did not resolve to its own base")
     }
     Ok(())
@@ -257,35 +282,42 @@ fn restore_law_ties(mut db: Db, rows: Table[u64, Bytes], mut sink: std.object.Cl
 
 // Reboot the destination with the reservation only, a torn reservation file,
 // an installed fence, a partial child pack, or a complete but fenced image.
-fn restore_law_crash_points(exported: Dir, c: Clock, r: Random, tasks: Tasks, opts: Options, selected: RestorePoint) -> Result[(), DeployError] waits {
+fn restore_law_crash_points(exported: Dir, c: Clock, r: Random, tasks: Tasks, opts: Options,
+    selected: RestorePoint) -> Result[(), DeployError] waits {
     let attempt: Inline[u8, 16] =[73; 16]
     let origin = restore_origin_for(selected, attempt)
     let work = restore_work_name(origin)?
     for crash_step in 0u64 .. 5 {
-        let (dest, server_task) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(crash_step + 91), 2097152)
+        let (dest, server_task) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(
+            crash_step + 91), 2097152)
         let mut expected: Option[StoreId] = None
         {
             deploy_result(failure_result_from_rep(manifest.disk_io(host.mkdir(dest, work))))?
-            let scratch_dir = deploy_result(failure_result_from_rep(manifest.disk_io(host.open_dir(dest, work))))?
+            let scratch_dir = deploy_result(failure_result_from_rep(manifest.disk_io(host.open_dir(
+                dest, work))))?
             if crash_step == 1 {
                 let chosen = types.StoreKey(hi: 73, lo: 41)
                 let mut raw: Bytes = list.with_capacity(16)
                 list.put_word_le(mut raw, chosen.hi)
                 list.put_word_le(mut raw, chosen.lo)
-                deploy_result(failure_result_from_rep(manifest.disk_write_synced(scratch_dir, std.hex.encode(raw), b"torn")))?
-                deploy_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(scratch_dir))))?
+                deploy_result(failure_result_from_rep(manifest.disk_write_synced(scratch_dir,
+                    std.hex.encode(raw), b"torn")))?
+                deploy_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(
+                    scratch_dir))))?
                 expected = Some(store_key_from_rep(chosen))
             }
             if crash_step >= 2 {
                 let (child, _) = restore_reserve_directory(dest, work, selected, origin, r)?
                 expected = Some(child)
                 if crash_step == 3 {
-                    deploy_result(failure_result_from_rep(manifest.disk_write_synced(dest, "p-1", b"partial")))?
+                    deploy_result(failure_result_from_rep(manifest.disk_write_synced(dest, "p-1",
+                        b"partial")))?
                 }
                 if crash_step == 4 {
                     let stamp = restore_copy_backup(exported, scratch_dir, selected)?
                     restore_fold(tasks, scratch_dir, c, r, opts, selected, stamp)?
-                    deploy_result(restore_write_foundation(scratch_dir, dest, child, selected, origin))?
+                    deploy_result(restore_write_foundation(scratch_dir, dest, child, selected,
+                        origin))?
                 }
             }
             deploy_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(dest))))?
@@ -293,15 +325,18 @@ fn restore_law_crash_points(exported: Dir, c: Clock, r: Random, tasks: Tasks, op
         let mut filesystem = sim_disk_unmount(take dest, take server_task)
         let mut power = std.sim.world.plan(334700 + crash_step)
         std.sim.fs.crash(mut filesystem, mut power)
-        let (rebooted, resumed) = sim_disk_mount(tasks, c, take filesystem, std.sim.world.plan(crash_step + 100), 2097152)
+        let (rebooted, resumed) = sim_disk_mount(tasks, c, take filesystem, std.sim.world.plan(
+            crash_step + 100), 2097152)
         {
             match open(tasks, rebooted, c, r, opts) {
                 Error(ExportDirectory) => (),
                 _ => fail("ordinary open saw a partially published child"),
             }
         }
-        let recovered = restore(tasks, exported, rebooted, c, r, opts, Boundary(selected.token), attempt)?
-        if recovered.point.branch != selected.branch || recovered.point.version != selected.version || recovered.point.at != selected.at {
+        let recovered = restore(tasks, exported, rebooted, c, r, opts, Boundary(selected.token),
+            attempt)?
+        if recovered.point.branch != selected.branch || recovered.point.version !=
+            selected.version || recovered.point.at != selected.at {
             fail("pinned retry lost its original branch provenance")
         }
         if let Some(reserved) = expected {
@@ -310,7 +345,8 @@ fn restore_law_crash_points(exported: Dir, c: Clock, r: Random, tasks: Tasks, op
             }
         }
         let mut verified = deploy_result(open(tasks, rebooted, c, r, opts))?
-        if verified.store != recovered.child || version(snapshot(verified)) != selected.main_version {
+        if verified.store != recovered.child || version(snapshot(verified)) !=
+            selected.main_version {
             fail("retry reopened wrong child")
         }
         deploy_result(close(take verified))?

@@ -18,7 +18,10 @@ fn rtp_round_gen() -> std.prop.Gen[RtpRoundDraw] {
         for _ in 0u64 .. len {
             list.push(mut mid, int.narrow(97 + std.prop.below(mut src, 26)))
         }
-        RtpRoundDraw(fields: header.Fields(marker: std.prop.weighted(mut src, 1, 2), pt: int.narrow(std.prop.below(mut src, 128)), seq: int.truncate(std.prop.word(mut src)), ts: int.truncate(std.prop.word(mut src)), ssrc: int.truncate(std.prop.word(mut src))), mid: take mid)
+        RtpRoundDraw(fields: header.Fields(marker: std.prop.weighted(mut src, 1, 2), pt: int.narrow(
+            std.prop.below(mut src, 128)), seq: int.truncate(std.prop.word(mut src)),
+            ts: int.truncate(std.prop.word(mut src)), ssrc: int.truncate(std.prop.word(mut src))),
+            mid: take mid)
     }, show_rtp_round)
 }
 
@@ -43,7 +46,8 @@ fn rtp_round_law(d: RtpRoundDraw) -> Result[(), String] {
         Ok(h) => h,
         Error(_) => return Error(string.from("written header did not parse")),
     }
-    if h.marker != d.fields.marker || h.pt != d.fields.pt || h.seq != d.fields.seq || h.ts != d.fields.ts || h.ssrc != d.fields.ssrc || h.csrcs != 0 || h.padded {
+    if h.marker != d.fields.marker || h.pt != d.fields.pt || h.seq != d.fields.seq || h.ts !=
+        d.fields.ts || h.ssrc != d.fields.ssrc || h.csrcs != 0 || h.padded {
         return Error(string.from("header fields did not round trip"))
     }
     let Some(e) = (match ext.find(m, out, h, Mid) {
@@ -52,7 +56,8 @@ fn rtp_round_law(d: RtpRoundDraw) -> Result[(), String] {
     }) else {
         return Error(string.from("written MID extension missing"))
     }
-    if e.len != list.len(d.mid) || list.compare_bytes(list.slice(out, e.at, e.at + e.len), d.mid) != Equal {
+    if e.len != list.len(d.mid) || list.compare_bytes(list.slice(out, e.at, e.at + e.len), d.mid) !=
+        Equal {
         return Error(string.from("MID extension did not round trip"))
     }
     Ok(())
@@ -170,7 +175,8 @@ fn rtcp_total_law(pkt: Bytes) -> Result[(), String] {
                         for i in 0u64 .. int.widen(rc) {
                             let b = match rtcp.block(pkt, p, int.narrow(i)) {
                                 Ok(b) => b,
-                                Error(_) => return Error(string.from("rtcp.block failed on valid SR")),
+                                Error(_) => return Error(string.from(
+                                    "rtcp.block failed on valid SR")),
                             }
                             list.push(mut blocks, b)
                         }
@@ -191,7 +197,8 @@ fn rtcp_total_law(pkt: Bytes) -> Result[(), String] {
                         for i in 0u64 .. int.widen(rc) {
                             let b = match rtcp.block(pkt, p, int.narrow(i)) {
                                 Ok(b) => b,
-                                Error(_) => return Error(string.from("rtcp.block failed on valid RR")),
+                                Error(_) => return Error(string.from(
+                                    "rtcp.block failed on valid RR")),
                             }
                             list.push(mut blocks, b)
                         }
@@ -217,7 +224,8 @@ fn rtcp_total_law(pkt: Bytes) -> Result[(), String] {
                                 return Error(string.from("write_bye failed on decoded BYE"))
                             }
                             if re != consumed {
-                                return Error(string.from("write_bye did not re-encode consumed BYE"))
+                                return Error(string.from(
+                                    "write_bye did not re-encode consumed BYE"))
                             }
                         }
                     },
@@ -228,15 +236,18 @@ fn rtcp_total_law(pkt: Bytes) -> Result[(), String] {
                             match rtcp.nack_next(pkt, p, mut cur) {
                                 Ok(None) => break,
                                 Ok(Some(pair)) => list.push(mut pairs, pair),
-                                Error(_) => return Error(string.from("nack_next failed on valid NACK")),
+                                Error(_) => return Error(string.from(
+                                    "nack_next failed on valid NACK")),
                             }
                         }
-                        if unpadded && list.len(pairs) > 0 && p.end - p.body == 8 + 4 * list.len(pairs) {
+                        if unpadded && list.len(pairs) > 0 && p.end - p.body == 8 + 4 * list.len(
+                            pairs) {
                             let Ok(_) = rtcp.write_nack(fb_sender, media, view pairs, mut re) else {
                                 return Error(string.from("write_nack failed on decoded NACK"))
                             }
                             if re != consumed {
-                                return Error(string.from("write_nack did not re-encode consumed NACK"))
+                                return Error(string.from(
+                                    "write_nack did not re-encode consumed NACK"))
                             }
                         }
                     },
@@ -246,7 +257,8 @@ fn rtcp_total_law(pkt: Bytes) -> Result[(), String] {
                                 return Error(string.from("write_pli failed on decoded PLI"))
                             }
                             if re != consumed {
-                                return Error(string.from("write_pli did not re-encode consumed PLI"))
+                                return Error(string.from(
+                                    "write_pli did not re-encode consumed PLI"))
                             }
                         }
                     },
@@ -257,18 +269,21 @@ fn rtcp_total_law(pkt: Bytes) -> Result[(), String] {
                             match rtcp.fir_next(pkt, p, mut cur) {
                                 Ok(None) => break,
                                 Ok(Some(e)) => list.push(mut entries, e),
-                                Error(_) => return Error(string.from("fir_next failed on valid FIR")),
+                                Error(_) => return Error(string.from(
+                                    "fir_next failed on valid FIR")),
                             }
                         }
                         if unpadded && list.len(entries) == 1 && p.end - p.body == 16 {
                             let media: u32 = list.word_be(pkt, p.body + 4)
                             let (target, seq_n) = entries[0]
-                            if media == 0 && pkt[p.body + 13] == 0 && pkt[p.body + 14] == 0 && pkt[p.body + 15] == 0 {
+                            if media == 0 && pkt[p.body + 13] == 0 && pkt[p.body + 14] == 0 &&
+                                pkt[p.body + 15] == 0 {
                                 let Ok(_) = rtcp.write_fir(fb_sender, target, seq_n, mut re) else {
                                     return Error(string.from("write_fir failed on decoded FIR"))
                                 }
                                 if re != consumed {
-                                    return Error(string.from("write_fir did not re-encode consumed FIR"))
+                                    return Error(string.from(
+                                        "write_fir did not re-encode consumed FIR"))
                                 }
                             }
                         }
@@ -471,7 +486,8 @@ fn loss_draw_gen() -> std.prop.Gen[LossDraw] {
 }
 
 fn loss_total_law(d: LossDraw) -> Result[(), String] {
-    let cfg = loss.NackConfig(window: d.window, retry_ns: d.retry_ns, tries: d.tries, max_age_ns: d.max_age_ns)
+    let cfg = loss.NackConfig(window: d.window, retry_ns: d.retry_ns, tries: d.tries,
+        max_age_ns: d.max_age_ns)
     let mut l = result.unwrap(loss.losses(cfg, d.first, d.first_at))
     let mut kf = loss.keyframes(true, d.retry_ns)
     let mut pairs: List[(u16, u16)] = list.with_capacity(32)
@@ -518,7 +534,8 @@ fn rtcp_twcc_loss_totality_property() -> Result[(), ()] {
 }
 
 // Reviewed RTP and RTCP datagrams. Regenerate with fixtures.py rows rtp-wire --write.
-const REVIEWED_RTP_WIRE: String = "accepted-fixed accepted 0 80e012340102030411223344616263 00000000000000000c000000000000000f000000000000000301601234010203041122334400616263 -\naccepted-one-byte-extension accepted 0 b16012350102030511223344aabbccddbede00011078000061620002 010000000000000018000000000000001c000000000000000200601235010203051122334401000000000000001400000000000000046162 -\naccepted-receiver-report accepted 1 80c900011122334480cb0000 0200000000000000000000000000000004000000000000000800000000000000081122334400 -\nrefused-extension-overrun extension 0 906012340102030411223344bede000210780000 - -\nrefused-receiver-report-length length 1 80c90001112233 0000000000000000 -\nrefused-zero-padding padding 0 a0601234010203041122334400 000000000000000c -\n"
+const REVIEWED_RTP_WIRE: String =
+    "accepted-fixed accepted 0 80e012340102030411223344616263 00000000000000000c000000000000000f000000000000000301601234010203041122334400616263 -\naccepted-one-byte-extension accepted 0 b16012350102030511223344aabbccddbede00011078000061620002 010000000000000018000000000000001c000000000000000200601235010203051122334401000000000000001400000000000000046162 -\naccepted-receiver-report accepted 1 80c900011122334480cb0000 0200000000000000000000000000000004000000000000000800000000000000081122334400 -\nrefused-extension-overrun extension 0 906012340102030411223344bede000210780000 - -\nrefused-receiver-report-length length 1 80c90001112233 0000000000000000 -\nrefused-zero-padding padding 0 a0601234010203041122334400 000000000000000c -\n"
 
 fn reviewed_rtp_packet(raw: Bytes) -> (String, Bytes) {
     let h = match header.parse(raw) {
@@ -603,7 +620,8 @@ fn reviewed_rtp_field(row: String, mut at: u64) -> View[String] in row {
     string.slice(row, start, end)
 }
 
-fn reviewed_rtp_matches(actual: String, projection: Bytes, expected: String, expected_bytes: Bytes) -> bool {
+fn reviewed_rtp_matches(actual: String, projection: Bytes, expected: String,
+    expected_bytes: Bytes) -> bool {
     actual == expected && projection == expected_bytes
 }
 
@@ -639,7 +657,8 @@ fn reviewed_rtp_wire() -> Result[(), ()] {
         }
         let (class, take first) = reviewed_rtp_case(surface, raw)
         let (replayed, take second) = reviewed_rtp_case(surface, raw)
-        if class != replayed || first != second || !reviewed_rtp_matches(class, first, expected, expected_bytes) {
+        if class != replayed || first != second || !reviewed_rtp_matches(class, first, expected,
+            expected_bytes) {
             fail(string.from(id))
         }
         // Feed a wrong expectation through the same comparison.

@@ -1,4 +1,5 @@
-pub type Reply[T: send]: codec + send = Value(Option[Option[T]], u64) | Missing | removed Old(i64, Bytes, Map[u64, String])
+pub type Reply[T: send]: codec + send = Value(Option[Option[T]], u64) | Missing | removed Old(i64,
+    Bytes, Map[u64, String])
 
 type Item: codec + send {
     title: String,
@@ -26,12 +27,17 @@ fn query_slots() -> Result[runner.Slots[Handles], runner.RegisterError] {
 }
 
 // A room's State and Message are the application's own types.
-type Cursor: codec + send { x: u32, y: u32 }
+type Cursor: codec + send {
+    x: u32,
+    y: u32
+}
 
 type Note: codec + send = Ping(u64) | Text(String)
 
-fn packed_room(tx: store.Tx, h: Handles, author: store.Caller, take _arg: ()) -> Result[runner.Answer[runner.Grant], Capacity] {
-    let runner.Answer(value: _, covers: take covers) = runner.table_answer("items", h.items, Unbounded, Unbounded)?
+fn packed_room(tx: store.Tx, h: Handles, author: store.Caller, take _arg: ()) -> Result[
+    runner.Answer[runner.Grant], Capacity] {
+    let runner.Answer(value: _, covers: take covers) = runner.table_answer("items", h.items,
+        Unbounded, Unbounded)?
     Ok(runner.Answer(value: Join, covers: take covers))
 }
 
@@ -41,11 +47,13 @@ fn packed_rows(tx: store.Tx, h: Handles, take _arg: ()) -> Result[runner.Answer[
 
 fn place(mut registry: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
     runner.compute(mut registry, code.describe(packed_reply), 1024u64, runner.DEFAULT_STEPS)?
-    runner.query(mut registry, code.describe(packed_rows), query_slots()?, 65536u64, runner.DEFAULT_STEPS)?
+    runner.query(mut registry, code.describe(packed_rows), query_slots()?, 65536u64,
+        runner.DEFAULT_STEPS)?
     let cursor: std.codec.Codec[Cursor] = std.codec.of()
     let note: std.codec.Codec[Note] = std.codec.of()
     runner.room(mut registry, code.describe(packed_room), query_slots()?, cursor, note,
-        runner.RoomBounds(peers: 4u32, state: 8u32, message: 64u32), 1024u64, 1024u64, runner.DEFAULT_STEPS)
+        runner.RoomBounds(peers: 4u32, state: 8u32, message: 64u32), 1024u64, 1024u64,
+        runner.DEFAULT_STEPS)
 }
 
 fn by_id(id: u64, value: Item) -> Result[List[u64], Capacity] {
@@ -71,15 +79,18 @@ fn first_batch(take publisher: Publisher) -> runner.Frame waits {
     let mut key: Bytes = list.new()
     list.append(mut key, code.identity(code.describe(packed_rows)))
     std.codec.put_u64(result.unwrap(std.codec.schema_fingerprint(std.codec.of_unit())), mut key)
-    let result_schema = result.unwrap(runner.query_result_schema(std.codec.of_unit(), result.unwrap(query_slots())))
+    let result_schema = result.unwrap(runner.query_result_schema(std.codec.of_unit(), result.unwrap(
+        query_slots())))
     std.codec.put_u64(std.codec.fingerprint_of(result_schema), mut key)
     runner.fixture_subscribe(owner, 0u32, take key, list.new())
     let frame: runner.Frame = match result.unwrap(runner.fixture_receive(owner)) {
-        Batched(runner.KeyedBatch(version: v, complete: take complete, rows: take rows, outcomes: _)) => {
+        Batched(runner.KeyedBatch(version: v, complete: take complete, rows: take rows,
+            outcomes: _)) => {
             let mut members: List[runner.Row] = list.with_capacity(list.len(rows))
             for take row in rows {
                 let runner.SubRow(key: take tree_key, value: take value, ..) = take row
-                list.push(mut members, runner.Row(slot: 0u16, key: take tree_key, value: take value))
+                list.push(mut members, runner.Row(slot: 0u16, key: take tree_key,
+                    value: take value))
             }
             let mut groups: List[runner.Group] = list.new()
             list.push(mut groups, runner.Group(sub: 0u32, value: list.new(), rows: take members))
@@ -97,7 +108,8 @@ fn payload(out: Stdout, clock: Clock, random: Random, tasks: Tasks) -> Result[()
     let mut d = result.unwrap(store.declare(db, Migrate))
     let Handles(items: take items) = result.unwrap(schema(mut d))
     let _ = result.unwrap(store.seal(mut db, take d))
-    match result.unwrap(store.run(mut db, None, items, fn(mut tx, call_env) -> Result[(), store.Error] {
+    match result.unwrap(store.run(mut db, None, items, fn(mut tx, call_env) -> Result[(),
+        store.Error] {
         store.put(mut tx, call_env, 9007199254740993u64, Item(title: "crème", done: true))
     })) {
         Committed(_) => (),
@@ -105,8 +117,10 @@ fn payload(out: Stdout, clock: Clock, random: Random, tasks: Tasks) -> Result[()
     }
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
     let mail = result.unwrap(runner.mailbox(8u64))
-    let job = task.spawn(tasks, bytes 1048576u64, Publisher(head: take head, post: runner.post(mail)), first_batch)
-    result.unwrap(runner.place_head(take db, code.describe(place), 1048576u64, None, code.describe(schema), take inbox, take mail, tasks, 1048576u64))
+    let job = task.spawn(tasks, bytes 1048576u64, Publisher(head: take head, post: runner.post(
+        mail)), first_batch)
+    result.unwrap(runner.place_head(take db, code.describe(place), 1048576u64, None, code.describe(
+        schema), take inbox, take mail, tasks, 1048576u64))
     let batch = result.unwrap(task.join(take job))
     let reply = result.unwrap(packed_reply(()))
     let codec: std.codec.Codec[Reply[u32]] = std.codec.of()
@@ -122,7 +136,8 @@ fn payload(out: Stdout, clock: Clock, random: Random, tasks: Tasks) -> Result[()
     }
 }
 
-pub fn main(args: Args, out: Stdout, clock: Clock, random: Random, tasks: Tasks) -> Result[(), Exit] waits {
+pub fn main(args: Args, out: Stdout, clock: Clock, random: Random, tasks: Tasks) -> Result[(),
+    Exit] waits {
     let serve = scoped fn() -> Result[(), Exit] waits {
         payload(out, clock, random, tasks)
     }

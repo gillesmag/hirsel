@@ -57,23 +57,31 @@ fn pool_outs(mut t: PoolSig, room: peer.RoomId) {
 fn pool_builds(mut t: PoolSig) waits {
     for take b in signal.take_room_builds(mut t.p) {
         let Party(id: take unit_id, certificate: _) = party(16100)
-        let built = signal.build(signal.Home(id: take unit_id, at: t.h.addrs[b.home], policy: sdp.default_policy(), limits: peer.PeerLimits(sections: 8, down_tracks: 4, rtx_bytes: 1048576, pacer_packets: 64, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR)), provide.random(16200), b)
+        let built = signal.build(signal.Home(id: take unit_id, at: t.h.addrs[b.home],
+            policy: sdp.default_policy(), limits: peer.PeerLimits(sections: 8, down_tracks: 4,
+            rtx_bytes: 1048576, pacer_packets: 64, start_bps: 300000,
+            dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR)),
+            provide.random(16200), b)
         let (_, take outcome) = result.unwrap(take built)
-        let signal.Build(who: who, home: home, peer: p, version: _, offer: take offer, publish: _, ..) = take b
+        let signal.Build(who: who, home: home, peer: p, version: _, offer: take offer, publish: _,
+            ..) = take b
         let mut ufrag: Bytes = list.new()
         list.append(mut ufrag, b"ufrags")
         let digit: u8 = int.narrow(p)
         list.push(mut ufrag, 0x30 + digit)
         let (take sock, local_at) = result.unwrap(host.udp_bind(t.h.net, addr_of(p), SOCK))
         let wide: u64 = int.widen(p)
-        let Rig(p: take session, c: _, cs: take cs, out: _) = established_as(16000 + wide, offer, who, local_at, 64, ufrag)
+        let Rig(p: take session, c: _, cs: take cs, out: _) = established_as(16000 + wide, offer,
+            who, local_at, 64, ufrag)
         if home == 0 {
             result.unwrap(units.park(mut t.h.w.u0, take session))
         } else {
             result.unwrap(units.park(mut t.h.w.u1, take session))
         }
         let small: u16 = int.narrow(p)
-        list.push(mut t.h.peers, Peer(c: Client(who: who.gen, at: local_at, cs: take cs), sock: take sock, home: t.h.addrs[home], ssrc: 0x51000000 + p, seq: 1000 * small, mark: mark_for(p)))
+        list.push(mut t.h.peers, Peer(c: Client(who: who.gen, at: local_at, cs: take cs),
+            sock: take sock, home: t.h.addrs[home], ssrc: 0x51000000 + p, seq: 1000 * small,
+            mark: mark_for(p)))
         signal.built_in(mut t.p, who, Ok(take outcome))
     }
 }
@@ -200,9 +208,13 @@ fn hall_index(h: Hall, p: u32) -> u64 {
 
 fn per_room_loss_run(net: Net, clock: Clock) waits {
     let fixture = hall(net, clock, 39000)
-    let mut t = PoolSig(h: take fixture, p: signal.rooms(4, law_ledger(2, 2)), stalled: None, answered: list.new(), pubs: list.new(), offers: list.new(), refused: list.new(), fenced: list.new(), refused_out: 0)
-    let a = option.unwrap(signal.open_room(mut t.p, mut t.h.w.u0, signal.room_name(b"a"), revoke_limits(), echo_embed()))
-    let b = option.unwrap(signal.open_room(mut t.p, mut t.h.w.u0, signal.room_name(b"b"), revoke_limits(), echo_embed()))
+    let mut t = PoolSig(h: take fixture, p: signal.rooms(4, law_ledger(2, 2)), stalled: None,
+        answered: list.new(), pubs: list.new(), offers: list.new(), refused: list.new(),
+        fenced: list.new(), refused_out: 0)
+    let a = option.unwrap(signal.open_room(mut t.p, mut t.h.w.u0, signal.room_name(b"a"),
+        revoke_limits(), echo_embed()))
+    let b = option.unwrap(signal.open_room(mut t.p, mut t.h.w.u0, signal.room_name(b"b"),
+        revoke_limits(), echo_embed()))
     signal.you_in(mut t.p, a, Some(YOU))
     signal.you_in(mut t.p, b, Some(YOU))
     // Room a: peer 1. Room b: publisher 2 and subscriber 3.

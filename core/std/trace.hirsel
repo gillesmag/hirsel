@@ -111,8 +111,10 @@ fn nonzero(mut g: rand.Pcg) -> u64 {
     n
 }
 
-fn opened(r: Recorder, c: Clock, own: Context, parent: Option[u64], take name: String, kind: SpanKind) -> Span {
-    Span(own, parent, name, kind, start_ns: now(r, c), attributes: list.new(), links: list.new(), status: Unset)
+fn opened(r: Recorder, c: Clock, own: Context, parent: Option[u64], take name: String,
+    kind: SpanKind) -> Span {
+    Span(own, parent, name, kind, start_ns: now(r, c), attributes: list.new(), links: list.new(),
+        status: Unset)
 }
 
 /// Starts a span at now on c, under parent, or as a trace root when parent is None.
@@ -120,7 +122,8 @@ fn opened(r: Recorder, c: Clock, own: Context, parent: Option[u64], take name: S
 /// span id and keeps the parent's trace id. A draw of zero (both trace words zero) is drawn
 /// again. Fails: as `recorder` for c. Alloc: nothing until attributes or links are added.
 /// Ex: `let s = trace.start(r, c, Some(trace.ids(parent)), mut g, "fetch", Client)`
-pub fn start(r: Recorder, c: Clock, parent: Option[Context], mut g: rand.Pcg, take name: String, kind: SpanKind) -> Span {
+pub fn start(r: Recorder, c: Clock, parent: Option[Context], mut g: rand.Pcg, take name: String,
+    kind: SpanKind) -> Span {
     match parent {
         Some(p) => {
             let own = Context(trace_hi: p.trace_hi, trace_lo: p.trace_lo, span: nonzero(mut g))
@@ -133,7 +136,8 @@ pub fn start(r: Recorder, c: Clock, parent: Option[Context], mut g: rand.Pcg, ta
                 hi = rand.next(mut g)
                 lo = rand.next(mut g)
             }
-            opened(r, c, Context(trace_hi: hi, trace_lo: lo, span: nonzero(mut g)), None, take name, kind)
+            opened(r, c, Context(trace_hi: hi, trace_lo: lo, span: nonzero(mut g)), None, take name,
+                kind)
         },
     }
 }
@@ -141,7 +145,8 @@ pub fn start(r: Recorder, c: Clock, parent: Option[Context], mut g: rand.Pcg, ta
 /// Starts a span with caller-supplied ids own, as `start` does otherwise.
 /// Fails: Error(OtherTrace) when parent's trace id is not own's, Error(SelfParent) when
 /// parent's span id is own's; nothing is started. Ex: `trace.start_with(r, c, None, own, "job", Consumer)?`
-pub fn start_with(r: Recorder, c: Clock, parent: Option[Context], own: Context, take name: String, kind: SpanKind) -> Result[Span, Error] {
+pub fn start_with(r: Recorder, c: Clock, parent: Option[Context], own: Context, take name: String,
+    kind: SpanKind) -> Result[Span, Error] {
     match parent {
         Some(p) => {
             if p.trace_hi != own.trace_hi || p.trace_lo != own.trace_lo {
@@ -334,7 +339,8 @@ fn push_span(mut out: String, s: Span, end_ns: u64) {
 /// "-Infinity"; bytes are padded base64. Pure: no capability.
 /// Fails: Capacity, leaving a prefix of the document in out. Alloc: GROWTH of out.
 /// Cost: O(output bytes). Ex: `trace.otlp_json(mut body, about, "shop", "1", spans)`
-pub fn otlp_json(mut out: String, about: List[Attribute], scope: String, version: String, spans: List[Ended]) {
+pub fn otlp_json(mut out: String, about: List[Attribute], scope: String, version: String,
+    spans: List[Ended]) {
     string.push(mut out, "{\"resourceSpans\":[{\"resource\":{\"attributes\":")
     push_attributes(mut out, about)
     string.push(mut out, "},\"scopeSpans\":[{\"scope\":{\"name\":")
@@ -381,7 +387,8 @@ fn push_digits(mut out: Bytes, n: u64, radix: u32, width: u64) {
 }
 
 fn push_log_time(mut out: Bytes, unix_ns: u64) {
-    let stamp = option.unwrap(time.from_unix(int.narrow(unix_ns / 1000000000), int.narrow(unix_ns % 1000000000)))
+    let stamp = option.unwrap(time.from_unix(int.narrow(unix_ns / 1000000000), int.narrow(unix_ns %
+        1000000000)))
     let civil = option.unwrap(time.civil(stamp, 0))
     let date = time.date_of(civil)
     push_digits(mut out, int.widen(time.year(date)), 10, 4)
@@ -477,7 +484,8 @@ fn push_log_fields(mut out: Bytes, mut fields: List[Attribute]) {
 /// Appends one JSON log line, including its final newline. Takes fields to sort them
 /// by key, keeping the last value for each key. Pure.
 /// Fails: Capacity. Alloc: GROWTH of out and the stable sort's temporary storage.
-pub fn encode_line(mut out: Bytes, unix_ns: u64, level: Level, ctx: Option[Context], msg: String, take fields: List[Attribute]) {
+pub fn encode_line(mut out: Bytes, unix_ns: u64, level: Level, ctx: Option[Context], msg: String,
+    take fields: List[Attribute]) {
     list.append(mut out, b"{\"time\":\"")
     push_log_time(mut out, unix_ns)
     list.append(mut out, b"\",\"level\":\"")
@@ -502,7 +510,8 @@ pub fn encode_line(mut out: Bytes, unix_ns: u64, level: Level, ctx: Option[Conte
 /// Writes one encoded line to err. Below the minimum, neither c nor err is used.
 /// Fails: Capacity or Overflow as in encode_line and recorder, or err's WriteError.
 /// Alloc: GROWTH of the reusable line buffer and the stable sort's temporary storage.
-pub fn log(mut l: Logger, c: Clock, err: Stderr, level: Level, ctx: Option[Context], msg: String, take fields: List[Attribute]) -> Result[(), WriteError] waits {
+pub fn log(mut l: Logger, c: Clock, err: Stderr, level: Level, ctx: Option[Context], msg: String,
+    take fields: List[Attribute]) -> Result[(), WriteError] waits {
     if !enabled(l, level) {
         return Ok(())
     }

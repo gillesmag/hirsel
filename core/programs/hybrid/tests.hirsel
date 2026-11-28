@@ -2,7 +2,8 @@
 // comments, from Σ 1 / (c + rank), never read from fuse's output.
 const MAX: u64 = 18446744073709551615u64
 
-fn expect(take label: String, take got: List[hybrid.Hit[u64]], order: List[u64], ranks: List[List[u64]]) {
+fn expect(take label: String, take got: List[hybrid.Hit[u64]], order: List[u64], ranks: List[List[
+    u64]]) {
     if list.len(got) != list.len(order) {
         fail(clone(label))
     }
@@ -82,7 +83,8 @@ fn small_c() {
         } else {
             9u64
         }
-        expect("hybrid law: c = 1 fusion differs from the hand-computed order", take got, prefix(order, n), prefix_ranks(ranks, n))
+        expect("hybrid law: c = 1 fusion differs from the hand-computed order", take got, prefix(
+            order, n), prefix_ranks(ranks, n))
     }
 }
 
@@ -149,7 +151,8 @@ fn repeats() {
     let mut ranks: List[List[u64]] = list.new()
     list.push(mut ranks, ranks2(1, 0))
     list.push(mut ranks, ranks2(2, 0))
-    expect("hybrid law: a repeated key must count once, at its first rank", hybrid.fuse(std.codec.key_u64(), 60, take lists, 5), order, ranks)
+    expect("hybrid law: a repeated key must count once, at its first rank", hybrid.fuse(
+        std.codec.key_u64(), 60, take lists, 5), order, ranks)
     let none: List[List[u64]] = list.new()
     if list.len(hybrid.fuse(std.codec.key_u64(), 60, take none, 5)) != 0 {
         fail("hybrid law: no lists must fuse to nothing")

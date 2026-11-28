@@ -87,7 +87,8 @@ pub fn parse_rtp(packet: Bytes) -> Result[RtpPayload, Error] {
         }
         let restored = (header & 96) | (fu & 31)
         let unit = nal_octet(restored)?
-        return Ok(FuA(Fragment(nal: unit, reconstructed_header: restored, first: (fu & 128) != 0, last: (fu & 64) != 0)))
+        return Ok(FuA(Fragment(nal: unit, reconstructed_header: restored, first: (fu & 128) != 0,
+            last: (fu & 64) != 0)))
     }
     if kind == 24 {
         if end == 1 {
@@ -362,16 +363,21 @@ pub type Sequence {
 }
 
 pub fn sequence(sps: Sps) -> Sequence {
-    Sequence(id: sps.id, profile: sps.profile, constraints: sps.constraints, level: sps.level, width: sps.width, height: sps.height)
+    Sequence(id: sps.id, profile: sps.profile, constraints: sps.constraints, level: sps.level,
+        width: sps.width, height: sps.height)
 }
 
 /// Coded width and height before cropping, and whether the stream is progressive 8-bit 4:2:0.
 pub fn coded_format(sps: Sps) -> (u64, u64, bool) {
-    (sps.width_in_mbs * 16, sps.map_units / sps.width_in_mbs * sps.frame_factor * 16, sps.frame_factor == 1 && sps.chroma == 1 && sps.depth_minus_8 == 0 && sps.chroma_depth_minus_8 == 0)
+    (sps.width_in_mbs * 16, sps.map_units / sps.width_in_mbs * sps.frame_factor * 16,
+        sps.frame_factor == 1 && sps.chroma == 1 && sps.depth_minus_8 == 0 &&
+        sps.chroma_depth_minus_8 == 0)
 }
 
 fn extended_profile(profile: u64) -> bool {
-    profile == 100 || profile == 110 || profile == 122 || profile == 244 || profile == 44 || profile == 83 || profile == 86 || profile == 118 || profile == 128 || profile == 138 || profile == 139 || profile == 134 || profile == 135 || profile == 144
+    profile == 100 || profile == 110 || profile == 122 || profile == 244 || profile == 44 ||
+        profile == 83 || profile == 86 || profile == 118 || profile == 128 || profile == 138 ||
+        profile == 139 || profile == 134 || profile == 135 || profile == 144
 }
 
 // Annex B trailing_zero_8bits can follow a parameter set into a depacketizer
@@ -478,7 +484,9 @@ pub fn parse_sps(received: Bytes) -> Result[Sps, Error] {
         vui(unit, mut cursor)?
     }
     trailing(unit, mut cursor)?
-    Ok(Sps(id: id, profile: profile, constraints: constraints, level: level, chroma: chroma, depth_minus_8: depth, chroma_depth_minus_8: chroma_depth, width_in_mbs: width_mbs, map_units: map_units, frame_factor: frame_factor, width: width, height: height))
+    Ok(Sps(id: id, profile: profile, constraints: constraints, level: level, chroma: chroma,
+        depth_minus_8: depth, chroma_depth_minus_8: chroma_depth, width_in_mbs: width_mbs,
+        map_units: map_units, frame_factor: frame_factor, width: width, height: height))
 }
 
 pub type Picture {
@@ -556,7 +564,8 @@ pub fn parse_pps(received: Bytes, sps: Sps) -> Result[Picture, Error] {
     let qs = se(unit, mut cursor)?
     let chroma_offset = se(unit, mut cursor)?
     let depth: i64 = int.narrow(sps.depth_minus_8)
-    if qp < -26 - 6 * depth || qp > 25 || qs < -26 || qs > 25 || chroma_offset < -12 || chroma_offset > 12 {
+    if qp < -26 - 6 * depth || qp > 25 || qs < -26 || qs > 25 || chroma_offset < -12 ||
+        chroma_offset > 12 {
         return Error(InvalidRbsp)
     }
     let _ = bits(unit, mut cursor, 3)?
@@ -580,5 +589,6 @@ pub fn parse_pps(received: Bytes, sps: Sps) -> Result[Picture, Error] {
         }
     }
     trailing(unit, mut cursor)?
-    Ok(Picture(id: id, sequence_id: sequence_id, entropy_coding: entropy, bottom_field_order_present: field_order, transform_8x8: transform))
+    Ok(Picture(id: id, sequence_id: sequence_id, entropy_coding: entropy,
+        bottom_field_order_present: field_order, transform_8x8: transform))
 }

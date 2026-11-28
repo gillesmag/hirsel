@@ -6,7 +6,8 @@ pub type RepairProfile: key {
     feedback_ns: u64
 }
 
-pub const DEFAULT_REPAIR: RepairProfile = RepairProfile(packets_per_second: 1024, history_ns: 1000000000, feedback_ns: 50000000)
+pub const DEFAULT_REPAIR: RepairProfile = RepairProfile(packets_per_second: 1024,
+    history_ns: 1000000000, feedback_ns: 50000000)
 
 type RepairWindow {
     packets: u32,

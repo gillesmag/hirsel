@@ -114,7 +114,8 @@ pub type HolderLease: codec + key + send {
 }
 
 /// Typed directory refusals (FLT-5).
-pub type DirError: codec + key + send = Stale(u64) | Held(u64) | Quarantined(u64) | DriftExceeded(u64, u64) | OutOfPartition | InvalidConfig | Unknown | StoreErr
+pub type DirError: codec + key + send = Stale(u64) | Held(u64) | Quarantined(u64) | DriftExceeded(
+    u64, u64) | OutOfPartition | InvalidConfig | Unknown | StoreErr
 
 /// Exact 128-bit comparison: `a * b > c * d`.
 fn mul_gt(a: u64, b: u64, c: u64, d: u64) -> bool {
@@ -171,7 +172,9 @@ fn estimate_observed_ppm(dir_delta_ns: u64, holder_delta_ns: u64) -> u64 {
 }
 
 /// D5: verify that a holder's declared drift and observed `boot_ns` progression lie within `±d`.
-pub fn validate_drift(reported_drift_ppm: u64, drift_ppm: u64, prev_dir_boot_ns: Option[u64], cur_dir_boot_ns: u64, prev_holder_boot_ns: Option[u64], cur_holder_boot_ns: u64, max_rtt_ns: u64) -> Result[(), DirError] {
+pub fn validate_drift(reported_drift_ppm: u64, drift_ppm: u64, prev_dir_boot_ns: Option[u64],
+    cur_dir_boot_ns: u64, prev_holder_boot_ns: Option[u64], cur_holder_boot_ns: u64,
+    max_rtt_ns: u64) -> Result[(), DirError] {
     if drift_ppm >= DIR_PPM || drift_ppm > MAX_DRIFT_PPM {
         return Error(DriftExceeded(drift_ppm, MAX_DRIFT_PPM))
     }
@@ -225,7 +228,8 @@ pub fn key_bytes_in_partition(meta: PartitionMeta, key_bytes: Bytes) -> bool {
 }
 
 /// Check that a generic key `K` belongs to this `Directory[K]` partition.
-pub fn check_key_in_partition[K](meta: PartitionMeta, key_codec: std.codec.Key[K], k: K) -> Result[(), DirError] {
+pub fn check_key_in_partition[K](meta: PartitionMeta, key_codec: std.codec.Key[K], k: K) -> Result[
+    (), DirError] {
     let encoded = encode_partition_key(key_codec, k)
     if !key_bytes_in_partition(meta, encoded) {
         return Error(OutOfPartition)
@@ -236,7 +240,8 @@ pub fn check_key_in_partition[K](meta: PartitionMeta, key_codec: std.codec.Key[K
 /// D4: construct a replacement host's takeover session from durable `PartitionMeta` and local `clock.boot_ns`.
 /// For `dir_epoch == 1` with `max_lease_ns == 0` (fresh genesis), quarantine is empty (`W = 0`).
 /// For any takeover where `max_lease_ns > 0`, new-term grants must wait `W(L_max, d)` on the new host's `boot_ns`.
-pub fn start_takeover_session(meta: PartitionMeta, takeover_boot_ns: u64) -> Result[(PartitionMeta, DirSession), DirError] {
+pub fn start_takeover_session(meta: PartitionMeta, takeover_boot_ns: u64) -> Result[(PartitionMeta,
+    DirSession), DirError] {
     if meta.drift_ppm >= DIR_PPM || meta.drift_ppm > MAX_DRIFT_PPM {
         return Error(DriftExceeded(meta.drift_ppm, MAX_DRIFT_PPM))
     }
@@ -249,7 +254,8 @@ pub fn start_takeover_session(meta: PartitionMeta, takeover_boot_ns: u64) -> Res
     let until = int.saturating_add(takeover_boot_ns, wait)
     let mut next_meta: PartitionMeta = clone(meta)
     next_meta.dir_epoch = next_epoch
-    let session = DirSession(dir_epoch: next_epoch, takeover_boot_ns: takeover_boot_ns, quarantine_until_boot_ns: until)
+    let session = DirSession(dir_epoch: next_epoch, takeover_boot_ns: takeover_boot_ns,
+        quarantine_until_boot_ns: until)
     Ok((take next_meta, session))
 }
 
@@ -267,11 +273,13 @@ fn resolve_lease_ns(meta: PartitionMeta, requested: u64) -> Result[u64, DirError
 
 /// Pure core transition for `claim` (shared by both durable Place transactions and `SimDirectory[K]`).
 /// Enforces D2 (boot_ns), D3 (W), D4 (takeover quarantine), D5 (drift), and D6 (term CAS).
-pub fn eval_claim[K](meta: PartitionMeta, session: DirSession, existing: Option[LeaseRow], dir_boot_ns: u64, req: ClaimReq[K]) -> Result[(PartitionMeta, LeaseRow, LeaseGrant), DirError] {
+pub fn eval_claim[K](meta: PartitionMeta, session: DirSession, existing: Option[LeaseRow],
+    dir_boot_ns: u64, req: ClaimReq[K]) -> Result[(PartitionMeta, LeaseRow, LeaseGrant), DirError] {
     if session.dir_epoch != meta.dir_epoch {
         return Error(Stale(meta.dir_epoch))
     }
-    validate_drift(req.reported_drift_ppm, meta.drift_ppm, None, dir_boot_ns, None, req.holder_boot_ns, 0u64)?
+    validate_drift(req.reported_drift_ppm, meta.drift_ppm, None, dir_boot_ns, None,
+        req.holder_boot_ns, 0u64)?
     let lease_ns = resolve_lease_ns(meta, req.lease_ns)?
     let wait_ns = lease_wait_ns(lease_ns, meta.drift_ppm)?
     // D4: during directory takeover quarantine, all conflicting new-term claims wait W(L_max, d).
@@ -326,14 +334,16 @@ pub fn eval_claim[K](meta: PartitionMeta, session: DirSession, existing: Option[
 /// Pure core transition for `renew` (shared by durable Place transactions and `SimDirectory[K]`).
 /// D4: same-term renewals of an existing incumbent resume IMMEDIATELY during takeover quarantine.
 /// D5: checks both declared drift and observed `holder_boot_ns` vs `dir_boot_ns` rate within `±d`.
-pub fn eval_renew[K](meta: PartitionMeta, session: DirSession, take existing: Option[LeaseRow], dir_boot_ns: u64, req: RenewReq[K]) -> Result[(PartitionMeta, LeaseRow, LeaseGrant), DirError] {
+pub fn eval_renew[K](meta: PartitionMeta, session: DirSession, take existing: Option[LeaseRow],
+    dir_boot_ns: u64, req: RenewReq[K]) -> Result[(PartitionMeta, LeaseRow, LeaseGrant), DirError] {
     if session.dir_epoch != meta.dir_epoch {
         return Error(Stale(meta.dir_epoch))
     }
     let Some(row) = existing else {
         return Error(Unknown)
     }
-    if row.term != req.term || row.holder_node != req.holder_node || row.holder_incarnation != req.holder_incarnation {
+    if row.term != req.term || row.holder_node != req.holder_node || row.holder_incarnation !=
+        req.holder_incarnation {
         return Error(Stale(row.term))
     }
     // Check drift only against a previous reading from the SAME directory host epoch (boot clocks are host-local).
@@ -342,7 +352,8 @@ pub fn eval_renew[K](meta: PartitionMeta, session: DirSession, take existing: Op
     } else {
         (None, None)
     }
-    validate_drift(req.reported_drift_ppm, meta.drift_ppm, prev_d, dir_boot_ns, prev_h, req.holder_boot_ns, req.max_rtt_ns)?
+    validate_drift(req.reported_drift_ppm, meta.drift_ppm, prev_d, dir_boot_ns, prev_h,
+        req.holder_boot_ns, req.max_rtt_ns)?
     let lease_ns = resolve_lease_ns(meta, req.lease_ns)?
     let wait_ns = lease_wait_ns(lease_ns, meta.drift_ppm)?
     let mut next_meta: PartitionMeta = clone(meta)
@@ -380,14 +391,16 @@ pub fn eval_renew[K](meta: PartitionMeta, session: DirSession, take existing: Op
 }
 
 /// Pure core transition for voluntary `release`. Clears active lease deadline while keeping term monotone.
-pub fn eval_release[K](meta: PartitionMeta, session: DirSession, take existing: Option[LeaseRow], dir_boot_ns: u64, req: ReleaseReq[K]) -> Result[LeaseRow, DirError] {
+pub fn eval_release[K](meta: PartitionMeta, session: DirSession, take existing: Option[LeaseRow],
+    dir_boot_ns: u64, req: ReleaseReq[K]) -> Result[LeaseRow, DirError] {
     if session.dir_epoch != meta.dir_epoch {
         return Error(Stale(meta.dir_epoch))
     }
     let Some(row) = existing else {
         return Error(Unknown)
     }
-    if row.term != req.term || row.holder_node != req.holder_node || row.holder_incarnation != req.holder_incarnation {
+    if row.term != req.term || row.holder_node != req.holder_node || row.holder_incarnation !=
+        req.holder_incarnation {
         return Error(Stale(row.term))
     }
     let mut next_row: LeaseRow = clone(row)
@@ -404,7 +417,8 @@ pub fn holder_begin_request(holder_clock: Clock) -> u64 {
 }
 
 /// Construct a holder-side lease token anchored at request send time (`send_boot_ns`).
-pub fn holder_accept_grant(holder_node: u64, holder_incarnation: u64, send_boot_ns: u64, grant: LeaseGrant) -> HolderLease {
+pub fn holder_accept_grant(holder_node: u64, holder_incarnation: u64, send_boot_ns: u64,
+    grant: LeaseGrant) -> HolderLease {
     HolderLease(
         holder_node: holder_node,
         holder_incarnation: holder_incarnation,
@@ -436,7 +450,8 @@ pub opaque type SimDirectory[K: key]: send {
     commits: u64
 }
 
-pub fn sim_directory_new[K: key](cfg: DirectoryConfig, take key_codec: std.codec.Key[K], min_key: K, max_key: K, init_boot_ns: u64) -> Result[SimDirectory[K], DirError] {
+pub fn sim_directory_new[K: key](cfg: DirectoryConfig, take key_codec: std.codec.Key[K], min_key: K,
+    max_key: K, init_boot_ns: u64) -> Result[SimDirectory[K], DirError] {
     validate_config(cfg)?
     let min_b = encode_partition_key(key_codec, min_key)
     let max_b = encode_partition_key(key_codec, max_key)
@@ -453,11 +468,14 @@ pub fn sim_directory_new[K: key](cfg: DirectoryConfig, take key_codec: std.codec
         max_lease_ns: 0u64,
         dir_epoch: 1u64,
     )
-    let session = DirSession(dir_epoch: 1u64, takeover_boot_ns: init_boot_ns, quarantine_until_boot_ns: init_boot_ns)
-    Ok(SimDirectory(meta: take meta, session: session, key_codec: take key_codec, rows: map.new(), commits: 1u64))
+    let session = DirSession(dir_epoch: 1u64, takeover_boot_ns: init_boot_ns,
+        quarantine_until_boot_ns: init_boot_ns)
+    Ok(SimDirectory(meta: take meta, session: session, key_codec: take key_codec, rows: map.new(),
+        commits: 1u64))
 }
 
-pub fn sim_directory_takeover[K: key](mut d: SimDirectory[K], new_host_boot_ns: u64) -> Result[DirSession, DirError] {
+pub fn sim_directory_takeover[K: key](mut d: SimDirectory[K], new_host_boot_ns: u64) -> Result[
+    DirSession, DirError] {
     let (take next_meta, session) = start_takeover_session(d.meta, new_host_boot_ns)?
     d.meta = take next_meta
     d.session = session
@@ -465,29 +483,35 @@ pub fn sim_directory_takeover[K: key](mut d: SimDirectory[K], new_host_boot_ns: 
     Ok(session)
 }
 
-pub fn sim_directory_claim[K: key](mut d: SimDirectory[K], dir_boot_ns: u64, take req: ClaimReq[K]) -> Result[LeaseGrant, DirError] {
+pub fn sim_directory_claim[K: key](mut d: SimDirectory[K], dir_boot_ns: u64, take req: ClaimReq[
+    K]) -> Result[LeaseGrant, DirError] {
     check_key_in_partition(d.meta, d.key_codec, req.key)?
     let existing: Option[LeaseRow] = match map.get(d.rows, req.key) {
         Some(v) => Some(clone(v)),
         None => None,
     }
-    let (take next_meta, take next_row, grant) = eval_claim(d.meta, d.session, existing, dir_boot_ns, req)?
+    let (take next_meta, take next_row, grant) = eval_claim(d.meta, d.session, existing,
+        dir_boot_ns, req)?
     d.meta = take next_meta
-    let ClaimReq(key: take row_key, holder_node: _, holder_incarnation: _, expect_term: _, lease_ns: _, holder_boot_ns: _, reported_drift_ppm: _, payload: _) = take req
+    let ClaimReq(key: take row_key, holder_node: _, holder_incarnation: _, expect_term: _,
+        lease_ns: _, holder_boot_ns: _, reported_drift_ppm: _, payload: _) = take req
     map.insert(mut d.rows, take row_key, take next_row)
     d.commits += 1u64
     Ok(grant)
 }
 
-pub fn sim_directory_renew[K: key](mut d: SimDirectory[K], dir_boot_ns: u64, take req: RenewReq[K]) -> Result[LeaseGrant, DirError] {
+pub fn sim_directory_renew[K: key](mut d: SimDirectory[K], dir_boot_ns: u64, take req: RenewReq[
+    K]) -> Result[LeaseGrant, DirError] {
     check_key_in_partition(d.meta, d.key_codec, req.key)?
     let existing: Option[LeaseRow] = match map.get(d.rows, req.key) {
         Some(v) => Some(clone(v)),
         None => None,
     }
-    let (take next_meta, take next_row, grant) = eval_renew(d.meta, d.session, take existing, dir_boot_ns, req)?
+    let (take next_meta, take next_row, grant) = eval_renew(d.meta, d.session, take existing,
+        dir_boot_ns, req)?
     d.meta = take next_meta
-    let RenewReq(key: take row_key, holder_node: _, holder_incarnation: _, term: _, seq: _, lease_ns: _, holder_boot_ns: _, reported_drift_ppm: _, max_rtt_ns: _) = take req
+    let RenewReq(key: take row_key, holder_node: _, holder_incarnation: _, term: _, seq: _,
+        lease_ns: _, holder_boot_ns: _, reported_drift_ppm: _, max_rtt_ns: _) = take req
     map.insert(mut d.rows, take row_key, take next_row)
     d.commits += 1u64
     Ok(grant)

@@ -38,17 +38,17 @@ fn read_after_call(p: Pair, f: scoped fn() -> u64) -> u64 {
 }
 
 fn later() -> u64 {
-    let mut p = Pair(a:[1; 4], b: 2)
+    let mut p = Pair(a: [1; 4], b: 2)
     sum(p, bump(mut p))
 }
 
 fn sibling() -> u64 {
-    let mut p = Pair(a:[1; 4], b: 2)
+    let mut p = Pair(a: [1; 4], b: 2)
     read_after_mut(p, mut p)
 }
 
 fn callback() -> u64 {
-    let mut p = Pair(a:[1; 4], b: 2)
+    let mut p = Pair(a: [1; 4], b: 2)
     read_after_call(p, scoped fn() -> u64 {
         p.a[0] = 7
         0
@@ -56,11 +56,11 @@ fn callback() -> u64 {
 }
 
 fn field() -> u64 {
-    let mut o = Outer(p: Pair(a:[3; 4], b: 2), n: 10)
+    let mut o = Outer(p: Pair(a: [3; 4], b: 2), n: 10)
     sum(o.p, o.n)
 }
 
 fn direct() -> u64 {
-    let p = Pair(a:[5; 4], b: 2)
+    let p = Pair(a: [5; 4], b: 2)
     sum(p, p.b * 5)
 }

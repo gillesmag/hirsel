@@ -21,7 +21,8 @@ pub opaque type Signer: send {
     keys: SigningKeys
 }
 
-pub type Error: send = Derive(SecretError) | Mac(MacError) | InvalidScope | InvalidDate | KeyUnavailable | InvalidRequest | MissingChecksum | NoSpace
+pub type Error: send = Derive(SecretError) | Mac(MacError) | InvalidScope | InvalidDate
+    | KeyUnavailable | InvalidRequest | MissingChecksum | NoSpace
 
 pub type Payload: send = Tls | Plaintext | Sha256(Inline[u8, 32])
 
@@ -44,7 +45,8 @@ fn utc_date(day: u64) -> Result[Inline[u8, 8], Error] {
     let y: u64 = int.widen(time.year(date))
     let m: u64 = int.widen(time.month(date))
     let d: u64 = int.widen(time.day(date))
-    Ok([decimal_digit(y, 1000), decimal_digit(y, 100), decimal_digit(y, 10), decimal_digit(y, 1), decimal_digit(m, 10), decimal_digit(m, 1), decimal_digit(d, 10), decimal_digit(d, 1)])
+    Ok([decimal_digit(y, 1000), decimal_digit(y, 100), decimal_digit(y, 10), decimal_digit(y, 1),
+        decimal_digit(m, 10), decimal_digit(m, 1), decimal_digit(d, 10), decimal_digit(d, 1)])
 }
 
 fn amz_date(date: Inline[u8, 8], ms: u64) -> Inline[u8, 16] {
@@ -52,7 +54,9 @@ fn amz_date(date: Inline[u8, 8], ms: u64) -> Inline[u8, 16] {
     let h = seconds / 3600 % 24
     let m = seconds / 60 % 60
     let s = seconds % 60
-    let stamp: Inline[u8, 16] =[date[0], date[1], date[2], date[3], date[4], date[5], date[6], date[7], b'T', decimal_digit(h, 10), decimal_digit(h, 1), decimal_digit(m, 10), decimal_digit(m, 1), decimal_digit(s, 10), decimal_digit(s, 1), b'Z']
+    let stamp: Inline[u8, 16] =[date[0], date[1], date[2], date[3], date[4], date[5], date[6],
+        date[7], b'T', decimal_digit(h, 10), decimal_digit(h, 1), decimal_digit(m, 10),
+        decimal_digit(m, 1), decimal_digit(s, 10), decimal_digit(s, 1), b'Z']
     stamp
 }
 
@@ -85,7 +89,8 @@ fn valid_scope(part: String) -> bool {
     true
 }
 
-fn scope_key(root: Secret, date: Bytes, region_bytes: Bytes, service_bytes: Bytes) -> Result[Secret, Error] {
+fn scope_key(root: Secret, date: Bytes, region_bytes: Bytes, service_bytes: Bytes) -> Result[Secret,
+    Error] {
     let empty = string.as_bytes("")
     let k_date = derive(root, string.as_bytes("AWS4"), date, "kdf")?
     let k_region = derive(k_date, empty, region_bytes, "kdf")?
@@ -96,7 +101,8 @@ fn scope_key(root: Secret, date: Bytes, region_bytes: Bytes, service_bytes: Byte
 /// Derives the signing key a verifier needs for a request whose credential
 /// scope names `date` (YYYYMMDD), `aws_region` and `service`. The key is
 /// sealed for MAC use only.
-pub fn scope_signing_key(root: Secret, date: String, aws_region: String, service: String) -> Result[Secret, Error] {
+pub fn scope_signing_key(root: Secret, date: String, aws_region: String, service: String) -> Result[
+    Secret, Error] {
     if string.byte_len(date) != 8 || !valid_scope(aws_region) || !valid_scope(service) {
         return Error(InvalidScope)
     }
@@ -113,7 +119,8 @@ fn day_key(root: Secret, aws_region: String, service: String, day: u64) -> Resul
     let end = string.as_bytes("/aws4_request")
     let region_bytes = string.as_bytes(aws_region)
     let service_bytes = string.as_bytes(service)
-    let mut scope: Bytes = list.with_capacity(10 + list.len(region_bytes) + list.len(service_bytes) + list.len(end))
+    let mut scope: Bytes = list.with_capacity(10 + list.len(region_bytes) + list.len(
+        service_bytes) + list.len(end))
     let _ = bytebuf.append_inline(mut scope, date, 0, 8)
     let key = scope_key(root, scope, region_bytes, service_bytes)?
     list.push(mut scope, b'/')
@@ -130,7 +137,8 @@ fn in_grace(ms: u64) -> bool {
 
 /// Opens a cache for one credential, region and service. During the first 15
 /// UTC minutes of the day it also derives yesterday's key.
-pub fn open(c: Clock, take root: Secret, take aws_region: String, take service: String) -> Result[Signer, Error] {
+pub fn open(c: Clock, take root: Secret, take aws_region: String, take service: String) -> Result[
+    Signer, Error] {
     if !valid_scope(aws_region) || !valid_scope(service) {
         return Error(InvalidScope)
     }
@@ -142,7 +150,8 @@ pub fn open(c: Clock, take root: Secret, take aws_region: String, take service: 
     } else {
         None
     }
-    Ok(Signer(root: take root, aws_region: take aws_region, service: take service, keys: SigningKeys(today: take today, yesterday: take yesterday)))
+    Ok(Signer(root: take root, aws_region: take aws_region, service: take service,
+        keys: SigningKeys(today: take today, yesterday: take yesterday)))
 }
 
 fn share_day(day: Daily) -> Daily {
@@ -161,7 +170,8 @@ pub fn share_keys(s: Signer) -> SigningKeys {
 
 /// Gives another lane a signer with the same root, scope and current keys.
 pub fn share_signer(s: Signer) -> Signer {
-    Signer(root: secret.share(s.root), aws_region: clone(s.aws_region), service: clone(s.service), keys: share_keys(s))
+    Signer(root: secret.share(s.root), aws_region: clone(s.aws_region), service: clone(s.service),
+        keys: share_keys(s))
 }
 
 /// Updates the signing keys for the current wall time without waiting.
@@ -232,7 +242,8 @@ fn mac(key: Secret, data: Bytes) -> Result[Inline[u8, 32], Error] {
 
 /// Signs a prepared SigV4 string with the key for timestamp_ms.
 /// now_ms is the unadjusted UTC clock reading. Alloc: none.
-pub fn sign(keys: SigningKeys, now_ms: u64, timestamp_ms: u64, string_to_sign: Bytes) -> Result[Inline[u8, 32], Error] {
+pub fn sign(keys: SigningKeys, now_ms: u64, timestamp_ms: u64, string_to_sign: Bytes) -> Result[
+    Inline[u8, 32], Error] {
     let Some(day) = select(keys, now_ms, timestamp_ms) else {
         return Error(KeyUnavailable)
     }
@@ -305,7 +316,8 @@ fn canonical(mut out: Bytes, r: Request, date: Inline[u8, 16]) -> Result[(), Err
         let Public(value) = h.value else {
             return Error(InvalidRequest)
         }
-        if !http1.valid_field(name, value) || (i != 0 && list.compare_bytes(string.as_bytes(r.headers[i - 1].name), name) != Less) {
+        if !http1.valid_field(name, value) || (i != 0 && list.compare_bytes(string.as_bytes(
+            r.headers[i - 1].name), name) != Less) {
             return Error(InvalidRequest)
         }
         for c in name {
@@ -381,7 +393,8 @@ fn canonical(mut out: Bytes, r: Request, date: Inline[u8, 16]) -> Result[(), Err
 /// Include host, x-amz-date, any x-amz-security-token as Public, and the
 /// checksum header for a Plaintext payload. Combine repeated fields first.
 /// Uses only the capacity already present in scratch and out.
-pub fn authorize(keys: SigningKeys, now_ms: u64, timestamp_ms: u64, access_key: String, r: Request, mut scratch: Bytes, mut out: Bytes) -> Result[(), Error] {
+pub fn authorize(keys: SigningKeys, now_ms: u64, timestamp_ms: u64, access_key: String, r: Request,
+    mut scratch: Bytes, mut out: Bytes) -> Result[(), Error] {
     let Some(day) = select(keys, now_ms, timestamp_ms) else {
         return Error(KeyUnavailable)
     }

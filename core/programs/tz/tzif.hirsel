@@ -34,7 +34,8 @@ fn read_header(raw: Bytes, start: u64) -> Result[Header, Error] {
     let times = word32(raw, start + 32)
     let kinds = word32(raw, start + 36)
     let names = word32(raw, start + 40)
-    Ok(Header(version: wire_version, ut: int.widen(ut), std: int.widen(std), leaps: int.widen(leaps), times: int.widen(times), kinds: int.widen(kinds), names: int.widen(names)))
+    Ok(Header(version: wire_version, ut: int.widen(ut), std: int.widen(std), leaps: int.widen(
+        leaps), times: int.widen(times), kinds: int.widen(kinds), names: int.widen(names)))
 }
 
 fn block_end(h: Header, start: u64, width: u64) -> u64 {
@@ -79,7 +80,8 @@ fn validate_leaps(raw: Bytes, start: u64, count: u64, width: u64) -> Result[(), 
             return Error(Invalid(at))
         }
         let representative = calendar_second(midnight)
-        if representative % DAY_SECONDS != 0 || std.time.day(option.unwrap(std.time.from_days(representative / DAY_SECONDS))) != 1 {
+        if representative % DAY_SECONDS != 0 || std.time.day(option.unwrap(std.time.from_days(
+            representative / DAY_SECONDS))) != 1 {
             return Error(Invalid(at))
         }
         previous = when
@@ -106,13 +108,15 @@ fn read_types(raw: Bytes, base: u64, h: Header) -> Result[List[LocalType], Error
         if offset == -2147483648i32 || daylight > 1 || index >= h.names {
             return Error(Invalid(p))
         }
-        let known = h.names - index < 4 || list.slice(raw, names + index, names + index + 4) != b"-00\x00"
+        let known = h.names - index < 4 || list.slice(raw, names + index, names + index + 4) !=
+            b"-00\x00"
         list.push(mut types, LocalType(offset, daylight: daylight == 1, known))
     }
     Ok(take types)
 }
 
-fn read_changes(raw: Bytes, start: u64, h: Header, width: u64, leaps: u64) -> Result[List[Transition], Error] {
+fn read_changes(raw: Bytes, start: u64, h: Header, width: u64, leaps: u64) -> Result[List[
+    Transition], Error] {
     let mut changes: List[Transition] = list.new()
     match list.try_reserve(mut changes, h.times) {
         Ok(()) => {},
@@ -150,11 +154,13 @@ fn read_changes(raw: Bytes, start: u64, h: Header, width: u64, leaps: u64) -> Re
 }
 
 fn read_block(raw: Bytes, start: u64, h: Header, width: u64) -> Result[Zone, Error] {
-    if h.times > MAX_TRANSITIONS || h.kinds > MAX_TYPES || h.leaps > MAX_LEAPS || h.names > MAX_DESIGNATIONS {
+    if h.times > MAX_TRANSITIONS || h.kinds > MAX_TYPES || h.leaps > MAX_LEAPS || h.names >
+        MAX_DESIGNATIONS {
         return Error(Limit)
     }
     let end = block_end(h, start, width)
-    if end > list.len(raw) || h.kinds == 0 || h.names == 0 || h.ut != 0 && h.ut != h.kinds || h.std != 0 && h.std != h.kinds {
+    if end > list.len(raw) || h.kinds == 0 || h.names == 0 || h.ut != 0 && h.ut != h.kinds ||
+        h.std != 0 && h.std != h.kinds {
         return Error(Invalid(start))
     }
     let local = start + h.times * (width + 1)

@@ -6,10 +6,12 @@ pub type Spec: send {
     run: fn(take Taken) waits
 }
 
-pub fn spec[A: codec + send](req: http.Request, protocol: String, reserve: u64, arg: A, run: fn(take Taken) waits) -> Result[Spec, http.HandlerError] {
+pub fn spec[A: codec + send](req: http.Request, protocol: String, reserve: u64, arg: A, run: fn(
+    take Taken) waits) -> Result[Spec, http.HandlerError] {
     let limit = http.upgrade_offer(req, protocol)?
     let coding: codec.Codec[A] = codec.of()
-    let encoded: Result[Result[Bytes, codec.EncodeError], Capacity] = bound bytes ((limit + 7) / 8 * 8) {
+    let encoded: Result[Result[Bytes, codec.EncodeError], Capacity] = bound bytes ((limit + 7) / 8 *
+        8) {
         let mut out: Bytes = list.with_capacity(limit)
         match codec.encode(coding, arg, mut out) {
             Ok(()) => Ok(take out),
@@ -21,7 +23,8 @@ pub fn spec[A: codec + send](req: http.Request, protocol: String, reserve: u64, 
         Ok(Error(_)) => return Error(InvalidUpgrade),
         Error(e) => return Error(Allocation(e)),
     }
-    Ok(Spec(protocol: string.from(protocol), fields: list.new(), argument: take argument, reservation: reserve, run))
+    Ok(Spec(protocol: string.from(protocol), fields: list.new(), argument: take argument,
+        reservation: reserve, run))
 }
 
 pub type Transfer: send {
@@ -64,7 +67,9 @@ pub type StartError: send = Decode(codec.DecodeError) | Network(NetError)
 
 pub fn start[A: codec + send](take h: Taken) -> Result[Started[A], StartError] waits {
     let Taken(transfer: take transfer, notice: take notice) = take h
-    let Transfer(reader: take reader, writer: take write_half, input: take input, tail_at: at, head: take head, argument: take wire, clock, pre_head: deadline, write_ms: ms) = take transfer
+    let Transfer(reader: take reader, writer: take write_half, input: take input, tail_at: at,
+        head: take head, argument: take wire, clock, pre_head: deadline, write_ms: ms) =
+        take transfer
     let value: Result[A, codec.DecodeError] = codec.decode(codec.of(), wire)
     let arg = match take value {
         Ok(take arg) => take arg,
@@ -94,7 +99,8 @@ pub fn start[A: codec + send](take h: Taken) -> Result[Started[A], StartError] w
     } else {
         Some(take input)
     }
-    Ok(Started(socket: Socket(reader: take reader, writer: take writer, tail: take tail, at, clock, notice: take notice), argument: take arg, clock))
+    Ok(Started(socket: Socket(reader: take reader, writer: take writer, tail: take tail, at, clock,
+        notice: take notice), argument: take arg, clock))
 }
 
 fn discard(take backing: Bytes) {}

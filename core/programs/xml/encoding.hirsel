@@ -166,7 +166,8 @@ fn ascii_equal(value: Bytes, lower: Bytes) -> bool {
 }
 
 fn xml_char(cp: u32) -> bool {
-    cp == 9 || cp == 10 || cp == 13 || (cp >= 0x20 && cp <= 0xd7ff) || (cp >= 0xe000 && cp <= 0xfffd) || (cp >= 0x10000 && cp <= 0x10ffff)
+    cp == 9 || cp == 10 || cp == 13 || (cp >= 0x20 && cp <= 0xd7ff) || (cp >= 0xe000 && cp <=
+        0xfffd) || (cp >= 0x10000 && cp <= 0x10ffff)
 }
 
 fn space(cp: u32) -> bool {
@@ -182,11 +183,16 @@ fn digit(cp: u32) -> bool {
 }
 
 fn name_start(cp: u32) -> bool {
-    cp == 58 || cp == 95 || ascii_letter(cp) || (cp >= 0xc0 && cp <= 0xd6) || (cp >= 0xd8 && cp <= 0xf6) || (cp >= 0xf8 && cp <= 0x2ff) || (cp >= 0x370 && cp <= 0x37d) || (cp >= 0x37f && cp <= 0x1fff) || (cp >= 0x200c && cp <= 0x200d) || (cp >= 0x2070 && cp <= 0x218f) || (cp >= 0x2c00 && cp <= 0x2fef) || (cp >= 0x3001 && cp <= 0xd7ff) || (cp >= 0xf900 && cp <= 0xfdcf) || (cp >= 0xfdf0 && cp <= 0xfffd) || (cp >= 0x10000 && cp <= 0xeffff)
+    cp == 58 || cp == 95 || ascii_letter(cp) || (cp >= 0xc0 && cp <= 0xd6) || (cp >= 0xd8 && cp <=
+        0xf6) || (cp >= 0xf8 && cp <= 0x2ff) || (cp >= 0x370 && cp <= 0x37d) || (cp >= 0x37f &&
+        cp <= 0x1fff) || (cp >= 0x200c && cp <= 0x200d) || (cp >= 0x2070 && cp <= 0x218f) || (cp >=
+        0x2c00 && cp <= 0x2fef) || (cp >= 0x3001 && cp <= 0xd7ff) || (cp >= 0xf900 && cp <=
+        0xfdcf) || (cp >= 0xfdf0 && cp <= 0xfffd) || (cp >= 0x10000 && cp <= 0xeffff)
 }
 
 fn name_char(cp: u32) -> bool {
-    name_start(cp) || digit(cp) || cp == 45 || cp == 46 || cp == 0xb7 || (cp >= 0x300 && cp <= 0x36f) || (cp >= 0x203f && cp <= 0x2040)
+    name_start(cp) || digit(cp) || cp == 45 || cp == 46 || cp == 0xb7 || (cp >= 0x300 && cp <=
+        0x36f) || (cp >= 0x203f && cp <= 0x2040)
 }
 
 fn utf8_width(cp: u32) -> u64 {

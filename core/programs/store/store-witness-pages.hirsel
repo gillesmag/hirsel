@@ -35,7 +35,8 @@ fn witness_pack_page(page: Arc[std.page.Page], mut nodes: List[WitnessPage]) -> 
                 list.push(mut children, take child)
             },
             Some(BlobEdge(ref)) => {
-                let payload: Option[Bytes] = match option.unwrap(std.page.blob_slot(page, ref.body)) {
+                let payload: Option[Bytes] = match option.unwrap(std.page.blob_slot(page,
+                    ref.body)) {
                     HotBlob(value) => Some(failure_result_from_rep(types.copied(value))?),
                     ColdBlob(_) => None,
                 }
@@ -46,10 +47,12 @@ fn witness_pack_page(page: Arc[std.page.Page], mut nodes: List[WitnessPage]) -> 
     }
     let mut sealed: Bytes = list.new()
     if std.page.count(image) != 0 {
-        failure_result_from_rep(pages.page_result(std.page.seal_located(mut sealed, page, std.page.sealed_size(image), std.page.unlocated)))?
+        failure_result_from_rep(pages.page_result(std.page.seal_located(mut sealed, page,
+            std.page.sealed_size(image), std.page.unlocated)))?
     }
     let pos = list.len(nodes)
-    list.push(mut nodes, WitnessPage(domain: witness_domain(std.page.key_domain(image)), sealed: take sealed, children: take children, blobs: take blobs))
+    list.push(mut nodes, WitnessPage(domain: witness_domain(std.page.key_domain(image)),
+        sealed: take sealed, children: take children, blobs: take blobs))
     Ok(pos)
 }
 
@@ -67,7 +70,8 @@ fn bad_witness() -> Error {
     Decode(Invalid(0))
 }
 
-fn witness_unpack_page(node: WitnessPage, earlier: List[Arc[std.page.Page]]) -> Result[Arc[std.page.Page], Error] {
+fn witness_unpack_page(node: WitnessPage, earlier: List[Arc[std.page.Page]]) -> Result[Arc[
+    std.page.Page], Error] {
     let domain: std.page.Domain = match node.domain {
         1u8 => Collection,
         2u8 => CollectionMap,
@@ -80,7 +84,8 @@ fn witness_unpack_page(node: WitnessPage, earlier: List[Arc[std.page.Page]]) -> 
         }
         return Ok(std.page.empty(0, 0, domain))
     }
-    let image = failure_result_from_rep(pages.page_result(std.page.decode(clone(node.sealed), domain)))?
+    let image = failure_result_from_rep(pages.page_result(std.page.decode(clone(node.sealed),
+        domain)))?
     let mut kids: List[std.page.Slot] = list.new()
     let mut bodies: List[std.page.BlobSlot] = list.new()
     for slot in 0u64 .. std.page.count(image) {
@@ -128,7 +133,8 @@ fn witness_unpack_page(node: WitnessPage, earlier: List[Arc[std.page.Page]]) -> 
     failure_result_from_rep(pages.page_result(std.page.attach(take image, take kids, take bodies)))
 }
 
-fn witness_unpack_tree(wire: WitnessTree, domain: std.page.Domain) -> Result[pages.PageTree, Error] {
+fn witness_unpack_tree(wire: WitnessTree, domain: std.page.Domain) -> Result[pages.PageTree,
+    Error] {
     let mut nodes: List[Arc[std.page.Page]] = list.with_capacity(list.len(wire.nodes))
     for node in wire.nodes {
         let page = witness_unpack_page(node, nodes)?
@@ -143,7 +149,8 @@ fn witness_unpack_tree(wire: WitnessTree, domain: std.page.Domain) -> Result[pag
     let mut tree = pages.new_page_tree(domain, wire.inline)
     tree.root = take root
     if let Some((gen, next_stamp)) = wire.inventory {
-        tree.paging = Some(arc.new(pages.TieredReadInventory(directory: None, packs: std.omap.new(), generation: gen, next_stamp)))
+        tree.paging = Some(arc.new(pages.TieredReadInventory(directory: None, packs: std.omap.new(),
+            generation: gen, next_stamp)))
     }
     Ok(take tree)
 }

@@ -3,7 +3,8 @@ pub fn write_out(out: Stdout, text: String) -> Result[(), WriteError] waits {
     stdout.write(out, text)
 }
 
-fn diagnostic(err: Stderr, prefix: String, message: String, ink: Color, color_on: bool) -> Result[(), WriteError] waits {
+fn diagnostic(err: Stderr, prefix: String, message: String, ink: Color, color_on: bool) -> Result[
+    (), WriteError] waits {
     let st = Style(fg: Some(ink), bold: true, dim: false, underline: false)
     let mut line = paint(prefix, st, color_on)
     string.push(mut line, " ")
@@ -38,18 +39,21 @@ pub fn check_path(filename: String) -> Result[(), String] {
             string.push(mut message, sanitize(filename))
             string.push(mut message, "' ")
             if std.string.starts_with(filename, "/") {
-                string.push(mut message, "is absolute; use a path relative to the granted directory")
+                string.push(mut message,
+                    "is absolute; use a path relative to the granted directory")
             } else {
                 let parent_component = match string.next_split(filename, offset, "/") {
                     Some((part, _)) => part == "..",
                     None => false,
                 }
                 if parent_component {
-                    string.push(mut message, "contains '..'; use a path within the granted directory")
+                    string.push(mut message,
+                        "contains '..'; use a path within the granted directory")
                 } else {
                     string.push(mut message, "is invalid at byte ")
                     string.push_u64(mut message, offset)
-                    string.push(mut message, "; expected a relative path without empty, '.' or NUL components")
+                    string.push(mut message,
+                        "; expected a relative path without empty, '.' or NUL components")
                 }
             }
             Error(take message)

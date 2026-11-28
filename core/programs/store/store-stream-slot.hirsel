@@ -42,7 +42,8 @@ pub opaque type JournalService {
 // buffers, the doorbell, the stall poll's alarm, and per slot its room and
 // ack item (§12.11.12).
 pub fn stream_service_bytes(plan: StreamPlan) -> u64 {
-    host_stream.stream_service_size(plan.batching.max_batch_bytes, plan.limits.max_slots, plan.limits.slot_bytes)
+    host_stream.stream_service_size(plan.batching.max_batch_bytes, plan.limits.max_slots,
+        plan.limits.slot_bytes)
 }
 
 fn stream_authority_parts(a: Authority) -> Result[(u8, u64, bool), Error] {
@@ -59,11 +60,16 @@ fn stream_authority_parts(a: Authority) -> Result[(u8, u64, bool), Error] {
 // Starts the host stream's service (§12.11.1): every refusal is decided
 // before any request; then the task creates or re-elects the stream (§12.11.7)
 // before this returns.
-pub fn journal_service(tasks: Tasks, take a: Authority, plan: StreamPlan, budget: u64, c: Clock, r: Random) -> Result[JournalService, Refusal] waits {
-    let service_plan = host_stream.service_plan(host_stream_id_to_rep(plan.sid), plan.prefix, plan.batching.max_wait_ms, plan.batching.max_batch_bytes, plan.limits.max_slots, plan.limits.max_pins, plan.limits.hold_ms, plan.limits.idle_poll_ms, plan.limits.index_every, plan.limits.pin_ttl_s, plan.limits.slot_bytes)
+pub fn journal_service(tasks: Tasks, take a: Authority, plan: StreamPlan, budget: u64, c: Clock,
+    r: Random) -> Result[JournalService, Refusal] waits {
+    let service_plan = host_stream.service_plan(host_stream_id_to_rep(plan.sid), plan.prefix,
+        plan.batching.max_wait_ms, plan.batching.max_batch_bytes, plan.limits.max_slots,
+        plan.limits.max_pins, plan.limits.hold_ms, plan.limits.idle_poll_ms,
+        plan.limits.index_every, plan.limits.pin_ttl_s, plan.limits.slot_bytes)
     let checked: Result[(u8, u64), Error] = match stream_authority_parts(a) {
         Ok((_, _, true)) => Error(Stream(WeakLevels)),
-        Ok((kind, op_ms, false)) => match failure_result_from_rep(host_stream.stream_plan_check(service_plan, op_ms)) {
+        Ok((kind, op_ms, false)) => match failure_result_from_rep(host_stream.stream_plan_check(
+            service_plan, op_ms)) {
             Ok(()) => Ok((kind, op_ms)),
             Error(take e) => Error(take e),
         },
@@ -75,7 +81,8 @@ pub fn journal_service(tasks: Tasks, take a: Authority, plan: StreamPlan, budget
     }
     let wanted = stream_service_bytes(plan)
     if budget < wanted {
-        return Error(Refusal(error: Full(Allocation(Capacity(requested: wanted, available: budget))), authority: take a))
+        return Error(Refusal(error: Full(Allocation(Capacity(requested: wanted,
+            available: budget))), authority: take a))
     }
     let holder = match failure_result_from_rep(types.capacity(types.disk_identity(r))) {
         Ok(id) => id,
@@ -86,15 +93,25 @@ pub fn journal_service(tasks: Tasks, take a: Authority, plan: StreamPlan, budget
         SimAuthority(take config) => take config,
         LogAuthority(_, _) => fail("journal_service: a log authority passed the check"),
     }
-    let ObjectAuthorityConfig(client: take client, level_name: take level_name, op_ms: _, sim: take sim, stream: take stream, stream_root: take stream_root, cache, archive: take archive) = take config
-    match host_stream.stream_service_start(tasks, take client, service_plan, budget, c, kind, holder, op_ms) {
+    let ObjectAuthorityConfig(client: take client, level_name: take level_name, op_ms: _,
+        sim: take sim, stream: take stream, stream_root: take stream_root, cache,
+        archive: take archive) = take config
+    match host_stream.stream_service_start(tasks, take client, service_plan, budget, c, kind,
+        holder, op_ms) {
         Ok(take service) => Ok(JournalService(inner: take service)),
-        Error((take back, take problem)) => Error(Refusal(error: failure_from_rep(take problem), authority: stream_rewrap(kind, take back, take level_name, op_ms, take sim, take stream, take stream_root, cache, take archive))),
+        Error((take back, take problem)) => Error(Refusal(error: failure_from_rep(take problem),
+            authority: stream_rewrap(kind, take back, take level_name, op_ms, take sim, take stream,
+            take stream_root, cache, take archive))),
     }
 }
 
-fn stream_rewrap(kind: u8, take client: std.object.Client, take level_name: String, op_ms: u64, take sim: Option[(List[String], LevelSync)], take stream: Option[JournalSlot], take stream_root: Option[String], cache: Option[pager.ObjectsCache], take archive: Option[ArchiveAttachConfig]) -> Authority {
-    wrap_object_authority(ObjectAuthorityConfig(client: take client, level_name: take level_name, op_ms, sim: take sim, stream: take stream, stream_root: take stream_root, cache, archive: take archive), kind)
+fn stream_rewrap(kind: u8, take client: std.object.Client, take level_name: String, op_ms: u64,
+    take sim: Option[(List[String], LevelSync)], take stream: Option[JournalSlot],
+    take stream_root: Option[String], cache: Option[pager.ObjectsCache], take archive: Option[
+    ArchiveAttachConfig]) -> Authority {
+    wrap_object_authority(ObjectAuthorityConfig(client: take client, level_name: take level_name,
+        op_ms, sim: take sim, stream: take stream, stream_root: take stream_root, cache,
+        archive: take archive), kind)
 }
 
 // One Place's slot (§12.11.12): the service creates its data connection, so
@@ -113,13 +130,15 @@ fn journal_reserved_slot(mut s: JournalService) -> Result[JournalSlot, Error] wa
 
 // Whether an ask's cause still holds at the service (§12.11.6 A4): the Held
 // row of its Store at the ask's epoch, or its Store's pin.
-fn journal_janitor_still(mut s: JournalService, ask: host_stream.JanitorAsk) -> Result[bool, Error] waits {
+fn journal_janitor_still(mut s: JournalService, ask: host_stream.JanitorAsk) -> Result[bool,
+    Error] waits {
     failure_result_from_rep(host_stream.journal_janitor_still(mut s.inner, ask))
 }
 
 // Drains pending janitor asks from the service (orphan Held rows at `hold_ms`
 // and straggler pins at `pin_ttl_s` or `max_pins`, §12.11.6 A4 & §12.11.8 M9).
-fn journal_janitor_asks(mut s: JournalService) -> Result[List[host_stream.JanitorAsk], Error] waits {
+fn journal_janitor_asks(mut s: JournalService) -> Result[List[host_stream.JanitorAsk],
+    Error] waits {
     failure_result_from_rep(host_stream.journal_janitor_asks(mut s.inner))
 }
 
@@ -137,7 +156,8 @@ pub fn streamed(take a: Authority, take slot: JournalSlot) -> Result[Authority, 
     }
     failure_result_from_rep(host_stream.validate_slot(slot.inner, config.client))?
     if let Some(arch) = view config.archive {
-        if format.archive_bucket_overlaps(host_stream.slot_root_bucket(slot.inner), std.object.bucket_config(arch.sink)) {
+        if format.archive_bucket_overlaps(host_stream.slot_root_bucket(slot.inner),
+            std.object.bucket_config(arch.sink)) {
             return Error(Stream(Overlap))
         }
     }

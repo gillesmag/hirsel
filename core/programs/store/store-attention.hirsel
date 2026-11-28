@@ -21,7 +21,10 @@ pub fn accounts(db: Db) -> Accounts {
     } else {
         memory_page_images(db)
     }
-    Accounts(logical: int.saturating_add(int.saturating_add(db.accounting.resident, db.accounting.tiered), db.call_streams.keyed_credit.padding), tiered: db.accounting.tiered, exact: !retaining(db) || db.accounting.changes == db.accounting.settled, frames: frames, journal: journal, resident: resident)
+    Accounts(logical: int.saturating_add(int.saturating_add(db.accounting.resident,
+        db.accounting.tiered), db.call_streams.keyed_credit.padding), tiered: db.accounting.tiered,
+        exact: !retaining(db) || db.accounting.changes == db.accounting.settled, frames: frames,
+        journal: journal, resident: resident)
 }
 
 /// Live Directory journal counters for the current open. The snapshot includes
@@ -78,7 +81,8 @@ pub type IndexReport: codec + shareable + send {
 }
 
 /// Current point-in-time archive state reported on `Attention.archive` (§15.7).
-pub type ArchiveStateKind: codec + key + shareable + send = ArchiveActive | ArchiveGap | ArchiveDiverged | ArchiveUnknown
+pub type ArchiveStateKind: codec + key + shareable + send = ArchiveActive | ArchiveGap
+    | ArchiveDiverged | ArchiveUnknown
 
 /// Physical cursor and main branch version/time of the latest committed
 /// `archive-head` recovery promise.
@@ -126,10 +130,13 @@ pub fn attention(db: Db) -> Result[Attention, Error] {
     let seen_drift = indexes.drift_rows(db.indexes)
     failure_result_from_rep(types.capacity(list.try_reserve(mut drift, list.len(seen_drift))))?
     for seen in seen_drift {
-        list.push(mut drift, IndexDrift(table: seen.table, id: seen.id, index: failure_result_from_rep(catalog.named(seen.index))?, count: seen.count, demoted: seen.demoted))
+        list.push(mut drift, IndexDrift(table: seen.table, id: seen.id,
+            index: failure_result_from_rep(catalog.named(seen.index))?, count: seen.count,
+            demoted: seen.demoted))
     }
     let reclaims = reclaim_state(db)
-    Ok(Attention(indexes: index_reports(db)?, drift: take drift, reclaim_failures: reclaims.count, reclaim_pending: reclaims.pending, archive: archive_attention(db)))
+    Ok(Attention(indexes: index_reports(db)?, drift: take drift, reclaim_failures: reclaims.count,
+        reclaim_pending: reclaims.pending, archive: archive_attention(db)))
 }
 
 // `Db.attention_seq` moves on every schema commit and every drift or demotion
@@ -139,7 +146,8 @@ pub fn attention(db: Db) -> Result[Attention, Error] {
 /// equal answers.
 pub fn attention_mark(db: Db) -> (u64, u64, bool) {
     let reclaims = reclaim_state(db)
-    (int.saturating_add(db.attention_seq, archive_attention_seq(db)), reclaims.count, reclaims.pending)
+    (int.saturating_add(db.attention_seq, archive_attention_seq(db)), reclaims.count,
+        reclaims.pending)
 }
 
 fn index_reports(db: Db) -> Result[List[IndexReport], Error] {
@@ -148,12 +156,15 @@ fn index_reports(db: Db) -> Result[List[IndexReport], Error] {
     let mut end_key: Bytes = list.new()
     list.push(mut end_key, 3u8)
     let mut out: List[IndexReport] = list.new()
-    let mut records = byte_cursor(pages.holder_heads(db.holders)[0].roots.catalog, Included(take first_key), end_key)?
+    let mut records = byte_cursor(pages.holder_heads(db.holders)[0].roots.catalog, Included(
+        take first_key), end_key)?
     while let Some((take key, raw)) = failure_result_from_rep(catalog.next_bytes(mut records))? {
         let record = decode_catalog(raw)?
         let state = public_index_state(catalog_index(record)?.state)?
         failure_result_from_rep(types.capacity(list.try_reserve(mut out, 1)))?
-        list.push(mut out, IndexReport(table: record.owner, id: record.id, index: failure_result_from_rep(catalog.declaration_index_name(key))?, state: take state))
+        list.push(mut out, IndexReport(table: record.owner, id: record.id,
+            index: failure_result_from_rep(catalog.declaration_index_name(key))?,
+            state: take state))
     }
     Ok(take out)
 }

@@ -29,7 +29,8 @@ pub fn is_key(unit: Bytes) -> bool {
             return false
         }
         if obu.kind == 1 {
-            let Ok(r) = media_bits.av1.reduced_still_picture(list.slice(unit, obu.payload_start, obu.end)) else {
+            let Ok(r) = media_bits.av1.reduced_still_picture(list.slice(unit, obu.payload_start,
+                obu.end)) else {
                 return false
             }
             reduced = Some(r)
@@ -37,7 +38,8 @@ pub fn is_key(unit: Bytes) -> bool {
             let Some(r) = reduced else {
                 return false
             }
-            let Ok(key) = media_bits.av1.is_keyframe(list.slice(unit, obu.payload_start, obu.end), r) else {
+            let Ok(key) = media_bits.av1.is_keyframe(list.slice(unit, obu.payload_start, obu.end),
+                r) else {
                 return false
             }
             return key
@@ -67,7 +69,8 @@ fn flag(b: bool, shift: u8) -> u8 {
 
 /// An `av01` visual sample entry (AV1-ISOBMFF §2.2) with its av1C and a
 /// BT.709 limited-range `colr`.
-pub fn av01_entry(width: u32, height: u32, s: media_bits.av1.Sequence, sequence_header: Bytes) -> Bytes {
+pub fn av01_entry(width: u32, height: u32, s: media_bits.av1.Sequence, sequence_header: Bytes) ->
+    Bytes {
     let config = 12 + list.len(sequence_header)
     let size = 86 + config + 19
     let mut out: Bytes = list.with_capacity(size)
@@ -95,7 +98,9 @@ pub fn av01_entry(width: u32, height: u32, s: media_bits.av1.Sequence, sequence_
     push_u32(mut out, 0x61763143)
     list.push(mut out, 0x81)
     list.push(mut out, (s.profile << 5) | (s.level & 31))
-    list.push(mut out, flag(s.tier != 0, 7) | flag(s.high_bitdepth, 6) | flag(s.twelve_bit, 5) | flag(s.monochrome, 4) | flag(s.subsampling_x, 3) | flag(s.subsampling_y, 2) | (s.sample_position & 3))
+    list.push(mut out, flag(s.tier != 0, 7) | flag(s.high_bitdepth, 6) | flag(s.twelve_bit, 5) |
+        flag(s.monochrome, 4) | flag(s.subsampling_x, 3) | flag(s.subsampling_y, 2) |
+        (s.sample_position & 3))
     list.push(mut out, 0)
     list.append(mut out, sequence_header)
     push_u32(mut out, 19)

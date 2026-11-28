@@ -3,7 +3,8 @@ pub type Transport: key = PerRequest | InitializeSession
 /// Supported MCP revisions, newest first. LANG-20 does not admit aggregates
 /// of static Strings as constants.
 pub fn supported() -> Inline[(String, Transport), 4] {
-    [("2026-07-28", PerRequest), ("2025-11-25", InitializeSession), ("2025-06-18", InitializeSession), ("2025-03-26", InitializeSession)]
+    [("2026-07-28", PerRequest), ("2025-11-25", InitializeSession), ("2025-06-18",
+        InitializeSession), ("2025-03-26", InitializeSession)]
 }
 
 pub fn versions(mode: Option[Transport]) -> List[String] {
@@ -60,8 +61,10 @@ pub fn fault(take id: Option[Id], code: i64, message: String) -> Fault {
 }
 
 pub fn object(source: String) -> Result[Fields, std.json.Error] {
-    std.json.decode(source, fn(input: String, mut cursor: std.json.Cursor) -> Result[Fields, std.json.Error] {
-        std.json.record_of(input, mut cursor, map.new(), fn(key: String, data: String, mut field: std.json.Cursor, mut fields: Fields) -> Result[(), std.json.Error] {
+    std.json.decode(source, fn(input: String, mut cursor: std.json.Cursor) -> Result[Fields,
+        std.json.Error] {
+        std.json.record_of(input, mut cursor, map.new(), fn(key: String, data: String,
+            mut field: std.json.Cursor, mut fields: Fields) -> Result[(), std.json.Error] {
             if let Some(_) = map.get(fields, key) {
                 return Error(Syntax(0))
             }
@@ -365,8 +368,10 @@ pub fn encode_call(id: Option[Id], method: String, params_fields: Fields) -> Str
 }
 
 pub fn array(source: String) -> Result[List[String], std.json.Error] {
-    std.json.decode(source, fn(input: String, mut cursor: std.json.Cursor) -> Result[List[String], std.json.Error] {
-        std.json.list_of(input, mut cursor, fn(data: String, mut item: std.json.Cursor) -> Result[String, std.json.Error] {
+    std.json.decode(source, fn(input: String, mut cursor: std.json.Cursor) -> Result[List[String],
+        std.json.Error] {
+        std.json.list_of(input, mut cursor, fn(data: String, mut item: std.json.Cursor) -> Result[
+            String, std.json.Error] {
             let raw = std.json.read_raw(data, mut item)?
             Ok(string.from(raw))
         })

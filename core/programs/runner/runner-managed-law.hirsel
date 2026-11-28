@@ -5,8 +5,10 @@ type ManagedRun[G: send, S: send]: send {
     watch: Sender[Receiver[runner.Phase]],
 }
 
-fn run_managed[G: send, S: send](take job: ManagedRun[G, S]) -> Result[runner.Ended, runner.StartError] waits {
-    let ManagedRun(settings: take settings, stop: take stop, status: take status, watch: take watch) = take job
+fn run_managed[G: send, S: send](take job: ManagedRun[G, S]) -> Result[runner.Ended,
+    runner.StartError] waits {
+    let ManagedRun(settings: take settings, stop: take stop, status: take status,
+        watch: take watch) = take job
     runner.operate(take settings, take stop, status, Some(take watch))
 }
 
@@ -14,21 +16,35 @@ fn managed_address(status: runner.Status) -> Addr {
     option.unwrap(status.addr)
 }
 
-fn managed_settings(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net, listen: Addr, stop: runner.Stop) -> runner.PlaceConfig[(), Hd, ()] {
+fn managed_settings(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net, listen: Addr,
+    stop: runner.Stop) -> runner.PlaceConfig[(), Hd, ()] {
     let mut wire = runner.wire_defaults(65536u64)
     wire.n_pool = 4194304u64
-    runner.PlaceConfig(backing: Disk(dir), sizes: store.Overrides(resident_limit: Some(1048576u64), journal_limit: None, checkpoint_bytes: Some(4194304u64), pack_bytes: Some(512u64), group_bytes: Some(1048576u64), group_commits: Some(2u32), lock_wait_ms: None, cache_bytes: None, writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None, limits: None), selection: Current(0u64), place: code.describe(place), n_place: N_PLACE, on_migrate: None, schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(), n_publisher: 1048576u64, listen: Tcp(listen), net: net, tasks: tasks, clock: clock, random: random, stop: stop, wire: Some(ingress.binding()), grants: Some(ingress.bind_grants()), triggers: None, idle: None)
+    runner.PlaceConfig(backing: Disk(dir), sizes: store.Overrides(resident_limit: Some(1048576u64),
+        journal_limit: None, checkpoint_bytes: Some(4194304u64), pack_bytes: Some(512u64),
+        group_bytes: Some(1048576u64), group_commits: Some(2u32), lock_wait_ms: None,
+        cache_bytes: None, writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None,
+        readers: None, limits: None), selection: Current(0u64), place: code.describe(place),
+        n_place: N_PLACE, on_migrate: None, schema: code.describe(schema), session: wire,
+        max_sessions: 1u64, proxies: list.new(), n_publisher: 1048576u64, listen: Tcp(listen),
+        net: net, tasks: tasks, clock: clock, random: random, stop: stop, wire: Some(
+        ingress.binding()), grants: Some(ingress.bind_grants()), triggers: None, idle: None)
 }
 
-fn try_start_managed[G: send, S: send](tasks: Tasks, take settings: runner.PlaceConfig[G, Hd, S], stop_pending: bool, allowance: u64) -> Result[(Task[Result[runner.Ended, runner.StartError]], Sender[()], Receiver[runner.Phase], Latest[runner.Status]), runner.StartError] waits {
+fn try_start_managed[G: send, S: send](tasks: Tasks, take settings: runner.PlaceConfig[G, Hd, S],
+    stop_pending: bool, allowance: u64) -> Result[(Task[Result[runner.Ended, runner.StartError]],
+    Sender[()], Receiver[runner.Phase], Latest[runner.Status]), runner.StartError] waits {
     let (stop_to, stop_from): (Sender[()], Receiver[()]) = channel.new(1u64)
     if stop_pending {
         result.unwrap(channel.send(stop_to, ()))
     }
-    let (handoff, phase_rx): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) = channel.new(1u64)
+    let (handoff, phase_rx): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
+        channel.new(1u64)
     let status = result.unwrap(runner.status_root())
-    let request = ManagedRun(settings: take settings, stop: take stop_from, status: latest.handle(status), watch: take handoff)
-    let run: fn(take ManagedRun[G, S]) -> Result[runner.Ended, runner.StartError] waits = run_managed
+    let request = ManagedRun(settings: take settings, stop: take stop_from, status: latest.handle(
+        status), watch: take handoff)
+    let run: fn(take ManagedRun[G, S]) -> Result[runner.Ended, runner.StartError] waits =
+        run_managed
     let running = task.try_spawn(tasks, bytes allowance, take request, run) ?=> |(cap, _)| Full(cap)
     match channel.receive(phase_rx) {
         Ok(take phases) => Ok((take running, take stop_to, take phases, take status)),
@@ -44,10 +60,13 @@ fn managed_budget[G: send, S: send](settings: runner.PlaceConfig[G, Hd, S]) -> (
     // Operate includes the head, serving and supervisor. Its keep is PLACE_KEEP and the
     // Template operate registers in its own task, bounded by n_place.
     let share = store.planned_bytes(plan)
-    (result.unwrap(runner.operate_bytes(settings)) + runner.PLACE_KEEP + settings.n_place + share, share)
+    (result.unwrap(runner.operate_bytes(settings)) + runner.PLACE_KEEP + settings.n_place + share,
+        share)
 }
 
-fn start_managed[G: send, S: send](tasks: Tasks, take settings: runner.PlaceConfig[G, Hd, S], stop_pending: bool) -> (Task[Result[runner.Ended, runner.StartError]], Sender[()], Receiver[runner.Phase], Latest[runner.Status]) waits {
+fn start_managed[G: send, S: send](tasks: Tasks, take settings: runner.PlaceConfig[G, Hd, S],
+    stop_pending: bool) -> (Task[Result[runner.Ended, runner.StartError]], Sender[()], Receiver[
+    runner.Phase], Latest[runner.Status]) waits {
     let (allowance, _) = managed_budget(settings)
     match try_start_managed(tasks, take settings, stop_pending, allowance) {
         Ok(take started) => take started,
@@ -56,7 +75,8 @@ fn start_managed[G: send, S: send](tasks: Tasks, take settings: runner.PlaceConf
 }
 
 @test
-fn test_stop_unstarted(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), ()] waits {
+fn test_stop_unstarted(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[
+    (), ()] waits {
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let listen = Addr(ip: V4(0x7f000001u32), port: 0u16)

@@ -14,7 +14,8 @@ type SharedView {
     live: u64
 }
 
-fn subscription_key[G: send, H: shareable + inert + send](r: Registry[G, H], input: SubscriptionInput) -> Result[ViewKey, Outcome] {
+fn subscription_key[G: send, H: shareable + inert + send](r: Registry[G, H],
+    input: SubscriptionInput) -> Result[ViewKey, Outcome] {
     let Some(Query(_, _, entry_query)) = registered_adapter(r, input.key) else {
         return Error(Refused(NoEntry))
     }
@@ -36,14 +37,16 @@ fn shared_view_serial(views: Map[ViewKey, u64], key: ViewKey) -> Option[u64] {
     }
 }
 
-fn index_view(mut subs: Subscriptions, take image: Option[Arc[Viewed]], take failed_reads: List[store.Read]) -> Result[u64, Capacity] {
+fn index_view(mut subs: Subscriptions, take image: Option[Arc[Viewed]], take failed_reads: List[
+    store.Read]) -> Result[u64, Capacity] {
     subs.serial += 1u64
     let serial = subs.serial
     let (take nodes, take keys) = match image {
         Some(current) => stage_routes(serial, Some(current.covers), clone(current.reads))?,
         None => stage_routes(serial, None, take failed_reads)?,
     }
-    map.insert(mut subs.indexed, serial, SharedView(key: None, image: take image, routes: take keys, subscribers: map.new(), live: 0u64))
+    map.insert(mut subs.indexed, serial, SharedView(key: None, image: take image, routes: take keys,
+        subscribers: map.new(), live: 0u64))
     install_routes(mut subs.root, take nodes)
     Ok(serial)
 }
@@ -97,7 +100,8 @@ fn remove_live(mut subs: Subscriptions, serial: u64) {
     }
 }
 
-fn remove_live_routes(mut indexed: Map[u64, SharedView], mut root: Option[Box[Route]], serial: u64) -> Option[Option[ViewKey]] {
+fn remove_live_routes(mut indexed: Map[u64, SharedView], mut root: Option[Box[Route]],
+    serial: u64) -> Option[Option[ViewKey]] {
     map.update(mut indexed, serial, scoped fn(mut current: SharedView) -> Option[ViewKey] {
         current.live -= 1u64
         if current.live != 0u64 {
@@ -118,7 +122,8 @@ type ViewAdmission {
     charge: u64
 }
 
-fn view_admit(subs: Subscriptions, id: SubId, size: u64, routes: Result[u64, Capacity]) -> Result[ViewAdmission, Capacity] {
+fn view_admit(subs: Subscriptions, id: SubId, size: u64, routes: Result[u64, Capacity]) -> Result[
+    ViewAdmission, Capacity] {
     let serial = routes?
     let entry = option.unwrap(sub_at(subs, id.who, id.sub))
     let charge = subscription_charge(subs, id.who, id.sub, entry.input, size)?
@@ -127,7 +132,8 @@ fn view_admit(subs: Subscriptions, id: SubId, size: u64, routes: Result[u64, Cap
 
 fn move_subscription(mut subs: Subscriptions, id: SubId, routes: u64, charge: u64, live: bool) {
     join_view(mut subs, routes, id, live)
-    let previous = map.update(mut subs.by_session, id.who, scoped fn(mut group: Map[u32, Sub]) -> u64 {
+    let previous = map.update(mut subs.by_session, id.who, scoped fn(mut group: Map[u32, Sub]) ->
+        u64 {
         option.unwrap(map.update(mut group, id.sub, scoped fn(mut selected: Sub) -> u64 {
             selected.live = live
             selected.charge = charge
@@ -143,7 +149,8 @@ fn move_subscription(mut subs: Subscriptions, id: SubId, routes: u64, charge: u6
 fn view_charge(image: Viewed) -> u64 {
     let mut charge = wire_round(list.len(image.value))
     for span in image.covers {
-        charge = int.saturating_add(charge, 32u64 + wire_round(list.len(span.low)) + wire_round(list.len(span.high)))
+        charge = int.saturating_add(charge, 32u64 + wire_round(list.len(span.low)) + wire_round(
+            list.len(span.high)))
     }
     int.saturating_add(charge, read_charge(image.reads))
 }
@@ -160,7 +167,8 @@ fn read_charge(reads: List[store.Read]) -> u64 {
     charge
 }
 
-fn subscription_charge(subs: Subscriptions, who: u64, sub: u32, input: SubscriptionInput, size: u64) -> Result[u64, Capacity] {
+fn subscription_charge(subs: Subscriptions, who: u64, sub: u32, input: SubscriptionInput,
+    size: u64) -> Result[u64, Capacity] {
     let Some(lease) = view input.room else {
         return Ok(0u64)
     }
@@ -181,7 +189,8 @@ fn subscription_charge(subs: Subscriptions, who: u64, sub: u32, input: Subscript
     Ok(requested)
 }
 
-fn view_image_rows[G: send, H: shareable + inert + send](b: Board[G, H], key: Bytes, image: Viewed, rows: Log[Row]) -> Result[(), Queried] waits {
+fn view_image_rows[G: send, H: shareable + inert + send](b: Board[G, H], key: Bytes, image: Viewed,
+    rows: Log[Row]) -> Result[(), Queried] waits {
     let Some(Query(allowance, steps, registered)) = registered_adapter(b.r, key) else {
         return Error(Stopped(Refused(NoEntry)))
     }
@@ -216,19 +225,22 @@ fn slot_payload_size(value_len: u64, projected: List[Row]) -> u64 {
     let mut wanted = value_len
     for row in projected {
         // Slot u16, key length u32, and Option tag u32 precede the key and optional value.
-        wanted = int.saturating_add(wanted, 10u64 + list.len(row.key) + wire_optional_bytes(row.value))
+        wanted = int.saturating_add(wanted, 10u64 + list.len(row.key) + wire_optional_bytes(
+            row.value))
     }
     wanted
 }
 
-fn repair_entry[G: send, H: shareable + inert + send](mut b: Board[G, H], who: u64, sub: u32, at: u64) -> Owe waits {
+fn repair_entry[G: send, H: shareable + inert + send](mut b: Board[G, H], who: u64, sub: u32,
+    at: u64) -> Owe waits {
     let mut owes: List[Owe] = list.new()
     let _ = owe(mut owes, who, at)
     let rows = match row_log() {
         Ok(take output) => take output,
         Error(problem) => {
             if let Some(entry) = sub_at(b.subs, who, sub) {
-                append_terminal(mut owes[0u64], sub, entry.generation, Refused(Budget(capacity_room(problem))))
+                append_terminal(mut owes[0u64], sub, entry.generation, Refused(Budget(capacity_room(
+                    problem))))
             }
             end_entry(mut b.subs, who, sub)
             return list.remove(mut owes, 0u64)
@@ -264,11 +276,14 @@ fn repair_entry[G: send, H: shareable + inert + send](mut b: Board[G, H], who: u
                         list.push(mut content.complete, sub)
                     }
                 },
-                Error(problem) => end_round_sub(mut b.subs, mut owes[0u64], id, generation, Refused(Budget(capacity_room(problem)))),
+                Error(problem) => end_round_sub(mut b.subs, mut owes[0u64], id, generation, Refused(
+                    Budget(capacity_room(problem)))),
             }
         },
-        Error(Stopped(take why)) => end_round_sub(mut b.subs, mut owes[0u64], id, generation, take why),
-        Error(Faulted(take why, _)) => end_round_sub(mut b.subs, mut owes[0u64], id, generation, take why),
+        Error(Stopped(take why)) => end_round_sub(mut b.subs, mut owes[0u64], id, generation,
+            take why),
+        Error(Faulted(take why, _)) => end_round_sub(mut b.subs, mut owes[0u64], id, generation,
+            take why),
         Error(Lost(problem, _)) => {
             reset_session(mut b.subs, mut owes, who, at)
             if let Reset(mut reset) = owes[0u64].body {

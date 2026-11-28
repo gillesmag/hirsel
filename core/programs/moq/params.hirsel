@@ -5,7 +5,9 @@
 pub type Direction: key = Ascending | Descending
 
 /// The Location Filter (moqt-23 §9.19.9, Table 6); an end group is decoded to its absolute id.
-pub type Filter: key = NoFilter | RelativeStart(groups: u64) | AbsoluteStart(start: Location) | GroupEnd(start: Location, end_group: u64) | AbsoluteRange(start: Location, end: Location) | NextObject
+pub type Filter: key = NoFilter | RelativeStart(groups: u64) | AbsoluteStart(start: Location)
+    | GroupEnd(start: Location, end_group: u64) | AbsoluteRange(start: Location, end: Location)
+    | NextObject
 
 pub type RangeKind: key = SubgroupIds | ObjectIds | Priorities | ObjectProperties | TrackProperties
 
@@ -17,9 +19,14 @@ pub type IdRange: key {
 
 /// A range filter parameter (moqt-23 §8.6). `Removed` is its zero-length form. `property` is
 /// the even Property Type for the two property filters and 0 for the others.
-pub type FilterRanges: key = Removed(kind: RangeKind) | Ranges(kind: RangeKind, set: u8, property: u64, ranges: List[IdRange])
+pub type FilterRanges: key = Removed(kind: RangeKind) | Ranges(kind: RangeKind, set: u8,
+    property: u64, ranges: List[IdRange])
 
-pub type Param: key = ObjectDeliveryTimeout(u64) | AuthorizationToken(Token) | RendezvousTimeout(u64) | SubgroupDeliveryTimeout(u64) | Expires(u64) | LargestObject(Location) | FillTimeout(u64) | Paused(bool) | SubscriberPriority(u8) | LocationFilter(Filter) | GroupOrder(Direction) | FillParameters(List[Param]) | RangeFilter(FilterRanges) | NewGroupRequest(u64) | TrackNamespacePrefix(Namespace) | IncludeProperties(bool) | SubscribeTracksId(u64)
+pub type Param: key = ObjectDeliveryTimeout(u64) | AuthorizationToken(Token) | RendezvousTimeout(
+    u64) | SubgroupDeliveryTimeout(u64) | Expires(u64) | LargestObject(Location) | FillTimeout(u64)
+    | Paused(bool) | SubscriberPriority(u8) | LocationFilter(Filter) | GroupOrder(Direction)
+    | FillParameters(List[Param]) | RangeFilter(FilterRanges) | NewGroupRequest(u64)
+    | TrackNamespacePrefix(Namespace) | IncludeProperties(bool) | SubscribeTracksId(u64)
 
 const OBJECT_DELIVERY_TIMEOUT: u64 = 0x02
 
@@ -68,25 +75,32 @@ const SUBSCRIBE_TRACKS_ID: u64 = 0x36
 // request kinds they answer; which kind a stream carries is session state (MS2).
 const OBJECT_FILTERS: u64 = (1 << 0x25) | (1 << 0x26) | (1 << 0x27) | (1 << 0x28)
 
-pub const SUBSCRIBE_PARAMS: u64 = (1 << 0x02) | (1 << 0x03) | (1 << 0x04) | (1 << 0x06) | (1 << 0x11) | (1 << 0x20) | (1 << 0x21) | (1 << 0x22) | (1 << 0x23) | OBJECT_FILTERS | (1 << 0x32) | (1 << 0x35)
+pub const SUBSCRIBE_PARAMS: u64 = (1 << 0x02) | (1 << 0x03) | (1 << 0x04) | (1 << 0x06) | (1 <<
+    0x11) | (1 << 0x20) | (1 << 0x21) | (1 << 0x22) | (1 << 0x23) | OBJECT_FILTERS | (1 << 0x32) |
+    (1 << 0x35)
 
 pub const SUBSCRIBE_OK_PARAMS: u64 = (1 << 0x08) | (1 << 0x09)
 
-pub const PUBLISH_PARAMS: u64 = (1 << 0x02) | (1 << 0x03) | (1 << 0x06) | (1 << 0x08) | (1 << 0x09) | (1 << 0x11) | (1 << 0x20) | (1 << 0x21) | (1 << 0x22) | (1 << 0x23) | (1 << 0x36)
+pub const PUBLISH_PARAMS: u64 = (1 << 0x02) | (1 << 0x03) | (1 << 0x06) | (1 << 0x08) | (1 <<
+    0x09) | (1 << 0x11) | (1 << 0x20) | (1 << 0x21) | (1 << 0x22) | (1 << 0x23) | (1 << 0x36)
 
 pub const PUBLISH_STATE_NOTIFY_PARAMS: u64 = (1 << 0x09) | (1 << 0x11) | (1 << 0x21)
 
-pub const FETCH_PARAMS: u64 = (1 << 0x03) | (1 << 0x0a) | (1 << 0x20) | (1 << 0x21) | (1 << 0x22) | OBJECT_FILTERS | (1 << 0x35)
+pub const FETCH_PARAMS: u64 = (1 << 0x03) | (1 << 0x0a) | (1 << 0x20) | (1 << 0x21) | (1 << 0x22) |
+    OBJECT_FILTERS | (1 << 0x35)
 
 pub const TRACK_STATUS_PARAMS: u64 = (1 << 0x03) | (1 << 0x35)
 
 pub const NAMESPACE_REQUEST_PARAMS: u64 = 1 << 0x03
 
-pub const SUBSCRIBE_TRACKS_PARAMS: u64 = (1 << 0x02) | (1 << 0x03) | (1 << 0x06) | (1 << 0x11) | (1 << 0x20) | (1 << 0x21) | (1 << 0x22) | (1 << 0x23) | OBJECT_FILTERS | (1 << 0x29) | (1 << 0x35)
+pub const SUBSCRIBE_TRACKS_PARAMS: u64 = (1 << 0x02) | (1 << 0x03) | (1 << 0x06) | (1 << 0x11) |
+    (1 << 0x20) | (1 << 0x21) | (1 << 0x22) | (1 << 0x23) | OBJECT_FILTERS | (1 << 0x29) | (1 <<
+    0x35)
 
 pub const NAMESPACE_PARAMS: u64 = 0
 
-pub const REQUEST_UPDATE_PARAMS: u64 = (1 << 0x02) | (1 << 0x03) | (1 << 0x06) | (1 << 0x11) | (1 << 0x20) | (1 << 0x21) | (1 << 0x23) | OBJECT_FILTERS | (1 << 0x29) | (1 << 0x32) | (1 << 0x34)
+pub const REQUEST_UPDATE_PARAMS: u64 = (1 << 0x02) | (1 << 0x03) | (1 << 0x06) | (1 << 0x11) | (1 <<
+    0x20) | (1 << 0x21) | (1 << 0x23) | OBJECT_FILTERS | (1 << 0x29) | (1 << 0x32) | (1 << 0x34)
 
 pub const REQUEST_OK_PARAMS: u64 = (1 << 0x08) | (1 << 0x09)
 

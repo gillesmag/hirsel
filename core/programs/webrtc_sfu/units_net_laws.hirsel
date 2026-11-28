@@ -83,7 +83,8 @@ fn hall_at(net: Net, clock: Clock, seed: u64, a0: Addr, a1: Addr, a2: Addr) -> H
     list.push(mut addrs, b0)
     list.push(mut addrs, b1)
     list.push(mut addrs, b2)
-    Hall(w: take w, s0: take s0, s1: take s1, s2: take s2, addrs: take addrs, clock: clock, net: net, peers: list.new(), seen: list.new(), calling: 0, answer: None, after: false)
+    Hall(w: take w, s0: take s0, s1: take s1, s2: take s2, addrs: take addrs, clock: clock,
+        net: net, peers: list.new(), seen: list.new(), calling: 0, answer: None, after: false)
 }
 
 // A browser offer: a sending video section `a` (VP8 96, RTX 97, TWCC on 3), and
@@ -95,7 +96,8 @@ fn unit_offer(recvs: u64, pt: Bytes, rtx: Bytes, mid_id: Bytes, twcc_id: Bytes) 
         minimal_head(b" a c")
     }
     list.append(mut b, minimal_video(b"96 97", b"a", true))
-    list.append(mut b, b"a=sendonly\na=rtpmap:96 VP8/90000\na=rtpmap:97 rtx/90000\na=fmtp:97 apt=96\na=rtcp-fb:96 nack\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\n")
+    list.append(mut b,
+        b"a=sendonly\na=rtpmap:96 VP8/90000\na=rtpmap:97 rtx/90000\na=fmtp:97 apt=96\na=rtcp-fb:96 nack\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\n")
     recv_section(mut b, b"c", pt, rtx, mid_id, twcc_id)
     if recvs == 2 {
         recv_section(mut b, b"d", pt, rtx, mid_id, twcc_id)
@@ -172,7 +174,8 @@ fn harvest(mut h: Hall, k: u16) {
     }
     for take sent in tap {
         let units.Sent(to: to, tag: _, data: take d) = take sent
-        let mut s = Seen(unit: k, to: to, kind: kind_of(d), ssrc: 0, seq: 0, pt: 0, mark: 0, n: 0, after: h.after, at: host.mono_ns(h.clock), txn: 0, pkt: list.new())
+        let mut s = Seen(unit: k, to: to, kind: kind_of(d), ssrc: 0, seq: 0, pt: 0, mark: 0, n: 0,
+            after: h.after, at: host.mono_ns(h.clock), txn: 0, pkt: list.new())
         if s.kind == KIND_STUN && list.len(d) >= 20 {
             s.txn = list.word_be(d, 12)
         }
@@ -261,10 +264,12 @@ fn call(mut h: Hall, take c: router.Change) -> Result[router.Answer, router.Rout
 /// A browser joining on unit `k`: its session opened there with ICE ufrag `ufrag`,
 /// its socket bound at `at`, then `Admit` through the control order. It answers the
 /// browser's index and the admission's answer.
-fn join_unit(mut h: Hall, k: u16, seed: u64, offer: Bytes, g: peer.Gen, at: Addr, ufrag: Bytes, mark: u8) -> (u64, Result[router.Answer, router.RouterError]) waits {
+fn join_unit(mut h: Hall, k: u16, seed: u64, offer: Bytes, g: peer.Gen, at: Addr, ufrag: Bytes,
+    mark: u8) -> (u64, Result[router.Answer, router.RouterError]) waits {
     let who = peer.Participant(gen: g, room: room_id())
     let (take sock, local_at) = result.unwrap(host.udp_bind(h.net, at, SOCK))
-    let Rig(p: take p, c: _, cs: take cs, out: _) = established_as(seed, offer, who, local_at, 64, ufrag)
+    let Rig(p: take p, c: _, cs: take cs, out: _) = established_as(seed, offer, who, local_at, 64,
+        ufrag)
     if k == 0 {
         result.unwrap(units.park(mut h.w.u0, take p))
     } else if k == 1 {
@@ -276,7 +281,8 @@ fn join_unit(mut h: Hall, k: u16, seed: u64, offer: Bytes, g: peer.Gen, at: Addr
     let index = list.len(h.peers)
     let small: u32 = int.narrow(id)
     let small_seq: u16 = int.narrow(id)
-    list.push(mut h.peers, Peer(c: Client(who: g, at: local_at, cs: take cs), sock: take sock, home: h.addrs[k], ssrc: 0x51000000 + small, seq: 1000 * small_seq, mark: mark))
+    list.push(mut h.peers, Peer(c: Client(who: g, at: local_at, cs: take cs), sock: take sock,
+        home: h.addrs[k], ssrc: 0x51000000 + small, seq: 1000 * small_seq, mark: mark))
     let a = call(mut h, Admit(who: who, home: k))
     (index, a)
 }
@@ -306,8 +312,10 @@ fn check_from(mut h: Hall, i: u64, ufrag: Bytes, txn: u64) waits {
     list.fill(mut pkt, 576, 0)
     let mut scratch: Bytes = list.with_capacity(576)
     list.fill(mut scratch, 576, 0)
-    let check = stun_ice.Check(role: stun_ice.IceRole(role: Controlling, tie: 7), priority: 0x6e0001ff, nominate: false)
-    let k = result.unwrap(stun_ice.binding_request(stun_ice.Transaction(high: 9, low: txn), username(ufrag), Some(check), Sha1, true, server_pwd(), mut pkt, mut scratch))
+    let check = stun_ice.Check(role: stun_ice.IceRole(role: Controlling, tie: 7),
+        priority: 0x6e0001ff, nominate: false)
+    let k = result.unwrap(stun_ice.binding_request(stun_ice.Transaction(high: 9, low: txn),
+        username(ufrag), Some(check), Sha1, true, server_pwd(), mut pkt, mut scratch))
     send_from(mut h, i, list.slice(pkt, 0, k))
 }
 
@@ -410,9 +418,11 @@ fn sim_net_with(tasks: Tasks, seed: u64, loss_ppm: u64, delay_ns: u64) -> (Net, 
     let (network, take port) = provide.net(bytes 1048576)
     let (take driver, clock) = std.sim.world.new(seed, 0, 0)
     let mut config = std.sim.udp.defaults()
-    config.loss = std.sim.udp.Loss(good_to_bad: 0, bad_to_good: 0, good_loss: loss_ppm, bad_loss: loss_ppm)
+    config.loss = std.sim.udp.Loss(good_to_bad: 0, bad_to_good: 0, good_loss: loss_ppm,
+        bad_loss: loss_ppm)
     config.delay_ns = delay_ns
-    let server = std.sim.udp.Server(config: config, plan: std.sim.world.plan(seed), world: take driver, clock, tasks, port: take port, captures: list.new())
+    let server = std.sim.udp.Server(config: config, plan: std.sim.world.plan(seed),
+        world: take driver, clock, tasks, port: take port, captures: list.new())
     let served = task.spawn(tasks, bytes 8388608, take server, std.sim.udp.serve)
     (network, clock, take served)
 }

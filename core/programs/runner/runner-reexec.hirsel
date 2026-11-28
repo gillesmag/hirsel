@@ -9,7 +9,8 @@ fn code_bytes(n: u64, s: u64, replay_identity: Bytes) -> Result[Bytes, Capacity]
     Ok(take raw)
 }
 
-fn record_request(take key: Bytes, q: Request, revision: Option[Bytes], n: u64, s: u64, replay_identity: Bytes) -> Result[store.CallRecord, store.Error] {
+fn record_request(take key: Bytes, q: Request, revision: Option[Bytes], n: u64, s: u64,
+    replay_identity: Bytes) -> Result[store.CallRecord, store.Error] {
     let rev = match revision {
         Some(bytes_in) => Some(copy_bytes(bytes_in)?),
         None => None
@@ -19,19 +20,28 @@ fn record_request(take key: Bytes, q: Request, revision: Option[Bytes], n: u64, 
         Error(problem) => return Error(Full(Allocation(problem))),
     }
     let stream = store.StreamKey(caller: clone(q.caller), id: q.stream_id)
-    Ok(store.CallRecord(key: take key, args: copy_bytes(q.arg)?, stream: take stream, revision: take rev, code: take code))
+    Ok(store.CallRecord(key: take key, args: copy_bytes(q.arg)?, stream: take stream,
+        revision: take rev, code: take code))
 }
 
 // Re-execute a recorded transact against its original base without publishing writes.
-pub fn reexecute[G: send, H: shareable + inert + send](db: store.Db, branch: store.Branch, version: u64, mode: ReplayMode, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64, on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]]) -> Result[store.Verdict, OpenError] waits {
+pub fn reexecute[G: send, H: shareable + inert + send](db: store.Db, branch: store.Branch,
+    version: u64, mode: ReplayMode, place: StaticFn[fn(mut Registry[G, H]) -> Result[(),
+    RegisterError]], n_place: u64, on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(),
+    store.Error] waits]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]]) ->
+    Result[store.Verdict, OpenError] waits {
     let identity: Option[Bytes] = match mode {
-        RecordedCode => Some(activation_identity(code.identity(place), on_migrate, code.identity(schema))?),
+        RecordedCode => Some(activation_identity(code.identity(place), on_migrate, code.identity(
+            schema))?),
         Candidate => None,
     }
     reexecute_at(db, branch, version, identity, place, n_place, schema)
 }
 
-fn reexecute_at[G: send, H: shareable + inert + send](db: store.Db, branch: store.Branch, version: u64, identity: Option[Bytes], place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64, schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]]) -> Result[store.Verdict, OpenError] waits {
+fn reexecute_at[G: send, H: shareable + inert + send](db: store.Db, branch: store.Branch,
+    version: u64, identity: Option[Bytes], place: StaticFn[fn(mut Registry[G, H]) -> Result[(),
+    RegisterError]], n_place: u64, schema: StaticFn[fn(mut store.Declare) -> Result[H,
+    store.Error]]) -> Result[store.Verdict, OpenError] waits {
     let loaded = store.prepare_reexecute(db, branch, version) ?=> Store
     let source = match take loaded {
         Ok(take prepared) => take prepared,
@@ -40,16 +50,19 @@ fn reexecute_at[G: send, H: shareable + inert + send](db: store.Db, branch: stor
     let recorded_entry = store.replay_record(source)
     let recorded_code = view recorded_entry.record.code
     if let Some(expected_identity) = identity {
-        if list.len(expected_identity) == 0u64 || list.len(recorded_code) != 16u64 + list.len(expected_identity) || !list.starts_with_at(recorded_code, 16u64, expected_identity) {
+        if list.len(expected_identity) == 0u64 || list.len(recorded_code) != 16u64 + list.len(
+            expected_identity) || !list.starts_with_at(recorded_code, 16u64, expected_identity) {
             return Ok(Unknown(RevisionUnknown))
         }
     }
     let registered = placed(place, n_place) ?=> Place
-    let Some(Transact(n, s, _, check, go)) = registered_adapter(registered, recorded_entry.record.key) else {
+    let Some(Transact(n, s, _, check, go)) = registered_adapter(registered,
+        recorded_entry.record.key) else {
         return Ok(Unknown(NoEntry))
     }
     if let Some(expected_identity) = identity {
-        let expected = code_bytes(n, s, expected_identity) ?=> |problem| Store(Full(Allocation(problem)))
+        let expected = code_bytes(n, s, expected_identity) ?=> |problem| Store(Full(Allocation(
+            problem)))
         if expected != recorded_code {
             return Ok(Unknown(RevisionUnknown))
         }
@@ -79,11 +92,13 @@ fn replay_fault(stop: store.Stop) -> Result[Bytes, store.Error] {
     encode_runner_reply(failed_stop(stop)?)
 }
 
-fn operate_tapes_check[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S], take options: store.Options, n_place: u64) -> Result[Ended, StartError] waits {
+fn operate_tapes_check[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
+    take options: store.Options, n_place: u64) -> Result[Ended, StartError] waits {
     // The driver checked both images' entry revisions and compiler backends.
     // The writer's digest binds individual CALL records to these callbacks.
     let writer = launch_bytes(LaunchBytes(field: 27u64, size: 32u64))
-    let identity = activation_identity_for(take writer, code.identity(p.place), p.on_migrate, code.identity(p.schema)) ?=> Open
+    let identity = activation_identity_for(take writer, code.identity(p.place), p.on_migrate,
+        code.identity(p.schema)) ?=> Open
     let db = open_operator_store(p, take options, n_place)?
     let checked = check_tape_window(db, identity, p.place, n_place, p.schema)
     close_store(take db) ?=> Open
@@ -94,7 +109,10 @@ fn operate_tapes_check[G: send, H: shareable + inert + send, S: send](p: PlaceCo
     Ok(Unstarted)
 }
 
-fn check_tape_window[G: send, H: shareable + inert + send](db: store.Db, identity: Bytes, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64, schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]]) -> Result[u64, StartError] waits {
+fn check_tape_window[G: send, H: shareable + inert + send](db: store.Db, identity: Bytes,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64,
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]]) -> Result[u64,
+    StartError] waits {
     let branch = store.main_branch(db)
     let after = store.retained_main_after(db)
     let through = store.version(store.snapshot(db))
@@ -134,7 +152,8 @@ fn check_tape_window[G: send, H: shareable + inert + send](db: store.Db, identit
     string.push_u64(mut summary, after)
     string.push(mut summary, ",\"through\":")
     string.push_u64(mut summary, through)
-    for name in["same", "different", "no_entry", "args_unresolved", "state_gone", "revision_unknown", "not_recorded", "effects", "admission_refused", "residency"] {
+    for name in["same", "different", "no_entry", "args_unresolved", "state_gone",
+        "revision_unknown", "not_recorded", "effects", "admission_refused", "residency"] {
         string.push(mut summary, ",\"")
         string.push(mut summary, name)
         string.push(mut summary, "\":")
@@ -165,7 +184,8 @@ fn tapes_emit(line: String) -> Result[(), StartError] {
 // before any request bytes reach the exporter.
 pub type WitnessError = IneligibleWitness | Unavailable(store.UnknownReason) | Open(OpenError)
 
-fn eligible_claim[G: send, H: shareable + inert + send](db: store.Db, registered: Registry[G, H], source: store.ReplaySource, record: store.Recorded) -> Result[(), WitnessError] {
+fn eligible_claim[G: send, H: shareable + inert + send](db: store.Db, registered: Registry[G, H],
+    source: store.ReplaySource, record: store.Recorded) -> Result[(), WitnessError] {
     let Some(key) = view record.claim else {
         return Error(IneligibleWitness)
     }
@@ -207,31 +227,42 @@ pub opaque type ReplayEntry[G: send, H: shareable + inert + send] {
     n_place: u64
 }
 
-pub fn replay_entry[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]], on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]], n_place: u64) -> ReplayEntry[G, H] {
+pub fn replay_entry[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) ->
+    Result[(), RegisterError]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]],
+    n_place: u64) -> ReplayEntry[G, H] {
     ReplayEntry(place, schema, on_migrate, n_place)
 }
 
-pub fn capture_recorded_claim[G: send, H: shareable + inert + send](db: store.Db, version: u64, entry: ReplayEntry[G, H]) -> Result[store.Witness, WitnessError] waits {
-    let identity = activation_identity(code.identity(entry.place), entry.on_migrate, code.identity(entry.schema)) ?=> Open
+pub fn capture_recorded_claim[G: send, H: shareable + inert + send](db: store.Db, version: u64,
+    entry: ReplayEntry[G, H]) -> Result[store.Witness, WitnessError] waits {
+    let identity = activation_identity(code.identity(entry.place), entry.on_migrate, code.identity(
+        entry.schema)) ?=> Open
     capture_recorded_claim_at(db, version, entry.place, entry.n_place, identity, entry.schema)
 }
 
-pub fn export_recorded_claim[G: send, H: shareable + inert + send](db: store.Db, version: u64, entry: ReplayEntry[G, H]) -> Result[Bytes, WitnessError] waits {
+pub fn export_recorded_claim[G: send, H: shareable + inert + send](db: store.Db, version: u64,
+    entry: ReplayEntry[G, H]) -> Result[Bytes, WitnessError] waits {
     let witness = capture_recorded_claim(db, version, entry)?
     Ok(store.encode_witness(witness) ?=> |take problem| Open(Store(take problem)))
 }
 
-fn capture_recorded_claim_at[G: send, H: shareable + inert + send](db: store.Db, version: u64, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64, identity: Bytes, schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]]) -> Result[store.Witness, WitnessError] waits {
+fn capture_recorded_claim_at[G: send, H: shareable + inert + send](db: store.Db, version: u64,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64,
+    identity: Bytes, schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]]) -> Result[
+    store.Witness, WitnessError] waits {
     let loaded = store.prepare_reexecute_claim(db, version) ?=> |take e| Open(Store(take e))
     let source = (take loaded) ?=> Unavailable
     let registered = placed(place, n_place) ?=> |take e| Open(Place(take e))
     let recorded = store.replay_record(source)
     eligible_claim(db, registered, source, recorded)?
-    let Some(Transact(n, s, revision, check, go)) = registered_adapter(registered, recorded.record.key) else {
+    let Some(Transact(n, s, revision, check, go)) = registered_adapter(registered,
+        recorded.record.key) else {
         return Error(Unavailable(NoEntry))
     }
     let expected = code_bytes(n, s, identity) ?=> |e| Open(Store(Full(Allocation(e))))
-    if list.len(identity) != 32 || none(revision) || revision != recorded.record.revision || expected != recorded.record.code {
+    if list.len(identity) != 32 || none(revision) || revision != recorded.record.revision ||
+        expected != recorded.record.code {
         return Error(Unavailable(RevisionUnknown))
     }
     if let Some(Malformed(_)) = check(recorded.record.args) {
@@ -241,29 +272,37 @@ fn capture_recorded_claim_at[G: send, H: shareable + inert + send](db: store.Db,
     let handles = (code.callable(schema))(mut declared) ?=> |take e| Open(Store(take e))
     let plan = store.Plan(n_e: n, s_e: s, reply_max: MAX_RETURNED_BYTES + 8)
     let body = (go.replay)(handles, recorded.record.stream.caller, recorded.record.args)
-    match store.capture_witness_with(db, source, take declared, plan, body) ?=> |take e| Open(Store(take e)) {
+    match store.capture_witness_with(db, source, take declared, plan, body) ?=> |take e| Open(Store(
+        take e)) {
         Some(take witness) => Ok(take witness),
         None => Error(Unavailable(StateGone)),
     }
 }
 
-pub fn replay_detached[G: send, H: shareable + inert + send](witness: store.Witness, mode: ReplayMode, entry: ReplayEntry[G, H]) -> Result[store.SliceVerdict, WitnessError] {
+pub fn replay_detached[G: send, H: shareable + inert + send](witness: store.Witness,
+    mode: ReplayMode, entry: ReplayEntry[G, H]) -> Result[store.SliceVerdict, WitnessError] {
     let identity = match mode {
-        RecordedCode => Some(activation_identity(code.identity(entry.place), entry.on_migrate, code.identity(entry.schema)) ?=> Open),
+        RecordedCode => Some(activation_identity(code.identity(entry.place), entry.on_migrate,
+            code.identity(entry.schema)) ?=> Open),
         Candidate => None,
     }
     replay_detached_at(witness, identity, entry.place, entry.n_place, entry.schema)
 }
 
-fn replay_detached_at[G: send, H: shareable + inert + send](witness: store.Witness, identity: Option[Bytes], place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64, schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]]) -> Result[store.SliceVerdict, WitnessError] {
+fn replay_detached_at[G: send, H: shareable + inert + send](witness: store.Witness,
+    identity: Option[Bytes], place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    n_place: u64, schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]]) -> Result[
+    store.SliceVerdict, WitnessError] {
     let registered = placed(place, n_place) ?=> |take e| Open(Place(take e))
     let recorded = store.witness_record(witness)
-    let Some(Transact(n, s, revision, check, go)) = registered_adapter(registered, recorded.record.key) else {
+    let Some(Transact(n, s, revision, check, go)) = registered_adapter(registered,
+        recorded.record.key) else {
         return Error(Unavailable(NoEntry))
     }
     if let Some(selected) = identity {
         let expected = code_bytes(n, s, selected) ?=> |e| Open(Store(Full(Allocation(e))))
-        if list.len(selected) != 32 || none(revision) || revision != recorded.record.revision || expected != recorded.record.code {
+        if list.len(selected) != 32 || none(revision) || revision != recorded.record.revision ||
+            expected != recorded.record.code {
             return Error(Unavailable(RevisionUnknown))
         }
     }
@@ -274,5 +313,6 @@ fn replay_detached_at[G: send, H: shareable + inert + send](witness: store.Witne
     let handles = (code.callable(schema))(mut declared) ?=> |take e| Open(Store(take e))
     let plan = store.Plan(n_e: n, s_e: s, reply_max: MAX_RETURNED_BYTES + 8)
     let body = (go.replay)(handles, recorded.record.stream.caller, recorded.record.args)
-    Ok(store.replay_witness_body(witness, take declared, plan, replay_fault, body) ?=> |take e| Open(Store(take e)))
+    Ok(store.replay_witness_body(witness, take declared, plan, replay_fault,
+        body) ?=> |take e| Open(Store(take e)))
 }

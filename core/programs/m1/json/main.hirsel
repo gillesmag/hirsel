@@ -33,13 +33,15 @@ fn write_tree(w: std.json.Writer, j: Json, depth: u64) {
         Bool(b) => std.json.write_bool(w, b),
         Num(s) => std.json.write_number_spelling(w, s),
         Str(s) => std.json.write_string_value(w, s),
-        Arr(xs) => std.json.array(w, depth, scoped fn(child: std.json.Writer, mut items: std.json.Items) {
+        Arr(xs) => std.json.array(w, depth, scoped fn(child: std.json.Writer,
+            mut items: std.json.Items) {
             for x in xs {
                 std.json.element(child, mut items)
                 write_tree(child, x, items.depth)
             }
         }),
-        Obj(fields) => std.json.object(w, depth, scoped fn(child: std.json.Writer, mut items: std.json.Items) {
+        Obj(fields) => std.json.object(w, depth, scoped fn(child: std.json.Writer,
+            mut items: std.json.Items) {
             for (key, value) in fields {
                 std.json.write_member(child, mut items, key)
                 write_tree(child, value, items.depth)
@@ -83,7 +85,8 @@ fn query(j: Json, path: String, at: u64) -> Result[View[Json], m1.support.Error]
     }
 }
 
-fn document(out: Stdout, s: String, path: String, variant: String, n: u64, tx: Sender[String]) -> Result[(u64, u64), m1.support.Error] waits {
+fn document(out: Stdout, s: String, path: String, variant: String, n: u64, tx: Sender[String]) ->
+    Result[(u64, u64), m1.support.Error] waits {
     let owner = m1.support.marker(tx, m1.support.name("document", n, ""))?
     let mut nodes: u64 = 0
     let root = std.json.parse_tree(s, scoped fn() -> Result[(), m1.support.Error] {
@@ -111,7 +114,8 @@ fn document(out: Stdout, s: String, path: String, variant: String, n: u64, tx: S
     Ok((string.byte_len(pretty), list.sum_bytes(string.as_bytes(pretty))))
 }
 
-fn documents(out: Stdout, input: String, variant: String, tx: Sender[String], mut count: u64, mut total: u64, mut checksum: u64) -> Result[(), m1.support.Error] waits {
+fn documents(out: Stdout, input: String, variant: String, tx: Sender[String], mut count: u64,
+    mut total: u64, mut checksum: u64) -> Result[(), m1.support.Error] waits {
     let mut at: u64 = 0
     let path = m1.support.line(input, mut at)
     while at < string.byte_len(input) {
@@ -124,7 +128,8 @@ fn documents(out: Stdout, input: String, variant: String, tx: Sender[String], mu
     Ok(())
 }
 
-fn run(out: Stdout, input: String, variant: String, take tx: Sender[String]) -> Result[(), m1.support.Error] waits {
+fn run(out: Stdout, input: String, variant: String, take tx: Sender[String]) -> Result[(),
+    m1.support.Error] waits {
     let mut count: u64 = 0
     let mut total: u64 = 0
     let mut checksum: u64 = 0

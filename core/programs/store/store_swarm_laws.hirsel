@@ -105,7 +105,8 @@ fn swarm_show(s: StoreSwarm, mut out: String) {
         string.push_u64(mut out, value)
         string.push(mut out, " ")
     }
-    let names: Inline[String, 16] =["put", "delete", "fork", "pin", "history", "unpin", "drop", "cut", "crash_before", "crash_after", "residency", "tx", "diff", "span", "scan", "marks"]
+    let names: Inline[String, 16] =["put", "delete", "fork", "pin", "history", "unpin", "drop",
+        "cut", "crash_before", "crash_after", "residency", "tx", "diff", "span", "scan", "marks"]
     string.push(mut out, "weights[")
     for i in 0u64 .. 16 {
         if i != 0 {
@@ -138,13 +139,17 @@ fn swarm_case(take case: std.prop.Case[StoreSwarm]) -> Result[(), String] waits 
     let std.prop.Case(value: take swarm, world_seed, tasks, ..) = take case
     let (c, _hand) = provide.clock(0, 0)
     let r = provide.random(world_seed)
-    let (clean, init_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(world_seed), 33554432)
-    let fixture = random_tables(clean, c, r, tasks, swarm.options) ?=> |_| "L69 swarm: clean setup failed"
+    let (clean, init_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(
+        world_seed), 33554432)
+    let fixture = random_tables(clean, c, r, tasks,
+        swarm.options) ?=> |_| "L69 swarm: clean setup failed"
     let image = sim_disk_unmount(take clean, take init_server)
     let mut faults = std.sim.world.plan(std.prop.world_seed(world_seed, 1))
     std.sim.world.set_write_faults(mut faults, swarm.faults)
-    let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(SWARM_TAP)
-    let (disk, fault_server) = sim_disk_mount_tapped(tasks, c, take image, take faults, 33554432, Some(take tx))
+    let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(
+        SWARM_TAP)
+    let (disk, fault_server) = sim_disk_mount_tapped(tasks, c, take image, take faults, 33554432,
+        Some(take tx))
     let verdict = random_arm(disk, c, r, tasks, world_seed, take fixture, swarm)
     let final_image = sim_disk_unmount(take disk, take fault_server)
     // Corrupt is expected only after the store read damaged bytes of the
@@ -154,11 +159,13 @@ fn swarm_case(take case: std.prop.Case[StoreSwarm]) -> Result[(), String] waits 
         csim_note(mut ev, take receipt, 0)
     }
     if std.sim.fs.receipts_dropped(final_image) != 0 {
-        return Error("L69 swarm: the disk's receipt tap overflowed, so the fault evidence is incomplete")
+        return Error(
+            "L69 swarm: the disk's receipt tap overflowed, so the fault evidence is incomplete")
     }
     match take verdict {
         Ok(()) => Ok(()),
-        Error(take problem) if csim_damage_excused(ev, problem) && trust_expected_reopen_fault("L69/seeded-write", clone(problem)) => {
+        Error(take problem) if csim_damage_excused(ev, problem) && trust_expected_reopen_fault(
+            "L69/seeded-write", clone(problem)) => {
             let _ = std.prop.sometimes("disk fault detected", true)
             Ok(())
         },

@@ -13,7 +13,8 @@ fn retry_server(seed: u64, member: u16, members: u16) -> quic.Endpoint {
     config.retry = Always
     config.member = member
     config.members = members
-    result.unwrap(quic.endpoint(provide.random(seed), take config, Some((p256_identity(false), transport_config(None)))))
+    result.unwrap(quic.endpoint(provide.random(seed), take config, Some((p256_identity(false),
+        transport_config(None)))))
 }
 
 fn seeded_client(seed: u64) -> quic.Endpoint {
@@ -63,7 +64,8 @@ type Retried {
 
 fn get_retry(mut server: quic.Endpoint, seed: u64) -> Retried {
     let mut client = seeded_client(seed)
-    let handle = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, transport_config(None)))
+    let handle = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(
+        old_digest()), None, transport_config(None)))
     let sent = drain(mut client, 1)
     if list.len(sent) != 1 || list.len(sent[0]) < 1200 {
         fail("the client's first flight is one padded Initial")
@@ -82,15 +84,18 @@ fn get_retry(mut server: quic.Endpoint, seed: u64) -> Retried {
     // is new; the token is not empty; the tag verifies over the client's first DCID.
     let n = list.len(retry)
     let header = 7 + list.len(dcid_of(retry)) + list.len(scid_of(retry))
-    if retry[0] & 0xf0 != 0xf0 || retry[1] != 0 || retry[2] != 0 || retry[3] != 0 || retry[4] != 1 || n <= header + 16 {
+    if retry[0] & 0xf0 != 0xf0 || retry[1] != 0 || retry[2] != 0 || retry[3] != 0 || retry[4] !=
+        1 || n <= header + 16 {
         fail("a Retry is a version 1 long header of type 3 with a token and a tag")
     }
-    if dcid_of(retry) != scid_of(first) || scid_of(retry) == dcid_of(first) || !tag_verifies(retry, dcid_of(first)) {
+    if dcid_of(retry) != scid_of(first) || scid_of(retry) == dcid_of(first) || !tag_verifies(retry,
+        dcid_of(first)) {
         fail("the Retry answers the client's SCID with a new SCID and a valid tag")
     }
     let mut at_client: List[quic.Event] = list.new()
     deliver(mut client, 2, SERVER_ADDR, retry, mut at_client)
-    if list.len(at_client) != 0 || quic.initial_token(client, handle) != clone(list.slice(retry, header, n - 16)) {
+    if list.len(at_client) != 0 || quic.initial_token(client, handle) != clone(list.slice(retry,
+        header, n - 16)) {
         fail("the client keeps the Retry's token")
     }
     Retried(client: take client, handle: handle, first: take first, retry: take retry)
@@ -106,7 +111,8 @@ fn second_initial(mut r: Retried, now: u64) -> Bytes {
 }
 
 /// The server's answer to `d` from `from` is one INVALID_TOKEN close the client reads.
-fn refused_invalid_token(mut server: quic.Endpoint, mut r: Retried, d: Bytes, from: Addr, now: u64) {
+fn refused_invalid_token(mut server: quic.Endpoint, mut r: Retried, d: Bytes, from: Addr,
+    now: u64) {
     let live = quic.live_connections(server)
     let mut events: List[quic.Event] = list.new()
     deliver(mut server, now, from, d, mut events)
@@ -207,14 +213,16 @@ fn foreign_tokens_refused() {
     let mut relabeled = quic.initial_token(a.client, a.handle)
     relabeled[0] = 0x02
     let mut fresh = seeded_client(48)
-    let h = result.unwrap(quic.connect(mut fresh, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, transport_config(None)))
+    let h = result.unwrap(quic.connect(mut fresh, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
+        None, transport_config(None)))
     quic.set_initial_token(mut fresh, h, take relabeled)
     let mut events: List[quic.Event] = list.new()
     for d3 in drain(mut fresh, 1) {
         deliver(mut server, 2, CLIENT_ADDR, d3, mut events)
     }
     let replies = drain(mut server, 2)
-    if list.len(replies) != 1 || replies[0][0] & 0xf0 != 0xf0 || quic.live_connections(server) != 0 {
+    if list.len(replies) != 1 || replies[0][0] & 0xf0 != 0xf0 || quic.live_connections(server) !=
+        0 {
         fail("a token that is not a valid NEW_TOKEN token is ignored and Retry follows")
     }
 }
@@ -225,13 +233,15 @@ fn address_tokens_validate() {
     let mut server = retry_server(17, 0, 1)
     let token = quic.mint_address_token(server, CLIENT_ADDR, 1)
     let mut client = seeded_client(49)
-    let h = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, transport_config(None)))
+    let h = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
+        None, transport_config(None)))
     quic.set_initial_token(mut client, h, clone(token))
     let first = drain(mut client, 1)
     let mut events: List[quic.Event] = list.new()
     deliver(mut server, 2, OTHER_IP, first[0], mut events)
     let replies = drain(mut server, 2)
-    if list.len(replies) != 1 || replies[0][0] & 0xf0 != 0xf0 || quic.live_connections(server) != 0 {
+    if list.len(replies) != 1 || replies[0][0] & 0xf0 != 0xf0 || quic.live_connections(server) !=
+        0 {
         fail("a NEW_TOKEN token from another IP is ignored")
     }
     deliver(mut server, 2, CLIENT_ADDR, first[0], mut events)
@@ -254,7 +264,8 @@ fn group_members_share_tokens() {
 
 fn initial_with_token(seed: u64, take token: Bytes) -> Bytes {
     let mut client = seeded_client(seed)
-    let h = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, transport_config(None)))
+    let h = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
+        None, transport_config(None)))
     quic.set_initial_token(mut client, h, take token)
     let first = drain(mut client, 1)
     clone(first[0])
@@ -283,7 +294,8 @@ fn expired_address_token_loses_validation() {
     }
     let mut config = endpoint_config()
     config.retry = Never
-    let mut direct = result.unwrap(quic.endpoint(provide.random(23), take config, Some((p256_identity(false), transport_config(None)))))
+    let mut direct = result.unwrap(quic.endpoint(provide.random(23), take config, Some((
+        p256_identity(false), transport_config(None)))))
     deliver(mut direct, expired, OTHER_PORT, replay, mut events)
     let Some((_, replay_validated, _, _, _)) = quic.path_state(direct, ConnectionHandle(0)) else {
         fail("expired NEW_TOKEN should admit an unvalidated connection under RetryPolicy.Never")

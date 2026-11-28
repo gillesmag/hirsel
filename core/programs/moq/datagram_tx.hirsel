@@ -10,7 +10,8 @@ fn keep_datagram_backing(payload: quic.PayloadSlice, header_len: u64, header_cap
     quic.payload_retained_bytes(payload) <= copied
 }
 
-fn frame_object_datagram(dg: codec.Datagram, payload: quic.PayloadSlice, mut copies: u64) -> Result[quic.FramedSlice, codec.WireError] {
+fn frame_object_datagram(dg: codec.Datagram, payload: quic.PayloadSlice, mut copies: u64) -> Result[
+    quic.FramedSlice, codec.WireError] {
     let len = quic.payload_len(payload)
     if let Some(prefix) = codec.datagram_prefix(dg, len)? {
         if keep_datagram_backing(payload, prefix.len, prefix.copy_capacity) {

@@ -1,5 +1,6 @@
 // RFC 7845 identification and comment packets for Ogg Opus.
-pub type Error = Truncated | InvalidHead | UnsupportedVersion | UnsupportedMapping | InvalidTags | ShortBuffer
+pub type Error = Truncated | InvalidHead | UnsupportedVersion | UnsupportedMapping | InvalidTags
+    | ShortBuffer
 
 pub type Head {
     channels: u8,
@@ -67,11 +68,13 @@ pub fn read_head(packet: Bytes) -> Result[Head, Error] {
     }
     let bits: u16 = list.word_le(packet, 16)
     let gain: i16 = int.truncate(bits)
-    Ok(Head(channels: channels, pre_skip: list.word_le(packet, 10), input_rate: list.word_le(packet, 12), gain: gain, family: family, streams: streams, coupled: coupled))
+    Ok(Head(channels: channels, pre_skip: list.word_le(packet, 10), input_rate: list.word_le(packet,
+        12), gain: gain, family: family, streams: streams, coupled: coupled))
 }
 
 // Produce the family-0 mono/stereo identification packet.
-pub fn write_head(mut out: Bytes, channels: u8, pre_skip: u16, input_rate: u32, gain: i16) -> Result[(), Error] {
+pub fn write_head(mut out: Bytes, channels: u8, pre_skip: u16, input_rate: u32, gain: i16) ->
+    Result[(), Error] {
     if channels == 0 || channels > 2 {
         return Error(InvalidHead)
     }

@@ -7,24 +7,30 @@ type SimDiskMount: send {
 }
 
 fn sim_disk_serve(take mount: SimDiskMount) -> std.sim.fs.Fs waits {
-    let SimDiskMount(image: take saved, plan: take decisions, clock, port: take port, tap: take tap) = take mount
+    let SimDiskMount(image: take saved, plan: take decisions, clock, port: take port,
+        tap: take tap) = take mount
     let mut image = take saved
     let mut plan = take decisions
     match take tap {
-        Some(take sender) => std.sim.fs.serve_tapped(mut image, mut plan, clock, take port, take sender),
+        Some(take sender) => std.sim.fs.serve_tapped(mut image, mut plan, clock, take port,
+            take sender),
         None => std.sim.fs.serve(mut image, mut plan, clock, take port),
     }
     take image
 }
 
-fn sim_disk_mount(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs, take plan: std.sim.world.Plan, room: u64) -> (Dir, Task[std.sim.fs.Fs]) {
+fn sim_disk_mount(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs, take plan: std.sim.world.Plan,
+    room: u64) -> (Dir, Task[std.sim.fs.Fs]) {
     sim_disk_mount_tapped(tasks, c, take image, take plan, room, None)
 }
 
 // A mount whose server sends its fault and damaged-read receipts on `tap`.
-fn sim_disk_mount_tapped(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs, take plan: std.sim.world.Plan, room: u64, take tap: Option[Sender[std.sim.world.Receipt]]) -> (Dir, Task[std.sim.fs.Fs]) {
+fn sim_disk_mount_tapped(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs,
+    take plan: std.sim.world.Plan, room: u64, take tap: Option[Sender[std.sim.world.Receipt]]) -> (
+    Dir, Task[std.sim.fs.Fs]) {
     let (d, port) = provide.dir(bytes 65536)
-    let server = task.spawn(tasks, bytes room, SimDiskMount(image: take image, plan: take plan, clock: c, port: take port, tap: take tap), sim_disk_serve)
+    let server = task.spawn(tasks, bytes room, SimDiskMount(image: take image, plan: take plan,
+        clock: c, port: take port, tap: take tap), sim_disk_serve)
     (d, take server)
 }
 
@@ -33,10 +39,12 @@ fn sim_disk_unmount(take d: Dir, take server: Task[std.sim.fs.Fs]) -> std.sim.fs
     result.unwrap(task.join(take server))
 }
 
-fn scrub_sim_fault(tasks: Tasks, c: Clock, rates: std.sim.world.WriteFaults, kind: u64) -> Result[(), Error] waits {
+fn scrub_sim_fault(tasks: Tasks, c: Clock, rates: std.sim.world.WriteFaults, kind: u64) -> Result[
+    (), Error] waits {
     let name = "pack"
     let ctx = format.DiskContext(store: store_key_to_rep(StoreId(hi: 1, lo: 2)), role: 3, seq: 7)
-    let frame = failure_result_from_rep(types.capacity(format.disk_seal(ctx, 0, 0x0021, 0, string.as_bytes("payload"))))?
+    let frame = failure_result_from_rep(types.capacity(format.disk_seal(ctx, 0, 0x0021, 0,
+        string.as_bytes("payload"))))?
     let width = list.len(frame)
     let mut blank: Bytes = list.with_capacity(width * 2)
     list.fill(mut blank, width * 2, 0u8)
@@ -76,7 +84,8 @@ fn scrub_sim_fault(tasks: Tasks, c: Clock, rates: std.sim.world.WriteFaults, kin
         },
         1 => {
             if first != list.slice(blank, 0, width) || second != frame {
-                fail("misdirected write must leave the old slot and copy the exact frame to the other slot")
+                fail(
+                    "misdirected write must leave the old slot and copy the exact frame to the other slot")
             }
             match failure_result_from_rep(manifest.disk_read_frame(name, ctx, raw, width)) {
                 Error(Corrupt(Fault(why: Checksum, ..))) => (),
@@ -93,7 +102,8 @@ fn scrub_sim_fault(tasks: Tasks, c: Clock, rates: std.sim.world.WriteFaults, kin
     }
     // A subsequent correct write repairs the source slot. Restoring it
     // must not require access to the simulator's pristine bytes.
-    let mut repair_file = failure_result_from_rep(manifest.disk_io(host.open(after, name, ReadWrite)))?
+    let mut repair_file = failure_result_from_rep(manifest.disk_io(host.open(after, name,
+        ReadWrite)))?
     host.write_at(mut repair_file, 0, frame) ?=> |e| Io(e.error)
     failure_result_from_rep(manifest.disk_io(host.close(take repair_file)))?
     let repaired = failure_result_from_rep(manifest.disk_read_paged_file(after, name, width * 2))?
@@ -104,7 +114,10 @@ fn scrub_sim_fault(tasks: Tasks, c: Clock, rates: std.sim.world.WriteFaults, kin
 
 @test
 fn disk_test_seeded_write_faults(tasks: Tasks, c: Clock) -> Result[(), Error] waits {
-    scrub_sim_fault(tasks, c, std.sim.world.WriteFaults(corrupt: 10000, misdirect: 0, lost_write: 0), 0)?
-    scrub_sim_fault(tasks, c, std.sim.world.WriteFaults(corrupt: 0, misdirect: 10000, lost_write: 0), 1)?
-    scrub_sim_fault(tasks, c, std.sim.world.WriteFaults(corrupt: 0, misdirect: 0, lost_write: 10000), 2)
+    scrub_sim_fault(tasks, c, std.sim.world.WriteFaults(corrupt: 10000, misdirect: 0,
+        lost_write: 0), 0)?
+    scrub_sim_fault(tasks, c, std.sim.world.WriteFaults(corrupt: 0, misdirect: 10000,
+        lost_write: 0), 1)?
+    scrub_sim_fault(tasks, c, std.sim.world.WriteFaults(corrupt: 0, misdirect: 0,
+        lost_write: 10000), 2)
 }

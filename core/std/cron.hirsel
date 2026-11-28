@@ -77,7 +77,8 @@ fn value(b: Bytes, i: u64, low: u32, high: u32, names: Bytes) -> Result[(u32, u6
     if i + 3 <= list.len(b) {
         for j in 0 .. list.len(names) / 3 {
             let k = j * 3
-            if int.to_ascii_lower(b[i]) == names[k] && int.to_ascii_lower(b[i + 1]) == names[k + 1] && int.to_ascii_lower(b[i + 2]) == names[k + 2] {
+            if int.to_ascii_lower(b[i]) == names[k] && int.to_ascii_lower(b[i + 1]) == names[k +
+                1] && int.to_ascii_lower(b[i + 2]) == names[k + 2] {
                 return Ok((low + int.narrow(j), i + 3))
             }
         }
@@ -124,7 +125,8 @@ fn entry(b: Bytes, start: u64, low: u32, high: u32, names: Bytes) -> Result[(u64
     Ok((mask, i))
 }
 
-fn field(b: Bytes, start: u64, low: u32, high: u32, names: String) -> Result[(u64, u64, bool), Error] {
+fn field(b: Bytes, start: u64, low: u32, high: u32, names: String) -> Result[(u64, u64, bool),
+    Error] {
     let mut i = skip_space(b, start)
     let star = at(b, i, b'*')
     let mut mask: u64 = 0
@@ -218,7 +220,8 @@ fn day_matches(spec: Spec, date: time.Date) -> bool {
 /// Alloc: nothing. Cost: O(1).
 pub fn matches(spec: Spec, civil: time.Civil) -> bool {
     let date = time.date_of(civil)
-    contains(spec.months, time.month(date)) && contains(spec.hours, time.hour(civil)) && contains(spec.minutes, time.minute(civil)) && day_matches(spec, date)
+    contains(spec.months, time.month(date)) && contains(spec.hours, time.hour(civil)) && contains(
+        spec.minutes, time.minute(civil)) && day_matches(spec, date)
 }
 
 fn clock_at_or_after(spec: Spec, minute_of_day: i64) -> Option[i64] {

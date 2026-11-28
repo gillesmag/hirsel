@@ -18,13 +18,15 @@ fn bounded_law_value(k: u64) -> Bytes {
     take raw
 }
 
-fn bounded_law_pages(s: Snapshot, first: u64, until: u64, rows: u64, byte_limit: u64, ideal_rows: u64, pages: u64) -> bool waits {
+fn bounded_law_pages(s: Snapshot, first: u64, until: u64, rows: u64, byte_limit: u64,
+    ideal_rows: u64, pages: u64) -> bool waits {
     let hi = bounded_law_key(until)
     let mut lo = bounded_law_key(first)
     let mut key = first
     for _ in 0u64 .. pages {
         let expected_rows = order.min(ideal_rows, until - key)
-        let page = result.unwrap(changes_page(law_reader(s), None, s, lo, hi, Limits(rows: rows, byte_limit: byte_limit)))
+        let page = result.unwrap(changes_page(law_reader(s), None, s, lo, hi, Limits(rows: rows,
+            byte_limit: byte_limit)))
         if list.len(page.changes) != expected_rows || list.len(page.trimmed) != 0 {
             return false
         }
@@ -91,7 +93,8 @@ fn projector_bounded(c: Clock) -> Result[(), ()] waits {
     let newer = snapshot(db)
     let high = bounded_law_key(7)
     let limits = Limits(rows: 2, byte_limit: 100)
-    let first = result.unwrap(changes_page(result.unwrap(reader(db, 0u64)), Some(clone(base)), newer, bounded_law_key(2), high, limits))
+    let first = result.unwrap(changes_page(result.unwrap(reader(db, 0u64)), Some(clone(base)),
+        newer, bounded_law_key(2), high, limits))
     if list.len(first.changes) != 1 || first.changes[0u64].tree_key != bounded_law_key(4) {
         return Error(())
     }
@@ -104,8 +107,10 @@ fn projector_bounded(c: Clock) -> Result[(), ()] waits {
     if resume != bounded_law_key(6) {
         return Error(())
     }
-    let final_item = result.unwrap(changes_page(result.unwrap(reader(db, 0u64)), Some(base), newer, resume, high, limits))
-    if list.len(final_item.changes) != 1 || final_item.changes[0u64].tree_key != bounded_law_key(6) {
+    let final_item = result.unwrap(changes_page(result.unwrap(reader(db, 0u64)), Some(base), newer,
+        resume, high, limits))
+    if list.len(final_item.changes) != 1 || final_item.changes[0u64].tree_key != bounded_law_key(
+        6) {
         return Error(())
     }
     if let Some(_) = final_item.next {

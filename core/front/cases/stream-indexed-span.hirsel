@@ -18,7 +18,8 @@ fn item[in r](take x: Writer[J, in r], k: u64, s: String) -> Result[Child[J], Bu
 }
 
 fn w_val[in r](take w: Writer[J, in r], s: String) -> Result[Child[J], BuildError] {
-    emit(take w, Arr(emit(fn(take xs: Writer[IndexedSpan[J], in r]) -> Result[Child[IndexedSpan[J]], BuildError] {
+    emit(take w, Arr(emit(fn(take xs: Writer[IndexedSpan[J], in r]) -> Result[Child[IndexedSpan[J]],
+        BuildError] {
         let mut k: u64 = 0
         while k < 3 {
             writer.append(mut xs, fn(take x: Writer[J, in r]) -> Result[Child[J], BuildError] {

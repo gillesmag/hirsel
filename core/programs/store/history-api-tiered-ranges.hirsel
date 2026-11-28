@@ -1,27 +1,34 @@
-pub fn read_tiered_bucket_window(client: std.object.Opener, pack_ref: pages.HistoryRef, window: pager.TieredRange, deadline: u64) -> Result[Bytes, types.Failure] waits {
+pub fn read_tiered_bucket_window(client: std.object.Opener, pack_ref: pages.HistoryRef,
+    window: pager.TieredRange, deadline: u64) -> Result[Bytes, types.Failure] waits {
     if window.lo >= window.hi || window.hi > pack_ref.len {
         return Error(format.disk_fault(history_key("p-", pack_ref), window.lo, Malformed))
     }
     let raw = manifest.disk_read_buffer(window.hi - window.lo)?
-    let range = std.object.GetRange(key: history_key("p-", pack_ref), lo: window.lo, hi: window.hi, buffer: take raw, deadline)
+    let range = std.object.GetRange(key: history_key("p-", pack_ref), lo: window.lo, hi: window.hi,
+        buffer: take raw, deadline)
     let (take status, take response) = std.object.read_range(client, take range)
     match take status {
-        Ok(meta) if meta.size == pack_ref.len && list.len(response) == window.hi - window.lo => Ok(take response),
+        Ok(meta) if meta.size == pack_ref.len && list.len(response) == window.hi - window.lo => Ok(
+            take response),
         Ok(_) => Error(format.disk_fault(history_key("p-", pack_ref), window.lo, Truncated)),
-        Error(NotFound) => Error(pager.history_missing_object(history_key("p-", pack_ref), pack_ref)),
+        Error(NotFound) => Error(pager.history_missing_object(history_key("p-", pack_ref),
+            pack_ref)),
         Error(take problem) => Error(Remote(take problem)),
     }
 }
 
-pub fn read_tiered_bucket_windows(client: std.object.Opener, gets: List[pager.TieredBucketGet], streams: u64) -> Result[List[Result[Bytes, types.Failure]], types.Failure] waits {
+pub fn read_tiered_bucket_windows(client: std.object.Opener, gets: List[pager.TieredBucketGet],
+    streams: u64) -> Result[List[Result[Bytes, types.Failure]], types.Failure] waits {
     let width = list.len(gets)
-    let prepared = manifest.disk_allocation(scoped fn() -> Result[List[std.object.GetRange], types.Failure] {
+    let prepared = manifest.disk_allocation(scoped fn() -> Result[List[std.object.GetRange],
+        types.Failure] {
         let mut requests: List[std.object.GetRange] = list.with_capacity(width)
         for read in gets {
             let window = read.window
             let target_name = history_key("p-", read.pack_ref)
             let out: Bytes = list.with_capacity(window.hi - window.lo)
-            list.push(mut requests, std.object.GetRange(key: take target_name, lo: window.lo, hi: window.hi, buffer: take out, deadline: read.deadline))
+            list.push(mut requests, std.object.GetRange(key: take target_name, lo: window.lo,
+                hi: window.hi, buffer: take out, deadline: read.deadline))
         }
         Ok(take requests)
     })?
@@ -35,7 +42,8 @@ pub fn read_tiered_bucket_windows(client: std.object.Opener, gets: List[pager.Ti
         let path = history_key("p-", read.pack_ref)
         let item: Result[Bytes, types.Failure] = match take status {
             Ok(meta) => {
-                if meta.size != read.pack_ref.len || list.len(raw) != read.window.hi - read.window.lo {
+                if meta.size != read.pack_ref.len || list.len(raw) != read.window.hi -
+                    read.window.lo {
                     Error(format.disk_fault(path, read.window.lo, Truncated))
                 } else {
                     Ok(take raw)
@@ -50,7 +58,8 @@ pub fn read_tiered_bucket_windows(client: std.object.Opener, gets: List[pager.Ti
     Ok(take outcomes)
 }
 
-pub fn tiered_window_cache_key(request: pager.TieredBucketGet) -> Result[(String, Option[u64]), types.Failure] {
+pub fn tiered_window_cache_key(request: pager.TieredBucketGet) -> Result[(String, Option[u64]),
+    types.Failure] {
     if request.window.lo == 0 && request.window.hi == request.pack_ref.len {
         return Ok((history_read_key("p-", request.pack_ref)?, Some(request.pack_ref.digest)))
     }
@@ -65,7 +74,8 @@ pub fn tiered_window_cache_key(request: pager.TieredBucketGet) -> Result[(String
     })
 }
 
-pub fn tiered_window_cached(cache: pager.ObjectsCache, request: pager.TieredBucketGet) -> Option[Bytes] waits {
+pub fn tiered_window_cached(cache: pager.ObjectsCache, request: pager.TieredBucketGet) -> Option[
+    Bytes] waits {
     let width = request.window.hi - request.window.lo
     if width > cache.capacity_bytes {
         return None
@@ -89,7 +99,8 @@ pub fn tiered_window_cached(cache: pager.ObjectsCache, request: pager.TieredBuck
     }
 }
 
-pub fn tiered_window_cache_discard(cache: pager.ObjectsCache, request: pager.TieredBucketGet) waits {
+pub fn tiered_window_cache_discard(cache: pager.ObjectsCache,
+    request: pager.TieredBucketGet) waits {
     if let Ok((take path, _)) = tiered_window_cache_key(request) {
         pack_cache_discard(cache, path)
     }

@@ -24,11 +24,14 @@ fn pooled_accept(mut p: Peer, id: moq.RequestId) {
 
 fn pooled_publish_and_fence(mut p: Peer, tr: codec.TrackName) {
     if let Some(mut bs) = p.pooled {
-        result.unwrap(moq.publish(mut bs, mut p.io, 43, make_obj(clone(tr), 2, 0, 0, Datagram, 10, b"live-datagram")))
-        result.unwrap(moq.publish_at(mut bs, mut p.io, 43, 43, make_obj(clone(tr), 3, 0, 0, Subgroup, 10, b"completed"), true))
+        result.unwrap(moq.publish(mut bs, mut p.io, 43, make_obj(clone(tr), 2, 0, 0, Datagram, 10,
+            b"live-datagram")))
+        result.unwrap(moq.publish_at(mut bs, mut p.io, 43, 43, make_obj(clone(tr), 3, 0, 0,
+            Subgroup, 10, b"completed"), true))
     }
     if let Some(mut a_session) = p.sess {
-        if moq.fence_track_counts(mut a_session, mut p.io, tr, moq.RESET_CANCELLED) != (1u64, 1u64) {
+        if moq.fence_track_counts(mut a_session, mut p.io, tr, moq.RESET_CANCELLED) != (1u64,
+            1u64) {
             fail("the track fence did not reset its subgroup and purge only its datagram")
         }
     }
@@ -52,17 +55,20 @@ fn pooled_request(events: List[webtransport.Event]) -> webtransport.SessionHandl
     fail("the relay's WT CONNECT did not reach the peer")
 }
 
-fn rig_connect_wt(mut rig: RelayRig, index: u64, now: u64, url: String) -> webtransport.SessionHandle {
+fn rig_connect_wt(mut rig: RelayRig, index: u64, now: u64, url: String) ->
+    webtransport.SessionHandle {
     if let Some(mut w) = rig.io.driver.w {
         let mut protocols: List[String] = list.new()
         list.push(mut protocols, moq.ALPN)
         let addr = rig.peer_addrs[index]
-        return result.unwrap(webtransport.connect(mut w, mut rig.io.driver.q, now, addr, url, moq_pins(), take protocols))
+        return result.unwrap(webtransport.connect(mut w, mut rig.io.driver.q, now, addr, url,
+            moq_pins(), take protocols))
     }
     fail("relay has no WebTransport endpoint")
 }
 
-fn rig_add_wt_publisher(mut rig: RelayRig, scope: moq.Scope, index: u64, now: u64, second: bool) -> (webtransport.SessionHandle, u32) {
+fn rig_add_wt_publisher(mut rig: RelayRig, scope: moq.Scope, index: u64, now: u64, second: bool) ->
+    (webtransport.SessionHandle, u32) {
     list.clear(mut rig.wt_events)
     list.clear(mut rig.peers[index].wt_events)
     let url = if second {
@@ -81,7 +87,8 @@ fn rig_add_wt_publisher(mut rig: RelayRig, scope: moq.Scope, index: u64, now: u6
     } else {
         rig.peers[index].sess = Some(take remote)
     }
-    peer_wt_answer(mut rig.peers[index], server, Accept(protocol: Some(moq.ALPN), headers: list.new()))
+    peer_wt_answer(mut rig.peers[index], server, Accept(protocol: Some(moq.ALPN),
+        headers: list.new()))
     rig_settle(mut rig, now + 2, true)
     let mut normalized: List[moq.AddressedEvent] = list.new()
     let mut events: List[moq.Event] = list.new()
@@ -124,7 +131,8 @@ fn mixed_relay_routes_pooled_sessions_and_fences_track() -> Result[(), ()] {
     let mut lim = moq_limits()
     lim.max_timeout_ms = 500
     let sc = moq.default_scope(b"server", b"/live")
-    let rlim = moq.RelayLimits(cache_groups: 1, cache_bytes: 8192, per_track_cache_bytes: 8192, max_objects_per_group: 4, max_object_bytes: 4096)
+    let rlim = moq.RelayLimits(cache_groups: 1, cache_bytes: 8192, per_track_cache_bytes: 8192,
+        max_objects_per_group: 4, max_object_bytes: 4096)
     let mut rig = new_relay_rig(9401, lim, rlim, 8)
     let sub = rig_add_peer(mut rig, 9402, Subscriber, clone(sc), lim, 0)
     rig.io.driver.w = Some(webtransport.endpoint(wt_limits()))
@@ -160,8 +168,10 @@ fn mixed_relay_routes_pooled_sessions_and_fences_track() -> Result[(), ()] {
     let rb = first_subscribe_id(rig.peers[wi].pooled_events)
     pooled_accept(mut rig.peers[wi], rb)
     rig_settle(mut rig, 42, true)
-    peer_publish(mut rig.peers[wi], 43, make_obj(clone(tr), 1, 0, 0, Subgroup, 10, b"old-stream"), false)
-    peer_publish(mut rig.peers[wi], 43, make_obj(clone(tr), 1, 0, 1, Datagram, 10, b"old-datagram"), false)
+    peer_publish(mut rig.peers[wi], 43, make_obj(clone(tr), 1, 0, 0, Subgroup, 10, b"old-stream"),
+        false)
+    peer_publish(mut rig.peers[wi], 43, make_obj(clone(tr), 1, 0, 1, Datagram, 10, b"old-datagram"),
+        false)
     pooled_publish_and_fence(mut rig.peers[wi], tr)
     rig_settle(mut rig, 43, true)
     let got = received_objects(rig.peers[sub].events)
@@ -192,7 +202,8 @@ fn mixed_relay_routes_pooled_sessions_and_fences_track() -> Result[(), ()] {
             }
         }
     }
-    if !evicted_datagram || moq.relay_track_groups(rig.r, sc, tr) != 1 || moq.relay_track_bytes(rig.r, sc, tr) != fixed + 16 {
+    if !evicted_datagram || moq.relay_track_groups(rig.r, sc, tr) != 1 || moq.relay_track_bytes(
+        rig.r, sc, tr) != fixed + 16 {
         fail("cache admitted or refunded an incorrect retained object charge")
     }
     let mut qev: List[quic.Event] = list.new()

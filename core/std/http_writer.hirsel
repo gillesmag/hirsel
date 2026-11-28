@@ -8,22 +8,28 @@ pub fn chunk_prefix(mut out: Bytes, length: u64) {
     let _ = list.append(mut out, string.as_bytes("\r\n"))
 }
 
-pub fn stream_data(mut socket: WriteHalf, mut scratch: Bytes, data: Bytes, chunked: bool, clock: Clock, deadline: u64, signal: Option[http.DrainSignal], check: Option[stream_watch.Guard]) -> Result[(), NetError] waits {
+pub fn stream_data(mut socket: WriteHalf, mut scratch: Bytes, data: Bytes, chunked: bool,
+    clock: Clock, deadline: u64, signal: Option[http.DrainSignal], check: Option[
+    stream_watch.Guard]) -> Result[(), NetError] waits {
     if chunked {
         chunk_prefix(mut scratch, list.len(data))
         write_guarded(mut socket, scratch, data, clock, deadline, signal, check)?
-        write_guarded(mut socket, string.as_bytes("\r\n"), string.as_bytes(""), clock, deadline, signal, check)
+        write_guarded(mut socket, string.as_bytes("\r\n"), string.as_bytes(""), clock, deadline,
+            signal, check)
     } else {
         write_guarded(mut socket, data, string.as_bytes(""), clock, deadline, signal, check)
     }
 }
 
 // Writes fixed HTTP bodies with one deadline and a committed-prefix cursor.
-pub fn write_until(mut w: WriteHalf, prefix: Bytes, body: Bytes, c: Clock, deadline: u64, signal: Option[http.DrainSignal]) -> Result[(), NetError] waits {
+pub fn write_until(mut w: WriteHalf, prefix: Bytes, body: Bytes, c: Clock, deadline: u64,
+    signal: Option[http.DrainSignal]) -> Result[(), NetError] waits {
     write_guarded(mut w, prefix, body, c, deadline, signal, None)
 }
 
-pub fn write_guarded(mut w: WriteHalf, prefix: Bytes, body: Bytes, c: Clock, deadline: u64, signal: Option[http.DrainSignal], check: Option[stream_watch.Guard]) -> Result[(), NetError] waits {
+pub fn write_guarded(mut w: WriteHalf, prefix: Bytes, body: Bytes, c: Clock, deadline: u64,
+    signal: Option[http.DrainSignal], check: Option[stream_watch.Guard]) -> Result[(),
+    NetError] waits {
     let boundary = list.len(prefix)
     let end = boundary + list.len(body)
     let mut committed: u64 = 0
@@ -39,7 +45,8 @@ pub fn write_guarded(mut w: WriteHalf, prefix: Bytes, body: Bytes, c: Clock, dea
         let sent = if committed < boundary {
             host.send_pair(mut w, list.slice(prefix, committed, boundary), body, At(c, until))
         } else {
-            host.send_pair(mut w, list.slice(body, committed - boundary, list.len(body)), string.as_bytes(""), At(c, until))
+            host.send_pair(mut w, list.slice(body, committed - boundary, list.len(body)),
+                string.as_bytes(""), At(c, until))
         }
         match sent {
             Ok(0) => return Error(Reset),
@@ -53,11 +60,14 @@ pub fn write_guarded(mut w: WriteHalf, prefix: Bytes, body: Bytes, c: Clock, dea
     Ok(())
 }
 
-pub fn write_json(mut writer: WriteHalf, mut out: Bytes, plan: json.JsonPlan, root: u64, binary: Bytes, c: Clock, deadline: u64, signal: Option[http.DrainSignal]) -> bool waits {
+pub fn write_json(mut writer: WriteHalf, mut out: Bytes, plan: json.JsonPlan, root: u64,
+    binary: Bytes, c: Clock, deadline: u64, signal: Option[http.DrainSignal]) -> bool waits {
     guarded_json(mut writer, mut out, plan, root, binary, c, deadline, signal, None)
 }
 
-pub fn guarded_json(mut writer: WriteHalf, mut out: Bytes, plan: json.JsonPlan, root: u64, binary: Bytes, c: Clock, deadline: u64, signal: Option[http.DrainSignal], check: Option[stream_watch.Guard]) -> bool waits {
+pub fn guarded_json(mut writer: WriteHalf, mut out: Bytes, plan: json.JsonPlan, root: u64,
+    binary: Bytes, c: Clock, deadline: u64, signal: Option[http.DrainSignal], check: Option[
+    stream_watch.Guard]) -> bool waits {
     if let Error(_) = write_guarded(mut writer, out, b"", c, deadline, signal, check) {
         return false
     }
@@ -73,11 +83,14 @@ pub fn guarded_json(mut writer: WriteHalf, mut out: Bytes, plan: json.JsonPlan, 
     }
 }
 
-pub fn write_measured(mut writer: WriteHalf, mut out: Bytes, write: http.BodyWriter, c: Clock, deadline: u64, signal: Option[http.DrainSignal]) -> bool waits {
+pub fn write_measured(mut writer: WriteHalf, mut out: Bytes, write: http.BodyWriter, c: Clock,
+    deadline: u64, signal: Option[http.DrainSignal]) -> bool waits {
     guarded_measured(mut writer, mut out, write, c, deadline, signal, None)
 }
 
-pub fn guarded_measured(mut writer: WriteHalf, mut out: Bytes, write: http.BodyWriter, c: Clock, deadline: u64, signal: Option[http.DrainSignal], check: Option[stream_watch.Guard]) -> bool waits {
+pub fn guarded_measured(mut writer: WriteHalf, mut out: Bytes, write: http.BodyWriter, c: Clock,
+    deadline: u64, signal: Option[http.DrainSignal], check: Option[stream_watch.Guard]) ->
+    bool waits {
     if let Error(_) = write_guarded(mut writer, out, b"", c, deadline, signal, check) {
         return false
     }
@@ -106,6 +119,8 @@ fn refusal_head(status: u16) -> String {
     }
 }
 
-pub fn reply_error_until(mut w: WriteHalf, status: u16, c: Clock, deadline: u64, signal: Option[http.DrainSignal]) -> Result[(), NetError] waits {
-    write_until(mut w, string.as_bytes(refusal_head(status)), string.as_bytes("Connection: close\r\nContent-Length: 0\r\n\r\n"), c, deadline, signal)
+pub fn reply_error_until(mut w: WriteHalf, status: u16, c: Clock, deadline: u64, signal: Option[
+    http.DrainSignal]) -> Result[(), NetError] waits {
+    write_until(mut w, string.as_bytes(refusal_head(status)), string.as_bytes(
+        "Connection: close\r\nContent-Length: 0\r\n\r\n"), c, deadline, signal)
 }

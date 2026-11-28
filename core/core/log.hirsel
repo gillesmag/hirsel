@@ -39,7 +39,8 @@ fn samples(capacity: u64) -> Samples {
 
 // Append the ordinary event before sampling it. The sample contains two
 // length-prefixed byte strings. skip_last strips a forward cursor's end byte.
-pub fn append_sampled[E: inert](l: Log[E], take event: E, observer: Samples, key: Bytes, skip_last: bool, value: Bytes) {
+pub fn append_sampled[E: inert](l: Log[E], take event: E, observer: Samples, key: Bytes,
+    skip_last: bool, value: Bytes) {
     cell.with(l.entries, take event, list.push)
     let mut b = cell.replace(observer.buffer, SampleBuffer(storage: list.new(), required: 0))
     let start = b.required

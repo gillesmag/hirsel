@@ -10,19 +10,22 @@ fn invalid_rtp(payload: Bytes) {
 fn h264_rtp_parameter_sets() -> Result[(), ()] {
     // First two units in STAP-A packet 19249. FFmpeg reports 494 by 370,
     // Constrained Baseline level 3, SPS 0 and PPS 0 with CAVLC.
-    let packet = b"\x78\x00\x10\x67\x42\xc0\x1e\x8c\x8d\x40\xf8\x63\xd4\x44\x03\xc2\x21\x1a\x80\x00\x04\x68\xce\x3c\x80"
+    let packet =
+        b"\x78\x00\x10\x67\x42\xc0\x1e\x8c\x8d\x40\xf8\x63\xd4\x44\x03\xc2\x21\x1a\x80\x00\x04\x68\xce\x3c\x80"
     if let StapA(false) = result.unwrap(h264.parse_rtp(packet)) {} else {
         fail("captured SPS/PPS aggregation header")
     }
     let mut at: u64 = 1
     let seq_unit = option.unwrap(result.unwrap(h264.stap_next(packet, mut at)))
     let pic_unit = option.unwrap(result.unwrap(h264.stap_next(packet, mut at)))
-    if seq_unit.nal.kind != 7 || seq_unit.start != 3 || seq_unit.end != 19 || pic_unit.nal.kind != 8 || pic_unit.start != 21 || pic_unit.end != 25 || at != 25 {
+    if seq_unit.nal.kind != 7 || seq_unit.start != 3 || seq_unit.end != 19 || pic_unit.nal.kind !=
+        8 || pic_unit.start != 21 || pic_unit.end != 25 || at != 25 {
         fail("captured STAP-A element lengths")
     }
     let seq = result.unwrap(h264.parse_sps(list.slice(packet, seq_unit.start, seq_unit.end)))
     let size = h264.sequence(seq)
-    if size.id != 0 || size.width != 494 || size.height != 370 || size.profile != 66 || size.constraints != 192 || size.level != 30 {
+    if size.id != 0 || size.width != 494 || size.height != 370 || size.profile != 66 ||
+        size.constraints != 192 || size.level != 30 {
         fail("captured SPS dimensions, cropping or profile")
     }
     let pic = result.unwrap(h264.parse_pps(list.slice(packet, pic_unit.start, pic_unit.end), seq))
@@ -30,11 +33,13 @@ fn h264_rtp_parameter_sets() -> Result[(), ()] {
         fail("captured PPS fields")
     }
     // Packet 19251 changes both parameter-set IDs while preserving dimensions.
-    let other = result.unwrap(h264.parse_sps(b"\x67\x42\xc0\x1e\x43\x23\x50\x3e\x18\xf5\x11\x00\xf0\x88\x46\xa0"))
+    let other = result.unwrap(h264.parse_sps(
+        b"\x67\x42\xc0\x1e\x43\x23\x50\x3e\x18\xf5\x11\x00\xf0\x88\x46\xa0"))
     let other_pic = b"\x68\x48\xe3\xc8"
     let other_size = h264.sequence(other)
     let other_ids = result.unwrap(h264.parse_pps(other_pic, other))
-    if other_size.id != 1 || other_size.width != 494 || other_size.height != 370 || other_ids.id != 1 || other_ids.sequence_id != 1 {
+    if other_size.id != 1 || other_size.width != 494 || other_size.height != 370 || other_ids.id !=
+        1 || other_ids.sequence_id != 1 {
         fail("second parameter-set pair")
     }
     if let Ok(_) = h264.parse_pps(other_pic, seq) {
@@ -46,18 +51,22 @@ fn h264_rtp_parameter_sets() -> Result[(), ()] {
     // Chromium 156's 640x360 simulcast SPS (vectors/chromium_rtp.hirsel,
     // h264_simulcast packet 7) ends in a trailing_zero_8bits byte. By hand
     // (7.3.2.1.1): 40 by 23 macroblocks, frame_mbs_only, bottom crop 4.
-    let chromium = result.unwrap(h264.parse_sps(b"\x67\x42\xc0\x1f\x8c\x68\x0a\x02\xff\x96\x6a\x0c\x0c\x0c\x0f\x08\x84\x6a\x00"))
+    let chromium = result.unwrap(h264.parse_sps(
+        b"\x67\x42\xc0\x1f\x8c\x68\x0a\x02\xff\x96\x6a\x0c\x0c\x0c\x0f\x08\x84\x6a\x00"))
     let chromium_size = h264.sequence(chromium)
-    if chromium_size.id != 0 || chromium_size.width != 640 || chromium_size.height != 360 || chromium_size.profile != 66 || chromium_size.level != 31 {
+    if chromium_size.id != 0 || chromium_size.width != 640 || chromium_size.height != 360 ||
+        chromium_size.profile != 66 || chromium_size.level != 31 {
         fail("SPS followed by a trailing zero byte")
     }
     let _ = result.unwrap(h264.parse_pps(b"\x68\xce\x3c\x80\x00", chromium))
     // FFmpeg libx264 (High profile) and FFprobe independently produce
     // 640x360. The timing fields contain two emulation-prevention octets.
-    let high = result.unwrap(h264.parse_sps(b"\x67\x64\x00\x1e\xac\xd9\x40\xa0\x2f\xf9\x70\x11\x00\x00\x03\x00\x01\x00\x00\x03\x00\x32\x0f\x16\x2d\x96"))
+    let high = result.unwrap(h264.parse_sps(
+        b"\x67\x64\x00\x1e\xac\xd9\x40\xa0\x2f\xf9\x70\x11\x00\x00\x03\x00\x01\x00\x00\x03\x00\x32\x0f\x16\x2d\x96"))
     let high_size = h264.sequence(high)
     let high_pic = result.unwrap(h264.parse_pps(b"\x68\xeb\xe3\xcb\x22\xc0", high))
-    if high_size.profile != 100 || high_size.width != 640 || high_size.height != 360 || !high_pic.entropy_coding || !high_pic.transform_8x8 {
+    if high_size.profile != 100 || high_size.width != 640 || high_size.height != 360 ||
+        !high_pic.entropy_coding || !high_pic.transform_8x8 {
         fail("High-profile SPS escaping or PPS extension")
     }
     // RFC 6184 allows an empty fragment and requires the receiver to ignore R.

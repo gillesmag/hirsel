@@ -27,7 +27,10 @@ type KeyUpdate {
 const NO_LIMIT: u64 = 0xffffffffffffffff
 
 fn no_key_update() -> KeyUpdate {
-    KeyUpdate(schedule: None, next: None, previous: None, previous_until: 0, rx_phase: false, rx_start: 0, tx_start: 0, tx_acked: false, sealed: 0, failed: 0, update_at: NO_LIMIT, limit: NO_LIMIT, integrity: NO_LIMIT, blocked: false, limit_hit: false, initiated: 0, answered: 0)
+    KeyUpdate(schedule: None, next: None, previous: None, previous_until: 0, rx_phase: false,
+        rx_start: 0, tx_start: 0, tx_acked: false, sealed: 0, failed: 0, update_at: NO_LIMIT,
+        limit: NO_LIMIT, integrity: NO_LIMIT, blocked: false, limit_hit: false, initiated: 0,
+        answered: 0)
 }
 
 /// Install the application keys and keep the schedule for key updates. RFC 9001 §6.6:

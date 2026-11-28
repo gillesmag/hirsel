@@ -9,8 +9,10 @@ fn webm_reference() -> Result[(), ()] {
     let mut prefix: Bytes = list.with_capacity(64)
     let mut suffix: Bytes = list.with_capacity(16)
     let mut tracks = 0u64
-    let init = result.unwrap(webm.read_init(source, 0, scoped fn(track: webm.TrackInfo, codec: Bytes, private_data: Bytes) {
-        if track.number != 1 || track.codec_delay != 6500000 || track.seek_preroll != 80000000 || codec != b"A_OPUS" {
+    let init = result.unwrap(webm.read_init(source, 0, scoped fn(track: webm.TrackInfo,
+        codec: Bytes, private_data: Bytes) {
+        if track.number != 1 || track.codec_delay != 6500000 || track.seek_preroll != 80000000 ||
+            codec != b"A_OPUS" {
             fail("track metadata differs from the FFmpeg fixture")
         }
         if let Audio(..) = track.kind {} else {
@@ -20,14 +22,20 @@ fn webm_reference() -> Result[(), ()] {
         let mut owned: Bytes = list.new()
         list.append(mut owned, private_data)
         let mut entries: List[webm.Track] = list.new()
-        list.push(mut entries, webm.Track(number: track.number, codec: Opus(head.channels, head.pre_skip), private_data: take owned))
+        list.push(mut entries, webm.Track(number: track.number, codec: Opus(head.channels,
+            head.pre_skip), private_data: take owned))
         result.unwrap(webm.write_init(mut rebuilt, 1000000, entries))
         tracks += 1
     }))
-    if tracks != 1 || init.timestamp_scale != 1000000 || init.declared_end != Some(list.len(source)) {
+    if tracks != 1 || init.timestamp_scale != 1000000 || init.declared_end != Some(list.len(
+        source)) {
         fail("reference Segment extent or scale")
     }
-    let hashes: Inline[String, 4] =[string.from("4a70a44719870fb3d4b42f2860d79c035b1b3d365481390a5374ccfd9b0ba36d"), string.from("0236b0705e25e3b43e2b8789748bbaea345273b90e6f9a6d329e5441573c7fad"), string.from("0c6f73be84840faf8984d154bae10b1feaa0555f8c52deba48ad8bbb6e695a40"), string.from("fa64c2ff796235596a860dc05cbd35e7ecc4359b1983a451666dcf4e78f33e9d")]
+    let hashes: Inline[String, 4] =[string.from(
+        "4a70a44719870fb3d4b42f2860d79c035b1b3d365481390a5374ccfd9b0ba36d"), string.from(
+        "0236b0705e25e3b43e2b8789748bbaea345273b90e6f9a6d329e5441573c7fad"), string.from(
+        "0c6f73be84840faf8984d154bae10b1feaa0555f8c52deba48ad8bbb6e695a40"), string.from(
+        "fa64c2ff796235596a860dc05cbd35e7ecc4359b1983a451666dcf4e78f33e9d")]
     let sizes: Inline[u64, 4] =[109, 69, 73, 66]
     // ffprobe's PTS values are -7, 14, 34 and 54 after subtracting CodecDelay.
     let timestamps: Inline[i64, 4] =[0, 21, 41, 61]
@@ -38,8 +46,11 @@ fn webm_reference() -> Result[(), ()] {
     while at < list.len(source) {
         let element = result.unwrap(webm.read_element(source, at, list.len(source)))
         if webm.element_id(element) == 0x1f43b675 {
-            at = result.unwrap(webm.read_cluster(source, at, list.len(source), true, scoped fn(frame: webm.Frame, payload: Bytes) {
-                if count >= 4 || frame.track != 1 || frame.timestamp != timestamps[count] || !frame.key || list.len(payload) != sizes[count] || digest(payload) != hashes[count] {
+            at = result.unwrap(webm.read_cluster(source, at, list.len(source), true, scoped fn(
+                frame: webm.Frame, payload: Bytes) {
+                if count >= 4 || frame.track != 1 || frame.timestamp != timestamps[count] ||
+                    !frame.key || list.len(payload) != sizes[count] || digest(payload) !=
+                    hashes[count] {
                     fail("frame differs from ffprobe")
                 }
                 let padding = if count == 3 {
@@ -52,13 +63,16 @@ fn webm_reference() -> Result[(), ()] {
                 }
                 let mut data: Bytes = list.new()
                 list.append(mut data, payload)
-                list.push(mut sent, webm.Queued(track: 1, timestamp: int.truncate(frame.timestamp), key: true, data: take data))
+                list.push(mut sent, webm.Queued(track: 1, timestamp: int.truncate(frame.timestamp),
+                    key: true, data: take data))
                 if padding == 0 {
-                    result.unwrap(webm.write_frame(mut prefix, 1, int.truncate(frame.timestamp), true, list.len(payload)))
+                    result.unwrap(webm.write_frame(mut prefix, 1, int.truncate(frame.timestamp),
+                        true, list.len(payload)))
                     list.append(mut rebuilt, prefix)
                     list.append(mut rebuilt, payload)
                 } else {
-                    result.unwrap(webm.write_padded_frame(mut prefix, mut suffix, 1, int.truncate(frame.timestamp), list.len(payload), padding))
+                    result.unwrap(webm.write_padded_frame(mut prefix, mut suffix, 1, int.truncate(
+                        frame.timestamp), list.len(payload), padding))
                     list.append(mut rebuilt, prefix)
                     list.append(mut rebuilt, payload)
                     list.append(mut rebuilt, suffix)
@@ -75,8 +89,10 @@ fn webm_reference() -> Result[(), ()] {
     at = first_rebuilt_cluster
     count = 0
     while at < list.len(rebuilt) {
-        at = result.unwrap(webm.read_cluster(rebuilt, at, list.len(rebuilt), true, scoped fn(frame: webm.Frame, payload: Bytes) {
-            if count >= 4 || frame.timestamp != timestamps[count] || digest(payload) != hashes[count] || (count == 3 && frame.discard_padding != 13500000) {
+        at = result.unwrap(webm.read_cluster(rebuilt, at, list.len(rebuilt), true, scoped fn(
+            frame: webm.Frame, payload: Bytes) {
+            if count >= 4 || frame.timestamp != timestamps[count] || digest(payload) !=
+                hashes[count] || (count == 3 && frame.discard_padding != 13500000) {
                 fail("remuxed WebM packet differs from the FFmpeg fixture")
             }
             count += 1
@@ -89,9 +105,11 @@ fn webm_reference() -> Result[(), ()] {
     // Matroska SimpleBlock vectors for Xiph, fixed-size, and EBML lacing.
     let variable: Inline[String, 3] =[string.from("a"), string.from("bc"), string.from("def")]
     let fixed: Inline[String, 3] =[string.from("ab"), string.from("cd"), string.from("ef")]
-    check_laces(b"\x1f\x43\xb6\x75\x92\xe7\x81\x00\xa3\x8d\x81\x00\x00\x82\x02\x01\x02abcdef", variable)
+    check_laces(b"\x1f\x43\xb6\x75\x92\xe7\x81\x00\xa3\x8d\x81\x00\x00\x82\x02\x01\x02abcdef",
+        variable)
     check_laces(b"\x1f\x43\xb6\x75\x90\xe7\x81\x00\xa3\x8b\x81\x00\x00\x84\x02abcdef", fixed)
-    check_laces(b"\x1f\x43\xb6\x75\x92\xe7\x81\x00\xa3\x8d\x81\x00\x00\x86\x02\x81\xc0abcdef", variable)
+    check_laces(b"\x1f\x43\xb6\x75\x92\xe7\x81\x00\xa3\x8d\x81\x00\x00\x86\x02\x81\xc0abcdef",
+        variable)
     Ok(())
 }
 
@@ -103,13 +121,15 @@ fn webm_reference() -> Result[(), ()] {
 fn check_interleave(source: Bytes, sent: List[webm.Queued]) {
     let mut two: Bytes = list.with_capacity(2048)
     let mut prefix: Bytes = list.with_capacity(64)
-    let init = result.unwrap(webm.read_init(source, 0, scoped fn(track: webm.TrackInfo, codec: Bytes, private_data: Bytes) {
+    let init = result.unwrap(webm.read_init(source, 0, scoped fn(track: webm.TrackInfo,
+        codec: Bytes, private_data: Bytes) {
         let head = result.unwrap(opus.read_head(private_data))
         let mut entries: List[webm.Track] = list.new()
         for number in[1u64, 2u64] {
             let mut owned: Bytes = list.new()
             list.append(mut owned, private_data)
-            list.push(mut entries, webm.Track(number: number, codec: Opus(head.channels, head.pre_skip), private_data: take owned))
+            list.push(mut entries, webm.Track(number: number, codec: Opus(head.channels,
+                head.pre_skip), private_data: take owned))
         }
         result.unwrap(webm.write_init(mut two, 1000000, entries))
     }))
@@ -123,7 +143,8 @@ fn check_interleave(source: Bytes, sent: List[webm.Queued]) {
             let mut data: Bytes = list.new()
             list.append(mut data, f.data)
             let timestamp = f.timestamp + (track - 1) * 10
-            result.unwrap(webm.queue(mut q, webm.Queued(track: track, timestamp: timestamp, key: true, data: take data)))
+            result.unwrap(webm.queue(mut q, webm.Queued(track: track, timestamp: timestamp,
+                key: true, data: take data)))
             while let Some(out) = webm.next(mut q) {
                 list.push(mut order, take out)
             }
@@ -139,7 +160,8 @@ fn check_interleave(source: Bytes, sent: List[webm.Queued]) {
         list.append(mut two, f.data)
     }
     let mut tracks = 0u64
-    let start = result.unwrap(webm.read_init(two, 0, scoped fn(track: webm.TrackInfo, codec: Bytes, private_data: Bytes) {
+    let start = result.unwrap(webm.read_init(two, 0, scoped fn(track: webm.TrackInfo, codec: Bytes,
+        private_data: Bytes) {
         if track.number != tracks + 1 || codec != b"A_OPUS" {
             fail("two-track header")
         }
@@ -151,10 +173,12 @@ fn check_interleave(source: Bytes, sent: List[webm.Queued]) {
     let mut count = 0u64
     let mut at = start.next_element
     while at < list.len(two) {
-        at = result.unwrap(webm.read_cluster(two, at, list.len(two), true, scoped fn(frame: webm.Frame, payload: Bytes) {
+        at = result.unwrap(webm.read_cluster(two, at, list.len(two), true, scoped fn(
+            frame: webm.Frame, payload: Bytes) {
             let k = count / 2
             let track = count % 2 + 1
-            if count >= 8 || frame.track != track || frame.timestamp != int.truncate(sent[k].timestamp + (track - 1) * 10) || payload != sent[k].data {
+            if count >= 8 || frame.track != track || frame.timestamp != int.truncate(
+                sent[k].timestamp + (track - 1) * 10) || payload != sent[k].data {
                 fail("interleaved frame out of timestamp order")
             }
             count += 1
@@ -168,8 +192,10 @@ fn check_interleave(source: Bytes, sent: List[webm.Queued]) {
 fn check_laces(cluster: Bytes, expected: Inline[String, 3]) {
     let mut index = 0u64
     let limit = list.len(cluster)
-    let end_cluster = result.unwrap(webm.read_cluster(cluster, 0, limit, true, scoped fn(frame: webm.Frame, payload: Bytes) {
-        if index >= 3 || frame.lace_count != 3 || frame.lace_index != int.truncate(index) || payload != string.as_bytes(expected[index]) {
+    let end_cluster = result.unwrap(webm.read_cluster(cluster, 0, limit, true, scoped fn(
+        frame: webm.Frame, payload: Bytes) {
+        if index >= 3 || frame.lace_count != 3 || frame.lace_index != int.truncate(index) ||
+            payload != string.as_bytes(expected[index]) {
             fail("Matroska lace length or frame bytes")
         }
         index += 1
@@ -181,15 +207,24 @@ fn check_laces(cluster: Bytes, expected: Inline[String, 3]) {
 
 fn webm_fixture() -> Bytes {
     let mut encoded: Bytes = list.with_capacity(1092)
-    list.append(mut encoded, b"GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwEAAAAAAAMDEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHGTbuMU6uEElTD")
-    list.append(mut encoded, b"Z1OsggEwTbuMU6uEHFO7a1OsggLt7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
-    list.append(mut encoded, b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBNgIRMYXZmV0GETGF2ZkSJiEBRAAAAAAAAFlSua+WuAQAAAAAAAFzXgQFzxYgAAAAA")
-    list.append(mut encoded, b"AAAAAZyBACK1nIN1bmSIgQCGhkFfT1BVU1aqg2MuoFa7hATEtACDgQLhkZ+BAbWIQOdwAAAAAABiZIEQY6KTT3B1c0hlYWQBATgBgLsAAAAAABJUw2fRc3PO")
-    list.append(mut encoded, b"Y8CLY8WIAAAAAAAAAAFnyJlFo4dFTkNPREVSRIeMTGF2YyBsaWJvcHVzZ8ihRaOIRFVSQVRJT05Eh5MwMDowMDowMC4wNjgwMDAwMDAAH0O2dUFh54EAo/GB")
-    list.append(mut encoded, b"AACAeIHT8wfDwm8AAAAPR0eRBuZ4IYpzp1MkvUQBjrHluwnGrn7ms6zyMVRqE66cpGQSjY5N5R4//O7LXIXudm3XKJOe4TYkDURpiH8FCMHSa7mKqfa2XMyt")
-    list.append(mut encoded, b"0bq0ShxAC+i8bzNigPylJR6U+U+icqPJgQAVgHieHpNiGBBtIJ4s1HOIs2aSdV8PNSHFwK/g0f+o6tFTYZ0mXvOln/Qr8R+tVdng0AWN/KkvpmzR5oyqGm9w")
-    list.append(mut encoded, b"HbgplWvMvqPNgQApgHiZv1E0D3QMOgkxPHpTbrUTeybmkXnuLUAvYtXIIqz2WQ2qEnI8teKqk+0N0ysFweIV5g10BnjF9OG5+9O0GZLerUCQAa+26Fegz6HG")
-    list.append(mut encoded, b"gQA9AHgGMBiCYpZvm5wtgMtw/Vig1VvyM28KWiLFzSsPkGSGeY9Hcfw00CKH10uMIBUyEL7NKUTF/O4V8El8NngC+M2uOHWihADN/mAcU7trkbuPs4EAt4r3")
+    list.append(mut encoded,
+        b"GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwEAAAAAAAMDEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHGTbuMU6uEElTD")
+    list.append(mut encoded,
+        b"Z1OsggEwTbuMU6uEHFO7a1OsggLt7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+    list.append(mut encoded,
+        b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBNgIRMYXZmV0GETGF2ZkSJiEBRAAAAAAAAFlSua+WuAQAAAAAAAFzXgQFzxYgAAAAA")
+    list.append(mut encoded,
+        b"AAAAAZyBACK1nIN1bmSIgQCGhkFfT1BVU1aqg2MuoFa7hATEtACDgQLhkZ+BAbWIQOdwAAAAAABiZIEQY6KTT3B1c0hlYWQBATgBgLsAAAAAABJUw2fRc3PO")
+    list.append(mut encoded,
+        b"Y8CLY8WIAAAAAAAAAAFnyJlFo4dFTkNPREVSRIeMTGF2YyBsaWJvcHVzZ8ihRaOIRFVSQVRJT05Eh5MwMDowMDowMC4wNjgwMDAwMDAAH0O2dUFh54EAo/GB")
+    list.append(mut encoded,
+        b"AACAeIHT8wfDwm8AAAAPR0eRBuZ4IYpzp1MkvUQBjrHluwnGrn7ms6zyMVRqE66cpGQSjY5N5R4//O7LXIXudm3XKJOe4TYkDURpiH8FCMHSa7mKqfa2XMyt")
+    list.append(mut encoded,
+        b"0bq0ShxAC+i8bzNigPylJR6U+U+icqPJgQAVgHieHpNiGBBtIJ4s1HOIs2aSdV8PNSHFwK/g0f+o6tFTYZ0mXvOln/Qr8R+tVdng0AWN/KkvpmzR5oyqGm9w")
+    list.append(mut encoded,
+        b"HbgplWvMvqPNgQApgHiZv1E0D3QMOgkxPHpTbrUTeybmkXnuLUAvYtXIIqz2WQ2qEnI8teKqk+0N0ysFweIV5g10BnjF9OG5+9O0GZLerUCQAa+26Fegz6HG")
+    list.append(mut encoded,
+        b"gQA9AHgGMBiCYpZvm5wtgMtw/Vig1VvyM28KWiLFzSsPkGSGeY9Hcfw00CKH10uMIBUyEL7NKUTF/O4V8El8NngC+M2uOHWihADN/mAcU7trkbuPs4EAt4r3")
     list.append(mut encoded, b"gQHxggGG8IED")
     option.unwrap(std.base64.decode(encoded))
 }

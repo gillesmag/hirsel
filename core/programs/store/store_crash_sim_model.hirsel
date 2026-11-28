@@ -77,7 +77,9 @@ const CS_POWER: u64 = 14
 const CS_REOPEN: u64 = 15
 
 fn csim_op_name(op: u64) -> String {
-    let names: Inline[String, 16] =["put", "durable", "delete", "cut", "pin", "capture", "release", "pin_held", "unpin", "fork", "drop_branch", "residency", "backup", "crash", "power", "reopen"]
+    let names: Inline[String, 16] =["put", "durable", "delete", "cut", "pin", "capture", "release",
+        "pin_held", "unpin", "fork", "drop_branch", "residency", "backup", "crash", "power",
+        "reopen"]
     string.from(names[op])
 }
 
@@ -147,7 +149,8 @@ fn csim_draw(mut src: std.prop.Source) -> CsimPlan {
     weights[CS_CUT] += 1
     let mode = std.prop.below(mut src, 4)
     let faults = if mode == 2 {
-        std.sim.world.WriteFaults(corrupt: std.prop.below(mut src, 8), misdirect: std.prop.below(mut src, 8), lost_write: std.prop.below(mut src, 8))
+        std.sim.world.WriteFaults(corrupt: std.prop.below(mut src, 8), misdirect: std.prop.below(
+            mut src, 8), lost_write: std.prop.below(mut src, 8))
     } else {
         std.sim.world.WriteFaults(corrupt: 0, misdirect: 0, lost_write: 0)
     }
@@ -309,7 +312,8 @@ fn csim_read(db: Db, rows: Table[u64, Bytes], s: Snapshot) -> Result[Map[u64, u8
     loop {
         match next(rd, mut scanned) {
             Ok(Some((k, v))) => {
-                if list.len(v) == 0 || v != csim_value(k, v[0]) || map.contains(found, k) || k >= CSIM_KEYS {
+                if list.len(v) == 0 || v != csim_value(k, v[0]) || map.contains(found, k) || k >=
+                    CSIM_KEYS {
                     return Error(Wrong(k))
                 }
                 map.insert(mut found, k, v[0])
@@ -345,7 +349,8 @@ fn csim_index_key(_k: u64, v: Bytes) -> Result[List[u64], Capacity] {
 // Compare the index against an independent fold of the table rows in the same
 // transaction: scan the table, extract the expected (index key, primary) pairs
 // by hand, sort them, then exact-match the index cursor including its end.
-fn csim_index_entries_match(tx: Tx, input: (Table[u64, Bytes], Index[u64, u64, Bytes, ()])) -> Result[bool, Error] {
+fn csim_index_entries_match(tx: Tx, input: (Table[u64, Bytes], Index[u64, u64, Bytes, ()])) ->
+    Result[bool, Error] {
     let mut rows = range(tx, input.0, Unbounded, Unbounded)?
     let mut expected: List[(u64, u64)] = list.new()
     while let Some((key, value)) = next_in(tx, mut rows)? {

@@ -154,7 +154,8 @@ fn inline_capacity() -> u64 {
         let src: Inline[u8, 3] =[b'x', b'y', b'z']
         if bytebuf.append_inline(mut out, src, 0, 3) || out != string.as_bytes("a") {
             8001u64
-        } else if bytebuf.append_inline(mut out, src, 2, 4) || bytebuf.append_inline(mut out, src, 2, 1) || out != string.as_bytes("a") {
+        } else if bytebuf.append_inline(mut out, src, 2, 4) || bytebuf.append_inline(mut out, src,
+            2, 1) || out != string.as_bytes("a") {
             8002u64
         } else if bytebuf.append_inline(mut out, src, 1, 3) {
             list.len(out) * 100 + if out[0] == b'a' {

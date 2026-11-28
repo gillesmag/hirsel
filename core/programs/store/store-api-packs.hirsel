@@ -1,12 +1,19 @@
-fn plan_paged_lists(mut known: manifest.PageLocations, installed: manifest.PagedLists, queue: manifest.CutQueue, rows: manifest.Lineage, carried: Option[View[List[u64]]], first_pack: u64, cap: u64, issued: core.Cell[u64], relocated: Option[View[core.Log[bool]]]) -> Result[manifest.ListLayout, Error] {
+fn plan_paged_lists(mut known: manifest.PageLocations, installed: manifest.PagedLists,
+    queue: manifest.CutQueue, rows: manifest.Lineage, carried: Option[View[List[u64]]],
+    first_pack: u64, cap: u64, issued: core.Cell[u64], relocated: Option[View[core.Log[bool]]]) ->
+    Result[manifest.ListLayout, Error] {
     let mut pack_root = arc.share(installed.packs)
-    let data_retired = failure_result_from_rep(manifest.edit_pack_list(mut pack_root, known, queue.retiring, issued))?
+    let data_retired = failure_result_from_rep(manifest.edit_pack_list(mut pack_root, known,
+        queue.retiring, issued))?
     failure_result_from_rep(manifest.change_list_root(mut known, installed.packs, pack_root, 0))?
     let mut deferred_root = arc.share(installed.deferred)
-    let deferred_next = failure_result_from_rep(manifest.edit_deferred_list(mut deferred_root, installed.deferred_next, queue, issued))?
-    failure_result_from_rep(manifest.change_list_root(mut known, installed.deferred, deferred_root, 2))?
+    let deferred_next = failure_result_from_rep(manifest.edit_deferred_list(mut deferred_root,
+        installed.deferred_next, queue, issued))?
+    failure_result_from_rep(manifest.change_list_root(mut known, installed.deferred, deferred_root,
+        2))?
     let lineage_root = failure_result_from_rep(manifest.plan_lineage_root(installed, rows, issued))?
-    failure_result_from_rep(manifest.change_list_root(mut known, installed.lineage, lineage_root, 3))?
+    failure_result_from_rep(manifest.change_list_root(mut known, installed.lineage, lineage_root,
+        3))?
     let moves = if let Some(observed) = relocated {
         let chosen = disk_allocation(scoped fn() -> Result[Map[u64, ()], Error] {
             Ok(manifest.relocation_ancestors(known, manifest.moved_frames(known, true)))
@@ -29,10 +36,13 @@ fn plan_paged_lists(mut known: manifest.PageLocations, installed: manifest.Paged
     manifest.plan_tree_frames(known, moves, deferred_root, mut emission)
     manifest.plan_tree_frames(known, moves, lineage_root, mut emission)
     let Some(carried_files) = carried else {
-        let pack_plan = failure_result_from_rep(manifest.layout_packs(manifest.page_frames(emission), 2, first_pack, cap))?
+        let pack_plan = failure_result_from_rep(manifest.layout_packs(manifest.page_frames(
+            emission), 2, first_pack, cap))?
         failure_result_from_rep(manifest.apply_pack_layout(mut known, pack_plan))?
-        let roots = manifest.PagedLists(packs: take pack_root, deferred: take deferred_root, deferred_next: deferred_next, lineage: take lineage_root, rows: clone(rows))
-        return Ok(manifest.ListLayout(roots: take roots, run_packs: take pack_plan, removals: take data_retired))
+        let roots = manifest.PagedLists(packs: take pack_root, deferred: take deferred_root,
+            deferred_next: deferred_next, lineage: take lineage_root, rows: clone(rows))
+        return Ok(manifest.ListLayout(roots: take roots, run_packs: take pack_plan,
+            removals: take data_retired))
     }
     let mut retiring: Map[u64, ()] = map.new()
     for seq in data_retired {
@@ -49,12 +59,19 @@ fn plan_paged_lists(mut known: manifest.PageLocations, installed: manifest.Paged
     list.sort(mut removals, fn(a: u64, b: u64) -> Order {
         order.compare(a, b)
     })
-    let pack_plan = failure_result_from_rep(manifest.layout_packs(manifest.page_frames(emission), 2, first_pack, cap))?
+    let pack_plan = failure_result_from_rep(manifest.layout_packs(manifest.page_frames(emission), 2,
+        first_pack, cap))?
     failure_result_from_rep(manifest.apply_pack_layout(mut known, pack_plan))?
-    Ok(manifest.ListLayout(roots: manifest.PagedLists(packs: take pack_root, deferred: take deferred_root, deferred_next: deferred_next, lineage: take lineage_root, rows: clone(rows)), run_packs: take pack_plan, removals: take removals))
+    Ok(manifest.ListLayout(roots: manifest.PagedLists(packs: take pack_root,
+        deferred: take deferred_root, deferred_next: deferred_next, lineage: take lineage_root,
+        rows: clone(rows)), run_packs: take pack_plan, removals: take removals))
 }
 
-fn plan_page_cut(base: manifest.PageRetryBase, holders: List[manifest.HeldPage], installed: manifest.PagedLists, queue: manifest.CutQueue, rows: manifest.Lineage, carried: Option[View[List[u64]]], first_pack: u64, cap: u64, marks: Map[u64, ()], relocated: Option[View[core.Log[bool]]], mut next_stamp: u64) -> Result[manifest.PagedCutLayout, Error] {
+fn plan_page_cut(base: manifest.PageRetryBase, holders: List[manifest.HeldPage],
+    installed: manifest.PagedLists, queue: manifest.CutQueue, rows: manifest.Lineage,
+    carried: Option[View[List[u64]]], first_pack: u64, cap: u64, marks: Map[u64, ()],
+    relocated: Option[View[core.Log[bool]]], mut next_stamp: u64) -> Result[manifest.PagedCutLayout,
+    Error] {
     let first_stamp = next_stamp
     let issued = disk_allocation(fn() -> Result[core.Cell[u64], Error] {
         Ok(cell.new(first_stamp))
@@ -64,20 +81,28 @@ fn plan_page_cut(base: manifest.PageRetryBase, holders: List[manifest.HeldPage],
         for held in holders {
             manifest.plan_tree_frames(base.locations, marks, held.root, mut emission)
         }
-        let blobs = failure_result_from_rep(manifest.layout_packs(manifest.blob_frames(emission), 1, first_pack, cap))?
-        let data_pages = failure_result_from_rep(manifest.layout_packs(manifest.page_frames(emission), 0, blobs.next_pack, cap))?
+        let blobs = failure_result_from_rep(manifest.layout_packs(manifest.blob_frames(emission), 1,
+            first_pack, cap))?
+        let data_pages = failure_result_from_rep(manifest.layout_packs(manifest.page_frames(
+            emission), 0, blobs.next_pack, cap))?
         let mut candidate = manifest.share_page_locations(base.locations)
         failure_result_from_rep(manifest.apply_pack_layout(mut candidate, blobs))?
         failure_result_from_rep(manifest.apply_pack_layout(mut candidate, data_pages))?
-        let lists = plan_paged_lists(mut candidate, installed, queue, rows, carried, data_pages.next_pack, cap, issued, relocated)?
-        Ok(manifest.PagedCutLayout(locations: take candidate, blobs: take blobs, data_pages: take data_pages, lists: take lists))
+        let lists = plan_paged_lists(mut candidate, installed, queue, rows, carried,
+            data_pages.next_pack, cap, issued, relocated)?
+        Ok(manifest.PagedCutLayout(locations: take candidate, blobs: take blobs,
+            data_pages: take data_pages, lists: take lists))
     })
     next_stamp = cell.into_inner(take issued)
     take proposed
 }
 
-fn prepare_page_cut[T](base: manifest.PageLocations, mut next_stamp: u64, attempt: scoped fn(Map[u64, ()], Option[View[core.Log[bool]]], mut u64) -> Result[T, Error] waits) -> Result[T, Error] waits {
-    failure_result_from_rep(manifest.prepare_page_cut(base, mut next_stamp, scoped fn(marks: Map[u64, ()], relocated: Option[View[core.Log[bool]]], mut stamp: u64) -> Result[T, types.Failure] waits {
+fn prepare_page_cut[T](base: manifest.PageLocations, mut next_stamp: u64, attempt: scoped fn(Map[
+    u64, ()], Option[View[core.Log[bool]]], mut u64) -> Result[T, Error] waits) -> Result[T,
+    Error] waits {
+    failure_result_from_rep(manifest.prepare_page_cut(base, mut next_stamp, scoped fn(marks: Map[
+        u64, ()], relocated: Option[View[core.Log[bool]]], mut stamp: u64) -> Result[T,
+        types.Failure] waits {
         failure_result_to_rep(attempt(marks, relocated, mut stamp))
     }))
 }
@@ -94,7 +119,8 @@ fn disk_rotate(mut db: Db, id: StoreId, seq: u64, previous: u64) -> Result[(), E
     let c = db.clock
     let closed = match db.disk {
         Some(mut storage) => match storage.backend {
-            DirBackend(mut directory) => failure_result_from_rep(journal.rotate(mut directory, c, store_key_to_rep(id), seq, previous))?,
+            DirBackend(mut directory) => failure_result_from_rep(journal.rotate(mut directory, c,
+                store_key_to_rep(id), seq, previous))?,
             ObjectBackend(_) => return Error(Unsupported(1)),
         },
         None => return Error(Foreign),
@@ -109,10 +135,13 @@ fn disk_rotate(mut db: Db, id: StoreId, seq: u64, previous: u64) -> Result[(), E
     journal_poll(mut db)
 }
 
-fn cut_page_base(db: Db, holders: List[manifest.HeldPage], staged: pager.TieredCutStage) -> Result[manifest.PageRetryBase, Error] {
+fn cut_page_base(db: Db, holders: List[manifest.HeldPage], staged: pager.TieredCutStage) -> Result[
+    manifest.PageRetryBase, Error] {
     let emitted_blobs = failure_result_from_rep(pager.emitted_blob_packs(staged))?
-    let mut base = failure_result_from_rep(manifest.direct_page_retry_base(disk_state(db).packs, holders, staged.roots, emitted_blobs))?
-    failure_result_from_rep(manifest.adopt_direct_packs(mut base.locations, manifest.direct_packs(disk_state(db).packs), staged.direct))?
+    let mut base = failure_result_from_rep(manifest.direct_page_retry_base(disk_state(db).packs,
+        holders, staged.roots, emitted_blobs))?
+    failure_result_from_rep(manifest.adopt_direct_packs(mut base.locations, manifest.direct_packs(
+        disk_state(db).packs), staged.direct))?
     failure_result_from_rep(pager.list_tiered_cut(mut base.locations, staged))?
     Ok(take base)
 }

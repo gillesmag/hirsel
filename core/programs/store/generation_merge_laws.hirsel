@@ -2,7 +2,8 @@
 // Its zero is a tombstone. The key b"a\0" is b"a"'s saved IVF successor.
 fn generation_merge_oracle(mut tx: Tx, rows: Table[(u32, Bytes), u32]) -> Result[(), Error] {
     let seen: core.Log[(Bytes, u32)] = log.new()
-    let visit: scoped[view] fn(mut Tx, Bytes, take u32) -> Result[(), Error] = scoped fn(mut _tx: Tx, key: Bytes, take value: u32) -> Result[(), Error] {
+    let visit: scoped[view] fn(mut Tx, Bytes, take u32) -> Result[(), Error] = scoped fn(
+        mut _tx: Tx, key: Bytes, take value: u32) -> Result[(), Error] {
         log.append(seen, (clone(key), value))
         Ok(())
     }
@@ -14,7 +15,8 @@ fn generation_merge_oracle(mut tx: Tx, rows: Table[(u32, Bytes), u32]) -> Result
     put(mut tx, rows, (2u32, b"b"), 23u32)?
     let second = merge_generations(mut tx, rows, inputs, Excluded(b"a"), 4, visit)?
     let third = merge_generations(mut tx, rows, inputs, Included(b"a\x00"), 1, visit)?
-    let expected =[(b"", 70u32), (b"a", 0u32), (b"a\x00", 71u32), (b"b", 23u32), (b"c", 72u32), (b"a\x00", 71u32)]
+    let expected =[(b"", 70u32), (b"a", 0u32), (b"a\x00", 71u32), (b"b", 23u32), (b"c", 72u32), (
+        b"a\x00", 71u32)]
     let actual = log.finish(take seen)
     if list.len(actual) != 6 || first != Some(b"a") || second != None || third != Some(b"a\x00") {
         fail("generation merge changed the page boundary")
@@ -45,7 +47,8 @@ fn generation_merge_staging(mut tx: Tx, rows: Table[(u32, Bytes), u32]) -> Resul
     let mut inputs: List[u32] = list.new()
     list.push(mut inputs, 13u32)
     let seen: core.Log[u32] = log.new()
-    let _ = merge_generations(mut tx, rows, inputs, Unbounded, 4, scoped fn(mut out: Tx, key: Bytes, take value: u32) -> Result[(), Error] {
+    let _ = merge_generations(mut tx, rows, inputs, Unbounded, 4, scoped fn(mut out: Tx, key: Bytes,
+        take value: u32) -> Result[(), Error] {
         log.append(seen, value)
         if key == b"a" {
             put(mut out, rows, (13u32, b"c"), 33u32)?
@@ -58,7 +61,8 @@ fn generation_merge_staging(mut tx: Tx, rows: Table[(u32, Bytes), u32]) -> Resul
     }
     let _ = delete(mut tx, rows, (13u32, b"a"))?
     let rest: core.Log[u32] = log.new()
-    let _ = merge_generations(mut tx, rows, inputs, Unbounded, 4, scoped fn(mut _out: Tx, _key: Bytes, take value: u32) -> Result[(), Error] {
+    let _ = merge_generations(mut tx, rows, inputs, Unbounded, 4, scoped fn(mut _out: Tx,
+        _key: Bytes, take value: u32) -> Result[(), Error] {
         log.append(rest, value)
         Ok(())
     })?
@@ -75,7 +79,8 @@ fn generation_merge_cold(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
     let key: std.codec.Key[(u32, Bytes)] = std.codec.key_of()
     let _ = law_table(mut db, "mentions", key, std.codec.of_u32())?
     let rows = table(mut db, "mentions", key, std.codec.of_u32())?
-    let Committed(_) = run(mut db, None, copy_env(rows), fn(mut tx: Tx, t: Table[(u32, Bytes), u32]) -> Result[(), Error] {
+    let Committed(_) = run(mut db, None, copy_env(rows), fn(mut tx: Tx, t: Table[(u32, Bytes),
+        u32]) -> Result[(), Error] {
         put(mut tx, t, (7u32, b""), 70u32)?
         put(mut tx, t, (7u32, b"a"), 77u32)?
         put(mut tx, t, (7u32, b"a\x00"), 71u32)?
@@ -92,10 +97,12 @@ fn generation_merge_cold(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
     let mut cold = open(tasks, d, c, r, l70_open_options(182375272)?)?
     let reopened = table(mut cold, "mentions", key, std.codec.of_u32())?
     let collection = failure_result_from_rep(catalog.prefix(reopened.id))?
-    let Some((ColdPage(_), _)) = std.page.collection_slot(snapshot(cold).roots.collections.root, collection) else {
+    let Some((ColdPage(_), _)) = std.page.collection_slot(snapshot(cold).roots.collections.root,
+        collection) else {
         fail("generation merge fixture must start with a Cold input root")
     }
-    let Committed(_) = run(mut cold, Some(100000), copy_env(reopened), generation_merge_oracle)? else {
+    let Committed(_) = run(mut cold, Some(100000), copy_env(reopened),
+        generation_merge_oracle)? else {
         fail("Cold merge did not commit")
     }
     close(take cold)
@@ -127,9 +134,11 @@ fn generation_merge_bound(c: Clock) -> Result[(), Error] waits {
             list.push(mut inputs, int.narrow(g))
         }
         for limit in[width, width * 2] {
-            let Committed(done) = execute(mut db, 0, 21, None, scoped fn(mut tx: Tx) -> Result[Option[Bytes], Error] {
+            let Committed(done) = execute(mut db, 0, 21, None, scoped fn(mut tx: Tx) -> Result[
+                Option[Bytes], Error] {
                 let ordinal: core.Cell[u64] = cell.new(0u64)
-                merge_generations(mut tx, rows, inputs, Unbounded, limit, scoped fn(mut out: Tx, raw: Bytes, take v: u64) -> Result[(), Error] {
+                merge_generations(mut tx, rows, inputs, Unbounded, limit, scoped fn(mut out: Tx,
+                    raw: Bytes, take v: u64) -> Result[(), Error] {
                     // This point read marks delivery in the transaction read log.
                     let _ = fetch(out, rows, (99u32, b"visit"))?
                     let i = cell.get(ordinal)
@@ -171,8 +180,10 @@ fn generation_merge_bound(c: Clock) -> Result[(), Error] waits {
         for i in 0u64 .. width {
             inputs[i] += 8
         }
-        let Committed(overlap) = execute(mut db, 0, 22, None, scoped fn(mut tx: Tx) -> Result[Option[Bytes], Error] {
-            merge_generations(mut tx, rows, inputs, Unbounded, width, scoped fn(mut _out: Tx, raw: Bytes, take v: u64) -> Result[(), Error] {
+        let Committed(overlap) = execute(mut db, 0, 22, None, scoped fn(mut tx: Tx) -> Result[
+            Option[Bytes], Error] {
+            merge_generations(mut tx, rows, inputs, Unbounded, width, scoped fn(mut _out: Tx,
+                raw: Bytes, take v: u64) -> Result[(), Error] {
                 let row: u64 = list.word_be(raw, 0)
                 if v != row * 8 + width - 1 {
                     fail("generation merge chose an older equal head")
@@ -182,7 +193,8 @@ fn generation_merge_bound(c: Clock) -> Result[(), Error] waits {
         })? else {
             fail("overlapping generation merge did not commit")
         }
-        if overlap.value != Some(types.key_word(width - 1)) || list.len(overlap.reads) != width * width {
+        if overlap.value != Some(types.key_word(width - 1)) || list.len(overlap.reads) != width *
+            width {
             fail("generation merge advanced past the last group of equal heads")
         }
     }

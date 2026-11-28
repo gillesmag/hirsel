@@ -1,9 +1,11 @@
 fn client_ids() -> handshake.PeerConnectionIds {
-    handshake.PeerConnectionIds(initial_source: b"\xc1", original_destination: None, retry_source: None)
+    handshake.PeerConnectionIds(initial_source: b"\xc1", original_destination: None,
+        retry_source: None)
 }
 
 fn server_ids() -> handshake.PeerConnectionIds {
-    handshake.PeerConnectionIds(initial_source: b"\xa1", original_destination: Some(b"\xab"), retry_source: None)
+    handshake.PeerConnectionIds(initial_source: b"\xa1", original_destination: Some(b"\xab"),
+        retry_source: None)
 }
 
 fn client_random_tape() -> Random {
@@ -55,12 +57,14 @@ fn p256_identity(rotated: bool) -> handshake.Identity {
     take id
 }
 
-fn config_client(take pins: List[handshake.Pin], take identity: Option[handshake.Identity]) -> handshake.ClientConfig {
+fn config_client(take pins: List[handshake.Pin], take identity: Option[handshake.Identity]) ->
+    handshake.ClientConfig {
     let mut protocols: List[Bytes] = list.with_capacity(1)
     list.push(mut protocols, b"h3")
     let mut p = handshake.default_parameters(b"\xc1")
     p.max_udp_payload = 1200
-    handshake.ClientConfig(name: b"q", protocols: take protocols, pins: take pins, identity: take identity, group: X25519, parameters: take p)
+    handshake.ClientConfig(name: b"q", protocols: take protocols, pins: take pins,
+        identity: take identity, group: X25519, parameters: take p)
 }
 
 fn config_server(rotated: bool, take pins: Option[List[handshake.Pin]]) -> handshake.ServerConfig {
@@ -71,7 +75,8 @@ fn config_server(rotated: bool, take pins: Option[List[handshake.Pin]]) -> hands
     let mut p = handshake.default_parameters(b"\xa1")
     p.original_destination = Some(b"\xab")
     p.max_udp_payload = 1200
-    handshake.ServerConfig(protocols: take protocols, suites: take suites, identity: p256_identity(rotated), client_pins: take pins, parameters: take p)
+    handshake.ServerConfig(protocols: take protocols, suites: take suites, identity: p256_identity(
+        rotated), client_pins: take pins, parameters: take p)
 }
 
 fn cert_pin(digest: Inline[u8, 32]) -> List[handshake.Pin] {
@@ -102,7 +107,8 @@ fn wrong_pins() -> List[handshake.Pin] {
     take pins
 }
 
-fn feed_flight(mut peer: handshake.Handshake, ids: handshake.PeerConnectionIds, wire: Bytes) -> Result[Bytes, handshake.Error] {
+fn feed_flight(mut peer: handshake.Handshake, ids: handshake.PeerConnectionIds, wire: Bytes) ->
+    Result[Bytes, handshake.Error] {
     let mut at = 0u64
     let mut returned: Bytes = list.new()
     while at < list.len(wire) {
@@ -114,7 +120,8 @@ fn feed_flight(mut peer: handshake.Handshake, ids: handshake.PeerConnectionIds, 
     Ok(take returned)
 }
 
-fn assert_refused(peer: handshake.Handshake, error: handshake.Error, expected: handshake.Error, code: u64) {
+fn assert_refused(peer: handshake.Handshake, error: handshake.Error, expected: handshake.Error,
+    code: u64) {
     if error != expected || handshake.error_code(error) != code || handshake.connected(peer) {
         fail("incorrect TLS refusal or connected state")
     }
@@ -122,7 +129,8 @@ fn assert_refused(peer: handshake.Handshake, error: handshake.Error, expected: h
 
 fn check_server_pin_refusal() {
     let cfg = config_client(wrong_pins(), None)
-    let (take pending, take first) = result.unwrap(handshake.start_client(client_random_tape(), take cfg))
+    let (take pending, take first) = result.unwrap(handshake.start_client(client_random_tape(),
+        take cfg))
     let mut peer = take pending
     let ids = server_ids()
     let _ = result.unwrap(handshake.receive(mut peer, Initial, ids, reference_server_hello()))
@@ -135,9 +143,11 @@ fn check_server_pin_refusal() {
     }
 }
 
-fn check_external_flight(take pins: List[handshake.Pin], wire: Bytes, expected: Bytes, tamper: bool) {
+fn check_external_flight(take pins: List[handshake.Pin], wire: Bytes, expected: Bytes,
+    tamper: bool) {
     let cfg = config_client(take pins, None)
-    let (take pending, take first) = result.unwrap(handshake.start_client(client_random_tape(), take cfg))
+    let (take pending, take first) = result.unwrap(handshake.start_client(client_random_tape(),
+        take cfg))
     if first.initial != reference_client_hello() {
         fail("ClientHello differs from the independent TLS encoding")
     }
@@ -168,14 +178,17 @@ fn check_external_flight(take pins: List[handshake.Pin], wire: Bytes, expected: 
 
 fn check_rotation(rotated: bool) {
     let cfg = config_client(dual_pin(), None)
-    let (take pending, take first) = result.unwrap(handshake.start_client(client_random_tape(), take cfg))
+    let (take pending, take first) = result.unwrap(handshake.start_client(client_random_tape(),
+        take cfg))
     let mut client = take pending
     let server_config = config_server(rotated, None)
-    let (take server_pending, take server_flight) = result.unwrap(handshake.accept_client(server_random_tape(), server_config, client_ids(), first.initial))
+    let (take server_pending, take server_flight) = result.unwrap(handshake.accept_client(
+        server_random_tape(), server_config, client_ids(), first.initial))
     let mut server = take server_pending
     if !rotated {
         // The deterministic signature agrees with RFC 6979 and OpenSSL's strict DER verifier.
-        if server_flight.initial != reference_server_hello() || server_flight.encrypted != reference_p256_flight() {
+        if server_flight.initial != reference_server_hello() || server_flight.encrypted !=
+            reference_p256_flight() {
             fail("locally signed server flight differs from the independent TLS encoding")
         }
     }
@@ -193,25 +206,30 @@ fn check_rotation(rotated: bool) {
 
 fn check_ed_signing() {
     // RFC 8410 §7 wraps the RFC 8032 §7.1 TEST 1 seed in PKCS #8.
-    let seed = option.unwrap(std.hex.decode(b"302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"))
+    let seed = option.unwrap(std.hex.decode(
+        b"302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"))
     let key = result.unwrap(secret.seal(take seed, "sign(ed25519)"))
     let mut chain: List[Bytes] = list.with_capacity(1)
     list.push(mut chain, cert_ed25519())
     let id: handshake.Identity = Identity(chain: take chain, key: take key, alg: Ed25519)
     let mut config = config_server(false, None)
     config.identity = take id
-    let (_, take flight) = result.unwrap(handshake.accept_client(server_random_tape(), config, client_ids(), reference_client_hello()))
+    let (_, take flight) = result.unwrap(handshake.accept_client(server_random_tape(), config,
+        client_ids(), reference_client_hello()))
     if flight.initial != reference_server_hello() || flight.encrypted != reference_ed_flight() {
         fail("locally signed Ed25519 flight differs from the independent TLS encoding")
     }
 }
 
-fn check_client_pins(take identity: Option[handshake.Identity], expectation: Option[handshake.Error]) {
+fn check_client_pins(take identity: Option[handshake.Identity], expectation: Option[
+    handshake.Error]) {
     let cfg = config_client(cert_pin(old_digest()), take identity)
-    let (take pending, take first) = result.unwrap(handshake.start_client(client_random_tape(), take cfg))
+    let (take pending, take first) = result.unwrap(handshake.start_client(client_random_tape(),
+        take cfg))
     let mut client = take pending
     let cfg_server = config_server(false, Some(cert_pin(rotated_digest())))
-    let (take waiting_server, take server_flight) = result.unwrap(handshake.accept_client(server_random_tape(), cfg_server, client_ids(), first.initial))
+    let (take waiting_server, take server_flight) = result.unwrap(handshake.accept_client(
+        server_random_tape(), cfg_server, client_ids(), first.initial))
     let mut server = take waiting_server
     if let Some(_) = handshake.take_keys(mut server) {
         fail("server exposed Application keys before client authentication")
@@ -276,8 +294,10 @@ fn pin_mismatch_refuses() -> Result[(), ()] {
     check_server_pin_refusal()
     check_external_flight(spki_pin(), reference_p256_flight(), reference_p256_finished(), false)
     check_external_flight(spki_pin(), reference_p256_flight(), reference_p256_finished(), true)
-    check_external_flight(cert_pin(ed_digest()), reference_ed_flight(), reference_ed_finished(), false)
-    check_external_flight(cert_pin(ed_digest()), reference_ed_flight(), reference_ed_finished(), true)
+    check_external_flight(cert_pin(ed_digest()), reference_ed_flight(), reference_ed_finished(),
+        false)
+    check_external_flight(cert_pin(ed_digest()), reference_ed_flight(), reference_ed_finished(),
+        true)
     check_ed_signing()
     check_rotation(false)
     check_rotation(true)

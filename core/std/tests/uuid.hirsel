@@ -8,7 +8,8 @@ fn representation(text: String, lower: String, expected: uuid.Uuid, network: Byt
     let mut packed = b"+"
     uuid.push_bytes(mut packed, expected)
     let text_matches = uuid.parse(text) == Ok(expected) && rendered == full
-    let bytes_match = packed[0] == b'+' && list.len(packed) == 17 && list.slice(packed, 1, 17) == network
+    let bytes_match = packed[0] == b'+' && list.len(packed) == 17 && list.slice(packed, 1, 17) ==
+        network
     let from_bytes_matches = uuid.from_bytes(packed, 1) == expected
     text_matches && bytes_match && from_bytes_matches
 }
@@ -49,7 +50,8 @@ fn rfc_v7() -> bool {
     let expected = uuid.Uuid(hi: 0x017f22e279b07cc3, lo: 0x98c4dc0c0c07398f)
     let network = b"\x01\x7f\x22\xe2\x79\xb0\x7c\xc3\x98\xc4\xdc\x0c\x0c\x07\x39\x8f"
     let raw = b"+\x0c\xc3\x18\xc4\xdc\x0c\x0c\x07\x39\x8f!"
-    representation(text, lower, expected, network) && uuid.v7(1645557742000, raw, 1) == Some(expected)
+    representation(text, lower, expected, network) && uuid.v7(1645557742000, raw, 1) == Some(
+        expected)
 }
 
 // U2. RFC 9562 sections 5.4 and 5.7, with expected words from
@@ -67,7 +69,8 @@ fn version_variant_masks() -> bool {
     let zeros_match = zeros == uuid.Uuid(hi: 0x0000000000004000, lo: 0x8000000000000000)
     let seven_matches = seven == uuid.Uuid(hi: 0x0000000000007fff, lo: 0xbfffffffffffffff)
     let versions = uuid.version(ones) == 4 && uuid.version(zeros) == 4 && uuid.version(seven) == 7
-    let variants = uuid.variant(ones) == Rfc && uuid.variant(zeros) == Rfc && uuid.variant(seven) == Rfc
+    let variants = uuid.variant(ones) == Rfc && uuid.variant(zeros) == Rfc && uuid.variant(seven) ==
+        Rfc
     ones_match && zeros_match && seven_matches && versions && variants
 }
 
@@ -95,8 +98,10 @@ fn inspect_bits() -> bool {
 // expect: run go_accepted() = true
 fn go_accepted() -> bool {
     let u1 = uuid.Uuid(hi: 0xf81d4fae7dec11d0, lo: 0xa76500a0c91e6bf6)
-    let nil_matches = uuid.parse("00000000-0000-0000-0000-000000000000") == Ok(uuid.Uuid(hi: 0, lo: 0))
-    let max_matches = uuid.parse("ffffffff-ffff-ffff-ffff-ffffffffffff") == Ok(uuid.Uuid(hi: 0xffffffffffffffff, lo: 0xffffffffffffffff))
+    let nil_matches = uuid.parse("00000000-0000-0000-0000-000000000000") == Ok(uuid.Uuid(hi: 0,
+        lo: 0))
+    let max_matches = uuid.parse("ffffffff-ffff-ffff-ffff-ffffffffffff") == Ok(uuid.Uuid(
+        hi: 0xffffffffffffffff, lo: 0xffffffffffffffff))
     let lower = uuid.parse("f81d4fae-7dec-11d0-a765-00a0c91e6bf6") == Ok(u1)
     let upper = uuid.parse("F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6") == Ok(u1)
     nil_matches && max_matches && lower && upper
@@ -114,14 +119,26 @@ fn rejects(s: String, i: u64) -> bool {
 // Mutants: accept misplaced hyphens or read past the end.
 // expect: run go_rejected() = true
 fn go_rejected() -> bool {
-    let missing_data = rejects("", 0) && rejects("0000000000000-0000-0000-000000000000", 8) && rejects("00000000-000000000-0000-000000000000", 13)
-    let bad_group_lengths = rejects("00000000-0000-000000000-000000000000", 18) && rejects("00000000-0000-0000-00000000000000000", 23) && rejects("00000000-0000-0000-0000-00000000000", 35)
-    let non_hex_digits = rejects("x0000000-0000-0000-0000-000000000000", 0) && rejects("00000000-x000-0000-0000-000000000000", 9) && rejects("00000000-0000-x000-0000-000000000000", 14)
-    let non_hex_suffix = rejects("00000000-0000-0000-x000-000000000000", 19) && rejects("00000000-0000-0000-0000-x00000000000", 24)
-    let malformed_prefixes = rejects("{x0000000-0000-0000-0000-000000000000}", 0) && rejects("urn:uuid:x000000-0000-0000-0000-000000000000", 0) && rejects("urk:uuid:00000000-0000-0000-0000-000000000000", 0)
-    let malformed_digits = rejects("x0000000000000000000000000000000", 0) && rejects("0000-0000-0000-0000-0000-0000-0000-0000", 4)
-    let mixed_forms = rejects("{00000000000000000000000000000000}", 0) && rejects("{urn:uuid:00000000-0000-0000-0000-000000000000}", 0) && rejects("urn:uuid:00000000000000000000000000000000", 0)
-    missing_data && bad_group_lengths && non_hex_digits && non_hex_suffix && malformed_prefixes && malformed_digits && mixed_forms
+    let missing_data = rejects("", 0) && rejects("0000000000000-0000-0000-000000000000", 8) &&
+        rejects("00000000-000000000-0000-000000000000", 13)
+    let bad_group_lengths = rejects("00000000-0000-000000000-000000000000", 18) && rejects(
+        "00000000-0000-0000-00000000000000000", 23) && rejects(
+        "00000000-0000-0000-0000-00000000000", 35)
+    let non_hex_digits = rejects("x0000000-0000-0000-0000-000000000000", 0) && rejects(
+        "00000000-x000-0000-0000-000000000000", 9) && rejects(
+        "00000000-0000-x000-0000-000000000000", 14)
+    let non_hex_suffix = rejects("00000000-0000-0000-x000-000000000000", 19) && rejects(
+        "00000000-0000-0000-0000-x00000000000", 24)
+    let malformed_prefixes = rejects("{x0000000-0000-0000-0000-000000000000}", 0) && rejects(
+        "urn:uuid:x000000-0000-0000-0000-000000000000", 0) && rejects(
+        "urk:uuid:00000000-0000-0000-0000-000000000000", 0)
+    let malformed_digits = rejects("x0000000000000000000000000000000", 0) && rejects(
+        "0000-0000-0000-0000-0000-0000-0000-0000", 4)
+    let mixed_forms = rejects("{00000000000000000000000000000000}", 0) && rejects(
+        "{urn:uuid:00000000-0000-0000-0000-000000000000}", 0) && rejects(
+        "urn:uuid:00000000000000000000000000000000", 0)
+    missing_data && bad_group_lengths && non_hex_digits && non_hex_suffix && malformed_prefixes &&
+        malformed_digits && mixed_forms
 }
 
 // U3. RFC 9562 section 4 grammar and Go src/uuid/uuid_test.go:154-164.
@@ -168,11 +185,13 @@ fn unix_ms_round_trip() -> bool {
     let b = b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     let max = (1u64 << 48) - 1
     let zero_matches = uuid.unix_ms(option.unwrap(uuid.v7(0, b, 0))) == Some(0)
-    let rfc_matches = uuid.unix_ms(option.unwrap(uuid.v7(1645557742000, b, 0))) == Some(1645557742000)
+    let rfc_matches = uuid.unix_ms(option.unwrap(uuid.v7(1645557742000, b, 0))) == Some(
+        1645557742000)
     let max_matches = uuid.unix_ms(option.unwrap(uuid.v7(max, b, 0))) == Some(max)
     let too_large = uuid.v7(max + 1, b, 0) == None
     let wrong_version = uuid.unix_ms(uuid.v4(b, 0)) == None
-    let wrong_variant = uuid.unix_ms(uuid.Uuid(hi: 0x017f22e279b07cc3, lo: 0xd8c4dc0c0c07398f)) == None
+    let wrong_variant = uuid.unix_ms(uuid.Uuid(hi: 0x017f22e279b07cc3, lo: 0xd8c4dc0c0c07398f)) ==
+        None
     zero_matches && rfc_matches && max_matches && too_large && wrong_version && wrong_variant
 }
 
@@ -208,7 +227,8 @@ fn uuid_v5_law() -> bool {
     let rfc_matches = uuid.to_string(rfc) == "2ed6657d-e927-568b-95e1-2665a8aea6a2"
     let dns_matches = uuid.to_string(dns) == "886313e1-3b8a-5372-9b90-0c9aee199e5d"
     let url_matches = uuid.to_string(url) == "811d5a26-13d5-5f21-a892-f974fa57bf01"
-    let namespaces = uuid.to_string(uuid.NAMESPACE_OID) == "6ba7b812-9dad-11d1-80b4-00c04fd430c8" && uuid.to_string(uuid.NAMESPACE_X500) == "6ba7b814-9dad-11d1-80b4-00c04fd430c8"
+    let namespaces = uuid.to_string(uuid.NAMESPACE_OID) == "6ba7b812-9dad-11d1-80b4-00c04fd430c8" &&
+        uuid.to_string(uuid.NAMESPACE_X500) == "6ba7b814-9dad-11d1-80b4-00c04fd430c8"
     let mut too_long: Bytes = list.new()
     list.fill(mut too_long, 1048577, 0)
     let refuses_long = uuid.v5(uuid.NAMESPACE_DNS, too_long) == Error(NameTooLong(1048577))

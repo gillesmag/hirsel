@@ -26,7 +26,8 @@ fn read_exact(mut f: HostFile, at: u64, mut buf: Bytes, need: u64) -> u64 waits 
 
 // reference.c writes each picture as width and height (u32), the output
 // timestamp (u64), then unpadded Y, U and V planes.
-fn check_frame(mut expected: HostFile, at: u64, mut scratch: Bytes, frame: h264.Frame, out: Bytes) -> u64 waits {
+fn check_frame(mut expected: HostFile, at: u64, mut scratch: Bytes, frame: h264.Frame,
+    out: Bytes) -> u64 waits {
     let width: u64 = int.widen(frame.width)
     let height: u64 = int.widen(frame.height)
     let size = width * height * 3 / 2
@@ -58,7 +59,8 @@ fn check_decode(f: Foreign[h264.H264], d: Dir, index: u64) waits {
     while at < list.len(nals) {
         let size: u32 = list.word_le(nals, at)
         let end = at + 4 + int.widen(size)
-        if let Some(frame) = result.unwrap(h264.decode(mut decoder, list.slice(nals, at + 4, end), timestamp, mut out)) {
+        if let Some(frame) = result.unwrap(h264.decode(mut decoder, list.slice(nals, at + 4, end),
+            timestamp, mut out)) {
             position = check_frame(mut expected, position, mut scratch, frame, out)
         }
         timestamp += 1
@@ -94,12 +96,14 @@ fn check_encode(f: Foreign[h264.H264], d: Dir, index: u64) waits {
     let mut at = 0u64
     for i in 0u64 .. list.len(yuv) / picture {
         let start = i * picture
-        let n = result.unwrap(h264.encode(mut encoder, list.slice(yuv, start, start + picture), i * 1000 / rate))
+        let n = result.unwrap(h264.encode(mut encoder, list.slice(yuv, start, start + picture), i *
+            1000 / rate))
         let mut packet = buffer(int.widen(n))
         let copied = result.unwrap(h264.copy_packet(encoder, mut packet))
         let size: u32 = list.word_le(packets, at)
         let end = at + 4 + int.widen(size)
-        if copied != n || size != n || end > list.len(packets) || packet != list.slice(packets, at + 4, end) {
+        if copied != n || size != n || end > list.len(packets) || packet != list.slice(packets, at +
+            4, end) {
             fail("access unit differs from the C reference")
         }
         at = end

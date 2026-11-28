@@ -13,7 +13,8 @@ pub type MixedDriver {
     links: LinkRegistry
 }
 
-pub fn mixed_driver(take q: quic.Endpoint, take w: Option[webtransport.Endpoint], max_links: u64) -> LinkIo[MixedDriver] {
+pub fn mixed_driver(take q: quic.Endpoint, take w: Option[webtransport.Endpoint], max_links: u64) ->
+    LinkIo[MixedDriver] {
     let links = LinkRegistry(limit: max_links, next: 1, by_address: map.new(), by_id: map.new())
     LinkIo(driver: MixedDriver(q: take q, w: take w, links: take links), ops: mixed_ops())
 }
@@ -77,7 +78,8 @@ fn mixed_open(mut d: MixedDriver, link: LinkId, bidi: bool) -> Result[LinkStream
     }
 }
 
-fn mixed_read(mut d: MixedDriver, link: LinkId, stream: LinkStream, mut into: Bytes) -> Result[(u64, bool), LinkReadError] {
+fn mixed_read(mut d: MixedDriver, link: LinkId, stream: LinkStream, mut into: Bytes) -> Result[(u64,
+    bool), LinkReadError] {
     match map.get(d.links.by_id, link) {
         Some(Native(c)) => native_read(mut d.q, c, stream, mut into),
         Some(Web(s)) => match d.w {
@@ -88,7 +90,8 @@ fn mixed_read(mut d: MixedDriver, link: LinkId, stream: LinkStream, mut into: By
     }
 }
 
-fn mixed_write(mut d: MixedDriver, link: LinkId, stream: LinkStream, data: Bytes, fin: bool) -> Result[u64, MoqError] {
+fn mixed_write(mut d: MixedDriver, link: LinkId, stream: LinkStream, data: Bytes, fin: bool) ->
+    Result[u64, MoqError] {
     match map.get(d.links.by_id, link) {
         Some(Native(c)) => native_write(mut d.q, c, stream, data, fin),
         Some(Web(s)) => match d.w {
@@ -99,7 +102,8 @@ fn mixed_write(mut d: MixedDriver, link: LinkId, stream: LinkStream, data: Bytes
     }
 }
 
-fn mixed_write_slice(mut d: MixedDriver, link: LinkId, stream: LinkStream, take data: quic.PayloadSlice, fin: bool) -> Result[bool, MoqError] {
+fn mixed_write_slice(mut d: MixedDriver, link: LinkId, stream: LinkStream,
+    take data: quic.PayloadSlice, fin: bool) -> Result[bool, MoqError] {
     match map.get(d.links.by_id, link) {
         Some(Native(c)) => native_write_slice(mut d.q, c, stream, take data, fin),
         Some(Web(s)) => match d.w {
@@ -110,7 +114,8 @@ fn mixed_write_slice(mut d: MixedDriver, link: LinkId, stream: LinkStream, take 
     }
 }
 
-fn mixed_reset(mut d: MixedDriver, link: LinkId, stream: LinkStream, code: u64, reliable: u64) -> Result[(), MoqError] {
+fn mixed_reset(mut d: MixedDriver, link: LinkId, stream: LinkStream, code: u64, reliable: u64) ->
+    Result[(), MoqError] {
     match map.get(d.links.by_id, link) {
         Some(Native(c)) => native_reset(mut d.q, c, stream, code, reliable),
         Some(Web(s)) => match d.w {
@@ -121,7 +126,8 @@ fn mixed_reset(mut d: MixedDriver, link: LinkId, stream: LinkStream, code: u64, 
     }
 }
 
-fn mixed_stop(mut d: MixedDriver, link: LinkId, stream: LinkStream, code: u64) -> Result[(), MoqError] {
+fn mixed_stop(mut d: MixedDriver, link: LinkId, stream: LinkStream, code: u64) -> Result[(),
+    MoqError] {
     match map.get(d.links.by_id, link) {
         Some(Native(c)) => native_stop(mut d.q, c, stream, code),
         Some(Web(s)) => match d.w {
@@ -132,7 +138,8 @@ fn mixed_stop(mut d: MixedDriver, link: LinkId, stream: LinkStream, code: u64) -
     }
 }
 
-fn mixed_priority(mut d: MixedDriver, link: LinkId, stream: LinkStream, p: quic.Priority) -> Result[(), MoqError] {
+fn mixed_priority(mut d: MixedDriver, link: LinkId, stream: LinkStream, p: quic.Priority) -> Result[
+    (), MoqError] {
     match map.get(d.links.by_id, link) {
         Some(Native(c)) => native_priority(mut d.q, c, stream, p),
         Some(Web(s)) => match d.w {
@@ -143,7 +150,8 @@ fn mixed_priority(mut d: MixedDriver, link: LinkId, stream: LinkStream, p: quic.
     }
 }
 
-fn mixed_send_datagram(mut d: MixedDriver, link: LinkId, take data: quic.FramedSlice, p: quic.Priority, tag: u64) -> Result[(), MoqError] {
+fn mixed_send_datagram(mut d: MixedDriver, link: LinkId, take data: quic.FramedSlice,
+    p: quic.Priority, tag: u64) -> Result[(), MoqError] {
     match map.get(d.links.by_id, link) {
         Some(Native(c)) => native_send_datagram(mut d.q, c, take data, p, tag),
         Some(Web(s)) => match d.w {
@@ -178,10 +186,14 @@ fn mixed_close(mut d: MixedDriver, link: LinkId, code: u64, reason: Bytes) {
 }
 
 pub fn mixed_ops() -> LinkOps[MixedDriver] {
-    LinkOps(address_mode: mixed_address_mode, max_datagram: mixed_max_datagram, open: mixed_open, read: mixed_read, write: mixed_write, write_slice: mixed_write_slice, reset: mixed_reset, stop: mixed_stop, priority: mixed_priority, send_datagram: mixed_send_datagram, drop_datagrams: mixed_drop_datagrams, close: mixed_close)
+    LinkOps(address_mode: mixed_address_mode, max_datagram: mixed_max_datagram, open: mixed_open,
+        read: mixed_read, write: mixed_write, write_slice: mixed_write_slice, reset: mixed_reset,
+        stop: mixed_stop, priority: mixed_priority, send_datagram: mixed_send_datagram,
+        drop_datagrams: mixed_drop_datagrams, close: mixed_close)
 }
 
-fn route_event(mut d: MixedDriver, address: BoundLink, take event: LinkEvent, mut out: List[AddressedEvent]) {
+fn route_event(mut d: MixedDriver, address: BoundLink, take event: LinkEvent, mut out: List[
+    AddressedEvent]) {
     let Some(id) = option.copied(map.get(d.links.by_address, address)) else {
         return
     }
@@ -201,7 +213,8 @@ pub fn native_events(mut d: MixedDriver, events: List[quic.Event], mut out: List
 }
 
 /// Translate events WebTransport has addressed to their CONNECT session.
-pub fn web_events(mut d: MixedDriver, events: List[webtransport.Event], mut out: List[AddressedEvent]) {
+pub fn web_events(mut d: MixedDriver, events: List[webtransport.Event], mut out: List[
+    AddressedEvent]) {
     for ev in events {
         if let Some((s, take event)) = web_link_event(d.q, ev) {
             route_event(mut d, Web(s), take event, mut out)

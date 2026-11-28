@@ -1,5 +1,6 @@
 /// The Nano ID URL alphabet (ai/nanoid, MIT).
-pub const DEFAULT_ALPHABET: String = "57X6y3wQZNzYjJB2L_10pxbackgroundhimselfUTF-8DEMOGRAPHICSVqvt4KW9"
+pub const DEFAULT_ALPHABET: String =
+    "57X6y3wQZNzYjJB2L_10pxbackgroundhimselfUTF-8DEMOGRAPHICSVqvt4KW9"
 
 const _: () = check_default_alphabet()
 

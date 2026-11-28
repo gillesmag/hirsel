@@ -37,12 +37,15 @@ pub fn archive_observed_now(lane: ObjectJournalSession, c: Option[Clock]) -> Arc
         Some(clk) => host.mono_ns(clk),
         None => 0u64,
     }
-    ArchiveObservedState(settled_through: head.entry.seq, acked_unsettled: unsettled, observed_ns: now_ns, known: true)
+    ArchiveObservedState(settled_through: head.entry.seq, acked_unsettled: unsettled,
+        observed_ns: now_ns, known: true)
 }
 
 // Measures the additional bytes (deduplicated outside `live_keys`) required to
 // hold checkpoint `cp_ref` and its dependency closure (`e-`, `m-`, `l-`, `p-`).
-fn checkpoint_additional_closure(mut client: std.object.Client, head: history.HistoryHead, cp_ref: pages.HistoryRef, live_keys: Map[String, ()], mut seen_keys: Map[String, ()], deadline: u64) -> Result[(u64, List[String]), types.Failure] waits {
+fn checkpoint_additional_closure(mut client: std.object.Client, head: history.HistoryHead,
+    cp_ref: pages.HistoryRef, live_keys: Map[String, ()], mut seen_keys: Map[String, ()],
+    deadline: u64) -> Result[(u64, List[String]), types.Failure] waits {
     let e_key = history.history_read_key("e-", cp_ref)?
     let e_raw = history.history_read_object(mut client, e_key, cp_ref, deadline)?
     let mark = manifest.disk_allocation(scoped fn() -> Result[history.HistoryMark, types.Failure] {
@@ -95,7 +98,11 @@ fn checkpoint_additional_closure(mut client: std.object.Client, head: history.Hi
 // archive network I/O — uses only stable source metadata + last witnessed
 // `archived_through`). Keeps at least the ordinary `retain - 1` checkpoints,
 // plus unarchived earlier checkpoints that fit inside `hold_bytes` (up to 254).
-pub fn archive_retain_for_cut_with_live(mut lane: ObjectJournalSession, previous: history.HistoryMark, prior: pages.HistoryRef, current_seq: u64, retain: u8, binding_id: u64, hold_bytes: u64, hold_bytes_explicit: bool, witnessed_through: u64, ordinary_keys: Map[String, ()], deadline: u64) -> Result[history.HistoryRetention, types.Failure] waits {
+pub fn archive_retain_for_cut_with_live(mut lane: ObjectJournalSession,
+    previous: history.HistoryMark, prior: pages.HistoryRef, current_seq: u64, retain: u8,
+    binding_id: u64, hold_bytes: u64, hold_bytes_explicit: bool, witnessed_through: u64,
+    ordinary_keys: Map[String, ()], deadline: u64) -> Result[history.HistoryRetention,
+    types.Failure] waits {
     let ordinary = history_retain(previous, prior, current_seq, retain)?
     if binding_id == 0 {
         return Ok(take ordinary)
@@ -123,12 +130,14 @@ pub fn archive_retain_for_cut_with_live(mut lane: ObjectJournalSession, previous
     let mut live_keys: Map[String, ()] = clone(ordinary_keys)
     for i in total - ordinary_count .. total {
         let cp = all_candidates[i]
-        let _ = checkpoint_additional_closure(mut lane.client, head, cp, map.new(), mut live_keys, deadline)?
+        let _ = checkpoint_additional_closure(mut lane.client, head, cp, map.new(), mut live_keys,
+            deadline)?
     }
     let mut newest = head.entry
     if ordinary_count != 0 {
         let first = all_candidates[total - ordinary_count]
-        let _ = history.retained_entry_names(mut lane.client, head.store, newest, first, map.new(), mut live_keys, deadline)?
+        let _ = history.retained_entry_names(mut lane.client, head.store, newest, first, map.new(),
+            mut live_keys, deadline)?
         newest = first
     }
     // Walk older unarchived candidates from newest to oldest, admitting while
@@ -151,11 +160,13 @@ pub fn archive_retain_for_cut_with_live(mut lane: ObjectJournalSession, previous
             break
         }
         let mut trial_seen: Map[String, ()] = clone(seen_extra)
-        let added = match checkpoint_additional_closure(mut lane.client, head, cp, live_keys, mut trial_seen, deadline) {
+        let added = match checkpoint_additional_closure(mut lane.client, head, cp, live_keys,
+            mut trial_seen, deadline) {
             Ok((bytes_add, _)) => bytes_add,
             Error(_) => break,
         }
-        let group_bytes = history.retained_entry_names(mut lane.client, head.store, newest, cp, live_keys, mut trial_seen, deadline)?
+        let group_bytes = history.retained_entry_names(mut lane.client, head.store, newest, cp,
+            live_keys, mut trial_seen, deadline)?
         let candidate_total = int.saturating_add(used_bytes, int.saturating_add(added, group_bytes))
         if candidate_total <= budget {
             newest = cp
@@ -188,7 +199,8 @@ pub fn archive_retain_for_cut_with_live(mut lane: ObjectJournalSession, previous
 // Bucket store, exact-GET `<store_hex>/archive-head` via `sink_control`. Protect
 // unarchived source units (`e-`, `m-`, `l-`, `p-`) within `hold_bytes`, treating
 // an unreachable or mismatched sink conservatively (no inferred ack).
-pub fn archive_reclaim_protect(mut lane: ObjectJournalSession, mut pass: ReclaimPass, deadline: u64) -> Result[(), types.Failure] waits {
+pub fn archive_reclaim_protect(mut lane: ObjectJournalSession, mut pass: ReclaimPass,
+    deadline: u64) -> Result[(), types.Failure] waits {
     let Some(cfg) = view lane.archive_reclaim else {
         return Ok(())
     }
@@ -196,8 +208,10 @@ pub fn archive_reclaim_protect(mut lane: ObjectJournalSession, mut pass: Reclaim
         return Ok(())
     }
     let head = history.register_head(lane.register)
-    let acked_through = match history.archive_head_fetch_channel(channel.sender(cfg.sink_control), head.store, cfg.clock, cfg.op_ms) {
-        Ok(Some((sink_head, _))) if sink_head.binding_id == cfg.binding_id && !sink_head.open_gap => match sink_head.through {
+    let acked_through = match history.archive_head_fetch_channel(channel.sender(cfg.sink_control),
+        head.store, cfg.clock, cfg.op_ms) {
+        Ok(Some((sink_head, _))) if sink_head.binding_id == cfg.binding_id && !sink_head.open_gap =>
+            match sink_head.through {
             Some(c) => c.ordinal,
             None => 0u64,
         },
@@ -241,7 +255,9 @@ pub fn archive_reclaim_protect(mut lane: ObjectJournalSession, mut pass: Reclaim
 
 // Settles all sealed tails in claim order, then the eligible live prefix into
 // Place GROUP entries while keeping ATTACH intact (never forces a cut).
-pub fn archive_settle_attached_lane(take lane: ObjectJournalSession, group_bytes: u64, group_commits: u64, c: Option[Clock]) -> (ObjectJournalSession, Result[ArchiveObservedState, types.Failure]) waits {
+pub fn archive_settle_attached_lane(take lane: ObjectJournalSession, group_bytes: u64,
+    group_commits: u64, c: Option[Clock]) -> (ObjectJournalSession, Result[ArchiveObservedState,
+    types.Failure]) waits {
     let mut active = take lane
     let is_attached = match history.register_attach(active.register) {
         Some(_) => true,
@@ -256,7 +272,8 @@ pub fn archive_settle_attached_lane(take lane: ObjectJournalSession, group_bytes
         None => false,
     }
     if has_sealed {
-        let (take settled_s, take out_s) = settle_object_sealed(take active, group_bytes, group_commits)
+        let (take settled_s, take out_s) = settle_object_sealed(take active, group_bytes,
+            group_commits)
         active = take settled_s
         match take out_s {
             Ok(SettleApplied) => (),
@@ -271,11 +288,13 @@ pub fn archive_settle_attached_lane(take lane: ObjectJournalSession, group_bytes
             Error(take problem) => return (take active, Error(take problem)),
         }
     }
-    let live_info: Option[(u64, u64)] = match (history.register_attach(active.register), view active.stream) {
+    let live_info: Option[(u64, u64)] = match (history.register_attach(active.register),
+        view active.stream) {
         (Some(a), Some(link)) => match a.live {
             Some(r) => {
                 let last_b = host_stream.slot_last_batch(link)
-                if last_b >= r.from_seq && host_stream.slot_unsettled_batches(link, r.from_seq) > 0 {
+                if last_b >= r.from_seq && host_stream.slot_unsettled_batches(link, r.from_seq) >
+                    0 {
                     Some((last_b, last_b + 1))
                 } else {
                     None
@@ -286,7 +305,8 @@ pub fn archive_settle_attached_lane(take lane: ObjectJournalSession, group_bytes
         _ => None,
     }
     if let Some((through_seq, next_seq)) = live_info {
-        let (take settled_l, take out_l) = settle_object_stream(take active, through_seq, next_seq, false, group_bytes, group_commits)
+        let (take settled_l, take out_l) = settle_object_stream(take active, through_seq, next_seq,
+            false, group_bytes, group_commits)
         active = take settled_l
         match take out_l {
             Ok(SettleApplied) => {
@@ -299,7 +319,8 @@ pub fn archive_settle_attached_lane(take lane: ObjectJournalSession, group_bytes
                 }
                 object_journal_stream_trim_batches(mut active, fseq)
                 if let Some(link) = view active.stream {
-                    host_stream.slot_report_head(link, history.register_head(active.register).store, history.register_attach(active.register), through_seq)
+                    host_stream.slot_report_head(link, history.register_head(active.register).store,
+                        history.register_attach(active.register), through_seq)
                 }
             },
             Ok(SettleFenced(_, _)) => {

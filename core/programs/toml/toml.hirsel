@@ -14,7 +14,8 @@ const MAX_DEPTH: u64 = 64
 
 /// Syntax, InvalidEscape, InvalidUtf8, Redefined, NumberRange and Depth carry
 /// zero-based byte offsets. The serializer reports Depth at its output position.
-pub type Error = Syntax(u64) | InvalidEscape(u64) | InvalidUtf8(u64) | Redefined(u64) | NumberRange(u64) | Depth(u64) | ByteLimit | StepLimit | Memory(Capacity)
+pub type Error = Syntax(u64) | InvalidEscape(u64) | InvalidUtf8(u64) | Redefined(u64) | NumberRange(
+    u64) | Depth(u64) | ByteLimit | StepLimit | Memory(Capacity)
 
 /// A parsed document. Node indices belong to their document. The root is index zero.
 pub opaque type Document {
@@ -43,7 +44,9 @@ pub type Offset: key {
 /// Tables and strings have the same values regardless of the syntax used to write them.
 /// Floats carry binary64 bits so signed zero and NaN have well-defined tree equality.
 /// All NaN spellings yield the same quiet NaN. Arrays contain child indices in order.
-pub type Value = Table(List[Entry]) | Array(List[u64]) | Text(String) | Boolean(bool) | Integer(i64) | Float(u64) | Date(std.time.Date) | LocalTime(Time) | LocalDateTime(std.time.Date, Time) | OffsetDateTime(std.time.Date, Time, Offset)
+pub type Value = Table(List[Entry]) | Array(List[u64]) | Text(String) | Boolean(bool) | Integer(i64)
+    | Float(u64) | Date(std.time.Date) | LocalTime(Time) | LocalDateTime(std.time.Date, Time)
+    | OffsetDateTime(std.time.Date, Time, Offset)
 
 type Origin: key = Implicit | Declared | Dotted | InlineTable | ArrayTables | Atom
 
@@ -177,7 +180,8 @@ fn below(doc: Document, parent: u64, max_depth: u64, pos: u64) -> Result[u64, Er
     Ok(level)
 }
 
-fn table_path(mut doc: Document, parent: u64, take name: String, max_depth: u64, pos: u64, header: bool) -> Result[u64, Error] {
+fn table_path(mut doc: Document, parent: u64, take name: String, max_depth: u64, pos: u64,
+    header: bool) -> Result[u64, Error] {
     let level = below(doc, parent, max_depth, pos)?
     if let Some(index) = child(doc, parent, name) {
         return match doc.nodes[index].origin {
@@ -215,7 +219,8 @@ fn table_path(mut doc: Document, parent: u64, take name: String, max_depth: u64,
     Ok(index)
 }
 
-fn parse_header(input: Bytes, mut c: Cursor, mut doc: Document, max_depth: u64, array_header: bool) -> Result[u64, Error] {
+fn parse_header(input: Bytes, mut c: Cursor, mut doc: Document, max_depth: u64,
+    array_header: bool) -> Result[u64, Error] {
     let mut parent: u64 = 0
     loop {
         spaces(input, mut c)
@@ -252,14 +257,16 @@ fn parse_header(input: Bytes, mut c: Cursor, mut doc: Document, max_depth: u64, 
     }
 }
 
-fn new_array_table(mut doc: Document, array_index: u64, max_depth: u64, pos: u64) -> Result[u64, Error] {
+fn new_array_table(mut doc: Document, array_index: u64, max_depth: u64, pos: u64) -> Result[u64,
+    Error] {
     let level = below(doc, array_index, max_depth, pos)?
     let index = add_node(mut doc, Declared, level, Table(list.new()))
     append_child(mut doc, array_index, index)
     Ok(index)
 }
 
-fn assignment(input: Bytes, mut c: Cursor, mut doc: Document, table: u64, max_depth: u64) -> Result[(), Error] {
+fn assignment(input: Bytes, mut c: Cursor, mut doc: Document, table: u64, max_depth: u64) -> Result[
+    (), Error] {
     let mut parent = table
     loop {
         spaces(input, mut c)
@@ -282,7 +289,8 @@ fn assignment(input: Bytes, mut c: Cursor, mut doc: Document, table: u64, max_de
     }
 }
 
-fn parse_value(input: Bytes, mut c: Cursor, mut doc: Document, level: u64, max_depth: u64) -> Result[u64, Error] {
+fn parse_value(input: Bytes, mut c: Cursor, mut doc: Document, level: u64, max_depth: u64) ->
+    Result[u64, Error] {
     let head = byte(input, c.at)
     if head == b'[' {
         c.at += 1
@@ -407,7 +415,8 @@ fn digit(head: u8) -> bool {
 }
 
 fn bare(head: u8) -> bool {
-    digit(head) || (head >= b'A' && head <= b'Z') || (head >= b'a' && head <= b'z') || head == b'_' || head == b'-'
+    digit(head) || (head >= b'A' && head <= b'Z') || (head >= b'a' && head <= b'z') || head ==
+        b'_' || head == b'-'
 }
 
 fn owned_text(input: Bytes, from: u64, until: u64) -> String {
@@ -626,7 +635,8 @@ fn keyword(input: Bytes, mut c: Cursor, expected: Bytes) -> Result[(), Error] {
     Ok(())
 }
 
-fn number_digits(input: Bytes, mut c: Cursor, radix: u32, mut spelling: Bytes) -> Result[(), Error] {
+fn number_digits(input: Bytes, mut c: Cursor, radix: u32, mut spelling: Bytes) -> Result[(),
+    Error] {
     loop {
         let head = byte(input, c.at)
         if let None = int.ascii_digit(head, radix) {
@@ -740,7 +750,8 @@ type Output {
 /// inline tables and escaped strings, preserving the typed values.
 pub fn serialize(doc: Document, budget: Limits) -> Result[String, Error] {
     bounded(budget.steps, scoped fn() -> Result[String, Error] {
-        let mut out = Output(text: string.new(), max_bytes: budget.byte_limit, max_depth: order.min(budget.depth, MAX_DEPTH))
+        let mut out = Output(text: string.new(), max_bytes: budget.byte_limit, max_depth: order.min(
+            budget.depth, MAX_DEPTH))
         let Table(entries) = doc.nodes[0].data else {
             fail("TOML: expected root table")
         }
@@ -941,7 +952,8 @@ fn equal_node(a: Document, ai: u64, b: Document, bi: u64) -> bool {
         (Date(x), Date(y)) => x == y,
         (LocalTime(x), LocalTime(y)) => x == y,
         (LocalDateTime(xd, xt), LocalDateTime(yd, yt)) => xd == yd && xt == yt,
-        (OffsetDateTime(xd, xt, xo), OffsetDateTime(yd, yt, yo)) => xd == yd && xt == yt && xo == yo,
+        (OffsetDateTime(xd, xt, xo), OffsetDateTime(yd, yt, yo)) => xd == yd && xt == yt && xo ==
+            yo,
         _ => false,
     }
 }

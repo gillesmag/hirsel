@@ -58,7 +58,9 @@ fn eligible(pairs: List[Pair], index: u64, role: Role) -> bool {
         if pair_waiting(peer.state) {
             earlier = true
         }
-        if pair_frozen(peer.state) && (peer.path.component < p.path.component || (peer.path.component == p.path.component && (pair_priority(peer, role) > priority || (pair_priority(peer, role) == priority && j < index)))) {
+        if pair_frozen(peer.state) && (peer.path.component < p.path.component ||
+            (peer.path.component == p.path.component && (pair_priority(peer, role) > priority ||
+            (pair_priority(peer, role) == priority && j < index)))) {
             earlier = true
         }
     }
@@ -100,7 +102,8 @@ fn next_probe(now: u64, random: u32) -> u64 {
 fn select(mut agent: Agent, path: Path, mapped: Addr, now: u64, expires: u64, jitter: u32) {
     if let Some(i) = seat_index(agent.seats, path.component) {
         let route = Route(path: path, mapped: mapped)
-        let active = Active(route: route, expires: expires, due: next_probe(now, jitter), probes:[None; 8])
+        let active = Active(route: route, expires: expires, due: next_probe(now, jitter),
+            probes: [None; 8])
         agent.seats[i] = Seat(component: path.component, selected: Some(active))
     }
 }
@@ -152,8 +155,10 @@ fn requeue(mut agent: Agent, i: u64) {
     enqueue(mut agent, i)
 }
 
-fn write_request(remote: Remote, tx: Transaction, check: Option[Check], mut out: Bytes, mut scratch: Bytes) -> Result[u64, IceError] {
-    match binding_request(tx, remote.username, check, Sha1, true, remote.credentials.password, mut out, mut scratch) {
+fn write_request(remote: Remote, tx: Transaction, check: Option[Check], mut out: Bytes,
+    mut scratch: Bytes) -> Result[u64, IceError] {
+    match binding_request(tx, remote.username, check, Sha1, true, remote.credentials.password,
+        mut out, mut scratch) {
         Ok(n) => Ok(n),
         Error(e) => Error(Wire(e)),
     }
@@ -207,7 +212,8 @@ fn outstanding(agent: Agent, tx: Transaction) -> bool {
 /// Drive paced checks, retransmissions, regular nomination and consent freshness.
 /// now is the caller's monotonic clock in nanoseconds. Poll again at WakeAt.
 /// Send(path,n) loans out[0,n) to the caller for one datagram.
-pub fn full_poll(mut agent: Agent, now: u64, entropy: Entropy, mut out: Bytes, mut scratch: Bytes) -> Result[Poll, IceError] {
+pub fn full_poll(mut agent: Agent, now: u64, entropy: Entropy, mut out: Bytes,
+    mut scratch: Bytes) -> Result[Poll, IceError] {
     if let None = agent.remote {
         return Ok(Idle)
     }
@@ -247,7 +253,8 @@ pub fn full_poll(mut agent: Agent, now: u64, entropy: Entropy, mut out: Bytes, m
             if now >= due {
                 let attempt = f.attempt + 1
                 let delay = int.saturating_mul(f.rto, 1u64 << (attempt - 1))
-                let retry = Flight(transaction: f.transaction, check: f.check, attempt: attempt, rto: f.rto, due: int.saturating_add(now, delay))
+                let retry = Flight(transaction: f.transaction, check: f.check, attempt: attempt,
+                    rto: f.rto, due: int.saturating_add(now, delay))
                 return write_check(mut agent, i, retry, now, mut out, mut scratch)
             }
             wake = earlier_at(wake, due)
@@ -266,7 +273,8 @@ pub fn full_poll(mut agent: Agent, now: u64, entropy: Entropy, mut out: Bytes, m
             wake = earlier_at(wake, pace)
             break
         }
-        let got = first_check(mut agent, index, false, now, active_checks, entropy, mut out, mut scratch)?
+        let got = first_check(mut agent, index, false, now, active_checks, entropy, mut out,
+            mut scratch)?
         pop_trigger(mut agent.triggered)
         return Ok(got)
     }
@@ -291,7 +299,8 @@ pub fn full_poll(mut agent: Agent, now: u64, entropy: Entropy, mut out: Bytes, m
     }
     if let Some(i) = highest {
         if now >= pace {
-            return first_check(mut agent, i, nominate, now, active_checks, entropy, mut out, mut scratch)
+            return first_check(mut agent, i, nominate, now, active_checks, entropy, mut out,
+                mut scratch)
         }
         wake = earlier_at(wake, pace)
     }
@@ -302,7 +311,8 @@ pub fn full_poll(mut agent: Agent, now: u64, entropy: Entropy, mut out: Bytes, m
     }
 }
 
-fn first_check(mut agent: Agent, i: u64, nominate: bool, now: u64, waiting: u64, entropy: Entropy, mut out: Bytes, mut scratch: Bytes) -> Result[Poll, IceError] {
+fn first_check(mut agent: Agent, i: u64, nominate: bool, now: u64, waiting: u64, entropy: Entropy,
+    mut out: Bytes, mut scratch: Bytes) -> Result[Poll, IceError] {
     if outstanding(agent, entropy.transaction) {
         return Error(RepeatedTransaction)
     }
@@ -313,12 +323,15 @@ fn first_check(mut agent: Agent, i: u64, nominate: bool, now: u64, waiting: u64,
         MIN_RTO
     }
     let p = agent.pairs[i]
-    let check = Check(role: IceRole(role: agent.role, tie: agent.tie), priority: 0x6e000000 | (p.local_priority & 0x00ffffff), nominate: nominate)
-    let f = Flight(transaction: entropy.transaction, check: check, attempt: 1, rto: rto, due: int.saturating_add(now, rto))
+    let check = Check(role: IceRole(role: agent.role, tie: agent.tie), priority: 0x6e000000 |
+        (p.local_priority & 0x00ffffff), nominate: nominate)
+    let f = Flight(transaction: entropy.transaction, check: check, attempt: 1, rto: rto,
+        due: int.saturating_add(now, rto))
     write_check(mut agent, i, f, now, mut out, mut scratch)
 }
 
-fn write_check(mut agent: Agent, i: u64, f: Flight, now: u64, mut out: Bytes, mut scratch: Bytes) -> Result[Poll, IceError] {
+fn write_check(mut agent: Agent, i: u64, f: Flight, now: u64, mut out: Bytes, mut scratch: Bytes) ->
+    Result[Poll, IceError] {
     let path = agent.pairs[i].path
     let n = match agent.remote {
         Some(remote) => write_request(remote, f.transaction, Some(f.check), mut out, mut scratch)?,
@@ -331,7 +344,8 @@ fn write_check(mut agent: Agent, i: u64, f: Flight, now: u64, mut out: Bytes, mu
     Ok(Send(path, n))
 }
 
-fn start_probe(mut agent: Agent, index: u64, take active: Active, now: u64, entropy: Entropy, mut out: Bytes, mut scratch: Bytes) -> Result[Poll, IceError] {
+fn start_probe(mut agent: Agent, index: u64, take active: Active, now: u64, entropy: Entropy,
+    mut out: Bytes, mut scratch: Bytes) -> Result[Poll, IceError] {
     if outstanding(agent, entropy.transaction) {
         return Error(RepeatedTransaction)
     }
@@ -344,7 +358,8 @@ fn start_probe(mut agent: Agent, index: u64, take active: Active, now: u64, entr
         }
         if reusable {
             let n = match agent.remote {
-                Some(remote) => write_request(remote, entropy.transaction, None, mut out, mut scratch)?,
+                Some(remote) => write_request(remote, entropy.transaction, None, mut out,
+                    mut scratch)?,
                 None => {
                     return Ok(Idle)
                 },
@@ -364,13 +379,15 @@ fn start_probe(mut agent: Agent, index: u64, take active: Active, now: u64, entr
 fn consent_response(mut agent: Agent, base: Addr, peer: Addr, msg: Message, now: u64) -> bool {
     for i in 0u64 .. list.len(agent.seats) {
         if let Some(active) = agent.seats[i].selected {
-            if now >= active.expires || !same_address(base, active.route.path.base) || !same_address(peer, active.route.path.peer) {
+            if now >= active.expires || !same_address(base, active.route.path.base) ||
+                !same_address(peer, active.route.path.peer) {
                 continue
             }
             let mut next = active
             for j in 0u64 .. 8 {
                 if let Some(probe) = next.probes[j] {
-                    if probe.tx != msg.transaction || int.saturating_sub(now, probe.sent) >= CONSENT_LIFE {
+                    if probe.tx != msg.transaction || int.saturating_sub(now, probe.sent) >=
+                        CONSENT_LIFE {
                         continue
                     }
                     next.probes[j] = None
@@ -380,11 +397,13 @@ fn consent_response(mut agent: Agent, base: Addr, peer: Addr, msg: Message, now:
                         }
                     }
                     if let Some(mapped) = msg.mapped {
-                        if msg.class == Success && msg.xor_mapped && same_address(mapped, active.route.mapped) {
+                        if msg.class == Success && msg.xor_mapped && same_address(mapped,
+                            active.route.mapped) {
                             next.expires = int.saturating_add(now, CONSENT_LIFE)
                         }
                     }
-                    agent.seats[i] = Seat(component: active.route.path.component, selected: Some(next))
+                    agent.seats[i] = Seat(component: active.route.path.component, selected: Some(
+                        next))
                     return true
                 }
             }
@@ -393,7 +412,8 @@ fn consent_response(mut agent: Agent, base: Addr, peer: Addr, msg: Message, now:
     false
 }
 
-fn full_response(mut agent: Agent, base: Addr, peer: Addr, msg: Message, now: u64, entropy: Entropy) -> Result[Receive, IceError] {
+fn full_response(mut agent: Agent, base: Addr, peer: Addr, msg: Message, now: u64,
+    entropy: Entropy) -> Result[Receive, IceError] {
     if consent_response(mut agent, base, peer, msg, now) {
         return Ok(Processed)
     }
@@ -405,7 +425,8 @@ fn full_response(mut agent: Agent, base: Addr, peer: Addr, msg: Message, now: u6
         if f.transaction != msg.transaction || has_selection(agent.seats, p.path.component) {
             continue
         }
-        if (f.attempt == 7 && now >= f.due) || !same_address(base, p.path.base) || !same_address(peer, p.path.peer) {
+        if (f.attempt == 7 && now >= f.due) || !same_address(base, p.path.base) || !same_address(
+            peer, p.path.peer) {
             fail_pair(mut agent, i)
             return Ok(Processed)
         }
@@ -433,7 +454,8 @@ fn full_response(mut agent: Agent, base: Addr, peer: Addr, msg: Message, now: u6
         let valid_until = int.saturating_add(now, CONSENT_LIFE)
         next.state = Valid(Proof(mapped: mapped, valid_until: valid_until))
         agent.pairs[i] = next
-        if (f.check.nominate && agent.role == Controlling) || (p.nominate && agent.role == Controlled) {
+        if (f.check.nominate && agent.role == Controlling) || (p.nominate && agent.role ==
+            Controlled) {
             select(mut agent, p.path, mapped, now, valid_until, entropy.jitter)
         }
         return Ok(Processed)
@@ -455,7 +477,8 @@ pub fn full_path_failed(mut agent: Agent, path: Path) {
 pub fn full_revoke(mut agent: Agent, path: Path, now: u64) {
     if let Some(i) = seat_index(agent.seats, path.component) {
         if let Some(active) = agent.seats[i].selected {
-            if same_address(path.base, active.route.path.base) && same_address(path.peer, active.route.path.peer) {
+            if same_address(path.base, active.route.path.base) && same_address(path.peer,
+                active.route.path.peer) {
                 let mut next = active
                 next.expires = now
                 next.probes =[None; 8]

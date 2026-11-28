@@ -4,7 +4,8 @@
 // (RTP-8). The publisher's MID, RID and transport number never pass. RTC-5's CVO,
 // playout delay and abs-capture-time follow where the leg's section binds them; one
 // that does not fit costs the packet only that extension.
-fn leg_ext(mut p: PeerSession, now: u64, t: u64, si: u64, size: u32, q: Paced) -> Result[(), PeerError] {
+fn leg_ext(mut p: PeerSession, now: u64, t: u64, si: u64, size: u32, q: Paced) -> Result[(),
+    PeerError] {
     let level = q.level
     let voice = q.voice
     let map = p.sections[si].map

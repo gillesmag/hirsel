@@ -398,7 +398,8 @@ fn floats() -> u64 {
     if list.len(e) == list.capacity(e) {
         halve(mut f)
     }
-    if float.to_bits64(f.x) == float.to_bits64(4.5) && float.to_bits64(f.y) == float.to_bits64(2.5) {
+    if float.to_bits64(f.x) == float.to_bits64(4.5) && float.to_bits64(f.y) == float.to_bits64(
+        2.5) {
         1
     } else {
         0

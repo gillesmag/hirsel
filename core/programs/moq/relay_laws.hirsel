@@ -41,21 +41,25 @@ fn peer_receive_quic(mut p: Peer, now: u64, qev: List[quic.Event]) {
     }
 }
 
-fn peer_subscribe(mut p: Peer, now: u64, tr: codec.TrackName, f: codec.Filter, prio: u8, tok: Option[Bytes]) -> moq.RequestId {
+fn peer_subscribe(mut p: Peer, now: u64, tr: codec.TrackName, f: codec.Filter, prio: u8,
+    tok: Option[Bytes]) -> moq.RequestId {
     if let Some(mut s) = p.sess {
         return result.unwrap(moq.subscribe(mut s, mut p.io, now, tr, f, prio, tok))
     }
     fail("missing peer session")
 }
 
-fn peer_subscribe_with(mut p: Peer, now: u64, tr: codec.TrackName, prio: u8, obj_ms: u64, sg_ms: u64) -> moq.RequestId {
+fn peer_subscribe_with(mut p: Peer, now: u64, tr: codec.TrackName, prio: u8, obj_ms: u64,
+    sg_ms: u64) -> moq.RequestId {
     if let Some(mut s) = p.sess {
-        return result.unwrap(moq.subscribe_with(mut s, mut p.io, now, tr, NoFilter, prio, Ascending, obj_ms, sg_ms, None))
+        return result.unwrap(moq.subscribe_with(mut s, mut p.io, now, tr, NoFilter, prio, Ascending,
+            obj_ms, sg_ms, None))
     }
     fail("missing peer session")
 }
 
-fn peer_fetch(mut p: Peer, now: u64, tr: codec.TrackName, from: codec.Location, to: codec.Location) -> moq.RequestId {
+fn peer_fetch(mut p: Peer, now: u64, tr: codec.TrackName, from: codec.Location,
+    to: codec.Location) -> moq.RequestId {
     if let Some(mut s) = p.sess {
         return result.unwrap(moq.fetch(mut s, mut p.io, now, tr, from, to, 10, Ascending, None))
     }
@@ -76,7 +80,8 @@ fn peer_try_publish(mut p: Peer, now: u64, o: moq.Object) {
 }
 
 /// FETCHes without asserting the local verdict: an edge range may be refused before it reaches the wire.
-fn peer_try_fetch(mut p: Peer, now: u64, tr: codec.TrackName, from: codec.Location, to: codec.Location) {
+fn peer_try_fetch(mut p: Peer, now: u64, tr: codec.TrackName, from: codec.Location,
+    to: codec.Location) {
     if let Some(mut s) = p.sess {
         let _ = moq.fetch(mut s, mut p.io, now, tr, from, to, 10, Ascending, None)
     }
@@ -125,7 +130,9 @@ type RelayRig {
 fn relay_endpoint_config(max_conns: u32) -> quic.EndpointConfig {
     let reset = result.unwrap(secret.seal(b"MOQ relay reset", "mac"))
     let token = result.unwrap(secret.seal(b"MOQ relay token", "kdf"))
-    quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: 1200, retry: Never, reset_key: take reset, token_key: take token, limits: quic.EndpointLimits(connections: max_conns, unvalidated: max_conns, datagram_bytes: 262144))
+    quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: 1200, retry: Never,
+        reset_key: take reset, token_key: take token, limits: quic.EndpointLimits(
+        connections: max_conns, unvalidated: max_conns, datagram_bytes: 262144))
 }
 
 fn relay_transport_config(lim: moq.Limits) -> quic.TransportConfig {
@@ -138,8 +145,11 @@ fn relay_transport_config(lim: moq.Limits) -> quic.TransportConfig {
 
 fn new_relay_rig(seed: u64, lim: moq.Limits, rlim: moq.RelayLimits, max_conns: u32) -> RelayRig {
     let t = relay_transport_config(lim)
-    let q = result.unwrap(quic.endpoint(provide.random(seed), relay_endpoint_config(max_conns), Some((moq_identity(), take t))))
-    RelayRig(io: moq.mixed_driver(take q, None, int.widen(max_conns)), r: moq.relay(rlim), events: list.new(), raw: list.new(), wt_events: list.new(), peers: list.new(), peer_addrs: list.new(), peer_rids: list.new(), limits: lim)
+    let q = result.unwrap(quic.endpoint(provide.random(seed), relay_endpoint_config(max_conns),
+        Some((moq_identity(), take t))))
+    RelayRig(io: moq.mixed_driver(take q, None, int.widen(max_conns)), r: moq.relay(rlim),
+        events: list.new(), raw: list.new(), wt_events: list.new(), peers: list.new(),
+        peer_addrs: list.new(), peer_rids: list.new(), limits: lim)
 }
 
 fn rig_deliver_all(mut rig: RelayRig, now: u64, auto_auth: bool) -> u64 {
@@ -164,7 +174,8 @@ fn rig_deliver_all(mut rig: RelayRig, now: u64, auto_auth: bool) -> u64 {
                 for pi in 0u64 .. list.len(rig.peers) {
                     if rig.peer_addrs[pi] == to {
                         let mut qev: List[quic.Event] = list.new()
-                        quic.receive_datagram(mut rig.peers[pi].io.driver.q, now, RELAY_ADDR, 0, mut wire, at, len, mut qev)
+                        quic.receive_datagram(mut rig.peers[pi].io.driver.q, now, RELAY_ADDR, 0,
+                            mut wire, at, len, mut qev)
                         peer_receive_quic(mut rig.peers[pi], now, qev)
                         break
                     }
@@ -190,7 +201,8 @@ fn rig_deliver_all(mut rig: RelayRig, now: u64, auto_auth: bool) -> u64 {
             let pa = rig.peer_addrs[pi]
             for o in packets {
                 if let Transmit(at: at, len: len, ..) = o {
-                    quic.receive_datagram(mut rig.io.driver.q, now, pa, 0, mut wire, at, len, mut qev)
+                    quic.receive_datagram(mut rig.io.driver.q, now, pa, 0, mut wire, at, len,
+                        mut qev)
                 }
             }
             let mut tevs: List[moq.AddressedEvent] = list.new()
@@ -243,12 +255,15 @@ fn rig_settle(mut rig: RelayRig, now: u64, auto_auth: bool) {
 
 /// Connect a new peer (publisher or subscriber) to the relay, complete SETUP, and add its
 /// server-side session to `rig.r` under `scope`. Returns the index into `rig.peers`.
-fn rig_add_peer(mut rig: RelayRig, seed: u64, role: moq.Role, take scope: moq.Scope, lim: moq.Limits, now: u64) -> u64 {
+fn rig_add_peer(mut rig: RelayRig, seed: u64, role: moq.Role, take scope: moq.Scope,
+    lim: moq.Limits, now: u64) -> u64 {
     let idx = list.len(rig.peers)
     let pa = peer_addr(int.narrow(idx))
     let q = result.unwrap(quic.endpoint(provide.random(seed), relay_endpoint_config(4), None))
-    let mut p = Peer(io: moq.mixed_driver(take q, None, 32), sess: None, pooled: None, pooled_events: list.new(), events: list.new(), raw: list.new(), wt_events: list.new())
-    let cc = result.unwrap(quic.connect(mut p.io.driver.q, now, RELAY_ADDR, "server", moq_pins(), None, relay_transport_config(lim)))
+    let mut p = Peer(io: moq.mixed_driver(take q, None, 32), sess: None, pooled: None,
+        pooled_events: list.new(), events: list.new(), raw: list.new(), wt_events: list.new())
+    let cc = result.unwrap(quic.connect(mut p.io.driver.q, now, RELAY_ADDR, "server", moq_pins(),
+        None, relay_transport_config(lim)))
     let cs = native_session(mut p.io, cc, Client, role, lim)
     p.sess = Some(take cs)
     list.push(mut rig.peers, take p)
@@ -270,7 +285,8 @@ fn rig_add_peer(mut rig: RelayRig, seed: u64, role: moq.Role, take scope: moq.Sc
     }
     let mut ss = native_session(mut rig.io, sc, Server, relay_role, lim)
     let mut tevs: List[moq.AddressedEvent] = list.new()
-    moq.native_events(mut rig.io.driver, list.slice(rig.raw, raw_before, list.len(rig.raw)), mut tevs)
+    moq.native_events(mut rig.io.driver, list.slice(rig.raw, raw_before, list.len(rig.raw)),
+        mut tevs)
     let mut sevs: List[moq.Event] = list.new()
     moq.receive(mut ss, mut rig.io, now + 2, tevs, mut sevs)
     moq.accept_setup(mut ss, mut rig.io, Ok(clone(scope)))
@@ -291,7 +307,8 @@ fn rig_add_peer(mut rig: RelayRig, seed: u64, role: moq.Role, take scope: moq.Sc
 @test
 fn relay_preserves_stream_order() -> Result[(), ()] {
     let lim = moq_limits()
-    let rlim = moq.RelayLimits(cache_groups: 16, cache_bytes: 262144, per_track_cache_bytes: 262144, max_objects_per_group: 64, max_object_bytes: 16384)
+    let rlim = moq.RelayLimits(cache_groups: 16, cache_bytes: 262144, per_track_cache_bytes: 262144,
+        max_objects_per_group: 64, max_object_bytes: 16384)
     let mut rig = new_relay_rig(1001, lim, rlim, 8)
     let sc = moq.default_scope(b"sim.test", b"/m3")
     let pub_i = rig_add_peer(mut rig, 1002, Publisher, clone(sc), lim, 0)
@@ -313,7 +330,8 @@ fn relay_preserves_stream_order() -> Result[(), ()] {
             for _ in 2u64 .. 200 {
                 list.push(mut p, 0x55)
             }
-            peer_publish(mut rig.peers[pub_i], 40 * MS_NS, make_obj(clone(tr), g, 0, oid, Subgroup, 10, take p), oid == 11)
+            peer_publish(mut rig.peers[pub_i], 40 * MS_NS, make_obj(clone(tr), g, 0, oid, Subgroup,
+                10, take p), oid == 11)
         }
     }
     let mut rng = 0x9e3779b97f4a7c15u64
@@ -330,7 +348,8 @@ fn relay_preserves_stream_order() -> Result[(), ()] {
             for pi in 0u64 .. list.len(rig.peers) {
                 if rig.peer_addrs[pi] == to {
                     let mut qev: List[quic.Event] = list.new()
-                    quic.receive_datagram(mut rig.peers[pi].io.driver.q, now, RELAY_ADDR, 0, mut buf, 0, blen, mut qev)
+                    quic.receive_datagram(mut rig.peers[pi].io.driver.q, now, RELAY_ADDR, 0,
+                        mut buf, 0, blen, mut qev)
                     peer_receive_quic(mut rig.peers[pi], now, qev)
                     break
                 }
@@ -363,7 +382,8 @@ fn relay_preserves_stream_order() -> Result[(), ()] {
             quic.committed(mut rig.io.driver.q, now, sent)
             for o in packets {
                 if let Transmit(to: to, at: at, len: len, ..) = o {
-                    rng = int.wrapping_add(int.wrapping_mul(rng, 6364136223846793005), 1442695040888963407)
+                    rng = int.wrapping_add(int.wrapping_mul(rng, 6364136223846793005),
+                        1442695040888963407)
                     let roll = (rng >> 32) % 100
                     if step < 200 && roll < 10 {
                         continue
@@ -377,7 +397,8 @@ fn relay_preserves_stream_order() -> Result[(), ()] {
                     for pi in 0u64 .. list.len(rig.peers) {
                         if rig.peer_addrs[pi] == to {
                             let mut qev: List[quic.Event] = list.new()
-                            quic.receive_datagram(mut rig.peers[pi].io.driver.q, now, RELAY_ADDR, 0, mut wire, at, len, mut qev)
+                            quic.receive_datagram(mut rig.peers[pi].io.driver.q, now, RELAY_ADDR, 0,
+                                mut wire, at, len, mut qev)
                             peer_receive_quic(mut rig.peers[pi], now, qev)
                             break
                         }
@@ -401,7 +422,8 @@ fn relay_preserves_stream_order() -> Result[(), ()] {
                 let pa = rig.peer_addrs[pi]
                 for o in packets {
                     if let Transmit(at: at, len: len, ..) = o {
-                        quic.receive_datagram(mut rig.io.driver.q, now, pa, 0, mut wire, at, len, mut qev)
+                        quic.receive_datagram(mut rig.io.driver.q, now, pa, 0, mut wire, at, len,
+                            mut qev)
                     }
                 }
                 let mut tevs: List[moq.AddressedEvent] = list.new()
@@ -409,7 +431,8 @@ fn relay_preserves_stream_order() -> Result[(), ()] {
                 moq.relay_receive(mut rig.r, mut rig.io, now, tevs, mut rig.events)
             }
         }
-        if list.len(received_objects(rig.peers[sub1].events)) == 24 && list.len(received_objects(rig.peers[sub2].events)) == 24 {
+        if list.len(received_objects(rig.peers[sub1].events)) == 24 && list.len(received_objects(
+            rig.peers[sub2].events)) == 24 {
             break
         }
     }
@@ -446,8 +469,10 @@ fn relay_preserves_stream_order() -> Result[(), ()] {
 /// oracle: moqt-23 §7.3, §7.5, and MOQ-6 (M4 + M11 relay upstream teardown).
 @test
 fn one_upstream_per_track() -> Result[(), ()] {
-    let lim = moq.Limits(requests: 1200, tracks: 16, control_bytes: 65535, object_bytes: 65536, filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
-    let rlim = moq.RelayLimits(cache_groups: 8, cache_bytes: 262144, per_track_cache_bytes: 262144, max_objects_per_group: 64, max_object_bytes: 16384)
+    let lim = moq.Limits(requests: 1200, tracks: 16, control_bytes: 65535, object_bytes: 65536,
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
+    let rlim = moq.RelayLimits(cache_groups: 8, cache_bytes: 262144, per_track_cache_bytes: 262144,
+        max_objects_per_group: 64, max_object_bytes: 16384)
     let mut rig = new_relay_rig(1101, lim, rlim, 32)
     let sc_a = moq.default_scope(b"tenant-a", b"/live")
     let sc_b = moq.default_scope(b"tenant-b", b"/live")
@@ -457,7 +482,8 @@ fn one_upstream_per_track() -> Result[(), ()] {
     let sub_b = rig_add_peer(mut rig, 1105, Subscriber, clone(sc_b), lim, 30)
     let tr = track(ns1(b"chan"), b"main")
     // 1. Unauthorized request MUST NOT open upstream SUBSCRIBE or read cache.
-    let unauth_req = peer_subscribe(mut rig.peers[sub_a], 40, clone(tr), NoFilter, 10, Some(b"pending"))
+    let unauth_req = peer_subscribe(mut rig.peers[sub_a], 40, clone(tr), NoFilter, 10, Some(
+        b"pending"))
     rig_settle(mut rig, 41, false)
     if moq.relay_upstream_count(rig.r) != 0 {
         fail("unauthorized SUBSCRIBE triggered an upstream request before relay_authorize")
@@ -479,7 +505,8 @@ fn one_upstream_per_track() -> Result[(), ()] {
     let mut sub_peers: List[u64] = list.new()
     list.push(mut sub_peers, sub_a)
     for sp in 0u64 .. 9 {
-        let idx = rig_add_peer(mut rig, 1120 + sp, Subscriber, clone(sc_a), lim, 50 * MS_NS + sp * 10 * MS_NS)
+        let idx = rig_add_peer(mut rig, 1120 + sp, Subscriber, clone(sc_a), lim, 50 * MS_NS + sp *
+            10 * MS_NS)
         list.push(mut sub_peers, idx)
     }
     let mut batch_t = 200 * MS_NS
@@ -505,7 +532,8 @@ fn one_upstream_per_track() -> Result[(), ()] {
     }
     // Publish 1 object from pub1: zero payload copies, 1,000 Shared[Bytes] fan-out references.
     batch_t += 20 * MS_NS
-    peer_publish(mut rig.peers[pub1], batch_t, make_obj(clone(tr), 1, 0, 0, Datagram, 10, b"shared-payload"), false)
+    peer_publish(mut rig.peers[pub1], batch_t, make_obj(clone(tr), 1, 0, 0, Datagram, 10,
+        b"shared-payload"), false)
     batch_t += 20 * MS_NS
     rig_settle(mut rig, batch_t, true)
     if moq.relay_shared_forwards(rig.r) != 1000 || moq.relay_payload_copies(rig.r) != 0 {
@@ -525,7 +553,8 @@ fn one_upstream_per_track() -> Result[(), ()] {
     if moq.relay_upstream_count(rig.r) != 3 || peer_accept_subscribes(mut rig.peers[pub_b]) != 1 {
         fail("second tenant scope did not open its own upstream subscription")
     }
-    if moq.relay_track_bytes(rig.r, clone(sc_b), clone(tr)) != 0 || moq.relay_track_bytes(rig.r, clone(sc_a), clone(tr)) == 0 {
+    if moq.relay_track_bytes(rig.r, clone(sc_b), clone(tr)) != 0 || moq.relay_track_bytes(rig.r,
+        clone(sc_a), clone(tr)) == 0 {
         fail("tenant scopes shared cached objects")
     }
     // 5. M11 relay side: cancel tenant-b's only subscriber -> tenant-b's upstream SUBSCRIBE ends!
@@ -544,8 +573,10 @@ fn one_upstream_per_track() -> Result[(), ()] {
 /// the 1 slow subscriber's lost objects are counted as timed out.
 @test
 fn slow_subscriber_costs_only_itself() -> Result[(), ()] {
-    let lim = moq.Limits(requests: 16, tracks: 16, control_bytes: 65535, object_bytes: 65536, filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 80, max_buffered: 8388608)
-    let rlim = moq.RelayLimits(cache_groups: 32, cache_bytes: 524288, per_track_cache_bytes: 524288, max_objects_per_group: 64, max_object_bytes: 16384)
+    let lim = moq.Limits(requests: 16, tracks: 16, control_bytes: 65535, object_bytes: 65536,
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 80, max_buffered: 8388608)
+    let rlim = moq.RelayLimits(cache_groups: 32, cache_bytes: 524288, per_track_cache_bytes: 524288,
+        max_objects_per_group: 64, max_object_bytes: 16384)
     let mut rig = new_relay_rig(1201, lim, rlim, 16)
     let sc = moq.default_scope(b"fanout", b"/m5")
     let pub_i = rig_add_peer(mut rig, 1202, Publisher, clone(sc), lim, 0)
@@ -574,7 +605,8 @@ fn slow_subscriber_costs_only_itself() -> Result[(), ()] {
         for _ in 1u64 .. 500 {
             list.push(mut payload, 0x33)
         }
-        peer_publish(mut rig.peers[pub_i], now, make_obj(clone(tr), g, 0, 0, Subgroup, 10, take payload), true)
+        peer_publish(mut rig.peers[pub_i], now, make_obj(clone(tr), g, 0, 0, Subgroup, 10,
+            take payload), true)
         for _ in 0u64 .. 12 {
             now += 10 * MS_NS
             let _ = moq.relay_poll(mut rig.r, mut rig.io, now)
@@ -597,7 +629,8 @@ fn slow_subscriber_costs_only_itself() -> Result[(), ()] {
                     let pa = rig.peer_addrs[pi]
                     for o in packets {
                         if let Transmit(at: at, len: len, ..) = o {
-                            quic.receive_datagram(mut rig.io.driver.q, now, pa, 0, mut wire, at, len, mut qev)
+                            quic.receive_datagram(mut rig.io.driver.q, now, pa, 0, mut wire, at,
+                                len, mut qev)
                         }
                     }
                     let mut tevs: List[moq.AddressedEvent] = list.new()
@@ -624,7 +657,8 @@ fn slow_subscriber_costs_only_itself() -> Result[(), ()] {
                         for pi in 0u64 .. list.len(rig.peers) {
                             if rig.peer_addrs[pi] == to {
                                 let mut qev: List[quic.Event] = list.new()
-                                quic.receive_datagram(mut rig.peers[pi].io.driver.q, now, RELAY_ADDR, 0, mut wire, at, len, mut qev)
+                                quic.receive_datagram(mut rig.peers[pi].io.driver.q, now,
+                                    RELAY_ADDR, 0, mut wire, at, len, mut qev)
                                 peer_receive_quic(mut rig.peers[pi], now, qev)
                                 break
                             }
@@ -654,7 +688,8 @@ fn slow_subscriber_costs_only_itself() -> Result[(), ()] {
 @test
 fn dedup_and_switchover() -> Result[(), ()] {
     let lim = moq_limits()
-    let rlim = moq.RelayLimits(cache_groups: 16, cache_bytes: 262144, per_track_cache_bytes: 262144, max_objects_per_group: 64, max_object_bytes: 16384)
+    let rlim = moq.RelayLimits(cache_groups: 16, cache_bytes: 262144, per_track_cache_bytes: 262144,
+        max_objects_per_group: 64, max_object_bytes: 16384)
     let mut rig = new_relay_rig(1301, lim, rlim, 8)
     let sc = moq.default_scope(b"dup.test", b"/m8")
     let pub1 = rig_add_peer(mut rig, 1302, Publisher, clone(sc), lim, 0)
@@ -667,14 +702,20 @@ fn dedup_and_switchover() -> Result[(), ()] {
     let _ = peer_accept_subscribes(mut rig.peers[pub2])
     rig_settle(mut rig, 32, true)
     // 1. Interleaved object ids across two subgroup streams of group 1 (sg 0: 0, 2; sg 1: 1, 3) -> all 4 accepted!
-    peer_publish(mut rig.peers[pub1], 40, make_obj(clone(tr), 1, 0, 0, Subgroup, 10, b"g1-o0"), false)
-    peer_publish(mut rig.peers[pub1], 41, make_obj(clone(tr), 1, 1, 1, Subgroup, 10, b"g1-o1"), false)
-    peer_publish(mut rig.peers[pub1], 42, make_obj(clone(tr), 1, 0, 2, Subgroup, 10, b"g1-o2"), false)
-    peer_publish(mut rig.peers[pub1], 43, make_obj(clone(tr), 1, 1, 3, Subgroup, 10, b"g1-o3"), false)
+    peer_publish(mut rig.peers[pub1], 40, make_obj(clone(tr), 1, 0, 0, Subgroup, 10, b"g1-o0"),
+        false)
+    peer_publish(mut rig.peers[pub1], 41, make_obj(clone(tr), 1, 1, 1, Subgroup, 10, b"g1-o1"),
+        false)
+    peer_publish(mut rig.peers[pub1], 42, make_obj(clone(tr), 1, 0, 2, Subgroup, 10, b"g1-o2"),
+        false)
+    peer_publish(mut rig.peers[pub1], 43, make_obj(clone(tr), 1, 1, 3, Subgroup, 10, b"g1-o3"),
+        false)
     rig_settle(mut rig, 44, true)
     // 2. Overlapping identical objects from pub2 for group 1 -> deduplicated (still 4 objects, group 1 stays on pub1)!
-    peer_publish(mut rig.peers[pub2], 45, make_obj(clone(tr), 1, 0, 0, Subgroup, 10, b"g1-o0"), false)
-    peer_publish(mut rig.peers[pub2], 46, make_obj(clone(tr), 1, 1, 1, Subgroup, 10, b"g1-o1"), false)
+    peer_publish(mut rig.peers[pub2], 45, make_obj(clone(tr), 1, 0, 0, Subgroup, 10, b"g1-o0"),
+        false)
+    peer_publish(mut rig.peers[pub2], 46, make_obj(clone(tr), 1, 1, 1, Subgroup, 10, b"g1-o1"),
+        false)
     rig_settle(mut rig, 47, true)
     if list.len(received_objects(rig.peers[sub1].events)) != 4 {
         fail("interleaved subgroups were rejected or identical duplicate was not deduplicated")
@@ -685,7 +726,8 @@ fn dedup_and_switchover() -> Result[(), ()] {
     // 3. Switchover at group boundary: pub1 closes, pub2 starts group 2 -> group 2 owned by pub2!
     peer_close(mut rig.peers[pub1], 0, b"pub1 done")
     rig_settle(mut rig, 50, true)
-    peer_publish(mut rig.peers[pub2], 51, make_obj(clone(tr), 2, 0, 0, Subgroup, 10, b"g2-o0"), false)
+    peer_publish(mut rig.peers[pub2], 51, make_obj(clone(tr), 2, 0, 0, Subgroup, 10, b"g2-o0"),
+        false)
     rig_settle(mut rig, 52, true)
     if list.len(received_objects(rig.peers[sub1].events)) != 5 {
         fail("switchover to pub2 at group 2 did not deliver object")
@@ -695,7 +737,8 @@ fn dedup_and_switchover() -> Result[(), ()] {
     }
     // 4. Conflicting duplicate (same group 2, id 0, different payload) -> malformed track!
     let bytes_before = moq.relay_track_bytes(rig.r, clone(sc), clone(tr))
-    peer_publish(mut rig.peers[pub2], 53, make_obj(clone(tr), 2, 0, 0, Datagram, 10, b"forged-conflict"), false)
+    peer_publish(mut rig.peers[pub2], 53, make_obj(clone(tr), 2, 0, 0, Datagram, 10,
+        b"forged-conflict"), false)
     rig_settle(mut rig, 54, true)
     let mut saw_malformed_done = false
     for ev in rig.peers[sub1].events {
@@ -706,7 +749,8 @@ fn dedup_and_switchover() -> Result[(), ()] {
         }
     }
     if !saw_malformed_done {
-        fail("conflicting duplicate did not end downstream subscription with PUBLISH_DONE(MALFORMED_TRACK)")
+        fail(
+            "conflicting duplicate did not end downstream subscription with PUBLISH_DONE(MALFORMED_TRACK)")
     }
     if moq.relay_track_bytes(rig.r, clone(sc), clone(tr)) != bytes_before {
         fail("malformed object was cached")
@@ -721,7 +765,8 @@ fn dedup_and_switchover() -> Result[(), ()] {
 @test
 fn cache_bounded_and_fetch_served() -> Result[(), ()] {
     let lim = moq_limits()
-    let rlim = moq.RelayLimits(cache_groups: 4, cache_bytes: 2048, per_track_cache_bytes: 1600, max_objects_per_group: 2, max_object_bytes: 1200)
+    let rlim = moq.RelayLimits(cache_groups: 4, cache_bytes: 2048, per_track_cache_bytes: 1600,
+        max_objects_per_group: 2, max_object_bytes: 1200)
     let mut rig = new_relay_rig(1401, lim, rlim, 8)
     let sc = moq.default_scope(b"cache.test", b"/m9")
     let pub_i = rig_add_peer(mut rig, 1402, Publisher, clone(sc), lim, 0)
@@ -735,12 +780,16 @@ fn cache_bounded_and_fetch_served() -> Result[(), ()] {
     rig_settle(mut rig, 23, true)
     let _ = peer_accept_subscribes(mut rig.peers[pub_i])
     rig_settle(mut rig, 24, true)
-    peer_publish(mut rig.peers[pub_i], 30, make_obj(clone(tr_b), 1, 0, 0, Subgroup, 10, make_tagged_payload(1, 200)), true)
+    peer_publish(mut rig.peers[pub_i], 30, make_obj(clone(tr_b), 1, 0, 0, Subgroup, 10,
+        make_tagged_payload(1, 200)), true)
     for g in 1u64 .. 6 {
-        peer_publish(mut rig.peers[pub_i], 30 + g, make_obj(clone(tr_a), g, 0, 0, Subgroup, 10, make_tagged_payload(int.truncate(g), 200)), false)
+        peer_publish(mut rig.peers[pub_i], 30 + g, make_obj(clone(tr_a), g, 0, 0, Subgroup, 10,
+            make_tagged_payload(int.truncate(g), 200)), false)
     }
-    peer_publish(mut rig.peers[pub_i], 37, make_obj(clone(tr_a), 5, 0, 1, Subgroup, 10, make_tagged_payload(51, 50)), false)
-    peer_publish(mut rig.peers[pub_i], 38, make_obj(clone(tr_a), 5, 0, 2, Subgroup, 10, make_tagged_payload(52, 50)), true)
+    peer_publish(mut rig.peers[pub_i], 37, make_obj(clone(tr_a), 5, 0, 1, Subgroup, 10,
+        make_tagged_payload(51, 50)), false)
+    peer_publish(mut rig.peers[pub_i], 38, make_obj(clone(tr_a), 5, 0, 2, Subgroup, 10,
+        make_tagged_payload(52, 50)), true)
     rig_settle(mut rig, 40, true)
     if moq.relay_cache_bytes(rig.r) > rlim.cache_bytes {
         fail("relay cache exceeded cache_bytes")
@@ -772,11 +821,14 @@ fn cache_bounded_and_fetch_served() -> Result[(), ()] {
     let mut big_props: Bytes = list.new()
     result.unwrap(codec.write_key_values(big_kvs, mut big_props))
     for g in 1u64 .. 6 {
-        let zp = moq.Object(track: clone(tr_prop), group: g, subgroup: 0, id: 0, mode: Subgroup, publisher_priority: 10, status: Normal, properties: clone(big_props), payload: quic.payload_whole(shared.new(b"")))
+        let zp = moq.Object(track: clone(tr_prop), group: g, subgroup: 0, id: 0, mode: Subgroup,
+            publisher_priority: 10, status: Normal, properties: clone(big_props),
+            payload: quic.payload_whole(shared.new(b"")))
         peer_publish(mut rig.peers[pub_i], 50 + g, take zp, true)
     }
     rig_settle(mut rig, 60, true)
-    if moq.relay_cache_bytes(rig.r) > rlim.cache_bytes || moq.relay_track_bytes(rig.r, clone(sc), clone(tr_prop)) > rlim.per_track_cache_bytes {
+    if moq.relay_cache_bytes(rig.r) > rlim.cache_bytes || moq.relay_track_bytes(rig.r, clone(sc),
+        clone(tr_prop)) > rlim.per_track_cache_bytes {
         fail("zero-byte objects with large properties escaped cache byte bounds")
     }
     let fetch_sub = rig_add_peer(mut rig, 1404, Subscriber, clone(sc), lim, 70)
@@ -819,7 +871,8 @@ fn cache_bounded_and_fetch_served() -> Result[(), ()] {
 @test
 fn cache_fetch_max_group() -> Result[(), ()] {
     let lim = moq_limits()
-    let rlim = moq.RelayLimits(cache_groups: 4, cache_bytes: 65536, per_track_cache_bytes: 65536, max_objects_per_group: 8, max_object_bytes: 4096)
+    let rlim = moq.RelayLimits(cache_groups: 4, cache_bytes: 65536, per_track_cache_bytes: 65536,
+        max_objects_per_group: 8, max_object_bytes: 4096)
     let mut rig = new_relay_rig(2401, lim, rlim, 8)
     let sc = moq.default_scope(b"maxg.test", b"/p0-1")
     let pub_i = rig_add_peer(mut rig, 2402, Publisher, clone(sc), lim, 0)
@@ -829,10 +882,12 @@ fn cache_fetch_max_group() -> Result[(), ()] {
     rig_settle(mut rig, 21, true)
     let _ = peer_accept_subscribes(mut rig.peers[pub_i])
     rig_settle(mut rig, 22, true)
-    peer_publish(mut rig.peers[pub_i], 30, make_obj(clone(tr), 0xffffffffffffffff, 0, 0, Subgroup, 10, b"max-group"), true)
+    peer_publish(mut rig.peers[pub_i], 30, make_obj(clone(tr), 0xffffffffffffffff, 0, 0, Subgroup,
+        10, b"max-group"), true)
     rig_settle(mut rig, 35, true)
     let fetch_sub = rig_add_peer(mut rig, 2404, Subscriber, clone(sc), lim, 40)
-    let _ = peer_fetch(mut rig.peers[fetch_sub], 50, clone(tr), loc(0, 0), loc(0xffffffffffffffff, 0xffffffffffffffff))
+    let _ = peer_fetch(mut rig.peers[fetch_sub], 50, clone(tr), loc(0, 0), loc(0xffffffffffffffff,
+        0xffffffffffffffff))
     rig_settle(mut rig, 55, true)
     let got = received_objects(rig.peers[fetch_sub].events)
     if list.len(got) != 1 || got[0].group != 0xffffffffffffffff || got[0].id != 0 {
@@ -900,7 +955,8 @@ fn in_range(g: u64, o: u64, from: codec.Location, to: codec.Location) -> bool {
 // range from cache_fetch_entries. It returns, and serves only cached objects inside the range.
 fn cache_fetch_total_law(d: CacheDraw) -> Result[(), String] {
     let lim = moq_limits()
-    let rlim = moq.RelayLimits(cache_groups: 8, cache_bytes: 65536, per_track_cache_bytes: 65536, max_objects_per_group: 8, max_object_bytes: 4096)
+    let rlim = moq.RelayLimits(cache_groups: 8, cache_bytes: 65536, per_track_cache_bytes: 65536,
+        max_objects_per_group: 8, max_object_bytes: 4096)
     let mut rig = new_relay_rig(3201, lim, rlim, 8)
     let sc = moq.default_scope(b"total.test", b"/cache")
     let pub_i = rig_add_peer(mut rig, 3202, Publisher, clone(sc), lim, 0)
@@ -912,7 +968,8 @@ fn cache_fetch_total_law(d: CacheDraw) -> Result[(), String] {
     rig_settle(mut rig, 22, true)
     let mut now = 30u64
     for (g, o) in d.objects {
-        peer_try_publish(mut rig.peers[pub_i], now, make_obj(clone(tr), g, 0, o, Subgroup, 10, b"x"))
+        peer_try_publish(mut rig.peers[pub_i], now, make_obj(clone(tr), g, 0, o, Subgroup, 10,
+            b"x"))
         rig_settle(mut rig, now + 1, true)
         now += 2
     }

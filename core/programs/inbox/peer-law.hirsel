@@ -47,7 +47,8 @@ fn peer(take port: Served[NetOp]) -> (Bytes, Bytes) waits {
                 Count(prefix + tail)
             },
             Recv(..) => {
-                let n = provide.fill(mut service, mut c, b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                let n = provide.fill(mut service, mut c,
+                    b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 result.unwrap(provide.reply(mut service, take c, provide.net_reply(Count(n))))
                 return (take headers, take body)
             },

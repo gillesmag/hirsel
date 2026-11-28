@@ -5,7 +5,8 @@
 // - zero `b-` batch keys or Place B bytes ever appear in the archive sink;
 // - unsettled stream acknowledgements appear ONLY as lag on `Attention.archive`.
 @test
-fn test_la8_attached_place_settle_then_archive(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_la8_attached_place_settle_then_archive(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
+    (), Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 33278)
     let outcome = la8_run(d, sim, tasks, c, r)
     let report = bucket_law_report(take sim)
@@ -24,8 +25,10 @@ fn la8_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[
     let mut svc = df_start_service_host(sim, tasks, r, "spare.test", 801, sid, 10, 0, DF_OP_MS)?
     // Verify archive sink overlapping host stream root is refused with Stream(Overlap).
     let slot_ov = journal_slot(mut svc)?
-    let cl_ov = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 802, string.from("la8-a/"), 2)?
-    let sink_ov = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 803, string.from("streams/sub/"), 2)?
+    let cl_ov = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 802, string.from(
+        "la8-a/"), 2)?
+    let sink_ov = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 803, string.from(
+        "streams/sub/"), 2)?
     let mut a_opts = archive_options(1, DF_OP_MS)
     a_opts.archive_ms = 60000
     let st_ov = streamed(object_authority(take cl_ov, "bucket", DF_OP_MS), take slot_ov)?
@@ -34,8 +37,10 @@ fn la8_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[
         _ => fail("L-A8: archive sink overlapping stream root was not refused"),
     }
     // Open Place A (epoch 1) and Place B sharing the same JournalService.
-    let mut pA1 = exit_open_attached(sim, tasks, r, mut svc, "spare.test", 804, string.from("la8-a/"), true, 1)?
-    let mut pB = exit_open_attached(sim, tasks, r, mut svc, "spare.test", 805, string.from("la8-b/"), true, 1)?
+    let mut pA1 = exit_open_attached(sim, tasks, r, mut svc, "spare.test", 804, string.from(
+        "la8-a/"), true, 1)?
+    let mut pB = exit_open_attached(sim, tasks, r, mut svc, "spare.test", 805, string.from(
+        "la8-b/"), true, 1)?
     let _ = bucket_law_rows_table(mut pA1)?
     let _ = bucket_law_rows_table(mut pB)?
     // Commit rows to both Place A and Place B into shared stream batches.
@@ -46,15 +51,19 @@ fn la8_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[
     // Drop Place A epoch 1 (simulating crash) -> sealed tail 1 has rows 1 & 2.
     let _ = take pA1
     // Reopen Place A epoch 2 on same service -> commit row 3 -> crash -> sealed tail 2 has row 3.
-    let mut pA2 = exit_open_attached(sim, tasks, r, mut svc, "spare.test", 806, string.from("la8-a/"), false, 1)?
+    let mut pA2 = exit_open_attached(sim, tasks, r, mut svc, "spare.test", 806, string.from(
+        "la8-a/"), false, 1)?
     bucket_law_commit(mut pA2, 3)?
     bucket_law_commit(mut pB, 103)?
     let _ = take pA2
     // Reopen Place A epoch 3 with archive attached!
     let slot_a3 = journal_slot(mut svc)?
-    let cl_a3 = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 807, string.from("la8-a/"), 2)?
-    let sink_a3 = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 808, string.from("la8-arch/"), 2)?
-    let auth_a3 = archived(streamed(object_authority(take cl_a3, "bucket", DF_OP_MS), take slot_a3)?, take sink_a3, a_opts)?
+    let cl_a3 = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 807, string.from(
+        "la8-a/"), 2)?
+    let sink_a3 = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 808, string.from(
+        "la8-arch/"), 2)?
+    let auth_a3 = archived(streamed(object_authority(take cl_a3, "bucket", DF_OP_MS),
+        take slot_a3)?, take sink_a3, a_opts)?
     let mut pA3 = match open_authority(tasks, take auth_a3, sim.time, r, exit_open_opts(false, 1)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(take e),
@@ -80,7 +89,8 @@ fn la8_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[
         fail("L-A8: archive settle tick forced a cut")
     }
     // Verify ATTACH is still intact, sealed is now empty, and unsettled lag dropped to 0.
-    let (_, attach_after_tick) = df_head_attach_live(sim, tasks, "spare.test", 809, string.from("la8-a/"))?
+    let (_, attach_after_tick) = df_head_attach_live(sim, tasks, "spare.test", 809, string.from(
+        "la8-a/"))?
     let Some(a_tick) = attach_after_tick else {
         fail("L-A8: settle tick dropped ATTACH")
     }
@@ -106,7 +116,8 @@ fn la8_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[
     if steps == 0 {
         fail("L-A8: Place A archiver did not publish any units")
     }
-    let mut probe = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 810, string.from("la8-arch/"), 2)?
+    let mut probe = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 810, string.from(
+        "la8-arch/"), 2)?
     let head_a = archive_verify_closure(mut probe, id_a, DF_OP_MS)?
     let Some(cur_a) = head_a.through else {
         fail("L-A8: Place A archive-head missing through")

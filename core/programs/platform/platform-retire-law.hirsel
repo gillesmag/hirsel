@@ -20,7 +20,8 @@ fn test_la9_retire_exact_incarnation(c: Clock, rnd: Random, tasks: Tasks) -> Res
     let second = must(subject_of(r2.h, "g"), "replacement subject")
     expect(first.generation != second.generation, "replacement reused incarnation")
     let _ = decide_on(mut r2, stale, launcher.no_grants(), Approve(runner.fate.none()))
-    expect(is_failed(status_of(mut r2, stale), ConflictClass), "stale decision retired the replacement")
+    expect(is_failed(status_of(mut r2, stale), ConflictClass),
+        "stale decision retired the replacement")
     expect(matches_subject(r2.h, second), "replacement changed")
     let Some(RetiredPhase) = status_of(mut r2, d) else {
         fail("retirement receipt lost after reuse")

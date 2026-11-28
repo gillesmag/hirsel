@@ -47,11 +47,15 @@ fn vopr_push_values(mut out: List[Value], vs: Inline[Value, 6], n: u64) {
 fn vopr_values(f: Field) -> List[Value] {
     let mut out: List[Value] = list.with_capacity(6)
     match f {
-        MessageSeq => vopr_push_values(mut out,[Set(0), Set(1), Set(0xfffe), Set(0xffff), Plus, Minus], 6),
+        MessageSeq => vopr_push_values(mut out,[Set(0), Set(1), Set(0xfffe), Set(0xffff), Plus,
+            Minus], 6),
         Epoch => vopr_push_values(mut out,[Set(0), Set(1), Set(2), Set(0xffff), Plus, Plus], 4),
-        RecordLength => vopr_push_values(mut out,[Set(0), Set(1), Set(0xffff), Plus, Minus, Plus], 5),
-        FragmentOffset => vopr_push_values(mut out,[Set(0), Set(1), Set(0xffff), Set(0xffffff), Plus, Plus], 5),
-        FragmentLength => vopr_push_values(mut out,[Set(0), Set(1), Set(0xffff), Set(0xffffff), Plus, Minus], 6),
+        RecordLength => vopr_push_values(mut out,[Set(0), Set(1), Set(0xffff), Plus, Minus, Plus],
+            5),
+        FragmentOffset => vopr_push_values(mut out,[Set(0), Set(1), Set(0xffff), Set(0xffffff),
+            Plus, Plus], 5),
+        FragmentLength => vopr_push_values(mut out,[Set(0), Set(1), Set(0xffff), Set(0xffffff),
+            Plus, Minus], 6),
         Truncate => vopr_push_values(mut out,[Set(1), Set(13), Minus, Half, Half, Half], 4),
     }
     out
@@ -276,7 +280,8 @@ fn vopr_pump(mut end: End, mut socket: UdpSocket, to: Addr, now: u64) -> u64 wai
     wake
 }
 
-fn vopr_pump_endpoint(mut e: dtls.Endpoint, mut end: End, mut socket: UdpSocket, to: Addr, now: u64) -> u64 waits {
+fn vopr_pump_endpoint(mut e: dtls.Endpoint, mut end: End, mut socket: UdpSocket, to: Addr,
+    now: u64) -> u64 waits {
     loop {
         let mut d: Bytes = list.with_capacity(70000)
         match dtls.poll(mut e, now, end.r, mut d) {
@@ -316,7 +321,8 @@ fn vopr_inject(mut end: End, now: u64, d: Bytes) {
 }
 
 fn vopr_same_discards(a: dtls.Discards, b: dtls.Discards) -> bool {
-    a.malformed == b.malformed && a.replayed == b.replayed && a.tampered == b.tampered && a.stale_epoch == b.stale_epoch && a.overflow == b.overflow && a.early_alert == b.early_alert
+    a.malformed == b.malformed && a.replayed == b.replayed && a.tampered == b.tampered &&
+        a.stale_epoch == b.stale_epoch && a.overflow == b.overflow && a.early_alert == b.early_alert
 }
 
 fn vopr_inject_endpoint(mut e: dtls.Endpoint, mut end: End, now: u64, d: Bytes) {
@@ -337,7 +343,8 @@ fn vopr_inject_endpoint(mut e: dtls.Endpoint, mut end: End, now: u64, d: Bytes) 
     let already_closed = before.0 != OPEN && before.0 != CONNECTED
     let quiet = match got {
         Ok(0) => !already_closed && list.len(data) == 0,
-        Error(Closed(c)) => already_closed && vopr_close_class(c) == before && list.len(data) == 0 && vopr_same_discards(discards_before, dtls.discards(e)),
+        Error(Closed(c)) => already_closed && vopr_close_class(c) == before && list.len(data) ==
+            0 && vopr_same_discards(discards_before, dtls.discards(e)),
         _ => false,
     }
     if !quiet {
@@ -365,7 +372,8 @@ fn vopr_admit(mut end: End, mut socket: UdpSocket, s: Settings, now: u64, d: Byt
             let Some(take id) = replace(mut end.id, None) else {
                 fail("a Cookie server without its identity")
             }
-            end.e = Some(result.unwrap(dtls.server(take id, vopr_config(s.small), VOPR_CLIENT, Cookie(cookie_key()))))
+            end.e = Some(result.unwrap(dtls.server(take id, vopr_config(s.small), VOPR_CLIENT,
+                Cookie(cookie_key()))))
         },
         Discard => (),
     }
@@ -382,7 +390,8 @@ fn vopr_honest(mut end: End, mut socket: UdpSocket, s: Settings, now: u64, d: By
     end.e = Some(take e)
 }
 
-fn vopr_honest_endpoint(mut e: dtls.Endpoint, mut end: End, mut socket: UdpSocket, s: Settings, now: u64, d: Bytes) waits {
+fn vopr_honest_endpoint(mut e: dtls.Endpoint, mut end: End, mut socket: UdpSocket, s: Settings,
+    now: u64, d: Bytes) waits {
     let strict = end.strict
     if end.out.first == VOPR_NONE && !s.client {
         end.out.first = now
@@ -508,21 +517,25 @@ fn vopr_start(s: Settings) -> End {
     } else {
         s.seed + 3
     })
-    let out = Outcome(class: OPEN, alert: 0, first: VOPR_NONE, closed_at: VOPR_NONE, crossed: false, idle: false, strict_injections: 0, draws: list.new(), violation: "")
+    let out = Outcome(class: OPEN, alert: 0, first: VOPR_NONE, closed_at: VOPR_NONE, crossed: false,
+        idle: false, strict_injections: 0, draws: list.new(), violation: "")
     let plan = std.sim.world.plan_from(s.script, s.provider)
     let c = vopr_config(s.small)
     if s.client {
         let mut e = result.unwrap(dtls.client(take id, c, VOPR_SERVER))
         result.unwrap(dtls.expect(mut e, pin_list(peer_certificate)))
-        return End(e: Some(take e), id: None, r, pins: list.new(), pin_at: VOPR_NONE, strict: false, plan: take plan, out: take out)
+        return End(e: Some(take e), id: None, r, pins: list.new(), pin_at: VOPR_NONE, strict: false,
+            plan: take plan, out: take out)
     }
     if s.attack {
         // A Cookie server, pinned only VOPR_PIN_DELAY after the client's ChangeCipherSpec.
-        return End(e: None, id: Some(take id), r, pins: pin_list(peer_certificate), pin_at: VOPR_NONE, strict: false, plan: take plan, out: take out)
+        return End(e: None, id: Some(take id), r, pins: pin_list(peer_certificate),
+            pin_at: VOPR_NONE, strict: false, plan: take plan, out: take out)
     }
     let mut e = result.unwrap(dtls.server(take id, c, VOPR_CLIENT, Verified))
     result.unwrap(dtls.expect(mut e, pin_list(peer_certificate)))
-    End(e: Some(take e), id: None, r, pins: list.new(), pin_at: VOPR_NONE, strict: false, plan: take plan, out: take out)
+    End(e: Some(take e), id: None, r, pins: list.new(), pin_at: VOPR_NONE, strict: false,
+        plan: take plan, out: take out)
 }
 
 fn vopr_end(take plan: Plan) -> Outcome waits {
@@ -647,21 +660,29 @@ fn vopr_seed(e: Env, fallback: u64) -> u64 {
 }
 
 fn vopr_faulted(what: String) -> Outcome {
-    Outcome(class: OPEN, alert: 0, first: VOPR_NONE, closed_at: VOPR_NONE, crossed: false, idle: false, strict_injections: 0, draws: list.new(), violation: clone(what))
+    Outcome(class: OPEN, alert: 0, first: VOPR_NONE, closed_at: VOPR_NONE, crossed: false,
+        idle: false, strict_injections: 0, draws: list.new(), violation: clone(what))
 }
 
 /// One run of both ends. `script` gives the client's schedule at `provider` and the
 /// server's at `provider + 1`; the link draws from `net`.
-fn vopr_pair(tasks: Tasks, seed: u64, take net: std.sim.world.Plan, config: std.sim.udp.Config, small: bool, attack: bool, early: bool, script: std.sim.world.Script, provider: u64) -> (Outcome, Outcome) waits {
+fn vopr_pair(tasks: Tasks, seed: u64, take net: std.sim.world.Plan, config: std.sim.udp.Config,
+    small: bool, attack: bool, early: bool, script: std.sim.world.Script, provider: u64) -> (
+    Outcome, Outcome) waits {
     let (vnet, take port) = provide.net(bytes 1048576)
     let (take world, clock) = std.sim.world.new(seed, 0, 0)
-    let sim_server = std.sim.udp.Server(config, plan: take net, world: take world, clock, tasks, port: take port, captures: list.new())
+    let sim_server = std.sim.udp.Server(config, plan: take net, world: take world, clock, tasks,
+        port: take port, captures: list.new())
     let served = task.spawn(tasks, bytes 8388608, take sim_server, std.sim.udp.serve)
     let (take client_socket, _) = result.unwrap(host.udp_bind(vnet, VOPR_CLIENT, VOPR_SOCKET))
     let (take server_socket, _) = result.unwrap(host.udp_bind(vnet, VOPR_SERVER, VOPR_SOCKET))
     let base = seed * 16 + 16
-    let client_task = task.spawn(tasks, bytes 16777216, Plan(s: Settings(seed: base, client: true, clock, small, attack, early, script: clone(script), provider), socket: take client_socket), vopr_end)
-    let server_end = task.spawn(tasks, bytes 16777216, Plan(s: Settings(seed: base, client: false, clock, small, attack, early, script: clone(script), provider: provider + 1), socket: take server_socket), vopr_end)
+    let client_task = task.spawn(tasks, bytes 16777216, Plan(s: Settings(seed: base, client: true,
+        clock, small, attack, early, script: clone(script), provider), socket: take client_socket),
+        vopr_end)
+    let server_end = task.spawn(tasks, bytes 16777216, Plan(s: Settings(seed: base, client: false,
+        clock, small, attack, early, script: clone(script), provider: provider + 1),
+        socket: take server_socket), vopr_end)
     let c = match task.join(take client_task) {
         Ok(take o) => take o,
         Error(_) => vopr_faulted("the client end faulted"),
@@ -741,9 +762,11 @@ fn vopr_handshake_under_loss(tasks: Tasks, seed_grant: Env) -> Result[(), ()] wa
     let seed = vopr_seed(seed_grant, 2)
     let small = seed % 2 == 0
     let none = vopr_script(seed)
-    let (c, s) = vopr_pair(tasks, seed, std.sim.world.plan(seed), vopr_link(200000), small, false, false, none, 0)
+    let (c, s) = vopr_pair(tasks, seed, std.sim.world.plan(seed), vopr_link(200000), small, false,
+        false, none, 0)
     vopr_listed_end(c, s, false)
-    let (c0, s0) = vopr_pair(tasks, seed, std.sim.world.plan(seed), vopr_link(0), small, false, false, none, 0)
+    let (c0, s0) = vopr_pair(tasks, seed, std.sim.world.plan(seed), vopr_link(0), small, false,
+        false, none, 0)
     vopr_listed_end(c0, s0, true)
     Ok(())
 }
@@ -791,7 +814,8 @@ fn vopr_late_verdict(tasks: Tasks, script: std.sim.world.Script) -> String waits
     let seed = script.tail_seed
     let small = (seed / VOPR_STRIDE) % 2 == 0
     let mut why = string.new()
-    let (c, s) = vopr_pair(tasks, seed, std.sim.world.plan_from(script, VOPR_NET), vopr_link(0), small, true, false, script, VOPR_LATE)
+    let (c, s) = vopr_pair(tasks, seed, std.sim.world.plan_from(script, VOPR_NET), vopr_link(0),
+        small, true, false, script, VOPR_LATE)
     vopr_note_clean(mut why, c)
     vopr_note_clean(mut why, s)
     if c.class != CONNECTED || s.class != CONNECTED {
@@ -803,11 +827,13 @@ fn vopr_late_verdict(tasks: Tasks, script: std.sim.world.Script) -> String waits
     take why
 }
 
-fn vopr_attack_verdict(tasks: Tasks, script: std.sim.world.Script) -> (String, List[Outcome]) waits {
+fn vopr_attack_verdict(tasks: Tasks, script: std.sim.world.Script) -> (String, List[
+    Outcome]) waits {
     let seed = script.tail_seed
     let small = (seed / VOPR_STRIDE) % 2 == 0
     let mut why = string.new()
-    let (c0, s0) = vopr_pair(tasks, seed, std.sim.world.plan_from(script, VOPR_NET), vopr_link(0), small, true, true, script, VOPR_EARLY)
+    let (c0, s0) = vopr_pair(tasks, seed, std.sim.world.plan_from(script, VOPR_NET), vopr_link(0),
+        small, true, true, script, VOPR_EARLY)
     vopr_note_clean(mut why, c0)
     vopr_note_clean(mut why, s0)
     if c0.class == CONNECTED {
@@ -823,7 +849,8 @@ fn vopr_attack_verdict(tasks: Tasks, script: std.sim.world.Script) -> (String, L
             vopr_note(mut why, "the server kept a handshake open")
         }
         for (class, alert) in[(c0.class, c0.alert), (s0.class, s0.alert)] {
-            let listed = class == OPEN || class == CONNECTED || class == TIMEOUT || ((class == SENT_ALERT || class == PEER_ALERT) && vopr_listed_alert(alert))
+            let listed = class == OPEN || class == CONNECTED || class == TIMEOUT || ((class ==
+                SENT_ALERT || class == PEER_ALERT) && vopr_listed_alert(alert))
             if !listed {
                 vopr_note(mut why, "an end outside DTLS-5 under injection")
             }
@@ -848,7 +875,8 @@ fn vopr_case(take given: std.sim.world.ScriptRun) -> (bool, std.sim.world.Feedba
         let mut p = std.sim.world.plan_from(trial.script, provider)
         let draws = ends[provider].draws
         for i in 0u64 .. order.min(list.len(draws), VOPR_OBSERVED) {
-            let _ = std.sim.world.pick_observed(mut p, mut trace, provider, draws[i] / 16, draws[i] % 16)
+            let _ = std.sim.world.pick_observed(mut p, mut trace, provider, draws[i] / 16,
+                draws[i] % 16)
         }
     }
     (string.byte_len(why) == 0, take trace)
@@ -876,7 +904,9 @@ fn vopr_attacker_seed(tasks: Tasks, seed: u64) -> Result[(), ()] waits {
     if string.byte_len(late) != 0 {
         fail(clone(late))
     }
-    let cfg = std.sim.world.CampaignConfig(seed: seed * VOPR_STRIDE, cases: VOPR_CASES, providers: VOPR_NET, max_draws: VOPR_DRAWS, max_features: 4096, case_steps: 1099511627776, case_bytes: 46137344)
+    let cfg = std.sim.world.CampaignConfig(seed: seed * VOPR_STRIDE, cases: VOPR_CASES,
+        providers: VOPR_NET, max_draws: VOPR_DRAWS, max_features: 4096, case_steps: 1099511627776,
+        case_bytes: 46137344)
     let result = std.sim.world.campaign(tasks, cfg, vopr_script, vopr_case)
     let std.sim.world.CampaignResult(failure: take failure, ..) = take result
     let Some(take hit) = take failure else {

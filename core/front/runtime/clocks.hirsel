@@ -6,5 +6,9 @@ pub fn main(clock: Clock) -> Result[(), Exit] {
     let wall = host.wall_ms(clock)
     let second = host.mono_ns(clock)
     let boot_second = host.boot_ns(clock)
-    if wall > 0u64 && second >= first && boot_second >= boot_first && boot_first >= first { Ok(()) } else { Error(Exit(status: 1)) }
+    if wall > 0u64 && second >= first && boot_second >= boot_first && boot_first >= first {
+        Ok(())
+    } else {
+        Error(Exit(status: 1))
+    }
 }

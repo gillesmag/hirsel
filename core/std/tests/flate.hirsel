@@ -73,7 +73,8 @@ fn split_decode() -> bool {
     for row in wires {
         let (id, original, wire) = row
         let expected = plain[original]
-        if !stream_matches(framing(id), wire, expected, true) || !stream_matches(framing(id), wire, expected, false) {
+        if !stream_matches(framing(id), wire, expected, true) || !stream_matches(framing(id), wire,
+            expected, false) {
             return false
         }
     }
@@ -140,7 +141,8 @@ fn gzip_boundary(member: Bytes) -> bool {
     let n = list.len(member)
     let first = result.unwrap(flate.decode_step(mut d, two, 0, n * 2, mut out))
     let ended = result.unwrap(flate.decode_step(mut d, two, n, n * 2, mut out))
-    first.ended && first.consumed == n && ended.ended && ended.consumed == 0 && match flate.decode(Gzip(), two, 0) {
+    first.ended && first.consumed == n && ended.ended && ended.consumed == 0 && match flate.decode(
+        Gzip(), two, 0) {
         Error(Data(TrailingData(at))) => at == n,
         _ => false,
     }
@@ -153,7 +155,8 @@ fn hostile_decode() -> bool {
     let raw = b"\x03\x00"
     let zlib = b"\x78\x9c\x63\xa8\x00\x00\x00\x7a\x00\x79"
     let gzip = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00"
-    let old_gzip = b"\x1f\x8b\x08\x04\x00\x09\x6e\x88\x00\xff\x07\x00foo bar\xcb\x48\xcd\xc9\xc9\xd7\x51\x28\xcf\x2f\xca\x49\x01\x04\x3a\x72\xab\xff\x0c\x00\x00\x00"
+    let old_gzip =
+        b"\x1f\x8b\x08\x04\x00\x09\x6e\x88\x00\xff\x07\x00foo bar\xcb\x48\xcd\xc9\xc9\xd7\x51\x28\xcf\x2f\xca\x49\x01\x04\x3a\x72\xab\xff\x0c\x00\x00\x00"
     let bad_header = b"\x78\x00"
     let bad_sum = b"\x78\x9c\x03\x00\x00\x00\x00\x00"
     let too_large = b"\x78\xda\x63\x60\xa0\x3d\x00\x00\x00\x64\x00\x01"
@@ -181,10 +184,13 @@ fn hostile_decode() -> bool {
     let budget_result = result.unwrap(bound bytes 0 {
         flate.decode_step(mut d, bad_sum, 0, 8, mut out)
     })
-    limited && header && tail && checksums && gzip_boundary(gzip) && refunds(bad_sum, too_large) && (match budget_result {
+    limited && header && tail && checksums && gzip_boundary(gzip) && refunds(bad_sum, too_large) &&
+        (match budget_result {
         Error(Checksum()) => true,
         _ => false
-    }) && malformed(b"\x07") && malformed(b"\xfc\xfe\x36") && malformed(b"\x01\x00\x00\x00\x00") && truncated(Raw(), raw, 0) && truncated(Zlib(), zlib, 2) && truncated(Gzip(), gzip, 0) && truncated(Gzip(), old_gzip, 12)
+    }) && malformed(b"\x07") && malformed(b"\xfc\xfe\x36") && malformed(b"\x01\x00\x00\x00\x00") &&
+        truncated(Raw(), raw, 0) && truncated(Zlib(), zlib, 2) && truncated(Gzip(), gzip, 0) &&
+        truncated(Gzip(), old_gzip, 12)
 }
 
 fn split_encode(format: flate.Format, data: Bytes, level: u8) -> Bytes {
@@ -221,7 +227,8 @@ fn encode_roundtrip() -> bool {
             let format = framing(id)
             for level in 0u8 .. 10 {
                 let output = flate.encode(format, input, level)
-                if output != split_encode(format, input, level) || result.unwrap(flate.decode(format, output, list.len(input))) != input {
+                if output != split_encode(format, input, level) || result.unwrap(flate.decode(
+                    format, output, list.len(input))) != input {
                     return false
                 }
             }

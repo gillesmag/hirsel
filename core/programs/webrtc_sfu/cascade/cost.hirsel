@@ -67,8 +67,13 @@ pub fn cascade_room_cost(limits: router.RoomLimits, link_limits: LinkLimits) -> 
     let histories_list = seq_cost(bytes[rtp.history.History[quic.PayloadSlice]], layers)
     let histories_data = int.saturating_mul(layers, one_history)
     let asked_rings = int.saturating_mul(layers, seq_cost(bytes[u16], ASKED_RING_CAP))
-    let adapter_meta = int.saturating_add(int.saturating_add(seq_cost(bytes[RoomBinding], 4), seq_cost(bytes[EdgeAttachment], 4)), int.saturating_add(seq_cost(bytes[LeaseLedgerEntry], 4), seq_cost(bytes[RoomLease], 4)))
-    let adapter_tables = int.saturating_add(int.saturating_add(seq_cost(bytes[LayerHistory], layers), seq_cost(bytes[RemoteLink], layers)), int.saturating_add(int.saturating_add(seq_cost(bytes[OutboundLayer], layers), seq_cost(bytes[WantedEntry], layers)), int.saturating_add(seq_cost(bytes[LocalLayerMap], layers), seq_cost(bytes[RoomStream], 4))))
+    let adapter_meta = int.saturating_add(int.saturating_add(seq_cost(bytes[RoomBinding], 4),
+        seq_cost(bytes[EdgeAttachment], 4)), int.saturating_add(seq_cost(bytes[LeaseLedgerEntry],
+        4), seq_cost(bytes[RoomLease], 4)))
+    let adapter_tables = int.saturating_add(int.saturating_add(seq_cost(bytes[LayerHistory],
+        layers), seq_cost(bytes[RemoteLink], layers)), int.saturating_add(int.saturating_add(
+        seq_cost(bytes[OutboundLayer], layers), seq_cost(bytes[WantedEntry], layers)),
+        int.saturating_add(seq_cost(bytes[LocalLayerMap], layers), seq_cost(bytes[RoomStream], 4))))
     // `try_reserve(_, 1)` on an empty list allocates the minimum growth capacity (4).
     let ledger_entry = seq_cost(bytes[GrantEntry], 4)
     let a = int.saturating_add(layer_tables, seq_windows)
@@ -78,7 +83,8 @@ pub fn cascade_room_cost(limits: router.RoomLimits, link_limits: LinkLimits) -> 
 }
 
 /// Allocate the bounded per-room cascade state charged by `cascade_room_cost` (K8).
-pub fn alloc_room_budget(limits: router.RoomLimits, link_limits: LinkLimits) -> Result[AttachedRoomBudget, Capacity] {
+pub fn alloc_room_budget(limits: router.RoomLimits, link_limits: LinkLimits) -> Result[
+    AttachedRoomBudget, Capacity] {
     let layers = room_layer_cap(limits, link_limits)
     let mut tx_layers: List[LayerInfo] = list.new()
     list.try_reserve(mut tx_layers, layers)?
@@ -93,12 +99,15 @@ pub fn alloc_room_budget(limits: router.RoomLimits, link_limits: LinkLimits) -> 
     let mut histories: List[rtp.history.History[quic.PayloadSlice]] = list.new()
     list.try_reserve(mut histories, layers)?
     for _ in 0u64 .. layers {
-        let h: rtp.history.History[quic.PayloadSlice] = rtp.history.history(LAYER_HISTORY_SLOTS, LAYER_HISTORY_AGE_NS)?
+        let h: rtp.history.History[quic.PayloadSlice] = rtp.history.history(LAYER_HISTORY_SLOTS,
+            LAYER_HISTORY_AGE_NS)?
         list.push(mut histories, take h)
     }
     let mut grant_ledger: List[GrantEntry] = list.new()
     list.try_reserve(mut grant_ledger, 1)?
-    Ok(AttachedRoomBudget(tx_layers: take tx_layers, rx_layers: take rx_layers, seq_windows: take seq_windows, stream_rx: take stream_rx, stream_tx: take stream_tx, histories: take histories, grant_ledger: take grant_ledger))
+    Ok(AttachedRoomBudget(tx_layers: take tx_layers, rx_layers: take rx_layers,
+        seq_windows: take seq_windows, stream_rx: take stream_rx, stream_tx: take stream_tx,
+        histories: take histories, grant_ledger: take grant_ledger))
 }
 
 /// Number of preallocated RTP-12 histories held in `b`.

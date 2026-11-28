@@ -1,5 +1,7 @@
 /// The S3 operation of an object-client job.
-pub type Operation: key = S3Open | S3Fetch | S3FetchRange | S3FetchChanged | S3Put | S3PutConditional | S3PutIf | S3ListObjects | S3Erase | S3Upload | S3Part | S3Complete | S3CompleteConditional | S3Abort | S3Head | S3ListUploads | S3GetBucketLocation
+pub type Operation: key = S3Open | S3Fetch | S3FetchRange | S3FetchChanged | S3Put
+    | S3PutConditional | S3PutIf | S3ListObjects | S3Erase | S3Upload | S3Part | S3Complete
+    | S3CompleteConditional | S3Abort | S3Head | S3ListUploads | S3GetBucketLocation
 
 /// The wire operation or purpose of a Bucket request.
 pub type RequestKind: key = ObjectRequest(Operation) | ReconcileWrite | ValidateCredentials
@@ -22,7 +24,8 @@ pub type AttemptObservation {
     answered: bool
 }
 
-pub const EMPTY_REQUEST_COUNTS: RequestCounts = RequestCounts(jobs: 0, attempts: 0, retries: 0, starts: 0, responses: 0, successes: 0)
+pub const EMPTY_REQUEST_COUNTS: RequestCounts = RequestCounts(jobs: 0, attempts: 0, retries: 0,
+    starts: 0, responses: 0, successes: 0)
 
 pub type LaneCounts: shareable + send {
     rows: Inline[RequestCounts, 19]
@@ -52,7 +55,8 @@ pub fn request_index(kind: RequestKind) -> u64 {
     }
 }
 
-pub fn count_attempt(mut counts: RequestCounts, seen: AttemptObservation, retrying: bool, successful: bool) {
+pub fn count_attempt(mut counts: RequestCounts, seen: AttemptObservation, retrying: bool,
+    successful: bool) {
     counts.attempts = int.saturating_add(counts.attempts, 1)
     if retrying {
         counts.retries = int.saturating_add(counts.retries, 1)
@@ -116,7 +120,8 @@ pub fn field_name(index: u64) -> String {
 }
 
 pub fn uploads_body(op: Operation) -> bool {
-    op == S3Put || op == S3PutConditional || op == S3PutIf || op == S3Part || op == S3Complete || op == S3CompleteConditional
+    op == S3Put || op == S3PutConditional || op == S3PutIf || op == S3Part || op == S3Complete ||
+        op == S3CompleteConditional
 }
 
 pub fn payload_read(op: Operation) -> bool {
@@ -131,7 +136,8 @@ fn ascii(b: u8) -> char {
 // unreserved set, including characters that RFC 3986 allows in path segments.
 pub fn percent_encode(mut out: String, raw: Bytes, keep_slash: bool) {
     for b in raw {
-        if int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b == b'-' || b == b'_' || b == b'.' || b == b'~' || keep_slash && b == b'/' {
+        if int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b == b'-' || b == b'_' || b == b'.' ||
+            b == b'~' || keep_slash && b == b'/' {
             string.push_char(mut out, ascii(b))
         } else {
             let (hi, lo) = hex.encode_byte(b, true)
@@ -180,7 +186,8 @@ pub fn decode_id(data: Bytes) -> Option[Inline[u8, 16]] {
     Some(id)
 }
 
-pub fn start_request(mut c: http_client.Connection, wire: http_client.Request, deadline: u64, mut seen: AttemptObservation) -> Result[(), http_client.Error] waits {
+pub fn start_request(mut c: http_client.Connection, wire: http_client.Request, deadline: u64,
+    mut seen: AttemptObservation) -> Result[(), http_client.Error] waits {
     let started = http_client.start(mut c, wire, deadline)
     seen.started = http_client.request_started(c)
     started
@@ -188,11 +195,14 @@ pub fn start_request(mut c: http_client.Connection, wire: http_client.Request, d
 
 pub type Phase: key = BeforeRequest | RequestSent | ResponseHead | ResponseBody
 
-pub type Decision: key = Accept | Retry | Throttle | Resolve | AlreadyExists | Missing | Changed | Refresh | CorrectSkew | Reject
+pub type Decision: key = Accept | Retry | Throttle | Resolve | AlreadyExists | Missing | Changed
+    | Refresh | CorrectSkew | Reject
 
-pub fn classify(op: Operation, phase: Phase, status: u16, code: Bytes, resolving: bool, pinned: bool) -> Decision {
+pub fn classify(op: Operation, phase: Phase, status: u16, code: Bytes, resolving: bool,
+    pinned: bool) -> Decision {
     if op == S3PutIf {
-        if phase == BeforeRequest || status == 409 || (status == 400 && code == string.as_bytes("RequestTimeout")) {
+        if phase == BeforeRequest || status == 409 || (status == 400 && code == string.as_bytes(
+            "RequestTimeout")) {
             return Retry
         }
         if status == 412 {

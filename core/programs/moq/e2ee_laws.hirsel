@@ -22,7 +22,8 @@ fn e2ee_sender(base: Bytes, kid: u64, start_ctr: u64) -> sframe.Sender {
     string.push_u64(mut uses, kid)
     string.push(mut uses, ",0)")
     let keys = e2ee_import(e2ee_copy(base), uses)
-    let mut s = match sframe.sender(Aes128GcmSha256_128(), Rfc, Fixed(kid), take keys, 0, sframe.Mark(ctr: start_ctr, volume: 0), sframe.limits()) {
+    let mut s = match sframe.sender(Aes128GcmSha256_128(), Rfc, Fixed(kid), take keys, 0,
+        sframe.Mark(ctr: start_ctr, volume: 0), sframe.limits()) {
         Ok(take sender) => take sender,
         Error(_) => fail("sframe sender refused"),
     }
@@ -55,20 +56,29 @@ fn relay_never_sees_plaintext() -> Result[(), ()] {
     let c3_base = e2ee_unhex("000102030405060708090a0b0c0d0e0f")
     let c3_meta = e2ee_unhex("4945544620534672616d65205747")
     let c3_plain = e2ee_unhex("64726166742d696574662d736672616d652d656e63")
-    let c3_want = e2ee_unhex("9901234567b7412c2513a1b66dbb48841bbaf17f598751176ad847681a69c6d0b091c07018ce4adb34eb")
+    let c3_want = e2ee_unhex(
+        "9901234567b7412c2513a1b66dbb48841bbaf17f598751176ad847681a69c6d0b091c07018ce4adb34eb")
     let mut c3_s = e2ee_sender(c3_base, 0x123, 0x4567)
     let mut c3_r = e2ee_receiver(c3_base, 0x123)
     let tr_c3 = track(ns1(b"m10"), b"c3")
-    let c3_obj = moq.Object(track: clone(tr_c3), group: 0, subgroup: 0, id: 0, mode: Subgroup, publisher_priority: 10, status: Normal, properties: b"", payload: framed_payload(b"lead", c3_plain, b"tail", 64))
+    let c3_obj = moq.Object(track: clone(tr_c3), group: 0, subgroup: 0, id: 0, mode: Subgroup,
+        publisher_priority: 10, status: Normal, properties: b"", payload: framed_payload(b"lead",
+        c3_plain, b"tail", 64))
     let (take c3_sealed_obj, c3_sealed) = result.unwrap(moq.seal_object(mut c3_s, c3_obj, c3_meta))
-    if c3_sealed.ctr != 0x4567 || c3_sealed.len != list.len(c3_want) || !bytes_eq_shared(quic.payload_bytes(c3_sealed_obj.payload), c3_want) {
+    if c3_sealed.ctr != 0x4567 || c3_sealed.len != list.len(c3_want) || !bytes_eq_shared(
+        quic.payload_bytes(c3_sealed_obj.payload), c3_want) {
         fail("M10: seal_object differs from RFC 9605 Appendix C.3")
     }
-    let alternate = moq.Object(track: clone(tr_c3), group: 0, subgroup: 0, id: 0, mode: Subgroup, publisher_priority: 10, status: Normal, properties: b"", payload: framed_payload(b"other-prefix", c3_plain, b"x", 96))
+    let alternate = moq.Object(track: clone(tr_c3), group: 0, subgroup: 0, id: 0, mode: Subgroup,
+        publisher_priority: 10, status: Normal, properties: b"", payload: framed_payload(
+        b"other-prefix", c3_plain, b"x", 96))
     let (take alt, _) = result.unwrap(moq.seal_object(mut c3_s, alternate, c3_meta))
-    let ciphertext = moq.Object(track: clone(tr_c3), group: 0, subgroup: 0, id: 0, mode: Subgroup, publisher_priority: 10, status: Normal, properties: b"", payload: framed_payload(b"packet header", c3_want, b"suffix", 128))
+    let ciphertext = moq.Object(track: clone(tr_c3), group: 0, subgroup: 0, id: 0, mode: Subgroup,
+        publisher_priority: 10, status: Normal, properties: b"", payload: framed_payload(
+        b"packet header", c3_want, b"suffix", 128))
     let (take c3_back, c3_opened) = result.unwrap(moq.open_object(mut c3_r, ciphertext, c3_meta))
-    if c3_opened.kid != 0x123 || c3_opened.ctr != 0x4567 || !bytes_eq_shared(quic.payload_bytes(c3_back.payload), c3_plain) {
+    if c3_opened.kid != 0x123 || c3_opened.ctr != 0x4567 || !bytes_eq_shared(quic.payload_bytes(
+        c3_back.payload), c3_plain) {
         fail("M10: open_object failed to recover RFC 9605 Appendix C.3 plaintext")
     }
     let (take alt_plain, alt_opened) = result.unwrap(moq.open_object(mut c3_r, alt, c3_meta))
@@ -77,7 +87,8 @@ fn relay_never_sees_plaintext() -> Result[(), ()] {
     }
     // 2. End-to-end through a live MoQ Relay with caching, fan-out, and cache-backed FETCH.
     let lim = moq_limits()
-    let rlim = moq.RelayLimits(cache_groups: 16, cache_bytes: 262144, per_track_cache_bytes: 262144, max_objects_per_group: 64, max_object_bytes: 16384)
+    let rlim = moq.RelayLimits(cache_groups: 16, cache_bytes: 262144, per_track_cache_bytes: 262144,
+        max_objects_per_group: 64, max_object_bytes: 16384)
     let mut rig = new_relay_rig(5001, lim, rlim, 8)
     let sc = moq.default_scope(b"e2ee.test", b"/m10")
     let pub_i = rig_add_peer(mut rig, 5002, Publisher, clone(sc), lim, 0)
@@ -112,7 +123,9 @@ fn relay_never_sees_plaintext() -> Result[(), ()] {
                 Subgroup
             }
             let sg = oid % 2
-            let raw_obj = moq.Object(track: clone(tr), group: g, subgroup: sg, id: oid, mode: mode, publisher_priority: 20, status: Normal, properties: b"", payload: quic.payload_whole(shared.new(take plain)))
+            let raw_obj = moq.Object(track: clone(tr), group: g, subgroup: sg, id: oid, mode: mode,
+                publisher_priority: 20, status: Normal, properties: b"",
+                payload: quic.payload_whole(shared.new(take plain)))
             let (take sealed_obj, _) = result.unwrap(moq.seal_object_bound(mut sender, raw_obj))
             if total_sent == 0 {
                 list.append(mut first_cipher_sample, quic.payload_bytes(sealed_obj.payload))
@@ -140,7 +153,10 @@ fn relay_never_sees_plaintext() -> Result[(), ()] {
         if let Received(o) = ev {
             if !tampered_checked {
                 // Tampering with routing metadata (group id) must fail AAD verification.
-                let bad_meta = moq.Object(track: clone(o.track), group: o.group + 99, subgroup: o.subgroup, id: o.id, mode: o.mode, publisher_priority: o.publisher_priority, status: o.status, properties: clone(o.properties), payload: clone(o.payload))
+                let bad_meta = moq.Object(track: clone(o.track), group: o.group + 99,
+                    subgroup: o.subgroup, id: o.id, mode: o.mode,
+                    publisher_priority: o.publisher_priority, status: o.status, properties: clone(
+                    o.properties), payload: clone(o.payload))
                 match moq.open_object_bound(mut recv_live, bad_meta) {
                     Error(Discarded(Tampered)) => {
                         tampered_checked = true
@@ -158,7 +174,8 @@ fn relay_never_sees_plaintext() -> Result[(), ()] {
             let tail_at = list.len(marker)
             let expected_g: u8 = int.truncate(plain_obj.group)
             let expected_o: u8 = int.truncate(plain_obj.id)
-            if quic.payload_bytes(plain_obj.payload)[tail_at] != expected_g || quic.payload_bytes(plain_obj.payload)[tail_at + 1] != expected_o {
+            if quic.payload_bytes(plain_obj.payload)[tail_at] != expected_g || quic.payload_bytes(
+                plain_obj.payload)[tail_at + 1] != expected_o {
                 fail("M10: decrypted payload suffix did not match object location")
             }
             live_decrypted += 1
@@ -178,7 +195,8 @@ fn relay_never_sees_plaintext() -> Result[(), ()] {
                     }
                     nokey_seen += 1
                 },
-                _ => fail("M10: unauthorized subscriber without key opened or misclassified object"),
+                _ => fail(
+                    "M10: unauthorized subscriber without key opened or misclassified object"),
             }
         }
     }
@@ -187,7 +205,8 @@ fn relay_never_sees_plaintext() -> Result[(), ()] {
     }
     // Late-joining subscriber FETCHes from the relay cache and decrypts every cached object.
     let sub_fetch = rig_add_peer(mut rig, 5005, Subscriber, clone(sc), lim, 120)
-    let _ = peer_fetch(mut rig.peers[sub_fetch], 130, clone(tr), codec.Location(group: 0, object: 0), codec.Location(group: 2, object: 10))
+    let _ = peer_fetch(mut rig.peers[sub_fetch], 130, clone(tr), codec.Location(group: 0,
+        object: 0), codec.Location(group: 2, object: 10))
     rig_settle(mut rig, 140, true)
     let mut fetch_decrypted = 0u64
     for ev in rig.peers[sub_fetch].events {

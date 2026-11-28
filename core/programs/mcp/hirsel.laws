@@ -1,7 +1,7 @@
 hirsel.laws 1
-mcp@1/example/read_tool_catalog src=3475c67450a445e0 sig=d3130a3026e8d76f run=a9ad7d4c026c4bbd bug=- oracle=- rows=pending
-mcp@1/laws/jsonrpc_framing src=5c792091e2ee9e57 sig=eb22fe37fbfedcf3 run=a9ad7d4c026c4bbd bug=- oracle=- rows=pending
-mcp@1/laws/legacy_session_handshake src=5c02b6449756de2d sig=69c30dba5fe30ed4 run=e6d81eebfad6f76c bug=- oracle=- rows=pending
-mcp@1/laws/revisions_follow_transport src=83887ebcc9d433e8 sig=64a60a7ccd6a6fc6 run=a9ad7d4c026c4bbd bug=- oracle=- rows=pending
-mcp@1/laws/server_session_and_per_request src=e7ee4a4162c9cf0e sig=ec1a5f7030cff083 run=e6d81eebfad6f76c bug=- oracle=- rows=pending
-mcp@1/laws/tool_context_reads_fixture src=fec7ba2fa6fbb597 sig=39f3f2bf25018c09 run=bb9c772f48e314aa bug=- oracle=- rows=pending
+mcp@1/example/read_tool_catalog src=4baebe3e1e5ab33f sig=d3130a3026e8d76f run=a9ad7d4c026c4bbd bug=- oracle=- rows=pending
+mcp@1/laws/jsonrpc_framing src=44ceac1a9b8de357 sig=eb22fe37fbfedcf3 run=a9ad7d4c026c4bbd bug=- oracle=- rows=pending
+mcp@1/laws/legacy_session_handshake src=0edba2556503afa7 sig=69c30dba5fe30ed4 run=e6d81eebfad6f76c bug=- oracle=- rows=pending
+mcp@1/laws/revisions_follow_transport src=fc61451496b186ff sig=64a60a7ccd6a6fc6 run=a9ad7d4c026c4bbd bug=- oracle=- rows=pending
+mcp@1/laws/server_session_and_per_request src=fecf96c9764066d8 sig=ec1a5f7030cff083 run=e6d81eebfad6f76c bug=- oracle=- rows=pending
+mcp@1/laws/tool_context_reads_fixture src=b336d418fb6c964f sig=39f3f2bf25018c09 run=bb9c772f48e314aa bug=- oracle=- rows=pending

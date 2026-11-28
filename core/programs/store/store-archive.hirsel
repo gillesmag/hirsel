@@ -30,11 +30,13 @@ fn check_archive_options(config: ArchiveOptions) -> Result[(), Error] {
 
 /// Attaches a point-in-time archive sink to an Authority (§15.7).
 /// Refuses zero binding_id/op_ms/archive_ms or overlapping source/stream/archive prefixes.
-pub fn archived(take a: Authority, take sink: std.object.Client, config: ArchiveOptions) -> Result[Authority, Error] {
+pub fn archived(take a: Authority, take sink: std.object.Client, config: ArchiveOptions) -> Result[
+    Authority, Error] {
     check_archive_options(config)?
     let sink_bucket = std.object.bucket_config(sink)
     match take a {
-        LogAuthority(d, _) => Ok(LogAuthority(d, Some(ArchiveAttachConfig(sink: take sink, options: config)))),
+        LogAuthority(d, _) => Ok(LogAuthority(d, Some(ArchiveAttachConfig(sink: take sink,
+            options: config)))),
         ObjectAuthority(take cfg) => {
             let mut oc = take cfg
             if format.archive_bucket_overlaps(std.object.bucket_config(oc.client), sink_bucket) {
@@ -48,7 +50,9 @@ pub fn archived(take a: Authority, take sink: std.object.Client, config: Archive
             }
             if let Some(s_root_prefix) = view oc.stream_root {
                 let place_b = std.object.bucket_config(oc.client)
-                let sr_b = std.object.Bucket(endpoint: string.from(place_b.endpoint), aws_region: string.from(place_b.aws_region), bucket: string.from(place_b.bucket), prefix: string.from(s_root_prefix), style: place_b.style)
+                let sr_b = std.object.Bucket(endpoint: string.from(place_b.endpoint),
+                    aws_region: string.from(place_b.aws_region), bucket: string.from(
+                    place_b.bucket), prefix: string.from(s_root_prefix), style: place_b.style)
                 if format.archive_bucket_overlaps(sr_b, sink_bucket) {
                     return Error(Stream(Overlap))
                 }
@@ -73,7 +77,8 @@ pub fn archived(take a: Authority, take sink: std.object.Client, config: Archive
     }
 }
 
-type ArchiveLaneSource: send = ArchiveDirSource(Dir) | ArchiveObjectSource(Sender[history.ArchiveFetchReq], u64)
+type ArchiveLaneSource: send = ArchiveDirSource(Dir) | ArchiveObjectSource(Sender[
+    history.ArchiveFetchReq], u64)
 
 type ArchiveSourceBridgeInput: send {
     rx: Receiver[history.ArchiveFetchReq],
@@ -142,7 +147,8 @@ fn archive_wake_timer(take input: ArchiveWakeTimerInput) waits {
 }
 
 fn archive_progress_from_cursor(c: format.ArchiveCursorRep) -> ArchiveProgressView {
-    ArchiveProgressView(ordinal: c.ordinal, sub: c.sub, gen: c.gen, main_version: c.main_version, main_at: c.main_at)
+    ArchiveProgressView(ordinal: c.ordinal, sub: c.sub, gen: c.gen, main_version: c.main_version,
+        main_at: c.main_at)
 }
 
 fn archive_error_summary(problem: types.Failure) -> String {
@@ -157,15 +163,20 @@ fn archive_error_summary(problem: types.Failure) -> String {
     }
 }
 
-fn archive_lane_step_once(r: Random, source: ArchiveLaneSource, store: types.StoreKey, binding_id: u64, allow_rebind: bool, mut sink: std.object.Client, op_ms: u64) -> Result[history.ArchiveStepResult, types.Failure] waits {
+fn archive_lane_step_once(r: Random, source: ArchiveLaneSource, store: types.StoreKey,
+    binding_id: u64, allow_rebind: bool, mut sink: std.object.Client, op_ms: u64) -> Result[
+    history.ArchiveStepResult, types.Failure] waits {
     let deadline = std.object.deadline_after_ms(sink, op_ms)
     match source {
-        ArchiveDirSource(d) => history.archive_step_directory(r, d, store, binding_id, allow_rebind, mut sink, deadline),
-        ArchiveObjectSource(src_tx, holder_epoch) => history.archive_step_objects(r, channel.sender(src_tx), store, binding_id, holder_epoch, allow_rebind, mut sink, deadline),
+        ArchiveDirSource(d) => history.archive_step_directory(r, d, store, binding_id, allow_rebind,
+            mut sink, deadline),
+        ArchiveObjectSource(src_tx, holder_epoch) => history.archive_step_objects(r, channel.sender(
+            src_tx), store, binding_id, holder_epoch, allow_rebind, mut sink, deadline),
     }
 }
 
-fn archive_update_status(shared: Latest[ArchiveStatusSnapshot], mut snap: ArchiveStatusSnapshot, outcome: Result[history.ArchiveStepResult, types.Failure]) {
+fn archive_update_status(shared: Latest[ArchiveStatusSnapshot], mut snap: ArchiveStatusSnapshot,
+    outcome: Result[history.ArchiveStepResult, types.Failure]) {
     snap.seq = int.saturating_add(snap.seq, 1)
     match outcome {
         Ok(step) => {
@@ -205,16 +216,20 @@ fn archive_update_status(shared: Latest[ArchiveStatusSnapshot], mut snap: Archiv
 const ARCHIVE_LANE_BUDGET: u64 = 33554432
 
 fn archive_lane_worker(take input: ArchiveWorkerInput) waits {
-    let ArchiveWorkerInput(random, store, binding_id, op_ms, allow_rebind, source: take source, sink_requests: take sink_requests, control: take control, status: take status) = take input
+    let ArchiveWorkerInput(random, store, binding_id, op_ms, allow_rebind, source: take source,
+        sink_requests: take sink_requests, control: take control, status: take status) = take input
     let mut sink = std.object.attach(take sink_requests, None)
-    let mut snap = ArchiveStatusSnapshot(seq: 0, binding_id, state: ArchiveUnknown, archived_through: None, acked_gen: 0, acked_digest: 0, acked_seg: 0, acked_entry: 0, last_error: None)
+    let mut snap = ArchiveStatusSnapshot(seq: 0, binding_id, state: ArchiveUnknown,
+        archived_through: None, acked_gen: 0, acked_digest: 0, acked_seg: 0, acked_entry: 0,
+        last_error: None)
     let mut stopped = false
     let mut allow_next_rebind = allow_rebind
     while let Ok(take msg) = channel.receive(control) {
         match take msg {
             ArchiveStop => return,
             ArchiveSinkHeadProbe(take probe_req) => {
-                let history.ArchiveHeadProbeReq(store: probe_store, deadline: probe_due, reply: take probe_reply) = take probe_req
+                let history.ArchiveHeadProbeReq(store: probe_store, deadline: probe_due,
+                    reply: take probe_reply) = take probe_req
                 let res = history.archive_head_fetch(mut sink, probe_store, probe_due)
                 let _ = channel.send(probe_reply, take res)
             },
@@ -222,7 +237,8 @@ fn archive_lane_worker(take input: ArchiveWorkerInput) waits {
                 if stopped {
                     continue
                 }
-                let res = archive_lane_step_once(random, source, store, binding_id, allow_next_rebind, mut sink, op_ms)
+                let res = archive_lane_step_once(random, source, store, binding_id,
+                    allow_next_rebind, mut sink, op_ms)
                 if let Ok(step) = view res {
                     if step.advanced {
                         allow_next_rebind = false
@@ -241,7 +257,8 @@ fn archive_lane_worker(take input: ArchiveWorkerInput) waits {
                     let _ = channel.send(reply_to, Error(Diverged(0)))
                     continue
                 }
-                let res = archive_lane_step_once(random, source, store, binding_id, allow_next_rebind, mut sink, op_ms)
+                let res = archive_lane_step_once(random, source, store, binding_id,
+                    allow_next_rebind, mut sink, op_ms)
                 if let Ok(step) = view res {
                     if step.advanced {
                         allow_next_rebind = false
@@ -272,31 +289,42 @@ fn join_archive_tick(take tick: Option[Task[()]]) waits {
     }
 }
 
-fn start_archive_lane_returning(mut db: Db, take sink: std.object.Client, config: ArchiveOptions, allow_rebind: bool) -> Result[(), (Error, std.object.Client)] waits {
+fn start_archive_lane_returning(mut db: Db, take sink: std.object.Client, config: ArchiveOptions,
+    allow_rebind: bool) -> Result[(), (Error, std.object.Client)] waits {
     stop_archiver(mut db)
     let (take sink_requests, take sink_workers) = std.object.split(take sink)
     let tasks = disk_state(db).tasks
     let store = store_key_to_rep(db.store)
-    let (take source, take source_tx_opt, take source_bridge): (ArchiveLaneSource, Option[Sender[history.ArchiveFetchReq]], Option[Task[()]]) = match disk_state(db).backend {
+    let (take source, take source_tx_opt, take source_bridge): (ArchiveLaneSource, Option[Sender[
+        history.ArchiveFetchReq]], Option[Task[()]]) = match disk_state(db).backend {
         DirBackend(directory) => (ArchiveDirSource(journal.directory(directory)), None, None),
         ObjectBackend(writer) => {
-            let (take req_tx, take req_rx): (Sender[history.ArchiveFetchReq], Receiver[history.ArchiveFetchReq]) = match disk_allocation(fn() -> Result[(Sender[history.ArchiveFetchReq], Receiver[history.ArchiveFetchReq]), Error] {
+            let (take req_tx, take req_rx): (Sender[history.ArchiveFetchReq], Receiver[
+                history.ArchiveFetchReq]) = match disk_allocation(fn() -> Result[(Sender[
+                history.ArchiveFetchReq], Receiver[history.ArchiveFetchReq]), Error] {
                 Ok(channel.new(8))
             }) {
                 Ok(take pair) => take pair,
-                Error(take problem) => return Error((take problem, std.object.attach(take sink_requests, take sink_workers))),
+                Error(take problem) => return Error((take problem, std.object.attach(
+                    take sink_requests, take sink_workers))),
             }
-            let bridge_in = ArchiveSourceBridgeInput(rx: take req_rx, journal: channel.sender(object_sender(disk_state(db))))
-            let bridge = match task.try_spawn(tasks, bytes 4096, take bridge_in, archive_source_bridge) {
+            let bridge_in = ArchiveSourceBridgeInput(rx: take req_rx, journal: channel.sender(
+                object_sender(disk_state(db))))
+            let bridge = match task.try_spawn(tasks, bytes 4096, take bridge_in,
+                archive_source_bridge) {
                 Ok(take running) => take running,
-                Error((problem, _)) => return Error((Full(Allocation(problem)), std.object.attach(take sink_requests, take sink_workers))),
+                Error((problem, _)) => return Error((Full(Allocation(problem)), std.object.attach(
+                    take sink_requests, take sink_workers))),
             }
             let holder_epoch = object_writer.claim_pair(writer).epoch
             let worker_tx = channel.sender(req_tx)
-            (ArchiveObjectSource(take worker_tx, holder_epoch), Some(take req_tx), Some(take bridge))
+            (ArchiveObjectSource(take worker_tx, holder_epoch), Some(take req_tx), Some(
+                take bridge))
         },
     }
-    let (take control_tx, take control_rx): (Sender[history.ArchiveLaneMsg], Receiver[history.ArchiveLaneMsg]) = match disk_allocation(fn() -> Result[(Sender[history.ArchiveLaneMsg], Receiver[history.ArchiveLaneMsg]), Error] {
+    let (take control_tx, take control_rx): (Sender[history.ArchiveLaneMsg], Receiver[
+        history.ArchiveLaneMsg]) = match disk_allocation(fn() -> Result[(Sender[
+        history.ArchiveLaneMsg], Receiver[history.ArchiveLaneMsg]), Error] {
         Ok(channel.new(16))
     }) {
         Ok(take pair) => take pair,
@@ -307,7 +335,9 @@ fn start_archive_lane_returning(mut db: Db, take sink: std.object.Client, config
             return Error((take problem, std.object.attach(take sink_requests, take sink_workers)))
         },
     }
-    let init_snap = ArchiveStatusSnapshot(seq: 1, binding_id: config.binding_id, state: ArchiveUnknown, archived_through: None, acked_gen: 0, acked_digest: 0, acked_seg: 0, acked_entry: 0, last_error: None)
+    let init_snap = ArchiveStatusSnapshot(seq: 1, binding_id: config.binding_id,
+        state: ArchiveUnknown, archived_through: None, acked_gen: 0, acked_digest: 0, acked_seg: 0,
+        acked_entry: 0, last_error: None)
     let status = match disk_allocation(scoped fn() -> Result[Latest[ArchiveStatusSnapshot], Error] {
         Ok(latest.new(arc.new(clone(init_snap))))
     }) {
@@ -319,38 +349,51 @@ fn start_archive_lane_returning(mut db: Db, take sink: std.object.Client, config
             return Error((take problem, std.object.attach(take sink_requests, take sink_workers)))
         },
     }
-    let wake_input = ArchiveWakeTimerInput(clock: db.clock, control: channel.sender(control_tx), interval_ns: int.saturating_mul(config.archive_ms, 1000000))
+    let wake_input = ArchiveWakeTimerInput(clock: db.clock, control: channel.sender(control_tx),
+        interval_ns: int.saturating_mul(config.archive_ms, 1000000))
     let wake_timer = match task.try_spawn(tasks, bytes 4096, take wake_input, archive_wake_timer) {
         Ok(take running) => Some(take running),
         Error((problem, _)) => {
             let _ = take source
             let _ = take source_tx_opt
             join_archive_tick(take source_bridge)
-            return Error((Full(Allocation(problem)), std.object.attach(take sink_requests, take sink_workers)))
+            return Error((Full(Allocation(problem)), std.object.attach(take sink_requests,
+                take sink_workers)))
         },
     }
-    let worker_input = ArchiveWorkerInput(random: disk_state(db).random, store, binding_id: config.binding_id, op_ms: config.op_ms, allow_rebind, source: take source, sink_requests: take sink_requests, control: take control_rx, status: latest.handle(status))
-    let worker = match task.try_spawn(tasks, bytes ARCHIVE_LANE_BUDGET, take worker_input, archive_lane_worker) {
+    let worker_input = ArchiveWorkerInput(random: disk_state(db).random, store,
+        binding_id: config.binding_id, op_ms: config.op_ms, allow_rebind, source: take source,
+        sink_requests: take sink_requests, control: take control_rx, status: latest.handle(status))
+    let worker = match task.try_spawn(tasks, bytes ARCHIVE_LANE_BUDGET, take worker_input,
+        archive_lane_worker) {
         Ok(take running) => take running,
         Error((problem, take ret_in)) => {
             join_archive_tick(take wake_timer)
-            let ArchiveWorkerInput(sink_requests: take back_req, source: take back_src, ..) = take ret_in
+            let ArchiveWorkerInput(sink_requests: take back_req, source: take back_src, ..) =
+                take ret_in
             let _ = take back_src
             let _ = take source_tx_opt
             join_archive_tick(take source_bridge)
-            return Error((Full(Allocation(problem)), std.object.attach(take back_req, take sink_workers)))
+            return Error((Full(Allocation(problem)), std.object.attach(take back_req,
+                take sink_workers)))
         },
     }
     let (hold_limit, hold_explicit) = match config.hold_bytes {
         Some(limit) => (limit, true),
         None => (0u64, false),
     }
-    let reclaim_cfg = object_writer.ObjectArchiveReclaimConfig(binding_id: config.binding_id, hold_bytes: hold_limit, hold_bytes_explicit: hold_explicit, sink_control: channel.sender(control_tx), clock: db.clock, op_ms: config.op_ms)
-    let lane = ArchiveLane(binding_id: config.binding_id, op_ms: config.op_ms, archive_ms: config.archive_ms, control: take control_tx, status: take status, worker: take worker, wake_timer: take wake_timer, source_tx: take source_tx_opt, source_bridge: take source_bridge, sink_workers: take sink_workers)
+    let reclaim_cfg = object_writer.ObjectArchiveReclaimConfig(binding_id: config.binding_id,
+        hold_bytes: hold_limit, hold_bytes_explicit: hold_explicit, sink_control: channel.sender(
+        control_tx), clock: db.clock, op_ms: config.op_ms)
+    let lane = ArchiveLane(binding_id: config.binding_id, op_ms: config.op_ms,
+        archive_ms: config.archive_ms, control: take control_tx, status: take status,
+        worker: take worker, wake_timer: take wake_timer, source_tx: take source_tx_opt,
+        source_bridge: take source_bridge, sink_workers: take sink_workers)
     let is_obj = object_writer_open(db)
     let c = db.clock
     let tick_ms = config.archive_ms
-    let old_tick = match write_disk(mut db.disk, take lane, scoped fn(mut state: DiskState, take l: ArchiveLane) -> Result[Option[Task[()]], Error] {
+    let old_tick = match write_disk(mut db.disk, take lane, scoped fn(mut state: DiskState,
+        take l: ArchiveLane) -> Result[Option[Task[()]], Error] {
         if hold_explicit {
             state.archive_hold.hold_bytes = hold_limit
             state.archive_hold.hold_bytes_explicit = true
@@ -358,7 +401,8 @@ fn start_archive_lane_returning(mut db: Db, take sink: std.object.Client, config
         state.archiver = Some(take l)
         if is_obj {
             if let ObjectBackend(mut writer) = state.backend {
-                return failure_result_from_rep(object_writer.start_archive_tick(mut writer, tasks, c, tick_ms))
+                return failure_result_from_rep(object_writer.start_archive_tick(mut writer, tasks,
+                    c, tick_ms))
             }
         }
         Ok(None)
@@ -373,7 +417,8 @@ fn start_archive_lane_returning(mut db: Db, take sink: std.object.Client, config
     Ok(())
 }
 
-fn start_archive_lane(mut db: Db, take sink: std.object.Client, config: ArchiveOptions, allow_rebind: bool) -> Result[(), Error] waits {
+fn start_archive_lane(mut db: Db, take sink: std.object.Client, config: ArchiveOptions,
+    allow_rebind: bool) -> Result[(), Error] waits {
     match start_archive_lane_returning(mut db, take sink, config, allow_rebind) {
         Ok(()) => Ok(()),
         Error((take problem, _)) => Error(take problem),
@@ -385,7 +430,8 @@ fn stop_archiver(mut db: Db) waits {
         return
     }
     let is_obj = object_writer_open(db)
-    let (take old_tick, take taken) = edit_disk(mut db.disk, scoped fn(mut state: DiskState) -> (Option[Task[()]], Option[ArchiveLane]) {
+    let (take old_tick, take taken) = edit_disk(mut db.disk, scoped fn(mut state: DiskState) -> (
+        Option[Task[()]], Option[ArchiveLane]) {
         let tick = if let ObjectBackend(mut writer) = state.backend {
             object_writer.take_archive_tick(mut writer)
         } else {
@@ -398,7 +444,9 @@ fn stop_archiver(mut db: Db) waits {
         object_writer.send_archive_reclaim(object_state(db), None)
     }
     if let Some(take lane) = take taken {
-        let ArchiveLane(control: take control, worker: take worker, wake_timer: take wake_timer, source_tx: take source_tx, source_bridge: take source_bridge, sink_workers: take sink_workers, ..) = take lane
+        let ArchiveLane(control: take control, worker: take worker, wake_timer: take wake_timer,
+            source_tx: take source_tx, source_bridge: take source_bridge,
+            sink_workers: take sink_workers, ..) = take lane
         if let Some(take wt) = take wake_timer {
             let mut t = take wt
             task.cancel(mut t)
@@ -415,12 +463,14 @@ fn stop_archiver(mut db: Db) waits {
 
 /// Binds an open disk or Bucket store to an archive sink via an explicit cut
 /// and starts its background archiver lane (A3).
-pub fn bind_archive(mut db: Db, take sink: std.object.Client, config: ArchiveOptions) -> Result[Ticket, Error] waits {
+pub fn bind_archive(mut db: Db, take sink: std.object.Client, config: ArchiveOptions) -> Result[
+    Ticket, Error] waits {
     healthy(db)?
     if !is_disk(db) {
         return Error(Unsupported(1))
     }
-    failure_result_from_rep(manifest.independent_source(manifest.pack_restore_origin(disk_state(db).packs)))?
+    failure_result_from_rep(manifest.independent_source(manifest.pack_restore_origin(disk_state(
+        db).packs)))?
     check_archive_options(config)?
     if object_writer_open(db) {
         let sink_bucket = std.object.bucket_config(sink)
@@ -467,7 +517,8 @@ fn archive_step_detailed(mut db: Db) -> Result[history.ArchiveStepResult, Error]
         return Error(Unsupported(1))
     }
     let control = archive_control_sender(db)?
-    let (reply_tx, reply_rx): (Sender[Result[history.ArchiveStepResult, types.Failure]], Receiver[Result[history.ArchiveStepResult, types.Failure]]) = channel.new(1)
+    let (reply_tx, reply_rx): (Sender[Result[history.ArchiveStepResult, types.Failure]], Receiver[
+        Result[history.ArchiveStepResult, types.Failure]]) = channel.new(1)
     if let Error(_) = channel.send(control, ArchiveStepNow(take reply_tx)) {
         return Error(Io(Closed))
     }
@@ -505,21 +556,26 @@ pub fn archive_settle_now(mut db: Db) -> Result[(), Error] waits {
 }
 
 /// Reads the current `archive-head` for `store` by exact GET (zero LIST).
-pub fn archive_read_head(mut sink: std.object.Client, store: StoreId, op_ms: u64) -> Result[Option[format.ArchiveHeadRep], Error] waits {
+pub fn archive_read_head(mut sink: std.object.Client, store: StoreId, op_ms: u64) -> Result[Option[
+    format.ArchiveHeadRep], Error] waits {
     let deadline = std.object.deadline_after_ms(sink, op_ms)
-    match failure_result_from_rep(history.archive_head_fetch(mut sink, store_key_to_rep(store), deadline))? {
+    match failure_result_from_rep(history.archive_head_fetch(mut sink, store_key_to_rep(store),
+        deadline))? {
         Some((take head, _)) => Ok(Some(take head)),
         None => Ok(None),
     }
 }
 
 /// Exact-GET-only verification of `archive-head` and its chained index/base closure.
-pub fn archive_verify_closure(mut sink: std.object.Client, store: StoreId, op_ms: u64) -> Result[format.ArchiveHeadRep, Error] waits {
+pub fn archive_verify_closure(mut sink: std.object.Client, store: StoreId, op_ms: u64) -> Result[
+    format.ArchiveHeadRep, Error] waits {
     let deadline = std.object.deadline_after_ms(sink, op_ms)
-    let Some((take head, _)) = failure_result_from_rep(history.archive_head_fetch(mut sink, store_key_to_rep(store), deadline))? else {
+    let Some((take head, _)) = failure_result_from_rep(history.archive_head_fetch(mut sink,
+        store_key_to_rep(store), deadline))? else {
         return Error(NotFound)
     }
-    failure_result_from_rep(history.archive_verify_head_closure(mut sink, store_key_to_rep(store), head, deadline))?
+    failure_result_from_rep(history.archive_verify_head_closure(mut sink, store_key_to_rep(store),
+        head, deadline))?
     Ok(take head)
 }
 
@@ -587,7 +643,10 @@ fn archive_attention(db: Db) -> Option[ArchiveAttention] {
             } else {
                 snap.state
             }
-            Some(ArchiveAttention(state: reported_state, binding_id: snap.binding_id, archived_through: snap.archived_through, settled_through: settled_opt, acked_unsettled: unsettled_opt, observation_age_ms: age_opt, last_error: clone(snap.last_error)))
+            Some(ArchiveAttention(state: reported_state, binding_id: snap.binding_id,
+                archived_through: snap.archived_through, settled_through: settled_opt,
+                acked_unsettled: unsettled_opt, observation_age_ms: age_opt, last_error: clone(
+                snap.last_error)))
         },
         None => if bound_id != 0 {
             let st = if state.archive_hold.released_gap {
@@ -595,7 +654,9 @@ fn archive_attention(db: Db) -> Option[ArchiveAttention] {
             } else {
                 ArchiveUnknown
             }
-            Some(ArchiveAttention(state: st, binding_id: bound_id, archived_through: None, settled_through: settled_opt, acked_unsettled: unsettled_opt, observation_age_ms: age_opt, last_error: None))
+            Some(ArchiveAttention(state: st, binding_id: bound_id, archived_through: None,
+                settled_through: settled_opt, acked_unsettled: unsettled_opt,
+                observation_age_ms: age_opt, last_error: None))
         } else {
             None
         },

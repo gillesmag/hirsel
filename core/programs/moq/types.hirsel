@@ -30,9 +30,16 @@ pub type Limits: key {
     max_buffered: u64
 }
 
-pub type MoqError = Closed | Role | State | Limit | Track | InvalidParam | Wire(codec.WireError) | Quic(quic.QuicError) | Web(webtransport.WtError)
+pub type MoqError = Closed | Role | State | Limit | Track | InvalidParam | Wire(codec.WireError)
+    | Quic(quic.QuicError) | Web(webtransport.WtError)
 
-pub type Event = Setup(authority: Bytes, path: Bytes, token: Option[Bytes]) | Subscribe(id: RequestId, track: codec.TrackName, filter: codec.Filter, priority: u8, token: Option[Bytes]) | Publish(id: RequestId, track: codec.TrackName, token: Option[Bytes]) | Fetch(id: RequestId, track: codec.TrackName, from: codec.Location, to: codec.Location, token: Option[Bytes]) | Received(Object) | Unknown(track: codec.TrackName, from: codec.Location, to: codec.Location) | Malformed(track: codec.TrackName) | Done(id: RequestId, code: u64) | Goaway(uri: Bytes) | Closed(code: u64)
+pub type Event = Setup(authority: Bytes, path: Bytes, token: Option[Bytes]) | Subscribe(
+    id: RequestId, track: codec.TrackName, filter: codec.Filter, priority: u8, token: Option[Bytes])
+    | Publish(id: RequestId, track: codec.TrackName, token: Option[Bytes]) | Fetch(id: RequestId,
+    track: codec.TrackName, from: codec.Location, to: codec.Location, token: Option[Bytes])
+    | Received(Object) | Unknown(track: codec.TrackName, from: codec.Location, to: codec.Location)
+    | Malformed(track: codec.TrackName) | Done(id: RequestId, code: u64) | Goaway(uri: Bytes)
+    | Closed(code: u64)
 
 pub const ALPN: String = "moqt-23"
 
@@ -213,12 +220,16 @@ pub fn transport_config(limits: Limits) -> quic.TransportConfig {
     let early: u64 = int.widen(limits.max_early_streams)
     let uni: u64 = 1 + tracks * 8 + early + 16
     let window: u64 = order.max(ctrl * 4, 262144)
-    quic.TransportConfig(max_idle_ms: 30000, initial_max_data: window, initial_max_stream_data: order.max(ctrl * 2, 65536), max_streams_bidi: reqs, max_streams_uni: uni, max_datagram_frame: 65535, send_bytes: window, max_gaps: 32, cc: Cubic, alpn: take alpn, client_pins: None)
+    quic.TransportConfig(max_idle_ms: 30000, initial_max_data: window,
+        initial_max_stream_data: order.max(ctrl * 2, 65536), max_streams_bidi: reqs,
+        max_streams_uni: uni, max_datagram_frame: 65535, send_bytes: window, max_gaps: 32,
+        cc: Cubic, alpn: take alpn, client_pins: None)
 }
 
 type SessionPhase: key = Connecting | AwaitingSetup | AwaitingAccept | Established | Ended
 
-type ReqKind: key = ReqSubscribe | ReqPublish | ReqFetch | ReqTrackStatus | ReqPublishNamespace | ReqSubscribeNamespace | ReqSubscribeTracks
+type ReqKind: key = ReqSubscribe | ReqPublish | ReqFetch | ReqTrackStatus | ReqPublishNamespace
+    | ReqSubscribeNamespace | ReqSubscribeTracks
 
 type ReqState: key = Pending | Active | Closing
 

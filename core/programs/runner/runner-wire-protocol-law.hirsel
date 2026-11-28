@@ -6,13 +6,15 @@ fn protocol_asset(_path: Bytes) -> Option[std.wsock.Asset] {
 
 @test
 fn frame_sizer_matches_vectors() -> Result[(), u64] {
-    let outcome: Outcome = Refused(Budget(Room(requested: 0x4142434445464748u64, available: 0x5152535455565758u64)))
+    let outcome: Outcome = Refused(Budget(Room(requested: 0x4142434445464748u64,
+        available: 0x5152535455565758u64)))
     let done_size = wire_done_size(outcome)
     if done_size != 48u64 {
         return Error(done_size)
     }
     let mut outcomes: List[Done] = list.new()
-    list.push(mut outcomes, Done(stream: store.StreamId(t: 0x0102030405060708u64, n: 0x2122232425262728u64), p: 0x3132333435363738u64, outcome: take outcome))
+    list.push(mut outcomes, Done(stream: store.StreamId(t: 0x0102030405060708u64,
+        n: 0x2122232425262728u64), p: 0x3132333435363738u64, outcome: take outcome))
     let size = wire_output_size(Batch(0x6162636465666768u64, list.new(), list.new(), take outcomes))
     if size != 72u64 {
         return Error(size)
@@ -39,39 +41,53 @@ fn protocol_answer_time(take job: ProtocolTimeAnswers) -> () waits {
 fn protocol_stream_time(mut requests: Receiver[HeadInput], clock: Clock) -> () waits {
     while let Ok(take input) = channel.receive(requests) {
         if let ReadStreamTime(to) = take input {
-            let _ = channel.try_send(to, StreamTime(now_ms: host.wall_ms(clock), retention_ms: store.STREAM_RETENTION_MS))
+            let _ = channel.try_send(to, StreamTime(now_ms: host.wall_ms(clock),
+                retention_ms: store.STREAM_RETENTION_MS))
         }
     }
 }
 
-fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net, routed: bool, offered: Bytes, current: bool) -> bool waits {
+fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net, routed: bool,
+    offered: Bytes, current: bool) -> bool waits {
     let mut config = wire_defaults(0u64)
     if routed {
         config.site = Some(std.wsock.Site(dir: d, find: protocol_asset))
     }
     let pending = result.unwrap(std.wsock.pending(config.socket))
     let pending_slot = option.unwrap(result.unwrap(std.wsock.acquire(pending)))
-    let (take listening, address) = result.unwrap(host.listen(network, Addr(ip: V4(0x7f000001u32), port: 0u16), 1u16))
+    let (take listening, address) = result.unwrap(host.listen(network, Addr(ip: V4(0x7f000001u32),
+        port: 0u16), 1u16))
     let mut listener = take listening
-    let deadline = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), config.socket.upgrade_ms))
+    let deadline = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock),
+        config.socket.upgrade_ms))
     let client = result.unwrap(host.connect(network, address, deadline))
     let (take socket, peer) = result.unwrap(host.accept(mut listener, deadline))
     let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(1u64)
     let (pub_input, published): (Sender[PubIn], Receiver[PubIn]) = channel.new(1u64)
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
-    let time_answers = task.spawn(tasks, bytes 4096u64, ProtocolTimeAnswers(requests: take requests, clock: clock), protocol_answer_time)
+    let time_answers = task.spawn(tasks, bytes 4096u64, ProtocolTimeAnswers(requests: take requests,
+        clock: clock), protocol_answer_time)
     let held: Registry[(), ()] = registry()
-    let allocate = fn(mut context: WireSession[()], take plan: ServiceAllocation) -> Result[ServicePlan, u16] {
+    let allocate = fn(mut context: WireSession[()], take plan: ServiceAllocation) -> Result[
+        ServicePlan, u16] {
         wire_service_allocate(mut context, held, take plan)
     }
-    let allocation: Result[(Sender[WireAllocation[WireSession[()]]], Task[()]), Capacity] = start_wire_pool(tasks, config, clock, wire_connection_pool_bytes(config), 2u64, take allocate)
+    let allocation: Result[(Sender[WireAllocation[WireSession[()]]], Task[()]), Capacity] =
+        start_wire_pool(tasks, config, clock, wire_connection_pool_bytes(config), 2u64,
+        take allocate)
     let (take pool, take pooling) = result.unwrap(take allocation)
-    let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks, config, string.new())
+    let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks,
+        config, string.new())
     let completion = result.unwrap(OwnerCompletion(to: take to, id: 1u64, abandoned: 0u64))
-    let job = WireAccept(arrival: Socket(take socket, peer.ip), accepted: host.mono_ns(clock), wire_slot: take pending_slot, proxies: list.new(), service: box.new(take service), publisher: take pub_input, c: config, clock: clock, tasks: tasks, control: None, completion: take completion, allocation: take pool, report: None)
+    let job = WireAccept(arrival: Socket(take socket, peer.ip), accepted: host.mono_ns(clock),
+        wire_slot: take pending_slot, proxies: list.new(), service: box.new(take service),
+        publisher: take pub_input, c: config, clock: clock, tasks: tasks, control: None,
+        completion: take completion, allocation: take pool, report: None)
     let allowance = WIRE_OWNER_FLOOR + wire_connection_pool_bytes(config)
-    let serve: fn(take WireAccept[WireSession[()]]) -> Result[(), std.wsock.Error] waits = wire_accepted
-    let mut request: Bytes = clone(b"GET /hirsel HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n")
+    let serve: fn(take WireAccept[WireSession[()]]) -> Result[(), std.wsock.Error] waits =
+        wire_accepted
+    let mut request: Bytes = clone(
+        b"GET /hirsel HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n")
     if list.len(offered) != 0u64 {
         list.append(mut request, b"Sec-WebSocket-Protocol: ")
         list.append(mut request, offered)
@@ -79,12 +95,14 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     }
     list.append(mut request, b"\r\n")
     // One masked binary frame, Hello(None, []).
-    list.append(mut request, b"\x82\x8c\x01\x02\x03\x04\x01\x02\x03\x04\x01\x02\x03\x04\x01\x02\x03\x04")
+    list.append(mut request,
+        b"\x82\x8c\x01\x02\x03\x04\x01\x02\x03\x04\x01\x02\x03\x04\x01\x02\x03\x04")
     let (take input, take output) = net.split(take client)
     let mut writer = take output
     let mut sent = 0u64
     while sent < list.len(request) {
-        sent += result.unwrap(host.send_pair(mut writer, list.slice(request, sent, list.len(request)), b"", deadline))
+        sent += result.unwrap(host.send_pair(mut writer, list.slice(request, sent, list.len(
+            request)), b"", deadline))
     }
     // A refusal may close as soon as it has the HTTP head. Queue the full pipeline first.
     let owner = task.spawn(tasks, bytes allowance, take job, serve)
@@ -118,15 +136,20 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     if !current {
         return response == expected
     }
-    list.len(response) == complete && list.slice(response, 0u64, at) == expected && response[at] == 130u8 && list.slice(response, at + 2u64, complete) == b"\x04\x00\x00\x00"
+    list.len(response) == complete && list.slice(response, 0u64, at) == expected && response[at] ==
+        130u8 && list.slice(response, at + 2u64, complete) == b"\x04\x00\x00\x00"
 }
 
 @test
-fn test_upgrade_protocol(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net) -> Result[(), (bool, u64)] waits {
-    let cases =[(b"hirsel.1, hirsel.4, hirsel.2", true), (b"hirsel.4, hirsel.2", true), (b"hirsel.2, hirsel.4", true), (b"", false), (b"unrelated", false), (b"hirsel.3", false), (b"hirsel.1", false)]
+fn test_upgrade_protocol(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net) ->
+    Result[(), (bool, u64)] waits {
+    let cases =[(b"hirsel.1, hirsel.4, hirsel.2", true), (b"hirsel.4, hirsel.2", true), (
+        b"hirsel.2, hirsel.4", true), (b"", false), (b"unrelated", false), (b"hirsel.3", false), (
+        b"hirsel.1", false)]
     for routed in[false, true] {
         for i in 0u64 .. 7u64 {
-            if !protocol_exchange(d, tasks, clock, random, network, routed, cases[i].0, cases[i].1) {
+            if !protocol_exchange(d, tasks, clock, random, network, routed, cases[i].0,
+                cases[i].1) {
                 return Error((routed, i))
             }
         }
@@ -140,7 +163,8 @@ fn conflict_key(_key: u64, value: u32) -> Result[List[u32], Capacity] {
     Ok(take keys)
 }
 
-fn conflict_call(mut tx: store.Tx, data: store.Table[u64, u32], caller: Caller, take value: u32) -> Result[(), u32] {
+fn conflict_call(mut tx: store.Tx, data: store.Table[u64, u32], caller: Caller, take value: u32) ->
+    Result[(), u32] {
     store.put(mut tx, data, 1u64, value) ?=> |_| 1u32
     if let Error(Conflict(name)) = store.put(mut tx, data, 2u64, value) {
         if name == "unique_value" {
@@ -156,11 +180,14 @@ fn conflict_call(mut tx: store.Tx, data: store.Table[u64, u32], caller: Caller, 
 fn test_unique_conflict_wire(clock: Clock, random: Random) -> Result[(), String] waits {
     let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64)))
     let mut declarations = result.unwrap(store.declare(db, Migrate))
-    let mut data_def = result.unwrap(store.declare_table(mut declarations, "conflicts", std.codec.key_u64(), std.codec.of_u32()))
-    let _ = result.unwrap(store.index(mut declarations, mut data_def, "unique_value", Unique, code.describe(conflict_key), std.codec.key_u32()))
+    let mut data_def = result.unwrap(store.declare_table(mut declarations, "conflicts",
+        std.codec.key_u64(), std.codec.of_u32()))
+    let _ = result.unwrap(store.index(mut declarations, mut data_def, "unique_value", Unique,
+        code.describe(conflict_key), std.codec.key_u32()))
     let data = result.unwrap(store.finish(mut declarations, take data_def))
     let _ = result.unwrap(store.seal(mut db, take declarations))
-    let attempt = result.unwrap(store.run(mut db, None, data, fn(mut tx, bound_data) -> Result[(), u32] {
+    let attempt = result.unwrap(store.run(mut db, None, data, fn(mut tx, bound_data) -> Result[(),
+        u32] {
         conflict_call(mut tx, bound_data, store.Caller(issuer: 1u8, subject: list.new()), 7u32)
     }))
     if let Failed(Conflict(name)) = attempt {
@@ -174,15 +201,22 @@ fn test_unique_conflict_wire(clock: Clock, random: Random) -> Result[(), String]
     let mut entries: Registry[(), store.Table[u64, u32]] = registry()
     result.unwrap(transact(mut entries, run, 65536u64, DEFAULT_STEPS))
     let reply_codec: std.codec.Codec[Result[(), u32]] = std.codec.of()
-    let (take key, _) = result.unwrap(described(code.identity(run), code.revision(run), Transact, std.codec.of_u32(), reply_codec))
+    let (take key, _) = result.unwrap(described(code.identity(run), code.revision(run), Transact,
+        std.codec.of_u32(), reply_codec))
     let (release_to, releases): (Sender[PubIn], Receiver[PubIn]) = channel.new(1u64)
-    let mut head = Head(db: take db, publish_images: true, anonymous: anonymous_streams(), r: take entries, replay_identity: list.new(), h: arc.new(clone(data)), out: take release_to, busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(), recovery: None, upkeep: upkeep())
+    let mut head = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
+        r: take entries, replay_identity: list.new(), h: arc.new(clone(data)), out: take release_to,
+        busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(),
+        wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(),
+        recovery: None, upkeep: upkeep())
     let (to, heard): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-    let request = head_request(store.Caller(issuer: 1u8, subject: list.new()), store.StreamId(t: store.keyed_time(head.db), n: 1u64), 0u64, take key, clone(b"\x07\x00\x00\x00"), take to)
+    let request = head_request(store.Caller(issuer: 1u8, subject: list.new()), store.StreamId(
+        t: store.keyed_time(head.db), n: 1u64), 0u64, take key, clone(b"\x07\x00\x00\x00"), take to)
     result.unwrap(head_arrival(mut head, take request, false, false))
     result.unwrap(gate(mut head))
     let PubIn(e: take event) = result.unwrap(channel.receive(releases))
-    let Released(Release(version: Some(version), snapshot: Some(take snapshot), answers: take answers)) = take event else {
+    let Released(Release(version: Some(version), snapshot: Some(take snapshot),
+        answers: take answers)) = take event else {
         return Error("missing reply-only release")
     }
     if store.version(snapshot) != version || list.len(answers) != 1u64 {

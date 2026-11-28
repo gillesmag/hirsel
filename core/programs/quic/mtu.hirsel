@@ -30,7 +30,8 @@ type PathMtu {
 }
 
 fn base_mtu() -> PathMtu {
-    PathMtu(size: BASE_MTU, high: NO_HIGH, trying: 0, probe: None, losses: 0, refuted: false, raise_at: None)
+    PathMtu(size: BASE_MTU, high: NO_HIGH, trying: 0, probe: None, losses: 0, refuted: false,
+        raise_at: None)
 }
 
 /// The largest datagram this connection may send: the endpoint's max_mtu, and the peer's
@@ -138,7 +139,8 @@ fn mtu_wake(c: Connection) -> Option[u64] {
 /// validated path, with none in flight, and only when the window and pacer allow its size.
 /// A PING padded to the size under test, so it carries nothing that must be resent.
 /// Returns true when a probe could be sent now but `out` or `tx` lacked room.
-fn stage_mtu_probe(mut staged: List[Staged], mut c: Connection, now: u64, slot: u64, mtu: u64, pending: u64, ecn: u8, mut out: Bytes, mut tx: List[Output]) -> bool {
+fn stage_mtu_probe(mut staged: List[Staged], mut c: Connection, now: u64, slot: u64, mtu: u64,
+    pending: u64, ecn: u8, mut out: Bytes, mut tx: List[Output]) -> bool {
     if !recovery.confirmed(c.recovery) || !c.validated || c.application.hold_data {
         return false
     }
@@ -165,11 +167,15 @@ fn stage_mtu_probe(mut staged: List[Staged], mut c: Connection, now: u64, slot: 
         return false
     }
     let at = c.application.crypto_committed
-    let Some(number) = seal_packet(mut c.application, OneRtt, c.peer_id, c.local_id, c.tx_payload, size, mut out) else {
+    let Some(number) = seal_packet(mut c.application, OneRtt, c.peer_id, c.local_id, c.tx_payload,
+        size, mut out) else {
         return false
     }
-    let p = StagedPacket(number: number, size: list.len(out) - start, crypto_at: at, crypto_end: at, resent: false, ack: false, done: false, close: false, eliciting: true, path: false, mtu_probe: true, frame_start: 0, frame_len: 0)
+    let p = StagedPacket(number: number, size: list.len(out) - start, crypto_at: at, crypto_end: at,
+        resent: false, ack: false, done: false, close: false, eliciting: true, path: false,
+        mtu_probe: true, frame_start: 0, frame_len: 0)
     list.push(mut staged, Packet(slot: slot, handle: c.handle, kind: OneRtt, packet: p))
-    list.push(mut tx, Transmit(to: c.peer, at: start, len: list.len(out) - start, ecn: ecn, send_at: now))
+    list.push(mut tx, Transmit(to: c.peer, at: start, len: list.len(out) - start, ecn: ecn,
+        send_at: now))
     false
 }

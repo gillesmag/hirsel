@@ -16,7 +16,8 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     let n_place = 1048576u64
     let options = triggers.law_options()
     let mut db = result.unwrap(store.open(tasks, dir, c, r, clone(options)))
-    let (take reg1, take h, _, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false, code.describe(fate_law_r1), None, code.describe(trigger_law_schema), n_place, tasks))
+    let (take reg1, take h, _, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
+        code.describe(fate_law_r1), None, code.describe(trigger_law_schema), n_place, tasks))
     let t: triggers.Tables = clone(h.triggers)
     let r1 = result.unwrap(trigger_stamp(reg1.t.exported, reg1.t.bindings, n_place))
     let r2 = {
@@ -31,8 +32,13 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     let copying = result.unwrap(store.begin_export_copy(mut db, d, clone(attempt), at))
     let exported = result.unwrap(store.export_copy(take copying))
     let exported_version = store.version(store.snapshot(db))
-    let mut source = result.unwrap(store.open_export(exported.dir, c, clone(attempt), clone(options)))
-    let setup = PrepareConfig(scratch: exported.dir, options: clone(options), attempt: clone(attempt), image_digest: trigger_scan_law_bytes(32u64, 2u8), clock: c, tasks: tasks, n_place: n_place, place: code.describe(fate_law_r2), on_migrate: None, schema: code.describe(trigger_law_schema), triggers: fate_law_entries(false), fates: fate_crash_flags())
+    let mut source = result.unwrap(store.open_export(exported.dir, c, clone(attempt), clone(
+        options)))
+    let setup = PrepareConfig(scratch: exported.dir, options: clone(options), attempt: clone(
+        attempt), image_digest: trigger_scan_law_bytes(32u64, 2u8), clock: c, tasks: tasks,
+        n_place: n_place, place: code.describe(fate_law_r2), on_migrate: None,
+        schema: code.describe(trigger_law_schema), triggers: fate_law_entries(false),
+        fates: fate_crash_flags())
     result.unwrap(prepare_export(setup, mut source))
     let report = trigger_scan_report(exported.dir)
     if trigger_report_unsettled(report) {
@@ -45,7 +51,8 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     }
     // F2 (RUNNER-SPEC §14.3 "Preparing"): OLD settles its own rows at the base under the
     // approved fates and accepts only a PREPARED that applies exactly those values.
-    if let Error(_) = settlement_check(db, validated, r2, Settlement(choices: fate_crash_flags(), rows: clone(report.rows))) {
+    if let Error(_) = settlement_check(db, validated, r2, Settlement(choices: fate_crash_flags(),
+        rows: clone(report.rows))) {
         fail("L70 (e): OLD refuses the PREPARED of the approved fates")
     }
     let mut overstated: List[TriggerScanRow] = clone(report.rows)
@@ -54,19 +61,23 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
             overstated[i].count += 1u64
         }
     }
-    if !settle_refused(settlement_check(db, validated, r2, Settlement(choices: fate_crash_flags(), rows: take overstated))) {
+    if !settle_refused(settlement_check(db, validated, r2, Settlement(choices: fate_crash_flags(),
+        rows: take overstated))) {
         fail("OLD accepted a different held count from the operator's inventory")
     }
     // A wildcard fate covers only the groups that were shown at decision time.
-    if !settle_refused(settlement_check(db, validated, r2, Settlement(choices: fate_crash_flags(), rows: list.new()))) {
+    if !settle_refused(settlement_check(db, validated, r2, Settlement(choices: fate_crash_flags(),
+        rows: list.new()))) {
         fail("OLD applied fates to groups absent from the approved report")
     }
     // The operator approved Release for C; PREPARED cancels it.
-    if !settle_refused(settlement_check(db, validated, r2, Settlement(choices: fate.Fates(all: Some(Release), entries: list.new()), rows: clone(report.rows)))) {
+    if !settle_refused(settlement_check(db, validated, r2, Settlement(choices: fate.Fates(all: Some(
+        Release), entries: list.new()), rows: clone(report.rows)))) {
         fail("L70 (e): OLD accepts Cancel where Release was approved")
     }
     // No fates were approved, yet PREPARED's 0x0085 frame releases held runs.
-    if !settle_refused(settlement_check(db, validated, r2, Settlement(choices: fate.none(), rows: list.new()))) {
+    if !settle_refused(settlement_check(db, validated, r2, Settlement(choices: fate.none(),
+        rows: list.new()))) {
         fail("L70 (e): OLD accepts a release no fate approved")
     }
     // A forged TRIGGERS beside the honest PREPARED shows nothing held, so the host sends no
@@ -79,7 +90,8 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     if trigger_report_unsettled(trigger_scan_report(exported.dir)) {
         fail("L70 (e): the forged report holds")
     }
-    if !settle_refused(settlement_check(db, validated, r2, Settlement(choices: fate.none(), rows: list.new()))) {
+    if !settle_refused(settlement_check(db, validated, r2, Settlement(choices: fate.none(),
+        rows: list.new()))) {
         fail("L70 (e): OLD accepts a settlement beside a forged report")
     }
     let work = result.unwrap(store.reserve_import(mut db, take validated))
@@ -87,20 +99,24 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     let digest = store.imported_digest(imported)
     result.unwrap(store.keep_import(mut db, take imported))
     let reg_old = result.unwrap(placed(code.describe(fate_law_r1), n_place))
-    let installed = result.unwrap(cutover_store(mut db, store.Cutover(attempt: take attempt, digest: digest, deadline: 0xffffffffffffffffu64), reg_old, n_place, scoped fn() -> bool {
+    let installed = result.unwrap(cutover_store(mut db, store.Cutover(attempt: take attempt,
+        digest: digest, deadline: 0xffffffffffffffffu64), reg_old, n_place, scoped fn() -> bool {
         true
     }))
-    if installed != exported_version + 1u64 || store.version(store.snapshot(db)) != installed || result.unwrap(current_description(db)) == activation {
+    if installed != exported_version + 1u64 || store.version(store.snapshot(db)) != installed ||
+        result.unwrap(current_description(db)) == activation {
         fail("L70 (e): the cutover is not the one commit after the export")
     }
     for (id, attempt_number) in[(rows.a, 1u64), (rows.b, 2u64), (rows.f, 1u64)] {
         let row = fate_law_row(db, t, id)
-        if !triggers.waiting(row) || !triggers.stamped(row, r2) || triggers.attempts(row) != attempt_number || triggers.cancelling(row) {
+        if !triggers.waiting(row) || !triggers.stamped(row, r2) || triggers.attempts(row) !=
+            attempt_number || triggers.cancelling(row) {
             fail("L70 (e): a released row is not Waiting at r2 with its attempt")
         }
     }
     let cancelled = fate_law_row(db, t, rows.c)
-    if !triggers.waiting(cancelled) || !triggers.cancelling(cancelled) || triggers.stamped(cancelled, r1) || triggers.stamped(cancelled, r2) || triggers.attempts(cancelled) != 1u64 {
+    if !triggers.waiting(cancelled) || !triggers.cancelling(cancelled) || triggers.stamped(
+        cancelled, r1) || triggers.stamped(cancelled, r2) || triggers.attempts(cancelled) != 1u64 {
         fail("L70 (e): C is not a Waiting cancel with its r0 stamp")
     }
     let after = fate_law_bytes(db, t, rows)

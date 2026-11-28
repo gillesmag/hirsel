@@ -44,7 +44,8 @@ pub fn writer(codec: webrtc_sfu.sdp.Codec) -> Option[Writer] {
         _ => return None,
     }
     let mut scratch: Bytes = list.with_capacity(1024)
-    Some(Writer(format: kind, codec: codec, started: false, held: None, sequence: 0, last: 3000, scratch: take scratch))
+    Some(Writer(format: kind, codec: codec, started: false, held: None, sequence: 0, last: 3000,
+        scratch: take scratch))
 }
 
 pub fn format(w: Writer) -> Format {
@@ -59,7 +60,8 @@ pub fn started(w: Writer) -> bool {
 
 /// Write frame `data` at `at` ns, appending file bytes to `out`. A video file
 /// starts only at a key frame: before it, a frame is refused with Params.
-pub fn frame(mut w: Writer, at: i64, key: bool, take data: Bytes, mut out: Bytes) -> Result[(), Error] {
+pub fn frame(mut w: Writer, at: i64, key: bool, take data: Bytes, mut out: Bytes) -> Result[(),
+    Error] {
     if !w.started {
         start(mut w, key, data, mut out)?
         w.started = true
@@ -73,7 +75,8 @@ pub fn frame(mut w: Writer, at: i64, key: bool, take data: Bytes, mut out: Bytes
         },
         Webm => {
             let ms: u64 = int.narrow(at / 1000000)
-            media_container.webm.write_frame(mut w.scratch, 1, ms, key, list.len(data)) ?=> |_| Container
+            media_container.webm.write_frame(mut w.scratch, 1, ms, key, list.len(
+                data)) ?=> |_| Container
             list.append(mut out, w.scratch)
             list.append(mut out, data)
         },
@@ -124,7 +127,8 @@ fn start(mut w: Writer, key: bool, data: Bytes, mut out: Bytes) -> Result[(), Er
             }
             let (codec, private_data) = webm_codec(w.codec, data)?
             let mut tracks: List[media_container.webm.Track] = list.new()
-            list.push(mut tracks, media_container.webm.Track(number: 1, codec: codec, private_data: take private_data))
+            list.push(mut tracks, media_container.webm.Track(number: 1, codec: codec,
+                private_data: take private_data))
             list.reserve(mut w.scratch, 512 + list.len(data))
             media_container.webm.write_init(mut w.scratch, 1000000, tracks) ?=> |_| Container
             list.append(mut out, w.scratch)
@@ -136,7 +140,8 @@ fn start(mut w: Writer, key: bool, data: Bytes, mut out: Bytes) -> Result[(), Er
             }
             let (entry, width, height) = avc3_entry(data)?
             list.reserve(mut w.scratch, 1024 + list.len(entry))
-            let track = media_container.mp4.Track(id: 1, timescale: 90000, media: Video(width, height))
+            let track = media_container.mp4.Track(id: 1, timescale: 90000, media: Video(width,
+                height))
             media_container.mp4.write_init(mut w.scratch, track, entry) ?=> |_| Container
             list.append(mut out, w.scratch)
             Ok(())
@@ -148,7 +153,8 @@ fn start(mut w: Writer, key: bool, data: Bytes, mut out: Bytes) -> Result[(), Er
 // One packet per page. The granule is the end of the packet in 48 kHz samples
 // on the recording's timeline, so a page's start time is its granule less the
 // packet's samples, also after a loss.
-fn ogg_packet(mut w: Writer, at: i64, data: Bytes, last: bool, mut out: Bytes) -> Result[(), Error] {
+fn ogg_packet(mut w: Writer, at: i64, data: Bytes, last: bool, mut out: Bytes) -> Result[(),
+    Error] {
     let samples = match media_bits.opus.parse(data) {
         Ok(p) => p.samples_per_frame * p.frames,
         Error(_) => 960u64,
@@ -157,7 +163,8 @@ fn ogg_packet(mut w: Writer, at: i64, data: Bytes, last: bool, mut out: Bytes) -
     page(mut w, data, begin + samples, false, last, mut out)
 }
 
-fn page(mut w: Writer, body: Bytes, granule: u64, first: bool, last: bool, mut out: Bytes) -> Result[(), Error] {
+fn page(mut w: Writer, body: Bytes, granule: u64, first: bool, last: bool, mut out: Bytes) ->
+    Result[(), Error] {
     let mut laces: Bytes = list.new()
     let mut rest = list.len(body)
     while rest >= 255 {
@@ -165,7 +172,8 @@ fn page(mut w: Writer, body: Bytes, granule: u64, first: bool, last: bool, mut o
         rest -= 255
     }
     list.push(mut laces, int.narrow(rest))
-    let header = media_container.ogg.Header(flags: media_container.ogg.Flags(continued: false, beginning: first, ending: last), granule: granule, serial: SERIAL, sequence: w.sequence)
+    let header = media_container.ogg.Header(flags: media_container.ogg.Flags(continued: false,
+        beginning: first, ending: last), granule: granule, serial: SERIAL, sequence: w.sequence)
     let _ = media_container.ogg.write_page(mut w.scratch, header, laces, body) ?=> |_| Container
     list.append(mut out, w.scratch)
     list.append(mut out, body)
@@ -174,7 +182,8 @@ fn page(mut w: Writer, body: Bytes, granule: u64, first: bool, last: bool, mut o
 }
 
 // ---- WebM (Matroska codec mappings) ----
-fn webm_codec(codec: webrtc_sfu.sdp.Codec, key: Bytes) -> Result[(media_container.webm.Codec, Bytes), Error] {
+fn webm_codec(codec: webrtc_sfu.sdp.Codec, key: Bytes) -> Result[(media_container.webm.Codec,
+    Bytes), Error] {
     match codec {
         Vp8 => {
             let (w, h) = vp8_size(key)?
@@ -195,7 +204,8 @@ fn webm_codec(codec: webrtc_sfu.sdp.Codec, key: Bytes) -> Result[(media_containe
 // RFC 6386 §9.1: a key frame's 3-byte tag, the start code 9d 01 2a, then the
 // 14-bit width and height, little-endian.
 fn vp8_size(unit: Bytes) -> Result[(u16, u16), Error] {
-    if list.len(unit) < 10 || (unit[0] & 1) != 0 || unit[3] != 0x9d || unit[4] != 0x01 || unit[5] != 0x2a {
+    if list.len(unit) < 10 || (unit[0] & 1) != 0 || unit[3] != 0x9d || unit[4] != 0x01 || unit[5] !=
+        0x2a {
         return Error(Params)
     }
     let w: u16 = list.word_le(unit, 6)
@@ -280,7 +290,9 @@ fn av1_config(unit: Bytes) -> Result[(u16, u16, Bytes), Error] {
             let mut config: Bytes = list.with_capacity(4 + list.len(header))
             list.push(mut config, 0x81)
             list.push(mut config, (s.profile << 5) | (s.level & 31))
-            list.push(mut config, flag(s.tier != 0, 7) | flag(s.high_bitdepth, 6) | flag(s.twelve_bit, 5) | flag(s.monochrome, 4) | flag(s.subsampling_x, 3) | flag(s.subsampling_y, 2) | (s.sample_position & 3))
+            list.push(mut config, flag(s.tier != 0, 7) | flag(s.high_bitdepth, 6) | flag(
+                s.twelve_bit, 5) | flag(s.monochrome, 4) | flag(s.subsampling_x, 3) | flag(
+                s.subsampling_y, 2) | (s.sample_position & 3))
             list.push(mut config, 0)
             list.append(mut config, header)
             return Ok((int.narrow(s.width), int.narrow(s.height), config))
@@ -328,7 +340,8 @@ fn avc3_entry(unit: Bytes) -> Result[(Bytes, u16, u16), Error] {
     let q = media_bits.h264.sequence(parsed)
     let (_, _, plain) = media_bits.h264.coded_format(parsed)
     let extended = q.profile == 100 || q.profile == 110 || q.profile == 122 || q.profile == 144
-    if q.width == 0 || q.height == 0 || q.width > 0xffff || q.height > 0xffff || (extended && !plain) {
+    if q.width == 0 || q.height == 0 || q.width > 0xffff || q.height > 0xffff || (extended &&
+        !plain) {
         return Error(Params)
     }
     let mut config: Bytes = list.new()
@@ -384,10 +397,12 @@ fn fragment(mut w: Writer, take h: Held, duration: u32, mut out: Bytes) -> Resul
         0x01010000
     }
     let mut samples: List[media_container.mp4.Sample] = list.new()
-    list.push(mut samples, media_container.mp4.Sample(duration: duration, size: int.narrow(list.len(h.data)), flags: flags, composition_offset: 0))
+    list.push(mut samples, media_container.mp4.Sample(duration: duration, size: int.narrow(list.len(
+        h.data)), flags: flags, composition_offset: 0))
     w.sequence += 1
     let decode: u64 = int.narrow(ticks(h.at))
-    media_container.mp4.write_fragment(mut w.scratch, 1, w.sequence, decode, samples) ?=> |_| Container
+    media_container.mp4.write_fragment(mut w.scratch, 1, w.sequence, decode,
+        samples) ?=> |_| Container
     list.append(mut out, w.scratch)
     list.append(mut out, h.data)
     w.last = duration

@@ -134,7 +134,8 @@ fn wire_row(rows: Bytes, at: u64, width: u64) -> Bytes {
     copy_packet(list.slice(rows, at * width, (at + 1) * width), 0)
 }
 
-fn assert_open(mut receive: srtp.Session, take incoming: Bytes, index: u64, ssrc: u32) -> Result[(), srtp.SrtpError] {
+fn assert_open(mut receive: srtp.Session, take incoming: Bytes, index: u64, ssrc: u32) -> Result[(),
+    srtp.SrtpError] {
     let mut wire = take incoming
     let opened = srtp.unprotect_rtp(mut receive, mut wire)?
     if opened.index != index || opened.ssrc != ssrc || opened.length != 15 {
@@ -254,7 +255,8 @@ fn replay_window() -> Result[(), srtp.SrtpError] {
     Ok(())
 }
 
-fn rtcp_vector(p: schedule.SrtpProfile, wire: Bytes, clear_wire: Bytes) -> Result[(), srtp.SrtpError] {
+fn rtcp_vector(p: schedule.SrtpProfile, wire: Bytes, clear_wire: Bytes) -> Result[(),
+    srtp.SrtpError] {
     let mut send = sender(p)
     let mut receive = receiver(p, LIMITS)
     srtp.send_from(mut send, LIB_SSRC, 0, 0, 1)?
@@ -319,9 +321,12 @@ fn dtls_schedules() -> (schedule.Schedule, schedule.Schedule) {
     let remote = result.unwrap(secret.key_share(server_rng, X25519, mut sp))
     let client_random = unhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
     let server_random = unhex("a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf")
-    let mut client = result.unwrap(schedule.dtls12(Aes128GcmSha256, Client, 1, take local, sp, client_random, server_random, None))
-    let mut server = result.unwrap(schedule.dtls12(Aes128GcmSha256, Server, 1, take remote, cp, client_random, server_random, None))
-    (result.unwrap(schedule.srtp(mut client, Aes128CmHmacSha1_80)), result.unwrap(schedule.srtp(mut server, Aes128CmHmacSha1_80)))
+    let mut client = result.unwrap(schedule.dtls12(Aes128GcmSha256, Client, 1, take local, sp,
+        client_random, server_random, None))
+    let mut server = result.unwrap(schedule.dtls12(Aes128GcmSha256, Server, 1, take remote, cp,
+        client_random, server_random, None))
+    (result.unwrap(schedule.srtp(mut client, Aes128CmHmacSha1_80)), result.unwrap(schedule.srtp(
+        mut server, Aes128CmHmacSha1_80)))
 }
 
 /// bug: reuse the local send key for receive or accept a single-direction or wrong-profile schedule.
@@ -335,7 +340,9 @@ fn directions_independent() -> Result[(), srtp.SrtpError] {
     let plain = unhex("800f1234decafbadcafebabeabababababababababababababababab")
     let mut packet = copy_packet(plain, 10)
     let _ = srtp.protect_rtp(mut client, mut packet)?
-    assert_bytes(packet, unhex("800f1234decafbadcafebabea96910a3d7e66d0f6c03290697acbb07443b55797ea969d2e520"), "wrong DTLS-SRTP direction")
+    assert_bytes(packet, unhex(
+        "800f1234decafbadcafebabea96910a3d7e66d0f6c03290697acbb07443b55797ea969d2e520"),
+        "wrong DTLS-SRTP direction")
     let mut self_open = copy_packet(packet, 0)
     assert_discard(srtp.unprotect_rtp(mut client, mut self_open), Tampered)
     let _ = srtp.unprotect_rtp(mut server, mut packet)?
@@ -432,7 +439,8 @@ fn streams_after_auth() -> Result[(), srtp.SrtpError] {
     Ok(())
 }
 
-fn fan_row(ssrc: u32, seq: u16, src: Bytes, take key: Bytes, wire: Bytes) -> Result[(), srtp.SrtpError] {
+fn fan_row(ssrc: u32, seq: u16, src: Bytes, take key: Bytes, wire: Bytes) -> Result[(),
+    srtp.SrtpError] {
     let mut send = sender_with(AeadAes128Gcm, take key, LIMITS)
     let mut header: Bytes = list.with_capacity(12)
     rtp_prefix(mut header, ssrc, seq)
@@ -530,7 +538,8 @@ fn sweep_op(mut s: srtp.Session, mut buf: Bytes, op: SweepOp) -> Result[u64, srt
 
 /// One call on `s`, bounded when the budget names it; a call refused for Capacity is
 /// repeated unbounded on the same buffer.
-fn swept(mut s: srtp.Session, mut buf: Bytes, op: SweepOp, mut k: SweepCalls) -> Result[u64, srtp.SrtpError] {
+fn swept(mut s: srtp.Session, mut buf: Bytes, op: SweepOp, mut k: SweepCalls) -> Result[u64,
+    srtp.SrtpError] {
     let bound_to = std.refuse.bounded(k.budget, k.calls)
     k.calls += 1
     let Some(b) = bound_to else {
@@ -557,7 +566,8 @@ type SweepCase {
 
 /// Two SRTCP packets on an SSRC no RTP packet opened, so its first packet creates the
 /// stream; the count that came back byte for byte.
-fn swept_rtcp(mut send: srtp.Session, mut receive: srtp.Session, p: schedule.SrtpProfile, mut k: SweepCalls) -> u64 {
+fn swept_rtcp(mut send: srtp.Session, mut receive: srtp.Session, p: schedule.SrtpProfile,
+    mut k: SweepCalls) -> u64 {
     let mut good = 0u64
     for _ in 0u64 .. 2 {
         let mut plain = rtcp_plain()
@@ -575,7 +585,8 @@ fn swept_rtcp(mut send: srtp.Session, mut receive: srtp.Session, p: schedule.Srt
 }
 
 /// Six RTP packets on two SSRCs; the count that came back byte for byte.
-fn swept_rtp(mut send: srtp.Session, mut receive: srtp.Session, p: schedule.SrtpProfile, mut k: SweepCalls) -> u64 {
+fn swept_rtp(mut send: srtp.Session, mut receive: srtp.Session, p: schedule.SrtpProfile,
+    mut k: SweepCalls) -> u64 {
     let mut good = 0u64
     let mut ssrc = LIB_SSRC
     for _ in 0u64 .. 2 {
@@ -598,7 +609,8 @@ fn swept_rtp(mut send: srtp.Session, mut receive: srtp.Session, p: schedule.Srtp
 /// Six RTP packets on two SSRCs and two SRTCP packets on a third, each protected by the
 /// sender and opened by the receiver, every call under the budget it names. The end class is
 /// how many came back byte for byte.
-fn swept_session(c: SweepCase, index: u64, budget: Option[std.refuse.Budget]) -> std.refuse.Refusal[u64] {
+fn swept_session(c: SweepCase, index: u64, budget: Option[std.refuse.Budget]) -> std.refuse.Refusal[
+    u64] {
     let p = c.profile
     let mut send = sender(p)
     let mut receive = receiver(p, LIMITS)
@@ -634,7 +646,8 @@ fn capacity_sweep_session() -> Result[(), ()] {
     let gcm: schedule.SrtpProfile = AeadAes128Gcm
     for p in[cm, gcm] {
         for rtcp_first in[false, true] {
-            if let Error(take text) = std.refuse.sweep(SweepCase(profile: p, rtcp_first: rtcp_first), swept_session, show_count) {
+            if let Error(take text) = std.refuse.sweep(SweepCase(profile: p,
+                rtcp_first: rtcp_first), swept_session, show_count) {
                 fail(take text)
             }
         }
@@ -726,7 +739,8 @@ fn srtp_total_law(pkt: Bytes) -> Result[(), String] {
                 let mut re = copy_packet(rtp_buf, srtp.tag_room(p))
                 if let Ok(_) = srtp.protect_rtp(mut tx, mut re) {
                     if re != pkt {
-                        return Error(string.from("opened SRTP packet did not re-encode to consumed wire"))
+                        return Error(string.from(
+                            "opened SRTP packet did not re-encode to consumed wire"))
                     }
                 }
             },
@@ -739,7 +753,8 @@ fn srtp_total_law(pkt: Bytes) -> Result[(), String] {
                 let mut re = copy_packet(rtcp_buf, srtp.tag_room(p) + 4)
                 if let Ok(_) = srtp.protect_rtcp(mut tx, mut re) {
                     if re != pkt {
-                        return Error(string.from("opened SRTCP packet did not re-encode to consumed wire"))
+                        return Error(string.from(
+                            "opened SRTCP packet did not re-encode to consumed wire"))
                     }
                 }
             },

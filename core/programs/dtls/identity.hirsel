@@ -7,14 +7,17 @@ pub type Fingerprint {
     digest: Bytes
 }
 
-pub type DtlsError = Config | Setup | Fingerprint | Closed(Close) | NotConnected | Taken | NoSrtp | Key(KeyError) | Schedule(schedule.ScheduleError) | Packet(packet.PacketError) | Capacity(Capacity)
+pub type DtlsError = Config | Setup | Fingerprint | Closed(Close) | NotConnected | Taken | NoSrtp
+    | Key(KeyError) | Schedule(schedule.ScheduleError) | Packet(packet.PacketError) | Capacity(
+    Capacity)
 
 pub opaque type Identity {
     key: Secret,
     certificate: Bytes
 }
 
-pub fn identity(take key: Secret, take certificate: Bytes, r: Random) -> Result[Identity, DtlsError] {
+pub fn identity(take key: Secret, take certificate: Bytes, r: Random) -> Result[Identity,
+    DtlsError] {
     let P256(point) = std.x509_key.read(certificate) else {
         return Error(Config)
     }
@@ -113,7 +116,8 @@ fn fingerprint_digit(byte: u8) -> Option[u8] {
 
 pub fn parse_fingerprint(text: Bytes) -> Result[Fingerprint, DtlsError] {
     let length = list.len(text)
-    if length < 8 || int.to_ascii_lower(text[0]) != b's' || int.to_ascii_lower(text[1]) != b'h' || int.to_ascii_lower(text[2]) != b'a' || text[3] != b'-' || text[7] != b' ' {
+    if length < 8 || int.to_ascii_lower(text[0]) != b's' || int.to_ascii_lower(text[1]) != b'h' ||
+        int.to_ascii_lower(text[2]) != b'a' || text[3] != b'-' || text[7] != b' ' {
         return Error(Fingerprint)
     }
     let hash = match (text[4], text[5], text[6]) {
@@ -155,7 +159,8 @@ pub fn negotiate_setup(offer: Setup, answer: Setup) -> Result[schedule.Side, Dtl
     }
 }
 
-fn matches_fingerprint_hash(certificate: Bytes, fingerprints: List[Fingerprint], hash: HashFunc) -> bool {
+fn matches_fingerprint_hash(certificate: Bytes, fingerprints: List[Fingerprint], hash: HashFunc) ->
+    bool {
     let size = fingerprint_digest_len(hash)
     let mut digest: Option[Bytes] = None
     for pin in fingerprints {
@@ -180,5 +185,7 @@ pub fn matches_peer_fingerprint(certificate: Bytes, fingerprints: List[Fingerpri
         P384(_) => (),
         _ => return false,
     }
-    matches_fingerprint_hash(certificate, fingerprints, Sha256) || matches_fingerprint_hash(certificate, fingerprints, Sha384) || matches_fingerprint_hash(certificate, fingerprints, Sha512)
+    matches_fingerprint_hash(certificate, fingerprints, Sha256) || matches_fingerprint_hash(
+        certificate, fingerprints, Sha384) || matches_fingerprint_hash(certificate, fingerprints,
+        Sha512)
 }

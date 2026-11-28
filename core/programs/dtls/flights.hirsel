@@ -70,7 +70,8 @@ fn client_final_parts(mut e: Endpoint, r: Random) -> Result[(), Failure] {
             return Error(f)
         },
     }
-    let keys = match schedule.dtls12(e.suite, Client, 1, take share, e.peer_point, e.client_random, e.server_random, Some(session_hash)) {
+    let keys = match schedule.dtls12(e.suite, Client, 1, take share, e.peer_point, e.client_random,
+        e.server_random, Some(session_hash)) {
         Ok(take s) => s,
         Error((x, take rest)) => {
             drop(take rest)
@@ -194,7 +195,8 @@ fn server_keys(mut e: Endpoint) -> Result[(), Failure] {
     let Some(take share) = replace(mut e.share, None) else {
         return Error(refuse(HANDSHAKE_FAILURE))
     }
-    match schedule.dtls12(e.suite, Server, 1, take share, e.peer_point, e.client_random, e.server_random, Some(copied(e.session_hash))) {
+    match schedule.dtls12(e.suite, Server, 1, take share, e.peer_point, e.client_random,
+        e.server_random, Some(copied(e.session_hash))) {
         Ok(take s) => {
             e.keys = Some(take s)
             e.build = Nothing

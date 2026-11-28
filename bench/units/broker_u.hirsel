@@ -71,7 +71,8 @@ fn response(id: u64, body: Bytes, size: u64) -> Reply {
 }
 
 fn cross_broker(take seed: Broker) -> u64 waits {
-    let (tx, rx): (Client[CrossRequest], Inbox[CrossRequest]) = result.unwrap(conn.new(REQUEST_SLOTS, bytes REQUEST_SLOTS * REPLY_ROOM))
+    let (tx, rx): (Client[CrossRequest], Inbox[CrossRequest]) = result.unwrap(conn.new(
+        REQUEST_SLOTS, bytes REQUEST_SLOTS * REPLY_ROOM))
     result.unwrap(conn.send(seed.hello, take tx))
     let mut handled = 0u64
     while let Ok(take req) = conn.receive(rx) {
@@ -91,18 +92,23 @@ fn local_broker(take seed: LocalBroker) -> u64 waits {
 }
 
 fn check_reply(reply: Reply, id: u64, size: u64) {
-    if reply.id != id || reply.action != id % 2 || list.len(reply.body) != size || reply.body[0] != int.truncate(id) {
+    if reply.id != id || reply.action != id % 2 || list.len(reply.body) != size || reply.body[0] !=
+        int.truncate(id) {
         fail("broker: bad reply")
     }
 }
 
-fn cross_request(server: Client[CrossRequest], take tx: Client[Reply], rx: Inbox[Reply], id: u64, size: u64) waits {
-    result.unwrap(conn.send(server, CrossRequest(id: id, body: payload((id % 2) * size, id), reply: take tx)))
+fn cross_request(server: Client[CrossRequest], take tx: Client[Reply], rx: Inbox[Reply], id: u64,
+    size: u64) waits {
+    result.unwrap(conn.send(server, CrossRequest(id: id, body: payload((id % 2) * size, id),
+        reply: take tx)))
     check_reply(result.unwrap(conn.receive(rx)), id, size)
 }
 
-fn local_request(server: Sender[LocalRequest], take tx: Sender[Reply], rx: Receiver[Reply], id: u64, size: u64) waits {
-    result.unwrap(channel.send(server, LocalRequest(id: id, body: payload((id % 2) * size, id), reply: take tx)))
+fn local_request(server: Sender[LocalRequest], take tx: Sender[Reply], rx: Receiver[Reply], id: u64,
+    size: u64) waits {
+    result.unwrap(channel.send(server, LocalRequest(id: id, body: payload((id % 2) * size, id),
+        reply: take tx)))
     check_reply(result.unwrap(channel.receive(rx)), id, size)
 }
 
@@ -114,7 +120,8 @@ fn cross_worker(take w: CrossWorker) waits {
         }
     } else {
         for id in 0 .. w.turns * 2 {
-            let (tx, rx): (Client[Reply], Inbox[Reply]) = result.unwrap(conn.new(1, bytes REPLY_ROOM))
+            let (tx, rx): (Client[Reply], Inbox[Reply]) = result.unwrap(conn.new(1,
+                bytes REPLY_ROOM))
             cross_request(w.server, take tx, rx, id, w.size)
         }
     }
@@ -150,7 +157,8 @@ fn join_workers(take workers: List[Task[()]]) waits {
 }
 
 fn cross_run(tasks: Tasks, mode: String, n: u64, workers: u64, size: u64) -> u64 waits {
-    let (hello, ready): (Client[Client[CrossRequest]], Inbox[Client[CrossRequest]]) = result.unwrap(conn.new(1, bytes 0))
+    let (hello, ready): (Client[Client[CrossRequest]], Inbox[Client[CrossRequest]]) = result.unwrap(
+        conn.new(1, bytes 0))
     let seed = Broker(hello: take hello, size: size)
     let service = if mode == "conn-local" {
         task.spawn(tasks, bytes BROKER_BYTES, take seed, cross_broker)
@@ -162,7 +170,8 @@ fn cross_run(tasks: Tasks, mode: String, n: u64, workers: u64, size: u64) -> u64
     let reuse = mode == "conn-reuse"
     let mut jobs: List[Task[()]] = list.with_capacity(workers)
     for worker in 0 .. workers {
-        let w = CrossWorker(server: conn.client(server), turns: turns_for(n, workers, worker), size: size, reuse: reuse)
+        let w = CrossWorker(server: conn.client(server), turns: turns_for(n, workers, worker),
+            size: size, reuse: reuse)
         let h = if separate {
             result.unwrap(task.spawn_unit(tasks, bytes TASK_BYTES, take w, cross_worker))
         } else {
@@ -176,11 +185,14 @@ fn cross_run(tasks: Tasks, mode: String, n: u64, workers: u64, size: u64) -> u64
 }
 
 fn local_run(tasks: Tasks, reuse: bool, n: u64, workers: u64, size: u64) -> u64 waits {
-    let (server, requests): (Sender[LocalRequest], Receiver[LocalRequest]) = channel.new(REQUEST_SLOTS)
-    let service = task.spawn(tasks, bytes BROKER_BYTES, LocalBroker(requests: take requests, size: size), local_broker)
+    let (server, requests): (Sender[LocalRequest], Receiver[LocalRequest]) = channel.new(
+        REQUEST_SLOTS)
+    let service = task.spawn(tasks, bytes BROKER_BYTES, LocalBroker(requests: take requests,
+        size: size), local_broker)
     let mut jobs: List[Task[()]] = list.with_capacity(workers)
     for worker in 0 .. workers {
-        let w = LocalWorker(server: channel.sender(server), turns: turns_for(n, workers, worker), size: size, reuse: reuse)
+        let w = LocalWorker(server: channel.sender(server), turns: turns_for(n, workers, worker),
+            size: size, reuse: reuse)
         list.push(mut jobs, task.spawn(tasks, bytes TASK_BYTES, take w, local_worker))
     }
     let _ = take server
@@ -208,7 +220,8 @@ pub fn main(tasks: Tasks, clock: Clock, err: Stderr, argv: Args) -> Result[(), E
     let started = host.mono_ns(clock)
     let check = if mode == "channel" || mode == "channel-reuse" {
         local_run(tasks, mode == "channel-reuse", n, workers, size)
-    } else if mode == "conn" || mode == "conn-reuse" || mode == "conn-local" || mode == "conn-units" {
+    } else if mode == "conn" || mode == "conn-reuse" || mode == "conn-local" || mode ==
+        "conn-units" {
         cross_run(tasks, mode, n, workers, size)
     } else {
         return Error(Exit(status: 2))

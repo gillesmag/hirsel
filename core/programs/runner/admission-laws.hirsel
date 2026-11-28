@@ -1,4 +1,5 @@
-fn wire_call_ready[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G, H], mut work: WireWork, take pending: WirePending) -> Result[(), u16] {
+fn wire_call_ready[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G, H],
+    mut work: WireWork, take pending: WirePending) -> Result[(), u16] {
     let plan = wire_plan_call(mut s, r, take pending)?
     wire_apply_plan(mut s, mut work, take plan)
 }
@@ -42,7 +43,8 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     let codec: std.codec.Codec[Bytes] = std.codec.of()
     let key = w3c_key(code.identity(code.describe(w3c_bytes)), std.codec.of_u32(), codec)
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(5u64)
-    let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks, wire_defaults(1048576u64), string.new())
+    let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks,
+        wire_defaults(1048576u64), string.new())
     let Service(context: take initial, ..) = take service
     let mut s = take initial
     let mut work = wire_work()
@@ -56,7 +58,9 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         let mut arg: Bytes = list.new()
         std.codec.put_u32(8156u32, mut arg)
         let at = host.mono_ns(clock)
-        result.unwrap(wire_call_ready(mut s, reg, mut work, WirePending(stream: store.StreamId(t: 0u64, n: int.widen(stream)), p: 0u64, wire_slot: 0u32, deadline: 10000u32, arg: take arg, at: at, grows: true)))
+        result.unwrap(wire_call_ready(mut s, reg, mut work, WirePending(stream: store.StreamId(
+            t: 0u64, n: int.widen(stream)), p: 0u64, wire_slot: 0u32, deadline: 10000u32,
+            arg: take arg, at: at, grows: true)))
     }
     if wire_units(s) != 5u64 {
         return false
@@ -84,7 +88,9 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         let mut arg: Bytes = list.new()
         std.codec.put_u32(8152u32, mut arg)
         let at = host.mono_ns(clock)
-        result.unwrap(wire_call_ready(mut s, reg, mut work, WirePending(stream: store.StreamId(t: 0u64, n: int.widen(stream)), p: 0u64, wire_slot: 1u32, deadline: 10000u32, arg: take arg, at: at, grows: true)))
+        result.unwrap(wire_call_ready(mut s, reg, mut work, WirePending(stream: store.StreamId(
+            t: 0u64, n: int.widen(stream)), p: 0u64, wire_slot: 1u32, deadline: 10000u32,
+            arg: take arg, at: at, grows: true)))
         let RunRequest(Req(e: take input)) = result.unwrap(channel.try_receive(requests)) else {
             return false
         }
@@ -95,16 +101,20 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         let body = result.unwrap(w3c_bytes(8152u32))
         let value: Result[Bytes, u32] = Ok(take body)
         result.unwrap(std.codec.encode(carried, value, mut reply_bytes))
-        list.push(mut answers, DeliveryRow(stream: take named, p: p, outcome: Immediate(Returned(take reply_bytes))))
+        list.push(mut answers, DeliveryRow(stream: take named, p: p, outcome: Immediate(Returned(
+            take reply_bytes))))
     }
-    result.unwrap(wire_update(mut s, mut work, Update(version: 7u64, content: None, outcomes: take answers)))
+    result.unwrap(wire_update(mut s, mut work, Update(version: 7u64, content: None,
+        outcomes: take answers)))
     if wire_units(s) != 5u64 || list.len(work.output) != 1u64 {
         return false
     }
     for stream in 5u32 .. 10u32 {
-        result.unwrap(wire_refused(mut s, mut work, store.StreamId(t: 0u64, n: int.widen(stream)), 0u64, Budget(Room(requested: 9u64, available: 8u64))))
+        result.unwrap(wire_refused(mut s, mut work, store.StreamId(t: 0u64, n: int.widen(stream)),
+            0u64, Budget(Room(requested: 9u64, available: 8u64))))
     }
-    if let Error(1008u16) = wire_refused(mut s, mut work, store.StreamId(t: 0u64, n: 10u64), 0u64, Overloaded) {} else {
+    if let Error(1008u16) = wire_refused(mut s, mut work, store.StreamId(t: 0u64, n: 10u64), 0u64,
+        Overloaded) {} else {
         return false
     }
     let mut retained = 0u64
@@ -123,7 +133,8 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     if wire_units(s) != 5u64 || s.refusals != 5u64 {
         return false
     }
-    if let Error(1008u16) = wire_refused(mut s, mut work, store.StreamId(t: 0u64, n: 10u64), 0u64, Overloaded) {} else {
+    if let Error(1008u16) = wire_refused(mut s, mut work, store.StreamId(t: 0u64, n: 10u64), 0u64,
+        Overloaded) {} else {
         return false
     }
     let _ = result.unwrap(wire_step(mut s, mut work, WSent))
@@ -140,14 +151,16 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
                     }
                     if count < 5u32 {
                         if let Returned(b) = d.outcome {
-                            if list.len(b) != 8160u64 || b[0u64] != 0u8 || b[4u64] != 216u8 || b[5u64] != 31u8 || b[8u64] != 3u8 || b[8159u64] != 3u8 {
+                            if list.len(b) != 8160u64 || b[0u64] != 0u8 || b[4u64] != 216u8 ||
+                                b[5u64] != 31u8 || b[8u64] != 3u8 || b[8159u64] != 3u8 {
                                 ok = false
                             }
                         } else {
                             ok = false
                         }
                     } else {
-                        if let Refused(Budget(Room(requested: 9u64, available: 8u64))) = d.outcome {} else {
+                        if let Refused(Budget(Room(requested: 9u64,
+                            available: 8u64))) = d.outcome {} else {
                             ok = false
                         }
                     }
@@ -165,13 +178,16 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     let freed = wire_units(s) == 0u64 && s.refusals == 0u64 && list.len(work.output) == 0u64
     let legacy = result.unwrap(w3c_bytes(8173u32))
     let mut unfit: List[DeliveryRow] = list.new()
-    list.push(mut unfit, DeliveryRow(stream: list.new(), p: 0u64, outcome: Immediate(Returned(take legacy))))
-    let refused_legacy = match wire_update(mut s, mut work, Update(version: 9u64, content: None, outcomes: take unfit)) {
+    list.push(mut unfit, DeliveryRow(stream: list.new(), p: 0u64, outcome: Immediate(Returned(
+        take legacy))))
+    let refused_legacy = match wire_update(mut s, mut work, Update(version: 9u64, content: None,
+        outcomes: take unfit)) {
         Error(1009u16) => true,
         _ => false
     }
     let unchanged = s.last == 7u64 && list.len(work.output) == 0u64
-    let readmitted = match wire_refused(mut s, mut work, store.StreamId(t: 0u64, n: 10u64), 0u64, Overloaded) {
+    let readmitted = match wire_refused(mut s, mut work, store.StreamId(t: 0u64, n: 10u64), 0u64,
+        Overloaded) {
         Ok(()) => s.refusals == 1u64,
         Error(_) => false,
     }
@@ -183,7 +199,8 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
     result.unwrap(compute(mut reg, code.describe(w3c_bytes), 65536u64, DEFAULT_STEPS))
     result.unwrap(transact(mut reg, code.describe(w3c_tx), 65536u64, DEFAULT_STEPS))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
-    let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks, wire_defaults(1048576u64), string.new())
+    let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks,
+        wire_defaults(1048576u64), string.new())
     let Service(context: take initial, ..) = take service
     let mut s = take initial
     let mut work = wire_work()
@@ -201,8 +218,10 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
     if wire_can_read(s) {
         return false
     }
-    work.stream_time = Some(StreamTime(now_ms: host.wall_ms(clock), retention_ms: store.STREAM_RETENTION_MS))
-    if let Ok(Some(Welcome(_, 4u32, 1048576u64, _, _, _, _, _))) = wire_step(mut s, mut work, WPoll(true)) {} else {
+    work.stream_time = Some(StreamTime(now_ms: host.wall_ms(clock),
+        retention_ms: store.STREAM_RETENTION_MS))
+    if let Ok(Some(Welcome(_, 4u32, 1048576u64, _, _, _, _, _))) = wire_step(mut s, mut work, WPoll(
+        true)) {} else {
         return false
     }
     if wire_can_read(s) {
@@ -224,11 +243,14 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
     if !wire_can_read(s) {
         return false
     }
-    if let Error(1008u16) = wire_step(mut s, mut work, WClient(Hello(None, list.new()), 0u64)) {} else {
+    if let Error(1008u16) = wire_step(mut s, mut work, WClient(Hello(None, list.new()),
+        0u64)) {} else {
         return false
     }
     let at = host.mono_ns(clock)
-    result.unwrap(wire_call_ready(mut s, reg, mut work, WirePending(stream: store.StreamId(t: 0u64, n: 1u64), p: 2u64, wire_slot: 0xffffffffu32, deadline: 10u32, arg: list.new(), at: at, grows: true)))
+    result.unwrap(wire_call_ready(mut s, reg, mut work, WirePending(stream: store.StreamId(t: 0u64,
+        n: 1u64), p: 2u64, wire_slot: 0xffffffffu32, deadline: 10u32, arg: list.new(), at: at,
+        grows: true)))
     let refused = match transport_receive(mut s, mut work) {
         Some(Batch(0u64, _, _, ds)) => list.len(ds) == 1u64 && match ds[0u64].outcome {
             Refused(NoEntry) => true,
@@ -249,15 +271,19 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
         _ => return false
     }
     let digest = store.request_digest(entry, old)
-    map.insert(mut s.held, slot_key(named, 2u64), WireHeld(stream: store.StreamId(t: 0u64, n: 1u64), p: 2u64, digest: digest, forwarded: true, queued: 0u64, owed: list.new()))
-    let mismatched = wire_check_live(s, Call(store.StreamId(t: 0u64, n: 1u64), 2u64, 0u32, 10u32, take changed)) == Some(1008u16)
-    let joined = wire_check_live(s, Call(store.StreamId(t: 0u64, n: 1u64), 2u64, 2u32, 20u32, take old)) == None
+    map.insert(mut s.held, slot_key(named, 2u64), WireHeld(stream: store.StreamId(t: 0u64, n: 1u64),
+        p: 2u64, digest: digest, forwarded: true, queued: 0u64, owed: list.new()))
+    let mismatched = wire_check_live(s, Call(store.StreamId(t: 0u64, n: 1u64), 2u64, 0u32, 10u32,
+        take changed)) == Some(1008u16)
+    let joined = wire_check_live(s, Call(store.StreamId(t: 0u64, n: 1u64), 2u64, 2u32, 20u32,
+        take old)) == None
     refused && empty && mismatched && joined
 }
 
 @test
 fn test_wire_admission(tasks: Tasks, clock: Clock, random: Random) -> Result[(), ()] waits {
-    if law_join_cleanup() && law_unread_client(tasks, clock, random) && law_hello_and_slots(tasks, clock, random) && law_full_head_waits(tasks, clock, random) {
+    if law_join_cleanup() && law_unread_client(tasks, clock, random) && law_hello_and_slots(tasks,
+        clock, random) && law_full_head_waits(tasks, clock, random) {
         Ok(())
     } else {
         Error(())
@@ -269,9 +295,12 @@ pub fn law_join_cleanup() -> bool {
     let (pub_to, from): (Sender[PubIn], Receiver[PubIn]) = channel.new(1u64)
     result.unwrap(channel.try_send(pub_to, PubIn(e: Drained)))
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let lease = result.unwrap(WireJoinLease(closing: take closing, publisher: channel.sender(pub_to)))
+    let lease = result.unwrap(WireJoinLease(closing: take closing, publisher: channel.sender(
+        pub_to)))
     let mut joined: List[Joiner] = list.new()
-    list.push(mut joined, Joiner(grants: None, who: 7u64, to: take to, closed: Some(take closed), ended: list.new(), reset: None, mark: None, identity: None, fence: None, due: false, progress: None, progressed: false, taken: None, handed: 0u64, http_credit: None))
+    list.push(mut joined, Joiner(grants: None, who: 7u64, to: take to, closed: Some(take closed),
+        ended: list.new(), reset: None, mark: None, identity: None, fence: None, due: false,
+        progress: None, progressed: false, taken: None, handed: 0u64, http_credit: None))
     let _ = take lease
     let mut subs = subscriptions()
     let mut waiting: List[Replies] = list.new()
@@ -293,7 +322,8 @@ fn w3c_put(mut tx: store.Tx, h: W3cHandles, author: Caller, take value: u32) -> 
     Ok(store.info(mut tx).id.version)
 }
 
-fn w3c_large(mut tx: store.Tx, h: W3cHandles, author: Caller, take count: u32) -> Result[Bytes, u32] {
+fn w3c_large(mut tx: store.Tx, h: W3cHandles, author: Caller, take count: u32) -> Result[Bytes,
+    u32] {
     if let Error(_) = store.put(mut tx, h.data, 0u64, 99u32) {
         return Error(1u32)
     }
@@ -334,23 +364,27 @@ type W3cRig {
 // The real wire owner, head and publisher delivery path, stepped without sockets.
 // One pre-admitted unreplied gone call gives the same version oracle as the socket fixture.
 fn w3c_rig(tasks: Tasks, clock: Clock, random: Random) -> W3cRig waits {
-    w3c_rig_on(store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64))), tasks, clock, random)
+    w3c_rig_on(store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64))),
+        tasks, clock, random)
 }
 
 fn w3c_rig_on(take backing: store.Db, tasks: Tasks, clock: Clock, random: Random) -> W3cRig waits {
     let mut db = take backing
-    let data = result.unwrap(store.bind_declaration(mut db, Migrate, fn(mut d) -> Result[store.Table[u64, u32], store.Error] {
+    let data = result.unwrap(store.bind_declaration(mut db, Migrate, fn(mut d) -> Result[
+        store.Table[u64, u32], store.Error] {
         let declared = store.declare_table(mut d, "data", std.codec.key_u64(), std.codec.of_u32())?
         store.finish(mut d, take declared)
     }))
     let caller = option.unwrap(anonymous_caller(random))
     let t = store.keyed_time(db)
     let stream = store.StreamKey(caller: clone(caller), id: store.StreamId(t: t, n: 77u64))
-    let _ = result.unwrap(store.admit(mut db, stream, 0u64, store.request_digest(w3c_retired(), list.new())))
+    let _ = result.unwrap(store.admit(mut db, stream, 0u64, store.request_digest(w3c_retired(),
+        list.new())))
     let (to_head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(5u64)
     let (to_pub, releases): (Sender[PubIn], Receiver[PubIn]) = channel.new(5u64)
     let (to_owner, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(5u64)
-    let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), to_head, clock, tasks, wire_defaults(1048576u64), string.new())
+    let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), to_head, clock,
+        tasks, wire_defaults(1048576u64), string.new())
     let Service(context: take initial, ..) = take service
     let mut owner = take initial
     wire_law_open(mut owner, take caller)
@@ -359,12 +393,20 @@ fn w3c_rig_on(take backing: store.Db, tasks: Tasks, clock: Clock, random: Random
     let large_codec: std.codec.Codec[Result[Bytes, u32]] = std.codec.of()
     let big_codec: std.codec.Codec[Bytes] = std.codec.of()
     let entries = w3c_registry()
-    wire_know(mut owner, entries, w3c_key(code.identity(code.describe(w3c_put)), std.codec.of_u32(), put_codec))
-    wire_know(mut owner, entries, w3c_key(code.identity(code.describe(w3c_large)), std.codec.of_u32(), large_codec))
-    wire_know(mut owner, entries, w3c_key(code.identity(code.describe(w3c_bytes)), std.codec.of_u32(), big_codec))
+    wire_know(mut owner, entries, w3c_key(code.identity(code.describe(w3c_put)), std.codec.of_u32(),
+        put_codec))
+    wire_know(mut owner, entries, w3c_key(code.identity(code.describe(w3c_large)),
+        std.codec.of_u32(), large_codec))
+    wire_know(mut owner, entries, w3c_key(code.identity(code.describe(w3c_bytes)),
+        std.codec.of_u32(), big_codec))
     wire_know(mut owner, entries, w3c_retired())
-    let head = Head(db: take db, publish_images: true, anonymous: anonymous_streams(), r: take entries, replay_identity: list.new(), h: arc.new(W3cHandles(data: data)), out: take to_pub, busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(), recovery: None, upkeep: upkeep())
-    W3cRig(head: take head, owner: take owner, work: wire_work(), requests: take requests, releases: take releases, inbox: take inbox, t: t)
+    let head = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
+        r: take entries, replay_identity: list.new(), h: arc.new(W3cHandles(data: data)),
+        out: take to_pub, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
+        held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
+        parked: list.new(), recovery: None, upkeep: upkeep())
+    W3cRig(head: take head, owner: take owner, work: wire_work(), requests: take requests,
+        releases: take releases, inbox: take inbox, t: t)
 }
 
 fn w3c_arg(n: u32) -> Bytes {
@@ -376,7 +418,9 @@ fn w3c_arg(n: u32) -> Bytes {
 fn w3c_send(mut rig: W3cRig, stream: u32, p: u64, wire_slot: u32, take arg: Bytes) -> Frame waits {
     let at = host.mono_ns(rig.owner.clock)
     let named = w3c_stream(rig, stream)
-    result.unwrap(wire_call_ready(mut rig.owner, rig.head.r, mut rig.work, WirePending(stream: named, p: p, wire_slot: wire_slot, deadline: 10000u32, arg: take arg, at: at, grows: true)))
+    result.unwrap(wire_call_ready(mut rig.owner, rig.head.r, mut rig.work, WirePending(
+        stream: named, p: p, wire_slot: wire_slot, deadline: 10000u32, arg: take arg, at: at,
+        grows: true)))
     if let Some(take out) = transport_receive(mut rig.owner, mut rig.work) {
         return take out
     }
@@ -412,10 +456,12 @@ fn w3c_stream(rig: W3cRig, n: u32) -> store.StreamId {
     store.StreamId(t: rig.t, n: int.widen(n))
 }
 
-fn w3c_answer(frame: Frame, version: u64, stream: store.StreamId, p: u64, expected: Outcome) -> bool {
+fn w3c_answer(frame: Frame, version: u64, stream: store.StreamId, p: u64, expected: Outcome) ->
+    bool {
     match frame {
         Batch(v, complete, rows, done) => {
-            if v != version || list.len(complete) != 0u64 || list.len(rows) != 0u64 || list.len(done) != 1u64 {
+            if v != version || list.len(complete) != 0u64 || list.len(rows) != 0u64 || list.len(
+                done) != 1u64 {
                 return false
             }
             let got = done[0u64]
@@ -438,7 +484,8 @@ fn w3c_ok(version: u64) -> Outcome {
 }
 
 fn w3c_close(take rig: W3cRig) -> () waits {
-    let W3cRig(head: take hd, owner: _, work: _, requests: _, releases: _, inbox: _, t: _) = take rig
+    let W3cRig(head: take hd, owner: _, work: _, requests: _, releases: _, inbox: _, t: _) =
+        take rig
     let Head(db: take db, ..) = take hd
     result.unwrap(store.close(take db))
 }
@@ -454,14 +501,19 @@ pub fn law_full_head_waits(tasks: Tasks, clock: Clock, random: Random) -> bool w
         let key = w3c_retired()
         let arg: Bytes = list.new()
         let digest = store.request_digest(key, arg)
-        let request = Request(caller: store.Caller(issuer: 1, subject: list.new()), stream: list.new(), stream_id: store.StreamId(t: 0u64, n: 0u64), p: p, key: take key, arg: take arg, digest: digest, deadline: deadline, claim: None, reply_to: WireReply(wire_me(rig.owner)), live: latest.handle(filling.live), identity: latest.handle(filling.identity), seed: result.unwrap(owner_seed(filling)))
+        let request = Request(caller: store.Caller(issuer: 1, subject: list.new()),
+            stream: list.new(), stream_id: store.StreamId(t: 0u64, n: 0u64), p: p, key: take key,
+            arg: take arg, digest: digest, deadline: deadline, claim: None, reply_to: WireReply(
+            wire_me(rig.owner)), live: latest.handle(filling.live), identity: latest.handle(
+            filling.identity), seed: result.unwrap(owner_seed(filling)))
         if let Posted = try_head(rig.owner.head, Req(e: Requested(take request))) {} else {
             return false
         }
     }
     for stream in 0u32 .. 5u32 {
         let at = host.mono_ns(clock)
-        let pending = WirePending(stream: store.StreamId(t: 0u64, n: int.widen(stream)), p: 0u64, wire_slot: 0u32, deadline: 10000u32, arg: w3c_arg(7u32), at: at, grows: true)
+        let pending = WirePending(stream: store.StreamId(t: 0u64, n: int.widen(stream)), p: 0u64,
+            wire_slot: 0u32, deadline: 10000u32, arg: w3c_arg(7u32), at: at, grows: true)
         result.unwrap(wire_call_ready(mut rig.owner, rig.head.r, mut rig.work, take pending))
         if let Some(_) = transport_receive(mut rig.owner, mut rig.work) {
             return false
@@ -513,7 +565,9 @@ pub fn law_request_mismatch_wire(tasks: Tasks, clock: Clock, random: Random) -> 
     let mut ok = w3c_answer(first, 4u64, w3c_stream(rig, 0u32), 0u64, w3c_ok(4u64))
     let changed = w3c_send(mut rig, 0u32, 0u64, 0u32, w3c_arg(8u32))
     ok = w3c_answer(changed, 4u64, w3c_stream(rig, 0u32), 0u64, Refused(RequestMismatch)) && ok
-    ok = store.version(store.snapshot(rig.head.db)) == 4u64 && result.unwrap(store.get(result.unwrap(store.reader(rig.head.db, 0u64)), store.snapshot(rig.head.db), rig.head.h.data, 0u64)) == Some(7u32) && ok
+    ok = store.version(store.snapshot(rig.head.db)) == 4u64 && result.unwrap(store.get(
+        result.unwrap(store.reader(rig.head.db, 0u64)), store.snapshot(rig.head.db),
+        rig.head.h.data, 0u64)) == Some(7u32) && ok
     w3c_close(take rig)
     ok
 }
@@ -527,7 +581,9 @@ pub fn law_history_below_latest(tasks: Tasks, clock: Clock, random: Random) -> b
     }
     let old = w3c_send(mut rig, 0u32, 0u64, 0u32, w3c_arg(9u32))
     ok = w3c_answer(old, 6u64, w3c_stream(rig, 0u32), 0u64, Refused(HistoryUnavailable)) && ok
-    ok = store.version(store.snapshot(rig.head.db)) == 6u64 && result.unwrap(store.get(result.unwrap(store.reader(rig.head.db, 0u64)), store.snapshot(rig.head.db), rig.head.h.data, 0u64)) == Some(7u32) && ok
+    ok = store.version(store.snapshot(rig.head.db)) == 6u64 && result.unwrap(store.get(
+        result.unwrap(store.reader(rig.head.db, 0u64)), store.snapshot(rig.head.db),
+        rig.head.h.data, 0u64)) == Some(7u32) && ok
     w3c_close(take rig)
     ok
 }
@@ -539,13 +595,16 @@ pub fn law_reply_over_done_max(tasks: Tasks, clock: Clock, random: Random) -> bo
     let mut ok = w3c_answer(large, 4u64, w3c_stream(rig, 1u32), 0u64, over)
     let big = w3c_send(mut rig, 2u32, 0u64, 2u32, w3c_arg(8157u32))
     ok = w3c_answer(big, 4u64, w3c_stream(rig, 2u32), 0u64, over) && ok
-    ok = store.version(store.snapshot(rig.head.db)) == 4u64 && result.unwrap(store.get(result.unwrap(store.reader(rig.head.db, 0u64)), store.snapshot(rig.head.db), rig.head.h.data, 0u64)) == None && ok
+    ok = store.version(store.snapshot(rig.head.db)) == 4u64 && result.unwrap(store.get(
+        result.unwrap(store.reader(rig.head.db, 0u64)), store.snapshot(rig.head.db),
+        rig.head.h.data, 0u64)) == None && ok
     w3c_close(take rig)
     ok
 }
 
 @test
-fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, random: Random) -> Result[(), u64] waits {
+fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, random: Random) ->
+    Result[(), u64] waits {
     let mut label = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(d, mut label))
     let mut sizes = store.derived_sizes()
@@ -576,16 +635,19 @@ fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, r
     std.codec.encode(outcomes, done[0u64].outcome, mut reply) ?=> |_| 3u64
     w3c_close(take rig)
     let mut db = store.open(tasks, dir, clock, random, options) ?=> |_| 1u64
-    let claim = store.ClaimKey(op: b"pay", caller: store.Caller(issuer: 2u8, subject: b"alice"), key: b"max-reply")
+    let claim = store.ClaimKey(op: b"pay", caller: store.Caller(issuer: 2u8, subject: b"alice"),
+        key: b"max-reply")
     let digest = store.request_digest(b"charge", args)
-    let Accepted(take completion) = store.admit_claim(mut db, claim, digest, args, Some(recovery_law_policy())) ?=> |_| 4u64 else {
+    let Accepted(take completion) = store.admit_claim(mut db, claim, digest, args, Some(
+        recovery_law_policy())) ?=> |_| 4u64 else {
         return Error(4u64)
     }
     let _ = store.conclude_claim(mut db, take completion, reply) ?=> |_| 5u64
     store.close(take db) ?=> |_| 8u64
     options.create = false
     let mut reopened = store.open(tasks, dir, clock, random, options) ?=> |_| 6u64
-    let Duplicate(saved) = store.admit_claim(mut reopened, claim, digest, args, None) ?=> |_| 7u64 else {
+    let Duplicate(saved) = store.admit_claim(mut reopened, claim, digest, args,
+        None) ?=> |_| 7u64 else {
         return Error(7u64)
     }
     store.close(take reopened) ?=> |_| 8u64
@@ -594,7 +656,8 @@ fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, r
     list.push(mut rows, Done(stream, p: 0u64, outcome: take outcome))
     let socket = std.wsock.defaults()
     let outbound = std.wsock.outbound(Server, socket, None) ?=> |_| 10u64
-    let encoded_frame = wire_encode(outbound, Batch(version, list.new(), list.new(), take rows)) ?=> |_| 11u64
+    let encoded_frame = wire_encode(outbound, Batch(version, list.new(), list.new(),
+        take rows)) ?=> |_| 11u64
     let mut decoder = std.websocket.decoder(Client, socket.max_frame)
     let mut cursor = 0u64
     let Message(payload) = std.websocket.next(mut decoder, encoded_frame, mut cursor) else {
@@ -610,14 +673,17 @@ fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, r
 
 @test
 fn test_durable_wire_admission(tasks: Tasks, clock: Clock, random: Random) -> Result[(), ()] waits {
-    if law_gone_slot_v5(tasks, clock, random) && law_request_mismatch_wire(tasks, clock, random) && law_history_below_latest(tasks, clock, random) && law_reply_over_done_max(tasks, clock, random) {
+    if law_gone_slot_v5(tasks, clock, random) && law_request_mismatch_wire(tasks, clock, random) &&
+        law_history_below_latest(tasks, clock, random) && law_reply_over_done_max(tasks, clock,
+        random) {
         Ok(())
     } else {
         Error(())
     }
 }
 
-fn wire_deliver_content(mut owner: WireSession[()], mut work: WireWork, inbox: Receiver[WireEvent]) -> () waits {
+fn wire_deliver_content(mut owner: WireSession[()], mut work: WireWork, inbox: Receiver[
+    WireEvent]) -> () waits {
     let WireEvent(e: take event) = result.unwrap(channel.receive(inbox))
     match take event {
         FromRunner(take incoming) => {
@@ -629,7 +695,9 @@ fn wire_deliver_content(mut owner: WireSession[()], mut work: WireWork, inbox: R
 
 fn wire_initial_count(frame: Option[Frame], sub: u32, count: u64) -> bool {
     match frame {
-        Some(Batch(_, complete, groups, done)) => list.len(complete) == 1u64 && complete[0] == sub && list.len(groups) == 1u64 && list.len(groups[0u64].rows) == count && list.len(done) == 0u64,
+        Some(Batch(_, complete, groups, done)) => list.len(complete) == 1u64 && complete[0] ==
+            sub && list.len(groups) == 1u64 && list.len(groups[0u64].rows) == count && list.len(
+            done) == 0u64,
         _ => false,
     }
 }
@@ -645,8 +713,12 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     set(mut db, t, 2u64, 0u64)
     let base = store.snapshot(db)
     let Mailbox(to: take to, from: take from, rounds: take rounds) = result.unwrap(mailbox(8u64))
-    let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) = channel.new(1u64)
-    let pub_job = Publish(placing: placing_at(code.describe(subs_place), 1048576u64), n_place: 1048576u64, staging: 1048576u64, h: arc.new(take h), read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(take base), from: take from, rounds: take rounds, ready: take ready_to)
+    let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
+        channel.new(1u64)
+    let pub_job = Publish(placing: placing_at(code.describe(subs_place), 1048576u64),
+        n_place: 1048576u64, staging: 1048576u64, h: arc.new(take h), read_handle: result.unwrap(
+        store.reader(db, 0u64)), base: RowsAt(take base), from: take from, rounds: take rounds,
+        ready: take ready_to)
     let publishing = task.spawn(tasks, bytes 8388608u64, take pub_job, publish)
     if let Ok(None) = channel.receive(ready_from) {} else {
         return false
@@ -654,7 +726,8 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let reg = result.unwrap(placed(code.describe(subs_place), 1048576u64))
     let config = wire_defaults(1048576u64)
-    let service: Service[WireSession[()]] = wire_service_seed(r, no_wire(), head, c, tasks, config, string.new())
+    let service: Service[WireSession[()]] = wire_service_seed(r, no_wire(), head, c, tasks, config,
+        string.new())
     let Service(context: take initial, ..) = take service
     let mut owner = take initial
     wire_law_open(mut owner, law_caller(1u64))
@@ -662,23 +735,28 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     let (events, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(5u64)
     let (told, who): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
-    result.unwrap(channel.send(to, PubIn(e: Joined(Join(to: take events, told: take told, mark: None, closed: Some(take closed), identity: None, fence: None, progress: None, taken: None, first: None, http_credit: None)))))
+    result.unwrap(channel.send(to, PubIn(e: Joined(Join(to: take events, told: take told,
+        mark: None, closed: Some(take closed), identity: None, fence: None, progress: None,
+        taken: None, first: None, http_credit: None)))))
     owner.joined = Some(result.unwrap(channel.receive(who)).who)
     owner.publisher = Some(channel.sender(to))
     if let Ok(WireEvent(e: JoinReady)) = channel.receive(inbox) {} else {
         return false
     }
-    wire_subscribed(mut owner, mut work, 10u32, SubscriptionInput(grants: None, room: None, key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
+    wire_subscribed(mut owner, mut work, 10u32, SubscriptionInput(grants: None, room: None,
+        key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
     wire_deliver_content(mut owner, mut work, inbox)
     let _ = transport_receive(mut owner, mut work)
     let sub = 8u32
-    wire_subscribed(mut owner, mut work, sub, SubscriptionInput(grants: None, room: None, key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
+    wire_subscribed(mut owner, mut work, sub, SubscriptionInput(grants: None, room: None,
+        key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
     wire_deliver_content(mut owner, mut work, inbox)
     // RUNNER-SPEC §3 "Subscription instances" requires strictly increasing
     // hirsel.4 sub ids: the replacement removes the old id and uses a fresh one.
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(sub), 0u64))
     wire_flush_subscriptions(mut owner, mut work)
-    wire_subscribed(mut owner, mut work, 9u32, SubscriptionInput(grants: None, room: None, key: query_key(code.describe(qf)), arg: no_arg(), caller: law_caller(1u64)))
+    wire_subscribed(mut owner, mut work, 9u32, SubscriptionInput(grants: None, room: None,
+        key: query_key(code.describe(qf)), arg: no_arg(), caller: law_caller(1u64)))
     let old_initial_discarded = match transport_receive(mut owner, mut work) {
         None => true,
         _ => false
@@ -689,11 +767,13 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     set(mut db, t, 2u64, 2u64)
     let snapshot = store.snapshot(db)
     let version = store.version(snapshot)
-    result.unwrap(channel.send(to, PubIn(e: Released(Release(version: Some(version), snapshot: Some(take snapshot), answers: list.new())))))
+    result.unwrap(channel.send(to, PubIn(e: Released(Release(version: Some(version), snapshot: Some(
+        take snapshot), answers: list.new())))))
     let stale = result.unwrap(channel.receive(inbox))
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(9u32), 0u64))
     wire_flush_subscriptions(mut owner, mut work)
-    wire_subscribed(mut owner, mut work, 11u32, SubscriptionInput(grants: None, room: None, key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
+    wire_subscribed(mut owner, mut work, 11u32, SubscriptionInput(grants: None, room: None,
+        key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
     if let WireEvent(e: FromRunner(take old_end)) = take stale {
         result.unwrap(wire_step(mut owner, mut work, WRunner(take old_end)))
     } else {
@@ -702,16 +782,19 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     wire_deliver_content(mut owner, mut work, inbox)
     let after_end = transport_receive(mut owner, mut work)
     let other_sub_kept = match take after_end {
-        Some(Batch(_, complete, groups, _)) => list.len(complete) == 0u64 && list.len(groups) == 1u64 && groups[0u64].sub == 10u32 && list.len(groups[0u64].rows) == 1u64,
+        Some(Batch(_, complete, groups, _)) => list.len(complete) == 0u64 && list.len(groups) ==
+            1u64 && groups[0u64].sub == 10u32 && list.len(groups[0u64].rows) == 1u64,
         _ => false,
     }
     let renewed = transport_receive(mut owner, mut work)
     let stale_end_discarded = other_sub_kept && wire_initial_count(renewed, 11u32, 2u64)
     // The old complete can still be in the owner inbox when a replacement arrives.
-    wire_subscribed(mut owner, mut work, 12u32, SubscriptionInput(grants: None, room: None, key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
+    wire_subscribed(mut owner, mut work, 12u32, SubscriptionInput(grants: None, room: None,
+        key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(12u32), 0u64))
     wire_flush_subscriptions(mut owner, mut work)
-    wire_subscribed(mut owner, mut work, 13u32, SubscriptionInput(grants: None, room: None, key: list.new(), arg: no_arg(), caller: law_caller(1u64)))
+    wire_subscribed(mut owner, mut work, 13u32, SubscriptionInput(grants: None, room: None,
+        key: list.new(), arg: no_arg(), caller: law_caller(1u64)))
     wire_deliver_content(mut owner, mut work, inbox)
     wire_deliver_content(mut owner, mut work, inbox)
     let stale_complete_discarded = match transport_receive(mut owner, mut work) {
@@ -723,11 +806,13 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     let _ = take closing
     let _ = take requests
     result.unwrap(store.close(take db))
-    old_initial_discarded && replacement_published && stale_end_discarded && stale_complete_discarded
+    old_initial_discarded && replacement_published && stale_end_discarded &&
+        stale_complete_discarded
 }
 
 @test
-fn test_wire_replacement_generation(tasks: Tasks, clock: Clock, random: Random) -> Result[(), ()] waits {
+fn test_wire_replacement_generation(tasks: Tasks, clock: Clock, random: Random) -> Result[(),
+    ()] waits {
     if law_wire_replacement_generation(tasks, clock, random) {
         Ok(())
     } else {
@@ -740,7 +825,8 @@ fn test_wire_replacement_generation(tasks: Tasks, clock: Clock, random: Random) 
 pub fn law_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random) -> bool waits {
     let mut label = string.with_capacity(32)
     let dir = result.unwrap(host.mkdtemp(d, mut label))
-    let disk = result.unwrap(store.open(tasks, dir, clock, random, result.unwrap(store.sized(Directory, 2147483648u64))))
+    let disk = result.unwrap(store.open(tasks, dir, clock, random, result.unwrap(store.sized(
+        Directory, 2147483648u64))))
     let mut rig = w3c_rig_on(take disk, tasks, clock, random)
     let caller = store.Caller(issuer: 1u8, subject: list.new())
     let stream = store.StreamId(t: host.wall_ms(clock), n: 51u64)
@@ -772,7 +858,8 @@ pub fn law_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random)
         _ => false
     }
     let after = store.snapshot(rig.head.db)
-    let published = store.version(after) == before + 1u64 && result.unwrap(store.get(result.unwrap(store.reader(rig.head.db, 0u64)), after, rig.head.h.data, 0u64)) == Some(7u32)
+    let published = store.version(after) == before + 1u64 && result.unwrap(store.get(result.unwrap(
+        store.reader(rig.head.db, 0u64)), after, rig.head.h.data, 0u64)) == Some(7u32)
     if poisoned {
         store.allow_unverified_teardown(mut rig.head.db)
     }
@@ -783,7 +870,8 @@ pub fn law_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random)
 }
 
 @test
-fn test_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random) -> Result[(), ()] waits {
+fn test_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random) -> Result[(),
+    ()] waits {
     if law_after_publication(d, tasks, clock, random) {
         Ok(())
     } else {
@@ -797,7 +885,8 @@ fn test_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random) ->
 pub fn law_dropped_keeps_outcomes(tasks: Tasks, c: Clock, r: Random) -> bool {
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let reg = result.unwrap(placed(code.describe(subs_place), 1048576u64))
-    let service: Service[WireSession[()]] = wire_service_seed(r, no_wire(), head, c, tasks, wire_defaults(1048576u64), string.new())
+    let service: Service[WireSession[()]] = wire_service_seed(r, no_wire(), head, c, tasks,
+        wire_defaults(1048576u64), string.new())
     let Service(context: take initial, ..) = take service
     let mut owner = take initial
     let mut work = wire_work()
@@ -806,8 +895,10 @@ pub fn law_dropped_keeps_outcomes(tasks: Tasks, c: Clock, r: Random) -> bool {
         let mut complete: List[u32] = list.new()
         list.push(mut complete, 1u32)
         let mut done: List[Done] = list.new()
-        list.push(mut done, Done(stream: store.StreamId(t: 0u64, n: 3u64), p: p, outcome: Refused(NoEntry)))
-        wire_queue_checked(mut work.output, Batch(4u64, take complete, list.new(), take done), list.new(), list.new(), Some(4u64))
+        list.push(mut done, Done(stream: store.StreamId(t: 0u64, n: 3u64), p: p, outcome: Refused(
+            NoEntry)))
+        wire_queue_checked(mut work.output, Batch(4u64, take complete, list.new(), take done),
+            list.new(), list.new(), Some(4u64))
         let taken = match result.unwrap(wire_take_output(owner, mut work)) {
             Some(Batch(_, _, _, _)) => true,
             _ => false,
@@ -817,7 +908,8 @@ pub fn law_dropped_keeps_outcomes(tasks: Tasks, c: Clock, r: Random) -> bool {
             Error(_) => false,
         }
         let reset = match result.unwrap(wire_take_output(owner, mut work)) {
-            Some(Reset(_, ds)) => list.len(ds) == 1u64 && ds[0].stream == store.StreamId(t: 0u64, n: 3u64) && ds[0].p == p,
+            Some(Reset(_, ds)) => list.len(ds) == 1u64 && ds[0].stream == store.StreamId(t: 0u64,
+                n: 3u64) && ds[0].p == p,
             _ => false,
         }
         wire_sent(mut owner, mut work)
@@ -846,7 +938,8 @@ fn keep_answers(mut waiting: List[Replies], take answers: List[CallAnswer]) {
 
 // Forward the first call to the real head and withhold its publisher reply so the
 // session still owes an outcome when the fixture sends the conflicting call.
-pub fn hold_session_mismatch_reply(take seed: (Sender[HeadInput], Receiver[HeadInput], Sender[()])) waits {
+pub fn hold_session_mismatch_reply(take seed: (Sender[HeadInput], Receiver[HeadInput], Sender[
+    ()])) waits {
     let (take head, take from, take ready) = take seed
     let mut first = loop {
         let next = result.unwrap(channel.receive(from))
@@ -858,7 +951,8 @@ pub fn hold_session_mismatch_reply(take seed: (Sender[HeadInput], Receiver[HeadI
     let (answer, received): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     first.reply_to = WireReply(take answer)
     result.unwrap(channel.send(head, RunRequest(Req(e: Requested(take first)))))
-    let WireEvent(e: FromRunner(Notice(e: Updated(reply)))) = result.unwrap(channel.receive(received)) else {
+    let WireEvent(e: FromRunner(Notice(e: Updated(reply)))) = result.unwrap(channel.receive(
+        received)) else {
         fail("session_mismatch: the publisher did not answer the first call")
     }
     if reply.version != 3u64 || list.len(reply.outcomes) != 1u64 {

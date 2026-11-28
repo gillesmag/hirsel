@@ -1,5 +1,9 @@
 // Native Bucket Store and std.object qualification fixture for Law N2.
-type BucketChaosRead: send + codec { op: u64, left: u64, right: u64 }
+type BucketChaosRead: send + codec {
+    op: u64,
+    left: u64,
+    right: u64
+}
 
 type BucketChaosTx {
     data: Table[u64, u64],
@@ -44,18 +48,33 @@ fn bucket_adopt_auth(r: Random) -> ClaimAuth {
     ClaimAuth(expect: None, attempt: take attempt, class: Adopt)
 }
 
-pub fn chaos_bucket_main(n: Net, c: Clock, r: Random, tasks: Tasks, root: Secret, argv: Args, input: Stdin, out: Stdout) -> Result[(), Exit] waits {
-    let Some(mode) = args.get(argv, 0) else { return Error(Exit(status: 2)) }
-    let Some(endpoint) = args.get(argv, 1) else { return Error(Exit(status: 2)) }
-    let Some(region_name) = args.get(argv, 2) else { return Error(Exit(status: 2)) }
-    let Some(bucket_name) = args.get(argv, 3) else { return Error(Exit(status: 2)) }
-    let Some(prefix) = args.get(argv, 4) else { return Error(Exit(status: 2)) }
-    let Some(access_id) = args.get(argv, 5) else { return Error(Exit(status: 2)) }
-    let cfg = std.object.Bucket(endpoint: string.from(endpoint), aws_region: string.from(region_name), bucket: string.from(bucket_name), prefix: string.from(prefix), style: Path)
+pub fn chaos_bucket_main(n: Net, c: Clock, r: Random, tasks: Tasks, root: Secret, argv: Args,
+    input: Stdin, out: Stdout) -> Result[(), Exit] waits {
+    let Some(mode) = args.get(argv, 0) else {
+        return Error(Exit(status: 2))
+    }
+    let Some(endpoint) = args.get(argv, 1) else {
+        return Error(Exit(status: 2))
+    }
+    let Some(region_name) = args.get(argv, 2) else {
+        return Error(Exit(status: 2))
+    }
+    let Some(bucket_name) = args.get(argv, 3) else {
+        return Error(Exit(status: 2))
+    }
+    let Some(prefix) = args.get(argv, 4) else {
+        return Error(Exit(status: 2))
+    }
+    let Some(access_id) = args.get(argv, 5) else {
+        return Error(Exit(status: 2))
+    }
+    let cfg = std.object.Bucket(endpoint: string.from(endpoint), aws_region: string.from(
+        region_name), bucket: string.from(bucket_name), prefix: string.from(prefix), style: Path)
     let creds = std.cred.from_secret(string.from(access_id), secret.share(root), string.new())
     let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(c), 12000)
-    let mut client = match std.object.start(n, tasks, take cfg, take creds, None, System, c, r, lanes, deadline) {
+    let mut client = match std.object.start(n, tasks, take cfg, take creds, None, System, c, r,
+        lanes, deadline) {
         Ok(take opened) => take opened,
         Error(_) => {
             let _ = stdout.write(out, "START_ERR\n")
@@ -63,7 +82,9 @@ pub fn chaos_bucket_main(n: Net, c: Clock, r: Random, tasks: Tasks, root: Secret
         },
     }
     if mode == "multipart" {
-        let Some(key) = args.get(argv, 6) else { return Error(Exit(status: 2)) }
+        let Some(key) = args.get(argv, 6) else {
+            return Error(Exit(status: 2))
+        }
         let mp_deadline = std.clock.deadline_after_ms(host.mono_ns(c), 12000)
         let mut up = match std.object.upload(mut client, string.from(key), Overwrite, mp_deadline) {
             Ok(take u) => take u,
@@ -97,7 +118,8 @@ pub fn chaos_bucket_main(n: Net, c: Clock, r: Random, tasks: Tasks, root: Secret
             },
         }
     }
-    let mut o = result.unwrap(sized(Bucket(std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)), 2147483648u64))
+    let mut o = result.unwrap(sized(Bucket(std.object.LaneConfig(requested_lanes: 1,
+        lane_bytes: 1048576)), 2147483648u64))
     o.create = mode == "init"
     o.claim_auth = Some(bucket_adopt_auth(r))
     let authority = object_authority(take client, "bucket", 6000u64)
@@ -105,23 +127,45 @@ pub fn chaos_bucket_main(n: Net, c: Clock, r: Random, tasks: Tasks, root: Secret
         Ok(take opened) => take opened,
         Error(Refusal(error: take err, ..)) => {
             match take err {
-                Remote(Fatal(Net(_))) => { let _ = stdout.write(out, "OPEN_ERR RemoteFatalNet\n") },
-                Remote(Fatal(Http(_))) => { let _ = stdout.write(out, "OPEN_ERR RemoteFatalHttp\n") },
-                Remote(Fatal(Status(code, _))) => {
-                    bucket_chaos_row(out, "OPEN_ERR_STATUS", 1, [int.widen(code), 0, 0, 0])
+                Remote(Fatal(Net(_))) => {
+                    let _ = stdout.write(out, "OPEN_ERR RemoteFatalNet\n")
                 },
-                Remote(Retriable(Net(_))) => { let _ = stdout.write(out, "OPEN_ERR RemoteRetriableNet\n") },
-                Remote(Retriable(_)) => { let _ = stdout.write(out, "OPEN_ERR RemoteRetriable\n") },
-                Remote(Uncertain(_)) => { let _ = stdout.write(out, "OPEN_ERR RemoteUncertain\n") },
-                Remote(_) => { let _ = stdout.write(out, "OPEN_ERR RemoteOther\n") },
-                Endpoint(_) => { let _ = stdout.write(out, "OPEN_ERR Endpoint\n") },
-                Corrupt(_) => { let _ = stdout.write(out, "OPEN_ERR Corrupt\n") },
-                _ => { let _ = stdout.write(out, "OPEN_ERR Other\n") },
+                Remote(Fatal(Http(_))) => {
+                    let _ = stdout.write(out, "OPEN_ERR RemoteFatalHttp\n")
+                },
+                Remote(Fatal(Status(code, _))) => {
+                    bucket_chaos_row(out, "OPEN_ERR_STATUS", 1,[int.widen(code), 0, 0, 0])
+                },
+                Remote(Retriable(Net(_))) => {
+                    let _ = stdout.write(out, "OPEN_ERR RemoteRetriableNet\n")
+                },
+                Remote(Retriable(_)) => {
+                    let _ = stdout.write(out, "OPEN_ERR RemoteRetriable\n")
+                },
+                Remote(Uncertain(_)) => {
+                    let _ = stdout.write(out, "OPEN_ERR RemoteUncertain\n")
+                },
+                Remote(_) => {
+                    let _ = stdout.write(out, "OPEN_ERR RemoteOther\n")
+                },
+                Endpoint(_) => {
+                    let _ = stdout.write(out, "OPEN_ERR Endpoint\n")
+                },
+                Corrupt(_) => {
+                    let _ = stdout.write(out, "OPEN_ERR Corrupt\n")
+                },
+                _ => {
+                    let _ = stdout.write(out, "OPEN_ERR Other\n")
+                },
             }
             return Error(Exit(status: 4))
         },
     }
-    let mut decl = result.unwrap(declare(db, if mode == "init" { Migrate } else { Open }))
+    let mut decl = result.unwrap(declare(db, if mode == "init" {
+        Migrate
+    } else {
+        Open
+    }))
     let td = result.unwrap(declare_table(mut decl, "data", std.codec.key_u64(), std.codec.of_u64()))
     let data = result.unwrap(finish(mut decl, take td))
     let rec_codec: std.codec.Codec[BucketChaosRead] = std.codec.of()
@@ -130,25 +174,27 @@ pub fn chaos_bucket_main(n: Net, c: Clock, r: Random, tasks: Tasks, root: Secret
     if mode == "init" {
         let sealed = result.unwrap(seal(mut db, take decl))
         result.unwrap(durable(mut db, sealed))
-        bucket_chaos_row(out, "BASE", 1, [snapshot(db).head, 0, 0, 0])
+        bucket_chaos_row(out, "BASE", 1,[snapshot(db).head, 0, 0, 0])
     } else if mode == "dump" {
         let snap = snapshot(db)
         let rd = result.unwrap(reader(db, 0))
         let mut tx_rows = result.unwrap(scan(rd, snap, ledger, Unbounded, Unbounded))
         while let Some((v, rec)) = result.unwrap(next(rd, mut tx_rows)) {
-            bucket_chaos_row(out, "TX", 4, [v, rec.op, rec.left, rec.right])
+            bucket_chaos_row(out, "TX", 4,[v, rec.op, rec.left, rec.right])
         }
         let mut rows = result.unwrap(scan(rd, snap, data, Unbounded, Unbounded))
         while let Some((k, val)) = result.unwrap(next(rd, mut rows)) {
-            bucket_chaos_row(out, "KEY", 2, [k, val, 0, 0])
+            bucket_chaos_row(out, "KEY", 2,[k, val, 0, 0])
         }
-        bucket_chaos_row(out, "HEAD", 1, [snap.head, 0, 0, 0])
+        bucket_chaos_row(out, "HEAD", 1,[snap.head, 0, 0, 0])
     } else if mode == "serve" {
         result.unwrap(stdout.write(out, "READY\n"))
         let mut buf: Bytes = list.with_capacity(1)
         loop {
             list.clear(mut buf)
-            if result.unwrap(stdin.read(input, mut buf, Never)) == 0 { break }
+            if result.unwrap(stdin.read(input, mut buf, Never)) == 0 {
+                break
+            }
             let op: u64 = int.widen(buf[0])
             if op == 0 {
                 match checkpoint(mut db) {
@@ -166,10 +212,12 @@ pub fn chaos_bucket_main(n: Net, c: Clock, r: Random, tasks: Tasks, root: Secret
                 }
             } else {
                 let next_v = snapshot(db).head + 1
-                let job = BucketChaosTx(data: clone(data), ledger: clone(ledger), version: next_v, op)
+                let job = BucketChaosTx(data: clone(data), ledger: clone(ledger), version: next_v,
+                    op)
                 match run(mut db, None, copy_env(job), bucket_chaos_body) {
                     Ok(Committed(done)) => match durable(mut db, done.ticket) {
-                        Ok(()) => bucket_chaos_row(out, "ACK", 4, [snapshot(db).head, op, done.value.left, done.value.right]),
+                        Ok(()) => bucket_chaos_row(out, "ACK", 4,[snapshot(db).head, op,
+                            done.value.left, done.value.right]),
                         Error(_) => {
                             let _ = stdout.write(out, "ERR durable\n")
                             return Error(Exit(status: 5))
@@ -182,7 +230,9 @@ pub fn chaos_bucket_main(n: Net, c: Clock, r: Random, tasks: Tasks, root: Secret
                 }
             }
         }
-    } else { return Error(Exit(status: 2)) }
+    } else {
+        return Error(Exit(status: 2))
+    }
     let _ = close(take db)
     Ok(())
 }

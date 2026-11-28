@@ -82,7 +82,8 @@ fn spare(out: EventBuf) -> u64 {
     list.capacity(out.data) - list.len(out.data)
 }
 
-pub fn event(mut out: EventBuf, name: Option[String], id: Option[String], data: Bytes) -> Result[(), SseError] {
+pub fn event(mut out: EventBuf, name: Option[String], id: Option[String], data: Bytes) -> Result[(),
+    SseError] {
     let mut size = int.saturating_add(size_for_lines(data, 6), 1)
     if let Some(value) = name {
         if !valid_field(value, false) {
@@ -156,7 +157,9 @@ pub opaque type Decoder: send {
 
 /// Grows its buffers as input arrives, up to `max_bytes` of content per buffer.
 pub fn decoder(max_bytes: u64) -> Decoder {
-    Decoder(max_bytes, line: list.new(), data: list.new(), name: list.new(), pending_id: list.new(), last_id: list.new(), id_changed: false, retry: None, first_line: true, skip_lf: false, stopped: false)
+    Decoder(max_bytes, line: list.new(), data: list.new(), name: list.new(), pending_id: list.new(),
+        last_id: list.new(), id_changed: false, retry: None, first_line: true, skip_lf: false,
+        stopped: false)
 }
 
 pub fn last_event_id(d: Decoder) -> View[Bytes] in d {
@@ -215,7 +218,8 @@ fn retry_digits(value: Bytes) -> Result[Option[u64], SseError] {
     }
 }
 
-fn dispatch[E](mut d: Decoder, on_event: scoped fn(Bytes, Bytes, Bytes) -> FeedControl[E]) -> FeedControl[E] {
+fn dispatch[E](mut d: Decoder, on_event: scoped fn(Bytes, Bytes, Bytes) -> FeedControl[E]) ->
+    FeedControl[E] {
     if d.id_changed {
         let next = replace(mut d.pending_id, list.new())
         d.pending_id = replace(mut d.last_id, take next)
@@ -239,7 +243,8 @@ fn dispatch[E](mut d: Decoder, on_event: scoped fn(Bytes, Bytes, Bytes) -> FeedC
 }
 
 // WHATWG HTML, "Interpreting an event stream". Field names are case-sensitive.
-fn decode_line[E](mut d: Decoder, on_event: scoped fn(Bytes, Bytes, Bytes) -> FeedControl[E]) -> Result[FeedControl[E], SseError] {
+fn decode_line[E](mut d: Decoder, on_event: scoped fn(Bytes, Bytes, Bytes) -> FeedControl[E]) ->
+    Result[FeedControl[E], SseError] {
     let end = list.len(d.line)
     let mut start: u64 = 0
     if d.first_line {
@@ -270,7 +275,8 @@ fn decode_line[E](mut d: Decoder, on_event: scoped fn(Bytes, Bytes, Bytes) -> Fe
     } else if name == string.as_bytes("event") {
         list.clear(mut d.name)
         append_utf8(mut d.name, value, d.max_bytes)?
-    } else if name == string.as_bytes("id") && list.find_byte(value, 0, list.len(value), 0) == None {
+    } else if name == string.as_bytes("id") && list.find_byte(value, 0, list.len(value), 0) ==
+        None {
         list.clear(mut d.pending_id)
         append_utf8(mut d.pending_id, value, d.max_bytes)?
         d.id_changed = true
@@ -284,7 +290,8 @@ fn decode_line[E](mut d: Decoder, on_event: scoped fn(Bytes, Bytes, Bytes) -> Fe
 
 /// Emits complete events until input ends or on_event returns Stop or Fail.
 /// Every outcome reports the number of bytes consumed from input.
-pub fn feed[E](mut d: Decoder, input: Bytes, on_event: scoped fn(Bytes, Bytes, Bytes) -> FeedControl[E]) -> Result[FeedProgress, FeedError[E]] {
+pub fn feed[E](mut d: Decoder, input: Bytes, on_event: scoped fn(Bytes, Bytes, Bytes) ->
+    FeedControl[E]) -> Result[FeedProgress, FeedError[E]] {
     if d.stopped {
         return Error(Decode(TooLarge, 0))
     }
@@ -362,7 +369,8 @@ pub fn head_defaults(fields: List[(Bytes, Bytes)]) -> HeadDefaults {
             accel_buffering = true
         }
     }
-    HeadDefaults(event_stream: sse, cache_control_default: sse && !cache_control, accel_buffering_default: sse && !accel_buffering)
+    HeadDefaults(event_stream: sse, cache_control_default: sse && !cache_control,
+        accel_buffering_default: sse && !accel_buffering)
 }
 
 fn event_stream(value: Bytes) -> bool {

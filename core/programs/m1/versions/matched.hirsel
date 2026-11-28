@@ -47,7 +47,8 @@ fn release(mut s: Store, root: Option[u32]) {
     }
 }
 
-fn node(mut s: Store, key: u32, value: u64, left: Option[u32], right: Option[u32]) -> Result[Option[u32], m1.support.Error] {
+fn node(mut s: Store, key: u32, value: u64, left: Option[u32], right: Option[u32]) -> Result[Option[
+    u32], m1.support.Error] {
     let n = Node(key, value, left, right, refs: 1)
     let h: u32 = if let Some(i) = s.free {
         let next = match s.slots[int.widen(i)] {
@@ -82,7 +83,8 @@ fn build(mut s: Store, lo: u32, hi: u32) -> Result[Option[u32], m1.support.Error
     node(mut s, k, int.widen(k), left, right)
 }
 
-fn draft(mut s: Store, root: Option[u32], key: u32, value: u64, mut count: u64, variant: String) -> Result[Option[u32], m1.support.Error] {
+fn draft(mut s: Store, root: Option[u32], key: u32, value: u64, mut count: u64, variant: String) ->
+    Result[Option[u32], m1.support.Error] {
     let n = read(s, option.unwrap(root))
     let (left, right) = if key < n.key {
         let left = draft(mut s, n.left, key, value, mut count, variant)?
@@ -129,7 +131,8 @@ fn sum(s: Store, root: Option[u32], count: u32) -> u64 {
     total
 }
 
-fn updates(input: String, start: u64, n: u32, variant: String, mut s: Store, mut current: Option[u32], mut completed: u64) -> Result[(), m1.support.Error] {
+fn updates(input: String, start: u64, n: u32, variant: String, mut s: Store, mut current: Option[
+    u32], mut completed: u64) -> Result[(), m1.support.Error] {
     let mut at = start
     while at < string.byte_len(input) {
         let row = m1.support.line(input, mut at)
@@ -159,7 +162,8 @@ fn program(out: Stdout, d: Dir, argv: Args) -> Result[(), m1.support.Error] wait
     let mut current = build(mut s, 0, n)?
     let pin = retain(mut s, current)
     let mut completed: u64 = 0
-    let outcome = updates(input, at, n, m1.support.case_variant(argv), mut s, mut current, mut completed)
+    let outcome = updates(input, at, n, m1.support.case_variant(argv), mut s, mut current,
+        mut completed)
     let mut rendered = m1.support.name("updates=", completed, " pinned=")
     string.push_u64(mut rendered, sum(s, pin, n))
     string.push(mut rendered, " current=")

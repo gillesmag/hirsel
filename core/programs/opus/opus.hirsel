@@ -28,10 +28,12 @@ pub opaque resource type Decoder: send {
 }
 
 fn valid_config(rate: i32, channels: u32) -> bool {
-    (channels == 1 || channels == 2) && (rate == 8000 || rate == 12000 || rate == 16000 || rate == 24000 || rate == 48000)
+    (channels == 1 || channels == 2) && (rate == 8000 || rate == 12000 || rate == 16000 || rate ==
+        24000 || rate == 48000)
 }
 
-pub fn encoder(f: Foreign[Opus], rate: i32, channels: u32, application: Application) -> Result[Encoder, OpusError] {
+pub fn encoder(f: Foreign[Opus], rate: i32, channels: u32, application: Application) -> Result[
+    Encoder, OpusError] {
     if !valid_config(rate, channels) {
         return Error(OpusError(code: -1))
     }
@@ -94,7 +96,8 @@ pub fn encode(mut e: Encoder, pcm: Bytes, mut packet: Bytes) -> Result[u32, Opus
 /// Decodes into an initialized interleaved signed 16-bit little-endian PCM buffer.
 /// Frames and the return value count samples per channel. For an empty packet
 /// (loss concealment) or FEC, frames must be the missing packet's duration.
-pub fn decode(mut d: Decoder, packet: Bytes, frames: u32, fec: bool, mut pcm: Bytes) -> Result[u32, OpusError] {
+pub fn decode(mut d: Decoder, packet: Bytes, frames: u32, fec: bool, mut pcm: Bytes) -> Result[u32,
+    OpusError] {
     count(native.decode(d.f, d.p, d.channels, packet, frames, if fec {
         1
     } else {

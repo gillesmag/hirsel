@@ -15,7 +15,8 @@ fn park_law_old(mut d: store.Declare) -> Result[(triggers.Tables, park.Tables[u6
     Ok((take pending, take tables))
 }
 
-fn park_law_v2(id: park.ParkId, value: u64) -> Result[Option[(park.ParkId, ParkLawState)], Capacity] {
+fn park_law_v2(id: park.ParkId, value: u64) -> Result[Option[(park.ParkId, ParkLawState)],
+    Capacity] {
     Ok(Some((id, ParkLawState(value: value, label: "v2"))))
 }
 
@@ -23,17 +24,21 @@ fn park_law_v2(id: park.ParkId, value: u64) -> Result[Option[(park.ParkId, ParkL
 fn park_law_upgrade(mut m: store.Migration) -> Result[(), store.Error] {
     let old_codec: std.codec.Codec[u64] = std.codec.of()
     let next_codec: std.codec.Codec[ParkLawState] = std.codec.of()
-    store.migrate_table(mut m, "park-law.state", park.key(), old_codec, "park-law.state", park.key(), next_codec, park_law_v2)
+    store.migrate_table(mut m, "park-law.state", park.key(), old_codec, "park-law.state",
+        park.key(), next_codec, park_law_v2)
 }
 
 fn park_law_schema(mut d: store.Declare) -> Result[ParkLawHandles, store.Error] {
     let pending = triggers.declare_tables(mut d)?
-    let parks: park.Tables[ParkLawState] = park.declare_tables(mut d, "park-law.state", clone(pending))?
+    let parks: park.Tables[ParkLawState] = park.declare_tables(mut d, "park-law.state", clone(
+        pending))?
     let seen = store.declare_table(mut d, "park-law.seen", park.key(), std.codec.of_u64())?
-    Ok(ParkLawHandles(parks: take parks, triggers: take pending, seen: store.finish(mut d, take seen)?))
+    Ok(ParkLawHandles(parks: take parks, triggers: take pending, seen: store.finish(mut d,
+        take seen)?))
 }
 
-fn park_law_wake(mut tx: store.Tx, h: ParkLawHandles, _who: Caller, take id: park.ParkId) -> Result[(), u64] {
+fn park_law_wake(mut tx: store.Tx, h: ParkLawHandles, _who: Caller, take id: park.ParkId) -> Result[
+    (), u64] {
     let Some(take arrived) = park.take_wake(mut tx, h.parks, id) ?=> |_| 1u64 else {
         return Ok(())
     }
@@ -65,11 +70,13 @@ fn park_law_places(mut reg: Registry[(), ParkLawHandles]) -> Result[(), Register
     transact(mut reg, code.describe(park_law_wake), 131072u64, DEFAULT_STEPS)
 }
 
-fn park_law_grants(_seed: (), _handles: ParkLawHandles, _ctx: TriggerContext) -> Result[(), Capacity] {
+fn park_law_grants(_seed: (), _handles: ParkLawHandles, _ctx: TriggerContext) -> Result[(),
+    Capacity] {
     Ok(())
 }
 
-fn park_law_commit[R, E](mut db: store.Db, take run: Result[store.Outcome[R, E], store.Error]) -> R waits {
+fn park_law_commit[R, E](mut db: store.Db, take run: Result[store.Outcome[R, E], store.Error]) ->
+    R waits {
     match take run {
         Ok(Committed(store.Done(value: take answer, ticket: ticket, ..))) => {
             result.unwrap(store.durable(mut db, ticket))
@@ -84,41 +91,53 @@ fn promise_resumes_once(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     let dir = triggers.law_directory(d)
     let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let (_, take before) = result.unwrap(store.bind_declaration(mut db, Migrate, park_law_old))
-    let wake: triggers.Entry[park.ParkId] = result.unwrap(triggers.transact(code.describe(park_law_wake)))
+    let wake: triggers.Entry[park.ParkId] = result.unwrap(triggers.transact(code.describe(
+        park_law_wake)))
     let mut entries = triggers.empty_entries()
     result.unwrap(triggers.allow(mut entries, wake))
     let initial = (store.copy_env(before), store.copy_env(entries), store.copy_env(wake))
-    let asked = store.run(mut db, None, initial, fn(mut tx, env) -> Result[(park.ParkId, park.ParkId), park.Error] {
+    let asked = store.run(mut db, None, initial, fn(mut tx, env) -> Result[(park.ParkId,
+        park.ParkId), park.Error] {
         let parked = park.until(mut tx, env.0, env.1, env.2, 41u64, 0u64)?
         let promise = park.create(mut tx, env.0, env.1, env.2, 42u64, Some(0u64))?
         if let Recorded = park.complete(mut tx, env.0, env.1, promise, clone(b"ready"))? {} else {
             fail("promise law: completion lost")
         }
-        if let AlreadyComplete = park.complete(mut tx, env.0, env.1, promise, clone(b"other"))? {} else {
+        if let AlreadyComplete = park.complete(mut tx, env.0, env.1, promise, clone(
+            b"other"))? {} else {
             fail("promise law: completion repeated")
         }
         Ok((parked, park.park_id(promise)))
     })
     let (parked, promise) = park_law_commit(mut db, take asked)
-    let mut upgrade = result.unwrap(store.declare_migration(db, tasks, code.describe(park_law_upgrade)))
+    let mut upgrade = result.unwrap(store.declare_migration(db, tasks, code.describe(
+        park_law_upgrade)))
     let _ = result.unwrap(park_law_schema(mut upgrade))
     let migrated = result.unwrap(store.seal(mut db, take upgrade))
     result.unwrap(store.durable(mut db, migrated))
     result.unwrap(store.close(take db))
     let mut reopened = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let h = result.unwrap(store.bind_declaration(mut reopened, Migrate, park_law_schema))
-    let ran = store.run(mut reopened, None, (store.copy_env(h.triggers), store.copy_env(entries), store.copy_env(wake), parked), fn(mut tx, env) -> Result[triggers.Id, triggers.Error] {
+    let ran = store.run(mut reopened, None, (store.copy_env(h.triggers), store.copy_env(entries),
+        store.copy_env(wake), parked), fn(mut tx, env) -> Result[triggers.Id, triggers.Error] {
         triggers.write(mut tx, env.0, env.1, env.2, env.3, AfterCommit)
     })
     let _ = park_law_commit(mut reopened, take ran)
     let config = TriggerConfig(entries: take entries, author: law_caller(0u64))
-    let given: Grants[(), ParkLawHandles, ()] = Grants(attempt: Some(Mint(seed: (), mint: park_law_grants, mint_bytes: 65536u64, mint_steps: DEFAULT_STEPS)), call: None, claim: None, bind: None)
+    let given: Grants[(), ParkLawHandles, ()] = Grants(attempt: Some(Mint(seed: (),
+        mint: park_law_grants, mint_bytes: 65536u64, mint_steps: DEFAULT_STEPS)), call: None,
+        claim: None, bind: None)
     let running = start_grants(tasks, h, grant_start(take given))
     let (notify, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
-    let drive = result.unwrap(make_trigger_drive(clone(h.triggers), c, tasks, take notify, clone(b"v2"), take config, grant_attempts_of(running)))
+    let drive = result.unwrap(make_trigger_drive(clone(h.triggers), c, tasks, take notify, clone(
+        b"v2"), take config, grant_attempts_of(running)))
     let reg = result.unwrap(placed(code.describe(park_law_places), 1048576u64))
     let (to, from): (Sender[PubIn], Receiver[PubIn]) = channel.new(16u64)
-    let mut head = Head(db: take reopened, publish_images: true, anonymous: anonymous_streams(), r: take reg, replay_identity: list.new(), h: arc.new(take h), out: take to, busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: Some(take drive), parked: list.new(), recovery: None, upkeep: upkeep())
+    let mut head = Head(db: take reopened, publish_images: true, anonymous: anonymous_streams(),
+        r: take reg, replay_identity: list.new(), h: arc.new(take h), out: take to, busy: map.new(),
+        waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false,
+        minted: 0u64, cut: false, trigger_drive: Some(take drive), parked: list.new(),
+        recovery: None, upkeep: upkeep())
     for _ in 0u64 .. 4u64 {
         if !result.unwrap(advance_triggers(mut head)) {
             return Error(())

@@ -1,4 +1,5 @@
-pub fn history_retain(previous: history.HistoryMark, prior: pages.HistoryRef, current_seq: u64, retain: u8) -> Result[history.HistoryRetention, types.Failure] {
+pub fn history_retain(previous: history.HistoryMark, prior: pages.HistoryRef, current_seq: u64,
+    retain: u8) -> Result[history.HistoryRetention, types.Failure] {
     if retain == 0 {
         return Error(Missing("retain"))
     }
@@ -103,13 +104,15 @@ pub fn history_dead_upload(pass: ReclaimPass, key: String) -> bool {
     let Some(name) = history_parse_name(key) else {
         return false
     }
-    name.kind == b'p' && name.epoch < pass.epoch && !map.contains(pass.live, key) && !map.contains(pass.leased, key)
+    name.kind == b'p' && name.epoch < pass.epoch && !map.contains(pass.live, key) && !map.contains(
+        pass.leased, key)
 }
 
 // Keep the immutable pack maps without retaining an inventory lease ourselves.
 pub type ReadPackMaps: send = List[std.omap.OMap[u64, pages.TieredPagerPack]]
 
-pub fn reclaim_read_packs(held: List[Arc[pages.TieredReadInventory]], scrubs: List[Arc[manifest.ScrubLease]]) -> Result[ReadPackMaps, types.Failure] {
+pub fn reclaim_read_packs(held: List[Arc[pages.TieredReadInventory]], scrubs: List[Arc[
+    manifest.ScrubLease]]) -> Result[ReadPackMaps, types.Failure] {
     let mut maps: ReadPackMaps = list.new()
     types.capacity(list.try_reserve(mut maps, list.len(held) + list.len(scrubs)))?
     for tour in scrubs {
@@ -129,14 +132,17 @@ pub type ObjectReclaimCapture: send {
     read_packs: ReadPackMaps
 }
 
-pub fn live_reclaim_name(mut live_bytes: Map[String, ()], lead: String, item: pages.HistoryRef) -> Result[(), types.Failure] {
+pub fn live_reclaim_name(mut live_bytes: Map[String, ()], lead: String, item: pages.HistoryRef) ->
+    Result[(), types.Failure] {
     let name = history.history_key(lead, item)
     types.capacity(map.try_reserve(mut live_bytes, 1))?
     map.insert(mut live_bytes, take name, ())
     Ok(())
 }
 
-fn live_reclaim_checkpoint(mut client: std.object.Client, captured: history.HistoryHead, reference: pages.HistoryRef, mark: history.HistoryMark, raw: Bytes, mut live_bytes: Map[String, ()], deadline: u64) -> Result[(), types.Failure] waits {
+fn live_reclaim_checkpoint(mut client: std.object.Client, captured: history.HistoryHead,
+    reference: pages.HistoryRef, mark: history.HistoryMark, raw: Bytes, mut live_bytes: Map[String,
+    ()], deadline: u64) -> Result[(), types.Failure] waits {
     let mut at = captured
     at.checkpoint = reference
     let located = history.history_locator(mut client, at, mark, raw, deadline)?
@@ -150,7 +156,9 @@ fn live_reclaim_checkpoint(mut client: std.object.Client, captured: history.Hist
     Ok(())
 }
 
-fn reclaim_chain(mut client: std.object.Client, fixed: ObjectReclaimCapture, mark: history.HistoryMark, deadline: u64) -> Result[(u64, List[history.HistoryLink]), types.Failure] waits {
+fn reclaim_chain(mut client: std.object.Client, fixed: ObjectReclaimCapture,
+    mark: history.HistoryMark, deadline: u64) -> Result[(u64, List[history.HistoryLink]),
+    types.Failure] waits {
     let at = fixed.head
     if at.floor <= fixed.recovered.seq {
         let chain = history.history_suffix(mut client, at, fixed.recovered, deadline)?
@@ -162,9 +170,11 @@ fn reclaim_chain(mut client: std.object.Client, fixed: ObjectReclaimCapture, mar
         mark.retained[0]
     }
     let suffix = history.history_suffix(mut client, at, first, deadline)?
-    let chain = manifest.disk_allocation(scoped fn() -> Result[List[history.HistoryLink], types.Failure] {
+    let chain = manifest.disk_allocation(scoped fn() -> Result[List[history.HistoryLink],
+        types.Failure] {
         let mut refs: List[history.HistoryLink] = list.with_capacity(1 + list.len(suffix))
-        list.push(mut refs, history.HistoryLink(epoch: first.epoch, len: first.len, digest: first.digest))
+        list.push(mut refs, history.HistoryLink(epoch: first.epoch, len: first.len,
+            digest: first.digest))
         for item in suffix {
             list.push(mut refs, item)
         }
@@ -173,17 +183,22 @@ fn reclaim_chain(mut client: std.object.Client, fixed: ObjectReclaimCapture, mar
     Ok((first.seq - 1, take chain))
 }
 
-fn reclaim_capture(mut client: std.object.Client, fixed: ObjectReclaimCapture, newest: pages.HistoryRef, deadline: u64) -> Result[ReclaimPass, types.Failure] waits {
+fn reclaim_capture(mut client: std.object.Client, fixed: ObjectReclaimCapture,
+    newest: pages.HistoryRef, deadline: u64) -> Result[ReclaimPass, types.Failure] waits {
     let at = fixed.head
-    let (take selected_mark, take selected_bytes) = history.history_checkpoint(mut client, at, deadline)?
-    let _ = history.history_read_manifest(mut client, at.store, selected_mark, at.checkpoint.seq, deadline)?
+    let (take selected_mark, take selected_bytes) = history.history_checkpoint(mut client, at,
+        deadline)?
+    let _ = history.history_read_manifest(mut client, at.store, selected_mark, at.checkpoint.seq,
+        deadline)?
     let (after, take exact_names) = reclaim_chain(mut client, fixed, selected_mark, deadline)?
     let mut keep: Map[String, ()] = map.new()
-    live_reclaim_checkpoint(mut client, at, at.checkpoint, selected_mark, selected_bytes, mut keep, deadline)?
+    live_reclaim_checkpoint(mut client, at, at.checkpoint, selected_mark, selected_bytes, mut keep,
+        deadline)?
     for item in selected_mark.retained {
         let path = history.history_key("e-", item)
         let raw = history.history_read_object(mut client, path, item, deadline)?
-        let mark = manifest.disk_allocation(scoped fn() -> Result[history.HistoryMark, types.Failure] {
+        let mark = manifest.disk_allocation(scoped fn() -> Result[history.HistoryMark,
+            types.Failure] {
             history.history_read_mark(path, at.store, item, raw)
         })?
         live_reclaim_checkpoint(mut client, at, item, mark, raw, mut keep, deadline)?
@@ -195,15 +210,20 @@ fn reclaim_capture(mut client: std.object.Client, fixed: ObjectReclaimCapture, n
     }
     // Settlement can move a captured sealed slice into a newer GROUP while a
     // scheduled pass waits. Both ends are bound by the predecessor chain.
-    let _ = history.retained_entry_names(mut client, at.store, newest, oldest, map.new(), mut keep, deadline)?
-    Ok(ReclaimPass(epoch: at.pair.epoch, recovered_checkpoint: after, position: at.entry.seq, checkpoint: at.checkpoint.seq, floor: at.floor, generation: fixed.generation, next_pack: fixed.next_pack, chain: take exact_names, live: take keep, leased: map.new()))
+    let _ = history.retained_entry_names(mut client, at.store, newest, oldest, map.new(), mut keep,
+        deadline)?
+    Ok(ReclaimPass(epoch: at.pair.epoch, recovered_checkpoint: after, position: at.entry.seq,
+        checkpoint: at.checkpoint.seq, floor: at.floor, generation: fixed.generation,
+        next_pack: fixed.next_pack, chain: take exact_names, live: take keep, leased: map.new()))
 }
 
-fn history_abort_reclaimed_uploads(mut lane: ObjectJournalSession, pass: ReclaimPass, deadline: u64) -> Result[(), types.Failure] waits {
+fn history_abort_reclaimed_uploads(mut lane: ObjectJournalSession, pass: ReclaimPass,
+    deadline: u64) -> Result[(), types.Failure] waits {
     let mut after: Option[std.object.UploadCursor] = None
     loop {
         let mut uploads: List[std.object.PendingUpload] = list.new()
-        let page = match std.object.pending_uploads_page(mut lane.client, "p-", after, mut uploads, deadline) {
+        let page = match std.object.pending_uploads_page(mut lane.client, "p-", after, mut uploads,
+            deadline) {
             Ok(take marker) => take marker,
             Error(take problem) => return Error(Remote(take problem)),
         }
@@ -211,7 +231,8 @@ fn history_abort_reclaimed_uploads(mut lane: ObjectJournalSession, pass: Reclaim
         for take upload in take uploads {
             let std.object.PendingUpload(key: take name, handle: take handle) = take upload
             if history_dead_upload(pass, name) {
-                if let Error(take problem) = std.object.abort(mut lane.client, take handle, deadline) {
+                if let Error(take problem) = std.object.abort(mut lane.client, take handle,
+                    deadline) {
                     return Error(Remote(take problem))
                 }
             }
@@ -232,10 +253,12 @@ pub fn sweep_start() -> manifest.SweepCursor {
 }
 
 pub fn history_entry_cursor(mark: manifest.SweepCursor) -> String {
-    history.history_key("e-", pages.HistoryRef(seq: mark.position, epoch: mark.epoch, len: 0, digest: mark.digest))
+    history.history_key("e-", pages.HistoryRef(seq: mark.position, epoch: mark.epoch, len: 0,
+        digest: mark.digest))
 }
 
-fn history_sweep_entries(mut lane: ObjectJournalSession, pass: ReclaimPass, mut members: List[std.object.Entry], deadline: u64) -> Result[(), types.Failure] waits {
+fn history_sweep_entries(mut lane: ObjectJournalSession, pass: ReclaimPass, mut members: List[
+    std.object.Entry], deadline: u64) -> Result[(), types.Failure] waits {
     let after = if lane.sweep.position == 0 {
         string.new()
     } else {
@@ -255,7 +278,8 @@ fn history_sweep_entries(mut lane: ObjectJournalSession, pass: ReclaimPass, mut 
         if history_dead_key(pass, name) {
             std.object.erase(mut lane.client, name, deadline) ?=> Remote
         }
-        lane.sweep = manifest.SweepCursor(position: parsed_name.seq, epoch: parsed_name.epoch, digest: parsed_name.digest)
+        lane.sweep = manifest.SweepCursor(position: parsed_name.seq, epoch: parsed_name.epoch,
+            digest: parsed_name.digest)
     }
     if !page.truncated {
         lane.sweep = sweep_start()
@@ -263,7 +287,9 @@ fn history_sweep_entries(mut lane: ObjectJournalSession, pass: ReclaimPass, mut 
     Ok(())
 }
 
-fn history_reclaim_prefix(mut lane: ObjectJournalSession, pass: ReclaimPass, lead: String, take start: String, mut members: List[std.object.Entry], deadline: u64) -> Result[(), types.Failure] waits {
+fn history_reclaim_prefix(mut lane: ObjectJournalSession, pass: ReclaimPass, lead: String,
+    take start: String, mut members: List[std.object.Entry], deadline: u64) -> Result[(),
+    types.Failure] waits {
     let mut after = take start
     loop {
         list.clear(mut members)
@@ -297,7 +323,8 @@ fn history_reclaim_prefix(mut lane: ObjectJournalSession, pass: ReclaimPass, lea
     }
 }
 
-fn add_lease_names(mut lane: ObjectJournalSession, read_packs: ReadPackMaps, mut names: Map[String, ()], drop_released: bool) -> Result[(), types.Failure] {
+fn add_lease_names(mut lane: ObjectJournalSession, read_packs: ReadPackMaps, mut names: Map[String,
+    ()], drop_released: bool) -> Result[(), types.Failure] {
     for packs in read_packs {
         let mut cursor = std.omap.range(packs, Unbounded, Unbounded)
         while let Some((_, pack)) = std.omap.next(mut cursor) {
@@ -326,7 +353,8 @@ fn add_lease_names(mut lane: ObjectJournalSession, read_packs: ReadPackMaps, mut
     Ok(())
 }
 
-pub fn ordinary_cut_names(mut lane: ObjectJournalSession, locator: history.HistoryLocator, read_packs: ReadPackMaps, archive_bound: bool) -> Result[Map[String, ()], types.Failure] {
+pub fn ordinary_cut_names(mut lane: ObjectJournalSession, locator: history.HistoryLocator,
+    read_packs: ReadPackMaps, archive_bound: bool) -> Result[Map[String, ()], types.Failure] {
     let mut names: Map[String, ()] = map.new()
     if archive_bound {
         for (_, item) in history.locator_rows(locator) {
@@ -340,12 +368,15 @@ pub fn ordinary_cut_names(mut lane: ObjectJournalSession, locator: history.Histo
     Ok(take names)
 }
 
-pub fn reclaim_pass_for_lane(mut lane: ObjectJournalSession, fixed: ObjectReclaimCapture, deadline: u64, drop_released: bool) -> Result[ReclaimPass, types.Failure] waits {
+pub fn reclaim_pass_for_lane(mut lane: ObjectJournalSession, fixed: ObjectReclaimCapture,
+    deadline: u64, drop_released: bool) -> Result[ReclaimPass, types.Failure] waits {
     let current = history.register_head(lane.register)
     let mut pass = reclaim_capture(mut lane.client, fixed, current.entry, deadline)?
     if let Some(attach) = history.register_attach(lane.register) {
         if let Some(slot) = view lane.stream {
-            host_stream.reclaim_attached_packs(mut lane.client, current, attach, host_stream.slot_root(slot), host_stream.slot_commit_batches(slot), mut pass.live, deadline)?
+            host_stream.reclaim_attached_packs(mut lane.client, current, attach,
+                host_stream.slot_root(slot), host_stream.slot_commit_batches(slot), mut pass.live,
+                deadline)?
         } else if list.len(attach.sealed) != 0 {
             return Error(Undecided)
         } else if let Some(_) = attach.live {
@@ -357,15 +388,18 @@ pub fn reclaim_pass_for_lane(mut lane: ObjectJournalSession, fixed: ObjectReclai
     Ok(take pass)
 }
 
-pub fn history_execute_reclaim(mut lane: ObjectJournalSession, fixed: ObjectReclaimCapture) -> Result[(), types.Failure] waits {
+pub fn history_execute_reclaim(mut lane: ObjectJournalSession, fixed: ObjectReclaimCapture) ->
+    Result[(), types.Failure] waits {
     let deadline = std.object.deadline_after_ms(lane.client, lane.op_ms)
     history_probe_writer(mut lane.client, mut lane.register, mut lane.buffers, deadline)?
     let pass = reclaim_pass_for_lane(mut lane, fixed, deadline, true)?
-    let mut members = manifest.disk_allocation(fn() -> Result[List[std.object.Entry], types.Failure] {
+    let mut members = manifest.disk_allocation(fn() -> Result[List[std.object.Entry],
+        types.Failure] {
         Ok(list.with_capacity(std.object.LIST_PAGE_MAX))
     })?
     history_sweep_entries(mut lane, pass, mut members, deadline)?
-    let start_live = history_entry_cursor(manifest.SweepCursor(position: pass.floor, epoch: 0, digest: 0))
+    let start_live = history_entry_cursor(manifest.SweepCursor(position: pass.floor, epoch: 0,
+        digest: 0))
     history_reclaim_prefix(mut lane, pass, "e-", take start_live, mut members, deadline)?
     history_abort_reclaimed_uploads(mut lane, pass, deadline)?
     for lead in["m-", "l-", "p-"] {
@@ -378,30 +412,39 @@ pub const RECLAIM_FORMAT_VERSION: u64 = format.DISK_FORMAT
 
 pub const RECLAIM_TOOL_VERSION: u64 = 1u64
 
-pub fn schedule_reclaim(mut lane: ObjectJournalSession, recovered: pages.HistoryRef, generation: u64, next_pack: u64, take read_packs: ReadPackMaps) {
-    lane.reclaim = Some(ObjectReclaimCapture(head: history.register_head(lane.register), recovered, generation, next_pack, read_packs: take read_packs))
+pub fn schedule_reclaim(mut lane: ObjectJournalSession, recovered: pages.HistoryRef,
+    generation: u64, next_pack: u64, take read_packs: ReadPackMaps) {
+    lane.reclaim = Some(ObjectReclaimCapture(head: history.register_head(lane.register), recovered,
+        generation, next_pack, read_packs: take read_packs))
 }
 
 pub fn paused_sweep(lane: ObjectJournalSession) -> manifest.SweepCursor {
     lane.sweep
 }
 
-pub fn probe_paused_writer(mut lane: ObjectJournalSession, deadline: u64) -> Result[(), types.Failure] waits {
+pub fn probe_paused_writer(mut lane: ObjectJournalSession, deadline: u64) -> Result[(),
+    types.Failure] waits {
     history_probe_writer(mut lane.client, mut lane.register, mut lane.buffers, deadline)
 }
 
-pub fn list_reclaim_objects(mut lane: ObjectJournalSession, prefix: String, after: String, mut members: List[std.object.Entry], deadline: u64) -> Result[std.object.Page, types.Failure] waits {
+pub fn list_reclaim_objects(mut lane: ObjectJournalSession, prefix: String, after: String,
+    mut members: List[std.object.Entry], deadline: u64) -> Result[std.object.Page,
+    types.Failure] waits {
     Ok(std.object.list(mut lane.client, prefix, after, mut members, deadline) ?=> Remote)
 }
 
-pub fn list_reclaim_uploads(mut lane: ObjectJournalSession, after: Option[std.object.UploadCursor], mut uploads: List[std.object.PendingUpload], deadline: u64) -> Result[Option[std.object.UploadCursor], std.object.Error] waits {
+pub fn list_reclaim_uploads(mut lane: ObjectJournalSession, after: Option[std.object.UploadCursor],
+    mut uploads: List[std.object.PendingUpload], deadline: u64) -> Result[Option[
+    std.object.UploadCursor], std.object.Error] waits {
     std.object.pending_uploads_page(mut lane.client, "p-", after, mut uploads, deadline)
 }
 
-pub fn erase_reclaim_object(mut lane: ObjectJournalSession, key: String, deadline: u64) -> Result[(), types.Failure] waits {
+pub fn erase_reclaim_object(mut lane: ObjectJournalSession, key: String, deadline: u64) -> Result[
+    (), types.Failure] waits {
     Ok(std.object.erase(mut lane.client, key, deadline) ?=> Remote)
 }
 
-pub fn abort_reclaim_upload(mut lane: ObjectJournalSession, take handle: std.object.Upload, deadline: u64) -> Result[(), std.object.Error] waits {
+pub fn abort_reclaim_upload(mut lane: ObjectJournalSession, take handle: std.object.Upload,
+    deadline: u64) -> Result[(), std.object.Error] waits {
     std.object.abort(mut lane.client, take handle, deadline)
 }

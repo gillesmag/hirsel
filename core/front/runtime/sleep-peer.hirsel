@@ -1,5 +1,8 @@
 // CONC-7/10: sleep waits and lets the runnable peer publish first.
-type Input:send { clock: Clock, out: Stdout }
+type Input: send {
+    clock: Clock,
+    out: Stdout
+}
 
 fn sleeper(take x: Input) waits {
     let v = take x

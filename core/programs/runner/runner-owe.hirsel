@@ -30,7 +30,8 @@ type Owe: send {
 }
 
 fn empty_owe_content() -> OweContent {
-    OweContent(generations: list.new(), complete: list.new(), rows: list.new(), groups: list.new(), ended: list.new(), group_bytes: 0u64, frame_limit: 18446744073709551615u64)
+    OweContent(generations: list.new(), complete: list.new(), rows: list.new(), groups: list.new(),
+        ended: list.new(), group_bytes: 0u64, frame_limit: 18446744073709551615u64)
 }
 
 fn empty_owe(session: u64, version: u64) -> Owe {
@@ -81,9 +82,13 @@ fn merge_owe(mut into: Owe, take from: Owe) {
             Reset(take reset) => Reset(take reset),
             Content(take add0) => {
                 let mut content = content0
-                let OweContent(generations: take add_generations, complete: take add_complete, rows: take add_rows, groups: take add_groups, ended: take add_ended, group_bytes: add_group_bytes, frame_limit: add_frame_limit) = take add0
-                let has_content = list.len(add_complete) != 0u64 || list.len(add_rows) != 0u64 || list.len(add_groups) != 0u64
-                let already_has_content = list.len(content.complete) != 0u64 || list.len(content.rows) != 0u64 || list.len(content.groups) != 0u64
+                let OweContent(generations: take add_generations, complete: take add_complete,
+                    rows: take add_rows, groups: take add_groups, ended: take add_ended,
+                    group_bytes: add_group_bytes, frame_limit: add_frame_limit) = take add0
+                let has_content = list.len(add_complete) != 0u64 || list.len(add_rows) != 0u64 ||
+                    list.len(add_groups) != 0u64
+                let already_has_content = list.len(content.complete) != 0u64 || list.len(
+                    content.rows) != 0u64 || list.len(content.groups) != 0u64
                 if has_content && (!already_has_content || v < into.version) {
                     into.version = v
                 }

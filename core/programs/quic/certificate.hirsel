@@ -33,7 +33,8 @@ fn check_pins(certificate: Bytes, pins: List[Pin]) -> Result[Pin, Error] {
     Error(PinMismatch)
 }
 
-fn authenticate_leaf(leaf: Option[Bytes], pins: List[Pin], of: schedule.Side) -> Result[(std.x509_key.PublicKey, Pin), Error] {
+fn authenticate_leaf(leaf: Option[Bytes], pins: List[Pin], of: schedule.Side) -> Result[(
+    std.x509_key.PublicKey, Pin), Error] {
     let certificate = match leaf {
         Some(der) => der,
         None => {
@@ -121,7 +122,8 @@ fn verify_content(of: schedule.Side, digest: Bytes) -> Bytes {
     take msg
 }
 
-fn certificate_verify(id: Identity, random: Random, of: schedule.Side, hash: Bytes) -> Result[Bytes, Error] {
+fn certificate_verify(id: Identity, random: Random, of: schedule.Side, hash: Bytes) -> Result[Bytes,
+    Error] {
     let (key, alg) = match id {
         Identity(key: key, alg: alg, ..) => (key, alg),
     }
@@ -146,7 +148,8 @@ fn certificate_verify(id: Identity, random: Random, of: schedule.Side, hash: Byt
     encode_message(CERTIFICATE_VERIFY, body)
 }
 
-fn verify_signature(key: std.x509_key.PublicKey, scheme: u16, message: Bytes, signature: Bytes) -> Result[(), Error] {
+fn verify_signature(key: std.x509_key.PublicKey, scheme: u16, message: Bytes, signature: Bytes) ->
+    Result[(), Error] {
     let valid = match key {
         P256(point) if scheme == ECDSA_P256_CODE => p256.verify_der(point, message, signature),
         Ed25519(point) if scheme == ED25519_CODE => ed25519.verify(point, message, signature),
@@ -158,7 +161,8 @@ fn verify_signature(key: std.x509_key.PublicKey, scheme: u16, message: Bytes, si
     Ok(())
 }
 
-fn read_certificate_verify(key: std.x509_key.PublicKey, of: schedule.Side, hash: Bytes, data: Bytes) -> Result[(), Error] {
+fn read_certificate_verify(key: std.x509_key.PublicKey, of: schedule.Side, hash: Bytes,
+    data: Bytes) -> Result[(), Error] {
     let mut r = reader(data)
     let scheme: u16 = int.narrow(read_uint(data, mut r, 2)?)
     let signature = read_vector(data, mut r, 2)?

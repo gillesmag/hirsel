@@ -57,7 +57,8 @@ fn inode(directory: bool) -> Inode {
 pub fn new() -> Fs {
     let mut nodes: List[Inode] = list.with_capacity(1)
     list.push(mut nodes, inode(true))
-    Fs(nodes: take nodes, sequence: 0, next_file: 1, mounts: 0, crashes: 0, dropped: 0, pending: list.new(), torn: list.new())
+    Fs(nodes: take nodes, sequence: 0, next_file: 1, mounts: 0, crashes: 0, dropped: 0,
+        pending: list.new(), torn: list.new())
 }
 
 /// Receipts a tapped server could not send: its tap was full or closed.
@@ -84,8 +85,11 @@ fn node_path(fs: Fs, node: u64) -> String {
     string.new()
 }
 
-fn emit(mut fs: Fs, session: Session, op: String, node: u64, range: (u64, u64, u64), fault: Option[sim.world.Fault], take outcome: sim.world.Outcome) {
-    let r = sim.world.Receipt(mount: fs.mounts, site: session.site - 1, op: clone(op), node: node, path: node_path(fs, node), at: range.0, len: range.1, landed: range.2, fault: fault, outcome: take outcome, sequence: fs.sequence, crashes: fs.crashes)
+fn emit(mut fs: Fs, session: Session, op: String, node: u64, range: (u64, u64, u64), fault: Option[
+    sim.world.Fault], take outcome: sim.world.Outcome) {
+    let r = sim.world.Receipt(mount: fs.mounts, site: session.site - 1, op: clone(op), node: node,
+        path: node_path(fs, node), at: range.0, len: range.1, landed: range.2, fault: fault,
+        outcome: take outcome, sequence: fs.sequence, crashes: fs.crashes)
     if let Some(tap) = session.tap {
         if let Error(_) = channel.try_send(tap, take r) {
             fs.dropped += 1
@@ -143,8 +147,12 @@ pub fn crash(mut fs: Fs, mut plan: sim.world.Plan) {
         }
         for p in pending {
             if p.node == i {
-                if let Some(take t) = sim.fs_disk.tear(mut fs.nodes[i].history, p, mut at, mut plan) {
-                    let r = sim.world.Receipt(mount: p.mount, site: p.site, op: string.from("write"), node: i, path: node_path(fs, i), at: p.at, len: p.len, landed: p.at, fault: None, outcome: Torn(take t), sequence: p.sequence, crashes: fs.crashes)
+                if let Some(take t) = sim.fs_disk.tear(mut fs.nodes[i].history, p, mut at,
+                    mut plan) {
+                    let r = sim.world.Receipt(mount: p.mount, site: p.site, op: string.from(
+                        "write"), node: i, path: node_path(fs, i), at: p.at, len: p.len,
+                        landed: p.at, fault: None, outcome: Torn(take t), sequence: p.sequence,
+                        crashes: fs.crashes)
                     list.push(mut fs.torn, take r)
                 }
             }
@@ -237,8 +245,10 @@ fn stat(node: Inode) -> DirReply {
 }
 
 // Answers a stat, reporting a size that differs from the written bytes.
-fn stat_reply(mut fs: Fs, mut session: Session, node: u64, mut s: Served[DirOp], take c: Call[DirOp]) {
-    let damaged = list.len(sim.fs_disk.visible(current(fs.nodes[node]))) != list.len(current(fs.nodes[node]).data)
+fn stat_reply(mut fs: Fs, mut session: Session, node: u64, mut s: Served[DirOp], take c: Call[
+    DirOp]) {
+    let damaged = list.len(sim.fs_disk.visible(current(fs.nodes[node]))) != list.len(current(
+        fs.nodes[node]).data)
     if damaged {
         damaged_read(mut fs, mut session, node, "stat", 0, 0)
     }
@@ -281,7 +291,8 @@ fn dir_handle(session: Session, id: u64) -> u64 {
     }
 }
 
-fn lock(mut fs: Fs, session: Session, id: u64, exclusive: bool, mut s: Served[DirOp], take c: Call[DirOp]) {
+fn lock(mut fs: Fs, session: Session, id: u64, exclusive: bool, mut s: Served[DirOp], take c: Call[
+    DirOp]) {
     let file = file_handle(session, id)
     let mut blocked = false
     for (holder, held_exclusive) in fs.nodes[file.node].locks {
@@ -301,7 +312,8 @@ fn lock(mut fs: Fs, session: Session, id: u64, exclusive: bool, mut s: Served[Di
     }
 }
 
-fn open(mut fs: Fs, mut session: Session, dir: u64, p: String, mode: OpenMode, suffix: Option[View[Bytes]], modified: i64, mut s: Served[DirOp], take call: Call[DirOp]) {
+fn open(mut fs: Fs, mut session: Session, dir: u64, p: String, mode: OpenMode, suffix: Option[View[
+    Bytes]], modified: i64, mut s: Served[DirOp], take call: Call[DirOp]) {
     let mut c = take call
     let base = match parent(fs, dir, p) {
         Ok(id) => id,
@@ -363,7 +375,8 @@ fn open(mut fs: Fs, mut session: Session, dir: u64, p: String, mode: OpenMode, s
         insert_node(mut fs, base, take entry, take created)
     } else if truncate {
         list.reserve(mut fs.nodes[node].history, 1)
-        let v = sim.fs_disk.Version(sequence: seq, modified: modified, data: list.new(), overlay: None, names: map.new())
+        let v = sim.fs_disk.Version(sequence: seq, modified: modified, data: list.new(),
+            overlay: None, names: map.new())
         if !answer(mut s, take c, File(id)) {
             return
         }
@@ -377,10 +390,12 @@ fn open(mut fs: Fs, mut session: Session, dir: u64, p: String, mode: OpenMode, s
     session.next_id += 1
     let identity = fs.next_file
     fs.next_file += 1
-    map.insert(mut session.files, id, OpenFile(node: node, identity: identity, readable: readable, writable: writable, append: append, durable: durable, direct: direct, cursor: 0))
+    map.insert(mut session.files, id, OpenFile(node: node, identity: identity, readable: readable,
+        writable: writable, append: append, durable: durable, direct: direct, cursor: 0))
 }
 
-fn make_temp(mut fs: Fs, mut session: Session, dir: u64, n: u64, file: bool, modified: i64, mut s: Served[DirOp], take c: Call[DirOp]) {
+fn make_temp(mut fs: Fs, mut session: Session, dir: u64, n: u64, file: bool, modified: i64,
+    mut s: Served[DirOp], take c: Call[DirOp]) {
     let prefix = match read_name(c, 1, n) {
         Ok(take p) => take p,
         Error(e) => return refuse(mut s, take c, e)
@@ -402,13 +417,16 @@ fn make_temp(mut fs: Fs, mut session: Session, dir: u64, n: u64, file: bool, mod
         serial += 1
     }
     if file {
-        open(mut fs, mut session, base, p, CreateNew, Some(string.as_bytes(suffix)), modified, mut s, take c)
+        open(mut fs, mut session, base, p, CreateNew, Some(string.as_bytes(suffix)), modified,
+            mut s, take c)
     } else {
-        make_dir(mut fs, mut session, base, p, Some(string.as_bytes(suffix)), modified, mut s, take c)
+        make_dir(mut fs, mut session, base, p, Some(string.as_bytes(suffix)), modified, mut s,
+            take c)
     }
 }
 
-fn read(mut fs: Fs, mut session: Session, id: u64, offset: Option[u64], room: u64, mut s: Served[DirOp], take call: Call[DirOp]) {
+fn read(mut fs: Fs, mut session: Session, id: u64, offset: Option[u64], room: u64, mut s: Served[
+    DirOp], take call: Call[DirOp]) {
     let mut c = take call
     let f = file_handle(session, id)
     if !f.readable {
@@ -428,7 +446,8 @@ fn read(mut fs: Fs, mut session: Session, id: u64, offset: Option[u64], room: u6
         } else {
             provide.fill(mut s, mut c, list.slice(data, at, at + n))
         }
-        (count, n != order.min(room, int.saturating_sub(list.len(v.data), at)) || (n != 0 && list.slice(data, at, at + n) != list.slice(v.data, at, at + n)))
+        (count, n != order.min(room, int.saturating_sub(list.len(v.data), at)) || (n != 0 &&
+            list.slice(data, at, at + n) != list.slice(v.data, at, at + n)))
     }
     if damaged {
         damaged_read(mut fs, mut session, f.node, "read", at, count)
@@ -446,7 +465,8 @@ fn read(mut fs: Fs, mut session: Session, id: u64, offset: Option[u64], room: u6
 
 // The version a write of `n` bytes starts from and its offset, or the reply
 // that refuses it.
-fn stage(fs: Fs, f: OpenFile, offset: Option[u64], n: u64, modified: i64) -> Result[(sim.fs_disk.Version, u64), DirReply] {
+fn stage(fs: Fs, f: OpenFile, offset: Option[u64], n: u64, modified: i64) -> Result[(
+    sim.fs_disk.Version, u64), DirReply] {
     if !f.writable || (f.append && offset != None) {
         return Error(written_error(Denied))
     }
@@ -482,14 +502,16 @@ fn pend(mut fs: Fs, session: Session, node: u64, take v: sim.fs_disk.Version, at
     if list.len(fs.pending) == sim.fs_disk.LIMIT {
         fail("sim.fs: too many pending durable writes")
     }
-    list.push(mut fs.pending, sim.fs_disk.Pending(mount: fs.mounts, site: session.site - 1, node: node, sequence: v.sequence, at: at, len: len))
+    list.push(mut fs.pending, sim.fs_disk.Pending(mount: fs.mounts, site: session.site - 1,
+        node: node, sequence: v.sequence, at: at, len: len))
     fs.sequence = v.sequence
     edit(mut fs, node, take v)
 }
 
 // A refused write on a Durable or Direct handle still reached the disk.
 // Returns its range, or an empty one when nothing was written.
-fn refused_write(mut fs: Fs, session: Session, mut plan: sim.world.Plan, c: Call[DirOp], op: DirOp, modified: i64) -> (u64, u64) {
+fn refused_write(mut fs: Fs, session: Session, mut plan: sim.world.Plan, c: Call[DirOp], op: DirOp,
+    modified: i64) -> (u64, u64) {
     let none: Option[u64] = None
     let (id, offset, field, n) = match op {
         Write(file: id, len: len) => (id, none, 1u64, len),
@@ -498,7 +520,8 @@ fn refused_write(mut fs: Fs, session: Session, mut plan: sim.world.Plan, c: Call
     }
     let f = file_handle(session, id)
     if f.durable {
-        if let (Ok(data), Ok((take staged, at))) = (payload(c, field, n), stage(fs, f, offset, n, modified)) {
+        if let (Ok(data), Ok((take staged, at))) = (payload(c, field, n), stage(fs, f, offset, n,
+            modified)) {
             let mut v = take staged
             let _ = sim.fs_disk.write(mut v, at, data, None, mut plan)
             pend(mut fs, session, f.node, take v, at, n)
@@ -508,7 +531,9 @@ fn refused_write(mut fs: Fs, session: Session, mut plan: sim.world.Plan, c: Call
     (0, 0)
 }
 
-fn write(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan, fault: Option[sim.world.Fault], id: u64, offset: Option[u64], take data: Bytes, modified: i64, mut s: Served[DirOp], take c: Call[DirOp]) {
+fn write(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan, fault: Option[sim.world.Fault],
+    id: u64, offset: Option[u64], take data: Bytes, modified: i64, mut s: Served[DirOp],
+    take c: Call[DirOp]) {
     let f = file_handle(session, id)
     let n = list.len(data)
     let (take staged, at) = match stage(fs, f, offset, n, modified) {
@@ -555,7 +580,8 @@ fn write(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan, fault: Opti
     }
 }
 
-fn make_dir(mut fs: Fs, mut session: Session, dir: u64, p: String, suffix: Option[View[Bytes]], modified: i64, mut s: Served[DirOp], take call: Call[DirOp]) {
+fn make_dir(mut fs: Fs, mut session: Session, dir: u64, p: String, suffix: Option[View[Bytes]],
+    modified: i64, mut s: Served[DirOp], take call: Call[DirOp]) {
     let mut c = take call
     let base = match parent(fs, dir, p) {
         Ok(id) => id,
@@ -595,7 +621,8 @@ fn make_dir(mut fs: Fs, mut session: Session, dir: u64, p: String, suffix: Optio
     }
 }
 
-fn remove(mut fs: Fs, dir: u64, p: String, tree: bool, modified: i64, mut s: Served[DirOp], take c: Call[DirOp]) {
+fn remove(mut fs: Fs, dir: u64, p: String, tree: bool, modified: i64, mut s: Served[DirOp],
+    take c: Call[DirOp]) {
     let base = match parent(fs, dir, p) {
         Ok(id) => id,
         Error(e) => return refuse(mut s, take c, e)
@@ -625,7 +652,8 @@ fn remove(mut fs: Fs, dir: u64, p: String, tree: bool, modified: i64, mut s: Ser
     }
 }
 
-fn rename(mut fs: Fs, dir: u64, from: String, to: String, modified: i64, mut s: Served[DirOp], take c: Call[DirOp]) {
+fn rename(mut fs: Fs, dir: u64, from: String, to: String, modified: i64, mut s: Served[DirOp],
+    take c: Call[DirOp]) {
     let bases = (parent(fs, dir, from), parent(fs, dir, to))
     let (old_base, new_base) = match bases {
         (Ok(old), Ok(dest)) => (old, dest),
@@ -695,7 +723,8 @@ fn listing(fs: Fs, dir: u64) -> Listing {
     Listing(records: take rows, next: 0)
 }
 
-fn next_entries(mut session: Session, id: u64, room: u64, mut s: Served[DirOp], take call: Call[DirOp]) {
+fn next_entries(mut session: Session, id: u64, room: u64, mut s: Served[DirOp], take call: Call[
+    DirOp]) {
     let mut c = take call
     let start = match map.get(session.listings, id) {
         Some(rows) => rows.next,
@@ -728,9 +757,11 @@ fn next_entries(mut session: Session, id: u64, room: u64, mut s: Served[DirOp], 
     }
 }
 
-fn sync(mut fs: Fs, mut session: Session, node: u64, op: String, fault: Option[sim.world.Fault], advanced: bool, mut s: Served[DirOp], take c: Call[DirOp]) {
+fn sync(mut fs: Fs, mut session: Session, node: u64, op: String, fault: Option[sim.world.Fault],
+    advanced: bool, mut s: Served[DirOp], take c: Call[DirOp]) {
     let error = io_fault(fault)
-    let noted = error || (advanced && sim.fs_disk.visible(current(fs.nodes[node])) != current(fs.nodes[node]).data)
+    let noted = error || (advanced && sim.fs_disk.visible(current(fs.nodes[node])) != current(
+        fs.nodes[node]).data)
     if noted {
         emit(mut fs, session, op, node, (0, 0, 0), fault, if error {
             Barrier(advanced)
@@ -767,7 +798,8 @@ fn sync_commits(mut plan: sim.world.Plan, fault: Option[sim.world.Fault]) -> boo
     }
 }
 
-fn request(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan, modified: i64, mut s: Served[DirOp], take c: Call[DirOp]) {
+fn request(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan, modified: i64, mut s: Served[
+    DirOp], take c: Call[DirOp]) {
     let op = provide.dir_op(c)
     if let Released(id: id) = op {
         close(mut fs, mut session, id)
@@ -861,19 +893,22 @@ fn request(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan, modified:
         },
         Remove(dir: dir, path: n) => {
             match read_name(c, 1, n) {
-                Ok(take p) => remove(mut fs, dir_handle(session, dir), p, false, modified, mut s, take c),
+                Ok(take p) => remove(mut fs, dir_handle(session, dir), p, false, modified, mut s,
+                    take c),
                 Error(e) => refuse(mut s, take c, e)
             }
         },
         RemoveTree(dir: dir, path: n) => {
             match read_name(c, 1, n) {
-                Ok(take p) => remove(mut fs, dir_handle(session, dir), p, true, modified, mut s, take c),
+                Ok(take p) => remove(mut fs, dir_handle(session, dir), p, true, modified, mut s,
+                    take c),
                 Error(e) => refuse(mut s, take c, e)
             }
         },
         Rename(dir: dir, from: a, to: b) => {
             match (read_name(c, 1, a), read_name(c, 2, b)) {
-                (Ok(take from), Ok(take to)) => rename(mut fs, dir_handle(session, dir), from, to, modified, mut s, take c),
+                (Ok(take from), Ok(take to)) => rename(mut fs, dir_handle(session, dir), from, to,
+                    modified, mut s, take c),
                 (Error(e), _) => refuse(mut s, take c, e),
                 (_, Error(e)) => refuse(mut s, take c, e)
             }
@@ -883,11 +918,13 @@ fn request(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan, modified:
         },
         SyncDir(dir: dir) => {
             let advanced = sync_commits(mut plan, fault)
-            sync(mut fs, mut session, dir_handle(session, dir), "sync_dir", fault, advanced, mut s, take c)
+            sync(mut fs, mut session, dir_handle(session, dir), "sync_dir", fault, advanced, mut s,
+                take c)
         },
         Sync(file: id) => {
             let advanced = sync_commits(mut plan, fault)
-            sync(mut fs, mut session, file_handle(session, id).node, "sync", fault, advanced, mut s, take c)
+            sync(mut fs, mut session, file_handle(session, id).node, "sync", fault, advanced, mut s,
+                take c)
         },
         Entries(dir: dir, path: n) => {
             let base = dir_handle(session, dir)
@@ -921,7 +958,8 @@ fn request(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan, modified:
         },
         Write(file: id, len: len) => {
             match payload(c, 1, len) {
-                Ok(take data) => write(mut fs, mut session, mut plan, fault, id, None, take data, modified, mut s, take c),
+                Ok(take data) => write(mut fs, mut session, mut plan, fault, id, None, take data,
+                    modified, mut s, take c),
                 Error(e) => {
                     let _ = answer(mut s, take c, written_error(e))
                 }
@@ -929,7 +967,8 @@ fn request(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan, modified:
         },
         WriteAt(file: id, at: at, len: len) => {
             match payload(c, 2, len) {
-                Ok(take data) => write(mut fs, mut session, mut plan, fault, id, Some(at), take data, modified, mut s, take c),
+                Ok(take data) => write(mut fs, mut session, mut plan, fault, id, Some(at),
+                    take data, modified, mut s, take c),
                 Error(e) => {
                     let _ = answer(mut s, take c, written_error(e))
                 }
@@ -960,7 +999,8 @@ fn request(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan, modified:
             } else {
                 let mut zeros: Bytes = list.with_capacity(len)
                 list.fill(mut zeros, len, 0u8)
-                write(mut fs, mut session, mut plan, fault, id, Some(at), take zeros, modified, mut s, take c)
+                write(mut fs, mut session, mut plan, fault, id, Some(at), take zeros, modified,
+                    mut s, take c)
             }
         },
         Close(file: id) => {
@@ -981,14 +1021,17 @@ pub fn serve(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[D
 /// Serves as `serve` does and also sends a `Receipt` on `tap` before it
 /// replies with a fault or a damaged read. The receipts draw nothing from the
 /// plan, so a tapped serve takes the same decisions as an untapped one.
-pub fn serve_tapped(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp], take tap: Sender[sim.world.Receipt]) waits {
+pub fn serve_tapped(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp],
+    take tap: Sender[sim.world.Receipt]) waits {
     serve_with(mut fs, mut plan, c, take port, Some(take tap))
 }
 
-fn serve_with(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp], take tap: Option[Sender[sim.world.Receipt]]) waits {
+fn serve_with(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp],
+    take tap: Option[Sender[sim.world.Receipt]]) waits {
     fs.mounts += 1
     let mut s = take port
-    let mut session = Session(next_id: 1, site: 0, dirs: map.new(), files: map.new(), listings: map.new(), tap: take tap, reported: map.new())
+    let mut session = Session(next_id: 1, site: 0, dirs: map.new(), files: map.new(),
+        listings: map.new(), tap: take tap, reported: map.new())
     while let Some(take call) = provide.next(mut s) {
         let modified: i64 = int.truncate(order.min(host.mono_ns(c), 9223372036854775807))
         request(mut fs, mut session, mut plan, modified, mut s, take call)

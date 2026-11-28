@@ -2,7 +2,8 @@ type HttpOpInput: codec {
     name: String = "saved"
 }
 
-fn http_op_increment(mut tx: store.Tx, h: HttpLawHandles, _caller: Caller, take input: HttpOpInput) -> Result[u64, ()] {
+fn http_op_increment(mut tx: store.Tx, h: HttpLawHandles, _caller: Caller,
+    take input: HttpOpInput) -> Result[u64, ()] {
     if input.name != "saved" {
         return Error(())
     }
@@ -14,21 +15,27 @@ fn http_op_increment(mut tx: store.Tx, h: HttpLawHandles, _caller: Caller, take 
     Ok(previous + 1u64)
 }
 
-fn http_op_binding(r: Registry[(), HttpLawHandles], op: String, path: String, status: u16) -> HttpBinding {
+fn http_op_binding(r: Registry[(), HttpLawHandles], op: String, path: String, status: u16) ->
+    HttpBinding {
     let key = http_law_key(r.t.exported[0u64])
     let mut fields: List[FieldSource] = list.with_capacity(1u64)
     list.push(mut fields, FieldSource(field: "name", source: Body))
-    HttpBinding(op: string.from(op), method: Post, path: string.from(path), entry: take key, fields: take fields, mode: Stream, ok_status: status, error_status: 422u16, body_max: 1024u64, arg_max: 65536u64, deadline_ms: 1000u64, steps: DEFAULT_STEPS)
+    HttpBinding(op: string.from(op), method: Post, path: string.from(path), entry: take key,
+        fields: take fields, mode: Stream, ok_status: status, error_status: 422u16,
+        body_max: 1024u64, arg_max: 65536u64, deadline_ms: 1000u64, steps: DEFAULT_STEPS)
 }
 
-fn http_op_model(_tx: store.Tx, _h: HttpLawHandles, take _input: ()) -> Result[Answer[u64], Capacity] {
+fn http_op_model(_tx: store.Tx, _h: HttpLawHandles, take _input: ()) -> Result[Answer[u64],
+    Capacity] {
     Ok(Answer(value: 7u64, covers: covers()))
 }
 
 fn http_op_read(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
     query(mut r, code.describe(http_op_model), slots(), 65536u64, DEFAULT_STEPS)?
     let key = http_law_key(r.t.exported[1u64])
-    bind(mut r, HttpBinding(op: "read", method: Get, path: "/read", entry: take key, fields: list.new(), mode: Read, ok_status: 200u16, error_status: 422u16, body_max: 0u64, arg_max: 4096u64, deadline_ms: 1000u64, steps: DEFAULT_STEPS))
+    bind(mut r, HttpBinding(op: "read", method: Get, path: "/read", entry: take key,
+        fields: list.new(), mode: Read, ok_status: 200u16, error_status: 422u16, body_max: 0u64,
+        arg_max: 4096u64, deadline_ms: 1000u64, steps: DEFAULT_STEPS))
 }
 
 fn http_op_original(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
@@ -63,7 +70,8 @@ fn http_op_bind_original(_seed: (), credential: Bytes) -> Result[BoundCaller, Bi
 
 fn http_op_bind_changed(_seed: (), credential: Bytes) -> Result[BoundCaller, BindRefusal] {
     if credential == b"original-token" {
-        return Ok(BoundCaller(caller: store.Caller(issuer: 7u8, subject: b"A"), expires_at_ms: None))
+        return Ok(BoundCaller(caller: store.Caller(issuer: 7u8, subject: b"A"),
+            expires_at_ms: None))
     }
     http_op_bind_value(credential, b"B")
 }
@@ -72,7 +80,8 @@ fn http_op_bind_value(credential: Bytes, subject: Bytes) -> Result[BoundCaller, 
     if credential != b"token" {
         return Error(Rejected)
     }
-    Ok(BoundCaller(caller: store.Caller(issuer: 7u8, subject: std.http.copy_bytes(subject)), expires_at_ms: None))
+    Ok(BoundCaller(caller: store.Caller(issuer: 7u8, subject: std.http.copy_bytes(subject)),
+        expires_at_ms: None))
 }
 
 type HttpOpPlace = StaticFn[fn(mut Registry[(), HttpLawHandles]) -> Result[(), RegisterError]]
@@ -94,37 +103,48 @@ type HttpOpListener: send {
 }
 
 fn http_op_serve(take job: HttpOpListener) waits {
-    let HttpOpListener(relay: take endpoint, listener: take listener, publisher: take pub_to, clock, random, tasks, place: definition, previous: take previous, retired: take retired, stage, stop: take stop) = take job
+    let HttpOpListener(relay: take endpoint, listener: take listener, publisher: take pub_to, clock,
+        random, tasks, place: definition, previous: take previous, retired: take retired, stage,
+        stop: take stop) = take job
     let reg = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
     // One grant task serves both unit mints: each HTTP bind takes a G from the
     // bind mint, and each keyed request's claim function one from the claim
     // mint (http.md K-2, RUNNER-SPEC v2.69). Without the claim mint every keyed
     // request is 401 before its key is read.
-    let given: Grants[(), (), ()] = Grants(attempt: None, call: None, claim: Some(ingress.bind_mint()), bind: Some(ingress.bind_mint()))
+    let given: Grants[(), (), ()] = Grants(attempt: None, call: None, claim: Some(
+        ingress.bind_mint()), bind: Some(ingress.bind_mint()))
     let binds = grant_task(tasks, (), take given)
     let builder: std.router.Builder[HttpConnection[(), HttpLawHandles]] = std.router.builder()
     let (take generated_routes, take plans) = match take retired {
-        Some(take rules) => result.unwrap(http_router_with_retirements(reg, previous, rules, take builder)),
+        Some(take rules) => result.unwrap(http_router_with_retirements(reg, previous, rules,
+            take builder)),
         None => result.unwrap(http_router(reg, previous, take builder)),
     }
     // Stage 4 is the L15 retire law's listener (fault routes, no binding); 0-2 are L-op's deploys.
     let routes = if stage == HTTP_OP_FAULT_STAGE {
-        let mut fault_routes: std.router.Builder[HttpConnection[(), HttpLawHandles]] = std.router.builder()
-        result.unwrap(std.router.add_tagged(mut fault_routes, "POST", "/old", 1u64, std.router.raw(http_generated_handler)))
-        result.unwrap(std.router.add_tagged(mut fault_routes, "POST", "/fail", 1u64, std.router.raw(l15_fail_after_call)))
+        let mut fault_routes: std.router.Builder[HttpConnection[(), HttpLawHandles]] =
+            std.router.builder()
+        result.unwrap(std.router.add_tagged(mut fault_routes, "POST", "/old", 1u64, std.router.raw(
+            http_generated_handler)))
+        result.unwrap(std.router.add_tagged(mut fault_routes, "POST", "/fail", 1u64, std.router.raw(
+            l15_fail_after_call)))
         result.unwrap(std.router.build(take fault_routes))
     } else {
         take generated_routes
     }
     let reads = http_read_access(pub_to, list.new(), 65536u64)
-    let make: scoped[view] fn() -> HttpConnection[(), HttpLawHandles] = fn() -> HttpConnection[(), HttpLawHandles] {
+    let make: scoped[view] fn() -> HttpConnection[(), HttpLawHandles] = fn() -> HttpConnection[(),
+        HttpLawHandles] {
         let registry_copy = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
         let supplied: Option[BindGrant[()]] = match stage {
-            1u8 => grant_binds_of(binds, wire(code.describe(http_op_bind_changed), 8192u64, DEFAULT_STEPS)),
+            1u8 => grant_binds_of(binds, wire(code.describe(http_op_bind_changed), 8192u64,
+                DEFAULT_STEPS)),
             4u8 => None, // HTTP_OP_FAULT_STAGE
-            _ => grant_binds_of(binds, wire(code.describe(http_op_bind_original), 8192u64, DEFAULT_STEPS)),
+            _ => grant_binds_of(binds, wire(code.describe(http_op_bind_original), 8192u64,
+                DEFAULT_STEPS)),
         }
-        let mut client_state = http_connection(take registry_copy, arc.share(plans), take supplied, relay_endpoint(endpoint), random, clock, tasks, 65536u64)
+        let mut client_state = http_connection(take registry_copy, arc.share(plans), take supplied,
+            relay_endpoint(endpoint), random, clock, tasks, 65536u64)
         if let Some(take claims) = grant_claims_of(binds) {
             http_grant_claims(mut client_state, take claims)
         }
@@ -135,7 +155,8 @@ fn http_op_serve(take job: HttpOpListener) waits {
     list.push(mut listeners, take listener)
     let mut cfg = http_law_config()
     cfg.reads_max = 1u64
-    result.unwrap(http_serve_connections(take listeners, clock, tasks, take cfg, take routes, 2097152u64, make, take stop))
+    result.unwrap(http_serve_connections(take listeners, clock, tasks, take cfg, take routes,
+        2097152u64, make, take stop))
     stop_grants(Some(take binds))
 }
 
@@ -159,56 +180,76 @@ fn http_op_drive(take d: HttpOpDrive) waits {
     if let Some(prior) = d.previous {
         result.unwrap(retain_http_previous(mut registry_copy, prior))
     }
-    let (take relay, take relay_task) = result.unwrap(start_relay(registry_copy, d.actions, d.publisher, d.clock, d.tasks, RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 1u64, arg_max: 1024u64)))
-    let (take listener, address) = result.unwrap(host.listen(d.net, Addr(ip: V4(0x7f000001u32), port: 0u16), 8u16))
-    let HttpOpDrive(actions: take actions, publisher: take pub_to, net, clock, random, tasks, place: definition, previous: take prior, stage, birth) = take d
+    let (take relay, take relay_task) = result.unwrap(start_relay(registry_copy, d.actions,
+        d.publisher, d.clock, d.tasks, RelayConfig(http_max: 2u64, sends_max: 2u64,
+        positions_max: 1u64, arg_max: 1024u64)))
+    let (take listener, address) = result.unwrap(host.listen(d.net, Addr(ip: V4(0x7f000001u32),
+        port: 0u16), 8u16))
+    let HttpOpDrive(actions: take actions, publisher: take pub_to, net, clock, random, tasks,
+        place: definition, previous: take prior, stage, birth) = take d
     let stream = http_law_stream(birth, 0u32)
-    let job = HttpOpListener(relay: take relay, listener: take listener, publisher: take pub_to, clock, random, tasks, place: definition, previous: take prior, retired: None, stage, stop: None)
+    let job = HttpOpListener(relay: take relay, listener: take listener, publisher: take pub_to,
+        clock, random, tasks, place: definition, previous: take prior, retired: None, stage,
+        stop: None)
     let server = task.spawn(tasks, bytes 4194304u64, take job, http_op_serve)
     match stage {
         0u8 => {
-            let read = http_law_request("GET", net, clock, address, "/read", b"token", stream, 0u64, b"", 1000u32, None)
-            let body = b"{\"version\":\"1\",\"complete\":[0],\"groups\":[{\"sub\":0,\"value\":\"7\",\"rows\":[]}],\"outcomes\":[]}"
+            let read = http_law_request("GET", net, clock, address, "/read", b"token", stream, 0u64,
+                b"", 1000u32, None)
+            let body =
+                b"{\"version\":\"1\",\"complete\":[0],\"groups\":[{\"sub\":0,\"value\":\"7\",\"rows\":[]}],\"outcomes\":[]}"
             if read.status != 200u16 || read.body != body {
                 fail("L-op the one-shot read lost its completing Batch")
             }
-            let api = http_law_request("GET", net, clock, address, "/.hirsel/openapi.json", b"", stream, 0u64, b"", 1000u32, None)
+            let api = http_law_request("GET", net, clock, address, "/.hirsel/openapi.json", b"",
+                stream, 0u64, b"", 1000u32, None)
             let document = result.unwrap(string.from_utf8(std.http.copy_bytes(api.body)))
             if api.status != 200u16 {
                 fail("L-op OpenAPI route did not serve the registry")
             }
             let _ = result.unwrap(std.json.size(document))
-            let first = http_law_post(net, clock, address, "/old", b"token", stream, 0u64, b"{}", 1000u32)
-            let second = http_law_post(net, clock, address, "/.hirsel/op/remove", b"token", stream, 0u64, b"{\"name\":\"saved\"}", 1000u32)
-            if first.status != 201u16 || first.body != b"\"1\"" || first.replayed || second.status != 201u16 || second.body != first.body || !second.replayed {
+            let first = http_law_post(net, clock, address, "/old", b"token", stream, 0u64, b"{}",
+                1000u32)
+            let second = http_law_post(net, clock, address, "/.hirsel/op/remove", b"token", stream,
+                0u64, b"{\"name\":\"saved\"}", 1000u32)
+            if first.status != 201u16 || first.body != b"\"1\"" || first.replayed ||
+                second.status != 201u16 || second.body != first.body || !second.replayed {
                 fail("L-op two operations changed a single store identity")
             }
         },
         1u8 => {
-            let fenced = http_law_post_with_caller(net, clock, address, "/.hirsel/op/keep", b"token", stream, 0u64, b"{}", 1000u32, Some("BwFB"))
-            if fenced.status != 403u16 || fenced.body != b"{\"refused\":\"fenced\"}" || fenced.committed {
+            let fenced = http_law_post_with_caller(net, clock, address, "/.hirsel/op/keep",
+                b"token", stream, 0u64, b"{}", 1000u32, Some("BwFB"))
+            if fenced.status != 403u16 || fenced.body != b"{\"refused\":\"fenced\"}" ||
+                fenced.committed {
                 fail("L-op a changed Caller was not fenced after restart")
             }
-            let retried = http_law_post(net, clock, address, "/.hirsel/op/keep", b"original-token", stream, 0u64, b"{}", 1000u32)
+            let retried = http_law_post(net, clock, address, "/.hirsel/op/keep", b"original-token",
+                stream, 0u64, b"{}", 1000u32)
             if retried.status != 201u16 || !retried.replayed || retried.body != b"\"1\"" {
                 fail("L-op moving the live route changed its alias identity")
             }
-            let stopped = http_law_post(net, clock, address, "/.hirsel/op/remove", b"token", stream, 0u64, b"{}", 1000u32)
+            let stopped = http_law_post(net, clock, address, "/.hirsel/op/remove", b"token", stream,
+                0u64, b"{}", 1000u32)
             if stopped.status != 404u16 {
                 fail("L-op a removed alias still routed for a live entry")
             }
-            let current = http_law_post(net, clock, address, "/new", b"token", stream, 0u64, b"{}", 1000u32)
+            let current = http_law_post(net, clock, address, "/new", b"token", stream, 0u64, b"{}",
+                1000u32)
             if current.status != 201u16 || current.replayed || current.body != b"\"2\"" {
                 fail("L-op the Caller fence or removed alias consumed the new Caller's position")
             }
         },
         _ => {
-            let retry = http_law_post(net, clock, address, "/.hirsel/op/keep", b"token", stream, 0u64, b"{}", 1000u32)
+            let retry = http_law_post(net, clock, address, "/.hirsel/op/keep", b"token", stream,
+                0u64, b"{}", 1000u32)
             if retry.status != 201u16 || retry.body != b"\"1\"" || !retry.replayed {
                 fail("L-op the gone alias did not replay with its previous status and default")
             }
-            let fresh = http_law_post(net, clock, address, "/.hirsel/op/keep", b"token", stream, 1u64, b"{}", 1000u32)
-            if fresh.status != 500u16 || fresh.body != b"{\"fault\":\"gone\"}" || !fresh.committed || fresh.replayed {
+            let fresh = http_law_post(net, clock, address, "/.hirsel/op/keep", b"token", stream,
+                1u64, b"{}", 1000u32)
+            if fresh.status != 500u16 || fresh.body != b"{\"fault\":\"gone\"}" ||
+                !fresh.committed || fresh.replayed {
                 fail("L-op a fresh identity through a gone alias did not record Gone")
             }
         },
@@ -218,10 +259,12 @@ fn http_op_drive(take d: HttpOpDrive) waits {
     let _ = take actions
 }
 
-fn http_op_cycle(directory: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, place: HttpOpPlace, stage: u8, birth: u64) waits {
+fn http_op_cycle(directory: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, place: HttpOpPlace,
+    stage: u8, birth: u64) waits {
     let options = result.unwrap(store.sized(Directory, 2147483648u64))
     let mut db = result.unwrap(store.open(tasks, directory, c, r, options))
-    let prepared = head_prepare(mut db, Install(fate.none()), false, place, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks)
+    let prepared = head_prepare(mut db, Install(fate.none()), false, place, None, code.describe(
+        http_law_schema), HTTP_LAW_PLACE_BYTES, tasks)
     let (take registered, take handles, _, take identity) = match take prepared {
         Ok(take ready) => take ready,
         Error(take issue) => fail(start_text(Open(take issue))),
@@ -233,9 +276,12 @@ fn http_op_cycle(directory: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, plac
     }
     let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
     let mail = result.unwrap(mailbox(16u64))
-    let drive = HttpOpDrive(actions: take to, publisher: post(mail), net: n, clock: c, random: r, tasks: tasks, place: place, previous: take previous, stage: stage, birth: birth)
+    let drive = HttpOpDrive(actions: take to, publisher: post(mail), net: n, clock: c, random: r,
+        tasks: tasks, place: place, previous: take previous, stage: stage, birth: birth)
     let work = task.spawn(tasks, bytes 16777216u64, take drive, http_op_drive)
-    result.unwrap(run_head(take db, take registry_copy, take identity, take handles, placing_at(place, HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take inbox, take mail, tasks, 1048576u64, None, None))
+    result.unwrap(run_head(take db, take registry_copy, take identity, take handles, placing_at(
+        place, HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take inbox, take mail, tasks,
+        1048576u64, None, None))
     match task.join(take work) {
         Ok(()) => (),
         Error(Failed(causes)) => fail(http_law_cause(causes)),
@@ -245,7 +291,8 @@ fn http_op_cycle(directory: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, plac
 
 @test
 fn test_l_op(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if let Error(InvalidBinding(BindError(op: second, check: StreamStatus(first)))) = placed(code.describe(http_op_bad_status), HTTP_LAW_PLACE_BYTES) {
+    if let Error(InvalidBinding(BindError(op: second, check: StreamStatus(first)))) = placed(
+        code.describe(http_op_bad_status), HTTP_LAW_PLACE_BYTES) {
         if second != "other" || first != "keep" {
             fail("L-op status refusal omitted the operation names")
         }
@@ -260,7 +307,8 @@ fn test_l_op(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(
         invalid.path = "/created-query"
         invalid.mode = mode
         invalid.ok_status = 201u16
-        if let Error(InvalidBinding(BindError(op: op, check: Status))) = bind(mut with_query, take invalid) {
+        if let Error(InvalidBinding(BindError(op: op, check: Status))) = bind(mut with_query,
+            take invalid) {
             if op != "created-query" {
                 fail("L-op query status refusal omitted its operation name")
             }

@@ -97,7 +97,8 @@ fn scanned(m: Option[rtp.ext.ExtMap], pkt: Bytes, h: rtp.header.Header) -> Optio
 }
 
 // A MID, RID or repaired RID element whose value is a valid token.
-fn token_in(f: Option[rtp.ext.Found], pkt: Bytes, h: rtp.header.Header, k: rtp.ext.Kind) -> Option[rtp.ext.Element] {
+fn token_in(f: Option[rtp.ext.Found], pkt: Bytes, h: rtp.header.Header, k: rtp.ext.Kind) -> Option[
+    rtp.ext.Element] {
     let Some(found) = f else {
         return None
     }
@@ -158,14 +159,18 @@ fn rid_encoding(p: PeerSession, section: u8, pkt: Bytes, e: rtp.ext.Element) -> 
     0
 }
 
-fn new_inbound(ssrc: u32, section: u8, encoding: u8, repair: bool, index: u64, ts: u32, now: u64, clock: u32, nack: bool) -> Result[Inbound, PeerError] {
-    let losses = rtp.loss.losses(rtp.loss.NackConfig(window: 512, retry_ns: 20000000, tries: 5, max_age_ns: 1000000000), index, now) ?=> |c| Capacity(c)
+fn new_inbound(ssrc: u32, section: u8, encoding: u8, repair: bool, index: u64, ts: u32, now: u64,
+    clock: u32, nack: bool) -> Result[Inbound, PeerError] {
+    let losses = rtp.loss.losses(rtp.loss.NackConfig(window: 512, retry_ns: 20000000, tries: 5,
+        max_age_ns: 1000000000), index, now) ?=> |c| Capacity(c)
     let mut received: List[u64] = list.new()
     list.try_reserve(mut received, RECEIVED) ?=> |c| Capacity(c)
     list.fill(mut received, RECEIVED, EMPTY)
     received[index % RECEIVED] = index
     let wide: i64 = int.widen(ts)
-    Ok(Inbound(ssrc: ssrc, section: section, encoding: encoding, repair: repair, bound_at: index, highest: index, ts: wide, stats: rtp.stats.received(clock, index, wide, now), nack: nack, losses: take losses, received: take received))
+    Ok(Inbound(ssrc: ssrc, section: section, encoding: encoding, repair: repair, bound_at: index,
+        highest: index, ts: wide, stats: rtp.stats.received(clock, index, wide, now), nack: nack,
+        losses: take losses, received: take received))
 }
 
 type DecodedRtp {
@@ -180,7 +185,8 @@ fn parse_rtp_packet(pkt: Bytes) -> Result[DecodedRtp, rtp.header.Error] {
     Ok(DecodedRtp(header: h, payload_at: payload_at, payload_len: payload_len))
 }
 
-fn rtp_in(mut p: PeerSession, now: u64, mut slot: Bytes, mut out: Outbox) -> Result[Input, PeerError] {
+fn rtp_in(mut p: PeerSession, now: u64, mut slot: Bytes, mut out: Outbox) -> Result[Input,
+    PeerError] {
     if list.len(slot) < 12 {
         p.drops.short_rtp += 1
         return Ok(Nothing)
@@ -207,8 +213,11 @@ fn rtp_in(mut p: PeerSession, now: u64, mut slot: Bytes, mut out: Outbox) -> Res
     finish_rtp_in(mut p, now, opened, slot, take decoded, mut out)
 }
 
-fn finish_rtp_in(mut p: PeerSession, now: u64, opened: srtp.Opened, slot: Bytes, take outcome: Result[Result[Result[DecodedRtp, rtp.header.Error], Causes], Capacity], mut out: Outbox) -> Result[Input, PeerError] {
-    let DecodedRtp(header: h, payload_at: payload_at, payload_len: payload_len) = match take outcome {
+fn finish_rtp_in(mut p: PeerSession, now: u64, opened: srtp.Opened, slot: Bytes,
+    take outcome: Result[Result[Result[DecodedRtp, rtp.header.Error], Causes], Capacity],
+    mut out: Outbox) -> Result[Input, PeerError] {
+    let DecodedRtp(header: h, payload_at: payload_at, payload_len: payload_len) =
+        match take outcome {
         Ok(Ok(Ok(d))) => d,
         Ok(Ok(Error(_))) => {
             p.drops.malformed += 1
@@ -324,7 +333,8 @@ fn finish_rtp_in(mut p: PeerSession, now: u64, opened: srtp.Opened, slot: Bytes,
                 return Ok(Nothing)
             }
             let video = p.sections[si].agreed.media == Video
-            let n = new_inbound(h.ssrc, sec, encoding, false, opened.index, h.ts, now, format.clock, video && format.nack)?
+            let n = new_inbound(h.ssrc, sec, encoding, false, opened.index, h.ts, now, format.clock,
+                video && format.nack)?
             list.push(mut p.inbound, take n)
             list.len(p.inbound) - 1
         },
@@ -341,12 +351,16 @@ fn finish_rtp_in(mut p: PeerSession, now: u64, opened: srtp.Opened, slot: Bytes,
     let (voice, audio_level) = level
     let (dd_at, dd_len) = dependency_in(found)
     let (orientation, capture, plan) = extras_in(found, slot, h)
-    Ok(Media(MediaIn(section: sec, encoding: encoding, ssrc: h.ssrc, index: opened.index, pt: pt, ts: h.ts, wide: wide, reset: reset, marker: h.marker, payload_at: media_at, payload_len: media_len, audio_level: audio_level, voice: voice, layer: layer, dd_at: dd_at, dd_len: dd_len, orientation: orientation, capture: capture, plan: plan)))
+    Ok(Media(MediaIn(section: sec, encoding: encoding, ssrc: h.ssrc, index: opened.index, pt: pt,
+        ts: h.ts, wide: wide, reset: reset, marker: h.marker, payload_at: media_at,
+        payload_len: media_len, audio_level: audio_level, voice: voice, layer: layer, dd_at: dd_at,
+        dd_len: dd_len, orientation: orientation, capture: capture, plan: plan)))
 }
 
 // RTC-5's CVO and abs-capture-time and RTC-6's video layers allocation, where the
 // section binds them. A value that does not parse reads as absent.
-fn extras_in(f: Option[rtp.ext.Found], pkt: Bytes, h: rtp.header.Header) -> (Option[u8], Option[Capture], Option[Plan]) {
+fn extras_in(f: Option[rtp.ext.Found], pkt: Bytes, h: rtp.header.Header) -> (Option[u8], Option[
+    Capture], Option[Plan]) {
     let Some(found) = f else {
         return (None, None, None)
     }
@@ -402,7 +416,8 @@ fn dependency_in(f: Option[rtp.ext.Found]) -> (u64, u64) {
     }
 }
 
-fn level_in(map: rtp.ext.ExtMap, f: Option[rtp.ext.Found], pkt: Bytes, h: rtp.header.Header) -> (Option[bool], Option[u8]) {
+fn level_in(map: rtp.ext.ExtMap, f: Option[rtp.ext.Found], pkt: Bytes, h: rtp.header.Header) -> (
+    Option[bool], Option[u8]) {
     let Some(found) = f else {
         return (None, None)
     }
@@ -417,7 +432,8 @@ fn level_in(map: rtp.ext.ExtMap, f: Option[rtp.ext.Found], pkt: Bytes, h: rtp.he
 
 // Every stateful reader of one inbound stream, called with the index open authenticated.
 // It answers the extended timestamp and whether the loss window reset (RTC-6: `Loss`).
-fn arrived(mut p: PeerSession, i: u64, index: u64, ts: u32, now: u64, counted_before: bool) -> (i64, bool) {
+fn arrived(mut p: PeerSession, i: u64, index: u64, ts: u32, now: u64, counted_before: bool) -> (i64,
+    bool) {
     let ext = rtp.seq.estimate32(p.inbound[i].ts, ts)
     let mut reset = false
     if counted_before {
@@ -450,7 +466,9 @@ fn media_of_rtx(p: PeerSession, sec: u8, encoding: u8, rtx_ssrc: u32) -> Option[
     None
 }
 
-fn repair_in(mut p: PeerSession, now: u64, sec: u8, encoding: u8, format: Facts, h: rtp.header.Header, index: u64, slot: Bytes, known: Option[u64], found: Option[rtp.ext.Found]) -> Result[Input, PeerError] {
+fn repair_in(mut p: PeerSession, now: u64, sec: u8, encoding: u8, format: Facts,
+    h: rtp.header.Header, index: u64, slot: Bytes, known: Option[u64], found: Option[
+    rtp.ext.Found]) -> Result[Input, PeerError] {
     let Some(apt) = format.apt else {
         p.drops.format += 1
         return Ok(Nothing)
@@ -515,7 +533,10 @@ fn repair_in(mut p: PeerSession, now: u64, sec: u8, encoding: u8, format: Facts,
     // An RTX packet carries the original's header extensions (RFC 4588 section 4).
     let (dd_at, dd_len) = dependency_in(found)
     let (_, capture, _) = extras_in(found, slot, h)
-    Ok(Repair(MediaIn(section: sec, encoding: enc, ssrc: ssrc, index: original, pt: apt, ts: h.ts, wide: wide, reset: false, marker: h.marker, payload_at: at, payload_len: payload_len, audio_level: None, voice: None, layer: layer, dd_at: dd_at, dd_len: dd_len, orientation: None, capture: capture, plan: None)))
+    Ok(Repair(MediaIn(section: sec, encoding: enc, ssrc: ssrc, index: original, pt: apt, ts: h.ts,
+        wide: wide, reset: false, marker: h.marker, payload_at: at, payload_len: payload_len,
+        audio_level: None, voice: None, layer: layer, dd_at: dd_at, dd_len: dd_len,
+        orientation: None, capture: capture, plan: None)))
 }
 
 fn rtcp_mode(p: PeerSession) -> rtp.rtcp.Mode {
@@ -536,7 +557,8 @@ fn track_of(p: PeerSession, ssrc: u32) -> Option[u64] {
     None
 }
 
-fn rtcp_in(mut p: PeerSession, now: u64, mut slot: Bytes, mut out: Outbox) -> Result[Input, PeerError] {
+fn rtcp_in(mut p: PeerSession, now: u64, mut slot: Bytes, mut out: Outbox) -> Result[Input,
+    PeerError] {
     if list.len(slot) < 8 {
         p.drops.short_rtcp += 1
         return Ok(Nothing)
@@ -557,7 +579,8 @@ fn rtcp_in(mut p: PeerSession, now: u64, mut slot: Bytes, mut out: Outbox) -> Re
         p.drops.malformed += 1
         return Ok(Nothing)
     }
-    let mut c = ControlIn(repairs: list.new(), keyframes: list.new(), senders: list.new(), reports: 0, acked: 0)
+    let mut c = ControlIn(repairs: list.new(), keyframes: list.new(), senders: list.new(),
+        reports: 0, acked: 0)
     let mut at = 0u64
     while let Ok(Some(pkt)) = rtp.rtcp.next(slot, mut at) {
         match pkt.item {
@@ -629,7 +652,8 @@ fn red_report(mut p: PeerSession, t: u64, fraction: u8, now: u64) {
     p.tracks[t].forwarded = 0
 }
 
-fn nack_in(mut p: PeerSession, now: u64, pkt: Bytes, r: rtp.rtcp.Packet, media: u32, mut asks: List[RepairAsk]) {
+fn nack_in(mut p: PeerSession, now: u64, pkt: Bytes, r: rtp.rtcp.Packet, media: u32, mut asks: List[
+    RepairAsk]) {
     let Some(t) = track_of(p, media) else {
         p.drops.nack += 1
         return
@@ -669,7 +693,8 @@ fn nack_in(mut p: PeerSession, now: u64, pkt: Bytes, r: rtp.rtcp.Packet, media: 
             }
             if let Found(_) = rtp.history.get(mut p.tracks[t].history, index, now, MIN_RESEND_NS) {
                 if let Some(rec) = rtp.history.entry(p.tracks[t].history, index) {
-                    list.push(mut asks, RepairAsk(track: p.tracks[t].id, index: index, src: rec.src, handle: rec.handle, from: rec.from, len: rec.len))
+                    list.push(mut asks, RepairAsk(track: p.tracks[t].id, index: index, src: rec.src,
+                        handle: rec.handle, from: rec.from, len: rec.len))
                 }
             }
         }

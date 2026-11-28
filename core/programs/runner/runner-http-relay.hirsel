@@ -20,11 +20,13 @@ pub type RelayOutcome: send {
     expires: Option[u64]
 }
 
-pub type RelayDelivery: send = Answered(RelayOutcome) | RefusedBeforePost(Refusal) | Unanswered(Refusal)
+pub type RelayDelivery: send = Answered(RelayOutcome) | RefusedBeforePost(Refusal) | Unanswered(
+    Refusal)
 
 type RelayResult: send = Delivered(RelayOutcome) | HandlerExpired
 
-type RelayEvent: send = RelayAsk(Send, Sender[RelayResult]) | RelayExpired(u64) | RelayTold(u64, RelayOutcome) | RelayEnd(Bytes, Sender[()])
+type RelayEvent: send = RelayAsk(Send, Sender[RelayResult]) | RelayExpired(u64) | RelayTold(u64,
+    RelayOutcome) | RelayEnd(Bytes, Sender[()])
 
 type RelayRecipient: send {
     to: Sender[RelayEvent],
@@ -85,7 +87,8 @@ fn relay_key_max[G: send](template: Template[G], registered: u64) -> u64 {
 }
 
 fn relay_inbox_size(c: RelayConfig) -> Option[u64] {
-    int.checked_add(int.checked_add(int.checked_mul(2u64, c.http_max)?, c.sends_max)?, c.positions_max)
+    int.checked_add(int.checked_add(int.checked_mul(2u64, c.http_max)?, c.sends_max)?,
+        c.positions_max)
 }
 
 fn head_lease_bytes() -> u64 {
@@ -105,7 +108,8 @@ fn relay_position_bytes(arg_max: u64, key_max: u64, with_claims: bool) -> Option
     } else {
         0u64
     }
-    let fixed = seed + claim_key + charge.round(SUBJECT_MAX)? + 2u64 * stream + charge.round(DONE_MAX)?
+    let fixed = seed + claim_key + charge.round(SUBJECT_MAX)? + 2u64 * stream + charge.round(
+        DONE_MAX)?
     let payload = int.checked_add(charge.round(arg_max)?, charge.round(key_max)?)?
     int.checked_add(fixed, payload)
 }
@@ -116,7 +120,8 @@ fn relay_child_bytes(c: RelayConfig, key_max: u64, with_claims: bool) -> Option[
     let sends = charge.seq(bytes[RelaySend], c.sends_max)?
     let timers = int.checked_mul(c.sends_max, charge.task(bytes[()], 4096u64)?)?
     let records = charge.seq(bytes[RelayPosition], c.positions_max)?
-    let positions = int.checked_mul(c.positions_max, relay_position_bytes(c.arg_max, key_max, with_claims)?)?
+    let positions = int.checked_mul(c.positions_max, relay_position_bytes(c.arg_max, key_max,
+        with_claims)?)?
     let delivered = int.checked_mul(int.checked_add(c.http_max, 1u64)?, charge.round(DONE_MAX)?)?
     let mut total = head_lease_bytes()
     for part in[inbox, credits, sends, timers, records, positions, delivered] {
@@ -125,8 +130,10 @@ fn relay_child_bytes(c: RelayConfig, key_max: u64, with_claims: bool) -> Option[
     Some(total)
 }
 
-pub fn relay_bytes[G: send, H: shareable + inert + send](r: Registry[G, H], c: RelayConfig) -> Option[u64] {
-    relay_start_bytes(c, relay_child_bytes(c, relay_key_max(r.t, list.len(r.slots)), map.len(r.t.keyed) != 0)?)
+pub fn relay_bytes[G: send, H: shareable + inert + send](r: Registry[G, H], c: RelayConfig) ->
+    Option[u64] {
+    relay_start_bytes(c, relay_child_bytes(c, relay_key_max(r.t, list.len(r.slots)), map.len(
+        r.t.keyed) != 0)?)
 }
 
 fn relay_start_bytes(c: RelayConfig, child: u64) -> Option[u64] {
@@ -138,11 +145,15 @@ fn relay_start_bytes(c: RelayConfig, child: u64) -> Option[u64] {
 
 // The place starts the relay beside the head and publisher. It posts the join in
 // the place task so the relay has no publisher wait to take during dispatch.
-pub fn start_relay[G: send, H: shareable + inert + send](r: Registry[G, H], head: Sender[HeadInput], pub_to: Sender[PubIn], clock: Clock, tasks: Tasks, c: RelayConfig) -> Result[(Relay, Task[()]), Refusal] waits {
+pub fn start_relay[G: send, H: shareable + inert + send](r: Registry[G, H], head: Sender[HeadInput],
+    pub_to: Sender[PubIn], clock: Clock, tasks: Tasks, c: RelayConfig) -> Result[(Relay, Task[()]),
+    Refusal] waits {
     start_registered_relay(r.t, list.len(r.slots), head, pub_to, clock, tasks, c)
 }
 
-fn start_registered_relay[G: send](template: Template[G], registered: u64, head: Sender[HeadInput], pub_to: Sender[PubIn], clock: Clock, tasks: Tasks, c: RelayConfig) -> Result[(Relay, Task[()]), Refusal] waits {
+fn start_registered_relay[G: send](template: Template[G], registered: u64, head: Sender[HeadInput],
+    pub_to: Sender[PubIn], clock: Clock, tasks: Tasks, c: RelayConfig) -> Result[(Relay, Task[()]),
+    Refusal] waits {
     if c.http_max == 0u64 || c.positions_max == 0u64 || c.sends_max == 0u64 {
         return Error(Overloaded)
     }
@@ -158,8 +169,10 @@ fn start_registered_relay[G: send](template: Template[G], registered: u64, head:
     }
     let started: Result[Result[(Relay, Task[()]), Refusal], Capacity] = bound bytes total {
         let (to, from): (Sender[Relay], Receiver[Relay]) = channel.new(1u64)
-        let setup = RelayStart(to: take to, head: channel.sender(head), clock: clock, tasks: tasks, config: c, inbox_size: inbox_size, key_max: key_max)
-        let child = task.try_spawn(tasks, bytes child_bytes, take setup, relay_owner) ?=> |(_, _)| Overloaded
+        let setup = RelayStart(to: take to, head: channel.sender(head), clock: clock, tasks: tasks,
+            config: c, inbox_size: inbox_size, key_max: key_max)
+        let child = task.try_spawn(tasks, bytes child_bytes, take setup, relay_owner) ?=> |(_,
+            _)| Overloaded
         let endpoint = channel.receive(from) ?=> |_| Overloaded
         let pending: List[Option[RelayTell]] = list.with_capacity(c.positions_max)
         channel.send(pub_to, PubIn(e: RelayJoined(take pending))) ?=> |_| Overloaded
@@ -169,10 +182,12 @@ fn start_registered_relay[G: send](template: Template[G], registered: u64, head:
 }
 
 pub fn relay_endpoint(r: Relay) -> Relay {
-    Relay(inbox: channel.sender(r.inbox), credit: channel.sender(r.credit), end_credit: channel.sender(r.end_credit), head: channel.sender(r.head))
+    Relay(inbox: channel.sender(r.inbox), credit: channel.sender(r.credit),
+        end_credit: channel.sender(r.end_credit), head: channel.sender(r.head))
 }
 
-pub fn relay_call(r: Relay, take send: Send, clock: Clock, tasks: Tasks, handler_deadline: u64) -> RelayDelivery waits {
+pub fn relay_call(r: Relay, take send: Send, clock: Clock, tasks: Tasks, handler_deadline: u64) ->
+    RelayDelivery waits {
     let (to, from): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
     let deadline = std.clock.alarm(tasks, clock, handler_deadline, to, HandlerExpired)
     let ask = RelayAsk(take send, take to)
@@ -212,7 +227,8 @@ fn relay_end(r: Relay, caller: Caller) waits {
 }
 
 fn relay_owner(take initial: RelayStart) waits {
-    let Some((take ready, take from, take credits, take end_credits)) = relay_boot(take initial) else {
+    let Some((take ready, take from, take credits, take end_credits)) = relay_boot(
+        take initial) else {
         return
     }
     let mut state = take ready
@@ -222,8 +238,10 @@ fn relay_owner(take initial: RelayStart) waits {
     }
 }
 
-fn relay_boot(take initial: RelayStart) -> Option[(RelayState, Receiver[RelayEvent], Receiver[()], Receiver[()])] {
-    let RelayStart(to: take started, head: take head, clock: clock, tasks: tasks, config: c, inbox_size: inbox_size, key_max: key_max) = take initial
+fn relay_boot(take initial: RelayStart) -> Option[(RelayState, Receiver[RelayEvent], Receiver[()],
+    Receiver[()])] {
+    let RelayStart(to: take started, head: take head, clock: clock, tasks: tasks, config: c,
+        inbox_size: inbox_size, key_max: key_max) = take initial
     let (inbox, from): (Sender[RelayEvent], Receiver[RelayEvent]) = channel.new(inbox_size)
     let (credit, credits): (Sender[()], Receiver[()]) = channel.new(c.http_max)
     let (end_credit, end_credits): (Sender[()], Receiver[()]) = channel.new(c.http_max)
@@ -233,8 +251,11 @@ fn relay_boot(take initial: RelayStart) -> Option[(RelayState, Receiver[RelayEve
         list.push(mut sends, Vacant)
     }
     let positions: List[RelayPosition] = list.with_capacity(c.positions_max)
-    let state = RelayState(sends: take sends, positions: take positions, generation: 0u64, owner: take owner, inbox: channel.sender(inbox), clock: clock, tasks: tasks, config: c, key_max: key_max)
-    if let Error(_) = channel.try_send(started, Relay(inbox: take inbox, credit: take credit, end_credit: take end_credit, head: take head)) {
+    let state = RelayState(sends: take sends, positions: take positions, generation: 0u64,
+        owner: take owner, inbox: channel.sender(inbox), clock: clock, tasks: tasks, config: c,
+        key_max: key_max)
+    if let Error(_) = channel.try_send(started, Relay(inbox: take inbox, credit: take credit,
+        end_credit: take end_credit, head: take head)) {
         return None
     }
     Some((take state, take from, take credits, take end_credits))
@@ -285,7 +306,8 @@ fn relay_step(mut state: RelayState, take event: RelayEvent) waits {
                     _ => false
                 }
                 if owed {
-                    relay_handover(mut state, i, std.http.copy_bytes(outcome.payload), outcome.replayed, outcome.expires, false)
+                    relay_handover(mut state, i, std.http.copy_bytes(outcome.payload),
+                        outcome.replayed, outcome.expires, false)
                 }
             }
             for i in 0u64 .. list.len(state.positions) {
@@ -340,7 +362,8 @@ fn relay_ask(mut s: RelayState, take send: Send, take reply: Sender[RelayResult]
     let position = match held {
         Some(found) => found,
         None => {
-            if list.len(s.positions) == s.config.positions_max || principal_positions == RELAY_POSITIONS_PER_CALLER || list.len(send.arg) > s.config.arg_max {
+            if list.len(s.positions) == s.config.positions_max || principal_positions ==
+                RELAY_POSITIONS_PER_CALLER || list.len(send.arg) > s.config.arg_max {
                 relay_refuse(reply, Overloaded)
                 return
             }
@@ -357,11 +380,15 @@ fn relay_ask(mut s: RelayState, take send: Send, take reply: Sender[RelayResult]
 
 fn relay_forward(mut s: RelayState, id: u64, sent: Send) -> bool {
     let seed = result.unwrap(owner_seed(s.owner))
-    let receiver = RelayRecipient(to: channel.sender(s.inbox), position: id, backing: list.with_capacity(DONE_MAX))
-    let owned = Send(stream: clone(sent.stream), key: std.http.copy_bytes(sent.key), p: sent.p, arg: std.http.copy_bytes(sent.arg), digest: sent.digest, deadline: sent.deadline, budget: sent.budget, expires_at_ms: sent.expires_at_ms, claim: clone(sent.claim))
+    let receiver = RelayRecipient(to: channel.sender(s.inbox), position: id,
+        backing: list.with_capacity(DONE_MAX))
+    let owned = Send(stream: clone(sent.stream), key: std.http.copy_bytes(sent.key), p: sent.p,
+        arg: std.http.copy_bytes(sent.arg), digest: sent.digest, deadline: sent.deadline,
+        budget: sent.budget, expires_at_ms: sent.expires_at_ms, claim: clone(sent.claim))
     let req = prepared_request(s.owner, take seed, take owned, RelayReply(take receiver))
     if let Posted = try_head(s.owner.head, take req) {
-        list.push(mut s.positions, RelayPosition(id: id, stream: clone(sent.stream), position: sent.p, digest: sent.digest, keyed: !none(sent.claim)))
+        list.push(mut s.positions, RelayPosition(id: id, stream: clone(sent.stream),
+            position: sent.p, digest: sent.digest, keyed: !none(sent.claim)))
         return true
     }
     false
@@ -380,10 +407,12 @@ fn relay_fill(answer: Outcome, mut backing: Bytes) {
 
 fn relay_refuse(to: Sender[RelayResult], take why: Refusal) {
     let payload = relay_encode(Refused(take why))
-    let _ = channel.try_send(to, Delivered(RelayOutcome(payload: take payload, replayed: false, expires: None)))
+    let _ = channel.try_send(to, Delivered(RelayOutcome(payload: take payload, replayed: false,
+        expires: None)))
 }
 
-fn relay_handover(mut s: RelayState, index: u64, take block: Bytes, replayed: bool, expires: Option[u64], expired: bool) waits {
+fn relay_handover(mut s: RelayState, index: u64, take block: Bytes, replayed: bool, expires: Option[
+    u64], expired: bool) waits {
     let generation = match s.sends[index] {
         Active(id, ..) => id,
         _ => return
@@ -394,7 +423,8 @@ fn relay_handover(mut s: RelayState, index: u64, take block: Bytes, replayed: bo
     let Active(_, _, take to, take timer) = take prior else {
         fail("relay: expected an active send")
     }
-    let _ = channel.try_send(to, Delivered(RelayOutcome(payload: take block, replayed: replayed, expires: expires)))
+    let _ = channel.try_send(to, Delivered(RelayOutcome(payload: take block, replayed: replayed,
+        expires: expires)))
     match std.task.cancel_join(take timer) {
         Ok(()) if !expired => (),
         Ok(()) => {

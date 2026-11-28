@@ -1,5 +1,9 @@
 // A prints a, sleeps, prints c; B prints b; the parent prints P between spawns and joins.
-type In:send { clock: Clock, out: Stdout }
+type In: send {
+    clock: Clock,
+    out: Stdout
+}
+
 fn a(take x: In) waits {
     let v = take x
     result.unwrap(stdout.write(v.out, "a"))
@@ -7,7 +11,11 @@ fn a(take x: In) waits {
     host.sleep_until(v.clock, now + 20_000_000u64)
     result.unwrap(stdout.write(v.out, "c"))
 }
-fn b(take out: Stdout) waits { result.unwrap(stdout.write(out, "b")) }
+
+fn b(take out: Stdout) waits {
+    result.unwrap(stdout.write(out, "b"))
+}
+
 pub fn main(tasks: Tasks, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
     let ha = task.spawn(tasks, bytes 4096, In(clock: clock, out: out), a)
     let hb = task.spawn(tasks, bytes 4096, out, b)

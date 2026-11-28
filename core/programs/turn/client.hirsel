@@ -144,11 +144,13 @@ pub opaque type Client {
 }
 
 pub fn client_defaults() -> ClientConfig {
-    ClientConfig(transport: Datagram, family: V4, lifetime_s: 600, rto_ms: 500, rc: 7, rm: 16, ti_ms: 39500, channels: 64)
+    ClientConfig(transport: Datagram, family: V4, lifetime_s: 600, rto_ms: 500, rc: 7, rm: 16,
+        ti_ms: 39500, channels: 64)
 }
 
 /// password is the long-term password as a Secret with `digest`.
-pub fn client(c: ClientConfig, server: Addr, take username: Bytes, take password: Secret) -> Result[Client, TurnError] {
+pub fn client(c: ClientConfig, server: Addr, take username: Bytes, take password: Secret) -> Result[
+    Client, TurnError] {
     let n = list.len(username)
     if n == 0 || n > 763 || c.rc == 0 || c.channels == 0 || c.channels > 4096 {
         return Error(Config)
@@ -162,7 +164,13 @@ pub fn client(c: ClientConfig, server: Addr, take username: Bytes, take password
     let mut scratch: Bytes = list.new()
     list.try_reserve(mut scratch, REQUEST_MAX) ?=> Capacity
     list.fill(mut scratch, REQUEST_MAX, 0)
-    Ok(Client(c: c, server: server, username: take username, password: take password, realm: list.new(), nonce: list.new(), algorithms: list.new(), seen_algorithms: false, anonymity: false, algorithm: Md5, key: None, key_realm: list.new(), derivations: 0, state: Allocating, started: false, last_ns: 0, txs: list.new(), renewal: Due(0), perms: list.new(), chans: list.new(), ind_high: 0, ind_low: 0, close_pending: false, discards: ClientDiscards(malformed: 0, stray: 0, tampered: 0, unauthenticated: 0, unbound_channel: 0, refused: 0), scratch: take scratch))
+    Ok(Client(c: c, server: server, username: take username, password: take password,
+        realm: list.new(), nonce: list.new(), algorithms: list.new(), seen_algorithms: false,
+        anonymity: false, algorithm: Md5, key: None, key_realm: list.new(), derivations: 0,
+        state: Allocating, started: false, last_ns: 0, txs: list.new(), renewal: Due(0),
+        perms: list.new(), chans: list.new(), ind_high: 0, ind_low: 0, close_pending: false,
+        discards: ClientDiscards(malformed: 0, stray: 0, tampered: 0, unauthenticated: 0,
+        unbound_channel: 0, refused: 0), scratch: take scratch))
 }
 
 pub fn client_state(c: Client) -> ClientState {
@@ -244,7 +252,8 @@ fn new_tx(c: Client, job: Job) -> Tx {
     } else {
         false
     }
-    Tx(job: job, id: stun_ice.Transaction(high: 0, low: 0), authed: authed, stale: false, fresh: true, sends: 0, start_ns: 0)
+    Tx(job: job, id: stun_ice.Transaction(high: 0, low: 0), authed: authed, stale: false,
+        fresh: true, sends: 0, start_ns: 0)
 }
 
 fn find_perm(c: Client, peer: Addr) -> Option[u64] {
@@ -351,7 +360,8 @@ fn padded(n: u64) -> u64 {
 
 /// Frame slot[lo..hi] in place for peer: ChannelData once its channel is confirmed, else a
 /// Send indication. The caller leaves HEADROOM before lo and 3 bytes after hi.
-pub fn send_to(mut c: Client, peer: Addr, mut slot: Bytes, lo: u64, hi: u64) -> Result[stun_ice.Range, TurnError] {
+pub fn send_to(mut c: Client, peer: Addr, mut slot: Bytes, lo: u64, hi: u64) -> Result[
+    stun_ice.Range, TurnError] {
     if let Some(f) = closed_failure(c) {
         return Error(Closed(f))
     }
@@ -434,7 +444,8 @@ fn algorithm_value(a: Algorithm) -> Bytes {
 
 /// Write one request of job under id into out[0..n). With integrity it carries the
 /// credentials of RFC 8489 section 9.2.3, PASSWORD-ALGORITHM(S) unless processed as legacy MD5.
-fn build(mut c: Client, job: Job, id: stun_ice.Transaction, authed: bool, mut out: Bytes) -> Result[u64, TurnError] {
+fn build(mut c: Client, job: Job, id: stun_ice.Transaction, authed: bool, mut out: Bytes) -> Result[
+    u64, TurnError] {
     let have = list.len(out)
     if have < REQUEST_MAX {
         list.try_reserve(mut out, REQUEST_MAX - have) ?=> Capacity
@@ -445,14 +456,16 @@ fn build(mut c: Client, job: Job, id: stun_ice.Transaction, authed: bool, mut ou
         AllocateJob => {
             stun_ice.add(mut b, stun_ice.REQUESTED_TRANSPORT, b"\x11\x00\x00\x00", mut out) ?=> Wire
             if c.c.family == V6 {
-                stun_ice.add(mut b, stun_ice.REQUESTED_ADDRESS_FAMILY, b"\x02\x00\x00\x00", mut out) ?=> Wire
+                stun_ice.add(mut b, stun_ice.REQUESTED_ADDRESS_FAMILY, b"\x02\x00\x00\x00",
+                    mut out) ?=> Wire
             }
             if c.c.lifetime_s != 0 {
                 add_u32(mut b, stun_ice.LIFETIME, c.c.lifetime_s, mut out)?
             }
         },
         RefreshJob(lifetime) => add_u32(mut b, stun_ice.LIFETIME, lifetime, mut out)?,
-        PermitJob(peer) => stun_ice.add_xor_addr(mut b, stun_ice.XOR_PEER_ADDRESS, peer, mut out) ?=> Wire,
+        PermitJob(peer) => stun_ice.add_xor_addr(mut b, stun_ice.XOR_PEER_ADDRESS, peer,
+            mut out) ?=> Wire,
         BindJob(number, peer) => {
             let wide: u32 = int.widen(number)
             add_u32(mut b, stun_ice.CHANNEL_NUMBER, wide << 16, mut out)?
@@ -460,7 +473,8 @@ fn build(mut c: Client, job: Job, id: stun_ice.Transaction, authed: bool, mut ou
         },
     }
     if !authed {
-        return Ok(stun_ice.finish(take b, NoIntegrity, Short(b""), false, mut out, mut c.scratch) ?=> Wire)
+        return Ok(stun_ice.finish(take b, NoIntegrity, Short(b""), false, mut out,
+            mut c.scratch) ?=> Wire)
     }
     if c.anonymity {
         let hash = userhash(c.username, c.realm)
@@ -477,7 +491,8 @@ fn build(mut c: Client, job: Job, id: stun_ice.Transaction, authed: bool, mut ou
     let legacy = list.len(c.algorithms) == 0
     if !legacy {
         stun_ice.add(mut b, stun_ice.PASSWORD_ALGORITHMS, c.algorithms, mut out) ?=> Wire
-        stun_ice.add(mut b, stun_ice.PASSWORD_ALGORITHM, algorithm_value(c.algorithm), mut out) ?=> Wire
+        stun_ice.add(mut b, stun_ice.PASSWORD_ALGORITHM, algorithm_value(c.algorithm),
+            mut out) ?=> Wire
     }
     let integrity: stun_ice.Integrity = if legacy {
         Sha1
@@ -485,7 +500,8 @@ fn build(mut c: Client, job: Job, id: stun_ice.Transaction, authed: bool, mut ou
         Sha256
     }
     if let Some(key) = c.key {
-        return Ok(stun_ice.finish(take b, integrity, Long(secret.share(key)), false, mut out, mut c.scratch) ?=> Wire)
+        return Ok(stun_ice.finish(take b, integrity, Long(secret.share(key)), false, mut out,
+            mut c.scratch) ?=> Wire)
     }
     Error(Config)
 }

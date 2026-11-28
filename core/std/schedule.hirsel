@@ -15,13 +15,15 @@ const MAX_MS: u64 = 18446744073709551615
 
 /// Uses the same delay at every attempt. Starts with no jitter or stop limits.
 pub fn fixed(base_ms: u64) -> Policy {
-    Policy(base_ms: base_ms, cap_ms: MAX_MS, max_attempts: None, jitter: None, deadline: None, doubles: false)
+    Policy(base_ms: base_ms, cap_ms: MAX_MS, max_attempts: None, jitter: None, deadline: None,
+        doubles: false)
 }
 
 /// Doubles the base on each successive attempt up to `cap_ms`.
 /// Starts with no jitter or stop limits.
 pub fn exponential(base_ms: u64, cap_ms: u64) -> Policy {
-    Policy(base_ms: base_ms, cap_ms: cap_ms, max_attempts: None, jitter: None, deadline: None, doubles: true)
+    Policy(base_ms: base_ms, cap_ms: cap_ms, max_attempts: None, jitter: None, deadline: None,
+        doubles: true)
 }
 
 /// Returns a copy with a new base delay.

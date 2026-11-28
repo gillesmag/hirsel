@@ -14,7 +14,9 @@ pub type Fault: send = Size | Segments | Encoding | Utf8 | Json | NotObject | Du
 /// A claim check that failed.
 pub type Claim: send = Iss | Aud | Exp
 
-pub type Error: send = Malformed(Fault) | UnsupportedAlg | UnsupportedCrit | WrongKey | BadSignature | Expired | NotYetValid | Mismatch(Claim) | NoKey | AmbiguousKey | BadKey | UnsupportedKey | PrivateKey | Denied | Sign(KeyError)
+pub type Error: send = Malformed(Fault) | UnsupportedAlg | UnsupportedCrit | WrongKey | BadSignature
+    | Expired | NotYetValid | Mismatch(Claim) | NoKey | AmbiguousKey | BadKey | UnsupportedKey
+    | PrivateKey | Denied | Sign(KeyError)
 
 /// The protected header members this module reads.
 pub type Header: send {
@@ -192,10 +194,18 @@ fn ed_y_is(point: Bytes, y: Bytes) -> bool {
 // RFC 8032 section 5.1.5 stores the parity of x in bit 255.
 fn invalid_ed_y(x: Bytes) -> bool {
     // p - 1 is small-order, and y >= p is noncanonical.
-    if x[0] >= 236u8 && (x[31] & 127u8) == 127u8 && list.slice(x, 1, 31) == b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" {
+    if x[0] >= 236u8 && (x[31] & 127u8) == 127u8 && list.slice(x, 1, 31) ==
+        b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" {
         return true
     }
-    ed_y_is(x, b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00") || ed_y_is(x, b"\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00") || ed_y_is(x, b"\x26\xe8\x95\x8f\xc2\xb2\x27\xb0\x45\xc3\xf4\x89\xf2\xef\x98\xf0\xd5\xdf\xac\x05\xd3\xc6\x33\x39\xb1\x38\x02\x88\x6d\x53\xfc\x05") || ed_y_is(x, b"\xc7\x17\x6a\x70\x3d\x4d\xd8\x4f\xba\x3c\x0b\x76\x0d\x10\x67\x0f\x2a\x20\x53\xfa\x2c\x39\xcc\xc6\x4e\xc7\xfd\x77\x92\xac\x03\x7a")
+    ed_y_is(x,
+        b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00") ||
+        ed_y_is(x,
+        b"\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00") ||
+        ed_y_is(x,
+        b"\x26\xe8\x95\x8f\xc2\xb2\x27\xb0\x45\xc3\xf4\x89\xf2\xef\x98\xf0\xd5\xdf\xac\x05\xd3\xc6\x33\x39\xb1\x38\x02\x88\x6d\x53\xfc\x05") ||
+        ed_y_is(x,
+        b"\xc7\x17\x6a\x70\x3d\x4d\xd8\x4f\xba\x3c\x0b\x76\x0d\x10\x67\x0f\x2a\x20\x53\xfa\x2c\x39\xcc\xc6\x4e\xc7\xfd\x77\x92\xac\x03\x7a")
 }
 
 /// An Ed25519 public key: 32 bytes (RFC 8032 section 5.1.5), excluding small-order points.
@@ -238,7 +248,8 @@ fn rsa_material(take n: Bytes, take e: Bytes) -> Result[PublicMaterial, Error] {
     if n_len < 256 || n_len > 1024 || n[0] == 0 || (n_len == 256 && n[0] < 128u8) {
         return Error(BadKey)
     }
-    if (n[n_len - 1] & 1u8) == 0 || e_len == 0 || e_len > 4 || e[0] == 0 || (e[e_len - 1] & 1u8) == 0 || (e_len == 1 && e[0] < 3u8) {
+    if (n[n_len - 1] & 1u8) == 0 || e_len == 0 || e_len > 4 || e[0] == 0 || (e[e_len - 1] & 1u8) ==
+        0 || (e_len == 1 && e[0] < 3u8) {
         return Error(BadKey)
     }
     Ok(RsaPublic(take n, take e))
@@ -298,7 +309,8 @@ fn object_start(s: String) -> bool {
     i < n && b[i] == b'{'
 }
 
-fn decode_object[T](text: String, read: scoped fn(String, mut json.Cursor) -> Result[T, json.Error]) -> Result[T, Error] {
+fn decode_object[T](text: String, read: scoped fn(String, mut json.Cursor) -> Result[T,
+    json.Error]) -> Result[T, Error] {
     if !object_start(text) {
         return Error(Malformed(NotObject))
     }
@@ -307,8 +319,10 @@ fn decode_object[T](text: String, read: scoped fn(String, mut json.Cursor) -> Re
 }
 
 fn read_header_seen(s: String, mut c: json.Cursor) -> Result[HeaderSeen, json.Error] {
-    let seed = HeaderSeen(alg: None, kid: None, typ: None, cty: None, crit: false, unencoded: false, dup: false, names: set.new())
-    json.record_of(s, mut c, take seed, fn(key: String, input: String, mut v: json.Cursor, mut h: HeaderSeen) -> Result[(), json.Error] {
+    let seed = HeaderSeen(alg: None, kid: None, typ: None, cty: None, crit: false, unencoded: false,
+        dup: false, names: set.new())
+    json.record_of(s, mut c, take seed, fn(key: String, input: String, mut v: json.Cursor,
+        mut h: HeaderSeen) -> Result[(), json.Error] {
         if !set.insert(mut h.names, clone(key)) {
             h.dup = true
         }
@@ -335,7 +349,8 @@ fn read_header_seen(s: String, mut c: json.Cursor) -> Result[HeaderSeen, json.Er
 
 fn parse_header(text: String) -> Result[Header, Error] {
     let seen = decode_object(text, read_header_seen)?
-    let HeaderSeen(alg: name, kid: kid, typ: typ, cty: cty, crit: crit, unencoded: unencoded, dup: dup, names: _) = take seen
+    let HeaderSeen(alg: name, kid: kid, typ: typ, cty: cty, crit: crit, unencoded: unencoded,
+        dup: dup, names: _) = take seen
     if dup {
         return Error(Malformed(Duplicate))
     }
@@ -406,14 +421,16 @@ fn admit_key(alg: Alg, kind: Family, pin: Option[Alg]) -> Result[(), Error] {
     }
 }
 
-fn verify_public_signature(m: PublicMaterial, pin: Option[Alg], token: String, parts: Compact) -> Result[bool, Error] {
+fn verify_public_signature(m: PublicMaterial, pin: Option[Alg], token: String, parts: Compact) ->
+    Result[bool, Error] {
     admit_key(parts.header.alg, public_family(m), pin)?
     let input = list.slice(string.as_bytes(token), 0, parts.signed)
     let sig = view parts.signature
     Ok(match view m {
         EdPoint(x) => list.len(sig) == 64 && ed25519.verify(x, input, sig),
         EcPoint(point) => list.len(sig) == 64 && p256.verify(point, input, sig),
-        RsaPublic(n, e) => list.len(sig) == list.len(n) && rsa.verify_pkcs1_sha256(n, e, input, sig),
+        RsaPublic(n, e) => list.len(sig) == list.len(n) && rsa.verify_pkcs1_sha256(n, e, input,
+            sig),
     })
 }
 
@@ -466,7 +483,8 @@ pub fn find(keys: KeySet, kid: Option[String]) -> Result[View[Key], Error] in ke
     Ok(view keys.keys[i])
 }
 
-fn find_index[T](keys: List[T], kid: Option[String], matches: scoped fn(T, String) -> bool) -> Result[u64, Error] {
+fn find_index[T](keys: List[T], kid: Option[String], matches: scoped fn(T, String) -> bool) ->
+    Result[u64, Error] {
     let n = list.len(keys)
     let Some(want) = view kid else {
         return match n {
@@ -512,8 +530,10 @@ fn read_strings(s: String, mut c: json.Cursor) -> Result[List[String], json.Erro
 }
 
 fn read_claims_seen(s: String, mut c: json.Cursor) -> Result[ClaimsSeen, json.Error] {
-    let seed = ClaimsSeen(iss: None, sub: None, aud: list.new(), exp: None, nbf: None, iat: None, jti: None, dup: false, names: set.new())
-    json.record_of(s, mut c, take seed, fn(key: String, input: String, mut v: json.Cursor, mut m: ClaimsSeen) -> Result[(), json.Error] {
+    let seed = ClaimsSeen(iss: None, sub: None, aud: list.new(), exp: None, nbf: None, iat: None,
+        jti: None, dup: false, names: set.new())
+    json.record_of(s, mut c, take seed, fn(key: String, input: String, mut v: json.Cursor,
+        mut m: ClaimsSeen) -> Result[(), json.Error] {
         if !set.insert(mut m.names, clone(key)) {
             m.dup = true
         }
@@ -612,8 +632,10 @@ fn finish_jwt(take jws: Jws, r: Rules) -> Result[Jwt, Error] {
     let text = utf8(take payload)?
     let seen = parse_claims(text)?
     check_claims(seen, r)?
-    let ClaimsSeen(iss: iss, sub: sub, aud: aud, exp: exp, nbf: nbf, iat: iat, jti: jti, dup: _, names: _) = take seen
-    let claims = Claims(iss: take iss, sub: take sub, aud: take aud, exp: exp, nbf: nbf, iat: iat, jti: take jti, json: take text)
+    let ClaimsSeen(iss: iss, sub: sub, aud: aud, exp: exp, nbf: nbf, iat: iat, jti: jti, dup: _,
+        names: _) = take seen
+    let claims = Claims(iss: take iss, sub: take sub, aud: take aud, exp: exp, nbf: nbf, iat: iat,
+        jti: take jti, json: take text)
     Ok(Jwt(header: take header, claims: take claims))
 }
 
@@ -681,7 +703,8 @@ fn minimum_signature_len(alg: Alg) -> u64 {
 }
 
 fn check_token_size(header_len: u64, payload_len: u64, sig_len: u64) -> Result[(), Error] {
-    if header_len > MAX_TOKEN || payload_len > MAX_TOKEN || encoded_len(header_len) + encoded_len(payload_len) + encoded_len(sig_len) + 2 > MAX_TOKEN {
+    if header_len > MAX_TOKEN || payload_len > MAX_TOKEN || encoded_len(header_len) + encoded_len(
+        payload_len) + encoded_len(sig_len) + 2 > MAX_TOKEN {
         return Error(Malformed(Size))
     }
     Ok(())
@@ -756,8 +779,10 @@ type JwkSeen {
 }
 
 fn read_jwk_seen(s: String, mut c: json.Cursor) -> Result[JwkSeen, json.Error] {
-    let seed = JwkSeen(kty: None, crv: None, alg: None, usage: None, ops: None, kid: None, x: None, y: None, n: None, e: None, k: None, private: false, dup: false, names: set.new())
-    json.record_of(s, mut c, take seed, fn(key: String, input: String, mut v: json.Cursor, mut j: JwkSeen) -> Result[(), json.Error] {
+    let seed = JwkSeen(kty: None, crv: None, alg: None, usage: None, ops: None, kid: None, x: None,
+        y: None, n: None, e: None, k: None, private: false, dup: false, names: set.new())
+    json.record_of(s, mut c, take seed, fn(key: String, input: String, mut v: json.Cursor,
+        mut j: JwkSeen) -> Result[(), json.Error] {
         if !set.insert(mut j.names, clone(key)) {
             j.dup = true
         }
@@ -783,7 +808,8 @@ fn read_jwk_seen(s: String, mut c: json.Cursor) -> Result[JwkSeen, json.Error] {
             j.e = Some(json.read_string(input, mut v)?)
         } else if key == "k" {
             j.k = Some(json.read_string(input, mut v)?)
-        } else if key == "d" || key == "p" || key == "q" || key == "dp" || key == "dq" || key == "qi" || key == "oth" {
+        } else if key == "d" || key == "p" || key == "q" || key == "dp" || key == "dq" || key ==
+            "qi" || key == "oth" {
             j.private = true
             json.skip_value(input, mut v)?
         } else {
@@ -821,7 +847,8 @@ fn check_key_ops(usage: Option[String], ops: List[String]) -> Result[(), Error] 
         if sig && op != "sign" && op != "verify" {
             return Error(BadKey)
         }
-        if enc && op != "encrypt" && op != "decrypt" && op != "wrapKey" && op != "unwrapKey" && op != "deriveKey" && op != "deriveBits" {
+        if enc && op != "encrypt" && op != "decrypt" && op != "wrapKey" && op != "unwrapKey" &&
+            op != "deriveKey" && op != "deriveBits" {
             return Error(BadKey)
         }
     }
@@ -861,7 +888,8 @@ fn jwk_policy(j: JwkSeen, public_only: bool) -> Result[Option[Option[Alg]], Erro
 }
 
 fn jwk_public_key(take j: JwkSeen, pin: Option[Alg]) -> Result[Option[PublicKey], Error] {
-    let JwkSeen(kty: kty, crv: crv, alg: _, usage: _, ops: _, kid: kid, x: x, y: y, n: n, e: e, k: _, private: _, dup: _, names: _) = take j
+    let JwkSeen(kty: kty, crv: crv, alg: _, usage: _, ops: _, kid: kid, x: x, y: y, n: n, e: e,
+        k: _, private: _, dup: _, names: _) = take j
     let material = if is(kty, "RSA") {
         rsa_material(member(n)?, member(e)?)?
     } else if is(kty, "EC") && is(crv, "P-256") {
@@ -889,7 +917,8 @@ fn jwk_key(take j: JwkSeen) -> Result[Option[Key], Error] {
         let PublicKey(material: material, alg: alg, kid: kid) = take k
         return Ok(Some(Key(material: Asymmetric(take material), alg: alg, kid: take kid)))
     }
-    let JwkSeen(kty: _, crv: _, alg: _, usage: _, ops: _, kid: kid, x: _, y: _, n: _, e: _, k: k, private: _, dup: _, names: _) = take j
+    let JwkSeen(kty: _, crv: _, alg: _, usage: _, ops: _, kid: kid, x: _, y: _, n: _, e: _, k: k,
+        private: _, dup: _, names: _) = take j
     let raw = member(k)?
     let min_len = match pin {
         Some(a) => match jws_mac(a) {
@@ -930,7 +959,8 @@ type SetSeen {
 
 fn read_set_seen(s: String, mut c: json.Cursor) -> Result[SetSeen, json.Error] {
     let seed = SetSeen(keys: None, dup: false, names: set.new())
-    json.record_of(s, mut c, take seed, fn(key: String, input: String, mut v: json.Cursor, mut st: SetSeen) -> Result[(), json.Error] {
+    json.record_of(s, mut c, take seed, fn(key: String, input: String, mut v: json.Cursor,
+        mut st: SetSeen) -> Result[(), json.Error] {
         if !set.insert(mut st.names, clone(key)) {
             st.dup = true
         }
@@ -943,7 +973,8 @@ fn read_set_seen(s: String, mut c: json.Cursor) -> Result[SetSeen, json.Error] {
     })
 }
 
-fn read_jwks[T](text: String, decode: scoped fn(take JwkSeen) -> Result[Option[T], Error]) -> Result[List[T], Error] {
+fn read_jwks[T](text: String, decode: scoped fn(take JwkSeen) -> Result[Option[T], Error]) ->
+    Result[List[T], Error] {
     if string.byte_len(text) > MAX_JWKS {
         return Error(Malformed(Size))
     }

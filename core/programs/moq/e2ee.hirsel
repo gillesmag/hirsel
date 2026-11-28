@@ -33,7 +33,8 @@ pub fn object_metadata(o: Object) -> Bytes {
 
 /// Seal one MoQ object's payload with SFrame using explicit associated data `metadata`.
 /// Routing headers and properties stay clear for relay routing, caching, and fan-out.
-pub fn seal_object(mut sender: sframe.Sender, o: Object, metadata: Bytes) -> Result[(Object, sframe.Sealed), sframe.SframeError] {
+pub fn seal_object(mut sender: sframe.Sender, o: Object, metadata: Bytes) -> Result[(Object,
+    sframe.Sealed), sframe.SframeError] {
     let plen = quic.payload_len(o.payload)
     let mut out: Bytes = list.with_capacity(plen + 64)
     let sealed = sframe.seal(mut sender, metadata, quic.payload_bytes(o.payload), mut out)?
@@ -52,13 +53,15 @@ pub fn seal_object(mut sender: sframe.Sender, o: Object, metadata: Bytes) -> Res
 }
 
 /// Seal one MoQ object's payload with SFrame, binding `object_metadata(o)` as AAD.
-pub fn seal_object_bound(mut sender: sframe.Sender, o: Object) -> Result[(Object, sframe.Sealed), sframe.SframeError] {
+pub fn seal_object_bound(mut sender: sframe.Sender, o: Object) -> Result[(Object, sframe.Sealed),
+    sframe.SframeError] {
     let aad = object_metadata(o)
     seal_object(mut sender, o, aad)
 }
 
 /// Open one SFrame-encrypted MoQ object's payload with explicit associated data `metadata`.
-pub fn open_object(mut receiver: sframe.Receiver, o: Object, metadata: Bytes) -> Result[(Object, sframe.Opened), sframe.OpenError] {
+pub fn open_object(mut receiver: sframe.Receiver, o: Object, metadata: Bytes) -> Result[(Object,
+    sframe.Opened), sframe.OpenError] {
     let clen = quic.payload_len(o.payload)
     let mut out: Bytes = list.with_capacity(clen)
     let opened = sframe.open(mut receiver, metadata, quic.payload_bytes(o.payload), mut out)?
@@ -77,7 +80,8 @@ pub fn open_object(mut receiver: sframe.Receiver, o: Object, metadata: Bytes) ->
 }
 
 /// Open one SFrame-encrypted MoQ object's payload, verifying `object_metadata(o)` as AAD.
-pub fn open_object_bound(mut receiver: sframe.Receiver, o: Object) -> Result[(Object, sframe.Opened), sframe.OpenError] {
+pub fn open_object_bound(mut receiver: sframe.Receiver, o: Object) -> Result[(Object,
+    sframe.Opened), sframe.OpenError] {
     let aad = object_metadata(o)
     open_object(mut receiver, o, aad)
 }
@@ -109,7 +113,8 @@ pub fn bytes_contain(haystack: Bytes, needle: Bytes) -> bool {
 }
 
 fn session_contains_bytes(s: Session, needle: Bytes) -> bool {
-    if bytes_contain(s.peer_control_buf, needle) || bytes_contain(s.setup_authority, needle) || bytes_contain(s.setup_path, needle) {
+    if bytes_contain(s.peer_control_buf, needle) || bytes_contain(s.setup_authority, needle) ||
+        bytes_contain(s.setup_path, needle) {
         return true
     }
     if let Some(tok) = s.setup_token {
@@ -149,7 +154,8 @@ fn session_contains_bytes(s: Session, needle: Bytes) -> bool {
     }
     for g in s.guards {
         for so in g.seen {
-            if bytes_contain(quic.payload_bytes(so.payload), needle) || bytes_contain(so.properties, needle) {
+            if bytes_contain(quic.payload_bytes(so.payload), needle) || bytes_contain(so.properties,
+                needle) {
                 return true
             }
         }
@@ -179,7 +185,8 @@ pub fn relay_contains_bytes(r: Relay, needle: Bytes) -> bool {
     for tr in r.cache.tracks {
         for cg in tr.groups {
             for co in cg.objects {
-                if bytes_contain(quic.payload_bytes(co.obj.payload), needle) || bytes_contain(co.obj.properties, needle) {
+                if bytes_contain(quic.payload_bytes(co.obj.payload), needle) || bytes_contain(
+                    co.obj.properties, needle) {
                     return true
                 }
             }

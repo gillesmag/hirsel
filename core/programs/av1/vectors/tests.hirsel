@@ -81,7 +81,8 @@ fn check_decode(f: Foreign[av1.DecoderCodec], packets: Bytes, expected: Bytes) w
             let got_width: u64 = int.widen(p.width)
             let got_height: u64 = int.widen(p.height)
             let got_depth: u64 = int.widen(p.bit_depth)
-            if got_width != width || got_height != height || got_depth != depth || layout_code(p.layout) != layout {
+            if got_width != width || got_height != height || got_depth != depth || layout_code(
+                p.layout) != layout {
                 fail("picture format differs from dav1d")
             }
             if pixels != list.slice(expected, seen + 16, seen + 16 + size_bytes) {
@@ -134,7 +135,8 @@ fn mean_error_ok(input: Bytes, decoded: Bytes, depth: u32) -> bool {
 
 // Moves every queued packet into the expected stream check and the decoder.
 // A still input is one frame, which every decoded picture is compared to.
-fn drain(mut e: av1.Encoder, mut d: av1.Decoder, input: Bytes, frame: u64, expected: Bytes, start_at: u64, start_shown: u64, depth: u32) -> (u64, u64) waits {
+fn drain(mut e: av1.Encoder, mut d: av1.Decoder, input: Bytes, frame: u64, expected: Bytes,
+    start_at: u64, start_shown: u64, depth: u32) -> (u64, u64) waits {
     let mut at = start_at
     let mut shown = start_shown
     let mut packet = buffer(1048576)
@@ -143,7 +145,8 @@ fn drain(mut e: av1.Encoder, mut d: av1.Decoder, input: Bytes, frame: u64, expec
             break
         }
         let size: u64 = int.widen(n)
-        if at + size > list.len(expected) || list.slice(packet, 0, size) != list.slice(expected, at, at + size) {
+        if at + size > list.len(expected) || list.slice(packet, 0, size) != list.slice(expected, at,
+            at + size) {
             fail("encoded packet differs from SVT-AV1")
         }
         at += size
@@ -163,8 +166,11 @@ fn drain(mut e: av1.Encoder, mut d: av1.Decoder, input: Bytes, frame: u64, expec
     (at, shown)
 }
 
-fn check_encode(e_grant: Foreign[av1.EncoderCodec], d_grant: Foreign[av1.DecoderCodec], input: Bytes, expected: Bytes, avif: bool, speed: u32, fast: u32, depth: u32, frames: u64) waits {
-    let config = av1.EncodeConfig(width: 128, height: 128, bit_depth: depth, enc_mode: speed, fast_decode: fast, level_of_parallelism: 1, avif: avif, qp: 30, fps_num: 30, fps_den: 1)
+fn check_encode(e_grant: Foreign[av1.EncoderCodec], d_grant: Foreign[av1.DecoderCodec],
+    input: Bytes, expected: Bytes, avif: bool, speed: u32, fast: u32, depth: u32,
+    frames: u64) waits {
+    let config = av1.EncodeConfig(width: 128, height: 128, bit_depth: depth, enc_mode: speed,
+        fast_decode: fast, level_of_parallelism: 1, avif: avif, qp: 30, fps_num: 30, fps_den: 1)
     let mut e = result.unwrap(av1.encoder(e_grant, config))
     let mut d = result.unwrap(av1.decoder(d_grant, 8847360))
     let frame = list.len(input) / frames
@@ -206,14 +212,16 @@ fn check_limits(f: Foreign[av1.DecoderCodec], e_grant: Foreign[av1.EncoderCodec]
     let Error(Limit) = av1.decoder(f, 0) else {
         fail("zero pixel limit accepted")
     }
-    let config = av1.EncodeConfig(width: 128, height: 128, bit_depth: 8, enc_mode: 13, fast_decode: 0, level_of_parallelism: 2, avif: false, qp: 30, fps_num: 30, fps_den: 1)
+    let config = av1.EncodeConfig(width: 128, height: 128, bit_depth: 8, enc_mode: 13,
+        fast_decode: 0, level_of_parallelism: 2, avif: false, qp: 30, fps_num: 30, fps_den: 1)
     let Error(Invalid) = av1.encoder(e_grant, config) else {
         fail("multi-threaded encoder accepted")
     }
 }
 
 @test
-fn codec_vectors(dec: Foreign[av1.DecoderCodec], enc: Foreign[av1.EncoderCodec], d: Dir) -> Result[(), ()] waits {
+fn codec_vectors(dec: Foreign[av1.DecoderCodec], enc: Foreign[av1.EncoderCodec], d: Dir) -> Result[
+    (), ()] waits {
     check_limits(dec, enc)
     for i in 0u64 .. 4 {
         let mut stem: String = string.with_capacity(10)
@@ -221,7 +229,9 @@ fn codec_vectors(dec: Foreign[av1.DecoderCodec], enc: Foreign[av1.EncoderCodec],
         string.push_u64(mut stem, i)
         check_decode(dec, load(d, stem, ".av1"), load(d, stem, ".yuv"))
     }
-    check_encode(enc, dec, load(d, "encode-0", ".yuv"), load(d, "encode-0", ".av1"), true, 6, 3, 8, 1)
-    check_encode(enc, dec, load(d, "encode-1", ".yuv"), load(d, "encode-1", ".av1"), false, 13, 2, 10, 20)
+    check_encode(enc, dec, load(d, "encode-0", ".yuv"), load(d, "encode-0", ".av1"), true, 6, 3, 8,
+        1)
+    check_encode(enc, dec, load(d, "encode-1", ".yuv"), load(d, "encode-1", ".av1"), false, 13, 2,
+        10, 20)
     Ok(())
 }

@@ -107,7 +107,8 @@ fn frozen_capacity() -> u64 {
 fn frozen_empty() -> u64 {
     let computed = NONE
     let written: FrozenBytes = b""
-    list.len(bytebuf.as_bytes(computed)) + list.capacity(bytebuf.as_bytes(computed)) + list.capacity(bytebuf.as_bytes(written))
+    list.len(bytebuf.as_bytes(computed)) + list.capacity(bytebuf.as_bytes(computed)) +
+        list.capacity(bytebuf.as_bytes(written))
 }
 
 fn frozen_refusal() -> u64 {

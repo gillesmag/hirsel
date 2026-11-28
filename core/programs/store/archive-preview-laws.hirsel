@@ -1,14 +1,17 @@
 @test
-fn test_la14_foreign_pack_mount(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout) -> Result[(), DeployError] waits {
+fn test_la14_foreign_pack_mount(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout) -> Result[
+    (), DeployError] waits {
     la14_observe(d, c, r, tasks, out, false)
 }
 
 @test
-fn test_la14_existing_upload_fold(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout) -> Result[(), DeployError] waits {
+fn test_la14_existing_upload_fold(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout) -> Result[
+    (), DeployError] waits {
     la14_observe(d, c, r, tasks, out, true)
 }
 
-fn la14_observe(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, existing: bool) -> Result[(), DeployError] waits {
+fn la14_observe(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, existing: bool) -> Result[
+    (), DeployError] waits {
     let sim = df_complete_expired_sim(tasks, c, 346801)
     let mut cold_keys: Map[String, u8] = map.new()
     let checked = la14_directory(d, c, sim, r, tasks, out, mut cold_keys, existing)
@@ -60,7 +63,8 @@ fn la14_observe(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, existing
             }
         }
     }
-    if mounts != 2 || list.len(reads) != 2 || reads[0u64] == 0 || reads[1u64] == 0 || child_deletes == 0 || before_damage {
+    if mounts != 2 || list.len(reads) != 2 || reads[0u64] == 0 || reads[1u64] == 0 ||
+        child_deletes == 0 || before_damage {
         fail("missing on-demand range or child delete witness")
     }
     let mut msg = if existing {
@@ -78,16 +82,19 @@ fn la14_observe(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, existing
     Ok(())
 }
 
-fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out: Stdout, mut cold_keys: Map[String, u8], existing: bool) -> Result[(), DeployError] waits {
+fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out: Stdout,
+    mut cold_keys: Map[String, u8], existing: bool) -> Result[(), DeployError] waits {
     let src = disk_test_directory(d)
     let dst = disk_test_directory(d)
     let opts = deploy_result(l96_tiered_options(182375272, 65536, 500))?
     let mut db = deploy_result(open(tasks, src, sim.time, r, opts))?
     let parent = db.store
     let mut schema = deploy_result(declare(db, Migrate))?
-    let mut building = deploy_result(declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
+    let mut building = deploy_result(declare_table(mut schema, "rows", std.codec.key_u64(),
+        std.codec.of_bytes()))?
     let rows = deploy_result(finish(mut schema, take building))?
-    let chunks = deploy_result(declare_blobs(mut schema, "chunks", std.codec.key_u64(), BlobLimits(chunk: 8192, max: 16384)))?
+    let chunks = deploy_result(declare_blobs(mut schema, "chunks", std.codec.key_u64(), BlobLimits(
+        chunk: 8192, max: 16384)))?
     let _ = deploy_result(seal(mut db, take schema))?
     let (_, collection) = blobs_identity(chunks)
     deploy_result(set_residency(mut db, collection, Tiered))?
@@ -119,36 +126,43 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     let mut sink = deploy_result(arch_law_sink_client(sim, tasks, 3468, "preview/"))?
     let due = std.object.deadline_after_ms(sink, DF_OP_MS)
     deploy_result(la14_ship_suffix(r, src, parent, mut sink, due))?
-    let RestorePresent(point) = deploy_result(plan_archive_restore(mut sink, parent, Latest, DF_OP_MS))? else {
+    let RestorePresent(point) = deploy_result(plan_archive_restore(mut sink, parent, Latest,
+        DF_OP_MS))? else {
         fail("missing archived cut")
     }
     if point.main_version != expected_version || point.token.boundary.frame_end == 0 {
         fail("selected base without journal-only chunk")
     }
     let id = StoreId(hi: 3468, lo: 1)
-    let hold = result.unwrap(preview_admit(mut sink, id, point.token, 18446744073709551615u64, DF_OP_MS))
+    let hold = result.unwrap(preview_admit(mut sink, id, point.token, 18446744073709551615u64,
+        DF_OP_MS))
     let opener = std.object.opener(sink)
     let origin = deploy_result(preview_origin(hold, point,[1; 16]))?
     let read_source = deploy_result(preview_source(opener, hold.record.child, origin, DF_OP_MS))?
-    let suffix_ref = deploy_result(failure_result_from_rep(pager.preview_pack_ref(read_source, suffix_seq)))?
+    let suffix_ref = deploy_result(failure_result_from_rep(pager.preview_pack_ref(read_source,
+        suffix_seq)))?
     let mut suffix_name = string.from("preview/")
-    string.push(mut suffix_name, deploy_result(failure_result_from_rep(pager.preview_pack_key(read_source, suffix_seq, suffix_ref)))?)
+    string.push(mut suffix_name, deploy_result(failure_result_from_rep(pager.preview_pack_key(
+        read_source, suffix_seq, suffix_ref)))?)
     map.insert(mut cold_keys, take suffix_name, 4)
     for (seq, class) in cold {
         let ref = deploy_result(failure_result_from_rep(pager.preview_pack_ref(read_source, seq)))?
-        let path = deploy_result(failure_result_from_rep(pager.preview_pack_key(read_source, seq, ref)))?
+        let path = deploy_result(failure_result_from_rep(pager.preview_pack_key(read_source, seq,
+            ref)))?
         let mut name = string.from("preview/")
         string.push(mut name, path)
         map.insert(mut cold_keys, take name, class)
     }
     let _ = std.object.stat(opener, "mount-begin", due)
     let start = host.mono_ns(c)
-    let mounted = mount_preview_directory(tasks, opener, hold, point, dst,[1; 16], sim.time, r, opts, DF_OP_MS)?
+    let mounted = mount_preview_directory(tasks, opener, hold, point, dst,[1; 16], sim.time, r,
+        opts, DF_OP_MS)?
     if mounted.child != id {
         fail("mount changed held child identity")
     }
     let mounted_ns = host.mono_ns(c)
-    let mut child = deploy_result(open_preview_directory(tasks, dst, sim.time, r, opts, opener, DF_OP_MS))?
+    let mut child = deploy_result(open_preview_directory(tasks, dst, sim.time, r, opts, opener,
+        DF_OP_MS))?
     let opened_ns = host.mono_ns(c)
     let _ = std.object.stat(opener, "mount-end", due)
     let directory_files = result.unwrap(std.dir.list(dst, None))
@@ -174,7 +188,8 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     }
     let _ = std.object.stat(opener, "read-begin", due)
     let t = deploy_result(table(mut child, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
-    if deploy_result(get(deploy_result(reader(child, READER_PIN_MIN))?, snapshot(child), t, 7u64))? != Some(clone(payload)) {
+    if deploy_result(get(deploy_result(reader(child, READER_PIN_MIN))?, snapshot(child), t,
+        7u64))? != Some(clone(payload)) {
         fail("foreign blob read changed the parent value")
     }
     deploy_result(la14_check_suffix(mut child))?
@@ -194,23 +209,27 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     }
     let child_client = deploy_result(arch_law_sink_client(sim, tasks, 3469, "preview-child/"))?
     let second = StoreId(hi: 3468, lo: 2)
-    let other_hold = result.unwrap(preview_admit(mut sink, second, point.token, 18446744073709551615u64, DF_OP_MS))
+    let other_hold = result.unwrap(preview_admit(mut sink, second, point.token,
+        18446744073709551615u64, DF_OP_MS))
     let mut dest = take child_client
     let names = RestoreNamespaces(source_place: None, host_stream: None)
     let _ = std.object.stat(opener, "mount-begin", due)
     let before_mount = host.mono_ns(c)
-    let installed = mount_preview_bucket(tasks, preview_archive(sink), other_hold, point, mut dest, "bucket", names, disk_test_directory(d),[2; 16], sim.time, r, opts, DF_OP_MS)?
+    let installed = mount_preview_bucket(tasks, preview_archive(sink), other_hold, point, mut dest,
+        "bucket", names, disk_test_directory(d),[2; 16], sim.time, r, opts, DF_OP_MS)?
     if installed.child != second {
         fail("Bucket mounted another child")
     }
     let after_mount = host.mono_ns(c)
     let object_opts = exit_open_opts(false, 1)
-    let mut bucket_child = deploy_result(open_preview_bucket(tasks, take dest, "bucket", opener, sim.time, r, object_opts, DF_OP_MS))?
+    let mut bucket_child = deploy_result(open_preview_bucket(tasks, take dest, "bucket", opener,
+        sim.time, r, object_opts, DF_OP_MS))?
     let after_open = host.mono_ns(c)
     let _ = std.object.stat(opener, "mount-end", due)
     let mut inspect = deploy_result(arch_law_sink_client(sim, tasks, 3482, "preview-child/"))?
     let mut child_objects: List[std.object.Entry] = list.with_capacity(128)
-    let listing = std.object.list(mut inspect, "", "", mut child_objects, due) ?=> |e| Store(Remote(take e))
+    let listing = std.object.list(mut inspect, "", "", mut child_objects, due) ?=> |e| Store(Remote(
+        take e))
     if listing.truncated || list.len(child_objects) == 0 {
         fail("incomplete child Bucket inventory")
     }
@@ -226,9 +245,11 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     string.push_u64(mut object_receipt, bucket_bytes)
     string.push(mut object_receipt, "\n")
     let _ = stdout.write(out, object_receipt)
-    let bt = deploy_result(table(mut bucket_child, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
+    let bt = deploy_result(table(mut bucket_child, "rows", std.codec.key_u64(),
+        std.codec.of_bytes()))?
     let _ = std.object.stat(opener, "read-begin", due)
-    if deploy_result(get(deploy_result(reader(bucket_child, READER_PIN_MIN))?, snapshot(bucket_child), bt, 7u64))? != Some(clone(payload)) {
+    if deploy_result(get(deploy_result(reader(bucket_child, READER_PIN_MIN))?, snapshot(
+        bucket_child), bt, 7u64))? != Some(clone(payload)) {
         fail("Bucket foreign read changed the parent value")
     }
     deploy_result(la14_check_suffix(mut bucket_child))?
@@ -246,7 +267,8 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
         }
     }
     for (seq, _) in cold {
-        if map.contains(history.locator_rows(object_writer.object_locator(object_state(bucket_child))), seq) {
+        if map.contains(history.locator_rows(object_writer.object_locator(object_state(
+            bucket_child))), seq) {
             fail("child locator copied a foreign pack")
         }
     }
@@ -258,13 +280,16 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
             let committed = deploy_result(checkpoint(mut bucket_child))?
             deploy_result(durable(mut bucket_child, committed))?
         }
-        if deploy_result(get(deploy_result(reader(bucket_child, READER_PIN_MIN))?, held, bt, 7u64))? != Some(clone(payload)) {
+        if deploy_result(get(deploy_result(reader(bucket_child, READER_PIN_MIN))?, held, bt,
+            7u64))? != Some(clone(payload)) {
             fail("child cut invalidated old Snapshot")
         }
-        if deploy_result(get(deploy_result(reader(bucket_child, READER_PIN_MIN))?, snapshot(bucket_child), bt, 7u64))? != Some(changed) {
+        if deploy_result(get(deploy_result(reader(bucket_child, READER_PIN_MIN))?, snapshot(
+            bucket_child), bt, 7u64))? != Some(changed) {
             fail("child cut lost its local edit")
         }
-        if deploy_result(get(deploy_result(reader(child, READER_PIN_MIN))?, snapshot(child), t, 7u64))? != Some(clone(payload)) {
+        if deploy_result(get(deploy_result(reader(child, READER_PIN_MIN))?, snapshot(child), t,
+            7u64))? != Some(clone(payload)) {
             fail("child edit modified the other Preview")
         }
     }
@@ -272,8 +297,10 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     let _ = result.unwrap(reclaim_purge(mut bucket_child, plan))
     deploy_result(close(take bucket_child))?
     let again = deploy_result(arch_law_sink_client(sim, tasks, 3480, "preview-child/"))?
-    let reopened = deploy_result(open_preview_bucket(tasks, take again, "bucket", opener, sim.time, r, object_opts, DF_OP_MS))?
-    if deploy_result(get(deploy_result(reader(reopened, READER_PIN_MIN))?, snapshot(reopened), bt, 7u64))? != Some(l96_blob_value(18, 8192)) {
+    let reopened = deploy_result(open_preview_bucket(tasks, take again, "bucket", opener, sim.time,
+        r, object_opts, DF_OP_MS))?
+    if deploy_result(get(deploy_result(reader(reopened, READER_PIN_MIN))?, snapshot(reopened), bt,
+        7u64))? != Some(l96_blob_value(18, 8192)) {
         fail("reopen lost child mutation")
     }
     deploy_result(close(take reopened))?
@@ -281,7 +308,8 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     deploy_result(la14_crash_cut(d, dst, opener, sim.time, r, tasks, opts, payload))?
     let successor_dir = disk_test_directory(d)
     let grant = deploy_result(arch_law_sink_client(sim, tasks, 3481, "preview/"))?
-    let successor = restore_from_archive(tasks, take grant, parent, successor_dir, sim.time, r, opts, Boundary(point.token),[3; 16], DF_OP_MS)?
+    let successor = restore_from_archive(tasks, take grant, parent, successor_dir, sim.time, r,
+        opts, Boundary(point.token),[3; 16], DF_OP_MS)?
     let _ = std.object.stat(opener, "damage-begin", due)
     let mut seq = 0u64
     for (ordinal, class) in cold {
@@ -293,21 +321,28 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     if seq == 0 {
         fail("missing class-4 fixture pack")
     }
-    let listed: pages.PagePack = clone(option.unwrap(manifest.disk_index_get(manifest.pack_locations(disk_state(child).packs).packs, seq)))
+    let listed: pages.PagePack = clone(option.unwrap(manifest.disk_index_get(
+        manifest.pack_locations(disk_state(child).packs).packs, seq)))
     let ref = deploy_result(failure_result_from_rep(pager.preview_pack_ref(read_source, seq)))?
-    let path = deploy_result(failure_result_from_rep(pager.preview_pack_key(read_source, seq, ref)))?
+    let path = deploy_result(failure_result_from_rep(pager.preview_pack_key(read_source, seq,
+        ref)))?
     let (_, take original) = deploy_result(restore_range_read(opener, path, 0, ref.len, due))?
-    deploy_result(la14_mixed_pager_batch(disk_test_directory(d), store_key_to_rep(id), read_source, seq, listed, original))?
+    deploy_result(la14_mixed_pager_batch(disk_test_directory(d), store_key_to_rep(id), read_source,
+        seq, listed, original))?
     let mut valid_alternative: Bytes = clone(original)
     valid_alternative[96u64] ^= 1u8
     let ctx = format.DiskContext(store: store_key_to_rep(parent), role: 3, seq)
     let frame_len = format.read_le(valid_alternative, 76, 4)
-    let seal_bits = deploy_result(failure_result_from_rep(types.capacity(format.disk_check(ctx, 72, list.slice(valid_alternative, 72, 88), list.slice(valid_alternative, 88, 88 + frame_len)))))?
+    let seal_bits = deploy_result(failure_result_from_rep(types.capacity(format.disk_check(ctx, 72,
+        list.slice(valid_alternative, 72, 88), list.slice(valid_alternative, 88, 88 +
+        frame_len)))))?
     list.set_word_le(mut valid_alternative, 80, seal_bits)
     let mut other = ref
     other.digest = std.check.xxh3(valid_alternative, 0, list.len(valid_alternative))
-    let substitute_key = format.archive_key(store_key_to_rep(parent), hold.incarnation, format.archive_log_pack_rel(seq, other.digest))
-    let (take put_other, _) = std.object.store(mut sink, substitute_key, clone(valid_alternative), due)
+    let substitute_key = format.archive_key(store_key_to_rep(parent), hold.incarnation,
+        format.archive_log_pack_rel(seq, other.digest))
+    let (take put_other, _) = std.object.store(mut sink, substitute_key, clone(valid_alternative),
+        due)
     let _ = (take put_other) ?=> |e| Store(Remote(take e))
     let mut substituted: pages.PagePack = clone(listed)
     substituted.foreign = Some(other)
@@ -315,12 +350,15 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     deploy_result(archive_hold_copy_dir(dst, tampered))?
     deploy_result(la14_substitute(tampered, id, listed, substituted))?
     match open_preview_directory(tasks, tampered, sim.time, r, opts, opener, DF_OP_MS) {
-        Error(Corrupt(Fault(file: name, offset: at, why: Malformed))) if name == "pack list" && at == seq => (),
+        Error(Corrupt(Fault(file: name, offset: at, why: Malformed))) if name == "pack list" &&
+            at == seq => (),
         _ => fail("child admitted existing parent-sealed object outside the hold"),
     }
     // Put a correctly sealed HEADER for the child at the parent's exact key.
     let mut misplaced = take original
-    let wrong_header = deploy_result(failure_result_from_rep(types.capacity(format.disk_header_bytes(format.DiskContext(store: store_key_to_rep(id), role: 3, seq), 0, 0))))?
+    let wrong_header = deploy_result(failure_result_from_rep(types.capacity(
+        format.disk_header_bytes(format.DiskContext(store: store_key_to_rep(id), role: 3, seq), 0,
+        0))))?
     for i in 0u64 .. 72 {
         misplaced[i] = wrong_header[i]
     }
@@ -372,17 +410,23 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
         std.object.erase(mut sink, std.object.key_text(item.key), due) ?=> |e| Store(Remote(take e))
     }
     deploy_result(la14_ship_suffix(r, src, parent, mut sink, due))?
-    let RestorePresent(again_point) = deploy_result(plan_archive_restore(mut sink, parent, Latest, DF_OP_MS))? else {
+    let RestorePresent(again_point) = deploy_result(plan_archive_restore(mut sink, parent, Latest,
+        DF_OP_MS))? else {
         fail("missing recreated archive")
     }
-    let new_hold = result.unwrap(preview_admit(mut sink, id, again_point.token, 18446744073709551615u64, DF_OP_MS))
-    if new_hold.incarnation == hold.incarnation || new_hold.record.stamp != hold.record.stamp || again_point.token != point.token {
+    let new_hold = result.unwrap(preview_admit(mut sink, id, again_point.token,
+        18446744073709551615u64, DF_OP_MS))
+    if new_hold.incarnation == hold.incarnation || new_hold.record.stamp != hold.record.stamp ||
+        again_point.token != point.token {
         fail("recreation must repeat the old boundary and stamp under a fresh incarnation")
     }
     let fresh_origin = deploy_result(preview_origin(new_hold, again_point,[1; 16]))?
-    let fresh_source = deploy_result(preview_source(opener, new_hold.record.child, fresh_origin, DF_OP_MS))?
-    let fresh_ref = deploy_result(failure_result_from_rep(pager.preview_pack_ref(fresh_source, seq)))?
-    let verified = deploy_result(failure_result_from_rep(pager.preview_pack_range(fresh_source, seq, fresh_ref, 0, fresh_ref.len, 0)))?
+    let fresh_source = deploy_result(preview_source(opener, new_hold.record.child, fresh_origin,
+        DF_OP_MS))?
+    let fresh_ref = deploy_result(failure_result_from_rep(pager.preview_pack_ref(fresh_source,
+        seq)))?
+    let verified = deploy_result(failure_result_from_rep(pager.preview_pack_range(fresh_source, seq,
+        fresh_ref, 0, fresh_ref.len, 0)))?
     if fresh_ref.digest != ref.digest || list.len(verified) != ref.len {
         fail("replacement archive lost the original pack")
     }
@@ -396,8 +440,11 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     }
     result.unwrap(preview_release(mut sink, new_hold, DF_OP_MS))
     let mut independent = deploy_result(open(tasks, successor_dir, sim.time, r, opts))?
-    let successor_rows = deploy_result(table(mut independent, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
-    if independent.store != successor.child || successor.child == parent || deploy_result(get(deploy_result(reader(independent, READER_PIN_MIN))?, snapshot(independent), successor_rows, 7u64))? != Some(payload) {
+    let successor_rows = deploy_result(table(mut independent, "rows", std.codec.key_u64(),
+        std.codec.of_bytes()))?
+    if independent.store != successor.child || successor.child == parent || deploy_result(get(
+        deploy_result(reader(independent, READER_PIN_MIN))?, snapshot(independent), successor_rows,
+        7u64))? != Some(payload) {
         fail("materialized Successor lost its identity or data after archive replacement")
     }
     let backup = disk_test_directory(d)
@@ -408,15 +455,18 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     let RestorePresent(backed_up) = plan_backup_restore(backup, Latest)? else {
         fail("missing second backup")
     }
-    if backed_up.token.parent != successor.child || backed_up.main_version != version(snapshot(independent)) {
+    if backed_up.token.parent != successor.child || backed_up.main_version != version(snapshot(
+        independent)) {
         fail("second backup did not capture the Successor")
     }
     deploy_result(close(take independent))
 }
 
-fn la14_ship_suffix(r: Random, src: Dir, parent: StoreId, mut sink: std.object.Client, due: u64) -> Result[(), Error] waits {
+fn la14_ship_suffix(r: Random, src: Dir, parent: StoreId, mut sink: std.object.Client, due: u64) ->
+    Result[(), Error] waits {
     for _ in 0u64 .. 2 {
-        let shipped = failure_result_from_rep(history.archive_step_directory(r, src, store_key_to_rep(parent), 42, false, mut sink, due))?
+        let shipped = failure_result_from_rep(history.archive_step_directory(r, src,
+            store_key_to_rep(parent), 42, false, mut sink, due))?
         if !shipped.advanced {
             return Error(Missing("expected archive base and journal suffix"))
         }
@@ -428,7 +478,8 @@ fn la14_check_suffix(mut db: Db) -> Result[(), Error] waits {
     let mut schema = declare(db, Open)?
     let mut building = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let _ = finish(mut schema, take building)?
-    let files = declare_blobs(mut schema, "chunks", std.codec.key_u64(), BlobLimits(chunk: 8192, max: 16384))?
+    let files = declare_blobs(mut schema, "chunks", std.codec.key_u64(), BlobLimits(chunk: 8192,
+        max: 16384))?
     let _ = seal(mut db, take schema)?
     let snap = snapshot(db)
     let client = reader(db, VALUE_LIMIT + 1048576)?
@@ -440,7 +491,8 @@ fn la14_check_suffix(mut db: Db) -> Result[(), Error] waits {
 
 // Substitute a different, correctly parent-sealed immutable into a closed
 // child's pack list. Both the list page and the child MANIFEST are resealed.
-fn la14_substitute(dir: Dir, id: StoreId, before: pages.PagePack, after: pages.PagePack) -> Result[(), Error] waits {
+fn la14_substitute(dir: Dir, id: StoreId, before: pages.PagePack, after: pages.PagePack) -> Result[
+    (), Error] waits {
     let (_, take selected) = read_page_manifest_file(dir)?
     let mut m = take selected
     let ptr = m.pack_root
@@ -464,14 +516,16 @@ fn la14_substitute(dir: Dir, id: StoreId, before: pages.PagePack, after: pages.P
     }
     m.pack_root.checksum = std.check.xxh3(raw, lo, lo + width)
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 3, seq: ptr.pack)
-    let digest = failure_result_from_rep(types.capacity(format.disk_check(ctx, ptr.offset, list.slice(raw, ptr.offset, lo), list.slice(raw, lo, lo + width))))?
+    let digest = failure_result_from_rep(types.capacity(format.disk_check(ctx, ptr.offset,
+        list.slice(raw, ptr.offset, lo), list.slice(raw, lo, lo + width))))?
     list.set_word_le(mut raw, ptr.offset + 8, digest)
     failure_result_from_rep(manifest.disk_write_synced(dir, path, raw))?
     failure_result_from_rep(manifest.disk_publish_manifest(dir, store_key_to_rep(id), m))
 }
 
 // Reopen the same completed pack writes on either side of the child MANIFEST rename.
-fn la14_crash_cut(d: Dir, mounted: Dir, opener: std.object.Opener, c: Clock, r: Random, tasks: Tasks, opts: Options, original: Bytes) -> Result[(), Error] waits {
+fn la14_crash_cut(d: Dir, mounted: Dir, opener: std.object.Opener, c: Clock, r: Random,
+    tasks: Tasks, opts: Options, original: Bytes) -> Result[(), Error] waits {
     let before = disk_test_directory(d)
     let after = disk_test_directory(d)
     archive_hold_copy_dir(mounted, before)?
@@ -493,12 +547,14 @@ fn la14_crash_cut(d: Dir, mounted: Dir, opener: std.object.Opener, c: Clock, r: 
         }
         let db = open_preview_directory(tasks, directory, c, r, opts, opener, DF_OP_MS)?
         let (_, take selected) = read_page_manifest_file(directory)?
-        if selected.generation != prior.generation + i || archive_hold_exists(directory, "MANIFEST.tmp")? {
+        if selected.generation != prior.generation + i || archive_hold_exists(directory,
+            "MANIFEST.tmp")? {
             fail("crash recovered the wrong child MANIFEST")
         }
         let read = reader(db, READER_PIN_MIN)?
         let snap = snapshot(db)
-        if get(read, snap, rows, 7u64)? != Some(clone(changed)) || get(read, snap, rows, 6u64)? != Some(clone(original)) {
+        if get(read, snap, rows, 7u64)? != Some(clone(changed)) || get(read, snap, rows, 6u64)? !=
+            Some(clone(original)) {
             fail("child publication crash lost a local or foreign value")
         }
         close(take db)?

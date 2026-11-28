@@ -25,11 +25,13 @@ fn width(s: http1.Span) -> u64 {
 }
 
 fn unreserved(b: u8) -> bool {
-    int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b == b'-' || b == b'.' || b == b'_' || b == b'~'
+    int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b == b'-' || b == b'.' || b == b'_' || b ==
+        b'~'
 }
 
 fn sub_delim(b: u8) -> bool {
-    b == b'!' || b == b'$' || b == b'&' || b == 39 || b == b'(' || b == b')' || b == b'*' || b == b'+' || b == b',' || b == b';' || b == b'='
+    b == b'!' || b == b'$' || b == b'&' || b == 39 || b == b'(' || b == b')' || b == b'*' || b ==
+        b'+' || b == b',' || b == b';' || b == b'='
 }
 
 fn allowed(b: u8, set: Set) -> bool {
@@ -59,7 +61,8 @@ fn escaped(data: Bytes, i: u64, end: u64) -> Result[u8, Error] {
     Ok((hi << 4) | lo)
 }
 
-fn scan_part(data: Bytes, start: u64, end: u64, set: Set, query_delimits: bool) -> Result[u64, Error] {
+fn scan_part(data: Bytes, start: u64, end: u64, set: Set, query_delimits: bool) -> Result[u64,
+    Error] {
     let mut i = start
     while i < end {
         let b = data[i]
@@ -86,7 +89,8 @@ fn digits_port(data: Bytes, s: http1.Span) -> Result[u16, Error] {
     }
 }
 
-fn parse_authority(data: Bytes, start: u64, text_end: u64) -> Result[(Option[http1.Span], Host, Option[http1.Span], u64), Error] {
+fn parse_authority(data: Bytes, start: u64, text_end: u64) -> Result[(Option[http1.Span], Host,
+    Option[http1.Span], u64), Error] {
     // Until the first @, a colon can belong to userinfo or introduce a port.
     let may_have_user = start < text_end && data[start] != b'['
     let mut first_at: Option[u64] = None
@@ -168,7 +172,8 @@ pub fn parse(text: String) -> Result[Uri, Error] {
             i += 1
             break
         }
-        scheme_possible = scheme_possible && (int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b == b'+' || b == b'-' || b == b'.')
+        scheme_possible = scheme_possible && (int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b ==
+            b'+' || b == b'-' || b == b'.')
         if b == b'%' {
             let _ = escaped(data, i, end)?
             i += 3
@@ -233,7 +238,8 @@ fn piece(text: String, s: http1.Span, mut out: String) -> http1.Span {
     span(start, string.byte_len(out))
 }
 
-fn optional_piece(text: String, s: Option[http1.Span], delimiter: String, mut out: String) -> Option[http1.Span] {
+fn optional_piece(text: String, s: Option[http1.Span], delimiter: String, mut out: String) ->
+    Option[http1.Span] {
     if let Some(part) = s {
         string.push(mut out, delimiter)
         return Some(piece(text, part, mut out))
@@ -241,7 +247,8 @@ fn optional_piece(text: String, s: Option[http1.Span], delimiter: String, mut ou
     None
 }
 
-fn authority(text: String, u: Uri, mut out: String) -> (Option[http1.Span], Option[Host], Option[http1.Span]) {
+fn authority(text: String, u: Uri, mut out: String) -> (Option[http1.Span], Option[Host], Option[
+    http1.Span]) {
     let Some(host) = u.host else {
         return (None, None, None)
     }
@@ -281,7 +288,8 @@ pub fn push(mut out: String, text: String, u: Uri) {
         Some(Ip6(s)) => 4 + width(s),
         None => 0
     }
-    let mut size = optional_width(u.scheme) + width(u.path) + optional_width(u.query) + optional_width(u.fragment)
+    let mut size = optional_width(u.scheme) + width(u.path) + optional_width(u.query) +
+        optional_width(u.fragment)
     if u.host != None {
         size += host_width + optional_width(u.userinfo) + optional_width(u.port)
     }
@@ -345,7 +353,8 @@ fn remove_dot_segments(prefix: String, tail: String, mut out: String) -> http1.S
             next += 1
         }
         let dot = next - segment == 1 && path_byte(head, data, segment) == b'.'
-        let dot_dot = next - segment == 2 && path_byte(head, data, segment) == b'.' && path_byte(head, data, segment + 1) == b'.'
+        let dot_dot = next - segment == 2 && path_byte(head, data, segment) == b'.' && path_byte(
+            head, data, segment + 1) == b'.'
         if dot || dot_dot {
             if slash {
                 if dot_dot {
@@ -380,7 +389,8 @@ fn remove_dot_segments(prefix: String, tail: String, mut out: String) -> http1.S
     span(start, string.byte_len(out))
 }
 
-fn merge_path(base_text: String, base: Uri, ref_text: String, path: http1.Span, mut out: String) -> http1.Span {
+fn merge_path(base_text: String, base: Uri, ref_text: String, path: http1.Span, mut out: String) ->
+    http1.Span {
     let tail = string.slice(ref_text, path.start, path.end)
     if string.as_bytes(tail)[0] == b'/' {
         return remove_dot_segments("", tail, mut out)
@@ -398,7 +408,8 @@ fn merge_path(base_text: String, base: Uri, ref_text: String, path: http1.Span, 
 /// before any write. Reserves len(base_text) + len(ref_text) + 1 before writing.
 /// Alloc: GROWTH of out. Cost: O(len base + len ref).
 /// Ex: `let t = std.uri.resolve(b, bu, s, su, mut out)?`.
-pub fn resolve(base_text: String, base: Uri, ref_text: String, r: Uri, mut out: String) -> Result[Uri, Error] {
+pub fn resolve(base_text: String, base: Uri, ref_text: String, r: Uri, mut out: String) -> Result[
+    Uri, Error] {
     let Some(base_scheme) = base.scheme else {
         return Error(Relative)
     }
@@ -407,7 +418,8 @@ pub fn resolve(base_text: String, base: Uri, ref_text: String, r: Uri, mut out: 
     Ok(resolve_reserved(base_text, base, base_scheme, ref_text, r, mut out))
 }
 
-fn resolve_reserved(base_text: String, base: Uri, base_scheme: http1.Span, ref_text: String, r: Uri, mut out: String) -> Uri {
+fn resolve_reserved(base_text: String, base: Uri, base_scheme: http1.Span, ref_text: String, r: Uri,
+    mut out: String) -> Uri {
     let scheme = match r.scheme {
         Some(s) => piece(ref_text, s, mut out),
         None => piece(base_text, base_scheme, mut out)
@@ -433,7 +445,8 @@ fn resolve_reserved(base_text: String, base: Uri, base_scheme: http1.Span, ref_t
         optional_piece(ref_text, r.query, "?", mut out)
     }
     let fragment = optional_piece(ref_text, r.fragment, "#", mut out)
-    Uri(scheme: Some(scheme), userinfo: userinfo, host: host, port: port, path: path, query: query, fragment: fragment)
+    Uri(scheme: Some(scheme), userinfo: userinfo, host: host, port: port, path: path, query: query,
+        fragment: fragment)
 }
 
 /// Decodes one byte from data[i..end] and returns it with the next byte offset.

@@ -1,4 +1,5 @@
-pub type Change: send = Invite(node: u64, pin: Pin, listen: Listen) | Admit(JoinRequest) | SetDrain(u64, bool) | Revoke(u64)
+pub type Change: send = Invite(node: u64, pin: Pin, listen: Listen) | Admit(JoinRequest) | SetDrain(
+    u64, bool) | Revoke(u64)
 
 /// The peer pin in this request comes from QUIC CertificateVerify. Its constructor
 /// is private so a decoded application frame cannot supply the pin to Admit.
@@ -31,8 +32,10 @@ fn edit(mut r: Roster, change: Change) -> Result[Member, RosterError] {
 }
 
 /// Publish the row only after Store has committed the admission or operator change.
-pub fn commit(mut db: store.Db, cell: store.Cell[Roster], change: Change) -> Result[Member, RosterError] waits {
-    let ran = store.run(mut db, None, (store.copy_env(cell), store.copy_env(change)), fn(mut tx, input) -> Result[Result[Member, RosterError], store.Error] {
+pub fn commit(mut db: store.Db, cell: store.Cell[Roster], change: Change) -> Result[Member,
+    RosterError] waits {
+    let ran = store.run(mut db, None, (store.copy_env(cell), store.copy_env(change)), fn(mut tx,
+        input) -> Result[Result[Member, RosterError], store.Error] {
         let old = store.cell_fetch(tx, input.0)?
         let mut r = match take old {
             Some(take present) => take present,

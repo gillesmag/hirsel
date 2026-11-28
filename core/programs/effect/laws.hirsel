@@ -5,13 +5,15 @@ fn sequenced_push(c: Clock, r: Random) -> Result[(), ()] waits {
     let idx = result.unwrap(index.declare(mut d, "sample", std.codec.key_u64(), std.codec.of_u64()))
     let _ = result.unwrap(store.seal(mut db, take d))
     let before = store.snapshot(db)
-    let written = result.unwrap(store.run(mut db, None, idx, fn(mut tx, i) -> Result[(), store.Error] {
+    let written = result.unwrap(store.run(mut db, None, idx, fn(mut tx, i) -> Result[(),
+        store.Error] {
         let start = index.Mark(epoch: 0, seq: 0)
         let first = index.Mark(epoch: 0, seq: 1)
         let second = index.Mark(epoch: 0, seq: 2)
         let third = index.Mark(epoch: 1, seq: 1)
         let put = index.Push(previous: start, at: first, change: Upsert(9u64, 17u64))
-        let erase: index.Push[u64, u64] = index.Push(previous: first, at: second, change: Retract(9u64))
+        let erase: index.Push[u64, u64] = index.Push(previous: first, at: second, change: Retract(
+            9u64))
         let next = index.Push(previous: second, at: third, change: Upsert(8u64, 41u64))
         if let Gap(mark) = index.apply(mut tx, i, erase)? {
             if mark != start {
@@ -57,7 +59,8 @@ fn sequenced_push(c: Clock, r: Random) -> Result[(), ()] waits {
     }
     let after = store.snapshot(db)
     let reader = result.unwrap(store.reader(db, store.READER_PIN_MIN))
-    let lookup = fn(tx: store.Tx, i: index.Index[u64, u64]) -> Result[index.Read[u64], store.Error] {
+    let lookup = fn(tx: store.Tx, i: index.Index[u64, u64]) -> Result[index.Read[u64],
+        store.Error] {
         index.get(tx, i, 8, Some(index.Mark(epoch: 1, seq: 1)))
     }
     if let Seen(old) = result.unwrap(store.look(reader, before, None, idx, lookup)) {
@@ -100,14 +103,16 @@ fn scratch(d: Dir) -> Dir waits {
 }
 
 @test
-fn restored_op_is_inert(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Error] waits {
+fn restored_op_is_inert(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    store.Error] waits {
     let parent = scratch(d)
     let backup = scratch(d)
     let child = scratch(d)
     let options = result.unwrap(store.sized(Directory, 268435456))
     let mut db = store.open(tasks, parent, c, r, options)?
     let h = store.bind_declaration(mut db, Migrate, schema)?
-    let emission = store.run(mut db, None, h, fn(mut tx, tables) -> Result[runner.triggers.Id, runner.triggers.Error] {
+    let emission = store.run(mut db, None, h, fn(mut tx, tables) -> Result[runner.triggers.Id,
+        runner.triggers.Error] {
         let op = result.unwrap(effect.operation(code.describe(sink)))
         let mut allowed = runner.triggers.empty_entries()
         effect.allow(mut allowed, op)?
@@ -118,7 +123,8 @@ fn restored_op_is_inert(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     }
     let id = done.value
     store.durable(mut db, done.ticket)?
-    if let Pending = effect.status(store.reader(db, store.READER_PIN_MIN)?, store.snapshot(db), h.triggers, id)? {} else {
+    if let Pending = effect.status(store.reader(db, store.READER_PIN_MIN)?, store.snapshot(db),
+        h.triggers, id)? {} else {
         fail("parent status")
     }
     let mut attempt: Bytes = list.with_capacity(16)
@@ -127,7 +133,8 @@ fn restored_op_is_inert(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     let _ = result.unwrap(store.export_copy(take job))
     store.release_export(mut db, attempt)
     store.close(take db)?
-    let _ = result.unwrap(store.restore(tasks, backup, child, c, r, options, Latest, store.restore_attempt(r)))
+    let _ = result.unwrap(store.restore(tasks, backup, child, c, r, options, Latest,
+        store.restore_attempt(r)))
     let mut restored = store.open(tasks, child, c, r, options)?
     let t = store.bind_declaration(mut restored, Open, schema)?
     let snap = store.snapshot(restored)
@@ -135,7 +142,8 @@ fn restored_op_is_inert(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     if let Inherited = effect.status(reader, snap, t.triggers, id)? {} else {
         fail("inherited status")
     }
-    if let Some(_) = runner.triggers.next_pending(reader, snap, t.triggers, scoped fn(_id: runner.triggers.Id) -> bool {
+    if let Some(_) = runner.triggers.next_pending(reader, snap, t.triggers, scoped fn(
+        _id: runner.triggers.Id) -> bool {
         false
     })? {
         fail("inherited trigger runnable")
@@ -147,7 +155,8 @@ fn restored_op_is_inert(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
 fn preview_command_without_grant(c: Clock) -> Result[(), ()] waits {
     let routes = place.resolver(c, 1000)
     let input: std.json.Format[u64] = result.unwrap(std.json.typed())
-    let cmd = result.unwrap(place.command(place.PlaceRef(place: "replica", operation: "push"), input, 3u64))
+    let cmd = result.unwrap(place.command(place.PlaceRef(place: "replica", operation: "push"),
+        input, 3u64))
     match place.send(routes, b"delivery", take cmd) {
         Some(Error(NoRoute)) => Ok(()),
         _ => fail("command acquired authority from its durable payload"),

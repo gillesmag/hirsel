@@ -42,7 +42,8 @@ pub fn parse_prefix(s: String) -> Option[Prefix] {
 
 fn contains(prefix: Prefix, ip: Ip) -> bool {
     match (prefix.ip, ip) {
-        (V4(a), V4(b)) => prefix.bits <= 32 && (prefix.bits == 0 || a >> int.widen(32 - prefix.bits) == b >> int.widen(32 - prefix.bits)),
+        (V4(a), V4(b)) => prefix.bits <= 32 && (prefix.bits == 0 || a >> int.widen(32 -
+            prefix.bits) == b >> int.widen(32 - prefix.bits)),
         (V6(ah, al), V6(bh, bl)) => prefix.bits <= 128 && if prefix.bits == 0 {
             true
         } else if prefix.bits <= 64 {
@@ -73,7 +74,8 @@ fn literal(b: Bytes) -> Option[Ip] {
         if c >= b'A' && c <= b'F' {
             return None
         }
-        if c == b'0' && (i == 0 || b[i - 1] == b':') && i + 1 < n && b[i + 1] != b':' && b[i + 1] != b'.' {
+        if c == b'0' && (i == 0 || b[i - 1] == b':') && i + 1 < n && b[i + 1] != b':' && b[i + 1] !=
+            b'.' {
             return None
         }
         if c == b':' {
@@ -144,7 +146,8 @@ fn forwarded_source(b: Bytes, h: http1.Head) -> Result[Ip, u16] {
     let mut value: Option[http1.Span] = None
     for i in 0u64 .. h.count {
         let f = h.fields[i]
-        if http1.equal_ascii(list.slice(b, f.name.start, f.name.end), string.as_bytes("x-forwarded-for")) {
+        if http1.equal_ascii(list.slice(b, f.name.start, f.name.end), string.as_bytes(
+            "x-forwarded-for")) {
             if value != None {
                 return Error(400)
             }
@@ -162,7 +165,8 @@ fn forwarded_source(b: Bytes, h: http1.Head) -> Result[Ip, u16] {
 }
 
 /// Source key from a head the caller has already parsed. Error is HTTP 400.
-pub fn source_for_head(b: Bytes, h: http1.Head, peer: Ip, ingress: List[Prefix]) -> Result[Ip, u16] {
+pub fn source_for_head(b: Bytes, h: http1.Head, peer: Ip, ingress: List[Prefix]) -> Result[Ip,
+    u16] {
     if trusted(peer, ingress) {
         forwarded_source(b, h)
     } else {

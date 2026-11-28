@@ -259,7 +259,8 @@ fn send_av1(mut src: std.prop.Source, mut plan: Plan, key: bool, mtu: u64) -> By
     for i in 0u64 .. total {
         let c = list.set(mut chunks, i, Chunk(data: list.new(), opens: true, closes: true))
         let length = list.len(c.data)
-        let joins = list.len(items) > 0 && items[list.len(items) - 1].closes && c.opens && c.closes && used + length <= mtu
+        let joins = list.len(items) > 0 && items[list.len(items) - 1].closes && c.opens &&
+            c.closes && used + length <= mtu
         if !joins {
             let had = list.len(items) > 0
             flush_av1(mut plan, mut items, key && first_packet, false)
@@ -290,7 +291,8 @@ fn plan_gen() -> std.prop.Gen[Plan] {
             int.narrow(std.prop.below(mut src, 4294967296))
         }
         let mtu = 10 + std.prop.below(mut src, 14)
-        let mut plan = Plan(codec: codec, window: window, seq0: seq0, ts0: ts0, packets: list.new(), frames: list.new(), arrivals: list.new())
+        let mut plan = Plan(codec: codec, window: window, seq0: seq0, ts0: ts0, packets: list.new(),
+            frames: list.new(), arrivals: list.new())
         let count = 1 + std.prop.below(mut src, 10)
         for f in 0u64 .. count {
             let key = if f == 0 {
@@ -316,7 +318,8 @@ fn plan_gen() -> std.prop.Gen[Plan] {
                 b
             }
             let sent = list.len(plan.packets) - first
-            list.push(mut plan.frames, SentFrame(first: first, count: sent, key: key || codec == 4, data: take data))
+            list.push(mut plan.frames, SentFrame(first: first, count: sent, key: key || codec == 4,
+                data: take data))
         }
         // Each copy of a packet arrives fewer than `window` slots after it was
         // sent, or never. Ties go in reverse send order, so packet k can come
@@ -436,7 +439,8 @@ fn reorder_law(p: Plan) -> Result[(), String] {
             }
         }
     }
-    let mut j = jitter.new(jitter.Config(codec: codec, window: p.window, max_wait_us: 18446744073709551615))
+    let mut j = jitter.new(jitter.Config(codec: codec, window: p.window,
+        max_wait_us: 18446744073709551615))
     let mut out: List[jitter.Event] = list.new()
     for a in p.arrivals {
         let pk = view p.packets[a]

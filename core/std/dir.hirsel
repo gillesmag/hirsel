@@ -147,7 +147,8 @@ pub fn next(mut w: Walker) -> Result[Option[Entry], WalkError] waits {
             Error(e) => return Error(WalkError(path: string.from(w.path), error: e)),
         }
         if list.len(children) > 0 {
-            list.push(mut w.frames, WalkFrame(base: string.byte_len(w.path), entries: take children, next: 0))
+            list.push(mut w.frames, WalkFrame(base: string.byte_len(w.path), entries: take children,
+                next: 0))
         }
     }
     while list.len(w.frames) > 0 {

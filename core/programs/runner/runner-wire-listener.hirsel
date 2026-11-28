@@ -22,7 +22,10 @@ type WireAccept[C: send]: send {
 }
 
 fn wire_accepted[C: send](take x: WireAccept[C]) -> Result[(), std.wsock.Error] waits {
-    let WireAccept(completion: take completion, arrival: take arrival, accepted: accepted, wire_slot: take wire_slot, proxies: take proxies, service: take service, publisher: take pub_to, c: c, clock: clock, tasks: tasks, control: take control, allocation: take allocation, report: report) = take x
+    let WireAccept(completion: take completion, arrival: take arrival, accepted: accepted,
+        wire_slot: take wire_slot, proxies: take proxies, service: take service,
+        publisher: take pub_to, c: c, clock: clock, tasks: tasks, control: take control,
+        allocation: take allocation, report: report) = take x
     let admission = scoped fn(ip: Ip) -> bool {
         match control {
             Some(life) => !closing_at(life.drain, clock),
@@ -39,7 +42,8 @@ fn wire_accepted[C: send](take x: WireAccept[C]) -> Result[(), std.wsock.Error] 
         }
     }
     let received = match take arrival {
-        Socket(take socket, peer) => std.wsock.server_with_site_report(take socket, take wire_slot, peer, proxies, c.socket, clock, accepted, c.site, raw, admission, report),
+        Socket(take socket, peer) => std.wsock.server_with_site_report(take socket, take wire_slot,
+            peer, proxies, c.socket, clock, accepted, c.site, raw, admission, report),
         // A dial has no HTTP request: `/hirsel/status` is not served in-process, and drain
         // admission refuses with the 503 a TCP upgrade refusal answers.
         Dial(take dial) => if admission(V4(0x7f000001u32)) {
@@ -54,7 +58,9 @@ fn wire_accepted[C: send](take x: WireAccept[C]) -> Result[(), std.wsock.Error] 
     }
     let _ = take proxies
     let ended: Result[(), std.wsock.Error] = match take received {
-        Ok(Some(take up)) => return wire_owner(WireOwner(upgraded: take up, service: take service, publisher: take pub_to, config: c, clock: clock, tasks: tasks, managed: take control, allocate: None), take allocation, Served(take completion)),
+        Ok(Some(take up)) => return wire_owner(WireOwner(upgraded: take up, service: take service,
+            publisher: take pub_to, config: c, clock: clock, tasks: tasks, managed: take control,
+            allocate: None), take allocation, Served(take completion)),
         Ok(None) => Ok(()),
         Error(e) => Error(e),
     }
@@ -62,7 +68,9 @@ fn wire_accepted[C: send](take x: WireAccept[C]) -> Result[(), std.wsock.Error] 
     ended
 }
 
-type ServeInput: send = Arrived(Arrival, u64) | AcceptEnded(NetError) | OwnerReady(u64, Sender[WireEvent], Sender[()]) | OwnerEnded(u64, u64) | ServeStart | ServeWake | ServeRetire | CheckServeIdle | AcceptIdle
+type ServeInput: send = Arrived(Arrival, u64) | AcceptEnded(NetError) | OwnerReady(u64, Sender[
+    WireEvent], Sender[()]) | OwnerEnded(u64, u64) | ServeStart | ServeWake | ServeRetire
+    | CheckServeIdle | AcceptIdle
 
 type OwnerControl: send {
     id: u64,
@@ -96,7 +104,8 @@ type Acceptor: send {
 }
 
 fn accept_sockets(take seed: Acceptor) -> () waits {
-    let Acceptor(listener: take listener, clock: clock, interrupt: interrupt, to: take to, permit: take permit) = take seed
+    let Acceptor(listener: take listener, clock: clock, interrupt: interrupt, to: take to,
+        permit: take permit) = take seed
     let mut bound_listener = take listener
     while let Ok(at) = channel.receive(permit) {
         let until: Until = if at == 0u64 {
@@ -105,7 +114,8 @@ fn accept_sockets(take seed: Acceptor) -> () waits {
             At(interrupt, at)
         }
         match host.accept(mut bound_listener, until) {
-            Ok((take socket, peer)) => if let Error(_) = channel.send(to, Arrived(Socket(take socket, peer.ip), host.mono_ns(clock))) {
+            Ok((take socket, peer)) => if let Error(_) = channel.send(to, Arrived(Socket(
+                take socket, peer.ip), host.mono_ns(clock))) {
                 return
             },
             Error(TimedOut) if at != 0u64 => if let Error(_) = channel.send(to, AcceptIdle) {
@@ -131,7 +141,8 @@ fn forward_dials(take seed: DialForward) -> () waits {
     let DialForward(dials: take dials, clock: clock, to: take to) = take seed
     loop {
         match conn.receive(dials) {
-            Ok(take dial) => if let Error(_) = channel.send(to, Arrived(Dial(take dial), host.mono_ns(clock))) {
+            Ok(take dial) => if let Error(_) = channel.send(to, Arrived(Dial(take dial),
+                host.mono_ns(clock))) {
                 return
             },
             Error(_) => return,
@@ -147,7 +158,8 @@ type ManagedRefusal: send {
 }
 
 fn refuse_managed_socket(take seed: ManagedRefusal) -> () waits {
-    let ManagedRefusal(socket: take socket, clock: clock, until: until, completion: take completion) = take seed
+    let ManagedRefusal(socket: take socket, clock: clock, until: until,
+        completion: take completion) = take seed
     let _ = std.wsock.refuse_socket(take socket, 503u16, At(clock, until))
     let _ = take completion
 }
@@ -231,8 +243,14 @@ fn run_serve_place[G: send, H: shareable + inert + send](take seed: ServePlace[G
     let _ = channel.send(events, ServeEnded(take serving))
 }
 
-fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G, H]) -> Result[u64, StartError] waits {
-    let ServePlace(listener: take listener, config: config, tasks: tasks, clock: clock, random: random, wire: take session_wire, grants: take session_grants, max_sessions: limit, proxies: take proxies, target: take target, publisher: take pub_to, placing: take placing, n_place: n_place, rooms, head: take head_to, inbox: take inbox, to: take to, events: take events, drain: take drain, status: take status, idle: idle, first_write: take first_write, report: report) = take seed
+fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G, H]) -> Result[u64,
+    StartError] waits {
+    let ServePlace(listener: take listener, config: config, tasks: tasks, clock: clock,
+        random: random, wire: take session_wire, grants: take session_grants, max_sessions: limit,
+        proxies: take proxies, target: take target, publisher: take pub_to, placing: take placing,
+        n_place: n_place, rooms, head: take head_to, inbox: take inbox, to: take to,
+        events: take events, drain: take drain, status: take status, idle: idle,
+        first_write: take first_write, report: report) = take seed
     let registered = match instantiate(placing) {
         Ok(take r) => take r,
         Error(take problem) => return Error(Open(Place(take problem)))
@@ -243,15 +261,22 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
             Some(grant) => Some(copy_call_grant(grant)),
             None => None
         }
-        let mut service = wire_service_with_head(random, copy_bind_grant(session_wire), take grants, LifecycleHead(channel.sender(head_to)), clock, tasks, config, clone(target))
+        let mut service = wire_service_with_head(random, copy_bind_grant(session_wire), take grants,
+            LifecycleHead(channel.sender(head_to)), clock, tasks, config, clone(target))
         if let Some((ports, _)) = relay {
             service.context.room_link = Some(copy_room_link(ports))
         }
         take service
     }
-    let owner_term = int.saturating_add(bind_owner_bytes(session_wire), intake_owner_bytes(listener))
-    let transport = ServeTransport(listener: take listener, config: config, tasks: tasks, clock: clock, limit: limit, room_owner_bytes: rooms.owner_bytes, bind_owner_bytes: owner_term, proxies: take proxies, publisher: take pub_to, inbox: take inbox, to: take to)
-    let served = serve_sockets(take transport, Some(ServeDrain(events: take events, window: take drain, status: take status, idle: idle, first_write: take first_write, report: report)), make, wire_allocator(take registered, n_place))
+    let owner_term = int.saturating_add(bind_owner_bytes(session_wire), intake_owner_bytes(
+        listener))
+    let transport = ServeTransport(listener: take listener, config: config, tasks: tasks,
+        clock: clock, limit: limit, room_owner_bytes: rooms.owner_bytes,
+        bind_owner_bytes: owner_term, proxies: take proxies, publisher: take pub_to,
+        inbox: take inbox, to: take to)
+    let served = serve_sockets(take transport, Some(ServeDrain(events: take events,
+        window: take drain, status: take status, idle: idle, first_write: take first_write,
+        report: report)), make, wire_allocator(take registered, n_place))
     if let Some((_, take relay_task)) = take relay {
         let _ = task.cancel_join(take relay_task)
     }
@@ -263,12 +288,17 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
     }
 }
 
-fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[ServeDrain], make: scoped[view] fn() -> Service[C], take allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16]) -> Result[u64, std.wsock.Error] waits {
-    let ServeTransport(listener: take listener, config: config, tasks: tasks, clock: time, limit: limit, room_owner_bytes, bind_owner_bytes: bind_term, proxies: take proxies, publisher: take pub_to, inbox: take inbox, to: take to) = take seed
+fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[ServeDrain],
+    make: scoped[view] fn() -> Service[C], take allocate: own[send] fn(mut C,
+    take ServiceAllocation) -> Result[ServicePlan, u16]) -> Result[u64, std.wsock.Error] waits {
+    let ServeTransport(listener: take listener, config: config, tasks: tasks, clock: time,
+        limit: limit, room_owner_bytes, bind_owner_bytes: bind_term, proxies: take proxies,
+        publisher: take pub_to, inbox: take inbox, to: take to) = take seed
     let pool = std.wsock.pending(config.socket)?
     // Room for every session's requests at once; past it (owners being
     // reaped) a request is refused with 1013, never dropped.
-    let allocated: Result[(Sender[WireAllocation[C]], Task[()]), Capacity] = start_wire_pool(tasks, config, time, config.n_pool, int.saturating_mul(limit, WIRE_SESSION_SLOTS), take allocate)
+    let allocated: Result[(Sender[WireAllocation[C]], Task[()]), Capacity] = start_wire_pool(tasks,
+        config, time, config.n_pool, int.saturating_mul(limit, WIRE_SESSION_SLOTS), take allocate)
     let (allocation, allocation_task) = match take allocated {
         Ok(take pair) => take pair,
         Error(cap) => return Error(Allocation(cap)),
@@ -288,8 +318,11 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
         Sockets(_) => false,
     }
     let mut accepting: Option[Task[()]] = match take listener {
-        Sockets(take socket_listener) => Some(task.spawn(tasks, bytes 8192u64, Acceptor(listener: take socket_listener, clock: time, interrupt: interrupt, to: channel.sender(to), permit: take permits), accept_sockets)),
-        Dials(take dials) => Some(task.spawn(tasks, bytes 8192u64, DialForward(dials: take dials, clock: time, to: channel.sender(to)), forward_dials)),
+        Sockets(take socket_listener) => Some(task.spawn(tasks, bytes 8192u64, Acceptor(
+            listener: take socket_listener, clock: time, interrupt: interrupt, to: channel.sender(
+            to), permit: take permits), accept_sockets)),
+        Dials(take dials) => Some(task.spawn(tasks, bytes 8192u64, DialForward(dials: take dials,
+            clock: time, to: channel.sender(to)), forward_dials)),
     }
     if let Some(control) = lifecycle {
         if let Error(_) = channel.send(control.events, ServePrepared) {
@@ -368,7 +401,8 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                 // there while the head votes and, on acceptance, through drain.
                 if checking_idle {
                     checking_idle = false
-                    idle_vote(control.events, false, idle && none(drain_window(latest.read(control.window))))
+                    idle_vote(control.events, false, idle && none(drain_window(latest.read(
+                        control.window))))
                 }
                 if !serve_closing(lifecycle, time) {
                     let _ = channel.try_send(permit, accept_at)
@@ -397,7 +431,8 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
             },
             OwnerEnded(id, count) => {
                 abandoned += count
-                if let Some(SessionTask(handle: take handle, wake: _, retirement: take retirement)) = map.remove(mut owners, id) {
+                if let Some(SessionTask(handle: take handle, wake: _,
+                    retirement: take retirement)) = map.remove(mut owners, id) {
                     let _ = task.join(take handle)
                     wire_retire(take retirement)
                 }
@@ -435,7 +470,8 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                 let wire_slot = match take pending {
                     Some(take wire_slot) => take wire_slot,
                     None => {
-                        start_socket_refusal(tasks, take arrival, time, at, config, to, id, mut refusing);
+                        start_socket_refusal(tasks, take arrival, time, at, config, to, id,
+                            mut refusing);
                         continue
                     },
                 }
@@ -447,34 +483,45 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                 let service = match take made {
                     Ok(take instance) => take instance,
                     Error(_) => {
-                        start_socket_refusal(tasks, take arrival, time, at, config, to, id, mut refusing);
+                        start_socket_refusal(tasks, take arrival, time, at, config, to, id,
+                            mut refusing);
                         continue
                     }
                 }
                 let mut opening_service = take service
                 let retirement = replace(mut opening_service.retirement, None)
                 let boxed = box.new(take opening_service)
-                let completion = match OwnerCompletion(to: channel.sender(to), id: id, abandoned: 0u64) {
+                let completion = match OwnerCompletion(to: channel.sender(to), id: id,
+                    abandoned: 0u64) {
                     Ok(take completion) => take completion,
                     Error(_) => continue
                 }
                 let control: Option[OwnerControl] = match lifecycle {
-                    Some(life) => Some(OwnerControl(id: id, to: channel.sender(to), drain: latest.handle(life.window), status: latest.handle(life.status), first_write: copy_write_notice(life.first_write))),
+                    Some(life) => Some(OwnerControl(id: id, to: channel.sender(to),
+                        drain: latest.handle(life.window), status: latest.handle(life.status),
+                        first_write: copy_write_notice(life.first_write))),
                     _ => None,
                 }
-                let job = WireAccept(arrival: take arrival, accepted: at, wire_slot: take wire_slot, proxies: take prefixes, service: take boxed, publisher: channel.sender(pub_to), c: config, clock: time, tasks: tasks, control: take control, completion: take completion, allocation: channel.sender(allocation), report: match lifecycle {
+                let job = WireAccept(arrival: take arrival, accepted: at, wire_slot: take wire_slot,
+                    proxies: take prefixes, service: take boxed, publisher: channel.sender(pub_to),
+                    c: config, clock: time, tasks: tasks, control: take control,
+                    completion: take completion, allocation: channel.sender(allocation),
+                    report: match lifecycle {
                     Some(life) => life.report,
                     None => None
                 })
                 let run: fn(take WireAccept[C]) -> Result[(), std.wsock.Error] waits = wire_accepted
-                let handle = task.spawn(tasks, bytes (WIRE_OWNER_FLOOR - wire_owner_task_bytes() + config.n_granted + bind_term + room_owner_bytes), take job, run)
-                map.insert(mut owners, id, SessionTask(handle: take handle, wake: None, retirement: take retirement))
+                let handle = task.spawn(tasks, bytes (WIRE_OWNER_FLOOR - wire_owner_task_bytes() +
+                    config.n_granted + bind_term + room_owner_bytes), take job, run)
+                map.insert(mut owners, id, SessionTask(handle: take handle, wake: None,
+                    retirement: take retirement))
             },
         }
     }
 }
 
-fn start_socket_refusal(tasks: Tasks, take arrival: Arrival, clock: Clock, at: u64, config: WireConfig, to: Sender[ServeInput], id: u64, mut refusing: Map[u64, Task[()]]) {
+fn start_socket_refusal(tasks: Tasks, take arrival: Arrival, clock: Clock, at: u64,
+    config: WireConfig, to: Sender[ServeInput], id: u64, mut refusing: Map[u64, Task[()]]) {
     // A dial is answered at once: its answer connection holds one item, so the send
     // never waits. A socket's 503 is written by a refusal task, at most 16 at a time.
     let socket = match take arrival {
@@ -488,12 +535,19 @@ fn start_socket_refusal(tasks: Tasks, take arrival: Arrival, clock: Clock, at: u
         return
     }
     if let Ok(take completion) = OwnerCompletion(to: channel.sender(to), id: id, abandoned: 0u64) {
-        let job = ManagedRefusal(socket: take socket, clock: clock, until: std.clock.deadline_after_ms(at, config.socket.upgrade_ms), completion: take completion)
-        let _ = map.insert(mut refusing, id, task.spawn(tasks, bytes 16384u64, take job, refuse_managed_socket))
+        let job = ManagedRefusal(socket: take socket, clock: clock,
+            until: std.clock.deadline_after_ms(at, config.socket.upgrade_ms),
+            completion: take completion)
+        let _ = map.insert(mut refusing, id, task.spawn(tasks, bytes 16384u64, take job,
+            refuse_managed_socket))
     }
 }
 
-pub fn serve_wire[C: send](take listener: Listener, tasks: Tasks, clock: Clock, to_publisher: Sender[PubIn], c: WireConfig, max_sessions: u64, take proxies: List[std.ingress_policy.Prefix], bind_term: u64, make: scoped[view] fn() -> Service[C], take allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16]) -> Result[(), std.wsock.Error] waits {
+pub fn serve_wire[C: send](take listener: Listener, tasks: Tasks, clock: Clock,
+    to_publisher: Sender[PubIn], c: WireConfig, max_sessions: u64, take proxies: List[
+    std.ingress_policy.Prefix], bind_term: u64, make: scoped[view] fn() -> Service[C],
+    take allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16]) ->
+    Result[(), std.wsock.Error] waits {
     if max_sessions == 0u64 || max_sessions > WIRE_OWNER_LIMIT || !wire_configuration(c) {
         return Error(Configuration)
     }
@@ -503,8 +557,12 @@ pub fn serve_wire[C: send](take listener: Listener, tasks: Tasks, clock: Clock, 
         Error(cap) => return Error(Allocation(cap))
     }
     let served: Result[Result[(), std.wsock.Error], Capacity] = bound bytes required {
-        let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(serve_inbox_capacity(max_sessions))
-        let transport = ServeTransport(listener: Sockets(take listener), config: c, tasks: tasks, clock: clock, limit: max_sessions, room_owner_bytes: 0u64, bind_owner_bytes: bind_term, proxies: take proxies, publisher: channel.sender(to_publisher), inbox: take inbox, to: take to)
+        let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
+            serve_inbox_capacity(max_sessions))
+        let transport = ServeTransport(listener: Sockets(take listener), config: c, tasks: tasks,
+            clock: clock, limit: max_sessions, room_owner_bytes: 0u64, bind_owner_bytes: bind_term,
+            proxies: take proxies, publisher: channel.sender(to_publisher), inbox: take inbox,
+            to: take to)
         match serve_sockets(take transport, None, make, take allocate) {
             Ok(_) => Ok(()),
             Error(problem) => Error(problem)

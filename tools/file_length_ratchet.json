@@ -3,14 +3,14 @@
     "lines": 1430
   },
   "core/core/tests/provide.hirsel": {
-    "lines": 2422,
-    "raise_revision": 3,
-    "reason": "cli-s2-prims-2712"
+    "lines": 2480,
+    "raise_revision": 4,
+    "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/programs/platform/platform.hirsel": {
-    "lines": 3579,
-    "raise_revision": 1,
-    "reason": "platform-l42-2063"
+    "lines": 3365,
+    "raise_revision": 2,
+    "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/programs/platform/platform_laws.hirsel": {
     "lines": 1835,
@@ -20,45 +20,47 @@
     "lines": 1152
   },
   "core/programs/runner/runner.hirsel": {
-    "lines": 3795,
-    "raise_revision": 9,
-    "reason": "fail17-stack-build-3208: FAIL-17 Stack cause, entry stack check and root stack teardown"
+    "lines": 3930,
+    "raise_revision": 10,
+    "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/programs/search/unicode.hirsel": {
     "lines": 1936
   },
   "core/programs/store/store.hirsel": {
-    "lines": 2347,
-    "raise_revision": 21,
-    "reason": "fail17-stack-build-3208: FAIL-17 Stack cause, entry stack check and root stack teardown"
+    "lines": 2320,
+    "raise_revision": 22,
+    "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/codec.hirsel": {
-    "lines": 2986,
-    "raise_revision": 3,
-    "reason": "codec-fingerprint-build-3244: SEM-10 storage descriptor emission and reference checks"
+    "lines": 3049,
+    "raise_revision": 4,
+    "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/float.hirsel": {
-    "lines": 2263,
-    "raise_revision": 3,
-    "reason": "comptime-phase3-std-2830: keep float table initializers private"
+    "lines": 2335,
+    "raise_revision": 4,
+    "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/http.hirsel": {
-    "lines": 3351,
-    "raise_revision": 8,
-    "reason": "ws-single-listener-3201 adds the RFC 6455 upgrade adapter at the HTTP upgrade seam"
+    "lines": 3529,
+    "raise_revision": 9,
+    "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/json.hirsel": {
-    "lines": 3602,
-    "raise_revision": 4,
-    "reason": "profilesmash-json-outliers-2389"
+    "lines": 3699,
+    "raise_revision": 5,
+    "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/markdown.hirsel": {
-    "lines": 2819
+    "lines": 3015,
+    "raise_revision": 1,
+    "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/object.hirsel": {
-    "lines": 3175,
-    "raise_revision": 17,
-    "reason": "std-object-stale-reply-3277"
+    "lines": 3306,
+    "raise_revision": 18,
+    "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/omap.hirsel": {
     "lines": 1398,
@@ -66,9 +68,9 @@
     "reason": "std-omap-nth-2975"
   },
   "core/std/page.hirsel": {
-    "lines": 4245,
-    "raise_revision": 23,
-    "reason": "store-d7-s4-residency-3193"
+    "lines": 4377,
+    "raise_revision": 24,
+    "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/prop.hirsel": {
     "lines": 1749,
@@ -76,9 +78,9 @@
     "reason": "fail17-stack-build-3208: FAIL-17 Stack cause, entry stack check and root stack teardown"
   },
   "core/std/regex.hirsel": {
-    "lines": 14358,
-    "raise_revision": 1,
-    "reason": "std-micro-prims-2019"
+    "lines": 14424,
+    "raise_revision": 2,
+    "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/sim/s3.hirsel": {
     "lines": 1452,
@@ -86,14 +88,14 @@
     "reason": "sim-multinode-c1c3-2974"
   },
   "core/std/tests/codec.hirsel": {
-    "lines": 2709,
-    "raise_revision": 2,
-    "reason": "codec-fingerprint-build-3244: SEM-10 storage descriptor emission and reference checks"
+    "lines": 2892,
+    "raise_revision": 3,
+    "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/tests/http_connection.hirsel": {
-    "lines": 1880,
-    "raise_revision": 3,
-    "reason": "ws-single-listener-3201 adds the mixed-route law beside the HTTP connection fixtures"
+    "lines": 2077,
+    "raise_revision": 4,
+    "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/tests/json.hirsel": {
     "lines": 1341,

@@ -20,26 +20,33 @@ fn admit_change(mut out: ChangeOutput, key: Bytes, width: u64) -> Result[bool, E
     failure_result_from_rep(read.admit_change(mut out, key, width))
 }
 
-fn walk_page_changes(mut out: ChangeOutput, before: Option[View[pages.PageTree]], after: pages.PageTree, low: Option[Bytes], high: Option[Bytes]) -> Result[(), Error] {
+fn walk_page_changes(mut out: ChangeOutput, before: Option[View[pages.PageTree]],
+    after: pages.PageTree, low: Option[Bytes], high: Option[Bytes]) -> Result[(), Error] {
     failure_result_from_rep(read.walk_page_changes(mut out, before, after, low, high))
 }
 
-fn page_change_rows(mut out: ChangeOutput, id: u32, mut left: std.page_walk.Walk, mut right: std.page_walk.Walk, high: Option[Bytes]) -> Result[bool, Error] {
+fn page_change_rows(mut out: ChangeOutput, id: u32, mut left: std.page_walk.Walk,
+    mut right: std.page_walk.Walk, high: Option[Bytes]) -> Result[bool, Error] {
     failure_result_from_rep(read.page_change_rows(mut out, id, mut left, mut right, high))
 }
 
 fn changes_from_output(take out: ChangeOutput) -> Changes {
-    let read.ChangeOutput(rows: take rows, trimmed: take trimmed, bounds: take changed_bounds, ..) = take out
+    let read.ChangeOutput(rows: take rows, trimmed: take trimmed, bounds: take changed_bounds, ..) =
+        take out
     Changes(rows: take rows, trimmed: take trimmed, bounds: take changed_bounds)
 }
 
-fn compare_page_collections(before: pages.PageTree, after: pages.PageTree) -> Result[Changes, Error] {
-    let out = failure_result_from_rep(read.compare_page_collections(before, after, change_row, trimmed_span))?
+fn compare_page_collections(before: pages.PageTree, after: pages.PageTree) -> Result[Changes,
+    Error] {
+    let out = failure_result_from_rep(read.compare_page_collections(before, after, change_row,
+        trimmed_span))?
     Ok(changes_from_output(take out))
 }
 
-fn catch_up_compare_collections(before: pages.PageTree, after: pages.PageTree, skip_ids: List[u32]) -> Result[(Changes, List[pager.TieredRowDiff]), Error] {
-    let (take out, take deferred) = failure_result_from_rep(read.catch_up_compare_collections(before, after, skip_ids, change_row, trimmed_span))?
+fn catch_up_compare_collections(before: pages.PageTree, after: pages.PageTree, skip_ids: List[
+    u32]) -> Result[(Changes, List[pager.TieredRowDiff]), Error] {
+    let (take out, take deferred) = failure_result_from_rep(read.catch_up_compare_collections(
+        before, after, skip_ids, change_row, trimmed_span))?
     Ok((changes_from_output(take out), take deferred))
 }
 
@@ -61,20 +68,24 @@ pub type ChangePage {
     next: Option[Bytes]
 }
 
-pub fn changes_page(r: Reader, a: Option[Snapshot], b: Snapshot, lo: Bytes, hi: Bytes, l: Limits) -> Result[ChangePage, Error] waits {
+pub fn changes_page(r: Reader, a: Option[Snapshot], b: Snapshot, lo: Bytes, hi: Bytes, l: Limits) ->
+    Result[ChangePage, Error] waits {
     read_access(r, b)?
     if let Some(before) = a {
         read_access(r, before)?
     }
     page_limits(l)?
     if let Some(base) = a {
-        if !types.same(base.store.hi, base.store.lo, b.store.hi, b.store.lo) || base.open != b.open {
+        if !types.same(base.store.hi, base.store.lo, b.store.hi, b.store.lo) || base.open !=
+            b.open {
             return Error(Foreign)
         }
         if snapshot_paged(base) || snapshot_paged(b) {
             let out = tiered_changes(r, base, b, Some(clone(lo)), Some(clone(hi)), Some(l))?
-            let read.ChangeOutput(rows: take rows, trimmed: take trimmed, bounds: take changed_bounds, next: take resume, ..) = take out
-            return Ok(ChangePage(changes: take rows, trimmed: take trimmed, bounds: take changed_bounds, next: take resume))
+            let read.ChangeOutput(rows: take rows, trimmed: take trimmed,
+                bounds: take changed_bounds, next: take resume, ..) = take out
+            return Ok(ChangePage(changes: take rows, trimmed: take trimmed,
+                bounds: take changed_bounds, next: take resume))
         }
     } else if lo < hi {
         if let Some(inventory) = view b.roots.collections.paging {
@@ -88,10 +99,13 @@ pub fn changes_page(r: Reader, a: Option[Snapshot], b: Snapshot, lo: Bytes, hi: 
             let high: Option[Bytes] = Some(clone(hi))
             match a {
                 None => walk_page_changes(mut out, None, b.roots.collections, low, high)?,
-                Some(base) => walk_page_changes(mut out, Some(view base.roots.collections), b.roots.collections, low, high)?,
+                Some(base) => walk_page_changes(mut out, Some(view base.roots.collections),
+                    b.roots.collections, low, high)?,
             }
         }
-        let read.ChangeOutput(rows: take rows, trimmed: take trimmed, bounds: take changed_bounds, next: take resume, ..) = take out
-        Ok(ChangePage(changes: take rows, trimmed: take trimmed, bounds: take changed_bounds, next: take resume))
+        let read.ChangeOutput(rows: take rows, trimmed: take trimmed, bounds: take changed_bounds,
+            next: take resume, ..) = take out
+        Ok(ChangePage(changes: take rows, trimmed: take trimmed, bounds: take changed_bounds,
+            next: take resume))
     })
 }

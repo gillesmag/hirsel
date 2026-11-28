@@ -4,10 +4,15 @@
 // turns its answers and `Event.Fenced` into signals. A session is built from an offer on
 // its home unit: the adapter asks for it with a `Build` and is told the outcome by
 // `built`, which the driver calls once the home unit has opened and parked the session.
-pub type Signal: codec + send = Offer(u64, Bytes) | Answer(u64, Bytes) | Candidate(Bytes) | EndOfCandidates | Glare(u64) | Subscribe(u64, router.Target) | Target(u64, router.Target) | Unsubscribe(u64) | Published(u64, u64, u8, u8) | Unpublished(u64) | Layers(u64, u8) | Speakers(List[u64], u8) | Fenced(u64, u64) | Refused(u32, Request) | Servers(Bytes, Bytes) | Subscribed(u64, u8, Bytes, u64)
+pub type Signal: codec + send = Offer(u64, Bytes) | Answer(u64, Bytes) | Candidate(Bytes)
+    | EndOfCandidates | Glare(u64) | Subscribe(u64, router.Target) | Target(u64, router.Target)
+    | Unsubscribe(u64) | Published(u64, u64, u8, u8) | Unpublished(u64) | Layers(u64, u8)
+    | Speakers(List[u64], u8) | Fenced(u64, u64) | Refused(u32, Request) | Servers(Bytes, Bytes)
+    | Subscribed(u64, u8, Bytes, u64)
 
 /// The request a refusal answers. Publication operations carry their publication ID.
-pub type Request: key + codec + send = ForJoin | ForOffer(u64) | ForAnswer(u64) | ForSubscribe(u64) | ForTarget(u64) | ForUnsubscribe(u64) | ForPublish(u8) | OtherSignal
+pub type Request: key + codec + send = ForJoin | ForOffer(u64) | ForAnswer(u64) | ForSubscribe(u64)
+    | ForTarget(u64) | ForUnsubscribe(u64) | ForPublish(u8) | OtherSignal
 
 /// Per-peer capabilities minted once when a peer joins the room and carried on its
 /// seat for the life of that admission (RTC-8).
@@ -113,7 +118,9 @@ type Pub {
 }
 
 // What to do with a control call's answer.
-type After = BridgeSeated | BridgeLeft | BridgeSubscribed | Quiet | Admitted(peer.Gen, u64, Bytes, List[u8]) | Discard | Opening | Ended | Fence(u32, peer.Gen) | Announced(peer.Gen, u8) | Subscribing(peer.Gen, u64, u8, sdp.Id) | Unsubscribed(peer.Gen, u64) | Changed(peer.Gen, u64)
+type After = BridgeSeated | BridgeLeft | BridgeSubscribed | Quiet | Admitted(peer.Gen, u64, Bytes,
+    List[u8]) | Discard | Opening | Ended | Fence(u32, peer.Gen) | Announced(peer.Gen, u8)
+    | Subscribing(peer.Gen, u64, u8, sdp.Id) | Unsubscribed(peer.Gen, u64) | Changed(peer.Gen, u64)
 
 type Job {
     change: router.Change,
@@ -196,10 +203,17 @@ type Life: key = Serving | Closing | Gone
 
 /// The adapter of `room`. Its first control call opens the room; the pool's ledger
 /// homes its sessions (`home_builds`).
-pub fn adapter[M: codec](room: peer.RoomId, limits: router.RoomLimits, take embed: Embed[M]) -> Adapter[M] {
+pub fn adapter[M: codec](room: peer.RoomId, limits: router.RoomLimits, take embed: Embed[M]) ->
+    Adapter[M] {
     let mut jobs: List[Job] = list.new()
     list.push(mut jobs, Job(change: Open(room: room, limits: limits), after: Opening))
-    Adapter(room: room, limits: limits, embed: take embed, you: None, former: list.new(), incarnation: None, applied: 0, seats: list.new(), epoch: 0, pubs: list.new(), bridge: None, bridge_serial: 0, bridge_events: list.new(), cascade: None, cascade_serial: 0, cascade_events: list.new(), signaling: Live, calling: None, jobs: take jobs, fencing: list.new(), gone: list.new(), builds: list.new(), answers: list.new(), relaying: None, unix_s: 0, revokes: list.new(), life: Serving, opening: None, refused: false)
+    Adapter(room: room, limits: limits, embed: take embed, you: None, former: list.new(),
+        incarnation: None, applied: 0, seats: list.new(), epoch: 0, pubs: list.new(), bridge: None,
+        bridge_serial: 0, bridge_events: list.new(), cascade: None, cascade_serial: 0,
+        cascade_events: list.new(), signaling: Live, calling: None, jobs: take jobs,
+        fencing: list.new(), gone: list.new(), builds: list.new(), answers: list.new(),
+        relaying: None, unix_s: 0, revokes: list.new(), life: Serving, opening: None,
+        refused: false)
 }
 
 /// Give the adapter a relay: from now on each admission is minted TURN credentials and
@@ -338,7 +352,8 @@ fn busy[M](a: Adapter[M]) -> bool {
 /// Take the builds the room asked for since the last call, each homed and reserved
 /// on `l` (RTC-10 Home units). A join no unit has room for is `Limit(sessions)`: it is
 /// answered `Refused` as any refused join is, and nothing is reserved.
-pub fn home_builds[M](mut a: Adapter[M], mut l: Ledger, mut out: List[runner.room_client.RoomOut[M]]) -> List[Build] {
+pub fn home_builds[M](mut a: Adapter[M], mut l: Ledger, mut out: List[runner.room_client.RoomOut[
+    M]]) -> List[Build] {
     let mut homed: List[Build] = list.new()
     for take b in replace(mut a.builds, list.new()) {
         let who = b.who
@@ -399,7 +414,8 @@ fn say[M](a: Adapter[M], take s: Signal) -> M {
     (a.embed.wrap)(take s)
 }
 
-fn to_peer[M](a: Adapter[M], peer: u32, take s: Signal, mut out: List[runner.room_client.RoomOut[M]]) {
+fn to_peer[M](a: Adapter[M], peer: u32, take s: Signal, mut out: List[runner.room_client.RoomOut[
+    M]]) {
     list.push(mut out, ToPeer(peer, say(a, take s)))
 }
 
@@ -444,7 +460,8 @@ fn free_id[M](a: Adapter[M]) -> Option[u64] {
 }
 
 // A new admission identity for `peer`. A room whose ids are all live refuses it.
-fn admit_new[M](mut a: Adapter[M], peer: u32, take caller: store.Caller, mut out: List[runner.room_client.RoomOut[M]]) {
+fn admit_new[M](mut a: Adapter[M], peer: u32, take caller: store.Caller, mut out: List[
+    runner.room_client.RoomOut[M]]) {
     if is_self(a, peer) || seat_at(a, peer) != None {
         return
     }
@@ -463,7 +480,9 @@ fn admit_new[M](mut a: Adapter[M], peer: u32, take caller: store.Caller, mut out
         if let Some(r) = a.relaying {
             match mint_session(r.master, r.random, subject, a.unix_s, r.plan) {
                 Ok(take c) => {
-                    let SessionCredentials(ice_ufrag: take ufrag, ice_pwd: take pwd, turn_username: take username, turn_password: take password, expiry_unix_s: _) = take c
+                    let SessionCredentials(ice_ufrag: take ufrag, ice_pwd: take pwd,
+                        turn_username: take username, turn_password: take password,
+                        expiry_unix_s: _) = take c
                     ice = Some((take ufrag, take pwd))
                     to_peer(a, peer, Servers(take username, take password), mut out)
                 },
@@ -471,7 +490,10 @@ fn admit_new[M](mut a: Adapter[M], peer: u32, take caller: store.Caller, mut out
             }
         }
     }
-    list.push(mut a.seats, Seat(peer: peer, caller: take caller, rights: grant, id: id, epoch: a.epoch, stage: Waiting, home: 0, version: 0, offer_digest:[0; 32], initial_answer: list.new(), sends: list.new(), subs: list.new(), offered: None, ice: take ice))
+    list.push(mut a.seats, Seat(peer: peer, caller: take caller, rights: grant, id: id,
+        epoch: a.epoch, stage: Waiting, home: 0, version: 0, offer_digest: [0; 32],
+        initial_answer: list.new(), sends: list.new(), subs: list.new(), offered: None,
+        ice: take ice))
     // A joining peer learns the publications made before it joined (RTC-8 Joining).
     for p in a.pubs {
         to_peer(a, peer, Published(int.widen(p.peer), p.id, kind_of(p.media), p.encodings), mut out)
@@ -526,7 +548,8 @@ fn end_seat[M](mut a: Adapter[M], i: u64, mut out: List[runner.room_client.RoomO
         Building => list.push(mut a.gone, (g, s.home)),
         _ => {
             list.push(mut a.fencing, (g, s.peer))
-            list.push(mut a.jobs, Job(change: Revoke(room: a.room, id: s.id, epoch: s.epoch), after: Fence(s.peer, g)))
+            list.push(mut a.jobs, Job(change: Revoke(room: a.room, id: s.id, epoch: s.epoch),
+                after: Fence(s.peer, g)))
         },
     }
 }
@@ -541,7 +564,8 @@ fn rejoin_seat[M](mut a: Adapter[M], i: u64, mut out: List[runner.room_client.Ro
     let g: peer.Gen = Gen(id: id, epoch: epoch)
     drop_pubs(mut a, g, mut out)
     list.push(mut a.fencing, (g, number))
-    list.push(mut a.jobs, Job(change: Revoke(room: a.room, id: id, epoch: epoch), after: Fence(number, g)))
+    list.push(mut a.jobs, Job(change: Revoke(room: a.room, id: id, epoch: epoch), after: Fence(
+        number, g)))
     a.epoch += 1
     a.seats[i].epoch = a.epoch
     a.seats[i].stage = Waiting
@@ -570,7 +594,8 @@ fn pub_at[M](a: Adapter[M], id: u64) -> Option[u64] {
 // Whether an offer asks to send audio or video media to the SFU.
 fn offer_publishes(offer: sdp.Description) -> bool {
     for s in offer.sections {
-        if s.port != Rejected && (s.media == Audio || s.media == Video) && (s.dir == SendOnly || s.dir == SendRecv) {
+        if s.port != Rejected && (s.media == Audio || s.media == Video) && (s.dir == SendOnly ||
+            s.dir == SendRecv) {
             return true
         }
     }
@@ -579,7 +604,8 @@ fn offer_publishes(offer: sdp.Description) -> bool {
 
 /// The home unit's outcome for a `Build`: the session is parked there under `who`, or
 /// the build failed and nothing is parked.
-pub fn built[M](mut a: Adapter[M], who: peer.Participant, take result: Result[Built, router.RouterError], mut out: List[runner.room_client.RoomOut[M]]) {
+pub fn built[M](mut a: Adapter[M], who: peer.Participant, take result: Result[Built,
+    router.RouterError], mut out: List[runner.room_client.RoomOut[M]]) {
     if who.room != a.room || a.life != Serving {
         return
     }
@@ -604,7 +630,8 @@ pub fn built[M](mut a: Adapter[M], who: peer.Participant, take result: Result[Bu
                 list.push(mut a.jobs, Job(change: Admit(who: who, home: gone_home), after: Discard))
             }
             list.push(mut a.fencing, (g, 0))
-            list.push(mut a.jobs, Job(change: Revoke(room: a.room, id: gid, epoch: gepoch), after: Fence(0, g)))
+            list.push(mut a.jobs, Job(change: Revoke(room: a.room, id: gid, epoch: gepoch),
+                after: Fence(0, g)))
         }
         return
     }
@@ -616,7 +643,8 @@ pub fn built[M](mut a: Adapter[M], who: peer.Participant, take result: Result[Bu
             a.seats[i].stage = Admitting
             let home = a.seats[i].home
             let version = a.seats[i].version
-            list.push(mut a.jobs, Job(change: Admit(who: who, home: home), after: Admitted(g, version, take answer, take recvs)))
+            list.push(mut a.jobs, Job(change: Admit(who: who, home: home), after: Admitted(g,
+                version, take answer, take recvs)))
         },
         Error(e) => {
             a.seats[i].stage = Waiting
@@ -629,7 +657,8 @@ pub fn built[M](mut a: Adapter[M], who: peer.Participant, take result: Result[Bu
 /// Drive the control order on the control unit: answer the call in flight once every
 /// unit has acknowledged it, send `Fenced` for each revoke that returned, and begin the
 /// next call.
-pub fn step[M: codec](mut a: Adapter[M], mut l: Ledger, mut u: units.Unit, now: u64, mut out: List[runner.room_client.RoomOut[M]]) -> Result[(), router.RouterError] {
+pub fn step[M: codec](mut a: Adapter[M], mut l: Ledger, mut u: units.Unit, now: u64, mut out: List[
+    runner.room_client.RoomOut[M]]) -> Result[(), router.RouterError] {
     if busy(a) {
         if let Some(take answer) = units.finished(mut u, a.room) {
             let after = option.unwrap(replace(mut a.calling, None))
@@ -715,7 +744,8 @@ pub fn step[M: codec](mut a: Adapter[M], mut l: Ledger, mut u: units.Unit, now: 
 // A subscription whose subscriber is homed on another unit than the publication's
 // owner adds a remote down-track there, reserved before the change is posted. One the
 // ledger has no room for is refused to the peer and never posted.
-fn remote_reserved[M](mut a: Adapter[M], mut l: Ledger, c: router.Change, mut out: List[runner.room_client.RoomOut[M]]) -> bool {
+fn remote_reserved[M](mut a: Adapter[M], mut l: Ledger, c: router.Change, mut out: List[
+    runner.room_client.RoomOut[M]]) -> bool {
     let Subscribe(room: _, who: g, p: PublicationId(id), section: _, target: _) = c else {
         return true
     }
@@ -744,7 +774,8 @@ fn remote_reserved[M](mut a: Adapter[M], mut l: Ledger, c: router.Change, mut ou
     false
 }
 
-fn fenced[M](mut a: Adapter[M], mut l: Ledger, g: peer.Gen, mut out: List[runner.room_client.RoomOut[M]]) {
+fn fenced[M](mut a: Adapter[M], mut l: Ledger, g: peer.Gen, mut out: List[
+    runner.room_client.RoomOut[M]]) {
     release_session(mut l, a.room, g)
     for i in 0u64 .. list.len(a.fencing) {
         let (x, p) = a.fencing[i]
@@ -759,7 +790,8 @@ fn fenced[M](mut a: Adapter[M], mut l: Ledger, g: peer.Gen, mut out: List[runner
     }
 }
 
-fn answered[M](mut a: Adapter[M], mut l: Ledger, take after: After, take answer: Result[router.Answer, router.RouterError], mut out: List[runner.room_client.RoomOut[M]]) {
+fn answered[M](mut a: Adapter[M], mut l: Ledger, take after: After, take answer: Result[
+    router.Answer, router.RouterError], mut out: List[runner.room_client.RoomOut[M]]) {
     match take after {
         BridgeSeated => bridge_seated(mut a, mut l, take answer),
         BridgeLeft => bridge_left(mut a, mut l, take answer),
@@ -803,7 +835,9 @@ fn answered[M](mut a: Adapter[M], mut l: Ledger, take after: After, take answer:
                     to_peer(a, p, Answer(version, sdp_text), mut out)
                     if a.seats[i].rights.publish {
                         for k in recvs {
-                            list.push(mut a.jobs, Job(change: Publish(room: a.room, who: g, section: k, id: PublicationId(0), shape: None), after: Announced(g, k)))
+                            list.push(mut a.jobs, Job(change: Publish(room: a.room, who: g,
+                                section: k, id: PublicationId(0), shape: None), after: Announced(g,
+                                k)))
                         }
                     }
                 },
@@ -827,8 +861,10 @@ fn answered[M](mut a: Adapter[M], mut l: Ledger, take after: After, take answer:
                     } else {
                         Video
                     }
-                    list.push(mut a.pubs, Pub(id: id, owner: g, peer: p, media: media, encodings: shape.encodings))
-                    to_room(a, Published(int.widen(p), id, kind_of(media), shape.encodings), mut out)
+                    list.push(mut a.pubs, Pub(id: id, owner: g, peer: p, media: media,
+                        encodings: shape.encodings))
+                    to_room(a, Published(int.widen(p), id, kind_of(media), shape.encodings),
+                        mut out)
                     bridge_subscribe(mut a, id)
                 },
                 Ok(Done) => (),

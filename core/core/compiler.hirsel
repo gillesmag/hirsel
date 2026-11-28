@@ -25,7 +25,9 @@ pub type Header {
     charge: String
 }
 
-pub type Binding = Toolchain(alias: String, id: String) | Exact(alias: String, id: String, tested_root: String) | Floor(alias: String, id: String, tested_root: String, bound_version: String)
+pub type Binding = Toolchain(alias: String, id: String) | Exact(alias: String, id: String,
+    tested_root: String) | Floor(alias: String, id: String, tested_root: String,
+    bound_version: String)
 
 pub type PackageId {
     name: String,
@@ -85,19 +87,22 @@ pub type CheckedLibrary {
 
 pub type ResourceLimit = Input | Cpu | Wall | Memory | Output
 
-pub type Refusal = Rejected(String) | Unsupported(String) | Limit(ResourceLimit) | Busy | Unavailable(String)
+pub type Refusal = Rejected(String) | Unsupported(String) | Limit(ResourceLimit) | Busy
+    | Unavailable(String)
 
 // This private row receives only component lengths and bytes. It writes one
 // complete reply to the empty owned carrier before returning its refusal tag.
 fn check(c: Compiler, request: Bytes, mut reply: Bytes) -> u64 waits
 
-pub type SourceReadError = InvalidPath | MissingPath | MalformedArchive | Limit(ResourceLimit) | Busy | Unavailable(String)
+pub type SourceReadError = InvalidPath | MissingPath | MalformedArchive | Limit(ResourceLimit)
+    | Busy | Unavailable(String)
 
 fn read_member(c: Compiler, content: Bytes, path: Bytes, limit: u64, mut reply: Bytes) -> u64 waits
 
 /// Read one UTF-8 member by its canonical relative path in a library's C v3 bytes.
 /// The caller verifies the release root before reading. The limit is in bytes.
-pub fn read_source(c: Compiler, content: Bytes, path: String, limit: u64) -> Result[String, SourceReadError] waits {
+pub fn read_source(c: Compiler, content: Bytes, path: String, limit: u64) -> Result[String,
+    SourceReadError] waits {
     if string.byte_len(path) > 1024 {
         return Error(InvalidPath)
     }
@@ -164,7 +169,8 @@ pub fn check_library(c: Compiler, request: CheckLibrary) -> Result[CheckedLibrar
     let mut metadata: u64 = 4
     for row in request.history {
         work_steps(0, 1)
-        let row_size = 44 + string.byte_len(row.origin) + string.byte_len(row.identity) + string.byte_len(row.version)
+        let row_size = 44 + string.byte_len(row.origin) + string.byte_len(row.identity) +
+            string.byte_len(row.version)
         if row_size > 67108864 - metadata {
             return Error(Limit(Input))
         }
@@ -175,7 +181,8 @@ pub fn check_library(c: Compiler, request: CheckLibrary) -> Result[CheckedLibrar
     }
     // The grant uses u64 lengths and 64-byte digest text. HCL1 uses u32
     // history lengths and binary digests, accounted for in metadata above.
-    let capacity = total + 16 + 80 * (1 + list.len(request.closure)) + metadata - 4 + 52 * list.len(request.history)
+    let capacity = total + 16 + 80 * (1 + list.len(request.closure)) + metadata - 4 + 52 * list.len(
+        request.history)
     let mut input: Bytes = list.with_capacity(capacity)
     put_text(mut input, request.root)
     put_bytes(mut input, request.content)
@@ -285,7 +292,8 @@ fn read_binding(b: Bytes, mut at: u64) -> Binding {
     if tag == 1 {
         Exact(alias: take local, id: take id, tested_root: take root)
     } else {
-        Floor(alias: take local, id: take id, tested_root: take root, bound_version: read_text(b, mut at))
+        Floor(alias: take local, id: take id, tested_root: take root, bound_version: read_text(b,
+            mut at))
     }
 }
 
@@ -303,9 +311,12 @@ fn read_interface(b: Bytes, mut at: u64) -> InterfaceV1 {
         let mut items: List[InterfaceItem] = list.with_capacity(size)
         for _ in 0u64 .. size {
             work_steps(0, 1)
-            list.push(mut items, InterfaceItem(definition: read_text(b, mut at), name: read_text(b, mut at), kind: read_text(b, mut at), signature: read_text(b, mut at), doc: optional_text(b, mut at)))
+            list.push(mut items, InterfaceItem(definition: read_text(b, mut at), name: read_text(b,
+                mut at), kind: read_text(b, mut at), signature: read_text(b, mut at),
+                doc: optional_text(b, mut at)))
         }
-        list.push(mut modules, InterfaceModule(path: take path, extends_core: extends, items: take items))
+        list.push(mut modules, InterfaceModule(path: take path, extends_core: extends,
+            items: take items))
     }
     InterfaceV1(version: version, package: take pkg, modules: take modules)
 }
@@ -316,14 +327,16 @@ fn read_card(b: Bytes, mut at: u64) -> Card {
     for _ in 0u64 .. nc {
         work_steps(0, 1)
         let key = read_text(b, mut at)
-        map.insert(mut carried, take key, Carried(takes: strings(b, mut at), returns: strings(b, mut at)))
+        map.insert(mut carried, take key, Carried(takes: strings(b, mut at), returns: strings(b,
+            mut at)))
     }
     let mut reached: Map[String, Reached] = map.new()
     let nr = count(b, mut at)
     for _ in 0u64 .. nr {
         work_steps(0, 1)
         let key = read_text(b, mut at)
-        map.insert(mut reached, take key, Reached(kinds: strings(b, mut at), provided: strings(b, mut at), contained: strings(b, mut at), unresolved: optional_text(b, mut at)))
+        map.insert(mut reached, take key, Reached(kinds: strings(b, mut at), provided: strings(b,
+            mut at), contained: strings(b, mut at), unresolved: optional_text(b, mut at)))
     }
     let tag = byte(b, mut at)
     let verdict: Verdict = if tag == 0 {
@@ -340,7 +353,8 @@ fn read_card(b: Bytes, mut at: u64) -> Card {
 
 fn read_library(b: Bytes, mut at: u64) -> CheckedLibrary {
     let root = read_text(b, mut at)
-    let head = Header(identity: read_text(b, mut at), version: read_text(b, mut at), charge: read_text(b, mut at))
+    let head = Header(identity: read_text(b, mut at), version: read_text(b, mut at),
+        charge: read_text(b, mut at))
     let n = count(b, mut at)
     let mut bindings: List[Binding] = list.with_capacity(n)
     for _ in 0u64 .. n {
@@ -348,7 +362,9 @@ fn read_library(b: Bytes, mut at: u64) -> CheckedLibrary {
         list.push(mut bindings, read_binding(b, mut at))
     }
     let api = read_interface(b, mut at)
-    CheckedLibrary(root: take root, header: take head, bindings: take bindings, interface: take api, authority: read_card(b, mut at), facts_digest: read_text(b, mut at), facts_bytes: read_bytes(b, mut at), compiler_id: read_text(b, mut at))
+    CheckedLibrary(root: take root, header: take head, bindings: take bindings, interface: take api,
+        authority: read_card(b, mut at), facts_digest: read_text(b, mut at),
+        facts_bytes: read_bytes(b, mut at), compiler_id: read_text(b, mut at))
 }
 
 // MEM-30's work charge for a loop in this module: `code` names a row of the

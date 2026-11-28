@@ -23,7 +23,8 @@ fn seen(o: Option[View[J]]) -> u64 {
 }
 
 fn w_val[in r](take w: Writer[J, in r]) -> Result[Child[J], BuildError] {
-    emit(take w, Arr(emit(fn(take xs: Writer[IndexedSpan[J], in r]) -> Result[Child[IndexedSpan[J]], BuildError] {
+    emit(take w, Arr(emit(fn(take xs: Writer[IndexedSpan[J], in r]) -> Result[Child[IndexedSpan[J]],
+        BuildError] {
         let before: Option[View[J]] = writer.last_completed(xs)
         let b: u64 = match before {
             Some(_) => 50000,
@@ -52,7 +53,8 @@ fn w_val[in r](take w: Writer[J, in r]) -> Result[Child[J], BuildError] {
 }
 
 fn make(r: Region) -> Result[J in r, BuildError] {
-    match build_stream_in(r, bytes 200, fn(take w: Writer[J, in r]) -> Result[Child[J], BuildError] {
+    match build_stream_in(r, bytes 200, fn(take w: Writer[J, in r]) -> Result[Child[J],
+        BuildError] {
         w_val(take w)
     }) {
         Ok(take b) => Ok(finish(take b)),

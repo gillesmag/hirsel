@@ -1,10 +1,10 @@
 hirsel.laws 1
-stun_ice@1/laws/binding_vectors src=33f40781495f75a6 sig=70a90c4df7c9376d run=acdd7fe37d41c86f bug=540b45871b56e1b4 oracle=ea529810f9b4c4b4 rows=pending
-stun_ice@1/laws/full_connectivity src=cac6f3f5d66aa5c0 sig=2bb538f3e0ae9ab3 run=acdd7fe37d41c86f bug=f6ecf8ddc0278a7d oracle=3ac8edc0207c93fe rows=pending
-stun_ice@1/laws/kd4_digest_policy src=4b0917e221310d15 sig=2cd0503e02a344cf run=acdd7fe37d41c86f bug=f512507dde66538b oracle=10bfd83f416287e4 rows=pending
-stun_ice@1/laws/lite_nat_rebinding src=d82b573ce220d680 sig=fdb9ece5c35d820b run=b00081b2ff81edd5 bug=0ead33159350fea1 oracle=840681dcfc946f7e rows=pending
+stun_ice@1/laws/binding_vectors src=530ecb6315d2679a sig=70a90c4df7c9376d run=acdd7fe37d41c86f bug=540b45871b56e1b4 oracle=ea529810f9b4c4b4 rows=pending
+stun_ice@1/laws/full_connectivity src=11983f051589329e sig=2bb538f3e0ae9ab3 run=acdd7fe37d41c86f bug=f6ecf8ddc0278a7d oracle=3ac8edc0207c93fe rows=pending
+stun_ice@1/laws/kd4_digest_policy src=56cd6f1d3297bcc6 sig=2cd0503e02a344cf run=acdd7fe37d41c86f bug=f512507dde66538b oracle=10bfd83f416287e4 rows=pending
+stun_ice@1/laws/lite_nat_rebinding src=56c4f8a89b0751c6 sig=fdb9ece5c35d820b run=b00081b2ff81edd5 bug=0ead33159350fea1 oracle=840681dcfc946f7e rows=pending
 stun_ice@1/laws/lite_peer_signaling src=26cffcb9b463760b sig=adeb18b171c40ea1 run=acdd7fe37d41c86f bug=2479a3ab4ac27c39 oracle=880d8e19f6335a90 rows=pending
-stun_ice@1/laws/long_term_key_vectors src=c2bbbaa1668d5ae3 sig=ac5f0f72261e5438 run=acdd7fe37d41c86f bug=489b4ee2036841a3 oracle=3d31d87049f7128d rows=pending
-stun_ice@1/laws/minted_credentials src=ce3c44d209e8b7d0 sig=3a0d0c30cc1811df run=acdd7fe37d41c86f bug=65261c7721b51be1 oracle=dbd8c8076b1b7b41 rows=pending
+stun_ice@1/laws/long_term_key_vectors src=f27d7e8507be8d72 sig=ac5f0f72261e5438 run=acdd7fe37d41c86f bug=489b4ee2036841a3 oracle=3d31d87049f7128d rows=pending
+stun_ice@1/laws/minted_credentials src=5eb1b145ca566e30 sig=3a0d0c30cc1811df run=acdd7fe37d41c86f bug=65261c7721b51be1 oracle=dbd8c8076b1b7b41 rows=pending
 stun_ice@1/laws/stun_totality_property src=52825232c52ec50e sig=747b2add2d231884 run=acdd7fe37d41c86f bug=26f8f05e1a6935b7 oracle=c0d0b4caa55e7f1a rows=pending
-stun_ice@1/laws/stun_write_parse_property src=de6f8bc7be356f59 sig=0582703810c1b9e6 run=acdd7fe37d41c86f bug=a237e413ab336c24 oracle=fc60b76b9c9ab1d4 rows=pending
+stun_ice@1/laws/stun_write_parse_property src=b917a3d2cd218adc sig=0582703810c1b9e6 run=acdd7fe37d41c86f bug=a237e413ab336c24 oracle=fc60b76b9c9ab1d4 rows=pending

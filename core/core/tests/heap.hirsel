@@ -149,7 +149,8 @@ fn rc_share_unwrap() -> u64 {
     let other = rc.share(shared)
     let _ = take other
     let mut recovered = result.unwrap(rc.try_unwrap(take shared))
-    option.unwrap(heap.pop(mut recovered)) * 100 + option.unwrap(heap.pop(mut recovered)) * 10 + option.unwrap(heap.pop(mut recovered))
+    option.unwrap(heap.pop(mut recovered)) * 100 + option.unwrap(heap.pop(mut recovered)) * 10 +
+        option.unwrap(heap.pop(mut recovered))
 }
 
 // A24-byte tuple exercises every carried word and lexicographic ordered glue,

@@ -29,7 +29,13 @@ pub type TransportParameters {
 
 /// RFC 9000 §18.2 receive defaults. Set advertised limits before writing.
 pub fn default_parameters(take initial_source: Bytes) -> TransportParameters {
-    TransportParameters(initial_source: take initial_source, original_destination: None, retry_source: None, stateless_reset_token: None, preferred_address: None, max_idle_ms: 0, max_udp_payload: 65527, initial_max_data: 0, initial_max_stream_data_bidi_local: 0, initial_max_stream_data_bidi_remote: 0, initial_max_stream_data_uni: 0, initial_max_streams_bidi: 0, initial_max_streams_uni: 0, ack_delay_exponent: 3, max_ack_delay_ms: 25, disable_active_migration: false, active_cid_limit: 2, max_datagram_frame: 0, reset_stream_at: false)
+    TransportParameters(initial_source: take initial_source, original_destination: None,
+        retry_source: None, stateless_reset_token: None, preferred_address: None, max_idle_ms: 0,
+        max_udp_payload: 65527, initial_max_data: 0, initial_max_stream_data_bidi_local: 0,
+        initial_max_stream_data_bidi_remote: 0, initial_max_stream_data_uni: 0,
+        initial_max_streams_bidi: 0, initial_max_streams_uni: 0, ack_delay_exponent: 3,
+        max_ack_delay_ms: 25, disable_active_migration: false, active_cid_limit: 2,
+        max_datagram_frame: 0, reset_stream_at: false)
 }
 
 fn parameter_varint(data: Bytes, mut at: u64, end: u64) -> Result[u64, Error] {
@@ -57,7 +63,8 @@ fn valid_preferred_address(data: Bytes) -> bool {
     cid > 0 && cid <= 20 && n == 41 + cid
 }
 
-fn read_parameter(mut p: TransportParameters, kind: u64, data: Bytes, value: Reader) -> Result[(), Error] {
+fn read_parameter(mut p: TransportParameters, kind: u64, data: Bytes, value: Reader) -> Result[(),
+    Error] {
     let len = remaining(value)
     match kind {
         _ if kind == 0x00 || kind == 0x0f || kind == 0x10 => {
@@ -147,11 +154,14 @@ fn read_parameter(mut p: TransportParameters, kind: u64, data: Bytes, value: Rea
 }
 
 fn valid_limits(p: TransportParameters) -> bool {
-    p.max_udp_payload >= 1200 && p.initial_max_streams_bidi <= (1u64 << 60) && p.initial_max_streams_uni <= (1u64 << 60) && p.ack_delay_exponent <= 20 && p.max_ack_delay_ms < (1u64 << 14) && p.active_cid_limit >= 2
+    p.max_udp_payload >= 1200 && p.initial_max_streams_bidi <= (1u64 << 60) &&
+        p.initial_max_streams_uni <= (1u64 << 60) && p.ack_delay_exponent <= 20 &&
+        p.max_ack_delay_ms < (1u64 << 14) && p.active_cid_limit >= 2
 }
 
 /// Parse RFC 9000 §7.3 and §18.2 parameters, rejecting duplicates including unknown IDs.
-pub fn read_parameters(data: Bytes, of: schedule.Side, ids: PeerConnectionIds) -> Result[TransportParameters, Error] {
+pub fn read_parameters(data: Bytes, of: schedule.Side, ids: PeerConnectionIds) -> Result[
+    TransportParameters, Error] {
     let mut p = default_parameters(b"")
     let mut seen: Map[u64, bool] = map.new()
     let mut r = reader(data)
@@ -173,7 +183,9 @@ pub fn read_parameters(data: Bytes, of: schedule.Side, ids: PeerConnectionIds) -
         let value = read_range(mut r, len)?
         read_parameter(mut p, kind, data, value)?
     }
-    if !valid_limits(p) || map.get(seen, 0x0fu64) == None || p.initial_source != ids.initial_source || p.original_destination != ids.original_destination || p.retry_source != ids.retry_source {
+    if !valid_limits(p) || map.get(seen, 0x0fu64) == None || p.initial_source !=
+        ids.initial_source || p.original_destination != ids.original_destination ||
+        p.retry_source != ids.retry_source {
         return Error(TransportParameterError)
     }
     if let Server = of {
@@ -212,7 +224,8 @@ pub fn write_parameters(p: TransportParameters, side: schedule.Side) -> Result[B
     let mut out: Bytes = list.new()
     match side {
         Client => {
-            if p.original_destination != None || p.retry_source != None || p.stateless_reset_token != None || p.preferred_address != None {
+            if p.original_destination != None || p.retry_source != None ||
+                p.stateless_reset_token != None || p.preferred_address != None {
                 return Error(LocalFailure)
             }
         },

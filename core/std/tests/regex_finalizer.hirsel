@@ -47,7 +47,8 @@ fn regex_uncaught_steps(steps: u64, history: u64, divisor: u64) {
     } else {
         take c
     }
-    let pending = result.unwrap(BoundedSearch(re: take re, cache: take ready, cursor: regex.cursor(0), haystack: take haystack))
+    let pending = result.unwrap(BoundedSearch(re: take re, cache: take ready, cursor: regex.cursor(
+        0), haystack: take haystack))
     // A division failure starts cleanup while the bound still has steps.
     // MEM-30 propagates the mixed cause chain past the bound to the caller.
     let _ = bound steps steps {

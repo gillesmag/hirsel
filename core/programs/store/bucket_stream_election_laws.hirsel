@@ -11,17 +11,21 @@ fn stream_elect_plan(max_slots: u32) -> StreamPlan {
     limits.max_slots = max_slots
     limits.hold_ms = ELECT_HOLD_MS
     limits.idle_poll_ms = ELECT_IDLE_MS
-    StreamPlan(sid: stream_law_sid(), prefix: string.from(STREAM_SERVICE_ROOT), batching: Batching(max_wait_ms: 0, max_batch_bytes: FRAME_LIMIT + 4096), limits: take limits)
+    StreamPlan(sid: stream_law_sid(), prefix: string.from(STREAM_SERVICE_ROOT), batching: Batching(
+        max_wait_ms: 0, max_batch_bytes: FRAME_LIMIT + 4096), limits: take limits)
 }
 
-fn stream_elect_service(s: BucketSim, tasks: Tasks, r: Random, seed: u64, max_slots: u32) -> Result[JournalService, Error] waits {
+fn stream_elect_service(s: BucketSim, tasks: Tasks, r: Random, seed: u64, max_slots: u32) -> Result[
+    JournalService, Error] waits {
     let plan = stream_elect_plan(max_slots)
     let client = stream_service_client(s, tasks, seed, "", "us-east-1")?
     let authority = object_authority(take client, "bucket", ELECT_OP_MS)
-    Ok(journal_service(tasks, take authority, plan, stream_service_budget(plan), s.time, r) ?=> |Refusal(error: take problem, ..)| take problem)
+    Ok(journal_service(tasks, take authority, plan, stream_service_budget(plan), s.time,
+        r) ?=> |Refusal(error: take problem, ..)| take problem)
 }
 
-fn stream_elect_decode_head_attach(report: std.sim.s3.Report, key: String) -> Result[format.Attach, Error] {
+fn stream_elect_decode_head_attach(report: std.sim.s3.Report, key: String) -> Result[format.Attach,
+    Error] {
     let Some(obj) = map.get(report.objects, key) else {
         fail("head object is missing")
     }
@@ -32,11 +36,13 @@ fn stream_elect_decode_head_attach(report: std.sim.s3.Report, key: String) -> Re
     Ok(take attach)
 }
 
-fn stream_elect_batch_body(report: std.sim.s3.Report, key: String, inc: u64, seq: u64) -> Result[format.BatchBody, Error] {
+fn stream_elect_batch_body(report: std.sim.s3.Report, key: String, inc: u64, seq: u64) -> Result[
+    format.BatchBody, Error] {
     let Some(obj) = map.get(report.objects, key) else {
         fail("expected batch/TERM object is missing")
     }
-    failure_result_from_rep(manifest.stream_batch_head(key, obj.data, host_stream_id_to_rep(stream_law_sid()), inc, seq))
+    failure_result_from_rep(manifest.stream_batch_head(key, obj.data, host_stream_id_to_rep(
+        stream_law_sid()), inc, seq))
 }
 
 // L90-T (§12.11.7, §12.11.15): an old-incarnation batch m with X frames is
@@ -58,9 +64,12 @@ fn stream_terminal_fence_order1(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(2)
     // A's batch 3 PUT (#1) is held until A' probes b-1-3 (404) and requests TERM (#2);
     // A''s TERM PUT (#2) waits for #1 to apply, so #1 lands and #2 gets 412 -> TERM at b-1-4.
-    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(b3), from: 1, count: 1, until: Requested("PUT", clone(b3), 2), then: Apply))
-    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(b3), from: 2, count: 1, until: Applied("PUT", clone(b3), 1), then: Apply))
-    let s = bucket_law_sim_holds(tasks, c, 121, None, list.new(), take holds, std.sim.world.plan(121))
+    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(b3), from: 1, count: 1,
+        until: Requested("PUT", clone(b3), 2), then: Apply))
+    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(b3), from: 2, count: 1,
+        until: Applied("PUT", clone(b3), 1), then: Apply))
+    let s = bucket_law_sim_holds(tasks, c, 121, None, list.new(), take holds, std.sim.world.plan(
+        121))
     let outcome = stream_terminal_fence_order1_run(s, tasks, r)
     let report = bucket_law_report(take s)
     outcome?
@@ -71,7 +80,8 @@ fn stream_terminal_fence_order1(c: Clock, r: Random, tasks: Tasks) -> Result[(),
         fail("L90-T order 1: expected TERM(1, 4) at b-1-4")
     }
     let attach = stream_elect_decode_head_attach(report, string.from("p1/head"))?
-    if list.len(attach.sealed) != 1 || attach.sealed[0].cutoff != 3 || attach.sealed[0].tail.inc != 1 {
+    if list.len(attach.sealed) != 1 || attach.sealed[0].cutoff != 3 || attach.sealed[0].tail.inc !=
+        1 {
         fail("L90-T order 1: no-hold claimant's cutoff did not include late batch m = 3")
     }
     let (reg_puts, reg_applied) = stream_law_puts(report, reg)
@@ -81,7 +91,8 @@ fn stream_terminal_fence_order1(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Ok(())
 }
 
-fn stream_terminal_fence_order1_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn stream_terminal_fence_order1_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     let mut svc_a = stream_elect_service(s, tasks, r, 81, 4)?
     stream_unhold_make_place(s, tasks, r)?
     let mut a = stream_unhold_open_attached(s, tasks, r, mut svc_a, 85)?
@@ -119,8 +130,10 @@ fn stream_terminal_fence_order2(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     let b3 = stream_service_key(string.from("b-00000000000000000001-00000000000000000003"))
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     // A's batch 3 PUT (#1) waits until A''s TERM PUT (#2) at b-1-3 has applied.
-    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(b3), from: 1, count: 1, until: Applied("PUT", clone(b3), 2), then: Apply))
-    let s = bucket_law_sim_holds(tasks, c, 122, None, list.new(), take holds, std.sim.world.plan(122))
+    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(b3), from: 1, count: 1,
+        until: Applied("PUT", clone(b3), 2), then: Apply))
+    let s = bucket_law_sim_holds(tasks, c, 122, None, list.new(), take holds, std.sim.world.plan(
+        122))
     let outcome = stream_terminal_fence_order2_run(s, tasks, r)
     let report = bucket_law_report(take s)
     outcome?
@@ -128,7 +141,8 @@ fn stream_terminal_fence_order2(c: Clock, r: Random, tasks: Tasks) -> Result[(),
         fail("L90-T order 2: expected TERM(1, 3) at b-1-3")
     }
     let attach = stream_elect_decode_head_attach(report, string.from("p1/head"))?
-    if list.len(attach.sealed) != 1 || attach.sealed[0].cutoff != 2 || attach.sealed[0].tail.inc != 1 {
+    if list.len(attach.sealed) != 1 || attach.sealed[0].cutoff != 2 || attach.sealed[0].tail.inc !=
+        1 {
         fail("L90-T order 2: no-hold claimant's cutoff did not end at m - 1 = 2")
     }
     let (reg_puts, reg_applied) = stream_law_puts(report, reg)
@@ -138,7 +152,8 @@ fn stream_terminal_fence_order2(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Ok(())
 }
 
-fn stream_terminal_fence_order2_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn stream_terminal_fence_order2_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     let mut svc_a = stream_elect_service(s, tasks, r, 81, 4)?
     stream_unhold_make_place(s, tasks, r)?
     let mut a = stream_unhold_open_attached(s, tasks, r, mut svc_a, 85)?
@@ -180,8 +195,10 @@ fn bucket_stream_zombie_election(c: Clock, r: Random, tasks: Tasks) -> Result[()
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     // GET reg #1: A's start; #2: CLAIM batch 1; #3: row 1 batch 2; #4: row 2 batch 3.
     // Hold #4 until A''s election (PUT reg #3) has applied.
-    list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(reg), from: 4, count: 1, until: Applied("PUT", clone(reg), 3), then: Apply))
-    let s = bucket_law_sim_holds(tasks, c, 123, None, list.new(), take holds, std.sim.world.plan(123))
+    list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(reg), from: 4, count: 1,
+        until: Applied("PUT", clone(reg), 3), then: Apply))
+    let s = bucket_law_sim_holds(tasks, c, 123, None, list.new(), take holds, std.sim.world.plan(
+        123))
     let outcome = stream_zombie_election_run(s, tasks, r)
     let report = bucket_law_report(take s)
     outcome?

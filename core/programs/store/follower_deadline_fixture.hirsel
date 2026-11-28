@@ -17,21 +17,24 @@ type FollowerDeadlineReadCount: send {
 
 const FOLLOWER_REPLAY_DUE: u64 = 100
 
-fn follower_deadline_reply[T](take answer: Result[T, IoError], success: fn(take T) -> DirReply) -> DirReply {
+fn follower_deadline_reply[T](take answer: Result[T, IoError], success: fn(take T) -> DirReply) ->
+    DirReply {
     match take answer {
         Ok(take value) => success(take value),
         Error(e) => Failed(e),
     }
 }
 
-fn follower_deadline_file[T](mut files: List[Option[HostFile]], id: u64, operation: scoped[view] fn(mut HostFile) -> T waits) -> T waits {
+fn follower_deadline_file[T](mut files: List[Option[HostFile]], id: u64, operation: scoped[view] fn(
+    mut HostFile) -> T waits) -> T waits {
     match files[id] {
         Some(mut file) => operation(mut file),
         None => fail("replay law: operation on a closed file"),
     }
 }
 
-fn follower_deadline_read(mut server: core.Served[DirOp], mut call: core.Call[DirOp], mut files: List[Option[HostFile]], id: u64, room: u64, offset: Option[u64]) -> DirReply waits {
+fn follower_deadline_read(mut server: core.Served[DirOp], mut call: core.Call[DirOp],
+    mut files: List[Option[HostFile]], id: u64, room: u64, offset: Option[u64]) -> DirReply waits {
     let mut buffer: Bytes = list.with_capacity(room)
     let read = match files[id] {
         Some(mut file) => match offset {
@@ -52,7 +55,8 @@ fn follower_deadline_read(mut server: core.Served[DirOp], mut call: core.Call[Di
 }
 
 fn follower_deadline_serve(take fixture: FollowerDeadlinePort) waits {
-    let FollowerDeadlinePort(directory, port: take port, time, hand: take hand, path: take path, on_read, reports: take reports) = take fixture
+    let FollowerDeadlinePort(directory, port: take port, time, hand: take hand, path: take path,
+        on_read, reports: take reports) = take fixture
     let mut server = take port
     let mut time_hand = take hand
     let mut files: List[Option[HostFile]] = list.new()
@@ -95,9 +99,11 @@ fn follower_deadline_serve(take fixture: FollowerDeadlinePort) waits {
                 }
                 follower_deadline_read(mut server, mut call, mut files, id, room, Some(at))
             },
-            Read(file: id, room: room) => follower_deadline_read(mut server, mut call, mut files, id, room, None),
+            Read(file: id, room: room) => follower_deadline_read(mut server, mut call, mut files,
+                id, room, None),
             StatFile(file: id) => {
-                follower_deadline_reply(follower_deadline_file(mut files, id, host.stat_file), fn(take s) {
+                follower_deadline_reply(follower_deadline_file(mut files, id, host.stat_file), fn(
+                    take s) {
                     Stat(take s)
                 })
             },
@@ -105,7 +111,8 @@ fn follower_deadline_serve(take fixture: FollowerDeadlinePort) waits {
                 Done
             }),
             Sync(file: id) => {
-                follower_deadline_reply(follower_deadline_file(mut files, id, host.sync), fn(take ignored) {
+                follower_deadline_reply(follower_deadline_file(mut files, id, host.sync), fn(
+                    take ignored) {
                     Done
                 })
             },
@@ -136,7 +143,8 @@ fn follower_deadline_serve(take fixture: FollowerDeadlinePort) waits {
                 if fenced == Some(id) {
                     fenced = None
                 }
-                follower_deadline_reply(follower_deadline_file(mut files, id, host.unlock), fn(take ignored) {
+                follower_deadline_reply(follower_deadline_file(mut files, id, host.unlock), fn(
+                    take ignored) {
                     Done
                 })
             },
@@ -171,10 +179,12 @@ type FollowerDeadlineApply: send {
 }
 
 fn follower_deadline_apply(take fixture: FollowerDeadlineApply) -> bool waits {
-    let FollowerDeadlineApply(commands: take commands, bound_reply: take bound_reply, directory, observed, time) = take fixture
+    let FollowerDeadlineApply(commands: take commands, bound_reply: take bound_reply, directory,
+        observed, time) = take fixture
     let mut progress = object_writer.LogCaptureProgress(next_id: 1, last: None)
     let mut source: object_writer.FollowerSource = DirectorySource(directory, time)
-    let previous = option.unwrap(result.unwrap(initial_follow_capture(mut source, mut progress, None, 1048576)))
+    let previous = option.unwrap(result.unwrap(initial_follow_capture(mut source, mut progress,
+        None, 1048576)))
     result.unwrap(channel.send(bound_reply, arc.share(previous)))
     let key: object_writer.LogCaptureKey = {
         let Some(prior) = view progress.last else {
@@ -183,17 +193,21 @@ fn follower_deadline_apply(take fixture: FollowerDeadlineApply) -> bool waits {
         clone(prior.key)
     }
     source = DirectorySource(observed, time)
-    let FollowerCommand(request: take first, reply: take expired) = result.unwrap(channel.receive(commands))
+    let FollowerCommand(request: take first, reply: take expired) = result.unwrap(channel.receive(
+        commands))
     let outcome = follower_step(mut source, mut progress, 1048576, box.unbox(take first))
     let kept_key = if let Some(attempt) = progress.last {
-        progress.next_id == previous.log_id + 1 && attempt.capture_id == previous.log_id && object_writer.same_capture_key(attempt.key, key)
+        progress.next_id == previous.log_id + 1 && attempt.capture_id == previous.log_id &&
+            object_writer.same_capture_key(attempt.key, key)
     } else {
         false
     }
     result.unwrap(channel.send(expired, take outcome))
     let _ = take expired
-    let FollowerCommand(request: take retry, reply: take retried) = result.unwrap(channel.receive(commands))
-    result.unwrap(channel.send(retried, follower_step(mut source, mut progress, 1048576, box.unbox(take retry))))
+    let FollowerCommand(request: take retry, reply: take retried) = result.unwrap(channel.receive(
+        commands))
+    result.unwrap(channel.send(retried, follower_step(mut source, mut progress, 1048576, box.unbox(
+        take retry))))
     kept_key
 }
 
@@ -203,8 +217,10 @@ fn follower_deadline_value(width: u64, byte: u8) -> Bytes {
     take value
 }
 
-fn follower_deadline_put(mut db: Db, rows: Table[u64, Bytes], row: u64, take value: Bytes) -> Result[(), Error] waits {
-    let outcome: Outcome[(), Error] = run(mut db, None, (copy_env(rows), row, take value), fn(mut tx: Tx, item: (Table[u64, Bytes], u64, Bytes)) -> Result[(), Error] {
+fn follower_deadline_put(mut db: Db, rows: Table[u64, Bytes], row: u64, take value: Bytes) ->
+    Result[(), Error] waits {
+    let outcome: Outcome[(), Error] = run(mut db, None, (copy_env(rows), row, take value), fn(
+        mut tx: Tx, item: (Table[u64, Bytes], u64, Bytes)) -> Result[(), Error] {
         put(mut tx, item.0, item.1, item.2)
     })?
     let Committed(commit) = outcome else {
@@ -216,12 +232,15 @@ fn follower_deadline_put(mut db: Db, rows: Table[u64, Bytes], row: u64, take val
 fn follower_deadline_trial(r: Random, tasks: Tasks, on_read: bool) -> Result[(), Error] waits {
     let (time, take hand) = provide.clock(0, 1369353600000)
     let (directory, take disk_port) = provide.dir(bytes 2097152)
-    let filesystem = task.spawn(tasks, bytes 8388608, SimDiskMount(image: std.sim.fs.new(), plan: std.sim.world.plan(3449), clock: time, port: take disk_port, tap: None), sim_disk_serve)
+    let filesystem = task.spawn(tasks, bytes 8388608, SimDiskMount(image: std.sim.fs.new(),
+        plan: std.sim.world.plan(3449), clock: time, port: take disk_port, tap: None),
+        sim_disk_serve)
     let mut options = journal_crash_options()
     options.checkpoint_bytes = 1048576
     options.journal_limit = FRAME_LIMIT + options.checkpoint_bytes
     let plan = follower_law_plan(Directory, options)
-    let mut writer = open_directory(tasks, directory, time, r, options, JOURNAL_LAW_NAMED_END_CADENCE)?
+    let mut writer = open_directory(tasks, directory, time, r, options,
+        JOURNAL_LAW_NAMED_END_CADENCE)?
     let _ = law_table(mut writer, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     follower_deadline_put(mut writer, rows, 1u64, follower_deadline_value(1, 7))?
@@ -231,15 +250,22 @@ fn follower_deadline_trial(r: Random, tasks: Tasks, on_read: bool) -> Result[(),
     let id = identity(writer)
     let path = failure_result_from_rep(manifest.journal_path(seq, ""))?
     let (proxy, take port) = provide.dir(bytes 1048576)
-    let (reports, read_reports): (Sender[FollowerDeadlineReadCount], Receiver[FollowerDeadlineReadCount]) = channel.new(1)
-    let observer = task.spawn(tasks, bytes 1048576, FollowerDeadlinePort(directory, port: take port, time, hand: take hand, path: string.from(path), on_read, reports: take reports), follower_deadline_serve)
+    let (reports, read_reports): (Sender[FollowerDeadlineReadCount], Receiver[
+        FollowerDeadlineReadCount]) = channel.new(1)
+    let observer = task.spawn(tasks, bytes 1048576, FollowerDeadlinePort(directory, port: take port,
+        time, hand: take hand, path: string.from(path), on_read, reports: take reports),
+        follower_deadline_serve)
     let (send, receive): (Sender[FollowerCommand], Receiver[FollowerCommand]) = channel.new(1)
     let (retiring, retired): (Sender[()], Receiver[()]) = channel.new(1)
-    let (bound_reply, bound_inbox): (Sender[Arc[object_writer.FollowCapture]], Receiver[Arc[object_writer.FollowCapture]]) = channel.new(1)
+    let (bound_reply, bound_inbox): (Sender[Arc[object_writer.FollowCapture]], Receiver[Arc[
+        object_writer.FollowCapture]]) = channel.new(1)
     let slot = FollowerSlot(plan: clone(plan), commands: take send, retiring: take retiring)
-    let expiry = task.spawn(tasks, bytes plan.root, FollowerDeadlineApply(commands: take receive, bound_reply: take bound_reply, directory, observed: proxy, time), follower_deadline_apply)
+    let expiry = task.spawn(tasks, bytes plan.root, FollowerDeadlineApply(commands: take receive,
+        bound_reply: take bound_reply, directory, observed: proxy, time), follower_deadline_apply)
     let previous = result.unwrap(channel.receive(bound_inbox))
-    let mut replica = Follower(open: history.HISTORY_OPEN_LIMIT | 1, pager: None, slot: take slot, workers: None, on_log: true, op_ms: 0, clock: time, capture: arc.share(previous), stopped: None)
+    let mut replica = Follower(open: history.HISTORY_OPEN_LIMIT | 1, pager: None, slot: take slot,
+        workers: None, on_log: true, op_ms: 0, clock: time, capture: arc.share(previous),
+        stopped: None)
     let width = 5 * journal.JOURNAL_CHUNK_BYTES
     let expected = follower_deadline_value(width, 9)
     follower_deadline_put(mut writer, rows, 2u64, clone(expected))?
@@ -280,14 +306,17 @@ fn follower_deadline_trial(r: Random, tasks: Tasks, on_read: bool) -> Result[(),
         fail("replay law: the expired replay retained the terminal fence")
     }
     if let Error(Behind(at)) = expired {
-        if at.version != old.version || at.branch != old.branch || !types.same(at.store.hi, at.store.lo, old.store.hi, old.store.lo) {
+        if at.version != old.version || at.branch != old.branch || !types.same(at.store.hi,
+            at.store.lo, old.store.hi, old.store.lo) {
             fail("replay law: Behind did not name the published capture")
         }
     } else {
         fail("replay law: the expired caller did not return Behind")
     }
     let reading = follower_reader(replica, 0)?
-    if previous_serial != previous.log_id || version(before) != old.version || get(reading, before, rows, 1u64)? != Some(follower_deadline_value(1, 7)) || get(reading, before, rows, 2u64)? != None {
+    if previous_serial != previous.log_id || version(before) != old.version || get(reading, before,
+        rows, 1u64)? != Some(follower_deadline_value(1, 7)) || get(reading, before, rows, 2u64)? !=
+        None {
         fail("replay law: expiry changed the published capture")
     }
     let retry = catch_up(mut replica, 1000)?
@@ -296,15 +325,21 @@ fn follower_deadline_trial(r: Random, tasks: Tasks, on_read: bool) -> Result[(),
     }
     // Compare the retry to an uninterrupted capture and to the written values.
     let mut clean_progress = object_writer.LogCaptureProgress(next_id: 1, last: None)
-    let clean = option.unwrap(log_follow_capture(directory, time, 1000, mut clean_progress, Some(id), 1048576, None)?)
+    let clean = option.unwrap(log_follow_capture(directory, time, 1000, mut clean_progress, Some(
+        id), 1048576, None)?)
     let retried = snapshot_follower(replica, trunk)?
     let uninterrupted = follower_snapshot(clean, clean.state.tips[0u64], replica.open)
-    if retry.version != wanted || replica.capture.log_id != previous.log_id + 1 || version(retried) != wanted || version(retried) != version(uninterrupted) || retried.watermark != uninterrupted.watermark || get(reading, retried, rows, 1u64)? != get(reading, uninterrupted, rows, 1u64)? || get(reading, retried, rows, 2u64)? != Some(clone(expected)) || get(reading, uninterrupted, rows, 2u64)? != Some(clone(expected)) {
+    if retry.version != wanted || replica.capture.log_id != previous.log_id + 1 || version(
+        retried) != wanted || version(retried) != version(uninterrupted) || retried.watermark !=
+        uninterrupted.watermark || get(reading, retried, rows, 1u64)? != get(reading, uninterrupted,
+        rows, 1u64)? || get(reading, retried, rows, 2u64)? != Some(clone(expected)) || get(reading,
+        uninterrupted, rows, 2u64)? != Some(clone(expected)) {
         fail("replay law: fresh-deadline retry differs from clean replay")
     }
     let mut owner = open(tasks, directory, time, r, options)?
     let owner_rows = table(mut owner, "rows", std.codec.key_u64(), std.codec.of_bytes())?
-    if version(snapshot(owner)) != wanted || get(reader(owner, 0)?, snapshot(owner), owner_rows, 2u64)? != Some(take expected) {
+    if version(snapshot(owner)) != wanted || get(reader(owner, 0)?, snapshot(owner), owner_rows,
+        2u64)? != Some(take expected) {
         fail("replay law: owner-open did not recover the whole segment")
     }
     close(take owner)?

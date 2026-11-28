@@ -1,5 +1,8 @@
 // A child never joined: its handle is cleaned at the end of the scope (CONC-8).
-fn child(take out: Stdout) waits { result.unwrap(stdout.write(out, "c")) }
+fn child(take out: Stdout) waits {
+    result.unwrap(stdout.write(out, "c"))
+}
+
 pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     {
         let h = task.spawn(tasks, bytes 4096, out, child)

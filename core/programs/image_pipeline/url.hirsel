@@ -68,23 +68,28 @@ fn parse_payload(payload: Bytes) -> Result[SignedTransform, PipelineError] {
     let width: u32 = list.word_be(payload, 34)
     let height: u32 = list.word_be(payload, 38)
     let crop = if crop_length > 0 {
-        Some(image_core.image.Rect(x: list.word_be(payload, 42), y: list.word_be(payload, 46), width: list.word_be(payload, 50), height: list.word_be(payload, 54)))
+        Some(image_core.image.Rect(x: list.word_be(payload, 42), y: list.word_be(payload, 46),
+            width: list.word_be(payload, 50), height: list.word_be(payload, 54)))
     } else {
         None
     }
     let pad = if pad_length > 0 {
         let start = 42 + crop_length
-        Some(Padding(width: list.word_be(payload, start), height: list.word_be(payload, start + 4), x: list.word_be(payload, start + 8), y: list.word_be(payload, start + 12), rgba: list.word_be(payload, start + 16)))
+        Some(Padding(width: list.word_be(payload, start), height: list.word_be(payload, start + 4),
+            x: list.word_be(payload, start + 8), y: list.word_be(payload, start + 12),
+            rgba: list.word_be(payload, start + 16)))
     } else {
         None
     }
-    Ok(SignedTransform(source: source, transform: Transform(width: width, height: height, crop: crop, pad: pad)))
+    Ok(SignedTransform(source: source, transform: Transform(width: width, height: height,
+        crop: crop, pad: pad)))
 }
 
 /// The URL path is /<base64url tag>/<base64url payload>. Use a dedicated
 /// secret. The full 32-byte tag covers the path after the signature segment,
 /// including its slash. The payload binds the transform to the source SHA-256.
-pub fn sign_url(key: Secret, source: Inline[u8, 32], transform: Transform) -> Result[String, PipelineError] {
+pub fn sign_url(key: Secret, source: Inline[u8, 32], transform: Transform) -> Result[String,
+    PipelineError] {
     let payload = transform_payload(source, transform)
     let token = std.base64.encode_url(payload, false)
     let mut message = string.from("/")
@@ -119,7 +124,8 @@ pub fn verify_url(key: Secret, path: String) -> Result[SignedTransform, Pipeline
     parse_payload(payload)
 }
 
-fn verify_source(request: SignedTransform, input: Bytes, limits: image_core.image.Limits) -> Result[(), PipelineError] {
+fn verify_source(request: SignedTransform, input: Bytes, limits: image_core.image.Limits) -> Result[
+    (), PipelineError] {
     if list.len(input) > limits.max_bytes {
         return Error(PipelineImage(ByteLimit))
     }
@@ -129,7 +135,9 @@ fn verify_source(request: SignedTransform, input: Bytes, limits: image_core.imag
     Ok(())
 }
 
-pub fn render_signed(codecs: Codecs, key: Secret, path: String, take input: Bytes, accept: Bytes, limits: image_core.image.Limits, max_native_bytes: u64) -> Result[ResultImage, PipelineError] waits {
+pub fn render_signed(codecs: Codecs, key: Secret, path: String, take input: Bytes, accept: Bytes,
+    limits: image_core.image.Limits, max_native_bytes: u64) -> Result[ResultImage,
+    PipelineError] waits {
     let request = verify_url(key, path)?
     verify_source(request, input, limits)?
     render(codecs, take input, request.transform, accept, limits, max_native_bytes)

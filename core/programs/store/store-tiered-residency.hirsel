@@ -4,9 +4,11 @@ fn issue_residency_stamp(mut next_stamp: u64) -> Result[u64, types.Failure] {
     Ok(stamp)
 }
 
-fn resident_blob_from_tiered(source: TieredPageSource, body: std.page.BlobSlot) -> Result[Arc[Bytes], types.Failure] waits {
+fn resident_blob_from_tiered(source: TieredPageSource, body: std.page.BlobSlot) -> Result[Arc[
+    Bytes], types.Failure] waits {
     match body {
-        HotBlob(contents) => manifest.disk_allocation(scoped fn() -> Result[Arc[Bytes], types.Failure] {
+        HotBlob(contents) => manifest.disk_allocation(scoped fn() -> Result[Arc[Bytes],
+            types.Failure] {
             Ok(arc.new(types.copied(contents)?))
         }),
         ColdBlob(ptr) => {
@@ -21,7 +23,8 @@ fn resident_blob_from_tiered(source: TieredPageSource, body: std.page.BlobSlot) 
     }
 }
 
-pub fn resident_page_from_tiered(source: TieredPageSource, root: std.page.Slot, mut next_stamp: u64) -> Result[Arc[std.page.Page], types.Failure] waits {
+pub fn resident_page_from_tiered(source: TieredPageSource, root: std.page.Slot,
+    mut next_stamp: u64) -> Result[Arc[std.page.Page], types.Failure] waits {
     let page = match root {
         HotPage(working) => arc.share(working),
         ColdPage(ptr) => {
@@ -40,7 +43,8 @@ pub fn resident_page_from_tiered(source: TieredPageSource, root: std.page.Slot, 
     let mut bodies: List[std.page.BlobSlot] = list.new()
     let mut rows: List[std.page.Entry] = list.new()
     for slot in 0u64 .. std.page.count(image) {
-        let mut row = manifest.disk_allocation(scoped fn() -> Result[std.page.Entry, types.Failure] {
+        let mut row = manifest.disk_allocation(scoped fn() -> Result[std.page.Entry,
+            types.Failure] {
             Ok(option.unwrap(std.page.entry(image, slot)))
         })?
         match row.cell {
@@ -75,11 +79,13 @@ pub fn resident_page_from_tiered(source: TieredPageSource, root: std.page.Slot, 
 
 // Releasing residency does not read the old tree. A Cold root is a single
 // queue row. A Hot root releases the Cold edges under its Hot pages.
-pub fn residency_release(root: std.page.Slot, branch_id: u32, mut queued: List[manifest.DeferredFree]) -> Result[(), types.Failure] {
+pub fn residency_release(root: std.page.Slot, branch_id: u32, mut queued: List[
+    manifest.DeferredFree]) -> Result[(), types.Failure] {
     match root {
         ColdPage(place) => {
             types.capacity(list.try_reserve(mut queued, 1))?
-            list.push(mut queued, manifest.DeferredFree(branch_id: branch_id, target: TieredPage(place)))
+            list.push(mut queued, manifest.DeferredFree(branch_id: branch_id, target: TieredPage(
+                place)))
         },
         HotPage(page) => {
             let image = std.page.image_of(page)
@@ -89,7 +95,8 @@ pub fn residency_release(root: std.page.Slot, branch_id: u32, mut queued: List[m
                 } else if let Some(BlobEdge(reference)) = std.page.owning_edge(image, slot) {
                     if let Some(ColdBlob(ptr)) = std.page.blob_slot(page, reference.body) {
                         types.capacity(list.try_reserve(mut queued, 1))?
-                        list.push(mut queued, manifest.DeferredFree(branch_id: branch_id, target: TieredBlob(ptr)))
+                        list.push(mut queued, manifest.DeferredFree(branch_id: branch_id,
+                            target: TieredBlob(ptr)))
                     }
                 }
             }
@@ -98,7 +105,8 @@ pub fn residency_release(root: std.page.Slot, branch_id: u32, mut queued: List[m
     Ok(())
 }
 
-fn restamp_tiered_frames(mut frames: List[TieredEmitFrame], mut next_stamp: u64) -> Result[(), types.Failure] {
+fn restamp_tiered_frames(mut frames: List[TieredEmitFrame], mut next_stamp: u64) -> Result[(),
+    types.Failure] {
     for slot in 0u64 .. list.len(frames) {
         frames[slot].frame.stamp = issue_residency_stamp(mut next_stamp)?
     }
@@ -107,7 +115,8 @@ fn restamp_tiered_frames(mut frames: List[TieredEmitFrame], mut next_stamp: u64)
 
 // This plan belongs to one residency-changing holder. Its location map is
 // keyed by the stamps in that holder's untouched Memory images.
-pub fn restamp_tiered_emission(root: std.page.Slot, collection: u32, mut next_stamp: u64) -> Result[TieredCutFrames, types.Failure] {
+pub fn restamp_tiered_emission(root: std.page.Slot, collection: u32, mut next_stamp: u64) -> Result[
+    TieredCutFrames, types.Failure] {
     let mut frames = TieredCutFrames(pages: list.new(), blobs: list.new(), seen: map.new())
     tiered_emit_tree(mut frames, collection, root)?
     restamp_tiered_frames(mut frames.blobs, mut next_stamp)?
@@ -120,14 +129,17 @@ pub fn restamp_tiered_emission(root: std.page.Slot, collection: u32, mut next_st
 // step through the pager (`fold_frame_at` pins it on K), and every Hot page
 // and blob is copied, so the whole tree takes fresh stamps (v2.96). The old
 // tree is released as a dropped collection's is, so this cut's probe sees it.
-pub fn load_memory_residency(pager: Option[View[Sender[TieredPagerMessage]]], mut roots: List[pages.Roots], branches: List[u32], unload: Option[u32], mut next_stamp: u64, mut queued: List[manifest.DeferredFree]) -> Result[bool, types.Failure] waits {
+pub fn load_memory_residency(pager: Option[View[Sender[TieredPagerMessage]]], mut roots: List[
+    pages.Roots], branches: List[u32], unload: Option[u32], mut next_stamp: u64, mut queued: List[
+    manifest.DeferredFree]) -> Result[bool, types.Failure] waits {
     let Some(id) = unload else {
         return Ok(false)
     }
     let key = catalog.prefix(id)?
     let source = tx_page_source(pager, roots[0u64].collections)?
     let (take old, take record) = {
-        let Some((edge, before)) = std.page.collection_slot(roots[0u64].collections.root, key) else {
+        let Some((edge, before)) = std.page.collection_slot(roots[0u64].collections.root,
+            key) else {
             return Error(Stale(id))
         }
         let slot: std.page.Slot = clone(edge)
@@ -143,6 +155,7 @@ pub fn load_memory_residency(pager: Option[View[Sender[TieredPagerMessage]]], mu
     std.page_descriptor.set_collection_residency(mut descriptor, ResidentMemory)
     let private_from = next_stamp
     let inline = roots[0u64].collections.inline
-    pages.page_result(std.page.insert(mut roots[0u64].collections.root, take key, take descriptor, Some(take loaded), inline, private_from, mut next_stamp))?
+    pages.page_result(std.page.insert(mut roots[0u64].collections.root, take key, take descriptor,
+        Some(take loaded), inline, private_from, mut next_stamp))?
     Ok(true)
 }

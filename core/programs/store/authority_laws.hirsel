@@ -1,6 +1,7 @@
 // L55's host level uses the directory journal's published sync frontier.
 @test
-fn log_level_uses_host_barrier(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn log_level_uses_host_barrier(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let directory = disk_test_directory(d)
     let mut db = open(tasks, directory, c, r, result.unwrap(sized(Directory, 2147483648u64)))?
     let declared = levels(db)
@@ -25,7 +26,8 @@ fn log_level_uses_host_barrier(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     close(take db)
 }
 
-fn position_survives_three_cuts_run(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
+fn position_survives_three_cuts_run(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) ->
+    Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let mut db = open(tasks, directory, c, r, result.unwrap(sized(Directory, 2147483648u64)))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
@@ -49,7 +51,8 @@ fn position_survives_three_cuts_run(d: Dir, c: Clock, r: Random, tasks: Tasks, s
             fail("a cut received a commit Position")
         }
         if seed != None && std.sim.world.pick(mut plan, 2) == 1 {
-            let after_cut = run(mut db, None, (copy_env(rows), copy_env(i)), fn(mut tx, call_env) -> Result[(), Error] {
+            let after_cut = run(mut db, None, (copy_env(rows), copy_env(i)), fn(mut tx, call_env) ->
+                Result[(), Error] {
                 put(mut tx, call_env.0, call_env.1 + 8, 80 + call_env.1)
             })?
             let Committed(continued) = after_cut else {
@@ -60,7 +63,8 @@ fn position_survives_three_cuts_run(d: Dir, c: Clock, r: Random, tasks: Tasks, s
         }
     }
     let saved = position(mut db, receipt)?
-    if !types.same(saved.store.hi, saved.store.lo, db.store.hi, db.store.lo) || saved.branch != 0 || saved.version != 2 {
+    if !types.same(saved.store.hi, saved.store.lo, db.store.hi, db.store.lo) || saved.branch != 0 ||
+        saved.version != 2 {
         fail("the ticket lost its original branch version")
     }
     trust_store(mut db)?
@@ -69,8 +73,10 @@ fn position_survives_three_cuts_run(d: Dir, c: Clock, r: Random, tasks: Tasks, s
     let follow_plan = follower_law_plan(Directory, result.unwrap(sized(Directory, 2147483648u64)))
     let service = follower_law_service(tasks, follow_plan, 2)?
     let owner = follower_owner(service)?
-    let mut first = follower(mut ids, follower_slot(owner, follow_plan)?, log_authority(directory), c, None)?
-    let second = follower(mut ids, follower_slot(owner, follow_plan)?, log_authority(directory), c, None)?
+    let mut first = follower(mut ids, follower_slot(owner, follow_plan)?, log_authority(directory),
+        c, None)?
+    let second = follower(mut ids, follower_slot(owner, follow_plan)?, log_authority(directory), c,
+        None)?
     let main = option.unwrap(follower_branch(first, "main"))
     let due = clock.deadline_after_ms(host.mono_ns(c), 1000)
     let found = at_least(mut first, saved, due)?
@@ -86,7 +92,8 @@ fn position_survives_three_cuts_run(d: Dir, c: Clock, r: Random, tasks: Tasks, s
     let declared_rows = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let source = finish(mut schema, take declared_rows)?
     seal_follower(second, take schema)?
-    if get(result.unwrap(follower_reader(second, 0u64)), also, source, 7)? != Some(70) || get(result.unwrap(follower_reader(first, 0u64)), found, source, 7)? != Some(70) {
+    if get(result.unwrap(follower_reader(second, 0u64)), also, source, 7)? != Some(70) || get(
+        result.unwrap(follower_reader(first, 0u64)), found, source, 7)? != Some(70) {
         fail("the follower missed the committed row")
     }
     Ok(())
@@ -94,12 +101,15 @@ fn position_survives_three_cuts_run(d: Dir, c: Clock, r: Random, tasks: Tasks, s
 
 // L57. A receipt keeps its branch version across later journal rotations.
 @test
-fn position_survives_three_cuts(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
-    trust_seed_gate("position_survives_three_cuts", position_survives_three_cuts_run(d, c, r, tasks, seed_grant))
+fn position_survives_three_cuts(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) ->
+    Result[(), Error] waits {
+    trust_seed_gate("position_survives_three_cuts", position_survives_three_cuts_run(d, c, r, tasks,
+        seed_grant))
 }
 
 @test
-fn log_follower_refuses_expired_catch_up(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn log_follower_refuses_expired_catch_up(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let directory = disk_test_directory(d)
     let options = result.unwrap(sized(Directory, 2147483648u64))
     let mut writer = open(tasks, directory, c, r, options)?
@@ -108,13 +118,15 @@ fn log_follower_refuses_expired_catch_up(d: Dir, c: Clock, r: Random, tasks: Tas
     let mut ids = followers()
     let plan = follower_law_plan(Directory, options)
     let service = follower_law_service(tasks, plan, 1)?
-    let mut mirror = follower(mut ids, follower_slot(follower_owner(service)?, plan)?, log_authority(directory), c, options.expect)?
+    let mut mirror = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
+        log_authority(directory), c, options.expect)?
     let main = option.unwrap(follower_branch(mirror, "main"))
     // A recovery read would fail here. The expired call must return the
     // already published position without trying to load another manifest.
     failure_result_from_rep(manifest.disk_io(host.remove(directory, "MANIFEST")))?
     match catch_up(mut mirror, 0) {
-        Error(Behind(p)) if types.same(p.store.hi, p.store.lo, main.store.hi, main.store.lo) && p.branch == 0 && p.version == 1 => (),
+        Error(Behind(p)) if types.same(p.store.hi, p.store.lo, main.store.hi, main.store.lo) &&
+            p.branch == 0 && p.version == 1 => (),
         _ => fail("expired catch-up did not return Behind at the applied position"),
     }
     if version(snapshot_follower(mirror, main)?) != 1 {
@@ -127,7 +139,8 @@ fn object_branch_position_law(r: Random, tasks: Tasks, sim: BucketSim) -> Result
     let primary = bucket_law_client_lanes(sim, tasks, "s3.test", 701, true, 1)?
     let mut options = bucket_law_options(true)
     options.group_bytes = 65536
-    let mut writer = open_authority(tasks, object_authority(take primary, "bucket", BUCKET_LAW_OP_MS), sim.time, r, options) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut writer = open_authority(tasks, object_authority(take primary, "bucket",
+        BUCKET_LAW_OP_MS), sim.time, r, options) ?=> |Refusal(error: take problem, ..)| take problem
     let rows = bucket_law_rows_table(mut writer)?
     let captured = snapshot(writer)
     let expected = Position(store: identity(writer), branch: 1, version: 2)
@@ -136,14 +149,16 @@ fn object_branch_position_law(r: Random, tasks: Tasks, sim: BucketSim) -> Result
     let plan = follower_law_plan(Bucket(bucket_law_lanes(1)), options)
     let service = follower_law_service(tasks, plan, 1)?
     let owner = follower_owner(service)?
-    let mut observed = follower(mut ids, follower_slot(owner, plan)?, object_authority(take early, "bucket", BUCKET_LAW_OP_MS), sim.time, options.expect)?
+    let mut observed = follower(mut ids, follower_slot(owner, plan)?, object_authority(take early,
+        "bucket", BUCKET_LAW_OP_MS), sim.time, options.expect)?
     if let Error(Unseen(1)) = at_least(mut observed, expected, 0) {} else {
         fail("L57: an expired read did not report the future branch as Unseen")
     }
     let _ = take observed
     let (line, _) = fork(mut writer, "child", captured)?
     let value = bucket_law_value(7)
-    let outcome = run_on(mut writer, line, None, (copy_env(rows), copy_env(value)), fn(mut tx, envs) -> Result[(), Error] {
+    let outcome = run_on(mut writer, line, None, (copy_env(rows), copy_env(value)), fn(mut tx,
+        envs) -> Result[(), Error] {
         put(mut tx, envs.0, 7, envs.1)
     })?
     let Committed(done) = outcome else {
@@ -154,16 +169,19 @@ fn object_branch_position_law(r: Random, tasks: Tasks, sim: BucketSim) -> Result
         bucket_law_checkpoint(mut writer)?
     }
     let saved = position(mut writer, done.ticket)?
-    if !types.same(saved.store.hi, saved.store.lo, expected.store.hi, expected.store.lo) || saved.branch != 1 || saved.version != 2 {
+    if !types.same(saved.store.hi, saved.store.lo, expected.store.hi, expected.store.lo) ||
+        saved.branch != 1 || saved.version != 2 {
         fail("L57: the branch ticket changed its Position across cuts")
     }
     let cold = bucket_law_client_lanes(sim, tasks, "s3.test", 703, true, 1)?
-    let mut recovered = follower(mut ids, follower_slot(owner, plan)?, object_authority(take cold, "bucket", BUCKET_LAW_OP_MS), sim.time, options.expect)?
+    let mut recovered = follower(mut ids, follower_slot(owner, plan)?, object_authority(take cold,
+        "bucket", BUCKET_LAW_OP_MS), sim.time, options.expect)?
     let due = clock.deadline_after_ms(host.mono_ns(sim.time), BUCKET_LAW_OP_MS)
     let found = at_least(mut recovered, saved, due)?
     let main_image = fresh(mut recovered, due)?
     let reading = follower_reader(recovered, 0u64)?
-    if version(found) != 2 || version(main_image) != 1 || get(reading, found, rows, 7)? != Some(clone(value)) || get(reading, main_image, rows, 7)? != None {
+    if version(found) != 2 || version(main_image) != 1 || get(reading, found, rows, 7)? != Some(
+        clone(value)) || get(reading, main_image, rows, 7)? != None {
         fail("L57: cold recovery did not contain the branch-only write")
     }
     let deleted = delete_branch(mut writer, line)?
@@ -180,7 +198,8 @@ fn object_branch_position_law(r: Random, tasks: Tasks, sim: BucketSim) -> Result
 }
 
 @test
-fn bucket_test_m2_branch_position(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
+fn bucket_test_m2_branch_position(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(),
+    Error] waits {
     let sim = bucket_law_sim(tasks, c, bucket_law_seed(seed_grant, 253), None, list.new())
     let observed = object_branch_position_law(r, tasks, sim)
     let checked = match take observed {
@@ -200,25 +219,31 @@ fn sim_law_declared(first: String, other: Option[String]) -> SimLevels {
     SimLevels(weak: take weak, strongest: "durable")
 }
 
-fn sim_law_open(tasks: Tasks, r: Random, sim: BucketSim, seed: u64, declare_levels: SimLevels, take sync: LevelSync, create: bool) -> Result[Db, Error] waits {
+fn sim_law_open(tasks: Tasks, r: Random, sim: BucketSim, seed: u64, declare_levels: SimLevels,
+    take sync: LevelSync, create: bool) -> Result[Db, Error] waits {
     let client = bucket_law_client_with(sim, tasks, "s3.test", seed, true)?
-    let opened = open_authority(tasks, sim_authority(take client, declare_levels, take sync, BUCKET_LAW_OP_MS), sim.time, r, bucket_order_options(create))
+    let opened = open_authority(tasks, sim_authority(take client, declare_levels, take sync,
+        BUCKET_LAW_OP_MS), sim.time, r, bucket_order_options(create))
     Ok(opened ?=> |Refusal(error: take problem, ..)| take problem)
 }
 
-fn sim_law_follower(mut writer: Db, wanted: Position, receipt: Ticket, tasks: Tasks, sim: BucketSim, mut world: LevelWorld, plan: FollowerPlan) -> Result[(), Error] waits {
+fn sim_law_follower(mut writer: Db, wanted: Position, receipt: Ticket, tasks: Tasks, sim: BucketSim,
+    mut world: LevelWorld, plan: FollowerPlan) -> Result[(), Error] waits {
     let service = follower_law_service(tasks, plan, 1)?
     let client = bucket_law_client_with(sim, tasks, "s3.test", 605, true)?
     let no_declared_levels = SimLevels(weak: list.new(), strongest: "reader")
     let mut ids = followers()
-    let mut watch = follower(mut ids, follower_slot(follower_owner(service)?, plan)?, sim_authority(take client, no_declared_levels, level_sync(mut world)?, BUCKET_LAW_OP_MS), sim.time, Some(wanted.store))?
+    let mut watch = follower(mut ids, follower_slot(follower_owner(service)?, plan)?, sim_authority(
+        take client, no_declared_levels, level_sync(mut world)?, BUCKET_LAW_OP_MS), sim.time, Some(
+        wanted.store))?
     let due = clock.deadline_after_ms(host.mono_ns(sim.time), BUCKET_LAW_OP_MS)
     if version(fresh(mut watch, due)?) != 6 {
         fail("L56-W: fresh saw the weak prefix")
     }
     let short = clock.deadline_after_ms(host.mono_ns(sim.time), 10)
     match at_least(mut watch, wanted, short) {
-        Error(Behind(visible)) if types.same(visible.store.hi, visible.store.lo, wanted.store.hi, wanted.store.lo) && visible.branch == 0 && visible.version == 6 => (),
+        Error(Behind(visible)) if types.same(visible.store.hi, visible.store.lo, wanted.store.hi,
+            wanted.store.lo) && visible.branch == 0 && visible.version == 6 => (),
         _ => fail("L56-W: the first at_least did not report Behind at version 6"),
     }
     sim_law_get_mark(tasks, sim)?
@@ -244,7 +269,8 @@ fn sim_law_get_mark(tasks: Tasks, sim: BucketSim) -> Result[(), Error] waits {
     fail("L55-1: the independent GET did not reach the simulator")
 }
 
-fn sim_law_reopen_refusal(tasks: Tasks, r: Random, sim: BucketSim, mut world: LevelWorld, declare_levels: SimLevels, expected: String) -> Result[(), Error] waits {
+fn sim_law_reopen_refusal(tasks: Tasks, r: Random, sim: BucketSim, mut world: LevelWorld,
+    declare_levels: SimLevels, expected: String) -> Result[(), Error] waits {
     let opened = sim_law_open(tasks, r, sim, 603, declare_levels, level_sync(mut world)?, false)
     if let Error(Declared(rejected)) = opened {
         if rejected == expected {
@@ -254,7 +280,8 @@ fn sim_law_reopen_refusal(tasks: Tasks, r: Random, sim: BucketSim, mut world: Le
     fail("L55-2: the open did not name the first differing recorded level")
 }
 
-fn sim_law_invalid_declarations(tasks: Tasks, r: Random, sim: BucketSim, mut world: LevelWorld) -> Result[(), Error] waits {
+fn sim_law_invalid_declarations(tasks: Tasks, r: Random, sim: BucketSim, mut world: LevelWorld) ->
+    Result[(), Error] waits {
     let mut more: List[String] = list.with_capacity(16)
     for ordinal in 0u64 .. 16 {
         let mut name = string.with_capacity(2)
@@ -262,10 +289,12 @@ fn sim_law_invalid_declarations(tasks: Tasks, r: Random, sim: BucketSim, mut wor
         list.push(mut more, take name)
     }
     let grant = SimLevels(weak: take more, strongest: "durable")
-    if let Error(Limit(Name)) = sim_law_open(tasks, r, sim, 603, grant, level_sync(mut world)?, false) {} else {
+    if let Error(Limit(Name)) = sim_law_open(tasks, r, sim, 603, grant, level_sync(mut world)?,
+        false) {} else {
         fail("L55-2: sixteen weak names were admitted")
     }
-    let duplicate = sim_law_open(tasks, r, sim, 603, sim_law_declared("durable", None), level_sync(mut world)?, false)
+    let duplicate = sim_law_open(tasks, r, sim, 603, sim_law_declared("durable", None), level_sync(
+        mut world)?, false)
     match duplicate {
         Error(Exists(name)) if name == "durable" => (),
         _ => fail("L55-2: the strongest name was admitted twice"),
@@ -273,7 +302,8 @@ fn sim_law_invalid_declarations(tasks: Tasks, r: Random, sim: BucketSim, mut wor
     Ok(())
 }
 
-fn sim_law_bad_header(tasks: Tasks, r: Random, sim: BucketSim, mut world: LevelWorld) -> Result[(), Error] waits {
+fn sim_law_bad_header(tasks: Tasks, r: Random, sim: BucketSim, mut world: LevelWorld) -> Result[(),
+    Error] waits {
     let mut client = bucket_law_client_with(sim, tasks, "s3.test", 606, true)?
     let due = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let mut wire: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
@@ -286,20 +316,23 @@ fn sim_law_bad_header(tasks: Tasks, r: Random, sim: BucketSim, mut world: LevelW
     cursor += 1
     cursor += 2 + format.read_le(wire, cursor, 2)
     wire[cursor] = 1
-    let header = format.DiskContext(store: store_key_to_rep(StoreId(hi: format.read_le(wire, 32, 8), lo: format.read_le(wire, 40, 8))), role: 7, seq: format.read_le(wire, 56, 8))
+    let header = format.DiskContext(store: store_key_to_rep(StoreId(hi: format.read_le(wire, 32, 8),
+        lo: format.read_le(wire, 40, 8))), role: 7, seq: format.read_le(wire, 56, 8))
     failure_result_from_rep(types.capacity(format.history_seal(mut wire, header, 224, 0x00D0)))?
     let (written, _) = std.object.store_if(mut client, "head", Match(old.etag), take wire, due)
     if let Ok(Applied(_)) = written {} else {
         fail("L55-2: the fixture did not write its malformed declaration")
     }
-    let opened = sim_law_open(tasks, r, sim, 607, sim_law_declared("volatile", None), level_sync(mut world)?, false)
+    let opened = sim_law_open(tasks, r, sim, 607, sim_law_declared("volatile", None), level_sync(
+        mut world)?, false)
     if let Error(Corrupt(Fault(why: Malformed, ..))) = opened {
         return Ok(())
     }
     fail("L55-2: a recorded weak level claimed host-crash survival")
 }
 
-fn sim_law_declarations(tasks: Tasks, r: Random, sim: BucketSim, mut world: LevelWorld) -> Result[(), Error] waits {
+fn sim_law_declarations(tasks: Tasks, r: Random, sim: BucketSim, mut world: LevelWorld) -> Result[
+    (), Error] waits {
     let absent = SimLevels(weak: list.new(), strongest: "durable")
     sim_law_reopen_refusal(tasks, r, sim, mut world, absent, "volatile")?
     sim_law_reopen_refusal(tasks, r, sim, mut world, sim_law_declared("fast", None), "volatile")?
@@ -307,16 +340,19 @@ fn sim_law_declarations(tasks: Tasks, r: Random, sim: BucketSim, mut world: Leve
     sim_law_invalid_declarations(tasks, r, sim, mut world)
 }
 
-fn sim_law_weak_ahead(tasks: Tasks, real: Clock, r: Random, seed: u64, apply_last: bool, plan: FollowerPlan) -> Result[(), Error] waits {
+fn sim_law_weak_ahead(tasks: Tasks, real: Clock, r: Random, seed: u64, apply_last: bool,
+    plan: FollowerPlan) -> Result[(), Error] waits {
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     // The held request consumes A's operation deadline. B's claim is the next PUT.
     let head_hold: std.sim.s3.Hold = if apply_last {
-        std.sim.s3.Hold(method: "PUT", key: "head", from: 9, count: 1, until: Requested("GET", "mark-1", 1), then: ApplyLoseReply)
+        std.sim.s3.Hold(method: "PUT", key: "head", from: 9, count: 1, until: Requested("GET",
+            "mark-1", 1), then: ApplyLoseReply)
     } else {
         std.sim.s3.Hold(method: "PUT", key: "head", from: 9, count: 1, until: Never, then: Drop)
     }
     list.push(mut holds, take head_hold)
-    let sim = bucket_law_sim_holds(tasks, real, seed, None, list.new(), take holds, std.sim.world.plan(seed))
+    let sim = bucket_law_sim_holds(tasks, real, seed, None, list.new(), take holds,
+        std.sim.world.plan(seed))
     let mut world = level_world(tasks, sim.time, list.new(), 1048576)?
     let declare_levels = sim_law_declared("volatile", None)
     let mut writer = sim_law_open(tasks, r, sim, 601, declare_levels, level_sync(mut world)?, true)?
@@ -424,10 +460,13 @@ fn sim_law_weak_ahead(tasks: Tasks, real: Clock, r: Random, seed: u64, apply_las
     Ok(())
 }
 
-fn sim_law_ordered_levels(tasks: Tasks, real: Clock, r: Random, seed: u64, hold_first: bool) -> Result[(), Error] waits {
+fn sim_law_ordered_levels(tasks: Tasks, real: Clock, r: Random, seed: u64, hold_first: bool) ->
+    Result[(), Error] waits {
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
-    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 3, count: 1, until: At(20000000), then: Apply))
-    let sim = bucket_law_sim_holds(tasks, real, seed, None, list.new(), take holds, std.sim.world.plan(seed))
+    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 3, count: 1, until: At(
+        20000000), then: Apply))
+    let sim = bucket_law_sim_holds(tasks, real, seed, None, list.new(), take holds,
+        std.sim.world.plan(seed))
     let mut weak_holds: List[LevelHold] = list.with_capacity(2)
     if hold_first {
         list.push(mut weak_holds, LevelHold(level: "a", until: Never))
@@ -510,7 +549,8 @@ fn sim_law_ordered_levels(tasks: Tasks, real: Clock, r: Random, seed: u64, hold_
 }
 
 @test
-fn bucket_test_m2_sim_levels(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
+fn bucket_test_m2_sim_levels(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(),
+    Error] waits {
     let seed = bucket_law_seed(seed_grant, 553)
     let plan = follower_law_plan(Bucket(bucket_law_lanes(0)), bucket_order_options(false))
     let outcome = bucket_law_admitted(bound bytes bucket_law_fixture_bytes(plan, 1) {
@@ -531,7 +571,8 @@ fn replay_rename_rows(mut migration: Migration) -> Result[(), Error] {
 fn replay_convert_rows(mut migration: Migration) -> Result[(), Error] {
     let key = std.codec.key_u64()
     let value = std.codec.of_u64()
-    migrate_table(mut migration, "renamed", key, value, "renamed", key, value, fn(k: u64, v: u64) -> Result[Option[(u64, u64)], Capacity] {
+    migrate_table(mut migration, "renamed", key, value, "renamed", key, value, fn(k: u64, v: u64) ->
+        Result[Option[(u64, u64)], Capacity] {
         Ok(Some((k, v * 2 + 1)))
     })
 }
@@ -546,7 +587,8 @@ type ReplaySchema {
     by_value: Option[Index[u64, u64, u64, ()]]
 }
 
-fn replay_schema_declare(mut db: Db, take decl: Declare, step_number: u64) -> Result[ReplaySchema, Error] waits {
+fn replay_schema_declare(mut db: Db, take decl: Declare, step_number: u64) -> Result[ReplaySchema,
+    Error] waits {
     let mut declaring = take decl
     let key = std.codec.key_u64()
     let value = std.codec.of_u64()
@@ -562,7 +604,8 @@ fn replay_schema_declare(mut db: Db, take decl: Declare, step_number: u64) -> Re
         }
         let mut target = declare_table(mut declaring, name, key, value)?
         if step_number >= 1 && step_number < 4 {
-            by_value = Some(index(mut declaring, mut target, "by_value", Many, code.describe(crash_value), key)?)
+            by_value = Some(index(mut declaring, mut target, "by_value", Many, code.describe(
+                crash_value), key)?)
         }
         rows = Some(finish(mut declaring, take target)?)
     }
@@ -570,24 +613,30 @@ fn replay_schema_declare(mut db: Db, take decl: Declare, step_number: u64) -> Re
     Ok(ReplaySchema(control: control, rows: rows, by_value: take by_value))
 }
 
-fn replay_schema_assert(db: Db, schema: ReplaySchema, step_number: u64, anchor_value: u64, kept: u64, latest: u64) -> Result[(), Error] waits {
+fn replay_schema_assert(db: Db, schema: ReplaySchema, step_number: u64, anchor_value: u64,
+    kept: u64, latest: u64) -> Result[(), Error] waits {
     let image = snapshot(db)
     let reading = reader(db, 0)?
-    if version(image) != 2 * step_number + 2 || get(reading, image, schema.control, 1)? != Some(anchor_value) {
+    if version(image) != 2 * step_number + 2 || get(reading, image, schema.control, 1)? != Some(
+        anchor_value) {
         fail("schema replay lost the journal-only control write or version")
     }
-    if has_table(image, "rows")? != (step_number < 2) || has_table(image, "renamed")? != (step_number >= 2 && step_number < 5) {
+    if has_table(image, "rows")? != (step_number < 2) || has_table(image, "renamed")? !=
+        (step_number >= 2 && step_number < 5) {
         fail("schema replay restored the wrong table names")
     }
     if let Some(rows) = schema.rows {
         let mut scanned = scan(reading, image, rows, Unbounded, Unbounded)?
-        if next(reading, mut scanned)? != Some((7u64, kept)) || next(reading, mut scanned)? != Some((8u64, latest)) || next(reading, mut scanned)? != None {
+        if next(reading, mut scanned)? != Some((7u64, kept)) || next(reading, mut scanned)? != Some(
+            (8u64, latest)) || next(reading, mut scanned)? != None {
             fail("schema replay restored the wrong table rows")
         }
         let catalog = index_catalog(db, rows.id)?
         if let Some(ix) = view schema.by_value {
             let mut indexed = find(reading, image, ix, Unbounded, Unbounded)?
-            if list.len(catalog) != 1 || next(reading, mut indexed)? != Some((7u64, kept)) || next(reading, mut indexed)? != Some((8u64, latest)) || next(reading, mut indexed)? != None {
+            if list.len(catalog) != 1 || next(reading, mut indexed)? != Some((7u64, kept)) || next(
+                reading, mut indexed)? != Some((8u64, latest)) || next(reading, mut indexed)? !=
+                None {
                 fail("schema replay restored the wrong index entries")
             }
         } else if list.len(catalog) != 0 {
@@ -600,7 +649,8 @@ fn replay_schema_assert(db: Db, schema: ReplaySchema, step_number: u64, anchor_v
 // A Directory schema step is itself a covering cut. Immediately after
 // each step, append one data commit, then reopen against the unchanged
 // MANIFEST and check the journal suffix before the next schema step.
-fn schema_steps_journal_replay_run(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
+fn schema_steps_journal_replay_run(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) ->
+    Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let mut options = disk_crash_options("schema")
     let mut db = open(tasks, directory, c, r, options)?
@@ -611,7 +661,8 @@ fn schema_steps_journal_replay_run(d: Dir, c: Clock, r: Random, tasks: Tasks, se
     }
     let mut plan = std.sim.world.plan(seed)
     let original = 1 + std.sim.world.pick(mut plan, 1000)
-    let steps: Inline[ReplaySchemaStep, 6] =[CreateRows, AddIndex, RenameRows, ConvertRows, DropIndex, DropRows]
+    let steps: Inline[ReplaySchemaStep, 6] =[CreateRows, AddIndex, RenameRows, ConvertRows,
+        DropIndex, DropRows]
     let mut step_number = 0u64
     for change in steps {
         let declaring = match change {
@@ -633,7 +684,9 @@ fn schema_steps_journal_replay_run(d: Dir, c: Clock, r: Random, tasks: Tasks, se
         let latest = fixed + 1 + std.sim.world.pick(mut plan, 1000)
         let anchor_value = latest + step_number
         let ReplaySchema(control: take control, rows: take rows, ..) = take schema
-        let Committed(done) = run(mut db, None, (take control, take rows, fixed, latest, anchor_value, step_number), fn(mut tx: Tx, input: (Table[u64, u64], Option[Table[u64, u64]], u64, u64, u64, u64)) -> Result[(), Error] {
+        let Committed(done) = run(mut db, None, (take control, take rows, fixed, latest,
+            anchor_value, step_number), fn(mut tx: Tx, input: (Table[u64, u64], Option[Table[u64,
+            u64]], u64, u64, u64, u64)) -> Result[(), Error] {
             put(mut tx, input.0, 1, input.4)?
             if let Some(target) = input.1 {
                 if input.5 == 0 {
@@ -648,7 +701,8 @@ fn schema_steps_journal_replay_run(d: Dir, c: Clock, r: Random, tasks: Tasks, se
         durable(mut db, done.ticket)?
         close(take db)?
         let (_, after) = read_page_manifest_file(directory)?
-        if after.generation != cut.generation || after.first_live != cut.first_live || after.branches[0].version != cut.branches[0].version {
+        if after.generation != cut.generation || after.first_live != cut.first_live ||
+            after.branches[0].version != cut.branches[0].version {
             fail("schema replay fixture checkpointed its journal suffix")
         }
         db = open(tasks, directory, c, r, options)?
@@ -662,8 +716,10 @@ fn schema_steps_journal_replay_run(d: Dir, c: Clock, r: Random, tasks: Tasks, se
 }
 
 @test
-fn test_schema_steps_journal_replay(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
-    trust_seed_gate("test_schema_steps_journal_replay", schema_steps_journal_replay_run(d, c, r, tasks, seed_grant))
+fn test_schema_steps_journal_replay(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) ->
+    Result[(), Error] waits {
+    trust_seed_gate("test_schema_steps_journal_replay", schema_steps_journal_replay_run(d, c, r,
+        tasks, seed_grant))
 }
 
 // L91 (E5): a skipped zero-mutation commit's ticket works with sim@1 weak vs
@@ -671,19 +727,23 @@ fn test_schema_steps_journal_replay(d: Dir, c: Clock, r: Random, tasks: Tasks, s
 // durable_now stays false until strongest applies) and position(skipped.ticket)
 // is reachable by follower at_least.
 @test
-fn test_empty_commit_follower_and_weak_level(real: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_empty_commit_follower_and_weak_level(real: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let seed = 9105u64
     // Genesis writes 2 heads (PUT 1, 2); schema declare writes 1 (PUT 3);
     // seed row writes 1 (PUT 4); W1 writes PUT 5, held until GET mark-e5.
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
-    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 5, count: 1, until: Requested("GET", "mark-e5", 1), then: Apply))
-    let sim = bucket_law_sim_holds(tasks, real, seed, None, list.new(), take holds, std.sim.world.plan(seed))
+    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 5, count: 1,
+        until: Requested("GET", "mark-e5", 1), then: Apply))
+    let sim = bucket_law_sim_holds(tasks, real, seed, None, list.new(), take holds,
+        std.sim.world.plan(seed))
     let mut world = level_world(tasks, sim.time, list.new(), 1048576)?
     let declare_levels = sim_law_declared("volatile", None)
     let mut writer = sim_law_open(tasks, r, sim, 691, declare_levels, level_sync(mut world)?, true)?
     let _ = law_table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let Committed(seed_done) = run(mut writer, None, copy_env(rows), fn(mut tx, t) -> Result[(), Error] {
+    let Committed(seed_done) = run(mut writer, None, copy_env(rows), fn(mut tx, t) -> Result[(),
+        Error] {
         put(mut tx, t, 1u64, 10u64)
     })? else {
         fail("L91 E5: seed write failed")
@@ -700,7 +760,8 @@ fn test_empty_commit_follower_and_weak_level(real: Clock, r: Random, tasks: Task
     let weak = level(writer, "volatile")?
     durable_at(mut writer, w1.ticket, weak)?
     // Run zero-mutation R1 while W1 is durable at volatile only (not strongest).
-    let Committed(r1) = run(mut writer, None, copy_env(rows), fn(mut tx, t) -> Result[Option[u64], Error] {
+    let Committed(r1) = run(mut writer, None, copy_env(rows), fn(mut tx, t) -> Result[Option[u64],
+        Error] {
         fetch(tx, t, 1u64)
     })? else {
         fail("L91 E5: R1 did not commit")
@@ -730,9 +791,13 @@ fn test_empty_commit_follower_and_weak_level(real: Clock, r: Random, tasks: Task
     let mut ids = followers()
     let follow_client = bucket_law_client_with(sim, tasks, "s3.test", 693, true)?
     let no_levels = SimLevels(weak: list.new(), strongest: "durable")
-    let mut watch = follower(mut ids, follower_slot(follower_owner(service)?, plan)?, sim_authority(take follow_client, no_levels, level_sync(mut world)?, BUCKET_LAW_OP_MS), sim.time, Some(pos.store))?
-    let reached = at_least(mut watch, pos, std.clock.deadline_after_ms(host.mono_ns(sim.time), BUCKET_LAW_OP_MS))?
-    if version(reached) != v_w1 || get(follower_reader(watch, 0)?, reached, rows, 1u64)? != Some(20u64) {
+    let mut watch = follower(mut ids, follower_slot(follower_owner(service)?, plan)?, sim_authority(
+        take follow_client, no_levels, level_sync(mut world)?, BUCKET_LAW_OP_MS), sim.time, Some(
+        pos.store))?
+    let reached = at_least(mut watch, pos, std.clock.deadline_after_ms(host.mono_ns(sim.time),
+        BUCKET_LAW_OP_MS))?
+    if version(reached) != v_w1 || get(follower_reader(watch, 0)?, reached, rows, 1u64)? != Some(
+        20u64) {
         fail("L91 E5: follower at_least(position(r1.ticket)) did not reach W1")
     }
     let _ = take watch

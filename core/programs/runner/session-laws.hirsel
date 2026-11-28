@@ -3,31 +3,41 @@
 // 32 bytes do not fit a 64-byte pool until one of the two blocks drops.
 pub fn law_pool_holds_writer_bytes(tasks: Tasks, clock: Clock) -> bool waits {
     let config = wire_defaults(0u64)
-    let allocated: Result[(Sender[WireAllocation[()]], Task[()]), Capacity] = start_wire_pool(tasks, config, clock, 64u64, 2u64, fn(mut context: (), take plan: ServiceAllocation) -> Result[ServicePlan, u16] {
+    let allocated: Result[(Sender[WireAllocation[()]], Task[()]), Capacity] = start_wire_pool(tasks,
+        config, clock, 64u64, 2u64, fn(mut context: (), take plan: ServiceAllocation) -> Result[
+        ServicePlan, u16] {
         Error(1013u16)
     })
     let (pool, take pooled_task) = result.unwrap(take allocated)
-    let (one_to, one_from): (Sender[Result[Bytes, std.wsock.Error]], Receiver[Result[Bytes, std.wsock.Error]]) = channel.new(1u64)
-    let (two_to, two_from): (Sender[Result[Bytes, std.wsock.Error]], Receiver[Result[Bytes, std.wsock.Error]]) = channel.new(1u64)
+    let (one_to, one_from): (Sender[Result[Bytes, std.wsock.Error]], Receiver[Result[Bytes,
+        std.wsock.Error]]) = channel.new(1u64)
+    let (two_to, two_from): (Sender[Result[Bytes, std.wsock.Error]], Receiver[Result[Bytes,
+        std.wsock.Error]]) = channel.new(1u64)
     let (write, pending): (Sender[Bytes], Receiver[Bytes]) = channel.new(1u64)
-    let first = result.unwrap(wire_pack(pool, one_to, one_from, Reset(17u64, list.new()), list.new(), list.new()))
-    let second = result.unwrap(wire_pack(pool, two_to, two_from, Reset(19u64, list.new()), list.new(), list.new()))
+    let first = result.unwrap(wire_pack(pool, one_to, one_from, Reset(17u64, list.new()),
+        list.new(), list.new()))
+    let second = result.unwrap(wire_pack(pool, two_to, two_from, Reset(19u64, list.new()),
+        list.new(), list.new()))
     result.unwrap(channel.try_send(write, take first))
-    let before_write = match wire_pack(pool, one_to, one_from, Reset(23u64, list.new()), list.new(), list.new()) {
+    let before_write = match wire_pack(pool, one_to, one_from, Reset(23u64, list.new()), list.new(),
+        list.new()) {
         Error(Protocol(1013u16)) => true,
         _ => false
     }
     let writing = result.unwrap(channel.try_receive(pending))
-    let during_write = match wire_pack(pool, two_to, two_from, Reset(29u64, list.new()), list.new(), list.new()) {
+    let during_write = match wire_pack(pool, two_to, two_from, Reset(29u64, list.new()), list.new(),
+        list.new()) {
         Error(Protocol(1013u16)) => true,
         _ => false
     }
     let bytes_sent = list.len(writing)
     let _ = take writing
-    let third = result.unwrap(wire_pack(pool, one_to, one_from, Reset(31u64, list.new()), list.new(), list.new()))
+    let third = result.unwrap(wire_pack(pool, one_to, one_from, Reset(31u64, list.new()),
+        list.new(), list.new()))
     let other_bytes = list.len(second)
     let _ = take pooled_task
-    before_write && during_write && bytes_sent == 18u64 && other_bytes == 18u64 && list.len(third) == 18u64
+    before_write && during_write && bytes_sent == 18u64 && other_bytes == 18u64 && list.len(
+        third) == 18u64
 }
 
 type PoolCallPeer: send {
@@ -39,11 +49,13 @@ type PoolCallPeer: send {
 }
 
 fn pool_call_peer(take peer: PoolCallPeer) -> () waits {
-    let PoolCallPeer(stream: take socket, clock: clock, random: random, socket: config, payload: take payload) = take peer
+    let PoolCallPeer(stream: take socket, clock: clock, random: random, socket: config,
+        payload: take payload) = take peer
     let end: Until = At(clock, int.saturating_add(host.mono_ns(clock), 5000000000u64))
     let mut name: Bytes = list.new()
     list.append(mut name, string.as_bytes("127.0.0.1"))
-    let std.wsock.Connected(reader: take reader, writer: take initial, outgoing: take outgoing, timers: _) = result.unwrap(std.wsock.client(take socket, take name, config, clock, random))
+    let std.wsock.Connected(reader: take reader, writer: take initial, outgoing: take outgoing,
+        timers: _) = result.unwrap(std.wsock.client(take socket, take name, config, clock, random))
     let mut writer = take initial
     let mut out = take outgoing
     let frame = result.unwrap(std.wsock.encode(mut out, true, 2u8, payload))
@@ -72,12 +84,15 @@ type PoolCallOwner: send {
 }
 
 fn pool_call_owner(take owner: PoolCallOwner) -> () waits {
-    let PoolCallOwner(tasks: tasks, clock: clock, config: config, pool: take pool, upgraded: take upgraded, ready: take ready, proceed: take proceed) = take owner
-    let std.wsock.Upgraded(reader: take input, writer: take writer, source: _, timers: _, pending: take lease, ..) = take upgraded
+    let PoolCallOwner(tasks: tasks, clock: clock, config: config, pool: take pool,
+        upgraded: take upgraded, ready: take ready, proceed: take proceed) = take owner
+    let std.wsock.Upgraded(reader: take input, writer: take writer, source: _, timers: _,
+        pending: take lease, ..) = take upgraded
     let (to, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let (credit, credits): (Sender[()], Receiver[()]) = channel.new(1u64)
     result.unwrap(channel.try_send(credit, ()))
-    let reading = WireRead(reader: box.new(take input), to: take to, credits: take credits, clock: clock, config: config, pool: take pool)
+    let reading = WireRead(reader: box.new(take input), to: take to, credits: take credits,
+        clock: clock, config: config, pool: take pool)
     let mut reader = task.spawn(tasks, bytes reader_bytes(), take reading, wire_read)
     // Park the reader's handoff at the head of the owner's deferred queue.
     let WireEvent(e: take event) = result.unwrap(channel.receive(inbox))
@@ -94,7 +109,8 @@ fn pool_call_owner(take owner: PoolCallOwner) -> () waits {
         _ => false
     }
     let queued = match deferred[0u64].0 {
-        Call(store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32, 10000u32, arg) => list.len(arg) == 4u64 && arg[0u64] == 7u8,
+        Call(store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32, 10000u32, arg) => list.len(arg) ==
+            4u64 && arg[0u64] == 7u8,
         _ => false,
     }
     result.unwrap(channel.send(ready, stopped && queued))
@@ -104,20 +120,27 @@ fn pool_call_owner(take owner: PoolCallOwner) -> () waits {
     let _ = take lease
 }
 
-fn pool_call_queued(tasks: Tasks, clock: Clock, random: Random, network: Net, config: WireConfig, pool: Sender[WireAllocation[()]], pending: std.wsock.PendingPool, take payload: Bytes, probe: scoped fn() -> bool waits) -> bool waits {
+fn pool_call_queued(tasks: Tasks, clock: Clock, random: Random, network: Net, config: WireConfig,
+    pool: Sender[WireAllocation[()]], pending: std.wsock.PendingPool, take payload: Bytes,
+    probe: scoped fn() -> bool waits) -> bool waits {
     let wire_slot = option.unwrap(result.unwrap(std.wsock.acquire(pending)))
-    let (take listening, address) = result.unwrap(host.listen(network, Addr(ip: V4(0x7f000001u32), port: 0u16), 1u16))
+    let (take listening, address) = result.unwrap(host.listen(network, Addr(ip: V4(0x7f000001u32),
+        port: 0u16), 1u16))
     let mut listener = take listening
     let deadline: Until = At(clock, int.saturating_add(host.mono_ns(clock), 5000000000u64))
     let stream = result.unwrap(host.connect(network, address, deadline))
     let addr = result.unwrap(net.local_addr(stream))
-    let peer = PoolCallPeer(stream: take stream, clock: clock, random: random, socket: config.socket, payload: take payload)
+    let peer = PoolCallPeer(stream: take stream, clock: clock, random: random,
+        socket: config.socket, payload: take payload)
     let sending = task.spawn(tasks, bytes 65536u64, take peer, pool_call_peer)
     let socket = result.unwrap(std.net.accept_from(mut listener, addr, deadline))
-    let upgraded = result.unwrap(std.wsock.server(take socket, take wire_slot, addr.ip, list.new(), config.socket, clock, host.mono_ns(clock)))
+    let upgraded = result.unwrap(std.wsock.server(take socket, take wire_slot, addr.ip, list.new(),
+        config.socket, clock, host.mono_ns(clock)))
     let (ready, heard): (Sender[bool], Receiver[bool]) = channel.new(1u64)
     let (go, proceed): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let state = PoolCallOwner(tasks: tasks, clock: clock, config: config.socket, pool: channel.sender(pool), upgraded: take upgraded, ready: take ready, proceed: take proceed)
+    let state = PoolCallOwner(tasks: tasks, clock: clock, config: config.socket,
+        pool: channel.sender(pool), upgraded: take upgraded, ready: take ready,
+        proceed: take proceed)
     let mut owner = task.spawn(tasks, bytes 65536u64, take state, pool_call_owner)
     let _ = result.unwrap(channel.receive(heard))
     let before = probe() && pool_slot_unavailable(pending)
@@ -133,7 +156,8 @@ fn pool_call_queued(tasks: Tasks, clock: Clock, random: Random, network: Net, co
     before && reader_stopped && after && owner_stopped
 }
 
-fn pool_durable_add(mut tx: store.Tx, table: store.Table[u64, u32], author: Caller, take value: u32) -> Result[u32, u32] {
+fn pool_durable_add(mut tx: store.Tx, table: store.Table[u64, u32], author: Caller,
+    take value: u32) -> Result[u32, u32] {
     let old = match store.fetch(tx, table, 0u64) {
         Ok(Some(count)) => count,
         Ok(None) => 0u32,
@@ -146,9 +170,11 @@ fn pool_durable_add(mut tx: store.Tx, table: store.Table[u64, u32], author: Call
     Ok(total)
 }
 
-fn pool_retry(mut head: Head[(), store.Table[u64, u32]], inbox: Receiver[PubIn], stream: store.StreamId, take key: Bytes, take arg: Bytes, version: u64) -> bool waits {
+fn pool_retry(mut head: Head[(), store.Table[u64, u32]], inbox: Receiver[PubIn],
+    stream: store.StreamId, take key: Bytes, take arg: Bytes, version: u64) -> bool waits {
     let (to, heard): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-    let request = head_request(store.Caller(issuer: 1, subject: list.new()), stream, 0u64, take key, take arg, take to)
+    let request = head_request(store.Caller(issuer: 1, subject: list.new()), stream, 0u64, take key,
+        take arg, take to)
     result.unwrap(head_arrival(mut head, take request, false, false))
     if list.len(head.group) != 0u64 {
         result.unwrap(gate(mut head))
@@ -189,18 +215,23 @@ fn pool_full_frame() -> Frame {
     Ended(0u32, Returned(take body))
 }
 
-pub fn law_pool_releases_cancelled_reader(tasks: Tasks, clock: Clock, random: Random, net: Net) -> bool waits {
+pub fn law_pool_releases_cancelled_reader(tasks: Tasks, clock: Clock, random: Random, net: Net) ->
+    bool waits {
     let mut config = wire_defaults(0u64)
     config.socket.pending_max = 2u64
     let pending = result.unwrap(std.wsock.pending(config.socket))
     // A second live lease leaves room for a duplicate refund to add a token.
     let other_slot = option.unwrap(result.unwrap(std.wsock.acquire(pending)))
-    let allocated: Result[(Sender[WireAllocation[()]], Task[()]), Capacity] = start_wire_pool(tasks, config, clock, 128u64, 2u64, fn(mut context: (), take plan: ServiceAllocation) -> Result[ServicePlan, u16] {
+    let allocated: Result[(Sender[WireAllocation[()]], Task[()]), Capacity] = start_wire_pool(tasks,
+        config, clock, 128u64, 2u64, fn(mut context: (), take plan: ServiceAllocation) -> Result[
+        ServicePlan, u16] {
         Error(1013u16)
     })
     let (pool, take pooled_task) = result.unwrap(take allocated)
-    let (reply, result_from): (Sender[Result[Bytes, std.wsock.Error]], Receiver[Result[Bytes, std.wsock.Error]]) = channel.new(1u64)
-    let writing = result.unwrap(wire_pack(pool, reply, result_from, Reset(41u64, list.new()), list.new(), list.new()))
+    let (reply, result_from): (Sender[Result[Bytes, std.wsock.Error]], Receiver[Result[Bytes,
+        std.wsock.Error]]) = channel.new(1u64)
+    let writing = result.unwrap(wire_pack(pool, reply, result_from, Reset(41u64, list.new()),
+        list.new(), list.new()))
     let mut arg: Bytes = list.new()
     std.codec.put_u32(7u32, mut arg)
     let call_frame = Call(store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32, 10000u32, take arg)
@@ -208,7 +239,8 @@ pub fn law_pool_releases_cancelled_reader(tasks: Tasks, clock: Clock, random: Ra
     let mut payload: Bytes = list.with_capacity(wire_output_size(call_frame))
     result.unwrap(std.codec.encode(frames, call_frame, mut payload))
     let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64)))
-    let table = result.unwrap(store.bind_declaration(mut db, Migrate, fn(mut d) -> Result[store.Table[u64, u32], store.Error] {
+    let table = result.unwrap(store.bind_declaration(mut db, Migrate, fn(mut d) -> Result[
+        store.Table[u64, u32], store.Error] {
         let declared = store.declare_table(mut d, "data", std.codec.key_u64(), std.codec.of_u32())?
         store.finish(mut d, take declared)
     }))
@@ -216,7 +248,11 @@ pub fn law_pool_releases_cancelled_reader(tasks: Tasks, clock: Clock, random: Ra
     let add = code.describe(pool_durable_add)
     result.unwrap(transact(mut entries, add, 65536u64, DEFAULT_STEPS))
     let (release_to, releases): (Sender[PubIn], Receiver[PubIn]) = channel.new(1u64)
-    let mut head = Head(db: take db, publish_images: true, anonymous: anonymous_streams(), r: take entries, replay_identity: list.new(), h: arc.new(take table), out: take release_to, busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(), recovery: None, upkeep: upkeep())
+    let mut head = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
+        r: take entries, replay_identity: list.new(), h: arc.new(take table), out: take release_to,
+        busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(),
+        wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(),
+        recovery: None, upkeep: upkeep())
     // The retained writer block costs 32 bytes. The Call's 44-byte payload
     // can arrive in fragments; the decoder doubles its message storage and
     // admits each new block before refunding the old, so the worst decode
@@ -224,13 +260,15 @@ pub fn law_pool_releases_cancelled_reader(tasks: Tasks, clock: Clock, random: Ra
     // 4-byte argument retains 8. The Ended frame's 82 codec bytes reserve
     // 96, charged 96: before cancellation 128 - 32 - 8 = 88 refuses it, and
     // the argument's refund leaves exactly 96.
-    let held = pool_call_queued(tasks, clock, random, net, config, pool, pending, clone(payload), scoped fn() -> bool waits {
+    let held = pool_call_queued(tasks, clock, random, net, config, pool, pending, clone(payload),
+        scoped fn() -> bool waits {
         match wire_pack(pool, reply, result_from, pool_full_frame(), list.new(), list.new()) {
             Error(Protocol(1013u16)) => true,
             _ => false
         }
     })
-    let bytes_refunded = match wire_pack(pool, reply, result_from, pool_full_frame(), list.new(), list.new()) {
+    let bytes_refunded = match wire_pack(pool, reply, result_from, pool_full_frame(), list.new(),
+        list.new()) {
         Ok(body) => list.len(body) == 82u64,
         _ => false,
     }
@@ -246,22 +284,26 @@ pub fn law_pool_releases_cancelled_reader(tasks: Tasks, clock: Clock, random: Ra
     let _ = take writing
     let _ = take pooled_task
     let before = store.snapshot(head.db)
-    let untouched = store.version(before) == 1u64 && result.unwrap(store.get(result.unwrap(store.reader(head.db, 0u64)), before, head.h, 0u64)) == None
+    let untouched = store.version(before) == 1u64 && result.unwrap(store.get(result.unwrap(
+        store.reader(head.db, 0u64)), before, head.h, 0u64)) == None
     let _ = take before
     let reply_codec: std.codec.Codec[Result[u32, u32]] = std.codec.of()
-    let (take key, _) = result.unwrap(described(code.identity(add), code.revision(add), Transact, std.codec.of_u32(), reply_codec))
+    let (take key, _) = result.unwrap(described(code.identity(add), code.revision(add), Transact,
+        std.codec.of_u32(), reply_codec))
     let Call(_, _, _, _, take retry_arg) = result.unwrap(wire_decode(payload)) else {
         return false
     }
     let retry_stream = store.StreamId(t: store.keyed_time(head.db), n: 0u64)
     let committed = pool_retry(mut head, releases, retry_stream, clone(key), clone(retry_arg), 3u64)
     let replayed = pool_retry(mut head, releases, retry_stream, take key, take retry_arg, 3u64)
-    let one_effect = result.unwrap(store.get(result.unwrap(store.reader(head.db, 0u64)), store.snapshot(head.db), head.h, 0u64)) == Some(7u32)
+    let one_effect = result.unwrap(store.get(result.unwrap(store.reader(head.db, 0u64)),
+        store.snapshot(head.db), head.h, 0u64)) == Some(7u32)
     held && bytes_refunded && slot_returned_once && untouched && committed && replayed && one_effect
 }
 
 @test
-fn test_pool_releases_cancelled_reader(tasks: Tasks, clock: Clock, random: Random, net: Net) -> Result[(), ()] waits {
+fn test_pool_releases_cancelled_reader(tasks: Tasks, clock: Clock, random: Random, net: Net) ->
+    Result[(), ()] waits {
     if law_pool_releases_cancelled_reader(tasks, clock, random, net) {
         Ok(())
     } else {
@@ -294,16 +336,19 @@ pub fn law_subscription_room_refunded() -> bool {
     let mut quota = result.unwrap(subscription_room(400u64, 2u64, 400u64, 262144u64))
     let (to, from): (Sender[SubscriptionInput], Receiver[SubscriptionInput]) = channel.new(1u64)
     let arg: Bytes = list.with_capacity(128u64)
-    let first = result.unwrap(subscription_hold(mut quota, store.Caller(issuer: 1u8, subject: list.new()), list.new(), take arg))
+    let first = result.unwrap(subscription_hold(mut quota, store.Caller(issuer: 1u8,
+        subject: list.new()), list.new(), take arg))
     result.unwrap(channel.try_send(to, take first))
     let same_size: Bytes = list.with_capacity(128u64)
-    let refused = match subscription_hold(mut quota, store.Caller(issuer: 1u8, subject: list.new()), list.new(), take same_size) {
+    let refused = match subscription_hold(mut quota, store.Caller(issuer: 1u8, subject: list.new()),
+        list.new(), take same_size) {
         Error(Capacity(requested: 192u64, available: 120u64)) => true,
         _ => false,
     }
     let _ = result.unwrap(channel.try_receive(from))
     let after_drop: Bytes = list.with_capacity(128u64)
-    let readmitted = match subscription_hold(mut quota, store.Caller(issuer: 1u8, subject: list.new()), list.new(), take after_drop) {
+    let readmitted = match subscription_hold(mut quota, store.Caller(issuer: 1u8,
+        subject: list.new()), list.new(), take after_drop) {
         Ok(_) => true,
         _ => false
     }
@@ -312,7 +357,8 @@ pub fn law_subscription_room_refunded() -> bool {
 
 @test
 fn test_wire_session(tasks: Tasks, clock: Clock) -> Result[(), ()] waits {
-    if law_serving_budget() && law_subscription_room_refunded() && law_session_records(tasks) && law_pool_holds_writer_bytes(tasks, clock) && law_children_joined_on_close(tasks) {
+    if law_serving_budget() && law_subscription_room_refunded() && law_session_records(tasks) &&
+        law_pool_holds_writer_bytes(tasks, clock) && law_children_joined_on_close(tasks) {
         Ok(())
     } else {
         Error(())
@@ -408,10 +454,12 @@ type WritePeer: send {
 }
 
 fn write_peer(take peer: WritePeer) -> () waits {
-    let WritePeer(stream: take socket, clock: clock, random: random, socket: config, go: take go, heard: take heard) = take peer
+    let WritePeer(stream: take socket, clock: clock, random: random, socket: config, go: take go,
+        heard: take heard) = take peer
     let mut name: Bytes = list.new()
     list.append(mut name, string.as_bytes("127.0.0.1"))
-    let std.wsock.Connected(reader: take input, writer: take writer, outgoing: _, timers: _) = result.unwrap(std.wsock.client(take socket, take name, config, clock, random))
+    let std.wsock.Connected(reader: take input, writer: take writer, outgoing: _, timers: _) =
+        result.unwrap(std.wsock.client(take socket, take name, config, clock, random))
     let mut reader = take input
     let wanted = match channel.receive(go) {
         Ok(n) => n,
@@ -440,21 +488,27 @@ type WriteRig {
     heard: Receiver[u64]
 }
 
-fn write_rig(tasks: Tasks, clock: Clock, random: Random, network: Net, config: std.wsock.Config) -> WriteRig waits {
+fn write_rig(tasks: Tasks, clock: Clock, random: Random, network: Net, config: std.wsock.Config) ->
+    WriteRig waits {
     let pending = result.unwrap(std.wsock.pending(config))
     let wire_slot = option.unwrap(result.unwrap(std.wsock.acquire(pending)))
-    let (take listening, address) = result.unwrap(host.listen(network, Addr(ip: V4(0x7f000001u32), port: 0u16), 1u16))
+    let (take listening, address) = result.unwrap(host.listen(network, Addr(ip: V4(0x7f000001u32),
+        port: 0u16), 1u16))
     let mut listener = take listening
     let (go, go_from): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let (heard_to, heard): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let deadline: Until = At(clock, int.saturating_add(host.mono_ns(clock), 5000000000u64))
     let stream = result.unwrap(host.connect(network, address, deadline))
     let addr = result.unwrap(net.local_addr(stream))
-    let peer = WritePeer(stream: take stream, clock: clock, random: random, socket: config, go: take go_from, heard: take heard_to)
+    let peer = WritePeer(stream: take stream, clock: clock, random: random, socket: config,
+        go: take go_from, heard: take heard_to)
     let running = task.spawn(tasks, bytes 2097152u64, take peer, write_peer)
     let socket = result.unwrap(std.net.accept_from(mut listener, addr, deadline))
-    let std.wsock.Upgraded(reader: take reader, writer: take writer, source: _, timers: _, pending: _, ..) = result.unwrap(std.wsock.server(take socket, take wire_slot, addr.ip, list.new(), config, clock, host.mono_ns(clock)))
-    WriteRig(writer: box.new(take writer), reader: take reader, peer: take running, go: take go, heard: take heard)
+    let std.wsock.Upgraded(reader: take reader, writer: take writer, source: _, timers: _,
+        pending: _, ..) = result.unwrap(std.wsock.server(take socket, take wire_slot, addr.ip,
+        list.new(), config, clock, host.mono_ns(clock)))
+    WriteRig(writer: box.new(take writer), reader: take reader, peer: take running, go: take go,
+        heard: take heard)
 }
 
 fn write_stage(mut w: Box[std.wsock.Writer], config: std.wsock.Config, size: u64) {
@@ -467,18 +521,24 @@ fn write_stage(mut w: Box[std.wsock.Writer], config: std.wsock.Config, size: u64
     result.unwrap(std.wsock.stage(mut w, result.unwrap(std.wsock.encode(mut out, true, 2u8, body))))
 }
 
-fn write_staged(tasks: Tasks, take w: Box[std.wsock.Writer], to: Sender[WireEvent], clock: Clock, config: std.wsock.Config) -> Result[Task[()], WireInput] waits {
+fn write_staged(tasks: Tasks, take w: Box[std.wsock.Writer], to: Sender[WireEvent], clock: Clock,
+    config: std.wsock.Config) -> Result[Task[()], WireInput] waits {
     let out = result.unwrap(std.wsock.outbound(Server, config, None))
-    wire_start(tasks, WireWrite(live: None, cursor: 0u64, writer: take w, to: channel.sender(to), out: out, clock: clock, config: config, end: int.saturating_add(host.mono_ns(clock), std.wsock.MESSAGE_NS), can_close: true, guard: None, auth_end: None, close: false, report: None))
+    wire_start(tasks, WireWrite(live: None, cursor: 0u64, writer: take w, to: channel.sender(to),
+        out: out, clock: clock, config: config, end: int.saturating_add(host.mono_ns(clock),
+        std.wsock.MESSAGE_NS), can_close: true, guard: None, auth_end: None, close: false,
+        report: None))
 }
 
 // Bug caught: a writer that blocks the owner, or a spawned writer that never hands the Writer
 // back. A small frame is written inline with no child; frames of 200,000 B fill the unread
 // socket until one would block, which starts the child; once the client reads, the child
 // drains that frame, returns the Writer with Sent and exits, and the next frame is inline again.
-pub fn law_write_spawned_on_block(tasks: Tasks, clock: Clock, random: Random, net: Net) -> bool waits {
+pub fn law_write_spawned_on_block(tasks: Tasks, clock: Clock, random: Random, net: Net) ->
+    bool waits {
     let config = std.wsock.defaults()
-    let WriteRig(writer: take initial, reader: take reader, peer: take peer, go: take go, heard: take heard) = write_rig(tasks, clock, random, net, config)
+    let WriteRig(writer: take initial, reader: take reader, peer: take peer, go: take go,
+        heard: take heard) = write_rig(tasks, clock, random, net, config)
     let (to, events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(2u64)
     let mut w = take initial
     write_stage(mut w, config, 16u64)
@@ -537,7 +597,8 @@ pub fn law_write_spawned_on_block(tasks: Tasks, clock: Clock, random: Random, ne
 // ends with 1001 (§3 Session, v2.44).
 pub fn law_write_capacity_ends(tasks: Tasks, clock: Clock, random: Random, net: Net) -> bool waits {
     let config = std.wsock.defaults()
-    let WriteRig(writer: take initial, reader: take reader, peer: take running, go: take go, heard: _) = write_rig(tasks, clock, random, net, config)
+    let WriteRig(writer: take initial, reader: take reader, peer: take running, go: take go,
+        heard: _) = write_rig(tasks, clock, random, net, config)
     let (to, _events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(2u64)
     let mut held: Option[Box[std.wsock.Writer]] = Some(take initial)
     let mut ended = false
@@ -570,7 +631,8 @@ pub fn law_write_capacity_ends(tasks: Tasks, clock: Clock, random: Random, net: 
 
 @test
 fn test_wire_write(tasks: Tasks, clock: Clock, random: Random, net: Net) -> Result[(), ()] waits {
-    if law_write_spawned_on_block(tasks, clock, random, net) && law_write_capacity_ends(tasks, clock, random, net) {
+    if law_write_spawned_on_block(tasks, clock, random, net) && law_write_capacity_ends(tasks,
+        clock, random, net) {
         Ok(())
     } else {
         Error(())

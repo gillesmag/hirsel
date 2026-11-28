@@ -48,7 +48,8 @@ pub fn canonical(layout: Layout, n: u64, most: u64) -> bool {
     let mut end: u64 = 0
     let mut first = true
     for r in layout.ranges {
-        if r.len < 1 || r.len >= LIMB || r.at < end || (!first && r.at == end) || r.at - end >= LIMB {
+        if r.len < 1 || r.len >= LIMB || r.at < end || (!first && r.at == end) || r.at - end >=
+            LIMB {
             return false
         }
         if r.at > n || r.len > n - r.at {
@@ -492,7 +493,8 @@ fn hrd(b: Bytes, mut r: Bits) -> Option[()] {
 }
 
 fn high_profile(p: u64) -> bool {
-    p == 100 || p == 110 || p == 122 || p == 244 || p == 44 || p == 83 || p == 86 || p == 118 || p == 128 || p == 138 || p == 139 || p == 134
+    p == 100 || p == 110 || p == 122 || p == 244 || p == 44 || p == 83 || p == 86 || p == 118 ||
+        p == 128 || p == 138 || p == 139 || p == 134
 }
 
 // Parses an SPS RBSP [lo, hi) as libwebrtc's ParseSpsUpToVui and CopyAndRewriteVui read it.
@@ -559,7 +561,8 @@ fn parse_sps(b: Bytes, lo: u64, hi: u64) -> Option[Sps] {
     }
     let vui_at = r.at
     if bit(b, mut r)? == 0 {
-        return Some(Sps(vui_at, vui: false, restrict_at: r.at, restricted: false, tail_at: r.at, end_at: r.at, max_ref, reorder: 0, dec_buf: 0))
+        return Some(Sps(vui_at, vui: false, restrict_at: r.at, restricted: false, tail_at: r.at,
+            end_at: r.at, max_ref, reorder: 0, dec_buf: 0))
     }
     if bit(b, mut r)? == 1 {
         if read(b, mut r, 8)? == 255 {
@@ -596,7 +599,8 @@ fn parse_sps(b: Bytes, lo: u64, hi: u64) -> Option[Sps] {
     let _ = bit(b, mut r)?
     let restrict_at = r.at
     if bit(b, mut r)? == 0 {
-        return Some(Sps(vui_at, vui: true, restrict_at, restricted: false, tail_at: r.at, end_at: r.at, max_ref, reorder: 0, dec_buf: 0))
+        return Some(Sps(vui_at, vui: true, restrict_at, restricted: false, tail_at: r.at,
+            end_at: r.at, max_ref, reorder: 0, dec_buf: 0))
     }
     let _ = bit(b, mut r)?
     for _ in 0u64 .. 4 {
@@ -605,7 +609,8 @@ fn parse_sps(b: Bytes, lo: u64, hi: u64) -> Option[Sps] {
     let tail_at = r.at
     let reorder = ue(b, mut r)?
     let dec_buf = ue(b, mut r)?
-    Some(Sps(vui_at, vui: true, restrict_at, restricted: true, tail_at, end_at: r.at, max_ref, reorder, dec_buf))
+    Some(Sps(vui_at, vui: true, restrict_at, restricted: true, tail_at, end_at: r.at, max_ref,
+        reorder, dec_buf))
 }
 
 // libwebrtc's incoming SpsVuiRewriter changes exactly these SPSs (no colour space given).

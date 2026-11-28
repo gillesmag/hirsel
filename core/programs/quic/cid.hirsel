@@ -38,7 +38,8 @@ type Cids {
 }
 
 fn no_cids() -> Cids {
-    Cids(issued: list.new(), next_seq: 0, released: list.new(), peer: list.new(), peer_seq: 0, retire_prior: 0, retire_out: list.new())
+    Cids(issued: list.new(), next_seq: 0, released: list.new(), peer: list.new(), peer_seq: 0,
+        retire_prior: 0, retire_out: list.new())
 }
 
 fn reserve_cids(mut cids: Cids) {
@@ -64,7 +65,8 @@ fn top_up_cids(mut e: Endpoint, slot: u64, require_confirmed: bool) {
     if let Some(c) = e.connections[slot] {
         if let Some(p) = c.params {
             if let Some(_) = c.application.send {
-                if open_life(c) && c.streams.ready && (!require_confirmed || recovery.confirmed(c.recovery)) && e.config.cid_len > 0 {
+                if open_life(c) && c.streams.ready && (!require_confirmed || recovery.confirmed(
+                    c.recovery)) && e.config.cid_len > 0 {
                     let limit = order.min(p.active_cid_limit, CID_LIMIT)
                     want = limit - order.min(limit, list.len(c.streams.cids.issued))
                 }
@@ -78,7 +80,8 @@ fn top_up_cids(mut e: Endpoint, slot: u64, require_confirmed: bool) {
         if let Some(mut c) = e.connections[slot] {
             let seq = c.streams.cids.next_seq
             c.streams.cids.next_seq += 1
-            list.push(mut c.streams.cids.issued, IssuedCid(seq: seq, id: take id, token: take token, pending: true))
+            list.push(mut c.streams.cids.issued, IssuedCid(seq: seq, id: take id, token: take token,
+                pending: true))
         }
     }
 }
@@ -109,7 +112,8 @@ fn unmap_released(mut e: Endpoint, slot: u64, released: List[Bytes]) {
 
 /// NEW_CONNECTION_ID for each issued CID not yet sent (only once the handshake is
 /// confirmed, RFC 9001 §5.1.1), then RETIRE_CONNECTION_ID for each peer CID retired.
-fn cid_frames(mut st: Streams, is_confirmed: bool, cap: u64, mut payload: Bytes, mut frames: List[SentFrame]) {
+fn cid_frames(mut st: Streams, is_confirmed: bool, cap: u64, mut payload: Bytes, mut frames: List[
+    SentFrame]) {
     if is_confirmed {
         for i in 0u64 .. list.len(st.cids.issued) {
             if !st.cids.issued[i].pending {
@@ -121,7 +125,8 @@ fn cid_frames(mut st: Streams, is_confirmed: bool, cap: u64, mut payload: Bytes,
             if cap - list.len(payload) < len + 16 + 18 {
                 return
             }
-            if let Ok(()) = codec.write_new_cid(seq, 0, st.cids.issued[i].id, st.cids.issued[i].token, mut payload) {
+            if let Ok(()) = codec.write_new_cid(seq, 0, st.cids.issued[i].id,
+                st.cids.issued[i].token, mut payload) {
                 list.push(mut frames, NewCidSent(seq))
                 st.cids.issued[i].pending = false
             }
@@ -230,7 +235,8 @@ fn switch_peer_cid(mut c: Connection) -> Result[bool, ConnectionFailure] {
 /// arrived late or was retired), is retired at once; raising retire_prior_to retires every
 /// CID below it, the one in use included; more than our limit active is
 /// CONNECTION_ID_LIMIT_ERROR.
-fn new_connection_id(mut c: Connection, seq: u64, prior: u64, id: Bytes, token: Bytes) -> Result[(), ConnectionFailure] {
+fn new_connection_id(mut c: Connection, seq: u64, prior: u64, id: Bytes, token: Bytes) -> Result[(),
+    ConnectionFailure] {
     if list.len(c.peer_id) == 0 {
         return Error(Wire(0x0a, 0x18))
     }

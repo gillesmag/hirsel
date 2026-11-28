@@ -29,7 +29,8 @@ pub fn get_or[T: plain](xs: List[T], i: u64, x: T) -> T {
 // ADAPTED from memchr 2.8.3 src/arch/generic/memchr.rs:143-230.
 // Scan 128-byte groups and finish with in-range 32-byte loads.
 // Requires len(hay) - from >= 32.
-fn find_byte_lanes(hay: Bytes, from: u64, n0: u8, n1: u8, n2: u8, n3: u8, multi: bool) -> Option[u64] {
+fn find_byte_lanes(hay: Bytes, from: u64, n0: u8, n1: u8, n2: u8, n3: u8, multi: bool) -> Option[
+    u64] {
     let end = list.len(hay)
     let v0: Simd[u8, 32] = simd.splat(n0)
     let v1: Simd[u8, 32] = simd.splat(n1)
@@ -95,7 +96,8 @@ fn find_byte_lanes(hay: Bytes, from: u64, n0: u8, n1: u8, n2: u8, n3: u8, multi:
     None
 }
 
-fn byte_mask32(block: Simd[u8, 32], v0: Simd[u8, 32], v1: Simd[u8, 32], v2: Simd[u8, 32], v3: Simd[u8, 32], multi: bool) -> u64 {
+fn byte_mask32(block: Simd[u8, 32], v0: Simd[u8, 32], v1: Simd[u8, 32], v2: Simd[u8, 32], v3: Simd[
+    u8, 32], multi: bool) -> u64 {
     let first_match = simd.eq(block, v0)
     if multi {
         simd.bitmask(first_match | other_byte_matches(block, v1, v2, v3))
@@ -104,7 +106,8 @@ fn byte_mask32(block: Simd[u8, 32], v0: Simd[u8, 32], v1: Simd[u8, 32], v2: Simd
     }
 }
 
-fn other_byte_matches(block: Simd[u8, 32], v1: Simd[u8, 32], v2: Simd[u8, 32], v3: Simd[u8, 32]) -> Simd[u8, 32] {
+fn other_byte_matches(block: Simd[u8, 32], v1: Simd[u8, 32], v2: Simd[u8, 32], v3: Simd[u8, 32]) ->
+    Simd[u8, 32] {
     simd.eq(block, v1) | (simd.eq(block, v2) | simd.eq(block, v3))
 }
 
@@ -116,7 +119,8 @@ fn find_byte4_lanes16(hay: Bytes, n0: u8, n1: u8, n2: u8, n3: u8) -> Option[u64]
     let v2: Simd[u8, 16] = simd.splat(n2)
     let v3: Simd[u8, 16] = simd.splat(n3)
     let head: Simd[u8, 16] = list.lanes(hay, 0)
-    let mask = simd.bitmask((simd.eq(head, v0) | simd.eq(head, v1)) | (simd.eq(head, v2) | simd.eq(head, v3)))
+    let mask = simd.bitmask((simd.eq(head, v0) | simd.eq(head, v1)) | (simd.eq(head, v2) | simd.eq(
+        head, v3)))
     if mask != 0 {
         let offset: u64 = int.widen(int.trailing_zeros(mask))
         return Some(offset)
@@ -124,7 +128,8 @@ fn find_byte4_lanes16(hay: Bytes, n0: u8, n1: u8, n2: u8, n3: u8) -> Option[u64]
     if n > 16 {
         let at = n - 16
         let tail: Simd[u8, 16] = list.lanes(hay, at)
-        let tail_mask = simd.bitmask((simd.eq(tail, v0) | simd.eq(tail, v1)) | (simd.eq(tail, v2) | simd.eq(tail, v3)))
+        let tail_mask = simd.bitmask((simd.eq(tail, v0) | simd.eq(tail, v1)) | (simd.eq(tail, v2) |
+            simd.eq(tail, v3)))
         if tail_mask != 0 {
             let offset: u64 = int.widen(int.trailing_zeros(tail_mask))
             return Some(at + offset)
@@ -413,7 +418,8 @@ fn less[T](xs: List[T], i: u64, j: u64, before: scoped fn(T, T) -> Order) -> boo
 
 /// Sorts xs[start..end]; recurses into the smaller part and loops on the larger, so the
 /// depth is at most log2(len).
-fn sort_range[T](mut xs: List[T], start: u64, end: u64, limit: u64, before: scoped fn(T, T) -> Order) {
+fn sort_range[T](mut xs: List[T], start: u64, end: u64, limit: u64, before: scoped fn(T, T) ->
+    Order) {
     let mut a = start
     let mut b = end
     let mut depth = limit
@@ -516,7 +522,8 @@ fn heapsort[T](mut xs: List[T], a: u64, b: u64, before: scoped fn(T, T) -> Order
 /// Both callbacks must accept every position in the range and cannot escape the call.
 /// Fails: Overflow if end is below start, or a failure from a callback.
 /// Alloc: nothing outside the callbacks. Cost: O(n log n) for n = end - start.
-pub fn heap_sort_by_index[C](mut storage: C, start: u64, end: u64, compare_at: scoped fn(C, u64, u64) -> Order, swap_at: scoped fn(mut C, u64, u64)) {
+pub fn heap_sort_by_index[C](mut storage: C, start: u64, end: u64, compare_at: scoped fn(C, u64,
+    u64) -> Order, swap_at: scoped fn(mut C, u64, u64)) {
     let n = end - start
     let mut i = n / 2
     while i > 0 {
@@ -532,7 +539,8 @@ pub fn heap_sort_by_index[C](mut storage: C, start: u64, end: u64, compare_at: s
 }
 
 /// Restores the max-heap below root relative to base.
-fn sift_down_by_index[C](mut storage: C, base: u64, root: u64, n: u64, compare_at: scoped fn(C, u64, u64) -> Order, swap_at: scoped fn(mut C, u64, u64)) {
+fn sift_down_by_index[C](mut storage: C, base: u64, root: u64, n: u64, compare_at: scoped fn(C, u64,
+    u64) -> Order, swap_at: scoped fn(mut C, u64, u64)) {
     let mut r = root
     while r < n / 2 {
         let mut child = 2 * r + 1

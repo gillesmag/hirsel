@@ -1,10 +1,22 @@
 // hand-derived stdout: DC
 // P cancels A after A parked in handle cleanup. A waits for C's successful
 // result and drops it under the shield, then observes cancellation.
-resource type Marker:send { out: Stdout }
-drop(m) { result.unwrap(stdout.write(m.out, "D")) }
-type Input:send { tx: Sender[u64], tasks: Tasks, out: Stdout }
-fn child(take out: Stdout) -> Marker { result.unwrap(Marker(out: out)) }
+resource type Marker: send {
+    out: Stdout
+} drop(m) {
+    result.unwrap(stdout.write(m.out, "D"))
+}
+
+type Input: send {
+    tx: Sender[u64],
+    tasks: Tasks,
+    out: Stdout
+}
+
+fn child(take out: Stdout) -> Marker {
+    result.unwrap(Marker(out: out))
+}
+
 fn abandon(take input: Input) waits {
     let Input(tx: tx, tasks: tasks, out: out) = take input
     {
@@ -14,13 +26,17 @@ fn abandon(take input: Input) waits {
     }
     task.check_cancel()
 }
+
 pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
     let mut a = task.spawn(tasks, bytes 8192, Input(tx: take tx, tasks: tasks, out: out), abandon)
     let _ = result.unwrap(channel.receive(rx))
     task.cancel(mut a)
     match task.join(take a) {
-        Error(Cancelled(take causes)) => { let _ = take causes; result.unwrap(stdout.write(out, "C")) },
+        Error(Cancelled(take causes)) => {
+            let _ = take causes;
+            result.unwrap(stdout.write(out, "C"))
+        },
         _ => result.unwrap(stdout.write(out, "?"))
     }
     Ok(())

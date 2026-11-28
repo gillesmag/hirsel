@@ -2,7 +2,8 @@ pub const RECLAIM_FORMAT_VERSION: u64 = object_writer.RECLAIM_FORMAT_VERSION
 
 pub const RECLAIM_TOOL_VERSION: u64 = object_writer.RECLAIM_TOOL_VERSION
 
-pub type ReclaimKind: key + codec + send = SweepEntry | LiveRangeEntry | ManifestObject | LocatorObject | PackObject | PendingUpload
+pub type ReclaimKind: key + codec + send = SweepEntry | LiveRangeEntry | ManifestObject
+    | LocatorObject | PackObject | PendingUpload
 
 pub type ReclaimItem: key + codec + send {
     kind: ReclaimKind,
@@ -31,7 +32,8 @@ pub type PurgeReport: send {
     freed_bytes: u64
 }
 
-pub type ReclaimError: send = ToolVersionMismatch(u64, u64) | FormatVersionMismatch(u64, u64) | StoreMismatch | Store(Error)
+pub type ReclaimError: send = ToolVersionMismatch(u64, u64) | FormatVersionMismatch(u64, u64)
+    | StoreMismatch | Store(Error)
 
 fn reclaim_kind_for_prefix(lead: String) -> ReclaimKind {
     if lead == "e-" {
@@ -52,7 +54,8 @@ type PreviewAcc {
     omitted: u64
 }
 
-fn preview_record(mut acc: PreviewAcc, kind: ReclaimKind, take key: String, size: u64) -> Result[(), Error] {
+fn preview_record(mut acc: PreviewAcc, kind: ReclaimKind, take key: String, size: u64) -> Result[(),
+    Error] {
     if list.len(acc.items) < acc.max_items {
         failure_result_from_rep(types.capacity(list.try_reserve(mut acc.items, 1)))?
         list.push(mut acc.items, ReclaimItem(kind, key: take key, size))
@@ -63,14 +66,17 @@ fn preview_record(mut acc: PreviewAcc, kind: ReclaimKind, take key: String, size
     Ok(())
 }
 
-fn preview_sweep_entries(mut lane: object_writer.ObjectJournalSession, pass: object_writer.ReclaimPass, cursor: manifest.SweepCursor, mut members: List[std.object.Entry], mut acc: PreviewAcc, deadline: u64) -> Result[(), Error] waits {
+fn preview_sweep_entries(mut lane: object_writer.ObjectJournalSession,
+    pass: object_writer.ReclaimPass, cursor: manifest.SweepCursor, mut members: List[
+    std.object.Entry], mut acc: PreviewAcc, deadline: u64) -> Result[(), Error] waits {
     let after = if cursor.position == 0 {
         string.new()
     } else {
         object_writer.history_entry_cursor(cursor)
     }
     list.clear(mut members)
-    let _ = failure_result_from_rep(object_writer.list_reclaim_objects(mut lane, "e-", after, mut members, deadline))?
+    let _ = failure_result_from_rep(object_writer.list_reclaim_objects(mut lane, "e-", after,
+        mut members, deadline))?
     failure_result_from_rep(object_writer.probe_paused_writer(mut lane, deadline))?
     for member in members {
         let name = std.object.key_text(member.key)
@@ -87,12 +93,15 @@ fn preview_sweep_entries(mut lane: object_writer.ObjectJournalSession, pass: obj
     Ok(())
 }
 
-fn preview_reclaim_prefix(mut lane: object_writer.ObjectJournalSession, pass: object_writer.ReclaimPass, lead: String, take start: String, mut members: List[std.object.Entry], mut acc: PreviewAcc, deadline: u64) -> Result[(), Error] waits {
+fn preview_reclaim_prefix(mut lane: object_writer.ObjectJournalSession,
+    pass: object_writer.ReclaimPass, lead: String, take start: String, mut members: List[
+    std.object.Entry], mut acc: PreviewAcc, deadline: u64) -> Result[(), Error] waits {
     let mut after = take start
     let kind = reclaim_kind_for_prefix(lead)
     loop {
         list.clear(mut members)
-        let page = failure_result_from_rep(object_writer.list_reclaim_objects(mut lane, lead, after, mut members, deadline))?
+        let page = failure_result_from_rep(object_writer.list_reclaim_objects(mut lane, lead, after,
+            mut members, deadline))?
         failure_result_from_rep(object_writer.probe_paused_writer(mut lane, deadline))?
         for member in members {
             let name = std.object.key_text(member.key)
@@ -122,11 +131,14 @@ fn preview_reclaim_prefix(mut lane: object_writer.ObjectJournalSession, pass: ob
     }
 }
 
-fn preview_reclaim_uploads(mut lane: object_writer.ObjectJournalSession, pass: object_writer.ReclaimPass, mut acc: PreviewAcc, deadline: u64) -> Result[(), Error] waits {
+fn preview_reclaim_uploads(mut lane: object_writer.ObjectJournalSession,
+    pass: object_writer.ReclaimPass, mut acc: PreviewAcc, deadline: u64) -> Result[(),
+    Error] waits {
     let mut after: Option[std.object.UploadCursor] = None
     loop {
         let mut uploads: List[std.object.PendingUpload] = list.new()
-        let page = match object_writer.list_reclaim_uploads(mut lane, after, mut uploads, deadline) {
+        let page = match object_writer.list_reclaim_uploads(mut lane, after, mut uploads,
+            deadline) {
             Ok(take marker) => take marker,
             Error(take problem) => return Error(Remote(take problem)),
         }
@@ -145,7 +157,8 @@ fn preview_reclaim_uploads(mut lane: object_writer.ObjectJournalSession, pass: o
     }
 }
 
-fn record_object_lane_failure(mut db: Db, lane: object_writer.ObjectJournalSession, problem: Error) {
+fn record_object_lane_failure(mut db: Db, lane: object_writer.ObjectJournalSession,
+    problem: Error) {
     if object_writer.paused_terminal(lane) {
         let saved: Error = clone(problem)
         write_disk(mut db.disk, take saved, scoped fn(mut state: DiskState, take terminal: Error) {
@@ -156,17 +169,20 @@ fn record_object_lane_failure(mut db: Db, lane: object_writer.ObjectJournalSessi
     }
 }
 
-fn preview_on_lane(mut lane: object_writer.ObjectJournalSession, store_id: StoreId, fixed: object_writer.ObjectReclaimCapture, max_items: u64) -> Result[ReclaimList, Error] waits {
+fn preview_on_lane(mut lane: object_writer.ObjectJournalSession, store_id: StoreId,
+    fixed: object_writer.ObjectReclaimCapture, max_items: u64) -> Result[ReclaimList, Error] waits {
     let deadline = object_writer.paused_deadline(lane)
     failure_result_from_rep(object_writer.probe_paused_writer(mut lane, deadline))?
-    let pass = failure_result_from_rep(object_writer.reclaim_pass_for_lane(mut lane, fixed, deadline, false))?
+    let pass = failure_result_from_rep(object_writer.reclaim_pass_for_lane(mut lane, fixed,
+        deadline, false))?
     let private_cursor = object_writer.paused_sweep(lane)
     let mut members = disk_allocation(fn() -> Result[List[std.object.Entry], Error] {
         Ok(list.with_capacity(std.object.LIST_PAGE_MAX))
     })?
     let mut acc = PreviewAcc(items: list.new(), total_bytes: 0u64, max_items, omitted: 0u64)
     preview_sweep_entries(mut lane, pass, private_cursor, mut members, mut acc, deadline)?
-    let start_live = object_writer.history_entry_cursor(manifest.SweepCursor(position: pass.floor, epoch: 0, digest: 0))
+    let start_live = object_writer.history_entry_cursor(manifest.SweepCursor(position: pass.floor,
+        epoch: 0, digest: 0))
     preview_reclaim_prefix(mut lane, pass, "e-", take start_live, mut members, mut acc, deadline)?
     for lead in["m-", "l-", "p-"] {
         preview_reclaim_prefix(mut lane, pass, lead, string.new(), mut members, mut acc, deadline)?
@@ -200,16 +216,19 @@ pub fn reclaim_preview(mut db: Db, max_items: u64) -> Result[ReclaimList, Error]
     if !object_writer_open(db) {
         return Error(Unsupported(1))
     }
-    let latest_receipt = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0, 0))
+    let latest_receipt = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq,
+        0, 0))
     durable(mut db, latest_receipt)?
     let recovered = object_writer.recovered_checkpoint(object_state(db))
     let generation = db.accounting.checkpointed
-    let read_packs = failure_result_from_rep(object_writer.reclaim_read_packs(pager.disk_compaction(disk_state(db).tiered).held, manifest.pack_scrubs(disk_state(db).packs)))?
+    let read_packs = failure_result_from_rep(object_writer.reclaim_read_packs(pager.disk_compaction(
+        disk_state(db).tiered).held, manifest.pack_scrubs(disk_state(db).packs)))?
     let next_pack = manifest.pack_next(disk_state(db).packs)
     let store_id = db.store
     let (take paused, take resume) = take_object_journal(mut db)?
     let mut lane = take paused
-    let fixed = object_writer.ObjectReclaimCapture(head: object_writer.paused_head(lane), recovered, generation, next_pack, read_packs: take read_packs)
+    let fixed = object_writer.ObjectReclaimCapture(head: object_writer.paused_head(lane), recovered,
+        generation, next_pack, read_packs: take read_packs)
     let outcome = preview_on_lane(mut lane, store_id, fixed, max_items)
     if let Error(problem) = outcome {
         record_object_lane_failure(mut db, lane, problem)
@@ -218,10 +237,13 @@ pub fn reclaim_preview(mut db: Db, max_items: u64) -> Result[ReclaimList, Error]
     take outcome
 }
 
-fn purge_on_lane(mut lane: object_writer.ObjectJournalSession, fixed: object_writer.ObjectReclaimCapture, plan: ReclaimList) -> Result[PurgeReport, Error] waits {
+fn purge_on_lane(mut lane: object_writer.ObjectJournalSession,
+    fixed: object_writer.ObjectReclaimCapture, plan: ReclaimList) -> Result[PurgeReport,
+    Error] waits {
     let deadline = object_writer.paused_deadline(lane)
     failure_result_from_rep(object_writer.probe_paused_writer(mut lane, deadline))?
-    let pass = failure_result_from_rep(object_writer.reclaim_pass_for_lane(mut lane, fixed, deadline, true))?
+    let pass = failure_result_from_rep(object_writer.reclaim_pass_for_lane(mut lane, fixed,
+        deadline, true))?
     let mut deleted = 0u64
     let mut aborted = 0u64
     let mut skipped = 0u64
@@ -242,7 +264,8 @@ fn purge_on_lane(mut lane: object_writer.ObjectJournalSession, fixed: object_wri
                 skipped += 1u64
             }
         } else if object_writer.history_dead_key(pass, item.key) {
-            failure_result_from_rep(object_writer.erase_reclaim_object(mut lane, item.key, deadline))?
+            failure_result_from_rep(object_writer.erase_reclaim_object(mut lane, item.key,
+                deadline))?
             deleted += 1u64
             freed_bytes = int.saturating_add(freed_bytes, item.size)
         } else {
@@ -253,7 +276,8 @@ fn purge_on_lane(mut lane: object_writer.ObjectJournalSession, fixed: object_wri
         let mut after: Option[std.object.UploadCursor] = None
         loop {
             let mut uploads: List[std.object.PendingUpload] = list.new()
-            let page = match object_writer.list_reclaim_uploads(mut lane, after, mut uploads, deadline) {
+            let page = match object_writer.list_reclaim_uploads(mut lane, after, mut uploads,
+                deadline) {
                 Ok(take marker) => take marker,
                 Error(take problem) => return Error(Remote(take problem)),
             }
@@ -265,7 +289,8 @@ fn purge_on_lane(mut lane: object_writer.ObjectJournalSession, fixed: object_wri
                     None => 0u64,
                 }
                 if left > 0u64 && object_writer.history_dead_upload(pass, name) {
-                    if let Error(take problem) = object_writer.abort_reclaim_upload(mut lane, take handle, deadline) {
+                    if let Error(take problem) = object_writer.abort_reclaim_upload(mut lane,
+                        take handle, deadline) {
                         return Error(Remote(take problem))
                     }
                     aborted += 1u64
@@ -310,15 +335,18 @@ pub fn reclaim_purge(mut db: Db, plan: ReclaimList) -> Result[PurgeReport, Recla
     if !object_writer_open(db) {
         return Error(Store(Unsupported(1)))
     }
-    let latest_receipt = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0, 0))
+    let latest_receipt = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq,
+        0, 0))
     durable(mut db, latest_receipt) ?=> Store
     let recovered = object_writer.recovered_checkpoint(object_state(db))
     let generation = db.accounting.checkpointed
-    let read_packs = failure_result_from_rep(object_writer.reclaim_read_packs(pager.disk_compaction(disk_state(db).tiered).held, manifest.pack_scrubs(disk_state(db).packs))) ?=> Store
+    let read_packs = failure_result_from_rep(object_writer.reclaim_read_packs(pager.disk_compaction(
+        disk_state(db).tiered).held, manifest.pack_scrubs(disk_state(db).packs))) ?=> Store
     let next_pack = manifest.pack_next(disk_state(db).packs)
     let (take paused, take resume) = take_object_journal(mut db) ?=> Store
     let mut lane = take paused
-    let fixed = object_writer.ObjectReclaimCapture(head: object_writer.paused_head(lane), recovered, generation, next_pack, read_packs: take read_packs)
+    let fixed = object_writer.ObjectReclaimCapture(head: object_writer.paused_head(lane), recovered,
+        generation, next_pack, read_packs: take read_packs)
     let outcome = purge_on_lane(mut lane, fixed, plan)
     if let Error(problem) = outcome {
         record_object_lane_failure(mut db, lane, problem)

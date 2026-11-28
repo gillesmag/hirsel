@@ -32,7 +32,8 @@ pub type ImageInfo {
     icc_profile: Option[IccProfile]
 }
 
-pub type Error = UnknownFormat | Truncated | Malformed | Unsupported | ByteLimit | HeaderLimit | PixelLimit | FrameLimit | WorkLimit
+pub type Error = UnknownFormat | Truncated | Malformed | Unsupported | ByteLimit | HeaderLimit
+    | PixelLimit | FrameLimit | WorkLimit
 
 // The pixel cap covers full canvas pixels across all frames.
 fn check_size(w: u32, h: u32, frames: u32, limits: Limits) -> Result[(), Error] {
@@ -52,7 +53,8 @@ fn check_size(w: u32, h: u32, frames: u32, limits: Limits) -> Result[(), Error] 
 }
 
 fn info(format: Format, w: u32, h: u32, depth: u8, alpha: bool) -> ImageInfo {
-    ImageInfo(format: format, width: w, height: h, bit_depth: depth, orientation: 1, has_alpha: alpha, frame_count: 1, color_space: Unspecified, icc_profile: None)
+    ImageInfo(format: format, width: w, height: h, bit_depth: depth, orientation: 1,
+        has_alpha: alpha, frame_count: 1, color_space: Unspecified, icc_profile: None)
 }
 
 // Reads container metadata before any pixel allocation. Entropy streams are

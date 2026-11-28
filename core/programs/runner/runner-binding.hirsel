@@ -16,7 +16,8 @@ type BindAsk[G: send]: send {
     allowance: u64
 }
 
-fn bind_ask[G: send](supplied: Option[BindGrant[G]], take credential: Option[Bytes]) -> Option[BindAsk[G]] {
+fn bind_ask[G: send](supplied: Option[BindGrant[G]], take credential: Option[Bytes]) -> Option[
+    BindAsk[G]] {
     let Some(b) = view supplied else {
         return None
     }
@@ -24,15 +25,18 @@ fn bind_ask[G: send](supplied: Option[BindGrant[G]], take credential: Option[Byt
         Some(take bytes_in) => take bytes_in,
         None => list.new()
     }
-    Some(BindAsk(to: channel.sender(b.to), bind: b.wire.bind, credential: take raw, steps: b.wire.bind_steps, allowance: b.wire.bind_bytes))
+    Some(BindAsk(to: channel.sender(b.to), bind: b.wire.bind, credential: take raw,
+        steps: b.wire.bind_steps, allowance: b.wire.bind_bytes))
 }
 
 // The bind mint's G for this bind, and the job that owns it. A failed mint is
 // not a credential failure, and the binding does not run (RUNNER-SPEC v2.70 F5).
 fn minted_binding[G: send](take ask: BindAsk[G]) -> Result[(BindingJob[G], u64), Fault] waits {
-    let BindAsk(to: take to, bind: bind_app, credential: take credential, steps: steps, allowance: allowance) = take ask
+    let BindAsk(to: take to, bind: bind_app, credential: take credential, steps: steps,
+        allowance: allowance) = take ask
     let made = ask_mint(to, ())?
-    Ok((BindingJob(grant: take made, bind: bind_app, credential: take credential, steps: steps), allowance))
+    Ok((BindingJob(grant: take made, bind: bind_app, credential: take credential, steps: steps),
+        allowance))
 }
 
 fn anonymous_caller(random: Random) -> Option[Caller] {
@@ -43,7 +47,8 @@ fn anonymous_caller(random: Random) -> Option[Caller] {
 
 // §3 "Binding": a binding whose exclusive expiry the wall clock has reached is refused like
 // any other, so a credential already expired at bind never yields a session.
-fn unexpired(clock: Clock, take given: Result[LiveBinding, BindRefusal]) -> Result[LiveBinding, BindRefusal] waits {
+fn unexpired(clock: Clock, take given: Result[LiveBinding, BindRefusal]) -> Result[LiveBinding,
+    BindRefusal] waits {
     let b = (take given)?
     if std.stream_watch.revoked(b.guard, clock) {
         return Error(Rejected)
@@ -57,15 +62,18 @@ fn unexpired(clock: Clock, take given: Result[LiveBinding, BindRefusal]) -> Resu
 }
 
 fn run_binding[G: send](take job: BindingJob[G]) -> Result[LiveBinding, BindRefusal] waits {
-    let BindingJob(grant: take made, bind: bind_app, credential: take credential, steps: steps) = take job
+    let BindingJob(grant: take made, bind: bind_app, credential: take credential, steps: steps) =
+        take job
     invoke_binding(bind_app, made, credential, steps)
 }
 
-fn invoke_binding[B](bind_app: Binder[B], seed: B, credential: Bytes, steps: u64) -> Result[LiveBinding, BindRefusal] waits {
+fn invoke_binding[B](bind_app: Binder[B], seed: B, credential: Bytes, steps: u64) -> Result[
+    LiveBinding, BindRefusal] waits {
     let result = bound steps steps {
         match bind_app {
             DeadlineOnly(f) => match (code.callable(f))(seed, credential) {
-                Ok(take identity) => (Ok(LiveBinding(binding: take identity, guard: None)) : Result[LiveBinding, BindRefusal]),
+                Ok(take identity) => (Ok(LiveBinding(binding: take identity, guard: None)) : Result[
+                    LiveBinding, BindRefusal]),
                 Error(why) => Error(why),
             },
             Watched(f) => (code.callable(f))(seed, credential),
@@ -81,12 +89,17 @@ fn invoke_binding[B](bind_app: Binder[B], seed: B, credential: Bytes, steps: u64
 // A front outside `operate` makes its own G for each bind and applies the same
 // bound and expiry rules before it opens a private session. The G is dropped
 // when the bind ends.
-pub fn bind_credential[G: send](tasks: Tasks, clock: Clock, take grant: G, bind_app: StaticFn[fn(G, Bytes) -> Result[BoundCaller, BindRefusal] waits], take credential: Bytes, bytes_budget: u64, steps: u64) -> Result[BoundCaller, BindRefusal] waits {
-    let LiveBinding(binding: take identity, ..) = unexpired(clock, bound_caller(tasks, BindingJob(grant: take grant, bind: DeadlineOnly(bind_app), credential: take credential, steps: steps), bytes_budget))?
+pub fn bind_credential[G: send](tasks: Tasks, clock: Clock, take grant: G, bind_app: StaticFn[fn(G,
+    Bytes) -> Result[BoundCaller, BindRefusal] waits], take credential: Bytes, bytes_budget: u64,
+    steps: u64) -> Result[BoundCaller, BindRefusal] waits {
+    let LiveBinding(binding: take identity, ..) = unexpired(clock, bound_caller(tasks, BindingJob(
+        grant: take grant, bind: DeadlineOnly(bind_app), credential: take credential, steps: steps),
+        bytes_budget))?
     Ok(take identity)
 }
 
-fn bound_caller[G: send](tasks: Tasks, take job: BindingJob[G], allowance: u64) -> Result[LiveBinding, BindRefusal] waits {
+fn bound_caller[G: send](tasks: Tasks, take job: BindingJob[G], allowance: u64) -> Result[
+    LiveBinding, BindRefusal] waits {
     let run: fn(take BindingJob[G]) -> Result[LiveBinding, BindRefusal] waits = run_binding
     let handle = match task.try_spawn(tasks, bytes allowance, take job, run) {
         Ok(take child) => take child,
@@ -138,7 +151,8 @@ pub fn send_frame(mut output: WriteHalf, body: Bytes, maximum: u64, until: Until
     std.codec.put_u32(int.narrow(list.len(body)), mut header)
     let mut offset = 0u64
     while offset < 4u64 + list.len(body) {
-        match host.send_pair(mut output, list.slice(header, std.order.min(offset, 4u64), 4u64), list.slice(body, int.saturating_sub(offset, 4u64), list.len(body)), until) {
+        match host.send_pair(mut output, list.slice(header, std.order.min(offset, 4u64), 4u64),
+            list.slice(body, int.saturating_sub(offset, 4u64), list.len(body)), until) {
             Ok(n) if n > 0u64 => {
                 offset += n
             },
@@ -148,7 +162,8 @@ pub fn send_frame(mut output: WriteHalf, body: Bytes, maximum: u64, until: Until
     true
 }
 
-type PlacePhase = OpeningPlace | OnlinePlace | DeferredStop(bool) | DrainingPlace(bool) | ExpiredPlace(bool)
+type PlacePhase = OpeningPlace | OnlinePlace | DeferredStop(bool) | DrainingPlace(bool)
+    | ExpiredPlace(bool)
 
 type PlaceFinish = WaitingToFinish | SettledPlace | RetiringPlace | FinishSent | FinishingRetired
 
@@ -185,7 +200,8 @@ fn place_retiring(finishing: PlaceFinish) -> bool {
     }
 }
 
-type IdleState = IdleWaiting | IdleArmed(u64, Task[()]) | CheckingServe(Option[u64]) | CheckingHead(Option[u64], Sender[()])
+type IdleState = IdleWaiting | IdleArmed(u64, Task[()]) | CheckingServe(Option[u64]) | CheckingHead(
+    Option[u64], Sender[()])
 
 fn idle_pending(state: IdleState) -> bool {
     match state {
@@ -253,7 +269,8 @@ fn launch_env() -> LaunchEnv {
         None
     }
     let prepare_mode = if launch_word(9u64, 0u64) != 0u64 {
-        Some((LaunchBytes(field: 10u64, size: 16u64), LaunchBytes(field: 11u64, size: 32u64), LaunchBytes(field: 24u64, size: launch_word(23u64, 0u64))))
+        Some((LaunchBytes(field: 10u64, size: 16u64), LaunchBytes(field: 11u64, size: 32u64),
+            LaunchBytes(field: 24u64, size: launch_word(23u64, 0u64))))
     } else {
         None
     }
@@ -286,7 +303,13 @@ fn launch_env() -> LaunchEnv {
             None
         }
     }
-    LaunchEnv(n_place: launch_word(0u64, 0u64), n_place_explicit: launch_word(16u64, 0u64) != 0u64, revision: LaunchBytes(field: 18u64, size: launch_word(17u64, 0u64)), digest: launch_image(), target: launch_target_bytes(), describe: launch_word(5u64, 0u64) != 0u64, preview: preview, prepare: prepare_mode, wake: launch_word(12u64, 0u64) != 0u64, idle: idle, store_id: store_id, install: install_at, predecessor: predecessor, witness: launch_word(19u64, 0u64), store_op: store_op(launch_word(20u64, 0u64)), move_envelope: move_envelope, embedded: launch_word(28u64, 0u64) != 0u64)
+    LaunchEnv(n_place: launch_word(0u64, 0u64), n_place_explicit: launch_word(16u64, 0u64) != 0u64,
+        revision: LaunchBytes(field: 18u64, size: launch_word(17u64, 0u64)), digest: launch_image(),
+        target: launch_target_bytes(), describe: launch_word(5u64, 0u64) != 0u64, preview: preview,
+        prepare: prepare_mode, wake: launch_word(12u64, 0u64) != 0u64, idle: idle,
+        store_id: store_id, install: install_at, predecessor: predecessor, witness: launch_word(
+        19u64, 0u64), store_op: store_op(launch_word(20u64, 0u64)), move_envelope: move_envelope,
+        embedded: launch_word(28u64, 0u64) != 0u64)
 }
 
 // RUNNER-SPEC §14.6: the one source of a Bucket open's ClaimAuth. A managed
@@ -391,7 +414,8 @@ fn embed_on_ready(launch: LaunchEnv) {
     }
 }
 
-fn embed_on_result(launch: LaunchEnv, take result: Result[Ended, StartError]) -> Result[Ended, StartError] {
+fn embed_on_result(launch: LaunchEnv, take result: Result[Ended, StartError]) -> Result[Ended,
+    StartError] {
     if launch.embedded {
         if let Error(problem) = result {
             emit_embed_start_error(problem)
@@ -400,17 +424,22 @@ fn embed_on_result(launch: LaunchEnv, take result: Result[Ended, StartError]) ->
     take result
 }
 
-fn operate_with_report[G: send, H: shareable + inert + send, S: send](take made: Placing[G, H], take p: PlaceConfig[G, H, S], take stop: StopInput, status: Latest[Status], take watching: Option[Sender[Receiver[Phase]]], take observer: Option[StatusObserver], report: Option[Stderr], registered: bool) -> Result[Ended, StartError] waits {
+fn operate_with_report[G: send, H: shareable + inert + send, S: send](take made: Placing[G, H],
+    take p: PlaceConfig[G, H, S], take stop: StopInput, status: Latest[Status],
+    take watching: Option[Sender[Receiver[Phase]]], take observer: Option[StatusObserver],
+    report: Option[Stderr], registered: bool) -> Result[Ended, StartError] waits {
     let launch = launch_env()
     let mut cfg = take p
     if launch.embedded {
         cfg.listen = embed_dials()?
     }
-    let result = operate_with_report_body(launch, take made, take cfg, take stop, status, take watching, take observer, report, registered)
+    let result = operate_with_report_body(launch, take made, take cfg, take stop, status,
+        take watching, take observer, report, registered)
     embed_on_result(launch, take result)
 }
 
-pub type HttpBindError: send = RejectedCredential | BindingUnavailable | BindingDeadline | BindingCapacity | BindMintFailed(Fault)
+pub type HttpBindError: send = RejectedCredential | BindingUnavailable | BindingDeadline
+    | BindingCapacity | BindMintFailed(Fault)
 
 type HttpBindingResult: send = Bound(Result[LiveBinding, BindRefusal]) | BindingExpired
 
@@ -436,7 +465,9 @@ fn run_http_binding[G: send](take job: HttpBindingJob[G]) -> () waits {
     completion.sent = true
 }
 
-pub fn bind_http[G: send](supplied: Option[BindGrant[G]], take credential: Option[Bytes], take entries: List[Bytes], random: Random, clock: Clock, tasks: Tasks, deadline: u64, budget: u64, arg_max: u64) -> Result[Admitted, HttpBindError] waits {
+pub fn bind_http[G: send](supplied: Option[BindGrant[G]], take credential: Option[Bytes],
+    take entries: List[Bytes], random: Random, clock: Clock, tasks: Tasks, deadline: u64,
+    budget: u64, arg_max: u64) -> Result[Admitted, HttpBindError] waits {
     let arrived = host.mono_ns(clock)
     if arrived >= deadline {
         return Error(BindingDeadline)
@@ -450,7 +481,8 @@ pub fn bind_http[G: send](supplied: Option[BindGrant[G]], take credential: Optio
         Error(take fault) => return Error(BindMintFailed(take fault)),
     }
     let (to, from): (Sender[HttpBindingResult], Receiver[HttpBindingResult]) = channel.new(1u64)
-    let completion = BindingCompletion(to: channel.sender(to), sent: false) ?=> |(_, _)| BindingCapacity
+    let completion = BindingCompletion(to: channel.sender(to), sent: false) ?=> |(_,
+        _)| BindingCapacity
     let alarm = std.clock.alarm(tasks, clock, deadline, to, BindingExpired)
     let job = HttpBindingJob(app: take app, completion: take completion)
     let run: fn(take HttpBindingJob[G]) -> () waits = run_http_binding
@@ -464,8 +496,10 @@ pub fn bind_http[G: send](supplied: Option[BindGrant[G]], take credential: Optio
     }
     match take answer {
         Ok(Bound(take given)) => match unexpired(clock, take given) {
-            Ok(LiveBinding(binding: BoundCaller(caller: take caller, expires_at_ms: expiry), guard: take guard)) => {
-                let mut context = admitted(take caller, expiry, take entries, arrived, now, budget, arg_max)
+            Ok(LiveBinding(binding: BoundCaller(caller: take caller, expires_at_ms: expiry),
+                guard: take guard)) => {
+                let mut context = admitted(take caller, expiry, take entries, arrived, now, budget,
+                    arg_max)
                 context.guard = take guard
                 Ok(take context)
             },
@@ -522,7 +556,8 @@ fn validate_argument(check: CheckedArgument, arg: Bytes, maximum: u64) -> Option
 
 // The composition root supplies previous/current activation keys. A current key
 // always wins; retaining a gone key never substitutes a newly registered entry.
-pub fn retain_gone[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes) -> Result[(), RegisterError] {
+pub fn retain_gone[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes) ->
+    Result[(), RegisterError] {
     if r.replay {
         return Ok(())
     }
@@ -548,8 +583,10 @@ pub opaque type Admitted: send {
     arg_max: u64
 }
 
-fn admitted(take caller: Caller, expires_at_ms: Option[u64], take entries: List[Bytes], arrived: u64, now: u64, budget: u64, arg_max: u64) -> Admitted {
-    Admitted(guard: None, caller: take caller, expires_at_ms: expires_at_ms, entries: take entries, arrived: arrived, now: now, budget: budget, arg_max: arg_max)
+fn admitted(take caller: Caller, expires_at_ms: Option[u64], take entries: List[Bytes],
+    arrived: u64, now: u64, budget: u64, arg_max: u64) -> Admitted {
+    Admitted(guard: None, caller: take caller, expires_at_ms: expires_at_ms, entries: take entries,
+        arrived: arrived, now: now, budget: budget, arg_max: arg_max)
 }
 
 pub type CallWant: send {
@@ -572,17 +609,22 @@ pub opaque type Send: send {
     claim: Option[Bytes]
 }
 
-pub fn prepare[G: send, H: shareable + inert + send](r: Registry[G, H], a: Admitted, take want: CallWant) -> Result[Send, Refusal] {
-    let CallWant(key: take key, stream: stream_id, p: p, arg: take arg, deadline_ms: relative) = take want
+pub fn prepare[G: send, H: shareable + inert + send](r: Registry[G, H], a: Admitted,
+    take want: CallWant) -> Result[Send, Refusal] {
+    let CallWant(key: take key, stream: stream_id, p: p, arg: take arg, deadline_ms: relative) =
+        take want
     prepare_call(r, a, take key, stream_id, p, take arg, int.widen(relative))
 }
 
-fn prepare_call[G: send, H: shareable + inert + send](r: Registry[G, H], a: Admitted, take key: Bytes, stream_id: StreamId, p: u64, take arg: Bytes, relative: u64) -> Result[Send, Refusal] {
+fn prepare_call[G: send, H: shareable + inert + send](r: Registry[G, H], a: Admitted,
+    take key: Bytes, stream_id: StreamId, p: u64, take arg: Bytes, relative: u64) -> Result[Send,
+    Refusal] {
     let deadline = validate_call(r, a, key, arg, relative)?
     Ok(prepare_send(a, take key, stream_id, p, take arg, deadline))
 }
 
-fn validate_call[G: send, H: shareable + inert + send](r: Registry[G, H], a: Admitted, key: Bytes, arg: Bytes, relative: u64) -> Result[u64, Refusal] {
+fn validate_call[G: send, H: shareable + inert + send](r: Registry[G, H], a: Admitted, key: Bytes,
+    arg: Bytes, relative: u64) -> Result[u64, Refusal] {
     let known = !none(registered_ordinal(r, key))
     if !known && !map.contains(r.t.gone, key) {
         return Error(NoEntry)
@@ -619,20 +661,27 @@ fn validate_call[G: send, H: shareable + inert + send](r: Registry[G, H], a: Adm
     Ok(end)
 }
 
-fn prepare_send(a: Admitted, take key: Bytes, stream_id: StreamId, p: u64, take arg: Bytes, deadline: u64) -> Send {
+fn prepare_send(a: Admitted, take key: Bytes, stream_id: StreamId, p: u64, take arg: Bytes,
+    deadline: u64) -> Send {
     let digest = store.request_digest(key, arg)
     let stream = store.StreamKey(caller: clone(a.caller), id: stream_id)
-    Send(stream: take stream, key: take key, p: p, arg: take arg, digest: digest, deadline: deadline, budget: a.budget, expires_at_ms: a.expires_at_ms, claim: None)
+    Send(stream: take stream, key: take key, p: p, arg: take arg, digest: digest,
+        deadline: deadline, budget: a.budget, expires_at_ms: a.expires_at_ms, claim: None)
 }
 
-fn prepared_request(lease: HeadLease, take seed: Option[Arc[OwnerNumber]], take prepared: Send, take target: ReplyTarget) -> Req {
+fn prepared_request(lease: HeadLease, take seed: Option[Arc[OwnerNumber]], take prepared: Send,
+    take target: ReplyTarget) -> Req {
     let stream = if none(prepared.claim) {
         result.unwrap(store.stream_key_bytes(prepared.stream))
     } else {
         list.new()
     }
-    let Send(stream: store.StreamKey(caller: take caller, id: stream_id), key: take key, p: p, arg: take arg, digest: digest, deadline: deadline, claim: take claim, ..) = take prepared
-    Req(e: Requested(Request(caller: take caller, stream: take stream, stream_id: stream_id, p: p, key: take key, arg: take arg, digest: digest, deadline: deadline, claim: take claim, reply_to: take target, live: latest.handle(lease.live), identity: latest.handle(lease.identity), seed: take seed)))
+    let Send(stream: store.StreamKey(caller: take caller, id: stream_id), key: take key, p: p,
+        arg: take arg, digest: digest, deadline: deadline, claim: take claim, ..) = take prepared
+    Req(e: Requested(Request(caller: take caller, stream: take stream, stream_id: stream_id, p: p,
+        key: take key, arg: take arg, digest: digest, deadline: deadline, claim: take claim,
+        reply_to: take target, live: latest.handle(lease.live), identity: latest.handle(
+        lease.identity), seed: take seed)))
 }
 
 fn stream_time(head: Sender[HeadInput]) -> Option[StreamTime] waits {
@@ -650,7 +699,8 @@ type WireHello[G: send]: send {
 }
 
 fn wire_bind_hello[G: send](take job: WireHello[G]) -> () waits {
-    let WireHello(binding: take binding, anonymous: take anonymous, tasks: tasks, to: take to, head: take head) = take job
+    let WireHello(binding: take binding, anonymous: take anonymous, tasks: tasks, to: take to,
+        head: take head) = take job
     let identity = match take binding {
         // A failed bind mint closes 1013, never 1008 (RUNNER-SPEC v2.70 F5). The
         // binding's task owns the G, so it is dropped before HelloBound is sent.
@@ -658,7 +708,8 @@ fn wire_bind_hello[G: send](take job: WireHello[G]) -> () waits {
             Ok((take bind_job, allowance)) => bound_caller(tasks, take bind_job, allowance),
             Error(_) => Error(Unavailable),
         },
-        None => Ok(LiveBinding(binding: BoundCaller(caller: take anonymous, expires_at_ms: None), guard: None)),
+        None => Ok(LiveBinding(binding: BoundCaller(caller: take anonymous, expires_at_ms: None),
+            guard: None)),
     }
     let sample = match identity {
         Ok(_) => match head {
@@ -681,7 +732,8 @@ pub type LiveBinding: send {
     guard: Option[std.stream_watch.Guard]
 }
 
-type Binder[G]: send = DeadlineOnly(StaticFn[fn(G, Bytes) -> Result[BoundCaller, BindRefusal] waits]) | Watched(StaticFn[fn(G, Bytes) -> Result[LiveBinding, BindRefusal] waits])
+type Binder[G]: send = DeadlineOnly(StaticFn[fn(G, Bytes) -> Result[BoundCaller,
+    BindRefusal] waits]) | Watched(StaticFn[fn(G, Bytes) -> Result[LiveBinding, BindRefusal] waits])
 
 pub type BindRefusal: codec + send = Rejected | Unavailable
 
@@ -693,12 +745,14 @@ pub opaque type Wire[G: send]: send {
     bind_steps: u64,
 }
 
-pub fn wire[G: send](bind_app: StaticFn[fn(G, Bytes) -> Result[BoundCaller, BindRefusal] waits], bind_bytes: u64, bind_steps: u64) -> Wire[G] {
+pub fn wire[G: send](bind_app: StaticFn[fn(G, Bytes) -> Result[BoundCaller, BindRefusal] waits],
+    bind_bytes: u64, bind_steps: u64) -> Wire[G] {
     Wire(bind: DeadlineOnly(bind_app), bind_bytes: bind_bytes, bind_steps: bind_steps)
 }
 
 /// Carries a live revocation check from the bind mint to the transport.
-pub fn watched_wire[G: send](bind_app: StaticFn[fn(G, Bytes) -> Result[LiveBinding, BindRefusal] waits], bind_bytes: u64, bind_steps: u64) -> Wire[G] {
+pub fn watched_wire[G: send](bind_app: StaticFn[fn(G, Bytes) -> Result[LiveBinding,
+    BindRefusal] waits], bind_bytes: u64, bind_steps: u64) -> Wire[G] {
     Wire(bind: Watched(bind_app), bind_bytes: bind_bytes, bind_steps: bind_steps)
 }
 

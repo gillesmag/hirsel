@@ -1,8 +1,13 @@
 const S1_BYTES: u64 = 1200
+
 const S2_BYTES: u64 = 200
+
 const BIN_NS: u64 = 1000
+
 const BINS: u64 = 65536
+
 const FINE_BINS: u64 = 60000
+
 const TAIL_BIN_NS: u64 = 200000
 
 type ReceiveJob: cross {
@@ -106,7 +111,8 @@ fn print_sample(out: Stdout, sample: Sample) waits {
     result.unwrap(stdout.write(out, line))
 }
 
-fn standalone(net: Net, clock: Clock, out: Stdout, to: Addr, stop: u64, epoch: u64, high_rate: bool) waits {
+fn standalone(net: Net, clock: Clock, out: Stdout, to: Addr, stop: u64, epoch: u64,
+    high_rate: bool) waits {
     let options = if high_rate {
         UdpOptions(slots: 8, slot_bytes: 65792)
     } else {
@@ -114,7 +120,11 @@ fn standalone(net: Net, clock: Clock, out: Stdout, to: Addr, stop: u64, epoch: u
     }
     let (take socket, _) = result.unwrap(host.udp_bind(net, to, options))
     result.unwrap(stdout.write(out, "READY\n"))
-    let sample = receive(ReceiveJob(socket: take socket, clock, epoch, size: if high_rate { S1_BYTES } else { S2_BYTES }, stop))
+    let sample = receive(ReceiveJob(socket: take socket, clock, epoch, size: if high_rate {
+        S1_BYTES
+    } else {
+        S2_BYTES
+    }, stop))
     print_sample(out, sample)
 }
 
@@ -156,8 +166,10 @@ fn group(net: Net, clock: Clock, tasks: Tasks, out: Stdout, to: Addr, stop: u64,
     host.sleep_until(clock, host.mono_ns(clock) + 5000000u64)
 }
 
-fn transmit(net: Net, clock: Clock, out: Stdout, to: Addr, start: u64, epoch: u64, packets: u64) waits {
-    let mut socket = result.unwrap(host.udp_open(net, false, UdpOptions(slots: 1, slot_bytes: 1536)))
+fn transmit(net: Net, clock: Clock, out: Stdout, to: Addr, start: u64, epoch: u64,
+    packets: u64) waits {
+    let mut socket = result.unwrap(host.udp_open(net, false, UdpOptions(slots: 1,
+        slot_bytes: 1536)))
     let train_bytes = 64 * S1_BYTES
     let mut data: Bytes = list.with_capacity(train_bytes)
     list.fill(mut data, train_bytes, 0)
@@ -196,7 +208,8 @@ fn transmit(net: Net, clock: Clock, out: Stdout, to: Addr, start: u64, epoch: u6
     result.unwrap(stdout.write(out, line))
 }
 
-pub fn main(net: Net, clock: Clock, tasks: Tasks, input: Stdin, out: Stdout, argv: Args) -> Result[(), Exit] waits {
+pub fn main(net: Net, clock: Clock, tasks: Tasks, input: Stdin, out: Stdout, argv: Args) -> Result[
+    (), Exit] waits {
     let Some(mode) = args.get(argv, 0) else {
         return Error(Exit(status: 2))
     }

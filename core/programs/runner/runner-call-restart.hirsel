@@ -31,9 +31,13 @@ fn revision_is[F](got: Option[Bytes], s: StaticFn[F]) -> bool {
     }
 }
 
-fn record_is(got: Option[store.Recorded], key: Bytes, arg: u64, entry: u64, token: Bytes, from: u64, to: u64) -> bool {
+fn record_is(got: Option[store.Recorded], key: Bytes, arg: u64, entry: u64, token: Bytes, from: u64,
+    to: u64) -> bool {
     match got {
-        Some(c) => c.record.key == key && c.record.args == u64_arg(arg) && c.record.stream.id.t >= from && c.record.stream.id.t <= to && result.unwrap(store.stream_key_bytes(c.record.stream)) == wire_client.stream(result.unwrap(ingress.caller((), token)).caller, c.record.stream.id.t, 0u32) && if entry == 0u64 {
+        Some(c) => c.record.key == key && c.record.args == u64_arg(arg) && c.record.stream.id.t >=
+            from && c.record.stream.id.t <= to && result.unwrap(store.stream_key_bytes(
+            c.record.stream)) == wire_client.stream(result.unwrap(ingress.caller((), token)).caller,
+            c.record.stream.id.t, 0u32) && if entry == 0u64 {
             revision_is(c.record.revision, code.describe(write))
         } else if entry == 1u64 {
             revision_is(c.record.revision, code.describe(refuse))
@@ -64,11 +68,14 @@ fn drained(take fresh: store.Db, tasks: Tasks, birth: u64) -> bool waits {
     let fresh_request = drain_send(to, "new", birth, 0u64, 42u64)
     let _ = take to
     let mail = result.unwrap(runner.mailbox(4u64))
-    result.unwrap(runner.place_head(take db, code.describe(place), N_PLACE, None, code.describe(schema), take from, take mail, tasks, 1048576u64))
+    result.unwrap(runner.place_head(take db, code.describe(place), N_PLACE, None, code.describe(
+        schema), take from, take mail, tasks, 1048576u64))
     let admitted = drain_answer(first, "held", birth, 0u64)
     let joined = drain_answer(join, "held", birth, 0u64)
-    match (admitted, joined, drain_answer(fifo, "held", birth, 1u64), drain_answer(fresh_request, "new", birth, 0u64)) {
-        (Returned(original), Returned(same), Refused(Overloaded), Refused(Overloaded)) => original == same,
+    match (admitted, joined, drain_answer(fifo, "held", birth, 1u64), drain_answer(fresh_request,
+        "new", birth, 0u64)) {
+        (Returned(original), Returned(same), Refused(Overloaded), Refused(Overloaded)) =>
+            original == same,
         _ => false,
     }
 }
@@ -99,18 +106,24 @@ fn test_drain_reopened(parent: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
     let mut db = result.unwrap(store.open(tasks, dir, c, r, options))
     let table = result.unwrap(open_data(mut db))
     let snap = store.snapshot(db)
-    want(result.unwrap(store.get(result.unwrap(store.reader(db, store.READER_PIN_MIN)), snap, table.t, 40u64)) == Some(40u64), "drain: admitted effect did not survive reopen")
-    want(result.unwrap(store.get(result.unwrap(store.reader(db, store.READER_PIN_MIN)), snap, table.t, 41u64)) == None, "drain: FIFO refusal wrote data")
-    want(result.unwrap(store.get(result.unwrap(store.reader(db, store.READER_PIN_MIN)), snap, table.t, 42u64)) == None, "drain: closed admission wrote data")
+    want(result.unwrap(store.get(result.unwrap(store.reader(db, store.READER_PIN_MIN)), snap,
+        table.t, 40u64)) == Some(40u64), "drain: admitted effect did not survive reopen")
+    want(result.unwrap(store.get(result.unwrap(store.reader(db, store.READER_PIN_MIN)), snap,
+        table.t, 41u64)) == None, "drain: FIFO refusal wrote data")
+    want(result.unwrap(store.get(result.unwrap(store.reader(db, store.READER_PIN_MIN)), snap,
+        table.t, 42u64)) == None, "drain: closed admission wrote data")
     let key = k_write()
     let (take held, take fresh_stream) = (drain_stream("held", birth), drain_stream("new", birth))
-    if let Duplicate(_) = result.unwrap(store.admit(mut db, held, 0u64, store.request_digest(key, u64_arg(40u64)))) {} else {
+    if let Duplicate(_) = result.unwrap(store.admit(mut db, held, 0u64, store.request_digest(key,
+        u64_arg(40u64)))) {} else {
         fail("drain: admitted reply did not survive reopen")
     }
-    if let Admitted(_) = result.unwrap(store.admit(mut db, held, 1u64, store.request_digest(key, u64_arg(41u64)))) {} else {
+    if let Admitted(_) = result.unwrap(store.admit(mut db, held, 1u64, store.request_digest(key,
+        u64_arg(41u64)))) {} else {
         fail("drain: refused FIFO position left a row")
     }
-    if let Admitted(_) = result.unwrap(store.admit(mut db, fresh_stream, 0u64, store.request_digest(key, u64_arg(42u64)))) {} else {
+    if let Admitted(_) = result.unwrap(store.admit(mut db, fresh_stream, 0u64, store.request_digest(
+        key, u64_arg(42u64)))) {} else {
         fail("drain: refused fresh position left a row")
     }
     result.unwrap(store.close(take db))
@@ -118,7 +131,8 @@ fn test_drain_reopened(parent: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
     Ok(())
 }
 
-fn no_trigger_grant(seed: (), unused_handles: Hd, unused: runner.TriggerContext) -> Result[(), Capacity] {
+fn no_trigger_grant(seed: (), unused_handles: Hd, unused: runner.TriggerContext) -> Result[(),
+    Capacity] {
     fail("an empty trigger list cannot start a trigger")
 }
 
@@ -131,7 +145,8 @@ fn probe_ready(network: Net, address: Addr, clock: Clock) -> () waits {
     let request = string.as_bytes("GET /hirsel/status HTTP/1.1\r\nHost: localhost\r\n\r\n")
     let mut sent = 0u64
     while sent < list.len(request) {
-        sent += result.unwrap(host.send_pair(mut writer, list.slice(request, sent, list.len(request)), string.as_bytes(""), until))
+        sent += result.unwrap(host.send_pair(mut writer, list.slice(request, sent, list.len(
+            request)), string.as_bytes(""), until))
     }
     let mut response: Bytes = list.with_capacity(1024u64)
     while list.len(response) < 1024u64 {
@@ -141,7 +156,8 @@ fn probe_ready(network: Net, address: Addr, clock: Clock) -> () waits {
         }
     }
     let prefix = string.as_bytes("HTTP/1.1 200 OK\r\n")
-    want(list.len(response) > list.len(prefix) && list.slice(response, 0u64, list.len(prefix)) == prefix, "ready: unauthenticated status probe did not return 200")
+    want(list.len(response) > list.len(prefix) && list.slice(response, 0u64, list.len(prefix)) ==
+        prefix, "ready: unauthenticated status probe did not return 200")
 }
 
 fn fixture_place(mut r: Calls) -> Result[(), runner.RegisterError] {
@@ -156,9 +172,13 @@ fn unit_call(seed: (), unused_handles: Hd, _call: ()) -> Result[(), Capacity] {
 
 // `call` gives the place ingress's binding with its unit bind mint and a call mint for
 // ping; without it the place has neither.
-fn fixture_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, wired: bool, call: bool) -> runner.PlaceConfig[(), Hd, ()] {
+fn fixture_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, wired: bool,
+    call: bool) -> runner.PlaceConfig[(), Hd, ()] {
     let (wire, grants): (Option[runner.Wire[()]], Option[runner.Grants[(), Hd, ()]]) = if call {
-        (Some(ingress.binding()), Some(runner.Grants(attempt: None, call: Some(runner.CallMint(mint: runner.Mint(seed: (), mint: unit_call, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS), entries: granted_list(code.describe(ping)))), claim: None, bind: Some(ingress.bind_mint()))))
+        (Some(ingress.binding()), Some(runner.Grants(attempt: None, call: Some(runner.CallMint(
+            mint: runner.Mint(seed: (), mint: unit_call, mint_bytes: 65536u64,
+            mint_steps: runner.DEFAULT_STEPS), entries: granted_list(code.describe(ping)))),
+            claim: None, bind: Some(ingress.bind_mint()))))
     } else if wired {
         (Some(ingress.binding()), Some(ingress.bind_grants()))
     } else {
@@ -167,7 +187,12 @@ fn fixture_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, wired:
     let mut session = runner.wire_defaults(65536u64)
     session.n_pool = 4194304u64
     session.n_granted = 131072u64
-    runner.PlaceConfig(backing: Memory, sizes: store.derived_sizes(), selection: Current(0u64), place: code.describe(fixture_place), n_place: N_PLACE, on_migrate: None, schema: code.describe(schema), session: session, max_sessions: 2u64, proxies: list.new(), n_publisher: 1048576u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: net, tasks: tasks, clock: clock, random: random, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: take wire, grants: take grants, triggers: None, idle: None)
+    runner.PlaceConfig(backing: Memory, sizes: store.derived_sizes(), selection: Current(0u64),
+        place: code.describe(fixture_place), n_place: N_PLACE, on_migrate: None,
+        schema: code.describe(schema), session: session, max_sessions: 2u64, proxies: list.new(),
+        n_publisher: 1048576u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: net,
+        tasks: tasks, clock: clock, random: random, stop: runner.Stop(lag_ms: 0u64,
+        grace_ms: 1000u64), wire: take wire, grants: take grants, triggers: None, idle: None)
 }
 
 // RUNNER-SPEC §12.3: a fixture's typed Callee names the key registration computes, a
@@ -176,7 +201,8 @@ fn fixture_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, wired:
 pub fn law_fixture_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) -> bool waits {
     let put_entry = fixture.transact_entry(code.describe(write))
     let ping_entry = fixture.granted_entry(code.describe(ping))
-    let with_wire = result.unwrap(fixture.start(fixture_settings(clock, random, tasks, net, true, true), 5000u64))
+    let with_wire = result.unwrap(fixture.start(fixture_settings(clock, random, tasks, net, true,
+        true), 5000u64))
     let mut c = result.unwrap(fixture.client(with_wire, Some(ingress.credential(random)), 5000u64))
     let put_reply = result.unwrap(fixture.call(mut c, put_entry, 5u64, 2000u32))
     let put_durable = match put_reply.answer {
@@ -192,7 +218,8 @@ pub fn law_fixture_granted(clock: Clock, random: Random, tasks: Tasks, net: Net)
         Ok(Stopped(None)) => true,
         _ => false
     }
-    let without_wire = result.unwrap(fixture.start(fixture_settings(clock, random, tasks, net, false, false), 5000u64))
+    let without_wire = result.unwrap(fixture.start(fixture_settings(clock, random, tasks, net,
+        false, false), 5000u64))
     let mut d = result.unwrap(fixture.client(without_wire, None, 5000u64))
     let ping_refused = match result.unwrap(fixture.call(mut d, ping_entry, 9u64, 2000u32)).answer {
         Refused(NotAllowed) => true,
@@ -212,7 +239,8 @@ pub fn law_fixture_granted(clock: Clock, random: Random, tasks: Tasks, net: Net)
 }
 
 @test
-fn test_fixture_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), ()] waits {
+fn test_fixture_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
+    ()] waits {
     if law_fixture_granted(clock, random, tasks, net) {
         Ok(())
     } else {
@@ -225,17 +253,21 @@ fn test_fixture_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
 // it and two calls at p 0 and p 1 both commit. A stream named at t = 0 is older than the
 // retention and is refused HistoryUnavailable.
 pub fn law_client_live_stream(clock: Clock, random: Random, tasks: Tasks, net: Net) -> bool waits {
-    want(host.wall_ms(clock) > store.STREAM_RETENTION_MS, "client_live_stream: the wall clock is not live")
+    want(host.wall_ms(clock) > store.STREAM_RETENTION_MS,
+        "client_live_stream: the wall clock is not live")
     let put_entry = client.transact_entry(code.describe(write))
-    let f = result.unwrap(fixture.start(fixture_settings(clock, random, tasks, net, true, false), 5000u64))
+    let f = result.unwrap(fixture.start(fixture_settings(clock, random, tasks, net, true, false),
+        5000u64))
     let Some(address) = fixture.status(f).addr else {
         fail("client_live_stream: the place has no address")
     }
     let live_keys = result.unwrap(client.entry_keys(code.describe(fixture_place)))
-    let mut c = result.unwrap(client.client_at(net, clock, random, live_keys, runner.wire_defaults(65536u64).socket, address, b"127.0.0.1", Some(ingress.credential(random)), None, 5000u64))
+    let mut c = result.unwrap(client.client_at(net, clock, random, live_keys, runner.wire_defaults(
+        65536u64).socket, address, b"127.0.0.1", Some(ingress.credential(random)), None, 5000u64))
     let first = match result.unwrap(client.call(mut c, put_entry, 5u64, 2000u32)).answer {
         Returned(Ok(at)) => at >= 1u64,
-        Refused(HistoryUnavailable) => fail("client_live_stream: the client's stream was refused HistoryUnavailable"),
+        Refused(HistoryUnavailable) => fail(
+            "client_live_stream: the client's stream was refused HistoryUnavailable"),
         _ => false
     }
     let second = match result.unwrap(client.call(mut c, put_entry, 6u64, 2000u32)).answer {
@@ -251,7 +283,8 @@ pub fn law_client_live_stream(clock: Clock, random: Random, tasks: Tasks, net: N
 }
 
 @test
-fn test_client_live_stream(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), ()] waits {
+fn test_client_live_stream(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
+    ()] waits {
     if law_client_live_stream(clock, random, tasks, net) {
         Ok(())
     } else {
@@ -266,7 +299,8 @@ fn test_client_live_stream(clock: Clock, random: Random, tasks: Tasks, net: Net)
 // call goes out at the position the first one left, is admitted, and reports a later commit.
 // Mutant: advance_on_unrecorded (the second stored call goes out at p = 3, the store answers
 // Rejected(0), and the call ends Abandoned).
-fn stored_after_unrecorded(first: Option[u64], computed: bool, granted: bool, second: Option[u64]) -> bool {
+fn stored_after_unrecorded(first: Option[u64], computed: bool, granted: bool, second: Option[
+    u64]) -> bool {
     match (first, second) {
         (Some(a), Some(b)) => computed && granted && a >= 1u64 && b > a,
         _ => false,
@@ -287,16 +321,20 @@ fn committed_client(a: client.Answer[Result[u64, u32]]) -> Option[u64] {
     }
 }
 
-pub fn law_client_positions_stored(clock: Clock, random: Random, tasks: Tasks, net: Net) -> bool waits {
-    let f = result.unwrap(fixture.start(fixture_settings(clock, random, tasks, net, true, true), 5000u64))
+pub fn law_client_positions_stored(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    bool waits {
+    let f = result.unwrap(fixture.start(fixture_settings(clock, random, tasks, net, true, true),
+        5000u64))
     let mut c = result.unwrap(fixture.client(f, Some(ingress.credential(random)), 5000u64))
     let put = fixture.transact_entry(code.describe(write))
     let first = committed_fixture(result.unwrap(fixture.call(mut c, put, 5u64, 2000u32)).answer)
-    let computed = match result.unwrap(fixture.call(mut c, fixture.compute_entry(code.describe(answer)), 7u64, 2000u32)).answer {
+    let computed = match result.unwrap(fixture.call(mut c, fixture.compute_entry(code.describe(
+        answer)), 7u64, 2000u32)).answer {
         Returned(7u64) => true,
         _ => false
     }
-    let granted = match result.unwrap(fixture.call(mut c, fixture.granted_entry(code.describe(ping)), 9u64, 2000u32)).answer {
+    let granted = match result.unwrap(fixture.call(mut c, fixture.granted_entry(code.describe(
+        ping)), 9u64, 2000u32)).answer {
         Returned(9u64) => true,
         _ => false
     }
@@ -307,14 +345,18 @@ pub fn law_client_positions_stored(clock: Clock, random: Random, tasks: Tasks, n
         fail("positions_stored: the place has no address")
     }
     let placed_keys = result.unwrap(client.entry_keys(code.describe(fixture_place)))
-    let mut d = result.unwrap(client.client_at(net, clock, random, placed_keys, runner.wire_defaults(65536u64).socket, address, b"127.0.0.1", Some(ingress.credential(random)), None, 5000u64))
+    let mut d = result.unwrap(client.client_at(net, clock, random, placed_keys,
+        runner.wire_defaults(65536u64).socket, address, b"127.0.0.1", Some(ingress.credential(
+        random)), None, 5000u64))
     let stored = client.transact_entry(code.describe(write))
     let third = committed_client(result.unwrap(client.call(mut d, stored, 15u64, 2000u32)).answer)
-    let computed_again = match result.unwrap(client.call(mut d, client.compute_entry(code.describe(answer)), 17u64, 2000u32)).answer {
+    let computed_again = match result.unwrap(client.call(mut d, client.compute_entry(code.describe(
+        answer)), 17u64, 2000u32)).answer {
         Returned(17u64) => true,
         _ => false
     }
-    let granted_again = match result.unwrap(client.call(mut d, client.granted_entry(code.describe(ping)), 19u64, 2000u32)).answer {
+    let granted_again = match result.unwrap(client.call(mut d, client.granted_entry(code.describe(
+        ping)), 19u64, 2000u32)).answer {
         Returned(19u64) => true,
         _ => false
     }
@@ -331,7 +373,8 @@ pub fn law_client_positions_stored(clock: Clock, random: Random, tasks: Tasks, n
 /// bug: a client moves its stream position on a compute or granted answer the store did not record, so the next stored call is held and Abandoned (study 2555).
 /// oracle: STORE-SPEC §1.8 P1 and RUNNER-SPEC §1.3 Positions: only a reply the head commits consumes a position.
 @test
-fn test_client_positions_stored(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), ()] waits {
+fn test_client_positions_stored(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
+    ()] waits {
     if law_client_positions_stored(clock, random, tasks, net) {
         Ok(())
     } else {
@@ -339,14 +382,18 @@ fn test_client_positions_stored(clock: Clock, random: Random, tasks: Tasks, net:
     }
 }
 
-pub fn law_ready_after_activation(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> u64 waits {
+pub fn law_ready_after_activation(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
+    net: Net) -> u64 waits {
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let ephemeral = Addr(ip: V4(0x7f000001u32), port: 0u16)
     let bounds = runner.Stop(lag_ms: 0u64, grace_ms: 1000u64)
     let mut settings = managed_settings(dir, clock, random, tasks, net, ephemeral, bounds)
-    settings.triggers = Some(runner.TriggerConfig(entries: triggers.empty_entries(), author: store.Caller(issuer: 0u8, subject: list.new())))
-    settings.grants = Some(runner.Grants(attempt: Some(runner.Mint(seed: (), mint: no_trigger_grant, mint_bytes: 0u64, mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None, bind: Some(ingress.bind_mint())))
+    settings.triggers = Some(runner.TriggerConfig(entries: triggers.empty_entries(),
+        author: store.Caller(issuer: 0u8, subject: list.new())))
+    settings.grants = Some(runner.Grants(attempt: Some(runner.Mint(seed: (), mint: no_trigger_grant,
+        mint_bytes: 0u64, mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None, bind: Some(
+        ingress.bind_mint())))
     let (running, stop_to, phases, status) = start_managed(tasks, take settings, false)
     if let Ok(Starting(Recovering)) = channel.receive(phases) {} else {
         fail("expected Recovering")
@@ -386,7 +433,8 @@ pub fn law_ready_after_activation(parent: Dir, clock: Clock, random: Random, tas
     restarted_settings.selection = Current(1u64)
     let (blocking, rebound) = result.unwrap(host.listen(net, address, 1u16))
     want(rebound.port == port, "ready: place left listener bound")
-    let (failed_bind, held_stop, failed_phases, _) = start_managed(tasks, take restarted_settings, false)
+    let (failed_bind, held_stop, failed_phases, _) = start_managed(tasks, take restarted_settings,
+        false)
     match task.join(take failed_bind) {
         Ok(Error(Listen(InUse))) => (),
         Ok(Error(problem)) => fail(runner.start_text(problem)),
@@ -399,7 +447,8 @@ pub fn law_ready_after_activation(parent: Dir, clock: Clock, random: Random, tas
     }
     let _ = take held_stop
     let _ = take blocking
-    let (early, early_stop, early_phases, _) = start_managed(tasks, managed_settings(dir, clock, random, tasks, net, address, bounds), true)
+    let (early, early_stop, early_phases, _) = start_managed(tasks, managed_settings(dir, clock,
+        random, tasks, net, address, bounds), true)
     if let Ok(Ok(Unstarted)) = task.join(take early) {} else {
         fail("ready: queued stop did not cleanly stop")
     }
@@ -415,12 +464,16 @@ pub fn law_ready_after_activation(parent: Dir, clock: Clock, random: Random, tas
     let _ = take early_stop
     let mut reopened = result.unwrap(store.open(tasks, dir, clock, random, disk_options()))
     let codec: std.codec.Codec[Bytes] = std.codec.of_list()
-    let table = result.unwrap(store.table(mut reopened, "hirsel.runner.activation", std.codec.key_u8(), codec))
-    let stored = result.unwrap(store.get(result.unwrap(store.reader(reopened, store.READER_PIN_MIN)), store.snapshot(reopened), table, 0u8))
-    let releases: store.Table[u64, runner.ReleaseRecord] = result.unwrap(store.table(mut reopened, "hirsel.runner.releases", std.codec.key_u64(), std.codec.of()))
+    let table = result.unwrap(store.table(mut reopened, "hirsel.runner.activation",
+        std.codec.key_u8(), codec))
+    let stored = result.unwrap(store.get(result.unwrap(store.reader(reopened,
+        store.READER_PIN_MIN)), store.snapshot(reopened), table, 0u8))
+    let releases: store.Table[u64, runner.ReleaseRecord] = result.unwrap(store.table(mut reopened,
+        "hirsel.runner.releases", std.codec.key_u64(), std.codec.of()))
     let snap = store.snapshot(reopened)
     let version = store.version(snap)
-    let installed = result.unwrap(store.get(result.unwrap(store.reader(reopened, store.READER_PIN_MIN)), snap, releases, version))
+    let installed = result.unwrap(store.get(result.unwrap(store.reader(reopened,
+        store.READER_PIN_MIN)), snap, releases, version))
     result.unwrap(store.close(take reopened))
     result.unwrap(std.dir.remove_all(parent, name))
     if let Some(raw) = stored {
@@ -429,7 +482,9 @@ pub fn law_ready_after_activation(parent: Dir, clock: Clock, random: Random, tas
         let release = result.unwrap(runner.release_digest(activation.exported))
         let revision = option.unwrap(code.revision(code.describe(write)))
         if let Some(row) = installed {
-            if version == 1u64 && activation.exported[0u64].revision == revision && row.release == release && row.digest == activation.digest && release == managed_release(latest.read(status)) {
+            if version == 1u64 && activation.exported[0u64].revision == revision && row.release ==
+                release && row.digest == activation.digest && release == managed_release(
+                latest.read(status)) {
                 return std.codec.fingerprint_of(release)
             }
         }
@@ -466,7 +521,8 @@ fn serve_until_ready(tasks: Tasks, take settings: runner.PlaceConfig[(), Hd, ()]
 // activation without writing, and refuses another registry's Describe before handles.
 // That registry's documented upgrade, one --hirsel-install start, keeps the rows and is
 // then what a plain restart reopens.
-pub fn law_restart_reopens(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> bool waits {
+pub fn law_restart_reopens(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    bool waits {
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let ephemeral = Addr(ip: V4(0x7f000001u32), port: 0u16)
@@ -477,7 +533,8 @@ pub fn law_restart_reopens(parent: Dir, clock: Clock, random: Random, tasks: Tas
     // One application commit between the starts: genesis is version 1, this row is version 2.
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, disk_options()))
     let h = result.unwrap(open_data(mut db))
-    let seeded = result.unwrap(store.run(mut db, None, h, fn(mut tx, call_env) -> Result[(), store.Error] {
+    let seeded = result.unwrap(store.run(mut db, None, h, fn(mut tx, call_env) -> Result[(),
+        store.Error] {
         store.put(mut tx, call_env.t, 7u64, 70u64)
     }))
     if let Committed(done) = seeded {
@@ -500,14 +557,16 @@ pub fn law_restart_reopens(parent: Dir, clock: Clock, random: Random, tasks: Tas
     let mut check = result.unwrap(store.open(tasks, dir, clock, random, disk_options()))
     let read = result.unwrap(open_data(mut check))
     let snap = store.snapshot(check)
-    let survived = result.unwrap(store.get(result.unwrap(store.reader(check, store.READER_PIN_MIN)), snap, read.t, 7u64)) == Some(70u64)
+    let survived = result.unwrap(store.get(result.unwrap(store.reader(check, store.READER_PIN_MIN)),
+        snap, read.t, 7u64)) == Some(70u64)
     let unwritten = store.version(snap) == 2u64
     result.unwrap(store.close(take check))
     let mut upgrade = managed_settings(dir, clock, random, tasks, net, ephemeral, bounds)
     upgrade.selection = Install(runner.fate.none())
     upgrade.place = code.describe(fixture_place)
     let (_keep, stop): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let installed_only = runner.operate(take upgrade, take stop, result.unwrap(runner.status_root()), None)
+    let installed_only = runner.operate(take upgrade, take stop, result.unwrap(
+        runner.status_root()), None)
     if let Ok(Unstarted) = installed_only {} else {
         fail("restart: install did not exit successfully")
     }
@@ -517,12 +576,15 @@ pub fn law_restart_reopens(parent: Dir, clock: Clock, random: Random, tasks: Tas
     let resumed = serve_until_ready(tasks, take after)
     let mut last = result.unwrap(store.open(tasks, dir, clock, random, disk_options()))
     let rows = result.unwrap(open_data(mut last))
-    let carried = result.unwrap(store.get(result.unwrap(store.reader(last, store.READER_PIN_MIN)), store.snapshot(last), rows.t, 7u64)) == Some(70u64)
+    let carried = result.unwrap(store.get(result.unwrap(store.reader(last, store.READER_PIN_MIN)),
+        store.snapshot(last), rows.t, 7u64)) == Some(70u64)
     result.unwrap(store.close(take last))
     result.unwrap(std.dir.remove_all(parent, name))
-    want(resumed == 3u64, "restart: --hirsel-install did not activate the other registry after the row, or a restart did not reopen it")
+    want(resumed == 3u64,
+        "restart: --hirsel-install did not activate the other registry after the row, or a restart did not reopen it")
     want(carried, "restart: installing the other registry lost the row written before it")
-    want(installed == 1u64 && reopened == installed, "restart: reopen did not select the installed activation")
+    want(installed == 1u64 && reopened == installed,
+        "restart: reopen did not select the installed activation")
     want(survived, "restart: the row written before the restart is gone")
     want(unwritten, "restart: a plain reopen or a refused registry wrote to the store")
     want(refused, "restart: another registry was not refused NotCurrent at the installed version")
@@ -530,7 +592,8 @@ pub fn law_restart_reopens(parent: Dir, clock: Clock, random: Random, tasks: Tas
 }
 
 @test
-fn test_restart_reopens(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), ()] waits {
+fn test_restart_reopens(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    Result[(), ()] waits {
     if law_restart_reopens(parent, clock, random, tasks, net) {
         Ok(())
     } else {
@@ -539,7 +602,8 @@ fn test_restart_reopens(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
 }
 
 @test
-fn test_ready_after_activation(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), ()] waits {
+fn test_ready_after_activation(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    Result[(), ()] waits {
     if law_ready_after_activation(parent, clock, random, tasks, net) != 0u64 {
         Ok(())
     } else {
@@ -548,7 +612,8 @@ fn test_ready_after_activation(parent: Dir, clock: Clock, random: Random, tasks:
 }
 
 @test
-fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), ()] waits {
+fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
+    ()] waits {
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let bounds = runner.Stop(lag_ms: 500u64, grace_ms: 2000u64)
@@ -569,11 +634,13 @@ fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net:
     if let Ok(Draining) = channel.receive(phases) {} else {
         fail("lag: readiness not withdrawn")
     }
-    let connection = match wire_client.connect(tasks, net, address, clock, random, client_keys(), Some(ingress.credential(random)), socket) {
+    let connection = match wire_client.connect(tasks, net, address, clock, random, client_keys(),
+        Some(ingress.credential(random)), socket) {
         Ok(take connected) => take connected,
         Error(_) => fail("lag: connection refused inside the lag window"),
     }
-    wire_client.send_frame(connection, Call(connection.stream, 0u64, wire_client.slot(client_keys(), k_write()), 1000u32, u64_arg(43u64)))
+    wire_client.send_frame(connection, Call(connection.stream, 0u64, wire_client.slot(client_keys(),
+        k_write()), 1000u32, u64_arg(43u64)))
     match wire_client.next(connection) {
         Ok(Batch(_, _, _, done)) => {
             want(list.len(done) == 1u64 && done[0u64].p == 0u64, "lag: wrong outcome count")
@@ -583,19 +650,22 @@ fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net:
         },
         _ => fail("lag: send not answered"),
     }
-    want(host.mono_ns(clock) < before + 500000000u64, "lag: this test did not exercise an answer inside the lag window")
+    want(host.mono_ns(clock) < before + 500000000u64,
+        "lag: this test did not exercise an answer inside the lag window")
     let _ = wire_client.close(take connection)
     if let Ok(Ok(Stopped(_))) = task.join(take running) {} else {
         fail("lag: idle place did not stop")
     }
-    if let Ok(_) = wire_client.connect(tasks, net, address, clock, random, client_keys(), Some(ingress.credential(random)), socket) {
+    if let Ok(_) = wire_client.connect(tasks, net, address, clock, random, client_keys(), Some(
+        ingress.credential(random)), socket) {
         fail("lag: accepted a connection after the drain")
     }
     let clipped = runner.Stop(lag_ms: 10000u64, grace_ms: 100u64)
     let mut restarted_settings = managed_settings(dir, clock, random, tasks, net, address, clipped)
     // The first launch installed release 1 (RUNNER-SPEC §6).
     restarted_settings.selection = Current(1u64)
-    let (cutting, cut_to, cut_phases, cut_status) = start_managed(tasks, take restarted_settings, false)
+    let (cutting, cut_to, cut_phases, cut_status) = start_managed(tasks, take restarted_settings,
+        false)
     loop {
         match channel.receive(cut_phases) {
             Ok(Ready) => break,
@@ -608,7 +678,8 @@ fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net:
         fail("lag: clipped place did not drain")
     }
     host.sleep_until(clock, host.mono_ns(clock) + 100000000u64)
-    if let Ok(_) = wire_client.connect(tasks, net, managed_address(latest.read(cut_status)), clock, random, client_keys(), Some(ingress.credential(random)), socket) {
+    if let Ok(_) = wire_client.connect(tasks, net, managed_address(latest.read(cut_status)), clock,
+        random, client_keys(), Some(ingress.credential(random)), socket) {
         fail("lag: served a connection past the grace cut")
     }
     if let Ok(Ok(Forced(0u64))) = task.join(take cutting) {} else {
@@ -648,12 +719,14 @@ fn schedule_ping(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) ->
 }
 
 // Returns the ping's result once the run scheduled at `version` has its terminal row, else 0.
-fn ping_outcome(mut tx: store.Tx, h: Hd, author: runner.Caller, take version: u64) -> Result[u64, u32] {
+fn ping_outcome(mut tx: store.Tx, h: Hd, author: runner.Caller, take version: u64) -> Result[u64,
+    u32] {
     let Some(t) = view h.triggers else {
         return Error(1u32)
     }
     let info = store.info(mut tx)
-    let id = triggers.Id(store_hi: info.id.store.hi, store_lo: info.id.store.lo, branch: info.id.branch, version: version, index: 0u64)
+    let id = triggers.Id(store_hi: info.id.store.hi, store_lo: info.id.store.lo,
+        branch: info.id.branch, version: version, index: 0u64)
     match triggers.fetch_outcome(tx, t, id) {
         Ok(None) => Ok(0u64),
         Ok(Some(Returned(raw))) => match std.codec.decode(std.codec.of_u64(), raw) {
@@ -684,12 +757,15 @@ fn ping_place(mut r: Calls) -> Result[(), runner.RegisterError] {
     runner.granted(mut r, code.describe(ping), 65536u64, runner.DEFAULT_STEPS)
 }
 
-fn unit_grant(seed: (), unused_handles: Hd, context: runner.TriggerContext) -> Result[(), Capacity] {
+fn unit_grant(seed: (), unused_handles: Hd, context: runner.TriggerContext) -> Result[(),
+    Capacity] {
     Ok(())
 }
 
-fn ping_call(client: wire_client.Conn, ping_keys: List[Bytes], key: Bytes, position: u64, arg: u64) -> u64 waits {
-    wire_client.send_frame(client, Call(client.stream, position, wire_client.slot(ping_keys, key), 1000u32, u64_arg(arg)))
+fn ping_call(client: wire_client.Conn, ping_keys: List[Bytes], key: Bytes, position: u64,
+    arg: u64) -> u64 waits {
+    wire_client.send_frame(client, Call(client.stream, position, wire_client.slot(ping_keys, key),
+        1000u32, u64_arg(arg)))
     loop {
         match wire_client.next(client) {
             Ok(Batch(_, _, _, done)) => for item in done {
@@ -709,15 +785,20 @@ fn ping_call(client: wire_client.Conn, ping_keys: List[Bytes], key: Bytes, posit
     }
 }
 
-pub fn law_stop_after_trigger_run(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> bool waits {
+pub fn law_stop_after_trigger_run(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
+    net: Net) -> bool waits {
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
-    let mut settings = managed_settings(dir, clock, random, tasks, net, Addr(ip: V4(0x7f000001u32), port: 0u16), runner.Stop(lag_ms: 0u64, grace_ms: 1000u64))
+    let mut settings = managed_settings(dir, clock, random, tasks, net, Addr(ip: V4(0x7f000001u32),
+        port: 0u16), runner.Stop(lag_ms: 0u64, grace_ms: 1000u64))
     settings.place = code.describe(ping_place)
     settings.schema = code.describe(ping_schema)
     let (entries, _) = ping_entries()
-    settings.triggers = Some(runner.TriggerConfig(entries: take entries, author: store.Caller(issuer: 0u8, subject: list.new())))
-    settings.grants = Some(runner.Grants(attempt: Some(runner.Mint(seed: (), mint: unit_grant, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None, bind: Some(ingress.bind_mint())))
+    settings.triggers = Some(runner.TriggerConfig(entries: take entries, author: store.Caller(
+        issuer: 0u8, subject: list.new())))
+    settings.grants = Some(runner.Grants(attempt: Some(runner.Mint(seed: (), mint: unit_grant,
+        mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None,
+        bind: Some(ingress.bind_mint())))
     let socket = settings.session.socket
     let (running, stop_to, phases, status) = start_managed(tasks, take settings, false)
     loop {
@@ -727,12 +808,14 @@ pub fn law_stop_after_trigger_run(parent: Dir, clock: Clock, random: Random, tas
             _ => fail("stop: place did not become ready")
         }
     }
-    let k_schedule = key_of(code.identity(code.describe(schedule_ping)), std.codec.of_u64(), reply())
+    let k_schedule = key_of(code.identity(code.describe(schedule_ping)), std.codec.of_u64(),
+        reply())
     let k_outcome = key_of(code.identity(code.describe(ping_outcome)), std.codec.of_u64(), reply())
     let mut ping_keys: List[Bytes] = list.new()
     list.push(mut ping_keys, clone(k_schedule))
     list.push(mut ping_keys, clone(k_outcome))
-    let client = match wire_client.connect(tasks, net, managed_address(latest.read(status)), clock, random, ping_keys, Some(ingress.credential(random)), socket) {
+    let client = match wire_client.connect(tasks, net, managed_address(latest.read(status)), clock,
+        random, ping_keys, Some(ingress.credential(random)), socket) {
         Ok(take connected) => take connected,
         Error(_) => fail("stop: connection refused"),
     }
@@ -763,7 +846,8 @@ pub fn law_stop_after_trigger_run(parent: Dir, clock: Clock, random: Random, tas
 }
 
 @test
-fn test_stop_after_trigger_run(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), ()] waits {
+fn test_stop_after_trigger_run(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    Result[(), ()] waits {
     if law_stop_after_trigger_run(parent, clock, random, tasks, net) {
         Ok(())
     } else {

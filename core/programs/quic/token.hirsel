@@ -60,7 +60,8 @@ fn token_key(key: Secret, kind: u8, salt: Bytes) -> Option[Secret] {
 const ZERO_NONCE: FrozenBytes = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
 
 /// Seal a token of `kind` for `from`. The plaintext is `inner` and the issue time.
-fn seal_token(r: Random, key: Secret, kind: u8, from: Addr, scid: Bytes, inner: Bytes, now: u64) -> Bytes {
+fn seal_token(r: Random, key: Secret, kind: u8, from: Addr, scid: Bytes, inner: Bytes, now: u64) ->
+    Bytes {
     let salt = random_id(r, 16)
     let Some(k) = token_key(key, kind, salt) else {
         return b""
@@ -69,7 +70,8 @@ fn seal_token(r: Random, key: Secret, kind: u8, from: Addr, scid: Bytes, inner: 
     list.append(mut plain, inner)
     list.put_word_be(mut plain, now)
     let mut sealed: Bytes = list.with_capacity(list.len(plain) + 16)
-    let Ok(_) = secret.aead_seal(k, ChaCha20Poly1305, bytebuf.as_bytes(ZERO_NONCE), token_aad(kind, salt, from, scid), plain, mut sealed) else {
+    let Ok(_) = secret.aead_seal(k, ChaCha20Poly1305, bytebuf.as_bytes(ZERO_NONCE), token_aad(kind,
+        salt, from, scid), plain, mut sealed) else {
         return b""
     }
     let mut out: Bytes = list.with_capacity(17 + list.len(sealed))
@@ -81,7 +83,8 @@ fn seal_token(r: Random, key: Secret, kind: u8, from: Addr, scid: Bytes, inner: 
 
 /// The plaintext before the issue time, when `token` is a `kind` token for `from` and
 /// `scid` that has not outlived `lifetime`.
-fn open_token(key: Secret, kind: u8, token: Bytes, from: Addr, scid: Bytes, lifetime: u64, now: u64) -> Option[Bytes] {
+fn open_token(key: Secret, kind: u8, token: Bytes, from: Addr, scid: Bytes, lifetime: u64,
+    now: u64) -> Option[Bytes] {
     let n = list.len(token)
     if n < 17 + 8 + 16 || n > TOKEN_MAX || token[0] != kind {
         return None
@@ -91,7 +94,8 @@ fn open_token(key: Secret, kind: u8, token: Bytes, from: Addr, scid: Bytes, life
         return None
     }
     let mut plain: Bytes = list.with_capacity(n)
-    let Ok(_) = secret.aead_open(k, ChaCha20Poly1305, bytebuf.as_bytes(ZERO_NONCE), token_aad(kind, salt, from, scid), list.slice(token, 17, n), mut plain) else {
+    let Ok(_) = secret.aead_open(k, ChaCha20Poly1305, bytebuf.as_bytes(ZERO_NONCE), token_aad(kind,
+        salt, from, scid), list.slice(token, 17, n), mut plain) else {
         return None
     }
     let p = list.len(plain)
@@ -112,13 +116,16 @@ fn check_token(e: Endpoint, now: u64, from: Addr, token: Bytes, dcid: Bytes) -> 
         return NoToken
     }
     if token[0] == TOKEN_RETRY {
-        return match open_token(e.config.token_key, TOKEN_RETRY, token, from, dcid, RETRY_LIFETIME, now) {
-            Some(take odcid) if list.len(odcid) >= 8 && list.len(odcid) <= 20 => Retried(take odcid),
+        return match open_token(e.config.token_key, TOKEN_RETRY, token, from, dcid, RETRY_LIFETIME,
+            now) {
+            Some(take odcid) if list.len(odcid) >= 8 && list.len(odcid) <= 20 => Retried(
+                take odcid),
             _ => Invalid,
         }
     }
     if token[0] == TOKEN_ADDRESS {
-        if let Some(_) = open_token(e.config.token_key, TOKEN_ADDRESS, token, from, b"", ADDRESS_LIFETIME, now) {
+        if let Some(_) = open_token(e.config.token_key, TOKEN_ADDRESS, token, from, b"",
+            ADDRESS_LIFETIME, now) {
             return Address
         }
     }
@@ -144,7 +151,8 @@ fn retry_aad(odcid: Bytes, packet: Bytes) -> Bytes {
 }
 
 fn retry_key() -> Option[Secret] {
-    match secret.seal(b"\xbe\x0c\x69\x0b\x9f\x66\x57\x5a\x1d\x76\x6b\x54\xe3\x68\xc8\x4e", "aead(aes128-gcm)") {
+    match secret.seal(b"\xbe\x0c\x69\x0b\x9f\x66\x57\x5a\x1d\x76\x6b\x54\xe3\x68\xc8\x4e",
+        "aead(aes128-gcm)") {
         Ok(take k) => Some(take k),
         Error(_) => None,
     }
@@ -171,7 +179,8 @@ fn send_retry(mut e: Endpoint, now: u64, from: Addr, h: codec.Header, wire: Byte
         return
     }
     let mut tag: Bytes = list.with_capacity(16)
-    let Ok(_) = secret.aead_seal(key, Aes128Gcm, bytebuf.as_bytes(RETRY_NONCE), retry_aad(odcid, out), b"", mut tag) else {
+    let Ok(_) = secret.aead_seal(key, Aes128Gcm, bytebuf.as_bytes(RETRY_NONCE), retry_aad(odcid,
+        out), b"", mut tag) else {
         return
     }
     list.append(mut out, tag)
@@ -201,14 +210,16 @@ fn client_retry(mut e: Endpoint, now: u64, from: Addr, h: codec.Header, wire: By
             None => true,
             Some(_) => false,
         }
-        if !client || c.peer != from || c.authenticated || !fresh || !open_life(c) || scid == c.peer_id {
+        if !client || c.peer != from || c.authenticated || !fresh || !open_life(c) || scid ==
+            c.peer_id {
             dropped(mut e.drops, UnknownConnection)
             return
         }
         let packet = list.slice(wire, h.packet.at, h.body.at)
         let tag = list.slice(wire, h.body.at, h.body.at + h.body.len)
         let mut empty: Bytes = list.new()
-        if let Error(_) = secret.aead_open(key, Aes128Gcm, bytebuf.as_bytes(RETRY_NONCE), retry_aad(c.original_id, packet), tag, mut empty) {
+        if let Error(_) = secret.aead_open(key, Aes128Gcm, bytebuf.as_bytes(RETRY_NONCE), retry_aad(
+            c.original_id, packet), tag, mut empty) {
             dropped(mut e.drops, PacketProtection)
             return
         }

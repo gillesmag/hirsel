@@ -60,7 +60,8 @@ fn merge(mut a: List[i32], mut temp: List[i32], lo: u64, hi: u64) {
     }
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32, helper.Error] {
+pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
+    helper.Error] {
     if name != "Sort::Quick" && name != "Sort::Merge" && name != "Sort::Self" {
         return Error(UnknownTask)
     }
@@ -109,7 +110,8 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
+        helper.Error] {
         dispatch(c, n, w, i)
     })
 }

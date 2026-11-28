@@ -19,11 +19,13 @@ fn width(k: u64, v: Bytes) -> Result[u64, Capacity] {
 
 fn indexed_schema(mut d: store.Declare) -> Result[Handles, store.Error] {
     let mut table = store.declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_bytes())?
-    let _ = store.covering(mut d, mut table, "cover", Many, code.describe(by_key), std.codec.key_u64(), code.describe(width), std.codec.of_u64())?
+    let _ = store.covering(mut d, mut table, "cover", Many, code.describe(by_key),
+        std.codec.key_u64(), code.describe(width), std.codec.of_u64())?
     Ok(Handles(rows: store.finish(mut d, take table)?))
 }
 
-fn write_row(mut tx: store.Tx, h: Handles, _caller: runner.Caller, take row: (u64, Bytes)) -> Result[(), Never] {
+fn write_row(mut tx: store.Tx, h: Handles, _caller: runner.Caller, take row: (u64, Bytes)) ->
+    Result[(), Never] {
     result.unwrap(store.put(mut tx, h.rows, row.0, row.1))
     Ok(())
 }
@@ -34,7 +36,8 @@ fn place(mut registry: runner.Registry[(), Handles]) -> Result[(), runner.Regist
 
 // The archive was captured after one committed row per version. Check all
 // primary rows at the approved version, including the absence of the later write.
-fn check_cut(binding: StaticFn[fn(mut store.Declare) -> Result[Handles, store.Error]], d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Error] waits {
+fn check_cut(binding: StaticFn[fn(mut store.Declare) -> Result[Handles, store.Error]], d: Dir,
+    c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Error] waits {
     let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
     options.create = false
     let mut db = store.open(tasks, d, c, r, options)?
@@ -57,11 +60,13 @@ fn check_cut(binding: StaticFn[fn(mut store.Declare) -> Result[Handles, store.Er
     store.close(take db)
 }
 
-pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args, process: Process, errors: Stderr) -> Result[(), Exit] waits {
+pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
+    process: Process, errors: Stderr) -> Result[(), Exit] waits {
     run_with(code.describe(schema), n, directory, c, random, tasks, a, process, errors)
 }
 
-pub fn indexed(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args, process: Process, errors: Stderr) -> Result[(), Exit] waits {
+pub fn indexed(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
+    process: Process, errors: Stderr) -> Result[(), Exit] waits {
     if args.get(a, 0) == Some("seed-index") {
         seed_index(directory, c, random, tasks) ?=> |_| Exit(status: 1u8)
         return Ok(())
@@ -73,7 +78,8 @@ fn seed_index(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Err
     let options = result.unwrap(store.sized(Directory, 2147483648u64))
     let mut db = store.open(tasks, d, c, r, options)?
     let h = store.bind_declaration(mut db, Migrate, indexed_schema)?
-    let written = store.run(mut db, None, store.copy_env(h.rows), fn(mut tx, rows) -> Result[(), store.Error] {
+    let written = store.run(mut db, None, store.copy_env(h.rows), fn(mut tx, rows) -> Result[(),
+        store.Error] {
         for key in 1u64 .. 3u64 {
             let mut payload: Bytes = list.with_capacity(100)
             list.fill(mut payload, 100, int.truncate(key))
@@ -88,15 +94,25 @@ fn seed_index(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Err
     store.close(take db)
 }
 
-fn run_with(binding: StaticFn[fn(mut store.Declare) -> Result[Handles, store.Error]], n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args, process: Process, errors: Stderr) -> Result[(), Exit] waits {
+fn run_with(binding: StaticFn[fn(mut store.Declare) -> Result[Handles, store.Error]], n: Net,
+    directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args, process: Process,
+    errors: Stderr) -> Result[(), Exit] waits {
     if args.get(a, 0) == Some("check-cut") {
         check_cut(binding, directory, c, random, tasks) ?=> |_| Exit(status: 1u8)
         return Ok(())
     }
-    runner.main(a, process, errors, tasks, c, code.describe(place), binding, scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+    runner.main(a, process, errors, tasks, c, code.describe(place), binding, scoped fn(
+        take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
         let selected = runner.launch_selection(a) ?=> Usage
-        let config: runner.PlaceConfig[(), Handles, ()] = runner.PlaceConfig(backing: Disk(directory), sizes: store.derived_sizes(), selection: take selected, place: code.describe(place), n_place: 1048576, on_migrate: None, schema: binding, session: runner.wire_defaults(65536), max_sessions: runner.WIRE_OWNER_LIMIT, proxies: list.new(), n_publisher: 67108864, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks, clock: c, random, stop: runner.Stop(lag_ms: 0, grace_ms: 5000), wire: None, grants: None, triggers: None, idle: None)
-        let ended = runner.operate_report(take config, take stop, result.unwrap(runner.status_root()), None, errors) ?=> Start
+        let config: runner.PlaceConfig[(), Handles, ()] = runner.PlaceConfig(backing: Disk(
+            directory), sizes: store.derived_sizes(), selection: take selected,
+            place: code.describe(place), n_place: 1048576, on_migrate: None, schema: binding,
+            session: runner.wire_defaults(65536), max_sessions: runner.WIRE_OWNER_LIMIT,
+            proxies: list.new(), n_publisher: 67108864, listen: Tcp(Addr(ip: V4(0x7f000001u32),
+            port: 0u16)), net: n, tasks, clock: c, random, stop: runner.Stop(lag_ms: 0,
+            grace_ms: 5000), wire: None, grants: None, triggers: None, idle: None)
+        let ended = runner.operate_report(take config, take stop, result.unwrap(
+            runner.status_root()), None, errors) ?=> Start
         Ok(ended)
     })
 }

@@ -56,10 +56,12 @@ pub fn history_ref_matches(a: pages.HistoryRef, b: pages.HistoryRef) -> bool {
 }
 
 fn history_entry_range(item: pages.HistoryRef, epoch: u64) -> bool {
-    item.epoch != 0 && item.epoch <= epoch && item.len >= 112 && item.len <= HISTORY_ENTRY_READ_LIMIT
+    item.epoch != 0 && item.epoch <= epoch && item.len >= 112 && item.len <=
+        HISTORY_ENTRY_READ_LIMIT
 }
 
-fn history_text(raw: Bytes, mut cursor: u64, lo: u64, hi: u64, frame_at: u64) -> Result[String, types.Failure] {
+fn history_text(raw: Bytes, mut cursor: u64, lo: u64, hi: u64, frame_at: u64) -> Result[String,
+    types.Failure] {
     if list.len(raw) - cursor < 2 {
         return Error(format.disk_fault("head", frame_at, Malformed))
     }
@@ -78,7 +80,8 @@ fn history_text(raw: Bytes, mut cursor: u64, lo: u64, hi: u64, frame_at: u64) ->
     Ok(take parsed)
 }
 
-fn history_config(raw: Bytes, frame_at: u64, authority_kind: u8) -> Result[HistoryConfig, types.Failure] {
+fn history_config(raw: Bytes, frame_at: u64, authority_kind: u8) -> Result[HistoryConfig,
+    types.Failure] {
     if list.len(raw) == 0 || raw[0] > 1 {
         return Error(format.disk_fault("head", frame_at, Malformed))
     }
@@ -119,11 +122,13 @@ fn history_config(raw: Bytes, frame_at: u64, authority_kind: u8) -> Result[Histo
     if cursor != list.len(raw) {
         return Error(format.disk_fault("head", frame_at, Malformed))
     }
-    let place = std.object.Bucket(endpoint: take endpoint, aws_region: take aws_region_name, bucket: take bucket_name, prefix: take key_prefix, style)
+    let place = std.object.Bucket(endpoint: take endpoint, aws_region: take aws_region_name,
+        bucket: take bucket_name, prefix: take key_prefix, style)
     Ok(HistoryConfig(place: take place, levels: take names))
 }
 
-pub fn history_head_frame(raw: Bytes) -> Result[(format.DiskContext, format.DiskFrame), types.Failure] {
+pub fn history_head_frame(raw: Bytes) -> Result[(format.DiskContext, format.DiskFrame),
+    types.Failure] {
     if list.len(raw) < 72 {
         return Error(format.disk_fault("head", 0, Truncated))
     }
@@ -133,7 +138,8 @@ pub fn history_head_frame(raw: Bytes) -> Result[(format.DiskContext, format.Disk
     let id = types.StoreKey(hi: format.read_le(raw, 32, 8), lo: format.read_le(raw, 40, 8))
     let context = format.DiskContext(store: id, role: 7, seq: format.read_le(raw, 56, 8))
     let header = manifest.history_frame("head", context, raw, 0, 0x0001)?
-    if header.end != 72 || list.slice(raw, 16, 24) != string.as_bytes("HIRSTORE") || raw[28] != 7 || format.read_le(raw, 30, 2) != 0 || format.read_le(raw, 64, 8) != 0 {
+    if header.end != 72 || list.slice(raw, 16, 24) != string.as_bytes("HIRSTORE") || raw[28] != 7 ||
+        format.read_le(raw, 30, 2) != 0 || format.read_le(raw, 64, 8) != 0 {
         return Error(format.disk_fault("head", 0, Header))
     }
     let disk_version = format.read_le(raw, 24, 4)
@@ -152,7 +158,8 @@ pub fn history_head_frame(raw: Bytes) -> Result[(format.DiskContext, format.Disk
 
 fn history_frame_pair(raw: Bytes, field: format.DiskFrame) -> HistoryPair {
     let at = field.payload
-    HistoryPair(epoch: format.read_le(raw, at, 8), holder: types.StoreKey(hi: format.read_le(raw, at + 8, 8), lo: format.read_le(raw, at + 16, 8)))
+    HistoryPair(epoch: format.read_le(raw, at, 8), holder: types.StoreKey(hi: format.read_le(raw,
+        at + 8, 8), lo: format.read_le(raw, at + 16, 8)))
 }
 
 // A head carrying ATTACH is refused here: only the stream's openers read it
@@ -183,7 +190,8 @@ pub fn history_origin_same_bytes(a: Inline[u8, 16], b: Inline[u8, 16]) -> bool {
     true
 }
 
-fn history_origin_decode(raw: Bytes, frame: format.DiskFrame, head_epoch: u64) -> Result[HistoryOrigin, types.Failure] {
+fn history_origin_decode(raw: Bytes, frame: format.DiskFrame, head_epoch: u64) -> Result[
+    HistoryOrigin, types.Failure] {
     let at = frame.payload - 16
     if frame.flags != 1 {
         return Error(format.disk_fault("head", at, Flags))
@@ -227,11 +235,13 @@ fn history_origin_decode(raw: Bytes, frame: format.DiskFrame, head_epoch: u64) -
     Ok(HistoryOrigin(epoch, attempt, class, permit_epoch, permit_attempt))
 }
 
-pub fn history_origin_append(mut raw_bytes: Bytes, ctx: format.DiskContext, origin: HistoryOrigin) -> Result[(), types.Failure] {
+pub fn history_origin_append(mut raw_bytes: Bytes, ctx: format.DiskContext,
+    origin: HistoryOrigin) -> Result[(), types.Failure] {
     let needed = ORIGIN_FRAME_BYTES + format.BINDING_BYTES
     let room = list.capacity(raw_bytes) - list.len(raw_bytes)
     if room < needed {
-        return Error(Full(Allocation(Capacity(requested: list.len(raw_bytes) + needed, available: list.capacity(raw_bytes)))))
+        return Error(Full(Allocation(Capacity(requested: list.len(raw_bytes) + needed,
+            available: list.capacity(raw_bytes)))))
     }
     let at = list.len(raw_bytes)
     list.fill(mut raw_bytes, 16, 0u8)
@@ -247,7 +257,8 @@ pub fn history_origin_append(mut raw_bytes: Bytes, ctx: format.DiskContext, orig
     types.capacity(format.history_seal(mut raw_bytes, ctx, at, 0x00E0))
 }
 
-fn history_optional_tail_frame(raw: Bytes, ctx: format.DiskContext, at: u64) -> Result[format.DiskFrame, types.Failure] {
+fn history_optional_tail_frame(raw: Bytes, ctx: format.DiskContext, at: u64) -> Result[
+    format.DiskFrame, types.Failure] {
     let frame = manifest.disk_frame_bytes("head", ctx, raw, at)?
     if frame.kind != 0x0100 && frame.kind != 0x00E0 {
         if frame.flags == 1 && manifest.disk_kind_limit(frame.kind) == None {
@@ -261,18 +272,23 @@ fn history_optional_tail_frame(raw: Bytes, ctx: format.DiskContext, at: u64) -> 
     Ok(frame)
 }
 
-pub fn history_decode_head_attach(raw: Bytes) -> Result[(HistoryCapture, Option[format.Attach]), types.Failure] {
+pub fn history_decode_head_attach(raw: Bytes) -> Result[(HistoryCapture, Option[format.Attach]),
+    types.Failure] {
     let (context, field) = history_head_frame(raw)?
     let head = list.slice(raw, field.payload, field.end)
     let pair = history_frame_pair(raw, field)
     let epoch = pair.epoch
-    let newest = pages.HistoryRef(seq: format.read_le(head, 32, 8), epoch: format.read_le(head, 40, 8), len: format.read_le(head, 48, 8), digest: format.read_le(head, 56, 8))
-    let base = pages.HistoryRef(seq: format.read_le(head, 64, 8), epoch: format.read_le(head, 72, 8), len: format.read_le(head, 80, 8), digest: format.read_le(head, 88, 8))
+    let newest = pages.HistoryRef(seq: format.read_le(head, 32, 8), epoch: format.read_le(head, 40,
+        8), len: format.read_le(head, 48, 8), digest: format.read_le(head, 56, 8))
+    let base = pages.HistoryRef(seq: format.read_le(head, 64, 8), epoch: format.read_le(head, 72,
+        8), len: format.read_le(head, 80, 8), digest: format.read_le(head, 88, 8))
     let floor = format.read_le(head, 96, 8)
-    if epoch == 0 || floor == 0 || floor > base.seq || base.seq > newest.seq || context.seq != newest.seq || format.read_le(raw, 48, 8) != epoch {
+    if epoch == 0 || floor == 0 || floor > base.seq || base.seq > newest.seq || context.seq !=
+        newest.seq || format.read_le(raw, 48, 8) != epoch {
         return Error(format.disk_fault("head", 72, Malformed))
     }
-    if !history_entry_range(newest, epoch) || !history_entry_range(base, epoch) || (newest.seq == base.seq && !history_ref_matches(newest, base)) {
+    if !history_entry_range(newest, epoch) || !history_entry_range(base, epoch) || (newest.seq ==
+        base.seq && !history_ref_matches(newest, base)) {
         return Error(format.disk_fault("head", 72, Malformed))
     }
     let mut schema_binding: Inline[u8, 32] =[0; 32]
@@ -318,7 +334,9 @@ pub fn history_decode_head_attach(raw: Bytes) -> Result[(HistoryCapture, Option[
     if (epoch == 1 && has_origin) || (epoch >= 2 && !has_origin) {
         return Error(format.disk_fault("head", config.end, Malformed))
     }
-    let captured = HistoryHead(authority_kind: raw[29], store: context.store, pair, activation: format.read_le(head, 24, 8), entry: newest, checkpoint: base, floor, binding: schema_binding, origin)
+    let captured = HistoryHead(authority_kind: raw[29], store: context.store, pair,
+        activation: format.read_le(head, 24, 8), entry: newest, checkpoint: base, floor,
+        binding: schema_binding, origin)
     Ok((HistoryCapture(head: captured, config: take meta), take attach))
 }
 
@@ -348,7 +366,8 @@ pub fn history_config_bytes(config: HistoryConfig) -> Result[Bytes, types.Failur
     let place = view config.place
     let endpoint = string.byte_len(place.endpoint)
     let name = string.byte_len(place.bucket)
-    if endpoint == 0 || endpoint > 2048 || name < 3 || name > 63 || string.byte_len(place.aws_region) > 64 || string.byte_len(place.prefix) > 1024 {
+    if endpoint == 0 || endpoint > 2048 || name < 3 || name > 63 || string.byte_len(
+        place.aws_region) > 64 || string.byte_len(place.prefix) > 1024 {
         return Error(Limit(Name))
     }
     let mut level_bytes = 0u64
@@ -368,7 +387,8 @@ pub fn history_config_bytes(config: HistoryConfig) -> Result[Bytes, types.Failur
         level_bytes += 3 + size
     }
     manifest.disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
-        let mut raw_bytes: Bytes = list.with_capacity(10 + endpoint + name + level_bytes + string.byte_len(place.aws_region) + string.byte_len(place.prefix))
+        let mut raw_bytes: Bytes = list.with_capacity(10 + endpoint + name + level_bytes +
+            string.byte_len(place.aws_region) + string.byte_len(place.prefix))
         list.push(mut raw_bytes, if place.style == Virtual {
             0u8
         } else {
@@ -391,14 +411,17 @@ pub fn history_config_bytes(config: HistoryConfig) -> Result[Bytes, types.Failur
     })
 }
 
-pub fn history_encode_base_head(mut raw_bytes: Bytes, head: HistoryHead, authority: Bytes) -> Result[(), types.Failure] {
+pub fn history_encode_base_head(mut raw_bytes: Bytes, head: HistoryHead, authority: Bytes) ->
+    Result[(), types.Failure] {
     let needed = 240 + list.len(authority) + format.BINDING_BYTES
     if list.capacity(raw_bytes) < needed {
-        return Error(Full(Allocation(Capacity(requested: needed, available: list.capacity(raw_bytes)))))
+        return Error(Full(Allocation(Capacity(requested: needed, available: list.capacity(
+            raw_bytes)))))
     }
     let ctx = format.DiskContext(store: head.store, role: 7, seq: head.entry.seq)
     list.clear(mut raw_bytes)
-    types.capacity(format.history_append_header(mut raw_bytes, ctx, head.pair.epoch, head.authority_kind))?
+    types.capacity(format.history_append_header(mut raw_bytes, ctx, head.pair.epoch,
+        head.authority_kind))?
     list.fill(mut raw_bytes, 16, 0u8)
     list.put_word_le(mut raw_bytes, head.pair.epoch)
     list.put_word_le(mut raw_bytes, head.pair.holder.hi)
@@ -417,15 +440,18 @@ pub fn history_encode_base_head(mut raw_bytes: Bytes, head: HistoryHead, authori
     types.capacity(format.history_seal(mut raw_bytes, ctx, at, 0x00D0))
 }
 
-pub fn history_encode_head(mut raw_bytes: Bytes, head: HistoryHead, authority: Bytes) -> Result[(), types.Failure] {
+pub fn history_encode_head(mut raw_bytes: Bytes, head: HistoryHead, authority: Bytes) -> Result[(),
+    types.Failure] {
     history_encode_base_head(mut raw_bytes, head, authority)?
     if let Some(o) = head.origin {
-        history_origin_append(mut raw_bytes, format.DiskContext(store: head.store, role: 7, seq: head.entry.seq), o)?
+        history_origin_append(mut raw_bytes, format.DiskContext(store: head.store, role: 7,
+            seq: head.entry.seq), o)?
     }
     Ok(())
 }
 
-pub fn object_history_config(take place: std.object.Bucket, take single_name: String) -> HistoryConfig {
+pub fn object_history_config(take place: std.object.Bucket, take single_name: String) ->
+    HistoryConfig {
     let mut names: List[String] = list.with_capacity(1)
     list.push(mut names, take single_name)
     HistoryConfig(place: take place, levels: take names)

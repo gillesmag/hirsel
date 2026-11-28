@@ -81,8 +81,10 @@ pub fn protect_rtp(mut s: Session, mut buf: Bytes) -> Result[u64, SrtpError] {
     seal_rtp(mut s.senders, mut s.extra, s.cm, header, mut buf)
 }
 
-fn seal_rtp(mut senders: Map[u32, Option[SendStream]], mut scratch: Bytes, cm: bool, header: Header, mut buf: Bytes) -> Result[u64, SrtpError] {
-    let outcome = option.unwrap(map.update(mut senders, header.ssrc, scoped fn(mut slot: Option[SendStream]) -> Result[u64, SrtpError] {
+fn seal_rtp(mut senders: Map[u32, Option[SendStream]], mut scratch: Bytes, cm: bool, header: Header,
+    mut buf: Bytes) -> Result[u64, SrtpError] {
+    let outcome = option.unwrap(map.update(mut senders, header.ssrc, scoped fn(mut slot: Option[
+        SendStream]) -> Result[u64, SrtpError] {
         if let Some(mut stream) = slot {
             let index = send_index(stream, header.seq)?
             if cm {
@@ -94,7 +96,8 @@ fn seal_rtp(mut senders: Map[u32, Option[SendStream]], mut scratch: Bytes, cm: b
             } else {
                 0
             })
-            let _ = packet.seal(mut stream.rtp, index, mut buf, 0, header.end, extra) ?=> |take e| sealed_error(e)
+            let _ = packet.seal(mut stream.rtp, index, mut buf, 0, header.end,
+                extra) ?=> |take e| sealed_error(e)
             stream.reference = Some(index)
             stream.sent_rtp = true
             Ok(list.len(buf))
@@ -105,7 +108,8 @@ fn seal_rtp(mut senders: Map[u32, Option[SendStream]], mut scratch: Bytes, cm: b
     outcome
 }
 
-pub fn protect_rtp_into(mut s: Session, header: Bytes, src: Bytes, from: u64, mut dst: Bytes) -> Result[u64, SrtpError] {
+pub fn protect_rtp_into(mut s: Session, header: Bytes, src: Bytes, from: u64, mut dst: Bytes) ->
+    Result[u64, SrtpError] {
     let length = list.len(header)
     let h = rtp_header(header, length)?
     if h.end != length || from > list.len(src) {
@@ -117,10 +121,12 @@ pub fn protect_rtp_into(mut s: Session, header: Bytes, src: Bytes, from: u64, mu
     seal_rtp_into(mut s.senders, mut s.extra, s.cm, h, header, src, from, mut dst)
 }
 
-fn seal_rtp_into(mut senders: Map[u32, Option[SendStream]], mut scratch: Bytes, cm: bool, h: Header, header: Bytes, src: Bytes, from: u64, mut dst: Bytes) -> Result[u64, SrtpError] {
+fn seal_rtp_into(mut senders: Map[u32, Option[SendStream]], mut scratch: Bytes, cm: bool, h: Header,
+    header: Bytes, src: Bytes, from: u64, mut dst: Bytes) -> Result[u64, SrtpError] {
     let start = list.len(dst)
     let length = h.end
-    let outcome = option.unwrap(map.update(mut senders, h.ssrc, scoped fn(mut slot: Option[SendStream]) -> Result[u64, SrtpError] {
+    let outcome = option.unwrap(map.update(mut senders, h.ssrc, scoped fn(mut slot: Option[
+        SendStream]) -> Result[u64, SrtpError] {
         if let Some(mut stream) = slot {
             let index = send_index(stream, h.seq)?
             if cm {
@@ -170,9 +176,11 @@ fn rtcp_aad(mut scratch: Bytes, buf: Bytes, cm: bool, trailer: u32) -> (u64, u64
     (8, 12)
 }
 
-fn seal_rtcp(mut senders: Map[u32, Option[SendStream]], mut scratch: Bytes, cm: bool, ssrc: u32, mut buf: Bytes) -> Result[u64, SrtpError] {
+fn seal_rtcp(mut senders: Map[u32, Option[SendStream]], mut scratch: Bytes, cm: bool, ssrc: u32,
+    mut buf: Bytes) -> Result[u64, SrtpError] {
     let length = list.len(buf)
-    let outcome = option.unwrap(map.update(mut senders, ssrc, scoped fn(mut slot: Option[SendStream]) -> Result[u64, SrtpError] {
+    let outcome = option.unwrap(map.update(mut senders, ssrc, scoped fn(mut slot: Option[
+        SendStream]) -> Result[u64, SrtpError] {
         if let Some(mut stream) = slot {
             let index = stream.next_rtcp
             if index >= RTCP_LIMIT {
@@ -181,7 +189,8 @@ fn seal_rtcp(mut senders: Map[u32, Option[SendStream]], mut scratch: Bytes, cm: 
             let trailer: u32 = int.narrow(index | RTCP_LIMIT)
             let (aad_at, extra_len) = rtcp_aad(mut scratch, buf, cm, trailer)
             let extra = list.slice(scratch, 0, extra_len)
-            let _ = packet.seal(mut stream.rtcp, index, mut buf, aad_at, 8, extra) ?=> |take e| sealed_error(e)
+            let _ = packet.seal(mut stream.rtcp, index, mut buf, aad_at, 8,
+                extra) ?=> |take e| sealed_error(e)
             list.put_word_be(mut buf, trailer)
             if cm {
                 list.copy_within(mut buf, length, length + 4, 10)
@@ -220,7 +229,8 @@ pub fn unprotect_rtp(mut s: Session, mut buf: Bytes) -> Result[Opened, SrtpError
         } else {
             0
         })
-        let _ = packet.open(s.rtp, int.widen(header.ssrc), index, mut buf, 0, header.end, extra) ?=> |take e| opened_error(e)
+        let _ = packet.open(s.rtp, int.widen(header.ssrc), index, mut buf, 0, header.end,
+            extra) ?=> |take e| opened_error(e)
     }
     let _ = std.replay.mark(mut stream.rtp.receipts, index)
     commit_receive(mut s, header.ssrc, live, take stream)?

@@ -60,7 +60,8 @@ fn steer_client(take plan: SteerEnd) -> SteerClient waits {
     let SteerEnd(clock, socket: take given, index) = take plan
     let mut socket = take given
     let mut e = result.unwrap(quic.endpoint(provide.random(40 + index), endpoint_config(), None))
-    let _ = result.unwrap(quic.connect(mut e, 0, SIM_SERVER, "server", cert_pin(old_digest()), None, steer_transport()))
+    let _ = result.unwrap(quic.connect(mut e, 0, SIM_SERVER, "server", cert_pin(old_digest()), None,
+        steer_transport()))
     let mut data = pattern(STEER_BYTES, 30 + index)
     data[0] = int.narrow(index)
     let mut stream: Option[(quic.ConnectionHandle, quic.StreamId)] = None
@@ -76,7 +77,8 @@ fn steer_client(take plan: SteerEnd) -> SteerClient waits {
         }
         if let Some((c, id)) = stream {
             if written < STEER_BYTES {
-                written += result.unwrap(quic.write(mut e, c, id, list.slice(data, written, STEER_BYTES), false))
+                written += result.unwrap(quic.write(mut e, c, id, list.slice(data, written,
+                    STEER_BYTES), false))
             } else if !fin_sent {
                 let _ = result.unwrap(quic.write(mut e, c, id, b"", true))
                 fin_sent = true
@@ -123,7 +125,8 @@ fn steer_client(take plan: SteerEnd) -> SteerClient waits {
 fn steer_server(take plan: SteerEnd) -> SteerServer waits {
     let SteerEnd(clock, socket: take given, index: member) = take plan
     let mut socket = take given
-    let mut e = result.unwrap(quic.endpoint(provide.random(17 + member), steer_config(member), Some((p256_identity(false), steer_transport()))))
+    let mut e = result.unwrap(quic.endpoint(provide.random(17 + member), steer_config(member), Some(
+        (p256_identity(false), steer_transport()))))
     let mut echoes: List[Echo] = list.new()
     let mut trace = SteerServer(member: member, served: list.new(), unknown: 0, moved: 0)
     let mut events: List[quic.Event] = list.new()
@@ -144,7 +147,8 @@ fn steer_server(take plan: SteerEnd) -> SteerServer waits {
             echoes[i].got_fin = echoes[i].got_fin || fin
             if list.len(echoes[i].pending) > 0 {
                 if let Ok(n) = quic.write(mut e, c, s, echoes[i].pending, false) {
-                    echoes[i].pending = clone(list.slice(echoes[i].pending, n, list.len(echoes[i].pending)))
+                    echoes[i].pending = clone(list.slice(echoes[i].pending, n, list.len(
+                        echoes[i].pending)))
                 }
             }
             if echoes[i].got_fin && list.len(echoes[i].pending) == 0 && !echoes[i].fin_sent {
@@ -171,7 +175,8 @@ fn steer_server(take plan: SteerEnd) -> SteerServer waits {
         }
         for event in events {
             if let Opened(c, s) = event {
-                list.push(mut echoes, Echo(c: c, s: s, pending: list.new(), named: false, got_fin: false, fin_sent: false, peer: None, moved: false))
+                list.push(mut echoes, Echo(c: c, s: s, pending: list.new(), named: false,
+                    got_fin: false, fin_sent: false, peer: None, moved: false))
             }
         }
         list.clear(mut events)
@@ -203,22 +208,26 @@ fn steer_reaches_owner(tasks: Tasks) -> Result[(), ()] waits {
     config.rebind = 20000
     let (vnet, take port) = provide.net(bytes 1048576)
     let (take world, clock) = std.sim.world.new(1, 0, 0)
-    let sim = std.sim.udp.Server(config, plan: std.sim.world.plan_from(script, 0), world: take world, clock, tasks, port: take port, captures: list.new())
+    let sim = std.sim.udp.Server(config, plan: std.sim.world.plan_from(script, 0),
+        world: take world, clock, tasks, port: take port, captures: list.new())
     let served = task.spawn(tasks, bytes 8388608, take sim, std.sim.udp.serve)
     let mut members: List[UdpSocket] = list.with_capacity(int.widen(STEER_MEMBERS))
-    let _ = result.unwrap(host.udp_bind_group(vnet, SIM_SERVER, SIM_SOCKET, STEER_MEMBERS, Quic, mut members))
+    let _ = result.unwrap(host.udp_bind_group(vnet, SIM_SERVER, SIM_SOCKET, STEER_MEMBERS, Quic,
+        mut members))
     let mut server_tasks: List[Task[SteerServer]] = list.new()
     let mut member: u64 = int.widen(STEER_MEMBERS)
     while member > 0 {
         member -= 1
         if let Some(take socket) = list.pop(mut members) {
-            list.push(mut server_tasks, task.spawn(tasks, bytes 4194304, SteerEnd(clock, socket: take socket, index: member), steer_server))
+            list.push(mut server_tasks, task.spawn(tasks, bytes 4194304, SteerEnd(clock,
+                socket: take socket, index: member), steer_server))
         }
     }
     let mut client_tasks: List[Task[SteerClient]] = list.new()
     for index in 0u64 .. STEER_CLIENTS {
         let socket = result.unwrap(host.udp_open(vnet, false, SIM_SOCKET))
-        list.push(mut client_tasks, task.spawn(tasks, bytes 4194304, SteerEnd(clock, socket: take socket, index: index), steer_client))
+        list.push(mut client_tasks, task.spawn(tasks, bytes 4194304, SteerEnd(clock,
+            socket: take socket, index: index), steer_client))
     }
     let mut clients: List[SteerClient] = list.new()
     while let Some(take t) = list.pop(mut client_tasks) {

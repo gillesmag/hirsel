@@ -93,7 +93,8 @@ const REST: u8 = 7
 /// A spec whose root command is the program `name`, described by `about`.
 pub fn spec(name: String, about: String) -> Spec {
     let mut commands: List[Command] = list.new()
-    list.push(mut commands, Command(parent: 0, name: checked_word(name, "a program name"), about: string.from(about), subs: 0))
+    list.push(mut commands, Command(parent: 0, name: checked_word(name, "a program name"),
+        about: string.from(about), subs: 0))
     Spec(version: None, commands: take commands, slots: list.new())
 }
 
@@ -117,17 +118,20 @@ pub fn sub(mut s: Spec, at: Cmd, name: String, about: String) -> Cmd {
         }
     }
     s.commands[at.at].subs += 1
-    list.push(mut s.commands, Command(parent: at.at, name: take named, about: string.from(about), subs: 0))
+    list.push(mut s.commands, Command(parent: at.at, name: take named, about: string.from(about),
+        subs: 0))
     Cmd(at: list.len(s.commands) - 1)
 }
 
 /// Declares the switch `--long` (and `-short`) of `at`.
-pub fn switch(mut s: Spec, at: Cmd, long: String, short: Option[char], help_text: String) -> Switch {
+pub fn switch(mut s: Spec, at: Cmd, long: String, short: Option[char], help_text: String) ->
+    Switch {
     Switch(slot: flag(mut s, at, SWITCH, long, short, "", help_text, list.new(), false))
 }
 
 /// Declares the switch `--long` with its negation `--no-long`; the later of the two decides.
-pub fn negatable(mut s: Spec, at: Cmd, long: String, short: Option[char], help_text: String) -> Switch {
+pub fn negatable(mut s: Spec, at: Cmd, long: String, short: Option[char], help_text: String) ->
+    Switch {
     Switch(slot: flag(mut s, at, SWITCH, long, short, "", help_text, list.new(), true))
 }
 
@@ -137,17 +141,20 @@ pub fn count(mut s: Spec, at: Cmd, long: String, short: Option[char], help_text:
 }
 
 /// Declares the flag `--long <value_name>` taking one text value.
-pub fn value(mut s: Spec, at: Cmd, long: String, short: Option[char], value_name: String, help_text: String) -> Value {
+pub fn value(mut s: Spec, at: Cmd, long: String, short: Option[char], value_name: String,
+    help_text: String) -> Value {
     Value(slot: flag(mut s, at, VALUE, long, short, value_name, help_text, list.new(), false))
 }
 
 /// Declares the flag `--long <value_name>` taking one signed 64-bit integer.
-pub fn integer(mut s: Spec, at: Cmd, long: String, short: Option[char], value_name: String, help_text: String) -> Int {
+pub fn integer(mut s: Spec, at: Cmd, long: String, short: Option[char], value_name: String,
+    help_text: String) -> Int {
     Int(slot: flag(mut s, at, INT, long, short, value_name, help_text, list.new(), false))
 }
 
 /// Declares the flag `--long <value_name>` taking one of `choices`.
-pub fn choice(mut s: Spec, at: Cmd, long: String, short: Option[char], value_name: String, choices: List[String], help_text: String) -> Choice {
+pub fn choice(mut s: Spec, at: Cmd, long: String, short: Option[char], value_name: String,
+    choices: List[String], help_text: String) -> Choice {
     if list.len(choices) == 0 {
         fail("a choice flag needs at least one choice")
     }
@@ -167,7 +174,8 @@ pub fn choice(mut s: Spec, at: Cmd, long: String, short: Option[char], value_nam
 }
 
 /// Declares the flag `--long <value_name>`, which may be given many times.
-pub fn many(mut s: Spec, at: Cmd, long: String, short: Option[char], value_name: String, help_text: String) -> Many {
+pub fn many(mut s: Spec, at: Cmd, long: String, short: Option[char], value_name: String,
+    help_text: String) -> Many {
     Many(slot: flag(mut s, at, MANY, long, short, value_name, help_text, list.new(), false))
 }
 
@@ -239,7 +247,8 @@ pub fn global(mut s: Spec) {
     }
     let cmd = s.slots[at].cmd
     for j in 0 .. list.len(s.slots) {
-        if j != at && s.slots[j].kind < ARG && s.slots[j].cmd != cmd && below(s, s.slots[j].cmd, cmd) && clashes(s.slots[j], s.slots[at]) {
+        if j != at && s.slots[j].kind < ARG && s.slots[j].cmd != cmd && below(s, s.slots[j].cmd,
+            cmd) && clashes(s.slots[j], s.slots[at]) {
             fail("a global flag's name is declared again on a subcommand")
         }
     }
@@ -287,7 +296,8 @@ fn checked_word(name: String, what: String) -> String {
 }
 
 fn word_byte(c: u8) -> bool {
-    (c >= b'a' && c <= b'z') || (c >= b'A' && c <= b'Z') || (c >= b'0' && c <= b'9') || c == b'_' || c == b'-'
+    (c >= b'a' && c <= b'z') || (c >= b'A' && c <= b'Z') || (c >= b'0' && c <= b'9') || c == b'_' ||
+        c == b'-'
 }
 
 // Whether `cmd` is `top` or below it.
@@ -330,7 +340,8 @@ fn clashes(a: Slot, b: Slot) -> bool {
     }
 }
 
-fn flag(mut s: Spec, at: Cmd, kind: u8, long: String, short: Option[char], value_name: String, help_text: String, take choices: List[String], negates: bool) -> u64 {
+fn flag(mut s: Spec, at: Cmd, kind: u8, long: String, short: Option[char], value_name: String,
+    help_text: String, take choices: List[String], negates: bool) -> u64 {
     command(s, at)
     let name = checked_word(long, "a long flag name")
     if name == "help" || name == "version" {
@@ -350,12 +361,15 @@ fn flag(mut s: Spec, at: Cmd, kind: u8, long: String, short: Option[char], value
     if kind != SWITCH && kind != COUNT {
         let _ = checked_word(value_name, "a value name")
     }
-    let made = Slot(cmd: at.at, kind, long: take name, short, value_name: string.from(value_name), help: string.from(help_text), choices: take choices, env: None, fallback: None, negatable: negates, required: false, global: false)
+    let made = Slot(cmd: at.at, kind, long: take name, short, value_name: string.from(value_name),
+        help: string.from(help_text), choices: take choices, env: None, fallback: None,
+        negatable: negates, required: false, global: false)
     if negates && string.starts_with(made.long, "no-") {
         fail("a negatable flag's name starts with no-")
     }
     for other in s.slots {
-        if other.kind < ARG && clashes(other, made) && (other.cmd == at.at || (other.global && below(s, at.at, other.cmd))) {
+        if other.kind < ARG && clashes(other, made) && (other.cmd == at.at || (other.global &&
+            below(s, at.at, other.cmd))) {
             fail("a flag name is declared twice")
         }
     }
@@ -363,7 +377,8 @@ fn flag(mut s: Spec, at: Cmd, kind: u8, long: String, short: Option[char], value
     list.len(s.slots) - 1
 }
 
-fn positional(mut s: Spec, at: Cmd, kind: u8, name: String, help_text: String, required: bool) -> u64 {
+fn positional(mut s: Spec, at: Cmd, kind: u8, name: String, help_text: String, required: bool) ->
+    u64 {
     command(s, at)
     let named = checked_word(name, "a positional name")
     for other in s.slots {
@@ -376,6 +391,8 @@ fn positional(mut s: Spec, at: Cmd, kind: u8, name: String, help_text: String, r
             }
         }
     }
-    list.push(mut s.slots, Slot(cmd: at.at, kind, long: take named, short: None, value_name: string.new(), help: string.from(help_text), choices: list.new(), env: None, fallback: None, negatable: false, required, global: false))
+    list.push(mut s.slots, Slot(cmd: at.at, kind, long: take named, short: None,
+        value_name: string.new(), help: string.from(help_text), choices: list.new(), env: None,
+        fallback: None, negatable: false, required, global: false))
     list.len(s.slots) - 1
 }

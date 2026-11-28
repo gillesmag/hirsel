@@ -35,7 +35,8 @@ fn granted_open_commit(take input: GrantedOpen) -> Result[(), Error] waits {
     let open_charge = before - writer_law_room()
     // The ready channel is refunded. The creator keeps one aligned block.
     let group: u64 = int.widen(input.options.group_bytes)
-    let worker = option.unwrap(charge.task(bytes[Result[(), types.Failure]], journal.JOURNAL_WORKER_SLACK)) + journal.group_storage(group)
+    let worker = option.unwrap(charge.task(bytes[Result[(), types.Failure]],
+        journal.JOURNAL_WORKER_SLACK)) + journal.group_storage(group)
     let creation = option.unwrap(charge.seq(bytes[u8], 4096))
     let fixed = open_charge - worker - creation - (journal_channel_bytes() - journal_ready_bytes())
     if fixed != GENESIS_WRITER_STATE || fixed != writer_state_bytes() {
@@ -105,7 +106,8 @@ fn check_directory_sizing_boundary(o: Overrides) {
 //            = 33,749,692, above the write peak of 2 × 16,777,296
 //   total: 101,955,028
 @test
-fn directory_grant_covers_journal_worker(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn directory_grant_covers_journal_worker(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     if journal_channel_bytes() != 640 {
         fail("§1.1: the six Directory channels cost 640 bytes")
     }
@@ -134,7 +136,8 @@ fn directory_grant_covers_journal_worker(d: Dir, c: Clock, r: Random, tasks: Tas
     let options = planned_options(place)
     let total = planned_bytes(place)
     let plan = writer_plan(Directory, options) ?=> |_| Missing("writer plan")
-    if total != need || writer_bytes(plan) != need || options.group_bytes != 67108864u32 || options.resident_limit != 1048576 {
+    if total != need || writer_bytes(plan) != need || options.group_bytes != 67108864u32 ||
+        options.resident_limit != 1048576 {
         fail("§1.1: the Directory peak at its exact share")
     }
     let input = GrantedOpen(tasks, d: disk_test_directory(d), c, r, options: take options)
@@ -158,7 +161,8 @@ fn directory_grant_covers_journal_worker(d: Dir, c: Clock, r: Random, tasks: Tas
 // 33,749,692, wins there; directory_grant_covers_journal_worker keeps the
 // default figure).
 @test
-fn small_directory_place_need(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn small_directory_place_need(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let mut o = group_override(65536)
     o.pack_bytes = Some(65536)
     o.resident_limit = Some(history.MIB)
@@ -200,9 +204,11 @@ type GrantedBucketOpen: send {
 }
 
 fn granted_bucket_cut(take input: GrantedBucketOpen) -> Result[(), Error] waits {
-    let client = bucket_endpoint_client(input.endpoint, input.network, input.c, input.tasks, "s3.test", 2151, true, 1)?
+    let client = bucket_endpoint_client(input.endpoint, input.network, input.c, input.tasks,
+        "s3.test", 2151, true, 1)?
     let authority = object_authority(take client, "bucket", BUCKET_LAW_OP_MS)
-    let mut db = open_authority(input.tasks, take authority, input.c, input.r, input.options) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut db = open_authority(input.tasks, take authority, input.c, input.r,
+        input.options) ?=> |Refusal(error: take problem, ..)| take problem
     bucket_law_commit(mut db, 7)?
     bucket_law_checkpoint(mut db)?
     close(take db)
@@ -256,14 +262,16 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     }
     let service = view refused.parts[n - 2]
     let starter = view refused.parts[n - 1]
-    if service.0 != "follower_service" || service.1 != follower_service_bytes() || starter.0 != "follower_starter" || starter.1 != follower_starter_bytes() {
+    if service.0 != "follower_service" || service.1 != follower_service_bytes() || starter.0 !=
+        "follower_starter" || starter.1 != follower_starter_bytes() {
         fail("§1.1: the Bucket shortage must itemize both capture terms")
     }
     if writer_bytes(writer) != writer_need {
         fail("§1.1: the Bucket writer plan at its exact grant")
     }
     let sim = bucket_law_sim(tasks, c, 2151, None, list.new())
-    let input = GrantedBucketOpen(endpoint: clone(sim.endpoint), network: sim.network, c: sim.time, r, tasks, options: planned_options(place))
+    let input = GrantedBucketOpen(endpoint: clone(sim.endpoint), network: sim.network, c: sim.time,
+        r, tasks, options: planned_options(place))
     let running = task.spawn(tasks, bytes writer_need, take input, granted_bucket_cut)
     let opened = task.join(take running)
     let _ = bucket_law_finish(take sim)
@@ -306,7 +314,8 @@ fn small_bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result
         fail("§11.1 AP4a: the small Bucket shortage must name the whole place grant")
     }
     let sim = bucket_law_sim(tasks, c, 2151, None, list.new())
-    let input = GrantedBucketOpen(endpoint: clone(sim.endpoint), network: sim.network, c: sim.time, r, tasks, options: planned_options(place))
+    let input = GrantedBucketOpen(endpoint: clone(sim.endpoint), network: sim.network, c: sim.time,
+        r, tasks, options: planned_options(place))
     let running = task.spawn(tasks, bytes writer_need, take input, granted_bucket_cut)
     let opened = task.join(take running)
     let _ = bucket_law_finish(take sim)
@@ -323,7 +332,8 @@ fn staged_row_layout_charge() -> Result[(), Error] {
         return Error(Missing("staged row logical size changed"))
     }
     let mut ops = pages.empty_ops()
-    pages.push_data_row(mut ops.rows, format.DataOp(key: list.new(), value: None, trim: None, prior: None))
+    pages.push_data_row(mut ops.rows, format.DataOp(key: list.new(), value: None, trim: None,
+        prior: None))
     let staged = pages.Staged(ops: take ops, stream_ops: pages.empty_ops(), call: None)
     let before = writer_law_room()
     let frozen = arc.new(take staged)

@@ -1,8 +1,10 @@
-pub fn check_list_pack(d: Dir, id: types.StoreKey, seq: u64, next_stamp: u64, offsets: List[u64]) -> Result[pages.PagePack, types.Failure] waits {
+pub fn check_list_pack(d: Dir, id: types.StoreKey, seq: u64, next_stamp: u64, offsets: List[u64]) ->
+    Result[pages.PagePack, types.Failure] waits {
     let path = types.capacity(manifest.disk_path("p-", seq, ""))?
     let opened = manifest.disk_io(host.open(d, path, Read))?
     let mut input = journal_input(take opened, false)?
-    let header = manifest.disk_read_header(path, manifest.journal_prefix(mut input, path, 0, 72)?, 3, Some(seq), Some(id))?
+    let header = manifest.disk_read_header(path, manifest.journal_prefix(mut input, path, 0, 72)?,
+        3, Some(seq), Some(id))?
     let mut reached = manifest.disk_allocation(scoped fn() -> Result[List[u64], types.Failure] {
         Ok(clone(offsets))
     })?
@@ -15,7 +17,8 @@ pub fn check_list_pack(d: Dir, id: types.StoreKey, seq: u64, next_stamp: u64, of
     let mut checked_pack = manifest.pack_scan(2, next_stamp)
     while at < format.journal_input_size(input) {
         let mut spent = 0u64
-        let frame = manifest.read_pack_frame(mut input, path, header.context, mut checked_pack, at, false, mut spent)?
+        let frame = manifest.read_pack_frame(mut input, path, header.context, mut checked_pack, at,
+            false, mut spent)?
         let end = at + 16 + frame.size
         if frame.stamp != None && slot_order < list.len(reached) && reached[slot_order] == at {
             slot_order += 1
@@ -31,7 +34,8 @@ pub fn check_list_pack(d: Dir, id: types.StoreKey, seq: u64, next_stamp: u64, of
     }
     let handle = format.take_journal_file(take input)
     manifest.disk_io(host.close(take handle))?
-    Ok(pages.PagePack(foreign: None, class: 2, frames: int.truncate(checked_pack.frames), live: live_bytes, payload_bytes: checked_pack.payload_bytes, index: 0))
+    Ok(pages.PagePack(foreign: None, class: 2, frames: int.truncate(checked_pack.frames),
+        live: live_bytes, payload_bytes: checked_pack.payload_bytes, index: 0))
 }
 
 type SegmentSpan: send {
@@ -46,17 +50,20 @@ pub type DiskRemovals: send {
     name: String
 }
 
-pub fn removal_spans(first: u64, end: u64, lease: Option[(u64, u64)]) -> (SegmentSpan, SegmentSpan) {
+pub fn removal_spans(first: u64, end: u64, lease: Option[(u64, u64)]) -> (SegmentSpan,
+    SegmentSpan) {
     if let Some((from, through)) = lease {
         if from < end && through >= first {
-            return (SegmentSpan(first: first, end: order.max(first, from)), SegmentSpan(first: order.min(end, int.saturating_add(through, 1)), end: end))
+            return (SegmentSpan(first: first, end: order.max(first, from)), SegmentSpan(
+                first: order.min(end, int.saturating_add(through, 1)), end: end))
         }
     }
     (SegmentSpan(first: first, end: end), SegmentSpan(first: end, end: end))
 }
 
 pub fn remove_cut_files(d: Dir, take plan: DiskRemovals) -> Result[(), types.Failure] waits {
-    let DiskRemovals(packs: take packs, before: before, after: after, name: take scratch) = take plan
+    let DiskRemovals(packs: take packs, before: before, after: after, name: take scratch) =
+        take plan
     let mut name = take scratch
     for seq in packs {
         manifest.remove_numbered(d, "p-", seq, false, mut name)?
@@ -72,7 +79,8 @@ pub fn remove_cut_files(d: Dir, take plan: DiskRemovals) -> Result[(), types.Fai
 
 // END damage loses the detection boundary, never the journal's valid prefix.
 // A valid unknown MUST kind is a newer format and still refuses the open.
-pub fn disk_read_end(file: String, id: types.StoreKey, seq: u64, raw: Bytes) -> Result[u64, types.Failure] {
+pub fn disk_read_end(file: String, id: types.StoreKey, seq: u64, raw: Bytes) -> Result[u64,
+    types.Failure] {
     let header = manifest.disk_read_header(file, raw, 4, Some(seq), Some(id))?
     let mut at = 72u64
     let mut room = 0u64
@@ -189,7 +197,8 @@ pub fn journal_account(replay: pager.JournalReplay) -> Result[u64, types.Failure
     })
 }
 
-pub fn journal_following(d: Dir, id: types.StoreKey, seq: u64, flush: Option[Clock]) -> Result[Option[format.DiskHeader], types.Failure] waits {
+pub fn journal_following(d: Dir, id: types.StoreKey, seq: u64, flush: Option[Clock]) -> Result[
+    Option[format.DiskHeader], types.Failure] waits {
     let Some(next_seq) = int.checked_add(seq, 1) else {
         return Ok(None)
     }
@@ -223,7 +232,8 @@ pub const JOURNAL_CHUNK_BYTES: u64 = 65536
 // decided acked with its batch seq, a stall head-poll ask, an unhold settle
 // ask (settle_id, through_seq, next_seq), a fenced verdict (epoch, ok_through,
 // missing_evidence), or the incarnation's latch.
-pub type SlotAck: cross = SlotGranted(u64, u64) | SlotAcked(u64, u64) | SlotPollHead | SlotSettle(u64, u64, u64) | SlotFenced(u64, u64, bool) | SlotLatched(status.StreamLatch)
+pub type SlotAck: cross = SlotGranted(u64, u64) | SlotAcked(u64, u64) | SlotPollHead | SlotSettle(
+    u64, u64, u64) | SlotFenced(u64, u64, bool) | SlotLatched(status.StreamLatch)
 
 pub type ObjectExportFetch: send {
     key: String,
@@ -232,11 +242,13 @@ pub type ObjectExportFetch: send {
     reply: Sender[Result[Bytes, types.Failure]]
 }
 
-pub fn apply_log_append(mut tree: pages.PageTree, key: Bytes, value: Bytes, shared: Option[View[Arc[Bytes]]], first: u64, mut ids: u64) -> Result[(), types.Failure] {
+pub fn apply_log_append(mut tree: pages.PageTree, key: Bytes, value: Bytes, shared: Option[View[Arc[
+    Bytes]]], first: u64, mut ids: u64) -> Result[(), types.Failure] {
     let collection = list.slice(key, 0, 4)
     let suffix = list.slice(key, 4, list.len(key))
     let inline = tree.inline
-    pages.page_result(std.page.edit_collection(mut tree.root, collection, first, mut ids, scoped fn(mut root: Arc[std.page.Page], mut stamps: u64) -> Result[(), std.page.Error] {
+    pages.page_result(std.page.edit_collection(mut tree.root, collection, first, mut ids, scoped fn(
+        mut root: Arc[std.page.Page], mut stamps: u64) -> Result[(), std.page.Error] {
         std.page.append_row(mut root, suffix, value, shared, inline, first, mut stamps)
     }))
 }

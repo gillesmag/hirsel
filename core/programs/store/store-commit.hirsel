@@ -15,8 +15,10 @@ fn candidate_for_admission[R, A](mut db: Db, i: u64, mut draft: Ran[R, A]) -> Re
         return Ok(())
     }
     let mut plan = take inline_plan
-    failure_result_from_rep(types.capacity(txn.reserve_inline_tree(mut roots.collections, mut plan.data)))?
-    failure_result_from_rep(types.capacity(txn.reserve_inline_tree(mut roots.streams, mut plan.streams)))?
+    failure_result_from_rep(types.capacity(txn.reserve_inline_tree(mut roots.collections,
+        mut plan.data)))?
+    failure_result_from_rep(types.capacity(txn.reserve_inline_tree(mut roots.streams,
+        mut plan.streams)))?
     txn.install_inline_tree(mut roots.collections, mut plan.data, draft.edits, draft.order)
     txn.install_inline_tree(mut roots.streams, mut plan.streams, draft.replies, InOrder)
     draft.roots = Some(take roots)
@@ -24,18 +26,22 @@ fn candidate_for_admission[R, A](mut db: Db, i: u64, mut draft: Ran[R, A]) -> Re
 }
 
 fn reserve_head_plan(mut db: Db, i: u64, mut plan: txn.InlineDraft) -> Result[(), Capacity] {
-    pages.edit_head_collection(mut db.holders, i, scoped fn(mut tree: pages.PageTree) -> Result[(), Capacity] {
+    pages.edit_head_collection(mut db.holders, i, scoped fn(mut tree: pages.PageTree) -> Result[(),
+        Capacity] {
         txn.reserve_inline_tree(mut tree, mut plan.data)
     })?
-    pages.edit_head_streams(mut db.holders, i, scoped fn(mut tree: pages.PageTree) -> Result[(), Capacity] {
+    pages.edit_head_streams(mut db.holders, i, scoped fn(mut tree: pages.PageTree) -> Result[(),
+        Capacity] {
         txn.reserve_inline_tree(mut tree, mut plan.streams)
     })
 }
 
-fn prepare_run_commit[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[AdmittedDraft[R, A], Error] {
+fn prepare_run_commit[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[AdmittedDraft[R, A],
+    Error] {
     if over_bound(db, ran) {
         let needed = ran.live
-        let available = txn.available_resident(db.accounting, txn.draft_credit(db.call_streams.keyed_credit, ran.keyed))
+        let available = txn.available_resident(db.accounting, txn.draft_credit(
+            db.call_streams.keyed_credit, ran.keyed))
         return Ok(OverLimit(take ran, Resident(Capacity(requested: needed, available: available))))
     }
     let mut draft = take ran
@@ -55,12 +61,15 @@ fn prepare_run_commit[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[A
         return Ok(OverLimit(take draft, Allocation(problem)))
     }
     if let Some(roots) = draft.roots {
-        let extra = int.saturating_sub(manifest.keyed_root_record_bytes(roots.keyed), manifest.keyed_root_record_bytes(pages.holder_heads(db.holders)[i].roots.keyed))
+        let extra = int.saturating_sub(manifest.keyed_root_record_bytes(roots.keyed),
+            manifest.keyed_root_record_bytes(pages.holder_heads(db.holders)[i].roots.keyed))
         check_manifest_addition(db, extra)?
     }
     if let Some(_) = draft.tiered {
         let total = match draft.roots {
-            Some(roots) => failure_result_from_rep(txn.settled_tiered_bytes(db.accounting.tiered, retaining(db), pages.holder_heads(db.holders)[i].roots.collections, roots.collections, draft.edits)),
+            Some(roots) => failure_result_from_rep(txn.settled_tiered_bytes(db.accounting.tiered,
+                retaining(db), pages.holder_heads(db.holders)[i].roots.collections,
+                roots.collections, draft.edits)),
             None => Ok(db.accounting.tiered),
         }
         match total {
@@ -78,7 +87,8 @@ fn prepare_run_commit[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[A
         let Some(roots) = view draft.roots else {
             fail("store: prepared draft has no roots")
         }
-        failure_result_from_rep(types.capacity(prepare_publication(db, i, pages.holder_heads(db.holders)[i].head + 1, roots, pages.holder_next_node(db.holders))))
+        failure_result_from_rep(types.capacity(prepare_publication(db, i, pages.holder_heads(
+            db.holders)[i].head + 1, roots, pages.holder_next_node(db.holders))))
     })
     let publication = match take drafted_publication {
         Ok(take plan) => take plan,
@@ -108,7 +118,8 @@ fn reserve_tiered_freed[R, A](mut db: Db, ran: Ran[R, A]) -> Option[StoreCapacit
     }
 }
 
-fn commit_prepared[R, A](mut db: Db, i: u64, take ran: Ran[R, A], take publication: Publication) -> (Outcome[R, A], Option[format.DraftFrame]) {
+fn commit_prepared[R, A](mut db: Db, i: u64, take ran: Ran[R, A], take publication: Publication) ->
+    (Outcome[R, A], Option[format.DraftFrame]) {
     db.call_streams.keyed_credit = txn.draft_credit(db.call_streams.keyed_credit, ran.keyed)
     if i == 0u64 {
         for reply_slot in 0u64 .. pages.data_row_count(ran.replies) {
@@ -116,7 +127,8 @@ fn commit_prepared[R, A](mut db: Db, i: u64, take ran: Ran[R, A], take publicati
             if map.contains(db.call_streams.admits, drafted_reply.key) {
                 let settled = match drafted_reply.value {
                     None => true,
-                    Some(raw) => result.unwrap(txn.stream_state(format.staged_bytes(raw))).state == 2u8,
+                    Some(raw) => result.unwrap(txn.stream_state(format.staged_bytes(raw))).state ==
+                        2u8,
                 }
                 if settled {
                     let _ = map.remove(mut db.call_streams.admits, drafted_reply.key)
@@ -134,7 +146,9 @@ fn commit_prepared[R, A](mut db: Db, i: u64, take ran: Ran[R, A], take publicati
             txn.install_inline_tree(mut tree, mut plan.streams, ready.replies, InOrder)
         })
     }
-    let txn.Ran(value: take value, roots: take roots, live: live_bytes, tiered: tiered, freed: take freed, exact: exact, frame: take frame, info: ci, reads: take seen, ..) = take ready
+    let txn.Ran(value: take value, roots: take roots, live: live_bytes, tiered: tiered,
+        freed: take freed, exact: exact, frame: take frame, info: ci, reads: take seen, ..) =
+        take ready
     let branch_id = pages.holder_heads(db.holders)[i].id
     match db.disk {
         Some(mut state) => {
@@ -151,7 +165,8 @@ fn commit_prepared[R, A](mut db: Db, i: u64, take ran: Ran[R, A], take publicati
         None => (),
     }
     if let Some(take candidate) = take roots {
-        let old_bytes = manifest.keyed_root_record_bytes(pages.holder_heads(db.holders)[i].roots.keyed)
+        let old_bytes = manifest.keyed_root_record_bytes(pages.holder_heads(
+            db.holders)[i].roots.keyed)
         let count_bytes = manifest.keyed_root_record_bytes(candidate.keyed)
         pages.commit_roots(mut db.holders, i, take candidate, old_bytes, count_bytes)
     }
@@ -170,9 +185,11 @@ fn commit_prepared[R, A](mut db: Db, i: u64, take ran: Ran[R, A], take publicati
     } else {
         db.frame_seq
     }
-    let commit_ticket = Ticket(store: db.store, open: open_number(db), mark: Journal(sent_sequence, pages.holder_heads(db.holders)[i].id, pages.holder_heads(db.holders)[i].head))
+    let commit_ticket = Ticket(store: db.store, open: open_number(db), mark: Journal(sent_sequence,
+        pages.holder_heads(db.holders)[i].id, pages.holder_heads(db.holders)[i].head))
     let outcome: Outcome[R, A] = match take value {
-        Ok(take v) => Committed(Done(value: take v, ticket: commit_ticket, info: Some(ci), reads: take seen)),
+        Ok(take v) => Committed(Done(value: take v, ticket: commit_ticket, info: Some(ci),
+            reads: take seen)),
         Error(take a) => Aborted(Undone(value: take a, ticket: Some(commit_ticket)))
     }
     (take outcome, take frame)
@@ -185,9 +202,11 @@ fn commit_skipped[R, A](db: Db, i: u64, take ran: Ran[R, A]) -> Outcome[R, A] {
     } else {
         db.frame_seq
     }
-    let commit_ticket = Ticket(store: db.store, open: open_number(db), mark: Journal(sent_sequence, pages.holder_heads(db.holders)[i].id, pages.holder_heads(db.holders)[i].head))
+    let commit_ticket = Ticket(store: db.store, open: open_number(db), mark: Journal(sent_sequence,
+        pages.holder_heads(db.holders)[i].id, pages.holder_heads(db.holders)[i].head))
     match take value {
-        Ok(take v) => Committed(Done(value: take v, ticket: commit_ticket, info: None, reads: take seen)),
+        Ok(take v) => Committed(Done(value: take v, ticket: commit_ticket, info: None,
+            reads: take seen)),
         Error(_) => fail("store: skipped commit must return Ok"),
     }
 }
@@ -195,11 +214,13 @@ fn commit_skipped[R, A](db: Db, i: u64, take ran: Ran[R, A]) -> Outcome[R, A] {
 fn keyed_draft_empty(db: Db, keyed: Option[format.KeyedDraft]) -> bool {
     match keyed {
         None => true,
-        Some(draft) => list.len(draft.edits) == 0 && txn.keyed_credit_equal(draft.after, db.call_streams.keyed_credit),
+        Some(draft) => list.len(draft.edits) == 0 && txn.keyed_credit_equal(draft.after,
+            db.call_streams.keyed_credit),
     }
 }
 
-fn draft_is_empty[R, A](db: Db, force_frame: bool, rec: Option[CallRecord], settlement: Option[format.Settlement], prepared: txn.Prepared[R, A]) -> bool {
+fn draft_is_empty[R, A](db: Db, force_frame: bool, rec: Option[CallRecord], settlement: Option[
+    format.Settlement], prepared: txn.Prepared[R, A]) -> bool {
     if force_frame || prepared.observed_info {
         return false
     }
@@ -226,7 +247,8 @@ fn draft_is_empty[R, A](db: Db, force_frame: bool, rec: Option[CallRecord], sett
 
 fn draft_row_account(db: Db, i: u64, proposed: pages.Roots) -> Result[u64, Error] {
     disk_allocation(scoped fn() -> Result[u64, Error] {
-        let mut roots: List[pages.Roots] = list.with_capacity(list.len(pages.holder_heads(db.holders)) + list.len(pages.holder_pins(db.holders)))
+        let mut roots: List[pages.Roots] = list.with_capacity(list.len(pages.holder_heads(
+            db.holders)) + list.len(pages.holder_pins(db.holders)))
         for slot in 0u64 .. list.len(pages.holder_heads(db.holders)) {
             let root = if slot == i {
                 pages.share_roots(proposed)
@@ -244,13 +266,17 @@ fn draft_row_account(db: Db, i: u64, proposed: pages.Roots) -> Result[u64, Error
 
 // AP15: an over-bound retained-root draft is admitted on its proposed union.
 // If settling old charges rotates the journal, rebind the staged frame.
-fn settle_draft[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[(AdmittedDraft[R, A], Option[txn.CutDecision]), Error] waits {
+fn settle_draft[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[(AdmittedDraft[R, A],
+    Option[txn.CutDecision]), Error] waits {
     if ran.skipped {
         return Ok((Ready(take ran, Publication(followed: None)), None))
     }
     if is_disk(db) {
         let refusal = match ran.frame {
-            Some(raw) => txn.journal_refusal(queue_accounting(disk_state(db)).uncovered, format.frame_length(raw), txn.available_journal(disk_state(db).options.journal_limit, txn.draft_credit(db.call_streams.keyed_credit, ran.keyed))),
+            Some(raw) => txn.journal_refusal(queue_accounting(disk_state(db)).uncovered,
+                format.frame_length(raw), txn.available_journal(disk_state(
+                db).options.journal_limit, txn.draft_credit(db.call_streams.keyed_credit,
+                ran.keyed))),
             None => None,
         }
         if let Some(overflow) = refusal {
@@ -292,7 +318,8 @@ fn settle_draft[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[(Admitt
     Ok((Ready(take admitted, take publication), Some(cut)))
 }
 
-fn settle_and_wait[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[AdmittedDraft[R, A], Error] waits {
+fn settle_and_wait[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[AdmittedDraft[R, A],
+    Error] waits {
     let (take checked, cut) = settle_draft(mut db, i, take ran)?
     let Some(decision) = cut else {
         return Ok(take checked)
@@ -306,7 +333,8 @@ fn settle_and_wait[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[Admi
     if let NoCut = decision {} else {
         if let Some(InGroup(n)) = draft.frame {
             let saved = disk_allocation(scoped fn() -> Result[Bytes, Error] {
-                failure_result_from_rep(types.capacity(journal.copy_draft(journal.draft_group(dir_state(disk_state(db))), n)))
+                failure_result_from_rep(types.capacity(journal.copy_draft(journal.draft_group(
+                    dir_state(disk_state(db))), n)))
             })
             match take saved {
                 Ok(take raw) => {
@@ -332,7 +360,8 @@ fn settle_and_wait[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[Admi
                     Error(take problem) => return Error(take problem),
                 }
             }
-            if let Error(c) = format.seal_frame(mut raw, format.DiskContext(store: store_key_to_rep(db.store), role: 2, seq: file_seq(db)), file_end(db)) {
+            if let Error(c) = format.seal_frame(mut raw, format.DiskContext(store: store_key_to_rep(
+                db.store), role: 2, seq: file_seq(db)), file_end(db)) {
                 return Ok(OverLimit(take draft, Allocation(c)))
             }
             draft.frame = Some(Detached(take raw))
@@ -342,7 +371,8 @@ fn settle_and_wait[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[Admi
     Ok(Ready(take draft, take publishing))
 }
 
-fn settle_admit[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[Outcome[R, A], Error] waits {
+fn settle_admit[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[Outcome[R, A],
+    Error] waits {
     let checked = settle_and_wait(mut db, i, take ran)?
     match take checked {
         Ready(take draft, take publication) => {
@@ -364,7 +394,8 @@ fn settle_admit[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[Outcome
                 Error(Full(problem)) => return Ok(Refused(problem)),
                 Error(take problem) => return Error(take problem),
             }
-            let (take outcome, take frame) = commit_prepared(mut db, i, take draft, take publication)
+            let (take outcome, take frame) = commit_prepared(mut db, i, take draft,
+                take publication)
             handoff(mut db, take frame)?
             Ok(take outcome)
         },
@@ -373,14 +404,19 @@ fn settle_admit[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[Outcome
 }
 
 fn over_bound[R, A](db: Db, ran: Ran[R, A]) -> bool {
-    ran.admits_rows && ran.live > txn.available_resident(db.accounting, txn.draft_credit(db.call_streams.keyed_credit, ran.keyed))
+    ran.admits_rows && ran.live > txn.available_resident(db.accounting, txn.draft_credit(
+        db.call_streams.keyed_credit, ran.keyed))
 }
 
-fn store_body_at[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[fn(A) -> bool], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Result[Outcome[R, A], Error] waits {
+fn store_body_at[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[fn(
+    A) -> bool], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Result[Outcome[R, A],
+    Error] waits {
     store_body_at_with(mut db, i, wall, steps, keep_reply, false, body)
 }
 
-fn store_body_at_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[fn(A) -> bool], force_frame: bool, body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Result[Outcome[R, A], Error] waits {
+fn store_body_at_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[
+    fn(A) -> bool], force_frame: bool, body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Result[
+    Outcome[R, A], Error] waits {
     let outcome = append_transaction_at_with(mut db, i, wall, steps, keep_reply, force_frame, body)
     if let Ok(Refused(Journal(_))) = outcome {
         return take outcome
@@ -392,12 +428,17 @@ fn store_body_at_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], k
     take outcome
 }
 
-fn append_transaction_at[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[fn(A) -> bool], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Result[Outcome[R, A], Error] waits {
+fn append_transaction_at[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64],
+    keep_reply: Option[fn(A) -> bool], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Result[
+    Outcome[R, A], Error] waits {
     append_transaction_at_with(mut db, i, wall, steps, keep_reply, false, body)
 }
 
-fn append_transaction_at_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[fn(A) -> bool], force_frame: bool, body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Result[Outcome[R, A], Error] waits {
-    let outcome: Result[Outcome[R, A], Error] = match staged_until_decided(mut db, i, wall, steps, keep_reply, force_frame, body)? {
+fn append_transaction_at_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64],
+    keep_reply: Option[fn(A) -> bool], force_frame: bool, body: scoped[view] fn(mut Tx) -> Result[R,
+    A]) -> Result[Outcome[R, A], Error] waits {
+    let outcome: Result[Outcome[R, A], Error] = match staged_until_decided(mut db, i, wall, steps,
+        keep_reply, force_frame, body)? {
         Over(take o) => Ok(take o),
         Ran(take ran) => settle_admit(mut db, i, take ran),
         DraftError(take problem) => Error(take problem),

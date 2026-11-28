@@ -1,7 +1,8 @@
 const EVERY: u32 = 0xffffffff
 
 fn unit(start: bool, keyframe: bool, needs: u32, switches: u32, frame: u16) -> rewrite.Unit {
-    rewrite.Unit(start: start, end: false, keyframe: keyframe, needs: needs, switches: switches, frame: frame)
+    rewrite.Unit(start: start, end: false, keyframe: keyframe, needs: needs, switches: switches,
+        frame: frame)
 }
 
 fn key_unit() -> rewrite.Unit {
@@ -39,18 +40,25 @@ fn sender(ssrc: u32, seconds: u64, rtp: u32) -> rtcp.SenderInfo {
 fn rewrite_continuity() -> Result[(), ()] {
     let mut r = result.unwrap(rewrite.rewrite(90000, 8, 8, 1000, 3000))
     result.unwrap(rewrite.target(mut r, Layer(source: 7, target: 0)))
-    expect(rewrite.on_packet(mut r, 7, 100, 10000, 0, false, key_unit()), Forward(1000, 3000), "100")
-    expect(rewrite.on_packet(mut r, 7, 101, 13000, MS, false, starts(1)), Forward(1001, 6000), "101")
-    expect(rewrite.on_packet(mut r, 7, 102, 16000, 2 * MS, false, starts(2)), Drop, "102 is not needed by target 0")
-    expect(rewrite.on_packet(mut r, 7, 103, 19000, 3 * MS, false, starts(1)), Forward(1002, 12000), "103 closes up 102")
-    expect(rewrite.on_packet(mut r, 7, 104, 19000, 4 * MS, true, inside(1)), Drop, "104 is padding only")
-    expect(rewrite.on_packet(mut r, 7, 105, 22000, 5 * MS, false, starts(1)), Forward(1003, 15000), "105 closes up 104")
+    expect(rewrite.on_packet(mut r, 7, 100, 10000, 0, false, key_unit()), Forward(1000, 3000),
+        "100")
+    expect(rewrite.on_packet(mut r, 7, 101, 13000, MS, false, starts(1)), Forward(1001, 6000),
+        "101")
+    expect(rewrite.on_packet(mut r, 7, 102, 16000, 2 * MS, false, starts(2)), Drop,
+        "102 is not needed by target 0")
+    expect(rewrite.on_packet(mut r, 7, 103, 19000, 3 * MS, false, starts(1)), Forward(1002, 12000),
+        "103 closes up 102")
+    expect(rewrite.on_packet(mut r, 7, 104, 19000, 4 * MS, true, inside(1)), Drop,
+        "104 is padding only")
+    expect(rewrite.on_packet(mut r, 7, 105, 22000, 5 * MS, false, starts(1)), Forward(1003, 15000),
+        "105 closes up 104")
     expect(rewrite.on_packet(mut r, 7, 102, 16000, 6 * MS, false, starts(2)), Drop, "a late 102")
     Ok(())
 }
 
 fn ends(start: bool, keyframe: bool) -> rewrite.Unit {
-    rewrite.Unit(start: start, end: true, keyframe: keyframe, needs: EVERY, switches: EVERY, frame: 0)
+    rewrite.Unit(start: start, end: true, keyframe: keyframe, needs: EVERY, switches: EVERY,
+        frame: 0)
 }
 
 fn pads_as(got: Option[(u64, u32)], want: Option[(u64, u32)], take what: String) {
@@ -68,12 +76,15 @@ fn rewrite_pad() -> Result[(), ()] {
     pads_as(rewrite.pad(mut r), None, "padding before anything was forwarded")
     expect(rewrite.on_packet(mut r, 1, 300, 50000, 0, false, key_unit()), Forward(4000, 0), "300")
     pads_as(rewrite.pad(mut r), None, "padding inside 300's frame")
-    expect(rewrite.on_packet(mut r, 1, 301, 50000, MS, false, ends(false, false)), Forward(4001, 0), "301 ends the frame")
+    expect(rewrite.on_packet(mut r, 1, 301, 50000, MS, false, ends(false, false)), Forward(4001, 0),
+        "301 ends the frame")
     pads_as(rewrite.pad(mut r), Some((4002, 0)), "the first padding after the frame")
     pads_as(rewrite.pad(mut r), Some((4003, 0)), "the second padding")
-    expect(rewrite.on_packet(mut r, 1, 302, 53000, 20 * MS, false, ends(true, false)), Forward(4004, 3000), "302 after two paddings")
+    expect(rewrite.on_packet(mut r, 1, 302, 53000, 20 * MS, false, ends(true, false)), Forward(4004,
+        3000), "302 after two paddings")
     pads_as(rewrite.pad(mut r), Some((4005, 3000)), "padding after 302")
-    expect(rewrite.on_packet(mut r, 1, 304, 59000, 60 * MS, false, ends(true, false)), Forward(4007, 9000), "304 after a lost 303")
+    expect(rewrite.on_packet(mut r, 1, 304, 59000, 60 * MS, false, ends(true, false)), Forward(4007,
+        9000), "304 after a lost 303")
     Ok(())
 }
 
@@ -84,16 +95,20 @@ fn rewrite_late() -> Result[(), ()] {
     let mut r = result.unwrap(rewrite.rewrite(90000, 8, 8, 2000, 0))
     result.unwrap(rewrite.target(mut r, Layer(source: 1, target: 0)))
     expect(rewrite.on_packet(mut r, 1, 200, 50000, 0, false, key_unit()), Forward(2000, 0), "200")
-    expect(rewrite.on_packet(mut r, 1, 202, 56000, 2 * MS, false, starts(1)), Forward(2002, 6000), "202")
-    expect(rewrite.on_packet(mut r, 1, 201, 53000, 3 * MS, false, starts(1)), Late(2001, 3000), "201 after 202")
-    expect(rewrite.on_packet(mut r, 1, 204, 62000, 5 * MS, false, starts(1)), Forward(2004, 12000), "204 after a lost 203")
+    expect(rewrite.on_packet(mut r, 1, 202, 56000, 2 * MS, false, starts(1)), Forward(2002, 6000),
+        "202")
+    expect(rewrite.on_packet(mut r, 1, 201, 53000, 3 * MS, false, starts(1)), Late(2001, 3000),
+        "201 after 202")
+    expect(rewrite.on_packet(mut r, 1, 204, 62000, 5 * MS, false, starts(1)), Forward(2004, 12000),
+        "204 after a lost 203")
     Ok(())
 }
 
 fn simulcast(with_sr: bool) {
     let mut r = result.unwrap(rewrite.rewrite(90000, 16, 16, 500, 9000))
     result.unwrap(rewrite.target(mut r, Layer(source: 1, target: 0)))
-    expect(rewrite.on_packet(mut r, 1, 7000, 90000, 0, false, key_unit()), Forward(500, 9000), "A's first fragment")
+    expect(rewrite.on_packet(mut r, 1, 7000, 90000, 0, false, key_unit()), Forward(500, 9000),
+        "A's first fragment")
     result.unwrap(rewrite.target(mut r, Layer(source: 2, target: 0)))
     if rewrite.pending(r) != Some(2) {
         fail("B is pending")
@@ -102,28 +117,38 @@ fn simulcast(with_sr: bool) {
         rewrite.on_sr(mut r, 1, sender(11, 1000, 90000), MS)
         rewrite.on_sr(mut r, 2, sender(22, 1000, 5000000), 2 * MS)
     }
-    expect(rewrite.on_packet(mut r, 2, 31000, 4997900, 3 * MS, false, starts(EVERY)), Drop, "B before its keyframe")
-    expect(rewrite.on_packet(mut r, 1, 7001, 90000, 4 * MS, false, inside(EVERY)), Forward(501, 9000), "A's second fragment")
-    expect(rewrite.on_packet(mut r, 2, 31001, 4997900, 5 * MS, false, inside(EVERY)), Drop, "B before its keyframe")
+    expect(rewrite.on_packet(mut r, 2, 31000, 4997900, 3 * MS, false, starts(EVERY)), Drop,
+        "B before its keyframe")
+    expect(rewrite.on_packet(mut r, 1, 7001, 90000, 4 * MS, false, inside(EVERY)), Forward(501,
+        9000), "A's second fragment")
+    expect(rewrite.on_packet(mut r, 2, 31001, 4997900, 5 * MS, false, inside(EVERY)), Drop,
+        "B before its keyframe")
     let t0 = 10 * MS
-    expect(rewrite.on_packet(mut r, 1, 7002, 90000, t0, false, inside(EVERY)), Forward(502, 9000), "A's last fragment")
+    expect(rewrite.on_packet(mut r, 1, 7002, 90000, t0, false, inside(EVERY)), Forward(502, 9000),
+        "A's last fragment")
     // With SRs the keyframe comes late enough that the switch_at rule would give 13,500.
     let switch_at = if with_sr {
         t0 + 50 * MS
     } else {
         t0 + 10 * MS
     }
-    expect(rewrite.on_packet(mut r, 2, 31002, 5000900, switch_at, false, key_unit()), Forward(503, 9900), "B's keyframe")
+    expect(rewrite.on_packet(mut r, 2, 31002, 5000900, switch_at, false, key_unit()), Forward(503,
+        9900), "B's keyframe")
     if rewrite.switch_index(r) != Some(503) || rewrite.pending(r) != None {
         fail("the switch record")
     }
-    expect(rewrite.on_packet(mut r, 1, 7003, 93000, switch_at + MS, false, starts(EVERY)), Drop, "A after the switch")
-    expect(rewrite.on_packet(mut r, 2, 31003, 5000900, switch_at + MS, false, inside(EVERY)), Forward(504, 9900), "B's keyframe, second packet")
+    expect(rewrite.on_packet(mut r, 1, 7003, 93000, switch_at + MS, false, starts(EVERY)), Drop,
+        "A after the switch")
+    expect(rewrite.on_packet(mut r, 2, 31003, 5000900, switch_at + MS, false, inside(EVERY)),
+        Forward(504, 9900), "B's keyframe, second packet")
     let tb = switch_at + 33 * MS
-    expect(rewrite.on_packet(mut r, 2, 31004, 5003900, tb, false, starts(EVERY)), Forward(505, 12900), "B's next frame")
+    expect(rewrite.on_packet(mut r, 2, 31004, 5003900, tb, false, starts(EVERY)), Forward(505,
+        12900), "B's next frame")
     result.unwrap(rewrite.target(mut r, Layer(source: 3, target: 0)))
-    expect(rewrite.on_packet(mut r, 3, 9000, 4294967000, tb + 20 * MS, false, key_unit()), Forward(506, 14700), "C's keyframe")
-    expect(rewrite.on_packet(mut r, 3, 9001, 4294967592, tb + 27 * MS, false, starts(EVERY)), Forward(507, 15292), "C across the wrap")
+    expect(rewrite.on_packet(mut r, 3, 9000, 4294967000, tb + 20 * MS, false, key_unit()), Forward(
+        506, 14700), "C's keyframe")
+    expect(rewrite.on_packet(mut r, 3, 9001, 4294967592, tb + 27 * MS, false, starts(EVERY)),
+        Forward(507, 15292), "C across the wrap")
     if rewrite.sr_timestamp(mut r, tb + 32 * MS) != Some(15742) {
         fail("the SR timestamp")
     }
@@ -151,27 +176,41 @@ fn svc_masks() -> Result[(), ()] {
         fail("target 32")
     }
     result.unwrap(rewrite.target(mut r, Layer(source: 1, target: 0)))
-    expect(rewrite.on_packet(mut r, 1, 10, 0, 0, false, unit(true, false, EVERY, 1, 0)), Wait, "no keyframe from Off")
-    expect(rewrite.on_packet(mut r, 1, 11, 1, 0, false, unit(true, true, EVERY, 1, 0)), Forward(0, 0), "the first eligible packet from Off")
+    expect(rewrite.on_packet(mut r, 1, 10, 0, 0, false, unit(true, false, EVERY, 1, 0)), Wait,
+        "no keyframe from Off")
+    expect(rewrite.on_packet(mut r, 1, 11, 1, 0, false, unit(true, true, EVERY, 1, 0)), Forward(0,
+        0), "the first eligible packet from Off")
     result.unwrap(rewrite.target(mut r, Layer(source: 1, target: 2)))
     if rewrite.pending(r) != None {
         fail("a target within the source needs no keyframe")
     }
-    expect(rewrite.on_packet(mut r, 1, 12, 2, 0, false, unit(true, false, 7, 1, 0)), Forward(1, 1), "no bit 2 in switches")
-    expect(rewrite.on_packet(mut r, 1, 13, 3, 0, false, unit(true, false, 4, 0, 0)), Drop, "target 0 does not need it")
-    expect(rewrite.on_packet(mut r, 1, 14, 4, 0, false, unit(true, false, 0, 0, 0)), Drop, "no target needs it")
-    expect(rewrite.on_packet(mut r, 1, 15, 5, 0, false, unit(true, false, 6, 6, 0)), Forward(2, 4), "the switch to target 2")
-    expect(rewrite.on_packet(mut r, 1, 16, 5, 0, false, unit(false, false, 0, 0, 0)), Forward(3, 4), "the frame's second packet")
-    expect(rewrite.on_packet(mut r, 1, 17, 5, 0, false, unit(false, false, 1, 4, 0)), Forward(4, 4), "the frame's third packet")
-    expect(rewrite.on_packet(mut r, 1, 18, 6, 0, false, unit(true, false, 8, 0, 0)), Drop, "target 2 does not need it")
-    expect(rewrite.on_packet(mut r, 1, 19, 6, 0, false, unit(false, false, 4, 4, 0)), Drop, "the dropped frame's second packet")
-    expect(rewrite.on_packet(mut r, 1, 20, 7, 0, false, unit(true, false, 4, 0, 0)), Forward(5, 6), "layer frame 0")
-    expect(rewrite.on_packet(mut r, 1, 21, 7, 0, false, unit(true, false, 1024, 0, 1)), Drop, "layer frame 1 of the same picture")
-    expect(rewrite.on_packet(mut r, 1, 22, 8, 0, false, unit(true, false, 4, 0, 0)), Forward(6, 7), "the next picture")
+    expect(rewrite.on_packet(mut r, 1, 12, 2, 0, false, unit(true, false, 7, 1, 0)), Forward(1, 1),
+        "no bit 2 in switches")
+    expect(rewrite.on_packet(mut r, 1, 13, 3, 0, false, unit(true, false, 4, 0, 0)), Drop,
+        "target 0 does not need it")
+    expect(rewrite.on_packet(mut r, 1, 14, 4, 0, false, unit(true, false, 0, 0, 0)), Drop,
+        "no target needs it")
+    expect(rewrite.on_packet(mut r, 1, 15, 5, 0, false, unit(true, false, 6, 6, 0)), Forward(2, 4),
+        "the switch to target 2")
+    expect(rewrite.on_packet(mut r, 1, 16, 5, 0, false, unit(false, false, 0, 0, 0)), Forward(3, 4),
+        "the frame's second packet")
+    expect(rewrite.on_packet(mut r, 1, 17, 5, 0, false, unit(false, false, 1, 4, 0)), Forward(4, 4),
+        "the frame's third packet")
+    expect(rewrite.on_packet(mut r, 1, 18, 6, 0, false, unit(true, false, 8, 0, 0)), Drop,
+        "target 2 does not need it")
+    expect(rewrite.on_packet(mut r, 1, 19, 6, 0, false, unit(false, false, 4, 4, 0)), Drop,
+        "the dropped frame's second packet")
+    expect(rewrite.on_packet(mut r, 1, 20, 7, 0, false, unit(true, false, 4, 0, 0)), Forward(5, 6),
+        "layer frame 0")
+    expect(rewrite.on_packet(mut r, 1, 21, 7, 0, false, unit(true, false, 1024, 0, 1)), Drop,
+        "layer frame 1 of the same picture")
+    expect(rewrite.on_packet(mut r, 1, 22, 8, 0, false, unit(true, false, 4, 0, 0)), Forward(6, 7),
+        "the next picture")
     Ok(())
 }
 
-fn emits(mut c: counter.Counter, key: i64, value: Option[u64], width: u8, want: u64, take what: String) {
+fn emits(mut c: counter.Counter, key: i64, value: Option[u64], width: u8, want: u64,
+    take what: String) {
     match counter.forward(mut c, key, value, width) {
         Ok(got) => {
             if got != want {
@@ -263,11 +302,13 @@ fn close_leaves_nothing() -> Result[(), ()] {
     if pacer.remove(mut p, 1, mut out) != 1 || list.len(out) != 1 || out[0] != 102 {
         fail("remove hands back stream 1's queued entries")
     }
-    expect(rewrite.on_packet(mut r1, 1, 11, 3000, 20 * MS, false, starts(EVERY)), Drop, "a closed rewrite")
+    expect(rewrite.on_packet(mut r1, 1, 11, 3000, 20 * MS, false, starts(EVERY)), Drop,
+        "a closed rewrite")
     let Missing = history.get(mut h1, 1000, 20 * MS, 0) else {
         fail("a cleared history")
     }
-    expect(rewrite.on_packet(mut r2, 2, 21, 3000, 20 * MS, false, starts(EVERY)), Forward(5001, 3000), "stream 2 after the close")
+    expect(rewrite.on_packet(mut r2, 2, 21, 3000, 20 * MS, false, starts(EVERY)), Forward(5001,
+        3000), "stream 2 after the close")
     let Found(5000) = history.get(mut h2, 5000, 20 * MS, 0) else {
         fail("stream 2 after the close")
     }

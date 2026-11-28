@@ -6,7 +6,8 @@ pub fn range_span(want: object.Want, size: u64) -> Option[(u64, u64)] {
     match want {
         Whole => Some((0, size)),
         From(first) if first < size => Some((first, size)),
-        Span(first, last) if first <= last && first < size => Some((first, order.min(last, size - 1) + 1)),
+        Span(first, last) if first <= last && first < size => Some((first, order.min(last, size -
+            1) + 1)),
         Last(n) if n != 0 && size != 0 => Some((size - order.min(n, size), size)),
         _ => None,
     }
@@ -53,7 +54,9 @@ pub fn content_range(b: Bytes) -> Result[Range, object.Error] {
 }
 
 /// Read in input order with at most one private reply outstanding per active lane.
-pub fn read_batch[P](take ranges: List[object.GetRange], width: u64, issue: scoped fn(u64, take object.GetRange) -> P waits, collect_reply: scoped fn(take P, u64) -> (Result[object.Meta, object.Error], Bytes) waits) -> List[(Result[object.Meta, object.Error], Bytes)] waits {
+pub fn read_batch[P](take ranges: List[object.GetRange], width: u64, issue: scoped fn(u64,
+    take object.GetRange) -> P waits, collect_reply: scoped fn(take P, u64) -> (Result[object.Meta,
+    object.Error], Bytes) waits) -> List[(Result[object.Meta, object.Error], Bytes)] waits {
     let count = list.len(ranges)
     let mut results: List[(Result[object.Meta, object.Error], Bytes)] = list.with_capacity(count)
     let mut pending: List[(P, u64)] = list.with_capacity(width)

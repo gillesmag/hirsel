@@ -15,7 +15,8 @@ fn find(w: Endpoint, s: SessionHandle) -> Result[(u64, u64), WtError] {
 }
 
 /// Session s's indexes, and its WT stream's index within it.
-fn find_stream(w: Endpoint, s: SessionHandle, stream: quic.StreamId) -> Result[(u64, u64, u64), WtError] {
+fn find_stream(w: Endpoint, s: SessionHandle, stream: quic.StreamId) -> Result[(u64, u64, u64),
+    WtError] {
     let (i, k) = find(w, s)?
     if let Some(j) = stream_index(w.conns[i].sessions[k], stream) {
         return Ok((i, k, j))
@@ -35,7 +36,8 @@ fn usable(conn: Conn, k: u64) -> bool {
 
 /// Open a WT stream in session s, its header queued ahead of the application's bytes
 /// (draft-17 §4.2, §4.3).
-pub fn open(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, bidi: bool) -> Result[quic.StreamId, WtError] {
+pub fn open(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, bidi: bool) -> Result[
+    quic.StreamId, WtError] {
     let (i, k) = find(w, s)?
     if !usable(w.conns[i], k) {
         return Error(State)
@@ -70,7 +72,8 @@ pub fn open(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, bidi: bool)
     Ok(id)
 }
 
-pub fn read(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: quic.StreamId, mut into: Bytes) -> Result[(u64, bool), WtError] {
+pub fn read(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: quic.StreamId,
+    mut into: Bytes) -> Result[(u64, bool), WtError] {
     let (i, k, j) = find_stream(w, s, stream)?
     if !w.conns[i].sessions[k].streams[j].recv || w.conns[i].sessions[k].streams[j].discarded {
         return Error(State)
@@ -91,7 +94,8 @@ pub fn read(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: qui
 }
 
 /// Session s's stream, ready for the application's bytes: our header has gone to quic.
-fn sendable(w: Endpoint, s: SessionHandle, stream: quic.StreamId) -> Result[(u64, u64, u64), WtError] {
+fn sendable(w: Endpoint, s: SessionHandle, stream: quic.StreamId) -> Result[(u64, u64, u64),
+    WtError] {
     let (i, k, j) = find_stream(w, s, stream)?
     if !w.conns[i].sessions[k].streams[j].send || w.conns[i].sessions[k].streams[j].fin_queued {
         return Error(State)
@@ -100,14 +104,16 @@ fn sendable(w: Endpoint, s: SessionHandle, stream: quic.StreamId) -> Result[(u64
 }
 
 /// Write on a WT stream; a short count schedules Writable when credit is available.
-pub fn write(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: quic.StreamId, data: Bytes, fin: bool) -> Result[u64, WtError] {
+pub fn write(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: quic.StreamId,
+    data: Bytes, fin: bool) -> Result[u64, WtError] {
     let (i, k, j) = sendable(w, s, stream)?
     if queued(w.conns[i], stream) {
         return Ok(0)
     }
     let len = list.len(data)
     let offered = order.min(len, stream_send_room(w, i, k))
-    let n = match quic.write(mut e, w.conns[i].handle, stream, list.slice(data, 0, offered), fin && offered == len) {
+    let n = match quic.write(mut e, w.conns[i].handle, stream, list.slice(data, 0, offered), fin &&
+        offered == len) {
         Ok(n) => n,
         Error(err) => return Error(Quic(err)),
     }
@@ -127,7 +133,8 @@ pub fn write(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: qu
 
 /// Write a shared payload range on a WT stream, whole or not at all; the range goes to
 /// quic.write_shared as it is, never copied.
-pub fn write_shared(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: quic.StreamId, take data: quic.PayloadSlice, fin: bool) -> Result[bool, WtError] {
+pub fn write_shared(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: quic.StreamId,
+    take data: quic.PayloadSlice, fin: bool) -> Result[bool, WtError] {
     let (i, k, j) = sendable(w, s, stream)?
     if queued(w.conns[i], stream) {
         return Ok(false)
@@ -155,7 +162,8 @@ pub fn write_shared(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, str
 }
 
 /// Reset a WT stream, retaining its header when the peer negotiated RESET_STREAM_AT.
-pub fn reset(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: quic.StreamId, code: u32) -> Result[(), WtError] {
+pub fn reset(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: quic.StreamId,
+    code: u32) -> Result[(), WtError] {
     reset_at(mut w, mut e, s, stream, code, 0)
 }
 
@@ -163,7 +171,8 @@ pub fn reset(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: qu
 /// the application wrote, which the peer still receives (draft-17 §4.4, RFC 9000
 /// RESET_STREAM_AT). A stream of another session is State, and nothing changes; a header
 /// still waiting for quic is Blocked.
-pub fn reset_at(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: quic.StreamId, code: u32, reliable: u64) -> Result[(), WtError] {
+pub fn reset_at(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: quic.StreamId,
+    code: u32, reliable: u64) -> Result[(), WtError] {
     let (i, k, j) = find_stream(w, s, stream)?
     if !w.conns[i].sessions[k].streams[j].send {
         return Error(State)
@@ -198,7 +207,8 @@ pub fn reset_at(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream:
 
 /// Set the send priority of session s's stream (QUIC-1). A stream of another session is
 /// State, and nothing changes.
-pub fn priority(w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: quic.StreamId, p: quic.Priority) -> Result[(), WtError] {
+pub fn priority(w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: quic.StreamId,
+    p: quic.Priority) -> Result[(), WtError] {
     let (i, k, j) = find_stream(w, s, stream)?
     if !w.conns[i].sessions[k].streams[j].send {
         return Error(State)
@@ -209,7 +219,8 @@ pub fn priority(w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: qui
     }
 }
 
-pub fn stop(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: quic.StreamId, code: u32) -> Result[(), WtError] {
+pub fn stop(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: quic.StreamId,
+    code: u32) -> Result[(), WtError] {
     let (i, k, j) = find_stream(w, s, stream)?
     if !w.conns[i].sessions[k].streams[j].recv || w.conns[i].sessions[k].streams[j].discarded {
         return Error(State)
@@ -229,7 +240,8 @@ pub fn stop(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, stream: qui
 /// The quarter id is written into data's inline prefix in front of the headers already
 /// there, so the payload is not copied here; p goes to quic.send_datagram, and tag under
 /// the session's own owner (QUIC-7, WT-4).
-pub fn send_datagram(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, take data: quic.FramedSlice, p: quic.Priority, tag: u64) -> Result[(), WtError] {
+pub fn send_datagram(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle,
+    take data: quic.FramedSlice, p: quic.Priority, tag: u64) -> Result[(), WtError] {
     let (i, k) = find(w, s)?
     if !usable(w.conns[i], k) {
         return Error(State)
@@ -242,7 +254,8 @@ pub fn send_datagram(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, ta
     if !quic.framed_prepend(mut framed, prefix) {
         return Error(State)
     }
-    match quic.send_datagram(mut e, w.conns[i].handle, take framed, p, quic.DatagramTag(owner: datagram_owner(sid), tag: tag)) {
+    match quic.send_datagram(mut e, w.conns[i].handle, take framed, p, quic.DatagramTag(
+        owner: datagram_owner(sid), tag: tag)) {
         Ok(()) => Ok(()),
         Error(err) => Error(Quic(err)),
     }
@@ -256,5 +269,6 @@ pub fn drop_datagrams(w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, tag: 
         return 0
     }
     let quic.StreamId(sid) = w.conns[i].sessions[k].id
-    quic.drop_datagrams(mut e, w.conns[i].handle, quic.DatagramTag(owner: datagram_owner(sid), tag: tag))
+    quic.drop_datagrams(mut e, w.conns[i].handle, quic.DatagramTag(owner: datagram_owner(sid),
+        tag: tag))
 }

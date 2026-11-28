@@ -10,22 +10,27 @@ fn expiring_caller(_seed: (), credential: Bytes) -> Result[runner.BoundCaller, r
     if list.len(credential) != 2u64 {
         return Error(Rejected)
     }
-    Ok(runner.BoundCaller(caller: subject_caller(credential[0u64]), expires_at_ms: Some(990u64 + int.widen(credential[1u64]))))
+    Ok(runner.BoundCaller(caller: subject_caller(credential[0u64]), expires_at_ms: Some(990u64 +
+        int.widen(credential[1u64]))))
 }
 
-fn expiring_pair(d: Drive, e: u8) -> Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]), std.wsock.Error] waits {
+fn expiring_pair(d: Drive, e: u8) -> Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]),
+    std.wsock.Error] waits {
     let binds = runner.ingress.bind_task(d.tasks)
-    let binding = runner.grant_binds_of(binds, runner.wire(code.describe(expiring_caller), 4096u64, 65536u64))
+    let binding = runner.grant_binds_of(binds, runner.wire(code.describe(expiring_caller), 4096u64,
+        65536u64))
     let mut credential: Bytes = list.new()
     list.push(mut credential, 2u8)
     list.push(mut credential, e)
-    let expiring = wire_client.pair(d.tasks, d.net, d.clock, d.random, take binding, d.head, d.post, code.describe(place), client_keys(), Some(take credential), 1u64, 2097152u64)
+    let expiring = wire_client.pair(d.tasks, d.net, d.clock, d.random, take binding, d.head, d.post,
+        code.describe(place), client_keys(), Some(take credential), 1u64, 2097152u64)
     runner.stop_grants(Some(take binds))
     expiring
 }
 
 // expiring_caller for a session whose G is the held call's ExpiryHold.
-fn expiring_hold_caller(_g: ExpiryHold, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
+fn expiring_hold_caller(_g: ExpiryHold, credential: Bytes) -> Result[runner.BoundCaller,
+    runner.BindRefusal] {
     expiring_caller((), credential)
 }
 
@@ -40,7 +45,8 @@ fn drive_expiry_at_bind(take job: Expiring) -> () waits {
         fail("bind_expiry: a binding expiring at the wall was accepted")
     }
     let (take wire, take session) = paired(expiring_pair(d, 11u8))
-    want(wire.caller.subject == subject_caller(2u8).subject, "bind_expiry: an unexpired binding names its Caller")
+    want(wire.caller.subject == subject_caller(2u8).subject,
+        "bind_expiry: an unexpired binding names its Caller")
     hang(Socket(take wire, take session, d.birth))
 }
 
@@ -55,7 +61,8 @@ fn expiry_ends(wire: wire_client.Conn, context: String) -> () waits {
             Gone => break,
         }
     }
-    want(wire_client.shut_code(wire) == Some(4401u16), "bind_expiry: the session closes with 4401 AuthExpired")
+    want(wire_client.shut_code(wire) == Some(4401u16),
+        "bind_expiry: the session closes with 4401 AuthExpired")
 }
 
 // An idle session stays open before its expiry; the wall alarm closes it with 4401 at it
@@ -81,12 +88,14 @@ type ExpiryHold: send {
     clock: Clock
 }
 
-fn expiry_held(grant: ExpiryHold, caller: runner.Caller, take value: u64) -> Result[u64, Capacity] waits {
+fn expiry_held(grant: ExpiryHold, caller: runner.Caller, take value: u64) -> Result[u64,
+    Capacity] waits {
     host.sleep_until(grant.clock, 1u64)
     Ok(value)
 }
 
-fn expiry_hold_place(mut registry: runner.Registry[ExpiryHold, Hd]) -> Result[(), runner.RegisterError] {
+fn expiry_hold_place(mut registry: runner.Registry[ExpiryHold, Hd]) -> Result[(),
+    runner.RegisterError] {
     runner.granted(mut registry, code.describe(expiry_held), 65536u64, runner.DEFAULT_STEPS)
 }
 
@@ -98,19 +107,28 @@ fn drive_expiry_late(take job: Expiring) -> () waits {
     let Expiring(d: take d, hand: take h) = take job
     let mut hand = take h
     let mut requested: List[Bytes] = list.new()
-    list.push(mut requested, key_of(code.identity(code.describe(expiry_held)), std.codec.of_u64(), std.codec.of_u64()))
+    list.push(mut requested, key_of(code.identity(code.describe(expiry_held)), std.codec.of_u64(),
+        std.codec.of_u64()))
     let mut config = runner.wire_defaults(524288u64)
     config.q = 0u64
     config.budget = 65536u64
     config.socket.max_frame = 32768u64
     config.n_granted = 131072u64
-    let given: runner.Grants[ExpiryHold, (), ExpiryHold] = runner.Grants(attempt: None, call: Some(runner.CallMint(mint: runner.Mint(seed: ExpiryHold(clock: d.clock), mint: expiry_hold_mint, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS), entries: granted_list(code.describe(expiry_held)))), claim: None, bind: Some(runner.Mint(seed: ExpiryHold(clock: d.clock), mint: expiry_hold_mint, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)))
+    let given: runner.Grants[ExpiryHold, (), ExpiryHold] = runner.Grants(attempt: None, call: Some(
+        runner.CallMint(mint: runner.Mint(seed: ExpiryHold(clock: d.clock), mint: expiry_hold_mint,
+        mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS), entries: granted_list(
+        code.describe(expiry_held)))), claim: None, bind: Some(runner.Mint(seed: ExpiryHold(
+        clock: d.clock), mint: expiry_hold_mint, mint_bytes: 65536u64,
+        mint_steps: runner.DEFAULT_STEPS)))
     let running = runner.grant_task(d.tasks, (), take given)
-    let binding = runner.grant_binds_of(running, runner.wire(code.describe(expiring_hold_caller), 4096u64, 65536u64))
+    let binding = runner.grant_binds_of(running, runner.wire(code.describe(expiring_hold_caller),
+        4096u64, 65536u64))
     let mut credential: Bytes = list.new()
     list.push(mut credential, 2u8)
     list.push(mut credential, 60u8)
-    let (take wire, take session) = paired(wire_client.pair_config(d.tasks, d.net, d.clock, d.random, take binding, runner.grant_calls_of(running), d.head, d.post, code.describe(expiry_hold_place), requested, Some(take credential), config, 2097152u64))
+    let (take wire, take session) = paired(wire_client.pair_config(d.tasks, d.net, d.clock,
+        d.random, take binding, runner.grant_calls_of(running), d.head, d.post, code.describe(
+        expiry_hold_place), requested, Some(take credential), config, 2097152u64))
     wire_client.send_frame(wire, Call(wire.stream, 0u64, 0u32, 10000u32, u64_arg(7u64)))
     clock.set_wall(mut hand, 1050u64)
     clock.advance_to(mut hand, 1u64)
@@ -120,15 +138,18 @@ fn drive_expiry_late(take job: Expiring) -> () waits {
 }
 
 // One place on a virtual clock (wall 1000 ms, mono 0); the driver holds the clock's hand.
-fn served_expiring(r: Random, tasks: Tasks, n: Net, f: fn(take Expiring) -> () waits) -> bool waits {
+fn served_expiring(r: Random, tasks: Tasks, n: Net, f: fn(take Expiring) -> () waits) ->
+    bool waits {
     let (c, hand) = provide.clock(0u64, 1000u64)
     let db = store.memory(c, r, result.unwrap(store.sized(Directory, 2147483648u64)))
     let (head, inbox) = calls_inbox()
     let mail = result.unwrap(runner.mailbox(4u64))
     let credential = ingress.credential(r)
-    let d = Drive(head: take head, post: runner.post(mail), clock: c, tasks: tasks, net: n, random: r, token: take credential, accepted: None, birth: host.wall_ms(c))
+    let d = Drive(head: take head, post: runner.post(mail), clock: c, tasks: tasks, net: n,
+        random: r, token: take credential, accepted: None, birth: host.wall_ms(c))
     let driving = task.spawn(tasks, bytes 33554432u64, Expiring(d: take d, hand: take hand), f)
-    let opened = runner.place_head(take db, code.describe(place), N_PLACE, None, code.describe(schema), take inbox, take mail, tasks, 1048576u64)
+    let opened = runner.place_head(take db, code.describe(place), N_PLACE, None, code.describe(
+        schema), take inbox, take mail, tasks, 1048576u64)
     let drove = task.join(take driving)
     if let Error(e) = opened {
         fail(opened_text(e))
@@ -136,7 +157,8 @@ fn served_expiring(r: Random, tasks: Tasks, n: Net, f: fn(take Expiring) -> () w
     match take drove {
         Ok(()) => true,
         Error(Failed(take cs)) => fail(cause_text("bind_expiry: the driver failed: ", cs)),
-        Error(Cancelled(take cs)) => fail(cause_text("bind_expiry: the driver was cancelled: ", cs)),
+        Error(Cancelled(take cs)) => fail(cause_text("bind_expiry: the driver was cancelled: ",
+            cs)),
     }
 }
 

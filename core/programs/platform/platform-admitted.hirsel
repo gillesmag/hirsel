@@ -4,7 +4,8 @@
 // The verifier admitted the release: the host checks its overlap memory and grants against
 // OLD's recipe, then assembles at once or sends the operator the approval text to confirm.
 // A refusal fails the request durably.
-fn admitted(mut h: Host, a: launcher.Attempt, root: Bytes, summary: launcher.Summary, display: String, mut out: List[launcher.Request]) waits {
+fn admitted(mut h: Host, a: launcher.Attempt, root: Bytes, summary: launcher.Summary,
+    display: String, mut out: List[launcher.Request]) waits {
     let Some(name) = admitting_group(h, a) else {
         return
     }
@@ -43,16 +44,19 @@ fn admitted(mut h: Host, a: launcher.Attempt, root: Bytes, summary: launcher.Sum
         fail_request(mut h, request, StoreClass, "invalid stored submission")
         return
     }
-    let mut facts = decision_of(row.input, summary.gate, AdmissionStage, summary.grants, operator.no_triggers())
+    let mut facts = decision_of(row.input, summary.gate, AdmissionStage, summary.grants,
+        operator.no_triggers())
     facts.root = Some(clone(root))
     if display != "" {
-        facts.approvals = Some(operator.Approvals(r: clone(root), foreign: take foreign, exec: take exec, text: string.from(display)))
+        facts.approvals = Some(operator.Approvals(r: clone(root), foreign: take foreign,
+            exec: take exec, text: string.from(display)))
     }
     let approved = match row.admission_plan {
         Some(previous) => operator.decision_bytes(previous) == operator.decision_bytes(facts),
         None => false,
     }
-    let needs_consent = !approved && (!launcher.grants_empty(summary.grants) || stops_at_plan(row) || !is_none(row.admission_plan) || display != "")
+    let needs_consent = !approved && (!launcher.grants_empty(summary.grants) || stops_at_plan(
+        row) || !is_none(row.admission_plan) || display != "")
     let baseline: Option[operator.Decision] = if !approved && !needs_consent && why == "" {
         Some(clone(facts))
     } else {
@@ -91,19 +95,22 @@ fn admitted(mut h: Host, a: launcher.Attempt, root: Bytes, summary: launcher.Sum
         fail_request(mut h, request, DeniedClass, why)
     } else if confirming {
         if let Some(conn) = owner {
-            say(mut h, conn, DisplayAnswer(clone(request), a, clone(root), string.from(display)), false)
+            say(mut h, conn, DisplayAnswer(clone(request), a, clone(root), string.from(display)),
+                false)
         }
     }
 }
 
 // Request d's gated source admitted green: its row records the tree, H and toolchain the
 // tests ran against (launch.md "The law gate" step 5), before any hold or assembly.
-fn record_admission(mut h: Host, d: Bytes, green: Option[launcher.Green], baseline: Option[operator.Decision]) -> Result[(), Refused] waits {
+fn record_admission(mut h: Host, d: Bytes, green: Option[launcher.Green], baseline: Option[
+    operator.Decision]) -> Result[(), Refused] waits {
     let made = {
         let t = view h.t
         let g = view green
         let approved = view baseline
-        store.run(mut h.db, None, (store.copy_env(d), store.copy_env(t), store.copy_env(g), store.copy_env(approved)), fn(mut tx, call_env) -> Result[(), Refused] {
+        store.run(mut h.db, None, (store.copy_env(d), store.copy_env(t), store.copy_env(g),
+            store.copy_env(approved)), fn(mut tx, call_env) -> Result[(), Refused] {
             let Some(found) = st(store.fetch(tx, call_env.1 .requests, call_env.0))? else {
                 return Ok(())
             }
@@ -176,7 +183,9 @@ fn unadmitted(mut h: Host, a: launcher.Attempt, why: launcher.Failure) waits {
 // Opens the launcher's admission of request d's input under attempt `a` (launch.md "Publish
 // and assemble"), with the group's working directory, OLD's assembly and the operator's
 // Foreign and Exec lines. A publication's input is complete at once.
-fn start_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.Attempt, input: launcher.Input, foreign: List[String], exec: List[String], approved: launcher.Grants, genesis: bool, deadline_ms: u64, mut out: List[launcher.Request]) {
+fn start_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.Attempt,
+    input: launcher.Input, foreign: List[String], exec: List[String], approved: launcher.Grants,
+    genesis: bool, deadline_ms: u64, mut out: List[launcher.Request]) {
     let complete = match input {
         Attested(_) => false,
         _ => true,
@@ -192,9 +201,13 @@ fn start_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher
         Some(_) => true,
         None => false,
     }
-    let approvals = launcher.Approvals(recording: recording, foreign: clone(foreign), exec: clone(exec), workdir: string.from(g.workdir), old: take old, packages: clone(g.packages))
-    list.push(mut out, Admit(group_of(name, g.incarnation), a, clone(input), take approvals, deadline_ms))
+    let approvals = launcher.Approvals(recording: recording, foreign: clone(foreign), exec: clone(
+        exec), workdir: string.from(g.workdir), old: take old, packages: clone(g.packages))
+    list.push(mut out, Admit(group_of(name, g.incarnation), a, clone(input), take approvals,
+        deadline_ms))
     let mut w = vol_read(h, name)
-    w.admit = Some(Admitting(request: clone(d), attempt: a, incarnation: g.incarnation, approved: clone(approved), stage: Uploading(0u64, false), summary: None, ended: complete, genesis: genesis, receive: None))
+    w.admit = Some(Admitting(request: clone(d), attempt: a, incarnation: g.incarnation,
+        approved: clone(approved), stage: Uploading(0u64, false), summary: None, ended: complete,
+        genesis: genesis, receive: None))
     vol_put(mut h, name, take w)
 }

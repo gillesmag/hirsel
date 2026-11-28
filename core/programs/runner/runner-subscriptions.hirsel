@@ -32,7 +32,8 @@ type SubscriptionRoom: send {
     frame_limit: u64,
 }
 
-fn subscription_room(limit: u64, max_subs: u64, ledger: u64, frame_limit: u64) -> Result[SubscriptionRoom, Capacity] {
+fn subscription_room(limit: u64, max_subs: u64, ledger: u64, frame_limit: u64) -> Result[
+    SubscriptionRoom, Capacity] {
     let possible = int.saturating_sub(limit, 64u64) / 8u64
     let wanted = int.saturating_add(max_subs, 1u64)
     let slot_capacity = if wanted < possible {
@@ -44,31 +45,37 @@ fn subscription_room(limit: u64, max_subs: u64, ledger: u64, frame_limit: u64) -
         return Error(Capacity(requested: 72u64, available: limit))
     }
     let (to, from): (Sender[u64], Receiver[u64]) = channel.new(slot_capacity)
-    Ok(SubscriptionRoom(to: take to, from: take from, slots: slot_capacity, limit: limit - (64u64 + slot_capacity * 8u64), held: 0u64, used: 0u64, ledger: ledger, frame_limit: frame_limit))
+    Ok(SubscriptionRoom(to: take to, from: take from, slots: slot_capacity, limit: limit - (64u64 +
+        slot_capacity * 8u64), held: 0u64, used: 0u64, ledger: ledger, frame_limit: frame_limit))
 }
 
-fn subscription_hold(mut quota: SubscriptionRoom, take caller: Caller, take key: Bytes, take arg: Bytes) -> Result[SubscriptionInput, Capacity] {
+fn subscription_hold(mut quota: SubscriptionRoom, take caller: Caller, take key: Bytes,
+    take arg: Bytes) -> Result[SubscriptionInput, Capacity] {
     subscription_hold_for(mut quota, take caller, take key, take arg, false)
 }
 
-fn subscription_hold_for(mut quota: SubscriptionRoom, take caller: Caller, take key: Bytes, take arg: Bytes, http: bool) -> Result[SubscriptionInput, Capacity] {
+fn subscription_hold_for(mut quota: SubscriptionRoom, take caller: Caller, take key: Bytes,
+    take arg: Bytes, http: bool) -> Result[SubscriptionInput, Capacity] {
     while let Ok(charge) = channel.try_receive(quota.from) {
         quota.held -= charge
         quota.used -= 1u64
     }
     // Include the lease record. One refund fits for every issued lease.
-    let charge = wire_round(list.capacity(key)) + wire_round(list.capacity(arg)) + wire_round(list.capacity(caller.subject)) + 64u64
+    let charge = wire_round(list.capacity(key)) + wire_round(list.capacity(arg)) + wire_round(
+        list.capacity(caller.subject)) + 64u64
     let available = quota.limit - quota.held
     if quota.used == quota.slots || charge > available {
         return Error(Capacity(requested: charge, available: available))
     }
-    let lease = match SubscriptionLease(refund: channel.sender(quota.to), charge: charge, ledger: quota.ledger, frame_limit: quota.frame_limit, http: http) {
+    let lease = match SubscriptionLease(refund: channel.sender(quota.to), charge: charge,
+        ledger: quota.ledger, frame_limit: quota.frame_limit, http: http) {
         Ok(take l) => take l,
         Error((c, _)) => return Error(c)
     }
     quota.held += charge
     quota.used += 1u64
-    Ok(SubscriptionInput(grants: None, room: Some(take lease), key: take key, arg: take arg, caller: take caller))
+    Ok(SubscriptionInput(grants: None, room: Some(take lease), key: take key, arg: take arg,
+        caller: take caller))
 }
 
 // A live sub has its Cover. An ended entry (§3 "Ended entries") has none: it no longer runs,
@@ -123,7 +130,8 @@ type Subscriptions {
 }
 
 fn subscriptions() -> Subscriptions {
-    Subscriptions(by_session: map.new(), views: map.new(), indexed: map.new(), root: None, serial: 0u64)
+    Subscriptions(by_session: map.new(), views: map.new(), indexed: map.new(), root: None,
+        serial: 0u64)
 }
 
 fn route_before(a: RouteKey, b: RouteKey) -> bool {
@@ -272,7 +280,8 @@ fn drop_route(take top: Option[Box[Route]], key: RouteKey) -> Option[Box[Route]]
 }
 
 // Allocate before changing the tree. An insertion or removal only moves boxes.
-fn stage_route(mut nodes: List[Box[Route]], serial: u64, route_position: u64, take interval: store.Read) -> Result[(), Capacity] {
+fn stage_route(mut nodes: List[Box[Route]], serial: u64, route_position: u64,
+    take interval: store.Read) -> Result[(), Capacity] {
     let (take low, take end) = match take interval {
         Point(take point) => {
             let endpoint = arc.new(take point)
@@ -287,12 +296,14 @@ fn stage_route(mut nodes: List[Box[Route]], serial: u64, route_position: u64, ta
         },
     }
     let max = RouteEnd(at: arc.share(end.at), included: end.included)
-    let node = Route(key: RouteKey(low: take low, serial: serial, route_position: route_position), end: take end, max: take max, height: 1u64, left: None, right: None)
+    let node = Route(key: RouteKey(low: take low, serial: serial, route_position: route_position),
+        end: take end, max: take max, height: 1u64, left: None, right: None)
     Ok(list.push(mut nodes, box.new(take node)))
 }
 
 // Cover route numbers come first so ending a sub can remove them without allocating.
-fn stage_routes(serial: u64, c: Option[View[List[Cover]]], take reads: List[store.Read]) -> Result[(List[Box[Route]], List[RouteKey]), Capacity] {
+fn stage_routes(serial: u64, c: Option[View[List[Cover]]], take reads: List[store.Read]) -> Result[(
+    List[Box[Route]], List[RouteKey]), Capacity] {
     let count = match c {
         Some(spans) => list.len(spans),
         None => 0u64
@@ -311,7 +322,8 @@ fn stage_routes(serial: u64, c: Option[View[List[Cover]]], take reads: List[stor
     let mut keys: List[RouteKey] = list.with_capacity(list.len(nodes))
     for node in nodes {
         let key = node.key
-        list.push(mut keys, RouteKey(low: arc.share(key.low), serial: key.serial, route_position: key.route_position))
+        list.push(mut keys, RouteKey(low: arc.share(key.low), serial: key.serial,
+            route_position: key.route_position))
     }
     Ok((take nodes, take keys))
 }
@@ -330,7 +342,8 @@ fn unregister_routes(mut root: Option[Box[Route]], keys: List[RouteKey]) {
     }
 }
 
-fn route_hit(root: Option[Box[Route]], low: Bytes, high: Option[View[Bytes]], read_only: bool, mut hits: Map[u64, bool]) -> Result[(), Capacity] {
+fn route_hit(root: Option[Box[Route]], low: Bytes, high: Option[View[Bytes]], read_only: bool,
+    mut hits: Map[u64, bool]) -> Result[(), Capacity] {
     let Some(node) = view root else {
         return Ok(())
     }
@@ -367,7 +380,8 @@ fn put_sub(mut subs: Subscriptions, id: SubId, take value: Sub) -> Result[(), Ca
         map.insert(mut subs.by_session, id.who, map.new())
     }
     let mut incoming = Some(take value)
-    let inserted = option.unwrap(map.update(mut subs.by_session, id.who, scoped fn(mut group: Map[u32, Sub]) -> Result[(), Capacity] {
+    let inserted = option.unwrap(map.update(mut subs.by_session, id.who, scoped fn(mut group: Map[
+        u32, Sub]) -> Result[(), Capacity] {
         let pending_sub = option.unwrap(replace(mut incoming, None))
         Ok(map.insert(mut group, id.sub, take pending_sub))
     }))
@@ -380,7 +394,8 @@ fn put_sub(mut subs: Subscriptions, id: SubId, take value: Sub) -> Result[(), Ca
 }
 
 fn remove_sub(mut subs: Subscriptions, who: u64, sub: u32) -> Option[Sub] {
-    let Some((take removed, empty)) = map.update(mut subs.by_session, who, scoped fn(mut group: Map[u32, Sub]) -> (Option[Sub], bool) {
+    let Some((take removed, empty)) = map.update(mut subs.by_session, who, scoped fn(mut group: Map[
+        u32, Sub]) -> (Option[Sub], bool) {
         let removed = map.remove(mut group, sub)
         (take removed, map.len(group) == 0u64)
     }) else {
@@ -397,7 +412,8 @@ fn remove_sub(mut subs: Subscriptions, who: u64, sub: u32) -> Option[Sub] {
 
 // An ended entry keeps the indexed dependencies of its last run until it retires.
 fn end_entry(mut subs: Subscriptions, who: u64, sub: u32) {
-    let changed = map.update(mut subs.by_session, who, scoped fn(mut group: Map[u32, Sub]) -> Option[u64] {
+    let changed = map.update(mut subs.by_session, who, scoped fn(mut group: Map[u32, Sub]) ->
+        Option[u64] {
         match map.update(mut group, sub, scoped fn(mut entry: Sub) -> Option[u64] {
             if !entry.live {
                 return None
@@ -469,12 +485,16 @@ fn due_subs(subs: Subscriptions, who: u64) -> List[u32] {
 }
 
 type PublisherReads: send {
-    changes: own[send] fn(store.Reader, Option[store.Snapshot], store.Snapshot, Bytes, Bytes, store.Limits) -> Result[store.ChangePage, store.Error] waits,
-    span: own[send] fn(store.Reader, mut store.SpanRows, bool) -> Result[Option[store.Change], store.Error] waits
+    changes: own[send] fn(store.Reader, Option[store.Snapshot], store.Snapshot, Bytes, Bytes,
+        store.Limits) -> Result[store.ChangePage, store.Error] waits,
+    span: own[send] fn(store.Reader, mut store.SpanRows, bool) -> Result[Option[store.Change],
+        store.Error] waits
 }
 
 fn publisher_reads() -> PublisherReads {
-    let step_span: own[send] fn(store.Reader, mut store.SpanRows, bool) -> Result[Option[store.Change], store.Error] waits = fn(read_handle: store.Reader, mut rows: store.SpanRows, first: bool) -> Result[Option[store.Change], store.Error] waits {
+    let step_span: own[send] fn(store.Reader, mut store.SpanRows, bool) -> Result[Option[
+        store.Change], store.Error] waits = fn(read_handle: store.Reader, mut rows: store.SpanRows,
+        first: bool) -> Result[Option[store.Change], store.Error] waits {
         store.next_span_change(read_handle, mut rows)
     }
     PublisherReads(changes: store.changes_page, span: take step_span)
@@ -517,14 +537,17 @@ fn owe(mut owes: List[Owe], who: u64, version: u64) -> u64 {
     i
 }
 
-fn run_query[G: send, H: shareable + inert + send](r: Registry[G, H], h: H, access: PublisherReads, read_handle: store.Reader, at: store.Snapshot, input: SubscriptionInput, prior: store.Snapshot, old: Option[View[List[Cover]]], rows: Log[Row]) -> Queried waits {
+fn run_query[G: send, H: shareable + inert + send](r: Registry[G, H], h: H, access: PublisherReads,
+    read_handle: store.Reader, at: store.Snapshot, input: SubscriptionInput, prior: store.Snapshot,
+    old: Option[View[List[Cover]]], rows: Log[Row]) -> Queried waits {
     let Some(Query(_, _, registered)) = registered_adapter(r, input.key) else {
         return Stopped(Refused(NoEntry))
     }
     let Some(bindings) = view registered.bindings else {
         fail("runner: unbound query")
     }
-    (registered.run)(registered.slots, bindings, access, read_handle, h, input.caller, input.arg, at, prior, rows, old)
+    (registered.run)(registered.slots, bindings, access, read_handle, h, input.caller, input.arg,
+        at, prior, rows, old)
 }
 
 fn projection_error(take e: store.Error, take dependencies: List[store.Read]) -> Queried {
@@ -540,7 +563,8 @@ fn projection_error(take e: store.Error, take dependencies: List[store.Read]) ->
     }
 }
 
-fn at_base_generation[G: send, H: shareable + inert + send](mut b: Board[G, H], who: u64, sub: u32, generation: u64, take input: SubscriptionInput) -> Owe waits {
+fn at_base_generation[G: send, H: shareable + inert + send](mut b: Board[G, H], who: u64, sub: u32,
+    generation: u64, take input: SubscriptionInput) -> Owe waits {
     let version = published_version(b.base)
     let mut o = empty_owe(who, version)
     let rows = match row_log() {
@@ -570,12 +594,14 @@ fn at_base_generation[G: send, H: shareable + inert + send](mut b: Board[G, H], 
             let admission = (charge, take body)
             match take admission {
                 (Ok(assigned), Ok(take packed)) => {
-                    match add_subscription(mut b.subs, who, sub, generation, take input, Some((take key, take image)), assigned, list.new()) {
+                    match add_subscription(mut b.subs, who, sub, generation, take input, Some((
+                        take key, take image)), assigned, list.new()) {
                         Ok(()) => {
                             if let Content(mut content) = o.body {
                                 content.rows = wire_rows(take projected, sub)
                                 content.group_bytes = 4u64 + list.len(packed)
-                                list.push(mut content.groups, OwedGroup(sub: sub, payload: take packed))
+                                list.push(mut content.groups, OwedGroup(sub: sub,
+                                    payload: take packed))
                                 content.frame_limit = limit
                                 stamp_rows(mut content.generations, sub, generation)
                                 list.push(mut content.complete, sub)
@@ -586,16 +612,20 @@ fn at_base_generation[G: send, H: shareable + inert + send](mut b: Board[G, H], 
                         },
                     }
                 },
-                (Error(problem), _) => retain_initial_failure(mut b.subs, mut o, sub, generation, take input, Refused(Budget(capacity_room(problem))), clone(image.reads)),
-                (_, Error(problem)) => retain_initial_failure(mut b.subs, mut o, sub, generation, take input, Refused(Budget(capacity_room(problem))), clone(image.reads)),
+                (Error(problem), _) => retain_initial_failure(mut b.subs, mut o, sub, generation,
+                    take input, Refused(Budget(capacity_room(problem))), clone(image.reads)),
+                (_, Error(problem)) => retain_initial_failure(mut b.subs, mut o, sub, generation,
+                    take input, Refused(Budget(capacity_room(problem))), clone(image.reads)),
             }
         },
         Error(Stopped(take why)) => append_terminal(mut o, sub, generation, take why),
-        Error(Faulted(take why, take reads)) => retain_initial_failure(mut b.subs, mut o, sub, generation, take input, take why, take reads),
+        Error(Faulted(take why, take reads)) => retain_initial_failure(mut b.subs, mut o, sub,
+            generation, take input, take why, take reads),
         Error(Lost(problem, take dependencies)) => {
             let charge = subscription_charge(b.subs, who, sub, input, read_charge(dependencies))
             if let Ok(assigned) = charge {
-                let _ = add_subscription(mut b.subs, who, sub, generation, take input, None, assigned, take dependencies)
+                let _ = add_subscription(mut b.subs, who, sub, generation, take input, None,
+                    assigned, take dependencies)
             }
             o.body = Reset(OweReset(read_failed: read_failed(problem)))
         },
@@ -605,11 +635,13 @@ fn at_base_generation[G: send, H: shareable + inert + send](mut b: Board[G, H], 
 }
 
 // A publisher-made Ended can only be sent with its read dependencies indexed.
-fn retain_initial_failure(mut subs: Subscriptions, mut out: Owe, sub: u32, generation: u64, take input: SubscriptionInput, take why: Outcome, take reads: List[store.Read]) {
+fn retain_initial_failure(mut subs: Subscriptions, mut out: Owe, sub: u32, generation: u64,
+    take input: SubscriptionInput, take why: Outcome, take reads: List[store.Read]) {
     let who = out.session
     let charge = subscription_charge(subs, who, sub, input, read_charge(reads))
     if let Ok(assigned) = charge {
-        if let Ok(()) = add_subscription(mut subs, who, sub, generation, take input, None, assigned, take reads) {
+        if let Ok(()) = add_subscription(mut subs, who, sub, generation, take input, None, assigned,
+            take reads) {
             append_terminal(mut out, sub, generation, take why)
             return
         }
@@ -620,11 +652,13 @@ fn retain_initial_failure(mut subs: Subscriptions, mut out: Owe, sub: u32, gener
 fn append_terminal(mut out: Owe, sub: u32, generation: u64, take why: Outcome) {
     let version = out.version
     if let Content(mut content) = out.body {
-        list.push(mut content.ended, TerminalUpdate(sub: sub, generation: generation, version: version, outcome: take why))
+        list.push(mut content.ended, TerminalUpdate(sub: sub, generation: generation,
+            version: version, outcome: take why))
     }
 }
 
-fn initial_view[G: send, H: shareable + inert + send](b: Board[G, H], key: ViewKey, input: SubscriptionInput, rows: Log[Row]) -> Result[Arc[Viewed], Queried] waits {
+fn initial_view[G: send, H: shareable + inert + send](b: Board[G, H], key: ViewKey,
+    input: SubscriptionInput, rows: Log[Row]) -> Result[Arc[Viewed], Queried] waits {
     if let Some(serial) = map.get(b.subs.views, key) {
         let existing = option.unwrap(map.get(b.subs.indexed, serial))
         let Some(image) = existing.image else {
@@ -633,13 +667,16 @@ fn initial_view[G: send, H: shareable + inert + send](b: Board[G, H], key: ViewK
         view_image_rows(b, input.key, image, rows)?
         return Ok(arc.share(image))
     }
-    match run_query(b.r, b.h, b.reads, b.read_handle, published_rows(b.base), input, published_rows(b.base), None, rows) {
+    match run_query(b.r, b.h, b.reads, b.read_handle, published_rows(b.base), input, published_rows(
+        b.base), None, rows) {
         Covered(take image) => Ok(arc.new(take image)),
         take problem => Error(take problem),
     }
 }
 
-fn add_subscription(mut subs: Subscriptions, who: u64, sub: u32, generation: u64, take input: SubscriptionInput, take sharing: Option[(ViewKey, Arc[Viewed])], charge: u64, take failed_reads: List[store.Read]) -> Result[(), Capacity] {
+fn add_subscription(mut subs: Subscriptions, who: u64, sub: u32, generation: u64,
+    take input: SubscriptionInput, take sharing: Option[(ViewKey, Arc[Viewed])], charge: u64,
+    take failed_reads: List[store.Read]) -> Result[(), Capacity] {
     subs.serial += 1u64
     let id = SubId(who: who, sub: sub, serial: subs.serial)
     let live = match sharing {
@@ -657,7 +694,8 @@ fn add_subscription(mut subs: Subscriptions, who: u64, sub: u32, generation: u64
         },
         None => index_view(mut subs, None, take failed_reads)?,
     }
-    let inserted = put_sub(mut subs, id, Sub(serial: id.serial, generation: generation, input: take input, routes: routes, charge: charge, live: live, due: false))
+    let inserted = put_sub(mut subs, id, Sub(serial: id.serial, generation: generation,
+        input: take input, routes: routes, charge: charge, live: live, due: false))
     if let Error(problem) = inserted {
         drop_empty_view(mut subs, routes)
         return Error(problem)
@@ -666,7 +704,8 @@ fn add_subscription(mut subs: Subscriptions, who: u64, sub: u32, generation: u64
     Ok(())
 }
 
-fn project_changes[G: send, H: shareable + inert + send](b: Board[G, H], key: Bytes, newest: store.Snapshot, c: List[Cover], rows: Log[Row]) -> Result[(), Queried] waits {
+fn project_changes[G: send, H: shareable + inert + send](b: Board[G, H], key: Bytes,
+    newest: store.Snapshot, c: List[Cover], rows: Log[Row]) -> Result[(), Queried] waits {
     match registered_adapter(b.r, key) {
         Some(Query(allowance, steps, registered)) => {
             let Some(bindings) = view registered.bindings else {
@@ -674,7 +713,8 @@ fn project_changes[G: send, H: shareable + inert + send](b: Board[G, H], key: By
             }
             let projected = bound bytes allowance {
                 bound steps steps {
-                    covered_all_pages(b.reads, b.read_handle, published_rows(b.base), newest, c, bindings, rows)
+                    covered_all_pages(b.reads, b.read_handle, published_rows(b.base), newest, c,
+                        bindings, rows)
                 }
             }
             match take projected {
@@ -718,19 +758,23 @@ fn publication_page_limits() -> store.Limits {
     store.Limits(rows: 64u64, byte_limit: store.VALUE_LIMIT + 1048576u64)
 }
 
-fn affected_routes[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot) -> Result[List[(u64, bool)], store.Error] waits {
+fn affected_routes[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot) ->
+    Result[List[(u64, bool)], store.Error] waits {
     let base: Option[store.Snapshot] = Some(clone(published_rows(b.base)))
     let mut high: Bytes = list.with_capacity(4u64)
     list.fill(mut high, 4u64, 255u8)
     let mut low: Bytes = list.new()
     let mut hits: Map[u64, bool] = map.new()
     loop {
-        let page = (b.reads.changes)(b.read_handle, base, newest, low, high, publication_page_limits())?
+        let page = (b.reads.changes)(b.read_handle, base, newest, low, high,
+            publication_page_limits())?
         for ch in page.changes {
-            route_hit(b.subs.root, ch.tree_key, None, false, mut hits) ?=> |problem| Full(Allocation(problem))
+            route_hit(b.subs.root, ch.tree_key, None, false, mut hits) ?=> |problem| Full(
+                Allocation(problem))
         }
         for trim in page.trimmed {
-            route_hit(b.subs.root, trim.lo, Some(view trim.hi), false, mut hits) ?=> |problem| Full(Allocation(problem))
+            route_hit(b.subs.root, trim.lo, Some(view trim.hi), false, mut hits) ?=> |problem| Full(
+                Allocation(problem))
         }
         for id in page.bounds {
             route_hit(b.subs.root, id, None, true, mut hits) ?=> |problem| Full(Allocation(problem))
@@ -761,12 +805,14 @@ fn affected_routes[G: send, H: shareable + inert + send](b: Board[G, H], newest:
 }
 
 // The sub keeps the read set of its last run as its ended entry.
-fn end_round_sub(mut subs: Subscriptions, mut out: Owe, id: SubId, generation: u64, take why: Outcome) {
+fn end_round_sub(mut subs: Subscriptions, mut out: Owe, id: SubId, generation: u64,
+    take why: Outcome) {
     append_terminal(mut out, id.sub, generation, take why)
     end_entry(mut subs, id.who, id.sub)
 }
 
-fn append_round_group(mut out: Owe, id: SubId, generation: u64, projected: List[Row], packed: Arc[Bytes], limit: u64) -> bool {
+fn append_round_group(mut out: Owe, id: SubId, generation: u64, projected: List[Row], packed: Arc[
+    Bytes], limit: u64) -> bool {
     if let Content(mut content) = out.body {
         content.group_bytes = int.saturating_add(content.group_bytes, 4u64 + list.len(packed))
         if limit < content.frame_limit {
@@ -777,7 +823,8 @@ fn append_round_group(mut out: Owe, id: SubId, generation: u64, projected: List[
             return false
         }
         for row in projected {
-            list.push(mut content.rows, SubRow(sub: id.sub, key: clone(row.key), value: clone(row.value)))
+            list.push(mut content.rows, SubRow(sub: id.sub, key: clone(row.key), value: clone(
+                row.value)))
         }
         list.push(mut content.groups, OwedGroup(sub: id.sub, payload: arc.share(packed)))
         stamp_rows(mut content.generations, id.sub, generation)
@@ -800,7 +847,8 @@ type GroupProjection {
     packed: Result[Arc[Bytes], Capacity]
 }
 
-type SubUpdate = Rows(Option[GroupProjection]) | Refreshed(Viewed, Option[GroupProjection]) | EndSub(Outcome) | EndRead(Outcome, List[store.Read]) | ResetSubs(bool)
+type SubUpdate = Rows(Option[GroupProjection]) | Refreshed(Viewed, Option[GroupProjection])
+    | EndSub(Outcome) | EndRead(Outcome, List[store.Read]) | ResetSubs(bool)
 
 fn project_group(take output: Log[Row], value: Bytes, changed: bool) -> Option[GroupProjection] {
     let rows = slot_rows(take output)
@@ -815,14 +863,16 @@ fn project_group(take output: Log[Row], value: Bytes, changed: bool) -> Option[G
     Some(GroupProjection(rows: take rows, packed: take packed))
 }
 
-fn advance_view[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot, entry: Sub, image: Viewed, read: bool) -> SubUpdate waits {
+fn advance_view[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot,
+    entry: Sub, image: Viewed, read: bool) -> SubUpdate waits {
     let rows = match row_log() {
         Ok(take x) => take x,
         Error(f) => return EndSub(Refused(Budget(capacity_room(f)))),
     }
     if read {
         let previous_spans = view image.covers
-        return match run_query(b.r, b.h, b.reads, b.read_handle, newest, entry.input, published_rows(b.base), Some(previous_spans), rows) {
+        return match run_query(b.r, b.h, b.reads, b.read_handle, newest, entry.input,
+            published_rows(b.base), Some(previous_spans), rows) {
             Covered(take v) => {
                 let changed = v.value != image.value
                 let group = project_group(take rows, v.value, changed)
@@ -844,7 +894,8 @@ fn advance_view[G: send, H: shareable + inert + send](b: Board[G, H], newest: st
 // G2: one round from the base to the newest snapshot released.
 // `fenced` gets every session with a read-set hit, found before any sub is advanced or ended;
 // a lost diff fences them all.
-fn round[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: Fenced) -> List[Owe] waits {
+fn round[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: Fenced) -> List[
+    Owe] waits {
     let mut owes: List[Owe] = list.new()
     let Some(take newest) = replace(mut b.newest, None) else {
         return take owes
@@ -870,8 +921,10 @@ fn round[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: F
     mark_round_hits(b.subs, hits, mut fenced)
     for (serial, read) in hits {
         if let Some(take planned) = view_round(b, newest, serial, read) {
-            let ViewRound(key: take key, members: take members, update: take progress) = take planned
-            apply_view_round(mut b.subs, mut owes, mut fenced, take key, members, version, take progress)
+            let ViewRound(key: take key, members: take members, update: take progress) =
+                take planned
+            apply_view_round(mut b.subs, mut owes, mut fenced, take key, members, version,
+                take progress)
         }
     }
     b.base = RowsAt(take newest)
@@ -880,12 +933,14 @@ fn round[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: F
 
 fn live_instance(subs: Subscriptions, id: SubId) -> Option[(u64, bool, u64)] {
     match sub_at(subs, id.who, id.sub) {
-        Some(entry) if entry.serial == id.serial && entry.live => Some((entry.generation, entry.due, subscription_frame_limit(entry.input))),
+        Some(entry) if entry.serial == id.serial && entry.live => Some((entry.generation, entry.due,
+            subscription_frame_limit(entry.input))),
         _ => None,
     }
 }
 
-fn apply_view_round(mut subs: Subscriptions, mut owes: List[Owe], mut fenced: Fenced, take key: ViewKey, members: List[SubId], version: u64, take progress: SubUpdate) {
+fn apply_view_round(mut subs: Subscriptions, mut owes: List[Owe], mut fenced: Fenced,
+    take key: ViewKey, members: List[SubId], version: u64, take progress: SubUpdate) {
     match take progress {
         Rows(None) => (),
         Rows(Some(take group)) => {
@@ -896,7 +951,8 @@ fn apply_view_round(mut subs: Subscriptions, mut owes: List[Owe], mut fenced: Fe
                 if due {
                     continue
                 }
-                deliver_round_group(mut subs, mut owes, id, version, generation, limit, group.rows, group.packed)
+                deliver_round_group(mut subs, mut owes, id, version, generation, limit, group.rows,
+                    group.packed)
             }
         },
         Refreshed(take current, take packed) => {
@@ -912,13 +968,15 @@ fn apply_view_round(mut subs: Subscriptions, mut owes: List[Owe], mut fenced: Fe
                         move_subscription(mut subs, id, next, charge, true)
                         if !due {
                             if let Some(encoded_group) = packed {
-                                deliver_round_group(mut subs, mut owes, id, version, generation, limit, encoded_group.rows, encoded_group.packed)
+                                deliver_round_group(mut subs, mut owes, id, version, generation,
+                                    limit, encoded_group.rows, encoded_group.packed)
                             }
                         }
                     },
                     Error(f) => {
                         let k = owe(mut owes, id.who, version)
-                        end_round_sub(mut subs, mut owes[k], id, generation, Refused(Budget(capacity_room(f))))
+                        end_round_sub(mut subs, mut owes[k], id, generation, Refused(Budget(
+                            capacity_room(f))))
                     },
                 }
             }
@@ -956,7 +1014,8 @@ fn apply_view_round(mut subs: Subscriptions, mut owes: List[Owe], mut fenced: Fe
                         move_subscription(mut subs, id, next, charge, false)
                         append_terminal(mut owes[k], id.sub, generation, clone(why))
                     },
-                    Error(problem) => end_round_sub(mut subs, mut owes[k], id, generation, Refused(Budget(capacity_room(problem)))),
+                    Error(problem) => end_round_sub(mut subs, mut owes[k], id, generation, Refused(
+                        Budget(capacity_room(problem)))),
                 }
             }
             if let Ok(next) = new_routes {

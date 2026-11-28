@@ -1,7 +1,15 @@
 const BLOCKS: u64 = 32
 
-type Vector: shareable + send { values: List[f64] }
-type Job: send { vector: Arc[Vector], transpose: bool, start: u64, end: u64 }
+type Vector: shareable + send {
+    values: List[f64]
+}
+
+type Job: send {
+    vector: Arc[Vector],
+    transpose: bool,
+    start: u64,
+    end: u64
+}
 
 fn multiply_rows(take job: Job) -> List[f64] {
     let n = list.len(job.vector.values)
@@ -10,7 +18,11 @@ fn multiply_rows(take job: Job) -> List[f64] {
         let mut sum: f64 = 0.0
         for col in 0 .. n {
             let k = row + col
-            let index = if job.transpose { col } else { row }
+            let index = if job.transpose {
+                col
+            } else {
+                row
+            }
             let divisor: f64 = float.from_int(k * (k + 1) / 2 + index + 1)
             sum += job.vector.values[col] / divisor
         }
@@ -25,7 +37,8 @@ fn multiply(tasks: Tasks, take values: List[f64], transpose: bool) -> List[f64] 
     let mut jobs: List[Task[List[f64]]] = list.with_capacity(BLOCKS)
     for index in 0 .. BLOCKS {
         let block = BLOCKS - index - 1
-        let job = Job(vector: arc.share(vector), transpose: transpose, start: block * n / BLOCKS, end: (block + 1) * n / BLOCKS)
+        let job = Job(vector: arc.share(vector), transpose: transpose, start: block * n / BLOCKS,
+            end: (block + 1) * n / BLOCKS)
         let h = task.spawn(tasks, bytes 65536, take job, multiply_rows)
         list.push(mut jobs, take h)
     }
@@ -38,7 +51,9 @@ fn multiply(tasks: Tasks, take values: List[f64], transpose: bool) -> List[f64] 
 }
 
 pub fn main(tasks: Tasks, out: Stdout, argv: Args) -> Result[(), Exit] waits {
-    let Some(number) = args.get(argv, 0) else { return Error(Exit(status: 2)) }
+    let Some(number) = args.get(argv, 0) else {
+        return Error(Exit(status: 2))
+    }
     let n: u64 = result.unwrap(int.parse(number))
     let mut u: List[f64] = list.new()
     list.fill(mut u, n, 1.0)

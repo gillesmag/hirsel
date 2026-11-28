@@ -22,7 +22,8 @@ fn claim_operation(prefix: Bytes, name: Bytes) -> Bytes {
         for _ in 0u64 .. 3u64 {
             packed *= 40u16
             if at < list.len(name) {
-                let digit = option.unwrap(list.find_byte(bytebuf.as_bytes(CLAIM_OP_ALPHABET), 1, 40, name[at]))
+                let digit = option.unwrap(list.find_byte(bytebuf.as_bytes(CLAIM_OP_ALPHABET), 1, 40,
+                    name[at]))
                 packed += int.narrow(digit)
                 at += 1
             }

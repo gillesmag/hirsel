@@ -74,10 +74,13 @@ fn sframe_ratchet_vectors() -> bool {
     let mut r = import(base(), "sframe_import(receive)")
     let mut sealer = result.unwrap(schedule.sframe_sealer(mut s, 1, 5, 0))
     let wire = frame(mut sealer, 0, "50", hirsel(), unhex(""))
-    let ahead = opens(result.unwrap(schedule.sframe_opener(r, 1, 5)), 0, step1, 1, unhex(""), hirsel())
-    let still = opens(result.unwrap(schedule.sframe_opener(r, 0, 4)), 0, step0, 1, unhex(""), hirsel())
+    let ahead = opens(result.unwrap(schedule.sframe_opener(r, 1, 5)), 0, step1, 1, unhex(""),
+        hirsel())
+    let still = opens(result.unwrap(schedule.sframe_opener(r, 0, 4)), 0, step0, 1, unhex(""),
+        hirsel())
     result.unwrap(schedule.sframe_ratchet(mut r, 1))
-    let moved = opens(result.unwrap(schedule.sframe_opener(r, 0, 5)), 0, step1, 1, unhex(""), hirsel())
+    let moved = opens(result.unwrap(schedule.sframe_opener(r, 0, 5)), 0, step1, 1, unhex(""),
+        hirsel())
     wire == unhex(step1) && ahead && still && moved
 }
 
@@ -91,7 +94,8 @@ fn sframe_resume_counts_every_step() -> bool {
     let mut sealer = result.unwrap(schedule.sframe_sealer(mut s, 16, 6, 0))
     let wire = frame(mut sealer, 0, "60", hirsel(), unhex(""))
     let far = "8008e0bbf345adb828e154604cca5da2c33300c8e0eea5dd"
-    wire == unhex("60bb96161ef36e11d27732010215f5e1ad43216999e373") && opens(result.unwrap(schedule.sframe_opener(r, 65536, 8)), 0, far, 2, unhex(""), hirsel())
+    wire == unhex("60bb96161ef36e11d27732010215f5e1ad43216999e373") && opens(result.unwrap(
+        schedule.sframe_opener(r, 65536, 8)), 0, far, 2, unhex(""), hirsel())
 }
 
 fn invalid_sealer(mut s: schedule.Schedule, steps: u64, kid: u64) -> bool {
@@ -140,7 +144,8 @@ fn sframe_ownership_and_directions() -> bool {
     let _ = result.unwrap(schedule.sframe_opener(s, 0, 8))
     let _ = result.unwrap(schedule.sframe_opener(s, 0, 3))
     let inside = invalid_opener(s, 0, 4) && invalid_opener(s, 0, 7)
-    let steps = invalid_sealer(mut s, 65537, 5) && invalid_opener(s, 65537, 8) && invalid_ratchet(mut s, 0) && invalid_ratchet(mut s, 65537)
+    let steps = invalid_sealer(mut s, 65537, 5) && invalid_opener(s, 65537, 8) && invalid_ratchet(
+        mut s, 0) && invalid_ratchet(mut s, 65537)
     let next = result.unwrap(schedule.sframe_sealer(mut s, 1, 4, 0))
     drop(take next)
     let again = issued_sealer(mut s, 0, 4)
@@ -157,7 +162,8 @@ fn sframe_ownership_and_directions() -> bool {
     })
     let mut r = import(base(), "sframe_import(receive)")
     let receive = invalid_sealer(mut r, 0, 0) && invalid_sealer(mut r, 0, 4)
-    let mut last = import("101112131415161718191a1b1c1d1e1f", "sframe_import(send,18446744073709486080,16)")
+    let mut last = import("101112131415161718191a1b1c1d1e1f",
+        "sframe_import(send,18446744073709486080,16)")
     let top = result.unwrap(schedule.sframe_sealer(mut last, 0, 18446744073709551615, 0))
     drop(take top)
     twice && after_drop && outside && inside && steps && again && refunds && receive
@@ -224,9 +230,13 @@ fn shared_spent(key: String, uses: String) -> bool {
 // expect: run sframe_import_lengths_and_uses() = true
 fn sframe_import_lengths_and_uses() -> bool {
     let k15 = "000102030405060708090a0b0c0d0e"
-    let k65 = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
-    let k64 = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
-    let lengths = refused_import(k15, "sframe_import(receive)", 2, true) && refused_import(k65, "sframe_import(receive)", 2, true) && shared_spent(k15, "sframe_import(receive)") && shared_spent(k65, "sframe_import(receive)")
+    let k65 =
+        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+    let k64 =
+        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+    let lengths = refused_import(k15, "sframe_import(receive)", 2, true) && refused_import(k65,
+        "sframe_import(receive)", 2, true) && shared_spent(k15, "sframe_import(receive)") &&
+        shared_spent(k65, "sframe_import(receive)")
     let a = import(base(), "sframe_import(receive)")
     let b = import(k64, "sframe_import(receive)")
     drop(take a)
@@ -271,7 +281,8 @@ fn sframe_sealer_admits_before_ratchet() -> bool {
         take issued
     })
     let one = frame(mut next, 0, "50", hirsel(), unhex(""))
-    short && step0 == unhex("40bc3483bd855c43d811deeb3085fc86274cff324394b9") && one == unhex("501779b9607a5841322c5952a56cb455d5803b545e1d1b")
+    short && step0 == unhex("40bc3483bd855c43d811deeb3085fc86274cff324394b9") && one == unhex(
+        "501779b9607a5841322c5952a56cb455d5803b545e1d1b")
 }
 
 fn sealed(key: String, uses: String) -> Secret {

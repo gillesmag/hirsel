@@ -65,7 +65,8 @@ fn identity(r: Random) -> dtls.Identity {
     let key = result.unwrap(secret.p256_key(r, "sign(p256)", mut point))
     let start = option.unwrap(std.time.from_unix(1704067200, 0))
     let end = option.unwrap(std.time.from_unix(2524608000, 0))
-    let der = result.unwrap(std.x509_build.self_signed_p256(key, r, point, 1, "hirsel.interop", start, end))
+    let der = result.unwrap(std.x509_build.self_signed_p256(key, r, point, 1, "hirsel.interop",
+        start, end))
     result.unwrap(dtls.identity(take key, take der, r))
 }
 
@@ -105,7 +106,8 @@ fn is_connected(e: dtls.Endpoint) -> bool {
 
 /// Wait for the first ClientHello; in Cookie mode answer HelloVerifyRequests until one
 /// carries the right cookie (DTLS-5 Admission).
-fn first_hello(mut socket: UdpSocket, clock: Clock, start: u64, cookie: Option[Inline[u8, 32]], mut data: Bytes, deadline: u64) -> Addr waits {
+fn first_hello(mut socket: UdpSocket, clock: Clock, start: u64, cookie: Option[Inline[u8, 32]],
+    mut data: Bytes, deadline: u64) -> Addr waits {
     loop {
         let Some(from) = arrive(mut socket, At(clock, deadline), mut data) else {
             fail("no ClientHello")
@@ -128,7 +130,8 @@ pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) -> Result[(),
     let mut c = dtls.defaults()
     c.mtu = result.unwrap(int.parse(argument(a, 3)))
     let cookie_mode = argument(a, 4) == "cookie"
-    let (take opened_socket, local) = result.unwrap(host.udp_bind(n, Addr(ip: V4(LOOPBACK), port: 0), SOCKET))
+    let (take opened_socket, local) = result.unwrap(host.udp_bind(n, Addr(ip: V4(LOOPBACK),
+        port: 0), SOCKET))
     let mut socket = take opened_socket
     let mut port_bytes: Bytes = list.with_capacity(2)
     list.put_word_be(mut port_bytes, local.port)

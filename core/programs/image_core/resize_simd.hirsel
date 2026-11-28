@@ -1,5 +1,6 @@
 fn normalized(p: LinearPixel) -> LinearPixel {
-    let rounded: Inline[i32, 4] =[int.narrow((p.r + 8192) >> 14), int.narrow((p.g + 8192) >> 14), int.narrow((p.b + 8192) >> 14), int.narrow((p.a + 8192) >> 14)]
+    let rounded: Inline[i32, 4] =[int.narrow((p.r + 8192) >> 14), int.narrow((p.g + 8192) >> 14),
+        int.narrow((p.b + 8192) >> 14), int.narrow((p.a + 8192) >> 14)]
     let values = simd.from(rounded)
     let result: Simd[u16, 8] = simd.pack_saturating(values, values)
     let raw: Simd[u8, 16] = simd.cast(result)

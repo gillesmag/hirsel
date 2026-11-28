@@ -20,7 +20,8 @@ fn found(m: ext.ExtMap, pkt: Bytes, h: header.Header, k: ext.Kind) -> ext.Elemen
 fn header_chrome_vector() -> Result[(), ()] {
     let pkt = chrome()
     let h = result.unwrap(header.parse(pkt))
-    if h.marker || h.pt != 111 || h.seq != 47000 || h.ts != 10000 || h.ssrc != 777459193 || h.csrcs != 0 || !h.padded || h.end != 32 || h.len != 48 {
+    if h.marker || h.pt != 111 || h.seq != 47000 || h.ts != 10000 || h.ssrc != 777459193 ||
+        h.csrcs != 0 || !h.padded || h.end != 32 || h.len != 48 {
         fail("Chrome fixed header")
     }
     let OneByte(at: at, len: len) = h.block else {
@@ -43,7 +44,8 @@ fn header_chrome_vector() -> Result[(), ()] {
     let abs = result.unwrap(ext.abs_send_time(pkt, h, found(m, pkt, h, AbsSendTime)))
     let seq = result.unwrap(ext.transport_seq(pkt, h, found(m, pkt, h, TransportSeq)))
     let mid = result.unwrap(ext.token(pkt, h, Mid, found(m, pkt, h, Mid)))
-    if level != (Some(true), 42u8) || abs != 0xfe206a || seq != 0 || mid.at != 26 || mid.len != 3 || list.slice(pkt, 26, 29) != b"xYj" {
+    if level != (Some(true), 42u8) || abs != 0xfe206a || seq != 0 || mid.at != 26 || mid.len != 3 ||
+        list.slice(pkt, 26, 29) != b"xYj" {
         fail("Chrome extension values")
     }
     Ok(())
@@ -89,7 +91,8 @@ fn stopped(pkt: Bytes) {
 /// oracle: RFC 8285 sections 4.2, 4.3 and 6, RFC 8852 section 3, RFC 9143 section 15 and RFC 6464 sections 3 and 4.
 @test
 fn extension_forms() -> Result[(), ()] {
-    let pkt = b"\x90\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x10\x00\x00\x06\x00\x07\x00\x14\x11abcdefghijklmnopq\x08\x01"
+    let pkt =
+        b"\x90\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x10\x00\x00\x06\x00\x07\x00\x14\x11abcdefghijklmnopq\x08\x01"
     let h = result.unwrap(header.parse(pkt))
     let mut at = 0u64
     let Some(zero) = result.unwrap(ext.next(pkt, h, mut at)) else {
@@ -119,7 +122,8 @@ fn extension_forms() -> Result[(), ()] {
     }
     let mut mixed = ext.map(Mixed)
     result.unwrap(ext.bind(mut mixed, 16, Mid))
-    let values = b"\x90\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x10\x0f\x00\x05\x10\x07audio-1\x01\x03a_b\x02\x01\xaa\x00\x00\x00"
+    let values =
+        b"\x90\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x10\x0f\x00\x05\x10\x07audio-1\x01\x03a_b\x02\x01\xaa\x00\x00\x00"
     let vh = result.unwrap(header.parse(values))
     let mid = found(mixed, values, vh, Mid)
     if result.unwrap(ext.token(values, vh, Mid, mid)).len != 7 {
@@ -137,7 +141,8 @@ fn extension_forms() -> Result[(), ()] {
     if result.unwrap(ext.audio_level(mixed, values, vh, e)) != (None, 42u8) {
         fail("audio level without VAD")
     }
-    let Error(Value(AudioLevel)) = ext.audio_level(mixed, values, vh, ext.Element(id: 2, at: 32, len: 2)) else {
+    let Error(Value(AudioLevel)) = ext.audio_level(mixed, values, vh, ext.Element(id: 2, at: 32,
+        len: 2)) else {
         fail("two-byte audio level accepted")
     }
     Ok(())
@@ -165,7 +170,8 @@ fn check_egress(w: View[ext.ExtWriter], expected: Bytes) {
         fail("egress wire bytes")
     }
     let h = result.unwrap(header.parse(out))
-    if !h.marker || h.pt != 96 || h.seq != 0x1234 || h.ts != 3000 || h.ssrc != 0xbeef || h.padded || h.csrcs != 0 || h.end != list.len(expected) {
+    if !h.marker || h.pt != 96 || h.seq != 0x1234 || h.ts != 3000 || h.ssrc != 0xbeef || h.padded ||
+        h.csrcs != 0 || h.end != list.len(expected) {
         fail("egress fixed header")
     }
 }
@@ -176,20 +182,25 @@ fn check_egress(w: View[ext.ExtWriter], expected: Bytes) {
 fn egress_form() -> Result[(), ()] {
     let mixed = egress_map(Mixed, true)
     let mut w = short_values(mixed)
-    check_egress(view w, b"\x90\xe0\x12\x34\x00\x00\x0b\xb8\x00\x00\xbe\xef\xbe\xde\x00\x02\x10\xaa\x21\x12\x34\x00\x00\x00")
+    check_egress(view w,
+        b"\x90\xe0\x12\x34\x00\x00\x0b\xb8\x00\x00\xbe\xef\xbe\xde\x00\x02\x10\xaa\x21\x12\x34\x00\x00\x00")
     let rid = b"abcdefghijklmnopq"
     result.unwrap(ext.put(mut w, mixed, Rid, rid, 0, 17))
-    check_egress(view w, b"\x90\xe0\x12\x34\x00\x00\x0b\xb8\x00\x00\xbe\xef\x10\x00\x00\x07\x01\x01\xaa\x02\x02\x12\x34\x03\x11abcdefghijklmnopq\x00\x00")
+    check_egress(view w,
+        b"\x90\xe0\x12\x34\x00\x00\x0b\xb8\x00\x00\xbe\xef\x10\x00\x00\x07\x01\x01\xaa\x02\x02\x12\x34\x03\x11abcdefghijklmnopq\x00\x00")
     // A reset writer forgets the two-byte form the RID forced.
     ext.reset(mut w)
     result.unwrap(ext.put_level(mut w, mixed, true, 42))
     result.unwrap(ext.put(mut w, mixed, TransportSeq, b"\x00\x12\x34", 1, 2))
-    check_egress(view w, b"\x90\xe0\x12\x34\x00\x00\x0b\xb8\x00\x00\xbe\xef\xbe\xde\x00\x02\x10\xaa\x21\x12\x34\x00\x00\x00")
+    check_egress(view w,
+        b"\x90\xe0\x12\x34\x00\x00\x0b\xb8\x00\x00\xbe\xef\xbe\xde\x00\x02\x10\xaa\x21\x12\x34\x00\x00\x00")
     let two = short_values(egress_map(TwoOnly, true))
-    check_egress(view two, b"\x90\xe0\x12\x34\x00\x00\x0b\xb8\x00\x00\xbe\xef\x10\x00\x00\x02\x01\x01\xaa\x02\x02\x12\x34\x00")
+    check_egress(view two,
+        b"\x90\xe0\x12\x34\x00\x00\x0b\xb8\x00\x00\xbe\xef\x10\x00\x00\x02\x01\x01\xaa\x02\x02\x12\x34\x00")
     let one = egress_map(OneOnly, false)
     let mut short = short_values(one)
-    check_egress(view short, b"\x90\xe0\x12\x34\x00\x00\x0b\xb8\x00\x00\xbe\xef\xbe\xde\x00\x02\x10\x2a\x21\x12\x34\x00\x00\x00")
+    check_egress(view short,
+        b"\x90\xe0\x12\x34\x00\x00\x0b\xb8\x00\x00\xbe\xef\xbe\xde\x00\x02\x10\x2a\x21\x12\x34\x00\x00\x00")
     let mut out: Bytes = list.with_capacity(16)
     list.push(mut out, 0xff)
     let Error(Capacity(c)) = header.write(fields(), view short, mut out) else {
@@ -209,7 +220,8 @@ fn egress_form() -> Result[(), ()] {
     check_egress(view empty, b"\x80\xe0\x12\x34\x00\x00\x0b\xb8\x00\x00\xbe\xef")
     let mut other = ext.writer()
     result.unwrap(ext.put_other(mut other, mixed, 7, b"", 0, 0))
-    check_egress(view other, b"\x90\xe0\x12\x34\x00\x00\x0b\xb8\x00\x00\xbe\xef\x10\x00\x00\x01\x07\x00\x00\x00")
+    check_egress(view other,
+        b"\x90\xe0\x12\x34\x00\x00\x0b\xb8\x00\x00\xbe\xef\x10\x00\x00\x01\x07\x00\x00\x00")
     Ok(())
 }
 
@@ -239,7 +251,8 @@ fn index_estimate() -> Result[(), ()] {
     let Beyond = seq.estimate(281474976710655, 0) else {
         fail("index above the SRTP limit accepted")
     }
-    if seq.estimate32(0, 0xffffffff) != -1 || seq.estimate32(-1, 0) != 0 || seq.estimate24(16777215, 0) != 16777216 || seq.estimate24(0, 0xffffff) != -1 {
+    if seq.estimate32(0, 0xffffffff) != -1 || seq.estimate32(-1, 0) != 0 || seq.estimate24(16777215,
+        0) != 16777216 || seq.estimate24(0, 0xffffff) != -1 {
         fail("signed timestamp or TWCC rollover")
     }
     Ok(())
@@ -318,7 +331,8 @@ fn bounded_views() -> Result[(), ()] {
     if at != 0 {
         fail("buffer refusal advanced the cursor")
     }
-    let last_id = b"\x90\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x10\x00\x00\x01\x00\x00\x00\x01"
+    let last_id =
+        b"\x90\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x10\x00\x00\x01\x00\x00\x00\x01"
     let Error(Overrun) = ext.next(last_id, result.unwrap(header.parse(last_id)), mut at) else {
         fail("two-byte ID accepted without its length byte")
     }
@@ -330,10 +344,12 @@ fn bounded_views() -> Result[(), ()] {
     let Error(Overrun) = ext.find(m, overrun, result.unwrap(header.parse(overrun)), Mid) else {
         fail("lookup stopped before the overrun")
     }
-    let Error(Value(TransportSeq)) = ext.transport_seq(raw, h, ext.Element(id: 3, at: 31, len: 2)) else {
+    let Error(Value(TransportSeq)) = ext.transport_seq(raw, h, ext.Element(id: 3, at: 31,
+        len: 2)) else {
         fail("value reader crossed into payload")
     }
-    let opaque_packet = b"\x90\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x20\x00\x00\x01\x10a\x00\x00"
+    let opaque_packet =
+        b"\x90\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x20\x00\x00\x01\x10a\x00\x00"
     let oh = result.unwrap(header.parse(opaque_packet))
     let Opaque(profile: 0x2000, at: 16, len: 4) = oh.block else {
         fail("opaque profile was not preserved")
@@ -440,11 +456,13 @@ type Leg {
     sent: history.History[Sent]
 }
 
-fn leg(mid_id: u8, take mid: Bytes, transport_id: u8, pt: u8, ssrc: u32, rtx_pt: u8, rtx_ssrc: u32, rtx_seq: u16, transport: u16) -> Leg {
+fn leg(mid_id: u8, take mid: Bytes, transport_id: u8, pt: u8, ssrc: u32, rtx_pt: u8, rtx_ssrc: u32,
+    rtx_seq: u16, transport: u16) -> Leg {
     let mut m = ext.map(Mixed)
     result.unwrap(ext.bind(mut m, mid_id, Mid))
     result.unwrap(ext.bind(mut m, transport_id, TransportSeq))
-    Leg(map: m, mid: mid, pt: pt, ssrc: ssrc, rtx_pt: rtx_pt, rtx_ssrc: rtx_ssrc, rtx_seq: rtx_seq, transport: transport, highest: 0, sent: result.unwrap(history.history(64, 1000000000)))
+    Leg(map: m, mid: mid, pt: pt, ssrc: ssrc, rtx_pt: rtx_pt, rtx_ssrc: rtx_ssrc, rtx_seq: rtx_seq,
+        transport: transport, highest: 0, sent: result.unwrap(history.history(64, 1000000000)))
 }
 
 // The leg's own extensions, with a fresh transport number for this send.
@@ -462,7 +480,8 @@ fn send(mut l: Leg, index: u64, take s: Sent, src: Bytes) -> Bytes {
     let w = leg_exts(mut l)
     let mut out: Bytes = list.with_capacity(64)
     let seq: u16 = int.truncate(index)
-    result.unwrap(header.write(header.Fields(marker: s.marker, pt: l.pt, seq: seq, ts: s.ts, ssrc: l.ssrc), view w, mut out))
+    result.unwrap(header.write(header.Fields(marker: s.marker, pt: l.pt, seq: seq, ts: s.ts,
+        ssrc: l.ssrc), view w, mut out))
     for b in s.pre {
         list.push(mut out, b)
     }
@@ -488,7 +507,8 @@ fn repair(mut l: Leg, wire: u16, src: Bytes) -> Result[(Bytes, u64), history.Loo
     }
     let mut out: Bytes = list.with_capacity(64)
     let osn: u16 = int.truncate(i)
-    let head = result.unwrap(rtx.write(header.Fields(marker: s.marker, pt: l.rtx_pt, seq: l.rtx_seq, ts: s.ts, ssrc: l.rtx_ssrc), view w, osn, s.pre, src, s.from, s.len, mut out))
+    let head = result.unwrap(rtx.write(header.Fields(marker: s.marker, pt: l.rtx_pt, seq: l.rtx_seq,
+        ts: s.ts, ssrc: l.rtx_ssrc), view w, osn, s.pre, src, s.from, s.len, mut out))
     l.rtx_seq += 1
     Ok((out, head))
 }
@@ -500,14 +520,18 @@ fn rtx_layout() -> Result[(), ()] {
     let mut out: Bytes = list.with_capacity(32)
     let empty = ext.writer()
     let f = header.Fields(marker: true, pt: 97, seq: 5, ts: 3000, ssrc: 0xbeef)
-    if result.unwrap(rtx.write(f, view empty, 0x1234, b"", b"\x00\xaa\xbb\xcc\x00", 1, 3, mut out)) != 12 || out != b"\x80\xe1\x00\x05\x00\x00\x0b\xb8\x00\x00\xbe\xef\x12\x34\xaa\xbb\xcc" {
+    if result.unwrap(rtx.write(f, view empty, 0x1234, b"", b"\x00\xaa\xbb\xcc\x00", 1, 3,
+        mut out)) != 12 || out !=
+        b"\x80\xe1\x00\x05\x00\x00\x0b\xb8\x00\x00\xbe\xef\x12\x34\xaa\xbb\xcc" {
         fail("RTX plaintext layout")
     }
     let Repair(0x1234, 14) = result.unwrap(rtx.unwrap(result.unwrap(header.parse(out)), out)) else {
         fail("RTX repair read back")
     }
     let mut probe: Bytes = list.with_capacity(32)
-    if result.unwrap(rtx.write_probe(header.Fields(marker: false, pt: 97, seq: 6, ts: 3000, ssrc: 0xbeef), view empty, 4, mut probe)) != 12 || probe != b"\xa0\x61\x00\x06\x00\x00\x0b\xb8\x00\x00\xbe\xef\x00\x00\x00\x04" {
+    if result.unwrap(rtx.write_probe(header.Fields(marker: false, pt: 97, seq: 6, ts: 3000,
+        ssrc: 0xbeef), view empty, 4, mut probe)) != 12 || probe !=
+        b"\xa0\x61\x00\x06\x00\x00\x0b\xb8\x00\x00\xbe\xef\x00\x00\x00\x04" {
         fail("padding-only probe layout")
     }
     let Probe = result.unwrap(rtx.unwrap(result.unwrap(header.parse(probe)), probe)) else {
@@ -521,21 +545,29 @@ fn rtx_layout() -> Result[(), ()] {
     let src = b"\x90\x80\x81\x00\xaa\xbb\xcc"
     let mut one_leg = leg(1, b"0", 3, 96, 0x1111, 97, 0x2222, 0x10, 7)
     let mut two_leg = leg(2, b"v-1", 5, 100, 0x3333, 101, 0x4444, 0x200, 40)
-    let media_one = send(mut one_leg, 100, Sent(generation: 1, ts: 3000, marker: true, pre: b"\x90\x80\x92\x34", from: 4, len: 3), src)
-    let media_two = send(mut two_leg, 500, Sent(generation: 1, ts: 9000, marker: true, pre: b"\x90\x80\x80\x42", from: 4, len: 3), src)
-    if media_one != b"\x90\xe0\x00\x64\x00\x00\x0b\xb8\x00\x00\x11\x11\xbe\xde\x00\x02\x10\x30\x31\x00\x07\x00\x00\x00\x90\x80\x92\x34\xaa\xbb\xcc" || media_two != b"\x90\xe4\x01\xf4\x00\x00\x23\x28\x00\x00\x33\x33\xbe\xde\x00\x02\x22\x76\x2d\x31\x51\x00\x28\x00\x90\x80\x80\x42\xaa\xbb\xcc" {
+    let media_one = send(mut one_leg, 100, Sent(generation: 1, ts: 3000, marker: true,
+        pre: b"\x90\x80\x92\x34", from: 4, len: 3), src)
+    let media_two = send(mut two_leg, 500, Sent(generation: 1, ts: 9000, marker: true,
+        pre: b"\x90\x80\x80\x42", from: 4, len: 3), src)
+    if media_one !=
+        b"\x90\xe0\x00\x64\x00\x00\x0b\xb8\x00\x00\x11\x11\xbe\xde\x00\x02\x10\x30\x31\x00\x07\x00\x00\x00\x90\x80\x92\x34\xaa\xbb\xcc" ||
+        media_two !=
+        b"\x90\xe4\x01\xf4\x00\x00\x23\x28\x00\x00\x33\x33\xbe\xde\x00\x02\x22\x76\x2d\x31\x51\x00\x28\x00\x90\x80\x80\x42\xaa\xbb\xcc" {
         fail("per-leg media send")
     }
     let (repair_one, head_one) = result.unwrap(repair(mut one_leg, 100, src))
-    if head_one != 24 || repair_one != b"\x90\xe1\x00\x10\x00\x00\x0b\xb8\x00\x00\x22\x22\xbe\xde\x00\x02\x10\x30\x31\x00\x08\x00\x00\x00\x00\x64\x90\x80\x92\x34\xaa\xbb\xcc" {
+    if head_one != 24 || repair_one !=
+        b"\x90\xe1\x00\x10\x00\x00\x0b\xb8\x00\x00\x22\x22\xbe\xde\x00\x02\x10\x30\x31\x00\x08\x00\x00\x00\x00\x64\x90\x80\x92\x34\xaa\xbb\xcc" {
         fail("leg 1 repair")
     }
     let (repair_two, head_two) = result.unwrap(repair(mut two_leg, 500, src))
-    if head_two != 24 || repair_two != b"\x90\xe5\x02\x00\x00\x00\x23\x28\x00\x00\x44\x44\xbe\xde\x00\x02\x22\x76\x2d\x31\x51\x00\x29\x00\x01\xf4\x90\x80\x80\x42\xaa\xbb\xcc" {
+    if head_two != 24 || repair_two !=
+        b"\x90\xe5\x02\x00\x00\x00\x23\x28\x00\x00\x44\x44\xbe\xde\x00\x02\x22\x76\x2d\x31\x51\x00\x29\x00\x01\xf4\x90\x80\x80\x42\xaa\xbb\xcc" {
         fail("leg 2 repair")
     }
     // A source switch on leg 1: the next output index comes from generation 2.
-    send(mut one_leg, 101, Sent(generation: 2, ts: 6000, marker: false, pre: b"", from: 4, len: 3), src)
+    send(mut one_leg, 101, Sent(generation: 2, ts: 6000, marker: false, pre: b"", from: 4, len: 3),
+        src)
     history.gate(mut one_leg.sent, 101)
     let Error(BeforeSwitch) = repair(mut one_leg, 100, src) else {
         fail("repair from before the switch")
@@ -552,7 +584,8 @@ fn sr_sdes(padded_sr: bool) -> Bytes {
     } else {
         b"\x80\xc8\x00\x06"
     })
-    list.append(mut b, b"\x11\x22\x33\x44\xaa\xbb\xcc\xdd\x00\x11\x22\x33\x01\x02\x03\x04\x00\x00\x00\x05\x00\x00\x02\x58")
+    list.append(mut b,
+        b"\x11\x22\x33\x44\xaa\xbb\xcc\xdd\x00\x11\x22\x33\x01\x02\x03\x04\x00\x00\x00\x05\x00\x00\x02\x58")
     list.append(mut b, b"\x81\xca\x00\x03\x11\x22\x33\x44\x01\x03abc\x00\x00\x00")
     b
 }
@@ -596,7 +629,8 @@ fn fir() -> Bytes {
 fn report(i: u64) -> rtcp.Block {
     let n: u32 = int.narrow(i)
     let lost: i32 = int.narrow(i)
-    rtcp.Block(ssrc: 0x1000 + n, fraction: int.narrow(i), lost: -lost, highest: 0x10000 + n, jitter: n, lsr: 0xb7050000 + n, dlsr: n << 8)
+    rtcp.Block(ssrc: 0x1000 + n, fraction: int.narrow(i), lost: -lost, highest: 0x10000 + n,
+        jitter: n, lsr: 0xb7050000 + n, dlsr: n << 8)
 }
 
 /// bug: Accept a datagram RFC 3550 or RFC 5506 refuses, misplace padding, or write feedback or report bytes that a receiver misreads.
@@ -605,7 +639,8 @@ fn report(i: u64) -> rtcp.Block {
 fn rtcp_compound_rules() -> Result[(), ()] {
     let mut padded = sr_sdes(false)
     list.truncate(mut padded, 28)
-    list.append(mut padded, b"\xa1\xca\x00\x04\x11\x22\x33\x44\x01\x03abc\x00\x00\x00\x00\x00\x00\x04")
+    list.append(mut padded,
+        b"\xa1\xca\x00\x04\x11\x22\x33\x44\x01\x03abc\x00\x00\x00\x00\x00\x00\x04")
     accepted(padded, Compound, 2)
     let mut at = 0u64
     let Some(sr) = result.unwrap(rtcp.next(padded, mut at)) else {
@@ -614,7 +649,8 @@ fn rtcp_compound_rules() -> Result[(), ()] {
     let Sr(info, 0) = sr.item else {
         fail("SR item")
     }
-    if info.ssrc != 0x11223344 || info.ntp != 0xaabbccdd00112233 || info.rtp != 0x01020304 || info.packets != 5 || info.octets != 600 || sr.end != 28 || at != 28 {
+    if info.ssrc != 0x11223344 || info.ntp != 0xaabbccdd00112233 || info.rtp != 0x01020304 ||
+        info.packets != 5 || info.octets != 600 || sr.end != 28 || at != 28 {
         fail("SR sender info")
     }
     let Some(sdes) = result.unwrap(rtcp.next(padded, mut at)) else {
@@ -623,42 +659,59 @@ fn rtcp_compound_rules() -> Result[(), ()] {
     if sdes.item != Sdes(1) || sdes.body != 32 || sdes.end != 44 || sdes.len != 48 || at != 48 {
         fail("padded SDES extent")
     }
-    if result.unwrap(rtcp.cname(padded, sdes, 0x11223344)) != Some((38u64, 3u64)) || result.unwrap(rtcp.cname(padded, sdes, 0x55667788)) != None {
+    if result.unwrap(rtcp.cname(padded, sdes, 0x11223344)) != Some((38u64, 3u64)) || result.unwrap(
+        rtcp.cname(padded, sdes, 0x55667788)) != None {
         fail("CNAME lookup")
     }
     accepted(sr_sdes(false), Compound, 2)
     accepted(pli(), Reduced, 1)
     accepted(nack(), Reduced, 1)
     accepted(fir(), Reduced, 1)
-    if only(pli()).item != Pli(1, 2) || only(nack()).item != Nack(1, 2) || only(fir()).item != Fir(1) {
+    if only(pli()).item != Pli(1, 2) || only(nack()).item != Nack(1, 2) || only(fir()).item != Fir(
+        1) {
         fail("feedback items")
     }
     let fp = only(fir())
     let mut cursor = 0u64
-    if result.unwrap(rtcp.fir_next(fir(), fp, mut cursor)) != Some((2u32, 7u8)) || result.unwrap(rtcp.fir_next(fir(), fp, mut cursor)) != None {
+    if result.unwrap(rtcp.fir_next(fir(), fp, mut cursor)) != Some((2u32, 7u8)) || result.unwrap(
+        rtcp.fir_next(fir(), fp, mut cursor)) != None {
         fail("FIR entry")
     }
     refused(sr_sdes(true), Compound, Padding)
     // RFC 3550 A.2 asks a receiver for no CNAME; the last two are Firefox and Chromium (2639).
     accepted(b"\x80\xc9\x00\x01\x11\x22\x33\x44", Compound, 1)
-    accepted(b"\x81\xc9\x00\x07\x11\x22\x33\x44\x55\x66\x77\x88\x00\x00\x00\x00\x00\x00\x00\x64\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x81\xcd\x00\x03\x11\x22\x33\x44\x55\x66\x77\x88\x00\x64\x00\x00", Compound, 2)
-    accepted(b"\x80\xc9\x00\x01\x11\x22\x33\x44\x81\xca\x00\x03\x55\x66\x77\x88\x01\x03abc\x00\x00\x00", Compound, 2)
-    accepted(b"\x81\xc9\x00\x07\x37\xa0\xd2\x56\x2f\x39\x21\xdb\x00\x00\x00\x00\x00\x00\xa2\xcb\x00\x00\x06\x44\x00\x18\xfd\xc2\x00\x00\x5f\x6a", Compound, 1)
-    accepted(b"\x80\xc8\x00\x06\x8f\x42\xc4\xad\xee\xb1\x5d\xed\x4f\x61\x34\xce\x8d\xe1\x7e\x50\x00\x00\x02\x8d\x00\x09\x4f\x47\x81\xca\x00\x02\x8f\x42\xc4\xad\x01\x00\x00\x00", Compound, 2)
+    accepted(
+        b"\x81\xc9\x00\x07\x11\x22\x33\x44\x55\x66\x77\x88\x00\x00\x00\x00\x00\x00\x00\x64\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x81\xcd\x00\x03\x11\x22\x33\x44\x55\x66\x77\x88\x00\x64\x00\x00",
+        Compound, 2)
+    accepted(
+        b"\x80\xc9\x00\x01\x11\x22\x33\x44\x81\xca\x00\x03\x55\x66\x77\x88\x01\x03abc\x00\x00\x00",
+        Compound, 2)
+    accepted(
+        b"\x81\xc9\x00\x07\x37\xa0\xd2\x56\x2f\x39\x21\xdb\x00\x00\x00\x00\x00\x00\xa2\xcb\x00\x00\x06\x44\x00\x18\xfd\xc2\x00\x00\x5f\x6a",
+        Compound, 1)
+    accepted(
+        b"\x80\xc8\x00\x06\x8f\x42\xc4\xad\xee\xb1\x5d\xed\x4f\x61\x34\xce\x8d\xe1\x7e\x50\x00\x00\x02\x8d\x00\x09\x4f\x47\x81\xca\x00\x02\x8f\x42\xc4\xad\x01\x00\x00\x00",
+        Compound, 2)
     refused(pli(), Compound, NotCompound)
     refused(b"\x81\xce\x00\x03\x00\x00\x00\x01\x00\x00\x00\x02", Reduced, Length)
-    refused(b"\x80\xc9\x00\x01\x11\x22\x33\x44\x82\xca\x00\x04\x11\x22\x33\x44\x01\x03abc\x00\x00\x00\x55\x66\x77\x88", Compound, Body(202))
+    refused(
+        b"\x80\xc9\x00\x01\x11\x22\x33\x44\x82\xca\x00\x04\x11\x22\x33\x44\x01\x03abc\x00\x00\x00\x55\x66\x77\x88",
+        Compound, Body(202))
     refused(b"\x81\xcb\x00\x02\x11\x22\x33\x44\x05abc", Reduced, Body(203))
     refused(b"\x81\xce\x00\x03\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x00", Reduced, Body(206))
     // Without padding a NACK's FCI is whole words; 6 bytes of FCI need a
     // 2-byte pad count, which RFC 3550 section 6.4.1 refuses first.
-    refused(b"\xa1\xcd\x00\x04\x00\x00\x00\x01\x00\x00\x00\x02\xff\x9c\x80\x09\x00\x00\x00\x02", Reduced, Padding)
+    refused(b"\xa1\xcd\x00\x04\x00\x00\x00\x01\x00\x00\x00\x02\xff\x9c\x80\x09\x00\x00\x00\x02",
+        Reduced, Padding)
     refused(b"\x81\xcd\x00\x02\x00\x00\x00\x01\x00\x00\x00\x02", Reduced, Body(205))
-    refused(b"\x84\xce\x00\x05\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x02\x07\x00\x00\x00\x00\x00\x00\x03", Reduced, Body(206))
+    refused(
+        b"\x84\xce\x00\x05\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x02\x07\x00\x00\x00\x00\x00\x00\x03",
+        Reduced, Body(206))
     let mut tail = sr_sdes(false)
     list.append(mut tail, b"\xa0\xc9\x00\x02\x11\x22\x33\x44\x00\x00\x00\x03")
     refused(tail, Compound, Padding)
-    if !rtcp.is_rtcp(b"\x80\xc0\x00\x00") || !rtcp.is_rtcp(b"\x80\xdf\x00\x00") || rtcp.is_rtcp(b"\x80\xbf\x00\x00") || rtcp.is_rtcp(b"\x80\xe0\x00\x00") {
+    if !rtcp.is_rtcp(b"\x80\xc0\x00\x00") || !rtcp.is_rtcp(b"\x80\xdf\x00\x00") || rtcp.is_rtcp(
+        b"\x80\xbf\x00\x00") || rtcp.is_rtcp(b"\x80\xe0\x00\x00") {
         fail("RTP and RTCP demultiplexing")
     }
     let mut blocks: List[rtcp.Block] = list.new()
@@ -668,7 +721,9 @@ fn rtcp_compound_rules() -> Result[(), ()] {
         i += 1
     }
     let mut out: Bytes = list.with_capacity(1024)
-    if result.unwrap(rtcp.write_rr(0x11223344, view blocks, mut out)) != 784 || list.len(out) != 784 || list.slice(out, 0, 8) != b"\x9f\xc9\x00\xbb\x11\x22\x33\x44" || list.slice(out, 752, 760) != b"\x81\xc9\x00\x07\x11\x22\x33\x44" {
+    if result.unwrap(rtcp.write_rr(0x11223344, view blocks, mut out)) != 784 || list.len(out) !=
+        784 || list.slice(out, 0, 8) != b"\x9f\xc9\x00\xbb\x11\x22\x33\x44" || list.slice(out, 752,
+        760) != b"\x81\xc9\x00\x07\x11\x22\x33\x44" {
         fail("RR split at 31 blocks")
     }
     at = 0
@@ -704,11 +759,13 @@ fn rtcp_compound_rules() -> Result[(), ()] {
     let Error(Capacity(c)) = rtcp.write_cname(0x11223344, b"abc", mut tight) else {
         fail("CNAME written without spare")
     }
-    if c.requested != 16 || c.available != list.capacity(tight) || list.len(tight) != 0 || cname_out != b"\xff" {
+    if c.requested != 16 || c.available != list.capacity(tight) || list.len(tight) != 0 ||
+        cname_out != b"\xff" {
         fail("CNAME refusal appended")
     }
     let mut named: Bytes = list.with_capacity(16)
-    if result.unwrap(rtcp.write_cname(0x11223344, b"abc", mut named)) != 16 || named != b"\x81\xca\x00\x03\x11\x22\x33\x44\x01\x03abc\x00\x00\x00" {
+    if result.unwrap(rtcp.write_cname(0x11223344, b"abc", mut named)) != 16 || named !=
+        b"\x81\xca\x00\x03\x11\x22\x33\x44\x01\x03abc\x00\x00\x00" {
         fail("CNAME bytes")
     }
     let mut fb: Bytes = list.with_capacity(64)
@@ -728,9 +785,14 @@ fn rtcp_compound_rules() -> Result[(), ()] {
     // TWCC with four statuses (0xBC00) and deltas 00 30 2C 50: 14 FCI bytes.
     // Its FCI may end up to 3 bytes before RTCP padding, not 4; with one
     // delta short it overruns into the padding.
-    accepted(twcc_pkt(b"\xaf\xcd\x00\x06", b"\x00\x0a\x00\x04\x00\x00\x00\x00\xbc\x00\x00\x30\x2c\x50\x00\x02"), Reduced, 1)
-    accepted(twcc_pkt(b"\xaf\xcd\x00\x07", b"\x00\x0a\x00\x04\x00\x00\x00\x00\xbc\x00\x00\x30\x2c\x50\x00\x00\x00\x00\x00\x03"), Reduced, 1)
-    refused(twcc_pkt(b"\xaf\xcd\x00\x07", b"\x00\x0a\x00\x04\x00\x00\x00\x00\xbc\x00\x00\x30\x2c\x50\x00\x00\x00\x00\x00\x02"), Reduced, Body(205))
+    accepted(twcc_pkt(b"\xaf\xcd\x00\x06",
+        b"\x00\x0a\x00\x04\x00\x00\x00\x00\xbc\x00\x00\x30\x2c\x50\x00\x02"), Reduced, 1)
+    accepted(twcc_pkt(b"\xaf\xcd\x00\x07",
+        b"\x00\x0a\x00\x04\x00\x00\x00\x00\xbc\x00\x00\x30\x2c\x50\x00\x00\x00\x00\x00\x03"),
+        Reduced, 1)
+    refused(twcc_pkt(b"\xaf\xcd\x00\x07",
+        b"\x00\x0a\x00\x04\x00\x00\x00\x00\xbc\x00\x00\x30\x2c\x50\x00\x00\x00\x00\x00\x02"),
+        Reduced, Body(205))
     refused(short_delta(), Reduced, Body(205))
     Ok(())
 }
@@ -746,7 +808,8 @@ fn twcc_pkt(head: Bytes, fci: Bytes) -> Bytes {
 
 // Four statuses with three of their four deltas, then 3 bytes of padding.
 fn short_delta() -> Bytes {
-    twcc_pkt(b"\xaf\xcd\x00\x06", b"\x00\x0a\x00\x04\x00\x00\x00\x00\xbc\x00\x00\x30\x2c\x00\x00\x03")
+    twcc_pkt(b"\xaf\xcd\x00\x06",
+        b"\x00\x0a\x00\x04\x00\x00\x00\x00\xbc\x00\x00\x30\x2c\x00\x00\x03")
 }
 
 // A send log that has assigned transport numbers 0 to n - 1, number i sent
@@ -788,7 +851,8 @@ fn twcc_report_bytes() -> Result[(), ()] {
     twcc.on_packet(mut r, 12, 23000000)
     twcc.on_packet(mut r, 13, 43000000)
     let out = written(mut r)
-    if out != twcc_pkt(b"\x8f\xcd\x00\x06", b"\x00\x0a\x00\x04\x00\x00\x00\x00\xbc\x00\x00\x30\x2c\x50\x00\x00") {
+    if out != twcc_pkt(b"\x8f\xcd\x00\x06",
+        b"\x00\x0a\x00\x04\x00\x00\x00\x00\xbc\x00\x00\x30\x2c\x50\x00\x00") {
         fail("TWCC report bytes")
     }
     if list.len(written(mut r)) != 0 {
@@ -808,11 +872,14 @@ fn twcc_report_bytes() -> Result[(), ()] {
     if list.len(acked) != 0 {
         fail("refusal for room appended")
     }
-    if feed(mut s, out, mut acked) != 4 || acked[0] != arrival(10, Some(0)) || acked[1] != arrival(11, Some(12000)) || acked[2] != arrival(12, Some(23000)) || acked[3] != arrival(13, Some(43000)) {
+    if feed(mut s, out, mut acked) != 4 || acked[0] != arrival(10, Some(0)) || acked[1] != arrival(
+        11, Some(12000)) || acked[2] != arrival(12, Some(23000)) || acked[3] != arrival(13, Some(
+        43000)) {
         fail("arrivals after the refusal")
     }
     list.clear(mut acked)
-    if feed(mut s, out, mut acked) != 0 || feed(mut s, lost, mut acked) != 0 || list.len(acked) != 0 {
+    if feed(mut s, out, mut acked) != 0 || feed(mut s, lost, mut acked) != 0 || list.len(acked) !=
+        0 {
         fail("an overlapping report counted again")
     }
     Ok(())
@@ -848,31 +915,38 @@ fn twcc_chunks() -> Result[(), ()] {
         i += 1
     }
     let long = written(mut run)
-    if list.len(long) != 244 || list.slice(long, 12, 22) != b"\x00\x00\x00\xdd\x00\x00\x00\x00\x20\xdd" {
+    if list.len(long) != 244 || list.slice(long, 12, 22) !=
+        b"\x00\x00\x00\xdd\x00\x00\x00\x00\x20\xdd" {
         fail("221 small statuses")
     }
     let mut two = result.unwrap(twcc.recv_log(16))
     twcc.on_packet(mut two, 11, 1000000000)
     twcc.on_packet(mut two, 10, 1001000000)
     let back = written(mut two)
-    if back != twcc_pkt(b"\x8f\xcd\x00\x06", b"\x00\x0a\x00\x02\x00\x00\x00\x00\xd8\x00\x04\xff\xfc\x00\x00\x00") {
+    if back != twcc_pkt(b"\x8f\xcd\x00\x06",
+        b"\x00\x0a\x00\x02\x00\x00\x00\x00\xd8\x00\x04\xff\xfc\x00\x00\x00") {
         fail("negative delta chunk")
     }
     let mut s = sent(12)
     let mut acked: List[twcc.Acked] = list.with_capacity(8)
-    if feed(mut s, back, mut acked) != 2 || acked[0] != arrival(10, Some(1000)) || acked[1] != arrival(11, Some(0)) {
+    if feed(mut s, back, mut acked) != 2 || acked[0] != arrival(10, Some(1000)) || acked[1] !=
+        arrival(11, Some(0)) {
         fail("negative delta read back")
     }
     let mut gap = result.unwrap(twcc.recv_log(16))
     twcc.on_packet(mut gap, 1, 0)
     twcc.on_packet(mut gap, 2, 8200000000)
-    if written(mut gap) != twcc_pkt(b"\x8f\xcd\x00\x05", b"\x00\x01\x00\x01\x00\x00\x00\x00\xa0\x00\x00\x00") || written(mut gap) != twcc_pkt(b"\x8f\xcd\x00\x05", b"\x00\x02\x00\x01\x00\x00\x80\x01\xa0\x00\x20\x00") {
+    if written(mut gap) != twcc_pkt(b"\x8f\xcd\x00\x05",
+        b"\x00\x01\x00\x01\x00\x00\x00\x00\xa0\x00\x00\x00") || written(mut gap) != twcc_pkt(
+        b"\x8f\xcd\x00\x05", b"\x00\x02\x00\x01\x00\x00\x80\x01\xa0\x00\x20\x00") {
         fail("8.2 s delta did not end the packet")
     }
     let mut wrap = sent(2)
     list.clear(mut acked)
-    feed(mut wrap, twcc_pkt(b"\x8f\xcd\x00\x05", b"\x00\x00\x00\x01\xff\xff\xff\x00\xa0\x00\x00\x00"), mut acked)
-    feed(mut wrap, twcc_pkt(b"\x8f\xcd\x00\x05", b"\x00\x01\x00\x01\x00\x00\x00\x01\xa0\x00\x00\x00"), mut acked)
+    feed(mut wrap, twcc_pkt(b"\x8f\xcd\x00\x05",
+        b"\x00\x00\x00\x01\xff\xff\xff\x00\xa0\x00\x00\x00"), mut acked)
+    feed(mut wrap, twcc_pkt(b"\x8f\xcd\x00\x05",
+        b"\x00\x01\x00\x01\x00\x00\x00\x01\xa0\x00\x00\x00"), mut acked)
     let (Some(before), Some(after)) = (acked[0].arrived_us, acked[1].arrived_us) else {
         fail("wrapped reference lost an arrival")
     }
@@ -899,17 +973,23 @@ fn twcc_chunks() -> Result[(), ()] {
         fail("full revolution bytes")
     }
     // A zero-length run, then a vector of two received statuses.
-    let zero = twcc_pkt(b"\x8f\xcd\x00\x06", b"\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\xb0\x00\x01\x02\x00\x00")
+    let zero = twcc_pkt(b"\x8f\xcd\x00\x06",
+        b"\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\xb0\x00\x01\x02\x00\x00")
     let mut z = sent(2)
     list.clear(mut acked)
-    if result.unwrap(twcc.parse(zero, only(zero))) != 2 || feed(mut z, zero, mut acked) != 2 || acked[0] != arrival(0, Some(250)) || acked[1] != arrival(1, Some(750)) {
+    if result.unwrap(twcc.parse(zero, only(zero))) != 2 || feed(mut z, zero, mut acked) != 2 ||
+        acked[0] != arrival(0, Some(250)) || acked[1] != arrival(1, Some(750)) {
         fail("zero-length run chunk")
     }
-    expect_refused(twcc_pkt(b"\xaf\xcd\x00\x05", b"\x00\x0a\x00\x04\x00\x00\x00\x00\xbc\x00\x00\x03"), b"Chunk")
-    expect_refused(twcc_pkt(b"\x8f\xcd\x00\x05", b"\x00\x00\x00\x01\x00\x00\x00\x00\xf0\x00\x00\x00"), b"Symbol")
-    expect_refused(twcc_pkt(b"\x8f\xcd\x00\x05", b"\x00\x00\x00\x01\x00\x00\x00\x00\x60\x01\x00\x00"), b"Symbol")
+    expect_refused(twcc_pkt(b"\xaf\xcd\x00\x05",
+        b"\x00\x0a\x00\x04\x00\x00\x00\x00\xbc\x00\x00\x03"), b"Chunk")
+    expect_refused(twcc_pkt(b"\x8f\xcd\x00\x05",
+        b"\x00\x00\x00\x01\x00\x00\x00\x00\xf0\x00\x00\x00"), b"Symbol")
+    expect_refused(twcc_pkt(b"\x8f\xcd\x00\x05",
+        b"\x00\x00\x00\x01\x00\x00\x00\x00\x60\x01\x00\x00"), b"Symbol")
     expect_refused(short_delta(), b"Deltas")
-    expect_refused(twcc_pkt(b"\xaf\xcd\x00\x06", b"\x00\x00\x00\x01\x00\x00\x00\x00\xa0\x00\x00\x01\x01\x01\x01\x01"), b"Tail")
+    expect_refused(twcc_pkt(b"\xaf\xcd\x00\x06",
+        b"\x00\x00\x00\x01\x00\x00\x00\x00\xa0\x00\x00\x01\x01\x01\x01\x01"), b"Tail")
     Ok(())
 }
 
@@ -940,7 +1020,8 @@ fn nack_pairs() -> Result[(), ()] {
         }
         bit += 1
     }
-    if list.len(lost) != 4 || lost[0] != 196508 || lost[1] != 196509 || lost[2] != 196512 || lost[3] != 196524 {
+    if list.len(lost) != 4 || lost[0] != 196508 || lost[1] != 196509 || lost[2] != 196512 ||
+        lost[3] != 196524 {
         fail("NACK expansion")
     }
     nack_packing()
@@ -950,10 +1031,12 @@ fn nack_pairs() -> Result[(), ()] {
 // The RTP-4 cases of bounded_views. The RR's block decodes by hand as SSRC
 // 0x55667788, fraction 64, lost -2, highest 0x1000D, jitter 42.
 fn rtcp_views() {
-    let rr = b"\x81\xc9\x00\x07\x11\x22\x33\x44\x55\x66\x77\x88\x40\xff\xff\xfe\x00\x01\x00\x0d\x00\x00\x00\x2a\xb7\x05\x20\x00\x00\x05\x40\x00"
+    let rr =
+        b"\x81\xc9\x00\x07\x11\x22\x33\x44\x55\x66\x77\x88\x40\xff\xff\xfe\x00\x01\x00\x0d\x00\x00\x00\x2a\xb7\x05\x20\x00\x00\x05\x40\x00"
     let p = only(rr)
     let b = result.unwrap(rtcp.block(rr, p, 0))
-    if b != rtcp.Block(ssrc: 0x55667788, fraction: 64, lost: -2, highest: 0x1000d, jitter: 42, lsr: 0xb7052000, dlsr: 0x54000) {
+    if b != rtcp.Block(ssrc: 0x55667788, fraction: 64, lost: -2, highest: 0x1000d, jitter: 42,
+        lsr: 0xb7052000, dlsr: 0x54000) {
         fail("report block fields")
     }
     let Error(Index) = rtcp.block(rr, p, 1) else {
@@ -991,7 +1074,8 @@ fn rtcp_views() {
     let Error(Length) = rtcp.check(b"\x81\xce\x00", Reduced) else {
         fail("3-byte datagram")
     }
-    let Error(Version) = rtcp.next(b"\x41\xce\x00\x02\x00\x00\x00\x01\x00\x00\x00\x02", mut at) else {
+    let Error(Version) = rtcp.next(b"\x41\xce\x00\x02\x00\x00\x00\x01\x00\x00\x00\x02",
+        mut at) else {
         fail("version")
     }
     if at != 0 {

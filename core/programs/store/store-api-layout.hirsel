@@ -4,7 +4,8 @@ pub fn fixture_broken_handoff(mut db: Db) {
     edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
         match state.backend {
             DirBackend(mut directory) => {
-                let (to, abandoned): (Sender[journal.DirJournalMsg], Receiver[journal.DirJournalMsg]) = channel.new(1)
+                let (to, abandoned): (Sender[journal.DirJournalMsg], Receiver[
+                    journal.DirJournalMsg]) = channel.new(1)
                 drop(take abandoned)
                 let _ = journal.replace_sender(mut directory, take to)
             },

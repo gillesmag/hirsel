@@ -76,14 +76,16 @@ fn read_nal(data: Bytes, mut at: u64, width: u64) -> Result[(u64, u64), Error] {
     Ok((at, at + n))
 }
 
-fn avc_nal(mut decoder: h264.Decoder, data: Bytes, mut annex: Bytes, mut out: Bytes) -> Result[Option[h264.Frame], Error] waits {
+fn avc_nal(mut decoder: h264.Decoder, data: Bytes, mut annex: Bytes, mut out: Bytes) -> Result[
+    Option[h264.Frame], Error] waits {
     list.clear(mut annex)
     list.append(mut annex, b"\x00\x00\x01")
     list.append(mut annex, data)
     avc_result(h264.decode(mut decoder, annex, 0, mut out))
 }
 
-fn parameter_sets(mut decoder: h264.Decoder, config: Bytes, count: u64, kind: u8, mut at: u64, mut annex: Bytes, mut out: Bytes) -> Result[(), Error] waits {
+fn parameter_sets(mut decoder: h264.Decoder, config: Bytes, count: u64, kind: u8, mut at: u64,
+    mut annex: Bytes, mut out: Bytes) -> Result[(), Error] waits {
     for _ in 0u64 .. count {
         let (start, end) = read_nal(config, mut at, 2)?
         if (config[start] & 31) != kind {
@@ -97,8 +99,10 @@ fn parameter_sets(mut decoder: h264.Decoder, config: Bytes, count: u64, kind: u8
     Ok(())
 }
 
-fn decode_avc(f: Foreign[h264.H264], size: image_core.image.Size, config: Bytes, data: Bytes, max_pixels: u32) -> Result[Planes, Error] waits {
-    if list.len(config) < 7 || config[0] != 1 || (config[4] & 0xfc) != 0xfc || (config[5] & 0xe0) != 0xe0 || (config[4] & 3) == 2 {
+fn decode_avc(f: Foreign[h264.H264], size: image_core.image.Size, config: Bytes, data: Bytes,
+    max_pixels: u32) -> Result[Planes, Error] waits {
+    if list.len(config) < 7 || config[0] != 1 || (config[4] & 0xfc) != 0xfc || (config[5] & 0xe0) !=
+        0xe0 || (config[4] & 3) == 2 {
         return Error(BadPacket)
     }
     let width: u64 = int.widen((config[4] & 3) + 1)
@@ -114,7 +118,8 @@ fn decode_avc(f: Foreign[h264.H264], size: image_core.image.Size, config: Bytes,
     let mut pixels = buffer(h264.decoded_capacity(decoder))?
     let mut annex: Bytes = list.new()
     let mut at = 6u64
-    parameter_sets(mut decoder, config, int.widen(config[5] & 31), 7, mut at, mut annex, mut pixels)?
+    parameter_sets(mut decoder, config, int.widen(config[5] & 31), 7, mut at, mut annex,
+        mut pixels)?
     if at == list.len(config) {
         return Error(BadPacket)
     }
@@ -139,15 +144,18 @@ fn decode_avc(f: Foreign[h264.H264], size: image_core.image.Size, config: Bytes,
     at = 0
     while at < list.len(data) {
         let (start, end) = read_nal(data, mut at, width)?
-        if let Some(frame) = avc_nal(mut decoder, list.slice(data, start, end), mut annex, mut pixels)? {
-            return Ok(Planes(size: image_core.image.Size(width: frame.width, height: frame.height), offset: 8, raw: take pixels))
+        if let Some(frame) = avc_nal(mut decoder, list.slice(data, start, end), mut annex,
+            mut pixels)? {
+            return Ok(Planes(size: image_core.image.Size(width: frame.width, height: frame.height),
+                offset: 8, raw: take pixels))
         }
         at = end
     }
     let Some(frame) = avc_result(h264.finish(mut decoder, mut pixels))? else {
         return Error(NoKeyframe)
     }
-    Ok(Planes(size: image_core.image.Size(width: frame.width, height: frame.height), offset: 8, raw: take pixels))
+    Ok(Planes(size: image_core.image.Size(width: frame.width, height: frame.height), offset: 8,
+        raw: take pixels))
 }
 
 fn av1_obu(data: Bytes, at: u64) -> Result[media_bits.av1.Obu, Error] {
@@ -172,7 +180,8 @@ fn av1_sequence(data: Bytes, start: u64) -> Result[Option[media_bits.av1.Obu], E
     Ok(None)
 }
 
-fn decode_av1(f: Foreign[av1.DecoderCodec], size: image_core.image.Size, config: Bytes, data: Bytes, max_pixels: u32) -> Result[Planes, Error] waits {
+fn decode_av1(f: Foreign[av1.DecoderCodec], size: image_core.image.Size, config: Bytes, data: Bytes,
+    max_pixels: u32) -> Result[Planes, Error] waits {
     if area(size) > int.widen(max_pixels) {
         return Error(Limit)
     }
@@ -204,13 +213,16 @@ fn decode_av1(f: Foreign[av1.DecoderCodec], size: image_core.image.Size, config:
     if frame.bit_depth != 8 || !planar {
         return Error(Unsupported)
     }
-    Ok(Planes(size: image_core.image.Size(width: frame.width, height: frame.height), offset: 0, raw: take pixels))
+    Ok(Planes(size: image_core.image.Size(width: frame.width, height: frame.height), offset: 0,
+        raw: take pixels))
 }
 
-fn decode_key(source: Index, key: Key, codecs: Decode, limits: FrameLimits, read: scoped fn(u64, u64) -> Result[Bytes, media_container.probe.Error] waits) -> Result[Planes, Error] waits {
+fn decode_key(source: Index, key: Key, codecs: Decode, limits: FrameLimits, read: scoped fn(u64,
+    u64) -> Result[Bytes, media_container.probe.Error] waits) -> Result[Planes, Error] waits {
     let data = read_packet(key.location, limits.packet_bytes, read)?
     match source.codec {
         H264 => decode_avc(codecs.avc, source.size, source.config, data, limits.decoded_pixels),
-        Av1Codec => decode_av1(codecs.av1, source.size, source.config, data, std.order.min(limits.decoded_pixels, 8847360)),
+        Av1Codec => decode_av1(codecs.av1, source.size, source.config, data, std.order.min(
+            limits.decoded_pixels, 8847360)),
     }
 }

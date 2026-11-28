@@ -136,7 +136,8 @@ pub fn read_bounded(d: Dir, p: String, max_bytes: u64) -> Result[Bytes, BoundedR
 }
 
 /// Reads at most max_bytes of UTF-8. The byte limit is checked before decoding.
-pub fn read_string_bounded(d: Dir, p: String, max_bytes: u64) -> Result[String, BoundedReadError] waits {
+pub fn read_string_bounded(d: Dir, p: String, max_bytes: u64) -> Result[String,
+    BoundedReadError] waits {
     let b = read_bounded(d, p, max_bytes)?
     match string.from_utf8(take b) {
         Ok(take s) => Ok(take s),

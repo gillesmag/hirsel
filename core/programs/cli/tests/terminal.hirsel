@@ -5,7 +5,8 @@ fn tty_table(take out: Stdout) -> Result[(), WriteError] waits {
     let mut first_fields: List[TableCell] = list.new()
     list.push(mut first_fields, table_cell("界"))
     let red = Style(fg: Some(Red), bold: false, dim: false, underline: false)
-    list.push(mut first_fields, TableCell(text: string.from("abcdefgh"), fixed: false, style: Some(red)))
+    list.push(mut first_fields, TableCell(text: string.from("abcdefgh"), fixed: false, style: Some(
+        red)))
     let mut second: List[TableCell] = list.new()
     list.push(mut second, table_cell("x"))
     list.push(mut second, table_cell("ok"))
@@ -56,7 +57,8 @@ fn pipe_table(take out: Stdout) -> Result[(), WriteError] waits {
     let mut row_fields: List[TableCell] = list.new()
     list.push(mut row_fields, table_cell("a\tb"))
     let red = Style(fg: Some(Red), bold: false, dim: false, underline: false)
-    list.push(mut row_fields, TableCell(text: string.from("x\ny\\z\r"), fixed: true, style: Some(red)))
+    list.push(mut row_fields, TableCell(text: string.from("x\ny\\z\r"), fixed: true, style: Some(
+        red)))
     let mut rows: List[List[TableCell]] = list.new()
     list.push(mut rows, take row_fields)
     table(out, head, rows, true, true)

@@ -61,7 +61,8 @@ fn admitted(mut e: Endpoint, now: u64, datagram: Bytes) -> bool {
         e.layer.dropped.malformed += 1
         return false
     }
-    if !cookie_right(key, now, e.peer, list.slice(datagram, f.random, f.random + RANDOM), list.slice(datagram, f.cookie, f.cookie + f.length)) {
+    if !cookie_right(key, now, e.peer, list.slice(datagram, f.random, f.random + RANDOM),
+        list.slice(datagram, f.cookie, f.cookie + f.length)) {
         e.layer.dropped.malformed += 1
         return false
     }
@@ -74,7 +75,8 @@ fn admitted(mut e: Endpoint, now: u64, datagram: Bytes) -> bool {
     true
 }
 
-pub fn receive(mut e: Endpoint, now: u64, r: Random, datagram: Bytes, mut data: Bytes) -> Result[u64, DtlsError] {
+pub fn receive(mut e: Endpoint, now: u64, r: Random, datagram: Bytes, mut data: Bytes) -> Result[
+    u64, DtlsError] {
     if now < e.last {
         return Error(Config)
     }
@@ -96,7 +98,8 @@ pub fn receive(mut e: Endpoint, now: u64, r: Random, datagram: Bytes, mut data: 
     }
 }
 
-fn receive_records(mut e: Endpoint, now: u64, r: Random, datagram: Bytes, mut data: Bytes) -> Result[u64, Failure] {
+fn receive_records(mut e: Endpoint, now: u64, r: Random, datagram: Bytes, mut data: Bytes) ->
+    Result[u64, Failure] {
     check_pin(mut e)?
     // A step a refused call left to build is retried at the next call (DTLS-8), before this
     // datagram's records need it. The first ClientHello is the first poll's.
@@ -172,7 +175,8 @@ fn receive_records(mut e: Endpoint, now: u64, r: Random, datagram: Bytes, mut da
     Ok(n)
 }
 
-fn on_handshake(mut e: Endpoint, now: u64, r: Random, epoch: u16, body: Bytes) -> Result[(), Failure] {
+fn on_handshake(mut e: Endpoint, now: u64, r: Random, epoch: u16, body: Bytes) -> Result[(),
+    Failure] {
     let mut at = 0u64
     while at < list.len(body) {
         let kind = body[at]
@@ -257,7 +261,8 @@ fn on_message(mut e: Endpoint, now: u64, m: HandshakeMessage) -> Result[(), Fail
     match e.want {
         ServerHello if m.kind == HELLO_VERIFY_REQUEST => client_verify_request(mut e, now, m),
         ServerHello if m.kind == SERVER_HELLO => client_server_hello(mut e, m),
-        ServerCertificate if m.kind == CERTIFICATE => certificate_message(mut e, m, ServerKeyExchange),
+        ServerCertificate if m.kind == CERTIFICATE => certificate_message(mut e, m,
+            ServerKeyExchange),
         ServerKeyExchange if m.kind == SERVER_KEY_EXCHANGE => client_key_exchange(mut e, m),
         Request if m.kind == CERTIFICATE_REQUEST => {
             if let Error(code) = parse_certificate_request(m.body) {
@@ -276,7 +281,8 @@ fn on_message(mut e: Endpoint, now: u64, m: HandshakeMessage) -> Result[(), Fail
             Ok(())
         },
         ClientHello if m.kind == CLIENT_HELLO => server_client_hello(mut e, m),
-        ClientCertificate if m.kind == CERTIFICATE => certificate_message(mut e, m, ClientKeyExchange),
+        ClientCertificate if m.kind == CERTIFICATE => certificate_message(mut e, m,
+            ClientKeyExchange),
         ClientKeyExchange if m.kind == CLIENT_KEY_EXCHANGE => {
             let point = match parse_client_key_exchange(m.body) {
                 Ok(p) => p,

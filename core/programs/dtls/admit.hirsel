@@ -31,7 +31,8 @@ fn inline_bytes(a: Inline[u8, 32]) -> Bytes {
 /// HMAC-SHA256(key, bucket ‖ family ‖ address ‖ port ‖ client_random). `bucket` is
 /// `now / COOKIE_BUCKET_NS`; the family byte is 4 for IPv4 (4 address bytes) and 6 for
 /// IPv6 (16 address bytes); all fields are big-endian.
-pub fn cookie_for(key: Inline[u8, 32], peer: Addr, client_random: Bytes, bucket: u64) -> Inline[u8, 32] {
+pub fn cookie_for(key: Inline[u8, 32], peer: Addr, client_random: Bytes, bucket: u64) -> Inline[u8,
+    32] {
     let mut input: Bytes = list.with_capacity(8 + 1 + 16 + 2 + 32)
     list.put_word_be(mut input, bucket)
     match peer.ip {
@@ -50,7 +51,8 @@ pub fn cookie_for(key: Inline[u8, 32], peer: Addr, client_random: Bytes, bucket:
     std.hmac.sha256(inline_bytes(key), input)
 }
 
-pub fn cookie_right(key: Inline[u8, 32], now: u64, peer: Addr, client_random: Bytes, cookie: Bytes) -> bool {
+pub fn cookie_right(key: Inline[u8, 32], now: u64, peer: Addr, client_random: Bytes,
+    cookie: Bytes) -> bool {
     if list.len(cookie) != COOKIE {
         return false
     }
@@ -58,7 +60,8 @@ pub fn cookie_right(key: Inline[u8, 32], now: u64, peer: Addr, client_random: By
     if std.hmac.equal(inline_bytes(cookie_for(key, peer, client_random, bucket)), cookie) {
         return true
     }
-    bucket > 0 && std.hmac.equal(inline_bytes(cookie_for(key, peer, client_random, bucket - 1)), cookie)
+    bucket > 0 && std.hmac.equal(inline_bytes(cookie_for(key, peer, client_random, bucket - 1)),
+        cookie)
 }
 
 /// The first record must be an epoch-0 handshake record holding a ClientHello fragment
@@ -100,7 +103,8 @@ fn first_hello_cookie(datagram: Bytes) -> Option[CookieField] {
     if count < 35 + session + 1 + cookie_length {
         return None
     }
-    Some(CookieField(sequence: h.sequence, random: body + 2, cookie: cookie_at + 1, length: cookie_length))
+    Some(CookieField(sequence: h.sequence, random: body + 2, cookie: cookie_at + 1,
+        length: cookie_length))
 }
 
 /// The stateless gate before any Endpoint exists (DTLS-5 Admission).

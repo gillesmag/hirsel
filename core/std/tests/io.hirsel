@@ -352,10 +352,13 @@ fn buffered_raw_lines(d: Dir) -> bool waits {
     let mut reader = io.buffered_input(File(take f), 3)
     let mut output: Bytes = list.new()
     list.push(mut output, b'!')
-    if !result.unwrap(io.read_until_lf(mut reader, mut output)) || list.len(output) != 5 || output[0] != b'!' || output[1] != 255u8 || output[2] != b'a' || output[3] != b'b' || output[4] != b'\n' {
+    if !result.unwrap(io.read_until_lf(mut reader, mut output)) || list.len(output) != 5 ||
+        output[0] != b'!' || output[1] != 255u8 || output[2] != b'a' || output[3] != b'b' ||
+        output[4] != b'\n' {
         return false
     }
-    if !result.unwrap(io.read_until_lf(mut reader, mut output)) || list.len(output) != 6 || output[5] != b'z' {
+    if !result.unwrap(io.read_until_lf(mut reader, mut output)) || list.len(output) != 6 ||
+        output[5] != b'z' {
         return false
     }
     !result.unwrap(io.read_until_lf(mut reader, mut output)) && list.len(output) == 6

@@ -50,7 +50,8 @@ fn sframe_total_law(wire: Bytes) -> Result[(), String] {
     for at in 0u64 .. order.min(len, 4) {
         if let Ok((h, n)) = sframe.decode_header(wire, at) {
             if n > len - at || n != sframe.header_len(h) {
-                return Error(string.from("decode_header consumed past the input or not its own length"))
+                return Error(string.from(
+                    "decode_header consumed past the input or not its own length"))
             }
             let mut re = room(17)
             let _ = result.unwrap(sframe.encode_header(h, mut re))
@@ -81,7 +82,8 @@ fn sframe_total_law(wire: Bytes) -> Result[(), String] {
         let mut out = room(len + 16)
         let _ = open_any(mut r, framing, unhex("0a0b"), wire, mut out)
     }
-    let mut f = follower(sframe.Follow(generation: 1, bits: 2, step: 3, at: 0, forward: 1, keep: 1, floor: 0), counting(), l)
+    let mut f = follower(sframe.Follow(generation: 1, bits: 2, step: 3, at: 0, forward: 1, keep: 1,
+        floor: 0), counting(), l)
     let mut out = room(len + 16)
     let _ = sframe.open(mut f, unhex("0a0b"), wire, mut out)
     let _ = ranges.unwire(wire)

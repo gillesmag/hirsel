@@ -64,7 +64,9 @@ fn migrate(mut c: Connection, now: u64, from: Addr, arrived: u64, random: Random
     push_path_frame(mut c.application.path_out, 0x1a, challenge)
     c.application.hold_data = true
     let pto = recovery.pto(c.recovery)
-    c.probe = Some(PathProbe(challenge: take challenge, prior: prior, resend_at: deadline_after(now, pto), deadline: deadline_after(now, order.max(int.saturating_mul(3, pto), SIX_INITIAL_RTT))))
+    c.probe = Some(PathProbe(challenge: take challenge, prior: prior, resend_at: deadline_after(now,
+        pto), deadline: deadline_after(now, order.max(int.saturating_mul(3, pto),
+        SIX_INITIAL_RTT))))
 }
 
 /// The current address is validated: stream data flows again.

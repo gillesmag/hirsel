@@ -62,7 +62,8 @@ type Proof {
     valid_until: u64
 }
 
-type PairState = Frozen | Waiting | Checking(Flight) | Valid(Proof) | Nominating(Proof, Flight) | Failed
+type PairState = Frozen | Waiting | Checking(Flight) | Valid(Proof) | Nominating(Proof, Flight)
+    | Failed
 
 type Pair {
     path: Path,
@@ -145,7 +146,8 @@ fn seat_index(seats: List[Seat], component: u16) -> Option[u64] {
 }
 
 fn known_candidate(c: Candidate) -> bool {
-    c.component > 0 && c.component <= 256 && c.address.port != 0 && c.priority > 0 && c.priority <= 0x7effffff
+    c.component > 0 && c.component <= 256 && c.address.port != 0 && c.priority > 0 && c.priority <=
+        0x7effffff
 }
 
 fn same_family(a: Ip, b: Ip) -> bool {
@@ -159,19 +161,22 @@ fn same_family(a: Ip, b: Ip) -> bool {
 /// Start one full UDP ICE checklist. Locals contain gathered candidates.
 /// Supply the initial role from signaling and a random tiebreaker.
 /// RFC 8445's default pair_limit is 100. Overflow is returned to the caller.
-pub fn full(take local: Credentials, take candidates: List[LocalCandidate], role: Role, tie: u64, pair_limit: u64) -> Result[Agent, IceError] {
+pub fn full(take local: Credentials, take candidates: List[LocalCandidate], role: Role, tie: u64,
+    pair_limit: u64) -> Result[Agent, IceError] {
     if pair_limit == 0 || list.len(candidates) == 0 {
         return Error(BadCandidate)
     }
     let mut seats: List[Seat] = list.new()
     for i in 0u64 .. list.len(candidates) {
         let c = candidates[i]
-        if !known_candidate(c.candidate) || c.base.port == 0 || !same_family(c.base.ip, c.candidate.address.ip) {
+        if !known_candidate(c.candidate) || c.base.port == 0 || !same_family(c.base.ip,
+            c.candidate.address.ip) {
             return Error(BadCandidate)
         }
         for j in 0u64 .. i {
             let previous = candidates[j]
-            if same_address(c.base, previous.base) && c.candidate.component != previous.candidate.component {
+            if same_address(c.base, previous.base) && c.candidate.component !=
+                previous.candidate.component {
                 return Error(BadCandidate)
             }
         }
@@ -191,7 +196,9 @@ pub fn full(take local: Credentials, take candidates: List[LocalCandidate], role
     if let Error(e) = list.try_reserve(mut pending, pair_limit) {
         return Error(Resources(e))
     }
-    Ok(Agent(local: take local, remote: None, candidates: take candidates, pairs: take pairs, triggered: take triggered, pending: take pending, seats: take seats, role: role, tie: tie, paced_at: 0, pair_limit: pair_limit))
+    Ok(Agent(local: take local, remote: None, candidates: take candidates, pairs: take pairs,
+        triggered: take triggered, pending: take pending, seats: take seats, role: role, tie: tie,
+        paced_at: 0, pair_limit: pair_limit))
 }
 
 fn path_for(c: LocalCandidate, peer: Addr) -> Path {
@@ -201,7 +208,8 @@ fn path_for(c: LocalCandidate, peer: Addr) -> Path {
 fn find_pair(pairs: List[Pair], path: Path) -> Option[u64] {
     for i in 0u64 .. list.len(pairs) {
         let p = pairs[i].path
-        if p.component == path.component && same_address(p.base, path.base) && same_address(p.peer, path.peer) {
+        if p.component == path.component && same_address(p.base, path.base) && same_address(p.peer,
+            path.peer) {
             return Some(i)
         }
     }
@@ -209,7 +217,9 @@ fn find_pair(pairs: List[Pair], path: Path) -> Option[u64] {
 }
 
 fn new_pair(local: LocalCandidate, peer: Addr, priority: u32, foundation: Option[u64]) -> Pair {
-    Pair(path: path_for(local, peer), local_priority: local.candidate.priority, remote_priority: priority, local_foundation: local.candidate.foundation, remote_foundation: foundation, state: Frozen, nominate: false)
+    Pair(path: path_for(local, peer), local_priority: local.candidate.priority,
+        remote_priority: priority, local_foundation: local.candidate.foundation,
+        remote_foundation: foundation, state: Frozen, nominate: false)
 }
 
 /// Add a signaled candidate. Pairs with the same base and remote address are pruned.
@@ -221,7 +231,8 @@ pub fn full_add_remote(mut agent: Agent, candidate: Candidate) -> Result[(), Ice
     let mut count = list.len(agent.pairs)
     for i in 0u64 .. list.len(agent.candidates) {
         let local = agent.candidates[i]
-        if local.candidate.component != candidate.component || !same_family(local.base.ip, candidate.address.ip) {
+        if local.candidate.component != candidate.component || !same_family(local.base.ip,
+            candidate.address.ip) {
             continue
         }
         let path = path_for(local, candidate.address)
@@ -242,7 +253,8 @@ pub fn full_add_remote(mut agent: Agent, candidate: Candidate) -> Result[(), Ice
         }
     }
     for local in agent.candidates {
-        if local.candidate.component != candidate.component || !same_family(local.base.ip, candidate.address.ip) {
+        if local.candidate.component != candidate.component || !same_family(local.base.ip,
+            candidate.address.ip) {
             continue
         }
         let path = path_for(local, candidate.address)
@@ -259,7 +271,8 @@ pub fn full_add_remote(mut agent: Agent, candidate: Candidate) -> Result[(), Ice
             }
             agent.pairs[i] = next
         } else {
-            list.push(mut agent.pairs, new_pair(local, candidate.address, candidate.priority, Some(candidate.foundation)))
+            list.push(mut agent.pairs, new_pair(local, candidate.address, candidate.priority, Some(
+                candidate.foundation)))
         }
     }
     Ok(())
@@ -267,7 +280,8 @@ pub fn full_add_remote(mut agent: Agent, candidate: Candidate) -> Result[(), Ice
 
 /// Install remote credentials once the signaling answer arrives.
 /// Replay any pre-answer checks for this username into the triggered checklist.
-pub fn full_remote_credentials(mut agent: Agent, take remote: Credentials, now: u64, jitter: u32) -> Result[(), IceError] {
+pub fn full_remote_credentials(mut agent: Agent, take remote: Credentials, now: u64, jitter: u32) ->
+    Result[(), IceError] {
     if let Some(_) = agent.remote {
         return Error(BadCredentials)
     }
@@ -302,7 +316,8 @@ pub fn full_remote_credentials(mut agent: Agent, take remote: Credentials, now: 
         }
         if let Some(local) = best_base(agent.candidates, pending.path.base) {
             if let Some(role) = resolve_role(agent.role, agent.tie, pending.role) {
-                apply_check(mut agent, local, pending.path.peer, pending.priority, pending.nominate, role, now, jitter)?
+                apply_check(mut agent, local, pending.path.peer, pending.priority, pending.nominate,
+                    role, now, jitter)?
             }
         }
     }
@@ -384,7 +399,8 @@ fn has_selection(seats: List[Seat], component: u16) -> bool {
     false
 }
 
-fn apply_check(mut agent: Agent, local: LocalCandidate, peer: Addr, priority: u32, nominate: bool, role: Role, now: u64, jitter: u32) -> Result[(), IceError] {
+fn apply_check(mut agent: Agent, local: LocalCandidate, peer: Addr, priority: u32, nominate: bool,
+    role: Role, now: u64, jitter: u32) -> Result[(), IceError] {
     let path = path_for(local, peer)
     if has_selection(agent.seats, path.component) {
         return Ok(())
@@ -429,12 +445,14 @@ fn request_username(user: Option[Range], local_len: u64) -> Option[Range] {
     }
 }
 
-fn remember_early(mut agent: Agent, path: Path, packet: Bytes, ufrag: Range, priority: u32, role: IceRole, nominate: bool) -> Result[(), IceError] {
+fn remember_early(mut agent: Agent, path: Path, packet: Bytes, ufrag: Range, priority: u32,
+    role: IceRole, nominate: bool) -> Result[(), IceError] {
     let supplied = list.slice(packet, ufrag.lo, ufrag.hi)
     let len = list.len(supplied)
     for i in 0u64 .. list.len(agent.pending) {
         let old = agent.pending[i]
-        if same_address(old.path.base, path.base) && same_address(old.path.peer, path.peer) && early_matches(old, supplied) {
+        if same_address(old.path.base, path.base) && same_address(old.path.peer, path.peer) &&
+            early_matches(old, supplied) {
             let mut updated = old
             updated.nominate = old.nominate || nominate
             updated.role = role
@@ -450,18 +468,21 @@ fn remember_early(mut agent: Agent, path: Path, packet: Bytes, ufrag: Range, pri
     for i in 0u64 .. len {
         fragment[i] = supplied[i]
     }
-    list.push(mut agent.pending, Early(path: path, priority: priority, role: role, nominate: nominate, ufrag: fragment, len: len))
+    list.push(mut agent.pending, Early(path: path, priority: priority, role: role,
+        nominate: nominate, ufrag: fragment, len: len))
     Ok(())
 }
 
-fn full_request(mut agent: Agent, local: LocalCandidate, peer: Addr, packet: Bytes, now: u64, entropy: Entropy, mut out: Bytes, mut scratch: Bytes) -> Result[Receive, IceError] {
+fn full_request(mut agent: Agent, local: LocalCandidate, peer: Addr, packet: Bytes, now: u64,
+    entropy: Entropy, mut out: Bytes, mut scratch: Bytes) -> Result[Receive, IceError] {
     let msg = incoming_check(agent.local, packet, mut scratch)?
     let Some(user) = request_username(msg.username, list.len(agent.local.ufrag)) else {
         return Error(BadCredentials)
     }
     let signaled = match agent.remote {
         Some(remote) => {
-            if list.compare_bytes(list.slice(packet, user.lo, user.hi), remote.credentials.ufrag) != Equal {
+            if list.compare_bytes(list.slice(packet, user.lo, user.hi), remote.credentials.ufrag) !=
+                Equal {
                 return Error(BadCredentials)
             }
             true
@@ -471,18 +492,21 @@ fn full_request(mut agent: Agent, local: LocalCandidate, peer: Addr, packet: Byt
     if signaled {
         if let (Some(priority), Some(peer_role)) = (msg.priority, msg.role) {
             let Some(role) = resolve_role(agent.role, agent.tie, peer_role) else {
-                return match binding_error(msg.transaction, 487, Sha1, true, agent.local.password, mut out, mut scratch) {
+                return match binding_error(msg.transaction, 487, Sha1, true, agent.local.password,
+                    mut out, mut scratch) {
                     Ok(n) => Ok(Reply(n)),
                     Error(e) => Error(Wire(e)),
                 }
             }
-            let n = reply_success(msg.transaction, peer, agent.local.password, mut out, mut scratch)?
+            let n = reply_success(msg.transaction, peer, agent.local.password, mut out,
+                mut scratch)?
             apply_check(mut agent, local, peer, priority, msg.nominate, role, now, entropy.jitter)?
             return Ok(Reply(n))
         }
     } else if let (Some(priority), Some(peer_role)) = (msg.priority, msg.role) {
         let n = reply_success(msg.transaction, peer, agent.local.password, mut out, mut scratch)?
-        remember_early(mut agent, path_for(local, peer), packet, user, priority, peer_role, msg.nominate)?
+        remember_early(mut agent, path_for(local, peer), packet, user, priority, peer_role,
+            msg.nominate)?
         return Ok(Reply(n))
     }
     Ok(Reply(reply_success(msg.transaction, peer, agent.local.password, mut out, mut scratch)?))
@@ -490,7 +514,8 @@ fn full_request(mut agent: Agent, local: LocalCandidate, peer: Addr, packet: Byt
 
 /// Handle a datagram with explicit destination, source, and time.
 /// Reply(n) asks the caller to send out[0,n) from base to peer.
-pub fn full_receive(mut agent: Agent, base: Addr, peer: Addr, packet: Bytes, now: u64, entropy: Entropy, mut out: Bytes, mut scratch: Bytes) -> Result[Receive, IceError] {
+pub fn full_receive(mut agent: Agent, base: Addr, peer: Addr, packet: Bytes, now: u64,
+    entropy: Entropy, mut out: Bytes, mut scratch: Bytes) -> Result[Receive, IceError] {
     let Some(local) = best_base(agent.candidates, base) else {
         return Error(UnknownBase)
     }

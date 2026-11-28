@@ -1,3 +1,4 @@
-fn forge_register(head: store.history.HistoryHead, tag: std.object.ETag) -> store.history.HistoryRegister {
+fn forge_register(head: store.history.HistoryHead, tag: std.object.ETag) ->
+    store.history.HistoryRegister {
     store.history.HistoryRegister(head, tag, terminal: None, attach: None)
 }

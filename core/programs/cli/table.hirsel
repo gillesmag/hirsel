@@ -66,13 +66,15 @@ fn prepare_row(mut layout: List[Column], fields: List[TableCell]) -> List[Displa
         if field.fixed && columns > layout[i].assigned {
             layout[i].assigned = columns
         }
-        list.push(mut cells, DisplayCell(text: take text, columns, fixed: field.fixed, style: field.style))
+        list.push(mut cells, DisplayCell(text: take text, columns, fixed: field.fixed,
+            style: field.style))
     }
     cells
 }
 
 fn space_left(layout: List[Column], terminal_width: u64) -> (u64, u64) {
-    let mut spare = int.saturating_sub(terminal_width, 2 * int.saturating_sub(list.len(layout), 1u64))
+    let mut spare = int.saturating_sub(terminal_width, 2 * int.saturating_sub(list.len(layout),
+        1u64))
     let mut flexible = 0u64
     for column in layout {
         spare = int.saturating_sub(spare, column.assigned)
@@ -163,7 +165,8 @@ fn fit_cell(cell: DisplayCell, columns: u64, padded: bool) -> String {
     val
 }
 
-fn tty_table_text(head: List[TableCell], rows: List[List[TableCell]], terminal_width: u64, color_on: bool) -> String {
+fn tty_table_text(head: List[TableCell], rows: List[List[TableCell]], terminal_width: u64,
+    color_on: bool) -> String {
     let mut layout: List[Column] = list.new()
     let mut display: List[List[DisplayCell]] = list.new()
     if list.len(head) > 0 {
@@ -194,7 +197,8 @@ fn tty_table_text(head: List[TableCell], rows: List[List[TableCell]], terminal_w
 /// Buffer the table and write it in one call. A nonempty header is used on terminals and
 /// on pipes with pipe_header. Terminals use two-space columns and stdout's width (80 when
 /// unavailable). Pipes get unstyled escaped TSV. Both forms sanitize the fields.
-pub fn table(out: Stdout, head: List[TableCell], rows: List[List[TableCell]], pipe_header: bool, color_on: bool) -> Result[(), WriteError] waits {
+pub fn table(out: Stdout, head: List[TableCell], rows: List[List[TableCell]], pipe_header: bool,
+    color_on: bool) -> Result[(), WriteError] waits {
     if stdout.is_terminal(out) {
         let columns: u64 = match stdout.size(out) {
             Some(size) => int.widen(size.cols),

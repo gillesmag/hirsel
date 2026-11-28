@@ -304,7 +304,8 @@ pub opaque type Chunker {
 /// Starts FastCDC v2016 with normalization level 1. Sizes are in bytes.
 /// Fails: InvalidSizes for unordered or out-of-range sizes.
 pub fn chunker(min: u64, avg: u64, max: u64) -> Result[Chunker, Error] {
-    if min < 64 || min > 1048576 || avg < 256 || avg > 4194304 || max < 1024 || max > 16777216 || min > avg || avg > max {
+    if min < 64 || min > 1048576 || avg < 256 || avg > 4194304 || max < 1024 || max > 16777216 ||
+        min > avg || avg > max {
         return Error(InvalidSizes(min, avg, max))
     }
     let mut bits: u64 = 0
@@ -316,7 +317,8 @@ pub fn chunker(min: u64, avg: u64, max: u64) -> Result[Chunker, Error] {
     if avg * avg > 2 * power * power {
         bits += 1
     }
-    Ok(Chunker(minimum: min, average: avg, maximum: max, strict_mask: MASKS[bits + 1], loose_mask: MASKS[bits - 1], length: 0, hash: 0))
+    Ok(Chunker(minimum: min, average: avg, maximum: max, strict_mask: MASKS[bits + 1],
+        loose_mask: MASKS[bits - 1], length: 0, hash: 0))
 }
 
 /// Feeds a block and emits each completed chunk's length in bytes.

@@ -58,7 +58,8 @@ pub fn parse(take input: Bytes, limits: Limits) -> Result[Document, Error] {
             parent = Some(index)
         }
         reserve(mut items, 1)?
-        list.push(mut items, Node(content: take content, parent: node_parent, first_child: None, next_sibling: None, last_child: None))
+        list.push(mut items, Node(content: take content, parent: node_parent, first_child: None,
+            next_sibling: None, last_child: None))
     }
     Ok(Document(root_index: root_index, items: take items))
 }

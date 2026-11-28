@@ -41,7 +41,8 @@ type Delivery: send {
     notices: Sender[Notice]
 }
 
-fn send(g: Delivery, key: Bytes, take command: Command) -> Option[Result[effect.place.Ack, effect.place.Error]] waits {
+fn send(g: Delivery, key: Bytes, take command: Command) -> Option[Result[effect.place.Ack,
+    effect.place.Error]] waits {
     result.unwrap(channel.send(g.notices, Sent(clone(key))))
     effect.place.send(g.routes, key, take command)
 }
@@ -70,13 +71,15 @@ fn entries() -> runner.triggers.Entries {
 }
 
 fn verify(tx: store.Tx, h: Handles, author: runner.Caller, _input: Input) -> Result[(), ()] {
-    if author.issuer != 9 || author.subject != b"source" || result.unwrap(store.fetch(tx, h.rows, b"revoked")) != None {
+    if author.issuer != 9 || author.subject != b"source" || result.unwrap(store.fetch(tx, h.rows,
+        b"revoked")) != None {
         return Error(())
     }
     Ok(())
 }
 
-fn accept(mut tx: store.Tx, h: Handles, proof: inbox.Verified, take input: Input) -> Result[u64, ()] {
+fn accept(mut tx: store.Tx, h: Handles, proof: inbox.Verified, take input: Input) -> Result[u64,
+    ()] {
     let count = match store.fetch(tx, h.rows, inbox.subject(proof)) ?=> |_| () {
         Some(n) => n + 1,
         None => 1u64,
@@ -85,7 +88,9 @@ fn accept(mut tx: store.Tx, h: Handles, proof: inbox.Verified, take input: Input
         fail("wrong verified issuer")
     }
     store.put(mut tx, h.rows, inbox.subject(proof), count) ?=> |_| ()
-    let change: effect.index.Push[u64, u32] = effect.index.Push(previous: effect.index.Mark(epoch: 0, seq: count - 1), at: effect.index.Mark(epoch: 0, seq: count), change: Upsert(9u64, input.value))
+    let change: effect.index.Push[u64, u32] = effect.index.Push(previous: effect.index.Mark(
+        epoch: 0, seq: count - 1), at: effect.index.Mark(epoch: 0, seq: count), change: Upsert(9u64,
+        input.value))
     let format: std.json.Format[effect.index.Push[u64, u32]] = result.unwrap(std.json.typed())
     let cmd = result.unwrap(effect.place.command(destination(), format, change))
     let _ = effect.emit(mut tx, h.steps, entries(), operation(), cmd) ?=> |_| ()
@@ -111,7 +116,9 @@ fn claim(_g: Grant, request: runner.ClaimRequest) -> Result[runner.Claimed, ()] 
 fn binding(take key: Bytes) -> runner.HttpBinding {
     let mut fields: List[runner.FieldSource] = list.new()
     list.push(mut fields, runner.FieldSource(field: "value", source: Body))
-    runner.HttpBinding(op: "deliver", method: Post, path: "/deliver", entry: take key, fields: take fields, mode: Keyed, ok_status: 201, error_status: 422, body_max: 1024, arg_max: 4096, deadline_ms: 1000, steps: runner.DEFAULT_STEPS)
+    runner.HttpBinding(op: "deliver", method: Post, path: "/deliver", entry: take key,
+        fields: take fields, mode: Keyed, ok_status: 201, error_status: 422, body_max: 1024,
+        arg_max: 4096, deadline_ms: 1000, steps: runner.DEFAULT_STEPS)
 }
 
 fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.RegisterError] {
@@ -124,9 +131,12 @@ fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.Regis
     runner.granted(mut reg, code.describe(execute), 131072, runner.DEFAULT_STEPS)?
     let mut headers: List[String] = list.new()
     list.push(mut headers, "idempotency-key")
-    let check = runner.Claim(f: code.describe(claim), headers: take headers, claim_bytes: 8192, claim_steps: runner.DEFAULT_STEPS)
-    let rule = runner.KeyedRule(claim: take check, retention_ms: 60000, keys_max: 3, principal_keys_max: 2)
-    inbox.bind(mut reg, code.describe(verify), code.describe(accept), binding, take rule, 131072, runner.DEFAULT_STEPS)
+    let check = runner.Claim(f: code.describe(claim), headers: take headers, claim_bytes: 8192,
+        claim_steps: runner.DEFAULT_STEPS)
+    let rule = runner.KeyedRule(claim: take check, retention_ms: 60000, keys_max: 3,
+        principal_keys_max: 2)
+    inbox.bind(mut reg, code.describe(verify), code.describe(accept), binding, take rule, 131072,
+        runner.DEFAULT_STEPS)
 }
 
 fn wire(_g: Grant, _raw: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
@@ -142,7 +152,8 @@ fn attempt(s: Link, _h: Handles, ctx: runner.TriggerContext) -> Result[Grant, Ca
     let credential = result.unwrap(secret.seal(b"fixture", "tls_send(peer.test)"))
     let mut routes = effect.place.resolver(s.clock, 4000)
     effect.place.grant(mut routes, destination(), take endpoint, "/replicate", take credential)
-    Ok(Attempt(runner.share_trigger_context(ctx), Delivery(routes: take routes, notices: channel.sender(s.notices))))
+    Ok(Attempt(runner.share_trigger_context(ctx), Delivery(routes: take routes,
+        notices: channel.sender(s.notices))))
 }
 
 type Server: send {
@@ -167,10 +178,14 @@ fn response_status(head: std.http_client.ResponseHead) -> (u16, bool) {
 
 fn post(n: Net, c: Clock, addr: Addr, key: Bytes, data: Bytes) -> (u16, Bytes, bool) waits {
     let mut headers: List[std.http_client.Header] = list.new()
-    list.push(mut headers, std.http_client.Header(name: "Content-Type", value: Public(b"application/json")))
-    list.push(mut headers, std.http_client.Header(name: "Idempotency-Key", value: Public(clone(key))))
-    let req = std.http_client.Request(method: "POST", target: "/deliver", headers: take headers, body: Fixed(list.len(data)))
-    let mut client = result.unwrap(std.http_client.dial(n, addr, "a", c, req, std.clock.deadline_after_ms(host.mono_ns(c), 4000)))
+    list.push(mut headers, std.http_client.Header(name: "Content-Type", value: Public(
+        b"application/json")))
+    list.push(mut headers, std.http_client.Header(name: "Idempotency-Key", value: Public(clone(
+        key))))
+    let req = std.http_client.Request(method: "POST", target: "/deliver", headers: take headers,
+        body: Fixed(list.len(data)))
+    let mut client = result.unwrap(std.http_client.dial(n, addr, "a", c, req,
+        std.clock.deadline_after_ms(host.mono_ns(c), 4000)))
     result.unwrap(std.http_client.write(mut client, data))
     result.unwrap(std.http_client.finish_request(mut client, 8192))
     let (status, replayed) = response_status(std.http_client.head(client))
@@ -181,7 +196,8 @@ fn post(n: Net, c: Clock, addr: Addr, key: Bytes, data: Bytes) -> (u16, Bytes, b
 
 @test
 fn keyed_delivery(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0), 8))
+    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0),
+        8))
     let (seen, events): (Sender[Notice], Receiver[Notice]) = channel.new(8)
     let (stop, ending): (Sender[()], Receiver[()]) = channel.new(1)
     let (peer_net, peer_port) = provide.net(bytes 65536)
@@ -191,14 +207,32 @@ fn keyed_delivery(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] w
     limits.conns_max = 1
     limits.waiters_max = 1
     let pool = result.unwrap(std.http_client.pool(peer_net, c, tasks, System, limits))
-    let bind = runner.Mint(seed: seed(pool, c, seen), mint: front, mint_bytes: 8192, mint_steps: runner.DEFAULT_STEPS)
-    let claim_mint = runner.Mint(seed: seed(pool, c, seen), mint: front, mint_bytes: 8192, mint_steps: runner.DEFAULT_STEPS)
-    let grants = runner.HttpGrants(check: runner.wire(code.describe(wire), 8192, runner.DEFAULT_STEPS), bind: take bind, claim: Some(take claim_mint))
-    let mint = runner.Mint(seed: seed(pool, c, seen), mint: attempt, mint_bytes: 65536, mint_steps: runner.DEFAULT_STEPS)
-    let drive = runner.TriggerConfig(entries: entries(), author: store.Caller(issuer: 0, subject: list.new()))
+    let bind = runner.Mint(seed: seed(pool, c, seen), mint: front, mint_bytes: 8192,
+        mint_steps: runner.DEFAULT_STEPS)
+    let claim_mint = runner.Mint(seed: seed(pool, c, seen), mint: front, mint_bytes: 8192,
+        mint_steps: runner.DEFAULT_STEPS)
+    let grants = runner.HttpGrants(check: runner.wire(code.describe(wire), 8192,
+        runner.DEFAULT_STEPS), bind: take bind, claim: Some(take claim_mint))
+    let mint = runner.Mint(seed: seed(pool, c, seen), mint: attempt, mint_bytes: 65536,
+        mint_steps: runner.DEFAULT_STEPS)
+    let drive = runner.TriggerConfig(entries: entries(), author: store.Caller(issuer: 0,
+        subject: list.new()))
     let triggers = runner.HttpTriggers(drive: take drive, attempt: take mint)
-    let http = std.http.Config(ingress: list.new(), sockets_max: 2u64, http_max: 2u64, upgrades_max: 0u64, conns_max: 2u64, ip_sockets_max: 2u64, refuse_max: 1u64, refuse_ms: 1000u64, inbox_cap: 8u64, head_max: 8192u64, fields_max: 64u64, pipeline_max: 8192u64, body_inline: 16384u64, body_max: 1024, out_cap: 1024u64, handler_bytes: 262144u64, first_head_ms: 1000u64, idle_ms: 2000u64, head_ms: 1000u64, body_ms: 1000u64, handler_ms: 2000u64, write_ms: 1000u64, drain_ms: 100u64, linger_ms: 5u64, drain_max: 1024u64, streams_max: 0u64, state_max: 0u64, reads_max: 0u64, heartbeat_ms: 0u64, lease_ms: 0u64)
-    let cfg = runner.HttpPlaceConfig(backing: Memory, options: result.unwrap(store.sized(Memory, 67108864)), selection: Reopen, place: code.describe(register), schema: code.describe(schema), on_migrate: None, listener: take listener, raw: std.router.builder(), http: take http, relay: runner.RelayConfig(http_max: 2, sends_max: 2, positions_max: 2, arg_max: 4096), grants: Some(take grants), triggers: Some(take triggers), clock: c, tasks, random: r, n_place: 1048576, n_publisher: 8388608, n_server: 16777216, state_bytes: 2097152, request_bytes: 65536, frame_bytes: 65536, stream_queue: 4)
+    let http = std.http.Config(ingress: list.new(), sockets_max: 2u64, http_max: 2u64,
+        upgrades_max: 0u64, conns_max: 2u64, ip_sockets_max: 2u64, refuse_max: 1u64,
+        refuse_ms: 1000u64, inbox_cap: 8u64, head_max: 8192u64, fields_max: 64u64,
+        pipeline_max: 8192u64, body_inline: 16384u64, body_max: 1024, out_cap: 1024u64,
+        handler_bytes: 262144u64, first_head_ms: 1000u64, idle_ms: 2000u64, head_ms: 1000u64,
+        body_ms: 1000u64, handler_ms: 2000u64, write_ms: 1000u64, drain_ms: 100u64, linger_ms: 5u64,
+        drain_max: 1024u64, streams_max: 0u64, state_max: 0u64, reads_max: 0u64, heartbeat_ms: 0u64,
+        lease_ms: 0u64)
+    let cfg = runner.HttpPlaceConfig(backing: Memory, options: result.unwrap(store.sized(Memory,
+        67108864)), selection: Reopen, place: code.describe(register), schema: code.describe(
+        schema), on_migrate: None, listener: take listener, raw: std.router.builder(),
+        http: take http, relay: runner.RelayConfig(http_max: 2, sends_max: 2, positions_max: 2,
+        arg_max: 4096), grants: Some(take grants), triggers: Some(take triggers), clock: c, tasks,
+        random: r, n_place: 1048576, n_publisher: 8388608, n_server: 16777216, state_bytes: 2097152,
+        request_bytes: 65536, frame_bytes: 65536, stream_queue: 4)
     let server = task.spawn(tasks, bytes 100663296, Server(cfg: take cfg, stop: take ending), serve)
     let denied = post(n, c, addr, b"denied", b"{\"value\":7}")
     let refused = post(n, c, addr, b"a", b"{\"value\":0}")
@@ -244,12 +278,14 @@ fn keyed_delivery(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] w
     let mut expected_key = string.from("idempotency-key: \"")
     string.push(mut expected_key, std.hex.encode(key))
     string.push(mut expected_key, "\"\r\n")
-    if !std.string.starts_with(text, "post /replicate http/1.1\r\n") || std.string.find(text, 0, expected_key) == None || std.string.find(text, 0, "authorization: bearer \r\n") == None {
+    if !std.string.starts_with(text, "post /replicate http/1.1\r\n") || std.string.find(text, 0,
+        expected_key) == None || std.string.find(text, 0, "authorization: bearer \r\n") == None {
         fail("cross-place request bytes")
     }
     let format: std.json.Format[effect.index.Push[u64, u32]] = result.unwrap(std.json.typed())
     let received = result.unwrap(std.json.decode_typed(format, take payload, 4096))
-    if received.at != effect.index.Mark(epoch: 0, seq: 1) || received.previous != effect.index.Mark(epoch: 0, seq: 0) {
+    if received.at != effect.index.Mark(epoch: 0, seq: 1) || received.previous != effect.index.Mark(
+        epoch: 0, seq: 0) {
         fail("index watermark on wire")
     }
     if let Upsert(9, 7) = received.change {} else {

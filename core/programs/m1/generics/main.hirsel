@@ -1,4 +1,5 @@
-fn run(out: Stdout, input: String, variant: String, take tx: Sender[String]) -> Result[(), m1.support.Error] waits {
+fn run(out: Stdout, input: String, variant: String, take tx: Sender[String]) -> Result[(),
+    m1.support.Error] waits {
     let xs_owner = m1.support.marker(tx, "list")?
     let mut xs: List[String] = list.new()
     let mut at: u64 = 0

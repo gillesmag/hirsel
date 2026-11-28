@@ -39,7 +39,9 @@ fn count_pattern(log: String, mut pattern: LogPattern) -> u64 {
 }
 
 fn scan(log: String, mut patterns: List[LogPattern]) -> Result[u32, helper.Error] {
-    let names: Inline[String, 13] =["errors", "bots", "suspicious", "ips", "api_calls", "post_requests", "auth_attempts", "methods", "emails", "passwords", "tokens", "sessions", "peak_hours"]
+    let names: Inline[String, 13] =["errors", "bots", "suspicious", "ips", "api_calls",
+        "post_requests", "auth_attempts", "methods", "emails", "passwords", "tokens", "sessions",
+        "peak_hours"]
     let mut counts: Map[String, u64] = map.new()
     for i in 0u64 .. list.len(patterns) {
         let hits = count_pattern(log, mut patterns[i])
@@ -55,11 +57,14 @@ fn scan(log: String, mut patterns: List[LogPattern]) -> Result[u32, helper.Error
 
 fn generate(count: u64) -> Result[String, helper.Error] {
     let methods: Inline[String, 4] =["GET", "POST", "PUT", "DELETE"]
-    let paths: Inline[String, 6] =["/index.html", "/api/users", "/admin", "/images/logo.png", "/etc/passwd", "/wp-admin/setup.php"]
+    let paths: Inline[String, 6] =["/index.html", "/api/users", "/admin", "/images/logo.png",
+        "/etc/passwd", "/wp-admin/setup.php"]
     let statuses: Inline[u64, 11] =[200, 201, 301, 302, 400, 401, 403, 404, 500, 502, 503]
     let agents: Inline[String, 4] =["Mozilla/5.0", "Googlebot/2.1", "curl/7.68.0", "scanner/2.0"]
-    let users: Inline[String, 8] =["john", "jane", "alex", "sarah", "mike", "anna", "david", "elena"]
-    let domains: Inline[String, 6] =["example.com", "gmail.com", "yahoo.com", "hotmail.com", "company.org", "mail.ru"]
+    let users: Inline[String, 8] =["john", "jane", "alex", "sarah", "mike", "anna", "david",
+        "elena"]
+    let domains: Inline[String, 6] =["example.com", "gmail.com", "yahoo.com", "hotmail.com",
+        "company.org", "mail.ru"]
     let mut log = string.with_capacity(count * 200)
     for i in 0 .. count {
         string.push(mut log, "192.168.1.")
@@ -101,7 +106,8 @@ fn generate(count: u64) -> Result[String, helper.Error] {
     Ok(take log)
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32, helper.Error] {
+pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
+    helper.Error] {
     if name != "Etc::LogParser" {
         return Error(UnknownTask)
     }
@@ -119,7 +125,8 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
+        helper.Error] {
         dispatch(c, n, w, i)
     })
 }

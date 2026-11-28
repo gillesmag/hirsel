@@ -28,14 +28,19 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
         PinnedAsk(_, _, _) => refuse(mut h, conn, ProtocolClass, "nested pinned request"),
         // A deploy waits for the session's inventory to be reconciled, so it can neither
         // race the adoption of a pending deploy nor bind a group twice.
-        BeginAsk(_, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass, "the host is reconciling with the launcher"),
-        BeginAsk(d, target, input, foreign, exec, _) => begin(mut h, conn, ask, d, target, input, foreign, exec, now, mut out),
-        DecideAsk(_, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass, "the host is reconciling with the launcher"),
+        BeginAsk(_, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
+            "the host is reconciling with the launcher"),
+        BeginAsk(d, target, input, foreign, exec, _) => begin(mut h, conn, ask, d, target, input,
+            foreign, exec, now, mut out),
+        DecideAsk(_, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
+            "the host is reconciling with the launcher"),
         DecideAsk(d, decision, verdict) => decide(mut h, conn, d, decision, verdict, now, mut out),
         DataAsk(d, a, chunk) => match upload_of(h, conn, d, a) {
-            Some(name) if list.len(chunk) > 0u64 && receiving(h, name) => received(mut h, name, d, chunk),
+            Some(name) if list.len(chunk) > 0u64 && receiving(h, name) => received(mut h, name, d,
+                chunk),
             Some(_) if list.len(chunk) > 0u64 => list.push(mut out, AdmitData(a, clone(chunk))),
-            _ => refuse(mut h, conn, ProtocolClass, "no open upload of this request and attempt on this connection"),
+            _ => refuse(mut h, conn, ProtocolClass,
+                "no open upload of this request and attempt on this connection"),
         },
         EndAsk(d, a) => match upload_of(h, conn, d, a) {
             Some(name) if receiving(h, name) => end_received(mut h, name, d, now, mut out),
@@ -49,7 +54,8 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
                 vol_put(mut h, name, take v)
                 list.push(mut out, AdmitEnd(a))
             },
-            None => refuse(mut h, conn, ProtocolClass, "no open upload of this request and attempt on this connection"),
+            None => refuse(mut h, conn, ProtocolClass,
+                "no open upload of this request and attempt on this connection"),
         },
         ConfirmAsk(d, a, hash) => confirm(mut h, conn, d, a, hash, mut out),
         StatusAsk(d) => match request_row(h, d) {
@@ -69,13 +75,16 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             }
         },
         LookupAsk(name) => match group_row(h, name) {
-            Ok(Some(_)) if registering(h, name) => refuse(mut h, conn, UnknownGroupClass, "the group is still registering"),
+            Ok(Some(_)) if registering(h, name) => refuse(mut h, conn, UnknownGroupClass,
+                "the group is still registering"),
             Ok(Some(g)) => say(mut h, conn, GroupAnswer(group_of(name, g.incarnation)), true),
             Ok(None) => refuse(mut h, conn, UnknownGroupClass, "no group has this name"),
             Error(_) => refuse(mut h, conn, StoreClass, "the catalog could not be read"),
         },
-        RegisterAsk(_, _, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass, "the host is reconciling with the launcher"),
-        RegisterAsk(d, spec, input, foreign, exec, target, _) => register(mut h, conn, ask, d, spec, input, foreign, exec, target, now, mut out),
+        RegisterAsk(_, _, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
+            "the host is reconciling with the launcher"),
+        RegisterAsk(d, spec, input, foreign, exec, target, _) => register(mut h, conn, ask, d, spec,
+            input, foreign, exec, target, now, mut out),
         ObserveGroupAsk(name) => {
             expire_registering(mut h, name, now)
             match subject_of(h, name) {
@@ -113,9 +122,11 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             let observed = historical(h, name, incarnation, activation)
             answer_observation(mut h, conn, take observed)
         },
-        RetireAsk(_, _) if !h.binds_sent => refuse(mut h, conn, BusyClass, "the host is reconciling with the launcher"),
+        RetireAsk(_, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
+            "the host is reconciling with the launcher"),
         RetireAsk(d, subject) => propose_retirement(mut h, conn, ask, d, subject),
-        BackupAsk(_) if !h.binds_sent => refuse(mut h, conn, BusyClass, "the host is reconciling with the launcher"),
+        BackupAsk(_) if !h.binds_sent => refuse(mut h, conn, BusyClass,
+            "the host is reconciling with the launcher"),
         BackupAsk(name) => backup_ask(mut h, conn, name, mut out),
     }
     notify(mut h)
@@ -154,7 +165,8 @@ fn observed_phase(p: operator.Phase) -> operator.OperationPhase {
     }
 }
 
-fn workload_row(h: Host, snap: store.Snapshot, name: String, g: GroupRow) -> Result[operator.Workload, Refused] waits {
+fn workload_row(h: Host, snap: store.Snapshot, name: String, g: GroupRow) -> Result[
+    operator.Workload, Refused] waits {
     let reader = result.unwrap(store.reader(h.db, 0u64))
     let v = vol_read(h, name)
     let observed_wake = st(store.get(reader, snap, h.t.wake, name))?
@@ -170,10 +182,12 @@ fn workload_row(h: Host, snap: store.Snapshot, name: String, g: GroupRow) -> Res
     } else {
         match v.run {
             Some(run) => match run.phase {
-                Ready(_) if run.selected.activation == g.activation && run.selected.assembly == g.assembly && is_none(g.retiring) => ServingHealth,
+                Ready(_) if run.selected.activation == g.activation && run.selected.assembly ==
+                    g.assembly && is_none(g.retiring) => ServingHealth,
                 _ => StartingHealth,
             },
-            None if v.failing || (!is_none(generation) && v.failed_before_ready == generation) => FailedHealth,
+            None if v.failing || (!is_none(generation) && v.failed_before_ready == generation) =>
+                FailedHealth,
             None => match observed_wake {
                 Some(w) => match w.wake {
                     Clean(_) => ColdHealth,
@@ -187,7 +201,8 @@ fn workload_row(h: Host, snap: store.Snapshot, name: String, g: GroupRow) -> Res
     if let Some(d) = st(store.get(reader, snap, h.t.active, name))? {
         if let Some(row) = st(store.get(reader, snap, h.t.requests, d))? {
             if row.group.incarnation == g.incarnation {
-                operation = Some(operator.OperationObservation(request: clone(d), phase: observed_phase(phase_of(h, d, row))))
+                operation = Some(operator.OperationObservation(request: clone(d),
+                    phase: observed_phase(phase_of(h, d, row))))
             }
         }
     }
@@ -195,10 +210,13 @@ fn workload_row(h: Host, snap: store.Snapshot, name: String, g: GroupRow) -> Res
         Some((hi, lo)) => Some(operator.CatalogStore(hi: hi, lo: lo)),
         None => None,
     }
-    Ok(operator.Workload(group: group_of(name, g.incarnation), observed_at: h.observed_ms, activation: g.activation, assembly: clone(g.assembly), generation: generation, store_id: store_id, health: health, operation: take operation))
+    Ok(operator.Workload(group: group_of(name, g.incarnation), observed_at: h.observed_ms,
+        activation: g.activation, assembly: clone(g.assembly), generation: generation,
+        store_id: store_id, health: health, operation: take operation))
 }
 
-fn selected_group(h: Host, name: String, incarnation: Option[u64]) -> Result[GroupRow, Refused] waits {
+fn selected_group(h: Host, name: String, incarnation: Option[u64]) -> Result[GroupRow,
+    Refused] waits {
     let Some(g) = group_row(h, name)? else {
         return Error(Unknown)
     }
@@ -213,7 +231,8 @@ fn selected_group(h: Host, name: String, incarnation: Option[u64]) -> Result[Gro
     Ok(take g)
 }
 
-fn workload(h: Host, name: String, incarnation: Option[u64]) -> Result[operator.Answer, Refused] waits {
+fn workload(h: Host, name: String, incarnation: Option[u64]) -> Result[operator.Answer,
+    Refused] waits {
     let g = selected_group(h, name, incarnation)?
     Ok(WorkloadAnswer(workload_row(h, store.snapshot(h.db), name, g)?))
 }
@@ -244,12 +263,15 @@ fn workloads(h: Host, after: Option[String]) -> Result[operator.Answer, Refused]
     Ok(WorkloadsAnswer(take page, take next_page))
 }
 
-fn historical(h: Host, name: String, incarnation: Option[u64], activation: u64) -> Result[operator.Answer, Refused] waits {
+fn historical(h: Host, name: String, incarnation: Option[u64], activation: u64) -> Result[
+    operator.Answer, Refused] waits {
     let g = selected_group(h, name, incarnation)?
     let reader = result.unwrap(store.reader(h.db, 0u64))
-    let root = match st(store.get(reader, store.snapshot(h.db), h.t.activations, (g.incarnation, activation)))? {
+    let root = match st(store.get(reader, store.snapshot(h.db), h.t.activations, (g.incarnation,
+        activation)))? {
         Some(root) if roots_release(g, root) => root,
-        _ => return Ok(ErrorAnswer(UnknownActivationClass, "no retained release at this activation")),
+        _ => return Ok(ErrorAnswer(UnknownActivationClass,
+            "no retained release at this activation")),
     }
     Ok(HistoricalAnswer(subject_of(h, name)?, take root))
 }
@@ -265,18 +287,22 @@ fn event_request_id(d: Bytes) -> Option[operator.RequestId] {
     Some(operator.RequestId(first: first, second: second))
 }
 
-fn record_event(mut h: Host, incarnation: u64, generation: Option[u64], activation: Option[u64], request: Option[operator.RequestId], kind: operator.Lifecycle) {
+fn record_event(mut h: Host, incarnation: u64, generation: Option[u64], activation: Option[u64],
+    request: Option[operator.RequestId], kind: operator.Lifecycle) {
     h.event_sequence += 1u64
     let sequence = h.event_sequence
     let observed_at = h.observed_ms
-    let entry = operator.LifecycleEvent(sequence: sequence, incarnation: incarnation, observed_at: observed_at, generation: generation, activation: activation, request: request, kind: clone(kind))
+    let entry = operator.LifecycleEvent(sequence: sequence, incarnation: incarnation,
+        observed_at: observed_at, generation: generation, activation: activation, request: request,
+        kind: clone(kind))
     list.push(mut h.events, take entry)
     if list.len(h.events) > EVENT_RETENTION {
         let _ = list.remove(mut h.events, 0u64)
     }
 }
 
-fn lifecycle_page(h: Host, group: launcher.Group, after: Option[operator.EventPosition]) -> Result[operator.Answer, Refused] waits {
+fn lifecycle_page(h: Host, group: launcher.Group, after: Option[operator.EventPosition]) -> Result[
+    operator.Answer, Refused] waits {
     let _ = selected_group(h, group.name, Some(group.incarnation))?
     let stream = h.node.incarnation
     let latest = h.event_sequence
@@ -306,13 +332,15 @@ fn lifecycle_page(h: Host, group: launcher.Group, after: Option[operator.EventPo
             }
         }
     }
-    Ok(EventsAnswer(operator.EventPage(stream: stream, observed_at: h.observed_ms, oldest: oldest, through: through, latest: latest, gap: gap, events: take events)))
+    Ok(EventsAnswer(operator.EventPage(stream: stream, observed_at: h.observed_ms, oldest: oldest,
+        through: through, latest: latest, gap: gap, events: take events)))
 }
 
 pub fn group_names(h: Host) -> List[String] waits {
     let read_handle = result.unwrap(store.reader(h.db, 0u64))
     let mut names: List[String] = list.new()
-    let Ok(take scanned) = store.scan(read_handle, store.snapshot(h.db), h.t.groups, Unbounded, Unbounded) else {
+    let Ok(take scanned) = store.scan(read_handle, store.snapshot(h.db), h.t.groups, Unbounded,
+        Unbounded) else {
         return names
     }
     let mut rows = take scanned
@@ -371,7 +399,8 @@ fn notify(mut h: Host) waits {
                     Some(run) => Some(run.gen),
                     None => None,
                 }
-                record_event(mut h, r.group.incarnation, generation, Some(g.activation), event_request_id(d), OperationLifecycle(observed_phase(p)))
+                record_event(mut h, r.group.incarnation, generation, Some(g.activation),
+                    event_request_id(d), OperationLifecycle(observed_phase(p)))
             }
         }
         say(mut h, conn, state_answer(d, r, p), done)

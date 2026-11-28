@@ -59,7 +59,8 @@ pub fn mint_address_token(e: Endpoint, peer: Addr, now: u64) -> Bytes {
 
 /// Q13 seam: scale the §6.6 confidentiality limits down (update at `update_at` seals
 /// under one key, close at `limit`) and block or allow key updates.
-pub fn set_aead_limits(mut e: Endpoint, c: ConnectionHandle, update_at: u64, limit: u64, blocked: bool) {
+pub fn set_aead_limits(mut e: Endpoint, c: ConnectionHandle, update_at: u64, limit: u64,
+    blocked: bool) {
     let Some(i) = slot_at(e, c) else {
         return
     }
@@ -89,7 +90,8 @@ pub fn path_state(e: Endpoint, c: ConnectionHandle) -> Option[(Addr, bool, u64, 
         return None
     }
     if let Some(conn) = e.connections[i] {
-        return Some((conn.peer, conn.validated, conn.stream_packets, recovery.window(conn.recovery), recovery.smoothed_rtt(conn.recovery)))
+        return Some((conn.peer, conn.validated, conn.stream_packets, recovery.window(conn.recovery),
+            recovery.smoothed_rtt(conn.recovery)))
     }
     None
 }
@@ -102,7 +104,8 @@ pub fn datagram_counts(e: Endpoint, c: ConnectionHandle) -> (u64, u64, u64, u64)
     }
     if let Some(conn) = e.connections[i] {
         let queued = list.len(conn.streams.datagrams) + list.len(conn.streams.staged_datagrams)
-        return (conn.streams.datagrams_sent, queued, recovery.bytes_in_flight(conn.recovery), recovery.window(conn.recovery))
+        return (conn.streams.datagrams_sent, queued, recovery.bytes_in_flight(conn.recovery),
+            recovery.window(conn.recovery))
     }
     (0, 0, 0, 0)
 }
@@ -137,7 +140,8 @@ pub fn rotate_peer_cid(mut e: Endpoint, c: ConnectionHandle) -> bool {
 
 /// QUIC-7 seam: hand `packets` (ranges of `buf`) to the endpoint as drive hands one
 /// udp_recv batch, without a socket.
-pub fn receive_packets(mut e: Endpoint, at: u64, packets: List[UdpPacket], mut buf: Bytes, mut events: List[Event]) {
+pub fn receive_packets(mut e: Endpoint, at: u64, packets: List[UdpPacket], mut buf: Bytes,
+    mut events: List[Event]) {
     receive_batch(mut e, at, packets, mut buf, mut events)
 }
 

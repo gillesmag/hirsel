@@ -24,10 +24,12 @@ fn http_script_answer(position: u64) -> Outcome {
     }
 }
 
-fn http_status_script(req: std.http.Request, _scratch: Region, mut _body: std.http.Responder, state: HttpStatusScript) -> Result[std.http.Outcome, std.http.HandlerError] {
+fn http_status_script(req: std.http.Request, _scratch: Region, mut _body: std.http.Responder,
+    state: HttpStatusScript) -> Result[std.http.Outcome, std.http.HandlerError] {
     let (_, position) = option.unwrap(http_request_identity(req))
     let bytes_out = relay_encode(http_script_answer(position))
-    let response = http_render_stream(req, state.binding, state.reply, RelayOutcome(payload: take bytes_out, replayed: position == 14u64, expires: None))?
+    let response = http_render_stream(req, state.binding, state.reply, RelayOutcome(
+        payload: take bytes_out, replayed: position == 14u64, expires: None))?
     Ok(Reply(take response))
 }
 
@@ -43,21 +45,26 @@ fn http_status_serve(take seed: HttpStatusListener) waits {
     let binding: HttpBinding = clone(registered.t.bindings[0u64].binding)
     let reply_plan = result.unwrap(bind_shape(registered.t.exported[0u64].described.result))
     let mut builder: std.router.Builder[HttpStatusScript] = std.router.builder()
-    result.unwrap(std.router.add_tagged(mut builder, "POST", "/status", 1u64, std.router.raw(http_status_script)))
+    result.unwrap(std.router.add_tagged(mut builder, "POST", "/status", 1u64, std.router.raw(
+        http_status_script)))
     let mut listeners: List[Listener] = list.with_capacity(1u64)
     list.push(mut listeners, take listener)
     let state = HttpStatusScript(binding: take binding, reply: arc.new(take reply_plan))
-    result.unwrap(std.http.serve(take listeners, clock, tasks, http_law_config(), result.unwrap(std.router.build(take builder)), take state))
+    result.unwrap(std.http.serve(take listeners, clock, tasks, http_law_config(), result.unwrap(
+        std.router.build(take builder)), take state))
 }
 
 @test
 fn test_l14(c: Clock, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let mut app_reply = result.unwrap(std.http.response(422u16, list.new(), false))
-    if let Error(HeaderReserved) = std.http.header(mut app_reply, b"iDempotent-Outcome", b"committed") {} else {
+    if let Error(HeaderReserved) = std.http.header(mut app_reply, b"iDempotent-Outcome",
+        b"committed") {} else {
         fail("L14 application supplied a reserved response header")
     }
-    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0u16), 8u16))
-    let server = task.spawn(tasks, bytes 4194304u64, HttpStatusListener(listener: take listener, clock: c, tasks: tasks), http_status_serve)
+    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
+        port: 0u16), 8u16))
+    let server = task.spawn(tasks, bytes 4194304u64, HttpStatusListener(listener: take listener,
+        clock: c, tasks: tasks), http_status_serve)
     // The status route reads only the position; the stream is the law's minted one.
     let stream = http_law_stream(host.wall_ms(c), 0u32)
     let mut position = 0u64
@@ -80,7 +87,8 @@ fn test_l14(c: Clock, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         (422u16, b"{\"refused\":\"request_mismatch\"}", false, true),
     ] {
         let got = http_law_post(n, c, addr, "/status", b"", stream, position, b"", 1000u32)
-        if got.status != status || got.body != body || (got.retry_after == Some(1u64)) != retry || got.committed != committed || got.replayed != (position == 14u64) {
+        if got.status != status || got.body != body || (got.retry_after == Some(1u64)) != retry ||
+            got.committed != committed || got.replayed != (position == 14u64) {
             fail("L14 status, response JSON or header differs from B-7")
         }
         position += 1u64

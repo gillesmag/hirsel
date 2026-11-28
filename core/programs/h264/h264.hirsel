@@ -4,7 +4,8 @@ pub opaque type DecoderHandle {}
 
 pub opaque type EncoderHandle {}
 
-pub type Error = InvalidConfig | Capacity | InvalidNal | Limit | ShortBuffer | Finished | CodecError(i32)
+pub type Error = InvalidConfig | Capacity | InvalidNal | Limit | ShortBuffer | Finished
+    | CodecError(i32)
 
 pub type Profile = Baseline | Main
 
@@ -52,7 +53,8 @@ fn pixels(width: u32, height: u32) -> u64 {
 }
 
 fn valid_size(width: u32, height: u32) -> bool {
-    width >= 16 && height >= 16 && width <= MAX_DIMENSION && height <= MAX_DIMENSION && width % 2 == 0 && height % 2 == 0 && pixels(width, height) <= MAX_PIXELS
+    width >= 16 && height >= 16 && width <= MAX_DIMENSION && height <= MAX_DIMENSION && width % 2 ==
+        0 && height % 2 == 0 && pixels(width, height) <= MAX_PIXELS
 }
 
 /// Opens a decoder for progressive 8-bit 4:2:0 AVC streams. The limits apply to
@@ -151,13 +153,15 @@ fn frame(code: i64, out: Bytes) -> Result[Option[Frame], Error] {
     }
     let bits: u64 = int.narrow(code)
     let timestamp: u64 = list.word_le(out, 0)
-    Ok(Some(Frame(width: int.narrow(bits >> 32), height: int.narrow(bits & 0xffffffff), timestamp: timestamp)))
+    Ok(Some(Frame(width: int.narrow(bits >> 32), height: int.narrow(bits & 0xffffffff),
+        timestamp: timestamp)))
 }
 
 /// Feeds one NAL with a three- or four-byte Annex B start code. Use the same
 /// timestamp for each NAL of a picture. A returned frame starts at out[8],
 /// with unpadded Y, U and V planes in that order.
-pub fn decode(mut d: Decoder, nal: Bytes, timestamp: u64, mut out: Bytes) -> Result[Option[Frame], Error] waits {
+pub fn decode(mut d: Decoder, nal: Bytes, timestamp: u64, mut out: Bytes) -> Result[Option[Frame],
+    Error] waits {
     check_nal(nal, d.max_width, d.max_height)?
     if list.len(out) < decoded_capacity(d) {
         return Error(ShortBuffer)
@@ -177,7 +181,8 @@ pub fn finish(mut d: Decoder, mut out: Bytes) -> Result[Option[Frame], Error] wa
 }
 
 /// Opens a single-layer encoder for packed I420 input, at 1 through 60 fps.
-pub fn encoder(f: Foreign[H264], width: u32, height: u32, fps: u32, bitrate: u32, profile: Profile) -> Result[Encoder, Error] waits {
+pub fn encoder(f: Foreign[H264], width: u32, height: u32, fps: u32, bitrate: u32,
+    profile: Profile) -> Result[Encoder, Error] waits {
     if !valid_size(width, height) || fps == 0 || fps > 60 || bitrate == 0 || bitrate > 100000000 {
         return Error(InvalidConfig)
     }

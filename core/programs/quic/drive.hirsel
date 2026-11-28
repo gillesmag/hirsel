@@ -13,7 +13,8 @@ const DRIVE_SLOT: u64 = 1280
 /// endpoint's next deadline or `until`, the batch to receive_batch. A truncated
 /// UdpPacket is dropped and counted. Polling first means data written between calls
 /// leaves on the next call, not after a receive wait.
-pub fn drive(mut e: Endpoint, clock: Clock, mut sock: UdpSocket, until: u64, mut events: List[Event]) -> Result[(), NetError] waits {
+pub fn drive(mut e: Endpoint, clock: Clock, mut sock: UdpSocket, until: u64, mut events: List[
+    Event]) -> Result[(), NetError] waits {
     let now = host.mono_ns(clock)
     timeout(mut e, now, mut events)
     let mut out = replace(mut e.drive_out, b"")
@@ -104,7 +105,8 @@ pub fn drive(mut e: Endpoint, clock: Clock, mut sock: UdpSocket, until: u64, mut
 /// Receive one udp_recv batch at `at`. The datagram room `events` leaves is scanned once;
 /// each admitted datagram then takes its length from it, so the refusal point is the one
 /// a per-datagram scan would give.
-fn receive_batch(mut e: Endpoint, at: u64, packets: List[UdpPacket], mut buf: Bytes, mut events: List[Event]) {
+fn receive_batch(mut e: Endpoint, at: u64, packets: List[UdpPacket], mut buf: Bytes,
+    mut events: List[Event]) {
     e.datagram_room = datagram_room(e, events)
     for p in packets {
         let UdpPacket(peer, at: start, len, truncated, ecn) = p

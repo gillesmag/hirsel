@@ -35,7 +35,8 @@ fn session_readable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, mut o
 
 /// The next HEADERS frame on a request or response stream: Ok(None) until it is whole.
 /// Unknown frame types before it are skipped (RFC 9114 §9).
-fn next_headers(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64) -> Result[Option[Bytes], Fault] {
+fn next_headers(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64) -> Result[Option[Bytes],
+    Fault] {
     let c = w.conns[i].handle
     let id = w.conns[i].sessions[k].id
     let most = request_bound(w.limits)
@@ -67,11 +68,15 @@ fn next_headers(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64) -> Result
                     break
                 }
                 let mut section: Bytes = list.with_capacity(h.len)
-                list.append(mut section, list.slice(w.conns[i].sessions[k].buf, h.head, h.head + h.len))
+                list.append(mut section, list.slice(w.conns[i].sessions[k].buf, h.head, h.head +
+                    h.len))
                 list.drop_prefix(mut w.conns[i].sessions[k].buf, h.head + h.len)
                 return Ok(Some(take section))
             }
-            let unexpected = h.kind == h3_wire.FRAME_DATA || h.kind == h3_wire.FRAME_SETTINGS || h.kind == h3_wire.FRAME_GOAWAY || h.kind == h3_wire.FRAME_MAX_PUSH_ID || h.kind == h3_wire.FRAME_CANCEL_PUSH || h.kind == h3_wire.FRAME_PUSH_PROMISE || h.kind == h3_wire.SIGNAL_WT_BIDI || h3_wire.reserved_frame(h.kind)
+            let unexpected = h.kind == h3_wire.FRAME_DATA || h.kind == h3_wire.FRAME_SETTINGS ||
+                h.kind == h3_wire.FRAME_GOAWAY || h.kind == h3_wire.FRAME_MAX_PUSH_ID || h.kind ==
+                h3_wire.FRAME_CANCEL_PUSH || h.kind == h3_wire.FRAME_PUSH_PROMISE || h.kind ==
+                h3_wire.SIGNAL_WT_BIDI || h3_wire.reserved_frame(h.kind)
             if unexpected {
                 // RFC 9114 §4.1, §7.2: a frame out of place on a request stream.
                 return Error(ConnectionFault(h3_wire.H3_FRAME_UNEXPECTED))
@@ -164,7 +169,8 @@ fn live_here(conn: Conn) -> u64 {
 }
 
 /// A server's decoded request on session k (WT-3 steps 1 and 3, WT-5's session counts).
-fn request(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, take fields: List[qpack.Field], mut out: List[Event]) {
+fn request(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, take fields: List[qpack.Field],
+    mut out: List[Event]) {
     let c = w.conns[i].handle
     let id = w.conns[i].sessions[k].id
     let limit: u64 = int.widen(w.limits.pending_connects)
@@ -225,7 +231,8 @@ fn request(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, take fields: L
 }
 
 /// Answer a request with a final status and FIN, then forget it.
-fn refuse_with(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, status: u16, mut out: List[Event]) {
+fn refuse_with(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, status: u16, mut out: List[
+    Event]) {
     let c = w.conns[i].handle
     let id = w.conns[i].sessions[k].id
     let mut fields: List[qpack.Field] = list.new()
@@ -274,7 +281,8 @@ fn connection_specific(f: qpack.Field) -> bool {
     if f.name == b"te" {
         return f.value != b"trailers"
     }
-    f.name == b"connection" || f.name == b"keep-alive" || f.name == b"proxy-connection" || f.name == b"transfer-encoding" || f.name == b"upgrade"
+    f.name == b"connection" || f.name == b"keep-alive" || f.name == b"proxy-connection" || f.name ==
+        b"transfer-encoding" || f.name == b"upgrade"
 }
 
 /// An sf-string (RFC 9651 §3.3.3) without escapes, as draft-17 §3.3 uses for protocols.
@@ -351,7 +359,8 @@ fn present(x: Option[Bytes]) -> bool {
 }
 
 /// Check a request's fields; Error(()) is malformed (H3_MESSAGE_ERROR, RFC 9114 §4.1.2).
-fn parse_request(fields: List[qpack.Field], limits: Limits, draft: Option[Draft]) -> Result[Parsed, ()] {
+fn parse_request(fields: List[qpack.Field], limits: Limits, draft: Option[Draft]) -> Result[Parsed,
+    ()] {
     let mut method: Option[Bytes] = None
     let mut scheme: Option[Bytes] = None
     let mut authority: Option[Bytes] = None
@@ -452,11 +461,13 @@ fn parse_request(fields: List[qpack.Field], limits: Limits, draft: Option[Draft]
             }
         },
     }
-    Ok(Connect(Request(authority: take authority_text, path: take path_text, origin: take origin, protocols: take protocols, headers: take headers)))
+    Ok(Connect(Request(authority: take authority_text, path: take path_text, origin: take origin,
+        protocols: take protocols, headers: take headers)))
 }
 
 /// Accept the session or answer it with a final status (WT-2).
-pub fn answer(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, take v: Verdict) -> Result[(), WtError] {
+pub fn answer(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, take v: Verdict) -> Result[
+    (), WtError] {
     let SessionHandle(conn: c, id: id) = s
     let Some(i) = conn_index(w, c) else {
         return Error(UnknownSession)
@@ -487,7 +498,8 @@ pub fn answer(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, take v: V
             push_status(200, mut fields)
             let legacy02 = w.conns[i].sessions[k].draft == Legacy2b603742
             if legacy02 {
-                list.push(mut fields, qpack.Field(name: b"sec-webtransport-http3-draft", value: b"draft02"))
+                list.push(mut fields, qpack.Field(name: b"sec-webtransport-http3-draft",
+                    value: b"draft02"))
             }
             if let Some(p) = protocol {
                 let mut value: Bytes = list.with_capacity(string.byte_len(p) + 2)
@@ -498,7 +510,8 @@ pub fn answer(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, take v: V
             }
             for (name, value) in headers {
                 if !legacy02 || name != "sec-webtransport-http3-draft" {
-                    list.push(mut fields, qpack.Field(name: clone(string.as_bytes(name)), value: clone(string.as_bytes(value))))
+                    list.push(mut fields, qpack.Field(name: clone(string.as_bytes(name)),
+                        value: clone(string.as_bytes(value))))
                 }
             }
             let frame = headers_frame(fields)
@@ -524,7 +537,8 @@ fn split_url(url: String) -> Option[(String, String, String)] {
         return None
     }
     let (authority, path) = match string.find(rest, 0, "/") {
-        Some(x) => (string.from(string.slice(rest, 0, x)), string.from(string.slice(rest, x, string.byte_len(rest)))),
+        Some(x) => (string.from(string.slice(rest, 0, x)), string.from(string.slice(rest, x,
+            string.byte_len(rest)))),
         None => (string.from(rest), string.from("/")),
     }
     if string.byte_len(authority) == 0 {
@@ -569,7 +583,9 @@ fn same_pins(a: List[quic.handshake.Pin], b: List[quic.handshake.Pin]) -> bool {
 }
 
 /// Start a session, reusing a connection only after its SETTINGS and authentication.
-pub fn connect(mut w: Endpoint, mut e: quic.Endpoint, now: u64, to: Addr, url: String, take pins: List[quic.handshake.Pin], take protocols: List[String]) -> Result[SessionHandle, WtError] {
+pub fn connect(mut w: Endpoint, mut e: quic.Endpoint, now: u64, to: Addr, url: String,
+    take pins: List[quic.handshake.Pin], take protocols: List[String]) -> Result[SessionHandle,
+    WtError] {
     let Some((host, authority, path)) = split_url(url) else {
         return Error(Url)
     }
@@ -598,10 +614,12 @@ pub fn connect(mut w: Endpoint, mut e: quic.Endpoint, now: u64, to: Addr, url: S
             let c = w.conns[i].handle
             if let Ok(id) = quic.open(mut e, c, true) {
                 let k = list.len(w.conns[i].sessions)
-                list.push(mut w.conns[i].sessions, new_session(id, Awaiting, request_bound(w.limits) + 16))
+                list.push(mut w.conns[i].sessions, new_session(id, Awaiting, request_bound(
+                    w.limits) + 16))
                 w.live += 1
                 start_credit(mut w, i, k)
-                send(mut w, mut e, i, id, connect_frame(take authority, take path, protocols), false)
+                send(mut w, mut e, i, id, connect_frame(take authority, take path, protocols),
+                    false)
                 return Ok(SessionHandle(conn: c, id: id))
             }
         }
@@ -614,7 +632,8 @@ pub fn connect(mut w: Endpoint, mut e: quic.Endpoint, now: u64, to: Addr, url: S
     conn.destination = Some(Destination(addr: to, authority: clone(authority), pins: take pins))
     // This connection has no other users until the first CONNECT is opened and sent.
     let id: quic.StreamId = StreamId(0)
-    list.push(mut conn.sessions, new_session(id, Unsent(authority: take authority, path: take path, protocols: take protocols), request_bound(w.limits) + 16))
+    list.push(mut conn.sessions, new_session(id, Unsent(authority: take authority, path: take path,
+        protocols: take protocols), request_bound(w.limits) + 16))
     list.push(mut w.conns, take conn)
     w.live += 1
     Ok(SessionHandle(conn: c, id: id))
@@ -633,7 +652,8 @@ fn send_first_connect(mut w: Endpoint, mut e: quic.Endpoint, i: u64, mut out: Li
         fail_conn(mut w, mut e, i, h3_wire.H3_INTERNAL_ERROR, mut out)
         return
     }
-    if let Unsent(authority: take authority, path: take path, protocols: take protocols) = replace(mut w.conns[i].sessions[0].phase, Awaiting) {
+    if let Unsent(authority: take authority, path: take path, protocols: take protocols) = replace(
+        mut w.conns[i].sessions[0].phase, Awaiting) {
         start_credit(mut w, i, 0)
         send(mut w, mut e, i, id, connect_frame(take authority, take path, protocols), false)
     }
@@ -644,7 +664,8 @@ fn connect_frame(take authority: String, take path: String, protocols: List[Stri
     list.push(mut fields, qpack.Field(name: b":method", value: b"CONNECT"))
     list.push(mut fields, qpack.Field(name: b":protocol", value: b"webtransport-h3"))
     list.push(mut fields, qpack.Field(name: b":scheme", value: b"https"))
-    list.push(mut fields, qpack.Field(name: b":authority", value: string.into_bytes(take authority)))
+    list.push(mut fields, qpack.Field(name: b":authority", value: string.into_bytes(
+        take authority)))
     list.push(mut fields, qpack.Field(name: b":path", value: string.into_bytes(take path)))
     if list.len(protocols) > 0 {
         let mut value: Bytes = list.new()
@@ -662,7 +683,8 @@ fn connect_frame(take authority: String, take path: String, protocols: List[Stri
 }
 
 /// A client's decoded response; returns whether to read on (an interim 1xx response).
-fn response(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, fields: List[qpack.Field], mut out: List[Event]) -> bool {
+fn response(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, fields: List[qpack.Field],
+    mut out: List[Event]) -> bool {
     let c = w.conns[i].handle
     let id = w.conns[i].sessions[k].id
     let s = handle_of(w, i, k)

@@ -36,7 +36,8 @@ pub fn tiered_cut_stage_empty(cut_stage: TieredCutStage) -> bool {
     list.len(cut_stage.packs) == 0 && !cut_stage.folded && list.len(cut_stage.queue.retiring) == 0
 }
 
-pub fn encode_tiered_run(id: types.StoreKey, layout: TieredPackRun, mut emitted: Map[u64, std.page.PagePtr], mut packs: List[TieredCutPack]) -> Result[(), types.Failure] {
+pub fn encode_tiered_run(id: types.StoreKey, layout: TieredPackRun, mut emitted: Map[u64,
+    std.page.PagePtr], mut packs: List[TieredCutPack]) -> Result[(), types.Failure] {
     types.capacity(list.try_reserve(mut packs, list.len(layout.packs)))?
     for laid in layout.packs {
         let (take wire, inventory) = encode_tiered_cut_pack(id, layout, laid, mut emitted)?
@@ -59,7 +60,8 @@ pub fn encode_tiered_run(id: types.StoreKey, layout: TieredPackRun, mut emitted:
 // overlay, so they stay counted live until it is built.
 // The participants whose fold replacements are filed: branch heads (the
 // first `heads` roots) whose fork row the cut does not first publish.
-pub fn fold_owners(branches: List[u32], heads: u64, forked: List[manifest.LineageFork]) -> Result[List[bool], types.Failure] {
+pub fn fold_owners(branches: List[u32], heads: u64, forked: List[manifest.LineageFork]) -> Result[
+    List[bool], types.Failure] {
     let mut owners: List[bool] = list.new()
     types.capacity(list.try_reserve(mut owners, list.len(branches)))?
     for slot in 0u64 .. list.len(branches) {
@@ -74,7 +76,10 @@ pub fn fold_owners(branches: List[u32], heads: u64, forked: List[manifest.Lineag
     Ok(take owners)
 }
 
-pub fn fold_cut_roots(pager: Option[View[Sender[TieredPagerMessage]]], mut roots: List[pages.Roots], branches: List[u32], owners: List[bool], promote: Option[u64], mut next_stamp: u64, mut seen: Map[(u32, u64, u64), ()], mut queued: List[manifest.DeferredFree], mut replaced: List[manifest.TieredDrainKill]) -> Result[bool, types.Failure] waits {
+pub fn fold_cut_roots(pager: Option[View[Sender[TieredPagerMessage]]], mut roots: List[pages.Roots],
+    branches: List[u32], owners: List[bool], promote: Option[u64], mut next_stamp: u64,
+    mut seen: Map[(u32, u64, u64), ()], mut queued: List[manifest.DeferredFree], mut replaced: List[
+    manifest.TieredDrainKill]) -> Result[bool, types.Failure] waits {
     let mut folded = false
     let mut filed: Map[(u32, u64, u64), ()] = map.new()
     for slot in 0u64 .. list.len(roots) {
@@ -95,7 +100,8 @@ pub fn fold_cut_roots(pager: Option[View[Sender[TieredPagerMessage]]], mut roots
                             types.capacity(map.try_reserve(mut seen, 1))?
                             map.insert(mut seen, key, ())
                             types.capacity(list.try_reserve(mut queued, 1))?
-                            list.push(mut queued, manifest.DeferredFree(branch_id: branches[slot], target: clone(target)))
+                            list.push(mut queued, manifest.DeferredFree(branch_id: branches[slot],
+                                target: clone(target)))
                         }
                     },
                     FoldReplaced(frame) => {
@@ -104,7 +110,8 @@ pub fn fold_cut_roots(pager: Option[View[Sender[TieredPagerMessage]]], mut roots
                             types.capacity(map.try_reserve(mut filed, 1))?
                             map.insert(mut filed, key, ())
                             types.capacity(list.try_reserve(mut replaced, 1))?
-                            list.push(mut replaced, manifest.TieredDrainKill(branch_id: branches[slot], frame: frame))
+                            list.push(mut replaced, manifest.TieredDrainKill(
+                                branch_id: branches[slot], frame: frame))
                         }
                     },
                 }
@@ -117,7 +124,8 @@ pub fn fold_cut_roots(pager: Option[View[Sender[TieredPagerMessage]]], mut roots
 
 // T8 step 3's added rows from the live dropped list come first, then the
 // fold's. A row is added once per branch and frame.
-pub fn queue_live_dropped(dropped: List[manifest.DeferredFree], mut seen: Map[(u32, u64, u64), ()], mut queued: List[manifest.DeferredFree]) -> Result[(), types.Failure] {
+pub fn queue_live_dropped(dropped: List[manifest.DeferredFree], mut seen: Map[(u32, u64, u64), ()],
+    mut queued: List[manifest.DeferredFree]) -> Result[(), types.Failure] {
     for row in dropped {
         let frame = format.tiered_frame_id(row.target)
         let key = (row.branch_id, frame.pack, frame.offset)
@@ -132,7 +140,8 @@ pub fn queue_live_dropped(dropped: List[manifest.DeferredFree], mut seen: Map[(u
 }
 
 // `note_held_roots` lists each participant's collection map first.
-pub fn sealed_cut_holders(take holders: List[manifest.HeldPage], cut_stage: TieredCutStage) -> Result[List[manifest.HeldPage], types.Failure] {
+pub fn sealed_cut_holders(take holders: List[manifest.HeldPage], cut_stage: TieredCutStage) ->
+    Result[List[manifest.HeldPage], types.Failure] {
     if tiered_cut_stage_empty(cut_stage) {
         return Ok(take holders)
     }
@@ -154,7 +163,8 @@ pub fn sealed_cut_holders(take holders: List[manifest.HeldPage], cut_stage: Tier
 
 // T4's pack rows: each Tiered pack enters the candidate inventory with
 // `live` = its laid-out payload, so AP16 item 7 lists it.
-pub fn emitted_blob_packs(cut_stage: TieredCutStage) -> Result[Map[u64, pages.PagePack], types.Failure] {
+pub fn emitted_blob_packs(cut_stage: TieredCutStage) -> Result[Map[u64, pages.PagePack],
+    types.Failure] {
     let mut blob_packs: Map[u64, pages.PagePack] = map.new()
     for written in cut_stage.packs {
         if written.pack.class == 4 {
@@ -165,15 +175,18 @@ pub fn emitted_blob_packs(cut_stage: TieredCutStage) -> Result[Map[u64, pages.Pa
     Ok(take blob_packs)
 }
 
-pub fn list_tiered_cut(mut known: manifest.PageLocations, cut_stage: TieredCutStage) -> Result[(), types.Failure] {
+pub fn list_tiered_cut(mut known: manifest.PageLocations, cut_stage: TieredCutStage) -> Result[(),
+    types.Failure] {
     for written in cut_stage.packs {
-        types.capacity(manifest.disk_index_put(mut known.packs, written.seq, written.pack, manifest.pack_edge_charge))?
+        types.capacity(manifest.disk_index_put(mut known.packs, written.seq, written.pack,
+            manifest.pack_edge_charge))?
     }
     Ok(())
 }
 
 // Step 3 for classes 4 and 3, ahead of AP16's classes 1, 0 and 2.
-pub fn write_tiered_cut(d: Dir, cut_stage: TieredCutStage, mut buffers: manifest.PackBuffers) -> Result[(), types.Failure] waits {
+pub fn write_tiered_cut(d: Dir, cut_stage: TieredCutStage, mut buffers: manifest.PackBuffers) ->
+    Result[(), types.Failure] waits {
     for written in cut_stage.packs {
         string.truncate(mut buffers.destination, 0)
         string.push(mut buffers.destination, "p-")
@@ -191,7 +204,8 @@ pub fn write_tiered_cut(d: Dir, cut_stage: TieredCutStage, mut buffers: manifest
 // Holders that share a root by stamp count it once. The figure is exact for
 // one holder; across holders whose distinct roots share subtrees it is an
 // upper bound, which replay already treats as conservative (§13.1).
-fn tiered_map_account(root: Arc[std.page.Page], mut seen: Map[u64, ()], mut total: u64) -> Result[(), types.Failure] {
+fn tiered_map_account(root: Arc[std.page.Page], mut seen: Map[u64, ()], mut total: u64) -> Result[
+    (), types.Failure] {
     let image = std.page.image_of(root)
     for slot in 0u64 .. std.page.count(image) {
         if std.page.level(image) != 0 {
@@ -239,7 +253,8 @@ pub fn take_sealed(mut sealed: List[pages.Roots], mut at: u64) -> pages.PageTree
     take tree
 }
 
-pub fn direct_cut_stamps(journal: manifest.DirectPacks, pending: TieredCutFrames, queue: manifest.CutQueue) -> Result[Map[u64, ()], types.Failure] {
+pub fn direct_cut_stamps(journal: manifest.DirectPacks, pending: TieredCutFrames,
+    queue: manifest.CutQueue) -> Result[Map[u64, ()], types.Failure] {
     let mut reached: Map[u64, ()] = map.new()
     if std.omap.len(journal.stamps.values) == 0 {
         return Ok(take reached)

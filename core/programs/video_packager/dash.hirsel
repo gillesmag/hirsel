@@ -51,7 +51,8 @@ fn push_representation(mut out: String, r: Rendition) -> Result[(), Error] {
     string.push_u64(mut out, first.start)
     string.push(mut out, "\" startNumber=\"")
     string.push_u64(mut out, int.widen(first.number))
-    string.push(mut out, "\" initialization=\"r$RepresentationID$/init.mp4\" media=\"r$RepresentationID$/$Number$.m4s\">\n          <SegmentTimeline>\n")
+    string.push(mut out,
+        "\" initialization=\"r$RepresentationID$/init.mp4\" media=\"r$RepresentationID$/$Number$.m4s\">\n          <SegmentTimeline>\n")
     for s in r.segments {
         string.push(mut out, "            <S")
         if s.number == first.number {
@@ -63,7 +64,8 @@ fn push_representation(mut out: String, r: Rendition) -> Result[(), Error] {
         string.push_u64(mut out, s.end - s.start)
         string.push(mut out, "\"/>\n")
     }
-    string.push(mut out, "          </SegmentTimeline>\n        </SegmentTemplate>\n      </Representation>\n")
+    string.push(mut out,
+        "          </SegmentTimeline>\n        </SegmentTemplate>\n      </Representation>\n")
     Ok(())
 }
 
@@ -73,9 +75,11 @@ fn push_adaptation(mut out: String, ladder: List[Rendition], is_video: bool) -> 
         if video(r) == is_video {
             if !opened {
                 if is_video {
-                    string.push(mut out, "    <AdaptationSet contentType=\"video\" mimeType=\"video/mp4\" segmentAlignment=\"true\" startWithSAP=\"1\">\n")
+                    string.push(mut out,
+                        "    <AdaptationSet contentType=\"video\" mimeType=\"video/mp4\" segmentAlignment=\"true\" startWithSAP=\"1\">\n")
                 } else {
-                    string.push(mut out, "    <AdaptationSet contentType=\"audio\" mimeType=\"audio/mp4\">\n")
+                    string.push(mut out,
+                        "    <AdaptationSet contentType=\"audio\" mimeType=\"audio/mp4\">\n")
                 }
                 opened = true
             }
@@ -100,7 +104,8 @@ fn mpd(ladder: List[Rendition]) -> Result[String, Error] {
             max_scale = scale
         }
     }
-    let mut out = string.from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" profiles=\"urn:mpeg:dash:profile:isoff-live:2011\" type=\"static\" minBufferTime=\"PT1S\" mediaPresentationDuration=\"PT")
+    let mut out = string.from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" profiles=\"urn:mpeg:dash:profile:isoff-live:2011\" type=\"static\" minBufferTime=\"PT1S\" mediaPresentationDuration=\"PT")
     push_seconds(mut out, max_ticks, max_scale)
     string.push(mut out, "S\">\n  <Period start=\"PT0S\">\n")
     push_adaptation(mut out, ladder, true)?

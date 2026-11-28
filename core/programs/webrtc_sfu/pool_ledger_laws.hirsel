@@ -16,7 +16,8 @@ fn total_live(t: PoolSig) -> u32 {
     signal.ledger_live(l, 0) + signal.ledger_live(l, 1)
 }
 
-fn refused_why(reports: List[signal.PoolReport], name: signal.RoomName) -> Option[signal.PoolRefusal] {
+fn refused_why(reports: List[signal.PoolReport], name: signal.RoomName) -> Option[
+    signal.PoolRefusal] {
     for r in reports {
         if let Refused(name: n, why: why) = r {
             if n == name {
@@ -28,7 +29,9 @@ fn refused_why(reports: List[signal.PoolReport], name: signal.RoomName) -> Optio
 }
 
 fn ledger_run(net: Net, clock: Clock) waits {
-    let session = peer.PeerLimits(sections: 8, down_tracks: 4, rtx_bytes: 1048576, pacer_packets: 64, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR)
+    let session = peer.PeerLimits(sections: 8, down_tracks: 4, rtx_bytes: 1048576,
+        pacer_packets: 64, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT,
+        repair_profile: peer.DEFAULT_REPAIR)
     let limits = revoke_limits()
     let cost = signal.room_cost(limits, session)
     // Unit 0 holds each room's replicated state, adapter and client; unit 1 its
@@ -41,10 +44,15 @@ fn ledger_run(net: Net, clock: Clock) waits {
     list.push(mut free, 3 * on0 + spare)
     list.push(mut free, 3 * on1 + spare)
     let fixture = hall(net, clock, 34500)
-    let mut t = PoolSig(h: take fixture, p: signal.rooms(4, signal.ledger(take free, 2, session)), stalled: None, answered: list.new(), pubs: list.new(), offers: list.new(), refused: list.new(), fenced: list.new(), refused_out: 0)
-    let a = option.unwrap(signal.open_room(mut t.p, mut t.h.w.u0, signal.room_name(b"a"), limits, echo_embed()))
-    let _ = option.unwrap(signal.open_room(mut t.p, mut t.h.w.u0, signal.room_name(b"b"), limits, echo_embed()))
-    let _ = option.unwrap(signal.open_room(mut t.p, mut t.h.w.u0, signal.room_name(b"c"), limits, echo_embed()))
+    let mut t = PoolSig(h: take fixture, p: signal.rooms(4, signal.ledger(take free, 2, session)),
+        stalled: None, answered: list.new(), pubs: list.new(), offers: list.new(),
+        refused: list.new(), fenced: list.new(), refused_out: 0)
+    let a = option.unwrap(signal.open_room(mut t.p, mut t.h.w.u0, signal.room_name(b"a"), limits,
+        echo_embed()))
+    let _ = option.unwrap(signal.open_room(mut t.p, mut t.h.w.u0, signal.room_name(b"b"), limits,
+        echo_embed()))
+    let _ = option.unwrap(signal.open_room(mut t.p, mut t.h.w.u0, signal.room_name(b"c"), limits,
+        echo_embed()))
     if both_free(t) != (spare, spare) {
         fail("three rooms did not reserve their shares on every unit")
     }
@@ -53,7 +61,8 @@ fn ledger_run(net: Net, clock: Clock) waits {
     if signal.open_room(mut t.p, mut t.h.w.u0, d, limits, echo_embed()) != None {
         fail("a fourth room opened in a pool sized for three")
     }
-    let Some(Bytes(unit: 0, need: need, free: had)) = refused_why(signal.take_reports(mut t.p), d) else {
+    let Some(Bytes(unit: 0, need: need, free: had)) = refused_why(signal.take_reports(mut t.p),
+        d) else {
         fail("the fourth room was not refused Bytes on unit 0")
     }
     if need != on0 + cost.per_session || had != spare || both_free(t) != (spare, spare) {
@@ -121,7 +130,8 @@ fn ledger_run(net: Net, clock: Clock) waits {
     for _ in 0u64 .. 32 {
         pool_tick(mut t)
     }
-    if list.len(signal.open_rooms(t.p)) != 2 || both_free(t) != (on0 + spare, on1 + spare) || total_live(t) != 0 {
+    if list.len(signal.open_rooms(t.p)) != 2 || both_free(t) != (on0 + spare, on1 + spare) ||
+        total_live(t) != 0 {
         fail("a closed room's reservations were not all refunded")
     }
     if signal.open_room(mut t.p, mut t.h.w.u0, d, limits, echo_embed()) == None {
@@ -137,7 +147,8 @@ fn virtual_ledger() {
         fail("virtual door did not respect the 64-door bound")
     }
     let limits = revoke_limits()
-    let session = peer.PeerLimits(sections: 4, down_tracks: 8, rtx_bytes: 65536, pacer_packets: 64, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR)
+    let session = peer.PeerLimits(sections: 4, down_tracks: 8, rtx_bytes: 65536, pacer_packets: 64,
+        start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR)
     let cost = signal.room_cost(limits, session)
     let control = cost.replicated + cost.control + cost.per_session
     let mut budgets: List[u64] = list.new()
@@ -197,7 +208,8 @@ fn virtual_ledger() {
     result.unwrap(signal.ledger_cascade(mut ledger2, vc, projection + casc))
     let rboth: peer.RoomId = RoomId(203)
     result.unwrap(signal.reserve_room(mut ledger2, rboth, limits))
-    if signal.primary_of(ledger2, rboth) != Some(0) || signal.ledger_free(ledger2, 62) != bridge || signal.ledger_free(ledger2, 63) != casc {
+    if signal.primary_of(ledger2, rboth) != Some(0) || signal.ledger_free(ledger2, 62) != bridge ||
+        signal.ledger_free(ledger2, 63) != casc {
         fail("two-virtual-door room share did not charge projection on both 62 and 63")
     }
     result.unwrap(signal.reserve_bridge(mut ledger2, rboth, bridge))
@@ -213,7 +225,8 @@ fn virtual_ledger() {
         fail("release_cascade did not refund cascade virtual door")
     }
     // Over-budget cascade refusal names the cascade virtual door (63).
-    let Error(Bytes(unit: 63, need: _, free: _)) = signal.reserve_cascade(mut ledger2, rboth, 2, casc + 1) else {
+    let Error(Bytes(unit: 63, need: _, free: _)) = signal.reserve_cascade(mut ledger2, rboth, 2,
+        casc + 1) else {
         fail("over-budget cascade reserve did not refuse Bytes on unit 63")
     }
     // Without a cascade virtual door, reserve_cascade refuses Limits(NoParticipant).

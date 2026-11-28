@@ -63,7 +63,9 @@ pub opaque type Relay {
 }
 
 pub fn relay(limits: RelayLimits) -> Relay {
-    Relay(limits: limits, cache: new_cache(limits), sessions: list.new(), next_session: 1, links: map.new(), pending: list.new(), tracks: list.new(), shared_forwards: 0, upstream_opened: 0)
+    Relay(limits: limits, cache: new_cache(limits), sessions: list.new(), next_session: 1,
+        links: map.new(), pending: list.new(), tracks: list.new(), shared_forwards: 0,
+        upstream_opened: 0)
 }
 
 /// Add a session to the relay under its authorized `scope` (MOQ-1).
@@ -77,7 +79,8 @@ pub fn relay_add(mut r: Relay, take s: Session, take scope: Scope) -> u32 {
     r.next_session += 1
     let is_pub = s.role == Subscriber
     map.insert(mut r.links, s.link, list.len(r.sessions))
-    list.push(mut r.sessions, RelaySession(id: id, scope: take scope, sess: take s, is_publisher: is_pub, alive: true))
+    list.push(mut r.sessions, RelaySession(id: id, scope: take scope, sess: take s,
+        is_publisher: is_pub, alive: true))
     id
 }
 
@@ -90,7 +93,8 @@ pub fn relay_mark_publisher[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid: u
     r.sessions[si].is_publisher = true
     let sc: Scope = clone(r.sessions[si].scope)
     for ti in 0u64 .. list.len(r.tracks) {
-        if r.tracks[ti].scope == sc && !r.tracks[ti].malformed && list.len(r.tracks[ti].downstream) > 0 {
+        if r.tracks[ti].scope == sc && !r.tracks[ti].malformed && list.len(
+            r.tracks[ti].downstream) > 0 {
             ensure_upstream_for_pub(mut r, mut io, now, ti, sid)
         }
     }
@@ -162,7 +166,8 @@ pub fn relay_timed_out_subgroups(r: Relay) -> u64 {
     n
 }
 
-pub fn relay_group_publisher(r: Relay, scope: Scope, tr: codec.TrackName, group: u64) -> Option[u32] {
+pub fn relay_group_publisher(r: Relay, scope: Scope, tr: codec.TrackName, group: u64) -> Option[
+    u32] {
     let Some(ti) = rtrack_index(r, scope, tr) else {
         return None
     }
@@ -196,19 +201,23 @@ fn ensure_rtrack(mut r: Relay, take scope: Scope, take tr: codec.TrackName) -> u
     if let Some(i) = rtrack_index(r, scope, tr) {
         return i
     }
-    list.push(mut r.tracks, RelayTrack(scope: take scope, track: take tr, downstream: list.new(), upstream: list.new(), group_owners: list.new(), primary_pub: None, malformed: false))
+    list.push(mut r.tracks, RelayTrack(scope: take scope, track: take tr, downstream: list.new(),
+        upstream: list.new(), group_owners: list.new(), primary_pub: None, malformed: false))
     list.len(r.tracks) - 1
 }
 
 /// Deliver each addressed event to its session and run MOQ-6 relay logic.
-pub fn relay_receive[D](mut r: Relay, mut io: LinkIo[D], now: u64, events: List[AddressedEvent], mut out: List[RelayEvent]) {
+pub fn relay_receive[D](mut r: Relay, mut io: LinkIo[D], now: u64, events: List[AddressedEvent],
+    mut out: List[RelayEvent]) {
     // Ensure any newly added publisher session gets upstream subscriptions for active tracks.
     for si in 0u64 .. list.len(r.sessions) {
-        if r.sessions[si].alive && r.sessions[si].is_publisher && is_established(r.sessions[si].sess) {
+        if r.sessions[si].alive && r.sessions[si].is_publisher && is_established(
+            r.sessions[si].sess) {
             let sid = r.sessions[si].id
             let sc: Scope = clone(r.sessions[si].scope)
             for ti in 0u64 .. list.len(r.tracks) {
-                if r.tracks[ti].scope == sc && !r.tracks[ti].malformed && list.len(r.tracks[ti].downstream) > 0 {
+                if r.tracks[ti].scope == sc && !r.tracks[ti].malformed && list.len(
+                    r.tracks[ti].downstream) > 0 {
                     ensure_upstream_for_pub(mut r, mut io, now, ti, sid)
                 }
             }
@@ -252,20 +261,30 @@ pub fn relay_poll[D](mut r: Relay, mut io: LinkIo[D], now: u64) -> Option[u64] {
     next
 }
 
-fn handle_relay_session_event[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid: u32, take scope: Scope, take ev: Event, mut out: List[RelayEvent]) {
+fn handle_relay_session_event[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid: u32,
+    take scope: Scope, take ev: Event, mut out: List[RelayEvent]) {
     match take ev {
         Subscribe(id: id, track: tr, filter: filter, priority: prio, token: tok) => {
             // MOQ-6: authorization first — no cache lookup or upstream request before relay_authorize!
-            list.push(mut r.pending, PendingAuth(session: sid, id: id, scope: clone(scope), kind: AuthSubscribe, track: clone(tr), filter: filter, from: codec.Location(group: 0, object: 0), to: codec.Location(group: 0, object: 0), priority: prio))
-            list.push(mut out, Authorize(session: sid, id: id, scope: take scope, track: tr, token: tok))
+            list.push(mut r.pending, PendingAuth(session: sid, id: id, scope: clone(scope),
+                kind: AuthSubscribe, track: clone(tr), filter: filter, from: codec.Location(
+                group: 0, object: 0), to: codec.Location(group: 0, object: 0), priority: prio))
+            list.push(mut out, Authorize(session: sid, id: id, scope: take scope, track: tr,
+                token: tok))
         },
         Fetch(id: id, track: tr, from: from, to: to, token: tok) => {
-            list.push(mut r.pending, PendingAuth(session: sid, id: id, scope: clone(scope), kind: AuthFetch, track: clone(tr), filter: NoFilter, from: from, to: to, priority: 128))
-            list.push(mut out, Authorize(session: sid, id: id, scope: take scope, track: tr, token: tok))
+            list.push(mut r.pending, PendingAuth(session: sid, id: id, scope: clone(scope),
+                kind: AuthFetch, track: clone(tr), filter: NoFilter, from: from, to: to,
+                priority: 128))
+            list.push(mut out, Authorize(session: sid, id: id, scope: take scope, track: tr,
+                token: tok))
         },
         Publish(id: id, track: tr, token: tok) => {
-            list.push(mut r.pending, PendingAuth(session: sid, id: id, scope: clone(scope), kind: AuthPublish, track: clone(tr), filter: NoFilter, from: codec.Location(group: 0, object: 0), to: codec.Location(group: 0, object: 0), priority: 128))
-            list.push(mut out, Authorize(session: sid, id: id, scope: take scope, track: tr, token: tok))
+            list.push(mut r.pending, PendingAuth(session: sid, id: id, scope: clone(scope),
+                kind: AuthPublish, track: clone(tr), filter: NoFilter, from: codec.Location(
+                group: 0, object: 0), to: codec.Location(group: 0, object: 0), priority: 128))
+            list.push(mut out, Authorize(session: sid, id: id, scope: take scope, track: tr,
+                token: tok))
         },
         Received(take obj) => {
             on_relay_object(mut r, mut io, now, sid, take scope, take obj, mut out)
@@ -283,7 +302,8 @@ fn handle_relay_session_event[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid:
     }
 }
 
-pub fn relay_authorize[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid_in: u32, id: RequestId, ok: Result[(), u64]) {
+pub fn relay_authorize[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid_in: u32, id: RequestId,
+    ok: Result[(), u64]) {
     let mut pidx: Option[u64] = None
     for i in 0u64 .. list.len(r.pending) {
         if r.pending[i].session == sid_in && r.pending[i].id == id {
@@ -294,7 +314,8 @@ pub fn relay_authorize[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid_in: u32
     let Some(pi) = pidx else {
         return
     }
-    let PendingAuth(session: sid, id: req_id, scope: take sc, kind: kind, track: take tr, filter: _, from: from, to: to, priority: _) = list.remove(mut r.pending, pi)
+    let PendingAuth(session: sid, id: req_id, scope: take sc, kind: kind, track: take tr, filter: _,
+        from: from, to: to, priority: _) = list.remove(mut r.pending, pi)
     let Some(si) = rsess_index(r, sid) else {
         return
     }
@@ -323,7 +344,8 @@ pub fn relay_authorize[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid_in: u32
                     let cti_opt = cache_track_index(r.cache, clone(sc), clone(tr))
                     if let Some(cti) = cti_opt {
                         if r.cache.tracks[cti].malformed {
-                            accept(mut r.sessions[si].sess, mut io, req_id, Error(REQ_MALFORMED_TRACK))
+                            accept(mut r.sessions[si].sess, mut io, req_id, Error(
+                                REQ_MALFORMED_TRACK))
                             return
                         }
                     }
@@ -383,7 +405,8 @@ fn ensure_upstream_for_pub[D](mut r: Relay, mut io: LinkIo[D], now: u64, ti: u64
     }
 }
 
-fn on_relay_subgroup_fin[D](mut r: Relay, mut io: LinkIo[D], now: u64, pub_sess: u32, take scope: Scope, take tr: codec.TrackName, group: u64, sg: u64) {
+fn on_relay_subgroup_fin[D](mut r: Relay, mut io: LinkIo[D], now: u64, pub_sess: u32,
+    take scope: Scope, take tr: codec.TrackName, group: u64, sg: u64) {
     let Some(ti) = rtrack_index(r, scope, tr) else {
         return
     }
@@ -402,7 +425,8 @@ fn on_relay_subgroup_fin[D](mut r: Relay, mut io: LinkIo[D], now: u64, pub_sess:
     }
 }
 
-fn on_relay_object[D](mut r: Relay, mut io: LinkIo[D], now: u64, pub_sess: u32, take scope: Scope, take obj: Object, mut out: List[RelayEvent]) {
+fn on_relay_object[D](mut r: Relay, mut io: LinkIo[D], now: u64, pub_sess: u32, take scope: Scope,
+    take obj: Object, mut out: List[RelayEvent]) {
     let tr: codec.TrackName = clone(obj.track)
     let ti = ensure_rtrack(mut r, clone(scope), clone(tr))
     if r.tracks[ti].malformed {
@@ -444,7 +468,8 @@ fn on_relay_object[D](mut r: Relay, mut io: LinkIo[D], now: u64, pub_sess: u32, 
             if list.len(r.tracks[ti].group_owners) >= 256 {
                 let _ = list.remove(mut r.tracks[ti].group_owners, 0)
             }
-            list.push(mut r.tracks[ti].group_owners, GroupOwner(group: obj.group, pub_session: pub_sess))
+            list.push(mut r.tracks[ti].group_owners, GroupOwner(group: obj.group,
+                pub_session: pub_sess))
             r.tracks[ti].primary_pub = Some(pub_sess)
         },
     }
@@ -472,7 +497,8 @@ fn on_relay_object[D](mut r: Relay, mut io: LinkIo[D], now: u64, pub_sess: u32, 
     }
 }
 
-fn terminate_malformed_track[D](mut r: Relay, mut io: LinkIo[D], take scope: Scope, take tr: codec.TrackName) {
+fn terminate_malformed_track[D](mut r: Relay, mut io: LinkIo[D], take scope: Scope,
+    take tr: codec.TrackName) {
     let cti = ensure_cache_track(mut r.cache, clone(scope), clone(tr))
     r.cache.tracks[cti].malformed = true
     let Some(ti) = rtrack_index(r, scope, tr) else {
@@ -526,7 +552,8 @@ fn on_relay_done[D](mut r: Relay, mut io: LinkIo[D], sid: u32, id: RequestId) {
         // Also remove from upstream list if an upstream publisher ended its side.
         let mut k = 0u64
         while k < list.len(r.tracks[ti].upstream) {
-            if r.tracks[ti].upstream[k].pub_session == sid && r.tracks[ti].upstream[k].req_id == id {
+            if r.tracks[ti].upstream[k].pub_session == sid && r.tracks[ti].upstream[k].req_id ==
+                id {
                 let _ = list.remove(mut r.tracks[ti].upstream, k)
             } else {
                 k += 1
@@ -547,7 +574,8 @@ fn cancel_track_upstreams[D](mut r: Relay, mut io: LinkIo[D], ti: u64) {
     }
 }
 
-fn on_relay_session_closed[D](mut r: Relay, mut io: LinkIo[D], sid: u32, code: u64, mut out: List[RelayEvent]) {
+fn on_relay_session_closed[D](mut r: Relay, mut io: LinkIo[D], sid: u32, code: u64, mut out: List[
+    RelayEvent]) {
     if let Some(si) = rsess_index(r, sid) {
         let _ = map.remove(mut r.links, r.sessions[si].sess.link)
         r.sessions[si].alive = false

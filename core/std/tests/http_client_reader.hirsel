@@ -1,6 +1,7 @@
 // http_client's response reader: fragment boundaries, framing refusals and the
 // head bound, with no socket.
-fn response_split(wire: Bytes, split: u64, head_only: bool, expected_status: u16, expected_body: String, next: bool) -> bool {
+fn response_split(wire: Bytes, split: u64, head_only: bool, expected_status: u16,
+    expected_body: String, next: bool) -> bool {
     let mut r = result.unwrap(http_client.reader())
     let mut body: Bytes = list.with_capacity(64)
     let mut piece: Bytes = list.with_capacity(2)
@@ -41,12 +42,14 @@ fn response_split(wire: Bytes, split: u64, head_only: bool, expected_status: u16
         let Some((name, value)) = http_client.field_at(response, 0) else {
             return false
         }
-        if http_client.status(response) != expected_status || name != string.as_bytes("X-Test") || value != string.as_bytes("yes") || body != string.as_bytes(expected_body) {
+        if http_client.status(response) != expected_status || name != string.as_bytes("X-Test") ||
+            value != string.as_bytes("yes") || body != string.as_bytes(expected_body) {
             return false
         }
     }
     if next {
-        return result.unwrap(http_client.parse_head(mut r, false, 0)) && http_client.status(http_client.response_head(r)) == 202
+        return result.unwrap(http_client.parse_head(mut r, false, 0)) && http_client.status(
+            http_client.response_head(r)) == 202
     }
     true
 }
@@ -78,19 +81,24 @@ fn invalid_response(wire: Bytes, over_head: bool) -> bool {
 // expect: run http_client_response_fragments() = true
 fn http_client_response_fragments() -> bool {
     let rows: Inline[(String, u16, String, bool, bool), 7] =[
-        ("HTTP/1.1 200 OK\r\nX-Test: yes\r\nTransfer-Encoding: chunked\r\n\r\n2;tag=\"a;b\"\r\nhi\r\n3\r\nbye\r\n0\r\nX-Trailer: end\r\n\r\n", 200, "hibye", false, true),
-        ("HTTP/1.1 200 OK\r\nX-Test: yes\r\nContent-Length: 5\r\n\r\nhello", 200, "hello", false, true),
+        ("HTTP/1.1 200 OK\r\nX-Test: yes\r\nTransfer-Encoding: chunked\r\n\r\n2;tag=\"a;b\"\r\nhi\r\n3\r\nbye\r\n0\r\nX-Trailer: end\r\n\r\n",
+            200, "hibye", false, true),
+        ("HTTP/1.1 200 OK\r\nX-Test: yes\r\nContent-Length: 5\r\n\r\nhello", 200, "hello", false,
+            true),
         ("HTTP/1.0 200 OK\r\nX-Test: yes\r\n\r\nhello", 200, "hello", false, false),
         ("HTTP/1.1 200 OK\r\nX-Test: yes\r\nContent-Length: 100\r\n\r\n", 200, "", true, true),
         ("HTTP/1.1 204 No Content\r\nX-Test: yes\r\n\r\n", 204, "", false, true),
-        ("HTTP/1.1 304 Not Modified\r\nX-Test: yes\r\nContent-Length: 100\r\n\r\n", 304, "", false, true),
-        ("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nX-Test: yes\r\nContent-Length: 3\r\n\r\nyes", 200, "yes", false, true),
+        ("HTTP/1.1 304 Not Modified\r\nX-Test: yes\r\nContent-Length: 100\r\n\r\n", 304, "", false,
+            true),
+        ("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nX-Test: yes\r\nContent-Length: 3\r\n\r\nyes",
+            200, "yes", false, true),
     ]
     for (response, status, body, head_only, next) in rows {
         let mut wire: Bytes = list.with_capacity(512)
         list.append(mut wire, string.as_bytes(response))
         if next {
-            list.append(mut wire, string.as_bytes("HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n"))
+            list.append(mut wire, string.as_bytes(
+                "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n"))
         }
         for i in 0u64 .. list.len(wire) + 1 {
             if !response_split(wire, i, head_only, status, body, next) {
@@ -99,13 +107,16 @@ fn http_client_response_fragments() -> bool {
         }
     }
     // RFC 9112 §6.3 rejects ambiguous framing. §7.1 warns against overflow.
-    let both = string.as_bytes("HTTP/1.1 200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n")
-    let overflow = string.as_bytes("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10000000000000000\r\n")
+    let both = string.as_bytes(
+        "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n")
+    let overflow = string.as_bytes(
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10000000000000000\r\n")
     let mut long: Bytes = list.with_capacity(32768)
     list.append(mut long, string.as_bytes("HTTP/1.1 200 OK\r\nX: "))
     let room = 32768 - list.len(long)
     list.fill(mut long, room, b'a')
-    invalid_response(both, false) && invalid_response(overflow, false) && invalid_response(long, true) && large_cookie_response()
+    invalid_response(both, false) && invalid_response(overflow, false) && invalid_response(long,
+        true) && large_cookie_response()
 }
 
 // HTTP-3 head bound: a response carrying a 20 KiB Set-Cookie fits the reader's
@@ -137,7 +148,8 @@ fn metered_response(raw: Bytes, width: u64) -> bool {
         at = end
     }
     let h = http_client.response_head(r)
-    http_client.status(h) == 204 && http_client.reason(h) == string.as_bytes("No Content") && http_client.field_count(h) == 1
+    http_client.status(h) == 204 && http_client.reason(h) == string.as_bytes("No Content") &&
+        http_client.field_count(h) == 1
 }
 
 fn response_example() -> Bytes {
@@ -174,7 +186,8 @@ fn response_reader_sibling() -> bool {
         http_client.reader()
     }))
     let prefix = string.as_bytes("HTTP/1.1 204 No ")
-    if http_client.feed(mut first, prefix) != list.len(prefix) || result.unwrap(http_client.parse_head(mut first, false, 0)) {
+    if http_client.feed(mut first, prefix) != list.len(prefix) || result.unwrap(
+        http_client.parse_head(mut first, false, 0)) {
         return false
     }
     let other = isolate(fn() -> Result[bool, Capacity] {
@@ -196,7 +209,9 @@ fn response_reader_sibling() -> bool {
     }
     let remaining = string.as_bytes("Content\r\n\r\n")
     let finished = bound bytes 0 {
-        http_client.feed(mut first, remaining) == list.len(remaining) && result.unwrap(http_client.parse_head(mut first, false, 0))
+        http_client.feed(mut first, remaining) == list.len(remaining) && result.unwrap(
+            http_client.parse_head(mut first, false, 0))
     }
-    refused && result.unwrap(finished) && http_client.status(http_client.response_head(first)) == 204
+    refused && result.unwrap(finished) && http_client.status(http_client.response_head(first)) ==
+        204
 }

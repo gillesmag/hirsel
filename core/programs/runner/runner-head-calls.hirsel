@@ -16,7 +16,8 @@ fn parked_stream[G: send, H: shareable + inert + send](hd: Head[G, H], stream: B
 
 // STORE-SPEC §13.3a: poll the store's parked calls and resume each ready one in the order
 // returned. A parked request past its deadline is cancelled and answered Refused(Deadline).
-fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain: Option[HeadDrain]) -> Result[bool, store.Error] waits {
+fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain: Option[
+    HeadDrain]) -> Result[bool, store.Error] waits {
     if list.len(hd.parked) == 0u64 {
         return Ok(false)
     }
@@ -25,7 +26,8 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
         let mut i = 0u64
         while i < list.len(hd.parked) {
             if now >= hd.parked[i].req.deadline {
-                let ParkedCall(req: take q, served: take parked_call) = list.remove(mut hd.parked, i)
+                let ParkedCall(req: take q, served: take parked_call) = list.remove(mut hd.parked,
+                    i)
                 let _ = store.cancel_parked(mut hd.db, take parked_call)
                 refuse_admitted(mut hd, take q, Deadline)?
             } else {
@@ -47,7 +49,8 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
         }
         let ParkedCall(req: take q, served: take parked_call) = list.remove(mut hd.parked, i)
         let ran = match registered_adapter(hd.r, q.key) {
-            Some(Transact(_, _, _, _, go)) => (go.resume)(mut hd.db, take parked_call, hd.h, q.caller, q.arg),
+            Some(Transact(_, _, _, _, go)) => (go.resume)(mut hd.db, take parked_call, hd.h,
+                q.caller, q.arg),
             _ => fail("runner: a parked call's entry is registered"),
         }
         settle_served(mut hd, take q, take ran)?
@@ -56,23 +59,27 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
     Ok(resumed)
 }
 
-fn execute[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incoming: Request, take complete: store.Completion) -> Result[(), store.Error] waits {
+fn execute[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incoming: Request,
+    take complete: store.Completion) -> Result[(), store.Error] waits {
     let mut q = take incoming
     let tried = run_effect(mut hd.db, hd.replay_identity, hd.r, hd.h, mut q, take complete)
     let ran = match take tried {
         Ok(Served(take result)) => take result,
-        Ok(Unregistered(take pending_run)) => return reply_only(mut hd, take q, take pending_run, Failed(Gone)),
+        Ok(Unregistered(take pending_run)) => return reply_only(mut hd, take q, take pending_run,
+            Failed(Gone)),
         Error(Full(_)) => return refuse_admitted(mut hd, take q, Overloaded),
         Error(take problem) => return Error(take problem),
     }
     settle_served(mut hd, take q, take ran)
 }
 
-fn settle_served[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request, take ran: Result[store.Served, store.ServeError]) -> Result[(), store.Error] waits {
+fn settle_served[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
+    take ran: Result[store.Served, store.ServeError]) -> Result[(), store.Error] waits {
     match take ran {
         Ok(Committed(take receipt)) => answered(mut hd, take q, take receipt),
         Ok(Kept(take receipt)) => answered(mut hd, take q, take receipt),
-        Ok(Failed(take pending_run, stop)) => reply_only(mut hd, take q, take pending_run, failed_stop(stop)?),
+        Ok(Failed(take pending_run, stop)) => reply_only(mut hd, take q, take pending_run,
+            failed_stop(stop)?),
         Ok(NoRoom(_, _)) => refuse_admitted(mut hd, take q, Overloaded),
         Ok(Parked(take parked_call)) => {
             list.push(mut hd.parked, ParkedCall(req: take q, served: take parked_call))
@@ -84,7 +91,8 @@ fn settle_served[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
     }
 }
 
-fn answered[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request, take receipt: store.Receipt) -> Result[(), store.Error] {
+fn answered[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
+    take receipt: store.Receipt) -> Result[(), store.Error] {
     let version = store.main_commit_version(hd.db)
     let store.Receipt(ticket: ticket, reply: take raw) = take receipt
     worker(mut hd, take q, EncodedOutcome(take raw), ticket, version)
@@ -104,13 +112,16 @@ fn held_stream(busy: Map[Bytes, Worker], waiting: List[Waiting], pending: store.
     false
 }
 
-fn admit_head_stream(mut db: store.Db, busy: Map[Bytes, Worker], waiting: List[Waiting], name: store.StreamKey, p: u64, digest: store.RequestDigest) -> Result[store.Admission, store.Error] waits {
+fn admit_head_stream(mut db: store.Db, busy: Map[Bytes, Worker], waiting: List[Waiting],
+    name: store.StreamKey, p: u64, digest: store.RequestDigest) -> Result[store.Admission,
+    store.Error] waits {
     store.admit_while(mut db, name, p, digest, fn(candidate: store.StreamKey) -> bool {
         held_stream(busy, waiting, candidate)
     })
 }
 
-fn sweep_head_streams(mut db: store.Db, busy: Map[Bytes, Worker], waiting: List[Waiting]) -> Result[(), store.Error] waits {
+fn sweep_head_streams(mut db: store.Db, busy: Map[Bytes, Worker], waiting: List[Waiting]) -> Result[
+    (), store.Error] waits {
     store.sweep_streams(mut db, fn(candidate: store.StreamKey) -> bool {
         held_stream(busy, waiting, candidate)
     })
@@ -120,7 +131,8 @@ fn sweep_head_streams(mut db: store.Db, busy: Map[Bytes, Worker], waiting: List[
 // ran these bytes (AH2), and at latest another digest is not this request (AH1): both are
 // answered commitless (V3), Refused(HistoryUnavailable) or Refused(RequestMismatch), and
 // neither marks the stream.
-fn begin[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request) -> Result[(), store.Error] waits {
+fn begin[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request) -> Result[(),
+    store.Error] waits {
     if !none(q.claim) {
         return begin_keyed_request(mut hd, take q)
     }
@@ -145,19 +157,22 @@ fn begin[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Reque
     }
 }
 
-fn refuse_admitted[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request, take reason: Refusal) -> Result[(), store.Error] waits {
+fn refuse_admitted[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
+    take reason: Refusal) -> Result[(), store.Error] waits {
     let name = store.StreamKey(caller: clone(q.caller), id: q.stream_id)
     store.release_stream_admit(mut hd.db, name, q.p)?
     commitless(mut hd, take q, Refused(take reason))
 }
 
-fn worker[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request, take o: DeliveryOutcome, t: store.Ticket, version: u64) -> Result[(), store.Error] {
+fn worker[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
+    take o: DeliveryOutcome, t: store.Ticket, version: u64) -> Result[(), store.Error] {
     let owner = latest.read(q.identity).number
     let Request(stream: take stream, p: p, digest: d, reply_to: take to, ..) = take q
     let mut waiters: List[CallWaiter] = list.new()
     list.push(mut waiters, CallWaiter(owner: owner, target: take to))
     let named: Bytes = clone(stream)
-    map.insert(mut hd.busy, take named, Worker(p: p, digest: d, version: version, outcome: take o, waiters: take waiters))
+    map.insert(mut hd.busy, take named, Worker(p: p, digest: d, version: version, outcome: take o,
+        waiters: take waiters))
     list.push(mut hd.group, take stream)
     hd.last = Some(t)
     Ok(())
@@ -165,19 +180,24 @@ fn worker[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Requ
 
 // V3: a commitless answer goes at once, in a snapshot-less Release behind every earlier
 // Release on the one FIFO to the publisher, held ones included.
-fn commitless[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request, take o: Outcome) -> Result[(), store.Error] waits {
+fn commitless[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
+    take o: Outcome) -> Result[(), store.Error] waits {
     publish_commitless(mut hd, take q, take o, false)
 }
 
-fn publish_commitless[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request, take o: Outcome, replayed: bool) -> Result[(), store.Error] waits {
+fn publish_commitless[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
+    take o: Outcome, replayed: bool) -> Result[(), store.Error] waits {
     publish_reply_with_expiry(mut hd, take q, take o, replayed, None)
 }
 
-fn publish_reply_with_expiry[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request, take o: Outcome, replayed: bool, expires: Option[u64]) -> Result[(), store.Error] waits {
+fn publish_reply_with_expiry[G: send, H: shareable + inert + send](mut hd: Head[G, H],
+    take q: Request, take o: Outcome, replayed: bool, expires: Option[u64]) -> Result[(),
+    store.Error] waits {
     let owner = latest.read(q.identity).number
     let Request(stream: take stream, p: p, reply_to: take to, ..) = take q
     let mut answers: List[CallAnswer] = list.new()
-    list.push(mut answers, call_answer_with_expiry(CallWaiter(owner: owner, target: take to), stream, p, Immediate(take o), replayed, expires))
+    list.push(mut answers, call_answer_with_expiry(CallWaiter(owner: owner, target: take to),
+        stream, p, Immediate(take o), replayed, expires))
     let release = Release(version: None, snapshot: None, answers: take answers)
     if list.len(hd.held) != 0u64 {
         list.push(mut hd.held, Loose(take release))

@@ -4,7 +4,8 @@ pub fn tiered_collections(root: Arc[std.page.Page]) -> bool {
     if std.page.level(image) == 0 {
         for slot in 0u64 .. slots {
             // AP7 puts residency immediately after the collection kind.
-            if unwrap_collection_descriptor(std.page.value_at(root, slot)).residency == ResidentTiered {
+            if unwrap_collection_descriptor(std.page.value_at(root, slot)).residency ==
+                ResidentTiered {
                 return true
             }
         }
@@ -27,7 +28,8 @@ pub fn holders_tiered(all: List[Roots]) -> bool {
     false
 }
 
-pub fn materialize_keyed_edits(mut roots: Roots, edits: List[format.KeyedEdit], private_from: u64, mut stamps: u64) -> Result[(), types.Failure] {
+pub fn materialize_keyed_edits(mut roots: Roots, edits: List[format.KeyedEdit], private_from: u64,
+    mut stamps: u64) -> Result[(), types.Failure] {
     if list.len(edits) == 0 {
         return Ok(())
     }
@@ -37,7 +39,8 @@ pub fn materialize_keyed_edits(mut roots: Roots, edits: List[format.KeyedEdit], 
     for edit in edits {
         let slot: u64 = int.widen(edit.tree)
         match edit.value {
-            Some(value) => put_page_row(mut roots.keyed[slot], edit.key, value, private_from, mut stamps)?,
+            Some(value) => put_page_row(mut roots.keyed[slot], edit.key, value, private_from,
+                mut stamps)?,
             None => {
                 let _ = remove_page_row(mut roots.keyed[slot], edit.key, private_from, mut stamps)?
             },
@@ -62,11 +65,13 @@ pub fn keyed_lookup(trees: List[PageTree], tree: u8, key: Bytes) -> Option[View[
 pub type Roots = PageRoots
 
 pub fn empty_roots() -> Roots {
-    PageRoots(collections: new_page_tree(CollectionMap, 1024), streams: new_page_tree(Unprefixed, 1024), catalog: new_page_tree(Unprefixed, 1024), keyed: list.new())
+    PageRoots(collections: new_page_tree(CollectionMap, 1024), streams: new_page_tree(Unprefixed,
+        1024), catalog: new_page_tree(Unprefixed, 1024), keyed: list.new())
 }
 
 pub fn share_roots(r: Roots) -> Roots {
-    PageRoots(collections: share_page_tree(r.collections), streams: share_page_tree(r.streams), catalog: share_page_tree(r.catalog), keyed: share_keyed_pages(r.keyed))
+    PageRoots(collections: share_page_tree(r.collections), streams: share_page_tree(r.streams),
+        catalog: share_page_tree(r.catalog), keyed: share_keyed_pages(r.keyed))
 }
 
 pub type Head {
@@ -104,12 +109,14 @@ pub type State: shareable + send {
 
 pub fn main_state(take roots: Roots, head: u64, at: u64) -> Result[State, Capacity] {
     let mut tips: List[Tip] = list.new()
-    list.push(mut tips, Tip(id: 0, name: "main", parent: 0, forked_at: 0, roots: take roots, head: head, at: at))
+    list.push(mut tips, Tip(id: 0, name: "main", parent: 0, forked_at: 0, roots: take roots,
+        head: head, at: at))
     Ok(State(tips: take tips, pins: list.new(), next_branch: 1, next_table: 1))
 }
 
 pub fn tip_of(h: Head) -> Tip {
-    Tip(id: h.id, name: string.from(h.name), parent: h.parent, forked_at: h.forked_at, roots: share_roots(h.roots), head: h.head, at: h.at)
+    Tip(id: h.id, name: string.from(h.name), parent: h.parent, forked_at: h.forked_at,
+        roots: share_roots(h.roots), head: h.head, at: h.at)
 }
 
 pub fn state_roots(s: State) -> Result[List[Roots], Capacity] {
@@ -131,7 +138,8 @@ pub fn same_name(a: String, b: String) -> bool {
     string.as_bytes(a) == string.as_bytes(b)
 }
 
-pub fn encode_fork(context: format.DiskContext, offset: u64, head: Head, watermark: u64) -> Result[Bytes, Capacity] {
+pub fn encode_fork(context: format.DiskContext, offset: u64, head: Head, watermark: u64) -> Result[
+    Bytes, Capacity] {
     let size = 26 + string.byte_len(head.name)
     let mut out: Bytes = list.with_capacity(16 + size + format.BINDING_BYTES)
     format.le(mut out, 0x0013, 2)?
@@ -184,7 +192,8 @@ pub type Pin: shareable + send {
 }
 
 pub fn share_pin(p: Pin) -> Result[Pin, Capacity] {
-    Ok(Pin(owner: p.owner, name: string.from(p.name), branch: p.branch, version: p.version, serial: p.serial, roots: share_roots(p.roots), watermark: p.watermark))
+    Ok(Pin(owner: p.owner, name: string.from(p.name), branch: p.branch, version: p.version,
+        serial: p.serial, roots: share_roots(p.roots), watermark: p.watermark))
 }
 
 pub fn inline_cell(descriptor: Bytes) -> Option[View[Bytes]] in descriptor {
@@ -237,7 +246,8 @@ pub fn needs_read_inventory(root: Arc[std.page.Page], listed: scoped fn(u64) -> 
             if desc.residency == ResidentTiered {
                 return true
             }
-            if desc.kind == BlobsCollection && reaches_chunk(option.unwrap(std.page.child(root, slot)), listed) {
+            if desc.kind == BlobsCollection && reaches_chunk(option.unwrap(std.page.child(root,
+                slot)), listed) {
                 return true
             }
         }

@@ -58,7 +58,8 @@ fn read_trex(input: Bytes, mvex: BoxHeader, id: u32) -> Result[Defaults, Error] 
                 if description != 1 {
                     return Error(Unsupported)
                 }
-                return Ok(Defaults(duration: list.word_be(input, b.body + 12), size: list.word_be(input, b.body + 16), flags: list.word_be(input, b.body + 20)))
+                return Ok(Defaults(duration: list.word_be(input, b.body + 12), size: list.word_be(
+                    input, b.body + 16), flags: list.word_be(input, b.body + 20)))
             }
         }
         at = b.next
@@ -66,7 +67,8 @@ fn read_trex(input: Bytes, mvex: BoxHeader, id: u32) -> Result[Defaults, Error] 
     Error(InvalidTrack)
 }
 
-fn read_track(input: Bytes, trak: BoxHeader, mvex: BoxHeader, receive: scoped fn(Track, Defaults, Bytes)) -> Result[(), Error] {
+fn read_track(input: Bytes, trak: BoxHeader, mvex: BoxHeader, receive: scoped fn(Track, Defaults,
+    Bytes)) -> Result[(), Error] {
     let tkhd = child_box(input, trak, 0x746b6864)?
     let id = read_versioned_id(input, tkhd)?
     let mdia = child_box(input, trak, 0x6d646961)?
@@ -94,12 +96,14 @@ fn read_track(input: Bytes, trak: BoxHeader, mvex: BoxHeader, receive: scoped fn
     }
     let entry = track_sample_entry(input, mdia)?
     let defaults = read_trex(input, mvex, id)?
-    receive(Track(id: id, timescale: timescale, media: media), defaults, list.slice(input, entry.body, entry.next))
+    receive(Track(id: id, timescale: timescale, media: media), defaults, list.slice(input,
+        entry.body, entry.next))
     Ok(())
 }
 
 // Demux the initialization metadata and loan each track's sample-entry box.
-pub fn read_init(input: Bytes, at: u64, eof: bool, receive: scoped fn(Track, Defaults, Bytes)) -> Result[u64, Error] {
+pub fn read_init(input: Bytes, at: u64, eof: bool, receive: scoped fn(Track, Defaults, Bytes)) ->
+    Result[u64, Error] {
     let limit = list.len(input)
     let first = read_box(input, at, limit, eof)?
     if first.kind != FTYP {

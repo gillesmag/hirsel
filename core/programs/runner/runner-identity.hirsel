@@ -16,7 +16,8 @@ type ReleaseIdentity: codec + send {
 fn release_exports(exported: List[Exported]) -> List[ReleaseExport] {
     let mut entries: List[ReleaseExport] = list.with_capacity(list.len(exported))
     for entry in exported {
-        list.push(mut entries, ReleaseExport(described: clone(entry.described), args_fp: entry.args_fp, result_fp: entry.result_fp, revision: clone(entry.revision)))
+        list.push(mut entries, ReleaseExport(described: clone(entry.described),
+            args_fp: entry.args_fp, result_fp: entry.result_fp, revision: clone(entry.revision)))
     }
     take entries
 }
@@ -25,11 +26,14 @@ pub fn identity_digest(description: Describe) -> Result[Bytes, RegisterError] {
     if list.len(description.revision) != 32u64 {
         return Error(Bounds)
     }
-    let mut slot_schemas: List[List[SlotSchema]] = list.with_capacity(list.len(description.exported))
+    let mut slot_schemas: List[List[SlotSchema]] = list.with_capacity(list.len(
+        description.exported))
     for export in description.exported {
         list.push(mut slot_schemas, clone(export.slots))
     }
-    let identity = ReleaseIdentity(revision: clone(description.revision), n_place: description.n_place, exported: release_exports(description.exported), bindings: clone(description.bindings), slots: take slot_schemas)
+    let identity = ReleaseIdentity(revision: clone(description.revision),
+        n_place: description.n_place, exported: release_exports(description.exported),
+        bindings: clone(description.bindings), slots: take slot_schemas)
     let codec: std.codec.Codec[ReleaseIdentity] = std.codec.of()
     let mut payload: Bytes = list.new()
     std.codec.encode(codec, identity, mut payload) ?=> |_| Bounds
@@ -81,7 +85,8 @@ pub type PlaceRead: codec + send {
 fn release_record(db: store.Db, version: u64) -> Result[Option[ReleaseRecord], store.Error] waits {
     let codec: std.codec.Codec[ReleaseRecord] = std.codec.of()
     let table = store.system_table(db, "hirsel.runner.releases", std.codec.key_u64(), codec)?
-    store.get(result.unwrap(store.reader(db, store.READER_PIN_MIN)), store.snapshot(db), table, version)
+    store.get(result.unwrap(store.reader(db, store.READER_PIN_MIN)), store.snapshot(db), table,
+        version)
 }
 
 // Call under the open store's lock. A failed capture leaves the refusal useful
@@ -115,7 +120,8 @@ fn capture_release(db: store.Db, version: u64, witness: u64) -> Result[Bytes, st
         Error(take problem) => return Error(take problem),
     }
     let (hi, lo) = store.identity_words(db)
-    let read = PlaceRead(store_hi: hi, store_lo: lo, binding: clone(current.binding), n_place: Some(current.n_place), prepared: take prepared, witness_present: present, claim: take claim)
+    let read = PlaceRead(store_hi: hi, store_lo: lo, binding: clone(current.binding), n_place: Some(
+        current.n_place), prepared: take prepared, witness_present: present, claim: take claim)
     encode_place_read(read)
 }
 
@@ -126,12 +132,14 @@ fn encode_place_read(read: PlaceRead) -> Result[Bytes, store.Error] {
     Ok(take raw)
 }
 
-pub fn follower_release(f: store.Follower, witness: u64) -> Result[(u64, Bytes), store.Error] waits {
+pub fn follower_release(f: store.Follower, witness: u64) -> Result[(u64, Bytes),
+    store.Error] waits {
     let (version, take read, _) = read_follower_release(f, witness)?
     Ok((version, encode_place_read(read)?))
 }
 
-fn follower_description(f: store.Follower, read_handle: store.Reader, captured: store.Snapshot, binding: Bytes) -> Result[(Option[Bytes], Option[u64]), store.Error] waits {
+fn follower_description(f: store.Follower, read_handle: store.Reader, captured: store.Snapshot,
+    binding: Bytes) -> Result[(Option[Bytes], Option[u64]), store.Error] waits {
     let mut declaration = store.declare_follower(f)
     let table = store.declare_activation_table(mut declaration)?
     let Some(take raw) = store.get(read_handle, captured, table, 0u8)? else {
@@ -149,7 +157,8 @@ fn follower_description(f: store.Follower, read_handle: store.Reader, captured: 
     Ok((Some(take raw), Some(decoded.n_place)))
 }
 
-fn read_follower_release(f: store.Follower, witness: u64) -> Result[(u64, PlaceRead, Option[Bytes]), store.Error] waits {
+fn read_follower_release(f: store.Follower, witness: u64) -> Result[(u64, PlaceRead, Option[Bytes]),
+    store.Error] waits {
     let current = store.follower_head(f)?
     let Some(main_branch) = store.follower_branch(f, "main") else {
         return Error(Missing("main"))
@@ -175,41 +184,54 @@ fn read_follower_release(f: store.Follower, witness: u64) -> Result[(u64, PlaceR
             None => (false, list.new()),
         }
     }
-    let (take description, n_place) = follower_description(f, read_handle, captured, current.binding)?
-    let store.HeadView(binding: take binding, claim: store.Claim(epoch, holder: take holder), origin: take origin, store: id, activation, ..) = take current
+    let (take description, n_place) = follower_description(f, read_handle, captured,
+        current.binding)?
+    let store.HeadView(binding: take binding, claim: store.Claim(epoch, holder: take holder),
+        origin: take origin, store: id, activation, ..) = take current
     let attempt: Bytes = match take origin {
         Some(store.Origin(attempt: take a, ..)) => take a,
         None => list.new(),
     }
-    let read = PlaceRead(store_hi: id.hi, store_lo: id.lo, binding: take binding, n_place, prepared: take prepared, witness_present: present, claim: Some(PlaceClaim(epoch, holder: take holder, attempt: take attempt)))
+    let read = PlaceRead(store_hi: id.hi, store_lo: id.lo, binding: take binding, n_place,
+        prepared: take prepared, witness_present: present, claim: Some(PlaceClaim(epoch,
+        holder: take holder, attempt: take attempt)))
     Ok((activation, take read, take description))
 }
 
-fn bucket_not_current(take authority: store.Authority, plan: store.FollowerPlan, tasks: Tasks, clock: Clock, expect: Option[store.StoreId], activation: u64, op_ms: u64) -> OpenError waits {
-    let read = capture_follower(take authority, plan, tasks, clock, expect, launch_env().witness, op_ms)
+fn bucket_not_current(take authority: store.Authority, plan: store.FollowerPlan, tasks: Tasks,
+    clock: Clock, expect: Option[store.StoreId], activation: u64, op_ms: u64) -> OpenError waits {
+    let read = capture_follower(take authority, plan, tasks, clock, expect, launch_env().witness,
+        op_ms)
     match take read {
-        Ok((version, take description, take report)) => NotCurrent(Active(version, take description, take report)),
+        Ok((version, take description, take report)) => NotCurrent(Active(version, take description,
+            take report)),
         Error(_) => NotCurrent(Active(activation, list.new(), list.new())),
     }
 }
 
-fn capture_follower(take authority: store.Authority, plan: store.FollowerPlan, tasks: Tasks, clock: Clock, expect: Option[store.StoreId], witness: u64, op_ms: u64) -> Result[(u64, Bytes, Bytes), store.Error] waits {
+fn capture_follower(take authority: store.Authority, plan: store.FollowerPlan, tasks: Tasks,
+    clock: Clock, expect: Option[store.StoreId], witness: u64, op_ms: u64) -> Result[(u64, Bytes,
+    Bytes), store.Error] waits {
     let budget = {
         let mut plans: List[store.FollowerPlan] = list.with_capacity(1u64)
         list.push(mut plans, clone(plan))
         option.unwrap(store.service_bytes(plans))
     }
     let service = store.follower_service(tasks, budget)?
-    let captured = capture_with_service(take authority, plan, service, clock, expect, witness, op_ms)
+    let captured = capture_with_service(take authority, plan, service, clock, expect, witness,
+        op_ms)
     store.close_follower_service(take service)?
     take captured
 }
 
-fn capture_with_service(take authority: store.Authority, plan: store.FollowerPlan, service: store.FollowerService, clock: Clock, expect: Option[store.StoreId], witness: u64, op_ms: u64) -> Result[(u64, Bytes, Bytes), store.Error] waits {
+fn capture_with_service(take authority: store.Authority, plan: store.FollowerPlan,
+    service: store.FollowerService, clock: Clock, expect: Option[store.StoreId], witness: u64,
+    op_ms: u64) -> Result[(u64, Bytes, Bytes), store.Error] waits {
     let owner = store.follower_owner(service)?
     let reserved_slot = store.follower_slot(owner, plan)?
     let mut source = store.followers()
-    let mut follower = store.follower(mut source, take reserved_slot, take authority, clock, expect)?
+    let mut follower = store.follower(mut source, take reserved_slot, take authority, clock,
+        expect)?
     let _ = store.fresh(mut follower, std.clock.deadline_after_ms(host.mono_ns(clock), op_ms))?
     let (version, take product, take description) = read_follower_release(follower, witness)?
     let selected: Bytes = match take description {
@@ -230,12 +252,15 @@ fn not_current_activation(db: store.Db, version: u64, take description: Bytes) -
 // `tables` is Describe's diagnostic list (not in the identity). A prepared
 // target carries the preview's exact Describe, so prepare passes the list that
 // describe mode reports; the other activations record none.
-fn prepare_activation[G: send, H: shareable + inert + send](r: Registry[G, H], n_place: u64, take tables: List[store.DeclaredCollection]) -> Result[(Bytes, ReleaseRecord), RegisterError] {
+fn prepare_activation[G: send, H: shareable + inert + send](r: Registry[G, H], n_place: u64,
+    take tables: List[store.DeclaredCollection]) -> Result[(Bytes, ReleaseRecord), RegisterError] {
     let release = http_release_digest(r.t.exported, r.t.bindings) ?=> |_| Bounds
     let launch = launch_env()
     let image = launch_bytes(launch.digest)
     let target = owned_launch_target(launch.target)
-    let description = Describe(digest: take image, target: take target, n_place: n_place, revision: launch_bytes(launch.revision), exported: clone(r.t.exported), tables: take tables, bindings: clone(r.t.bindings))
+    let description = Describe(digest: take image, target: take target, n_place: n_place,
+        revision: launch_bytes(launch.revision), exported: clone(r.t.exported), tables: take tables,
+        bindings: clone(r.t.bindings))
     let binding: Bytes = if launch.revision.size == 0u64 {
         list.new()
     } else {
@@ -243,15 +268,19 @@ fn prepare_activation[G: send, H: shareable + inert + send](r: Registry[G, H], n
     }
     let payload = encode_describe(description) ?=> |_| Bounds
     let Describe(digest: take digest, ..) = take description
-    Ok((take payload, ReleaseRecord(release: take release, digest: take digest, binding: take binding, n_place: n_place, prepared: list.new())))
+    Ok((take payload, ReleaseRecord(release: take release, digest: take digest,
+        binding: take binding, n_place: n_place, prepared: list.new())))
 }
 
-fn trigger_stamp(exported: List[Exported], bindings: List[HttpDescribe], n_place: u64) -> Result[Bytes, store.Error] {
+fn trigger_stamp(exported: List[Exported], bindings: List[HttpDescribe], n_place: u64) -> Result[
+    Bytes, store.Error] {
     let entry = launch_env().revision
     if entry.size == 0u64 {
         return Ok(list.new())
     }
     let revision = launch_bytes(entry)
-    let identity = Describe(digest: list.new(), target: string.new(), n_place: n_place, revision: take revision, exported: clone(exported), tables: list.new(), bindings: clone(bindings))
+    let identity = Describe(digest: list.new(), target: string.new(), n_place: n_place,
+        revision: take revision, exported: clone(exported), tables: list.new(), bindings: clone(
+        bindings))
     Ok(identity_digest(identity) ?=> |_| Limit(Value))
 }

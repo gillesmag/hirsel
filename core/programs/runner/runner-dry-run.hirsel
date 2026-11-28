@@ -22,7 +22,8 @@ fn operates(op: StoreOp) -> bool {
     }
 }
 
-fn run_store_op[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S], take options: store.Options, n_place: u64, op: StoreOp) -> Result[Ended, StartError] waits {
+fn run_store_op[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
+    take options: store.Options, n_place: u64, op: StoreOp) -> Result[Ended, StartError] waits {
     match op {
         Serving => Error(Missing("a store operation")),
         DryRun => operate_dry_run(p, take options, n_place),
@@ -51,7 +52,8 @@ fn push_operator_refusal(mut line: String, refusal: OperatorRefusal) {
     }
 }
 
-fn operate_dry_run[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S], take options: store.Options, n_place: u64) -> Result[Ended, StartError] waits {
+fn operate_dry_run[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
+    take options: store.Options, n_place: u64) -> Result[Ended, StartError] waits {
     let dir = match p.backing {
         Disk(d) => d,
         Temp(d) => d,
@@ -162,14 +164,16 @@ fn dry_run_size(mut text: String, name: String, count: u64) {
 // revision it would change, each scrub fault, each report-walk finding under
 // its own extractors and each index the walk could not check, then a summary.
 // Any change, fault or finding ends it Unverified, a nonzero exit.
-fn operate_store_verify[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S], take options: store.Options, n_place: u64) -> Result[Ended, StartError] waits {
+fn operate_store_verify[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
+    take options: store.Options, n_place: u64) -> Result[Ended, StartError] waits {
     let mut db = open_operator_store(p, take options, n_place)?
     let found = store.verify_release(mut db, p.schema) ?=> |problem| Open(Store(problem))
     let mut text = string.new()
     for name in found.changed {
         string.push(mut text, "changed ")
         string.push(mut text, name)
-        string.push(mut text, ": this release's revision differs (an open refuses it, a deploy rebuilds it)\n")
+        string.push(mut text,
+            ": this release's revision differs (an open refuses it, a deploy rebuilds it)\n")
     }
     for fault in found.faults {
         string.push(mut text, "scrub fault ")
@@ -220,9 +224,11 @@ fn operate_store_verify[G: send, H: shareable + inert + send, S: send](p: PlaceC
 // `hirsel store repair DIR --release EXE`: the release opens DIR in place
 // (Open; a changed revision refuses), walks every index it binds in Repair
 // mode and builds every Backfilling index to the end.
-fn operate_store_repair[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S], take options: store.Options, n_place: u64) -> Result[Ended, StartError] waits {
+fn operate_store_repair[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
+    take options: store.Options, n_place: u64) -> Result[Ended, StartError] waits {
     let mut db = open_operator_store(p, take options, n_place)?
-    let _ = store.bind_declaration(mut db, Open, code.callable(p.schema)) ?=> |problem| Open(Store(problem))
+    let _ = store.bind_declaration(mut db, Open, code.callable(p.schema)) ?=> |problem| Open(Store(
+        problem))
     let done = store.repair_indexes(mut db) ?=> |problem| Open(Store(problem))
     let mut text = string.new()
     for finding in done.findings {
@@ -250,7 +256,8 @@ fn operate_store_repair[G: send, H: shareable + inert + send, S: send](p: PlaceC
     Ok(Unstarted)
 }
 
-fn open_operator_store[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S], take options: store.Options, n_place: u64) -> Result[store.Db, StartError] waits {
+fn open_operator_store[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
+    take options: store.Options, n_place: u64) -> Result[store.Db, StartError] waits {
     let dir = match p.backing {
         Disk(d) => d,
         Temp(d) => d,

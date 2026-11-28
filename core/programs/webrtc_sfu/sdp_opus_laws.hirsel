@@ -15,10 +15,13 @@ fn opus_section(mut b: Bytes, mid: Bytes, pt: Bytes, dir: Bytes, fmtp: Bytes) {
 }
 
 fn opus_wire_section(s: sdp.Section, mid: u8, dir: sdp.Direction, pt: u8, fmtp: Bytes) -> bool {
-    s.port != Rejected && s.media == Audio && s.mid_len == 1 && s.mid[0] == mid && s.dir == dir && list.len(s.formats) == 1 && s.formats[0].codec == Opus && s.formats[0].pt == pt && same(s.formats[0].fmtp, fmtp)
+    s.port != Rejected && s.media == Audio && s.mid_len == 1 && s.mid[0] == mid && s.dir == dir &&
+        list.len(s.formats) == 1 && s.formats[0].codec == Opus && s.formats[0].pt == pt && same(
+        s.formats[0].fmtp, fmtp)
 }
 
-fn opus_reoffer(mut u: units.Unit, who: peer.Gen, mut d: sdp.Description) -> Result[u64, sdp.SdpError] {
+fn opus_reoffer(mut u: units.Unit, who: peer.Gen, mut d: sdp.Description) -> Result[u64,
+    sdp.SdpError] {
     for take notice in units.take_events(mut u) {
         if let Offer(who: dst, version: version, text: text) = notice {
             if dst.gen == who && dst.room == room_id() {
@@ -52,7 +55,8 @@ fn sdp_opus_fmtp_per_section() -> Result[(), sdp.SdpError] {
     let mut answer: Bytes = list.new()
     let _ = sdp.write(reply, mut answer)?
     sdp.parse(answer, mut d)?
-    if list.len(d.sections) != 2 || !opus_wire_section(d.sections[0], b'm', RecvOnly, 111, mono) || !opus_wire_section(d.sections[1], b's', RecvOnly, 111, stereo) {
+    if list.len(d.sections) != 2 || !opus_wire_section(d.sections[0], b'm', RecvOnly, 111, mono) ||
+        !opus_wire_section(d.sections[1], b's', RecvOnly, 111, stereo) {
         fail("publisher answer changed a section's Opus fmtp")
     }
     let room = room_id()
@@ -61,20 +65,25 @@ fn sdp_opus_fmtp_per_section() -> Result[(), sdp.SdpError] {
     let _ = settle(mut w, 0, Open(room: room, limits: room_limits()), mut log)
     let publisher = browser_with(mut w.u1, 75, 1, offer)
     admit_on(mut w, publisher, 1, mut log)
-    let mic = published(settle(mut w, 0, Publish(room: room, who: publisher.who, section: 0, id: PublicationId(0), shape: None), mut log))
-    let screen = published(settle(mut w, 0, Publish(room: room, who: publisher.who, section: 1, id: PublicationId(0), shape: None), mut log))
+    let mic = published(settle(mut w, 0, Publish(room: room, who: publisher.who, section: 0,
+        id: PublicationId(0), shape: None), mut log))
+    let screen = published(settle(mut w, 0, Publish(room: room, who: publisher.who, section: 1,
+        id: PublicationId(0), shape: None), mut log))
     let mut subscriber = minimal_head(b" a b")
     opus_section(mut subscriber, b"a", b"109", b"recvonly", prefs)
     opus_section(mut subscriber, b"b", b"109", b"recvonly", prefs)
     let sub = browser_with(mut w.u2, 80, 2, subscriber)
     admit_on(mut w, sub, 2, mut log)
     let base: router.Target = Layer(encoding: 0, spatial: 0, temporal: 0)
-    let _ = settle(mut w, 1, Subscribe(room: room, who: sub.who, p: mic, section: 0, target: base), mut log)
+    let _ = settle(mut w, 1, Subscribe(room: room, who: sub.who, p: mic, section: 0, target: base),
+        mut log)
     let version = opus_reoffer(mut w.u0, sub.who, mut d)?
-    if !opus_wire_section(d.sections[0], b'a', SendOnly, 109, mono) || !opus_wire_section(d.sections[1], b'b', SendOnly, 109, prefs) {
+    if !opus_wire_section(d.sections[0], b'a', SendOnly, 109, mono) || !opus_wire_section(
+        d.sections[1], b'b', SendOnly, 109, prefs) {
         fail("microphone fmtp leaked into the other subscriber section")
     }
-    let _ = settle(mut w, 2, Subscribe(room: room, who: sub.who, p: screen, section: 1, target: base), mut log)
+    let _ = settle(mut w, 2, Subscribe(room: room, who: sub.who, p: screen, section: 1,
+        target: base), mut log)
     sdp.parse(subscriber, mut d)?
     d.setup = Active
     let Party(id: _, certificate: certificate) = party(81)
@@ -87,7 +96,8 @@ fn sdp_opus_fmtp_per_section() -> Result[(), sdp.SdpError] {
     result.unwrap(units.answer_reoffer(mut w.u0, room, sub.who, version, take answer))
     quiesce(mut w, 3, 2, false, mut log)
     let next = opus_reoffer(mut w.u0, sub.who, mut d)?
-    if next <= version || !opus_wire_section(d.sections[0], b'a', SendOnly, 109, mono) || !opus_wire_section(d.sections[1], b'b', SendOnly, 109, stereo) {
+    if next <= version || !opus_wire_section(d.sections[0], b'a', SendOnly, 109, mono) ||
+        !opus_wire_section(d.sections[1], b'b', SendOnly, 109, stereo) {
         fail("subscriber offer did not keep each publication's Opus fmtp")
     }
     Ok(())
@@ -95,7 +105,8 @@ fn sdp_opus_fmtp_per_section() -> Result[(), sdp.SdpError] {
 
 // The subscriber answers a server re-offer with its own offer's sections, as a
 // browser keeping its transceivers would (JSEP section 5.3).
-fn opus_answer(mut w: Units, room: peer.RoomId, sub: Client, subscriber: Bytes, version: u64) -> Result[(), sdp.SdpError] {
+fn opus_answer(mut w: Units, room: peer.RoomId, sub: Client, subscriber: Bytes, version: u64) ->
+    Result[(), sdp.SdpError] {
     let mut d = sdp.description()
     sdp.parse(subscriber, mut d)?
     d.setup = Active
@@ -139,13 +150,16 @@ fn sdp_opus_reused_section_announces_ssrc() -> Result[(), sdp.SdpError] {
     opus_section(mut offer_a, b"s", b"111", b"sendonly", stereo)
     let a = browser_with(mut w.u1, 91, 1, offer_a)
     admit_on(mut w, a, 1, mut log)
-    let a_mic = published(settle(mut w, 0, Publish(room: room, who: a.who, section: 0, id: PublicationId(0), shape: None), mut log))
-    let a_screen = published(settle(mut w, 0, Publish(room: room, who: a.who, section: 1, id: PublicationId(0), shape: None), mut log))
+    let a_mic = published(settle(mut w, 0, Publish(room: room, who: a.who, section: 0,
+        id: PublicationId(0), shape: None), mut log))
+    let a_screen = published(settle(mut w, 0, Publish(room: room, who: a.who, section: 1,
+        id: PublicationId(0), shape: None), mut log))
     let mut offer_c = minimal_head(b" c")
     opus_section(mut offer_c, b"c", b"111", b"sendonly", mono)
     let c = browser_with(mut w.u1, 93, 3, offer_c)
     admit_on(mut w, c, 1, mut log)
-    let c_mic = published(settle(mut w, 0, Publish(room: room, who: c.who, section: 0, id: PublicationId(0), shape: None), mut log))
+    let c_mic = published(settle(mut w, 0, Publish(room: room, who: c.who, section: 0,
+        id: PublicationId(0), shape: None), mut log))
     let mut subscriber = minimal_head(b" a b")
     opus_section(mut subscriber, b"a", b"109", b"recvonly", prefs)
     opus_section(mut subscriber, b"b", b"109", b"recvonly", prefs)
@@ -153,20 +167,24 @@ fn sdp_opus_reused_section_announces_ssrc() -> Result[(), sdp.SdpError] {
     admit_on(mut w, b, 2, mut log)
     let base: router.Target = Layer(encoding: 0, spatial: 0, temporal: 0)
     let mut d = sdp.description()
-    let _ = settle(mut w, 1, Subscribe(room: room, who: b.who, p: a_mic, section: 0, target: base), mut log)
+    let _ = settle(mut w, 1, Subscribe(room: room, who: b.who, p: a_mic, section: 0, target: base),
+        mut log)
     let first = opus_reoffer(mut w.u0, b.who, mut d)?
     opus_answer(mut w, room, b, subscriber, first)?
     quiesce(mut w, 2, 2, false, mut log)
-    let _ = settle(mut w, 3, Subscribe(room: room, who: b.who, p: a_screen, section: 1, target: base), mut log)
+    let _ = settle(mut w, 3, Subscribe(room: room, who: b.who, p: a_screen, section: 1,
+        target: base), mut log)
     let second = opus_reoffer(mut w.u0, b.who, mut d)?
     let (old, _) = option.unwrap(router.track_ssrcs(units.router_of(w.u2), room, b.who, a_mic))
-    if !announces(d.sections[0], old) || !opus_wire_section(d.sections[1], b'b', SendOnly, 109, stereo) {
+    if !announces(d.sections[0], old) || !opus_wire_section(d.sections[1], b'b', SendOnly, 109,
+        stereo) {
         fail("re-offer did not announce the microphone and the stereo screen")
     }
     opus_answer(mut w, room, b, subscriber, second)?
     quiesce(mut w, 4, 2, false, mut log)
     let _ = settle(mut w, 5, Unsubscribe(room: room, who: b.who, p: a_mic), mut log)
-    let _ = settle(mut w, 6, Subscribe(room: room, who: b.who, p: c_mic, section: 0, target: base), mut log)
+    let _ = settle(mut w, 6, Subscribe(room: room, who: b.who, p: c_mic, section: 0, target: base),
+        mut log)
     quiesce(mut w, 7, 2, false, mut log)
     let (fresh, _) = option.unwrap(router.track_ssrcs(units.router_of(w.u2), room, b.who, c_mic))
     let mut third = 0u64
@@ -178,7 +196,9 @@ fn sdp_opus_reused_section_announces_ssrc() -> Result[(), sdp.SdpError] {
             }
         }
     }
-    if third <= second || !announces(d.sections[0], fresh) || announces(d.sections[0], old) || !opus_wire_section(d.sections[0], b'a', SendOnly, 109, mono) || !opus_wire_section(d.sections[1], b'b', SendOnly, 109, stereo) {
+    if third <= second || !announces(d.sections[0], fresh) || announces(d.sections[0], old) ||
+        !opus_wire_section(d.sections[0], b'a', SendOnly, 109, mono) || !opus_wire_section(
+        d.sections[1], b'b', SendOnly, 109, stereo) {
         fail("reused section kept the ended track's SSRC")
     }
     Ok(())

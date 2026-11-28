@@ -42,7 +42,8 @@ fn witness_contains_reads(spans: List[(Bytes, Bytes)], reads: List[Read]) -> boo
 
 // Preserve row offsets, charges and keys while erasing values outside the
 // capture. Detached replay checks the read intervals before returning a verdict.
-fn witness_inline(image: std.page.Image, slots: Map[(u64, u64), ()]) -> Result[std.page.Image, std.page.Error] {
+fn witness_inline(image: std.page.Image, slots: Map[(u64, u64), ()]) -> Result[std.page.Image,
+    std.page.Error] {
     let id = std.page.stamp(image)
     let mut rows: List[std.page.Entry] = list.with_capacity(std.page.count(image))
     for slot in 0u64 .. std.page.count(image) {
@@ -90,7 +91,8 @@ fn witness_edge(edge: std.page.Slot, w: WitnessTouches) -> Option[Arc[std.page.P
     match edge {
         HotPage(page) => Some(arc.share(page)),
         ColdPage(ptr) => {
-            let frame = map.get(w.frames, pager.tiered_cache_key(format.tiered_frame_id(TieredPage(ptr))))?
+            let frame = map.get(w.frames, pager.tiered_cache_key(format.tiered_frame_id(TieredPage(
+                ptr))))?
             let TieredImage(page) = view frame.payload else {
                 return None
             }
@@ -126,7 +128,8 @@ fn witness_value(tree: pages.PageTree, found: txn.ValueRead, mut w: WitnessTouch
     if list.len(found.key) < 4 {
         return
     }
-    let Some((edge, descriptor)) = std.page.collection_slot(tree.root, list.slice(found.key, 0, 4)) else {
+    let Some((edge, descriptor)) = std.page.collection_slot(tree.root, list.slice(found.key, 0,
+        4)) else {
         return
     }
     let kind = pages.collection_descriptor(descriptor).kind
@@ -171,7 +174,8 @@ fn witness_value(tree: pages.PageTree, found: txn.ValueRead, mut w: WitnessTouch
             let matches = match option.unwrap(std.page.blob_slot(page, reference.body)) {
                 HotBlob(raw) => list.compare_bytes(raw, expected) == Equal,
                 ColdBlob(ptr) => {
-                    let Some(frame) = map.get(w.frames, pager.tiered_cache_key(format.tiered_frame_id(TieredBlob(ptr)))) else {
+                    let Some(frame) = map.get(w.frames, pager.tiered_cache_key(
+                        format.tiered_frame_id(TieredBlob(ptr)))) else {
                         return
                     }
                     let TieredValue(raw) = view frame.payload else {
@@ -199,13 +203,15 @@ fn witness_value(tree: pages.PageTree, found: txn.ValueRead, mut w: WitnessTouch
     map.insert(mut w.value_keys, clone(found.key), ())
 }
 
-fn witness_project_frames(w: WitnessTouches) -> Result[Map[pager.TieredCacheKey, Arc[format.TieredFrame]], Error] {
+fn witness_project_frames(w: WitnessTouches) -> Result[Map[pager.TieredCacheKey, Arc[
+    format.TieredFrame]], Error] {
     let mut out: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     for (key, frame) in w.frames {
         match frame.payload {
             TieredImage(page) => {
                 let safe = failure_result_from_rep(pages.page_result(witness_data_page(page, w)))?
-                map.insert(mut out, (key.0, key.1), arc.new(format.TieredFrame(identity: frame.identity, payload: TieredImage(take safe))))
+                map.insert(mut out, (key.0, key.1), arc.new(format.TieredFrame(
+                    identity: frame.identity, payload: TieredImage(take safe))))
             },
             TieredValue(_) if map.contains(w.bodies, frame.identity.stamp) => {
                 map.insert(mut out, (key.0, key.1), arc.share(frame))

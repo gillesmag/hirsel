@@ -135,7 +135,8 @@ pub fn from_days(n: i64) -> Option[Date] {
 pub fn weekday(d: Date) -> Weekday {
     let n = days(d) + 3
     let i: u64 = int.narrow(n - floor_div(n, 7) * 7)
-    let weekdays: Inline[Weekday, 7] =[Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday]
+    let weekdays: Inline[Weekday, 7] =[Monday, Tuesday, Wednesday, Thursday, Friday, Saturday,
+        Sunday]
     weekdays[i]
 }
 
@@ -255,7 +256,8 @@ pub fn civil(t: Timestamp, offset: i32) -> Option[Civil] {
     let epoch_day = floor_div(secs, DAY_SECONDS)
     let d = from_days(epoch_day)?
     let clock = secs - epoch_day * DAY_SECONDS
-    Some(Civil(date: d, hour: int.narrow(clock / 3600), minute: int.narrow(clock / 60 % 60), second: int.narrow(clock % 60), nanos: t.nanos))
+    Some(Civil(date: d, hour: int.narrow(clock / 3600), minute: int.narrow(clock / 60 % 60),
+        second: int.narrow(clock % 60), nanos: t.nanos))
 }
 
 /// The UTC instant at which a clock at offset minutes east of UTC reads c.
@@ -419,7 +421,8 @@ pub fn parse_rfc3339(s: String) -> Result[(Timestamp, i32), Error] {
     } else {
         int.narrow(sec)
     }
-    let reading = Civil(date: date_value, hour: int.narrow(h), minute: int.narrow(min), second: seconds, nanos: fraction)
+    let reading = Civil(date: date_value, hour: int.narrow(h), minute: int.narrow(min),
+        second: seconds, nanos: fraction)
     let east: i32 = int.widen(zone.hours * 60 + zone.minutes)
     let offset = if zone.negative {
         -east
@@ -594,7 +597,8 @@ fn duration_unit(b: Bytes, start: u64, end: u64) -> Result[u64, Error] {
     Ok(value)
 }
 
-fn duration_sum(total: Option[u64], whole: Option[u64], f: u64, scale: f64, unit: u64) -> Option[u64] {
+fn duration_sum(total: Option[u64], whole: Option[u64], f: u64, scale: f64, unit: u64) -> Option[
+    u64] {
     let running = total?
     let integer = whole?
     if integer > DURATION_LIMIT / unit {
@@ -745,7 +749,7 @@ pub fn push_duration(mut out: String, d: i64) {
     } else {
         bits
     }
-    let mut text = DurationText(chars:[' '; 32], start: 32)
+    let mut text = DurationText(chars: [' '; 32], start: 32)
     prepend(mut text, 's')
     let mut extra_bytes: u64 = 0
     if value < SECOND {

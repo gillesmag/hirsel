@@ -31,7 +31,9 @@ pub type Progress: key = Partial | Complete | Bad | TooLarge
 
 // The caller retains the growing buffer, Head and Cursor until completion.
 // No offsets or fields are rediscovered after a fragment boundary.
-type Scan: key = Leading | LeadingLf | Method | Target | Version | RequestEnd | RequestLf | FieldStart | Name | Value | FieldLf | EndLf | StatusLeading | StatusLeadingLf | StatusSpace | StatusDigits | AfterStatus | Reason | ReasonLf
+type Scan: key = Leading | LeadingLf | Method | Target | Version | RequestEnd | RequestLf
+    | FieldStart | Name | Value | FieldLf | EndLf | StatusLeading | StatusLeadingLf | StatusSpace
+    | StatusDigits | AfterStatus | Reason | ReasonLf
 
 pub type Cursor {
     state: Scan,
@@ -54,7 +56,9 @@ pub type Cursor {
 /// Starts a request scan beside a fresh head. examined counts actual byte reads.
 /// Ex: `let mut cur = http1.cursor()`.
 pub fn cursor() -> Cursor {
-    Cursor(state: Leading, response: false, offset: 0, line_end: 0, line_start: 0, start: 0, name_end: 0, value_start: 0, value_end: 0, part: 0, utf8_left: 0, utf8_low: 128, utf8_high: 191, examined: 0, result: Partial)
+    Cursor(state: Leading, response: false, offset: 0, line_end: 0, line_start: 0, start: 0,
+        name_end: 0, value_start: 0, value_end: 0, part: 0, utf8_left: 0, utf8_low: 128,
+        utf8_high: 191, examined: 0, result: Partial)
 }
 
 /// Starts a response scan, including any leading empty lines.
@@ -66,7 +70,8 @@ pub fn response_cursor() -> Cursor {
 }
 
 fn finish_field(mut h: Head, mut cur: Cursor) {
-    h.fields[h.count] = Header(name: Span(start: cur.start, end: cur.name_end), value: Span(start: cur.value_start, end: cur.value_end))
+    h.fields[h.count] = Header(name: Span(start: cur.start, end: cur.name_end), value: Span(
+        start: cur.value_start, end: cur.value_end))
     h.count += 1
 }
 
@@ -443,7 +448,8 @@ pub fn resume(b: Bytes, mut h: Head, mut cur: Cursor) -> Progress {
 /// Ex: `let mut h = http1.head()`.
 pub fn head() -> Head {
     let z = Span(start: 0, end: 0)
-    Head(method: z, target: z, version: 0, status: 0, reason: z, fields: [Header(name: z, value: z); 64], count: 0, end: 0)
+    Head(method: z, target: z, version: 0, status: 0, reason: z, fields: [Header(name: z,
+        value: z); 64], count: 0, end: 0)
 }
 
 /// Checks an Upgrade token with an optional protocol version.
@@ -466,7 +472,9 @@ pub fn valid_upgrade_protocol(protocol: Bytes) -> bool {
 
 /// Whether c is an RFC 9110 field-name token byte.
 pub fn token(c: u8) -> bool {
-    int.is_ascii_alpha(c) || int.is_ascii_digit(c) || c == 33 || c == 35 || c == 36 || c == 37 || c == 38 || c == 39 || c == 42 || c == 43 || c == 45 || c == 46 || c == 94 || c == 95 || c == 96 || c == 124 || c == 126
+    int.is_ascii_alpha(c) || int.is_ascii_digit(c) || c == 33 || c == 35 || c == 36 || c == 37 ||
+        c == 38 || c == 39 || c == 42 || c == 43 || c == 45 || c == 46 || c == 94 || c == 95 || c ==
+        96 || c == 124 || c == 126
 }
 
 /// Checks a nonempty field name and an opaque HTTP field value.

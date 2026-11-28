@@ -1,4 +1,5 @@
-type Tag: key = Default | NonSpecific | StrTag | NullTag | BoolTag | IntTag | FloatTag | SeqTag | MapTag
+type Tag: key = Default | NonSpecific | StrTag | NullTag | BoolTag | IntTag | FloatTag | SeqTag
+    | MapTag
 
 type Properties {
     tag: Tag,
@@ -67,7 +68,8 @@ fn properties(s: String, mut p: Reader, mode: Mode, floor: u64) -> Result[Proper
     Ok(Properties(tag: tag, anchor: take anchor, serial: serial, marked: marked))
 }
 
-fn apply_properties(mut p: Reader, props: Properties, take value: Value, at: u64) -> Result[Value, Error] {
+fn apply_properties(mut p: Reader, props: Properties, take value: Value, at: u64) -> Result[Value,
+    Error] {
     if props.tag != Default && props.tag != NonSpecific {
         let compatible = match value {
             Sequence(_) => props.tag == SeqTag,
@@ -82,7 +84,8 @@ fn apply_properties(mut p: Reader, props: Properties, take value: Value, at: u64
         // A nested property of the same name shadows this anchor.
         if anchor_pending(p.anchors, props.anchor, props.serial) {
             let anchored = copy_value(value, 64)?
-            map.insert(mut p.anchors, string.from(props.anchor), Anchor(serial: props.serial, value: Some(take anchored)))
+            map.insert(mut p.anchors, string.from(props.anchor), Anchor(serial: props.serial,
+                value: Some(take anchored)))
         }
     }
     Ok(take value)
@@ -256,7 +259,8 @@ fn directive(s: String, mut p: Reader) -> Result[(), Error] {
         }
         p.version = true
         let version = directive_word(s, mut p)?
-        if !string.starts_with(version, "1.") || string.byte_len(version) <= 2 || digits_end(version, 2) != string.byte_len(version) {
+        if !string.starts_with(version, "1.") || string.byte_len(version) <= 2 || digits_end(
+            version, 2) != string.byte_len(version) {
             return Error(Syntax(start))
         }
     } else if kind == "TAG" {
@@ -269,7 +273,8 @@ fn directive(s: String, mut p: Reader) -> Result[(), Error] {
             let mut i = 1u64
             while i + 1 < n {
                 let b = byte(handle, i)
-                if !int.is_ascii_digit(b) && !(b >= b'a' && b <= b'z') && !(b >= b'A' && b <= b'Z') && b != b'-' {
+                if !int.is_ascii_digit(b) && !(b >= b'a' && b <= b'z') && !(b >= b'A' && b <=
+                    b'Z') && b != b'-' {
                     return Error(Syntax(start))
                 }
                 i += 1

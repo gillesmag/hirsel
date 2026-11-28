@@ -32,7 +32,8 @@ pub fn direct_history_ref(p: format.DirectBlob) -> pages.HistoryRef {
 }
 
 pub fn direct_pack_row(p: format.DirectBlob) -> pages.TieredPagerPack {
-    let row = pages.PagePack(foreign: None, class: 4, frames: 1, live: 8 + p.len, payload_bytes: p.pack_len, index: p.offset + 24 + p.len)
+    let row = pages.PagePack(foreign: None, class: 4, frames: 1, live: 8 + p.len,
+        payload_bytes: p.pack_len, index: p.offset + 24 + p.len)
     let object: Option[pages.HistoryRef] = if p.epoch == 0 {
         None
     } else {
@@ -53,14 +54,19 @@ fn direct_stamp_charge(_place: Arc[format.DirectBlob]) -> u64 {
     0
 }
 
-pub fn candidate_direct_packs(state: PackDiskState, introduced: List[Arc[format.DirectBlob]]) -> Result[DirectPacks, types.Failure] {
-    candidate_direct_rows(state, introduced, scoped fn(_place: format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure] {
+pub fn candidate_direct_packs(state: PackDiskState, introduced: List[Arc[format.DirectBlob]]) ->
+    Result[DirectPacks, types.Failure] {
+    candidate_direct_rows(state, introduced, scoped fn(_place: format.DirectBlob) -> Result[Option[
+        pages.ForeignPack], types.Failure] {
         Ok(None)
     })
 }
 
-pub fn candidate_direct_rows(state: PackDiskState, introduced: List[Arc[format.DirectBlob]], foreign: scoped fn(format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure]) -> Result[DirectPacks, types.Failure] {
-    let mut candidate = DirectPacks(stamps: disk_index_share(state.direct.stamps), rows: disk_index_share(state.direct.rows))
+pub fn candidate_direct_rows(state: PackDiskState, introduced: List[Arc[format.DirectBlob]],
+    foreign: scoped fn(format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure]) ->
+    Result[DirectPacks, types.Failure] {
+    let mut candidate = DirectPacks(stamps: disk_index_share(state.direct.stamps),
+        rows: disk_index_share(state.direct.rows))
     for p in introduced {
         let imported = foreign(p)?
         if imported == None && p.pack < state.next_pack {
@@ -78,15 +84,18 @@ pub fn candidate_direct_rows(state: PackDiskState, introduced: List[Arc[format.D
             row.object = None
         }
         if let Some(before) = disk_index_get(candidate.rows, p.pack) {
-            if before.pack.inventory.foreign != imported || before.pack.inventory.payload_bytes != p.pack_len || before.digest != p.digest || before.epoch != p.epoch {
+            if before.pack.inventory.foreign != imported || before.pack.inventory.payload_bytes !=
+                p.pack_len || before.digest != p.digest || before.epoch != p.epoch {
                 return Error(format.disk_fault("direct BLOB", p.offset, Order))
             }
             row.inventory.frames += before.pack.inventory.frames
             row.inventory.live += before.pack.inventory.live
             row.inventory.index = order.max(row.inventory.index, before.pack.inventory.index)
         }
-        types.capacity(disk_index_put(mut candidate.stamps, p.stamp, arc.share(p), direct_stamp_charge))?
-        types.capacity(disk_index_put(mut candidate.rows, p.pack, DirectPackRow(pack: take row, epoch: p.epoch, digest: p.digest), direct_row_charge))?
+        types.capacity(disk_index_put(mut candidate.stamps, p.stamp, arc.share(p),
+            direct_stamp_charge))?
+        types.capacity(disk_index_put(mut candidate.rows, p.pack, DirectPackRow(pack: take row,
+            epoch: p.epoch, digest: p.digest), direct_row_charge))?
     }
     Ok(take candidate)
 }
@@ -95,13 +104,17 @@ pub fn install_direct_packs(mut state: PackDiskState, take candidate: DirectPack
     state.direct = take candidate
 }
 
-pub fn seed_direct_packs(mut state: PackDiskState, introduced: List[Arc[format.DirectBlob]]) -> Result[(), types.Failure] {
-    seed_direct_rows(mut state, introduced, scoped fn(_place: format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure] {
+pub fn seed_direct_packs(mut state: PackDiskState, introduced: List[Arc[format.DirectBlob]]) ->
+    Result[(), types.Failure] {
+    seed_direct_rows(mut state, introduced, scoped fn(_place: format.DirectBlob) -> Result[Option[
+        pages.ForeignPack], types.Failure] {
         Ok(None)
     })
 }
 
-pub fn seed_direct_rows(mut state: PackDiskState, introduced: List[Arc[format.DirectBlob]], foreign: scoped fn(format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure]) -> Result[(), types.Failure] {
+pub fn seed_direct_rows(mut state: PackDiskState, introduced: List[Arc[format.DirectBlob]],
+    foreign: scoped fn(format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure]) ->
+    Result[(), types.Failure] {
     let candidate = candidate_direct_rows(state, introduced, foreign)?
     let mut next = pack_allocation_next(state)
     for p in introduced {
@@ -114,7 +127,9 @@ pub fn seed_direct_rows(mut state: PackDiskState, introduced: List[Arc[format.Di
 
 // Unpublished direct rows let the resident walk recognise their existing
 // locations. Discard every row still unreferenced after both walks.
-pub fn direct_page_retry_base(state: PackDiskState, holders: List[HeldPage], roots: List[pages.PageRoots], resident_packs: Map[u64, pages.PagePack]) -> Result[PageRetryBase, types.Failure] {
+pub fn direct_page_retry_base(state: PackDiskState, holders: List[HeldPage], roots: List[
+    pages.PageRoots], resident_packs: Map[u64, pages.PagePack]) -> Result[PageRetryBase,
+    types.Failure] {
     if std.omap.len(state.direct.rows.values) == 0 && map.len(resident_packs) == 0 {
         return page_retry_base(state.locations, state.owners, holders, roots)
     }
@@ -133,7 +148,8 @@ pub fn direct_page_retry_base(state: PackDiskState, holders: List[HeldPage], roo
     page_retry_base(known, state.owners, holders, roots)
 }
 
-pub fn adopt_direct_packs(mut known: PageLocations, journal: DirectPacks, cold: Map[u64, ()]) -> Result[(), types.Failure] {
+pub fn adopt_direct_packs(mut known: PageLocations, journal: DirectPacks, cold: Map[u64, ()]) ->
+    Result[(), types.Failure] {
     for (stamp, _) in cold {
         if map_has_location(known, stamp) {
             continue
@@ -141,7 +157,8 @@ pub fn adopt_direct_packs(mut known: PageLocations, journal: DirectPacks, cold: 
         let Some(p) = disk_index_get(journal.stamps, stamp) else {
             continue
         }
-        let _ = types.capacity(disk_index_update(mut known.packs, p.pack, pack_edge_charge, fn(mut pack: pages.PagePack) {
+        let _ = types.capacity(disk_index_update(mut known.packs, p.pack, pack_edge_charge, fn(
+            mut pack: pages.PagePack) {
             pack.live += 8 + p.len
         }))?
     }

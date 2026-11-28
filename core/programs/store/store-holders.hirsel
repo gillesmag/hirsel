@@ -11,7 +11,9 @@ pub opaque type HolderTable {
 }
 
 pub fn empty_holders() -> HolderTable {
-    HolderTable(heads: list.new(), branch_names: map.new(), pins: list.new(), record_bytes: branch_record_bytes("main"), next_pin: 0, next_branch: 1, next_node: 0, bases: no_tail_bases())
+    HolderTable(heads: list.new(), branch_names: map.new(), pins: list.new(),
+        record_bytes: branch_record_bytes("main"), next_pin: 0, next_branch: 1, next_node: 0,
+        bases: no_tail_bases())
 }
 
 pub fn init_main(mut held: HolderTable) {
@@ -83,7 +85,8 @@ pub fn reserve_pin(mut held: HolderTable) -> Result[(), Capacity] {
     list.try_reserve(mut held.pins, 1)
 }
 
-pub fn add_head(mut held: HolderTable, take added: Head, take indexed_name: String, count_bytes: u64) {
+pub fn add_head(mut held: HolderTable, take added: Head, take indexed_name: String,
+    count_bytes: u64) {
     held.record_bytes += count_bytes
     map.insert(mut held.branch_names, take indexed_name, added.id)
     list.push(mut held.heads, take added)
@@ -113,14 +116,16 @@ pub fn drop_import_pin(mut held: HolderTable, slot: u64, count_bytes: u64) {
     held.record_bytes -= count_bytes
 }
 
-pub fn replace_pin(mut held: HolderTable, slot: u64, take replacement: Pin, old_bytes: u64, count_bytes: u64) {
+pub fn replace_pin(mut held: HolderTable, slot: u64, take replacement: Pin, old_bytes: u64,
+    count_bytes: u64) {
     held.record_bytes -= old_bytes
     held.record_bytes += count_bytes
     let _ = list.set(mut held.pins, slot, take replacement)
     held.bases = tail_bases(held.pins)
 }
 
-pub fn replace_head(mut held: HolderTable, slot: u64, take roots: Roots, head: u64, at: u64, old_keyed_bytes: u64, keyed_bytes: u64) {
+pub fn replace_head(mut held: HolderTable, slot: u64, take roots: Roots, head: u64, at: u64,
+    old_keyed_bytes: u64, keyed_bytes: u64) {
     held.record_bytes -= old_keyed_bytes
     held.record_bytes += keyed_bytes
     held.heads[slot].roots = take roots
@@ -128,8 +133,10 @@ pub fn replace_head(mut held: HolderTable, slot: u64, take roots: Roots, head: u
     held.heads[slot].at = at
 }
 
-pub fn commit_roots(mut held: HolderTable, slot: u64, take roots: Roots, old_keyed_bytes: u64, keyed_bytes: u64) {
-    let PageRoots(collections: take collections, streams: take streams, catalog: take catalog, keyed: take keyed) = take roots
+pub fn commit_roots(mut held: HolderTable, slot: u64, take roots: Roots, old_keyed_bytes: u64,
+    keyed_bytes: u64) {
+    let PageRoots(collections: take collections, streams: take streams, catalog: take catalog,
+        keyed: take keyed) = take roots
     install_page_tree(mut held.heads[slot].roots.collections, take collections)
     install_page_tree(mut held.heads[slot].roots.streams, take streams)
     install_page_tree(mut held.heads[slot].roots.catalog, take catalog)
@@ -143,15 +150,18 @@ pub fn advance_head(mut held: HolderTable, slot: u64, at: u64) {
     held.heads[slot].at = at
 }
 
-pub fn edit_head_collection[R](mut held: HolderTable, slot: u64, edit: scoped fn(mut PageTree) -> R) -> R {
+pub fn edit_head_collection[R](mut held: HolderTable, slot: u64, edit: scoped fn(mut PageTree) ->
+    R) -> R {
     edit(mut held.heads[slot].roots.collections)
 }
 
-pub fn edit_head_collection_with_stamp[R](mut held: HolderTable, slot: u64, edit: scoped fn(mut PageTree, mut u64) -> R) -> R {
+pub fn edit_head_collection_with_stamp[R](mut held: HolderTable, slot: u64, edit: scoped fn(
+    mut PageTree, mut u64) -> R) -> R {
     edit(mut held.heads[slot].roots.collections, mut held.next_node)
 }
 
-pub fn edit_head_streams[R](mut held: HolderTable, slot: u64, edit: scoped fn(mut PageTree) -> R) -> R {
+pub fn edit_head_streams[R](mut held: HolderTable, slot: u64, edit: scoped fn(mut PageTree) -> R) ->
+    R {
     edit(mut held.heads[slot].roots.streams)
 }
 
@@ -172,7 +182,8 @@ pub fn release_heads(mut held: HolderTable) {
     list.clear(mut held.heads)
 }
 
-pub fn restore_holders(mut held: HolderTable, take heads: List[Head], take names: Map[String, u32], take pins: List[Pin], record_bytes: u64, next_branch: u32) {
+pub fn restore_holders(mut held: HolderTable, take heads: List[Head], take names: Map[String, u32],
+    take pins: List[Pin], record_bytes: u64, next_branch: u32) {
     held.heads = take heads
     held.branch_names = take names
     held.record_bytes = record_bytes

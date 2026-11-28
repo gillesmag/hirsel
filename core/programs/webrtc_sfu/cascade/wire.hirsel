@@ -14,11 +14,27 @@ pub type WireError = Malformed | TooLarge
 
 /// Messages carried on the link control stream (bidi, urgency 0).
 /// Every room-scoped message carries `(room_num, term, seq)`.
-pub type LinkMsg = Hello(version: u32, node: NodeId) | Attach(room_num: u32, term: u64, seq: u64, room_name: Bytes) | AttachAck(room_num: u32, term: u64, seq: u64, ok: bool, reason: u32) | Detach(room_num: u32, term: u64, seq: u64, reason: u32) | LeaseRequest(room_num: u32, term: u64, seq: u64) | LeaseGrant(room_num: u32, term: u64, seq: u64, remaining_ms: u32) | Fence(room_num: u32, term: u64, seq: u64, participant: u64, epoch: u64) | FenceAck(room_num: u32, term: u64, seq: u64) | FenceTable(room_num: u32, term: u64, seq: u64, fences: List[(u64, u64)]) | FenceTableAck(room_num: u32, term: u64, seq: u64) | Layer(room_num: u32, term: u64, seq: u64, layer_num: u32, participant: u64, epoch: u64, kind: sdp.Codec, rid: Bytes)
+pub type LinkMsg = Hello(version: u32, node: NodeId) | Attach(room_num: u32, term: u64, seq: u64,
+    room_name: Bytes) | AttachAck(room_num: u32, term: u64, seq: u64, ok: bool, reason: u32)
+    | Detach(room_num: u32, term: u64, seq: u64, reason: u32) | LeaseRequest(room_num: u32,
+    term: u64, seq: u64) | LeaseGrant(room_num: u32, term: u64, seq: u64, remaining_ms: u32)
+    | Fence(room_num: u32, term: u64, seq: u64, participant: u64, epoch: u64) | FenceAck(
+    room_num: u32, term: u64, seq: u64) | FenceTable(room_num: u32, term: u64, seq: u64,
+    fences: List[(u64, u64)]) | FenceTableAck(room_num: u32, term: u64, seq: u64) | Layer(
+    room_num: u32, term: u64, seq: u64, layer_num: u32, participant: u64, epoch: u64,
+    kind: sdp.Codec, rid: Bytes)
 
 /// Messages carried on each room's own bidirectional stream (urgency 1).
 /// Every message carries `(room_num, term, seq)`.
-pub type RoomMsg = RoomOpen(room_num: u32, term: u64, seq: u64) | AdmitReq(room_num: u32, term: u64, seq: u64, req_id: u64, participant_hint: u64) | AdmitResp(room_num: u32, term: u64, seq: u64, req_id: u64, ok: bool, participant: u64, epoch: u64, reason: u32) | Subscribe(room_num: u32, term: u64, seq: u64, layer_num: u32, on: bool) | WantedMask(room_num: u32, term: u64, seq: u64, participant: u64, epoch: u64, pub_slot: u32, mask: u8) | SwitchReq(room_num: u32, term: u64, seq: u64, layer_num: u32, fir: bool) | Score(room_num: u32, term: u64, seq: u64, participant: u64, epoch: u64, score: i64, murmur: i64) | SenderReport(room_num: u32, term: u64, seq: u64, layer_num: u32, ntp_hi: u32, ntp_lo: u32, rtp_ts: u32, packets: u32, octets: u32) | Nack(room_num: u32, term: u64, seq: u64, layer_num: u32, rtp_seqs: List[u16])
+pub type RoomMsg = RoomOpen(room_num: u32, term: u64, seq: u64) | AdmitReq(room_num: u32, term: u64,
+    seq: u64, req_id: u64, participant_hint: u64) | AdmitResp(room_num: u32, term: u64, seq: u64,
+    req_id: u64, ok: bool, participant: u64, epoch: u64, reason: u32) | Subscribe(room_num: u32,
+    term: u64, seq: u64, layer_num: u32, on: bool) | WantedMask(room_num: u32, term: u64, seq: u64,
+    participant: u64, epoch: u64, pub_slot: u32, mask: u8) | SwitchReq(room_num: u32, term: u64,
+    seq: u64, layer_num: u32, fir: bool) | Score(room_num: u32, term: u64, seq: u64,
+    participant: u64, epoch: u64, score: i64, murmur: i64) | SenderReport(room_num: u32, term: u64,
+    seq: u64, layer_num: u32, ntp_hi: u32, ntp_lo: u32, rtp_ts: u32, packets: u32, octets: u32)
+    | Nack(room_num: u32, term: u64, seq: u64, layer_num: u32, rtp_seqs: List[u16])
 
 /// CAS-2: prepend the 8-byte media header `(room_num: u32, layer_num: u32)` to `rtp`.
 pub fn write_media_datagram(room_num: u32, layer_num: u32, rtp_pkt: Bytes, mut out: Bytes) {
@@ -177,7 +193,8 @@ pub fn encode_link_msg(msg: LinkMsg, mut out: Bytes) -> Result[(), WireError] {
             put_v(s, mut body)?
             10
         },
-        Layer(room_num: r, term: t, seq: s, layer_num: l, participant: p, epoch: ep, kind: k, rid: rid) => {
+        Layer(room_num: r, term: t, seq: s, layer_num: l, participant: p, epoch: ep, kind: k,
+            rid: rid) => {
             put_v(int.widen(r), mut body)?
             put_v(t, mut body)?
             put_v(s, mut body)?
@@ -210,7 +227,8 @@ pub fn encode_room_msg(msg: RoomMsg, mut out: Bytes) -> Result[(), WireError] {
             put_v(h, mut body)?
             2
         },
-        AdmitResp(room_num: r, term: t, seq: s, req_id: id, ok: ok, participant: p, epoch: ep, reason: why) => {
+        AdmitResp(room_num: r, term: t, seq: s, req_id: id, ok: ok, participant: p, epoch: ep,
+            reason: why) => {
             put_v(int.widen(r), mut body)?
             put_v(t, mut body)?
             put_v(s, mut body)?
@@ -237,7 +255,8 @@ pub fn encode_room_msg(msg: RoomMsg, mut out: Bytes) -> Result[(), WireError] {
             }, mut body)?
             4
         },
-        WantedMask(room_num: r, term: t, seq: s, participant: p, epoch: ep, pub_slot: ps, mask: m) => {
+        WantedMask(room_num: r, term: t, seq: s, participant: p, epoch: ep, pub_slot: ps,
+            mask: m) => {
             put_v(int.widen(r), mut body)?
             put_v(t, mut body)?
             put_v(s, mut body)?
@@ -269,7 +288,8 @@ pub fn encode_room_msg(msg: RoomMsg, mut out: Bytes) -> Result[(), WireError] {
             list.put_word_be(mut body, zigzag_encode(mu))
             7
         },
-        SenderReport(room_num: r, term: t, seq: s, layer_num: l, ntp_hi: hi, ntp_lo: lo, rtp_ts: ts, packets: pkts, octets: octs) => {
+        SenderReport(room_num: r, term: t, seq: s, layer_num: l, ntp_hi: hi, ntp_lo: lo, rtp_ts: ts,
+            packets: pkts, octets: octs) => {
             put_v(int.widen(r), mut body)?
             put_v(t, mut body)?
             put_v(s, mut body)?
@@ -462,7 +482,8 @@ pub fn decode_link_msg(tag: u64, body: Bytes, start: u64, end: u64) -> Result[Li
             let ep = get_v(body, mut at, end)?
             let k = tag_codec(get_v(body, mut at, end)?)?
             let rid = get_bytes(body, mut at, end, 32)?
-            Layer(room_num: r, term: t, seq: s, layer_num: l, participant: p, epoch: ep, kind: k, rid: take rid)
+            Layer(room_num: r, term: t, seq: s, layer_num: l, participant: p, epoch: ep, kind: k,
+                rid: take rid)
         },
         _ => return Error(Malformed),
     }
@@ -505,7 +526,8 @@ pub fn decode_room_msg(tag: u64, body: Bytes, start: u64, end: u64) -> Result[Ro
             let p = get_v(body, mut at, end)?
             let ep = get_v(body, mut at, end)?
             let why = get_u32(body, mut at, end)?
-            AdmitResp(room_num: r, term: t, seq: s, req_id: id, ok: ok_v == 1, participant: p, epoch: ep, reason: why)
+            AdmitResp(room_num: r, term: t, seq: s, req_id: id, ok: ok_v == 1, participant: p,
+                epoch: ep, reason: why)
         },
         4 => {
             let r = get_u32(body, mut at, end)?
@@ -529,7 +551,8 @@ pub fn decode_room_msg(tag: u64, body: Bytes, start: u64, end: u64) -> Result[Ro
             if mv > 255 {
                 return Error(Malformed)
             }
-            WantedMask(room_num: r, term: t, seq: s, participant: p, epoch: ep, pub_slot: ps, mask: int.narrow(mv))
+            WantedMask(room_num: r, term: t, seq: s, participant: p, epoch: ep, pub_slot: ps,
+                mask: int.narrow(mv))
         },
         6 => {
             let r = get_u32(body, mut at, end)?
@@ -554,7 +577,8 @@ pub fn decode_room_msg(tag: u64, body: Bytes, start: u64, end: u64) -> Result[Ro
             let sc_u: u64 = list.word_be(body, at)
             let mu_u: u64 = list.word_be(body, at + 8)
             at += 16
-            Score(room_num: r, term: t, seq: s, participant: p, epoch: ep, score: zigzag_decode(sc_u), murmur: zigzag_decode(mu_u))
+            Score(room_num: r, term: t, seq: s, participant: p, epoch: ep, score: zigzag_decode(
+                sc_u), murmur: zigzag_decode(mu_u))
         },
         8 => {
             let r = get_u32(body, mut at, end)?
@@ -570,7 +594,8 @@ pub fn decode_room_msg(tag: u64, body: Bytes, start: u64, end: u64) -> Result[Ro
             let pkts: u32 = list.word_be(body, at + 12)
             let octs: u32 = list.word_be(body, at + 16)
             at += 20
-            SenderReport(room_num: r, term: t, seq: s, layer_num: l, ntp_hi: hi, ntp_lo: lo, rtp_ts: ts, packets: pkts, octets: octs)
+            SenderReport(room_num: r, term: t, seq: s, layer_num: l, ntp_hi: hi, ntp_lo: lo,
+                rtp_ts: ts, packets: pkts, octets: octs)
         },
         9 => {
             let r = get_u32(body, mut at, end)?

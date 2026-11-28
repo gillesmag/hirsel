@@ -12,7 +12,8 @@ pub type SqlError {
 
 fn diagnostic(b: Bytes) -> Result[SqlError, Error] {
     let mut at: u64 = 0
-    let mut d = SqlError(sqlstate: string.from(""), severity: string.from(""), message: string.from(""), detail: None, constraint: None, table: None, column: None, hint: None, position: None)
+    let mut d = SqlError(sqlstate: string.from(""), severity: string.from(""), message: string.from(
+        ""), detail: None, constraint: None, table: None, column: None, hint: None, position: None)
     let mut seen: Inline[bool, 256] =[false; 256]
     loop {
         let start = end_at(b, mut at, 1)?
@@ -79,7 +80,8 @@ fn diagnostic(b: Bytes) -> Result[SqlError, Error] {
         }
     }
     consumed(b, at)?
-    if !seen[int.widen(b'C')] || !seen[int.widen(b'M')] || !(seen[int.widen(b'V')] || seen[int.widen(b'S')]) {
+    if !seen[int.widen(b'C')] || !seen[int.widen(b'M')] || !(seen[int.widen(b'V')] ||
+        seen[int.widen(b'S')]) {
         return Error(fields())
     }
     Ok(take d)

@@ -42,7 +42,8 @@ fn bucket_law_clock(take input: BucketSimClock) waits {
 
 fn bucket_law_signing_key() -> Secret {
     // AWS's documentation example key, derived for 20130524/us-east-1/s3.
-    let raw: Inline[u8, 32] =[219, 184, 147, 172, 192, 16, 150, 73, 24, 241, 253, 67, 58, 221, 135, 199, 14, 139, 13, 182, 190, 48, 193, 251, 234, 254, 250, 94, 198, 186, 131, 120]
+    let raw: Inline[u8, 32] =[219, 184, 147, 172, 192, 16, 150, 73, 24, 241, 253, 67, 58, 221, 135,
+        199, 14, 139, 13, 182, 190, 48, 193, 251, 234, 254, 250, 94, 198, 186, 131, 120]
     let mut owned: Bytes = list.with_capacity(32)
     for i in 0u64 .. 32 {
         list.push(mut owned, raw[i])
@@ -55,39 +56,55 @@ fn bucket_law_spare() -> Addr {
 }
 
 // Requests to s3.test may be cut. Requests to spare.test never are.
-fn bucket_law_sim(tasks: Tasks, real: Clock, seed: u64, cut: Option[std.sim.s3.Cut], take faults: List[std.sim.s3.Fault]) -> BucketSim {
+fn bucket_law_sim(tasks: Tasks, real: Clock, seed: u64, cut: Option[std.sim.s3.Cut],
+    take faults: List[std.sim.s3.Fault]) -> BucketSim {
     bucket_law_sim_plan(tasks, real, seed, cut, take faults, std.sim.world.plan(seed))
 }
 
-fn bucket_law_sim_plan(tasks: Tasks, real: Clock, seed: u64, cut: Option[std.sim.s3.Cut], take faults: List[std.sim.s3.Fault], take plan: std.sim.world.Plan) -> BucketSim {
+fn bucket_law_sim_plan(tasks: Tasks, real: Clock, seed: u64, cut: Option[std.sim.s3.Cut],
+    take faults: List[std.sim.s3.Fault], take plan: std.sim.world.Plan) -> BucketSim {
     bucket_law_sim_holds(tasks, real, seed, cut, take faults, list.new(), take plan)
 }
 
-fn bucket_law_sim_holds(tasks: Tasks, real: Clock, seed: u64, cut: Option[std.sim.s3.Cut], take faults: List[std.sim.s3.Fault], take holds: List[std.sim.s3.Hold], take plan: std.sim.world.Plan) -> BucketSim {
+fn bucket_law_sim_holds(tasks: Tasks, real: Clock, seed: u64, cut: Option[std.sim.s3.Cut],
+    take faults: List[std.sim.s3.Fault], take holds: List[std.sim.s3.Hold],
+    take plan: std.sim.world.Plan) -> BucketSim {
     let (world, time) = std.sim.world.new(seed, 0, 1369353600000)
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let driver = task.spawn(tasks, bytes 65536, BucketSimClock(world: take world, stop: take stopping, real), bucket_law_clock)
-    let (endpoint, take server) = bucket_law_server(tasks, time, cut, take faults, take holds, take plan)
-    BucketSim(network: std.sim.s3.endpoint_network(endpoint), endpoint, time, server: take server, driver: take driver, stop: take stop)
+    let driver = task.spawn(tasks, bytes 65536, BucketSimClock(world: take world,
+        stop: take stopping, real), bucket_law_clock)
+    let (endpoint, take server) = bucket_law_server(tasks, time, cut, take faults, take holds,
+        take plan)
+    BucketSim(network: std.sim.s3.endpoint_network(endpoint), endpoint, time, server: take server,
+        driver: take driver, stop: take stop)
 }
 
-fn bucket_law_server(tasks: Tasks, time: Clock, cut: Option[std.sim.s3.Cut], take faults: List[std.sim.s3.Fault], take holds: List[std.sim.s3.Hold], take plan: std.sim.world.Plan) -> (std.sim.s3.Endpoint, Task[std.sim.s3.Report]) {
+fn bucket_law_server(tasks: Tasks, time: Clock, cut: Option[std.sim.s3.Cut], take faults: List[
+    std.sim.s3.Fault], take holds: List[std.sim.s3.Hold], take plan: std.sim.world.Plan) -> (
+    std.sim.s3.Endpoint, Task[std.sim.s3.Report]) {
     bucket_law_server_sized(tasks, time, cut, take faults, take holds, take plan, 33554432)
 }
 
-fn bucket_law_server_sized(tasks: Tasks, time: Clock, cut: Option[std.sim.s3.Cut], take faults: List[std.sim.s3.Fault], take holds: List[std.sim.s3.Hold], take plan: std.sim.world.Plan, server_room: u64) -> (std.sim.s3.Endpoint, Task[std.sim.s3.Report]) {
+fn bucket_law_server_sized(tasks: Tasks, time: Clock, cut: Option[std.sim.s3.Cut],
+    take faults: List[std.sim.s3.Fault], take holds: List[std.sim.s3.Hold],
+    take plan: std.sim.world.Plan, server_room: u64) -> (std.sim.s3.Endpoint, Task[
+    std.sim.s3.Report]) {
     let address = Addr(ip: V4(2130706433), port: 8080)
     let mut net_model = std.sim.net.new(std.sim.net.defaults())
     let mut primary: List[Ip] = list.with_capacity(1)
     list.push(mut primary, address.ip)
     std.sim.net.resolve_as(mut net_model, string.from("bucket.s3.test"), take primary)
-    std.sim.net.handshake_as(mut net_model, string.from("bucket.s3.test"), Ok(Handshake(protocol: Some(0), peer: (0, 0, 0, 0))))
+    std.sim.net.handshake_as(mut net_model, string.from("bucket.s3.test"), Ok(Handshake(
+        protocol: Some(0), peer: (0, 0, 0, 0))))
     let mut spare: List[Ip] = list.with_capacity(1)
     list.push(mut spare, bucket_law_spare().ip)
     std.sim.net.resolve_as(mut net_model, string.from("bucket.spare.test"), take spare)
     let key = bucket_law_signing_key()
     let verify = result.unwrap(secret.narrow(key, "verify"))
-    let config = std.sim.s3.Config(address, cut: cut, network: take net_model, after_resolve: None, credential: string.from("AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request"), signing_key: take verify, faults: take faults, holds: take holds, exists_status: 412, fragment_bytes: 4096, max_body: 16777216)
+    let config = std.sim.s3.Config(address, cut: cut, network: take net_model, after_resolve: None,
+        credential: string.from("AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request"),
+        signing_key: take verify, faults: take faults, holds: take holds, exists_status: 412,
+        fragment_bytes: 4096, max_body: 16777216)
     std.sim.s3.start_service(tasks, take config, take plan, time, 1048576, server_room)
 }
 
@@ -95,10 +112,12 @@ fn bucket_law_place(host_name: String) -> std.object.Bucket {
     let mut endpoint = string.from("http://")
     string.push(mut endpoint, host_name)
     string.push(mut endpoint, ":8080")
-    std.object.Bucket(endpoint: take endpoint, aws_region: string.from("us-east-1"), bucket: string.from("bucket"), prefix: string.from(""), style: Virtual)
+    std.object.Bucket(endpoint: take endpoint, aws_region: string.from("us-east-1"),
+        bucket: string.from("bucket"), prefix: string.from(""), style: Virtual)
 }
 
-fn bucket_law_client(s: BucketSim, tasks: Tasks, host_name: String, seed: u64) -> Result[std.object.Client, Error] waits {
+fn bucket_law_client(s: BucketSim, tasks: Tasks, host_name: String, seed: u64) -> Result[
+    std.object.Client, Error] waits {
     bucket_law_client_with(s, tasks, host_name, seed, false)
 }
 
@@ -106,15 +125,19 @@ fn bucket_law_lanes(lanes: u64) -> std.object.LaneConfig {
     std.object.LaneConfig(requested_lanes: lanes, lane_bytes: 1048576)
 }
 
-fn bucket_law_client_with(s: BucketSim, tasks: Tasks, host_name: String, seed: u64, typed: bool) -> Result[std.object.Client, Error] waits {
+fn bucket_law_client_with(s: BucketSim, tasks: Tasks, host_name: String, seed: u64, typed: bool) ->
+    Result[std.object.Client, Error] waits {
     bucket_law_client_lanes(s, tasks, host_name, seed, typed, 0)
 }
 
-fn bucket_law_client_lanes(s: BucketSim, tasks: Tasks, host_name: String, seed: u64, typed: bool, lanes: u64) -> Result[std.object.Client, Error] waits {
+fn bucket_law_client_lanes(s: BucketSim, tasks: Tasks, host_name: String, seed: u64, typed: bool,
+    lanes: u64) -> Result[std.object.Client, Error] waits {
     bucket_endpoint_client(s.endpoint, s.network, s.time, tasks, host_name, seed, typed, lanes)
 }
 
-fn bucket_endpoint_client(endpoint: std.sim.s3.Endpoint, network: Net, time: Clock, tasks: Tasks, host_name: String, seed: u64, typed: bool, lanes: u64) -> Result[std.object.Client, Error] waits {
+fn bucket_endpoint_client(endpoint: std.sim.s3.Endpoint, network: Net, time: Clock, tasks: Tasks,
+    host_name: String, seed: u64, typed: bool, lanes: u64) -> Result[std.object.Client,
+    Error] waits {
     let secret_bytes = string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"))
     let root = result.unwrap(secret.seal(take secret_bytes, "kdf"))
     let credentials_set = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take root, "")
@@ -122,9 +145,11 @@ fn bucket_endpoint_client(endpoint: std.sim.s3.Endpoint, network: Net, time: Clo
     let place = bucket_law_place(host_name)
     let random = provide.random(seed)
     let connected = if typed {
-        std.object.start_simulated(endpoint, tasks, take place, take credentials_set, time, random, bucket_law_lanes(lanes), deadline)
+        std.object.start_simulated(endpoint, tasks, take place, take credentials_set, time, random,
+            bucket_law_lanes(lanes), deadline)
     } else {
-        std.object.start(network, tasks, take place, take credentials_set, None, System, time, random, bucket_law_lanes(lanes), deadline)
+        std.object.start(network, tasks, take place, take credentials_set, None, System, time,
+            random, bucket_law_lanes(lanes), deadline)
     }
     match take connected {
         Ok(take client) => Ok(take client),
@@ -132,7 +157,8 @@ fn bucket_endpoint_client(endpoint: std.sim.s3.Endpoint, network: Net, time: Clo
     }
 }
 
-fn bucket_law_https_client(s: BucketSim, tasks: Tasks, host_name: String, seed: u64) -> Result[std.object.Client, Error] waits {
+fn bucket_law_https_client(s: BucketSim, tasks: Tasks, host_name: String, seed: u64) -> Result[
+    std.object.Client, Error] waits {
     let secret_bytes = string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"))
     let root = result.unwrap(secret.seal(take secret_bytes, "kdf"))
     let credentials_set = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take root, "")
@@ -140,8 +166,10 @@ fn bucket_law_https_client(s: BucketSim, tasks: Tasks, host_name: String, seed: 
     let mut endpoint = string.from("https://")
     string.push(mut endpoint, host_name)
     string.push(mut endpoint, ":8080")
-    let place = std.object.Bucket(endpoint: take endpoint, aws_region: string.from("us-east-1"), bucket: string.from("bucket"), prefix: string.from(""), style: Virtual)
-    match std.object.start(s.network, tasks, take place, take credentials_set, None, System, s.time, provide.random(seed), bucket_law_lanes(1), deadline) {
+    let place = std.object.Bucket(endpoint: take endpoint, aws_region: string.from("us-east-1"),
+        bucket: string.from("bucket"), prefix: string.from(""), style: Virtual)
+    match std.object.start(s.network, tasks, take place, take credentials_set, None, System, s.time,
+        provide.random(seed), bucket_law_lanes(1), deadline) {
         Ok(take client) => Ok(take client),
         Error(take e) => Error(Remote(take e)),
     }
@@ -182,7 +210,8 @@ fn bucket_law_rows_table(mut db: Db) -> Result[Table[u64, Bytes], Error] waits {
 fn bucket_law_commit(mut db: Db, k: u64) -> Result[(), Error] waits {
     let rows = bucket_law_rows_table(mut db)?
     let value = bucket_law_value(k)
-    let done = run(mut db, None, (copy_env(k), copy_env(rows), copy_env(value)), fn(mut tx, call_env) -> Result[(), Error] {
+    let done = run(mut db, None, (copy_env(k), copy_env(rows), copy_env(value)), fn(mut tx,
+        call_env) -> Result[(), Error] {
         put(mut tx, call_env.1, call_env.0, call_env.2)
     })?
     let Committed(take receipt) = take done else {
@@ -201,7 +230,8 @@ fn bucket_law_round(mut db: Db, k: u64) -> Result[(), Error] waits {
     bucket_law_checkpoint(mut db)
 }
 
-fn bucket_law_authority(s: BucketSim, tasks: Tasks, host_name: String, seed: u64) -> Result[Authority, Error] waits {
+fn bucket_law_authority(s: BucketSim, tasks: Tasks, host_name: String, seed: u64) -> Result[
+    Authority, Error] waits {
     let client = bucket_law_client_with(s, tasks, host_name, seed, true)?
     Ok(object_authority(take client, "bucket", BUCKET_LAW_OP_MS))
 }
@@ -211,7 +241,8 @@ fn bucket_law_write(tasks: Tasks, r: Random, s: BucketSim, rounds: u64) -> (u64,
     let Ok(take authority) = bucket_law_authority(s, tasks, "s3.test", 1) else {
         return (0, false)
     }
-    let Ok(take opened) = open_authority(tasks, take authority, s.time, r, bucket_law_options(true)) else {
+    let Ok(take opened) = open_authority(tasks, take authority, s.time, r, bucket_law_options(
+        true)) else {
         return (0, false)
     }
     let mut db = take opened
@@ -254,7 +285,8 @@ fn bucket_law_rows(mut db: Db) -> Result[u64, Error] waits {
 }
 
 // Recovers through the uncut address. Zero when the bucket holds no store.
-fn bucket_law_recover(tasks: Tasks, r: Random, s: BucketSim, host_name: String, seed: u64) -> Result[u64, Error] waits {
+fn bucket_law_recover(tasks: Tasks, r: Random, s: BucketSim, host_name: String, seed: u64) ->
+    Result[u64, Error] waits {
     let authority = bucket_law_authority(s, tasks, host_name, seed)?
     let mut db = match open_authority(tasks, take authority, s.time, r, bucket_law_options(false)) {
         Ok(take opened) => take opened,
@@ -282,7 +314,8 @@ fn bucket_law_report(take s: BucketSim) -> std.sim.s3.Report waits {
 
 // At most one serial GROUP can apply without an answer. Cold recovery has
 // no directory of its own and must recover the register's durable prefix.
-fn bucket_law_cut(c: Clock, r: Random, tasks: Tasks, seed: u64, cut: std.sim.s3.Cut, take faults: List[std.sim.s3.Fault]) -> Result[bool, Error] waits {
+fn bucket_law_cut(c: Clock, r: Random, tasks: Tasks, seed: u64, cut: std.sim.s3.Cut,
+    take faults: List[std.sim.s3.Fault]) -> Result[bool, Error] waits {
     let apply = cut.apply
     let s = bucket_law_sim(tasks, c, seed, Some(cut), take faults)
     let (acked, finished) = bucket_law_write(tasks, r, s, BUCKET_LAW_ROUNDS)
@@ -311,8 +344,10 @@ fn bucket_law_seed(e: Env, fallback: u64) -> u64 {
 @test
 fn bucket_test_l4_cuts(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     for after in 0u64 .. 128 {
-        let finished_applied = bucket_law_cut(c, r, tasks, 0, bucket_law_wire_cut(after, true), list.new())?
-        let finished_dropped = bucket_law_cut(c, r, tasks, 0, bucket_law_wire_cut(after, false), list.new())?
+        let finished_applied = bucket_law_cut(c, r, tasks, 0, bucket_law_wire_cut(after, true),
+            list.new())?
+        let finished_dropped = bucket_law_cut(c, r, tasks, 0, bucket_law_wire_cut(after, false),
+            list.new())?
         if finished_applied && finished_dropped {
             if after < 4 * BUCKET_LAW_ROUNDS {
                 fail("bucket wire cut: the cut never reached the writer")
@@ -341,10 +376,12 @@ fn bucket_test_soak(c: Clock, r: Random, tasks: Tasks, e: Env) -> Result[(), Err
 
 fn bucket_law_fence(r: Random, tasks: Tasks, s: BucketSim) -> Result[(), Error] waits {
     let first = bucket_law_authority(s, tasks, "s3.test", 1)?
-    let mut a = open_authority(tasks, take first, s.time, r, bucket_law_options(true)) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut a = open_authority(tasks, take first, s.time, r, bucket_law_options(true)) ?=> |Refusal(
+        error: take problem, ..)| take problem
     bucket_law_round(mut a, 1)?
     let second = bucket_law_authority(s, tasks, "s3.test", 2)?
-    let mut b = open_authority(tasks, take second, s.time, r, bucket_law_options(false)) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut b = open_authority(tasks, take second, s.time, r, bucket_law_options(
+        false)) ?=> |Refusal(error: take problem, ..)| take problem
     match bucket_law_round(mut a, 4) {
         Error(Fenced(1)) => {},
         _ => fail("bucket fence: the old writer published past the new claim"),
@@ -386,7 +423,8 @@ fn bucket_law_capture(r: Random, tasks: Tasks, s: BucketSim) -> Result[(), Error
     // A plan carries no identity options: the writer names its own ClaimAuth.
     options.claim_auth = Some(bucket_law_adopt_auth())
     let first = bucket_law_authority(s, tasks, "s3.test", 1)?
-    let mut writer = open_authority(tasks, take first, s.time, r, options) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut writer = open_authority(tasks, take first, s.time, r, options) ?=> |Refusal(
+        error: take problem, ..)| take problem
     bucket_law_round(mut writer, 1)?
     bucket_law_commit(mut writer, 2)?
     let rows = bucket_law_rows_table(mut writer)?
@@ -395,30 +433,36 @@ fn bucket_law_capture(r: Random, tasks: Tasks, s: BucketSim) -> Result[(), Error
     let source = bucket_law_authority(s, tasks, "s3.test", 2)?
     let mut wrong_activation: Options = clone(options)
     wrong_activation.activation = Some(1u64)
-    let Error(Refusal(error: NotCurrent(0), authority: take returned)) = open_authority(tasks, take source, s.time, r, wrong_activation) else {
+    let Error(Refusal(error: NotCurrent(0), authority: take returned)) = open_authority(tasks,
+        take source, s.time, r, wrong_activation) else {
         fail("L61: the writer open did not refuse the wrong activation")
     }
     let mut process = followers()
     let service = follower_law_service(tasks, plan, 1)?
-    let mut mirror = follower(mut process, follower_slot(follower_owner(service)?, plan)?, take returned, s.time, options.expect)?
+    let mut mirror = follower(mut process, follower_slot(follower_owner(service)?, plan)?,
+        take returned, s.time, options.expect)?
     let Some(main) = follower_branch(mirror, "main") else {
         fail("the follower did not recover main")
     }
     let before = snapshot_follower(mirror, main)?
     let read_handle = follower_reader(mirror, 0u64)?
-    if get(read_handle, before, rows, 2)? != Some(bucket_law_value(2)) || follower_head(mirror)?.claim.epoch != 1 {
+    if get(read_handle, before, rows, 2)? != Some(bucket_law_value(2)) || follower_head(
+        mirror)?.claim.epoch != 1 {
         fail("the follower missed the durable group or claimed the register")
     }
     let successor_grant = bucket_law_authority(s, tasks, "s3.test", 3)?
-    let mut successor = open_authority(tasks, take successor_grant, s.time, r, options) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut successor = open_authority(tasks, take successor_grant, s.time, r,
+        options) ?=> |Refusal(error: take problem, ..)| take problem
     bucket_law_commit(mut successor, 3)?
     close(take successor)?
     let deadline = clock.deadline_after_ms(host.mono_ns(s.time), BUCKET_LAW_OP_MS)
     let current = fresh(mut mirror, deadline)?
-    if get(read_handle, current, rows, 3)? != Some(bucket_law_value(3)) || follower_head(mirror)?.claim.epoch != 2 {
+    if get(read_handle, current, rows, 3)? != Some(bucket_law_value(3)) || follower_head(
+        mirror)?.claim.epoch != 2 {
         fail("the refreshed follower missed the successor's durable group")
     }
-    if get(read_handle, before, rows, 2)? != Some(bucket_law_value(2)) || get(read_handle, before, rows, 3)? != None {
+    if get(read_handle, before, rows, 2)? != Some(bucket_law_value(2)) || get(read_handle, before,
+        rows, 3)? != None {
         fail("refresh changed the previous capture")
     }
     Ok(())
@@ -432,10 +476,12 @@ fn bucket_test_read_only_capture(c: Clock, r: Random, tasks: Tasks) -> Result[()
     checked
 }
 
-fn bucket_m2_law_commit_packet(mut raw: Bytes, head: history.HistoryHead, version_number: u64) -> Result[(), Error] {
+fn bucket_m2_law_commit_packet(mut raw: Bytes, head: history.HistoryHead, version_number: u64) ->
+    Result[(), Error] {
     let seq = failure_result_from_rep(history.history_next_id(head.entry.seq))?
     let ctx = format.DiskContext(store: head.store, role: 2, seq)
-    failure_result_from_rep(history.history_packet_header(mut raw, ctx, head.pair.epoch, head.authority_kind, head.entry))?
+    failure_result_from_rep(history.history_packet_header(mut raw, ctx, head.pair.epoch,
+        head.authority_kind, head.entry))?
     list.fill(mut raw, 16, 0u8)
     list.put_word_le(mut raw, 0u32)
     list.put_word_le(mut raw, version_number)
@@ -446,7 +492,8 @@ fn bucket_m2_law_commit_packet(mut raw: Bytes, head: history.HistoryHead, versio
     failure_result_from_rep(types.capacity(format.history_seal(mut raw, ctx, 112, 0x0011)))
 }
 
-fn bucket_m2_law_register(tasks: Tasks, sim: BucketSim) -> Result[(pages.HistoryRef, pages.HistoryRef), Error] waits {
+fn bucket_m2_law_register(tasks: Tasks, sim: BucketSim) -> Result[(pages.HistoryRef,
+    pages.HistoryRef), Error] waits {
     let mut first = bucket_law_client(sim, tasks, "s3.test", 1)?
     let mut second = bucket_law_client(sim, tasks, "s3.test", 2)?
     let config = history.object_history_config(std.object.bucket_config(first), "bucket")
@@ -454,33 +501,44 @@ fn bucket_m2_law_register(tasks: Tasks, sim: BucketSim) -> Result[(pages.History
     let mut a_buffers = failure_result_from_rep(history.history_buffers(1024))?
     let mut b_buffers = failure_result_from_rep(history.history_buffers(1024))?
     let due = std.object.deadline_after_ms(first, BUCKET_LAW_OP_MS)
-    let mut a = failure_result_from_rep(history.history_publish_genesis(mut first, store_key_to_rep(StoreId(hi: 9, lo: 10)), store_key_to_rep(StoreId(hi: 11, lo: 12)), 1, metadata, mut a_buffers, due, limits_to_rep(default_limits()), None))?
-    failure_result_from_rep(history.history_claim_packet(mut a_buffers.packet, history.register_head(a)))?
-    let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(mut first, mut a, metadata, mut a_buffers, due))? else {
+    let mut a = failure_result_from_rep(history.history_publish_genesis(mut first, store_key_to_rep(
+        StoreId(hi: 9, lo: 10)), store_key_to_rep(StoreId(hi: 11, lo: 12)), 1, metadata,
+        mut a_buffers, due, limits_to_rep(default_limits()), None))?
+    failure_result_from_rep(history.history_claim_packet(mut a_buffers.packet,
+        history.register_head(a)))?
+    let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(mut first,
+        mut a, metadata, mut a_buffers, due))? else {
         fail("genesis CLAIM did not advance")
     }
     bucket_m2_law_commit_packet(mut a_buffers.packet, history.register_head(a), 1)?
-    let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(mut first, mut a, metadata, mut a_buffers, due))? else {
+    let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(mut first,
+        mut a, metadata, mut a_buffers, due))? else {
         fail("first commit did not advance")
     }
-    let _ = failure_result_from_rep(history.history_fetch(mut second, "head", mut b_buffers.witness, due))?
+    let _ = failure_result_from_rep(history.history_fetch(mut second, "head", mut b_buffers.witness,
+        due))?
     let captured = failure_result_from_rep(history.history_decode_head(b_buffers.witness))?
-    let HistoryClaimed(take claimed) = history_replace_claim(mut second, captured.head, StoreId(hi: 13, lo: 14), bucket_law_adopt_auth(), mut b_buffers, due, None)? else {
+    let HistoryClaimed(take claimed) = history_replace_claim(mut second, captured.head, StoreId(
+        hi: 13, lo: 14), bucket_law_adopt_auth(), mut b_buffers, due, None)? else {
         fail("second holder failed to claim")
     }
     let mut b = take claimed
-    failure_result_from_rep(history.history_claim_packet(mut b_buffers.packet, history.register_head(b)))?
-    let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(mut second, mut b, metadata, mut b_buffers, due))? else {
+    failure_result_from_rep(history.history_claim_packet(mut b_buffers.packet,
+        history.register_head(b)))?
+    let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(mut second,
+        mut b, metadata, mut b_buffers, due))? else {
         fail("second holder's CLAIM did not advance")
     }
     bucket_m2_law_commit_packet(mut a_buffers.packet, history.register_head(a), 2)?
     let orphan = history.history_new_ref(4, 1, a_buffers.packet)
-    let refused = failure_result_from_rep(history.history_register_advance(mut first, mut a, metadata, mut a_buffers, due))
+    let refused = failure_result_from_rep(history.history_register_advance(mut first, mut a,
+        metadata, mut a_buffers, due))
     if let Error(Fenced(1)) = refused {} else {
         fail("the stale holder's advance did not return Fenced")
     }
     bucket_m2_law_commit_packet(mut a_buffers.packet, history.register_head(a), 3)?
-    if let Error(Fenced(1)) = failure_result_from_rep(history.history_register_advance(mut first, mut a, metadata, mut a_buffers, due)) {} else {
+    if let Error(Fenced(1)) = failure_result_from_rep(history.history_register_advance(mut first,
+        mut a, metadata, mut a_buffers, due)) {} else {
         fail("the stale holder lost its terminal error")
     }
     Ok((history.register_head(b).entry, orphan))
@@ -489,8 +547,10 @@ fn bucket_m2_law_register(tasks: Tasks, sim: BucketSim) -> Result[(pages.History
 // L53 register portion. An obsolete If-Match may leave immutable debris.
 // Head names only the new holder's chain.
 @test
-fn bucket_test_m2_register_fence(c: Clock, tasks: Tasks, seed_grant: Env, out: Stdout) -> Result[(), Error] waits {
-    trust_seed_gate("bucket_test_m2_register_fence", bucket_m2_register_fence_run(c, tasks, seed_grant, out))
+fn bucket_test_m2_register_fence(c: Clock, tasks: Tasks, seed_grant: Env, out: Stdout) -> Result[(),
+    Error] waits {
+    trust_seed_gate("bucket_test_m2_register_fence", bucket_m2_register_fence_run(c, tasks,
+        seed_grant, out))
 }
 
 fn bucket_m2_law_recover(tasks: Tasks, sim: BucketSim) -> Result[(), Error] waits {
@@ -510,8 +570,10 @@ fn bucket_m2_law_recover(tasks: Tasks, sim: BucketSim) -> Result[(), Error] wait
 }
 
 @test
-fn bucket_test_m2_link_recovery(c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
-    trust_seed_gate("bucket_test_m2_link_recovery", bucket_m2_link_recovery_run(c, tasks, seed_grant))
+fn bucket_test_m2_link_recovery(c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(),
+    Error] waits {
+    trust_seed_gate("bucket_test_m2_link_recovery", bucket_m2_link_recovery_run(c, tasks,
+        seed_grant))
 }
 
 fn bucket_m2_law_retained() -> Result[(), Error] {
@@ -520,12 +582,16 @@ fn bucket_m2_law_retained() -> Result[(), Error] {
     let twenty_four = pages.HistoryRef(seq: 24, epoch: 2, len: 189, digest: 24)
     let mut earlier: List[pages.HistoryRef] = list.with_capacity(1)
     list.push(mut earlier, ten)
-    let before = history.HistoryMark(activation: history.HistoryActivation(number: 0, binding: [0; 32]), manifest: twenty, floor: 10, retained: take earlier, depth: 0, locate_at: 0, locate_end: 0)
+    let before = history.HistoryMark(activation: history.HistoryActivation(number: 0,
+        binding: [0; 32]), manifest: twenty, floor: 10, retained: take earlier, depth: 0,
+        locate_at: 0, locate_end: 0)
     let cut = failure_result_from_rep(object_writer.history_retain(before, twenty, 24, 1))?
     if cut.floor != 24 || list.len(cut.earlier) != 0 {
         fail("retain 1 kept an older checkpoint")
     }
-    let short = history.HistoryMark(activation: history.HistoryActivation(number: 0, binding: [0; 32]), manifest: twenty_four, floor: 24, retained: list.new(), depth: 0, locate_at: 0, locate_end: 0)
+    let short = history.HistoryMark(activation: history.HistoryActivation(number: 0,
+        binding: [0; 32]), manifest: twenty_four, floor: 24, retained: list.new(), depth: 0,
+        locate_at: 0, locate_end: 0)
     let widened = failure_result_from_rep(object_writer.history_retain(short, twenty_four, 28, 3))?
     if widened.floor != 24 || list.len(widened.earlier) != 1 || widened.earlier[0].seq != 24 {
         fail("raising retain revived a checkpoint")
@@ -544,14 +610,40 @@ fn bucket_test_m2_reclaim_candidates() -> Result[(), Error] {
     list.push(mut chain, history.HistoryLink(epoch: 2, len: 42, digest: 23))
     list.push(mut chain, history.HistoryLink(epoch: 2, len: 42, digest: 24))
     let mut live_bytes: Map[String, ()] = map.new()
-    map.insert(mut live_bytes, string.from("p-00000000000000000002-00000000000000000001-0000000000000002"), ())
+    map.insert(mut live_bytes, string.from(
+        "p-00000000000000000002-00000000000000000001-0000000000000002"), ())
     let mut leased: Map[String, ()] = map.new()
-    map.insert(mut leased, string.from("e-00000000000000000009-00000000000000000001-0000000000000009"), ())
-    let pass = object_writer.ReclaimPass(epoch: 2, recovered_checkpoint: 20, position: 24, checkpoint: 24, floor: 10, generation: 4, next_pack: 100, chain: take chain, live: take live_bytes, leased: take leased)
-    if object_writer.history_dead_key(pass, "e-00000000000000000015-00000000000000000001-000000000000ffff") || object_writer.history_dead_key(pass, "e-00000000000000000021-00000000000000000001-0000000000000015") || object_writer.history_dead_key(pass, "e-00000000000000000025-00000000000000000002-000000000000ffff") || object_writer.history_dead_key(pass, "e-00000000000000000009-00000000000000000001-0000000000000009") || object_writer.history_dead_key(pass, "p-00000000000000000002-00000000000000000001-0000000000000002") || object_writer.history_dead_key(pass, "p-00000000000000000003-00000000000000000003-0000000000000003") || object_writer.history_dead_key(pass, "p-00000000000000000100-00000000000000000002-0000000000000003") || object_writer.history_dead_upload(pass, "p-00000000000000000099-00000000000000000002-0000000000000003") {
+    map.insert(mut leased, string.from(
+        "e-00000000000000000009-00000000000000000001-0000000000000009"), ())
+    let pass = object_writer.ReclaimPass(epoch: 2, recovered_checkpoint: 20, position: 24,
+        checkpoint: 24, floor: 10, generation: 4, next_pack: 100, chain: take chain,
+        live: take live_bytes, leased: take leased)
+    if object_writer.history_dead_key(pass,
+        "e-00000000000000000015-00000000000000000001-000000000000ffff") ||
+        object_writer.history_dead_key(pass,
+        "e-00000000000000000021-00000000000000000001-0000000000000015") ||
+        object_writer.history_dead_key(pass,
+        "e-00000000000000000025-00000000000000000002-000000000000ffff") ||
+        object_writer.history_dead_key(pass,
+        "e-00000000000000000009-00000000000000000001-0000000000000009") ||
+        object_writer.history_dead_key(pass,
+        "p-00000000000000000002-00000000000000000001-0000000000000002") ||
+        object_writer.history_dead_key(pass,
+        "p-00000000000000000003-00000000000000000003-0000000000000003") ||
+        object_writer.history_dead_key(pass,
+        "p-00000000000000000100-00000000000000000002-0000000000000003") ||
+        object_writer.history_dead_upload(pass,
+        "p-00000000000000000099-00000000000000000002-0000000000000003") {
         fail("the pass selected a live, leased or later name")
     }
-    if !object_writer.history_dead_key(pass, "e-00000000000000000008-00000000000000000001-0000000000000008") || !object_writer.history_dead_key(pass, "e-00000000000000000021-00000000000000000001-000000000000ffff") || !object_writer.history_dead_key(pass, "p-00000000000000000099-00000000000000000002-0000000000000003") || !object_writer.history_dead_upload(pass, "p-00000000000000000099-00000000000000000001-0000000000000003") {
+    if !object_writer.history_dead_key(pass,
+        "e-00000000000000000008-00000000000000000001-0000000000000008") ||
+        !object_writer.history_dead_key(pass,
+        "e-00000000000000000021-00000000000000000001-000000000000ffff") ||
+        !object_writer.history_dead_key(pass,
+        "p-00000000000000000099-00000000000000000002-0000000000000003") ||
+        !object_writer.history_dead_upload(pass,
+        "p-00000000000000000099-00000000000000000001-0000000000000003") {
         fail("the pass retained a name known to be dead")
     }
     Ok(())
@@ -568,7 +660,8 @@ fn bucket_m2_seed_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let data = bucket_m2_pack_value()
-    let outcome = run(mut db, None, (copy_env(rows), copy_env(data)), fn(mut tx, call_env) -> Result[(), Error] {
+    let outcome = run(mut db, None, (copy_env(rows), copy_env(data)), fn(mut tx, call_env) ->
+        Result[(), Error] {
         put(mut tx, call_env.0, 7, call_env.1)
     })?
     if let Committed(_) = outcome {} else {
@@ -580,14 +673,16 @@ fn bucket_m2_seed_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
 
 fn bucket_m2_object_header(mut raw: Bytes, id: StoreId, role: u8, seq: u64) -> Result[(), Error] {
     let mut header: Bytes = list.with_capacity(72 + format.BINDING_BYTES)
-    failure_result_from_rep(types.capacity(format.history_append_header(mut header, format.DiskContext(store: store_key_to_rep(id), role, seq), 1, 1)))?
+    failure_result_from_rep(types.capacity(format.history_append_header(mut header,
+        format.DiskContext(store: store_key_to_rep(id), role, seq), 1, 1)))?
     for at in 0u64 .. 72 {
         raw[at] = header[at]
     }
     Ok(())
 }
 
-fn bucket_m2_pack_entry(mut raw: Bytes, id: StoreId, manifest: pages.HistoryRef, refs: List[pages.HistoryRef]) -> Result[pages.HistoryRef, Error] {
+fn bucket_m2_pack_entry(mut raw: Bytes, id: StoreId, manifest: pages.HistoryRef, refs: List[
+    pages.HistoryRef]) -> Result[pages.HistoryRef, Error] {
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 1)
     let empty = pages.HistoryRef(seq: 0, epoch: 0, len: 0, digest: 0)
     failure_result_from_rep(history.history_packet_header(mut raw, ctx, 1, 1, empty))?
@@ -610,10 +705,12 @@ fn bucket_m2_pack_entry(mut raw: Bytes, id: StoreId, manifest: pages.HistoryRef,
     Ok(history.history_new_ref(1, 1, raw))
 }
 
-fn bucket_m2_upload_checkpoint(d: Dir, tasks: Tasks, sim: BucketSim) -> Result[(history.ObjectPackRead, history.HistoryHead), Error] waits {
+fn bucket_m2_upload_checkpoint(d: Dir, tasks: Tasks, sim: BucketSim) -> Result[(
+    history.ObjectPackRead, history.HistoryHead), Error] waits {
     let (id, take selected) = read_page_manifest_file(d)?
     let validated = validate_page_manifest(d, id, take selected)?
-    let manifest.ValidatedPageManifest(manifest: take initial, inventory: take inventory, ..) = take validated
+    let manifest.ValidatedPageManifest(manifest: take initial, inventory: take inventory, ..) =
+        take validated
     let mut page_record = take initial
     page_record.first_live = 1
     page_record.prev_first = 1
@@ -638,15 +735,20 @@ fn bucket_m2_upload_checkpoint(d: Dir, tasks: Tasks, sim: BucketSim) -> Result[(
     list.sort(mut refs, fn(a: pages.HistoryRef, b: pages.HistoryRef) -> Order {
         order.compare(a.seq, b.seq)
     })
-    let mut raw_manifest = failure_result_from_rep(manifest.disk_page_manifest_bytes(store_key_to_rep(id), page_record))?
+    let mut raw_manifest = failure_result_from_rep(manifest.disk_page_manifest_bytes(
+        store_key_to_rep(id), page_record))?
     bucket_m2_object_header(mut raw_manifest, id, 1, page_record.generation)?
     let base = history.history_new_ref(page_record.generation, 1, raw_manifest)
     let mut compare: Bytes = list.with_capacity(65536)
-    failure_result_from_rep(history.history_create(mut client, history.history_key("m-", base), mut raw_manifest, mut compare, due))?
+    failure_result_from_rep(history.history_create(mut client, history.history_key("m-", base),
+        mut raw_manifest, mut compare, due))?
     let mut raw_entry: Bytes = list.with_capacity(65536)
     let entry_ref = bucket_m2_pack_entry(mut raw_entry, id, base, refs)?
-    failure_result_from_rep(history.history_create(mut client, history.history_key("e-", entry_ref), mut raw_entry, mut compare, due))?
-    let head = history.HistoryHead(authority_kind: 1, store: store_key_to_rep(id), pair: history.HistoryPair(epoch: 1, holder: types.StoreKey(hi: 17, lo: 18)), activation: 0, entry: entry_ref, checkpoint: entry_ref, floor: 1, binding: [0; 32], origin: None)
+    failure_result_from_rep(history.history_create(mut client, history.history_key("e-", entry_ref),
+        mut raw_entry, mut compare, due))?
+    let head = history.HistoryHead(authority_kind: 1, store: store_key_to_rep(id),
+        pair: history.HistoryPair(epoch: 1, holder: types.StoreKey(hi: 17, lo: 18)), activation: 0,
+        entry: entry_ref, checkpoint: entry_ref, floor: 1, binding: [0; 32], origin: None)
     let source = history.history_reader(take client, due)
     Ok((take source, head))
 }
@@ -657,17 +759,22 @@ fn bucket_m2_read_packs(d: Dir, tasks: Tasks, sim: BucketSim) -> Result[(), Erro
     let id = head.store
     let replay = history_paged_capture(mut source, head, 1048576)?
     let root = view replay.state.tips[0]
-    let snap = Snapshot(store: store_key_from_rep(id), open: 0, branch: 0, head: root.head, roots: pages.share_roots(root.roots), watermark: 1, bases: pages.no_tail_bases())
-    let rows = catalog_handle(store_key_from_rep(id), root.roots.catalog, string.from("rows"), std.codec.key_u64(), std.codec.of_bytes())?
+    let snap = Snapshot(store: store_key_from_rep(id), open: 0, branch: 0, head: root.head,
+        roots: pages.share_roots(root.roots), watermark: 1, bases: pages.no_tail_bases())
+    let rows = catalog_handle(store_key_from_rep(id), root.roots.catalog, string.from("rows"),
+        std.codec.key_u64(), std.codec.of_bytes())?
     if version(snap) != 2 || get(law_reader(snap), snap, rows, 7)? != Some(bucket_m2_pack_value()) {
         fail("the object checkpoint did not reconstruct its row")
     }
-    failure_result_from_rep(object_writer.teardown_validate_bucket_checkpoint(mut source.client, head, source.deadline))
+    failure_result_from_rep(object_writer.teardown_validate_bucket_checkpoint(mut source.client,
+        head, source.deadline))
 }
 
 @test
-fn bucket_test_m2_paged_recovery(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
-    trust_seed_gate("bucket_test_m2_paged_recovery", bucket_m2_paged_recovery_run(d, c, r, tasks, seed_grant))
+fn bucket_test_m2_paged_recovery(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) ->
+    Result[(), Error] waits {
+    trust_seed_gate("bucket_test_m2_paged_recovery", bucket_m2_paged_recovery_run(d, c, r, tasks,
+        seed_grant))
 }
 
 // Q5 shares one attempt budget and the client's backoff even when every
@@ -692,26 +799,32 @@ fn bucket_request_counts(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     list.push(mut streams, take words)
     let plan = std.sim.world.plan_from(std.sim.world.Script(tail_seed: 1, streams: take streams), 0)
     let mut holds: List[std.sim.s3.Hold] = list.new()
-    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: "counts", from: 1, count: 1, until: At(1), then: ApplyLoseReply))
+    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: "counts", from: 1, count: 1, until: At(
+        1), then: ApplyLoseReply))
     let sim = bucket_law_sim_holds(tasks, c, 1, None, take faults, take holds, take plan)
     let mut client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1)?
     let monitor = std.object.request_monitor(client)
     let deadline = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let _ = std.object.bucket_location(mut client, deadline) ?=> |problem| Remote(take problem)
-    let (created, _) = std.object.store_no_clobber(mut client, "counts", bucket_law_value(1), deadline)
+    let (created, _) = std.object.store_no_clobber(mut client, "counts", bucket_law_value(1),
+        deadline)
     let Created(_) = created ?=> |problem| Remote(take problem) else {
         fail("conditional create did not reconcile")
     }
     let startup = std.object.request_counts(monitor, ObjectRequest(S3GetBucketLocation))
-    if startup.jobs != 1 || startup.attempts != 2 || startup.retries != 1 || startup.starts != 2 || startup.responses != 2 || startup.successes != 1 || startup.attempts != startup.successes + startup.retries {
+    if startup.jobs != 1 || startup.attempts != 2 || startup.retries != 1 || startup.starts != 2 ||
+        startup.responses != 2 || startup.successes != 1 || startup.attempts != startup.successes +
+        startup.retries {
         fail("startup GET must count one 503 and one successful retry")
     }
     let write_counts = std.object.request_counts(monitor, ObjectRequest(S3PutConditional))
-    if write_counts.jobs != 1 || write_counts.attempts != 1 || write_counts.retries != 0 || write_counts.starts != 1 || write_counts.responses != 0 || write_counts.successes != 0 {
+    if write_counts.jobs != 1 || write_counts.attempts != 1 || write_counts.retries != 0 ||
+        write_counts.starts != 1 || write_counts.responses != 0 || write_counts.successes != 0 {
         fail("the lost PUT reply must count a start without a response")
     }
     let probe = std.object.request_counts(monitor, ReconcileWrite)
-    if probe.jobs != 0 || probe.attempts != 1 || probe.retries != 0 || probe.starts != 1 || probe.responses != 1 || probe.successes != 1 {
+    if probe.jobs != 0 || probe.attempts != 1 || probe.retries != 0 || probe.starts != 1 ||
+        probe.responses != 1 || probe.successes != 1 {
         fail("the reconciliation HEAD must count separately from the PUT")
     }
     let head = std.object.request_counts(monitor, ObjectRequest(S3Head))
@@ -724,12 +837,14 @@ fn bucket_request_counts(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let mut unreachable = bucket_law_client_lanes(sim, tasks, "spare.test", 2, true, 1)?
     let refused_monitor = std.object.request_monitor(unreachable)
     let short_deadline = std.object.deadline_after_ms(unreachable, 1)
-    let (missing, _) = std.object.fetch(mut unreachable, "counts", list.with_capacity(8), short_deadline)
+    let (missing, _) = std.object.fetch(mut unreachable, "counts", list.with_capacity(8),
+        short_deadline)
     if let Ok(_) = missing {
         fail("the unreachable endpoint answered")
     }
     let refused = std.object.request_counts(refused_monitor, ObjectRequest(S3Fetch))
-    if refused.jobs != 1 || refused.attempts != 1 || refused.retries != 0 || refused.starts != 0 || refused.responses != 0 || refused.successes != 0 {
+    if refused.jobs != 1 || refused.attempts != 1 || refused.retries != 0 || refused.starts != 0 ||
+        refused.responses != 0 || refused.successes != 0 {
         fail("a connect refusal must count an attempt without a start")
     }
     let _ = take unreachable
@@ -742,7 +857,8 @@ fn bucket_m2_law_probe(tasks: Tasks, sim: BucketSim) -> Result[(), Error] waits 
     let mut new_client = bucket_law_client_with(sim, tasks, "s3.test", 2, true)?
     let mut endpoint_only = bucket_law_client(sim, tasks, "s3.test", 3)?
     let deadline = std.object.deadline_after_ms(old, BUCKET_LAW_OP_MS)
-    if let Error(Endpoint(Insecure)) = failure_result_from_rep(history.history_check_endpoint(mut endpoint_only, deadline)) {} else {
+    if let Error(Endpoint(Insecure)) = failure_result_from_rep(history.history_check_endpoint(
+        mut endpoint_only, deadline)) {} else {
         fail("a plain-http endpoint that is not the simulator was accepted")
     }
     let _ = take endpoint_only
@@ -752,32 +868,43 @@ fn bucket_m2_law_probe(tasks: Tasks, sim: BucketSim) -> Result[(), Error] waits 
     let _ = take elsewhere
     failure_result_from_rep(history.history_check_endpoint(mut old, deadline))?
     failure_result_from_rep(history.history_check_endpoint(mut new_client, deadline))?
-    let metadata = failure_result_from_rep(history.history_config_bytes(history.object_history_config(std.object.bucket_config(old), "bucket")))?
+    let metadata = failure_result_from_rep(history.history_config_bytes(
+        history.object_history_config(std.object.bucket_config(old), "bucket")))?
     let mut first = failure_result_from_rep(history.history_buffers(1024))?
     let mut successor = failure_result_from_rep(history.history_buffers(1024))?
     let id = StoreId(hi: 9, lo: 10)
     let holder = StoreId(hi: 13, lo: 14)
-    let previous = failure_result_from_rep(history.history_publish_genesis(mut old, store_key_to_rep(id), store_key_to_rep(StoreId(hi: 11, lo: 12)), 1, metadata, mut first, deadline, limits_to_rep(default_limits()), None))?
-    let unchanged = failure_result_from_rep(history.history_probe_head(mut old, history.register_tag(previous), mut first.witness, deadline))?
+    let previous = failure_result_from_rep(history.history_publish_genesis(mut old,
+        store_key_to_rep(id), store_key_to_rep(StoreId(hi: 11, lo: 12)), 1, metadata, mut first,
+        deadline, limits_to_rep(default_limits()), None))?
+    let unchanged = failure_result_from_rep(history.history_probe_head(mut old,
+        history.register_tag(previous), mut first.witness, deadline))?
     if let Some(_) = unchanged {
         fail("unchanged conditional head probe returned a body")
     }
     if list.len(first.witness) != 0 {
         fail("304 returned head bytes")
     }
-    let _ = failure_result_from_rep(history.history_fetch(mut new_client, "head", mut successor.witness, deadline))?
-    let HistoryClaimed(take claimed) = history_replace_claim(mut new_client, history.register_head(previous), holder, bucket_law_adopt_auth(), mut successor, deadline, None)? else {
+    let _ = failure_result_from_rep(history.history_fetch(mut new_client, "head",
+        mut successor.witness, deadline))?
+    let HistoryClaimed(take claimed) = history_replace_claim(mut new_client, history.register_head(
+        previous), holder, bucket_law_adopt_auth(), mut successor, deadline, None)? else {
         fail("second holder failed to claim")
     }
     let mut active = take claimed
-    failure_result_from_rep(history.history_claim_packet(mut successor.packet, history.register_head(active)))?
-    let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(mut new_client, mut active, metadata, mut successor, deadline))? else {
+    failure_result_from_rep(history.history_claim_packet(mut successor.packet,
+        history.register_head(active)))?
+    let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(mut new_client,
+        mut active, metadata, mut successor, deadline))? else {
         fail("second holder's claim did not advance")
     }
-    let Some((take capture, tag)) = failure_result_from_rep(history.history_probe_head(mut old, history.register_tag(previous), mut first.witness, deadline))? else {
+    let Some((take capture, tag)) = failure_result_from_rep(history.history_probe_head(mut old,
+        history.register_tag(previous), mut first.witness, deadline))? else {
         fail("conditional head probe hid a foreign advance")
     }
-    if capture.head.pair.epoch != 2 || !types.same(capture.head.pair.holder.hi, capture.head.pair.holder.lo, holder.hi, holder.lo) || capture.head.entry.seq != 2 || tag == history.register_tag(previous) {
+    if capture.head.pair.epoch != 2 || !types.same(capture.head.pair.holder.hi,
+        capture.head.pair.holder.lo, holder.hi, holder.lo) || capture.head.entry.seq != 2 || tag ==
+        history.register_tag(previous) {
         fail("conditional head probe returned the wrong capture")
     }
     Ok(())
@@ -795,8 +922,10 @@ fn bucket_m2_law_admit(d: Dir, tasks: Tasks, r: Random, sim: BucketSim) -> Resul
     let cfg = history.object_history_config(std.object.bucket_config(source.client), "bucket")
     let authority = failure_result_from_rep(history.history_config_bytes(cfg))?
     failure_result_from_rep(history.history_encode_head(mut workspace.body, head, authority))?
-    let issued_head = history.history_write_head_issue(mut source.client, Absent, mut workspace.body, source.deadline)
-    let HistoryApplied(tag) = history.history_write_head_finish(mut source.client, take issued_head, mut workspace.body, mut workspace.witness, source.deadline) else {
+    let issued_head = history.history_write_head_issue(mut source.client, Absent,
+        mut workspace.body, source.deadline)
+    let HistoryApplied(tag) = history.history_write_head_finish(mut source.client, take issued_head,
+        mut workspace.body, mut workspace.witness, source.deadline) else {
         fail("could not publish the checkpoint fixture")
     }
     let mut incumbent = history.fixture_register(head, tag)
@@ -805,59 +934,76 @@ fn bucket_m2_law_admit(d: Dir, tasks: Tasks, r: Random, sim: BucketSim) -> Resul
     requested.expect = Some(store_key_from_rep(head.store))
     requested.claim_auth = Some(bucket_law_adopt_auth())
     requested.resident_limit = 0
-    let small = history_open_register(mut source, sim.time, r, requested, "bucket", mut workspace, BUCKET_LAW_OP_MS)
+    let small = history_open_register(mut source, sim.time, r, requested, "bucket", mut workspace,
+        BUCKET_LAW_OP_MS)
     if let Error(Full(Resident(_))) = small {} else {
         fail("the claim did not admit the restored state before fencing")
     }
     requested.resident_limit = 1048576
     requested.activation = Some(3)
-    let stale = history_open_register(mut source, sim.time, r, requested, "bucket", mut workspace, BUCKET_LAW_OP_MS)
+    let stale = history_open_register(mut source, sim.time, r, requested, "bucket", mut workspace,
+        BUCKET_LAW_OP_MS)
     if let Error(NotCurrent(0)) = stale {} else {
         fail("the claim ignored the requested activation")
     }
     bucket_m2_law_commit_packet(mut workspace.packet, history.register_head(incumbent), 3)?
-    let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(mut source.client, mut incumbent, authority, mut workspace, source.deadline))? else {
+    let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(
+        mut source.client, mut incumbent, authority, mut workspace, source.deadline))? else {
         fail("the refused open fenced the incumbent")
     }
     requested.activation = Some(0)
-    let (take claimed, take loaded_state) = history_open_register(mut source, sim.time, r, requested, "bucket", mut workspace, BUCKET_LAW_OP_MS)?
-    if history.register_head(claimed).pair.epoch != 2 || history.register_head(claimed).entry.seq != 3 || loaded_state.state.tips[0].head != 3 {
+    let (take claimed, take loaded_state) = history_open_register(mut source, sim.time, r,
+        requested, "bucket", mut workspace, BUCKET_LAW_OP_MS)?
+    if history.register_head(claimed).pair.epoch != 2 || history.register_head(claimed).entry.seq !=
+        3 || loaded_state.state.tips[0].head != 3 {
         fail("open did not serve the admitted suffix after advancing CLAIM")
     }
     bucket_m2_law_commit_packet(mut workspace.packet, history.register_head(incumbent), 4)?
-    if let Error(Fenced(1)) = failure_result_from_rep(history.history_register_advance(mut source.client, mut incumbent, authority, mut workspace, source.deadline)) {} else {
+    if let Error(Fenced(1)) = failure_result_from_rep(history.history_register_advance(
+        mut source.client, mut incumbent, authority, mut workspace, source.deadline)) {} else {
         fail("a fenced holder advanced after the admitted claim")
     }
     Ok(())
 }
 
 @test
-fn bucket_test_m2_admitted_claim(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
-    trust_seed_gate("bucket_test_m2_admitted_claim", bucket_m2_admitted_claim_run(d, c, r, tasks, seed_grant))
+fn bucket_test_m2_admitted_claim(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) ->
+    Result[(), Error] waits {
+    trust_seed_gate("bucket_test_m2_admitted_claim", bucket_m2_admitted_claim_run(d, c, r, tasks,
+        seed_grant))
 }
 
 @test
-fn bucket_test_m2_fresh_order(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
-    trust_seed_gate("bucket_test_m2_fresh_order", bucket_m2_fresh_order_run(c, r, tasks, seed_grant))
+fn bucket_test_m2_fresh_order(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(),
+    Error] waits {
+    trust_seed_gate("bucket_test_m2_fresh_order", bucket_m2_fresh_order_run(c, r, tasks,
+        seed_grant))
 }
 
 @test
-fn bucket_test_m2_ack_history(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
-    trust_seed_gate("bucket_test_m2_ack_history", bucket_m2_ack_history_run(c, r, tasks, seed_grant))
+fn bucket_test_m2_ack_history(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(),
+    Error] waits {
+    trust_seed_gate("bucket_test_m2_ack_history", bucket_m2_ack_history_run(c, r, tasks,
+        seed_grant))
 }
 
 @test
-fn bucket_test_m2_claim_witness(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
-    trust_seed_gate("bucket_test_m2_claim_witness", bucket_m2_claim_witness_run(c, r, tasks, seed_grant))
+fn bucket_test_m2_claim_witness(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(),
+    Error] waits {
+    trust_seed_gate("bucket_test_m2_claim_witness", bucket_m2_claim_witness_run(c, r, tasks,
+        seed_grant))
 }
 
 @test
-fn bucket_test_m2_q5_matrix(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(), DeployError] waits {
+fn bucket_test_m2_q5_matrix(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[
+    (), DeployError] waits {
     let seed = bucket_law_seed(seed_grant, 541)
     let plan = follower_law_plan(Bucket(bucket_law_lanes(0)), bucket_order_options(false))
     let writes: Inline[Q5Operation, 3] =[GenesisWrite, ClaimWrite, ActivationWrite]
-    let schedules: Inline[Q5Fault, 6] =[AfterBody, BeforeBody, OvertakeDrop, OvertakeApply, Retry500, ExhaustBeforeBody]
-    let outcome: Result[(), DeployError] = bucket_law_admitted(bound bytes bucket_law_fixture_bytes(plan, 1) {
+    let schedules: Inline[Q5Fault, 6] =[AfterBody, BeforeBody, OvertakeDrop, OvertakeApply,
+        Retry500, ExhaustBeforeBody]
+    let outcome: Result[(), DeployError] = bucket_law_admitted(bound bytes bucket_law_fixture_bytes(
+        plan, 1) {
         for operation in writes {
             let site = result.unwrap(q5_clean_site(d, c, r, tasks, seed, operation))
             for fault in schedules {
@@ -871,24 +1017,30 @@ fn bucket_test_m2_q5_matrix(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_gran
 }
 
 @test
-fn bucket_test_m2_genesis_debris(d: Dir, c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(), DeployError] waits {
-    trust_seed_deploy_gate("bucket_test_m2_genesis_debris", bucket_m2_genesis_debris_run(d, c, tasks, seed_grant))
+fn bucket_test_m2_genesis_debris(d: Dir, c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(),
+    DeployError] waits {
+    trust_seed_deploy_gate("bucket_test_m2_genesis_debris", bucket_m2_genesis_debris_run(d, c,
+        tasks, seed_grant))
 }
 
-fn check_cached_reopen(tasks: Tasks, sim: BucketSim, head: history.HistoryHead, cache: Option[pager.ObjectsCache]) -> Result[(), Error] waits {
+fn check_cached_reopen(tasks: Tasks, sim: BucketSim, head: history.HistoryHead, cache: Option[
+    pager.ObjectsCache]) -> Result[(), Error] waits {
     let client = bucket_law_client_with(sim, tasks, "s3.test", 3, true)?
     let due = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let mut source = history.history_reader(take client, due)
     source.cache = cache
     let replay = history_paged_capture(mut source, head, 1048576)?
     let tip = view replay.state.tips[0]
-    let snap = Snapshot(store: store_key_from_rep(head.store), open: 0, branch: 0, head: tip.head, roots: pages.share_roots(tip.roots), watermark: 1, bases: pages.no_tail_bases())
-    let rows = catalog_handle(store_key_from_rep(head.store), tip.roots.catalog, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let snap = Snapshot(store: store_key_from_rep(head.store), open: 0, branch: 0, head: tip.head,
+        roots: pages.share_roots(tip.roots), watermark: 1, bases: pages.no_tail_bases())
+    let rows = catalog_handle(store_key_from_rep(head.store), tip.roots.catalog, "rows",
+        std.codec.key_u64(), std.codec.of_bytes())?
     if version(snap) != 2 || get(law_reader(snap), snap, rows, 7)? != Some(bucket_m2_pack_value()) {
         fail("cache changed the recovered row")
     }
     let mut marker: Bytes = list.with_capacity(64)
-    let _ = failure_result_from_rep(history.history_fetch(mut source.client, "cache-sample-end", mut marker, due))
+    let _ = failure_result_from_rep(history.history_fetch(mut source.client, "cache-sample-end",
+        mut marker, due))
     Ok(())
 }
 
@@ -957,7 +1109,8 @@ fn bucket_cache_samples(report: std.sim.s3.Report, samples: u64, out: Stdout) wa
 }
 
 @test
-fn bucket_test_pack_cache(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env, out: Stdout) -> Result[(), Error] waits {
+fn bucket_test_pack_cache(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env,
+    out: Stdout) -> Result[(), Error] waits {
     let checkpoint_dir = disk_test_directory(d)
     bucket_m2_seed_checkpoint(checkpoint_dir, c, r, tasks)?
     let sim = bucket_law_sim(tasks, c, bucket_law_seed(seed_grant, 72), None, list.new())

@@ -21,7 +21,8 @@ pub opaque type Index[K, V]: shareable + send {
     marks: store.Table[u64, Mark]
 }
 
-pub fn declare[K, V](mut d: store.Declare, name: String, take key: std.codec.Key[K], take value: std.codec.Codec[V]) -> Result[Index[K, V], store.Error] {
+pub fn declare[K, V](mut d: store.Declare, name: String, take key: std.codec.Key[K],
+    take value: std.codec.Codec[V]) -> Result[Index[K, V], store.Error] {
     let mut marks = string.from(name)
     string.push(mut marks, ".coverage")
     let decl = store.declare_table(mut d, name, take key, take value)?
@@ -42,7 +43,8 @@ fn before(a: Mark, b: Mark) -> bool {
     a.epoch < b.epoch || a.epoch == b.epoch && a.seq < b.seq
 }
 
-pub fn apply[K: codec, V: codec](mut tx: store.Tx, i: Index[K, V], push: Push[K, V]) -> Result[ApplyResult, store.Error] {
+pub fn apply[K: codec, V: codec](mut tx: store.Tx, i: Index[K, V], push: Push[K, V]) -> Result[
+    ApplyResult, store.Error] {
     let mark = coverage(tx, i)?
     if !before(mark, push.at) {
         return Ok(Ignored)
@@ -65,7 +67,8 @@ pub fn apply[K: codec, V: codec](mut tx: store.Tx, i: Index[K, V], push: Push[K,
     Ok(Applied)
 }
 
-pub fn get[K, V: codec](tx: store.Tx, i: Index[K, V], key: K, need: Option[Mark]) -> Result[Read[V], store.Error] {
+pub fn get[K, V: codec](tx: store.Tx, i: Index[K, V], key: K, need: Option[Mark]) -> Result[Read[V],
+    store.Error] {
     if let Some(minimum) = need {
         let mark = coverage(tx, i)?
         if before(mark, minimum) {

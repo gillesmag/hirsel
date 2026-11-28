@@ -84,7 +84,8 @@ fn follow(mut r: Router, room: peer.RoomId, who: peer.Gen) -> Result[(), RouterE
 
 /// Take one datagram on `who`'s session and route what it yields: media and
 /// repairs to the publication's down-tracks, feedback to its own answers.
-pub fn receive(mut r: Router, now: u64, room: peer.RoomId, who: peer.Gen, from: Addr, mut slot: Bytes, mut out: peer.Outbox) -> Result[(), RouterError] {
+pub fn receive(mut r: Router, now: u64, room: peer.RoomId, who: peer.Gen, from: Addr,
+    mut slot: Bytes, mut out: peer.Outbox) -> Result[(), RouterError] {
     let Some(mi) = member_at(r, room, who) else {
         return Error(NoParticipant)
     }
@@ -92,7 +93,8 @@ pub fn receive(mut r: Router, now: u64, room: peer.RoomId, who: peer.Gen, from: 
         r.counts.over_open += 1
         return Ok(())
     }
-    let input = peer.receive(mut r.members[mi].session, now, from, mut slot, mut out) ?=> |take e| Peer(e)
+    let input = peer.receive(mut r.members[mi].session, now, from, mut slot,
+        mut out) ?=> |take e| Peer(e)
     let mut restarted = false
     while let Some(track) = peer.collided(mut r.members[mi].session) {
         restart(mut r, now, room, who, track, mut out)?
@@ -125,7 +127,8 @@ pub fn receive(mut r: Router, now: u64, room: peer.RoomId, who: peer.Gen, from: 
 // A collision restarted the track's stream (RTC-4): it forgets the old source's
 // parameter sets and any rebind in flight, and takes its target again, which asks
 // the publisher for a keyframe.
-fn restart(mut r: Router, now: u64, room: peer.RoomId, who: peer.Gen, track: u16, mut out: peer.Outbox) -> Result[(), RouterError] {
+fn restart(mut r: Router, now: u64, room: peer.RoomId, who: peer.Gen, track: u16,
+    mut out: peer.Outbox) -> Result[(), RouterError] {
     for d in 0u64 .. list.len(r.downs) {
         if r.downs[d].sub == who && r.downs[d].room == room && r.downs[d].track == track {
             r.downs[d].previous = None
@@ -154,7 +157,8 @@ fn reoffer(mut r: Router, room: peer.RoomId, who: peer.Gen) {
         Ok(None) => (),
         Ok(Some(version)) => {
             if r.unit == 0 {
-                list.push(mut r.notices, Offer(who: peer.Participant(gen: who, room: room), version: version, text: take text))
+                list.push(mut r.notices, Offer(who: peer.Participant(gen: who, room: room),
+                    version: version, text: take text))
             } else {
                 post(mut r, 0, Offer(room: room, src: who, version: version), shared.new(take text))
             }
@@ -176,7 +180,8 @@ fn shut(mut r: Router, room: peer.RoomId, who: peer.Gen) {
 /// Take the participant's answer to its re-offer (RTC-4) on the control unit and hand it
 /// to the session's home unit, which installs it or, refused, raises `Shut`. A fenced or
 /// unknown participant's answer is `Fenced` or `NoParticipant` and goes nowhere.
-pub fn answer_reoffer(mut r: Router, room: peer.RoomId, who: peer.Gen, version: u64, take text: Bytes) -> Result[(), RouterError] {
+pub fn answer_reoffer(mut r: Router, room: peer.RoomId, who: peer.Gen, version: u64,
+    take text: Bytes) -> Result[(), RouterError] {
     if fenced(r, room, who) {
         return Error(Fenced)
     }
@@ -216,7 +221,8 @@ fn owned(r: Router, room: peer.RoomId, owner: peer.Gen, section: u8) -> Option[u
 }
 
 fn rewrite_unit(u: media_bits.unit.Unit) -> rtp.rewrite.Unit {
-    rtp.rewrite.Unit(start: u.start, end: u.end, keyframe: u.keyframe, needs: u.needs, switches: u.switches, frame: 0)
+    rtp.rewrite.Unit(start: u.start, end: u.end, keyframe: u.keyframe, needs: u.needs,
+        switches: u.switches, frame: 0)
 }
 
 // The packet's RTP-11 facts where they need no per-leg state: VP8 as ingress parsed
@@ -227,7 +233,8 @@ fn shared_unit(codec: sdp.Codec, m: peer.MediaIn) -> Option[rtp.rewrite.Unit] {
             Some(u) => Some(rewrite_unit(u)),
             None => None,
         },
-        Opus => Some(rtp.rewrite.Unit(start: true, end: true, keyframe: true, needs: EVERY, switches: EVERY, frame: 0)),
+        Opus => Some(rtp.rewrite.Unit(start: true, end: true, keyframe: true, needs: EVERY,
+            switches: EVERY, frame: 0)),
         _ => None,
     }
 }
@@ -246,7 +253,8 @@ fn store(mut g: Ring, handle: u64, packet: Bytes) -> u64 {
     handle
 }
 
-fn route(mut r: Router, now: u64, mi: u64, m: peer.MediaIn, fresh: bool, slot: Bytes, mut out: peer.Outbox) -> Result[(), RouterError] {
+fn route(mut r: Router, now: u64, mi: u64, m: peer.MediaIn, fresh: bool, slot: Bytes,
+    mut out: peer.Outbox) -> Result[(), RouterError] {
     let owner = r.members[mi].who
     // A suspended room routes no media and no repair (RTC-7, Suspend).
     if suspended(r, owner.room) {
@@ -314,7 +322,8 @@ fn ended(mut enc: Encoding, m: peer.MediaIn) -> bool {
 // The targets whose picture a packet closes (RTC-6, the marker bit): the last packet of
 // a layer frame closes it for each target whose highest spatial layer is the frame's.
 // VP9's target `i` is `4s + t`; an AV1 target's layers are its structure's `(S_d, T_d)`.
-fn picture_ends(vp9: Option[media_bits.unit.Vp9Frame], av1: Option[media_bits.dependency.Frame], structure: View[media_bits.dependency.Structure]) -> u32 {
+fn picture_ends(vp9: Option[media_bits.unit.Vp9Frame], av1: Option[media_bits.dependency.Frame],
+    structure: View[media_bits.dependency.Structure]) -> u32 {
     if let Some(f) = vp9 {
         if !f.end || f.spatial > 7 {
             return 0
@@ -340,7 +349,8 @@ fn picture_ends(vp9: Option[media_bits.unit.Vp9Frame], av1: Option[media_bits.de
     closes
 }
 
-fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, handle: u64, talking: bool, packet: Bytes, mut out: peer.Outbox) -> Result[(), RouterError] {
+fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, handle: u64, talking: bool,
+    packet: Bytes, mut out: peer.Outbox) -> Result[(), RouterError] {
     let room = r.publications[pi].room
     let owner = r.publications[pi].owner
     let e: u64 = int.widen(m.encoding)
@@ -378,7 +388,8 @@ fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, handle: u64, talkin
                     None => 0,
                 }
                 r.counts.unmapped += 1
-                joint = Some(rtp.rewrite.Unit(start: d.first, end: d.last || m.marker, keyframe: false, needs: 0, switches: 0, frame: spatial))
+                joint = Some(rtp.rewrite.Unit(start: d.first, end: d.last || m.marker,
+                    keyframe: false, needs: 0, switches: 0, frame: spatial))
                 None
             },
             Error(_) => {
@@ -418,7 +429,8 @@ fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, handle: u64, talkin
                 }
             }
         }
-        let Ok(f) = media_bits.dependency.parse(value, mut r.publications[pi].encodings[e].structure) else {
+        let Ok(f) = media_bits.dependency.parse(value,
+            mut r.publications[pi].encodings[e].structure) else {
             r.counts.unparsed += 1
             return Ok(())
         }
@@ -454,7 +466,8 @@ fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, handle: u64, talkin
     // Other units with a down-track of this publication, one bit per unit.
     let mut remote = 0u64
     for d in 0u64 .. list.len(r.downs) {
-        if r.downs[d].room != room || (r.downs[d].publication != id && r.downs[d].previous != Some(id)) {
+        if r.downs[d].room != room || (r.downs[d].publication != id && r.downs[d].previous != Some(
+            id)) {
             continue
         }
         if r.downs[d].home != r.unit {
@@ -472,7 +485,8 @@ fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, handle: u64, talkin
             None => match vp9 {
                 Some(f) => {
                     let current = peer.current_layer(r.members[si].session, r.downs[d].track, src)
-                    match media_bits.unit.vp9_unit(f, current, r.publications[pi].encodings[e].vp9) {
+                    match media_bits.unit.vp9_unit(f, current,
+                        r.publications[pi].encodings[e].vp9) {
                         // A picture's layer frames share its timestamp: the spatial id
                         // tells them apart (RFC 9628 section 4.2).
                         Ok(u) => {
@@ -493,7 +507,8 @@ fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, handle: u64, talkin
                         } else {
                             r.downs[d].chains
                         }
-                        match media_bits.unit.av1(payload, f, view r.publications[pi].encodings[e].structure, chains) {
+                        match media_bits.unit.av1(payload, f,
+                            view r.publications[pi].encodings[e].structure, chains) {
                             // A picture's layer frames share its timestamp: the frame
                             // number tells them apart (rtp RTP-11).
                             Ok(u) => {
@@ -516,7 +531,8 @@ fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, handle: u64, talkin
                         let judged = if r.downs[d].sets_source == Some(src) {
                             media_bits.unit.h264(payload, m.marker, after_end, r.downs[d].sets)
                         } else {
-                            media_bits.unit.h264(payload, m.marker, after_end, media_bits.unit.parameter_sets())
+                            media_bits.unit.h264(payload, m.marker, after_end,
+                                media_bits.unit.parameter_sets())
                         }
                         match judged {
                             Ok(u) => rewrite_unit(u),
@@ -529,9 +545,14 @@ fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, handle: u64, talkin
                 },
             },
         }
-        let leg = peer.Leg(src: owner, handle: handle, source: src, index: m.index, ts: m.wide, marker: m.marker, codec: codec, padding_only: m.payload_len == 0, unit: unit, level: m.audio_level, voice: voice, from: m.payload_at, len: m.payload_len, closes: closes, dd_at: m.dd_at, dd_len: m.dd_len, orientation: orientation, capture: m.capture)
+        let leg = peer.Leg(src: owner, handle: handle, source: src, index: m.index, ts: m.wide,
+            marker: m.marker, codec: codec, padding_only: m.payload_len == 0, unit: unit,
+            level: m.audio_level, voice: voice, from: m.payload_at, len: m.payload_len,
+            closes: closes, dd_at: m.dd_at, dd_len: m.dd_len, orientation: orientation,
+            capture: m.capture)
         let track = r.downs[d].track
-        let sent = peer.forward(mut r.members[si].session, now, track, leg, packet, r.publications[pi].red, mut out) ?=> |take x| Peer(x)
+        let sent = peer.forward(mut r.members[si].session, now, track, leg, packet,
+            r.publications[pi].red, mut out) ?=> |take x| Peer(x)
         if sent == OnMedia && codec == H264 {
             // A switch: the old source's sets no longer describe what the receiver holds.
             if r.downs[d].sets_source != Some(src) {
@@ -543,9 +564,11 @@ fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, handle: u64, talkin
         if sent == OnMedia {
             if let Some(f) = av1 {
                 if fresh {
-                    media_bits.unit.av1_forwarded(mut r.downs[d].next_chains, f, view r.publications[pi].encodings[e].structure)
+                    media_bits.unit.av1_forwarded(mut r.downs[d].next_chains, f,
+                        view r.publications[pi].encodings[e].structure)
                 } else {
-                    media_bits.unit.av1_forwarded(mut r.downs[d].chains, f, view r.publications[pi].encodings[e].structure)
+                    media_bits.unit.av1_forwarded(mut r.downs[d].chains, f,
+                        view r.publications[pi].encodings[e].structure)
                 }
             }
         }
@@ -583,7 +606,9 @@ fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, handle: u64, talkin
         let dropped = r.publications[pi].dropped
         for u in 0u64 .. 64 {
             if (remote >> u) & 1 == 1 {
-                post(mut r, int.narrow(u), Media(room: room, publication: id, src: owner, m: m, handle: handle, speaking: talking, rate: rate, dropped: dropped), shared.share(held))
+                post(mut r, int.narrow(u), Media(room: room, publication: id, src: owner, m: m,
+                    handle: handle, speaking: talking, rate: rate, dropped: dropped), shared.share(
+                    held))
             }
         }
     }
@@ -622,14 +647,16 @@ pub fn carry_room(c: Carry) -> peer.RoomId {
 /// Take one message another unit posted (RTC-5), checked against this unit's fences
 /// first (RTC-7 step 4): a `Media`, `Ask` or `Reply` whose `src` or `dst` is fenced,
 /// or that carries media of a suspended room, is dropped and counted `stale`.
-pub fn accept(mut r: Router, now: u64, take msg: Carried, mut out: peer.Outbox) -> Result[(), RouterError] {
+pub fn accept(mut r: Router, now: u64, take msg: Carried, mut out: peer.Outbox) -> Result[(),
+    RouterError] {
     let Carried(carry: carry, packet: packet) = take msg
     let Some(ri) = room_at(r, carry_room(carry)) else {
         count_stale(mut r, None)
         return Ok(())
     }
     match carry {
-        Media(room: room, publication: publication, src: src, m: m, handle: handle, speaking: talking, rate: rate, dropped: dropped) => {
+        Media(room: room, publication: publication, src: src, m: m, handle: handle,
+            speaking: talking, rate: rate, dropped: dropped) => {
             if fenced_at(r, ri, src) || r.rooms[ri].causes != 0 {
                 count_stale(mut r, Some(ri))
                 return Ok(())
@@ -658,7 +685,8 @@ pub fn accept(mut r: Router, now: u64, take msg: Carried, mut out: peer.Outbox) 
             }
             spread(mut r, now, pi, m, handle, talking, packet, mut out)
         },
-        RemoteMedia(room: room, publication: publication, src: src, encoding: encoding, slice: take slice) => {
+        RemoteMedia(room: room, publication: publication, src: src, encoding: encoding,
+            slice: take slice) => {
             inject_remote_media(mut r, now, room, publication, src, encoding, take slice, mut out)
         },
         Wanted(room: room, publication: publication, src: src, unit: unit, mask: mask) => {
@@ -714,14 +742,16 @@ pub fn accept(mut r: Router, now: u64, take msg: Carried, mut out: peer.Outbox) 
             }
             let k = (ask.handle >> SLOT_SHIFT) % list.len(r.publications[pi].ring.slots)
             let mut plain: Bytes = list.new()
-            list.try_reserve(mut plain, list.len(r.publications[pi].ring.slots[k])) ?=> |c| Capacity(c)
+            list.try_reserve(mut plain, list.len(
+                r.publications[pi].ring.slots[k])) ?=> |c| Capacity(c)
             list.append(mut plain, r.publications[pi].ring.slots[k])
             let Some(si) = seat_at(r, room, dst) else {
                 count_stale(mut r, Some(ri))
                 return Ok(())
             }
             let to = r.roster[si].home
-            post(mut r, to, Reply(room: room, publication: publication, src: src, dst: dst, ask: ask), shared.new(take plain))
+            post(mut r, to, Reply(room: room, publication: publication, src: src, dst: dst,
+                ask: ask), shared.new(take plain))
             Ok(())
         },
         Reply(room: room, publication: publication, src: src, dst: dst, ask: ask) => {
@@ -735,7 +765,8 @@ pub fn accept(mut r: Router, now: u64, take msg: Carried, mut out: peer.Outbox) 
                 count_stale(mut r, Some(ri))
                 return Ok(())
             }
-            let _ = peer.resend(mut r.members[mi].session, now, ask, packet, mut out) ?=> |take e| Peer(e)
+            let _ = peer.resend(mut r.members[mi].session, now, ask, packet,
+                mut out) ?=> |take e| Peer(e)
             Ok(())
         },
         Key(room: room, publication: publication, encoding: encoding, why: why) => {
@@ -754,7 +785,8 @@ pub fn accept(mut r: Router, now: u64, take msg: Carried, mut out: peer.Outbox) 
                 count_stale(mut r, Some(ri))
                 return Ok(())
             }
-            list.push(mut r.notices, Offer(who: peer.Participant(gen: src, room: room), version: version, text: clone(packet)))
+            list.push(mut r.notices, Offer(who: peer.Participant(gen: src, room: room),
+                version: version, text: clone(packet)))
             Ok(())
         },
         Answer(room: room, dst: dst, version: version) => {
@@ -782,17 +814,20 @@ pub fn accept(mut r: Router, now: u64, take msg: Carried, mut out: peer.Outbox) 
                 if r.publications[pi].home == r.unit {
                     if let Remote(via: _) = r.publications[pi].origin {
                         if let Some(enc) = source_encoding(publication, origin) {
-                            return inject_remote_sr(mut r, now, room, publication, owner, int.narrow(enc), info)
+                            return inject_remote_sr(mut r, now, room, publication, owner,
+                                int.narrow(enc), info)
                         }
                     }
                 }
             }
             for d in 0u64 .. list.len(r.downs) {
-                if r.downs[d].room != room || r.downs[d].home != r.unit || !clocked(r, d, publication, owner) {
+                if r.downs[d].room != room || r.downs[d].home != r.unit || !clocked(r, d,
+                    publication, owner) {
                     continue
                 }
                 if let Some(si) = member_at(r, room, r.downs[d].sub) {
-                    peer.source_report(mut r.members[si].session, r.downs[d].track, origin, info, now)
+                    peer.source_report(mut r.members[si].session, r.downs[d].track, origin, info,
+                        now)
                 }
             }
             Ok(())
@@ -802,7 +837,8 @@ pub fn accept(mut r: Router, now: u64, take msg: Carried, mut out: peer.Outbox) 
 
 // The publication an RTC-6 message names, unless a fence covers its publisher or it
 // is gone, which counts the message `stale` (RTC-7 step 4).
-fn live(mut r: Router, ri: u64, room: peer.RoomId, publication: PublicationId, src: peer.Gen) -> Option[u64] {
+fn live(mut r: Router, ri: u64, room: peer.RoomId, publication: PublicationId, src: peer.Gen) ->
+    Option[u64] {
     if fenced_at(r, ri, src) {
         count_stale(mut r, Some(ri))
         return None
@@ -818,7 +854,8 @@ fn live(mut r: Router, ri: u64, room: peer.RoomId, publication: PublicationId, s
     Some(pi)
 }
 
-fn control(mut r: Router, now: u64, mi: u64, take c: peer.ControlIn, mut out: peer.Outbox) -> Result[(), RouterError] {
+fn control(mut r: Router, now: u64, mi: u64, take c: peer.ControlIn, mut out: peer.Outbox) ->
+    Result[(), RouterError] {
     let who = r.members[mi].who
     // A suspended room answers no repair (RTC-7, Suspend).
     let answering = !suspended(r, who.room)
@@ -838,7 +875,8 @@ fn control(mut r: Router, now: u64, mi: u64, take c: peer.ControlIn, mut out: pe
                 if let Some(pi) = publication_at(r, who.room, id) {
                     if r.publications[pi].home != r.unit {
                         let home = r.publications[pi].home
-                        post_bare(mut r, home, Ask(room: who.room, publication: id, src: ask.src, dst: who.gen, ask: ask))
+                        post_bare(mut r, home, Ask(room: who.room, publication: id, src: ask.src,
+                            dst: who.gen, ask: ask))
                         asked = true
                     } else if holds(r.publications[pi].ring, ask.handle) {
                         held = Some(pi)
@@ -853,7 +891,8 @@ fn control(mut r: Router, now: u64, mi: u64, take c: peer.ControlIn, mut out: pe
             continue
         }
         let k = (ask.handle >> SLOT_SHIFT) % list.len(r.publications[pi].ring.slots)
-        let _ = peer.resend(mut r.members[mi].session, now, ask, r.publications[pi].ring.slots[k], mut out) ?=> |take x| Peer(x)
+        let _ = peer.resend(mut r.members[mi].session, now, ask, r.publications[pi].ring.slots[k],
+            mut out) ?=> |take x| Peer(x)
     }
     for ka in c.keyframes {
         let Some(d) = track_down(r, who, ka.track) else {
@@ -892,7 +931,8 @@ fn control(mut r: Router, now: u64, mi: u64, take c: peer.ControlIn, mut out: pe
                         continue
                     }
                     if let Some(si) = member_at(r, who.room, r.downs[d].sub) {
-                        peer.source_report(mut r.members[si].session, r.downs[d].track, src, info, now)
+                        peer.source_report(mut r.members[si].session, r.downs[d].track, src, info,
+                            now)
                     }
                 }
                 remote = remote | r.publications[pi].encodings[e].demand
@@ -902,7 +942,8 @@ fn control(mut r: Router, now: u64, mi: u64, take c: peer.ControlIn, mut out: pe
                 }
                 for u in 0u64 .. 64 {
                     if (remote >> u) & 1 == 1 {
-                        post_bare(mut r, int.narrow(u), Sender(room: who.room, publication: id, owner: who.gen, source: src, info: info))
+                        post_bare(mut r, int.narrow(u), Sender(room: who.room, publication: id,
+                            owner: who.gen, source: src, info: info))
                     }
                 }
             }

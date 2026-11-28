@@ -25,7 +25,9 @@ pub type WireConfig: send {
 }
 
 pub fn wire_defaults(n_service: u64) -> WireConfig {
-    WireConfig(n_pool: WIRE_POOL_BYTES, n_granted: 0u64, max_subs: 128u64, socket: std.wsock.defaults(), q: 4, budget: 1048576, n_service: n_service, n_relay: 0u64, site: None)
+    WireConfig(n_pool: WIRE_POOL_BYTES, n_granted: 0u64, max_subs: 128u64,
+        socket: std.wsock.defaults(), q: 4, budget: 1048576, n_service: n_service, n_relay: 0u64,
+        site: None)
 }
 
 fn wire_owner_task_bytes() -> u64 {
@@ -71,7 +73,9 @@ const MAX_RETURNED_BYTES: u64 = DONE_MAX - DONE_POSITION_BYTES - RETURNED_OUTCOM
 
 // WIRE W3b. The service owns admission, dedup and outcomes.
 // Each owner holds the one publisher sender. Another transport calls the same dispatch.
-pub type ServiceInput: send = WAttach(Ip, Sender[WireEvent], Sender[PubIn]) | WClient(Frame, u64) | WRunner(Notice) | WGrantedDone(Tick, Outcome) | WPrepared(Box[ServicePlan]) | WDrained | WSent | WDropped | WPoll(bool) | WClose(u64) | WForce
+pub type ServiceInput: send = WAttach(Ip, Sender[WireEvent], Sender[PubIn]) | WClient(Frame, u64)
+    | WRunner(Notice) | WGrantedDone(Tick, Outcome) | WPrepared(Box[ServicePlan]) | WDrained | WSent
+    | WDropped | WPoll(bool) | WClose(u64) | WForce
 
 pub type Service[C: send]: send {
     context: C,
@@ -100,16 +104,25 @@ fn wire_event(take e: WireInput) -> WireEvent {
     WireEvent(e: take e)
 }
 
-type WireInput: send = RegrantRoom | BellRoom(RoomBell) | RoomPassDone | SentRoom(Box[std.wsock.Writer], Box[RoomLiveBuffer]) | Input(Frame, u64) | FromRunner(Notice) | HelloBound(Result[LiveBinding, BindRefusal], Option[StreamTime]) | GrantedDone(Tick, Outcome) | JoinReady | HelloExpired | AuthExpired | Published(Frame) | Control(u8, Box[std.websocket.Control]) | Sent(Box[std.wsock.Writer]) | Dropped | WriteTimedOut(u64) | ReadClosed(Box[std.websocket.Control], Box[std.wsock.Reader]) | WriteClosed(Box[std.wsock.Writer]) | Ended(u16) | DrainWake | RetireWire | HttpStream(std.stream.Delivery)
+type WireInput: send = RegrantRoom | BellRoom(RoomBell) | RoomPassDone | SentRoom(Box[
+    std.wsock.Writer], Box[RoomLiveBuffer]) | Input(Frame, u64) | FromRunner(Notice) | HelloBound(
+    Result[LiveBinding, BindRefusal], Option[StreamTime]) | GrantedDone(Tick, Outcome) | JoinReady
+    | HelloExpired | AuthExpired | Published(Frame) | Control(u8, Box[std.websocket.Control])
+    | Sent(Box[std.wsock.Writer]) | Dropped | WriteTimedOut(u64) | ReadClosed(Box[
+    std.websocket.Control], Box[std.wsock.Reader]) | WriteClosed(Box[std.wsock.Writer]) | Ended(u16)
+    | DrainWake | RetireWire | HttpStream(std.stream.Delivery)
 
-type WirePacket: send = Fragment | Decoded(Frame, u64) | Pinged(Box[std.websocket.Control]) | Ponged | PeerClosed(Box[std.websocket.Control])
+type WirePacket: send = Fragment | Decoded(Frame, u64) | Pinged(Box[std.websocket.Control]) | Ponged
+    | PeerClosed(Box[std.websocket.Control])
 
 type WireParsed: send {
     reader: Box[std.wsock.Reader],
     packet: Result[Option[WirePacket], std.wsock.Error]
 }
 
-type WireAllocation[C: send]: send = Decode(Box[std.wsock.Reader], u64, Sender[WireParsed]) | Encode(Frame, List[OwedGroup], List[EncodedDone], Sender[Result[Bytes, std.wsock.Error]]) | AllocateService(Box[Service[C]], ServiceAllocation, Sender[Option[AllocatedState[C]]])
+type WireAllocation[C: send]: send = Decode(Box[std.wsock.Reader], u64, Sender[WireParsed])
+    | Encode(Frame, List[OwedGroup], List[EncodedDone], Sender[Result[Bytes, std.wsock.Error]])
+    | AllocateService(Box[Service[C]], ServiceAllocation, Sender[Option[AllocatedState[C]]])
 
 type WirePool[C: send]: send {
     inbox: Receiver[WireAllocation[C]],
@@ -119,7 +132,8 @@ type WirePool[C: send]: send {
     allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16]
 }
 
-pub type ServiceAllocation: send = AcceptHello(Option[Caller]) | PlanCall | ValidateSubscribe(u32, u32, Bytes, Option[Bytes]) | DeliverUpdate(DeliveryJob)
+pub type ServiceAllocation: send = AcceptHello(Option[Caller]) | PlanCall | ValidateSubscribe(u32,
+    u32, Bytes, Option[Bytes]) | DeliverUpdate(DeliveryJob)
 
 pub opaque type DeliveryJob: send {
     updates: List[Update],
@@ -137,7 +151,8 @@ type ServiceAllocationJob[C: send]: send {
     plan: ServiceAllocation
 }
 
-fn wire_allocate_job[C: send](take job: ServiceAllocationJob[C], allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16]) -> AllocatedState[C] {
+fn wire_allocate_job[C: send](take job: ServiceAllocationJob[C], allocate: own[send] fn(mut C,
+    take ServiceAllocation) -> Result[ServicePlan, u16]) -> AllocatedState[C] {
     let ServiceAllocationJob(service: take owned, plan: take plan) = take job
     let mut session = take owned
     let status: Result[Box[ServicePlan], u16] = match allocate(mut session.context, take plan) {
@@ -147,7 +162,8 @@ fn wire_allocate_job[C: send](take job: ServiceAllocationJob[C], allocate: own[s
     AllocatedState(service: take session, status: status)
 }
 
-fn wire_parse(mut reader: std.wsock.Reader, at: u64, clock: Clock) -> Result[Option[WirePacket], std.wsock.Error] {
+fn wire_parse(mut reader: std.wsock.Reader, at: u64, clock: Clock) -> Result[Option[WirePacket],
+    std.wsock.Error] {
     match std.wsock.decode_buffered(mut reader)? {
         None => Ok(None),
         Some(Need) => Ok(Some(Fragment)),
@@ -173,7 +189,8 @@ fn wire_parse(mut reader: std.wsock.Reader, at: u64, clock: Clock) -> Result[Opt
 }
 
 fn wire_pool[C: send](take pool: WirePool[C]) -> () waits {
-    let WirePool(inbox: take inbox, config: config, clock: clock, service_bytes: service_bytes, allocate: take allocate) = take pool
+    let WirePool(inbox: take inbox, config: config, clock: clock, service_bytes: service_bytes,
+        allocate: take allocate) = take pool
     let encoder = match std.wsock.outbound(Server, config, None) {
         Ok(out) => out,
         Error(_) => return
@@ -192,8 +209,10 @@ fn wire_pool[C: send](take pool: WirePool[C]) -> () waits {
             AllocateService(take owned, take plan, take to) => {
                 // A bounded, isolated step: its body takes the job from a slot charged to the bound, so a failure drops the session (None).
                 let ran = bound bytes service_bytes {
-                    let (wire_slot, job): (Sender[ServiceAllocationJob[C]], Receiver[ServiceAllocationJob[C]]) = channel.new(1u64)
-                    let _ = channel.try_send(wire_slot, ServiceAllocationJob(service: take owned, plan: take plan))
+                    let (wire_slot, job): (Sender[ServiceAllocationJob[C]], Receiver[
+                        ServiceAllocationJob[C]]) = channel.new(1u64)
+                    let _ = channel.try_send(wire_slot, ServiceAllocationJob(service: take owned,
+                        plan: take plan))
                     isolate(scoped fn() -> Option[AllocatedState[C]] {
                         match channel.try_receive(job) {
                             Ok(take next) => Some(wire_allocate_job(take next, allocate)),
@@ -217,18 +236,25 @@ pub fn wire_encode(out: std.wsock.Outbound, f: Frame) -> Result[Bytes, std.wsock
     std.wsock.try_encode_with(out, codec, f, wire_output_size(f))
 }
 
-fn start_wire_pool[C: send](tasks: Tasks, c: WireConfig, clock: Clock, n: u64, slot_capacity: u64, take allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16]) -> Result[(Sender[WireAllocation[C]], Task[()]), Capacity] {
-    let (to, inbox): (Sender[WireAllocation[C]], Receiver[WireAllocation[C]]) = channel.new(slot_capacity)
+fn start_wire_pool[C: send](tasks: Tasks, c: WireConfig, clock: Clock, n: u64, slot_capacity: u64,
+    take allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16]) ->
+    Result[(Sender[WireAllocation[C]], Task[()]), Capacity] {
+    let (to, inbox): (Sender[WireAllocation[C]], Receiver[WireAllocation[C]]) = channel.new(
+        slot_capacity)
     // Hello key growth is bounded by the wire payload, rounded identities and the
     // list of Bytes handles; the place's one Registry is in `allocate`, made outside.
-    let pool = WirePool(inbox: take inbox, config: c.socket, clock: clock, service_bytes: wire_service_job_bytes(c), allocate: take allocate)
+    let pool = WirePool(inbox: take inbox, config: c.socket, clock: clock,
+        service_bytes: wire_service_job_bytes(c), allocate: take allocate)
     let run: fn(take WirePool[C]) -> () waits = wire_pool
     let handle = task.spawn(tasks, bytes n, take pool, run)
     Ok((take to, take handle))
 }
 
-fn wire_pack[C: send](pool: Sender[WireAllocation[C]], to: Sender[Result[Bytes, std.wsock.Error]], inbox: Receiver[Result[Bytes, std.wsock.Error]], take frame: Frame, take tapes: List[OwedGroup], take rows: List[EncodedDone]) -> Result[Bytes, std.wsock.Error] waits {
-    if let Error(_) = channel.try_send(pool, Encode(take frame, take tapes, take rows, channel.sender(to))) {
+fn wire_pack[C: send](pool: Sender[WireAllocation[C]], to: Sender[Result[Bytes, std.wsock.Error]],
+    inbox: Receiver[Result[Bytes, std.wsock.Error]], take frame: Frame, take tapes: List[OwedGroup],
+    take rows: List[EncodedDone]) -> Result[Bytes, std.wsock.Error] waits {
+    if let Error(_) = channel.try_send(pool, Encode(take frame, take tapes, take rows,
+        channel.sender(to))) {
         return Error(Protocol(1013u16))
     }
     match channel.receive(inbox) {
@@ -238,14 +264,18 @@ fn wire_pack[C: send](pool: Sender[WireAllocation[C]], to: Sender[Result[Bytes, 
     }
 }
 
-fn wire_allocate[C: send](pool: Sender[WireAllocation[C]], to: Sender[Option[AllocatedState[C]]], inbox: Receiver[Option[AllocatedState[C]]], take service: Box[Service[C]], take plan: ServiceAllocation) -> Option[AllocatedState[C]] waits {
+fn wire_allocate[C: send](pool: Sender[WireAllocation[C]], to: Sender[Option[AllocatedState[C]]],
+    inbox: Receiver[Option[AllocatedState[C]]], take service: Box[Service[C]],
+    take plan: ServiceAllocation) -> Option[AllocatedState[C]] waits {
     match channel.try_send(pool, AllocateService(take service, take plan, channel.sender(to))) {
         Ok(()) => match channel.receive(inbox) {
             Ok(take returned) => take returned,
             Error(_) => None
         },
-        Error(Full(AllocateService(take back, _, _))) => Some(AllocatedState(service: take back, status: Error(1013u16))),
-        Error(Closed(AllocateService(take back, _, _))) => Some(AllocatedState(service: take back, status: Error(1013u16))),
+        Error(Full(AllocateService(take back, _, _))) => Some(AllocatedState(service: take back,
+            status: Error(1013u16))),
+        Error(Closed(AllocateService(take back, _, _))) => Some(AllocatedState(service: take back,
+            status: Error(1013u16))),
         _ => None,
     }
 }
@@ -294,11 +324,13 @@ type WireCheck: send {
 
 // A content unit is built only with both handles; the owner has them from the join that let
 // the content in, so a missing one is a broken invariant and ends the session, unwritten.
-fn wire_unit(work: WireWork, take frame: Bytes, check: Option[u64], report_writes: bool) -> WireUnit {
+fn wire_unit(work: WireWork, take frame: Bytes, check: Option[u64], report_writes: bool) ->
+    WireUnit {
     let checked = match check {
         Some(version) => match work.round {
             Some(register) => match work.fence {
-                Some(fence) => Some(WireCheck(version: version, round: latest.handle(register), fence: latest.handle(fence))),
+                Some(fence) => Some(WireCheck(version: version, round: latest.handle(register),
+                    fence: latest.handle(fence))),
                 None => fail("runner: a content unit without its fence"),
             },
             None => fail("runner: a content unit without the round register"),
@@ -317,14 +349,16 @@ fn wire_unit(work: WireWork, take frame: Bytes, check: Option[u64], report_write
     WireUnit(frame: take frame, check: take checked, write_ack: write_ack)
 }
 
-fn wire_return_reader(to: Sender[WireEvent], take control: Box[std.websocket.Control], take input: Box[std.wsock.Reader]) -> () waits {
+fn wire_return_reader(to: Sender[WireEvent], take control: Box[std.websocket.Control],
+    take input: Box[std.wsock.Reader]) -> () waits {
     let mut reader = take input
     std.wsock.finish_read(mut reader)
     let _ = channel.send(to, wire_event(ReadClosed(take control, take reader)))
 }
 
 fn wire_read[C: send](take x: WireRead[C]) -> () waits {
-    let WireRead(reader: take initial, to: take to, credits: take credits, clock: clock, config: config, pool: take pool) = take x
+    let WireRead(reader: take initial, to: take to, credits: take credits, clock: clock,
+        config: config, pool: take pool) = take x
     let (reply, packets): (Sender[WireParsed], Receiver[WireParsed]) = channel.new(1u64)
     let mut r = take initial
     let mut probing = false
@@ -345,7 +379,8 @@ fn wire_read[C: send](take x: WireRead[C]) -> () waits {
         let next: WireInput = loop {
             let end = std.clock.deadline_after_ms(host.mono_ns(clock), config.idle_ms)
             let packet = loop {
-                match channel.try_send(pool, Decode(take r, host.mono_ns(clock), channel.sender(reply))) {
+                match channel.try_send(pool, Decode(take r, host.mono_ns(clock), channel.sender(
+                    reply))) {
                     Ok(()) => {},
                     Error(Full(Decode(take back, _, _))) => {
                         wire_return_reader(to, wire_close_control(1013u16), take back);
@@ -353,7 +388,8 @@ fn wire_read[C: send](take x: WireRead[C]) -> () waits {
                     },
                     Error(_) => return,
                 }
-                let WireParsed(reader: take returned, packet: take attempted) = match channel.receive(packets) {
+                let WireParsed(reader: take returned, packet: take attempted) =
+                    match channel.receive(packets) {
                     Ok(take frame) => take frame,
                     Error(_) => return,
                 }
@@ -419,7 +455,8 @@ fn wire_read[C: send](take x: WireRead[C]) -> () waits {
 // Writes x's staged frame; without `wait`, Ok(false) is a send that would block (v2.44).
 fn wire_push_frame(mut x: WireWrite, wait: bool) -> Result[bool, u16] waits {
     loop {
-        if std.stream_watch.revoked(x.guard, x.clock) || std.stream.auth_lapsed(x.clock, x.auth_end) {
+        if std.stream_watch.revoked(x.guard, x.clock) || std.stream.auth_lapsed(x.clock,
+            x.auth_end) {
             return Error(4401u16)
         }
         let stop = std.stream.release_deadline(x.clock, x.auth_end, x.end)
@@ -467,7 +504,8 @@ fn wire_push_frame(mut x: WireWrite, wait: bool) -> Result[bool, u16] waits {
 }
 
 fn wire_written(take x: WireWrite) -> WireInput {
-    let WireWrite(live: take room_buffer, writer: take writer, to: _, report: _, close: close, ..) = take x
+    let WireWrite(live: take room_buffer, writer: take writer, to: _, report: _, close: close, ..) =
+        take x
     if let Some(take live) = take room_buffer {
         return SentRoom(take writer, take live)
     }

@@ -51,12 +51,23 @@ pub fn next_number(input: String, mut at: u64, limit: u64) -> Option[u64] {
         at += 1
     }
     let parsed: Result[u64, ParseError] = int.parse(string.slice(input, start, at))
-    at = if at == size { 0 } else { at + 1 }
-    let Ok(n) = parsed else { return None }
-    if n > 0 && n <= limit { Some(n) } else { None }
+    at = if at == size {
+        0
+    } else {
+        at + 1
+    }
+    let Ok(n) = parsed else {
+        return None
+    }
+    if n > 0 && n <= limit {
+        Some(n)
+    } else {
+        None
+    }
 }
 
-fn repeat_number(inner: u64, input: String, limit: u64, check: scoped fn(u64) -> Result[bool, Capacity]) -> Result[bool, Capacity] {
+fn repeat_number(inner: u64, input: String, limit: u64, check: scoped fn(u64) -> Result[bool,
+    Capacity]) -> Result[bool, Capacity] {
     let mut at = 0u64
     for _ in 0 .. inner {
         let Some(n) = next_number(input, mut at, limit) else {
@@ -82,20 +93,48 @@ fn run(name: String, inner: u64, input: String) -> Result[bool, Capacity] {
 }
 
 fn entry(name: String) -> Option[Entry] {
-    if name == "CD" { return Some(run_cd) }
-    if name == "Bounce" { return Some(run_bounce) }
-    if name == "DeltaBlue" { return Some(run_deltablue) }
-    if name == "Havlak" { return Some(run_havlak) }
-    if name == "Json" { return Some(run_json) }
-    if name == "List" { return Some(run_list) }
-    if name == "Mandelbrot" { return Some(run_mandelbrot) }
-    if name == "NBody" { return Some(run_nbody) }
-    if name == "Permute" { return Some(run_permute) }
-    if name == "Queens" { return Some(run_queens) }
-    if name == "Richards" { return Some(run_richards) }
-    if name == "Sieve" { return Some(run_sieve) }
-    if name == "Storage" { return Some(run_storage) }
-    if name == "Towers" { return Some(run_towers) }
+    if name == "CD" {
+        return Some(run_cd)
+    }
+    if name == "Bounce" {
+        return Some(run_bounce)
+    }
+    if name == "DeltaBlue" {
+        return Some(run_deltablue)
+    }
+    if name == "Havlak" {
+        return Some(run_havlak)
+    }
+    if name == "Json" {
+        return Some(run_json)
+    }
+    if name == "List" {
+        return Some(run_list)
+    }
+    if name == "Mandelbrot" {
+        return Some(run_mandelbrot)
+    }
+    if name == "NBody" {
+        return Some(run_nbody)
+    }
+    if name == "Permute" {
+        return Some(run_permute)
+    }
+    if name == "Queens" {
+        return Some(run_queens)
+    }
+    if name == "Richards" {
+        return Some(run_richards)
+    }
+    if name == "Sieve" {
+        return Some(run_sieve)
+    }
+    if name == "Storage" {
+        return Some(run_storage)
+    }
+    if name == "Towers" {
+        return Some(run_towers)
+    }
     None
 }
 
@@ -119,7 +158,9 @@ fn run_havlak(inner: u64, _input: String) -> Result[bool, Capacity] {
 
 fn run_json(inner: u64, input: String) -> Result[bool, Capacity] {
     for _ in 0 .. inner {
-        if !json_parse.benchmark(input)? { return Ok(false) }
+        if !json_parse.benchmark(input)? {
+            return Ok(false)
+        }
     }
     Ok(true)
 }

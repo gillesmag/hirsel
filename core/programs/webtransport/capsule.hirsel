@@ -33,11 +33,13 @@ fn live_readable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, mut out:
 }
 
 /// Consume the whole frames in the session's buf.
-fn live_frames(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, mut out: List[Event]) -> Step {
+fn live_frames(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, mut out: List[Event]) ->
+    Step {
     loop {
         let avail = list.len(w.conns[i].sessions[k].buf)
         if w.conns[i].sessions[k].data_left > 0 {
-            let room = list.capacity(w.conns[i].sessions[k].caps) - list.len(w.conns[i].sessions[k].caps)
+            let room = list.capacity(w.conns[i].sessions[k].caps) - list.len(
+                w.conns[i].sessions[k].caps)
             let n = order.min(order.min(w.conns[i].sessions[k].data_left, avail), room)
             if n == 0 {
                 return Go
@@ -69,7 +71,10 @@ fn live_frames(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, mut out: L
             w.conns[i].sessions[k].data_left = h.len
             continue
         }
-        let unexpected = h.kind == h3_wire.FRAME_SETTINGS || h.kind == h3_wire.FRAME_GOAWAY || h.kind == h3_wire.FRAME_MAX_PUSH_ID || h.kind == h3_wire.FRAME_CANCEL_PUSH || h.kind == h3_wire.FRAME_PUSH_PROMISE || h.kind == h3_wire.SIGNAL_WT_BIDI || h3_wire.reserved_frame(h.kind)
+        let unexpected = h.kind == h3_wire.FRAME_SETTINGS || h.kind == h3_wire.FRAME_GOAWAY ||
+            h.kind == h3_wire.FRAME_MAX_PUSH_ID || h.kind == h3_wire.FRAME_CANCEL_PUSH || h.kind ==
+            h3_wire.FRAME_PUSH_PROMISE || h.kind == h3_wire.SIGNAL_WT_BIDI ||
+            h3_wire.reserved_frame(h.kind)
         if unexpected {
             fail_conn(mut w, mut e, i, h3_wire.H3_FRAME_UNEXPECTED, mut out)
             return Done
@@ -123,7 +128,8 @@ fn capsules(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, mut out: List
             remote_close(mut w, mut e, i, k, code, take reason, mut out)
             return Done
         }
-        if w.conns[i].sessions[k].draft == Draft17 && (kind == h3_wire.CAPSULE_WT_MAX_STREAM_DATA || kind == h3_wire.CAPSULE_WT_STREAM_DATA_BLOCKED) {
+        if w.conns[i].sessions[k].draft == Draft17 && (kind == h3_wire.CAPSULE_WT_MAX_STREAM_DATA ||
+            kind == h3_wire.CAPSULE_WT_STREAM_DATA_BLOCKED) {
             flow_error(mut w, mut e, i, k, mut out)
             return Done
         }
@@ -163,7 +169,8 @@ fn message_error(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, mut out:
 }
 
 /// The peer closed session k: our side of the CONNECT stream ends too (draft-17 §6).
-fn remote_close(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, code: u32, take reason: Bytes, mut out: List[Event]) {
+fn remote_close(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, code: u32,
+    take reason: Bytes, mut out: List[Event]) {
     let c = w.conns[i].handle
     let id = w.conns[i].sessions[k].id
     send(mut w, mut e, i, id, list.new(), true)

@@ -39,7 +39,8 @@ fn archive_failure(err: Stderr, e: store.Error) -> Result[(), Exit] waits {
     }
 }
 
-fn archive_holds(obj: std.json.Writer, mut fields: std.json.Items, name: String, holds: List[store.PreviewHoldRow]) {
+fn archive_holds(obj: std.json.Writer, mut fields: std.json.Items, name: String, holds: List[
+    store.PreviewHoldRow]) {
     std.json.write_member(obj, mut fields, name)
     std.json.array(obj, 1, scoped fn(a: std.json.Writer, mut items: std.json.Items) {
         for hold in holds {
@@ -97,14 +98,17 @@ fn review_text(v: store.ArchiveReview) -> String {
     take text
 }
 
-fn archive_review(mut src: std.object.Client, parent: store.StoreId, work: Dir, out: Stdout, err: Stderr, check: store.ArchiveCheck) -> Result[(), Exit] waits {
+fn archive_review(mut src: std.object.Client, parent: store.StoreId, work: Dir, out: Stdout,
+    err: Stderr, check: store.ArchiveCheck) -> Result[(), Exit] waits {
     match store.review_archive(mut src, parent, check, work, ARCHIVE_OP_MS) {
         Ok(take v) => say(out, review_text(v)),
         Error(e) => archive_failure(err, e),
     }
 }
 
-pub fn archive_command(work: Dir, net: Net, tasks: Tasks, c: Clock, r: Random, out: Stdout, err: Stderr, take bucket: std.object.Bucket, take creds: std.cred.Credentials, parent_text: String, argv: Args) -> Result[(), Exit] waits {
+pub fn archive_command(work: Dir, net: Net, tasks: Tasks, c: Clock, r: Random, out: Stdout,
+    err: Stderr, take bucket: std.object.Bucket, take creds: std.cred.Credentials,
+    parent_text: String, argv: Args) -> Result[(), Exit] waits {
     let parent = archive_parent(parent_text)?
     let mut src = open_tool_bucket(net, tasks, c, r, take bucket, take creds, err)?
     let verb = operand(argv, 0)?
@@ -115,7 +119,8 @@ pub fn archive_command(work: Dir, net: Net, tasks: Tasks, c: Clock, r: Random, o
             let BranchBoundary(_, _) = target else {
                 return Error(usage())
             }
-            let answer = store.restore_from_archive(tasks, take src, parent, work, c, r, options, target, attempt_arg(argv, 4)?, ARCHIVE_OP_MS)
+            let answer = store.restore_from_archive(tasks, take src, parent, work, c, r, options,
+                target, attempt_arg(argv, 4)?, ARCHIVE_OP_MS)
             return published_point(take answer, work, tasks, c, r, options, out, err)
         }
         let result = match target {
@@ -130,7 +135,8 @@ pub fn archive_command(work: Dir, net: Net, tasks: Tasks, c: Clock, r: Random, o
             return selected_point(resolution, err, out)
         }
         let mut source: store.RestoreSource = ArchivedStore(take src, parent, ARCHIVE_OP_MS)
-        return match store.verify_restore_point(tasks, mut source, work, c, options, point, runner.restored_release) {
+        return match store.verify_restore_point(tasks, mut source, work, c, options, point,
+            runner.restored_release) {
             Ok(checked) => say(out, point_text(checked, None)?),
             Error(Store(e)) => archive_failure(err, e),
             Error(e) => refused(err, deploy_refusal(e)),
@@ -179,7 +185,8 @@ fn approved_expiry(argv: Args) -> Result[store.ExpiryPlan, Exit] {
     Ok(store.ExpiryPlan(head: tag, floor, previous))
 }
 
-fn expiry_command(mut src: std.object.Client, parent: store.StoreId, work: Dir, out: Stdout, err: Stderr, argv: Args, apply: bool) -> Result[(), Exit] waits {
+fn expiry_command(mut src: std.object.Client, parent: store.StoreId, work: Dir, out: Stdout,
+    err: Stderr, argv: Args, apply: bool) -> Result[(), Exit] waits {
     let number = count_arg(argv, 2)?
     let cutoff: store.ExpiryCutoff = if operand(argv, 1)? == "at" {
         KeepFromTime(number)
@@ -191,7 +198,8 @@ fn expiry_command(mut src: std.object.Client, parent: store.StoreId, work: Dir, 
     } else {
         None
     }
-    let answer = match store.archive_expire(mut src, parent, cutoff, None, approved, work, ARCHIVE_OP_MS) {
+    let answer = match store.archive_expire(mut src, parent, cutoff, None, approved, work,
+        ARCHIVE_OP_MS) {
         Ok(take result) => take result,
         Error(e) => return archive_failure(err, e),
     }
@@ -200,10 +208,12 @@ fn expiry_command(mut src: std.object.Client, parent: store.StoreId, work: Dir, 
     let mut text = string.new()
     std.json.write(mut text, false, scoped fn(w: std.json.Writer) {
         std.json.object(w, 0, scoped fn(obj: std.json.Writer, mut fields: std.json.Items) {
-            text_field(obj, mut fields, "etag", std.hex.encode(std.object.tag_value(answer.plan.head)))
+            text_field(obj, mut fields, "etag", std.hex.encode(std.object.tag_value(
+                answer.plan.head)))
             text_field(obj, mut fields, "previous", previous)
             text_field(obj, mut fields, "floor", floor)
-            counter_field(obj, mut fields, "previous_base", answer.plan.previous.boundary.base_ordinal)
+            counter_field(obj, mut fields, "previous_base",
+                answer.plan.previous.boundary.base_ordinal)
             counter_field(obj, mut fields, "proposed_base", answer.plan.floor.boundary.base_ordinal)
             archive_holds(obj, mut fields, "limiting_holds", answer.limiting_holds)
             counter_field(obj, mut fields, "deleted", answer.deleted)
@@ -212,9 +222,11 @@ fn expiry_command(mut src: std.object.Client, parent: store.StoreId, work: Dir, 
     say(out, text)
 }
 
-fn open_tool_bucket(net: Net, tasks: Tasks, c: Clock, r: Random, take bucket: std.object.Bucket, take creds: std.cred.Credentials, err: Stderr) -> Result[std.object.Client, Exit] waits {
+fn open_tool_bucket(net: Net, tasks: Tasks, c: Clock, r: Random, take bucket: std.object.Bucket,
+    take creds: std.cred.Credentials, err: Stderr) -> Result[std.object.Client, Exit] waits {
     let due = std.clock.deadline_after_ms(host.mono_ns(c), ARCHIVE_OP_MS)
-    let Ok(take started) = std.object.start(net, tasks, take bucket, take creds, None, System, c, r, std.object.LaneConfig(requested_lanes: 2, lane_bytes: 83886080), due) else {
+    let Ok(take started) = std.object.start(net, tasks, take bucket, take creds, None, System, c, r,
+        std.object.LaneConfig(requested_lanes: 2, lane_bytes: 83886080), due) else {
         let _ = archive_busy(err)
         return Error(Exit(status: 75u8))
     }

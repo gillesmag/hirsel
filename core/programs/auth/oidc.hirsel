@@ -25,13 +25,16 @@ fn https(value: String) -> bool {
     let Ok(uri) = std.uri.parse(value) else {
         return false
     }
-    std.string.starts_with(value, "https://") && uri.host != None && uri.userinfo == None && uri.fragment == None
+    std.string.starts_with(value, "https://") && uri.host != None && uri.userinfo == None &&
+        uri.fragment == None
 }
 
 /// Install only from a trusted issuer configuration and its granted JWKS refresh.
-pub fn cache_provider(mut tx: store.Tx, t: Tables, p: Provider, jwks: String, good_until_ms: u64) -> Result[(), Error] {
+pub fn cache_provider(mut tx: store.Tx, t: Tables, p: Provider, jwks: String, good_until_ms: u64) ->
+    Result[(), Error] {
     let now = store.info(mut tx).at
-    if !https(p.issuer) || !https(p.token_endpoint) || !https(p.redirect_uri) || p.client_id == "" || good_until_ms <= now || good_until_ms - now > 86400000 {
+    if !https(p.issuer) || !https(p.token_endpoint) || !https(p.redirect_uri) || p.client_id ==
+        "" || good_until_ms <= now || good_until_ms - now > 86400000 {
         return Error(Rejected)
     }
     let keys = std.jwt.jwks_public(jwks) ?=> |_| Rejected
@@ -43,7 +46,8 @@ pub fn cache_provider(mut tx: store.Tx, t: Tables, p: Provider, jwks: String, go
     Ok(())
 }
 
-pub fn begin_oidc(mut tx: store.Tx, t: Tables, issuer: String, seed: ChallengeSeed, ttl_ms: u64) -> Result[OidcRequest, Error] {
+pub fn begin_oidc(mut tx: store.Tx, t: Tables, issuer: String, seed: ChallengeSeed, ttl_ms: u64) ->
+    Result[OidcRequest, Error] {
     let found = store.fetch(tx, t.providers, issuer) ?=> |_| Unavailable
     let Some(p) = view found else {
         return Error(Rejected)
@@ -51,8 +55,10 @@ pub fn begin_oidc(mut tx: store.Tx, t: Tables, issuer: String, seed: ChallengeSe
     if p.good_until_ms <= store.info(mut tx).at {
         return Error(Unavailable)
     }
-    let prompt = open_challenge(mut tx, t, seed, Oidc(clone(issuer), clone(p.config.client_id)), ttl_ms)?
-    Ok(OidcRequest(challenge: take prompt, code_challenge: std.base64.encode_url(seed.browser_digest, false)))
+    let prompt = open_challenge(mut tx, t, seed, Oidc(clone(issuer), clone(p.config.client_id)),
+        ttl_ms)?
+    Ok(OidcRequest(challenge: take prompt, code_challenge: std.base64.encode_url(
+        seed.browser_digest, false)))
 }
 
 type Extra {
@@ -61,7 +67,8 @@ type Extra {
 }
 
 fn extras(s: String, mut c: std.json.Cursor) -> Result[Extra, std.json.Error] {
-    std.json.record_of(s, mut c, Extra(nonce: None, azp: None), fn(k: String, text: String, mut v: std.json.Cursor, mut out: Extra) -> Result[(), std.json.Error] {
+    std.json.record_of(s, mut c, Extra(nonce: None, azp: None), fn(k: String, text: String,
+        mut v: std.json.Cursor, mut out: Extra) -> Result[(), std.json.Error] {
         if k == "nonce" {
             out.nonce = Some(std.json.read_string(text, mut v)?)
         } else if k == "azp" {
@@ -73,12 +80,15 @@ fn extras(s: String, mut c: std.json.Cursor) -> Result[Extra, std.json.Error] {
     })
 }
 
-fn verify_id(p: Provider, jwks: String, nonce: String, id_token: String, now_ms: u64) -> Result[Identity, Error] {
+fn verify_id(p: Provider, jwks: String, nonce: String, id_token: String, now_ms: u64) -> Result[
+    Identity, Error] {
     let keys = std.jwt.jwks_public(jwks) ?=> |_| Unavailable
     let mut other: List[std.jwt.Alg] = list.new()
     list.push(mut other, Es256)
     list.push(mut other, EdDsa)
-    let rules = std.jwt.Rules(allow: std.jwt.Allow(first: Rs256, rest: take other), now_secs: now_ms / 1000, leeway_secs: 0, iss: Some(clone(p.issuer)), aud: Some(clone(p.client_id)), require_exp: true)
+    let rules = std.jwt.Rules(allow: std.jwt.Allow(first: Rs256, rest: take other),
+        now_secs: now_ms / 1000, leeway_secs: 0, iss: Some(clone(p.issuer)), aud: Some(clone(
+        p.client_id)), require_exp: true)
     let jwt = std.jwt.verify_jwt_public(id_token, rules, keys) ?=> |_| Rejected
     let Some(sub) = view jwt.claims.sub else {
         return Error(Rejected)
@@ -87,13 +97,16 @@ fn verify_id(p: Provider, jwks: String, nonce: String, id_token: String, now_ms:
         return Error(Rejected)
     }
     let extra = std.json.decode(jwt.claims.json, extras) ?=> |_| Rejected
-    if extra.nonce != Some(clone(nonce)) || (list.len(jwt.claims.aud) > 1 || extra.azp != None) && extra.azp != Some(clone(p.client_id)) {
+    if extra.nonce != Some(clone(nonce)) || (list.len(jwt.claims.aud) > 1 || extra.azp != None) &&
+        extra.azp != Some(clone(p.client_id)) {
         return Error(Rejected)
     }
     Ok(Identity(issuer: clone(p.issuer), subject: clone(sub)))
 }
 
-pub fn finish_oidc_via(mut tx: store.Tx, t: Tables, state: String, browser: String, id_token: String, verify_token: fn(Provider, String, String, String, u64) -> Result[Identity, Error]) -> Result[Identity, Error] {
+pub fn finish_oidc_via(mut tx: store.Tx, t: Tables, state: String, browser: String,
+    id_token: String, verify_token: fn(Provider, String, String, String, u64) -> Result[Identity,
+    Error]) -> Result[Identity, Error] {
     let row = pending(mut tx, t, state, browser)?
     let Oidc(issuer, client_id) = view row.purpose else {
         return Error(Rejected)
@@ -111,6 +124,7 @@ pub fn finish_oidc_via(mut tx: store.Tx, t: Tables, state: String, browser: Stri
     Ok(take identity)
 }
 
-pub fn finish_oidc(mut tx: store.Tx, t: Tables, state: String, browser: String, id_token: String) -> Result[Identity, Error] {
+pub fn finish_oidc(mut tx: store.Tx, t: Tables, state: String, browser: String, id_token: String) ->
+    Result[Identity, Error] {
     finish_oidc_via(mut tx, t, state, browser, id_token, verify_id)
 }

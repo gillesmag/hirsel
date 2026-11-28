@@ -1,5 +1,7 @@
 pub fn main(tasks: Tasks, out: Stdout, argv: Args) -> Result[(), Exit] waits {
-    let Some(number) = args.get(argv, 0) else { return Error(Exit(status: 2)) }
+    let Some(number) = args.get(argv, 0) else {
+        return Error(Exit(status: 2))
+    }
     let rounds: u64 = result.unwrap(int.parse(number))
     let (checksum, completed) = result.unwrap(matmul.parallel_work(tasks, 256, 16, rounds))
     let mut line = string.new()

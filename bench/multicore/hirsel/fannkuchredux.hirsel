@@ -1,19 +1,32 @@
 // The Benchmarks Game Go #3 starts each chunk by factoradic rank.
 const BLOCKS: u64 = 64
-type Job: send { n: u64, first: u64, last: u64 }
-type Score: send { checksum: i64, flips: u64 }
+
+type Job: send {
+    n: u64,
+    first: u64,
+    last: u64
+}
+
+type Score: send {
+    checksum: i64,
+    flips: u64
+}
 
 fn factorial(n: u64) -> u64 {
     let mut result: u64 = 1
-    for i in 2 .. n + 1 { result *= i }
+    for i in 2 .. n + 1 {
+        result *= i
+    }
     result
 }
 
 fn chunk(take job: Job) -> Score {
     let n = job.n
-    let mut perm: Inline[u64, 16] = [0u64; 16]
-    let mut count: Inline[u64, 16] = [0u64; 16]
-    for i in 0 .. n { perm[i] = i }
+    let mut perm: Inline[u64, 16] =[0u64; 16]
+    let mut count: Inline[u64, 16] =[0u64; 16]
+    for i in 0 .. n {
+        perm[i] = i
+    }
     let mut rank = job.first
     for offset in 1 .. n {
         let i = n - offset
@@ -22,7 +35,9 @@ fn chunk(take job: Job) -> Score {
         rank %= fact
         count[i] = digit
         let previous = perm
-        for j in 0 .. i + 1 { perm[j] = previous[(j + digit) % (i + 1)] }
+        for j in 0 .. i + 1 {
+            perm[j] = previous[(j + digit) % (i + 1)]
+        }
     }
     let mut score = Score(checksum: 0, flips: 0)
     for index in job.first .. job.last {
@@ -37,17 +52,27 @@ fn chunk(take job: Job) -> Score {
             }
             flips += 1
         }
-        if flips > score.flips { score.flips = flips }
+        if flips > score.flips {
+            score.flips = flips
+        }
         let signed: i64 = int.narrow(flips)
-        if index % 2 == 0 { score.checksum += signed } else { score.checksum -= signed }
+        if index % 2 == 0 {
+            score.checksum += signed
+        } else {
+            score.checksum -= signed
+        }
         if index + 1 < job.last {
             let mut i: u64 = 1
             loop {
                 let first = perm[0]
-                for j in 0 .. i { perm[j] = perm[j + 1] }
+                for j in 0 .. i {
+                    perm[j] = perm[j + 1]
+                }
                 perm[i] = first
                 count[i] += 1
-                if count[i] <= i { break }
+                if count[i] <= i {
+                    break
+                }
                 count[i] = 0
                 i += 1
             }
@@ -57,9 +82,13 @@ fn chunk(take job: Job) -> Score {
 }
 
 pub fn main(tasks: Tasks, out: Stdout, argv: Args) -> Result[(), Exit] waits {
-    let Some(number) = args.get(argv, 0) else { return Error(Exit(status: 2)) }
+    let Some(number) = args.get(argv, 0) else {
+        return Error(Exit(status: 2))
+    }
     let n: u64 = result.unwrap(int.parse(number))
-    if n < 2 || n > 16 { return Error(Exit(status: 2)) }
+    if n < 2 || n > 16 {
+        return Error(Exit(status: 2))
+    }
     let total = factorial(n)
     let mut jobs: List[Task[Score]] = list.with_capacity(BLOCKS)
     for block in 0 .. BLOCKS {
@@ -71,7 +100,9 @@ pub fn main(tasks: Tasks, out: Stdout, argv: Args) -> Result[(), Exit] waits {
     while let Some(take h) = list.pop(mut jobs) {
         let part = result.unwrap(task.join(take h))
         score.checksum += part.checksum
-        if part.flips > score.flips { score.flips = part.flips }
+        if part.flips > score.flips {
+            score.flips = part.flips
+        }
     }
     let mut line = string.new()
     std.string.push_i64(mut line, score.checksum)

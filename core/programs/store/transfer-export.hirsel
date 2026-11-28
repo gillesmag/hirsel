@@ -26,18 +26,23 @@ pub type ObjectExportCopy: send {
     entries: List[pages.HistoryRef],
 }
 
-pub fn copy_export_file(from: Dir, to: Dir, name: String, end: Option[u64]) -> Result[(), types.Failure] waits {
+pub fn copy_export_file(from: Dir, to: Dir, name: String, end: Option[u64]) -> Result[(),
+    types.Failure] waits {
     let mut input = manifest.disk_io(host.open(from, name, Read))?
     capture.copy_export_prefix(mut input, to, name, end, 16384)?;
     manifest.disk_io(host.close(take input))
 }
 
-fn object_export_fetch(plan: ObjectExportCopy, lead: String, reference: pages.HistoryRef) -> Result[Bytes, types.Failure] waits {
-    let (take key, take buffer) = manifest.disk_allocation(scoped fn() -> Result[(String, Bytes), types.Failure] {
+fn object_export_fetch(plan: ObjectExportCopy, lead: String, reference: pages.HistoryRef) -> Result[
+    Bytes, types.Failure] waits {
+    let (take key, take buffer) = manifest.disk_allocation(scoped fn() -> Result[(String, Bytes),
+        types.Failure] {
         Ok((history.history_key(lead, reference), list.with_capacity(reference.len)))
     })?
-    let (outlet, incoming): (Sender[Result[Bytes, types.Failure]], Receiver[Result[Bytes, types.Failure]]) = channel.new(1)
-    let request = journal.ObjectExportFetch(key: take key, reference, buffer: take buffer, reply: take outlet)
+    let (outlet, incoming): (Sender[Result[Bytes, types.Failure]], Receiver[Result[Bytes,
+        types.Failure]]) = channel.new(1)
+    let request = journal.ObjectExportFetch(key: take key, reference, buffer: take buffer,
+        reply: take outlet)
     if let Ok(()) = channel.send(plan.journal, ObjectExportRead(take request)) {
         if let Ok(take observed) = channel.receive(incoming) {
             return take observed
@@ -69,7 +74,8 @@ fn export_write(mut file: HostFile, raw: Bytes) -> Result[(), DeployFailure] wai
 
 // The journal bytes from `end` of segment `terminal` through `final_end` of
 // segment `final_seq`. A rotated segment ends where its successor's header says.
-pub fn tail_bytes(from: Dir, id: types.StoreKey, terminal: u64, end: u64, final_seq: u64, final_end: u64) -> Result[u64, types.Failure] waits {
+pub fn tail_bytes(from: Dir, id: types.StoreKey, terminal: u64, end: u64, final_seq: u64,
+    final_end: u64) -> Result[u64, types.Failure] waits {
     let mut total = 0u64
     let mut seq = terminal
     let mut start = end
@@ -87,7 +93,8 @@ pub fn tail_bytes(from: Dir, id: types.StoreKey, terminal: u64, end: u64, final_
     }
 }
 
-fn segment_boundary(from: Dir, id: types.StoreKey, seq: u64, final_seq: u64, final_end: u64) -> Result[u64, types.Failure] waits {
+fn segment_boundary(from: Dir, id: types.StoreKey, seq: u64, final_seq: u64, final_end: u64) ->
+    Result[u64, types.Failure] waits {
     if seq == final_seq {
         return Ok(final_end)
     }
@@ -99,7 +106,8 @@ fn segment_boundary(from: Dir, id: types.StoreKey, seq: u64, final_seq: u64, fin
 
 // Appends bytes [low, high) of `name` in `from` to the copy of `name` in `to`,
 // which holds exactly `low` bytes.
-fn append_export_range(from: Dir, to: Dir, name: String, low: u64, high: u64) -> Result[(), types.Failure] waits {
+fn append_export_range(from: Dir, to: Dir, name: String, low: u64, high: u64) -> Result[(),
+    types.Failure] waits {
     if low == high {
         return Ok(())
     }
@@ -125,7 +133,8 @@ fn append_export_range(from: Dir, to: Dir, name: String, low: u64, high: u64) ->
     manifest.disk_io(host.close(take output))
 }
 
-pub fn copy_log_export(from: Dir, raw: Bytes, to: Dir, lease: Arc[manifest.ExportLease], id: types.StoreKey, terminal: u64, end: u64) -> Result[(), DeployFailure] waits {
+pub fn copy_log_export(from: Dir, raw: Bytes, to: Dir, lease: Arc[manifest.ExportLease],
+    id: types.StoreKey, terminal: u64, end: u64) -> Result[(), DeployFailure] waits {
     for pack in lease.packs {
         let path = scratch_result(types.capacity(manifest.disk_path("p-", pack, "")))?
         scratch_result(copy_export_file(from, to, path, None))?
@@ -149,7 +158,8 @@ pub fn copy_log_export(from: Dir, raw: Bytes, to: Dir, lease: Arc[manifest.Expor
     Ok(())
 }
 
-fn object_export_file(plan: ObjectExportCopy, to: Dir, id: types.StoreKey, lead: String, reference: pages.HistoryRef, role: u8, local: String) -> Result[(), DeployFailure] waits {
+fn object_export_file(plan: ObjectExportCopy, to: Dir, id: types.StoreKey, lead: String,
+    reference: pages.HistoryRef, role: u8, local: String) -> Result[(), DeployFailure] waits {
     let mut raw = deploy_result(object_export_fetch(plan, lead, reference))?
     let key = history.history_key(lead, reference)
     let ctx = deploy_result(history.history_object_context(key, id, role, reference, raw))?
@@ -161,7 +171,8 @@ fn object_export_file(plan: ObjectExportCopy, to: Dir, id: types.StoreKey, lead:
     scratch_result(manifest.disk_write_synced(to, local, raw))
 }
 
-pub fn object_export_copy(plan: ObjectExportCopy, to: Dir, id: types.StoreKey, terminal: u64, end: u64) -> Result[(), DeployFailure] waits {
+pub fn object_export_copy(plan: ObjectExportCopy, to: Dir, id: types.StoreKey, terminal: u64,
+    end: u64) -> Result[(), DeployFailure] waits {
     for item in plan.packs {
         let local = scratch_result(manifest.paged_pack_path(item.seq))?
         object_export_file(plan, to, id, "p-", item, 3, local)?
@@ -189,7 +200,8 @@ pub fn object_export_copy(plan: ObjectExportCopy, to: Dir, id: types.StoreKey, t
                 return Error(Store(format.disk_fault(key, at, Malformed)))
             }
             deploy_result(manifest.disk_check_frame_kind(key, remote, frame.kind, frame.flags, at))?
-            let check = deploy_result(types.capacity(format.disk_check(ctx, offset, list.slice(raw, at, frame.payload), list.slice(raw, frame.payload, frame.end))))?
+            let check = deploy_result(types.capacity(format.disk_check(ctx, offset, list.slice(raw,
+                at, frame.payload), list.slice(raw, frame.payload, frame.end))))?
             list.set_word_le(mut raw, at + 8, check)
             offset += frame.end - at
             at = frame.end
@@ -203,7 +215,8 @@ pub fn object_export_copy(plan: ObjectExportCopy, to: Dir, id: types.StoreKey, t
     scratch_result(manifest.disk_io(host.close(take output)))
 }
 
-pub fn copy_tail(from: Dir, to: Dir, id: types.StoreKey, terminal: u64, end: u64, last_seq: u64, last_end: u64) -> Result[u64, DeployFailure] waits {
+pub fn copy_tail(from: Dir, to: Dir, id: types.StoreKey, terminal: u64, end: u64, last_seq: u64,
+    last_end: u64) -> Result[u64, DeployFailure] waits {
     let mut total = 0u64
     let mut seq = terminal
     loop {

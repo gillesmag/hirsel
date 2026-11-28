@@ -92,7 +92,8 @@ fn send_all(mut writer: WriteHalf, data: Bytes) waits {
 }
 
 /// The datagrams that arrive before until, appended to messages; false at the deadline.
-fn arrive(mut socket: UdpSocket, until: Until, mut data: Bytes, mut packets: List[UdpPacket], mut messages: List[(Addr, Bytes)]) waits {
+fn arrive(mut socket: UdpSocket, until: Until, mut data: Bytes, mut packets: List[UdpPacket],
+    mut messages: List[(Addr, Bytes)]) waits {
     list.clear(mut data)
     list.clear(mut packets)
     match host.udp_recv(mut socket, mut data, mut packets, until) {
@@ -108,7 +109,8 @@ fn arrive(mut socket: UdpSocket, until: Until, mut data: Bytes, mut packets: Lis
 }
 
 /// Whole framed messages read from the stream before until; Ok(false) when it ended.
-fn stream_in(mut reader: ReadHalf, mut buf: Bytes, mut f: turn.Framer, until: Until, mut messages: List[Bytes]) -> bool waits {
+fn stream_in(mut reader: ReadHalf, mut buf: Bytes, mut f: turn.Framer, until: Until,
+    mut messages: List[Bytes]) -> bool waits {
     turn.frame_consumed(mut f, mut buf)
     list.reserve(mut buf, 4096)
     match host.recv_bounded(mut reader, mut buf, 4096, until) {
@@ -163,7 +165,8 @@ fn run_client(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) waits {
         let (reader, writer) = net.split(take socket)
         Connection(take reader, take writer, list.new(), turn.framer())
     } else {
-        let (take socket, _) = result.unwrap(host.udp_bind(n, Addr(ip: V4(LOOPBACK), port: 0), SOCKET))
+        let (take socket, _) = result.unwrap(host.udp_bind(n, Addr(ip: V4(LOOPBACK), port: 0),
+            SOCKET))
         Datagrams(take socket)
     }
     let mut cl = result.unwrap(turn.client(c, server, take username, take password))
@@ -246,7 +249,8 @@ fn run_client(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) waits {
                     }
                 }
             },
-            Connection(mut rd, _, mut buf, mut f) => if !stream_in(mut rd, mut buf, mut f, until, mut messages) {
+            Connection(mut rd, _, mut buf, mut f) => if !stream_in(mut rd, mut buf, mut f, until,
+                mut messages) {
                 fail("the server closed the stream")
             },
         }
@@ -293,7 +297,8 @@ fn to_client(mut server: UdpSocket, mut stream: Accepted, o: turn.Origin, data: 
     }
 }
 
-fn serve(mut rl: turn.Relay, clock: Clock, rnd: Random, mut server: UdpSocket, mut pool: UdpSocket, mut stream: Accepted, o: turn.Origin, m: Bytes) waits {
+fn serve(mut rl: turn.Relay, clock: Clock, rnd: Random, mut server: UdpSocket, mut pool: UdpSocket,
+    mut stream: Accepted, o: turn.Origin, m: Bytes) waits {
     let mut packet = copy_of(m)
     let mut reply = zeros(0)
     match result.unwrap(turn.from_client(mut rl, now_of(clock), rnd, o, mut packet, mut reply)) {
@@ -305,9 +310,11 @@ fn serve(mut rl: turn.Relay, clock: Clock, rnd: Random, mut server: UdpSocket, m
 
 fn run_relay(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) waits {
     let realm = copy_of(string.as_bytes(argument(a, 1)))
-    let (take server_socket, local) = result.unwrap(host.udp_bind(n, Addr(ip: V4(LOOPBACK), port: 0), SOCKET))
+    let (take server_socket, local) = result.unwrap(host.udp_bind(n, Addr(ip: V4(LOOPBACK),
+        port: 0), SOCKET))
     let mut server = take server_socket
-    let (take pool_socket, relayed) = result.unwrap(host.udp_bind(n, Addr(ip: V4(LOOPBACK), port: 0), SOCKET))
+    let (take pool_socket, relayed) = result.unwrap(host.udp_bind(n, Addr(ip: V4(LOOPBACK),
+        port: 0), SOCKET))
     let mut pool = take pool_socket
     let (take owned_listener, _) = result.unwrap(host.listen(n, local, 4))
     let mut listener = take owned_listener
@@ -319,10 +326,12 @@ fn run_relay(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) waits {
     let nonce_key = result.unwrap(secret.seal(take nonce_bytes, "mac"))
     let mut username: Bytes = list.new()
     let mut password: Bytes = list.new()
-    result.unwrap(turn.mint(master, now_of(clock).unix_s + 3600, b"pion", mut username, mut password))
+    result.unwrap(turn.mint(master, now_of(clock).unix_s + 3600, b"pion", mut username,
+        mut password))
     let mut c = turn.relay_defaults(take realm)
     let mut allow: List[turn.Allow] = list.new()
-    list.push(mut allow, turn.Allow(prefix: turn.Prefix(ip: V4(LOOPBACK), bits: 32), ports_lo: 1, ports_hi: 65535))
+    list.push(mut allow, turn.Allow(prefix: turn.Prefix(ip: V4(LOOPBACK), bits: 32), ports_lo: 1,
+        ports_hi: 65535))
     c.policy.allow = take allow
     let mut pool_addrs: List[Addr] = list.new()
     list.push(mut pool_addrs, relayed)
@@ -342,7 +351,8 @@ fn run_relay(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) waits {
     let mut packets: List[UdpPacket] = list.with_capacity(16)
     while host.mono_ns(clock) < deadline {
         let mut datagrams: List[(Addr, Bytes)] = list.new()
-        arrive(mut server, At(clock, host.mono_ns(clock) + MS), mut data, mut packets, mut datagrams)
+        arrive(mut server, At(clock, host.mono_ns(clock) + MS), mut data, mut packets,
+            mut datagrams)
         for (from, m) in datagrams {
             let o = turn.Origin(ingress: Udp(local), client: from)
             serve(mut rl, clock, r, mut server, mut pool, mut stream, o, m)
@@ -352,7 +362,8 @@ fn run_relay(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) waits {
         for (from, m) in from_peers {
             let mut slot = slot_of(m)
             let lo = turn.HEADROOM
-            if let ToClient(o, range) = result.unwrap(turn.from_peer(mut rl, now_of(clock), relayed, from, mut slot, lo, lo + list.len(m))) {
+            if let ToClient(o, range) = result.unwrap(turn.from_peer(mut rl, now_of(clock), relayed,
+                from, mut slot, lo, lo + list.len(m))) {
                 to_client(mut server, mut stream, o, list.slice(slot, range.lo, range.hi))
             }
         }
@@ -371,7 +382,8 @@ fn run_relay(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) waits {
             },
             Open(mut rd, _, s, mut buf, mut f) => {
                 source = s
-                ended = !stream_in(mut rd, mut buf, mut f, At(clock, host.mono_ns(clock) + MS), mut messages)
+                ended = !stream_in(mut rd, mut buf, mut f, At(clock, host.mono_ns(clock) + MS),
+                    mut messages)
             },
         }
         for m in messages {

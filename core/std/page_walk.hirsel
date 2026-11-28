@@ -110,7 +110,8 @@ fn diff_leaf_slot(walk: Walk) -> bool {
 fn skip_equal_leaf_rows(mut left: Walk, mut right: Walk) -> Option[Order] {
     let a = list.len(left.path) - 1
     let b = list.len(right.path) - 1
-    let (i, j, comparison) = page.diff_leaves(left.path[a].page, left.path[a].slot, right.path[b].page, right.path[b].slot)
+    let (i, j, comparison) = page.diff_leaves(left.path[a].page, left.path[a].slot,
+        right.path[b].page, right.path[b].slot)
     left.path[a].slot = i
     right.path[b].slot = j
     if comparison == None {
@@ -127,7 +128,8 @@ fn skip_equal_leaf_rows(mut left: Walk, mut right: Walk) -> Option[Order] {
 /// Position at the next row difference below the exclusive upper bound.
 /// Collection-map rows are returned in key order for the caller to compare.
 /// Advance the left walk for Less, the right for Greater, or both for Equal.
-pub fn diff_position(mut left: Walk, mut right: Walk, high: Option[Bytes]) -> Option[(Bytes, Order)] {
+pub fn diff_position(mut left: Walk, mut right: Walk, high: Option[Bytes]) -> Option[(Bytes,
+    Order)] {
     loop {
         let old_span = subtree(left)
         let new_span = subtree(right)

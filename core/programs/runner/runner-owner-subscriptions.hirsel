@@ -1,9 +1,11 @@
 // An Ended the owner makes itself passes unchecked; a publisher-made one is content (§3).
-fn wire_end[G: send](mut s: WireSession[G], mut output: List[WireOutput], sub: u32, take outcome: Outcome) {
+fn wire_end[G: send](mut s: WireSession[G], mut output: List[WireOutput], sub: u32,
+    take outcome: Outcome) {
     wire_end_checked(mut s, mut output, sub, take outcome, None)
 }
 
-fn wire_end_checked[G: send](mut s: WireSession[G], mut output: List[WireOutput], sub: u32, take outcome: Outcome, check: Option[u64]) {
+fn wire_end_checked[G: send](mut s: WireSession[G], mut output: List[WireOutput], sub: u32,
+    take outcome: Outcome, check: Option[u64]) {
     let mut generations: List[(u32, u64)] = list.new()
     if let Some(generation) = sub_generation(s.subs, sub) {
         stamp_rows(mut generations, sub, generation)
@@ -27,16 +29,19 @@ fn wire_has_leaving[G: send](s: WireSession[G]) -> bool {
     false
 }
 
-fn wire_subscribed[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32, take input: SubscriptionInput) {
+fn wire_subscribed[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32,
+    take input: SubscriptionInput) {
     let who = option.unwrap(s.joined)
     s.sub_generation += 1u64
     let generation = s.sub_generation
     list.reserve(mut s.subs, 1u64)
     if wire_has_leaving(s) {
-        list.push(mut s.deferred_subs, DeferredSub(sub: sub, generation: generation, input: take input))
+        list.push(mut s.deferred_subs, DeferredSub(sub: sub, generation: generation,
+            input: take input))
     } else {
         list.reserve(mut s.pub_subs, 1u64)
-        let sent = channel.try_send(wire_publisher(s), PubIn(e: WireSubscribed(who, sub, generation, take input)))
+        let sent = channel.try_send(wire_publisher(s), PubIn(e: WireSubscribed(who, sub, generation,
+            take input)))
         if let Error(_) = take sent {
             wire_end(mut s, mut work.output, sub, Refused(Overloaded));
             return
@@ -46,7 +51,9 @@ fn wire_subscribed[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32,
     list.push(mut s.subs, (sub, generation))
 }
 
-fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G, H], sub: u32, wire_slot: u32, take arg: Bytes, take resume: Option[Bytes]) -> Result[ServicePlan, u16] {
+fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G,
+    H], sub: u32, wire_slot: u32, take arg: Bytes, take resume: Option[Bytes]) -> Result[
+    ServicePlan, u16] {
     let Open(caller: subject, entries: entries) = view s.handshake else {
         return Error(1008u16)
     }
@@ -79,7 +86,8 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
     }
     if let Some(registered) = entry.ephemeral {
         if list.len(arg) > registered.arg_limit {
-            return Ok(SubscriptionRefusal(sub, Refused(Budget(Room(requested: list.len(arg), available: registered.arg_limit)))))
+            return Ok(SubscriptionRefusal(sub, Refused(Budget(Room(requested: list.len(arg),
+                available: registered.arg_limit)))))
         }
     }
     let refused = match argument_check(r, key) {
@@ -93,8 +101,10 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
         return Ok(SubscriptionRefusal(sub, Refused(take why)))
     }
     if let None = s.subscription_room {
-        let limit = int.saturating_sub(WIRE_SESSION_CEILING, wire_variable_peak(s.config) + s.config.n_granted)
-        match subscription_room(limit, s.config.max_subs, s.config.budget, int.saturating_sub(s.config.socket.max_frame, wire_outcome_reserve(s.config))) {
+        let limit = int.saturating_sub(WIRE_SESSION_CEILING, wire_variable_peak(s.config) +
+            s.config.n_granted)
+        match subscription_room(limit, s.config.max_subs, s.config.budget, int.saturating_sub(
+            s.config.socket.max_frame, wire_outcome_reserve(s.config))) {
             Ok(take quota) => {
                 s.subscription_room = Some(take quota)
             },
@@ -103,7 +113,8 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
     }
     let caller: Caller = clone(subject)
     let room_req = match entry.ephemeral {
-        Some(registered) => Some(RoomRequest(key: RoomKey(entry: registered.index, arg: clone(arg)), codec: (registered.codecs)(), bounds: registered.bounds)),
+        Some(registered) => Some(RoomRequest(key: RoomKey(entry: registered.index, arg: clone(arg)),
+            codec: (registered.codecs)(), bounds: registered.bounds)),
         None => None,
     }
     let mut quota = option.unwrap(replace(mut s.subscription_room, None))
@@ -118,7 +129,8 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
     }
 }
 
-fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32, take input: SubscriptionInput) -> Result[(), u16] {
+fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32,
+    take input: SubscriptionInput) -> Result[(), u16] {
     if wire_admission_closed(work, s.clock) {
         wire_end(mut s, mut work.output, sub, Refused(Overloaded))
         return Ok(())
@@ -156,7 +168,9 @@ fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub:
     let first = Some(JoinSubscribe(sub: sub, generation: generation, input: take input))
     let join = if s.marked {
         s.mark = Some(take closing)
-        Join(to: wire_me(s), told: take told, mark: Some(take closed), closed: None, identity: Some(take identity), fence: Some(latest.handle(fence)), progress: Some(take progress), taken: Some(latest.handle(taken)), first: take first, http_credit: None)
+        Join(to: wire_me(s), told: take told, mark: Some(take closed), closed: None, identity: Some(
+            take identity), fence: Some(latest.handle(fence)), progress: Some(take progress),
+            taken: Some(latest.handle(taken)), first: take first, http_credit: None)
     } else {
         list.reserve(mut s.leaving, 1u64)
         let lease = match WireJoinLease(closing: take closing, publisher: wire_publisher(s)) {
@@ -167,7 +181,9 @@ fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub:
             }
         }
         s.join_lease = Some(take lease)
-        Join(to: wire_me(s), told: take told, mark: None, closed: Some(take closed), identity: Some(take identity), fence: Some(latest.handle(fence)), progress: Some(take progress), taken: Some(latest.handle(taken)), first: take first, http_credit: None)
+        Join(to: wire_me(s), told: take told, mark: None, closed: Some(take closed), identity: Some(
+            take identity), fence: Some(latest.handle(fence)), progress: Some(take progress),
+            taken: Some(latest.handle(taken)), first: take first, http_credit: None)
     }
     // v2.22: the owner's loop sends the Join with a waiting send (§3); it holds no sub yet.
     work.join = Some(PubIn(e: Joined(take join)))
@@ -252,9 +268,11 @@ fn wire_flush_subscriptions[G: send](mut s: WireSession[G], mut work: WireWork) 
         }
     }
     while list.len(s.deferred_subs) != 0u64 {
-        let DeferredSub(sub: sub, generation: generation, input: take input) = list.remove(mut s.deferred_subs, 0u64)
+        let DeferredSub(sub: sub, generation: generation, input: take input) = list.remove(
+            mut s.deferred_subs, 0u64)
         list.reserve(mut s.pub_subs, 1u64)
-        if let Error(_) = channel.send(to_pub, PubIn(e: WireSubscribed(who, sub, generation, take input))) {
+        if let Error(_) = channel.send(to_pub, PubIn(e: WireSubscribed(who, sub, generation,
+            take input))) {
             return
         }
         list.push(mut s.pub_subs, sub)

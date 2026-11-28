@@ -1,5 +1,6 @@
 // One static response on the WebSocket listener before any protocol upgrade.
-pub fn send_response(mut w: WriteHalf, head: Bytes, body: Bytes, deadline: Until) -> Result[(), wsock.Error] waits {
+pub fn send_response(mut w: WriteHalf, head: Bytes, body: Bytes, deadline: Until) -> Result[(),
+    wsock.Error] waits {
     let mut at: u64 = 0
     let split = list.len(head)
     while at != split + list.len(body) {
@@ -36,7 +37,8 @@ pub fn static_head(ready: bool, content_type: String, size: u64) -> String {
     take head
 }
 
-pub fn serve(mut writer: WriteHalf, deadline: Until, site: wsock.Site, path: Bytes, fetch: bool, head_only: bool, chunk: u64, report: Option[Stderr]) -> Result[(), wsock.Error] waits {
+pub fn serve(mut writer: WriteHalf, deadline: Until, site: wsock.Site, path: Bytes, fetch: bool,
+    head_only: bool, chunk: u64, report: Option[Stderr]) -> Result[(), wsock.Error] waits {
     let found = if fetch {
         isolate(scoped fn() -> Option[wsock.Asset] {
             (site.find)(path)
@@ -47,7 +49,8 @@ pub fn serve(mut writer: WriteHalf, deadline: Until, site: wsock.Site, path: Byt
     let asset = match take found {
         Ok(Ok(Some(take item))) => take item,
         Ok(Ok(None)) => return wsock.refuse(mut writer, 404u16, deadline),
-        _ => return asset_failed(mut writer, deadline, report, "wsock: could not select site asset\n"),
+        _ => return asset_failed(mut writer, deadline, report,
+            "wsock: could not select site asset\n"),
     }
     serve_asset(mut writer, deadline, site.dir, asset, chunk, head_only, report)
 }
@@ -58,32 +61,37 @@ fn asset_diagnostic(report: Option[Stderr], line: String) -> () waits {
     }
 }
 
-fn asset_failed(mut writer: WriteHalf, deadline: Until, report: Option[Stderr], line: String) -> Result[(), wsock.Error] waits {
+fn asset_failed(mut writer: WriteHalf, deadline: Until, report: Option[Stderr], line: String) ->
+    Result[(), wsock.Error] waits {
     let sent = wsock.refuse(mut writer, 500u16, deadline)
     asset_diagnostic(report, line)
     sent?
     Error(Http(500u16))
 }
 
-fn serve_asset(mut writer: WriteHalf, deadline: Until, dir: Dir, asset: wsock.Asset, chunk: u64, head_only: bool, report: Option[Stderr]) -> Result[(), wsock.Error] waits {
+fn serve_asset(mut writer: WriteHalf, deadline: Until, dir: Dir, asset: wsock.Asset, chunk: u64,
+    head_only: bool, report: Option[Stderr]) -> Result[(), wsock.Error] waits {
     let mut input_file = match file.open(dir, asset.name, Read) {
         Ok(take opened) => take opened,
         Error(NotFound) => {
             wsock.refuse(mut writer, 404, deadline)?
             return Ok(())
         },
-        Error(_) => return asset_failed(mut writer, deadline, report, "wsock: could not open site asset\n"),
+        Error(_) => return asset_failed(mut writer, deadline, report,
+            "wsock: could not open site asset\n"),
     }
     let size = match file.stat(mut input_file) {
         Ok(Stat(kind: File, size, ..)) => size,
-        _ => return asset_failed(mut writer, deadline, report, "wsock: could not stat regular site asset\n"),
+        _ => return asset_failed(mut writer, deadline, report,
+            "wsock: could not stat regular site asset\n"),
     }
     let built = isolate(scoped fn() -> String {
         static_head(true, asset.content_type, size)
     })
     let header = match take built {
         Ok(Ok(take value)) => take value,
-        _ => return asset_failed(mut writer, deadline, report, "wsock: could not allocate site response headers\n"),
+        _ => return asset_failed(mut writer, deadline, report,
+            "wsock: could not allocate site response headers\n"),
     }
     if head_only || size == 0u64 {
         if let Error(_) = file.close(take input_file) {
@@ -97,14 +105,16 @@ fn serve_asset(mut writer: WriteHalf, deadline: Until, dir: Dir, asset: wsock.As
     }
     let mut chunk_bytes: Bytes = list.new()
     if let Error(_) = list.try_reserve(mut chunk_bytes, chunk) {
-        return asset_failed(mut writer, deadline, report, "wsock: could not allocate site response buffer\n")
+        return asset_failed(mut writer, deadline, report,
+            "wsock: could not allocate site response buffer\n")
     }
     let mut left = size
     while left != 0u64 {
         list.clear(mut chunk_bytes)
         let count = match file.read_into(mut input_file, mut chunk_bytes) {
             Ok(n) if n != 0u64 => order.min(n, left),
-            _ if left == size => return asset_failed(mut writer, deadline, report, "wsock: could not read site asset\n"),
+            _ if left == size => return asset_failed(mut writer, deadline, report,
+                "wsock: could not read site asset\n"),
             _ => {
                 // The response head is committed. Closing leaves a short Content-Length.
                 asset_diagnostic(report, "wsock: site asset ended before Content-Length\n")
@@ -116,7 +126,8 @@ fn serve_asset(mut writer: WriteHalf, deadline: Until, dir: Dir, asset: wsock.As
         } else {
             string.as_bytes("")
         }
-        if let Error(problem) = send_response(mut writer, prefix, list.slice(chunk_bytes, 0u64, count), deadline) {
+        if let Error(problem) = send_response(mut writer, prefix, list.slice(chunk_bytes, 0u64,
+            count), deadline) {
             asset_diagnostic(report, "wsock: could not send site response\n")
             return Error(problem)
         }

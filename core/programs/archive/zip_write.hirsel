@@ -135,7 +135,9 @@ fn end_records(count: u64, start: u64, end: u64, wide: bool) -> Bytes {
     take out
 }
 
-fn write_files(inputs: List[Input], caps: limits.Limits, force_zip64: bool, mut budget: limits.Budget, sink: scoped fn(Bytes) -> Result[(), limits.Error] waits) -> Result[u64, limits.Error] waits {
+fn write_files(inputs: List[Input], caps: limits.Limits, force_zip64: bool,
+    mut budget: limits.Budget, sink: scoped fn(Bytes) -> Result[(), limits.Error] waits) -> Result[
+    u64, limits.Error] waits {
     let count = list.len(inputs)
     if count > caps.entries {
         return Error(CountLimit)
@@ -167,7 +169,9 @@ fn write_files(inputs: List[Input], caps: limits.Limits, force_zip64: bool, mut 
         let packed = list.len(data)
         limits.ratio(size, packed, caps.ratio)?
         let wide = force_zip64 || size >= MAX32 || packed >= MAX32 || written >= MAX32
-        let rec = Record(name: clone(input.name), kind: kind, method: input.method, flags: flags, crc: std.crc32.hash(input.body), numbers: Numbers(size: size, packed: packed, offset: written, disk: 0), wide: wide)
+        let rec = Record(name: clone(input.name), kind: kind, method: input.method, flags: flags,
+            crc: std.crc32.hash(input.body), numbers: Numbers(size: size, packed: packed,
+            offset: written, disk: 0), wide: wide)
         limits.emit(mut written, mut budget, caps.input_bytes, file_header(rec, wide, false), sink)?
         limits.emit(mut written, mut budget, caps.input_bytes, data, sink)?
         list.push(mut records, take rec)
@@ -175,7 +179,8 @@ fn write_files(inputs: List[Input], caps: limits.Limits, force_zip64: bool, mut 
     let start = written
     let mut wide = force_zip64
     for rec in records {
-        limits.emit(mut written, mut budget, caps.input_bytes, file_header(rec, rec.wide, true), sink)?
+        limits.emit(mut written, mut budget, caps.input_bytes, file_header(rec, rec.wide, true),
+            sink)?
         wide = wide || rec.wide
     }
     wide = wide || count >= MAX16 || start >= MAX32 || written - start >= MAX32
@@ -186,7 +191,8 @@ fn write_files(inputs: List[Input], caps: limits.Limits, force_zip64: bool, mut 
 
 /// Emit a ZIP with fixed DOS dates in caller order. Force ZIP64 to use the
 /// wide representations with small entries. One compressed entry is buffered.
-pub fn write(inputs: List[Input], caps: limits.Limits, force_zip64: bool, sink: scoped fn(Bytes) -> Result[(), limits.Error] waits) -> Result[u64, limits.Error] waits {
+pub fn write(inputs: List[Input], caps: limits.Limits, force_zip64: bool, sink: scoped fn(Bytes) ->
+    Result[(), limits.Error] waits) -> Result[u64, limits.Error] waits {
     let mut budget = limits.new_budget(caps, 0, 0)?
     write_files(inputs, caps, force_zip64, mut budget, sink)
 }

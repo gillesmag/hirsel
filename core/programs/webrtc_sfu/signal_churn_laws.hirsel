@@ -331,7 +331,8 @@ fn subscribed_reports_reused_section(tasks: Tasks) -> Result[(), router.RouterEr
         } else {
             b"c"
         }
-        if to != SUBSCRIBER || id != expected || k != section || mid != expected_mid || generation != epoch {
+        if to != SUBSCRIBER || id != expected || k != section || mid != expected_mid ||
+            generation != epoch {
             fail("acknowledgment named the wrong publication, section, MID or generation")
         }
     }

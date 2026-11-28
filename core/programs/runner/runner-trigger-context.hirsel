@@ -12,11 +12,13 @@ pub fn trigger_attempt(ctx: TriggerContext) -> triggers.Attempt {
     ctx.attempt
 }
 
-pub fn use_trigger_tables[G: send, H: shareable + inert + send](mut r: Registry[G, H], take select: own[send] fn(H) -> triggers.Tables) {
+pub fn use_trigger_tables[G: send, H: shareable + inert + send](mut r: Registry[G, H],
+    take select: own[send] fn(H) -> triggers.Tables) {
     r.trigger_tables = Some(take select)
 }
 
-fn declared_triggers[G: send, H: shareable + inert + send](r: Registry[G, H], h: H, snap: store.Snapshot) -> Result[Option[triggers.Tables], store.Error] {
+fn declared_triggers[G: send, H: shareable + inert + send](r: Registry[G, H], h: H,
+    snap: store.Snapshot) -> Result[Option[triggers.Tables], store.Error] {
     if let Some(select) = view r.trigger_tables {
         return Ok(Some(select(h)))
     }
@@ -26,7 +28,10 @@ fn declared_triggers[G: send, H: shareable + inert + send](r: Registry[G, H], h:
     Ok(None)
 }
 
-fn open_trigger_drive[G: send, H: shareable + inert + send](db: store.Db, h: H, reg: Registry[G, H], clock: Clock, tasks: Tasks, take to: Sender[HeadInput], n_place: u64, take config: Option[TriggerConfig], take grants: Option[Sender[MintRequest[TriggerContext, G]]]) -> Result[Option[Box[TriggerDrive[G]]], store.Error] waits {
+fn open_trigger_drive[G: send, H: shareable + inert + send](db: store.Db, h: H, reg: Registry[G, H],
+    clock: Clock, tasks: Tasks, take to: Sender[HeadInput], n_place: u64, take config: Option[
+    TriggerConfig], take grants: Option[Sender[MintRequest[TriggerContext, G]]]) -> Result[Option[
+    Box[TriggerDrive[G]]], store.Error] waits {
     let snapshot = store.snapshot(db)
     let tables = declared_triggers(reg, h, snapshot)?
     if none(grants) {
@@ -35,7 +40,8 @@ fn open_trigger_drive[G: send, H: shareable + inert + send](db: store.Db, h: H, 
     let explicit = !none(config)
     let configured = match take config {
         Some(take cfg) => take cfg,
-        None => TriggerConfig(entries: triggers.empty_entries(), author: store.Caller(issuer: 0, subject: list.new())),
+        None => TriggerConfig(entries: triggers.empty_entries(), author: store.Caller(issuer: 0,
+            subject: list.new())),
     }
     let Some(take opened) = take tables else {
         if triggers.is_empty(configured.entries) {
@@ -50,5 +56,6 @@ fn open_trigger_drive[G: send, H: shareable + inert + send](db: store.Db, h: H, 
             return Ok(None)
         }
     }
-    Ok(Some(make_trigger_drive(take opened, clock, tasks, take to, trigger_stamp(reg.t.exported, reg.t.bindings, n_place)?, take configured, take grants)?))
+    Ok(Some(make_trigger_drive(take opened, clock, tasks, take to, trigger_stamp(reg.t.exported,
+        reg.t.bindings, n_place)?, take configured, take grants)?))
 }

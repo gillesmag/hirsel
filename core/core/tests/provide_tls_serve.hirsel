@@ -110,7 +110,8 @@ fn script_hello_fails(mut s: Served[NetOp], id: u64, e: NetError) -> bool waits 
 
 // Serve on socket id: field 1 is certificate `cert`'s packed entry and
 // field 2 exactly `wire`; answered with `reply`.
-fn script_serve(mut s: Served[NetOp], id: u64, cert: u8, wire: Bytes, reply: NetReply) -> bool waits {
+fn script_serve(mut s: Served[NetOp], id: u64, cert: u8, wire: Bytes, reply: NetReply) ->
+    bool waits {
     match provide.next(mut s) {
         Some(take call) => {
             let op = match provide.net_op(call) {
@@ -131,7 +132,8 @@ fn script_serve(mut s: Served[NetOp], id: u64, cert: u8, wire: Bytes, reply: Net
             list.push(mut expected, cert)
             let mut offered: Bytes = list.with_capacity(32)
             provide.payload(call, 2, mut offered)
-            op && same(packed, expected) && same(offered, wire) && net_answer(mut s, take call, reply)
+            op && same(packed, expected) && same(offered, wire) && net_answer(mut s, take call,
+                reply)
         },
         None => false
     }
@@ -209,10 +211,17 @@ fn tls_sni_scripted(tasks: Tasks) -> bool waits {
     let child = task.spawn(tasks, bytes 65536, n, sni_server)
     let none: Bytes = list.new()
     let listened = script_listen(mut served)
-    let alpha = script_accept(mut served, 9) && script_hello(mut served, 9, string.as_bytes("alpha.test")) && script_serve(mut served, 9, 1, none, Accepted(protocol: None)) && net_released(mut served, 9, 1) && net_released(mut served, 9, 2)
-    let empty = script_accept(mut served, 10) && script_hello(mut served, 10, none) && script_serve(mut served, 10, 1, none, Accepted(protocol: None)) && net_released(mut served, 10, 1) && net_released(mut served, 10, 2)
-    let beta = script_accept(mut served, 11) && script_hello(mut served, 11, string.as_bytes("beta.test")) && script_serve(mut served, 11, 2, none, Accepted(protocol: None)) && net_released(mut served, 11, 1) && net_released(mut served, 11, 2)
-    let gamma = script_accept(mut served, 12) && script_hello(mut served, 12, string.as_bytes("gamma.test")) && net_released(mut served, 12, 0)
+    let alpha = script_accept(mut served, 9) && script_hello(mut served, 9, string.as_bytes(
+        "alpha.test")) && script_serve(mut served, 9, 1, none, Accepted(protocol: None)) &&
+        net_released(mut served, 9, 1) && net_released(mut served, 9, 2)
+    let empty = script_accept(mut served, 10) && script_hello(mut served, 10, none) && script_serve(
+        mut served, 10, 1, none, Accepted(protocol: None)) && net_released(mut served, 10, 1) &&
+        net_released(mut served, 10, 2)
+    let beta = script_accept(mut served, 11) && script_hello(mut served, 11, string.as_bytes(
+        "beta.test")) && script_serve(mut served, 11, 2, none, Accepted(protocol: None)) &&
+        net_released(mut served, 11, 1) && net_released(mut served, 11, 2)
+    let gamma = script_accept(mut served, 12) && script_hello(mut served, 12, string.as_bytes(
+        "gamma.test")) && net_released(mut served, 12, 0)
     let closed = net_released(mut served, 7, 0)
     let client = result.unwrap(task.join(take child))
     listened && alpha && empty && beta && gamma && closed && client && quiet(mut served)
@@ -239,7 +248,8 @@ fn refused_half(mut l: Listener, key: Secret, send: Secret) -> bool waits {
             let no_secrets: List[Secret] = list.new()
             let no_marks: List[u64] = list.new()
             let first = string.as_bytes("n,,n=user,r=rOprNGfwEbeRWgbNEkqO")
-            let server = string.as_bytes("r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096")
+            let server = string.as_bytes(
+                "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096")
             let granted = match tls.send_secret(mut wh, wire, one, marks, Never) {
                 Error(Denied) => true,
                 _ => false
@@ -248,7 +258,8 @@ fn refused_half(mut l: Listener, key: Secret, send: Secret) -> bool waits {
                 Error(Denied) => true,
                 _ => false
             }
-            let scram = match secret.scram_sha256(mut wh, send, first, server, nothing, nothing, Never) {
+            let scram = match secret.scram_sha256(mut wh, send, first, server, nothing, nothing,
+                Never) {
                 Ok(take c) => {
                     let _ = take c
                     false
@@ -283,7 +294,8 @@ fn refused_half(mut l: Listener, key: Secret, send: Secret) -> bool waits {
 fn half_server(take n: Net) -> bool waits {
     let mut l = listen(n)
     let key = serving_key()
-    let send = result.unwrap(secret.seal(string.into_bytes(string.from("pencil")), "tls_send(alpha.test)"))
+    let send = result.unwrap(secret.seal(string.into_bytes(string.from("pencil")),
+        "tls_send(alpha.test)"))
     let named = refused_half(mut l, key, send)
     let unnamed = refused_half(mut l, key, send)
     let _ = take l
@@ -300,8 +312,12 @@ fn tls_half_scripted(tasks: Tasks) -> bool waits {
     let child = task.spawn(tasks, bytes 65536, n, half_server)
     let none: Bytes = list.new()
     let listened = script_listen(mut served)
-    let named = script_accept(mut served, 9) && script_hello(mut served, 9, string.as_bytes("alpha.test")) && script_serve(mut served, 9, 1, none, Accepted(protocol: None)) && net_released(mut served, 9, 1) && net_released(mut served, 9, 2)
-    let unnamed = script_accept(mut served, 10) && script_hello(mut served, 10, none) && script_serve(mut served, 10, 1, none, Accepted(protocol: None)) && net_released(mut served, 10, 1) && net_released(mut served, 10, 2)
+    let named = script_accept(mut served, 9) && script_hello(mut served, 9, string.as_bytes(
+        "alpha.test")) && script_serve(mut served, 9, 1, none, Accepted(protocol: None)) &&
+        net_released(mut served, 9, 1) && net_released(mut served, 9, 2)
+    let unnamed = script_accept(mut served, 10) && script_hello(mut served, 10, none) &&
+        script_serve(mut served, 10, 1, none, Accepted(protocol: None)) && net_released(mut served,
+        10, 1) && net_released(mut served, 10, 2)
     let closed = net_released(mut served, 7, 0)
     let client = result.unwrap(task.join(take child))
     listened && named && unnamed && closed && client && quiet(mut served)
@@ -361,10 +377,18 @@ fn tls_alpn_scripted(tasks: Tasks) -> bool waits {
     let none: Bytes = list.new()
     let name = string.as_bytes("alpha.test")
     let listened = script_listen(mut served)
-    let preferred = script_accept(mut served, 9) && script_hello(mut served, 9, name) && script_serve(mut served, 9, 1, wire, Accepted(protocol: Some(0))) && net_released(mut served, 9, 1) && net_released(mut served, 9, 2)
-    let only_h2 = script_accept(mut served, 10) && script_hello(mut served, 10, name) && script_serve(mut served, 10, 1, wire, Accepted(protocol: Some(1))) && net_released(mut served, 10, 1) && net_released(mut served, 10, 2)
-    let mismatch = script_accept(mut served, 11) && script_hello(mut served, 11, name) && script_serve(mut served, 11, 1, wire, Failed(Tls(Protocol(120)))) && net_released(mut served, 11, 0)
-    let empty = script_accept(mut served, 12) && script_hello(mut served, 12, name) && script_serve(mut served, 12, 1, none, Accepted(protocol: None)) && net_released(mut served, 12, 1) && net_released(mut served, 12, 2)
+    let preferred = script_accept(mut served, 9) && script_hello(mut served, 9, name) &&
+        script_serve(mut served, 9, 1, wire, Accepted(protocol: Some(0))) && net_released(
+        mut served, 9, 1) && net_released(mut served, 9, 2)
+    let only_h2 = script_accept(mut served, 10) && script_hello(mut served, 10, name) &&
+        script_serve(mut served, 10, 1, wire, Accepted(protocol: Some(1))) && net_released(
+        mut served, 10, 1) && net_released(mut served, 10, 2)
+    let mismatch = script_accept(mut served, 11) && script_hello(mut served, 11, name) &&
+        script_serve(mut served, 11, 1, wire, Failed(Tls(Protocol(120)))) && net_released(
+        mut served, 11, 0)
+    let empty = script_accept(mut served, 12) && script_hello(mut served, 12, name) && script_serve(
+        mut served, 12, 1, none, Accepted(protocol: None)) && net_released(mut served, 12, 1) &&
+        net_released(mut served, 12, 2)
     let closed = net_released(mut served, 7, 0)
     let client = result.unwrap(task.join(take child))
     listened && preferred && only_h2 && mismatch && empty && closed && client && quiet(mut served)
@@ -423,9 +447,13 @@ fn tls_decline_scripted(tasks: Tasks) -> bool waits {
     let child = task.spawn(tasks, bytes 65536, n, decline_server)
     let none: Bytes = list.new()
     let listened = script_listen(mut served)
-    let declined = script_accept(mut served, 9) && script_hello(mut served, 9, string.as_bytes("gamma.test")) && net_released(mut served, 9, 0)
-    let plaintext = script_accept(mut served, 10) && script_hello_fails(mut served, 10, Tls(Protocol(0))) && net_released(mut served, 10, 0)
-    let version = script_accept(mut served, 11) && script_hello(mut served, 11, string.as_bytes("alpha.test")) && script_serve(mut served, 11, 1, none, Failed(Tls(Protocol(0)))) && net_released(mut served, 11, 0)
+    let declined = script_accept(mut served, 9) && script_hello(mut served, 9, string.as_bytes(
+        "gamma.test")) && net_released(mut served, 9, 0)
+    let plaintext = script_accept(mut served, 10) && script_hello_fails(mut served, 10, Tls(
+        Protocol(0))) && net_released(mut served, 10, 0)
+    let version = script_accept(mut served, 11) && script_hello(mut served, 11, string.as_bytes(
+        "alpha.test")) && script_serve(mut served, 11, 1, none, Failed(Tls(Protocol(0)))) &&
+        net_released(mut served, 11, 0)
     let closed = net_released(mut served, 7, 0)
     let client = result.unwrap(task.join(take child))
     listened && declined && plaintext && version && closed && client && quiet(mut served)
@@ -463,8 +491,10 @@ fn tls_accept_checks_scripted(tasks: Tasks) -> bool waits {
     let child = task.spawn(tasks, bytes 65536, n, checked_server)
     let name = string.as_bytes("alpha.test")
     let listened = script_listen(mut served)
-    let ungranted = script_accept(mut served, 9) && script_hello(mut served, 9, name) && net_released(mut served, 9, 0)
-    let chainless = script_accept(mut served, 10) && script_hello(mut served, 10, name) && net_released(mut served, 10, 0)
+    let ungranted = script_accept(mut served, 9) && script_hello(mut served, 9, name) &&
+        net_released(mut served, 9, 0)
+    let chainless = script_accept(mut served, 10) && script_hello(mut served, 10, name) &&
+        net_released(mut served, 10, 0)
     let closed = net_released(mut served, 7, 0)
     let client = result.unwrap(task.join(take child))
     listened && ungranted && chainless && closed && client && quiet(mut served)

@@ -13,7 +13,8 @@ fn schema(mut d: store.Declare) -> Result[H, store.Error] {
 
 fn schema_descriptor() -> StaticFn[fn(mut store.Declare) -> Result[H, store.Error]] {
     let descriptor = code.describe(schema)
-    if code.identity(descriptor) != b"\x01hirsel.ai/wire@1/admission/schema(mut store@1/store/Declare)->core@1/core/Result[hirsel.ai/wire@1/admission/H,store@1/store/Error]" {
+    if code.identity(descriptor) !=
+        b"\x01hirsel.ai/wire@1/admission/schema(mut store@1/store/Declare)->core@1/core/Result[hirsel.ai/wire@1/admission/H,store@1/store/Error]" {
         fail("wire admission: schema descriptor changed")
     }
     descriptor
@@ -68,7 +69,8 @@ fn query_table(h: H) -> store.Table[u64, u32] {
 
 fn query_slots() -> Result[runner.Slots[H], runner.RegisterError] {
     let selector = code.describe(query_table)
-    if code.identity(selector) != b"\x01hirsel.ai/wire@1/admission/query_table(hirsel.ai/wire@1/admission/H)->store@1/store/Table[u64,u32]" {
+    if code.identity(selector) !=
+        b"\x01hirsel.ai/wire@1/admission/query_table(hirsel.ai/wire@1/admission/H)->store@1/store/Table[u64,u32]" {
         fail("wire admission: table selector descriptor changed")
     }
     runner.table_slot("data", selector)
@@ -82,7 +84,8 @@ fn stream_q(tx: store.Tx, h: H, take _arg: store.StreamId) -> Result[runner.Answ
     runner.table_answer("data", h.table, Included(0u64), Included(0u64))
 }
 
-fn stamps_q(tx: store.Tx, h: H, caller: runner.Caller, take _arg: List[store.ExportStamp]) -> Result[runner.Answer[()], Capacity] {
+fn stamps_q(tx: store.Tx, h: H, caller: runner.Caller, take _arg: List[store.ExportStamp]) ->
+    Result[runner.Answer[()], Capacity] {
     runner.table_answer("data", h.table, Included(0u64), Included(0u64))
 }
 
@@ -118,7 +121,8 @@ type Server: send {
 
 fn bind_test(random: Random, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
     if list.len(credential) == 0u64 {
-        return Ok(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: runner.ingress.credential(random)), expires_at_ms: None))
+        return Ok(runner.BoundCaller(caller: store.Caller(issuer: 2u8,
+            subject: runner.ingress.credential(random)), expires_at_ms: None))
     }
     runner.ingress.caller((), credential)
 }
@@ -133,7 +137,8 @@ fn random_grant(r: Random, _h: (), _bind: ()) -> Result[Random, Capacity] {
 }
 
 fn server(take seed: Server) -> () waits {
-    let Server(net: n, clock: c, tasks: tasks, random: random, args: a, out: out, head: take head, post: take post) = take seed
+    let Server(net: n, clock: c, tasks: tasks, random: random, args: a, out: out, head: take head,
+        post: take post) = take seed
     let listener = match host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0u16), 128u16) {
         Ok((take l, address)) => {
             let mut line = string.from("listening ")
@@ -151,17 +156,24 @@ fn server(take seed: Server) -> () waits {
             config.budget = 65536u64
         }
     }
-    let given: runner.Grants[Random, (), Random] = runner.Grants(attempt: None, call: None, claim: None, bind: Some(runner.Mint(seed: random, mint: random_grant, mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)))
+    let given: runner.Grants[Random, (), Random] = runner.Grants(attempt: None, call: None,
+        claim: None, bind: Some(runner.Mint(seed: random, mint: random_grant, mint_bytes: 4096u64,
+        mint_steps: runner.DEFAULT_STEPS)))
     let binds = runner.grant_task(tasks, (), take given)
-    let make: scoped[view] fn() -> runner.Service[runner.WireSession[Random]] = fn() -> runner.Service[runner.WireSession[Random]] {
-        runner.wire_service(random, runner.grant_binds_of(binds, admission_wire()), head, c, tasks, config, a)
+    let make: scoped[view] fn() -> runner.Service[runner.WireSession[Random]] = fn() ->
+        runner.Service[runner.WireSession[Random]] {
+        runner.wire_service(random, runner.grant_binds_of(binds, admission_wire()), head, c, tasks,
+            config, a)
     }
-    let _ = runner.serve_wire(take listener, tasks, c, post, config, 128u64, list.new(), runner.bind_owner_bytes(runner.grant_binds_of(binds, admission_wire())), make, result.unwrap(runner.wire_place_allocator(code.describe(place), 1048576u64)))
+    let _ = runner.serve_wire(take listener, tasks, c, post, config, 128u64, list.new(),
+        runner.bind_owner_bytes(runner.grant_binds_of(binds, admission_wire())), make,
+        result.unwrap(runner.wire_place_allocator(code.describe(place), 1048576u64)))
     runner.stop_grants(Some(take binds))
 }
 
 // A callback fault ends the owner task under FAIL-14.
-fn fault_step(mut context: (), mut work: runner.WireWork, take input: runner.ServiceInput) -> Result[Option[runner.Frame], u16] {
+fn fault_step(mut context: (), mut work: runner.WireWork, take input: runner.ServiceInput) ->
+    Result[Option[runner.Frame], u16] {
     match take input {
         WClient(Unsubscribe(1u32), _) => fail("wire listener law: owner fault"),
         WClient(Unsubscribe(2u32), _) => Ok(Some(Reset(0u64, list.new()))),
@@ -176,10 +188,12 @@ fn fault_service() -> runner.Service[()] {
         None
     }, check: fn(context: (), f: runner.Frame) -> Option[u16] {
         None
-    }, retirement: None, flush_subscriptions: fn(mut context: (), mut work: runner.WireWork) -> () {})
+    }, retirement: None, flush_subscriptions: fn(mut context: (), mut work: runner.WireWork) ->
+        () {})
 }
 
-fn fault_listener(n: Net, c: Clock, tasks: Tasks, out: Stdout, reject: bool) -> Result[(), Exit] waits {
+fn fault_listener(n: Net, c: Clock, tasks: Tasks, out: Stdout, reject: bool) -> Result[(),
+    Exit] waits {
     let listener = match host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0u16), 128u16) {
         Ok((take l, address)) => {
             let mut line = string.from("listening ")
@@ -195,7 +209,9 @@ fn fault_listener(n: Net, c: Clock, tasks: Tasks, out: Stdout, reject: bool) -> 
     if reject {
         config.budget = 100u64
     }
-    match runner.serve_wire(take listener, tasks, c, runner.post(mail), config, 1u64, list.new(), 0u64, fault_service, fn(mut context: (), take plan: runner.ServiceAllocation) -> Result[runner.ServicePlan, u16] {
+    match runner.serve_wire(take listener, tasks, c, runner.post(mail), config, 1u64, list.new(),
+        0u64, fault_service, fn(mut context: (), take plan: runner.ServiceAllocation) -> Result[
+        runner.ServicePlan, u16] {
         Error(1013u16)
     }) {
         Error(Configuration) => if reject {
@@ -214,13 +230,16 @@ fn fault_listener(n: Net, c: Clock, tasks: Tasks, out: Stdout, reject: bool) -> 
 
 // launch_server answers --hirsel-describe before any grant is used, so hirsel call
 // can read this place's entries from the executable.
-pub fn main(n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, out: Stdout) -> Result[(), Exit] waits {
-    runner.launch_server(a, c, code.describe(place), schema_descriptor(), scoped fn() -> Result[(), Exit] waits {
+pub fn main(n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, out: Stdout) -> Result[(),
+    Exit] waits {
+    runner.launch_server(a, c, code.describe(place), schema_descriptor(), scoped fn() -> Result[(),
+        Exit] waits {
         serve_place(n, c, random, tasks, a, out)
     })
 }
 
-fn serve_place(n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, out: Stdout) -> Result[(), Exit] waits {
+fn serve_place(n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, out: Stdout) -> Result[(),
+    Exit] waits {
     if let Some(mode) = args.get(a, 0u64) {
         if mode == "faulted_owner_releases_slot" {
             return fault_listener(n, c, tasks, out, false)
@@ -250,13 +269,17 @@ fn serve_place(n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, out: Std
         Some(stamp) => result.unwrap(std.int.parse_uint(stamp, 10u32)),
         None => store.keyed_time(db),
     }
-    let stream = store.StreamKey(caller: clone(given.caller), id: store.StreamId(t: birth, n: 77u64))
-    let _ = result.unwrap(store.admit(mut db, stream, 0u64, store.request_digest(retired(), list.new())))
+    let stream = store.StreamKey(caller: clone(given.caller), id: store.StreamId(t: birth,
+        n: 77u64))
+    let _ = result.unwrap(store.admit(mut db, stream, 0u64, store.request_digest(retired(),
+        list.new())))
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
     let mail = result.unwrap(runner.mailbox(64u64))
-    let seed = Server(net: n, clock: c, tasks: tasks, random: random, args: a, out: out, head: take head, post: runner.post(mail))
+    let seed = Server(net: n, clock: c, tasks: tasks, random: random, args: a, out: out,
+        head: take head, post: runner.post(mail))
     let h = task.spawn(tasks, bytes 1073741824u64, take seed, server)
-    let _ = runner.place_head(take db, code.describe(place), 1048576u64, None, schema_descriptor(), take inbox, take mail, tasks, 8388608u64)
+    let _ = runner.place_head(take db, code.describe(place), 1048576u64, None, schema_descriptor(),
+        take inbox, take mail, tasks, 8388608u64)
     let _ = task.join(take h)
     Ok(())
 }

@@ -8,35 +8,64 @@ fn round_trip(d: Dir, prefix: String, capacity: u64) -> bool waits {
     result.unwrap(dir.remove_all(d, name))
     valid
 }
+
 // expect: run prefix_present(dir) = true
-fn prefix_present(d: Dir) -> bool waits { round_trip(d, "t-", 40) }
+fn prefix_present(d: Dir) -> bool waits {
+    round_trip(d, "t-", 40)
+}
+
 // expect: run prefix_empty(dir) = true
-fn prefix_empty(d: Dir) -> bool waits { round_trip(d, "", 32) }
+fn prefix_empty(d: Dir) -> bool waits {
+    round_trip(d, "", 32)
+}
+
 // Exactly the required 32 suffix bytes remain after the eight prefix bytes.
 // expect: run prefix_exact_room(dir) = true
-fn prefix_exact_room(d: Dir) -> bool waits { round_trip(d, "prefix--", 40) }
+fn prefix_exact_room(d: Dir) -> bool waits {
+    round_trip(d, "prefix--", 40)
+}
+
 // expect: run prefix_one_byte_short(dir) = fail Bounds
-fn prefix_one_byte_short(d: Dir) -> bool waits { round_trip(d, "prefix--", 39) }
+fn prefix_one_byte_short(d: Dir) -> bool waits {
+    round_trip(d, "prefix--", 39)
+}
+
 // Refuse even when treating the slash as a parent path could create something.
 // expect: run prefix_slash(dir) = true
 fn prefix_slash(d: Dir) -> bool waits {
     result.unwrap(dir.create_dir(d, "p"))
     let mut name = string.with_capacity(40)
     string.push(mut name, "p/")
-    let denied = match dir.create_temp(d, mut name) { Error(Denied) => true, _ => false }
+    let denied = match dir.create_temp(d, mut name) {
+        Error(Denied) => true,
+        _ => false
+    }
     let untouched = name == "p/"
-    let empty_parent = match host.remove(d, "p") { Ok(()) => true, _ => false }
+    let empty_parent = match host.remove(d, "p") {
+        Ok(()) => true,
+        _ => false
+    }
     denied && untouched && empty_parent
 }
+
 // Dot prefixes are ordinary basenames once the suffix is appended.
 // expect: run prefix_parent(dir) = true
-fn prefix_parent(d: Dir) -> bool waits { round_trip(d, "..", 40) }
+fn prefix_parent(d: Dir) -> bool waits {
+    round_trip(d, "..", 40)
+}
+
 // expect: run prefix_dot(dir) = true
-fn prefix_dot(d: Dir) -> bool waits { round_trip(d, ".", 40) }
+fn prefix_dot(d: Dir) -> bool waits {
+    round_trip(d, ".", 40)
+}
+
 // expect: run prefix_nul(dir) = true
 fn prefix_nul(d: Dir) -> bool waits {
     let mut name = string.with_capacity(40)
     string.push(mut name, "nul\0byte")
-    let denied = match dir.create_temp(d, mut name) { Error(Denied) => true, _ => false }
+    let denied = match dir.create_temp(d, mut name) {
+        Error(Denied) => true,
+        _ => false
+    }
     denied && name == "nul\0byte"
 }

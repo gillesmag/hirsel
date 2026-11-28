@@ -1,8 +1,10 @@
 pub fn empty_replay_overlay(cold_next: Option[u64]) -> Arc[pages.ReplayOverlay] {
-    arc.new(pages.ReplayOverlay(entries: std.omap.new(), cold_next: cold_next, floor: None, trims: std.omap.new(), ids: 0, charged: 0))
+    arc.new(pages.ReplayOverlay(entries: std.omap.new(), cold_next: cold_next, floor: None,
+        trims: std.omap.new(), ids: 0, charged: 0))
 }
 
-pub fn replay_overlay_at(overlay: Arc[pages.ReplayOverlay], logical: Bytes) -> Option[View[pages.ReplayRow]] in overlay {
+pub fn replay_overlay_at(overlay: Arc[pages.ReplayOverlay], logical: Bytes) -> Option[View[
+    pages.ReplayRow]] in overlay {
     std.omap.get(overlay.entries, logical)
 }
 
@@ -23,7 +25,8 @@ fn replay_value_prior(stored: pages.ReplayValue) -> u32 {
 }
 
 // The Cold prior survives replacements and journaled forks.
-pub fn replay_overlay_edit(mut overlay: Arc[pages.ReplayOverlay], path: String, at: u64, logical: Bytes, prior: u32, now: pages.ReplayValue) -> Result[(), types.Failure] {
+pub fn replay_overlay_edit(mut overlay: Arc[pages.ReplayOverlay], path: String, at: u64,
+    logical: Bytes, prior: u32, now: pages.ReplayValue) -> Result[(), types.Failure] {
     let charge = 24 + list.len(logical)
     let (base, removed) = match replay_overlay_at(overlay, logical) {
         Some(row) => {
@@ -34,12 +37,15 @@ pub fn replay_overlay_edit(mut overlay: Arc[pages.ReplayOverlay], path: String, 
         },
         None => (prior, 0u64),
     }
-    let ready = manifest.disk_allocation(scoped fn() -> Result[Arc[pages.ReplayOverlay], types.Failure] {
+    let ready = manifest.disk_allocation(scoped fn() -> Result[Arc[pages.ReplayOverlay],
+        types.Failure] {
         let mut ids = overlay.ids
         let row = pages.ReplayRow(base: base, now: clone(now))
-        let (take overlay_entries, _) = std.omap.insert(mut ids, overlay.entries, clone(logical), take row)
+        let (take overlay_entries, _) = std.omap.insert(mut ids, overlay.entries, clone(logical),
+            take row)
         let charged = overlay.charged - removed + charge + replay_value_width(now)
-        Ok(arc.new(pages.ReplayOverlay(entries: take overlay_entries, cold_next: overlay.cold_next, floor: overlay.floor, trims: clone(overlay.trims), ids: ids, charged: charged)))
+        Ok(arc.new(pages.ReplayOverlay(entries: take overlay_entries, cold_next: overlay.cold_next,
+            floor: overlay.floor, trims: clone(overlay.trims), ids: ids, charged: charged)))
     })?
     overlay = take ready
     Ok(())
@@ -52,12 +58,14 @@ pub type ReplayLogHead {
     row_bytes: u64
 }
 
-pub fn replay_overlay_count(overlay: Arc[pages.ReplayOverlay], low: Bytes, high: Bytes, base_count: u64) -> Result[u64, types.Failure] {
+pub fn replay_overlay_count(overlay: Arc[pages.ReplayOverlay], low: Bytes, high: Bytes,
+    base_count: u64) -> Result[u64, types.Failure] {
     if low >= high {
         return Ok(0u64)
     }
     manifest.disk_allocation(scoped fn() -> Result[u64, types.Failure] {
-        let mut walked = std.omap.range(overlay.entries, Included(clone(low)), Excluded(clone(high)))
+        let mut walked = std.omap.range(overlay.entries, Included(clone(low)), Excluded(clone(
+            high)))
         let mut added = 0u64
         let mut removed = 0u64
         while let Some((_, row)) = std.omap.next(mut walked) {

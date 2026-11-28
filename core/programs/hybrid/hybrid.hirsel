@@ -216,7 +216,8 @@ pub fn fuse[K](key: std.codec.Key[K], c: u64, take lists: List[List[K]], k: u64)
         }
         let (take numerator, take whole) = fraction(c, own)
         let encoded = list.set(mut texts, slot, list.new())
-        list.push(mut scored, (take numerator, take whole, take encoded, Hit(key: take row, ranks: take own)))
+        list.push(mut scored, (take numerator, take whole, take encoded, Hit(key: take row,
+            ranks: take own)))
         slot += 1
     }
     std.list.sort(mut scored, ranked)

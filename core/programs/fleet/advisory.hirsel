@@ -120,7 +120,8 @@ pub fn merge(a: AdvisoryState, b: AdvisoryState) -> AdvisoryState {
         list.push(mut heartbeats, order.max(heartbeat_at(a, i), heartbeat_at(b, i)))
         list.push(mut routes, route_slot_join(route_at(a, i), route_at(b, i)))
     }
-    AdvisoryState(issuer_epoch: issuer_epoch, seq: seq, heartbeats: take heartbeats, routes: take routes)
+    AdvisoryState(issuer_epoch: issuer_epoch, seq: seq, heartbeats: take heartbeats,
+        routes: take routes)
 }
 
 pub fn equal(a: AdvisoryState, b: AdvisoryState) -> bool {

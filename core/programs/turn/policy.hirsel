@@ -114,7 +114,8 @@ fn peer_allowed(r: Relay, peer: Addr) -> bool {
     let plain = unmapped(peer.ip)
     for i in 0u64 .. list.len(r.c.policy.allow) {
         let a = r.c.policy.allow[i]
-        if peer.port >= a.ports_lo && peer.port <= a.ports_hi && (holds(a.prefix, peer.ip) || holds(a.prefix, plain)) {
+        if peer.port >= a.ports_lo && peer.port <= a.ports_hi && (holds(a.prefix, peer.ip) || holds(
+            a.prefix, plain)) {
             return true
         }
     }

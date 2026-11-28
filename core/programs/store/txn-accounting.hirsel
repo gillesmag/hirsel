@@ -11,7 +11,8 @@ pub type AccountingState {
 }
 
 pub fn new_accounting(ceiling: u64) -> AccountingState {
-    AccountingState(resident: 0, tiered: 0, page_resident: 0, changes: 0, settled: 0, ceiling: ceiling, checkpointed: 0)
+    AccountingState(resident: 0, tiered: 0, page_resident: 0, changes: 0, settled: 0,
+        ceiling: ceiling, checkpointed: 0)
 }
 
 pub type CallStreamState[T] {
@@ -38,8 +39,11 @@ pub type StreamSweepCursor {
     inclusive: bool
 }
 
-pub fn new_call_streams[T](retention_ms: u64, per_caller_max: u64, streams_max: u64) -> CallStreamState[T] {
-    CallStreamState(keyed_credit: format.no_keyed_credit(), admits: map.new(), stream_retention_ms: retention_ms, streams_per_caller_max: per_caller_max, streams_max: streams_max, stream_sweep_after: None)
+pub fn new_call_streams[T](retention_ms: u64, per_caller_max: u64, streams_max: u64) ->
+    CallStreamState[T] {
+    CallStreamState(keyed_credit: format.no_keyed_credit(), admits: map.new(),
+        stream_retention_ms: retention_ms, streams_per_caller_max: per_caller_max,
+        streams_max: streams_max, stream_sweep_after: None)
 }
 
 pub fn available_resident(accounting: AccountingState, credit: format.KeyedCredit) -> u64 {
@@ -54,7 +58,8 @@ pub fn available_journal(journal_limit: u64, credit: format.KeyedCredit) -> u64 
     int.saturating_sub(journal_limit, credit.journal)
 }
 
-pub fn draft_credit(current: format.KeyedCredit, keyed: Option[format.KeyedDraft]) -> format.KeyedCredit {
+pub fn draft_credit(current: format.KeyedCredit, keyed: Option[format.KeyedDraft]) ->
+    format.KeyedCredit {
     match keyed {
         Some(draft) => draft.after,
         None => current
@@ -67,7 +72,8 @@ pub fn entry(key: Bytes, val: Bytes) -> u64 {
 
 pub const KEY_LIMIT: u64 = 4096
 
-pub fn catalog_recharge(live_bytes: u64, roots: pages.Roots, key: Bytes, value: Bytes, retained: bool) -> u64 {
+pub fn catalog_recharge(live_bytes: u64, roots: pages.Roots, key: Bytes, value: Bytes,
+    retained: bool) -> u64 {
     let old_charge = if retained {
         0u64
     } else {

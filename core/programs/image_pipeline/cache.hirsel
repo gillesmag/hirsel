@@ -25,9 +25,12 @@ pub fn cache_share(cache: Cache) -> Cache {
     Cache(send_to: channel.sender(cache.send_to))
 }
 
-pub fn cached_render(cache: Cache, take path: String, take input: Bytes, take accept: Bytes, deadline: u64) -> Result[ResultImage, PipelineError] waits {
-    let (take tx, take rx): (Sender[Result[ResultImage, PipelineError]], Receiver[Result[ResultImage, PipelineError]]) = channel.new(1)
-    let call = CacheRequest(path: take path, input: take input, accept: take accept, deadline: deadline, reply: take tx)
+pub fn cached_render(cache: Cache, take path: String, take input: Bytes, take accept: Bytes,
+    deadline: u64) -> Result[ResultImage, PipelineError] waits {
+    let (take tx, take rx): (Sender[Result[ResultImage, PipelineError]], Receiver[Result[
+        ResultImage, PipelineError]]) = channel.new(1)
+    let call = CacheRequest(path: take path, input: take input, accept: take accept,
+        deadline: deadline, reply: take tx)
     if let Error(_) = channel.send(cache.send_to, take call) {
         return Error(PipelineCacheClosed)
     }
@@ -39,7 +42,8 @@ pub fn cached_render(cache: Cache, take path: String, take input: Bytes, take ac
 
 const CACHE_HEADER: u64 = 35
 
-fn cache_key(request: SignedTransform, accept: Bytes, limits: image_core.image.Limits, max_native_bytes: u64) -> String {
+fn cache_key(request: SignedTransform, accept: Bytes, limits: image_core.image.Limits,
+    max_native_bytes: u64) -> String {
     let payload = transform_payload(request.source, request.transform)
     // An entry from a more permissive inbox cannot skip this inbox's
     // input firewall, work, or native allocation limits.
@@ -84,7 +88,8 @@ fn pack_result(result: ResultImage) -> Result[Bytes, PipelineError] {
     Ok(take encoded)
 }
 
-fn unpack_result(take body: Bytes, limits: image_core.image.Limits) -> Result[ResultImage, PipelineError] {
+fn unpack_result(take body: Bytes, limits: image_core.image.Limits) -> Result[ResultImage,
+    PipelineError] {
     let n = list.len(body)
     if n <= CACHE_HEADER || n - CACHE_HEADER > limits.max_bytes {
         return Error(PipelineCacheData)
@@ -111,12 +116,15 @@ fn unpack_result(take body: Bytes, limits: image_core.image.Limits) -> Result[Re
         return Error(PipelineImage(ByteLimit))
     }
     list.append(mut content, list.slice(body, CACHE_HEADER, n))
-    Ok(ResultImage(format: format, width: w, height: h, content: take content, thumbhash: hash, thumbhash_len: length))
+    Ok(ResultImage(format: format, width: w, height: h, content: take content, thumbhash: hash,
+        thumbhash_len: length))
 }
 
-fn lookup(mut client: std.object.Client, key: String, limits: image_core.image.Limits, deadline: u64) -> Result[Option[ResultImage], PipelineError] waits {
+fn lookup(mut client: std.object.Client, key: String, limits: image_core.image.Limits,
+    deadline: u64) -> Result[Option[ResultImage], PipelineError] waits {
     let mut into: Bytes = list.new()
-    if let Error(_) = list.try_reserve(mut into, int.saturating_add(limits.max_bytes, CACHE_HEADER)) {
+    if let Error(_) = list.try_reserve(mut into, int.saturating_add(limits.max_bytes,
+        CACHE_HEADER)) {
         return Error(PipelineImage(ByteLimit))
     }
     let (status, take data) = std.object.fetch(mut client, key, take into, deadline)
@@ -127,7 +135,9 @@ fn lookup(mut client: std.object.Client, key: String, limits: image_core.image.L
     }
 }
 
-fn resolve_cached(mut client: std.object.Client, codecs: Codecs, key: Secret, path: String, take input: Bytes, accept: Bytes, limits: image_core.image.Limits, max_native_bytes: u64, deadline: u64) -> Result[ResultImage, PipelineError] waits {
+fn resolve_cached(mut client: std.object.Client, codecs: Codecs, key: Secret, path: String,
+    take input: Bytes, accept: Bytes, limits: image_core.image.Limits, max_native_bytes: u64,
+    deadline: u64) -> Result[ResultImage, PipelineError] waits {
     let request = verify_url(key, path)?
     verify_source(request, input, limits)?
     let name = cache_key(request, accept, limits, max_native_bytes)
@@ -153,13 +163,16 @@ fn resolve_cached(mut client: std.object.Client, codecs: Codecs, key: Secret, pa
 /// Serve until the last cache handle closes. Requests to this inbox are
 /// processed one at a time, so concurrent misses for the same key share one
 /// successful render. A conditional PUT protects the winner across inboxes.
-pub fn serve_cache(take inbox: CacheInbox, mut client: std.object.Client, codecs: Codecs, key: Secret, limits: image_core.image.Limits, max_native_bytes: u64) waits {
+pub fn serve_cache(take inbox: CacheInbox, mut client: std.object.Client, codecs: Codecs,
+    key: Secret, limits: image_core.image.Limits, max_native_bytes: u64) waits {
     loop {
         let Ok(take request) = channel.receive(inbox.receive_from) else {
             return
         }
-        let CacheRequest(path: take path, input: take input, accept: take accept, deadline: deadline, reply: take tx) = take request
-        let answer = resolve_cached(mut client, codecs, key, path, take input, accept, limits, max_native_bytes, deadline)
+        let CacheRequest(path: take path, input: take input, accept: take accept,
+            deadline: deadline, reply: take tx) = take request
+        let answer = resolve_cached(mut client, codecs, key, path, take input, accept, limits,
+            max_native_bytes, deadline)
         let _ = channel.send(tx, take answer)
     }
 }

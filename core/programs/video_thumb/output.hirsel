@@ -41,7 +41,9 @@ fn frame_size(size: image_core.image.Size, limits: image_core.image.Limits) -> R
     Ok(n)
 }
 
-fn render(planes: Planes, size: image_core.image.Size, orientation: u8, yuv: Foreign[video_yuv.Yuv], matrix: video_yuv.Matrix, limits: image_core.image.Limits) -> Result[image_core.image.Raster, Error] {
+fn render(planes: Planes, size: image_core.image.Size, orientation: u8, yuv: Foreign[video_yuv.Yuv],
+    matrix: video_yuv.Matrix, limits: image_core.image.Limits) -> Result[image_core.image.Raster,
+    Error] {
     let rgb_size = frame_size(size, limits)?
     let input_size = yuv_result(video_yuv.yuv_size(I420, planes.size.width, planes.size.height))?
     if planes.offset + input_size > list.len(planes.raw) {
@@ -51,14 +53,18 @@ fn render(planes: Planes, size: image_core.image.Size, orientation: u8, yuv: For
     let target = oriented(size, orientation)
     let mut rgba = buffer(rgb_size)?
     if planes.size.width == target.width && planes.size.height == target.height {
-        yuv_result(video_yuv.to_rgb(yuv, I420, Rgba, matrix, target.width, target.height, pixels, mut rgba))?
+        yuv_result(video_yuv.to_rgb(yuv, I420, Rgba, matrix, target.width, target.height, pixels,
+            mut rgba))?
     } else {
         let n = yuv_result(video_yuv.yuv_size(I420, target.width, target.height))?
         let mut scaled = buffer(n)?
-        yuv_result(video_yuv.scale(yuv, I420, Box, planes.size.width, planes.size.height, target.width, target.height, pixels, mut scaled))?
-        yuv_result(video_yuv.to_rgb(yuv, I420, Rgba, matrix, target.width, target.height, scaled, mut rgba))?
+        yuv_result(video_yuv.scale(yuv, I420, Box, planes.size.width, planes.size.height,
+            target.width, target.height, pixels, mut scaled))?
+        yuv_result(video_yuv.to_rgb(yuv, I420, Rgba, matrix, target.width, target.height, scaled,
+            mut rgba))?
     }
-    let raster = image_core.image.Raster(width: target.width, height: target.height, rgba: take rgba)
+    let raster = image_core.image.Raster(width: target.width, height: target.height,
+        rgba: take rgba)
     if orientation == 1 {
         Ok(take raster)
     } else {
@@ -71,12 +77,15 @@ fn hash_size(size: image_core.image.Size) -> image_core.image.Size {
     if longest <= 64 {
         return size
     }
-    image_core.image.Size(width: std.order.max(1, 64 * size.width / longest), height: std.order.max(1, 64 * size.height / longest))
+    image_core.image.Size(width: std.order.max(1, 64 * size.width / longest), height: std.order.max(
+        1, 64 * size.height / longest))
 }
 
 /// Decodes the latest keyframe at or before time_ms. A missing size keeps the
 /// full display dimensions. The ThumbHash comes from the same decoded frame.
-pub fn poster(source: Index, time_ms: u64, size: Option[image_core.image.Size], codecs: Decode, limits: FrameLimits, read: scoped fn(u64, u64) -> Result[Bytes, media_container.probe.Error] waits) -> Result[Poster, Error] waits {
+pub fn poster(source: Index, time_ms: u64, size: Option[image_core.image.Size], codecs: Decode,
+    limits: FrameLimits, read: scoped fn(u64, u64) -> Result[Bytes,
+    media_container.probe.Error] waits) -> Result[Poster, Error] waits {
     let key = source.keys[key_index(source, time_ms)?]
     let planes = decode_key(source, key, codecs, limits, read)?
     let full = oriented(planes.size, source.orientation)
@@ -89,7 +98,8 @@ pub fn poster(source: Index, time_ms: u64, size: Option[image_core.image.Size], 
     let hash = if small.width == target.width && small.height == target.height {
         image_result(image_core.image.thumbhash(frame, limits.image))?
     } else {
-        let input = render(planes, small, source.orientation, codecs.yuv, source.matrix, limits.image)?
+        let input = render(planes, small, source.orientation, codecs.yuv, source.matrix,
+            limits.image)?
         image_result(image_core.image.thumbhash(input, limits.image))?
     }
     Ok(Poster(time_ms: key.time_ms, frame: take frame, thumbhash: take hash))
@@ -122,7 +132,8 @@ fn vtt_cue(mut out: String, layout: SpriteLayout, start: u64, stop: u64, x: u64,
     string.push(mut out, "\n\n")
 }
 
-fn sprite_size(layout: SpriteLayout, encoding: SpriteEncoding, count: u64) -> Result[image_core.image.Size, Error] {
+fn sprite_size(layout: SpriteLayout, encoding: SpriteEncoding, count: u64) -> Result[
+    image_core.image.Size, Error] {
     let columns = std.order.min(count, int.widen(layout.columns))
     let rows = 1 + (count - 1) / columns
     let Some(w) = int.checked_mul(columns, int.widen(layout.tile.width)) else {
@@ -146,7 +157,8 @@ fn sprite_size(layout: SpriteLayout, encoding: SpriteEncoding, count: u64) -> Re
     Ok(image_core.image.Size(width: int.narrow(w), height: int.narrow(h)))
 }
 
-fn encode_sprite(encoding: SpriteEncoding, yuv: Foreign[video_yuv.Yuv], raster: image_core.image.Raster, limits: FrameLimits) -> Result[Bytes, Error] waits {
+fn encode_sprite(encoding: SpriteEncoding, yuv: Foreign[video_yuv.Yuv],
+    raster: image_core.image.Raster, limits: FrameLimits) -> Result[Bytes, Error] waits {
     let encoded = match encoding {
         WebP(codec) => image_pipeline.pipeline.encode_webp(codec, raster, limits.image),
         AVIF(codec) => image_pipeline.pipeline.encode_avif(codec, yuv, raster, limits.image),
@@ -162,14 +174,19 @@ fn copy_tile(mut dst: Bytes, tile: image_core.image.Raster, stride: u64, x: u64,
     let w = 4 * width
     for line in 0u64 .. int.widen(tile.height) {
         let at = line * w
-        list.copy_from_slice(mut dst, (y + line) * stride + 4 * x, list.slice(tile.rgba, at, at + w))
+        list.copy_from_slice(mut dst, (y + line) * stride + 4 * x, list.slice(tile.rgba, at, at +
+            w))
     }
 }
 
 /// Produces one row-major sheet. Each interval uses the keyframe visible at
 /// its start. Adjacent intervals that select the same keyframe reuse its tile.
-pub fn sprite(source: Index, layout: SpriteLayout, encoding: SpriteEncoding, codecs: Decode, limits: FrameLimits, read: scoped fn(u64, u64) -> Result[Bytes, media_container.probe.Error] waits) -> Result[Sprite, Error] waits {
-    if layout.interval_ms == 0 || layout.from_ms >= layout.until_ms || layout.columns == 0 || layout.tile.width == 0 || layout.tile.height == 0 || string.byte_len(layout.sprite_url) == 0 {
+pub fn sprite(source: Index, layout: SpriteLayout, encoding: SpriteEncoding, codecs: Decode,
+    limits: FrameLimits, read: scoped fn(u64, u64) -> Result[Bytes,
+    media_container.probe.Error] waits) -> Result[Sprite, Error] waits {
+    if layout.interval_ms == 0 || layout.from_ms >= layout.until_ms || layout.columns == 0 ||
+        layout.tile.width == 0 || layout.tile.height == 0 || string.byte_len(layout.sprite_url) ==
+        0 {
         return Error(BadLayout)
     }
     for byte in string.as_bytes(layout.sprite_url) {
@@ -193,7 +210,8 @@ pub fn sprite(source: Index, layout: SpriteLayout, encoding: SpriteEncoding, cod
         }
         if previous != Some(chosen) {
             let planes = decode_key(source, source.keys[chosen], codecs, limits, read)?
-            let frame = render(planes, layout.tile, source.orientation, codecs.yuv, source.matrix, limits.image)?
+            let frame = render(planes, layout.tile, source.orientation, codecs.yuv, source.matrix,
+                limits.image)?
             tile = Some((chosen, take frame))
         }
         let Some((_, frame)) = view tile else {

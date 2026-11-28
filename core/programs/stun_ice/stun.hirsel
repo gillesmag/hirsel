@@ -81,7 +81,9 @@ pub type Check {
 
 pub type Integrity: key = NoIntegrity | Sha1 | Sha256 | Both
 
-pub type Error = BadHeader | UnsupportedMethod(u16) | BadAttribute(u16) | UnknownRequired(u16) | BadFingerprint | MissingIntegrity | BadIntegrity | BufferTooSmall(u64) | BadUsername | BadErrorCode | Mac(MacError)
+pub type Error = BadHeader | UnsupportedMethod(u16) | BadAttribute(u16) | UnknownRequired(u16)
+    | BadFingerprint | MissingIntegrity | BadIntegrity | BufferTooSmall(u64) | BadUsername
+    | BadErrorCode | Mac(MacError)
 
 pub type Range {
     lo: u64,
@@ -128,7 +130,8 @@ type Scan {
     unknown: Option[u16]
 }
 
-fn mapped_address(packet: Bytes, at: u64, len: u64, tx: Transaction, xored: bool) -> Result[Addr, Error] {
+fn mapped_address(packet: Bytes, at: u64, len: u64, tx: Transaction, xored: bool) -> Result[Addr,
+    Error] {
     let kind: u16 = if xored {
         0x0020
     } else {
@@ -182,7 +185,8 @@ pub fn header(packet: Bytes) -> Result[Header, Error] {
     let kind: u16 = list.word_be(packet, 0)
     let length: u16 = list.word_be(packet, 2)
     let cookie: u32 = list.word_be(packet, 4)
-    if (kind & 0xc000) != 0 || (length & 3) != 0 || end != HEADER + int.widen(length) || cookie != COOKIE {
+    if (kind & 0xc000) != 0 || (length & 3) != 0 || end != HEADER + int.widen(length) || cookie !=
+        COOKIE {
         return Error(BadHeader)
     }
     let class = match kind & 0x0110 {
@@ -201,7 +205,12 @@ fn scan_start() -> Scan {
 }
 
 fn required_known(kind: u16) -> bool {
-    kind == 0x0001 || kind == 0x0006 || kind == 0x0009 || kind == 0x000a || kind == CHANNEL_NUMBER || kind == LIFETIME || kind == XOR_PEER_ADDRESS || kind == DATA || kind == REALM || kind == NONCE || kind == XOR_RELAYED_ADDRESS || kind == REQUESTED_ADDRESS_FAMILY || kind == EVEN_PORT || kind == REQUESTED_TRANSPORT || kind == DONT_FRAGMENT || kind == ACCESS_TOKEN || kind == PASSWORD_ALGORITHM || kind == USERHASH || kind == 0x0020 || kind == RESERVATION_TOKEN || kind == 0x0024 || kind == 0x0025
+    kind == 0x0001 || kind == 0x0006 || kind == 0x0009 || kind == 0x000a || kind ==
+        CHANNEL_NUMBER || kind == LIFETIME || kind == XOR_PEER_ADDRESS || kind == DATA || kind ==
+        REALM || kind == NONCE || kind == XOR_RELAYED_ADDRESS || kind == REQUESTED_ADDRESS_FAMILY ||
+        kind == EVEN_PORT || kind == REQUESTED_TRANSPORT || kind == DONT_FRAGMENT || kind ==
+        ACCESS_TOKEN || kind == PASSWORD_ALGORITHM || kind == USERHASH || kind == 0x0020 || kind ==
+        RESERVATION_TOKEN || kind == 0x0024 || kind == 0x0025
 }
 
 fn next_attr(packet: Bytes, mut scan: Scan) -> Result[Attr, Error] {
@@ -280,7 +289,9 @@ fn binding_header(packet: Bytes) -> Result[Header, Error] {
 }
 
 fn binding_fields(packet: Bytes, h: Header, mut scan: Scan) -> Result[Message, Error] {
-    let mut msg = Message(class: h.class, transaction: h.transaction, username: None, mapped: None, xor_mapped: false, priority: None, role: None, nominate: false, code: None, fingerprint: false, integrity: NoIntegrity)
+    let mut msg = Message(class: h.class, transaction: h.transaction, username: None, mapped: None,
+        xor_mapped: false, priority: None, role: None, nominate: false, code: None,
+        fingerprint: false, integrity: NoIntegrity)
     while scan.at < list.len(packet) {
         let attr = next_attr(packet, mut scan)?
         if let Some(kind) = scan.unknown {
@@ -536,7 +547,8 @@ pub fn add_error(mut b: Builder, code: u16, mut out: Bytes) -> Result[(), Error]
     Ok(())
 }
 
-fn finish_size(at: u64, integrity: Integrity, fingerprint: bool, long: bool, out: Bytes, scratch: Bytes) -> Result[u64, Error] {
+fn finish_size(at: u64, integrity: Integrity, fingerprint: bool, long: bool, out: Bytes,
+    scratch: Bytes) -> Result[u64, Error] {
     let end = at + trailer_size(integrity, fingerprint)
     check_output(out, end)?
     let need = if long {
@@ -556,7 +568,8 @@ fn finish_size(at: u64, integrity: Integrity, fingerprint: bool, long: bool, out
     Ok(end)
 }
 
-fn finish_packet(at: u64, end: u64, integrity: Integrity, key: KeyView, fingerprint: bool, mut out: Bytes, mut scratch: Bytes) -> Result[u64, Error] {
+fn finish_packet(at: u64, end: u64, integrity: Integrity, key: KeyView, fingerprint: bool,
+    mut out: Bytes, mut scratch: Bytes) -> Result[u64, Error] {
     let length: u16 = int.narrow(end - HEADER)
     list.set_word_be(mut out, 2, length)
     let mut next = at
@@ -584,15 +597,18 @@ fn finish_packet(at: u64, end: u64, integrity: Integrity, key: KeyView, fingerpr
     Ok(end)
 }
 
-pub fn finish(take b: Builder, integrity: Integrity, key: Key, fingerprint: bool, mut out: Bytes, mut scratch: Bytes) -> Result[u64, Error] {
+pub fn finish(take b: Builder, integrity: Integrity, key: Key, fingerprint: bool, mut out: Bytes,
+    mut scratch: Bytes) -> Result[u64, Error] {
     match key {
         Short(raw_key) => {
             let end = finish_size(b.at, integrity, fingerprint, false, out, scratch)?
-            finish_packet(b.at, end, integrity, ShortView(view raw_key), fingerprint, mut out, mut scratch)
+            finish_packet(b.at, end, integrity, ShortView(view raw_key), fingerprint, mut out,
+                mut scratch)
         },
         Long(secret_key) => {
             let end = finish_size(b.at, integrity, fingerprint, true, out, scratch)?
-            finish_packet(b.at, end, integrity, LongView(view secret_key), fingerprint, mut out, mut scratch)
+            finish_packet(b.at, end, integrity, LongView(view secret_key), fingerprint, mut out,
+                mut scratch)
         },
     }
 }
@@ -615,7 +631,8 @@ fn add_check(mut b: Builder, check: Check, mut out: Bytes) -> Result[(), Error] 
 
 /// Write a Binding request to a caller buffer. Return the number of bytes written.
 /// An empty username omits USERNAME. Omit check for plain STUN or an RFC 7675 consent request.
-pub fn binding_request(tx: Transaction, username: Bytes, check: Option[Check], integrity: Integrity, fingerprint: bool, key: Bytes, mut out: Bytes, mut scratch: Bytes) -> Result[u64, Error] {
+pub fn binding_request(tx: Transaction, username: Bytes, check: Option[Check], integrity: Integrity,
+    fingerprint: bool, key: Bytes, mut out: Bytes, mut scratch: Bytes) -> Result[u64, Error] {
     let n = list.len(username)
     if n > 508 || !valid_utf8(username, 0, n) {
         return Error(BadUsername)
@@ -643,7 +660,8 @@ pub fn binding_request(tx: Transaction, username: Bytes, check: Option[Check], i
 }
 
 /// Write a Binding success with the source transport address in XOR-MAPPED-ADDRESS.
-pub fn binding_success(tx: Transaction, mapped: Addr, integrity: Integrity, fingerprint: bool, key: Bytes, mut out: Bytes, mut scratch: Bytes) -> Result[u64, Error] {
+pub fn binding_success(tx: Transaction, mapped: Addr, integrity: Integrity, fingerprint: bool,
+    key: Bytes, mut out: Bytes, mut scratch: Bytes) -> Result[u64, Error] {
     let at = HEADER + match mapped.ip {
         V4(_) => 12u64,
         V6(_, _) => 24u64
@@ -655,7 +673,8 @@ pub fn binding_success(tx: Transaction, mapped: Addr, integrity: Integrity, fing
 }
 
 /// Write a Binding error with an empty diagnostic phrase.
-pub fn binding_error(tx: Transaction, code: u16, integrity: Integrity, fingerprint: bool, key: Bytes, mut out: Bytes, mut scratch: Bytes) -> Result[u64, Error] {
+pub fn binding_error(tx: Transaction, code: u16, integrity: Integrity, fingerprint: bool,
+    key: Bytes, mut out: Bytes, mut scratch: Bytes) -> Result[u64, Error] {
     if code < 300 || code > 699 {
         return Error(BadErrorCode)
     }

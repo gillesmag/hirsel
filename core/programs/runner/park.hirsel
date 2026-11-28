@@ -44,15 +44,18 @@ fn named(prefix: String, suffix: String) -> String {
 }
 
 /// Each declaration owns its ParkId namespace. Route its wake entry to these tables.
-pub fn declare_tables[S: codec](mut d: store.Declare, name: String, take pending: triggers.Tables) -> Result[Tables[S], store.Error] {
-    let next = store.declare_table(mut d, named(name, ".next"), std.codec.key_u64(), std.codec.of_u64())?
+pub fn declare_tables[S: codec](mut d: store.Declare, name: String,
+    take pending: triggers.Tables) -> Result[Tables[S], store.Error] {
+    let next = store.declare_table(mut d, named(name, ".next"), std.codec.key_u64(),
+        std.codec.of_u64())?
     let next_row = store.finish(mut d, take next)?
     let meta: std.codec.Codec[Signal] = std.codec.of()
     let signals = store.declare_table(mut d, named(name, ".signals"), key(), meta)?
     let signal_rows = store.finish(mut d, take signals)?
     let codec: std.codec.Codec[S] = std.codec.of()
     let states = store.declare_table(mut d, name, key(), codec)?
-    Ok(Tables(next: take next_row, signals: take signal_rows, states: store.finish(mut d, take states)?, triggers: take pending))
+    Ok(Tables(next: take next_row, signals: take signal_rows, states: store.finish(mut d,
+        take states)?, triggers: take pending))
 }
 
 /// Gives a migration the typed state table independently of pending wake arguments.
@@ -73,10 +76,12 @@ fn allocate[S](mut tx: store.Tx, tables: Tables[S]) -> Result[ParkId, Error] {
     Ok(ParkId(number: next))
 }
 
-fn defer[S](mut tx: store.Tx, tables: Tables[S], entries: triggers.Entries, wake: triggers.Entry[ParkId], state: S, deadline: Option[u64], completable: bool) -> Result[ParkId, Error] {
+fn defer[S](mut tx: store.Tx, tables: Tables[S], entries: triggers.Entries, wake: triggers.Entry[
+    ParkId], state: S, deadline: Option[u64], completable: bool) -> Result[ParkId, Error] {
     let id = allocate(mut tx, tables)?
     let trigger = match deadline {
-        Some(at) => Some(triggers.write(mut tx, tables.triggers, entries, wake, id, At(at)) ?=> Trigger),
+        Some(at) => Some(triggers.write(mut tx, tables.triggers, entries, wake, id, At(
+            at)) ?=> Trigger),
         None => None,
     }
     store.put(mut tx, tables.states, id, state) ?=> Store
@@ -85,11 +90,13 @@ fn defer[S](mut tx: store.Tx, tables: Tables[S], entries: triggers.Entries, wake
     } else {
         None
     }
-    store.put(mut tx, tables.signals, id, Signal(due: deadline, trigger: trigger, payload: None, completion: take completion)) ?=> Store
+    store.put(mut tx, tables.signals, id, Signal(due: deadline, trigger: trigger, payload: None,
+        completion: take completion)) ?=> Store
     Ok(id)
 }
 
-pub fn until[S](mut tx: store.Tx, tables: Tables[S], entries: triggers.Entries, wake: triggers.Entry[ParkId], state: S, at: u64) -> Result[ParkId, Error] {
+pub fn until[S](mut tx: store.Tx, tables: Tables[S], entries: triggers.Entries,
+    wake: triggers.Entry[ParkId], state: S, at: u64) -> Result[ParkId, Error] {
     defer(mut tx, tables, entries, wake, state, Some(at), false)
 }
 
@@ -100,7 +107,8 @@ fn drop_signal[S](mut tx: store.Tx, tables: Tables[S], id: ParkId) -> Result[(),
 }
 
 /// Claims the state inside the wake transaction. A duplicate or early wake changes nothing.
-pub fn take_wake[S: send](mut tx: store.Tx, tables: Tables[S], id: ParkId) -> Result[Option[Wake[S]], store.Error] {
+pub fn take_wake[S: send](mut tx: store.Tx, tables: Tables[S], id: ParkId) -> Result[Option[Wake[
+    S]], store.Error] {
     let Some(take signal) = store.fetch(tx, tables.signals, id)? else {
         return Ok(None)
     }
@@ -132,7 +140,8 @@ pub fn cancel[S](mut tx: store.Tx, tables: Tables[S], id: ParkId) -> Result[bool
     Ok(true)
 }
 
-fn stop(mut tx: store.Tx, tables: triggers.Tables, trigger: Option[triggers.Id]) -> Result[(), Error] {
+fn stop(mut tx: store.Tx, tables: triggers.Tables, trigger: Option[triggers.Id]) -> Result[(),
+    Error] {
     let Some(id) = trigger else {
         return Ok(())
     }
@@ -143,7 +152,8 @@ fn stop(mut tx: store.Tx, tables: triggers.Tables, trigger: Option[triggers.Id])
     }
 }
 
-pub fn pending_trigger[S](reader: store.Reader, snapshot: store.Snapshot, tables: Tables[S], id: ParkId) -> Result[Option[triggers.Id], store.Error] waits {
+pub fn pending_trigger[S](reader: store.Reader, snapshot: store.Snapshot, tables: Tables[S],
+    id: ParkId) -> Result[Option[triggers.Id], store.Error] waits {
     let Some(signal) = store.get(reader, snapshot, tables.signals, id)? else {
         return Ok(None)
     }

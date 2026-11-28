@@ -9,8 +9,10 @@ fn shared_law_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
 }
 
 fn shared_input(key: Bytes, limit: u64, issuer: u8, refund: Sender[u64]) -> SubscriptionInput {
-    let lease = result.unwrap(SubscriptionLease(refund: channel.sender(refund), charge: 64u64, ledger: limit, frame_limit: 262144u64, http: false))
-    SubscriptionInput(grants: None, room: Some(take lease), key: clone(key), arg: no_arg(), caller: store.Caller(issuer: issuer, subject: list.new()))
+    let lease = result.unwrap(SubscriptionLease(refund: channel.sender(refund), charge: 64u64,
+        ledger: limit, frame_limit: 262144u64, http: false))
+    SubscriptionInput(grants: None, room: Some(take lease), key: clone(key), arg: no_arg(),
+        caller: store.Caller(issuer: issuer, subject: list.new()))
 }
 
 fn shared_view_once(clock: Clock, random: Random) -> Result[(), String] waits {
@@ -22,10 +24,14 @@ fn shared_view_once(clock: Clock, random: Random) -> Result[(), String] waits {
     let (refund, _returned): (Sender[u64], Receiver[u64]) = channel.new(8u64)
     let mut registered = result.unwrap(placed(code.describe(shared_law_place), 1048576u64))
     result.unwrap(bind_query_slots(mut registered, h))
-    let mut b = Board(r: take registered, h: arc.new(clone(h)), read_handle: result.unwrap(store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)), newest: None, subs: subscriptions())
+    let mut b = Board(r: take registered, h: arc.new(clone(h)), read_handle: result.unwrap(
+        store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)),
+        newest: None, subs: subscriptions())
     let first = at_base_generation(mut b, 1u64, 10u32, 1u64, shared_input(key, 136u64, 1u8, refund))
-    let joined = at_base_generation(mut b, 2u64, 20u32, 1u64, shared_input(key, 65536u64, 2u8, refund))
-    if list.len(owe_content_view(first).complete) != 1u64 || list.len(owe_content_view(joined).complete) != 1u64 {
+    let joined = at_base_generation(mut b, 2u64, 20u32, 1u64, shared_input(key, 65536u64, 2u8,
+        refund))
+    if list.len(owe_content_view(first).complete) != 1u64 || list.len(owe_content_view(
+        joined).complete) != 1u64 {
         return Error("joining a plain view did not complete")
     }
     if map.len(b.subs.indexed) != 1u64 {
@@ -70,8 +76,10 @@ fn shared_view_once(clock: Clock, random: Random) -> Result[(), String] waits {
     if !rejected {
         return Error("a larger read image did not charge the subscriber")
     }
-    let current = at_base_generation(mut b, 3u64, 30u32, 1u64, shared_input(key, 65536u64, 3u8, refund))
-    if list.len(owe_content_view(current).complete) != 1u64 || list.len(owe_content_view(current).rows) != 1u64 {
+    let current = at_base_generation(mut b, 3u64, 30u32, 1u64, shared_input(key, 65536u64, 3u8,
+        refund))
+    if list.len(owe_content_view(current).complete) != 1u64 || list.len(owe_content_view(
+        current).rows) != 1u64 {
         return Error("join did not get the refreshed image")
     }
     Ok(())

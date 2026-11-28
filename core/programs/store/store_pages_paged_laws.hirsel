@@ -18,21 +18,31 @@ fn test_paged_row_account() -> Result[(), Error] {
     let mut collections = pages.new_page_tree(CollectionMap, 0)
     failure_result_from_rep(catalog.define_collection(mut collections, 8, 1, 1, mut next_stamp))?
     let key = failure_result_from_rep(catalog.logical_key(8, types.key_word(1)))?
-    failure_result_from_rep(pages.put_page_row(mut collections, key, string.as_bytes("A"), 1, mut next_stamp))?
+    failure_result_from_rep(pages.put_page_row(mut collections, key, string.as_bytes("A"), 1,
+        mut next_stamp))?
     let mut participants: List[pages.PageRoots] = list.with_capacity(3)
-    list.push(mut participants, pages.PageRoots(collections: pages.share_page_tree(collections), streams: pages.new_page_tree(Unprefixed, 0), catalog: pages.new_page_tree(Unprefixed, 0), keyed: list.new()))
+    list.push(mut participants, pages.PageRoots(collections: pages.share_page_tree(collections),
+        streams: pages.new_page_tree(Unprefixed, 0), catalog: pages.new_page_tree(Unprefixed, 0),
+        keyed: list.new()))
     // One descriptor at 126, one logical 12-byte key and a one-byte value.
     if pages.page_row_account(participants) != 212 {
         return Error(Foreign)
     }
     let changed_from = next_stamp
-    failure_result_from_rep(pages.put_page_row(mut collections, key, string.as_bytes("B"), changed_from, mut next_stamp))?
-    failure_result_from_rep(catalog.define_collection(mut collections, 9, 2, changed_from, mut next_stamp))?
-    list.push(mut participants, pages.PageRoots(collections: pages.share_page_tree(collections), streams: pages.new_page_tree(Unprefixed, 0), catalog: pages.new_page_tree(Unprefixed, 0), keyed: list.new()))
+    failure_result_from_rep(pages.put_page_row(mut collections, key, string.as_bytes("B"),
+        changed_from, mut next_stamp))?
+    failure_result_from_rep(catalog.define_collection(mut collections, 9, 2, changed_from,
+        mut next_stamp))?
+    list.push(mut participants, pages.PageRoots(collections: pages.share_page_tree(collections),
+        streams: pages.new_page_tree(Unprefixed, 0), catalog: pages.new_page_tree(Unprefixed, 0),
+        keyed: list.new()))
     // The same value is written under a new blob stamp.
     let rewritten_from = next_stamp
-    failure_result_from_rep(pages.put_page_row(mut collections, key, string.as_bytes("B"), rewritten_from, mut next_stamp))?
-    list.push(mut participants, pages.PageRoots(collections: take collections, streams: pages.new_page_tree(Unprefixed, 0), catalog: pages.new_page_tree(Unprefixed, 0), keyed: list.new()))
+    failure_result_from_rep(pages.put_page_row(mut collections, key, string.as_bytes("B"),
+        rewritten_from, mut next_stamp))?
+    list.push(mut participants, pages.PageRoots(collections: take collections,
+        streams: pages.new_page_tree(Unprefixed, 0), catalog: pages.new_page_tree(Unprefixed, 0),
+        keyed: list.new()))
     // Two distinct descriptors and two byte-distinct versions of key 1.
     if pages.page_row_account(participants) != 424 {
         return Error(Foreign)
@@ -49,12 +59,14 @@ fn test_paged_collection_paths() -> Result[(), Error] {
     let mut small: Bytes = list.with_capacity(64)
     list.fill(mut small, 64, 7u8)
     for row in 0u64 .. 160 {
-        failure_result_from_rep(pages.put_page_row(mut tree, failure_result_from_rep(catalog.logical_key(7, types.key_word(row)))?, small, 1, mut stamps))?
+        failure_result_from_rep(pages.put_page_row(mut tree, failure_result_from_rep(
+            catalog.logical_key(7, types.key_word(row)))?, small, 1, mut stamps))?
     }
     let earlier = pages.share_page_tree(tree)
     let floor = stamps
     for row in 0u64 .. 40 {
-        if !failure_result_from_rep(pages.remove_page_row(mut tree, failure_result_from_rep(catalog.logical_key(7, types.key_word(row)))?, floor, mut stamps))? {
+        if !failure_result_from_rep(pages.remove_page_row(mut tree, failure_result_from_rep(
+            catalog.logical_key(7, types.key_word(row)))?, floor, mut stamps))? {
             return Error(Missing("present row"))
         }
     }
@@ -74,7 +86,8 @@ fn test_paged_collection_paths() -> Result[(), Error] {
         }
     }
     {
-        let Some(subtree) = std.page.collection_child(tree.root, failure_result_from_rep(catalog.prefix(7))?) else {
+        let Some(subtree) = std.page.collection_child(tree.root, failure_result_from_rep(
+            catalog.prefix(7))?) else {
             return Error(Missing("collection"))
         }
         let (row_count, _) = std.page.totals(subtree)
@@ -94,7 +107,8 @@ fn test_paged_collection_paths() -> Result[(), Error] {
     if let Some(_) = failure_result_from_rep(catalog.next_page_range(mut forward))? {
         return Error(Foreign)
     }
-    let mut reverse = failure_result_from_rep(pages.open_page_range(tree, Some(failure_result_from_rep(catalog.logical_key(7, types.key_word(111)))?), false, true, None))?
+    let mut reverse = failure_result_from_rep(pages.open_page_range(tree, Some(
+        failure_result_from_rep(catalog.logical_key(7, types.key_word(111)))?), false, true, None))?
     let Some((key, _)) = failure_result_from_rep(catalog.next_page_range(mut reverse))? else {
         return Error(Missing("reverse row"))
     }
@@ -106,7 +120,8 @@ fn test_paged_collection_paths() -> Result[(), Error] {
         return Error(Foreign)
     }
     for row in 0u64 .. 40 {
-        if delta[row].tree_key != failure_result_from_rep(catalog.logical_key(7, types.key_word(row)))? {
+        if delta[row].tree_key != failure_result_from_rep(catalog.logical_key(7, types.key_word(
+            row)))? {
             return Error(Foreign)
         }
         if let Some(_) = delta[row].value {
@@ -125,19 +140,23 @@ fn test_paged_collection_paths() -> Result[(), Error] {
     if !failure_result_from_rep(catalog.drop_collection(mut tree, 9, floor, mut stamps))? {
         return Error(Missing("empty index"))
     }
-    if let None = std.page.collection_child(earlier.root, failure_result_from_rep(catalog.prefix(9))?) {
+    if let None = std.page.collection_child(earlier.root, failure_result_from_rep(catalog.prefix(
+        9))?) {
         return Error(Missing("held index"))
     }
     Ok(())
 }
 
-fn check_shrunk_collection(db: Db, rows: Table[u64, Bytes], wide: Bytes, short: Bytes) -> Result[(), Error] waits {
+fn check_shrunk_collection(db: Db, rows: Table[u64, Bytes], wide: Bytes, short: Bytes) -> Result[(),
+    Error] waits {
     let tree = pages.holder_heads(db.holders)[0u64].roots.collections
-    let Some(root) = std.page.collection_child(tree.root, failure_result_from_rep(catalog.prefix(rows.id))?) else {
+    let Some(root) = std.page.collection_child(tree.root, failure_result_from_rep(catalog.prefix(
+        rows.id))?) else {
         return Error(Missing("collection"))
     }
     let image = std.page.image_of(root)
-    if std.page.level(image) != 0 || std.page.count(image) != 5 || std.page.sealed_size(image) != 3758 {
+    if std.page.level(image) != 0 || std.page.count(image) != 5 || std.page.sealed_size(image) !=
+        3758 {
         return Error(Missing("merged root leaf"))
     }
     let s = snapshot(db)
@@ -154,7 +173,8 @@ fn check_shrunk_collection(db: Db, rows: Table[u64, Bytes], wide: Bytes, short: 
 }
 
 @test
-fn test_paged_shrinking_overwrite(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_paged_shrinking_overwrite(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let dir = disk_test_directory(d)
     let mut options = result.unwrap(sized(Directory, 2147483648u64))
     options.pack_bytes = 4096
@@ -171,7 +191,8 @@ fn test_paged_shrinking_overwrite(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     // Inserting key 2 between them makes a five-entry leaf over 4096, which
     // N6 cuts at the leftmost minimax cut 2/3: 1887 and 2815 bytes. (A five-row
     // commit on the empty table would pack greedily instead, AP13 by v2.163.)
-    let filled = run(mut db, None, (copy_env(rows), copy_env(wide)), fn(mut tx, call_env) -> Result[(), Error] {
+    let filled = run(mut db, None, (copy_env(rows), copy_env(wide)), fn(mut tx, call_env) -> Result[
+        (), Error] {
         for key in[0u64, 1u64, 3u64, 4u64] {
             put(mut tx, call_env.0, key, call_env.1)?
         }
@@ -180,14 +201,17 @@ fn test_paged_shrinking_overwrite(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     if let Committed(_) = take filled {} else {
         return Error(Missing("initial commit"))
     }
-    let inserted = run(mut db, None, (copy_env(rows), copy_env(wide)), fn(mut tx, call_env) -> Result[(), Error] {
+    let inserted = run(mut db, None, (copy_env(rows), copy_env(wide)), fn(mut tx, call_env) ->
+        Result[(), Error] {
         put(mut tx, call_env.0, 2u64, call_env.1)
     })?
     if let Committed(_) = take inserted {} else {
         return Error(Missing("middle insert"))
     }
     {
-        let Some(root) = std.page.collection_child(pages.holder_heads(db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(rows.id))?) else {
+        let Some(root) = std.page.collection_child(pages.holder_heads(
+            db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(
+            rows.id))?) else {
             return Error(Missing("collection"))
         }
         let image = std.page.image_of(root)
@@ -196,14 +220,16 @@ fn test_paged_shrinking_overwrite(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
         }
         let left = option.unwrap(std.page.child(root, 0))
         let right = option.unwrap(std.page.child(root, 1))
-        if std.page.sealed_size(std.page.image_of(left)) != 1887 || std.page.sealed_size(std.page.image_of(right)) != 2815 {
+        if std.page.sealed_size(std.page.image_of(left)) != 1887 || std.page.sealed_size(
+            std.page.image_of(right)) != 2815 {
             return Error(Missing("2/3 split"))
         }
     }
     // The overwrite leaves the left leaf at 31 + 2*8 + 920 + 7 = 974,
     // below 1024. AP3 joins it with the right leaf and collapses the root:
     // 31 + 5*8 + 4*920 + 7 = 3758 bytes, within 4096.
-    let shrunk = run(mut db, None, (copy_env(rows), copy_env(short)), fn(mut tx, call_env) -> Result[(), Error] {
+    let shrunk = run(mut db, None, (copy_env(rows), copy_env(short)), fn(mut tx, call_env) ->
+        Result[(), Error] {
         put(mut tx, call_env.0, 0, call_env.1)
     })?
     let Committed(done) = take shrunk else {

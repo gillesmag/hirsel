@@ -11,7 +11,8 @@ pub opaque type InputSchema: shareable + send {
 
 pub type SchemaError = Encode(std.json.SchemaWriteError) | Shape
 
-pub fn schema[T](format: std.json.Format[T], annotations: List[(String, String)]) -> Result[InputSchema, SchemaError] {
+pub fn schema[T](format: std.json.Format[T], annotations: List[(String, String)]) -> Result[
+    InputSchema, SchemaError] {
     let mut document: Bytes = list.new()
     if let Error(take issue) = std.json.schema(format, annotations, mut document) {
         return Error(Encode(take issue))
@@ -45,7 +46,8 @@ pub type ResourceHandler: shareable + send {
     read: fn() -> Result[String, String] waits
 }
 
-pub type Catalog[Ctx: send]: shareable + send = Fixed(List[Tool[Ctx]]) | Dynamic(Dir, String, u64, fn(Dir, String) -> List[Tool[Ctx]] waits)
+pub type Catalog[Ctx: send]: shareable + send = Fixed(List[Tool[Ctx]]) | Dynamic(Dir, String, u64,
+    fn(Dir, String) -> List[Tool[Ctx]] waits)
 
 pub type Server[Ctx: send]: shareable + send {
     identity: rpc.Identity,
@@ -64,14 +66,21 @@ pub opaque type Endpoint[Ctx: send]: send {
 }
 
 /// Serves MCP routes and constructs a fresh context for each admitted tool call.
-pub fn serve[Ctx: send](take listeners: List[Listener], clock: Clock, tasks: Tasks, take cfg: std.http.Config, take routes: std.router.Router[Endpoint[Ctx]], take state: Server[Ctx], take registry: sessions.Registry, connection_bytes: u64, context_bytes: u64, make_context: scoped[view] fn() -> Ctx, take stop: Option[Receiver[u64]]) -> Result[(), std.http.ServeError] waits {
+pub fn serve[Ctx: send](take listeners: List[Listener], clock: Clock, tasks: Tasks,
+    take cfg: std.http.Config, take routes: std.router.Router[Endpoint[Ctx]], take state: Server[
+    Ctx], take registry: sessions.Registry, connection_bytes: u64, context_bytes: u64,
+    make_context: scoped[view] fn() -> Ctx, take stop: Option[Receiver[u64]]) -> Result[(),
+    std.http.ServeError] waits {
     let shared = arc.new(take state)
-    let connection: scoped[view] fn() -> std.http.ConnectionPlan[Endpoint[Ctx], Receiver[Invocation[Ctx]]] = fn() -> std.http.ConnectionPlan[Endpoint[Ctx], Receiver[Invocation[Ctx]]] {
+    let connection: scoped[view] fn() -> std.http.ConnectionPlan[Endpoint[Ctx], Receiver[Invocation[
+        Ctx]]] = fn() -> std.http.ConnectionPlan[Endpoint[Ctx], Receiver[Invocation[Ctx]]] {
         let (to, from): (Sender[Invocation[Ctx]], Receiver[Invocation[Ctx]]) = channel.new(1)
-        let endpoint = Endpoint(state: arc.share(shared), sessions: sessions.handle(registry), handoff: take to)
+        let endpoint = Endpoint(state: arc.share(shared), sessions: sessions.handle(registry),
+            handoff: take to)
         std.http.ConnectionPlan(state: take endpoint, retire: Some(take from))
     }
-    let stream: scoped[view] fn(Option[Receiver[Invocation[Ctx]]]) -> Option[(Invocation[Ctx], Ctx)] = fn(handoff: Option[Receiver[Invocation[Ctx]]]) -> Option[(Invocation[Ctx], Ctx)] {
+    let stream: scoped[view] fn(Option[Receiver[Invocation[Ctx]]]) -> Option[(Invocation[Ctx],
+        Ctx)] = fn(handoff: Option[Receiver[Invocation[Ctx]]]) -> Option[(Invocation[Ctx], Ctx)] {
         let Some(from) = view handoff else {
             return None
         }
@@ -81,7 +90,9 @@ pub fn serve[Ctx: send](take listeners: List[Listener], clock: Clock, tasks: Tas
         Some((take invocation, make_context()))
     }
     let retired: scoped[view] fn() = fn() {}
-    std.http.serve_with_stream_context(take listeners, clock, tasks, take cfg, take routes, connection_bytes, connection, request_done, no_retirement, drop_handoff, context_bytes, stream, drive_tool, retired, take stop)
+    std.http.serve_with_stream_context(take listeners, clock, tasks, take cfg, take routes,
+        connection_bytes, connection, request_done, no_retirement, drop_handoff, context_bytes,
+        stream, drive_tool, retired, take stop)
 }
 
 fn request_done[Ctx: send](_endpoint: Endpoint[Ctx]) {}
@@ -167,7 +178,8 @@ fn empty(status: u16) -> Result[std.http.Outcome, std.http.HandlerError] {
     Ok(Reply(std.http.response(status, list.new(), false)?))
 }
 
-fn failure(status: u16, id: rpc.Id, code: i64, message: String) -> Result[std.http.Outcome, std.http.HandlerError] {
+fn failure(status: u16, id: rpc.Id, code: i64, message: String) -> Result[std.http.Outcome,
+    std.http.HandlerError] {
     response(status, rpc.encode_fault(rpc.fault(rpc.id_value(id_json(id)), code, message)))
 }
 
@@ -179,7 +191,8 @@ fn id_json(id: rpc.Id) -> String {
     take encoded
 }
 
-fn read_body(req: std.http.Request, mut responder: std.http.Responder) -> Result[Bytes, std.http.BodyError] waits {
+fn read_body(req: std.http.Request, mut responder: std.http.Responder) -> Result[Bytes,
+    std.http.BodyError] waits {
     if let Some(inline_data) = std.http.inline_body(req) {
         return Ok(std.http.copy_bytes(inline_data))
     }
@@ -194,7 +207,8 @@ fn read_body(req: std.http.Request, mut responder: std.http.Responder) -> Result
 
 const SUPPORTED_VERSIONS: String = rpc.typed_json(rpc.versions(Some(PerRequest)))
 
-fn metadata_check(req: std.http.Request, id: rpc.Id, method: String, params: rpc.Fields) -> Result[(), rpc.Fault] {
+fn metadata_check(req: std.http.Request, id: rpc.Id, method: String, params: rpc.Fields) -> Result[
+    (), rpc.Fault] {
     let mismatch = scoped fn() -> rpc.Fault {
         rpc.fault(rpc.id_value(id_json(id)), -32020, "Missing or mismatched MCP request header")
     }
@@ -207,7 +221,8 @@ fn metadata_check(req: std.http.Request, id: rpc.Id, method: String, params: rpc
     let Some(take revision) = rpc.field_text(info, metadata.VERSION_FIELD) else {
         return Error(mismatch())
     }
-    if !field_equal(req, b"mcp-protocol-version", revision, false) || !field_equal(req, b"mcp-method", method, false) {
+    if !field_equal(req, b"mcp-protocol-version", revision, false) || !field_equal(req,
+        b"mcp-method", method, false) {
         return Error(mismatch())
     }
     if !rpc.supports(PerRequest, revision) {
@@ -262,10 +277,13 @@ fn tools_json[Ctx: send](tools: List[Tool[Ctx]]) -> String {
 }
 
 fn stream_bounds[Ctx: send](state: Server[Ctx]) -> std.stream.Bounds {
-    std.stream.Bounds(event_max: state.event_max, producer_bytes: state.producer_bytes, producer_steps: state.producer_steps)
+    std.stream.Bounds(event_max: state.event_max, producer_bytes: state.producer_bytes,
+        producer_steps: state.producer_steps)
 }
 
-fn frames(req: std.http.Request, room: std.stream.Bounds, directory: Option[Dir], take source: own[send] fn(take std.stream.Seed, Clock, Option[Dir]) waits) -> Result[std.http.Outcome, std.http.HandlerError] {
+fn frames(req: std.http.Request, room: std.stream.Bounds, directory: Option[Dir],
+    take source: own[send] fn(take std.stream.Seed, Clock, Option[Dir]) waits) -> Result[
+    std.http.Outcome, std.http.HandlerError] {
     let mut spec = std.stream.spec_owned(req, 200, room, directory, take source)?
     std.stream.header(mut spec, b"Content-Type", b"text/event-stream")?
     Ok(Stream(take spec))
@@ -341,14 +359,16 @@ fn next_tool[Ctx: send](mut job: ToolRun[Ctx]) -> Result[Option[Bytes], std.sse.
     }
 }
 
-fn finish_tool[Ctx: send](mut job: ToolRun[Ctx], text: String, failed: bool) -> Result[Option[Bytes], std.sse.SseError] {
+fn finish_tool[Ctx: send](mut job: ToolRun[Ctx], text: String, failed: bool) -> Result[Option[
+    Bytes], std.sse.SseError] {
     job.done = true
     let mut fields = tool_result(text, failed)
     rpc.put(mut fields, "_meta", string.from(job.invocation.info))
     event(rpc.encode_result(job.invocation.id, fields))
 }
 
-fn tool_source[Ctx: send](take seed: std.stream.Seed, clock: Clock, take context: (Invocation[Ctx], Ctx)) waits {
+fn tool_source[Ctx: send](take seed: std.stream.Seed, clock: Clock, take context: (Invocation[Ctx],
+    Ctx)) waits {
     let (take invocation, take ctx) = take context
     let run = ToolRun(invocation: take invocation, ctx: take ctx, clock, done: false, last: None)
     std.stream.produce_owned(take seed, take run, next_tool)
@@ -358,7 +378,8 @@ fn drive_tool[Ctx: send](take work: std.stream.Work, take context: (Invocation[C
     std.stream.drive_contextual(take work, take context, tool_source)
 }
 
-fn with_tools[Ctx: send, R](catalog: Catalog[Ctx], handle: scoped fn(List[Tool[Ctx]]) -> R) -> R waits {
+fn with_tools[Ctx: send, R](catalog: Catalog[Ctx], handle: scoped fn(List[Tool[Ctx]]) -> R) ->
+    R waits {
     match catalog {
         Fixed(tools) => handle(tools),
         Dynamic(dir, path, _, loader) => {
@@ -368,7 +389,9 @@ fn with_tools[Ctx: send, R](catalog: Catalog[Ctx], handle: scoped fn(List[Tool[C
     }
 }
 
-fn call_tool[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id, params: rpc.Fields, tools: List[Tool[Ctx]], handoff: Sender[Invocation[Ctx]]) -> Result[std.http.Outcome, std.http.HandlerError] {
+fn call_tool[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id, params: rpc.Fields,
+    tools: List[Tool[Ctx]], handoff: Sender[Invocation[Ctx]]) -> Result[std.http.Outcome,
+    std.http.HandlerError] {
     let Some(take name) = rpc.field_text(params, "name") else {
         return failure(400, id, -32602, "Invalid tool name")
     }
@@ -385,7 +408,8 @@ fn call_tool[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id, p
             let mut spec = std.stream.spec_contextual(req, 200, room)?
             std.stream.header(mut spec, b"Content-Type", b"text/event-stream")?
             let call = Call(arguments: take arguments, scratch: list.new())
-            let invocation = Invocation(call: take call, handler: tool.call, id: option.unwrap(rpc.id_value(id_json(id))), token: progress_token(params), info: server_info(state))
+            let invocation = Invocation(call: take call, handler: tool.call, id: option.unwrap(
+                rpc.id_value(id_json(id))), token: progress_token(params), info: server_info(state))
             if let Error(_) = channel.try_send(handoff, take invocation) {
                 return Error(InvalidStream)
             }
@@ -455,11 +479,13 @@ fn next_change[Ctx: send](mut cursor: Watch[Ctx]) -> Result[Option[Bytes], std.s
     if let Some(directory) = cursor.directory {
         if cursor.enabled {
             loop {
-                host.sleep_until(cursor.clock, std.clock.deadline_after_ms(host.mono_ns(cursor.clock), cursor.poll_ms))
+                host.sleep_until(cursor.clock, std.clock.deadline_after_ms(host.mono_ns(
+                    cursor.clock), cursor.poll_ms))
                 let current = tools_json(loader(directory, cursor.path))
                 if changed(cursor.last, current) {
                     cursor.last = Some(take current)
-                    return event(rpc.encode_call(None, "notifications/tools/list_changed", subscription_params(cursor.id)))
+                    return event(rpc.encode_call(None, "notifications/tools/list_changed",
+                        subscription_params(cursor.id)))
                 }
             }
         }
@@ -468,8 +494,11 @@ fn next_change[Ctx: send](mut cursor: Watch[Ctx]) -> Result[Option[Bytes], std.s
     Ok(None)
 }
 
-fn listen_source[Ctx: send](take seed: std.stream.Seed, clock: Clock, directory: Option[Dir], path: String, poll_ms: u64, loader: fn(Dir, String) -> List[Tool[Ctx]] waits, id: rpc.Id, enabled: bool) waits {
-    let watch = Watch(clock, directory, path: string.from(path), poll_ms, loader, id: option.unwrap(rpc.id_value(id_json(id))), enabled, last: None, pending: true)
+fn listen_source[Ctx: send](take seed: std.stream.Seed, clock: Clock, directory: Option[Dir],
+    path: String, poll_ms: u64, loader: fn(Dir, String) -> List[Tool[Ctx]] waits, id: rpc.Id,
+    enabled: bool) waits {
+    let watch = Watch(clock, directory, path: string.from(path), poll_ms, loader, id: option.unwrap(
+        rpc.id_value(id_json(id))), enabled, last: None, pending: true)
     std.stream.produce_owned(take seed, take watch, next_change)
 }
 
@@ -485,15 +514,19 @@ type WatchSpec[Ctx: send]: send {
     enabled: bool
 }
 
-fn open_subscription[Ctx: send](req: std.http.Request, state: Server[Ctx], dir: Option[Dir], take spec: WatchSpec[Ctx]) -> Result[std.http.Outcome, std.http.HandlerError] {
+fn open_subscription[Ctx: send](req: std.http.Request, state: Server[Ctx], dir: Option[Dir],
+    take spec: WatchSpec[Ctx]) -> Result[std.http.Outcome, std.http.HandlerError] {
     let watch = take spec
-    let source: own[send] fn(take std.stream.Seed, Clock, Option[Dir]) waits = fn(take seed: std.stream.Seed, clock: Clock, grant: Option[Dir]) waits {
-        listen_source(take seed, clock, grant, watch.path, watch.poll_ms, watch.load, watch.id, watch.enabled)
+    let source: own[send] fn(take std.stream.Seed, Clock, Option[Dir]) waits = fn(
+        take seed: std.stream.Seed, clock: Clock, grant: Option[Dir]) waits {
+        listen_source(take seed, clock, grant, watch.path, watch.poll_ms, watch.load, watch.id,
+            watch.enabled)
     }
     frames(req, stream_bounds(state), dir, take source)
 }
 
-fn subscription[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id, params: rpc.Fields) -> Result[std.http.Outcome, std.http.HandlerError] {
+fn subscription[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id,
+    params: rpc.Fields) -> Result[std.http.Outcome, std.http.HandlerError] {
     let Some(filter) = map.get(params, "notifications") else {
         return failure(400, id, -32602, "Missing subscription filter")
     }
@@ -513,20 +546,25 @@ fn subscription[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id
     match state.tools {
         Fixed(_) => {
             let loader: fn(Dir, String) -> List[Tool[Ctx]] waits = empty_catalog
-            let spec = WatchSpec(path: string.new(), poll_ms: 0, load: loader, id: take request_id, enabled: false)
+            let spec = WatchSpec(path: string.new(), poll_ms: 0, load: loader, id: take request_id,
+                enabled: false)
             open_subscription(req, state, None, take spec)
         },
         Dynamic(dir, locator, delay, loader) => {
-            let spec = WatchSpec(path: string.from(locator), poll_ms: order.max(delay, 1), load: loader, id: take request_id, enabled)
+            let spec = WatchSpec(path: string.from(locator), poll_ms: order.max(delay, 1),
+                load: loader, id: take request_id, enabled)
             open_subscription(req, state, Some(dir), take spec)
         },
     }
 }
 
-fn dispatch[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id, method: String, params: rpc.Fields, handoff: Sender[Invocation[Ctx]]) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+fn dispatch[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id, method: String,
+    params: rpc.Fields, handoff: Sender[Invocation[Ctx]]) -> Result[std.http.Outcome,
+    std.http.HandlerError] waits {
     let mut body: rpc.Fields = map.new()
     rpc.put(mut body, "_meta", server_info(state))
-    if method == "server/discover" || method == "tools/list" || method == "resources/list" || method == "resources/read" {
+    if method == "server/discover" || method == "tools/list" || method == "resources/list" ||
+        method == "resources/read" {
         rpc.put(mut body, "ttlMs", string.from("0"))
         rpc.put(mut body, "cacheScope", string.from("\"private\""))
     }
@@ -540,7 +578,8 @@ fn dispatch[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id, me
     } else if method == "ping" {} else if method == "tools/list" {
         rpc.put(mut body, "tools", with_tools(state.tools, tools_json))
     } else if method == "tools/call" {
-        return with_tools(state.tools, fn(tools: List[Tool[Ctx]]) -> Result[std.http.Outcome, std.http.HandlerError] {
+        return with_tools(state.tools, fn(tools: List[Tool[Ctx]]) -> Result[std.http.Outcome,
+            std.http.HandlerError] {
             call_tool(req, state, id, params, tools, handoff)
         })
     } else if method == "subscriptions/listen" {
@@ -548,7 +587,8 @@ fn dispatch[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id, me
     } else if method == "resources/list" {
         let mut rows: List[Resource] = list.new()
         for item in state.resources {
-            list.push(mut rows, Resource(uri: string.from(item.info.uri), name: string.from(item.info.name), mimeType: string.from(item.info.mimeType)))
+            list.push(mut rows, Resource(uri: string.from(item.info.uri), name: string.from(
+                item.info.name), mimeType: string.from(item.info.mimeType)))
         }
         rpc.put(mut body, "resources", rpc.typed_json(rows))
     } else if method == "resources/read" {
@@ -563,7 +603,8 @@ fn dispatch[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id, me
                     Error(_) => return failure(500, id, -32603, "Resource read failed"),
                 }
                 let mut items: List[ResourceText] = list.new()
-                list.push(mut items, ResourceText(uri: string.from(uri), mimeType: string.from(item.info.mimeType), text: take text))
+                list.push(mut items, ResourceText(uri: string.from(uri), mimeType: string.from(
+                    item.info.mimeType), text: take text))
                 rpc.put(mut body, "contents", rpc.typed_json(items))
                 return response(200, rpc.encode_result(id, body))
             }
@@ -575,7 +616,8 @@ fn dispatch[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id, me
     response(200, rpc.encode_result(id, body))
 }
 
-fn initialize[Ctx: send](registry: sessions.Registry, state: Server[Ctx], id: rpc.Id, params: rpc.Fields) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+fn initialize[Ctx: send](registry: sessions.Registry, state: Server[Ctx], id: rpc.Id,
+    params: rpc.Fields) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     let Some(take requested) = rpc.field_text(params, "protocolVersion") else {
         return failure(400, id, -32602, "Missing protocol version")
     }
@@ -603,7 +645,8 @@ fn initialize[Ctx: send](registry: sessions.Registry, state: Server[Ctx], id: rp
     rpc.put(mut body, "protocolVersion", rpc.typed_json(version))
     rpc.put(mut body, "capabilities", string.from("{\"tools\":{},\"resources\":{}}"))
     rpc.put(mut body, "serverInfo", rpc.typed_json(state.identity))
-    let mut reply = std.http.response(200, string.into_bytes(rpc.encode_initialize_result(id, body)), false)?
+    let mut reply = std.http.response(200, string.into_bytes(rpc.encode_initialize_result(id,
+        body)), false)?
     std.http.content_type(mut reply, ApplicationJson)?
     let Some(take session) = sessions.open(registry, version) else {
         return empty(503)
@@ -612,7 +655,8 @@ fn initialize[Ctx: send](registry: sessions.Registry, state: Server[Ctx], id: rp
     Ok(Reply(take reply))
 }
 
-fn session_access(req: std.http.Request, registry: sessions.Registry, raw_id: Bytes, action: sessions.Action) -> Result[(), u16] waits {
+fn session_access(req: std.http.Request, registry: sessions.Registry, raw_id: Bytes,
+    action: sessions.Action) -> Result[(), u16] waits {
     if let Some(_) = std.http.field_at(req, b"mcp-session-id", 1) {
         return Error(400)
     }
@@ -643,7 +687,9 @@ fn has_request_version(params: rpc.Fields) -> bool {
     false
 }
 
-pub fn post[Ctx: send](req: std.http.Request, scratch_region: Region, mut responder: std.http.Responder, site: Endpoint[Ctx]) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+pub fn post[Ctx: send](req: std.http.Request, scratch_region: Region,
+    mut responder: std.http.Responder, site: Endpoint[Ctx]) -> Result[std.http.Outcome,
+    std.http.HandlerError] waits {
     if !ok_headers(req, site.state) {
         return empty(403)
     }
@@ -710,7 +756,9 @@ pub fn post[Ctx: send](req: std.http.Request, scratch_region: Region, mut respon
     dispatch(req, site.state, id, method, params, site.handoff)
 }
 
-fn other_method[Ctx: send](req: std.http.Request, scratch_region: Region, mut responder: std.http.Responder, site: Endpoint[Ctx]) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+fn other_method[Ctx: send](req: std.http.Request, scratch_region: Region,
+    mut responder: std.http.Responder, site: Endpoint[Ctx]) -> Result[std.http.Outcome,
+    std.http.HandlerError] waits {
     if !ok_headers(req, site.state) {
         return empty(403)
     }
@@ -735,8 +783,10 @@ fn other_method[Ctx: send](req: std.http.Request, scratch_region: Region, mut re
     Ok(Reply(take reply))
 }
 
-pub fn mount[Ctx: send](mut routes: std.router.Builder[Endpoint[Ctx]], path: String, body_max: u64, stream_bytes: u64) -> Result[(), std.router.AddError] {
-    let route: std.router.Route[Endpoint[Ctx]] = std.router.Route(handler: post, body_max: Some(body_max), upgrade_bytes: None, stream_bytes: Some(stream_bytes), steps: None)
+pub fn mount[Ctx: send](mut routes: std.router.Builder[Endpoint[Ctx]], path: String, body_max: u64,
+    stream_bytes: u64) -> Result[(), std.router.AddError] {
+    let route: std.router.Route[Endpoint[Ctx]] = std.router.Route(handler: post, body_max: Some(
+        body_max), upgrade_bytes: None, stream_bytes: Some(stream_bytes), steps: None)
     std.router.add(mut routes, "POST", path, take route)?
     std.router.add(mut routes, "GET", path, std.router.raw(other_method))?
     std.router.add(mut routes, "DELETE", path, std.router.raw(other_method))

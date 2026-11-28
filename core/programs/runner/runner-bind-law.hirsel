@@ -54,12 +54,14 @@ fn probe_bind(s: ProbeSeed, unused_handles: Hd, _bind: ()) -> Result[Probe, Capa
     probe_make(s, 3u64)
 }
 
-fn probe_attempt(s: ProbeSeed, unused_handles: Hd, _context: runner.TriggerContext) -> Result[Probe, Capacity] {
+fn probe_attempt(s: ProbeSeed, unused_handles: Hd, _context: runner.TriggerContext) -> Result[Probe,
+    Capacity] {
     probe_make(s, 2u64)
 }
 
 // A call list naming one granted entry.
-fn granted_list[G, A: codec, R](f: StaticFn[fn(G, runner.Caller, take A) -> Result[R, Capacity] waits]) -> triggers.Entries {
+fn granted_list[G, A: codec, R](f: StaticFn[fn(G, runner.Caller, take A) -> Result[R,
+    Capacity] waits]) -> triggers.Entries {
     let mut entries = triggers.empty_entries()
     result.unwrap(triggers.allow(mut entries, result.unwrap(triggers.granted(f))))
     take entries
@@ -111,21 +113,34 @@ fn chosen_caller(g: Probe, credential: Bytes) -> Result[runner.BoundCaller, runn
     Ok(runner.BoundCaller(caller: subject_caller(credential[0u64]), expires_at_ms: None))
 }
 
-fn probe_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, report: Sender[u64], call: bool) -> runner.PlaceConfig[Probe, Hd, ProbeSeed] {
+fn probe_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, report: Sender[u64],
+    call: bool) -> runner.PlaceConfig[Probe, Hd, ProbeSeed] {
     let mut session = runner.wire_defaults(65536u64)
     session.n_pool = 4194304u64
     session.n_granted = 131072u64
     let binding: runner.Wire[Probe] = runner.wire(code.describe(chosen_caller), 4096u64, 65536u64)
-    let bind_mint = runner.Mint(seed: probe_seed(report), mint: probe_bind, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)
-    let attempt = runner.Mint(seed: probe_seed(report), mint: probe_attempt, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)
+    let bind_mint = runner.Mint(seed: probe_seed(report), mint: probe_bind, mint_bytes: 65536u64,
+        mint_steps: runner.DEFAULT_STEPS)
+    let attempt = runner.Mint(seed: probe_seed(report), mint: probe_attempt, mint_bytes: 65536u64,
+        mint_steps: runner.DEFAULT_STEPS)
     let grants: runner.Grants[Probe, Hd, ProbeSeed] = if call {
-        let calls = runner.Mint(seed: probe_seed(report), mint: probe_call, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)
-        runner.Grants(attempt: Some(take attempt), call: Some(runner.CallMint(mint: take calls, entries: granted_list(code.describe(probed)))), claim: None, bind: Some(take bind_mint))
+        let calls = runner.Mint(seed: probe_seed(report), mint: probe_call, mint_bytes: 65536u64,
+            mint_steps: runner.DEFAULT_STEPS)
+        runner.Grants(attempt: Some(take attempt), call: Some(runner.CallMint(mint: take calls,
+            entries: granted_list(code.describe(probed)))), claim: None, bind: Some(take bind_mint))
     } else {
-        runner.Grants(attempt: Some(take attempt), call: None, claim: None, bind: Some(take bind_mint))
+        runner.Grants(attempt: Some(take attempt), call: None, claim: None, bind: Some(
+            take bind_mint))
     }
     let (entries, _) = probe_entries()
-    runner.PlaceConfig(backing: Memory, sizes: store.derived_sizes(), selection: Current(0u64), place: code.describe(probe_place), n_place: N_PLACE, on_migrate: None, schema: code.describe(ping_schema), session: session, max_sessions: 2u64, proxies: list.new(), n_publisher: 1048576u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: net, tasks: tasks, clock: clock, random: random, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(take binding), grants: Some(take grants), triggers: Some(runner.TriggerConfig(entries: take entries, author: store.Caller(issuer: 0u8, subject: list.new()))), idle: None)
+    runner.PlaceConfig(backing: Memory, sizes: store.derived_sizes(), selection: Current(0u64),
+        place: code.describe(probe_place), n_place: N_PLACE, on_migrate: None,
+        schema: code.describe(ping_schema), session: session, max_sessions: 2u64,
+        proxies: list.new(), n_publisher: 1048576u64, listen: Tcp(Addr(ip: V4(0x7f000001u32),
+        port: 0u16)), net: net, tasks: tasks, clock: clock, random: random, stop: runner.Stop(
+        lag_ms: 0u64, grace_ms: 1000u64), wire: Some(take binding), grants: Some(take grants),
+        triggers: Some(runner.TriggerConfig(entries: take entries, author: store.Caller(issuer: 0u8,
+        subject: list.new()))), idle: None)
 }
 
 fn quiet(reports: Receiver[u64]) -> bool {
@@ -160,11 +175,13 @@ pub fn law_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
     let arm_entry = fixture.transact_entry(code.describe(arm_probe))
     let probe_entry = fixture.granted_entry(code.describe(probed))
     let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(16u64)
-    let wired = result.unwrap(fixture.start(probe_settings(clock, random, tasks, net, report, true), 5000u64))
+    let wired = result.unwrap(fixture.start(probe_settings(clock, random, tasks, net, report, true),
+        5000u64))
     let mut c = result.unwrap(fixture.client(wired, Some(b"\x02"), 5000u64))
     let welcome = fixture.bound_caller(c)
     // (5) The bind mint made this session's G once, before the binding read it.
-    let welcomed = welcome.issuer == 2u8 && welcome.subject == b"\x02" && logged_bind(mut log, clock, reports) == 301u64
+    let welcomed = welcome.issuer == 2u8 && welcome.subject == b"\x02" && logged_bind(mut log,
+        clock, reports) == 301u64
     // (2) A pure call commits and mints nothing.
     let pure = match result.unwrap(fixture.call(mut c, put_entry, 5u64, 2000u32)).answer {
         Returned(Ok(_)) => quiet(reports),
@@ -180,7 +197,8 @@ pub fn law_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
     // store admits only latest + 1 and would hold a later stored call behind it.
     // (1) A granted call runs with a call-minted G and the bound Caller.
     let called = match result.unwrap(fixture.call(mut c, probe_entry, 0u64, 2000u32)).answer {
-        Returned(r) => r.seed == 7u64 && r.kind == 1u64 && r.serial == 1u64 && r.caller.issuer == 2u8 && r.caller.subject == b"\x02",
+        Returned(r) => r.seed == 7u64 && r.kind == 1u64 && r.serial == 1u64 && r.caller.issuer ==
+            2u8 && r.caller.subject == b"\x02",
         _ => false,
     }
     let call_record = next_report(clock, reports)
@@ -195,8 +213,10 @@ pub fn law_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
     // and served the binding its G (v2.71 B6).
     let probe_keys = result.unwrap(fixture.entry_keys(code.describe(probe_place)))
     let address = option.unwrap(fixture.status(wired).addr)
-    let rejected = match wire_client.connect_for(tasks, net, address, clock, random, probe_keys, Some(b"\x02\x02"), runner.wire_defaults(65536u64).socket, 5000u64, 5000u64) {
-        Error(Protocol(1008u16)) => logged_bind(mut log, clock, reports) == 302u64 && quiet(reports),
+    let rejected = match wire_client.connect_for(tasks, net, address, clock, random, probe_keys,
+        Some(b"\x02\x02"), runner.wire_defaults(65536u64).socket, 5000u64, 5000u64) {
+        Error(Protocol(1008u16)) => logged_bind(mut log, clock, reports) == 302u64 && quiet(
+            reports),
         _ => false,
     }
     fixture.close(take c)
@@ -205,7 +225,8 @@ pub fn law_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
         _ => false
     }
     // (4) Without a call mint the granted call is refused and nothing is minted.
-    let bare = result.unwrap(fixture.start(probe_settings(clock, random, tasks, net, report, false), 5000u64))
+    let bare = result.unwrap(fixture.start(probe_settings(clock, random, tasks, net, report, false),
+        5000u64))
     let mut d = result.unwrap(fixture.client(bare, Some(b"\x02"), 5000u64))
     let bare_bound = logged_bind(mut bare_log, clock, reports) == 301u64
     let refused = match result.unwrap(fixture.call(mut d, probe_entry, 0u64, 2000u32)).answer {
@@ -221,7 +242,8 @@ pub fn law_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
         (Ok(()), Ok(())) => true,
         _ => false,
     }
-    welcomed && pure && called && call_minted && armed && attempted && rejected && stopped && bare_bound && refused && bare_stopped && traced
+    welcomed && pure && called && call_minted && armed && attempted && rejected && stopped &&
+        bare_bound && refused && bare_stopped && traced
 }
 
 @test

@@ -2,7 +2,8 @@ pub const JOURNAL_WORKER_SLACK: u64 = 32768
 
 pub type GroupClose: cross = Size | EarlySync | Immediate | Boundary
 
-pub type DirJournalMsg: send = Group(Bytes, u64, u64, u32, GroupClose, u64) | Oversized(Bytes, Bytes, u64, u64) | Rotate(HostFile, HostFile) | Barrier | ReadStats(Sender[JournalStats])
+pub type DirJournalMsg: send = Group(Bytes, u64, u64, u32, GroupClose, u64) | Oversized(Bytes,
+    Bytes, u64, u64) | Rotate(HostFile, HostFile) | Barrier | ReadStats(Sender[JournalStats])
 
 /// Successful Directory journal I/O since open. Segment writes include creation
 /// and window extension. END writes include creation and the five cadence reasons.
@@ -29,7 +30,10 @@ pub type JournalStats: send {
 }
 
 fn empty_journal_stats() -> JournalStats {
-    JournalStats(segment_writes: 0, window_writes: 0, creations: 0, end_writes: 0, frames: 0, frames_per_group: [0; 65], group_size: 0, group_early_sync: 0, group_immediate: 0, group_boundary: 0, end_deadline: 0, end_cap: 0, end_idle: 0, end_rotate: 0, end_close: 0, group_durable_ns: 0, ticket_waits: 0, ticket_wait_ns: 0)
+    JournalStats(segment_writes: 0, window_writes: 0, creations: 0, end_writes: 0, frames: 0,
+        frames_per_group: [0; 65], group_size: 0, group_early_sync: 0, group_immediate: 0,
+        group_boundary: 0, end_deadline: 0, end_cap: 0, end_idle: 0, end_rotate: 0, end_close: 0,
+        group_durable_ns: 0, ticket_waits: 0, ticket_wait_ns: 0)
 }
 
 pub type DirAck: send = DirJournaled(u64, u64) | DirBroken(IoError)
@@ -44,7 +48,8 @@ pub type QueueAccounting {
 }
 
 pub fn queue_accounting(uncovered: u64) -> QueueAccounting {
-    QueueAccounting(journaled: 0, inflight: 0, uncovered: uncovered, since_cut: 0, acked_bytes: 0, poison: None)
+    QueueAccounting(journaled: 0, inflight: 0, uncovered: uncovered, since_cut: 0, acked_bytes: 0,
+        poison: None)
 }
 
 pub opaque type RecordRetention {
@@ -102,10 +107,15 @@ pub fn dir_journal_channels() -> DirJournalChannels {
     // At most one group in the worker, one capped group and one oversized
     // frame from this call, followed by a failure. The head polls before admission.
     let (acks, received): (Sender[DirAck], Receiver[DirAck]) = channel.new(4)
-    let (ready, waiting): (Sender[Result[(), Capacity]], Receiver[Result[(), Capacity]]) = channel.new(1)
-    let (written_send, written_receive): (Sender[WriteNotice], Receiver[WriteNotice]) = channel.new(2)
+    let (ready, waiting): (Sender[Result[(), Capacity]], Receiver[Result[(), Capacity]]) =
+        channel.new(1)
+    let (written_send, written_receive): (Sender[WriteNotice], Receiver[WriteNotice]) = channel.new(
+        2)
     let (synced_send, synced_receive): (Sender[()], Receiver[()]) = channel.new(1)
-    DirJournalChannels(frames: take frames, queued: take queued, acks: take acks, received: take received, ready: take ready, waiting: take waiting, written_send: take written_send, written_receive: take written_receive, synced_send: take synced_send, synced_receive: take synced_receive)
+    DirJournalChannels(frames: take frames, queued: take queued, acks: take acks,
+        received: take received, ready: take ready, waiting: take waiting,
+        written_send: take written_send, written_receive: take written_receive,
+        synced_send: take synced_send, synced_receive: take synced_receive)
 }
 
 pub type DirJournalStart {
@@ -118,23 +128,39 @@ pub type DirJournalStart {
     header: Bytes
 }
 
-pub fn start_directory(tasks: Tasks, d: Dir, c: Clock, id: types.StoreKey, group_commits: u32, group_bytes: u32, cadence: JournalCadence, zero_extension: bool, take start: DirJournalStart) -> Result[DirJournalState, types.Failure] waits {
-    let DirJournalStart(lock: take lock, seq, uncovered, creation: take creation, segment: take segment, end_file: take end_file, header: take header) = take start
-    let channels = manifest.disk_allocation(scoped fn() -> Result[DirJournalChannels, types.Failure] {
+pub fn start_directory(tasks: Tasks, d: Dir, c: Clock, id: types.StoreKey, group_commits: u32,
+    group_bytes: u32, cadence: JournalCadence, zero_extension: bool, take start: DirJournalStart) ->
+    Result[DirJournalState, types.Failure] waits {
+    let DirJournalStart(lock: take lock, seq, uncovered, creation: take creation,
+        segment: take segment, end_file: take end_file, header: take header) = take start
+    let channels = manifest.disk_allocation(scoped fn() -> Result[DirJournalChannels,
+        types.Failure] {
         Ok(dir_journal_channels())
     })?
-    let DirJournalChannels(frames: take frames, queued: take queued, acks: take journal_acks, received: take journal_received, ready: take ready, waiting: take waiting, written_send: take written_send, written_receive: take written_receive, synced_send: take synced_send, synced_receive: take synced_receive) = take channels
-    let (returned, group) = manifest.disk_allocation(scoped fn() -> Result[(Sender[Bytes], GroupHead), types.Failure] {
+    let DirJournalChannels(frames: take frames, queued: take queued, acks: take journal_acks,
+        received: take journal_received, ready: take ready, waiting: take waiting,
+        written_send: take written_send, written_receive: take written_receive,
+        synced_send: take synced_send, synced_receive: take synced_receive) = take channels
+    let (returned, group) = manifest.disk_allocation(scoped fn() -> Result[(Sender[Bytes],
+        GroupHead), types.Failure] {
         let (released, recycled): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
         Ok((take released, group_head(group_commits, group_bytes, header, c, take recycled)))
     })?
-    let input = JournalWorker(store: id, seq: seq, segment: take segment, end_file: take end_file, returned: take returned, group_bytes: group_bytes, clock: c, cadence: cadence, zero_extension: zero_extension, receive: take queued, send: take journal_acks, ready: take ready, written: channel.sender(written_send), synced: take synced_send)
-    let writer = match task.try_spawn(tasks, bytes JOURNAL_WORKER_SLACK, take input, journal_worker) {
+    let input = JournalWorker(store: id, seq: seq, segment: take segment, end_file: take end_file,
+        returned: take returned, group_bytes: group_bytes, clock: c, cadence: cadence,
+        zero_extension: zero_extension, receive: take queued, send: take journal_acks,
+        ready: take ready, written: channel.sender(written_send), synced: take synced_send)
+    let writer = match task.try_spawn(tasks, bytes JOURNAL_WORKER_SLACK, take input,
+        journal_worker) {
         Ok(take running) => take running,
         Error((problem, _)) => return Error(Full(Allocation(problem))),
     }
     types.capacity(result.unwrap(channel.receive(waiting)))?
-    Ok(DirJournalState(lock: take lock, d: d, creation: take creation, file_seq: seq, file_end: 72, group: take group, head_managed: false, creations: 1, ticket_waits: 0, ticket_wait_ns: 0, journal: take frames, acks: take journal_received, accounting: queue_accounting(uncovered), written: take written_receive, written_send: take written_send, synced: Some(take synced_receive), writer: take writer))
+    Ok(DirJournalState(lock: take lock, d: d, creation: take creation, file_seq: seq, file_end: 72,
+        group: take group, head_managed: false, creations: 1, ticket_waits: 0, ticket_wait_ns: 0,
+        journal: take frames, acks: take journal_received, accounting: queue_accounting(uncovered),
+        written: take written_receive, written_send: take written_send, synced: Some(
+        take synced_receive), writer: take writer))
 }
 
 pub fn directory(state: DirJournalState) -> Dir {
@@ -162,7 +188,8 @@ pub fn dir_accounting(state: DirJournalState) -> View[QueueAccounting] in state 
     view state.accounting
 }
 
-pub fn edit_accounting[R](mut state: DirJournalState, edit: scoped fn(mut QueueAccounting) -> R) -> R {
+pub fn edit_accounting[R](mut state: DirJournalState, edit: scoped fn(mut QueueAccounting) -> R) ->
+    R {
     edit(mut state.accounting)
 }
 
@@ -170,12 +197,14 @@ pub fn manage_groups(mut state: DirJournalState) {
     state.head_managed = true
 }
 
-pub fn submit_group(state: DirJournalState, wait: bool, reason: GroupClose) -> Result[(), types.Failure] waits {
+pub fn submit_group(state: DirJournalState, wait: bool, reason: GroupClose) -> Result[(),
+    types.Failure] waits {
     seal_group(state.group, state.journal, wait, reason)
 }
 
 pub fn read_stats(state: DirJournalState) -> Result[JournalStats, types.Failure] waits {
-    let (reply, answer) = manifest.disk_allocation(scoped fn() -> Result[(Sender[JournalStats], Receiver[JournalStats]), types.Failure] {
+    let (reply, answer) = manifest.disk_allocation(scoped fn() -> Result[(Sender[JournalStats],
+        Receiver[JournalStats]), types.Failure] {
         Ok(channel.new(1))
     })?
     if let Error(_) = channel.send(state.journal, ReadStats(take reply)) {
@@ -204,7 +233,8 @@ pub fn draft_group(state: DirJournalState) -> View[GroupHead] in state {
     view state.group
 }
 
-pub fn queue_frame(state: DirJournalState, take frame: format.DraftFrame, number: u64) -> Result[(), types.Failure] waits {
+pub fn queue_frame(state: DirJournalState, take frame: format.DraftFrame, number: u64) -> Result[(),
+    types.Failure] waits {
     let size = format.frame_length(frame)
     match take frame {
         InGroup(n) => publish_frame(state.group, state.journal, n, number)?,
@@ -223,7 +253,8 @@ pub fn dir_sender(state: DirJournalState) -> View[Sender[DirJournalMsg]] in stat
     view state.journal
 }
 
-pub fn replace_sender(mut state: DirJournalState, take sender: Sender[DirJournalMsg]) -> Sender[DirJournalMsg] {
+pub fn replace_sender(mut state: DirJournalState, take sender: Sender[DirJournalMsg]) -> Sender[
+    DirJournalMsg] {
     replace(mut state.journal, take sender)
 }
 
@@ -243,8 +274,10 @@ pub fn dir_sync_notices(mut state: DirJournalState) -> Option[Receiver[()]] {
     replace(mut state.synced, None)
 }
 
-pub fn rotate(mut state: DirJournalState, c: Clock, id: types.StoreKey, seq: u64, previous: u64) -> Result[bool, types.Failure] waits {
-    let (take segment, take end_file, take header) = disk_new_segment(state.d, c, id, seq, previous, mut state.creation)?
+pub fn rotate(mut state: DirJournalState, c: Clock, id: types.StoreKey, seq: u64, previous: u64) ->
+    Result[bool, types.Failure] waits {
+    let (take segment, take end_file, take header) = disk_new_segment(state.d, c, id, seq, previous,
+        mut state.creation)?
     state.creations += 1u64
     submit_group(state, true, Boundary)?
     reset_header(state.group, take header)
@@ -254,8 +287,11 @@ pub fn rotate(mut state: DirJournalState, c: Clock, id: types.StoreKey, seq: u64
     })
 }
 
-pub fn close_directory(take state: DirJournalState, take prior: Option[types.Failure]) -> Result[(), types.Failure] waits {
-    let DirJournalState(lock: take lock, journal: take frames, acks: take acknowledgements, accounting: take accounting, writer: take writer, written: take notices, written_send: take notice_to, ..) = take state
+pub fn close_directory(take state: DirJournalState, take prior: Option[types.Failure]) -> Result[(),
+    types.Failure] waits {
+    let DirJournalState(lock: take lock, journal: take frames, acks: take acknowledgements,
+        accounting: take accounting, writer: take writer, written: take notices,
+        written_send: take notice_to, ..) = take state
     let _ = take frames
     let mut failure = take prior
     let mut poison = accounting.poison

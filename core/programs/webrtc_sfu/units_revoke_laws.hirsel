@@ -20,7 +20,8 @@ const BPROBE: u64 = 3
 type Held: key = Publishing | Subscribing
 
 fn revoke_limits() -> router.RoomLimits {
-    router.RoomLimits(participants: 6, ids: 6, publications: 8, down_tracks: 8, audio_forward: 0, pause_delay_ms: 5000, pause: false)
+    router.RoomLimits(participants: 6, ids: 6, publications: 8, down_tracks: 8, audio_forward: 0,
+        pause_delay_ms: 5000, pause: false)
 }
 
 fn admitted(r: (u64, Result[router.Answer, router.RouterError]), take what: String) -> u64 {
@@ -116,7 +117,8 @@ fn pass(h: Hall) waits {
 /// `ufrag` is empty, else a check of `ufrag` at transaction `txn`, `txn + 1`, ...),
 /// again two ticks on until unit 1 has counted it. It answers how many it sent; each
 /// one that arrives is counted exactly once.
-fn dropped_as_unknown(mut h: Hall, arm: Arm, held: Held, i: u64, ufrag: Bytes, txn: u64) -> u64 waits {
+fn dropped_as_unknown(mut h: Hall, arm: Arm, held: Held, i: u64, ufrag: Bytes, txn: u64) ->
+    u64 waits {
     for k in 0u64 .. CHECKS {
         let before = unit_router(h, 1).unknown
         if list.len(ufrag) == 0 {
@@ -128,13 +130,15 @@ fn dropped_as_unknown(mut h: Hall, arm: Arm, held: Held, i: u64, ufrag: Bytes, t
         tick(mut h)
         let counted = unit_router(h, 1).unknown - before
         if counted > 1 {
-            fail(say(arm, held, "one datagram from a revoked or refused credential was counted unknown twice"))
+            fail(say(arm, held,
+                "one datagram from a revoked or refused credential was counted unknown twice"))
         }
         if counted == 1 {
             return k + 1
         }
     }
-    fail(say(arm, held, "harness: a datagram from a revoked or refused credential never reached unit 1"))
+    fail(say(arm, held,
+        "harness: a datagram from a revoked or refused credential never reached unit 1"))
 }
 
 fn revoke_run(net: Net, clock: Clock, held: Held, arm: Arm) waits {
@@ -144,30 +148,42 @@ fn revoke_run(net: Net, clock: Clock, held: Held, arm: Arm) waits {
     let x: peer.Gen = Gen(id: 1, epoch: 1)
     let two = unit_offer(2, b"96", b"97", b"1", b"3")
     let one_recv = unit_offer(1, b"96", b"97", b"1", b"3")
-    let _ = admitted(join_unit(mut h, 1, 7410, two, x, addr_of(1), b"ufragx1", MARK_X), "X was not admitted")
-    let _ = admitted(join_unit(mut h, 2, 7420, one_recv, gen_of(2), addr_of(2), b"ufragy1", MARK_Y), "Y was not admitted")
-    let _ = admitted(join_unit(mut h, 1, 7430, two, gen_of(3), addr_of(3), b"ufragz1", MARK_Z), "Z was not admitted")
+    let _ = admitted(join_unit(mut h, 1, 7410, two, x, addr_of(1), b"ufragx1", MARK_X),
+        "X was not admitted")
+    let _ = admitted(join_unit(mut h, 2, 7420, one_recv, gen_of(2), addr_of(2), b"ufragy1", MARK_Y),
+        "Y was not admitted")
+    let _ = admitted(join_unit(mut h, 1, 7430, two, gen_of(3), addr_of(3), b"ufragz1", MARK_Z),
+        "Z was not admitted")
     // The probe: a browser end at an address no session has, never admitted.
     {
         let who = peer.Participant(gen: gen_of(9), room: room)
-        let Rig(p: take p, c: _, cs: take cs, out: _) = established_as(7490, one_recv, who, addr_of(9), 64, b"ufragp9")
+        let Rig(p: take p, c: _, cs: take cs, out: _) = established_as(7490, one_recv, who, addr_of(
+            9), 64, b"ufragp9")
         drop(take p)
         let (take sock, _) = result.unwrap(host.udp_bind(h.net, addr_of(9), SOCK))
-        list.push(mut h.peers, Peer(c: Client(who: gen_of(9), at: addr_of(9), cs: take cs), sock: take sock, home: U1, ssrc: 0x51000009, seq: 9000, mark: 0))
+        list.push(mut h.peers, Peer(c: Client(who: gen_of(9), at: addr_of(9), cs: take cs),
+            sock: take sock, home: U1, ssrc: 0x51000009, seq: 9000, mark: 0))
     }
-    let pa = shaped(call(mut h, Publish(room: room, who: x, section: 0, id: PublicationId(0), shape: None)))
-    let py = shaped(call(mut h, Publish(room: room, who: gen_of(2), section: 0, id: PublicationId(0), shape: None)))
-    let pz = shaped(call(mut h, Publish(room: room, who: gen_of(3), section: 0, id: PublicationId(0), shape: None)))
+    let pa = shaped(call(mut h, Publish(room: room, who: x, section: 0, id: PublicationId(0),
+        shape: None)))
+    let py = shaped(call(mut h, Publish(room: room, who: gen_of(2), section: 0, id: PublicationId(
+        0), shape: None)))
+    let pz = shaped(call(mut h, Publish(room: room, who: gen_of(3), section: 0, id: PublicationId(
+        0), shape: None)))
     let base: router.Target = Layer(encoding: 0, spatial: 0, temporal: 0)
     // X subscribes to Y's and Z's publications; Y to X's; Z to X's and Y's.
-    for (who, p, section) in[(x, py, 1u8), (x, pz, 2u8), (gen_of(2), pa, 1u8), (gen_of(3), pa, 1u8), (gen_of(3), py, 2u8)] {
-        let _ = ok_or_say(call(mut h, Subscribe(room: room, who: who, p: p, section: section, target: base)), "subscribe")
+    for (who, p, section) in[(x, py, 1u8), (x, pz, 2u8), (gen_of(2), pa, 1u8), (gen_of(3), pa, 1u8),
+        (gen_of(3), py, 2u8)] {
+        let _ = ok_or_say(call(mut h, Subscribe(room: room, who: who, p: p, section: section,
+            target: base)), "subscribe")
     }
     let (x_py, _) = option.unwrap(router.track_ssrcs(units.router_of(h.w.u1), room, x, py))
     let (x_pz, _) = option.unwrap(router.track_ssrcs(units.router_of(h.w.u1), room, x, pz))
-    let (y_pa, y_repair) = option.unwrap(router.track_ssrcs(units.router_of(h.w.u2), room, gen_of(2), pa))
+    let (y_pa, y_repair) = option.unwrap(router.track_ssrcs(units.router_of(h.w.u2), room, gen_of(
+        2), pa))
     let y_pa_rtx = option.unwrap(y_repair)
-    let (z_pa, z_repair) = option.unwrap(router.track_ssrcs(units.router_of(h.w.u1), room, gen_of(3), pa))
+    let (z_pa, z_repair) = option.unwrap(router.track_ssrcs(units.router_of(h.w.u1), room, gen_of(
+        3), pa))
     let z_pa_rtx = option.unwrap(z_repair)
     let (z_py, _) = option.unwrap(router.track_ssrcs(units.router_of(h.w.u1), room, gen_of(3), py))
     let y_start = h.peers[BY].seq
@@ -177,7 +193,9 @@ fn revoke_run(net: Net, clock: Clock, held: Held, arm: Arm) waits {
     // ufrag answered while X is in.
     talk(mut h, 20, true)
     let mut rounds = 0u64
-    while marked_to(h, addr_of(2), y_pa, MARK_X) == 0 || marked_to(h, addr_of(3), z_pa, MARK_X) == 0 || marked_to(h, addr_of(1), x_py, MARK_Y) == 0 || marked_to(h, addr_of(1), x_pz, MARK_Z) == 0 || marked_to(h, addr_of(3), z_py, MARK_Y) == 0 {
+    while marked_to(h, addr_of(2), y_pa, MARK_X) == 0 || marked_to(h, addr_of(3), z_pa, MARK_X) ==
+        0 || marked_to(h, addr_of(1), x_py, MARK_Y) == 0 || marked_to(h, addr_of(1), x_pz,
+        MARK_Z) == 0 || marked_to(h, addr_of(3), z_py, MARK_Y) == 0 {
         if rounds == CHECKS {
             fail(say(arm, held, "media did not reach every subscriber before the revoke"))
         }
@@ -322,7 +340,8 @@ fn revoke_run(net: Net, clock: Clock, held: Held, arm: Arm) waits {
         if s.to == addr_of(1) || s.to == addr_of(9) {
             fail(say(arm, held, "a datagram went to the revoked session or answered its old ufrag"))
         }
-        if s.kind == KIND_RTP && (s.mark == MARK_X || s.ssrc == y_pa || s.ssrc == y_pa_rtx || s.ssrc == z_pa || s.ssrc == z_pa_rtx) {
+        if s.kind == KIND_RTP && (s.mark == MARK_X || s.ssrc == y_pa || s.ssrc == y_pa_rtx ||
+            s.ssrc == z_pa || s.ssrc == z_pa_rtx) {
             fail(say(arm, held, "a packet of the revoked participant's publication went out"))
         }
         if s.kind == KIND_SHUT {
@@ -351,7 +370,8 @@ fn revoke_run(net: Net, clock: Clock, held: Held, arm: Arm) waits {
     let mut after_revoke = 0u64
     for k in 0u64 .. sent {
         if got[k] > 1 || (arm.loss == 0 && got[k] != 1) {
-            fail(say(arm, held, "an unrelated participant's media stopped or doubled across the revoke"))
+            fail(say(arm, held,
+                "an unrelated participant's media stopped or doubled across the revoke"))
         }
         if got[k] == 1 {
             distinct += 1
@@ -361,7 +381,8 @@ fn revoke_run(net: Net, clock: Clock, held: Held, arm: Arm) waits {
         }
     }
     if distinct != units.counts(h.w.u1).media - y_in || after_revoke == 0 {
-        fail(say(arm, held, "an unrelated participant's media that reached its unit did not reach Z once"))
+        fail(say(arm, held,
+            "an unrelated participant's media that reached its unit did not reach Z once"))
     }
     if int.wrapping_sub(h.peers[BY].seq, y_after) != 10 || after_at == list.len(h.seen) {
         fail(say(arm, held, "the 200 ms after the revoke carried no input"))
@@ -381,7 +402,8 @@ fn revoke_run(net: Net, clock: Clock, held: Held, arm: Arm) waits {
     // One epoch higher succeeds, with new credentials: its ufrag is answered, X's old
     // one is not.
     let x2: peer.Gen = Gen(id: 1, epoch: 2)
-    let i2 = admitted(join_unit(mut h, 1, 7460, two, x2, addr_of(11), b"ufragx2", MARK_X), "a join one epoch above the fence was refused")
+    let i2 = admitted(join_unit(mut h, 1, 7460, two, x2, addr_of(11), b"ufragx2", MARK_X),
+        "a join one epoch above the fence was refused")
     let at2 = list.len(h.seen)
     let (_, x2_in) = check_until_answered(mut h, i2, b"ufragx2", 500)
     if !x2_in {
@@ -405,7 +427,8 @@ fn revoke_run(net: Net, clock: Clock, held: Held, arm: Arm) waits {
     // Churn ids 4 to 6 through the room; the room has then reserved all six.
     for id in 4u64 .. 7u64 {
         let n: u32 = int.narrow(id)
-        let _ = admitted(join_unit(mut h, 2, 7500 + id, one_recv, gen_of(id), addr_of(n), b"ufragc4", 0), "a churned id was not admitted")
+        let _ = admitted(join_unit(mut h, 2, 7500 + id, one_recv, gen_of(id), addr_of(n),
+            b"ufragc4", 0), "a churned id was not admitted")
         let _ = result.unwrap(call(mut h, Leave(room: room, who: gen_of(id))))
     }
     let (_, unseen) = join_unit(mut h, 2, 7510, one_recv, gen_of(7), addr_of(7), b"ufragc7", 0)

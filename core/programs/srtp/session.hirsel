@@ -1,6 +1,7 @@
 pub type Discard: key = Malformed | Replayed | TooOld | Tampered
 
-pub type SrtpError = Discarded(Discard) | Reused | Exhausted | Streams | Retired | Short | Direction | Schedule(schedule.ScheduleError) | Capacity(Capacity)
+pub type SrtpError = Discarded(Discard) | Reused | Exhausted | Streams | Retired | Short | Direction
+    | Schedule(schedule.ScheduleError) | Capacity(Capacity)
 
 pub type Limits {
     send_streams: u32,
@@ -63,7 +64,8 @@ fn schedule_error(e: schedule.ScheduleError) -> SrtpError {
     }
 }
 
-fn space_matches(s: schedule.Schedule, space: packet.Space, cipher: schedule.PacketCipher, send: bool, receive: bool) -> Result[(), SrtpError] {
+fn space_matches(s: schedule.Schedule, space: packet.Space, cipher: schedule.PacketCipher,
+    send: bool, receive: bool) -> Result[(), SrtpError] {
     let info = schedule.inspect(s, space) ?=> |take e| schedule_error(e)
     if info.cipher != cipher || info.send != send || info.receive != receive {
         return Error(Direction)
@@ -71,7 +73,8 @@ fn space_matches(s: schedule.Schedule, space: packet.Space, cipher: schedule.Pac
     Ok(())
 }
 
-fn check_schedule(s: schedule.Schedule, p: schedule.SrtpProfile, send: bool, receive: bool) -> Result[(), SrtpError] {
+fn check_schedule(s: schedule.Schedule, p: schedule.SrtpProfile, send: bool, receive: bool) ->
+    Result[(), SrtpError] {
     let cipher: schedule.PacketCipher = match p {
         Aes128CmHmacSha1_80 => Aes128CmHmacSha1_80,
         AeadAes128Gcm => Aes128Gcm,
@@ -81,22 +84,27 @@ fn check_schedule(s: schedule.Schedule, p: schedule.SrtpProfile, send: bool, rec
     space_matches(s, Rtcp, cipher, send, receive)
 }
 
-fn new_session(take send: schedule.Schedule, take rtp: packet.Opener, take rtcp: packet.Opener, p: schedule.SrtpProfile, limits: Limits) -> Result[Session, SrtpError] {
+fn new_session(take send: schedule.Schedule, take rtp: packet.Opener, take rtcp: packet.Opener,
+    p: schedule.SrtpProfile, limits: Limits) -> Result[Session, SrtpError] {
     let mut extra: Bytes = list.new()
     list.try_reserve(mut extra, 12) ?=> |c| Capacity(c)
     list.fill(mut extra, 12, 0)
     let tag = tag_room(p)
-    Ok(Session(send: take send, rtp: take rtp, rtcp: take rtcp, cm: tag == 10, tag, limits, senders: map.new(), send_count: 0, receivers: map.new(), ended: map.new(), extra: take extra))
+    Ok(Session(send: take send, rtp: take rtp, rtcp: take rtcp, cm: tag == 10, tag, limits,
+        senders: map.new(), send_count: 0, receivers: map.new(), ended: map.new(),
+        extra: take extra))
 }
 
-pub fn session(take s: schedule.Schedule, p: schedule.SrtpProfile, l: Limits) -> Result[Session, SrtpError] {
+pub fn session(take s: schedule.Schedule, p: schedule.SrtpProfile, l: Limits) -> Result[Session,
+    SrtpError] {
     check_schedule(s, p, true, true)?
     let rtp = schedule.opener(s, Rtp) ?=> |take e| schedule_error(e)
     let rtcp = schedule.opener(s, Rtcp) ?=> |take e| schedule_error(e)
     new_session(take s, take rtp, take rtcp, p, l)
 }
 
-pub fn session_pair(take send: schedule.Schedule, take receive: schedule.Schedule, p: schedule.SrtpProfile, l: Limits) -> Result[Session, SrtpError] {
+pub fn session_pair(take send: schedule.Schedule, take receive: schedule.Schedule,
+    p: schedule.SrtpProfile, l: Limits) -> Result[Session, SrtpError] {
     check_schedule(send, p, true, false)?
     check_schedule(receive, p, false, true)?
     let rtp = schedule.opener(receive, Rtp) ?=> |take e| schedule_error(e)
@@ -110,7 +118,8 @@ fn start_send(mut s: Session, ssrc: u32, rtp: Option[u64], rtcp: u64) -> Result[
     }
     map.try_reserve(mut s.senders, 1) ?=> |c| Capacity(c)
     map.insert(mut s.senders, ssrc, None)
-    let issued = schedule.sealer_pair(mut s.send, Rtp, Rtcp, int.widen(ssrc), index_or(rtp, 0), rtcp)
+    let issued = schedule.sealer_pair(mut s.send, Rtp, Rtcp, int.widen(ssrc), index_or(rtp, 0),
+        rtcp)
     let (take rtp_key, take rtcp_key) = match take issued {
         Ok(take pair) => take pair,
         Error(e) => {
@@ -118,13 +127,15 @@ fn start_send(mut s: Session, ssrc: u32, rtp: Option[u64], rtcp: u64) -> Result[
             return Error(schedule_error(e))
         },
     }
-    let stream = SendStream(rtp: take rtp_key, rtcp: take rtcp_key, reference: rtp, sent_rtp: false, next_rtcp: rtcp)
+    let stream = SendStream(rtp: take rtp_key, rtcp: take rtcp_key, reference: rtp, sent_rtp: false,
+        next_rtcp: rtcp)
     map.insert(mut s.senders, ssrc, Some(take stream))
     s.send_count += 1
     Ok(())
 }
 
-pub fn send_from(mut s: Session, ssrc: u32, roc: u32, seq: u16, srtcp: u32) -> Result[(), SrtpError] {
+pub fn send_from(mut s: Session, ssrc: u32, roc: u32, seq: u16, srtcp: u32) -> Result[(),
+    SrtpError] {
     if let Some(_) = map.get(s.senders, ssrc) {
         return Error(Retired)
     }
@@ -164,7 +175,8 @@ fn ensure_sender(mut s: Session, ssrc: u32, rtp: Option[u64]) -> Result[(), Srtp
     start_send(mut s, ssrc, rtp, 0)
 }
 
-pub fn receive_from(mut s: Session, ssrc: u32, roc: u32, seq: u16, srtcp: u32) -> Result[(), SrtpError] {
+pub fn receive_from(mut s: Session, ssrc: u32, roc: u32, seq: u16, srtcp: u32) -> Result[(),
+    SrtpError] {
     if let Some(_) = map.get(s.receivers, ssrc) {
         return Error(Retired)
     }
@@ -176,7 +188,8 @@ pub fn receive_from(mut s: Session, ssrc: u32, roc: u32, seq: u16, srtcp: u32) -
         return Error(Exhausted)
     }
     let rtp = start_index(roc, seq)
-    insert_receiver(mut s, ssrc, ReceiveStream(rtp: window(start_floor(Some(rtp))), rtcp: window(start_floor(Some(rtcp)))))
+    insert_receiver(mut s, ssrc, ReceiveStream(rtp: window(start_floor(Some(rtp))), rtcp: window(
+        start_floor(Some(rtcp)))))
 }
 
 pub fn end_receive(mut s: Session, ssrc: u32) -> Result[(), SrtpError] {
@@ -232,7 +245,8 @@ fn reserve_receiver(mut s: Session, live: bool) -> Result[(), SrtpError] {
 }
 
 /// After `reserve_receiver`: a new stream's insert has its room.
-fn commit_receive(mut s: Session, ssrc: u32, live: bool, take stream: ReceiveStream) -> Result[(), SrtpError] {
+fn commit_receive(mut s: Session, ssrc: u32, live: bool, take stream: ReceiveStream) -> Result[(),
+    SrtpError] {
     if !live && map.len(s.receivers) >= int.widen(s.limits.receive_streams) {
         return Error(Streams)
     }

@@ -1,144 +1,316 @@
-fn read_sequence(d:Dir)->bool waits {
-    let mut f=result.unwrap(host.open(d,"f",Read))
-    let mut b:Bytes=list.with_capacity(8)
-    list.push(mut b,b'P')
-    match host.read(mut f,mut b) {Error(Other(5))=>{},_=>return false}
-    if list.len(b)!=1 || b[0]!=b'P' {return false}
-    if result.unwrap(host.read(mut f,mut b))!=2 || list.len(b)!=3 || b[1]!=b'a' || b[2]!=b'b' {return false}
-    match host.read(mut f,mut b) {Error(NotFound)=>{},_=>return false}
-    if list.len(b)!=3 {return false}
-    if result.unwrap(host.read(mut f,mut b))!=1 || list.len(b)!=4 || b[3]!=b'c' {return false}
-    result.unwrap(host.read(mut f,mut b))==0 && list.len(b)==4
+fn read_sequence(d: Dir) -> bool waits {
+    let mut f = result.unwrap(host.open(d, "f", Read))
+    let mut b: Bytes = list.with_capacity(8)
+    list.push(mut b, b'P')
+    match host.read(mut f, mut b) {
+        Error(Other(5)) => {},
+        _ => return false
+    }
+    if list.len(b) != 1 || b[0] != b'P' {
+        return false
+    }
+    if result.unwrap(host.read(mut f, mut b)) != 2 || list.len(b) != 3 || b[1] != b'a' || b[2] !=
+        b'b' {
+        return false
+    }
+    match host.read(mut f, mut b) {
+        Error(NotFound) => {},
+        _ => return false
+    }
+    if list.len(b) != 3 {
+        return false
+    }
+    if result.unwrap(host.read(mut f, mut b)) != 1 || list.len(b) != 4 || b[3] != b'c' {
+        return false
+    }
+    result.unwrap(host.read(mut f, mut b)) == 0 && list.len(b) == 4
 }
-fn errors(d:Dir)->bool waits {
-    match host.open(d,"f",Read) {Error(NotFound)=>{},_=>return false}
-    match host.open(d,"f",Read) {Error(Denied)=>{},_=>return false}
-    match host.open(d,"f",Read) {Error(Exists)=>{},_=>return false}
-    match host.open(d,"f",Read) {Error(Closed)=>{},_=>return false}
-    match host.open(d,"f",Read) {Error(Other(1234))=>{},_=>return false}
-    let f=result.unwrap(host.open(d,"f",Read))
+
+fn errors(d: Dir) -> bool waits {
+    match host.open(d, "f", Read) {
+        Error(NotFound) => {},
+        _ => return false
+    }
+    match host.open(d, "f", Read) {
+        Error(Denied) => {},
+        _ => return false
+    }
+    match host.open(d, "f", Read) {
+        Error(Exists) => {},
+        _ => return false
+    }
+    match host.open(d, "f", Read) {
+        Error(Closed) => {},
+        _ => return false
+    }
+    match host.open(d, "f", Read) {
+        Error(Other(1234)) => {},
+        _ => return false
+    }
+    let f = result.unwrap(host.open(d, "f", Read))
     result.unwrap(host.close(take f))
     true
 }
-fn append_sequence(d:Dir,n:u64)->bool waits {
-    let mut f=result.unwrap(host.open(d,"f",Append))
-    let b=string.as_bytes("xyz")
-    match host.write(mut f,b) {Error(e)=>{if e.written!=n{return false};match e.error {Other(5)=>{},_=>return false}},_=>return false}
-    result.unwrap(host.write(mut f,list.slice(b,n,3)))
-    match host.write(mut f,string.as_bytes("!")) {Error(e)=>{if e.written!=0{return false};match e.error {Denied=>{},_=>return false}},_=>return false}
-    result.unwrap(host.write(mut f,string.as_bytes("!")))
+
+fn append_sequence(d: Dir, n: u64) -> bool waits {
+    let mut f = result.unwrap(host.open(d, "f", Append))
+    let b = string.as_bytes("xyz")
+    match host.write(mut f, b) {
+        Error(e) => {
+            if e.written != n {
+                return false
+            };
+            match e.error {
+                Other(5) => {},
+                _ => return false
+            }
+        },
+        _ => return false
+    }
+    result.unwrap(host.write(mut f, list.slice(b, n, 3)))
+    match host.write(mut f, string.as_bytes("!")) {
+        Error(e) => {
+            if e.written != 0 {
+                return false
+            };
+            match e.error {
+                Denied => {},
+                _ => return false
+            }
+        },
+        _ => return false
+    }
+    result.unwrap(host.write(mut f, string.as_bytes("!")))
     result.unwrap(host.close(take f))
-    let mut reader=result.unwrap(host.open(d,"f",Read))
-    let mut got:Bytes=list.with_capacity(8)
-    if result.unwrap(host.read(mut reader,mut got))!=7 {return false}
-    got[0]==b'o' && got[1]==b'l' && got[2]==b'd' && got[3]==b'x' && got[4]==b'y' && got[5]==b'z' && got[6]==b'!'
+    let mut reader = result.unwrap(host.open(d, "f", Read))
+    let mut got: Bytes = list.with_capacity(8)
+    if result.unwrap(host.read(mut reader, mut got)) != 7 {
+        return false
+    }
+    got[0] == b'o' && got[1] == b'l' && got[2] == b'd' && got[3] == b'x' && got[4] == b'y' &&
+        got[5] == b'z' && got[6] == b'!'
 }
-fn sync_sequence(d:Dir)->bool waits {
-    let mut f=result.unwrap(host.open(d,"sync-a",Write))
-    result.unwrap(host.write(mut f,string.as_bytes("durable")))
+
+fn sync_sequence(d: Dir) -> bool waits {
+    let mut f = result.unwrap(host.open(d, "sync-a", Write))
+    result.unwrap(host.write(mut f, string.as_bytes("durable")))
     match host.sync(mut f) {
-        Error(Other(5)) => { result.unwrap(host.close(take f)); true }
+        Error(Other(5)) => {
+            result.unwrap(host.close(take f));
+            true
+        }
         Ok(()) => {
             result.unwrap(host.close(take f))
-            result.unwrap(host.rename(d,"sync-a","sync-b"))
+            result.unwrap(host.rename(d, "sync-a", "sync-b"))
             result.unwrap(host.sync_dir(d))
-            let mut r=result.unwrap(host.open(d,"sync-b",Read))
-            let mut b:Bytes=list.with_capacity(16)
-            result.unwrap(host.read(mut r,mut b))==7 && list.len(b)==7
+            let mut r = result.unwrap(host.open(d, "sync-b", Read))
+            let mut b: Bytes = list.with_capacity(16)
+            result.unwrap(host.read(mut r, mut b)) == 7 && list.len(b) == 7
         }
         _ => false
     }
 }
-fn crash_read(d:Dir)->bool waits {
-    match host.open(d,"b",Read) {
+
+fn crash_read(d: Dir) -> bool waits {
+    match host.open(d, "b", Read) {
         Error(NotFound) => true,
         Ok(take h) => {
-            let mut f=take h
-            let mut b:Bytes=list.with_capacity(2)
-            let ok=result.unwrap(host.read(mut f,mut b))==1 && b[0]==b'x'
+            let mut f = take h
+            let mut b: Bytes = list.with_capacity(2)
+            let ok = result.unwrap(host.read(mut f, mut b)) == 1 && b[0] == b'x'
             result.unwrap(host.close(take f))
             ok
         }
         _ => false
     }
 }
-fn crash_write(d:Dir)->bool waits {
-    let mut f=result.unwrap(host.open(d,"a",Write))
-    result.unwrap(host.write(mut f,string.as_bytes("x")))
+
+fn crash_write(d: Dir) -> bool waits {
+    let mut f = result.unwrap(host.open(d, "a", Write))
+    result.unwrap(host.write(mut f, string.as_bytes("x")))
     result.unwrap(host.sync(mut f))
     result.unwrap(host.close(take f))
-    result.unwrap(host.rename(d,"a","b"))
+    result.unwrap(host.rename(d, "a", "b"))
     result.unwrap(host.sync_dir(d))
     true
 }
-fn close_sender(take tx:Sender[u64])->bool { true }
-fn try_receive_sequence()->bool waits {
-    let (tx,rx):(Sender[u64],Receiver[u64])=channel.new(2)
-    match channel.try_receive(rx) { Error(Empty)=>{}, _=>return false }
-    result.unwrap(channel.send(tx,7))
-    match channel.try_receive(rx) { Ok(v)=>if v!=7{return false}, _=>return false }
-    result.unwrap(channel.send(tx,8))
-    if result.unwrap(channel.receive(rx))!=8 {return false}
-    match channel.try_receive(rx) { Error(Empty)=>{}, _=>return false }
-    if !close_sender(take tx) {return false}
-    match channel.try_receive(rx) { Error(Closed)=>true, _=>false }
+
+fn close_sender(take tx: Sender[u64]) -> bool {
+    true
 }
-fn random_sequence(r:Random)->bool {
-    let mut b:Bytes=list.with_capacity(4)
-    host.random(r,mut b)
-    list.len(b)==4 && b[0]==b'\xa0' && b[1]==b'\xa1' && b[2]==b'\xa2' && b[3]==b'\xa3'
+
+fn try_receive_sequence() -> bool waits {
+    let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(2)
+    match channel.try_receive(rx) {
+        Error(Empty) => {},
+        _ => return false
+    }
+    result.unwrap(channel.send(tx, 7))
+    match channel.try_receive(rx) {
+        Ok(v) => if v != 7 {
+            return false
+        },
+        _ => return false
+    }
+    result.unwrap(channel.send(tx, 8))
+    if result.unwrap(channel.receive(rx)) != 8 {
+        return false
+    }
+    match channel.try_receive(rx) {
+        Error(Empty) => {},
+        _ => return false
+    }
+    if !close_sender(take tx) {
+        return false
+    }
+    match channel.try_receive(rx) {
+        Error(Closed) => true,
+        _ => false
+    }
 }
-type IssueInput:send { f:HostFile, tx:Sender[u64], write:bool }
-fn issued(take input:IssueInput)->u64 waits {
-    let mut x=take input
-    let value=if x.write {
-        match host.write(mut x.f,string.as_bytes("xyz")) {Error(e)=>{match e.error {Other(5)=>{},_=>return 0};e.written},_=>return 0}
+
+fn random_sequence(r: Random) -> bool {
+    let mut b: Bytes = list.with_capacity(4)
+    host.random(r, mut b)
+    list.len(b) == 4 && b[0] == b'\xa0' && b[1] == b'\xa1' && b[2] == b'\xa2' && b[3] == b'\xa3'
+}
+
+type IssueInput: send {
+    f: HostFile,
+    tx: Sender[u64],
+    write: bool
+}
+
+fn issued(take input: IssueInput) -> u64 waits {
+    let mut x = take input
+    let value = if x.write {
+        match host.write(mut x.f, string.as_bytes("xyz")) {
+            Error(e) => {
+                match e.error {
+                    Other(5) => {},
+                    _ => return 0
+                };
+                e.written
+            },
+            _ => return 0
+        }
     } else {
-        let mut b:Bytes=list.with_capacity(1)
-        let n=result.unwrap(host.read(mut x.f,mut b))
-        if list.len(b)!=1 || b[0]!=b'A' {return 0}
+        let mut b: Bytes = list.with_capacity(1)
+        let n = result.unwrap(host.read(mut x.f, mut b))
+        if list.len(b) != 1 || b[0] != b'A' {
+            return 0
+        }
         n
     }
-    result.unwrap(channel.try_send(x.tx,value))
+    result.unwrap(channel.try_send(x.tx, value))
     task.check_cancel()
     99
 }
-fn cancelled_at_provider(d:Dir,tasks:Tasks,before:bool,writing:bool)->bool waits {
-    let mode=if writing {Append} else {Read}
-    let f=result.unwrap(host.open(d,"f",mode))
-    let (tx,rx):(Sender[u64],Receiver[u64])=channel.new(1)
-    let mut h=task.spawn(tasks,bytes 1024,IssueInput(f:take f,tx:take tx,write:writing),issued)
-    if before {task.cancel(mut h)}
-    match task.join(take h) {Error(Cancelled(take causes))=>{let _=take causes},_=>return false}
-    if before {match channel.receive(rx) {Error(Closed(()))=>true,_=>false}}
-    else {result.unwrap(channel.receive(rx))==1}
+
+fn cancelled_at_provider(d: Dir, tasks: Tasks, before: bool, writing: bool) -> bool waits {
+    let mode = if writing {
+        Append
+    } else {
+        Read
+    }
+    let f = result.unwrap(host.open(d, "f", mode))
+    let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let mut h = task.spawn(tasks, bytes 1024, IssueInput(f: take f, tx: take tx, write: writing),
+        issued)
+    if before {
+        task.cancel(mut h)
+    }
+    match task.join(take h) {
+        Error(Cancelled(take causes)) => {
+            let _ = take causes
+        },
+        _ => return false
+    }
+    if before {
+        match channel.receive(rx) {
+            Error(Closed(())) => true,
+            _ => false
+        }
+    } else {
+        result.unwrap(channel.receive(rx)) == 1
+    }
 }
-type WaitInput:send { ready:Sender[u64], data_tx:Sender[u64], data_rx:Receiver[u64], sending:bool }
-fn blocked(take input:WaitInput)->u64 waits {
-    let x=take input
-    result.unwrap(channel.try_send(x.ready,1))
-    if x.sending {result.unwrap(channel.send(x.data_tx,22))}
-    else {let _=result.unwrap(channel.receive(x.data_rx))}
+
+type WaitInput: send {
+    ready: Sender[u64],
+    data_tx: Sender[u64],
+    data_rx: Receiver[u64],
+    sending: bool
+}
+
+fn blocked(take input: WaitInput) -> u64 waits {
+    let x = take input
+    result.unwrap(channel.try_send(x.ready, 1))
+    if x.sending {
+        result.unwrap(channel.send(x.data_tx, 22))
+    } else {
+        let _ = result.unwrap(channel.receive(x.data_rx))
+    }
     99
 }
-fn cancel_blocked(tasks:Tasks,sending:bool)->bool waits {
-    let (ready_tx,ready_rx):(Sender[u64],Receiver[u64])=channel.new(1)
-    let (data_tx,data_rx):(Sender[u64],Receiver[u64])=channel.new(1)
-    if sending {result.unwrap(channel.try_send(data_tx,11))}
-    let parent_tx=channel.sender(data_tx)
-    let mut h=task.spawn(tasks,bytes 0,WaitInput(ready:take ready_tx,data_tx:take data_tx,data_rx:take data_rx,sending:sending),blocked)
-    if result.unwrap(channel.receive(ready_rx))!=1 {return false}
+
+fn cancel_blocked(tasks: Tasks, sending: bool) -> bool waits {
+    let (ready_tx, ready_rx): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let (data_tx, data_rx): (Sender[u64], Receiver[u64]) = channel.new(1)
+    if sending {
+        result.unwrap(channel.try_send(data_tx, 11))
+    }
+    let parent_tx = channel.sender(data_tx)
+    let mut h = task.spawn(tasks, bytes 0, WaitInput(ready: take ready_tx, data_tx: take data_tx,
+        data_rx: take data_rx, sending: sending), blocked)
+    if result.unwrap(channel.receive(ready_rx)) != 1 {
+        return false
+    }
     task.cancel(mut h)
-    match task.join(take h) {Error(Cancelled(take causes))=>{let _=take causes;true},_=>false}
+    match task.join(take h) {
+        Error(Cancelled(take causes)) => {
+            let _ = take causes;
+            true
+        },
+        _ => false
+    }
 }
-pub fn main(d:Dir,tasks:Tasks,a:Args,r:Random)->Result[(),Exit] {
-    let mode=option.unwrap(args.get(a,0))
-    let ok=if mode=="read" {read_sequence(d)} else if mode=="try-receive" {try_receive_sequence()} else if mode=="random" {random_sequence(r)} else if mode=="crash-read" {crash_read(d)} else if mode=="crash0" || mode=="crash1" || mode=="crash2" || mode=="crash3" || mode=="crash4" || mode=="crash5" {crash_write(d)} else if mode=="errors" {errors(d)}
-      else if mode=="append0" {append_sequence(d,0)} else if mode=="append1" {append_sequence(d,1)} else if mode=="append3" {append_sequence(d,3)}
-      else if mode=="sync" || mode=="sync-fail" {sync_sequence(d)}
-      else if mode=="before-read" {cancelled_at_provider(d,tasks,true,false)}
-      else if mode=="issue-read" || mode=="delivery-read" {cancelled_at_provider(d,tasks,false,false)}
-      else if mode=="issue-write" || mode=="delivery-write" {cancelled_at_provider(d,tasks,false,true)}
-      else {cancel_blocked(tasks,mode=="blocked-send")}
-    if ok {Ok(())} else {Error(Exit(status:1))}
+
+pub fn main(d: Dir, tasks: Tasks, a: Args, r: Random) -> Result[(), Exit] {
+    let mode = option.unwrap(args.get(a, 0))
+    let ok = if mode == "read" {
+        read_sequence(d)
+    } else if mode == "try-receive" {
+        try_receive_sequence()
+    } else if mode == "random" {
+        random_sequence(r)
+    } else if mode == "crash-read" {
+        crash_read(d)
+    } else if mode == "crash0" || mode == "crash1" || mode == "crash2" || mode == "crash3" ||
+        mode == "crash4" || mode == "crash5" {
+        crash_write(d)
+    } else if mode == "errors" {
+        errors(d)
+    } else if mode == "append0" {
+        append_sequence(d, 0)
+    } else if mode == "append1" {
+        append_sequence(d, 1)
+    } else if mode == "append3" {
+        append_sequence(d, 3)
+    } else if mode == "sync" || mode == "sync-fail" {
+        sync_sequence(d)
+    } else if mode == "before-read" {
+        cancelled_at_provider(d, tasks, true, false)
+    } else if mode == "issue-read" || mode == "delivery-read" {
+        cancelled_at_provider(d, tasks, false, false)
+    } else if mode == "issue-write" || mode == "delivery-write" {
+        cancelled_at_provider(d, tasks, false, true)
+    } else {
+        cancel_blocked(tasks, mode == "blocked-send")
+    }
+    if ok {
+        Ok(())
+    } else {
+        Error(Exit(status: 1))
+    }
 }

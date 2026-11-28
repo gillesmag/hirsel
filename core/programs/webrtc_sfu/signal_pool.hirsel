@@ -25,7 +25,8 @@ pub type RoomName: key = RoomName(Inline[u8, 32])
 
 /// The room name of `b`'s first 32 bytes, zero-padded.
 pub fn room_name(b: Bytes) -> RoomName {
-    let mut n: Inline[u8, 32] =[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let mut n: Inline[u8, 32] =[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0]
     let len = if list.len(b) < 32 {
         list.len(b)
     } else {
@@ -37,11 +38,21 @@ pub fn room_name(b: Bytes) -> RoomName {
     RoomName(n)
 }
 
-pub type PoolOrder[M]: send = Open(name: RoomName, dial: runner.room_client.Dial, limits: router.RoomLimits, embed: Embed[M]) | Close(name: RoomName) | AttachBridge(name: RoomName, max_frame_bytes: u64) | DetachBridge(name: RoomName) | AttachCascade(name: RoomName, home: bool, term: u64) | DetachCascade(name: RoomName)
+pub type PoolOrder[M]: send = Open(name: RoomName, dial: runner.room_client.Dial,
+    limits: router.RoomLimits, embed: Embed[M]) | Close(name: RoomName) | AttachBridge(
+    name: RoomName, max_frame_bytes: u64) | DetachBridge(name: RoomName) | AttachCascade(
+    name: RoomName, home: bool, term: u64) | DetachCascade(name: RoomName)
 
-pub type PoolReport: send = Opened(name: RoomName, room: peer.RoomId) | Refused(name: RoomName, why: PoolRefusal) | Occupied(name: RoomName, room: peer.RoomId) | Empty(name: RoomName, room: peer.RoomId, idle_ns: u64) | Closed(name: RoomName, room: peer.RoomId, why: CloseWhy) | BridgeAttached(name: RoomName, room: peer.RoomId) | BridgeDetached(name: RoomName, room: peer.RoomId) | BridgeRefused(name: RoomName, why: PoolRefusal) | CascadeAttached(name: RoomName, room: peer.RoomId) | CascadeDetached(name: RoomName, room: peer.RoomId) | CascadeRefused(name: RoomName, why: PoolRefusal)
+pub type PoolReport: send = Opened(name: RoomName, room: peer.RoomId) | Refused(name: RoomName,
+    why: PoolRefusal) | Occupied(name: RoomName, room: peer.RoomId) | Empty(name: RoomName,
+    room: peer.RoomId, idle_ns: u64) | Closed(name: RoomName, room: peer.RoomId, why: CloseWhy)
+    | BridgeAttached(name: RoomName, room: peer.RoomId) | BridgeDetached(name: RoomName,
+    room: peer.RoomId) | BridgeRefused(name: RoomName, why: PoolRefusal) | CascadeAttached(
+    name: RoomName, room: peer.RoomId) | CascadeDetached(name: RoomName, room: peer.RoomId)
+    | CascadeRefused(name: RoomName, why: PoolRefusal)
 
-pub type PoolRefusal: send = Rooms | Bytes(unit: u16, need: u64, free: u64) | Exists | Limits(router.RouterError)
+pub type PoolRefusal: send = Rooms | Bytes(unit: u16, need: u64, free: u64) | Exists | Limits(
+    router.RouterError)
 
 pub type CloseWhy: send = Asked | Fault(router.RouterError)
 
@@ -78,7 +89,8 @@ pub opaque type Rooms[M] {
 }
 
 pub fn rooms[M](most: u32, take l: Ledger) -> Rooms[M] {
-    Rooms(rooms: most, l: take l, served: list.new(), reports: list.new(), ended: list.new(), relaying: None, unix_s: 0, empty_idle_ns: DEFAULT_TIMING.empty_idle_ns)
+    Rooms(rooms: most, l: take l, served: list.new(), reports: list.new(), ended: list.new(),
+        relaying: None, unix_s: 0, empty_idle_ns: DEFAULT_TIMING.empty_idle_ns)
 }
 
 /// How long a room stays continuously empty before `PoolReport.Empty` is raised.
@@ -120,7 +132,8 @@ fn named_at[M](p: Rooms[M], name: RoomName) -> Option[u64] {
 /// returns. A name already open, a pool at `rooms` live rooms, or a unit whose ledger
 /// cannot hold the room and one participant is refused, in that order, and nothing
 /// is reserved or allocated.
-pub fn open_room[M: codec](mut p: Rooms[M], mut u: units.Unit, name: RoomName, limits: router.RoomLimits, take embed: Embed[M]) -> Option[peer.RoomId] {
+pub fn open_room[M: codec](mut p: Rooms[M], mut u: units.Unit, name: RoomName,
+    limits: router.RoomLimits, take embed: Embed[M]) -> Option[peer.RoomId] {
     if named_at(p, name) != None {
         list.push(mut p.reports, Refused(name: name, why: Exists))
         return None
@@ -140,9 +153,11 @@ pub fn open_room[M: codec](mut p: Rooms[M], mut u: units.Unit, name: RoomName, l
     let _ = reserve_room(mut p.l, room, limits)
     let mut a = adapter(room, limits, take embed)
     if let Some(r) = p.relaying {
-        relay(mut a, Relaying(master: secret.share(r.master), plan: clone(r.plan), random: r.random))
+        relay(mut a, Relaying(master: secret.share(r.master), plan: clone(r.plan),
+            random: r.random))
     }
-    list.push(mut p.served, Served(name: name, a: take a, out: list.new(), dropped: 0, why: Asked, occupancy: Unopened))
+    list.push(mut p.served, Served(name: name, a: take a, out: list.new(), dropped: 0, why: Asked,
+        occupancy: Unopened))
     Some(room)
 }
 
@@ -172,7 +187,8 @@ pub fn enter[M: codec](mut p: Rooms[M], room: peer.RoomId, take e: runner.room_c
 }
 
 /// A build's outcome, for the room it names.
-pub fn built_in[M](mut p: Rooms[M], who: peer.Participant, take result: Result[Built, router.RouterError]) {
+pub fn built_in[M](mut p: Rooms[M], who: peer.Participant, take result: Result[Built,
+    router.RouterError]) {
     let Some(i) = served_at(p, who.room) else {
         return
     }
@@ -216,14 +232,16 @@ pub fn step_rooms[M: codec](mut p: Rooms[M], mut u: units.Unit, now: u64) {
             match take ev {
                 Attached => list.push(mut p.reports, BridgeAttached(name: name, room: room)),
                 Detached => list.push(mut p.reports, BridgeDetached(name: name, room: room)),
-                Refused(take why) => list.push(mut p.reports, BridgeRefused(name: name, why: take why)),
+                Refused(take why) => list.push(mut p.reports, BridgeRefused(name: name,
+                    why: take why)),
             }
         }
         for take ev in replace(mut p.served[i].a.cascade_events, list.new()) {
             match take ev {
                 Attached => list.push(mut p.reports, CascadeAttached(name: name, room: room)),
                 Detached => list.push(mut p.reports, CascadeDetached(name: name, room: room)),
-                Refused(take why) => list.push(mut p.reports, CascadeRefused(name: name, why: take why)),
+                Refused(take why) => list.push(mut p.reports, CascadeRefused(name: name,
+                    why: take why)),
             }
         }
     }
@@ -258,10 +276,12 @@ pub fn step_rooms[M: codec](mut p: Rooms[M], mut u: units.Unit, now: u64) {
                     Occupied => {
                         if n == 0 {
                             if p.empty_idle_ns == 0 {
-                                p.served[i].occupancy = Vacant(since: now, reported: true, seen: true)
+                                p.served[i].occupancy = Vacant(since: now, reported: true,
+                                    seen: true)
                                 list.push(mut p.reports, Empty(name: name, room: room, idle_ns: 0))
                             } else {
-                                p.served[i].occupancy = Vacant(since: now, reported: false, seen: true)
+                                p.served[i].occupancy = Vacant(since: now, reported: false,
+                                    seen: true)
                             }
                         }
                     },
@@ -274,7 +294,8 @@ pub fn step_rooms[M: codec](mut p: Rooms[M], mut u: units.Unit, now: u64) {
                         } else if !reported && int.saturating_sub(now, since) >= p.empty_idle_ns {
                             let idle_ns = int.saturating_sub(now, since)
                             p.served[i].occupancy = Vacant(since: since, reported: true, seen: seen)
-                            list.push(mut p.reports, Empty(name: name, room: room, idle_ns: idle_ns))
+                            list.push(mut p.reports, Empty(name: name, room: room,
+                                idle_ns: idle_ns))
                         }
                     },
                 }

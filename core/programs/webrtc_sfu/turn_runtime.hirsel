@@ -25,7 +25,9 @@ pub type Start: send {
 pub fn reserve_bytes(sockets: signal.RelaySocketPlan) -> u64 {
     let udp_readers = signal.relay_allocation_limit(sockets) + 1u64
     let tcp_readers: u64 = int.widen(turn.DEFAULT_STREAMS)
-    RELAY_WORK_BYTES + signal.relay_socket_bytes(sockets) + udp_readers * (datagram_reader_bytes(signal.relay_udp_options(sockets)) + DATAGRAM_FORWARD_BYTES) + tcp_readers * STREAM_TASK_BYTES
+    RELAY_WORK_BYTES + signal.relay_socket_bytes(sockets) + udp_readers * (datagram_reader_bytes(
+        signal.relay_udp_options(sockets)) + DATAGRAM_FORWARD_BYTES) + tcp_readers *
+        STREAM_TASK_BYTES
 }
 
 fn say(out: Stdout, line: String) waits {
@@ -211,7 +213,8 @@ fn to_client(mut s: Runtime, o: turn.Origin, data: Bytes) -> Result[(), turn.Tur
     Ok(())
 }
 
-fn from_client(mut s: Runtime, o: turn.Origin, m: Bytes, until: u64) -> Result[(), turn.TurnError] waits {
+fn from_client(mut s: Runtime, o: turn.Origin, m: Bytes, until: u64) -> Result[(),
+    turn.TurnError] waits {
     let now = now_of(s.clock)
     // Settle an old allocation before a request in this batch can reuse its address.
     let _ = next_wake(mut s, now, until)?
@@ -240,9 +243,12 @@ fn accept(mut s: Runtime, take socket: Socket, client: Addr) -> Result[(), turn.
     if let Ok(_) = turn.connected(mut s.relay, conn, s.local, client, now_of(s.clock)) {
         let (reader, writer) = net.split(take socket)
         let (permit, next): (Sender[()], Receiver[()]) = channel.new(1)
-        let job = StreamWork(conn, reader: take reader, permit: take next, inbox: channel.sender(s.inbox))
-        let child = task.try_spawn(s.tasks, bytes STREAM_TASK_BYTES, take job, read_stream) ?=> |(cap, _)| Capacity(cap)
-        list.push(mut s.streams, Stream(conn, client, writer: take writer, buffer: list.new(), framer: turn.framer(), permit: take permit, reader: take child))
+        let job = StreamWork(conn, reader: take reader, permit: take next, inbox: channel.sender(
+            s.inbox))
+        let child = task.try_spawn(s.tasks, bytes STREAM_TASK_BYTES, take job, read_stream) ?=> |(
+            cap, _)| Capacity(cap)
+        list.push(mut s.streams, Stream(conn, client, writer: take writer, buffer: list.new(),
+            framer: turn.framer(), permit: take permit, reader: take child))
     }
     Ok(())
 }
@@ -252,14 +258,16 @@ fn frame_stream(mut stream: Stream, data: Bytes, mut messages: List[Bytes]) -> b
     list.append(mut stream.buffer, data)
     loop {
         match turn.frame_next(mut stream.framer, stream.buffer) {
-            Ok(Message(range)) => list.push(mut messages, copy_of(list.slice(stream.buffer, range.lo, range.hi))),
+            Ok(Message(range)) => list.push(mut messages, copy_of(list.slice(stream.buffer,
+                range.lo, range.hi))),
             Ok(Pending) => return true,
             Error(_) => return false,
         }
     }
 }
 
-fn stream_bytes(mut s: Runtime, conn: u64, data: Bytes, until: u64) -> Result[(), turn.TurnError] waits {
+fn stream_bytes(mut s: Runtime, conn: u64, data: Bytes, until: u64) -> Result[(),
+    turn.TurnError] waits {
     let Some(i) = stream_index(s, conn) else {
         return Ok(())
     }
@@ -308,7 +316,8 @@ fn peer_batch(mut s: Runtime, addr: Addr, id: u64) -> Result[(), turn.TurnError]
             list.append(mut slot, list.slice(batch.data, start, start + size))
             list.append(mut slot, b"\x00\x00\x00")
             let now = now_of(s.clock)
-            if let Ok(ToClient(o, range)) = turn.from_peer(mut s.relay, now, addr, from, mut slot, lo, lo + size) {
+            if let Ok(ToClient(o, range)) = turn.from_peer(mut s.relay, now, addr, from, mut slot,
+                lo, lo + size) {
                 to_client(mut s, o, list.slice(slot, range.lo, range.hi))?
             }
         }
@@ -330,7 +339,8 @@ fn on_revoke(mut s: Runtime, revoke: signal.RelayRevoke) waits {
 
 /// Runs UDP and TCP TURN until the monotonic deadline in Start.
 pub fn run(take s: Start) -> Result[(), turn.TurnError] waits {
-    let Start(net: n, clock, random, tasks, out, listen: at, master: take master, nonce: take nonce, plan: take plan, sockets, revokes: take revokes, ready: take ready, until) = take s
+    let Start(net: n, clock, random, tasks, out, listen: at, master: take master, nonce: take nonce,
+        plan: take plan, sockets, revokes: take revokes, ready: take ready, until) = take s
     let options = signal.relay_udp_options(sockets)
     let Ok((take server_socket, local)) = host.udp_bind(n, at, options) else {
         say(out, "relay cannot bind its UDP port")
@@ -355,9 +365,13 @@ pub fn run(take s: Start) -> Result[(), turn.TurnError] waits {
     let (to, inbox): (Sender[RelayEvent], Receiver[RelayEvent]) = channel.new(128)
     let server = start_datagrams(tasks, datagram_socket(take server_socket), options, Server, to)?
     let intake = AcceptWork(listener: take listener, inbox: channel.sender(to))
-    let accepting = task.try_spawn(tasks, bytes 8192, take intake, accept_streams) ?=> |(cap, _)| Capacity(cap)
-    let revoking = task.try_spawn(tasks, bytes 8192, (take revokes, channel.sender(to)), forward_revokes) ?=> |(cap, _)| Capacity(cap)
-    let mut state = Runtime(clock, random, tasks, out, local, options, relay: take relay, inbox: take to, server: take server, spare: take spare, active: list.new(), streams: list.new(), next_conn: 1, next_allocation: 1, allocation_revision: 0, live: 0)
+    let accepting = task.try_spawn(tasks, bytes 8192, take intake, accept_streams) ?=> |(cap,
+        _)| Capacity(cap)
+    let revoking = task.try_spawn(tasks, bytes 8192, (take revokes, channel.sender(to)),
+        forward_revokes) ?=> |(cap, _)| Capacity(cap)
+    let mut state = Runtime(clock, random, tasks, out, local, options, relay: take relay,
+        inbox: take to, server: take server, spare: take spare, active: list.new(),
+        streams: list.new(), next_conn: 1, next_allocation: 1, allocation_revision: 0, live: 0)
     say_number(out, "turn listening", int.widen(local.port))
     if let Error(_) = channel.send(ready, ()) {
         return Ok(())

@@ -80,12 +80,14 @@ fn head_own_bytes(head_entry: u64, attempting: bool) -> Result[u64, Capacity] {
     })
 }
 
-fn head_bytes[G: send, H: shareable + inert + send, S: send](n_place: u64, n_publisher: u64, grants: Option[Grants[G, H, S]], rooms: RoomPlan) -> Result[u64, Capacity] {
+fn head_bytes[G: send, H: shareable + inert + send, S: send](n_place: u64, n_publisher: u64,
+    grants: Option[Grants[G, H, S]], rooms: RoomPlan) -> Result[u64, Capacity] {
     let attempting = match grants {
         Some(g) => !none(g.attempt),
         None => false,
     }
-    place_head_bytes(n_place, n_publisher, place_grant_bytes(grants)?, head_own_bytes(rooms.head_entry, attempting)?)
+    place_head_bytes(n_place, n_publisher, place_grant_bytes(grants)?, head_own_bytes(
+        rooms.head_entry, attempting)?)
 }
 
 // The publisher registers its own copy of the place, under `bytes n_place`, beside
@@ -122,7 +124,8 @@ fn listen_sockets(l: Listen) -> bool {
 fn serve_supervisor_bytes(c: WireConfig, owners: u64, sockets: bool) -> Result[u64, Capacity] {
     let state = add_place_bytes(SERVE_STATE_BYTES, owners * SERVE_OWNER_STATE)?
     let pending = option.unwrap(charge.channel(bytes[()], c.socket.pending_max))
-    let requests = option.unwrap(charge.channel(bytes[WireAllocation[()]], owners * WIRE_SESSION_SLOTS))
+    let requests = option.unwrap(charge.channel(bytes[WireAllocation[()]], owners *
+        WIRE_SESSION_SLOTS))
     let inbox = option.unwrap(charge.channel(bytes[ServeInput], serve_inbox_capacity(owners)))
     let refusals = if sockets {
         SERVE_REFUSALS * charged_task(SERVE_REFUSAL_BYTES)
@@ -130,12 +133,14 @@ fn serve_supervisor_bytes(c: WireConfig, owners: u64, sockets: bool) -> Result[u
         0u64
     }
     let channels = add_place_bytes(add_place_bytes(pending, requests)?, inbox)?
-    let tasks = add_place_bytes(add_place_bytes(charged_task(SERVE_TRANSPORT_BYTES), refusals)?, charged_task(0u64))?
+    let tasks = add_place_bytes(add_place_bytes(charged_task(SERVE_TRANSPORT_BYTES), refusals)?,
+        charged_task(0u64))?
     let fixed = add_place_bytes(add_place_bytes(state, channels)?, tasks)?
     add_place_bytes(fixed, c.n_service)
 }
 
-fn room_serving_bytes(c: WireConfig, owners: u64, n_place: u64, rooms: RoomPlan, bind_term: u64, sockets: bool) -> Result[u64, Capacity] {
+fn room_serving_bytes(c: WireConfig, owners: u64, n_place: u64, rooms: RoomPlan, bind_term: u64,
+    sockets: bool) -> Result[u64, Capacity] {
     if c.n_granted > WIRE_SESSION_CEILING {
         return Error(Capacity(requested: c.n_granted, available: WIRE_SESSION_CEILING))
     }
@@ -151,25 +156,29 @@ fn room_serving_bytes(c: WireConfig, owners: u64, n_place: u64, rooms: RoomPlan,
     // The serving task's Registry, replayed once under bytes n_place for every session.
     let fixed = match int.checked_add(overhead + floors, n_place) {
         Some(f) => f,
-        None => return Error(Capacity(requested: n_place, available: 0xffffffffffffffffu64 - (overhead + floors)))
+        None => return Error(Capacity(requested: n_place, available: 0xffffffffffffffffu64 -
+            (overhead + floors)))
     }
     let pooled = add_place_bytes(fixed, c.n_pool)?
     add_place_bytes(pooled, rooms.relay_bytes)
 }
 
-pub fn operate_bytes[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S]) -> Result[u64, Capacity] {
+pub fn operate_bytes[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S]) ->
+    Result[u64, Capacity] {
     placed_bytes(placing_of(p), p)
 }
 
 // operate_bytes for a place whose registration is already made: a host that launches one
 // Place many times computes the charge from the one shared Placing.
-pub fn placed_bytes[G: send, H: shareable + inert + send, S: send](placing: Placing[G, H], p: PlaceConfig[G, H, S]) -> Result[u64, Capacity] {
+pub fn placed_bytes[G: send, H: shareable + inert + send, S: send](placing: Placing[G, H],
+    p: PlaceConfig[G, H, S]) -> Result[u64, Capacity] {
     let n_place = launch_n_place(p)
     let (claims, rooms) = place_reservations(placing, n_place, p.session)?
     operate_reservation(p, n_place, claims, rooms)
 }
 
-fn place_reservations[G: send, H: shareable + inert + send](placing: Placing[G, H], n_place: u64, c: WireConfig) -> Result[(u64, RoomPlan), Capacity] {
+fn place_reservations[G: send, H: shareable + inert + send](placing: Placing[G, H], n_place: u64,
+    c: WireConfig) -> Result[(u64, RoomPlan), Capacity] {
     let (count, rooms) = match placing.made {
         Ok(made) => (keyed_template_count(made.0), close_rooms(made.1, c)),
         Error(_) => (Some(0u64), no_rooms()),
@@ -184,10 +193,12 @@ fn place_reservations[G: send, H: shareable + inert + send](placing: Placing[G, 
     Ok((claims, rooms))
 }
 
-fn operate_reservation[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S], n_place: u64, claims: u64, rooms: RoomPlan) -> Result[u64, Capacity] {
+fn operate_reservation[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
+    n_place: u64, claims: u64, rooms: RoomPlan) -> Result[u64, Capacity] {
     let head = head_bytes(n_place, p.n_publisher, p.grants, rooms)?
     let funded_head = add_place_bytes(head, claims)?
-    let serving = room_serving_bytes(p.session, p.max_sessions, n_place, rooms, int.saturating_add(wire_owner_bind_bytes(p.wire), listen_owner_bytes(p.listen)), listen_sockets(p.listen))?
+    let serving = room_serving_bytes(p.session, p.max_sessions, n_place, rooms, int.saturating_add(
+        wire_owner_bind_bytes(p.wire), listen_owner_bytes(p.listen)), listen_sockets(p.listen))?
     let tasks = add_place_bytes(funded_head, serving)?
     let hosted = add_place_bytes(tasks, host_control_bytes(n_place)?)?
     add_place_bytes(hosted, OPERATE_OWN_BYTES)
@@ -212,7 +223,9 @@ fn template_keep(n_place: u64, registered: bool) -> Result[u64, Capacity] {
     }
 }
 
-fn place_store[G: send, H: shareable + inert + send, S: send](placing: Placing[G, H], p: PlaceConfig[G, H, S], report: Option[Stderr], registered: bool) -> Result[(store.Options, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan)), StartError] waits {
+fn place_store[G: send, H: shareable + inert + send, S: send](placing: Placing[G, H],
+    p: PlaceConfig[G, H, S], report: Option[Stderr], registered: bool) -> Result[(store.Options,
+    u64, u64, Option[store.FollowerPlan], (u64, RoomPlan)), StartError] waits {
     let n_place = launch_n_place(p)
     let (claims, rooms) = place_reservations(placing, n_place, p.session) ?=> Full
     let overhead = operate_reservation(p, n_place, claims, rooms) ?=> Full
@@ -250,7 +263,8 @@ fn place_store[G: send, H: shareable + inert + send, S: send](placing: Placing[G
     } else {
         store.planned_bytes(plan)
     }
-    Ok((store.planned_options(plan), share, head_store, store.planned_capture(plan), (claims, rooms)))
+    Ok((store.planned_options(plan), share, head_store, store.planned_capture(plan), (claims,
+        rooms)))
 }
 
 fn report_store_shortage(report: Option[Stderr], short: store.Shortage, cap: Capacity) waits {

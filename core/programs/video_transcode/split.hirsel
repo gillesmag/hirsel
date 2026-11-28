@@ -7,7 +7,9 @@ pub type Range = Sdr | Pq(u32)
 /// Clockwise quarter turns that display the stored picture upright.
 pub type Turn = Upright | Quarter | Half | ThreeQuarter
 
-pub type Error = Probe(media_container.mp4.VodError) | Read | NoVideo | UnsupportedVideo(u32) | UnsupportedAudio(u32) | UnsupportedRotation(i32) | UnsupportedTransfer(u16) | Config | NotIdr(u64) | NoSamples | Timing
+pub type Error = Probe(media_container.mp4.VodError) | Read | NoVideo | UnsupportedVideo(u32)
+    | UnsupportedAudio(u32) | UnsupportedRotation(i32) | UnsupportedTransfer(u16) | Config | NotIdr(
+    u64) | NoSamples | Timing
 
 pub type Audio = Keep | Drop
 
@@ -201,7 +203,8 @@ fn av1_key(unit: Bytes) -> bool {
             return false
         }
         if obu.kind == 1 {
-            let Ok(r) = media_bits.av1.reduced_still_picture(list.slice(unit, obu.payload_start, obu.end)) else {
+            let Ok(r) = media_bits.av1.reduced_still_picture(list.slice(unit, obu.payload_start,
+                obu.end)) else {
                 return false
             }
             sequence = true
@@ -210,7 +213,8 @@ fn av1_key(unit: Bytes) -> bool {
             if !sequence {
                 return false
             }
-            let Ok(key) = media_bits.av1.is_keyframe(list.slice(unit, obu.payload_start, obu.end), reduced) else {
+            let Ok(key) = media_bits.av1.is_keyframe(list.slice(unit, obu.payload_start, obu.end),
+                reduced) else {
                 return false
             }
             return key
@@ -231,8 +235,10 @@ type Raw {
 
 fn raw_samples(vod: media_container.mp4.Vod, track: u64, limit: u64) -> Result[List[Raw], Error] {
     let mut rows: List[Raw] = list.new()
-    let walked = media_container.mp4.vod_samples(vod, track, limit, scoped fn(s: media_container.mp4.VodSample) -> Result[(), media_container.mp4.VodError] {
-        list.push(mut rows, Raw(offset: s.offset, size: s.size, decode_time: s.decode_time, duration: s.duration, composition_offset: s.composition_offset, sync: s.sync))
+    let walked = media_container.mp4.vod_samples(vod, track, limit, scoped fn(
+        s: media_container.mp4.VodSample) -> Result[(), media_container.mp4.VodError] {
+        list.push(mut rows, Raw(offset: s.offset, size: s.size, decode_time: s.decode_time,
+            duration: s.duration, composition_offset: s.composition_offset, sync: s.sync))
         Ok(())
     })
     if let Error(e) = walked {
@@ -266,7 +272,8 @@ fn rebase(raw: List[Raw]) -> Result[List[Row], Error] {
     let mut rows: List[Row] = list.with_capacity(list.len(raw))
     for r in raw {
         let t = presentation(r)?
-        list.push(mut rows, Row(offset: r.offset, size: r.size, pts: int.narrow(t - first), duration: r.duration))
+        list.push(mut rows, Row(offset: r.offset, size: r.size, pts: int.narrow(t - first),
+            duration: r.duration))
     }
     Ok(take rows)
 }
@@ -286,10 +293,13 @@ fn entry_of(vod: media_container.mp4.Vod, track: u64) -> Result[Bytes, Error] {
 /// `segment` ticks long except the last. Every job starts at an IDR or an
 /// AV1 key frame, checked in the sample bytes. `read(at, n)` returns
 /// exactly n bytes of the source.
-pub fn plan(file_size: u64, limits: Limits, segment_ms: u64, audio: Audio, read: scoped fn(u64, u64) -> Result[Bytes, Error] waits) -> Result[Plan, Error] waits {
+pub fn plan(file_size: u64, limits: Limits, segment_ms: u64, audio: Audio, read: scoped fn(u64,
+    u64) -> Result[Bytes, Error] waits) -> Result[Plan, Error] waits {
     let mut failed = false
-    let vod_limits = media_container.mp4.VodLimits(metadata_bytes: limits.metadata_bytes, top_boxes: 4096, tracks: 16)
-    let probed = media_container.mp4.video_probe(file_size, vod_limits, scoped fn(at: u64, n: u64) -> Result[Bytes, media_container.mp4.VodError] waits {
+    let vod_limits = media_container.mp4.VodLimits(metadata_bytes: limits.metadata_bytes,
+        top_boxes: 4096, tracks: 16)
+    let probed = media_container.mp4.video_probe(file_size, vod_limits, scoped fn(at: u64,
+        n: u64) -> Result[Bytes, media_container.mp4.VodError] waits {
         match read(at, n) {
             Ok(take b) => Ok(take b),
             Error(_) => {
@@ -404,5 +414,8 @@ pub fn plan(file_size: u64, limits: Limits, segment_ms: u64, audio: Audio, read:
             },
         },
     }
-    Ok(Plan(codec: codec, width: int.narrow(width), height: int.narrow(height), turn: turn(rotation)?, range: range(hdr)?, parameter_sets: take parameter_sets, length_size: length_size, video: Track(timescale: timescale, entry: take entry, rows: take rows), jobs: take jobs, audio: take audio_track))
+    Ok(Plan(codec: codec, width: int.narrow(width), height: int.narrow(height), turn: turn(
+        rotation)?, range: range(hdr)?, parameter_sets: take parameter_sets,
+        length_size: length_size, video: Track(timescale: timescale, entry: take entry,
+        rows: take rows), jobs: take jobs, audio: take audio_track))
 }

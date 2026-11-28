@@ -184,7 +184,8 @@ fn alias() -> u64 {
 }
 
 pub fn main() -> Result[(), Exit] {
-    if direct() + fields() + copied() + nested() + captureless() + coalesced() + cycle() + modes() + alias() == 264u64 {
+    if direct() + fields() + copied() + nested() + captureless() + coalesced() + cycle() + modes() +
+        alias() == 264u64 {
         Ok(())
     } else {
         Error(Exit(status: 1))

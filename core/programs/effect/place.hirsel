@@ -25,8 +25,10 @@ pub fn resolver(clock: Clock, timeout_ms: u64) -> Resolver {
 }
 
 /// Installed by the attempt grant mint. Only the logical reference goes in Store.
-pub fn grant(mut r: Resolver, take name: PlaceRef, take endpoint: std.http_client.Endpoint, take path: String, take credential: Secret) {
-    map.insert(mut r.routes, take name, Route(endpoint: take endpoint, path: take path, credential: take credential))
+pub fn grant(mut r: Resolver, take name: PlaceRef, take endpoint: std.http_client.Endpoint,
+    take path: String, take credential: Secret) {
+    map.insert(mut r.routes, take name, Route(endpoint: take endpoint, path: take path,
+        credential: take credential))
 }
 
 pub type Ack: codec {
@@ -37,14 +39,16 @@ pub type Ack: codec {
 pub type Error: codec = NoRoute | InvalidKey | Refused(Ack)
 
 /// Encode the typed request once. A resend uses the bytes committed by emit.
-pub fn command[A](take to: PlaceRef, format: std.json.Format[A], value: A) -> Result[Command, std.json.TypedWriteError] {
+pub fn command[A](take to: PlaceRef, format: std.json.Format[A], value: A) -> Result[Command,
+    std.json.TypedWriteError] {
     let mut binary: Bytes = list.new()
     let mut body: Bytes = list.new()
     let _ = std.json.push_typed(format, value, mut body, mut binary)?
     Ok(Command(to: take to, body: take body))
 }
 
-pub fn send(r: Resolver, key: Bytes, take request_body: Command) -> Option[Result[Ack, Error]] waits {
+pub fn send(r: Resolver, key: Bytes, take request_body: Command) -> Option[Result[Ack,
+    Error]] waits {
     let Command(to: take to, body: take body) = take request_body
     let Some(route) = map.get(r.routes, to) else {
         return Some(Error(NoRoute))
@@ -53,11 +57,14 @@ pub fn send(r: Resolver, key: Bytes, take request_body: Command) -> Option[Resul
     if let Error(_) = std.http_client.idempotency_key(mut headers, key) {
         return Some(Error(InvalidKey))
     }
-    list.push(mut headers, std.http_client.Header(name: "Content-Type", value: Public(b"application/json")))
-    list.push(mut headers, std.http_client.Header(name: "Authorization", value: Protected(b"Bearer ", secret.share(route.credential))))
+    list.push(mut headers, std.http_client.Header(name: "Content-Type", value: Public(
+        b"application/json")))
+    list.push(mut headers, std.http_client.Header(name: "Authorization", value: Protected(
+        b"Bearer ", secret.share(route.credential))))
     let mut segments: List[std.http_client.Segment] = list.new()
     list.push(mut segments, Plain(take body))
-    let request = std.http_client.Call(method: "POST", target: clone(route.path), headers: take headers, body: take segments)
+    let request = std.http_client.Call(method: "POST", target: clone(route.path),
+        headers: take headers, body: take segments)
     let end = std.clock.deadline_after_ms(host.mono_ns(r.clock), r.timeout_ms)
     let Ok(take reply) = std.http_client.call(route.endpoint, request, end) else {
         return None

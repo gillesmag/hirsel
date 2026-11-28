@@ -1,6 +1,10 @@
 const BLOCKS: u64 = 32
 
-type Job: send { width: u64, start: u64, end: u64 }
+type Job: send {
+    width: u64,
+    start: u64,
+    end: u64
+}
 
 fn inside(cr: f64, ci: f64) -> bool {
     let mut zr = cr
@@ -8,7 +12,9 @@ fn inside(cr: f64, ci: f64) -> bool {
     for _ in 0u64 .. 50 {
         let rr = zr * zr
         let ii = zi * zi
-        if float.gt(rr + ii, 4.0) { return false }
+        if float.gt(rr + ii, 4.0) {
+            return false
+        }
         zi = (zr + zr) * zi + ci
         zr = rr - ii + cr
     }
@@ -29,7 +35,9 @@ fn render(take job: Job) -> Bytes {
                 let x_float: f64 = float.from_int(x * 8 + bit)
                 let cr = inverse * x_float - 1.5
                 byte <<= 1u8
-                if inside(cr, ci) { byte |= 1u8 }
+                if inside(cr, ci) {
+                    byte |= 1u8
+                }
             }
             list.push(mut block, byte)
         }
@@ -37,16 +45,22 @@ fn render(take job: Job) -> Bytes {
     take block
 }
 
-pub fn main(tasks: Tasks, out: Stdout, err: Stderr, clock: Clock, argv: Args) -> Result[(), Exit] waits {
-    let Some(number) = args.get(argv, 0) else { return Error(Exit(status: 2)) }
+pub fn main(tasks: Tasks, out: Stdout, err: Stderr, clock: Clock, argv: Args) -> Result[(),
+    Exit] waits {
+    let Some(number) = args.get(argv, 0) else {
+        return Error(Exit(status: 2))
+    }
     let width: u64 = result.unwrap(int.parse(number))
-    if width == 0 || width % 8 != 0 { return Error(Exit(status: 2)) }
+    if width == 0 || width % 8 != 0 {
+        return Error(Exit(status: 2))
+    }
     let mut jobs: List[Task[Bytes]] = list.with_capacity(BLOCKS)
     let mut image: Bytes = list.with_capacity(width * (width / 8))
     let start = host.mono_ns(clock)
     for index in 0 .. BLOCKS {
         let block = BLOCKS - index - 1
-        let job = Job(width: width, start: block * width / BLOCKS, end: (block + 1) * width / BLOCKS)
+        let job = Job(width: width, start: block * width / BLOCKS, end: (block + 1) * width /
+            BLOCKS)
         let h = task.spawn(tasks, bytes 1048576, job, render)
         list.push(mut jobs, take h)
     }

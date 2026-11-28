@@ -17,8 +17,12 @@ pub fn main(out: Stdout, argv: Args) -> Result[(), Exit] waits {
 type Pool = fn(String, mut u64) -> Result[u64, Capacity]
 
 fn pool(name: String) -> Option[(Pool, u64)] {
-    if name == "JsonPool" { return Some((json_document, 156u64)) }
-    if name == "StoragePool" { return Some((storage_document, 5461u64)) }
+    if name == "JsonPool" {
+        return Some((json_document, 156u64))
+    }
+    if name == "StoragePool" {
+        return Some((storage_document, 5461u64))
+    }
     None
 }
 
@@ -27,17 +31,22 @@ fn json_document(input: String, mut _at: u64) -> Result[u64, Capacity] {
 }
 
 fn storage_document(input: String, mut at: u64) -> Result[u64, Capacity] {
-    let Some(depth) = harness.next_number(input, mut at, 7) else { return Ok(0) }
+    let Some(depth) = harness.next_number(input, mut at, 7) else {
+        return Ok(0)
+    }
     trees_pool.benchmark(depth)
 }
 
-fn run_pool(out: Stdout, workload: Pool, expected: u64, outer: u64, inner: u64, input: String) -> Result[(), Exit] waits {
+fn run_pool(out: Stdout, workload: Pool, expected: u64, outer: u64, inner: u64, input: String) ->
+    Result[(), Exit] waits {
     for _ in 0 .. outer {
         let mut checksum = 0u64
         let mut at = 0u64
         for _ in 0 .. inner {
             match workload(input, mut at) {
-                Ok(value) => { checksum = value },
+                Ok(value) => {
+                    checksum = value
+                },
                 Error(_) => return Error(Exit(status: 3)),
             }
             if checksum != expected {
@@ -62,7 +71,11 @@ fn run_pool(out: Stdout, workload: Pool, expected: u64, outer: u64, inner: u64, 
 
 fn pool_line(verified: bool, checksum: u64) -> Result[String, Capacity] {
     let mut line = string.new()
-    let prefix = if verified { "verified checksum=" } else { "failed checksum=" }
+    let prefix = if verified {
+        "verified checksum="
+    } else {
+        "failed checksum="
+    }
     string.push(mut line, prefix)
     string.push_u64(mut line, checksum)
     string.push(mut line, "\n")

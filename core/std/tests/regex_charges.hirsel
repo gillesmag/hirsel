@@ -14,7 +14,8 @@ fn regex_exact_layout() -> bool {
     // direction. Nf=8, Nr=6, C=7, G=1, so W(8)=666.
     // (a)(b): four extra capture states in the forward direction only.
     // Nf=11, Nr=5, C=5, G=3, so W(8)=892.
-    oracle_minimum("a", 2264) && oracle_minimum("a{2}", 2368) && oracle_minimum("a{10}", 3200) && oracle_minimum("ab|cd", 2664) && oracle_minimum("(a)(b)", 3568)
+    oracle_minimum("a", 2264) && oracle_minimum("a{2}", 2368) && oracle_minimum("a{10}", 3200) &&
+        oracle_minimum("ab|cd", 2664) && oracle_minimum("(a)(b)", 3568)
 }
 
 fn caught_capacity[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
@@ -61,7 +62,8 @@ fn regex_cache_refusal() -> bool {
     // At C=4 the DFA pair uses 48S words and the fixed portion is 182 words.
     // A state id is S*C and stays below bit 31: S=floor((2^31-1)/4)=536870911.
     // W=25769803910.
-    cache_bytes(re, 0xFFFFFFFFFFFFFFFF) == 103079215640 && denied_cache(re, 0) && denied_cache(re, 16384) && denied_cache(re, 0xFFFFFFFFFFFFFFFF)
+    cache_bytes(re, 0xFFFFFFFFFFFFFFFF) == 103079215640 && denied_cache(re, 0) && denied_cache(re,
+        16384) && denied_cache(re, 0xFFFFFFFFFFFFFFFF)
 }
 
 // expect: run regex_clone_exact_and_search() = true
@@ -90,7 +92,8 @@ fn regex_clone_exact_and_search() -> bool {
         }
     })
     let got = result.unwrap(bound bytes 0 {
-        captures(re, mut duplicate, "za", 0, mut slots) && group(slots, 1) == Some(Match(start: 1, end: 2))
+        captures(re, mut duplicate, "za", 0, mut slots) && group(slots, 1) == Some(Match(start: 1,
+            end: 2))
     })
     got && (match caught_capacity(take misses) {
         Some(e) => e.requested == cache_charge && e.available == cache_charge - 1,
@@ -142,7 +145,8 @@ fn regex_counting_limit() -> bool {
         Ok(re) => size(re) == 10485744,
         Error(_) => false,
     }
-    within && too_big("a{327668}") && too_big("a{327669}") && too_big("a{1000}{1000}") && too_big("a{4294967295}{4294967295}")
+    within && too_big("a{327668}") && too_big("a{327669}") && too_big("a{1000}{1000}") && too_big(
+        "a{4294967295}{4294967295}")
 }
 
 // expect: run regex_scratch_is_capacity() = true
@@ -204,7 +208,8 @@ fn regex_zero_width_repeat_build() -> bool {
             return false
         }
         let mut c = cache(re, 0u64)
-        if find(re, mut c, "xy", 0u64) != Some(Match(start: 0u64, end: 0u64)) || find(re, mut c, "xy", 1u64) != None {
+        if find(re, mut c, "xy", 0u64) != Some(Match(start: 0u64, end: 0u64)) || find(re, mut c,
+            "xy", 1u64) != None {
             return false
         }
     }
@@ -230,7 +235,8 @@ fn move_cache(take c: Cache) -> Cache {
     take c
 }
 
-fn threshold_trial(re: Regex, input: String, first: Match, probe: String, next_span: Match, history: u64, budget: u64) -> Option[bool] {
+fn threshold_trial(re: Regex, input: String, first: Match, probe: String, next_span: Match,
+    history: u64, budget: u64) -> Option[bool] {
     let mut c = cache(re, 0)
     if history != 0 {
         if find(re, mut c, input, 0) != Some(first) {
@@ -261,7 +267,8 @@ fn threshold_trial(re: Regex, input: String, first: Match, probe: String, next_s
     }
 }
 
-fn first_success(pattern: String, input: String, first: Match, probe: String, next_span: Match, history: u64) -> u64 {
+fn first_success(pattern: String, input: String, first: Match, probe: String, next_span: Match,
+    history: u64) -> u64 {
     let re = result.unwrap(new(pattern))
     if threshold_trial(re, input, first, probe, next_span, history, 0) != Some(false) {
         return 0
@@ -294,7 +301,8 @@ fn regex_step_thresholds() -> u64 {
     let fresh = first_success("a+", "baab", first, "bbbaa", second, 0)
     let warm = first_success("a+", "baab", first, "bbbaa", second, 1)
     let moved = first_success("a+", "baab", first, "bbbaa", second, 2)
-    let cleared = first_success("abcdefghij", "xabcdefghij", Match(start: 1, end: 11), "xabcdefghijabcdefghij", Match(start: 11, end: 21), 1)
+    let cleared = first_success("abcdefghij", "xabcdefghij", Match(start: 1, end: 11),
+        "xabcdefghijabcdefghij", Match(start: 11, end: 21), 1)
     if warm > 0 && warm < fresh && moved == warm && cleared > 0 {
         fresh | (warm << 16) | (moved << 32) | (cleared << 48)
     } else {
@@ -324,11 +332,13 @@ fn fixed_capture_trial(re: Regex, budget: u64) -> Option[bool] {
             let mut resumed_cache = take used
             let mut captured = take filled
             let mut resumed = k
-            if !found || group(captured, 0) != Some(Match(start: 1, end: 6)) || group(captured, 1) != Some(Match(start: 3, end: 3)) {
+            if !found || group(captured, 0) != Some(Match(start: 1, end: 6)) || group(captured,
+                1) != Some(Match(start: 3, end: 3)) {
                 return None
             }
             let second = next_captures(re, mut resumed_cache, subject, mut resumed, mut captured)
-            if second && group(captured, 0) == Some(Match(start: 6, end: 14)) && group(captured, 1) == Some(Match(start: 8, end: 11)) {
+            if second && group(captured, 0) == Some(Match(start: 6, end: 14)) && group(captured,
+                1) == Some(Match(start: 8, end: 11)) {
                 Some(true)
             } else {
                 None
@@ -392,5 +402,6 @@ fn regex_shared_and_moved(tasks: Tasks) -> bool waits {
     let _ = find(re, mut c, "xa", 0)
     let moved = task.spawn(tasks, bytes 65536, (take re, take c), regex_moved_worker)
     let expected = Some(Match(start: 1, end: 2))
-    result.unwrap(task.join(take a)) == expected && result.unwrap(task.join(take b)) == expected && result.unwrap(task.join(take moved)) == expected
+    result.unwrap(task.join(take a)) == expected && result.unwrap(task.join(take b)) == expected &&
+        result.unwrap(task.join(take moved)) == expected
 }

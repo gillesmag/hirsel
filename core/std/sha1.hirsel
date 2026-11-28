@@ -22,7 +22,7 @@ pub opaque type Sha1 {
 
 /// Initial SHA-1 state. Alloc: none. Cost: O(1).
 pub fn start() -> Sha1 {
-    Sha1(h: INITIAL, pending:[0; 64], used: 0, total: 0)
+    Sha1(h: INITIAL, pending: [0; 64], used: 0, total: 0)
 }
 
 /// Start with one full block and an empty pending buffer. Alloc: none. Cost: O(1).

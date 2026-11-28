@@ -81,7 +81,9 @@ pub fn canon_clock(c: sdp.Codec) -> u32 {
 /// Canonical `sdp.Extmap` table (IDs 1..=11).
 pub fn canon_extmaps() -> List[sdp.Extmap] {
     let mut out: List[sdp.Extmap] = list.with_capacity(11)
-    let exts: Inline[sdp.Ext, 11] =[Mid, RidExtension, RepairedRid, AudioLevel, AbsSendTime, TransportCc, DependencyDescriptor, VideoLayersAllocation, PlayoutDelay, VideoOrientation, AbsCaptureTime]
+    let exts: Inline[sdp.Ext, 11] =[Mid, RidExtension, RepairedRid, AudioLevel, AbsSendTime,
+        TransportCc, DependencyDescriptor, VideoLayersAllocation, PlayoutDelay, VideoOrientation,
+        AbsCaptureTime]
     for ext in exts {
         let vad: Option[sdp.Vad] = if ext == AudioLevel {
             Some(VadOn)
@@ -103,10 +105,12 @@ pub fn canon_formats() -> List[sdp.Format] {
             Red => 2,
             _ => 0,
         }
-        let nack = codec != Opus && codec != Red && codec != Rtx && codec != Ulpfec && codec != Flexfec
+        let nack = codec != Opus && codec != Red && codec != Rtx && codec != Ulpfec && codec !=
+            Flexfec
         let pli = nack
         let fir = nack
-        list.push(mut out, sdp.Format(pt: canon_pt(codec), codec: codec, clock: canon_clock(codec), channels: channels, fmtp: b"", apt: None, nack: nack, pli: pli, fir: fir, twcc: false))
+        list.push(mut out, sdp.Format(pt: canon_pt(codec), codec: codec, clock: canon_clock(codec),
+            channels: channels, fmtp: b"", apt: None, nack: nack, pli: pli, fir: fir, twcc: false))
     }
     take out
 }
@@ -132,7 +136,8 @@ pub fn canon_ext_map() -> rtp.ext.ExtMap {
 /// Rewrite one plaintext RTP packet from a publisher's `src_map` and `codec` into the
 /// canonical cascade table (CAS-2). Link-local extensions (MID, RID, RepairedRid,
 /// TransportSeq) are stripped; media-semantic extensions are mapped to canonical IDs.
-pub fn rewrite_to_canon(pkt: Bytes, codec: sdp.Codec, src_map: rtp.ext.ExtMap, mut out: Bytes) -> Result[(), rtp.header.WriteError] {
+pub fn rewrite_to_canon(pkt: Bytes, codec: sdp.Codec, src_map: rtp.ext.ExtMap, mut out: Bytes) ->
+    Result[(), rtp.header.WriteError] {
     let Ok(h) = rtp.header.parse(pkt) else {
         return Error(Form)
     }
@@ -142,14 +147,16 @@ pub fn rewrite_to_canon(pkt: Bytes, codec: sdp.Codec, src_map: rtp.ext.ExtMap, m
     let dst_map = canon_ext_map()
     let mut w = rtp.ext.writer()
     if let Ok(found) = rtp.ext.scan(src_map, pkt, h) {
-        let kinds: Inline[rtp.ext.Kind, 7] =[AudioLevel, AbsSendTime, DependencyDescriptor, VideoLayersAllocation, PlayoutDelay, VideoOrientation, AbsCaptureTime]
+        let kinds: Inline[rtp.ext.Kind, 7] =[AudioLevel, AbsSendTime, DependencyDescriptor,
+            VideoLayersAllocation, PlayoutDelay, VideoOrientation, AbsCaptureTime]
         for kind in kinds {
             if let Some(el) = rtp.ext.found(found, kind) {
                 let _ = rtp.ext.put(mut w, dst_map, kind, pkt, el.at, el.len)
             }
         }
     }
-    let fields = rtp.header.Fields(marker: h.marker, pt: canon_pt(codec), seq: h.seq, ts: h.ts, ssrc: h.ssrc)
+    let fields = rtp.header.Fields(marker: h.marker, pt: canon_pt(codec), seq: h.seq, ts: h.ts,
+        ssrc: h.ssrc)
     list.try_reserve(mut out, list.len(pkt) + 64) ?=> |c| Capacity(c)
     let _ = rtp.header.write(fields, view w, mut out)?
     list.append(mut out, list.slice(pkt, pay_at, pay_at + pay_len))
@@ -158,7 +165,8 @@ pub fn rewrite_to_canon(pkt: Bytes, codec: sdp.Codec, src_map: rtp.ext.ExtMap, m
 
 /// Rewrite one plaintext RTP packet from a local unit's `Carried.Media` (`peer.MediaIn`)
 /// directly into an owned canonical `quic.PayloadSlice` once per packet (CAS-2, CAS-3).
-pub fn rewrite_from_media(pkt: Bytes, m: peer.MediaIn, codec: sdp.Codec) -> Result[quic.PayloadSlice, rtp.header.WriteError] {
+pub fn rewrite_from_media(pkt: Bytes, m: peer.MediaIn, codec: sdp.Codec) -> Result[
+    quic.PayloadSlice, rtp.header.WriteError] {
     let end = m.payload_at + m.payload_len
     if end > list.len(pkt) {
         return Error(Form)
@@ -181,7 +189,8 @@ pub fn rewrite_from_media(pkt: Bytes, m: peer.MediaIn, codec: sdp.Codec) -> Resu
         let _ = rtp.ext.put(mut w, dst_map, VideoOrientation, ob, 0, 1)
     }
     let seq: u16 = int.truncate(m.index)
-    let fields = rtp.header.Fields(marker: m.marker, pt: canon_pt(codec), seq: seq, ts: m.ts, ssrc: m.ssrc)
+    let fields = rtp.header.Fields(marker: m.marker, pt: canon_pt(codec), seq: seq, ts: m.ts,
+        ssrc: m.ssrc)
     let mut out: Bytes = list.with_capacity(12 + 32 + m.payload_len)
     let _ = rtp.header.write(fields, view w, mut out)?
     list.append(mut out, list.slice(pkt, m.payload_at, end))

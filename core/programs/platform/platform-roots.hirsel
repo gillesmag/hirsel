@@ -7,7 +7,8 @@ fn catalog_roots(h: Host, now_s: u64) -> Result[List[Bytes], String] waits {
     let snap = store.snapshot(h.db)
     let mut roots: List[Bytes] = list.new()
     {
-        let Ok(take scanned) = store.scan(read_handle, snap, h.t.groups, Unbounded, Unbounded) else {
+        let Ok(take scanned) = store.scan(read_handle, snap, h.t.groups, Unbounded,
+            Unbounded) else {
             return Error("groups")
         }
         let mut rows = take scanned
@@ -28,7 +29,8 @@ fn catalog_roots(h: Host, now_s: u64) -> Result[List[Bytes], String] waits {
         }
     }
     {
-        let Ok(take scanned) = store.scan(read_handle, snap, h.t.deploys, Unbounded, Unbounded) else {
+        let Ok(take scanned) = store.scan(read_handle, snap, h.t.deploys, Unbounded,
+            Unbounded) else {
             return Error("deploys")
         }
         let mut rows = take scanned

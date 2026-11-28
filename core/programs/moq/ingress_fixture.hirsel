@@ -1,7 +1,9 @@
-pub type IngressRow: key = BOnly | BadType | ShortFin | NoCell | CountedNoCell | Checked | NoSteps | CancelDecode
+pub type IngressRow: key = BOnly | BadType | ShortFin | NoCell | CountedNoCell | Checked | NoSteps
+    | CancelDecode
 
 // Begin a two-byte stream type. The second read either completes type zero or ends at FIN.
-fn partial_type_read(mut d: MixedDriver, link: LinkId, stream: LinkStream, mut buf: Bytes) -> Result[(u64, bool), LinkReadError] {
+fn partial_type_read(mut d: MixedDriver, link: LinkId, stream: LinkStream, mut buf: Bytes) ->
+    Result[(u64, bool), LinkReadError] {
     if list.len(buf) == 0 {
         list.push(mut buf, 0x80)
         return Ok((1, false))
@@ -9,7 +11,8 @@ fn partial_type_read(mut d: MixedDriver, link: LinkId, stream: LinkStream, mut b
     Ok((0, false))
 }
 
-fn finish_type_read(mut d: MixedDriver, link: LinkId, stream: LinkStream, mut buf: Bytes) -> Result[(u64, bool), LinkReadError] {
+fn finish_type_read(mut d: MixedDriver, link: LinkId, stream: LinkStream, mut buf: Bytes) -> Result[
+    (u64, bool), LinkReadError] {
     if stream == LinkStream(2) {
         list.push(mut buf, 0)
         return Ok((1, true))
@@ -65,7 +68,8 @@ pub fn ingress_overflow_site() -> Site {
 
 // Use the same pure parse and owner commit as the socket path. Only the callback adds a
 // scratch allocation and an instrumented failure after the header and cursor are complete.
-fn fixture_request(mut a: Session, mut io: LinkIo[MixedDriver], row: IngressRow, expected_site: Site, mut out: List[Event]) {
+fn fixture_request(mut a: Session, mut io: LinkIo[MixedDriver], row: IngressRow,
+    expected_site: Site, mut out: List[Event]) {
     let entered = cell.new(0u64)
     let budget = if row == CountedNoCell {
         0u64
@@ -117,7 +121,8 @@ fn fixture_request(mut a: Session, mut io: LinkIo[MixedDriver], row: IngressRow,
     }
 }
 
-pub fn ingress_fixture(mut io: LinkIo[MixedDriver], limits: Limits, row: IngressRow, expected_site: Site) {
+pub fn ingress_fixture(mut io: LinkIo[MixedDriver], limits: Limits, row: IngressRow,
+    expected_site: Site) {
     let link = option.unwrap(native_link(mut io.driver, ConnectionHandle(3375)))
     let mut a = option.unwrap(link_session(io, link, Server, Both, limits))
     let stream: LinkStream = if row == ShortFin {
@@ -158,7 +163,8 @@ pub fn ingress_fixture(mut io: LinkIo[MixedDriver], limits: Limits, row: Ingress
     }
     io.ops.read = read
     io.ops.close = closer
-    if !is_closed(a) || list.len(a.uni_heads) != 0 || early_stream_count(a) != 0 || a.peer_control != None || list.len(a.rx_fetches) != 0 || list.len(a.rx_subgroups) != 0 {
+    if !is_closed(a) || list.len(a.uni_heads) != 0 || early_stream_count(a) != 0 ||
+        a.peer_control != None || list.len(a.rx_fetches) != 0 || list.len(a.rx_subgroups) != 0 {
         fail("partial decoded state remained on session A")
     }
     if row == NoSteps {

@@ -1,6 +1,7 @@
 fn varint_vector(wire: Bytes, canonical: Bytes, expected: u64) {
     let mut at = 0u64
-    if result.unwrap(codec.read_varint(wire, mut at, list.len(wire))) != expected || at != list.len(wire) {
+    if result.unwrap(codec.read_varint(wire, mut at, list.len(wire))) != expected || at != list.len(
+        wire) {
         fail("RFC 9000 varint decode")
     }
     let mut out: Bytes = list.new()
@@ -14,7 +15,8 @@ fn varint_vector(wire: Bytes, canonical: Bytes, expected: u64) {
 /// oracle: RFC 9000 §16 and Appendix A.1/A.3, plus hand-derived width and window edges.
 @test
 fn varint_and_packet_number_vectors() -> Result[(), ()] {
-    varint_vector(b"\xc2\x19\x7c\x5e\xff\x14\xe8\x8c", b"\xc2\x19\x7c\x5e\xff\x14\xe8\x8c", 151288809941952652)
+    varint_vector(b"\xc2\x19\x7c\x5e\xff\x14\xe8\x8c", b"\xc2\x19\x7c\x5e\xff\x14\xe8\x8c",
+        151288809941952652)
     varint_vector(b"\x9d\x7f\x3e\x7d", b"\x9d\x7f\x3e\x7d", 494878333)
     varint_vector(b"\x7b\xbd", b"\x7b\xbd", 15293)
     varint_vector(b"\x25", b"\x25", 37)
@@ -26,8 +28,10 @@ fn varint_and_packet_number_vectors() -> Result[(), ()] {
     varint_vector(b"\x7f\xff", b"\x7f\xff", 16383)
     varint_vector(b"\x80\x00\x40\x00", b"\x80\x00\x40\x00", 16384)
     varint_vector(b"\xbf\xff\xff\xff", b"\xbf\xff\xff\xff", 1073741823)
-    varint_vector(b"\xc0\x00\x00\x00\x40\x00\x00\x00", b"\xc0\x00\x00\x00\x40\x00\x00\x00", 1073741824)
-    varint_vector(b"\xff\xff\xff\xff\xff\xff\xff\xff", b"\xff\xff\xff\xff\xff\xff\xff\xff", 0x3fffffffffffffff)
+    varint_vector(b"\xc0\x00\x00\x00\x40\x00\x00\x00", b"\xc0\x00\x00\x00\x40\x00\x00\x00",
+        1073741824)
+    varint_vector(b"\xff\xff\xff\xff\xff\xff\xff\xff", b"\xff\xff\xff\xff\xff\xff\xff\xff",
+        0x3fffffffffffffff)
     let mut at = 1u64
     if let Error(Truncated) = codec.read_varint(b"\x00\x40\x25", mut at, 2) {} else {
         fail("varint read beyond its bound")
@@ -50,7 +54,8 @@ fn varint_and_packet_number_vectors() -> Result[(), ()] {
     pn(Some(0x01fffffe), 0, 3, 0x02000000)
     pn(Some(0x1fffffff0), 0x10, 4, 0x200000010)
     pn(Some(0x3fffffffffffffff), 0xff, 1, 0x3fffffffffffffff)
-    if let Error(PacketNumber) = codec.decode_packet_number(Some(0x3fffffffffffffff), 0, 1) {} else {
+    if let Error(PacketNumber) = codec.decode_packet_number(Some(0x3fffffffffffffff), 0,
+        1) {} else {
         fail("decoded a packet number past 2^62 - 1")
     }
     if let Error(PacketNumber) = codec.decode_packet_number(None, 256, 1) {} else {
@@ -88,51 +93,64 @@ fn check_headers() {
     list.push(mut packet, 0xff)
     let mut at = 1u64
     let first = result.unwrap(codec.read_header(packet, mut at, 86, 1))
-    if first.kind != Initial || first.version != 1 || first.packet != span(1, 34) || first.destination != span(7, 1) || first.source != span(9, 2) || first.token != span(12, 2) || first.body != span(15, 20) || at != 35 {
+    if first.kind != Initial || first.version != 1 || first.packet != span(1, 34) ||
+        first.destination != span(7, 1) || first.source != span(9, 2) || first.token != span(12,
+        2) || first.body != span(15, 20) || at != 35 {
         fail("Initial bounds and CIDs")
     }
     if result.unwrap(codec.sample(first)) != span(19, 16) {
         fail("Initial sample bounds")
     }
     let opened = result.unwrap(codec.read_open_header(packet, first))
-    if opened.number != codec.Number(truncated: 0x1234, size: 2) || opened.aad != span(1, 16) || opened.payload != span(17, 18) {
+    if opened.number != codec.Number(truncated: 0x1234, size: 2) || opened.aad != span(1, 16) ||
+        opened.payload != span(17, 18) {
         fail("Initial number and associated data")
     }
-    let second = result.unwrap(codec.read_coalesced_header(packet, mut at, 86, 1, first.destination))
-    if second.kind != Handshake || second.packet != span(35, 29) || second.body != span(44, 20) || at != 64 {
+    let second = result.unwrap(codec.read_coalesced_header(packet, mut at, 86, 1,
+        first.destination))
+    if second.kind != Handshake || second.packet != span(35, 29) || second.body != span(44, 20) ||
+        at != 64 {
         fail("coalesced Handshake boundary")
     }
     let last = result.unwrap(codec.read_coalesced_header(packet, mut at, 86, 1, first.destination))
     let short_open = result.unwrap(codec.read_open_header(packet, last))
-    if last.kind != OneRtt || last.packet != span(64, 22) || last.body != span(66, 20) || at != 86 || !short_open.spin || !short_open.key_phase || short_open.number != codec.Number(truncated: 0xdead, size: 2) {
+    if last.kind != OneRtt || last.packet != span(64, 22) || last.body != span(66, 20) || at !=
+        86 || !short_open.spin || !short_open.key_phase || short_open.number != codec.Number(
+        truncated: 0xdead, size: 2) {
         fail("short header consumes the datagram tail")
     }
     let mut out: Bytes = list.new()
-    result.unwrap(codec.write_long_header(Initial, b"\xaa", b"\xbb\xcc", b"\xde\xad", codec.Number(truncated: 0x1234, size: 2), 18, mut out))
+    result.unwrap(codec.write_long_header(Initial, b"\xaa", b"\xbb\xcc", b"\xde\xad", codec.Number(
+        truncated: 0x1234, size: 2), 18, mut out))
     if out != initial {
         fail("Initial encoding")
     }
     list.truncate(mut out, 0)
-    result.unwrap(codec.write_long_header(Handshake, b"\xaa", b"", b"", codec.Number(truncated: 7, size: 1), 19, mut out))
+    result.unwrap(codec.write_long_header(Handshake, b"\xaa", b"", b"", codec.Number(truncated: 7,
+        size: 1), 19, mut out))
     if out != handshake {
         fail("Handshake encoding")
     }
     list.truncate(mut out, 0)
-    result.unwrap(codec.write_long_header(ZeroRtt, b"", b"", b"", codec.Number(truncated: 0x01020304, size: 4), 16, mut out))
+    result.unwrap(codec.write_long_header(ZeroRtt, b"", b"", b"", codec.Number(
+        truncated: 0x01020304, size: 4), 16, mut out))
     if out != b"\xd3\x00\x00\x00\x01\x00\x00\x14\x01\x02\x03\x04" {
         fail("0-RTT encoding")
     }
     list.truncate(mut out, 0)
-    result.unwrap(codec.write_short_header(b"\xaa", true, true, codec.Number(truncated: 0xdead, size: 2), mut out))
+    result.unwrap(codec.write_short_header(b"\xaa", true, true, codec.Number(truncated: 0xdead,
+        size: 2), mut out))
     if out != short {
         fail("short header encoding")
     }
     packet[41] = 0xbb
     at = 35
-    if let Error(CoalescedDestination) = codec.read_coalesced_header(packet, mut at, 86, 1, first.destination) {} else {
+    if let Error(CoalescedDestination) = codec.read_coalesced_header(packet, mut at, 86, 1,
+        first.destination) {} else {
         fail("coalesced packet accepted another destination CID")
     }
-    if at != 64 || result.unwrap(codec.read_coalesced_header(packet, mut at, 86, 1, first.destination)).kind != OneRtt {
+    if at != 64 || result.unwrap(codec.read_coalesced_header(packet, mut at, 86, 1,
+        first.destination)).kind != OneRtt {
         fail("mismatched CID hid the following coalesced packet")
     }
     check_unnumbered()
@@ -142,7 +160,8 @@ fn check_unnumbered() {
     let retry = b"\xf0\x00\x00\x00\x01\x01\xaa\x01\xbbtt0123456789abcdef"
     let mut at = 0u64
     let h = result.unwrap(codec.read_header(retry, mut at, 27, 1))
-    if h.kind != Retry || h.destination != span(6, 1) || h.source != span(8, 1) || h.token != span(9, 2) || h.body != span(11, 16) || at != 27 {
+    if h.kind != Retry || h.destination != span(6, 1) || h.source != span(8, 1) || h.token != span(
+        9, 2) || h.body != span(11, 16) || at != 27 {
         fail("Retry token and integrity tag")
     }
     let mut out: Bytes = list.new()
@@ -187,20 +206,30 @@ fn check_frames() {
     let mut ranges: List[codec.AckRange] = list.new()
     list.push(mut ranges, codec.AckRange(smallest: 8, largest: 10))
     list.push(mut ranges, codec.AckRange(smallest: 4, largest: 5))
-    expect_frame(b"\x02\x0a\x01\x01\x02\x01\x01", Ack(codec.AckFields(delay: 1, ranges: clone(ranges), ecn: None)))
-    expect_frame(b"\x03\x0a\x01\x01\x02\x01\x01\x02\x03\x04", Ack(codec.AckFields(delay: 1, ranges: take ranges, ecn: Some(codec.EcnCounts(ect0: 2, ect1: 3, ce: 4)))))
+    expect_frame(b"\x02\x0a\x01\x01\x02\x01\x01", Ack(codec.AckFields(delay: 1, ranges: clone(
+        ranges), ecn: None)))
+    expect_frame(b"\x03\x0a\x01\x01\x02\x01\x01\x02\x03\x04", Ack(codec.AckFields(delay: 1,
+        ranges: take ranges, ecn: Some(codec.EcnCounts(ect0: 2, ect1: 3, ce: 4)))))
     expect_frame(b"\x04\x07\x08\x09", ResetStream(stream: 7, code: 8, final_size: 9))
     expect_frame(b"\x05\x07\x08", StopSending(stream: 7, code: 8))
     expect_frame(b"\x06\x08\x02hi", Crypto(offset: 8, data: span(3, 2)))
     expect_frame(b"\x07\x02hi", NewToken(span(2, 2)))
-    expect_frame(b"\x08\x05hi", Stream(stream: 5, offset: 0, fin: false, explicit_len: false, data: span(2, 2)))
-    expect_frame(b"\x09\x05hi", Stream(stream: 5, offset: 0, fin: true, explicit_len: false, data: span(2, 2)))
-    expect_frame(b"\x0a\x05\x02hi", Stream(stream: 5, offset: 0, fin: false, explicit_len: true, data: span(3, 2)))
-    expect_frame(b"\x0b\x05\x02hi", Stream(stream: 5, offset: 0, fin: true, explicit_len: true, data: span(3, 2)))
-    expect_frame(b"\x0c\x05\x03hi", Stream(stream: 5, offset: 3, fin: false, explicit_len: false, data: span(3, 2)))
-    expect_frame(b"\x0d\x05\x03hi", Stream(stream: 5, offset: 3, fin: true, explicit_len: false, data: span(3, 2)))
-    expect_frame(b"\x0e\x05\x03\x02hi", Stream(stream: 5, offset: 3, fin: false, explicit_len: true, data: span(4, 2)))
-    expect_frame(b"\x0f\x05\x03\x02hi", Stream(stream: 5, offset: 3, fin: true, explicit_len: true, data: span(4, 2)))
+    expect_frame(b"\x08\x05hi", Stream(stream: 5, offset: 0, fin: false, explicit_len: false,
+        data: span(2, 2)))
+    expect_frame(b"\x09\x05hi", Stream(stream: 5, offset: 0, fin: true, explicit_len: false,
+        data: span(2, 2)))
+    expect_frame(b"\x0a\x05\x02hi", Stream(stream: 5, offset: 0, fin: false, explicit_len: true,
+        data: span(3, 2)))
+    expect_frame(b"\x0b\x05\x02hi", Stream(stream: 5, offset: 0, fin: true, explicit_len: true,
+        data: span(3, 2)))
+    expect_frame(b"\x0c\x05\x03hi", Stream(stream: 5, offset: 3, fin: false, explicit_len: false,
+        data: span(3, 2)))
+    expect_frame(b"\x0d\x05\x03hi", Stream(stream: 5, offset: 3, fin: true, explicit_len: false,
+        data: span(3, 2)))
+    expect_frame(b"\x0e\x05\x03\x02hi", Stream(stream: 5, offset: 3, fin: false, explicit_len: true,
+        data: span(4, 2)))
+    expect_frame(b"\x0f\x05\x03\x02hi", Stream(stream: 5, offset: 3, fin: true, explicit_len: true,
+        data: span(4, 2)))
     expect_frame(b"\x10\x40\x40", MaxData(64))
     expect_frame(b"\x11\x05\x12", MaxStreamData(stream: 5, limit: 18))
     expect_frame(b"\x12\x12", MaxStreams(bidi: true, limit: 18))
@@ -209,21 +238,27 @@ fn check_frames() {
     expect_frame(b"\x15\x05\x13", StreamDataBlocked(stream: 5, limit: 19))
     expect_frame(b"\x16\x14", StreamsBlocked(bidi: true, limit: 20))
     expect_frame(b"\x17\x15", StreamsBlocked(bidi: false, limit: 21))
-    expect_frame(b"\x18\x03\x01\x02AB0123456789abcdef", NewConnectionId(sequence: 3, retire_prior_to: 1, id: span(4, 2), reset_token: span(6, 16)))
+    expect_frame(b"\x18\x03\x01\x02AB0123456789abcdef", NewConnectionId(sequence: 3,
+        retire_prior_to: 1, id: span(4, 2), reset_token: span(6, 16)))
     expect_frame(b"\x19\x02", RetireConnectionId(2))
     expect_frame(b"\x1a01234567", PathChallenge(span(1, 8)))
     expect_frame(b"\x1b76543210", PathResponse(span(1, 8)))
-    expect_frame(b"\x1c\x0a\x0f\x02hi", TransportClose(code: 10, frame_type: 15, reason: span(4, 2)))
+    expect_frame(b"\x1c\x0a\x0f\x02hi", TransportClose(code: 10, frame_type: 15, reason: span(4,
+        2)))
     expect_frame(b"\x1d\x10\x02hi", ApplicationClose(code: 16, reason: span(3, 2)))
     expect_frame(b"\x1e", HandshakeDone)
-    expect_frame(b"\x24\x04\x08\x0a\x09", ResetStreamAt(stream: 4, code: 8, final_size: 10, reliable_size: 9))
+    expect_frame(b"\x24\x04\x08\x0a\x09", ResetStreamAt(stream: 4, code: 8, final_size: 10,
+        reliable_size: 9))
     expect_frame(b"\x30hi", Datagram(explicit_len: false, data: span(1, 2)))
     expect_frame(b"\x31\x02hi", Datagram(explicit_len: true, data: span(2, 2)))
     // Non-minimal scalar varints are legal. The declared frame boundary excludes the
     // prefix and trailer of the backing buffer, and explicit LEN leaves a following Ping.
     let group = b"\xff\x10\x40\x25\x31\x00\x01\xff"
     let mut r = result.unwrap(codec.frames(group, span(1, 6), OneRtt, 2))
-    if result.unwrap(codec.next_frame(group, mut r)) != Some(MaxData(37)) || result.unwrap(codec.next_frame(group, mut r)) != Some(Datagram(explicit_len: true, data: span(6, 0))) || result.unwrap(codec.next_frame(group, mut r)) != Some(Ping) || result.unwrap(codec.next_frame(group, mut r)) != None {
+    if result.unwrap(codec.next_frame(group, mut r)) != Some(MaxData(37)) || result.unwrap(
+        codec.next_frame(group, mut r)) != Some(Datagram(explicit_len: true, data: span(6, 0))) ||
+        result.unwrap(codec.next_frame(group, mut r)) != Some(Ping) || result.unwrap(
+        codec.next_frame(group, mut r)) != None {
         fail("legal non-minimal field or coalesced frame boundary")
     }
 }
@@ -254,7 +289,8 @@ fn bad_frame(wire: Bytes, t: u64) {
 @test
 fn frame_refusals() -> Result[(), ()] {
     check_frames()
-    for (wire, t) in[(b"\x02\x00\x00\x00\x00", 2u64), (b"\x03\x00\x00\x00\x00\x00\x00\x00", 3u64), (b"\x06\x00\x00", 6u64)] {
+    for (wire, t) in[(b"\x02\x00\x00\x00\x00", 2u64), (b"\x03\x00\x00\x00\x00\x00\x00\x00", 3u64), (
+        b"\x06\x00\x00", 6u64)] {
         wrong_level(wire, ZeroRtt, t, 1200)
     }
     for (wire, t) in[(b"\x07\x01t", 7u64), (b"\x1b01234567", 27u64), (b"\x1e", 30u64)] {
@@ -317,7 +353,8 @@ fn frame_refusals() -> Result[(), ()] {
         fail("empty authenticated packet")
     }
     let mut out = b"x"
-    if let Error(VarintOverflow) = codec.write_frame(MaxData(0x4000000000000000), b"", mut out) {} else {
+    if let Error(VarintOverflow) = codec.write_frame(MaxData(0x4000000000000000), b"",
+        mut out) {} else {
         fail("unrepresentable frame scalar accepted")
     }
     if out != b"x" {
@@ -426,7 +463,8 @@ fn quic_wire_gen() -> std.prop.Gen[Bytes] {
     std.prop.one_of(take arms)
 }
 
-fn quic_check_frame_reencode(wire: Bytes, start: u64, end: u64, kind: codec.PacketKind, max_dg: u64, f: codec.Frame) -> Result[(), String] {
+fn quic_check_frame_reencode(wire: Bytes, start: u64, end: u64, kind: codec.PacketKind, max_dg: u64,
+    f: codec.Frame) -> Result[(), String] {
     let consumed = list.slice(wire, start, end)
     let mut re: Bytes = list.with_capacity(list.len(consumed) + 16)
     if let Error(_) = codec.write_frame(f, wire, mut re) {
@@ -498,20 +536,24 @@ fn quic_total_law(pkt: Bytes) -> Result[(), String] {
                 let mut re: Bytes = list.with_capacity(at + 16)
                 let payload = list.slice(pkt, oh.payload.at, oh.payload.at + oh.payload.len)
                 if h.kind == Initial || h.kind == ZeroRtt || h.kind == Handshake {
-                    let Ok(()) = codec.write_long_header(h.kind, dst, src_id, tok, oh.number, oh.payload.len, mut re) else {
+                    let Ok(()) = codec.write_long_header(h.kind, dst, src_id, tok, oh.number,
+                        oh.payload.len, mut re) else {
                         return Error(string.from("write_long_header failed on decoded header"))
                     }
                     list.append(mut re, payload)
                     if (h.first & 0x0cu8) == 0 && list.len(re) == at && re != consumed {
-                        return Error(string.from("long header did not re-encode to consumed prefix"))
+                        return Error(string.from(
+                            "long header did not re-encode to consumed prefix"))
                     }
                 } else if h.kind == OneRtt {
-                    let Ok(()) = codec.write_short_header(dst, oh.spin, oh.key_phase, oh.number, mut re) else {
+                    let Ok(()) = codec.write_short_header(dst, oh.spin, oh.key_phase, oh.number,
+                        mut re) else {
                         return Error(string.from("write_short_header failed on decoded header"))
                     }
                     list.append(mut re, payload)
                     if (h.first & 0x18u8) == 0 && re != consumed {
-                        return Error(string.from("short header did not re-encode to consumed prefix"))
+                        return Error(string.from(
+                            "short header did not re-encode to consumed prefix"))
                     }
                 }
             } else if h.kind == Retry {
@@ -542,7 +584,8 @@ fn quic_total_law(pkt: Bytes) -> Result[(), String] {
                         }
                         let mut r2 = match codec.frames(re, span(0, list.len(re)), kind, 1200) {
                             Ok(fr) => fr,
-                            Error(_) => return Error(string.from("re-encoded frame refused by frames()")),
+                            Error(_) => return Error(string.from(
+                                "re-encoded frame refused by frames()")),
                         }
                         let Ok(Some(f2)) = codec.next_frame(re, mut r2) else {
                             return Error(string.from("re-encoded frame did not re-decode"))
@@ -555,7 +598,8 @@ fn quic_total_law(pkt: Bytes) -> Result[(), String] {
                             return Error(string.from("second write_frame failed"))
                         }
                         if re2 != re {
-                            return Error(string.from("canonical frame did not stabilize on re-encode"))
+                            return Error(string.from(
+                                "canonical frame did not stabilize on re-encode"))
                         }
                     },
                     Error(_) => break,
@@ -596,7 +640,8 @@ fn header_refusals() {
     }
     initial[4] = 2
     at = 0
-    if let Error(SmallUnsupportedVersion) = codec.read_first_header(initial, mut at, 1199, 0, true) {} else {
+    if let Error(SmallUnsupportedVersion) = codec.read_first_header(initial, mut at, 1199, 0,
+        true) {} else {
         fail("server accepted a 1199-byte datagram for Version Negotiation")
     }
     list.push(mut initial, 0)
@@ -632,14 +677,17 @@ fn header_refusals() {
     if let Error(DatagramTooShort) = codec.read_first_header(b"\x40", mut at, 1, 0, true) {} else {
         fail("datagram shorter than 21 bytes")
     }
-    if let Error(Truncated) = codec.read_header(b"\xe0\x00\x00\x00\x01\x00\x00\x02a", mut at, 9, 0) {} else {
+    if let Error(Truncated) = codec.read_header(b"\xe0\x00\x00\x00\x01\x00\x00\x02a", mut at, 9,
+        0) {} else {
         fail("long packet length passed datagram end")
     }
-    if let Error(VersionList) = codec.read_header(b"\xc0\x00\x00\x00\x00\x00\x00\x00", mut at, 8, 0) {} else {
+    if let Error(VersionList) = codec.read_header(b"\xc0\x00\x00\x00\x00\x00\x00\x00", mut at, 8,
+        0) {} else {
         fail("partial Version Negotiation list")
     }
     at = 0
-    if let Error(RetryToken) = codec.read_header(b"\xf0\x00\x00\x00\x01\x00\x000123456789abcdef", mut at, 23, 0) {} else {
+    if let Error(RetryToken) = codec.read_header(b"\xf0\x00\x00\x00\x01\x00\x000123456789abcdef",
+        mut at, 23, 0) {} else {
         fail("Retry without a token")
     }
     if let Error(ReservedBits) = codec.check_reserved_bits(OneRtt, 0x48) {} else {
@@ -647,7 +695,8 @@ fn header_refusals() {
     }
 }
 
-fn wrap_handshake(mut client: quic.Endpoint, mut server: quic.Endpoint, from: Addr, start: u64) -> (Option[quic.ConnectionHandle], Option[quic.CloseReason]) {
+fn wrap_handshake(mut client: quic.Endpoint, mut server: quic.Endpoint, from: Addr, start: u64) -> (
+    Option[quic.ConnectionHandle], Option[quic.CloseReason]) {
     let mut now = start
     let mut at_server: List[quic.Event] = list.new()
     let mut at_client: List[quic.Event] = list.new()
@@ -693,7 +742,8 @@ fn connection_handles_wrap_past_u32_limit() -> Result[(), ()] {
     // Keep a long-lived connection on ConnectionHandle(0) while advancing next_handle
     // to 0xfffffffe (two below 2^32).
     let mut c0 = qs3_client()
-    let _ = result.unwrap(quic.connect(mut c0, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, transport_config(None)))
+    let _ = result.unwrap(quic.connect(mut c0, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
+        None, transport_config(None)))
     let (h0_opt, _) = wrap_handshake(mut c0, mut server, CLIENT_ADDR, 1000000)
     let Some(h0) = h0_opt else {
         fail("initial live connection did not establish")
@@ -705,24 +755,28 @@ fn connection_handles_wrap_past_u32_limit() -> Result[(), ()] {
     // Accept three more Initials crossing 2^32: 0xfffffffe, 0xffffffff, then wrapping
     // past 2^32 while skipping still-live ConnectionHandle(0) to assign ConnectionHandle(1).
     let mut c1 = qs3_client()
-    let _ = result.unwrap(quic.connect(mut c1, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, transport_config(None)))
+    let _ = result.unwrap(quic.connect(mut c1, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
+        None, transport_config(None)))
     let (h1_opt, _) = wrap_handshake(mut c1, mut server, CLIENT_ADDR, 50000000)
     let Some(h1) = h1_opt else {
         fail("connection at 0xfffffffe did not establish")
     }
     let mut c2 = qs3_client()
-    let _ = result.unwrap(quic.connect(mut c2, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, transport_config(None)))
+    let _ = result.unwrap(quic.connect(mut c2, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
+        None, transport_config(None)))
     let (h2_opt, _) = wrap_handshake(mut c2, mut server, CLIENT_ADDR, 100000000)
     let Some(h2) = h2_opt else {
         fail("connection at 0xffffffff did not establish")
     }
     let mut c3 = qs3_client()
-    let _ = result.unwrap(quic.connect(mut c3, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, transport_config(None)))
+    let _ = result.unwrap(quic.connect(mut c3, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
+        None, transport_config(None)))
     let (h3_opt, _) = wrap_handshake(mut c3, mut server, CLIENT_ADDR, 150000000)
     let Some(h3) = h3_opt else {
         fail("endpoint refused an Initial after 2^32 handles while live < limits.connections")
     }
-    if h1 != ConnectionHandle(0xfffffffe) || h2 != ConnectionHandle(0xffffffff) || h3 != ConnectionHandle(1) {
+    if h1 != ConnectionHandle(0xfffffffe) || h2 != ConnectionHandle(0xffffffff) || h3 !=
+        ConnectionHandle(1) {
         fail("wrapped handle collided with still-live handle 0 or chose wrong wrapped id")
     }
     if quic.live_connections(server) != 4 {
@@ -737,7 +791,8 @@ fn connection_handles_wrap_past_u32_limit() -> Result[(), ()] {
     // At live == limits.connections (4), a 5th Initial must still be refused with
     // CONNECTION_REFUSED (0x02).
     let mut c4 = qs3_client()
-    let _ = result.unwrap(quic.connect(mut c4, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, transport_config(None)))
+    let _ = result.unwrap(quic.connect(mut c4, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
+        None, transport_config(None)))
     let (h4_opt, c4_closed) = wrap_handshake(mut c4, mut server, CLIENT_ADDR, 200000000)
     if h4_opt != None || quic.live_connections(server) != 4 {
         fail("server admitted past EndpointLimits.connections")
@@ -753,7 +808,8 @@ fn connection_handles_wrap_past_u32_limit() -> Result[(), ()] {
         fail("idle connection did not release its slot")
     }
     let mut c5 = qs3_client()
-    let _ = result.unwrap(quic.connect(mut c5, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, transport_config(None)))
+    let _ = result.unwrap(quic.connect(mut c5, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
+        None, transport_config(None)))
     let (h5_opt, _) = wrap_handshake(mut c5, mut server, CLIENT_ADDR, 5040000000)
     if h5_opt == None || quic.live_connections(server) != 4 {
         fail("server did not admit a new Initial after releasing a slot past 2^32 handles")
@@ -761,8 +817,10 @@ fn connection_handles_wrap_past_u32_limit() -> Result[(), ()] {
     // Client-side connect() also wraps past 2^32 without returning Limit.
     let mut wrap_client = qs3_client()
     quic.set_next_handle(mut wrap_client, 0xffffffff)
-    let a = result.unwrap(quic.connect(mut wrap_client, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, transport_config(None)))
-    let b = result.unwrap(quic.connect(mut wrap_client, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, transport_config(None)))
+    let a = result.unwrap(quic.connect(mut wrap_client, 0, SERVER_ADDR, "server", cert_pin(
+        old_digest()), None, transport_config(None)))
+    let b = result.unwrap(quic.connect(mut wrap_client, 0, SERVER_ADDR, "server", cert_pin(
+        old_digest()), None, transport_config(None)))
     if a != ConnectionHandle(0xffffffff) || b != ConnectionHandle(0) {
         fail("client connect() did not wrap connection handle across 2^32")
     }

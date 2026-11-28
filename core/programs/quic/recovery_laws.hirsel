@@ -30,7 +30,8 @@ fn numbers(take what: String, got: List[u64], first: u64, count: u64) {
     }
 }
 
-fn ack(mut r: recovery.Recovery, now: u64, smallest: u64, largest: u64, delay: u64) -> recovery.AckResult {
+fn ack(mut r: recovery.Recovery, now: u64, smallest: u64, largest: u64, delay: u64) ->
+    recovery.AckResult {
     let mut ranges: List[codec.AckRange] = list.new()
     list.push(mut ranges, codec.AckRange(smallest: smallest, largest: largest))
     recovery.on_ack(mut r, now, recovery.APPLICATION, ranges, delay, None)
@@ -297,10 +298,12 @@ fn long_idle() -> quic.TransportConfig {
 fn sim_endpoint(client: bool) -> quic.Endpoint {
     if client {
         let mut e = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), None))
-        let _ = result.unwrap(quic.connect(mut e, 0, SIM_SERVER, "server", cert_pin(old_digest()), None, long_idle()))
+        let _ = result.unwrap(quic.connect(mut e, 0, SIM_SERVER, "server", cert_pin(old_digest()),
+            None, long_idle()))
         take e
     } else {
-        result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((p256_identity(false), long_idle()))))
+        result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((p256_identity(
+            false), long_idle()))))
     }
 }
 
@@ -359,7 +362,8 @@ fn sim_end(take plan: SimEnd) -> SimTrace waits {
         list.clear(mut events)
         list.clear(mut data)
         list.clear(mut packets)
-        match host.udp_recv(mut socket, mut data, mut packets, At(clock, order.max(wake, now + 1))) {
+        match host.udp_recv(mut socket, mut data, mut packets, At(clock, order.max(wake, now +
+            1))) {
             Ok(_) => (),
             Error(TimedOut) => (),
             Error(_) => fail("sim.udp receive failed"),
@@ -401,12 +405,15 @@ fn loss_recovery_under_sim_udp(tasks: Tasks) -> Result[(), ()] waits {
     config.loss = std.sim.udp.Loss(good_to_bad: 0, bad_to_good: 0, good_loss: 500000, bad_loss: 0)
     let (vnet, take port) = provide.net(bytes 1048576)
     let (take world, clock) = std.sim.world.new(1, 0, 0)
-    let sim = std.sim.udp.Server(config, plan: std.sim.world.plan_from(script, 0), world: take world, clock, tasks, port: take port, captures: list.new())
+    let sim = std.sim.udp.Server(config, plan: std.sim.world.plan_from(script, 0),
+        world: take world, clock, tasks, port: take port, captures: list.new())
     let served = task.spawn(tasks, bytes 8388608, take sim, std.sim.udp.serve)
     let (take client_socket, _) = result.unwrap(host.udp_bind(vnet, SIM_CLIENT, SIM_SOCKET))
     let (take server_socket, _) = result.unwrap(host.udp_bind(vnet, SIM_SERVER, SIM_SOCKET))
-    let client_task = task.spawn(tasks, bytes 16777216, SimEnd(client: true, clock, socket: take client_socket), sim_end)
-    let server_task = task.spawn(tasks, bytes 16777216, SimEnd(client: false, clock, socket: take server_socket), sim_end)
+    let client_task = task.spawn(tasks, bytes 16777216, SimEnd(client: true, clock,
+        socket: take client_socket), sim_end)
+    let server_task = task.spawn(tasks, bytes 16777216, SimEnd(client: false, clock,
+        socket: take server_socket), sim_end)
     let c = result.unwrap(task.join(take client_task))
     let s = result.unwrap(task.join(take server_task))
     result.unwrap(task.join(take served))
@@ -452,7 +459,8 @@ type Sent {
 
 /// Send everything one end has at `now` onto a 10 ms path. The server's first datagram
 /// that starts with a short header is lost when `drop_done` is set.
-fn send_all(mut e: quic.Endpoint, now: u64, server: bool, drop_done: bool, mut dropped: bool, mut path: List[Datagram], mut log: List[Sent]) -> u64 {
+fn send_all(mut e: quic.Endpoint, now: u64, server: bool, drop_done: bool, mut dropped: bool,
+    mut path: List[Datagram], mut log: List[Sent]) -> u64 {
     let mut wake = SIM_NONE
     for _ in 0u64 .. 64 {
         let mut out: Bytes = list.with_capacity(16 * 1500)
@@ -470,7 +478,8 @@ fn send_all(mut e: quic.Endpoint, now: u64, server: bool, drop_done: bool, mut d
                 if server && drop_done && !dropped && first & 0x80 == 0 {
                     dropped = true
                 } else {
-                    list.push(mut path, Datagram(at: now + 10 * MS, to_server: !server, data: clone(list.slice(out, at, at + len))))
+                    list.push(mut path, Datagram(at: now + 10 * MS, to_server: !server, data: clone(
+                        list.slice(out, at, at + len))))
                 }
             }
         }
@@ -499,9 +508,11 @@ fn connected(events: List[quic.Event]) -> bool {
 /// RFC 9000 §13.3 (HANDSHAKE_DONE is sent again until acknowledged).
 @test
 fn handshake_done_is_retransmitted() -> Result[(), ()] {
-    let mut server = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((p256_identity(false), long_idle()))))
+    let mut server = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((
+        p256_identity(false), long_idle()))))
     let mut client = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), None))
-    let _ = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, long_idle()))
+    let _ = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
+        None, long_idle()))
     let mut path: List[Datagram] = list.new()
     let mut log: List[Sent] = list.new()
     let mut at_client: List[quic.Event] = list.new()
@@ -523,9 +534,11 @@ fn handshake_done_is_retransmitted() -> Result[(), ()] {
                 let mut wire: Bytes = clone(d.data)
                 let len = list.len(wire)
                 if d.to_server {
-                    quic.receive_datagram(mut server, now, CLIENT_ADDR, 0, mut wire, 0, len, mut at_server)
+                    quic.receive_datagram(mut server, now, CLIENT_ADDR, 0, mut wire, 0, len,
+                        mut at_server)
                 } else {
-                    quic.receive_datagram(mut client, now, SERVER_ADDR, 0, mut wire, 0, len, mut at_client)
+                    quic.receive_datagram(mut client, now, SERVER_ADDR, 0, mut wire, 0, len,
+                        mut at_client)
                 }
             } else {
                 list.push(mut later, clone(d))
@@ -535,7 +548,8 @@ fn handshake_done_is_retransmitted() -> Result[(), ()] {
         quic.timeout(mut client, now, mut at_client)
         quic.timeout(mut server, now, mut at_server)
     }
-    if !dropped || !connected(at_client) || !connected(at_server) || list.len(at_client) != 1 || list.len(at_server) != 1 {
+    if !dropped || !connected(at_client) || !connected(at_server) || list.len(at_client) != 1 ||
+        list.len(at_server) != 1 {
         fail("both ends connect, with the first HANDSHAKE_DONE lost and no close")
     }
     let mut short = 0u64
@@ -617,7 +631,8 @@ fn q9_dropped(case: u64, index: u64) -> bool {
 }
 
 /// Send everything the client has at `now`, losing what q9_dropped names; the wake.
-fn q9_flush(mut e: quic.Endpoint, mut socket: UdpSocket, now: u64, case: u64, mut trace: Q9Trace) -> u64 waits {
+fn q9_flush(mut e: quic.Endpoint, mut socket: UdpSocket, now: u64, case: u64, mut trace: Q9Trace) ->
+    u64 waits {
     let mut wake = Q9_END
     for _ in 0u64 .. 64 {
         let mut out: Bytes = list.with_capacity(16 * 1500)
@@ -657,7 +672,8 @@ fn q9_client(take plan: Q9Plan) -> Q9Trace waits {
     let Q9Plan(clock, socket: take given, case) = take plan
     let mut socket = take given
     let mut e = result.unwrap(quic.endpoint(provide.random(50 + case), endpoint_config(), None))
-    let _ = result.unwrap(quic.connect(mut e, 0, SIM_SERVER, "server", cert_pin(old_digest()), None, q9_transport()))
+    let _ = result.unwrap(quic.connect(mut e, 0, SIM_SERVER, "server", cert_pin(old_digest()), None,
+        q9_transport()))
     let burst = match case {
         0 => 4u64,
         1 => 2u64,
@@ -668,7 +684,8 @@ fn q9_client(take plan: Q9Plan) -> Q9Trace waits {
     let mut warm = 0u64
     let mut burst_sent = false
     let mut last = 0u64
-    let mut trace = Q9Trace(sends: list.new(), changed: list.new(), windows: list.new(), srtt: 0, window: 0)
+    let mut trace = Q9Trace(sends: list.new(), changed: list.new(), windows: list.new(), srtt: 0,
+        window: 0)
     let mut events: List[quic.Event] = list.new()
     let mut data: Bytes = list.with_capacity(64 * 1536)
     let mut packets: List[UdpPacket] = list.with_capacity(64)
@@ -722,7 +739,8 @@ fn q9_client(take plan: Q9Plan) -> Q9Trace waits {
         }
         list.clear(mut data)
         list.clear(mut packets)
-        match host.udp_recv(mut socket, mut data, mut packets, At(clock, order.max(wake, now + 1))) {
+        match host.udp_recv(mut socket, mut data, mut packets, At(clock, order.max(wake, now +
+            1))) {
             Ok(_) => (),
             Error(TimedOut) => (),
             Error(_) => fail("sim.udp receive failed"),
@@ -743,7 +761,8 @@ fn q9_client(take plan: Q9Plan) -> Q9Trace waits {
 fn q9_server(take plan: Q9Plan) -> u64 waits {
     let Q9Plan(clock, socket: take given, ..) = take plan
     let mut socket = take given
-    let mut e = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((p256_identity(false), q9_transport()))))
+    let mut e = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((
+        p256_identity(false), q9_transport()))))
     let mut opened = 0u64
     let mut events: List[quic.Event] = list.new()
     while host.mono_ns(clock) < Q9_END {
@@ -775,15 +794,18 @@ fn q9_end_to_end(tasks: Tasks) waits {
     let script = std.sim.world.Script(tail_seed: 9, streams: list.new())
     let (vnet, take port) = provide.net(bytes 1048576)
     let (take world, clock) = std.sim.world.new(1, 0, 0)
-    let sim = std.sim.udp.Server(config, plan: std.sim.world.plan_from(script, 0), world: take world, clock, tasks, port: take port, captures: list.new())
+    let sim = std.sim.udp.Server(config, plan: std.sim.world.plan_from(script, 0),
+        world: take world, clock, tasks, port: take port, captures: list.new())
     let served = task.spawn(tasks, bytes 8388608, take sim, std.sim.udp.serve)
     let (take server_socket, _) = result.unwrap(host.udp_bind(vnet, SIM_SERVER, SIM_SOCKET))
-    let server = task.spawn(tasks, bytes 4194304, Q9Plan(clock, socket: take server_socket, case: 0), q9_server)
+    let server = task.spawn(tasks, bytes 4194304, Q9Plan(clock, socket: take server_socket,
+        case: 0), q9_server)
     let mut clients: List[Task[Q9Trace]] = list.new()
     for case in 0u64 .. 3 {
         let at = Addr(ip: V4(0x0a000010u32 + int.narrow(case)), port: 4433)
         let (take socket, _) = result.unwrap(host.udp_bind(vnet, at, SIM_SOCKET))
-        list.push(mut clients, task.spawn(tasks, bytes 4194304, Q9Plan(clock, socket: take socket, case: case), q9_client))
+        list.push(mut clients, task.spawn(tasks, bytes 4194304, Q9Plan(clock, socket: take socket,
+            case: case), q9_client))
     }
     // Joined last case first: traces[2 - case].
     let mut traces: List[Q9Trace] = list.new()
@@ -829,5 +851,6 @@ fn q9_end_to_end(tasks: Tasks) waits {
     for v in[0u64, 46u64, 138u64, 138u64, 322u64, 322u64, 690u64, 690u64] {
         list.push(mut persistent, v * MS)
     }
-    q9_case("persistent congestion: sends from T, or cwnd 2400 at T + 710", traces[0], persistent, 710, 2400)
+    q9_case("persistent congestion: sends from T, or cwnd 2400 at T + 710", traces[0], persistent,
+        710, 2400)
 }

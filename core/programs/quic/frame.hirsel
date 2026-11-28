@@ -15,7 +15,16 @@ pub type AckFields: key {
     ecn: Option[EcnCounts]
 }
 
-pub type Frame: key = Padding(u64) | Ping | Ack(AckFields) | ResetStream(stream: u64, code: u64, final_size: u64) | StopSending(stream: u64, code: u64) | Crypto(offset: u64, data: Span) | NewToken(Span) | Stream(stream: u64, offset: u64, fin: bool, explicit_len: bool, data: Span) | MaxData(u64) | MaxStreamData(stream: u64, limit: u64) | MaxStreams(bidi: bool, limit: u64) | DataBlocked(u64) | StreamDataBlocked(stream: u64, limit: u64) | StreamsBlocked(bidi: bool, limit: u64) | NewConnectionId(sequence: u64, retire_prior_to: u64, id: Span, reset_token: Span) | RetireConnectionId(u64) | PathChallenge(Span) | PathResponse(Span) | TransportClose(code: u64, frame_type: u64, reason: Span) | ApplicationClose(code: u64, reason: Span) | HandshakeDone | ResetStreamAt(stream: u64, code: u64, final_size: u64, reliable_size: u64) | Datagram(explicit_len: bool, data: Span)
+pub type Frame: key = Padding(u64) | Ping | Ack(AckFields) | ResetStream(stream: u64, code: u64,
+    final_size: u64) | StopSending(stream: u64, code: u64) | Crypto(offset: u64, data: Span)
+    | NewToken(Span) | Stream(stream: u64, offset: u64, fin: bool, explicit_len: bool, data: Span)
+    | MaxData(u64) | MaxStreamData(stream: u64, limit: u64) | MaxStreams(bidi: bool, limit: u64)
+    | DataBlocked(u64) | StreamDataBlocked(stream: u64, limit: u64) | StreamsBlocked(bidi: bool,
+    limit: u64) | NewConnectionId(sequence: u64, retire_prior_to: u64, id: Span, reset_token: Span)
+    | RetireConnectionId(u64) | PathChallenge(Span) | PathResponse(Span) | TransportClose(code: u64,
+    frame_type: u64, reason: Span) | ApplicationClose(code: u64, reason: Span) | HandshakeDone
+    | ResetStreamAt(stream: u64, code: u64, final_size: u64, reliable_size: u64) | Datagram(
+    explicit_len: bool, data: Span)
 
 pub opaque type FrameReader {
     next: u64,
@@ -28,14 +37,16 @@ const MAX_STREAMS: u64 = 1u64 << 60
 
 /// Begin reading authenticated plaintext. max_datagram_frame is the locally advertised
 /// limit including the frame type and length. Zero means DATAGRAM was not advertised.
-pub fn frames(input: Bytes, payload: Span, kind: PacketKind, max_datagram_frame: u64) -> Result[FrameReader, CodecError] {
+pub fn frames(input: Bytes, payload: Span, kind: PacketKind, max_datagram_frame: u64) -> Result[
+    FrameReader, CodecError] {
     if payload.at > list.len(input) || payload.len > list.len(input) - payload.at {
         return Error(Bounds)
     }
     if !numbered(kind) || payload.len == 0 {
         return Error(ProtocolViolation(0))
     }
-    Ok(FrameReader(next: payload.at, end: payload.at + payload.len, kind: kind, max_datagram_frame: max_datagram_frame))
+    Ok(FrameReader(next: payload.at, end: payload.at + payload.len, kind: kind,
+        max_datagram_frame: max_datagram_frame))
 }
 
 // RFC 9000 Table 3, RFC 9221 §5 and reliable-stream-reset-11 §§3–4.
@@ -79,7 +90,8 @@ pub fn next_frame(input: Bytes, mut reader: FrameReader) -> Result[Option[Frame]
 /// Like next_frame, reusing `ack_ranges` for ACK frames instead of allocating a list per
 /// frame. For Ack frames, the returned AckFields carries an empty ranges list and the
 /// decoded ranges live in `ack_ranges`.
-pub fn next_frame_into(input: Bytes, mut reader: FrameReader, mut ack_ranges: List[AckRange]) -> Result[Option[Frame], CodecError] {
+pub fn next_frame_into(input: Bytes, mut reader: FrameReader, mut ack_ranges: List[AckRange]) ->
+    Result[Option[Frame], CodecError] {
     if reader.next == reader.end {
         return Ok(None)
     }
@@ -127,7 +139,8 @@ fn frame_data(input: Bytes, mut c: Cursor, explicit_len: bool) -> Result[Span, C
     }
 }
 
-fn frame_body(input: Bytes, mut c: Cursor, t: u64, mut ack_ranges: List[AckRange]) -> Result[Frame, CodecError] {
+fn frame_body(input: Bytes, mut c: Cursor, t: u64, mut ack_ranges: List[AckRange]) -> Result[Frame,
+    CodecError] {
     match t {
         0x00 => {
             let start = c.at - 1
@@ -162,13 +175,15 @@ fn frame_body(input: Bytes, mut c: Cursor, t: u64, mut ack_ranges: List[AckRange
             let stream = varint(input, mut c)?
             Ok(MaxStreamData(stream: stream, limit: varint(input, mut c)?))
         },
-        0x12 ..= 0x13 => Ok(MaxStreams(bidi: t == 0x12, limit: stream_limit(varint(input, mut c)?)?)),
+        0x12 ..= 0x13 => Ok(MaxStreams(bidi: t == 0x12, limit: stream_limit(varint(input,
+            mut c)?)?)),
         0x14 => Ok(DataBlocked(varint(input, mut c)?)),
         0x15 => {
             let stream = varint(input, mut c)?
             Ok(StreamDataBlocked(stream: stream, limit: varint(input, mut c)?))
         },
-        0x16 ..= 0x17 => Ok(StreamsBlocked(bidi: t == 0x16, limit: stream_limit(varint(input, mut c)?)?)),
+        0x16 ..= 0x17 => Ok(StreamsBlocked(bidi: t == 0x16, limit: stream_limit(varint(input,
+            mut c)?)?)),
         0x18 => read_new_cid(input, mut c),
         0x19 => Ok(RetireConnectionId(varint(input, mut c)?)),
         0x1a => Ok(PathChallenge(take_span(mut c, 8)?)),
@@ -176,7 +191,8 @@ fn frame_body(input: Bytes, mut c: Cursor, t: u64, mut ack_ranges: List[AckRange
         0x1c => {
             let code = varint(input, mut c)?
             let frame_type = varint(input, mut c)?
-            Ok(TransportClose(code: code, frame_type: frame_type, reason: sized_data(input, mut c)?))
+            Ok(TransportClose(code: code, frame_type: frame_type, reason: sized_data(input,
+                mut c)?))
         },
         0x1d => {
             let code = varint(input, mut c)?
@@ -184,7 +200,8 @@ fn frame_body(input: Bytes, mut c: Cursor, t: u64, mut ack_ranges: List[AckRange
         },
         0x1e => Ok(HandshakeDone),
         0x24 => read_reset(input, mut c, true),
-        0x30 ..= 0x31 => Ok(Datagram(explicit_len: t == 0x31, data: frame_data(input, mut c, t == 0x31)?)),
+        0x30 ..= 0x31 => Ok(Datagram(explicit_len: t == 0x31, data: frame_data(input, mut c, t ==
+            0x31)?)),
         _ => Error(FrameEncodingError(t)),
     }
 }
@@ -213,7 +230,8 @@ fn read_stream(input: Bytes, mut c: Cursor, t: u64) -> Result[Frame, CodecError]
     let explicit_len = (t & 2) != 0
     let data = frame_data(input, mut c, explicit_len)?
     validate_offset(offset, data.len)?
-    Ok(Stream(stream: stream, offset: offset, fin: (t & 1) != 0, explicit_len: explicit_len, data: data))
+    Ok(Stream(stream: stream, offset: offset, fin: (t & 1) != 0, explicit_len: explicit_len,
+        data: data))
 }
 
 fn read_reset(input: Bytes, mut c: Cursor, at_reliable: bool) -> Result[Frame, CodecError] {
@@ -227,7 +245,8 @@ fn read_reset(input: Bytes, mut c: Cursor, at_reliable: bool) -> Result[Frame, C
     if reliable_size > final_size {
         return Error(InvalidValue)
     }
-    Ok(ResetStreamAt(stream: stream, code: code, final_size: final_size, reliable_size: reliable_size))
+    Ok(ResetStreamAt(stream: stream, code: code, final_size: final_size,
+        reliable_size: reliable_size))
 }
 
 fn read_new_cid(input: Bytes, mut c: Cursor) -> Result[Frame, CodecError] {
@@ -238,10 +257,12 @@ fn read_new_cid(input: Bytes, mut c: Cursor) -> Result[Frame, CodecError] {
         return Error(InvalidValue)
     }
     let reset_token = take_span(mut c, 16)?
-    Ok(NewConnectionId(sequence: sequence, retire_prior_to: retire_prior_to, id: id, reset_token: reset_token))
+    Ok(NewConnectionId(sequence: sequence, retire_prior_to: retire_prior_to, id: id,
+        reset_token: reset_token))
 }
 
-fn read_ack_into(input: Bytes, mut c: Cursor, has_ecn: bool, mut ranges: List[AckRange]) -> Result[AckFields, CodecError] {
+fn read_ack_into(input: Bytes, mut c: Cursor, has_ecn: bool, mut ranges: List[AckRange]) -> Result[
+    AckFields, CodecError] {
     let mut largest = varint(input, mut c)?
     let delay = varint(input, mut c)?
     let count = varint(input, mut c)?

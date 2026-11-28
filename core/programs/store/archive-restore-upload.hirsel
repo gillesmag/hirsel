@@ -1,6 +1,7 @@
 // The child frame checksums already bind the new identity and offsets. Only
 // the fixed-size native HEADER differs between a Directory and object pack.
-fn restore_pack_part(mut file: HostFile, path: String, offset: u64, width: u64, header: Bytes) -> Result[Bytes, Error] waits {
+fn restore_pack_part(mut file: HostFile, path: String, offset: u64, width: u64, header: Bytes) ->
+    Result[Bytes, Error] waits {
     let mut part = failure_result_from_rep(manifest.read_disk_bytes(mut file, path, offset, width))?
     if offset == 0 {
         for i in 0u64 .. 72 {
@@ -10,7 +11,9 @@ fn restore_pack_part(mut file: HostFile, path: String, offset: u64, width: u64, 
     Ok(take part)
 }
 
-fn restore_upload_parts(mut dst: std.object.Client, mut upload: std.object.Upload, mut file: HostFile, path: String, size: u64, width: u64, hdr: Bytes, due: u64) -> Result[(), Error] waits {
+fn restore_upload_parts(mut dst: std.object.Client, mut upload: std.object.Upload,
+    mut file: HostFile, path: String, size: u64, width: u64, hdr: Bytes, due: u64) -> Result[(),
+    Error] waits {
     let mut pos = 0u64
     while pos < size {
         let part_length = order.min(width, size - pos)
@@ -24,7 +27,8 @@ fn restore_upload_parts(mut dst: std.object.Client, mut upload: std.object.Uploa
     Ok(())
 }
 
-fn restore_upload_pack(mut dst: std.object.Client, d: Dir, id: types.StoreKey, seq: u64, due: u64) -> Result[pages.HistoryRef, Error] waits {
+fn restore_upload_pack(mut dst: std.object.Client, d: Dir, id: types.StoreKey, seq: u64,
+    due: u64) -> Result[pages.HistoryRef, Error] waits {
     let path = failure_result_from_rep(manifest.paged_pack_path(seq))?
     let mut file = failure_result_from_rep(manifest.disk_io(host.open(d, path, Read)))?
     let size = (failure_result_from_rep(manifest.disk_io(host.stat_file(mut file)))?).size
@@ -32,7 +36,8 @@ fn restore_upload_pack(mut dst: std.object.Client, d: Dir, id: types.StoreKey, s
         return Error(failure_from_rep(format.disk_fault(path, 0, Truncated)))
     }
     let mut hdr: Bytes = list.with_capacity(72)
-    failure_result_from_rep(types.capacity(format.history_append_header(mut hdr, format.DiskContext(store: id, role: 3, seq), 1, 1)))?
+    failure_result_from_rep(types.capacity(format.history_append_header(mut hdr, format.DiskContext(
+        store: id, role: 3, seq), 1, 1)))?
     let mut digest = std.check.start()
     let mut pos = 0u64
     while pos < size {
@@ -54,7 +59,8 @@ fn restore_upload_pack(mut dst: std.object.Client, d: Dir, id: types.StoreKey, s
         }
     } else {
         let mut upload = std.object.upload(mut dst, name, NoClobber, due) ?=> Remote
-        if let Error(take problem) = restore_upload_parts(mut dst, mut upload, mut file, path, size, part_size, hdr, due) {
+        if let Error(take problem) = restore_upload_parts(mut dst, mut upload, mut file, path, size,
+            part_size, hdr, due) {
             let _ = std.object.abort(mut dst, take upload, due)
             return Error(take problem)
         }

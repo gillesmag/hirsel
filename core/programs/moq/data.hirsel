@@ -34,7 +34,8 @@ pub type SubgroupHeader: key {
 
 /// What a unidirectional stream is, from its first varint (moqt-23 §6.4.1). For
 /// `ControlStream` the reader leaves `at` on the SETUP type, which `read_message` reads.
-pub type StreamHeader: key = SubgroupStream(SubgroupHeader) | FetchStream(request: u64) | PaddingStream | ControlStream
+pub type StreamHeader: key = SubgroupStream(SubgroupHeader) | FetchStream(request: u64)
+    | PaddingStream | ControlStream
 
 /// One object's fields on a subgroup stream (moqt-23 §11.3.1 Figure 27).
 pub type SubgroupObject: key {
@@ -57,7 +58,8 @@ pub type FetchObject: key {
 pub type RangeEnd: key = NonExistentRange | UnknownRange | TimedOutRange | GoneRange
 
 /// One entry after a FETCH_HEADER (moqt-23 §11.4).
-pub type FetchEntry: key = FetchedObject(FetchObject) | EndOfRange(kind: RangeEnd, end: Location) | FetchGroupEnd | FetchTrackEnd
+pub type FetchEntry: key = FetchedObject(FetchObject) | EndOfRange(kind: RangeEnd, end: Location)
+    | FetchGroupEnd | FetchTrackEnd
 
 /// What the next fetch entry's deltas and omitted fields refer to (moqt-23 §11.4.2.2).
 /// `subgroup` and `priority` come from the last real object only.
@@ -89,7 +91,8 @@ pub fn fetch_state(order: Direction) -> FetchState {
         Ascending => false,
         Descending => true,
     }
-    FetchState(descending: descending, started: false, group: 0, object: 0, subgroup: None, priority: None)
+    FetchState(descending: descending, started: false, group: 0, object: 0, subgroup: None,
+        priority: None)
 }
 
 fn object_status(input: Bytes, mut c: Cursor) -> Result[ObjectStatus, WireError] {
@@ -198,7 +201,8 @@ fn datagram(input: Bytes, mut c: Cursor) -> Result[DatagramFrame, WireError] {
         }
         status = Some(s)
     }
-    Ok(DatagramObject(Datagram(alias: alias, group: group, object: object, priority: priority, properties: props, end_of_group: (flags & 0x02) != 0, status: status)))
+    Ok(DatagramObject(Datagram(alias: alias, group: group, object: object, priority: priority,
+        properties: props, end_of_group: (flags & 0x02) != 0, status: status)))
 }
 
 /// Appends one datagram, flags chosen to omit every field the header can. A datagram with a
@@ -217,7 +221,8 @@ pub fn write_datagram(d: Datagram, payload: Bytes, mut out: Bytes) -> Result[(),
 }
 
 /// Appends the validated wire header. `payload_len` is used to check status objects.
-pub fn write_datagram_header(d: Datagram, payload_len: u64, mut out: Bytes) -> Result[(), WireError] {
+pub fn write_datagram_header(d: Datagram, payload_len: u64, mut out: Bytes) -> Result[(),
+    WireError] {
     let flags = datagram_flags(d, payload_len)?
     let mark = list.len(out)
     match put_datagram_header(d, flags, mut out) {
@@ -313,7 +318,9 @@ fn subgroup_header(input: Bytes, mut c: Cursor, flags: u64) -> Result[SubgroupHe
     } else {
         Some(octet(input, mut c)?)
     }
-    Ok(SubgroupHeader(alias: alias, group: group, subgroup: subgroup, priority: priority, properties: (flags & 0x01) != 0, end_of_group: (flags & 0x08) != 0, first_object: (flags & 0x40) != 0))
+    Ok(SubgroupHeader(alias: alias, group: group, subgroup: subgroup, priority: priority,
+        properties: (flags & 0x01) != 0, end_of_group: (flags & 0x08) != 0, first_object: (flags &
+        0x40) != 0))
 }
 
 pub fn write_subgroup_header(h: SubgroupHeader, mut out: Bytes) -> Result[(), WireError] {
@@ -356,7 +363,8 @@ fn put_subgroup_header(h: SubgroupHeader, flags: u64, mut out: Bytes) -> Result[
 /// Reads one object's fields on a subgroup stream; `prev` is the previous object's id on this
 /// stream. A payload length past `max_object` is FIELD_LENGTH_EXCEEDED before payload bytes
 /// arrive. On success `at` is the first of `length` payload bytes.
-pub fn read_subgroup_object(input: Bytes, mut at: u64, end: u64, header: SubgroupHeader, prev: Option[u64], max_object: u64) -> Result[SubgroupObject, WireError] {
+pub fn read_subgroup_object(input: Bytes, mut at: u64, end: u64, header: SubgroupHeader,
+    prev: Option[u64], max_object: u64) -> Result[SubgroupObject, WireError] {
     let mut c = cursor(input, at, end)?
     let delta = vi(input, mut c)?
     let id = match prev {
@@ -388,7 +396,8 @@ pub fn read_subgroup_object(input: Bytes, mut at: u64, end: u64, header: Subgrou
 }
 
 /// Appends one object's fields, not its payload: the caller appends `length` payload bytes.
-pub fn write_subgroup_object(o: SubgroupObject, header: SubgroupHeader, prev: Option[u64], mut out: Bytes) -> Result[(), WireError] {
+pub fn write_subgroup_object(o: SubgroupObject, header: SubgroupHeader, prev: Option[u64],
+    mut out: Bytes) -> Result[(), WireError] {
     let delta = match prev {
         None => o.id,
         Some(p) => {
@@ -412,7 +421,8 @@ pub fn write_subgroup_object(o: SubgroupObject, header: SubgroupHeader, prev: Op
     r
 }
 
-fn put_subgroup_object(o: SubgroupObject, header: SubgroupHeader, delta: u64, mut out: Bytes) -> Result[(), WireError] {
+fn put_subgroup_object(o: SubgroupObject, header: SubgroupHeader, delta: u64, mut out: Bytes) ->
+    Result[(), WireError] {
     write_vi64(delta, mut out)?
     if header.properties {
         put_properties(o.properties, mut out)?
@@ -465,7 +475,8 @@ fn plus(a: u64, b: u64) -> Result[u64, WireError] {
 /// Reads one fetch entry and, only on success, moves `st` past it. An object payload length
 /// past `max_object` is FIELD_LENGTH_EXCEEDED before payload bytes arrive. On an object `at`
 /// is the first of `length` payload bytes.
-pub fn read_fetch_entry(input: Bytes, mut at: u64, end: u64, mut st: FetchState, max_object: u64) -> Result[FetchEntry, WireError] {
+pub fn read_fetch_entry(input: Bytes, mut at: u64, end: u64, mut st: FetchState, max_object: u64) ->
+    Result[FetchEntry, WireError] {
     let mut c = cursor(input, at, end)?
     let flags = vi(input, mut c)?
     let e = if flags >= 0x80 {
@@ -477,7 +488,8 @@ pub fn read_fetch_entry(input: Bytes, mut at: u64, end: u64, mut st: FetchState,
     Ok(e)
 }
 
-fn fetch_marker(input: Bytes, mut c: Cursor, flags: u64, mut st: FetchState) -> Result[FetchEntry, WireError] {
+fn fetch_marker(input: Bytes, mut c: Cursor, flags: u64, mut st: FetchState) -> Result[FetchEntry,
+    WireError] {
     if flags == 0x80 || flags == 0x81 {
         // A group or track end names the prior object as the last one; with no entry before
         // it there is no prior object to name (moqt-23 §11.4.2.2 is silent; refused).
@@ -510,7 +522,8 @@ fn fetch_marker(input: Bytes, mut c: Cursor, flags: u64, mut st: FetchState) -> 
     Ok(EndOfRange(kind: kind, end: Location(group: group, object: object)))
 }
 
-fn fetch_object(input: Bytes, mut c: Cursor, flags: u64, mut st: FetchState, max_object: u64) -> Result[FetchEntry, WireError] {
+fn fetch_object(input: Bytes, mut c: Cursor, flags: u64, mut st: FetchState, max_object: u64) ->
+    Result[FetchEntry, WireError] {
     let has_object = (flags & 0x04) != 0
     let has_group = (flags & 0x08) != 0
     if !st.started && !(has_object && has_group) {
@@ -575,7 +588,8 @@ fn fetch_object(input: Bytes, mut c: Cursor, flags: u64, mut st: FetchState, max
     st.object = object
     st.subgroup = subgroup
     st.priority = Some(priority)
-    Ok(FetchedObject(FetchObject(location: Location(group: group, object: object), subgroup: subgroup, priority: priority, properties: props, length: length)))
+    Ok(FetchedObject(FetchObject(location: Location(group: group, object: object),
+        subgroup: subgroup, priority: priority, properties: props, length: length)))
 }
 
 pub fn write_fetch_header(request: u64, mut out: Bytes) -> Result[(), WireError] {
@@ -596,8 +610,10 @@ fn put_fetch_header(request: u64, mut out: Bytes) -> Result[(), WireError] {
 /// allows, and moves `st` past it on success. An entry the deltas cannot reach from `st`
 /// (a group against the Group Order, an object not after the prior one in its group) is
 /// DELTA_ENCODING_OVERFLOW.
-pub fn write_fetch_entry(e: FetchEntry, mut st: FetchState, mut out: Bytes) -> Result[(), WireError] {
-    let mut next = FetchState(descending: st.descending, started: st.started, group: st.group, object: st.object, subgroup: st.subgroup, priority: st.priority)
+pub fn write_fetch_entry(e: FetchEntry, mut st: FetchState, mut out: Bytes) -> Result[(),
+    WireError] {
+    let mut next = FetchState(descending: st.descending, started: st.started, group: st.group,
+        object: st.object, subgroup: st.subgroup, priority: st.priority)
     let mark = list.len(out)
     match put_fetch_entry(e, mut next, mut out) {
         Ok(()) => {

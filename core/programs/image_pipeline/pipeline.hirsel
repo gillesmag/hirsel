@@ -33,7 +33,10 @@ pub type ResultImage: send {
     thumbhash_len: u8
 }
 
-pub type PipelineError: send = PipelineImage(image_core.image.Error) | PipelineJpeg(image_jpeg.Error) | PipelineWebp(image_webp.webp.Error) | PipelineAv1(av1.Av1Error) | PipelineYuv(video_yuv.YuvError) | PipelineUnsupported | PipelineAccept | PipelineSignature | PipelineObject(std.object.Error) | PipelineCacheClosed | PipelineCacheData
+pub type PipelineError: send = PipelineImage(image_core.image.Error) | PipelineJpeg(
+    image_jpeg.Error) | PipelineWebp(image_webp.webp.Error) | PipelineAv1(av1.Av1Error)
+    | PipelineYuv(video_yuv.YuvError) | PipelineUnsupported | PipelineAccept | PipelineSignature
+    | PipelineObject(std.object.Error) | PipelineCacheClosed | PipelineCacheData
 
 pub type DecodeSource = OriginalImage | EmbeddedThumbnail
 
@@ -93,7 +96,9 @@ fn shrink_size(w: u32, h: u32, target: image_core.image.Size) -> image_core.imag
 
 /// Decode a still image through the shared firewall. The output is oriented,
 /// contains only pixels, and may be larger or smaller than the requested size.
-pub fn decode(codecs: Codecs, take input: Bytes, target: image_core.image.Size, limits: image_core.image.Limits, max_native_bytes: u64) -> Result[DecodedImage, PipelineError] waits {
+pub fn decode(codecs: Codecs, take input: Bytes, target: image_core.image.Size,
+    limits: image_core.image.Limits, max_native_bytes: u64) -> Result[DecodedImage,
+    PipelineError] waits {
     require_size(target.width, target.height, limits)?
     let info = image_result(image_core.image.probe(input, limits))?
     if info.frame_count != 1 {
@@ -105,13 +110,15 @@ pub fn decode(codecs: Codecs, take input: Bytes, target: image_core.image.Size, 
     let raster = match info.format {
         Jpeg => {
             if let Some(thumb) = jpeg_thumbnail(input, info, target, limits) {
-                match decode_thumbnail(codecs.jpeg, input, thumb, target, limits, max_native_bytes) {
+                match decode_thumbnail(codecs.jpeg, input, thumb, target, limits,
+                    max_native_bytes) {
                     Ok(take decoded) => {
                         source = EmbeddedThumbnail
                         orientation = thumb.orientation
                         take decoded
                     },
-                    Error(_) => jpeg_decode(codecs.jpeg, take input, raw_target, limits, max_native_bytes)?,
+                    Error(_) => jpeg_decode(codecs.jpeg, take input, raw_target, limits,
+                        max_native_bytes)?,
                 }
             } else {
                 jpeg_decode(codecs.jpeg, take input, raw_target, limits, max_native_bytes)?
@@ -131,33 +138,40 @@ pub fn decode(codecs: Codecs, take input: Bytes, target: image_core.image.Size, 
     Ok(DecodedImage(raster: take oriented, source: source))
 }
 
-fn webp_decode(f: Foreign[image_webp.webp.Webp], input: Bytes, info: image_core.image.ImageInfo, target: image_core.image.Size, limits: image_core.image.Limits) -> Result[image_core.image.Raster, PipelineError] waits {
+fn webp_decode(f: Foreign[image_webp.webp.Webp], input: Bytes, info: image_core.image.ImageInfo,
+    target: image_core.image.Size, limits: image_core.image.Limits) -> Result[
+    image_core.image.Raster, PipelineError] waits {
     let size = shrink_size(info.width, info.height, target)
     require_size(size.width, size.height, limits)?
     let mut rgba = buffer(4 * area(size.width, size.height), 0)?
     match image_webp.webp.decode(f, input, limits, None, Some(size), mut rgba) {
-        Ok(_) => Ok(image_core.image.Raster(width: size.width, height: size.height, rgba: take rgba)),
+        Ok(_) => Ok(image_core.image.Raster(width: size.width, height: size.height,
+            rgba: take rgba)),
         Error(e) => Error(PipelineWebp(e)),
     }
 }
 
-fn geometry(take decoded: image_core.image.Raster, transform: Transform, limits: image_core.image.Limits) -> Result[image_core.image.Raster, PipelineError] {
+fn geometry(take decoded: image_core.image.Raster, transform: Transform,
+    limits: image_core.image.Limits) -> Result[image_core.image.Raster, PipelineError] {
     let resized = if decoded.width == transform.width && decoded.height == transform.height {
         take decoded
     } else {
-        image_result(image_core.image.resize(decoded, transform.width, transform.height, Lanczos3, limits))?
+        image_result(image_core.image.resize(decoded, transform.width, transform.height, Lanczos3,
+            limits))?
     }
     let cropped = match transform.crop {
         Some(rect) => image_result(image_core.image.crop(resized, rect, limits))?,
         None => take resized,
     }
     match transform.pad {
-        Some(pad) => image_result(image_core.image.pad(cropped, pad.width, pad.height, pad.x, pad.y, pad.rgba, limits)),
+        Some(pad) => image_result(image_core.image.pad(cropped, pad.width, pad.height, pad.x, pad.y,
+            pad.rgba, limits)),
         None => Ok(take cropped),
     }
 }
 
-fn inline_thumbhash(raster: image_core.image.Raster, limits: image_core.image.Limits) -> Result[(Inline[u8, 25], u8), PipelineError] {
+fn inline_thumbhash(raster: image_core.image.Raster, limits: image_core.image.Limits) -> Result[(
+    Inline[u8, 25], u8), PipelineError] {
     let largest = order.max(raster.width, raster.height)
     let thumbnail = if largest > 100 {
         let w: u32 = int.narrow(order.max(1u64, area(raster.width, 100) / int.widen(largest)))
@@ -182,7 +196,8 @@ fn inline_thumbhash(raster: image_core.image.Raster, limits: image_core.image.Li
 }
 
 /// Encodes a prepared RGBA raster using the pipeline's WebP settings.
-pub fn encode_webp(f: Foreign[image_webp.webp.Webp], raster: image_core.image.Raster, limits: image_core.image.Limits) -> Result[Bytes, PipelineError] waits {
+pub fn encode_webp(f: Foreign[image_webp.webp.Webp], raster: image_core.image.Raster,
+    limits: image_core.image.Limits) -> Result[Bytes, PipelineError] waits {
     let size = image_core.image.Size(width: raster.width, height: raster.height)
     require_size(size.width, size.height, limits)?
     if !webp_size(size.width, size.height) {
@@ -199,7 +214,8 @@ pub fn encode_webp(f: Foreign[image_webp.webp.Webp], raster: image_core.image.Ra
     }
 }
 
-fn encode(codecs: Codecs, raster: image_core.image.Raster, format: OutputFormat, limits: image_core.image.Limits, max_native_bytes: u64) -> Result[Bytes, PipelineError] waits {
+fn encode(codecs: Codecs, raster: image_core.image.Raster, format: OutputFormat,
+    limits: image_core.image.Limits, max_native_bytes: u64) -> Result[Bytes, PipelineError] waits {
     match format {
         OutputJpeg => jpeg_encode(codecs.jpeg, raster, limits, max_native_bytes),
         OutputAvif => avif_encode(codecs.av1_encode, codecs.yuv, raster, limits),
@@ -209,7 +225,9 @@ fn encode(codecs: Codecs, raster: image_core.image.Raster, format: OutputFormat,
 
 /// Render a trusted transform. Route untrusted URLs through verify_url first,
 /// or submit them to the signed cache endpoint.
-pub fn render(codecs: Codecs, take input: Bytes, transform: Transform, accept: Bytes, limits: image_core.image.Limits, max_native_bytes: u64) -> Result[ResultImage, PipelineError] waits {
+pub fn render(codecs: Codecs, take input: Bytes, transform: Transform, accept: Bytes,
+    limits: image_core.image.Limits, max_native_bytes: u64) -> Result[ResultImage,
+    PipelineError] waits {
     let target = image_core.image.Size(width: transform.width, height: transform.height)
     let decoded = decode(codecs, take input, target, limits, max_native_bytes)?
     let DecodedImage(raster: take pixels, ..) = take decoded
@@ -235,8 +253,11 @@ fn webp_size(w: u32, h: u32) -> bool {
     w <= 16383 && h <= 16383 && area(w, h) <= 4194304
 }
 
-fn render_raster(codecs: Codecs, raster: image_core.image.Raster, format: OutputFormat, limits: image_core.image.Limits, max_native_bytes: u64) -> Result[ResultImage, PipelineError] waits {
+fn render_raster(codecs: Codecs, raster: image_core.image.Raster, format: OutputFormat,
+    limits: image_core.image.Limits, max_native_bytes: u64) -> Result[ResultImage,
+    PipelineError] waits {
     let (hash, len) = inline_thumbhash(raster, limits)?
     let content = encode(codecs, raster, format, limits, max_native_bytes)?
-    Ok(ResultImage(format: format, width: raster.width, height: raster.height, content: take content, thumbhash: hash, thumbhash_len: len))
+    Ok(ResultImage(format: format, width: raster.width, height: raster.height,
+        content: take content, thumbhash: hash, thumbhash_len: len))
 }

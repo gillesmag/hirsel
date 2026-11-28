@@ -29,7 +29,8 @@ pub type Gen[T] {
     show: own fn(T, mut String)
 }
 
-pub fn make[T](take draw_fn: own fn(mut Source) -> T, take show_fn: own fn(T, mut String)) -> Gen[T] {
+pub fn make[T](take draw_fn: own fn(mut Source) -> T, take show_fn: own fn(T, mut String)) -> Gen[
+    T] {
     Gen(draw: take draw_fn, show: take show_fn)
 }
 
@@ -46,7 +47,9 @@ pub fn draw[T](mut s: Source, g: Gen[T]) -> T {
 
 fn source(seed: u64, index: u64, max_choices: u64, prefix: Option[List[u64]]) -> Source {
     let replay_prefix: Option[List[u64]] = clone(prefix)
-    Source(pcg: rand.new(seed, index), prefix: take replay_prefix, tape: list.new(), spans: list.new(), parent: None, max_choices, overrun: false, invalid: false, enumerating: false, rendering: false, rendered: None)
+    Source(pcg: rand.new(seed, index), prefix: take replay_prefix, tape: list.new(),
+        spans: list.new(), parent: None, max_choices, overrun: false, invalid: false,
+        enumerating: false, rendering: false, rendered: None)
 }
 
 fn stop_enumeration(take reason: String) -> Never {
@@ -478,7 +481,8 @@ pub fn map[A, B](take g: Gen[A], take transform: own fn(A) -> B) -> Gen[B] {
     }, display)
 }
 
-pub fn map_shown[A, B](take g: Gen[A], take transform: own fn(A) -> B, take show_fn: own fn(B, mut String)) -> Gen[B] {
+pub fn map_shown[A, B](take g: Gen[A], take transform: own fn(A) -> B, take show_fn: own fn(B,
+    mut String)) -> Gen[B] {
     make(fn(mut s: Source) -> B {
         transform(draw(mut s, g))
     }, take show_fn)
@@ -532,7 +536,8 @@ pub type Config {
 }
 
 pub fn config() -> Config {
-    Config(seed: 0, cases: 100, max_choices: 4096, max_rejects: 1000, max_shrinks: 1000, gen_steps: 1000000, case_steps: 10000000, case_bytes: 262144, sim_seed: None, replay: None)
+    Config(seed: 0, cases: 100, max_choices: 4096, max_rejects: 1000, max_shrinks: 1000,
+        gen_steps: 1000000, case_steps: 10000000, case_bytes: 262144, sim_seed: None, replay: None)
 }
 
 /// Returns `cond`. The law observer counts true calls under `label`.
@@ -723,7 +728,8 @@ fn cause_failure(causes: Causes) -> FailureInfo {
     fail("prop: empty failure causes")
 }
 
-fn generate[T](cfg: Config, g: Gen[T], index: u64, prefix: Option[List[u64]]) -> Option[(T, Source)] {
+fn generate[T](cfg: Config, g: Gen[T], index: u64, prefix: Option[List[u64]]) -> Option[(T,
+    Source)] {
     let run = isolate(fn() -> Result[(T, Source), OutOfTime] {
         bound steps cfg.gen_steps {
             let mut s = source(cfg.seed, index, cfg.max_choices, prefix)
@@ -789,7 +795,8 @@ type Counterexample {
     failure: FailureInfo
 }
 
-type Edit = Cut(u64, u64) | Zero(u64, u64) | Descendant(Span, Span) | Lower(u64, u64) | LowerEqual(u64, u64) | Transfer(u64, u64, u64) | SortSiblings(u64)
+type Edit = Cut(u64, u64) | Zero(u64, u64) | Descendant(Span, Span) | Lower(u64, u64) | LowerEqual(
+    u64, u64) | Transfer(u64, u64, u64) | SortSiblings(u64)
 
 type Cursor {
     pass: u64,
@@ -814,7 +821,8 @@ type Shrink {
 }
 
 fn cursor(pass: u64) -> Cursor {
-    Cursor(pass, left: 0, right: 1, span_width: 18446744073709551615, block: 5, phase: 0, bit: 64, base: 0, good: 0, bad: 0, units: 0, amount: 0)
+    Cursor(pass, left: 0, right: 1, span_width: 18446744073709551615, block: 5, phase: 0, bit: 64,
+        base: 0, good: 0, bad: 0, units: 0, amount: 0)
 }
 
 fn smaller(a: List[Choice], b: List[Choice]) -> bool {
@@ -1195,7 +1203,8 @@ fn next_trial(mut shrink: Shrink, cap: u64) -> Option[List[u64]] {
 fn review_trial(mut shrink: Shrink, take trial: Option[Counterexample]) {
     let mut improved = false
     if let Some(take candidate) = take trial {
-        if candidate.failure.class == shrink.best.failure.class && smaller(candidate.tape, shrink.best.tape) {
+        if candidate.failure.class == shrink.best.failure.class && smaller(candidate.tape,
+            shrink.best.tape) {
             shrink.best = take candidate
             shrink.changed = true
             improved = true
@@ -1223,7 +1232,8 @@ fn review_trial(mut shrink: Shrink, take trial: Option[Counterexample]) {
     }
 }
 
-fn counterexample(take s: Source, take input: FailureInfo, label: Option[fn(String) -> u64]) -> Counterexample {
+fn counterexample(take s: Source, take input: FailureInfo, label: Option[fn(String) -> u64]) ->
+    Counterexample {
     let mut failure = take input
     if failure.class == Returned {
         if let Some(classify) = label {
@@ -1234,7 +1244,8 @@ fn counterexample(take s: Source, take input: FailureInfo, label: Option[fn(Stri
     Counterexample(tape: take tape, spans: take spans, failure: take failure)
 }
 
-fn pure_candidate[T](cfg: Config, g: Gen[T], law: own fn(T) -> Result[(), String], index: u64, prefix: Option[List[u64]], label: Option[fn(String) -> u64]) -> Option[Counterexample] {
+fn pure_candidate[T](cfg: Config, g: Gen[T], law: own fn(T) -> Result[(), String], index: u64,
+    prefix: Option[List[u64]], label: Option[fn(String) -> u64]) -> Option[Counterexample] {
     let Some((take value, take s)) = generate(cfg, g, index, prefix) else {
         return None
     }
@@ -1247,7 +1258,8 @@ fn pure_candidate[T](cfg: Config, g: Gen[T], law: own fn(T) -> Result[(), String
     Some(counterexample(take s, take info, label))
 }
 
-fn shrink_case[T](cfg: Config, g: Gen[T], law: own fn(T) -> Result[(), String], index: u64, take original: Counterexample, label: Option[fn(String) -> u64]) -> (Counterexample, u64) {
+fn shrink_case[T](cfg: Config, g: Gen[T], law: own fn(T) -> Result[(), String], index: u64,
+    take original: Counterexample, label: Option[fn(String) -> u64]) -> (Counterexample, u64) {
     let mut state = Shrink(best: take original, cursor: cursor(1), trials: 0, changed: false)
     while let Some(take values) = next_trial(mut state, cfg.max_shrinks) {
         let trial = pure_candidate(cfg, g, law, index, Some(take values), label)
@@ -1257,13 +1269,17 @@ fn shrink_case[T](cfg: Config, g: Gen[T], law: own fn(T) -> Result[(), String], 
     (take best, trials)
 }
 
-fn found[T](cfg: Config, g: Gen[T], index: u64, cases: u64, shrinks: u64, take example: Counterexample) -> Found {
-    let Counterexample(tape: take tape, failure: FailureInfo(class, message: take message), ..) = take example
+fn found[T](cfg: Config, g: Gen[T], index: u64, cases: u64, shrinks: u64,
+    take example: Counterexample) -> Found {
+    let Counterexample(tape: take tape, failure: FailureInfo(class, message: take message), ..) =
+        take example
     let rendered = render_at(cfg, g, index, tape)
-    Found(index, tape: take tape, cases, shrinks, sim_seed: cfg.sim_seed, rendered: take rendered, message: take message, class)
+    Found(index, tape: take tape, cases, shrinks, sim_seed: cfg.sim_seed, rendered: take rendered,
+        message: take message, class)
 }
 
-fn shrink_from[T](cfg: Config, g: Gen[T], law: own fn(T) -> Result[(), String], take values: List[u64]) -> Found {
+fn shrink_from[T](cfg: Config, g: Gen[T], law: own fn(T) -> Result[(), String], take values: List[
+    u64]) -> Found {
     let initial = match pure_candidate(cfg, g, law, 0, Some(take values), None) {
         Some(take example) => take example,
         None => fail("prop: starting tape does not fail"),
@@ -1272,7 +1288,8 @@ fn shrink_from[T](cfg: Config, g: Gen[T], law: own fn(T) -> Result[(), String], 
     found(cfg, g, 0, 1, n, take smallest)
 }
 
-fn replay_one[T](cfg: Config, g: Gen[T], law: own fn(T) -> Result[(), String], text: String) -> Outcome {
+fn replay_one[T](cfg: Config, g: Gen[T], law: own fn(T) -> Result[(), String], text: String) ->
+    Outcome {
     let Replay(index, values: take values) = parse_token(text, cfg.max_choices)
     let prefix = Some(take values)
     let Some((take value, take s)) = generate(cfg, g, index, prefix) else {
@@ -1290,7 +1307,8 @@ pub fn search[T](c: Config, g: Gen[T], law: own fn(T) -> Result[(), String]) -> 
     search_labeled(c, g, law, None)
 }
 
-fn search_labeled[T](c: Config, g: Gen[T], law: own fn(T) -> Result[(), String], label: Option[fn(String) -> u64]) -> Outcome {
+fn search_labeled[T](c: Config, g: Gen[T], law: own fn(T) -> Result[(), String], label: Option[fn(
+    String) -> u64]) -> Outcome {
     if let Some(text) = c.replay {
         return replay_one(c, g, law, text)
     }
@@ -1310,7 +1328,8 @@ fn search_labeled[T](c: Config, g: Gen[T], law: own fn(T) -> Result[(), String],
         } else {
             cases += 1
             if let Some(take info) = case_failure(c, value, law) {
-                let (take smallest, n) = shrink_case(c, g, law, index, counterexample(take s, take info, label), label)
+                let (take smallest, n) = shrink_case(c, g, law, index, counterexample(take s,
+                    take info, label), label)
                 return Falsified(found(c, g, index, cases, n, take smallest))
             }
         }
@@ -1396,7 +1415,8 @@ pub fn all[T](c: Config, g: Gen[T], law: own fn(T) -> Result[(), String]) -> All
                 } else {
                     run += 1
                     if let Some(take info) = case_failure(c, value, law) {
-                        return Falsified(found(c, g, index, run, 0, counterexample(take s, take info, None)))
+                        return Falsified(found(c, g, index, run, 0, counterexample(take s,
+                            take info, None)))
                     }
                 }
                 let Some(take next) = next_prefix(s.tape) else {
@@ -1448,7 +1468,8 @@ pub fn world_seed(sim: u64, index: u64) -> u64 {
     mix(sim ^ mix(index))
 }
 
-fn task_failure[T: send](tasks: Tasks, cfg: Config, take value: T, index: u64, law: fn(take Case[T]) -> Result[(), String] waits) -> Option[FailureInfo] waits {
+fn task_failure[T: send](tasks: Tasks, cfg: Config, take value: T, index: u64, law: fn(take Case[
+    T]) -> Result[(), String] waits) -> Option[FailureInfo] waits {
     let sim = match cfg.sim_seed {
         Some(seed) => seed,
         None => 0,
@@ -1470,7 +1491,9 @@ fn task_failure[T: send](tasks: Tasks, cfg: Config, take value: T, index: u64, l
     }
 }
 
-fn tasks_candidate[T: send](tasks: Tasks, cfg: Config, g: Gen[T], law: fn(take Case[T]) -> Result[(), String] waits, index: u64, prefix: Option[List[u64]], label: Option[fn(String) -> u64]) -> Option[Counterexample] waits {
+fn tasks_candidate[T: send](tasks: Tasks, cfg: Config, g: Gen[T], law: fn(take Case[T]) -> Result[
+    (), String] waits, index: u64, prefix: Option[List[u64]], label: Option[fn(String) -> u64]) ->
+    Option[Counterexample] waits {
     let Some((take value, take s)) = generate(cfg, g, index, prefix) else {
         return None
     }
@@ -1483,7 +1506,9 @@ fn tasks_candidate[T: send](tasks: Tasks, cfg: Config, g: Gen[T], law: fn(take C
     Some(counterexample(take s, take info, label))
 }
 
-fn shrink_tasks_case[T: send](tasks: Tasks, cfg: Config, g: Gen[T], law: fn(take Case[T]) -> Result[(), String] waits, index: u64, take original: Counterexample, label: Option[fn(String) -> u64]) -> (Counterexample, u64) waits {
+fn shrink_tasks_case[T: send](tasks: Tasks, cfg: Config, g: Gen[T], law: fn(take Case[T]) -> Result[
+    (), String] waits, index: u64, take original: Counterexample, label: Option[fn(String) ->
+    u64]) -> (Counterexample, u64) waits {
     let mut state = Shrink(best: take original, cursor: cursor(1), trials: 0, changed: false)
     while let Some(take values) = next_trial(mut state, cfg.max_shrinks) {
         let trial = tasks_candidate(tasks, cfg, g, law, index, Some(take values), label)
@@ -1494,7 +1519,8 @@ fn shrink_tasks_case[T: send](tasks: Tasks, cfg: Config, g: Gen[T], law: fn(take
 }
 
 /// Shrinks a failing task case from an explicit tape at its original index.
-pub fn shrink_tasks_from[T: send](tasks: Tasks, cfg: Config, g: Gen[T], law: fn(take Case[T]) -> Result[(), String] waits, index: u64, values: List[u64]) -> Found waits {
+pub fn shrink_tasks_from[T: send](tasks: Tasks, cfg: Config, g: Gen[T], law: fn(take Case[T]) ->
+    Result[(), String] waits, index: u64, values: List[u64]) -> Found waits {
     let prefix: List[u64] = clone(values)
     let Some((take value, take s)) = generate(cfg, g, index, Some(take prefix)) else {
         generation_failed(index)
@@ -1505,11 +1531,13 @@ pub fn shrink_tasks_from[T: send](tasks: Tasks, cfg: Config, g: Gen[T], law: fn(
     let Some(take info) = task_failure(tasks, cfg, take value, index, law) else {
         fail("prop: starting tape does not fail")
     }
-    let (take smallest, n) = shrink_tasks_case(tasks, cfg, g, law, index, counterexample(take s, take info, None), None)
+    let (take smallest, n) = shrink_tasks_case(tasks, cfg, g, law, index, counterexample(take s,
+        take info, None), None)
     found(cfg, g, index, 1, n, take smallest)
 }
 
-fn replay_tasks_one[T: send](tasks: Tasks, cfg: Config, g: Gen[T], law: fn(take Case[T]) -> Result[(), String] waits, text: String) -> Outcome waits {
+fn replay_tasks_one[T: send](tasks: Tasks, cfg: Config, g: Gen[T], law: fn(take Case[T]) -> Result[
+    (), String] waits, text: String) -> Outcome waits {
     let Replay(index, values: take values) = parse_token(text, cfg.max_choices)
     let prefix = Some(take values)
     let Some((take value, take s)) = generate(cfg, g, index, prefix) else {
@@ -1523,11 +1551,13 @@ fn replay_tasks_one[T: send](tasks: Tasks, cfg: Config, g: Gen[T], law: fn(take 
     fail("prop: replay token no longer fails")
 }
 
-fn search_tasks[T: send](tasks: Tasks, c: Config, g: Gen[T], law: fn(take Case[T]) -> Result[(), String] waits) -> Outcome waits {
+fn search_tasks[T: send](tasks: Tasks, c: Config, g: Gen[T], law: fn(take Case[T]) -> Result[(),
+    String] waits) -> Outcome waits {
     search_tasks_labeled(tasks, c, g, law, None)
 }
 
-fn search_tasks_labeled[T: send](tasks: Tasks, c: Config, g: Gen[T], law: fn(take Case[T]) -> Result[(), String] waits, label: Option[fn(String) -> u64]) -> Outcome waits {
+fn search_tasks_labeled[T: send](tasks: Tasks, c: Config, g: Gen[T], law: fn(take Case[T]) ->
+    Result[(), String] waits, label: Option[fn(String) -> u64]) -> Outcome waits {
     if let Some(text) = c.replay {
         return replay_tasks_one(tasks, c, g, law, text)
     }
@@ -1547,7 +1577,8 @@ fn search_tasks_labeled[T: send](tasks: Tasks, c: Config, g: Gen[T], law: fn(tak
         } else {
             cases += 1
             if let Some(take info) = task_failure(tasks, c, take value, index, law) {
-                let (take smallest, n) = shrink_tasks_case(tasks, c, g, law, index, counterexample(take s, take info, label), label)
+                let (take smallest, n) = shrink_tasks_case(tasks, c, g, law, index, counterexample(
+                    take s, take info, label), label)
                 return Falsified(found(c, g, index, cases, n, take smallest))
             }
         }
@@ -1556,7 +1587,8 @@ fn search_tasks_labeled[T: send](tasks: Tasks, c: Config, g: Gen[T], law: fn(tak
     Passed(cases)
 }
 
-pub fn check_tasks[T: send](tasks: Tasks, c: Config, g: Gen[T], law: fn(take Case[T]) -> Result[(), String] waits) -> Result[(), ()] waits {
+pub fn check_tasks[T: send](tasks: Tasks, c: Config, g: Gen[T], law: fn(take Case[T]) -> Result[(),
+    String] waits) -> Result[(), ()] waits {
     finish_check(search_tasks(tasks, c, g, law))
 }
 
@@ -1671,12 +1703,14 @@ fn corpus_replay(input: String, active: Config, key: Corpus) -> (Config, Replay,
     let gen_steps = corpus_u64(corpus_field(input, mut at))
     let case_steps = corpus_u64(corpus_field(input, mut at))
     let case_bytes = corpus_u64(corpus_field(input, mut at))
-    if max_choices > active.max_choices || gen_steps > active.gen_steps || case_steps > active.case_steps || case_bytes > active.case_bytes {
+    if max_choices > active.max_choices || gen_steps > active.gen_steps || case_steps >
+        active.case_steps || case_bytes > active.case_bytes {
         fail("prop: saved case exceeds active replay limits")
     }
     let saved_tape = parse_token(corpus_field(input, mut at), max_choices)
     let bounds = string.from(corpus_field(input, mut at))
-    (Config(seed, cases, max_choices, max_rejects, max_shrinks, gen_steps, case_steps, case_bytes, sim_seed, replay: None), take saved_tape, take bounds)
+    (Config(seed, cases, max_choices, max_rejects, max_shrinks, gen_steps, case_steps, case_bytes,
+        sim_seed, replay: None), take saved_tape, take bounds)
 }
 
 fn consumed(s: Source, values: List[u64]) -> bool {
@@ -1712,7 +1746,8 @@ fn corpus_finish(cfg: Config, key: Corpus, take outcome: Outcome) -> Result[(), 
     finish_check(take outcome)
 }
 
-pub fn check_corpus[T](e: Env, key: Corpus, c: Config, g: Gen[T], law: own fn(T) -> Result[(), String]) -> Result[(), ()] {
+pub fn check_corpus[T](e: Env, key: Corpus, c: Config, g: Gen[T], law: own fn(T) -> Result[(),
+    String]) -> Result[(), ()] {
     let Some(input) = corpus_input(e) else {
         return check(c, g, law)
     }
@@ -1727,10 +1762,12 @@ pub fn check_corpus[T](e: Env, key: Corpus, c: Config, g: Gen[T], law: own fn(T)
     let Some(take info) = case_failure(cfg, value, law) else {
         corpus_stale()
     }
-    corpus_report(cfg, key, found(cfg, g, saved.index, 1, 0, counterexample(take s, take info, key.label)))
+    corpus_report(cfg, key, found(cfg, g, saved.index, 1, 0, counterexample(take s, take info,
+        key.label)))
 }
 
-pub fn check_tasks_corpus[T: send](e: Env, tasks: Tasks, key: Corpus, c: Config, g: Gen[T], law: fn(take Case[T]) -> Result[(), String] waits) -> Result[(), ()] waits {
+pub fn check_tasks_corpus[T: send](e: Env, tasks: Tasks, key: Corpus, c: Config, g: Gen[T], law: fn(
+    take Case[T]) -> Result[(), String] waits) -> Result[(), ()] waits {
     let Some(input) = corpus_input(e) else {
         return check_tasks(tasks, c, g, law)
     }
@@ -1745,5 +1782,6 @@ pub fn check_tasks_corpus[T: send](e: Env, tasks: Tasks, key: Corpus, c: Config,
     let Some(take info) = task_failure(tasks, cfg, take value, saved.index, law) else {
         corpus_stale()
     }
-    corpus_report(cfg, key, found(cfg, g, saved.index, 1, 0, counterexample(take s, take info, key.label)))
+    corpus_report(cfg, key, found(cfg, g, saved.index, 1, 0, counterexample(take s, take info,
+        key.label)))
 }

@@ -60,7 +60,8 @@ pub fn lines(take src: Input, cap: u64) -> Lines {
     }
     let buffer: Bytes = list.with_capacity(input_cap)
     let accumulated: Bytes = list.with_capacity(cap)
-    Lines(src: take src, buffer: take buffer, at: 0, pending: take accumulated, cap, eof: false, completed: false)
+    Lines(src: take src, buffer: take buffer, at: 0, pending: take accumulated, cap, eof: false,
+        completed: false)
 }
 
 /// Raw bytes accumulated for the current line, including any trailing partial scalar.

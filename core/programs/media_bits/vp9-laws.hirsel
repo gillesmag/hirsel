@@ -19,22 +19,29 @@ fn vp9_descriptor_wire() -> Result[(), ()] {
         fail("long Picture ID missing")
     }
     let structure = option.unwrap(key.scalability)
-    if !key.first || !key.last || key.predicted || key.payload_start != 11 || structure.layers != 1 || option.unwrap(structure.resolutions_start) != 4 || structure.picture_group_count != 1 || !result.unwrap(vp9.is_keyframe(list.slice(captured, key.payload_start, list.len(captured)))) {
+    if !key.first || !key.last || key.predicted || key.payload_start != 11 || structure.layers !=
+        1 || option.unwrap(structure.resolutions_start) != 4 || structure.picture_group_count !=
+        1 || !result.unwrap(vp9.is_keyframe(list.slice(captured, key.payload_start, list.len(
+        captured)))) {
         fail("captured keyframe descriptor")
     }
     result.unwrap(vp9.rewrite_picture_id(mut captured, 257))
-    if list.compare_bytes(captured, b"\x8f\x81\x01\x18\x01\xee\x01\x73\x01\x14\x01\x82\x49\x83\x42") != Equal {
+    if list.compare_bytes(captured,
+        b"\x8f\x81\x01\x18\x01\xee\x01\x73\x01\x14\x01\x82\x49\x83\x42") != Equal {
         fail("rewrite changed width or touched payload")
     }
     let inter = b"\xcd\xe6\xfc\x86\x00\x40"
     let delta = result.unwrap(vp9.parse(inter))
-    if !delta.first || !delta.last || !delta.predicted || delta.payload_start != 3 || result.unwrap(vp9.is_keyframe(list.slice(inter, delta.payload_start, list.len(inter)))) {
+    if !delta.first || !delta.last || !delta.predicted || delta.payload_start != 3 || result.unwrap(
+        vp9.is_keyframe(list.slice(inter, delta.payload_start, list.len(inter)))) {
         fail("captured inter-frame descriptor")
     }
     // I/P/L/F/B/E set, seven-bit PID 112, TID 2, SID 1, U/D set, P_DIFF 3 and 4.
     let flex = result.unwrap(vp9.parse(b"\xfc\x70\x53\x07\x08\x86"))
     let layer = option.unwrap(flex.layer)
-    if !flex.flexible || layer.temporal != 2 || layer.spatial != 1 || !layer.switching_up || !layer.inter_layer_dependency || flex.reference_count != 2 || flex.reference_diffs[0] != 3 || flex.reference_diffs[1] != 4 || flex.payload_start != 5 {
+    if !flex.flexible || layer.temporal != 2 || layer.spatial != 1 || !layer.switching_up ||
+        !layer.inter_layer_dependency || flex.reference_count != 2 || flex.reference_diffs[0] !=
+        3 || flex.reference_diffs[1] != 4 || flex.payload_start != 5 {
         fail("RFC 9628 flexible inter-layer descriptor")
     }
     expect_invalid(b"\xd0\x01\x00\x86")

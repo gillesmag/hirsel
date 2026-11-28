@@ -13,7 +13,8 @@ pub type Unit {
     switches: u32
 }
 
-pub type Error = Vp8(vp8.Error) | Vp9(vp9.Error) | H264(h264.Error) | Av1(av1.Error) | Dependency(dependency.Error) | Unmappable
+pub type Error = Vp8(vp8.Error) | Vp9(vp9.Error) | H264(h264.Error) | Av1(av1.Error) | Dependency(
+    dependency.Error) | Unmappable
 
 const ALL: u64 = 4294967295
 
@@ -48,7 +49,8 @@ pub fn vp8(payload: Bytes, marker: bool) -> Result[Unit, Error] {
     } else {
         0
     }
-    Ok(Unit(start: descriptor.first, end: marker, keyframe: descriptor.keyframe, needs: mask(temporal_needs(temporal)), switches: mask(switches)))
+    Ok(Unit(start: descriptor.first, end: marker, keyframe: descriptor.keyframe, needs: mask(
+        temporal_needs(temporal)), switches: mask(switches)))
 }
 
 // One VP9 layer frame's facts (RFC 9628 §4.2), parsed once per packet and
@@ -87,7 +89,9 @@ pub fn vp9_frame(payload: Bytes, marker: bool) -> Result[Vp9Frame, Error] {
     // parse refuses D = 1 at SID 0, as libwebrtc's depacketizer keys on P and D alone.
     // The descriptor is the only part an E2EE sender leaves clear (RTC-6, W25).
     let keyframe = descriptor.first && spatial == 0 && !descriptor.predicted
-    Ok(Vp9Frame(begin: descriptor.first, end: descriptor.last || marker, keyframe: keyframe, spatial: spatial, temporal: temporal, predicted: descriptor.predicted, switching_up: switching_up, inter_layer: inter_layer))
+    Ok(Vp9Frame(begin: descriptor.first, end: descriptor.last || marker, keyframe: keyframe,
+        spatial: spatial, temporal: temporal, predicted: descriptor.predicted,
+        switching_up: switching_up, inter_layer: inter_layer))
 }
 
 // Per source: bit T is set once a layer frame with U = 1 and TID <= T has
@@ -148,13 +152,15 @@ pub fn vp9_unit(frame: Vp9Frame, current: Option[u8], layers: Vp9Layers) -> Resu
             }
             // Spatial up to this frame's layer: not inter-picture predicted,
             // and every lower layer it references (D = 1) was forwarded.
-            if frame.spatial > top_spatial && !frame.predicted && (!frame.inter_layer || frame.spatial - 1 <= top_spatial) && frame.temporal <= top_temporal {
+            if frame.spatial > top_spatial && !frame.predicted && (!frame.inter_layer ||
+                frame.spatial - 1 <= top_spatial) && frame.temporal <= top_temporal {
                 for temporal in frame.temporal .. top_temporal + 1 {
                     switches |= vp9_bit(frame.spatial, temporal)
                 }
             }
             // Temporal up: the first layer frame above T after a U = 1 at or below T.
-            if frame.temporal > top_temporal && frame.spatial <= top_spatial && (layers.armed & (1u8 << top_temporal)) != 0 {
+            if frame.temporal > top_temporal && frame.spatial <= top_spatial && (layers.armed &
+                (1u8 << top_temporal)) != 0 {
                 for spatial in frame.spatial .. top_spatial + 1 {
                     for temporal in frame.temporal .. 4u8 {
                         switches |= vp9_bit(spatial, temporal)
@@ -163,7 +169,8 @@ pub fn vp9_unit(frame: Vp9Frame, current: Option[u8], layers: Vp9Layers) -> Resu
             }
         }
     }
-    Ok(Unit(start: frame.begin, end: frame.end, keyframe: frame.keyframe, needs: mask(needs), switches: mask(switches)))
+    Ok(Unit(start: frame.begin, end: frame.end, keyframe: frame.keyframe, needs: mask(needs),
+        switches: mask(switches)))
 }
 
 // The H.264 parameter sets one leg has been sent: SPS ids 0 .. 31, and for
@@ -174,7 +181,7 @@ pub type ParameterSets {
 }
 
 pub fn parameter_sets() -> ParameterSets {
-    ParameterSets(sequences: 0, pictures:[None; 256])
+    ParameterSets(sequences: 0, pictures: [None; 256])
 }
 
 pub fn clear_parameter_sets(mut sets: ParameterSets) {
@@ -272,7 +279,8 @@ fn begins_unit(kind: u8, slice: Bytes) -> Result[bool, Error] {
 // PPS and SPS are usable, or, as libwebrtc treats it, an SPS with a usable
 // PPS. Usable means sent in this packet or earlier on this leg (`sets`).
 // H.264 without SVC carries one layer, target 0.
-pub fn h264(payload: Bytes, marker: bool, after_end: bool, sets: ParameterSets) -> Result[Unit, Error] {
+pub fn h264(payload: Bytes, marker: bool, after_end: bool, sets: ParameterSets) -> Result[Unit,
+    Error] {
     let parsed = match h264.parse_rtp(payload) {
         Ok(value) => value,
         Error(e) => return Error(H264(e))
@@ -323,7 +331,8 @@ pub fn h264(payload: Bytes, marker: bool, after_end: bool, sets: ParameterSets) 
                 let mut found = false
                 if carried.sequences != 0 {
                     for picture in 0u64 .. 256 {
-                        if carried.pictures[picture] != None && usable_picture(carried, sets, picture) {
+                        if carried.pictures[picture] != None && usable_picture(carried, sets,
+                            picture) {
                             found = true
                         }
                     }
@@ -337,7 +346,8 @@ pub fn h264(payload: Bytes, marker: bool, after_end: bool, sets: ParameterSets) 
     } else {
         0
     }
-    Ok(Unit(start: start, end: marker, keyframe: keyframe, needs: mask(ALL), switches: mask(switches)))
+    Ok(Unit(start: start, end: marker, keyframe: keyframe, needs: mask(ALL), switches: mask(
+        switches)))
 }
 
 // The frame numbers last forwarded on one leg for each chain (AV1 RTP §A.5).
@@ -346,7 +356,7 @@ pub type Av1Chains {
 }
 
 pub fn av1_chains() -> Av1Chains {
-    Av1Chains(last:[None; 32])
+    Av1Chains(last: [None; 32])
 }
 
 // AV1 RTP §A.6 PartOfActiveChain: a chain with an active target, every one of
@@ -370,7 +380,8 @@ fn in_chain(frame: dependency.Frame, structure: View[dependency.Structure], chai
 }
 
 // Call once the caller forwards a frame on the leg.
-pub fn av1_forwarded(mut chains: Av1Chains, frame: dependency.Frame, structure: View[dependency.Structure]) {
+pub fn av1_forwarded(mut chains: Av1Chains, frame: dependency.Frame, structure: View[
+    dependency.Structure]) {
     for chain in 0u64 .. frame.chain_count {
         if in_chain(frame, structure, chain) {
             chains.last[chain] = Some(frame.number)
@@ -384,7 +395,8 @@ pub fn av1_forwarded(mut chains: Av1Chains, frame: dependency.Frame, structure: 
 // is Not Present (§A.8.3). A Switch indication allows the target only when
 // its protecting chain is intact (§A.5, §A.7): the chain difference is 0, or
 // the chain's previous frame is the one last forwarded on this leg.
-pub fn av1(payload: Bytes, frame: dependency.Frame, structure: View[dependency.Structure], chains: Av1Chains) -> Result[Unit, Error] {
+pub fn av1(payload: Bytes, frame: dependency.Frame, structure: View[dependency.Structure],
+    chains: Av1Chains) -> Result[Unit, Error] {
     let aggregation = match av1.parse_rtp(payload) {
         Ok(value) => value,
         Error(e) => return Error(Av1(e))
@@ -419,5 +431,6 @@ pub fn av1(payload: Bytes, frame: dependency.Frame, structure: View[dependency.S
     if keyframe {
         switches = ALL
     }
-    Ok(Unit(start: frame.first, end: frame.last, keyframe: keyframe, needs: mask(needs), switches: mask(switches)))
+    Ok(Unit(start: frame.first, end: frame.last, keyframe: keyframe, needs: mask(needs),
+        switches: mask(switches)))
 }

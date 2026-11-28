@@ -1,9 +1,11 @@
 fn unreserved(x: u8) -> bool {
-    int.is_ascii_alpha(x) || int.is_ascii_digit(x) || x == b'-' || x == b'.' || x == b'_' || x == b'~'
+    int.is_ascii_alpha(x) || int.is_ascii_digit(x) || x == b'-' || x == b'.' || x == b'_' || x ==
+        b'~'
 }
 
 fn sub_delim(x: u8) -> bool {
-    x == b'!' || x == b'$' || x == b'&' || x == 39 || x == b'(' || x == b')' || x == b'*' || x == b'+' || x == b',' || x == b';' || x == b'='
+    x == b'!' || x == b'$' || x == b'&' || x == 39 || x == b'(' || x == b')' || x == b'*' || x ==
+        b'+' || x == b',' || x == b';' || x == b'='
 }
 
 // RFC 3986 IP-literal accepts every IPv6 spelling (including an embedded
@@ -47,7 +49,8 @@ pub fn relay_fields(input: Bytes, head: View[http1.Head]) -> List[(Bytes, Bytes)
     for i in 0u64 .. head.count {
         let field = head.fields[i]
         let name = list.slice(input, field.name.start, field.name.end)
-        if http_request.reserved(name) || hop_by_hop(name) || connection_names(input, head, connections, name) {
+        if http_request.reserved(name) || hop_by_hop(name) || connection_names(input, head,
+            connections, name) {
             continue
         }
         let value = list.slice(input, field.value.start, field.value.end)
@@ -57,7 +60,10 @@ pub fn relay_fields(input: Bytes, head: View[http1.Head]) -> List[(Bytes, Bytes)
 }
 
 fn hop_by_hop(name: Bytes) -> bool {
-    http1.equal_ascii(name, b"connection") || http1.equal_ascii(name, b"keep-alive") || http1.equal_ascii(name, b"proxy-connection") || http1.equal_ascii(name, b"te") || http1.equal_ascii(name, b"proxy-authenticate") || http1.equal_ascii(name, b"proxy-authorization")
+    http1.equal_ascii(name, b"connection") || http1.equal_ascii(name, b"keep-alive") ||
+        http1.equal_ascii(name, b"proxy-connection") || http1.equal_ascii(name, b"te") ||
+        http1.equal_ascii(name, b"proxy-authenticate") || http1.equal_ascii(name,
+        b"proxy-authorization")
 }
 
 fn connection_names(input: Bytes, head: View[http1.Head], connections: u64, name: Bytes) -> bool {
@@ -124,7 +130,8 @@ pub fn valid_authority(b: Bytes) -> bool {
         while at < n && b[at] != b':' {
             let c = b[at]
             if c == b'%' {
-                if n - at < 3 || int.ascii_digit(b[at + 1], 16) == None || int.ascii_digit(b[at + 2], 16) == None {
+                if n - at < 3 || int.ascii_digit(b[at + 1], 16) == None || int.ascii_digit(b[at +
+                    2], 16) == None {
                     return false
                 }
                 at += 3

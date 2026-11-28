@@ -12,7 +12,10 @@ pub type State {
 }
 
 pub fn state() -> State {
-    State(versions: map.new(), live: map.new(), complete: map.new(), retired: map.new(), issued: map.new(), w3: observe.count("W3", Safety, false, false, false), w4: observe.count("W4", Safety, false, false, false), w5: observe.count("W5", Safety, false, false, false), index: 0u64)
+    State(versions: map.new(), live: map.new(), complete: map.new(), retired: map.new(),
+        issued: map.new(), w3: observe.count("W3", Safety, false, false, false), w4: observe.count(
+        "W4", Safety, false, false, false), w5: observe.count("W5", Safety, false, false, false),
+        index: 0u64)
 }
 
 fn sub_key(conn: u64, id: u64) -> Bytes {
@@ -62,7 +65,8 @@ pub fn step(mut s: State, e: observe.Obs) {
                     let _ = result.unwrap(std.codec.take_list(w.frame, mut at, std.codec.of_u8()))
                     let has_value = result.unwrap(std.codec.take_tag(w.frame, mut at, 2u32))
                     if has_value == 1u32 {
-                        let _ = result.unwrap(std.codec.take_list(w.frame, mut at, std.codec.of_u8()))
+                        let _ = result.unwrap(std.codec.take_list(w.frame, mut at,
+                            std.codec.of_u8()))
                     }
                     s.w4.hits += 1u64
                     if map.contains(s.live, k) && !map.contains(s.complete, k) {

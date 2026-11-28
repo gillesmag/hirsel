@@ -31,11 +31,13 @@ pub opaque type HostLinks {
     sync_after: u64
 }
 
-pub type LinkError = Transport(quic.QuicError) | Network(NetError) | Membership(RosterError) | NotConnected | BadFrame
+pub type LinkError = Transport(quic.QuicError) | Network(NetError) | Membership(RosterError)
+    | NotConnected | BadFrame
 
 fn identity_copy(id: quic.handshake.Identity) -> quic.handshake.Identity {
     match id {
-        Identity(chain: chain, key: key, alg: alg) => Identity(chain: clone(chain), key: secret.share(key), alg: alg),
+        Identity(chain: chain, key: key, alg: alg) => Identity(chain: clone(chain),
+            key: secret.share(key), alg: alg),
     }
 }
 
@@ -72,10 +74,14 @@ fn pins(r: Roster, self_id: u64) -> List[quic.handshake.Pin] {
 fn transport(take accepted: Option[List[quic.handshake.Pin]]) -> quic.TransportConfig {
     let mut alpn: List[String] = list.new()
     list.push(mut alpn, ALPN)
-    quic.TransportConfig(max_idle_ms: 5000, initial_max_data: 0, initial_max_stream_data: 0, max_streams_bidi: 0, max_streams_uni: 0, max_datagram_frame: 1152, send_bytes: LINK_SEND_BYTES, max_gaps: 8, cc: Cubic, alpn: take alpn, client_pins: take accepted)
+    quic.TransportConfig(max_idle_ms: 5000, initial_max_data: 0, initial_max_stream_data: 0,
+        max_streams_bidi: 0, max_streams_uni: 0, max_datagram_frame: 1152,
+        send_bytes: LINK_SEND_BYTES, max_gaps: 8, cc: Cubic, alpn: take alpn,
+        client_pins: take accepted)
 }
 
-pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, controller: u64, take id: quic.handshake.Identity, take members: Roster) -> Result[HostLinks, LinkError] {
+pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, controller: u64,
+    take id: quic.handshake.Identity, take members: Roster) -> Result[HostLinks, LinkError] {
     let Some(seed) = lookup(members, controller) else {
         return Error(Membership(Unknown))
     }
@@ -86,17 +92,24 @@ pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, co
     host.random(random, mut reset)
     let mut token: Bytes = list.with_capacity(32)
     host.random(random, mut token)
-    let config = quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: 1280, retry: Above(8), reset_key: result.unwrap(secret.seal(take reset, "mac")), token_key: result.unwrap(secret.seal(take token, "kdf")), limits: quic.EndpointLimits(connections: 128, unvalidated: 16, datagram_bytes: 65536))
-    let ep = quic.endpoint(random, take config, Some((identity_copy(id), transport(Some(pins(members, local)))))) ?=> |e| Transport(e)
+    let config = quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: 1280, retry: Above(
+        8), reset_key: result.unwrap(secret.seal(take reset, "mac")), token_key: result.unwrap(
+        secret.seal(take token, "kdf")), limits: quic.EndpointLimits(connections: 128,
+        unvalidated: 16, datagram_bytes: 65536))
+    let ep = quic.endpoint(random, take config, Some((identity_copy(id), transport(Some(pins(
+        members, local)))))) ?=> |e| Transport(e)
     let mut links: List[Option[Link]] = list.with_capacity(advisory.MAX_ADVISORY_ENTRIES)
     let mut retry: List[u64] = list.with_capacity(advisory.MAX_ADVISORY_ENTRIES)
     list.fill(mut links, advisory.MAX_ADVISORY_ENTRIES, None)
     list.fill(mut retry, advisory.MAX_ADVISORY_ENTRIES, 0u64)
     let fresh_until: List[u64] = clone(retry)
     let last_heard: List[u64] = clone(retry)
-    let mut observations: List[Option[Observation]] = list.with_capacity(advisory.MAX_ADVISORY_ENTRIES)
+    let mut observations: List[Option[Observation]] = list.with_capacity(
+        advisory.MAX_ADVISORY_ENTRIES)
     list.fill(mut observations, advisory.MAX_ADVISORY_ENTRIES, None)
-    Ok(HostLinks(ep: take ep, clock, fresh_until: take fresh_until, last_heard: take last_heard, observations: take observations, identity: take id, local, incarnation, controller, members: take members, links: take links, retry: take retry, cursor: 0, sync_after: 0))
+    Ok(HostLinks(ep: take ep, clock, fresh_until: take fresh_until, last_heard: take last_heard,
+        observations: take observations, identity: take id, local, incarnation, controller,
+        members: take members, links: take links, retry: take retry, cursor: 0, sync_after: 0))
 }
 
 pub fn member(h: HostLinks, node: u64) -> Option[Member] {
@@ -181,14 +194,17 @@ fn maintain(mut h: HostLinks, now: u64) {
             }
             forget(mut h, i)
         }
-        if !allowed || m.node == h.local || m.status == Revoked || m.status == Invited || !dialer(h, m.node) || now < h.retry[i] {
+        if !allowed || m.node == h.local || m.status == Revoked || m.status == Invited || !dialer(h,
+            m.node) || now < h.retry[i] {
             continue
         }
         h.retry[i] = int.saturating_add(now, RETRY_NS)
         let mut expected: List[quic.handshake.Pin] = list.new()
         list.push(mut expected, Spki(pin_digest(m.pin)))
-        if let Ok(handle) = quic.connect(mut h.ep, now, socket_addr(m.listen), "fleet", take expected, Some(identity_copy(h.identity)), transport(None)) {
-            h.links[i] = Some(Link(handle, ready: false, expires: int.saturating_add(std.clock.boot_ns(h.clock), SESSION_NS)))
+        if let Ok(handle) = quic.connect(mut h.ep, now, socket_addr(m.listen), "fleet",
+            take expected, Some(identity_copy(h.identity)), transport(None)) {
+            h.links[i] = Some(Link(handle, ready: false, expires: int.saturating_add(
+                std.clock.boot_ns(h.clock), SESSION_NS)))
         }
     }
 }
@@ -223,12 +239,14 @@ fn accept_link(mut h: HostLinks, handle: quic.ConnectionHandle) -> bool {
     } else if dialer(h, m.node) {
         return false
     }
-    h.links[slot] = Some(Link(handle, ready: true, expires: int.saturating_add(std.clock.boot_ns(h.clock), SESSION_NS)))
+    h.links[slot] = Some(Link(handle, ready: true, expires: int.saturating_add(std.clock.boot_ns(
+        h.clock), SESSION_NS)))
     true
 }
 
 /// Send CONNECTION_CLOSE and release Fleet's handles before the socket is dropped.
-pub fn shutdown(mut h: HostLinks, mut socket: UdpSocket, clock: Clock) -> Result[(), LinkError] waits {
+pub fn shutdown(mut h: HostLinks, mut socket: UdpSocket, clock: Clock) -> Result[(),
+    LinkError] waits {
     for i in 0u64 .. list.len(h.links) {
         forget(mut h, i)
     }

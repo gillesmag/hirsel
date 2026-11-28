@@ -17,12 +17,16 @@ fn equal(d: Dir, index: u64, actual: Bytes) waits {
     }
 }
 
-fn vectors(f: Foreign[video_yuv.Yuv], d: Dir, width: u32, height: u32, dw: u32, dh: u32, start: u64) -> u64 waits {
+fn vectors(f: Foreign[video_yuv.Yuv], d: Dir, width: u32, height: u32, dw: u32, dh: u32,
+    start: u64) -> u64 waits {
     let formats =[(I420 : video_yuv.Format), (Nv12 : video_yuv.Format), (P010 : video_yuv.Format)]
     let orders =[(Rgba : video_yuv.Order), (Abgr : video_yuv.Order)]
-    let matrices =[(Bt601 : video_yuv.Matrix), (Bt709 : video_yuv.Matrix), (Bt2020 : video_yuv.Matrix)]
-    let filters =[(Nearest : video_yuv.Filter), (Linear : video_yuv.Filter), (Bilinear : video_yuv.Filter), (Box : video_yuv.Filter)]
-    let rotations =[(Clockwise90 : video_yuv.Rotation), (Clockwise180 : video_yuv.Rotation), (Clockwise270 : video_yuv.Rotation)]
+    let matrices =[(Bt601 : video_yuv.Matrix), (Bt709 : video_yuv.Matrix),
+        (Bt2020 : video_yuv.Matrix)]
+    let filters =[(Nearest : video_yuv.Filter), (Linear : video_yuv.Filter),
+        (Bilinear : video_yuv.Filter), (Box : video_yuv.Filter)]
+    let rotations =[(Clockwise90 : video_yuv.Rotation), (Clockwise180 : video_yuv.Rotation),
+        (Clockwise270 : video_yuv.Rotation)]
     let mut index = start
     for format in formats {
         let yuv_len = result.unwrap(video_yuv.yuv_size(format, width, height))
@@ -32,11 +36,13 @@ fn vectors(f: Foreign[video_yuv.Yuv], d: Dir, width: u32, height: u32, dw: u32, 
         for order in orders {
             for matrix in matrices {
                 let src = load(d, "in", index)
-                result.unwrap(video_yuv.to_rgb(f, format, order, matrix, width, height, src, mut rgb))
+                result.unwrap(video_yuv.to_rgb(f, format, order, matrix, width, height, src,
+                    mut rgb))
                 equal(d, index, rgb)
                 index += 1
                 let packed = load(d, "in", index)
-                result.unwrap(video_yuv.from_rgb(f, format, order, matrix, width, height, packed, mut frame))
+                result.unwrap(video_yuv.from_rgb(f, format, order, matrix, width, height, packed,
+                    mut frame))
                 equal(d, index, frame)
                 index += 1
             }
@@ -44,7 +50,8 @@ fn vectors(f: Foreign[video_yuv.Yuv], d: Dir, width: u32, height: u32, dw: u32, 
         let mut scaled = buffer(result.unwrap(video_yuv.yuv_size(format, dw, dh)), 1)
         for filter in filters {
             let src = load(d, "in", index)
-            result.unwrap(video_yuv.scale(f, format, filter, width, height, dw, dh, src, mut scaled))
+            result.unwrap(video_yuv.scale(f, format, filter, width, height, dw, dh, src,
+                mut scaled))
             equal(d, index, scaled)
             index += 1
         }
@@ -80,7 +87,8 @@ fn limits(f: Foreign[video_yuv.Yuv]) {
     let Ok(Error(Dimensions)) = empty_rotate else {
         fail("zero-sized rotation reached allocation")
     }
-    if result.unwrap(video_yuv.rgb_size(8192, 4096)) != 134217728u64 || result.unwrap(video_yuv.yuv_size(P010, 3, 5)) != 54u64 {
+    if result.unwrap(video_yuv.rgb_size(8192, 4096)) != 134217728u64 || result.unwrap(
+        video_yuv.yuv_size(P010, 3, 5)) != 54u64 {
         fail("wrong frame limit or odd chroma size")
     }
     let Error(Dimensions) = video_yuv.rgb_size(8192, 4097) else {
@@ -90,7 +98,8 @@ fn limits(f: Foreign[video_yuv.Yuv]) {
         fail("wrong P010 plane size admitted")
     }
     let unaligned = buffer(13, 0)
-    let Error(Alignment) = video_yuv.to_rgb(f, P010, Rgba, Bt601, 2, 2, list.slice(unaligned, 1, 13), mut dst) else {
+    let Error(Alignment) = video_yuv.to_rgb(f, P010, Rgba, Bt601, 2, 2, list.slice(unaligned, 1,
+        13), mut dst) else {
         fail("misaligned P010 loan accepted")
     }
     if dst != sentinel {

@@ -5,11 +5,15 @@ const KIB: u64 = 1024
 fn stream_transport(window: u64, stream_window: u64, send_bytes: u64) -> quic.TransportConfig {
     let mut alpn: List[String] = list.with_capacity(1)
     list.push(mut alpn, "h3")
-    quic.TransportConfig(max_idle_ms: 5000, initial_max_data: window, initial_max_stream_data: stream_window, max_streams_bidi: 4, max_streams_uni: 4, max_datagram_frame: 0, send_bytes: send_bytes, max_gaps: 32, cc: Cubic, alpn: take alpn, client_pins: None)
+    quic.TransportConfig(max_idle_ms: 5000, initial_max_data: window,
+        initial_max_stream_data: stream_window, max_streams_bidi: 4, max_streams_uni: 4,
+        max_datagram_frame: 0, send_bytes: send_bytes, max_gaps: 32, cc: Cubic, alpn: take alpn,
+        client_pins: None)
 }
 
 fn stream_server(take t: quic.TransportConfig) -> quic.Endpoint {
-    result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((p256_identity(false), take t))))
+    result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((p256_identity(false),
+        take t))))
 }
 
 fn pattern(n: u64, seed: u64) -> Bytes {
@@ -22,7 +26,8 @@ fn pattern(n: u64, seed: u64) -> Bytes {
 
 /// One poll of sender, every datagram committed and delivered. wire and packets are the
 /// caller's, so a bounded scope can lend them. Returns the datagram count.
-fn pump(mut sender: quic.Endpoint, mut receiver: quic.Endpoint, from: Addr, now: u64, mut wire: Bytes, mut packets: List[quic.Output], mut events: List[quic.Event]) -> u64 {
+fn pump(mut sender: quic.Endpoint, mut receiver: quic.Endpoint, from: Addr, now: u64,
+    mut wire: Bytes, mut packets: List[quic.Output], mut events: List[quic.Event]) -> u64 {
     list.clear(mut wire)
     list.clear(mut packets)
     let _ = quic.poll(mut sender, now, mut wire, mut packets)
@@ -41,7 +46,8 @@ fn pump(mut sender: quic.Endpoint, mut receiver: quic.Endpoint, from: Addr, now:
     count
 }
 
-fn settle(mut client: quic.Endpoint, mut server: quic.Endpoint, now: u64, mut at_server: List[quic.Event], mut at_client: List[quic.Event]) {
+fn settle(mut client: quic.Endpoint, mut server: quic.Endpoint, now: u64, mut at_server: List[
+    quic.Event], mut at_client: List[quic.Event]) {
     let mut wire: Bytes = list.with_capacity(64 * 1200)
     let mut packets: List[quic.Output] = list.with_capacity(65)
     for _ in 0u64 .. 4000 {
@@ -55,8 +61,10 @@ fn settle(mut client: quic.Endpoint, mut server: quic.Endpoint, now: u64, mut at
 }
 
 /// Handshake a client against server; returns (client handle, server handle).
-fn handshake_pair(mut client: quic.Endpoint, mut server: quic.Endpoint, take t: quic.TransportConfig) -> (quic.ConnectionHandle, quic.ConnectionHandle) {
-    let c = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, take t))
+fn handshake_pair(mut client: quic.Endpoint, mut server: quic.Endpoint,
+    take t: quic.TransportConfig) -> (quic.ConnectionHandle, quic.ConnectionHandle) {
+    let c = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
+        None, take t))
     let mut at_server: List[quic.Event] = list.new()
     let mut at_client: List[quic.Event] = list.new()
     settle(mut client, mut server, 1, mut at_server, mut at_client)
@@ -76,10 +84,12 @@ fn transport_close(events: List[quic.Event], code: u64, frame: u64) -> bool {
 }
 
 /// A hostile client sends frames; the server must close with RFC 9000's code and frame.
-fn hostile_close(take server_t: quic.TransportConfig, first: Bytes, second: Bytes, code: u64, frame: u64) {
+fn hostile_close(take server_t: quic.TransportConfig, first: Bytes, second: Bytes, code: u64,
+    frame: u64) {
     let mut server = stream_server(take server_t)
     let mut client = qs3_client()
-    let (c, _) = handshake_pair(mut client, mut server, stream_transport(64 * KIB, 16 * KIB, 64 * KIB))
+    let (c, _) = handshake_pair(mut client, mut server, stream_transport(64 * KIB, 16 * KIB, 64 *
+        KIB))
     let mut at_server: List[quic.Event] = list.new()
     let mut at_client: List[quic.Event] = list.new()
     result.unwrap(quic.send_frames(mut client, c, first))
@@ -98,7 +108,8 @@ fn hostile_close(take server_t: quic.TransportConfig, first: Bytes, second: Byte
 fn check_reliable_delivery() {
     let mut server = stream_server(stream_transport(64 * KIB, 16 * KIB, 64 * KIB))
     let mut client = qs3_client()
-    let (c, s) = handshake_pair(mut client, mut server, stream_transport(64 * KIB, 16 * KIB, 64 * KIB))
+    let (c, s) = handshake_pair(mut client, mut server, stream_transport(64 * KIB, 16 * KIB, 64 *
+        KIB))
     let mut at_server: List[quic.Event] = list.new()
     let mut at_client: List[quic.Event] = list.new()
     let id = result.unwrap(quic.open(mut client, c, true))
@@ -136,7 +147,8 @@ fn check_reliable_delivery() {
 fn check_gap_cap() {
     let mut server = stream_server(stream_transport(64 * KIB, 16 * KIB, 64 * KIB))
     let mut client = qs3_client()
-    let (c, s) = handshake_pair(mut client, mut server, stream_transport(64 * KIB, 16 * KIB, 64 * KIB))
+    let (c, s) = handshake_pair(mut client, mut server, stream_transport(64 * KIB, 16 * KIB, 64 *
+        KIB))
     let mut at_server: List[quic.Event] = list.new()
     let mut at_client: List[quic.Event] = list.new()
     // 32 one-byte STREAM frames (type 0x0e) on stream 0 at offsets 2, 4, ..., 64.
@@ -195,14 +207,18 @@ fn check_gap_cap() {
 /// The Q3 stream rows QS3 deferred: credit, limits, reset sizes and the gap cap.
 fn check_stream_refusals() {
     // Stream credit is 1024: one byte at offset 1024 is FLOW_CONTROL_ERROR (RFC 9000 §4.1).
-    hostile_close(stream_transport(64 * KIB, KIB, 64 * KIB), b"\x0e\x00\x44\x00\x01\x58", b"", 0x03, 0x0e)
+    hostile_close(stream_transport(64 * KIB, KIB, 64 * KIB), b"\x0e\x00\x44\x00\x01\x58", b"", 0x03,
+        0x0e)
     // Stream index 4 of a 4-stream limit is STREAM_LIMIT_ERROR (§4.6).
     hostile_close(stream_transport(64 * KIB, KIB, 64 * KIB), b"\x0a\x10\x01\x58", b"", 0x04, 0x0a)
     // Reliable size 2 above final size 1 is FRAME_ENCODING_ERROR (reliable-stream-reset-11 §4).
-    hostile_close(stream_transport(64 * KIB, KIB, 64 * KIB), b"\x24\x00\x00\x01\x02", b"", 0x07, 0x24)
+    hostile_close(stream_transport(64 * KIB, KIB, 64 * KIB), b"\x24\x00\x00\x01\x02", b"", 0x07,
+        0x24)
     // A changed error code is STREAM_STATE_ERROR, a changed final size FINAL_SIZE_ERROR (§5).
-    hostile_close(stream_transport(64 * KIB, KIB, 64 * KIB), b"\x24\x00\x01\x0a\x05", b"\x24\x00\x02\x0a\x05", 0x05, 0x24)
-    hostile_close(stream_transport(64 * KIB, KIB, 64 * KIB), b"\x04\x00\x01\x0a", b"\x04\x00\x01\x0b", 0x06, 0x04)
+    hostile_close(stream_transport(64 * KIB, KIB, 64 * KIB), b"\x24\x00\x01\x0a\x05",
+        b"\x24\x00\x02\x0a\x05", 0x05, 0x24)
+    hostile_close(stream_transport(64 * KIB, KIB, 64 * KIB), b"\x04\x00\x01\x0a",
+        b"\x04\x00\x01\x0b", 0x06, 0x04)
     check_reliable_delivery()
     check_gap_cap()
 }
@@ -216,7 +232,8 @@ type Step = In(u64, Bytes) | Out(u64) | Tick(u64)
 fn record_flood(window: u64) -> List[Step] {
     let mut server = stream_server(stream_transport(window, window / 2, 16 * KIB))
     let mut client = qs3_client()
-    let c = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, stream_transport(0, 0, 4 * window)))
+    let c = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
+        None, stream_transport(0, 0, 4 * window)))
     let mut steps: List[Step] = list.new()
     let mut wire: Bytes = list.with_capacity(64 * 1200)
     let mut packets: List[quic.Output] = list.with_capacity(65)
@@ -244,11 +261,13 @@ fn record_flood(window: u64) -> List[Step] {
         for output in packets {
             if let Transmit(at: at, len: len, ..) = output {
                 list.push(mut steps, In(now, clone(list.slice(wire, at, at + len))))
-                quic.receive_datagram(mut server, now, CLIENT_ADDR, 0, mut wire, at, len, mut events)
+                quic.receive_datagram(mut server, now, CLIENT_ADDR, 0, mut wire, at, len,
+                    mut events)
             }
         }
         list.push(mut steps, Out(now))
-        let back = pump(mut server, mut client, SERVER_ADDR, now, mut wire, mut packets, mut at_client)
+        let back = pump(mut server, mut client, SERVER_ADDR, now, mut wire, mut packets,
+            mut at_client)
         if sent == 0 && back == 0 {
             quiet += 1
         } else {
@@ -280,7 +299,8 @@ fn record_flood(window: u64) -> List[Step] {
 
 /// Replay run 1's inputs into a fresh server with the same seed: the same server, alone.
 /// Returns the bytes it took on the four streams; Closed must be FLOW_CONTROL_ERROR.
-fn replay_flood(steps: List[Step], window: u64, mut scratch: Bytes, mut wire: Bytes, mut packets: List[quic.Output], mut events: List[quic.Event]) -> u64 {
+fn replay_flood(steps: List[Step], window: u64, mut scratch: Bytes, mut wire: Bytes,
+    mut packets: List[quic.Output], mut events: List[quic.Event]) -> u64 {
     let mut server = stream_server(stream_transport(window, window / 2, 16 * KIB))
     let mut handle: Option[quic.ConnectionHandle] = None
     let mut streams: List[quic.StreamId] = list.with_capacity(8)
@@ -292,7 +312,8 @@ fn replay_flood(steps: List[Step], window: u64, mut scratch: Bytes, mut wire: By
             In(now, d) => {
                 list.clear(mut scratch)
                 list.append(mut scratch, d)
-                quic.receive_datagram(mut server, now, CLIENT_ADDR, 0, mut scratch, 0, list.len(d), mut events)
+                quic.receive_datagram(mut server, now, CLIENT_ADDR, 0, mut scratch, 0, list.len(d),
+                    mut events)
             },
             Out(now) => {
                 list.clear(mut wire)
@@ -369,7 +390,8 @@ const SEND_BYTES: u64 = 64 * 1024
 
 /// The peer grants 2^62 of credit and acknowledges nothing; inside the bound the client
 /// writes until refused and sends it all. Returns (accepted, write_shared result, later write).
-fn send_until_refused(mut client: quic.Endpoint, c: quic.ConnectionHandle, id: quic.StreamId, chunk: Bytes, mut wire: Bytes, mut packets: List[quic.Output]) -> (u64, bool, u64) {
+fn send_until_refused(mut client: quic.Endpoint, c: quic.ConnectionHandle, id: quic.StreamId,
+    chunk: Bytes, mut wire: Bytes, mut packets: List[quic.Output]) -> (u64, bool, u64) {
     let mut accepted = 0u64
     while true {
         let n = result.unwrap(quic.write(mut client, c, id, chunk, false))
@@ -388,7 +410,8 @@ fn send_until_refused(mut client: quic.Endpoint, c: quic.ConnectionHandle, id: q
         }
     }
     quic.committed(mut client, 3, sent)
-    let shared_taken = result.unwrap(quic.write_shared(mut client, c, id, quic.payload_whole(shared.new(b"x")), false))
+    let shared_taken = result.unwrap(quic.write_shared(mut client, c, id, quic.payload_whole(
+        shared.new(b"x")), false))
     let later = result.unwrap(quic.write(mut client, c, id, chunk, false))
     (accepted, shared_taken, later)
 }
@@ -400,7 +423,8 @@ fn send_bound() {
     let (c, s) = handshake_pair(mut client, mut server, stream_transport(0, 0, SEND_BYTES))
     let id = result.unwrap(quic.open(mut client, c, true))
     // MAX_DATA and MAX_STREAM_DATA(0) of 2^62 - 1.
-    result.unwrap(quic.send_frames(mut server, s, b"\x10\xff\xff\xff\xff\xff\xff\xff\xff\x11\x00\xff\xff\xff\xff\xff\xff\xff\xff"))
+    result.unwrap(quic.send_frames(mut server, s,
+        b"\x10\xff\xff\xff\xff\xff\xff\xff\xff\x11\x00\xff\xff\xff\xff\xff\xff\xff\xff"))
     let mut at_server: List[quic.Event] = list.new()
     let mut at_client: List[quic.Event] = list.new()
     settle(mut client, mut server, 2, mut at_server, mut at_client)
@@ -450,7 +474,8 @@ const SLICE_SEND: u64 = 4096
 
 /// A fresh pair whose client may hold SLICE_SEND bytes, with one open stream; the server
 /// grants 256 KiB of credit, so only send_bytes limits a write.
-fn slice_case(mut client: quic.Endpoint, mut server: quic.Endpoint) -> (quic.ConnectionHandle, quic.ConnectionHandle, quic.StreamId) {
+fn slice_case(mut client: quic.Endpoint, mut server: quic.Endpoint) -> (quic.ConnectionHandle,
+    quic.ConnectionHandle, quic.StreamId) {
     let (c, s) = handshake_pair(mut client, mut server, stream_transport(0, 0, SLICE_SEND))
     let id = result.unwrap(quic.open(mut client, c, true))
     (c, s, id)

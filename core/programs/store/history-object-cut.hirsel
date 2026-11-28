@@ -31,7 +31,10 @@ fn history_mark_ref(mut raw: Bytes, item: pages.HistoryRef) {
     list.put_word_le(mut raw, item.len)
 }
 
-pub fn history_checkpoint_packet(mut raw: Bytes, ctx: format.DiskContext, epoch: u64, kind: u8, predecessor: pages.HistoryRef, manifest: pages.HistoryRef, retained: HistoryRetention, locator: HistoryLocateRoot, activation: HistoryActivation) -> Result[pages.HistoryRef, types.Failure] {
+pub fn history_checkpoint_packet(mut raw: Bytes, ctx: format.DiskContext, epoch: u64, kind: u8,
+    predecessor: pages.HistoryRef, manifest: pages.HistoryRef, retained: HistoryRetention,
+    locator: HistoryLocateRoot, activation: HistoryActivation) -> Result[pages.HistoryRef,
+    types.Failure] {
     history_packet_header(mut raw, ctx, epoch, kind, predecessor)?
     list.fill(mut raw, 16, 0u8)
     history_mark_ref(mut raw, manifest)
@@ -60,10 +63,12 @@ fn history_encode_locator(mut raw: Bytes, rows: List[pages.HistoryRef]) {
     }
 }
 
-fn history_reusable_chunk(inherited: HistoryLocator, rows: List[pages.HistoryRef], first_index: u64, minimum_end: u64, depth: u8) -> Option[(pages.HistoryRef, u64)] {
+fn history_reusable_chunk(inherited: HistoryLocator, rows: List[pages.HistoryRef], first_index: u64,
+    minimum_end: u64, depth: u8) -> Option[(pages.HistoryRef, u64)] {
     let candidate = map.get(inherited.reuse, history_chunk_key(depth, rows[first_index]))?
     let until = first_index + candidate.row_count
-    if until > list.len(rows) || until < minimum_end || !history_ref_matches(rows[until - 1], candidate.last_row) {
+    if until > list.len(rows) || until < minimum_end || !history_ref_matches(rows[until - 1],
+        candidate.last_row) {
         return None
     }
     // Strictly ordered leaf rows plus the matching endpoints and count identify
@@ -81,7 +86,10 @@ fn history_reusable_chunk(inherited: HistoryLocator, rows: List[pages.HistoryRef
     Some((candidate.reference, until))
 }
 
-pub fn history_make_locator_reusing(mut client: std.object.Client, id: types.StoreKey, seq: u64, epoch: u64, kind: u8, take packs: List[pages.HistoryRef], inherited: HistoryLocator, mut located: HistoryLocator, mut workspace: HistoryBuffers, deadline: u64) -> Result[HistoryLocateRoot, types.Failure] waits {
+pub fn history_make_locator_reusing(mut client: std.object.Client, id: types.StoreKey, seq: u64,
+    epoch: u64, kind: u8, take packs: List[pages.HistoryRef], inherited: HistoryLocator,
+    mut located: HistoryLocator, mut workspace: HistoryBuffers, deadline: u64) -> Result[
+    HistoryLocateRoot, types.Failure] waits {
     let mut rows = take packs
     let mut depth = 0u8
     let mut layer_capacity = HISTORY_LOCATE_ROWS
@@ -93,7 +101,8 @@ pub fn history_make_locator_reusing(mut client: std.object.Client, id: types.Sto
     }
     if list.len(rows) > HISTORY_LOCATE_ROWS {
         list.clear(mut workspace.packet)
-        types.capacity(list.try_reserve(mut workspace.packet, 88 + 32 * HISTORY_LOCATE_ROWS + format.BINDING_BYTES))?
+        types.capacity(list.try_reserve(mut workspace.packet, 88 + 32 * HISTORY_LOCATE_ROWS +
+            format.BINDING_BYTES))?
         list.clear(mut workspace.compare)
         types.capacity(list.try_reserve(mut workspace.compare, 88 + 32 * HISTORY_LOCATE_ROWS))?
     }
@@ -101,7 +110,8 @@ pub fn history_make_locator_reusing(mut client: std.object.Client, id: types.Sto
         let row_count = list.len(rows)
         let length = (row_count - 1) / HISTORY_LOCATE_ROWS + 1
         layer_capacity /= HISTORY_LOCATE_ROWS
-        let mut parents = manifest.disk_allocation(scoped fn() -> Result[List[pages.HistoryRef], types.Failure] {
+        let mut parents = manifest.disk_allocation(scoped fn() -> Result[List[pages.HistoryRef],
+            types.Failure] {
             Ok(list.with_capacity(length))
         })?
         let ctx = format.DiskContext(store: id, role: 8, seq)
@@ -109,13 +119,16 @@ pub fn history_make_locator_reusing(mut client: std.object.Client, id: types.Sto
         while first_index < row_count {
             let remaining = (layer_capacity - list.len(parents) - 1) * HISTORY_LOCATE_ROWS
             let minimum_end = order.max(first_index + 1, int.saturating_sub(row_count, remaining))
-            let (chunk, chunk_end) = match history_reusable_chunk(inherited, rows, first_index, minimum_end, depth) {
+            let (chunk, chunk_end) = match history_reusable_chunk(inherited, rows, first_index,
+                minimum_end, depth) {
                 Some(found) => found,
                 None => {
-                    let mut until = first_index + order.min(row_count - first_index, HISTORY_LOCATE_ROWS)
+                    let mut until = first_index + order.min(row_count - first_index,
+                        HISTORY_LOCATE_ROWS)
                     if map.len(inherited.reuse) != 0 {
                         for probe in minimum_end .. until {
-                            if let Some(_) = history_reusable_chunk(inherited, rows, probe, probe + 1, depth) {
+                            if let Some(_) = history_reusable_chunk(inherited, rows, probe, probe +
+                                1, depth) {
                                 until = probe
                                 break
                             }
@@ -123,12 +136,14 @@ pub fn history_make_locator_reusing(mut client: std.object.Client, id: types.Sto
                     }
                     let slice_rows = list.slice(rows, first_index, until)
                     list.clear(mut workspace.packet)
-                    types.capacity(format.history_append_header(mut workspace.packet, ctx, epoch, kind))?
+                    types.capacity(format.history_append_header(mut workspace.packet, ctx, epoch,
+                        kind))?
                     history_encode_locator(mut workspace.packet, slice_rows)
                     types.capacity(format.history_seal(mut workspace.packet, ctx, 72, 0x00C0))?
                     let reference = history_new_ref(seq, epoch, workspace.packet)
                     pager.history_fill_key(mut workspace.key, "l-", reference)
-                    history_create(mut client, workspace.key, mut workspace.packet, mut workspace.compare, deadline)?
+                    history_create(mut client, workspace.key, mut workspace.packet,
+                        mut workspace.compare, deadline)?
                     (reference, until)
                 },
             }
@@ -137,7 +152,8 @@ pub fn history_make_locator_reusing(mut client: std.object.Client, id: types.Sto
                 types.capacity(list.try_reserve(mut children, chunk_end - first_index))?
                 list.append(mut children, list.slice(rows, first_index, chunk_end))
             }
-            history_remember_chunk(mut located, chunk, depth, chunk_end - first_index, rows[first_index], rows[chunk_end - 1], take children)?
+            history_remember_chunk(mut located, chunk, depth, chunk_end - first_index,
+                rows[first_index], rows[chunk_end - 1], take children)?
             types.capacity(list.try_reserve(mut parents, 1))?
             list.push(mut parents, chunk)
             first_index = chunk_end
@@ -148,13 +164,20 @@ pub fn history_make_locator_reusing(mut client: std.object.Client, id: types.Sto
     Ok(HistoryLocateRoot(depth, rows: take rows))
 }
 
-pub fn history_make_locator(mut client: std.object.Client, id: types.StoreKey, seq: u64, epoch: u64, kind: u8, take packs: List[pages.HistoryRef], mut workspace: HistoryBuffers, deadline: u64) -> Result[HistoryLocateRoot, types.Failure] waits {
+pub fn history_make_locator(mut client: std.object.Client, id: types.StoreKey, seq: u64, epoch: u64,
+    kind: u8, take packs: List[pages.HistoryRef], mut workspace: HistoryBuffers, deadline: u64) ->
+    Result[HistoryLocateRoot, types.Failure] waits {
     let inherited = empty_history_locator()
     let mut located = empty_history_locator()
-    history_make_locator_reusing(mut client, id, seq, epoch, kind, take packs, inherited, mut located, mut workspace, deadline)
+    history_make_locator_reusing(mut client, id, seq, epoch, kind, take packs, inherited,
+        mut located, mut workspace, deadline)
 }
 
-pub fn history_publish_checkpoint(mut client: std.object.Client, mut register: HistoryRegister, authority: Bytes, manifest: pages.HistoryRef, retained: HistoryRetention, locator: HistoryLocateRoot, activation_update: Option[HistoryActivation], take attach: Option[format.Attach], mut workspace: HistoryBuffers, deadline: u64) -> Result[HistoryWrite, types.Failure] waits {
+pub fn history_publish_checkpoint(mut client: std.object.Client, mut register: HistoryRegister,
+    authority: Bytes, manifest: pages.HistoryRef, retained: HistoryRetention,
+    locator: HistoryLocateRoot, activation_update: Option[HistoryActivation], take attach: Option[
+    format.Attach], mut workspace: HistoryBuffers, deadline: u64) -> Result[HistoryWrite,
+    types.Failure] waits {
     let mut candidate = register.head
     let seq = history_next_id(candidate.entry.seq)?
     let ctx = format.DiskContext(store: candidate.store, role: 2, seq)
@@ -168,12 +191,14 @@ pub fn history_publish_checkpoint(mut client: std.object.Client, mut register: H
         candidate.binding = changed.binding
     }
     let activation = HistoryActivation(number: candidate.activation, binding: candidate.binding)
-    let base = history_checkpoint_packet(mut workspace.packet, ctx, candidate.pair.epoch, candidate.authority_kind, candidate.entry, manifest, retained, locator, activation)?
+    let base = history_checkpoint_packet(mut workspace.packet, ctx, candidate.pair.epoch,
+        candidate.authority_kind, candidate.entry, manifest, retained, locator, activation)?
     candidate.entry = base
     candidate.checkpoint = base
     candidate.floor = retained.floor
     let previous = replace(mut register.attach, take attach)
-    let written = history_register_publish(mut client, mut register, candidate, authority, mut workspace, deadline, fn(ignored: u64) {})
+    let written = history_register_publish(mut client, mut register, candidate, authority,
+        mut workspace, deadline, fn(ignored: u64) {})
     if let Ok(HistoryApplied(_)) = written {
         return take written
     }
@@ -181,8 +206,11 @@ pub fn history_publish_checkpoint(mut client: std.object.Client, mut register: H
     take written
 }
 
-pub fn history_create_manifest(mut client: std.object.Client, id: types.StoreKey, epoch: u64, kind: u8, page_record: manifest.PageManifest, mut workspace: HistoryBuffers, deadline: u64) -> Result[pages.HistoryRef, types.Failure] waits {
-    let (take prepared, take header) = manifest.disk_allocation(scoped fn() -> Result[(Bytes, Bytes), types.Failure] {
+pub fn history_create_manifest(mut client: std.object.Client, id: types.StoreKey, epoch: u64,
+    kind: u8, page_record: manifest.PageManifest, mut workspace: HistoryBuffers, deadline: u64) ->
+    Result[pages.HistoryRef, types.Failure] waits {
+    let (take prepared, take header) = manifest.disk_allocation(scoped fn() -> Result[(Bytes,
+        Bytes), types.Failure] {
         let raw = manifest.disk_page_manifest_bytes(id, page_record)?
         let mut leader: Bytes = list.with_capacity(72 + format.BINDING_BYTES)
         let ctx = format.DiskContext(store: id, role: 1, seq: page_record.generation)
@@ -204,7 +232,8 @@ pub fn history_create_manifest(mut client: std.object.Client, id: types.StoreKey
     Ok(item)
 }
 
-pub fn history_copy_header(mut raw: Bytes, ctx: format.DiskContext, epoch: u64, kind: u8) -> Result[(), types.Failure] {
+pub fn history_copy_header(mut raw: Bytes, ctx: format.DiskContext, epoch: u64, kind: u8) -> Result[
+    (), types.Failure] {
     let header = manifest.disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
         let mut leader: Bytes = list.with_capacity(72 + format.BINDING_BYTES)
         types.capacity(format.history_append_header(mut leader, ctx, epoch, kind))?
@@ -216,13 +245,15 @@ pub fn history_copy_header(mut raw: Bytes, ctx: format.DiskContext, epoch: u64, 
     Ok(())
 }
 
-fn history_pack_parts(mut client: std.object.Client, mut upload: std.object.Upload, raw: Bytes, mut bodies: List[Bytes], width: u64, deadline: u64) -> Result[(), types.Failure] waits {
+fn history_pack_parts(mut client: std.object.Client, mut upload: std.object.Upload, raw: Bytes,
+    mut bodies: List[Bytes], width: u64, deadline: u64) -> Result[(), types.Failure] waits {
     let mut at = 0u64
     while at < list.len(raw) {
         let end = at + order.min(list.len(raw) - at, width)
         list.clear(mut bodies[0u64])
         list.append(mut bodies[0u64], list.slice(raw, at, end))
-        let (take sent, take returned) = std.object.parts(mut client, mut upload, replace(mut bodies, list.new()), deadline)
+        let (take sent, take returned) = std.object.parts(mut client, mut upload, replace(
+            mut bodies, list.new()), deadline)
         bodies = take returned
         if let Error(take problem) = sent {
             return Error(Remote(take problem))
@@ -232,10 +263,12 @@ fn history_pack_parts(mut client: std.object.Client, mut upload: std.object.Uplo
     Ok(())
 }
 
-fn history_confirm_pack(mut client: std.object.Client, key: String, raw: Bytes, mut scratch: Bytes, deadline: u64) -> Result[bool, types.Failure] waits {
+fn history_confirm_pack(mut client: std.object.Client, key: String, raw: Bytes, mut scratch: Bytes,
+    deadline: u64) -> Result[bool, types.Failure] waits {
     list.clear(mut scratch)
     types.capacity(list.try_reserve(mut scratch, list.len(raw)))?
-    let (take fetched, take bytes_back) = std.object.fetch(mut client, key, replace(mut scratch, list.new()), deadline)
+    let (take fetched, take bytes_back) = std.object.fetch(mut client, key, replace(mut scratch,
+        list.new()), deadline)
     scratch = take bytes_back
     match take fetched {
         Ok(meta) if meta.size == list.len(raw) && scratch == raw => Ok(true),
@@ -246,7 +279,8 @@ fn history_confirm_pack(mut client: std.object.Client, key: String, raw: Bytes, 
     }
 }
 
-pub fn history_upload_pack(mut client: std.object.Client, key: String, raw: Bytes, mut scratch: Bytes, deadline: u64) -> Result[(), types.Failure] waits {
+pub fn history_upload_pack(mut client: std.object.Client, key: String, raw: Bytes,
+    mut scratch: Bytes, deadline: u64) -> Result[(), types.Failure] waits {
     let width = history_part_width(list.len(raw))
     if width > std.object.MULTIPART_MAX_PART_BYTES {
         return Error(Remote(TooLarge))
@@ -265,11 +299,13 @@ pub fn history_upload_pack(mut client: std.object.Client, key: String, raw: Byte
             Ok(take active) => take active,
             Error(take problem) => return Error(Remote(take problem)),
         }
-        if let Error(take problem) = history_pack_parts(mut client, mut upload, raw, mut bodies, width, deadline) {
+        if let Error(take problem) = history_pack_parts(mut client, mut upload, raw, mut bodies,
+            width, deadline) {
             let _ = std.object.abort(mut client, take upload, deadline)
             return Error(take problem)
         }
-        let (restart, completed): (bool, std.object.Error) = match std.object.complete_unresolved(mut client, upload, deadline) {
+        let (restart, completed): (bool, std.object.Error) = match std.object.complete_unresolved(
+            mut client, upload, deadline) {
             Ok(Created(_)) => return Ok(()),
             Ok(Exists) => (false, NotFound),
             Error(take problem) => (true, take problem),
@@ -277,7 +313,8 @@ pub fn history_upload_pack(mut client: std.object.Client, key: String, raw: Byte
         let found = match completed {
             Uncertain(_) => history_confirm_pack(mut client, key, raw, mut scratch, deadline),
             NotFound => history_confirm_pack(mut client, key, raw, mut scratch, deadline),
-            Fatal(Status(409, code)) if code == string.as_bytes("ConditionalRequestConflict") => history_confirm_pack(mut client, key, raw, mut scratch, deadline),
+            Fatal(Status(409, code)) if code == string.as_bytes("ConditionalRequestConflict") =>
+                history_confirm_pack(mut client, key, raw, mut scratch, deadline),
             _ => Error(Remote(clone(completed))),
         }
         let _ = std.object.abort(mut client, take upload, deadline)

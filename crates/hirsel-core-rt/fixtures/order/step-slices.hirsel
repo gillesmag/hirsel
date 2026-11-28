@@ -4,7 +4,9 @@
 // Slices yield at the 65,536th taken step, even when that exactly uses the bound.
 // The unbounded child writes B before the parent's A. No operation in the loop
 // can yield on its own, and entering/leaving the scope takes no step.
-fn ready(take out: Stdout) waits { let _ = stdout.write(out, "B") }
+fn ready(take out: Stdout) waits {
+    let _ = stdout.write(out, "B")
+}
 
 fn visit(mut count: u64, depth: u64) {
     count += 1
@@ -21,7 +23,9 @@ fn fixed_tree() -> u64 {
 }
 
 fn fit_tree(steps: u64) -> u64 {
-    match (bound steps steps { fixed_tree() }) {
+    match (bound steps steps {
+        fixed_tree()
+    }) {
         Ok(count) => 1000 + count,
         Error(e) => e.steps,
     }
@@ -31,7 +35,7 @@ fn fit_tree(steps: u64) -> u64 {
 // second send. The third send would take Step N+1 and must have no effect.
 fn boundary(n: u64, tx: Sender[u64]) -> bool {
     match (bound steps n {
-        let inner = bound steps (n - 1) {
+        let inner = bound steps(n - 1) {
             // The tree has 127 nodes and 126 edges. The two entry calls
             // make it 128 Steps, so the latches and tree spend N-2.
             for _ in 0u64 .. (n - 130) {}
@@ -55,10 +59,15 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     let h = task.spawn(tasks, bytes 4096, out, ready)
     let finished = bound steps 65536 {
         let mut n = 0u64
-        while n < 65536 { n += 1 }
+        while n < 65536 {
+            n += 1
+        }
         n
     }
-    match finished { Ok(65536) => {}, _ => return Error(Exit(status: 1)) }
+    match finished {
+        Ok(65536) => {},
+        _ => return Error(Exit(status: 1))
+    }
     result.unwrap(stdout.write(out, "A"))
     result.unwrap(task.join(take h))
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(6)

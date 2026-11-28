@@ -12,11 +12,14 @@ pub type Bad: codec + send {
 
 pub type Kind: codec + key + send = Compute | Transact | Query | Granted | Room
 
-pub type Refusal: codec + send = NoEntry | Malformed(Bad) | Overloaded | Deadline | Budget(Room) | NotAllowed | RequestMismatch | HistoryUnavailable | StreamFuture(u64)
+pub type Refusal: codec + send = NoEntry | Malformed(Bad) | Overloaded | Deadline | Budget(Room)
+    | NotAllowed | RequestMismatch | HistoryUnavailable | StreamFuture(u64)
 
-pub type Fault: codec + send = Raised(u32) | OutOfBytes(Room) | OutOfTime(u64) | Gone | Conflict(String)
+pub type Fault: codec + send = Raised(u32) | OutOfBytes(Room) | OutOfTime(u64) | Gone | Conflict(
+    String)
 
-pub type Outcome: codec + send = Returned(Bytes) | Failed(Fault) | Refused(Refusal) | Abandoned | InDoubt
+pub type Outcome: codec + send = Returned(Bytes) | Failed(Fault) | Refused(Refusal) | Abandoned
+    | InDoubt
 
 pub type Described: codec + shareable + send {
     kind: Kind,
@@ -54,7 +57,8 @@ pub type Group: codec + send {
     rows: List[Row]
 }
 
-pub type RegisterError: shareable + cross = Full(Capacity) | AlreadyRegistered(Bytes) | Bounds | RoomBounds | InvalidBinding(BindError) | Diverged(u64)
+pub type RegisterError: shareable + cross = Full(Capacity) | AlreadyRegistered(Bytes) | Bounds
+    | RoomBounds | InvalidBinding(BindError) | Diverged(u64)
 
 pub const DEFAULT_STEPS: u64 = 1 << 30
 
@@ -74,9 +78,15 @@ pub type FoundActivation: shareable + cross = Empty | Active(u64, Bytes, Bytes)
 
 // `Reopen` opens the store at its current activation, or runs genesis on an empty
 // store; it is what a launch without `--hirsel-activation` selects (RUNNER-SPEC §6).
-pub type Selection: send = Current(u64) | Reopen | Install(fate.Fates) | InstallAt(u64, fate.Fates) | InstallFrom(fate.Fates)
+pub type Selection: send = Current(u64) | Reopen | Install(fate.Fates) | InstallAt(u64, fate.Fates)
+    | InstallFrom(fate.Fates)
 
-pub type OpenError: send = Store(store.Error) | Place(RegisterError) | Migrate(store.Error) | NotCurrent(FoundActivation) | IdentityUnknown | StoreMismatch((u64, u64), (u64, u64)) | PublisherStopped | InstallVersion(u64) | PredecessorChanged(Bytes) | InstallUncertain(store.Error) | KeyedOpDropped(store.DroppedClaimOp) | KeyedOpQuotaChanged(Bytes, u64, u64) | KeyedOpChanged(Bytes, String) | KeyedNoGrant(Bytes) | BindNoGrant | TriggerNoGrant(Bytes) | CallNotGranted(Bytes) | Unsettled(fate.HeldReport) | Operator(OperatorRefusal)
+pub type OpenError: send = Store(store.Error) | Place(RegisterError) | Migrate(store.Error)
+    | NotCurrent(FoundActivation) | IdentityUnknown | StoreMismatch((u64, u64), (u64, u64))
+    | PublisherStopped | InstallVersion(u64) | PredecessorChanged(Bytes) | InstallUncertain(
+    store.Error) | KeyedOpDropped(store.DroppedClaimOp) | KeyedOpQuotaChanged(Bytes, u64, u64)
+    | KeyedOpChanged(Bytes, String) | KeyedNoGrant(Bytes) | BindNoGrant | TriggerNoGrant(Bytes)
+    | CallNotGranted(Bytes) | Unsettled(fate.HeldReport) | Operator(OperatorRefusal)
 
 pub type Step: send = Recovering | Activating | Publishing | Listening(Addr)
 
@@ -148,9 +158,11 @@ pub type Bound: shareable + cross {
     limit: u64
 }
 
-pub type StartError: send = Open(OpenError) | Listen(NetError) | Missing(String) | Exceeds(Bound) | Full(Capacity)
+pub type StartError: send = Open(OpenError) | Listen(NetError) | Missing(String) | Exceeds(Bound)
+    | Full(Capacity)
 
-pub type Ended: codec + shareable + cross = Stopped(Option[u64]) | Unstarted | Forced(u64) | Deposed(store.Claim)
+pub type Ended: codec + shareable + cross = Stopped(Option[u64]) | Unstarted | Forced(u64)
+    | Deposed(store.Claim)
 
 // Private runtime-supplied launch metadata. The body is a declaration placeholder;
 // the call is lowered to the immutable launch transport on every engine.
@@ -176,7 +188,12 @@ fn launch_target(a: Args) -> String {
 
 pub fn status_root() -> Result[Latest[Status], Capacity] {
     let launch = launch_env()
-    let initial = Status(phase: Starting(Recovering), digest: launch_bytes(launch.digest), target: owned_launch_target(launch.target), n_place: launch.n_place, release: list.new(), activation: 0u64, store_id: (0u64, 0u64), retain_from: 0u64, addr: None, store: store.Attention(indexes: list.new(), drift: list.new(), reclaim_failures: 0u64, reclaim_pending: false, archive: None), upkeep: UpkeepCounts(swept: 0u64, tours: 0u64, scrub_faults: 0u64, walks: 0u64, walk_findings: 0u64, projected: 0u64))
+    let initial = Status(phase: Starting(Recovering), digest: launch_bytes(launch.digest),
+        target: owned_launch_target(launch.target), n_place: launch.n_place, release: list.new(),
+        activation: 0u64, store_id: (0u64, 0u64), retain_from: 0u64, addr: None,
+        store: store.Attention(indexes: list.new(), drift: list.new(), reclaim_failures: 0u64,
+        reclaim_pending: false, archive: None), upkeep: UpkeepCounts(swept: 0u64, tours: 0u64,
+        scrub_faults: 0u64, walks: 0u64, walk_findings: 0u64, projected: 0u64))
     let shared = arc.new(take initial)
     Ok(latest.new(take shared))
 }
@@ -253,7 +270,8 @@ fn serve_inbox_capacity(limit: u64) -> u64 {
     int.saturating_add(int.saturating_mul(limit, 2u64), 22u64)
 }
 
-fn start_drain(stop: Stop, started: u64, clock: Clock, tasks: Tasks, events: Sender[LifeEvent], root: Latest[Option[DrainWindow]]) -> Result[Task[()], StartError] {
+fn start_drain(stop: Stop, started: u64, clock: Clock, tasks: Tasks, events: Sender[LifeEvent],
+    root: Latest[Option[DrainWindow]]) -> Result[Task[()], StartError] {
     let deadline = std.clock.deadline_after_ms(started, stop.grace_ms)
     let admission = std.clock.deadline_after_ms(started, if stop.lag_ms < stop.grace_ms {
         stop.lag_ms
@@ -268,32 +286,51 @@ fn start_drain(stop: Stop, started: u64, clock: Clock, tasks: Tasks, events: Sen
     Ok(task.spawn(tasks, bytes 4096u64, take alarm, drain_timer))
 }
 
-pub fn operate[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S], take stop: Receiver[()], status: Latest[Status], take watching: Option[Sender[Receiver[Phase]]]) -> Result[Ended, StartError] waits {
+pub fn operate[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
+    take stop: Receiver[()], status: Latest[Status], take watching: Option[Sender[Receiver[
+    Phase]]]) -> Result[Ended, StartError] waits {
     let made = placing_of(p)
-    operate_with_report(take made, take p, InUnit(take stop), status, take watching, None, None, true)
+    operate_with_report(take made, take p, InUnit(take stop), status, take watching, None, None,
+        true)
 }
 
-pub fn operate_report[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S], take stop: Receiver[()], status: Latest[Status], take watching: Option[Sender[Receiver[Phase]]], errors: Stderr) -> Result[Ended, StartError] waits {
+pub fn operate_report[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
+    take stop: Receiver[()], status: Latest[Status], take watching: Option[Sender[Receiver[Phase]]],
+    errors: Stderr) -> Result[Ended, StartError] waits {
     let made = placing_of(p)
-    operate_with_report(take made, take p, InUnit(take stop), status, take watching, None, Some(errors), true)
+    operate_with_report(take made, take p, InUnit(take stop), status, take watching, None, Some(
+        errors), true)
 }
 
 // operate with the place's registration already made: a host that launches one Place many
 // times passes the one shared Placing (`placing_for`) and registers nothing per launch.
-pub fn operate_placed[G: send, H: shareable + inert + send, S: send](take made: Placing[G, H], take p: PlaceConfig[G, H, S], take stop: Receiver[()], status: Latest[Status], take watching: Option[Sender[Receiver[Phase]]]) -> Result[Ended, StartError] waits {
-    operate_with_report(take made, take p, InUnit(take stop), status, take watching, None, None, false)
+pub fn operate_placed[G: send, H: shareable + inert + send, S: send](take made: Placing[G, H],
+    take p: PlaceConfig[G, H, S], take stop: Receiver[()], status: Latest[Status],
+    take watching: Option[Sender[Receiver[Phase]]]) -> Result[Ended, StartError] waits {
+    operate_with_report(take made, take p, InUnit(take stop), status, take watching, None, None,
+        false)
 }
 
-pub fn operate_placed_report[G: send, H: shareable + inert + send, S: send](take made: Placing[G, H], take p: PlaceConfig[G, H, S], take stop: Receiver[()], status: Latest[Status], take watching: Option[Sender[Receiver[Phase]]], errors: Stderr) -> Result[Ended, StartError] waits {
-    operate_with_report(take made, take p, InUnit(take stop), status, take watching, None, Some(errors), false)
+pub fn operate_placed_report[G: send, H: shareable + inert + send, S: send](take made: Placing[G,
+    H], take p: PlaceConfig[G, H, S], take stop: Receiver[()], status: Latest[Status],
+    take watching: Option[Sender[Receiver[Phase]]], errors: Stderr) -> Result[Ended,
+    StartError] waits {
+    operate_with_report(take made, take p, InUnit(take stop), status, take watching, None, Some(
+        errors), false)
 }
 
 // A local shard gets its stop from the owning unit and reports every status publication.
-pub fn operate_sharded[G: send, H: shareable + inert + send, S: send](take made: Placing[G, H], take p: PlaceConfig[G, H, S], take stop: Inbox[()], status: Latest[Status], take observer: StatusObserver) -> Result[Ended, StartError] waits {
-    operate_with_report(take made, take p, FromUnit(take stop), status, None, Some(take observer), None, false)
+pub fn operate_sharded[G: send, H: shareable + inert + send, S: send](take made: Placing[G, H],
+    take p: PlaceConfig[G, H, S], take stop: Inbox[()], status: Latest[Status],
+    take observer: StatusObserver) -> Result[Ended, StartError] waits {
+    operate_with_report(take made, take p, FromUnit(take stop), status, None, Some(take observer),
+        None, false)
 }
 
-fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launch: LaunchEnv, take made: Placing[G, H], take p: PlaceConfig[G, H, S], take stop: StopInput, status: Latest[Status], take watching: Option[Sender[Receiver[Phase]]], take observer: Option[StatusObserver], report: Option[Stderr], registered: bool) -> Result[Ended, StartError] waits {
+fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launch: LaunchEnv,
+    take made: Placing[G, H], take p: PlaceConfig[G, H, S], take stop: StopInput, status: Latest[
+    Status], take watching: Option[Sender[Receiver[Phase]]], take observer: Option[StatusObserver],
+    report: Option[Stderr], registered: bool) -> Result[Ended, StartError] waits {
     let n_place = if launch.n_place_explicit {
         launch.n_place
     } else {
@@ -319,7 +356,8 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
     }
     store_op_header(launch.store_op)?
     let sized_store = place_store(made, p, report, registered)
-    let (take options, _, store_bytes, take follower_plan, (claims, rooms)) = match take sized_store {
+    let (take options, _, store_bytes, take follower_plan, (claims, rooms)) =
+        match take sized_store {
         Ok(take sized) => take sized,
         Error(take e) => {
             if let Some(_) = install {
@@ -355,7 +393,11 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
     if p.stop.grace_ms == 0u64 {
         return Error(Missing("grace_ms"))
     }
-    let PlaceConfig(backing: take backing, selection: selection, on_migrate: on_migrate, schema: schema, n_publisher: n_publisher, session: wire_config, max_sessions: limit, proxies: take proxies, listen: take listen, net: net, tasks: tasks, clock: clock, random: random, stop: stop_config, wire: take supplied_wire, grants: take place_grants, triggers: take trigger_config, idle: configured_idle, ..) = take p
+    let PlaceConfig(backing: take backing, selection: selection, on_migrate: on_migrate,
+        schema: schema, n_publisher: n_publisher, session: wire_config, max_sessions: limit,
+        proxies: take proxies, listen: take listen, net: net, tasks: tasks, clock: clock,
+        random: random, stop: stop_config, wire: take supplied_wire, grants: take place_grants,
+        triggers: take trigger_config, idle: configured_idle, ..) = take p
     let idle = match launch.idle {
         Some(ms) => Some(ms),
         None => configured_idle
@@ -372,11 +414,15 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
     let (head_to, inbox_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(65u64)
     let hosting = start_host_control(tasks, clock, n_place, head_to, to)?
     let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let serving_total = room_serving_bytes(wire_config, limit, n_place, rooms, int.saturating_add(wire_owner_bind_bytes(supplied_wire), listen_owner_bytes(listen)), listen_sockets(listen)) ?=> Full
+    let serving_total = room_serving_bytes(wire_config, limit, n_place, rooms, int.saturating_add(
+        wire_owner_bind_bytes(supplied_wire), listen_owner_bytes(listen)), listen_sockets(
+        listen)) ?=> Full
     let serve_slots = serve_inbox_capacity(limit)
     // The supervisor allocates this channel before the serving task starts.
-    let serving_reserve = serving_total - option.unwrap(charge.channel(bytes[ServeInput], serve_slots))
-    let (serve_to, inbox_serve): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(serve_slots)
+    let serving_reserve = serving_total - option.unwrap(charge.channel(bytes[ServeInput],
+        serve_slots))
+    let (serve_to, inbox_serve): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
+        serve_slots)
     let initial: Option[DrainWindow] = None
     let root = arc.new(initial)
     let drain = latest.new(take root)
@@ -407,11 +453,18 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
     let allowance = add_place_bytes(funded_head, store_bytes) ?=> Full
     let activity = cut_activity()?
     let cut = latest.handle(activity.root)
-    let head_job = ManagedHead(backing: take backing, options: take options, follower_plan: take follower_plan, selection: selection, tasks: tasks, clock: clock, random: random, placing: share_placing(made), on_migrate: on_migrate, schema: schema, n_place: n_place, n_publisher: n_publisher, inbox: take inbox_head, finish_from: take finish_from, to: channel.sender(to), drain: latest.handle(drain), head_to: channel.sender(head_to), cut: take activity, triggering: take trigger_config, granting: take granting, idle: idle, expected_store: launch.store_id)
+    let head_job = ManagedHead(backing: take backing, options: take options,
+        follower_plan: take follower_plan, selection: selection, tasks: tasks, clock: clock,
+        random: random, placing: share_placing(made), on_migrate: on_migrate, schema: schema,
+        n_place: n_place, n_publisher: n_publisher, inbox: take inbox_head,
+        finish_from: take finish_from, to: channel.sender(to), drain: latest.handle(drain),
+        head_to: channel.sender(head_to), cut: take activity, triggering: take trigger_config,
+        granting: take granting, idle: idle, expected_store: launch.store_id)
     let head_run: fn(take ManagedHead[G, H, S]) -> () waits = head_ended
     // The head is the place's largest task; a root limit too small for it is a resource
     // failure that names the bytes, not a fault at this line.
-    let mut heading: Option[Task[()]] = match task.try_spawn(tasks, bytes allowance, take head_job, head_run) {
+    let mut heading: Option[Task[()]] = match task.try_spawn(tasks, bytes allowance, take head_job,
+        head_run) {
         Ok(take running) => Some(take running),
         Error((cap, _)) => return Error(Full(cap)),
     }
@@ -419,7 +472,8 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
     let mut drain_waiter: Option[Task[()]] = None
     let mut ready: Option[(Intake, Sender[PubIn])] = None
     let mut listening: Option[Listen] = Some(take listen)
-    let mut unused_listener_inputs = Some((take proxies, take session_binds, take session_grants, take inbox_serve))
+    let mut unused_listener_inputs = Some((take proxies, take session_binds, take session_grants,
+        take inbox_serve))
     let mut phase: PlacePhase = OpeningPlace
     let mut finishing: PlaceFinish = WaitingToFinish
     let mut serve_done: Option[u64] = None
@@ -429,11 +483,13 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
     let mut head_idle = false
     let mut serve_idle = false
     loop {
-        if place_online(phase) && !place_stopping(phase) && !place_retiring(finishing) && head_idle && serve_idle {
+        if place_online(phase) && !place_stopping(phase) && !place_retiring(finishing) &&
+            head_idle && serve_idle {
             if let Some(ms) = idle {
                 if let IdleWaiting = idle_state {
                     let at = std.clock.deadline_after_ms(host.mono_ns(clock), ms)
-                    idle_state = IdleArmed(at, std.clock.alarm(tasks, clock, at, to, IdleDeadline(at)))
+                    idle_state = IdleArmed(at, std.clock.alarm(tasks, clock, at, to, IdleDeadline(
+                        at)))
                 }
             }
         }
@@ -461,7 +517,8 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
                 None => 0u64
             }))
         } else if !place_expired(phase) {
-            if none(heading) && none(serving) && (!place_retiring(finishing) || serve_done != None) {
+            if none(heading) && none(serving) && (!place_retiring(finishing) || serve_done !=
+                None) {
                 if let Some(take problem) = replace(mut start_failure, None) {
                     return Error(take problem)
                 }
@@ -496,14 +553,23 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
             Some(take event) => take event,
             None => {
                 if let Some((take listener, take pub_to)) = replace(mut ready, None) {
-                    let (take addresses, take session_wire, take serve_grants, take from_serve) = option.unwrap(replace(mut unused_listener_inputs, None))
+                    let (take addresses, take session_wire, take serve_grants, take from_serve) =
+                        option.unwrap(replace(mut unused_listener_inputs, None))
                     let target = string.from(current.target)
-                    let serving_config = ServePlace(listener: take listener, config: wire_config, tasks: tasks, clock: clock, random: random, wire: take session_wire, grants: take serve_grants, max_sessions: limit, proxies: take addresses, target: take target, publisher: take pub_to, placing: share_placing(made), n_place: n_place, rooms, head: channel.sender(head_to), inbox: take from_serve, to: channel.sender(serve_to), events: channel.sender(to), drain: latest.handle(drain), status: latest.handle(status), idle: idle, first_write: match hosting {
+                    let serving_config = ServePlace(listener: take listener, config: wire_config,
+                        tasks: tasks, clock: clock, random: random, wire: take session_wire,
+                        grants: take serve_grants, max_sessions: limit, proxies: take addresses,
+                        target: take target, publisher: take pub_to, placing: share_placing(made),
+                        n_place: n_place, rooms, head: channel.sender(head_to),
+                        inbox: take from_serve, to: channel.sender(serve_to),
+                        events: channel.sender(to), drain: latest.handle(drain),
+                        status: latest.handle(status), idle: idle, first_write: match hosting {
                         Some(host) => Some(channel.sender(host.ack)),
                         None => None
                     }, report: report)
                     let run: fn(take ServePlace[G, H]) -> () waits = run_serve_place
-                    serving = Some(task.spawn(tasks, bytes serving_reserve, take serving_config, run))
+                    serving = Some(task.spawn(tasks, bytes serving_reserve, take serving_config,
+                        run))
                 }
                 match channel.receive(inbox) {
                     Ok(take incoming_event) => take incoming_event,
@@ -512,7 +578,9 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
             },
         }
         let (life_input, hold_head) = match take event {
-            HeadIdleChecked(Some(take held)) if !place_stopping(phase) && !place_retiring(finishing) && head_idle && serve_idle && idle_pending(idle_state) => (StopRequested, Some(take held)),
+            HeadIdleChecked(Some(take held)) if !place_stopping(phase) && !place_retiring(
+                finishing) && head_idle && serve_idle && idle_pending(idle_state) => (StopRequested,
+                Some(take held)),
             take other => (take other, None),
         }
         let accepted_input = match take life_input {
@@ -521,7 +589,11 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
                 if let Some(control) = hosting {
                     let ready_ns = host.mono_ns(clock)
                     let release: Bytes = clone(current.release)
-                    if let Error(_) = channel.send(control.answer, PlaceOpened(PlaceReady(version: current.activation, store_hi: current.store_id.0, store_lo: current.store_id.1, release: take release, retain_from: current.retain_from, ready_ns: ready_ns, read: clone(opening_read)))) {
+                    if let Error(_) = channel.send(control.answer, PlaceOpened(PlaceReady(
+                        version: current.activation, store_hi: current.store_id.0,
+                        store_lo: current.store_id.1, release: take release,
+                        retain_from: current.retain_from, ready_ns: ready_ns, read: clone(
+                        opening_read)))) {
                         return Error(Missing("host control"))
                     }
                     continue
@@ -584,7 +656,8 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
                     let _ = channel.try_send(head_to, HeadContinue)
                 }
             },
-            StoreAttention(take seen, counts) => publish_store(status, observer, mut current, take seen, counts)?,
+            StoreAttention(take seen, counts) => publish_store(status, observer, mut current,
+                take seen, counts)?,
             Published(take pub_to) => if place_stopping(phase) {
                 let _ = channel.try_send(head_to, HeadClose)
             } else {
@@ -592,7 +665,8 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
                     Some(Tcp(at)) => match host.listen(net, at, 128u16) {
                         Ok((take listener, address)) => {
                             current.addr = Some(address)
-                            publish_phase(status, watch, observer, mut current, Starting(Listening(address)))?
+                            publish_phase(status, watch, observer, mut current, Starting(Listening(
+                                address)))?
                             ready = Some((Sockets(take listener), take pub_to))
                         },
                         Error(problem) => {
@@ -740,7 +814,8 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
                                 Open(Store(Io(_))) => PlaceRefused("Io"),
                                 Open(Place(_)) => PlaceRefused("Place"),
                                 Open(IdentityUnknown) => PlaceRefused("Identity"),
-                                Open(StoreMismatch((ehi, elo), (ahi, alo))) => PlaceStoreMismatch(ehi, elo, ahi, alo),
+                                Open(StoreMismatch((ehi, elo), (ahi, alo))) => PlaceStoreMismatch(
+                                    ehi, elo, ahi, alo),
                                 Open(PublisherStopped) => PlaceRefused("PublisherStopped"),
                                 _ => PlaceRefused("Open"),
                             }
@@ -833,7 +908,8 @@ fn encoded[R](cr: std.codec.Codec[R], r: R) -> Outcome {
 // The compute adapter: decode A, call f and encode R, all inside `bound bytes n` and
 // `isolate`. A budget the place cannot grant is Refused(Budget); exhaustion after entry
 // is Failed(OutOfBytes); a fault is Failed(Raised).
-fn adapt_compute[A, R](f: StaticFn[fn(take A) -> Result[R, Capacity]], ca: std.codec.Codec[A], cr: std.codec.Codec[R], arg: Bytes, n: u64, s: u64) -> Outcome {
+fn adapt_compute[A, R](f: StaticFn[fn(take A) -> Result[R, Capacity]], ca: std.codec.Codec[A],
+    cr: std.codec.Codec[R], arg: Bytes, n: u64, s: u64) -> Outcome {
     let body = code.callable(f)
     let ran = bound bytes n {
         let run = scoped fn() -> Result[Result[Outcome, DecodeFail], OutOfTime] {
@@ -869,11 +945,15 @@ fn adapt_compute[A, R](f: StaticFn[fn(take A) -> Result[R, Capacity]], ca: std.c
 
 // Key = identity ++ fingerprint(A) ++ fingerprint(result), each fingerprint u64 little-endian.
 // Calls describe their Returned payload. Queries describe the ordered key and current value.
-fn described[A, R](identity: View[Bytes], revision: Option[View[Bytes]], kind: Kind, ca: std.codec.Codec[A], cr: std.codec.Codec[R]) -> Result[(Bytes, Exported), std.codec.EncodeError] {
+fn described[A, R](identity: View[Bytes], revision: Option[View[Bytes]], kind: Kind,
+    ca: std.codec.Codec[A], cr: std.codec.Codec[R]) -> Result[(Bytes, Exported),
+    std.codec.EncodeError] {
     described_result(identity, revision, kind, ca, std.codec.schema(cr)?)
 }
 
-fn described_result[A](identity: View[Bytes], revision: Option[View[Bytes]], kind: Kind, ca: std.codec.Codec[A], take result: Bytes) -> Result[(Bytes, Exported), std.codec.EncodeError] {
+fn described_result[A](identity: View[Bytes], revision: Option[View[Bytes]], kind: Kind,
+    ca: std.codec.Codec[A], take result: Bytes) -> Result[(Bytes, Exported),
+    std.codec.EncodeError] {
     let args = std.codec.schema(ca)?
     let args_fp = std.codec.fingerprint_of(args)
     let result_fp = std.codec.fingerprint_of(result)
@@ -885,38 +965,50 @@ fn described_result[A](identity: View[Bytes], revision: Option[View[Bytes]], kin
         list.append(mut rev, digest)
     }
     let d = Described(kind: kind, identity: take id, args: take args, result: take result)
-    Ok((take key, Exported(described: take d, args_fp: args_fp, result_fp: result_fp, revision: take rev, slots: list.new(), value: list.new())))
+    Ok((take key, Exported(described: take d, args_fp: args_fp, result_fp: result_fp,
+        revision: take rev, slots: list.new(), value: list.new())))
 }
 
-pub fn compute[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H], f: StaticFn[fn(take A) -> Result[R, Capacity]], n: u64, s: u64) -> Result[(), RegisterError] {
+pub fn compute[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H],
+    f: StaticFn[fn(take A) -> Result[R, Capacity]], n: u64, s: u64) -> Result[(), RegisterError] {
     let ca: std.codec.Codec[A] = std.codec.of()
     let cr: std.codec.Codec[R] = std.codec.of()
-    let (take key, take d) = entry_described(r, code.identity(f), scoped fn() -> Result[(Bytes, Exported), RegisterError] {
+    let (take key, take d) = entry_described(r, code.identity(f), scoped fn() -> Result[(Bytes,
+        Exported), RegisterError] {
         Ok(described(code.identity(f), code.revision(f), Compute, ca, cr) ?=> |_| Bounds)
     })?
     let made = fn(arg: Bytes) -> Outcome {
         adapt_compute(f, ca, cr, arg, n, s)
     }
-    insert(mut r, take key, code.identity(f), take d, Compute(made), Some(checked_argument(ca, n, s)))
+    insert(mut r, take key, code.identity(f), take d, Compute(made), Some(checked_argument(ca, n,
+        s)))
 }
 
-pub fn granted[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H], f: StaticFn[fn(G, Caller, take A) -> Result[R, Capacity] waits], n: u64, s: u64) -> Result[(), RegisterError] {
+pub fn granted[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H],
+    f: StaticFn[fn(G, Caller, take A) -> Result[R, Capacity] waits], n: u64, s: u64) -> Result[(),
+    RegisterError] {
     let ca: std.codec.Codec[A] = std.codec.of()
     let cr: std.codec.Codec[R] = std.codec.of()
-    let (take key, take d) = entry_described(r, code.identity(f), scoped fn() -> Result[(Bytes, Exported), RegisterError] {
+    let (take key, take d) = entry_described(r, code.identity(f), scoped fn() -> Result[(Bytes,
+        Exported), RegisterError] {
         Ok(described(code.identity(f), code.revision(f), Granted, ca, cr) ?=> |_| Bounds)
     })?
     let made = fn() -> GrantedLaunch[G] {
-        GrantedLaunch(go: fn(tasks: Tasks, take g: JobGrant[G], take caller: Caller, take arg: Bytes, take notice: Option[JobReport]) -> Result[Task[Outcome], Capacity] {
-            let j = Job(f: f, ca: ca, cr: cr, grant: take g, caller: take caller, arg: take arg, steps: s)
+        GrantedLaunch(go: fn(tasks: Tasks, take g: JobGrant[G], take caller: Caller,
+            take arg: Bytes, take notice: Option[JobReport]) -> Result[Task[Outcome], Capacity] {
+            let j = Job(f: f, ca: ca, cr: cr, grant: take g, caller: take caller, arg: take arg,
+                steps: s)
             if let Some(take report) = take notice {
-                let watched = WatchedJob(job: take j, report: take report, tasks: tasks, allowance: n)
-                return Ok(task.try_spawn(tasks, bytes int.saturating_add(n, 4096u64), take watched, watch_granted) ?=> |(cap, _)| cap)
+                let watched = WatchedJob(job: take j, report: take report, tasks: tasks,
+                    allowance: n)
+                return Ok(task.try_spawn(tasks, bytes int.saturating_add(n, 4096u64), take watched,
+                    watch_granted) ?=> |(cap, _)| cap)
             }
             Ok(task.try_spawn(tasks, bytes n, take j, adapt_granted) ?=> |(cap, _)| cap)
         })
     }
-    insert(mut r, take key, code.identity(f), take d, Granted(made), Some(checked_argument(ca, n, s)))
+    insert(mut r, take key, code.identity(f), take d, Granted(made), Some(checked_argument(ca, n,
+        s)))
 }
 
 fn current_description(db: store.Db) -> Result[Option[Bytes], store.Error] waits {
@@ -924,8 +1016,10 @@ fn current_description(db: store.Db) -> Result[Option[Bytes], store.Error] waits
 }
 
 fn activation_description_at(db: store.Db, key: u8) -> Result[Option[Bytes], store.Error] waits {
-    match store.system_table(db, "hirsel.runner.activation", std.codec.key_u8(), std.codec.of_bytes()) {
-        Ok(take table) => store.get(store.reader(db, store.READER_PIN_MIN)?, store.snapshot(db), table, key),
+    match store.system_table(db, "hirsel.runner.activation", std.codec.key_u8(),
+        std.codec.of_bytes()) {
+        Ok(take table) => store.get(store.reader(db, store.READER_PIN_MIN)?, store.snapshot(db),
+            table, key),
         Error(Missing(_)) => Ok(None),
         Error(take problem) => Error(take problem),
     }
@@ -934,12 +1028,14 @@ fn activation_description_at(db: store.Db, key: u8) -> Result[Option[Bytes], sto
 fn activation_window(db: store.Db) -> Result[(u64, u64), store.Error] waits {
     let codec: std.codec.Codec[ReleaseRecord] = std.codec.of()
     let table = store.system_table(db, "hirsel.runner.releases", std.codec.key_u64(), codec)?
-    let mut rows = store.scan(result.unwrap(store.reader(db, store.READER_PIN_MIN)), store.snapshot(db), table, Unbounded, Unbounded)?
+    let mut rows = store.scan(result.unwrap(store.reader(db, store.READER_PIN_MIN)), store.snapshot(
+        db), table, Unbounded, Unbounded)?
     let mut latest: u64 = 0
     let mut previous = 0u64
     let mut live = 0u64
     let first_record = int.saturating_add(store.retained_main_after(db), 1u64)
-    while let Some((version, _)) = store.next(result.unwrap(store.reader(db, store.READER_PIN_MIN)), mut rows)? {
+    while let Some((version, _)) = store.next(result.unwrap(store.reader(db, store.READER_PIN_MIN)),
+        mut rows)? {
         previous = latest
         latest = version
         if version <= first_record {
@@ -979,7 +1075,11 @@ fn wait_for_host_stop(take stop: HostStop) -> () waits {
 
 pub type MainError: send = Usage(Exit) | Start(StartError)
 
-pub fn main[G: send, H: shareable + inert + send](_a: Args, process: Process, errors: Stderr, tasks: Tasks, clock: Clock, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]], start_server: scoped fn(take Receiver[()]) -> Result[Ended, MainError] waits) -> Result[(), Exit] waits {
+pub fn main[G: send, H: shareable + inert + send](_a: Args, process: Process, errors: Stderr,
+    tasks: Tasks, clock: Clock, place: StaticFn[fn(mut Registry[G, H]) -> Result[(),
+    RegisterError]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    start_server: scoped fn(take Receiver[()]) -> Result[Ended, MainError] waits) -> Result[(),
+    Exit] waits {
     let launch = launch_env()
     let serving = scoped fn() -> Result[(), Exit] waits {
         let full = Exit(status: 1u8)
@@ -1029,11 +1129,17 @@ pub fn main[G: send, H: shareable + inert + send](_a: Args, process: Process, er
 
 // The first branch precedes the caller's ordinary serve callback, including its
 // store open, listener and every capability use. No n_place runtime argument.
-pub fn launch_server[G: send, H: shareable + inert + send](_a: Args, clock: Clock, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]], start_server: scoped fn() -> Result[(), Exit] waits) -> Result[(), Exit] waits {
+pub fn launch_server[G: send, H: shareable + inert + send](_a: Args, clock: Clock, place: StaticFn[
+    fn(mut Registry[G, H]) -> Result[(), RegisterError]], schema: StaticFn[fn(mut store.Declare) ->
+    Result[H, store.Error]], start_server: scoped fn() -> Result[(), Exit] waits) -> Result[(),
+    Exit] waits {
     launch_with(launch_env(), place, clock, schema, start_server)
 }
 
-fn launch_with[G: send, H: shareable + inert + send](launch: LaunchEnv, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], clock: Clock, schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]], start_server: scoped fn() -> Result[(), Exit] waits) -> Result[(), Exit] waits {
+fn launch_with[G: send, H: shareable + inert + send](launch: LaunchEnv, place: StaticFn[fn(
+    mut Registry[G, H]) -> Result[(), RegisterError]], clock: Clock, schema: StaticFn[fn(
+    mut store.Declare) -> Result[H, store.Error]], start_server: scoped fn() -> Result[(),
+    Exit] waits) -> Result[(), Exit] waits {
     if !launch.describe {
         return start_server()
     }
@@ -1067,7 +1173,8 @@ fn launch_with[G: send, H: shareable + inert + send](launch: LaunchEnv, place: S
 
 // A compute call in the caller's task, under the entry's n. A key that names no compute
 // entry is NoEntry.
-pub fn call[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes, arg: Bytes) -> Outcome {
+pub fn call[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes, arg: Bytes) ->
+    Outcome {
     match registered_adapter(r, key) {
         Some(Compute(run)) => run(arg),
         _ => Refused(NoEntry),
@@ -1076,9 +1183,11 @@ pub fn call[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes,
 
 // A granted call: a task under the entry's `bytes n` holding g. A key that names no
 // granted entry is NoEntry; a task the place cannot grant is Budget.
-pub fn start[G: send, H: shareable + inert + send](r: Registry[G, H], tasks: Tasks, take g: G, take caller: Caller, key: Bytes, take arg: Bytes) -> Result[Task[Outcome], Refusal] {
+pub fn start[G: send, H: shareable + inert + send](r: Registry[G, H], tasks: Tasks, take g: G,
+    take caller: Caller, key: Bytes, take arg: Bytes) -> Result[Task[Outcome], Refusal] {
     match registered_adapter(r, key) {
-        Some(Granted(launch)) => match (launch().go)(tasks, Direct(take g), take caller, take arg, None) {
+        Some(Granted(launch)) => match (launch().go)(tasks, Direct(take g), take caller, take arg,
+            None) {
             Ok(take t) => Ok(take t),
             Error(c) => Error(Budget(capacity_room(c))),
         },
@@ -1141,7 +1250,8 @@ type CallWaiter: send {
     target: ReplyTarget
 }
 
-type CallAnswer: send = CallAnswer(Recipient, DeliveryRow) | RelayAnswer(RelayRecipient, DeliveryOutcome, bool, Option[u64])
+type CallAnswer: send = CallAnswer(Recipient, DeliveryRow) | RelayAnswer(RelayRecipient,
+    DeliveryOutcome, bool, Option[u64])
 
 type Replies: send {
     recipient: Recipient,
@@ -1164,7 +1274,10 @@ pub opaque type PubIn: send {
     e: ToPub
 }
 
-type ToPub: send = Released(Release) | RelayJoined(List[Option[RelayTell]]) | Staged(store.Snapshot) | Joined(Join) | Subscribed(u64, u32, Caller, Bytes, Bytes) | WireSubscribed(u64, u32, u64, SubscriptionInput) | Unsubscribed(u64, u32) | Left(u64) | Halt | Drained | RoomRounds(Sender[Latest[RoundAt]])
+type ToPub: send = Released(Release) | RelayJoined(List[Option[RelayTell]]) | Staged(store.Snapshot)
+    | Joined(Join) | Subscribed(u64, u32, Caller, Bytes, Bytes) | WireSubscribed(u64, u32, u64,
+    SubscriptionInput) | Unsubscribed(u64, u32) | Left(u64) | Halt | Drained | RoomRounds(Sender[
+    Latest[RoundAt]])
 
 // A session's join, on its first Subscribe: where its content goes, and where the
 // publisher answers with the id it mints for the session.
@@ -1259,7 +1372,8 @@ pub fn mailbox(n: u64) -> Result[Mailbox, Capacity] {
     let next = arc.new(std.http.ReleaseRound(at: 0u64))
     let mut spares: List[Arc[RoundAt]] = list.new()
     list.push(mut spares, take next)
-    let rounds = RoundRegister(round: take register, halted: take halted, current: take first, spares: take spares) ?=> |(c, _)| c
+    let rounds = RoundRegister(round: take register, halted: take halted, current: take first,
+        spares: take spares) ?=> |(c, _)| c
     Ok(Mailbox(to: take to, from: take from, rounds: take rounds))
 }
 
@@ -1275,7 +1389,8 @@ type FenceSet: send {
 
 // `Joined`'s reservation: the session's two fence spares and one more round spare. A refusal
 // admits nothing and the join is answered with id 0.
-fn fence_reserve(mut rounds: RoundRegister, take root: Latest[Fence]) -> Result[FenceSet, Capacity] {
+fn fence_reserve(mut rounds: RoundRegister, take root: Latest[Fence]) -> Result[FenceSet,
+    Capacity] {
     let a = arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64))
     let b = arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64))
     let spare = arc.new(std.http.ReleaseRound(at: 0u64))
@@ -1429,7 +1544,8 @@ type Publish[G: send, H: shareable + inert + send]: send {
 // The publisher task replays `place` against the shared Template and tells the head
 // whether it could.
 fn publish[G: send, H: shareable + inert + send](take p: Publish[G, H]) -> () waits {
-    let Publish(placing: take placing, staging: staging, h: take h, read_handle: take read_handle, base: take base, from: take from, rounds: take rounds, ready: take ready, ..) = take p
+    let Publish(placing: take placing, staging: staging, h: take h, read_handle: take read_handle,
+        base: take base, from: take from, rounds: take rounds, ready: take ready, ..) = take p
     let mut r = match instantiate(placing) {
         Ok(take x) => take x,
         Error(take e) => {
@@ -1448,14 +1564,25 @@ fn publish[G: send, H: shareable + inert + send](take p: Publish[G, H]) -> () wa
 }
 
 // The head selects the release under the store's LOCK before opening handles.
-pub fn place_head[G: send, H: shareable + inert + send](take db: store.Db, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64, on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]], take inbox: Receiver[HeadInput], take mail: Mailbox, tasks: Tasks, n_publisher: u64) -> Result[(), OpenError] waits {
-    place_head_selected(take db, Current(0u64), place, n_place, on_migrate, schema, take inbox, take mail, tasks, n_publisher)
+pub fn place_head[G: send, H: shareable + inert + send](take db: store.Db, place: StaticFn[fn(
+    mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64, on_migrate: Option[StaticFn[fn(
+    mut store.Migration) -> Result[(), store.Error] waits]], schema: StaticFn[fn(
+    mut store.Declare) -> Result[H, store.Error]], take inbox: Receiver[HeadInput],
+    take mail: Mailbox, tasks: Tasks, n_publisher: u64) -> Result[(), OpenError] waits {
+    place_head_selected(take db, Current(0u64), place, n_place, on_migrate, schema, take inbox,
+        take mail, tasks, n_publisher)
 }
 
-pub fn place_head_selected[G: send, H: shareable + inert + send](take db: store.Db, selection: Selection, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64, on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]], take inbox: Receiver[HeadInput], take mail: Mailbox, tasks: Tasks, n_publisher: u64) -> Result[(), OpenError] waits {
+pub fn place_head_selected[G: send, H: shareable + inert + send](take db: store.Db,
+    selection: Selection, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    n_place: u64, on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(),
+    store.Error] waits]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    take inbox: Receiver[HeadInput], take mail: Mailbox, tasks: Tasks, n_publisher: u64) -> Result[
+    (), OpenError] waits {
     let mut owned = take db
     let persistent = store.is_disk(owned)
-    let prepared = head_prepare(mut owned, selection, persistent, place, on_migrate, schema, n_place, tasks)
+    let prepared = head_prepare(mut owned, selection, persistent, place, on_migrate, schema,
+        n_place, tasks)
     let (r, h, _, replay_identity) = match take prepared {
         Ok(take ready) => take ready,
         Error(take problem) => {
@@ -1464,12 +1591,15 @@ pub fn place_head_selected[G: send, H: shareable + inert + send](take db: store.
         },
     }
     let made = registered_placing(place, n_place, r)
-    let _ = run_head(take owned, take r, take replay_identity, take h, made, n_place, take inbox, take mail, tasks, n_publisher, None, None)?
+    let _ = run_head(take owned, take r, take replay_identity, take h, made, n_place, take inbox,
+        take mail, tasks, n_publisher, None, None)?
     Ok(())
 }
 
-fn next_trigger_due(db: store.Db, tables: triggers.Tables) -> Result[Option[u64], store.Error] waits {
-    let next = triggers.next_pending(store.reader(db, store.READER_PIN_MIN)?, store.snapshot(db), tables, fn(id: triggers.Id) -> bool {
+fn next_trigger_due(db: store.Db, tables: triggers.Tables) -> Result[Option[u64],
+    store.Error] waits {
+    let next = triggers.next_pending(store.reader(db, store.READER_PIN_MIN)?, store.snapshot(db),
+        tables, fn(id: triggers.Id) -> bool {
         false
     })?
     Ok(match next {
@@ -1478,10 +1608,16 @@ fn next_trigger_due(db: store.Db, tables: triggers.Tables) -> Result[Option[u64]
     })
 }
 
-fn start_publisher[G: send, H: shareable + inert + send](owned: store.Db, images: bool, placing: Placing[G, H], n_place: u64, take shared: Arc[H], take mail: Mailbox, tasks: Tasks, n_publisher: u64) -> Result[(Sender[PubIn], Task[()]), OpenError] waits {
+fn start_publisher[G: send, H: shareable + inert + send](owned: store.Db, images: bool,
+    placing: Placing[G, H], n_place: u64, take shared: Arc[H], take mail: Mailbox, tasks: Tasks,
+    n_publisher: u64) -> Result[(Sender[PubIn], Task[()]), OpenError] waits {
     let Mailbox(to: take out, from: take from, rounds: take rounds) = take mail
-    let (ready, readied): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) = channel.new(1u64)
-    let p = Publish(placing: share_placing(placing), n_place: n_place, staging: n_publisher / 2u64, h: take shared, read_handle: (store.reader(owned, store.VALUE_LIMIT + 1048576u64) ?=> Store), base: publisher_base(owned, images), from: take from, rounds: take rounds, ready: take ready)
+    let (ready, readied): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
+        channel.new(1u64)
+    let p = Publish(placing: share_placing(placing), n_place: n_place, staging: n_publisher / 2u64,
+        h: take shared, read_handle: (store.reader(owned, store.VALUE_LIMIT +
+        1048576u64) ?=> Store), base: publisher_base(owned, images), from: take from,
+        rounds: take rounds, ready: take ready)
     let funded = publisher_bytes(n_place, n_publisher) ?=> |e| Place(Full(e))
     let publishing = task.spawn(tasks, bytes funded, take p, publish)
     match channel.receive(readied) {
@@ -1504,7 +1640,12 @@ type DrainWindow: shareable + send {
     deadline: u64
 }
 
-type LifeEvent: send = StopRequested | Recovered | Activated(Bytes, u64, (u64, u64), u64, Bytes) | StoreAttention(store.Attention, UpkeepCounts) | Published(Sender[PubIn]) | ServePrepared | StoreAccepted | Settled | HeadEnded(Result[Option[u64], StartError]) | AdmissionClose | DrainExpired | ServeEnded(Result[u64, StartError]) | WritesPaused | WritesResumed | RetirePlace | IdleDeadline(u64) | HeadIdle(bool) | ServeIdle(bool) | HeadIdleChecked(Option[Sender[()]]) | ServeIdleChecked(Option[Sender[()]])
+type LifeEvent: send = StopRequested | Recovered | Activated(Bytes, u64, (u64, u64), u64, Bytes)
+    | StoreAttention(store.Attention, UpkeepCounts) | Published(Sender[PubIn]) | ServePrepared
+    | StoreAccepted | Settled | HeadEnded(Result[Option[u64], StartError]) | AdmissionClose
+    | DrainExpired | ServeEnded(Result[u64, StartError]) | WritesPaused | WritesResumed
+    | RetirePlace | IdleDeadline(u64) | HeadIdle(bool) | ServeIdle(bool) | HeadIdleChecked(Option[
+    Sender[()]]) | ServeIdleChecked(Option[Sender[()]])
 
 // The owner parks while operate accepts or declines its idle vote. The sender
 // stays with operate until the drain window is published or the vote is refused.
@@ -1528,7 +1669,13 @@ fn idle_vote(to: Sender[LifeEvent], head: bool, idle: bool) -> () waits {
     }
 }
 
-pub type HeadInput: send = RunRequest(Req) | RetireCaller(Caller) | HeadContinue | HeadClose | HeadFinish | TriggerWake(u64) | TriggerMessage(Box[TriggerInput]) | TriggerDone(triggers.Attempt, Option[Outcome]) | StartCutover(Box[CutoverWork]) | AbortCutover(Bytes, Option[Bytes], Sender[()]) | PauseDeadline(u64) | ExportCommand(Box[ExportCommand]) | ReserveImport(Box[ReserveImport]) | KeepImport(Box[KeepImport]) | CheckHeadIdle | SyncWake | ParkWake | RecoveryTick | StoreUnhealthy | InboxEnded | ReadStreamTime(Sender[StreamTime]) | BackupCommand(Box[BackupCommand]) | ReleaseExport(Bytes, Sender[()])
+pub type HeadInput: send = RunRequest(Req) | RetireCaller(Caller) | HeadContinue | HeadClose
+    | HeadFinish | TriggerWake(u64) | TriggerMessage(Box[TriggerInput]) | TriggerDone(
+    triggers.Attempt, Option[Outcome]) | StartCutover(Box[CutoverWork]) | AbortCutover(Bytes,
+    Option[Bytes], Sender[()]) | PauseDeadline(u64) | ExportCommand(Box[ExportCommand])
+    | ReserveImport(Box[ReserveImport]) | KeepImport(Box[KeepImport]) | CheckHeadIdle | SyncWake
+    | ParkWake | RecoveryTick | StoreUnhealthy | InboxEnded | ReadStreamTime(Sender[StreamTime])
+    | BackupCommand(Box[BackupCommand]) | ReleaseExport(Bytes, Sender[()])
 
 pub type StreamTime: send {
     now_ms: u64,
@@ -1559,7 +1706,9 @@ pub type KeepImport: send {
     answer: Sender[Result[Inline[u8, 32], store.DeployError]]
 }
 
-pub type HostCommand: codec + send = HostExport(Bytes, bool) | HostImport(Bytes, Bytes, Bytes, Bytes) | HostCutover(Bytes, Bytes, u64, bool) | HostAbort(Bytes, Option[Bytes]) | HostStoreAccepted | HostBackup(Bytes)
+pub type HostCommand: codec + send = HostExport(Bytes, bool) | HostImport(Bytes, Bytes, Bytes,
+    Bytes) | HostCutover(Bytes, Bytes, u64, bool) | HostAbort(Bytes, Option[Bytes])
+    | HostStoreAccepted | HostBackup(Bytes)
 
 pub type PlaceReady: codec + send {
     version: u64,
@@ -1571,9 +1720,15 @@ pub type PlaceReady: codec + send {
     read: Bytes
 }
 
-pub type HostReply: codec + send = PlaceOpened(PlaceReady) | PlaceCurrent(u64, Bytes) | PlaceRefused(String) | PlaceExported(u64, String) | PlaceImported(Bytes, ImportedMigration) | PlaceInstalled(u64, bool) | PlaceDrift | PlaceAborted | PlaceUncertain | PlaceWriteAck(u64) | PlaceStoreMismatch(u64, u64, u64, u64) | PlaceInstallRefused(InstallRefusal) | PlaceBackedUp(u64, u64, u64, String) | PlaceDeposed(u64, Bytes)
+pub type HostReply: codec + send = PlaceOpened(PlaceReady) | PlaceCurrent(u64, Bytes)
+    | PlaceRefused(String) | PlaceExported(u64, String) | PlaceImported(Bytes, ImportedMigration)
+    | PlaceInstalled(u64, bool) | PlaceDrift | PlaceAborted | PlaceUncertain | PlaceWriteAck(u64)
+    | PlaceStoreMismatch(u64, u64, u64, u64) | PlaceInstallRefused(InstallRefusal) | PlaceBackedUp(
+    u64, u64, u64, String) | PlaceDeposed(u64, Bytes)
 
-pub type InstallRefusal: codec + send = InstallHeld | InstallStore | InstallPlace | InstallMigration | InstallCurrent | InstallIdentity | InstallCapacity | InstallConfig | InstallWrongVersion(u64) | InstallPredecessor(Bytes) | InstallUnsettled
+pub type InstallRefusal: codec + send = InstallHeld | InstallStore | InstallPlace | InstallMigration
+    | InstallCurrent | InstallIdentity | InstallCapacity | InstallConfig | InstallWrongVersion(u64)
+    | InstallPredecessor(Bytes) | InstallUnsettled
 
 type HostControl {
     answer: Sender[HostReply],
@@ -1600,7 +1755,8 @@ type HostWriter: send {
     sent: Sender[()]
 }
 
-fn start_host_control(tasks: Tasks, clock: Clock, n_place: u64, to_head: Sender[HeadInput], life: Sender[LifeEvent]) -> Result[Option[HostControl], StartError] {
+fn start_host_control(tasks: Tasks, clock: Clock, n_place: u64, to_head: Sender[HeadInput],
+    life: Sender[LifeEvent]) -> Result[Option[HostControl], StartError] {
     let Some(take control) = launch_socket() else {
         return Ok(None)
     }
@@ -1610,12 +1766,16 @@ fn start_host_control(tasks: Tasks, clock: Clock, n_place: u64, to_head: Sender[
     let (take input, take output) = net.split(take control)
     let (answer, responses): (Sender[HostReply], Receiver[HostReply]) = channel.new(2u64)
     let (notice, sent): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let writer = task.spawn(tasks, bytes HOST_WRITER_BYTES, HostWriter(output: take output, responses: take responses, sent: take notice), host_writer)
-    let reader = task.spawn(tasks, bytes n_place, HostReader(input: take input, to_head: channel.sender(to_head), life: channel.sender(life), answer: channel.sender(answer), scratch: scratch, clock: clock, maximum: n_place), host_reader)
+    let writer = task.spawn(tasks, bytes HOST_WRITER_BYTES, HostWriter(output: take output,
+        responses: take responses, sent: take notice), host_writer)
+    let reader = task.spawn(tasks, bytes n_place, HostReader(input: take input,
+        to_head: channel.sender(to_head), life: channel.sender(life), answer: channel.sender(
+        answer), scratch: scratch, clock: clock, maximum: n_place), host_reader)
     let (ack, take first_write): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let request = (take first_write, channel.sender(answer))
     let acknowledging = task.spawn(tasks, bytes HOST_ACK_BYTES, take request, forward_first_write)
-    Ok(Some(HostControl(answer: take answer, sent: take sent, reading: take reader, writing: take writer, ack: take ack, acknowledging: take acknowledging)))
+    Ok(Some(HostControl(answer: take answer, sent: take sent, reading: take reader,
+        writing: take writer, ack: take ack, acknowledging: take acknowledging)))
 }
 
 fn host_writer(take writer: HostWriter) -> () waits {
@@ -1629,7 +1789,8 @@ fn host_writer(take writer: HostWriter) -> () waits {
     }
 }
 
-fn host_head[T: send](head: Sender[HeadInput], request: scoped fn(take Sender[T]) -> Result[HeadInput, Capacity]) -> Option[T] waits {
+fn host_head[T: send](head: Sender[HeadInput], request: scoped fn(take Sender[T]) -> Result[
+    HeadInput, Capacity]) -> Option[T] waits {
     let (host_result, response): (Sender[T], Receiver[T]) = channel.new(1u64)
     let message = match request(take host_result) {
         Ok(take command) => take command,
@@ -1644,9 +1805,12 @@ fn host_head[T: send](head: Sender[HeadInput], request: scoped fn(take Sender[T]
     }
 }
 
-fn host_export(head: Sender[HeadInput], scratch: Dir, attempt: Bytes, retry: bool) -> Result[store.Exported, store.DeployError] waits {
-    let response = host_head(head, scoped fn(take answer: Sender[Result[store.ExportCopy, store.DeployError]]) -> Result[HeadInput, Capacity] {
-        let payload = ExportCommand(scratch: scratch, attempt: clone(attempt), retry: retry, answer: take answer)
+fn host_export(head: Sender[HeadInput], scratch: Dir, attempt: Bytes, retry: bool) -> Result[
+    store.Exported, store.DeployError] waits {
+    let response = host_head(head, scoped fn(take answer: Sender[Result[store.ExportCopy,
+        store.DeployError]]) -> Result[HeadInput, Capacity] {
+        let payload = ExportCommand(scratch: scratch, attempt: clone(attempt), retry: retry,
+            answer: take answer)
         let command = box.new(take payload)
         Ok(ExportCommand(take command))
     })
@@ -1656,7 +1820,8 @@ fn host_export(head: Sender[HeadInput], scratch: Dir, attempt: Bytes, retry: boo
     store.export_copy(started?)
 }
 
-fn host_cutover(head: Sender[HeadInput], attempt: Bytes, digest: Bytes, deadline: u64) -> HostReply waits {
+fn host_cutover(head: Sender[HeadInput], attempt: Bytes, digest: Bytes, deadline: u64) ->
+    HostReply waits {
     if list.len(attempt) != 16u64 || list.len(digest) != 32u64 {
         return PlaceRefused("ExportMismatch")
     }
@@ -1664,7 +1829,8 @@ fn host_cutover(head: Sender[HeadInput], attempt: Bytes, digest: Bytes, deadline
     for i in 0u64 .. 32u64 {
         hash[i] = digest[i]
     }
-    let response = host_head(head, scoped fn(take host_result: Sender[Result[(u64, bool), store.DeployError]]) -> Result[HeadInput, Capacity] {
+    let response = host_head(head, scoped fn(take host_result: Sender[Result[(u64, bool),
+        store.DeployError]]) -> Result[HeadInput, Capacity] {
         let request = store.Cutover(attempt: clone(attempt), digest: hash, deadline: deadline)
         let command = box.new(CutoverWork(request: take request, result_to: take host_result))
         Ok(StartCutover(take command))
@@ -1679,7 +1845,8 @@ fn host_cutover(head: Sender[HeadInput], attempt: Bytes, digest: Bytes, deadline
 }
 
 fn host_reader(take reader: HostReader) -> () waits {
-    let HostReader(input: take socket, to_head: take head, life: take life, answer: take answer, scratch: scratch, clock: clock, maximum: maximum) = take reader
+    let HostReader(input: take socket, to_head: take head, life: take life, answer: take answer,
+        scratch: scratch, clock: clock, maximum: maximum) = take reader
     let mut input = take socket
     let mut exported: Option[store.Exported] = None
     while let Some(take request) = read_control(mut input, maximum) {
@@ -1722,7 +1889,8 @@ fn host_reader(take reader: HostReader) -> () waits {
                 if releasing {
                     let _ = replace(mut exported, None)
                 }
-                let aborted = host_head(head, scoped fn(take done: Sender[()]) -> Result[HeadInput, Capacity] {
+                let aborted = host_head(head, scoped fn(take done: Sender[()]) -> Result[HeadInput,
+                    Capacity] {
                     Ok(AbortCutover(clone(attempt), clone(retry_of), take done))
                 })
                 if let None = aborted {
@@ -1756,7 +1924,8 @@ type HeadDrain {
     idle: Option[u64],
 }
 
-fn target_release(target: store.PreparedTarget, prepared: Inline[u8, 32]) -> Result[ReleaseRecord, store.DeployError] {
+fn target_release(target: store.PreparedTarget, prepared: Inline[u8, 32]) -> Result[ReleaseRecord,
+    store.DeployError] {
     let codec: std.codec.Codec[Describe] = std.codec.of()
     let decoded = std.codec.decode(codec, target.describe)
     let description = match take decoded {
@@ -1764,7 +1933,8 @@ fn target_release(target: store.PreparedTarget, prepared: Inline[u8, 32]) -> Res
         Error(_) => return Error(ImportMalformed),
     }
     let binding = identity_digest(description) ?=> |_| ImportMalformed
-    let release = http_release_digest(description.exported, description.bindings) ?=> |_| ImportMalformed
+    let release = http_release_digest(description.exported,
+        description.bindings) ?=> |_| ImportMalformed
     if release != target.release {
         return Error(ImportMalformed)
     }
@@ -1772,10 +1942,13 @@ fn target_release(target: store.PreparedTarget, prepared: Inline[u8, 32]) -> Res
     for byte in prepared {
         list.push(mut witness, byte)
     }
-    Ok(ReleaseRecord(release: take release, digest: clone(description.digest), binding: take binding, n_place: description.n_place, prepared: take witness))
+    Ok(ReleaseRecord(release: take release, digest: clone(description.digest),
+        binding: take binding, n_place: description.n_place, prepared: take witness))
 }
 
-fn cutover_store[G: send, H: shareable + inert + send](mut db: store.Db, request: store.Cutover, reg: Registry[G, H], n_place: u64, before_cut: scoped fn() -> bool) -> Result[u64, store.DeployError] waits {
+fn cutover_store[G: send, H: shareable + inert + send](mut db: store.Db, request: store.Cutover,
+    reg: Registry[G, H], n_place: u64, before_cut: scoped fn() -> bool) -> Result[u64,
+    store.DeployError] waits {
     let binding = match prepare_activation(reg, n_place, list.new()) {
         Ok((_, ReleaseRecord(binding: take binding, ..))) => take binding,
         Error(Full(c)) => {
@@ -1821,12 +1994,14 @@ fn cutover_store[G: send, H: shareable + inert + send](mut db: store.Db, request
     store.perform_cutover(mut db, request, version, description, codec, target_release, before_cut)
 }
 
-pub type CutoverOutcome = Installed(u64, Result[(), store.Error]) | Refused(store.DeployError, store.Db)
+pub type CutoverOutcome = Installed(u64, Result[(), store.Error]) | Refused(store.DeployError,
+    store.Db)
 
 // The request reaches this point only after the head settles its admitted
 // calls. Once installed, the callback retires publication and the sessions;
 // the caller cannot regain a writer for the old image.
-pub fn cutover[G: send, H: shareable + inert + send](take db: store.Db, request: store.Cutover, reg: Registry[G, H], n_place: u64, retire: scoped fn(u64) -> () waits) -> CutoverOutcome waits {
+pub fn cutover[G: send, H: shareable + inert + send](take db: store.Db, request: store.Cutover,
+    reg: Registry[G, H], n_place: u64, retire: scoped fn(u64) -> () waits) -> CutoverOutcome waits {
     let mut owned = take db
     match cutover_store(mut owned, request, reg, n_place, scoped fn() -> bool {
         true
@@ -1864,7 +2039,8 @@ fn head_next(inbox: Receiver[HeadInput], waiting: bool) -> Option[HeadInput] wai
     }
 }
 
-fn close_head_admission[G: send, H: shareable + inert + send](mut head: Head[G, H]) -> Result[(), store.Error] waits {
+fn close_head_admission[G: send, H: shareable + inert + send](mut head: Head[G, H]) -> Result[(),
+    store.Error] waits {
     close_keyed_admission(mut head)?
     // A parked call is cancelled; its position stays Admitted and is re-admitted as Abandoned.
     let parked = replace(mut head.parked, list.new())
@@ -1881,7 +2057,8 @@ fn close_head_admission[G: send, H: shareable + inert + send](mut head: Head[G, 
     Ok(())
 }
 
-fn start_write_pause(mut pause: Option[WritePause], take work: CutoverWork, control: HeadDrain) -> Result[(), store.DeployError] waits {
+fn start_write_pause(mut pause: Option[WritePause], take work: CutoverWork, control: HeadDrain) ->
+    Result[(), store.DeployError] waits {
     let attempt: Bytes = clone(work.request.attempt)
     if let Some(take previous) = replace(mut pause, None) {
         let mut active = take previous
@@ -1895,7 +2072,8 @@ fn start_write_pause(mut pause: Option[WritePause], take work: CutoverWork, cont
         }
         let CutoverWork(request: take request, result_to: take host_result) = take work
         let store.Cutover(attempt: take id, digest: digest, ..) = take request
-        active.work = Some(CutoverWork(request: store.Cutover(attempt: take id, digest: digest, deadline: active.deadline), result_to: take host_result))
+        active.work = Some(CutoverWork(request: store.Cutover(attempt: take id, digest: digest,
+            deadline: active.deadline), result_to: take host_result))
         pause = Some(take active)
         return Ok(())
     }
@@ -1903,8 +2081,10 @@ fn start_write_pause(mut pause: Option[WritePause], take work: CutoverWork, cont
     if host.mono_ns(control.clock) >= deadline {
         return Error(Expired)
     }
-    let timer = std.clock.alarm(control.tasks, control.clock, deadline, control.head_to, PauseDeadline(deadline))
-    pause = Some(WritePause(deadline: deadline, attempt: take attempt, deadline_task: take timer, work: Some(take work)))
+    let timer = std.clock.alarm(control.tasks, control.clock, deadline, control.head_to,
+        PauseDeadline(deadline))
+    pause = Some(WritePause(deadline: deadline, attempt: take attempt, deadline_task: take timer,
+        work: Some(take work)))
     let _ = channel.send(control.events, WritesPaused)
     Ok(())
 }
@@ -1948,9 +2128,11 @@ fn abort_matches(held: Bytes, attempt: Bytes, retry_of: Option[Bytes]) -> bool {
     }
 }
 
-fn end_write_pause(mut db: store.Db, mut pause: Option[WritePause], control: HeadDrain, take why: store.DeployError) -> () waits {
+fn end_write_pause(mut db: store.Db, mut pause: Option[WritePause], control: HeadDrain,
+    take why: store.DeployError) -> () waits {
     if let Some(take active) = replace(mut pause, None) {
-        let WritePause(attempt: take id, deadline_task: take timer, work: take work, ..) = take active
+        let WritePause(attempt: take id, deadline_task: take timer, work: take work, ..) =
+            take active
         let _ = take timer
         store.release_export(mut db, id)
         if let Some(CutoverWork(result_to: host_result, ..)) = take work {
@@ -1960,14 +2142,16 @@ fn end_write_pause(mut db: store.Db, mut pause: Option[WritePause], control: Hea
     }
 }
 
-fn pause_progress[G: send, H: shareable + inert + send](mut head: Head[G, H], mut pause: Option[WritePause], control: HeadDrain, waiting: bool) -> Result[bool, store.Error] waits {
+fn pause_progress[G: send, H: shareable + inert + send](mut head: Head[G, H], mut pause: Option[
+    WritePause], control: HeadDrain, waiting: bool) -> Result[bool, store.Error] waits {
     let deadline = match pause {
         Some(active) => active.deadline,
         None => return Ok(false)
     }
     if !store.cutover_settled(mut head.db)? {
         let now = host.mono_ns(control.clock)
-        host.sleep_until(control.clock, std.order.min(deadline, int.saturating_add(now, 1000000u64)))
+        host.sleep_until(control.clock, std.order.min(deadline, int.saturating_add(now,
+            1000000u64)))
         return Ok(false)
     }
     if unreleased(head) {
@@ -2010,7 +2194,8 @@ fn pause_progress[G: send, H: shareable + inert + send](mut head: Head[G, H], mu
     }
 }
 
-fn head_arrival[G: send, H: shareable + inert + send](mut hd: Head[G, H], take message: Req, closed: bool, hold: bool) -> Result[(), store.Error] waits {
+fn head_arrival[G: send, H: shareable + inert + send](mut hd: Head[G, H], take message: Req,
+    closed: bool, hold: bool) -> Result[(), store.Error] waits {
     let Req(e: take e) = take message
     match take e {
         Requested(take q) => {
@@ -2033,7 +2218,8 @@ fn head_arrival[G: send, H: shareable + inert + send](mut hd: Head[G, H], take m
                     }
                 }
                 if hold && !closed {
-                    list.push(mut hd.waiting, Waiting(req: take req, parked: false, held_by_pause: true))
+                    list.push(mut hd.waiting, Waiting(req: take req, parked: false,
+                        held_by_pause: true))
                 } else {
                     route_admission(mut hd, take req, closed)?
                 }
@@ -2062,7 +2248,8 @@ fn refresh_waiting[G: send, H: shareable + inert + send](mut hd: Head[G, H], unp
 // H1: a request for its stream's worker position joins the waiters if its digest equals the
 // worker's, and is otherwise answered Refused(RequestMismatch) as V3 without running (v2.11.3);
 // another position waits.
-fn route_admission[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request, closed: bool) -> Result[(), store.Error] waits {
+fn route_admission[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
+    closed: bool) -> Result[(), store.Error] waits {
     if !none(q.claim) {
         if closed {
             return commitless(mut hd, take q, Refused(Overloaded))
@@ -2105,10 +2292,12 @@ fn route_admission[G: send, H: shareable + inert + send](mut hd: Head[G, H], tak
 }
 
 // The first unparked waiting request whose stream has no worker starts.
-fn next_waiting[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain: Option[HeadDrain]) -> Result[bool, store.Error] waits {
+fn next_waiting[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain: Option[
+    HeadDrain]) -> Result[bool, store.Error] waits {
     let mut i = 0u64
     while i < list.len(hd.waiting) {
-        if !hd.waiting[i].parked && !map.contains(hd.busy, hd.waiting[i].req.stream) && !parked_stream(hd, hd.waiting[i].req.stream) {
+        if !hd.waiting[i].parked && !map.contains(hd.busy, hd.waiting[i].req.stream) &&
+            !parked_stream(hd, hd.waiting[i].req.stream) {
             let Waiting(req: take q, held_by_pause: held, ..) = list.remove(mut hd.waiting, i)
             if held {
                 if let Some(control) = drain {
@@ -2170,14 +2359,17 @@ fn encode_entry_reply(mut tx: store.Tx, take result: Ran) -> Result[Bytes, Bytes
 
 type Effect = Served(Result[store.Served, store.ServeError]) | Unregistered(store.Pending)
 
-fn run_effect[G: send, H: shareable + inert + send](mut db: store.Db, identity: Bytes, locations: Registry[G, H], handles: H, mut q: Request, take complete: store.Completion) -> Result[Effect, store.Error] waits {
+fn run_effect[G: send, H: shareable + inert + send](mut db: store.Db, identity: Bytes,
+    locations: Registry[G, H], handles: H, mut q: Request, take complete: store.Completion) ->
+    Result[Effect, store.Error] waits {
     match registered_adapter(locations, q.key) {
         Some(Transact(n, s, revision, _, go)) => {
             let key = replace(mut q.key, list.new())
             let rec = record_request(take key, q, revision, n, s, identity)?
             // The stored Outcome adds a four-byte tag and a four-byte length.
             let plan = store.Plan(n_e: n, s_e: s, reply_max: MAX_RETURNED_BYTES + 8u64)
-            let served = (go.serve)(mut db, take complete, plan, Some(take rec), handles, q.caller, mut q.arg)
+            let served = (go.serve)(mut db, take complete, plan, Some(take rec), handles, q.caller,
+                mut q.arg)
             if let Ok(Parked(_)) = served {
                 q.key = clone(go.key)
             }
@@ -2190,7 +2382,8 @@ fn run_effect[G: send, H: shareable + inert + send](mut db: store.Db, identity: 
     }
 }
 
-fn reply_only[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request, take pending_run: store.Pending, take outcome: Outcome) -> Result[(), store.Error] waits {
+fn reply_only[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
+    take pending_run: store.Pending, take outcome: Outcome) -> Result[(), store.Error] waits {
     let wire_bytes = encode_runner_reply(outcome)?
     let settled = store.conclude(mut hd.db, take pending_run, take wire_bytes, Resident)
     match take settled {
@@ -2206,7 +2399,8 @@ fn reply_only[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: 
     }
 }
 
-fn duplicate_reply[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request, stored: store.Stored) -> Result[(), store.Error] waits {
+fn duplicate_reply[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
+    stored: store.Stored) -> Result[(), store.Error] waits {
     let co: std.codec.Codec[Outcome] = std.codec.of()
     let outcome = match std.codec.decode(co, stored.reply) {
         Ok(take value) => take value,
@@ -2218,7 +2412,8 @@ fn duplicate_reply[G: send, H: shareable + inert + send](mut hd: Head[G, H], tak
 
 type Held = Sealed(store.Ticket, PublisherBase, List[Bytes]) | Loose(Release)
 
-fn publish_release[G: send, H: shareable + inert + send](mut hd: Head[G, H], take release: Release) waits {
+fn publish_release[G: send, H: shareable + inert + send](mut hd: Head[G, H],
+    take release: Release) waits {
     if let Error(_) = channel.send(hd.out, PubIn(e: Released(take release))) {
         hd.cut = true
     }
@@ -2231,7 +2426,8 @@ fn unreleased[G: send, H: shareable + inert + send](hd: Head[G, H]) -> bool {
 // V4: held entries leave in order, each group only once its own sync covers its last
 // commit, with every worker's answer in commit order and the waiters that joined it.
 // With `wait` each sync is awaited; otherwise the first unsynced group stops the scan.
-fn release_held[G: send, H: shareable + inert + send](mut hd: Head[G, H], wait: bool) -> Result[(), store.Error] waits {
+fn release_held[G: send, H: shareable + inert + send](mut hd: Head[G, H], wait: bool) -> Result[(),
+    store.Error] waits {
     while list.len(hd.held) != 0u64 {
         let ticket = match hd.held[0] {
             Sealed(t, ..) => Some(t),
@@ -2253,7 +2449,8 @@ fn release_held[G: send, H: shareable + inert + send](mut hd: Head[G, H], wait: 
                         Some(take x) => take x,
                         None => continue,
                     }
-                    let Worker(p: p, digest: _, version: _, outcome: take o, waiters: take waiters) = take w
+                    let Worker(p: p, digest: _, version: _, outcome: take o,
+                        waiters: take waiters) = take w
                     let mut remaining = list.len(waiters)
                     let mut outcome = take o
                     for take recipient in waiters {
@@ -2263,7 +2460,8 @@ fn release_held[G: send, H: shareable + inert + send](mut hd: Head[G, H], wait: 
                         } else {
                             clone(outcome)
                         }
-                        list.push(mut answers, call_answer(take recipient, stream, p, take reply, false))
+                        list.push(mut answers, call_answer(take recipient, stream, p, take reply,
+                            false))
                     }
                 }
                 publish_release(mut hd, durable_release(take at, take answers))
@@ -2289,18 +2487,25 @@ fn gate[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(), 
 
 // These messages travel on the existing head inbox, so a run can only write
 // through the same writer that starts and finishes attempts.
-pub type TriggerCallError: send = Closed | Capacity(Capacity) | Store(store.Error) | StaleAttempt | Cancelled
+pub type TriggerCallError: send = Closed | Capacity(Capacity) | Store(store.Error) | StaleAttempt
+    | Cancelled
 
 pub type FencedRefusal: send = Refusal(TriggerCallError) | BodyOutcome(Outcome)
 
-type TriggerAction: send = Invoke(triggers.Attempt, Bytes, Bytes, Sender[Result[Outcome, TriggerCallError]]) | Boundary(triggers.Attempt, Sender[Result[(), TriggerCallError]]) | MarkHold(triggers.Attempt, u64, Bytes, Bytes, Sender[Result[(), TriggerCallError]]) | Snap(triggers.Attempt, Sender[Result[(store.Reader, store.Snapshot), TriggerCallError]])
+type TriggerAction: send = Invoke(triggers.Attempt, Bytes, Bytes, Sender[Result[Outcome,
+    TriggerCallError]]) | Boundary(triggers.Attempt, Sender[Result[(), TriggerCallError]])
+    | MarkHold(triggers.Attempt, u64, Bytes, Bytes, Sender[Result[(), TriggerCallError]]) | Snap(
+    triggers.Attempt, Sender[Result[(store.Reader, store.Snapshot), TriggerCallError]])
 
 pub opaque type TriggerInput: send {
     action: TriggerAction
 }
 
-fn trigger_request[P, R: send](ctx: TriggerContext, take payload: P, message: fn(triggers.Attempt, take P, take Sender[Result[R, TriggerCallError]]) -> TriggerAction) -> Result[R, TriggerCallError] waits {
-    let (to, from): (Sender[Result[R, TriggerCallError]], Receiver[Result[R, TriggerCallError]]) = channel.new(1u64)
+fn trigger_request[P, R: send](ctx: TriggerContext, take payload: P, message: fn(triggers.Attempt,
+    take P, take Sender[Result[R, TriggerCallError]]) -> TriggerAction) -> Result[R,
+    TriggerCallError] waits {
+    let (to, from): (Sender[Result[R, TriggerCallError]], Receiver[Result[R, TriggerCallError]]) =
+        channel.new(1u64)
     let request = TriggerInput(action: message(ctx.attempt, take payload, take to))
     let msg = box.new(take request)
     if let Error(_) = channel.send(ctx.to, TriggerMessage(take msg)) {
@@ -2312,15 +2517,18 @@ fn trigger_request[P, R: send](ctx: TriggerContext, take payload: P, message: fn
     }
 }
 
-pub fn trigger_call(ctx: TriggerContext, take key: Bytes, take arg: Bytes) -> Result[Outcome, TriggerCallError] waits {
-    trigger_request(ctx, (take key, take arg), fn(a: triggers.Attempt, take p: (Bytes, Bytes), take to: Sender[Result[Outcome, TriggerCallError]]) -> TriggerAction {
+pub fn trigger_call(ctx: TriggerContext, take key: Bytes, take arg: Bytes) -> Result[Outcome,
+    TriggerCallError] waits {
+    trigger_request(ctx, (take key, take arg), fn(a: triggers.Attempt, take p: (Bytes, Bytes),
+        take to: Sender[Result[Outcome, TriggerCallError]]) -> TriggerAction {
         let (take wanted, take value) = take p
         Invoke(a, take wanted, take value, take to)
     })
 }
 
 pub fn trigger_boundary(ctx: TriggerContext) -> Result[(), TriggerCallError] waits {
-    trigger_request(ctx, (), fn(a: triggers.Attempt, take p: (), take to: Sender[Result[(), TriggerCallError]]) -> TriggerAction {
+    trigger_request(ctx, (), fn(a: triggers.Attempt, take p: (), take to: Sender[Result[(),
+        TriggerCallError]]) -> TriggerAction {
         Boundary(a, take to)
     })
 }
@@ -2328,14 +2536,18 @@ pub fn trigger_boundary(ctx: TriggerContext) -> Result[(), TriggerCallError] wai
 // A granted run reads the store through a read-only snapshot taken by the
 // head after the release gate and the attempt fence. A fenced-out attempt
 // gets StaleAttempt and never sees a snapshot.
-pub fn trigger_snapshot(ctx: TriggerContext) -> Result[(store.Reader, store.Snapshot), TriggerCallError] waits {
-    trigger_request(ctx, (), fn(a: triggers.Attempt, take p: (), take to: Sender[Result[(store.Reader, store.Snapshot), TriggerCallError]]) -> TriggerAction {
+pub fn trigger_snapshot(ctx: TriggerContext) -> Result[(store.Reader, store.Snapshot),
+    TriggerCallError] waits {
+    trigger_request(ctx, (), fn(a: triggers.Attempt, take p: (), take to: Sender[Result[(
+        store.Reader, store.Snapshot), TriggerCallError]]) -> TriggerAction {
         Snap(a, take to)
     })
 }
 
-pub fn trigger_hold(ctx: TriggerContext, step_index: u64, take expected: Bytes, take actual: Bytes) -> Result[(), TriggerCallError] waits {
-    trigger_request(ctx, (step_index, take expected, take actual), fn(a: triggers.Attempt, take p: (u64, Bytes, Bytes), take to: Sender[Result[(), TriggerCallError]]) -> TriggerAction {
+pub fn trigger_hold(ctx: TriggerContext, step_index: u64, take expected: Bytes,
+    take actual: Bytes) -> Result[(), TriggerCallError] waits {
+    trigger_request(ctx, (step_index, take expected, take actual), fn(a: triggers.Attempt, take p: (
+        u64, Bytes, Bytes), take to: Sender[Result[(), TriggerCallError]]) -> TriggerAction {
         let (position, take wanted, take observed) = take p
         MarkHold(a, position, take wanted, take observed, take to)
     })
@@ -2359,14 +2571,19 @@ type TriggerDrive[G: send] {
     timer: Option[ArmedTimer]
 }
 
-fn make_trigger_drive[G: send](take tables: triggers.Tables, clock: Clock, tasks: Tasks, take to: Sender[HeadInput], revision: Bytes, take config: TriggerConfig, take grants: Option[Sender[MintRequest[TriggerContext, G]]]) -> Result[Box[TriggerDrive[G]], store.Error] {
+fn make_trigger_drive[G: send](take tables: triggers.Tables, clock: Clock, tasks: Tasks,
+    take to: Sender[HeadInput], revision: Bytes, take config: TriggerConfig, take grants: Option[
+    Sender[MintRequest[TriggerContext, G]]]) -> Result[Box[TriggerDrive[G]], store.Error] {
     let stamp = copy_bytes(revision)?
     let TriggerConfig(entries: take entries, author: take author) = take config
-    let drive = TriggerDrive(tables: take tables, revision: take stamp, clock: clock, tasks: tasks, to: take to, entries: take entries, author: take author, grants: take grants, active: map.new(), timer: None)
+    let drive = TriggerDrive(tables: take tables, revision: take stamp, clock: clock, tasks: tasks,
+        to: take to, entries: take entries, author: take author, grants: take grants,
+        active: map.new(), timer: None)
     Ok(box.new(take drive))
 }
 
-fn arm_trigger_timer[G: send](mut drive: Box[TriggerDrive[G]], at: u64) -> Result[(), store.Error] waits {
+fn arm_trigger_timer[G: send](mut drive: Box[TriggerDrive[G]], at: u64) -> Result[(),
+    store.Error] waits {
     let prior = replace(mut drive.timer, None)
     drive.timer = Some(arm_wall_timer(take prior, drive.tasks, drive.clock, drive.to, at))
     Ok(())
@@ -2374,7 +2591,8 @@ fn arm_trigger_timer[G: send](mut drive: Box[TriggerDrive[G]], at: u64) -> Resul
 
 // One absolute wall-time wait: no wakeup before `at`. The head still samples
 // wall time when TriggerWake arrives, before it starts a trigger.
-fn arm_wall_timer(take prior: Option[ArmedTimer], tasks: Tasks, c: Clock, to: Sender[HeadInput], at: u64) -> ArmedTimer waits {
+fn arm_wall_timer(take prior: Option[ArmedTimer], tasks: Tasks, c: Clock, to: Sender[HeadInput],
+    at: u64) -> ArmedTimer waits {
     if let Some(take armed) = take prior {
         if armed.at == at {
             return take armed
@@ -2386,7 +2604,8 @@ fn arm_wall_timer(take prior: Option[ArmedTimer], tasks: Tasks, c: Clock, to: Se
     ArmedTimer(at: at, task_handle: take waiting)
 }
 
-fn clear_trigger_timer[G: send, H: shareable + inert + send](mut hd: Head[G, H], at: u64) -> () waits {
+fn clear_trigger_timer[G: send, H: shareable + inert + send](mut hd: Head[G, H], at: u64) ->
+    () waits {
     let Some(take drive) = replace(mut hd.trigger_drive, None) else {
         return ()
     }
@@ -2404,7 +2623,8 @@ fn clear_trigger_timer[G: send, H: shareable + inert + send](mut hd: Head[G, H],
 }
 
 fn stop_triggers[G: send](take drive: Box[TriggerDrive[G]]) -> triggers.Tables waits {
-    let TriggerDrive(tables: take tables, active: take active, timer: take timer, grants: take grants, ..) = box.unbox(take drive)
+    let TriggerDrive(tables: take tables, active: take active, timer: take timer,
+        grants: take grants, ..) = box.unbox(take drive)
     if let Some(ArmedTimer(at: _, task_handle: take armed)) = take timer {
         let _ = task.cancel_join(take armed)
     }
@@ -2424,14 +2644,16 @@ fn trigger_matches(p: triggers.Pending, entry: Described) -> bool {
     matches_kind && triggers.matches(p, entry.identity, entry.args)
 }
 
-fn trigger_key[G: send, H: shareable + inert + send](r: Registry[G, H], p: triggers.Pending, choices: triggers.Entries) -> Result[Option[(Bytes, u64)], store.Error] {
+fn trigger_key[G: send, H: shareable + inert + send](r: Registry[G, H], p: triggers.Pending,
+    choices: triggers.Entries) -> Result[Option[(Bytes, u64)], store.Error] {
     if !triggers.is_allowed(p, choices) {
         return Ok(None)
     }
     for index in 0u64 .. list.len(r.t.exported) {
         let entry = view r.t.exported[index]
         if trigger_matches(p, entry.described) {
-            return Ok(Some((entry_key(view entry.described.identity, entry.args_fp, entry.result_fp), index)))
+            return Ok(Some((entry_key(view entry.described.identity, entry.args_fp,
+                entry.result_fp), index)))
         }
     }
     Ok(None)
@@ -2445,17 +2667,20 @@ fn trigger_store_error(take problem: triggers.Error) -> store.Error {
     }
 }
 
-fn trigger_commit[R](take ran: Result[store.Outcome[R, triggers.Error], store.Error]) -> Result[store.Done[R], store.Error] {
+fn trigger_commit[R](take ran: Result[store.Outcome[R, triggers.Error], store.Error]) -> Result[
+    store.Done[R], store.Error] {
     match take ran {
         Ok(Committed(take committed)) => Ok(take committed),
-        Ok(Aborted(store.Undone(value: take problem, ..))) => Error(trigger_store_error(take problem)),
+        Ok(Aborted(store.Undone(value: take problem, ..))) => Error(trigger_store_error(
+            take problem)),
         Ok(Refused(cap)) => Error(Full(cap)),
         Error(take problem) => Error(take problem),
         _ => Error(Missing("trigger commit")),
     }
 }
 
-fn publish_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], ticket: store.Ticket) -> Result[(), store.Error] waits {
+fn publish_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H],
+    ticket: store.Ticket) -> Result[(), store.Error] waits {
     hd.last = Some(ticket)
     gate(mut hd)
 }
@@ -2473,7 +2698,9 @@ fn trigger_terminal(take outcome: Outcome) -> triggers.Terminal {
     }
 }
 
-fn run_trigger_transaction[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut drive: Box[TriggerDrive[G]], p: triggers.Pending, take key: Option[Bytes]) -> Result[bool, store.Error] waits {
+fn run_trigger_transaction[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut drive: Box[
+    TriggerDrive[G]], p: triggers.Pending, take key: Option[Bytes]) -> Result[bool,
+    store.Error] waits {
     let completed = invoke_trigger_transaction(mut hd.db, hd.r, hd.h, drive, p, key)?
     let final = match take completed {
         TriggerApplied(ticket) => {
@@ -2488,7 +2715,8 @@ fn run_trigger_transaction[G: send, H: shareable + inert + send](mut hd: Head[G,
     }
     // The draft that returned an error or fault left no writes. Only this
     // settlement commits, and it consumes the row with the outcome.
-    let collected = store.run(mut hd.db, None, (store.copy_env(drive.tables), store.copy_env(p), store.copy_env(final)), fn(mut tx, call_env) -> Result[(), triggers.Error] {
+    let collected = store.run(mut hd.db, None, (store.copy_env(drive.tables), store.copy_env(p),
+        store.copy_env(final)), fn(mut tx, call_env) -> Result[(), triggers.Error] {
         triggers.finish_transact(mut tx, call_env.0, call_env.1, call_env.2)
     })
     let committed = trigger_commit(take collected)?
@@ -2498,7 +2726,9 @@ fn run_trigger_transaction[G: send, H: shareable + inert + send](mut hd: Head[G,
 
 type TriggerDraft = TriggerApplied(store.Ticket) | TriggerSettled(triggers.Terminal) | TriggerNotDue
 
-fn invoke_trigger_transaction[G: send, H: shareable + inert + send](mut db: store.Db, r: Registry[G, H], h: H, drive: Box[TriggerDrive[G]], p: triggers.Pending, key: Option[Bytes]) -> Result[TriggerDraft, store.Error] waits {
+fn invoke_trigger_transaction[G: send, H: shareable + inert + send](mut db: store.Db, r: Registry[G,
+    H], h: H, drive: Box[TriggerDrive[G]], p: triggers.Pending, key: Option[Bytes]) -> Result[
+    TriggerDraft, store.Error] waits {
     let wire_slot = match key {
         Some(wanted) => registered_adapter(r, wanted),
         None => None
@@ -2509,7 +2739,8 @@ fn invoke_trigger_transaction[G: send, H: shareable + inert + send](mut db: stor
             Ok(Committed(committed)) => return Ok(TriggerApplied(committed.ticket)),
             Ok(Aborted(store.Undone(value: Terminal(take terminal), ..))) => take terminal,
             Ok(Aborted(store.Undone(value: NotDue, ..))) => return Ok(TriggerNotDue),
-            Ok(Aborted(store.Undone(value: Store(take problem), ..))) => return Error(trigger_store_error(take problem)),
+            Ok(Aborted(store.Undone(value: Store(take problem), ..))) => return Error(
+                trigger_store_error(take problem)),
             Ok(Failed(Raised(causes))) => Raised(raised(causes)),
             Ok(Failed(Conflict(take name))) => return Error(Conflict(take name)),
             Ok(Failed(Drift(take name))) => return Error(Drift(take name)),
@@ -2561,7 +2792,8 @@ fn watch_granted[G: send, A, R](take watched: WatchedJob[G, A, R]) -> Outcome wa
             let _ = channel.send(note.to, TriggerDone(note.attempt, take finished))
         },
         WireGrant(take note) => {
-            let WireGrantReport(tick: take tick, to: take to, clock: clock, deadline: deadline) = take note
+            let WireGrantReport(tick: take tick, to: take to, clock: clock, deadline: deadline) =
+                take note
             let outcome: Outcome = if host.mono_ns(clock) >= deadline {
                 Abandoned
             } else {
@@ -2576,7 +2808,8 @@ fn watch_granted[G: send, A, R](take watched: WatchedJob[G, A, R]) -> Outcome wa
     Abandoned
 }
 
-fn launch_trigger[G: send, H: shareable + inert + send](r: Registry[G, H], mut drive: Box[TriggerDrive[G]], p: triggers.Pending, a: triggers.Attempt, key: Bytes) -> Result[(), Refusal] {
+fn launch_trigger[G: send, H: shareable + inert + send](r: Registry[G, H], mut drive: Box[
+    TriggerDrive[G]], p: triggers.Pending, a: triggers.Attempt, key: Bytes) -> Result[(), Refusal] {
     let Some(Granted(launch)) = registered_adapter(r, key) else {
         return Error(NoEntry)
     }
@@ -2605,8 +2838,10 @@ fn launch_trigger[G: send, H: shareable + inert + send](r: Registry[G, H], mut d
     }
 }
 
-fn finish_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], drive: Box[TriggerDrive[G]], a: triggers.Attempt, outcome: triggers.Terminal) -> Result[(), store.Error] waits {
-    let settled = store.run(mut hd.db, None, (store.copy_env(a), store.copy_env(drive.tables), store.copy_env(outcome)), fn(mut tx, call_env) -> Result[(), triggers.Error] {
+fn finish_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], drive: Box[TriggerDrive[
+    G]], a: triggers.Attempt, outcome: triggers.Terminal) -> Result[(), store.Error] waits {
+    let settled = store.run(mut hd.db, None, (store.copy_env(a), store.copy_env(drive.tables),
+        store.copy_env(outcome)), fn(mut tx, call_env) -> Result[(), triggers.Error] {
         triggers.finish(mut tx, call_env.1, call_env.0, call_env.2)
     })
     match take settled {
@@ -2618,9 +2853,11 @@ fn finish_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], driv
     }
 }
 
-fn advance_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut drive: Box[TriggerDrive[G]]) -> Result[bool, store.Error] waits {
+fn advance_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut drive: Box[
+    TriggerDrive[G]]) -> Result[bool, store.Error] waits {
     let snapshot = store.snapshot(hd.db)
-    let next = triggers.next_pending(store.reader(hd.db, store.READER_PIN_MIN)?, snapshot, drive.tables, scoped fn(id: triggers.Id) -> bool {
+    let next = triggers.next_pending(store.reader(hd.db, store.READER_PIN_MIN)?, snapshot,
+        drive.tables, scoped fn(id: triggers.Id) -> bool {
         map.contains(drive.active, id)
     })?
     let Some(take p) = take next else {
@@ -2638,7 +2875,8 @@ fn advance_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut
         return Ok(false)
     }
     if triggers.cancelling(p) {
-        let settled = store.run(mut hd.db, None, (store.copy_env(drive.tables), store.copy_env(p)), fn(mut tx, call_env) -> Result[(), triggers.Error] {
+        let settled = store.run(mut hd.db, None, (store.copy_env(drive.tables), store.copy_env(p)),
+            fn(mut tx, call_env) -> Result[(), triggers.Error] {
             triggers.finish_cancel(mut tx, call_env.0, call_env.1)
         })
         let committed = trigger_commit(take settled)?
@@ -2653,7 +2891,8 @@ fn advance_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut
         return run_trigger_transaction(mut hd, mut drive, p, take key)
     }
     let revision: Bytes = clone(drive.revision)
-    let ran = store.run(mut hd.db, None, (store.copy_env(drive.tables), store.copy_env(p), take revision), fn(mut tx, call_env) -> Result[triggers.Started, triggers.Error] {
+    let ran = store.run(mut hd.db, None, (store.copy_env(drive.tables), store.copy_env(p),
+        take revision), fn(mut tx, call_env) -> Result[triggers.Started, triggers.Error] {
         triggers.start(mut tx, call_env.0, call_env.1, call_env.2)
     })
     let committed = match take ran {
@@ -2682,7 +2921,8 @@ fn advance_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut
     Ok(true)
 }
 
-fn advance_triggers[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[bool, store.Error] waits {
+fn advance_triggers[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[bool,
+    store.Error] waits {
     let Some(take selected) = replace(mut hd.trigger_drive, None) else {
         return Ok(false)
     }
@@ -2692,7 +2932,8 @@ fn advance_triggers[G: send, H: shareable + inert + send](mut hd: Head[G, H]) ->
     take advanced
 }
 
-fn trigger_done[G: send, H: shareable + inert + send](mut hd: Head[G, H], a: triggers.Attempt, take outcome: Option[Outcome], closed: bool) -> Result[(), store.Error] waits {
+fn trigger_done[G: send, H: shareable + inert + send](mut hd: Head[G, H], a: triggers.Attempt,
+    take outcome: Option[Outcome], closed: bool) -> Result[(), store.Error] waits {
     let Some(take selected) = replace(mut hd.trigger_drive, None) else {
         return Ok(())
     }
@@ -2716,7 +2957,8 @@ fn trigger_done[G: send, H: shareable + inert + send](mut hd: Head[G, H], a: tri
     take completed
 }
 
-fn trigger_message[G: send, H: shareable + inert + send](mut hd: Head[G, H], take pending: Box[TriggerInput], closed: bool) -> Result[(), store.Error] waits {
+fn trigger_message[G: send, H: shareable + inert + send](mut hd: Head[G, H], take pending: Box[
+    TriggerInput], closed: bool) -> Result[(), store.Error] waits {
     let TriggerInput(action: take action) = box.unbox(take pending)
     let Some(take drive) = replace(mut hd.trigger_drive, None) else {
         return Ok(())
@@ -2735,7 +2977,8 @@ fn checked_boundary(take seen: Result[bool, triggers.Error]) -> Result[(), Trigg
     }
 }
 
-fn answer_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], drive: Box[TriggerDrive[G]], take action: TriggerAction, closed: bool) -> Result[(), store.Error] waits {
+fn answer_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], drive: Box[TriggerDrive[
+    G]], take action: TriggerAction, closed: bool) -> Result[(), store.Error] waits {
     if unreleased(hd) {
         gate(mut hd)?
     }
@@ -2753,7 +2996,8 @@ fn answer_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], driv
             let reply: Result[(), TriggerCallError] = if stopped {
                 Error(Closed)
             } else {
-                checked_boundary(triggers.boundary(store.reader(hd.db, store.READER_PIN_MIN)?, store.snapshot(hd.db), drive.tables, a))
+                checked_boundary(triggers.boundary(store.reader(hd.db, store.READER_PIN_MIN)?,
+                    store.snapshot(hd.db), drive.tables, a))
             }
             let _ = channel.send(answer, take reply)
         },
@@ -2771,7 +3015,8 @@ fn answer_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], driv
             } else {
                 let seen = store.snapshot(hd.db)
                 match store.reader(hd.db, store.VALUE_LIMIT + 1048576u64) {
-                    Ok(take read_handle) => match checked_boundary(triggers.boundary(read_handle, seen, drive.tables, a)) {
+                    Ok(take read_handle) => match checked_boundary(triggers.boundary(read_handle,
+                        seen, drive.tables, a)) {
                         Ok(()) => Ok((take read_handle, seen)),
                         Error(take problem) => Error(take problem),
                     },
@@ -2784,8 +3029,12 @@ fn answer_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], driv
     Ok(())
 }
 
-fn mark_trigger_hold[G: send, H: shareable + inert + send](mut hd: Head[G, H], drive: Box[TriggerDrive[G]], a: triggers.Attempt, position: u64, expected: Bytes, actual: Bytes) -> Result[Result[(), TriggerCallError], store.Error] waits {
-    let written = store.run(mut hd.db, None, (store.copy_env(a), store.copy_env(actual), store.copy_env(drive.tables), store.copy_env(expected), store.copy_env(position)), fn(mut tx, call_env) -> Result[(), TriggerCallError] {
+fn mark_trigger_hold[G: send, H: shareable + inert + send](mut hd: Head[G, H], drive: Box[
+    TriggerDrive[G]], a: triggers.Attempt, position: u64, expected: Bytes, actual: Bytes) -> Result[
+    Result[(), TriggerCallError], store.Error] waits {
+    let written = store.run(mut hd.db, None, (store.copy_env(a), store.copy_env(actual),
+        store.copy_env(drive.tables), store.copy_env(expected), store.copy_env(position)), fn(
+        mut tx, call_env) -> Result[(), TriggerCallError] {
         match triggers.hold(mut tx, call_env.2, call_env.0, call_env.4, call_env.3, call_env.1) {
             Ok(()) => Ok(()),
             Error(Store(take problem)) => Error(Store(take problem)),
@@ -2805,7 +3054,9 @@ fn mark_trigger_hold[G: send, H: shareable + inert + send](mut hd: Head[G, H], d
     }
 }
 
-fn trigger_effect[G: send, H: shareable + inert + send](mut hd: Head[G, H], trigger_tables: triggers.Tables, author: Caller, a: triggers.Attempt, key: Bytes, arg: Bytes) -> Result[Result[Outcome, TriggerCallError], store.Error] waits {
+fn trigger_effect[G: send, H: shareable + inert + send](mut hd: Head[G, H],
+    trigger_tables: triggers.Tables, author: Caller, a: triggers.Attempt, key: Bytes, arg: Bytes) ->
+    Result[Result[Outcome, TriggerCallError], store.Error] waits {
     let invoked = apply_attempt(mut hd.db, hd.r, hd.h, trigger_tables, author, a, key, arg)
     match take invoked {
         Ok(Committed(store.Done(value: take value, ticket: ticket, ..))) => {
@@ -2825,21 +3076,32 @@ fn trigger_effect[G: send, H: shareable + inert + send](mut hd: Head[G, H], trig
 
 // The W2 fixture calls the same release gate as trigger_message. It owns the
 // database and reads the volatile head separately from the answer.
-pub fn journal_attempt_gate[H: shareable + inert + send](take db: store.Db, take registered: Registry[(), H], take handles: H, t: triggers.Tables, a: triggers.Attempt, key: Bytes, arg: Bytes) -> (store.Db, u64, Result[Result[Outcome, TriggerCallError], store.Error]) waits {
+pub fn journal_attempt_gate[H: shareable + inert + send](take db: store.Db,
+    take registered: Registry[(), H], take handles: H, t: triggers.Tables, a: triggers.Attempt,
+    key: Bytes, arg: Bytes) -> (store.Db, u64, Result[Result[Outcome, TriggerCallError],
+    store.Error]) waits {
     let (to, from): (Sender[PubIn], Receiver[PubIn]) = channel.new(2u64)
-    let mut head = Head(db: take db, publish_images: true, anonymous: anonymous_streams(), r: take registered, replay_identity: list.new(), h: arc.new(take handles), out: take to, busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(), recovery: None, upkeep: upkeep())
-    let response = trigger_effect(mut head, t, store.Caller(issuer: 0u8, subject: list.new()), a, key, arg)
+    let mut head = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
+        r: take registered, replay_identity: list.new(), h: arc.new(take handles), out: take to,
+        busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(),
+        wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(),
+        recovery: None, upkeep: upkeep())
+    let response = trigger_effect(mut head, t, store.Caller(issuer: 0u8, subject: list.new()), a,
+        key, arg)
     let at = store.version(store.snapshot(head.db))
     let Head(db: take kept, ..) = take head
     let _ = take from
     (take kept, at, take response)
 }
 
-pub fn apply_attempt[G: send, H: shareable + inert + send](mut db: store.Db, registered: Registry[G, H], h: H, trigger_tables: triggers.Tables, author: Caller, a: triggers.Attempt, key: Bytes, arg: Bytes) -> Result[store.Outcome[Outcome, FencedRefusal], store.Error] waits {
+pub fn apply_attempt[G: send, H: shareable + inert + send](mut db: store.Db, registered: Registry[G,
+    H], h: H, trigger_tables: triggers.Tables, author: Caller, a: triggers.Attempt, key: Bytes,
+    arg: Bytes) -> Result[store.Outcome[Outcome, FencedRefusal], store.Error] waits {
     match registered_adapter(registered, key) {
         Some(Transact(_, _, _, _, go)) => (go.attempt)(mut db, h, author, trigger_tables, a, arg),
         Some(Fenced(_, _, go)) => go(mut db, h, trigger_tables, a, arg),
-        _ => store.run(mut db, None, (store.copy_env(trigger_tables), store.copy_env(a)), fn(mut tx, env) -> Result[Outcome, FencedRefusal] {
+        _ => store.run(mut db, None, (store.copy_env(trigger_tables), store.copy_env(a)), fn(mut tx,
+            env) -> Result[Outcome, FencedRefusal] {
             check_attempt(mut tx, env.0, env.1)?
             Error(BodyOutcome(Refused(NoEntry)))
         }),
@@ -2900,7 +3162,8 @@ fn fence_round(mut joined: List[Joiner], take fenced: Fenced, b: u64, mut rounds
     fence_before_round(mut joined, take fenced, b, mut rounds, fn() {})
 }
 
-fn fence_before_round(mut joined: List[Joiner], take fenced: Fenced, b: u64, mut rounds: RoundRegister, before_release: scoped fn()) {
+fn fence_before_round(mut joined: List[Joiner], take fenced: Fenced, b: u64,
+    mut rounds: RoundRegister, before_release: scoped fn()) {
     let mut i = 0u64
     while i < list.len(joined) {
         if map.contains(fenced.sessions, joined[i].who) {
@@ -2942,7 +3205,9 @@ fn reset_waiting(joined: List[Joiner], owner: u64) -> bool {
     false
 }
 
-fn publish_wire_subscription[G: send, H: shareable + inert + send](mut b: Board[G, H], mut joined: List[Joiner], mut owes: List[Owe], who: u64, sub: u32, generation: u64, take input: SubscriptionInput) waits {
+fn publish_wire_subscription[G: send, H: shareable + inert + send](mut b: Board[G, H],
+    mut joined: List[Joiner], mut owes: List[Owe], who: u64, sub: u32, generation: u64,
+    take input: SubscriptionInput) waits {
     if let Some(i) = joiner(joined, who) {
         unend(mut joined[i].ended, sub)
         if !reserve_sub_room_grants(mut joined[i], input) {
@@ -2995,7 +3260,8 @@ fn unend(mut ended: List[TerminalUpdate], sub: u32) {
 }
 
 // Fold the ledger and this round into the same attempt as the owner's pending outcomes.
-fn settle(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[Replies], take owes: List[Owe], at: u64) {
+fn settle(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[Replies],
+    take owes: List[Owe], at: u64) {
     let mut contents = take owes
     // There is one entry per owner. The joined list walks increasing owner numbers.
     list.sort(mut contents, scoped fn(a: Owe, b: Owe) -> Order {
@@ -3025,7 +3291,8 @@ fn settle(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[R
         while content_index < list.len(contents) && contents[content_index].session < who {
             content_index += 1u64
         }
-        let mut next = if content_index < list.len(contents) && contents[content_index].session == who {
+        let mut next = if content_index < list.len(contents) && contents[content_index].session ==
+            who {
             let found = list.set(mut contents, content_index, take empty)
             content_index += 1u64
             take found
@@ -3056,7 +3323,9 @@ fn settle(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[R
         }
         let (has_content, handing) = match next.body {
             Reset(_) => (true, 0u64),
-            Content(content) => (list.len(content.complete) > 0u64 || list.len(content.rows) > 0u64 || list.len(content.groups) > 0u64 || list.len(content.ended) > 0u64, list.len(content.complete)),
+            Content(content) => (list.len(content.complete) > 0u64 || list.len(content.rows) >
+                0u64 || list.len(content.groups) > 0u64 || list.len(content.ended) > 0u64, list.len(
+                content.complete)),
         }
         if !has_content && list.len(rows) == 0u64 {
             i += 1u64
@@ -3084,7 +3353,8 @@ fn settle(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[R
                     continue
                 }
             },
-            Bounced(Notice(e: Updated(Update(version: _, content: take back, outcomes: take outcomes)))) => {
+            Bounced(Notice(e: Updated(Update(version: _, content: take back,
+                outcomes: take outcomes)))) => {
                 if let Some(take r) = take recipient {
                     list.push(mut bounced, Replies(recipient: take r, rows: take outcomes))
                 }
@@ -3103,7 +3373,8 @@ fn settle(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[R
             list.push(mut waiting, Replies(recipient: take recipient, rows: take rows))
             continue
         }
-        if let Bounced(Notice(e: Updated(Update(version: _, content: _, outcomes: take back)))) = offer(recipient.to, update(at, None, take rows)) {
+        if let Bounced(Notice(e: Updated(Update(version: _, content: _,
+            outcomes: take back)))) = offer(recipient.to, update(at, None, take rows)) {
             list.push(mut waiting, Replies(recipient: take recipient, rows: take back))
         }
     }
@@ -3144,7 +3415,8 @@ fn overloaded(mut subs: Subscriptions, mut j: Joiner, take o: Owe) {
 // channel) reruns each due sub at the base, with its generation and input, into its owe as a
 // complete. Removing the sub drops its old read set: any commit since that read set's run
 // that hit it has fenced the session, and if none did the rerun reads the same keys.
-fn repair[G: send, H: shareable + inert + send](mut b: Board[G, H], mut joined: List[Joiner], mut owes: List[Owe]) waits {
+fn repair[G: send, H: shareable + inert + send](mut b: Board[G, H], mut joined: List[Joiner],
+    mut owes: List[Owe]) waits {
     let at = published_version(b.base)
     let mut i = 0u64
     while i < list.len(joined) {
@@ -3158,7 +3430,8 @@ fn repair[G: send, H: shareable + inert + send](mut b: Board[G, H], mut joined: 
         if took {
             joined[i].progressed = true
         }
-        if joined[i].due && joined[i].progressed && !joiner_is_reset(joined[i]) && caught_up(joined[i]) {
+        if joined[i].due && joined[i].progressed && !joiner_is_reset(joined[i]) && caught_up(
+            joined[i]) {
             joined[i].due = false
             joined[i].progressed = false
             let who = joined[i].who
@@ -3250,7 +3523,8 @@ fn update(at: u64, take content: Option[Owe], take outcomes: List[DeliveryRow]) 
     Notice(e: Updated(Update(version: at, content: take content, outcomes: take outcomes)))
 }
 
-pub fn head_request(take author: Caller, stream_id: StreamId, p: u64, take key: Bytes, take arg: Bytes, take reply_to: Sender[WireEvent]) -> Req {
+pub fn head_request(take author: Caller, stream_id: StreamId, p: u64, take key: Bytes,
+    take arg: Bytes, take reply_to: Sender[WireEvent]) -> Req {
     let stream = wire_stream(author, stream_id)
     let digest = store.request_digest(key, arg)
     let alive = arc.new(HeadLife(active: true))
@@ -3258,7 +3532,10 @@ pub fn head_request(take author: Caller, stream_id: StreamId, p: u64, take key: 
     let blank = arc.new(OwnerNumber(number: 0u64))
     let identity = latest.new(take blank)
     let seed = arc.new(OwnerNumber(number: 0u64))
-    Req(e: Requested(Request(caller: take author, stream: take stream, stream_id: stream_id, p: p, key: take key, arg: take arg, digest: digest, deadline: 18446744073709551615u64, claim: None, reply_to: WireReply(take reply_to), live: take live, identity: take identity, seed: Some(take seed))))
+    Req(e: Requested(Request(caller: take author, stream: take stream, stream_id: stream_id, p: p,
+        key: take key, arg: take arg, digest: digest, deadline: 18446744073709551615u64,
+        claim: None, reply_to: WireReply(take reply_to), live: take live, identity: take identity,
+        seed: Some(take seed))))
 }
 
 pub fn head_outcome(take event: WireEvent) -> Option[KeyedDone] {
@@ -3334,7 +3611,8 @@ fn head_lease(take head: WireHead) -> Result[HeadLease, Capacity] {
     let live = latest.new(take alive)
     let blank = arc.new(OwnerNumber(number: 0u64))
     let identity = latest.new(take blank)
-    Ok(HeadLease(head: take head, live: take live, dead: take dead, identity: take identity) ?=> |(c, _)| c)
+    Ok(HeadLease(head: take head, live: take live, dead: take dead, identity: take identity) ?=> |(
+        c, _)| c)
 }
 
 fn owner_seed(lease: HeadLease) -> Result[Option[Arc[OwnerNumber]], Capacity] {
@@ -3351,7 +3629,8 @@ pub opaque type Notice: send {
 
 // v2.14: a marked session's joiner. A failed or cancelled session skipped its own end, so
 // whatever the outcome, the joiner offers the publisher one Drained, never waiting.
-pub fn join_marked[R: send](take t: Task[R], to_publisher: Sender[PubIn]) -> Result[R, JoinError] waits {
+pub fn join_marked[R: send](take t: Task[R], to_publisher: Sender[PubIn]) -> Result[R,
+    JoinError] waits {
     let got = task.join(take t)
     let _ = channel.try_send(to_publisher, PubIn(e: Drained))
     got
@@ -3369,7 +3648,8 @@ fn slot_key(stream: Bytes, p: u64) -> Bytes {
 // `dropped` holds the subs whose Unsubscribe met a full PubIn (v2.12 item 3): the publisher
 // keeps them, and the owner drops their rows and Endeds until a Batch completes the sub's
 // resubscription, an Ended ends it, or a Reset ends them all.
-fn hand(to: Sender[Down], take o: Owe, mut dropped: List[u32], take outcomes: List[KeyedDone]) -> () waits {
+fn hand(to: Sender[Down], take o: Owe, mut dropped: List[u32], take outcomes: List[KeyedDone]) ->
+    () waits {
     let Owe(session: _, version: v, body: take body) = take o
     match take body {
         Reset(_) => {
@@ -3377,13 +3657,15 @@ fn hand(to: Sender[Down], take o: Owe, mut dropped: List[u32], take outcomes: Li
             let _ = channel.send(to, KeyedReset(v, take outcomes))
         },
         Content(take owed) => {
-            let OweContent(complete: take complete, rows: take rows, ended: take ended, ..) = take owed
+            let OweContent(complete: take complete, rows: take rows, ended: take ended, ..) =
+                take owed
             for sub in complete {
                 forgive(mut dropped, sub)
             }
             let heard = unheard(take rows, dropped)
             if list.len(complete) > 0u64 || list.len(heard) > 0u64 || list.len(outcomes) > 0u64 {
-                let _ = channel.send(to, Batched(KeyedBatch(version: v, complete: take complete, rows: take heard, outcomes: take outcomes)))
+                let _ = channel.send(to, Batched(KeyedBatch(version: v, complete: take complete,
+                    rows: take heard, outcomes: take outcomes)))
             }
             for take e in take ended {
                 let TerminalUpdate(sub: sub, outcome: take why, ..) = take e
@@ -3441,7 +3723,8 @@ fn word(v: u8) -> Bytes {
 }
 
 fn set(mut db: store.Db, t: store.Table[u64, u64], k: u64, v: u64) -> () waits {
-    let done = store.run(mut db, None, (store.copy_env(k), store.copy_env(t), store.copy_env(v)), fn(mut tx, call_env) -> Result[(), store.Error] {
+    let done = store.run(mut db, None, (store.copy_env(k), store.copy_env(t), store.copy_env(v)),
+        fn(mut tx, call_env) -> Result[(), store.Error] {
         store.put(mut tx, call_env.1, call_env.0, call_env.2)
     })
     match take done {
@@ -3505,7 +3788,8 @@ fn apply(mut c: Client, take o: Owe) -> bool {
             true
         },
         Content(take owed) => {
-            let OweContent(complete: take complete, rows: take rows, ended: take ended, ..) = take owed
+            let OweContent(complete: take complete, rows: take rows, ended: take ended, ..) =
+                take owed
             for sub in complete {
                 drop_cache(mut c, who, sub)
                 list.push(mut c.caches, Cached(who: who, sub: sub, rows: map.new()))
@@ -3542,7 +3826,8 @@ fn first_of(c: Client, who: u64) -> Option[u64] {
 
 // The cache of (who, sub) holds exactly row0 and row1 (keys[1], keys[2]) with these values;
 // None leaves a row out.
-fn holds(c: Client, keys: List[Bytes], who: u64, sub: u32, row0: Option[u8], row1: Option[u8]) -> bool {
+fn holds(c: Client, keys: List[Bytes], who: u64, sub: u32, row0: Option[u8], row1: Option[u8]) ->
+    bool {
     let k = match cached(c, who, sub) {
         Some(k) => k,
         None => return false,
@@ -3576,9 +3861,12 @@ fn step[G: send, H: shareable + inert + send](mut b: Board[G, H], db: store.Db) 
     round(mut b, mut fenced)
 }
 
-fn join_with(to: Sender[PubIn], take ev: Sender[WireEvent], take mark: Option[Receiver[()]], take progress: Option[Receiver[()]]) -> u64 waits {
+fn join_with(to: Sender[PubIn], take ev: Sender[WireEvent], take mark: Option[Receiver[()]],
+    take progress: Option[Receiver[()]]) -> u64 waits {
     let (told, hear): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
-    if let Error(_) = channel.send(to, PubIn(e: Joined(Join(to: take ev, told: take told, mark: take mark, closed: None, identity: None, fence: None, progress: take progress, taken: None, first: None, http_credit: None)))) {
+    if let Error(_) = channel.send(to, PubIn(e: Joined(Join(to: take ev, told: take told,
+        mark: take mark, closed: None, identity: None, fence: None, progress: take progress,
+        taken: None, first: None, http_credit: None)))) {
         return 0u64
     }
     match channel.receive(hear) {
@@ -3630,10 +3918,13 @@ pub fn fixture_owner(pub_in: Sender[PubIn], take caller: Caller) -> FixtureOwner
     let (progressed, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
     let who = join_with(pub_in, take to, None, Some(take progress))
     let (out, from): (Sender[Down], Receiver[Down]) = channel.new(64u64)
-    FixtureOwner(inbox: take inbox, out: take out, from: take from, post: channel.sender(pub_in), who: who, progress: take progressed, caller: take caller)
+    FixtureOwner(inbox: take inbox, out: take out, from: take from, post: channel.sender(pub_in),
+        who: who, progress: take progressed, caller: take caller)
 }
 
-pub fn fixture_subscribe(owner: FixtureOwner, sub: u32, take key: Bytes, take arg: Bytes) -> () waits {
+pub fn fixture_subscribe(owner: FixtureOwner, sub: u32, take key: Bytes, take arg: Bytes) ->
+    () waits {
     let copied: Caller = clone(owner.caller)
-    let _ = channel.send(owner.post, PubIn(e: Subscribed(owner.who, sub, take copied, take key, take arg)))
+    let _ = channel.send(owner.post, PubIn(e: Subscribed(owner.who, sub, take copied, take key,
+        take arg)))
 }

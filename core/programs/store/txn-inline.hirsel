@@ -5,7 +5,8 @@ pub type InlineDraft {
     streams: std.page.InlinePlan
 }
 
-fn inline_rows(tree: pages.PageTree, rows: pages.DataRows, order: format.DataOrder, mut node: std.page.InlinePlan, mut charge_bytes: u64) -> bool {
+fn inline_rows(tree: pages.PageTree, rows: pages.DataRows, order: format.DataOrder,
+    mut node: std.page.InlinePlan, mut charge_bytes: u64) -> bool {
     let collection_map = pages.tree_domain(tree) == CollectionMap
     let count = pages.data_row_count(rows)
     let mut end = 0u64
@@ -40,14 +41,17 @@ fn inline_rows(tree: pages.PageTree, rows: pages.DataRows, order: format.DataOrd
             }
             batch = end > i + 1
         }
-        if !std.page.plan_inline_row(mut node, tree.root, collection, list.slice(row.key, prefix, list.len(row.key)), format.staged_bytes(raw), tree.inline, i, batch, false, mut charge_bytes) {
+        if !std.page.plan_inline_row(mut node, tree.root, collection, list.slice(row.key, prefix,
+            list.len(row.key)), format.staged_bytes(raw), tree.inline, i, batch, false,
+            mut charge_bytes) {
             return false
         }
     }
     true
 }
 
-fn plan_inline_draft[R, A](prepared: Prepared[R, A], base: pages.Roots, mut next: u64) -> Result[Option[InlineDraft], types.Failure] {
+fn plan_inline_draft[R, A](prepared: Prepared[R, A], base: pages.Roots, mut next: u64) -> Result[
+    Option[InlineDraft], types.Failure] {
     if let Some(_) = prepared.roots {
         return Ok(None)
     }
@@ -71,17 +75,20 @@ fn plan_inline_draft[R, A](prepared: Prepared[R, A], base: pages.Roots, mut next
     Ok(Some(InlineDraft(data: take data, streams: take streams)))
 }
 
-pub fn reserve_inline_tree(mut tree: pages.PageTree, mut node: std.page.InlinePlan) -> Result[(), Capacity] {
+pub fn reserve_inline_tree(mut tree: pages.PageTree, mut node: std.page.InlinePlan) -> Result[(),
+    Capacity] {
     std.page.reserve_inline_plan(mut tree.root, mut node)
 }
 
-pub fn install_inline_tree(mut tree: pages.PageTree, mut node: std.page.InlinePlan, rows: pages.DataRows, order: format.DataOrder) {
+pub fn install_inline_tree(mut tree: pages.PageTree, mut node: std.page.InlinePlan,
+    rows: pages.DataRows, order: format.DataOrder) {
     let prefix = if pages.tree_domain(tree) == CollectionMap {
         4u64
     } else {
         0u64
     }
-    std.page.apply_inline_plan(mut tree.root, mut node, scoped fn(slot: u64, visit: scoped fn(Bytes, Bytes)) {
+    std.page.apply_inline_plan(mut tree.root, mut node, scoped fn(slot: u64, visit: scoped fn(Bytes,
+        Bytes)) {
         let row = pager.ordered_row(rows, order, slot)
         let Some(raw) = view row.value else {
             fail("store: planned inline put has a value")

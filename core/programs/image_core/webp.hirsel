@@ -50,7 +50,8 @@ fn webp_frame(input: Bytes, start: u64, end: u64, canvas: ImageInfo) -> Result[b
     let y = 2 * u24le(input, start + 3)
     let w = 1 + u24le(input, start + 6)
     let h = 1 + u24le(input, start + 9)
-    if x >= canvas.width || y >= canvas.height || w > canvas.width - x || h > canvas.height - y || input[start + 15] & 0xfc != 0 {
+    if x >= canvas.width || y >= canvas.height || w > canvas.width - x || h > canvas.height - y ||
+        input[start + 15] & 0xfc != 0 {
         return Error(Malformed)
     }
     let mut at = start + 16
@@ -175,7 +176,8 @@ fn probe_webp(input: Bytes, limits: Limits) -> Result[ImageInfo, Error] {
         }
         at = next
     }
-    if (!image && frames == 0) || (extended && (flags & 8 != 0) != exif) || (flags & 0x20 != 0) != has_icc(header) {
+    if (!image && frames == 0) || (extended && (flags & 8 != 0) != exif) || (flags & 0x20 != 0) !=
+        has_icc(header) {
         return Error(Malformed)
     }
     header.has_alpha = alpha || flags & 0x10 != 0

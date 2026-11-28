@@ -9,11 +9,14 @@ pub scoped type CallView {
     code: View[Bytes]
 }
 
-pub fn encode_call(mut payload: Bytes, record: CallView, settlement: Option[Settlement]) -> Result[(), Capacity] {
-    encode_call_fields(mut payload, record.key, record.args, record.revision, record.code, settlement)
+pub fn encode_call(mut payload: Bytes, record: CallView, settlement: Option[Settlement]) -> Result[
+    (), Capacity] {
+    encode_call_fields(mut payload, record.key, record.args, record.revision, record.code,
+        settlement)
 }
 
-pub fn encode_call_fields(mut payload: Bytes, entry_key: Bytes, args: Bytes, revision: Option[Bytes], signature: Bytes, settlement: Option[Settlement]) -> Result[(), Capacity] {
+pub fn encode_call_fields(mut payload: Bytes, entry_key: Bytes, args: Bytes, revision: Option[
+    Bytes], signature: Bytes, settlement: Option[Settlement]) -> Result[(), Capacity] {
     blob(mut payload, entry_key)?
     blob(mut payload, args)?
     if let Some(raw) = revision {
@@ -43,15 +46,18 @@ pub fn encode_call_fields(mut payload: Bytes, entry_key: Bytes, args: Bytes, rev
     }
 }
 
-pub fn call_section_bytes(key: Bytes, args: Bytes, revision: Option[Bytes], code_raw: Bytes, settlement: Option[Settlement]) -> u64 {
+pub fn call_section_bytes(key: Bytes, args: Bytes, revision: Option[Bytes], code_raw: Bytes,
+    settlement: Option[Settlement]) -> u64 {
     call_fields_size(key, args, revision, code_raw, settlement)
 }
 
-pub fn keyed_record_size(entry: Bytes, args: Bytes, revision: Option[Bytes], code_raw: Bytes, settlement: Option[Settlement]) -> u64 {
+pub fn keyed_record_size(entry: Bytes, args: Bytes, revision: Option[Bytes], code_raw: Bytes,
+    settlement: Option[Settlement]) -> u64 {
     call_fields_size(entry, args, revision, code_raw, settlement)
 }
 
-pub fn call_fields_size(entry_key: Bytes, args: Bytes, revision: Option[Bytes], signature: Bytes, settlement: Option[Settlement]) -> u64 {
+pub fn call_fields_size(entry_key: Bytes, args: Bytes, revision: Option[Bytes], signature: Bytes,
+    settlement: Option[Settlement]) -> u64 {
     let revision_bytes = match revision {
         Some(raw) => list.len(raw),
         None => 0u64
@@ -65,17 +71,21 @@ pub fn call_fields_size(entry_key: Bytes, args: Bytes, revision: Option[Bytes], 
     17 + list.len(entry_key) + list.len(args) + revision_bytes + list.len(signature) + extra
 }
 
-pub fn decode_call(file: String, raw: Bytes, mut at: u64, take stream: Bytes) -> Result[CallSection, types.Failure] {
+pub fn decode_call(file: String, raw: Bytes, mut at: u64, take stream: Bytes) -> Result[CallSection,
+    types.Failure] {
     let (take fields, settlement) = decode_call_fields(file, raw, mut at)?
     let Some(take name) = parse_stream_key(stream) else {
         return Error(disk_fault(file, at, Malformed))
     }
-    let KeyedCallRecordRep(entry: take entry_key, args: take args, revision: take revision, code: take signature) = take fields
-    let record = CallRecordRep(key: take entry_key, args: take args, stream: take name, revision: take revision, code: take signature)
+    let KeyedCallRecordRep(entry: take entry_key, args: take args, revision: take revision,
+        code: take signature) = take fields
+    let record = CallRecordRep(key: take entry_key, args: take args, stream: take name,
+        revision: take revision, code: take signature)
     Ok(CallSection(record: take record, settlement: settlement))
 }
 
-pub fn decode_call_fields(file: String, raw: Bytes, mut at: u64) -> Result[(KeyedCallRecordRep, Option[Settlement]), types.Failure] {
+pub fn decode_call_fields(file: String, raw: Bytes, mut at: u64) -> Result[(KeyedCallRecordRep,
+    Option[Settlement]), types.Failure] {
     let key = disk_blob(file, raw, mut at, 16777280)?
     let args = disk_blob(file, raw, mut at, 16777280)?
     let revision_at = at
@@ -97,7 +107,8 @@ pub fn decode_call_fields(file: String, raw: Bytes, mut at: u64) -> Result[(Keye
         2 => Some(decode_settlement(file, raw, mut at, way)?),
         _ => return Error(disk_fault(file, at - 1, Malformed)),
     }
-    Ok((KeyedCallRecordRep(entry: take key, args: take args, revision: take revision, code: take code), settlement))
+    Ok((KeyedCallRecordRep(entry: take key, args: take args, revision: take revision,
+        code: take code), settlement))
 }
 
 pub type DataOrder = InOrder | ReversePair | SortedSlots(List[u64])

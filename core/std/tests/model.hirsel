@@ -4,7 +4,8 @@ fn bag_laws() -> bool {
     model.bag_add(mut first, 1u64)
     model.bag_add(mut first, 1u64)
     model.bag_add(mut first, 2u64)
-    if !model.bag_remove(mut first, 1u64) || model.bag_count(first, 1u64) != 1 || model.bag_size(first) != 2 {
+    if !model.bag_remove(mut first, 1u64) || model.bag_count(first, 1u64) != 1 || model.bag_size(
+        first) != 2 {
         return false
     }
     let mut second: model.Bag[u64] = model.bag_new()
@@ -74,7 +75,8 @@ fn model_bounds() -> model.Bounds {
 }
 
 fn closed_stats(stats: model.Stats, states: u64, edges: u64, depth: u64, label: String) -> bool {
-    stats.states == states && stats.edges == edges && stats.depth == depth && list.len(stats.witnessed) == 1 && stats.witnessed[0].0 == label && stats.witnessed[0].1 == 1
+    stats.states == states && stats.edges == edges && stats.depth == depth && list.len(
+        stats.witnessed) == 1 && stats.witnessed[0].0 == label && stats.witnessed[0].1 == 1
 }
 
 fn failure_token(f: model.Failure) -> String {
@@ -122,7 +124,8 @@ fn explore_unwitnessed_step() -> bool {
     let Failed(f) = model.explore(m, model_bounds()) else {
         return false
     }
-    model.kind(f) == Unwitnessed(string.from("wrap by reset")) && model.depth(f) == 0 && failure_token(f) == "AQAA"
+    model.kind(f) == Unwitnessed(string.from("wrap by reset")) && model.depth(f) == 0 &&
+        failure_token(f) == "AQAA"
 }
 
 // C2
@@ -131,7 +134,9 @@ fn explore_counter_wrap() -> bool {
     let Failed(f) = model.explore(counter(true), model_bounds()) else {
         return false
     }
-    model.kind(f) == Violated(string.from("never_wrap")) && model.depth(f) == 3 && failure_token(f) == "AQAEAAAAAA==" && failure_report(f) == "model: violated: reproduce: model.replay(m, b, \"AQAEAAAAAA==\"); always never_wrap at depth 3; path: init 0, Inc, Inc, Inc"
+    model.kind(f) == Violated(string.from("never_wrap")) && model.depth(f) == 3 && failure_token(
+        f) == "AQAEAAAAAA==" && failure_report(f) ==
+        "model: violated: reproduce: model.replay(m, b, \"AQAEAAAAAA==\"); always never_wrap at depth 3; path: init 0, Inc, Inc, Inc"
 }
 
 // C3
@@ -184,7 +189,8 @@ fn network(take done: own fn(Network) -> bool) -> model.Model[Network, Message] 
     let mut init: List[Network] = list.new()
     list.push(mut init, Network(sent: 0, delivered: 0, net: model.bag_new()))
     let mut sometimes: List[model.Sometimes[Network]] = list.new()
-    list.push(mut sometimes, model.Sometimes(label: string.from("both"), holds: fn(s: Network) -> bool {
+    list.push(mut sometimes, model.Sometimes(label: string.from("both"), holds: fn(s: Network) ->
+        bool {
         s.delivered == 2
     }))
     model.Model(
@@ -244,7 +250,8 @@ fn ghosts() -> model.Model[(u64, bool), CounterAction] {
     list.push(mut init, (0u64, false))
     list.push(mut init, (0u64, true))
     let mut sometimes: List[model.Sometimes[(u64, bool)]] = list.new()
-    list.push(mut sometimes, model.Sometimes(label: string.from("any"), holds: fn(state: (u64, bool)) -> bool {
+    list.push(mut sometimes, model.Sometimes(label: string.from("any"), holds: fn(state: (u64,
+        bool)) -> bool {
         true
     }))
     model.Model(
@@ -296,7 +303,8 @@ fn explore_initial_pseudo_edge() -> bool {
     let Failed(f) = model.explore(m, model_bounds()) else {
         return false
     }
-    model.kind(f) == Violated(string.from("small")) && model.depth(f) == 0 && failure_token(f) == "AQABAA=="
+    model.kind(f) == Violated(string.from("small")) && model.depth(f) == 0 && failure_token(f) ==
+        "AQABAA=="
 }
 
 // C9
@@ -307,7 +315,8 @@ fn explore_handler_timeout() -> bool {
     let Failed(f) = model.explore(counter(false), b) else {
         return false
     }
-    model.kind(f) == Handler && model.depth(f) == 0 && failure_report(f) == "model: handler: reproduce: model.replay(m, b, \"AQABAA==\"); OutOfTime in actions at depth 0; path: init 0"
+    model.kind(f) == Handler && model.depth(f) == 0 && failure_report(f) ==
+        "model: handler: reproduce: model.replay(m, b, \"AQABAA==\"); OutOfTime in actions at depth 0; path: init 0"
 }
 
 // expect: run replay_wrap() = true
@@ -370,7 +379,9 @@ fn replay_show_handler() -> bool {
     let Reproduced(replayed) = model.replay(counterexample, model_bounds(), tape) else {
         return false
     }
-    model.kind(replayed) == Handler && model.depth(replayed) == 0 && failure_token(replayed) == "AQAEAAAAAA==" && failure_report(replayed) == "model: handler: reproduce: model.replay(m, b, \"AQAEAAAAAA==\"); Fail: show refused in show at depth 0; path: init 0"
+    model.kind(replayed) == Handler && model.depth(replayed) == 0 && failure_token(replayed) ==
+        "AQAEAAAAAA==" && failure_report(replayed) ==
+        "model: handler: reproduce: model.replay(m, b, \"AQAEAAAAAA==\"); Fail: show refused in show at depth 0; path: init 0"
 }
 
 type Pipe: key {
@@ -406,7 +417,8 @@ fn pipe() -> model.Model[Pipe, PipeAction] {
     let mut init: List[Pipe] = list.new()
     list.push(mut init, Pipe(sent: 0, outbox: 0, wire: 0, got: 0))
     let mut sometimes: List[model.Sometimes[Pipe]] = list.new()
-    list.push(mut sometimes, model.Sometimes(label: string.from("both"), holds: fn(s: Pipe) -> bool {
+    list.push(mut sometimes, model.Sometimes(label: string.from("both"), holds: fn(s: Pipe) ->
+        bool {
         s.got == 2
     }))
     model.Model(
@@ -498,18 +510,21 @@ fn impossible_pipe_trace() -> List[model.Seen[PipeAction, u64]] {
 // T2
 // expect: run conforms_impossible_prefix() = true
 fn conforms_impossible_prefix() -> bool {
-    let Diverged(2, 1, NoTransition) = model.conforms(pipe(), model_bounds(), pipe_boundary(), impossible_pipe_trace()) else {
+    let Diverged(2, 1, NoTransition) = model.conforms(pipe(), model_bounds(), pipe_boundary(),
+        impossible_pipe_trace()) else {
         return false
     }
     let run = isolate(fn() {
-        let _ = model.conforms_check(pipe(), model_bounds(), pipe_boundary(), impossible_pipe_trace())
+        let _ = model.conforms_check(pipe(), model_bounds(), pipe_boundary(),
+            impossible_pipe_trace())
     })
     let Error(causes) = result.unwrap(take run) else {
         return false
     }
     for cause in causes {
         if let Fail(message) = cause.kind {
-            return message == "model: conforms: diverged at entry 2 of 3 (recv 3): no transition; 1 compatible state before it"
+            return message ==
+                "model: conforms: diverged at entry 2 of 3 (recv 3): no transition; 1 compatible state before it"
         }
     }
     false
@@ -521,7 +536,8 @@ fn conforms_checks_label() -> bool {
     let mut trace: List[model.Seen[PipeAction, u64]] = list.new()
     observe_pipe(mut trace, SendPipe, 1)
     observe_pipe(mut trace, SendPipe, 1)
-    if let Diverged(1, 2, HintMismatch(Recv)) = model.conforms(pipe(), model_bounds(), pipe_boundary(), trace) {
+    if let Diverged(1, 2, HintMismatch(Recv)) = model.conforms(pipe(), model_bounds(),
+        pipe_boundary(), trace) {
         return true
     }
     false

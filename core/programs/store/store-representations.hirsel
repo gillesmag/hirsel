@@ -345,23 +345,31 @@ fn stream_id_from_rep(take value: format.StreamIdRep) -> StreamId {
 }
 
 fn call_record_to_rep(take value: CallRecord) -> format.CallRecordRep {
-    let CallRecord(key: take key, args: take args, stream: take stream, revision: take revision, code: take code) = take value
-    format.CallRecordRep(key: take key, args: take args, stream: stream_key_to_rep(take stream), revision: take revision, code: take code)
+    let CallRecord(key: take key, args: take args, stream: take stream, revision: take revision,
+        code: take code) = take value
+    format.CallRecordRep(key: take key, args: take args, stream: stream_key_to_rep(take stream),
+        revision: take revision, code: take code)
 }
 
 fn call_record_from_rep(take value: format.CallRecordRep) -> CallRecord {
-    let format.CallRecordRep(key: take key, args: take args, stream: take stream, revision: take revision, code: take code) = take value
-    CallRecord(key: take key, args: take args, stream: stream_key_from_rep(take stream), revision: take revision, code: take code)
+    let format.CallRecordRep(key: take key, args: take args, stream: take stream,
+        revision: take revision, code: take code) = take value
+    CallRecord(key: take key, args: take args, stream: stream_key_from_rep(take stream),
+        revision: take revision, code: take code)
 }
 
 fn keyed_call_record_to_rep(take value: KeyedCallRecord) -> format.KeyedCallRecordRep {
-    let KeyedCallRecord(entry: take entry_key, args: take args, revision: take revision, code: take code) = take value
-    format.KeyedCallRecordRep(entry: take entry_key, args: take args, revision: take revision, code: take code)
+    let KeyedCallRecord(entry: take entry_key, args: take args, revision: take revision,
+        code: take code) = take value
+    format.KeyedCallRecordRep(entry: take entry_key, args: take args, revision: take revision,
+        code: take code)
 }
 
 fn keyed_call_record_from_rep(take value: format.KeyedCallRecordRep) -> KeyedCallRecord {
-    let format.KeyedCallRecordRep(entry: take entry_key, args: take args, revision: take revision, code: take code) = take value
-    KeyedCallRecord(entry: take entry_key, args: take args, revision: take revision, code: take code)
+    let format.KeyedCallRecordRep(entry: take entry_key, args: take args, revision: take revision,
+        code: take code) = take value
+    KeyedCallRecord(entry: take entry_key, args: take args, revision: take revision,
+        code: take code)
 }
 
 fn stop_kind_to_rep(take value: StopKind) -> format.StopKindRep {
@@ -382,14 +390,16 @@ fn stop_kind_from_rep(take value: format.StopKindRep) -> StopKind {
     }
 }
 
-fn optional_host_stream_id_to_rep(take value: Option[HostStreamId]) -> Option[types.HostStreamIdRep] {
+fn optional_host_stream_id_to_rep(take value: Option[HostStreamId]) -> Option[
+    types.HostStreamIdRep] {
     match take value {
         Some(take item) => Some(host_stream_id_to_rep(take item)),
         None => None,
     }
 }
 
-fn optional_host_stream_id_from_rep(take value: Option[types.HostStreamIdRep]) -> Option[HostStreamId] {
+fn optional_host_stream_id_from_rep(take value: Option[types.HostStreamIdRep]) -> Option[
+    HostStreamId] {
     match take value {
         Some(take item) => Some(host_stream_id_from_rep(take item)),
         None => None,
@@ -459,21 +469,28 @@ fn transfer_result[T](take result: Result[T, transfer.DeployFailure]) -> Result[
 }
 
 fn export_stamp_to_rep(take stamp: ExportStamp) -> transfer.ExportStampRep {
-    let ExportStamp(attempt: take attempt, store_hi, store_lo, opened, branch: branch_id, head, next_table, activation, binding: take schema_binding, terminal, end) = take stamp
-    transfer.ExportStampRep(attempt: take attempt, store_hi, store_lo, opened, branch: branch_id, head, next_table, activation, binding: take schema_binding, terminal, end)
+    let ExportStamp(attempt: take attempt, store_hi, store_lo, opened, branch: branch_id, head,
+        next_table, activation, binding: take schema_binding, terminal, end) = take stamp
+    transfer.ExportStampRep(attempt: take attempt, store_hi, store_lo, opened, branch: branch_id,
+        head, next_table, activation, binding: take schema_binding, terminal, end)
 }
 
 fn prepared_target_to_rep(take target: PreparedTarget) -> transfer.PreparedTargetRep {
-    let PreparedTarget(describe: take describe, release: take release, digest: take digest, resident_limit, pack_bytes, checkpoint_bytes, journal_limit, limits) = take target
-    transfer.PreparedTargetRep(describe: take describe, release: take release, digest: take digest, resident_limit, pack_bytes, checkpoint_bytes, journal_limit, limits: match limits {
+    let PreparedTarget(describe: take describe, release: take release, digest: take digest,
+        resident_limit, pack_bytes, checkpoint_bytes, journal_limit, limits) = take target
+    transfer.PreparedTargetRep(describe: take describe, release: take release, digest: take digest,
+        resident_limit, pack_bytes, checkpoint_bytes, journal_limit, limits: match limits {
         Some(value) => Some(limits_to_rep(value)),
         None => None,
     })
 }
 
 fn prepared_target_from_rep(take target: transfer.PreparedTargetRep) -> PreparedTarget {
-    let transfer.PreparedTargetRep(describe: take describe, release: take release, digest: take digest, resident_limit, pack_bytes, checkpoint_bytes, journal_limit, limits) = take target
-    PreparedTarget(describe: take describe, release: take release, digest: take digest, resident_limit, pack_bytes, checkpoint_bytes, journal_limit, limits: match limits {
+    let transfer.PreparedTargetRep(describe: take describe, release: take release,
+        digest: take digest, resident_limit, pack_bytes, checkpoint_bytes, journal_limit, limits) =
+        take target
+    PreparedTarget(describe: take describe, release: take release, digest: take digest,
+        resident_limit, pack_bytes, checkpoint_bytes, journal_limit, limits: match limits {
         Some(value) => Some(limits_from_rep(value)),
         None => None,
     })

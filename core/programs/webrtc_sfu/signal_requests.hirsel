@@ -9,7 +9,8 @@ fn request_of(s: Signal) -> Request {
     }
 }
 
-fn signal[M](mut a: Adapter[M], p: u32, take s: Signal, mut out: List[runner.room_client.RoomOut[M]]) {
+fn signal[M](mut a: Adapter[M], p: u32, take s: Signal, mut out: List[runner.room_client.RoomOut[
+    M]]) {
     let req = request_of(s)
     let Some(i) = seat_at(a, p) else {
         to_peer(a, p, Refused(code(NoParticipant), req), mut out)
@@ -19,7 +20,8 @@ fn signal[M](mut a: Adapter[M], p: u32, take s: Signal, mut out: List[runner.roo
     match take s {
         Offer(version, take sdp_text) => {
             if a.seats[i].stage != Waiting {
-                if version != a.seats[i].version || list.len(sdp_text) > OFFER_MAX || std.sha256.hash(sdp_text) != a.seats[i].offer_digest {
+                if version != a.seats[i].version || list.len(sdp_text) > OFFER_MAX ||
+                    std.sha256.hash(sdp_text) != a.seats[i].offer_digest {
                     to_peer(a, p, Refused(code(Exists), req), mut out)
                 } else if a.seats[i].stage == Live {
                     to_peer(a, p, Answer(version, copied(a.seats[i].initial_answer)), mut out)
@@ -52,7 +54,9 @@ fn signal[M](mut a: Adapter[M], p: u32, take s: Signal, mut out: List[runner.roo
                 Some((u, w)) => (copied(u), copied(w)),
                 None => (list.new(), list.new()),
             }
-            list.push(mut a.builds, Build(who: peer.Participant(gen: g, room: a.room), home: home, peer: p, version: version, offer: take sdp_text, publish: publish, ice_ufrag: take ufrag, ice_pwd: take pwd))
+            list.push(mut a.builds, Build(who: peer.Participant(gen: g, room: a.room), home: home,
+                peer: p, version: version, offer: take sdp_text, publish: publish,
+                ice_ufrag: take ufrag, ice_pwd: take pwd))
         },
         // ICE-Lite (RTC-3): the server learns the browser's path from its checks, so a
         // remote candidate changes nothing.
@@ -90,14 +94,17 @@ fn signal[M](mut a: Adapter[M], p: u32, take s: Signal, mut out: List[runner.roo
                 }
             }
             let Some((k, mid)) = section else {
-                to_peer(a, p, Refused(code(Limit(int.narrow(list.len(a.seats[i].sends)))), req), mut out)
+                to_peer(a, p, Refused(code(Limit(int.narrow(list.len(a.seats[i].sends)))), req),
+                    mut out)
                 return
             }
             list.push(mut a.seats[i].subs, (id, k))
-            list.push(mut a.jobs, Job(change: Subscribe(room: a.room, who: g, p: PublicationId(id), section: k, target: target), after: Subscribing(g, id, k, mid)))
+            list.push(mut a.jobs, Job(change: Subscribe(room: a.room, who: g, p: PublicationId(id),
+                section: k, target: target), after: Subscribing(g, id, k, mid)))
         },
         Target(id, target) => {
-            list.push(mut a.jobs, Job(change: Retarget(room: a.room, who: g, p: PublicationId(id), target: target), after: Changed(g, id)))
+            list.push(mut a.jobs, Job(change: Retarget(room: a.room, who: g, p: PublicationId(id),
+                target: target), after: Changed(g, id)))
         },
         // A publication the peer no longer holds, because it was never subscribed or
         // its owner departed, is already unsubscribed.
@@ -111,7 +118,8 @@ fn signal[M](mut a: Adapter[M], p: u32, take s: Signal, mut out: List[runner.roo
             if !held {
                 return
             }
-            list.push(mut a.jobs, Job(change: Unsubscribe(room: a.room, who: g, p: PublicationId(id)), after: Unsubscribed(g, id)))
+            list.push(mut a.jobs, Job(change: Unsubscribe(room: a.room, who: g, p: PublicationId(
+                id)), after: Unsubscribed(g, id)))
         },
         // The answer to the server's re-offer goes to the session's home unit, which
         // installs it or, refused, closes the session (`Shut`).

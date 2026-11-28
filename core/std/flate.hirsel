@@ -4,7 +4,8 @@
 // so a push caller can discard all consumed bytes between calls.
 pub type Format: key = Raw | Zlib | Gzip
 
-pub type FlateError: key = Truncated | Corrupt(u64) | Header | Checksum | TooLarge | TrailingData(u64)
+pub type FlateError: key = Truncated | Corrupt(u64) | Header | Checksum | TooLarge | TrailingData(
+    u64)
 
 pub type Error = Data(FlateError)
 
@@ -14,7 +15,10 @@ pub type Step {
     ended: bool
 }
 
-type Phase: send = Start | GzipHeader(u64, u8) | ExtraLength(u8) | ExtraHigh(u8, u64) | Extra(u8, u64) | Text(u8, u8) | HeaderCheck | Block | StoredHeader | Stored(u64) | DynamicHeader | CodeLengths(u64, u64, u64, u64) | Lengths(u64, u64, u64) | Fixed | Dynamic | Trailer | GzipSize | End
+type Phase: send = Start | GzipHeader(u64, u8) | ExtraLength(u8) | ExtraHigh(u8, u64) | Extra(u8,
+    u64) | Text(u8, u8) | HeaderCheck | Block | StoredHeader | Stored(u64) | DynamicHeader
+    | CodeLengths(u64, u64, u64, u64) | Lengths(u64, u64, u64) | Fixed | Dynamic | Trailer
+    | GzipSize | End
 
 type Stop = Continue | Input | Output | Done
 
@@ -67,7 +71,9 @@ pub fn decoder(format: Format) -> Decoder {
     list.fill(mut window, WINDOW, 0)
     let mut tables: List[u16] = list.with_capacity(TABLE_SIZE)
     list.fill(mut tables, TABLE_SIZE, 0)
-    Decoder(format: format, phase: Start(), fault: None(), bits: Bits(data: 0, count: 0, used: 0, at: 0, offset: 0), window: take window, tables: take tables, size: 0, max_distance: WINDOW, last: false, pending: 0, distance: 0, header_crc: 0, crc: 0, adler_a: 1, adler_b: 0)
+    Decoder(format: format, phase: Start(), fault: None(), bits: Bits(data: 0, count: 0, used: 0,
+        at: 0, offset: 0), window: take window, tables: take tables, size: 0, max_distance: WINDOW,
+        last: false, pending: 0, distance: 0, header_crc: 0, crc: 0, adler_a: 1, adler_b: 0)
 }
 
 fn read_bits(mut b: Bits, input: Bytes, n: u64) -> Result[u64, FlateError] {
@@ -218,7 +224,8 @@ fn length_base(code: u64) -> (u64, u64) {
     }
 }
 
-fn advance_symbols(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes, fixed: bool) -> Result[Stop, FlateError] {
+fn advance_symbols(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes, fixed: bool) -> Result[
+    Stop, FlateError] {
     while d.pending > 0 {
         if list.len(out) == limit {
             return Ok(Output())
@@ -288,7 +295,8 @@ fn advance(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[S
                 Zlib() => {
                     let method = read_bits(mut d.bits, input, 8)?
                     let flags = read_bits(mut d.bits, input, 8)?
-                    if method & 15 != 8 || method >> 4 > 7 || (method * 256 + flags) % 31 != 0 || flags & 32 != 0 {
+                    if method & 15 != 8 || method >> 4 > 7 || (method * 256 + flags) % 31 != 0 ||
+                        flags & 32 != 0 {
                         return Error(Header())
                     }
                     d.max_distance = 256u64 << (method >> 4)
@@ -303,7 +311,8 @@ fn advance(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[S
         GzipHeader(at, flags) => {
             let first = d.bits.at
             let byte: u8 = int.narrow(read_bits(mut d.bits, input, 8)?)
-            if (at == 0 && byte != 31) || (at == 1 && byte != 139) || (at == 2 && byte != 8) || (at == 3 && byte & 224 != 0) {
+            if (at == 0 && byte != 31) || (at == 1 && byte != 139) || (at == 2 && byte != 8) ||
+                (at == 3 && byte & 224 != 0) {
                 return Error(Header())
             }
             d.header_crc = crc32.update(d.header_crc, input, first, d.bits.at)
@@ -422,7 +431,8 @@ fn advance(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[S
                 d.tables[i] = value
             }
             if end == nlit + ndist {
-                if d.tables[256] == 0 || !build_codes(mut d.tables, LITERAL_TABLE, 0, nlit) || !build_codes(mut d.tables, DISTANCE_TABLE, nlit, ndist) {
+                if d.tables[256] == 0 || !build_codes(mut d.tables, LITERAL_TABLE, 0, nlit) ||
+                    !build_codes(mut d.tables, DISTANCE_TABLE, nlit, ndist) {
                     return Error(Corrupt(unit_offset(d.bits)))
                 }
                 d.phase = Dynamic()
@@ -482,7 +492,8 @@ fn advance(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[S
                 Raw() => (),
                 Zlib() => {
                     let wire = read_bits(mut d.bits, input, 32)?
-                    let expected = (d.adler_a & 255) << 24 | (d.adler_a >> 8) << 16 | (d.adler_b & 255) << 8 | (d.adler_b >> 8)
+                    let expected = (d.adler_a & 255) << 24 | (d.adler_a >> 8) << 16 | (d.adler_b &
+                        255) << 8 | (d.adler_b >> 8)
                     let expected64: u64 = int.widen(expected)
                     if wire != expected64 {
                         return Error(Checksum())
@@ -575,13 +586,15 @@ fn run(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[Stop,
 
 /// Append decoded bytes into the spare capacity of out. Reports the end of
 /// one stream, leaving any following bytes unconsumed. Alloc: none.
-pub fn decode_step(mut d: Decoder, input: Bytes, lo: u64, hi: u64, mut out: Bytes) -> Result[Step, FlateError] {
+pub fn decode_step(mut d: Decoder, input: Bytes, lo: u64, hi: u64, mut out: Bytes) -> Result[Step,
+    FlateError] {
     decode_step_bounded(mut d, input, lo, hi, mut out, 0xffffffffffffffff)
 }
 
 /// Append at most max bytes. TooLarge means the stream needs another output
 /// byte at that bound, even if the caller's physical capacity is also full.
-pub fn decode_step_bounded(mut d: Decoder, input: Bytes, lo: u64, hi: u64, mut out: Bytes, max: u64) -> Result[Step, FlateError] {
+pub fn decode_step_bounded(mut d: Decoder, input: Bytes, lo: u64, hi: u64, mut out: Bytes,
+    max: u64) -> Result[Step, FlateError] {
     if let Some(error) = d.fault {
         return Error(error)
     }
@@ -692,7 +705,9 @@ pub fn encoder(format: Format, level: u8) -> Encoder {
     }
     let block: Bytes = list.with_capacity(BLOCK_BYTES)
     let pending: Bytes = list.with_capacity(STAGED_BYTES)
-    let mut e = Encoder(format: format, level: level, block: take block, pending: take pending, scanned: 0, heads: take heads, links: take links, word: 0, bits: 0, crc: 0, adler_a: 1, adler_b: 0, size: 0, final_written: false)
+    let mut e = Encoder(format: format, level: level, block: take block, pending: take pending,
+        scanned: 0, heads: take heads, links: take links, word: 0, bits: 0, crc: 0, adler_a: 1,
+        adler_b: 0, size: 0, final_written: false)
     match format {
         Raw() => (),
         Zlib() => {
@@ -951,7 +966,8 @@ pub fn encode_step(mut e: Encoder, input: Bytes, lo: u64, hi: u64, mut out: Byte
             }
         }
     }
-    Step(consumed: at, produced: list.len(out) - start, ended: e.final_written && list.len(e.pending) == 0)
+    Step(consumed: at, produced: list.len(out) - start, ended: e.final_written && list.len(
+        e.pending) == 0)
 }
 
 /// Flush the final block and framing trailer. Call until ended is true.

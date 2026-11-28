@@ -28,7 +28,8 @@ fn moved_offset(pos: u64, movement: Relocation, media: List[FileRange]) -> Resul
     Ok(changed)
 }
 
-fn copy_chunk_table(mut out: Bytes, input: Bytes, start: u64, b: BoxHeader, movement: Relocation, media: List[FileRange]) -> Result[(), VodError] {
+fn copy_chunk_table(mut out: Bytes, input: Bytes, start: u64, b: BoxHeader, movement: Relocation,
+    media: List[FileRange]) -> Result[(), VodError] {
     let source_width = if b.kind == 0x7374636f {
         4u64
     } else {
@@ -89,7 +90,8 @@ fn check_metadata_locations(input: Bytes, meta: BoxHeader) -> Result[(), VodErro
 
 // Only these ISO BMFF branches contain the chunk indices that move. Movie
 // user data is kept byte-for-byte after excluding item-location metadata.
-fn rewrite_movie(mut out: Bytes, input: Bytes, begin: u64, parent: BoxHeader, depth: u8, movement: Relocation, media: List[FileRange]) -> Result[(), VodError] {
+fn rewrite_movie(mut out: Bytes, input: Bytes, begin: u64, parent: BoxHeader, depth: u8,
+    movement: Relocation, media: List[FileRange]) -> Result[(), VodError] {
     let output_start = list.len(out)
     list.append(mut out, list.slice(input, begin, parent.body))
     let mut at = parent.body
@@ -125,7 +127,8 @@ fn rewrite_movie(mut out: Bytes, input: Bytes, begin: u64, parent: BoxHeader, de
 fn relocation(vod: Vod, insert_at: u64, metadata_limit: u64) -> Result[Relocation, VodError] {
     let original = vod.layout.moov
     let size = original.end - original.start
-    let mut hint = Relocation(insert_at: insert_at, original: original, new_size: size, promote: false)
+    let mut hint = Relocation(insert_at: insert_at, original: original, new_size: size,
+        promote: false)
     let mut extra = 0u64
     for i in 0u64 .. list.len(vod.tracks) {
         let t = vod.tracks[i].tables
@@ -162,7 +165,8 @@ pub fn faststart(vod: Vod, metadata_limit: u64) -> Result[FastStart, VodError] {
     }
     let original = vod.layout.moov
     if original.start < at {
-        return Ok(FastStart(prefix: FileRange(start: 0, end: end), metadata: list.new(), middle: empty, suffix: empty))
+        return Ok(FastStart(prefix: FileRange(start: 0, end: end), metadata: list.new(),
+            middle: empty, suffix: empty))
     }
     if vod.layout.has_relative_index {
         return Error(UnsupportedVod)
@@ -172,7 +176,9 @@ pub fn faststart(vod: Vod, metadata_limit: u64) -> Result[FastStart, VodError] {
     let made: Result[Result[FastStart, VodError], Capacity] = bound bytes metadata_limit {
         let mut metadata: Bytes = list.with_capacity(movement.new_size)
         rewrite_movie(mut metadata, vod.metadata, 0, moov, 0, movement, vod.media)?
-        Ok(FastStart(prefix: FileRange(start: 0, end: at), metadata: take metadata, middle: FileRange(start: at, end: original.start), suffix: FileRange(start: original.end, end: end)))
+        Ok(FastStart(prefix: FileRange(start: 0, end: at), metadata: take metadata,
+            middle: FileRange(start: at, end: original.start), suffix: FileRange(
+            start: original.end, end: end)))
     }
     match take made {
         Ok(take answer) => take answer,

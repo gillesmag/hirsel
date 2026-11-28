@@ -24,11 +24,13 @@ fn nack_packing() {
     }
     arrive(mut l, 196525)
     let mut pairs: List[(u16, u16)] = list.with_capacity(16)
-    if loss.due(mut l, 0, None, 16, mut pairs) != Done(Some(100 * MS)) || list.len(pairs) != 1 || pairs[0] != (65436u16, 0x8009u16) {
+    if loss.due(mut l, 0, None, 16, mut pairs) != Done(Some(100 * MS)) || list.len(pairs) != 1 ||
+        pairs[0] != (65436u16, 0x8009u16) {
         fail("NACK packing")
     }
     list.clear(mut pairs)
-    if loss.due(mut l, 99 * MS, None, 16, mut pairs) != Done(Some(100 * MS)) || list.len(pairs) != 0 {
+    if loss.due(mut l, 99 * MS, None, 16, mut pairs) != Done(Some(100 * MS)) || list.len(pairs) !=
+        0 {
         fail("NACK asked again inside retry_ns")
     }
     // Window 4 from 0, then 2, 5 and 6: the window is [2, 5], so only 3 and 4
@@ -37,7 +39,8 @@ fn nack_packing() {
     arrive(mut ring, 2)
     arrive(mut ring, 5)
     arrive(mut ring, 6)
-    if loss.due(mut ring, 0, None, 16, mut pairs) != Done(Some(100 * MS)) || list.len(pairs) != 1 || pairs[0] != (3u16, 1u16) {
+    if loss.due(mut ring, 0, None, 16, mut pairs) != Done(Some(100 * MS)) || list.len(pairs) != 1 ||
+        pairs[0] != (3u16, 1u16) {
         fail("NACK window ring")
     }
     // 12 after 6 leaves 5 missing, more than the window holds.
@@ -75,7 +78,8 @@ fn nack_packing() {
         k += 1
     }
     list.clear(mut pairs)
-    if loss.due(mut wide, 0, None, 16, mut pairs) != Done(Some(100 * MS)) || list.len(pairs) != 2 || pairs[0] != (273u16, 0u16) || pairs[1] != (290u16, 0u16) {
+    if loss.due(mut wide, 0, None, 16, mut pairs) != Done(Some(100 * MS)) || list.len(pairs) != 2 ||
+        pairs[0] != (273u16, 0u16) || pairs[1] != (290u16, 0u16) {
         fail("NACK pairs left over")
     }
     let Error(_) = loss.losses(nack_config(0), 0, 0) else {
@@ -87,11 +91,13 @@ fn nack_packing() {
 /// oracle: RFC 3550 section 6.4.1's worked example: 0xB7108000 - 0xB7052000 - 0x00054000 = 0x62000 = 401408 / 65536 = 6.125 s.
 @test
 fn rtt_example() -> Result[(), ()] {
-    let b = rtcp.Block(ssrc: 1, fraction: 0, lost: 0, highest: 0, jitter: 0, lsr: 0xb7052000, dlsr: 0x54000)
+    let b = rtcp.Block(ssrc: 1, fraction: 0, lost: 0, highest: 0, jitter: 0, lsr: 0xb7052000,
+        dlsr: 0x54000)
     if stats.rtt(b, 0x1234b71080005678) != Some(6125000000u64) {
         fail("RFC 3550 round trip")
     }
-    let wrap = rtcp.Block(ssrc: 1, fraction: 0, lost: 0, highest: 0, jitter: 0, lsr: 0xffff0000, dlsr: 0x8000)
+    let wrap = rtcp.Block(ssrc: 1, fraction: 0, lost: 0, highest: 0, jitter: 0, lsr: 0xffff0000,
+        dlsr: 0x8000)
     if stats.rtt(wrap, 0xabcd00010000ffff) != Some(1500000000u64) {
         fail("round trip across the compact wrap")
     }
@@ -99,7 +105,8 @@ fn rtt_example() -> Result[(), ()] {
     if stats.rtt(none, 0x1234b71080005678) != None {
         fail("round trip without an SR")
     }
-    let negative = rtcp.Block(ssrc: 1, fraction: 0, lost: 0, highest: 0, jitter: 0, lsr: 0xb7108000, dlsr: 1)
+    let negative = rtcp.Block(ssrc: 1, fraction: 0, lost: 0, highest: 0, jitter: 0, lsr: 0xb7108000,
+        dlsr: 1)
     if stats.rtt(negative, 0x1234b71080005678) != None {
         fail("negative round trip")
     }
@@ -122,12 +129,14 @@ fn reception_report() -> Result[(), ()] {
         i += 1
     }
     let first = stats.report(mut r, 0x1234, 300 * MS)
-    if first != rtcp.Block(ssrc: 0x1234, fraction: 51, lost: 2, highest: 65539, jitter: 2, lsr: 0, dlsr: 0) {
+    if first != rtcp.Block(ssrc: 0x1234, fraction: 51, lost: 2, highest: 65539, jitter: 2, lsr: 0,
+        dlsr: 0) {
         fail("first report")
     }
     // An SR whose middle 32 NTP bits are the RFC example's LSR, 5.25 s
     // (0x54000 / 65536) before the next report.
-    stats.on_sr(mut r, rtcp.SenderInfo(ssrc: 9, ntp: 0xdeadb7052000beef, rtp: 0, packets: 0, octets: 0), 300 * MS)
+    stats.on_sr(mut r, rtcp.SenderInfo(ssrc: 9, ntp: 0xdeadb7052000beef, rtp: 0, packets: 0,
+        octets: 0), 300 * MS)
     i = 10
     while i <= 19 {
         let ts: i64 = int.narrow(3000 * i)
@@ -142,10 +151,12 @@ fn reception_report() -> Result[(), ()] {
         i += 1
     }
     let second = stats.report(mut r, 0x1234, 5550 * MS)
-    if second.fraction != 0 || second.lost != 1 || second.highest != 0x1000d || second.lsr != 0xb7052000 || second.dlsr != 0x54000 {
+    if second.fraction != 0 || second.lost != 1 || second.highest != 0x1000d || second.lsr !=
+        0xb7052000 || second.dlsr != 0x54000 {
         fail("second report")
     }
-    if stats.on_packet(mut r, 70549, 0, 6000 * MS) != Held || stats.on_packet(mut r, 70550, 3000, 6000 * MS) != Restarted {
+    if stats.on_packet(mut r, 70549, 0, 6000 * MS) != Held || stats.on_packet(mut r, 70550, 3000,
+        6000 * MS) != Restarted {
         fail("restart")
     }
     let third = stats.report(mut r, 0x1234, 6000 * MS)
@@ -160,14 +171,16 @@ fn reception_report() -> Result[(), ()] {
 @test
 fn keyframe_coalesce() -> Result[(), ()] {
     let mut k = loss.keyframes(true, 200 * MS)
-    if loss.want(mut k, Switch, 0) != Some(Fir(0)) || loss.want(mut k, Switch, 10 * MS) != None || loss.want(mut k, Switch, 50 * MS) != None {
+    if loss.want(mut k, Switch, 0) != Some(Fir(0)) || loss.want(mut k, Switch, 10 * MS) != None ||
+        loss.want(mut k, Switch, 50 * MS) != None {
         fail("burst inside the interval")
     }
     if loss.want(mut k, Switch, 210 * MS) != Some(Fir(1)) {
         fail("FIR repeat")
     }
     loss.set_interval(mut k, 100 * MS)
-    if loss.want(mut k, Switch, 300 * MS) != None || loss.want(mut k, Switch, 310 * MS) != Some(Fir(2)) {
+    if loss.want(mut k, Switch, 300 * MS) != None || loss.want(mut k, Switch, 310 * MS) != Some(Fir(
+        2)) {
         fail("repeat after set_interval")
     }
     loss.keyframe_seen(mut k)

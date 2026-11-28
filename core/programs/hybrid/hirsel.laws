@@ -1,2 +1,2 @@
 hirsel.laws 1
-hirsel.ai/hybrid@1/tests/hand_fusions src=bbc0b329fcc13789 sig=c60b5c3241708a46 run=c2c0c6612d4cbb79 bug=d541660c079c3ead oracle=05aea8ea23cad311 rows=pending
+hirsel.ai/hybrid@1/tests/hand_fusions src=d2eec306fbd45a62 sig=c60b5c3241708a46 run=c2c0c6612d4cbb79 bug=d541660c079c3ead oracle=05aea8ea23cad311 rows=pending

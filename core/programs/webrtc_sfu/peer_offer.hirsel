@@ -32,7 +32,8 @@ pub fn ssrc_stale(p: PeerSession, track: u16) -> bool {
             return stale_in(sent.sections[si].ssrcs, p.tracks[i].ssrc)
         }
     }
-    si < list.len(p.agreed.sections) && stale_in(p.agreed.sections[si].local.ssrcs, p.tracks[i].ssrc)
+    si < list.len(p.agreed.sections) && stale_in(p.agreed.sections[si].local.ssrcs,
+        p.tracks[i].ssrc)
 }
 
 fn stale_in(announced: List[u32], ssrc: u32) -> bool {
@@ -60,7 +61,8 @@ fn opus_fmtp_differs(s: sdp.Section, fmtp: Bytes) -> bool {
 /// (RTC-2) and source Opus fmtp. It returns the next origin version. The offer stays in
 /// flight until `answer_reoffer` takes its answer. While one is in flight no other is
 /// made: the answer is `None`, and `reoffer_due` holds until that answer is taken.
-pub fn reoffer(mut p: PeerSession, policy: sdp.Policy, mut text: Bytes) -> Result[Option[u64], PeerError] {
+pub fn reoffer(mut p: PeerSession, policy: sdp.Policy, mut text: Bytes) -> Result[Option[u64],
+    PeerError] {
     if p.closed {
         return Error(Closed)
     }

@@ -3,7 +3,8 @@ fn jpeg_sof(marker: u8) -> bool {
 }
 
 fn jpeg_header_marker(marker: u8) -> bool {
-    (marker >= 0xc0 && marker <= 0xc2) || marker == 0xc4 || marker == 0xcc || marker == 0xda || marker == 0xdb || marker == 0xdd || (marker >= 0xe0 && marker <= 0xef) || marker == 0xfe
+    (marker >= 0xc0 && marker <= 0xc2) || marker == 0xc4 || marker == 0xcc || marker == 0xda ||
+        marker == 0xdb || marker == 0xdd || (marker >= 0xe0 && marker <= 0xef) || marker == 0xfe
 }
 
 fn jpeg_cutoff(end: u64, size: u64) -> Error {
@@ -61,7 +62,8 @@ fn probe_jpeg(input: Bytes, limits: Limits) -> Result[ImageInfo, Error] {
                 return Error(Malformed)
             }
             if icc_seen > 1 {
-                header.icc_profile = Some(IccProfile(start: icc_first, end: icc_end, storage: JpegSegments))
+                header.icc_profile = Some(IccProfile(start: icc_first, end: icc_end,
+                    storage: JpegSegments))
                 header.color_space = EmbeddedIcc
             }
             return Ok(header)
@@ -125,7 +127,8 @@ fn probe_jpeg(input: Bytes, limits: Limits) -> Result[ImageInfo, Error] {
             let part = input[body + 12]
             let count = input[body + 13]
             let index: u64 = int.widen(part)
-            if part == 0 || part > count || icc_parts[index] || (icc_count != 0 && icc_count != count) {
+            if part == 0 || part > count || icc_parts[index] || (icc_count != 0 && icc_count !=
+                count) {
                 return Error(Malformed)
             }
             icc_parts[index] = true

@@ -66,7 +66,8 @@ pub fn new(config: Config) -> Network {
     if config.queue_bytes == 0 || config.fragment_bytes == 0 {
         fail("sim.net needs positive pipe and fragment sizes")
     }
-    Network(config: config, partitions: list.new(), source_ip: None, dns: map.new(), tls_outcomes: map.new(), local: list.new())
+    Network(config: config, partitions: list.new(), source_ip: None, dns: map.new(),
+        tls_outcomes: map.new(), local: list.new())
 }
 
 /// Stalls both directions between these addresses.
@@ -160,7 +161,8 @@ fn covers(a: Ip, b: Ip) -> bool {
 // Whether bytes sent from `from` to `to` are interrupted at `now`.
 fn disrupted(n: Network, from: Ip, to: Ip, now: u64) -> Option[Partition] {
     for link in n.partitions {
-        if now >= link.starts && ((same(link.from, from) && same(link.to, to)) || (link.both && same(link.to, from) && same(link.from, to))) {
+        if now >= link.starts && ((same(link.from, from) && same(link.to, to)) || (link.both &&
+            same(link.to, from) && same(link.from, to))) {
             return Some(link.action)
         }
     }
@@ -224,15 +226,18 @@ fn listen(mut state: State, wanted: Addr, backlog: u16, mut s: Served[NetOp], ta
     if answer(mut s, take c, Listener(id, addr)) {
         state.next_id += 1
         state.ephemeral = ephemeral
-        map.insert(mut state.listeners, id, Listening(addr: addr, backlog: limit, queued: take queue))
+        map.insert(mut state.listeners, id, Listening(addr: addr, backlog: limit,
+            queued: take queue))
     }
 }
 
 fn pipe(peer: u64, addr: Addr, room: u64) -> Pipe {
-    Pipe(info: Endpoint(peer: peer, addr: addr, read_closed: false, write_closed: false, reset: false), outgoing: list.with_capacity(room))
+    Pipe(info: Endpoint(peer: peer, addr: addr, read_closed: false, write_closed: false,
+        reset: false), outgoing: list.with_capacity(room))
 }
 
-fn connect(n: Network, mut state: State, addr: Addr, public: bool, now: u64, mut s: Served[NetOp], take c: Call[NetOp]) -> Option[Call[NetOp]] {
+fn connect(n: Network, mut state: State, addr: Addr, public: bool, now: u64, mut s: Served[NetOp],
+    take c: Call[NetOp]) -> Option[Call[NetOp]] {
     if public {
         for own in n.local {
             if same(own, addr.ip) {
@@ -283,7 +288,8 @@ fn endpoint(state: State, id: u64) -> Option[Endpoint] {
     }
 }
 
-fn accept(mut state: State, id: u64, mut s: Served[NetOp], take c: Call[NetOp]) -> Option[Call[NetOp]] {
+fn accept(mut state: State, id: u64, mut s: Served[NetOp], take c: Call[NetOp]) -> Option[Call[
+    NetOp]] {
     let head: Option[u64] = match map.get(state.listeners, id) {
         Some(l) => match list.get(l.queued, 0) {
             Some(peer) => Some(peer),
@@ -343,13 +349,15 @@ fn release(mut state: State, id: u64, part: Part) {
     }
 }
 
-fn receive(n: Network, mut state: State, mut plan: sim.world.Plan, id: u64, room: u64, now: u64, mut s: Served[NetOp], take call: Call[NetOp]) -> Option[Call[NetOp]] {
+fn receive(n: Network, mut state: State, mut plan: sim.world.Plan, id: u64, room: u64, now: u64,
+    mut s: Served[NetOp], take call: Call[NetOp]) -> Option[Call[NetOp]] {
     let mut c = take call
     let Some(local) = endpoint(state, id) else {
         return reject(mut s, take c, Reset)
     }
     let limit: u64 = match map.get(state.pipes, local.peer) {
-        Some(source) => order.min(n.config.fragment_bytes, order.min(room, list.len(source.outgoing))),
+        Some(source) => order.min(n.config.fragment_bytes, order.min(room, list.len(
+            source.outgoing))),
         None => return reject(mut s, take c, Reset)
     }
     let remote = option.unwrap(endpoint(state, local.peer))
@@ -383,7 +391,8 @@ fn receive(n: Network, mut state: State, mut plan: sim.world.Plan, id: u64, room
 
 /// NET-1 readiness: answered once the half's next receive would not wait, as
 /// `receive` decides, and parked like a receive otherwise.
-fn ready(n: Network, state: State, id: u64, now: u64, mut s: Served[NetOp], take call: Call[NetOp]) -> Option[Call[NetOp]] {
+fn ready(n: Network, state: State, id: u64, now: u64, mut s: Served[NetOp], take call: Call[
+    NetOp]) -> Option[Call[NetOp]] {
     let c = take call
     let Some(local) = endpoint(state, id) else {
         return reject(mut s, take c, Reset)
@@ -408,7 +417,9 @@ fn ready(n: Network, state: State, id: u64, now: u64, mut s: Served[NetOp], take
     None
 }
 
-fn transmit(n: Network, mut state: State, mut plan: sim.world.Plan, clock: Clock, id: u64, prefix: u64, tail: u64, mut s: Served[NetOp], take c: Call[NetOp]) -> Option[Call[NetOp]] waits {
+fn transmit(n: Network, mut state: State, mut plan: sim.world.Plan, clock: Clock, id: u64,
+    prefix: u64, tail: u64, mut s: Served[NetOp], take c: Call[NetOp]) -> Option[Call[
+    NetOp]] waits {
     let (local, queued): (Endpoint, u64) = match map.get(state.pipes, id) {
         Some(p) => (p.info, list.len(p.outgoing)),
         None => return reject(mut s, take c, Reset)
@@ -488,7 +499,8 @@ fn record_ip(mut out: Bytes, a: Ip) {
 }
 
 // `counted` is false for `answer_name`, which keeps no per-name count.
-fn resolve(n: Network, mut resolves: Map[String, u64], counted: bool, len: u64, room: u64, mut s: Served[NetOp], take call: Call[NetOp]) {
+fn resolve(n: Network, mut resolves: Map[String, u64], counted: bool, len: u64, room: u64,
+    mut s: Served[NetOp], take call: Call[NetOp]) {
     let mut c = take call
     let Some(take name) = payload_name(c, 0, len) else {
         let _ = reject(mut s, take c, Denied)
@@ -565,7 +577,8 @@ pub fn answer_name(n: Network, mut served: Served[NetOp], take call: Call[NetOp]
     }
 }
 
-fn send_secret(n: Network, mut state: State, id: u64, now: u64, mut s: Served[NetOp], take c: Call[NetOp]) -> Option[Call[NetOp]] {
+fn send_secret(n: Network, mut state: State, id: u64, now: u64, mut s: Served[NetOp], take c: Call[
+    NetOp]) -> Option[Call[NetOp]] {
     let Some(local) = endpoint(state, id) else {
         return reject(mut s, take c, Reset)
     }
@@ -586,9 +599,11 @@ fn send_secret(n: Network, mut state: State, id: u64, now: u64, mut s: Served[Ne
     None
 }
 
-fn attempt(n: Network, mut state: State, mut plan: sim.world.Plan, clock: Clock, mut port: Served[NetOp], take c: Call[NetOp]) -> Option[Call[NetOp]] waits {
+fn attempt(n: Network, mut state: State, mut plan: sim.world.Plan, clock: Clock, mut port: Served[
+    NetOp], take c: Call[NetOp]) -> Option[Call[NetOp]] waits {
     match provide.net_op(c) {
-        Connect(addr: addr, public: public) => connect(n, mut state, addr, public, host.mono_ns(clock), mut port, take c),
+        Connect(addr: addr, public: public) => connect(n, mut state, addr, public, host.mono_ns(
+            clock), mut port, take c),
         Listen(addr: addr, backlog: backlog) => {
             listen(mut state, addr, backlog, mut port, take c)
             None
@@ -620,9 +635,11 @@ fn attempt(n: Network, mut state: State, mut plan: sim.world.Plan, clock: Clock,
             let _ = answer(mut port, take c, Address(remote.addr))
             None
         },
-        Recv(socket: id, room: room, ..) => receive(n, mut state, mut plan, id, room, host.mono_ns(clock), mut port, take c),
+        Recv(socket: id, room: room, ..) => receive(n, mut state, mut plan, id, room, host.mono_ns(
+            clock), mut port, take c),
         Ready(socket: id) => ready(n, state, id, host.mono_ns(clock), mut port, take c),
-        Send(socket: id, prefix: prefix, tail: tail) => transmit(n, mut state, mut plan, clock, id, prefix, tail, mut port, take c),
+        Send(socket: id, prefix: prefix, tail: tail) => transmit(n, mut state, mut plan, clock, id,
+            prefix, tail, mut port, take c),
         Resolve(name: len, room: room) => {
             resolve(n, mut state.resolves, true, len, room, mut port, take c);
             None
@@ -631,7 +648,8 @@ fn attempt(n: Network, mut state: State, mut plan: sim.world.Plan, clock: Clock,
             handshake(n, len, mut port, take c);
             None
         },
-        SendSecret(socket: id, ..) => send_secret(n, mut state, id, host.mono_ns(clock), mut port, take c),
+        SendSecret(socket: id, ..) => send_secret(n, mut state, id, host.mono_ns(clock), mut port,
+            take c),
         Released(id: id, part: part) => {
             release(mut state, id, part);
             None
@@ -673,11 +691,13 @@ fn same_waiter(old: NetOp, incoming: NetOp) -> bool {
 
 /// Serves a port until the run reaches quiescence with no pending timers.
 /// A clock driver must run alongside the link when latency is positive.
-pub fn serve(n: Network, mut plan: sim.world.Plan, clock: Clock, take served: Served[NetOp]) -> u64 waits {
+pub fn serve(n: Network, mut plan: sim.world.Plan, clock: Clock, take served: Served[NetOp]) ->
+    u64 waits {
     let mut net: Network = clone(n)
     let mut port = take served
     let ephemeral = sim.world.pick(mut plan, 64512)
-    let mut state = State(next_id: 1, ephemeral: ephemeral, secret_sends: 0, resolves: map.new(), listeners: map.new(), pipes: map.new())
+    let mut state = State(next_id: 1, ephemeral: ephemeral, secret_sends: 0, resolves: map.new(),
+        listeners: map.new(), pipes: map.new())
     let mut pending: Deque[Call[NetOp]] = deque.new()
     while let Some(take incoming) = provide.next(mut port) {
         let op = provide.net_op(incoming)
@@ -750,10 +770,12 @@ fn lift(mut n: Network, from: Ip, to: Ip) {
     for link in n.partitions {
         if same(link.from, from) && same(link.to, to) {
             if link.both {
-                list.push(mut kept, Link(from: to, to: from, both: false, starts: link.starts, action: link.action))
+                list.push(mut kept, Link(from: to, to: from, both: false, starts: link.starts,
+                    action: link.action))
             }
         } else if link.both && same(link.from, to) && same(link.to, from) {
-            list.push(mut kept, Link(from: link.from, to: link.to, both: false, starts: link.starts, action: link.action))
+            list.push(mut kept, Link(from: link.from, to: link.to, both: false, starts: link.starts,
+                action: link.action))
         } else {
             list.push(mut kept, clone(link))
         }
@@ -860,6 +882,7 @@ fn restore_both(take r: Restore) -> Result[(), NetError] waits {
 
 /// Starts a task that restores both directions between `a` and `b` when
 /// `clock` reaches `at`.
-pub fn restore_at(tasks: Tasks, clock: Clock, n: Net, a: Ip, b: Ip, at: u64) -> Task[Result[(), NetError]] {
+pub fn restore_at(tasks: Tasks, clock: Clock, n: Net, a: Ip, b: Ip, at: u64) -> Task[Result[(),
+    NetError]] {
     task.spawn(tasks, bytes 4096, Restore(n, clock, a, b, at), restore_both)
 }

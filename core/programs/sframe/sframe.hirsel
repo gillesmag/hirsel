@@ -44,7 +44,8 @@ pub fn limits() -> Limits {
     Limits(frame: 4194304, window: 128, keys: 16, ranges: 256, jump: 0)
 }
 
-pub type SframeError = Invalid | Framing | Unreserved | Exhausted | Keys | Schedule(schedule.ScheduleError) | Capacity(Capacity)
+pub type SframeError = Invalid | Framing | Unreserved | Exhausted | Keys | Schedule(
+    schedule.ScheduleError) | Capacity(Capacity)
 
 pub type Discard: key = Malformed | Replayed | TooOld | TooFar | Tampered
 
@@ -213,7 +214,8 @@ type Slot {
 }
 
 fn check_limits(l: Limits) -> Result[(), SframeError] {
-    if l.frame < 1 || l.frame > (1 << 30) || l.window < 64 || l.window > 4096 || l.keys < 1 || l.keys > 256 || l.ranges > 1024 || (l.jump != 0 && l.jump < l.window) {
+    if l.frame < 1 || l.frame > (1 << 30) || l.window < 64 || l.window > 4096 || l.keys < 1 ||
+        l.keys > 256 || l.ranges > 1024 || (l.jump != 0 && l.jump < l.window) {
         return Error(Invalid)
     }
     Ok(())
@@ -287,15 +289,18 @@ type Start {
 fn opening(scheme: Scheme, at: u64, l: Limits) -> Result[Start, SframeError] {
     check_limits(l)?
     match scheme {
-        Fixed(k) => Ok(Start(ratcheted: false, generation: 0, bits: 0, step: 0, kid: k, ahead: distance(at, 0)?)),
+        Fixed(k) => Ok(Start(ratcheted: false, generation: 0, bits: 0, step: 0, kid: k,
+            ahead: distance(at, 0)?)),
         Ratcheted(r) => {
             check_generation(r.generation, r.bits)?
-            Ok(Start(ratcheted: true, generation: r.generation, bits: r.bits, step: r.step, kid: ratchet_kid(r.generation, r.bits, r.step), ahead: distance(at, r.step)?))
+            Ok(Start(ratcheted: true, generation: r.generation, bits: r.bits, step: r.step,
+                kid: ratchet_kid(r.generation, r.bits, r.step), ahead: distance(at, r.step)?))
         },
     }
 }
 
-pub fn sender(suite: Suite, framing: ranges.Framing, scheme: Scheme, take keys: schedule.Schedule, at: u64, from: Mark, l: Limits) -> Result[Sender, (SframeError, schedule.Schedule)] {
+pub fn sender(suite: Suite, framing: ranges.Framing, scheme: Scheme, take keys: schedule.Schedule,
+    at: u64, from: Mark, l: Limits) -> Result[Sender, (SframeError, schedule.Schedule)] {
     let st = match opening(scheme, at, l) {
         Ok(x) => x,
         Error(e) => return Error((e, take keys)),
@@ -306,7 +311,9 @@ pub fn sender(suite: Suite, framing: ranges.Framing, scheme: Scheme, take keys: 
         Ok(take x) => take x,
         Error(e) => return Error((Schedule(e), take owned)),
     }
-    Ok(Sender(suite, framing, limits: l, ratcheted: st.ratcheted, generation: st.generation, bits: st.bits, step: st.step, kid: st.kid, keys: take owned, sealer: take sealer, next: from.ctr, volume: from.volume, ceiling: from))
+    Ok(Sender(suite, framing, limits: l, ratcheted: st.ratcheted, generation: st.generation,
+        bits: st.bits, step: st.step, kid: st.kid, keys: take owned, sealer: take sealer,
+        next: from.ctr, volume: from.volume, ceiling: from))
 }
 
 pub fn current_kid(s: Sender) -> u64 {
@@ -389,7 +396,8 @@ fn is_rfc(f: ranges.Framing) -> bool {
 
 // Seals `src` onto `dst`, authenticating dst[aad_at..] and `extra`. A Capacity refusal changes
 // nothing; Reused, Range and TooLong are ruled out by the library's own checks.
-fn seal_frame(mut s: Sender, ctr: u64, src: Bytes, mut dst: Bytes, aad_at: u64, extra: Bytes) -> Result[(), SframeError] {
+fn seal_frame(mut s: Sender, ctr: u64, src: Bytes, mut dst: Bytes, aad_at: u64, extra: Bytes) ->
+    Result[(), SframeError] {
     match packet.seal_into(mut s.sealer, ctr, src, 0, mut dst, aad_at, extra) {
         Ok(_) => Ok(()),
         Error(Capacity(c)) => Error(Capacity(c)),
@@ -397,7 +405,8 @@ fn seal_frame(mut s: Sender, ctr: u64, src: Bytes, mut dst: Bytes, aad_at: u64, 
     }
 }
 
-pub fn seal(mut s: Sender, metadata: Bytes, plain: Bytes, mut out: Bytes) -> Result[Sealed, SframeError] {
+pub fn seal(mut s: Sender, metadata: Bytes, plain: Bytes, mut out: Bytes) -> Result[Sealed,
+    SframeError] {
     if !is_rfc(s.framing) {
         return Error(Framing)
     }
@@ -485,7 +494,8 @@ pub opaque type Receiver {
 
 pub fn receiver(suite: Suite, framing: ranges.Framing, l: Limits) -> Result[Receiver, SframeError] {
     check_limits(l)?
-    Ok(Receiver(suite, framing, limits: l, slots: map.new(), generations: map.new(), pending: map.new(), claims: list.new(), used: 0))
+    Ok(Receiver(suite, framing, limits: l, slots: map.new(), generations: map.new(),
+        pending: map.new(), claims: list.new(), used: 0))
 }
 
 fn claimed(r: Receiver, id: u64) -> Option[Claim] {
@@ -498,7 +508,8 @@ fn claimed(r: Receiver, id: u64) -> Option[Claim] {
     None
 }
 
-fn new_slot(keys: schedule.Schedule, ahead: u64, id: u64, size: u64, floor: u64) -> Result[Slot, SframeError] {
+fn new_slot(keys: schedule.Schedule, ahead: u64, id: u64, size: u64, floor: u64) -> Result[Slot,
+    SframeError] {
     let opener = schedule.sframe_opener(keys, ahead, id) ?=> |take e| Schedule(e)
     let w = window(size) ?=> |c| Capacity(c)
     Ok(Slot(opener: take opener, floor, window: take w))
@@ -510,7 +521,8 @@ fn put_slot(mut r: Receiver, id: u64, take slot: Slot) -> Result[(), SframeError
     Ok(())
 }
 
-pub fn install(mut r: Receiver, id: u64, keys: schedule.Schedule, floor: u64) -> Result[(), SframeError] {
+pub fn install(mut r: Receiver, id: u64, keys: schedule.Schedule, floor: u64) -> Result[(),
+    SframeError] {
     if let Some(_) = map.get(r.slots, id) {
         return Error(Invalid)
     }
@@ -574,7 +586,8 @@ fn room_for_generation(mut r: Receiver) -> Result[(), Capacity] {
     Ok(())
 }
 
-pub fn install_ratcheted(mut r: Receiver, f: Follow, take keys: schedule.Schedule) -> Result[(), (SframeError, schedule.Schedule)] {
+pub fn install_ratcheted(mut r: Receiver, f: Follow, take keys: schedule.Schedule) -> Result[(), (
+    SframeError, schedule.Schedule)] {
     let ahead = match follow_check(r, f) {
         Ok(a) => a,
         Error(e) => return Error((e, take keys)),
@@ -596,13 +609,15 @@ pub fn install_ratcheted(mut r: Receiver, f: Follow, take keys: schedule.Schedul
     let first = f.generation << w8(f.bits)
     map.insert(mut r.slots, id, take slot)
     list.push(mut r.claims, Claim(first, bits: f.bits))
-    map.insert(mut r.generations, first, Generation(first, bits: f.bits, forward: f.forward, keep: f.keep, step: f.step, keys: take owned))
+    map.insert(mut r.generations, first, Generation(first, bits: f.bits, forward: f.forward,
+        keep: f.keep, step: f.step, keys: take owned))
     r.used += w8(f.keep) + 1
     Ok(())
 }
 
 // Release the held steps of a generation outside [low, high].
-fn release_steps(mut r: Receiver, first: u64, bits: u8, old_low: u64, old_high: u64, low: u64, high: u64) {
+fn release_steps(mut r: Receiver, first: u64, bits: u8, old_low: u64, old_high: u64, low: u64,
+    high: u64) {
     let mut step = old_low
     while step <= old_high {
         if step < low || step > high {
@@ -632,7 +647,8 @@ type Advance {
     ahead: u64
 }
 
-fn advance_check(r: Receiver, bits: u8, generation: u64, step: u64, at: u64) -> Result[Advance, SframeError] {
+fn advance_check(r: Receiver, bits: u8, generation: u64, step: u64, at: u64) -> Result[Advance,
+    SframeError] {
     check_generation(generation, bits)?
     let first = generation << w8(bits)
     let (current, keep) = match map.get(r.generations, first) {
@@ -650,7 +666,8 @@ fn advance_check(r: Receiver, bits: u8, generation: u64, step: u64, at: u64) -> 
     Ok(Advance(first, current, keep, ahead))
 }
 
-pub fn advance(mut r: Receiver, bits: u8, generation: u64, step: u64, take keys: schedule.Schedule, at: u64, floor: u64) -> Result[(), (SframeError, schedule.Schedule)] {
+pub fn advance(mut r: Receiver, bits: u8, generation: u64, step: u64, take keys: schedule.Schedule,
+    at: u64, floor: u64) -> Result[(), (SframeError, schedule.Schedule)] {
     let a = match advance_check(r, bits, generation, step, at) {
         Ok(x) => x,
         Error(e) => return Error((e, take keys)),
@@ -669,14 +686,16 @@ pub fn advance(mut r: Receiver, bits: u8, generation: u64, step: u64, take keys:
     if a.ahead != 0 {
         commit_ratchet(mut owned, a.ahead)
     }
-    release_steps(mut r, a.first, bits, held_low(a.current, a.keep), a.current, held_low(step, a.keep), step - 1)
+    release_steps(mut r, a.first, bits, held_low(a.current, a.keep), a.current, held_low(step,
+        a.keep), step - 1)
     let _ = map.remove(mut r.pending, a.first)
     map.insert(mut r.slots, id, take slot)
     let Some(take old) = map.remove(mut r.generations, a.first) else {
         fail("sframe: a checked generation is gone")
     }
     let Generation(first: _, bits: _, forward, keep, step: _, keys: _) = take old
-    map.insert(mut r.generations, a.first, Generation(first: a.first, bits, forward, keep, step, keys: take owned))
+    map.insert(mut r.generations, a.first, Generation(first: a.first, bits, forward, keep, step,
+        keys: take owned))
     Ok(())
 }
 
@@ -837,7 +856,8 @@ fn commit(mut r: Receiver, first: u64, d: u64, id: u64, take w: std.replay.Windo
 
 // The authenticated open shared by both framings: the window, capacity, AEAD and commit steps of
 // SFRAME-6. `src[aad_at..at]` and `extra` are the AAD, `src[at..]` the ciphertext and tag.
-fn open_core(mut r: Receiver, h: Header, src: Bytes, aad_at: u64, at: u64, extra: Bytes, room: u64, mut plain: Bytes) -> Result[(), OpenError] {
+fn open_core(mut r: Receiver, h: Header, src: Bytes, aad_at: u64, at: u64, extra: Bytes, room: u64,
+    mut plain: Bytes) -> Result[(), OpenError] {
     let found = locate(r, h.kid)?
     let size = r.limits.window
     let jump = r.limits.jump
@@ -854,7 +874,8 @@ fn open_core(mut r: Receiver, h: Header, src: Bytes, aad_at: u64, at: u64, extra
             list.try_reserve(mut plain, need) ?=> |c| Capacity(c)
             {
                 let slot = option.unwrap(map.get(r.slots, h.kid))
-                let _ = packet.open_into(slot.opener, 0, h.ctr, src, aad_at, at, extra, mut plain) ?=> |take e| opened(e)
+                let _ = packet.open_into(slot.opener, 0, h.ctr, src, aad_at, at, extra,
+                    mut plain) ?=> |take e| opened(e)
             }
             let _ = map.update(mut r.slots, h.kid, scoped fn(mut slot: Slot) -> () {
                 let _ = std.replay.mark(mut slot.window, h.ctr)
@@ -874,7 +895,8 @@ fn open_core(mut r: Receiver, h: Header, src: Bytes, aad_at: u64, at: u64, extra
             let before = list.len(plain)
             {
                 let p = option.unwrap(map.get(r.pending, first))
-                let _ = packet.open_into(p.opener, 0, h.ctr, src, aad_at, at, extra, mut plain) ?=> |take e| opened(e)
+                let _ = packet.open_into(p.opener, 0, h.ctr, src, aad_at, at, extra,
+                    mut plain) ?=> |take e| opened(e)
             }
             let mut w = match window(size) {
                 Ok(take x) => take x,
@@ -897,7 +919,8 @@ fn open_core(mut r: Receiver, h: Header, src: Bytes, aad_at: u64, at: u64, extra
     }
 }
 
-pub fn open(mut r: Receiver, metadata: Bytes, frame: Bytes, mut out: Bytes) -> Result[Opened, OpenError] {
+pub fn open(mut r: Receiver, metadata: Bytes, frame: Bytes, mut out: Bytes) -> Result[Opened,
+    OpenError] {
     if !is_rfc(r.framing) {
         return Error(Discarded(Malformed))
     }

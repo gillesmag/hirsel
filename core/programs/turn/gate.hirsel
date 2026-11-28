@@ -85,9 +85,11 @@ fn draw_u64(r: Random) -> u64 {
 }
 
 /// The master needs `kdf`; the nonce key needs `mac`. The slot key comes from rnd.
-pub fn gate(take c: GateConfig, rnd: Random, take master: Secret, take nonce_key: Secret) -> Result[Gate, TurnError] {
+pub fn gate(take c: GateConfig, rnd: Random, take master: Secret, take nonce_key: Secret) -> Result[
+    Gate, TurnError] {
     let n = list.len(c.realm)
-    if n == 0 || n > 64 || !printable(c.realm) || c.nonce_s == 0 || c.credential_max_s == 0 || c.sources == 0 {
+    if n == 0 || n > 64 || !printable(c.realm) || c.nonce_s == 0 || c.credential_max_s == 0 ||
+        c.sources == 0 {
         return Error(Config)
     }
     let count: u64 = int.widen(c.sources)
@@ -98,7 +100,9 @@ pub fn gate(take c: GateConfig, rnd: Random, take master: Secret, take nonce_key
     }
     let k0 = draw_u64(rnd)
     let k1 = draw_u64(rnd)
-    Ok(Gate(c: take c, master: take master, nonce_key: take nonce_key, k0: k0, k1: k1, slots: take slots, revoked: list.new(), counts: GateCounts(malformed: 0, challenged: 0, throttled: 0, derivations: 0), last_ns: 0))
+    Ok(Gate(c: take c, master: take master, nonce_key: take nonce_key, k0: k0, k1: k1,
+        slots: take slots, revoked: list.new(), counts: GateCounts(malformed: 0, challenged: 0,
+        throttled: 0, derivations: 0), last_ns: 0))
 }
 
 pub fn gate_counts(g: Gate) -> GateCounts {
@@ -128,7 +132,8 @@ fn revoked(mut g: Gate, packet: Bytes, subject: stun_ice.Range, unix_s: u64) -> 
             let _ = list.swap_remove(mut g.revoked, i)
             continue
         }
-        if list.compare_bytes(g.revoked[i].subject, list.slice(packet, subject.lo, subject.hi)) == Equal {
+        if list.compare_bytes(g.revoked[i].subject, list.slice(packet, subject.lo, subject.hi)) ==
+            Equal {
             hit = true
         }
         i += 1
@@ -235,12 +240,15 @@ fn request_of(packet: Bytes, mut fields: List[stun_ice.Attr]) -> Option[Request]
         return None
     }
     list.clear(mut fields)
-    let (integrity, unknown): (stun_ice.Integrity, Option[u16]) = match stun_ice.attrs(packet, mut fields) {
+    let (integrity, unknown): (stun_ice.Integrity, Option[u16]) = match stun_ice.attrs(packet,
+        mut fields) {
         Ok(i) => (i, None),
         Error(UnknownRequired(kind)) => (integrity_of(fields), Some(kind)),
         Error(_) => return None,
     }
-    let mut r = Request(method: h.method, tx: h.transaction, integrity: integrity, unknown: unknown, username: None, userhash: false, realm: false, nonce: None, algorithms: None, algorithm: None)
+    let mut r = Request(method: h.method, tx: h.transaction, integrity: integrity, unknown: unknown,
+        username: None, userhash: false, realm: false, nonce: None, algorithms: None,
+        algorithm: None)
     for i in 0u64 .. list.len(fields) {
         let a = fields[i]
         if a.kind == USERNAME {
@@ -278,7 +286,8 @@ fn algorithm_of(packet: Bytes, r: Request) -> Option[(Algorithm, bool)] {
     match (r.algorithms, r.algorithm) {
         (None, None) => Some((Md5, true)),
         (Some(list_range), Some(one)) => {
-            if list.compare_bytes(list.slice(packet, list_range.lo, list_range.hi), offered_algorithms()) != Equal || one.hi - one.lo != 4 {
+            if list.compare_bytes(list.slice(packet, list_range.lo, list_range.hi),
+                offered_algorithms()) != Equal || one.hi - one.lo != 4 {
                 return None
             }
             let number: u32 = list.word_be(packet, one.lo)
@@ -304,7 +313,8 @@ fn stream_of(o: Origin) -> bool {
 
 /// An unauthenticated error response: code, then REALM, a fresh NONCE and
 /// PASSWORD-ALGORITHMS when challenge is true.
-fn refuse(g: Gate, r: Request, code: u16, challenge_attrs: bool, now: Now, o: Origin, local: Addr, mut out: Bytes, mut scratch: Bytes) -> Result[u64, TurnError] {
+fn refuse(g: Gate, r: Request, code: u16, challenge_attrs: bool, now: Now, o: Origin, local: Addr,
+    mut out: Bytes, mut scratch: Bytes) -> Result[u64, TurnError] {
     let mut b = stun_ice.start(r.method, Failure, r.tx, mut out) ?=> Wire
     stun_ice.add_error(mut b, code, mut out) ?=> Wire
     if challenge_attrs {
@@ -318,7 +328,8 @@ fn refuse(g: Gate, r: Request, code: u16, challenge_attrs: bool, now: Now, o: Or
 }
 
 /// A pre-authentication reply, sent only when the source's challenge budget allows.
-fn challenge_reply(mut g: Gate, r: Request, code: u16, challenge_attrs: bool, now: Now, o: Origin, local: Addr, mut out: Bytes, mut scratch: Bytes) -> Result[Admit, TurnError] {
+fn challenge_reply(mut g: Gate, r: Request, code: u16, challenge_attrs: bool, now: Now, o: Origin,
+    local: Addr, mut out: Bytes, mut scratch: Bytes) -> Result[Admit, TurnError] {
     if !challenge(mut g, o, now) {
         return Ok(Dropped)
     }
@@ -327,7 +338,8 @@ fn challenge_reply(mut g: Gate, r: Request, code: u16, challenge_attrs: bool, no
 
 /// RFC 8656 section 4: a TURN server is a STUN server, so a Binding request (method 1) is
 /// answered with XOR-MAPPED-ADDRESS and no integrity, as a pre-authentication reply.
-pub fn binding_answer(mut g: Gate, now: Now, o: Origin, tx: stun_ice.Transaction, mut out: Bytes, mut scratch: Bytes) -> Result[Admit, TurnError] {
+pub fn binding_answer(mut g: Gate, now: Now, o: Origin, tx: stun_ice.Transaction, mut out: Bytes,
+    mut scratch: Bytes) -> Result[Admit, TurnError] {
     if now.mono_ns < g.last_ns {
         return Error(Clock)
     }
@@ -335,15 +347,19 @@ pub fn binding_answer(mut g: Gate, now: Now, o: Origin, tx: stun_ice.Transaction
     if !challenge(mut g, o, now) {
         return Ok(Dropped)
     }
-    Ok(Reply(stun_ice.binding_success(tx, o.client, NoIntegrity, false, b"", mut out, mut scratch) ?=> Wire))
+    Ok(Reply(stun_ice.binding_success(tx, o.client, NoIntegrity, false, b"", mut out,
+        mut scratch) ?=> Wire))
 }
 
 /// Sign a response to an authenticated request under its key and integrity.
-pub fn sign(v: Verified, take b: stun_ice.Builder, mut out: Bytes, mut scratch: Bytes) -> Result[u64, TurnError] {
-    Ok(stun_ice.finish(take b, v.respond, Long(secret.share(v.key)), false, mut out, mut scratch) ?=> Wire)
+pub fn sign(v: Verified, take b: stun_ice.Builder, mut out: Bytes, mut scratch: Bytes) -> Result[
+    u64, TurnError] {
+    Ok(stun_ice.finish(take b, v.respond, Long(secret.share(v.key)), false, mut out,
+        mut scratch) ?=> Wire)
 }
 
-fn signed_error(v: Verified, r: Request, code: u16, unknown: Option[u16], mut out: Bytes, mut scratch: Bytes) -> Result[u64, TurnError] {
+fn signed_error(v: Verified, r: Request, code: u16, unknown: Option[u16], mut out: Bytes,
+    mut scratch: Bytes) -> Result[u64, TurnError] {
     let mut b = stun_ice.start(r.method, Failure, r.tx, mut out) ?=> Wire
     stun_ice.add_error(mut b, code, mut out) ?=> Wire
     if let Some(kind) = unknown {
@@ -357,7 +373,9 @@ fn signed_error(v: Verified, r: Request, code: u16, unknown: Option[u16], mut ou
 /// TURN-5's check order for one request on origin o, received at local (for a stream
 /// behind H1, the PROXY v2 destination). existing is the allocation on o, if any.
 /// fields is the caller's attribute list, reused across calls.
-pub fn admit(mut g: Gate, now: Now, o: Origin, local: Addr, packet: Bytes, existing: Option[Held], mut fields: List[stun_ice.Attr], mut out: Bytes, mut scratch: Bytes) -> Result[Admit, TurnError] {
+pub fn admit(mut g: Gate, now: Now, o: Origin, local: Addr, packet: Bytes, existing: Option[Held],
+    mut fields: List[stun_ice.Attr], mut out: Bytes, mut scratch: Bytes) -> Result[Admit,
+    TurnError] {
     if now.mono_ns < g.last_ns {
         return Error(Clock)
     }
@@ -397,7 +415,8 @@ pub fn admit(mut g: Gate, now: Now, o: Origin, local: Addr, packet: Bytes, exist
         return challenge_reply(mut g, r, 401, true, now, o, local, mut out, mut scratch)
     }
     let ceiling = int.saturating_add(now.unix_s, int.widen(g.c.credential_max_s))
-    if user.expiry <= now.unix_s || user.expiry > ceiling || revoked(mut g, packet, user.subject, now.unix_s) {
+    if user.expiry <= now.unix_s || user.expiry > ceiling || revoked(mut g, packet, user.subject,
+        now.unix_s) {
         return challenge_reply(mut g, r, 401, true, now, o, local, mut out, mut scratch)
     }
     // 5. The nonce was issued to this 5-tuple, and not after the current clock.
@@ -434,7 +453,8 @@ pub fn admit(mut g: Gate, now: Now, o: Origin, local: Addr, packet: Bytes, exist
     // 7. Integrity, strongest tag first; then any unknown comprehension-required attribute.
     match stun_ice.verify_key(packet, Long(secret.share(key)), mut scratch) {
         Ok(_) => (),
-        Error(BadIntegrity) => return challenge_reply(mut g, r, 401, true, now, o, local, mut out, mut scratch),
+        Error(BadIntegrity) => return challenge_reply(mut g, r, 401, true, now, o, local, mut out,
+            mut scratch),
         Error(e) => return Error(Wire(e)),
     }
     let respond: stun_ice.Integrity = if legacy {
@@ -442,7 +462,8 @@ pub fn admit(mut g: Gate, now: Now, o: Origin, local: Addr, packet: Bytes, exist
     } else {
         Sha256
     }
-    let v = Verified(key: take key, algorithm: algorithm, legacy: legacy, respond: respond, username: user, derived: derived)
+    let v = Verified(key: take key, algorithm: algorithm, legacy: legacy, respond: respond,
+        username: user, derived: derived)
     if let Some(kind) = r.unknown {
         return Ok(Reply(signed_error(v, r, 420, Some(kind), mut out, mut scratch)?))
     }

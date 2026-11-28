@@ -1,7 +1,8 @@
 /// An owned YAML Core Schema tree. Integers use signed decimal text without a
 /// range limit. Floating-point values carry IEEE 754 bits, with a single NaN
 /// spelling on parse. Mappings preserve source order and require unique keys.
-pub type Value = Null | Boolean(bool) | Integer(String) | Float(u64) | Text(String) | Sequence(List[Value]) | Mapping(List[Entry])
+pub type Value = Null | Boolean(bool) | Integer(String) | Float(u64) | Text(String) | Sequence(List[
+    Value]) | Mapping(List[Entry])
 
 pub type Entry {
     key: Value,
@@ -18,7 +19,9 @@ pub type Limits {
     depth: u64
 }
 
-pub type Error = Syntax(u64) | InvalidCharacter(u64) | UnknownTag(u64) | UnknownAlias(u64) | RecursiveAlias(u64) | DuplicateKey(u64) | InputLimit | ByteLimit | StepLimit | DepthLimit | InvalidValue
+pub type Error = Syntax(u64) | InvalidCharacter(u64) | UnknownTag(u64) | UnknownAlias(u64)
+    | RecursiveAlias(u64) | DuplicateKey(u64) | InputLimit | ByteLimit | StepLimit | DepthLimit
+    | InvalidValue
 
 pub fn defaults() -> Limits {
     Limits(input_bytes: 1048576, allocation_bytes: 8388608, steps: 16000000, depth: 64)
@@ -47,7 +50,8 @@ fn min_depth(depth: u64) -> u64 {
     }
 }
 
-fn within_limits[T](limits: Limits, body: scoped[view] fn() -> Result[T, Error]) -> Result[T, Error] {
+fn within_limits[T](limits: Limits, body: scoped[view] fn() -> Result[T, Error]) -> Result[T,
+    Error] {
     let isolated = isolate(scoped fn() -> Result[Result[Result[T, Error], OutOfTime], Capacity] {
         bound bytes limits.allocation_bytes {
             bound steps limits.steps {
@@ -261,7 +265,8 @@ fn write_text(mut output: String, value: String) {
             '\n' => string.push(mut output, "\\n"),
             '\r' => string.push(mut output, "\\r"),
             '\t' => string.push(mut output, "\\t"),
-            _ => if cp < 32 || (cp >= 127 && cp <= 159) || cp == 0xfeff || cp == 0xfffe || cp == 0xffff {
+            _ => if cp < 32 || (cp >= 127 && cp <= 159) || cp == 0xfeff || cp == 0xfffe || cp ==
+                0xffff {
                 string.push(mut output, "\\u")
                 string.push_uint(mut output, int.widen(cp), 16, 4, '0')
             } else {

@@ -37,7 +37,8 @@ pub type LevelOpen: send {
     lifetime: Receiver[()]
 }
 
-pub type LevelCommand: send = WakeLevels | RegisterLevels(LevelOpen) | MarkLevel(u64, Sender[()]) | EndLevels
+pub type LevelCommand: send = WakeLevels | RegisterLevels(LevelOpen) | MarkLevel(u64, Sender[()])
+    | EndLevels
 
 pub type LevelTimer: send {
     at: u64,
@@ -50,10 +51,12 @@ pub fn wake_level_at(take timer: LevelTimer) waits {
     let _ = channel.send(timer.outlet, WakeLevels)
 }
 
-pub fn weak_publisher(commands: Sender[LevelCommand], names: List[String]) -> Result[WeakWriterOpen, types.Failure] waits {
-    let (take publisher, take waiters, take registration) = types.capacity(bound bytes sim_level_bytes(names) {
+pub fn weak_publisher(commands: Sender[LevelCommand], names: List[String]) -> Result[WeakWriterOpen,
+    types.Failure] waits {
+    let (take publisher, take waiters, take registration) = types.capacity(
+        bound bytes sim_level_bytes(names) {
         let progress = latest.new(arc.new(LevelProgress(epoch: 0, position: 0, seq: 0)))
-        let frontiers = latest.new(arc.new(WeakFrontiers(seqs:[0; 15])))
+        let frontiers = latest.new(arc.new(WeakFrontiers(seqs: [0; 15])))
         let (lifetime, end): (Sender[()], Receiver[()]) = channel.new(1)
         let n = list.len(names)
         let mut journal_notices: List[Sender[WeakNotice]] = list.with_capacity(n)
@@ -65,8 +68,11 @@ pub fn weak_publisher(commands: Sender[LevelCommand], names: List[String]) -> Re
             list.push(mut world_notices, take outlet)
             list.push(mut caller_notices, take inbound)
         }
-        let registration = LevelOpen(names: clone(names), progress: latest.handle(progress), requested: 0, synced:[0; 15], frontiers: latest.handle(frontiers), notices: take world_notices, lifetime: take end)
-        let publisher = WeakPublisher(commands: channel.sender(commands), progress: take progress, lifetime: take lifetime, notices: take journal_notices)
+        let registration = LevelOpen(names: clone(names), progress: latest.handle(progress),
+            requested: 0, synced: [0; 15], frontiers: latest.handle(frontiers),
+            notices: take world_notices, lifetime: take end)
+        let publisher = WeakPublisher(commands: channel.sender(commands), progress: take progress,
+            lifetime: take lifetime, notices: take journal_notices)
         let waiters = WeakWaiters(frontiers: take frontiers, notices: take caller_notices)
         (take publisher, take waiters, take registration)
     })?
@@ -92,7 +98,8 @@ fn weak_notify_strong(notices: List[Sender[WeakNotice]]) {
 }
 
 fn weak_publish(p: WeakPublisher, head: history.HistoryHead, created: u64, seq: u64) {
-    latest.publish(p.progress, arc.new(LevelProgress(epoch: head.pair.epoch, position: created, seq)))
+    latest.publish(p.progress, arc.new(LevelProgress(epoch: head.pair.epoch, position: created,
+        seq)))
     let _ = channel.try_send(p.commands, WakeLevels)
 }
 
@@ -106,7 +113,8 @@ pub fn sim_level_bytes(names: List[String]) -> u64 {
     let senders = option.unwrap(charge.seq(bytes[Sender[WeakNotice]], n))
     let receivers = option.unwrap(charge.seq(bytes[Receiver[WeakNotice]], n))
     let names_storage = option.unwrap(charge.seq(bytes[String], n))
-    let mut room = roots + progress + frontiers + lifetime + n * notice + 2 * senders + receivers + names_storage
+    let mut room = roots + progress + frontiers + lifetime + n * notice + 2 * senders + receivers +
+        names_storage
     for name in names {
         room += option.unwrap(charge.seq(bytes[u8], string.byte_len(name)))
     }

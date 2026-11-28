@@ -1,6 +1,9 @@
 // expect: Deadlock
 // Root joins a child that needs root to send a value before it can finish.
-fn child(take rx: Receiver[u64]) waits { let _ = channel.receive(rx) }
+fn child(take rx: Receiver[u64]) waits {
+    let _ = channel.receive(rx)
+}
+
 pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
     let h = task.spawn(tasks, bytes 4096, take rx, child)

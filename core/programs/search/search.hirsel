@@ -67,7 +67,8 @@ fn key_head(raw: Bytes) -> u64 {
 // fields decode byte by byte, which made a 4 KiB block cost 32,000 steps.
 fn pack(p: Packed) -> Bytes {
     let count = list.len(p.pairs) / 16
-    let mut out: Bytes = list.with_capacity(8 + list.len(p.offsets) + list.len(p.pairs) + list.len(p.heads) + list.len(p.keys))
+    let mut out: Bytes = list.with_capacity(8 + list.len(p.offsets) + list.len(p.pairs) + list.len(
+        p.heads) + list.len(p.keys))
     list.put_word_le(mut out, count)
     list.append(mut out, p.offsets)
     list.append(mut out, p.pairs)
@@ -218,7 +219,8 @@ fn group_schema(mut s: std.codec.Schema) -> Result[(), std.codec.EncodeError] {
 }
 
 fn group_key() -> std.codec.Key[Term] {
-    std.codec.key_make(code.describe(encode_group), code.describe(decode_group), code.describe(group_schema))
+    std.codec.key_make(code.describe(encode_group), code.describe(decode_group), code.describe(
+        group_schema))
 }
 
 fn suffixed(name: String, suffix: String) -> String {
@@ -227,7 +229,8 @@ fn suffixed(name: String, suffix: String) -> String {
     take full
 }
 
-fn sub_table[J, W](mut d: store.Declare, name: String, suffix: String, take key: std.codec.Key[J], take value: std.codec.Codec[W]) -> Result[store.Table[J, W], store.Error] {
+fn sub_table[J, W](mut d: store.Declare, name: String, suffix: String, take key: std.codec.Key[J],
+    take value: std.codec.Codec[W]) -> Result[store.Table[J, W], store.Error] {
     let decl = store.declare_table(mut d, suffixed(name, suffix), take key, take value)?
     store.finish(mut d, take decl)
 }
@@ -238,7 +241,9 @@ fn sub_table[J, W](mut d: store.Declare, name: String, suffix: String, take key:
 /// `name.postings`, `name.heads` and `name.mentions`. `terms` gives a row's analysis,
 /// normally `Ok(search.analyze(analyzer, text))`. Its analyzer must use
 /// `stop_words`, which `query` applies to query text.
-pub fn declare[K, V](mut d: store.Declare, mut t: store.TableDecl[K, V], name: String, take stop_words: List[String], terms: StaticFn[fn(K, V) -> Result[Terms, Capacity]]) -> Result[Text[K, V], store.Error] {
+pub fn declare[K, V](mut d: store.Declare, mut t: store.TableDecl[K, V], name: String,
+    take stop_words: List[String], terms: StaticFn[fn(K, V) -> Result[Terms, Capacity]]) -> Result[
+    Text[K, V], store.Error] {
     let stats = store.aggregate(mut d, mut t, suffixed(name, ".stats"), terms, group_key())?
     let docs = store.declared_table(t)
     let projection = store.projection(mut d, name)?
@@ -254,13 +259,19 @@ pub fn declare[K, V](mut d: store.Declare, mut t: store.TableDecl[K, V], name: S
     let mention_key: std.codec.Key[(u32, Bytes)] = std.codec.key_of()
     let mention_value: std.codec.Codec[Mention] = std.codec.of()
     let mentions = sub_table(mut d, name, ".mentions", take mention_key, take mention_value)?
-    let derived = Derived(blocks: take blocks, postings: take postings, heads: take heads, mentions: take mentions, primary: store.key_codec(docs), terms: terms)
-    let applier: StaticFn[fn(mut store.Tx, Derived[K, V], store.Delta[K, V]) -> Result[(), store.Error]] = code.describe(fold_apply)
-    let merger: StaticFn[fn(mut store.Tx, Derived[K, V], store.Merge, store.Limits) -> Result[Option[Bytes], store.Error]] = code.describe(fold_merge)
-    let dropper: StaticFn[fn(mut store.Tx, Derived[K, V], u32, store.Limits) -> Result[bool, store.Error]] = code.describe(fold_drop)
-    let fold: store.Fold[Derived[K, V], K, V, store.Error] = store.Fold(env: clone(derived), apply: applier, merge: merger, drop: dropper)
+    let derived = Derived(blocks: take blocks, postings: take postings, heads: take heads,
+        mentions: take mentions, primary: store.key_codec(docs), terms: terms)
+    let applier: StaticFn[fn(mut store.Tx, Derived[K, V], store.Delta[K, V]) -> Result[(),
+        store.Error]] = code.describe(fold_apply)
+    let merger: StaticFn[fn(mut store.Tx, Derived[K, V], store.Merge, store.Limits) -> Result[
+        Option[Bytes], store.Error]] = code.describe(fold_merge)
+    let dropper: StaticFn[fn(mut store.Tx, Derived[K, V], u32, store.Limits) -> Result[bool,
+        store.Error]] = code.describe(fold_drop)
+    let fold: store.Fold[Derived[K, V], K, V, store.Error] = store.Fold(env: clone(derived),
+        apply: applier, merge: merger, drop: dropper)
     store.projector(mut d, projection, docs, Local, fold, store.cadence(), FOLD_STEPS)?
-    Ok(Text(docs: take docs, stats: take stats, projection: take projection, derived: take derived, name: string.from(name), stop_words: take stop_words))
+    Ok(Text(docs: take docs, stats: take stats, projection: take projection, derived: take derived,
+        name: string.from(name), stop_words: take stop_words))
 }
 
 /// The store's handle on the statistics aggregate.
@@ -336,7 +347,8 @@ fn empty_packed() -> Packed {
 // Appends one posting to its term's newest block in generation `g`, or
 // starts a block when that one is full. Rows reach a generation in key
 // order, so every block is in key order and its last key is its greatest.
-fn append_posting[K, V](mut tx: store.Tx, env: Derived[K, V], g: u32, term: String, raw: Bytes, tf: u64, length: u64) -> Result[(), store.Error] {
+fn append_posting[K, V](mut tx: store.Tx, env: Derived[K, V], g: u32, term: String, raw: Bytes,
+    tf: u64, length: u64) -> Result[(), store.Error] {
     // A point read: a range opened in a transaction materializes every row
     // it has staged, so a range per posting would make a page quadratic.
     let newest: Option[(u32, Block)] = match store.fetch(tx, env.heads, (g, clone(term)))? {
@@ -351,7 +363,8 @@ fn append_posting[K, V](mut tx: store.Tx, env: Derived[K, V], g: u32, term: Stri
     let (number, frontier, count, packed) = match take newest {
         Some((number, take block)) => {
             if block.count < BLOCK {
-                let Some(raw_packed) = store.fetch(tx, env.postings, (g, clone(term), number))? else {
+                let Some(raw_packed) = store.fetch(tx, env.postings, (g, clone(term),
+                    number))? else {
                     return Error(MigrationFault)
                 }
                 let Block(frontier: take frontier, count: count, ..) = take block
@@ -362,7 +375,8 @@ fn append_posting[K, V](mut tx: store.Tx, env: Derived[K, V], g: u32, term: Stri
         },
         None => (0u32, list.new(), 0u64, empty_packed()),
     }
-    let Packed(keys: take held_keys, offsets: take held_offsets, pairs: take held_pairs, heads: take held_heads) = take packed
+    let Packed(keys: take held_keys, offsets: take held_offsets, pairs: take held_pairs,
+        heads: take held_heads) = take packed
     let mut keys = take held_keys
     let mut offsets = take held_offsets
     let mut pairs = take held_pairs
@@ -372,16 +386,19 @@ fn append_posting[K, V](mut tx: store.Tx, env: Derived[K, V], g: u32, term: Stri
     list.put_word_le(mut pairs, tf)
     list.put_word_le(mut pairs, length)
     list.put_word_le(mut heads, key_head(raw))
-    let block = Block(last: clone(raw), count: count + 1, frontier: with_pair(take frontier, tf, length))
+    let block = Block(last: clone(raw), count: count + 1, frontier: with_pair(take frontier, tf,
+        length))
     if count == 0 {
         store.put(mut tx, env.heads, (g, clone(term)), number)?
     }
     store.put(mut tx, env.blocks, (g, clone(term), number), block)?
-    store.put(mut tx, env.postings, (g, clone(term), number), pack(Packed(keys: take keys, offsets: take offsets, pairs: take pairs, heads: take heads)))
+    store.put(mut tx, env.postings, (g, clone(term), number), pack(Packed(keys: take keys,
+        offsets: take offsets, pairs: take pairs, heads: take heads)))
 }
 
 // Writes a row's mention into generation `g`, and a present row's postings.
-fn write_present[K, V](mut tx: store.Tx, env: Derived[K, V], g: u32, raw: Bytes, take mention: Mention) -> Result[(), store.Error] {
+fn write_present[K, V](mut tx: store.Tx, env: Derived[K, V], g: u32, raw: Bytes,
+    take mention: Mention) -> Result[(), store.Error] {
     if let Present(length, terms) = view mention {
         for (term, tf) in terms {
             append_posting(mut tx, env, g, term, raw, tf, length)?
@@ -391,7 +408,8 @@ fn write_present[K, V](mut tx: store.Tx, env: Derived[K, V], g: u32, raw: Bytes,
 }
 
 // A put is the row's postings; a delete is a mask over older generations.
-fn fold_apply[K, V](mut tx: store.Tx, env: Derived[K, V], delta: store.Delta[K, V]) -> Result[(), store.Error] {
+fn fold_apply[K, V](mut tx: store.Tx, env: Derived[K, V], delta: store.Delta[K, V]) -> Result[(),
+    store.Error] {
     let raw = key_bytes(env.primary, delta.key)
     let g = delta.generation
     if let Some(_) = store.fetch(tx, env.mentions, (g, clone(raw)))? {
@@ -407,12 +425,14 @@ fn fold_apply[K, V](mut tx: store.Tx, env: Derived[K, V], delta: store.Delta[K, 
 }
 
 // A mask is kept only when older generations remain below the run.
-fn fold_merge[K, V](mut tx: store.Tx, env: Derived[K, V], merge: store.Merge, limits: store.Limits) -> Result[Option[Bytes], store.Error] {
+fn fold_merge[K, V](mut tx: store.Tx, env: Derived[K, V], merge: store.Merge,
+    limits: store.Limits) -> Result[Option[Bytes], store.Error] {
     let start: store.Bound[Bytes] = match merge.resume {
         Some(raw) => Excluded(clone(raw)),
         None => Unbounded,
     }
-    store.merge_generations(mut tx, env.mentions, merge.inputs, start, limits.rows, scoped fn(mut out: store.Tx, key: Bytes, take mention: Mention) -> Result[(), store.Error] {
+    store.merge_generations(mut tx, env.mentions, merge.inputs, start, limits.rows, scoped fn(
+        mut out: store.Tx, key: Bytes, take mention: Mention) -> Result[(), store.Error] {
         if let Masked = view mention {
             if !merge.masks {
                 return Ok(())
@@ -423,7 +443,8 @@ fn fold_merge[K, V](mut tx: store.Tx, env: Derived[K, V], merge: store.Merge, li
 }
 
 // Deletes at most `rows` rows of `t` in [low, high); true while rows remain.
-fn drop_rows[J, W](mut tx: store.Tx, t: store.Table[J, W], take low: J, take high: J, rows: u64) -> Result[bool, store.Error] {
+fn drop_rows[J, W](mut tx: store.Tx, t: store.Table[J, W], take low: J, take high: J, rows: u64) ->
+    Result[bool, store.Error] {
     let (take keys, remains) = {
         let mut cursor = store.range(tx, t, Included(take low), Excluded(take high))?
         let mut keys: List[J] = list.new()
@@ -445,12 +466,15 @@ fn drop_rows[J, W](mut tx: store.Tx, t: store.Table[J, W], take low: J, take hig
     Ok(remains)
 }
 
-fn fold_drop[K, V](mut tx: store.Tx, env: Derived[K, V], g: u32, limits: store.Limits) -> Result[bool, store.Error] {
+fn fold_drop[K, V](mut tx: store.Tx, env: Derived[K, V], g: u32, limits: store.Limits) -> Result[
+    bool, store.Error] {
     let next = g + 1
-    if drop_rows(mut tx, env.postings, (g, string.from(""), 0u32), (next, string.from(""), 0u32), limits.rows)? {
+    if drop_rows(mut tx, env.postings, (g, string.from(""), 0u32), (next, string.from(""), 0u32),
+        limits.rows)? {
         return Ok(true)
     }
-    if drop_rows(mut tx, env.blocks, (g, string.from(""), 0u32), (next, string.from(""), 0u32), limits.rows)? {
+    if drop_rows(mut tx, env.blocks, (g, string.from(""), 0u32), (next, string.from(""), 0u32),
+        limits.rows)? {
         return Ok(true)
     }
     if drop_rows(mut tx, env.heads, (g, string.from("")), (next, string.from("")), limits.rows)? {
@@ -582,7 +606,8 @@ fn ranked[K](left: (Bytes, Hit[K]), right: (Bytes, Hit[K])) -> Order {
 }
 
 fn position_order(left: Hit[u64], right: Hit[u64]) -> Order {
-    if float.gt(left.score, right.score) || (float.eq(left.score, right.score) && left.key < right.key) {
+    if float.gt(left.score, right.score) || (float.eq(left.score, right.score) && left.key <
+        right.key) {
         Less
     } else if float.lt(left.score, right.score) || left.key > right.key {
         Greater
@@ -670,12 +695,14 @@ fn enters[K](best: List[(Bytes, Hit[K])], k: u64, raw: Bytes, score: f64) -> boo
         return true
     }
     let worst = view best[0]
-    float.gt(score, worst.1 .score) || (float.eq(score, worst.1 .score) && list.compare_bytes(raw, worst.0) == Less)
+    float.gt(score, worst.1 .score) || (float.eq(score, worst.1 .score) && list.compare_bytes(raw,
+        worst.0) == Less)
 }
 
 // Scores a row read from the source: the tail's rows, or every row when the
 // transaction has no published base.
-fn score_row[K, V](mut best: List[(Bytes, Hit[K])], k: u64, s: Text[K, V], scoring: Scoring, take key: K, value: V, allows: scoped fn(K) -> bool) -> Result[(), store.Error] {
+fn score_row[K, V](mut best: List[(Bytes, Hit[K])], k: u64, s: Text[K, V], scoring: Scoring,
+    take key: K, value: V, allows: scoped fn(K) -> bool) -> Result[(), store.Error] {
     let mention = mention_of((code.callable(s.derived.terms))(key, value))?
     if let Some(score) = row_score(scoring, mention) {
         let raw = key_bytes(s.derived.primary, key)
@@ -694,7 +721,8 @@ const TAIL_PAGE: store.Limits = store.Limits(rows: 256, byte_limit: 1048576)
 /// that would enter the top `k`, and only allowed rows rank; block-max
 /// pruning leaves rows that cannot reach the top `k` unscored and unasked. While the
 /// statistics build the query answers `NotReady` with their name.
-pub fn query[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, params: Bm25, allows: scoped fn(K) -> bool) -> Result[List[Hit[K]], store.Error] {
+pub fn query[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, params: Bm25,
+    allows: scoped fn(K) -> bool) -> Result[List[Hit[K]], store.Error] {
     let corpus = store.totals(tx, s.stats, Corpus)?
     let mut hits: List[Hit[K]] = list.new()
     if k == 0 || corpus.sum == 0 {
@@ -710,7 +738,8 @@ pub fn query[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, params: Bm
         }
         let df = store.totals(tx, s.stats, Posting(clone(term), 0, 0))?.count
         if df != 0 {
-            list.push(mut terms, Weighted(term: take term, weight: inverse_frequency(corpus.count, df)))
+            list.push(mut terms, Weighted(term: take term, weight: inverse_frequency(corpus.count,
+                df)))
         }
     }
     if list.len(terms) == 0 {
@@ -721,7 +750,8 @@ pub fn query[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, params: Bm
     let mut tail: std.set.Set[Bytes] = std.set.new()
     let mut resume: Option[Bytes] = None
     loop {
-        let Some(take page) = store.read_tail(tx, s.projection, s.docs, take resume, TAIL_PAGE)? else {
+        let Some(take page) = store.read_tail(tx, s.projection, s.docs, take resume,
+            TAIL_PAGE)? else {
             // No published base for this transaction: score every row.
             let mut rows = store.range(tx, s.docs, Unbounded, Unbounded)?
             while let Some((take key, take value)) = store.next_in(tx, mut rows)? {

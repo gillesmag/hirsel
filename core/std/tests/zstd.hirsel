@@ -70,7 +70,8 @@ fn split_decode() -> bool {
     for row in wires {
         let (original, dictionary, wire) = row
         let expected = plain[original]
-        if dictionary == 0 && (!same_outputs(wire, expected, 8388608, true) || !same_outputs(wire, expected, 8388608, false)) {
+        if dictionary == 0 && (!same_outputs(wire, expected, 8388608, true) || !same_outputs(wire,
+            expected, 8388608, false)) {
             return false
         }
     }
@@ -114,11 +115,15 @@ fn entropy_edges() -> bool {
     let off0 = b"(\xb5/\xfd\x00\x00E\x00\x00\x08\x00\x02\x00/C\x0b\xae"
     let huff = b"(\xb5/\xfd\x00\x00U\x00\x00r\x80\x01\x04 ~\x1f\x02\xaa\x00"
     let extra = b"(\xb5/\xfd\x00\x00\x95\x00\x00hHello World!\x0a\x80\x00\x00\x00"
-    let endless = b"\x28\xb5\x2f\xfd\x00\x00\x5d\x00\x00\x12\xc0\x01\x05\x10\xf8\x01\x00\x04\x02\x00"
-    let single_symbol = b"\x28\xb5\x2f\xfd\x00\x00\x6d\x00\x00\x08\x61\x01\xa8\x10\xf8\x01\xf0\x03\xf0\x03\x00\x80"
+    let endless =
+        b"\x28\xb5\x2f\xfd\x00\x00\x5d\x00\x00\x12\xc0\x01\x05\x10\xf8\x01\x00\x04\x02\x00"
+    let single_symbol =
+        b"\x28\xb5\x2f\xfd\x00\x00\x6d\x00\x00\x08\x61\x01\xa8\x10\xf8\x01\xf0\x03\xf0\x03\x00\x80"
     let actual = result.unwrap(zstd.decode(single_symbol, 4, 1024))
     let original = string.as_bytes("aaaa")
-    actual == original && same_outputs(single_symbol, original, 1024, true) && is_error(off0, 1024, 1024, Corrupt()) && is_error(huff, 1024, 1024, Corrupt()) && is_error(extra, 1024, 1024, Corrupt()) && is_error(endless, 1024, 1024, Corrupt())
+    actual == original && same_outputs(single_symbol, original, 1024, true) && is_error(off0, 1024,
+        1024, Corrupt()) && is_error(huff, 1024, 1024, Corrupt()) && is_error(extra, 1024, 1024,
+        Corrupt()) && is_error(endless, 1024, 1024, Corrupt())
 }
 
 // RFC 8878 framing, including vectors carried over from SEM-3-zstd-bounds-run.
@@ -146,7 +151,12 @@ fn hostile_decode() -> bool {
     let trailing = b"\x28\xb5\x2f\xfd\x20\x05\x29\x00\x00hello\xff"
     let short_block = b"\x28\xb5\x2f\xfd\x00\x00\x95\x00\x00\xbc\xf3\xae\xa5\x9f\xe3"
     let large_window = b"\x28\xb5\x2f\xfd\x00\xff"
-    checksums && refunds(bad_magic) && entropy_edges() && is_error(frame, 4, 5, TooLarge()) && is_error(frame, 5, 4, WindowTooLarge(5)) && is_error(large_window, 65536, 1024, WindowTooLarge(4123168604160)) && is_error(reserved, 5, 5, ReservedBit()) && is_error(wrong_size, 5, 5, ContentSize()) && is_error(oversize, 6, 5, BlockOversize()) && is_error(bad_magic, 5, 5, BadMagic()) && is_error(trailing, 5, 5, TrailingData(14)) && is_error(short_block, 1024, 1024, Truncated())
+    checksums && refunds(bad_magic) && entropy_edges() && is_error(frame, 4, 5, TooLarge()) &&
+        is_error(frame, 5, 4, WindowTooLarge(5)) && is_error(large_window, 65536, 1024,
+        WindowTooLarge(4123168604160)) && is_error(reserved, 5, 5, ReservedBit()) && is_error(
+        wrong_size, 5, 5, ContentSize()) && is_error(oversize, 6, 5, BlockOversize()) && is_error(
+        bad_magic, 5, 5, BadMagic()) && is_error(trailing, 5, 5, TrailingData(14)) && is_error(
+        short_block, 1024, 1024, Truncated())
 }
 
 // Every level writes a checksummed frame that decodes to its original bytes.

@@ -40,7 +40,8 @@ pub fn push_static_value(i: u64, mut out: Bytes) {
 }
 
 // RFC 7541 §5.1 prefixed integers. Ok(None) means the input ends inside the integer.
-fn read_prefixed(input: Bytes, mut at: u64, end: u64, bits: u64) -> Result[Option[u64], QpackError] {
+fn read_prefixed(input: Bytes, mut at: u64, end: u64, bits: u64) -> Result[Option[u64],
+    QpackError] {
     if at >= end {
         return Ok(None)
     }
@@ -138,7 +139,8 @@ pub fn huffman_encode(s: Bytes, mut out: Bytes) {
 /// Decode input[at..end) onto out, refusing to grow out past limit bytes (TooLarge). EOS
 /// inside the string, padding longer than 7 bits, or padding that is not all ones is
 /// Decompression (RFC 7541 §5.2).
-pub fn huffman_decode(input: Bytes, at: u64, end: u64, limit: u64, mut out: Bytes) -> Result[(), QpackError] {
+pub fn huffman_decode(input: Bytes, at: u64, end: u64, limit: u64, mut out: Bytes) -> Result[(),
+    QpackError] {
     let mut code = 0u64
     let mut len = 0u64
     let mut written = 0u64
@@ -177,7 +179,8 @@ pub fn huffman_decode(input: Bytes, at: u64, end: u64, limit: u64, mut out: Byte
 }
 
 /// A string literal (RFC 9204 §4.1.2) whose length prefix has bits bits and H flag h_bit.
-fn read_string(input: Bytes, mut at: u64, end: u64, bits: u64, h_bit: u8, limit: u64, mut out: Bytes) -> Result[(), QpackError] {
+fn read_string(input: Bytes, mut at: u64, end: u64, bits: u64, h_bit: u8, limit: u64,
+    mut out: Bytes) -> Result[(), QpackError] {
     let huffman = input[at] & h_bit != 0
     let mut i = at
     let len = need(read_prefixed(input, mut i, end, bits))?
@@ -252,7 +255,8 @@ fn charge(mut used: u64, add: u64, limit: u64) -> Result[(), QpackError] {
     Ok(())
 }
 
-fn push_static(i: u64, mut used: u64, limit: u64, mut fields: List[Field]) -> Result[(), QpackError] {
+fn push_static(i: u64, mut used: u64, limit: u64, mut fields: List[Field]) -> Result[(),
+    QpackError] {
     if i >= STATIC_COUNT {
         return Error(Decompression)
     }
@@ -276,7 +280,8 @@ fn left(used: u64, limit: u64) -> u64 {
 /// §4.2.2) is bounded by max_size as each string is decoded: past it is TooLarge and
 /// decoding stops there. A non-zero Required Insert Count or any dynamic or post-base
 /// reference is Decompression (RFC 9204 §4.5.1, §2.2.3, with a table capacity of 0).
-pub fn decode_section(input: Bytes, at: u64, end: u64, max_size: u64, mut fields: List[Field]) -> Result[(), QpackError] {
+pub fn decode_section(input: Bytes, at: u64, end: u64, max_size: u64, mut fields: List[Field]) ->
+    Result[(), QpackError] {
     let mut i = at
     if need(read_prefixed(input, mut i, end, 8))? != 0 {
         return Error(Decompression)

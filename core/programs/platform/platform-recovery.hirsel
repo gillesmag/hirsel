@@ -3,7 +3,8 @@ pub type Binding: codec + send {
     n_place: u64
 }
 
-pub type Recovery: codec + send = Unmatched(launcher.Attempt, u64, Bytes, Option[u64]) | Adopted(launcher.Attempt, u64, Bytes)
+pub type Recovery: codec + send = Unmatched(launcher.Attempt, u64, Bytes, Option[u64]) | Adopted(
+    launcher.Attempt, u64, Bytes)
 
 fn put_activation(k: (u64, u64), mut out: Bytes) {
     std.codec.put_key_u64(k.0, mut out)
@@ -24,7 +25,8 @@ fn activation_schema(mut s: std.codec.Schema) -> Result[(), std.codec.EncodeErro
 }
 
 fn activation_key() -> std.codec.Key[(u64, u64)] {
-    std.codec.key_make(code.describe(put_activation), code.describe(take_activation), code.describe(activation_schema))
+    std.codec.key_make(code.describe(put_activation), code.describe(take_activation), code.describe(
+        activation_schema))
 }
 
 fn status_text(s: launcher.Status) -> String {
@@ -63,10 +65,15 @@ fn start_current(found: u64, selected: launcher.Selection) -> String {
 }
 
 // Record the first accepted PlaceOpened before any decision that depends on the store.
-fn record_store(mut h: Host, name: String, incarnation: u64, ready: runner.PlaceReady, authoritative: bool, gen: u64, claim: Option[(u64, Bytes)], accepting_restore: bool) -> Result[(), Refused] waits {
+fn record_store(mut h: Host, name: String, incarnation: u64, ready: runner.PlaceReady,
+    authoritative: bool, gen: u64, claim: Option[(u64, Bytes)], accepting_restore: bool) -> Result[
+    (), Refused] waits {
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(authoritative), store.copy_env(incarnation), store.copy_env(name), store.copy_env(ready), store.copy_env(t), store.copy_env(gen), store.copy_env(claim), store.copy_env(accepting_restore)), fn(mut tx, call_env) -> Result[(), Refused] {
+        store.run(mut h.db, None, (store.copy_env(authoritative), store.copy_env(incarnation),
+            store.copy_env(name), store.copy_env(ready), store.copy_env(t), store.copy_env(gen),
+            store.copy_env(claim), store.copy_env(accepting_restore)), fn(mut tx, call_env) ->
+            Result[(), Refused] {
             let Some(found) = st(store.fetch(tx, call_env.4 .groups, call_env.2))? else {
                 return Error(Unknown)
             }
@@ -74,7 +81,8 @@ fn record_store(mut h: Host, name: String, incarnation: u64, ready: runner.Place
                 return Error(Unknown)
             }
             if call_env.7 {
-                let Some(saved) = st(store.fetch(tx, call_env.4 .restored_groups, found.incarnation))? else {
+                let Some(saved) = st(store.fetch(tx, call_env.4 .restored_groups,
+                    found.incarnation))? else {
                     return Error(Unknown)
                 }
                 let mut intent = saved
@@ -84,7 +92,8 @@ fn record_store(mut h: Host, name: String, incarnation: u64, ready: runner.Place
                             if row.group.incarnation != found.incarnation {
                                 return Error(Unknown)
                             }
-                            finish_request(mut tx, call_env.4, call_env.2, d, InstalledPhase(call_env.3 .version, clone(found.assembly), clone(report)))?
+                            finish_request(mut tx, call_env.4, call_env.2, d, InstalledPhase(
+                                call_env.3 .version, clone(found.assembly), clone(report)))?
                         }
                     }
                 }
@@ -222,7 +231,8 @@ fn opens_cutover(h: Host, name: String, ready: runner.PlaceReady) -> bool waits 
     let Some(read) = read_place(ready.read) else {
         return false
     }
-    match store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.deploys, name) {
+    match store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.deploys,
+        name) {
         Ok(Some(d)) => list.len(d.digest) == 32u64 && read.prepared == d.digest,
         _ => false,
     }
@@ -256,13 +266,15 @@ fn drop_retained(mut g: GroupRow, assembly: Bytes) {
     }
 }
 
-fn index_release(mut tx: store.Tx, t: Tables, g: GroupRow, activation: u64, assembly: Bytes) -> Result[(), Refused] {
+fn index_release(mut tx: store.Tx, t: Tables, g: GroupRow, activation: u64, assembly: Bytes) ->
+    Result[(), Refused] {
     st(store.put(mut tx, t.activations, (g.incarnation, activation), assembly))
 }
 
 // Apply the Roots rule to the two records from this attempt. Any unrelated
 // retained release keeps its existing root, including NEW if it predated this attempt.
-fn select_release(mut tx: store.Tx, t: Tables, mut g: GroupRow, d: DeployRow, activation: u64, new: bool, installed: bool) -> Result[(), Refused] {
+fn select_release(mut tx: store.Tx, t: Tables, mut g: GroupRow, d: DeployRow, activation: u64,
+    new: bool, installed: bool) -> Result[(), Refused] {
     g.assembly = if new {
         clone(d.assembly)
     } else {
@@ -292,9 +304,12 @@ fn matches_binding(candidate: Option[Binding], identity: Bytes) -> bool {
     }
 }
 
-fn pick_release(g: GroupRow, d: DeployRow, read: runner.PlaceRead, installed: bool, adopting: bool) -> Option[bool] {
-    let old = (!adopting || roots_release(g, d.old_assembly)) && matches_binding(d.old_binding, read.binding)
-    let new = (!adopting || roots_release(g, d.assembly)) && matches_binding(d.binding, read.binding)
+fn pick_release(g: GroupRow, d: DeployRow, read: runner.PlaceRead, installed: bool,
+    adopting: bool) -> Option[bool] {
+    let old = (!adopting || roots_release(g, d.old_assembly)) && matches_binding(d.old_binding,
+        read.binding)
+    let new = (!adopting || roots_release(g, d.assembly)) && matches_binding(d.binding,
+        read.binding)
     if old && new {
         Some(installed)
     } else if new {
@@ -313,7 +328,8 @@ fn recovery_attempt(mark: Recovery) -> launcher.Attempt {
     }
 }
 
-fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: launcher.Selection, raw: Bytes, opened: bool) waits {
+fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: launcher.Selection,
+    raw: Bytes, opened: bool) waits {
     if opened {
         let mut v = vol_read(h, name)
         v.failing = false
@@ -324,7 +340,9 @@ fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: 
     }
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(gen), store.copy_env(name), store.copy_env(opened), store.copy_env(selected), store.copy_env(version), store.copy_env(read), store.copy_env(t)), fn(mut tx, call_env) -> Result[bool, Refused] {
+        store.run(mut h.db, None, (store.copy_env(gen), store.copy_env(name), store.copy_env(
+            opened), store.copy_env(selected), store.copy_env(version), store.copy_env(read),
+            store.copy_env(t)), fn(mut tx, call_env) -> Result[bool, Refused] {
             let Some(w) = st(store.fetch(tx, call_env.6 .wake, call_env.1))? else {
                 return Ok(false)
             }
@@ -348,7 +366,8 @@ fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: 
             if g.store_id != Some((call_env.5 .store_hi, call_env.5 .store_lo)) {
                 return Ok(false)
             }
-            let mark = Unmatched(d.attempt, call_env.4, clone(call_env.5 .binding), call_env.5 .n_place)
+            let mark = Unmatched(d.attempt, call_env.4, clone(call_env.5 .binding),
+                call_env.5 .n_place)
             match d.outcome {
                 Undecided(probe) => {
                     if !absence_is_final(call_env.2, call_env.5, d.old_claim) {
@@ -411,7 +430,8 @@ fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: 
                             // A replay before the end's acknowledgement still finishes the
                             // adoption that this start already committed.
                             return Ok(match prior {
-                                Adopted(_, _, _) => call_env.3 .activation != call_env.4 || call_env.3 .assembly != assembly,
+                                Adopted(_, _, _) => call_env.3 .activation != call_env.4 ||
+                                    call_env.3 .assembly != assembly,
                                 Unmatched(_, _, _, _) => false,
                             })
                         }
@@ -421,7 +441,8 @@ fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: 
                         Ok(true)
                     } else {
                         if let Unmatched(_, at, identity, n_place) = prior {
-                            if at == call_env.4 && identity == call_env.5 .binding && n_place == call_env.5 .n_place {
+                            if at == call_env.4 && identity == call_env.5 .binding && n_place ==
+                                call_env.5 .n_place {
                                 return Ok(false)
                             }
                         }
@@ -466,7 +487,8 @@ fn failing_last(h: Host, name: String, outcome: String) -> String waits {
     let Some(Unmatched(attempt, version, identity, n_place)) = take recovery else {
         return string.from(outcome)
     }
-    let Ok(Some(d)) = store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.deploys, name) else {
+    let Ok(Some(d)) = store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db),
+        h.t.deploys, name) else {
         return string.from(outcome)
     }
     if !same_attempt(d.attempt, attempt) {
@@ -499,23 +521,31 @@ fn failing_last(h: Host, name: String, outcome: String) -> String waits {
     take message
 }
 
-fn check_restored_launch(h: Host, g: GroupRow, ready: runner.PlaceReady, current_gen: bool) -> Result[bool, Refused] waits {
-    let Some(intent) = st(store.get(st(store.reader(h.db, 0u64))?, store.snapshot(h.db), h.t.restored_groups, g.incarnation))? else {
+fn check_restored_launch(h: Host, g: GroupRow, ready: runner.PlaceReady, current_gen: bool) ->
+    Result[bool, Refused] waits {
+    let Some(intent) = st(store.get(st(store.reader(h.db, 0u64))?, store.snapshot(h.db),
+        h.t.restored_groups, g.incarnation))? else {
         return Ok(false)
     }
-    if intent.accepted && (!current_gen || g.activation != intent.activation || g.assembly != intent.assembly) {
+    if intent.accepted && (!current_gen || g.activation != intent.activation || g.assembly !=
+        intent.assembly) {
         return Ok(false)
     }
     let Some(read) = read_place(ready.read) else {
         return Error(Denied("missing restored release evidence"))
     }
-    if !current_gen || g.assembly != intent.assembly || ready.version == 0 || (intent.activation != 0 && ready.version != intent.activation) || (g.activation != 0 && g.activation != ready.version) || ready.release != intent.release || read.binding != intent.binding.identity || read.n_place != Some(intent.binding.n_place) || read.store_hi != ready.store_hi || read.store_lo != ready.store_lo {
+    if !current_gen || g.assembly != intent.assembly || ready.version == 0 || (intent.activation !=
+        0 && ready.version != intent.activation) || (g.activation != 0 && g.activation !=
+        ready.version) || ready.release != intent.release || read.binding !=
+        intent.binding.identity || read.n_place != Some(intent.binding.n_place) || read.store_hi !=
+        ready.store_hi || read.store_lo != ready.store_lo {
         return Error(Denied("restored release mismatch"))
     }
     Ok(!intent.accepted)
 }
 
-fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut out: List[launcher.Request]) waits {
+fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut out: List[
+    launcher.Request]) waits {
     let Some(g) = current(h, c) else {
         return
     }
@@ -527,7 +557,8 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
         let is_current = run_gen(h, name) == Some(gen)
         let candidate = cut_of(h, name)
         let is_candidate = match candidate {
-            Some(cut) => cut.candidate == gen && cut.activation == ready.version && cut.release == ready.release,
+            Some(cut) => cut.candidate == gen && cut.activation == ready.version && cut.release ==
+                ready.release,
             None => false,
         }
         if !is_current {
@@ -543,7 +574,8 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
         if let Some(expected) = g.store_id {
             if expected != actual {
                 if is_current {
-                    unsuccessful(mut h, name, runner.store_mismatch(expected, actual), false, now, mut out)
+                    unsuccessful(mut h, name, runner.store_mismatch(expected, actual), false, now,
+                        mut out)
                 }
                 list.push(mut out, Kill(clone(c)))
                 return
@@ -560,8 +592,10 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
             },
         }
         let claim = opened_claim(ready)
-        if accepting_restore || is_none(g.store_id) || (is_current && (g.activation == 0u64 || !is_none(g.recovery))) || has_new_claim(g, gen, claim) {
-            if let Error(_) = record_store(mut h, name, g.incarnation, ready, is_current, gen, claim, accepting_restore) {
+        if accepting_restore || is_none(g.store_id) || (is_current && (g.activation == 0u64 ||
+            !is_none(g.recovery))) || has_new_claim(g, gen, claim) {
+            if let Error(_) = record_store(mut h, name, g.incarnation, ready, is_current, gen,
+                claim, accepting_restore) {
                 list.push(mut out, Kill(clone(c)))
                 return
             }
@@ -594,18 +628,21 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
                     // fails, never counts as opened, and the assignment parks.
                     PlaceDeposed(epoch, holder) => {
                         park_deposed(mut h, name, epoch, holder)
-                        abort_cut(mut h, name, g, take cut, deposed_text(epoch, holder), now, mut out)
+                        abort_cut(mut h, name, g, take cut, deposed_text(epoch, holder), now,
+                            mut out)
                     },
                     _ => (),
                 }
             } else if gen == cut.old {
                 match reply {
                     // The launcher can refuse to forward a cutover to a missing endpoint.
-                    PlaceRefused(why) if !cut.held => abort_cut(mut h, name, g, take cut, why, now, mut out),
+                    PlaceRefused(why) if !cut.held => abort_cut(mut h, name, g, take cut, why, now,
+                        mut out),
                     // OLD lost the store, held or not: OLD's end then parks.
                     PlaceDeposed(epoch, holder) => {
                         park_deposed(mut h, name, epoch, holder)
-                        abort_cut(mut h, name, g, take cut, deposed_text(epoch, holder), now, mut out)
+                        abort_cut(mut h, name, g, take cut, deposed_text(epoch, holder), now,
+                            mut out)
                     },
                     _ => (),
                 }
@@ -619,15 +656,19 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
                 }
                 match reply {
                     PlaceOpened(ready) => {
-                        report_recovery(mut h, name, gen, ready.version, run.selected, ready.read, true)
-                        set_run(mut h, name, Some(Run(gen: gen, phase: Ready(now.mono_ns), selected: clone(run.selected))))
+                        report_recovery(mut h, name, gen, ready.version, run.selected, ready.read,
+                            true)
+                        set_run(mut h, name, Some(Run(gen: gen, phase: Ready(now.mono_ns),
+                            selected: clone(run.selected))))
                         if let Ready(_) = run.phase {
                             ()
                         } else {
-                            record_event(mut h, c.group.incarnation, Some(gen), Some(ready.version), None, ReadyLifecycle)
+                            record_event(mut h, c.group.incarnation, Some(gen), Some(ready.version),
+                                None, ReadyLifecycle)
                         }
                     },
-                    PlaceStoreMismatch(ehi, elo, ahi, alo) => unsuccessful(mut h, name, runner.store_mismatch((ehi, elo), (ahi, alo)), false, now, mut out),
+                    PlaceStoreMismatch(ehi, elo, ahi, alo) => unsuccessful(mut h, name,
+                        runner.store_mismatch((ehi, elo), (ahi, alo)), false, now, mut out),
                     PlaceCurrent(version, read) => {
                         if adopt_genesis(mut h, name, g.incarnation, version) {
                             let mut v = vol_read(h, name)

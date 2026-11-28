@@ -1,6 +1,7 @@
 // AWFY JavaScript json.js. Keep the benchmark's own parser and hash-indexed
 // object representation, including the original first lookup path.
-type Value = Null | True | False | Number(String) | Str(String) | Array(List[Value]) | Object(Members)
+type Value = Null | True | False | Number(String) | Str(String) | Array(List[Value]) | Object(
+    Members)
 
 type Members {
     names: List[String],
@@ -179,7 +180,7 @@ fn array(input: String, mut c: Cursor) -> Result[Value, Error] {
 
 fn object(input: String, mut c: Cursor) -> Result[Value, Error] {
     advance(input, mut c)
-    let mut members = Members(names: list.new(), values: list.new(), hash_index:[0; 32])
+    let mut members = Members(names: list.new(), values: list.new(), hash_index: [0; 32])
     skip_whitespace(input, mut c)
     if !consume(input, mut c, 125) {
         let mut more = true

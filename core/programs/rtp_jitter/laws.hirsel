@@ -46,7 +46,8 @@ fn check_stream(name: String, codec: depack.Codec, packets: List[Bytes], swap: b
                 }
                 let want = view wants[w]
                 let low: u32 = int.truncate(ts)
-                if low != want.ts || key != want.key || list.len(data) != want.size || digest_hex(data) != want.digest {
+                if low != want.ts || key != want.key || list.len(data) != want.size || digest_hex(
+                    data) != want.digest {
                     let mut m = "frame differs from str0m: "
                     string.push(mut m, name)
                     string.push(mut m, " ")
@@ -162,7 +163,8 @@ fn wall(s: sync.Sync, ts: i64) -> i64 {
 /// oracle: RFC 3550 §§4, 6.4.1 by hand: 0xe8b12345 seconds is 3903923013, fraction 0x80000000 is 500000000 ns, and 1/90000 s floors to -11112 ns.
 @test
 fn sync_maps_sender_report_to_wall_clock() -> Result[(), ()] {
-    if sync.ntp_ns(0x0000000510000000) != 5062500000 || sync.ntp_ns(0xffffffff) != 999999999 || sync.ntp_ns(1) != 0 {
+    if sync.ntp_ns(0x0000000510000000) != 5062500000 || sync.ntp_ns(0xffffffff) != 999999999 ||
+        sync.ntp_ns(1) != 0 {
         fail("NTP fraction to nanoseconds")
     }
     let base: i64 = 3903923013500000000
@@ -208,7 +210,8 @@ fn playout_target_by_hand() -> Result[(), ()] {
         playout.observe(mut low, ts, arrival)
         playout.observe(mut high, ts, arrival)
     }
-    if playout.target_us(p) != 95000 || playout.target_us(low) != 120000 || playout.target_us(high) != 60000 {
+    if playout.target_us(p) != 95000 || playout.target_us(low) != 120000 || playout.target_us(
+        high) != 60000 {
         fail("95th percentile of 0..99 ms, or its bounds")
     }
     for i in 100u64 .. 200 {

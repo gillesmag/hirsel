@@ -2,8 +2,13 @@
 pub fn main(err: Stderr) -> Result[(), Exit] {
     match stderr.write(err, "err") {
         Ok(()) => Error(Exit(status: 1)),
-        Error(e) => if e.written != 0u64 { Error(Exit(status: 2)) } else {
-            match e.error { Closed => Ok(()), _ => Error(Exit(status: 3)) }
+        Error(e) => if e.written != 0u64 {
+            Error(Exit(status: 2))
+        } else {
+            match e.error {
+                Closed => Ok(()),
+                _ => Error(Exit(status: 3))
+            }
         }
     }
 }

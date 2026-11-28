@@ -1,9 +1,16 @@
 // Native oracle: three arguments alpha, beta and empty; exit 0 with no output.
 pub fn main(a: Args) -> Result[(), Exit] {
-    if args.len(a) != 3u64 { return Error(Exit(status: 1)) }
+    if args.len(a) != 3u64 {
+        return Error(Exit(status: 1))
+    }
     let first = option.unwrap(args.get(a, 0))
     let second = option.unwrap(args.get(a, 1))
     let empty = option.unwrap(args.get(a, 2))
-    if first != "alpha" || second != "beta" || empty != "" { return Error(Exit(status: 2)) }
-    match args.get(a, 3) { Some(_) => Error(Exit(status: 3)), None => Ok(()) }
+    if first != "alpha" || second != "beta" || empty != "" {
+        return Error(Exit(status: 2))
+    }
+    match args.get(a, 3) {
+        Some(_) => Error(Exit(status: 3)),
+        None => Ok(())
+    }
 }

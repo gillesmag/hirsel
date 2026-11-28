@@ -3,12 +3,16 @@ fn child(take f: HostFile) -> u64 waits {
     result.unwrap(host.close(take f))
     7u64
 }
+
 pub fn main(d: Dir, tasks: Tasks) -> Result[(), Exit] {
     let f = result.unwrap(host.open(d, "input", Read))
     let mut h = task.spawn(tasks, bytes 0, take f, child)
     task.cancel(mut h)
     match task.join(take h) {
-        Error(Cancelled(take causes)) => { let _ = take causes; Ok(()) },
+        Error(Cancelled(take causes)) => {
+            let _ = take causes;
+            Ok(())
+        },
         _ => Error(Exit(status: 1))
     }
 }

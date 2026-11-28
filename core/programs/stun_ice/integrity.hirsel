@@ -30,7 +30,8 @@ fn copy_prefix(packet: Bytes, at: u64, tag_len: u64, mut scratch: Bytes) {
     list.set_word_be(mut scratch, 2, length)
 }
 
-fn sign_sha1(key: KeyView, packet: Bytes, at: u64, mut scratch: Bytes) -> Result[Inline[u8, 20], Error] {
+fn sign_sha1(key: KeyView, packet: Bytes, at: u64, mut scratch: Bytes) -> Result[Inline[u8, 20],
+    Error] {
     match key {
         ShortView(raw_key) => Ok(sha1_prefix(raw_key, packet, at, mut scratch)),
         LongView(secret_key) => {
@@ -40,7 +41,8 @@ fn sign_sha1(key: KeyView, packet: Bytes, at: u64, mut scratch: Bytes) -> Result
     }
 }
 
-fn sign_sha256(key: KeyView, packet: Bytes, at: u64, mut scratch: Bytes) -> Result[Inline[u8, 32], Error] {
+fn sign_sha256(key: KeyView, packet: Bytes, at: u64, mut scratch: Bytes) -> Result[Inline[u8, 32],
+    Error] {
     match key {
         ShortView(raw_key) => Ok(sha256_prefix(raw_key, packet, at)),
         LongView(secret_key) => {

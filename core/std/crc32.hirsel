@@ -50,7 +50,8 @@ pub fn update(crc: u32, input: Bytes, lo: u64, hi: u64) -> u32 {
         let f: u64 = int.widen((word >> 16) & 255)
         let g: u64 = int.widen((word >> 8) & 255)
         let h: u64 = int.widen(word & 255)
-        value = TABLE[a] ^ TABLE[256 + b1] ^ TABLE[512 + c] ^ TABLE[768 + d] ^ TABLE[1024 + e] ^ TABLE[1280 + f] ^ TABLE[1536 + g] ^ TABLE[1792 + h]
+        value = TABLE[a] ^ TABLE[256 + b1] ^ TABLE[512 + c] ^ TABLE[768 + d] ^ TABLE[1024 + e] ^
+            TABLE[1280 + f] ^ TABLE[1536 + g] ^ TABLE[1792 + h]
         at += 8
     }
     while at < n {

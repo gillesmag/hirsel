@@ -13,11 +13,14 @@ fn find_document(clock: Clock, random: Random) -> Result[(), store.Error] waits 
     let mut db = store.memory(clock, random, options)
     let mut declaration = store.declare(db, Migrate)?
     let recipe_codec: std.codec.Codec[Recipe] = std.codec.of()
-    let mut table = store.declare_table(mut declaration, "recipes", std.codec.key_u64(), recipe_codec)?
-    let text = search.declare(mut declaration, mut table, "text", list.new(), code.describe(recipe_terms))?
+    let mut table = store.declare_table(mut declaration, "recipes", std.codec.key_u64(),
+        recipe_codec)?
+    let text = search.declare(mut declaration, mut table, "text", list.new(), code.describe(
+        recipe_terms))?
     let recipes = store.finish(mut declaration, take table)?
     let _ = store.seal(mut db, take declaration)?
-    let saved = store.run(mut db, None, (recipes, text), fn(mut tx, env) -> Result[List[search.Hit[u64]], store.Error] {
+    let saved = store.run(mut db, None, (recipes, text), fn(mut tx, env) -> Result[List[search.Hit[
+        u64]], store.Error] {
         store.put(mut tx, env.0, 1, Recipe(text: "lemon cake", published: true))?
         store.put(mut tx, env.0, 2, Recipe(text: "lemon ice cream", published: false))?
         search.query(tx, env.1, "lemon", 10, search.defaults(), scoped fn(id: u64) -> bool {

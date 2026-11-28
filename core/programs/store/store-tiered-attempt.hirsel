@@ -1,4 +1,5 @@
-pub type TieredAttemptStop: send = AttemptMiss(format.TieredTarget) | AttemptFold(u32) | AttemptPinLimit(Capacity) | AttemptAllocation(Capacity)
+pub type TieredAttemptStop: send = AttemptMiss(format.TieredTarget) | AttemptFold(u32)
+    | AttemptPinLimit(Capacity) | AttemptAllocation(Capacity)
 
 // The key a miss's demand descends by. Each operation installs its own as
 // its first access, so no stale context outlives the operation that set it.
@@ -72,7 +73,10 @@ pub type TieredTouchSet: send {
 }
 
 fn tiered_touch_set(partition: u64) -> TieredTouchSet {
-    TieredTouchSet(stamps: map.new(), touched_bytes: 0, partition: partition, seek: SeekOperation, values: ValuesNone, sibling_window: 0, ahead: NoAhead, siblings: list.new(), gather: TieredGather(on: false, full: false, seek: list.new(), values: ValuesNone, paths: list.new()), stopped: None, intent: None, source: 0, miss_source: 0)
+    TieredTouchSet(stamps: map.new(), touched_bytes: 0, partition: partition, seek: SeekOperation,
+        values: ValuesNone, sibling_window: 0, ahead: NoAhead, siblings: list.new(),
+        gather: TieredGather(on: false, full: false, seek: list.new(), values: ValuesNone,
+        paths: list.new()), stopped: None, intent: None, source: 0, miss_source: 0)
 }
 
 pub fn tiered_attempt(partition: u64, window: u64) -> core.Cell[TieredTouchSet] {
@@ -111,7 +115,8 @@ pub fn tiered_finish(take attempt: core.Cell[TieredTouchSet]) -> TieredTouchSet 
 // collection (§13.3 "Only a Tiered capture has one"), so only such a call
 // carries an attempt record and a Hot call allocates none. Its scans read
 // ahead by the call's window, as a Reader's do.
-pub fn call_attempt(tiered: bool, partition: u64, window: u64) -> Option[core.Cell[TieredTouchSet]] {
+pub fn call_attempt(tiered: bool, partition: u64, window: u64) -> Option[core.Cell[
+    TieredTouchSet]] {
     if tiered {
         Some(tiered_attempt(partition, window))
     } else {
@@ -126,7 +131,8 @@ pub fn call_attempt_latched(attempt: Option[core.Cell[TieredTouchSet]]) -> bool 
     }
 }
 
-pub fn call_attempt_finish(take attempt: Option[core.Cell[TieredTouchSet]]) -> Option[TieredTouchSet] {
+pub fn call_attempt_finish(take attempt: Option[core.Cell[TieredTouchSet]]) -> Option[
+    TieredTouchSet] {
     match take attempt {
         Some(take a) => Some(tiered_finish(take a)),
         None => None,
@@ -170,7 +176,8 @@ fn tiered_touch_entry(mut a: TieredTouchSet, take t: TieredTouch) -> bool {
 // already latched and will be discarded, so a step stop here tears nothing
 // the outcome reads; a touch that would pass the partition or cannot be
 // reserved ends the batch instead of latching a second stop.
-fn tiered_gather_touch(mut a: TieredTouchSet, stamp: u64, payload: u64, take miss: Option[format.TieredTarget]) -> bool {
+fn tiered_gather_touch(mut a: TieredTouchSet, stamp: u64, payload: u64, take miss: Option[
+    format.TieredTarget]) -> bool {
     let batching = match a.stopped {
         Some(AttemptMiss(_)) => a.gather.on && !a.gather.full,
         _ => false,
@@ -211,7 +218,8 @@ fn tiered_gather_touch(mut a: TieredTouchSet, stamp: u64, payload: u64, take mis
         a.gather.full = true
         return false
     }
-    list.push(mut a.gather.paths, TieredPath(target: take target, key: clone(a.gather.seek), values: clone(a.gather.values)))
+    list.push(mut a.gather.paths, TieredPath(target: take target, key: clone(a.gather.seek),
+        values: clone(a.gather.values)))
     if first {
         a.touched_bytes = total
         map.insert(mut a.stamps, stamp, ())
@@ -258,8 +266,10 @@ pub fn tiered_blocked(attempt: core.Cell[TieredTouchSet]) -> bool {
 
 // Hot and Cold payloads use one first-touch counter. A Hot PAGE passes the
 // image length, a Hot BLOB passes 8 + value length, and Cold uses the edge.
-pub fn tiered_touch(attempt: core.Cell[TieredTouchSet], stamp: u64, payload: u64, take miss: Option[format.TieredTarget]) -> bool {
-    cell.with(attempt, TieredTouch(stamp: stamp, payload: payload, miss: take miss), tiered_touch_entry)
+pub fn tiered_touch(attempt: core.Cell[TieredTouchSet], stamp: u64, payload: u64, take miss: Option[
+    format.TieredTarget]) -> bool {
+    cell.with(attempt, TieredTouch(stamp: stamp, payload: payload, miss: take miss),
+        tiered_touch_entry)
 }
 
 fn tiered_stopped_entry(mut a: TieredTouchSet, take nothing: ()) -> bool {
@@ -335,7 +345,8 @@ pub fn tiered_scanning(attempt: core.Cell[TieredTouchSet], reverse: bool) {
     cell.with(attempt, reverse, tiered_scanning_entry)
 }
 
-fn tiered_missed_page_entry(mut a: TieredTouchSet, take nothing: ()) -> Option[(std.page.PagePtr, u64)] {
+fn tiered_missed_page_entry(mut a: TieredTouchSet, take nothing: ()) -> Option[(std.page.PagePtr,
+    u64)] {
     tiered_settle(mut a)
     match a.stopped {
         Some(AttemptMiss(TieredPage(ptr))) => Some((clone(ptr), match a.ahead {
@@ -364,7 +375,9 @@ fn tiered_set_siblings(attempt: core.Cell[TieredTouchSet], take found: List[form
 // The visible pin map is looked up before the touch, so the path to the
 // install is the same on a hit and a miss. Nothing miss-specific runs before
 // it; the edge check runs after, so a Cache refusal precedes Corrupt.
-pub fn tiered_resolve_cold(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[format.TieredFrame]], target: format.TieredTarget) -> Result[Option[View[Arc[format.TieredFrame]]], types.Failure] in visible {
+pub fn tiered_resolve_cold(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
+    format.TieredFrame]], target: format.TieredTarget) -> Result[Option[View[Arc[
+    format.TieredFrame]]], types.Failure] in visible {
     let facts = format.tiered_frame_id(target)
     let found = map.get(visible, tiered_cache_key(facts))
     let owned: format.TieredTarget = clone(target)
@@ -382,7 +395,8 @@ pub fn tiered_resolve_cold(attempt: core.Cell[TieredTouchSet], visible: Map[Tier
     Ok(Some(frame))
 }
 
-fn tiered_touch_hot_page(attempt: core.Cell[TieredTouchSet], page: Arc[std.page.Page]) -> Result[(), types.Failure] {
+fn tiered_touch_hot_page(attempt: core.Cell[TieredTouchSet], page: Arc[std.page.Page]) -> Result[(),
+    types.Failure] {
     let image = std.page.image_of(page)
     let id = std.page.stamp(image)
     if id != 0 && !tiered_touch(attempt, id, list.len(std.page.payload(image)), None) {
@@ -391,7 +405,9 @@ fn tiered_touch_hot_page(attempt: core.Cell[TieredTouchSet], page: Arc[std.page.
     Ok(())
 }
 
-fn tiered_pinned_page(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[format.TieredFrame]], ptr: std.page.PagePtr, expected_level: Option[u8]) -> Result[View[Arc[std.page.Page]], types.Failure] in visible {
+fn tiered_pinned_page(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
+    format.TieredFrame]], ptr: std.page.PagePtr, expected_level: Option[u8]) -> Result[View[Arc[
+    std.page.Page]], types.Failure] in visible {
     let Some(frame) = tiered_resolve_cold(attempt, visible, TieredPage(ptr))? else {
         return Error(Missed)
     }
@@ -400,13 +416,16 @@ fn tiered_pinned_page(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCac
     }
     if let Some(wanted) = expected_level {
         if std.page.level(std.page.image_of(page)) != wanted {
-            return Error(format.disk_fault(manifest.paged_pack_path(ptr.pack)?, ptr.offset, Malformed))
+            return Error(format.disk_fault(manifest.paged_pack_path(ptr.pack)?, ptr.offset,
+                Malformed))
         }
     }
     Ok(page)
 }
 
-pub fn tiered_point_page(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[format.TieredFrame]], edge: std.page.Slot, expected_level: Option[u8]) -> Result[Arc[std.page.Page], types.Failure] {
+pub fn tiered_point_page(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
+    format.TieredFrame]], edge: std.page.Slot, expected_level: Option[u8]) -> Result[Arc[
+    std.page.Page], types.Failure] {
     if tiered_stopped(attempt) {
         return Error(Missed)
     }
@@ -422,14 +441,17 @@ pub fn tiered_point_page(attempt: core.Cell[TieredTouchSet], visible: Map[Tiered
     }
 }
 
-fn tiered_touch_hot_blob(attempt: core.Cell[TieredTouchSet], reference: std.page.BlobRef, contents: Arc[Bytes]) -> Result[(), types.Failure] {
+fn tiered_touch_hot_blob(attempt: core.Cell[TieredTouchSet], reference: std.page.BlobRef,
+    contents: Arc[Bytes]) -> Result[(), types.Failure] {
     if !tiered_touch(attempt, reference.stamp, 8 + list.len(contents), None) {
         return Error(Missed)
     }
     Ok(())
 }
 
-pub fn tiered_pinned_blob(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[format.TieredFrame]], ptr: std.page.BlobRef) -> Result[View[Arc[Bytes]], types.Failure] in visible {
+pub fn tiered_pinned_blob(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
+    format.TieredFrame]], ptr: std.page.BlobRef) -> Result[View[Arc[Bytes]],
+    types.Failure] in visible {
     let Some(frame) = tiered_resolve_cold(attempt, visible, TieredBlob(ptr))? else {
         return Error(Missed)
     }
@@ -439,7 +461,9 @@ pub fn tiered_pinned_blob(attempt: core.Cell[TieredTouchSet], visible: Map[Tiere
     Ok(contents)
 }
 
-fn tiered_point_value(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[format.TieredFrame]], page: Arc[std.page.Page], slot: u64) -> Result[Arc[Bytes], types.Failure] {
+fn tiered_point_value(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
+    format.TieredFrame]], page: Arc[std.page.Page], slot: u64) -> Result[Arc[Bytes],
+    types.Failure] {
     let Some(BlobEdge(reference)) = std.page.owning_edge(std.page.image_of(page), slot) else {
         let Some(value) = std.page.value_at(page, slot) else {
             fail("store: missing selected inline value")
@@ -461,7 +485,9 @@ fn tiered_point_value(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCac
     }
 }
 
-pub fn tiered_point_path(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[format.TieredFrame]], edge: std.page.Slot, expected_level: Option[u8], key: Bytes) -> Result[Option[Arc[Bytes]], types.Failure] {
+pub fn tiered_point_path(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
+    format.TieredFrame]], edge: std.page.Slot, expected_level: Option[u8], key: Bytes) -> Result[
+    Option[Arc[Bytes]], types.Failure] {
     let page = tiered_point_page(attempt, visible, edge, expected_level)?
     let image = std.page.image_of(page)
     if let Some(slot) = std.page.descend(image, key) {
@@ -490,7 +516,9 @@ fn tiered_leaf_prior(leaf: Arc[std.page.Page], key: Bytes) -> u32 {
     int.truncate(1 + list.len(stored))
 }
 
-fn tiered_plan_path(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[format.TieredFrame]], page: Arc[std.page.Page], key: Bytes) -> Result[Arc[std.page.Page], types.Failure] {
+fn tiered_plan_path(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
+    format.TieredFrame]], page: Arc[std.page.Page], key: Bytes) -> Result[Arc[std.page.Page],
+    types.Failure] {
     let image = std.page.image_of(page)
     let Some(slot) = std.page.descend(image, key) else {
         return Ok(arc.share(page))
@@ -510,7 +538,8 @@ fn tiered_plan_path(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCache
 
 // The leaf and any siblings that apply can need are resolved before encoding.
 // Reading the old width never resolves the old BLOB.
-pub fn tiered_plan_prior(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[format.TieredFrame]], tree: pages.PageTree, logical: Bytes) -> Result[u32, types.Failure] {
+pub fn tiered_plan_prior(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
+    format.TieredFrame]], tree: pages.PageTree, logical: Bytes) -> Result[u32, types.Failure] {
     if tiered_stopped(attempt) {
         return Error(Missed)
     }
@@ -521,7 +550,8 @@ pub fn tiered_plan_prior(attempt: core.Cell[TieredTouchSet], visible: Map[Tiered
             return Error(Missed)
         }
     }
-    let Some((edge, descriptor)) = std.page.collection_slot(tree.root, list.slice(logical, 0, 4)) else {
+    let Some((edge, descriptor)) = std.page.collection_slot(tree.root, list.slice(logical, 0,
+        4)) else {
         return Error(Stale(collection))
     }
     let key = list.slice(logical, 4, list.len(logical))
@@ -533,7 +563,9 @@ pub fn tiered_plan_prior(attempt: core.Cell[TieredTouchSet], visible: Map[Tiered
     Ok(tiered_leaf_prior(leaf, key))
 }
 
-fn tiered_edit_page(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[format.TieredFrame]], ptr: std.page.PagePtr, mut failure: Option[types.Failure]) -> Result[Arc[std.page.Page], std.page.Error] {
+fn tiered_edit_page(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
+    format.TieredFrame]], ptr: std.page.PagePtr, mut failure: Option[types.Failure]) -> Result[Arc[
+    std.page.Page], std.page.Error] {
     match tiered_point_page(attempt, visible, ColdPage(ptr), None) {
         Ok(take loaded) => Ok(take loaded),
         Error(take problem) => {
@@ -543,7 +575,10 @@ fn tiered_edit_page(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCache
     }
 }
 
-pub fn stage_tiered_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[format.TieredFrame]], base: std.page.Slot, empty_root: Arc[std.page.Page], key: Bytes, value: pages.ReplayValue, inline: u64, rightmost: bool, private_from: u64, mut next_stamp: u64) -> Result[Arc[std.page.Page], types.Failure] {
+pub fn stage_tiered_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
+    format.TieredFrame]], base: std.page.Slot, empty_root: Arc[std.page.Page], key: Bytes,
+    value: pages.ReplayValue, inline: u64, rightmost: bool, private_from: u64,
+    mut next_stamp: u64) -> Result[Arc[std.page.Page], types.Failure] {
     if tiered_stopped(attempt) {
         return Error(Missed)
     }
@@ -560,10 +595,13 @@ pub fn stage_tiered_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredC
             tiered_edit_page(attempt, visible, ptr, mut failure)
         }
         match value {
-            ReplayDirect(place) => std.page.insert_blob_ref(mut working, key, format.direct_ref(place), None, private_from, mut following_stamp, load),
-            ReplayPut(raw) => std.page.insert_shared_resolved(mut working, key, raw, inline, private_from, rightmost, mut following_stamp, load),
+            ReplayDirect(place) => std.page.insert_blob_ref(mut working, key, format.direct_ref(
+                place), None, private_from, mut following_stamp, load),
+            ReplayPut(raw) => std.page.insert_shared_resolved(mut working, key, raw, inline,
+                private_from, rightmost, mut following_stamp, load),
             ReplayAbsent => {
-                match std.page.remove_resolved(mut working, key, empty_root, private_from, mut following_stamp, load) {
+                match std.page.remove_resolved(mut working, key, empty_root, private_from,
+                    mut following_stamp, load) {
                     Ok(_) => Ok(()),
                     Error(problem) => Error(problem),
                 }
@@ -578,7 +616,10 @@ pub fn stage_tiered_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredC
     Ok(take working)
 }
 
-pub fn stage_tiered_trim(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[format.TieredFrame]], base: std.page.Slot, empty_root: Arc[std.page.Page], limits: pages.LogBoundsRep, before: u64, floor: u64, mut next_stamp: u64) -> Result[(Arc[std.page.Page], u64), types.Failure] {
+pub fn stage_tiered_trim(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
+    format.TieredFrame]], base: std.page.Slot, empty_root: Arc[std.page.Page],
+    limits: pages.LogBoundsRep, before: u64, floor: u64, mut next_stamp: u64) -> Result[(Arc[
+    std.page.Page], u64), types.Failure] {
     if tiered_stopped(attempt) {
         return Error(Missed)
     }
@@ -591,7 +632,8 @@ pub fn stage_tiered_trim(attempt: core.Cell[TieredTouchSet], visible: Map[Tiered
     let working = tiered_point_page(attempt, visible, base, None)?
     let mut following_stamp = next_stamp
     let mut failure: Option[types.Failure] = None
-    let clipped = std.page.cut_before_resolved(working, types.key_word(floor), mut following_stamp, scoped fn(ptr: std.page.PagePtr) -> Result[Arc[std.page.Page], std.page.Error] {
+    let clipped = std.page.cut_before_resolved(working, types.key_word(floor), mut following_stamp,
+        scoped fn(ptr: std.page.PagePtr) -> Result[Arc[std.page.Page], std.page.Error] {
         tiered_edit_page(attempt, visible, ptr, mut failure)
     })
     if let Some(take problem) = take failure {
@@ -617,11 +659,14 @@ pub scoped type TieredBorrowedRoot {
 // Both possible anchors of a returned row are fields of root. The attempt
 // accounts for the visits and retains shares, but it never stores the row's
 // locator in its growable bookkeeping.
-pub fn tiered_point_bytes(attempt: core.Cell[TieredTouchSet], root: TieredBorrowedRoot, key: Bytes) -> Result[Option[View[Bytes]], types.Failure] in root {
+pub fn tiered_point_bytes(attempt: core.Cell[TieredTouchSet], root: TieredBorrowedRoot,
+    key: Bytes) -> Result[Option[View[Bytes]], types.Failure] in root {
     tiered_point_bytes_at(attempt, root, root.edge, None, key)
 }
 
-fn tiered_point_bytes_at(attempt: core.Cell[TieredTouchSet], root: TieredBorrowedRoot, edge: View[std.page.Slot] in root, expected: Option[u8], key: Bytes) -> Result[Option[View[Bytes]], types.Failure] in root {
+fn tiered_point_bytes_at(attempt: core.Cell[TieredTouchSet], root: TieredBorrowedRoot, edge: View[
+    std.page.Slot] in root, expected: Option[u8], key: Bytes) -> Result[Option[View[Bytes]],
+    types.Failure] in root {
     if tiered_blocked(attempt) {
         return Error(Missed)
     }
@@ -642,7 +687,8 @@ fn tiered_point_bytes_at(attempt: core.Cell[TieredTouchSet], root: TieredBorrowe
         return Ok(None)
     }
     if let Some(BlobEdge(reference)) = std.page.owning_edge(image, selected) {
-        let bytes_view: View[Arc[Bytes]] in root = match option.unwrap(std.page.blob_slot(page, reference.body)) {
+        let bytes_view: View[Arc[Bytes]] in root = match option.unwrap(std.page.blob_slot(page,
+            reference.body)) {
             HotBlob(contents) => {
                 tiered_touch_hot_blob(attempt, reference, contents)?
                 view contents

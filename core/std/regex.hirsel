@@ -1,6 +1,16 @@
 // Syntax follows regex-syntax at fde4946. Scratch belongs to the caller's
 // byte limit. The AST and HIR use one 64-byte node per source token.
-pub type SyntaxKind: key = CaptureLimitExceeded | ClassEscapeInvalid | ClassRangeInvalid | ClassRangeLiteral | ClassUnclosed | DecimalEmpty | DecimalInvalid | EscapeHexEmpty | EscapeHexInvalid | EscapeHexInvalidDigit | EscapeUnexpectedEof | EscapeUnrecognized | FlagDanglingNegation | FlagDuplicate | FlagRepeatedNegation | FlagUnexpectedEof | FlagUnrecognized | GroupNameDuplicate | GroupNameEmpty | GroupNameInvalid | GroupNameUnexpectedEof | GroupUnclosed | GroupUnopened | NestLimitExceeded | RepetitionCountInvalid | RepetitionCountDecimalEmpty | RepetitionCountUnclosed | RepetitionMissing | SpecialWordBoundaryUnclosed | SpecialWordBoundaryUnrecognized | SpecialWordOrRepetitionUnexpectedEof | UnicodeClassInvalid | UnsupportedBackreference | UnsupportedLookAround | UnicodeNotAllowed | InvalidUtf8 | UnicodePropertyNotFound | UnicodePropertyValueNotFound
+pub type SyntaxKind: key = CaptureLimitExceeded | ClassEscapeInvalid | ClassRangeInvalid
+    | ClassRangeLiteral | ClassUnclosed | DecimalEmpty | DecimalInvalid | EscapeHexEmpty
+    | EscapeHexInvalid | EscapeHexInvalidDigit | EscapeUnexpectedEof | EscapeUnrecognized
+    | FlagDanglingNegation | FlagDuplicate | FlagRepeatedNegation | FlagUnexpectedEof
+    | FlagUnrecognized | GroupNameDuplicate | GroupNameEmpty | GroupNameInvalid
+    | GroupNameUnexpectedEof | GroupUnclosed | GroupUnopened | NestLimitExceeded
+    | RepetitionCountInvalid | RepetitionCountDecimalEmpty | RepetitionCountUnclosed
+    | RepetitionMissing | SpecialWordBoundaryUnclosed | SpecialWordBoundaryUnrecognized
+    | SpecialWordOrRepetitionUnexpectedEof | UnicodeClassInvalid | UnsupportedBackreference
+    | UnsupportedLookAround | UnicodeNotAllowed | InvalidUtf8 | UnicodePropertyNotFound
+    | UnicodePropertyValueNotFound
 
 pub type SyntaxError: key {
     at: u64,
@@ -147,7 +157,8 @@ fn scalar(s: String, at: u64) -> (u64, u64) {
 }
 
 fn is_space(c: u64) -> bool {
-    (c >= 9 && c <= 13) || c == 32 || c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000
+    (c >= 9 && c <= 13) || c == 32 || c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <=
+        0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000
 }
 
 fn advance_space(s: String, at: u64, enabled: bool) -> u64 {
@@ -177,7 +188,8 @@ fn skip(s: String, mut p: Parser) {
 cold fn ast(s: String) -> Result[Parser, Error] {
     let width = string.byte_len(s)
     let arena: List[Node] = list.with_capacity(width + 1)
-    let mut p = Parser(ast: take arena, names: list.new(), at: 0, width, captures: 0, free_space: false, scope: 0, arm: 0, tail: 0)
+    let mut p = Parser(ast: take arena, names: list.new(), at: 0, width, captures: 0,
+        free_space: false, scope: 0, arm: 0, tail: 0)
     let _ = insert(mut p.ast, node(ROOT, 0, 0, 0, 0))?
     loop {
         skip(s, mut p)
@@ -230,7 +242,8 @@ fn open_group(s: String, mut p: Parser) -> Result[(), Error] {
     p.at += 1
     skip(s, mut p)
     let inner = p.at
-    if starts(s, inner, "?=") || starts(s, inner, "?!") || starts(s, inner, "?<=") || starts(s, inner, "?<!") {
+    if starts(s, inner, "?=") || starts(s, inner, "?!") || starts(s, inner, "?<=") || starts(s,
+        inner, "?<!") {
         return Error(syntax(start, UnsupportedLookAround))
     }
     let mut kind = CAPTURE
@@ -338,7 +351,8 @@ fn capture_name(s: String, mut p: Parser) -> Result[(), Error] {
         let low: u64 = int.widen(p.names[i])
         let high: u64 = int.widen(p.names[i + 1])
         let prior = (high << 32) | low
-        if width < p.width - prior && byte(s, prior + width) == b'>' && string.slice(s, prior, prior + width) == string.slice(s, start, end) {
+        if width < p.width - prior && byte(s, prior + width) == b'>' && string.slice(s, prior,
+            prior + width) == string.slice(s, start, end) {
             return Error(syntax(start, GroupNameDuplicate))
         }
         i += 2
@@ -1150,7 +1164,8 @@ fn table_contains(first: u64, last: u64, value: u64) -> bool {
 }
 
 fn capture_char(c: u64, first: bool) -> bool {
-    c == 95 || table_contains(NAME_START_LO, NAME_START_HI, c) || (!first && (c == 46 || c == 91 || c == 93 || table_contains(NAME_CONTINUE_LO, NAME_CONTINUE_HI, c)))
+    c == 95 || table_contains(NAME_START_LO, NAME_START_HI, c) || (!first && (c == 46 || c == 91 ||
+        c == 93 || table_contains(NAME_CONTINUE_LO, NAME_CONTINUE_HI, c)))
 }
 
 type Alias: key {
@@ -1159,7 +1174,7 @@ type Alias: key {
 }
 
 fn normalize_alias(s: String, lo: u64, hi: u64, free: bool) -> Alias {
-    let mut a = Alias(letters:[0; 64], len: 0)
+    let mut a = Alias(letters: [0; 64], len: 0)
     let mut i = advance_space(s, lo, free)
     let j = if i < hi {
         advance_space(s, i + 1, free && byte(s, i) < 128)
@@ -1357,7 +1372,8 @@ cold fn compile_hir(s: String) -> Result[Hir, Error] {
     Ok(Hir(nodes: take nodes, ranges: take ranges, names: take names))
 }
 
-cold fn translate(s: String, tree: List[Node], mut nodes: List[Node], mut ranges: List[u32]) -> Result[(), Error] {
+cold fn translate(s: String, tree: List[Node], mut nodes: List[Node], mut ranges: List[u32]) ->
+    Result[(), Error] {
     let mut active = UNICODE
     let mut pending: Inline[Translate, 753] =[Translate(i: 0, kind: ENTER_ARM, saved: 0); 753]
     let mut used: u64 = 1
@@ -1427,7 +1443,8 @@ cold fn translate(s: String, tree: List[Node], mut nodes: List[Node], mut ranges
     Ok(())
 }
 
-cold fn translate_atom(s: String, tree: List[Node], i: u64, n: Node, active: u64, mut nodes: List[Node], mut ranges: List[u32]) -> Result[Node, Error] {
+cold fn translate_atom(s: String, tree: List[Node], i: u64, n: Node, active: u64, mut nodes: List[
+    Node], mut ranges: List[u32]) -> Result[Node, Error] {
     let mut result = n
     let unicode = (active & UNICODE) != 0
     let lo = list.len(ranges) / 2
@@ -1566,7 +1583,8 @@ fn canonical(mut pool: List[u32], lo: u64) {
 }
 
 // Each direction is ordered by source. Only the original ranges take part.
-fn fold_ranges(mut pool: List[u32], lo: u64, hi: u64, first_run: u64, last_run: u64) -> Result[(), Error] {
+fn fold_ranges(mut pool: List[u32], lo: u64, hi: u64, first_run: u64, last_run: u64) -> Result[(),
+    Error] {
     let requested_start = pool[2 * lo]
     let mut a = first_run
     let mut b = last_run
@@ -1920,9 +1938,11 @@ fn put_class_frame(mut nodes: List[Node], i: u64, frame: ClassFrame) {
 // A bracket class consumes only its root HIR slot. While translating it,
 // borrow each bracket's unused HIR fields for the open class's frame.
 // Record the parent on descent because repetition can move a class root.
-fn translate_class(s: String, tree: List[Node], root: u64, active: u64, mut nodes: List[Node], mut pool: List[u32]) -> Result[(), Error] {
+fn translate_class(s: String, tree: List[Node], root: u64, active: u64, mut nodes: List[Node],
+    mut pool: List[u32]) -> Result[(), Error] {
     let start = list.len(pool) / 2
-    put_class_frame(mut nodes, root, ClassFrame(parent: 0, segment: root, successor: read(tree, root).first, lo: start, mid: start))
+    put_class_frame(mut nodes, root, ClassFrame(parent: 0, segment: root, successor: read(tree,
+        root).first, lo: start, mid: start))
     let mut open_class_id = root
     let unicode = (active & UNICODE) != 0
     let insensitive = (active & INSENSITIVE) != 0
@@ -1962,7 +1982,8 @@ fn translate_class(s: String, tree: List[Node], root: u64, active: u64, mut node
             put_class_frame(mut nodes, open_class_id, frame)
             if item.kind == CLASS {
                 let lo = list.len(pool) / 2
-                put_class_frame(mut nodes, item_id, ClassFrame(parent: open_class_id, segment: item_id, successor: item.first, lo, mid: lo))
+                put_class_frame(mut nodes, item_id, ClassFrame(parent: open_class_id,
+                    segment: item_id, successor: item.first, lo, mid: lo))
                 open_class_id = item_id
             } else {
                 item_ranges(s, item, active, mut pool)?
@@ -2087,7 +2108,8 @@ fn layout(re: Regex, budget: u64) -> Layout {
     let back = pike + frontiers
     let row = back + frontiers
     let saved = row + 4 * n
-    Layout(words: pike + pike_scratch, states, pike, front: pike, back, row, saved, stack: saved + 4 * n)
+    Layout(words: pike + pike_scratch, states, pike, front: pike, back, row, saved, stack: saved +
+        4 * n)
 }
 
 pub fn cache_bytes(re: Regex, budget: u64) -> u64 {
@@ -2209,7 +2231,8 @@ fn shape(states: u64, edges: u64, nullable: bool, consuming: bool) -> Shape {
     Shape(states, edges, pgroup: 0, can_empty: nullable, can_consume: consuming)
 }
 
-fn check_size(f: u64, r: u64, edges: u64, names: u64, text: u64, prefix: u64) -> Result[u64, Error] {
+fn check_size(f: u64, r: u64, edges: u64, names: u64, text: u64, prefix: u64) -> Result[u64,
+    Error] {
     let n = 16 * (f + r) + round8(12 * edges) + 256 + 8 * names + round8(text) + round8(prefix)
     if n > SIZE_LIMIT {
         Error(TooBig(SIZE_LIMIT))
@@ -2232,7 +2255,8 @@ fn size_add(a: Shape, b: Shape, is_alt: bool) -> Result[Shape, Error] {
     } else {
         a.can_empty && b.can_empty
     }
-    Ok(Shape(states, edges, pgroup, can_empty: nullable, can_consume: a.can_consume || b.can_consume))
+    Ok(Shape(states, edges, pgroup, can_empty: nullable, can_consume: a.can_consume ||
+        b.can_consume))
 }
 
 fn sized_repeat(m: Shape, lo: u64, hi: u64) -> Result[Shape, Error] {
@@ -2260,7 +2284,8 @@ fn sized_repeat(m: Shape, lo: u64, hi: u64) -> Result[Shape, Error] {
     let states = m.states * copies + optional
     let edges = m.edges * copies
     let _ = check_size(states, 0, edges, 0, 0, 0)?
-    Ok(Shape(states, edges, pgroup: m.pgroup, can_empty: lo == 0 || m.can_empty, can_consume: m.can_consume))
+    Ok(Shape(states, edges, pgroup: m.pgroup, can_empty: lo == 0 || m.can_empty,
+        can_consume: m.can_consume))
 }
 
 fn sized_atom(mut h: Hir, i: u64, rev: bool) -> Result[Shape, Error] {
@@ -2937,11 +2962,12 @@ type Prefilter: key {
 }
 
 fn no_prefilter() -> Prefilter {
-    Prefilter(kind: NO_PREFILTER, width: 0, literals: 0, rare_a: 0, rare_b: 0, bytes_count: 0, reverse_prev: None, node_id: 0)
+    Prefilter(kind: NO_PREFILTER, width: 0, literals: 0, rare_a: 0, rare_b: 0, bytes_count: 0,
+        reverse_prev: None, node_id: 0)
 }
 
 fn blank_needle() -> Needle {
-    Needle(items:[0; 8], width: 0, exact: true)
+    Needle(items: [0; 8], width: 0, exact: true)
 }
 
 fn needle_width(needle: Needle) -> u64 {
@@ -3193,15 +3219,18 @@ fn choose_prefix(mut needles: Needles) -> Prefilter {
     if needles.end == 1 {
         let needle = needles.values[0]
         if needle.width == 1 {
-            return Prefilter(kind: MEMCHR, width: 1, literals: 1, rare_a: 0, rare_b: 0, bytes_count: 1, reverse_prev: None, node_id: 0)
+            return Prefilter(kind: MEMCHR, width: 1, literals: 1, rare_a: 0, rare_b: 0,
+                bytes_count: 1, reverse_prev: None, node_id: 0)
         }
         let (rare_a, rare_b) = rare_pair(needle)
-        return Prefilter(kind: MEMMEM, width: needle_width(needle), literals: 1, rare_a, rare_b, bytes_count: needle_width(needle), reverse_prev: None, node_id: 0)
+        return Prefilter(kind: MEMMEM, width: needle_width(needle), literals: 1, rare_a, rare_b,
+            bytes_count: needle_width(needle), reverse_prev: None, node_id: 0)
     }
     if min_width == 1 || needles.values[0].width == 1 {
         trim_needles(mut needles, 1)
         if needles.end <= 3 {
-            return Prefilter(kind: MEMCHR, width: 1, literals: needles.end, rare_a: 0, rare_b: 0, bytes_count: needles.end, reverse_prev: None, node_id: 0)
+            return Prefilter(kind: MEMCHR, width: 1, literals: needles.end, rare_a: 0, rare_b: 0,
+                bytes_count: needles.end, reverse_prev: None, node_id: 0)
         }
         return no_prefilter()
     }
@@ -3216,7 +3245,8 @@ fn choose_prefix(mut needles: Needles) -> Prefilter {
         }
     }
     trim_needles(mut needles, width)
-    Prefilter(kind: TEDDY, width, literals: needles.end, rare_a: 0, rare_b: 0, bytes_count: width * (32 + needles.end), reverse_prev: None, node_id: 0)
+    Prefilter(kind: TEDDY, width, literals: needles.end, rare_a: 0, rare_b: 0, bytes_count: width *
+        (32 + needles.end), reverse_prev: None, node_id: 0)
 }
 
 fn mark_ascii(mut seen: Inline[bool, 128], lo: u64, hi: u64) {
@@ -3268,7 +3298,8 @@ fn choose_reverse(h: Hir, mut needles: Needles) -> Prefilter {
         return no_prefilter()
     }
     let first = read(h.nodes, root.first)
-    if first.kind == ASSERT && (first.a == START_TEXT || (first.a == START_LINE && (first.b & MULTILINE) == 0)) {
+    if first.kind == ASSERT && (first.a == START_TEXT || (first.a == START_LINE && (first.b &
+        MULTILINE) == 0)) {
         return no_prefilter()
     }
     let mut seen: Inline[bool, 128] =[false; 128]
@@ -3306,7 +3337,8 @@ fn choose_reverse(h: Hir, mut needles: Needles) -> Prefilter {
         REVERSE_SUFFIX
     } else {
         REVERSE_INNER
-    }, width: 1, literals: 1, rare_a: 0, rare_b: 0, bytes_count: 1, reverse_prev: needle_previous, node_id: last)
+    }, width: 1, literals: 1, rare_a: 0, rare_b: 0, bytes_count: 1, reverse_prev: needle_previous,
+        node_id: last)
 }
 
 // A single mandatory prefix can keep the extractor's full width. Multiple
@@ -3377,7 +3409,8 @@ cold fn choose_prefilter(h: Hir, mut needles: Needles) -> Prefilter {
         let _ = linear_sequence(h, root.first, mut needles.linear, mut width)
         if width > SHARED_LITERAL_WIDTH {
             let (a, b) = linear_pair(needles.linear, width)
-            return Prefilter(kind: MEMMEM, width, literals: 1, rare_a: a, rare_b: b, bytes_count: width, reverse_prev: None, node_id: 0)
+            return Prefilter(kind: MEMMEM, width, literals: 1, rare_a: a, rare_b: b,
+                bytes_count: width, reverse_prev: None, node_id: 0)
         }
     }
     extract_prefixes(h, mut needles)
@@ -3431,7 +3464,8 @@ pub fn unicode_property_message(pattern: String, error: SyntaxError) -> Option[S
             let mut message = string.new()
             string.push(mut message, "Unsupported Unicode property `")
             string.push(mut message, string.slice(pattern, n.a, n.b))
-            string.push(mut message, "`. Supported properties are Decimal_Number (Nd) and White_Space.")
+            string.push(mut message,
+                "`. Supported properties are Decimal_Number (Nd) and White_Space.")
             return Some(take message)
         }
     }
@@ -3484,7 +3518,8 @@ cold fn compile_new(pattern: String, take input_hir: Hir) -> Result[Regex, Error
     let nf = FORWARD_BASE + f.states
     let nr = REVERSE_BASE + r.states
     let offsets = fixed_capture_offsets(hir, f.pgroup)
-    let mut candidates = Needles(values:[Needle(items:[0; 8], width: 0, exact: false); 250], linear:[0; 100], end: 0, full: false)
+    let mut candidates = Needles(values: [Needle(items: [0; 8], width: 0, exact: false); 250],
+        linear: [0; 100], end: 0, full: false)
     let plan = choose_prefilter(hir, mut candidates)
     let mut ns = NameLayout(total_count: 0, length: 0)
     names_size(hir, 0, mut ns)
@@ -3500,7 +3535,9 @@ cold fn compile_new(pattern: String, take input_hir: Hir) -> Result[Regex, Error
     let mut metadata = NameTable(index: take index, text: take text, pos: 0, slot: 0)
     write_names(pattern, hir, 0, mut metadata)
     link_backwards(mut hir.nodes)
-    let mut a = Assembler(fw: take forward, rv: take reverse, sparse_edges: take edges, boundaries:[false; 257], rev: false, ops_used: 0, edges_used: 0, has_look: false, quit_non_ascii: false, pref_node: plan.node_id, pref_start: 0)
+    let mut a = Assembler(fw: take forward, rv: take reverse, sparse_edges: take edges,
+        boundaries: [false; 257], rev: false, ops_used: 0, edges_used: 0, has_look: false,
+        quit_non_ascii: false, pref_node: plan.node_id, pref_start: 0)
     let end = emit(mut a, OP_MATCH, 0, 0, 0)
     let save_end = emit(mut a, OP_SAVE, 0, end, 1)
     let body = emit_alts(hir, mut a, 0, save_end)
@@ -3524,9 +3561,15 @@ cold fn compile_new(pattern: String, take input_hir: Hir) -> Result[Regex, Error
         map[b] = int.narrow(classes - 1)
         b += 1
     }
-    let Assembler(fw: take f_program, rv: take r_program, sparse_edges: take transitions, has_look, quit_non_ascii: quit, pref_start: pre_reverse, ..) = take a
+    let Assembler(fw: take f_program, rv: take r_program, sparse_edges: take transitions, has_look,
+        quit_non_ascii: quit, pref_start: pre_reverse, ..) = take a
     let NameTable(index: take name_index, text: take name_text, ..) = take metadata
-    Ok(Regex(owner: unique.new(), forward: take f_program, reverse: take r_program, edges: take transitions, class_map: take map, names: take name_index, name_text: take name_text, prefilter: take pref, pref_plan: plan, pref_reverse_start: pre_reverse, charge, group_count: f.pgroup + 1, capture_offsets: offsets, class_count: classes, start: unanchored, reverse_start: anchored_r, can_empty: f.can_empty, has_look, quit_non_ascii: quit))
+    Ok(Regex(owner: unique.new(), forward: take f_program, reverse: take r_program,
+        edges: take transitions, class_map: take map, names: take name_index,
+        name_text: take name_text, prefilter: take pref, pref_plan: plan,
+        pref_reverse_start: pre_reverse, charge, group_count: f.pgroup + 1,
+        capture_offsets: offsets, class_count: classes, start: unanchored,
+        reverse_start: anchored_r, can_empty: f.can_empty, has_look, quit_non_ascii: quit))
 }
 
 const ABSENT: u64 = 0xFFFFFFFFFFFFFFFF
@@ -3595,7 +3638,8 @@ fn assertion(kind: u64, mode: u64, s: String, at: u64) -> bool {
         if kind == START_LINE {
             return at == 0 || (lines && (prev == 10 || (crlf && prev == 13 && successor != 10)))
         }
-        return at == width || (lines && ((successor == 10 && (!crlf || prev != 13)) || (crlf && successor == 13)))
+        return at == width || (lines && ((successor == 10 && (!crlf || prev != 13)) || (crlf &&
+            successor == 13)))
     }
     let mut left = ascii_word(prev)
     let mut right = ascii_word(successor)
@@ -3643,10 +3687,12 @@ type Pike: key {
 }
 
 fn pike_config(re: Regex, c: Cache, groups_wanted: u64) -> Pike {
-    Pike(width: list.len(re.forward), slots: 2 * groups_wanted, row: c.slices.row, saved: c.slices.saved, stack: c.slices.stack)
+    Pike(width: list.len(re.forward), slots: 2 * groups_wanted, row: c.slices.row,
+        saved: c.slices.saved, stack: c.slices.stack)
 }
 
-fn closure(re: Regex, flow: Pike, mut work: List[u32], mut into: Frontier, s: String, at: u64, entry: u64) {
+fn closure(re: Regex, flow: Pike, mut work: List[u32], mut into: Frontier, s: String, at: u64,
+    entry: u64) {
     let mut filled: u64 = 1
     work[flow.stack] = 0
     work[flow.stack + 1] = int.narrow(entry)
@@ -3686,7 +3732,8 @@ fn closure(re: Regex, flow: Pike, mut work: List[u32], mut into: Frontier, s: St
                     work[into.offset + flow.width + state] = int.narrow(position)
                     into.ready += 1
                     into.extent += 1
-                    copy_slots(mut work, slot_row(into, flow.width, flow.slots, position), flow.row, flow.slots)
+                    copy_slots(mut work, slot_row(into, flow.width, flow.slots, position), flow.row,
+                        flow.slots)
                     break
                 }
                 work[into.offset + into.extent] = id
@@ -3748,7 +3795,8 @@ fn nfa_advance(inst: NfaState, edges: List[NfaEdge], ch: u32) -> Option[u64] {
     None
 }
 
-fn pike_search(re: Regex, mut c: Cache, s: String, at: u64, width: u64, entry: u64, groups_wanted: u64) -> Option[Match] {
+fn pike_search(re: Regex, mut c: Cache, s: String, at: u64, width: u64, entry: u64,
+    groups_wanted: u64) -> Option[Match] {
     let flow = pike_config(re, c, groups_wanted)
     let mut now = Frontier(offset: c.slices.front, extent: 0, ready: 0)
     let mut later = Frontier(offset: c.slices.back, extent: 0, ready: 0)
@@ -3791,7 +3839,8 @@ fn pike_search(re: Regex, mut c: Cache, s: String, at: u64, width: u64, entry: u
                         // Only the lowest-priority scan thread returns to the
                         // unanchored entry. Preserve any threads already advanced.
                         if skip_enabled && successor == entry && later.ready == 0 {
-                            let Some(hit) = prefilter_at(string.as_bytes(s), re.prefilter, pref, next_pos) else {
+                            let Some(hit) = prefilter_at(string.as_bytes(s), re.prefilter, pref,
+                                next_pos) else {
                                 return found
                             }
                             if hit != next_pos {
@@ -3902,7 +3951,8 @@ fn dfa_layout(re: Regex, c: Cache, reverse: bool) -> DfaLayout {
             nf
         },
         has_look: re.has_look,
-        start_bit: if !reverse && re.pref_plan.kind != NO_PREFILTER && re.pref_plan.kind < REVERSE_SUFFIX && s * columns <= 0x40000000 {
+        start_bit: if !reverse && re.pref_plan.kind != NO_PREFILTER && re.pref_plan.kind <
+            REVERSE_SUFFIX && s * columns <= 0x40000000 {
             DFA_START
         } else {
             0
@@ -3939,9 +3989,11 @@ fn dfa_look(kind: u64, mode: u64, left: u32, right: u32) -> bool {
         let crlf = (mode & CRLF) != 0
         let lines = (mode & MULTILINE) != 0
         if kind == START_LINE {
-            return left == DFA_EDGE || (lines && (left == DFA_LF || (crlf && left == DFA_CR && right != DFA_LF)))
+            return left == DFA_EDGE || (lines && (left == DFA_LF || (crlf && left == DFA_CR &&
+                right != DFA_LF)))
         }
-        return right == DFA_EDGE || (lines && ((right == DFA_LF && (!crlf || left != DFA_CR)) || (crlf && right == DFA_CR)))
+        return right == DFA_EDGE || (lines && ((right == DFA_LF && (!crlf || left != DFA_CR)) ||
+            (crlf && right == DFA_CR)))
     }
     let before = left == DFA_WORD
     let after = right == DFA_WORD
@@ -3990,7 +4042,8 @@ fn dfa_row(d: DfaLayout, id: u32) -> u64 {
 
 // A hash cell is current only when the corresponding state's backlink
 // points here. Resetting the used length invalidates all old cells.
-fn dfa_slot(work: List[u32], d: DfaLayout, used: u64, base: u64, len: u64, context: u32) -> (u64, u32) {
+fn dfa_slot(work: List[u32], d: DfaLayout, used: u64, base: u64, len: u64, context: u32) -> (u64,
+    u32) {
     let slots = 2 * d.states
     let mut slot = dfa_key_hash(work, base, len, context) % slots
     // A full probe window clears the hash section. Bounded probes keep
@@ -4024,7 +4077,8 @@ fn dfa_key_units(len: u64) -> u64 {
     (len + 9) / 8
 }
 
-fn dfa_add(mut work: List[u32], d: DfaLayout, start: u64, len: u64, context: u32, slot: u64) -> u32 {
+fn dfa_add(mut work: List[u32], d: DfaLayout, start: u64, len: u64, context: u32, slot: u64) ->
+    u32 {
     let used: u64 = int.widen(work[d.header])
     let arena_at: u64 = int.widen(work[d.header + 1])
     let key = d.keys + 8 * arena_at
@@ -4110,7 +4164,8 @@ fn dfa_bytes(mut work: List[u32], d: DfaLayout, n: u64) {
     work[d.header + 3] = int.truncate(total)
 }
 
-fn dfa_intern(mut work: List[u32], d: DfaLayout, from: u32, base: u64, len: u64, context: u32) -> (u32, u32) {
+fn dfa_intern(mut work: List[u32], d: DfaLayout, from: u32, base: u64, len: u64, context: u32) -> (
+    u32, u32) {
     let units = dfa_key_units(len)
     if units > 2 * d.states {
         return (from, DFA_UNKNOWN)
@@ -4400,7 +4455,8 @@ fn memmem_at(data: Bytes, table: Bytes, p: Prefilter, at: u64) -> Option[u64] {
         pos += 32
     }
     while pos < end {
-        if data[pos + a] == table[a] && data[pos + b] == table[b] && literal_at(data, table, pos, 0, p.width) {
+        if data[pos + a] == table[a] && data[pos + b] == table[b] && literal_at(data, table, pos, 0,
+            p.width) {
             return Some(pos)
         }
         pos += 1
@@ -4555,11 +4611,13 @@ fn dfa_is_start(work: List[u32], d: DfaLayout, state: u32, entry: u64) -> bool {
     work[key] == 1 && work[key + 2] == int.narrow(entry)
 }
 
-fn dfa_search(re: Regex, program: List[NfaState], mut work: List[u32], d: DfaLayout, query: DfaQuery, s: String) -> DfaRun {
+fn dfa_search(re: Regex, program: List[NfaState], mut work: List[u32], d: DfaLayout,
+    query: DfaQuery, s: String) -> DfaRun {
     let data = string.as_bytes(s)
     let width = list.len(data)
     let reverse = d.reverse
-    let skip_enabled = query.skip_enabled && re.pref_plan.kind != NO_PREFILTER && re.pref_plan.kind < REVERSE_SUFFIX
+    let skip_enabled = query.skip_enabled && re.pref_plan.kind != NO_PREFILTER &&
+        re.pref_plan.kind < REVERSE_SUFFIX
     let mut pos = query.begin
     let mut behind = dfa_initial_byte(data, width, pos, reverse)
     if re.quit_non_ascii && behind >= 128 && behind != DFA_INPUT_END {
@@ -4579,7 +4637,8 @@ fn dfa_search(re: Regex, program: List[NfaState], mut work: List[u32], d: DfaLay
         if state == DFA_UNKNOWN {
             return DfaRun(half: Retry, stopped_at: pos)
         }
-        if skip_enabled && (at_start || (d.start_bit == 0 && dfa_is_start(work, d, state, query.entry))) {
+        if skip_enabled && (at_start || (d.start_bit == 0 && dfa_is_start(work, d, state,
+            query.entry))) {
             match prefilter_at(data, re.prefilter, re.pref_plan, pos) {
                 None => {
                     scanned += width - pos
@@ -4626,7 +4685,8 @@ fn dfa_search(re: Regex, program: List[NfaState], mut work: List[u32], d: DfaLay
                 if int.wrapping_sub(transition, 1) >= last_ordinary_edge {
                     // Only a match into a live, non-start state stays here.
                     let untagged = transition ^ DFA_MATCH
-                    if untagged == DFA_DEAD || (transition & DFA_MATCH) == 0 || (untagged & d.start_bit) != 0 || transition == DFA_UNKNOWN {
+                    if untagged == DFA_DEAD || (transition & DFA_MATCH) == 0 || (untagged &
+                        d.start_bit) != 0 || transition == DFA_UNKNOWN {
                         break
                     }
                     matched = Some(pos)
@@ -4695,13 +4755,15 @@ fn dfa_search(re: Regex, program: List[NfaState], mut work: List[u32], d: DfaLay
 
 fn forward_end(re: Regex, mut c: Cache, s: String, at: u64) -> Half {
     let d = dfa_layout(re, c, false)
-    let q = DfaQuery(begin: at, limit: string.byte_len(s), entry: re.start, ordinary_entry: true, skip_enabled: true)
+    let q = DfaQuery(begin: at, limit: string.byte_len(s), entry: re.start, ordinary_entry: true,
+        skip_enabled: true)
     dfa_search(re, re.forward, mut c.work, d, q, s).half
 }
 
 fn reverse_start(re: Regex, mut c: Cache, s: String, end: u64, limit: u64) -> Half {
     let d = dfa_layout(re, c, true)
-    let q = DfaQuery(begin: end, limit, entry: re.reverse_start, ordinary_entry: true, skip_enabled: false)
+    let q = DfaQuery(begin: end, limit, entry: re.reverse_start, ordinary_entry: true,
+        skip_enabled: false)
     dfa_search(re, re.reverse, mut c.work, d, q, s).half
 }
 
@@ -4728,13 +4790,15 @@ fn reverse_prefilter(re: Regex, mut c: Cache, s: String, at: u64) -> Result[Opti
             // A failed forward confirmation read into this candidate's region.
             return Error(())
         }
-        let q = DfaQuery(begin: needle, limit: lo, entry: re.pref_reverse_start, ordinary_entry: false, skip_enabled: false)
+        let q = DfaQuery(begin: needle, limit: lo, entry: re.pref_reverse_start,
+            ordinary_entry: false, skip_enabled: false)
         match dfa_search(re, re.reverse, mut c.work, r, q, s).half {
             Found(start) => {
                 if re.pref_plan.kind == REVERSE_SUFFIX {
                     return Ok(Some(Match(start, end: needle + re.pref_plan.width)))
                 }
-                let confirm = DfaQuery(begin: start, limit: end, entry: re.start - 1, ordinary_entry: false, skip_enabled: false)
+                let confirm = DfaQuery(begin: start, limit: end, entry: re.start - 1,
+                    ordinary_entry: false, skip_enabled: false)
                 let observed = dfa_search(re, re.forward, mut c.work, f, confirm, s)
                 match observed.half {
                     Found(end_at) => return Ok(Some(Match(start, end: end_at))),
@@ -4843,7 +4907,8 @@ pub fn captures(re: Regex, mut c: Cache, s: String, at: u64, mut g: Groups) -> b
     }
 }
 
-fn next_search(re: Regex, mut c: Cache, s: String, mut k: Cursor, groups_wanted: u64) -> Option[Match] {
+fn next_search(re: Regex, mut c: Cache, s: String, mut k: Cursor, groups_wanted: u64) -> Option[
+    Match] {
     if k.finished {
         return None
     }
@@ -9450,7 +9515,8 @@ const FOLD_SPLIT: u64 = 270
 
 const FOLD_COUNT: u64 = 526
 
-const ALIAS_TEXT: String = "ageahexalphaalphabeticasciihexdigitbcbidicbidiclassbidicontrolbidimbidimirroredbidimirroringglyphbidipairedbracketbidipairedbrackettypeblkblockbmgbpbbptcanonicalcombiningclasscasedcasefoldingcaseignorableccccecfchangeswhencasefoldedchangeswhencasemappedchangeswhenlowercasedchangeswhennfkccasefoldedchangeswhentitlecasedchangeswhenuppercasedcicjkaccountingnumericcjkcompatibilityvariantcjkiicorecjkirggsourcecjkirghsourcecjkirgjsourcecjkirgkpsourcecjkirgksourcecjkirgmsourcecjkirgssourcecjkirgtsourcecjkirguksourcecjkirgusourcecjkirgvsourcecjkmandarincjkothernumericcjkprimarynumericcjkrsunicodecjktotalstrokescjkunihancore2020compexcompositionexclusioncwcfcwcmcwkcfcwlcwtcwudashdecompositionmappingdecompositiontypedefaultignorablecodepointdepdeprecateddidiadiacriticdmdteaeastasianwidthebaseecompemodemojiemojicomponentemojimodifieremojimodifierbaseemojipresentationepresequideoequivalentunifiedideographexpandsonnfcexpandsonnfdexpandsonnfkcexpandsonnfkdextextendedpictographicextenderextpictfcnfkcfcnfkcclosurefullcompositionexclusiongcgcbgeneralcategorygraphemebasegraphemeclusterbreakgraphemeextendgraphemelinkgrbasegrextgrlinkhangulsyllabletypehexhexdigithsthyphenidcidcompatmathcontinueidcompatmathstartidcontinueideoideographicidsidsbidsbinaryoperatoridstidstartidstrinaryoperatoridsuidsunaryoperatorincbindicconjunctbreakindicpositionalcategoryindicsyllabiccategoryinpcinsciscjamoshortnamejgjoincjoincontroljoininggroupjoiningtypejsnjtkaccountingnumerickcompatibilityvariantkehcatkehdesckehhgkehifaokehjseshkehnomirrorkehnorotatekiicorekirggsourcekirghsourcekirgjsourcekirgkpsourcekirgksourcekirgmsourcekirgssourcekirgtsourcekirguksourcekirgusourcekirgvsourcekjurcsrckmandarinknshudubensrckothernumerickprimarynumerickrsunicodeksealcczsrcksealdycsrcksealqjzsrcksealthxsrcktgtmergedsrcktotalstrokeskunihancore2020lblclinebreakloelogicalorderexceptionlowerlowercaselowercasemappingmathmcmmodifiercombiningmarknana1namenamealiasncharnfcqcnfcquickchecknfdqcnfdquickchecknfkccasefoldnfkccfnfkcqcnfkcquickchecknfkcscfnfkcsimplecasefoldnfkdqcnfkdquickchecknoncharactercodepointntnumerictypenumericvaluenvoalphaocommentodiogrextoidcoidsoloweromathotheralphabeticotherdefaultignorablecodepointothergraphemeextendotheridcontinueotheridstartotherlowercaseothermathotheruppercaseoupperpatsynpatternsyntaxpatternwhitespacepatwspcmprependedconcatenationmarkqmarkquotationmarkradicalregionalindicatorrisbscscfscriptscriptextensionsscxsdsentencebreaksentenceterminalsfcsimplecasefoldingsimplelowercasemappingsimpletitlecasemappingsimpleuppercasemappingslcsoftdottedspacestcstermsuctctermterminalpunctuationtitlecasemappingucuideounicode1nameunicoderadicalstrokeunifiedideographupperuppercaseuppercasemappingursvariationselectorverticalorientationvovswbwhitespacewordbreakwspacexidcxidcontinuexidsxidstartxonfcxonfdxonfkcxonfkdanyasciiassignedccasedlettercccfclosepunctuationcncntrlcocombiningmarkconnectorpunctuationcontrolcscurrencysymboldashpunctuationdecimalnumberdigitenclosingmarkfinalpunctuationformatinitialpunctuationllcletterletternumberlineseparatorlllmlolowercaseletterltlummarkmathsymbolmcmemnmodifierlettermodifiersymbolnndnlnononspacingmarknumberopenpunctuationotherotherletterothernumberotherpunctuationothersymbolpparagraphseparatorpcpdpepfpipoprivateusepspunctpunctuationsscseparatorsksmsospaceseparatorspacingmarksurrogatesymboltitlecaseletterunassigneduppercaseletterzzlzpzs1.110.011.012.012.113.014.015.015.116.017.018.02.02.13.03.13.24.04.15.05.15.26.06.16.26.37.08.09.0naunassignedv100v11v110v120v121v130v140v150v151v160v170v180v20v21v30v31v32v40v41v50v51v52v60v61v62v63v70v80v90cncontrolcrebebaseebasegazebgememodifierexextendgazglueafterzwjllflvlvtotherppprependregionalindicatorrismspacingmarktvxxzwjadlamadlmaghbahomanatolianhieroglyphsarabarabicarmenianarmiarmnavestanavstbalibalinesebamubamumbassbassavahbatakbatkbengbengaliberfberiaerfebhaiksukibhksbopobopomofobrahbrahmibraibraillebugibuginesebuhdbuhidcakmcanadianaboriginalcanscaricariancaucasianalbanianchakmachamchercherokeechorasmianchrscommoncoptcopticcpmncprtcuneiformcypriotcyprominoancyrilliccyrldeseretdevadevanagaridiakdivesakurudogrdogradsrtduplduployanegypegyptianhieroglyphselbaelbasanelymelymaicethiethiopicgaragaraygeorgeorgianglagglagoliticgonggonmgothgothicgrangranthagreekgrekgujaratigujrgukhgunjalagondigurmukhigurugurungkhemahanhanghangulhanihanifirohingyahanohanunoohatrhatranhebrhebrewhirahiraganahluwhmnghmnphrkthungimperialaramaicinheritedinscriptionalpahlaviinscriptionalparthianitaljavajavanesejurcjurchenkaithikalikanakannadakatakanakatakanaorhiraganakawikayahlikharkharoshthikhitansmallscriptkhmerkhmrkhojkhojkikhudawadikiratraikitskndakraikthilanalaolaoolatinlatnlepclepchalimblimbulinalinblinearalinearblisulycilycianlydilydianmahajanimahjmakamakasarmalayalammandmandaicmanimanichaeanmarcmarchenmasaramgondimedefaidrinmedfmeeteimayekmendmendekikakuimercmeromeroiticcursivemeroitichieroglyphsmiaomlymmodimongmongolianmromroomteimultmultanimyanmarmymrnabataeannagmnagmundarinandnandinagarinarbnbatnewanewtailuenkonkoonshunushunyiakengpuachuehmongogamoghamolchikiolckoldhungarianolditalicoldnortharabianoldpermicoldpersianoldsogdianoldsoutharabianoldturkicolduyghurolonalonaooriyaorkhoryaosageosgeosmaosmanyaougrpahawhhmongpalmpalmyrenepaucpaucinhaupcunpermphagphagspaphliphlpphnxphoenicianplrdprotocuneiformprtipsalterpahlaviqaacqaairejangrjngrohgrunicrunrsamaritansamrsarbsaursaurashtrasealsgnwsharadashavianshawshrdsiddsiddhamsideticsidtsignwritingsindsinhsinhalasogdsogdiansogosorasorasompengsoyosoyombosundsundanesesunusunuwarsylosylotinagrisyrcsyriactagalogtagbtagbanwatailetaithamtaiviettaiyotakrtakritaletalutamiltamltangtangsatanguttavttayotelutelugutfngtglgthaathaanathaitibetantibttifinaghtirhtirhutatnsatodhritodrtolongsikitolstototulutigalaritutgugarugariticunknownvaivaiivithvithkuqiwanchowarawarangcitiwchoxpeoxsuxyeziyezidiyiyiiizanabazarsquarezanbzinhzyyyzzzzadlamadlmaghbahomanatolianhieroglyphsarabarabicarmenianarmiarmnavestanavstbalibalinesebamubamumbassbassavahbatakbatkbengbengaliberfberiaerfebhaiksukibhksbopobopomofobrahbrahmibraibraillebugibuginesebuhdbuhidcakmcanadianaboriginalcanscaricariancaucasianalbanianchakmachamchercherokeechorasmianchrscommoncoptcopticcpmncprtcuneiformcypriotcyprominoancyrilliccyrldeseretdevadevanagaridiakdivesakurudogrdogradsrtduplduployanegypegyptianhieroglyphselbaelbasanelymelymaicethiethiopicgaragaraygeorgeorgianglagglagoliticgonggonmgothgothicgrangranthagreekgrekgujaratigujrgukhgunjalagondigurmukhigurugurungkhemahanhanghangulhanihanifirohingyahanohanunoohatrhatranhebrhebrewhirahiraganahluwhmnghmnphrkthungimperialaramaicinheritedinscriptionalpahlaviinscriptionalparthianitaljavajavanesejurcjurchenkaithikalikanakannadakatakanakatakanaorhiraganakawikayahlikharkharoshthikhitansmallscriptkhmerkhmrkhojkhojkikhudawadikiratraikitskndakraikthilanalaolaoolatinlatnlepclepchalimblimbulinalinblinearalinearblisulycilycianlydilydianmahajanimahjmakamakasarmalayalammandmandaicmanimanichaeanmarcmarchenmasaramgondimedefaidrinmedfmeeteimayekmendmendekikakuimercmeromeroiticcursivemeroitichieroglyphsmiaomlymmodimongmongolianmromroomteimultmultanimyanmarmymrnabataeannagmnagmundarinandnandinagarinarbnbatnewanewtailuenkonkoonshunushunyiakengpuachuehmongogamoghamolchikiolckoldhungarianolditalicoldnortharabianoldpermicoldpersianoldsogdianoldsoutharabianoldturkicolduyghurolonalonaooriyaorkhoryaosageosgeosmaosmanyaougrpahawhhmongpalmpalmyrenepaucpaucinhaupcunpermphagphagspaphliphlpphnxphoenicianplrdprotocuneiformprtipsalterpahlaviqaacqaairejangrjngrohgrunicrunrsamaritansamrsarbsaursaurashtrasealsgnwsharadashavianshawshrdsiddsiddhamsideticsidtsignwritingsindsinhsinhalasogdsogdiansogosorasorasompengsoyosoyombosundsundanesesunusunuwarsylosylotinagrisyrcsyriactagalogtagbtagbanwatailetaithamtaiviettaiyotakrtakritaletalutamiltamltangtangsatanguttavttayotelutelugutfngtglgthaathaanathaitibetantibttifinaghtirhtirhutatnsatodhritodrtolongsikitolstototulutigalaritutgugarugariticunknownvaivaiivithvithkuqiwanchowarawarangcitiwchoxpeoxsuxyeziyezidiyiyiiizanabazarsquarezanbzinhzyyyzzzzatatermclclosecrexextendfoformatlelflolowernunumericoletterotherscscontinuesesepspststermupupperxxalettercrdoublequotedqebebaseebasegazebgememodifierexextendextendnumletfoformatgazglueafterzwjhebrewletterhlkakatakanalelfmbmidlettermidnummidnumletmlmnnewlinenlnunumericotherregionalindicatorrisinglequotesqwsegspacexxzwj"
+const ALIAS_TEXT: String =
+    "ageahexalphaalphabeticasciihexdigitbcbidicbidiclassbidicontrolbidimbidimirroredbidimirroringglyphbidipairedbracketbidipairedbrackettypeblkblockbmgbpbbptcanonicalcombiningclasscasedcasefoldingcaseignorableccccecfchangeswhencasefoldedchangeswhencasemappedchangeswhenlowercasedchangeswhennfkccasefoldedchangeswhentitlecasedchangeswhenuppercasedcicjkaccountingnumericcjkcompatibilityvariantcjkiicorecjkirggsourcecjkirghsourcecjkirgjsourcecjkirgkpsourcecjkirgksourcecjkirgmsourcecjkirgssourcecjkirgtsourcecjkirguksourcecjkirgusourcecjkirgvsourcecjkmandarincjkothernumericcjkprimarynumericcjkrsunicodecjktotalstrokescjkunihancore2020compexcompositionexclusioncwcfcwcmcwkcfcwlcwtcwudashdecompositionmappingdecompositiontypedefaultignorablecodepointdepdeprecateddidiadiacriticdmdteaeastasianwidthebaseecompemodemojiemojicomponentemojimodifieremojimodifierbaseemojipresentationepresequideoequivalentunifiedideographexpandsonnfcexpandsonnfdexpandsonnfkcexpandsonnfkdextextendedpictographicextenderextpictfcnfkcfcnfkcclosurefullcompositionexclusiongcgcbgeneralcategorygraphemebasegraphemeclusterbreakgraphemeextendgraphemelinkgrbasegrextgrlinkhangulsyllabletypehexhexdigithsthyphenidcidcompatmathcontinueidcompatmathstartidcontinueideoideographicidsidsbidsbinaryoperatoridstidstartidstrinaryoperatoridsuidsunaryoperatorincbindicconjunctbreakindicpositionalcategoryindicsyllabiccategoryinpcinsciscjamoshortnamejgjoincjoincontroljoininggroupjoiningtypejsnjtkaccountingnumerickcompatibilityvariantkehcatkehdesckehhgkehifaokehjseshkehnomirrorkehnorotatekiicorekirggsourcekirghsourcekirgjsourcekirgkpsourcekirgksourcekirgmsourcekirgssourcekirgtsourcekirguksourcekirgusourcekirgvsourcekjurcsrckmandarinknshudubensrckothernumerickprimarynumerickrsunicodeksealcczsrcksealdycsrcksealqjzsrcksealthxsrcktgtmergedsrcktotalstrokeskunihancore2020lblclinebreakloelogicalorderexceptionlowerlowercaselowercasemappingmathmcmmodifiercombiningmarknana1namenamealiasncharnfcqcnfcquickchecknfdqcnfdquickchecknfkccasefoldnfkccfnfkcqcnfkcquickchecknfkcscfnfkcsimplecasefoldnfkdqcnfkdquickchecknoncharactercodepointntnumerictypenumericvaluenvoalphaocommentodiogrextoidcoidsoloweromathotheralphabeticotherdefaultignorablecodepointothergraphemeextendotheridcontinueotheridstartotherlowercaseothermathotheruppercaseoupperpatsynpatternsyntaxpatternwhitespacepatwspcmprependedconcatenationmarkqmarkquotationmarkradicalregionalindicatorrisbscscfscriptscriptextensionsscxsdsentencebreaksentenceterminalsfcsimplecasefoldingsimplelowercasemappingsimpletitlecasemappingsimpleuppercasemappingslcsoftdottedspacestcstermsuctctermterminalpunctuationtitlecasemappingucuideounicode1nameunicoderadicalstrokeunifiedideographupperuppercaseuppercasemappingursvariationselectorverticalorientationvovswbwhitespacewordbreakwspacexidcxidcontinuexidsxidstartxonfcxonfdxonfkcxonfkdanyasciiassignedccasedlettercccfclosepunctuationcncntrlcocombiningmarkconnectorpunctuationcontrolcscurrencysymboldashpunctuationdecimalnumberdigitenclosingmarkfinalpunctuationformatinitialpunctuationllcletterletternumberlineseparatorlllmlolowercaseletterltlummarkmathsymbolmcmemnmodifierlettermodifiersymbolnndnlnononspacingmarknumberopenpunctuationotherotherletterothernumberotherpunctuationothersymbolpparagraphseparatorpcpdpepfpipoprivateusepspunctpunctuationsscseparatorsksmsospaceseparatorspacingmarksurrogatesymboltitlecaseletterunassigneduppercaseletterzzlzpzs1.110.011.012.012.113.014.015.015.116.017.018.02.02.13.03.13.24.04.15.05.15.26.06.16.26.37.08.09.0naunassignedv100v11v110v120v121v130v140v150v151v160v170v180v20v21v30v31v32v40v41v50v51v52v60v61v62v63v70v80v90cncontrolcrebebaseebasegazebgememodifierexextendgazglueafterzwjllflvlvtotherppprependregionalindicatorrismspacingmarktvxxzwjadlamadlmaghbahomanatolianhieroglyphsarabarabicarmenianarmiarmnavestanavstbalibalinesebamubamumbassbassavahbatakbatkbengbengaliberfberiaerfebhaiksukibhksbopobopomofobrahbrahmibraibraillebugibuginesebuhdbuhidcakmcanadianaboriginalcanscaricariancaucasianalbanianchakmachamchercherokeechorasmianchrscommoncoptcopticcpmncprtcuneiformcypriotcyprominoancyrilliccyrldeseretdevadevanagaridiakdivesakurudogrdogradsrtduplduployanegypegyptianhieroglyphselbaelbasanelymelymaicethiethiopicgaragaraygeorgeorgianglagglagoliticgonggonmgothgothicgrangranthagreekgrekgujaratigujrgukhgunjalagondigurmukhigurugurungkhemahanhanghangulhanihanifirohingyahanohanunoohatrhatranhebrhebrewhirahiraganahluwhmnghmnphrkthungimperialaramaicinheritedinscriptionalpahlaviinscriptionalparthianitaljavajavanesejurcjurchenkaithikalikanakannadakatakanakatakanaorhiraganakawikayahlikharkharoshthikhitansmallscriptkhmerkhmrkhojkhojkikhudawadikiratraikitskndakraikthilanalaolaoolatinlatnlepclepchalimblimbulinalinblinearalinearblisulycilycianlydilydianmahajanimahjmakamakasarmalayalammandmandaicmanimanichaeanmarcmarchenmasaramgondimedefaidrinmedfmeeteimayekmendmendekikakuimercmeromeroiticcursivemeroitichieroglyphsmiaomlymmodimongmongolianmromroomteimultmultanimyanmarmymrnabataeannagmnagmundarinandnandinagarinarbnbatnewanewtailuenkonkoonshunushunyiakengpuachuehmongogamoghamolchikiolckoldhungarianolditalicoldnortharabianoldpermicoldpersianoldsogdianoldsoutharabianoldturkicolduyghurolonalonaooriyaorkhoryaosageosgeosmaosmanyaougrpahawhhmongpalmpalmyrenepaucpaucinhaupcunpermphagphagspaphliphlpphnxphoenicianplrdprotocuneiformprtipsalterpahlaviqaacqaairejangrjngrohgrunicrunrsamaritansamrsarbsaursaurashtrasealsgnwsharadashavianshawshrdsiddsiddhamsideticsidtsignwritingsindsinhsinhalasogdsogdiansogosorasorasompengsoyosoyombosundsundanesesunusunuwarsylosylotinagrisyrcsyriactagalogtagbtagbanwatailetaithamtaiviettaiyotakrtakritaletalutamiltamltangtangsatanguttavttayotelutelugutfngtglgthaathaanathaitibetantibttifinaghtirhtirhutatnsatodhritodrtolongsikitolstototulutigalaritutgugarugariticunknownvaivaiivithvithkuqiwanchowarawarangcitiwchoxpeoxsuxyeziyezidiyiyiiizanabazarsquarezanbzinhzyyyzzzzadlamadlmaghbahomanatolianhieroglyphsarabarabicarmenianarmiarmnavestanavstbalibalinesebamubamumbassbassavahbatakbatkbengbengaliberfberiaerfebhaiksukibhksbopobopomofobrahbrahmibraibraillebugibuginesebuhdbuhidcakmcanadianaboriginalcanscaricariancaucasianalbanianchakmachamchercherokeechorasmianchrscommoncoptcopticcpmncprtcuneiformcypriotcyprominoancyrilliccyrldeseretdevadevanagaridiakdivesakurudogrdogradsrtduplduployanegypegyptianhieroglyphselbaelbasanelymelymaicethiethiopicgaragaraygeorgeorgianglagglagoliticgonggonmgothgothicgrangranthagreekgrekgujaratigujrgukhgunjalagondigurmukhigurugurungkhemahanhanghangulhanihanifirohingyahanohanunoohatrhatranhebrhebrewhirahiraganahluwhmnghmnphrkthungimperialaramaicinheritedinscriptionalpahlaviinscriptionalparthianitaljavajavanesejurcjurchenkaithikalikanakannadakatakanakatakanaorhiraganakawikayahlikharkharoshthikhitansmallscriptkhmerkhmrkhojkhojkikhudawadikiratraikitskndakraikthilanalaolaoolatinlatnlepclepchalimblimbulinalinblinearalinearblisulycilycianlydilydianmahajanimahjmakamakasarmalayalammandmandaicmanimanichaeanmarcmarchenmasaramgondimedefaidrinmedfmeeteimayekmendmendekikakuimercmeromeroiticcursivemeroitichieroglyphsmiaomlymmodimongmongolianmromroomteimultmultanimyanmarmymrnabataeannagmnagmundarinandnandinagarinarbnbatnewanewtailuenkonkoonshunushunyiakengpuachuehmongogamoghamolchikiolckoldhungarianolditalicoldnortharabianoldpermicoldpersianoldsogdianoldsoutharabianoldturkicolduyghurolonalonaooriyaorkhoryaosageosgeosmaosmanyaougrpahawhhmongpalmpalmyrenepaucpaucinhaupcunpermphagphagspaphliphlpphnxphoenicianplrdprotocuneiformprtipsalterpahlaviqaacqaairejangrjngrohgrunicrunrsamaritansamrsarbsaursaurashtrasealsgnwsharadashavianshawshrdsiddsiddhamsideticsidtsignwritingsindsinhsinhalasogdsogdiansogosorasorasompengsoyosoyombosundsundanesesunusunuwarsylosylotinagrisyrcsyriactagalogtagbtagbanwatailetaithamtaiviettaiyotakrtakritaletalutamiltamltangtangsatanguttavttayotelutelugutfngtglgthaathaanathaitibetantibttifinaghtirhtirhutatnsatodhritodrtolongsikitolstototulutigalaritutgugarugariticunknownvaivaiivithvithkuqiwanchowarawarangcitiwchoxpeoxsuxyeziyezidiyiyiiizanabazarsquarezanbzinhzyyyzzzzatatermclclosecrexextendfoformatlelflolowernunumericoletterotherscscontinuesesepspststermupupperxxalettercrdoublequotedqebebaseebasegazebgememodifierexextendextendnumletfoformatgazglueafterzwjhebrewletterhlkakatakanalelfmbmidlettermidnummidnumletmlmnnewlinenlnunumericotherregionalindicatorrisinglequotesqwsegspacexxzwj"
 
 const ALIASES: Inline[u32, 4900] =[
     0,

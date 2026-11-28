@@ -55,7 +55,8 @@ pub type RelayConfig {
 
 /// ToClient(o, range): send slot[range] to o. ToPeer(relayed, peer, range): send
 /// packet[range] from the socket bound to relayed to peer. Reply(o, n): out[0..n) to o.
-pub type Out = ToClient(Origin, stun_ice.Range) | ToPeer(Addr, Addr, stun_ice.Range) | Reply(Origin, u64) | Nothing
+pub type Out = ToClient(Origin, stun_ice.Range) | ToPeer(Addr, Addr, stun_ice.Range) | Reply(Origin,
+    u64) | Nothing
 
 pub type RelayDiscards {
     malformed: u64,
@@ -130,7 +131,11 @@ pub opaque type Relay {
 pub fn relay_defaults(realm: Bytes) -> RelayConfig {
     let mut name: Bytes = list.with_capacity(list.len(realm))
     list.append(mut name, realm)
-    RelayConfig(realm: take name, lifetime_s: 600, lifetime_max_s: 3600, nonce_s: 600, credential_max_s: 86400, quota: 12, permissions: 64, channels: 64, streams: DEFAULT_STREAMS, streams_per_source: 64, stream_allocate_s: 60, sources: 65536, challenge_per_s: 10, derive_per_source_s: 10, policy: PeerPolicy(deny: list.new(), allow: list.new(), local: list.new()))
+    RelayConfig(realm: take name, lifetime_s: 600, lifetime_max_s: 3600, nonce_s: 600,
+        credential_max_s: 86400, quota: 12, permissions: 64, channels: 64, streams: DEFAULT_STREAMS,
+        streams_per_source: 64, stream_allocate_s: 60, sources: 65536, challenge_per_s: 10,
+        derive_per_source_s: 10, policy: PeerPolicy(deny: list.new(), allow: list.new(),
+        local: list.new()))
 }
 
 fn family_of(a: Addr) -> Family {
@@ -141,8 +146,11 @@ fn family_of(a: Addr) -> Family {
 }
 
 /// The pool is the relay's whole capacity: each address once, bound by the caller.
-pub fn relay(take c: RelayConfig, rnd: Random, take master: Secret, take nonce_key: Secret, take pool: List[Addr]) -> Result[Relay, TurnError] {
-    if c.lifetime_s == 0 || c.lifetime_max_s < c.lifetime_s || c.quota == 0 || c.permissions == 0 || c.channels == 0 || c.channels > 4096 || c.streams == 0 || c.streams_per_source == 0 || c.stream_allocate_s == 0 || list.len(pool) == 0 || !policy_ok(c.policy) {
+pub fn relay(take c: RelayConfig, rnd: Random, take master: Secret, take nonce_key: Secret,
+    take pool: List[Addr]) -> Result[Relay, TurnError] {
+    if c.lifetime_s == 0 || c.lifetime_max_s < c.lifetime_s || c.quota == 0 || c.permissions == 0 ||
+        c.channels == 0 || c.channels > 4096 || c.streams == 0 || c.streams_per_source == 0 ||
+        c.stream_allocate_s == 0 || list.len(pool) == 0 || !policy_ok(c.policy) {
         return Error(Config)
     }
     let mut seen: Map[Addr, bool] = map.new()
@@ -165,14 +173,21 @@ pub fn relay(take c: RelayConfig, rnd: Random, take master: Secret, take nonce_k
     }
     let mut realm: Bytes = list.with_capacity(list.len(c.realm))
     list.append(mut realm, c.realm)
-    let gc = GateConfig(realm: take realm, nonce_s: c.nonce_s, credential_max_s: c.credential_max_s, sources: c.sources, challenge_per_s: c.challenge_per_s, derive_per_source_s: c.derive_per_source_s)
+    let gc = GateConfig(realm: take realm, nonce_s: c.nonce_s, credential_max_s: c.credential_max_s,
+        sources: c.sources, challenge_per_s: c.challenge_per_s,
+        derive_per_source_s: c.derive_per_source_s)
     let g = gate(take gc, rnd, take master, take nonce_key)?
     let ind = draw_tx(rnd)
     let mut scratch: Bytes = list.new()
     list.try_reserve(mut scratch, RESPONSE_MAX) ?=> Capacity
     list.fill(mut scratch, RESPONSE_MAX, 0)
-    let discards = RelayDiscards(malformed: 0, no_allocation: 0, no_permission: 0, policy: 0, unbound_channel: 0, reserved_channel: 0, throttled: 0, challenged: 0, oversize: 0, unknown_stream: 0, idle_stream: 0)
-    Ok(Relay(c: take c, g: take g, free: take pool, own: take own, has_v4: has_v4, has_v6: has_v6, leases: list.new(), allocation_revision: 0, on_origin: map.new(), at_relayed: map.new(), conns: list.new(), closing: list.new(), discards: discards, ind_high: ind.high, ind_low: ind.low, last_ns: 0, due_ns: NEVER, fields: list.new(), scratch: take scratch))
+    let discards = RelayDiscards(malformed: 0, no_allocation: 0, no_permission: 0, policy: 0,
+        unbound_channel: 0, reserved_channel: 0, throttled: 0, challenged: 0, oversize: 0,
+        unknown_stream: 0, idle_stream: 0)
+    Ok(Relay(c: take c, g: take g, free: take pool, own: take own, has_v4: has_v4, has_v6: has_v6,
+        leases: list.new(), allocation_revision: 0, on_origin: map.new(), at_relayed: map.new(),
+        conns: list.new(), closing: list.new(), discards: discards, ind_high: ind.high,
+        ind_low: ind.low, last_ns: 0, due_ns: NEVER, fields: list.new(), scratch: take scratch))
 }
 
 /// The gate's pre-authentication discards are the relay's malformed, throttled and challenged.
@@ -196,7 +211,8 @@ pub fn relay_counts(r: Relay) -> RelayCounts {
             }
         }
     }
-    RelayCounts(allocations: list.len(r.leases), permissions: permissions, channels: channels, pool_free: list.len(r.free))
+    RelayCounts(allocations: list.len(r.leases), permissions: permissions, channels: channels,
+        pool_free: list.len(r.free))
 }
 
 /// Changes whenever a relayed address is assigned or returned.
@@ -320,7 +336,8 @@ fn drop_lease(mut r: Relay, i: u64) -> Lease {
     gone
 }
 
-fn relay_error(v: Verified, h: stun_ice.Header, code: u16, unknown: Option[u16], mut out: Bytes, mut scratch: Bytes) -> Result[u64, TurnError] {
+fn relay_error(v: Verified, h: stun_ice.Header, code: u16, unknown: Option[u16], mut out: Bytes,
+    mut scratch: Bytes) -> Result[u64, TurnError] {
     let mut b = stun_ice.start(h.method, Failure, h.transaction, mut out) ?=> Wire
     stun_ice.add_error(mut b, code, mut out) ?=> Wire
     if let Some(kind) = unknown {
@@ -365,7 +382,8 @@ fn granted(r: Relay, requested: Option[u32]) -> u32 {
 
 /// The Allocate success: relayed address, lifetime in seconds, the client's mapped address
 /// and, for a dual-family request, ADDRESS-ERROR-CODE 440 for IPv6.
-fn allocated_reply(mut r: Relay, v: Verified, h: stun_ice.Header, i: u64, lifetime: u32, mut out: Bytes) -> Result[u64, TurnError] {
+fn allocated_reply(mut r: Relay, v: Verified, h: stun_ice.Header, i: u64, lifetime: u32,
+    mut out: Bytes) -> Result[u64, TurnError] {
     let relayed = r.leases[i].relayed
     let mapped = r.leases[i].origin.client
     let partial = r.leases[i].partial
@@ -405,7 +423,8 @@ fn take_address(mut r: Relay, rnd: Random, family: Family, even: bool) -> Option
 }
 
 /// TURN-7's Allocate, RFC 8656 section 7.2 steps 2 to 10 and the pool, after TURN-5's step 1.
-fn allocate(mut r: Relay, now: Now, rnd: Random, o: Origin, v: Verified, h: stun_ice.Header, packet: Bytes, on: Option[u64], mut out: Bytes) -> Result[u64, TurnError] {
+fn allocate(mut r: Relay, now: Now, rnd: Random, o: Origin, v: Verified, h: stun_ice.Header,
+    packet: Bytes, on: Option[u64], mut out: Bytes) -> Result[u64, TurnError] {
     // 2. An allocation on this 5-tuple: a retransmission gets its success again.
     if let Some(i) = on {
         if r.leases[i].tx == h.transaction {
@@ -533,7 +552,9 @@ fn allocate(mut r: Relay, now: Now, rnd: Random, o: Origin, v: Verified, h: stun
     let mut owned_subject: Bytes = list.with_capacity(list.len(subject))
     list.append(mut owned_subject, subject)
     let held = Held(username: take username, key: secret.share(v.key))
-    add_lease(mut r, Lease(origin: o, relayed: relayed, family: family, held: take held, subject: take owned_subject, tx: h.transaction, partial: partial, expires_ns: expires, grants: list.new(), bindings: list.new()))
+    add_lease(mut r, Lease(origin: o, relayed: relayed, family: family, held: take held,
+        subject: take owned_subject, tx: h.transaction, partial: partial, expires_ns: expires,
+        grants: list.new(), bindings: list.new()))
     r.due_ns = order.min(r.due_ns, expires)
     stream_held(mut r, o)
     let i = list.len(r.leases) - 1

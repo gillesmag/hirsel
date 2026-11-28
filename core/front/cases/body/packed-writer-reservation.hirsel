@@ -21,7 +21,8 @@ type Packet {
 
 fn packet(n: u64) -> u64 {
     region r {
-        match build_stream_in(r, bytes n, fn(take w: Writer[Packet, in r]) -> Result[Child[Packet], BuildError] {
+        match build_stream_in(r, bytes n, fn(take w: Writer[Packet, in r]) -> Result[Child[Packet],
+            BuildError] {
             emit(take w, Packet(flag: true, text: "abc"))
         }) {
             Ok(take b) => {
@@ -40,7 +41,8 @@ fn packet(n: u64) -> u64 {
 
 fn empty(n: u64) -> u64 {
     region r {
-        match build_stream_in(r, bytes n, fn(take w: Writer[Packet, in r]) -> Result[Child[Packet], BuildError] {
+        match build_stream_in(r, bytes n, fn(take w: Writer[Packet, in r]) -> Result[Child[Packet],
+            BuildError] {
             emit(take w, Packet(flag: true, text: ""))
         }) {
             Ok(take b) => {
@@ -59,7 +61,8 @@ fn empty(n: u64) -> u64 {
 
 fn poisoned(n: u64) -> u64 {
     region r {
-        match build_stream_in(r, bytes n, fn(take w: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
+        match build_stream_in(r, bytes n, fn(take w: Writer[Text, in r]) -> Result[Child[Text],
+            BuildError] {
             writer.push(mut w, "ab")?
             writer.push(mut w, "")?
             writer.close(take w)

@@ -52,7 +52,8 @@ fn status(code: i64) -> Error {
 }
 
 /// Checks the JPEG with the shared image firewall before native allocation.
-pub fn probe(input: Bytes, limits: image_core.image.Limits) -> Result[image_core.image.Size, Error] {
+pub fn probe(input: Bytes, limits: image_core.image.Limits) -> Result[image_core.image.Size,
+    Error] {
     let length = list.len(input)
     if length > limits.max_bytes {
         return Error(Limit)
@@ -90,7 +91,8 @@ pub fn shrink_eighths(source: image_core.image.Size, target: image_core.image.Si
         return 8
     }
     for eighths in 1u64 .. 8 {
-        if (width * eighths + 7) / 8 >= 2 * target_width && (height * eighths + 7) / 8 >= 2 * target_height {
+        if (width * eighths + 7) / 8 >= 2 * target_width && (height * eighths + 7) / 8 >= 2 *
+            target_height {
             return int.narrow(eighths)
         }
     }
@@ -98,14 +100,16 @@ pub fn shrink_eighths(source: image_core.image.Size, target: image_core.image.Si
 }
 
 /// Takes ownership of the bounded input. Only transient loans cross the FFI.
-pub fn decoder(f: Foreign[Jpeg], take input: Bytes, target: image_core.image.Size, limits: image_core.image.Limits, max_native_bytes: u64) -> Result[Decoder, Error] {
+pub fn decoder(f: Foreign[Jpeg], take input: Bytes, target: image_core.image.Size,
+    limits: image_core.image.Limits, max_native_bytes: u64) -> Result[Decoder, Error] {
     let size = probe(input, limits)?
     let eighths = shrink_eighths(size, target)
     let width: u64 = int.widen(size.width)
     let helper = width * DECODE_ROW_NS_PER_PIXEL > STACK_CALL_NS
     match native.decoder_create(f, max_native_bytes) {
         None => Error(Limit),
-        Some(p) => match Decoder(f: f, p: p, input: take input, eighths: eighths, helper: helper, done: false) {
+        Some(p) => match Decoder(f: f, p: p, input: take input, eighths: eighths, helper: helper,
+            done: false) {
             Ok(take d) => Ok(take d),
             Error((_, (grant, handle, _, _, _, _))) => {
                 native.decoder_destroy(grant, handle)
@@ -129,7 +133,8 @@ pub fn start_decode(mut d: Decoder) -> Result[Option[image_core.image.Size], Err
     if code == 0 {
         return Ok(None)
     }
-    Ok(Some(image_core.image.Size(width: native.decoder_width(d.f, d.p), height: native.decoder_height(d.f, d.p))))
+    Ok(Some(image_core.image.Size(width: native.decoder_width(d.f, d.p),
+        height: native.decoder_height(d.f, d.p))))
 }
 
 /// Writes packed RGB rows to the initialized destination. The destination
@@ -163,7 +168,8 @@ pub fn decode_strip(mut d: Decoder, mut rgb: Bytes) -> Result[DecodeStep, Error]
 }
 
 /// Takes an initialized output buffer. Its length bounds the JPEG size.
-pub fn encoder(f: Foreign[Jpeg], size: image_core.image.Size, quality: i32, sampling: Sampling, coding: Coding, max_native_bytes: u64, take output: Bytes) -> Result[Encoder, Error] waits {
+pub fn encoder(f: Foreign[Jpeg], size: image_core.image.Size, quality: i32, sampling: Sampling,
+    coding: Coding, max_native_bytes: u64, take output: Bytes) -> Result[Encoder, Error] waits {
     let sampling_bit: u32 = match sampling {
         S444 => 0,
         S420 => 1,

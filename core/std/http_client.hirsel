@@ -19,7 +19,9 @@ pub type Request: send {
     body: RequestBody
 }
 
-pub type Error: shareable + cross = InvalidRequest | State | NoSpace | Connect(NetError) | Write(NetError) | Receive(NetError) | MalformedHead | UnsupportedSwitch | BodyFraming | TooLarge | Deadline | Cancelled
+pub type Error: shareable + cross = InvalidRequest | State | NoSpace | Connect(NetError) | Write(
+    NetError) | Receive(NetError) | MalformedHead | UnsupportedSwitch | BodyFraming | TooLarge
+    | Deadline | Cancelled
 
 /// Adds an explicit Idempotency-Key as a quoted lower-case hexadecimal string.
 /// Refuses an empty key or a second Idempotency-Key field.
@@ -48,7 +50,8 @@ pub fn idempotency_key(mut headers: List[Header], key: Bytes) -> Result[(), Erro
 /// Returns whether Connection asks the peer to close. Protected fields need a TLS stream.
 pub fn encode_request(mut out: Bytes, authority: String, req: Request) -> Result[bool, Error] {
     let mut marks: List[u64] = list.new()
-    let encoded = http_request.encode_head(mut out, mut marks, authority, req.method, req.target, req.headers, request_upload(req), request_segments(req), false)?
+    let encoded = http_request.encode_head(mut out, mut marks, authority, req.method, req.target,
+        req.headers, request_upload(req), request_segments(req), false)?
     if encoded.secrets != 0 {
         list.clear(mut out)
         return Error(Write(Denied))
@@ -141,7 +144,8 @@ pub fn field_at(h: ResponseHead, index: u64) -> Option[(View[Bytes], View[Bytes]
         return None
     }
     let f = h.parsed.fields[index]
-    Some((list.slice(h.raw, f.name.start, f.name.end), list.slice(h.raw, f.value.start, f.value.end)))
+    Some((list.slice(h.raw, f.name.start, f.name.end), list.slice(h.raw, f.value.start,
+        f.value.end)))
 }
 
 pub opaque type Reader: send {
@@ -164,7 +168,9 @@ pub fn reader() -> Result[Reader, Error] {
 fn reader_with_input(input_bytes: u64) -> Reader {
     let input: Bytes = list.with_capacity(input_bytes)
     let raw: Bytes = list.with_capacity(http1.HEAD_MAX)
-    Reader(input: take input, at: 0, eof: false, head: ResponseHead(raw: take raw, parsed: http1.head(), persistent: false), pending: http1.head(), cursor: http1.response_cursor(), body: None)
+    Reader(input: take input, at: 0, eof: false, head: ResponseHead(raw: take raw,
+        parsed: http1.head(), persistent: false), pending: http1.head(),
+        cursor: http1.response_cursor(), body: None)
 }
 
 fn compact(mut r: Reader) {
@@ -205,7 +211,8 @@ fn persistent(wire: Bytes, h: View[http1.Head]) -> bool {
     let mut keep = h.version == 1
     for i in 0u64 .. h.count {
         let f = h.fields[i]
-        if http1.equal_ascii(list.slice(wire, f.name.start, f.name.end), string.as_bytes("connection")) {
+        if http1.equal_ascii(list.slice(wire, f.name.start, f.name.end), string.as_bytes(
+            "connection")) {
             let value = list.slice(wire, f.value.start, f.value.end)
             if http1.contains(value, string.as_bytes("close")) {
                 return false
@@ -262,7 +269,8 @@ pub fn parse_head(mut r: Reader, head_request: bool, body_max: u64) -> Result[bo
     }
 }
 
-fn read_staged(mut r: Reader, mut decoder: http.Decoder, mut into: Bytes, room: u64) -> Result[BodyRead, Error] {
+fn read_staged(mut r: Reader, mut decoder: http.Decoder, mut into: Bytes, room: u64) -> Result[
+    BodyRead, Error] {
     loop {
         let stop = r.at + order.min(room, list.len(r.input) - r.at)
         let input = list.slice(r.input, r.at, stop)
@@ -369,24 +377,28 @@ fn write_result(result: Result[(), NetError]) -> Result[(), Error] {
     }
 }
 
-fn send(mut output: WriteHalf, prefix: Bytes, body: Bytes, clock: Clock, deadline: u64) -> Result[(), Error] waits {
+fn send(mut output: WriteHalf, prefix: Bytes, body: Bytes, clock: Clock, deadline: u64) -> Result[
+    (), Error] waits {
     write_result(http.write_wire(mut output, prefix, body, clock, deadline))
 }
 
-fn send_head(mut c: Connection, headers: List[Header], body: Option[View[List[Segment]]], encoded: http_request.EncodedHead, marks: List[u64]) -> Result[(), Error] waits {
+fn send_head(mut c: Connection, headers: List[Header], body: Option[View[List[Segment]]],
+    encoded: http_request.EncodedHead, marks: List[u64]) -> Result[(), Error] waits {
     let empty = string.as_bytes("")
     if encoded.secrets != 0 {
         // One message: the head, any sealed body, and every secret (TLS-5).
         let secrets = http_request.secret_list(headers, body, encoded.secrets)
         // send_secret does not return a committed count on failure.
         c.head_committed = true
-        write_result(tls.send_secret(mut c.output, c.encoding, secrets, marks, At(c.clock, c.deadline)))?
+        write_result(tls.send_secret(mut c.output, c.encoding, secrets, marks, At(c.clock,
+            c.deadline)))?
     } else {
         let end = list.len(c.encoding)
         let mut at = 0u64
         while at < end {
             check_deadline(mut c)?
-            match host.send_pair(mut c.output, list.slice(c.encoding, at, end), empty, At(c.clock, c.deadline)) {
+            match host.send_pair(mut c.output, list.slice(c.encoding, at, end), empty, At(c.clock,
+                c.deadline)) {
                 Ok(0) => return Error(Write(Reset)),
                 Ok(n) => {
                     c.head_committed = true
@@ -417,7 +429,8 @@ fn check_deadline(mut c: Connection) -> Result[(), Error] {
     }
 }
 
-fn connect_socket(n: Net, address: Addr, clock: Clock, deadline_ns: u64) -> Result[Socket, Error] waits {
+fn connect_socket(n: Net, address: Addr, clock: Clock, deadline_ns: u64) -> Result[Socket,
+    Error] waits {
     if host.mono_ns(clock) >= deadline_ns {
         return Error(Deadline)
     }
@@ -428,33 +441,38 @@ fn connect_socket(n: Net, address: Addr, clock: Clock, deadline_ns: u64) -> Resu
 }
 
 /// Dials a numeric address and writes the first request head under this deadline.
-pub fn dial(n: Net, address: Addr, authority: String, clock: Clock, req: Request, deadline_ns: u64) -> Result[Connection, Error] waits {
+pub fn dial(n: Net, address: Addr, authority: String, clock: Clock, req: Request,
+    deadline_ns: u64) -> Result[Connection, Error] waits {
     let mut c = open(n, address, authority, clock, deadline_ns)?
     start(mut c, req, deadline_ns)?
     Ok(take c)
 }
 
 /// Performs a verified TLS handshake offering HTTP/1.1 and writes the first request head.
-pub fn https(n: Net, address: Addr, authority: String, name: String, trust: Trust, clock: Clock, req: Request, deadline_ns: u64) -> Result[Connection, Error] waits {
+pub fn https(n: Net, address: Addr, authority: String, name: String, trust: Trust, clock: Clock,
+    req: Request, deadline_ns: u64) -> Result[Connection, Error] waits {
     let mut c = open_tls(n, address, authority, name, trust, clock, deadline_ns)?
     start(mut c, req, deadline_ns)?
     Ok(take c)
 }
 
 /// Opens a numeric address without writing an HTTP request.
-pub fn open(n: Net, address: Addr, authority: String, clock: Clock, deadline_ns: u64) -> Result[Connection, Error] waits {
+pub fn open(n: Net, address: Addr, authority: String, clock: Clock, deadline_ns: u64) -> Result[
+    Connection, Error] waits {
     let socket = connect_socket(n, address, clock, deadline_ns)?
     let (take input, take output) = net.split(take socket)
     idle_connection(take input, take output, authority, clock, deadline_ns)
 }
 
 /// Opens and verifies a TLS stream without writing an HTTP request.
-pub fn open_tls(n: Net, address: Addr, authority: String, name: String, trust: Trust, clock: Clock, deadline_ns: u64) -> Result[Connection, Error] waits {
+pub fn open_tls(n: Net, address: Addr, authority: String, name: String, trust: Trust, clock: Clock,
+    deadline_ns: u64) -> Result[Connection, Error] waits {
     let socket = connect_socket(n, address, clock, deadline_ns)?
     let mut alpn: List[String] = list.new()
     let protocol = string.from("http/1.1")
     list.push(mut alpn, take protocol)
-    let (take input, take output, _) = match tls.connect(n, take socket, name, trust, alpn, At(clock, deadline_ns)) {
+    let (take input, take output, _) = match tls.connect(n, take socket, name, trust, alpn, At(
+        clock, deadline_ns)) {
         Ok(take stream) => take stream,
         Error(e) => return Error(connect_error(e)),
     }
@@ -462,35 +480,46 @@ pub fn open_tls(n: Net, address: Addr, authority: String, name: String, trust: T
 }
 
 /// Takes ownership of a connected stream and writes the first request head.
-pub fn attach(take socket: Socket, authority: String, clock: Clock, req: Request, deadline_ns: u64) -> Result[Connection, Error] waits {
+pub fn attach(take socket: Socket, authority: String, clock: Clock, req: Request,
+    deadline_ns: u64) -> Result[Connection, Error] waits {
     let (take input, take output) = net.split(take socket)
     let mut c = idle_connection(take input, take output, authority, clock, deadline_ns)?
     start(mut c, req, deadline_ns)?
     Ok(take c)
 }
 
-fn idle_connection(take input: ReadHalf, take output: WriteHalf, authority: String, clock: Clock, deadline_ns: u64) -> Result[Connection, Error] {
+fn idle_connection(take input: ReadHalf, take output: WriteHalf, authority: String, clock: Clock,
+    deadline_ns: u64) -> Result[Connection, Error] {
     if string.byte_len(authority) > 8192 {
         return Error(TooLarge)
     }
     let stored = string.from(authority)
     let wire = reader_with_input(8192)
     let encoding: Bytes = list.with_capacity(8192)
-    Ok(Connection(input: take input, output: take output, wire: take wire, encoding: take encoding, authority: take stored, clock, deadline: deadline_ns, phase: Idle, head_committed: false, response_committed: false, response_fresh: false, upload: Remaining(0), head_request: false, close_after: false))
+    Ok(Connection(input: take input, output: take output, wire: take wire, encoding: take encoding,
+        authority: take stored, clock, deadline: deadline_ns, phase: Idle, head_committed: false,
+        response_committed: false, response_fresh: false, upload: Remaining(0), head_request: false,
+        close_after: false))
 }
 
 /// Begins another request after the previous body has reached EOF.
 pub fn start(mut c: Connection, req: Request, deadline_ns: u64) -> Result[(), Error] waits {
-    start_parts(mut c, None, req.method, req.target, req.headers, request_upload(req), request_segments(req), false, deadline_ns)
+    start_parts(mut c, None, req.method, req.target, req.headers, request_upload(req),
+        request_segments(req), false, deadline_ns)
 }
 
 /// Writes a fetch hop, borrowing the segments so it can resend them.
-pub fn start_fetch(mut c: Connection, authority: String, method: String, target: String, headers: List[Header], segments: List[Segment], deadline_ns: u64) -> Result[(), Error] waits {
-    let unframed = list.len(segments) == 0 && (method == "GET" || method == "HEAD" || method == "DELETE" || method == "OPTIONS" || method == "TRACE")
-    start_parts(mut c, Some(view authority), method, target, headers, Whole, Some(view segments), unframed, deadline_ns)
+pub fn start_fetch(mut c: Connection, authority: String, method: String, target: String,
+    headers: List[Header], segments: List[Segment], deadline_ns: u64) -> Result[(), Error] waits {
+    let unframed = list.len(segments) == 0 && (method == "GET" || method == "HEAD" || method ==
+        "DELETE" || method == "OPTIONS" || method == "TRACE")
+    start_parts(mut c, Some(view authority), method, target, headers, Whole, Some(view segments),
+        unframed, deadline_ns)
 }
 
-fn start_parts(mut c: Connection, authority: Option[View[String]], method: String, target: String, headers: List[Header], upload: http_request.Upload, body: Option[View[List[Segment]]], unframed: bool, deadline_ns: u64) -> Result[(), Error] waits {
+fn start_parts(mut c: Connection, authority: Option[View[String]], method: String, target: String,
+    headers: List[Header], upload: http_request.Upload, body: Option[View[List[Segment]]],
+    unframed: bool, deadline_ns: u64) -> Result[(), Error] waits {
     if c.phase != Idle {
         return Error(State)
     }
@@ -504,7 +533,8 @@ fn start_parts(mut c: Connection, authority: Option[View[String]], method: Strin
             Some(name) => name,
             None => view c.authority,
         }
-        http_request.encode_head(mut c.encoding, mut marks, host_name, method, target, headers, upload, body, unframed)?
+        http_request.encode_head(mut c.encoding, mut marks, host_name, method, target, headers,
+            upload, body, unframed)?
     }
     c.close_after = encoded.close
     c.phase = Closed
@@ -601,7 +631,8 @@ pub fn write_segments(mut c: Connection, segments: List[Segment]) -> Result[(), 
                 list.push(mut secrets, secret.share(credential))
             }
         }
-        write_result(tls.send_secret(mut c.output, c.wire.head.raw, secrets, marks, At(c.clock, c.deadline)))?
+        write_result(tls.send_secret(mut c.output, c.wire.head.raw, secrets, marks, At(c.clock,
+            c.deadline)))?
     } else {
         send(mut c.output, c.wire.head.raw, string.as_bytes(""), c.clock, c.deadline)?
     }
@@ -610,7 +641,8 @@ pub fn write_segments(mut c: Connection, segments: List[Segment]) -> Result[(), 
     Ok(())
 }
 
-fn receive_into(mut input: ReadHalf, mut into: Bytes, max: u64, clock: Clock, deadline: u64) -> Result[u64, Error] waits {
+fn receive_into(mut input: ReadHalf, mut into: Bytes, max: u64, clock: Clock, deadline: u64) ->
+    Result[u64, Error] waits {
     match host.recv_bounded(mut input, mut into, max, At(clock, deadline)) {
         Ok(n) => Ok(n),
         Error(TimedOut) => Error(Deadline),
@@ -703,7 +735,8 @@ pub fn read(mut c: Connection, mut into: Bytes) -> Result[u64, Error] waits {
         }
         if let Some(window) = http.body_payload(decoder) {
             if window != 0 {
-                let received = receive_into(mut c.input, mut into, order.min(window, room), c.clock, c.deadline)
+                let received = receive_into(mut c.input, mut into, order.min(window, room), c.clock,
+                    c.deadline)
                 let n = match received {
                     Ok(n) => n,
                     Error(e) => {
@@ -778,7 +811,8 @@ pub fn end_empty(mut c: Connection) -> bool {
 
 /// A copy of the response head, charged where it is made, that outlives the connection.
 pub fn copy_head(c: Connection) -> ResponseHead {
-    ResponseHead(raw: clone(c.wire.head.raw), parsed: c.wire.head.parsed, persistent: c.wire.head.persistent)
+    ResponseHead(raw: clone(c.wire.head.raw), parsed: c.wire.head.parsed,
+        persistent: c.wire.head.persistent)
 }
 
 pub fn close(take c: Connection) {}
@@ -804,7 +838,8 @@ pub fn limit_response(mut c: Connection, max: u64) -> Result[http.Framing, Error
 /// Closes the socket, retaining its response head.
 pub fn close_response(take c: Connection) -> ResponseHead {
     let mut owned = take c
-    replace(mut owned.wire.head, ResponseHead(raw: list.new(), parsed: http1.head(), persistent: false))
+    replace(mut owned.wire.head, ResponseHead(raw: list.new(), parsed: http1.head(),
+        persistent: false))
 }
 
 /// Whether the connection holds a final response head and none of its body
@@ -842,7 +877,10 @@ pub fn relay_fields(c: Connection) -> List[(Bytes, Bytes)] {
 }
 
 fn hop_by_hop(name: Bytes) -> bool {
-    let hop = http1.equal_ascii(name, b"connection") || http1.equal_ascii(name, b"keep-alive") || http1.equal_ascii(name, b"proxy-connection") || http1.equal_ascii(name, b"te") || http1.equal_ascii(name, b"trailer") || http1.equal_ascii(name, b"transfer-encoding") || http1.equal_ascii(name, b"upgrade")
+    let hop = http1.equal_ascii(name, b"connection") || http1.equal_ascii(name, b"keep-alive") ||
+        http1.equal_ascii(name, b"proxy-connection") || http1.equal_ascii(name, b"te") ||
+        http1.equal_ascii(name, b"trailer") || http1.equal_ascii(name, b"transfer-encoding") ||
+        http1.equal_ascii(name, b"upgrade")
     hop || http1.equal_ascii(name, b"content-length") || http1.equal_ascii(name, b"date")
 }
 
@@ -920,12 +958,14 @@ pub type Limits: send {
 }
 
 pub fn limits(body_max: u64) -> Limits {
-    Limits(redirects: Follow(10), body_max, max_window: 8388608, conns_max: 100, waiters_max: 256, idle_ns: 90000000000, decode: true)
+    Limits(redirects: Follow(10), body_max, max_window: 8388608, conns_max: 100, waiters_max: 256,
+        idle_ns: 90000000000, decode: true)
 }
 
 pub type Pool = http_fetch.Pool
 
-pub fn pool(n: Net, c: Clock, tasks: Tasks, take trust: Trust, cfg: Limits) -> Result[Pool, Capacity] {
+pub fn pool(n: Net, c: Clock, tasks: Tasks, take trust: Trust, cfg: Limits) -> Result[Pool,
+    Capacity] {
     http_fetch.pool(n, c, tasks, take trust, cfg)
 }
 
@@ -959,7 +999,9 @@ pub type ContentCoding: key + send = Gzip | Deflate | Zstd
 
 pub type CodingError: send = Unsupported | Flate(flate.FlateError) | Zstd(zstd.ZstdError)
 
-pub type FetchError: send = Http(Error) | Url(uri.Error) | Scheme | UserInfo | Resolve(NetError) | NoAddress | Location | TooManyRedirects | CrossOriginSecret | CrossOrigin | Coding(CodingError) | Busy | Gone
+pub type FetchError: send = Http(Error) | Url(uri.Error) | Scheme | UserInfo | Resolve(NetError)
+    | NoAddress | Location | TooManyRedirects | CrossOriginSecret | CrossOrigin | Coding(
+    CodingError) | Busy | Gone
 
 pub type Response = http_fetch.Response
 
@@ -971,11 +1013,13 @@ pub fn call(e: Endpoint, req: Call, deadline_ns: u64) -> Result[Response, FetchE
     http_fetch.call(e, req, deadline_ns)
 }
 
-pub fn fetch_all(cl: Client, req: Fetch, mut into: Bytes, deadline_ns: u64) -> Result[ResponseHead, FetchError] waits {
+pub fn fetch_all(cl: Client, req: Fetch, mut into: Bytes, deadline_ns: u64) -> Result[ResponseHead,
+    FetchError] waits {
     http_fetch.fetch_all(cl, req, mut into, deadline_ns)
 }
 
-pub fn get(cl: Client, url: String, mut into: Bytes, deadline_ns: u64) -> Result[u16, FetchError] waits {
+pub fn get(cl: Client, url: String, mut into: Bytes, deadline_ns: u64) -> Result[u16,
+    FetchError] waits {
     http_fetch.get(cl, url, mut into, deadline_ns)
 }
 

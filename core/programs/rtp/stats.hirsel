@@ -53,7 +53,9 @@ fn transit(clock: u32, ts: i64, at_ns: u64) -> i64 {
 }
 
 pub fn received(clock: u32, first: u64, first_ts: i64, at_ns: u64) -> Received {
-    Received(clock: clock, base: first, highest: first, count: 1, expected_prior: 0, received_prior: 0, last_transit: transit(clock, first_ts, at_ns), scaled: 0, held: None, sr: None)
+    Received(clock: clock, base: first, highest: first, count: 1, expected_prior: 0,
+        received_prior: 0, last_transit: transit(clock, first_ts, at_ns), scaled: 0, held: None,
+        sr: None)
 }
 
 fn jitter(mut r: Received, now: i64) {
@@ -149,7 +151,8 @@ pub fn report(mut r: Received, ssrc: u32, now_ns: u64) -> rtcp.Block {
         }
         None => (0u32, 0u32),
     }
-    rtcp.Block(ssrc: ssrc, fraction: fraction, lost: int.narrow(lost), highest: int.truncate(r.highest), jitter: jit, lsr: lsr, dlsr: dlsr)
+    rtcp.Block(ssrc: ssrc, fraction: fraction, lost: int.narrow(lost), highest: int.truncate(
+        r.highest), jitter: jit, lsr: lsr, dlsr: dlsr)
 }
 
 pub fn rtt(b: rtcp.Block, ntp_now: u64) -> Option[u64] {
@@ -175,5 +178,6 @@ pub fn on_sent(mut s: Sent, payload: u64) {
 }
 
 pub fn sender_info(s: Sent, ssrc: u32, ntp_now: u64, rtp_now: u32) -> rtcp.SenderInfo {
-    rtcp.SenderInfo(ssrc: ssrc, ntp: ntp_now, rtp: rtp_now, packets: int.truncate(s.packets), octets: int.truncate(s.octets))
+    rtcp.SenderInfo(ssrc: ssrc, ntp: ntp_now, rtp: rtp_now, packets: int.truncate(s.packets),
+        octets: int.truncate(s.octets))
 }

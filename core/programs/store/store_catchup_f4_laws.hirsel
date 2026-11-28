@@ -9,12 +9,14 @@ fn f4_tiered_options() -> Result[Options, Error] {
 fn f4_tiered_setup(mut db: Db) -> Result[(Table[u64, u64], Index[u64, u64, u64, ()]), Error] waits {
     let mut decl = declare(db, Migrate)?
     let mut rows_decl = declare_table(mut decl, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let ix = index(mut decl, mut rows_decl, "by_v", Many, code.describe(crash_value), std.codec.key_u64())?
+    let ix = index(mut decl, mut rows_decl, "by_v", Many, code.describe(crash_value),
+        std.codec.key_u64())?
     let rows = finish(mut decl, take rows_decl)?
     let pad_decl = declare_table(mut decl, "pad", std.codec.key_u64(), std.codec.of_bytes())?
     let pad = finish(mut decl, take pad_decl)?
     let _ = seal(mut db, take decl)?
-    let Committed(_) = run(mut db, None, copy_env(pad), fn(mut tx: Tx, pad_table: Table[u64, Bytes]) -> Result[(), Error] {
+    let Committed(_) = run(mut db, None, copy_env(pad), fn(mut tx: Tx, pad_table: Table[u64,
+        Bytes]) -> Result[(), Error] {
         let payload = install_fixture_bytes(16384u64, 0x5Au8)
         for k in 0u64 .. 64 {
             put(mut tx, pad_table, k, failure_result_from_rep(types.copied(payload))?)?
@@ -36,7 +38,8 @@ fn f4_tiered_setup(mut db: Db) -> Result[(Table[u64, u64], Index[u64, u64, u64, 
 //     drops exact `account_tiered` when single-branch, and catch-up diff
 //     skips the superseded index while still diffing the Tiered table.
 @test
-fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), DeployError] waits {
+fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: Random,
+    tasks: Tasks) -> Result[(), DeployError] waits {
     // --- Case A: non-empty AP13 bulk redefinition under a lease -> Drift ---
     {
         let dir_a = disk_test_directory(d)
@@ -46,7 +49,8 @@ fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: 
         let mut decl = deploy_result(declare(db, Migrate))?
         let key = std.codec.key_u64()
         let mut t_decl = deploy_result(declare_table(mut decl, "rows", key, std.codec.of_u64()))?
-        let ix = deploy_result(index(mut decl, mut t_decl, "by_v", Many, code.describe(lix_keys), key))?
+        let ix = deploy_result(index(mut decl, mut t_decl, "by_v", Many, code.describe(lix_keys),
+            key))?
         let t = deploy_result(finish(mut decl, take t_decl))?
         let _ = deploy_result(seal(mut db, take decl))?
         for k in 0u64 .. 32 {
@@ -65,12 +69,14 @@ fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: 
             let Some(extractor) = indexes.bound_extractor(db.indexes, record) else {
                 fail("F4 case A: expected bound extractor")
             }
-            let _ = deploy_result(failure_result_from_rep(maintenance.build_declared_index(mut plan.schema, ix.catalog_key, record, extractor, false)))?
+            let _ = deploy_result(failure_result_from_rep(maintenance.build_declared_index(
+                mut plan.schema, ix.catalog_key, record, extractor, false)))?
         }
         let _ = deploy_result(publish_schema_plan(mut db, take plan))?
         match advance_export(mut db, scratch_a, attempt) {
             Error(Drift) => (),
-            Ok(_) => fail("F4 case A: non-empty superseded redefinition under lease must return Drift"),
+            Ok(_) => fail(
+                "F4 case A: non-empty superseded redefinition under lease must return Drift"),
             Error(take other) => return Error(take other),
         }
         deploy_result(close(take db))?
@@ -84,7 +90,8 @@ fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: 
         let mut init_decl = deploy_result(declare(db, Migrate))?
         let mut init_staging = deploy_result(finish_migration(db, take init_decl))?
         let init_desc = install_fixture_bytes(32u64, 65u8)
-        deploy_result(stage_activation(mut init_staging, 1u64, None, init_desc, std.codec.of_bytes(), init_desc))?
+        deploy_result(stage_activation(mut init_staging, 1u64, None, init_desc,
+            std.codec.of_bytes(), init_desc))?
         deploy_result(install_activation(mut db, take init_staging))?
         let (rows, by_v) = deploy_result(f4_tiered_setup(mut db))?
         for k in 1u64 .. 5 {
@@ -115,7 +122,9 @@ fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: 
         }
         let _ = copy_export_tail(take tail, exported.dir)?
         let new_stamp = read_export_stamp(exported.dir)?
-        let steps = transfer_result(transfer.read_steps(exported.dir, types.StoreKey(hi: new_stamp.store_hi, lo: new_stamp.store_lo), new_stamp.head, new_stamp.terminal, new_stamp.end))?
+        let steps = transfer_result(transfer.read_steps(exported.dir, types.StoreKey(
+            hi: new_stamp.store_hi, lo: new_stamp.store_lo), new_stamp.head, new_stamp.terminal,
+            new_stamp.end))?
         let mut saw_superseded = false
         for step in steps {
             if read.list_contains_u32(step.superseded, by_v.id) {
@@ -128,9 +137,11 @@ fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: 
         let id = StoreId(hi: new_stamp.store_hi, lo: new_stamp.store_lo)
         let before = pages.share_roots(pages.holder_heads(child.db.holders)[0].roots)
         let state = deploy_result(failure_result_from_rep(types.capacity(current_state(child.db))))?
-        let mut initial = deploy_result(failure_result_from_rep(pager.journal_replay(take state, pages.holder_next_node(child.db.holders), limits_to_rep(child.db.limits))))?
+        let mut initial = deploy_result(failure_result_from_rep(pager.journal_replay(take state,
+            pages.holder_next_node(child.db.holders), limits_to_rep(child.db.limits))))?
         initial.tiered.total = child.db.accounting.tiered
-        let replayed = deploy_result(replay_export(exported.dir, id, child.stamp.terminal, child.stamp.end, new_stamp.terminal, new_stamp.end, steps, take initial))?
+        let replayed = deploy_result(replay_export(exported.dir, id, child.stamp.terminal,
+            child.stamp.end, new_stamp.terminal, new_stamp.end, steps, take initial))?
         if !read.list_contains_u32(replayed.superseded, by_v.id) {
             fail("F4 case B1: replay must record superseded by_v.id")
         }
@@ -141,10 +152,12 @@ fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: 
             fail("F4 case B1: expected forked branch beta in replayed tips")
         }
         let beta_entry = law_read_key(by_v.id, 20u64, Some(1u64))
-        let Some(pages.ReplayRow(now: ReplayPut(_), ..)) = pager.tiered_replayed_row(replayed.state.tips[1].roots.collections, beta_entry) else {
+        let Some(pages.ReplayRow(now: ReplayPut(_), ..)) = pager.tiered_replayed_row(
+            replayed.state.tips[1].roots.collections, beta_entry) else {
             fail("F4 case B1: forked branch beta must keep its pre-demotion overlay Arc")
         }
-        let (_, take deferred) = deploy_result(catch_up_compare_collections(before.collections, replayed.state.tips[0].roots.collections, replayed.superseded))?
+        let (_, take deferred) = deploy_result(catch_up_compare_collections(before.collections,
+            replayed.state.tips[0].roots.collections, replayed.superseded))?
         let mut saw_rows = false
         for item in deferred {
             if item.id == by_v.id {
@@ -157,9 +170,14 @@ fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: 
         if !saw_rows {
             fail("F4 case B1: catch-up diff must continue past and defer Tiered table")
         }
-        let before_snap = Snapshot(store: id, open: new_stamp.opened, branch: 0u32, head: child.stamp.head, roots: pages.share_roots(before), watermark: pages.holder_next_node(child.db.holders) + 1, bases: pages.no_tail_bases())
-        let after_snap = Snapshot(store: id, open: new_stamp.opened, branch: 0u32, head: new_stamp.head, roots: pages.share_roots(replayed.state.tips[0].roots), watermark: replayed.next_node + 1, bases: pages.no_tail_bases())
-        let diffs = catch_up_tiered_diffs(exported.dir, id, pager.pin_partition(child.db.pager), before_snap, after_snap, deferred)?
+        let before_snap = Snapshot(store: id, open: new_stamp.opened, branch: 0u32,
+            head: child.stamp.head, roots: pages.share_roots(before),
+            watermark: pages.holder_next_node(child.db.holders) + 1, bases: pages.no_tail_bases())
+        let after_snap = Snapshot(store: id, open: new_stamp.opened, branch: 0u32,
+            head: new_stamp.head, roots: pages.share_roots(replayed.state.tips[0].roots),
+            watermark: replayed.next_node + 1, bases: pages.no_tail_bases())
+        let diffs = catch_up_tiered_diffs(exported.dir, id, pager.pin_partition(child.db.pager),
+            before_snap, after_snap, deferred)?
         if list.len(diffs) != 1 || diffs[0].tree_key != law_read_key(rows.id, 1u64, None) {
             fail("F4 case B1: Tiered catch-up diff must report exact changed table row")
         }
@@ -174,7 +192,8 @@ fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: 
         let mut init_decl = deploy_result(declare(db, Migrate))?
         let mut init_staging = deploy_result(finish_migration(db, take init_decl))?
         let init_desc = install_fixture_bytes(32u64, 65u8)
-        deploy_result(stage_activation(mut init_staging, 1u64, None, init_desc, std.codec.of_bytes(), init_desc))?
+        deploy_result(stage_activation(mut init_staging, 1u64, None, init_desc,
+            std.codec.of_bytes(), init_desc))?
         deploy_result(install_activation(mut db, take init_staging))?
         let (rows, by_v) = deploy_result(f4_tiered_setup(mut db))?
         for k in 1u64 .. 5 {
@@ -197,14 +216,19 @@ fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: 
         }
         let _ = copy_export_tail(take tail, exported.dir)?
         let new_stamp = read_export_stamp(exported.dir)?
-        let steps = transfer_result(transfer.read_steps(exported.dir, types.StoreKey(hi: new_stamp.store_hi, lo: new_stamp.store_lo), new_stamp.head, new_stamp.terminal, new_stamp.end))?
+        let steps = transfer_result(transfer.read_steps(exported.dir, types.StoreKey(
+            hi: new_stamp.store_hi, lo: new_stamp.store_lo), new_stamp.head, new_stamp.terminal,
+            new_stamp.end))?
         let id = StoreId(hi: new_stamp.store_hi, lo: new_stamp.store_lo)
         let state = deploy_result(failure_result_from_rep(types.capacity(current_state(child.db))))?
-        let mut initial = deploy_result(failure_result_from_rep(pager.journal_replay(take state, pages.holder_next_node(child.db.holders), limits_to_rep(child.db.limits))))?
+        let mut initial = deploy_result(failure_result_from_rep(pager.journal_replay(take state,
+            pages.holder_next_node(child.db.holders), limits_to_rep(child.db.limits))))?
         initial.tiered.total = before_tiered
-        let replayed = deploy_result(replay_export(exported.dir, id, child.stamp.terminal, child.stamp.end, new_stamp.terminal, new_stamp.end, steps, take initial))?
+        let replayed = deploy_result(replay_export(exported.dir, id, child.stamp.terminal,
+            child.stamp.end, new_stamp.terminal, new_stamp.end, steps, take initial))?
         if !replayed.tiered.exact || replayed.tiered.total >= before_tiered {
-            fail("F4 case B2: exact replay account_tiered must drop superseded Tiered descriptor bytes")
+            fail(
+                "F4 case B2: exact replay account_tiered must drop superseded Tiered descriptor bytes")
         }
         deploy_result(close(take db))?
     }

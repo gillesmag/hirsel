@@ -47,10 +47,12 @@ pub fn journal_law_small_limits(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bo
     result.unwrap(close(take db))
     options.limits = None
     let mut reopened = result.unwrap(open(tasks, dir, c, r, options))
-    if !types.same_limits(limits_to_rep(store_limits(reopened)), limits_to_rep(small)) || page_row_count(pages.holder_heads(reopened.holders)[0].roots.collections) != 2 {
+    if !types.same_limits(limits_to_rep(store_limits(reopened)), limits_to_rep(small)) ||
+        page_row_count(pages.holder_heads(reopened.holders)[0].roots.collections) != 2 {
         return false
     }
-    if journal_small_commit(mut reopened, 65525) != 0u8 || journal_small_commit(mut reopened, 65524) != 1u8 {
+    if journal_small_commit(mut reopened, 65525) != 0u8 || journal_small_commit(mut reopened,
+        65524) != 1u8 {
         return false
     }
     result.unwrap(close(take reopened))
@@ -86,7 +88,8 @@ pub fn journal_law_genesis_limits(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     result.unwrap(failure_result_from_rep(manifest.disk_io(host.close(take lock))))
     options.limits = None
     let db = result.unwrap(open(tasks, dir, c, r, options))
-    let kept = types.same_limits(limits_to_rep(store_limits(db)), limits_to_rep(small)) && pages.holder_heads(db.holders)[0].head == 0
+    let kept = types.same_limits(limits_to_rep(store_limits(db)), limits_to_rep(small)) &&
+        pages.holder_heads(db.holders)[0].head == 0
     result.unwrap(close(take db))
     kept
 }
@@ -111,7 +114,8 @@ pub fn journal_law_replay_over_limit(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     options.resident_limit = 4194304
     let mut db = result.unwrap(open(tasks, dir, c, r, options))
     result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
-    let done = result.unwrap(run(mut db, None, 200000u64, fn(mut tx, call_env) -> Result[u64, Error] {
+    let done = result.unwrap(run(mut db, None, 200000u64, fn(mut tx, call_env) -> Result[u64,
+        Error] {
         for k in 0u64 .. 2 {
             let mut value: Bytes = list.with_capacity(call_env)
             list.fill(mut value, call_env, 0u8)
@@ -130,7 +134,8 @@ pub fn journal_law_replay_over_limit(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     let (id, take page_record) = result.unwrap(read_page_manifest_file(dir))
     let mut lowered = take page_record
     lowered.limits = limits_to_rep(small_place_limits())
-    result.unwrap(failure_result_from_rep(manifest.disk_publish_manifest(dir, store_key_to_rep(id), lowered)))
+    result.unwrap(failure_result_from_rep(manifest.disk_publish_manifest(dir, store_key_to_rep(id),
+        lowered)))
     match open(tasks, dir, c, r, options) {
         Error(Corrupt(_)) => true,
         _ => false,
@@ -138,7 +143,8 @@ pub fn journal_law_replay_over_limit(d: Dir, c: Clock, r: Random, tasks: Tasks) 
 }
 
 @test
-fn journal_test_replay_over_limit(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
+fn journal_test_replay_over_limit(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    ()] waits {
     if journal_law_replay_over_limit(d, c, r, tasks) {
         Ok(())
     } else {
@@ -153,7 +159,8 @@ fn journal_test_replay_over_limit(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
 // returns Done.info = None and exact Done.reads, while same-value put still
 // writes a frame and W2 replays contiguously on reopen.
 @test
-fn journal_test_empty_commit_skip(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn journal_test_empty_commit_skip(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let dir = disk_test_directory(d)
     let mut options = journal_crash_options()
     let mut db = open(tasks, dir, c, r, options)?
@@ -169,7 +176,8 @@ fn journal_test_empty_commit_skip(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     durable(mut db, schema_ticket)?
     let trunk = main_branch(db)
     let followed = follow(mut db, trunk)?
-    let Committed(w1) = run(mut db, None, (copy_env(rows), copy_env(cell_h), copy_env(log_h)), fn(mut tx, e) -> Result[(), Error] {
+    let Committed(w1) = run(mut db, None, (copy_env(rows), copy_env(cell_h), copy_env(log_h)), fn(
+        mut tx, e) -> Result[(), Error] {
         put(mut tx, e.0, 1u64, 100u64)?
         cell_set(mut tx, e.1, 42u64)?
         let _ = append(mut tx, e.2, 7u64)?
@@ -182,8 +190,10 @@ fn journal_test_empty_commit_skip(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let seq1 = db.frame_seq
     let end1 = file_end(db)
     let acct1 = accounts(db).journal
-    let check_unchanged = scoped fn(take label: String, cur_db: Db, got_info: Option[CallInfo], got_ticket: Ticket) {
-        if cur_db.frame_seq != seq1 || file_end(cur_db) != end1 || accounts(cur_db).journal != acct1 || version(snapshot(cur_db)) != v1 || version(latest.read(followed)) != v1 {
+    let check_unchanged = scoped fn(take label: String, cur_db: Db, got_info: Option[CallInfo],
+        got_ticket: Ticket) {
+        if cur_db.frame_seq != seq1 || file_end(cur_db) != end1 || accounts(cur_db).journal !=
+            acct1 || version(snapshot(cur_db)) != v1 || version(latest.read(followed)) != v1 {
             fail(take label)
         }
         if let Some(_) = got_info {
@@ -197,7 +207,8 @@ fn journal_test_empty_commit_skip(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
         }
     }
     // 1. Pure read + exact Done.reads check.
-    let Committed(r_pure) = run(mut db, None, copy_env(rows), fn(mut tx, t) -> Result[Option[u64], Error] {
+    let Committed(r_pure) = run(mut db, None, copy_env(rows), fn(mut tx, t) -> Result[Option[u64],
+        Error] {
         fetch(tx, t, 1u64)
     })? else {
         fail("L91 E2: pure read failed")
@@ -217,7 +228,8 @@ fn journal_test_empty_commit_skip(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
         fail("L91 E2: skipped position mismatch")
     }
     // 2. Rejected guard returning Ok(false).
-    let Committed(r_guard) = run(mut db, None, copy_env(rows), fn(mut tx, t) -> Result[bool, Error] {
+    let Committed(r_guard) = run(mut db, None, copy_env(rows), fn(mut tx, t) -> Result[bool,
+        Error] {
         if fetch(tx, t, 1u64)? == Some(100u64) {
             return Ok(false)
         }
@@ -241,7 +253,8 @@ fn journal_test_empty_commit_skip(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     }
     check_unchanged("L91 E2: absent delete wrote a frame", db, r_del.info, r_del.ticket)
     // 4. pop_first and pop_last on empty table.
-    let Committed(r_pop) = run(mut db, None, copy_env(empty_rows), fn(mut tx, t) -> Result[bool, Error] {
+    let Committed(r_pop) = run(mut db, None, copy_env(empty_rows), fn(mut tx, t) -> Result[bool,
+        Error] {
         let a = pop_first(mut tx, t)?
         let b = pop_last(mut tx, t)?
         Ok(a == None && b == None)
@@ -253,7 +266,8 @@ fn journal_test_empty_commit_skip(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     }
     check_unchanged("L91 E2: empty pop wrote a frame", db, r_pop.info, r_pop.ticket)
     // 5. No-op cell_set, empty cell_clear, and reverted cell_set.
-    let Committed(r_cell) = run(mut db, None, (copy_env(cell_h), copy_env(empty_cell)), fn(mut tx, e) -> Result[(), Error] {
+    let Committed(r_cell) = run(mut db, None, (copy_env(cell_h), copy_env(empty_cell)), fn(mut tx,
+        e) -> Result[(), Error] {
         cell_set(mut tx, e.0, 42u64)?
         cell_clear(mut tx, e.1)?
         cell_set(mut tx, e.0, 99u64)?
@@ -271,7 +285,8 @@ fn journal_test_empty_commit_skip(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     check_unchanged("L91 E2: no-op trim wrote a frame", db, r_trim.info, r_trim.ticket)
     // 7. Rolled-back rollback_writes_on_error.
     let Committed(r_rb_err) = run(mut db, None, copy_env(rows), fn(mut tx, t) -> Result[(), Error] {
-        let _: Result[(), u64] = rollback_writes_on_error(mut tx, scoped fn(mut inner: Tx) -> Result[(), u64] {
+        let _: Result[(), u64] = rollback_writes_on_error(mut tx, scoped fn(mut inner: Tx) ->
+            Result[(), u64] {
             result.unwrap(put(mut inner, t, 50u64, 500u64))
             Error(1u64)
         })
@@ -279,10 +294,13 @@ fn journal_test_empty_commit_skip(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     })? else {
         fail("L91 E2: rolled-back error callback failed")
     }
-    check_unchanged("L91 E2: rolled-back error callback wrote a frame", db, r_rb_err.info, r_rb_err.ticket)
+    check_unchanged("L91 E2: rolled-back error callback wrote a frame", db, r_rb_err.info,
+        r_rb_err.ticket)
     // 8. Rolled-back rollback_writes_on_overrun.
-    let Committed(r_rb_over) = run(mut db, None, copy_env(rows), fn(mut tx, t) -> Result[(), Error] {
-        let _ = rollback_writes_on_overrun(mut tx, 50u64, scoped fn(mut inner: Tx) -> Result[(), ()] {
+    let Committed(r_rb_over) = run(mut db, None, copy_env(rows), fn(mut tx, t) -> Result[(),
+        Error] {
+        let _ = rollback_writes_on_overrun(mut tx, 50u64, scoped fn(mut inner: Tx) -> Result[(),
+            ()] {
             result.unwrap(put(mut inner, t, 51u64, 501u64))
             let mut spin = 0u64
             while spin < 100000u64 {
@@ -294,9 +312,11 @@ fn journal_test_empty_commit_skip(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     })? else {
         fail("L91 E2: rolled-back overrun callback failed")
     }
-    check_unchanged("L91 E2: rolled-back overrun callback wrote a frame", db, r_rb_over.info, r_rb_over.ticket)
+    check_unchanged("L91 E2: rolled-back overrun callback wrote a frame", db, r_rb_over.info,
+        r_rb_over.ticket)
     // Same-value put STILL writes a frame (§1.4).
-    let Committed(r_same_put) = run(mut db, None, copy_env(rows), fn(mut tx, t) -> Result[(), Error] {
+    let Committed(r_same_put) = run(mut db, None, copy_env(rows), fn(mut tx, t) -> Result[(),
+        Error] {
         put(mut tx, t, 1u64, 100u64)
     })? else {
         fail("L91 E2: same-value put failed")
@@ -320,7 +340,8 @@ fn journal_test_empty_commit_skip(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let r_rows = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rd = reader(reopened, 0u64)?
     let snap = snapshot(reopened)
-    if version(snap) != v1 + 2 || get(rd, snap, r_rows, 1u64)? != Some(100u64) || get(rd, snap, r_rows, 2u64)? != Some(200u64) || get(rd, snap, r_rows, 50u64)? != None {
+    if version(snap) != v1 + 2 || get(rd, snap, r_rows, 1u64)? != Some(100u64) || get(rd, snap,
+        r_rows, 2u64)? != Some(200u64) || get(rd, snap, r_rows, 50u64)? != None {
         fail("L91 E2: reopen after skipped runs and W2 lost continuity")
     }
     close(take reopened)
@@ -331,7 +352,8 @@ fn journal_test_empty_commit_skip(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
 // head, keeps CallId/seed unique, and persists monotonic at across backward
 // clock steps and reopen.
 @test
-fn journal_test_info_commits_and_clock_monotonic(d: Dir, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn journal_test_info_commits_and_clock_monotonic(d: Dir, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let dir = disk_test_directory(d)
     let (time, take hand) = provide.clock(0, 1000)
     let mut wall = take hand
@@ -364,7 +386,8 @@ fn journal_test_info_commits_and_clock_monotonic(d: Dir, r: Random, tasks: Tasks
     // info(mut tx) called inside a rolled-back error callback still commits.
     let seq_before = db.frame_seq
     let Committed(third) = run(mut db, None, (), fn(mut tx, _env) -> Result[(), Error] {
-        let _: Result[(), u64] = rollback_writes_on_error(mut tx, scoped fn(mut inner: Tx) -> Result[(), u64] {
+        let _: Result[(), u64] = rollback_writes_on_error(mut tx, scoped fn(mut inner: Tx) ->
+            Result[(), u64] {
             let _ = info(mut inner)
             Error(1u64)
         })
@@ -381,7 +404,8 @@ fn journal_test_info_commits_and_clock_monotonic(d: Dir, r: Random, tasks: Tasks
     // info(mut tx) called inside an overrunning callback still commits.
     let seq_before_over = db.frame_seq
     let Committed(fourth) = run(mut db, None, (), fn(mut tx, _env) -> Result[(), Error] {
-        let _ = rollback_writes_on_overrun(mut tx, 50u64, scoped fn(mut inner: Tx) -> Result[(), ()] {
+        let _ = rollback_writes_on_overrun(mut tx, 50u64, scoped fn(mut inner: Tx) -> Result[(),
+            ()] {
             let _ = info(mut inner)
             let mut spin = 0u64
             while spin < 100000u64 {
@@ -405,13 +429,15 @@ fn journal_test_info_commits_and_clock_monotonic(d: Dir, r: Random, tasks: Tasks
     clock.set_wall(mut wall, 800)
     options.create = false
     let mut reopened = open(tasks, dir, time, r, options)?
-    if version(snapshot(reopened)) != ci4.id.version || pages.holder_heads(reopened.holders)[0].at != 1000 {
+    if version(snapshot(reopened)) != ci4.id.version || pages.holder_heads(
+        reopened.holders)[0].at != 1000 {
         fail("L91 E3: reopen lost version or monotonic at")
     }
     close(take reopened)
 }
 
-fn cadence_frame(group: journal.GroupHead, send: Sender[journal.DirJournalMsg], ctx: format.DiskContext, number: u64) waits {
+fn cadence_frame(group: journal.GroupHead, send: Sender[journal.DirJournalMsg],
+    ctx: format.DiskContext, number: u64) waits {
     let raw = journal_empty_commit(ctx, 72 + (number - 1) * 42, number)
     result.unwrap(journal.append_frame(group, send, take raw, number))
 }
@@ -419,7 +445,8 @@ fn cadence_frame(group: journal.GroupHead, send: Sender[journal.DirJournalMsg], 
 fn cadence_ack(acks: Receiver[journal.DirAck], synced: Receiver[()], number: u64) waits {
     result.unwrap(channel.receive(synced))
     match channel.try_receive(acks) {
-        Ok(DirJournaled(last_number, written)) if last_number == number && written == number * 42 => (),
+        Ok(DirJournaled(last_number, written)) if last_number == number && written == number * 42 =>
+            (),
         _ => fail("L94: the notice did not follow the cumulative group ack"),
     }
     if let Error(Empty) = channel.try_receive(acks) {
@@ -447,23 +474,32 @@ fn journal_coalesce_and_end_cadence(tasks: Tasks) -> Result[(), Error] waits {
     // A distant deadline keeps the simulated filesystem open when the worker
     // has no deadline. Otherwise quiescence ends the server's provide.next.
     let sentinel_at = 1000000000u64
-    let mut sentinel = task.spawn(tasks, bytes 0, (c, sentinel_at), fn(take wait_for: (Clock, u64)) waits {
+    let mut sentinel = task.spawn(tasks, bytes 0, (c, sentinel_at), fn(take wait_for: (Clock,
+        u64)) waits {
         host.sleep_until(wait_for.0, wait_for.1)
     })
     let (d, mount) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(1), 1048576)
     let id = StoreId(hi: 1, lo: 2)
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 7)
     let mut creation = failure_result_from_rep(journal.disk_creation_block())?
-    let (take segment, take end_file, take header) = failure_result_from_rep(journal.disk_new_segment(d, c, store_key_to_rep(id), 7, 0, mut creation))?
-    let journal.DirJournalChannels(frames: take send, queued: take receive, acks: take acks, received: take received, ready: take ready, waiting: take waiting, written_send: take notices, written_receive: take written, synced_send: take synced_send, synced_receive: take synced) = journal.dir_journal_channels()
+    let (take segment, take end_file, take header) = failure_result_from_rep(
+        journal.disk_new_segment(d, c, store_key_to_rep(id), 7, 0, mut creation))?
+    let journal.DirJournalChannels(frames: take send, queued: take receive, acks: take acks,
+        received: take received, ready: take ready, waiting: take waiting,
+        written_send: take notices, written_receive: take written, synced_send: take synced_send,
+        synced_receive: take synced) = journal.dir_journal_channels()
     let (returned, recycled): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
     let group = journal.group_head(4, 65536, header, c, take recycled)
     cadence_frame(group, send, ctx, 1)
     cadence_frame(group, send, ctx, 2)
     result.unwrap(journal.seal_group(group, send, true, EarlySync))
     let cadence_spec = journal.JournalCadence(end_groups: 3, end_interval_ms: 10)
-    let input = journal.JournalWorker(store: store_key_to_rep(id), seq: 7, segment: take segment, end_file: take end_file, returned: take returned, group_bytes: 65536, clock: c, cadence: cadence_spec, zero_extension: true, receive: take receive, send: take acks, ready: take ready, written: take notices, synced: take synced_send)
-    let worker = task.spawn(tasks, bytes journal.JOURNAL_WORKER_SLACK, take input, journal.journal_worker)
+    let input = journal.JournalWorker(store: store_key_to_rep(id), seq: 7, segment: take segment,
+        end_file: take end_file, returned: take returned, group_bytes: 65536, clock: c,
+        cadence: cadence_spec, zero_extension: true, receive: take receive, send: take acks,
+        ready: take ready, written: take notices, synced: take synced_send)
+    let worker = task.spawn(tasks, bytes journal.JOURNAL_WORKER_SLACK, take input,
+        journal.journal_worker)
     failure_result_from_rep(types.capacity(result.unwrap(channel.receive(waiting))))?
     cadence_ack(received, synced, 2)
     cadence_wait(mut hand, Some(10000000u64))
@@ -496,7 +532,10 @@ fn journal_coalesce_and_end_cadence(tasks: Tasks) -> Result[(), Error] waits {
         fail("L94: END did not advance on the group count")
     }
     let stats = cadence_stats(send)
-    if stats.segment_writes != 5 || stats.window_writes != 0 || stats.frames != 6 || stats.frames_per_group[0] != 4 || stats.frames_per_group[1] != 1 || stats.group_early_sync != 5 || stats.end_writes != 2 || stats.end_deadline != 1 || stats.end_cap != 1 {
+    if stats.segment_writes != 5 || stats.window_writes != 0 || stats.frames != 6 ||
+        stats.frames_per_group[0] != 4 || stats.frames_per_group[1] != 1 ||
+        stats.group_early_sync != 5 || stats.end_writes != 2 || stats.end_deadline != 1 ||
+        stats.end_cap != 1 {
         fail("L94: metrics differ from the five durable groups and two END writes")
     }
     cadence_frame(group, send, ctx, 7)
@@ -530,14 +569,22 @@ fn cadence_failed_write(tasks: Tasks, c: Clock, fail_end: bool) -> Result[(), Er
     let (d, mount) = sim_disk_mount(tasks, c, std.sim.fs.new(), take plan, 1048576)
     let id = StoreId(hi: 1, lo: 2)
     let mut creation = failure_result_from_rep(journal.disk_creation_block())?
-    let (take segment, take end_file, take header) = failure_result_from_rep(journal.disk_new_segment(d, c, store_key_to_rep(id), 7, 0, mut creation))?
-    let journal.DirJournalChannels(frames: take send, queued: take receive, acks: take acks, received: take received, ready: take ready, waiting: take waiting, written_send: take notices, written_receive: take written, synced_send: take synced_send, synced_receive: take synced) = journal.dir_journal_channels()
+    let (take segment, take end_file, take header) = failure_result_from_rep(
+        journal.disk_new_segment(d, c, store_key_to_rep(id), 7, 0, mut creation))?
+    let journal.DirJournalChannels(frames: take send, queued: take receive, acks: take acks,
+        received: take received, ready: take ready, waiting: take waiting,
+        written_send: take notices, written_receive: take written, synced_send: take synced_send,
+        synced_receive: take synced) = journal.dir_journal_channels()
     let cadence_spec = journal.JournalCadence(end_groups: 1, end_interval_ms: 10)
     let (returned, recycled): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
     let group = journal.group_head(1, 65536, header, c, take recycled)
-    let input = journal.JournalWorker(store: store_key_to_rep(id), seq: 7, segment: take segment, end_file: take end_file, returned: take returned, group_bytes: 65536, clock: c, cadence: cadence_spec, zero_extension: true, receive: take receive, send: take acks, ready: take ready, written: take notices, synced: take synced_send)
+    let input = journal.JournalWorker(store: store_key_to_rep(id), seq: 7, segment: take segment,
+        end_file: take end_file, returned: take returned, group_bytes: 65536, clock: c,
+        cadence: cadence_spec, zero_extension: true, receive: take receive, send: take acks,
+        ready: take ready, written: take notices, synced: take synced_send)
     cadence_frame(group, send, format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 7), 1)
-    let worker = task.spawn(tasks, bytes journal.JOURNAL_WORKER_SLACK, take input, journal.journal_worker)
+    let worker = task.spawn(tasks, bytes journal.JOURNAL_WORKER_SLACK, take input,
+        journal.journal_worker)
     failure_result_from_rep(types.capacity(result.unwrap(channel.receive(waiting))))?
     if fail_end {
         match result.unwrap(channel.receive(received)) {
@@ -559,7 +606,8 @@ fn cadence_failed_write(tasks: Tasks, c: Clock, fail_end: bool) -> Result[(), Er
         _ => fail("L94: the worker did not return its write failure"),
     }
     drop(take send)
-    let mut segment_check = failure_result_from_rep(manifest.disk_io(host.open(d, failure_result_from_rep(manifest.journal_path(7, ""))?, Read)))?
+    let mut segment_check = failure_result_from_rep(manifest.disk_io(host.open(d,
+        failure_result_from_rep(manifest.journal_path(7, ""))?, Read)))?
     if !failure_result_from_rep(manifest.disk_io(host.try_lock_shared(mut segment_check)))? {
         fail("L94: a failed write kept the segment fence")
     }

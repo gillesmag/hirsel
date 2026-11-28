@@ -1,5 +1,6 @@
 // A drained page hands its child pages, or a leaf its blobs, to the queue.
-pub fn queue_page_children(cut: TieredPageSource, ptr: std.page.PagePtr, branch_id: u32, mut out: List[manifest.DeferredFree]) -> Result[(), types.Failure] waits {
+pub fn queue_page_children(cut: TieredPageSource, ptr: std.page.PagePtr, branch_id: u32,
+    mut out: List[manifest.DeferredFree]) -> Result[(), types.Failure] waits {
     let frame = fold_frame_at(cut, TieredPage(ptr))?
     let image = std.page.image_of(manifest.fold_page(frame))
     for slot in 0u64 .. std.page.count(image) {
@@ -16,7 +17,8 @@ pub fn queue_page_children(cut: TieredPageSource, ptr: std.page.PagePtr, branch_
     Ok(())
 }
 
-fn drain_queue_row(cut: TieredPageSource, seq: u64, prior: u32, row: manifest.DeferredFree, mut queue: manifest.CutQueue, mut pages: u64) -> Result[(), types.Failure] waits {
+fn drain_queue_row(cut: TieredPageSource, seq: u64, prior: u32, row: manifest.DeferredFree,
+    mut queue: manifest.CutQueue, mut pages: u64) -> Result[(), types.Failure] waits {
     let frame = match row.target {
         TieredPage(ptr) => {
             queue_page_children(cut, ptr, row.branch_id, mut queue.added)?
@@ -37,7 +39,9 @@ fn drain_queue_row(cut: TieredPageSource, seq: u64, prior: u32, row: manifest.De
 // A drained page's children join the end and may drain at this cut. A row
 // this cut's compaction moved (`moving`) stays queued under its new value,
 // so the drain never reads a frame the cut has just moved.
-pub fn drain_cut_queue(cut: TieredPageSource, installed: Arc[std.page.Page], next_seq: u64, mut queue: manifest.CutQueue, moving: Map[u64, TieredQueueMove], budget: u64) -> Result[(), types.Failure] waits {
+pub fn drain_cut_queue(cut: TieredPageSource, installed: Arc[std.page.Page], next_seq: u64,
+    mut queue: manifest.CutQueue, moving: Map[u64, TieredQueueMove], budget: u64) -> Result[(),
+    types.Failure] waits {
     let mut pages = 0u64
     let mut cursor = std.page.cursor_open(arc.share(installed), None, true, false)
     while pages < budget {
@@ -48,7 +52,8 @@ pub fn drain_cut_queue(cut: TieredPageSource, installed: Arc[std.page.Page], nex
         if map.contains(moving, seq) {
             continue
         }
-        drain_queue_row(cut, seq, int.truncate(list.len(row.value) + 1), manifest.queued_free(row.value), mut queue, mut pages)?
+        drain_queue_row(cut, seq, int.truncate(list.len(row.value) + 1), manifest.queued_free(
+            row.value), mut queue, mut pages)?
     }
     let mut at = 0u64
     while pages < budget && at < list.len(queue.added) {
@@ -61,12 +66,18 @@ pub fn drain_cut_queue(cut: TieredPageSource, installed: Arc[std.page.Page], nex
     Ok(())
 }
 
-pub fn encode_frame(mut active: Bytes, available: u64, store: types.StoreKey, branch: u32, version: u64, at: u64, base: Option[View[pages.PageTree]], prior_stamp: Option[u64], tiered: Option[View[List[Option[format.TieredDataDelta]]]], mut ops: pages.DataRows, order: format.DataOrder, tail: u64, streams: pages.DataRows, call: Option[format.CallView], settlement: Option[format.Settlement], keyed: Option[format.KeyedDraft], seq: u64, offset: u64, frame_limit: u64) -> Result[format.DraftFrame, Capacity] {
+pub fn encode_frame(mut active: Bytes, available: u64, store: types.StoreKey, branch: u32,
+    version: u64, at: u64, base: Option[View[pages.PageTree]], prior_stamp: Option[u64],
+    tiered: Option[View[List[Option[format.TieredDataDelta]]]], mut ops: pages.DataRows,
+    order: format.DataOrder, tail: u64, streams: pages.DataRows, call: Option[format.CallView],
+    settlement: Option[format.Settlement], keyed: Option[format.KeyedDraft], seq: u64, offset: u64,
+    frame_limit: u64) -> Result[format.DraftFrame, Capacity] {
     let keyed_size = match keyed {
         Some(draft) => format.keyed_frame_bytes(draft.edits),
         None => 0u64
     }
-    let data = pages.data_row_count(ops) != 0 || (pages.data_row_count(streams) == 0 && keyed_size == 0)
+    let data = pages.data_row_count(ops) != 0 || (pages.data_row_count(streams) == 0 &&
+        keyed_size == 0)
     let control = pages.stream_control_slot(streams)
     let control_count = if let Some(_) = control {
         1u64
@@ -97,8 +108,10 @@ pub fn encode_frame(mut active: Bytes, available: u64, store: types.StoreKey, br
         let operation = pages.data_row(streams, slot)
         size += format.data_op_size(operation, true)
         if let (Some(_), Some(record)) = (view operation.value, view call) {
-            if format.stream_record_matches(operation.key, record.issuer, record.subject, record.t, record.n) {
-                size += format.call_section_bytes(record.key, record.args, record.revision, record.code, settlement)
+            if format.stream_record_matches(operation.key, record.issuer, record.subject, record.t,
+                record.n) {
+                size += format.call_section_bytes(record.key, record.args, record.revision,
+                    record.code, settlement)
             }
         }
     }
@@ -106,7 +119,9 @@ pub fn encode_frame(mut active: Bytes, available: u64, store: types.StoreKey, br
         return Error(Capacity(requested: size + 16, available: frame_limit))
     }
     if 16 + size + format.BINDING_BYTES <= available {
-        write_frame(mut active, store, branch, version, at, base, prior_stamp, tiered, ops, order, streams, call, settlement, keyed, seq, offset, size, data, control, stream_count, sections + keyed_sections)?
+        write_frame(mut active, store, branch, version, at, base, prior_stamp, tiered, ops, order,
+            streams, call, settlement, keyed, seq, offset, size, data, control, stream_count,
+            sections + keyed_sections)?
         return Ok(InGroup(16 + size))
     }
     let room = 16 + size + format.BINDING_BYTES
@@ -119,11 +134,18 @@ pub fn encode_frame(mut active: Bytes, available: u64, store: types.StoreKey, br
     } else {
         list.with_capacity(room)
     }
-    write_frame(mut out, store, branch, version, at, base, prior_stamp, tiered, ops, order, streams, call, settlement, keyed, seq, offset, size, data, control, stream_count, sections + keyed_sections)?
+    write_frame(mut out, store, branch, version, at, base, prior_stamp, tiered, ops, order, streams,
+        call, settlement, keyed, seq, offset, size, data, control, stream_count, sections +
+        keyed_sections)?
     Ok(Detached(take out))
 }
 
-fn write_frame(mut out: Bytes, store: types.StoreKey, branch: u32, version: u64, at: u64, base: Option[View[pages.PageTree]], prior_stamp: Option[u64], tiered: Option[View[List[Option[format.TieredDataDelta]]]], ops: pages.DataRows, order: format.DataOrder, streams: pages.DataRows, call: Option[format.CallView], settlement: Option[format.Settlement], keyed: Option[format.KeyedDraft], seq: u64, offset: u64, size: u64, data: bool, control: Option[u64], stream_count: u64, sections: u64) -> Result[(), Capacity] {
+fn write_frame(mut out: Bytes, store: types.StoreKey, branch: u32, version: u64, at: u64,
+    base: Option[View[pages.PageTree]], prior_stamp: Option[u64], tiered: Option[View[List[Option[
+    format.TieredDataDelta]]]], ops: pages.DataRows, order: format.DataOrder,
+    streams: pages.DataRows, call: Option[format.CallView], settlement: Option[format.Settlement],
+    keyed: Option[format.KeyedDraft], seq: u64, offset: u64, size: u64, data: bool, control: Option[
+    u64], stream_count: u64, sections: u64) -> Result[(), Capacity] {
     let start = list.len(out)
     format.le(mut out, 0x0011, 2)?
     format.le(mut out, 1, 2)?
@@ -148,11 +170,13 @@ fn write_frame(mut out: Bytes, store: types.StoreKey, branch: u32, version: u64,
     if let Some(draft) = keyed {
         format.encode_keyed_edits(mut out, draft.edits)?
     }
-    format.seal_frame_at(mut out, start, format.DiskContext(store: store, role: 2, seq: seq), offset)?
+    format.seal_frame_at(mut out, start, format.DiskContext(store: store, role: 2, seq: seq),
+        offset)?
     Ok(())
 }
 
-pub fn ordered_row(ops: pages.DataRows, order: format.DataOrder, slot_order: u64) -> View[format.DataOp] in ops {
+pub fn ordered_row(ops: pages.DataRows, order: format.DataOrder, slot_order: u64) -> View[
+    format.DataOp] in ops {
     let slot = match order {
         InOrder => slot_order,
         ReversePair => 1 - slot_order,
@@ -161,7 +185,9 @@ pub fn ordered_row(ops: pages.DataRows, order: format.DataOrder, slot_order: u64
     pages.data_row(ops, slot)
 }
 
-fn encode_data_ops(mut payload: Bytes, base: Option[View[pages.PageTree]], prior_stamp: Option[u64], tiered: Option[View[List[Option[format.TieredDataDelta]]]], ops: pages.DataRows, order: format.DataOrder) -> Result[(), Capacity] {
+fn encode_data_ops(mut payload: Bytes, base: Option[View[pages.PageTree]], prior_stamp: Option[u64],
+    tiered: Option[View[List[Option[format.TieredDataDelta]]]], ops: pages.DataRows,
+    order: format.DataOrder) -> Result[(), Capacity] {
     let use_cached_prior = match base {
         Some(head) => prior_stamp == Some(pages.tree_stamp(head)),
         None => false,
@@ -199,7 +225,8 @@ fn encode_data_ops(mut payload: Bytes, base: Option[View[pages.PageTree]], prior
     Ok(())
 }
 
-fn encode_stream_ops(mut payload: Bytes, ops: pages.DataRows, stream_count: u64, call: Option[format.CallView], settlement: Option[format.Settlement]) -> Result[(), Capacity] {
+fn encode_stream_ops(mut payload: Bytes, ops: pages.DataRows, stream_count: u64, call: Option[
+    format.CallView], settlement: Option[format.Settlement]) -> Result[(), Capacity] {
     format.le(mut payload, 1, 1)?
     format.le(mut payload, stream_count, 4)?
     let order = pages.data_order(ops)?
@@ -237,8 +264,10 @@ pub type JournalReplay {
     limits: types.LimitsRep
 }
 
-pub fn journal_replay(take state: pages.State, next_node: u64, limits: types.LimitsRep) -> Result[JournalReplay, types.Failure] {
-    let (take names, total) = manifest.disk_allocation(scoped fn() -> Result[(Map[String, u32], u64), types.Failure] {
+pub fn journal_replay(take state: pages.State, next_node: u64, limits: types.LimitsRep) -> Result[
+    JournalReplay, types.Failure] {
+    let (take names, total) = manifest.disk_allocation(scoped fn() -> Result[(Map[String, u32],
+        u64), types.Failure] {
         let mut names: Map[String, u32] = map.new()
         types.capacity(map.try_reserve(mut names, list.len(state.tips)))?
         let mut total = 0u64
@@ -251,8 +280,11 @@ pub fn journal_replay(take state: pages.State, next_node: u64, limits: types.Lim
         }
         Ok((take names, total))
     })?
-    let tiered = ReplayTieredAccount(total: 0, exact: list.len(state.tips) == 1 && list.len(state.pins) == 0)
-    Ok(JournalReplay(claim_packs: None, state: take state, immutable: false, names: take names, record_bytes: total, next_node: next_node, tiered: tiered, forked: list.new(), superseded: list.new(), deferred_frees: list.new(), limits: limits))
+    let tiered = ReplayTieredAccount(total: 0, exact: list.len(state.tips) == 1 && list.len(
+        state.pins) == 0)
+    Ok(JournalReplay(claim_packs: None, state: take state, immutable: false, names: take names,
+        record_bytes: total, next_node: next_node, tiered: tiered, forked: list.new(),
+        superseded: list.new(), deferred_frees: list.new(), limits: limits))
 }
 
 // The call multiplexer (§13.3a): the Db task's queue of served calls whose

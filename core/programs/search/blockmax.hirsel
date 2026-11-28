@@ -29,20 +29,24 @@ type Cursor {
     head: u64
 }
 
-fn term_cursor[K, V](tx: store.Tx, s: Text[K, V], g: u32, term: String) -> Result[Cursor, store.Error] {
+fn term_cursor[K, V](tx: store.Tx, s: Text[K, V], g: u32, term: String) -> Result[Cursor,
+    store.Error] {
     let mut headers: List[Header] = list.new()
     let mut last_keys: Bytes = list.new()
     let mut frontiers: List[(u64, u64)] = list.new()
-    let mut rows = store.range(tx, s.derived.blocks, Included((g, clone(term), 0u32)), Included((g, clone(term), LAST_BLOCK)))?
+    let mut rows = store.range(tx, s.derived.blocks, Included((g, clone(term), 0u32)), Included((g,
+        clone(term), LAST_BLOCK)))?
     while let Some((_, take block)) = store.next_in(tx, mut rows)? {
         let last_at = list.len(last_keys)
         list.append(mut last_keys, block.last)
         let frontier_at = list.len(frontiers)
         list.append(mut frontiers, block.frontier)
-        list.push(mut headers, Header(last_at: last_at, last_end: list.len(last_keys), frontier_at: frontier_at, count: block.count, head: key_head(block.last)))
+        list.push(mut headers, Header(last_at: last_at, last_end: list.len(last_keys),
+            frontier_at: frontier_at, count: block.count, head: key_head(block.last)))
     }
     let empty = PostingBlock(raw: list.new(), pairs_at: 0, heads_at: 0, keys_at: 0)
-    Ok(Cursor(headers: take headers, last_keys: take last_keys, frontiers: take frontiers, at: 0, maximum: 0.0, bounded: false, loaded: false, data: take empty, pos: 0, stop: 0, head: 0))
+    Ok(Cursor(headers: take headers, last_keys: take last_keys, frontiers: take frontiers, at: 0,
+        maximum: 0.0, bounded: false, loaded: false, data: take empty, pos: 0, stop: 0, head: 0))
 }
 
 fn last_key(c: Cursor, i: u64) -> View[Bytes] in c {
@@ -179,7 +183,8 @@ fn posting_contribution(scoring: Scoring, weight: f64, c: Cursor) -> f64 {
 
 // Reads the cursor's block if it is not read, and sets `stop` to its first
 // posting past `end`.
-fn ready_cursor[K, V](tx: store.Tx, s: Text[K, V], g: u32, term: String, mut c: Cursor, low: Option[Bytes], end_head: u64, end: Bytes) -> Result[(), store.Error] {
+fn ready_cursor[K, V](tx: store.Tx, s: Text[K, V], g: u32, term: String, mut c: Cursor, low: Option[
+    Bytes], end_head: u64, end: Bytes) -> Result[(), store.Error] {
     if !c.loaded {
         load(tx, s, g, term, mut c, low)?
     }
@@ -192,7 +197,8 @@ fn ready_cursor[K, V](tx: store.Tx, s: Text[K, V], g: u32, term: String, mut c: 
 }
 
 // Reads block `at` and stands on its first posting past `low`.
-fn load[K, V](tx: store.Tx, s: Text[K, V], g: u32, term: String, mut c: Cursor, low: Option[Bytes]) -> Result[(), store.Error] {
+fn load[K, V](tx: store.Tx, s: Text[K, V], g: u32, term: String, mut c: Cursor, low: Option[
+    Bytes]) -> Result[(), store.Error] {
     let number: u32 = int.narrow(c.at)
     let Some(take raw) = store.fetch(tx, s.derived.postings, (g, clone(term), number))? else {
         return Error(MigrationFault)
@@ -229,7 +235,8 @@ fn cannot_enter(sum: f64, floor: f64, ties_lose: bool) -> bool {
 }
 
 // Whether a newer generation or the tail mentions `raw`.
-fn masked[K, V](tx: store.Tx, s: Text[K, V], generations: List[store.Generation], at: u64, tail: std.set.Set[Bytes], raw: Bytes) -> Result[bool, store.Error] {
+fn masked[K, V](tx: store.Tx, s: Text[K, V], generations: List[store.Generation], at: u64,
+    tail: std.set.Set[Bytes], raw: Bytes) -> Result[bool, store.Error] {
     if std.set.contains(tail, raw) {
         return Ok(true)
     }
@@ -251,7 +258,9 @@ fn masked[K, V](tx: store.Tx, s: Text[K, V], generations: List[store.Generation]
 // are read only at rows the others hold, and only when the row's bound with
 // them can still enter; each row read is scored exactly as form A scores it.
 // A block is read only when a window needs it.
-fn block_max_generation[K, V](mut best: List[(Bytes, Hit[K])], k: u64, tx: store.Tx, s: Text[K, V], scoring: Scoring, generations: List[store.Generation], at: u64, tail: std.set.Set[Bytes], allows: scoped fn(K) -> bool) -> Result[(), store.Error] {
+fn block_max_generation[K, V](mut best: List[(Bytes, Hit[K])], k: u64, tx: store.Tx, s: Text[K, V],
+    scoring: Scoring, generations: List[store.Generation], at: u64, tail: std.set.Set[Bytes],
+    allows: scoped fn(K) -> bool) -> Result[(), store.Error] {
     let g = generations[at].id
     let terms = list.len(scoring.terms)
     let mut cursors: List[Cursor] = list.with_capacity(terms)
@@ -271,7 +280,8 @@ fn block_max_generation[K, V](mut best: List[(Bytes, Hit[K])], k: u64, tx: store
     loop {
         let mut w = terms
         for i in 0u64 .. terms {
-            if cursors[i].at < list.len(cursors[i].headers) && (w == terms || earlier_block(cursors[i], cursors[w])) {
+            if cursors[i].at < list.len(cursors[i].headers) && (w == terms || earlier_block(
+                cursors[i], cursors[w])) {
                 w = i
             }
         }
@@ -285,7 +295,8 @@ fn block_max_generation[K, V](mut best: List[(Bytes, Hit[K])], k: u64, tx: store
         let mut limit: f64 = 0.0
         for i in 0u64 .. terms {
             let current = cursors[i].at
-            inside[i] = current < list.len(cursors[i].headers) && (current == 0 || list.compare_bytes(last_key(cursors[i], current - 1), end) == Less)
+            inside[i] = current < list.len(cursors[i].headers) && (current == 0 ||
+                list.compare_bytes(last_key(cursors[i], current - 1), end) == Less)
             if full && inside[i] {
                 ensure_bound(scoring, scoring.terms[i].weight, mut cursors[i])
                 limit += cursors[i].maximum
@@ -319,7 +330,8 @@ fn block_max_generation[K, V](mut best: List[(Bytes, Hit[K])], k: u64, tx: store
             loop {
                 let mut pick = terms
                 for i in 0u64 .. terms {
-                    if lead[i] && (pick == terms || float.lt(cursors[i].maximum, cursors[pick].maximum)) {
+                    if lead[i] && (pick == terms || float.lt(cursors[i].maximum,
+                        cursors[pick].maximum)) {
                         pick = i
                     }
                 }
@@ -348,7 +360,8 @@ fn block_max_generation[K, V](mut best: List[(Bytes, Hit[K])], k: u64, tx: store
         loop {
             let mut m = terms
             for i in 0u64 .. terms {
-                if lead[i] && cursors[i].pos < cursors[i].stop && (m == terms || compare_current(cursors[i], cursors[m]) == Less) {
+                if lead[i] && cursors[i].pos < cursors[i].stop && (m == terms || compare_current(
+                    cursors[i], cursors[m]) == Less) {
                     m = i
                 }
             }
@@ -356,7 +369,8 @@ fn block_max_generation[K, V](mut best: List[(Bytes, Hit[K])], k: u64, tx: store
                 break
             }
             for i in 0u64 .. terms {
-                held[i] = lead[i] && cursors[i].pos < cursors[i].stop && (i == m || compare_current(cursors[i], cursors[m]) == Equal)
+                held[i] = lead[i] && cursors[i].pos < cursors[i].stop && (i == m || compare_current(
+                    cursors[i], cursors[m]) == Equal)
             }
             let mut passes = false
             if list.len(best) == k {
@@ -378,11 +392,14 @@ fn block_max_generation[K, V](mut best: List[(Bytes, Hit[K])], k: u64, tx: store
                 for i in 0u64 .. terms {
                     if inside[i] && !lead[i] {
                         if !ready[i] {
-                            ready_cursor(tx, s, g, scoring.terms[i].term, mut cursors[i], low, end_head, end)?
+                            ready_cursor(tx, s, g, scoring.terms[i].term, mut cursors[i], low,
+                                end_head, end)?
                             ready[i] = true
                         }
                         catch_up(mut cursors[i], head, key)
-                        held[i] = cursors[i].pos < cursors[i].stop && cursors[i].head == head && list.compare_bytes(posting_key(cursors[i], cursors[i].pos), key) == Equal
+                        held[i] = cursors[i].pos < cursors[i].stop && cursors[i].head == head &&
+                            list.compare_bytes(posting_key(cursors[i], cursors[i].pos), key) ==
+                            Equal
                     }
                 }
                 let mut score: f64 = 0.0

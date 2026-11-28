@@ -1,6 +1,8 @@
-fn token_response(s: String, mut cursor: std.json.Cursor) -> Result[Option[String], std.json.Error] {
+fn token_response(s: String, mut cursor: std.json.Cursor) -> Result[Option[String],
+    std.json.Error] {
     let seed: Option[String] = None
-    std.json.record_of(s, mut cursor, take seed, fn(k: String, text: String, mut v: std.json.Cursor, mut token: Option[String]) -> Result[(), std.json.Error] {
+    std.json.record_of(s, mut cursor, take seed, fn(k: String, text: String, mut v: std.json.Cursor,
+        mut token: Option[String]) -> Result[(), std.json.Error] {
         if k == "id_token" {
             if token != None {
                 return Error(Syntax(0))
@@ -35,7 +37,9 @@ fn tls_send_use(url: String) -> Result[String, Error] {
 
 /// Reads the issuing Store before disclosing the code. The pool never follows
 /// redirects and sends the code and PKCE verifier only as protected TLS segments.
-pub fn exchange_oidc(reader: store.Reader, snap: store.Snapshot, t: Tables, state: String, browser: String, code_text: String, n: Net, tasks: Tasks, clock: Clock, take trust: Trust, deadline_ns: u64) -> Result[String, Error] waits {
+pub fn exchange_oidc(reader: store.Reader, snap: store.Snapshot, t: Tables, state: String,
+    browser: String, code_text: String, n: Net, tasks: Tasks, clock: Clock, take trust: Trust,
+    deadline_ns: u64) -> Result[String, Error] waits {
     let now = host.wall_ms(clock)
     let found = store.get(reader, snap, t.ceremonies, state) ?=> |_| Unavailable
     let row = bound_ceremony(found, store.snapshot_identity(snap), now, browser)?
@@ -63,15 +67,18 @@ pub fn exchange_oidc(reader: store.Reader, snap: store.Snapshot, t: Tables, stat
     list.push(mut segments, Plain(b"&code_verifier="))
     list.push(mut segments, Sealed(take verifier, Form))
     let mut headers: List[std.http_client.Header] = list.new()
-    list.push(mut headers, std.http_client.Header(name: "Content-Type", value: Public(b"application/x-www-form-urlencoded")))
-    let request = std.http_client.Fetch(method: "POST", url: clone(p.config.token_endpoint), headers: take headers, body: take segments)
+    list.push(mut headers, std.http_client.Header(name: "Content-Type", value: Public(
+        b"application/x-www-form-urlencoded")))
+    let request = std.http_client.Fetch(method: "POST", url: clone(p.config.token_endpoint),
+        headers: take headers, body: take segments)
     let mut limits = std.http_client.limits(std.jwt.MAX_TOKEN * 2)
     limits.redirects = Return
     limits.conns_max = 1
     limits.waiters_max = 1
     let pool = std.http_client.pool(n, clock, tasks, take trust, limits) ?=> |_| Unavailable
     let mut body: Bytes = list.new()
-    let head = std.http_client.fetch_all(std.http_client.handle(pool), request, mut body, deadline_ns) ?=> |_| Unavailable
+    let head = std.http_client.fetch_all(std.http_client.handle(pool), request, mut body,
+        deadline_ns) ?=> |_| Unavailable
     if std.http_client.status(head) != 200 {
         return Error(Rejected)
     }

@@ -44,17 +44,21 @@ fn has_batch_segment(k: String) -> bool {
     false
 }
 
-fn list_bucket_keys(n: Net, tasks: Tasks, c: Clock, r: Random, endpoint: String, key: Secret) -> List[String] waits {
-    let spot = std.object.Bucket(endpoint: string.from(endpoint), aws_region: "us-east-1", bucket: "local-s1", prefix: "", style: Path)
+fn list_bucket_keys(n: Net, tasks: Tasks, c: Clock, r: Random, endpoint: String, key: Secret) ->
+    List[String] waits {
+    let spot = std.object.Bucket(endpoint: string.from(endpoint), aws_region: "us-east-1",
+        bucket: "local-s1", prefix: "", style: Path)
     let creds = std.cred.from_secret("AKIALOCALS1", secret.share(key), "")
     let lanes = std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
     let due = std.clock.deadline_after_ms(host.mono_ns(c), 15000u64)
-    let mut client = result.unwrap(std.object.start(n, tasks, take spot, take creds, None, System, c, r, lanes, due))
+    let mut client = result.unwrap(std.object.start(n, tasks, take spot, take creds, None, System,
+        c, r, lanes, due))
     let mut out: List[String] = list.new()
     let mut after = string.new()
     loop {
         let mut entries: List[std.object.Entry] = list.with_capacity(64u64)
-        let page = result.unwrap(std.object.list(mut client, "", after, mut entries, std.clock.deadline_after_ms(host.mono_ns(c), 15000u64)))
+        let page = result.unwrap(std.object.list(mut client, "", after, mut entries,
+            std.clock.deadline_after_ms(host.mono_ns(c), 15000u64)))
         for e in entries {
             list.push(mut out, std.object.key_text(e.key))
         }
@@ -67,26 +71,38 @@ fn list_bucket_keys(n: Net, tasks: Tasks, c: Clock, r: Random, endpoint: String,
     out
 }
 
-fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net, streamed: bool) -> Result[(), String] waits {
-    let (take listener, at) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32), port: 0u16), 64u16))
+fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    streamed: bool) -> Result[(), String] waits {
+    let (take listener, at) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
+        port: 0u16), 64u16))
     let secret_raw = string.into_bytes(string.from("local-s1-bucket-secret-key-000000"))
     let key = result.unwrap(secret.seal(take secret_raw, "kdf"))
-    let service = std.sim.s3.Loopback(bucket: "local-s1", access_key: "AKIALOCALS1", aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16, max_body: 16777216u64)
-    let s3_task = task.spawn(tasks, bytes 16777216u64, LocalS3Loopback(listener: take listener, service: take service, clock: clock), serve_local_s3)
+    let service = std.sim.s3.Loopback(bucket: "local-s1", access_key: "AKIALOCALS1",
+        aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
+        max_body: 16777216u64)
+    let s3_task = task.spawn(tasks, bytes 16777216u64, LocalS3Loopback(listener: take listener,
+        service: take service, clock: clock), serve_local_s3)
     let endpoint = loopback_endpoint(at.port)
     let lanes = std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
-    let spot = std.object.Bucket(endpoint: string.from(endpoint), aws_region: "us-east-1", bucket: "local-s1", prefix: "", style: Path)
+    let spot = std.object.Bucket(endpoint: string.from(endpoint), aws_region: "us-east-1",
+        bucket: "local-s1", prefix: "", style: Path)
     let creds = std.cred.from_secret("AKIALOCALS1", secret.share(key), "")
     let lb = local.local_bucket(take spot, take creds, lanes, "bucket", 15000u64)
     let journal: Option[store.StreamPlan] = if streamed {
-        let limits = store.StreamLimits(max_slots: 8u32, max_pins: 16u32, hold_ms: 60000u64, idle_poll_ms: 1000u64, index_every: 512u64, pin_ttl_s: 86400u64, slot_bytes: 65536u64)
-        Some(store.StreamPlan(sid: store.HostStreamId(hi: 7u64, lo: 11u64), prefix: string.from("streams"), batching: store.Batching(max_wait_ms: 0u64, max_batch_bytes: 16781392u64), limits: take limits))
+        let limits = store.StreamLimits(max_slots: 8u32, max_pins: 16u32, hold_ms: 60000u64,
+            idle_poll_ms: 1000u64, index_every: 512u64, pin_ttl_s: 86400u64, slot_bytes: 65536u64)
+        Some(store.StreamPlan(sid: store.HostStreamId(hi: 7u64, lo: 11u64), prefix: string.from(
+            "streams"), batching: store.Batching(max_wait_ms: 0u64, max_batch_bytes: 16781392u64),
+            limits: take limits))
     } else {
         None
     }
     let mut dir_name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
-    let cfg = local.Config(root: dir, backing: BucketBacking(take lb), options: bucket_law_options(lanes), factory: local.factory(keeping_place), seed: (), max_places: 2u64, idle_ms: 60000u64, place_bytes: 33554432u64, units: 1u64, sessions: 2u64, tasks: tasks, clock: clock, random: random, net: net, watch: None, journal: take journal)
+    let cfg = local.Config(root: dir, backing: BucketBacking(take lb), options: bucket_law_options(
+        lanes), factory: local.factory(keeping_place), seed: (), max_places: 2u64,
+        idle_ms: 60000u64, place_bytes: 33554432u64, units: 1u64, sessions: 2u64, tasks: tasks,
+        clock: clock, random: random, net: net, watch: None, journal: take journal)
     let made = match local.local(local.doorway(), take cfg) {
         Ok(take h) => take h,
         Error(Full) => {
@@ -180,7 +196,8 @@ fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
         }
     }
     if !unloaded || !kept_write || !has_head {
-        return Error("S1: Bucket place did not persist and reopen its committed write in the bucket")
+        return Error(
+            "S1: Bucket place did not persist and reopen its committed write in the bucket")
     }
     if streamed {
         if !has_reg || !has_batch {
@@ -197,7 +214,8 @@ fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
 // bucket across unload/reopen, and writes no stream objects. Catches hard-coded
 // `Disk` backing or accidental stream attachment on standalone hosts.
 @test
-fn test_local_bucket_standalone(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), String] waits {
+fn test_local_bucket_standalone(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
+    net: Net) -> Result[(), String] waits {
     run_local_bucket_law(parent, clock, random, tasks, net, false)
 }
 
@@ -207,7 +225,8 @@ fn test_local_bucket_standalone(parent: Dir, clock: Clock, random: Random, tasks
 // unload/reopen, and writes stream register and batch objects under the stream
 // root. Catches `Config.journal` being ignored or falling back to Disk/standalone.
 @test
-fn test_local_bucket_streamed(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), String] waits {
+fn test_local_bucket_streamed(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    Result[(), String] waits {
     run_local_bucket_law(parent, clock, random, tasks, net, true)
 }
 
@@ -245,20 +264,31 @@ fn ends(reqs: List[launcher.Request], i: u64) -> bool {
 // refuses the rest), a missing end, a wrong key layout, a length that is not u64
 // little-endian, and a missing object answered with anything but a refusal.
 @test
-fn test_bucket_fetch_need(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), String] waits {
+fn test_bucket_fetch_need(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    Result[(), String] waits {
     let _ = parent
-    let (take listener, at) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32), port: 0u16), 64u16))
+    let (take listener, at) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
+        port: 0u16), 64u16))
     let secret_raw = string.into_bytes(string.from("local-s1-bucket-secret-key-000000"))
     let key = result.unwrap(secret.seal(take secret_raw, "kdf"))
-    let service = std.sim.s3.Loopback(bucket: "local-s1", access_key: "AKIALOCALS1", aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16, max_body: 16777216u64)
-    let s3_task = task.spawn(tasks, bytes 16777216u64, LocalS3Loopback(listener: take listener, service: take service, clock: clock), serve_local_s3)
-    let spot = std.object.Bucket(endpoint: loopback_endpoint(at.port), aws_region: "us-east-1", bucket: "local-s1", prefix: "code/", style: Path)
+    let service = std.sim.s3.Loopback(bucket: "local-s1", access_key: "AKIALOCALS1",
+        aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
+        max_body: 16777216u64)
+    let s3_task = task.spawn(tasks, bytes 16777216u64, LocalS3Loopback(listener: take listener,
+        service: take service, clock: clock), serve_local_s3)
+    let spot = std.object.Bucket(endpoint: loopback_endpoint(at.port), aws_region: "us-east-1",
+        bucket: "local-s1", prefix: "code/", style: Path)
     let creds = std.cred.from_secret("AKIALOCALS1", secret.share(key), "")
     let lanes = std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
     let due = std.clock.deadline_after_ms(host.mono_ns(clock), 15000u64)
-    let mut c = result.unwrap(std.object.start(net, tasks, take spot, take creds, None, System, clock, random, lanes, due))
-    let (put1, _) = std.object.store(mut c, "objects/body/1111111111111111111111111111111111111111111111111111111111111111", string.into_bytes(string.from("body-one")), due)
-    let (put2, _) = std.object.store(mut c, "objects/group/2222222222222222222222222222222222222222222222222222222222222222", string.into_bytes(string.from("g")), due)
+    let mut c = result.unwrap(std.object.start(net, tasks, take spot, take creds, None, System,
+        clock, random, lanes, due))
+    let (put1, _) = std.object.store(mut c,
+        "objects/body/1111111111111111111111111111111111111111111111111111111111111111",
+        string.into_bytes(string.from("body-one")), due)
+    let (put2, _) = std.object.store(mut c,
+        "objects/group/2222222222222222222222222222222222222222222222222222222222222222",
+        string.into_bytes(string.from("g")), due)
     let seeded = match (put1, put2) {
         (Ok(_), Ok(_)) => true,
         _ => false,
@@ -285,14 +315,18 @@ fn test_bucket_fetch_need(parent: Dir, clock: Clock, random: Random, tasks: Task
     let Ok(one) = first else {
         return Error("fetch: a stored body was not fetched")
     }
-    if list.len(one) != 1u64 || data_of(one, 0u64) != Some(b"\x02\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x08\x00\x00\x00\x00\x00\x00\x00\x62\x6f\x64\x79\x2d\x6f\x6e\x65") {
+    if list.len(one) != 1u64 || data_of(one, 0u64) != Some(
+        b"\x02\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x08\x00\x00\x00\x00\x00\x00\x00\x62\x6f\x64\x79\x2d\x6f\x6e\x65") {
         return Error("fetch: the first Need part is not exactly the body's frame, with no end")
     }
     let Ok(two) = last else {
         return Error("fetch: a stored group was not fetched")
     }
-    if list.len(two) != 2u64 || data_of(two, 0u64) != Some(b"\x01\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x01\x00\x00\x00\x00\x00\x00\x00\x67\x00") || !ends(two, 1u64) {
-        return Error("fetch: the last Need part is not the group's frame, the zero tag and AdmitEnd")
+    if list.len(two) != 2u64 || data_of(two, 0u64) != Some(
+        b"\x01\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x01\x00\x00\x00\x00\x00\x00\x00\x67\x00") ||
+        !ends(two, 1u64) {
+        return Error(
+            "fetch: the last Need part is not the group's frame, the zero tag and AdmitEnd")
     }
     let gone = match missing {
         Error(Bucket(_, NotFound)) => true,

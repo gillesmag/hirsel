@@ -2,18 +2,28 @@
 // growth on a successful run; read every element so the writes remain observable.
 pub fn list_push(n: u64) -> u64 {
     let mut xs: List[u64] = list.with_capacity(n)
-    for i in 0u64..n { list.push(mut xs, i) }
+    for i in 0u64 .. n {
+        list.push(mut xs, i)
+    }
     list.sum(xs)
 }
+
 pub fn byte_push(n: u64) -> u64 {
     let mut xs: Bytes = list.with_capacity(n)
-    for i in 0u64..n {
-        list.push(mut xs, if i & 1 == 0 { 1u8 } else { 2u8 })
+    for i in 0u64 .. n {
+        list.push(mut xs, if i & 1 == 0 {
+            1u8
+        } else {
+            2u8
+        })
     }
     list.sum_bytes(xs)
 }
+
 pub fn char_push(n: u64) -> u64 {
     let mut s = string.with_capacity(n)
-    for _ in 0u64..n { string.push_char(mut s, 'x') }
+    for _ in 0u64 .. n {
+        string.push_char(mut s, 'x')
+    }
     list.sum_bytes(string.as_bytes(s))
 }

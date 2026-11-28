@@ -65,15 +65,18 @@ fn flight_timer_schedule() -> Result[(), ()] {
         fail("flight 1 not answered with a HelloVerifyRequest")
     }
     let _ = deliver(mut client, rc, half, single(reply))
-    if list.len(drain(mut client, rc, half)) != 1 || next_wake(mut client, rc, half) != half + SECOND {
+    if list.len(drain(mut client, rc, half)) != 1 || next_wake(mut client, rc, half) != half +
+        SECOND {
         fail("flight 3 timer starts at 1 s")
     }
     let resent = drain(mut client, rc, half + SECOND)
     let mut nothing: Bytes = list.new()
-    if let Admitted = dtls.admit(cookie_key(), half + SECOND, address(1), resent[0], mut nothing) {} else {
+    if let Admitted = dtls.admit(cookie_key(), half + SECOND, address(1), resent[0],
+        mut nothing) {} else {
         fail("resent flight 3 not admitted")
     }
-    let mut server = result.unwrap(dtls.server(take server_id, dtls.defaults(), address(1), Cookie(cookie_key())))
+    let mut server = result.unwrap(dtls.server(take server_id, dtls.defaults(), address(1), Cookie(
+        cookie_key())))
     let _ = deliver(mut server, rs, 2 * SECOND, resent)
     let _ = deliver(mut client, rc, 2 * SECOND, drain(mut server, rs, 2 * SECOND))
     if list.len(drain(mut client, rc, 2 * SECOND)) == 0 {
@@ -114,11 +117,13 @@ fn flight_four_resends_bounded() {
     if resent != size || next_wake(mut server, rs, 0) != SECOND {
         fail("repeated ClientHellos resent flight 4 more than once or moved the timer")
     }
-    if list.len(drain(mut server, rs, SECOND)) != size || next_wake(mut server, rs, SECOND) != 3 * SECOND {
+    if list.len(drain(mut server, rs, SECOND)) != size || next_wake(mut server, rs, SECOND) != 3 *
+        SECOND {
         fail("timer expiry resend")
     }
     let half = SECOND + SECOND / 2
-    if sent_after(mut server, rs, half, hello[0]) != size || sent_after(mut server, rs, half, hello[0]) != 0 {
+    if sent_after(mut server, rs, half, hello[0]) != size || sent_after(mut server, rs, half,
+        hello[0]) != 0 {
         fail("one resend in the next timer period")
     }
 }

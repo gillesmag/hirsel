@@ -1,6 +1,14 @@
 // latest.publish and read across tasks: the reader reads after its go.
-type In:send { h: Latest[u64], go: Receiver[u64], out: Stdout }
-fn number(x: u64) -> u64 { x }
+type In: send {
+    h: Latest[u64],
+    go: Receiver[u64],
+    out: Stdout
+}
+
+fn number(x: u64) -> u64 {
+    x
+}
+
 fn reader(take s: In) -> u64 waits {
     let In(h: h, go: go, out: out) = take s
     let first = number(latest.read(h))
@@ -10,6 +18,7 @@ fn reader(take s: In) -> u64 waits {
     result.unwrap(stdout.write(out, "s"))
     first * 10u64 + second
 }
+
 pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     let h = latest.new(arc.new(1u64))
     let (go, go_rx): (Sender[u64], Receiver[u64]) = channel.new(1)
@@ -20,6 +29,14 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     latest.publish(h, arc.new(3u64))
     result.unwrap(stdout.write(out, "q"))
     let seen = result.unwrap(task.join(take t))
-    if seen == 23u64 { result.unwrap(stdout.write(out, "=")) } else if seen == 33u64 { result.unwrap(stdout.write(out, "3")) } else if seen == 22u64 { result.unwrap(stdout.write(out, "2")) } else { result.unwrap(stdout.write(out, "?")) }
+    if seen == 23u64 {
+        result.unwrap(stdout.write(out, "="))
+    } else if seen == 33u64 {
+        result.unwrap(stdout.write(out, "3"))
+    } else if seen == 22u64 {
+        result.unwrap(stdout.write(out, "2"))
+    } else {
+        result.unwrap(stdout.write(out, "?"))
+    }
     Ok(())
 }

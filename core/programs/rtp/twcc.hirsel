@@ -88,7 +88,8 @@ pub fn send_log_heap(slots: u32) -> u64 {
 
 pub fn assign(mut s: SendLog, sent_ns: u64, size: u32) -> u16 {
     let index = s.next
-    s.ring[index % list.len(s.ring)] = Sent(tag: index + 1, sent_ns: sent_ns, size: size, state: Unreported)
+    s.ring[index % list.len(s.ring)] = Sent(tag: index + 1, sent_ns: sent_ns, size: size,
+        state: Unreported)
     s.next += 1
     int.truncate(index)
 }
@@ -244,7 +245,8 @@ fn mark(mut s: SendLog, i: u64, arrived: Option[i64], mut out: List[Acked]) -> u
     1
 }
 
-pub fn on_feedback(mut s: SendLog, pkt: Bytes, p: rtcp.Packet, max: u32, mut out: List[Acked]) -> Result[u64, Error] {
+pub fn on_feedback(mut s: SendLog, pkt: Bytes, p: rtcp.Packet, max: u32, mut out: List[Acked]) ->
+    Result[u64, Error] {
     let (from, count, deltas) = layout(pkt, p)?
     let cap: u64 = int.widen(max)
     let room = list.capacity(out) - list.len(out)
@@ -469,7 +471,8 @@ fn floor256(q: i64) -> i64 {
     }
 }
 
-pub fn write(mut r: RecvLog, sender: u32, media: u32, max: u64, mut out: Bytes) -> Result[u64, Capacity] {
+pub fn write(mut r: RecvLog, sender: u32, media: u32, max: u64, mut out: Bytes) -> Result[u64,
+    Capacity] {
     if !r.seen || r.next > r.highest {
         return Ok(0)
     }

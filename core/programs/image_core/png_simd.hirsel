@@ -46,21 +46,27 @@ fn png_up_prefix(mut row: Bytes, at: u64, n: u64) -> u64 {
     offset
 }
 
-const PAETH_FIRST: Inline[u8, 16] =[0, 255, 1, 255, 2, 255, 3, 255, 255, 255, 255, 255, 255, 255, 255, 255]
+const PAETH_FIRST: Inline[u8, 16] =[0, 255, 1, 255, 2, 255, 3, 255, 255, 255, 255, 255, 255, 255,
+    255, 255]
 
-const PAETH_SECOND: Inline[u8, 16] =[4, 255, 5, 255, 6, 255, 7, 255, 255, 255, 255, 255, 255, 255, 255, 255]
+const PAETH_SECOND: Inline[u8, 16] =[4, 255, 5, 255, 6, 255, 7, 255, 255, 255, 255, 255, 255, 255,
+    255, 255]
 
-const PAETH_THIRD: Inline[u8, 16] =[8, 255, 9, 255, 10, 255, 11, 255, 255, 255, 255, 255, 255, 255, 255, 255]
+const PAETH_THIRD: Inline[u8, 16] =[8, 255, 9, 255, 10, 255, 11, 255, 255, 255, 255, 255, 255, 255,
+    255, 255]
 
-const PAETH_FOURTH: Inline[u8, 16] =[12, 255, 13, 255, 14, 255, 15, 255, 255, 255, 255, 255, 255, 255, 255, 255]
+const PAETH_FOURTH: Inline[u8, 16] =[12, 255, 13, 255, 14, 255, 15, 255, 255, 255, 255, 255, 255,
+    255, 255, 255]
 
 fn png_paeth4_prefix(mut row: Bytes, at: u64, n: u64) -> u64 {
     let first = simd.from(PAETH_FIRST)
     let second = simd.from(PAETH_SECOND)
     let third = simd.from(PAETH_THIRD)
     let fourth = simd.from(PAETH_FOURTH)
-    let even: Simd[u8, 16] = simd.from([0, 1, 2, 3, 255, 255, 255, 255, 8, 9, 10, 11, 255, 255, 255, 255])
-    let odd: Simd[u8, 16] = simd.from([255, 255, 255, 255, 0, 1, 2, 3, 255, 255, 255, 255, 8, 9, 10, 11])
+    let even: Simd[u8, 16] = simd.from([0, 1, 2, 3, 255, 255, 255, 255, 8, 9, 10, 11, 255, 255, 255,
+        255])
+    let odd: Simd[u8, 16] = simd.from([255, 255, 255, 255, 0, 1, 2, 3, 255, 255, 255, 255, 8, 9, 10,
+        11])
     let mut left: Simd[i16, 8] = simd.splat(0)
     let mut diagonal: Simd[i16, 8] = simd.splat(0)
     let mut offset = 0u64
@@ -86,7 +92,8 @@ fn png_paeth4_prefix(mut row: Bytes, at: u64, n: u64) -> u64 {
     offset
 }
 
-fn png_paeth_pixel(filtered: Simd[i16, 8], left: Simd[i16, 8], up: Simd[i16, 8], diagonal: Simd[i16, 8]) -> Simd[i16, 8] {
+fn png_paeth_pixel(filtered: Simd[i16, 8], left: Simd[i16, 8], up: Simd[i16, 8], diagonal: Simd[i16,
+    8]) -> Simd[i16, 8] {
     let du = simd.wrapping_sub(up, diagonal)
     let dl = simd.wrapping_sub(left, diagonal)
     let dd = simd.wrapping_add(du, dl)
@@ -95,7 +102,8 @@ fn png_paeth_pixel(filtered: Simd[i16, 8], left: Simd[i16, 8], up: Simd[i16, 8],
     let dc = png_abs_lanes(dd)
     let choose_left = ~(simd.lt(db, da) | simd.lt(dc, da))
     let choose_up = ~choose_left & ~simd.lt(dc, db)
-    let predictor = (left & choose_left) | (up & choose_up) | (diagonal & ~(choose_left | choose_up))
+    let predictor = (left & choose_left) | (up & choose_up) | (diagonal & ~(choose_left |
+        choose_up))
     simd.wrapping_add(filtered, predictor) & simd.splat(255)
 }
 

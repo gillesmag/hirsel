@@ -63,7 +63,8 @@ fn vt_payload(step: u64) -> Bytes {
     b
 }
 
-fn vt_code(mut rl: turn.Relay, now: turn.Now, rnd: Random, o: turn.Origin, packet: Bytes) -> (u16, Bytes) {
+fn vt_code(mut rl: turn.Relay, now: turn.Now, rnd: Random, o: turn.Origin, packet: Bytes) -> (u16,
+    Bytes) {
     let reply = exchange(mut rl, now, rnd, o, packet)
     (code_of(reply), reply)
 }
@@ -108,7 +109,8 @@ fn vopr_allocations_keep_their_tuple(seed_grant: Env) -> Result[(), turn.TurnErr
         let n = copy_of(nonces[k])
         match vt_draw(seed, mut draws, 5) {
             0 => {
-                let (code, reply) = vt_code(mut rl, now, rnd, o, alice(stun_ice.ALLOCATE, low, n, list_of1(udp_transport())))
+                let (code, reply) = vt_code(mut rl, now, rnd, o, alice(stun_ice.ALLOCATE, low, n,
+                    list_of1(udp_transport())))
                 if let Some(_) = model[k].relayed {
                     if code != 437 {
                         fail("a second Allocate on a 5-tuple was not 437")
@@ -127,7 +129,8 @@ fn vopr_allocations_keep_their_tuple(seed_grant: Env) -> Result[(), turn.TurnErr
                 }
             },
             1 => {
-                let (code, _) = vt_code(mut rl, now, rnd, o, alice(stun_ice.CREATE_PERMISSION, low, n, list_of1(Xor(stun_ice.XOR_PEER_ADDRESS, peer))))
+                let (code, _) = vt_code(mut rl, now, rnd, o, alice(stun_ice.CREATE_PERMISSION, low,
+                    n, list_of1(Xor(stun_ice.XOR_PEER_ADDRESS, peer))))
                 if let Some(_) = model[k].relayed {
                     if code != 0 {
                         fail("CreatePermission on an allocation refused")
@@ -147,7 +150,8 @@ fn vopr_allocations_keep_their_tuple(seed_grant: Env) -> Result[(), turn.TurnErr
                         if !vt_permits(model[k], peer.ip) {
                             fail("a Send to a peer this 5-tuple did not permit was relayed")
                         }
-                        if from != mine || to != peer || list.compare_bytes(data, payload) != Equal {
+                        if from != mine || to != peer || list.compare_bytes(data, payload) !=
+                            Equal {
                             fail("a Send left through another relayed address, peer or payload")
                         }
                     },
@@ -156,7 +160,8 @@ fn vopr_allocations_keep_their_tuple(seed_grant: Env) -> Result[(), turn.TurnErr
                             fail("a Send to a permitted peer was dropped")
                         }
                     },
-                    (None, Some(_)) => fail("a Send from a 5-tuple without an allocation was relayed"),
+                    (None, Some(_)) => fail(
+                        "a Send from a 5-tuple without an allocation was relayed"),
                     (None, None) => {},
                 }
             },
@@ -183,7 +188,8 @@ fn vopr_allocations_keep_their_tuple(seed_grant: Env) -> Result[(), turn.TurnErr
                             fail("a datagram from a peer the holder did not permit was delivered")
                         }
                         let (from, data) = data_indication_of(framed)
-                        if to != vt_origin(j) || from != peer || list.compare_bytes(data, payload) != Equal {
+                        if to != vt_origin(j) || from != peer || list.compare_bytes(data,
+                            payload) != Equal {
                             fail("a peer datagram reached another 5-tuple, peer or payload")
                         }
                     },
@@ -195,7 +201,8 @@ fn vopr_allocations_keep_their_tuple(seed_grant: Env) -> Result[(), turn.TurnErr
                 }
             },
             _ => {
-                let (code, _) = vt_code(mut rl, now, rnd, o, alice(stun_ice.REFRESH, low, n, list_of1(lifetime_attr(0))))
+                let (code, _) = vt_code(mut rl, now, rnd, o, alice(stun_ice.REFRESH, low, n,
+                    list_of1(lifetime_attr(0))))
                 if let Some(_) = model[k].relayed {
                     if code != 0 {
                         fail("Refresh 0 on an allocation refused")

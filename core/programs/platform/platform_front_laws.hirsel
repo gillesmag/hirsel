@@ -5,7 +5,9 @@ fn front_with(name: String, forward: operator.Forward) -> operator.Front {
 }
 
 fn group_with_front(name: String, listen: String, take front: operator.Front) -> NewGroup {
-    NewGroup(name: string.from(name), tenant: "t", workdir: string.from(name), author: Trusted, listen: string.from(listen), front: Some(take front), store: string.new(), memory: None, assembly: image(), activation: 1u64, args: list.new(), record: None)
+    NewGroup(name: string.from(name), tenant: "t", workdir: string.from(name), author: Trusted,
+        listen: string.from(listen), front: Some(take front), store: string.new(), memory: None,
+        assembly: image(), activation: 1u64, args: list.new(), record: None)
 }
 
 // launch.md H1: DNS case cannot split name ownership, and only a matching SNI
@@ -29,26 +31,40 @@ fn front_catalog_routes_sni(c: Clock, rnd: Random) -> Result[(), ()] waits {
     mixed.front = Some(front_with("audio.example", Http))
     let other_req = request_id(2u64)
     let conflict = register_as(mut r, other_req, take mixed)
-    expect(errored(r, conflict, ConflictClass), "H1: the operator accepted HTTP and stream on the same SNI")
+    expect(errored(r, conflict, ConflictClass),
+        "H1: the operator accepted HTTP and stream on the same SNI")
     let web = group_with_front("web", "127.0.0.1:8080", front_with("web.example", Http))
     let web_requests = must(add_group(mut r.h, web), "H1: valid HTTP group refused")
     pump(mut r, take web_requests)
     add(mut r, "local", "t")
     let reopened = restart(take r, 4u64)
     let routes = must(routing_table(reopened.h), "H1: catalog routing table unavailable")
-    expect(list.len(routes) == 3u64, "H1: missing catalog route or refused group escaped into the table")
-    expect(routes[0u64].group == "audio" && routes[1u64].group == "local" && routes[2u64].group == "web", "H1: wrong catalog groups in the routing table")
+    expect(list.len(routes) == 3u64,
+        "H1: missing catalog route or refused group escaped into the table")
+    expect(routes[0u64].group == "audio" && routes[1u64].group == "local" && routes[2u64].group ==
+        "web", "H1: wrong catalog groups in the routing table")
     let Ok(config) = haproxy(routes, "/etc/haproxy/certs", 300000u32) else {
         fail("H1: valid routes did not generate a front")
     }
-    expect(std.string.find(config, 0u64, "use_backend front_group_0 if { ssl_fc_sni -i -m str audio.example }\n") != None, "H1: the stream backend is not an exact SNI match")
-    expect(std.string.find(config, 0u64, "backend front_group_0\n    mode tcp\n    server listener 127.0.0.1:6443 send-proxy-v2\n") != None, "H1: stream forwarding omitted PROXY v2")
-    expect(std.string.find(config, 0u64, "use_backend front_group_2 if { ssl_fc_sni -i -m str web.example }\n") != None, "H1: the HTTP backend is not an exact SNI match")
-    expect(std.string.find(config, 0u64, "backend front_group_2\n    mode http\n    http-request set-header X-Forwarded-For %[src]\n    server listener 127.0.0.1:8080\n") != None, "H1: HTTP forwarding omitted X-Forwarded-For")
-    expect(std.string.find(config, 0u64, "    default_backend front_default\n\nbackend front_default\n    mode tcp\n    tcp-request content reject\n\nbackend ") != None, "H1: missing or unknown SNI did not go to a closing default")
+    expect(std.string.find(config, 0u64,
+        "use_backend front_group_0 if { ssl_fc_sni -i -m str audio.example }\n") != None,
+        "H1: the stream backend is not an exact SNI match")
+    expect(std.string.find(config, 0u64,
+        "backend front_group_0\n    mode tcp\n    server listener 127.0.0.1:6443 send-proxy-v2\n") !=
+        None, "H1: stream forwarding omitted PROXY v2")
+    expect(std.string.find(config, 0u64,
+        "use_backend front_group_2 if { ssl_fc_sni -i -m str web.example }\n") != None,
+        "H1: the HTTP backend is not an exact SNI match")
+    expect(std.string.find(config, 0u64,
+        "backend front_group_2\n    mode http\n    http-request set-header X-Forwarded-For %[src]\n    server listener 127.0.0.1:8080\n") !=
+        None, "H1: HTTP forwarding omitted X-Forwarded-For")
+    expect(std.string.find(config, 0u64,
+        "    default_backend front_default\n\nbackend front_default\n    mode tcp\n    tcp-request content reject\n\nbackend ") !=
+        None, "H1: missing or unknown SNI did not go to a closing default")
     expect(std.string.find(config, 0u64, "alpn") == None, "H1: the front depends on ALPN")
     let mut ambiguous = take routes
-    list.push(mut ambiguous, Route(group: "other", listen: "127.0.0.1:8443", front: Some(front_with("audio.example", Http))))
+    list.push(mut ambiguous, Route(group: "other", listen: "127.0.0.1:8443", front: Some(front_with(
+        "audio.example", Http))))
     let Error(NameTaken(name)) = haproxy(ambiguous, "/etc/haproxy/certs", 300000u32) else {
         fail("H1: the generator emitted a configuration with ambiguous SNI")
     }

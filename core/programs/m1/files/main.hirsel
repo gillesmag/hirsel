@@ -51,12 +51,15 @@ fn event(tx: Sender[Event], prefix: String, name: String) -> () {
     }
 }
 
-fn acquired(take handle: Option[HostFile], take lock: Option[std.file.Lock], name: String, variant: String, tx: Sender[Event]) -> Result[Owned, m1.support.Error] {
+fn acquired(take handle: Option[HostFile], take lock: Option[std.file.Lock], name: String,
+    variant: String, tx: Sender[Event]) -> Result[Owned, m1.support.Error] {
     let mut failure = string.from("error-release-")
     string.push(mut failure, name)
     let mut line = string.from("acquire=")
     string.push(mut line, name)
-    let owner = Owned(handle: take handle, lock: take lock, name: string.from(name), injected: variant == failure || variant == "error-cleanup-all", tx: channel.sender(tx)) ?=> |(c, _)| m1.support.ambient_capacity(c)
+    let owner = Owned(handle: take handle, lock: take lock, name: string.from(name),
+        injected: variant == failure || variant == "error-cleanup-all", tx: channel.sender(
+        tx)) ?=> |(c, _)| m1.support.ambient_capacity(c)
     match channel.try_send(tx, Line(take line)) {
         Ok(()) => {},
         Error(_) => fail("trace capacity")
@@ -88,7 +91,8 @@ fn copy_files(d: Dir, variant: String, tx: Sender[Event]) -> Result[(), m1.suppo
     }
     let source_file = io(std.file.open(d, source_path, Read), "Io@open-source")?
     let mut source = acquired(Some(take source_file), None, "source", variant, tx)?
-    let destination_file = io(std.file.open(d, "destination.txt", CreateNew), "Io@create-destination")?
+    let destination_file = io(std.file.open(d, "destination.txt", CreateNew),
+        "Io@create-destination")?
     let mut destination = acquired(Some(take destination_file), None, "destination", variant, tx)?
     let lf = io(std.file.open(d, "lock.txt", Append), "Lock@acquire")?
     let locked = match std.file.try_lock(take lf) {
@@ -131,7 +135,8 @@ fn copy_files(d: Dir, variant: String, tx: Sender[Event]) -> Result[(), m1.suppo
     Ok(())
 }
 
-fn run(out: Stdout, parent: Dir, input: String, variant: String, take tx: Sender[Event], take rx: Receiver[Event]) -> Result[(), m1.support.Error] waits {
+fn run(out: Stdout, parent: Dir, input: String, variant: String, take tx: Sender[Event],
+    take rx: Receiver[Event]) -> Result[(), m1.support.Error] waits {
     let mut name = string.with_capacity(32)
     let directory = io(std.dir.create_temp(parent, mut name), "Io@temp")?
     let temporary = match Temp(parent, name: take name) {

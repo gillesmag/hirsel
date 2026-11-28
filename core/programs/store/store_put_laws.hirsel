@@ -10,9 +10,11 @@ fn commit_ran[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[Outcome[R
 }
 
 // Runs and commits without the I4 settle: the S1 laws' direct entry.
-fn execute[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Result[Outcome[R, A], Error] {
+fn execute[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], body: scoped[view] fn(mut Tx) ->
+    Result[R, A]) -> Result[Outcome[R, A], Error] {
     let keep_reply: Option[fn(A) -> bool] = None
-    let attempt = pager.call_attempt(pages.tiered_collections(pages.holder_heads(db.holders)[i].roots.collections.root), pager.pin_partition(db.pager), 0)
+    let attempt = pager.call_attempt(pages.tiered_collections(pages.holder_heads(
+        db.holders)[i].roots.collections.root), pager.pin_partition(db.pager), 0)
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     match stage(mut db, i, wall, steps, keep_reply, attempt, no_pins, body) {
         Over(take o) => Ok(take o),
@@ -24,7 +26,8 @@ fn execute[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], body: scoped
 }
 
 fn fetch_raw(tx: Tx, id: u32, key: Bytes) -> Result[Option[Bytes], Error] {
-    match (txn.fetch_logical(tx.inner, failure_result_from_rep(catalog.logical_key(id, key))?, point_event) ?=> failure_from_rep) {
+    match (txn.fetch_logical(tx.inner, failure_result_from_rep(catalog.logical_key(id, key))?,
+        point_event) ?=> failure_from_rep) {
         Some(v) => Ok(Some(failure_result_from_rep(types.copied(v))?)),
         None => Ok(None)
     }
@@ -32,8 +35,10 @@ fn fetch_raw(tx: Tx, id: u32, key: Bytes) -> Result[Option[Bytes], Error] {
 
 fn put_bytes(mut tx: Tx, id: u32, key: Bytes, val: Bytes) -> Result[(), Error] {
     let p = failure_result_from_rep(catalog.logical_key(id, key))?
-    let frame = failure_result_from_rep(txn.put_frame(tx.inner, p, val, txn.tx_frame_bytes(tx.inner)))?
-    let exists = match std.page.collection_child(txn.tx_roots(tx.inner).collections.root, list.slice(p, 0, 4)) {
+    let frame = failure_result_from_rep(txn.put_frame(tx.inner, p, val, txn.tx_frame_bytes(
+        tx.inner)))?
+    let exists = match std.page.collection_child(txn.tx_roots(tx.inner).collections.root,
+        list.slice(p, 0, 4)) {
         Some(_) => true,
         None => false,
     }
@@ -42,13 +47,15 @@ fn put_bytes(mut tx: Tx, id: u32, key: Bytes, val: Bytes) -> Result[(), Error] {
         let mut draw = failure_result_from_rep(txn.reserve_ids(mut tx.inner, height))?
         failure_result_from_rep(txn.define_test_collection(mut tx.inner, id, mut draw))?
     }
-    failure_result_from_rep(txn.apply_put(mut tx.inner, take p, failure_result_from_rep(types.copied(val))?, false))?
+    failure_result_from_rep(txn.apply_put(mut tx.inner, take p, failure_result_from_rep(
+        types.copied(val))?, false))?
     txn.set_tx_frame_bytes(mut tx.inner, frame)
     Ok(())
 }
 
 fn put_logical_key(mut tx: Tx, take p: Bytes, take val: Bytes) -> Result[(), Error] {
-    let frame = failure_result_from_rep(txn.put_frame(tx.inner, p, val, txn.tx_frame_bytes(tx.inner)))?
+    let frame = failure_result_from_rep(txn.put_frame(tx.inner, p, val, txn.tx_frame_bytes(
+        tx.inner)))?
     failure_result_from_rep(txn.apply_put(mut tx.inner, take p, take val, false))?
     txn.set_tx_frame_bytes(mut tx.inner, frame)
     Ok(())
@@ -59,7 +66,9 @@ fn delete_bytes(mut tx: Tx, id: u32, key: Bytes) -> Result[bool, Error] {
     let Some(refund) = failure_result_from_rep(txn.delete_refund(tx.inner, p))? else {
         return Ok(false)
     }
-    let frame = edit_frame(txn.tx_ops(tx.inner), txn.tx_below(tx.inner), txn.tx_extra_bytes(tx.inner), p, None, txn.tx_frame_bytes(tx.inner), types.transaction_limit(txn.tx_limits(tx.inner)))?
+    let frame = edit_frame(txn.tx_ops(tx.inner), txn.tx_below(tx.inner), txn.tx_extra_bytes(
+        tx.inner), p, None, txn.tx_frame_bytes(tx.inner), types.transaction_limit(txn.tx_limits(
+        tx.inner)))?
     failure_result_from_rep(txn.apply_delete(mut tx.inner, take p, refund))?
     txn.set_tx_frame_bytes(mut tx.inner, frame)
     Ok(true)
@@ -77,11 +86,13 @@ fn reply_recorded(mut tx: Tx, p: u64, take r: Bytes, take c: CallRecord) -> Resu
             return Error(Exists("call"))
         }
     }
-    let (take key, take value) = failure_result_from_rep(txn.reply_row(tx.inner, result.unwrap(stream_key_bytes(c.stream)), p, r))?
+    let (take key, take value) = failure_result_from_rep(txn.reply_row(tx.inner, result.unwrap(
+        stream_key_bytes(c.stream)), p, r))?
     call_checked(c)?
     let size = format.call_section_bytes(c.key, c.args, c.revision, c.code, None)
     failure_result_from_rep(txn.stream_write(mut tx.inner, take key, take value, size))?
-    txn.set_tx_call(mut tx.inner, Some(format.CallSection(record: call_record_to_rep(take c), settlement: None)))
+    txn.set_tx_call(mut tx.inner, Some(format.CallSection(record: call_record_to_rep(take c),
+        settlement: None)))
     Ok(())
 }
 
@@ -103,7 +114,8 @@ fn decode_word(b: Bytes) -> u64 {
 
 fn raw_test_db(c: Clock, cap: u64) -> Db {
     let mut db = test_db(c, cap)
-    result.unwrap(pages.edit_head_collection_with_stamp(mut db.holders, 0, scoped fn(mut tree: pages.PageTree, mut stamp: u64) -> Result[(), Error] {
+    result.unwrap(pages.edit_head_collection_with_stamp(mut db.holders, 0, scoped fn(
+        mut tree: pages.PageTree, mut stamp: u64) -> Result[(), Error] {
         failure_result_from_rep(catalog.define_store_collection(mut tree, 1, 1, mut stamp))
     }))
     db.accounting.resident = 126
@@ -137,7 +149,8 @@ pub fn law_model(seed: u64) -> Result[(), ()] {
     let commands = std.prop.make(fn(mut src: std.prop.Source) -> List[(u64, u64)] {
         let mut tape: List[(u64, u64)] = list.new()
         for i in 0u64 ..= 128 {
-            let drawn = std.prop.span(mut src, 1, fn(mut choice: std.prop.Source) -> Option[(u64, u64)] {
+            let drawn = std.prop.span(mut src, 1, fn(mut choice: std.prop.Source) -> Option[(u64,
+                u64)] {
                 // 99% continuation puts about half the tapes at depth 64.
                 // Record a stop at the cap too, so deleting a span still replays.
                 let more = std.prop.weighted(mut choice, if i < 128 {
@@ -234,8 +247,10 @@ pub fn law_snapshots(c: Clock) -> bool {
     }
     let held = snapshot(db)
     let before = version(held)
-    let rows_result = execute(mut db, 0, 30, None, fn(mut tx: Tx) -> Result[pages.PageRange, Error] {
-        let rows = byte_cursor(txn.tx_roots(tx.inner).collections, Included(failure_result_from_rep(catalog.prefix(1))?), failure_result_from_rep(catalog.prefix(2))?)?
+    let rows_result = execute(mut db, 0, 30, None, fn(mut tx: Tx) -> Result[pages.PageRange,
+        Error] {
+        let rows = byte_cursor(txn.tx_roots(tx.inner).collections, Included(failure_result_from_rep(
+            catalog.prefix(1))?), failure_result_from_rep(catalog.prefix(2))?)?
         put_bytes(mut tx, 1, types.key_word(0), types.key_word(9999))?
         Ok(take rows)
     })
@@ -262,7 +277,8 @@ pub fn law_snapshots(c: Clock) -> bool {
             None => return false
         }
     }
-    version(held) == before && result.unwrap(failure_result_from_rep(catalog.next_bytes(mut rows))) == None
+    version(held) == before && result.unwrap(failure_result_from_rep(catalog.next_bytes(
+        mut rows))) == None
 }
 
 // L15: reads see their own writes. The two point reads precede the adjacent
@@ -299,12 +315,17 @@ pub fn law_reads_ranges(c: Clock) -> bool waits {
             if done.value != 46 || list.len(done.reads) != 4 {
                 return false
             }
-            let one = result.unwrap(failure_result_from_rep(catalog.logical_key(t.id, types.key_word(1))))
-            let two = result.unwrap(failure_result_from_rep(catalog.logical_key(t.id, types.key_word(2))))
+            let one = result.unwrap(failure_result_from_rep(catalog.logical_key(t.id,
+                types.key_word(1))))
+            let two = result.unwrap(failure_result_from_rep(catalog.logical_key(t.id,
+                types.key_word(2))))
             let lo = result.unwrap(lower_bytes(t.id, Excluded(types.key_word(1)), false))
             let middle = result.unwrap(lower_bytes(t.id, Excluded(types.key_word(2)), false))
             let hi = result.unwrap(lower_bytes(t.id, Included(types.key_word(3)), true))
-            same_read(done.reads[0], Point(take one)) && same_read(done.reads[1], Point(take two)) && same_read(done.reads[2], Span(take lo, result.unwrap(failure_result_from_rep(types.copied(middle))))) && same_read(done.reads[3], Span(take middle, take hi))
+            same_read(done.reads[0], Point(take one)) && same_read(done.reads[1], Point(
+                take two)) && same_read(done.reads[2], Span(take lo, result.unwrap(
+                failure_result_from_rep(types.copied(middle))))) && same_read(done.reads[3], Span(
+                take middle, take hi))
         },
         _ => false
     }
@@ -380,7 +401,8 @@ pub fn law_resident(c: Clock) -> bool {
 // L20's byte-core handle boundary; typed handles await S0's reader ruling.
 pub fn law_foreign(c: Clock) -> bool waits {
     let mut db = test_db(c, 1073741824)
-    let stores: Inline[StoreId, 3] =[StoreId(hi: 9, lo: 2), StoreId(hi: 1, lo: 9), StoreId(hi: 9, lo: 9)]
+    let stores: Inline[StoreId, 3] =[StoreId(hi: 9, lo: 2), StoreId(hi: 1, lo: 9), StoreId(hi: 9,
+        lo: 9)]
     for i in 0u64 .. 3 {
         let foreign = Branch(store: stores[i], id: 0)
         let outcome = run_on(mut db, foreign, None, (), fn(mut tx, unused_env) -> Result[(), ()] {
@@ -478,7 +500,8 @@ fn test_foreign(c: Clock) -> Result[(), ()] waits {
     }
 }
 
-fn encode_commit(ci: CallInfo, mut ops: pages.DataRows, seq: u64, offset: u64) -> Result[Bytes, Capacity] {
+fn encode_commit(ci: CallInfo, mut ops: pages.DataRows, seq: u64, offset: u64) -> Result[Bytes,
+    Capacity] {
     let streams: pages.DataRows = pages.new_data_rows()
     encode_sections(ci, mut ops, streams, None, seq, offset)
 }
@@ -489,7 +512,8 @@ fn journal_test_order_workspace() -> Result[(), ()] {
     let mut ops = pages.new_data_rows()
     list.reserve(mut ops.rest, n - 2)
     for slot_order in 0u64 .. n {
-        pages.push_data_row(mut ops, format.DataOp(key: types.key_word(n - slot_order), value: None, trim: None, prior: None))
+        pages.push_data_row(mut ops, format.DataOp(key: types.key_word(n - slot_order), value: None,
+            trim: None, prior: None))
     }
     // Independently observe the allocator's grant for the index list. The
     // encoder's ordering pass can fit into that grant without owning any key.
@@ -515,9 +539,11 @@ fn journal_test_order_workspace() -> Result[(), ()] {
     Ok(())
 }
 
-fn encode_sections(ci: CallInfo, mut ops: pages.DataRows, streams: pages.DataRows, call: Option[format.CallSection], seq: u64, offset: u64) -> Result[Bytes, Capacity] {
+fn encode_sections(ci: CallInfo, mut ops: pages.DataRows, streams: pages.DataRows, call: Option[
+    format.CallSection], seq: u64, offset: u64) -> Result[Bytes, Capacity] {
     let order = pages.data_order(ops)?
-    encode_staged(ci, None, None, None, mut ops, order, pages.NO_FRAME_TAIL, streams, call, None, None, None, seq, offset, FRAME_LIMIT)
+    encode_staged(ci, None, None, None, mut ops, order, pages.NO_FRAME_TAIL, streams, call, None,
+        None, None, seq, offset, FRAME_LIMIT)
 }
 
 // Hand-derived COMMIT bytes: delete key 1, then put key 2 = 33. Check from
@@ -537,13 +563,18 @@ pub fn law_frames(c: Clock) -> bool {
             return Error(Foreign)
         }
         let ci = info(mut tx)
-        failure_result_from_rep(types.capacity(txn.test_encode_rows(mut tx.inner, scoped fn(mut rows: pages.DataRows, _streams: pages.DataRows, _call: Option[format.CallSection]) -> Result[Bytes, Capacity] {
+        failure_result_from_rep(types.capacity(txn.test_encode_rows(mut tx.inner, scoped fn(
+            mut rows: pages.DataRows, _streams: pages.DataRows, _call: Option[
+            format.CallSection]) -> Result[Bytes, Capacity] {
             encode_commit(ci, mut rows, 1, 72)
         })))
     })
     match take outcome {
         Ok(Committed(done)) => {
-            let expected: Inline[u8, 96] =[17, 0, 1, 0, 80, 0, 0, 0, 135, 213, 200, 80, 237, 65, 92, 89, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 0, 0, 2, 12, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 12, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 33]
+            let expected: Inline[u8, 96] =[17, 0, 1, 0, 80, 0, 0, 0, 135, 213, 200, 80, 237, 65, 92,
+                89, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 0, 0,
+                2, 12, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 12, 0, 0, 0, 0,
+                0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 33]
             if list.len(done.value) != 96 {
                 return false
             }
@@ -590,7 +621,8 @@ pub fn law_reader_task(c: Clock, tasks: Tasks) -> bool waits {
                 None => return false
             }
         }
-        version(s) == 24 && result.unwrap(failure_result_from_rep(catalog.next_bytes(mut rows))) == None
+        version(s) == 24 && result.unwrap(failure_result_from_rep(catalog.next_bytes(mut rows))) ==
+            None
     })
     for k in 0u64 .. 1000 {
         if !put_one(mut db, k % 24, 10000 + k) {
@@ -800,7 +832,8 @@ fn layered_reads(tx: Tx, sh: Table[u64, String], big: String) -> Result[bool, Er
     }
     let one = fetch(tx, sh, 1)? == Some(string.from("one"))
     let gone = fetch(tx, sh, 2)? == None
-    let kept = fetch(tx, sh, 3)? == Some(clone(big)) && fetch(tx, sh, 4)? == Some(clone(big)) && fetch(tx, sh, 64)? == Some(clone(big))
+    let kept = fetch(tx, sh, 3)? == Some(clone(big)) && fetch(tx, sh, 4)? == Some(clone(big)) &&
+        fetch(tx, sh, 64)? == Some(clone(big))
     let added = fetch(tx, sh, 101)? == Some(string.from("hundred one"))
     Ok(seen == 65 && one && gone && kept && added)
 }
@@ -813,7 +846,8 @@ pub fn law_callback_shares_staged(c: Clock) -> bool waits {
     list.fill(mut raw, 1000, 97u8)
     let big = result.unwrap(string.from_utf8(take raw))
     let sh = view t
-    let out = run(mut db, None, (copy_env(t), copy_env(big), copy_env(sh)), fn(mut tx, call_env) -> Result[bool, Error] {
+    let out = run(mut db, None, (copy_env(t), copy_env(big), copy_env(sh)), fn(mut tx, call_env) ->
+        Result[bool, Error] {
         for k in 1u64 .. 65 {
             put(mut tx, call_env.0, k, call_env.1)?
         }
@@ -826,9 +860,11 @@ pub fn law_callback_shares_staged(c: Clock) -> bool waits {
             Ok(Ok(Ok(()))) => true,
             _ => false,
         }
-        let nested = rollback_writes_on_overrun(mut tx, 100000, scoped fn(mut w: Tx) -> Result[(), Error] {
+        let nested = rollback_writes_on_overrun(mut tx, 100000, scoped fn(mut w: Tx) -> Result[(),
+            Error] {
             put(mut w, call_env.0, 100, "hundred")?
-            let inner = rollback_writes_on_overrun(mut w, 50000, scoped fn(mut v: Tx) -> Result[(), Error] {
+            let inner = rollback_writes_on_overrun(mut w, 50000, scoped fn(mut v: Tx) -> Result[(),
+                Error] {
                 let _ = delete(mut v, call_env.0, 2)?
                 put(mut v, call_env.0, 101, "hundred one")
             })
@@ -842,11 +878,13 @@ pub fn law_callback_shares_staged(c: Clock) -> bool waits {
                 Error(Missing("reads"))
             }
         })
-        let typed = rollback_writes_on_overrun(mut tx, 100000, scoped fn(mut w: Tx) -> Result[(), Error] {
+        let typed = rollback_writes_on_overrun(mut tx, 100000, scoped fn(mut w: Tx) -> Result[(),
+            Error] {
             put(mut w, call_env.0, 3, "three")?
             Error(Missing("typed"))
         })
-        let over = rollback_writes_on_overrun(mut tx, 1000, scoped fn(mut w: Tx) -> Result[(), Error] {
+        let over = rollback_writes_on_overrun(mut tx, 1000, scoped fn(mut w: Tx) -> Result[(),
+            Error] {
             put(mut w, call_env.0, 4, "four")?
             loop {}
         })
@@ -882,7 +920,9 @@ pub fn law_callback_shares_staged(c: Clock) -> bool waits {
             good = false
         }
     }
-    good && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, 100)) == Some(string.from("hundred")) && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, 101)) == Some(string.from("hundred one"))
+    good && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, 100)) == Some(string.from(
+        "hundred")) && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, 101)) == Some(
+        string.from("hundred one"))
 }
 
 @test
@@ -895,8 +935,10 @@ fn test_callback_shares_staged(c: Clock) -> Result[(), ()] waits {
 }
 
 fn retention_returned(mut db: Db, t: Table[u64, u64], steps: u64) -> bool waits {
-    let ran = result.unwrap(run(mut db, None, (copy_env(steps), copy_env(t)), fn(mut tx, call_env) -> Result[(), Error] {
-        let bounded = rollback_writes_on_overrun(mut tx, call_env.0, scoped fn(mut w: Tx) -> Result[(), Error] {
+    let ran = result.unwrap(run(mut db, None, (copy_env(steps), copy_env(t)), fn(mut tx,
+        call_env) -> Result[(), Error] {
+        let bounded = rollback_writes_on_overrun(mut tx, call_env.0, scoped fn(mut w: Tx) -> Result[
+            (), Error] {
             let _ = delete(mut w, call_env.1, 2)?
             put(mut w, call_env.1, 3, 30)?
             put(mut w, call_env.1, 5, 50)

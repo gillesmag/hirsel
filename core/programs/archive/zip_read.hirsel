@@ -4,7 +4,8 @@ type DirectoryInfo {
     count: u64,
 }
 
-fn directory_info(size: u64, mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits) -> Result[Option[DirectoryInfo], limits.Error] waits {
+fn directory_info(size: u64, mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[Bytes,
+    limits.Error] waits) -> Result[Option[DirectoryInfo], limits.Error] waits {
     if size < 22 {
         return Ok(None())
     }
@@ -36,16 +37,20 @@ fn directory_info(size: u64, mut budget: limits.Budget, source: scoped fn(u64, u
         let locator = limits.fetch(mut budget, size, eocd - 20, 20, source)?
         let signature: u32 = list.word_le(locator, 0)
         if signature == LOCATOR64 {
-            return Ok(Some(zip64_directory(locator, eocd - 20, disk_count, count, length, offset, mut budget, source)?))
+            return Ok(Some(zip64_directory(locator, eocd - 20, disk_count, count, length, offset,
+                mut budget, source)?))
         }
     }
-    if disk_count != count || offset > eocd || length != eocd - offset || count == MAX16 || offset == MAX32 || length == MAX32 {
+    if disk_count != count || offset > eocd || length != eocd - offset || count == MAX16 ||
+        offset == MAX32 || length == MAX32 {
         return Error(Invalid)
     }
     Ok(Some(DirectoryInfo(offset: offset, end: eocd, count: count)))
 }
 
-fn zip64_directory(locator: Bytes, end: u64, disk_count: u64, count: u64, length: u64, offset: u64, mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits) -> Result[DirectoryInfo, limits.Error] waits {
+fn zip64_directory(locator: Bytes, end: u64, disk_count: u64, count: u64, length: u64, offset: u64,
+    mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits) ->
+    Result[DirectoryInfo, limits.Error] waits {
     if u32_at(locator, 4) != 0 || u32_at(locator, 16) != 1 {
         return Error(Unsupported)
     }
@@ -66,13 +71,15 @@ fn zip64_directory(locator: Bytes, end: u64, disk_count: u64, count: u64, length
     if count64 != disk64 || offset64 > at || length64 != at - offset64 {
         return Error(Invalid)
     }
-    if (count != MAX16 && count != count64) || (disk_count != MAX16 && disk_count != disk64) || (length != MAX32 && length != length64) || (offset != MAX32 && offset != offset64) {
+    if (count != MAX16 && count != count64) || (disk_count != MAX16 && disk_count != disk64) ||
+        (length != MAX32 && length != length64) || (offset != MAX32 && offset != offset64) {
         return Error(Invalid)
     }
     Ok(DirectoryInfo(offset: offset64, end: at, count: count64))
 }
 
-fn central(at: u64, end: u64, caps: limits.Limits, mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits) -> Result[(Record, u64), limits.Error] waits {
+fn central(at: u64, end: u64, caps: limits.Limits, mut budget: limits.Budget, source: scoped fn(u64,
+    u64) -> Result[Bytes, limits.Error] waits) -> Result[(Record, u64), limits.Error] waits {
     let fixed = limits.fetch(mut budget, end, at, 46, source)?
     let signature: u32 = list.word_le(fixed, 0)
     if signature != CENTRAL {
@@ -91,14 +98,18 @@ fn central(at: u64, end: u64, caps: limits.Limits, mut budget: limits.Budget, so
     }
     let name: Bytes = clone(list.slice(data, 0, name_width))
     check_name(name, flags, caps)?
-    let nums = Numbers(size: u32_at(fixed, 24), packed: u32_at(fixed, 20), offset: u32_at(fixed, 42), disk: u16_at(fixed, 34))
+    let nums = Numbers(size: u32_at(fixed, 24), packed: u32_at(fixed, 20), offset: u32_at(fixed,
+        42), disk: u16_at(fixed, 34))
     let numbers = sizes64(nums, list.slice(data, name_width, list.len(data)), mut budget)?
     let kind = entry_kind(name, fixed[5], u32_at(fixed, 38))?
-    let record = Record(name: take name, kind: kind, method: method, flags: flags, crc: list.word_le(fixed, 16), numbers: numbers, wide: nums.size == MAX32 || nums.packed == MAX32)
+    let record = Record(name: take name, kind: kind, method: method, flags: flags,
+        crc: list.word_le(fixed, 16), numbers: numbers, wide: nums.size == MAX32 || nums.packed ==
+        MAX32)
     Ok((take record, next + comment_width))
 }
 
-fn local(at: u64, end: u64, caps: limits.Limits, mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits) -> Result[(Record, u64), limits.Error] waits {
+fn local(at: u64, end: u64, caps: limits.Limits, mut budget: limits.Budget, source: scoped fn(u64,
+    u64) -> Result[Bytes, limits.Error] waits) -> Result[(Record, u64), limits.Error] waits {
     let fixed = limits.fetch(mut budget, end, at, 30, source)?
     let signature: u32 = list.word_le(fixed, 0)
     if signature != LOCAL {
@@ -119,7 +130,9 @@ fn local(at: u64, end: u64, caps: limits.Limits, mut budget: limits.Budget, sour
     } else {
         Regular
     }
-    let record = Record(name: take name, kind: kind, method: method, flags: flags, crc: list.word_le(fixed, 14), numbers: numbers, wide: nums.size == MAX32 || nums.packed == MAX32)
+    let record = Record(name: take name, kind: kind, method: method, flags: flags,
+        crc: list.word_le(fixed, 14), numbers: numbers, wide: nums.size == MAX32 || nums.packed ==
+        MAX32)
     Ok((take record, at + 30 + list.len(data)))
 }
 
@@ -136,7 +149,9 @@ fn descriptor_matches(data: Bytes, at: u64, rec: Record, wide: bool) -> bool {
     u32_at(data, at + 4) == rec.numbers.packed && u32_at(data, at + 8) == rec.numbers.size
 }
 
-fn descriptor_end(rec: Record, wide: bool, at: u64, end: u64, mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits) -> Result[u64, limits.Error] waits {
+fn descriptor_end(rec: Record, wide: bool, at: u64, end: u64, mut budget: limits.Budget,
+    source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits) -> Result[u64,
+    limits.Error] waits {
     let width: u64 = if wide {
         20
     } else {
@@ -161,9 +176,12 @@ fn descriptor_end(rec: Record, wide: bool, at: u64, end: u64, mut budget: limits
     Error(Invalid)
 }
 
-fn location(rec: Record, end: u64, caps: limits.Limits, mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits) -> Result[Location, limits.Error] waits {
+fn location(rec: Record, end: u64, caps: limits.Limits, mut budget: limits.Budget,
+    source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits) -> Result[Location,
+    limits.Error] waits {
     let (local_rec, body) = local(rec.numbers.offset, end, caps, mut budget, source)?
-    if local_rec.name != rec.name || local_rec.method != rec.method || local_rec.flags != rec.flags {
+    if local_rec.name != rec.name || local_rec.method != rec.method || local_rec.flags !=
+        rec.flags {
         return Error(Invalid)
     }
     let size = rec.numbers.size
@@ -190,7 +208,9 @@ fn location(rec: Record, end: u64, caps: limits.Limits, mut budget: limits.Budge
     Ok(Location(body: body, end: record_end))
 }
 
-fn read_directory(dir: DirectoryInfo, caps: limits.Limits, mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits, receive: scoped fn(Event) -> Result[(), limits.Error] waits) -> Result[(), limits.Error] waits {
+fn read_directory(dir: DirectoryInfo, caps: limits.Limits, mut budget: limits.Budget,
+    source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits, receive: scoped fn(Event) ->
+    Result[(), limits.Error] waits) -> Result[(), limits.Error] waits {
     if dir.count > caps.entries {
         return Error(CountLimit)
     }
@@ -231,7 +251,9 @@ type Decoded {
     crc: u32,
 }
 
-fn copy_stored(start: u64, end: u64, mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits, sink: scoped fn(Bytes) -> Result[(), limits.Error] waits) -> Result[Decoded, limits.Error] waits {
+fn copy_stored(start: u64, end: u64, mut budget: limits.Budget, source: scoped fn(u64, u64) ->
+    Result[Bytes, limits.Error] waits, sink: scoped fn(Bytes) -> Result[(), limits.Error] waits) ->
+    Result[Decoded, limits.Error] waits {
     let mut crc = 0u32
     let mut at = start
     while at < end {
@@ -244,7 +266,10 @@ fn copy_stored(start: u64, end: u64, mut budget: limits.Budget, source: scoped f
     Ok(Decoded(packed: end - start, size: end - start, crc: crc))
 }
 
-fn decompress(method: Method, start: u64, end: u64, max_window: u64, max_output: u64, over_limit: limits.Error, mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits, sink: scoped fn(Bytes) -> Result[(), limits.Error] waits) -> Result[Decoded, limits.Error] waits {
+fn decompress(method: Method, start: u64, end: u64, max_window: u64, max_output: u64,
+    over_limit: limits.Error, mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[
+    Bytes, limits.Error] waits, sink: scoped fn(Bytes) -> Result[(), limits.Error] waits) -> Result[
+    Decoded, limits.Error] waits {
     let mut flate = if method == Deflate {
         Some(std.flate.decoder(Raw))
     } else {
@@ -271,7 +296,8 @@ fn decompress(method: Method, start: u64, end: u64, max_window: u64, max_output:
         limits.step(mut budget)?
         list.clear(mut piece)
         let step = if let Some(mut d) = flate {
-            match std.flate.decode_step_bounded(mut d, input, lo, list.len(input), mut piece, max_output - decoded) {
+            match std.flate.decode_step_bounded(mut d, input, lo, list.len(input), mut piece,
+                max_output - decoded) {
                 Ok(info) => info,
                 Error(TooLarge()) => return Error(over_limit),
                 Error(_) => return Error(Invalid),
@@ -303,12 +329,15 @@ fn decompress(method: Method, start: u64, end: u64, max_window: u64, max_output:
     Error(Invalid)
 }
 
-fn transfer(rec: Record, start: u64, caps: limits.Limits, mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits, sink: scoped fn(Bytes) -> Result[(), limits.Error] waits) -> Result[(), limits.Error] waits {
+fn transfer(rec: Record, start: u64, caps: limits.Limits, mut budget: limits.Budget,
+    source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits, sink: scoped fn(Bytes) ->
+    Result[(), limits.Error] waits) -> Result[(), limits.Error] waits {
     let end = start + rec.numbers.packed
     let decoded = if rec.method == Store {
         copy_stored(start, end, mut budget, source, sink)?
     } else {
-        decompress(rec.method, start, end, caps.zstd_window_bytes, rec.numbers.size, Invalid, mut budget, source, sink)?
+        decompress(rec.method, start, end, caps.zstd_window_bytes, rec.numbers.size, Invalid,
+            mut budget, source, sink)?
     }
     if decoded.packed != rec.numbers.packed || decoded.size != rec.numbers.size {
         return Error(Invalid)
@@ -319,11 +348,15 @@ fn transfer(rec: Record, start: u64, caps: limits.Limits, mut budget: limits.Bud
     Ok(())
 }
 
-fn read_entry(rec: Record, at: u64, caps: limits.Limits, mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits, receive: scoped fn(Event) -> Result[(), limits.Error] waits) -> Result[(), limits.Error] waits {
-    let item = Member(name: clone(rec.name), kind: rec.kind, method: rec.method, size: rec.numbers.size)
+fn read_entry(rec: Record, at: u64, caps: limits.Limits, mut budget: limits.Budget,
+    source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits, receive: scoped fn(Event) ->
+    Result[(), limits.Error] waits) -> Result[(), limits.Error] waits {
+    let item = Member(name: clone(rec.name), kind: rec.kind, method: rec.method,
+        size: rec.numbers.size)
     if rec.kind == SymbolicLink {
         let mut target: Bytes = list.with_capacity(rec.numbers.size)
-        transfer(rec, at, caps, mut budget, source, scoped fn(chunk: Bytes) -> Result[(), limits.Error] {
+        transfer(rec, at, caps, mut budget, source, scoped fn(chunk: Bytes) -> Result[(),
+            limits.Error] {
             list.append(mut target, chunk)
             Ok(())
         })?
@@ -337,7 +370,8 @@ fn read_entry(rec: Record, at: u64, caps: limits.Limits, mut budget: limits.Budg
         return Ok(())
     }
     receive(ZipEntry(take item))?
-    transfer(rec, at, caps, mut budget, source, scoped fn(chunk: Bytes) -> Result[(), limits.Error] waits {
+    transfer(rec, at, caps, mut budget, source, scoped fn(chunk: Bytes) -> Result[(),
+        limits.Error] waits {
         receive(ZipData(clone(chunk)))
     })
 }
@@ -348,7 +382,8 @@ type Forward {
     data: Bytes,
 }
 
-fn forward_read(mut stream: Forward, at: u64, size: u64, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits) -> Result[Bytes, limits.Error] waits {
+fn forward_read(mut stream: Forward, at: u64, size: u64, source: scoped fn(u64, u64) -> Result[
+    Bytes, limits.Error] waits) -> Result[Bytes, limits.Error] waits {
     let next = stream.start + list.len(stream.data)
     if at < stream.start || at > next {
         return Error(Invalid)
@@ -369,7 +404,10 @@ fn forward_read(mut stream: Forward, at: u64, size: u64, source: scoped fn(u64, 
     Ok(take data)
 }
 
-fn read_local_descriptor(take input_record: Record, payload: u64, size: u64, caps: limits.Limits, mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits, receive: scoped fn(Event) -> Result[(), limits.Error] waits) -> Result[u64, limits.Error] waits {
+fn read_local_descriptor(take input_record: Record, payload: u64, size: u64, caps: limits.Limits,
+    mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits,
+    receive: scoped fn(Event) -> Result[(), limits.Error] waits) -> Result[u64,
+    limits.Error] waits {
     let mut rec = take input_record
     let (max_output, over_limit) = limits.output_bound(budget, size - payload)?
     let mut contents: Bytes = list.new()
@@ -380,18 +418,22 @@ fn read_local_descriptor(take input_record: Record, payload: u64, size: u64, cap
             return Error(Unsupported)
         }
         verify_entry(rec, caps, mut budget)?
-        receive(ZipEntry(Member(name: clone(rec.name), kind: rec.kind, method: rec.method, size: rec.numbers.size)))?
+        receive(ZipEntry(Member(name: clone(rec.name), kind: rec.kind, method: rec.method,
+            size: rec.numbers.size)))?
         given = true
-        copy_stored(payload, payload + rec.numbers.packed, mut budget, source, scoped fn(chunk: Bytes) -> Result[(), limits.Error] waits {
+        copy_stored(payload, payload + rec.numbers.packed, mut budget, source, scoped fn(
+            chunk: Bytes) -> Result[(), limits.Error] waits {
             receive(ZipData(clone(chunk)))
         })?
     } else {
-        decompress(rec.method, payload, size, caps.zstd_window_bytes, max_output, over_limit, mut budget, source, scoped fn(chunk: Bytes) -> Result[(), limits.Error] {
+        decompress(rec.method, payload, size, caps.zstd_window_bytes, max_output, over_limit,
+            mut budget, source, scoped fn(chunk: Bytes) -> Result[(), limits.Error] {
             list.append(mut contents, chunk)
             Ok(())
         })?
     }
-    if (rec.numbers.packed != 0 && decoded.packed != rec.numbers.packed) || (rec.numbers.size != 0 && decoded.size != rec.numbers.size) {
+    if (rec.numbers.packed != 0 && decoded.packed != rec.numbers.packed) || (rec.numbers.size !=
+        0 && decoded.size != rec.numbers.size) {
         return Error(Invalid)
     }
     if rec.crc != 0 && rec.crc != decoded.crc {
@@ -403,7 +445,8 @@ fn read_local_descriptor(take input_record: Record, payload: u64, size: u64, cap
     let next = descriptor_end(rec, rec.wide, payload + decoded.packed, size, mut budget, source)?
     if !given {
         verify_entry(rec, caps, mut budget)?
-        receive(ZipEntry(Member(name: clone(rec.name), kind: rec.kind, method: rec.method, size: decoded.size)))?
+        receive(ZipEntry(Member(name: clone(rec.name), kind: rec.kind, method: rec.method,
+            size: decoded.size)))?
         let mut at = 0u64
         while at < decoded.size {
             limits.step(mut budget)?
@@ -415,7 +458,9 @@ fn read_local_descriptor(take input_record: Record, payload: u64, size: u64, cap
     Ok(next)
 }
 
-fn read_local_records(size: u64, caps: limits.Limits, mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits, receive: scoped fn(Event) -> Result[(), limits.Error] waits) -> Result[(), limits.Error] waits {
+fn read_local_records(size: u64, caps: limits.Limits, mut budget: limits.Budget, source: scoped fn(
+    u64, u64) -> Result[Bytes, limits.Error] waits, receive: scoped fn(Event) -> Result[(),
+    limits.Error] waits) -> Result[(), limits.Error] waits {
     let mut at = 0u64
     while at < size {
         let (take rec, payload) = local(at, size, caps, mut budget, source)?
@@ -433,9 +478,12 @@ fn read_local_records(size: u64, caps: limits.Limits, mut budget: limits.Budget,
     Ok(())
 }
 
-fn read_local_members(size: u64, caps: limits.Limits, mut budget: limits.Budget, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits, receive: scoped fn(Event) -> Result[(), limits.Error] waits) -> Result[(), limits.Error] waits {
+fn read_local_members(size: u64, caps: limits.Limits, mut budget: limits.Budget, source: scoped fn(
+    u64, u64) -> Result[Bytes, limits.Error] waits, receive: scoped fn(Event) -> Result[(),
+    limits.Error] waits) -> Result[(), limits.Error] waits {
     let mut stream = Forward(start: 0, data: list.new())
-    read_local_records(size, caps, mut budget, scoped fn(at: u64, n: u64) -> Result[Bytes, limits.Error] waits {
+    read_local_records(size, caps, mut budget, scoped fn(at: u64, n: u64) -> Result[Bytes,
+        limits.Error] waits {
         forward_read(mut stream, at, n, source)
     }, receive)
 }
@@ -443,7 +491,9 @@ fn read_local_members(size: u64, caps: limits.Limits, mut budget: limits.Budget,
 /// Read a seekable ZIP using its central directory, falling back to local
 /// records when the input ends at a record boundary without a directory.
 /// Members are delivered by local-header offset. Commit effects only on Ok.
-pub fn read(size: u64, caps: limits.Limits, depth: u64, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits, receive: scoped fn(Event) -> Result[(), limits.Error] waits) -> Result[(), limits.Error] waits {
+pub fn read(size: u64, caps: limits.Limits, depth: u64, source: scoped fn(u64, u64) -> Result[Bytes,
+    limits.Error] waits, receive: scoped fn(Event) -> Result[(), limits.Error] waits) -> Result[(),
+    limits.Error] waits {
     let mut budget = limits.new_budget(caps, size, depth)?
     if size == 0 {
         return Error(Truncated)
@@ -458,7 +508,9 @@ pub fn read(size: u64, caps: limits.Limits, depth: u64, source: scoped fn(u64, u
 /// Deflate and Zstd records with unknown sizes are buffered up to the limits
 /// until their descriptor validates. Store records require a local size.
 /// Only regular files and directories are exposed.
-pub fn read_local(size: u64, caps: limits.Limits, depth: u64, source: scoped fn(u64, u64) -> Result[Bytes, limits.Error] waits, receive: scoped fn(Event) -> Result[(), limits.Error] waits) -> Result[(), limits.Error] waits {
+pub fn read_local(size: u64, caps: limits.Limits, depth: u64, source: scoped fn(u64, u64) -> Result[
+    Bytes, limits.Error] waits, receive: scoped fn(Event) -> Result[(), limits.Error] waits) ->
+    Result[(), limits.Error] waits {
     let mut budget = limits.new_budget(caps, size, depth)?
     read_local_members(size, caps, mut budget, source, receive)
 }

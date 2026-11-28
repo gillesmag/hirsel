@@ -40,7 +40,8 @@ fn openapi_binding(mut doc: String, op: HttpOperation, index: u64) {
     string.push(mut doc, ",\"parameters\":[")
     let mut first_parameter = true
     if binding.mode != Keyed {
-        string.push(mut doc, "{\"name\":\"Authorization\",\"in\":\"header\",\"schema\":{\"type\":\"string\"}}")
+        string.push(mut doc,
+            "{\"name\":\"Authorization\",\"in\":\"header\",\"schema\":{\"type\":\"string\"}}")
         first_parameter = false
     }
     for name in op.claim_headers {
@@ -53,14 +54,16 @@ fn openapi_binding(mut doc: String, op: HttpOperation, index: u64) {
         string.push(mut doc, ",\"in\":\"header\",\"schema\":{\"type\":\"string\"}}")
     }
     if binding.mode == Stream {
-        string.push(mut doc, ",{\"name\":\"Idempotency-Key\",\"in\":\"header\",\"required\":true,\"schema\":{\"type\":\"string\"}},{\"name\":\"Hirsel-Expected-Caller\",\"in\":\"header\",\"schema\":{\"type\":\"string\",\"contentEncoding\":\"base64\"}}")
+        string.push(mut doc,
+            ",{\"name\":\"Idempotency-Key\",\"in\":\"header\",\"required\":true,\"schema\":{\"type\":\"string\"}},{\"name\":\"Hirsel-Expected-Caller\",\"in\":\"header\",\"schema\":{\"type\":\"string\",\"contentEncoding\":\"base64\"}}")
     }
     let mut body_fields: List[std.json.Field] = list.new()
     let root = input.facts[input.root].form
     if let Record(fields) = input.shapes[root] {
         for index_field in 0u64 .. list.len(fields) {
             let field = view fields[index_field]
-            let source = http_argument_source(result.unwrap(find_http_source(binding.fields, field.name)), op.alias)
+            let source = http_argument_source(result.unwrap(find_http_source(binding.fields,
+                field.name)), op.alias)
             if source == Body {
                 list.push(mut body_fields, clone(field))
                 continue
@@ -86,7 +89,8 @@ fn openapi_binding(mut doc: String, op: HttpOperation, index: u64) {
     if list.len(body_fields) != 0u64 {
         let mut body_plan: std.json.JsonPlan = clone(input)
         body_plan.shapes[root] = Record(take body_fields)
-        string.push(mut doc, ",\"requestBody\":{\"required\":true,\"content\":{\"application/json\":{\"schema\":")
+        string.push(mut doc,
+            ",\"requestBody\":{\"required\":true,\"content\":{\"application/json\":{\"schema\":")
         openapi_write_schema(mut doc, body_plan, index, "request")
         string.push(mut doc, "}}}")
     }
@@ -129,14 +133,16 @@ fn openapi_binding(mut doc: String, op: HttpOperation, index: u64) {
         string.push(mut doc, "\":{\"description\":")
         openapi_text(mut doc, description)
         if status == 409u16 || status == 503u16 {
-            string.push(mut doc, ",\"headers\":{\"Retry-After\":{\"schema\":{\"type\":\"integer\",\"const\":1}}}")
+            string.push(mut doc,
+                ",\"headers\":{\"Retry-After\":{\"schema\":{\"type\":\"integer\",\"const\":1}}}")
         }
         string.push(mut doc, "}")
     }
     string.push(mut doc, "}}")
 }
 
-fn openapi_reply(mut doc: String, op: HttpOperation, index: u64, status: u16, root: u64, role: String) {
+fn openapi_reply(mut doc: String, op: HttpOperation, index: u64, status: u16, root: u64,
+    role: String) {
     string.push(mut doc, "\"")
     string.push_u64(mut doc, int.widen(status))
     string.push(mut doc, "\":{\"description\":")
@@ -146,7 +152,8 @@ fn openapi_reply(mut doc: String, op: HttpOperation, index: u64, status: u16, ro
         "Application error or protocol refusal"
     })
     if op.binding.mode == Stream || op.binding.mode == Keyed {
-        string.push(mut doc, ",\"headers\":{\"Idempotent-Outcome\":{\"schema\":{\"type\":\"string\",\"const\":\"committed\"}},\"Idempotent-Replayed\":{\"schema\":{\"type\":\"string\",\"const\":\"true\"}}}")
+        string.push(mut doc,
+            ",\"headers\":{\"Idempotent-Outcome\":{\"schema\":{\"type\":\"string\",\"const\":\"committed\"}},\"Idempotent-Replayed\":{\"schema\":{\"type\":\"string\",\"const\":\"true\"}}}")
     }
     string.push(mut doc, ",\"content\":{")
     if op.binding.mode == Subscribe {
@@ -163,7 +170,8 @@ fn openapi_reply(mut doc: String, op: HttpOperation, index: u64, status: u16, ro
 }
 
 fn openapi_query_schema(mut doc: String, op: HttpOperation, index: u64) {
-    string.push(mut doc, "{\"type\":\"object\",\"required\":[\"version\",\"complete\",\"groups\",\"outcomes\"],\"properties\":{\"version\":{\"type\":\"string\",\"pattern\":\"^(0|[1-9][0-9]*)$\"},\"complete\":{\"const\":[0]},\"outcomes\":{\"const\":[]},\"groups\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":1,\"items\":{\"type\":\"object\",\"required\":[\"sub\",\"value\",\"rows\"],\"properties\":{\"sub\":{\"const\":0},\"value\":")
+    string.push(mut doc,
+        "{\"type\":\"object\",\"required\":[\"version\",\"complete\",\"groups\",\"outcomes\"],\"properties\":{\"version\":{\"type\":\"string\",\"pattern\":\"^(0|[1-9][0-9]*)$\"},\"complete\":{\"const\":[0]},\"outcomes\":{\"const\":[]},\"groups\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":1,\"items\":{\"type\":\"object\",\"required\":[\"sub\",\"value\",\"rows\"],\"properties\":{\"sub\":{\"const\":0},\"value\":")
     openapi_schema(mut doc, op.output, op.output.root, index, "group")
     string.push(mut doc, ",\"rows\":{\"type\":\"array\"")
     if list.len(op.projections) == 0u64 {
@@ -185,8 +193,10 @@ fn openapi_query_schema(mut doc: String, op: HttpOperation, index: u64) {
     string.push(mut doc, "}}}}}}")
 }
 
-fn openapi_row(mut doc: String, slot_plan: HttpSlotPlan, index: u64, slot_index: u64, present: bool) {
-    string.push(mut doc, "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"slot\",\"table\",\"key\",\"present\"")
+fn openapi_row(mut doc: String, slot_plan: HttpSlotPlan, index: u64, slot_index: u64,
+    present: bool) {
+    string.push(mut doc,
+        "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"slot\",\"table\",\"key\",\"present\"")
     if present {
         string.push(mut doc, ",\"value\"")
     }
@@ -227,7 +237,8 @@ fn http_openapi(ops: List[HttpOperation]) -> Bytes {
         list.push(mut indices, index)
         map.insert(mut paths, take path, take indices)
     }
-    let mut doc = string.from("{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"Hirsel\",\"version\":\"1\"},\"paths\":{")
+    let mut doc = string.from(
+        "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"Hirsel\",\"version\":\"1\"},\"paths\":{")
     let mut first_path = true
     for (path, indices) in paths {
         if !first_path {

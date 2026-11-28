@@ -6,7 +6,8 @@ type MultipartPart = http.MultipartPart
 
 type MultipartPhase: key = FormPreamble | FormHeaders | FormBody | FormClosed
 
-type MultipartTail: key = FormLine | FormPrefix(u64) | FormSuffix | FormDash | FormPadding(bool) | FormCR(bool)
+type MultipartTail: key = FormLine | FormPrefix(u64) | FormSuffix | FormDash | FormPadding(bool)
+    | FormCR(bool)
 
 pub opaque type Multipart {
     delimiter: Bytes,
@@ -22,7 +23,8 @@ pub opaque type Multipart {
 }
 
 /// Starts a decoder from the request's Content-Type field value.
-pub fn multipart(media_header: Bytes, limits: MultipartLimits) -> Result[Multipart, MultipartError] {
+pub fn multipart(media_header: Bytes, limits: MultipartLimits) -> Result[Multipart,
+    MultipartError] {
     if list.len(media_header) == 0 {
         return Error(MissingBoundary)
     }
@@ -62,11 +64,14 @@ pub fn multipart(media_header: Bytes, limits: MultipartLimits) -> Result[Multipa
     let mut delimiter: Bytes = list.with_capacity(n + 2)
     list.append(mut delimiter, b"--")
     list.append(mut delimiter, b)
-    Ok(Multipart(delimiter: take delimiter, limits, total: 0, phase: FormPreamble, tail: FormPrefix(0), previous_cr: false, line_start: 0, buffer: list.new(), part: None, fault: None))
+    Ok(Multipart(delimiter: take delimiter, limits, total: 0, phase: FormPreamble, tail: FormPrefix(
+        0), previous_cr: false, line_start: 0, buffer: list.new(), part: None, fault: None))
 }
 
 fn form_boundary_char(ch: u8) -> bool {
-    ch >= b'A' && ch <= b'Z' || ch >= b'a' && ch <= b'z' || int.is_ascii_digit(ch) || ch == b' ' || ch == b'\'' || ch == b'(' || ch == b')' || ch == b'+' || ch == b'_' || ch == b',' || ch == b'-' || ch == b'.' || ch == b'/' || ch == b':' || ch == b'=' || ch == b'?'
+    ch >= b'A' && ch <= b'Z' || ch >= b'a' && ch <= b'z' || int.is_ascii_digit(ch) || ch == b' ' ||
+        ch == b'\'' || ch == b'(' || ch == b')' || ch == b'+' || ch == b'_' || ch == b',' || ch ==
+        b'-' || ch == b'.' || ch == b'/' || ch == b':' || ch == b'=' || ch == b'?'
 }
 
 fn form_space(ch: u8) -> bool {
@@ -97,7 +102,8 @@ fn form_kind(value: Bytes, mut at: u64) -> View[Bytes] in value {
     form_trim(value, 0, at)
 }
 
-fn form_parameter(value: Bytes, mut at: u64, invalid: MultipartError) -> Result[(Bytes, Bytes), MultipartError] {
+fn form_parameter(value: Bytes, mut at: u64, invalid: MultipartError) -> Result[(Bytes, Bytes),
+    MultipartError] {
     if value[at] != b';' {
         return Error(invalid)
     }
@@ -160,7 +166,8 @@ fn form_parameter(value: Bytes, mut at: u64, invalid: MultipartError) -> Result[
 /// Feeds decoded HTTP body bytes. Each callback borrows the part and its body
 /// slice until it returns. The decoder retains at most the current part.
 /// An error is sticky. Earlier callbacks have already observed their parts.
-pub fn multipart_feed(mut form: Multipart, block: Bytes, on_part: scoped fn(MultipartPart, Bytes)) -> Result[(), MultipartError] {
+pub fn multipart_feed(mut form: Multipart, block: Bytes, on_part: scoped fn(MultipartPart,
+    Bytes)) -> Result[(), MultipartError] {
     if let Some(e) = form.fault {
         return Error(e)
     }
@@ -180,7 +187,8 @@ pub fn multipart_feed(mut form: Multipart, block: Bytes, on_part: scoped fn(Mult
 
 /// Consumes the decoder at HTTP body EOF and requires a closing delimiter.
 /// A closing delimiter at EOF can omit its final CRLF.
-pub fn multipart_finish(take form: Multipart, on_part: scoped fn(MultipartPart, Bytes)) -> Result[(), MultipartError] {
+pub fn multipart_finish(take form: Multipart, on_part: scoped fn(MultipartPart, Bytes)) -> Result[
+    (), MultipartError] {
     if let Some(e) = form.fault {
         return Error(e)
     }
@@ -193,7 +201,8 @@ pub fn multipart_finish(take form: Multipart, on_part: scoped fn(MultipartPart, 
     Error(MissingFinalBoundary)
 }
 
-fn form_byte(mut form: Multipart, byte: u8, on_part: scoped fn(MultipartPart, Bytes)) -> Result[(), MultipartError] {
+fn form_byte(mut form: Multipart, byte: u8, on_part: scoped fn(MultipartPart, Bytes)) -> Result[(),
+    MultipartError] {
     match form.phase {
         FormClosed => Ok(()),
         FormHeaders => {
@@ -294,7 +303,8 @@ fn form_padding(close: bool, byte: u8) -> MultipartTail {
     }
 }
 
-fn form_emit(form: Multipart, on_part: scoped fn(MultipartPart, Bytes)) -> Result[(), MultipartError] {
+fn form_emit(form: Multipart, on_part: scoped fn(MultipartPart, Bytes)) -> Result[(),
+    MultipartError] {
     if let Some(metadata) = form.part {
         let end = form.line_start - 2
         if end > form.limits.part {

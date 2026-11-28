@@ -228,7 +228,8 @@ pub fn net_op(c: Call[NetOp]) -> NetOp {
         } else {
             Quic
         }
-        UdpBind(addr: addr(a, b, d, e), slots: int.truncate(word(c, 5)), slot_bytes: int.truncate(word(c, 6)), members: int.truncate(word(c, 7)), steer: steer)
+        UdpBind(addr: addr(a, b, d, e), slots: int.truncate(word(c, 5)), slot_bytes: int.truncate(
+            word(c, 6)), members: int.truncate(word(c, 7)), steer: steer)
     } else if t == 23 {
         UdpRecv(socket: a, room: b, entries: d)
     } else if t == 24 {
@@ -255,7 +256,8 @@ pub fn exec_op(c: Call[ExecOp]) -> ExecOp {
     let a = word(c, 1)
     let b = word(c, 2)
     if t == 0 {
-        Spawn(program: a, args: b, env: word(c, 3), dir: word(c, 4), path: word(c, 5), stdin: stdio(word(c, 6)), stdout: stdio(word(c, 7)), stderr: stdio(word(c, 8)))
+        Spawn(program: a, args: b, env: word(c, 3), dir: word(c, 4), path: word(c, 5), stdin: stdio(
+            word(c, 6)), stdout: stdio(word(c, 7)), stderr: stdio(word(c, 8)))
     } else if t == 1 {
         Await(proc: a)
     } else if t == 2 {
@@ -427,7 +429,8 @@ pub fn net_reply(r: NetReply) -> Reply[NetOp] {
         Address(a) => addr_reply(16, 0, a),
         UdpSockets(first: first, count: count, addr: a) => {
             let (family, hi, lo) = ip_words(a)
-            Reply(tag: 17, w0: first, w1: family, w2: hi, w3: lo, w4: int.widen(a.port), w5: int.widen(count))
+            Reply(tag: 17, w0: first, w1: family, w2: hi, w3: lo, w4: int.widen(a.port),
+                w5: int.widen(count))
         },
         UdpPackets(count) => words(18, count, 0, 0),
         Accepted(protocol: protocol) => match protocol {
@@ -470,7 +473,8 @@ pub fn exec_reply(r: ExecReply) -> Reply[ExecOp] {
             words(16, tag, code, 0)
         },
         Count(n) => words(3, n, 0, 0),
-        Started(proc: id, stdin: input, stdout: output, stderr: errors) => Reply(tag: 17, w0: id, w1: input, w2: output, w3: errors, w4: 0, w5: 0),
+        Started(proc: id, stdin: input, stdout: output, stderr: errors) => Reply(tag: 17, w0: id,
+            w1: input, w2: output, w3: errors, w4: 0, w5: 0),
         Ended(t) => {
             let status: u64 = match t {
                 Exited(code) => int.widen(code),
@@ -485,7 +489,8 @@ pub fn exec_reply(r: ExecReply) -> Reply[ExecOp] {
 }
 
 // Settles the call with the reply's words; 1 when it was settled first.
-fn commit[Op](mut s: Served[Op], take c: Call[Op], tag: u64, w0: u64, w1: u64, w2: u64, w3: u64, w4: u64, w5: u64) -> u64
+fn commit[Op](mut s: Served[Op], take c: Call[Op], tag: u64, w0: u64, w1: u64, w2: u64, w3: u64,
+    w4: u64, w5: u64) -> u64
 
 pub fn reply[Op](mut s: Served[Op], take c: Call[Op], take r: Reply[Op]) -> Result[(), Withdrawn] {
     if commit(mut s, take c, r.tag, r.w0, r.w1, r.w2, r.w3, r.w4, r.w5) == 0 {

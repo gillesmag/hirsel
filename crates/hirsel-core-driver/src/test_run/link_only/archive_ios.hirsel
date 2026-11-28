@@ -24,7 +24,8 @@ pub fn main(
 ) -> Result[(), Exit] waits {
     let reg = code.describe(register)
     let shape = code.describe(schema)
-    runner.main(args, process, errors, tasks, clock, reg, shape, scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+    runner.main(args, process, errors, tasks, clock, reg, shape, scoped fn(take stop: Receiver[
+        ()]) -> Result[runner.Ended, runner.MainError] waits {
         let _ = native.touch(foreign)
         let peer = Addr(ip: V4(0x7f000001u32), port: 443u16)
         let socket = result.unwrap(host.connect(net, peer, Never))
@@ -52,6 +53,7 @@ pub fn main(
             triggers: None,
             idle: None,
         )
-        Ok(runner.operate_report(take cfg, take stop, result.unwrap(runner.status_root()), None, errors) ?=> Start)
+        Ok(runner.operate_report(take cfg, take stop, result.unwrap(runner.status_root()), None,
+            errors) ?=> Start)
     })
 }

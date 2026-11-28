@@ -86,7 +86,7 @@ fn visit(mut p: Permutation, n: u64) {
 }
 
 pub fn permute(size: u64) -> u32 {
-    let mut p = Permutation(values:[0; 6], count: 0)
+    let mut p = Permutation(values: [0; 6], count: 0)
     visit(mut p, size)
     p.count
 }
@@ -123,25 +123,35 @@ fn place_queen(mut board: Board, column: u64, size: u64) -> bool {
 }
 
 fn solve_queens(size: u64) -> bool {
-    let mut board = Board(rows:[true; 8], maxs:[true; 16], mins:[true; 16], queen_rows:[-1; 8])
+    let mut board = Board(rows: [true; 8], maxs: [true; 16], mins: [true; 16], queen_rows: [-1; 8])
     place_queen(mut board, 0, size)
 }
 
 pub fn queens(inner: u64, sizes: Bytes) -> bool {
     let count = list.len(sizes)
-    if count == 0 { return false }
+    if count == 0 {
+        return false
+    }
     let mut at = 0u64
     for _ in 0 .. inner {
         let mut solved = 0u64
         for _ in 0u64 .. 10 {
             let digit = sizes[at]
-            if digit < 52 || digit > 56 { return false }
+            if digit < 52 || digit > 56 {
+                return false
+            }
             let size: u64 = int.widen(digit - 48)
-            if solve_queens(size) { solved += 1 }
+            if solve_queens(size) {
+                solved += 1
+            }
             at += 1
-            if at == count { at = 0 }
+            if at == count {
+                at = 0
+            }
         }
-        if solved != 10 { return false }
+        if solved != 10 {
+            return false
+        }
     }
     true
 }

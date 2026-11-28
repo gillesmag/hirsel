@@ -106,7 +106,8 @@ fn reset_length(r: Random, n: u64) -> u64 {
 /// A short-header datagram that matches no connection. A reset from a peer whose token
 /// we hold ends that connection. Otherwise answer with at most one short-header reset,
 /// and only when the trigger could have been a packet to one of our CIDs (§10.3).
-fn short_unroutable(mut e: Endpoint, now: u64, from: Addr, h: codec.Header, wire: Bytes, mut events: List[Event]) {
+fn short_unroutable(mut e: Endpoint, now: u64, from: Addr, h: codec.Header, wire: Bytes,
+    mut events: List[Event]) {
     if let Some(slot) = matching_reset(e, from) {
         reset_received(mut e, slot, now, mut events)
         return

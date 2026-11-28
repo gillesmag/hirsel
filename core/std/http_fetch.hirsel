@@ -163,7 +163,8 @@ fn roots_bytes(trust: Trust) -> u64 {
 }
 
 /// Starts a pool's coordinator and admits its whole reservation (HTTP-18 Charging).
-pub fn pool(n: Net, c: Clock, tasks: Tasks, take trust: Trust, cfg: http_client.Limits) -> Result[Pool, Capacity] {
+pub fn pool(n: Net, c: Clock, tasks: Tasks, take trust: Trust, cfg: http_client.Limits) -> Result[
+    Pool, Capacity] {
     let conns: u64 = int.widen(cfg.conns_max)
     let waiting: u64 = int.widen(cfg.waiters_max)
     let roots = roots_bytes(trust)
@@ -171,8 +172,12 @@ pub fn pool(n: Net, c: Clock, tasks: Tasks, take trust: Trust, cfg: http_client.
     let (back, returns): (Sender[Back], Receiver[Back]) = channel.new(order.max(conns, 1))
     let idle: List[Idle] = list.with_capacity(conns)
     let waiters: List[Checkout] = list.with_capacity(waiting)
-    let setup = Coordinator(net: n, clock: c, tasks, trust: take trust, conns_max: conns, waiters_max: waiting, idle_ns: cfg.idle_ns, dial_bytes: DIAL_BYTES + roots, asks: take asks, wake: channel.sender(wake), returns: take returns, back: take back, idle: take idle, waiters: take waiters, live: 0, next_id: 0)
-    match task.try_spawn(tasks, bytes conns * (SLOT_BYTES + roots) + POOL_BYTES, take setup, coordinate) {
+    let setup = Coordinator(net: n, clock: c, tasks, trust: take trust, conns_max: conns,
+        waiters_max: waiting, idle_ns: cfg.idle_ns, dial_bytes: DIAL_BYTES + roots, asks: take asks,
+        wake: channel.sender(wake), returns: take returns, back: take back, idle: take idle,
+        waiters: take waiters, live: 0, next_id: 0)
+    match task.try_spawn(tasks, bytes conns * (SLOT_BYTES + roots) + POOL_BYTES, take setup,
+        coordinate) {
         Ok(take t) => Ok(Pool(coordinator: take t, ask: take wake, clock: c, limits: cfg)),
         Error((refused, _)) => Error(refused),
     }
@@ -217,7 +222,8 @@ fn absorb(mut co: Coordinator, mut dials: List[Dial]) waits {
     while let Ok(take item) = channel.try_receive(co.returns) {
         match take item {
             Park(take site, take conn) => {
-                list.push(mut co.idle, Idle(site: take site, conn: take conn, since: host.mono_ns(co.clock)))
+                list.push(mut co.idle, Idle(site: take site, conn: take conn, since: host.mono_ns(
+                    co.clock)))
             },
             Retire => {
                 co.live -= 1
@@ -249,8 +255,10 @@ fn dialed(mut co: Coordinator, mut dials: List[Dial], id: u64) waits {
     }
 }
 
-fn lease_out(mut co: Coordinator, take site: Arc[Site], take conn: http_client.Connection, reused: bool, take reply: Sender[Grant]) {
-    match Lease(site: take site, conn: take conn, reused, back: channel.sender(co.back), wake: channel.sender(co.wake)) {
+fn lease_out(mut co: Coordinator, take site: Arc[Site], take conn: http_client.Connection,
+    reused: bool, take reply: Sender[Grant]) {
+    match Lease(site: take site, conn: take conn, reused, back: channel.sender(co.back),
+        wake: channel.sender(co.wake)) {
         Ok(take lease) => match channel.try_send(reply, Leased(take lease)) {
             Ok(()) => {},
             Error(Closed(take grant)) => restore(mut co, take grant),
@@ -268,7 +276,8 @@ fn restore(mut co: Coordinator, take grant: Grant) {
     if let Leased(take lease) = take grant {
         let Lease(site: take site, conn: take conn, reused: _, back: _, wake: _) = take lease
         if http_client.drained(conn) {
-            list.push(mut co.idle, Idle(site: take site, conn: take conn, since: host.mono_ns(co.clock)))
+            list.push(mut co.idle, Idle(site: take site, conn: take conn, since: host.mono_ns(
+                co.clock)))
         } else {
             co.live -= 1
         }
@@ -302,7 +311,8 @@ fn newest_idle(co: Coordinator, site: Arc[Site]) -> Option[u64] {
 }
 
 // Serves one ask, or gives it back to wait.
-fn try_serve(mut co: Coordinator, mut dials: List[Dial], take c: Checkout, now: u64) -> Option[Checkout] waits {
+fn try_serve(mut co: Coordinator, mut dials: List[Dial], take c: Checkout, now: u64) -> Option[
+    Checkout] waits {
     if c.deadline <= now {
         refuse(take c, Http(Deadline))
         return None
@@ -335,13 +345,16 @@ fn try_serve(mut co: Coordinator, mut dials: List[Dial], take c: Checkout, now: 
 fn start_dial(mut co: Coordinator, mut dials: List[Dial], take c: Checkout) {
     let Checkout(site: take asked, fresh: _, deadline, reply: take reply) = take c
     // The coordinator's own copy, so no caller block outlives its fetch here.
-    let site = arc.new(Site(tls: asked.tls, host: string.from(asked.host), port: asked.port, authority: string.from(asked.authority)))
+    let site = arc.new(Site(tls: asked.tls, host: string.from(asked.host), port: asked.port,
+        authority: string.from(asked.authority)))
     let id = co.next_id
     co.next_id += 1
     co.live += 1
-    let job = DialJob(net: co.net, clock: co.clock, trust: clone(co.trust), site: arc.share(site), deadline, id, back: channel.sender(co.back), wake: channel.sender(co.wake))
+    let job = DialJob(net: co.net, clock: co.clock, trust: clone(co.trust), site: arc.share(site),
+        deadline, id, back: channel.sender(co.back), wake: channel.sender(co.wake))
     match task.try_spawn(co.tasks, bytes co.dial_bytes, take job, dial_task) {
-        Ok(take t) => list.push(mut dials, Dial(id, job: take t, site: take site, reply: take reply)),
+        Ok(take t) => list.push(mut dials, Dial(id, job: take t, site: take site,
+            reply: take reply)),
         Error((_, _)) => {
             co.live -= 1
             let _ = channel.try_send(reply, Refused(Busy))
@@ -374,7 +387,8 @@ fn rearm(co: Coordinator, mut timer: Option[Task[()]], mut timer_at: u64, now: u
     }
     timer = None
     timer_at = at
-    if let Ok(take t) = task.try_spawn(co.tasks, bytes ALARM_BYTES, Alarm(clock: co.clock, at, wake: channel.sender(co.wake)), alarm) {
+    if let Ok(take t) = task.try_spawn(co.tasks, bytes ALARM_BYTES, Alarm(clock: co.clock, at,
+        wake: channel.sender(co.wake)), alarm) {
         timer = Some(take t)
     }
 }
@@ -443,7 +457,8 @@ fn parse_url(take text: String) -> Result[HopUrl, http_client.FetchError] {
     Ok(HopUrl(text: take text, parsed: Some(parsed), site: take site, target: take target))
 }
 
-fn resolve_peers(n: Net, c: Clock, name: String, deadline: u64) -> Result[List[Ip], http_client.FetchError] waits {
+fn resolve_peers(n: Net, c: Clock, name: String, deadline: u64) -> Result[List[Ip],
+    http_client.FetchError] waits {
     let mut peers: List[Ip] = list.with_capacity(ADDRESSES)
     let count = match host.resolve(n, name, mut peers, At(c, deadline)) {
         Ok(found) => found,
@@ -457,7 +472,8 @@ fn resolve_peers(n: Net, c: Clock, name: String, deadline: u64) -> Result[List[I
     Ok(take peers)
 }
 
-fn connect_ip(n: Net, c: Clock, trust: Trust, site: Arc[Site], ip: Ip, deadline: u64) -> Result[http_client.Connection, http_client.Error] waits {
+fn connect_ip(n: Net, c: Clock, trust: Trust, site: Arc[Site], ip: Ip, deadline: u64) -> Result[
+    http_client.Connection, http_client.Error] waits {
     let address = Addr(ip, port: site.port)
     if site.tls {
         http_client.open_tls(n, address, site.authority, site.host, trust, c, deadline)
@@ -466,7 +482,8 @@ fn connect_ip(n: Net, c: Clock, trust: Trust, site: Arc[Site], ip: Ip, deadline:
     }
 }
 
-fn open(n: Net, c: Clock, trust: Trust, site: Arc[Site], deadline: u64) -> Result[http_client.Connection, http_client.FetchError] waits {
+fn open(n: Net, c: Clock, trust: Trust, site: Arc[Site], deadline: u64) -> Result[
+    http_client.Connection, http_client.FetchError] waits {
     if host.mono_ns(c) >= deadline {
         return Error(Http(Deadline))
     }
@@ -504,12 +521,14 @@ fn dial_task(take job: DialJob) -> Result[http_client.Connection, http_client.Fe
 
 // One ask and its one reply. The reply's only sender goes with the ask, so a pool that
 // ends closes it.
-fn checkout(cl: Client, site: Arc[Site], fresh: bool, deadline: u64) -> Result[Lease, http_client.FetchError] waits {
+fn checkout(cl: Client, site: Arc[Site], fresh: bool, deadline: u64) -> Result[Lease,
+    http_client.FetchError] waits {
     if host.mono_ns(cl.clock) >= deadline {
         return Error(Http(Deadline))
     }
     let (reply, incoming): (Sender[Grant], Receiver[Grant]) = channel.new(1)
-    if let Error(_) = channel.send(cl.ask, Want(Checkout(site: arc.share(site), fresh, deadline, reply: take reply))) {
+    if let Error(_) = channel.send(cl.ask, Want(Checkout(site: arc.share(site), fresh, deadline,
+        reply: take reply))) {
         return Error(Gone)
     }
     match channel.receive(incoming) {
@@ -524,7 +543,8 @@ fn park(take lease: Lease) {
     if !http_client.drained(lease.conn) {
         return
     }
-    let Lease(site: take site, conn: take conn, reused: _, back: take back, wake: take wake) = take lease
+    let Lease(site: take site, conn: take conn, reused: _, back: take back, wake: take wake) =
+        take lease
     if let Ok(()) = channel.try_send(back, Park(take site, take conn)) {
         let _ = channel.try_send(wake, Wake)
     }
@@ -540,17 +560,23 @@ fn retryable(e: http_client.Error, conn: http_client.Connection, method: String)
         MalformedHead => true,
         _ => false,
     }
-    transport_error && (!http_client.request_started(conn) || method == "GET" || method == "HEAD" || method == "OPTIONS" || method == "TRACE")
+    transport_error && (!http_client.request_started(conn) || method == "GET" || method == "HEAD" ||
+        method == "OPTIONS" || method == "TRACE")
 }
 
-fn exchange(mut conn: http_client.Connection, u: HopUrl, method: String, headers: List[http_client.Header], segments: List[http_client.Segment], deadline: u64) -> Result[(), http_client.Error] waits {
-    http_client.start_fetch(mut conn, u.site.authority, method, u.target, headers, segments, deadline)?
+fn exchange(mut conn: http_client.Connection, u: HopUrl, method: String, headers: List[
+    http_client.Header], segments: List[http_client.Segment], deadline: u64) -> Result[(),
+    http_client.Error] waits {
+    http_client.start_fetch(mut conn, u.site.authority, method, u.target, headers, segments,
+        deadline)?
     // The final head determines whether the caller's bound applies to wire
     // bytes, decoded bytes, or a discarded redirect body.
     http_client.finish_request(mut conn, 0xffffffffffffffff)
 }
 
-fn hop(cl: Client, u: HopUrl, take kept: Option[Lease], method: String, headers: List[http_client.Header], segments: List[http_client.Segment], deadline: u64) -> Result[Lease, http_client.FetchError] waits {
+fn hop(cl: Client, u: HopUrl, take kept: Option[Lease], method: String, headers: List[
+    http_client.Header], segments: List[http_client.Segment], deadline: u64) -> Result[Lease,
+    http_client.FetchError] waits {
     let mut lease = match take kept {
         Some(take held) => take held,
         None => checkout(cl, u.site, false, deadline)?,
@@ -578,14 +604,17 @@ fn is_header(name: String, expected: Bytes) -> bool {
 }
 
 fn body_header(name: String) -> bool {
-    is_header(name, b"content-encoding") || is_header(name, b"content-language") || is_header(name, b"content-location") || is_header(name, b"content-type") || is_header(name, b"digest") || is_header(name, b"last-modified")
+    is_header(name, b"content-encoding") || is_header(name, b"content-language") || is_header(name,
+        b"content-location") || is_header(name, b"content-type") || is_header(name, b"digest") ||
+        is_header(name, b"last-modified")
 }
 
 fn credential(h: http_client.Header) -> bool {
     if let Protected(_, _) = h.value {
         return true
     }
-    is_header(h.name, b"authorization") || is_header(h.name, b"proxy-authorization") || is_header(h.name, b"cookie")
+    is_header(h.name, b"authorization") || is_header(h.name, b"proxy-authorization") || is_header(
+        h.name, b"cookie")
 }
 
 fn automatic(cl: Client, method: String, headers: List[http_client.Header], strip: bool) -> bool {
@@ -593,14 +622,16 @@ fn automatic(cl: Client, method: String, headers: List[http_client.Header], stri
         return false
     }
     for field in headers {
-        if (!strip || !credential(field)) && (is_header(field.name, b"accept-encoding") || is_header(field.name, b"range")) {
+        if (!strip || !credential(field)) && (is_header(field.name, b"accept-encoding") ||
+            is_header(field.name, b"range")) {
             return false
         }
     }
     true
 }
 
-fn hop_headers(source: List[http_client.Header], strip: bool, dropped: bool, offer: bool) -> List[http_client.Header] {
+fn hop_headers(source: List[http_client.Header], strip: bool, dropped: bool, offer: bool) -> List[
+    http_client.Header] {
     let mut out: List[http_client.Header] = list.new()
     for field in source {
         if (strip && credential(field)) || (dropped && body_header(field.name)) {
@@ -614,7 +645,8 @@ fn hop_headers(source: List[http_client.Header], strip: bool, dropped: bool, off
         list.push(mut out, http_client.Header(name: take name, value: take value))
     }
     if offer {
-        list.push(mut out, http_client.Header(name: "Accept-Encoding", value: Public(string.into_bytes("gzip, deflate, zstd"))))
+        list.push(mut out, http_client.Header(name: "Accept-Encoding", value: Public(
+            string.into_bytes("gzip, deflate, zstd"))))
     }
     take out
 }
@@ -623,7 +655,8 @@ fn redirect_status(status: u16) -> bool {
     status == 301 || status == 302 || status == 303 || status == 307 || status == 308
 }
 
-fn redirect(u: HopUrl, h: http_client.ResponseHead) -> Result[Option[HopUrl], http_client.FetchError] {
+fn redirect(u: HopUrl, h: http_client.ResponseHead) -> Result[Option[HopUrl],
+    http_client.FetchError] {
     let mut location: Option[String] = None
     for i in 0u64 .. http_client.field_count(h) {
         if let Some((name, value)) = http_client.field_at(h, i) {
@@ -696,18 +729,21 @@ fn settle(mut r: Response, take lease: Lease) {
     park(take lease)
 }
 
-fn response(cl: Client, take lease: Lease, take url: HopUrl, offer: bool, deadline: u64) -> Result[Response, http_client.FetchError] {
+fn response(cl: Client, take lease: Lease, take url: HopUrl, offer: bool, deadline: u64) -> Result[
+    Response, http_client.FetchError] {
     let mut held = take lease
     let coding = http_coding.coding_of(http_client.head(held.conn), offer)?
     let mut body: Option[http_coding.Body] = None
     let max = cl.limits.body_max
     if let Some(kind) = coding {
-        let _ = result.map_err(http_client.limit_response(mut held.conn, http_coding.encoded_limit(max)), http_error)?
+        let _ = result.map_err(http_client.limit_response(mut held.conn, http_coding.encoded_limit(
+            max)), http_error)?
         body = Some(http_coding.body(kind, max, cl.limits.max_window, cl.clock, deadline))
     } else {
         let _ = result.map_err(http_client.limit_response(mut held.conn, max), http_error)?
     }
-    let mut r = Response(url: take url, lease: None, head: None, coding, body: take body, ended: false, fault: None)
+    let mut r = Response(url: take url, lease: None, head: None, coding, body: take body,
+        ended: false, fault: None)
     if let None() = coding {
         if http_client.end_empty(mut held.conn) {
             r.ended = true
@@ -719,7 +755,9 @@ fn response(cl: Client, take lease: Lease, take url: HopUrl, offer: bool, deadli
     Ok(take r)
 }
 
-fn run(cl: Client, take first: HopUrl, request_method: String, request_headers: List[http_client.Header], request_body: List[http_client.Segment], confined: bool, deadline_ns: u64) -> Result[Response, http_client.FetchError] waits {
+fn run(cl: Client, take first: HopUrl, request_method: String, request_headers: List[
+    http_client.Header], request_body: List[http_client.Segment], confined: bool,
+    deadline_ns: u64) -> Result[Response, http_client.FetchError] waits {
     let mut current = take first
     let mut kept: Option[Lease] = None
     let mut followed: u8 = 0
@@ -786,7 +824,8 @@ fn run(cl: Client, take first: HopUrl, request_method: String, request_headers: 
 }
 
 /// Runs one request through HTTP-18 on a lease from the handle's pool.
-pub fn fetch(cl: Client, req: http_client.Fetch, deadline_ns: u64) -> Result[Response, http_client.FetchError] waits {
+pub fn fetch(cl: Client, req: http_client.Fetch, deadline_ns: u64) -> Result[Response,
+    http_client.FetchError] waits {
     let first = parse_url(string.from(req.url))?
     run(cl, take first, req.method, req.headers, req.body, false, deadline_ns)
 }
@@ -812,11 +851,13 @@ pub fn endpoint(cl: Client, base_url: String) -> Result[Endpoint, http_client.Fe
         "http://"
     })
     string.push(mut origin, u.site.authority)
-    Ok(Endpoint(client: Client(ask: channel.sender(cl.ask), clock: cl.clock, limits: cl.limits), site: arc.share(u.site), origin: take origin))
+    Ok(Endpoint(client: Client(ask: channel.sender(cl.ask), clock: cl.clock, limits: cl.limits),
+        site: arc.share(u.site), origin: take origin))
 }
 
 /// Sends a request for a target on the endpoint's origin, without parsing a URL.
-pub fn call(e: Endpoint, req: http_client.Call, deadline_ns: u64) -> Result[Response, http_client.FetchError] waits {
+pub fn call(e: Endpoint, req: http_client.Call, deadline_ns: u64) -> Result[Response,
+    http_client.FetchError] waits {
     if !string.starts_with(req.target, "/") {
         return Error(Url(Invalid(0)))
     }
@@ -824,12 +865,14 @@ pub fn call(e: Endpoint, req: http_client.Call, deadline_ns: u64) -> Result[Resp
     let mut text = string.with_capacity(string.byte_len(e.origin) + string.byte_len(req.target))
     string.push(mut text, e.origin)
     string.push(mut text, req.target)
-    let first = HopUrl(text: take text, parsed: None, site: arc.share(e.site), target: string.from(req.target))
+    let first = HopUrl(text: take text, parsed: None, site: arc.share(e.site), target: string.from(
+        req.target))
     run(e.client, take first, req.method, req.headers, req.body, true, deadline_ns)
 }
 
 // Reads a whole body into `into`, growing it up to the body bound, and returns its head.
-fn read_all(take r: Response, mut into: Bytes, body_max: u64) -> Result[http_client.ResponseHead, http_client.FetchError] waits {
+fn read_all(take r: Response, mut into: Bytes, body_max: u64) -> Result[http_client.ResponseHead,
+    http_client.FetchError] waits {
     let mut owned = take r
     let mut got: u64 = 0
     loop {
@@ -850,13 +893,15 @@ fn read_all(take r: Response, mut into: Bytes, body_max: u64) -> Result[http_cli
 }
 
 /// Fetches and reads the whole decoded body into `into`.
-pub fn fetch_all(cl: Client, req: http_client.Fetch, mut into: Bytes, deadline_ns: u64) -> Result[http_client.ResponseHead, http_client.FetchError] waits {
+pub fn fetch_all(cl: Client, req: http_client.Fetch, mut into: Bytes, deadline_ns: u64) -> Result[
+    http_client.ResponseHead, http_client.FetchError] waits {
     let r = fetch(cl, req, deadline_ns)?
     read_all(take r, mut into, cl.limits.body_max)
 }
 
 /// GETs a URL into `into` and returns the final status.
-pub fn get(cl: Client, url: String, mut into: Bytes, deadline_ns: u64) -> Result[u16, http_client.FetchError] waits {
+pub fn get(cl: Client, url: String, mut into: Bytes, deadline_ns: u64) -> Result[u16,
+    http_client.FetchError] waits {
     let first = parse_url(string.from(url))?
     let headers: List[http_client.Header] = list.new()
     let body: List[http_client.Segment] = list.new()

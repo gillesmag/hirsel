@@ -82,7 +82,8 @@ fn identity(r: Random) -> (quic.handshake.Identity, Bytes) {
     let key = result.unwrap(secret.p256_key(r, "sign(p256)", mut point))
     let start = option.unwrap(std.time.from_unix(1704067200, 0))
     let end = option.unwrap(std.time.from_unix(2524608000, 0))
-    let der = result.unwrap(std.x509_build.self_signed_p256(key, r, point, 1, "localhost", start, end))
+    let der = result.unwrap(std.x509_build.self_signed_p256(key, r, point, 1, "localhost", start,
+        end))
     let mut chain: List[Bytes] = list.with_capacity(1)
     list.push(mut chain, clone(der))
     (Identity(chain: take chain, key: take key, alg: P256), take der)
@@ -99,13 +100,19 @@ fn pins(text: String) -> List[quic.handshake.Pin] {
     take out
 }
 
-fn transport(take client_pins: Option[List[quic.handshake.Pin]], transfer: bool) -> quic.TransportConfig {
+fn transport(take client_pins: Option[List[quic.handshake.Pin]], transfer: bool) ->
+    quic.TransportConfig {
     let mut alpn: List[String] = list.with_capacity(1)
     list.push(mut alpn, ALPN)
     if transfer {
-        return quic.TransportConfig(max_idle_ms: IDLE_MS, initial_max_data: WINDOW, initial_max_stream_data: STREAM_WINDOW, max_streams_bidi: 1, max_streams_uni: 0, max_datagram_frame: 0, send_bytes: SEND_BYTES, max_gaps: 32, cc: Cubic, alpn: take alpn, client_pins: take client_pins)
+        return quic.TransportConfig(max_idle_ms: IDLE_MS, initial_max_data: WINDOW,
+            initial_max_stream_data: STREAM_WINDOW, max_streams_bidi: 1, max_streams_uni: 0,
+            max_datagram_frame: 0, send_bytes: SEND_BYTES, max_gaps: 32, cc: Cubic, alpn: take alpn,
+            client_pins: take client_pins)
     }
-    quic.TransportConfig(max_idle_ms: IDLE_MS, initial_max_data: 0, initial_max_stream_data: 0, max_streams_bidi: 0, max_streams_uni: 0, max_datagram_frame: 0, send_bytes: 16384, max_gaps: 32, cc: Cubic, alpn: take alpn, client_pins: take client_pins)
+    quic.TransportConfig(max_idle_ms: IDLE_MS, initial_max_data: 0, initial_max_stream_data: 0,
+        max_streams_bidi: 0, max_streams_uni: 0, max_datagram_frame: 0, send_bytes: 16384,
+        max_gaps: 32, cc: Cubic, alpn: take alpn, client_pins: take client_pins)
 }
 
 /// Byte i of a transfer: (31 i + 7) mod 256. interop.py and the quinn peer compute it too.
@@ -132,7 +139,8 @@ type Transfer {
 }
 
 /// Read what has arrived, then queue what fits. True once the client has read the echo.
-fn step_transfer(mut e: quic.Endpoint, mut t: Transfer, client: bool, mut buf: Bytes, out: Stdout) -> bool waits {
+fn step_transfer(mut e: quic.Endpoint, mut t: Transfer, client: bool, mut buf: Bytes,
+    out: Stdout) -> bool waits {
     let (Some(c), Some(s)) = (t.conn, t.stream) else {
         return false
     }
@@ -164,7 +172,8 @@ fn step_transfer(mut e: quic.Endpoint, mut t: Transfer, client: bool, mut buf: B
     while t.sending && !t.done {
         let end = order.min(t.size, t.sent + 65536)
         let want = end - t.sent
-        let n = result.unwrap(quic.write(mut e, c, s, list.slice(t.data, t.sent, end), end == t.size))
+        let n = result.unwrap(quic.write(mut e, c, s, list.slice(t.data, t.sent, end), end ==
+            t.size))
         t.sent += n
         if n == want && end == t.size {
             t.done = true
@@ -185,7 +194,9 @@ fn endpoint_config(r: Random, retry: bool) -> quic.EndpointConfig {
         Always
     } else {
         Never
-    }, reset_key: result.unwrap(secret.seal(take reset, "mac")), token_key: result.unwrap(secret.seal(take token, "kdf")), limits: quic.EndpointLimits(connections: 4, unvalidated: 4, datagram_bytes: 0))
+    }, reset_key: result.unwrap(secret.seal(take reset, "mac")), token_key: result.unwrap(
+        secret.seal(take token, "kdf")), limits: quic.EndpointLimits(connections: 4, unvalidated: 4,
+        datagram_bytes: 0))
 }
 
 fn refusal_name(r: quic.Refusal) -> String {
@@ -267,7 +278,8 @@ fn flush(mut e: quic.Endpoint, mut socket: UdpSocket, clock: Clock) -> Option[u6
 
 pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) -> Result[(), Exit] waits {
     let client = argument(a, 0) == "client"
-    let (take opened_socket, local) = result.unwrap(host.udp_bind(n, Addr(ip: V4(LOOPBACK), port: 0), UdpOptions(slots: 16, slot_bytes: 2048)))
+    let (take opened_socket, local) = result.unwrap(host.udp_bind(n, Addr(ip: V4(LOOPBACK),
+        port: 0), UdpOptions(slots: 16, slot_bytes: 2048)))
     let mut socket = take opened_socket
     let mut port_bytes: Bytes = list.with_capacity(2)
     list.put_word_be(mut port_bytes, local.port)
@@ -288,11 +300,13 @@ pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) -> Result[(),
         20 * SECOND
     }
     let deadline = host.mono_ns(clock) + limit
-    let mut tr = Transfer(size: size, data: pattern(size), conn: None, stream: None, hash: std.sha256.start(), count: 0, received: false, sending: client, sent: 0, done: false)
+    let mut tr = Transfer(size: size, data: pattern(size), conn: None, stream: None,
+        hash: std.sha256.start(), count: 0, received: false, sending: client, sent: 0, done: false)
     let mut e = if client {
         let port: u16 = result.unwrap(int.parse(argument(a, 1)))
         let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, false), None))
-        let c = result.unwrap(quic.connect(mut e, host.mono_ns(clock), Addr(ip: V4(LOOPBACK), port), "localhost", pins(argument(a, 2)), None, transport(None, transfer)))
+        let c = result.unwrap(quic.connect(mut e, host.mono_ns(clock), Addr(ip: V4(LOOPBACK), port),
+            "localhost", pins(argument(a, 2)), None, transport(None, transfer)))
         if transfer {
             tr.conn = Some(c)
         }
@@ -310,7 +324,8 @@ pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) -> Result[(),
             Some(v) => string.from(v) == "retry",
             None => false,
         }
-        result.unwrap(quic.endpoint(r, endpoint_config(r, retry), Some((take id, transport(take client_pins, transfer)))))
+        result.unwrap(quic.endpoint(r, endpoint_config(r, retry), Some((take id, transport(
+            take client_pins, transfer)))))
     }
     let mut data: Bytes = list.with_capacity(16 * 2048)
     let mut packets: List[UdpPacket] = list.with_capacity(16)

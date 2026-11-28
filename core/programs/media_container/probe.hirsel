@@ -9,7 +9,8 @@ pub type Limits {
 }
 
 // A range reader is suitable for either pread or an immutable HTTP object.
-pub fn video_probe(file_size: u64, limits: Limits, read: scoped fn(u64, u64) -> Result[Bytes, Error] waits) -> Result[Format, Error] waits {
+pub fn video_probe(file_size: u64, limits: Limits, read: scoped fn(u64, u64) -> Result[Bytes,
+    Error] waits) -> Result[Format, Error] waits {
     if file_size < 4 {
         return Error(ShortRead)
     }
@@ -18,9 +19,11 @@ pub fn video_probe(file_size: u64, limits: Limits, read: scoped fn(u64, u64) -> 
         return Error(ShortRead)
     }
     if prefix == b"\x1a\x45\xdf\xa3" {
-        let webm_limits = webm.ProbeLimits(metadata_bytes: limits.metadata_bytes, top_elements: limits.top_elements, tracks: limits.tracks)
+        let webm_limits = webm.ProbeLimits(metadata_bytes: limits.metadata_bytes,
+            top_elements: limits.top_elements, tracks: limits.tracks)
         let mut read_error: Option[Error] = None
-        let answer = webm.video_probe(file_size, webm_limits, scoped fn(at: u64, n: u64) -> Result[Bytes, webm.ProbeError] waits {
+        let answer = webm.video_probe(file_size, webm_limits, scoped fn(at: u64, n: u64) -> Result[
+            Bytes, webm.ProbeError] waits {
             match read(at, n) {
                 Ok(take raw) => Ok(take raw),
                 Error(e) => {
@@ -37,9 +40,11 @@ pub fn video_probe(file_size: u64, limits: Limits, read: scoped fn(u64, u64) -> 
             Error(e) => Error(Webm(e)),
         }
     }
-    let mp4_limits = mp4.VodLimits(metadata_bytes: limits.metadata_bytes, top_boxes: limits.top_elements, tracks: limits.tracks)
+    let mp4_limits = mp4.VodLimits(metadata_bytes: limits.metadata_bytes,
+        top_boxes: limits.top_elements, tracks: limits.tracks)
     let mut read_error: Option[Error] = None
-    let answer = mp4.video_probe(file_size, mp4_limits, scoped fn(at: u64, n: u64) -> Result[Bytes, mp4.VodError] waits {
+    let answer = mp4.video_probe(file_size, mp4_limits, scoped fn(at: u64, n: u64) -> Result[Bytes,
+        mp4.VodError] waits {
         match read(at, n) {
             Ok(take raw) => Ok(take raw),
             Error(e) => {

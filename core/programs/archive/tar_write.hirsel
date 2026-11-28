@@ -3,7 +3,8 @@ const OCTAL_7: u64 = 0x1fffff
 const OCTAL_11: u64 = 0x1ffffffff
 
 pub fn file(take name: Bytes, size: u64, mtime: Time) -> Member {
-    Member(name: take name, kind: Regular, size: size, link_name: list.new(), mode: 420, uid: 0, gid: 0, uname: list.new(), gname: list.new(), mtime: mtime)
+    Member(name: take name, kind: Regular, size: size, link_name: list.new(), mode: 420, uid: 0,
+        gid: 0, uname: list.new(), gname: list.new(), mtime: mtime)
 }
 
 fn put_octal(mut block: Bytes, at: u64, width: u64, value: u64) {
@@ -15,7 +16,8 @@ fn put_octal(mut block: Bytes, at: u64, width: u64, value: u64) {
     }
 }
 
-fn make_header(name: Bytes, prefix: Bytes, marker: u8, size: u64, link_name: Bytes, m: Member, seconds: u64) -> Bytes {
+fn make_header(name: Bytes, prefix: Bytes, marker: u8, size: u64, link_name: Bytes, m: Member,
+    seconds: u64) -> Bytes {
     let mut block: Bytes = list.with_capacity(512)
     list.fill(mut block, 512, 0)
     list.copy_from_slice(mut block, 0, name)
@@ -139,7 +141,8 @@ fn validate_member(m: Member, caps: limits.Limits) -> Result[(), limits.Error] {
     Ok(())
 }
 
-fn emit_zeros(mut written: u64, mut budget: limits.Budget, cap: u64, n: u64, sink: scoped fn(Bytes) -> Result[(), limits.Error] waits) -> Result[(), limits.Error] waits {
+fn emit_zeros(mut written: u64, mut budget: limits.Budget, cap: u64, n: u64, sink: scoped fn(
+    Bytes) -> Result[(), limits.Error] waits) -> Result[(), limits.Error] waits {
     if n == 0 {
         return Ok(())
     }
@@ -148,12 +151,14 @@ fn emit_zeros(mut written: u64, mut budget: limits.Budget, cap: u64, n: u64, sin
     limits.emit(mut written, mut budget, cap, data, sink)
 }
 
-fn write_headers(m: Member, caps: limits.Limits, mut written: u64, mut budget: limits.Budget, sink: scoped fn(Bytes) -> Result[(), limits.Error] waits) -> Result[(), limits.Error] waits {
+fn write_headers(m: Member, caps: limits.Limits, mut written: u64, mut budget: limits.Budget,
+    sink: scoped fn(Bytes) -> Result[(), limits.Error] waits) -> Result[(), limits.Error] waits {
     let mut pax: Bytes = list.new()
     let split = ustar_split(m.name)
     let (prefix, name): (Bytes, Bytes) = match split {
         Some(0) => (b"", clone(m.name)),
-        Some(at) => (clone(list.slice(m.name, 0, at)), clone(list.slice(m.name, at + 1, list.len(m.name)))),
+        Some(at) => (clone(list.slice(m.name, 0, at)), clone(list.slice(m.name, at + 1, list.len(
+            m.name)))),
         None() => {
             pax_record(mut pax, b"path", m.name)
             (b"", b"PaxMember")
@@ -171,7 +176,8 @@ fn write_headers(m: Member, caps: limits.Limits, mut written: u64, mut budget: l
     } else {
         m.size
     }
-    let seconds: u64 = if m.mtime.seconds < 0 || m.mtime.seconds > 0x1ffffffff || m.mtime.nanos != 0 {
+    let seconds: u64 = if m.mtime.seconds < 0 || m.mtime.seconds > 0x1ffffffff || m.mtime.nanos !=
+        0 {
         pax_record(mut pax, b"mtime", time_bytes(m.mtime))
         0
     } else {
@@ -183,7 +189,8 @@ fn write_headers(m: Member, caps: limits.Limits, mut written: u64, mut budget: l
             return Error(EntryLimit)
         }
         let metadata = file(b"PaxHeader", pax_len, Time(seconds: 0, nanos: 0))
-        limits.emit(mut written, mut budget, caps.input_bytes, make_header(metadata.name, b"", 120, pax_len, b"", metadata, 0), sink)?
+        limits.emit(mut written, mut budget, caps.input_bytes, make_header(metadata.name, b"", 120,
+            pax_len, b"", metadata, 0), sink)?
         limits.emit(mut written, mut budget, caps.input_bytes, pax, sink)?
         emit_zeros(mut written, mut budget, caps.input_bytes, padding(pax_len), sink)?
     }
@@ -192,10 +199,13 @@ fn write_headers(m: Member, caps: limits.Limits, mut written: u64, mut budget: l
         Folder => 53,
         SymbolicLink => 50,
     }
-    limits.emit(mut written, mut budget, caps.input_bytes, make_header(name, prefix, marker, size, link_name, m, seconds), sink)
+    limits.emit(mut written, mut budget, caps.input_bytes, make_header(name, prefix, marker, size,
+        link_name, m, seconds), sink)
 }
 
-fn write_members(members: List[Member], caps: limits.Limits, mut budget: limits.Budget, source: scoped fn(u64, u64, u64) -> Result[Bytes, limits.Error] waits, sink: scoped fn(Bytes) -> Result[(), limits.Error] waits) -> Result[u64, limits.Error] waits {
+fn write_members(members: List[Member], caps: limits.Limits, mut budget: limits.Budget,
+    source: scoped fn(u64, u64, u64) -> Result[Bytes, limits.Error] waits, sink: scoped fn(Bytes) ->
+    Result[(), limits.Error] waits) -> Result[u64, limits.Error] waits {
     if list.len(members) > caps.entries {
         return Error(CountLimit)
     }
@@ -235,7 +245,9 @@ fn write_members(members: List[Member], caps: limits.Limits, mut budget: limits.
 
 /// Emit members in lexical name order, with caller-supplied time and ownership.
 /// Source receives the original member index and the requested body range.
-pub fn write(members: List[Member], caps: limits.Limits, source: scoped fn(u64, u64, u64) -> Result[Bytes, limits.Error] waits, sink: scoped fn(Bytes) -> Result[(), limits.Error] waits) -> Result[u64, limits.Error] waits {
+pub fn write(members: List[Member], caps: limits.Limits, source: scoped fn(u64, u64, u64) -> Result[
+    Bytes, limits.Error] waits, sink: scoped fn(Bytes) -> Result[(), limits.Error] waits) -> Result[
+    u64, limits.Error] waits {
     let mut budget = limits.new_budget(caps, 0, 0)?
     write_members(members, caps, mut budget, source, sink)
 }

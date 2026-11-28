@@ -51,7 +51,8 @@ fn address_change() {
     let mut at_client: List[quic.Event] = list.new()
     let id = result.unwrap(quic.open(mut client, c, true))
     // The client's bytes open the stream at the server; the server's grow its window.
-    let mut t = carry(mut client, mut server, c, s, id, true, 1, 2 * MS, mut at_server, mut at_client) + MS
+    let mut t = carry(mut client, mut server, c, s, id, true, 1, 2 * MS, mut at_server,
+        mut at_client) + MS
     t = carry(mut client, mut server, c, s, id, false, 2, t, mut at_server, mut at_client) + MS
     let (_, _, _, window, rtt) = server_path(server, s)
     if window <= FRESH_WINDOW || rtt >= FRESH_RTT {
@@ -194,7 +195,8 @@ fn sim_flush(mut e: quic.Endpoint, mut socket: UdpSocket, now: u64) -> u64 waits
 }
 
 /// Wait for datagrams until `wake` and hand them to `e`.
-fn sim_receive(mut e: quic.Endpoint, mut socket: UdpSocket, clock: Clock, now: u64, wake: u64, mut events: List[quic.Event]) waits {
+fn sim_receive(mut e: quic.Endpoint, mut socket: UdpSocket, clock: Clock, now: u64, wake: u64,
+    mut events: List[quic.Event]) waits {
     let mut data: Bytes = list.with_capacity(64 * 1536)
     let mut packets: List[UdpPacket] = list.with_capacity(64)
     match host.udp_recv(mut socket, mut data, mut packets, At(clock, order.max(wake, now + 1))) {
@@ -219,7 +221,8 @@ fn rebind_client(take plan: MovingEnd) -> RebindClient waits {
     let mut spare = take other
     let mut on_spare = false
     let mut e = result.unwrap(quic.endpoint(provide.random(39), endpoint_config(), None))
-    let _ = result.unwrap(quic.connect(mut e, 0, SIM_SERVER, "server", cert_pin(old_digest()), None, rebind_transport()))
+    let _ = result.unwrap(quic.connect(mut e, 0, SIM_SERVER, "server", cert_pin(old_digest()), None,
+        rebind_transport()))
     let data = pattern(REBIND_BYTES, 11)
     let mut stream: Option[(quic.ConnectionHandle, quic.StreamId)] = None
     let mut written = 0u64
@@ -235,7 +238,8 @@ fn rebind_client(take plan: MovingEnd) -> RebindClient waits {
         quic.timeout(mut e, now, mut events)
         if let Some((c, id)) = stream {
             if written < REBIND_BYTES {
-                written += result.unwrap(quic.write(mut e, c, id, list.slice(data, written, REBIND_BYTES), false))
+                written += result.unwrap(quic.write(mut e, c, id, list.slice(data, written,
+                    REBIND_BYTES), false))
             } else if !fin_sent {
                 let _ = result.unwrap(quic.write(mut e, c, id, b"", true))
                 fin_sent = true
@@ -274,7 +278,8 @@ fn rebind_client(take plan: MovingEnd) -> RebindClient waits {
 fn rebind_server(take plan: RebindEnd) -> RebindServer waits {
     let RebindEnd(clock, socket: take given) = take plan
     let mut socket = take given
-    let mut e = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((p256_identity(false), rebind_transport()))))
+    let mut e = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((
+        p256_identity(false), rebind_transport()))))
     let mut conn: Option[quic.ConnectionHandle] = None
     let mut stream: Option[quic.StreamId] = None
     let mut pending: Bytes = list.new()
@@ -312,7 +317,8 @@ fn rebind_server(take plan: RebindEnd) -> RebindServer waits {
         let wake = sim_flush(mut e, mut socket, now)
         if let (Some(c), Some((peer, validated, packets, _, _))) = (conn, before) {
             if let Some((_, _, packets_after, window, rtt)) = quic.path_state(e, c) {
-                list.push(mut trace.samples, PathSample(peer: peer, validated: validated, packets: packets, packets_after: packets_after, window: window, rtt: rtt))
+                list.push(mut trace.samples, PathSample(peer: peer, validated: validated,
+                    packets: packets, packets_after: packets_after, window: window, rtt: rtt))
             }
         }
         sim_receive(mut e, mut socket, clock, now, wake, mut events)
@@ -355,18 +361,22 @@ fn port_rebind(tasks: Tasks) waits {
     config.rebind = 500000
     let (vnet, take port) = provide.net(bytes 1048576)
     let (take world, clock) = std.sim.world.new(1, 0, 0)
-    let sim = std.sim.udp.Server(config, plan: std.sim.world.plan_from(script, 0), world: take world, clock, tasks, port: take port, captures: list.new())
+    let sim = std.sim.udp.Server(config, plan: std.sim.world.plan_from(script, 0),
+        world: take world, clock, tasks, port: take port, captures: list.new())
     let served = task.spawn(tasks, bytes 8388608, take sim, std.sim.udp.serve)
     let client_socket = result.unwrap(host.udp_open(vnet, false, SIM_SOCKET))
     let (take spare_socket, _) = result.unwrap(host.udp_bind(vnet, MOVED_SIM, SIM_SOCKET))
     let (take server_socket, _) = result.unwrap(host.udp_bind(vnet, SIM_SERVER, SIM_SOCKET))
-    let client_task = task.spawn(tasks, bytes 16777216, MovingEnd(clock, socket: take client_socket, spare: take spare_socket), rebind_client)
-    let server_task = task.spawn(tasks, bytes 16777216, RebindEnd(clock, socket: take server_socket), rebind_server)
+    let client_task = task.spawn(tasks, bytes 16777216, MovingEnd(clock, socket: take client_socket,
+        spare: take spare_socket), rebind_client)
+    let server_task = task.spawn(tasks, bytes 16777216, RebindEnd(clock,
+        socket: take server_socket), rebind_server)
     let c = result.unwrap(task.join(take client_task))
     let s = result.unwrap(task.join(take server_task))
     result.unwrap(task.join(take served))
     if !c.done || c.echoed != c.sent {
-        fail("the echo across a port rebind and an address change did not complete with the same hash")
+        fail(
+            "the echo across a port rebind and an address change did not complete with the same hash")
     }
     if list.len(s.samples) == 0 {
         fail("the server never sampled its path")
@@ -418,7 +428,8 @@ fn port_rebind(tasks: Tasks) waits {
         fail("the server never moved to the client's new IP")
     }
     let last = s.samples[list.len(s.samples) - 1]
-    if rebound.ip != first.ip || last.peer != MOVED_SIM || !ip_validated || last.packets_after <= ip_packets {
+    if rebound.ip != first.ip || last.peer != MOVED_SIM || !ip_validated || last.packets_after <=
+        ip_packets {
         fail("the address change was not one the server validated and sent on")
     }
     if old_window <= 2 * FRESH_WINDOW || window > FRESH_WINDOW + 2 * 1200 {

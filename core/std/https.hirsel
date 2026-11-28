@@ -74,12 +74,14 @@ fn chosen(s: Server, name: String) -> u64 {
 
 /// Runs a TLS 1.3 server handshake on an accepted socket (TLS-9), offering
 /// HTTP/1.1, with the identity chosen by the client's server name.
-pub fn handshake(take socket: Socket, s: Server, until: Until) -> Result[(ReadHalf, WriteHalf), NetError] waits {
+pub fn handshake(take socket: Socket, s: Server, until: Until) -> Result[(ReadHalf, WriteHalf),
+    NetError] waits {
     let hello = tls.hello(take socket, until)?
     let index = chosen(s, tls.server_name(hello))
     let mut alpn: List[String] = list.new()
     list.push(mut alpn, string.from("http/1.1"))
-    let (take input, take output, _) = tls.accept(take hello, s.certificates[index].chain, s.keys[index], alpn, until)?
+    let (take input, take output, _) = tls.accept(take hello, s.certificates[index].chain,
+        s.keys[index], alpn, until)?
     Ok((take input, take output))
 }
 
@@ -95,13 +97,15 @@ pub opaque type RunCa {
 
 /// Mints a P-256 CA key and its self-signed certificate, valid from
 /// not_before to not_after; each certificate it issues has the same validity.
-pub fn run_ca(r: Random, common_name: String, not_before: time.Timestamp, not_after: time.Timestamp) -> Result[RunCa, x509_build.BuildError] {
+pub fn run_ca(r: Random, common_name: String, not_before: time.Timestamp,
+    not_after: time.Timestamp) -> Result[RunCa, x509_build.BuildError] {
     let mut public: Bytes = list.with_capacity(65)
     let key = match secret.p256_key(r, "sign(p256)", mut public) {
         Ok(take k) => take k,
         Error(e) => return Error(Sign(e)),
     }
-    let issuer = x509_build.Issuer(key: take key, public: take public, common_name: string.from(common_name))
+    let issuer = x509_build.Issuer(key: take key, public: take public, common_name: string.from(
+        common_name))
     let der = x509_build.ca_p256(issuer, r, 1, not_before, not_after)?
     Ok(RunCa(issuer: take issuer, der: take der, serial: 1, not_before, not_after))
 }
@@ -131,7 +135,8 @@ pub fn roots(ca: RunCa) -> Bytes {
 /// Issues a server identity for names: a fresh P-256 key whose policy is
 /// tls_serve alone, and a chain holding the leaf the CA signed. The
 /// identity's names are the DNS names among names.
-pub fn issue(mut ca: RunCa, r: Random, common_name: String, names: List[x509_build.San]) -> Result[Identity, x509_build.BuildError] {
+pub fn issue(mut ca: RunCa, r: Random, common_name: String, names: List[x509_build.San]) -> Result[
+    Identity, x509_build.BuildError] {
     let mut public: Bytes = list.with_capacity(65)
     let signing = match secret.p256_key(r, "sign(p256) tls_serve", mut public) {
         Ok(take k) => take k,
@@ -144,7 +149,8 @@ pub fn issue(mut ca: RunCa, r: Random, common_name: String, names: List[x509_bui
     }
     let _ = take signing
     ca.serial += 1
-    let leaf = x509_build.leaf_p256(ca.issuer, r, public, ca.serial, common_name, names, ca.not_before, ca.not_after)?
+    let leaf = x509_build.leaf_p256(ca.issuer, r, public, ca.serial, common_name, names,
+        ca.not_before, ca.not_after)?
     let mut chain: List[Bytes] = list.with_capacity(1)
     list.push(mut chain, take leaf)
     let mut dns: List[String] = list.new()

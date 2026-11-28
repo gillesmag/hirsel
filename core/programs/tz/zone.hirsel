@@ -1,6 +1,9 @@
-pub type Error = Invalid(u64) | UnsupportedVersion(u8) | MissingRules | Limit | Allocation(Capacity) | Unspecified | Range | MultipleMatches | MissingZone | InvalidName | Io(IoError) | DatabaseData(std.flate.Error)
+pub type Error = Invalid(u64) | UnsupportedVersion(u8) | MissingRules | Limit | Allocation(Capacity)
+    | Unspecified | Range | MultipleMatches | MissingZone | InvalidName | Io(IoError)
+    | DatabaseData(std.flate.Error)
 
-pub type Resolution: key = Unique(std.time.Timestamp) | Ambiguous(early: std.time.Timestamp, late: std.time.Timestamp) | Gap
+pub type Resolution: key = Unique(std.time.Timestamp) | Ambiguous(early: std.time.Timestamp,
+    late: std.time.Timestamp) | Gap
 
 type LocalType: key {
     offset: i32,
@@ -80,7 +83,8 @@ pub fn to_local(z: Zone, utc: std.time.Timestamp) -> Result[std.time.Civil, Erro
     let Some(date) = std.time.from_days((wall - clock) / DAY_SECONDS) else {
         return Error(Range)
     }
-    let Some(civil) = std.time.at(date, int.narrow(clock / 3600), int.narrow(clock / 60 % 60), int.narrow(clock % 60), std.time.subsec_nanos(utc)) else {
+    let Some(civil) = std.time.at(date, int.narrow(clock / 3600), int.narrow(clock / 60 % 60),
+        int.narrow(clock % 60), std.time.subsec_nanos(utc)) else {
         return Error(Range)
     }
     Ok(civil)
@@ -140,7 +144,8 @@ pub fn from_local(z: Zone, civil: std.time.Civil) -> Result[Resolution, Error] {
     let hour: i64 = int.widen(std.time.hour(civil))
     let minute: i64 = int.widen(std.time.minute(civil))
     let second: i64 = int.widen(std.time.second(civil))
-    let wall = std.time.days(std.time.date_of(civil)) * DAY_SECONDS + hour * 3600 + minute * 60 + second
+    let wall = std.time.days(std.time.date_of(civil)) * DAY_SECONDS + hour * 3600 + minute * 60 +
+        second
     let mut found = Matches(early: None, late: None, unknown: false)
     for entry in z.types {
         candidate(z, mut found, wall, entry.offset)?

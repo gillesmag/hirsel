@@ -1,4 +1,6 @@
-pub fn tiered_page_rank(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[format.TieredFrame]], edge: std.page.Slot, expected: Option[u8], sought: Bytes) -> Result[u64, types.Failure] {
+pub fn tiered_page_rank(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
+    format.TieredFrame]], edge: std.page.Slot, expected: Option[u8], sought: Bytes) -> Result[u64,
+    types.Failure] {
     let page = tiered_point_page(attempt, visible, edge, expected)?
     let image = std.page.image_of(page)
     let Some(selected) = std.page.descend(image, sought) else {
@@ -24,7 +26,8 @@ pub fn tiered_page_rank(attempt: core.Cell[TieredTouchSet], visible: Map[TieredC
     Ok(total)
 }
 
-pub fn tiered_count_overlay(overlay: Option[View[Arc[pages.ReplayOverlay]]], low: Bytes, high: Bytes, base_count: u64) -> Result[u64, types.Failure] {
+pub fn tiered_count_overlay(overlay: Option[View[Arc[pages.ReplayOverlay]]], low: Bytes,
+    high: Bytes, base_count: u64) -> Result[u64, types.Failure] {
     if let Some(edits) = overlay {
         return replay_overlay_count(edits, low, high, base_count)
     }

@@ -109,5 +109,6 @@ pub fn parse(packet: Bytes) -> Result[Packet, Error] {
             return Error(InvalidFraming)
         }
     }
-    Ok(Packet(config: config, mode: mode, stereo: (toc & 4) != 0, samples_per_frame: samples, frames: frames, variable_rate: variable, payload_start: at, payload_end: end))
+    Ok(Packet(config: config, mode: mode, stereo: (toc & 4) != 0, samples_per_frame: samples,
+        frames: frames, variable_rate: variable, payload_start: at, payload_end: end))
 }

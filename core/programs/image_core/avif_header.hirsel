@@ -77,7 +77,8 @@ fn probe_avif_boxes(input: Bytes, limits: Limits) -> Result[ImageInfo, Error] {
     avif_meta(input, meta.start + 4, meta.end, media, limits)
 }
 
-fn avif_meta(input: Bytes, start: u64, end: u64, has_mdat: bool, limits: Limits) -> Result[ImageInfo, Error] {
+fn avif_meta(input: Bytes, start: u64, end: u64, has_mdat: bool, limits: Limits) -> Result[
+    ImageInfo, Error] {
     let mut media = has_mdat
     let mut at = start
     let mut primary = 0u32
@@ -114,7 +115,8 @@ fn avif_meta(input: Bytes, start: u64, end: u64, has_mdat: bool, limits: Limits)
     avif_properties(input, primary, iprp, limits)
 }
 
-fn avif_properties(input: Bytes, primary: u32, iprp: BoxRange, limits: Limits) -> Result[ImageInfo, Error] {
+fn avif_properties(input: Bytes, primary: u32, iprp: BoxRange, limits: Limits) -> Result[ImageInfo,
+    Error] {
     let mut box_at = iprp.start
     let mut props = empty_range()
     let mut associations = empty_range()
@@ -204,7 +206,8 @@ fn avif_properties(input: Bytes, primary: u32, iprp: BoxRange, limits: Limits) -
                     location = offsets[index]
                 } else {
                     for _ in 1u64 .. index {
-                        location = media_container.mp4.box_next(avif_box(input, location, props.end)?)
+                        location = media_container.mp4.box_next(avif_box(input, location,
+                            props.end)?)
                     }
                 }
                 let box = avif_box(input, location, props.end)?
@@ -264,7 +267,8 @@ fn avif_ispe(input: Bytes, start: u64, end: u64) -> Result[(u32, u32), Error] {
     Ok((w, h))
 }
 
-fn avif_property(input: Bytes, kind: u32, start: u64, end: u64, essential: bool, mut header: ImageInfo) -> Result[(), Error] {
+fn avif_property(input: Bytes, kind: u32, start: u64, end: u64, essential: bool,
+    mut header: ImageInfo) -> Result[(), Error] {
     let n = end - start
     if kind == 0x69737065 {
         if header.width != 0 {
@@ -279,7 +283,8 @@ fn avif_property(input: Bytes, kind: u32, start: u64, end: u64, essential: bool,
         }
         let channels: u64 = int.widen(input[start + 4])
         let depth = input[start + 5]
-        if n != channels + 5 || (channels != 1 && channels != 3) || (depth != 8 && depth != 10 && depth != 12) {
+        if n != channels + 5 || (channels != 1 && channels != 3) || (depth != 8 && depth != 10 &&
+            depth != 12) {
             return Error(Malformed)
         }
         for i in 1u64 .. channels {
@@ -326,5 +331,6 @@ fn avif_alpha_urn(input: Bytes, at: u64) -> bool {
     let word24: u64 = list.word_be(input, at + 24)
     let word32: u64 = list.word_be(input, at + 32)
     let word40: u32 = list.word_be(input, at + 40)
-    word0 == 0x75726e3a6d706567 && word8 == 0x3a6d706567423a63 && word16 == 0x6963703a73797374 && word24 == 0x656d733a61757869 && word32 == 0x6c696172793a616c && word40 == 0x70686100
+    word0 == 0x75726e3a6d706567 && word8 == 0x3a6d706567423a63 && word16 == 0x6963703a73797374 &&
+        word24 == 0x656d733a61757869 && word32 == 0x6c696172793a616c && word40 == 0x70686100
 }

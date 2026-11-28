@@ -190,7 +190,8 @@ fn canonical_headers(mut out: String, fields: Map[String, String], signed: Strin
     while at < list.len(octets) {
         let stop = or_else(list.find_byte(octets, at, list.len(octets), b';'), list.len(octets))
         let name = piece(octets, at, stop)
-        if order.compare(last, name) != Less || (stop + 1 == list.len(octets) && octets[stop] == b';') {
+        if order.compare(last, name) != Less || (stop + 1 == list.len(octets) && octets[stop] ==
+            b';') {
             return false
         }
         let Some(value) = map.get(fields, name) else {
@@ -221,7 +222,8 @@ fn canonical_headers(mut out: String, fields: Map[String, String], signed: Strin
     has_host && has_date
 }
 
-pub fn authenticated(credential_scope: String, signing_key: Secret, req: WireRequest, raw_target: String, body: Bytes) -> bool {
+pub fn authenticated(credential_scope: String, signing_key: Secret, req: WireRequest,
+    raw_target: String, body: Bytes) -> bool {
     let fields = view req.fields
     let Some(auth) = map.get(fields, "authorization") else {
         return false
@@ -246,7 +248,8 @@ pub fn authenticated(credential_scope: String, signing_key: Secret, req: WireReq
     let Some((_, scope)) = string.split_once(credential_scope, "/") else {
         return false
     }
-    if string.byte_len(date) != 16 || string.byte_len(scope) < 8 || string.slice(date, 0, 8) != string.slice(scope, 0, 8) {
+    if string.byte_len(date) != 16 || string.byte_len(scope) < 8 || string.slice(date, 0, 8) !=
+        string.slice(scope, 0, 8) {
         return false
     }
     if payload_digest != "UNSIGNED-PAYLOAD" && payload_digest != hex(sha256.hash(body)) {

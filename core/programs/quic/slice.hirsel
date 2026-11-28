@@ -88,7 +88,7 @@ fn round8(n: u64) -> u64 {
 
 /// A payload with no header yet.
 pub fn framed_from(take payload: PayloadSlice) -> FramedSlice {
-    FramedSlice(prefix:[0; 64], start: 64, payload: take payload)
+    FramedSlice(prefix: [0; 64], start: 64, payload: take payload)
 }
 
 /// Write `header` in front of the active prefix. False, with nothing changed, when the

@@ -21,7 +21,8 @@ pub fn nal(unit: Bytes) -> Result[Nal, Error] {
         return Error(InvalidNal)
     }
     let kind = (a >> 1) & 63
-    Ok(Nal(kind: kind, layer_id: ((a & 1) << 5) | (b >> 3), temporal_id: temporal_plus_one - 1, irap: kind >= 16 && kind <= 23, idr: kind == 19 || kind == 20))
+    Ok(Nal(kind: kind, layer_id: ((a & 1) << 5) | (b >> 3), temporal_id: temporal_plus_one - 1,
+        irap: kind >= 16 && kind <= 23, idr: kind == 19 || kind == 20))
 }
 
 type Cursor {
@@ -111,7 +112,8 @@ pub type ProfileTierLevel {
     level_id: u8
 }
 
-fn profile_tier_level(unit: Bytes, mut c: Cursor, sub_layers: u64) -> Result[ProfileTierLevel, Error] {
+fn profile_tier_level(unit: Bytes, mut c: Cursor, sub_layers: u64) -> Result[ProfileTierLevel,
+    Error] {
     let space: u8 = int.narrow(bits(unit, mut c, 2)?)
     let tier = bits(unit, mut c, 1)? != 0
     let profile: u8 = int.narrow(bits(unit, mut c, 5)?)
@@ -135,7 +137,8 @@ fn profile_tier_level(unit: Bytes, mut c: Cursor, sub_layers: u64) -> Result[Pro
             let _ = bits(unit, mut c, 8)?
         }
     }
-    Ok(ProfileTierLevel(profile_space: space, tier: tier, profile_id: profile, compatibility: compatibility, constraints: constraints, level_id: level))
+    Ok(ProfileTierLevel(profile_space: space, tier: tier, profile_id: profile,
+        compatibility: compatibility, constraints: constraints, level_id: level))
 }
 
 pub type VideoParameterSet {
@@ -153,10 +156,12 @@ pub fn parse_vps(unit: Bytes) -> Result[VideoParameterSet, Error] {
     let layers: u8 = int.narrow(bits(unit, mut c, 6)? + 1)
     let sub_layers = bits(unit, mut c, 3)?
     let nested = bits(unit, mut c, 1)? != 0
-    if layers > 63 || sub_layers > 6 || (sub_layers == 0 && !nested) || bits(unit, mut c, 16)? != 0xffff {
+    if layers > 63 || sub_layers > 6 || (sub_layers == 0 && !nested) || bits(unit, mut c, 16)? !=
+        0xffff {
         return Error(InvalidRbsp)
     }
-    Ok(VideoParameterSet(id: id, layers: layers, temporal_layers: int.narrow(sub_layers + 1), temporal_id_nested: nested, profile: profile_tier_level(unit, mut c, sub_layers)?))
+    Ok(VideoParameterSet(id: id, layers: layers, temporal_layers: int.narrow(sub_layers + 1),
+        temporal_id_nested: nested, profile: profile_tier_level(unit, mut c, sub_layers)?))
 }
 
 pub type SequenceParameterSet {
@@ -216,7 +221,11 @@ pub fn parse_sps(unit: Bytes) -> Result[SequenceParameterSet, Error] {
     let luma: u8 = int.narrow(ue(unit, mut c, 8)? + 8)
     let chroma_depth: u8 = int.narrow(ue(unit, mut c, 8)? + 8)
     let log2_max_poc_lsb: u8 = int.narrow(ue(unit, mut c, 12)? + 4)
-    Ok(SequenceParameterSet(id: id, video_id: video_id, temporal_layers: int.narrow(sub_layers + 1), temporal_id_nested: nested, profile: profile, chroma_format: int.narrow(chroma), separate_colour_plane: separate, coded_width: int.narrow(width), coded_height: int.narrow(height), width: int.narrow(width - crop_x), height: int.narrow(height - crop_y), luma_depth: luma, log2_max_poc_lsb: log2_max_poc_lsb, chroma_depth: chroma_depth))
+    Ok(SequenceParameterSet(id: id, video_id: video_id, temporal_layers: int.narrow(sub_layers + 1),
+        temporal_id_nested: nested, profile: profile, chroma_format: int.narrow(chroma),
+        separate_colour_plane: separate, coded_width: int.narrow(width), coded_height: int.narrow(
+        height), width: int.narrow(width - crop_x), height: int.narrow(height - crop_y),
+        luma_depth: luma, log2_max_poc_lsb: log2_max_poc_lsb, chroma_depth: chroma_depth))
 }
 
 pub type PictureParameterSet {
@@ -238,5 +247,7 @@ pub fn parse_pps(unit: Bytes) -> Result[PictureParameterSet, Error] {
     let extra: u8 = int.narrow(bits(unit, mut c, 3)?)
     let sign = bits(unit, mut c, 1)? != 0
     let cabac = bits(unit, mut c, 1)? != 0
-    Ok(PictureParameterSet(id: id, sequence_id: sequence_id, dependent_slice_segments: dependent, output_flag_present: output, extra_slice_header_bits: extra, sign_data_hiding: sign, cabac_init_present: cabac))
+    Ok(PictureParameterSet(id: id, sequence_id: sequence_id, dependent_slice_segments: dependent,
+        output_flag_present: output, extra_slice_header_bits: extra, sign_data_hiding: sign,
+        cabac_init_present: cabac))
 }

@@ -36,7 +36,9 @@ pub type PeerLimits {
 
 pub const DTLS_DEFAULT: dtls.Transport = dtls.DEFAULT_TRANSPORT
 
-pub type PeerError = Sdp(sdp.SdpError) | Fenced | Closed | Ice(stun_ice.IceError) | Dtls(dtls.DtlsError) | Srtp(srtp.SrtpError) | Rtp(rtp.header.WriteError) | Capacity(Capacity) | RepairConfig | IngressFailure
+pub type PeerError = Sdp(sdp.SdpError) | Fenced | Closed | Ice(stun_ice.IceError) | Dtls(
+    dtls.DtlsError) | Srtp(srtp.SrtpError) | Rtp(rtp.header.WriteError) | Capacity(Capacity)
+    | RepairConfig | IngressFailure
 
 /// One drop counter per reason. Every dropped datagram raises exactly one.
 pub type Drops: key {
@@ -453,7 +455,9 @@ pub fn clear_outbox(mut out: Outbox) {
 }
 
 fn no_drops() -> Drops {
-    Drops(classified: 0, short_stun: 0, short_dtls: 0, short_rtp: 0, short_rtcp: 0, off_path: 0, stun: 0, early: 0, srtp: 0, malformed: 0, unbound: 0, format: 0, repair: 0, late: 0, nack: 0, capacity: 0, paced: 0, ingress_failure: 0)
+    Drops(classified: 0, short_stun: 0, short_dtls: 0, short_rtp: 0, short_rtcp: 0, off_path: 0,
+        stun: 0, early: 0, srtp: 0, malformed: 0, unbound: 0, format: 0, repair: 0, late: 0,
+        nack: 0, capacity: 0, paced: 0, ingress_failure: 0)
 }
 
 fn ext_kind(e: sdp.Ext) -> Option[rtp.ext.Kind] {
@@ -536,9 +540,11 @@ pub fn session_heap(limits: PeerLimits) -> u64 {
     let tracks: u64 = int.widen(limits.down_tracks)
     let paced: Option[Paced] = None
     let mut sum = seq_of(bytes[Section], int.widen(limits.sections))
-    sum += rtp.twcc.recv_log_heap(window.packets) + rtp.twcc.send_log_heap(window.packets) + seq_of(1, CNAME_BYTES) + rtp.bwe.bwe_heap() + stun_ice.lite_heap(1)
+    sum += rtp.twcc.recv_log_heap(window.packets) + rtp.twcc.send_log_heap(window.packets) + seq_of(
+        1, CNAME_BYTES) + rtp.bwe.bwe_heap() + stun_ice.lite_heap(1)
     sum += rtp.pacer.pacer_heap(limits.pacer_packets, paced)
-    sum += seq_of(bytes[Bytes], n) + n * seq_of(1, SLOT) + seq_of(bytes[u32], n) + seq_of(bytes[Paced], n)
+    sum += seq_of(bytes[Bytes], n) + n * seq_of(1, SLOT) + seq_of(bytes[u32], n) + seq_of(
+        bytes[Paced], n)
     sum += seq_of(1, SLOT + 128) + 2 * seq_of(1, SLOT) + seq_of(1, 2) + seq_of(1, DD_LIMIT)
     sum += seq_of(bytes[u32], ssrcs(limits))
     sum + seq_of(bytes[Track], tracks) + seq_of(bytes[u16], tracks) + tracks * track_heap(window)
@@ -552,7 +558,9 @@ pub fn dtls_heap(limits: PeerLimits) -> u64 {
 /// Whether the DTLS profile fits the SFU's datagram envelope.
 pub fn dtls_transport_fits(transport: dtls.Transport) -> bool {
     let mtu: u64 = int.widen(transport.mtu)
-    mtu >= 256 && mtu <= SLOT && transport.start_rto_ns != 0 && transport.start_rto_ns <= transport.max_rto_ns && transport.handshake_ns != 0 && transport.max_message >= 2048 && transport.max_message <= 0x00ffffff
+    mtu >= 256 && mtu <= SLOT && transport.start_rto_ns != 0 && transport.start_rto_ns <=
+        transport.max_rto_ns && transport.handshake_ns != 0 && transport.max_message >= 2048 &&
+        transport.max_message <= 0x00ffffff
 }
 
 // The SSRCs a session draws while it holds a full set of down-tracks: its control SSRC,
@@ -566,7 +574,8 @@ fn ssrcs(limits: PeerLimits) -> u64 {
 // codec counters and FlexFEC group.
 fn track_heap(window: RepairWindow) -> u64 {
     let record: Option[Record] = None
-    rtp.history.history_heap(window.packets, record) + rtp.rewrite.rewrite_heap(REWRITE_RANGES, REWRITE_FRAMES) + 3 * rtp.counter.counter_heap(window.counters) + rtp.fec.group_heap()
+    rtp.history.history_heap(window.packets, record) + rtp.rewrite.rewrite_heap(REWRITE_RANGES,
+        REWRITE_FRAMES) + 3 * rtp.counter.counter_heap(window.counters) + rtp.fec.group_heap()
 }
 
 fn seq_of(element: u64, capacity: u64) -> u64 {
@@ -575,7 +584,9 @@ fn seq_of(element: u64, capacity: u64) -> u64 {
 
 /// Open the session for one participant on its home unit's socket `base`.
 /// `cert` is the unit's DTLS identity (`dtls.share_identity`), `r` its randomness.
-pub fn open(take local: sdp.LocalEnd, take cert: dtls.Identity, r: Random, base: Addr, limits: PeerLimits, agreed: sdp.Negotiated, participant: Participant) -> Result[PeerSession, PeerError] {
+pub fn open(take local: sdp.LocalEnd, take cert: dtls.Identity, r: Random, base: Addr,
+    limits: PeerLimits, agreed: sdp.Negotiated, participant: Participant) -> Result[PeerSession,
+    PeerError] {
     if !dtls_transport_fits(limits.dtls_transport) {
         return Error(Dtls(Config))
     }
@@ -583,7 +594,8 @@ pub fn open(take local: sdp.LocalEnd, take cert: dtls.Identity, r: Random, base:
         return Error(RepairConfig)
     }
     let sections = build_sections(agreed, limits)?
-    let credentials = stun_ice.credentials(copied(local.ice_ufrag), copied(local.ice_pwd)) ?=> |take e| Ice(e)
+    let credentials = stun_ice.credentials(copied(local.ice_ufrag), copied(
+        local.ice_pwd)) ?=> |take e| Ice(e)
     let mut bases: List[stun_ice.Local] = list.with_capacity(1)
     list.push(mut bases, stun_ice.Local(component: 1, base: base))
     let ice = stun_ice.lite(take credentials, take bases) ?=> |take e| Ice(e)
@@ -591,7 +603,8 @@ pub fn open(take local: sdp.LocalEnd, take cert: dtls.Identity, r: Random, base:
     let send_log = rtp.twcc.send_log(window.packets) ?=> |c| Capacity(c)
     let mut cname: Bytes = list.with_capacity(CNAME_BYTES)
     list.append(mut cname, b"hirsel-sfu")
-    let pacer: rtp.pacer.Pacer[Paced] = rtp.pacer.pacer(limits.pacer_packets, PACE_FACTOR, QUEUE_LIMIT_NS, RTP_HEADER) ?=> |c| Capacity(c)
+    let pacer: rtp.pacer.Pacer[Paced] = rtp.pacer.pacer(limits.pacer_packets, PACE_FACTOR,
+        QUEUE_LIMIT_NS, RTP_HEADER) ?=> |c| Capacity(c)
     let n: u64 = int.widen(limits.pacer_packets)
     let mut slab: List[Bytes] = list.new()
     let mut free: List[u32] = list.new()
@@ -607,7 +620,18 @@ pub fn open(take local: sdp.LocalEnd, take cert: dtls.Identity, r: Random, base:
     }
     let mut slots: List[u16] = list.with_capacity(int.widen(limits.down_tracks))
     list.fill(mut slots, int.widen(limits.down_tracks), NO_TRACK)
-    let mut p = PeerSession(who: participant, limits: limits, repair_window: window, random: r, base: base, agreed: clone(agreed), sections: take sections, ice: take ice, path: None, identity: Some(take cert), dtls: None, srtp: None, closed: false, ingress_failure: None, drops: no_drops(), inbound: list.new(), tracks: list.with_capacity(int.widen(limits.down_tracks)), track_slots: take slots, used: list.with_capacity(ssrcs(limits)), control: 0, cname: take cname, recv_log: take recv_log, send_log: take send_log, bwe: rtp.bwe.bwe(rtp.bwe.Config(start_bps: limits.start_bps, min_bps: 30000, max_bps: 20000000)), rtt: None, numbered: 0, probe_from: 0, probe_first: None, probe_last: 0, next_report: 0, next_feedback: 0, collided: list.new(), pkt: list.new(), word: list.new(), dd: list.new(), red: list.new(), repair: list.new(), ext: rtp.ext.writer(), pacer: take pacer, slab: take slab, free: take free, unpaced: take unpaced, barred: list.new(), offered: None, reoffer_due: false)
+    let mut p = PeerSession(who: participant, limits: limits, repair_window: window, random: r,
+        base: base, agreed: clone(agreed), sections: take sections, ice: take ice, path: None,
+        identity: Some(take cert), dtls: None, srtp: None, closed: false, ingress_failure: None,
+        drops: no_drops(), inbound: list.new(), tracks: list.with_capacity(int.widen(
+        limits.down_tracks)), track_slots: take slots, used: list.with_capacity(ssrcs(limits)),
+        control: 0, cname: take cname, recv_log: take recv_log, send_log: take send_log,
+        bwe: rtp.bwe.bwe(rtp.bwe.Config(start_bps: limits.start_bps, min_bps: 30000,
+        max_bps: 20000000)), rtt: None, numbered: 0, probe_from: 0, probe_first: None,
+        probe_last: 0, next_report: 0, next_feedback: 0, collided: list.new(), pkt: list.new(),
+        word: list.new(), dd: list.new(), red: list.new(), repair: list.new(),
+        ext: rtp.ext.writer(), pacer: take pacer, slab: take slab, free: take free,
+        unpaced: take unpaced, barred: list.new(), offered: None, reoffer_due: false)
     list.try_reserve(mut p.pkt, SLOT + 128) ?=> |c| Capacity(c)
     list.try_reserve(mut p.red, SLOT) ?=> |c| Capacity(c)
     list.try_reserve(mut p.repair, SLOT) ?=> |c| Capacity(c)
@@ -660,7 +684,8 @@ fn draw(mut p: PeerSession) -> u32 {
 fn queue(mut out: Outbox, to: Addr, packet: Bytes, tag: Tag) -> Result[(), PeerError] {
     let at = list.len(out.data)
     if list.capacity(out.data) - at < list.len(packet) {
-        return Error(Capacity(Capacity(requested: list.len(packet), available: list.capacity(out.data) - at)))
+        return Error(Capacity(Capacity(requested: list.len(packet), available: list.capacity(
+            out.data) - at)))
     }
     list.try_reserve(mut out.pkts, 1) ?=> |c| Capacity(c)
     list.try_reserve(mut out.tags, 1) ?=> |c| Capacity(c)
@@ -698,7 +723,8 @@ pub fn connected(p: PeerSession) -> bool {
 pub fn bindings(p: PeerSession) -> List[Binding] {
     let mut out: List[Binding] = list.new()
     for i in p.inbound {
-        list.push(mut out, Binding(ssrc: i.ssrc, section: i.section, encoding: i.encoding, repair: i.repair))
+        list.push(mut out, Binding(ssrc: i.ssrc, section: i.section, encoding: i.encoding,
+            repair: i.repair))
     }
     out
 }
@@ -782,7 +808,8 @@ pub fn target_bps(p: PeerSession) -> u64 {
 }
 
 // ---- Ingress ----
-pub fn receive(mut p: PeerSession, now: u64, from: Addr, mut slot: Bytes, mut out: Outbox) -> Result[Input, PeerError] {
+pub fn receive(mut p: PeerSession, now: u64, from: Addr, mut slot: Bytes, mut out: Outbox) ->
+    Result[Input, PeerError] {
     if p.closed {
         return Error(Closed)
     }
@@ -814,7 +841,8 @@ pub fn receive(mut p: PeerSession, now: u64, from: Addr, mut slot: Bytes, mut ou
     }
 }
 
-fn stun_in(mut p: PeerSession, from: Addr, slot: Bytes, mut out: Outbox) -> Result[Input, PeerError] {
+fn stun_in(mut p: PeerSession, from: Addr, slot: Bytes, mut out: Outbox) -> Result[Input,
+    PeerError] {
     if list.len(slot) < 20 {
         p.drops.short_stun += 1
         return Ok(Nothing)
@@ -850,7 +878,8 @@ fn select(mut p: PeerSession, peer: Addr) -> Result[(), PeerError] {
     let Some(take id) = replace(mut p.identity, None) else {
         return Ok(())
     }
-    let mut e = dtls.server(take id, dtls.config_for(p.limits.dtls_transport), peer, Verified) ?=> |take x| Dtls(x)
+    let mut e = dtls.server(take id, dtls.config_for(p.limits.dtls_transport), peer,
+        Verified) ?=> |take x| Dtls(x)
     let mut digest: Bytes = list.with_capacity(32)
     for b in p.agreed.remote_fingerprint {
         list.push(mut digest, b)

@@ -16,14 +16,17 @@ const SECOND: u64 = 1000000000
 // Each credential's lifetime, from its mint (turn.md U8: the relay's credential_max_s).
 const LIFETIME_S: u32 = 3600
 
-fn admit(tx: store.Tx, unused: (), author: runner.Caller, take argument: u32) -> Result[runner.Answer[runner.Grant], Capacity] {
+fn admit(tx: store.Tx, unused: (), author: runner.Caller, take argument: u32) -> Result[
+    runner.Answer[runner.Grant], Capacity] {
     Ok(runner.Answer(value: Join, covers: runner.covers()))
 }
 
 fn room(mut reg: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
     let state: std.codec.Codec[List[Bytes]] = std.codec.of()
     let message: std.codec.Codec[webrtc_sfu.signal.Signal] = std.codec.of()
-    runner.room(mut reg, code.describe(admit), runner.slots(), state, message, runner.RoomBounds(peers: config.WIRE_PEERS, state: runner.STATE_MAX, message: runner.MESSAGE_MAX), 4096u64, config.ROOM_ARG_BYTES, runner.DEFAULT_STEPS)
+    runner.room(mut reg, code.describe(admit), runner.slots(), state, message, runner.RoomBounds(
+        peers: config.WIRE_PEERS, state: runner.STATE_MAX, message: runner.MESSAGE_MAX), 4096u64,
+        config.ROOM_ARG_BYTES, runner.DEFAULT_STEPS)
 }
 
 fn schema(mut d: store.Declare) -> Result[(), store.Error] {
@@ -39,10 +42,12 @@ fn asset(path: Bytes) -> Option[std.wsock.Asset] {
     }
     let bare = list.slice(path, 0, end)
     if bare == b"/" {
-        return Some(std.wsock.Asset(name: string.from("index.html"), content_type: string.from("text/html; charset=utf-8")))
+        return Some(std.wsock.Asset(name: string.from("index.html"), content_type: string.from(
+            "text/html; charset=utf-8")))
     }
     if bare == b"/client.js" {
-        return Some(std.wsock.Asset(name: string.from("client.js"), content_type: string.from("text/javascript; charset=utf-8")))
+        return Some(std.wsock.Asset(name: string.from("client.js"), content_type: string.from(
+            "text/javascript; charset=utf-8")))
     }
     None
 }
@@ -78,21 +83,29 @@ fn run_place(take o: Operated) -> Result[runner.Ended, runner.StartError] waits 
     runner.operate(take config, take stop, status, None)
 }
 
-fn place_config(n: Net, web: Dir, c: Clock, random: Random, tasks: Tasks, listen: Addr, owners: u64, relay_bytes: u64) -> runner.PlaceConfig[(), (), ()] {
+fn place_config(n: Net, web: Dir, c: Clock, random: Random, tasks: Tasks, listen: Addr, owners: u64,
+    relay_bytes: u64) -> runner.PlaceConfig[(), (), ()] {
     let mut session = runner.wire_defaults(262144u64)
     session.n_pool = 33554432u64
     session.n_relay = relay_bytes
     session.site = Some(std.wsock.Site(dir: web, find: asset))
-    runner.PlaceConfig(backing: Memory, sizes: store.derived_sizes(), selection: Current(0u64), place: code.describe(room), n_place: 1048576u64, on_migrate: None, schema: code.describe(schema), session: session, max_sessions: owners, proxies: list.new(), n_publisher: 4194304u64, listen: Tcp(listen), net: n, tasks: tasks, clock: c, random: random, stop: runner.Stop(lag_ms: 1u64, grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None)
+    runner.PlaceConfig(backing: Memory, sizes: store.derived_sizes(), selection: Current(0u64),
+        place: code.describe(room), n_place: 1048576u64, on_migrate: None, schema: code.describe(
+        schema), session: session, max_sessions: owners, proxies: list.new(),
+        n_publisher: 4194304u64, listen: Tcp(listen), net: n, tasks: tasks, clock: c,
+        random: random, stop: runner.Stop(lag_ms: 1u64, grace_ms: 1000u64), wire: None,
+        grants: None, triggers: None, idle: None)
 }
 
 // The relay-only plan (TURN-7): relay only to the media units' ports, from the TURN host.
 fn plan_of(media_ip: u32, lo: u16, hi: u16, turn_ip: Ip) -> webrtc_sfu.signal.RelayPlan {
     let mut media: List[turn.Allow] = list.new()
-    list.push(mut media, turn.Allow(prefix: turn.Prefix(ip: V4(media_ip), bits: 32), ports_lo: lo, ports_hi: hi))
+    list.push(mut media, turn.Allow(prefix: turn.Prefix(ip: V4(media_ip), bits: 32), ports_lo: lo,
+        ports_hi: hi))
     let mut host_ips: List[Ip] = list.new()
     list.push(mut host_ips, turn_ip)
-    webrtc_sfu.signal.RelayPlan(realm: b"hirsel-sfu", lifetime_s: LIFETIME_S, media: take media, host: take host_ips)
+    webrtc_sfu.signal.RelayPlan(realm: b"hirsel-sfu", lifetime_s: LIFETIME_S, media: take media,
+        host: take host_ips)
 }
 
 // ---- The process ----
@@ -105,13 +118,16 @@ fn sealed(b: Bytes, uses: String) -> Option[Secret] {
 
 // `hirsel sdk ts` runs the program to describe its place: launch_server answers that
 // before any capability use.
-pub fn main(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
-    runner.launch_server(a, clock, code.describe(room), code.describe(schema), scoped fn() -> Result[(), Exit] waits {
+pub fn main(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, out: Stdout) ->
+    Result[(), Exit] waits {
+    runner.launch_server(a, clock, code.describe(room), code.describe(schema), scoped fn() ->
+        Result[(), Exit] waits {
         run(a, n, web, clock, random, tasks, out)
     })
 }
 
-fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
+fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, out: Stdout) ->
+    Result[(), Exit] waits {
     let c = match config.parse(a) {
         Ok(c) => c,
         Error(e) => {
@@ -147,15 +163,21 @@ fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, ou
     host.random(random, mut master_bytes)
     let mut nonce_bytes = zeros(32)
     host.random(random, mut nonce_bytes)
-    let (Some(take relay_master), Some(take nonce), Some(take signal_master)) = (sealed(master_bytes, "mac kdf"), sealed(nonce_bytes, "mac"), sealed(master_bytes, "mac")) else {
+    let (Some(take relay_master), Some(take nonce), Some(take signal_master)) = (sealed(
+        master_bytes, "mac kdf"), sealed(nonce_bytes, "mac"), sealed(master_bytes, "mac")) else {
         return Error(Exit(status: 3u8))
     }
     list.fill(mut master_bytes, 32, 0)
-    let (revoke_to, revoked): (Sender[webrtc_sfu.signal.RelayRevoke], Receiver[webrtc_sfu.signal.RelayRevoke]) = channel.new(256u64)
+    let (revoke_to, revoked): (Sender[webrtc_sfu.signal.RelayRevoke], Receiver[
+        webrtc_sfu.signal.RelayRevoke]) = channel.new(256u64)
     let (relay_ready, relay_started): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let relay_start = webrtc_sfu.turn_runtime.Start(net: n, clock: clock, random: random, tasks: tasks, out: out, listen: c.turn, master: take relay_master, nonce: take nonce, plan: clone(plan), sockets: c.relay_sockets, revokes: take revoked, ready: take relay_ready, until: until)
+    let relay_start = webrtc_sfu.turn_runtime.Start(net: n, clock: clock, random: random,
+        tasks: tasks, out: out, listen: c.turn, master: take relay_master, nonce: take nonce,
+        plan: clone(plan), sockets: c.relay_sockets, revokes: take revoked, ready: take relay_ready,
+        until: until)
     let relay_need = webrtc_sfu.turn_runtime.reserve_bytes(c.relay_sockets)
-    let Ok(relaying) = task.try_spawn(tasks, bytes relay_need, take relay_start, webrtc_sfu.turn_runtime.run) else {
+    let Ok(relaying) = task.try_spawn(tasks, bytes relay_need, take relay_start,
+        webrtc_sfu.turn_runtime.run) else {
         say_number(out, "the relay place needs bytes", relay_need)
         let _ = channel.send(halt, ())
         let _ = task.join(take running)
@@ -180,23 +202,35 @@ fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, ou
     for k in 0u16 .. c.pool.units {
         list.push(mut binds, Addr(ip: V4(c.media_ip), port: c.media_lo + k))
     }
-    let (order_to, orders): (Sender[webrtc_sfu.signal.PoolOrder[webrtc_sfu.signal.Signal]], Receiver[webrtc_sfu.signal.PoolOrder[webrtc_sfu.signal.Signal]]) = channel.new(int.widen(c.pool.rooms))
-    let (reports, _reported): (Sender[webrtc_sfu.signal.PoolReport], Receiver[webrtc_sfu.signal.PoolReport]) = channel.new(int.widen(c.pool.rooms))
+    let (order_to, orders): (Sender[webrtc_sfu.signal.PoolOrder[webrtc_sfu.signal.Signal]],
+        Receiver[webrtc_sfu.signal.PoolOrder[webrtc_sfu.signal.Signal]]) = channel.new(int.widen(
+        c.pool.rooms))
+    let (reports, _reported): (Sender[webrtc_sfu.signal.PoolReport], Receiver[
+        webrtc_sfu.signal.PoolReport]) = channel.new(int.widen(c.pool.rooms))
     for i in 0u32 .. c.pool.rooms {
         let mut arg: Bytes = list.with_capacity(config.ROOM_ARG_BYTES)
         std.codec.put_u32(i, mut arg)
         let name = webrtc_sfu.signal.room_name(arg)
-        let dial = runner.room_client.Dial(tasks, net: n, address: c.listen, clock: clock, random, keys: clone(keys), token: None, socket: runner.wire_defaults(262144u64).socket, entry: 0u32, arg: take arg, within_ms: 5000u64, idle_ms: 10000u64)
-        let embed = webrtc_sfu.signal.Embed(wrap: fn(take m: webrtc_sfu.signal.Signal) -> webrtc_sfu.signal.Signal {
+        let dial = runner.room_client.Dial(tasks, net: n, address: c.listen, clock: clock, random,
+            keys: clone(keys), token: None, socket: runner.wire_defaults(262144u64).socket,
+            entry: 0u32, arg: take arg, within_ms: 5000u64, idle_ms: 10000u64)
+        let embed = webrtc_sfu.signal.Embed(wrap: fn(take m: webrtc_sfu.signal.Signal) ->
+            webrtc_sfu.signal.Signal {
             take m
         }, unwrap: fn(take m: webrtc_sfu.signal.Signal) -> Option[webrtc_sfu.signal.Signal] {
             Some(take m)
         }, admit: fn(j: webrtc_sfu.signal.PeerJoin) -> webrtc_sfu.signal.PeerRights {
             webrtc_sfu.signal.PeerRights(publish: true)
         })
-        let _ = channel.send(order_to, Open(name: name, dial: take dial, limits: c.limits, embed: take embed))
+        let _ = channel.send(order_to, Open(name: name, dial: take dial, limits: c.limits,
+            embed: take embed))
     }
-    let pool = webrtc_sfu.signal.Pool(tasks, net: n, clock, random, binds: binds, policy: webrtc_sfu.sdp.default_policy(), session: c.session, limits: c.pool, timing: webrtc_sfu.signal.DEFAULT_TIMING, queues: c.queues, orders: take orders, reports: take reports, until: until, relay: Some(webrtc_sfu.signal.RelayLink(master: take signal_master, plan: take plan, revokes: take revoke_to)), bridge: None, cascade: None)
+    let pool = webrtc_sfu.signal.Pool(tasks, net: n, clock, random, binds: binds,
+        policy: webrtc_sfu.sdp.default_policy(), session: c.session, limits: c.pool,
+        timing: webrtc_sfu.signal.DEFAULT_TIMING, queues: c.queues, orders: take orders,
+        reports: take reports, until: until, relay: Some(webrtc_sfu.signal.RelayLink(
+        master: take signal_master, plan: take plan, revokes: take revoke_to)), bridge: None,
+        cascade: None)
     match webrtc_sfu.signal.serve_pool(take pool) {
         Ok(_) => (),
         Error(e) => {

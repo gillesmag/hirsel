@@ -104,7 +104,8 @@ type WriterParts: send {
 }
 
 fn writer_parts() -> WriterParts {
-    WriterParts(terms:[("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0)], count: 0)
+    WriterParts(terms: [("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("",
+        0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0)], count: 0)
 }
 
 fn writer_add(mut parts: WriterParts, take name: String, n: u64) {
@@ -130,7 +131,10 @@ fn writer_shortage(have: u64, parts: WriterParts) -> Shortage {
 }
 
 pub fn derived_sizes() -> Overrides {
-    Overrides(resident_limit: None, journal_limit: None, checkpoint_bytes: None, pack_bytes: None, group_bytes: None, group_commits: None, lock_wait_ms: None, cache_bytes: None, writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None, limits: None)
+    Overrides(resident_limit: None, journal_limit: None, checkpoint_bytes: None, pack_bytes: None,
+        group_bytes: None, group_commits: None, lock_wait_ms: None, cache_bytes: None,
+        writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None,
+        limits: None)
 }
 
 pub fn sized(kind: Kind, share: u64) -> Result[Options, Shortage] {
@@ -150,7 +154,8 @@ fn total_sizes(parts: List[(String, u64)]) -> Option[u64] {
 }
 
 fn shortage(have: u64, take parts: List[(String, u64)]) -> Shortage {
-    Shortage(need: history.size_or(total_sizes(parts), 18446744073709551615u64), have: have, parts: take parts)
+    Shortage(need: history.size_or(total_sizes(parts), 18446744073709551615u64), have: have,
+        parts: take parts)
 }
 
 fn cut_work(resident: u64) -> u64 {
@@ -180,7 +185,8 @@ const MIN_WRITER_PINS: u64 = 2 * VALUE_LIMIT + history.MIB
 
 fn tiered_sizes_at(q: u64, resident_limit: u64, o: Overrides) -> Option[(TieredSizes, u64)] {
     let writer = history.size_or(o.writer_pin_bytes, q)
-    let minimum_cache = int.checked_add(writer, history.size_or(o.readers, VALUE_LIMIT + history.MIB))?
+    let minimum_cache = int.checked_add(writer, history.size_or(o.readers, VALUE_LIMIT +
+        history.MIB))?
     let cache = history.size_or(o.cache_bytes, minimum_cache)
     let dirty = history.size_or(o.dirty_bytes, q)
     let pager_link = history.size_or(o.pager_task_bytes, (q + 3) / 4)
@@ -201,7 +207,9 @@ fn tiered_open_funded(o: Options) -> bool {
     if o.writer_pin_bytes < MIN_WRITER_PINS || o.cache_bytes < o.writer_pin_bytes {
         return false
     }
-    let needed = int.saturating_add(int.saturating_add(int.saturating_add(o.cache_bytes, pager.CUT_PIN_BYTES), int.saturating_add(o.dirty_bytes, o.pager_task_bytes)), 64 * history.MIB)
+    let needed = int.saturating_add(int.saturating_add(int.saturating_add(o.cache_bytes,
+        pager.CUT_PIN_BYTES), int.saturating_add(o.dirty_bytes, o.pager_task_bytes)), 64 *
+        history.MIB)
     needed <= o.resident_limit
 }
 
@@ -286,7 +294,8 @@ pub fn planned(kind: Kind, share: u64, o: Overrides) -> Result[PlacePlan, Shorta
         }
         let transport = option.unwrap(std.object.lane_reservation(lanes))
         let capture = follower_from_options(kind, clone(options), writer_bytes(writer) - transport)?
-        return Ok(PlacePlan(options: take options, writer: take writer, capture: Some(take capture), capture_extra: extra))
+        return Ok(PlacePlan(options: take options, writer: take writer, capture: Some(take capture),
+            capture_extra: extra))
     }
     let (take options, take writer) = writer_reservation(kind, share, o)?
     Ok(PlacePlan(options: take options, writer: take writer, capture: None, capture_extra: 0))
@@ -320,7 +329,12 @@ pub fn planned_capture(p: PlacePlan) -> Option[FollowerPlan] {
 }
 
 pub fn writer_plan(kind: Kind, o: Options) -> Result[WriterPlan, Shortage] {
-    let fixed = Overrides(resident_limit: Some(o.resident_limit), journal_limit: Some(o.journal_limit), checkpoint_bytes: Some(o.checkpoint_bytes), pack_bytes: Some(o.pack_bytes), group_bytes: Some(int.widen(o.group_bytes)), group_commits: Some(o.group_commits), lock_wait_ms: Some(o.lock_wait_ms), cache_bytes: Some(o.cache_bytes), writer_pin_bytes: Some(o.writer_pin_bytes), dirty_bytes: Some(o.dirty_bytes), pager_task_bytes: Some(o.pager_task_bytes), readers: None, limits: o.limits)
+    let fixed = Overrides(resident_limit: Some(o.resident_limit), journal_limit: Some(
+        o.journal_limit), checkpoint_bytes: Some(o.checkpoint_bytes), pack_bytes: Some(
+        o.pack_bytes), group_bytes: Some(int.widen(o.group_bytes)), group_commits: Some(
+        o.group_commits), lock_wait_ms: Some(o.lock_wait_ms), cache_bytes: Some(o.cache_bytes),
+        writer_pin_bytes: Some(o.writer_pin_bytes), dirty_bytes: Some(o.dirty_bytes),
+        pager_task_bytes: Some(o.pager_task_bytes), readers: None, limits: o.limits)
     let (_, take writer) = writer_reservation(kind, 18446744073709551615u64, fixed)?
     Ok(take writer)
 }
@@ -329,10 +343,12 @@ pub fn writer_bytes(p: WriterPlan) -> u64 {
     p.total
 }
 
-fn writer_reservation(kind: Kind, share: u64, o: Overrides) -> Result[(Options, WriterPlan), Shortage] {
+fn writer_reservation(kind: Kind, share: u64, o: Overrides) -> Result[(Options, WriterPlan),
+    Shortage] {
     if let Memory = kind {
         let mut parts = writer_parts()
-        let resident = history.size_or(o.resident_limit, order.max(int.saturating_sub(share, history.MIB), history.MIB))
+        let resident = history.size_or(o.resident_limit, order.max(int.saturating_sub(share,
+            history.MIB), history.MIB))
         writer_add(mut parts, "memory_keep", history.MIB)
         writer_add(mut parts, "resident_limit", order.max(resident, history.MIB))
         let Some(total) = writer_total(parts) else {
@@ -345,7 +361,8 @@ fn writer_reservation(kind: Kind, share: u64, o: Overrides) -> Result[(Options, 
             Some(n) => n,
             None => 64u32
         }
-        return Ok((make_sized_options(kind, o, commits, 4 * history.MIB, 0, 0, 0, resident), WriterPlan(total, parts: take parts)))
+        return Ok((make_sized_options(kind, o, commits, 4 * history.MIB, 0, 0, 0, resident),
+            WriterPlan(total, parts: take parts)))
     }
     let fit = disk_reservation(kind, share, o)
     match take fit {
@@ -354,9 +371,20 @@ fn writer_reservation(kind: Kind, share: u64, o: Overrides) -> Result[(Options, 
     }
 }
 
-fn make_sized_options(kind: Kind, o: Overrides, commits: u32, group: u64, checkpoint_budget: u64, journal: u64, pack: u64, resident: u64) -> Options {
+fn make_sized_options(kind: Kind, o: Overrides, commits: u32, group: u64, checkpoint_budget: u64,
+    journal: u64, pack: u64, resident: u64) -> Options {
     let tiered = tiered_sizes(kind, resident, o)
-    Options(create: true, lock_wait_ms: history.size_or(o.lock_wait_ms, 0), group_commits: commits, group_bytes: int.truncate(group), checkpoint_bytes: checkpoint_budget, journal_limit: journal, pack_bytes: pack, resident_limit: resident, cache_bytes: tiered.cache, writer_pin_bytes: tiered.writer, dirty_bytes: tiered.dirty, pager_task_bytes: tiered.pager, free_budget: 4096, probe_budget: 65536, compact_permille: 500, authority: Directory(), expect: None, activation: None, binding: None, claim_auth: None, claim_ms: DEFAULT_BUCKET_CLAIM_MS, head_poll_ms: DEFAULT_BUCKET_HEAD_POLL_MS, checkpoint_entries: DEFAULT_BUCKET_CHECKPOINT_ENTRIES, retain: DEFAULT_BUCKET_RETAIN, stream_retention_ms: STREAM_RETENTION_MS, streams_per_caller_max: DEFAULT_STREAMS_PER_CALLER, streams_max: None, limits: o.limits)
+    Options(create: true, lock_wait_ms: history.size_or(o.lock_wait_ms, 0), group_commits: commits,
+        group_bytes: int.truncate(group), checkpoint_bytes: checkpoint_budget,
+        journal_limit: journal, pack_bytes: pack, resident_limit: resident,
+        cache_bytes: tiered.cache, writer_pin_bytes: tiered.writer, dirty_bytes: tiered.dirty,
+        pager_task_bytes: tiered.pager, free_budget: 4096, probe_budget: 65536,
+        compact_permille: 500, authority: Directory(), expect: None, activation: None,
+        binding: None, claim_auth: None, claim_ms: DEFAULT_BUCKET_CLAIM_MS,
+        head_poll_ms: DEFAULT_BUCKET_HEAD_POLL_MS,
+        checkpoint_entries: DEFAULT_BUCKET_CHECKPOINT_ENTRIES, retain: DEFAULT_BUCKET_RETAIN,
+        stream_retention_ms: STREAM_RETENTION_MS,
+        streams_per_caller_max: DEFAULT_STREAMS_PER_CALLER, streams_max: None, limits: o.limits)
 }
 
 // The Directory journal worker's grant beyond its group buffer, holding its
@@ -367,11 +395,17 @@ fn journal_ready_bytes() -> u64 {
 }
 
 fn journal_channel_bytes() -> u64 {
-    option.unwrap(charge.channel(bytes[journal.DirJournalMsg], 1)) + option.unwrap(charge.channel(bytes[journal.DirAck], 4)) + journal_ready_bytes() + option.unwrap(charge.channel(bytes[journal.WriteNotice], 2)) + option.unwrap(charge.channel(bytes[()], 1)) + option.unwrap(charge.channel(bytes[Bytes], 1))
+    option.unwrap(charge.channel(bytes[journal.DirJournalMsg], 1)) + option.unwrap(charge.channel(
+        bytes[journal.DirAck], 4)) + journal_ready_bytes() + option.unwrap(charge.channel(
+        bytes[journal.WriteNotice], 2)) + option.unwrap(charge.channel(bytes[()], 1)) +
+        option.unwrap(charge.channel(bytes[Bytes], 1))
 }
 
-fn journal_channel_charge(group_count: u64, message_bytes: u64, ack_bytes: u64, ready_bytes: u64) -> u64 {
-    option.unwrap(charge.channel(message_bytes, 2 * group_count)) + option.unwrap(charge.channel(ack_bytes, 3 * group_count + 3)) + ready_bytes + option.unwrap(charge.channel(bytes[journal.WriteNotice], 2)) + option.unwrap(charge.channel(bytes[()], 1))
+fn journal_channel_charge(group_count: u64, message_bytes: u64, ack_bytes: u64, ready_bytes: u64) ->
+    u64 {
+    option.unwrap(charge.channel(message_bytes, 2 * group_count)) + option.unwrap(charge.channel(
+        ack_bytes, 3 * group_count + 3)) + ready_bytes + option.unwrap(charge.channel(
+        bytes[journal.WriteNotice], 2)) + option.unwrap(charge.channel(bytes[()], 1))
 }
 
 fn writer_state_bytes() -> u64 {
@@ -386,11 +420,13 @@ fn writer_state_bytes() -> u64 {
 
 // The largest pack or MANIFEST file a cut writes (§3.9).
 fn cut_output_bytes(pack: u64, l: StoreLimits) -> u64 {
-    order.max(pack, manifest.page_manifest_file_size(manifest.manifest_limit(limits_to_rep(l)), 1) + manifest.RESTORE_ORIGIN_FRAME)
+    order.max(pack, manifest.page_manifest_file_size(manifest.manifest_limit(limits_to_rep(l)), 1) +
+        manifest.RESTORE_ORIGIN_FRAME)
 }
 
 fn history_workspace_bytes(packet: u64, compare: u64) -> Option[u64] {
-    let entry_buffers = int.checked_add(charge.seq(bytes[u8], packet)?, charge.seq(bytes[u8], compare)?)?
+    let entry_buffers = int.checked_add(charge.seq(bytes[u8], packet)?, charge.seq(bytes[u8],
+        compare)?)?
     let head_buffers = 2 * option.unwrap(charge.seq(bytes[u8], history.HISTORY_HEAD_LIMIT))
     let key = option.unwrap(charge.seq(bytes[u8], history.HISTORY_BUFFER_KEY_BYTES))
     int.checked_add(entry_buffers, head_buffers + key)
@@ -401,7 +437,8 @@ const CUT_HISTORY_RETAIN_LIMIT: u64 = 255
 fn cut_history_packet_room() -> u64 {
     // CHECKPOINT carries up to one root locator's rows and retain (a u8)
     // checkpoint references. This also covers one locator chunk.
-    229 + format.BINDING_BYTES + (4 * bytes[u64]) * (history.HISTORY_LOCATE_ROWS + CUT_HISTORY_RETAIN_LIMIT)
+    229 + format.BINDING_BYTES + (4 * bytes[u64]) * (history.HISTORY_LOCATE_ROWS +
+        CUT_HISTORY_RETAIN_LIMIT)
 }
 
 fn bucket_cut_parts(pack: u64, l: StoreLimits) -> WriterParts {
@@ -409,20 +446,23 @@ fn bucket_cut_parts(pack: u64, l: StoreLimits) -> WriterParts {
     let unbounded = 18446744073709551615u64
     let output = cut_output_bytes(pack, l)
     let manifest = option.unwrap(charge.seq(bytes[u8], cut_output_bytes(0, l)))
-    let staging = option.unwrap(charge.seq(bytes[u8], history.history_part_width(output))) + option.unwrap(charge.seq(bytes[Bytes], 1))
+    let staging = option.unwrap(charge.seq(bytes[u8], history.history_part_width(output))) +
+        option.unwrap(charge.seq(bytes[Bytes], 1))
     // PackBuffers.out stays live through the MANIFEST PUT. The cut has
     // its own history workspace and may grow its comparison buffer to
     // the output width. The multipart part and the encoded MANIFEST are
     // from separate upload steps.
     writer_add(mut parts, "cut_output", history.size_or(charge.seq(bytes[u8], output), unbounded))
-    writer_add(mut parts, "cut_workspace", history.size_or(history_workspace_bytes(cut_history_packet_room(), output), unbounded))
+    writer_add(mut parts, "cut_workspace", history.size_or(history_workspace_bytes(
+        cut_history_packet_room(), output), unbounded))
     writer_add(mut parts, "put_buffer", order.max(manifest, staging))
     take parts
 }
 
 // The journal's fixed grants and workspace live through every phase. A
 // cut drains the outstanding frames before it takes the journal session.
-fn disk_reservation(kind: Kind, share: u64, o: Overrides) -> Result[(Options, WriterPlan), WriterParts] {
+fn disk_reservation(kind: Kind, share: u64, o: Overrides) -> Result[(Options, WriterPlan),
+    WriterParts] {
     let unbounded = 18446744073709551615u64
     let pack = history.size_or(o.pack_bytes, order.min(64 * history.MIB, share / 16))
     let checkpoint_budget = history.size_or(o.checkpoint_bytes, pack)
@@ -436,7 +476,8 @@ fn disk_reservation(kind: Kind, share: u64, o: Overrides) -> Result[(Options, Wr
         Some(n) => n,
         None => 64u32
     }
-    let mut valid = floor != None && journal_budget >= minimum_journal && group > 0 && group <= 4294967295u64 && types.limits_fit(limits_to_rep(l))
+    let mut valid = floor != None && journal_budget >= minimum_journal && group > 0 && group <=
+        4294967295u64 && types.limits_fit(limits_to_rep(l))
     let mut parts = writer_parts()
     let mut cut_parts = writer_parts()
     let mut recovery = journal.JOURNAL_CHUNK_BYTES + frame
@@ -446,16 +487,22 @@ fn disk_reservation(kind: Kind, share: u64, o: Overrides) -> Result[(Options, Wr
         writer_add(mut parts, "client_lanes", history.size_or(lanes, unbounded))
         let group_room = order.min(group, 4294967295u64)
         let packet = object_writer.object_writer_entry_room(group_room)
-        writer_add(mut parts, "history_workspace", option.unwrap(history_workspace_bytes(packet, packet)))
-        writer_add(mut parts, "journal_worker", option.unwrap(charge.task(bytes[Result[(), types.Failure]], object_writer.object_writer_journal_room(group_room))))
-        writer_add(mut parts, "journal_timer", option.unwrap(charge.task(bytes[()], object_writer.OBJECT_TIMER_GRANT)))
+        writer_add(mut parts, "history_workspace", option.unwrap(history_workspace_bytes(packet,
+            packet)))
+        writer_add(mut parts, "journal_worker", option.unwrap(charge.task(bytes[Result[(),
+            types.Failure]], object_writer.object_writer_journal_room(group_room))))
+        writer_add(mut parts, "journal_timer", option.unwrap(charge.task(bytes[()],
+            object_writer.OBJECT_TIMER_GRANT)))
         writer_add(mut parts, "journal_timer_channel", option.unwrap(charge.channel(bytes[()], 1)))
         // Recovery reads one object at a time. Replay can hold the fetched
         // entry beside its decoded frame. The checkpoint can hold its entry
         // beside a pack read. The growing suffix and location tables remain
         // charged at the call that allocates them.
-        let fetched_entry = option.unwrap(charge.seq(bytes[u8], object_writer.object_writer_entry_room(order.max(group_room, frame))))
-        let checkpoint_read = int.checked_add(option.unwrap(charge.seq(bytes[u8], cut_history_packet_room())), history.size_or(charge.seq(bytes[u8], cut_output_bytes(pack, l)), unbounded))
+        let fetched_entry = option.unwrap(charge.seq(bytes[u8],
+            object_writer.object_writer_entry_room(order.max(group_room, frame))))
+        let checkpoint_read = int.checked_add(option.unwrap(charge.seq(bytes[u8],
+            cut_history_packet_room())), history.size_or(charge.seq(bytes[u8], cut_output_bytes(
+            pack, l)), unbounded))
         recovery = order.max(fetched_entry + frame, history.size_or(checkpoint_read, unbounded))
         cut_parts = bucket_cut_parts(pack, l)
     } else {
@@ -464,10 +511,13 @@ fn disk_reservation(kind: Kind, share: u64, o: Overrides) -> Result[(Options, Wr
         writer_add(mut parts, "journal_worker", history.size_or(worker, unbounded) + buffers)
         writer_add(mut parts, "journal_creation", option.unwrap(charge.seq(bytes[u8], 4096)))
         // The output buffer is a byte sequence, charged rounded up to 8.
-        writer_add(mut cut_parts, "cut_output", history.size_or(charge.seq(bytes[u8], cut_output_bytes(pack, l)), unbounded))
+        writer_add(mut cut_parts, "cut_output", history.size_or(charge.seq(bytes[u8],
+            cut_output_bytes(pack, l)), unbounded))
     }
     let channels = if let Bucket(_) = kind {
-        journal_channel_charge(int.widen(commits), bytes[object_writer.JournalMsg], bytes[object_writer.ObjectAck], option.unwrap(charge.channel(bytes[object_writer.ObjectJournalStart], 1)))
+        journal_channel_charge(int.widen(commits), bytes[object_writer.JournalMsg],
+            bytes[object_writer.ObjectAck], option.unwrap(charge.channel(
+            bytes[object_writer.ObjectJournalStart], 1)))
     } else {
         journal_channel_bytes()
     }
@@ -514,7 +564,8 @@ fn disk_reservation(kind: Kind, share: u64, o: Overrides) -> Result[(Options, Wr
     if !valid || resident < history.MIB || total > share {
         return Error(take parts)
     }
-    Ok((make_sized_options(kind, o, commits, group, checkpoint_budget, journal_budget, pack, resident), WriterPlan(total, parts: take parts)))
+    Ok((make_sized_options(kind, o, commits, group, checkpoint_budget, journal_budget, pack,
+        resident), WriterPlan(total, parts: take parts)))
 }
 
 pub opaque type FollowerPlan: send {
@@ -525,7 +576,12 @@ pub opaque type FollowerPlan: send {
 }
 
 pub fn follower_plan(kind: Kind, o: Options) -> Result[FollowerPlan, Shortage] {
-    let effective = Overrides(resident_limit: Some(o.resident_limit), journal_limit: Some(o.journal_limit), checkpoint_bytes: Some(o.checkpoint_bytes), pack_bytes: Some(o.pack_bytes), group_bytes: Some(int.widen(o.group_bytes)), group_commits: Some(o.group_commits), lock_wait_ms: Some(o.lock_wait_ms), cache_bytes: Some(o.cache_bytes), writer_pin_bytes: Some(o.writer_pin_bytes), dirty_bytes: Some(o.dirty_bytes), pager_task_bytes: Some(o.pager_task_bytes), readers: Some(0), limits: o.limits)
+    let effective = Overrides(resident_limit: Some(o.resident_limit), journal_limit: Some(
+        o.journal_limit), checkpoint_bytes: Some(o.checkpoint_bytes), pack_bytes: Some(
+        o.pack_bytes), group_bytes: Some(int.widen(o.group_bytes)), group_commits: Some(
+        o.group_commits), lock_wait_ms: Some(o.lock_wait_ms), cache_bytes: Some(o.cache_bytes),
+        writer_pin_bytes: Some(o.writer_pin_bytes), dirty_bytes: Some(o.dirty_bytes),
+        pager_task_bytes: Some(o.pager_task_bytes), readers: Some(0), limits: o.limits)
     let (take sized_options, writer) = writer_reservation(kind, 18446744073709551615u64, effective)?
     let transport = if let Bucket(lanes) = kind {
         option.unwrap(std.object.lane_reservation(lanes))
@@ -543,7 +599,8 @@ pub fn follower_plan(kind: Kind, o: Options) -> Result[FollowerPlan, Shortage] {
     follower_from_options(kind, take effective_options, writer_bytes(writer) - transport)
 }
 
-fn follower_from_options(kind: Kind, take options: Options, envelope: u64) -> Result[FollowerPlan, Shortage] {
+fn follower_from_options(kind: Kind, take options: Options, envelope: u64) -> Result[FollowerPlan,
+    Shortage] {
     let control = follower_control_bytes()
     let task_bytes = object_writer.follower_task_bytes(0)
     let overhead = control + task_bytes
@@ -569,7 +626,8 @@ pub fn service_bytes(plans: List[FollowerPlan]) -> Option[u64] {
 }
 
 pub fn follower_starter_bytes() -> u64 {
-    object_writer.follower_task_bytes(0) + order.max(follower_startup_reply_bytes(), order.max(follower_provision_bytes(), follower_request_bytes()))
+    object_writer.follower_task_bytes(0) + order.max(follower_startup_reply_bytes(), order.max(
+        follower_provision_bytes(), follower_request_bytes()))
 }
 
 // Price the fixed roots and the per-level allocations in weak_publisher.

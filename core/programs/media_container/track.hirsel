@@ -24,7 +24,8 @@ pub type Hdr {
     mastering_display: Option[MasteringDisplay]
 }
 
-pub type TrackKind = Video(width: u64, height: u64, rotation: Option[i32], hdr: Hdr) | Audio(channels: u64, sample_rate: Option[f64]) | Other(u64)
+pub type TrackKind = Video(width: u64, height: u64, rotation: Option[i32], hdr: Hdr) | Audio(
+    channels: u64, sample_rate: Option[f64]) | Other(u64)
 
 pub fn empty_hdr() -> Hdr {
     Hdr(colour: None, content_light: None, mastering_display: None)

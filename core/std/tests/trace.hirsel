@@ -64,7 +64,8 @@ fn two_spans_on_a_virtual_clock() -> bool {
     trace.set_status(mut parent, Succeeded)
     clock.advance_to(mut h, 6250)
     let child_ids = ok_context(0x0102030405060708, 0x090a0b0c0d0e0f10, 0xab)
-    let mut child = result.unwrap(trace.start_with(r, c, Some(trace.ids(parent)), child_ids, "db query", Client))
+    let mut child = result.unwrap(trace.start_with(r, c, Some(trace.ids(parent)), child_ids,
+        "db query", Client))
     trace.set(mut child, "db.rows", Int(7))
     trace.set_status(mut child, Failed)
     clock.advance_to(mut h, 9000)
@@ -99,7 +100,8 @@ fn value_spellings() -> bool {
     let spans = trace.finish(take r)
     let mut out = string.new()
     trace.otlp_json(mut out, list.new(), "s", "", spans)
-    out == "{\"resourceSpans\":[{\"resource\":{\"attributes\":[]},\"scopeSpans\":[{\"scope\":{\"name\":\"s\",\"version\":\"\"},\"spans\":[{\"attributes\":[{\"key\":\"b\",\"value\":{\"bytesValue\":\"AP9oaQ==\"}},{\"key\":\"d\",\"value\":{\"doubleValue\":0.25}},{\"key\":\"i\",\"value\":{\"doubleValue\":\"-Infinity\"}},{\"key\":\"m\",\"value\":{\"intValue\":\"-42\"}},{\"key\":\"s\",\"value\":{\"stringValue\":\"a\\\"b\\n\"}}],\"endTimeUnixNano\":\"1000001\",\"kind\":1,\"links\":[],\"name\":\"v\",\"spanId\":\"0000000000000001\",\"startTimeUnixNano\":\"1000000\",\"status\":{\"code\":0},\"traceId\":\"00000000000000000000000000000001\"}]}]}]}"
+    out ==
+        "{\"resourceSpans\":[{\"resource\":{\"attributes\":[]},\"scopeSpans\":[{\"scope\":{\"name\":\"s\",\"version\":\"\"},\"spans\":[{\"attributes\":[{\"key\":\"b\",\"value\":{\"bytesValue\":\"AP9oaQ==\"}},{\"key\":\"d\",\"value\":{\"doubleValue\":0.25}},{\"key\":\"i\",\"value\":{\"doubleValue\":\"-Infinity\"}},{\"key\":\"m\",\"value\":{\"intValue\":\"-42\"}},{\"key\":\"s\",\"value\":{\"stringValue\":\"a\\\"b\\n\"}}],\"endTimeUnixNano\":\"1000001\",\"kind\":1,\"links\":[],\"name\":\"v\",\"spanId\":\"0000000000000001\",\"startTimeUnixNano\":\"1000000\",\"status\":{\"code\":0},\"traceId\":\"00000000000000000000000000000001\"}]}]}]}"
 }
 
 // OTLP: an all-zero trace id or span id is invalid. Only the whole 128-bit trace id being
@@ -149,7 +151,8 @@ fn drawn_ids() -> bool {
     let _ = trace.finish(take r)
     let (hi, lo) = trace.trace_id(root_ids)
     let (child_hi, child_lo) = trace.trace_id(child_ids)
-    let root_ok = hi == 0xc4f5a58656eef510 && lo == 0x9dcec3ad077dec6c && trace.span_id(root_ids) == 0xc8d04605312f8088
+    let root_ok = hi == 0xc4f5a58656eef510 && lo == 0x9dcec3ad077dec6c && trace.span_id(root_ids) ==
+        0xc8d04605312f8088
     root_ok && child_hi == hi && child_lo == lo && trace.span_id(child_ids) == 0xcbedc0dcb63ac19a
 }
 
@@ -170,7 +173,8 @@ fn write_log_lines(take err: Stderr) -> bool waits {
     let (behind, _hand) = provide.clock(0, 0)
     let mut h = take hand
     let mut lg = trace.logger(c, Info)
-    if trace.enabled(lg, Debug) || !trace.enabled(lg, Info) || !trace.enabled(lg, Warn) || !trace.enabled(lg, Error) {
+    if trace.enabled(lg, Debug) || !trace.enabled(lg, Info) || !trace.enabled(lg, Warn) ||
+        !trace.enabled(lg, Error) {
         return false
     }
     // A read of behind would overflow, and the provider expects no write here.
@@ -186,7 +190,8 @@ fn write_log_lines(take err: Stderr) -> bool waits {
     let large: f64 = 1.0e308
     let infinity = large * 10.0
     list.push(mut fields, trace.Attribute(key: "z", value: Str("é\u{0001}")))
-    list.push(mut fields, trace.Attribute(key: "token", value: Str(string.from(secret.render(token)))))
+    list.push(mut fields, trace.Attribute(key: "token", value: Str(string.from(secret.render(
+        token)))))
     list.push(mut fields, trace.Attribute(key: "nan", value: Double(infinity - infinity)))
     list.push(mut fields, trace.Attribute(key: "min", value: Int(-9223372036854775808)))
     list.push(mut fields, trace.Attribute(key: "msg", value: Bool(true)))
@@ -206,7 +211,8 @@ fn write_log_lines(take err: Stderr) -> bool waits {
     }
 }
 
-fn expect_log_write(mut served: Served[StreamOp], expected: Bytes, answer: StreamReply) -> bool waits {
+fn expect_log_write(mut served: Served[StreamOp], expected: Bytes, answer: StreamReply) ->
+    bool waits {
     let Some(take call) = provide.next(mut served) else {
         return false
     }
@@ -225,12 +231,17 @@ fn leveled_json_log_contract(tasks: Tasks) -> bool waits {
     let mut encoded: Bytes = list.new()
     list.append(mut encoded, b"\xff")
     trace.encode_line(mut encoded, 1, Debug, None, "", list.new())
-    let appended = encoded == b"\xff{\"time\":\"1970-01-01T00:00:00.000000001Z\",\"level\":\"DEBUG\",\"msg\":\"\"}\n"
+    let appended = encoded ==
+        b"\xff{\"time\":\"1970-01-01T00:00:00.000000001Z\",\"level\":\"DEBUG\",\"msg\":\"\"}\n"
     let (err, port) = provide.stderr(bytes 4096, None)
     let mut served = take port
     let child = task.spawn(tasks, bytes 65536, err, write_log_lines)
-    let first = expect_log_write(mut served, string.as_bytes("{\"time\":\"2023-11-14T22:13:20.123002345Z\",\"level\":\"WARN\",\"msg\":\"quote \\\" slash \\\\ line\\nnext\",\"trace_id\":\"00000000000012340000000000abcdef\",\"span_id\":\"0000000000000009\",\"attributes\":{\"ahead\":\"Infinity\",\"attempt\":20,\"b\\\"ack\":\"-Infinity\",\"bytes\":\"/w==\",\"finite\":1e-6,\"min\":-9223372036854775808,\"msg\":true,\"nan\":\"NaN\",\"token\":\"[secret]\",\"z\":\"é\\u0001\"}}\n"), Done)
-    let second = expect_log_write(mut served, b"{\"time\":\"2023-11-14T22:13:20.123002346Z\",\"level\":\"ERROR\",\"msg\":\"shorter\"}\n", WriteFailed(WriteError(written: 8, error: Other(5))))
+    let first = expect_log_write(mut served, string.as_bytes(
+        "{\"time\":\"2023-11-14T22:13:20.123002345Z\",\"level\":\"WARN\",\"msg\":\"quote \\\" slash \\\\ line\\nnext\",\"trace_id\":\"00000000000012340000000000abcdef\",\"span_id\":\"0000000000000009\",\"attributes\":{\"ahead\":\"Infinity\",\"attempt\":20,\"b\\\"ack\":\"-Infinity\",\"bytes\":\"/w==\",\"finite\":1e-6,\"min\":-9223372036854775808,\"msg\":true,\"nan\":\"NaN\",\"token\":\"[secret]\",\"z\":\"é\\u0001\"}}\n"),
+        Done)
+    let second = expect_log_write(mut served,
+        b"{\"time\":\"2023-11-14T22:13:20.123002346Z\",\"level\":\"ERROR\",\"msg\":\"shorter\"}\n",
+        WriteFailed(WriteError(written: 8, error: Other(5))))
     let quiet = match provide.next(mut served) {
         None => true,
         Some(take call) => {

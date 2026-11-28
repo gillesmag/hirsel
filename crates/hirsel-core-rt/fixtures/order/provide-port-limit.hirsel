@@ -10,8 +10,16 @@
 // server took before the bound ended is settled: its reply is Withdrawn
 // (reply=1), including when offered to a new port in the same slot (reused=1).
 // Narrowed Net and Exec grants from the previous generation fail with Bounds.
-type Writer:send { out: Stdout, tx: Sender[u64] }
-type Server:send { port: Served[StreamOp], tx: Sender[u64] }
+type Writer: send {
+    out: Stdout,
+    tx: Sender[u64]
+}
+
+type Server: send {
+    port: Served[StreamOp],
+    tx: Sender[u64]
+}
+
 fn build() {
     for _ in 0u64 .. 4 {
         let _ = provide.stdout(bytes 64, None)
@@ -21,44 +29,57 @@ fn build() {
         let _ = provide.exec(bytes 64)
     }
 }
+
 fn tick() -> u64 {
     build()
     0
 }
+
 fn faulting_tick() -> u64 {
     build()
     fail("after_provide")
     0
 }
+
 // 1 when the primary cause is Bounds.
 fn bounds(causes: Causes) -> u64 {
     for c in causes {
-        return match c.kind { Bounds => 1, _ => 2 }
+        return match c.kind {
+            Bounds => 1,
+            _ => 2
+        }
     }
     3
 }
+
 fn write_once(take s: Writer) waits {
     let Writer(out: out, tx: tx) = take s
     result.unwrap(channel.send(tx, 1u64))
     result.unwrap(stdout.write(out, "x"))
 }
+
 fn joined_bounds(take h: Task[()]) -> u64 waits {
     match task.join(take h) {
         Error(Failed(causes)) => bounds(causes),
         _ => 5
     }
 }
+
 fn copy_write(tasks: Tasks) -> u64 waits {
     let got = bound bytes 4096 {
         let (out, take port) = provide.stdout(bytes 64, None)
         out
     }
-    let out = match got { Ok(out) => out, Error(_) => return 4 }
+    let out = match got {
+        Ok(out) => out,
+        Error(_) => return 4
+    }
     let _ = provide.stdout(bytes 64, None)
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
     let h = task.spawn(tasks, bytes 4096, Writer(out: out, tx: take tx), write_once)
     joined_bounds(take h)
 }
+
 // The Served leaves the bound with the writer, so the write parked on the
 // port is settled by the withdrawal, not by the Served's drop (Closed).
 fn parked_write(tasks: Tasks) -> u64 waits {
@@ -74,6 +95,7 @@ fn parked_write(tasks: Tasks) -> u64 waits {
         Error(_) => 7
     }
 }
+
 fn serve(take s: Server) waits {
     let Server(port: take port, tx: tx) = take s
     let mut p = take port
@@ -82,6 +104,7 @@ fn serve(take s: Server) waits {
         let _ = provide.reply(mut p, take call, provide.stream_reply(Done))
     }
 }
+
 fn parked_next(tasks: Tasks) -> u64 waits {
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
     let spawned = bound bytes 16384 {
@@ -95,6 +118,7 @@ fn parked_next(tasks: Tasks) -> u64 waits {
         Error(_) => 7
     }
 }
+
 fn taken_reply(tasks: Tasks, reuse: bool) -> u64 waits {
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
     let got = bound bytes 16384 {
@@ -112,33 +136,51 @@ fn taken_reply(tasks: Tasks, reuse: bool) -> u64 waits {
         _ => return 8
     }
     let (_, take replacement) = provide.stdout(bytes 64, None)
-    let mut p = if reuse { take replacement } else { take served }
+    let mut p = if reuse {
+        take replacement
+    } else {
+        take served
+    }
     let replied = match provide.reply(mut p, take call, provide.stream_reply(Done)) {
         Error(Withdrawn) => 1u64,
         Ok(()) => 9
     }
-    if joined_bounds(take h) == 1 { replied } else { 10 }
+    if joined_bounds(take h) == 1 {
+        replied
+    } else {
+        10
+    }
 }
+
 fn stale_net() -> u64 {
     let got = bound bytes 4096 {
         let (n, take port) = provide.net(bytes 64)
         let rules: List[Rule] = list.new()
         result.unwrap(net.narrow(n, rules))
     }
-    let n = match got { Ok(n) => n, Error(_) => return 4 }
+    let n = match got {
+        Ok(n) => n,
+        Error(_) => return 4
+    }
     let _ = provide.net(bytes 64)
-    match isolate(fn() -> u64 { net.denials(n).not_public }) {
+    match isolate(fn() -> u64 {
+        net.denials(n).not_public
+    }) {
         Ok(Error(causes)) => bounds(causes),
         _ => 5
     }
 }
+
 fn stale_exec() -> u64 {
     let got = bound bytes 4096 {
         let (e, take port) = provide.exec(bytes 64)
         let form: List[ArgToken] = list.new()
         result.unwrap(exec.narrow(e, Form(program: "git", form: take form)))
     }
-    let e = match got { Ok(e) => e, Error(_) => return 4 }
+    let e = match got {
+        Ok(e) => e,
+        Error(_) => return 4
+    }
     let _ = provide.exec(bytes 64)
     match isolate(fn() -> u64 {
         let form: List[ArgToken] = list.new()
@@ -149,23 +191,39 @@ fn stale_exec() -> u64 {
         _ => 5
     }
 }
+
 pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     // Each tick's bound fits its parent only while earlier ticks gave all
     // their bytes back; one tick's 20 ports leaked would refuse the next.
     let admitted = match (bound bytes 66560 {
         let mut n = 0u64
         for _ in 0u64 .. 20 {
-            match (bound bytes 65536 { isolate(fn() -> u64 { faulting_tick() }) }) {
-                Ok(_) => { n = n + 1 },
+            match (bound bytes 65536 {
+                isolate(fn() -> u64 {
+                    faulting_tick()
+                })
+            }) {
+                Ok(_) => {
+                    n = n + 1
+                },
                 Error(_) => {}
             }
-            match (bound bytes 65536 { isolate(fn() -> u64 { tick() }) }) {
-                Ok(_) => { n = n + 1 },
+            match (bound bytes 65536 {
+                isolate(fn() -> u64 {
+                    tick()
+                })
+            }) {
+                Ok(_) => {
+                    n = n + 1
+                },
                 Error(_) => {}
             }
         }
         n
-    }) { Ok(n) => n, Error(_) => 0 }
+    }) {
+        Ok(n) => n,
+        Error(_) => 0
+    }
     let mut s = string.from("ticks=")
     string.push_u64(mut s, admitted)
     string.push(mut s, ",copy=")

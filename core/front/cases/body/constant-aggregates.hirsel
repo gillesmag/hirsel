@@ -99,7 +99,9 @@ fn short() -> bool {
 }
 
 pub fn main() -> Result[(), Exit] {
-    if fields() == 42u64 && choice() == 307u64 && optional() == 9u64 && copies() == 110u64 && repeated() == 40u64 && lookup(7) == 21u16 && projected() == 42u64 && float_bits() == 4613937818241073152u64 && !short() {
+    if fields() == 42u64 && choice() == 307u64 && optional() == 9u64 && copies() == 110u64 &&
+        repeated() == 40u64 && lookup(7) == 21u16 && projected() == 42u64 && float_bits() ==
+        4613937818241073152u64 && !short() {
         Ok(())
     } else {
         Error(Exit(status: 1))

@@ -25,7 +25,8 @@ fn mark_round_hits(subs: Subscriptions, hits: List[(u64, bool)], mut fenced: Fen
     }
 }
 
-fn view_round[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot, serial: u64, read: bool) -> Option[ViewRound] waits {
+fn view_round[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot,
+    serial: u64, read: bool) -> Option[ViewRound] waits {
     let shared = map.get(b.subs.indexed, serial)?
     let Some(key) = shared.key else {
         return None
@@ -66,7 +67,8 @@ fn staged_view_ok(progress: SubUpdate) -> bool {
     }
 }
 
-fn stage_round[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot, allowance: u64) -> Option[StagedRound] waits {
+fn stage_round[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot,
+    allowance: u64) -> Option[StagedRound] waits {
     let attempted = bound bytes allowance {
         plan_staged(b, newest)
     }
@@ -76,7 +78,8 @@ fn stage_round[G: send, H: shareable + inert + send](b: Board[G, H], newest: sto
     }
 }
 
-fn plan_staged[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot) -> Option[StagedRound] waits {
+fn plan_staged[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot) ->
+    Option[StagedRound] waits {
     let hits = match affected_routes(b, newest) {
         Ok(take hits) => take hits,
         Error(_) => return None
@@ -92,16 +95,19 @@ fn plan_staged[G: send, H: shareable + inert + send](b: Board[G, H], newest: sto
             list.push(mut views, take next)
         }
     }
-    Some(StagedRound(base: published_version(b.base), version: store.version(newest), fenced: take fenced, views: take views))
+    Some(StagedRound(base: published_version(b.base), version: store.version(newest),
+        fenced: take fenced, views: take views))
 }
 
-fn install_staged[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: Fenced, take released: store.Snapshot, take prepared: StagedRound) -> List[Owe] {
+fn install_staged[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: Fenced,
+    take released: store.Snapshot, take prepared: StagedRound) -> List[Owe] {
     let StagedRound(version: version, fenced: take hits, views: take plans, ..) = take prepared
     fenced = take hits
     let mut owes: List[Owe] = list.new()
     for take planned in plans {
         let ViewRound(key: take key, members: take members, update: take progress) = take planned
-        apply_view_round(mut b.subs, mut owes, mut fenced, take key, members, version, take progress)
+        apply_view_round(mut b.subs, mut owes, mut fenced, take key, members, version,
+            take progress)
     }
     b.base = RowsAt(take released)
     take owes

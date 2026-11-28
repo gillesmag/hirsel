@@ -28,7 +28,8 @@ fn webm_float(input: Bytes, e: Element) -> Result[f64, Error] {
     Ok(value)
 }
 
-fn track_info(input: Bytes, entry: Element, receive: scoped fn(TrackInfo, Bytes, Bytes)) -> Result[(), Error] {
+fn track_info(input: Bytes, entry: Element, receive: scoped fn(TrackInfo, Bytes, Bytes)) -> Result[
+    (), Error] {
     let mut number = 0u64
     let mut kind_number = 0u64
     let mut default_duration = 0u64
@@ -133,7 +134,8 @@ fn track_info(input: Bytes, entry: Element, receive: scoped fn(TrackInfo, Bytes,
     } else {
         Other(kind_number)
     }
-    let info = TrackInfo(number: number, kind: kind, default_duration: default_duration, codec_delay: codec_delay, seek_preroll: seek_preroll)
+    let info = TrackInfo(number: number, kind: kind, default_duration: default_duration,
+        codec_delay: codec_delay, seek_preroll: seek_preroll)
     receive(info, list.slice(input, codec_lo, codec_hi), list.slice(input, private_lo, private_hi))
     Ok(())
 }
@@ -179,7 +181,8 @@ fn doctype(input: Bytes, header: Element) -> Result[(), Error] {
 // This takes the prefix through Segment Info and Tracks. A known Segment can
 // declare bytes beyond the supplied window. The returned cursor is ready for
 // the next Segment child and the byte loans cover each track's codec fields.
-pub fn read_init(input: Bytes, at: u64, receive: scoped fn(TrackInfo, Bytes, Bytes)) -> Result[SegmentInfo, Error] {
+pub fn read_init(input: Bytes, at: u64, receive: scoped fn(TrackInfo, Bytes, Bytes)) -> Result[
+    SegmentInfo, Error] {
     let limit = list.len(input)
     let ebml = read_element(input, at, limit)?
     if ebml.id != 0x1a45dfa3 || !ebml.known_size {
@@ -227,7 +230,8 @@ pub fn read_init(input: Bytes, at: u64, receive: scoped fn(TrackInfo, Bytes, Byt
             if !found {
                 return Error(InvalidTrack)
             }
-            return Ok(SegmentInfo(timestamp_scale: scale, next_element: cursor, declared_end: element_next(segment)))
+            return Ok(SegmentInfo(timestamp_scale: scale, next_element: cursor,
+                declared_end: element_next(segment)))
         }
     }
     Error(Truncated)

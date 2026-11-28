@@ -1,4 +1,6 @@
-fn echo(take x: u64) -> Result[u64, Capacity] { Ok(x) }
+fn echo(take x: u64) -> Result[u64, Capacity] {
+    Ok(x)
+}
 
 fn place(mut r: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
     runner.compute(mut r, code.describe(echo), 1024u64, runner.DEFAULT_STEPS)?
@@ -14,7 +16,9 @@ fn forever(mut r: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
     loop {}
 }
 
-fn schema(mut d: store.Declare) -> Result[(), store.Error] { Ok(()) }
+fn schema(mut d: store.Declare) -> Result[(), store.Error] {
+    Ok(())
+}
 
 fn serve(d: Dir) -> Result[(), Exit] waits {
     let file = match host.open(d, "opened-in-serve", Write) {
@@ -26,17 +30,23 @@ fn serve(d: Dir) -> Result[(), Exit] waits {
 }
 
 pub fn main(a: Args, d: Dir, c: Clock) -> Result[(), Exit] waits {
-    let start = scoped fn() -> Result[(), Exit] waits { serve(d) }
+    let start = scoped fn() -> Result[(), Exit] waits {
+        serve(d)
+    }
     runner.launch_server(a, c, code.describe(place), code.describe(schema), start)
 }
 
 pub fn main_duplicate(a: Args, d: Dir, c: Clock) -> Result[(), Exit] waits {
-    let start = scoped fn() -> Result[(), Exit] waits { serve(d) }
+    let start = scoped fn() -> Result[(), Exit] waits {
+        serve(d)
+    }
     runner.launch_server(a, c, code.describe(duplicate), code.describe(schema), start)
 }
 
 pub fn main_loop(a: Args, d: Dir, c: Clock) -> Result[(), Exit] waits {
-    let start = scoped fn() -> Result[(), Exit] waits { serve(d) }
+    let start = scoped fn() -> Result[(), Exit] waits {
+        serve(d)
+    }
     runner.launch_server(a, c, code.describe(forever), code.describe(schema), start)
 }
 
@@ -47,12 +57,22 @@ fn status(take r: Result[(), Exit]) -> u64 {
     }
 }
 
-pub fn law_main(a: Args, d: Dir, c: Clock) -> u64 waits { status(main(a, d, c)) }
+pub fn law_main(a: Args, d: Dir, c: Clock) -> u64 waits {
+    status(main(a, d, c))
+}
 
-pub fn law_duplicate(a: Args, d: Dir, c: Clock) -> u64 waits { status(main_duplicate(a, d, c)) }
+pub fn law_duplicate(a: Args, d: Dir, c: Clock) -> u64 waits {
+    status(main_duplicate(a, d, c))
+}
 
-pub fn main_capability(a: Args, d: Dir) -> Result[(), Exit] waits { serve(d) }
+pub fn main_capability(a: Args, d: Dir) -> Result[(), Exit] waits {
+    serve(d)
+}
 
-pub fn law_capability(a: Args, d: Dir, c: Clock) -> u64 waits { status(serve(d)) }
+pub fn law_capability(a: Args, d: Dir, c: Clock) -> u64 waits {
+    status(serve(d))
+}
 
-fn transaction(mut tx: store.Tx, h: (), caller: store.Caller, take x: u64) -> Result[u64, bool] { Ok(x) }
+fn transaction(mut tx: store.Tx, h: (), caller: store.Caller, take x: u64) -> Result[u64, bool] {
+    Ok(x)
+}

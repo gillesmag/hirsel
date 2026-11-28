@@ -124,7 +124,8 @@ fn stream_relay(take end: StreamRelay) -> Relayed waits {
                     let p = copy_of(list.slice(packet, data.lo, data.hi))
                     let mut slot = slot_of(p)
                     let lo = turn.HEADROOM
-                    let ToClient(back, framed) = result.unwrap(turn.from_peer(mut rl, now, relayed, peer, mut slot, lo, lo + list.len(p))) else {
+                    let ToClient(back, framed) = result.unwrap(turn.from_peer(mut rl, now, relayed,
+                        peer, mut slot, lo, lo + list.len(p))) else {
                         fail("an echo from a permitted peer was not relayed")
                     }
                     if back != o {
@@ -179,7 +180,8 @@ fn next_message(mut reader: ReadHalf, mut buf: Bytes, mut f: turn.Framer) -> Byt
 }
 
 /// Each request the client has to send, and the relay's answer to it, until it has none.
-fn stream_rounds(mut cl: turn.Client, rnd: Random, mut reader: ReadHalf, mut writer: WriteHalf, mut buf: Bytes, mut f: turn.Framer) waits {
+fn stream_rounds(mut cl: turn.Client, rnd: Random, mut reader: ReadHalf, mut writer: WriteHalf,
+    mut buf: Bytes, mut f: turn.Framer) waits {
     loop {
         let mut out = buffer(512)
         let Send(n) = result.unwrap(turn.poll(mut cl, ns(0), rnd, mut out)) else {
@@ -201,9 +203,11 @@ fn stream_seed(tasks: Tasks, seed: u64) waits {
     let plan = std.sim.world.detach(mut world)
     let timer = task.spawn(tasks, bytes 65536, take world, sim_clock)
     let (network, port) = provide.net(bytes 4096)
-    let link = task.spawn(tasks, bytes 4194304, SimLink(port: take port, clock: clock, plan: take plan), sim_link)
+    let link = task.spawn(tasks, bytes 4194304, SimLink(port: take port, clock: clock,
+        plan: take plan), sim_link)
     let (listener, address) = result.unwrap(host.listen(network, Addr(ip: LOOPBACK, port: 0), 1))
-    let relay_task = task.spawn(tasks, bytes 8388608, StreamRelay(listener: take listener, local: address, seed: seed), stream_relay)
+    let relay_task = task.spawn(tasks, bytes 8388608, StreamRelay(listener: take listener,
+        local: address, seed: seed), stream_relay)
     let rnd = provide.random(seed + 1)
     let mut c = turn.client_defaults()
     c.transport = Stream
@@ -241,7 +245,8 @@ fn stream_seed(tasks: Tasks, seed: u64) waits {
         list.push(mut peers, peer)
         list.push(mut sent, take p)
     }
-    let writing = task.spawn(tasks, bytes 1048576, Burst(writer: take writer, data: take burst), write_burst)
+    let writing = task.spawn(tasks, bytes 1048576, Burst(writer: take writer, data: take burst),
+        write_burst)
     for i in 0u64 .. list.len(sent) {
         let mut m = next_message(mut reader, mut buf, mut f)
         let Data(from, range) = result.unwrap(turn.receive(mut cl, ns(0), rnd, mut m)) else {
@@ -286,7 +291,8 @@ fn sim_clock(take input: std.sim.world.World) waits {
 fn sim_link(take input: SimLink) waits {
     let SimLink(port: take port, clock: clock, plan: take initial) = take input
     let mut plan = take initial
-    let link = std.sim.net.new(std.sim.net.Config(queue_bytes: 64, fragment_bytes: 16, latency_ns: 0))
+    let link = std.sim.net.new(std.sim.net.Config(queue_bytes: 64, fragment_bytes: 16,
+        latency_ns: 0))
     let _ = std.sim.net.serve(link, mut plan, clock, take port)
 }
 
@@ -303,8 +309,10 @@ fn stream_framing(tasks: Tasks) -> Result[(), turn.TurnError] waits {
         fail("first byte 0x80 was not Framing at once")
     }
     let proxy = b"\x0d\x0a\x0d\x0a\x00\x0d\x0a\x51\x55\x49\x54\x0a\x21\x11\x00\x0c"
-    let bad_length = b"\x00\x01\x0d\x0a\x21\x12\xa4\x42\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01"
-    let bad_cookie = b"\x00\x01\x00\x00\x21\x12\xa4\x43\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01"
+    let bad_length =
+        b"\x00\x01\x0d\x0a\x21\x12\xa4\x42\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01"
+    let bad_cookie =
+        b"\x00\x01\x00\x00\x21\x12\xa4\x43\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01"
     if framing_at(proxy) != 8 || framing_at(bad_length) != 8 || framing_at(bad_cookie) != 8 {
         fail("a STUN-shaped refusal was not Framing at 8 bytes")
     }
@@ -395,7 +403,8 @@ fn loss_relay(take end: LossRelay) -> RelayLog waits {
         if now >= END_NS {
             break
         }
-        match host.udp_recv(mut server, mut data, mut packets, At(clock, order.min(now + MS, END_NS))) {
+        match host.udp_recv(mut server, mut data, mut packets, At(clock, order.min(now + MS,
+            END_NS))) {
             Ok(_) => {
                 for d in packets {
                     let UdpPacket(peer: source, at: start, len: size, ..) = d
@@ -412,9 +421,11 @@ fn loss_relay(take end: LossRelay) -> RelayLog waits {
                     let mut packet = copy_of(list.slice(data, start, start + size))
                     let mut out = buffer(0)
                     let o = turn.Origin(ingress: Udp(SERVER), client: source)
-                    match result.unwrap(turn.from_client(mut rl, at_clock(clock), rnd, o, mut packet, mut out)) {
+                    match result.unwrap(turn.from_client(mut rl, at_clock(clock), rnd, o,
+                        mut packet, mut out)) {
                         Reply(to, n) => transmit(mut server, to.client, list.slice(out, 0, n)),
-                        ToPeer(_, to, range) => transmit(mut pool, to, list.slice(packet, range.lo, range.hi)),
+                        ToPeer(_, to, range) => transmit(mut pool, to, list.slice(packet, range.lo,
+                            range.hi)),
                         _ => (),
                     }
                 }
@@ -424,13 +435,15 @@ fn loss_relay(take end: LossRelay) -> RelayLog waits {
         }
         list.clear(mut data)
         list.clear(mut packets)
-        match host.udp_recv(mut pool, mut data, mut packets, At(clock, order.min(host.mono_ns(clock) + MS, END_NS))) {
+        match host.udp_recv(mut pool, mut data, mut packets, At(clock, order.min(host.mono_ns(
+            clock) + MS, END_NS))) {
             Ok(_) => {
                 for d in packets {
                     let UdpPacket(peer: source, at: start, len: size, ..) = d
                     let mut slot = slot_of(list.slice(data, start, start + size))
                     let lo = turn.HEADROOM
-                    if let ToClient(o, range) = result.unwrap(turn.from_peer(mut rl, at_clock(clock), POOL_1, source, mut slot, lo, lo + size)) {
+                    if let ToClient(o, range) = result.unwrap(turn.from_peer(mut rl, at_clock(
+                        clock), POOL_1, source, mut slot, lo, lo + size)) {
                         transmit(mut server, o.client, list.slice(slot, range.lo, range.hi))
                     }
                 }
@@ -482,21 +495,26 @@ type LossRun {
 fn loss_run(tasks: Tasks, seed: u64) -> LossRun waits {
     let mut cfg = std.sim.udp.defaults()
     // Gilbert-Elliott: stationary P(bad) = 0.1 / (0.1 + 0.4) = 20%, every bad-state datagram lost.
-    cfg.loss = std.sim.udp.Loss(good_to_bad: 100000, bad_to_good: 400000, good_loss: 0, bad_loss: 1000000)
+    cfg.loss = std.sim.udp.Loss(good_to_bad: 100000, bad_to_good: 400000, good_loss: 0,
+        bad_loss: 1000000)
     cfg.delay_ns = 10 * MS
     cfg.rebind = 30000
     let (network, take port) = provide.net(bytes 1048576)
     let (take world, clock) = std.sim.world.new(seed, 0, 0)
-    let server = std.sim.udp.Server(config: cfg, plan: std.sim.world.plan(seed), world: take world, clock, tasks, port: take port, captures: list.new())
+    let server = std.sim.udp.Server(config: cfg, plan: std.sim.world.plan(seed), world: take world,
+        clock, tasks, port: take port, captures: list.new())
     let served = task.spawn(tasks, bytes 8388608, take server, std.sim.udp.serve)
     let (take server_socket, _) = result.unwrap(host.udp_bind(network, SERVER, LOSS_SOCKET))
     let (take pool_socket, _) = result.unwrap(host.udp_bind(network, POOL_1, LOSS_SOCKET))
     let (take peer_socket, _) = result.unwrap(host.udp_bind(network, PEER_1, LOSS_SOCKET))
-    let relaying = task.spawn(tasks, bytes 8388608, LossRelay(server: take server_socket, pool: take pool_socket, clock, seed: seed), loss_relay)
-    let echoing = task.spawn(tasks, bytes 1048576, EchoPeer(socket: take peer_socket, clock), echo_peer)
+    let relaying = task.spawn(tasks, bytes 8388608, LossRelay(server: take server_socket,
+        pool: take pool_socket, clock, seed: seed), loss_relay)
+    let echoing = task.spawn(tasks, bytes 1048576, EchoPeer(socket: take peer_socket, clock),
+        echo_peer)
     let mut socket = result.unwrap(host.udp_open(network, false, LOSS_SOCKET))
     let rnd = provide.random(seed + 1)
-    let mut cl = result.unwrap(turn.client(turn.client_defaults(), SERVER, username(), user_password()))
+    let mut cl = result.unwrap(turn.client(turn.client_defaults(), SERVER, username(),
+        user_password()))
     let mut allocated = false
     let mut binding_sent = false
     let mut send_until = 0u64
@@ -558,7 +576,8 @@ fn loss_run(tasks: Tasks, seed: u64) -> LossRun waits {
                 for d in packets {
                     let UdpPacket(at: start, len: size, ..) = d
                     let mut m = copy_of(list.slice(data, start, start + size))
-                    if let Ok(Data(from, range)) = turn.receive(mut cl, at_clock(clock), rnd, mut m) {
+                    if let Ok(Data(from, range)) = turn.receive(mut cl, at_clock(clock), rnd,
+                        mut m) {
                         let echo = list.slice(m, range.lo, range.hi)
                         if from != PEER_1 || list.len(echo) != UDP_PAYLOAD {
                             fail("an echo from another peer or of another length")
@@ -586,7 +605,8 @@ fn loss_run(tasks: Tasks, seed: u64) -> LossRun waits {
     result.unwrap(task.join(take echoing))
     result.unwrap(task.join(take served))
     list.put_word_le(mut capture, sent)
-    LossRun(allocated: allocated, sent: sent, echoed: echoed, rebound_early: log.rebound_early, capture: take capture)
+    LossRun(allocated: allocated, sent: sent, echoed: echoed, rebound_early: log.rebound_early,
+        capture: take capture)
 }
 
 /// bug: a relay or client that loses the allocation to loss or a rebound mapping (a

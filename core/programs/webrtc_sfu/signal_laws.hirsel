@@ -91,7 +91,8 @@ fn read_room_out(mut r: Sig) {
             ToPeer(p, take s) => match take s {
                 Published(q, id, _, _) => list.push(mut r.told, (p, int.narrow(q), id)),
                 Refused(c, req) => list.push(mut r.refused, (p, c, req)),
-                Subscribed(id, section, take mid, epoch) => list.push(mut r.subscribed, (p, id, section, take mid, epoch)),
+                Subscribed(id, section, take mid, epoch) => list.push(mut r.subscribed, (p, id,
+                    section, take mid, epoch)),
                 Answer(v, take text) => {
                     list.push(mut r.answered, p)
                     list.push(mut r.answers, (p, v, take text))
@@ -119,9 +120,14 @@ fn say_as(mut r: Sig, p: u32, take s: signal.Signal) {
 fn serve_builds(mut r: Sig) waits {
     for take b in signal.home_builds(mut r.a, mut r.l, mut r.out) {
         let Party(id: take unit_id, certificate: _) = party(16100)
-        let built = signal.build(signal.Home(id: take unit_id, at: r.h.addrs[b.home], policy: sdp.default_policy(), limits: peer.PeerLimits(sections: 8, down_tracks: 4, rtx_bytes: 1048576, pacer_packets: 64, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR)), provide.random(16200), b)
+        let built = signal.build(signal.Home(id: take unit_id, at: r.h.addrs[b.home],
+            policy: sdp.default_policy(), limits: peer.PeerLimits(sections: 8, down_tracks: 4,
+            rtx_bytes: 1048576, pacer_packets: 64, start_bps: 300000,
+            dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR)),
+            provide.random(16200), b)
         let (_, take outcome) = result.unwrap(take built)
-        let signal.Build(who: who, home: home, peer: p, version: _, offer: take offer, publish: _, ..) = take b
+        let signal.Build(who: who, home: home, peer: p, version: _, offer: take offer, publish: _,
+            ..) = take b
         let mut ufrag: Bytes = list.new()
         list.append(mut ufrag, b"ufrags")
         let digit: u8 = int.narrow(p)
@@ -129,7 +135,8 @@ fn serve_builds(mut r: Sig) waits {
         let at = addr_of(p)
         let (take sock, local_at) = result.unwrap(host.udp_bind(r.h.net, at, SOCK))
         let wide: u64 = int.widen(p)
-        let Rig(p: take session, c: _, cs: take cs, out: _) = established_as(16000 + wide, offer, who, local_at, 64, ufrag)
+        let Rig(p: take session, c: _, cs: take cs, out: _) = established_as(16000 + wide, offer,
+            who, local_at, 64, ufrag)
         if home == 0 {
             result.unwrap(units.park(mut r.h.w.u0, take session))
         } else if home == 1 {
@@ -139,7 +146,9 @@ fn serve_builds(mut r: Sig) waits {
         }
         let index = list.len(r.h.peers)
         let small: u16 = int.narrow(p)
-        list.push(mut r.h.peers, Peer(c: Client(who: who.gen, at: local_at, cs: take cs), sock: take sock, home: r.h.addrs[home], ssrc: 0x51000000 + p, seq: 1000 * small, mark: mark_for(p)))
+        list.push(mut r.h.peers, Peer(c: Client(who: who.gen, at: local_at, cs: take cs),
+            sock: take sock, home: r.h.addrs[home], ssrc: 0x51000000 + p, seq: 1000 * small,
+            mark: mark_for(p)))
         list.push(mut r.members, Member(peer: p, index: index, home: home, gen: who.gen))
         signal.built(mut r.a, who, Ok(take outcome), mut r.out)
     }
@@ -162,7 +171,8 @@ fn turn_all(mut r: Sig) waits {
         }
         for g in r.revoking {
             if !router.fenced(router_on(r.h, k), room_id(), g) {
-                fail_in(r.loss, "a unit routed the room before a revoked admission's fence held there")
+                fail_in(r.loss,
+                    "a unit routed the room before a revoked admission's fence held there")
             }
         }
     }
@@ -304,7 +314,10 @@ fn adapter_room(net: Net, clock: Clock, seed: u64, loss: Loss) -> Sig waits {
     signal.you(mut a, Some(YOU))
     let mut l = law_ledger(2, 2)
     result.unwrap(signal.reserve_room(mut l, room_id(), revoke_limits()))
-    Sig(h: take h, a: take a, l: take l, out: list.new(), members: list.new(), pubs: list.new(), fenced: list.new(), refused: list.new(), answered: list.new(), answers: list.new(), subscribed: list.new(), offers: list.new(), settled: list.new(), told: list.new(), unpublished: list.new(), loss: loss, revoking: list.new())
+    Sig(h: take h, a: take a, l: take l, out: list.new(), members: list.new(), pubs: list.new(),
+        fenced: list.new(), refused: list.new(), answered: list.new(), answers: list.new(),
+        subscribed: list.new(), offers: list.new(), settled: list.new(), told: list.new(),
+        unpublished: list.new(), loss: loss, revoking: list.new())
 }
 
 fn seam_on(mut h: Hall, k: u16, limit: u64) {
@@ -469,7 +482,8 @@ fn loss_run(net: Net, clock: Clock, loss: Loss) waits {
         }
         tick(mut r.h)
     }
-    let ask = nack(mut r.h.peers[second_peer.index].c.cs, two_one, last_seq(r.h, addr_of(2), two_one))
+    let ask = nack(mut r.h.peers[second_peer.index].c.cs, two_one, last_seq(r.h, addr_of(2),
+        two_one))
     send_from(mut r.h, second_peer.index, ask)
     step_unit(mut r.h, second_peer.home)
     for i in 0u64 .. 3 {
@@ -565,7 +579,8 @@ fn loss_run(net: Net, clock: Clock, loss: Loss) waits {
                 }
             }
             if !suspended {
-                fail_in(loss, "an entry of an unheralded complete Part was applied before the room suspended")
+                fail_in(loss,
+                    "an entry of an unheralded complete Part was applied before the room suspended")
             }
         },
     }
@@ -595,7 +610,8 @@ fn loss_run(net: Net, clock: Clock, loss: Loss) waits {
             let (q, e, at) = r.fenced[i]
             if q == p {
                 if e != epoch || at > first || sent {
-                    fail_in(loss, "Fenced was sent at the wrong epoch, twice, or after media resumed")
+                    fail_in(loss,
+                        "Fenced was sent at the wrong epoch, twice, or after media resumed")
                 }
                 sent = true
             }
@@ -635,7 +651,8 @@ fn loss_run(net: Net, clock: Clock, loss: Loss) waits {
     // Every continued peer's media reaches every continued subscriber again, on the
     // down-track it had before the loss.
     for (p, q, ssrc) in before {
-        if !holds_peer(revoked, p) && !holds_peer(revoked, q) && !reaches_from(r.h, resumed_at, p, ssrc, q) {
+        if !holds_peer(revoked, p) && !holds_peer(revoked, q) && !reaches_from(r.h, resumed_at, p,
+            ssrc, q) {
             fail_in(loss, "a continued peer's media did not resume on its down-track")
         }
     }
@@ -777,5 +794,7 @@ fn law_ledger(units: u64, sessions: u32) -> signal.Ledger {
             1073741824
         })
     }
-    signal.ledger(take free, sessions, peer.PeerLimits(sections: 8, down_tracks: 4, rtx_bytes: 1048576, pacer_packets: 64, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR))
+    signal.ledger(take free, sessions, peer.PeerLimits(sections: 8, down_tracks: 4,
+        rtx_bytes: 1048576, pacer_packets: 64, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT,
+        repair_profile: peer.DEFAULT_REPAIR))
 }

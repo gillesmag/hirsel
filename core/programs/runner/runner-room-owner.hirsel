@@ -57,7 +57,8 @@ type RoomOwner: send {
     marked: Option[(u64, bool)],
 }
 
-fn room_owner(take link: RoomLink, id: RoomSession, owner: Sender[WireEvent]) -> Result[RoomOwner, Capacity] {
+fn room_owner(take link: RoomLink, id: RoomSession, owner: Sender[WireEvent]) -> Result[RoomOwner,
+    Capacity] {
     let (out, inbox): (Sender[RoomOut], Receiver[RoomOut]) = channel.new(ROOM_OWNER_TOKENS)
     let grants = latest.new(arc.new(empty_room_grants()))
     let mut free: List[Box[RoomLiveBuffer]] = list.with_capacity(2u64)
@@ -73,13 +74,18 @@ fn room_owner(take link: RoomLink, id: RoomSession, owner: Sender[WireEvent]) ->
     let mut messages: List[Box[RoomMsgBlock]] = list.with_capacity(ROOM_MSG_BLOCKS)
     for _ in 0u64 .. ROOM_MSG_BLOCKS {
         let data: Bytes = list.with_capacity(link.max_message)
-        list.push(mut messages, box.new(RoomMsgBlock(instance: 0u64, admission: 0u64, member_epoch: 0u32, publish_epoch: 0u32, to: 0u32, len: 0u32, data: take data)))
+        list.push(mut messages, box.new(RoomMsgBlock(instance: 0u64, admission: 0u64,
+            member_epoch: 0u32, publish_epoch: 0u32, to: 0u32, len: 0u32, data: take data)))
     }
-    let desk = RoomDesk(session: id, grants: latest.handle(grants), out: take out, owner: channel.sender(owner), wake: Some(RoomBell(marker: 0u8)), posted: false, ring: Some(room_ring()), free: take free, seats: take seats, cursor: 0u64)
-    let lease = RoomLease(relay: channel.sender(link.relay), id, gone: Some(RoomGoneToken(marker: 0u8))) ?=> |(cap, _)| cap
+    let desk = RoomDesk(session: id, grants: latest.handle(grants), out: take out,
+        owner: channel.sender(owner), wake: Some(RoomBell(marker: 0u8)), posted: false, ring: Some(
+        room_ring()), free: take free, seats: take seats, cursor: 0u64)
+    let lease = RoomLease(relay: channel.sender(link.relay), id, gone: Some(RoomGoneToken(
+        marker: 0u8))) ?=> |(cap, _)| cap
     let fills: List[Box[RoomLiveBuffer]] = list.with_capacity(2u64)
     let _ = channel.try_send(link.relay, Desk(box.new(take desk)))
-    Ok(RoomOwner(link: take link, lease: take lease, grants: take grants, inbox: take inbox, id, pens: take pens, messages: take messages, fills: take fills, marked: None))
+    Ok(RoomOwner(link: take link, lease: take lease, grants: take grants, inbox: take inbox, id,
+        pens: take pens, messages: take messages, fills: take fills, marked: None))
 }
 
 fn room_owner_slot(owner: RoomOwner, sub: u32) -> Option[u64] {
@@ -93,7 +99,8 @@ fn room_owner_slot(owner: RoomOwner, sub: u32) -> Option[u64] {
     None
 }
 
-fn room_owner_join(mut owner: RoomOwner, sub: u32, generation: u64, take req: RoomRequest, take caller: Caller) -> Result[(), Refusal] {
+fn room_owner_join(mut owner: RoomOwner, sub: u32, generation: u64, take req: RoomRequest,
+    take caller: Caller) -> Result[(), Refusal] {
     let mut available = 0u64
     while available < ROOMS_PER_SESSION {
         if let None = owner.pens[available] {
@@ -109,11 +116,18 @@ fn room_owner_join(mut owner: RoomOwner, sub: u32, generation: u64, take req: Ro
     let state: Bytes = list.with_capacity(state_size)
     let carried_state: Bytes = list.with_capacity(state_size)
     let room_slot: u8 = int.narrow(available)
-    let carrier = box.new(RoomCarrier(room_slot, instance: generation, admission: 0u64, publish_epoch: 0u32, state: take carried_state, state_pending: false, state_present: false, lost: 0u32, lost_under: 0u64, leave: false))
-    let grant = RoomGrant(sub, instance: generation, grant: Denied, member_epoch: 0u32, publish_epoch: 0u32)
+    let carrier = box.new(RoomCarrier(room_slot, instance: generation, admission: 0u64,
+        publish_epoch: 0u32, state: take carried_state, state_pending: false, state_present: false,
+        lost: 0u32, lost_under: 0u64, leave: false))
+    let grant = RoomGrant(sub, instance: generation, grant: Denied, member_epoch: 0u32,
+        publish_epoch: 0u32)
     let member = room_member(sub, take caller, grant, room_slot, bounds)
-    let seat = box.new(RoomSeat(key: take key, member: take member, wait_order: 0u64, roster_slot: None, full_sent: false))
-    let pen = RoomPen(sub, instance: generation, membership: None, codec: take codec, bounds, carrier: Some(take carrier), state: take state, state_pending: false, state_present: false, state_admission: 0u64, state_epoch: 0u32, lost: 0u32, dirty: false, leaving: false, freed: false)
+    let seat = box.new(RoomSeat(key: take key, member: take member, wait_order: 0u64,
+        roster_slot: None, full_sent: false))
+    let pen = RoomPen(sub, instance: generation, membership: None, codec: take codec, bounds,
+        carrier: Some(take carrier), state: take state, state_pending: false, state_present: false,
+        state_admission: 0u64, state_epoch: 0u32, lost: 0u32, dirty: false, leaving: false,
+        freed: false)
     let _ = list.set(mut owner.pens, available, Some(box.new(take pen)))
     let _ = channel.try_send(owner.link.relay, Enter(owner.id, take seat))
     Ok(())
@@ -174,7 +188,8 @@ fn room_owner_leave(mut owner: RoomOwner, sub: u32) {
 fn room_drop_stale_pen(mut pen: RoomPen, grant: Option[RoomGrant]) {
     if let Some((epoch, _)) = pen.membership {
         if let Some(entry) = grant {
-            if entry.instance == pen.instance && epoch == entry.member_epoch && !room_denied(entry.grant) {
+            if entry.instance == pen.instance && epoch == entry.member_epoch && !room_denied(
+                entry.grant) {
                 return
             }
         }
@@ -266,7 +281,8 @@ fn room_pen_grant(owner: RoomOwner, pen: RoomPen) -> Option[(RoomGrant, u64)] {
     }
     let current = room_grant_at(owner.link.round_read, owner.grants, pen.sub)?
     let (epoch, adm) = pen.membership?
-    if current.instance != pen.instance || current.member_epoch != epoch || !room_joined(current.grant) {
+    if current.instance != pen.instance || current.member_epoch != epoch || !room_joined(
+        current.grant) {
         return None
     }
     Some((current, adm))
@@ -327,7 +343,8 @@ fn room_owner_set(mut owner: RoomOwner, sub: u32, state: Option[Bytes]) -> Resul
     Ok(())
 }
 
-fn room_owner_send(mut owner: RoomOwner, sub: u32, to: Option[u32], message: Bytes) -> Result[(), u16] {
+fn room_owner_send(mut owner: RoomOwner, sub: u32, to: Option[u32], message: Bytes) -> Result[(),
+    u16] {
     let Some(index) = room_owner_slot(owner, sub) else {
         return Ok(())
     }
@@ -379,7 +396,8 @@ fn room_owner_send(mut owner: RoomOwner, sub: u32, to: Option[u32], message: Byt
 // when the owner accepts the promoting Part. Before that, room_pen_grant has no
 // token, so a waiter's Set or Send is dropped and never installed later. Only a
 // Set taken after this acceptance reaches the room.
-fn room_owner_accept(mut owner: RoomOwner, identity: RoomPartIdentity, register: RoomGrantSet, at: u64) -> bool {
+fn room_owner_accept(mut owner: RoomOwner, identity: RoomPartIdentity, register: RoomGrantSet,
+    at: u64) -> bool {
     let Some(index) = room_owner_slot(owner, identity.sub) else {
         return false
     }
@@ -429,17 +447,20 @@ fn room_owner_frame(mut owner: RoomOwner) -> Option[Box[RoomLiveBuffer]] {
 }
 
 fn copy_room_link(link: RoomLink) -> RoomLink {
-    RoomLink(relay: channel.sender(link.relay), round_read: latest.handle(link.round_read), max_message: link.max_message, live_limit: link.live_limit, hooks: link.hooks)
+    RoomLink(relay: channel.sender(link.relay), round_read: latest.handle(link.round_read),
+        max_message: link.max_message, live_limit: link.live_limit, hooks: link.hooks)
 }
 
-fn wire_room_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32, take request: RoomRequest, take prepared: SubscriptionInput) -> Result[(), u16] {
+fn wire_room_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32,
+    take request: RoomRequest, take prepared: SubscriptionInput) -> Result[(), u16] {
     if let None = work.rooms {
         let Some(take link) = copy_configured_room_link(s.room_link) else {
             wire_end(mut s, mut work.output, sub, Refused(Overloaded))
             return Ok(())
         }
         let owner = wire_me(s)
-        let id = RoomSession(low: list.word_le(s.anonymous.subject, 0u64), high: list.word_le(s.anonymous.subject, 8u64))
+        let id = RoomSession(low: list.word_le(s.anonymous.subject, 0u64), high: list.word_le(
+            s.anonymous.subject, 8u64))
         let hooks = (link.hooks)()
         match (hooks.open)(take link, id, owner) {
             Ok(take room_owner_state) => {
@@ -497,7 +518,8 @@ fn room_owner_sync(mut rooms: RoomOwner, pending: Option[u32], subs: List[(u32, 
     }
 }
 
-fn wire_room_state[G: send](s: WireSession[G], mut work: WireWork, sub: u32, value: Option[Bytes]) -> Result[(), u16] {
+fn wire_room_state[G: send](s: WireSession[G], mut work: WireWork, sub: u32, value: Option[
+    Bytes]) -> Result[(), u16] {
     if let None = sub_generation(s.subs, sub) {
         return wire_check_room_input(s, sub)
     }
@@ -518,7 +540,8 @@ fn room_owner_set_input(mut rooms: RoomOwner, sub: u32, value: Option[Bytes]) ->
     room_owner_set(mut rooms, sub, value)
 }
 
-fn wire_room_message[G: send](s: WireSession[G], mut work: WireWork, sub: u32, to: Option[u32], value: Bytes) -> Result[(), u16] {
+fn wire_room_message[G: send](s: WireSession[G], mut work: WireWork, sub: u32, to: Option[u32],
+    value: Bytes) -> Result[(), u16] {
     if let None = sub_generation(s.subs, sub) {
         return wire_check_room_input(s, sub)
     }
@@ -532,7 +555,8 @@ fn wire_room_message[G: send](s: WireSession[G], mut work: WireWork, sub: u32, t
     handled
 }
 
-fn room_owner_send_input(mut rooms: RoomOwner, sub: u32, to: Option[u32], value: Bytes) -> Result[(), u16] {
+fn room_owner_send_input(mut rooms: RoomOwner, sub: u32, to: Option[u32], value: Bytes) -> Result[
+    (), u16] {
     if let None = room_owner_slot(rooms, sub) {
         return Error(1002u16)
     }
@@ -575,7 +599,8 @@ fn wire_room_done(take work: WireWork) -> () waits {
     }
 }
 
-fn wire_room_sent[C: send](mut st: WireLoop[C], take writer: Box[std.wsock.Writer], take buffer: Box[RoomLiveBuffer]) waits {
+fn wire_room_sent[C: send](mut st: WireLoop[C], take writer: Box[std.wsock.Writer],
+    take buffer: Box[RoomLiveBuffer]) waits {
     st.writer = Some(take writer)
     if let Some(take child) = replace(mut st.wh, None) {
         let _ = task.join(take child)
@@ -634,7 +659,10 @@ fn wire_room_offer[C: send](mut st: WireLoop[C]) -> bool waits {
     let writer = option.unwrap(replace(mut st.writer, None))
     st.busy = true
     let end = int.saturating_add(host.mono_ns(st.clock), std.wsock.MESSAGE_NS)
-    let job = WireWrite(live: Some(take framed), cursor: 0u64, writer: take writer, to: channel.sender(st.to), out: st.out, clock: st.clock, config: st.c.socket, end, can_close: true, guard: std.stream_watch.copy_guard(st.auth_guard), auth_end: st.auth_end, close: false, report: None)
+    let job = WireWrite(live: Some(take framed), cursor: 0u64, writer: take writer,
+        to: channel.sender(st.to), out: st.out, clock: st.clock, config: st.c.socket, end,
+        can_close: true, guard: std.stream_watch.copy_guard(st.auth_guard), auth_end: st.auth_end,
+        close: false, report: None)
     match wire_start(st.tasks, take job) {
         Ok(take child) => {
             st.wh = Some(take child);

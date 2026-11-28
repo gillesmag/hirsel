@@ -1,16 +1,27 @@
-type Input:send { ready:Sender[Bytes] }
-fn worker(take s:Input)->u64 {
- let first:Bytes=list.with_capacity(800)
- result.unwrap(channel.try_send(s.ready,take first))
- loop {
-  let mut b:Bytes=list.new()
-  match list.try_reserve(mut b,800) { Ok(())=>return list.capacity(b), Error(_)=>{} }
- }
+type Input: send {
+    ready: Sender[Bytes]
 }
-pub fn main(tasks:Tasks)->Result[(),Exit] waits {
- let (ready,ready_rx):(Sender[Bytes],Receiver[Bytes])=channel.new(1)
- let h=task.spawn(tasks,bytes 1024,Input(ready:take ready),worker)
- let _=result.unwrap(channel.receive(ready_rx))
- let n=result.unwrap(task.join(take h))
- if n==800u64 { Ok(()) } else { Error(Exit(status:1u8)) }
+
+fn worker(take s: Input) -> u64 {
+    let first: Bytes = list.with_capacity(800)
+    result.unwrap(channel.try_send(s.ready, take first))
+    loop {
+        let mut b: Bytes = list.new()
+        match list.try_reserve(mut b, 800) {
+            Ok(()) => return list.capacity(b),
+            Error(_) => {}
+        }
+    }
+}
+
+pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
+    let (ready, ready_rx): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
+    let h = task.spawn(tasks, bytes 1024, Input(ready: take ready), worker)
+    let _ = result.unwrap(channel.receive(ready_rx))
+    let n = result.unwrap(task.join(take h))
+    if n == 800u64 {
+        Ok(())
+    } else {
+        Error(Exit(status: 1u8))
+    }
 }

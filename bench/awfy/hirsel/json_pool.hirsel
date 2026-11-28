@@ -1,9 +1,20 @@
 // AWFY JavaScript json.js. The parser's one document owns the grow-only pools.
 // Private, one-based handles index only their own collection; zero ends a chain.
-type NodeRef { index: u32 }
-type ElementRef { index: u32 }
-type MemberRef { index: u32 }
-type ObjectRef { index: u32 }
+type NodeRef {
+    index: u32
+}
+
+type ElementRef {
+    index: u32
+}
+
+type MemberRef {
+    index: u32
+}
+
+type ObjectRef {
+    index: u32
+}
 
 type Text {
     start: u32,
@@ -32,7 +43,8 @@ type Object {
     hash_index: Inline[MemberRef, 32]
 }
 
-type Value = Null | True | False | Number(Text) | Str(Text) | Array(Elements) | ObjectValue(ObjectRef)
+type Value = Null | True | False | Number(Text) | Str(Text) | Array(Elements) | ObjectValue(
+    ObjectRef)
 
 type Document {
     nodes: List[Value],
@@ -310,7 +322,6 @@ fn find(doc: Document, input: Bytes, object: Object, key: Bytes) -> Option[NodeR
             return Some(member.node)
         }
     }
-
     // The original hash index is only a hint. The last matching member wins.
     let mut found: Option[NodeRef] = None
     let mut next = object.head
@@ -351,7 +362,8 @@ fn checksum(doc: Document, input: Bytes, root: NodeRef) -> u64 {
 
 pub fn benchmark(text: String) -> Result[u64, Capacity] {
     let input = string.as_bytes(text)
-    let mut doc = Document(nodes: list.new(), elements: list.new(), members: list.new(), objects: list.new(), decoded: list.new())
+    let mut doc = Document(nodes: list.new(), elements: list.new(), members: list.new(),
+        objects: list.new(), decoded: list.new())
     let mut c = Cursor(index: 0, line: 1, column: 0)
     skip_whitespace(input, mut c)
     match read_node(mut doc, input, mut c) {
@@ -359,7 +371,11 @@ pub fn benchmark(text: String) -> Result[u64, Capacity] {
         Error(Memory(capacity)) => Error(capacity),
         Ok(root) => {
             skip_whitespace(input, mut c)
-            Ok(if c.index == list.len(input) { checksum(doc, input, root) } else { 0 })
+            Ok(if c.index == list.len(input) {
+                checksum(doc, input, root)
+            } else {
+                0
+            })
         },
     }
 }

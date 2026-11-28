@@ -182,7 +182,8 @@ pub fn arc_main(out: Stdout) -> Result[(), Exit] waits {
 // Hand-derived: exclusive 0+1+2+3 +4*2 =14; churn final sum14 +8 stale probes=22;
 // Three-node snapshots sum5,7,9: two copied nodes increase per version, total21.
 pub fn small_law() -> bool {
-    result.unwrap(exclusive(4, 2)) == 14 && result.unwrap(churn(4, 2)) == 22 && result.unwrap(snapshots_rc(3, 3)) == 21 && result.unwrap(snapshots_arc(3, 3)) == 21
+    result.unwrap(exclusive(4, 2)) == 14 && result.unwrap(churn(4, 2)) == 22 && result.unwrap(
+        snapshots_rc(3, 3)) == 21 && result.unwrap(snapshots_arc(3, 3)) == 21
 }
 
 // Logical charge-v1 laws, independent of native layout and Option niche decisions.

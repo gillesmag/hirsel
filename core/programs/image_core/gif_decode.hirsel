@@ -94,7 +94,9 @@ fn decode_gif_inner(input: Bytes, limits: Limits) -> Result[GifAnimation, Error]
             } else if tag == 0x01 {
                 // The optional GIF text rendering block needs a font.
                 return Error(Unsupported)
-            } else if tag == 0xff && next - at == 17 && input[at] == 11 && (list.slice(input, at + 1, at + 12) == b"NETSCAPE2.0" || list.slice(input, at + 1, at + 12) == b"ANIMEXTS1.0") && input[at + 12] == 3 && input[at + 13] == 1 {
+            } else if tag == 0xff && next - at == 17 && input[at] == 11 && (list.slice(input, at +
+                1, at + 12) == b"NETSCAPE2.0" || list.slice(input, at + 1, at + 12) ==
+                b"ANIMEXTS1.0") && input[at + 12] == 3 && input[at + 13] == 1 {
                 let repeats: u32 = int.widen(tiff_short(input, at + 14, true))
                 plays = if repeats == 0 {
                     0
@@ -109,7 +111,9 @@ fn decode_gif_inner(input: Bytes, limits: Limits) -> Result[GifAnimation, Error]
         let flags = input[at + 8]
         let start = at + 9
         let local_end = start + gif_table_size(flags)
-        let rect = GifRect(x: int.widen(tiff_short(input, at, true)), y: int.widen(tiff_short(input, at + 2, true)), width: int.widen(tiff_short(input, at + 4, true)), height: int.widen(tiff_short(input, at + 6, true)), palette: if local_end == start {
+        let rect = GifRect(x: int.widen(tiff_short(input, at, true)), y: int.widen(tiff_short(input,
+            at + 2, true)), width: int.widen(tiff_short(input, at + 4, true)), height: int.widen(
+            tiff_short(input, at + 6, true)), palette: if local_end == start {
             global
         } else {
             BoxRange(start: start, end: local_end)
@@ -155,7 +159,8 @@ fn decode_gif_inner(input: Bytes, limits: Limits) -> Result[GifAnimation, Error]
 }
 
 fn gif_rgb(input: Bytes, at: u64) -> u32 {
-    (u24le(input, at) & 0xff) << 24 | (u24le(input, at) & 0xff00) << 8 | (u24le(input, at) & 0xff0000) >> 8 | 255
+    (u24le(input, at) & 0xff) << 24 | (u24le(input, at) & 0xff00) << 8 | (u24le(input, at) &
+        0xff0000) >> 8 | 255
 }
 
 fn gif_code(input: Bytes, limit: u64, n: u32, mut bits: GifBits) -> Result[u16, Error] {
@@ -179,7 +184,8 @@ fn gif_code(input: Bytes, limit: u64, n: u32, mut bits: GifBits) -> Result[u16, 
     Ok(value)
 }
 
-fn gif_lzw(input: Bytes, start: u64, end: u64, rect: GifRect, stride: u64, transparent: u16, mut canvas: Bytes) -> Result[(), Error] {
+fn gif_lzw(input: Bytes, start: u64, end: u64, rect: GifRect, stride: u64, transparent: u16,
+    mut canvas: Bytes) -> Result[(), Error] {
     let minimum: u16 = int.widen(input[start])
     let clear = 1u16 << minimum
     let terminator = clear + 1
@@ -250,7 +256,8 @@ fn gif_lzw(input: Bytes, start: u64, end: u64, rect: GifRect, stride: u64, trans
             if value != transparent {
                 let y = gif_row(rect, emitted / rect.width)
                 let x = emitted % rect.width
-                list.set_word_be(mut canvas, ((rect.y + y) * stride + rect.x + x) * 4, gif_rgb(input, color))
+                list.set_word_be(mut canvas, ((rect.y + y) * stride + rect.x + x) * 4, gif_rgb(
+                    input, color))
             }
             emitted += 1
         }

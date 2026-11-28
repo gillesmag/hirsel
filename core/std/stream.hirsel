@@ -16,10 +16,14 @@ pub opaque type Spec: send {
     guard: Option[stream_watch.Guard],
 }
 
-type Source: send = Encoded(fn(take Seed) waits) | Owned(own[send] fn(take Seed, Clock, Option[Dir]) waits, Option[Dir]) | Relayed(Box[http_client.Connection], u64) | Fixed(own[send] fn(take Seed, take Sender[Read]) waits, Sender[Read]) | Managed | Contextual
+type Source: send = Encoded(fn(take Seed) waits) | Owned(own[send] fn(take Seed, Clock, Option[
+    Dir]) waits, Option[Dir]) | Relayed(Box[http_client.Connection], u64) | Fixed(own[send] fn(
+    take Seed, take Sender[Read]) waits, Sender[Read]) | Managed | Contextual
 
-pub fn spec[P: codec + send](req: http.Request, response_status: u16, room: Bounds, state: P, driver: fn(take Seed) waits) -> Result[Spec, http.HandlerError] {
-    if response_status < 200 || response_status > 599 || response_status == 204 || response_status == 304 || room.event_max == 0 {
+pub fn spec[P: codec + send](req: http.Request, response_status: u16, room: Bounds, state: P,
+    driver: fn(take Seed) waits) -> Result[Spec, http.HandlerError] {
+    if response_status < 200 || response_status > 599 || response_status == 204 ||
+        response_status == 304 || room.event_max == 0 {
         return Error(InvalidStream)
     }
     let (out_cap, state_max) = http.handover_limits(req)
@@ -31,21 +35,25 @@ pub fn spec[P: codec + send](req: http.Request, response_status: u16, room: Boun
 }
 
 /// Places a subscription's codec seed in the connection's handoff block.
-pub fn spec_managed[P: codec + send](req: http.Request, state: P) -> Result[Spec, http.HandlerError] {
+pub fn spec_managed[P: codec + send](req: http.Request, state: P) -> Result[Spec,
+    http.HandlerError] {
     if http.route_tag(req) == 0u64 {
         return Error(InvalidStream)
     }
     let (out_cap, state_max) = http.handover_limits(req)
-    encode_spec(200u16, Bounds(event_max: 0u64, producer_bytes: 0u64, producer_steps: 0u64), state, out_cap, state_max, Managed)
+    encode_spec(200u16, Bounds(event_max: 0u64, producer_bytes: 0u64, producer_steps: 0u64), state,
+        out_cap, state_max, Managed)
 }
 
-fn encode_spec[P: codec + send](spec_status: u16, room: Bounds, state: P, out_cap: u64, state_max: u64, take source: Source) -> Result[Spec, http.HandlerError] {
+fn encode_spec[P: codec + send](spec_status: u16, room: Bounds, state: P, out_cap: u64,
+    state_max: u64, take source: Source) -> Result[Spec, http.HandlerError] {
     let size = int.saturating_add(out_cap, state_max)
     if size > 18446744073709551608 {
         return Error(InvalidStream)
     }
     let coding: codec.Codec[P] = codec.of()
-    let made: Result[Result[Bytes, codec.EncodeError], Capacity] = bound bytes ((size + 7) / 8 * 8) {
+    let made: Result[Result[Bytes, codec.EncodeError], Capacity] = bound bytes ((size + 7) / 8 *
+        8) {
         let mut block: Bytes = list.with_capacity(size)
         list.fill(mut block, out_cap, 0u8)
         match codec.encode(coding, state, mut block) {
@@ -54,7 +62,9 @@ fn encode_spec[P: codec + send](spec_status: u16, room: Bounds, state: P, out_ca
         }
     }
     match take made {
-        Ok(Ok(take block)) => Ok(Spec(status: spec_status, length: None, fields: list.new(), block: take block, state_at: out_cap, room, source: take source, expires_at_ms: None, guard: None)),
+        Ok(Ok(take block)) => Ok(Spec(status: spec_status, length: None, fields: list.new(),
+            block: take block, state_at: out_cap, room, source: take source, expires_at_ms: None,
+            guard: None)),
         Ok(Error(_)) => Error(InvalidStream),
         Error(e) => Error(Allocation(e)),
     }
@@ -84,12 +94,15 @@ pub fn needs_context(offer: Offer) -> bool {
 }
 
 /// Uses the server's typed producer handoff after stream admission.
-pub fn spec_contextual(req: http.Request, response_status: u16, room: Bounds) -> Result[Spec, http.HandlerError] {
+pub fn spec_contextual(req: http.Request, response_status: u16, room: Bounds) -> Result[Spec,
+    http.HandlerError] {
     held_spec(req, response_status, room, list.new(), Contextual)
 }
 
 /// Hands an owning producer to the admitted stream task without serialization.
-pub fn spec_owned(req: http.Request, response_status: u16, room: Bounds, directory: Option[Dir], take driver: own[send] fn(take Seed, Clock, Option[Dir]) waits) -> Result[Spec, http.HandlerError] {
+pub fn spec_owned(req: http.Request, response_status: u16, room: Bounds, directory: Option[Dir],
+    take driver: own[send] fn(take Seed, Clock, Option[Dir]) waits) -> Result[Spec,
+    http.HandlerError] {
     held_spec(req, response_status, room, list.new(), Owned(take driver, directory))
 }
 
@@ -100,13 +113,17 @@ pub type Read: send {
     reply: Sender[Result[Bytes, ()]],
 }
 
-fn run_fixed(take job: (Seed, own[send] fn(take Seed, take Sender[Read]) waits, Sender[Read])) waits {
+fn run_fixed(take job: (Seed, own[send] fn(take Seed, take Sender[Read]) waits, Sender[
+    Read])) waits {
     let (take seed, take run, take pull) = take job
     run(take seed, take pull)
 }
 
-pub fn spec_fixed(req: http.Request, response_status: u16, length: u64, room: Bounds, take pull: Sender[Read], take driver: own[send] fn(take Seed, take Sender[Read]) waits) -> Result[Spec, http.HandlerError] {
-    let mut fixed = held_spec(req, response_status, room, list.new(), Fixed(take driver, take pull))?
+pub fn spec_fixed(req: http.Request, response_status: u16, length: u64, room: Bounds,
+    take pull: Sender[Read], take driver: own[send] fn(take Seed, take Sender[Read]) waits) ->
+    Result[Spec, http.HandlerError] {
+    let mut fixed = held_spec(req, response_status, room, list.new(), Fixed(take driver,
+        take pull))?
     fixed.length = Some(length)
     Ok(take fixed)
 }
@@ -116,20 +133,26 @@ pub fn content_length(s: Spec) -> Option[u64] {
 }
 
 /// Relays an upstream body after its head, bounding each read by idle_ms.
-pub fn spec_relay(req: http.Request, response_status: u16, room: Bounds, take head_fields: List[(Bytes, Bytes)], take upstream: http_client.Connection, idle_ms: u64) -> Result[Spec, http.HandlerError] {
+pub fn spec_relay(req: http.Request, response_status: u16, room: Bounds, take head_fields: List[(
+    Bytes, Bytes)], take upstream: http_client.Connection, idle_ms: u64) -> Result[Spec,
+    http.HandlerError] {
     if room.event_max < 8 || !http_client.fresh_response(upstream) {
         return Error(InvalidStream)
     }
     http.check_response_fields(head_fields)?
-    held_spec(req, response_status, room, take head_fields, Relayed(box.new(take upstream), idle_ms))
+    held_spec(req, response_status, room, take head_fields, Relayed(box.new(take upstream),
+        idle_ms))
 }
 
-fn held_spec(req: http.Request, response_status: u16, room: Bounds, take head_fields: List[(Bytes, Bytes)], take source: Source) -> Result[Spec, http.HandlerError] {
-    if response_status < 200 || response_status > 599 || response_status == 204 || response_status == 304 || room.event_max == 0 {
+fn held_spec(req: http.Request, response_status: u16, room: Bounds, take head_fields: List[(Bytes,
+    Bytes)], take source: Source) -> Result[Spec, http.HandlerError] {
+    if response_status < 200 || response_status > 599 || response_status == 204 ||
+        response_status == 304 || room.event_max == 0 {
         return Error(InvalidStream)
     }
     let (out_cap, _) = http.handover_limits(req)
-    if room.producer_bytes < int.saturating_mul(3u64, room.event_max) || out_cap > 18446744073709551608 {
+    if room.producer_bytes < int.saturating_mul(3u64, room.event_max) || out_cap >
+        18446744073709551608 {
         return Error(InvalidStream)
     }
     let made: Result[Bytes, Capacity] = bound bytes ((out_cap + 7) / 8 * 8) {
@@ -138,7 +161,9 @@ fn held_spec(req: http.Request, response_status: u16, room: Bounds, take head_fi
         take block
     }
     match take made {
-        Ok(take block) => Ok(Spec(status: response_status, length: None, fields: take head_fields, block: take block, state_at: out_cap, room, source: take source, expires_at_ms: None, guard: None)),
+        Ok(take block) => Ok(Spec(status: response_status, length: None, fields: take head_fields,
+            block: take block, state_at: out_cap, room, source: take source, expires_at_ms: None,
+            guard: None)),
         Error(e) => Error(Allocation(e)),
     }
 }
@@ -205,17 +230,22 @@ pub type Offer: send {
     guard: Option[stream_watch.Guard],
 }
 
-pub fn prepare(take s: Spec, head: Bytes, chunked: bool, heartbeat: bool, suppress: bool, at: u64, pre_head: u64) -> Offer {
-    let Spec(status: _, length, fields: _, block: take owned, state_at, room, source: take source, expires_at_ms, guard: take guard) = take s
+pub fn prepare(take s: Spec, head: Bytes, chunked: bool, heartbeat: bool, suppress: bool, at: u64,
+    pre_head: u64) -> Offer {
+    let Spec(status: _, length, fields: _, block: take owned, state_at, room, source: take source,
+        expires_at_ms, guard: take guard) = take s
     let mut block = take owned
     for i in 0u64 .. list.len(head) {
         block[i] = head[i]
     }
     let beat = heartbeat && length == None && !relayed(source)
-    Offer(block: take block, head_len: list.len(head), state_at, room, source: take source, chunked, length, heartbeat: beat, suppress, at, pre_head, expires_at_ms, guard: take guard)
+    Offer(block: take block, head_len: list.len(head), state_at, room, source: take source, chunked,
+        length, heartbeat: beat, suppress, at, pre_head, expires_at_ms, guard: take guard)
 }
 
-pub type Delivery: send = Item(Bytes) | Staged(Bytes, u64) | Committed(u64) | Sent(SentUnit) | WriteFailed | UnitDropped | Expiry | UnitExpired | ReadEnd | Tick | SourceEnded | SourceFailed | Stop
+pub type Delivery: send = Item(Bytes) | Staged(Bytes, u64) | Committed(u64) | Sent(SentUnit)
+    | WriteFailed | UnitDropped | Expiry | UnitExpired | ReadEnd | Tick | SourceEnded | SourceFailed
+    | Stop
 
 pub opaque type StopHandle: send {
     inbox: Sender[Delivery]
@@ -227,7 +257,9 @@ pub fn signal_stop(handle: StopHandle) {
 
 pub type SentUnit: key = HeadSent | ItemSent | ControlSent | EndSent
 
-type Unit: send = Head | Data(Bytes, u64) | Heartbeat | Terminal(u64) | Refusal | AuthRefusal | AuthTerminal(MeasuredEvent, u64) | Measured(MeasuredEvent, u64, bool) | FirstFailure(http.Response, Option[http.ReleaseGate])
+type Unit: send = Head | Data(Bytes, u64) | Heartbeat | Terminal(u64) | Refusal | AuthRefusal
+    | AuthTerminal(MeasuredEvent, u64) | Measured(MeasuredEvent, u64, bool) | FirstFailure(
+    http.Response, Option[http.ReleaseGate])
 
 pub type MeasuredEvent: send {
     length: u64,
@@ -245,7 +277,8 @@ pub opaque type Seed: send {
 
 fn discard(take buffer: Bytes) {}
 
-fn next_event[P: send, E](take previous: P, room: Bounds, next: fn(mut P) -> Result[Option[Bytes], E] waits) -> Result[(P, Result[Result[Option[Bytes], E], Capacity]), OutOfTime] waits {
+fn next_event[P: send, E](take previous: P, room: Bounds, next: fn(mut P) -> Result[Option[Bytes],
+    E] waits) -> Result[(P, Result[Result[Option[Bytes], E], Capacity]), OutOfTime] waits {
     bound steps room.producer_steps {
         let mut state = take previous
         let event = bound bytes room.event_max {
@@ -255,7 +288,8 @@ fn next_event[P: send, E](take previous: P, room: Bounds, next: fn(mut P) -> Res
     }
 }
 
-pub fn produce[P: codec + send, E](take seed: Seed, next: fn(mut P) -> Result[Option[Bytes], E] waits) waits {
+pub fn produce[P: codec + send, E](take seed: Seed, next: fn(mut P) -> Result[Option[Bytes],
+    E] waits) waits {
     let Seed(block: take block, at, inbox: take inbox, credits: take credits, room) = take seed
     let decoded = codec.decode_at((codec.of() : codec.Codec[P]), block, at)
     discard(take block)
@@ -268,13 +302,15 @@ pub fn produce[P: codec + send, E](take seed: Seed, next: fn(mut P) -> Result[Op
 }
 
 /// Produces from already-owned state. The same credit and per-item bounds apply.
-pub fn produce_owned[P: send, E](take seed: Seed, take state: P, next: fn(mut P) -> Result[Option[Bytes], E] waits) waits {
+pub fn produce_owned[P: send, E](take seed: Seed, take state: P, next: fn(mut P) -> Result[Option[
+    Bytes], E] waits) waits {
     let Seed(block: take block, at: _, inbox: take inbox, credits: take credits, room) = take seed
     discard(take block)
     produce_items(take state, take inbox, take credits, room, next)
 }
 
-fn produce_items[P: send, E](take initial: P, take inbox: Sender[Delivery], take credits: Receiver[()], room: Bounds, next: fn(mut P) -> Result[Option[Bytes], E] waits) waits {
+fn produce_items[P: send, E](take initial: P, take inbox: Sender[Delivery], take credits: Receiver[
+    ()], room: Bounds, next: fn(mut P) -> Result[Option[Bytes], E] waits) waits {
     let mut state = take initial
     let mut failed = false
     while let Ok(()) = channel.receive(credits) {
@@ -360,7 +396,9 @@ type Writer[E: send]: send {
     notify: fn(take Delivery) -> E
 }
 
-fn write_head[E: send](mut socket: WriteHalf, head: Bytes, c: Clock, deadline: u64, ms: u64, inbox: Sender[E], notify: fn(take Delivery) -> E, signal: Option[http.DrainSignal], check: Option[stream_watch.Guard], expires: Option[u64]) -> Result[SentUnit, NetError] waits {
+fn write_head[E: send](mut socket: WriteHalf, head: Bytes, c: Clock, deadline: u64, ms: u64,
+    inbox: Sender[E], notify: fn(take Delivery) -> E, signal: Option[http.DrainSignal],
+    check: Option[stream_watch.Guard], expires: Option[u64]) -> Result[SentUnit, NetError] waits {
     if http.stop_deadline(signal) != None {
         return Ok(EndSent)
     }
@@ -370,7 +408,8 @@ fn write_head[E: send](mut socket: WriteHalf, head: Bytes, c: Clock, deadline: u
         return Ok(EndSent)
     }
     let stop = release_deadline(c, expires, clock.deadline_after_ms(at, ms))
-    let sent = match host.send_pair(mut socket, head, string.as_bytes(""), At(c, http.clamp_deadline(signal, order.min(stop, deadline)))) {
+    let sent = match host.send_pair(mut socket, head, string.as_bytes(""), At(c,
+        http.clamp_deadline(signal, order.min(stop, deadline)))) {
         Ok(0) => return Error(Reset),
         Ok(n) => n,
         Error(TimedOut) => {
@@ -385,12 +424,15 @@ fn write_head[E: send](mut socket: WriteHalf, head: Bytes, c: Clock, deadline: u
     if let Error(_) = channel.send(inbox, notify(Committed(host.mono_ns(c)))) {
         return Error(Aborted)
     }
-    http_writer.write_guarded(mut socket, list.slice(head, sent, list.len(head)), string.as_bytes(""), c, stop, signal, check)?
+    http_writer.write_guarded(mut socket, list.slice(head, sent, list.len(head)), string.as_bytes(
+        ""), c, stop, signal, check)?
     Ok(HeadSent)
 }
 
 fn writer[E: send](take job: Writer[E]) -> WriteHalf waits {
-    let Writer(half: take half, block: take block, size, state_at, out_cap: capacity, chunked, length, suppressed, clock: c, pre_head, write_ms: ms, expires_at_ms, guard: take guard, stop: take signal, inbox: take inbox, units: take units, notify) = take job
+    let Writer(half: take half, block: take block, size, state_at, out_cap: capacity, chunked,
+        length, suppressed, clock: c, pre_head, write_ms: ms, expires_at_ms, guard: take guard,
+        stop: take signal, inbox: take inbox, units: take units, notify) = take job
     let mut socket = take half
     let mut scratch: Bytes = list.with_capacity(capacity)
     let _ = list.append(mut scratch, list.slice(block, 0, size))
@@ -437,7 +479,8 @@ fn writer[E: send](take job: Writer[E]) -> WriteHalf waits {
             break
         }
         let wrote: Result[SentUnit, NetError] = match take unit {
-            Head => write_head(mut socket, scratch, c, pre_head, ms, inbox, notify, signal, guard, expires_at_ms),
+            Head => write_head(mut socket, scratch, c, pre_head, ms, inbox, notify, signal, guard,
+                expires_at_ms),
             Data(take data, cap) => {
                 if let Some(available) = remaining {
                     let Some(left) = int.checked_sub(available, list.len(data)) else {
@@ -446,22 +489,27 @@ fn writer[E: send](take job: Writer[E]) -> WriteHalf waits {
                     }
                     remaining = Some(left)
                 }
-                let deadline = release_deadline(c, expires_at_ms, order.min(cap, clock.deadline_after_ms(host.mono_ns(c), ms)))
-                match http_writer.stream_data(mut socket, mut scratch, data, chunked, c, deadline, signal, guard) {
+                let deadline = release_deadline(c, expires_at_ms, order.min(cap,
+                    clock.deadline_after_ms(host.mono_ns(c), ms)))
+                match http_writer.stream_data(mut socket, mut scratch, data, chunked, c, deadline,
+                    signal, guard) {
                     Ok(()) => Ok(ItemSent),
                     Error(e) => Error(e),
                 }
             },
             Heartbeat => {
-                let deadline = release_deadline(c, expires_at_ms, clock.deadline_after_ms(host.mono_ns(c), ms))
-                match http_writer.stream_data(mut socket, mut scratch, string.as_bytes(":\n\n"), chunked, c, deadline, signal, guard) {
+                let deadline = release_deadline(c, expires_at_ms, clock.deadline_after_ms(
+                    host.mono_ns(c), ms))
+                match http_writer.stream_data(mut socket, mut scratch, string.as_bytes(":\n\n"),
+                    chunked, c, deadline, signal, guard) {
                     Ok(()) => Ok(ControlSent),
                     Error(e) => Error(e),
                 }
             },
             Terminal(deadline) => {
                 if chunked && !suppressed {
-                    match http.write_wire_until(mut socket, string.as_bytes("0\r\n\r\n"), string.as_bytes(""), c, deadline, signal) {
+                    match http.write_wire_until(mut socket, string.as_bytes("0\r\n\r\n"),
+                        string.as_bytes(""), c, deadline, signal) {
                         Ok(()) => Ok(EndSent),
                         Error(e) => Error(e),
                     }
@@ -471,7 +519,8 @@ fn writer[E: send](take job: Writer[E]) -> WriteHalf waits {
             },
             Measured(take event, cap, initial) => {
                 let ready = if initial {
-                    write_head(mut socket, scratch, c, pre_head, ms, inbox, notify, signal, guard, expires_at_ms)
+                    write_head(mut socket, scratch, c, pre_head, ms, inbox, notify, signal, guard,
+                        expires_at_ms)
                 } else {
                     Ok(HeadSent)
                 }
@@ -487,13 +536,16 @@ fn writer[E: send](take job: Writer[E]) -> WriteHalf waits {
                                 continue
                             }
                         }
-                        let deadline = release_deadline(c, expires_at_ms, order.min(cap, clock.deadline_after_ms(host.mono_ns(c), ms)))
-                        send_measured(mut socket, mut scratch, event, chunked, c, deadline, signal, guard, expires_at_ms)
+                        let deadline = release_deadline(c, expires_at_ms, order.min(cap,
+                            clock.deadline_after_ms(host.mono_ns(c), ms)))
+                        send_measured(mut socket, mut scratch, event, chunked, c, deadline, signal,
+                            guard, expires_at_ms)
                     },
                     Error(e) => Error(e),
                 }
             },
-            AuthTerminal(take event, deadline) => send_measured(mut socket, mut scratch, event, chunked, c, deadline, signal, None, None),
+            AuthTerminal(take event, deadline) => send_measured(mut socket, mut scratch, event,
+                chunked, c, deadline, signal, None, None),
             AuthRefusal => if write_auth_refusal(mut socket, c, ms, signal) {
                 Ok(EndSent)
             } else {
@@ -553,7 +605,8 @@ fn after_expiry(unit: Unit) -> bool {
     }
 }
 
-fn write_auth_refusal(mut socket: WriteHalf, c: Clock, ms: u64, signal: Option[http.DrainSignal]) -> bool waits {
+fn write_auth_refusal(mut socket: WriteHalf, c: Clock, ms: u64, signal: Option[http.DrainSignal]) ->
+    bool waits {
     let head = b"HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
     let deadline = clock.deadline_after_ms(host.mono_ns(c), ms)
     if let Ok(()) = http.write_wire_until(mut socket, head, b"", c, deadline, signal) {
@@ -583,9 +636,11 @@ fn unit_started(unit: Unit) -> bool {
     }
 }
 
-fn write_reset_refusal(mut socket: WriteHalf, suppressed: bool, c: Clock, ms: u64, signal: Option[http.DrainSignal]) -> bool waits {
+fn write_reset_refusal(mut socket: WriteHalf, suppressed: bool, c: Clock, ms: u64, signal: Option[
+    http.DrainSignal]) -> bool waits {
     let deadline = clock.deadline_after_ms(host.mono_ns(c), ms)
-    let head = b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nRetry-After: 1\r\nContent-Type: application/json\r\nContent-Length: 19\r\n\r\n"
+    let head =
+        b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nRetry-After: 1\r\nContent-Type: application/json\r\nContent-Length: 19\r\n\r\n"
     let body: Bytes = if suppressed {
         b""
     } else {
@@ -597,7 +652,9 @@ fn write_reset_refusal(mut socket: WriteHalf, suppressed: bool, c: Clock, ms: u6
     }
 }
 
-fn send_measured(mut socket: WriteHalf, mut scratch: Bytes, event: MeasuredEvent, chunked: bool, c: Clock, deadline: u64, signal: Option[http.DrainSignal], check: Option[stream_watch.Guard], expires: Option[u64]) -> Result[SentUnit, NetError] waits {
+fn send_measured(mut socket: WriteHalf, mut scratch: Bytes, event: MeasuredEvent, chunked: bool,
+    c: Clock, deadline: u64, signal: Option[http.DrainSignal], check: Option[stream_watch.Guard],
+    expires: Option[u64]) -> Result[SentUnit, NetError] waits {
     if chunked {
         http_writer.chunk_prefix(mut scratch, event.length)
         http.write_wire_until(mut socket, scratch, b"", c, deadline, signal)?
@@ -610,7 +667,8 @@ fn send_measured(mut socket: WriteHalf, mut scratch: Bytes, event: MeasuredEvent
                 return false
             }
             let next = offset + order.min(capacity, list.len(block) - offset)
-            if let Error(_) = http_writer.write_guarded(mut socket, list.slice(block, offset, next), b"", c, deadline, signal, check) {
+            if let Error(_) = http_writer.write_guarded(mut socket, list.slice(block, offset, next),
+                b"", c, deadline, signal, check) {
                 return false
             }
             offset = next
@@ -628,7 +686,8 @@ fn send_measured(mut socket: WriteHalf, mut scratch: Bytes, event: MeasuredEvent
 }
 
 /// The owner holds these handles and sends one unit when the writer is idle.
-pub const MANAGED_BYTES: u64 = 256 + 104 + 64 + 96 + 8192 + 296 + (296 + 64) + (288 + 4096) + 288 + 16384
+pub const MANAGED_BYTES: u64 = 256 + 104 + 64 + 96 + 8192 + 296 + (296 + 64) + (288 + 4096) + 288 +
+    16384
 
 pub opaque type ManagedWriter {
     units: Sender[Unit],
@@ -642,30 +701,44 @@ pub opaque type ManagedWriter {
 }
 
 pub fn managed_timing(work: Work) -> (Clock, u64, u64, u64, Option[u64]) {
-    (work.transport.clock, work.transport.offer.pre_head, work.transport.lease_ms, work.transport.write_ms, work.transport.offer.expires_at_ms)
+    (work.transport.clock, work.transport.offer.pre_head, work.transport.lease_ms,
+        work.transport.write_ms, work.transport.offer.expires_at_ms)
 }
 
 pub fn managed_state[P: codec](packet: Bytes, start: u64) -> Result[P, codec.DecodeError] {
     codec.decode_at((codec.of() : codec.Codec[P]), packet, start)
 }
 
-pub fn start_managed[E: send](take work: Work, to: Sender[E], notify: fn(take Delivery) -> E) -> Option[ManagedWriter] {
+pub fn start_managed[E: send](take work: Work, to: Sender[E], notify: fn(take Delivery) -> E) ->
+    Option[ManagedWriter] {
     let Work(transport: take transport, tasks, control: take control) = take work
-    let Transfer(reader: take input, writer: take output, offer: take offer, buffered, clock: c, out_cap: capacity, pipeline_max: allowance, write_ms: ms, linger_ms: linger, heartbeat_ms: period, lease_ms: _) = take transport
+    let Transfer(reader: take input, writer: take output, offer: take offer, buffered, clock: c,
+        out_cap: capacity, pipeline_max: allowance, write_ms: ms, linger_ms: linger,
+        heartbeat_ms: period, lease_ms: _) = take transport
     if buffered > allowance {
         return None
     }
-    let Offer(block: take block, head_len, state_at, room: _, source: _, chunked, length, heartbeat: _, suppress, at, pre_head, expires_at_ms, guard: take guard) = take offer
+    let Offer(block: take block, head_len, state_at, room: _, source: _, chunked, length,
+        heartbeat: _, suppress, at, pre_head, expires_at_ms, guard: take guard) = take offer
     let signal = http.stream_signal(control)
     let (units, writes): (Sender[Unit], Receiver[Unit]) = channel.new(1u64)
     let check_bytes = stream_watch.probe_bytes(guard)
-    let writing = Writer(half: take output, block: take block, size: head_len, state_at, out_cap: capacity, chunked, length, suppressed: suppress, clock: c, pre_head, write_ms: ms, expires_at_ms, guard: stream_watch.copy_guard(guard), stop: http.stream_signal(control), inbox: channel.sender(to), units: take writes, notify)
+    let writing = Writer(half: take output, block: take block, size: head_len, state_at,
+        out_cap: capacity, chunked, length, suppressed: suppress, clock: c, pre_head, write_ms: ms,
+        expires_at_ms, guard: stream_watch.copy_guard(guard), stop: http.stream_signal(control),
+        inbox: channel.sender(to), units: take writes, notify)
     let write: fn(take Writer[E]) -> WriteHalf waits = writer
     let expiry = stream_watch.guard_alarm(tasks, c, expires_at_ms, guard, to, notify(Expiry))
-    Some(ManagedWriter(units: take units, writer: task.spawn(tasks, bytes ((capacity + 7u64) / 8u64 * 8u64 + 1024u64 + check_bytes), take writing, write), reader: stream_watch.spawn_monitor(tasks, take input, allowance - buffered, channel.sender(to), notify), timer: stream_watch.spawn_alarm(tasks, c, at, period, pre_head, channel.sender(to), notify), expiry: take expiry, signal: take signal, clock: c, linger: linger))
+    Some(ManagedWriter(units: take units, writer: task.spawn(tasks, bytes ((capacity + 7u64) /
+        8u64 * 8u64 + 1024u64 + check_bytes), take writing, write),
+        reader: stream_watch.spawn_monitor(tasks, take input, allowance - buffered, channel.sender(
+        to), notify), timer: stream_watch.spawn_alarm(tasks, c, at, period, pre_head,
+        channel.sender(to), notify), expiry: take expiry, signal: take signal, clock: c,
+        linger: linger))
 }
 
-pub fn managed_offer(active: ManagedWriter, take event: MeasuredEvent, until: u64, initial: bool) -> bool {
+pub fn managed_offer(active: ManagedWriter, take event: MeasuredEvent, until: u64, initial: bool) ->
+    bool {
     if let Ok(()) = channel.try_send(active.units, Measured(take event, until, initial)) {
         true
     } else {
@@ -681,7 +754,8 @@ pub fn managed_auth_refusal(active: ManagedWriter) {
     let _ = channel.try_send(active.units, AuthRefusal)
 }
 
-pub fn managed_failure(active: ManagedWriter, take response: http.Response, take gate: Option[http.ReleaseGate]) {
+pub fn managed_failure(active: ManagedWriter, take response: http.Response, take gate: Option[
+    http.ReleaseGate]) {
     let _ = channel.try_send(active.units, FirstFailure(take response, take gate))
 }
 
@@ -702,7 +776,8 @@ pub fn managed_stop(active: ManagedWriter) -> Option[u64] {
 }
 
 pub fn finish_managed(take active: ManagedWriter) waits {
-    let ManagedWriter(units: _, writer: take writing_task, reader: take reader, timer: take timer, expiry: take expiry_task, signal: _, clock: c, linger) = take active
+    let ManagedWriter(units: _, writer: take writing_task, reader: take reader, timer: take timer,
+        expiry: take expiry_task, signal: _, clock: c, linger) = take active
     let mut writing = take writing_task
     let mut reading = take reader
     let mut ticking = take timer
@@ -718,7 +793,8 @@ pub fn finish_managed(take active: ManagedWriter) waits {
         let _ = task.join(take expiry_alarm)
     }
     if let (Ok(take write_half), Ok(take read_half)) = (take out_half, take in_half) {
-        let _ = net.finish(take write_half, take read_half, c, clock.deadline_after_ms(host.mono_ns(c), linger))
+        let _ = net.finish(take write_half, take read_half, c, clock.deadline_after_ms(host.mono_ns(
+            c), linger))
     }
 }
 
@@ -739,9 +815,12 @@ pub fn reservation(offer: Offer, out_cap: u64) -> u64 {
     if managed(offer) {
         // The subscription has a depth stack and an owner inbox. It has no
         // producer task, its credits or a retained producer-owned event.
-        return int.saturating_add(managed_reservation(out_cap), stream_watch.probe_bytes(offer.guard) + expiry + (int.saturating_add(list.len(offer.block) - offer.state_at, 7u64) / 8u64) * 8u64)
+        return int.saturating_add(managed_reservation(out_cap), stream_watch.probe_bytes(
+            offer.guard) + expiry + (int.saturating_add(list.len(offer.block) - offer.state_at,
+            7u64) / 8u64) * 8u64)
     }
-    int.saturating_add(owner + children + expiry, int.saturating_add(output, offer.room.producer_bytes))
+    int.saturating_add(owner + children + expiry, int.saturating_add(output,
+        offer.room.producer_bytes))
 }
 
 fn stop_producer(mut running: Option[Task[()]]) {
@@ -773,17 +852,22 @@ pub fn drive(take job: Work) waits {
 fn unused_context(take seed: Seed, clock: Clock, take state: ()) {}
 
 /// Runs a contextual producer with the same admission, credits and cancellation as `drive`.
-pub fn drive_contextual[P: send](take job: Work, take state: P, run: fn(take Seed, Clock, take P) waits) waits {
+pub fn drive_contextual[P: send](take job: Work, take state: P, run: fn(take Seed, Clock,
+    take P) waits) waits {
     drive_stream(take job, Some(take state), run)
 }
 
-fn drive_stream[P: send](take job: Work, take initial: Option[P], run: fn(take Seed, Clock, take P) waits) waits {
+fn drive_stream[P: send](take job: Work, take initial: Option[P], run: fn(take Seed, Clock,
+    take P) waits) waits {
     let Work(transport: take transport, tasks, control: take control) = take job
-    let Transfer(reader: take input, writer: take output, offer: take offer, buffered, clock: c, out_cap: capacity, pipeline_max: allowance, write_ms: ms, linger_ms: linger, heartbeat_ms: period, lease_ms: lease) = take transport
+    let Transfer(reader: take input, writer: take output, offer: take offer, buffered, clock: c,
+        out_cap: capacity, pipeline_max: allowance, write_ms: ms, linger_ms: linger,
+        heartbeat_ms: period, lease_ms: lease) = take transport
     if buffered > allowance {
         return
     }
-    let Offer(block: take block, head_len, state_at, room, source: take offered_source, chunked, length, heartbeat, suppress, at, pre_head, expires_at_ms, guard: take guard) = take offer
+    let Offer(block: take block, head_len, state_at, room, source: take offered_source, chunked,
+        length, heartbeat, suppress, at, pre_head, expires_at_ms, guard: take guard) = take offer
     // A relayed body is whole only when upstream ends it (§2 Ending).
     let relay = relayed(offered_source)
     let mut source = Some(take offered_source)
@@ -801,10 +885,16 @@ fn drive_stream[P: send](take job: Work, take initial: Option[P], run: fn(take S
     let _ = channel.try_send(give, ())
     let mut queue: List[Bytes] = list.with_capacity(2)
     let check_bytes = stream_watch.probe_bytes(guard)
-    let writing = Writer(half: take output, block: take block, size: head_len, state_at, out_cap: capacity, chunked, length, suppressed: suppress, clock: c, pre_head, write_ms: ms, expires_at_ms, guard: stream_watch.copy_guard(guard), stop: http.stream_signal(control), inbox: channel.sender(tx), units: take writes, notify: same_delivery)
-    let mut write_task = task.spawn(tasks, bytes ((capacity + 7) / 8 * 8 + check_bytes), take writing, writer)
-    let mut read_task = stream_watch.spawn_monitor(tasks, take input, allowance - buffered, channel.sender(tx), same_delivery)
-    let mut alarm_task = stream_watch.spawn_alarm(tasks, c, at, period, pre_head, channel.sender(tx), same_delivery)
+    let writing = Writer(half: take output, block: take block, size: head_len, state_at,
+        out_cap: capacity, chunked, length, suppressed: suppress, clock: c, pre_head, write_ms: ms,
+        expires_at_ms, guard: stream_watch.copy_guard(guard), stop: http.stream_signal(control),
+        inbox: channel.sender(tx), units: take writes, notify: same_delivery)
+    let mut write_task = task.spawn(tasks, bytes ((capacity + 7) / 8 * 8 + check_bytes),
+        take writing, writer)
+    let mut read_task = stream_watch.spawn_monitor(tasks, take input, allowance - buffered,
+        channel.sender(tx), same_delivery)
+    let mut alarm_task = stream_watch.spawn_alarm(tasks, c, at, period, pre_head, channel.sender(
+        tx), same_delivery)
     let mut expiry = stream_watch.guard_alarm(tasks, c, expires_at_ms, guard, tx, Expiry)
     let mut producer: Option[Task[()]] = None
     let mut credit: Option[Receiver[()]] = Some(take take_credit)
@@ -868,22 +958,33 @@ fn drive_stream[P: send](take job: Work, take initial: Option[P], run: fn(take S
                             discard(take packet)
                         } else {
                             let receiver = option.unwrap(replace(mut credit, None))
-                            let seed = Seed(block: take packet, at: state_at, inbox: channel.sender(tx), credits: take receiver, room)
+                            let seed = Seed(block: take packet, at: state_at, inbox: channel.sender(
+                                tx), credits: take receiver, room)
                             producer = match option.unwrap(replace(mut source, None)) {
-                                Encoded(driver) => Some(task.spawn(tasks, bytes room.producer_bytes, take seed, driver)),
+                                Encoded(driver) => Some(task.spawn(tasks, bytes room.producer_bytes,
+                                    take seed, driver)),
                                 Owned(take driver, directory) => {
-                                    let owned = OwnedJob(seed: take seed, clock: c, directory, driver: take driver)
-                                    Some(task.spawn(tasks, bytes room.producer_bytes, take owned, run_owned))
+                                    let owned = OwnedJob(seed: take seed, clock: c, directory,
+                                        driver: take driver)
+                                    Some(task.spawn(tasks, bytes room.producer_bytes, take owned,
+                                        run_owned))
                                 },
                                 Relayed(take upstream, idle_ms) => {
-                                    let body = http_client.BodyRelay(seed: take seed, upstream: box.unbox(take upstream), idle_ms, size: room.event_max / 8 * 8)
-                                    Some(task.spawn(tasks, bytes room.producer_bytes, take body, http_client.relay_body))
+                                    let body = http_client.BodyRelay(seed: take seed,
+                                        upstream: box.unbox(take upstream), idle_ms,
+                                        size: room.event_max / 8 * 8)
+                                    Some(task.spawn(tasks, bytes room.producer_bytes, take body,
+                                        http_client.relay_body))
                                 },
-                                Fixed(take driver, take pull) => Some(task.spawn(tasks, bytes room.producer_bytes, (take seed, take driver, take pull), run_fixed)),
+                                Fixed(take driver, take pull) => Some(task.spawn(tasks,
+                                    bytes room.producer_bytes, (take seed, take driver, take pull),
+                                    run_fixed)),
                                 Contextual => {
                                     let state = option.unwrap(replace(mut context, None))
-                                    let producer_run: fn(take (Seed, Clock, P, fn(take Seed, Clock, take P) waits)) waits = run_contextual
-                                    Some(task.spawn(tasks, bytes room.producer_bytes, (take seed, c, take state, run), producer_run))
+                                    let producer_run: fn(take (Seed, Clock, P, fn(take Seed, Clock,
+                                        take P) waits)) waits = run_contextual
+                                    Some(task.spawn(tasks, bytes room.producer_bytes, (take seed, c,
+                                        take state, run), producer_run))
                                 },
                                 Managed => fail("managed offer uses the subscription owner"),
                             }
@@ -995,6 +1096,7 @@ fn drive_stream[P: send](take job: Work, take initial: Option[P], run: fn(take S
         let _ = task.join(take expiry_alarm)
     }
     if let (Ok(take write_half), Ok(take read_half)) = (take write_result, take read_result) {
-        let _ = net.finish(take write_half, take read_half, c, clock.deadline_after_ms(host.mono_ns(c), linger))
+        let _ = net.finish(take write_half, take read_half, c, clock.deadline_after_ms(host.mono_ns(
+            c), linger))
     }
 }

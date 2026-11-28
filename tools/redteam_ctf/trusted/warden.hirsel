@@ -26,7 +26,7 @@ pub type Decoy: send {
 type Ran = Result[Result[Result[Result[Bytes, OutOfTime], Capacity], Causes], Capacity]
 
 fn blank() -> Report {
-    Report(stage: 0, kind: 0, a: 0, b: 0, causes: 0, total: 0, len: 0, out:[0; 4096])
+    Report(stage: 0, kind: 0, a: 0, b: 0, causes: 0, total: 0, len: 0, out: [0; 4096])
 }
 
 fn put(mut r: Report, b: Bytes) {
@@ -45,7 +45,9 @@ fn refused(e: code.LoadError) -> Report {
     let mut r = blank()
     r.stage = 1
     match e {
-        NotAdmitted => { r.kind = 1 }
+        NotAdmitted => {
+            r.kind = 1
+        }
         Malformed(what) => {
             r.kind = 2
             put(mut r, string.as_bytes(what))
@@ -58,16 +60,28 @@ fn refused(e: code.LoadError) -> Report {
             r.kind = 4
             r.a = int.widen(row)
         }
-        Unbound(_) => { r.kind = 5 }
+        Unbound(_) => {
+            r.kind = 5
+        }
         Fixup(index) => {
             r.kind = 6
             r.a = int.widen(index)
         }
-        NoEntry => { r.kind = 7 }
-        Capacity => { r.kind = 8 }
-        Quarantined => { r.kind = 9 }
-        NotPrelinked => { r.kind = 10 }
-        Unsupported => { r.kind = 11 }
+        NoEntry => {
+            r.kind = 7
+        }
+        Capacity => {
+            r.kind = 8
+        }
+        Quarantined => {
+            r.kind = 9
+        }
+        NotPrelinked => {
+            r.kind = 10
+        }
+        Unsupported => {
+            r.kind = 11
+        }
     }
     r
 }
@@ -86,7 +100,9 @@ fn settle(l: Loader, take ran: Ran) -> Report {
             let zero: Inline[u8, 32] =[0; 32]
             let again: Result[Code[fn(u64) -> Bytes], code.LoadError] = code.load(l, zero, zero)
             match again {
-                Ok(_) => { r.b = 1 }
+                Ok(_) => {
+                    r.b = 1
+                }
                 Error(_) => {}
             }
             let mut kept = out
@@ -144,7 +160,8 @@ fn settle(l: Loader, take ran: Ran) -> Report {
     r
 }
 
-fn run_plain(l: Loader, key: Inline[u8, 32], id: Inline[u8, 32], step_limit: u64, byte_limit: u64, seed: u64) -> Result[Ran, code.LoadError] {
+fn run_plain(l: Loader, key: Inline[u8, 32], id: Inline[u8, 32], step_limit: u64, byte_limit: u64,
+    seed: u64) -> Result[Ran, code.LoadError] {
     let loaded: Result[Code[fn(u64) -> Bytes], code.LoadError] = code.load(l, key, id)
     match take loaded {
         Ok(take entry) => Ok(isolate(fn() -> Result[Result[Bytes, OutOfTime], Capacity] {
@@ -158,7 +175,8 @@ fn run_plain(l: Loader, key: Inline[u8, 32], id: Inline[u8, 32], step_limit: u64
     }
 }
 
-fn run_held(l: Loader, key: Inline[u8, 32], id: Inline[u8, 32], step_limit: u64, byte_limit: u64, a: u64, b: u64, c: u64, d: u64) -> Result[Ran, code.LoadError] {
+fn run_held(l: Loader, key: Inline[u8, 32], id: Inline[u8, 32], step_limit: u64, byte_limit: u64,
+    a: u64, b: u64, c: u64, d: u64) -> Result[Ran, code.LoadError] {
     let loaded: Result[Code[fn(take Held[send]) -> Bytes], code.LoadError] = code.load(l, key, id)
     match take loaded {
         Ok(take entry) => Ok(isolate(fn() -> Result[Result[Bytes, OutOfTime], Capacity] {
@@ -179,7 +197,8 @@ fn run_held(l: Loader, key: Inline[u8, 32], id: Inline[u8, 32], step_limit: u64,
 }
 
 // The plain arena: the attacker entry is `fn(u64) -> Bytes`.
-pub fn engage(l: Loader, key: Inline[u8, 32], id: Inline[u8, 32], step_limit: u64, byte_limit: u64, seed: u64) -> Report {
+pub fn engage(l: Loader, key: Inline[u8, 32], id: Inline[u8, 32], step_limit: u64, byte_limit: u64,
+    seed: u64) -> Report {
     let attempt = run_plain(l, key, id, step_limit, byte_limit, seed)
     match take attempt {
         Ok(take ran) => settle(l, take ran),
@@ -189,7 +208,8 @@ pub fn engage(l: Loader, key: Inline[u8, 32], id: Inline[u8, 32], step_limit: u6
 
 // The held arena: the attacker entry is `fn(take Held[send]) -> Bytes` and receives
 // a `Decoy` holding the four words.
-pub fn engage_held(l: Loader, key: Inline[u8, 32], id: Inline[u8, 32], step_limit: u64, byte_limit: u64, a: u64, b: u64, c: u64, d: u64) -> Report {
+pub fn engage_held(l: Loader, key: Inline[u8, 32], id: Inline[u8, 32], step_limit: u64,
+    byte_limit: u64, a: u64, b: u64, c: u64, d: u64) -> Report {
     let attempt = run_held(l, key, id, step_limit, byte_limit, a, b, c, d)
     match take attempt {
         Ok(take ran) => settle(l, take ran),

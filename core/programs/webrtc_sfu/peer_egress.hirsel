@@ -62,7 +62,8 @@ fn collide(mut p: PeerSession, now: u64, ssrc: u32, mut out: Outbox) -> Result[(
             let first_seq: u16 = list.word_be(b, 0)
             let first_ts: u32 = list.word_be(b, 2)
             let clock = section_clock(p, p.tracks[t].section)
-            p.tracks[t].rewrite = rtp.rewrite.rewrite(clock, REWRITE_RANGES, REWRITE_FRAMES, int.widen(first_seq), first_ts) ?=> |c| Capacity(c)
+            p.tracks[t].rewrite = rtp.rewrite.rewrite(clock, REWRITE_RANGES, REWRITE_FRAMES,
+                int.widen(first_seq), first_ts) ?=> |c| Capacity(c)
             list.try_reserve(mut p.collided, 1) ?=> |c| Capacity(c)
             list.push(mut p.collided, id)
         }
@@ -112,14 +113,16 @@ pub fn collided(mut p: PeerSession) -> Option[u16] {
 /// keeps for the track's life while collision-free.
 /// `first_seq` and `first_ts` are the outgoing stream's first number and timestamp
 /// (RFC 3550 section 5.1: the router draws them at random).
-pub fn add_track(mut p: PeerSession, section: u8, first_seq: u16, first_ts: u32) -> Result[u16, PeerError] {
+pub fn add_track(mut p: PeerSession, section: u8, first_seq: u16, first_ts: u32) -> Result[u16,
+    PeerError] {
     let si: u64 = int.widen(section)
     if si >= list.len(p.sections) || !p.sections[si].agreed.send {
         return Error(Sdp(AnswerMismatch(section)))
     }
     let live = live_tracks(p)
     if live >= int.widen(p.limits.down_tracks) {
-        return Error(Capacity(Capacity(requested: live + 1, available: int.widen(p.limits.down_tracks))))
+        return Error(Capacity(Capacity(requested: live + 1, available: int.widen(
+            p.limits.down_tracks))))
     }
     let video = p.sections[si].agreed.media == Video
     let clock = section_clock(p, section)
@@ -134,10 +137,13 @@ pub fn add_track(mut p: PeerSession, section: u8, first_seq: u16, first_ts: u32)
     let mut fec: Option[FecState] = None
     if video && send_pt(p.sections[si].agreed, Flexfec) != None {
         let group = rtp.fec.group() ?=> |c| Capacity(c)
-        fec = Some(FecState(ssrc: draw(mut p), seq: first_seq, key: false, group: take group, policy: rtp.fec.policy()))
+        fec = Some(FecState(ssrc: draw(mut p), seq: first_seq, key: false, group: take group,
+            policy: rtp.fec.policy()))
     }
-    let history: rtp.history.History[Record] = rtp.history.history(p.repair_window.packets, p.limits.repair_profile.history_ns) ?=> |c| Capacity(c)
-    let rewrite = rtp.rewrite.rewrite(clock, REWRITE_RANGES, REWRITE_FRAMES, int.widen(first_seq), first_ts) ?=> |c| Capacity(c)
+    let history: rtp.history.History[Record] = rtp.history.history(p.repair_window.packets,
+        p.limits.repair_profile.history_ns) ?=> |c| Capacity(c)
+    let rewrite = rtp.rewrite.rewrite(clock, REWRITE_RANGES, REWRITE_FRAMES, int.widen(first_seq),
+        first_ts) ?=> |c| Capacity(c)
     let pictures = rtp.counter.counter(15, Compact, p.repair_window.counters) ?=> |c| Capacity(c)
     let tl0s = rtp.counter.counter(8, Compact, p.repair_window.counters) ?=> |c| Capacity(c)
     let frames = rtp.counter.counter(16, Translate, p.repair_window.counters) ?=> |c| Capacity(c)
@@ -146,7 +152,11 @@ pub fn add_track(mut p: PeerSession, section: u8, first_seq: u16, first_ts: u32)
         slot += 1
     }
     let id: u16 = int.narrow(slot)
-    let track = Track(id: id, section: section, video: video, opus_fmtp: None, ssrc: ssrc, rtx: rtx, highest: EMPTY, sent: rtp.stats.sent(clock), history: take history, src: None, rewrite: take rewrite, gated: None, pictures: take pictures, tl0s: take tl0s, tl0: 0, frames: take frames, frames_source: None, red: rtp.red.policy(), red_from: 0, nacked: 0, forwarded: 0, last_ts: first_ts, last_pt: 0, playout: None, fec: take fec)
+    let track = Track(id: id, section: section, video: video, opus_fmtp: None, ssrc: ssrc, rtx: rtx,
+        highest: EMPTY, sent: rtp.stats.sent(clock), history: take history, src: None,
+        rewrite: take rewrite, gated: None, pictures: take pictures, tl0s: take tl0s, tl0: 0,
+        frames: take frames, frames_source: None, red: rtp.red.policy(), red_from: 0, nacked: 0,
+        forwarded: 0, last_ts: first_ts, last_pt: 0, playout: None, fec: take fec)
     p.track_slots[slot] = int.narrow(live)
     list.push(mut p.tracks, take track)
     Ok(id)
@@ -154,7 +164,8 @@ pub fn add_track(mut p: PeerSession, section: u8, first_seq: u16, first_ts: u32)
 
 /// Point a down-track at a source layer (RTP-11 `target`). The router owns the map
 /// from `Layer(e, s, t)` to `(source, i)` (RTC-6).
-pub fn set_target(mut p: PeerSession, track: u16, t: rtp.rewrite.Target) -> Result[(), rtp.rewrite.TargetError] {
+pub fn set_target(mut p: PeerSession, track: u16, t: rtp.rewrite.Target) -> Result[(),
+    rtp.rewrite.TargetError] {
     if let Some(i) = track_index(p, track) {
         rtp.rewrite.target(mut p.tracks[i].rewrite, t)?
     }
@@ -162,7 +173,8 @@ pub fn set_target(mut p: PeerSession, track: u16, t: rtp.rewrite.Target) -> Resu
 }
 
 /// A source's sender report, for the switch timeline (RTP-11 `on_sr`).
-pub fn source_report(mut p: PeerSession, track: u16, source: u32, info: rtp.rtcp.SenderInfo, now: u64) {
+pub fn source_report(mut p: PeerSession, track: u16, source: u32, info: rtp.rtcp.SenderInfo,
+    now: u64) {
     if let Some(i) = track_index(p, track) {
         rtp.rewrite.on_sr(mut p.tracks[i].rewrite, source, info, now)
     }
@@ -261,7 +273,8 @@ fn descriptor(mut p: PeerSession, t: u64, leg: Leg, payload: Bytes) -> (Option[u
 // (RTP-11 Translate): the first frame the leg sends is 1, and a switch to another source
 // numbers on from the last frame sent. A frame the counter refuses goes without one.
 fn dependency(mut p: PeerSession, t: u64, leg: Leg, payload: Bytes) -> Option[Dd] {
-    if leg.codec != Av1 || leg.dd_len < 3 || leg.dd_len > DD_LIMIT || leg.dd_at + leg.dd_len > list.len(payload) {
+    if leg.codec != Av1 || leg.dd_len < 3 || leg.dd_len > DD_LIMIT || leg.dd_at + leg.dd_len >
+        list.len(payload) {
         return None
     }
     if p.tracks[t].frames_source != Some(leg.source) {
@@ -271,7 +284,8 @@ fn dependency(mut p: PeerSession, t: u64, leg: Leg, payload: Bytes) -> Option[Dd
     let hi: u64 = int.widen(payload[leg.dd_at + 1])
     let lo: u64 = int.widen(payload[leg.dd_at + 2])
     let number: i64 = int.widen(leg.unit.frame)
-    match rtp.counter.forward(mut p.tracks[t].frames, (leg.ts << 16) | number, Some((hi << 8) | lo), 16) {
+    match rtp.counter.forward(mut p.tracks[t].frames, (leg.ts << 16) | number, Some((hi << 8) | lo),
+        16) {
         Ok(v) => Some(Dd(at: leg.dd_at, len: leg.dd_len, frame: int.narrow(v))),
         Error(_) => None,
     }
@@ -297,9 +311,11 @@ fn closes(r: rtp.rewrite.Rewrite, leg: Leg) -> bool {
 
 // The payload as the leg sends it: the source bytes, with the descriptor's picture ID
 // and TL0PICIDX rewritten in place in `buf` from `at`.
-fn put_payload(mut buf: Bytes, at: u64, payload: Bytes, from: u64, len: u64, picture: Option[u16], tl0: Option[u8]) -> Result[(), PeerError] {
+fn put_payload(mut buf: Bytes, at: u64, payload: Bytes, from: u64, len: u64, picture: Option[u16],
+    tl0: Option[u8]) -> Result[(), PeerError] {
     if list.capacity(buf) - list.len(buf) < len {
-        return Error(Capacity(Capacity(requested: len, available: list.capacity(buf) - list.len(buf))))
+        return Error(Capacity(Capacity(requested: len, available: list.capacity(buf) - list.len(
+            buf))))
     }
     list.append(mut buf, list.slice(payload, from, from + len))
     if picture == None && tl0 == None {
@@ -335,7 +351,8 @@ fn put_payload(mut buf: Bytes, at: u64, payload: Bytes, from: u64, len: u64, pic
     Ok(())
 }
 
-fn write_rtx(mut p: PeerSession, now: u64, t: u64, index: u64, ts: u32, rec: Record, payload: Bytes, mut out: Outbox) -> Result[bool, PeerError] {
+fn write_rtx(mut p: PeerSession, now: u64, t: u64, index: u64, ts: u32, rec: Record, payload: Bytes,
+    mut out: Outbox) -> Result[bool, PeerError] {
     let si: u64 = int.widen(p.tracks[t].section)
     let Some(rpt) = rtx_pt(p.sections[si].agreed, rec.pt) else {
         return Ok(false)
@@ -345,8 +362,10 @@ fn write_rtx(mut p: PeerSession, now: u64, t: u64, index: u64, ts: u32, rec: Rec
     }
     let f = rtp.header.Fields(marker: rec.marker, pt: rpt, seq: rtx.seq, ts: ts, ssrc: rtx.ssrc)
     let osn: u16 = int.truncate(index)
-    let q = Paced(slot: 0, track: p.tracks[t].id, stream: Rtx, fields: f, level: None, voice: false, src: rec.src, dd: 0, cvo: rec.cvo, capture: rec.capture)
-    if stage(mut p, now, mut out, t, q, Retransmit, Some(osn), payload, rec.from, rec.len, rec.picture, rec.tl0, rec.dd)? {
+    let q = Paced(slot: 0, track: p.tracks[t].id, stream: Rtx, fields: f, level: None, voice: false,
+        src: rec.src, dd: 0, cvo: rec.cvo, capture: rec.capture)
+    if stage(mut p, now, mut out, t, q, Retransmit, Some(osn), payload, rec.from, rec.len,
+        rec.picture, rec.tl0, rec.dd)? {
         if let Some(mut current) = p.tracks[t].rtx {
             current.seq = int.wrapping_add(current.seq, 1u16)
         }
@@ -359,7 +378,9 @@ fn write_rtx(mut p: PeerSession, now: u64, t: u64, index: u64, ts: u32, rec: Rec
 // header is written when the pacer lets it out (`emit`). A full pacer refuses it,
 // and the refusal is counted. A section without TWCC has no estimate to pace at, so its
 // packets go out at once (RTC-5 step 2).
-fn stage(mut p: PeerSession, now: u64, mut out: Outbox, t: u64, q: Paced, class: rtp.pacer.Class, osn: Option[u16], payload: Bytes, from: u64, len: u64, picture: Option[u16], tl0: Option[u8], dd: Option[Dd]) -> Result[bool, PeerError] {
+fn stage(mut p: PeerSession, now: u64, mut out: Outbox, t: u64, q: Paced, class: rtp.pacer.Class,
+    osn: Option[u16], payload: Bytes, from: u64, len: u64, picture: Option[u16], tl0: Option[u8],
+    dd: Option[Dd]) -> Result[bool, PeerError] {
     let si: u64 = int.widen(p.tracks[t].section)
     if !p.sections[si].twcc {
         let extra: u64 = if osn == None {
@@ -430,8 +451,10 @@ fn stage(mut p: PeerSession, now: u64, mut out: Outbox, t: u64, q: Paced, class:
         list.push(mut p.free, slot)
         return Error(take e)
     }
-    let entry = Paced(slot: slot, track: q.track, stream: q.stream, fields: q.fields, level: q.level, voice: q.voice, src: q.src, dd: tail, cvo: q.cvo, capture: q.capture)
-    if let Error(_) = rtp.pacer.push(mut p.pacer, int.widen(q.track), class, RTP_HEADER + size, now, entry) {
+    let entry = Paced(slot: slot, track: q.track, stream: q.stream, fields: q.fields,
+        level: q.level, voice: q.voice, src: q.src, dd: tail, cvo: q.cvo, capture: q.capture)
+    if let Error(_) = rtp.pacer.push(mut p.pacer, int.widen(q.track), class, RTP_HEADER + size, now,
+        entry) {
         list.push(mut p.free, slot)
         p.drops.paced += 1
         return Ok(false)
@@ -527,7 +550,8 @@ fn pad_out(mut p: PeerSession, now: u64, pad: u8, mut out: Outbox) -> Result[(),
             let Some(rtx) = p.tracks[t].rtx else {
                 continue
             }
-            let f = rtp.header.Fields(marker: false, pt: rtx_payload, seq: rtx.seq, ts: p.tracks[t].last_ts, ssrc: rtx.ssrc)
+            let f = rtp.header.Fields(marker: false, pt: rtx_payload, seq: rtx.seq,
+                ts: p.tracks[t].last_ts, ssrc: rtx.ssrc)
             if let Some(mut current) = p.tracks[t].rtx {
                 current.seq = int.wrapping_add(current.seq, 1u16)
             }
@@ -538,11 +562,13 @@ fn pad_out(mut p: PeerSession, now: u64, pad: u8, mut out: Outbox) -> Result[(),
             }
             p.tracks[t].highest = index
             rtp.stats.on_sent(mut p.tracks[t].sent, 0)
-            rtp.header.Fields(marker: false, pt: p.tracks[t].last_pt, seq: int.truncate(index), ts: ts, ssrc: p.tracks[t].ssrc)
+            rtp.header.Fields(marker: false, pt: p.tracks[t].last_pt, seq: int.truncate(index),
+                ts: ts, ssrc: p.tracks[t].ssrc)
         }
         let si: u64 = int.widen(p.tracks[t].section)
         let wide: u32 = int.widen(pad)
-        let q = Paced(slot: 0, track: p.tracks[t].id, stream: Padding, fields: f, level: None, voice: false, src: p.who.gen, dd: 0, cvo: None, capture: None)
+        let q = Paced(slot: 0, track: p.tracks[t].id, stream: Padding, fields: f, level: None,
+            voice: false, src: p.who.gen, dd: 0, cvo: None, capture: None)
         leg_ext(mut p, now, t, si, RTP_HEADER + wide, q)?
         let _ = rtp.rtx.write_probe(f, view p.ext, pad, mut p.pkt) ?=> |take x| Rtp(x)
         let tag = own_tag(p)
@@ -607,7 +633,8 @@ fn emit(mut p: PeerSession, now: u64, q: Paced, mut out: Outbox) -> Result[(), P
         Media(guard: _) => q.fields.ssrc == p.tracks[t].ssrc,
         Rtx => track_rtx_ssrc(p, t) == Some(q.fields.ssrc),
         Fec => track_fec_ssrc(p, t) == Some(q.fields.ssrc),
-        Padding => q.fields.ssrc == p.tracks[t].ssrc || track_rtx_ssrc(p, t) == Some(q.fields.ssrc) || track_fec_ssrc(p, t) == Some(q.fields.ssrc),
+        Padding => q.fields.ssrc == p.tracks[t].ssrc || track_rtx_ssrc(p, t) == Some(
+            q.fields.ssrc) || track_fec_ssrc(p, t) == Some(q.fields.ssrc),
     }
     if !current {
         return Ok(())
@@ -623,7 +650,8 @@ fn emit(mut p: PeerSession, now: u64, q: Paced, mut out: Outbox) -> Result[(), P
     let _ = rtp.ext.write_header(q.fields, view p.ext, mut p.pkt) ?=> |take x| Rtp(x)
     if list.capacity(p.pkt) - list.len(p.pkt) < len + 16 {
         list.clear(mut p.pkt)
-        return Error(Capacity(Capacity(requested: len + 16, available: list.capacity(p.pkt) - list.len(p.pkt))))
+        return Error(Capacity(Capacity(requested: len + 16, available: list.capacity(p.pkt) -
+            list.len(p.pkt))))
     }
     list.append(mut p.pkt, list.slice(p.slab[at], 0, len))
     let full = match q.stream {
@@ -690,14 +718,16 @@ pub fn unpace(mut p: PeerSession, track: u16) {
 /// `Rewrite` decides: `Forward` goes out on the media SSRC in the subscriber's wire
 /// identity; `Late` goes out at once as an RFC 4588 repair on the RTX SSRC, or is
 /// dropped and counted when the leg negotiated no RTX; `Drop` and `Wait` send nothing.
-pub fn forward(mut p: PeerSession, now: u64, track: u16, leg: Leg, payload: Bytes, past: rtp.red.Ring, mut out: Outbox) -> Result[Sent, PeerError] {
+pub fn forward(mut p: PeerSession, now: u64, track: u16, leg: Leg, payload: Bytes,
+    past: rtp.red.Ring, mut out: Outbox) -> Result[Sent, PeerError] {
     if p.closed {
         return Error(Closed)
     }
     let Some(t) = track_index(p, track) else {
         return Error(Sdp(AnswerMismatch(0)))
     }
-    let decision = rtp.rewrite.on_packet(mut p.tracks[t].rewrite, leg.source, leg.index, leg.ts, now, leg.padding_only, leg.unit)
+    let decision = rtp.rewrite.on_packet(mut p.tracks[t].rewrite, leg.source, leg.index, leg.ts,
+        now, leg.padding_only, leg.unit)
     // A new switch gates the history: a NACK from before it answers nothing.
     let switch = rtp.rewrite.switch_index(p.tracks[t].rewrite)
     if switch != p.tracks[t].gated {
@@ -730,7 +760,8 @@ pub fn forward(mut p: PeerSession, now: u64, track: u16, leg: Leg, payload: Byte
     } else {
         None
     }
-    let rec = Record(src: leg.src, handle: leg.handle, from: leg.from, len: leg.len, ts: ts, marker: marker, pt: pt, picture: picture, tl0: tl0, dd: dd, cvo: cvo, capture: leg.capture)
+    let rec = Record(src: leg.src, handle: leg.handle, from: leg.from, len: leg.len, ts: ts,
+        marker: marker, pt: pt, picture: picture, tl0: tl0, dd: dd, cvo: cvo, capture: leg.capture)
     if late {
         if !write_rtx(mut p, now, t, index, ts, rec, payload, mut out)? {
             p.drops.late += 1
@@ -741,9 +772,11 @@ pub fn forward(mut p: PeerSession, now: u64, track: u16, leg: Leg, payload: Byte
         }
         return Ok(AsRepair)
     }
-    let f = rtp.header.Fields(marker: marker, pt: pt, seq: int.truncate(index), ts: ts, ssrc: p.tracks[t].ssrc)
+    let f = rtp.header.Fields(marker: marker, pt: pt, seq: int.truncate(index), ts: ts,
+        ssrc: p.tracks[t].ssrc)
     let size = guard(mut p, t, leg.unit)
-    let q = Paced(slot: 0, track: track, stream: Media(guard: size), fields: f, level: leg.level, voice: leg.voice, src: leg.src, dd: 0, cvo: cvo, capture: leg.capture)
+    let q = Paced(slot: 0, track: track, stream: Media(guard: size), fields: f, level: leg.level,
+        voice: leg.voice, src: leg.src, dd: 0, cvo: cvo, capture: leg.capture)
     let class: rtp.pacer.Class = if p.tracks[t].video {
         Video
     } else {
@@ -759,19 +792,22 @@ pub fn forward(mut p: PeerSession, now: u64, track: u16, leg: Leg, payload: Byte
             // payload type, from the primaries the unit kept.
             let mut buf = replace(mut p.red, list.new())
             list.clear(mut buf)
-            let built = rtp.red.write(mut buf, pt, past, leg.index, int.truncate(leg.ts), payload, leg.from, leg.len, distance, p.tracks[t].red_from)
+            let built = rtp.red.write(mut buf, pt, past, leg.index, int.truncate(leg.ts), payload,
+                leg.from, leg.len, distance, p.tracks[t].red_from)
             let r = match built {
                 Ok(n) => {
                     let mut g = q
                     g.fields.pt = rpt
                     stage(mut p, now, mut out, t, g, class, None, buf, 0, n, None, None, None)
                 },
-                Error(_) => stage(mut p, now, mut out, t, q, class, None, payload, leg.from, leg.len, picture, tl0, dd),
+                Error(_) => stage(mut p, now, mut out, t, q, class, None, payload, leg.from,
+                    leg.len, picture, tl0, dd),
             }
             p.red = take buf
             r?
         },
-        _ => stage(mut p, now, mut out, t, q, class, None, payload, leg.from, leg.len, picture, tl0, dd)?,
+        _ => stage(mut p, now, mut out, t, q, class, None, payload, leg.from, leg.len, picture, tl0,
+            dd)?,
     }
     if staged {
         p.tracks[t].forwarded += 1
@@ -791,7 +827,8 @@ pub fn forward(mut p: PeerSession, now: u64, track: u16, leg: Leg, payload: Byte
 
 /// Answer a `RepairAsk` with the plaintext its handle names, rebuilt from the
 /// recorded output rewrite, never from the track's current state.
-pub fn resend(mut p: PeerSession, now: u64, ask: RepairAsk, payload: Bytes, mut out: Outbox) -> Result[bool, PeerError] {
+pub fn resend(mut p: PeerSession, now: u64, ask: RepairAsk, payload: Bytes, mut out: Outbox) ->
+    Result[bool, PeerError] {
     if p.closed {
         return Ok(false)
     }
@@ -810,7 +847,8 @@ pub fn resend(mut p: PeerSession, now: u64, ask: RepairAsk, payload: Bytes, mut 
 
 /// Send the publisher of one inbound stream a keyframe request the router chose
 /// (RTC-6): a PLI or a FIR with its command sequence number.
-pub fn request_keyframe(mut p: PeerSession, ssrc: u32, req: rtp.loss.Request, mut out: Outbox) -> Result[(), PeerError] {
+pub fn request_keyframe(mut p: PeerSession, ssrc: u32, req: rtp.loss.Request, mut out: Outbox) ->
+    Result[(), PeerError] {
     // RR 8, CNAME chunk up to 264, FIR 20 and the SRTCP trailer 14 (RFC 3711 section 3.4).
     let mut b: Bytes = list.with_capacity(320)
     let empty: List[rtp.rtcp.Block] = list.new()

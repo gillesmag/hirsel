@@ -13,8 +13,11 @@ fn suites() -> List[schedule.Suite13] {
     take out
 }
 
-fn start_client(mut c: Connection, random: Random, mtu: u16, take name: String, take pins: List[handshake.Pin], take identity: Option[handshake.Identity]) -> Result[(), QuicError] {
-    let config = handshake.ClientConfig(name: string.into_bytes(take name), protocols: protocols(c.transport), pins: take pins, identity: take identity, group: X25519, parameters: parameters(c.transport, clone(c.local_id), mtu))
+fn start_client(mut c: Connection, random: Random, mtu: u16, take name: String, take pins: List[
+    handshake.Pin], take identity: Option[handshake.Identity]) -> Result[(), QuicError] {
+    let config = handshake.ClientConfig(name: string.into_bytes(take name), protocols: protocols(
+        c.transport), pins: take pins, identity: take identity, group: X25519,
+        parameters: parameters(c.transport, clone(c.local_id), mtu))
     match handshake.start_client(random, take config) {
         Ok((take h, take flight)) => {
             c.tls = Some(take h)
@@ -25,7 +28,8 @@ fn start_client(mut c: Connection, random: Random, mtu: u16, take name: String, 
     }
 }
 
-fn accept_tls(mut c: Connection, random: Random, mtu: u16, ids: handshake.PeerConnectionIds, wire: Bytes) -> Result[(), handshake.Error] {
+fn accept_tls(mut c: Connection, random: Random, mtu: u16, ids: handshake.PeerConnectionIds,
+    wire: Bytes) -> Result[(), handshake.Error] {
     let Some(take identity) = replace(mut c.server_id, None) else {
         return Error(LocalFailure)
     }
@@ -35,7 +39,8 @@ fn accept_tls(mut c: Connection, random: Random, mtu: u16, ids: handshake.PeerCo
     if list.len(c.reset) == 16 {
         p.stateless_reset_token = Some(clone(c.reset))
     }
-    let config = handshake.ServerConfig(protocols: protocols(c.transport), suites: suites(), identity: take identity, client_pins: clone(c.transport.client_pins), parameters: take p)
+    let config = handshake.ServerConfig(protocols: protocols(c.transport), suites: suites(),
+        identity: take identity, client_pins: clone(c.transport.client_pins), parameters: take p)
     let (initial_state, flight) = handshake.accept_client(random, config, ids, wire)?
     let mut h = take initial_state
     if !install_handshake(mut c.encrypted, mut h) {
@@ -46,12 +51,14 @@ fn accept_tls(mut c: Connection, random: Random, mtu: u16, ids: handshake.PeerCo
     Ok(())
 }
 
-fn advance_tls(mut c: Connection, now: u64, random: Random, mtu: u16, level: packet.Space, wire: Bytes, mut events: List[Event]) -> Result[(), handshake.Error] {
+fn advance_tls(mut c: Connection, now: u64, random: Random, mtu: u16, level: packet.Space,
+    wire: Bytes, mut events: List[Event]) -> Result[(), handshake.Error] {
     let (original, retry): (Option[Bytes], Option[Bytes]) = match c.side {
         Client => (Some(clone(c.original_id)), clone(c.retry_source)),
         Server => (None, None),
     }
-    let ids = handshake.PeerConnectionIds(initial_source: clone(c.peer_id), original_destination: take original, retry_source: take retry)
+    let ids = handshake.PeerConnectionIds(initial_source: clone(c.peer_id),
+        original_destination: take original, retry_source: take retry)
     let Some(take state) = replace(mut c.tls, None) else {
         return accept_tls(mut c, random, mtu, ids, wire)
     }
@@ -72,7 +79,8 @@ fn advance_tls(mut c: Connection, now: u64, random: Random, mtu: u16, level: pac
             if !install_application(mut c, take application_schedule) {
                 return Error(LocalFailure)
             }
-            recovery.set_max_ack_delay(mut c.recovery, now, int.saturating_mul(params.max_ack_delay_ms, 1000000))
+            recovery.set_max_ack_delay(mut c.recovery, now, int.saturating_mul(
+                params.max_ack_delay_ms, 1000000))
             c.peer_reset = clone(params.stateless_reset_token)
             let server = match c.side {
                 Server => true,
@@ -103,7 +111,8 @@ fn next_tls(mut c: Connection, level: packet.Space) -> Result[Option[Bytes], u64
     }
 }
 
-fn drain_tls(mut c: Connection, now: u64, random: Random, mtu: u16, level: packet.Space, mut events: List[Event]) -> Result[(), ConnectionFailure] {
+fn drain_tls(mut c: Connection, now: u64, random: Random, mtu: u16, level: packet.Space,
+    mut events: List[Event]) -> Result[(), ConnectionFailure] {
     while true {
         match next_tls(mut c, level) {
             Error(code) => return Error(Wire(code, 0x06)),

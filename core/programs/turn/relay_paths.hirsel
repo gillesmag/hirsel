@@ -25,7 +25,8 @@ fn permit_ip(mut r: Relay, i: u64, ip: Ip, now_ns: u64) -> Result[(), TurnError]
     Ok(())
 }
 
-fn success(mut r: Relay, v: Verified, h: stun_ice.Header, lifetime: Option[u32], mut out: Bytes) -> Result[u64, TurnError] {
+fn success(mut r: Relay, v: Verified, h: stun_ice.Header, lifetime: Option[u32], mut out: Bytes) ->
+    Result[u64, TurnError] {
     let mut b = stun_ice.start(h.method, Success, h.transaction, mut out) ?=> Wire
     if let Some(s) = lifetime {
         add_u32(mut b, stun_ice.LIFETIME, s, mut out)?
@@ -35,7 +36,8 @@ fn success(mut r: Relay, v: Verified, h: stun_ice.Header, lifetime: Option[u32],
 
 /// RFC 8656 section 8.2. A REQUESTED-ADDRESS-FAMILY other than the allocation's is 443;
 /// LIFETIME 0 deletes the allocation; an absent LIFETIME is the default.
-fn refresh(mut r: Relay, now: Now, v: Verified, h: stun_ice.Header, packet: Bytes, i: u64, mut out: Bytes) -> Result[u64, TurnError] {
+fn refresh(mut r: Relay, now: Now, v: Verified, h: stun_ice.Header, packet: Bytes, i: u64,
+    mut out: Bytes) -> Result[u64, TurnError] {
     if let Some(range) = find(r.fields, stun_ice.REQUESTED_ADDRESS_FAMILY) {
         match family_value(packet, range) {
             None => return relay_error(v, h, 400, None, mut out, mut r.scratch),
@@ -80,7 +82,8 @@ fn peers_of(r: Relay, packet: Bytes) -> Option[List[Addr]] {
 
 /// RFC 8656 section 10.2: every peer or none. A family other than the allocation's is 443,
 /// a peer the policy denies 403, and more than `permissions` 508.
-fn create_permission(mut r: Relay, now: Now, v: Verified, h: stun_ice.Header, packet: Bytes, i: u64, mut out: Bytes) -> Result[u64, TurnError] {
+fn create_permission(mut r: Relay, now: Now, v: Verified, h: stun_ice.Header, packet: Bytes, i: u64,
+    mut out: Bytes) -> Result[u64, TurnError] {
     let Some(peers) = peers_of(r, packet) else {
         return relay_error(v, h, 400, None, mut out, mut r.scratch)
     }
@@ -124,7 +127,8 @@ fn create_permission(mut r: Relay, now: Now, v: Verified, h: stun_ice.Header, pa
 
 /// RFC 8656 section 12.2. A binding's number and peer stay paired for its life and its
 /// 300 s quarantine; the pair itself may not be bound again until the quarantine ends.
-fn channel_bind(mut r: Relay, now: Now, v: Verified, h: stun_ice.Header, packet: Bytes, i: u64, mut out: Bytes) -> Result[u64, TurnError] {
+fn channel_bind(mut r: Relay, now: Now, v: Verified, h: stun_ice.Header, packet: Bytes, i: u64,
+    mut out: Bytes) -> Result[u64, TurnError] {
     let Some(c) = find(r.fields, stun_ice.CHANNEL_NUMBER) else {
         return relay_error(v, h, 400, None, mut out, mut r.scratch)
     }
@@ -185,7 +189,8 @@ fn channel_bind(mut r: Relay, now: Now, v: Verified, h: stun_ice.Header, packet:
         },
         None => {
             list.try_reserve(mut r.leases[i].bindings, 1) ?=> Capacity
-            list.push(mut r.leases[i].bindings, Binding(number: number, peer: peer, live: true, expires_ns: expires))
+            list.push(mut r.leases[i].bindings, Binding(number: number, peer: peer, live: true,
+                expires_ns: expires))
         },
     }
     r.due_ns = order.min(r.due_ns, expires)
@@ -194,11 +199,13 @@ fn channel_bind(mut r: Relay, now: Now, v: Verified, h: stun_ice.Header, packet:
 }
 
 /// One authenticated request on the 5-tuple's allocation at on, if any.
-fn dispatch(mut r: Relay, now: Now, rnd: Random, o: Origin, v: Verified, h: stun_ice.Header, packet: Bytes, on: Option[u64], mut out: Bytes) -> Result[u64, TurnError] {
+fn dispatch(mut r: Relay, now: Now, rnd: Random, o: Origin, v: Verified, h: stun_ice.Header,
+    packet: Bytes, on: Option[u64], mut out: Bytes) -> Result[u64, TurnError] {
     if h.method == stun_ice.ALLOCATE {
         return allocate(mut r, now, rnd, o, v, h, packet, on, mut out)
     }
-    let known = h.method == stun_ice.REFRESH || h.method == stun_ice.CREATE_PERMISSION || h.method == stun_ice.CHANNEL_BIND
+    let known = h.method == stun_ice.REFRESH || h.method == stun_ice.CREATE_PERMISSION ||
+        h.method == stun_ice.CHANNEL_BIND
     if !known {
         return relay_error(v, h, 400, None, mut out, mut r.scratch)
     }
@@ -225,7 +232,8 @@ fn grow(mut b: Bytes, n: u64) -> Result[(), TurnError] {
 
 /// Only Capacity and Clock reach the caller; every other error after authentication is a
 /// signed 500, and one before it a counted discard.
-fn serve_request(mut r: Relay, now: Now, rnd: Random, o: Origin, local: Addr, h: stun_ice.Header, packet: Bytes, mut out: Bytes) -> Result[Out, TurnError] {
+fn serve_request(mut r: Relay, now: Now, rnd: Random, o: Origin, local: Addr, h: stun_ice.Header,
+    packet: Bytes, mut out: Bytes) -> Result[Out, TurnError] {
     grow(mut out, RESPONSE_MAX)?
     grow(mut r.scratch, list.len(packet) + RESPONSE_MAX)?
     if h.method == 1 {
@@ -241,7 +249,8 @@ fn serve_request(mut r: Relay, now: Now, rnd: Random, o: Origin, local: Addr, h:
         list.append(mut username, r.leases[i].held.username)
         existing = Some(Held(username: take username, key: secret.share(r.leases[i].held.key)))
     }
-    let admitted = admit(mut r.g, now, o, local, packet, existing, mut r.fields, mut out, mut r.scratch)
+    let admitted = admit(mut r.g, now, o, local, packet, existing, mut r.fields, mut out,
+        mut r.scratch)
     let v = match admitted {
         Ok(Authentic(v)) => v,
         Ok(Reply(n)) => return Ok(Reply(o, n)),
@@ -287,7 +296,8 @@ fn send_indication(mut r: Relay, o: Origin, h: stun_ice.Header, packet: Bytes) -
         Ok(_) => h.method == stun_ice.SEND && !has(r.fields, stun_ice.DONT_FRAGMENT),
         Error(_) => false,
     }
-    let (Some(p), Some(d)) = (find(r.fields, stun_ice.XOR_PEER_ADDRESS), find(r.fields, stun_ice.DATA)) else {
+    let (Some(p), Some(d)) = (find(r.fields, stun_ice.XOR_PEER_ADDRESS), find(r.fields,
+        stun_ice.DATA)) else {
         r.discards.malformed += 1
         return Nothing
     }
@@ -361,7 +371,8 @@ fn channel_data_in(mut r: Relay, o: Origin, packet: Bytes) -> Out {
 
 /// One datagram or framed message from a client. A Stream origin that was never connected,
 /// or whose client differs from connected's, is discarded and counted unknown_stream.
-pub fn from_client(mut r: Relay, now: Now, rnd: Random, o: Origin, mut packet: Bytes, mut out: Bytes) -> Result[Out, TurnError] {
+pub fn from_client(mut r: Relay, now: Now, rnd: Random, o: Origin, mut packet: Bytes,
+    mut out: Bytes) -> Result[Out, TurnError] {
     advance(mut r, now.mono_ns)?
     let local = match o.ingress {
         Udp(a) => a,
@@ -397,7 +408,8 @@ pub fn from_client(mut r: Relay, now: Now, rnd: Random, o: Origin, mut packet: B
 
 /// A datagram received on relayed from peer into slot[lo..hi], with HEADROOM before lo and
 /// 3 bytes after hi. The ChannelData or Data indication header is written in place.
-pub fn from_peer(mut r: Relay, now: Now, relayed: Addr, peer: Addr, mut slot: Bytes, lo: u64, hi: u64) -> Result[Out, TurnError] {
+pub fn from_peer(mut r: Relay, now: Now, relayed: Addr, peer: Addr, mut slot: Bytes, lo: u64,
+    hi: u64) -> Result[Out, TurnError] {
     advance(mut r, now.mono_ns)?
     if lo < HEADROOM || hi < lo || hi + 3 > list.len(slot) {
         return Error(Config)

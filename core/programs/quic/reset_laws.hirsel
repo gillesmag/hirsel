@@ -75,7 +75,8 @@ fn check_reset_length(n: u64, got: u64) {
 fn restart_is_recognized() {
     let mut server = qs3_server(None)
     let mut client = qs3_client()
-    let _ = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None, transport_config(None)))
+    let _ = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()),
+        None, transport_config(None)))
     let mut at_server: List[quic.Event] = list.new()
     let mut at_client: List[quic.Event] = list.new()
     let mut trigger: Bytes = b""
@@ -147,7 +148,8 @@ fn reset_lengths() {
                 fail("exactly one reset per short-header trigger")
             }
             check_reset_length(n, list.len(replies[0]))
-            if replies[0][0] & 0xc0 != 0x40 || tail(replies[0]) != expected_token(clone(list.slice(trigger, 1, 9))) {
+            if replies[0][0] & 0xc0 != 0x40 || tail(replies[0]) != expected_token(clone(list.slice(
+                trigger, 1, 9))) {
                 fail("the reset ends in the token of the trigger's CID")
             }
         }

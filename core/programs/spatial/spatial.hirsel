@@ -100,11 +100,14 @@ fn point_schema(mut s: std.codec.Schema) -> Result[(), std.codec.EncodeError] {
 
 // Points ordered by their Hilbert position: 8 big-endian bytes.
 pub fn key() -> std.codec.Key[Point] {
-    std.codec.key_make(code.describe(encode_point), code.describe(decode_point), code.describe(point_schema))
+    std.codec.key_make(code.describe(encode_point), code.describe(decode_point), code.describe(
+        point_schema))
 }
 
 // A Many index of table t on the points `by` gives for each row.
-pub fn index[K, V](mut d: store.Declare, mut t: store.TableDecl[K, V], name: String, by: StaticFn[fn(K, V) -> Result[List[Point], Capacity]]) -> Result[store.Index[Point, K, V, ()], store.Error] {
+pub fn index[K, V](mut d: store.Declare, mut t: store.TableDecl[K, V], name: String, by: StaticFn[
+    fn(K, V) -> Result[List[Point], Capacity]]) -> Result[store.Index[Point, K, V, ()],
+    store.Error] {
     store.index(mut d, mut t, name, Many, by, key())
 }
 
@@ -204,7 +207,8 @@ pub fn ranges(b: Box, budget: u64) -> List[Range] {
 
 // Every entry of ix whose point lies in b, as (point, row key), in key order.
 // A row with several points in b appears once for each of them.
-pub fn within[K, V, P](tx: store.Tx, ix: store.Index[Point, K, V, P], b: Box) -> Result[List[(Point, K)], store.Error] {
+pub fn within[K, V, P](tx: store.Tx, ix: store.Index[Point, K, V, P], b: Box) -> Result[List[(Point,
+    K)], store.Error] {
     let mut found: List[(Point, K)] = list.new()
     for r in ranges(b, RANGES) {
         let mut entries = store.entries(tx, ix, Included(point_at(r.lo)), Included(point_at(r.hi)))?

@@ -1,6 +1,7 @@
 // An index owns only the moov and the top-level file ranges. All table
 // positions are offsets into its moov; all sample positions are file offsets.
-pub type VodError = Framing(Error) | BadMovie | BadTable | UnsupportedVod | ResourceLimit | ReadFailed
+pub type VodError = Framing(Error) | BadMovie | BadTable | UnsupportedVod | ResourceLimit
+    | ReadFailed
 
 pub type VodLimits {
     metadata_bytes: u64,
@@ -94,7 +95,8 @@ fn vod_box(input: Bytes, at: u64, limit: u64) -> Result[BoxHeader, VodError] {
     }
 }
 
-fn fetch_range(at: u64, n: u64, read: scoped fn(u64, u64) -> Result[Bytes, VodError] waits) -> Result[Bytes, VodError] waits {
+fn fetch_range(at: u64, n: u64, read: scoped fn(u64, u64) -> Result[Bytes, VodError] waits) ->
+    Result[Bytes, VodError] waits {
     let raw = read(at, n)?
     if list.len(raw) != n {
         return Error(ReadFailed)
@@ -102,7 +104,8 @@ fn fetch_range(at: u64, n: u64, read: scoped fn(u64, u64) -> Result[Bytes, VodEr
     Ok(take raw)
 }
 
-fn top_box(at: u64, end: u64, read: scoped fn(u64, u64) -> Result[Bytes, VodError] waits) -> Result[TopBox, VodError] waits {
+fn top_box(at: u64, end: u64, read: scoped fn(u64, u64) -> Result[Bytes, VodError] waits) -> Result[
+    TopBox, VodError] waits {
     if end - at < 8 {
         return Error(BadMovie)
     }
@@ -327,7 +330,8 @@ fn edit_at(input: Bytes, table: Table, width: u64, i: u64) -> Edit {
     }
     let rate_hi: u16 = list.word_be(input, at + width - 4)
     let rate_lo: u16 = list.word_be(input, at + width - 2)
-    Edit(duration: duration, media_time: media_time, rate_integer: int.truncate(rate_hi), rate_fraction: int.truncate(rate_lo))
+    Edit(duration: duration, media_time: media_time, rate_integer: int.truncate(rate_hi),
+        rate_fraction: int.truncate(rate_lo))
 }
 
 fn nearest_ticks(value: u64, from: u32, to: u32) -> Result[u64, VodError] {
@@ -345,7 +349,8 @@ fn nearest_ticks(value: u64, from: u32, to: u32) -> Result[u64, VodError] {
 
 // mdhd is in the track clock; edits are in the movie clock. A trailing
 // rounding tick in mvhd or tkhd cannot extend the available media.
-fn track_presentation(input: Bytes, edits: Table, edit_width: u64, movie_scale: u32, media_scale: u32, raw_duration: u64) -> Result[(u64, u64), VodError] {
+fn track_presentation(input: Bytes, edits: Table, edit_width: u64, movie_scale: u32,
+    media_scale: u32, raw_duration: u64) -> Result[(u64, u64), VodError] {
     let mut shown = 0u64
     let mut start = 0u64
     let mut visible = false
@@ -404,7 +409,9 @@ fn read_hdr(input: Bytes, start: u64, end: u64) -> Result[track.Hdr, VodError] {
                         }
                         None
                     }
-                    hdr.colour = Some(track.Colour(primaries: list.word_be(input, off + 4), transfer: list.word_be(input, off + 6), matrix: list.word_be(input, off + 8), full_range: full))
+                    hdr.colour = Some(track.Colour(primaries: list.word_be(input, off + 4),
+                        transfer: list.word_be(input, off + 6), matrix: list.word_be(input, off +
+                        8), full_range: full))
                 }
             },
             0x636c6c69 => {
@@ -414,7 +421,8 @@ fn read_hdr(input: Bytes, start: u64, end: u64) -> Result[track.Hdr, VodError] {
                 if n != 4 {
                     return Error(BadMovie)
                 }
-                hdr.content_light = Some(track.ContentLight(max_content: list.word_be(input, off), max_frame_average: list.word_be(input, off + 2)))
+                hdr.content_light = Some(track.ContentLight(max_content: list.word_be(input, off),
+                    max_frame_average: list.word_be(input, off + 2)))
             },
             0x6d646376 => {
                 if let Some(_) = hdr.mastering_display {
@@ -425,9 +433,13 @@ fn read_hdr(input: Bytes, start: u64, end: u64) -> Result[track.Hdr, VodError] {
                 }
                 let mut primaries: Inline[(u16, u16), 3] =[(0, 0), (0, 0), (0, 0)]
                 for i in 0u64 .. 3 {
-                    primaries[i] = (list.word_be(input, off + i * 4), list.word_be(input, off + i * 4 + 2))
+                    primaries[i] = (list.word_be(input, off + i * 4), list.word_be(input, off + i *
+                        4 + 2))
                 }
-                hdr.mastering_display = Some(track.MasteringDisplay(primaries: primaries, white_point: (list.word_be(input, off + 12), list.word_be(input, off + 14)), max_luminance: list.word_be(input, off + 16), min_luminance: list.word_be(input, off + 20)))
+                hdr.mastering_display = Some(track.MasteringDisplay(primaries: primaries,
+                    white_point: (list.word_be(input, off + 12), list.word_be(input, off + 14)),
+                    max_luminance: list.word_be(input, off + 16), min_luminance: list.word_be(input,
+                    off + 20)))
             },
             _ => {},
         }
@@ -447,7 +459,8 @@ fn self_contained(input: Bytes, minf: BoxHeader) -> Result[(), VodError] {
         return Error(UnsupportedVod)
     }
     let location = vod_box(input, dref.body + 8, dref.next)?
-    if location.next != dref.next || location.kind != 0x75726c20 || location.next - location.body != 4 {
+    if location.next != dref.next || location.kind != 0x75726c20 || location.next - location.body !=
+        4 {
         return Error(UnsupportedVod)
     }
     let flags: u32 = list.word_be(input, location.body)
@@ -487,7 +500,8 @@ fn read_vod_track(input: Bytes, trak: BoxHeader, movie_scale: u32) -> Result[Vod
     }
     let (tables, sample_count, decode_duration) = read_tables(input, stbl)?
     let (edits, edit_width) = read_edits(input, trak)?
-    let (start_us, duration) = track_presentation(input, edits, edit_width, movie_scale, timescale, media_duration)?
+    let (start_us, duration) = track_presentation(input, edits, edit_width, movie_scale, timescale,
+        media_duration)?
     let duration_us = nearest_ticks(duration, timescale, 1000000)?
     let kind: track.TrackKind = if handler == VIDEO_HANDLER {
         if entry.next - entry.body < 78 {
@@ -496,18 +510,25 @@ fn read_vod_track(input: Bytes, trak: BoxHeader, movie_scale: u32) -> Result[Vod
         let width: u16 = list.word_be(input, entry.body + 24)
         let height: u16 = list.word_be(input, entry.body + 26)
         let hdr = read_hdr(input, entry.body + 78, entry.next)?
-        Video(width: int.widen(width), height: int.widen(height), rotation: matrix_rotation(matrix), hdr: hdr)
+        Video(width: int.widen(width), height: int.widen(height), rotation: matrix_rotation(matrix),
+            hdr: hdr)
     } else if handler == AUDIO_HANDLER {
         let (rate, channels) = audio_format(input, entry)?
         Audio(channels: int.widen(channels), sample_rate: Some(float.from_int(rate)))
     } else {
         Other(int.widen(handler))
     }
-    let info = TrackIndex(id: id, kind: kind, codec: entry.kind, timescale: timescale, media_duration: media_duration, presentation_duration: duration, movie_duration: movie_duration, sample_count: sample_count, decode_duration: decode_duration, matrix: matrix)
-    Ok(VodTrack(info: info, entry: FileRange(start: start, end: entry.next), edits: edits, edit_width: edit_width, presentation_start_us: start_us, presentation_duration_us: duration_us, tables: tables))
+    let info = TrackIndex(id: id, kind: kind, codec: entry.kind, timescale: timescale,
+        media_duration: media_duration, presentation_duration: duration,
+        movie_duration: movie_duration, sample_count: sample_count,
+        decode_duration: decode_duration, matrix: matrix)
+    Ok(VodTrack(info: info, entry: FileRange(start: start, end: entry.next), edits: edits,
+        edit_width: edit_width, presentation_start_us: start_us,
+        presentation_duration_us: duration_us, tables: tables))
 }
 
-fn read_moov(take metadata: Bytes, file_size: u64, take media: List[FileRange], track_limit: u64, layout: VodLayout) -> Result[Vod, VodError] {
+fn read_moov(take metadata: Bytes, file_size: u64, take media: List[FileRange], track_limit: u64,
+    layout: VodLayout) -> Result[Vod, VodError] {
     let moov = vod_box(metadata, 0, list.len(metadata))?
     if moov.kind != MOOV || moov.next != list.len(metadata) {
         return Error(BadMovie)
@@ -561,12 +582,15 @@ fn read_moov(take metadata: Bytes, file_size: u64, take media: List[FileRange], 
     } else {
         span
     }
-    Ok(Vod(movie: MovieInfo(timescale: scale, duration: duration, file_size: file_size, presentation_duration_us: presentation_us), layout: layout, metadata: take metadata, tracks: take tracks, media: take media))
+    Ok(Vod(movie: MovieInfo(timescale: scale, duration: duration, file_size: file_size,
+        presentation_duration_us: presentation_us), layout: layout, metadata: take metadata,
+        tracks: take tracks, media: take media))
 }
 
 // Reads box headers and the moov only. The reader must supply exactly the
 // requested bytes from one immutable file snapshot.
-pub fn video_probe(file_size: u64, limits: VodLimits, read: scoped fn(u64, u64) -> Result[Bytes, VodError] waits) -> Result[Vod, VodError] waits {
+pub fn video_probe(file_size: u64, limits: VodLimits, read: scoped fn(u64, u64) -> Result[Bytes,
+    VodError] waits) -> Result[Vod, VodError] waits {
     let mut at = 0u64
     let mut inspected = 0u64
     let mut moov: Option[FileRange] = None
@@ -604,7 +628,8 @@ pub fn video_probe(file_size: u64, limits: VodLimits, read: scoped fn(u64, u64) 
         return Error(ResourceLimit)
     }
     let metadata = fetch_range(range.start, n, read)?
-    let layout = VodLayout(moov: range, first_mdat: first_mdat, has_relative_index: has_relative_index)
+    let layout = VodLayout(moov: range, first_mdat: first_mdat,
+        has_relative_index: has_relative_index)
     read_moov(take metadata, file_size, take media, limits.tracks, layout)
 }
 

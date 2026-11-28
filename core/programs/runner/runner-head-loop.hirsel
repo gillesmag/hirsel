@@ -1,4 +1,6 @@
-fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take inbox: Receiver[HeadInput], take drain: Option[HeadDrain], mut tables: Option[triggers.Tables]) -> Result[bool, store.Error] waits {
+fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take inbox: Receiver[
+    HeadInput], take drain: Option[HeadDrain], mut tables: Option[triggers.Tables]) -> Result[bool,
+    store.Error] waits {
     let mut closed = false
     let mut settled = false
     let mut input: Option[HeadInput] = None
@@ -76,7 +78,8 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
         }
         match take next {
             Some(ReadStreamTime(to)) => {
-                let _ = channel.try_send(to, StreamTime(now_ms: store.keyed_time(head.db), retention_ms: store.stream_retention_ms(head.db)))
+                let _ = channel.try_send(to, StreamTime(now_ms: store.keyed_time(head.db),
+                    retention_ms: store.stream_retention_ms(head.db)))
                 continue
             },
             Some(RunRequest(take req)) => {
@@ -93,7 +96,8 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                 if let Some(control) = drain {
                     if closed || !none(drain_window(latest.read(control.window))) {
                         let _ = channel.try_send(host_result, Error(AttemptBusy))
-                    } else if let Error(take why) = start_write_pause(mut pause, take work, control) {
+                    } else if let Error(take why) = start_write_pause(mut pause, take work,
+                        control) {
                         let _ = channel.try_send(host_result, Error(take why))
                     } else {
                         if starting {
@@ -128,7 +132,8 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                 continue
             },
             Some(ExportCommand(take command)) => {
-                let ExportCommand(scratch: scratch, attempt: take attempt, retry: retry, answer: take host_result) = box.unbox(take command)
+                let ExportCommand(scratch: scratch, attempt: take attempt, retry: retry,
+                    answer: take host_result) = box.unbox(take command)
                 let allowed: Result[(), store.DeployError] = if none(drain) || closed {
                     Error(AttemptBusy)
                 } else if retry {
@@ -140,7 +145,8 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                 }
                 let exported: Result[store.ExportCopy, store.DeployError] = match take allowed {
                     Ok(()) => match activation_version(head.db) {
-                        Ok(version) => store.begin_export_copy(mut head.db, scratch, take attempt, version),
+                        Ok(version) => store.begin_export_copy(mut head.db, scratch, take attempt,
+                            version),
                         Error(take why) => Error(Store(take why)),
                     },
                     Error(take why) => Error(take why),
@@ -152,8 +158,10 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                 continue
             },
             Some(BackupCommand(take command)) => {
-                let BackupCommand(target: target, attempt: take attempt, answer: take host_result) = box.unbox(take command)
-                let backed: Result[store.ExportCopy, store.DeployError] = if closed || !none(pause) {
+                let BackupCommand(target: target, attempt: take attempt, answer: take host_result) =
+                    box.unbox(take command)
+                let backed: Result[store.ExportCopy, store.DeployError] = if closed || !none(
+                    pause) {
                     Error(AttemptBusy)
                 } else {
                     store.begin_backup(mut head.db, target, take attempt)
@@ -170,7 +178,8 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                 continue
             },
             Some(ReserveImport(take command)) => {
-                let ReserveImport(checked: take checked, image: take image, fates: take fates, answer: take host_result) = box.unbox(take command)
+                let ReserveImport(checked: take checked, image: take image, fates: take fates,
+                    answer: take host_result) = box.unbox(take command)
                 let reserved = match settlement_check(head.db, checked, image, fates) {
                     Ok(()) => store.reserve_import(mut head.db, take checked),
                     Error(why) => Error(why),
@@ -179,9 +188,11 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                 continue
             },
             Some(KeepImport(take command)) => {
-                let KeepImport(built: take built, answer: take host_result) = box.unbox(take command)
+                let KeepImport(built: take built, answer: take host_result) = box.unbox(
+                    take command)
                 let digest = store.imported_digest(built)
-                let kept: Result[Inline[u8, 32], store.DeployError] = match store.keep_import(mut head.db, take built) {
+                let kept: Result[Inline[u8, 32], store.DeployError] = match store.keep_import(
+                    mut head.db, take built) {
                     Ok(()) => Ok(digest),
                     Error(take why) => Error(take why),
                 }
@@ -320,16 +331,20 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
 // Sends the store's attention to Status when its mark moved since the last
 // report (RUNNER-SPEC CHANGES-v2.75). An answer that cannot be allocated keeps the last
 // one, and the next turn tries again.
-fn report_attention(db: store.Db, done: Upkeep, drain: Option[HeadDrain], mut reported: Option[((u64, u64, bool), (u64, u64, u64, u64, u64, u64))]) {
+fn report_attention(db: store.Db, done: Upkeep, drain: Option[HeadDrain], mut reported: Option[((
+    u64, u64, bool), (u64, u64, u64, u64, u64, u64))]) {
     let Some(control) = view drain else {
         return
     }
-    let mark = (store.attention_mark(db), (done.swept, done.tours, done.scrub_faults, done.walks, done.walk_findings, done.projected))
+    let mark = (store.attention_mark(db), (done.swept, done.tours, done.scrub_faults, done.walks,
+        done.walk_findings, done.projected))
     if reported == Some(mark) {
         return
     }
     if let Ok(take seen) = store.attention(db) {
-        let counts = UpkeepCounts(swept: done.swept, tours: done.tours, scrub_faults: done.scrub_faults, walks: done.walks, walk_findings: done.walk_findings, projected: done.projected)
+        let counts = UpkeepCounts(swept: done.swept, tours: done.tours,
+            scrub_faults: done.scrub_faults, walks: done.walks, walk_findings: done.walk_findings,
+            projected: done.projected)
         if let Ok(()) = channel.try_send(control.events, StoreAttention(take seen, counts)) {
             reported = Some(mark)
         }
@@ -341,7 +356,8 @@ fn report_attention(db: store.Db, done: Upkeep, drain: Option[HeadDrain], mut re
 // empty until the head's first turn. `Status.upkeep` counts the head's idle
 // upkeep (Head.upkeep) beside it, republished when a count moves. Republished
 // at the current phase, so the watch channel gets no send.
-fn publish_store(status: Latest[Status], observer: Option[StatusObserver], mut current: Status, take seen: store.Attention, counts: UpkeepCounts) -> Result[(), StartError] waits {
+fn publish_store(status: Latest[Status], observer: Option[StatusObserver], mut current: Status,
+    take seen: store.Attention, counts: UpkeepCounts) -> Result[(), StartError] waits {
     current.store = take seen
     current.upkeep = counts
     let now = current.phase
@@ -352,8 +368,10 @@ fn copy_status(value: Status) -> Status {
     clone(value)
 }
 
-fn head_is_idle[G: send, H: shareable + inert + send](head: Head[G, H], idle: u64) -> Result[bool, store.Error] waits {
-    if map.len(head.busy) != 0u64 || list.len(head.waiting) != 0u64 || list.len(head.parked) != 0u64 || keyed_work_pending(head) || store.export_leased(head.db) {
+fn head_is_idle[G: send, H: shareable + inert + send](head: Head[G, H], idle: u64) -> Result[bool,
+    store.Error] waits {
+    if map.len(head.busy) != 0u64 || list.len(head.waiting) != 0u64 || list.len(head.parked) !=
+        0u64 || keyed_work_pending(head) || store.export_leased(head.db) {
         return Ok(false)
     }
     if let Some(drive) = head.trigger_drive {

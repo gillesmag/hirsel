@@ -1,4 +1,5 @@
-fn relay_offer_swept(mut rl: turn.Relay, now: turn.Now, rnd: Random, o: turn.Origin, packet: Bytes, mut k: SweepCalls) -> Result[(turn.Out, Bytes), turn.TurnError] {
+fn relay_offer_swept(mut rl: turn.Relay, now: turn.Now, rnd: Random, o: turn.Origin, packet: Bytes,
+    mut k: SweepCalls) -> Result[(turn.Out, Bytes), turn.TurnError] {
     let mut p = copy_of(packet)
     let mut out: Bytes = list.new()
     let Some(b) = sweep_call(mut k) else {
@@ -23,7 +24,8 @@ fn relay_offer_swept(mut rl: turn.Relay, now: turn.Now, rnd: Random, o: turn.Ori
     }
 }
 
-fn relay_exchange_swept(mut rl: turn.Relay, now: turn.Now, rnd: Random, o: turn.Origin, packet: Bytes, mut k: SweepCalls) -> Result[Bytes, turn.TurnError] {
+fn relay_exchange_swept(mut rl: turn.Relay, now: turn.Now, rnd: Random, o: turn.Origin,
+    packet: Bytes, mut k: SweepCalls) -> Result[Bytes, turn.TurnError] {
     let (r, out0) = relay_offer_swept(mut rl, now, rnd, o, packet, mut k)?
     let mut out = out0
     if let Reply(to, n) = r {
@@ -36,7 +38,8 @@ fn relay_exchange_swept(mut rl: turn.Relay, now: turn.Now, rnd: Random, o: turn.
     fail("relay request not answered")
 }
 
-fn relay_revoke_swept(mut rl: turn.Relay, now: turn.Now, mut k: SweepCalls) -> Result[u64, turn.TurnError] {
+fn relay_revoke_swept(mut rl: turn.Relay, now: turn.Now, mut k: SweepCalls) -> Result[u64,
+    turn.TurnError] {
     let Some(b) = sweep_call(mut k) else {
         return turn.revoke(mut rl, b"alice", 1700000001, now)
     }
@@ -52,7 +55,8 @@ fn relay_revoke_swept(mut rl: turn.Relay, now: turn.Now, mut k: SweepCalls) -> R
     }
 }
 
-fn relay_connected_swept(mut rl: turn.Relay, now: turn.Now, mut k: SweepCalls) -> Result[(), turn.TurnError] {
+fn relay_connected_swept(mut rl: turn.Relay, now: turn.Now, mut k: SweepCalls) -> Result[(),
+    turn.TurnError] {
     let Some(b) = sweep_call(mut k) else {
         return turn.connected(mut rl, 7, SERVER, HOST_C, now)
     }
@@ -92,43 +96,53 @@ fn show_relay_sweep_end(e: RelaySweepEnd, mut out: String) {
     string.push_u64(mut out, e.replies)
 }
 
-fn swept_relay_flow(mut rl: turn.Relay, rnd: Random, now: turn.Now, o: turn.Origin, mut k: SweepCalls) -> Result[RelaySweepEnd, turn.TurnError] {
+fn swept_relay_flow(mut rl: turn.Relay, rnd: Random, now: turn.Now, o: turn.Origin,
+    mut k: SweepCalls) -> Result[RelaySweepEnd, turn.TurnError] {
     let challenge = relay_exchange_swept(mut rl, now, rnd, o, bare(7), mut k)?
     let nonce = value_of(challenge, stun_ice.NONCE)
-    let allocate = relay_exchange_swept(mut rl, now, rnd, o, alice(stun_ice.ALLOCATE, 1, copy_of(nonce), list_of1(udp_transport())), mut k)?
+    let allocate = relay_exchange_swept(mut rl, now, rnd, o, alice(stun_ice.ALLOCATE, 1, copy_of(
+        nonce), list_of1(udp_transport())), mut k)?
     if code_of(allocate) != 0 {
         fail("allocate refused")
     }
-    let permission = relay_exchange_swept(mut rl, now, rnd, o, alice(stun_ice.CREATE_PERMISSION, 2, copy_of(nonce), list_of1(Xor(stun_ice.XOR_PEER_ADDRESS, PEER_1))), mut k)?
+    let permission = relay_exchange_swept(mut rl, now, rnd, o, alice(stun_ice.CREATE_PERMISSION, 2,
+        copy_of(nonce), list_of1(Xor(stun_ice.XOR_PEER_ADDRESS, PEER_1))), mut k)?
     if code_of(permission) != 0 {
         fail("permission refused")
     }
-    let bind_reply = relay_exchange_swept(mut rl, now, rnd, o, alice(stun_ice.CHANNEL_BIND, 3, copy_of(nonce), list_of2(channel_attr(0x4000), Xor(stun_ice.XOR_PEER_ADDRESS, PEER_2))), mut k)?
+    let bind_reply = relay_exchange_swept(mut rl, now, rnd, o, alice(stun_ice.CHANNEL_BIND, 3,
+        copy_of(nonce), list_of2(channel_attr(0x4000), Xor(stun_ice.XOR_PEER_ADDRESS, PEER_2))),
+        mut k)?
     if code_of(bind_reply) != 0 {
         fail("channel bind refused")
     }
-    let (send_out, _) = relay_offer_swept(mut rl, now, rnd, o, send_indication(PEER_1, b"abc", 4), mut k)?
+    let (send_out, _) = relay_offer_swept(mut rl, now, rnd, o, send_indication(PEER_1, b"abc", 4),
+        mut k)?
     if let ToPeer(_, _, _) = send_out {} else {
         fail("send indication not relayed")
     }
-    let (channel_out, _) = relay_offer_swept(mut rl, now, rnd, o, channel_data(0x4000, b"abc"), mut k)?
+    let (channel_out, _) = relay_offer_swept(mut rl, now, rnd, o, channel_data(0x4000, b"abc"),
+        mut k)?
     if let ToPeer(_, _, _) = channel_out {} else {
         fail("channel data not relayed")
     }
     relay_connected_swept(mut rl, now, mut k)?
     let revoked = relay_revoke_swept(mut rl, now, mut k)?
     let counts = turn.relay_counts(rl)
-    Ok(RelaySweepEnd(allocations: counts.allocations, permissions: counts.permissions, channels: counts.channels, pool_free: counts.pool_free, revoked: revoked, replies: 4))
+    Ok(RelaySweepEnd(allocations: counts.allocations, permissions: counts.permissions,
+        channels: counts.channels, pool_free: counts.pool_free, revoked: revoked, replies: 4))
 }
 
-fn swept_relay(seed: u64, index: u64, budget: Option[std.refuse.Budget]) -> std.refuse.Refusal[RelaySweepEnd] {
+fn swept_relay(seed: u64, index: u64, budget: Option[std.refuse.Budget]) -> std.refuse.Refusal[
+    RelaySweepEnd] {
     let mut k = SweepCalls(budget: budget, calls: 0, next: None, sent: 0, waits: 0)
     let rnd = provide.random(seed + index)
     let mut rl = new_relay(relay_config(), list_of2(POOL_1, POOL_2), seed + index)
     let o = udp(HOST_A)
     let end = match swept_relay_flow(mut rl, rnd, at(1000), o, mut k) {
         Ok(take e) => take e,
-        Error(_) => RelaySweepEnd(allocations: 999, permissions: 999, channels: 999, pool_free: 999, revoked: 999, replies: 999),
+        Error(_) => RelaySweepEnd(allocations: 999, permissions: 999, channels: 999, pool_free: 999,
+            revoked: 999, replies: 999),
     }
     std.refuse.Refusal(end: end, calls: k.calls, next: k.next)
 }

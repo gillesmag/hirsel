@@ -1,5 +1,6 @@
 // RFC 6381 sample entry identifiers and their codec configuration records.
-pub type Config = Avc1(Bytes) | Avc3(Bytes) | Hvc1(Bytes) | Hev1(Bytes) | Av01(Bytes) | Mp4a(u8, Bytes)
+pub type Config = Avc1(Bytes) | Avc3(Bytes) | Hvc1(Bytes) | Hev1(Bytes) | Av01(Bytes) | Mp4a(u8,
+    Bytes)
 
 pub type Error = Truncated | InvalidConfiguration | Unsupported
 
@@ -26,7 +27,8 @@ fn avc_string(prefix: String, record: Bytes) -> Result[String, Error] {
     if list.len(record) < 7 {
         return Error(Truncated)
     }
-    if record[0] != 1 || (record[4] & 0xfc) != 0xfc || (record[4] & 3) == 2 || (record[5] & 0xe0) != 0xe0 {
+    if record[0] != 1 || (record[4] & 0xfc) != 0xfc || (record[4] & 3) == 2 || (record[5] & 0xe0) !=
+        0xe0 {
         return Error(InvalidConfiguration)
     }
     let mut out = string.from(prefix)
@@ -94,7 +96,8 @@ fn av1_string(record: Bytes) -> Result[String, Error] {
     let high_tier = (record[2] & 0x80) != 0
     let high_depth = (record[2] & 0x40) != 0
     let twelve_bit = (record[2] & 0x20) != 0
-    if record[0] != 0x81 || profile > 2 || (high_tier && level < 8) || (twelve_bit && (profile != 2 || !high_depth)) {
+    if record[0] != 0x81 || profile > 2 || (high_tier && level < 8) || (twelve_bit && (profile !=
+        2 || !high_depth)) {
         return Error(InvalidConfiguration)
     }
     let depth: u64 = if twelve_bit {

@@ -9,7 +9,8 @@ pub type Path {
     peer: Addr
 }
 
-pub type IceError = Wire(Error) | BadCredentials | BadCheck | UnknownBase | BadCandidate | DuplicateCandidate | PairLimit | RepeatedTransaction | ClockOutOfOrder | Resources(Capacity)
+pub type IceError = Wire(Error) | BadCredentials | BadCheck | UnknownBase | BadCandidate
+    | DuplicateCandidate | PairLimit | RepeatedTransaction | ClockOutOfOrder | Resources(Capacity)
 
 pub opaque type Credentials {
     ufrag: Bytes,
@@ -30,7 +31,8 @@ type Selection {
 fn ice_text(b: Bytes, lo: u64, hi: u64) -> bool {
     for i in lo .. hi {
         let x = b[i]
-        if !(x >= b'a' && x <= b'z') && !(x >= b'A' && x <= b'Z') && !(x >= b'0' && x <= b'9') && x != b'+' && x != b'/' {
+        if !(x >= b'a' && x <= b'z') && !(x >= b'A' && x <= b'Z') && !(x >= b'0' && x <= b'9') &&
+            x != b'+' && x != b'/' {
             return false
         }
     }
@@ -41,7 +43,8 @@ fn ice_text(b: Bytes, lo: u64, hi: u64) -> bool {
 pub fn credentials(take ufrag: Bytes, take password: Bytes) -> Result[Credentials, IceError] {
     let u = list.len(ufrag)
     let p = list.len(password)
-    if u < 4 || u > 256 || p < 22 || p > 256 || !ice_text(ufrag, 0, u) || !ice_text(password, 0, p) {
+    if u < 4 || u > 256 || p < 22 || p > 256 || !ice_text(ufrag, 0, u) || !ice_text(password, 0,
+        p) {
         return Error(BadCredentials)
     }
     Ok(Credentials(ufrag: take ufrag, password: take password))
@@ -71,7 +74,8 @@ pub fn lite(take local: Credentials, take bases: List[Local]) -> Result[Lite, Ic
 /// The heap bytes a responder of `bases` bases keeps beyond its `Lite` value and its
 /// credentials (RTC-10 `room_cost`), when its bases come in a list of that capacity.
 pub fn lite_heap(bases: u64) -> u64 {
-    option.unwrap(charge.seq(bytes[Local], bases)) + option.unwrap(charge.seq(bytes[Selection], bases))
+    option.unwrap(charge.seq(bytes[Local], bases)) + option.unwrap(charge.seq(bytes[Selection],
+        bases))
 }
 
 fn selection_index(paths: List[Selection], component: u16) -> Option[u64] {
@@ -100,10 +104,12 @@ fn ice_username(packet: Bytes, username: Option[Range], ufrag: Bytes) -> bool {
     if user.hi < colon + 5 || user.hi > colon + 257 || packet[colon] != b':' {
         return false
     }
-    list.compare_bytes(list.slice(packet, user.lo, colon), ufrag) == Equal && ice_text(packet, colon + 1, user.hi)
+    list.compare_bytes(list.slice(packet, user.lo, colon), ufrag) == Equal && ice_text(packet,
+        colon + 1, user.hi)
 }
 
-fn incoming_check(local: Credentials, packet: Bytes, mut scratch: Bytes) -> Result[Message, IceError] {
+fn incoming_check(local: Credentials, packet: Bytes, mut scratch: Bytes) -> Result[Message,
+    IceError] {
     let msg = match verify(packet, local.password, mut scratch) {
         Ok(m) => m,
         Error(e) => {
@@ -117,13 +123,15 @@ fn incoming_check(local: Credentials, packet: Bytes, mut scratch: Bytes) -> Resu
         return Error(BadCredentials)
     }
     match (msg.priority, msg.role) {
-        (Some(p), Some(r)) if p > 0 && p <= 0x7effffff && (!msg.nominate || r.role == Controlling) => Ok(msg),
+        (Some(p), Some(r)) if p > 0 && p <= 0x7effffff && (!msg.nominate || r.role ==
+            Controlling) => Ok(msg),
         (None, None) if !msg.nominate => Ok(msg), // RFC 7675 consent probe
         _ => Error(BadCheck),
     }
 }
 
-fn reply_success(tx: Transaction, peer: Addr, key: Bytes, mut out: Bytes, mut scratch: Bytes) -> Result[u64, IceError] {
+fn reply_success(tx: Transaction, peer: Addr, key: Bytes, mut out: Bytes, mut scratch: Bytes) ->
+    Result[u64, IceError] {
     match binding_success(tx, peer, Sha1, true, key, mut out, mut scratch) {
         Ok(n) => Ok(n),
         Error(e) => Error(Wire(e)),
@@ -134,7 +142,8 @@ fn reply_success(tx: Transaction, peer: Addr, key: Bytes, mut out: Bytes, mut sc
 /// path for its component, and a later one from another source moves it (NAT
 /// rebinding; mediasoup's IceServer does the same). An ordinary check moves nothing.
 /// The caller sends out[0,n) back to peer from base.
-pub fn lite_receive(mut agent: Lite, base: Addr, peer: Addr, packet: Bytes, mut out: Bytes, mut scratch: Bytes) -> Result[u64, IceError] {
+pub fn lite_receive(mut agent: Lite, base: Addr, peer: Addr, packet: Bytes, mut out: Bytes,
+    mut scratch: Bytes) -> Result[u64, IceError] {
     let Some(component) = local_component(agent.bases, base) else {
         return Error(UnknownBase)
     }
@@ -142,7 +151,8 @@ pub fn lite_receive(mut agent: Lite, base: Addr, peer: Addr, packet: Bytes, mut 
     let n = reply_success(msg.transaction, peer, agent.credentials.password, mut out, mut scratch)?
     if msg.nominate {
         if let Some(i) = selection_index(agent.paths, component) {
-            agent.paths[i] = Selection(component: component, path: Some(Path(component: component, base: base, peer: peer)))
+            agent.paths[i] = Selection(component: component, path: Some(Path(component: component,
+                base: base, peer: peer)))
         }
     }
     Ok(n)
@@ -170,7 +180,8 @@ pub fn lite_select_signaled(mut agent: Lite, paths: List[Path]) -> Result[(), Ic
         let Some(component) = local_component(agent.bases, path.base) else {
             return Error(UnknownBase)
         }
-        if path.component != component || path.peer.port == 0 || !same_family(path.base.ip, path.peer.ip) {
+        if path.component != component || path.peer.port == 0 || !same_family(path.base.ip,
+            path.peer.ip) {
             return Error(BadCandidate)
         }
         for j in 0u64 .. i {

@@ -27,8 +27,10 @@ fn same(a: u64, b: u64, take what: String) {
 fn codepoints_match_draft() -> Result[(), ()] {
     // draft-17 §9.2 HTTP/3 settings.
     same(h3_wire.SETTINGS_WT_ENABLED, 0x20b8933b, "SETTINGS_WT_ENABLED, draft-17 §9.2")
-    same(h3_wire.SETTINGS_WT_INITIAL_MAX_STREAMS_UNI, 0x2b64, "SETTINGS_WT_INITIAL_MAX_STREAMS_UNI, §9.2")
-    same(h3_wire.SETTINGS_WT_INITIAL_MAX_STREAMS_BIDI, 0x2b65, "SETTINGS_WT_INITIAL_MAX_STREAMS_BIDI, §9.2")
+    same(h3_wire.SETTINGS_WT_INITIAL_MAX_STREAMS_UNI, 0x2b64,
+        "SETTINGS_WT_INITIAL_MAX_STREAMS_UNI, §9.2")
+    same(h3_wire.SETTINGS_WT_INITIAL_MAX_STREAMS_BIDI, 0x2b65,
+        "SETTINGS_WT_INITIAL_MAX_STREAMS_BIDI, §9.2")
     same(h3_wire.SETTINGS_WT_INITIAL_MAX_DATA, 0x2b61, "SETTINGS_WT_INITIAL_MAX_DATA, §9.2")
     // draft-17 §9.3 signal value and §9.4 stream type.
     same(h3_wire.SIGNAL_WT_BIDI, 0x41, "WT_STREAM signal, draft-17 §4.3")
@@ -51,13 +53,17 @@ fn codepoints_match_draft() -> Result[(), ()] {
     same(h3_wire.CAPSULE_WT_MAX_DATA, 0x190B4D3D, "WT_MAX_DATA, §9.6")
     same(h3_wire.CAPSULE_WT_DATA_BLOCKED, 0x190B4D41, "WT_DATA_BLOCKED, §9.6")
     // RFC 9220 §3/§5, RFC 9297 §2.1.1/§5, RFC 9204 §5.
-    same(h3_wire.SETTINGS_ENABLE_CONNECT_PROTOCOL, 0x08, "SETTINGS_ENABLE_CONNECT_PROTOCOL, RFC 9220 §3")
+    same(h3_wire.SETTINGS_ENABLE_CONNECT_PROTOCOL, 0x08,
+        "SETTINGS_ENABLE_CONNECT_PROTOCOL, RFC 9220 §3")
     same(h3_wire.SETTINGS_H3_DATAGRAM, 0x33, "SETTINGS_H3_DATAGRAM, RFC 9297 §5.1")
     same(h3_wire.H3_DATAGRAM_ERROR, 0x33, "H3_DATAGRAM_ERROR, RFC 9297 §5.2")
     same(h3_wire.CAPSULE_DATAGRAM, 0x00, "DATAGRAM capsule, RFC 9297 §5.4")
-    same(h3_wire.SETTINGS_QPACK_MAX_TABLE_CAPACITY, 0x01, "SETTINGS_QPACK_MAX_TABLE_CAPACITY, RFC 9204 §5")
-    same(h3_wire.SETTINGS_QPACK_BLOCKED_STREAMS, 0x07, "SETTINGS_QPACK_BLOCKED_STREAMS, RFC 9204 §5")
-    same(h3_wire.SETTINGS_MAX_FIELD_SECTION_SIZE, 0x06, "SETTINGS_MAX_FIELD_SECTION_SIZE, RFC 9114 §7.2.4.1")
+    same(h3_wire.SETTINGS_QPACK_MAX_TABLE_CAPACITY, 0x01,
+        "SETTINGS_QPACK_MAX_TABLE_CAPACITY, RFC 9204 §5")
+    same(h3_wire.SETTINGS_QPACK_BLOCKED_STREAMS, 0x07,
+        "SETTINGS_QPACK_BLOCKED_STREAMS, RFC 9204 §5")
+    same(h3_wire.SETTINGS_MAX_FIELD_SECTION_SIZE, 0x06,
+        "SETTINGS_MAX_FIELD_SECTION_SIZE, RFC 9114 §7.2.4.1")
     // RFC 9114 §11.2.1 frame types and §11.2.4 / RFC 9204 §4.2 stream types.
     same(h3_wire.FRAME_DATA, 0x00, "DATA, RFC 9114 §11.2.1")
     same(h3_wire.FRAME_HEADERS, 0x01, "HEADERS, §11.2.1")
@@ -99,7 +105,8 @@ fn codepoints_match_draft() -> Result[(), ()] {
     if let Some(_) = h3_wire.application_code_of(0x52e4a40fa8f9) {
         fail("a reserved HTTP/3 code mapped to an application code")
     }
-    if h3_wire.application_code_of(0x52e4a40fa8fa) != Some(30u32) || h3_wire.application_code_of(0x52e5ac983162) != Some(0xffffffffu32) {
+    if h3_wire.application_code_of(0x52e4a40fa8fa) != Some(30u32) || h3_wire.application_code_of(
+        0x52e5ac983162) != Some(0xffffffffu32) {
         fail("the inverse of draft-17 Figure 4")
     }
     Ok(())
@@ -157,7 +164,8 @@ fn qpack_static_vectors() -> Result[(), ()] {
     static_row(31, b"accept-encoding", b"gzip, deflate, br")
     static_row(58, b"strict-transport-security", b"max-age=31536000; includesubdomains; preload")
     static_row(72, b"accept-language", b"")
-    static_row(85, b"content-security-policy", b"script-src 'none'; object-src 'none'; base-uri 'none'")
+    static_row(85, b"content-security-policy",
+        b"script-src 'none'; object-src 'none'; base-uri 'none'")
     static_row(90, b"origin", b"")
     static_row(98, b"x-frame-options", b"sameorigin")
     // Appendix B.1 sends /index.html raw; our encoder Huffman-codes it (8 < 11 bytes), so
@@ -180,7 +188,8 @@ fn qpack_static_vectors() -> Result[(), ()] {
     list.push(mut connect, field(b":authority", b"example.com"))
     list.push(mut connect, field(b":path", b"/moq"))
     list.push(mut connect, field(b"origin", b"https://example.com"))
-    encodes(connect, hex(b"0000cf2f00b95d8749c87a3f8bf058d360ea4567b12b4ecfd750882f91d35d055c87a751836293f65f4b8e9d29ad171860be474d7415721e9f"))
+    encodes(connect, hex(
+        b"0000cf2f00b95d8749c87a3f8bf058d360ea4567b12b4ecfd750882f91d35d055c87a751836293f65f4b8e9d29ad171860be474d7415721e9f"))
     // :status 200, 404 and 403 are indices 25, 27 and 68; 68 passes the 6-bit prefix: ff 05.
     let mut statuses: List[qpack.Field] = list.new()
     list.push(mut statuses, field(b":status", b"200"))
@@ -210,7 +219,8 @@ fn qpack_static_vectors() -> Result[(), ()] {
     // Decoder stream: Stream Cancellation (01, §4.4.2) is consumed; a Section
     // Acknowledgment (1, §4.4.1) or Insert Count Increment (00, §4.4.3) is an error.
     same(result.unwrap(qpack.read_decoder_stream(hex(b"44"), 0, 1)), 1, "stream cancellation")
-    same(result.unwrap(qpack.read_decoder_stream(hex(b"447f"), 0, 2)), 1, "partial cancellation waits")
+    same(result.unwrap(qpack.read_decoder_stream(hex(b"447f"), 0, 2)), 1,
+        "partial cancellation waits")
     if let Error(DecoderStream) = qpack.read_decoder_stream(hex(b"84"), 0, 1) {} else {
         fail("a Section Acknowledgment accepted")
     }
@@ -235,7 +245,8 @@ fn huffman_vector(plain: Bytes, coded: Bytes) {
 
 fn huffman_refused(coded: Bytes) {
     let mut back: Bytes = list.new()
-    if let Error(Decompression) = qpack.huffman_decode(coded, 0, list.len(coded), 1024, mut back) {} else {
+    if let Error(Decompression) = qpack.huffman_decode(coded, 0, list.len(coded), 1024,
+        mut back) {} else {
         fail("a malformed Huffman string decoded")
     }
 }
@@ -264,9 +275,11 @@ fn huffman_round_trip_and_vectors() -> Result[(), ()] {
     huffman_vector(b"307", hex(b"640eff"))
     huffman_vector(b"private", hex(b"aec3771a4b"))
     huffman_vector(b"gzip", hex(b"9bd9ab"))
-    huffman_vector(b"Mon, 21 Oct 2013 20:13:21 GMT", hex(b"d07abe941054d444a8200595040b8166e082a62d1bff"))
+    huffman_vector(b"Mon, 21 Oct 2013 20:13:21 GMT", hex(
+        b"d07abe941054d444a8200595040b8166e082a62d1bff"))
     huffman_vector(b"https://www.example.com", hex(b"9d29ad171863c78f0b97c8e9ae82ae43d3"))
-    huffman_vector(b"foo=ASDJKHQKBZXOQWEOPIUAXQWEOIU; max-age=3600; version=1", hex(b"94e7821dd7f2e6c7b335dfdfcd5b3960d5af27087f3672c1ab270fb5291f9587316065c003ed4ee5b1063d5007"))
+    huffman_vector(b"foo=ASDJKHQKBZXOQWEOPIUAXQWEOIU; max-age=3600; version=1", hex(
+        b"94e7821dd7f2e6c7b335dfdfcd5b3960d5af27087f3672c1ab270fb5291f9587316065c003ed4ee5b1063d5007"))
     // Every byte string of length 0 to 3.
     let mut coded: Bytes = list.with_capacity(16)
     let mut back: Bytes = list.with_capacity(4)
@@ -294,7 +307,8 @@ fn huffman_round_trip_and_vectors() -> Result[(), ()] {
     huffman_refused(hex(b"18"))
     // A decode that would pass its limit stops there.
     let mut short: Bytes = list.new()
-    if let Error(TooLarge) = qpack.huffman_decode(hex(b"f1e3c2e5f23a6ba0ab90f4ff"), 0, 12, 14, mut short) {} else {
+    if let Error(TooLarge) = qpack.huffman_decode(hex(b"f1e3c2e5f23a6ba0ab90f4ff"), 0, 12, 14,
+        mut short) {} else {
         fail("a Huffman decode ran past its limit")
     }
     same(list.len(short), 14, "the decode stopped at its limit")
@@ -342,7 +356,8 @@ fn wt_wire_gen() -> std.prop.Gen[Bytes] {
                 2 => {
                     list.push(mut out, 0x50u8 | int.narrow(std.prop.below(mut src, 16)))
                     let n = std.prop.below(mut src, 8)
-                    list.push(mut out, int.narrow(std.prop.below(mut src, 2) * 0x80 + n + std.prop.below(mut src, 2)))
+                    list.push(mut out, int.narrow(std.prop.below(mut src, 2) * 0x80 + n +
+                        std.prop.below(mut src, 2)))
                     for _ in 0u64 .. n {
                         list.push(mut out, int.truncate(std.prop.word(mut src)))
                     }
@@ -447,7 +462,8 @@ fn wire_decode_totality_property() -> Result[(), ()] {
 // big-endian u16>:<partial steps>`. Selectors: 0 a section under 4096, 1 the decoder
 // stream, 2 the encoder stream, 3 a section under 64.
 // Regenerate: tools/decoder-fuzz/fixtures.py rows qpack --write.
-const REVIEWED_QPACK: String = "accepted-decoder-cancellations accepted 1 447f0045 636f6e73756d65643d34 0004:0,0001000200030004:1,00020004:1\naccepted-empty-section accepted 0 0000 - 0002:0\naccepted-encoder-capacity-zero accepted 2 2020 636f6e73756d65643d32 0002:0,00010002:0\naccepted-huffman-authority accepted 0 0000508cf1e3c2e5f23a6ba0ab90f4ff 3a617574686f726974793a207777772e6578616d706c652e636f6d0a 0010:0\naccepted-last-static-entry accepted 0 0000ff23 782d6672616d652d6f7074696f6e733a2073616d656f726967696e0a 0004:0\naccepted-literal-name accepted 0 000023782d610162 782d613a20620a 0008:0\naccepted-rfc9204-b1 accepted 0 0000510b2f696e6465782e68746d6c 3a706174683a202f696e6465782e68746d6c0a 000f:0\naccepted-section-at-size-limit accepted 3 0000511b2f6162636465666768696a6b6c6d6e6f707172737475767778797a 3a706174683a202f6162636465666768696a6b6c6d6e6f707172737475767778797a0a 001f:0\naccepted-static-indexed accepted 0 0000d1d7c1 3a6d6574686f643a204745540a3a736368656d653a2068747470730a3a706174683a202f0a 0005:0\npartial-decoder-open-integer partial 1 447f 636f6e73756d65643d31 0002:1,00010002:1\nrefused-decoder-insert-count-increment decoder-stream 1 4401 - 0002:0,00010002:0\nrefused-decoder-integer-overflow decoder-stream 1 7fffffffffffffffffff7f - 000b:0\nrefused-decoder-section-acknowledgment decoder-stream 1 84 - 0001:0\nrefused-dynamic-indexed decompression 0 000080 - 0003:0\nrefused-encoder-capacity-one encoder-stream 2 21 - 0001:0\nrefused-encoder-insert encoder-stream 2 c000 - 0002:0\nrefused-huffman-padding decompression 0 0000518100 - 0005:0\nrefused-post-base decompression 0 000010 - 0003:0\nrefused-rfc9204-b2-dynamic decompression 0 03811011 - 0004:0\nrefused-section-over-size-limit too-large 3 0000511c2f6162636465666768696a6b6c6d6e6f707172737475767778797a30 - 0020:0\nrefused-static-index-99 decompression 0 0000ff24 - 0004:0\nrefused-truncated-literal decompression 0 0000510b2f69 - 0006:0\nrefused-two-fields-over-size-limit too-large 3 0000d1d7 - 0004:0\n"
+const REVIEWED_QPACK: String =
+    "accepted-decoder-cancellations accepted 1 447f0045 636f6e73756d65643d34 0004:0,0001000200030004:1,00020004:1\naccepted-empty-section accepted 0 0000 - 0002:0\naccepted-encoder-capacity-zero accepted 2 2020 636f6e73756d65643d32 0002:0,00010002:0\naccepted-huffman-authority accepted 0 0000508cf1e3c2e5f23a6ba0ab90f4ff 3a617574686f726974793a207777772e6578616d706c652e636f6d0a 0010:0\naccepted-last-static-entry accepted 0 0000ff23 782d6672616d652d6f7074696f6e733a2073616d656f726967696e0a 0004:0\naccepted-literal-name accepted 0 000023782d610162 782d613a20620a 0008:0\naccepted-rfc9204-b1 accepted 0 0000510b2f696e6465782e68746d6c 3a706174683a202f696e6465782e68746d6c0a 000f:0\naccepted-section-at-size-limit accepted 3 0000511b2f6162636465666768696a6b6c6d6e6f707172737475767778797a 3a706174683a202f6162636465666768696a6b6c6d6e6f707172737475767778797a0a 001f:0\naccepted-static-indexed accepted 0 0000d1d7c1 3a6d6574686f643a204745540a3a736368656d653a2068747470730a3a706174683a202f0a 0005:0\npartial-decoder-open-integer partial 1 447f 636f6e73756d65643d31 0002:1,00010002:1\nrefused-decoder-insert-count-increment decoder-stream 1 4401 - 0002:0,00010002:0\nrefused-decoder-integer-overflow decoder-stream 1 7fffffffffffffffffff7f - 000b:0\nrefused-decoder-section-acknowledgment decoder-stream 1 84 - 0001:0\nrefused-dynamic-indexed decompression 0 000080 - 0003:0\nrefused-encoder-capacity-one encoder-stream 2 21 - 0001:0\nrefused-encoder-insert encoder-stream 2 c000 - 0002:0\nrefused-huffman-padding decompression 0 0000518100 - 0005:0\nrefused-post-base decompression 0 000010 - 0003:0\nrefused-rfc9204-b2-dynamic decompression 0 03811011 - 0004:0\nrefused-section-over-size-limit too-large 3 0000511c2f6162636465666768696a6b6c6d6e6f707172737475767778797a30 - 0020:0\nrefused-static-index-99 decompression 0 0000ff24 - 0004:0\nrefused-truncated-literal decompression 0 0000510b2f69 - 0006:0\nrefused-two-fields-over-size-limit too-large 3 0000d1d7 - 0004:0\n"
 
 fn reviewed_qpack_class(e: qpack.QpackError) -> u8 {
     match e {
@@ -670,7 +686,8 @@ fn reviewed_qpack() -> Result[(), ()] {
             let partials = reviewed_count(string.slice(schedules, colon + 1, stop))
             let (first, shown, steps) = reviewed_qpack_case(selector, raw, ends)
             let (second, replayed, again) = reviewed_qpack_case(selector, raw, ends)
-            if first != second || shown != replayed || steps != again || reviewed_qpack_name(first) != class || shown != projection || steps != partials {
+            if first != second || shown != replayed || steps != again || reviewed_qpack_name(
+                first) != class || shown != projection || steps != partials {
                 fail(string.from(id))
             }
             s = stop + 1

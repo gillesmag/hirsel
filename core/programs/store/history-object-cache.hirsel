@@ -37,7 +37,8 @@ pub fn pack_cache_lock(d: Dir) -> Option[std.file.Lock] waits {
     }
 }
 
-pub fn pack_cache_read(cache: pager.ObjectsCache, path: String, width: u64, expected: Option[u64], mut raw: Bytes) -> bool waits {
+pub fn pack_cache_read(cache: pager.ObjectsCache, path: String, width: u64, expected: Option[u64],
+    mut raw: Bytes) -> bool waits {
     let Some(take locked) = pack_cache_lock(cache.dir) else {
         return false
     }
@@ -85,7 +86,8 @@ pub fn pack_cache_publish(d: Dir, path: String, take file: HostFile) waits {
     }
 }
 
-pub fn pack_cache_open(cache: pager.ObjectsCache, path: String, width: u64) -> Option[HostFile] waits {
+pub fn pack_cache_open(cache: pager.ObjectsCache, path: String, width: u64) -> Option[
+    HostFile] waits {
     if width > cache.capacity_bytes {
         return None
     }

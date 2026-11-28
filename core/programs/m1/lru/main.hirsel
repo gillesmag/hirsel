@@ -94,7 +94,8 @@ fn put(mut c: Cache, key: String, value: String) -> Result[bool, m1.support.Erro
     Ok(evicted)
 }
 
-fn operations(mut c: Cache, input: String, variant: String, mut hits: u64, mut checksum: u64, mut evictions: u64) -> Result[(), m1.support.Error] {
+fn operations(mut c: Cache, input: String, variant: String, mut hits: u64, mut checksum: u64,
+    mut evictions: u64) -> Result[(), m1.support.Error] {
     let mut at: u64 = 0
     let mut puts: u64 = 0
     while at < string.byte_len(input) {
@@ -104,7 +105,8 @@ fn operations(mut c: Cache, input: String, variant: String, mut hits: u64, mut c
                 return Error(m1.support.error("Parse@cache-op"))
             }
             puts += 1
-            m1.support.admission(variant, m1.support.name("put", puts, ".payload"), string.byte_len(value))?
+            m1.support.admission(variant, m1.support.name("put", puts, ".payload"), string.byte_len(
+                value))?
             if put(mut c, key, value)? {
                 evictions += 1
             }
@@ -135,9 +137,11 @@ fn operations(mut c: Cache, input: String, variant: String, mut hits: u64, mut c
     Ok(())
 }
 
-fn run(out: Stdout, input: String, variant: String, take tx: Sender[String]) -> Result[(), m1.support.Error] waits {
+fn run(out: Stdout, input: String, variant: String, take tx: Sender[String]) -> Result[(),
+    m1.support.Error] waits {
     let owner = m1.support.marker(tx, "cache")?
-    let mut c = Cache(slots: std.pool.with_capacity(64), index: map.new(), head: None, tail: None, first: None)
+    let mut c = Cache(slots: std.pool.with_capacity(64), index: map.new(), head: None, tail: None,
+        first: None)
     let mut hits: u64 = 0
     let mut checksum: u64 = 0
     let mut evictions: u64 = 0

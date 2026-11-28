@@ -29,12 +29,15 @@ fn rows(tx: store.Tx, h: Handles, take _arg: ()) -> Result[runner.Answer[()], Ca
     runner.table_answer("counter", h.counter, Unbounded, Unbounded)
 }
 
-fn room(tx: store.Tx, h: Handles, _author: runner.Caller, take _arg: ()) -> Result[runner.Answer[runner.Grant], Capacity] {
-    let runner.Answer(value: _, covers: take covers) = runner.table_answer("counter", h.counter, Unbounded, Unbounded)?
+fn room(tx: store.Tx, h: Handles, _author: runner.Caller, take _arg: ()) -> Result[runner.Answer[
+    runner.Grant], Capacity] {
+    let runner.Answer(value: _, covers: take covers) = runner.table_answer("counter", h.counter,
+        Unbounded, Unbounded)?
     Ok(runner.Answer(value: Join, covers: take covers))
 }
 
-fn handshake(n: Net, _author: runner.Caller, take args: (String, u16, Option[Bytes], bool)) -> Result[u32, Capacity] waits {
+fn handshake(n: Net, _author: runner.Caller, take args: (String, u16, Option[Bytes], bool)) ->
+    Result[u32, Capacity] waits {
     let (name, port, take roots, lookup) = take args
     let addresses = if lookup {
         match std.net.lookup(n, name, Never) {
@@ -54,7 +57,8 @@ fn handshake(n: Net, _author: runner.Caller, take args: (String, u16, Option[Byt
     Ok(9u32)
 }
 
-fn tls_status(n: Net, take socket: Socket, name: String, take roots: Option[Bytes]) -> Result[u32, Capacity] waits {
+fn tls_status(n: Net, take socket: Socket, name: String, take roots: Option[Bytes]) -> Result[u32,
+    Capacity] waits {
     let trust: Trust = match take roots {
         None => System,
         Some(take pem) => Roots(take pem),
@@ -76,8 +80,8 @@ fn place(mut registry: runner.Registry[Net, Handles]) -> Result[(), runner.Regis
     runner.granted(mut registry, code.describe(handshake), 1048576u64, runner.DEFAULT_STEPS)?
     runner.query(mut registry, code.describe(rows), slots()?, 65536u64, runner.DEFAULT_STEPS)?
     let codec: std.codec.Codec[u64] = std.codec.of()
-    runner.room(mut registry, code.describe(room), slots()?, codec, codec,
-        runner.RoomBounds(peers: 2u32, state: 8u32, message: 8u32), 65536u64, 1024u64, runner.DEFAULT_STEPS)
+    runner.room(mut registry, code.describe(room), slots()?, codec, codec, runner.RoomBounds(
+        peers: 2u32, state: 8u32, message: 8u32), 65536u64, 1024u64, runner.DEFAULT_STEPS)
 }
 
 fn mint_network(seed: Net, _handles: Handles, _input: ()) -> Result[Net, Capacity] {
@@ -88,26 +92,47 @@ fn bind_caller(_net: Net, credential: Bytes) -> Result[runner.BoundCaller, runne
     runner.ingress.caller((), credential)
 }
 
-pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), Exit] waits {
+pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock: Clock,
+    random: Random, tasks: Tasks, net: Net) -> Result[(), Exit] waits {
     let register = code.describe(place)
     let declare = code.describe(schema)
-    runner.main(args, process, errors, tasks, clock, register, declare, scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+    runner.main(args, process, errors, tasks, clock, register, declare, scoped fn(
+        take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
         let mut entries = runner.triggers.empty_entries()
-        result.unwrap(runner.triggers.allow(mut entries, result.unwrap(runner.triggers.granted(code.describe(handshake)))))
-        let calls = runner.CallMint(mint: runner.Mint(seed: net, mint: mint_network, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS), entries: take entries)
-        let grants: runner.Grants[Net, Handles, Net] = runner.Grants(attempt: None, call: Some(take calls), claim: None, bind: Some(runner.Mint(seed: net, mint: mint_network, mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)))
+        result.unwrap(runner.triggers.allow(mut entries, result.unwrap(runner.triggers.granted(
+            code.describe(handshake)))))
+        let calls = runner.CallMint(mint: runner.Mint(seed: net, mint: mint_network,
+            mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS), entries: take entries)
+        let grants: runner.Grants[Net, Handles, Net] = runner.Grants(attempt: None, call: Some(
+            take calls), claim: None, bind: Some(runner.Mint(seed: net, mint: mint_network,
+            mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)))
         let mut session = runner.wire_defaults(131072u64)
         session.n_relay = 262144u64
         session.n_granted = 2097152u64
         let config: runner.PlaceConfig[Net, Handles, Net] = runner.PlaceConfig(
-            backing: Disk(store_dir), sizes: store.derived_sizes(), selection: runner.launch_selection(args) ?=> Usage,
-            place: register, n_place: 16777216u64, on_migrate: None, schema: declare,
-            session: session, max_sessions: 4u64, proxies: list.new(), n_publisher: 8388608u64,
-            listen: Tcp(Addr(ip: V4(2130706433u32), port: 0u16)), net: net, tasks: tasks, clock: clock, random: random,
+            backing: Disk(store_dir),
+            sizes: store.derived_sizes(),
+            selection: runner.launch_selection(args) ?=> Usage,
+            place: register,
+            n_place: 16777216u64,
+            on_migrate: None,
+            schema: declare,
+            session: session,
+            max_sessions: 4u64,
+            proxies: list.new(),
+            n_publisher: 8388608u64,
+            listen: Tcp(Addr(ip: V4(2130706433u32), port: 0u16)),
+            net: net,
+            tasks: tasks,
+            clock: clock,
+            random: random,
             stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
             wire: Some(runner.wire(code.describe(bind_caller), 4096u64, 65536u64)),
-            grants: Some(take grants), triggers: None, idle: None,
+            grants: Some(take grants),
+            triggers: None,
+            idle: None,
         )
-        Ok(runner.operate_report(take config, take stop, result.unwrap(runner.status_root()), None, errors) ?=> Start)
+        Ok(runner.operate_report(take config, take stop, result.unwrap(runner.status_root()), None,
+            errors) ?=> Start)
     })
 }

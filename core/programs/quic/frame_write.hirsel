@@ -37,7 +37,8 @@ fn put_frame(f: Frame, input: Bytes, mut out: Bytes) -> Result[(), CodecError] {
         },
         Ping => write_varint(0x01, mut out),
         Ack(a) => write_ack(a, mut out),
-        ResetStream(stream, code, final_size) => write_reset(0x04, stream, code, final_size, mut out),
+        ResetStream(stream, code, final_size) => write_reset(0x04, stream, code, final_size,
+            mut out),
         StopSending(stream, code) => {
             write_varint(0x05, mut out)?
             write_varint(stream, mut out)?
@@ -155,7 +156,8 @@ fn write_path(t: u64, input: Bytes, data: Span, mut out: Bytes) -> Result[(), Co
     write_data(input, data, false, mut out)
 }
 
-fn write_reset(t: u64, stream: u64, code: u64, final_size: u64, mut out: Bytes) -> Result[(), CodecError] {
+fn write_reset(t: u64, stream: u64, code: u64, final_size: u64, mut out: Bytes) -> Result[(),
+    CodecError] {
     write_varint(t, mut out)?
     write_varint(stream, mut out)?
     write_varint(code, mut out)?
@@ -178,7 +180,8 @@ fn write_ack(a: AckFields, mut out: Bytes) -> Result[(), CodecError] {
 
 /// Write an ACK frame directly from a slice of descending AckRanges without allocating,
 /// refusing before writing if the encoded frame would exceed `max_bytes`.
-pub fn write_ack_ranges(delay: u64, ranges: List[AckRange], ecn: Option[EcnCounts], max_bytes: u64, mut out: Bytes) -> Result[(), CodecError] {
+pub fn write_ack_ranges(delay: u64, ranges: List[AckRange], ecn: Option[EcnCounts], max_bytes: u64,
+    mut out: Bytes) -> Result[(), CodecError] {
     let needed = ack_encoded_len(delay, ranges, ecn)?
     if needed > max_bytes {
         return Error(Bounds)
@@ -193,7 +196,8 @@ pub fn write_ack_ranges(delay: u64, ranges: List[AckRange], ecn: Option[EcnCount
     }
 }
 
-fn ack_encoded_len(delay: u64, ranges: List[AckRange], ecn: Option[EcnCounts]) -> Result[u64, CodecError] {
+fn ack_encoded_len(delay: u64, ranges: List[AckRange], ecn: Option[EcnCounts]) -> Result[u64,
+    CodecError] {
     let count = list.len(ranges)
     if count == 0 {
         return Error(InvalidValue)
@@ -202,10 +206,12 @@ fn ack_encoded_len(delay: u64, ranges: List[AckRange], ecn: Option[EcnCounts]) -
     if first.smallest > first.largest {
         return Error(InvalidValue)
     }
-    if first.largest > MAX_VARINT || delay > MAX_VARINT || count - 1 > MAX_VARINT || first.largest - first.smallest > MAX_VARINT {
+    if first.largest > MAX_VARINT || delay > MAX_VARINT || count - 1 > MAX_VARINT || first.largest -
+        first.smallest > MAX_VARINT {
         return Error(VarintOverflow)
     }
-    let mut total = 1 + varint_len(first.largest) + varint_len(delay) + varint_len(count - 1) + varint_len(first.largest - first.smallest)
+    let mut total = 1 + varint_len(first.largest) + varint_len(delay) + varint_len(count - 1) +
+        varint_len(first.largest - first.smallest)
     let mut previous = first.smallest
     for i in 1u64 .. count {
         let r = ranges[i]
@@ -229,7 +235,8 @@ fn ack_encoded_len(delay: u64, ranges: List[AckRange], ecn: Option[EcnCounts]) -
     Ok(total)
 }
 
-fn put_ack_ranges(delay: u64, ranges: List[AckRange], ecn: Option[EcnCounts], mut out: Bytes) -> Result[(), CodecError] {
+fn put_ack_ranges(delay: u64, ranges: List[AckRange], ecn: Option[EcnCounts], mut out: Bytes) ->
+    Result[(), CodecError] {
     let count = list.len(ranges)
     if count == 0 {
         return Error(InvalidValue)
@@ -268,7 +275,8 @@ fn put_ack_ranges(delay: u64, ranges: List[AckRange], ecn: Option[EcnCounts], mu
 
 /// Write a NEW_CONNECTION_ID frame directly from separate id and reset_token buffers
 /// without concatenating them into a temporary buffer.
-pub fn write_new_cid(sequence: u64, retire_prior_to: u64, id: Bytes, reset_token: Bytes, mut out: Bytes) -> Result[(), CodecError] {
+pub fn write_new_cid(sequence: u64, retire_prior_to: u64, id: Bytes, reset_token: Bytes,
+    mut out: Bytes) -> Result[(), CodecError] {
     let id_len = list.len(id)
     if retire_prior_to > sequence || id_len < 1 || id_len > 20 || list.len(reset_token) != 16 {
         return Error(InvalidValue)
@@ -283,7 +291,8 @@ pub fn write_new_cid(sequence: u64, retire_prior_to: u64, id: Bytes, reset_token
     }
 }
 
-fn put_new_cid(sequence: u64, retire_prior_to: u64, id: Bytes, reset_token: Bytes, mut out: Bytes) -> Result[(), CodecError] {
+fn put_new_cid(sequence: u64, retire_prior_to: u64, id: Bytes, reset_token: Bytes,
+    mut out: Bytes) -> Result[(), CodecError] {
     write_varint(0x18, mut out)?
     write_varint(sequence, mut out)?
     write_varint(retire_prior_to, mut out)?

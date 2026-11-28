@@ -1,7 +1,8 @@
 @test
 fn xml_contract() -> Result[(), ()] {
     let limits = xml.defaults()
-    let input = b"<?xml version='1.0'?><?before?><r xmlns='urn:r' xmlns:p='urn:p' a='&quot;&#9;&#10;&#13;&lt;&amp;&apos;'><p:a xmlns='' p:b='x\r\ny'/>x<![CDATA[<&]]>&#13;</r><!--after-->"
+    let input =
+        b"<?xml version='1.0'?><?before?><r xmlns='urn:r' xmlns:p='urn:p' a='&quot;&#9;&#10;&#13;&lt;&amp;&apos;'><p:a xmlns='' p:b='x\r\ny'/>x<![CDATA[<&]]>&#13;</r><!--after-->"
     let doc = result.unwrap(xml.parse(take input, limits))
     let items = xml.nodes(doc)
     if xml.root(doc) != 1 || list.len(items) != 7 {
@@ -19,10 +20,12 @@ fn xml_contract() -> Result[(), ()] {
     if child.name.namespace_uri != "urn:p" || child.attributes[1].name.namespace_uri != "urn:p" {
         fail("prefixed element and attribute namespace")
     }
-    if result.unwrap(xml.write(doc, limits)) != b"<?before?><r xmlns=\"urn:r\" xmlns:p=\"urn:p\" a=\"&quot;&#9;&#10;&#13;&lt;&amp;'\"><p:a xmlns=\"\" p:b=\"x y\"></p:a>x&lt;&amp;&#13;</r><!--after-->" {
+    if result.unwrap(xml.write(doc, limits)) !=
+        b"<?before?><r xmlns=\"urn:r\" xmlns:p=\"urn:p\" a=\"&quot;&#9;&#10;&#13;&lt;&amp;'\"><p:a xmlns=\"\" p:b=\"x y\"></p:a>x&lt;&amp;&#13;</r><!--after-->" {
         fail("writer escaping and normalization")
     }
-    let canon = b"<?before ?><r a=\"&quot;&#9;&#10;&#13;&lt;&amp;'\" xmlns=\"urn:r\" xmlns:p=\"urn:p\"><p:a p:b=\"x y\" xmlns=\"\"></p:a>x&lt;&amp;&#13;</r>"
+    let canon =
+        b"<?before ?><r a=\"&quot;&#9;&#10;&#13;&lt;&amp;'\" xmlns=\"urn:r\" xmlns:p=\"urn:p\"><p:a p:b=\"x y\" xmlns=\"\"></p:a>x&lt;&amp;&#13;</r>"
     if result.unwrap(xml.canonical(doc, limits)) != canon {
         fail("canonical document")
     }
@@ -41,16 +44,19 @@ fn xml_contract() -> Result[(), ()] {
         fail("end of document")
     }
     // A reserved .invalid location and a shallow fan-out model both exercise DTD refusal.
-    if let Error(DtdForbidden) = xml.parse(b"<!DOCTYPE r SYSTEM 'https://example.invalid/unused.dtd'><r/>", limits) {} else {
+    if let Error(DtdForbidden) = xml.parse(
+        b"<!DOCTYPE r SYSTEM 'https://example.invalid/unused.dtd'><r/>", limits) {} else {
         fail("external definition bypassed DTD refusal")
     }
-    if let Error(DtdForbidden) = xml.parse(b"<!DOCTYPE r [<!ENTITY x 'x'><!ENTITY pair '&x;&x;'>]><r/>", limits) {} else {
+    if let Error(DtdForbidden) = xml.parse(
+        b"<!DOCTYPE r [<!ENTITY x 'x'><!ENTITY pair '&x;&x;'>]><r/>", limits) {} else {
         fail("internal entity declarations bypassed DTD refusal")
     }
     if let Error(UnknownEntity) = xml.parse(b"<r>&unknown;</r>", limits) {} else {
         fail("unknown entity")
     }
-    if let Error(BadNamespace) = xml.parse(b"<r xmlns:a='urn:x' xmlns:b='urn:x' a:z='' b:z=''/>", limits) {} else {
+    if let Error(BadNamespace) = xml.parse(b"<r xmlns:a='urn:x' xmlns:b='urn:x' a:z='' b:z=''/>",
+        limits) {} else {
         fail("duplicate expanded attribute")
     }
     let mut caps = limits

@@ -2,21 +2,28 @@ fn restore_segment_key(parent: StoreId, inc: Inline[u8, 16], seq: u64, from: u64
     format.archive_key(store_key_to_rep(parent), inc, format.archive_log_journal_rel(seq, from))
 }
 
-fn restore_sealed_end(mut sink: std.object.Client, parent: StoreId, inc: Inline[u8, 16], seq: u64, deadline: u64) -> Result[u64, Error] waits {
+fn restore_sealed_end(mut sink: std.object.Client, parent: StoreId, inc: Inline[u8, 16], seq: u64,
+    deadline: u64) -> Result[u64, Error] waits {
     restore_sealed_end_read(std.object.opener(sink), parent, inc, seq, deadline)
 }
 
-fn restore_sealed_end_read(sink: std.object.Opener, parent: StoreId, inc: Inline[u8, 16], seq: u64, deadline: u64) -> Result[u64, Error] waits {
+fn restore_sealed_end_read(sink: std.object.Opener, parent: StoreId, inc: Inline[u8, 16], seq: u64,
+    deadline: u64) -> Result[u64, Error] waits {
     let key = restore_segment_key(parent, inc, seq, 0)
     let (_, take raw) = restore_range_read(sink, key, 0, 72, deadline)?
-    let hdr = failure_result_from_rep(manifest.disk_read_header(key, raw, 2, Some(seq), Some(store_key_to_rep(parent))))?
+    let hdr = failure_result_from_rep(manifest.disk_read_header(key, raw, 2, Some(seq), Some(
+        store_key_to_rep(parent))))?
     Ok(hdr.prev_end)
 }
 
 // The Directory key names the first byte of a published chunk. Hash the
 // complete unit before selecting an interior frame. All reads have bounded width.
-fn restore_archive_chunk(mut sink: std.object.Client, parent: StoreId, inc: Inline[u8, 16], seq: u64, from: u64, limit: u64, mut walk: RestoreScan, deadline: u64) -> Result[u64, Error] waits {
-    read_archive_chunk(std.object.opener(sink), parent, inc, seq, from, limit, false, deadline, mut walk, scoped fn(mut frame_scan: RestoreScan, key: String, digest: u64, end: u64, kind: u16, raw: Bytes) -> Result[(), Error] {
+fn restore_archive_chunk(mut sink: std.object.Client, parent: StoreId, inc: Inline[u8, 16],
+    seq: u64, from: u64, limit: u64, mut walk: RestoreScan, deadline: u64) -> Result[u64,
+    Error] waits {
+    read_archive_chunk(std.object.opener(sink), parent, inc, seq, from, limit, false, deadline,
+        mut walk, scoped fn(mut frame_scan: RestoreScan, key: String, digest: u64, end: u64,
+        kind: u16, raw: Bytes) -> Result[(), Error] {
         let mut token = frame_scan.base
         token.boundary.unit = seq
         token.boundary.unit_digest = digest
@@ -32,7 +39,9 @@ fn restore_archive_chunk(mut sink: std.object.Client, parent: StoreId, inc: Inli
     })
 }
 
-fn read_archive_chunk[S](sink: std.object.Opener, parent: StoreId, inc: Inline[u8, 16], seq: u64, from: u64, limit: u64, interior: bool, deadline: u64, mut target: S, visit: scoped fn(mut S, String, u64, u64, u16, Bytes) -> Result[(), Error]) -> Result[u64, Error] waits {
+fn read_archive_chunk[S](sink: std.object.Opener, parent: StoreId, inc: Inline[u8, 16], seq: u64,
+    from: u64, limit: u64, interior: bool, deadline: u64, mut target: S, visit: scoped fn(mut S,
+    String, u64, u64, u16, Bytes) -> Result[(), Error]) -> Result[u64, Error] waits {
     let key = restore_segment_key(parent, inc, seq, from)
     let (meta, _) = restore_range_read(sink, key, 0, 1, deadline)?
     if meta.size == 0 || (!interior && meta.size > limit - from) || (from == 0 && meta.size < 72) {
@@ -57,7 +66,8 @@ fn read_archive_chunk[S](sink: std.object.Opener, parent: StoreId, inc: Inline[u
         if part.etag != meta.etag {
             return Error(Lost)
         }
-        let _ = failure_result_from_rep(manifest.disk_read_header(key, raw, 2, Some(seq), Some(ctx.store)))?
+        let _ = failure_result_from_rep(manifest.disk_read_header(key, raw, 2, Some(seq), Some(
+            ctx.store)))?
         pos = 72
         visit(mut target, key, digest, pos, 0, list.new())?
     }
@@ -73,7 +83,8 @@ fn read_archive_chunk[S](sink: std.object.Opener, parent: StoreId, inc: Inline[u
         if fh.size > meta.size - pos - 16 {
             return Error(failure_from_rep(format.disk_fault(key, from + pos, Truncated)))
         }
-        failure_result_from_rep(manifest.disk_check_frame_kind(key, ctx, fh.kind, fh.flags, from + pos))?
+        failure_result_from_rep(manifest.disk_check_frame_kind(key, ctx, fh.kind, fh.flags, from +
+            pos))?
         let end = pos + 16 + fh.size
         let raw: Bytes = if fh.size == 0 {
             list.new()
@@ -84,7 +95,8 @@ fn read_archive_chunk[S](sink: std.object.Opener, parent: StoreId, inc: Inline[u
             }
             take body
         }
-        if fh.checksum != failure_result_from_rep(types.capacity(format.disk_check(ctx, from + pos, hdr, raw)))? {
+        if fh.checksum != failure_result_from_rep(types.capacity(format.disk_check(ctx, from + pos,
+            hdr, raw)))? {
             return Error(failure_from_rep(format.disk_fault(key, from + pos, Checksum)))
         }
         if from + end <= limit {
@@ -95,7 +107,9 @@ fn read_archive_chunk[S](sink: std.object.Opener, parent: StoreId, inc: Inline[u
     Ok(from + meta.size)
 }
 
-fn restore_archive_log(mut sink: std.object.Client, parent: StoreId, inc: Inline[u8, 16], first: u64, terminal: u64, bound_end: u64, mut walk: RestoreScan, deadline: u64) -> Result[(), Error] waits {
+fn restore_archive_log(mut sink: std.object.Client, parent: StoreId, inc: Inline[u8, 16],
+    first: u64, terminal: u64, bound_end: u64, mut walk: RestoreScan, deadline: u64) -> Result[(),
+    Error] waits {
     if terminal < first {
         return Error(failure_from_rep(format.disk_fault("archive-head", 72, Order)))
     }
@@ -108,7 +122,8 @@ fn restore_archive_log(mut sink: std.object.Client, parent: StoreId, inc: Inline
         }
         let mut from = 0u64
         while from < limit {
-            from = restore_archive_chunk(mut sink, parent, inc, seq, from, limit, mut walk, deadline)?
+            from = restore_archive_chunk(mut sink, parent, inc, seq, from, limit, mut walk,
+                deadline)?
         }
         if seq == terminal {
             break

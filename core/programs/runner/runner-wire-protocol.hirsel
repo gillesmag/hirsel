@@ -6,7 +6,11 @@ pub type Done: codec + send {
     outcome: Outcome
 }
 
-pub type Frame: codec + send = Hello(Option[Bytes], List[Want]) | Call(StreamId, u64, u32, u32, Bytes) | Subscribe(u32, u32, Bytes, Option[Bytes]) | Unsubscribe(u32) | Welcome(Caller, u32, u64, Bytes, String, u64, u64, u64) | Placed(Entry) | Batch(u64, List[u32], List[Group], List[Done]) | Ended(u32, Outcome) | Reset(u64, List[Done]) | Set(u32, Option[Bytes]) | Send(u32, Option[u32], Bytes) | Live(List[Part])
+pub type Frame: codec + send = Hello(Option[Bytes], List[Want]) | Call(StreamId, u64, u32, u32,
+    Bytes) | Subscribe(u32, u32, Bytes, Option[Bytes]) | Unsubscribe(u32) | Welcome(Caller, u32,
+    u64, Bytes, String, u64, u64, u64) | Placed(Entry) | Batch(u64, List[u32], List[Group], List[
+    Done]) | Ended(u32, Outcome) | Reset(u64, List[Done]) | Set(u32, Option[Bytes]) | Send(u32,
+    Option[u32], Bytes) | Live(List[Part])
 
 pub type Part: codec + send {
     sub: u32,
@@ -96,11 +100,13 @@ fn wire_output_size(f: Frame) -> u64 {
         Call(_, _, _, _, arg) => 40u64 + list.len(arg),
         Subscribe(_, _, arg, resume) => 20u64 + list.len(arg) + wire_optional_bytes(resume),
         Unsubscribe(_) => 8u64,
-        Welcome(caller, _, _, digest, target, _, _, _) => 53u64 + list.len(caller.subject) + list.len(digest) + string.byte_len(target),
+        Welcome(caller, _, _, digest, target, _, _, _) => 53u64 + list.len(caller.subject) +
+            list.len(digest) + string.byte_len(target),
         Placed(Ready(_)) => 12u64,
         Placed(Resolve(_, args)) => 16u64 + list.len(args),
         Placed(Gone) => 8u64,
-        Batch(_, complete, groups, done) => 24u64 + 4u64 * list.len(complete) + wire_groups_size(groups) + wire_done_bytes(done),
+        Batch(_, complete, groups, done) => 24u64 + 4u64 * list.len(complete) + wire_groups_size(
+            groups) + wire_done_bytes(done),
         Reset(_, done) => 16u64 + wire_done_bytes(done),
         Ended(_, o) => 8u64 + wire_done_size(o) - DONE_POSITION_BYTES,
         Set(_, state) => 12u64 + wire_optional_bytes(state),
@@ -149,7 +155,8 @@ fn wire_groups_size(groups: List[Group]) -> u64 {
 fn retained_groups_charge(groups: List[Group]) -> u64 {
     let mut room_needed = wire_round(52u64 * list.capacity(groups))
     for group in groups {
-        room_needed += wire_round(list.capacity(group.value)) + wire_round(58u64 * list.capacity(group.rows))
+        room_needed += wire_round(list.capacity(group.value)) + wire_round(58u64 * list.capacity(
+            group.rows))
         for row in group.rows {
             room_needed += wire_round(list.capacity(row.key))
             if let Some(value) = row.value {
@@ -190,7 +197,8 @@ fn materialize_frame(take frame: Frame, tapes: List[OwedGroup]) -> Frame {
     Batch(version, take complete, take groups, take done)
 }
 
-fn encode_published_frame(out: std.wsock.Outbound, frame: Frame, tapes: List[OwedGroup]) -> Result[Bytes, std.wsock.Error] {
+fn encode_published_frame(out: std.wsock.Outbound, frame: Frame, tapes: List[OwedGroup]) -> Result[
+    Bytes, std.wsock.Error] {
     if list.len(tapes) == 0u64 {
         return wire_encode(out, frame)
     }
@@ -214,8 +222,11 @@ fn encode_published_frame(out: std.wsock.Outbound, frame: Frame, tapes: List[Owe
     })
 }
 
-fn filter_output_groups(take output: WireOutput, stamps: List[(u32, u64)], present: bool) -> Option[WireOutput] {
-    let WireOutput(frame: take frame, encoded: take packed_rows, tapes: take packed, marks: take marks, generations: take generations, external: external, check: check) = take output
+fn filter_output_groups(take output: WireOutput, stamps: List[(u32, u64)], present: bool) -> Option[
+    WireOutput] {
+    let WireOutput(frame: take frame, encoded: take packed_rows, tapes: take packed,
+        marks: take marks, generations: take generations, external: external, check: check) =
+        take output
     let Batch(version, take ids, take groups, take done) = take frame else {
         return None
     }
@@ -235,14 +246,17 @@ fn filter_output_groups(take output: WireOutput, stamps: List[(u32, u64)], prese
     if !content && list.len(done) == 0u64 && list.len(packed_rows) == 0u64 {
         return None
     }
-    Some(WireOutput(frame: Batch(version, take complete, take held, take done), encoded: take packed_rows, tapes: take tapes, marks: take marks, generations: take generations, external: external, check: if content {
+    Some(WireOutput(frame: Batch(version, take complete, take held, take done),
+        encoded: take packed_rows, tapes: take tapes, marks: take marks,
+        generations: take generations, external: external, check: if content {
         check
     } else {
         None
     }))
 }
 
-fn filter_content[T](mut items: List[T], stamps: List[(u32, u64)], present: bool, sub_of: fn(T) -> u32) {
+fn filter_content[T](mut items: List[T], stamps: List[(u32, u64)], present: bool, sub_of: fn(T) ->
+    u32) {
     let mut kept = 0u64
     for index in 0u64 .. list.len(items) {
         let listed = match sub_generation(stamps, sub_of(items[index])) {

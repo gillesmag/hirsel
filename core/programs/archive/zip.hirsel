@@ -119,7 +119,8 @@ fn entry_kind(name: Bytes, system: u8, attributes: u64) -> Result[limits.Kind, l
     Ok(Regular)
 }
 
-fn sizes64(fixed: Numbers, extra: Bytes, mut budget: limits.Budget) -> Result[Numbers, limits.Error] {
+fn sizes64(fixed: Numbers, extra: Bytes, mut budget: limits.Budget) -> Result[Numbers,
+    limits.Error] {
     let mut values = fixed
     let mut seen = false
     let mut at = 0u64
@@ -171,7 +172,8 @@ fn sizes64(fixed: Numbers, extra: Bytes, mut budget: limits.Budget) -> Result[Nu
         }
         at += width
     }
-    if !seen && (fixed.size == MAX32 || fixed.packed == MAX32 || fixed.offset == MAX32 || fixed.disk == MAX16) {
+    if !seen && (fixed.size == MAX32 || fixed.packed == MAX32 || fixed.offset == MAX32 ||
+        fixed.disk == MAX16) {
         return Error(Invalid)
     }
     if values.disk != 0 {
@@ -180,7 +182,8 @@ fn sizes64(fixed: Numbers, extra: Bytes, mut budget: limits.Budget) -> Result[Nu
     Ok(values)
 }
 
-fn verify_entry(rec: Record, caps: limits.Limits, mut budget: limits.Budget) -> Result[(), limits.Error] {
+fn verify_entry(rec: Record, caps: limits.Limits, mut budget: limits.Budget) -> Result[(),
+    limits.Error] {
     if rec.kind == Folder && rec.numbers.size != 0 {
         return Error(Invalid)
     }

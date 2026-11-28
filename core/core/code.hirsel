@@ -7,7 +7,8 @@ pub fn revision[F](s: StaticFn[F]) -> Option[View[Bytes]] in s
 
 pub fn callable[F](s: StaticFn[F]) -> F
 
-pub type LoadError = NotAdmitted | Malformed(String) | Mismatch(String) | Import(u32) | Unbound(Inline[u8, 32]) | Fixup(u32) | NoEntry | Capacity | Quarantined | NotPrelinked | Unsupported
+pub type LoadError = NotAdmitted | Malformed(String) | Mismatch(String) | Import(u32) | Unbound(
+    Inline[u8, 32]) | Fixup(u32) | NoEntry | Capacity | Quarantined | NotPrelinked | Unsupported
 
 pub type ActivateError = WrongPool | Stale(u64) | Capacity
 
@@ -19,7 +20,8 @@ pub fn bind[F](f: F) -> Code[F] {
     target.unsupported("PACK-14 typed entry binding is not built")
 }
 
-pub fn load[F](loader: Loader, key: Inline[u8, 32], entry_id: Inline[u8, 32]) -> Result[Code[F], LoadError] {
+pub fn load[F](loader: Loader, key: Inline[u8, 32], entry_id: Inline[u8, 32]) -> Result[Code[F],
+    LoadError] {
     target.unsupported("PACK-14 admitted entry loading is not built")
 }
 

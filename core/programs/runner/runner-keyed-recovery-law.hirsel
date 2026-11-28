@@ -1,8 +1,11 @@
 fn law_claim_key(db: store.Db, key: store.ClaimKey) -> store.ClaimKey {
-    store.ClaimKey(op: claim_operation(claim_origin(db), key.op), caller: clone(key.caller), key: clone(key.key))
+    store.ClaimKey(op: claim_operation(claim_origin(db), key.op), caller: clone(key.caller),
+        key: clone(key.key))
 }
 
-fn admit_runner_claim(mut db: store.Db, key: store.ClaimKey, digest: store.RequestDigest, raw: Bytes, take policy: Option[store.KeyedPolicy]) -> Result[store.ClaimAdmission, store.Error] waits {
+fn admit_runner_claim(mut db: store.Db, key: store.ClaimKey, digest: store.RequestDigest,
+    raw: Bytes, take policy: Option[store.KeyedPolicy]) -> Result[store.ClaimAdmission,
+    store.Error] waits {
     let scoped_key = law_claim_key(db, key)
     store.admit_claim(mut db, scoped_key, digest, raw, take policy)
 }
@@ -18,17 +21,24 @@ fn recovery_law_retired(declared: u64) -> Registry[Clock, ()] {
 
 fn recovery_law_retired_op(name: String, declared: u64) -> Registry[Clock, ()] {
     let mut reg: Registry[Clock, ()] = registry()
-    let claim = Claim(f: code.describe(recovery_law_claim), headers: list.new(), claim_bytes: 8192, claim_steps: DEFAULT_STEPS)
-    result.unwrap(bind_retired(mut reg, name, Post, "/pay", Retirement(claim: take claim, keys_max: declared)))
+    let claim = Claim(f: code.describe(recovery_law_claim), headers: list.new(), claim_bytes: 8192,
+        claim_steps: DEFAULT_STEPS)
+    result.unwrap(bind_retired(mut reg, name, Post, "/pay", Retirement(claim: take claim,
+        keys_max: declared)))
     take reg
 }
 
 fn recovery_law_policy() -> store.KeyedPolicy {
-    let definition = KeyedEntryRecord(entry: b"charge", deadline_ms: 1000, n_e: 65536, s_e: DEFAULT_STEPS, args: list.new(), output: list.new(), defaults: list.new(), fields: list.new(), method: Post, ok_status: 201, error_status: 422, body_max: 128, claim_identity: clone(code.identity(code.describe(recovery_law_claim))), headers: list.new())
+    let definition = KeyedEntryRecord(entry: b"charge", deadline_ms: 1000, n_e: 65536,
+        s_e: DEFAULT_STEPS, args: list.new(), output: list.new(), defaults: list.new(),
+        fields: list.new(), method: Post, ok_status: 201, error_status: 422, body_max: 128,
+        claim_identity: clone(code.identity(code.describe(recovery_law_claim))),
+        headers: list.new())
     let codec: std.codec.Codec[KeyedEntryRecord] = std.codec.of()
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, definition, mut raw))
-    store.KeyedPolicy(retention_ms: 10000, keys_max: 2, principal_keys_max: 2, arg_max: 64, call_record_max: 200, record: take raw)
+    store.KeyedPolicy(retention_ms: 10000, keys_max: 2, principal_keys_max: 2, arg_max: 64,
+        call_record_max: 200, record: take raw)
 }
 
 fn recovery_law_tick(take job: (ClockHand, Sender[HeadInput])) waits {
@@ -54,16 +64,19 @@ fn recovery_law_ticks(take job: (ClockHand, Sender[HeadInput], u64)) waits {
 }
 
 @test
-fn retired_quota_checked_before_idle_keyed_recovery(d: Dir, random: Random, tasks: Tasks) -> Result[(), store.Error] waits {
+fn retired_quota_checked_before_idle_keyed_recovery(d: Dir, random: Random, tasks: Tasks) -> Result[
+    (), store.Error] waits {
     let (time, take clock_handle) = provide.clock(0, 100)
     let mut name = string.with_capacity(32)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let mut options = result.unwrap(store.sized(Directory, 2147483648))
     options.resident_limit = 134217728
     let mut db = store.open(tasks, dir, time, random, options)?
-    let claim = store.ClaimKey(op: b"pay", caller: store.Caller(issuer: 2, subject: b"alice"), key: b"one")
+    let claim = store.ClaimKey(op: b"pay", caller: store.Caller(issuer: 2, subject: b"alice"),
+        key: b"one")
     let digest = store.request_digest(b"charge", b"args")
-    let Accepted(_) = admit_runner_claim(mut db, claim, digest, b"args", Some(recovery_law_policy()))? else {
+    let Accepted(_) = admit_runner_claim(mut db, claim, digest, b"args", Some(
+        recovery_law_policy()))? else {
         fail("fixture claim did not admit")
     }
     store.close(take db)?
@@ -73,7 +86,8 @@ fn retired_quota_checked_before_idle_keyed_recovery(d: Dir, random: Random, task
     for declared in[1u64, 3u64] {
         let incorrect = recovery_law_retired(declared)
         match startup_claims(mut reopened, incorrect) {
-            Error(KeyedOpQuotaChanged(op, requested, saved)) if op == b"pay" && requested == declared && saved == 2 => (),
+            Error(KeyedOpQuotaChanged(op, requested, saved)) if op == b"pay" && requested ==
+                declared && saved == 2 => (),
             _ => fail("retired quota mismatch did not name the declaration and stored quota"),
         }
         if store.version(store.snapshot(reopened)) != held {
@@ -93,10 +107,15 @@ fn retired_quota_checked_before_idle_keyed_recovery(d: Dir, random: Random, task
     }
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2)
     let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8))
-    let mut hd = Head(db: take reopened, publish_images: true, anonymous: anonymous_streams(), r: take reg, replay_identity: list.new(), h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false, minted: 0, cut: false, trigger_drive: None, parked: list.new(), recovery: take recovery, upkeep: upkeep())
+    let mut hd = Head(db: take reopened, publish_images: true, anonymous: anonymous_streams(),
+        r: take reg, replay_identity: list.new(), h: arc.new(()), out: take out, busy: map.new(),
+        waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false,
+        minted: 0, cut: false, trigger_drive: None, parked: list.new(), recovery: take recovery,
+        upkeep: upkeep())
     let (take woken, take helpers, setup) = head_wakes(mut hd, take from_head, None, tasks)
     setup?
-    let driving = task.spawn(tasks, bytes 65536, (take clock_handle, take to_head), recovery_law_tick)
+    let driving = task.spawn(tasks, bytes 65536, (take clock_handle, take to_head),
+        recovery_law_tick)
     let mut no_triggers: Option[triggers.Tables] = None
     let _ = serve_head(mut hd, take woken, None, mut no_triggers)?
     let _ = task.join(take driving)
@@ -109,7 +128,8 @@ fn retired_quota_checked_before_idle_keyed_recovery(d: Dir, random: Random, task
     let Head(db: take kept, ..) = take hd
     let mut finished = take kept
     let no_policy: Option[store.KeyedPolicy] = None
-    let Duplicate(reply_bytes) = admit_runner_claim(mut finished, claim, digest, b"args", take no_policy)? else {
+    let Duplicate(reply_bytes) = admit_runner_claim(mut finished, claim, digest, b"args",
+        take no_policy)? else {
         fail("idle timer did not recover the unmatched retired claim")
     }
     let codec: std.codec.Codec[Outcome] = std.codec.of()
@@ -173,9 +193,11 @@ fn recovery_queue_runs_each_claim_once() -> Result[(), ()] {
 }
 
 fn recovery_law_reply(mut db: store.Db, entry: Bytes, raw: Bytes, key: Bytes) -> u64 waits {
-    let claim = store.ClaimKey(op: b"increment", caller: store.Caller(issuer: 7u8, subject: b"law"), key: clone(key))
+    let claim = store.ClaimKey(op: b"increment", caller: store.Caller(issuer: 7u8, subject: b"law"),
+        key: clone(key))
     let no_policy: Option[store.KeyedPolicy] = None
-    let Ok(Duplicate(reply_bytes)) = admit_runner_claim(mut db, claim, store.request_digest(entry, raw), raw, take no_policy) else {
+    let Ok(Duplicate(reply_bytes)) = admit_runner_claim(mut db, claim, store.request_digest(entry,
+        raw), raw, take no_policy) else {
         fail("a claim found at a quiet reopen was not replied by the recovery timer")
     }
     let outcomes: std.codec.Codec[Outcome] = std.codec.of()
@@ -195,35 +217,45 @@ fn recovery_law_reply(mut db: store.Db, entry: Bytes, raw: Bytes, key: Bytes) ->
 // body runs once: the two replies are the shared counter's values 1 and 2,
 // in either order.
 @test
-fn quiet_reopen_recovers_bound_claims_once(d: Dir, random: Random, tasks: Tasks) -> Result[(), ()] waits {
+fn quiet_reopen_recovers_bound_claims_once(d: Dir, random: Random, tasks: Tasks) -> Result[(),
+    ()] waits {
     let (time, take clock_handle) = provide.clock(0u64, 100u64)
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let definition: HttpOpPlace = code.describe(keyed_http_place)
     let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
     let mut seeded = result.unwrap(store.open(tasks, dir, time, random, options))
-    let (take seed_reg, _, _, _) = result.unwrap(head_prepare(mut seeded, Install(fate.none()), false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+    let (take seed_reg, _, _, _) = result.unwrap(head_prepare(mut seeded, Install(fate.none()),
+        false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let entry = http_law_key(seed_reg.t.exported[0u64])
     let inputs: std.codec.Codec[HttpOpInput] = std.codec.of()
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(inputs, HttpOpInput(name: "saved"), mut raw))
-    let Some(KeyedRegistration(policy: Some(policy), ..)) = map.get(seed_reg.t.keyed, b"increment") else {
+    let Some(KeyedRegistration(policy: Some(policy), ..)) = map.get(seed_reg.t.keyed,
+        b"increment") else {
         fail("the keyed op has no policy")
     }
     for key in[b"held", b"other"] {
-        let claim = store.ClaimKey(op: b"increment", caller: store.Caller(issuer: 7u8, subject: b"law"), key: clone(key))
-        let Ok(Accepted(_)) = admit_runner_claim(mut seeded, claim, store.request_digest(entry, raw), raw, Some(clone(policy))) else {
+        let claim = store.ClaimKey(op: b"increment", caller: store.Caller(issuer: 7u8,
+            subject: b"law"), key: clone(key))
+        let Ok(Accepted(_)) = admit_runner_claim(mut seeded, claim, store.request_digest(entry,
+            raw), raw, Some(clone(policy))) else {
             fail("a seeded claim did not admit")
         }
     }
     result.unwrap(store.close(take seeded))
     options.create = false
     let mut db = result.unwrap(store.open(tasks, dir, time, random, options))
-    let (take reg, take handles, _, take identity) = result.unwrap(head_prepare(mut db, Install(fate.none()), false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+    let (take reg, take handles, _, take identity) = result.unwrap(head_prepare(mut db, Install(
+        fate.none()), false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES,
+        tasks))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(16u64))
-    let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take head, 2000000000u64), recovery_law_ticks)
-    if let Error(take problem) = run_head(take db, take reg, take identity, take handles, placing_at(definition, HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64, None, None) {
+    let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take head, 2000000000u64),
+        recovery_law_ticks)
+    if let Error(take problem) = run_head(take db, take reg, take identity, take handles,
+        placing_at(definition, HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take requests,
+        take mail, tasks, 1048576u64, None, None) {
         fail(start_text(Open(take problem)))
     }
     let _ = task.join(take driving)
@@ -252,7 +284,8 @@ const FRONT_ROWS: u64 = 500000u64
 // The keyed op of L21r: "big" writes FRONT_ROWS empty rows, so its commit is
 // refused for room every time; any other name is the shared counter's
 // increment.
-fn front_body(mut tx: store.Tx, h: HttpLawHandles, caller: Caller, take input: HttpOpInput) -> Result[u64, ()] {
+fn front_body(mut tx: store.Tx, h: HttpLawHandles, caller: Caller, take input: HttpOpInput) ->
+    Result[u64, ()] {
     if input.name != "big" {
         return http_op_increment(mut tx, h, caller, take input)
     }
@@ -266,13 +299,16 @@ fn front_place(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError]
     transact(mut r, code.describe(front_body), 201326592u64, 2000000000u64)?
     let mut binding = http_op_binding(r, "increment", "/old", 201u16)
     binding.mode = Keyed
-    bind_keyed(mut r, take binding, KeyedRule(claim: keyed_http_law_claim(), retention_ms: 10000, keys_max: 4, principal_keys_max: 4))
+    bind_keyed(mut r, take binding, KeyedRule(claim: keyed_http_law_claim(), retention_ms: 10000,
+        keys_max: 4, principal_keys_max: 4))
 }
 
 // The front's client retry; the drive checks its status and flags.
-fn front_retry_post(take job: (Net, Clock, Addr, store.StreamId)) -> (u16, bool, bool, Bytes) waits {
+fn front_retry_post(take job: (Net, Clock, Addr, store.StreamId)) -> (u16, bool, bool,
+    Bytes) waits {
     let (net, time, address, stream) = take job
-    let reply = http_law_post(net, time, address, "/old", b"token", stream, 0u64, b"{\"name\":\"big\"}", 1000u32)
+    let reply = http_law_post(net, time, address, "/old", b"token", stream, 0u64,
+        b"{\"name\":\"big\"}", 1000u32)
     (reply.status, reply.committed, reply.replayed, clone(reply.body))
 }
 
@@ -284,7 +320,8 @@ fn front_tick(mut ticks: ClockHand, at_ns: u64) waits {
 }
 
 fn front_drive(take job: KeyedHorizonDrive) waits {
-    let KeyedHorizonDrive(head: take head, publisher: take pub_to, clock: time, hand: take clock_hand, random, tasks, net) = take job
+    let KeyedHorizonDrive(head: take head, publisher: take pub_to, clock: time,
+        hand: take clock_hand, random, tasks, net) = take job
     let mut ticks = take clock_hand
     let birth = host.wall_ms(time)
     // `clock.idle` waits for every other task to wait, which a live listener
@@ -296,19 +333,25 @@ fn front_drive(take job: KeyedHorizonDrive) waits {
     let definition: HttpOpPlace = code.describe(front_place)
     let reg = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
     let (intercept, waiting): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
-    let (take relay, take relay_task) = result.unwrap(start_relay(reg, intercept, pub_to, time, tasks, RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 2u64, arg_max: 1024u64)))
-    let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32), port: 0u16), 8u16))
-    let server_job = HttpOpListener(relay: take relay, listener: take listener, publisher: take pub_to, clock: time, random, tasks, place: definition, previous: None, retired: None, stage: 0u8, stop: None)
+    let (take relay, take relay_task) = result.unwrap(start_relay(reg, intercept, pub_to, time,
+        tasks, RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 2u64, arg_max: 1024u64)))
+    let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
+        port: 0u16), 8u16))
+    let server_job = HttpOpListener(relay: take relay, listener: take listener,
+        publisher: take pub_to, clock: time, random, tasks, place: definition, previous: None,
+        retired: None, stage: 0u8, stop: None)
     let server = task.spawn(tasks, bytes 4194304u64, take server_job, http_op_serve)
     // The client's retry runs the same body: refusal 2, answered 503, and the
     // front goes behind "other" again.
-    let retry = task.spawn(tasks, bytes 1048576u64, (net, time, address, http_law_stream(birth, 0u32)), front_retry_post)
+    let retry = task.spawn(tasks, bytes 1048576u64, (net, time, address, http_law_stream(birth,
+        0u32)), front_retry_post)
     result.unwrap(channel.send(head, l15_head_request(waiting)))
     let Ok((status, committed, replayed, body)) = task.join(take retry) else {
         fail("the client retry of the refused front failed")
     }
     if status != 503u16 || committed || replayed {
-        let mut text = string.from("a client retry of the refused front was not an uncommitted 503: ")
+        let mut text = string.from(
+            "a client retry of the refused front was not an uncommitted 503: ")
         string.push_uint(mut text, int.widen(status), 10u32, 0u64, '0')
         if committed {
             string.push(mut text, " committed")
@@ -332,12 +375,15 @@ fn front_drive(take job: KeyedHorizonDrive) waits {
     let _ = take ticks
 }
 
-fn front_admit(mut db: store.Db, entry: Bytes, policy: store.KeyedPolicy, key: Bytes, name: String) waits {
+fn front_admit(mut db: store.Db, entry: Bytes, policy: store.KeyedPolicy, key: Bytes,
+    name: String) waits {
     let inputs: std.codec.Codec[HttpOpInput] = std.codec.of()
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(inputs, HttpOpInput(name: clone(name)), mut raw))
-    let claim = store.ClaimKey(op: b"increment", caller: store.Caller(issuer: 7u8, subject: b"law"), key: clone(key))
-    let Ok(Accepted(_)) = admit_runner_claim(mut db, claim, store.request_digest(entry, raw), raw, Some(clone(policy))) else {
+    let claim = store.ClaimKey(op: b"increment", caller: store.Caller(issuer: 7u8, subject: b"law"),
+        key: clone(key))
+    let Ok(Accepted(_)) = admit_runner_claim(mut db, claim, store.request_digest(entry, raw), raw,
+        Some(clone(policy))) else {
         fail("an L21r claim did not admit")
     }
 }
@@ -346,9 +392,11 @@ fn front_reply(mut db: store.Db, entry: Bytes, key: Bytes, name: String) -> Outc
     let inputs: std.codec.Codec[HttpOpInput] = std.codec.of()
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(inputs, HttpOpInput(name: clone(name)), mut raw))
-    let claim = store.ClaimKey(op: b"increment", caller: store.Caller(issuer: 7u8, subject: b"law"), key: clone(key))
+    let claim = store.ClaimKey(op: b"increment", caller: store.Caller(issuer: 7u8, subject: b"law"),
+        key: clone(key))
     let no_policy: Option[store.KeyedPolicy] = None
-    let Ok(Duplicate(reply_bytes)) = admit_runner_claim(mut db, claim, store.request_digest(entry, raw), raw, take no_policy) else {
+    let Ok(Duplicate(reply_bytes)) = admit_runner_claim(mut db, claim, store.request_digest(entry,
+        raw), raw, take no_policy) else {
         fail("an L21r claim was not replied by the end of the open")
     }
     let outcomes: std.codec.Codec[Outcome] = std.codec.of()
@@ -364,7 +412,8 @@ fn front_reply(mut db: store.Db, entry: Bytes, key: Bytes, name: String) -> Outc
 // resident_limit - (R_t - R_t) = FRONT_LIMIT, and the third refusal's Room
 // names exactly that as available.
 @test
-fn refused_front_fails_after_recover_max(d: Dir, random: Random, tasks: Tasks, net: Net) -> Result[(), ()] waits {
+fn refused_front_fails_after_recover_max(d: Dir, random: Random, tasks: Tasks, net: Net) -> Result[
+    (), ()] waits {
     let (time, take clock_handle) = provide.clock(0u64, 100u64)
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
@@ -372,9 +421,11 @@ fn refused_front_fails_after_recover_max(d: Dir, random: Random, tasks: Tasks, n
     let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
     options.resident_limit = FRONT_LIMIT
     let mut seeded = result.unwrap(store.open(tasks, dir, time, random, options))
-    let (take seed_reg, _, _, _) = result.unwrap(head_prepare(mut seeded, Install(fate.none()), false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+    let (take seed_reg, _, _, _) = result.unwrap(head_prepare(mut seeded, Install(fate.none()),
+        false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let entry = http_law_key(seed_reg.t.exported[0u64])
-    let Some(KeyedRegistration(policy: Some(policy), ..)) = map.get(seed_reg.t.keyed, b"increment") else {
+    let Some(KeyedRegistration(policy: Some(policy), ..)) = map.get(seed_reg.t.keyed,
+        b"increment") else {
         fail("the keyed op has no policy")
     }
     front_admit(mut seeded, entry, clone(policy), b"one", "big")
@@ -382,12 +433,17 @@ fn refused_front_fails_after_recover_max(d: Dir, random: Random, tasks: Tasks, n
     result.unwrap(store.close(take seeded))
     options.create = false
     let mut db = result.unwrap(store.open(tasks, dir, time, random, options))
-    let (take reg, take handles, _, take identity) = result.unwrap(head_prepare(mut db, Install(fate.none()), false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+    let (take reg, take handles, _, take identity) = result.unwrap(head_prepare(mut db, Install(
+        fate.none()), false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES,
+        tasks))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(16u64))
-    let seed = KeyedHorizonDrive(head: take head, publisher: post(mail), clock: time, hand: take clock_handle, random, tasks, net)
+    let seed = KeyedHorizonDrive(head: take head, publisher: post(mail), clock: time,
+        hand: take clock_handle, random, tasks, net)
     let work = task.spawn(tasks, bytes 16777216u64, take seed, front_drive)
-    if let Error(take problem) = run_head(take db, take reg, take identity, take handles, placing_at(definition, HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64, None, None) {
+    if let Error(take problem) = run_head(take db, take reg, take identity, take handles,
+        placing_at(definition, HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take requests,
+        take mail, tasks, 1048576u64, None, None) {
         fail(start_text(Open(take problem)))
     }
     match task.join(take work) {

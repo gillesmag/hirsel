@@ -10,5 +10,6 @@ pub fn catalog_collection_name(key: Bytes, kind: u8) -> Result[String, types.Fai
     } else {
         1u64
     }
-    Ok(string.from_utf8(types.copied(list.slice(key, start, list.len(key)))?) ?=> |_| pages.malformed(0u64))
+    Ok(string.from_utf8(types.copied(list.slice(key, start, list.len(
+        key)))?) ?=> |_| pages.malformed(0u64))
 }

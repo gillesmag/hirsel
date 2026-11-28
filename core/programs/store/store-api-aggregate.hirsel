@@ -39,22 +39,33 @@ type AggregateExtractor[G, K, V]: send {
 /// Declares an aggregate over `t`: `by` gives each row its groups and
 /// values. Under Migrate a new or changed aggregate is built from the
 /// table's rows; reads of it refuse with NotReady until it is Public.
-pub fn aggregate[G, K, V](mut d: Declare, mut t: TableDecl[K, V], name: String, by: StaticFn[fn(K, V) -> Result[List[(G, u64)], Capacity]], take key: std.codec.Key[G]) -> Result[Aggregate[G], Error] {
+pub fn aggregate[G, K, V](mut d: Declare, mut t: TableDecl[K, V], name: String, by: StaticFn[fn(K,
+    V) -> Result[List[(G, u64)], Capacity]], take key: std.codec.Key[G]) -> Result[Aggregate[G],
+    Error] {
     active_table(d, t)?
     d.failed = true
     failure_result_from_rep(catalog.declaration_name(name))?
     let lookup_key = failure_result_from_rep(catalog.catalog_index_key(t.handle.id, name))?
     let (take revision, ends) = index_revision(d.versioned, by, t.handle, key, std.codec.of_unit())?
-    let mut proposed = indexes.Catalog(record: CatalogIndex(indexes.IndexRecord(shape: Sums, payload_schemas: list.new(), projection: None, state: Backfilling(None))), id: d.plan.schema.next_table, owner: t.handle.id, epoch: 1, key: (std.codec.key_schema(key) ?=> |_| Schema(0)), schemas: list.new(), next: 0, by: failure_result_from_rep(types.copied(code.identity(by)))?, revision: take revision)
+    let mut proposed = indexes.Catalog(record: CatalogIndex(indexes.IndexRecord(shape: Sums,
+        payload_schemas: list.new(), projection: None, state: Backfilling(None))),
+        id: d.plan.schema.next_table, owner: t.handle.id, epoch: 1, key: (std.codec.key_schema(
+        key) ?=> |_| Schema(0)), schemas: list.new(), next: 0, by: failure_result_from_rep(
+        types.copied(code.identity(by)))?, revision: take revision)
     let existing = existing_index_record(d, lookup_key, name)?
-    let rebuilt_for = settle_index_record(mut d, lookup_key, name, take existing, mut proposed, ends)?
+    let rebuilt_for = settle_index_record(mut d, lookup_key, name, take existing, mut proposed,
+        ends)?
     let schema_binding = aggregate_binding(t.handle, proposed, by, key)
-    build_declared_record(mut d, t.handle, lookup_key, name, proposed, indexes.binding_extractor(schema_binding), take rebuilt_for)?
+    build_declared_record(mut d, t.handle, lookup_key, name, proposed, indexes.binding_extractor(
+        schema_binding), take rebuilt_for)?
     let public = match pages.get_page_row(d.plan.schema.roots.catalog, lookup_key) {
         Some(raw) => catalog.record_public(raw),
         None => false,
     }
-    let handle = Aggregate(store: t.handle.store, id: proposed.id, catalog_key: failure_result_from_rep(catalog.catalog_key_handle(take lookup_key))?, catalog_page: failure_result_from_rep(catalog.catalog_page(d.plan.schema.roots.catalog))?, key: key, public: public)
+    let handle = Aggregate(store: t.handle.store, id: proposed.id,
+        catalog_key: failure_result_from_rep(catalog.catalog_key_handle(take lookup_key))?,
+        catalog_page: failure_result_from_rep(catalog.catalog_page(d.plan.schema.roots.catalog))?,
+        key: key, public: public)
     if let Follower = d.mode {} else {
         indexes.add_binding(mut d.plan.bindings, take schema_binding)
     }
@@ -65,7 +76,9 @@ pub fn aggregate[G, K, V](mut d: Declare, mut t: TableDecl[K, V], name: String, 
 
 /// The totals of group `g`; a group no row is in has count and sum 0.
 pub fn totals[G](tx: Tx, a: Aggregate[G], g: G) -> Result[Totals, Error] {
-    let (members, sum) = failure_result_from_rep(txn.read_totals(tx.inner, types.StoreKey(hi: a.store.hi, lo: a.store.lo), a.catalog_key, a.catalog_page, a.id, a.public, a.key, g, point_event))?
+    let (members, sum) = failure_result_from_rep(txn.read_totals(tx.inner, types.StoreKey(
+        hi: a.store.hi, lo: a.store.lo), a.catalog_key, a.catalog_page, a.id, a.public, a.key, g,
+        point_event))?
     Ok(Totals(count: members, sum: sum))
 }
 
@@ -88,17 +101,22 @@ pub fn rebuild_aggregate[G](mut db: Db, a: Aggregate[G]) -> Result[(), Error] wa
     Ok(())
 }
 
-fn aggregate_binding[G, K, V](t: Table[K, V], record: indexes.Catalog, by: StaticFn[fn(K, V) -> Result[List[(G, u64)], Capacity]], key: std.codec.Key[G]) -> indexes.IndexRegistration {
-    let extractor: AggregateExtractor[G, K, V] = AggregateExtractor(table: clone(t), id: record.id, key: key, by: by)
-    let extract: own[send] fn(Bytes, Bytes) -> Result[indexes.IndexValue, types.Failure] = fn(raw: Bytes, primary: Bytes) -> Result[indexes.IndexValue, types.Failure] {
+fn aggregate_binding[G, K, V](t: Table[K, V], record: indexes.Catalog, by: StaticFn[fn(K, V) ->
+    Result[List[(G, u64)], Capacity]], key: std.codec.Key[G]) -> indexes.IndexRegistration {
+    let extractor: AggregateExtractor[G, K, V] = AggregateExtractor(table: clone(t), id: record.id,
+        key: key, by: by)
+    let extract: own[send] fn(Bytes, Bytes) -> Result[indexes.IndexValue, types.Failure] = fn(
+        raw: Bytes, primary: Bytes) -> Result[indexes.IndexValue, types.Failure] {
         failure_result_to_rep(extract_aggregate(extractor, raw, primary))
     }
-    indexes.index_registration(t.id, t.readers.current, record, take extract, indexes.entry_key_end(key))
+    indexes.index_registration(t.id, t.readers.current, record, take extract, indexes.entry_key_end(
+        key))
 }
 
 // A row's groups as sorted, distinct keys, with each group's summed value
 // at the same position in `sums`.
-fn extract_aggregate[G, K, V](extractor: AggregateExtractor[G, K, V], raw: Bytes, primary: Bytes) -> Result[indexes.IndexValue, Error] {
+fn extract_aggregate[G, K, V](extractor: AggregateExtractor[G, K, V], raw: Bytes, primary: Bytes) ->
+    Result[indexes.IndexValue, Error] {
     let t = view extractor.table
     let k = failure_result_from_rep(catalog.decoded(std.codec.decode_key(t.key, primary)))?
     let v = row_value(t.readers, t.id, raw)?

@@ -10,7 +10,8 @@ fn declaration_law_rename(mut m: Migration) -> Result[(), Error] {
 
 fn migration_list_baseline(mut m: Migration) -> Result[(), Error] {
     let found = list_collections(m)?
-    if list.len(found) != 3 || found[0].name != "Z" || found[1].name != "a" || found[2].name != "é" {
+    if list.len(found) != 3 || found[0].name != "Z" || found[1].name != "a" || found[2].name !=
+        "é" {
         fail("migration listing: expected only Z, a, é in byte order")
     }
     let (Table(), Cell(), Log()) = (found[0].kind, found[1].kind, found[2].kind) else {
@@ -24,7 +25,8 @@ fn migration_list_baseline(mut m: Migration) -> Result[(), Error] {
 fn migration_list_staged(mut m: Migration) -> Result[(), Error] {
     rename_table(mut m, "Z", "b")?
     let found = list_collections(m)?
-    if list.len(found) != 3 || found[0].name != "a" || found[1].name != "b" || found[2].name != "é" {
+    if list.len(found) != 3 || found[0].name != "a" || found[1].name != "b" || found[2].name !=
+        "é" {
         fail("migration listing: expected the staged rename to b")
     }
     let Table() = found[1].kind else {
@@ -56,7 +58,8 @@ fn migration_list_schema(mut d: Declare) -> Result[(u32, u32), Error] {
 fn migration_list_retirement(mut db: Db, tasks: Tasks) -> Result[(), Error] waits {
     let mut with_retired = declare(db, Migrate)?
     let _ = migration_list_schema(mut with_retired)?
-    let retired = declare_table(mut with_retired, "retired", std.codec.key_u64(), std.codec.of_u64())?
+    let retired = declare_table(mut with_retired, "retired", std.codec.key_u64(),
+        std.codec.of_u64())?
     let _ = finish(mut with_retired, take retired)?
     let _ = seal(mut db, take with_retired)?
     let committed = version(snapshot(db)) + 1
@@ -113,8 +116,10 @@ fn test_declaration_seal(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     if version(snapshot(db)) != 1 || !typed_put(mut db, rows, 7, 6) {
         return Error(Foreign)
     }
-    let mut found = find(result.unwrap(reader(db, 0u64)), snapshot(db), ix, Included(2), Included(2))?
-    if next(law_reader(found.capture), mut found)? != Some((7, 6)) || next(law_reader(found.capture), mut found)? != None {
+    let mut found = find(result.unwrap(reader(db, 0u64)), snapshot(db), ix, Included(2), Included(
+        2))?
+    if next(law_reader(found.capture), mut found)? != Some((7, 6)) || next(law_reader(
+        found.capture), mut found)? != None {
         return Error(Foreign)
     }
     let before = version(snapshot(db))
@@ -167,7 +172,9 @@ fn test_declaration_seal(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let pre_rename = snapshot(db)
     let _ = seal(mut db, take renamed)?
     let after = snapshot(db)
-    if version(after) != version(pre_rename) + 1 || get(result.unwrap(reader(db, 0u64)), after, new_handle, 7)? != Some(6) || get(result.unwrap(reader(db, 0u64)), pre_rename, rows, 7)? != Some(6) {
+    if version(after) != version(pre_rename) + 1 || get(result.unwrap(reader(db, 0u64)), after,
+        new_handle, 7)? != Some(6) || get(result.unwrap(reader(db, 0u64)), pre_rename, rows, 7)? !=
+        Some(6) {
         return Error(Foreign)
     }
     match get(result.unwrap(reader(db, 0u64)), after, rows, 7) {
@@ -191,7 +198,8 @@ fn unique_backfill_case(c: Clock, rows: u64, duplicate: Option[u64]) -> Result[(
     let first_decl = declare_table(mut initial, "rows", key, value)?
     let primary_table = finish(mut initial, take first_decl)?
     let _ = seal(mut db, take initial)?
-    let result = run(mut db, None, (primary_table, rows, duplicate), fn(mut tx, input) -> Result[(), Error] {
+    let result = run(mut db, None, (primary_table, rows, duplicate), fn(mut tx, input) -> Result[(),
+        Error] {
         for i in 0u64 .. input.1 {
             put(mut tx, input.0, i, if input.2 == Some(i) {
                 0u64
@@ -207,7 +215,8 @@ fn unique_backfill_case(c: Clock, rows: u64, duplicate: Option[u64]) -> Result[(
     let before = snapshot(db)
     let mut declaration = declare(db, Migrate)?
     let mut target_decl = declare_table(mut declaration, "rows", key, value)?
-    let added = index(mut declaration, mut target_decl, "unique", Unique, code.describe(backfill_keys), key)
+    let added = index(mut declaration, mut target_decl, "unique", Unique, code.describe(
+        backfill_keys), key)
     if let Some(_) = duplicate {
         match take added {
             Error(Conflict(name)) if name == "unique" => (),
@@ -218,7 +227,9 @@ fn unique_backfill_case(c: Clock, rows: u64, duplicate: Option[u64]) -> Result[(
             _ => return Error(MigrationFault),
         }
         let after = snapshot(db)
-        if version(before) != version(after) || pages.tree_stamp(before.roots.catalog) != pages.tree_stamp(after.roots.catalog) || pages.tree_stamp(before.roots.collections) != pages.tree_stamp(after.roots.collections) {
+        if version(before) != version(after) || pages.tree_stamp(before.roots.catalog) !=
+            pages.tree_stamp(after.roots.catalog) || pages.tree_stamp(before.roots.collections) !=
+            pages.tree_stamp(after.roots.collections) {
             return Error(MigrationFault)
         }
         return Ok(())
@@ -227,7 +238,8 @@ fn unique_backfill_case(c: Clock, rows: u64, duplicate: Option[u64]) -> Result[(
     let _ = finish(mut declaration, take target_decl)?
     let _ = seal(mut db, take declaration)?
     let after = snapshot(db)
-    let mut cursor = byte_cursor(after.roots.collections, Included(failure_result_from_rep(catalog.prefix(ix.id))?), failure_result_from_rep(catalog.prefix(ix.id + 1))?)?
+    let mut cursor = byte_cursor(after.roots.collections, Included(failure_result_from_rep(
+        catalog.prefix(ix.id))?), failure_result_from_rep(catalog.prefix(ix.id + 1))?)?
     for expected in 0u64 .. rows {
         let Some((index_key, raw)) = failure_result_from_rep(catalog.next_bytes(mut cursor))? else {
             return Error(MigrationFault)
@@ -279,14 +291,16 @@ fn assert_cover_bytes(db: Db, index_id: u32, key: u64, expected: u64) -> Result[
     let Some(raw) = pages.get_page_row(s.roots.collections, logical) else {
         return Error(MigrationFault)
     }
-    if list.len(raw) != 10 || format.read_le(raw, 0, 2) != 0 || format.read_le(raw, 2, 8) != expected {
+    if list.len(raw) != 10 || format.read_le(raw, 0, 2) != 0 || format.read_le(raw, 2, 8) !=
+        expected {
         return Error(MigrationFault)
     }
     Ok(())
 }
 
 // What changed between the release that built the index and this one.
-type Drift = DriftExtractor | DriftProjection | DriftDefault | DriftFrom | DriftListFingerprint | DriftDefaultFingerprint | DriftKeyFingerprint
+type Drift = DriftExtractor | DriftProjection | DriftDefault | DriftFrom | DriftListFingerprint
+    | DriftDefaultFingerprint | DriftKeyFingerprint
 
 // A u64 on the wire as `{v, w: u64 = 7}`, read back as v + w: a row codec
 // whose default and `via`-style `from` are the parts each drift changes.
@@ -305,11 +319,13 @@ fn drift_take_shifted(b: Bytes, mut at: u64) -> Result[u64, std.codec.DecodeErro
     Ok(drift_take(b, mut at)? + 1000)
 }
 
-fn drift_schema(mut s: std.codec.Schema, c: std.codec.Codec[u64]) -> Result[(), std.codec.EncodeError] {
+fn drift_schema(mut s: std.codec.Schema, c: std.codec.Codec[u64]) -> Result[(),
+    std.codec.EncodeError] {
     drift_fields(mut s, 7)
 }
 
-fn drift_schema_eight(mut s: std.codec.Schema, c: std.codec.Codec[u64]) -> Result[(), std.codec.EncodeError] {
+fn drift_schema_eight(mut s: std.codec.Schema, c: std.codec.Codec[u64]) -> Result[(),
+    std.codec.EncodeError] {
     drift_fields(mut s, 8)
 }
 
@@ -327,9 +343,12 @@ fn drift_fields(mut s: std.codec.Schema, w: u64) -> Result[(), std.codec.EncodeE
 
 fn drift_codec(drift: Drift) -> std.codec.Codec[u64] {
     match drift {
-        DriftDefault => std.codec.make(code.describe(drift_put), code.describe(drift_take), code.describe(drift_schema_eight), 16),
-        DriftFrom => std.codec.make(code.describe(drift_put), code.describe(drift_take_shifted), code.describe(drift_schema), 16),
-        _ => std.codec.make(code.describe(drift_put), code.describe(drift_take), code.describe(drift_schema), 16),
+        DriftDefault => std.codec.make(code.describe(drift_put), code.describe(drift_take),
+            code.describe(drift_schema_eight), 16),
+        DriftFrom => std.codec.make(code.describe(drift_put), code.describe(drift_take_shifted),
+            code.describe(drift_schema), 16),
+        _ => std.codec.make(code.describe(drift_put), code.describe(drift_take), code.describe(
+            drift_schema), 16),
     }
 }
 
@@ -339,7 +358,8 @@ fn drift_release_with(mut d: Declare, value: std.codec.Codec[u64]) -> Result[(),
     d.versioned = true
     let key = std.codec.key_u64()
     let mut rows = declare_table(mut d, "rows", key, value)?
-    let _ = covering(mut d, mut rows, "cover", Many, code.describe(stable_cover_key), key, code.describe(cover_sum), std.codec.of_u64())?
+    let _ = covering(mut d, mut rows, "cover", Many, code.describe(stable_cover_key), key,
+        code.describe(cover_sum), std.codec.of_u64())?
     let _ = finish(mut d, take rows)?
     Ok(())
 }
@@ -356,7 +376,8 @@ fn drift_release_from(mut d: Declare) -> Result[(), Error] {
     drift_release_with(mut d, drift_codec(DriftFrom))
 }
 
-fn covering_revision_case(d: Dir, c: Clock, r: Random, tasks: Tasks, drift: Drift) -> Result[(), Error] waits {
+fn covering_revision_case(d: Dir, c: Clock, r: Random, tasks: Tasks, drift: Drift) -> Result[(),
+    Error] waits {
     match drift {
         DriftListFingerprint => return fingerprint_list_case(disk_test_directory(d), c, r, tasks),
         DriftDefaultFingerprint => return fingerprint_default_case(c),
@@ -371,7 +392,8 @@ fn covering_revision_case(d: Dir, c: Clock, r: Random, tasks: Tasks, drift: Drif
     let mut initial = declare(db, Migrate)?
     initial.versioned = true
     let mut first_decl = declare_table(mut initial, "rows", key, value)?
-    let ix = covering(mut initial, mut first_decl, "cover", Many, code.describe(stable_cover_key), key, code.describe(cover_sum), payload)?
+    let ix = covering(mut initial, mut first_decl, "cover", Many, code.describe(stable_cover_key),
+        key, code.describe(cover_sum), payload)?
     let primary_table = finish(mut initial, take first_decl)?
     let _ = seal(mut db, take initial)?
     if !typed_put(mut db, primary_table, 5, 7) {
@@ -396,7 +418,8 @@ fn covering_revision_case(d: Dir, c: Clock, r: Random, tasks: Tasks, drift: Drif
         },
         DriftProjection => {
             if let CatalogIndex(mut index_meta) = record.record {
-                index_meta.projection = Some((failure_result_from_rep(types.copied(code.identity(code.describe(cover_sum))))?, take prior_revision))
+                index_meta.projection = Some((failure_result_from_rep(types.copied(code.identity(
+                    code.describe(cover_sum))))?, take prior_revision))
             } else {
                 return Error(failure_from_rep(pages.malformed(0)))
             }
@@ -404,14 +427,16 @@ fn covering_revision_case(d: Dir, c: Clock, r: Random, tasks: Tasks, drift: Drif
         _ => (),
     }
     let raw = encode_catalog(record)?
-    prior.schema.roots = failure_result_from_rep(catalog.catalog_insert(mut prior.schema.next_node, pages.share_roots(prior.schema.roots), ix.catalog_key, raw))?
+    prior.schema.roots = failure_result_from_rep(catalog.catalog_insert(mut prior.schema.next_node,
+        pages.share_roots(prior.schema.roots), ix.catalog_key, raw))?
     let mut fake_key = failure_result_from_rep(catalog.prefix(ix.id))?
     list.put_word_be(mut fake_key, 5u64)
     list.put_word_be(mut fake_key, 5u64)
     let mut fake_payload: Bytes = list.new()
     list.put_word_le(mut fake_payload, 0u16)
     list.put_word_le(mut fake_payload, 99u64)
-    let _ = failure_result_from_rep(pages.put_page_row(mut prior.schema.roots.collections, fake_key, fake_payload, prior.schema.next_node + 1, mut prior.schema.next_node))?
+    let _ = failure_result_from_rep(pages.put_page_row(mut prior.schema.roots.collections, fake_key,
+        fake_payload, prior.schema.next_node + 1, mut prior.schema.next_node))?
     prior.schema.changed = true
     let _ = publish_schema_plan(mut db, take prior)?
     let now = drift_codec(drift)
@@ -421,7 +446,8 @@ fn covering_revision_case(d: Dir, c: Clock, r: Random, tasks: Tasks, drift: Drif
         opened.mode = mode
         opened.versioned = true
         let mut open_decl = declare_table(mut opened, "rows", key, now)?
-        match covering(mut opened, mut open_decl, "cover", Many, code.describe(stable_cover_key), key, code.describe(cover_sum), payload) {
+        match covering(mut opened, mut open_decl, "cover", Many, code.describe(stable_cover_key),
+            key, code.describe(cover_sum), payload) {
             Error(Changed(name)) if name == "cover" => (),
             _ => return Error(MigrationFault),
         }
@@ -455,7 +481,8 @@ fn covering_revision_case(d: Dir, c: Clock, r: Random, tasks: Tasks, drift: Drif
     let mut migration = declare(db, Migrate)?
     migration.versioned = true
     let mut rebuilt_decl = declare_table(mut migration, "rows", key, now)?
-    let rebuilt = covering(mut migration, mut rebuilt_decl, "cover", Many, code.describe(stable_cover_key), key, code.describe(cover_sum), payload)?
+    let rebuilt = covering(mut migration, mut rebuilt_decl, "cover", Many, code.describe(
+        stable_cover_key), key, code.describe(cover_sum), payload)?
     let _ = finish(mut migration, take rebuilt_decl)?
     let _ = seal(mut db, take migration)?
     if rebuilt.id == ix.id {
@@ -470,7 +497,8 @@ fn covering_revision_case(d: Dir, c: Clock, r: Random, tasks: Tasks, drift: Drif
 }
 
 @test
-fn test_index_declaration_laws(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_index_declaration_laws(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     law_unique_backfill(c)?
     covering_revision_case(d, c, r, tasks, DriftExtractor)?
     covering_revision_case(d, c, r, tasks, DriftProjection)?
@@ -499,7 +527,8 @@ fn conflict_setup(mut db: Db) -> Result[Table[u64, (u64, u64)], Error] waits {
     let key = std.codec.key_u64()
     let mut item_decl = declare_table(mut schema, "items", key, codec)?
     let _ = index(mut schema, mut item_decl, "z_first", Unique, code.describe(conflict_first), key)?
-    let _ = index(mut schema, mut item_decl, "a_second", Unique, code.describe(conflict_second), key)?
+    let _ = index(mut schema, mut item_decl, "a_second", Unique, code.describe(conflict_second),
+        key)?
     let _ = index(mut schema, mut item_decl, "many", Many, code.describe(conflict_many), key)?
     let items = finish(mut schema, take item_decl)?
     let _ = seal(mut db, take schema)?
@@ -512,12 +541,14 @@ fn put_conflict_sequence(mut tx: Tx, items: Table[u64, (u64, u64)]) -> Result[()
     let _ = delete(mut tx, items, 2)?
     put(mut tx, items, 4, (3, 4))?
     put(mut tx, items, 1, (1, 2))?
-    let before = (txn.tx_resident(tx.inner), txn.tx_frame_bytes(tx.inner), txn.tx_ids(tx.inner), txn.tx_rows(tx.inner))
+    let before = (txn.tx_resident(tx.inner), txn.tx_frame_bytes(tx.inner), txn.tx_ids(tx.inner),
+        txn.tx_rows(tx.inner))
     match put(mut tx, items, 3, (1, 4)) {
         Error(Conflict(name)) if name == "z_first" => (),
         _ => return Error(MigrationFault),
     }
-    if (txn.tx_resident(tx.inner), txn.tx_frame_bytes(tx.inner), txn.tx_ids(tx.inner), txn.tx_rows(tx.inner)) != before {
+    if (txn.tx_resident(tx.inner), txn.tx_frame_bytes(tx.inner), txn.tx_ids(tx.inner), txn.tx_rows(
+        tx.inner)) != before {
         return Error(MigrationFault)
     }
     match delete(mut tx, items, 1) {
@@ -528,7 +559,8 @@ fn put_conflict_sequence(mut tx: Tx, items: Table[u64, (u64, u64)]) -> Result[()
         Error(Conflict(name)) if name == "z_first" => (),
         _ => return Error(MigrationFault),
     }
-    if (txn.tx_resident(tx.inner), txn.tx_frame_bytes(tx.inner), txn.tx_ids(tx.inner), txn.tx_rows(tx.inner)) != before {
+    if (txn.tx_resident(tx.inner), txn.tx_frame_bytes(tx.inner), txn.tx_ids(tx.inner), txn.tx_rows(
+        tx.inner)) != before {
         return Error(MigrationFault)
     }
     Ok(())
@@ -542,9 +574,12 @@ fn test_unique_conflict_atomic(c: Clock) -> Result[(), Error] waits {
     let reads: core.Log[Read] = log.new()
     let issued: core.Cell[u64] = cell.new(0)
     let keep: Option[fn(Error) -> bool] = None
-    let attempt = pager.call_attempt(pages.tiered_collections(pages.holder_heads(db.holders)[0].roots.collections.root), pager.pin_partition(db.pager), 0)
+    let attempt = pager.call_attempt(pages.tiered_collections(pages.holder_heads(
+        db.holders)[0].roots.collections.root), pager.pin_partition(db.pager), 0)
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
-    let staged = draft_body(db, indexes.index_registry(db.indexes), pages.holder_heads(db.holders)[0].roots, next_call_info(db), keep, Some(view reads), issued, attempt, no_pins, scoped fn(mut tx: Tx) -> Result[(), Error] {
+    let staged = draft_body(db, indexes.index_registry(db.indexes), pages.holder_heads(
+        db.holders)[0].roots, next_call_info(db), keep, Some(view reads), issued, attempt, no_pins,
+        scoped fn(mut tx: Tx) -> Result[(), Error] {
         txn.set_tx_frame_bytes(mut tx.inner, Some(42))
         put_conflict_sequence(mut tx, items)
     })
@@ -573,7 +608,8 @@ fn test_unique_conflict_atomic(c: Clock) -> Result[(), Error] waits {
         _ => return Error(MigrationFault),
     }
     let unchanged = snapshot(db)
-    if version(unchanged) != before || get(result.unwrap(reader(db, 0)), unchanged, items, 1)? != None {
+    if version(unchanged) != before || get(result.unwrap(reader(db, 0)), unchanged, items, 1)? !=
+        None {
         return Error(MigrationFault)
     }
     let stream = law_stream_bytes(types.key_word(23), keyed_time(db))
@@ -583,7 +619,8 @@ fn test_unique_conflict_atomic(c: Clock) -> Result[(), Error] waits {
         return Error(MigrationFault)
     }
     let plan = Plan(n_e: 1048576, s_e: 1048576, reply_max: 16)
-    let served = serve(mut db, take complete, plan, None, items, fn(mut tx, handle) -> Result[Bytes, Bytes] {
+    let served = serve(mut db, take complete, plan, None, items, fn(mut tx, handle) -> Result[Bytes,
+        Bytes] {
         result.unwrap(put_conflict_sequence(mut tx, handle))
         Error(types.key_word(7))
     })
@@ -599,7 +636,8 @@ fn test_unique_conflict_atomic(c: Clock) -> Result[(), Error] waits {
         return Error(MigrationFault)
     }
     let staged_base = version(snapshot(db))
-    let next_result = serve(mut db, take next_completion, plan, None, items, fn(mut tx, handle) -> Result[Bytes, Bytes] {
+    let next_result = serve(mut db, take next_completion, plan, None, items, fn(mut tx, handle) ->
+        Result[Bytes, Bytes] {
         result.unwrap(put_conflict_sequence(mut tx, handle))
         Ok(types.key_word(8))
     })
@@ -633,8 +671,10 @@ fn typed_cursor_case(c: Clock) -> Result[(), Error] waits {
     let value = std.codec.of_u64()
     let mut schema = declare(db, Migrate)?
     let mut item_decl = declare_table(mut schema, "items", key, value)?
-    let covering_index = covering(mut schema, mut item_decl, "cover", Many, code.describe(typed_read_keys), key, code.describe(typed_read_payload), value)?
-    let unique_index = covering_row(mut schema, mut item_decl, "owner", Unique, code.describe(typed_read_owner), std.codec.key_u64())?
+    let covering_index = covering(mut schema, mut item_decl, "cover", Many, code.describe(
+        typed_read_keys), key, code.describe(typed_read_payload), value)?
+    let unique_index = covering_row(mut schema, mut item_decl, "owner", Unique, code.describe(
+        typed_read_owner), std.codec.key_u64())?
     let items = finish(mut schema, take item_decl)?
     let _ = seal(mut db, take schema)?
     let inserted = run(mut db, None, items, fn(mut tx, target) -> Result[(), Error] {
@@ -651,14 +691,17 @@ fn typed_cursor_case(c: Clock) -> Result[(), Error] waits {
     }
     let at = snapshot(db)
     let read_handle = reader(db, 0)?
-    let observed = look(read_handle, at, None, (items, covering_index, unique_index), fn(tx, input) -> Result[(), Error] {
+    let observed = look(read_handle, at, None, (items, covering_index, unique_index), fn(tx,
+        input) -> Result[(), Error] {
         let pair = (255u8, 1u64)
         let leading: std.codec.Key[u8] = std.codec.key_of()
         if fetch(tx, input.0, pair)? != Some(11u64) {
             return Error(MigrationFault)
         }
         let mut table_cursor = range_prefix(tx, input.0, 255u8, leading)?
-        if next_in(tx, mut table_cursor)? != Some((pair, 11u64)) || next_in(tx, mut table_cursor)? != Some(((255u8, 2u64), 13u64)) || next_in(tx, mut table_cursor)? != None {
+        if next_in(tx, mut table_cursor)? != Some((pair, 11u64)) || next_in(tx,
+            mut table_cursor)? != Some(((255u8, 2u64), 13u64)) || next_in(tx, mut table_cursor)? !=
+            None {
             return Error(MigrationFault)
         }
         match range_prefix(tx, input.0, 255u64, std.codec.key_u64()) {
@@ -670,11 +713,14 @@ fn typed_cursor_case(c: Clock) -> Result[(), Error] waits {
             return Error(MigrationFault)
         }
         let mut covering_cursor = entries(tx, input.1, Included(pair), Included(pair))?
-        if next_entry(mut covering_cursor)? != Some((pair, pair, 12u64)) || next_entry(mut covering_cursor)? != Some((pair, (255u8, 2u64), 15u64)) || next_entry(mut covering_cursor)? != None {
+        if next_entry(mut covering_cursor)? != Some((pair, pair, 12u64)) || next_entry(
+            mut covering_cursor)? != Some((pair, (255u8, 2u64), 15u64)) || next_entry(
+            mut covering_cursor)? != None {
             return Error(MigrationFault)
         }
         let mut owners = entries(tx, input.2, Included(2), Included(2))?
-        if next_entry(mut owners)? != Some((2u64, (255u8, 2u64), 13u64)) || next_entry(mut owners)? != None {
+        if next_entry(mut owners)? != Some((2u64, (255u8, 2u64), 13u64)) || next_entry(
+            mut owners)? != None {
             return Error(MigrationFault)
         }
         Ok(())
@@ -713,7 +759,8 @@ fn preview_law_schema(mut d: Declare) -> Result[(), Error] {
 }
 
 @test
-fn test_migration_preview_conflict(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_migration_preview_conflict(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let directory = disk_test_directory(d)
     let options = result.unwrap(sized(Directory, 2147483648u64))
     let mut db = open(tasks, directory, c, r, options)?
@@ -746,7 +793,10 @@ fn test_migration_preview_conflict(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     let Conflict(keys) = backfill.outcome else {
         return Error(MigrationFault)
     }
-    if added.kind != 2u8 || added.name != "unique" || backfill.table != "rows" || backfill.index != Some("unique") || backfill.read != 3u64 || backfill.written != 2u64 || keys.first != b"\x00\x00\x00\x00\x00\x00\x00\x03" || keys.second != b"\x00\x00\x00\x00\x00\x00\x00\x09" || head != version(snapshot(db)) || !refusal_directory_unchanged(directory, before) {
+    if added.kind != 2u8 || added.name != "unique" || backfill.table != "rows" || backfill.index !=
+        Some("unique") || backfill.read != 3u64 || backfill.written != 2u64 || keys.first !=
+        b"\x00\x00\x00\x00\x00\x00\x00\x03" || keys.second != b"\x00\x00\x00\x00\x00\x00\x00\x09" ||
+        head != version(snapshot(db)) || !refusal_directory_unchanged(directory, before) {
         return Error(MigrationFault)
     }
     Ok(())
@@ -787,8 +837,11 @@ fn test_index_drift_counted(c: Clock) -> Result[(), Error] waits {
         let mut found = 0u64
         let mut target: Bytes = list.new()
         {
-            let mut cursor = byte_cursor(txn.tx_roots(tx.inner).collections, Included(failure_result_from_rep(catalog.prefix(index_id))?), failure_result_from_rep(catalog.prefix(index_id + 1))?)?
-            while let Some((row_key, _)) = failure_result_from_rep(catalog.next_bytes(mut cursor))? {
+            let mut cursor = byte_cursor(txn.tx_roots(tx.inner).collections, Included(
+                failure_result_from_rep(catalog.prefix(index_id))?), failure_result_from_rep(
+                catalog.prefix(index_id + 1))?)?
+            while let Some((row_key, _)) = failure_result_from_rep(catalog.next_bytes(
+                mut cursor))? {
                 found += 1
                 target = failure_result_from_rep(types.copied(row_key))?
             }
@@ -796,7 +849,9 @@ fn test_index_drift_counted(c: Clock) -> Result[(), Error] waits {
         let Some(refund) = failure_result_from_rep(txn.delete_refund(tx.inner, target))? else {
             return Error(Missing("bucket entry"))
         }
-        let frame = edit_frame(txn.tx_ops(tx.inner), txn.tx_below(tx.inner), txn.tx_extra_bytes(tx.inner), target, None, txn.tx_frame_bytes(tx.inner), types.transaction_limit(txn.tx_limits(tx.inner)))?
+        let frame = edit_frame(txn.tx_ops(tx.inner), txn.tx_below(tx.inner), txn.tx_extra_bytes(
+            tx.inner), target, None, txn.tx_frame_bytes(tx.inner), types.transaction_limit(
+            txn.tx_limits(tx.inner)))?
         failure_result_from_rep(txn.apply_delete(mut tx.inner, take target, refund))?
         txn.set_tx_frame_bytes(mut tx.inner, frame)
         Ok(found)
@@ -818,7 +873,8 @@ fn test_index_drift_counted(c: Clock) -> Result[(), Error] waits {
         _ => return Error(Foreign),
     }
     let seen = attention(db)?.drift
-    if list.len(seen) != 1 || seen[0].index != "bucket" || seen[0].count != 1 || seen[0].demoted != 1 || typed_value(snapshot(db), rows, 7) != 6 || bucket_reported(db)? != 1 {
+    if list.len(seen) != 1 || seen[0].index != "bucket" || seen[0].count != 1 || seen[0].demoted !=
+        1 || typed_value(snapshot(db), rows, 7) != 6 || bucket_reported(db)? != 1 {
         return Error(Foreign)
     }
     match find(result.unwrap(reader(db, 0u64)), snapshot(db), ix, Unbounded, Unbounded) {
@@ -827,13 +883,15 @@ fn test_index_drift_counted(c: Clock) -> Result[(), Error] waits {
     }
     while let Some(_) = index_build_step(mut db, 16)? {}
     let rebuilt_seen = attention(db)?.drift
-    if bucket_reported(db)? != 0 || list.len(rebuilt_seen) != 1 || rebuilt_seen[0].count != 1 || rebuilt_seen[0].demoted != 1 {
+    if bucket_reported(db)? != 0 || list.len(rebuilt_seen) != 1 || rebuilt_seen[0].count != 1 ||
+        rebuilt_seen[0].demoted != 1 {
         return Error(Foreign)
     }
     if !typed_put(mut db, rows, 7, 5) || typed_value(snapshot(db), rows, 7) != 5 {
         return Error(Foreign)
     }
-    let mut rebuilt = find(result.unwrap(reader(db, 0u64)), snapshot(db), ix, Included(1), Included(1))?
+    let mut rebuilt = find(result.unwrap(reader(db, 0u64)), snapshot(db), ix, Included(1), Included(
+        1))?
     if next(law_reader(rebuilt.capture), mut rebuilt)? != Some((7u64, 5u64)) {
         return Error(Foreign)
     }

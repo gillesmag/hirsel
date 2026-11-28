@@ -75,7 +75,8 @@ fn fec_protect(mut p: PeerSession, t: u64, si: u64, limit: u8) -> bool {
 
 // Stage track `t`'s repair packet for its full group, paced as video behind the
 // packets it protects. A repair the pacer refuses is counted as a paced drop.
-fn fec_send(mut p: PeerSession, now: u64, t: u64, src: Gen, mut out: Outbox) -> Result[(), PeerError] {
+fn fec_send(mut p: PeerSession, now: u64, t: u64, src: Gen, mut out: Outbox) -> Result[(),
+    PeerError] {
     let si: u64 = int.widen(p.tracks[t].section)
     let Some(pt) = send_pt(p.sections[si].agreed, Flexfec) else {
         if let Some(mut fec) = p.tracks[t].fec {
@@ -100,7 +101,8 @@ fn fec_send(mut p: PeerSession, now: u64, t: u64, src: Gen, mut out: Outbox) -> 
     let staged = match repair {
         Some((ssrc, seq, ts, n)) => {
             let f = rtp.header.Fields(marker: false, pt: pt, seq: seq, ts: ts, ssrc: ssrc)
-            let q = Paced(slot: 0, track: p.tracks[t].id, stream: Fec, fields: f, level: None, voice: false, src: src, dd: 0, cvo: None, capture: None)
+            let q = Paced(slot: 0, track: p.tracks[t].id, stream: Fec, fields: f, level: None,
+                voice: false, src: src, dd: 0, cvo: None, capture: None)
             stage(mut p, now, mut out, t, q, Video, None, buf, 0, n, None, None, None)
         },
         None => Ok(false),

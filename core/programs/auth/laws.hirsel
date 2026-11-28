@@ -10,7 +10,8 @@ fn session_lifecycle(c: Clock, r: Random) -> Result[(), store.Error] waits {
     let Committed(_) = saved else {
         fail("session creation")
     }
-    let proof = store.run(mut db, None, (tables, cookie), fn(mut tx, input) -> Result[(), auth.Error] {
+    let proof = store.run(mut db, None, (tables, cookie), fn(mut tx, input) -> Result[(),
+        auth.Error] {
         let active = auth.verify(mut tx, input.0, input.1)?
         if active.subject != b"actor" || active.expires_at_ms <= store.info(mut tx).at {
             fail("identity or expiry")
@@ -53,7 +54,8 @@ fn restored_cookie(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), stor
     let old_reader = store.reader(db, store.READER_PIN_MIN)?
     let branch = store.main_branch(db)
     let head = store.follow(mut db, branch)?
-    let (to, take worker) = result.unwrap(auth.monitor(tasks, c, store.reader(db, store.READER_PIN_MIN)?, head, t, 8, 1048576))
+    let (to, take worker) = result.unwrap(auth.monitor(tasks, c, store.reader(db,
+        store.READER_PIN_MIN)?, head, t, 8, 1048576))
     let before = auth.bind_session(old_reader, store.snapshot(db), t, cookie, 2, c, to)
     if let Error(_) = before {
         fail("parent cookie")
@@ -65,14 +67,17 @@ fn restored_cookie(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), stor
     store.release_export(mut db, attempt)
     let _ = std.task.cancel_join(take worker)
     store.close(take db)?
-    let _ = result.unwrap(store.restore(tasks, backup, child, c, r, options, Latest, store.restore_attempt(r)))
+    let _ = result.unwrap(store.restore(tasks, backup, child, c, r, options, Latest,
+        store.restore_attempt(r)))
     let mut restored = store.open(tasks, child, c, r, options)?
     let new_tables = store.bind_declaration(mut restored, Open, auth.declare)?
     let child_branch = store.main_branch(restored)
     let child_head = store.follow(mut restored, child_branch)?
-    let (child_to, take child_worker) = result.unwrap(auth.monitor(tasks, c, store.reader(restored, store.READER_PIN_MIN)?, child_head, new_tables, 8, 1048576))
+    let (child_to, take child_worker) = result.unwrap(auth.monitor(tasks, c, store.reader(restored,
+        store.READER_PIN_MIN)?, child_head, new_tables, 8, 1048576))
     let reader = store.reader(restored, store.READER_PIN_MIN)?
-    if let Error(Rejected) = auth.bind_session(reader, store.snapshot(restored), new_tables, cookie, 2, c, child_to) {} else {
+    if let Error(Rejected) = auth.bind_session(reader, store.snapshot(restored), new_tables, cookie,
+        2, c, child_to) {} else {
         fail("child accepted parent cookie")
     }
     let _ = std.task.cancel_join(take child_worker)
@@ -84,7 +89,8 @@ fn scoped_token_limits(r: Random) -> Result[(), ()] {
     let key = b"0123456789abcdef0123456789abcdef"
     let signing = std.jwt.signer(Hs256, r, result.unwrap(secret.seal(clone(key), "mac")))
     let checking = std.jwt.hmac_key(result.unwrap(secret.seal(clone(key), "verify")))
-    let principal = auth.Session(origin: store.StoreId(hi: 11, lo: 22), id: "session", subject: b"actor", expires_at_ms: 999999)
+    let principal = auth.Session(origin: store.StoreId(hi: 11, lo: 22), id: "session",
+        subject: b"actor", expires_at_ms: 999999)
     let scope = auth.Scope(issuer: "issuer", audience: "recipient", action: "read")
     if let Ok(_) = auth.mint_scoped(signing, Hs256, scope, principal, 1000, 300001) {
         fail("mint exceeded 300 seconds")

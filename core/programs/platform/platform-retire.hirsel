@@ -1,7 +1,9 @@
 // Keep the old workdir and bind approval to the catalog's exact incarnation.
-fn propose_retirement(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes, subject: operator.Precondition) waits {
+fn propose_retirement(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes,
+    subject: operator.Precondition) waits {
     if list.len(d) != 16 || is_none(subject.predecessor) {
-        refuse(mut h, conn, InvalidClass, "retirement requires a request ID and an existing incarnation")
+        refuse(mut h, conn, InvalidClass,
+            "retirement requires a request ID and an existing incarnation")
         return
     }
     let canonical = operator.ask_bytes(ask)
@@ -26,11 +28,16 @@ fn propose_retirement(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes, subje
         return
     }
     let input: operator.Input = PublicationInput(clone(subject.assembly))
-    let facts = decision_of(input, None, RetirementStage, launcher.no_grants(), operator.no_triggers())
-    let row = RequestRow(begin: take canonical, group: group_of(subject.name, subject.generation), input: take input, attempt: launcher.Attempt(hi: 0, lo: 0), deadline_ms: 0, status: Held(take facts), approved: launcher.no_grants(), admission_plan: None, prepared_plan: None, entries: None, approved_entries: None, fates: None, shown: list.new(), gate: None)
+    let facts = decision_of(input, None, RetirementStage, launcher.no_grants(),
+        operator.no_triggers())
+    let row = RequestRow(begin: take canonical, group: group_of(subject.name, subject.generation),
+        input: take input, attempt: launcher.Attempt(hi: 0, lo: 0), deadline_ms: 0, status: Held(
+        take facts), approved: launcher.no_grants(), admission_plan: None, prepared_plan: None,
+        entries: None, approved_entries: None, fates: None, shown: list.new(), gate: None)
     let written = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(d), store.copy_env(row)), fn(mut tx, env) -> Result[(), Refused] {
+        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(d), store.copy_env(row)), fn(
+            mut tx, env) -> Result[(), Refused] {
             st(store.put(mut tx, env.0 .requests, env.1, env.2))
         })
     }
@@ -42,7 +49,8 @@ fn propose_retirement(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes, subje
     say(mut h, conn, state_answer(d, row, p), true)
 }
 
-fn approve_retirement(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, mut out: List[launcher.Request]) waits {
+fn approve_retirement(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, mut out: List[
+    launcher.Request]) waits {
     let Some(RetireAsk(_, subject)) = operator.decode_ask(proposal.begin) else {
         refuse(mut h, conn, ProtocolClass, "expected a retirement proposal")
         return

@@ -1,5 +1,6 @@
 // RFC 7741 §§4.2–4.3. The input starts after the RTP header.
-pub type Error = Truncated | InvalidDescriptor | MissingPictureId | PictureIdTooLarge | MissingTl0PicIdx
+pub type Error = Truncated | InvalidDescriptor | MissingPictureId | PictureIdTooLarge
+    | MissingTl0PicIdx
 
 pub type PictureId = ShortId(u8) | LongId(u16)
 
@@ -85,7 +86,10 @@ pub fn parse(packet: Bytes) -> Result[Descriptor, Error] {
     if at == end || (first && end - at < 3) || (first && (packet[at] & 1) == 0 && end - at < 10) {
         return Error(Truncated)
     }
-    Ok(Descriptor(extended: extended, non_reference: (flags & 32) != 0, partition_start: partition_start, partition: partition, picture_id: picture_id, tl0picidx: tl0picidx, temporal: temporal, layer_sync: layer_sync, key_index: key_index, first: first, keyframe: first && (packet[at] & 1) == 0, payload_start: at))
+    Ok(Descriptor(extended: extended, non_reference: (flags & 32) != 0,
+        partition_start: partition_start, partition: partition, picture_id: picture_id,
+        tl0picidx: tl0picidx, temporal: temporal, layer_sync: layer_sync, key_index: key_index,
+        first: first, keyframe: first && (packet[at] & 1) == 0, payload_start: at))
 }
 
 // Preserve the encoded width and every other byte, including the payload.

@@ -40,15 +40,18 @@ pub fn tiered_diff_root(tree: pages.PageTree, key: Bytes) -> List[TieredDiffEdge
     let (edge, _) = option.unwrap(std.page.collection_slot(tree.root, key))
     let slot: std.page.Slot = clone(edge)
     let stamp = tiered_slot_stamp(slot)
-    list.push(mut edges, TieredDiffEdge(slot: take slot, stamp, level: TIERED_DIFF_UNREAD, lo: list.new(), hi: None))
+    list.push(mut edges, TieredDiffEdge(slot: take slot, stamp, level: TIERED_DIFF_UNREAD,
+        lo: list.new(), hi: None))
     take edges
 }
 
-pub fn tiered_diff_children(edge: TieredDiffEdge, page: Arc[std.page.Page], mut out: List[TieredDiffEdge]) -> Result[(), types.Failure] {
+pub fn tiered_diff_children(edge: TieredDiffEdge, page: Arc[std.page.Page], mut out: List[
+    TieredDiffEdge]) -> Result[(), types.Failure] {
     let image = std.page.image_of(page)
     let height = std.page.level(image)
     if height == 0 {
-        list.push(mut out, TieredDiffEdge(slot: clone(edge.slot), stamp: edge.stamp, level: 0, lo: types.copied(edge.lo)?, hi: clone(edge.hi)))
+        list.push(mut out, TieredDiffEdge(slot: clone(edge.slot), stamp: edge.stamp, level: 0,
+            lo: types.copied(edge.lo)?, hi: clone(edge.hi)))
         return Ok(())
     }
     let n = std.page.count(image)
@@ -65,7 +68,8 @@ pub fn tiered_diff_children(edge: TieredDiffEdge, page: Arc[std.page.Page], mut 
             clone(edge.hi)
         }
         let stamp = tiered_slot_stamp(child)
-        list.push(mut out, TieredDiffEdge(slot: take child, stamp: stamp, level: height - 1, lo: take lo, hi: take hi))
+        list.push(mut out, TieredDiffEdge(slot: take child, stamp: stamp, level: height - 1,
+            lo: take lo, hi: take hi))
     }
     Ok(())
 }
@@ -124,7 +128,8 @@ pub fn tiered_diff_drop_shared(mut left: List[TieredDiffEdge], mut right: List[T
     })
 }
 
-pub fn tiered_diff_push(mut spans: List[(Bytes, Bytes)], take lo: Bytes, take hi: Bytes, low: Bytes, high: Bytes) -> Result[(), types.Failure] {
+pub fn tiered_diff_push(mut spans: List[(Bytes, Bytes)], take lo: Bytes, take hi: Bytes, low: Bytes,
+    high: Bytes) -> Result[(), types.Failure] {
     let start = if lo < low {
         types.copied(low)?
     } else {
@@ -142,7 +147,8 @@ pub fn tiered_diff_push(mut spans: List[(Bytes, Bytes)], take lo: Bytes, take hi
     Ok(())
 }
 
-pub fn tiered_diff_add_span(mut spans: List[(Bytes, Bytes)], id: u32, edge: TieredDiffEdge, low: Bytes, high: Bytes) -> Result[(), types.Failure] {
+pub fn tiered_diff_add_span(mut spans: List[(Bytes, Bytes)], id: u32, edge: TieredDiffEdge,
+    low: Bytes, high: Bytes) -> Result[(), types.Failure] {
     let lo = catalog.logical_key(id, edge.lo)?
     let hi = match edge.hi {
         Some(suffix) => catalog.logical_key(id, suffix)?,
@@ -152,11 +158,13 @@ pub fn tiered_diff_add_span(mut spans: List[(Bytes, Bytes)], id: u32, edge: Tier
 }
 
 // The sequences between a Log window edge's old and new place.
-pub fn tiered_diff_window_span(mut spans: List[(Bytes, Bytes)], id: u32, old: u64, new: u64, low: Bytes, high: Bytes) -> Result[(), types.Failure] {
+pub fn tiered_diff_window_span(mut spans: List[(Bytes, Bytes)], id: u32, old: u64, new: u64,
+    low: Bytes, high: Bytes) -> Result[(), types.Failure] {
     if old == new {
         return Ok(())
     }
-    tiered_diff_push(mut spans, log_key(id, order.min(old, new))?, log_key(id, order.max(old, new))?, low, high)
+    tiered_diff_push(mut spans, log_key(id, order.min(old, new))?, log_key(id, order.max(old,
+        new))?, low, high)
 }
 
 // One side's buffered rows: `rows[at..]` are unread, and `from` is where the

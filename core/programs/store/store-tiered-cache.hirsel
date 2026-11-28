@@ -62,7 +62,10 @@ pub type TieredCache: send {
 }
 
 pub fn new_tiered_cache(shared: u64) -> TieredCache {
-    TieredCache(entries: map.new(), small: tiered_fifo(), main: tiered_fifo(), ghosts: tiered_fifo(), ghost_numbers: map.new(), ghost_next: 1, ghost_limit: shared / 24, overlap: list.new(), reader_grants: list.new(), cached_bytes: 0, small_bytes: 0, overlap_bytes: 0, reader_reserved: 0, shared_bytes: shared, small_limit: shared / 10)
+    TieredCache(entries: map.new(), small: tiered_fifo(), main: tiered_fifo(),
+        ghosts: tiered_fifo(), ghost_numbers: map.new(), ghost_next: 1, ghost_limit: shared / 24,
+        overlap: list.new(), reader_grants: list.new(), cached_bytes: 0, small_bytes: 0,
+        overlap_bytes: 0, reader_reserved: 0, shared_bytes: shared, small_limit: shared / 10)
 }
 
 pub fn tiered_cache_key(facts: format.TieredFrameId) -> TieredCacheKey {
@@ -73,9 +76,11 @@ pub fn tiered_frame_charge(frame: format.TieredFrame) -> u64 {
     16 + frame.identity.len
 }
 
-pub fn tiered_cache_lookup(mut pager_cache: TieredCache, path: String, target: format.TieredTarget) -> Result[Option[Arc[format.TieredFrame]], types.Failure] {
+pub fn tiered_cache_lookup(mut pager_cache: TieredCache, path: String,
+    target: format.TieredTarget) -> Result[Option[Arc[format.TieredFrame]], types.Failure] {
     let key = tiered_cache_key(format.tiered_frame_id(target))
-    let found = map.update(mut pager_cache.entries, key, scoped fn(mut cached_entry: TieredCacheEntry) -> Result[Arc[format.TieredFrame], types.Failure] {
+    let found = map.update(mut pager_cache.entries, key, scoped fn(
+        mut cached_entry: TieredCacheEntry) -> Result[Arc[format.TieredFrame], types.Failure] {
         format.verify_tiered_edge(path, target, cached_entry.frame.identity)?
         if cached_entry.frequency < 3 {
             cached_entry.frequency += 1
@@ -177,7 +182,8 @@ pub fn tiered_cache_evict(mut pager_cache: TieredCache) -> Result[bool, Capacity
             pager_cache.small_bytes -= charge
         } else {
             tiered_fifo_remove(mut pager_cache.main)
-            let _ = map.update(mut pager_cache.entries, key, fn(mut cached_entry: TieredCacheEntry) {
+            let _ = map.update(mut pager_cache.entries, key, fn(
+                mut cached_entry: TieredCacheEntry) {
                 cached_entry.frequency -= 1
             })
         }
@@ -185,7 +191,8 @@ pub fn tiered_cache_evict(mut pager_cache: TieredCache) -> Result[bool, Capacity
         return Ok(true)
     }
     list.try_reserve(mut pager_cache.overlap, 1)?
-    let TieredCacheEntry(frame: take retired, ..) = option.unwrap(map.remove(mut pager_cache.entries, key))
+    let TieredCacheEntry(frame: take retired, ..) = option.unwrap(map.remove(
+        mut pager_cache.entries, key))
     pager_cache.cached_bytes -= charge
     if from_small {
         tiered_fifo_remove(mut pager_cache.small)
@@ -208,7 +215,8 @@ fn tiered_cache_room(mut pager_cache: TieredCache, extra: u64) -> Result[u64, Ca
     tiered_cache_refresh_grants(mut pager_cache)
     tiered_cache_refresh_overlap(mut pager_cache)
     loop {
-        let available = pager_cache.shared_bytes - pager_cache.reader_reserved - pager_cache.overlap_bytes - pager_cache.cached_bytes
+        let available = pager_cache.shared_bytes - pager_cache.reader_reserved -
+            pager_cache.overlap_bytes - pager_cache.cached_bytes
         if available >= extra || !tiered_cache_evict(mut pager_cache)? {
             return Ok(available)
         }
@@ -242,7 +250,8 @@ pub fn tiered_cache_admit(mut pager_cache: TieredCache, frame: Arc[format.Tiered
         list.push(mut pager_cache.small.queue, key)
     }
     pager_cache.cached_bytes += charge
-    map.insert(mut pager_cache.entries, key, TieredCacheEntry(frame: arc.share(frame), frequency: 0))
+    map.insert(mut pager_cache.entries, key, TieredCacheEntry(frame: arc.share(frame),
+        frequency: 0))
 }
 
 // STORE-SPEC §13.4: the least pin_bytes a Reader may ask for on a Tiered open.
@@ -255,7 +264,8 @@ fn check_reader_pin_bytes(requested: u64) -> Result[(), types.Failure] {
     Ok(())
 }
 
-pub fn tiered_cache_reserve_reader(mut pager_cache: TieredCache, grant: TieredReaderGrant) -> Result[Arc[TieredReaderGrant], types.Failure] {
+pub fn tiered_cache_reserve_reader(mut pager_cache: TieredCache, grant: TieredReaderGrant) ->
+    Result[Arc[TieredReaderGrant], types.Failure] {
     let requested = grant.pin_bytes
     check_reader_pin_bytes(requested)?
     let available = types.capacity(tiered_cache_room(mut pager_cache, requested))?

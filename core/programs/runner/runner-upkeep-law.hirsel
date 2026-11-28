@@ -18,7 +18,8 @@ fn upkeep_law_finish(take job: (ClockHand, Sender[HeadInput])) waits {
     let _ = channel.send(stop_to, HeadFinish)
 }
 
-fn upkeep_law_count(db: store.Db, s: store.Snapshot, ix: store.Index[u64, u64, u64, ()]) -> Result[Option[u64], store.Error] waits {
+fn upkeep_law_count(db: store.Db, s: store.Snapshot, ix: store.Index[u64, u64, u64, ()]) -> Result[
+    Option[u64], store.Error] waits {
     let r = store.reader(db, 0u64)?
     let mut rows = match store.find(r, s, ix, Included(3u64), Included(3u64)) {
         Ok(take rows) => take rows,
@@ -37,8 +38,10 @@ fn test_head_builds_demoted_index(random: Random, tasks: Tasks) -> Result[(), st
     let (time, take clock_handle) = provide.clock(0, 100)
     let mut db = store.memory(time, random, result.unwrap(store.sized(Memory, 1073741824u64)))
     let mut declarations = store.declare(db, Migrate)?
-    let mut rows_def = store.declare_table(mut declarations, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let ix = store.index(mut declarations, mut rows_def, "by_v", Many, code.describe(upkeep_law_keys), std.codec.key_u64())?
+    let mut rows_def = store.declare_table(mut declarations, "rows", std.codec.key_u64(),
+        std.codec.of_u64())?
+    let ix = store.index(mut declarations, mut rows_def, "by_v", Many, code.describe(
+        upkeep_law_keys), std.codec.key_u64())?
     let t = store.finish(mut declarations, take rows_def)?
     let _ = store.seal(mut db, take declarations)?
     let filled = store.run(mut db, None, t, fn(mut tx, rows) -> Result[(), store.Error] {
@@ -57,8 +60,13 @@ fn test_head_builds_demoted_index(random: Random, tasks: Tasks) -> Result[(), st
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64))
     let entries: Registry[(), ()] = registry()
-    let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(), r: take entries, replay_identity: list.new(), h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(), recovery: None, upkeep: upkeep())
-    let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head), upkeep_law_finish)
+    let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
+        r: take entries, replay_identity: list.new(), h: arc.new(()), out: take out,
+        busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(),
+        wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(),
+        recovery: None, upkeep: upkeep())
+    let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
+        upkeep_law_finish)
     let mut no_triggers: Option[triggers.Tables] = None
     let _ = serve_head(mut hd, take from_head, None, mut no_triggers)?
     let _ = task.join(take driving)
@@ -102,8 +110,13 @@ fn test_head_sweeps_log_retention(random: Random, tasks: Tasks) -> Result[(), st
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64))
     let entries: Registry[(), ()] = registry()
-    let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(), r: take entries, replay_identity: list.new(), h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(), recovery: None, upkeep: upkeep())
-    let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head), upkeep_law_finish)
+    let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
+        r: take entries, replay_identity: list.new(), h: arc.new(()), out: take out,
+        busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(),
+        wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(),
+        recovery: None, upkeep: upkeep())
+    let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
+        upkeep_law_finish)
     let mut no_triggers: Option[triggers.Tables] = None
     let _ = serve_head(mut hd, take from_head, None, mut no_triggers)?
     let _ = task.join(take driving)
@@ -130,7 +143,8 @@ fn test_head_sweeps_log_retention(random: Random, tasks: Tasks) -> Result[(), st
 }
 
 @test
-fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> Result[(), store.Error] waits {
+fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> Result[(),
+    store.Error] waits {
     let max = 18446744073709551615u64
     let (time, take clock_hand) = provide.clock(0, max - 3600000u64)
     let mut wall = take clock_hand
@@ -140,7 +154,11 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> R
     let db = store.open(tasks, dir, time, random, options)?
     let (out, _from): (Sender[PubIn], Receiver[PubIn]) = channel.new(1u64)
     let entries: Registry[(), ()] = registry()
-    let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(), r: take entries, replay_identity: list.new(), h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(), recovery: None, upkeep: upkeep())
+    let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
+        r: take entries, replay_identity: list.new(), h: arc.new(()), out: take out,
+        busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(),
+        wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(),
+        recovery: None, upkeep: upkeep())
     for count in 1u64 .. 3u64 {
         let _ = upkeep_scrub(mut hd)?
         let _ = upkeep_walk(mut hd)?
@@ -162,12 +180,18 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> R
 
 // Serves `db` from a head until every task waits with no timer due; returns
 // the Db and the head's last released snapshot.
-fn upkeep_law_serve(take db: store.Db, take clock_handle: ClockHand, tasks: Tasks) -> Result[(store.Db, Option[store.Snapshot]), store.Error] waits {
+fn upkeep_law_serve(take db: store.Db, take clock_handle: ClockHand, tasks: Tasks) -> Result[(
+    store.Db, Option[store.Snapshot]), store.Error] waits {
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64))
     let entries: Registry[(), ()] = registry()
-    let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(), r: take entries, replay_identity: list.new(), h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(), recovery: None, upkeep: upkeep())
-    let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head), upkeep_law_finish)
+    let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
+        r: take entries, replay_identity: list.new(), h: arc.new(()), out: take out,
+        busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(),
+        wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(),
+        recovery: None, upkeep: upkeep())
+    let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
+        upkeep_law_finish)
     let mut no_triggers: Option[triggers.Tables] = None
     let _ = serve_head(mut hd, take from_head, None, mut no_triggers)?
     let _ = task.join(take driving)
@@ -184,15 +208,18 @@ fn upkeep_law_serve(take db: store.Db, take clock_handle: ClockHand, tasks: Task
 // The projector's fold: a generation's row per changed key, Some(value) for a
 // put and None for a delete. This law publishes one generation and never
 // merges or retires, so `merge` and `drop` refuse, which halts the projector.
-fn upkeep_law_apply(mut tx: store.Tx, images: store.Table[(u32, u64), Option[u64]], d: store.Delta[u64, u64]) -> Result[(), store.Error] {
+fn upkeep_law_apply(mut tx: store.Tx, images: store.Table[(u32, u64), Option[u64]], d: store.Delta[
+    u64, u64]) -> Result[(), store.Error] {
     store.put(mut tx, images, (d.generation, d.key), d.value)
 }
 
-fn upkeep_law_merge(mut _tx: store.Tx, _images: store.Table[(u32, u64), Option[u64]], _m: store.Merge, _l: store.Limits) -> Result[Option[Bytes], store.Error] {
+fn upkeep_law_merge(mut _tx: store.Tx, _images: store.Table[(u32, u64), Option[u64]],
+    _m: store.Merge, _l: store.Limits) -> Result[Option[Bytes], store.Error] {
     Error(MigrationFault)
 }
 
-fn upkeep_law_drop(mut _tx: store.Tx, _images: store.Table[(u32, u64), Option[u64]], _g: u32, _l: store.Limits) -> Result[bool, store.Error] {
+fn upkeep_law_drop(mut _tx: store.Tx, _images: store.Table[(u32, u64), Option[u64]], _g: u32,
+    _l: store.Limits) -> Result[bool, store.Error] {
     Error(MigrationFault)
 }
 
@@ -212,14 +239,18 @@ fn test_head_steps_projector(random: Random, tasks: Tasks) -> Result[(), store.E
     let mut db = store.memory(time, random, result.unwrap(store.sized(Memory, 1073741824u64)))
     let mut declarations = store.declare(db, Migrate)?
     let decl = store.projection(mut declarations, "by_seven")?
-    let rows_def = store.declare_table(mut declarations, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let rows_def = store.declare_table(mut declarations, "rows", std.codec.key_u64(),
+        std.codec.of_u64())?
     let t = store.finish(mut declarations, take rows_def)?
     let image_key: std.codec.Key[(u32, u64)] = std.codec.key_of()
     let image_value: std.codec.Codec[Option[u64]] = std.codec.of()
     let images_def = store.declare_table(mut declarations, "images", image_key, image_value)?
     let images = store.finish(mut declarations, take images_def)?
-    let folds: store.Fold[store.Table[(u32, u64), Option[u64]], u64, u64, store.Error] = store.Fold(env: clone(images), apply: code.describe(upkeep_law_apply), merge: code.describe(upkeep_law_merge), drop: code.describe(upkeep_law_drop))
-    store.projector(mut declarations, decl, t, Local, folds, store.Cadence(tail: 1u64, ratio: 0u64), 16777216u64)?
+    let folds: store.Fold[store.Table[(u32, u64), Option[u64]], u64, u64, store.Error] = store.Fold(
+        env: clone(images), apply: code.describe(upkeep_law_apply), merge: code.describe(
+        upkeep_law_merge), drop: code.describe(upkeep_law_drop))
+    store.projector(mut declarations, decl, t, Local, folds, store.Cadence(tail: 1u64, ratio: 0u64),
+        16777216u64)?
     let _ = store.seal(mut db, take declarations)?
     let filled = store.run(mut db, None, t, fn(mut tx, rows) -> Result[(), store.Error] {
         for k in 0u64 .. 300u64 {
@@ -238,7 +269,8 @@ fn test_head_steps_projector(random: Random, tasks: Tasks) -> Result[(), store.E
     }
     let r = store.reader(stepped, 0u64)?
     let wanted: store.ProjectionDecl = clone(decl)
-    let Seen(store.Seen(value: take shown, ..)) = store.look(r, at, None, (take wanted, source), upkeep_law_live)? else {
+    let Seen(store.Seen(value: take shown, ..)) = store.look(r, at, None, (take wanted, source),
+        upkeep_law_live)? else {
         fail("look refused")
     }
     let Some(take image) = take shown else {
@@ -265,7 +297,8 @@ fn test_head_steps_projector(random: Random, tasks: Tasks) -> Result[(), store.E
     store.close(take stepped)
 }
 
-fn upkeep_law_write(mut tx: store.Tx, rows: store.Table[u64, u64], _author: Caller, take key: u64) -> Result[(), u64] {
+fn upkeep_law_write(mut tx: store.Tx, rows: store.Table[u64, u64], _author: Caller,
+    take key: u64) -> Result[(), u64] {
     result.unwrap(store.put(mut tx, rows, key, key + 1))
     Ok(())
 }
@@ -282,7 +315,9 @@ fn head_interleaves_projector_under_load(random: Random) -> Result[(), store.Err
     let image_value: std.codec.Codec[Option[u64]] = std.codec.of()
     let images_def = store.declare_table(mut d, "images", image_key, image_value)?
     let images = store.finish(mut d, take images_def)?
-    let folds: store.Fold[store.Table[(u32, u64), Option[u64]], u64, u64, store.Error] = store.Fold(env: take images, apply: code.describe(upkeep_law_apply), merge: code.describe(upkeep_law_merge), drop: code.describe(upkeep_law_drop))
+    let folds: store.Fold[store.Table[(u32, u64), Option[u64]], u64, u64, store.Error] = store.Fold(
+        env: take images, apply: code.describe(upkeep_law_apply), merge: code.describe(
+        upkeep_law_merge), drop: code.describe(upkeep_law_drop))
     store.projector(mut d, decl, rows, Local, folds, store.Cadence(tail: 1, ratio: 0), 16777216)?
     let _ = store.seal(mut db, take d)?
     let source = store.binding(rows, store.main_branch(db))
@@ -299,12 +334,17 @@ fn head_interleaves_projector_under_load(random: Random) -> Result[(), store.Err
         let author = store.Caller(issuer: 1u8, subject: list.new())
         let mut arg: Bytes = list.new()
         std.codec.put_u64(key, mut arg)
-        let req = head_request(take author, store.StreamId(t: 100, n: key + 1), 0, clone(entry), take arg, channel.sender(reply_to))
+        let req = head_request(take author, store.StreamId(t: 100, n: key + 1), 0, clone(entry),
+            take arg, channel.sender(reply_to))
         result.unwrap(channel.send(to_head, RunRequest(take req)))
     }
     result.unwrap(channel.send(to_head, HeadFinish))
     let (out, published): (Sender[PubIn], Receiver[PubIn]) = channel.new(128)
-    let mut head = Head(db: take db, publish_images: true, anonymous: anonymous_streams(), r: take entries, replay_identity: list.new(), h: arc.new(store.copy_env(rows)), out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(), recovery: None, upkeep: upkeep())
+    let mut head = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
+        r: take entries, replay_identity: list.new(), h: arc.new(store.copy_env(rows)),
+        out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
+        held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
+        parked: list.new(), recovery: None, upkeep: upkeep())
     let mut no_triggers: Option[triggers.Tables] = None
     let _ = serve_head(mut head, take from_head, None, mut no_triggers)?
     let Head(db: take kept, ..) = take head
@@ -313,25 +353,29 @@ fn head_interleaves_projector_under_load(random: Random) -> Result[(), store.Err
     let mut published_image = false
     while let Ok(PubIn(e: take event)) = channel.try_receive(published) {
         if let Released(Release(snapshot: Some(take at), ..)) = take event {
-            let Seen(store.Seen(value: take read, ..)) = store.look(r, at, None, store.copy_env(decl), store.projection_row)? else {
+            let Seen(store.Seen(value: take read, ..)) = store.look(r, at, None, store.copy_env(
+                decl), store.projection_row)? else {
                 fail("projector release could not be read")
             }
             let row = (take read)?
             if row.binding == Some(source) && !rebound {
-                if store.get(r, at, rows, 15)? != Some(16u64) || store.get(r, at, rows, 16)? != None {
+                if store.get(r, at, rows, 15)? != Some(16u64) || store.get(r, at, rows, 16)? !=
+                    None {
                     fail("projector did not bind at 32 commits")
                 }
                 rebound = true
             }
             if !published_image && row.image != None {
-                if list.len(row.generations) != 1 || row.generations[0].rows != 32 || store.get(r, at, rows, 32)? != None {
+                if list.len(row.generations) != 1 || row.generations[0].rows != 32 || store.get(r,
+                    at, rows, 32)? != None {
                     fail("projector did not publish the first 32 writes before the 33rd")
                 }
                 published_image = true
             }
         }
     }
-    if !rebound || !published_image || store.get(r, store.snapshot(kept), rows, 32)? != Some(33u64) {
+    if !rebound || !published_image || store.get(r, store.snapshot(kept), rows, 32)? != Some(
+        33u64) {
         fail("head starved projection under sustained writes")
     }
     store.close(take kept)

@@ -9,7 +9,8 @@ type RoomCascade {
 
 type CascadeEvent = Attached | Detached | Refused(PoolRefusal)
 
-fn attach_cascade[M](mut p: Rooms[M], name: RoomName, link_limits: cascade.LinkLimits, home: bool, term: u64) {
+fn attach_cascade[M](mut p: Rooms[M], name: RoomName, link_limits: cascade.LinkLimits, home: bool,
+    term: u64) {
     let Some(i) = named_at(p, name) else {
         list.push(mut p.reports, CascadeRefused(name: name, why: Limits(NoRoom)))
         return
@@ -20,7 +21,8 @@ fn attach_cascade[M](mut p: Rooms[M], name: RoomName, link_limits: cascade.LinkL
     }
 }
 
-fn request_cascade[M](mut a: Adapter[M], mut l: Ledger, name: RoomName, link_limits: cascade.LinkLimits, home: bool, term: u64) -> Result[(), PoolRefusal] {
+fn request_cascade[M](mut a: Adapter[M], mut l: Ledger, name: RoomName,
+    link_limits: cascade.LinkLimits, home: bool, term: u64) -> Result[(), PoolRefusal] {
     if !serving(a) {
         return Error(Limits(NoRoom))
     }
@@ -60,7 +62,8 @@ fn detach_cascade[M](mut p: Rooms[M], name: RoomName) {
     }
 }
 
-fn drive_cascade[M](mut a: Adapter[M], mut l: Ledger, mut u: units.Unit) -> Result[(), router.RouterError] {
+fn drive_cascade[M](mut a: Adapter[M], mut l: Ledger, mut u: units.Unit) -> Result[(),
+    router.RouterError] {
     if !serving(a) {
         return Ok(())
     }
@@ -94,7 +97,8 @@ fn drive_cascade[M](mut a: Adapter[M], mut l: Ledger, mut u: units.Unit) -> Resu
     Ok(())
 }
 
-fn cascade_ack[M](mut a: Adapter[M], mut l: Ledger, install: bool, take answer: Result[(), router.RouterError]) -> Result[(), router.RouterError] {
+fn cascade_ack[M](mut a: Adapter[M], mut l: Ledger, install: bool, take answer: Result[(),
+    router.RouterError]) -> Result[(), router.RouterError] {
     if install {
         match take answer {
             Ok(()) => {

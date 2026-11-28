@@ -28,7 +28,8 @@ fn unprotect(mask: packet.HeaderMask, h: codec.Header, sample: codec.Span, mut b
     first
 }
 
-fn open_packet(s: Space, k: KeyUpdate, h: codec.Header, mut buf: Bytes, mut plain: Bytes) -> Result[OpenedPacket, DropReason] {
+fn open_packet(s: Space, k: KeyUpdate, h: codec.Header, mut buf: Bytes, mut plain: Bytes) -> Result[
+    OpenedPacket, DropReason] {
     let Ok(sample) = codec.sample(h) else {
         return Error(SampleTooShort)
     }
@@ -40,7 +41,8 @@ fn open_packet(s: Space, k: KeyUpdate, h: codec.Header, mut buf: Bytes, mut plai
     let Ok(opened) = codec.read_open_header(buf, h) else {
         return Error(MalformedHeader)
     }
-    let Ok(number) = codec.decode_packet_number(s.largest, opened.number.truncated, opened.number.size) else {
+    let Ok(number) = codec.decode_packet_number(s.largest, opened.number.truncated,
+        opened.number.size) else {
         return Error(MalformedHeader)
     }
     let start = h.packet.at
@@ -48,7 +50,8 @@ fn open_packet(s: Space, k: KeyUpdate, h: codec.Header, mut buf: Bytes, mut plai
     list.truncate(mut plain, 0)
     let phase = phase_of(k, h, first, number)
     let ok = match phase {
-        Same => match packet.open_into(keys.opener, 0, number, sealed, 0, opened.aad.len, b"", mut plain) {
+        Same => match packet.open_into(keys.opener, 0, number, sealed, 0, opened.aad.len, b"",
+            mut plain) {
             Ok(_) => true,
             Error(_) => false,
         },
@@ -67,7 +70,8 @@ fn open_packet(s: Space, k: KeyUpdate, h: codec.Header, mut buf: Bytes, mut plai
     Ok(OpenedPacket(number: number, first: first, phase: phase))
 }
 
-fn open_with(opener: packet.Opener, number: u64, sealed: Bytes, aad_len: u64, mut plain: Bytes) -> bool {
+fn open_with(opener: packet.Opener, number: u64, sealed: Bytes, aad_len: u64, mut plain: Bytes) ->
+    bool {
     match packet.open_into(opener, 0, number, sealed, 0, aad_len, b"", mut plain) {
         Ok(_) => true,
         Error(_) => false,
@@ -77,7 +81,8 @@ fn open_with(opener: packet.Opener, number: u64, sealed: Bytes, aad_len: u64, mu
 /// The header begin_packet writes for a packet of at most `limit` bytes: RFC 9000
 /// §17.3.1's short header, or §17.2's long header whose Length is at most `limit`, each
 /// with a 4-byte packet number.
-fn header_size(kind: codec.PacketKind, dest: Bytes, source: Bytes, token: Bytes, limit: u64) -> u64 {
+fn header_size(kind: codec.PacketKind, dest: Bytes, source: Bytes, token: Bytes, limit: u64) ->
+    u64 {
     if kind == OneRtt {
         return 1 + list.len(dest) + 4
     }
@@ -92,12 +97,14 @@ fn header_size(kind: codec.PacketKind, dest: Bytes, source: Bytes, token: Bytes,
 /// The frame bytes one packet of at most `limit` bytes holds: the limit less its header
 /// and the 16-byte AEAD tag (RFC 9001 §5.3), or 0. Packing and datagram admission both
 /// size packets by it.
-fn payload_room(kind: codec.PacketKind, dest: Bytes, source: Bytes, token: Bytes, limit: u64) -> u64 {
+fn payload_room(kind: codec.PacketKind, dest: Bytes, source: Bytes, token: Bytes, limit: u64) ->
+    u64 {
     let overhead = header_size(kind, dest, source, token, limit) + 16
     limit - order.min(limit, overhead)
 }
 
-fn begin_packet(kind: codec.PacketKind, dest: Bytes, source: Bytes, token: Bytes, phase: bool, number: u64, body_len: u64, mut out: Bytes) -> Result[u64, codec.CodecError] {
+fn begin_packet(kind: codec.PacketKind, dest: Bytes, source: Bytes, token: Bytes, phase: bool,
+    number: u64, body_len: u64, mut out: Bytes) -> Result[u64, codec.CodecError] {
     let n = codec.Number(truncated: number & 0xffffffff, size: 4)
     if kind == OneRtt {
         codec.write_short_header(dest, false, phase, n, mut out)?
@@ -107,14 +114,16 @@ fn begin_packet(kind: codec.PacketKind, dest: Bytes, source: Bytes, token: Bytes
     Ok(list.len(out))
 }
 
-fn seal_packet(mut s: Space, kind: codec.PacketKind, dest: Bytes, source: Bytes, payload: Bytes, min_size: u64, mut out: Bytes) -> Option[u64] {
+fn seal_packet(mut s: Space, kind: codec.PacketKind, dest: Bytes, source: Bytes, payload: Bytes,
+    min_size: u64, mut out: Bytes) -> Option[u64] {
     if s.next > MAX_NUMBER {
         return None
     }
     if let Some(mut keys) = s.send {
         let start = list.len(out)
         let number = s.next
-        let Ok(body0) = begin_packet(kind, dest, source, s.token, s.key_phase, number, list.len(payload), mut out) else {
+        let Ok(body0) = begin_packet(kind, dest, source, s.token, s.key_phase, number, list.len(
+            payload), mut out) else {
             return None
         }
         let mut body = body0
@@ -123,7 +132,8 @@ fn seal_packet(mut s: Space, kind: codec.PacketKind, dest: Bytes, source: Bytes,
             // Rewriting Length can add one byte when a short payload is padded to 1200.
             zeros = min_size - (body - start + list.len(payload) + 16)
             list.truncate(mut out, start)
-            let Ok(at) = begin_packet(kind, dest, source, s.token, s.key_phase, number, list.len(payload) + zeros, mut out) else {
+            let Ok(at) = begin_packet(kind, dest, source, s.token, s.key_phase, number, list.len(
+                payload) + zeros, mut out) else {
                 return None
             }
             let growth = at - body
@@ -131,7 +141,8 @@ fn seal_packet(mut s: Space, kind: codec.PacketKind, dest: Bytes, source: Bytes,
             if growth != 0 {
                 zeros -= growth
                 list.truncate(mut out, start)
-                let Ok(rewritten) = begin_packet(kind, dest, source, s.token, s.key_phase, number, list.len(payload) + zeros, mut out) else {
+                let Ok(rewritten) = begin_packet(kind, dest, source, s.token, s.key_phase, number,
+                    list.len(payload) + zeros, mut out) else {
                     return None
                 }
                 body = rewritten
@@ -160,7 +171,8 @@ fn seal_packet(mut s: Space, kind: codec.PacketKind, dest: Bytes, source: Bytes,
 /// with the space's next packet number and whose frames end `out`: pad it with PADDING to
 /// `min_size`, seal in place and protect the header. On failure `out` is cut back to
 /// `start`.
-fn seal_in_place(mut s: Space, kind: codec.PacketKind, start: u64, body: u64, min_size: u64, mut out: Bytes) -> Option[u64] {
+fn seal_in_place(mut s: Space, kind: codec.PacketKind, start: u64, body: u64, min_size: u64,
+    mut out: Bytes) -> Option[u64] {
     if let Some(mut keys) = s.send {
         let number = s.next
         let used = list.len(out) - start + 16
@@ -189,7 +201,8 @@ fn seal_in_place(mut s: Space, kind: codec.PacketKind, start: u64, body: u64, mi
 }
 
 /// RFC 9001 §5.4: mask the first byte's low bits and the 4-byte packet number.
-fn protect_header(mask: packet.HeaderMask, kind: codec.PacketKind, start: u64, body: u64, mut out: Bytes) {
+fn protect_header(mask: packet.HeaderMask, kind: codec.PacketKind, start: u64, body: u64,
+    mut out: Bytes) {
     let m = packet.mask(mask, out, body)
     let bits = if kind == OneRtt {
         0x1fu8

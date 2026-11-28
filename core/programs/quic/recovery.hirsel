@@ -122,7 +122,8 @@ pub opaque type Recovery {
 }
 
 fn new_track() -> Track {
-    Track(sent: list.with_capacity(8), largest: None, loss_time: None, last_eliciting: None, last_number: None, eliciting: 0, ce: 0, ect_reported: 0)
+    Track(sent: list.with_capacity(8), largest: None, loss_time: None, last_eliciting: None,
+        last_number: None, eliciting: 0, ce: 0, ect_reported: 0)
 }
 
 /// A.4 and B.3. `mss` is max_datagram_size; the initial window is RFC 9002 §7.2's.
@@ -132,7 +133,15 @@ pub fn new(algorithm: Algorithm, mss: u64, server: bool) -> Recovery {
         list.push(mut tracks, new_track())
     }
     let initial = order.min(10 * mss, order.max(14720u64, 2 * mss))
-    Recovery(algorithm: algorithm, mss: mss, server: server, latest_rtt: 0, smoothed_rtt: INITIAL_RTT, rttvar: INITIAL_RTT / 2, min_rtt: 0, first_sample: None, max_ack_delay: 0, confirmed: false, handshake_keys: false, handshake_acked: false, pto_count: 0, timer: None, tracks: take tracks, window: initial, ssthresh: None, recovery_start: None, in_flight: 0, app_limited: false, cubic: Cubic(w_max: 0, k_ms: 0, epoch: None, cwnd_epoch: 0, w_est: 0, prior: 0), hystart: Hystart(phase: SlowStart, window_end: None, last_min: None, current_min: None, samples: 0), ecn: Testing, next_seq: 0, tokens: BURST_PACKETS * mss, refilled: None, collapsed: false, newly_buf: list.new(), lost_buf: list.new())
+    Recovery(algorithm: algorithm, mss: mss, server: server, latest_rtt: 0,
+        smoothed_rtt: INITIAL_RTT, rttvar: INITIAL_RTT / 2, min_rtt: 0, first_sample: None,
+        max_ack_delay: 0, confirmed: false, handshake_keys: false, handshake_acked: false,
+        pto_count: 0, timer: None, tracks: take tracks, window: initial, ssthresh: None,
+        recovery_start: None, in_flight: 0, app_limited: false, cubic: Cubic(w_max: 0, k_ms: 0,
+        epoch: None, cwnd_epoch: 0, w_est: 0, prior: 0), hystart: Hystart(phase: SlowStart,
+        window_end: None, last_min: None, current_min: None, samples: 0), ecn: Testing, next_seq: 0,
+        tokens: BURST_PACKETS * mss, refilled: None, collapsed: false, newly_buf: list.new(),
+        lost_buf: list.new())
 }
 
 /// Pre-size the Application space's sent list and reusable ACK/loss scratch buffers so
@@ -156,7 +165,8 @@ pub fn new_path(mut r: Recovery) {
     r.ssthresh = None
     r.recovery_start = None
     r.cubic = Cubic(w_max: 0, k_ms: 0, epoch: None, cwnd_epoch: 0, w_est: 0, prior: 0)
-    r.hystart = Hystart(phase: SlowStart, window_end: None, last_min: None, current_min: None, samples: 0)
+    r.hystart = Hystart(phase: SlowStart, window_end: None, last_min: None, current_min: None,
+        samples: 0)
     r.ecn = Testing
     r.tokens = BURST_PACKETS * r.mss
     r.refilled = None
@@ -289,12 +299,14 @@ fn shift(value: u64, n: u64) -> u64 {
 
 /// A.5 and B.4. Packets are recorded in the order they are sent. A `probe` is a path MTU
 /// probe, whose loss is no congestion signal (RFC 9000 §14.4).
-pub fn on_sent(mut r: Recovery, now: u64, space: u64, number: u64, size: u64, eliciting: bool, in_flight: bool, ect: bool, probe: bool) {
+pub fn on_sent(mut r: Recovery, now: u64, space: u64, number: u64, size: u64, eliciting: bool,
+    in_flight: bool, ect: bool, probe: bool) {
     let seq = r.next_seq
     r.next_seq += 1
     let prev = r.tracks[space].last_number
     r.tracks[space].last_number = Some(number)
-    list.push(mut r.tracks[space].sent, Sent(number: number, prev: prev, seq: seq, time: now, size: size, eliciting: eliciting, in_flight: in_flight, ect: ect, probe: probe))
+    list.push(mut r.tracks[space].sent, Sent(number: number, prev: prev, seq: seq, time: now,
+        size: size, eliciting: eliciting, in_flight: in_flight, ect: ect, probe: probe))
     if let CubicHystart = r.algorithm {
         if let None = r.hystart.window_end {
             if hystart_active(r) {
@@ -334,7 +346,8 @@ fn forget(mut r: Recovery, space: u64, p: Sent) {
 
 /// A.7. `delay` is the decoded ACK Delay in nanoseconds; `ranges` were validated
 /// against the packet numbers sent.
-pub fn on_ack(mut r: Recovery, now: u64, space: u64, ranges: List[codec.AckRange], delay: u64, ecn: Option[codec.EcnCounts]) -> AckResult {
+pub fn on_ack(mut r: Recovery, now: u64, space: u64, ranges: List[codec.AckRange], delay: u64,
+    ecn: Option[codec.EcnCounts]) -> AckResult {
     let mut acked: List[u64] = list.new()
     let mut lost: List[u64] = list.new()
     on_ack_into(mut r, now, space, ranges, delay, ecn, mut acked, mut lost)
@@ -343,7 +356,8 @@ pub fn on_ack(mut r: Recovery, now: u64, space: u64, ranges: List[codec.AckRange
 
 /// Like on_ack, reusing caller-provided `acked_out` and `lost_out` lists and per-Recovery
 /// scratch buffers so steady-state ACKs perform zero allocations.
-pub fn on_ack_into(mut r: Recovery, now: u64, space: u64, ranges: List[codec.AckRange], delay: u64, ecn: Option[codec.EcnCounts], mut acked_out: List[u64], mut lost_out: List[u64]) {
+pub fn on_ack_into(mut r: Recovery, now: u64, space: u64, ranges: List[codec.AckRange], delay: u64,
+    ecn: Option[codec.EcnCounts], mut acked_out: List[u64], mut lost_out: List[u64]) {
     list.clear(mut acked_out)
     list.clear(mut lost_out)
     if list.len(ranges) == 0 {
@@ -504,7 +518,8 @@ fn on_lost(mut r: Recovery, now: u64) {
     let Some(first) = r.first_sample else {
         return
     }
-    let duration = (r.smoothed_rtt + order.max(4 * r.rttvar, GRANULARITY) + r.max_ack_delay) * PERSISTENT_THRESHOLD
+    let duration = (r.smoothed_rtt + order.max(4 * r.rttvar, GRANULARITY) + r.max_ack_delay) *
+        PERSISTENT_THRESHOLD
     let mut previous: Option[u64] = None
     let mut start: Option[u64] = None
     for i in 0u64 .. list.len(r.lost_buf) {
@@ -577,7 +592,8 @@ fn congestion_event(mut r: Recovery, now: u64, sent: u64) {
 }
 
 /// B.7, and RFC 9000 §13.4.2.1's validation of the reported counts over `r.newly_buf`.
-fn process_ecn(mut r: Recovery, now: u64, space: u64, largest_time: u64, ecn: Option[codec.EcnCounts]) {
+fn process_ecn(mut r: Recovery, now: u64, space: u64, largest_time: u64, ecn: Option[
+    codec.EcnCounts]) {
     let mut marked = 0u64
     for i in 0u64 .. list.len(r.newly_buf) {
         if r.newly_buf[i].ect {
@@ -594,7 +610,8 @@ fn process_ecn(mut r: Recovery, now: u64, space: u64, largest_time: u64, ecn: Op
         return
     }
     let reported = counts.ect0 + counts.ce
-    if counts.ect1 != 0 || reported < r.tracks[space].ect_reported || reported - r.tracks[space].ect_reported < marked {
+    if counts.ect1 != 0 || reported < r.tracks[space].ect_reported || reported -
+        r.tracks[space].ect_reported < marked {
         r.ecn = Failed
         return
     }
@@ -742,7 +759,8 @@ fn hystart_sample(mut r: Recovery) {
             let Some(last) = r.hystart.last_min else {
                 return
             }
-            let thresh = order.max(MIN_RTT_THRESH, order.min(last / MIN_RTT_DIVISOR, MAX_RTT_THRESH))
+            let thresh = order.max(MIN_RTT_THRESH, order.min(last / MIN_RTT_DIVISOR,
+                MAX_RTT_THRESH))
             if current >= last + thresh {
                 r.hystart.phase = Css(rounds: 0, baseline: current)
             }

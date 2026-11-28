@@ -35,7 +35,8 @@ const TYPE_SUFFIX: String = "]($0)->()"
 
 pub fn enter[T](mut g: Graph, _type: StaticFn[fn(T)], offset: u64) -> Option[(u64, Option[u64])] {
     let identity = code.identity(_type)
-    let key = list.slice(identity, string.byte_len(TYPE_PREFIX), list.len(identity) - string.byte_len(TYPE_SUFFIX))
+    let key = list.slice(identity, string.byte_len(TYPE_PREFIX), list.len(identity) -
+        string.byte_len(TYPE_SUFFIX))
     let n = list.len(g.nodes)
     let mut at: u64 = 0
     while at < n && g.nodes[at].identity != key {
@@ -48,7 +49,8 @@ pub fn enter[T](mut g: Graph, _type: StaticFn[fn(T)], offset: u64) -> Option[(u6
     if at < n {
         return None
     }
-    list.push(mut g.nodes, Node(identity: clone(key), descriptor: list.new(), edges: list.new(), nominal: false))
+    list.push(mut g.nodes, Node(identity: clone(key), descriptor: list.new(), edges: list.new(),
+        nominal: false))
     g.current = Some(at)
     Some((at, parent))
 }
@@ -264,7 +266,8 @@ pub fn opaque_key_fingerprint(take rev: Option[Bytes]) -> Option[Bytes] {
     Some(hash("hirsel.key-opaque.v1", data))
 }
 
-pub fn revisions(encoder: Option[View[Bytes]], decoder: Option[View[Bytes]], describer: Option[View[Bytes]]) -> Option[Bytes] {
+pub fn revisions(encoder: Option[View[Bytes]], decoder: Option[View[Bytes]], describer: Option[View[
+    Bytes]]) -> Option[Bytes] {
     let (Some(e), Some(d), Some(w)) = (encoder, decoder, describer) else {
         return None
     }

@@ -1,7 +1,10 @@
 const LANES: u64 = 16
+
 const TASK_BYTES: u64 = 65536
 
-fn identity(take value: u64) -> u64 { value }
+fn identity(take value: u64) -> u64 {
+    value
+}
 
 fn spawn_join(tasks: Tasks, rounds: u64, lane: u64) -> (u64, u64) waits {
     let mut sum: u64 = 0
@@ -61,7 +64,11 @@ fn ping_pong(tasks: Tasks, rounds: u64, batch: u64) -> (u64, u64) waits {
     let mut completed: u64 = 0
     while completed < rounds {
         let left = rounds - completed
-        let count = if left < batch { left } else { batch }
+        let count = if left < batch {
+            left
+        } else {
+            batch
+        }
         for i in 0 .. count {
             result.unwrap(channel.send(send, completed + i))
         }
@@ -121,8 +128,12 @@ fn fan_in(tasks: Tasks, rounds: u64, capacity: u64) -> u64 waits {
 }
 
 pub fn main(tasks: Tasks, out: Stdout, argv: Args) -> Result[(), Exit] waits {
-    let Some(case) = args.get(argv, 0) else { return Error(Exit(status: 2)) }
-    let Some(number) = args.get(argv, 1) else { return Error(Exit(status: 2)) }
+    let Some(case) = args.get(argv, 0) else {
+        return Error(Exit(status: 2))
+    }
+    let Some(number) = args.get(argv, 1) else {
+        return Error(Exit(status: 2))
+    }
     let rounds: u64 = result.unwrap(int.parse(number))
     let (sum, completed) = if case == "spawn_join" {
         spawn_join(tasks, rounds, 0)

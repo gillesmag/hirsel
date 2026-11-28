@@ -36,7 +36,8 @@ fn exif_orientation(input: Bytes, start: u64, end: u64) -> Result[u8, Error] {
     for i in 0u64 .. count {
         let at = first + i * 12
         if tiff_short(input, at, little) == 0x0112 {
-            if orientation != 0 || tiff_short(input, at + 2, little) != 3 || tiff_long(input, at + 4, little) != 1 {
+            if orientation != 0 || tiff_short(input, at + 2, little) != 3 || tiff_long(input, at +
+                4, little) != 1 {
                 return Error(Malformed)
             }
             let value = tiff_short(input, at + 8, little)

@@ -24,7 +24,8 @@ fn push_store_error(mut line: String, problem: store.Error) {
             string.push(mut line, " is not this build's")
         },
         Io(_) => string.push(mut line, "an I/O error in the store directory"),
-        Poisoned(_) => string.push(mut line, "an earlier write failed, so the store refuses further writes"),
+        Poisoned(_) => string.push(mut line,
+            "an earlier write failed, so the store refuses further writes"),
         Full(Journal(cap)) => {
             string.push(mut line, "the journal options do not fit: ");
             push_capacity(mut line, cap)
@@ -54,9 +55,11 @@ fn push_store_error(mut line: String, problem: store.Error) {
             push_capacity(mut line, cap)
         },
         Limit(_) => string.push(mut line, "a store limit was exceeded"),
-        Schema(_) => string.push(mut line, "a table's stored schema differs from this build's handles"),
+        Schema(_) => string.push(mut line,
+            "a table's stored schema differs from this build's handles"),
         Stale(_) => string.push(mut line, "a stale table handle"),
-        Decode(_) => string.push(mut line, "a stored value does not decode with this build's codec"),
+        Decode(_) => string.push(mut line,
+            "a stored value does not decode with this build's codec"),
         Exists(name) => {
             string.push(mut line, "already exists: ");
             string.push(mut line, name)
@@ -98,7 +101,8 @@ fn push_store_error(mut line: String, problem: store.Error) {
         Diverged(_) => string.push(mut line, "the store diverged"),
         Foreign => string.push(mut line, "a handle from another store"),
         MigrationFault => string.push(mut line, "the migration faulted"),
-        PreviewSource => string.push(mut line, "a Preview cannot serve as a backup, export or archive source"),
+        PreviewSource => string.push(mut line,
+            "a Preview cannot serve as a backup, export or archive source"),
         PreviewExpired => string.push(mut line, "the archive no longer holds this Preview"),
         ExportDirectory => string.push(mut line, "an export directory, not a place store"),
         LimitsDiffer(recorded) => {
@@ -117,19 +121,22 @@ fn push_store_error(mut line: String, problem: store.Error) {
             string.push_u64(mut line, actual.epoch)
         },
         Undecided => string.push(mut line, "the object store head write has an unknown outcome"),
-        Declared(_) => string.push(mut line, "the durability level differs from the store declaration"),
+        Declared(_) => string.push(mut line,
+            "the durability level differs from the store declaration"),
         NotCurrent(version) => {
             string.push(mut line, "the store is at activation ");
             string.push_u64(mut line, version)
         },
         Endpoint(reason) => string.push(mut line, store.endpoint_refusal_text(reason)),
-        HistoryMissing(_, _) => string.push(mut line, "the object store history is missing an object"),
+        HistoryMissing(_, _) => string.push(mut line,
+            "the object store history is missing an object"),
         Reclaimed(_) => string.push(mut line, "the requested object store history was reclaimed"),
         Retired => string.push(mut line, "the Store follower worker has stopped"),
         Missed => string.push(mut line, "a read is waiting for a store frame"),
         Remote(_) => string.push(mut line, "a bucket operation failed"),
         Tiered(reason) => string.push(mut line, store.tiered_refusal_text(reason)),
-        Attached(_) => string.push(mut line, "the bucket store's head is attached to a host stream; open it through the stream's service"),
+        Attached(_) => string.push(mut line,
+            "the bucket store's head is attached to a host stream; open it through the stream's service"),
         Stream(reason) => string.push(mut line, store.stream_refusal_text(reason)),
         Latched(cause) => string.push(mut line, store.stream_latch_text(cause)),
     }
@@ -160,7 +167,8 @@ pub fn start_text(problem: StartError) -> String {
         Full(cap) => {
             string.push(mut line, "the executable's root limit cannot hold this place: ")
             push_capacity(mut line, cap)
-            string.push(mut line, "; rebuild with a larger --limit (runner.operate_bytes(config) is what operate spends)")
+            string.push(mut line,
+                "; rebuild with a larger --limit (runner.operate_bytes(config) is what operate spends)")
         },
         Listen(_) => string.push(mut line, "could not listen"),
         Open(Store(e)) => {
@@ -172,7 +180,8 @@ pub fn start_text(problem: StartError) -> String {
             string.push(mut line, "migration failed: ");
             push_store_error(mut line, e)
         },
-        Open(NotCurrent(Empty)) => string.push(mut line, "the store is empty, but --hirsel-activation named a version; start without --hirsel-activation for genesis"),
+        Open(NotCurrent(Empty)) => string.push(mut line,
+            "the store is empty, but --hirsel-activation named a version; start without --hirsel-activation for genesis"),
         Open(NotCurrent(Active(version, description, _))) => {
             string.push(mut line, "the store is at activation ")
             string.push_u64(mut line, version)
@@ -191,12 +200,15 @@ pub fn start_text(problem: StartError) -> String {
                 Ok(take digest) => push_hex_prefix(mut line, digest),
                 Error(_) => string.push(mut line, "?"),
             }
-            string.push(mut line, "; start the build that wrote it, or stop it and start this build once with --hirsel-install to migrate the store to it")
+            string.push(mut line,
+                "; start the build that wrote it, or stop it and start this build once with --hirsel-install to migrate the store to it")
         },
         Open(IdentityUnknown) => string.push(mut line, "release identity is unavailable"),
-        Open(StoreMismatch(expected, actual)) => string.push(mut line, store_mismatch(expected, actual)),
+        Open(StoreMismatch(expected, actual)) => string.push(mut line, store_mismatch(expected,
+            actual)),
         Open(PublisherStopped) => string.push(mut line, "publisher stopped"),
-        Open(KeyedOpDropped(dropped)) => keyed_open_report(mut line, dropped.op, "has an unbound live claim"),
+        Open(KeyedOpDropped(dropped)) => keyed_open_report(mut line, dropped.op,
+            "has an unbound live claim"),
         Open(KeyedOpQuotaChanged(name, declared, saved)) => {
             keyed_open_report(mut line, name, "declares keys_max ")
             string.push_u64(mut line, declared)
@@ -206,8 +218,10 @@ pub fn start_text(problem: StartError) -> String {
         Open(KeyedOpChanged(name, field)) => keyed_open_report(mut line, name, field),
         Open(KeyedNoGrant(name)) => keyed_open_report(mut line, name, "needs a claim mint"),
         Open(BindNoGrant) => string.push(mut line, "the place has a wire and no bind mint"),
-        Open(TriggerNoGrant(path)) => grant_open_report(mut line, "trigger entry ", path, " is granted and the place has no attempt mint"),
-        Open(CallNotGranted(path)) => grant_open_report(mut line, "call mint entry ", path, " names no registered granted entry"),
+        Open(TriggerNoGrant(path)) => grant_open_report(mut line, "trigger entry ", path,
+            " is granted and the place has no attempt mint"),
+        Open(CallNotGranted(path)) => grant_open_report(mut line, "call mint entry ", path,
+            " names no registered granted entry"),
         Open(InstallUncertain(e)) => {
             string.push(mut line, "install outcome unknown: ");
             push_store_error(mut line, e)

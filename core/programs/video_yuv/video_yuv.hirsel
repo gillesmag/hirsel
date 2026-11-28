@@ -89,13 +89,16 @@ fn scratch(size: u64) -> Bytes {
 
 /// Converts to four 8-bit channels in the named byte order, with opaque alpha.
 /// P010 input uses the selected matrix without transfer-function tone mapping.
-pub fn to_rgb(f: Foreign[Yuv], format: Format, order: Order, matrix: Matrix, width: u32, height: u32, src: Bytes, mut dst: Bytes) -> Result[(), YuvError] {
-    status(native.to_rgb(f, format_code(format), order_code(order), matrix_code(matrix), width, height, src, mut dst))
+pub fn to_rgb(f: Foreign[Yuv], format: Format, order: Order, matrix: Matrix, width: u32,
+    height: u32, src: Bytes, mut dst: Bytes) -> Result[(), YuvError] {
+    status(native.to_rgb(f, format_code(format), order_code(order), matrix_code(matrix), width,
+        height, src, mut dst))
 }
 
 /// Converts four 8-bit channels in the named byte order. Alpha is ignored.
 /// libyuv expands the 8-bit matrix result to P010 when requested.
-pub fn from_rgb(f: Foreign[Yuv], format: Format, order: Order, matrix: Matrix, width: u32, height: u32, src: Bytes, mut dst: Bytes) -> Result[(), YuvError] {
+pub fn from_rgb(f: Foreign[Yuv], format: Format, order: Order, matrix: Matrix, width: u32,
+    height: u32, src: Bytes, mut dst: Bytes) -> Result[(), YuvError] {
     let out_size = yuv_size(format, width, height)?
     if list.len(src) != rgb_size(width, height)? || list.len(dst) != out_size {
         return Error(BufferSize)
@@ -105,11 +108,13 @@ pub fn from_rgb(f: Foreign[Yuv], format: Format, order: Order, matrix: Matrix, w
         I420 => 0u64,
         _ => 4 * w + 256,
     })
-    status(native.from_rgb(f, format_code(format), order_code(order), matrix_code(matrix), width, height, src, mut dst, mut work))
+    status(native.from_rgb(f, format_code(format), order_code(order), matrix_code(matrix), width,
+        height, src, mut dst, mut work))
 }
 
 /// Scales the luma and chroma planes in the original format.
-pub fn scale(f: Foreign[Yuv], format: Format, filter: Filter, width: u32, height: u32, out_width: u32, out_height: u32, src: Bytes, mut dst: Bytes) -> Result[(), YuvError] {
+pub fn scale(f: Foreign[Yuv], format: Format, filter: Filter, width: u32, height: u32,
+    out_width: u32, out_height: u32, src: Bytes, mut dst: Bytes) -> Result[(), YuvError] {
     let in_size = yuv_size(format, width, height)?
     let out_size = yuv_size(format, out_width, out_height)?
     if list.len(src) != in_size || list.len(dst) != out_size {
@@ -130,11 +135,13 @@ pub fn scale(f: Foreign[Yuv], format: Format, filter: Filter, width: u32, height
         Bilinear => 2u32,
         Box => 3u32,
     }
-    status(native.scale(f, code, mode, width, height, out_width, out_height, src, mut dst, mut work))
+    status(native.scale(f, code, mode, width, height, out_width, out_height, src, mut dst,
+        mut work))
 }
 
 /// Swaps the output dimensions for quarter-turns.
-pub fn rotate(f: Foreign[Yuv], format: Format, rotation: Rotation, width: u32, height: u32, src: Bytes, mut dst: Bytes) -> Result[(), YuvError] {
+pub fn rotate(f: Foreign[Yuv], format: Format, rotation: Rotation, width: u32, height: u32,
+    src: Bytes, mut dst: Bytes) -> Result[(), YuvError] {
     let size = yuv_size(format, width, height)?
     if list.len(src) != size || list.len(dst) != size {
         return Error(BufferSize)

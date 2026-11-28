@@ -35,7 +35,8 @@ fn host_backup(head: Sender[HeadInput], scratch: Dir, attempt: Bytes) -> HostRep
         Ok(d) => d,
         Error(_) => return PlaceRefused("Scratch"),
     }
-    let response = host_head(head, scoped fn(take answer: Sender[Result[store.ExportCopy, store.DeployError]]) -> Result[HeadInput, Capacity] {
+    let response = host_head(head, scoped fn(take answer: Sender[Result[store.ExportCopy,
+        store.DeployError]]) -> Result[HeadInput, Capacity] {
         let payload = BackupCommand(target: target, attempt: clone(attempt), answer: take answer)
         let command = box.new(take payload)
         Ok(BackupCommand(take command))
@@ -54,7 +55,8 @@ fn host_backup(head: Sender[HeadInput], scratch: Dir, attempt: Bytes) -> HostRep
     let copied = store.export_copy(take job)
     release_backup_lease(head, attempt)
     match take copied {
-        Ok(take done) => PlaceBackedUp(done.stamp.store_hi, done.stamp.store_lo, done.stamp.head, take name),
+        Ok(take done) => PlaceBackedUp(done.stamp.store_hi, done.stamp.store_lo, done.stamp.head,
+            take name),
         Error(why) => {
             let _ = std.dir.remove_all(scratch, name)
             PlaceRefused(host_refusal(why))

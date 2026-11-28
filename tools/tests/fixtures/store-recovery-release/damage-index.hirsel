@@ -26,12 +26,14 @@ fn fixture_cover_key(key: u64) -> Bytes {
 
 fn fixture_put_cover(mut tx: Tx, id: u32, key: u64, width: u64) -> Result[(), Error] {
     let p = failure_result_from_rep(catalog.logical_key(id, fixture_cover_key(key)))?
-    failure_result_from_rep(txn.put_impl(mut tx.inner, id, 0, std.codec.of_u64(), list.new(), take p, width, false, point_event))
+    failure_result_from_rep(txn.put_impl(mut tx.inner, id, 0, std.codec.of_u64(), list.new(),
+        take p, width, false, point_event))
 }
 
 fn damage_cover(mut tx: Tx, id: u32) -> Result[(), Error] {
     // Remove row 1's entry, replace row 2's width, and add an entry for absent row 3.
-    if !failure_result_from_rep(txn.delete_impl(mut tx.inner, id, 0, list.new(), fixture_cover_key(1), point_event))? {
+    if !failure_result_from_rep(txn.delete_impl(mut tx.inner, id, 0, list.new(), fixture_cover_key(
+        1), point_event))? {
         return Error(Missing("row 1 cover entry"))
     }
     fixture_put_cover(mut tx, id, 2, 101)?

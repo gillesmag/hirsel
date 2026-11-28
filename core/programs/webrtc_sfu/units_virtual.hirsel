@@ -51,7 +51,8 @@ pub fn set_cascade(mut u: Unit, v: VirtualUnit) -> Result[(), router.RouterError
 
 /// Send a bridge lifecycle request to the virtual door. A full mailbox leaves
 /// it with the caller for a later turn.
-pub fn post_bridge(mut u: Unit, room: peer.RoomId, serial: u64, frame_bytes: Option[u64]) -> Result[bool, router.RouterError] {
+pub fn post_bridge(mut u: Unit, room: peer.RoomId, serial: u64, frame_bytes: Option[u64]) -> Result[
+    bool, router.RouterError] {
     let Some(v) = u.virtual else {
         return Error(NoParticipant)
     }
@@ -59,7 +60,8 @@ pub fn post_bridge(mut u: Unit, room: peer.RoomId, serial: u64, frame_bytes: Opt
         return Error(NoRoom)
     }
     let i: u64 = int.widen(v.index)
-    match conn.try_send(u.doors[i].control, ControlMessage(step: BridgeOrder(room: room, serial: serial, frame_bytes: frame_bytes), opus_fmtp: None)) {
+    match conn.try_send(u.doors[i].control, ControlMessage(step: BridgeOrder(room: room,
+        serial: serial, frame_bytes: frame_bytes), opus_fmtp: None)) {
         Ok(()) => {
             u.rung |= 1u64 << i
             Ok(true)
@@ -69,10 +71,12 @@ pub fn post_bridge(mut u: Unit, room: peer.RoomId, serial: u64, frame_bytes: Opt
     }
 }
 
-pub fn bridge_answer(mut u: Unit, room: peer.RoomId, serial: u64) -> Option[Result[(), router.RouterError]] {
+pub fn bridge_answer(mut u: Unit, room: peer.RoomId, serial: u64) -> Option[Result[(),
+    router.RouterError]] {
     for i in 0u64 .. list.len(u.bridge_replies) {
         if u.bridge_replies[i].room == room && u.bridge_replies[i].serial == serial {
-            let BridgeReply(room: _, serial: _, answer: take a) = list.remove(mut u.bridge_replies, i)
+            let BridgeReply(room: _, serial: _, answer: take a) = list.remove(mut u.bridge_replies,
+                i)
             return Some(take a)
         }
     }
@@ -80,7 +84,8 @@ pub fn bridge_answer(mut u: Unit, room: peer.RoomId, serial: u64) -> Option[Resu
 }
 
 /// Send a cascade room lifecycle request to the cascade virtual door.
-pub fn post_cascade(mut u: Unit, room: peer.RoomId, serial: u64, attach: bool, name: Inline[u8, 32], home: bool, term: u64) -> Result[bool, router.RouterError] {
+pub fn post_cascade(mut u: Unit, room: peer.RoomId, serial: u64, attach: bool, name: Inline[u8, 32],
+    home: bool, term: u64) -> Result[bool, router.RouterError] {
     let Some(v) = u.cascade else {
         return Error(NoParticipant)
     }
@@ -88,7 +93,8 @@ pub fn post_cascade(mut u: Unit, room: peer.RoomId, serial: u64, attach: bool, n
         return Error(NoRoom)
     }
     let i: u64 = int.widen(v.index)
-    match conn.try_send(u.doors[i].control, ControlMessage(step: CascadeOrder(room: room, serial: serial, attach: attach, name: name, home: home, term: term), opus_fmtp: None)) {
+    match conn.try_send(u.doors[i].control, ControlMessage(step: CascadeOrder(room: room,
+        serial: serial, attach: attach, name: name, home: home, term: term), opus_fmtp: None)) {
         Ok(()) => {
             u.rung |= 1u64 << i
             Ok(true)
@@ -98,10 +104,12 @@ pub fn post_cascade(mut u: Unit, room: peer.RoomId, serial: u64, attach: bool, n
     }
 }
 
-pub fn cascade_answer(mut u: Unit, room: peer.RoomId, serial: u64) -> Option[Result[(), router.RouterError]] {
+pub fn cascade_answer(mut u: Unit, room: peer.RoomId, serial: u64) -> Option[Result[(),
+    router.RouterError]] {
     for i in 0u64 .. list.len(u.cascade_replies) {
         if u.cascade_replies[i].room == room && u.cascade_replies[i].serial == serial {
-            let CascadeReply(room: _, serial: _, answer: take a) = list.remove(mut u.cascade_replies, i)
+            let CascadeReply(room: _, serial: _, answer: take a) = list.remove(
+                mut u.cascade_replies, i)
             return Some(take a)
         }
     }

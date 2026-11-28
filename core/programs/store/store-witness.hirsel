@@ -49,26 +49,35 @@ type Captured {
 }
 
 fn uncaptured() -> Captured {
-    Captured(values: list.new(), reran: RoomRefused, reads: list.new(), stamps: map.new(), frames: map.new())
+    Captured(values: list.new(), reran: RoomRefused, reads: list.new(), stamps: map.new(),
+        frames: map.new())
 }
 
 // As `rerun`, keeping the completing attempt's reads, touches and frames.
-fn rerun_capture(db: Db, registry: indexes.IndexRegistry, start: txn.TxStart, base: pages.Roots, bases: pages.TailBases, ci: CallInfo, plan: Plan, call: Recorded, body: scoped[view] fn(Recorded, mut Tx) -> Result[Bytes, Bytes]) -> Result[Captured, Error] waits {
+fn rerun_capture(db: Db, registry: indexes.IndexRegistry, start: txn.TxStart, base: pages.Roots,
+    bases: pages.TailBases, ci: CallInfo, plan: Plan, call: Recorded, body: scoped[view] fn(
+    Recorded, mut Tx) -> Result[Bytes, Bytes]) -> Result[Captured, Error] waits {
     let root = capture_pin_root(open_number(db), ci.id.branch, base.collections, bases)
     let mut pins = pager.empty_tiered_pins(root, pager.pin_partition(db.pager))
     let mut pending: Option[(format.TieredTarget, types.Failure)] = None
     let mut sample_bytes = 0u64
     loop {
-        let attempt = pager.call_attempt(captured_tiered(base.collections, bases, ci.id.branch), pager.pin_partition(db.pager), pager.tiered_window(pins))
-        let mut trace: Option[RerunTrace] = Some(RerunTrace(detached: false, unresolved_upload: false, sample_bytes, values: list.new(), reads: list.new(), outside: false))
-        let reran = rerun_attempt(start, bases, db.accounting.tiered, registry, base, ci, plan, call, attempt, pins.frames, mut trace, body)
-        let RerunTrace(sample_bytes: needed, values: take values, reads: take reads, ..) = option.unwrap(take trace)
+        let attempt = pager.call_attempt(captured_tiered(base.collections, bases, ci.id.branch),
+            pager.pin_partition(db.pager), pager.tiered_window(pins))
+        let mut trace: Option[RerunTrace] = Some(RerunTrace(detached: false,
+            unresolved_upload: false, sample_bytes, values: list.new(), reads: list.new(),
+            outside: false))
+        let reran = rerun_attempt(start, bases, db.accounting.tiered, registry, base, ci, plan,
+            call, attempt, pins.frames, mut trace, body)
+        let RerunTrace(sample_bytes: needed, values: take values, reads: take reads, ..) =
+            option.unwrap(take trace)
         if needed > sample_bytes {
             sample_bytes = needed
             continue
         }
         let Some(state) = pager.call_attempt_finish(take attempt) else {
-            return Ok(Captured(values: take values, reran: take reran, reads: take reads, stamps: map.new(), frames: map.new()))
+            return Ok(Captured(values: take values, reran: take reran, reads: take reads,
+                stamps: map.new(), frames: map.new()))
         }
         match state.stopped {
             None => {
@@ -78,7 +87,8 @@ fn rerun_capture(db: Db, registry: indexes.IndexRegistry, start: txn.TxStart, ba
                         map.insert(mut frames, (key.0, key.1), arc.share(frame))
                     }
                 }
-                return Ok(Captured(values: take values, reran: take reran, reads: take reads, stamps: clone(state.stamps), frames: take frames))
+                return Ok(Captured(values: take values, reran: take reran, reads: take reads,
+                    stamps: clone(state.stamps), frames: take frames))
             },
             Some(AttemptMiss(_)) => {
                 match deliver_call_miss(db, base.collections, bases, state, mut pins, mut pending) {
@@ -100,7 +110,8 @@ fn rerun_capture(db: Db, registry: indexes.IndexRegistry, start: txn.TxStart, ba
 fn witness_outside(causes: Causes) -> bool {
     for cause in causes {
         if let Fail(why) = cause.kind {
-            if why == "page: cold child requires a resolver" || why == "page: cold blob requires a resolver" {
+            if why == "page: cold child requires a resolver" || why ==
+                "page: cold blob requires a resolver" {
                 return true
             }
         }
@@ -110,7 +121,8 @@ fn witness_outside(causes: Causes) -> bool {
 
 // The pages under `page` that hold keys in [low, high), or the path to `low`
 // alone for a point, with the bodies of the rows they hold there.
-fn witness_pages(page: Arc[std.page.Page], low: Bytes, high: Bytes, point: bool, mut w: WitnessTouches) {
+fn witness_pages(page: Arc[std.page.Page], low: Bytes, high: Bytes, point: bool,
+    mut w: WitnessTouches) {
     let image = std.page.image_of(page)
     map.insert(mut w.resident, std.page.stamp(image), ())
     if std.page.level(image) == 0 {
@@ -135,7 +147,8 @@ fn witness_pages(page: Arc[std.page.Page], low: Bytes, high: Bytes, point: bool,
 
 // The collection-map path of `logical`'s collection, and its root when the
 // collection is resident: a Tiered collection's touches come from the attempt.
-fn witness_collection(tree: pages.PageTree, logical: Bytes, mut w: WitnessTouches) -> Option[Arc[std.page.Page]] {
+fn witness_collection(tree: pages.PageTree, logical: Bytes, mut w: WitnessTouches) -> Option[Arc[
+    std.page.Page]] {
     if list.len(logical) < 4 {
         return None
     }
@@ -161,7 +174,8 @@ fn witness_collection(tree: pages.PageTree, logical: Bytes, mut w: WitnessTouche
     }
 }
 
-fn witness_reach(tree: pages.PageTree, low: Bytes, high: Bytes, point: bool, mut w: WitnessTouches) {
+fn witness_reach(tree: pages.PageTree, low: Bytes, high: Bytes, point: bool,
+    mut w: WitnessTouches) {
     if let Some(root) = witness_collection(tree, low, mut w) {
         let upper = if point || list.len(high) < 4 {
             list.slice(low, 4, list.len(low))
@@ -173,8 +187,10 @@ fn witness_reach(tree: pages.PageTree, low: Bytes, high: Bytes, point: bool, mut
 }
 
 fn witness_of(base: pages.Roots, take captured: Captured) -> Option[WitnessTouches] {
-    let Captured(values: take values, reran: take reran, reads: take reads, stamps: take stamps, frames: take frames) = take captured
-    let mut w = WitnessTouches(observed: list.new(), value_keys: map.new(), inline_slots: map.new(), resident: map.new(), bodies: map.new(), tiered: take stamps, frames: take frames)
+    let Captured(values: take values, reran: take reran, reads: take reads, stamps: take stamps,
+        frames: take frames) = take captured
+    let mut w = WitnessTouches(observed: list.new(), value_keys: map.new(), inline_slots: map.new(),
+        resident: map.new(), bodies: map.new(), tiered: take stamps, frames: take frames)
     let tree = view base.collections
     match reran {
         RanTo(_, writes) => {
@@ -223,13 +239,15 @@ fn witness_collections(page: Arc[std.page.Page], mut keys: List[Bytes]) {
 // Rebuild only the data pages in the slice. A missing edge has a Cold
 // slot with no resolver in resident replay. PAGEs and BLOBs are independent
 // edges, including BLOBs mentioned by the same leaf.
-fn witness_data_page(page: Arc[std.page.Page], w: WitnessTouches) -> Result[Arc[std.page.Page], std.page.Error] {
+fn witness_data_page(page: Arc[std.page.Page], w: WitnessTouches) -> Result[Arc[std.page.Page],
+    std.page.Error] {
     let image = std.page.image_of(page)
     if std.page.count(image) == 0 {
         return Ok(arc.share(page))
     }
     let mut raw: Bytes = list.new()
-    std.page.seal_located(mut raw, page, std.page.sealed_size(image), scoped fn(stamp: u64) -> std.page.PagePtr {
+    std.page.seal_located(mut raw, page, std.page.sealed_size(image), scoped fn(stamp: u64) ->
+        std.page.PagePtr {
         std.page.PagePtr(pack: 18446744073709551615u64, offset: 72, len: 1, checksum: 0, stamp)
     })?
     let mut sealed = std.page.decode(take raw, Collection)?
@@ -242,7 +260,8 @@ fn witness_data_page(page: Arc[std.page.Page], w: WitnessTouches) -> Result[Arc[
         match std.page.owning_edge(sealed, slot) {
             Some(PageEdge(ptr)) => {
                 let child: std.page.Slot = match std.page.child_slot(page, slot) {
-                    Some(HotPage(kid)) if map.contains(w.resident, ptr.stamp) || map.contains(w.tiered, ptr.stamp) => HotPage(witness_data_page(kid, w)?),
+                    Some(HotPage(kid)) if map.contains(w.resident, ptr.stamp) || map.contains(
+                        w.tiered, ptr.stamp) => HotPage(witness_data_page(kid, w)?),
                     _ => ColdPage(ptr),
                 }
                 list.push(mut kids, take child)
@@ -268,28 +287,36 @@ fn witness_data_page(page: Arc[std.page.Page], w: WitnessTouches) -> Result[Arc[
 // edge, which a resident reader cannot resolve. A collection's root stays:
 // the collection map holds it Hot. `first` is past every stamp in use.
 fn witness_roots(base: pages.Roots, w: WitnessTouches, first: u64) -> Result[pages.Roots, Error] {
-    let mut sparse = pages.PageRoots(collections: pages.share_page_tree(base.collections), streams: pages.new_page_tree(Unprefixed, base.streams.inline), catalog: pages.share_page_tree(base.catalog), keyed: list.new())
+    let mut sparse = pages.PageRoots(collections: pages.share_page_tree(base.collections),
+        streams: pages.new_page_tree(Unprefixed, base.streams.inline),
+        catalog: pages.share_page_tree(base.catalog), keyed: list.new())
     let held = std.page.stamp(std.page.image_of(base.collections.root))
     sparse.collections.root = std.page.copy_with_stamp(base.collections.root, held)
     let mut keys: List[Bytes] = list.new()
     witness_collections(base.collections.root, mut keys)
     let mut ids = first
     for key in keys {
-        let Some((HotPage(child), descriptor)) = std.page.collection_slot(base.collections.root, key) else {
+        let Some((HotPage(child), descriptor)) = std.page.collection_slot(base.collections.root,
+            key) else {
             continue
         }
         if pages.collection_descriptor(descriptor).kind == CellCollection {
             if let Some(raw) = pages.inline_cell(descriptor) {
-                if !map.contains(w.inline_slots, option.unwrap(witness_cell_slot(base.collections, key))) {
+                if !map.contains(w.inline_slots, option.unwrap(witness_cell_slot(base.collections,
+                    key))) {
                     let mut blank: Bytes = list.with_capacity(list.len(raw))
                     list.fill(mut blank, list.len(raw), 0u8)
                     let safe = failure_result_from_rep(pages.cell_record(child, Some(view blank)))?
-                    failure_result_from_rep(pages.page_result(std.page.insert(mut sparse.collections.root, key, safe, Some(arc.share(child)), sparse.collections.inline, 1, mut ids)))?
+                    failure_result_from_rep(pages.page_result(std.page.insert(
+                        mut sparse.collections.root, key, safe, Some(arc.share(child)),
+                        sparse.collections.inline, 1, mut ids)))?
                 }
                 continue
             }
         }
-        failure_result_from_rep(pages.page_result(std.page.edit_collection(mut sparse.collections.root, key, 1, mut ids, scoped fn(mut root: Arc[std.page.Page], mut stamps: u64) -> Result[(), std.page.Error] {
+        failure_result_from_rep(pages.page_result(std.page.edit_collection(
+            mut sparse.collections.root, key, 1, mut ids, scoped fn(mut root: Arc[std.page.Page],
+            mut stamps: u64) -> Result[(), std.page.Error] {
             root = witness_data_page(root, w)?
             Ok(())
         })))?
@@ -324,14 +351,17 @@ fn witness_tail_bases(db: Db, mut ids: u64) -> Result[pages.TailBases, Error] wa
         let tail = view held[i]
         let mut roots = pages.share_roots(tail.roots)
         fold_witness_tree(db, mut roots.collections, mut ids)?
-        list.push(mut out, pages.TailBase(name: clone(tail.name), branch: tail.branch, version: tail.version, roots: take roots))
+        list.push(mut out, pages.TailBase(name: clone(tail.name), branch: tail.branch,
+            version: tail.version, roots: take roots))
     }
     Ok(Some(arc.new(take out)))
 }
 
-fn witness_run(db: Db, registry: indexes.IndexRegistry, source: ReplaySource, body: scoped[view] fn(Recorded, mut Tx) -> Result[Bytes, Bytes], plan: Plan) -> Result[Option[Witness], Error] waits {
+fn witness_run(db: Db, registry: indexes.IndexRegistry, source: ReplaySource, body: scoped[view] fn(
+    Recorded, mut Tx) -> Result[Bytes, Bytes], plan: Plan) -> Result[Option[Witness], Error] waits {
     let call = view source.call
-    let ci = CallInfo(id: CallId(store: db.store, branch: call.branch.id, version: call.base + 1), at: call.at, seed: call.seed)
+    let ci = CallInfo(id: CallId(store: db.store, branch: call.branch.id, version: call.base + 1),
+        at: call.at, seed: call.seed)
     let mut start = tx_start(db)
     let mut base = pages.share_roots(source.base)
     fold_witness_tree(db, mut base.collections, mut start.ids)?
@@ -350,28 +380,41 @@ fn witness_run(db: Db, registry: indexes.IndexRegistry, source: ReplaySource, bo
         let mut out: List[pages.TailBase] = list.new()
         for i in 0u64 .. list.len(held) {
             let tail = view held[i]
-            list.push(mut out, pages.TailBase(name: clone(tail.name), branch: tail.branch, version: tail.version, roots: witness_roots(tail.roots, touches, first)?))
+            list.push(mut out, pages.TailBase(name: clone(tail.name), branch: tail.branch,
+                version: tail.version, roots: witness_roots(tail.roots, touches, first)?))
         }
         Some(arc.new(take out))
     } else {
         None
     }
-    let loaded = ReplaySource(store: source.store, open: source.open, reply: source.reply, writes: clone(source.writes), call: clone(source.call), base: take sparse)
-    Ok(Some(Witness(source: take loaded, start, bases: take projected, tiered_bytes: db.accounting.tiered, retry_capable: captured_tiered(source.base.collections, bases, ci.id.branch), partition: pager.pin_partition(db.pager), next_table: catalog.next_table_id(db.schema), ceiling: db.accounting.ceiling, touches: take touches)))
+    let loaded = ReplaySource(store: source.store, open: source.open, reply: source.reply,
+        writes: clone(source.writes), call: clone(source.call), base: take sparse)
+    Ok(Some(Witness(source: take loaded, start, bases: take projected,
+        tiered_bytes: db.accounting.tiered, retry_capable: captured_tiered(source.base.collections,
+        bases, ci.id.branch), partition: pager.pin_partition(db.pager),
+        next_table: catalog.next_table_id(db.schema), ceiling: db.accounting.ceiling,
+        touches: take touches)))
 }
 
 // The recorded call on its base with only the witness in reach: no reader
 // grant is taken and no frame is fetched, so a miss ends the run as Outside.
-fn witness_replay_run(registry: indexes.IndexRegistry, w: Witness, plan: Plan, failed: scoped fn(Stop) -> Result[Bytes, Error], body: scoped[view] fn(Recorded, mut Tx) -> Result[Bytes, Bytes]) -> Result[SliceVerdict, Error] {
+fn witness_replay_run(registry: indexes.IndexRegistry, w: Witness, plan: Plan, failed: scoped fn(
+    Stop) -> Result[Bytes, Error], body: scoped[view] fn(Recorded, mut Tx) -> Result[Bytes,
+    Bytes]) -> Result[SliceVerdict, Error] {
     let source = view w.source
     let call = view source.call
-    let ci = CallInfo(id: CallId(store: source.store, branch: call.branch.id, version: call.base + 1), at: call.at, seed: call.seed)
+    let ci = CallInfo(id: CallId(store: source.store, branch: call.branch.id, version: call.base +
+        1), at: call.at, seed: call.seed)
     let mut sample_bytes = 0u64
     loop {
         let attempt = pager.call_attempt(w.retry_capable, w.partition, 0)
-        let mut trace: Option[RerunTrace] = Some(RerunTrace(detached: true, unresolved_upload: false, sample_bytes, values: list.new(), reads: list.new(), outside: false))
-        let reran = rerun_attempt(w.start, w.bases, w.tiered_bytes, registry, source.base, ci, plan, call, attempt, w.touches.frames, mut trace, body)
-        let RerunTrace(sample_bytes: needed, unresolved_upload: missing, outside: outside, values: take values, reads: take reads, ..) = option.unwrap(take trace)
+        let mut trace: Option[RerunTrace] = Some(RerunTrace(detached: true,
+            unresolved_upload: false, sample_bytes, values: list.new(), reads: list.new(),
+            outside: false))
+        let reran = rerun_attempt(w.start, w.bases, w.tiered_bytes, registry, source.base, ci, plan,
+            call, attempt, w.touches.frames, mut trace, body)
+        let RerunTrace(sample_bytes: needed, unresolved_upload: missing, outside: outside,
+            values: take values, reads: take reads, ..) = option.unwrap(take trace)
         if missing {
             return Ok(UnresolvedUpload)
         }
@@ -400,22 +443,26 @@ fn witness_replay_run(registry: indexes.IndexRegistry, w: Witness, plan: Plan, f
 
 // The touch closure of the call `source` names, taken by re-running it on
 // its recorded base. None when that base cannot run it here.
-pub fn capture_witness[E: inert](db: Db, source: ReplaySource, plan: Plan, env: E, body: fn(Recorded, mut Tx, E) -> Result[Bytes, Bytes]) -> Result[Option[Witness], Error] waits {
+pub fn capture_witness[E: inert](db: Db, source: ReplaySource, plan: Plan, env: E, body: fn(
+    Recorded, mut Tx, E) -> Result[Bytes, Bytes]) -> Result[Option[Witness], Error] waits {
     if !replay_source_matches(db, source) {
         return Error(Foreign)
     }
-    witness_run(db, indexes.index_registry(db.indexes), source, scoped fn(call: Recorded, mut tx: Tx) -> Result[Bytes, Bytes] {
+    witness_run(db, indexes.index_registry(db.indexes), source, scoped fn(call: Recorded,
+        mut tx: Tx) -> Result[Bytes, Bytes] {
         body(call, mut tx, env)
     }, plan)
 }
 
 // Capture with the release's historical schema and index extractors.
-pub fn capture_witness_with(db: Db, source: ReplaySource, take selected: Declare, plan: Plan, body: ReplayBody) -> Result[Option[Witness], Error] waits {
+pub fn capture_witness_with(db: Db, source: ReplaySource, take selected: Declare, plan: Plan,
+    body: ReplayBody) -> Result[Option[Witness], Error] waits {
     if !replay_source_matches(db, source) {
         return Error(Foreign)
     }
     let registry = replay_bindings(source, take selected)?
-    witness_run(db, registry, source, scoped fn(call: Recorded, mut tx: Tx) -> Result[Bytes, Bytes] {
+    witness_run(db, registry, source, scoped fn(call: Recorded, mut tx: Tx) -> Result[Bytes,
+        Bytes] {
         (body.run)(call, mut tx)
     }, plan)
 }
@@ -426,11 +473,14 @@ pub fn witness_record(w: Witness) -> Recorded {
 
 // Bind the recorded schema after the source Store has closed.
 pub fn declare_witness(w: Witness) -> Result[Declare, Error] {
-    replay_schema(w.source, w.start.ids, w.next_table, w.ceiling, w.start.limits.value, w.start.journaled)
+    replay_schema(w.source, w.start.ids, w.next_table, w.ceiling, w.start.limits.value,
+        w.start.journaled)
 }
 
 // Replay using the supplied code and historical declaration, without a Db or reader grant.
-pub fn replay_witness[E: inert](w: Witness, take selected: Declare, plan: Plan, failed: fn(Stop) -> Bytes, env: E, body: fn(Recorded, mut Tx, E) -> Result[Bytes, Bytes]) -> Result[SliceVerdict, Error] {
+pub fn replay_witness[E: inert](w: Witness, take selected: Declare, plan: Plan, failed: fn(Stop) ->
+    Bytes, env: E, body: fn(Recorded, mut Tx, E) -> Result[Bytes, Bytes]) -> Result[SliceVerdict,
+    Error] {
     let registry = replay_bindings(w.source, take selected)?
     witness_replay_run(registry, w, plan, scoped fn(stop: Stop) -> Result[Bytes, Error] {
         Ok(failed(stop))
@@ -439,9 +489,11 @@ pub fn replay_witness[E: inert](w: Witness, take selected: Declare, plan: Plan, 
     })
 }
 
-pub fn replay_witness_body(w: Witness, take selected: Declare, plan: Plan, failed: fn(Stop) -> Result[Bytes, Error], body: ReplayBody) -> Result[SliceVerdict, Error] {
+pub fn replay_witness_body(w: Witness, take selected: Declare, plan: Plan, failed: fn(Stop) ->
+    Result[Bytes, Error], body: ReplayBody) -> Result[SliceVerdict, Error] {
     let registry = replay_bindings(w.source, take selected)?
-    witness_replay_run(registry, w, plan, failed, scoped fn(call: Recorded, mut tx: Tx) -> Result[Bytes, Bytes] {
+    witness_replay_run(registry, w, plan, failed, scoped fn(call: Recorded, mut tx: Tx) -> Result[
+        Bytes, Bytes] {
         (body.run)(call, mut tx)
     })
 }
@@ -475,7 +527,8 @@ pub fn witness_frames(w: Witness) -> List[WitnessFrame] {
     let mut found: List[WitnessFrame] = list.new()
     for (_, frame) in w.touches.frames {
         let facts = frame.identity
-        list.push(mut found, WitnessFrame(pack: facts.pack, offset: facts.offset, len: facts.len, stamp: facts.stamp, blob: facts.kind == 0x0022))
+        list.push(mut found, WitnessFrame(pack: facts.pack, offset: facts.offset, len: facts.len,
+            stamp: facts.stamp, blob: facts.kind == 0x0022))
     }
     std.list.sort(mut found, scoped fn(a: WitnessFrame, b: WitnessFrame) -> Order {
         match order.compare(a.pack, b.pack) {

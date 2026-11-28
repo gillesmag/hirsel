@@ -38,7 +38,8 @@ fn designation(raw: Bytes, mut at: u64) -> Result[bool, Error] {
     let start = at
     while at < list.len(raw) {
         let c = raw[at]
-        if !int.is_ascii_alpha(c) && !(quoted && (int.is_ascii_digit(c) || c == b'+' || c == b'-')) {
+        if !int.is_ascii_alpha(c) && !(quoted && (int.is_ascii_digit(c) || c == b'+' || c ==
+            b'-')) {
             break
         }
         at += 1
@@ -237,7 +238,8 @@ fn footer_type(footer: Footer, seconds: i64) -> LocalType {
     let mut last_start = 0i64
     let mut last_end = 0i64
     for y in year - 2 .. year + 2 {
-        let start = rule_days(y, season.start.day) * DAY_SECONDS + season.start.clock - standard_offset
+        let start = rule_days(y, season.start.day) * DAY_SECONDS + season.start.clock -
+            standard_offset
         let end = rule_days(y, season.end.day) * DAY_SECONDS + season.end.clock - daylight_offset
         if start <= at {
             last_start = start

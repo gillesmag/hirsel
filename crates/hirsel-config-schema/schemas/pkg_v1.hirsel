@@ -25,16 +25,21 @@ pub type VectorTests {
 
 pub type Charge = ChargeV1 | WorkspaceCharge
 
-pub type Dependency = Toolchain(package: String, major: u32, authority: List[Capability]) | Path(package: String, major: u32, path: String, authority: List[Capability]) | Published(package: String, major: u32, root: String, locator: Locator, authority: List[Capability]) | Inherit
+pub type Dependency = Toolchain(package: String, major: u32, authority: List[Capability]) | Path(
+    package: String, major: u32, path: String, authority: List[Capability]) | Published(
+    package: String, major: u32, root: String, locator: Locator, authority: List[Capability])
+    | Inherit
 
 pub type Selection {
     root: String,
     locator: Locator,
 }
 
-pub type Locator = Store | Archive(String) | Url(String) | Git(url: String, rev: String, reference: Option[String], dir: Option[String]) | Registry(String)
+pub type Locator = Store | Archive(String) | Url(String) | Git(url: String, rev: String,
+    reference: Option[String], dir: Option[String]) | Registry(String)
 
-pub type Capability = Args | Compiler | Clock | Random | Tasks | Stdin | Stdout | Stderr | Dir | Net | Exec | Foreign | Secret | Cred | Env | Process
+pub type Capability = Args | Compiler | Clock | Random | Tasks | Stdin | Stdout | Stderr | Dir | Net
+    | Exec | Foreign | Secret | Cred | Env | Process
 
 pub type Program {
     module: Option[String],
@@ -55,9 +60,11 @@ pub type TestRun {
     grant_change: Option[GrantChange],
 }
 
-pub type GrantChange = ReplaceAll(List[Grant]) | ReplaceDirs(List[Directory]) | ReplaceNonDir(List[NonDirGrant])
+pub type GrantChange = ReplaceAll(List[Grant]) | ReplaceDirs(List[Directory]) | ReplaceNonDir(List[
+    NonDirGrant])
 
-pub type ForeignModule = Native(symbols: String, archives: List[ArchiveFile]) | Contained(symbols: String, file: String, sha256: String)
+pub type ForeignModule = Native(symbols: String, archives: List[ArchiveFile]) | Contained(
+    symbols: String, file: String, sha256: String)
 
 pub type ArchiveFile {
     target: String,
@@ -67,4 +74,7 @@ pub type ArchiveFile {
 
 pub type Directory = Dir(String) | ScopedDir(kind: DirectoryKind, app: String)
 
-pub type NonDirGrant = Compiler | Clock | Random | Tasks | Stdin | Stdout | Stderr | Process | Net(NetRule) | Env(List[String]) | Secret(parameter: String, source: Binding, policy: String) | Cred(parameter: String, source: String, policy: String) | Foreign(String) | Exec(policy: String, profiles: List[String])
+pub type NonDirGrant = Compiler | Clock | Random | Tasks | Stdin | Stdout | Stderr | Process | Net(
+    NetRule) | Env(List[String]) | Secret(parameter: String, source: Binding, policy: String)
+    | Cred(parameter: String, source: String, policy: String) | Foreign(String) | Exec(
+    policy: String, profiles: List[String])

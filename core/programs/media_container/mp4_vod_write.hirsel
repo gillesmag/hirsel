@@ -58,7 +58,8 @@ fn check_mux_track(track: MuxTrack, payload_size: u64) -> Result[MuxFacts, VodEr
     for i in 0u64 .. list.len(track.samples) {
         let sample = track.samples[i]
         let size: u64 = int.widen(sample.size)
-        if sample.offset < last_end || sample.offset >= payload_size || size > payload_size - sample.offset || ticks != sample.decode_time {
+        if sample.offset < last_end || sample.offset >= payload_size || size > payload_size -
+            sample.offset || ticks != sample.decode_time {
             return Error(BadTable)
         }
         if i == 0 {
@@ -92,7 +93,8 @@ fn check_mux_track(track: MuxTrack, payload_size: u64) -> Result[MuxFacts, VodEr
     if chunk.samples != 0 {
         list.push(mut chunks, chunk)
     }
-    Ok(MuxFacts(chunks: take chunks, duration: ticks, fixed_size: fixed_size, all_sync: all_sync, composition: composition, signed_composition: signed))
+    Ok(MuxFacts(chunks: take chunks, duration: ticks, fixed_size: fixed_size, all_sync: all_sync,
+        composition: composition, signed_composition: signed))
 }
 
 fn write_run_table(mut out: Bytes, samples: List[VodSample], timing: bool, signed: bool) {
@@ -309,7 +311,8 @@ fn write_vod_track(mut out: Bytes, track: MuxTrack, info: MuxFacts, payload_at: 
     close_box(mut out, trak)
 }
 
-fn write_movie_headers(timescale: u32, duration: u64, tracks: List[MuxTrack], payload_size: u64) -> Result[VodHeaders, VodError] {
+fn write_movie_headers(timescale: u32, duration: u64, tracks: List[MuxTrack], payload_size: u64) ->
+    Result[VodHeaders, VodError] {
     let mut prefix: Bytes = list.with_capacity(44)
     let ftyp = start_box(mut prefix, FTYP)
     list.append(mut prefix, b"iso6\x00\x00\x00\x00iso6mp41isom")
@@ -371,7 +374,8 @@ fn write_movie_headers(timescale: u32, duration: u64, tracks: List[MuxTrack], pa
 
 // Each sample offset is relative to the payload supplied between prefix and
 // suffix. The writer groups adjacent samples of each track into chunks.
-pub fn write_vod(timescale: u32, duration: u64, tracks: List[MuxTrack], payload_size: u64, limits: MuxLimits) -> Result[VodHeaders, VodError] {
+pub fn write_vod(timescale: u32, duration: u64, tracks: List[MuxTrack], payload_size: u64,
+    limits: MuxLimits) -> Result[VodHeaders, VodError] {
     if timescale == 0 || list.len(tracks) == 0 {
         return Error(BadMovie)
     }
@@ -379,7 +383,8 @@ pub fn write_vod(timescale: u32, duration: u64, tracks: List[MuxTrack], payload_
     for i in 0u64 .. list.len(tracks) {
         let track = view tracks[i]
         let count = list.len(track.samples)
-        if count > 0xffffffff || count > samples_left || list.len(track.edits) > 0xffffffff || list.len(track.sample_entry) > 0xffffffff {
+        if count > 0xffffffff || count > samples_left || list.len(track.edits) > 0xffffffff ||
+            list.len(track.sample_entry) > 0xffffffff {
             return Error(ResourceLimit)
         }
         samples_left -= count

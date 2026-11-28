@@ -118,7 +118,8 @@ fn helpers_empty() -> bool {
     let empty_map = list.len(ys) == 0 && list.capacity(ys) == 0
     let empty_try_map = list.len(zs) == 0 && list.capacity(zs) == 0
     let absent = option.copied(list.find(xs, pred)) == None && list.position(xs, pred) == None
-    list.len(xs) == 0 && empty_map && empty_try_map && absent && !list.any(xs, pred) && list.all(xs, pred)
+    list.len(xs) == 0 && empty_map && empty_try_map && absent && !list.any(xs, pred) && list.all(xs,
+        pred)
 }
 
 // Each predicate visits strings of length 1, 2 and 3, then stops. find
@@ -167,7 +168,8 @@ fn helpers_predicate_order() -> bool {
         seen = seen * 10 + n
         n < 3
     })
-    if all || seen != 123 || list.remove(mut xs, index) != "ccc" || list.len(xs) != 4 || xs[2] != "dddd" {
+    if all || seen != 123 || list.remove(mut xs, index) != "ccc" || list.len(xs) != 4 || xs[2] !=
+        "dddd" {
         return false
     }
     let too_large = scoped fn(s: String) -> bool {
@@ -378,7 +380,8 @@ fn log_inline_entries_survive_stops() -> bool {
         (log_inline_fifth(), log_inline_fifth())
     })
     let admitted = (12345u64, 0u64, 0u64)
-    log_inline_outcomes() == 12 && denied == (1234u64, 64u64, 63u64) && refunded && growth == (admitted, admitted)
+    log_inline_outcomes() == 12 && denied == (1234u64, 64u64, 63u64) && refunded && growth == (
+        admitted, admitted)
 }
 
 fn fail_after_tail_write() {
@@ -445,7 +448,8 @@ fn tail_with_other_backing() -> bool {
     let mut key = bytebuf.with_tail(12)
     let mut oversized = bytebuf.from_tail(mut key, 161)
     list.fill(mut oversized, 161, 31u8)
-    local[0] == 11 && ordinary[0] == 29 && grown[12] == 5 && replacement[125] == 13 && oversized[160] == 31
+    local[0] == 11 && ordinary[0] == 29 && grown[12] == 5 && replacement[125] == 13 &&
+        oversized[160] == 31
 }
 
 // The key and frame charge 16 and 128. After an isolated failure, only the
@@ -472,7 +476,8 @@ fn byte_tail_charges_and_owners_are_independent() -> bool {
             return false
         }
     }
-    failed && refunded && refusal && live_frame[125] == 19 && key[11] == 7 && copied[11] == 7 && clone_frame[125] == 41 && tail_with_other_backing()
+    failed && refunded && refusal && live_frame[125] == 19 && key[11] == 7 && copied[11] == 7 &&
+        clone_frame[125] == 41 && tail_with_other_backing()
 }
 
 // An initial capacity of 22 charges 24 bytes. Reserving 22 more after one
@@ -489,14 +494,16 @@ fn hinted_buffer_under(limit: u64) -> Result[bool, Capacity] {
         let grown = list.try_reserve(mut b, 22)
         if limit == 71 {
             match grown {
-                Error(c) => before == 22 && c.requested == 48 && c.available == 47 && list.capacity(b) == 22 && b[0] == 71,
+                Error(c) => before == 22 && c.requested == 48 && c.available == 47 && list.capacity(
+                    b) == 22 && b[0] == 71,
                 _ => false,
             }
         } else {
             match grown {
                 Ok(()) => {
                     let spare: Bytes = list.with_capacity(24)
-                    before == 22 && list.capacity(b) == 44 && list.capacity(spare) == 24 && b[0] == 71
+                    before == 22 && list.capacity(b) == 44 && list.capacity(spare) == 24 && b[0] ==
+                        71
                 },
                 _ => false,
             }
@@ -532,7 +539,8 @@ fn hinted_buffer_changes_payer() -> bool {
 fn reserve_hint_charges_are_exact() -> bool {
     let attempts = isolate(fn() -> Result[bool, Capacity] {
         bound bytes 72 {
-            let charges = match (hinted_buffer_under(71), hinted_buffer_under(72), hinted_buffer_changes_payer()) {
+            let charges = match (hinted_buffer_under(71), hinted_buffer_under(72),
+                hinted_buffer_changes_payer()) {
                 (Ok(true), Ok(true), true) => true,
                 _ => false,
             }
@@ -749,7 +757,7 @@ type IndexedEntries {
 // on each side of the range in place.
 // expect: run heap_sort_indexed_range() = true
 fn heap_sort_indexed_range() -> bool {
-    let mut entries = IndexedEntries(keys:[9, 4, 2, 3, 1], values:[90, 40, 20, 30, 10])
+    let mut entries = IndexedEntries(keys: [9, 4, 2, 3, 1], values: [90, 40, 20, 30, 10])
     list.heap_sort_by_index(mut entries, 1, 4, fn(table: IndexedEntries, i: u64, j: u64) -> Order {
         order.compare(table.keys[i], table.keys[j])
     }, fn(mut table: IndexedEntries, i: u64, j: u64) {
@@ -868,7 +876,8 @@ fn sort_law_permutation(xs: List[SortLawItem], n: u64, shape: u64) -> bool {
     }
     let mut seen: Inline[bool, 129] =[false; 129]
     for item in xs {
-        if item.id >= n || seen[item.id] || item.key != sort_law_key(item.id, n, shape) || item.payload != "live" {
+        if item.id >= n || seen[item.id] || item.key != sort_law_key(item.id, n, shape) ||
+            item.payload != "live" {
             return false
         }
         seen[item.id] = true
@@ -1338,7 +1347,8 @@ fn find_byte_order_and_range() -> bool {
             xs[at] = 255
             xs[at + 1] = 255
             let matched = bound bytes 0 {
-                list.find_byte(xs, 0, n, 255) == Some(at) && list.find_byte(xs, 0, at, 255) == None && list.find_byte(xs, at + 1, n, 255) == Some(at + 1)
+                list.find_byte(xs, 0, n, 255) == Some(at) && list.find_byte(xs, 0, at, 255) ==
+                    None && list.find_byte(xs, at + 1, n, 255) == Some(at + 1)
             }
             match matched {
                 Ok(true) => (),
@@ -1405,7 +1415,9 @@ fn find_byte4_order_and_range() -> bool {
         xs[at] = first_byte
         xs[at + 1] = second_byte
         let matched = bound bytes 0 {
-            list.find_byte4(xs, 0, n, b'"', b',', 13, 10) == Some(at) && list.find_byte4(xs, 0, at, b'"', b',', 13, 10) == None && list.find_byte4(xs, at + 1, n, b'"', b',', 13, 10) == Some(at + 1)
+            list.find_byte4(xs, 0, n, b'"', b',', 13, 10) == Some(at) && list.find_byte4(xs, 0, at,
+                b'"', b',', 13, 10) == None && list.find_byte4(xs, at + 1, n, b'"', b',', 13, 10) ==
+                Some(at + 1)
         }
         match matched {
             Ok(true) => (),
@@ -1416,12 +1428,16 @@ fn find_byte4_order_and_range() -> bool {
     }
     // Check lengths 0..37 (scalar + 16-byte SIMD + 32-byte SIMD boundaries) for find_byte2/3/4.
     for len in 0u64 .. 38 {
-        if list.find_byte2(xs, 0, len, b',', 10) != None || list.find_byte3(xs, 0, len, b',', 13, 10) != None || list.find_byte4(xs, 0, len, b'"', b',', 13, 10) != None {
+        if list.find_byte2(xs, 0, len, b',', 10) != None || list.find_byte3(xs, 0, len, b',', 13,
+            10) != None || list.find_byte4(xs, 0, len, b'"', b',', 13, 10) != None {
             return false
         }
         if len > 0 {
             xs[len - 1] = 10
-            let ok = list.find_byte2(xs, 0, len, b',', 10) == find_byte4_ref(xs, 0, len, b',', 10, b',', 10) && list.find_byte3(xs, 0, len, b',', 13, 10) == find_byte4_ref(xs, 0, len, b',', 13, 10, 10) && list.find_byte4(xs, 0, len, b'"', b',', 13, 10) == Some(len - 1)
+            let ok = list.find_byte2(xs, 0, len, b',', 10) == find_byte4_ref(xs, 0, len, b',', 10,
+                b',', 10) && list.find_byte3(xs, 0, len, b',', 13, 10) == find_byte4_ref(xs, 0, len,
+                b',', 13, 10, 10) && list.find_byte4(xs, 0, len, b'"', b',', 13, 10) == Some(len -
+                1)
             xs[len - 1] = b'z'
             if !ok {
                 return false

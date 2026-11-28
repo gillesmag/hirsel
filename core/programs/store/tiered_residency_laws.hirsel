@@ -19,7 +19,8 @@ fn residency_rows(mut db: Db, row_count: u64) -> Result[Table[u64, Bytes], Error
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let fixture: Table[u64, Bytes] = clone(rows)
-    let Committed(_) = run(mut db, None, copy_env((fixture, row_count)), fn(mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
+    let Committed(_) = run(mut db, None, copy_env((fixture, row_count)), fn(mut tx: Tx, env: (Table[
+        u64, Bytes], u64)) -> Result[(), Error] {
         for key in 0u64 .. env.1 {
             put(mut tx, env.0, key, residency_value(key))?
         }
@@ -30,7 +31,8 @@ fn residency_rows(mut db: Db, row_count: u64) -> Result[Table[u64, Bytes], Error
     Ok(rows)
 }
 
-fn residency_check_rows(db: Db, s: Snapshot, rows: Table[u64, Bytes], row_count: u64) -> Result[(), Error] waits {
+fn residency_check_rows(db: Db, s: Snapshot, rows: Table[u64, Bytes], row_count: u64) -> Result[(),
+    Error] waits {
     let read_handle = reader(db, VALUE_LIMIT + 1048576)?
     for key in 0u64 .. row_count {
         if get(read_handle, s, rows, key)? != Some(residency_value(key)) {
@@ -54,14 +56,17 @@ fn residency_memory_stamps(page: Arc[std.page.Page], mut stamps: List[u64]) {
     }
 }
 
-fn residency_mode(db: Db, id: u32) -> Result[(std.page_descriptor.CollectionKind, std.page_descriptor.Residency), Error] {
-    let Some(mode) = pages.collection_by_key(pages.holder_heads(db.holders)[0u64].roots.collections, failure_result_from_rep(catalog.prefix(id))?) else {
+fn residency_mode(db: Db, id: u32) -> Result[(std.page_descriptor.CollectionKind,
+    std.page_descriptor.Residency), Error] {
+    let Some(mode) = pages.collection_by_key(pages.holder_heads(db.holders)[0u64].roots.collections,
+        failure_result_from_rep(catalog.prefix(id))?) else {
         fail("residency: the table is in main's collection map")
     }
     Ok((mode.kind, mode.residency))
 }
 
-fn residency_check_published(d: Dir, db: Db, id: u32, held_stamps: List[u64]) -> Result[(), Error] waits {
+fn residency_check_published(d: Dir, db: Db, id: u32, held_stamps: List[u64]) -> Result[(),
+    Error] waits {
     let walk = compact_walk(d, db, id)?
     for stamp in held_stamps {
         if map.contains(walk.places, stamp) {
@@ -72,7 +77,8 @@ fn residency_check_published(d: Dir, db: Db, id: u32, held_stamps: List[u64]) ->
     let mut reached = 0u64
     let mut pages = false
     let mut blobs = false
-    let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values, Unbounded, Unbounded)
+    let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
+        Unbounded, Unbounded)
     while let Some((seq, listed)) = std.omap.next(mut inventory) {
         if let Some(_) = map.get(walk.live, seq) {
             if listed.class < 3 {
@@ -93,7 +99,8 @@ fn residency_check_published(d: Dir, db: Db, id: u32, held_stamps: List[u64]) ->
 }
 
 @test
-fn test_set_residency_moves_a_table_to_tiered(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_set_residency_moves_a_table_to_tiered(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
+    (), Error] waits {
     let floor = 182375272u64
     let row_count = 200u64
     let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
@@ -105,7 +112,8 @@ fn test_set_residency_moves_a_table_to_tiered(d: Dir, c: Clock, r: Random, tasks
     let _ = pin(mut db, "before", before)?
     let mut held_stamps: List[u64] = list.new()
     {
-        let Some((page, _)) = std.page.collection_entry(before.roots.collections.root, failure_result_from_rep(catalog.prefix(rows.id))?) else {
+        let Some((page, _)) = std.page.collection_entry(before.roots.collections.root,
+            failure_result_from_rep(catalog.prefix(rows.id))?) else {
             fail("residency: the pinned holder has the table")
         }
         residency_memory_stamps(arc.share(page), mut held_stamps)
@@ -140,7 +148,8 @@ fn test_set_residency_moves_a_table_to_tiered(d: Dir, c: Clock, r: Random, tasks
 // On a store sized below its floor it is `Full(Resident(..))` and changes
 // nothing: no pager, no cut, no pack, and the table stays Memory.
 @test
-fn test_set_residency_refused_admission_changes_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_set_residency_refused_admission_changes_nothing(d: Dir, c: Clock, r: Random,
+    tasks: Tasks) -> Result[(), Error] waits {
     let mut db = open(tasks, d, c, r, l70_open_options(182375271u64)?)?
     let rows = residency_rows(mut db, 20)?
     let generation = db.accounting.checkpointed
@@ -151,7 +160,8 @@ fn test_set_residency_refused_admission_changes_nothing(d: Dir, c: Clock, r: Ran
     if let Some(_) = pager.pager_requests(db.pager) {
         fail("residency: a refused change leaves no pager")
     }
-    if db.accounting.checkpointed != generation || manifest.pack_next(disk_state(db).packs) != next_pack {
+    if db.accounting.checkpointed != generation || manifest.pack_next(disk_state(db).packs) !=
+        next_pack {
         fail("residency: a refused change publishes nothing")
     }
     if residency_mode(db, rows.id)? != (TableCollection, ResidentMemory) {
@@ -166,7 +176,8 @@ fn test_set_residency_refused_admission_changes_nothing(d: Dir, c: Clock, r: Ran
 // the frame walker taken before the change is the oracle. A pin of the old
 // descriptor still reads its Tiered tree, and the change survives a reopen.
 @test
-fn test_set_residency_moves_a_table_back_to_memory(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_set_residency_moves_a_table_back_to_memory(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
+    Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 200u64
     let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
@@ -182,7 +193,9 @@ fn test_set_residency_moves_a_table_back_to_memory(d: Dir, c: Clock, r: Random, 
     }
     let mut loaded: List[u64] = list.new()
     {
-        let Some((page, _)) = std.page.collection_entry(pages.holder_heads(db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(rows.id))?) else {
+        let Some((page, _)) = std.page.collection_entry(pages.holder_heads(
+            db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(
+            rows.id))?) else {
             fail("residency: main has the table")
         }
         residency_memory_stamps(arc.share(page), mut loaded)
@@ -217,7 +230,8 @@ fn test_set_residency_moves_a_table_back_to_memory(d: Dir, c: Clock, r: Random, 
 // and must receive a pack inventory at Step 5. A subsequent Tiered -> Memory,
 // point read and reopen then succeed (store-cold-edge-panic-3181, R1).
 @test
-fn test_set_residency_empty_table_tiered_to_memory(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_set_residency_empty_table_tiered_to_memory(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
+    Result[(), Error] waits {
     let floor = 182375272u64
     let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
     let rows = residency_rows(mut db, 0)?
@@ -255,7 +269,8 @@ fn test_set_residency_empty_table_tiered_to_memory(d: Dir, c: Clock, r: Random, 
 // Memory tree places (seeded bug: a Hot page is shared into the Memory tree
 // with its stamp).
 @test
-fn test_set_residency_restamps_hot_pages_back_to_memory(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_set_residency_restamps_hot_pages_back_to_memory(d: Dir, c: Clock, r: Random,
+    tasks: Tasks) -> Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 200u64
     let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
@@ -263,21 +278,25 @@ fn test_set_residency_restamps_hot_pages_back_to_memory(d: Dir, c: Clock, r: Ran
     set_residency(mut db, rows.id, Tiered)?
     let _ = checkpoint(mut db)?
     let fixture: Table[u64, Bytes] = clone(rows)
-    let Committed(_) = run(mut db, Some(100000000), copy_env(fixture), fn(mut tx: Tx, t: Table[u64, Bytes]) -> Result[(), Error] {
+    let Committed(_) = run(mut db, Some(100000000), copy_env(fixture), fn(mut tx: Tx, t: Table[u64,
+        Bytes]) -> Result[(), Error] {
         put(mut tx, t, 7, residency_value(7))
     })? else {
         fail("residency: the unsealed write commits")
     }
     let before = snapshot(db)
     {
-        let Some((HotPage(_), _)) = std.page.collection_slot(before.roots.collections.root, failure_result_from_rep(catalog.prefix(rows.id))?) else {
+        let Some((HotPage(_), _)) = std.page.collection_slot(before.roots.collections.root,
+            failure_result_from_rep(catalog.prefix(rows.id))?) else {
             fail("residency: the Snapshot holds a Hot Tiered root")
         }
     }
     set_residency(mut db, rows.id, Memory)?
     let mut loaded: List[u64] = list.new()
     {
-        let Some((page, _)) = std.page.collection_entry(pages.holder_heads(db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(rows.id))?) else {
+        let Some((page, _)) = std.page.collection_entry(pages.holder_heads(
+            db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(
+            rows.id))?) else {
             fail("residency: main has the table")
         }
         residency_memory_stamps(arc.share(page), mut loaded)
@@ -287,7 +306,8 @@ fn test_set_residency_restamps_hot_pages_back_to_memory(d: Dir, c: Clock, r: Ran
     let Some(held) = pinned(db, "hot") else {
         fail("residency: the pin publishes")
     }
-    let Some((ColdPage(sealed), _)) = std.page.collection_slot(held.roots.collections.root, failure_result_from_rep(catalog.prefix(rows.id))?) else {
+    let Some((ColdPage(sealed), _)) = std.page.collection_slot(held.roots.collections.root,
+        failure_result_from_rep(catalog.prefix(rows.id))?) else {
         fail("residency: the pin's cut seals the Snapshot's Hot Tiered tree")
     }
     let walk = compact_walk_from(d, db, sealed)?
@@ -313,7 +333,8 @@ fn test_set_residency_restamps_hot_pages_back_to_memory(d: Dir, c: Clock, r: Ran
 // at the Tiered floor leaves Memory rows, so the change is
 // `Full(Resident(..))` and nothing changes.
 @test
-fn test_set_residency_refused_load_changes_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_set_residency_refused_load_changes_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
+    Result[(), Error] waits {
     let mut db = open(tasks, d, c, r, l70_open_options(182375272u64)?)?
     let rows = residency_rows(mut db, 0)?
     set_residency(mut db, rows.id, Tiered)?
@@ -322,7 +343,8 @@ fn test_set_residency_refused_load_changes_nothing(d: Dir, c: Clock, r: Random, 
         let mut body: Bytes = list.with_capacity(16000000)
         list.fill(mut body, 16000000, int.truncate(key))
         // A Tiered body is step-bounded (§13.3); this one reads no row.
-        let Committed(_) = run(mut db, Some(1099511627776u64), copy_env((fixture, key, take body)), fn(mut tx: Tx, env: (Table[u64, Bytes], u64, Bytes)) -> Result[(), Error] {
+        let Committed(_) = run(mut db, Some(1099511627776u64), copy_env((fixture, key, take body)),
+            fn(mut tx: Tx, env: (Table[u64, Bytes], u64, Bytes)) -> Result[(), Error] {
             put(mut tx, env.0, env.1, clone(env.2))
         })? else {
             fail("residency: a large Tiered row commits")
@@ -334,7 +356,8 @@ fn test_set_residency_refused_load_changes_nothing(d: Dir, c: Clock, r: Random, 
     let Error(Full(Resident(_))) = set_residency(mut db, rows.id, Memory) else {
         fail("residency: a collection larger than the Memory room refuses the load")
     }
-    if db.accounting.checkpointed != generation || manifest.pack_next(disk_state(db).packs) != next_pack {
+    if db.accounting.checkpointed != generation || manifest.pack_next(disk_state(db).packs) !=
+        next_pack {
         fail("residency: a refused load publishes nothing")
     }
     if residency_mode(db, rows.id)? != (TableCollection, ResidentTiered) {
@@ -360,7 +383,8 @@ fn log_entry(seq: u64) -> Bytes {
 
 // The rows `log_range(lo, hi)` must yield: every seq of [first, next) inside
 // the bounds, ascending, each with the value appended at it.
-fn log_range_matches(tx: Tx, events: Log[Bytes], lo: Bound[u64], hi: Bound[u64], first: u64, end: u64) -> Result[u64, Error] {
+fn log_range_matches(tx: Tx, events: Log[Bytes], lo: Bound[u64], hi: Bound[u64], first: u64,
+    end: u64) -> Result[u64, Error] {
     let low = match lo {
         Unbounded => first,
         Included(n) => order.max(n, first),
@@ -400,7 +424,8 @@ fn log_ranges_look(db: Db, events: Log[Bytes], first: u64, end: u64) -> Result[(
     let read_handle = reader(db, VALUE_LIMIT + 1048576)?
     let s = snapshot(db)
     let fixture: Log[Bytes] = clone(events)
-    let Seen(seen) = look(read_handle, s, Some(10000000), copy_env((fixture, first, end)), fn(tx: Tx, env: (Log[Bytes], u64, u64)) -> Result[u64, Error] {
+    let Seen(seen) = look(read_handle, s, Some(10000000), copy_env((fixture, first, end)), fn(
+        tx: Tx, env: (Log[Bytes], u64, u64)) -> Result[u64, Error] {
         log_ranges_check(tx, env.0, env.1, env.2)
     })? else {
         fail("Tiered Log: the look runs")
@@ -413,9 +438,11 @@ fn log_ranges_look(db: Db, events: Log[Bytes], first: u64, end: u64) -> Result[(
     Ok(())
 }
 
-fn log_append_entries(mut db: Db, events: Log[Bytes], from: u64, to: u64) -> Result[(), Error] waits {
+fn log_append_entries(mut db: Db, events: Log[Bytes], from: u64, to: u64) -> Result[(),
+    Error] waits {
     let fixture: Log[Bytes] = clone(events)
-    let Committed(_) = run(mut db, Some(100000000), copy_env((fixture, from, to)), fn(mut tx: Tx, env: (Log[Bytes], u64, u64)) -> Result[(), Error] {
+    let Committed(_) = run(mut db, Some(100000000), copy_env((fixture, from, to)), fn(mut tx: Tx,
+        env: (Log[Bytes], u64, u64)) -> Result[(), Error] {
         for seq in env.1 .. env.2 {
             if append(mut tx, env.0, log_entry(seq))? != seq {
                 fail("Tiered Log: appends take dense sequence numbers")
@@ -434,7 +461,8 @@ fn log_append_entries(mut db: Db, events: Log[Bytes], from: u64, to: u64) -> Res
 // own staged appends. A trim raises `first`. After reopen the ranges read
 // the Cold tree plus replay's overlay of the appends after the last cut.
 @test
-fn test_tiered_log_range_reads_cold_leaves_and_staged_tail(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn test_tiered_log_range_reads_cold_leaves_and_staged_tail(d: Dir, c: Clock, r: Random,
+    tasks: Tasks) -> Result[(), Error] waits {
     let floor = 182375272u64
     let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
     let mut declaring = declare(db, Migrate)?
@@ -442,7 +470,9 @@ fn test_tiered_log_range_reads_cold_leaves_and_staged_tail(d: Dir, c: Clock, r: 
     let _ = seal(mut db, take declaring)?
     log_append_entries(mut db, events, 0, 300)?
     {
-        let Some((root, _)) = std.page.collection_entry(pages.holder_heads(db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(events.binding.id))?) else {
+        let Some((root, _)) = std.page.collection_entry(pages.holder_heads(
+            db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(
+            events.binding.id))?) else {
             fail("Tiered Log: main has the Log")
         }
         if std.page.level(std.page.image_of(root)) == 0 {
@@ -454,14 +484,17 @@ fn test_tiered_log_range_reads_cold_leaves_and_staged_tail(d: Dir, c: Clock, r: 
         fail("Tiered Log: main's descriptor names the Log Tiered")
     }
     {
-        let Some((ColdPage(_), _)) = std.page.collection_slot(pages.holder_heads(db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(events.binding.id))?) else {
+        let Some((ColdPage(_), _)) = std.page.collection_slot(pages.holder_heads(
+            db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(
+            events.binding.id))?) else {
             fail("Tiered Log: the residency cut leaves the Log's root Cold")
         }
     }
     log_ranges_look(db, events, 0, 300)?
     // A write Tx reads its committed Cold rows, then its staged tail.
     let fixture: Log[Bytes] = clone(events)
-    let Committed(_) = run(mut db, Some(100000000), copy_env(fixture), fn(mut tx: Tx, l: Log[Bytes]) -> Result[(), Error] {
+    let Committed(_) = run(mut db, Some(100000000), copy_env(fixture), fn(mut tx: Tx, l: Log[
+        Bytes]) -> Result[(), Error] {
         for seq in 300u64 .. 303 {
             let _ = append(mut tx, l, log_entry(seq))?
         }

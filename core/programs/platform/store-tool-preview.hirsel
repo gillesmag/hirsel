@@ -6,7 +6,8 @@ fn preview_failure(err: Stderr, problem: store.PreviewError) -> Result[(), Exit]
     }
 }
 
-fn preview_result(out: Stdout, hold: store.PreviewHold, until: u64, state: String) -> Result[(), Exit] waits {
+fn preview_result(out: Stdout, hold: store.PreviewHold, until: u64, state: String) -> Result[(),
+    Exit] waits {
     let (incarnation, stamp) = store.preview_identity(hold)
     let mut bytes_in: Bytes = list.with_capacity(16)
     for byte in incarnation {
@@ -24,7 +25,9 @@ fn preview_result(out: Stdout, hold: store.PreviewHold, until: u64, state: Strin
     say(out, text)
 }
 
-fn preview_command(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, err: Stderr, mut src: std.object.Client, parent: store.StoreId, verb: String, argv: Args) -> Result[(), Exit] waits {
+fn preview_command(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, err: Stderr,
+    mut src: std.object.Client, parent: store.StoreId, verb: String, argv: Args) -> Result[(),
+    Exit] waits {
     if verb == "preview-select" {
         let target = selector(argv)?
         let selection = match target {
@@ -62,20 +65,23 @@ fn preview_command(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, er
             return preview_failure(err, e)
         }
     } else if verb == "preview-mount" {
-        let point = match store.plan_archive_restore(mut src, parent, BranchBoundary(branch, token), ARCHIVE_OP_MS) {
+        let point = match store.plan_archive_restore(mut src, parent, BranchBoundary(branch, token),
+            ARCHIVE_OP_MS) {
             Ok(RestorePresent(take point)) => take point,
             Ok(take other) => return selected_point(other, err, out),
             Error(e) => return archive_failure(err, e),
         }
         let options = store.sized(Directory, 2147483648u64) ?=> |_| Exit(status: 1u8)
         let reader = std.object.opener(src)
-        let receipt = match store.mount_preview_directory(tasks, reader, hold, point, work, attempt_arg(argv, 7)?, c, r, options, ARCHIVE_OP_MS) {
+        let receipt = match store.mount_preview_directory(tasks, reader, hold, point, work,
+            attempt_arg(argv, 7)?, c, r, options, ARCHIVE_OP_MS) {
             Ok(take mounted) => take mounted,
             Error(Store(e)) => return archive_failure(err, e),
             Error(e) => return refused(err, deploy_refusal(e)),
         }
         // Open only the archive-backed Store. No application release runs here.
-        let db = match store.open_preview_directory(tasks, work, c, r, options, reader, ARCHIVE_OP_MS) {
+        let db = match store.open_preview_directory(tasks, work, c, r, options, reader,
+            ARCHIVE_OP_MS) {
             Ok(take db) => take db,
             Error(e) => return archive_failure(err, e),
         }
@@ -88,12 +94,16 @@ fn preview_command(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, er
     }
     match store.preview_until(std.object.opener(src), hold, ARCHIVE_OP_MS) {
         Ok(until) => preview_result(out, hold, until, "held"),
-        Error(PreviewExpired) if verb == "preview-status" => preview_result(out, hold, 0, "released"),
+        Error(PreviewExpired) if verb == "preview-status" => preview_result(out, hold, 0,
+            "released"),
         Error(e) => preview_failure(err, e),
     }
 }
 
-fn preview_bucket(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, err: Stderr, mut src: std.object.Client, parent: store.StoreId, take destination: std.object.Client, level: String, names: store.RestoreNamespaces, target: store.RestoreTarget, argv: Args) -> Result[(), Exit] waits {
+fn preview_bucket(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, err: Stderr,
+    mut src: std.object.Client, parent: store.StoreId, take destination: std.object.Client,
+    level: String, names: store.RestoreNamespaces, target: store.RestoreTarget, argv: Args) ->
+    Result[(), Exit] waits {
     let BranchBoundary(branch, token) = target else {
         return Error(usage())
     }
@@ -102,19 +112,22 @@ fn preview_bucket(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, err
     }
     let child = archive_parent(operand(argv, 4)?)?
     let hold = store.resume_preview(child, token, attempt_arg(argv, 5)?, count_arg(argv, 6)?)
-    let point = match store.plan_archive_restore(mut src, parent, BranchBoundary(branch, token), ARCHIVE_OP_MS) {
+    let point = match store.plan_archive_restore(mut src, parent, BranchBoundary(branch, token),
+        ARCHIVE_OP_MS) {
         Ok(RestorePresent(take point)) => take point,
         Ok(take other) => return selected_point(other, err, out),
         Error(e) => return archive_failure(err, e),
     }
     let mut dst = take destination
     let options = store.sized(Directory, 2147483648u64) ?=> |_| Exit(status: 1u8)
-    let receipt = match store.mount_preview_bucket(tasks, store.preview_archive(src), hold, point, mut dst, level, names, work, attempt_arg(argv, 7)?, c, r, options, ARCHIVE_OP_MS) {
+    let receipt = match store.mount_preview_bucket(tasks, store.preview_archive(src), hold, point,
+        mut dst, level, names, work, attempt_arg(argv, 7)?, c, r, options, ARCHIVE_OP_MS) {
         Ok(take mounted) => take mounted,
         Error(Store(e)) => return archive_failure(err, e),
         Error(e) => return refused(err, deploy_refusal(e)),
     }
-    let mut opts = store.sized(Bucket(std.object.LaneConfig(requested_lanes: 2, lane_bytes: 83886080)), 2147483648u64) ?=> |_| Exit(status: 1u8)
+    let mut opts = store.sized(Bucket(std.object.LaneConfig(requested_lanes: 2,
+        lane_bytes: 83886080)), 2147483648u64) ?=> |_| Exit(status: 1u8)
     let initial = match store.head_view(mut dst, Some(child), ARCHIVE_OP_MS) {
         Ok(take current) => take current,
         Error(e) => return archive_failure(err, e),
@@ -127,8 +140,10 @@ fn preview_bucket(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, err
         list.push(mut permit, byte)
     }
     opts.expect = Some(child)
-    opts.claim_auth = Some(store.ClaimAuth(expect: Some(clone(initial.claim)), attempt: take permit, class: Permit))
-    let db = match store.open_preview_bucket(tasks, take dst, level, std.object.opener(src), c, r, opts, ARCHIVE_OP_MS) {
+    opts.claim_auth = Some(store.ClaimAuth(expect: Some(clone(initial.claim)), attempt: take permit,
+        class: Permit))
+    let db = match store.open_preview_bucket(tasks, take dst, level, std.object.opener(src), c, r,
+        opts, ARCHIVE_OP_MS) {
         Ok(take db) => take db,
         Error(e) => return archive_failure(err, e),
     }

@@ -1,6 +1,8 @@
 // The prepare child of a hot deploy (docs/spec/launch.md "Preparing the pending
 // trigger report"; RUNNER-SPEC §14.6 "The activation fate").
-pub fn prepare_place[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S], take attempt: Bytes, take image: Bytes, take fates: fate.Fates, errors: Stderr) -> Result[Ended, StartError] waits {
+pub fn prepare_place[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
+    take attempt: Bytes, take image: Bytes, take fates: fate.Fates, errors: Stderr) -> Result[Ended,
+    StartError] waits {
     let (take options, _, _, _, _) = place_store(placing_of(p), p, Some(errors), true)?
     let n_place = p.n_place
     prepare_placed(take p, take options, n_place, take attempt, take image, take fates)
@@ -8,15 +10,21 @@ pub fn prepare_place[G: send, H: shareable + inert + send, S: send](take p: Plac
 
 // The fates arrive as the launch's value-codec bytes; ones that do not decode,
 // or whose entries are unsorted or repeated, refuse the launch.
-fn operate_prepare[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S], take options: store.Options, n_place: u64, attempt: LaunchBytes, image: LaunchBytes, held: LaunchBytes) -> Result[Ended, StartError] waits {
+fn operate_prepare[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
+    take options: store.Options, n_place: u64, attempt: LaunchBytes, image: LaunchBytes,
+    held: LaunchBytes) -> Result[Ended, StartError] waits {
     let Some(take fates) = fate.decode(launch_bytes(held)) else {
         return Error(Missing("prepare fates"))
     }
-    prepare_placed(take p, take options, n_place, launch_bytes(attempt), launch_bytes(image), take fates)
+    prepare_placed(take p, take options, n_place, launch_bytes(attempt), launch_bytes(image),
+        take fates)
 }
 
-fn prepare_placed[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S], take options: store.Options, n_place: u64, take attempt: Bytes, take image: Bytes, take fates: fate.Fates) -> Result[Ended, StartError] waits {
-    let PlaceConfig(backing: take backing, place: place, on_migrate: on_migrate, schema: schema, clock: clock, tasks: tasks, triggers: take config, ..) = take p
+fn prepare_placed[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
+    take options: store.Options, n_place: u64, take attempt: Bytes, take image: Bytes,
+    take fates: fate.Fates) -> Result[Ended, StartError] waits {
+    let PlaceConfig(backing: take backing, place: place, on_migrate: on_migrate, schema: schema,
+        clock: clock, tasks: tasks, triggers: take config, ..) = take p
     let Disk(scratch) = backing else {
         return Error(Missing("scratch"))
     }
@@ -24,7 +32,9 @@ fn prepare_placed[G: send, H: shareable + inert + send, S: send](take p: PlaceCo
         Some(TriggerConfig(entries: take listed, ..)) => take listed,
         None => triggers.empty_entries(),
     }
-    let setup = PrepareConfig(scratch: scratch, options: take options, attempt: take attempt, image_digest: take image, clock: clock, tasks: tasks, n_place: n_place, place: place, on_migrate: on_migrate, schema: schema, triggers: take entries, fates: take fates)
+    let setup = PrepareConfig(scratch: scratch, options: take options, attempt: take attempt,
+        image_digest: take image, clock: clock, tasks: tasks, n_place: n_place, place: place,
+        on_migrate: on_migrate, schema: schema, triggers: take entries, fates: take fates)
     match prepare_deploy(setup) {
         Ok(()) => Ok(Unstarted),
         Error(Open(take problem)) => Error(Open(take problem)),
@@ -124,7 +134,8 @@ pub fn launch_prepare_args(a: Args) -> Result[Option[PrepareArgs], Exit] {
         None => None,
     }
     match (take attempt, take digest, take fates) {
-        (Some(take ticket), Some(take image), Some(take held)) => Ok(Some(PrepareArgs(attempt: take ticket, digest: take image, fates: take held))),
+        (Some(take ticket), Some(take image), Some(take held)) => Ok(Some(PrepareArgs(
+            attempt: take ticket, digest: take image, fates: take held))),
         _ => Error(invalid),
     }
 }
@@ -162,7 +173,8 @@ fn prepare_open_result[T](take outcome: Result[T, store.Error]) -> Result[T, Pre
 
 // The process receives its export directory as a scratch capability. It
 // creates no listener or live-store lock.
-pub fn prepare_deploy[G: send, H: shareable + inert + send](p: PrepareConfig[G, H]) -> Result[(), PrepareError] waits {
+pub fn prepare_deploy[G: send, H: shareable + inert + send](p: PrepareConfig[G, H]) -> Result[(),
+    PrepareError] waits {
     let mut source = prepare_result(store.open_export(p.scratch, p.clock, p.attempt, p.options))?
     let digest = match launch_digest() {
         Ok(take hash) => take hash,
@@ -174,29 +186,40 @@ pub fn prepare_deploy[G: send, H: shareable + inert + send](p: PrepareConfig[G, 
     prepare_export(p, mut source)
 }
 
-fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H], mut source: store.Preparation) -> Result[(), PrepareError] waits {
+fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
+    mut source: store.Preparation) -> Result[(), PrepareError] waits {
     // §3.4 Completion witness: remove any stale unwitnessed PREPARED before preparing.
     let _ = host.remove(p.scratch, "PREPARED")
     let registered = match placed(p.place, p.n_place) {
         Ok(take reg) => take reg,
         Error(take error) => return Error(Open(Place(take error))),
     }
-    if let Error(take problem) = activation_identity(code.identity(p.place), p.on_migrate, code.identity(p.schema)) {
+    if let Error(take problem) = activation_identity(code.identity(p.place), p.on_migrate,
+        code.identity(p.schema)) {
         return Error(Open(take problem))
     }
-    let mut declaration = store.declare_export(source, p.tasks, p.on_migrate) ?=> |problem| Open(Migrate(problem))
+    let mut declaration = store.declare_export(source, p.tasks, p.on_migrate) ?=> |problem| Open(
+        Migrate(problem))
     let handles = (code.callable(p.schema))(mut declaration) ?=> |problem| Open(Migrate(problem))
-    let mut staged = store.finish_export_declaration(source, take declaration) ?=> |problem| Open(Migrate(problem))
+    let mut staged = store.finish_export_declaration(source, take declaration) ?=> |problem| Open(
+        Migrate(problem))
     if let Error(take problem) = store.validate_preparation(source, staged) {
         return Error(Open(Store(take problem)))
     }
-    let (take description, take record) = prepare_activation(registered, p.n_place, prepare_open_result(store.describe_declarations(p.clock, p.schema))?) ?=> |problem| Open(Place(problem))
-    let ReleaseRecord(release: take release, digest: take image, binding: take binding, ..) = take record
-    let target = store.PreparedTarget(describe: take description, release: take release, digest: take image, resident_limit: p.options.resident_limit, pack_bytes: p.options.pack_bytes, checkpoint_bytes: p.options.checkpoint_bytes, journal_limit: p.options.journal_limit, limits: p.options.limits)
+    let (take description, take record) = prepare_activation(registered, p.n_place,
+        prepare_open_result(store.describe_declarations(p.clock, p.schema))?) ?=> |problem| Open(
+        Place(problem))
+    let ReleaseRecord(release: take release, digest: take image, binding: take binding, ..) =
+        take record
+    let target = store.PreparedTarget(describe: take description, release: take release,
+        digest: take image, resident_limit: p.options.resident_limit,
+        pack_bytes: p.options.pack_bytes, checkpoint_bytes: p.options.checkpoint_bytes,
+        journal_limit: p.options.journal_limit, limits: p.options.limits)
     let snapshot = store.staged_snapshot(source, staged)
     let tables = prepare_open_result(declared_triggers(registered, handles, snapshot))?
     let old = prepare_old_entries(source)?
-    let report = prepare_trigger_scan(source, snapshot, tables, registered, p.triggers, old, binding, p.fates, mut staged)?
+    let report = prepare_trigger_scan(source, snapshot, tables, registered, p.triggers, old,
+        binding, p.fates, mut staged)?
     let unsettled = trigger_report_unsettled(report)
     let codec: std.codec.Codec[TriggerReport] = std.codec.of()
     let mut raw: Bytes = list.new()
@@ -212,7 +235,8 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H], 
 
 // OLD's registered entries, from the activation the export carries.
 fn prepare_old_entries(source: store.Preparation) -> Result[List[Exported], PrepareError] waits {
-    let raw = match store.export_system_get(source, "hirsel.runner.activation", std.codec.key_u8(), std.codec.of_bytes(), 0u8) {
+    let raw = match store.export_system_get(source, "hirsel.runner.activation", std.codec.key_u8(),
+        std.codec.of_bytes(), 0u8) {
         Ok(take row) => take row,
         Error(Missing(_)) => None,
         Error(take problem) => return Error(Open(Store(take problem))),
@@ -221,7 +245,8 @@ fn prepare_old_entries(source: store.Preparation) -> Result[List[Exported], Prep
         return Ok(list.new())
     }
     let codec: std.codec.Codec[Describe] = std.codec.of()
-    let Describe(exported: take prior_entries, ..) = std.codec.decode(codec, prior_description) ?=> |problem| Open(Store(Decode(problem)))
+    let Describe(exported: take prior_entries, ..) = std.codec.decode(codec,
+        prior_description) ?=> |problem| Open(Store(Decode(problem)))
     Ok(take prior_entries)
 }
 
@@ -233,7 +258,10 @@ fn trigger_scan_limit() -> PrepareError {
 // with the install's own `fate.settle_read`, so prepare and install agree on
 // what is settled and what is unmatched. A store with no trigger tables has no
 // rows and no unmatched path.
-fn prepare_trigger_scan[G: send, H: shareable + inert + send](source: store.Preparation, snapshot: store.Snapshot, tables: Option[triggers.Tables], reg: Registry[G, H], choices: triggers.Entries, old: List[Exported], digest: Bytes, f: fate.Fates, mut staged: store.StagedMigration) -> Result[TriggerReport, PrepareError] waits {
+fn prepare_trigger_scan[G: send, H: shareable + inert + send](source: store.Preparation,
+    snapshot: store.Snapshot, tables: Option[triggers.Tables], reg: Registry[G, H],
+    choices: triggers.Entries, old: List[Exported], digest: Bytes, f: fate.Fates,
+    mut staged: store.StagedMigration) -> Result[TriggerReport, PrepareError] waits {
     let Some(table) = view tables else {
         return Ok(TriggerReport(rows: list.new(), unmatched: list.new()))
     }
@@ -247,7 +275,8 @@ fn prepare_trigger_scan[G: send, H: shareable + inert + send](source: store.Prep
     for entry in old {
         list.push(mut registered, triggers.identity_path(entry.described.identity))
     }
-    let unmatched = match prepare_open_result(fate.settle_read(read_handle, snapshot, mut staged, table, digest, registered, f))? {
+    let unmatched = match prepare_open_result(fate.settle_read(read_handle, snapshot, mut staged,
+        table, digest, registered, f))? {
         Some(take report) => {
             let fate.HeldReport(unmatched: take unmatched, ..) = take report
             take unmatched
@@ -257,10 +286,14 @@ fn prepare_trigger_scan[G: send, H: shareable + inert + send](source: store.Prep
     Ok(TriggerReport(rows: take rows, unmatched: take unmatched))
 }
 
-fn collect_trigger_scan[G: send, H: shareable + inert + send](read_handle: store.Reader, take cursor: triggers.PendingRows, reg: Registry[G, H], choices: triggers.Entries, old: List[Exported], digest: Bytes, f: fate.Fates) -> Result[List[TriggerScanRow], PrepareError] waits {
+fn collect_trigger_scan[G: send, H: shareable + inert + send](read_handle: store.Reader,
+    take cursor: triggers.PendingRows, reg: Registry[G, H], choices: triggers.Entries, old: List[
+    Exported], digest: Bytes, f: fate.Fates) -> Result[List[TriggerScanRow], PrepareError] waits {
     let mut remaining = take cursor
-    let mut grouped: Map[(TriggerScanClass, Kind, Bytes, Bytes, Option[fate.HeldBy]), (u64, u64)] = map.new()
-    while let Some(take pending) = prepare_open_result(triggers.next_scanned(read_handle, mut remaining))? {
+    let mut grouped: Map[(TriggerScanClass, Kind, Bytes, Bytes, Option[fate.HeldBy]), (u64, u64)] =
+        map.new()
+    while let Some(take pending) = prepare_open_result(triggers.next_scanned(read_handle,
+        mut remaining))? {
         let class = prepare_open_result(trigger_scan_class(reg, choices, old, pending, digest))?
         let due = triggers.due_time(pending)
         let path: Bytes = clone(triggers.entry_path(pending))
@@ -287,12 +320,15 @@ fn collect_trigger_scan[G: send, H: shareable + inert + send](read_handle: store
         } else {
             None
         }
-        list.push(mut rows, TriggerScanRow(class: class, kind: kind, path: take path, schema: take schema, hold: hold, fate: chosen, count: count, earliest_due: earliest))
+        list.push(mut rows, TriggerScanRow(class: class, kind: kind, path: take path,
+            schema: take schema, hold: hold, fate: chosen, count: count, earliest_due: earliest))
     }
     Ok(take rows)
 }
 
-fn trigger_scan_class[G: send, H: shareable + inert + send](reg: Registry[G, H], choices: triggers.Entries, old: List[Exported], pending: triggers.Pending, digest: Bytes) -> Result[TriggerScanClass, store.Error] {
+fn trigger_scan_class[G: send, H: shareable + inert + send](reg: Registry[G, H],
+    choices: triggers.Entries, old: List[Exported], pending: triggers.Pending, digest: Bytes) ->
+    Result[TriggerScanClass, store.Error] {
     if triggers.cancelling(pending) {
         return Ok(Cancelling)
     }

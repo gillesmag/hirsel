@@ -31,10 +31,12 @@ fn check_decode(f: Foreign[opus.Opus], bits: Bytes, expected: Bytes, channels: u
     let mut written = 0u64
     while at < list.len(bits) {
         let end = packet_end(bits, at)
-        let frames = result.unwrap(opus.decode(mut decoder, list.slice(bits, at + 8, end), 5760, false, mut pcm))
+        let frames = result.unwrap(opus.decode(mut decoder, list.slice(bits, at + 8, end), 5760,
+            false, mut pcm))
         let frame_count: u64 = int.widen(frames)
         let size = frame_count * stride
-        if written + size > list.len(expected) || list.slice(pcm, 0, size) != list.slice(expected, written, written + size) {
+        if written + size > list.len(expected) || list.slice(pcm, 0, size) != list.slice(expected,
+            written, written + size) {
             fail("vector PCM differs from opus_demo")
         }
         written += size
@@ -45,7 +47,8 @@ fn check_decode(f: Foreign[opus.Opus], bits: Bytes, expected: Bytes, channels: u
     }
 }
 
-fn check_round_trip(f: Foreign[opus.Opus], input: Bytes, packets: Bytes, expected: Bytes, channels: u32) {
+fn check_round_trip(f: Foreign[opus.Opus], input: Bytes, packets: Bytes, expected: Bytes,
+    channels: u32) {
     let mut encoder = result.unwrap(opus.encoder(f, 48000, channels, Voip))
     result.unwrap(opus.set_bitrate(mut encoder, 48000))
     result.unwrap(opus.set_complexity(mut encoder, 8))
@@ -61,12 +64,16 @@ fn check_round_trip(f: Foreign[opus.Opus], input: Bytes, packets: Bytes, expecte
     for offset in 0u64 .. list.len(input) / width {
         let start = offset * width
         let end = packet_end(packets, at)
-        let written = result.unwrap(opus.encode(mut encoder, list.slice(input, start, start + width), mut packet))
-        if at + 8 + int.widen(written) != end || list.slice(packet, 0, int.widen(written)) != list.slice(packets, at + 8, end) {
+        let written = result.unwrap(opus.encode(mut encoder, list.slice(input, start, start +
+            width), mut packet))
+        if at + 8 + int.widen(written) != end || list.slice(packet, 0, int.widen(written)) !=
+            list.slice(packets, at + 8, end) {
             fail("encoded packet differs from opus_demo")
         }
-        let frames = result.unwrap(opus.decode(mut decoder, list.slice(packet, 0, int.widen(written)), 960, false, mut pcm))
-        if frames != 960 || list.slice(pcm, 0, width) != list.slice(expected, start, start + width) {
+        let frames = result.unwrap(opus.decode(mut decoder, list.slice(packet, 0, int.widen(
+            written)), 960, false, mut pcm))
+        if frames != 960 || list.slice(pcm, 0, width) != list.slice(expected, start, start +
+            width) {
             fail("round-trip PCM differs from opus_demo")
         }
         at = end
@@ -74,11 +81,14 @@ fn check_round_trip(f: Foreign[opus.Opus], input: Bytes, packets: Bytes, expecte
     // opus_demo -e emits one zero-padded drain packet after a whole number of frames.
     let silence = buffer(width)
     let written = result.unwrap(opus.encode(mut encoder, silence, mut packet))
-    if at + 8 + int.widen(written) != list.len(packets) || list.slice(packet, 0, int.widen(written)) != list.slice(packets, at + 8, list.len(packets)) {
+    if at + 8 + int.widen(written) != list.len(packets) || list.slice(packet, 0, int.widen(
+        written)) != list.slice(packets, at + 8, list.len(packets)) {
         fail("drain packet differs from opus_demo")
     }
-    let frames = result.unwrap(opus.decode(mut decoder, list.slice(packet, 0, int.widen(written)), 960, false, mut pcm))
-    if frames != 960 || list.slice(pcm, 0, width) != list.slice(expected, list.len(input), list.len(expected)) {
+    let frames = result.unwrap(opus.decode(mut decoder, list.slice(packet, 0, int.widen(written)),
+        960, false, mut pcm))
+    if frames != 960 || list.slice(pcm, 0, width) != list.slice(expected, list.len(input), list.len(
+        expected)) {
         fail("round-trip drain PCM differs from opus_demo")
     }
 }
@@ -105,7 +115,8 @@ fn check_buffer_bounds(f: Foreign[opus.Opus]) {
         fail("wrong error for short PCM buffer")
     }
     let frames = result.unwrap(opus.decode(mut decoder, payload, 960, false, mut pcm))
-    let concealed = result.unwrap(opus.decode(mut decoder, list.slice(packet, 0, 0), 960, false, mut pcm))
+    let concealed = result.unwrap(opus.decode(mut decoder, list.slice(packet, 0, 0), 960, false,
+        mut pcm))
     if frames != 960 || concealed != 960 {
         fail("wrong number of mono samples")
     }
@@ -128,7 +139,8 @@ fn rfc_vectors(f: Foreign[opus.Opus], d: Dir, out: Stdout) -> Result[(), ()] wai
             result.unwrap(stdout.write(out, stem))
             result.unwrap(stdout.write(out, "\n"))
             check_decode(f, load(d, stem, ".bit"), load(d, stem, ".demo"), channels)
-            check_round_trip(f, load(d, stem, ".input"), load(d, stem, ".encoded"), load(d, stem, ".roundtrip"), channels)
+            check_round_trip(f, load(d, stem, ".input"), load(d, stem, ".encoded"), load(d, stem,
+                ".roundtrip"), channels)
         }
     }
     Ok(())

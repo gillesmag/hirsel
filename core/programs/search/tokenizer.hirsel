@@ -22,7 +22,8 @@ pub fn tokenize(t: Tokenizer, text: String) -> List[String] {
     take kept
 }
 
-type WordClass: key = Other | Letter | Hebrew | Number | Katakana | Connector | MidLetter | MidNumber | MidBoth | Quote | HebrewQuote | Extend | Ignore | Single
+type WordClass: key = Other | Letter | Hebrew | Number | Katakana | Connector | MidLetter
+    | MidNumber | MidBoth | Quote | HebrewQuote | Extend | Ignore | Single
 
 fn letter(c: WordClass) -> bool {
     c == Letter || c == Hebrew
@@ -33,11 +34,15 @@ fn regular(c: WordClass) -> bool {
 }
 
 fn adjacent(left: WordClass, right: WordClass) -> bool {
-    (left == Connector && (right == Connector || regular(right))) || (regular(left) && right == Connector) || ((letter(left) || left == Number) && (letter(right) || right == Number)) || (left == Katakana && right == Katakana)
+    (left == Connector && (right == Connector || regular(right))) || (regular(left) && right ==
+        Connector) || ((letter(left) || left == Number) && (letter(right) || right == Number)) ||
+        (left == Katakana && right == Katakana)
 }
 
 fn bridge(left: WordClass, mid: WordClass, right: WordClass) -> bool {
-    (letter(left) && letter(right) && (mid == MidLetter || mid == MidBoth || mid == Quote)) || (left == Number && right == Number && (mid == MidNumber || mid == MidBoth || mid == Quote)) || (left == Hebrew && mid == HebrewQuote && right == Hebrew)
+    (letter(left) && letter(right) && (mid == MidLetter || mid == MidBoth || mid == Quote)) ||
+        (left == Number && right == Number && (mid == MidNumber || mid == MidBoth || mid ==
+        Quote)) || (left == Hebrew && mid == HebrewQuote && right == Hebrew)
 }
 
 fn next_base(text: String, at: u64) -> WordClass {
@@ -73,7 +78,8 @@ fn words(text: String) -> List[String] {
         }
         let linked = joined || adjacent(prior, kind)
         joined = false
-        if kind == MidLetter || kind == MidNumber || kind == MidBoth || kind == Quote || kind == HebrewQuote {
+        if kind == MidLetter || kind == MidNumber || kind == MidBoth || kind == Quote || kind ==
+            HebrewQuote {
             joined = bridge(prior, kind, next_base(text, next))
             if joined {
                 push_folded(mut word, scalar)

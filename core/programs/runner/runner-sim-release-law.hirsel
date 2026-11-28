@@ -18,14 +18,17 @@ fn run_sim_release_clock(take input: SimReleaseClock) waits {
     }
 }
 
-fn sim_release_client(endpoint: std.sim.s3.Endpoint, c: Clock, tasks: Tasks, rnd: Random) -> std.object.Client waits {
+fn sim_release_client(endpoint: std.sim.s3.Endpoint, c: Clock, tasks: Tasks, rnd: Random) ->
+    std.object.Client waits {
     let raw = string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"))
     let key = result.unwrap(secret.seal(take raw, "kdf"))
     let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take key, "")
-    let bucket = std.object.Bucket(endpoint: "http://s3.test:8080", aws_region: "us-east-1", bucket: "bucket", prefix: "", style: Virtual)
+    let bucket = std.object.Bucket(endpoint: "http://s3.test:8080", aws_region: "us-east-1",
+        bucket: "bucket", prefix: "", style: Virtual)
     let lane = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let due = clock.deadline_after_ms(host.mono_ns(c), 30000)
-    result.unwrap(std.object.start_simulated(endpoint, tasks, take bucket, take credentials, c, rnd, lane, due))
+    result.unwrap(std.object.start_simulated(endpoint, tasks, take bucket, take credentials, c, rnd,
+        lane, due))
 }
 
 fn sim_release_options() -> store.Options {
@@ -54,14 +57,21 @@ fn sim_release_bytes[T](codec: std.codec.Codec[T], value: T) -> Bytes {
     take out
 }
 
-fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, rnd: Random, mut world: store.LevelWorld, seed: u64) -> Result[(), store.Error] waits {
+fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, rnd: Random,
+    mut world: store.LevelWorld, seed: u64) -> Result[(), store.Error] waits {
     let mut history = std.sim.history.new(seed)
     let client = sim_release_client(endpoint, time, tasks, rnd)
     let (take requests, take workers) = std.object.split(take client)
-    let backing = SimBacking(requests: take requests, declaration: sim_release_levels(), sync: store.level_sync(mut world)?, op_ms: 30000, claim_auth: Some(budget_adopt_auth()))
-    let mut config = budget_config(Sim(take backing), time, rnd, tasks, std.sim.s3.endpoint_network(endpoint))
-    config.sizes = store.Overrides(resident_limit: Some(1048576), journal_limit: None, checkpoint_bytes: Some(65536), pack_bytes: Some(65536), group_bytes: Some(65536), group_commits: Some(1), lock_wait_ms: None, cache_bytes: None, writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None, limits: None)
-    let (take sized, _, _, capture, _) = result.unwrap(place_store(placing_of(config), config, None, true))
+    let backing = SimBacking(requests: take requests, declaration: sim_release_levels(),
+        sync: store.level_sync(mut world)?, op_ms: 30000, claim_auth: Some(budget_adopt_auth()))
+    let mut config = budget_config(Sim(take backing), time, rnd, tasks, std.sim.s3.endpoint_network(
+        endpoint))
+    config.sizes = store.Overrides(resident_limit: Some(1048576), journal_limit: None,
+        checkpoint_bytes: Some(65536), pack_bytes: Some(65536), group_bytes: Some(65536),
+        group_commits: Some(1), lock_wait_ms: None, cache_bytes: None, writer_pin_bytes: None,
+        dirty_bytes: None, pager_task_bytes: None, readers: None, limits: None)
+    let (take sized, _, _, capture, _) = result.unwrap(place_store(placing_of(config), config, None,
+        true))
     if let None = capture {
         fail("L56: the sim backing was sized as a directory")
     }
@@ -86,8 +96,10 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
     }
     let mut queries = result.unwrap(placed(code.describe(subs_place), 1048576u64))
     result.unwrap(bind_query_slots(mut queries, handles))
-    let mut b = Board(r: take queries, h: arc.new(clone(handles)), read_handle: store.reader(db, 0)?, reads: publisher_reads(), base: RowsAt(take base), newest: None, subs: subscriptions())
-    let Mailbox(to: take out, from: take inbox, rounds: take reserved) = result.unwrap(mailbox(8u64))
+    let mut b = Board(r: take queries, h: arc.new(clone(handles)), read_handle: store.reader(db,
+        0)?, reads: publisher_reads(), base: RowsAt(take base), newest: None, subs: subscriptions())
+    let Mailbox(to: take out, from: take inbox, rounds: take reserved) = result.unwrap(mailbox(
+        8u64))
     let mut rounds = take reserved
     let mut joined: List[Joiner] = list.new()
     let owner = failed_read_owner(mut joined, mut rounds, 1)
@@ -105,14 +117,21 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
     let Some(initial_value) = view initial_group.rows[0u64].value else {
         fail("L56: missing initial row value")
     }
-    std.sim.history.check(std.sim.history.read(mut history, initial_req, initial.version, initial_value))
+    std.sim.history.check(std.sim.history.read(mut history, initial_req, initial.version,
+        initial_value))
     let operation = code.describe(sim_release_tx)
     let codec: std.codec.Codec[Result[u64, u64]] = std.codec.of()
-    let (take key, _) = result.unwrap(described(code.identity(operation), code.revision(operation), Transact, std.codec.of_u64(), codec))
+    let (take key, _) = result.unwrap(described(code.identity(operation), code.revision(operation),
+        Transact, std.codec.of_u64(), codec))
     let mut operations: Registry[(), Qh] = registry()
     result.unwrap(transact(mut operations, operation, 65536, DEFAULT_STEPS))
-    let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(), r: take operations, replay_identity: list.new(), h: arc.new(take handles), out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(), recovery: None, upkeep: upkeep())
-    let request = head_request(law_caller(1), store.StreamId(t: store.keyed_time(hd.db), n: 1u64), 0, take key, word(7), channel.sender(owner.to))
+    let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
+        r: take operations, replay_identity: list.new(), h: arc.new(take handles), out: take out,
+        busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(),
+        wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(),
+        recovery: None, upkeep: upkeep())
+    let request = head_request(law_caller(1), store.StreamId(t: store.keyed_time(hd.db), n: 1u64),
+        0, take key, word(7), channel.sender(owner.to))
     head_arrival(mut hd, take request, false, false)?
     let receipt = option.unwrap(hd.last)
     close_group(mut hd)
@@ -142,7 +161,8 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
         fail("L56: the marker GET did not complete")
     }
     release_held(mut hd, true)?
-    let Ok(PubIn(e: Released(Release(version: Some(7), snapshot: Some(take image), answers: take answers)))) = channel.try_receive(inbox) else {
+    let Ok(PubIn(e: Released(Release(version: Some(7), snapshot: Some(take image),
+        answers: take answers)))) = channel.try_receive(inbox) else {
         fail("L56: the head did not release after the strongest barrier")
     }
     let published = store.position(mut hd.db, receipt)?
@@ -155,22 +175,26 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
     let mut waiting: List[Replies] = list.new()
     keep_answers(mut waiting, take answers)
     settle(mut b.subs, mut joined, mut waiting, take owes, 7)
-    let Ok(WireEvent(e: FromRunner(Notice(e: Updated(got))))) = channel.try_receive(owner.from) else {
+    let Ok(WireEvent(e: FromRunner(Notice(e: Updated(got))))) = channel.try_receive(
+        owner.from) else {
         fail("L56: the client did not receive the released update")
     }
     let Some(content) = view got.content else {
         fail("L56: the release did not carry a subscription batch")
     }
-    if got.version != 7 || list.len(owe_content_view(content).groups) != 1 || list.len(got.outcomes) != 1 || got.outcomes[0].p != 0 {
+    if got.version != 7 || list.len(owe_content_view(content).groups) != 1 || list.len(
+        got.outcomes) != 1 || got.outcomes[0].p != 0 {
         fail("L56: the received batch or reply did not identify the release")
     }
     let committed = sim_release_bytes(codec, Ok(7u64))
-    std.sim.history.check(std.sim.history.committed(mut history, b"L56/stream-1/0", published.version, take committed))
+    std.sim.history.check(std.sim.history.committed(mut history, b"L56/stream-1/0",
+        published.version, take committed))
     let replied: Option[Bytes] = match unpack_outcome(clone(got.outcomes[0].outcome)) {
         Returned(data) => Some(clone(data)),
         _ => None,
     }
-    std.sim.history.check(std.sim.history.reply(mut history, 1, b"L56/stream-1/0", got.version, replied))
+    std.sim.history.check(std.sim.history.reply(mut history, 1, b"L56/stream-1/0", got.version,
+        replied))
     std.sim.history.model(mut history, 7, sim_release_bytes(std.codec.of_u64(), 7u64))
     let update_req = std.sim.history.request(history, 1, Live)
     let changed = option.unwrap(group_payload(content))
@@ -186,19 +210,23 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
     let _ = take hd
     let _ = take workers
     let next_client = sim_release_client(endpoint, time, tasks, rnd)
-    let authority = store.sim_authority(take next_client, sim_release_levels(), store.level_sync(mut world)?, 30000)
+    let authority = store.sim_authority(take next_client, sim_release_levels(), store.level_sync(
+        mut world)?, 30000)
     let mut reopened_options = sim_release_options()
     reopened_options.create = false
     reopened_options.claim_auth = Some(budget_adopt_auth())
-    let mut reopened = store.open_authority(tasks, take authority, time, rnd, reopened_options) ?=> |store.Refusal(error: take problem, ..)| take problem
+    let mut reopened = store.open_authority(tasks, take authority, time, rnd,
+        reopened_options) ?=> |store.Refusal(error: take problem, ..)| take problem
     let saved = store.snapshot(reopened)
     let rows = store.table(mut reopened, "data", std.codec.key_u64(), std.codec.of_u64())?
     std.sim.history.check(std.sim.history.recovered(history, store.version(saved)))
     let reopened_req = std.sim.history.request(history, 1, Fresh)
     let fresh = store.fresh_snapshot(mut reopened, due)?
     let stored_value = option.unwrap(store.get(store.reader(reopened, 0)?, fresh, rows, 1)?)
-    std.sim.history.check(std.sim.history.read(mut history, reopened_req, store.version(fresh), sim_release_bytes(std.codec.of_u64(), stored_value)))
-    let written = store.run(mut reopened, None, (), fn(mut tx, unused_env) -> Result[(), store.Error] {
+    std.sim.history.check(std.sim.history.read(mut history, reopened_req, store.version(fresh),
+        sim_release_bytes(std.codec.of_u64(), stored_value)))
+    let written = store.run(mut reopened, None, (), fn(mut tx, unused_env) -> Result[(),
+        store.Error] {
         let _ = store.info(mut tx)
         Ok(())
     })?
@@ -213,7 +241,8 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
 }
 
 @test
-fn test_sim_release_uses_strongest(real: Clock, rnd: Random, tasks: Tasks, seed_grant: Env) -> Result[(), store.Error] waits {
+fn test_sim_release_uses_strongest(real: Clock, rnd: Random, tasks: Tasks, seed_grant: Env) ->
+    Result[(), store.Error] waits {
     let seed = match std.sim.world.test_seed(seed_grant) {
         Some(value) => value,
         None => 56u64
@@ -223,17 +252,24 @@ fn test_sim_release_uses_strongest(real: Clock, rnd: Random, tasks: Tasks, seed_
     let mut peers: List[Ip] = list.with_capacity(1)
     list.push(mut peers, address.ip)
     std.sim.net.resolve_as(mut network, "bucket.s3.test", take peers)
-    let key_bytes: Inline[u8, 32] =[219, 184, 147, 172, 192, 16, 150, 73, 24, 241, 253, 67, 58, 221, 135, 199, 14, 139, 13, 182, 190, 48, 193, 251, 234, 254, 250, 94, 198, 186, 131, 120]
+    let key_bytes: Inline[u8, 32] =[219, 184, 147, 172, 192, 16, 150, 73, 24, 241, 253, 67, 58, 221,
+        135, 199, 14, 139, 13, 182, 190, 48, 193, 251, 234, 254, 250, 94, 198, 186, 131, 120]
     let mut signing: Bytes = list.with_capacity(32)
     let _ = bytebuf.append_inline(mut signing, key_bytes, 0, 32)
     let verify = result.unwrap(secret.seal(take signing, "verify"))
     let mut head_holds: List[std.sim.s3.Hold] = list.with_capacity(1)
-    list.push(mut head_holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 9, count: 1, until: Requested("GET", "mark-1", 1), then: Apply))
-    let config = std.sim.s3.Config(address, cut: None, network: take network, after_resolve: None, credential: "AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request", signing_key: take verify, faults: list.new(), holds: take head_holds, exists_status: 412, fragment_bytes: 4096, max_body: 1048576)
+    list.push(mut head_holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 9, count: 1,
+        until: Requested("GET", "mark-1", 1), then: Apply))
+    let config = std.sim.s3.Config(address, cut: None, network: take network, after_resolve: None,
+        credential: "AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request",
+        signing_key: take verify, faults: list.new(), holds: take head_holds, exists_status: 412,
+        fragment_bytes: 4096, max_body: 1048576)
     let (take virtual, time) = std.sim.world.new(seed, 0, 1369353600000)
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1)
-    let driver = task.spawn(tasks, bytes 65536, SimReleaseClock(world: take virtual, stop: take stopping, real), run_sim_release_clock)
-    let (endpoint, take sim) = std.sim.s3.start_service(tasks, take config, std.sim.world.plan(seed), time, 1048576, 33554432)
+    let driver = task.spawn(tasks, bytes 65536, SimReleaseClock(world: take virtual,
+        stop: take stopping, real), run_sim_release_clock)
+    let (endpoint, take sim) = std.sim.s3.start_service(tasks, take config, std.sim.world.plan(
+        seed), time, 1048576, 33554432)
     let mut world = store.level_world(tasks, time, list.new(), 1048576)?
     sim_release_round(endpoint, time, tasks, rnd, mut world, seed)?
     let events = store.level_log(take world)?

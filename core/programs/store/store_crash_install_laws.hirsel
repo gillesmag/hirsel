@@ -22,7 +22,8 @@ fn install_old(db: Db) -> Result[StagedMigration, Error] {
 
 fn install_next(mut phase: Migration) -> Result[(), Error] {
     crash_migration(mut phase)?
-    migrate_table(mut phase, "other", std.codec.key_u64(), std.codec.of_u64(), "other", std.codec.key_u64(), std.codec.of_u64(), crash_thousand)
+    migrate_table(mut phase, "other", std.codec.key_u64(), std.codec.of_u64(), "other",
+        std.codec.key_u64(), std.codec.of_u64(), crash_thousand)
 }
 
 // The next install from an export: install_next's rewrites, crash_schema, and
@@ -53,7 +54,8 @@ fn declare_after(mut db: Db, mode: Mode) -> Result[Table[u64, u64], Error] waits
 }
 
 @test
-fn test_crash_install_expired_cutover(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), DeployError] waits {
+fn test_crash_install_expired_cutover(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    DeployError] waits {
     let directory = disk_test_directory(d)
     deploy_result(crash_install_init(directory, c, r, tasks))?
     let mut db = deploy_result(open(tasks, directory, c, r, disk_crash_options("install")))?
@@ -62,7 +64,8 @@ fn test_crash_install_expired_cutover(d: Dir, c: Clock, r: Random, tasks: Tasks)
     let digest = crash_import(mut db, scratch, c, tasks, attempt, 66, 16781392)?
     let request = Cutover(attempt: take attempt, digest: digest, deadline: 0)
     let description = install_fixture_bytes(32, 65)
-    match perform_cutover(mut db, request, 1, description, std.codec.of_bytes(), install_target_value, scoped fn() -> bool {
+    match perform_cutover(mut db, request, 1, description, std.codec.of_bytes(),
+        install_target_value, scoped fn() -> bool {
         true
     }) {
         Error(Expired) => (),
@@ -83,7 +86,8 @@ fn test_crash_install_expired_cutover(d: Dir, c: Clock, r: Random, tasks: Tasks)
 // installed_schema, keeping rows' by_v handle.
 fn l97_schema(mut d: Declare) -> Result[Index[u64, u64, u64, ()], Error] {
     let mut rows = declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let by_v = index(mut d, mut rows, "by_v", Many, code.describe(crash_value), std.codec.key_u64())?
+    let by_v = index(mut d, mut rows, "by_v", Many, code.describe(crash_value),
+        std.codec.key_u64())?
     let _ = finish(mut d, take rows)?
     let added = declare_table(mut d, "added", std.codec.key_u64(), std.codec.of_u64())?
     let _ = finish(mut d, take added)?
@@ -94,7 +98,8 @@ fn l97_schema(mut d: Declare) -> Result[Index[u64, u64, u64, ()], Error] {
 }
 
 fn l97_residency(db: Db, id: u32) -> Result[std.page_descriptor.Residency, DeployError] {
-    let Some(mode) = pages.collection_by_key(pages.holder_heads(db.holders)[0u64].roots.collections, deploy_result(failure_result_from_rep(catalog.prefix(id)))?) else {
+    let Some(mode) = pages.collection_by_key(pages.holder_heads(db.holders)[0u64].roots.collections,
+        deploy_result(failure_result_from_rep(catalog.prefix(id)))?) else {
         fail("L97: a collection is missing from main's map")
     }
     Ok(mode.residency)
@@ -108,7 +113,8 @@ fn l97_residency(db: Db, id: u32) -> Result[std.page_descriptor.Residency, Deplo
 // equal an extraction of the model rows k -> k + 1001, after a reopen.
 // Red on main: Tiered(Migrate) at the child's declaration.
 @test
-fn test_l97_tiered_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), DeployError] waits {
+fn test_l97_tiered_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    DeployError] waits {
     let options = deploy_result(f4_tiered_options())?
     deploy_result(crash_install_init_with(d, c, r, tasks, options))?
     let mut db = deploy_result(open(tasks, d, c, r, options))?
@@ -125,7 +131,8 @@ fn test_l97_tiered_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     let by_v = deploy_result(l97_schema(mut decl))?
     let _ = deploy_result(seal(mut again, take decl))?
     let rows = deploy_result(system_table(again, "rows", std.codec.key_u64(), std.codec.of_u64()))?
-    let other = deploy_result(system_table(again, "other", std.codec.key_u64(), std.codec.of_u64()))?
+    let other = deploy_result(system_table(again, "other", std.codec.key_u64(),
+        std.codec.of_u64()))?
     if let ResidentTiered = l97_residency(again, rows.id)? {} else {
         fail("L97: the migrate target of a Tiered source is not Tiered")
     }
@@ -135,7 +142,9 @@ fn test_l97_tiered_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     if let ResidentTiered = l97_residency(again, other.id)? {
         fail("L97: the migrate target of a Memory source is not Memory")
     }
-    let Committed(Done(value: ok, ..)) = deploy_result(run(mut again, Some(100000000u64), copy_env((rows, by_v)), fn(mut tx: Tx, env: (Table[u64, u64], Index[u64, u64, u64, ()])) -> Result[bool, Error] {
+    let Committed(Done(value: ok, ..)) = deploy_result(run(mut again, Some(100000000u64), copy_env((
+        rows, by_v)), fn(mut tx: Tx, env: (Table[u64, u64], Index[u64, u64, u64, ()])) -> Result[
+        bool, Error] {
         let mut found = lookup(tx, env.1, Unbounded, Unbounded)?
         let mut k = 0u64
         while let Some((key, value)) = next_indexed(mut found)? {

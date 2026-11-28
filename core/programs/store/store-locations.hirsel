@@ -27,7 +27,8 @@ pub fn new_page_locations() -> PageLocations {
 }
 
 pub fn share_page_locations(known: PageLocations) -> PageLocations {
-    PageLocations(frames: disk_index_share(known.frames), packs: disk_index_share(known.packs), members: disk_index_share(known.members), images: known.images)
+    PageLocations(frames: disk_index_share(known.frames), packs: disk_index_share(known.packs),
+        members: disk_index_share(known.members), images: known.images)
 }
 
 fn frame_charge(location: FrameLocation) -> u64 {
@@ -54,7 +55,8 @@ pub fn location_storage_charge(known: PageLocations) -> u64 {
     let records = std.omap.storage_charge(known.frames.values, 8, 87)
     let packs = std.omap.storage_charge(known.packs.values, 8, 29)
     let members = std.omap.storage_charge(known.members.values, 16, 0)
-    int.saturating_add(int.saturating_add(records, packs), int.saturating_add(members, known.frames.payload))
+    int.saturating_add(int.saturating_add(records, packs), int.saturating_add(members,
+        known.frames.payload))
 }
 
 pub fn frame_edge_charge(record: FrameLocation) -> u64 {
@@ -103,12 +105,16 @@ pub fn published_page_roots(known: PageLocations, roots: pages.PageRoots) -> pag
     for tree in roots.keyed {
         list.push(mut keyed, published_page_pointer(known, tree))
     }
-    pages.LocatedRoots(collections: published_page_pointer(known, roots.collections), streams: published_page_pointer(known, roots.streams), catalog: published_page_pointer(known, roots.catalog), keyed: take keyed)
+    pages.LocatedRoots(collections: published_page_pointer(known, roots.collections),
+        streams: published_page_pointer(known, roots.streams), catalog: published_page_pointer(
+        known, roots.catalog), keyed: take keyed)
 }
 
-pub fn add_page_source(mut known: PageLocations, stamp: u64, source: IncomingEdge) -> Result[(), types.Failure] {
+pub fn add_page_source(mut known: PageLocations, stamp: u64, source: IncomingEdge) -> Result[(),
+    types.Failure] {
     if stamp != 0 {
-        let changed = types.capacity(disk_index_update(mut known.frames, stamp, frame_edge_charge, fn(mut location: FrameLocation) {
+        let changed = types.capacity(disk_index_update(mut known.frames, stamp, frame_edge_charge,
+            fn(mut location: FrameLocation) {
             list.push(mut location.incoming, source)
         }))?
         if let None = changed {
@@ -118,12 +124,14 @@ pub fn add_page_source(mut known: PageLocations, stamp: u64, source: IncomingEdg
     Ok(())
 }
 
-pub fn add_location(mut known: PageLocations, ptr: std.page.PagePtr, class: u8, image: u16, take outgoing: List[u64]) -> Result[(), types.Failure] {
+pub fn add_location(mut known: PageLocations, ptr: std.page.PagePtr, class: u8, image: u16,
+    take outgoing: List[u64]) -> Result[(), types.Failure] {
     // Its children already have records. The caller walks in postorder.
     for child in outgoing {
         add_page_source(mut known, child, PageSource(ptr.stamp))?
     }
-    let item = FrameLocation(place: ptr, class: class, image: image, outgoing: take outgoing, incoming: list.new())
+    let item = FrameLocation(place: ptr, class: class, image: image, outgoing: take outgoing,
+        incoming: list.new())
     let charge = frame_charge(item)
     types.capacity(disk_index_put(mut known.frames, ptr.stamp, take item, frame_edge_charge))?
     if ptr.pack != 0 {
@@ -133,19 +141,22 @@ pub fn add_location(mut known: PageLocations, ptr: std.page.PagePtr, class: u8, 
     Ok(())
 }
 
-fn add_location_holder(mut known: PageLocations, kind: u8, holder: u64, roots: pages.LocatedRoots) -> Result[(), types.Failure] {
+fn add_location_holder(mut known: PageLocations, kind: u8, holder: u64,
+    roots: pages.LocatedRoots) -> Result[(), types.Failure] {
     add_page_source(mut known, roots.collections.stamp, HolderSource(kind, holder, 0))?
     add_page_source(mut known, roots.streams.stamp, HolderSource(kind, holder, 1))?
     add_page_source(mut known, roots.catalog.stamp, HolderSource(kind, holder, 2))?
     for slot in 0u64 .. list.len(roots.keyed) {
-        add_page_source(mut known, roots.keyed[slot].stamp, HolderSource(kind, holder, int.narrow(3 + slot)))?
+        add_page_source(mut known, roots.keyed[slot].stamp, HolderSource(kind, holder, int.narrow(
+            3 + slot)))?
     }
     Ok(())
 }
 
 // Rebuild the installed generation's metadata from the validated postorder.
 // List-only retirements have already been removed by open and are absent here.
-pub fn rebuild_page_locations(validated: ValidatedPageManifest) -> Result[PageLocations, types.Failure] {
+pub fn rebuild_page_locations(validated: ValidatedPageManifest) -> Result[PageLocations,
+    types.Failure] {
     let mut known = new_page_locations()
     for (seq, pack) in validated.inventory {
         let mut loaded: pages.PagePack = clone(pack)
@@ -161,7 +172,8 @@ pub fn rebuild_page_locations(validated: ValidatedPageManifest) -> Result[PageLo
         let Some(frame) = map.get(validated.graph.frames, stamp) else {
             fail("store: missing validated frame")
         }
-        let class = option.unwrap(types.capacity(disk_index_update(mut known.packs, ptr.pack, pack_edge_charge, fn(mut pack: pages.PagePack) -> u8 {
+        let class = option.unwrap(types.capacity(disk_index_update(mut known.packs, ptr.pack,
+            pack_edge_charge, fn(mut pack: pages.PagePack) -> u8 {
             let width: u64 = int.widen(ptr.len)
             if pack.class < 3 {
                 pack.live += width
@@ -196,11 +208,13 @@ pub fn rebuild_page_locations(validated: ValidatedPageManifest) -> Result[PageLo
 
 // The candidate can drop an incoming edge only after all of its additions.
 // If this was the last edge, remove the record, debit its pack and cascade.
-pub fn remove_page_source(mut known: PageLocations, stamp: u64, source: IncomingEdge) -> Result[(), types.Failure] {
+pub fn remove_page_source(mut known: PageLocations, stamp: u64, source: IncomingEdge) -> Result[(),
+    types.Failure] {
     if stamp == 0 {
         return Ok(())
     }
-    let dead = types.capacity(disk_index_update(mut known.frames, stamp, frame_edge_charge, fn(mut location: FrameLocation) -> bool {
+    let dead = types.capacity(disk_index_update(mut known.frames, stamp, frame_edge_charge, fn(
+        mut location: FrameLocation) -> bool {
         for slot in 0u64 .. list.len(location.incoming) {
             if location.incoming[slot] == source {
                 let _ = list.swap_remove(mut location.incoming, slot)
@@ -210,11 +224,14 @@ pub fn remove_page_source(mut known: PageLocations, stamp: u64, source: Incoming
         fail("store: missing incoming edge")
     }))?
     if let Some(true) = dead {
-        let location = option.unwrap(types.capacity(disk_index_remove(mut known.frames, stamp, frame_edge_charge))?)
+        let location = option.unwrap(types.capacity(disk_index_remove(mut known.frames, stamp,
+            frame_edge_charge))?)
         known.images -= frame_charge(location)
         if location.place.pack != 0 {
-            let _ = types.capacity(disk_index_remove(mut known.members, (location.place.pack, stamp), member_charge))?
-            let _ = types.capacity(disk_index_update(mut known.packs, location.place.pack, pack_edge_charge, fn(mut pack: pages.PagePack) {
+            let _ = types.capacity(disk_index_remove(mut known.members, (location.place.pack,
+                stamp), member_charge))?
+            let _ = types.capacity(disk_index_update(mut known.packs, location.place.pack,
+                pack_edge_charge, fn(mut pack: pages.PagePack) {
                 let width: u64 = int.widen(location.place.len)
                 pack.live -= width
             }))?
@@ -263,7 +280,8 @@ fn may_own_edges(page: Arc[std.page.Page]) -> bool {
     true
 }
 
-pub fn record_fresh_tree(mut known: PageLocations, root: Arc[std.page.Page], class: u8) -> Result[(), types.Failure] {
+pub fn record_fresh_tree(mut known: PageLocations, root: Arc[std.page.Page], class: u8) -> Result[
+    (), types.Failure] {
     let image = std.page.image_of(root)
     let stamp = std.page.stamp(image)
     if stamp == 0 || map_has_location(known, stamp) {
@@ -295,10 +313,13 @@ pub fn record_fresh_tree(mut known: PageLocations, root: Arc[std.page.Page], cla
                         None => false,
                     }
                     if direct {
-                        let _ = types.capacity(disk_index_update(mut known.packs, reference.pack, pack_edge_charge, fn(mut pack: pages.PagePack) {
+                        let _ = types.capacity(disk_index_update(mut known.packs, reference.pack,
+                            pack_edge_charge, fn(mut pack: pages.PagePack) {
                             pack.live += 8 + reference.len
                         }))?
-                        let located = std.page.PagePtr(pack: reference.pack, offset: reference.offset, len: place.len, checksum: reference.checksum, stamp: reference.stamp)
+                        let located = std.page.PagePtr(pack: reference.pack,
+                            offset: reference.offset, len: place.len, checksum: reference.checksum,
+                            stamp: reference.stamp)
                         add_location(mut known, located, 4, 0, list.new())?
                     } else {
                         add_location(mut known, place, 1, 0, list.new())?
@@ -317,7 +338,8 @@ pub type HeldPage: shareable + send {
     root: Arc[std.page.Page]
 }
 
-fn candidate_page_locations(installed: PageLocations, before: Map[IncomingEdge, u64], after: List[HeldPage]) -> Result[PageLocations, types.Failure] {
+fn candidate_page_locations(installed: PageLocations, before: Map[IncomingEdge, u64], after: List[
+    HeldPage]) -> Result[PageLocations, types.Failure] {
     let mut candidate = share_page_locations(installed)
     let mut stamps: Map[IncomingEdge, u64] = map.new()
     for held in after {
@@ -336,7 +358,8 @@ fn candidate_page_locations(installed: PageLocations, before: Map[IncomingEdge, 
     Ok(take candidate)
 }
 
-pub fn change_list_root(mut candidate: PageLocations, before: Arc[std.page.Page], after: Arc[std.page.Page], which: u8) -> Result[(), types.Failure] {
+pub fn change_list_root(mut candidate: PageLocations, before: Arc[std.page.Page], after: Arc[
+    std.page.Page], which: u8) -> Result[(), types.Failure] {
     let old_stamp = std.page.stamp(std.page.image_of(before))
     let new_stamp = std.page.stamp(std.page.image_of(after))
     if old_stamp == new_stamp {
@@ -382,7 +405,8 @@ fn requires_emit(known: PageLocations, marked: Map[u64, ()], stamp: u64) -> bool
 
 // The marks include the whole ancestor closure. An installed, unmarked
 // page therefore has no selected descendant. Each marked frame emits once.
-pub fn plan_tree_frames(known: PageLocations, marked: Map[u64, ()], root: Arc[std.page.Page], mut output: CutFrames) {
+pub fn plan_tree_frames(known: PageLocations, marked: Map[u64, ()], root: Arc[std.page.Page],
+    mut output: CutFrames) {
     let image = std.page.image_of(root)
     let stamp = std.page.stamp(image)
     if !requires_emit(known, marked, stamp) || map.contains(output.emitted, stamp) {
@@ -403,7 +427,8 @@ pub fn plan_tree_frames(known: PageLocations, marked: Map[u64, ()], root: Arc[st
                 }
             },
             Some(BlobEdge(reference)) => {
-                if requires_emit(known, marked, reference.stamp) && !map.contains(output.emitted, reference.stamp) {
+                if requires_emit(known, marked, reference.stamp) && !map.contains(output.emitted,
+                    reference.stamp) {
                     let body = option.unwrap(std.page.body(root, reference.body))
                     list.push(mut output.blobs, BlobWrite(stamp: reference.stamp, body: take body))
                     map.insert(mut output.emitted, reference.stamp, ())
@@ -425,20 +450,26 @@ pub fn disk_index[K: ordered + shareable + send, T: shareable + send]() -> DiskI
     DiskIndex(values: std.omap.new(), ids: 0, payload: 0)
 }
 
-fn disk_index_share[K: ordered + shareable + send, T: shareable + send](table_index: DiskIndex[K, T]) -> DiskIndex[K, T] {
-    DiskIndex(values: std.omap.snapshot(table_index.values), ids: table_index.ids, payload: table_index.payload)
+fn disk_index_share[K: ordered + shareable + send, T: shareable + send](table_index: DiskIndex[K,
+    T]) -> DiskIndex[K, T] {
+    DiskIndex(values: std.omap.snapshot(table_index.values), ids: table_index.ids,
+        payload: table_index.payload)
 }
 
-pub fn disk_index_get[K: ordered + shareable + send, T: shareable + send](table_index: DiskIndex[K, T], key: K) -> Option[View[T]] in table_index {
+pub fn disk_index_get[K: ordered + shareable + send, T: shareable + send](table_index: DiskIndex[K,
+    T], key: K) -> Option[View[T]] in table_index {
     std.omap.get(table_index.values, key)
 }
 
-pub fn disk_index_put[K: ordered + shareable + send, T: shareable + send](mut table_index: DiskIndex[K, T], key: K, take value: T, charge: scoped[view] fn(T) -> u64) -> Result[(), Capacity] {
+pub fn disk_index_put[K: ordered + shareable + send, T: shareable + send](
+    mut table_index: DiskIndex[K, T], key: K, take value: T, charge: scoped[view] fn(T) -> u64) ->
+    Result[(), Capacity] {
     // A cut edits one candidate many times. The owned insert copies a node
     // shared with the installed generation once and then edits it in place.
     let added = charge(value)
     let held = replace(mut table_index.values, std.omap.new())
-    let (take values, take old) = std.omap.insert_owned(mut table_index.ids, take held, clone(key), take value)
+    let (take values, take old) = std.omap.insert_owned(mut table_index.ids, take held, clone(key),
+        take value)
     if let Some(replaced) = old {
         table_index.payload -= charge(std.omap.replaced_value(replaced))
     }
@@ -447,7 +478,9 @@ pub fn disk_index_put[K: ordered + shareable + send, T: shareable + send](mut ta
     Ok(())
 }
 
-fn disk_index_update[K: ordered + shareable + send, T: shareable + send, R](mut table_index: DiskIndex[K, T], key: K, charge: scoped[view] fn(T) -> u64, body: scoped[view] fn(mut T) -> R) -> Result[Option[R], Capacity] {
+fn disk_index_update[K: ordered + shareable + send, T: shareable + send, R](
+    mut table_index: DiskIndex[K, T], key: K, charge: scoped[view] fn(T) -> u64,
+    body: scoped[view] fn(mut T) -> R) -> Result[Option[R], Capacity] {
     let copied_value: T = match disk_index_get(table_index, key) {
         Some(old) => clone(old),
         None => return Ok(None)
@@ -458,7 +491,9 @@ fn disk_index_update[K: ordered + shareable + send, T: shareable + send, R](mut 
     Ok(Some(take answer))
 }
 
-pub fn disk_index_remove[K: ordered + shareable + send, T: shareable + send](mut table_index: DiskIndex[K, T], key: K, charge: scoped[view] fn(T) -> u64) -> Result[Option[T], Capacity] {
+pub fn disk_index_remove[K: ordered + shareable + send, T: shareable + send](
+    mut table_index: DiskIndex[K, T], key: K, charge: scoped[view] fn(T) -> u64) -> Result[Option[
+    T], Capacity] {
     let (take value, removed) = {
         let Some(old) = disk_index_get(table_index, key) else {
             return Ok(None)

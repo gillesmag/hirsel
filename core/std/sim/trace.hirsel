@@ -14,7 +14,8 @@ pub type Types {
     state: String
 }
 
-pub type Error = EncodeCodec(codec.EncodeError) | DecodeCodec(codec.DecodeError) | UnsupportedFloat | Depth | ReservedField(String)
+pub type Error = EncodeCodec(codec.EncodeError) | DecodeCodec(codec.DecodeError) | UnsupportedFloat
+    | Depth | ReservedField(String)
 
 type Format: key = Ndjson | Itf
 
@@ -27,7 +28,8 @@ pub fn start[E: codec, A: codec, S: codec](seed: u64) -> Result[Tape[E, A, S], E
 }
 
 /// Appends one complete transition. None skips encoding and allocation.
-pub fn record[E: codec, A: codec, S: codec](mut capture: Option[Tape[E, A, S]], event: E, actions: List[A], state: S) -> Result[(), Error] {
+pub fn record[E: codec, A: codec, S: codec](mut capture: Option[Tape[E, A, S]], event: E,
+    actions: List[A], state: S) -> Result[(), Error] {
     if let Some(mut tape) = capture {
         let mut bytes_out: Bytes = list.new()
         codec.encode((codec.of() : codec.Codec[E]), event, mut bytes_out) ?=> EncodeCodec
@@ -153,7 +155,8 @@ fn unit(mut out: String, format: Format) {
 }
 
 // Walk the completed SEM-10 schema and canonical bytes in lockstep.
-fn value(schema: codec.Schema, expr: Bytes, at: u64, format: Format, b: Bytes, mut pos: u64, mut out: String, depth: u64) -> Result[(), Error] {
+fn value(schema: codec.Schema, expr: Bytes, at: u64, format: Format, b: Bytes, mut pos: u64,
+    mut out: String, depth: u64) -> Result[(), Error] {
     if depth == 128 {
         return Error(Depth)
     }
@@ -234,14 +237,17 @@ fn value(schema: codec.Schema, expr: Bytes, at: u64, format: Format, b: Bytes, m
             value(schema, expr, item, format, b, mut pos, mut out, depth + 1)?
             string.push(mut out, "}")
         },
-        18 => tuple(schema, expr, child + 4, codec.schema_word(expr, child), format, b, mut pos, mut out, depth + 1)?,
-        19 => definition(schema, codec.schema_definition(schema, codec.schema_word(expr, child)), format, b, mut pos, mut out, depth + 1)?,
+        18 => tuple(schema, expr, child + 4, codec.schema_word(expr, child), format, b, mut pos,
+            mut out, depth + 1)?,
+        19 => definition(schema, codec.schema_definition(schema, codec.schema_word(expr, child)),
+            format, b, mut pos, mut out, depth + 1)?,
         _ => return Error(DecodeCodec(Schema(at)))
     }
     Ok(())
 }
 
-fn tuple(schema: codec.Schema, expr: Bytes, first: u64, count: u64, format: Format, b: Bytes, mut pos: u64, mut out: String, depth: u64) -> Result[(), Error] {
+fn tuple(schema: codec.Schema, expr: Bytes, first: u64, count: u64, format: Format, b: Bytes,
+    mut pos: u64, mut out: String, depth: u64) -> Result[(), Error] {
     open_sequence(mut out, format, "{\"#tup\":")
     let mut at = first
     for i in 0u64 .. count {
@@ -253,7 +259,8 @@ fn tuple(schema: codec.Schema, expr: Bytes, first: u64, count: u64, format: Form
     Ok(())
 }
 
-fn definition(schema: codec.Schema, def: Bytes, format: Format, b: Bytes, mut pos: u64, mut out: String, depth: u64) -> Result[(), Error] {
+fn definition(schema: codec.Schema, def: Bytes, format: Format, b: Bytes, mut pos: u64,
+    mut out: String, depth: u64) -> Result[(), Error] {
     if def[0] == 2 {
         return value(schema, def, 1, format, b, mut pos, mut out, depth)
     }

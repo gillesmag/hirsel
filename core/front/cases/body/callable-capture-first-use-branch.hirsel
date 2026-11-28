@@ -128,7 +128,8 @@ fn sibling() -> u64 {
 }
 
 pub fn main() -> Result[(), Exit] {
-    if arm() == 14 && joined() == 16 && looped() == 19 && owning() == 8 && owning_record() == 8 && nested() == 8 && sibling() == 66 {
+    if arm() == 14 && joined() == 16 && looped() == 19 && owning() == 8 && owning_record() == 8 &&
+        nested() == 8 && sibling() == 66 {
         Ok(())
     } else {
         Error(Exit(status: 1))

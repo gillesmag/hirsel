@@ -25,14 +25,16 @@ fn lose[M](mut a: Adapter[M]) {
     for s in a.seats {
         list.push(mut scratch, (s.peer, clone(s.caller)))
     }
-    a.signaling = Lost(Recovery(scratch: take scratch, incarnation: a.incarnation, revision: a.applied, headed: false, headless: false, snapshot: false))
+    a.signaling = Lost(Recovery(scratch: take scratch, incarnation: a.incarnation,
+        revision: a.applied, headed: false, headless: false, snapshot: false))
     list.retain(mut a.jobs, scoped fn(j: Job) -> bool {
         match j.change {
             Suspend(room: _, cause: Signaling, on: false) => false,
             _ => true,
         }
     })
-    list.insert(mut a.jobs, 0, Job(change: Suspend(room: a.room, cause: Signaling, on: true), after: Quiet))
+    list.insert(mut a.jobs, 0, Job(change: Suspend(room: a.room, cause: Signaling, on: true),
+        after: Quiet))
 }
 
 // The scratch roster is complete at the `PartEnd` of a Part with `snapshot` set: compare
@@ -60,11 +62,13 @@ fn settle[M](mut a: Adapter[M], mut out: List[runner.room_client.RoomOut[M]]) {
     for take (p, take caller) in present {
         admit_new(mut a, p, take caller, mut out)
     }
-    list.push(mut a.jobs, Job(change: Suspend(room: a.room, cause: Signaling, on: false), after: Quiet))
+    list.push(mut a.jobs, Job(change: Suspend(room: a.room, cause: Signaling, on: false),
+        after: Quiet))
 }
 
 /// Take one entry of the room (RTC-8), in the order the room client appended them.
-pub fn room_in[M: codec](mut a: Adapter[M], take input: runner.room_client.RoomIn[M], mut out: List[runner.room_client.RoomOut[M]]) {
+pub fn room_in[M: codec](mut a: Adapter[M], take input: runner.room_client.RoomIn[M], mut out: List[
+    runner.room_client.RoomOut[M]]) {
     if a.life != Serving {
         return
     }

@@ -88,7 +88,8 @@ pub opaque type Rewrite {
 
 const SECOND_NS: i64 = 1000000000
 
-pub fn rewrite(clock: u32, ranges: u32, frames: u32, first_seq: u64, first_ts: u32) -> Result[Rewrite, Capacity] {
+pub fn rewrite(clock: u32, ranges: u32, frames: u32, first_seq: u64, first_ts: u32) -> Result[
+    Rewrite, Capacity] {
     if clock == 0 {
         fail("an RTP clock rate is positive")
     }
@@ -105,14 +106,21 @@ pub fn rewrite(clock: u32, ranges: u32, frames: u32, first_seq: u64, first_ts: u
     columns.try_reserve(mut range_rows, r)?
     columns.try_reserve(mut frame_rows, f)?
     columns.fill(mut range_rows, r, Range(from: 0, offset: 0))
-    columns.fill(mut frame_rows, f, Frame(gen: 0, ts: 0, id: 0, forward: false, max: 0, used: false))
-    Ok(Rewrite(clock: int.widen(clock), first_ts: int.widen(first_ts), phase: Open(current: None, want: None), current_sr: None, pending_sr: None, generation: 0, gen_start: 0, highest_in: 0, offset: 0, ts_offset: 0, last_src_ts: 0, ranges: range_rows, range_count: 0, range_head: 0, frames: frame_rows, frame_next: 0, gen_frames: false, gen_ts_max: 0, evicted: false, evicted_upto: 0, next_out: first_seq, sent: false, reported: true, last_out_ts: 0, last_at_ns: 0, at_end: false, switch_at: None))
+    columns.fill(mut frame_rows, f, Frame(gen: 0, ts: 0, id: 0, forward: false, max: 0,
+        used: false))
+    Ok(Rewrite(clock: int.widen(clock), first_ts: int.widen(first_ts), phase: Open(current: None,
+        want: None), current_sr: None, pending_sr: None, generation: 0, gen_start: 0, highest_in: 0,
+        offset: 0, ts_offset: 0, last_src_ts: 0, ranges: range_rows, range_count: 0, range_head: 0,
+        frames: frame_rows, frame_next: 0, gen_frames: false, gen_ts_max: 0, evicted: false,
+        evicted_upto: 0, next_out: first_seq, sent: false, reported: true, last_out_ts: 0,
+        last_at_ns: 0, at_end: false, switch_at: None))
 }
 
 /// The heap bytes `rewrite(_, ranges, frames, ..)` reserves beyond the `Rewrite` value
 /// (RTC-10 `room_cost`). A `Columns` charges as a `List` of its rows (MEM-24).
 pub fn rewrite_heap(ranges: u32, frames: u32) -> u64 {
-    option.unwrap(charge.seq(bytes[Range], int.widen(ranges))) + option.unwrap(charge.seq(bytes[Frame], int.widen(frames)))
+    option.unwrap(charge.seq(bytes[Range], int.widen(ranges))) + option.unwrap(charge.seq(
+        bytes[Frame], int.widen(frames)))
 }
 
 pub fn target(mut r: Rewrite, t: Target) -> Result[(), TargetError] {
@@ -148,7 +156,8 @@ pub fn target(mut r: Rewrite, t: Target) -> Result[(), TargetError] {
                         r.phase = Open(current: cur, want: None)
                         r.pending_sr = None
                     } else {
-                        r.phase = Open(current: cur, want: Some(Layer(source: source, layer: layer)))
+                        r.phase = Open(current: cur, want: Some(Layer(source: source,
+                            layer: layer)))
                     }
                 }
             }
@@ -225,7 +234,8 @@ fn add_frame(mut r: Rewrite, ts: i64, frame: u16, forward: bool, index: u64) {
         }
         r.evicted = true
     }
-    let _ = columns.set(mut r.frames, i, Frame(gen: r.generation, ts: ts, id: frame, forward: forward, max: index, used: true))
+    let _ = columns.set(mut r.frames, i, Frame(gen: r.generation, ts: ts, id: frame,
+        forward: forward, max: index, used: true))
     if !r.gen_frames || ts > r.gen_ts_max {
         r.gen_ts_max = ts
     }
@@ -295,7 +305,8 @@ fn ntp_ticks(ntp_b: u64, ntp_a: u64, clock: i64) -> i64 {
 fn projected(r: Rewrite, a: Report, b: Report, ts: i64) -> Option[i64] {
     let rtp_a = seq.estimate32(r.last_src_ts, a.rtp)
     let rtp_b = seq.estimate32(ts, b.rtp)
-    let t_a = int.checked_add(int.checked_add(rtp_a, int.checked_sub(ts, rtp_b)?)?, ntp_ticks(b.ntp, a.ntp, r.clock))?
+    let t_a = int.checked_add(int.checked_add(rtp_a, int.checked_sub(ts, rtp_b)?)?, ntp_ticks(b.ntp,
+        a.ntp, r.clock))?
     int.checked_sub(t_a, r.ts_offset)
 }
 
@@ -367,7 +378,8 @@ fn emit(mut r: Rewrite, index: u64, offset: i64, ts: i64, at_ns: u64, end: bool)
     Forward(out, wire)
 }
 
-pub fn on_packet(mut r: Rewrite, source: u32, index: u64, ts: i64, at_ns: u64, padding_only: bool, u: Unit) -> Out {
+pub fn on_packet(mut r: Rewrite, source: u32, index: u64, ts: i64, at_ns: u64, padding_only: bool,
+    u: Unit) -> Out {
     if phase_closed(r.phase) {
         return Drop
     }
@@ -507,7 +519,8 @@ pub fn sr_timestamp(mut r: Rewrite, now_ns: u64) -> Option[u32] {
     let value = match r.current_sr {
         Some(sr) => {
             if live {
-                seq.estimate32(r.last_src_ts, sr.rtp) + ticks(since(now_ns, sr.at_ns), r.clock) - r.ts_offset
+                seq.estimate32(r.last_src_ts, sr.rtp) + ticks(since(now_ns, sr.at_ns), r.clock) -
+                    r.ts_offset
             } else {
                 r.last_out_ts + ticks(since(now_ns, r.last_at_ns), r.clock)
             }

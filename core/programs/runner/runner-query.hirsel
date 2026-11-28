@@ -5,9 +5,11 @@ type Viewed: shareable + send {
     reads: List[store.Read]
 }
 
-type Queried = Covered(Viewed) | Stopped(Outcome) | Faulted(Outcome, List[store.Read]) | Lost(store.Error, List[store.Read])
+type Queried = Covered(Viewed) | Stopped(Outcome) | Faulted(Outcome, List[store.Read]) | Lost(
+    store.Error, List[store.Read])
 
-type QueryBody[H, A, R] = Plain(StaticFn[fn(store.Tx, H, take A) -> Result[Answer[R], Capacity]]) | As(StaticFn[fn(store.Tx, H, Caller, take A) -> Result[Answer[R], Capacity]])
+type QueryBody[H, A, R] = Plain(StaticFn[fn(store.Tx, H, take A) -> Result[Answer[R], Capacity]])
+    | As(StaticFn[fn(store.Tx, H, Caller, take A) -> Result[Answer[R], Capacity]])
 
 type QueryAttempt[H, A, R] {
     body: QueryBody[H, A, R],
@@ -19,17 +21,22 @@ type QueryAttempt[H, A, R] {
     steps: u64
 }
 
-fn query_body[H, A, R](body: QueryBody[H, A, R], tx: store.Tx, h: H, caller: Caller, take a: A) -> Result[Answer[R], Capacity] {
+fn query_body[H, A, R](body: QueryBody[H, A, R], tx: store.Tx, h: H, caller: Caller, take a: A) ->
+    Result[Answer[R], Capacity] {
     match body {
         Plain(f) => code.callable(f)(tx, h, take a),
         As(f) => code.callable(f)(tx, h, caller, take a),
     }
 }
 
-fn query_attempt[H: inert, A, R](tx: store.Tx, attempt: QueryAttempt[H, A, R]) -> Result[Answer[Bytes], Outcome] {
+fn query_attempt[H: inert, A, R](tx: store.Tx, attempt: QueryAttempt[H, A, R]) -> Result[Answer[
+    Bytes], Outcome] {
     let ran = isolate(fn() -> Result[Answer[Bytes], Outcome] {
-        let input = std.codec.decode(attempt.args, attempt.arguments) ?=> |e| Refused(Malformed(bad(e)))
-        let Answer(value: take value, covers: take selected) = query_body(attempt.body, tx, attempt.handles, attempt.caller, take input) ?=> |f| Failed(OutOfBytes(capacity_room(f)))
+        let input = std.codec.decode(attempt.args, attempt.arguments) ?=> |e| Refused(Malformed(bad(
+            e)))
+        let Answer(value: take value, covers: take selected) = query_body(attempt.body, tx,
+            attempt.handles, attempt.caller, take input) ?=> |f| Failed(OutOfBytes(capacity_room(
+            f)))
         let encoded_answer = encode_query_value(attempt.value, value, attempt.steps)?
         Ok(Answer(value: take encoded_answer, covers: take selected))
     })
@@ -47,7 +54,8 @@ fn query_attempt[H: inert, A, R](tx: store.Tx, attempt: QueryAttempt[H, A, R]) -
     }
 }
 
-fn encode_query_value[R](codec: std.codec.Codec[R], value: R, steps: u64) -> Result[Bytes, Outcome] {
+fn encode_query_value[R](codec: std.codec.Codec[R], value: R, steps: u64) -> Result[Bytes,
+    Outcome] {
     let run_encoder = isolate(fn() -> Result[Bytes, std.codec.EncodeError] {
         let mut encoded_value: Bytes = list.new()
         std.codec.encode(codec, value, mut encoded_value)?
@@ -68,7 +76,10 @@ fn encode_query_value[R](codec: std.codec.Codec[R], value: R, steps: u64) -> Res
     }
 }
 
-fn query_projection[H: inert + send, Outer: send, A, R](access: PublisherReads, read_handle: store.Reader, attempt: QueryAttempt[H, A, R], declared: Slots[Outer], bindings: List[BoundSlot], newest: store.Snapshot, prior: store.Snapshot, rows: Log[Row], old: Option[View[List[Cover]]]) -> Queried waits {
+fn query_projection[H: inert + send, Outer: send, A, R](access: PublisherReads,
+    read_handle: store.Reader, attempt: QueryAttempt[H, A, R], declared: Slots[Outer],
+    bindings: List[BoundSlot], newest: store.Snapshot, prior: store.Snapshot, rows: Log[Row],
+    old: Option[View[List[Cover]]]) -> Queried waits {
     let steps = attempt.steps
     match store.look(read_handle, newest, Some(steps), attempt, query_attempt) {
         Ok(Seen(take answer)) => {
@@ -79,22 +90,28 @@ fn query_projection[H: inert + send, Outer: send, A, R](access: PublisherReads, 
             }
             let Answer(value: take value, covers: take selections) = take accepted
             let projected = bound steps steps {
-                project_query_covers(access, read_handle, declared, bindings, newest, prior, rows, old, take selections)
+                project_query_covers(access, read_handle, declared, bindings, newest, prior, rows,
+                    old, take selections)
             }
             match take projected {
-                Ok(Ok(take spans)) => Covered(Viewed(covers: take spans, value: take value, reads: take reads)),
+                Ok(Ok(take spans)) => Covered(Viewed(covers: take spans, value: take value,
+                    reads: take reads)),
                 Ok(Error(take problem)) => finish_projection(take problem, take reads),
                 Error(limit) => Faulted(Failed(OutOfTime(limit.steps)), take reads),
             }
         },
         Ok(Failed(cs, take reads)) => Faulted(Failed(Raised(raised(cs))), take reads),
-        Ok(Refused(c, take reads)) => Faulted(Failed(OutOfBytes(capacity_room(store_capacity(c)))), take reads),
+        Ok(Refused(c, take reads)) => Faulted(Failed(OutOfBytes(capacity_room(store_capacity(c)))),
+            take reads),
         Ok(Stopped(e, take reads)) => Faulted(Failed(OutOfTime(e.steps)), take reads),
         Error(take problem) => Lost(take problem, list.new()),
     }
 }
 
-fn project_query_covers[H: send](access: PublisherReads, read_handle: store.Reader, declared: Slots[H], bindings: List[BoundSlot], newest: store.Snapshot, prior: store.Snapshot, rows: Log[Row], old: Option[View[List[Cover]]], take selections: CoverSet) -> Result[List[Cover], ProjectionIssue] waits {
+fn project_query_covers[H: send](access: PublisherReads, read_handle: store.Reader, declared: Slots[
+    H], bindings: List[BoundSlot], newest: store.Snapshot, prior: store.Snapshot, rows: Log[Row],
+    old: Option[View[List[Cover]]], take selections: CoverSet) -> Result[List[Cover],
+    ProjectionIssue] waits {
     let matched = isolate(scoped fn() -> Result[List[Cover], Outcome] {
         matched_covers(selections, declared, bindings)
     })
@@ -102,22 +119,30 @@ fn project_query_covers[H: send](access: PublisherReads, read_handle: store.Read
         Ok(Ok(Ok(take selected))) => take selected,
         Ok(Ok(Error(take why))) => return Error(ProjectionStopped(take why)),
         Ok(Error(cs)) => return Error(ProjectionStopped(projection_cause(cs))),
-        Error(problem) => return Error(ProjectionStopped(Failed(OutOfBytes(capacity_room(problem))))),
+        Error(problem) => return Error(ProjectionStopped(Failed(OutOfBytes(capacity_room(
+            problem))))),
     }
     match old {
-        Some(previous) => rerun_rows(access, read_handle, prior, previous, newest, spans, bindings, rows)?,
+        Some(previous) => rerun_rows(access, read_handle, prior, previous, newest, spans, bindings,
+            rows)?,
         None => cover_rows(access, read_handle, newest, spans, bindings, rows)?,
     }
     Ok(take spans)
 }
 
-fn adapt_query[H: inert + send, Outer: send, A, R](body: QueryBody[H, A, R], ca: std.codec.Codec[A], cr: std.codec.Codec[R], declared: Slots[Outer], bindings: List[BoundSlot], access: PublisherReads, read_handle: store.Reader, h: Outer, select: fn(Outer) -> H, caller: Caller, arg: Bytes, n: u64, steps: u64, newest: store.Snapshot, prior: store.Snapshot, rows: Log[Row], old: Option[View[List[Cover]]]) -> Queried waits {
+fn adapt_query[H: inert + send, Outer: send, A, R](body: QueryBody[H, A, R], ca: std.codec.Codec[A],
+    cr: std.codec.Codec[R], declared: Slots[Outer], bindings: List[BoundSlot],
+    access: PublisherReads, read_handle: store.Reader, h: Outer, select: fn(Outer) -> H,
+    caller: Caller, arg: Bytes, n: u64, steps: u64, newest: store.Snapshot, prior: store.Snapshot,
+    rows: Log[Row], old: Option[View[List[Cover]]]) -> Queried waits {
     let result = bound bytes n {
         let prepared = isolate(scoped fn() -> QueryAttempt[H, A, R] {
-            QueryAttempt(body: body, args: ca, value: cr, handles: select(h), caller: store.copy_env(caller), arguments: store.copy_env(arg), steps: steps)
+            QueryAttempt(body: body, args: ca, value: cr, handles: select(h),
+                caller: store.copy_env(caller), arguments: store.copy_env(arg), steps: steps)
         })
         match take prepared {
-            Ok(Ok(take attempt)) => query_projection(access, read_handle, attempt, declared, bindings, newest, prior, rows, old),
+            Ok(Ok(take attempt)) => query_projection(access, read_handle, attempt, declared,
+                bindings, newest, prior, rows, old),
             Ok(Error(cs)) => Stopped(projection_cause(cs)),
             Error(problem) => Stopped(Failed(OutOfBytes(capacity_room(problem)))),
         }
@@ -133,30 +158,42 @@ type QueryEntry[H: send]: send {
     bindings: Option[List[BoundSlot]],
     ephemeral: Option[RoomEntry],
     slots: Slots[H],
-    run: own[send] fn(Slots[H], List[BoundSlot], PublisherReads, store.Reader, H, Caller, Bytes, store.Snapshot, store.Snapshot, Log[Row], Option[View[List[Cover]]]) -> Queried waits
+    run: own[send] fn(Slots[H], List[BoundSlot], PublisherReads, store.Reader, H, Caller, Bytes,
+        store.Snapshot, store.Snapshot, Log[Row], Option[View[List[Cover]]]) -> Queried waits
 }
 
-pub fn query[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H], f: StaticFn[fn(store.Tx, H, take A) -> Result[Answer[R], Capacity]], take declarations: Slots[H], n: u64, s: u64) -> Result[(), RegisterError] {
+pub fn query[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H],
+    f: StaticFn[fn(store.Tx, H, take A) -> Result[Answer[R], Capacity]], take declarations: Slots[
+    H], n: u64, s: u64) -> Result[(), RegisterError] {
     register_query(mut r, Plain(f), take declarations, store.copy_env, n, s, None)
 }
 
-pub fn query_as[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H], f: StaticFn[fn(store.Tx, H, Caller, take A) -> Result[Answer[R], Capacity]], take declarations: Slots[H], n: u64, s: u64) -> Result[(), RegisterError] {
+pub fn query_as[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H],
+    f: StaticFn[fn(store.Tx, H, Caller, take A) -> Result[Answer[R], Capacity]],
+    take declarations: Slots[H], n: u64, s: u64) -> Result[(), RegisterError] {
     register_query(mut r, As(f), take declarations, store.copy_env, n, s, None)
 }
 
-pub fn query_as_with[G: send, Outer: shareable + inert + send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, Outer], f: StaticFn[fn(store.Tx, H, Caller, take A) -> Result[Answer[R], Capacity]], take declarations: Slots[H], select: fn(Outer) -> H, n: u64, s: u64) -> Result[(), RegisterError] {
+pub fn query_as_with[G: send, Outer: shareable + inert + send, H: shareable + inert + send,
+    A: codec, R: codec](mut r: Registry[G, Outer], f: StaticFn[fn(store.Tx, H, Caller, take A) ->
+    Result[Answer[R], Capacity]], take declarations: Slots[H], select: fn(Outer) -> H, n: u64,
+    s: u64) -> Result[(), RegisterError] {
     let projected = map_slots(take declarations, select)
     register_query(mut r, As(f), take projected, select, n, s, None)
 }
 
-fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, Outer], body: QueryBody[H, A, R], take registered_slots: Slots[Outer], select: fn(Outer) -> H, n: u64, s: u64, take ephemeral: Option[RoomEntry]) -> Result[(), RegisterError] {
+fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert + send, A: codec,
+    R: codec](mut r: Registry[G, Outer], body: QueryBody[H, A, R], take registered_slots: Slots[
+    Outer], select: fn(Outer) -> H, n: u64, s: u64, take ephemeral: Option[RoomEntry]) -> Result[(),
+    RegisterError] {
     let ca: std.codec.Codec[A] = std.codec.of()
     let cr: std.codec.Codec[R] = std.codec.of()
     let mark: Bytes = match body {
         Plain(f) => clone(code.identity(f)),
         As(f) => clone(code.identity(f)),
     }
-    let (take key, take d) = entry_described(r, mark, scoped fn() -> Result[(Bytes, Exported), RegisterError] {
+    let (take key, take d) = entry_described(r, mark, scoped fn() -> Result[(Bytes, Exported),
+        RegisterError] {
         let value = std.codec.schema(cr) ?=> |_| Bounds
         let schemas = slot_descriptions(registered_slots)
         let (kind, take result): (Kind, Bytes) = match ephemeral {
@@ -172,17 +209,23 @@ fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert
         entry.1 .value = take value
         Ok(take entry)
     })?
-    let go = fn(declared: Slots[Outer], bindings: List[BoundSlot], access: PublisherReads, read_handle: store.Reader, h: Outer, caller: Caller, arg: Bytes, newest: store.Snapshot, prior: store.Snapshot, rows: Log[Row], old: Option[View[List[Cover]]]) -> Queried waits {
-        adapt_query(body, ca, cr, declared, bindings, access, read_handle, h, select, caller, arg, n, s, newest, prior, rows, old)
+    let go = fn(declared: Slots[Outer], bindings: List[BoundSlot], access: PublisherReads,
+        read_handle: store.Reader, h: Outer, caller: Caller, arg: Bytes, newest: store.Snapshot,
+        prior: store.Snapshot, rows: Log[Row], old: Option[View[List[Cover]]]) -> Queried waits {
+        adapt_query(body, ca, cr, declared, bindings, access, read_handle, h, select, caller, arg,
+            n, s, newest, prior, rows, old)
     }
     let by_caller = match body {
         As(_) => true,
         Plain(_) => false
     }
-    insert(mut r, take key, mark, take d, Query(n, s, QueryEntry(by_caller: by_caller, bindings: None, ephemeral: take ephemeral, slots: take registered_slots, run: take go)), Some(checked_argument(ca, n, s)))
+    insert(mut r, take key, mark, take d, Query(n, s, QueryEntry(by_caller: by_caller,
+        bindings: None, ephemeral: take ephemeral, slots: take registered_slots, run: take go)),
+        Some(checked_argument(ca, n, s)))
 }
 
-fn bind_query_slots[G: send, H: shareable + inert + send](mut r: Registry[G, H], h: H) -> Result[(), RegisterError] {
+fn bind_query_slots[G: send, H: shareable + inert + send](mut r: Registry[G, H], h: H) -> Result[(),
+    RegisterError] {
     for i in 0u64 .. list.len(r.slots) {
         if let Query(_, _, mut entry_query) = r.slots[i].adapter {
             let bindings = bind_slots(entry_query.slots, h)?

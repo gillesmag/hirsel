@@ -9,7 +9,11 @@ fn parked(take live: bool) -> u64 waits {
     let (keep, inbox): (Client[u8], Inbox[u8]) = result.unwrap(conn.new(1u64, bytes 0u64))
     let got = conn.receive(inbox)
     let _ = conn.try_send(keep, 0u8)
-    let base: u64 = if live { int.widen(state[0]) } else { 0u64 }
+    let base: u64 = if live {
+        int.widen(state[0])
+    } else {
+        0u64
+    }
     match got {
         Ok(v) => base + int.widen(v),
         Error(_) => base,
@@ -27,28 +31,42 @@ fn await_sample(input: Stdin, out: Stdout) waits {
 }
 
 pub fn main(tasks: Tasks, input: Stdin, out: Stdout, argv: Args) -> Result[(), Exit] waits {
-    let Some(ss) = args.get(argv, 0) else { return Error(Exit(status: 2)) }
-    let Some(ns) = args.get(argv, 1) else { return Error(Exit(status: 2)) }
+    let Some(ss) = args.get(argv, 0) else {
+        return Error(Exit(status: 2))
+    }
+    let Some(ns) = args.get(argv, 1) else {
+        return Error(Exit(status: 2))
+    }
     let shape = result.unwrap(std.int.parse_uint(ss, 10u32))
     let n = result.unwrap(std.int.parse_uint(ns, 10u32))
     if shape == 2u64 {
         let mut places: List[runner.Registry[(), ()]] = list.with_capacity(n)
         for _ in 0u64 .. n {
             let mut place: runner.Registry[(), ()] = runner.registry()
-            result.unwrap(runner.compute(mut place, code.describe(entry), 4096u64, runner.DEFAULT_STEPS))
+            result.unwrap(runner.compute(mut place, code.describe(entry), 4096u64,
+                runner.DEFAULT_STEPS))
             list.push(mut places, take place)
         }
         await_sample(input, out)
-        if list.len(places) != n { return Error(Exit(status: 1)) }
+        if list.len(places) != n {
+            return Error(Exit(status: 1))
+        }
     } else {
-        let unit_bytes = if shape == 1u64 { 4096u64 } else { 1024u64 }
+        let unit_bytes = if shape == 1u64 {
+            4096u64
+        } else {
+            1024u64
+        }
         let mut handles: List[Task[u64]] = list.with_capacity(n)
         for _ in 0u64 .. n {
-            let handle = result.unwrap(task.spawn_unit(tasks, bytes unit_bytes, shape == 1u64, parked))
+            let handle = result.unwrap(task.spawn_unit(tasks, bytes unit_bytes, shape == 1u64,
+                parked))
             list.push(mut handles, take handle)
         }
         await_sample(input, out)
-        if list.len(handles) != n { return Error(Exit(status: 1)) }
+        if list.len(handles) != n {
+            return Error(Exit(status: 1))
+        }
     }
     Ok(())
 }

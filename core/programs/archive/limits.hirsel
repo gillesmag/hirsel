@@ -1,4 +1,6 @@
-pub type Error: key = Truncated | Invalid | Unsupported | UnsafePath | UnsafeLink | Checksum | Overlap | InputLimit | EntryLimit | TotalLimit | CountLimit | RatioLimit | DepthLimit | StepLimit | WindowLimit
+pub type Error: key = Truncated | Invalid | Unsupported | UnsafePath | UnsafeLink | Checksum
+    | Overlap | InputLimit | EntryLimit | TotalLimit | CountLimit | RatioLimit | DepthLimit
+    | StepLimit | WindowLimit
 
 pub type Limits {
     input_bytes: u64,
@@ -14,7 +16,8 @@ pub type Limits {
 pub type Kind: key = Regular | Folder | SymbolicLink
 
 pub fn defaults() -> Limits {
-    Limits(input_bytes: 67108864, entry_bytes: 16777216, total_bytes: 67108864, entries: 4096, ratio: 256, depth: 32, steps: 262144, zstd_window_bytes: 33554432)
+    Limits(input_bytes: 67108864, entry_bytes: 16777216, total_bytes: 67108864, entries: 4096,
+        ratio: 256, depth: 32, steps: 262144, zstd_window_bytes: 33554432)
 }
 
 pub opaque type Budget {
@@ -31,7 +34,8 @@ pub fn new_budget(limits: Limits, size: u64, depth: u64) -> Result[Budget, Error
     if size > limits.input_bytes {
         return Error(InputLimit)
     }
-    Ok(Budget(limits: limits, bytes_left: limits.total_bytes, entries_left: limits.entries, steps_left: limits.steps))
+    Ok(Budget(limits: limits, bytes_left: limits.total_bytes, entries_left: limits.entries,
+        steps_left: limits.steps))
 }
 
 pub fn step(mut budget: Budget) -> Result[(), Error] {
@@ -108,7 +112,8 @@ pub fn link(target: Bytes, max_depth: u64) -> Result[(), Error] {
 }
 
 /// Fetch exactly n bytes, after checking the range and charging one step.
-pub fn fetch(mut budget: Budget, end: u64, at: u64, n: u64, source: scoped fn(u64, u64) -> Result[Bytes, Error] waits) -> Result[Bytes, Error] waits {
+pub fn fetch(mut budget: Budget, end: u64, at: u64, n: u64, source: scoped fn(u64, u64) -> Result[
+    Bytes, Error] waits) -> Result[Bytes, Error] waits {
     if at > end || n > end - at {
         return Error(Truncated)
     }
@@ -148,7 +153,8 @@ pub fn record_start(at: u64, previous_end: u64, directory: u64) -> Result[(), Er
 }
 
 /// Emit a chunk only after checking the wire length and work budget.
-pub fn emit(mut written: u64, mut budget: Budget, cap: u64, data: Bytes, sink: scoped fn(Bytes) -> Result[(), Error] waits) -> Result[(), Error] waits {
+pub fn emit(mut written: u64, mut budget: Budget, cap: u64, data: Bytes, sink: scoped fn(Bytes) ->
+    Result[(), Error] waits) -> Result[(), Error] waits {
     let n = list.len(data)
     if n > cap - written {
         return Error(InputLimit)

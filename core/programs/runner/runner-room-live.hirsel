@@ -35,10 +35,12 @@ fn room_live_available(buffer: RoomLiveBuffer) -> u64 {
     buffer.limit - list.len(buffer.data)
 }
 
-fn room_live_append(mut buffer: RoomLiveBuffer, part: RoomPartIdentity, write: scoped fn(mut Bytes)) {
+fn room_live_append(mut buffer: RoomLiveBuffer, part: RoomPartIdentity, write: scoped fn(
+    mut Bytes)) {
     let offset = list.len(buffer.data)
     write(mut buffer.data)
-    list.push(mut buffer.parts, RoomPartRange(identity: part, start: offset, end: list.len(buffer.data)))
+    list.push(mut buffer.parts, RoomPartRange(identity: part, start: offset, end: list.len(
+        buffer.data)))
     let count: u32 = int.narrow(list.len(buffer.parts))
     list.set_word_le(mut buffer.data, 4u64, count)
 }
@@ -62,7 +64,8 @@ fn room_live_keep(mut buffer: RoomLiveBuffer, keep: scoped fn(RoomPartIdentity) 
     count != 0u32
 }
 
-fn room_part_start(mut out: Bytes, sub: u32, complete: bool, you: Option[u32], incarnation: Inline[u8, 16], revision: u64, snapshot: bool) {
+fn room_part_start(mut out: Bytes, sub: u32, complete: bool, you: Option[u32], incarnation: Inline[
+    u8, 16], revision: u64, snapshot: bool) {
     std.codec.put_u32(sub, mut out)
     list.push(mut out, if complete {
         1u8

@@ -12,7 +12,8 @@ pub type AvifOptions {
     color_space: ColorSpace
 }
 
-pub fn mux_avif(primary: AvifSource, alpha: Option[AvifSource], options: AvifOptions, limits: Limits) -> Result[Bytes, Error] {
+pub fn mux_avif(primary: AvifSource, alpha: Option[AvifSource], options: AvifOptions,
+    limits: Limits) -> Result[Bytes, Error] {
     match (bound steps limits.max_steps {
         mux_avif_inner(primary, alpha, options, limits)
     }) {
@@ -35,9 +36,11 @@ fn avif_source_size(source: AvifSource, limits: Limits) -> Result[u64, Error] {
     Ok(h + n)
 }
 
-fn mux_avif_inner(primary: AvifSource, alpha: Option[AvifSource], options: AvifOptions, limits: Limits) -> Result[Bytes, Error] {
+fn mux_avif_inner(primary: AvifSource, alpha: Option[AvifSource], options: AvifOptions,
+    limits: Limits) -> Result[Bytes, Error] {
     check_size(options.width, options.height, 1, limits)?
-    if options.orientation < 1 || options.orientation > 8 || (options.bit_depth != 8 && options.bit_depth != 10 && options.bit_depth != 12) {
+    if options.orientation < 1 || options.orientation > 8 || (options.bit_depth != 8 &&
+        options.bit_depth != 10 && options.bit_depth != 12) {
         return Error(Malformed)
     }
     if let EmbeddedIcc = options.color_space {
@@ -89,7 +92,8 @@ fn mux_avif_inner(primary: AvifSource, alpha: Option[AvifSource], options: AvifO
     media_container.mp4.close_box(mut out, ftyp)
     let meta = media_container.mp4.full_box(mut out, media_container.mp4.META, 0)
     let hdlr = media_container.mp4.full_box(mut out, media_container.mp4.HDLR, 0)
-    list.append(mut out, b"\x00\x00\x00\x00pict\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+    list.append(mut out,
+        b"\x00\x00\x00\x00pict\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
     media_container.mp4.close_box(mut out, hdlr)
     let pitm = media_container.mp4.full_box(mut out, media_container.mp4.PITM, 0)
     list.put_word_be(mut out, 1u16)
@@ -161,7 +165,8 @@ fn avif_orientation_properties(orientation: u8) -> (u8, u8) {
     }
 }
 
-fn avif_write_properties(mut out: Bytes, primary: AvifSource, alpha: Option[AvifSource], options: AvifOptions, orientation: (u8, u8), images: u16, transforms: u8) {
+fn avif_write_properties(mut out: Bytes, primary: AvifSource, alpha: Option[AvifSource],
+    options: AvifOptions, orientation: (u8, u8), images: u16, transforms: u8) {
     let iprp = media_container.mp4.start_box(mut out, media_container.mp4.IPRP)
     let ipco = media_container.mp4.start_box(mut out, media_container.mp4.IPCO)
     let channels: u8 = if options.monochrome {
@@ -230,7 +235,8 @@ fn avif_write_properties(mut out: Bytes, primary: AvifSource, alpha: Option[Avif
     media_container.mp4.close_box(mut out, iprp)
 }
 
-fn avif_write_image_properties(mut out: Bytes, source: AvifSource, options: AvifOptions, channels: u8) {
+fn avif_write_image_properties(mut out: Bytes, source: AvifSource, options: AvifOptions,
+    channels: u8) {
     let ispe = media_container.mp4.full_box(mut out, media_container.mp4.ISPE, 0)
     list.put_word_be(mut out, options.width)
     list.put_word_be(mut out, options.height)

@@ -9,7 +9,8 @@ pub type Challenge: codec + send {
     challenge: String
 }
 
-type Purpose: codec = Oidc(String, String) | Enroll(String, String, Bytes, u64) | Assert(String, String)
+type Purpose: codec = Oidc(String, String) | Enroll(String, String, Bytes, u64) | Assert(String,
+    String)
 
 type Ceremony: codec {
     origin: store.StoreId,
@@ -23,16 +24,19 @@ type Ceremony: codec {
 /// Only the digest travels in the registration. For OIDC it is also PKCE S256.
 pub fn fresh_challenge(r: Random) -> (String, ChallengeSeed) {
     let browser = random_text(r, 32)
-    let seed = ChallengeSeed(state: random_text(r, 32), browser_digest: digest_of(browser), nonce: random_text(r, 32))
+    let seed = ChallengeSeed(state: random_text(r, 32), browser_digest: digest_of(browser),
+        nonce: random_text(r, 32))
     (take browser, take seed)
 }
 
-fn open_challenge(mut tx: store.Tx, t: Tables, seed: ChallengeSeed, take purpose: Purpose, ttl_ms: u64) -> Result[Challenge, Error] {
+fn open_challenge(mut tx: store.Tx, t: Tables, seed: ChallengeSeed, take purpose: Purpose,
+    ttl_ms: u64) -> Result[Challenge, Error] {
     let ctx = store.info(mut tx)
     let Some(end) = int.checked_add(ctx.at, ttl_ms) else {
         return Error(Rejected)
     }
-    if ttl_ms == 0 || ttl_ms > 600000 || string.byte_len(seed.state) != 43 || string.byte_len(seed.nonce) != 43 || list.len(seed.browser_digest) != 32 {
+    if ttl_ms == 0 || ttl_ms > 600000 || string.byte_len(seed.state) != 43 || string.byte_len(
+        seed.nonce) != 43 || list.len(seed.browser_digest) != 32 {
         return Error(Rejected)
     }
     if let Some(_) = store.fetch(tx, t.ceremonies, seed.state) ?=> |_| Unavailable {
@@ -52,16 +56,19 @@ fn open_challenge(mut tx: store.Tx, t: Tables, seed: ChallengeSeed, take purpose
         list.push(mut raw, digest[i])
     }
     let nonce = std.base64.encode_url(raw, false)
-    let record = Ceremony(origin: ctx.id.store, expires_at_ms: end, nonce: clone(nonce), browser_digest: clone(seed.browser_digest), purpose: take purpose)
+    let record = Ceremony(origin: ctx.id.store, expires_at_ms: end, nonce: clone(nonce),
+        browser_digest: clone(seed.browser_digest), purpose: take purpose)
     store.put(mut tx, t.ceremonies, seed.state, record) ?=> |_| Unavailable
     Ok(Challenge(state: clone(seed.state), challenge: take nonce))
 }
 
-fn bound_ceremony(found: Option[Ceremony], origin: store.StoreId, now_ms: u64, browser: String) -> Result[Ceremony, Error] {
+fn bound_ceremony(found: Option[Ceremony], origin: store.StoreId, now_ms: u64, browser: String) ->
+    Result[Ceremony, Error] {
     let Some(row) = view found else {
         return Error(Rejected)
     }
-    if row.origin != origin || now_ms >= row.expires_at_ms || string.byte_len(browser) != 43 || !std.hmac.equal(row.browser_digest, digest_of(browser)) {
+    if row.origin != origin || now_ms >= row.expires_at_ms || string.byte_len(browser) != 43 ||
+        !std.hmac.equal(row.browser_digest, digest_of(browser)) {
         return Error(Rejected)
     }
     Ok(clone(row))

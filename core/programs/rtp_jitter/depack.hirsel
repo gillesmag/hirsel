@@ -114,11 +114,13 @@ fn h264_starts(payload: Bytes) -> bool {
         Ok(StapA(_)) => {
             let mut at: u64 = 1
             match media_bits.h264.stap_next(payload, mut at) {
-                Ok(Some(unit)) => begins_unit(unit.nal.kind, list.slice(payload, unit.start, unit.end)),
+                Ok(Some(unit)) => begins_unit(unit.nal.kind, list.slice(payload, unit.start,
+                    unit.end)),
                 _ => false
             }
         },
-        Ok(FuA(fragment)) => fragment.first && begins_unit(fragment.nal.kind, list.slice(payload, 1, list.len(payload))),
+        Ok(FuA(fragment)) => fragment.first && begins_unit(fragment.nal.kind, list.slice(payload, 1,
+            list.len(payload))),
         Error(_) => false
     }
 }

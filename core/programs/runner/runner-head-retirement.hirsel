@@ -54,7 +54,8 @@ fn quiet_anonymous[G: send, H: shareable + inert + send](hd: Head[G, H]) -> Opti
     None
 }
 
-fn advance_stream_retirement[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[bool, store.Error] waits {
+fn advance_stream_retirement[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[
+    bool, store.Error] waits {
     if hd.anonymous.blocked {
         return Ok(false)
     }
@@ -76,7 +77,8 @@ fn advance_stream_retirement[G: send, H: shareable + inert + send](mut hd: Head[
     scan_anonymous_streams(mut hd.db, mut hd.anonymous)
 }
 
-fn scan_anonymous_streams(mut db: store.Db, mut state: AnonymousStreams) -> Result[bool, store.Error] waits {
+fn scan_anonymous_streams(mut db: store.Db, mut state: AnonymousStreams) -> Result[bool,
+    store.Error] waits {
     let seen = view state.callers
     let next = match state.startup {
         Some(cursor) => store.reclaim_startup_streams(mut db, cursor, fn(caller: Caller) -> bool {
@@ -121,9 +123,11 @@ type WireJoiner[C: send]: send {
     bytes_owner: u64
 }
 
-fn start_wire_joiner[C: send](tasks: Tasks, take owner: WireOwner[C], take notice: WireRetirement, allowance: u64) -> Result[Task[Result[(), std.wsock.Error]], Capacity] {
+fn start_wire_joiner[C: send](tasks: Tasks, take owner: WireOwner[C], take notice: WireRetirement,
+    allowance: u64) -> Result[Task[Result[(), std.wsock.Error]], Capacity] {
     let total = option.unwrap(charge.task(bytes[Result[(), std.wsock.Error]], allowance))
-    let retirement_job = WireJoiner(owner: take owner, tasks: tasks, retirement: take notice, bytes_owner: allowance)
+    let retirement_job = WireJoiner(owner: take owner, tasks: tasks, retirement: take notice,
+        bytes_owner: allowance)
     let run: fn(take WireJoiner[C]) -> Result[(), std.wsock.Error] waits = join_wire_owner
     Ok(task.spawn(tasks, bytes total, take retirement_job, run))
 }
@@ -141,11 +145,16 @@ fn join_wire_owner[C: send](take plan: WireJoiner[C]) -> Result[(), std.wsock.Er
 }
 
 // W3c constructs the service at Hello and joins the publisher at the first Subscribe.
-pub fn serve_connection[C: send](tasks: Tasks, take upgraded: std.wsock.Upgraded, take service: Service[C], take allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16], to_publisher: Sender[PubIn], c: WireConfig, clock: Clock, bind_term: u64) -> Result[Task[Result[(), std.wsock.Error]], Capacity] {
+pub fn serve_connection[C: send](tasks: Tasks, take upgraded: std.wsock.Upgraded,
+    take service: Service[C], take allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[
+    ServicePlan, u16], to_publisher: Sender[PubIn], c: WireConfig, clock: Clock, bind_term: u64) ->
+    Result[Task[Result[(), std.wsock.Error]], Capacity] {
     let mut opening_service = take service
     let retirement = replace(mut opening_service.retirement, None)
     let boxed = box.new(take opening_service)
-    let x = WireOwner(upgraded: take upgraded, service: take boxed, publisher: channel.sender(to_publisher), config: c, clock: clock, tasks: tasks, managed: None, allocate: Some(take allocate))
+    let x = WireOwner(upgraded: take upgraded, service: take boxed, publisher: channel.sender(
+        to_publisher), config: c, clock: clock, tasks: tasks, managed: None, allocate: Some(
+        take allocate))
     let run: fn(take WireOwner[C]) -> Result[(), std.wsock.Error] waits = wire_connection_owner
     let allowance = if wire_configuration(c) {
         let pool = option.unwrap(charge.task(bytes[()], wire_connection_pool_bytes(c)))
@@ -170,7 +179,9 @@ fn wire_connection_owner[C: send](take x: WireOwner[C]) -> Result[(), std.wsock.
         Some(take a) => take a,
         None => return Error(Configuration)
     }
-    let allocated: Result[(Sender[WireAllocation[C]], Task[()]), Capacity] = start_wire_pool(owner.tasks, c, owner.clock, wire_connection_pool_bytes(c), WIRE_SESSION_SLOTS, take allocate)
+    let allocated: Result[(Sender[WireAllocation[C]], Task[()]), Capacity] = start_wire_pool(
+        owner.tasks, c, owner.clock, wire_connection_pool_bytes(c), WIRE_SESSION_SLOTS,
+        take allocate)
     let (take to, take holding) = match take allocated {
         Ok(take pair) => take pair,
         Error(cap) => return Error(Allocation(cap)),

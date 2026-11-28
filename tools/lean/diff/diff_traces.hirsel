@@ -5,8 +5,9 @@
 // the call environment the store hands that transaction (`env`), then the operation's reply
 // or typed error and whether it committed, then every committed row and outcome. The `env`
 // lines are inputs to proofs/DiffRunner.lean; every other line must match it byte for byte.
-
-type DiffGen { s: u64 }
+type DiffGen {
+    s: u64
+}
 
 // The shared LCG (Knuth MMIX constants); DiffRunner.lean uses the same one.
 fn diff_next(mut g: DiffGen, n: u64) -> u64 {
@@ -14,7 +15,9 @@ fn diff_next(mut g: DiffGen, n: u64) -> u64 {
     (g.s >> 33u64) % n
 }
 
-type DiffOp = DWrite(u64, u64, Due, bool) | DStart(Id, Bytes) | DHold(Attempt, u64, Bytes, Bytes) | DRelease(Id, Option[Bytes]) | DCancel(Id) | DFinish(Attempt, Terminal) | DFinishCancel(Id) | DFinishTransact(Id, Terminal) | DFence(Attempt)
+type DiffOp = DWrite(u64, u64, Due, bool) | DStart(Id, Bytes) | DHold(Attempt, u64, Bytes, Bytes)
+    | DRelease(Id, Option[Bytes]) | DCancel(Id) | DFinish(Attempt, Terminal) | DFinishCancel(Id)
+    | DFinishTransact(Id, Terminal) | DFence(Attempt)
 
 type DiffReply = DWrote(Id) | DBegan(Attempt) | DHeld | DFenced(bool) | DApplied
 
@@ -27,27 +30,39 @@ type DiffCall {
 
 fn diff_bytes(n: u64) -> Bytes {
     let mut b: Bytes = list.new()
-    if n != 0u64 { list.push(mut b, int.truncate(n)) }
+    if n != 0u64 {
+        list.push(mut b, int.truncate(n))
+    }
     b
 }
 
 // Entry 0 and 1 share a path and differ in schema; entry 2 has its own path and no grants.
 fn diff_entry(k: u64) -> Entry[u64] {
-    let p = if k == 2u64 { diff_bytes(5u64) } else { diff_bytes(1u64) }
-    let sc = if k == 1u64 { diff_bytes(4u64) } else { diff_bytes(3u64) }
+    let p = if k == 2u64 {
+        diff_bytes(5u64)
+    } else {
+        diff_bytes(1u64)
+    }
+    let sc = if k == 1u64 {
+        diff_bytes(4u64)
+    } else {
+        diff_bytes(3u64)
+    }
     Entry(ref: EntryRef(path: take p, schema: take sc, granted: k != 2u64), codec: std.codec.of())
 }
 
 // start, finish_cancel and finish_transact read only the Pending id.
 fn diff_pending(id: Id) -> Pending {
-    Pending(id: id, row: SubRow(path: list.new(), schema: list.new(), arg: list.new(), due: 0u64, granted: false,
-        attempt: 0u64, revision: list.new(), state: Waiting, cancel: false))
+    Pending(id: id, row: SubRow(path: list.new(), schema: list.new(), arg: list.new(), due: 0u64,
+        granted: false, attempt: 0u64, revision: list.new(), state: Waiting, cancel: false))
 }
 
 fn diff_apply(mut tx: store.Tx, call: DiffCall) -> Result[DiffReply, Error] {
     match call.op {
         DWrite(_, arg, when, twice) => {
-            if twice { let _ = write(mut tx, call.tables, call.entries, call.target, arg, when)? }
+            if twice {
+                let _ = write(mut tx, call.tables, call.entries, call.target, arg, when)?
+            }
             Ok(DWrote(write(mut tx, call.tables, call.entries, call.target, arg, when)?))
         },
         DStart(id, revision) => match start(mut tx, call.tables, diff_pending(id), revision)? {
@@ -86,7 +101,9 @@ fn diff_push_bytes(mut s: String, b: Bytes) {
     string.push(mut s, "[")
     let mut lead = true
     for x in b {
-        if !lead { string.push(mut s, ",") }
+        if !lead {
+            string.push(mut s, ",")
+        }
         lead = false
         string.push_u64(mut s, int.widen(x))
     }
@@ -106,7 +123,11 @@ fn diff_push_id(mut s: String, id: Id) {
 }
 
 fn diff_push_bool(mut s: String, b: bool) {
-    if b { string.push(mut s, "true") } else { string.push(mut s, "false") }
+    if b {
+        string.push(mut s, "true")
+    } else {
+        string.push(mut s, "false")
+    }
 }
 
 fn diff_push_terminal(mut s: String, t: Terminal) {
@@ -188,30 +209,56 @@ fn diff_push_row(mut s: String, row: SubRow) {
     diff_push_bool(mut s, row.cancel)
 }
 
-fn diff_slot_id(ids: List[Id], i: u64) -> Id { ids[i] }
+fn diff_slot_id(ids: List[Id], i: u64) -> Id {
+    ids[i]
+}
 
 // An attempt handle for slot i: the last issued number (5 in 8), one off it, or zero.
 fn diff_attempt(mut g: DiffGen, ids: List[Id], numbers: List[u64], i: u64) -> Attempt {
     let n = numbers[i]
     let pick = diff_next(mut g, 8u64)
-    let num = if pick == 0u64 { int.wrapping_sub(n, 1u64) } else if pick == 1u64 { int.wrapping_add(n, 1u64) } else if pick == 2u64 { 0u64 } else { n }
+    let num = if pick == 0u64 {
+        int.wrapping_sub(n, 1u64)
+    } else if pick == 1u64 {
+        int.wrapping_add(n, 1u64)
+    } else if pick == 2u64 {
+        0u64
+    } else {
+        n
+    }
     Attempt(id: ids[i], number: num)
 }
 
 fn diff_terminal(mut g: DiffGen) -> Terminal {
     let pick = diff_next(mut g, 7u64)
-    if pick == 0u64 { return Returned(diff_bytes(4u64)) }
-    if pick == 1u64 { return Raised(3u32) }
-    if pick == 2u64 { return OutOfTime(9u64) }
-    if pick == 3u64 { return OutOfBytes(1u64, 2u64) }
-    if pick == 4u64 { return Gone }
-    if pick == 5u64 { return Cancelled }
+    if pick == 0u64 {
+        return Returned(diff_bytes(4u64))
+    }
+    if pick == 1u64 {
+        return Raised(3u32)
+    }
+    if pick == 2u64 {
+        return OutOfTime(9u64)
+    }
+    if pick == 3u64 {
+        return OutOfBytes(1u64, 2u64)
+    }
+    if pick == 4u64 {
+        return Gone
+    }
+    if pick == 5u64 {
+        return Cancelled
+    }
     Cap
 }
 
 fn diff_maybe_bytes(mut g: DiffGen, base: u64) -> Bytes {
     let pick = diff_next(mut g, 3u64)
-    if pick == 0u64 { list.new() } else { diff_bytes(base + pick) }
+    if pick == 0u64 {
+        list.new()
+    } else {
+        diff_bytes(base + pick)
+    }
 }
 
 fn diff_choose_op(mut g: DiffGen, kind: u64, i: u64, ids: List[Id], numbers: List[u64]) -> DiffOp {
@@ -219,11 +266,17 @@ fn diff_choose_op(mut g: DiffGen, kind: u64, i: u64, ids: List[Id], numbers: Lis
     if kind == 0u64 {
         let k = diff_next(mut g, 3u64)
         let w = diff_next(mut g, 3u64)
-        let when = if w == 0u64 { AfterCommit } else { At(w - 1u64) }
+        let when = if w == 0u64 {
+            AfterCommit
+        } else {
+            At(w - 1u64)
+        }
         let arg = diff_next(mut g, 1000u64)
         return DWrite(k, arg, when, diff_next(mut g, 4u64) == 0u64)
     }
-    if kind == 1u64 { return DStart(id, diff_maybe_bytes(mut g, 5u64)) }
+    if kind == 1u64 {
+        return DStart(id, diff_maybe_bytes(mut g, 5u64))
+    }
     if kind == 2u64 {
         let a = diff_attempt(mut g, ids, numbers, i)
         let step = diff_next(mut g, 4u64)
@@ -231,33 +284,52 @@ fn diff_choose_op(mut g: DiffGen, kind: u64, i: u64, ids: List[Id], numbers: Lis
         return DHold(a, step, expected, diff_maybe_bytes(mut g, 20u64))
     }
     if kind == 3u64 {
-        if diff_next(mut g, 2u64) == 0u64 { return DRelease(id, None) }
+        if diff_next(mut g, 2u64) == 0u64 {
+            return DRelease(id, None)
+        }
         return DRelease(id, Some(diff_maybe_bytes(mut g, 5u64)))
     }
-    if kind == 4u64 { return DCancel(id) }
+    if kind == 4u64 {
+        return DCancel(id)
+    }
     if kind == 5u64 {
         let a = diff_attempt(mut g, ids, numbers, i)
         return DFinish(a, diff_terminal(mut g))
     }
-    if kind == 6u64 { return DFinishCancel(id) }
-    if kind == 7u64 { return DFinishTransact(id, diff_terminal(mut g)) }
+    if kind == 6u64 {
+        return DFinishCancel(id)
+    }
+    if kind == 7u64 {
+        return DFinishTransact(id, diff_terminal(mut g))
+    }
     DFence(diff_attempt(mut g, ids, numbers, i))
 }
 
 // Operation codes: 0 write, 1 start, 2 hold, 3 release, 4 cancel, 5 finish, 6 finish_cancel,
 // 7 finish_transact, 8 fence, 9 allow, 10 listed; writes and starts are drawn most often.
 fn diff_kind(r: u64) -> u64 {
-    if r < 4u64 { return 0u64 }
-    if r < 6u64 { return 1u64 }
-    if r < 9u64 { return r - 4u64 }
-    if r < 11u64 { return 5u64 }
-    if r < 15u64 { return r - 5u64 }
+    if r < 4u64 {
+        return 0u64
+    }
+    if r < 6u64 {
+        return 1u64
+    }
+    if r < 9u64 {
+        return r - 4u64
+    }
+    if r < 11u64 {
+        return 5u64
+    }
+    if r < 15u64 {
+        return r - 5u64
+    }
     10u64
 }
 
 fn diff_trace(tasks: Tasks, mut s: String, seed: u64, steps: u64) waits {
     let (c, hand) = provide.clock(0u64, 0u64)
-    let mut db = store.memory(c, provide.random(seed), result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = store.memory(c, provide.random(seed), result.unwrap(store.sized(Memory,
+        1074790400u64)))
     let tabs = result.unwrap(store.bind_declaration(mut db, Migrate, declare_tables))
     let reader = result.unwrap(store.reader(db, store.VALUE_LIMIT + 1048576u64))
     let mut g = DiffGen(s: seed)
@@ -265,8 +337,9 @@ fn diff_trace(tasks: Tasks, mut s: String, seed: u64, steps: u64) waits {
     // Slot ids start as ids no write can issue (version 0), so early operations meet no row.
     let mut ids: List[Id] = list.new()
     let mut numbers: List[u64] = list.new()
-    for j in 0u64..3u64 {
-        list.push(mut ids, Id(store_hi: 0u64, store_lo: 0u64, branch: 0u32, version: 0u64, index: j))
+    for j in 0u64 .. 3u64 {
+        list.push(mut ids, Id(store_hi: 0u64, store_lo: 0u64, branch: 0u32, version: 0u64,
+            index: j))
         list.push(mut numbers, 0u64)
     }
     string.push(mut s, "trace ")
@@ -280,7 +353,7 @@ fn diff_trace(tasks: Tasks, mut s: String, seed: u64, steps: u64) waits {
         Ok(()) => string.push(mut s, " ok\n"),
         Error(_) => fail("diff: the opening allow is refused"),
     }
-    for _ in 0u64..steps {
+    for _ in 0u64 .. steps {
         let kind = diff_kind(diff_next(mut g, 16u64))
         let i = diff_next(mut g, 3u64)
         if kind == 9u64 {
@@ -328,7 +401,8 @@ fn diff_trace(tasks: Tasks, mut s: String, seed: u64, steps: u64) waits {
             string.push_u64(mut s, kind)
             string.push(mut s, " slot ")
             string.push_u64(mut s, i)
-            let call = DiffCall(tables: store.copy_env(tabs), entries: store.copy_env(entries), target: take target, op: take op)
+            let call = DiffCall(tables: store.copy_env(tabs), entries: store.copy_env(entries),
+                target: take target, op: take op)
             match result.unwrap(store.run(mut db, None, take call, diff_apply)) {
                 Committed(store.Done(value: take value, ticket: ticket, ..)) => {
                     string.push(mut s, " commit ")
@@ -363,7 +437,8 @@ fn diff_trace(tasks: Tasks, mut s: String, seed: u64, steps: u64) waits {
             }
             string.push(mut s, "\n")
             let snapshot = store.snapshot(db)
-            let mut rows = result.unwrap(store.scan(reader, snapshot, tabs.rows, Unbounded, Unbounded))
+            let mut rows = result.unwrap(store.scan(reader, snapshot, tabs.rows, Unbounded,
+                Unbounded))
             while let Some((id, row)) = result.unwrap(store.next(reader, mut rows)) {
                 string.push(mut s, "  row ")
                 diff_push_id(mut s, id)
@@ -371,7 +446,8 @@ fn diff_trace(tasks: Tasks, mut s: String, seed: u64, steps: u64) waits {
                 diff_push_row(mut s, row)
                 string.push(mut s, "\n")
             }
-            let mut ends = result.unwrap(store.scan(reader, snapshot, tabs.outcomes, Unbounded, Unbounded))
+            let mut ends = result.unwrap(store.scan(reader, snapshot, tabs.outcomes, Unbounded,
+                Unbounded))
             while let Some((id, t)) = result.unwrap(store.next(reader, mut ends)) {
                 string.push(mut s, "  outcome ")
                 diff_push_id(mut s, id)
@@ -387,7 +463,7 @@ fn diff_trace(tasks: Tasks, mut s: String, seed: u64, steps: u64) waits {
 
 // Entry for hirsel-core-contract-eval: traces `lo .. lo + count`, `steps` operations each.
 fn diff_run(tasks: Tasks, out: Stdout, lo: u64, count: u64, steps: u64) -> Result[(), ()] waits {
-    for seed in lo..lo + count {
+    for seed in lo .. lo + count {
         let mut s = string.new()
         diff_trace(tasks, mut s, seed, steps)
         match stdout.write(out, s) {

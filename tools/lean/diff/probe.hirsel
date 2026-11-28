@@ -5,11 +5,15 @@ fn probe_cancel(take n: u64) -> u64 {
     n
 }
 
-fn probe_child(take n: u64) -> u64 { n }
+fn probe_child(take n: u64) -> u64 {
+    n
+}
 
 fn probe_spawn(ts: Tasks) -> u64 waits {
     let h = task.spawn(ts, bytes 64, 41u64, probe_child)
     result.unwrap(task.join(take h))
 }
 
-fn probe_add(a: u64, b: u64) -> u64 { a + b }
+fn probe_add(a: u64, b: u64) -> u64 {
+    a + b
+}

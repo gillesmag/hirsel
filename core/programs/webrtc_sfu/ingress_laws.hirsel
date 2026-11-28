@@ -1,7 +1,8 @@
 // ---- RTC-3 ingress authentication law ----
 // A browser RTP packet with MID on extension 1 first, then its transport-wide
 // number on extension 3, as session_offer's section a binds them.
-fn media_numbered(mut cs: srtp.Session, ssrc: u32, seq: u16, mid: Bytes, pt: u8, number: u16) -> Bytes {
+fn media_numbered(mut cs: srtp.Session, ssrc: u32, seq: u16, mid: Bytes, pt: u8, number: u16) ->
+    Bytes {
     let mut m = rtp.ext.map(OneOnly)
     result.unwrap(rtp.ext.bind(mut m, 1, Mid))
     result.unwrap(rtp.ext.bind(mut m, 3, TransportSeq))
@@ -77,7 +78,8 @@ fn unauthenticated_changes_nothing() -> Result[(), peer.PeerError] {
     let first_nack = nack(mut a.cs, track_ssrc, 101)
     let x = control_at(mut a, now, first_nack)
     let y = control_at(mut b, now, first_nack)
-    if list.len(x.repairs) != 1 || x.repairs[0].index != 101 || x.repairs[0].handle != 1 || list.len(y.repairs) != 1 {
+    if list.len(x.repairs) != 1 || x.repairs[0].index != 101 || x.repairs[0].handle != 1 ||
+        list.len(y.repairs) != 1 {
         fail("a valid NACK did not reach the egress history")
     }
     let tail = list.len(next) - 1
@@ -95,30 +97,38 @@ fn unauthenticated_changes_nothing() -> Result[(), peer.PeerError] {
     moved[17] = b'b'
     dropped(mut a, now, client_addr(), moved, BAD_SRTP, "new MID under a bad tag")
     let bad_nack = nack(mut a.cs, track_ssrc, 102)
-    dropped(mut a, now, client_addr(), flip(bad_nack, list.len(bad_nack) - 5), BAD_SRTP, "NACK under a bad tag")
+    dropped(mut a, now, client_addr(), flip(bad_nack, list.len(bad_nack) - 5), BAD_SRTP,
+        "NACK under a bad tag")
     let bad_twcc = twcc(mut a.cs, track_ssrc, 5, now)
-    dropped(mut a, now, client_addr(), flip(bad_twcc, list.len(bad_twcc) - 5), BAD_SRTP, "TWCC under a bad tag")
+    dropped(mut a, now, client_addr(), flip(bad_twcc, list.len(bad_twcc) - 5), BAD_SRTP,
+        "TWCC under a bad tag")
     dropped(mut a, now, stranger(), next, OFF_PATH, "valid packet off the 5-tuple table")
     let mut pkt: Bytes = list.with_capacity(576)
     list.fill(mut pkt, 576, 0)
     let mut scratch: Bytes = list.with_capacity(576)
     list.fill(mut scratch, 576, 0)
-    let check = stun_ice.Check(role: stun_ice.IceRole(role: Controlling, tie: 7), priority: 0x6e0001ff, nominate: true)
-    let k = result.unwrap(stun_ice.binding_request(stun_ice.Transaction(high: 3, low: 4), b"server:remote", Some(check), Sha1, true, b"not-the-server-password-00", mut pkt, mut scratch))
-    dropped(mut a, now, stranger(), list.slice(pkt, 0, k), BAD_STUN, "STUN with bad MESSAGE-INTEGRITY")
+    let check = stun_ice.Check(role: stun_ice.IceRole(role: Controlling, tie: 7),
+        priority: 0x6e0001ff, nominate: true)
+    let k = result.unwrap(stun_ice.binding_request(stun_ice.Transaction(high: 3, low: 4),
+        b"server:remote", Some(check), Sha1, true, b"not-the-server-password-00", mut pkt,
+        mut scratch))
+    dropped(mut a, now, stranger(), list.slice(pkt, 0, k), BAD_STUN,
+        "STUN with bad MESSAGE-INTEGRITY")
     if peer.selected(a.p) != Some(client_addr()) {
         fail("bad STUN moved the selected path")
     }
     // The valid continuation: the next index is accepted at ROC 1, and both twins agree.
     let xn = media_at(mut a, now, next)
     let yn = media_at(mut b, now, next)
-    if xn.index != 65538 || yn.index != 65538 || xn.section != yn.section || xn.payload_len != yn.payload_len {
+    if xn.index != 65538 || yn.index != 65538 || xn.section != yn.section || xn.payload_len !=
+        yn.payload_len {
         fail("the next valid packet was not taken at index 65538")
     }
     let good_nack = nack(mut a.cs, track_ssrc, 102)
     let xr = control_at(mut a, now, good_nack)
     let yr = control_at(mut b, now, good_nack)
-    if list.len(xr.repairs) != 1 || list.len(yr.repairs) != 1 || xr.repairs[0].index != yr.repairs[0].index || xr.repairs[0].handle != yr.repairs[0].handle {
+    if list.len(xr.repairs) != 1 || list.len(yr.repairs) != 1 || xr.repairs[0].index !=
+        yr.repairs[0].index || xr.repairs[0].handle != yr.repairs[0].handle {
         fail("NACK answers differ after bad input")
     }
     // Non-vacuity: the five sent packets carry transport numbers 0 to 4, so the good
@@ -146,15 +156,18 @@ fn unauthenticated_changes_nothing() -> Result[(), peer.PeerError] {
     }
     let da = counts(peer.drops(a.p))
     let db = counts(peer.drops(b.p))
-    if da[BAD_SRTP] != db[BAD_SRTP] + 6 || da[OFF_PATH] != db[OFF_PATH] + 1 || da[BAD_STUN] != db[BAD_STUN] + 1 {
+    if da[BAD_SRTP] != db[BAD_SRTP] + 6 || da[OFF_PATH] != db[OFF_PATH] + 1 || da[BAD_STUN] !=
+        db[BAD_STUN] + 1 {
         fail("drop counters")
     }
     // RTC-3 path move (NAT rebinding): an authenticated nomination from a new source
     // moves the path, and the DTLS association and SRTP state carry over. Media from
     // the old source is then off-path, and egress goes to the new source only.
     peer.clear_outbox(mut a.out)
-    let check2 = stun_ice.Check(role: stun_ice.IceRole(role: Controlling, tie: 7), priority: 0x6e0001ff, nominate: true)
-    let k2 = result.unwrap(stun_ice.binding_request(stun_ice.Transaction(high: 5, low: 6), b"server:remote", Some(check2), Sha1, true, server_pwd(), mut pkt, mut scratch))
+    let check2 = stun_ice.Check(role: stun_ice.IceRole(role: Controlling, tie: 7),
+        priority: 0x6e0001ff, nominate: true)
+    let k2 = result.unwrap(stun_ice.binding_request(stun_ice.Transaction(high: 5, low: 6),
+        b"server:remote", Some(check2), Sha1, true, server_pwd(), mut pkt, mut scratch))
     let mut nominated = copy_of(list.slice(pkt, 0, k2))
     if let Ok(Replied) = peer.receive(mut a.p, now, stranger(), mut nominated, mut a.out) {} else {
         fail("the rebinding nomination was not answered")
@@ -210,11 +223,13 @@ const MALFORMED: u64 = 9
 fn rsize_offer() -> Bytes {
     let mut b = minimal_head(b" a b c")
     list.append(mut b, minimal_video(b"96 97", b"a", true))
-    list.append(mut b, b"a=rtcp-rsize\na=sendonly\na=rtpmap:96 VP8/90000\na=rtpmap:97 rtx/90000\na=fmtp:97 apt=96\na=rtcp-fb:96 nack\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\n")
+    list.append(mut b,
+        b"a=rtcp-rsize\na=sendonly\na=rtpmap:96 VP8/90000\na=rtpmap:97 rtx/90000\na=fmtp:97 apt=96\na=rtcp-fb:96 nack\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\n")
     list.append(mut b, minimal_video(b"96", b"b", true))
     list.append(mut b, b"a=rtcp-rsize\na=sendonly\na=rtpmap:96 VP8/90000\na=rtcp-fb:96 nack\n")
     list.append(mut b, minimal_video(b"96 97", b"c", true))
-    list.append(mut b, b"a=rtcp-rsize\na=recvonly\na=rtpmap:96 VP8/90000\na=rtpmap:97 rtx/90000\na=fmtp:97 apt=96\na=rtcp-fb:96 nack\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\n")
+    list.append(mut b,
+        b"a=rtcp-rsize\na=recvonly\na=rtpmap:96 VP8/90000\na=rtpmap:97 rtx/90000\na=fmtp:97 apt=96\na=rtcp-fb:96 nack\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\n")
     take b
 }
 
@@ -226,7 +241,8 @@ fn rsize_offer() -> Bytes {
 // RTCPSender::SendCombinedRtcpPacket (modules/rtp_rtcp/source/rtcp_sender.cc) sends
 // transport feedback in compound and reduced-size mode alike.
 fn firefox_twcc(mut cs: srtp.Session) -> Bytes {
-    let plain: Bytes = b"\xaf\xcd\x00\x05\xac\xa7\x27\x56\x1d\xb6\xdd\x62\x00\x00\x00\x01\x00\x10\xb3\x00\x20\x01\x3b\x01"
+    let plain: Bytes =
+        b"\xaf\xcd\x00\x05\xac\xa7\x27\x56\x1d\xb6\xdd\x62\x00\x00\x00\x01\x00\x10\xb3\x00\x20\x01\x3b\x01"
     sealed_rtcp(mut cs, copy_of(plain))
 }
 
@@ -249,7 +265,8 @@ fn browser_feedback_reaches_bwe() -> Result[(), peer.PeerError] {
     // RFC 5506 section 5: without rtcp-rsize in the offer, the same datagram is not
     // compound and is dropped as malformed.
     let compound_only = firefox_twcc(mut b.cs)
-    dropped(mut b, now, client_addr(), compound_only, MALFORMED, "standalone feedback taken without rtcp-rsize")
+    dropped(mut b, now, client_addr(), compound_only, MALFORMED,
+        "standalone feedback taken without rtcp-rsize")
     Ok(())
 }
 
@@ -323,7 +340,9 @@ type PeerSnapshot {
 }
 
 fn same_peer_snapshot(a: PeerSnapshot, b: PeerSnapshot) -> bool {
-    a.emitted_pkts == b.emitted_pkts && same(a.emitted_bytes, b.emitted_bytes) && a.emitted_seq == b.emitted_seq && same(a.emitted_payload, b.emitted_payload) && a.drops == b.drops && a.bindings == b.bindings && a.target_bps == b.target_bps && a.available == b.available
+    a.emitted_pkts == b.emitted_pkts && same(a.emitted_bytes, b.emitted_bytes) && a.emitted_seq ==
+        b.emitted_seq && same(a.emitted_payload, b.emitted_payload) && a.drops == b.drops &&
+        a.bindings == b.bindings && a.target_bps == b.target_bps && a.available == b.available
 }
 
 // Receive one authenticated packet on peer B, forward it on B's down-track, and open
@@ -335,19 +354,25 @@ fn deliver_peer_b(mut b: Rig, track: u16, step: u64, now: u64) -> (u64, Bytes, u
     } else {
         b"\x10\x00\x9d\x01\x2a\x00\x00\x02"
     }
-    let wire = media_carrying(mut b.cs, MEDIA_SSRC, seq, 3000u32 * int.widen(seq), b"a", 96, expected_body)
+    let wire = media_carrying(mut b.cs, MEDIA_SSRC, seq, 3000u32 * int.widen(seq), b"a", 96,
+        expected_body)
     let mut slot = copy_of(wire)
     peer.clear_outbox(mut b.out)
     let m = match peer.receive(mut b.p, now, peer_b_addr(), mut slot, mut b.out) {
         Ok(Media(take m)) => take m,
         _ => fail("peer B did not accept authenticated media"),
     }
-    if m.section != 0 || m.index != int.widen(seq) || !same(list.slice(slot, m.payload_at, m.payload_at + m.payload_len), expected_body) {
+    if m.section != 0 || m.index != int.widen(seq) || !same(list.slice(slot, m.payload_at,
+        m.payload_at + m.payload_len), expected_body) {
         fail("peer B decoded unexpected RTP media")
     }
     let none = result.unwrap(rtp.red.ring(0))
-    let u = rtp.rewrite.Unit(start: true, end: true, keyframe: step == 0, needs: 1, switches: 0xffffffff, frame: 0)
-    let leg = peer.Leg(src: Gen(id: 2, epoch: 1), handle: step, source: 2, index: m.index, ts: m.wide, marker: m.marker, codec: Vp8, padding_only: false, unit: u, level: None, voice: false, from: m.payload_at, len: m.payload_len, closes: 0, dd_at: 0, dd_len: 0, orientation: None, capture: None)
+    let u = rtp.rewrite.Unit(start: true, end: true, keyframe: step == 0, needs: 1,
+        switches: 0xffffffff, frame: 0)
+    let leg = peer.Leg(src: Gen(id: 2, epoch: 1), handle: step, source: 2, index: m.index,
+        ts: m.wide, marker: m.marker, codec: Vp8, padding_only: false, unit: u, level: None,
+        voice: false, from: m.payload_at, len: m.payload_len, closes: 0, dd_at: 0, dd_len: 0,
+        orientation: None, capture: None)
     if result.unwrap(peer.forward(mut b.p, now, track, leg, slot, none, mut b.out)) != OnMedia {
         fail("peer B did not emit forwarded media")
     }
@@ -374,7 +399,9 @@ fn deliver_peer_b(mut b: Rig, track: u16, step: u64, now: u64) -> (u64, Bytes, u
 
 fn snapshot_peer_b(b: Rig, take emitted: (u64, Bytes, u16, Bytes)) -> PeerSnapshot {
     let (pkts, take wire, seq, take payload) = take emitted
-    PeerSnapshot(emitted_pkts: pkts, emitted_bytes: take wire, emitted_seq: seq, emitted_payload: take payload, drops: peer.drops(b.p), bindings: peer.bindings(b.p), target_bps: peer.target_bps(b.p), available: ingress_room())
+    PeerSnapshot(emitted_pkts: pkts, emitted_bytes: take wire, emitted_seq: seq,
+        emitted_payload: take payload, drops: peer.drops(b.p), bindings: peer.bindings(b.p),
+        target_bps: peer.target_bps(b.p), available: ingress_room())
 }
 
 // Exercise peer A with an independent SRTP session and return its witnessed post-auth parse count.
@@ -391,7 +418,8 @@ fn run_peer_a_row(row: peer.IngressRow, expected_site: Site) -> u64 {
             let mut s1 = copy_of(pkt1)
             let mut s2 = copy_of(pkt2)
             match peer.receive(mut a.p, now, peer_a_addr(), mut s1, mut a.out) {
-                Ok(Media(m)) if m.index == 10 && m.section == 0 && same(list.slice(s1, m.payload_at, m.payload_at + m.payload_len), body) => {
+                Ok(Media(m)) if m.index == 10 && m.section == 0 && same(list.slice(s1, m.payload_at,
+                    m.payload_at + m.payload_len), body) => {
                     parses += 1
                 },
                 _ => fail("peer A valid media packet 1 failed"),
@@ -403,7 +431,8 @@ fn run_peer_a_row(row: peer.IngressRow, expected_site: Site) -> u64 {
                 _ => fail("peer A valid media packet 2 failed"),
             }
             let d = peer.drops(a.p)
-            if d.srtp != 0 || d.malformed != 0 || d.capacity != 0 || d.ingress_failure != 0 || list.len(a.out.pkts) != 0 {
+            if d.srtp != 0 || d.malformed != 0 || d.capacity != 0 || d.ingress_failure != 0 ||
+                list.len(a.out.pkts) != 0 {
                 fail("peer A valid media raised drops or unexpected output")
             }
         },
@@ -418,8 +447,10 @@ fn run_peer_a_row(row: peer.IngressRow, expected_site: Site) -> u64 {
                 _ => fail("peer A warm-up packet failed"),
             }
             let tampered = flip(valid2, list.len(valid2) - 1)
-            dropped(mut a, now + MS, peer_a_addr(), tampered, BAD_SRTP, "tampered tag not dropped as SRTP")
-            dropped(mut a, now + 2 * MS, peer_a_addr(), valid1, BAD_SRTP, "replayed packet not dropped as SRTP")
+            dropped(mut a, now + MS, peer_a_addr(), tampered, BAD_SRTP,
+                "tampered tag not dropped as SRTP")
+            dropped(mut a, now + 2 * MS, peer_a_addr(), valid1, BAD_SRTP,
+                "replayed packet not dropped as SRTP")
             let mut s2 = copy_of(valid2)
             match peer.receive(mut a.p, now + 3 * MS, peer_a_addr(), mut s2, mut a.out) {
                 Ok(Media(m)) if m.index == 1001 => {
@@ -428,7 +459,8 @@ fn run_peer_a_row(row: peer.IngressRow, expected_site: Site) -> u64 {
                 _ => fail("peer A valid continuation after auth/replay drops failed"),
             }
             let d = peer.drops(a.p)
-            if d.srtp != 2 || d.malformed != 0 || d.ingress_failure != 0 || list.len(a.out.pkts) != 0 {
+            if d.srtp != 2 || d.malformed != 0 || d.ingress_failure != 0 || list.len(a.out.pkts) !=
+                0 {
                 fail("peer A auth/replay accounting drifted")
             }
         },
@@ -443,16 +475,22 @@ fn run_peer_a_row(row: peer.IngressRow, expected_site: Site) -> u64 {
                 _ => fail("post-auth bad padding was not dropped cleanly"),
             }
             let d1 = peer.drops(a.p)
-            if d1.srtp != 0 || d1.malformed != 1 || d1.ingress_failure != 0 || d1.capacity != 0 || peer.control_ssrc(a.p) != ctrl || list.len(peer.bindings(a.p)) != 0 || list.len(a.out.pkts) != 0 {
-                fail("post-auth bad padding did not pass SRTP and stop before collision/publication")
+            if d1.srtp != 0 || d1.malformed != 1 || d1.ingress_failure != 0 || d1.capacity != 0 ||
+                peer.control_ssrc(a.p) != ctrl || list.len(peer.bindings(a.p)) != 0 || list.len(
+                a.out.pkts) != 0 {
+                fail(
+                    "post-auth bad padding did not pass SRTP and stop before collision/publication")
             }
             // Replaying the exact same sealed packet must now hit SRTP's replay window,
             // proving packet 1 passed authentication before the parse refusal.
-            dropped(mut a, now + MS, peer_a_addr(), bad1, BAD_SRTP, "post-auth bad padding did not commit SRTP replay window")
+            dropped(mut a, now + MS, peer_a_addr(), bad1, BAD_SRTP,
+                "post-auth bad padding did not commit SRTP replay window")
             let mut s2 = copy_of(bad2)
-            parses += peer.ingress_fixture_rtp(mut a.p, now + 2 * MS, mut s2, TypedParseRefusal, expected_site, mut a.out)
+            parses += peer.ingress_fixture_rtp(mut a.p, now + 2 * MS, mut s2, TypedParseRefusal,
+                expected_site, mut a.out)
             let d2 = peer.drops(a.p)
-            if d2.srtp != 1 || d2.malformed != 2 || d2.ingress_failure != 0 || peer.control_ssrc(a.p) != ctrl || list.len(a.out.pkts) != 0 {
+            if d2.srtp != 1 || d2.malformed != 2 || d2.ingress_failure != 0 || peer.control_ssrc(
+                a.p) != ctrl || list.len(a.out.pkts) != 0 {
                 fail("counted post-auth parse refusal accounting drifted")
             }
         },
@@ -475,11 +513,13 @@ fn run_peer_a_row(row: peer.IngressRow, expected_site: Site) -> u64 {
                 fail("rtp_in ran without isolate entry admission under zero-byte bound")
             }
             let d1 = peer.drops(a.p)
-            if d1.capacity != 1 || d1.malformed != 0 || d1.srtp != 0 || d1.ingress_failure != 0 || list.len(a.out.pkts) != 0 {
+            if d1.capacity != 1 || d1.malformed != 0 || d1.srtp != 0 || d1.ingress_failure != 0 ||
+                list.len(a.out.pkts) != 0 {
                 fail("zero-byte entry refusal moved wrong counters or published output")
             }
             // Replaying seq 31 proves SRTP opened and committed replay outside isolate before entry refusal.
-            dropped(mut a, now + 2 * MS, peer_a_addr(), blocked, BAD_SRTP, "entry refusal did not preserve SRTP open ordering")
+            dropped(mut a, now + 2 * MS, peer_a_addr(), blocked, BAD_SRTP,
+                "entry refusal did not preserve SRTP open ordering")
             let mut sa = copy_of(after)
             match peer.receive(mut a.p, now + 3 * MS, peer_a_addr(), mut sa, mut a.out) {
                 Ok(Media(m)) if m.index == 32 => {
@@ -514,7 +554,8 @@ fn run_peer_a_row(row: peer.IngressRow, expected_site: Site) -> u64 {
     parses
 }
 
-fn sfu_peer_schedule(tasks: Tasks, row: peer.IngressRow) -> (PeerSnapshot, PeerSnapshot, u64) waits {
+fn sfu_peer_schedule(tasks: Tasks, row: peer.IngressRow) -> (PeerSnapshot, PeerSnapshot,
+    u64) waits {
     let expected_site = peer.ingress_overflow_site()
     let who_b = peer.Participant(gen: Gen(id: 2, epoch: 1), room: RoomId(7))
     let mut b = established_on(3382, session_offer(), who_b, peer_b_addr())
@@ -552,15 +593,19 @@ fn two_peers_preserve_authenticated_ingress(tasks: Tasks) -> Result[(), peer.Pee
     let (take ctrl_first, take ctrl_second, _) = result.unwrap(bound bytes 33554432 {
         sfu_peer_schedule(tasks, BOnly)
     })
-    let rows: Inline[peer.IngressRow, 8] =[ValidMedia, BadAuthAndReplay, TypedParseRefusal, NoCell, CountedNoCell, Checked, NoSteps, CancelDecode]
+    let rows: Inline[peer.IngressRow, 8] =[ValidMedia, BadAuthAndReplay, TypedParseRefusal, NoCell,
+        CountedNoCell, Checked, NoSteps, CancelDecode]
     for row in rows {
         let (take actual_first, take actual_second, parses) = result.unwrap(bound bytes 33554432 {
             sfu_peer_schedule(tasks, row)
         })
-        if !same_peer_snapshot(actual_first, ctrl_first) || !same_peer_snapshot(actual_second, ctrl_second) {
-            fail("peer B emitted packet bytes/sequence, counters or quiescent payer differ from B-only control")
+        if !same_peer_snapshot(actual_first, ctrl_first) || !same_peer_snapshot(actual_second,
+            ctrl_second) {
+            fail(
+                "peer B emitted packet bytes/sequence, counters or quiescent payer differ from B-only control")
         }
-        let need_nonzero = row == ValidMedia || row == BadAuthAndReplay || row == TypedParseRefusal || row == NoCell || row == Checked || row == NoSteps
+        let need_nonzero = row == ValidMedia || row == BadAuthAndReplay || row ==
+            TypedParseRefusal || row == NoCell || row == Checked || row == NoSteps
         if need_nonzero && parses == 0 {
             fail("expected nonzero post-auth parse count")
         }

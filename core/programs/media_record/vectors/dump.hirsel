@@ -56,7 +56,8 @@ fn dump(d: Dir) -> Result[(), ()] waits {
             "-video.webm"
         }
         result.unwrap(std.file.write(d, named(codec, extension), r.files[file_of(r, VIDEO)].data))
-        result.unwrap(std.file.write(d, named(codec, "-audio.ogg"), r.files[file_of(r, AUDIO)].data))
+        result.unwrap(std.file.write(d, named(codec, "-audio.ogg"), r.files[file_of(r,
+            AUDIO)].data))
         let mut s = string.new()
         times(mut s, "audio", streams[0])
         times(mut s, "video", streams[1])

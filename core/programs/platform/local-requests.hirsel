@@ -52,7 +52,9 @@ fn store_text(which: String, e: store.Error) -> String {
 }
 
 fn group_spec(name: String) -> platform.NewGroup {
-    platform.NewGroup(name: string.from(name), tenant: string.new(), workdir: string.from(name), author: Trusted, listen: string.new(), front: None, store: string.new(), memory: None, assembly: list.new(), activation: 0u64, args: list.new(), record: None)
+    platform.NewGroup(name: string.from(name), tenant: string.new(), workdir: string.from(name),
+        author: Trusted, listen: string.new(), front: None, store: string.new(), memory: None,
+        assembly: list.new(), activation: 0u64, args: list.new(), record: None)
 }
 
 // Seeds a session's store: Ok(true) when seeded. On Bucket a prefix keeps what an earlier
@@ -66,7 +68,8 @@ fn seed_store(mut a: Actor, name: String, seed: Seed) -> Result[bool, Refused] w
     opening.limits = a.sizing.sizes.limits
     let bucket_session: Option[LocalBucket] = match a.backing {
         DiskBacking => None,
-        BucketBacking(b) => Some(share_bucket_with_prefix(b, bucket_session_prefix(b.prefix, name))),
+        BucketBacking(b) => Some(share_bucket_with_prefix(b, bucket_session_prefix(b.prefix,
+            name))),
     }
     let mut db = match take bucket_session {
         None => {
@@ -84,11 +87,15 @@ fn seed_store(mut a: Actor, name: String, seed: Seed) -> Result[bool, Refused] w
             }
         },
         Some(take b) => {
-            let place = std.object.Bucket(endpoint: string.from(b.endpoint), aws_region: string.from(b.aws_region), bucket: string.from(b.bucket), prefix: string.from(b.prefix), style: bucket_style(b.path_style))
-            let credentials = std.cred.from_secret(string.from(b.access_key_id), secret.share(b.secret), string.from(b.session_token))
+            let place = std.object.Bucket(endpoint: string.from(b.endpoint),
+                aws_region: string.from(b.aws_region), bucket: string.from(b.bucket),
+                prefix: string.from(b.prefix), style: bucket_style(b.path_style))
+            let credentials = std.cred.from_secret(string.from(b.access_key_id), secret.share(
+                b.secret), string.from(b.session_token))
             let lanes = bucket_lane_config(b)
             let deadline = std.clock.deadline_after_ms(host.mono_ns(a.clock), b.op_ms)
-            let client = match std.object.start(a.net, a.tasks, take place, take credentials, None, System, a.clock, a.random, lanes, deadline) {
+            let client = match std.object.start(a.net, a.tasks, take place, take credentials, None,
+                System, a.clock, a.random, lanes, deadline) {
                 Ok(take c) => take c,
                 Error(_) => return Error(Failed("session bucket client")),
             }
@@ -98,20 +105,23 @@ fn seed_store(mut a: Actor, name: String, seed: Seed) -> Result[bool, Refused] w
                     let slot = match store.journal_slot(mut svc) {
                         Ok(take s) => take s,
                         Error(Full(_)) => return Error(Full),
-                        Error(take e) => return Error(Failed(store_text("session stream slot: ", take e))),
+                        Error(take e) => return Error(Failed(store_text("session stream slot: ",
+                            take e))),
                     }
                     match store.streamed(take base, take slot) {
                         Ok(take attached) => take attached,
                         Error(Stream(_)) => return Error(Configuration),
                         Error(Foreign) => return Error(Configuration),
-                        Error(take e) => return Error(Failed(store_text("session stream: ", take e))),
+                        Error(take e) => return Error(Failed(store_text("session stream: ",
+                            take e))),
                     }
                 },
                 None => take base,
             }
             match store.open_authority(a.tasks, take authority, a.clock, a.random, take opening) {
                 Ok(take v) => take v,
-                Error(store.Refusal(error: take e, ..)) => return Error(Failed(store_text("session store: ", take e))),
+                Error(store.Refusal(error: take e, ..)) => return Error(Failed(store_text(
+                    "session store: ", take e))),
             }
         },
     }
@@ -129,16 +139,20 @@ fn seed_store(mut a: Actor, name: String, seed: Seed) -> Result[bool, Refused] w
     }
 }
 
-fn add_listed(mut h: platform.Host, cat: Catalog, id: u64, key: Bytes) -> Result[List[launcher.Request], platform.Refused] waits {
-    platform.add_group_with(mut h, group_spec(name_of(id)), (store.copy_env(cat), id, store.copy_env(key)), fn(mut tx, env) -> Result[(), store.Error] {
+fn add_listed(mut h: platform.Host, cat: Catalog, id: u64, key: Bytes) -> Result[List[
+    launcher.Request], platform.Refused] waits {
+    platform.add_group_with(mut h, group_spec(name_of(id)), (store.copy_env(cat), id,
+        store.copy_env(key)), fn(mut tx, env) -> Result[(), store.Error] {
         store.put(mut tx, env.0 .sessions, env.1, clone(env.2))?
         store.put(mut tx, env.0 .keys, clone(env.2), env.1)?
         store.put(mut tx, env.0 .meta, NEXT_ID, env.1 + 1u64)
     })
 }
 
-fn remove_listed(mut h: platform.Host, cat: Catalog, id: u64, key: Bytes) -> Result[List[launcher.Request], platform.Refused] waits {
-    platform.remove_with(mut h, name_of(id), Delete, (store.copy_env(cat), id, store.copy_env(key)), fn(mut tx, env) -> Result[(), store.Error] {
+fn remove_listed(mut h: platform.Host, cat: Catalog, id: u64, key: Bytes) -> Result[List[
+    launcher.Request], platform.Refused] waits {
+    platform.remove_with(mut h, name_of(id), Delete, (store.copy_env(cat), id, store.copy_env(key)),
+        fn(mut tx, env) -> Result[(), store.Error] {
         let _ = store.delete(mut tx, env.0 .keys, clone(env.2))?
         let _ = store.delete(mut tx, env.0 .sessions, env.1)?
         Ok(())

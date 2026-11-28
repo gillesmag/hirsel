@@ -4,7 +4,8 @@ fn http_binding_unavailable() -> Result[std.http.Response, std.http.HandlerError
     Ok(take response)
 }
 
-fn http_reply(status: u16, take body: String, close: bool, retry: bool, replayed: bool) -> Result[std.http.Response, std.http.HandlerError] {
+fn http_reply(status: u16, take body: String, close: bool, retry: bool, replayed: bool) -> Result[
+    std.http.Response, std.http.HandlerError] {
     let has_body = string.byte_len(body) != 0u64
     let mut response = std.http.response(status, std.http.copy_bytes(string.as_bytes(body)), close)?
     if has_body {
@@ -32,10 +33,12 @@ fn http_refusal(take why: Refusal) -> Result[std.http.Response, std.http.Handler
         Overloaded => http_reply(503u16, "", false, true, false),
         Budget(_) => http_reply(503u16, "", false, true, false),
         Deadline => http_reply(504u16, "", false, false, false),
-        RequestMismatch => http_reply(422u16, "{\"refused\":\"request_mismatch\"}", false, false, false),
+        RequestMismatch => http_reply(422u16, "{\"refused\":\"request_mismatch\"}", false, false,
+            false),
         HistoryUnavailable => http_reply(410u16, "", false, false, false),
         StreamFuture(at) => {
-            let mut response = http_reply(400u16, "{\"refused\":\"stream_future\"}", false, false, false)?
+            let mut response = http_reply(400u16, "{\"refused\":\"stream_future\"}", false, false,
+                false)?
             let mut now = string.new()
             string.push_u64(mut now, at)
             std.http.header(mut response, b"Hirsel-Now", string.into_bytes(take now))?
@@ -73,7 +76,8 @@ fn http_fault(detail: Fault, replayed: bool) -> Result[std.http.Response, std.ht
     http_reply(500u16, take text, false, false, replayed)
 }
 
-fn http_assembly_error(take problem: HttpAssemblyError) -> Result[std.http.Response, std.http.HandlerError] {
+fn http_assembly_error(take problem: HttpAssemblyError) -> Result[std.http.Response,
+    std.http.HandlerError] {
     match take problem {
         RequestBody(e) => http_reply(e.status, "", e.close, e.status == 503u16, false),
         MediaType => http_reply(415u16, "", true, false, false),
@@ -82,7 +86,8 @@ fn http_assembly_error(take problem: HttpAssemblyError) -> Result[std.http.Respo
     }
 }
 
-fn http_json_reply(status: u16, take data: Bytes, offset: u64, plan: Arc[std.json.JsonPlan], root: u64, replayed: bool) -> Result[std.http.Response, std.http.HandlerError] {
+fn http_json_reply(status: u16, take data: Bytes, offset: u64, plan: Arc[std.json.JsonPlan],
+    root: u64, replayed: bool) -> Result[std.http.Response, std.http.HandlerError] {
     match std.http.response_json(status, take data, offset, arc.share(plan), root) {
         Ok(take response) => {
             let mut reply = take response
@@ -92,13 +97,16 @@ fn http_json_reply(status: u16, take data: Bytes, offset: u64, plan: Arc[std.jso
             }
             Ok(take reply)
         },
-        Error(JsonEncoding(DepthLimit)) => http_reply(500u16, "{\"fault\":\"depth\"}", false, false, replayed),
-        Error(JsonEncoding(_)) => http_reply(500u16, "{\"fault\":\"codec\"}", false, false, replayed),
+        Error(JsonEncoding(DepthLimit)) => http_reply(500u16, "{\"fault\":\"depth\"}", false, false,
+            replayed),
+        Error(JsonEncoding(_)) => http_reply(500u16, "{\"fault\":\"codec\"}", false, false,
+            replayed),
         Error(JsonResponse(e)) => Error(e),
     }
 }
 
-fn http_mark_outcome(mut reply: std.http.Response, req: std.http.Request, mode: Mode, expires: Option[u64]) -> Result[(), std.http.ResponseError] {
+fn http_mark_outcome(mut reply: std.http.Response, req: std.http.Request, mode: Mode,
+    expires: Option[u64]) -> Result[(), std.http.ResponseError] {
     if mode == Keyed {
         let Some(at) = expires else {
             return Ok(())
@@ -114,7 +122,8 @@ fn http_mark_outcome(mut reply: std.http.Response, req: std.http.Request, mode: 
     std.http.mark_committed(mut reply, req)
 }
 
-fn http_render_stream(req: std.http.Request, binding: HttpBinding, plan: Arc[std.json.JsonPlan], take delivered: RelayOutcome) -> Result[std.http.Response, std.http.HandlerError] {
+fn http_render_stream(req: std.http.Request, binding: HttpBinding, plan: Arc[std.json.JsonPlan],
+    take delivered: RelayOutcome) -> Result[std.http.Response, std.http.HandlerError] {
     let RelayOutcome(payload: take payload, replayed: replayed, expires: expires) = take delivered
     let mut offset = 0u64
     let tag = std.codec.take_tag(payload, mut offset, 5u32) ?=> |_| StatusInvalid
@@ -158,7 +167,8 @@ fn http_render_stream(req: std.http.Request, binding: HttpBinding, plan: Arc[std
     }
 }
 
-fn http_refused_attempt(req: std.http.Request, take why: Refusal) -> Result[std.http.Response, std.http.HandlerError] {
+fn http_refused_attempt(req: std.http.Request, take why: Refusal) -> Result[std.http.Response,
+    std.http.HandlerError] {
     if let None = std.http.field(req, b"idempotency-key") {
         return http_refusal(take why)
     }
@@ -178,7 +188,8 @@ fn http_refused_attempt(req: std.http.Request, take why: Refusal) -> Result[std.
     Ok(take response)
 }
 
-fn http_render_delivery(req: std.http.Request, binding: HttpBinding, plan: Arc[std.json.JsonPlan], take delivery: RelayDelivery) -> Result[std.http.Response, std.http.HandlerError] {
+fn http_render_delivery(req: std.http.Request, binding: HttpBinding, plan: Arc[std.json.JsonPlan],
+    take delivery: RelayDelivery) -> Result[std.http.Response, std.http.HandlerError] {
     match take delivery {
         Answered(take delivered) => http_render_stream(req, binding, plan, take delivered),
         RefusedBeforePost(take why) => http_refused_attempt(req, take why),

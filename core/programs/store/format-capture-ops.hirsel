@@ -1,5 +1,6 @@
 // The capture decoder retains only offsets into a checksummed frame.
-pub type CaptureOp = CapturePut(u64, u64, u64, u64) | CaptureDirect(u64, u64, u64, DirectBlob) | CaptureDelete(u64, u64, u64) | CaptureTrim(u32, u64, u64)
+pub type CaptureOp = CapturePut(u64, u64, u64, u64) | CaptureDirect(u64, u64, u64, DirectBlob)
+    | CaptureDelete(u64, u64, u64) | CaptureTrim(u32, u64, u64)
 
 pub type CaptureOps {
     at: u64,
@@ -25,7 +26,8 @@ pub fn capture_data_ops(path: String, raw: Bytes) -> Result[CaptureOps, types.Fa
     Ok(CaptureOps(at: at, left: op_count, identities: None))
 }
 
-pub fn capture_blob_width(path: String, raw: Bytes, mut at: u64, limit: u64) -> Result[u64, types.Failure] {
+pub fn capture_blob_width(path: String, raw: Bytes, mut at: u64, limit: u64) -> Result[u64,
+    types.Failure] {
     let size = disk_number(path, raw, mut at, 4)?
     if size > limit || size > list.len(raw) - at {
         return Error(disk_fault(path, at, Malformed))
@@ -33,7 +35,8 @@ pub fn capture_blob_width(path: String, raw: Bytes, mut at: u64, limit: u64) -> 
     Ok(size)
 }
 
-pub fn capture_next_op(path: String, raw: Bytes, value_limit: u64, mut ops: CaptureOps) -> Result[Option[CaptureOp], types.Failure] {
+pub fn capture_next_op(path: String, raw: Bytes, value_limit: u64, mut ops: CaptureOps) -> Result[
+    Option[CaptureOp], types.Failure] {
     if ops.left == 0 {
         return Ok(None)
     }
@@ -62,7 +65,8 @@ pub fn capture_next_op(path: String, raw: Bytes, value_limit: u64, mut ops: Capt
         return Ok(Some(CaptureDelete(key_at, key_len, prior)))
     }
     if kind == 4 {
-        let direct = decode_direct_blob(path, raw, mut ops.at, list.slice(raw, key_at, key_at + key_len), value_limit)?
+        let direct = decode_direct_blob(path, raw, mut ops.at, list.slice(raw, key_at, key_at +
+            key_len), value_limit)?
         record_direct_identity(path, key_at, mut ops.identities, direct)?
         return Ok(Some(CaptureDirect(key_at, key_len, prior, direct)))
     }

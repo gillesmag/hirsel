@@ -5,11 +5,13 @@ fn unhex(s: String) -> Bytes {
 // Record headers and AAD are assembled by hand. The ciphertext and tag use
 // Python cryptography over the RFC 7627 PRF and RFC 5246 key block.
 fn finished_zero() -> Bytes {
-    unhex("16fefd000100000000000000300001000000000000c2747a6bc07facf7eac66f98da7a85ceefe61b4151209fce1d2b83bc16bee94e228db0ffaaf262a1")
+    unhex(
+        "16fefd000100000000000000300001000000000000c2747a6bc07facf7eac66f98da7a85ceefe61b4151209fce1d2b83bc16bee94e228db0ffaaf262a1")
 }
 
 fn finished_one() -> Bytes {
-    unhex("16fefd000100000000000100300001000000000001b030bc39d82de32bd76938489ae8eba801e6cb57ab113b502b221b3dd892f894dc316b2c09581c42")
+    unhex(
+        "16fefd000100000000000100300001000000000001b030bc39d82de32bd76938489ae8eba801e6cb57ab113b502b221b3dd892f894dc316b2c09581c42")
 }
 
 fn app_two() -> Bytes {
@@ -33,7 +35,8 @@ fn app_seventy_four() -> Bytes {
 }
 
 fn chacha_zero() -> Bytes {
-    unhex("16fefd00010000000000000028d60e4d7aef1dddf9714e53aac9a93e89b55d26e0206e90bfa38bb03b040a826a8be961a6d6f69df0")
+    unhex(
+        "16fefd00010000000000000028d60e4d7aef1dddf9714e53aac9a93e89b55d26e0206e90bfa38bb03b040a826a8be961a6d6f69df0")
 }
 
 fn bad_tag() -> Bytes {
@@ -41,8 +44,10 @@ fn bad_tag() -> Bytes {
 }
 
 fn schedules(suite: schedule.Suite12) -> (schedule.Schedule, schedule.Schedule) {
-    let a = provide.random_tape(unhex("49af42ba7f7994852d713ef2784bcbcaa7911de26adc5642cb634540e7ea5005"))
-    let b = provide.random_tape(unhex("b1580eeadf6dd589b8ef4f2d5652578cc810e9980191ec8d058308cea216a21e"))
+    let a = provide.random_tape(unhex(
+        "49af42ba7f7994852d713ef2784bcbcaa7911de26adc5642cb634540e7ea5005"))
+    let b = provide.random_tape(unhex(
+        "b1580eeadf6dd589b8ef4f2d5652578cc810e9980191ec8d058308cea216a21e"))
     let mut cp: Bytes = list.with_capacity(32)
     let mut sp: Bytes = list.with_capacity(32)
     let local = result.unwrap(secret.key_share(a, X25519, mut cp))
@@ -73,12 +78,14 @@ fn application(mut r: dtls.Records, mut a: dtls.Ahead, wire: Bytes, want: Bytes)
     }
 }
 
-fn dropped(mut r: dtls.Records, mut a: dtls.Ahead, wire: Bytes, replayed: u64, tampered: u64, stale: u64) {
+fn dropped(mut r: dtls.Records, mut a: dtls.Ahead, wire: Bytes, replayed: u64, tampered: u64,
+    stale: u64) {
     if let Discarded = received(mut r, mut a, wire) {} else {
         fail("expected discard")
     }
     let counts = dtls.record_discards(r)
-    if counts.replayed != replayed || counts.tampered != tampered || counts.stale_epoch != stale || counts.malformed != 0 || counts.overflow != 1 {
+    if counts.replayed != replayed || counts.tampered != tampered || counts.stale_epoch != stale ||
+        counts.malformed != 0 || counts.overflow != 1 {
         fail("discard class")
     }
     if let Some(_) = dtls.record_close(r) {
@@ -95,7 +102,8 @@ fn receive_flight_six(mut r: dtls.Records, mut a: dtls.Ahead, server: schedule.S
             fail("plaintext handshake record")
         }
         let mut at = 0u64
-        let event = result.unwrap(dtls.receive_fragment(mut hs, mut r, mut a, h.epoch, body, mut at))
+        let event = result.unwrap(dtls.receive_fragment(mut hs, mut r, mut a, h.epoch, body,
+            mut at))
         match event {
             Buffered => {
                 let Some(message) = dtls.next_message(mut hs, mut a) else {
@@ -128,16 +136,19 @@ fn receive_flight_six(mut r: dtls.Records, mut a: dtls.Ahead, server: schedule.S
     let HandshakeRecord(h, take body) = result.unwrap(dtls.next_early_record(mut r, mut a)) else {
         fail("held Finished missing")
     }
-    if h.epoch != 1 || h.sequence != 0 || body != unhex("1400000c000500000000000c000102030405060708090a0b") {
+    if h.epoch != 1 || h.sequence != 0 || body != unhex(
+        "1400000c000500000000000c000102030405060708090a0b") {
         fail("Finished wire and plaintext")
     }
     let counts = dtls.record_discards(r)
-    if counts.replayed != 0 || counts.malformed != 0 || counts.tampered != 0 || counts.stale_epoch != 0 {
+    if counts.replayed != 0 || counts.malformed != 0 || counts.tampered != 0 ||
+        counts.stale_epoch != 0 {
         fail("epoch-0 sequence advanced replay state")
     }
 }
 
-fn check_write(mut s: schedule.Schedule, suite: schedule.Suite12, zero: Bytes, repeat: Option[Bytes]) {
+fn check_write(mut s: schedule.Schedule, suite: schedule.Suite12, zero: Bytes, repeat: Option[
+    Bytes]) {
     let mut r = dtls.records(4)
     let mut out: Bytes = list.with_capacity(256)
     let ccs = unhex("14fefd0000000000000004000101")
@@ -149,7 +160,8 @@ fn check_write(mut s: schedule.Schedule, suite: schedule.Suite12, zero: Bytes, r
     let finished = unhex("1400000c000500000000000c000102030405060708090a0b")
     let used = list.len(out)
     let wrote = result.unwrap(dtls.write_record(mut r, 256, 22, finished, mut out))
-    if wrote != list.len(zero) || list.compare_bytes(list.slice(out, used, list.len(out)), zero) != Equal {
+    if wrote != list.len(zero) || list.compare_bytes(list.slice(out, used, list.len(out)), zero) !=
+        Equal {
         fail("epoch-1 record ciphertext, number, explicit nonce or length")
     }
     if let Some(expected) = repeat {
@@ -199,8 +211,10 @@ fn record_replay_and_discards() -> Result[(), ()] {
     let mut chacha_send = take chacha_client
     check_write(mut chacha_send, ChaCha20Poly1305Sha256, chacha_zero(), None)
     let mut chacha_receive = dtls.records(0)
-    result.unwrap(dtls.start_receiving_protected(mut chacha_receive, chacha_server, ChaCha20Poly1305Sha256))
-    let HandshakeRecord(_, take chacha_body) = received(mut chacha_receive, mut a, chacha_zero()) else {
+    result.unwrap(dtls.start_receiving_protected(mut chacha_receive, chacha_server,
+        ChaCha20Poly1305Sha256))
+    let HandshakeRecord(_, take chacha_body) = received(mut chacha_receive, mut a,
+        chacha_zero()) else {
         fail("ChaCha20 record did not authenticate")
     }
     if chacha_body != unhex("1400000c000500000000000c000102030405060708090a0b") {
@@ -224,7 +238,8 @@ fn fragment(prefix: String, body: Bytes, lo: u64, hi: u64) -> Bytes {
     wire
 }
 
-fn feed(mut rx: dtls.Reassembly, mut r: dtls.Records, mut a: dtls.Ahead, input: Bytes) -> Result[dtls.FragmentEvent, dtls.HandshakeError] {
+fn feed(mut rx: dtls.Reassembly, mut r: dtls.Records, mut a: dtls.Ahead, input: Bytes) -> Result[
+    dtls.FragmentEvent, dtls.HandshakeError] {
     let mut at = 0u64
     let event = dtls.receive_fragment(mut rx, mut r, mut a, 0, input, mut at)?
     if list.len(input) != at {
@@ -237,7 +252,8 @@ fn check_fragment_writes(body: Bytes) {
     let mut r = dtls.records(0)
     let mut offset = 0u64
     let mut datagram: Bytes = list.with_capacity(300)
-    let done = result.unwrap(dtls.write_handshake_record(mut r, 300, 11, 1, body, mut offset, mut datagram))
+    let done = result.unwrap(dtls.write_handshake_record(mut r, 300, 11, 1, body, mut offset,
+        mut datagram))
     let first = fragment("16fefd0000000000000000011f0b000bb80001000000000113", body, 0, 275)
     if done || offset != 275 || datagram != first {
         fail("fragment at MTU boundary")
@@ -250,7 +266,8 @@ fn check_fragment_writes(body: Bytes) {
         fail("refusal changed output or offset")
     }
     list.clear(mut datagram)
-    let _: bool = result.unwrap(dtls.write_handshake_record(mut r, 300, 11, 1, body, mut offset, mut datagram))
+    let _: bool = result.unwrap(dtls.write_handshake_record(mut r, 300, 11, 1, body, mut offset,
+        mut datagram))
     let second = fragment("16fefd0000000000000001011f0b000bb80001000113000113", body, 275, 550)
     if offset != 550 || datagram != second {
         fail("next fragment offset or record sequence")
@@ -299,7 +316,8 @@ fn fragments_reassemble() -> Result[(), ()] {
     let mut a = dtls.ahead(2)
     let mut rx = dtls.reassembly(0, 3000)
     let mut t = dtls.transcript(3000)
-    let hello = unhex("fefd000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f00000002c02b0100")
+    let hello = unhex(
+        "fefd000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f00000002c02b0100")
     let hello_tail = fragment("0100002a0000000014000016", hello, 20, 42)
     let hello_head = fragment("0100002a0000000000000014", hello, 0, 20)
     result.unwrap(feed(mut rx, mut r, mut a, hello_tail))
@@ -357,7 +375,8 @@ fn fragments_reassemble() -> Result[(), ()] {
     if let Error(HandshakeFailure) = dtls.append_transcript(mut bounded, 2, 1, b"") {} else {
         fail("transcript grew past 3 * max_message")
     }
-    if list.compare_bytes(dtls.transcript_bytes(bounded), unhex("010000030000000000000003313233")) != Equal {
+    if list.compare_bytes(dtls.transcript_bytes(bounded), unhex(
+        "010000030000000000000003313233")) != Equal {
         fail("transcript changed on refusal")
     }
     check_fragment_writes(body)
@@ -447,13 +466,16 @@ fn dtls_record_total_law(pkt: Bytes) -> Result[(), String] {
         while at < len && steps < 32 {
             match dtls.record_header(pkt, at, mode) {
                 Some(h) => {
-                    if h.start != at + 13 || h.end < h.start || h.end > len || h.sequence > 0xffffffffffff {
-                        return Error(string.from("record_header returned invalid bounds or sequence"))
+                    if h.start != at + 13 || h.end < h.start || h.end > len || h.sequence >
+                        0xffffffffffff {
+                        return Error(string.from(
+                            "record_header returned invalid bounds or sequence"))
                     }
                     if let Fixed = mode {
                         let re = dtls_reencode_record(pkt, h)
                         if re != list.slice(pkt, at, h.end) {
-                            return Error(string.from("DTLS Fixed record did not re-encode to consumed prefix"))
+                            return Error(string.from(
+                                "DTLS Fixed record did not re-encode to consumed prefix"))
                         }
                     }
                     at = h.end
@@ -534,7 +556,8 @@ fn total_suite(k: u64) -> schedule.Suite12 {
 }
 
 // Reviewed DTLS record datagrams. Regenerate with fixtures.py rows dtls-record --write.
-const REVIEWED_DTLS_RECORD: String = "accepted-ccs-before-next-record accepted 0 14fefd000000000000000100010116feff000000000001020300020101 1400000000000000000001000000000000000d000000000000000e01 -\naccepted-legacy-client-hello accepted 1 16feff000000000001020300020101 1600000000000000010203000000000000000d000000000000000f0101 -\nrefused-legacy-record-in-fixed-mode discarded-malformed 0 16feff000000000001020300020101 000000000000000f0000000000000001 -\nrefused-truncated-record discarded-malformed 0 14fefd00000000000000010001 000000000000000d0000000000000001 -\n"
+const REVIEWED_DTLS_RECORD: String =
+    "accepted-ccs-before-next-record accepted 0 14fefd000000000000000100010116feff000000000001020300020101 1400000000000000000001000000000000000d000000000000000e01 -\naccepted-legacy-client-hello accepted 1 16feff000000000001020300020101 1600000000000000010203000000000000000d000000000000000f0101 -\nrefused-legacy-record-in-fixed-mode discarded-malformed 0 16feff000000000001020300020101 000000000000000f0000000000000001 -\nrefused-truncated-record discarded-malformed 0 14fefd00000000000000010001 000000000000000d0000000000000001 -\n"
 
 fn reviewed_dtls_case(surface: String, raw: Bytes) -> (String, Bytes) {
     let mode: dtls.RecordVersion = if surface == "0" {
@@ -556,7 +579,9 @@ fn reviewed_dtls_case(surface: String, raw: Bytes) -> (String, Bytes) {
         return ("discarded-malformed", take shown)
     }
     let body = match event {
-        Ok(HandshakeRecord(received_header, take body)) if received_header.kind == h.kind && received_header.epoch == h.epoch && received_header.sequence == h.sequence && received_header.start == h.start && received_header.end == h.end => take body,
+        Ok(HandshakeRecord(received_header, take body)) if received_header.kind == h.kind &&
+            received_header.epoch == h.epoch && received_header.sequence == h.sequence &&
+            received_header.start == h.start && received_header.end == h.end => take body,
         Ok(ChangeCipherSpec) if h.kind == 20 => clone(list.slice(raw, h.start, h.end)),
         _ => fail("unexpected reviewed DTLS record event"),
     }
@@ -579,7 +604,8 @@ fn reviewed_dtls_field(row: String, mut at: u64) -> View[String] in row {
     string.slice(row, start, end)
 }
 
-fn reviewed_dtls_matches(actual: String, projection: Bytes, expected: String, fields: Bytes) -> bool {
+fn reviewed_dtls_matches(actual: String, projection: Bytes, expected: String, fields: Bytes) ->
+    bool {
     actual == expected && projection == fields
 }
 
@@ -611,7 +637,8 @@ fn reviewed_dtls_record() -> Result[(), ()] {
         }
         let (class, take first) = reviewed_dtls_case(surface, raw)
         let (replayed, take second) = reviewed_dtls_case(surface, raw)
-        if class != replayed || first != second || !reviewed_dtls_matches(class, first, expected, fields) {
+        if class != replayed || first != second || !reviewed_dtls_matches(class, first, expected,
+            fields) {
             fail(string.from(id))
         }
         // Feed a wrong expectation through the same comparison.

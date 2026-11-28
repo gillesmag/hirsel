@@ -11,7 +11,9 @@ pub fn history_check_follower_path(client: std.object.Client) -> Result[(), type
     })
 }
 
-pub fn object_follow_head(mut source: history.ObjectPackRead, previous: Option[Arc[FollowCapture]], mut scratch: Bytes) -> Result[Option[(history.HistoryCapture, std.object.ETag)], types.Failure] waits {
+pub fn object_follow_head(mut source: history.ObjectPackRead, previous: Option[Arc[FollowCapture]],
+    mut scratch: Bytes) -> Result[Option[(history.HistoryCapture, std.object.ETag)],
+    types.Failure] waits {
     if let Some(capture) = previous {
         let Some(old) = view capture.remote else {
             fail("object follower missing remote head")
@@ -35,21 +37,28 @@ pub fn object_follow_head(mut source: history.ObjectPackRead, previous: Option[A
     Ok(Some((take latest, tag)))
 }
 
-fn object_floor_loaded(mut source: history.ObjectPackRead, captured: history.HistoryHead, mark: history.HistoryMark, raw: Bytes, at_most: u64, ceiling: u64) -> Result[Option[Arc[FollowCapture]], types.Failure] waits {
-    let manifest = history.history_read_manifest(mut source.client, captured.store, mark, captured.checkpoint.seq, source.deadline)?
+fn object_floor_loaded(mut source: history.ObjectPackRead, captured: history.HistoryHead,
+    mark: history.HistoryMark, raw: Bytes, at_most: u64, ceiling: u64) -> Result[Option[Arc[
+    FollowCapture]], types.Failure] waits {
+    let manifest = history.history_read_manifest(mut source.client, captured.store, mark,
+        captured.checkpoint.seq, source.deadline)?
     if manifest.branches[0u64].version > at_most {
         return Ok(None)
     }
-    let (take recovered, _) = history_open_checkpoint(mut source, captured, mark, raw, take manifest, ceiling)?
+    let (take recovered, _) = history_open_checkpoint(mut source, captured, mark, raw,
+        take manifest, ceiling)?
     let resident = journal.journal_account(recovered)?
     let pager.JournalReplay(state: take state, next_node: stamp, ..) = take recovered
-    Ok(Some(follow_capture(captured.store, take state, resident, None, 0, catalog.stamp_after(stamp)?)?))
+    Ok(Some(follow_capture(captured.store, take state, resident, None, 0, catalog.stamp_after(
+        stamp)?)?))
 }
 
-fn check_floor_missing[T](mut source: history.ObjectPackRead, captured: history.HistoryHead, take loaded: Result[T, types.Failure], mut scratch: Bytes) -> Result[T, types.Failure] waits {
+fn check_floor_missing[T](mut source: history.ObjectPackRead, captured: history.HistoryHead,
+    take loaded: Result[T, types.Failure], mut scratch: Bytes) -> Result[T, types.Failure] waits {
     match take loaded {
         Error(HistoryMissing(file, missing)) => {
-            let witness = history.history_witness(mut source.client, captured, None, file, missing, mut scratch, source.deadline)?
+            let witness = history.history_witness(mut source.client, captured, None, file, missing,
+                mut scratch, source.deadline)?
             match witness {
                 HistoryEvicted(newer) => Error(Reclaimed(newer.head.floor)),
                 _ => Error(Remote(Retriable(Deadline))),
@@ -60,7 +69,8 @@ fn check_floor_missing[T](mut source: history.ObjectPackRead, captured: history.
     }
 }
 
-pub fn object_follow_floor(mut source: history.ObjectPackRead, expected: Option[types.StoreKey], ceiling: u64, at_most: u64) -> Result[Option[Arc[FollowCapture]], types.Failure] waits {
+pub fn object_follow_floor(mut source: history.ObjectPackRead, expected: Option[types.StoreKey],
+    ceiling: u64, at_most: u64) -> Result[Option[Arc[FollowCapture]], types.Failure] waits {
     let mut scratch = manifest.disk_allocation(fn() -> Result[Bytes, types.Failure] {
         Ok(list.with_capacity(history.HISTORY_HEAD_LIMIT))
     })?
@@ -71,7 +81,8 @@ pub fn object_follow_floor(mut source: history.ObjectPackRead, expected: Option[
     let head = current.head
     manifest.check_expected_store(expected, head.store)?
     let latest_mark = history.history_checkpoint(mut source.client, head, source.deadline)
-    let (take mark, take raw) = check_floor_missing(mut source, head, take latest_mark, mut scratch)?
+    let (take mark, take raw) = check_floor_missing(mut source, head, take latest_mark,
+        mut scratch)?
     let latest = object_floor_loaded(mut source, head, mark, raw, at_most, ceiling)
     if let Some(take chosen) = check_floor_missing(mut source, head, take latest, mut scratch)? {
         return Ok(Some(take chosen))
@@ -83,11 +94,14 @@ pub fn object_follow_floor(mut source: history.ObjectPackRead, expected: Option[
         let mut older = head
         older.checkpoint = reference
         let name = history.history_read_key("e-", reference)?
-        let older_mark = history.history_read_object(mut source.client, name, reference, source.deadline)
+        let older_mark = history.history_read_object(mut source.client, name, reference,
+            source.deadline)
         let earlier_raw = check_floor_missing(mut source, older, take older_mark, mut scratch)?
         let earlier = history.history_read_mark(name, head.store, reference, earlier_raw)?
-        let selected = object_floor_loaded(mut source, older, earlier, earlier_raw, at_most, ceiling)
-        if let Some(take chosen) = check_floor_missing(mut source, older, take selected, mut scratch)? {
+        let selected = object_floor_loaded(mut source, older, earlier, earlier_raw, at_most,
+            ceiling)
+        if let Some(take chosen) = check_floor_missing(mut source, older, take selected,
+            mut scratch)? {
             return Ok(Some(take chosen))
         }
     }

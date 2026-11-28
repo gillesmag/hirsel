@@ -62,7 +62,8 @@ fn documentation(net: u32) -> turn.Allow {
 
 fn new_relay(take c: turn.RelayConfig, take pool: List[Addr], seed: u64) -> turn.Relay {
     let rnd = provide.random(seed)
-    result.unwrap(turn.relay(take c, rnd, sealed(20, 0x0b, "kdf"), sealed(32, 0x5a, "mac"), take pool))
+    result.unwrap(turn.relay(take c, rnd, sealed(20, 0x0b, "kdf"), sealed(32, 0x5a, "mac"),
+        take pool))
 }
 
 fn udp(client: Addr) -> turn.Origin {
@@ -73,13 +74,15 @@ fn ns(t: u64) -> turn.Now {
     turn.Now(mono_ns: t, unix_s: UNIX)
 }
 
-fn offer(mut rl: turn.Relay, now: turn.Now, rnd: Random, o: turn.Origin, packet: Bytes, mut out: Bytes) -> turn.Out {
+fn offer(mut rl: turn.Relay, now: turn.Now, rnd: Random, o: turn.Origin, packet: Bytes,
+    mut out: Bytes) -> turn.Out {
     let mut p = copy_of(packet)
     result.unwrap(turn.from_client(mut rl, now, rnd, o, mut p, mut out))
 }
 
 /// The relay's response to packet from o, which must answer.
-fn exchange(mut rl: turn.Relay, now: turn.Now, rnd: Random, o: turn.Origin, packet: Bytes) -> Bytes {
+fn exchange(mut rl: turn.Relay, now: turn.Now, rnd: Random, o: turn.Origin, packet: Bytes) ->
+    Bytes {
     let mut out = buffer(0)
     let Reply(to, n) = offer(mut rl, now, rnd, o, packet, mut out) else {
         fail("request not answered")
@@ -109,7 +112,8 @@ fn minted_key(subject: Bytes) -> Secret {
 }
 
 /// A request from name signed with MESSAGE-INTEGRITY-SHA256, extras first.
-fn signed_by(name: Bytes, take key: Secret, method: u16, low: u64, nonce: Bytes, extras: List[Extra]) -> Bytes {
+fn signed_by(name: Bytes, take key: Secret, method: u16, low: u64, nonce: Bytes, extras: List[
+    Extra]) -> Bytes {
     let mut out = buffer(1024)
     let mut scratch = buffer(1024)
     let tx = stun_ice.Transaction(high: 0x01020304, low: low)
@@ -121,7 +125,8 @@ fn signed_by(name: Bytes, take key: Secret, method: u16, low: u64, nonce: Bytes,
         }
     }
     add_credentials(mut b, name, nonce, 1, mut out)
-    let n = result.unwrap(stun_ice.finish(take b, Sha256, Long(take key), false, mut out, mut scratch))
+    let n = result.unwrap(stun_ice.finish(take b, Sha256, Long(take key), false, mut out,
+        mut scratch))
     list.truncate(mut out, n)
     out
 }
@@ -189,7 +194,8 @@ fn send_indication(peer: Addr, payload: Bytes, low: u64) -> Bytes {
     let mut b = result.unwrap(stun_ice.start(stun_ice.SEND, Indication, tx, mut out))
     result.unwrap(stun_ice.add_xor_addr(mut b, stun_ice.XOR_PEER_ADDRESS, peer, mut out))
     result.unwrap(stun_ice.add(mut b, stun_ice.DATA, payload, mut out))
-    let n = result.unwrap(stun_ice.finish(take b, NoIntegrity, Short(b""), false, mut out, mut scratch))
+    let n = result.unwrap(stun_ice.finish(take b, NoIntegrity, Short(b""), false, mut out,
+        mut scratch))
     list.truncate(mut out, n)
     out
 }
@@ -204,18 +210,21 @@ fn channel_data(number: u16, payload: Bytes) -> Bytes {
 }
 
 /// Where the relay sends packet from o: the (relayed, peer) pair and the payload, or None.
-fn relayed_to(mut rl: turn.Relay, now: turn.Now, rnd: Random, o: turn.Origin, packet: Bytes) -> Option[(Addr, Addr, Bytes)] {
+fn relayed_to(mut rl: turn.Relay, now: turn.Now, rnd: Random, o: turn.Origin, packet: Bytes) ->
+    Option[(Addr, Addr, Bytes)] {
     let mut p = copy_of(packet)
     let mut out = buffer(0)
     match result.unwrap(turn.from_client(mut rl, now, rnd, o, mut p, mut out)) {
-        ToPeer(relayed, peer, range) => Some((relayed, peer, copy_of(list.slice(p, range.lo, range.hi)))),
+        ToPeer(relayed, peer, range) => Some((relayed, peer, copy_of(list.slice(p, range.lo,
+            range.hi)))),
         Nothing => None,
         _ => fail("an indication or ChannelData was answered"),
     }
 }
 
 /// The bytes the relay sends to its client for payload from peer on relayed, or None.
-fn from_peer_bytes(mut rl: turn.Relay, now: turn.Now, relayed: Addr, peer: Addr, payload: Bytes) -> Option[(turn.Origin, Bytes)] {
+fn from_peer_bytes(mut rl: turn.Relay, now: turn.Now, relayed: Addr, peer: Addr, payload: Bytes) ->
+    Option[(turn.Origin, Bytes)] {
     let lo = turn.HEADROOM
     let hi = lo + list.len(payload)
     let mut slot = buffer(hi + 3)
@@ -258,7 +267,8 @@ fn ordered(rnd: Random) -> Ordered {
     let a = nonce_for(mut rl, at(1000), rnd, udp(HOST_A))
     let b = nonce_for(mut rl, at(1000), rnd, udp(HOST_B))
     let n = nonce_for(mut rl, at(1000), rnd, udp(HOST_C))
-    let first = exchange(mut rl, at(1000), rnd, udp(HOST_A), alice(stun_ice.ALLOCATE, 1, a, list_of1(udp_transport())))
+    let first = exchange(mut rl, at(1000), rnd, udp(HOST_A), alice(stun_ice.ALLOCATE, 1, a,
+        list_of1(udp_transport())))
     if code_of(first) != 0 {
         fail("the first Allocate failed")
     }
@@ -271,7 +281,8 @@ fn ordered_code(mut s: Ordered, rnd: Random, from: Addr, low: u64, extras: List[
     } else {
         copy_of(s.b)
     }
-    code_of(exchange(mut s.rl, at(2000), rnd, udp(from), alice(stun_ice.ALLOCATE, low, nonce, extras)))
+    code_of(exchange(mut s.rl, at(2000), rnd, udp(from), alice(stun_ice.ALLOCATE, low, nonce,
+        extras)))
 }
 
 /// bug: run RFC 8656 section 7.2's Allocate checks out of order, so a request breaking
@@ -284,18 +295,21 @@ fn allocate_check_order() -> Result[(), turn.TurnError] {
     let rnd = provide.random(102)
     let mut s = ordered(rnd)
     // Step 2: a second Allocate on HOST_A's allocation, with no REQUESTED-TRANSPORT and every later fault.
-    if ordered_code(mut s, rnd, HOST_A, 2, list_of4(dont_fragment(), token(), family_v6(), extra_v6())) != 437 {
+    if ordered_code(mut s, rnd, HOST_A, 2, list_of4(dont_fragment(), token(), family_v6(),
+        extra_v6())) != 437 {
         fail("step 2: not 437")
     }
     // Step 3: TCP (442) before DONT-FRAGMENT (420) and the token() (508).
-    if ordered_code(mut s, rnd, HOST_B, 3, list_of3(Raw(stun_ice.REQUESTED_TRANSPORT, b"\x06\x00\x00\x00"), dont_fragment(), token())) != 442 {
+    if ordered_code(mut s, rnd, HOST_B, 3, list_of3(Raw(stun_ice.REQUESTED_TRANSPORT,
+        b"\x06\x00\x00\x00"), dont_fragment(), token())) != 442 {
         fail("step 3: not 442")
     }
     if ordered_code(mut s, rnd, HOST_B, 4, list_of2(dont_fragment(), token())) != 400 {
         fail("step 3: a missing REQUESTED-TRANSPORT is not 400")
     }
     // Step 4: DONT-FRAGMENT (420) before the token() alone (508).
-    let df = exchange(mut s.rl, at(2000), rnd, udp(HOST_B), alice(stun_ice.ALLOCATE, 5, copy_of(s.b), list_of3(udp_transport(), dont_fragment(), token())))
+    let df = exchange(mut s.rl, at(2000), rnd, udp(HOST_B), alice(stun_ice.ALLOCATE, 5, copy_of(
+        s.b), list_of3(udp_transport(), dont_fragment(), token())))
     if code_of(df) != 420 || list.compare_bytes(value_of(df, 0x000a), b"\x00\x1a") != Equal {
         fail("step 4: not 420 listing 0x001A")
     }
@@ -303,15 +317,18 @@ fn allocate_check_order() -> Result[(), turn.TurnError] {
     if ordered_code(mut s, rnd, HOST_B, 6, list_of2(udp_transport(), token())) != 508 {
         fail("step 5: a token() alone is not 508")
     }
-    if ordered_code(mut s, rnd, HOST_B, 7, list_of4(udp_transport(), token(), family_v6(), reserve())) != 400 {
+    if ordered_code(mut s, rnd, HOST_B, 7, list_of4(udp_transport(), token(), family_v6(),
+        reserve())) != 400 {
         fail("step 5: a token() with a family is not 400")
     }
     // Step 6: both families (400) before IPv6 on an IPv4 pool (440).
-    if ordered_code(mut s, rnd, HOST_B, 8, list_of3(udp_transport(), family_v6(), extra_v6())) != 400 {
+    if ordered_code(mut s, rnd, HOST_B, 8, list_of3(udp_transport(), family_v6(), extra_v6())) !=
+        400 {
         fail("step 6: not 400")
     }
     // Step 7: IPv6 on an IPv4 pool (440) before EVEN-PORT R = 1 (508) and the quota (486).
-    if ordered_code(mut s, rnd, HOST_B, 9, list_of3(udp_transport(), family_v6(), reserve())) != 440 {
+    if ordered_code(mut s, rnd, HOST_B, 9, list_of3(udp_transport(), family_v6(), reserve())) !=
+        440 {
         fail("step 7: not 440")
     }
     // Step 8: R = 1 (508) before the quota (486); with ADDITIONAL-ADDRESS-FAMILY IPv6,
@@ -319,11 +336,13 @@ fn allocate_check_order() -> Result[(), turn.TurnError] {
     if ordered_code(mut s, rnd, HOST_B, 10, list_of2(udp_transport(), reserve())) != 508 {
         fail("step 8: R = 1 is not 508")
     }
-    if ordered_code(mut s, rnd, HOST_B, 11, list_of3(udp_transport(), reserve(), extra_v6())) != 400 {
+    if ordered_code(mut s, rnd, HOST_B, 11, list_of3(udp_transport(), reserve(), extra_v6())) !=
+        400 {
         fail("step 8: R = 1 with ADDITIONAL-ADDRESS-FAMILY is not 400")
     }
     // Step 9: ADDITIONAL-ADDRESS-FAMILY IPv4 (400) before the quota (486).
-    if ordered_code(mut s, rnd, HOST_B, 12, list_of2(udp_transport(), Raw(stun_ice.ADDITIONAL_ADDRESS_FAMILY, b"\x01\x00\x00\x00"))) != 400 {
+    if ordered_code(mut s, rnd, HOST_B, 12, list_of2(udp_transport(), Raw(
+        stun_ice.ADDITIONAL_ADDRESS_FAMILY, b"\x01\x00\x00\x00"))) != 400 {
         fail("step 9: not 400")
     }
     // Step 10: alice's one allocation is her quota (486), though the pool is also empty (508).
@@ -331,7 +350,8 @@ fn allocate_check_order() -> Result[(), turn.TurnError] {
         fail("step 10: not 486")
     }
     // Then the pool: bob is under quota, and no address is free.
-    let bob = signed_by(b"1700000000:bob", minted_key(b"bob"), stun_ice.ALLOCATE, 14, copy_of(s.c), list_of1(udp_transport()))
+    let bob = signed_by(b"1700000000:bob", minted_key(b"bob"), stun_ice.ALLOCATE, 14, copy_of(s.c),
+        list_of1(udp_transport()))
     if code_of(exchange(mut s.rl, at(2000), rnd, udp(HOST_C), bob)) != 508 {
         fail("pool exhausted: not 508")
     }
@@ -352,7 +372,8 @@ fn unsupported_row(i: u64) -> List[Extra] {
     } else if i == 2 {
         list_of3(udp_transport(), token(), Raw(stun_ice.EVEN_PORT, b"\x00"))
     } else if i == 3 {
-        list_of3(udp_transport(), token(), Raw(stun_ice.REQUESTED_ADDRESS_FAMILY, b"\x01\x00\x00\x00"))
+        list_of3(udp_transport(), token(), Raw(stun_ice.REQUESTED_ADDRESS_FAMILY,
+            b"\x01\x00\x00\x00"))
     } else if i == 4 {
         list_of2(udp_transport(), token())
     } else if i == 5 {
@@ -379,29 +400,36 @@ fn unsupported_answers() -> Result[(), turn.TurnError] {
     let d = nonce_for(mut rl, at(1000), rnd, udp(HOST_D))
     let rows =[442u16, 420u16, 400u16, 400u16, 508u16, 400u16, 508u16]
     for i in 0u64 .. 7 {
-        if code_of(exchange(mut rl, at(2000), rnd, udp(HOST_A), alice(stun_ice.ALLOCATE, 20 + i, copy_of(a), unsupported_row(i)))) != rows[i] {
+        if code_of(exchange(mut rl, at(2000), rnd, udp(HOST_A), alice(stun_ice.ALLOCATE, 20 + i,
+            copy_of(a), unsupported_row(i)))) != rows[i] {
             fail("an out-of-scope Allocate got another code than TURN-1's")
         }
     }
     // EVEN-PORT R = 0 is honoured from the pool: the one even address free of three odd ones.
-    let even = exchange(mut rl, at(2000), rnd, udp(HOST_A), alice(stun_ice.ALLOCATE, 30, copy_of(a), list_of2(udp_transport(), Raw(stun_ice.EVEN_PORT, b"\x00"))))
+    let even = exchange(mut rl, at(2000), rnd, udp(HOST_A), alice(stun_ice.ALLOCATE, 30, copy_of(a),
+        list_of2(udp_transport(), Raw(stun_ice.EVEN_PORT, b"\x00"))))
     if code_of(even) != 0 || relayed_in(even).port % 2 != 0 {
         fail("EVEN-PORT R = 0 not given an even port")
     }
-    let even_2 = exchange(mut rl, at(2000), rnd, udp(HOST_D), alice(stun_ice.ALLOCATE, 31, copy_of(d), list_of2(udp_transport(), Raw(stun_ice.EVEN_PORT, b"\x00"))))
+    let even_2 = exchange(mut rl, at(2000), rnd, udp(HOST_D), alice(stun_ice.ALLOCATE, 31, copy_of(
+        d), list_of2(udp_transport(), Raw(stun_ice.EVEN_PORT, b"\x00"))))
     if code_of(even_2) != 0 || relayed_in(even_2).port % 2 != 0 {
         fail("EVEN-PORT R = 0 not given the last even port")
     }
     // IPv4 and IPv6 asked together: IPv4 only, with ADDRESS-ERROR-CODE 440 for IPv6.
-    let partial = exchange(mut rl, at(2000), rnd, udp(HOST_B), alice(stun_ice.ALLOCATE, 32, copy_of(b), list_of2(udp_transport(), extra_v6())))
-    if code_of(partial) != 0 || list.compare_bytes(value_of(partial, stun_ice.ADDRESS_ERROR_CODE), b"\x02\x00\x04\x28") != Equal {
+    let partial = exchange(mut rl, at(2000), rnd, udp(HOST_B), alice(stun_ice.ALLOCATE, 32, copy_of(
+        b), list_of2(udp_transport(), extra_v6())))
+    if code_of(partial) != 0 || list.compare_bytes(value_of(partial, stun_ice.ADDRESS_ERROR_CODE),
+        b"\x02\x00\x04\x28") != Equal {
         fail("dual-family request not the partial success")
     }
     if let V6(_, _) = relayed_in(partial).ip {
         fail("partial success relayed over IPv6")
     }
     // SOFTWARE, ICMP and ACCESS-TOKEN are ignored.
-    let ignored = alice(stun_ice.ALLOCATE, 33, copy_of(c), list_of4(udp_transport(), Raw(0x8022, b"probe"), Raw(stun_ice.ICMP, b"\x00\x00\x03\x01"), Raw(stun_ice.ACCESS_TOKEN, b"\x00\x04abcd")))
+    let ignored = alice(stun_ice.ALLOCATE, 33, copy_of(c), list_of4(udp_transport(), Raw(0x8022,
+        b"probe"), Raw(stun_ice.ICMP, b"\x00\x00\x03\x01"), Raw(stun_ice.ACCESS_TOKEN,
+        b"\x00\x04abcd")))
     if code_of(exchange(mut rl, at(2000), rnd, udp(HOST_C), ignored)) != 0 {
         fail("SOFTWARE, ICMP or ACCESS-TOKEN not ignored")
     }
@@ -417,10 +445,12 @@ fn permissions_by_ip() -> Result[(), turn.TurnError] {
     let mut rl = new_relay(relay_config(), list_of1(POOL_1), 122)
     let o = udp(HOST_B)
     let n = nonce_for(mut rl, at(1000), rnd, o)
-    let allocated = exchange(mut rl, at(1000), rnd, o, alice(stun_ice.ALLOCATE, 1, copy_of(n), list_of1(udp_transport())))
+    let allocated = exchange(mut rl, at(1000), rnd, o, alice(stun_ice.ALLOCATE, 1, copy_of(n),
+        list_of1(udp_transport())))
     let relayed = relayed_in(allocated)
     let granted = Addr(ip: V4(0xc0000201), port: 5000)
-    if code_of(exchange(mut rl, at(1000), rnd, o, alice(stun_ice.CREATE_PERMISSION, 2, copy_of(n), list_of1(Xor(stun_ice.XOR_PEER_ADDRESS, granted))))) != 0 {
+    if code_of(exchange(mut rl, at(1000), rnd, o, alice(stun_ice.CREATE_PERMISSION, 2, copy_of(n),
+        list_of1(Xor(stun_ice.XOR_PEER_ADDRESS, granted))))) != 0 {
         fail("CreatePermission refused")
     }
     let port_a = Addr(ip: V4(0xc0000201), port: 6000)
@@ -444,7 +474,8 @@ fn permissions_by_ip() -> Result[(), turn.TurnError] {
         fail("the unpermitted datagram not counted")
     }
     // Installed at 1 s: a Send at 300.999 s is relayed, and did not refresh it for 301 s.
-    let Some((rel, peer, payload)) = relayed_to(mut rl, ns(300999 * MS), rnd, o, send_indication(port_b, b"ping", 1)) else {
+    let Some((rel, peer, payload)) = relayed_to(mut rl, ns(300999 * MS), rnd, o, send_indication(
+        port_b, b"ping", 1)) else {
         fail("Send within 300 s dropped")
     }
     if rel != relayed || peer != port_b || list.compare_bytes(payload, b"ping") != Equal {
@@ -462,8 +493,10 @@ fn permissions_by_ip() -> Result[(), turn.TurnError] {
     Ok(())
 }
 
-fn bind_code(mut rl: turn.Relay, now: turn.Now, rnd: Random, o: turn.Origin, nonce: Bytes, low: u64, number: u16, peer: Addr) -> u16 {
-    code_of(exchange(mut rl, now, rnd, o, alice(stun_ice.CHANNEL_BIND, low, copy_of(nonce), list_of2(channel_attr(number), Xor(stun_ice.XOR_PEER_ADDRESS, peer)))))
+fn bind_code(mut rl: turn.Relay, now: turn.Now, rnd: Random, o: turn.Origin, nonce: Bytes, low: u64,
+    number: u16, peer: Addr) -> u16 {
+    code_of(exchange(mut rl, now, rnd, o, alice(stun_ice.CHANNEL_BIND, low, copy_of(nonce),
+        list_of2(channel_attr(number), Xor(stun_ice.XOR_PEER_ADDRESS, peer)))))
 }
 
 /// The client side of channel_rules: a turn.client bound through the relay.
@@ -523,8 +556,11 @@ fn channel_rules() -> Result[(), turn.TurnError] {
     let mut rl = new_relay(relay_config(), list_of1(POOL_1), 133)
     let o = udp(HOST_B)
     let n = nonce_for(mut rl, at(1000), rnd, o)
-    let _ = exchange(mut rl, at(1000), rnd, o, alice(stun_ice.ALLOCATE, 1, copy_of(n), list_of1(udp_transport())))
-    let codes =[(0x3fffu16, PEER_1, 400u16), (0x4000u16, PEER_1, 0u16), (0x4fffu16, PEER_2, 0u16), (0x5000u16, PEER_3, 400u16), (0x4000u16, PEER_3, 400u16), (0x4001u16, PEER_1, 400u16), (0x4000u16, PEER_1, 0u16)]
+    let _ = exchange(mut rl, at(1000), rnd, o, alice(stun_ice.ALLOCATE, 1, copy_of(n), list_of1(
+        udp_transport())))
+    let codes =[(0x3fffu16, PEER_1, 400u16), (0x4000u16, PEER_1, 0u16), (0x4fffu16, PEER_2, 0u16), (
+        0x5000u16, PEER_3, 400u16), (0x4000u16, PEER_3, 400u16), (0x4001u16, PEER_1, 400u16), (
+        0x4000u16, PEER_1, 0u16)]
     for i in 0u64 .. 7 {
         let (number, peer, want) = codes[i]
         if bind_code(mut rl, at(2000), rnd, o, n, 10 + i, number, peer) != want {
@@ -545,7 +581,8 @@ fn channel_rules() -> Result[(), turn.TurnError] {
     if d.reserved_channel != 1 || d.unbound_channel != 1 {
         fail("reserved and unbound ChannelData not counted apart")
     }
-    let Some((_, peer, payload)) = relayed_to(mut rl, at(3000), rnd, o, channel_data(0x4fff, b"abc")) else {
+    let Some((_, peer, payload)) = relayed_to(mut rl, at(3000), rnd, o, channel_data(0x4fff,
+        b"abc")) else {
         fail("ChannelData on 0x4FFF dropped")
     }
     if peer != PEER_2 || list.compare_bytes(payload, b"abc") != Equal {
@@ -576,12 +613,14 @@ fn relay_lifetimes(rnd: Random) -> Result[(), turn.TurnError] {
     let short = udp(HOST_B)
     let n = nonce_for(mut rl, at(1000), rnd, o)
     let m = nonce_for(mut rl, at(1000), rnd, short)
-    let first = alice(stun_ice.ALLOCATE, 1, copy_of(n), list_of2(udp_transport(), lifetime_attr(7200)))
+    let first = alice(stun_ice.ALLOCATE, 1, copy_of(n), list_of2(udp_transport(), lifetime_attr(
+        7200)))
     // Above the maximum: 3,600 s. Below the default: 600 s.
     if lifetime_in(exchange(mut rl, at(1000), rnd, o, first)) != 3600 {
         fail("LIFETIME 7200 not clamped to 3600")
     }
-    if lifetime_in(exchange(mut rl, at(1000), rnd, short, alice(stun_ice.ALLOCATE, 2, copy_of(m), list_of2(udp_transport(), lifetime_attr(300))))) != 600 {
+    if lifetime_in(exchange(mut rl, at(1000), rnd, short, alice(stun_ice.ALLOCATE, 2, copy_of(m),
+        list_of2(udp_transport(), lifetime_attr(300))))) != 600 {
         fail("LIFETIME 300 not raised to 600")
     }
     // A retransmission at 11 s gets the time left: 3,601 − 11 = 3,590 s.
@@ -596,15 +635,19 @@ fn relay_expiry(rnd: Random) -> Result[(), turn.TurnError] {
     let mut rl = new_relay(relay_config(), list_of2(POOL_1, POOL_2), 94)
     let o = udp(HOST_A)
     let n = nonce_for(mut rl, at(1000), rnd, o)
-    let _ = exchange(mut rl, at(1000), rnd, o, alice(stun_ice.ALLOCATE, 1, copy_of(n), list_of2(udp_transport(), lifetime_attr(7200))))
-    let _ = exchange(mut rl, at(2000), rnd, o, alice(stun_ice.CREATE_PERMISSION, 2, copy_of(n), list_of1(Xor(stun_ice.XOR_PEER_ADDRESS, PEER_1))))
+    let _ = exchange(mut rl, at(1000), rnd, o, alice(stun_ice.ALLOCATE, 1, copy_of(n), list_of2(
+        udp_transport(), lifetime_attr(7200))))
+    let _ = exchange(mut rl, at(2000), rnd, o, alice(stun_ice.CREATE_PERMISSION, 2, copy_of(n),
+        list_of1(Xor(stun_ice.XOR_PEER_ADDRESS, PEER_1))))
     if bind_code(mut rl, at(3000), rnd, o, n, 3, 0x4000, PEER_2) != 0 {
         fail("ChannelBind refused")
     }
     // Permissions end at 302 s and 303 s, the channel at 603 s and its quarantine at 903 s.
     // 0x4000 then binds PEER_3 at 903 s: its permission ends at 1,203 s, the channel at
     // 1,503 s, its quarantine at 1,803 s; the allocation at 3,601 s.
-    let marks =[(302u64, 2u64, 1u64), (303u64, 1u64, 1u64), (603u64, 0u64, 1u64), (903u64, 0u64, 0u64), (1203u64, 1u64, 1u64), (1503u64, 0u64, 1u64), (1803u64, 0u64, 0u64), (3601u64, 0u64, 0u64)]
+    let marks =[(302u64, 2u64, 1u64), (303u64, 1u64, 1u64), (603u64, 0u64, 1u64), (903u64, 0u64,
+        0u64), (1203u64, 1u64, 1u64), (1503u64, 0u64, 1u64), (1803u64, 0u64, 0u64), (3601u64, 0u64,
+        0u64)]
     for i in 0u64 .. 8 {
         let (s, permissions, channels) = marks[i]
         if wake_of(turn.relay_poll(mut rl, ns(s * S - 1))) != s * S {
@@ -617,7 +660,8 @@ fn relay_expiry(rnd: Random) -> Result[(), turn.TurnError] {
         // ChannelData needs the peer's live permission as well as the channel (coturn):
         // PEER_2's permission ended at 303 s, its channel lives until 603 s.
         if s == 603 {
-            if let Some(_) = relayed_to(mut rl, ns(s * S - 1), rnd, o, channel_data(0x4000, b"late")) {
+            if let Some(_) = relayed_to(mut rl, ns(s * S - 1), rnd, o, channel_data(0x4000,
+                b"late")) {
                 fail("ChannelData relayed on a live channel whose permission expired")
             }
             if turn.relay_discards(rl).no_permission != 1 {
@@ -625,7 +669,8 @@ fn relay_expiry(rnd: Random) -> Result[(), turn.TurnError] {
             }
         }
         if s == 903 {
-            if bind_code(mut rl, ns(s * S - 1), rnd, o, n, 4, 0x4000, PEER_2) != 400 || bind_code(mut rl, ns(s * S - 1), rnd, o, n, 5, 0x4000, PEER_3) != 400 {
+            if bind_code(mut rl, ns(s * S - 1), rnd, o, n, 4, 0x4000, PEER_2) != 400 || bind_code(
+                mut rl, ns(s * S - 1), rnd, o, n, 5, 0x4000, PEER_3) != 400 {
                 fail("a quarantined number or pair bound within 300 s")
             }
             if bind_code(mut rl, ns(s * S), rnd, o, n, 6, 0x4000, PEER_3) != 0 {
