@@ -48,8 +48,9 @@ pub fn commit_fence(mut d: RoomDirectory, room: Bytes, term: u64, participant: u
   returns `Stale(current)`. While the old term lease may still hold, the
   directory returns `Held(until_ms)` under CAS-5. On success, `n` becomes
   home in term `seen + 1` and can read the room's fences with its term.
-- `renew(room, n, term, seq)` returns the duration of the home's term lease in
-  milliseconds. A stale term returns `Stale`. CAS-5 defines the deadline.
+- `renew(room, n, term, seq)` renews the home's term lease and returns its
+  duration in milliseconds. A stale term returns `Stale`. CAS-5 defines the
+  deadline.
 - `commit_fence` commits a participant and epoch conditional on the current
   term. A lost term returns `Stale`. The room's fence table retains every committed
   `(participant, epoch)` for the room's lifetime, including across home changes.
@@ -108,7 +109,8 @@ stay unread under QUIC flow control.
 
 **Pool and participant admission.** A node uses the optional `Pool.cascade`
 virtual door, with or without `Pool.bridge`. [RTC-10](webrtc.md) owns the door
-limit, pool attachment and single-node service. Unit 0 orders room changes and
+limit, pool attachment and single-node service. A node with no cascaded room
+behaves exactly as RTC-10 specifies. Unit 0 orders room changes and
 accepts remote publication and fence proposals. The adapter observes that
 accepted order through `router.Observer`. For an edge join, the RTC-8
 adapter requests a canonical `(participant, epoch)` on the room stream. Only
@@ -155,13 +157,16 @@ It neither splits a packet nor carries it on a stream.
 
 ## CAS-3: Forwarding
 
-An edge subscribes upstream when its first local down-track needs a layer
-and unsubscribes when its last one leaves, under RTC-6. For each remote
-publication, the edge sends the union of its units' wanted masks whenever
-that union changes. The home includes each edge in the publication's demand.
-On each link it forwards one copy of each packet whose encoding is both
-wanted by that edge and within the link's congestion ceiling. The edge fans it out locally.
-The subscriber's node switches layers at keyframes.
+A node subscribes upstream when its first local down-track needs a layer
+and unsubscribes when its last one leaves, under RTC-6. An edge's upstream
+node is the home. The home's upstream node for a publication is the edge
+that publishes it. For each remote publication, an edge sends the union of
+its units' wanted masks whenever that union changes. The home includes each
+edge in the publication's demand. For a publication from an edge, it sends
+that union to the publishing edge.
+On each link a node forwards one copy of each packet whose encoding is both
+wanted by the peer and within the link's congestion ceiling. The receiving
+node fans it out locally. The subscriber's node switches layers at keyframes.
 
 A node never reflects a publication toward its source. Loss of a link,
 detachment or replacement of a peer withdraws that peer's demand. Inbound
@@ -210,22 +215,28 @@ holding a lease must not pause a VM whose boot clock stops during the pause.
 **Term lease.** The home may route room media or grant an edge lease only
 while it holds the directory term lease. Its deadline is the time it sent
 `renew` plus the duration returned. The directory measures from its answer.
-For a grant of `L` milliseconds define `W(L) = ceil(L × (1 + d) / (1 − d))`.
-The directory refuses another claim until `W(L)` has passed on its own clock
-since its last answer.
+For a lease of `x` milliseconds define `W(x) = ceil(x × (1 + d) / (1 − d))`.
+The directory refuses another claim until `W` of the duration it returned
+has passed on its own clock after its last answer.
 
-**Edge lease.** An edge requests renewal at the renewal interval, using a
-strictly increasing sequence. The home echoes that sequence in its grant.
+**Edge lease.** An edge may forward a room's media, to local subscribers or
+over the link, only while it holds an edge lease from the home. It requests
+renewal at the renewal interval, using a strictly increasing sequence. The
+home echoes that sequence in its grant. Let `L` be the home's `lease_ms`.
 If `R` milliseconds remain on the home's own term lease at grant time,
-the grant's `remaining` is `floor(R × (1 − d) / (1 + d)) − guard_ms`.
+the grant's `remaining` is
+`min(L, floor(R × (1 − d) / (1 + d)) − guard_ms)`.
 The home sends no grant for a nonpositive result.
 
-Let `L = lease_ms` for the edge. It accepts a grant only for a request it
-sent. Its deadline is that request's send time on its lease clock plus
-`min(L, remaining)`. A delayed grant therefore cannot extend the lease
+The edge accepts a grant only for a request it sent. Its deadline is that
+request's send time on its lease clock plus `min(lease_ms, remaining)`,
+using its own `lease_ms`. A delayed grant therefore cannot extend the lease
 from a later request's send time. The home measures from when it sent the
 grant. The edge holds at most `remaining / (1 − d)` of real time after the
-grant. The home holds at least `R / (1 + d)`.
+grant. The home holds at least `R / (1 + d)`. Every edge lease therefore
+ends before the home's term lease, and the term lease ends before the
+directory admits another claim. A home cut off from the directory, and each
+of its edges, stops forwarding before a new home can act.
 
 **UDP commit.** Each media unit checks the edge lease on an edge and the term
 lease on the home. At socket handoff a batch carrying the room's media is
@@ -240,8 +251,8 @@ On expiry the edge applies RTC-7 suspension with cause `Lease`. All room
 forwarding, to local subscribers and over the link, stops until a new lease.
 Local ICE and DTLS stay up.
 
-**Partition fence.** For each room and term the home accounts for every
-edge it has granted a lease and the time of its last grant. From sending a
+**Partition fence.** For each room and term the home keeps a grant ledger:
+every edge it has granted a lease and the time of its last grant. From sending a
 fence until acknowledgment, the home grants that edge no renewal for the
 room. An edge leaves the ledger only after detaching and acknowledging
 every fence sent to it, or after the last grant's wait expires. Link loss
@@ -288,19 +299,21 @@ On reconnection the edge reattaches with fresh link-local room numbers.
 For each room the home sends its entire fence table on the control stream.
 The edge applies it and acknowledges. Only then may the home send the first
 `LeaseGrant`. Masks, sender reports and subscriptions follow on the new
-room stream.
+room stream. An edge never forwards a room's media under a lease while
+missing a fence the room has.
 
 A new directory term ends all old-term leases. The new home reads the fence
 table with its term and applies it locally before routing. Each edge detaches
 from the old home when it sees the new term. It attaches to the new home
-under the same fence-table and lease ordering as on reconnection. RTC-7
-uses the suspension cause `Term` for a term change.
+under the same fence-table and lease ordering as on reconnection. A node
+that sees the new term applies RTC-7 suspension with cause `Term` to the room.
 
 ## CAS-8: Topology and capability exclusions
 
-CAS-1 fixes the topology. [MOQ-6](moq.md) owns MoQ relays. Recording stays
-on the home under RTC-9. A participant moving to another node must rejoin
-with a higher epoch under RTC-8.
+CAS-1 fixes the topology. Cascade does not relay MoQ. [MOQ-6](moq.md) owns
+MoQ relays. An edge does not record. RTC-9 recording runs on the room's
+home. A participant moving to another node must rejoin with a higher epoch
+under RTC-8.
 
 ## Settings
 
