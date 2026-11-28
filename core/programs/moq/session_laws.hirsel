@@ -564,7 +564,9 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     let mut os = native_server(702, lim)
     let occ = result.unwrap(quic.connect(mut oc.io.driver.q, 0, MOQ_SERVER_ADDR, "server",
         moq_pins(), None, moq.transport_config(lim)))
-    oc.sess = Some(native_session(mut oc.io, occ, Client, Both, lim))
+    let mut ocs = native_session(mut oc.io, occ, Client, Both, lim)
+    moq.configure_setup(mut ocs, b"", b"", Some(b"oc-setup-token"))
+    oc.sess = Some(take ocs)
     settle_pair(mut oc, mut os, 1)
     let osc = first_quic_conn(os.raw)
     let sctrl = result.unwrap(quic.open(mut os.io.driver.q, osc, false))
@@ -598,6 +600,16 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     settle_pair(mut oc, mut os, 5)
     if !has_closed(oc.events, moq.ERR_INVALID_PARAMETER) {
         fail("REQUEST_OK narrowing did not refuse LARGEST_OBJECT on PUBLISH_NAMESPACE")
+    }
+    // 7. The SETUP token is gone from the session once the SETUP that carried it is sent.
+    let Some(take sent_setup) = replace(mut oc.sess, None) else {
+        fail("missing oc session")
+    }
+    let mut holder = moq.relay(moq.RelayLimits(cache_groups: 1, cache_bytes: 4096,
+        per_track_cache_bytes: 4096, max_objects_per_group: 1, max_object_bytes: 1024))
+    let _ = moq.relay_add(mut holder, take sent_setup, moq.default_scope(b"", b""))
+    if moq.relay_contains_bytes(holder, b"oc-setup-token") {
+        fail("session retained its SETUP token after sending SETUP")
     }
     Ok(())
 }

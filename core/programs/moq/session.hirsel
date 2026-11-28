@@ -147,9 +147,11 @@ fn send_setup[D](mut s: Session, mut io: LinkIo[D], mut out: List[Event]) {
     if is_client(s) && in_setup && list.len(s.setup_path) > 0 {
         list.push(mut opts, Data(kind: OPT_PATH, value: clone(s.setup_path)))
     }
-    if let Some(tok) = s.setup_token {
+    // MOQ-2: the token leaves the session with the SETUP that carries it.
+    let setup_token = replace(mut s.setup_token, None)
+    if let Some(take tok) = take setup_token {
         let mut tbytes: Bytes = list.new()
-        if let Ok(()) = codec.write_token(UseValue(kind: 0, value: clone(tok)), mut tbytes) {
+        if let Ok(()) = codec.write_token(UseValue(kind: 0, value: take tok), mut tbytes) {
             list.push(mut opts, Data(kind: OPT_AUTHORIZATION_TOKEN, value: take tbytes))
         }
     }
