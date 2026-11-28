@@ -151,7 +151,7 @@ impl<I: Images> Rig<I> {
     }
 
     /// Run the loop until `done` holds for the events seen so far, and return them.
-    fn until(&mut self, done: impl Fn(&[Event]) -> bool) -> Vec<Event> {
+    pub(super) fn until(&mut self, done: impl Fn(&[Event]) -> bool) -> Vec<Event> {
         let end = Instant::now() + Duration::from_secs(10);
         let mut seen = self.launcher.take_events();
         while !done(&seen) {

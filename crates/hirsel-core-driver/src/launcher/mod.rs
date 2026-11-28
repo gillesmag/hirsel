@@ -18,6 +18,8 @@ pub(crate) mod dev;
 mod embedded_host;
 mod grants;
 #[cfg(test)]
+mod incident_law;
+#[cfg(test)]
 mod laws;
 mod lifecycle;
 pub(crate) mod objects;

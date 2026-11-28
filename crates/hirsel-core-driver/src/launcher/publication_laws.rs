@@ -10,7 +10,12 @@ use hirsel_core_rt::{
     Context, process,
     run_stop::{Execution, run_contained_worker},
 };
-use std::{fs, mem::MaybeUninit, path::Path, process::Command};
+use std::{
+    fs,
+    mem::MaybeUninit,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 #[derive(Clone, Copy)]
 #[repr(transparent)]
@@ -25,17 +30,12 @@ unsafe impl hirsel_code::Signature for Answer {
     ]);
 }
 
-#[test]
-fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
-    let work = tempfile::tempdir().unwrap();
-    let work = work.path();
+pub(in crate::launcher) fn store_tool(work: &Path) -> (PathBuf, PathBuf, PathBuf) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
         .unwrap();
     let driver = root.join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").unwrap());
-    let store = work.join("store");
-    fs::create_dir(&store).unwrap();
     let options = native_options(Backend::Cranelift, work);
     let tool = work.join("store-tool");
     let output = Command::new(&driver)
@@ -67,6 +67,17 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    (root, driver, tool)
+}
+
+#[test]
+fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
+    let work = tempfile::tempdir().unwrap();
+    let work = work.path();
+    let (root, driver, tool) = store_tool(work);
+    let store = work.join("store");
+    fs::create_dir(&store).unwrap();
+    let options = native_options(Backend::Cranelift, work);
     let publications = OwnerPublications::open_with_tool(&store, 1 << 29, tool.clone()).unwrap();
     let limits = limits();
     let (dependency, take_down) =

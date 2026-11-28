@@ -154,3 +154,92 @@ fn nested_waits_entry_keys() -> Result[(), u64] {
     }
     Ok(())
 }
+
+fn incident_effects(mut declaration: store.Declare) -> Result[store.Table[u64, u64], store.Error] {
+    let table = store.declare_table(mut declaration, "effects", std.codec.key_u64(),
+        std.codec.of_u64())?
+    store.finish(mut declaration, take table)
+}
+
+fn incident_recovered_effect(mut tx: store.Tx, table: store.Table[u64, u64], _caller: Caller,
+    take value: u64) -> Result[u64, u32] {
+    store.put(mut tx, table, value, value) ?=> |_| 1u32
+    Ok(value)
+}
+
+fn incident_unrecovered_effect(mut tx: store.Tx, table: store.Table[u64, u64], caller: Caller,
+    take value: u64) -> Result[u64, u32] {
+    incident_recovered_effect(mut tx, table, caller, value)
+}
+
+fn incident_ordinary_place(mut entries: Registry[(), store.Table[u64, u64]]) -> Result[(),
+    RegisterError] {
+    transact_recovered(mut entries, code.describe(incident_recovered_effect), 65536u64,
+        DEFAULT_STEPS)?
+    transact_unrecovered(mut entries, code.describe(incident_unrecovered_effect), 65536u64,
+        DEFAULT_STEPS)
+}
+
+fn incident_request_key(entry: Exported) -> Bytes {
+    wire_key(Want(identity: clone(entry.described.identity), args_fp: entry.args_fp,
+        result_fp: entry.result_fp, recovery: entry.described.recovery))
+}
+
+fn incident_request_arg(value: u64) -> Bytes {
+    let mut incident_bytes: Bytes = list.new()
+    std.codec.put_u64(value, mut incident_bytes)
+    take incident_bytes
+}
+
+fn incident_ordinary_requests(clock: Clock, inbox: Sender[HeadInput], replies: Sender[WireEvent]) ->
+    () waits {
+    let mut entries: Registry[(), store.Table[u64, u64]] = registry()
+    result.unwrap(incident_ordinary_place(mut entries))
+    let caller = store.Caller(issuer: 2u8, subject: b"incident-law")
+    let recovered = head_request(clone(caller), store.StreamId(t: host.wall_ms(clock), n: 1u64),
+        0u64, incident_request_key(entries.t.exported[0u64]), incident_request_arg(40u64),
+        channel.sender(replies))
+    result.unwrap(channel.send(inbox, RunRequest(take recovered)))
+    let local = LocalRequest(id: 1u64, clock: clock, deadline: 18446744073709551615u64,
+        credit: None, caller: take caller, key: incident_request_key(entries.t.exported[1u64]),
+        arg: incident_request_arg(41u64), owner: channel.sender(replies), lease: latest.new(arc.new(
+        HeadLife(active: true))), identity: latest.new(arc.new(OwnerNumber(number: 0u64))),
+        seed: Some(arc.new(OwnerNumber(number: 0u64))))
+    result.unwrap(channel.send(inbox, RunRequest(Req(e: LocalRequested(take local)))))
+}
+
+// CAC-5. Ordinary recovered and unrecovered calls commit their effects without
+// creating the Store table that would hold an incident tape or its reference.
+@test
+fn ordinary_serving_keeps_no_incident(parent: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    ()] waits {
+    let mut name = string.with_capacity(32u64)
+    let dir = result.unwrap(host.mkdtemp(parent, mut name))
+    let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
+    options.resident_limit = 1048576u64
+    let first = result.unwrap(store.open(tasks, dir, c, r, options))
+    let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
+    let (answer, received): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(4u64)
+    incident_ordinary_requests(c, to, answer)
+    let _ = take to
+    let mail = result.unwrap(mailbox(4u64))
+    result.unwrap(place_head(take first, code.describe(incident_ordinary_place), 65536u64, None,
+        code.describe(incident_effects), take inbox, take mail, tasks, 1048576u64))
+    let _ = take received
+    options.create = false
+    let mut reopened = result.unwrap(store.open(tasks, dir, c, r, options))
+    let table = result.unwrap(store.bind_declaration(mut reopened, Open, incident_effects))
+    let saved = store.snapshot(reopened)
+    let read = result.unwrap(store.reader(reopened, store.READER_PIN_MIN))
+    for value in[40u64, 41u64] {
+        if result.unwrap(store.get(read, saved, table, value)) != Some(value) {
+            fail("ordinary serving lost a committed write")
+        }
+    }
+    if result.unwrap(store.has_table(saved, "hirsel.publications")) {
+        fail("ordinary serving retained a publication object or hold")
+    }
+    result.unwrap(store.close(take reopened))
+    result.unwrap(std.dir.remove_all(parent, name))
+    Ok(())
+}

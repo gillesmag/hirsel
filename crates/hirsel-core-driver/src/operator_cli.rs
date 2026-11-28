@@ -296,6 +296,16 @@ enum Pin {
 }
 
 /// Ask the running host, or with none, read the catalog offline under both locks.
+pub(crate) fn recording_assembly(state: &Path, id: [u8; 16]) -> Result<ContentHash, Error> {
+    match resolve_pin(state, id)? {
+        Pin::Found(assembly) => Ok(assembly),
+        Pin::Gone => {
+            Err(io::Error::new(io::ErrorKind::NotFound, "recording pin is unavailable").into())
+        }
+        Pin::Unavailable(reason) => Err(io::Error::other(reason).into()),
+    }
+}
+
 fn resolve_pin(state: &Path, id: [u8; 16]) -> Result<Pin, Error> {
     match operator::connect(state) {
         Ok(mut connection) => {

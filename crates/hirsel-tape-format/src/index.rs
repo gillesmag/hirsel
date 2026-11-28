@@ -133,6 +133,17 @@ impl Index {
         damaged.map_or(Ok(()), |block| Err(Stop::Damaged(block)))
     }
 
+    /// All streams ended and their parents are present.
+    pub fn is_complete(&self) -> bool {
+        !self.partial
+            && self.streams.values().all(|stream| {
+                stream.flags == END
+                    && stream
+                        .parent
+                        .is_none_or(|(id, _)| self.streams.contains_key(&id))
+            })
+    }
+
     /// Walk the parent's children by numeric spawn index, visiting each parent first.
     pub fn paths(&self) -> impl Iterator<Item = (u32, String)> + '_ {
         let mut stack: Vec<_> = self

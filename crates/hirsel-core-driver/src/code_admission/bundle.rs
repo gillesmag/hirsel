@@ -2,7 +2,7 @@ use super::*;
 use crate::publication_closure::{BundleReader, Key, write_header, write_number};
 use std::collections::BTreeMap;
 
-fn bundle_key(kind: ObjectKind, hash: ContentHash) -> Key {
+pub(super) fn bundle_key(kind: ObjectKind, hash: ContentHash) -> Key {
     Key {
         kind: kind.code(),
         digest: hash.0,
@@ -38,58 +38,81 @@ pub fn admit_bundle(
     limits: &AdmissionLimits,
     semantics: &impl BackendSemantics,
 ) -> Result<VerifiedRelease, AdmissionError> {
+    let budget = budget(limits, None);
+    let held = budget.debit();
+    let (recipe_bytes, entries) = read_members(
+        input,
+        bundle_key(ObjectKind::Recipe, root),
+        limits,
+        |kind| ObjectKind::from_code(kind).is_some(),
+        &held,
+    )?;
+    verify_recipe_members(root, recipe_bytes, &entries, limits, semantics, &held)
+}
+
+pub(super) fn read_members<'a>(
+    input: &'a [u8],
+    root: Key,
+    limits: &AdmissionLimits,
+    allowed_kind: impl Fn(u8) -> bool,
+    held: &Debit,
+) -> Result<(&'a [u8], BTreeMap<Key, &'a [u8]>), AdmissionError> {
     let limit = frame_limit(limits)?;
     if input.len() > limit {
         return Err(AdmissionError::Limit(Limit::ObjectBytes));
     }
-    let budget = budget(limits, None);
-    let held = budget.debit();
-    let inventory = held.scratch();
     let mut bundle = BundleReader::open(input, limit).map_err(framing)?;
-    let root_key = bundle
-        .key(|kind| kind == ObjectKind::Recipe.code())
-        .map_err(framing)?;
-    check_hash(ContentHash(root_key.digest), root)?;
+    let root_key = bundle.key(|kind| kind == root.kind).map_err(framing)?;
+    check_hash(ContentHash(root_key.digest), ContentHash(root.digest))?;
     let count = bundle.number().map_err(framing)?;
     if count == 0 || count - 1 > limits.closure_objects {
         return Err(AdmissionError::Limit(Limit::ClosureObjects));
     }
-    charge_rows::<(ObjectKey, &[u8])>(&inventory, count.saturating_mul(4))?;
+    charge_rows::<(Key, &[u8])>(held, count.saturating_mul(4))?;
     let mut entries = BTreeMap::new();
-    let mut recipe_bytes = None;
+    let mut root_bytes = None;
     for _ in 0..count {
-        let (key, len, payload) = bundle
-            .entry(|kind| ObjectKind::from_code(kind).is_some())
-            .map_err(framing)?;
+        let (key, len, payload) = bundle.entry(&allowed_kind).map_err(framing)?;
         let rest = payload.into_inner();
         let (bytes, after) = rest
             .split_at_checked(len)
             .ok_or(AdmissionError::Malformed("short closure member"))?;
         *rest = after;
-        let kind = ObjectKind::from_code(key.kind).unwrap();
-        let hash = ContentHash(key.digest);
-        if kind == ObjectKind::Recipe {
-            check_hash(hash, root)?;
-            if len > limits.recipe_bytes {
-                return Err(AdmissionError::Limit(Limit::RecipeBytes));
-            }
-            check_recipe_hash(bytes, root)?;
-            recipe_bytes = Some(bytes);
+        if key == root {
+            root_bytes = Some(bytes);
         } else {
-            entries.insert(ObjectKey { kind, hash }, bytes);
+            entries.insert(key, bytes);
         }
     }
     bundle.end().map_err(framing)?;
-    let recipe_bytes = recipe_bytes.ok_or(AdmissionError::Missing(root))?;
-    let recipe = Recipe::decode(recipe_bytes, &held)?;
-    let listing = listed_objects(&recipe, limits, &held)?;
+    let root_bytes = root_bytes.ok_or(AdmissionError::Missing(ContentHash(root.digest)))?;
+    Ok((root_bytes, entries))
+}
+
+pub(super) fn verify_recipe_members(
+    root: ContentHash,
+    recipe_bytes: &[u8],
+    entries: &BTreeMap<Key, &[u8]>,
+    limits: &AdmissionLimits,
+    semantics: &impl BackendSemantics,
+    held: &Debit,
+) -> Result<VerifiedRelease, AdmissionError> {
+    if recipe_bytes.len() > limits.recipe_bytes {
+        return Err(AdmissionError::Limit(Limit::RecipeBytes));
+    }
+    check_recipe_hash(recipe_bytes, root)?;
+    let recipe = Recipe::decode(recipe_bytes, held)?;
+    let listing = listed_objects(&recipe, limits, held)?;
     for key in entries.keys() {
-        if !listing.contains_key(key) {
-            return Err(AdmissionError::Extra(key.hash));
+        let kind = ObjectKind::from_code(key.kind)
+            .ok_or(AdmissionError::Unsupported("recipe closure kind"))?;
+        let hash = ContentHash(key.digest);
+        if !listing.contains_key(&ObjectKey { kind, hash }) {
+            return Err(AdmissionError::Extra(hash));
         }
     }
     for key in listing.keys() {
-        if !entries.contains_key(key) {
+        if !entries.contains_key(&bundle_key(key.kind, key.hash)) {
             return Err(AdmissionError::Missing(key.hash));
         }
     }
@@ -98,14 +121,11 @@ pub fn admit_bundle(
         copy(recipe_bytes)?,
         recipe,
         &listing,
-        &held,
+        held,
         semantics,
         hirsel_core_ir::wf::metering_with_budget,
         |kind, object, _| {
-            let bytes = entries[&ObjectKey {
-                kind,
-                hash: object.hash,
-            }];
+            let bytes = entries[&bundle_key(kind, object.hash)];
             if bytes.len() as u64 != object.len {
                 return Err(AdmissionError::Hash(object.hash));
             }

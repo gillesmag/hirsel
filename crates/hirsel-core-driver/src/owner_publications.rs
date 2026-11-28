@@ -3,6 +3,7 @@
 use crate::code_admission::{AdmissionLimits, NativeSemantics, ObjectKind, publication_entries};
 use crate::code_store::CodeStore;
 use crate::operator_cli::store_process;
+use crate::publication_closure::Key;
 use crate::{CheckProduct, ContentHash, DefPath, NativeOptions};
 use hirsel_core_ir::release_recipe::{Export, Role};
 use std::fs::{File, OpenOptions};
@@ -71,14 +72,31 @@ impl OwnerPublications {
         }
         drop((publication, reached));
         let entries = publication_entries(&code, root, limits, &NativeSemantics)?;
+        let key = Key {
+            kind: ObjectKind::Recipe.code(),
+            digest: root.0,
+        };
+        let hold = self.retain(key, entries.len(), entries, create_store)?;
+        Ok(RetainedPublication { recipe: root, hold })
+    }
+
+    pub(super) fn retain<B: AsRef<[u8]>>(
+        &self,
+        root: Key,
+        len: usize,
+        entries: impl IntoIterator<Item = (Key, B)>,
+        create_store: bool,
+    ) -> Result<Vec<u8>, Error> {
+        let scratch = tempfile::tempdir()?;
         let input = File::create(scratch.path().join("input"))?;
         let mut writer = io::BufWriter::new(input);
-        write_key(&mut writer, ObjectKind::Recipe.code(), &root.0)?;
-        write_count(&mut writer, entries.len())?;
+        write_key(&mut writer, root.kind, &root.digest)?;
+        write_count(&mut writer, len)?;
         for (key, bytes) in entries {
+            let bytes = bytes.as_ref();
             write_key(&mut writer, key.kind, &key.digest)?;
             write_count(&mut writer, bytes.len())?;
-            writer.write_all(&bytes)?;
+            writer.write_all(bytes)?;
         }
         writer.flush()?;
         let bytes = writer.get_ref().metadata()?.len();
@@ -92,7 +110,7 @@ impl OwnerPublications {
         if hold.len() != 24 {
             return Err("Store publication acknowledgement has an invalid reference".into());
         }
-        Ok(RetainedPublication { recipe: root, hold })
+        Ok(hold)
     }
 
     /// Acquire the full CAC-1 bundle before releasing the Store writer lock.
@@ -101,26 +119,29 @@ impl OwnerPublications {
         held: &RetainedPublication,
         limits: &AdmissionLimits,
     ) -> Result<Vec<u8>, Error> {
-        let scratch = tempfile::tempdir()?;
-        std::fs::write(scratch.path().join("input"), &held.hold)?;
-        let max = crate::code_admission::publication_bundle_limit(limits)? as u64;
-        self.operation(
-            "publication-export",
-            scratch.path(),
-            held.hold.len() as u64,
-            max,
-        )
+        let max = crate::code_admission::publication_bundle_limit(limits)?;
+        self.export_hold(&held.hold, max)
     }
 
     pub fn release(&self, held: &RetainedPublication) -> Result<(), Error> {
+        self.release_hold(&held.hold)
+    }
+
+    pub(super) fn export_hold(&self, hold: &[u8], max: usize) -> Result<Vec<u8>, Error> {
         let scratch = tempfile::tempdir()?;
-        std::fs::write(scratch.path().join("input"), &held.hold)?;
+        std::fs::write(scratch.path().join("input"), hold)?;
         self.operation(
-            "publication-release",
+            "publication-export",
             scratch.path(),
-            held.hold.len() as u64,
-            0,
-        )?;
+            hold.len() as u64,
+            max as u64,
+        )
+    }
+
+    pub(super) fn release_hold(&self, hold: &[u8]) -> Result<(), Error> {
+        let scratch = tempfile::tempdir()?;
+        std::fs::write(scratch.path().join("input"), hold)?;
+        self.operation("publication-release", scratch.path(), hold.len() as u64, 0)?;
         Ok(())
     }
 

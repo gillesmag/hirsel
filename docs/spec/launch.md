@@ -410,8 +410,8 @@ implement is `Unsupported`. There are three roles:
 | `Replay` | zero or more, one per Place pairing the package offers for replay | `pub fn NAME() -> runner.ReplayEntry[G, H]`, no parameters and not `waits` | none, ever | `hirsel replay --candidate`<!-- doc-ref: planned --> on a package the local principal names (below, "Replay of a served call") |
 | `Publish` | zero or more, each a function the package publishes for invocation by name | a `pub fn`, not `waits`, whose parameter and result types have a PACK-15 adapter and that takes no capability parameter | none: no grant binding names it | [CAC-5](#restore-and-invoke) |
 
-Roles are compared exactly, also between exports of equal signature: a `Replay` export is
-never launched as a program, and `main` is never run by replay, even when `main`
+Roles are compared exactly, also between exports of equal signature. A `Replay` export is
+never launched as a program. Replay of a served call never invokes `main`, even when it
 takes no parameters. A selected entry whose closure sets the `place` bit ("Describe launch")
 may declare optional `Replay` exports if its release reaches no foreign function. A selected
 entry that registers a Place requires a package manifest. Reaching Runner transport code
@@ -593,8 +593,8 @@ bounded by its largest release partition is an implementation matter
 ([release compile memory](../internal/release-memory.md)).
 
 **Assembly records.** An **assembly record** is an immutable host record naming one realised
-combination: R, the toolchain fingerprint, and the image digest that assembly produced. Its name
-is the hash of those three. It is the host's name and is in no launch metadata or `Describe`
+combination: R, the toolchain fingerprint, the image digest that assembly produced, and
+the recording mode. Its name is the hash of those fields under CAC-1. It is the host's name and is in no launch metadata or `Describe`
 (RUNNER-SPEC v2.42): an activation names a release identity, which several records can share
 (one R under two toolchains, or two recipes that differ only in grants), and the host picks
 among them by RUNNER-SPEC §14.3 "What serves". The **toolchain fingerprint** is a hash of the effective environment
@@ -842,7 +842,7 @@ duplicate, out-of-order, malformed or wrong-kind entries refuse before admission
 - An incident reaches its assembly record and tape. The record reaches its recipe and
   recording image. The fingerprint identifies the assembly environment. The recording
   pin for the affected start binds the tape's recording ID to this assembly at capture.
-  Exact replay also checks the tape's build digest under CAC-5.
+  Exact incident replay checks the tape's recorded image and build digests under CAC-5.
 
 Pack writes a library bundle from canonical objects. Archive, URL and Git admission use
 the same reader and verifier. Recreate an unsupported archive from its source objects.
@@ -901,18 +901,23 @@ The compiler worker takes the acquired CAC-1 recipe bundle and exact export
 selection as its only program inputs. The receiving host admits its local compiler's
 native module under [PACK-1](packing.md#pack-1-trust).
 
-<!-- BEGIN deferred CAC rules -->
+### Retained incident replay
 
-### Retained incident replay (not yet built)
+A Store owner can retain a complete Run tape from an explicitly recorded start
+while its launcher pin resolves. The tape's recording ID selects the assembly.
+The recorded launch digest must match the assembly's recording image. The Store
+acknowledges the kind-7 incident root and its closure under CAC-4. Kind 10 is the
+tape member. The hold preserves all replay inputs independently of the launcher pin.
+The bundle includes the full tape and carries the same [credential handling
+requirements](../recording.md#credentials).
 
-A retained incident comes only from explicit recording of the affected start.
-The offline host admits the pinned recording image under its own native trust and
-checks its build against the tape before replay. A different build or unsupported
-layout refuses exact replay. The pinned build's single tape reader supplies the
+The receiving owner verifies the whole bundle and approves the exact assembly
+under the receiving host's native trust before importing it. The owner authorizes
+the image again at replay. The host matches the tape's recorded launch digest
+against the verified image before starting the image's tape reader. The reader
+refuses a different build digest or an unsupported tape layout. It supplies the
 recorded inputs and checks the outcome under [Recording](../recording.md).
 An entry's reply-recovery choice creates no incident and captures no tape.
-
-<!-- END deferred CAC rules -->
 
 ## Preview launch
 

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 #[path = "publication_laws.rs"]
 mod publication_laws;
+pub(super) use publication_laws::store_tool;
 
 enum Compile {
     Normal,

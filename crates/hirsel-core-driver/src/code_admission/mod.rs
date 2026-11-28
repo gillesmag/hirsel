@@ -5,6 +5,8 @@ mod closure;
 #[cfg(test)]
 pub(crate) mod code_store;
 mod exchange;
+mod incident;
+pub use incident::RetainedIncident;
 #[path = "../owner_publications.rs"]
 mod owner_publications;
 pub use owner_publications::{OwnerPublications, RetainedPublication};

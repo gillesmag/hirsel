@@ -62,6 +62,7 @@ runner@1/runner/operate_http_attenuates_managed_handlers src=7d1d5a5234539165 si
 runner@1/runner/operate_http_refuses_sse_handoff_over_budget src=8d59525fcf202623 sig=ae91ed66be2b91f3 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
 runner@1/runner/operate_http_serves_routes_and_stops src=3554c72bc3edfa5a sig=a920e579261af1a4 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
 runner@1/runner/operate_http_uses_place_retry_delays src=1c7cc48b94475a62 sig=fb55ec5d80d09879 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
+runner@1/runner/ordinary_serving_keeps_no_incident src=79bc26490680f076 sig=baed2e35242a75dc run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/placing_keyed_registers_once_across_launches src=212e76ddaaf3a8bb sig=5770d5b3908021a8 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
 runner@1/runner/placing_refuses_a_diverging_replay src=3eafd8c87c5faa66 sig=dc3ff07a5c81ab6f run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 runner@1/runner/placing_registers_once_across_launches src=3487e0ecf88739c2 sig=7f5fffecaa093a3e run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
