@@ -274,12 +274,21 @@ operations it names; nothing else about them may be inferred from an implementat
   an engine may emit nothing for it. Under LLVM each is one `llvm.prefetch` for a
   read with high locality at the element's address; the evaluator and Cranelift emit
   nothing. There are no locality or write parameters.
-- **Inline lanes.** `inline.lanes(a, at)` reads bytes `at .. at + n` of an
-  `Inline[u8, N]` as the expected `Simd[u8, n]`, `n` being 16 or 32, and
-  `inline.set_lanes(mut a, at, v)` overwrites them with the lanes of `v`. Each raises
-  `Bounds` unless `at + n ≤ N` with no overflow, checked once before the access; any
-  other array or lane type is refused at compile time
-  ([SEM-11](semantics.md#sem-11-vectors)). Neither admits bytes, and each takes one Step.
+- **Inline lanes.** `inline.lanes(a, at)` reads the `n` elements of an
+  `Inline[T, N]` from the element offset `at` as the expected `Simd[T, n]`, lane i
+  from element `at + i`, and `inline.set_lanes(mut a, at, v)` overwrites them with
+  the lanes of `v`. `T` is the vector's integer lane type and `n × size(T)` is 16 or
+  32. `at` counts elements, so an access starts `at × size(T)` bytes into the array's
+  storage. Each raises `Bounds` unless `at + n ≤ N` with no overflow, checked once
+  for the whole packet before any read or write. A vector whose lane type is not the
+  array's element type, or an element type that is not an integer, is refused at
+  compile time. No access assumes alignment: the elements are read or written
+  wherever the array lies ([SEM-11](semantics.md#sem-11-vectors)). Neither admits
+  bytes, and each takes one Step. The non-byte inline fixture rows for
+  [`ilanes_i16`](../../core/front/fixtures/simd-differential.hirsel) and `iset_i16`
+  exercise `Inline[i16, 19]` lane loads, stores and bounds, and the checked column
+  example [`set_lanes_column`](../../core/front/cases/body/columns-own.hirsel) writes
+  a byte column in a mixed-width record.
 - **Words.** `list.word_le(b, at)` and `list.word_be(b, at)` read a little- or big-endian
   word from `b` at a byte offset. The expected `u16`, `u32` or `u64` type fixes the width.
   Without an expected type the result is `u64`. An invalid range, including an overflowing
