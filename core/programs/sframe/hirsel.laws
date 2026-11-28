@@ -15,6 +15,7 @@ sframe@1/laws/ratchet_steps src=77786806780a2a97 sig=bf97c03e4ab7f2d3 run=c2c0c6
 sframe@1/laws/replay_window src=a7c9856f4382a0dd sig=22bfe07a4b00906e run=c2c0c6612d4cbb79 bug=4080c6d9d490eb3f oracle=140f9f047f08f10f rows=pending
 sframe@1/laws/rfc_c3 src=6d94d8d40d1e261a sig=d56bc419dcb29e05 run=c2c0c6612d4cbb79 bug=ab62d442a3e3392e oracle=38c01c7580e6479f rows=pending
 sframe@1/laws/round_trip src=3a09a94b43e9050f sig=12cf40e17ba746c2 run=c2c0c6612d4cbb79 bug=a7c3f085a796200c oracle=1ec086d3d033ef4b rows=pending
+sframe@1/laws/send_block_overlap src=5b2cccb203acc41a sig=d60cf95a4749d990 run=c2c0c6612d4cbb79 bug=88f01821e678913c oracle=44c3dd5fa28a057a rows=pending
 sframe@1/laws/sender_counters src=5ca4680d369fe0e9 sig=3dc8357def7b84aa run=c2c0c6612d4cbb79 bug=75d7a288cff0b178 oracle=c03276b07f878200 rows=pending
 sframe@1/laws/sframe_decode_totality_property src=8fae9b574bca31dc sig=776ae5319ddd2351 run=c2c0c6612d4cbb79 bug=4be1d30a23579f7d oracle=c58c81cf94297937 rows=pending
 sframe@1/laws/tamper_rejection src=268a3346916186c7 sig=ee7b0a9ca88b235f run=c2c0c6612d4cbb79 bug=d8e5537ec67d9a13 oracle=50a0276b1e032c31 rows=pending

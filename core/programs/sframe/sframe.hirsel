@@ -521,6 +521,17 @@ fn put_slot(mut r: Receiver, id: u64, take slot: Slot) -> Result[(), SframeError
     Ok(())
 }
 
+fn send_block_overlaps(keys: schedule.Schedule, generation: u64, bits: u8) -> Result[bool,
+    SframeError] {
+    let b: u64 = w8(bits)
+    let first = generation << b
+    let span: u64 = 1 << b
+    match schedule.sframe_send_overlaps(keys, first, span) {
+        Ok(overlaps) => Ok(overlaps),
+        Error(e) => Error(Schedule(e)),
+    }
+}
+
 pub fn install(mut r: Receiver, id: u64, keys: schedule.Schedule, floor: u64) -> Result[(),
     SframeError] {
     if let Some(_) = map.get(r.slots, id) {
@@ -591,6 +602,13 @@ pub fn install_ratcheted(mut r: Receiver, f: Follow, take keys: schedule.Schedul
     let ahead = match follow_check(r, f) {
         Ok(a) => a,
         Error(e) => return Error((e, take keys)),
+    }
+    let overlap = match send_block_overlaps(keys, f.generation, f.bits) {
+        Ok(x) => x,
+        Error(e) => return Error((e, take keys)),
+    }
+    if overlap {
+        return Error((Invalid, take keys))
     }
     let id = ratchet_kid(f.generation, f.bits, f.step)
     let made = new_slot(keys, ahead, id, r.limits.window, f.floor)
@@ -671,6 +689,13 @@ pub fn advance(mut r: Receiver, bits: u8, generation: u64, step: u64, take keys:
     let a = match advance_check(r, bits, generation, step, at) {
         Ok(x) => x,
         Error(e) => return Error((e, take keys)),
+    }
+    let overlap = match send_block_overlaps(keys, generation, bits) {
+        Ok(x) => x,
+        Error(e) => return Error((e, take keys)),
+    }
+    if overlap {
+        return Error((Invalid, take keys))
     }
     let id = ratchet_kid(generation, bits, step)
     let made = new_slot(keys, a.ahead, id, r.limits.window, floor)

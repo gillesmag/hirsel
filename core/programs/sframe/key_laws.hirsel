@@ -185,3 +185,37 @@ fn candidate_cases() -> Result[(), ()] {
         "the step passed over has no key after a refused intermediate")
     Ok(())
 }
+
+/// bug: install or advance probes only the step's own KID, so a send block overlapping another low KID of the generation still issues an opener and installs the receiver.
+/// oracle: SFRAME-8: any overlap of the schedule's send block with the generation block is Invalid before opener issue; edge-adjacent blocks do not overlap, and a generation ending at u64::MAX is a valid block.
+@test
+fn send_block_overlap() -> Result[(), ()] {
+    let l = sframe.limits()
+    let follow = sframe.Follow(generation: 3, bits: 4, step: 5, at: 5, forward: 2, keep: 2,
+        floor: 0)
+    let mut q = result.unwrap(sframe.receiver(suite(), Rfc, l))
+    let install_keys = sending(base_of(70), 49, 0)
+    let install_refused = result.unwrap(bound bytes 0 {
+        match sframe.install_ratcheted(mut q, follow, take install_keys) {
+            Error((Invalid, _)) => true,
+            _ => false,
+        }
+    })
+    check(install_refused, "an overlapping send block does not refuse install before opener issue")
+    let mut a = follower(follow, base_of(72), l)
+    let advance_keys = sending(base_of(73), 49, 0)
+    let advance_refused = result.unwrap(bound bytes 0 {
+        match sframe.advance(mut a, 4, 3, 8, take advance_keys, 5, 0) {
+            Error((Invalid, _)) => true,
+            _ => false,
+        }
+    })
+    check(advance_refused, "an overlapping send block does not refuse advance before opener issue")
+    let mut edge_receiver = result.unwrap(sframe.receiver(suite(), Rfc, l))
+    held(sframe.install_ratcheted(mut edge_receiver, follow, sending(base_of(74), 64, 4)))
+    let top = sframe.Follow(generation: 0x0fffffffffffffff, bits: 4, step: 0, at: 0, forward: 1,
+        keep: 1, floor: 0)
+    let mut highest = result.unwrap(sframe.receiver(suite(), Rfc, l))
+    held(sframe.install_ratcheted(mut highest, top, receiving(base_of(75))))
+    Ok(())
+}
