@@ -3,6 +3,8 @@
 // counted from the spec's own schedule, never the store under test.
 // L90-Q4's claimant uses a limit that fits the first two rows, but not
 // the third row acknowledged between its pre-scan and the hold.
+type Q4Attempt: key + send = Takeover | DenyAllocation | DenyAdmission
+
 type Q4Claimant: send {
     endpoint: std.sim.s3.Endpoint,
     clock: Clock,
@@ -10,18 +12,18 @@ type Q4Claimant: send {
     r: Random,
     slot: JournalSlot,
     limit: u64,
-    refuse_allocation: bool
+    attempt: Q4Attempt
 }
 
 fn stream_q4_claim(take b: Q4Claimant) -> Result[(), Error] waits {
-    let Q4Claimant(endpoint, clock, tasks, r, slot: take slot, limit, refuse_allocation) = take b
+    let Q4Claimant(endpoint, clock, tasks, r, slot: take slot, limit, attempt) = take b
     let client = stream_endpoint_client(endpoint, clock, tasks, 201, "p1/", "us-east-1")?
     let mut options = bucket_order_options(false)
     options.head_poll_ms = 1000
     options.resident_limit = limit
     options.streams_max = Some(1)
-    if refuse_allocation {
-        return stream_q4_allocation(take client, slot, clock, r, options)
+    if attempt != Takeover {
+        return stream_q4_prepublication(take client, slot, clock, r, options, attempt)
     }
     let attached = streamed(object_authority(take client, "bucket", BUCKET_LAW_OP_MS), take slot)?
     let mut db = open_authority(tasks, take attached, clock, r, options) ?=> |Refusal(
@@ -30,9 +32,13 @@ fn stream_q4_claim(take b: Q4Claimant) -> Result[(), Error] waits {
         fail("L90-Q4: the claimant lost an acknowledged row")
     }
     let new_stream = law_stream_name(b"q4", keyed_time(db))
-    match admit(mut db, new_stream, 0, digest_for("q4")) {
-        Error(Full(Resident(room))) if room.requested > limit && room.available == limit => (),
-        _ => fail("L90-Q4: the claimant did not enforce its ceiling on new admission"),
+    let Admitted(take completion) = admit(mut db, new_stream, 0, digest_for("q4"))? else {
+        fail("L90-Q4: the claimant did not reserve the new stream")
+    }
+    let pending = untried(take completion)
+    match conclude(mut db, take pending, clone(b"q4"), Resident) {
+        Ok(NoRoom(_, Resident(room))) if room.requested > limit && room.available == limit => (),
+        _ => fail("L90-Q4: the claimant did not enforce its ceiling on the new reply"),
     }
     if bucket_law_rows(mut db)? != 3 {
         fail("L90-Q4: the refused admission changed the acknowledged rows")
@@ -46,8 +52,8 @@ fn stream_q4_claim(take b: Q4Claimant) -> Result[(), Error] waits {
     close(take db)
 }
 
-fn stream_q4_allocation(take client: std.object.Client, slot: JournalSlot, c: Clock, r: Random,
-    options: Options) -> Result[(), Error] waits {
+fn stream_q4_prepublication(take client: std.object.Client, slot: JournalSlot, c: Clock, r: Random,
+    options: Options, attempt: Q4Attempt) -> Result[(), Error] waits {
     let config = history.object_history_config(std.object.bucket_config(client), "bucket")
     let authority = failure_result_from_rep(history.history_config_bytes(config))?
     let mut source = history.history_reader(take client, 0)
@@ -56,10 +62,14 @@ fn stream_q4_allocation(take client: std.object.Client, slot: JournalSlot, c: Cl
     let mut link = Some(failure_result_from_rep(host_stream.slot_link(slot.inner))?)
     let mut workspace = failure_result_from_rep(history.history_buffers(65536))?
     let outcome = history_open_with(mut opening, c, r, options, config.levels, 1, take authority,
-        mut workspace, BUCKET_LAW_OP_MS, mut link, fn(_id: StoreId, _epoch: u64, _deferred: bool,
-        _client: std.object.Client, replay: pager.JournalReplay) -> Result[(), Error] {
-        if failure_result_from_rep(journal.journal_account(replay))? <= 2000 {
-            fail("L90-Q4: the allocation attempt ran before the held delta was recovered")
+        mut workspace, BUCKET_LAW_OP_MS, mut link, scoped fn(id: StoreId, _epoch: u64,
+        _deferred: bool, _client: std.object.Client, replay: pager.JournalReplay) -> Result[(),
+        Error] {
+        if failure_result_from_rep(journal.journal_account(replay))? <= options.resident_limit {
+            fail("L90-Q4: the refusal probe ran before the held delta was recovered")
+        }
+        if attempt == DenyAdmission {
+            return stream_q4_new_admission(c, id, options, replay)
         }
         // The claimant's entire task grant is 32 MiB. Its private recovery
         // state is live, so it cannot reserve another 32 MiB before H.
@@ -70,25 +80,43 @@ fn stream_q4_allocation(take client: std.object.Client, slot: JournalSlot, c: Cl
             Ok(()) => fail("L90-Q4: the claimant exceeded its task grant"),
         }
     })
-    if let Error(Full(Allocation(room))) = take outcome {
-        if room.requested == 33554432 && room.available < 33554432 {
-            if let Some(_) = opening {
-                return Ok(())
-            }
-        }
+    if let None = opening {
+        fail("L90-Q4: the failed claim did not return the claimant's transport")
     }
-    fail("L90-Q4: the failed allocation did not return the claimant's transport and refusal")
+    match take outcome {
+        Error(Full(Allocation(room))) if attempt == DenyAllocation && room.requested == 33554432 &&
+            room.available < 33554432 => Ok(()),
+        Error(Full(Resident(room))) if attempt == DenyAdmission && room.requested >
+            options.resident_limit && room.available == options.resident_limit => Ok(()),
+        _ => fail("L90-Q4: the failed claim did not return the expected refusal"),
+    }
+}
+
+fn stream_q4_new_admission(c: Clock, id: StoreId, options: Options, replay: pager.JournalReplay) ->
+    Result[(), Error] {
+    let (take db, _) = prepare_recovered_object_state(c, id, options, replay)?
+    let before = accounts(db).logical
+    let mut declaration = declare(db, Migrate)?
+    let Error(Full(Resident(room))) = declare_table(mut declaration, "extra", std.codec.key_u64(),
+        std.codec.of_u64()) else {
+        fail("L90-Q4: the prepublication writer did not refuse the new table for resident capacity")
+    }
+    if room.requested <= before {
+        fail("L90-Q4: the refusal did not charge for the new table")
+    }
+    Error(Full(Resident(room)))
 }
 
 // A acks X's third row after B's pre-scan. B keeps that row on takeover
 // even though it takes the recovered account past B's own resident limit.
 @test
 fn bucket_stream_claim_admission(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    stream_q4_case(c, r, tasks, false)?;
-    stream_q4_case(c, r, tasks, true)
+    stream_q4_case(c, r, tasks, Takeover)?;
+    stream_q4_case(c, r, tasks, DenyAllocation)?;
+    stream_q4_case(c, r, tasks, DenyAdmission)
 }
 
-fn stream_q4_case(c: Clock, r: Random, tasks: Tasks, refuse_allocation: bool) -> Result[(),
+fn stream_q4_case(c: Clock, r: Random, tasks: Tasks, attempt: Q4Attempt) -> Result[(),
     Error] waits {
     let reg = stream_service_key(string.from("reg"))
     // PUT 1 creates the register, PUT 2 elects incarnation 1, and PUT 3 is
@@ -97,29 +125,29 @@ fn stream_q4_case(c: Clock, r: Random, tasks: Tasks, refuse_allocation: bool) ->
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(reg), from: 3, count: 1,
         until: Requested("GET", "q4-release", 1), then: Apply))
     let s = bucket_law_sim_holds(tasks, c, 89, None, list.new(), take holds, std.sim.world.plan(89))
-    let outcome = stream_q4_run(s, tasks, r, reg, refuse_allocation)
+    let outcome = stream_q4_run(s, tasks, r, reg, attempt)
     let report = bucket_law_report(take s)
     match take outcome {
         Error(Full(Resident(_))) => fail("L90-Q4: takeover refused already admitted rows"),
         take other => other?,
     }
-    let mut released = false
+    let mut claiming = false
     let mut heads = 0u64
     for q in report.requests {
-        if q.method == "GET" && q.key == "q4-release" {
-            released = true
+        if q.method == "GET" && q.key == "q4-start" {
+            claiming = true
         }
         if q.method == "GET" && q.key == "q4-end" {
             break
         }
-        if q.method == "PUT" && q.key == "p1/head" && released {
+        if q.method == "PUT" && q.key == "p1/head" && claiming {
             heads += 1
         }
     }
-    let expected_heads = if refuse_allocation {
-        0u64
-    } else {
+    let expected_heads = if attempt == Takeover {
         1u64
+    } else {
+        0u64
     }
     if heads != expected_heads {
         fail("L90-Q4: the head publication did not match the claimant's admission")
@@ -149,8 +177,8 @@ fn stream_q4_one(rows: List[format.RegRow], abandoned: bool, take why: String) -
     Ok(store_key_from_rep(row.token))
 }
 
-fn stream_q4_run(s: BucketSim, tasks: Tasks, r: Random, reg: String, refuse_allocation: bool) ->
-    Result[(), Error] waits {
+fn stream_q4_run(s: BucketSim, tasks: Tasks, r: Random, reg: String, attempt: Q4Attempt) -> Result[
+    (), Error] waits {
     let plan = stream_service_plan(4)
     let mut service = stream_service_start(s, tasks, s.time, r, plan)?
     // Declare the table before attaching, since a schema seal is a cut.
@@ -174,15 +202,16 @@ fn stream_q4_run(s: BucketSim, tasks: Tasks, r: Random, reg: String, refuse_allo
     // Two rows and the table's catalog fit 2,000 bytes. Three rows alone do not.
     bucket_law_commit(mut a, 1)?
     bucket_law_commit(mut a, 2)?
+    stream_service_marker(s, tasks, string.from("q4-start"))?
     let slot_b = journal_slot(mut service)?
     let claimant = Q4Claimant(endpoint: s.endpoint, clock: s.time, tasks, r, slot: take slot_b,
-        limit: 2000, refuse_allocation)
+        limit: 2000, attempt)
     let running = task.spawn(tasks, bytes 33554432, take claimant, stream_q4_claim)
     result.unwrap(std.sim.s3.requested(s.endpoint, "PUT", reg, 3))
     bucket_law_commit(mut a, 3)?
     stream_service_marker(s, tasks, string.from("q4-release"))?
     let outcome = task.join(take running)
-    if refuse_allocation {
+    if attempt != Takeover {
         let rows = stream_q4_rows(s, tasks, reg)?
         let _ = stream_q4_one(rows, true, string.from("L90-Q4: the failed claimant kept its hold"))?
         bucket_law_commit(mut a, 4)?
@@ -204,13 +233,19 @@ fn stream_q4_run(s: BucketSim, tasks: Tasks, r: Random, reg: String, refuse_allo
         take slot_c)?
     let mut later = open_authority(tasks, take attached_c, s.time, r, bucket_order_options(
         false)) ?=> |Refusal(error: take problem, ..)| take problem
-    let expected_rows = if refuse_allocation {
-        4u64
-    } else {
+    let expected_rows = if attempt == Takeover {
         3u64
+    } else {
+        4u64
     }
     if bucket_law_rows(mut later)? != expected_rows {
         fail("L90-Q4: a later open lost acknowledged rows")
+    }
+    if attempt == DenyAdmission {
+        if let Error(Missing(_)) = table(mut later, "extra", std.codec.key_u64(),
+            std.codec.of_u64()) {} else {
+            fail("L90-Q4: the refused table was published")
+        }
     }
     close(take later)?
     close_journal_service(take service)

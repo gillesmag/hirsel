@@ -183,21 +183,9 @@ fn prepare_object_writer(tasks: Tasks, mut opening: Option[history.ObjectPackRea
         take genesis_authority, mut workspace, op_ms, mut link, scoped fn(id: StoreId, epoch: u64,
         deferred: bool, client: std.object.Client, replay: pager.JournalReplay) -> Result[(Db,
         pager.DiskPagerState), Error] {
-        failure_result_from_rep(txn.check_stream_quota(replay.state.tips[0u64].roots.streams,
-            options.streams_max))?
-        let mut state = failure_result_from_rep(host_stream.copy_follow_state(replay.state))?
-        let mut tiered = pager.disk_pager_state(None)
-        seed_claim_snapshots(replay, mut state, mut tiered)?
-        let mut prepared = disk_allocation(scoped fn() -> Result[Db, Error] {
-            Ok(empty_db(c, id, options))
-        })?
-        open_heads(mut prepared, take state)?
-        pages.set_next_node(mut prepared.holders, replay.next_node)
-        prepared.limits = limits_from_rep(replay.limits)
-        catalog.set_next_table(mut prepared.schema, replay.state.next_table)
-        prepared.accounting.tiered = replay.tiered.total
-        prepared.accounting.resident = failure_result_from_rep(journal.journal_account(replay))?
-        rebuild_keyed_credit(mut prepared, 0, options.journal_limit)?
+        let (take state, take disk_pager) = prepare_recovered_object_state(c, id, options, replay)?
+        let mut prepared = take state
+        let mut tiered = take disk_pager
         let pager_task = if deferred || store_has_tiered(prepared) {
             let funding = pager.TieredPagerFunding(cache_bytes: options.cache_bytes,
                 writer_pin_bytes: options.writer_pin_bytes,
@@ -246,6 +234,26 @@ fn prepare_object_writer(tasks: Tasks, mut opening: Option[history.ObjectPackRea
         workspace: take workspace, blank: take blank, journal_worker: take journal_worker,
         tiered: take tiered, claim: take claim, options: take held_options,
         levels: take names_in_order, link: take link))
+}
+
+fn prepare_recovered_object_state(c: Clock, id: StoreId, options: Options,
+    replay: pager.JournalReplay) -> Result[(Db, pager.DiskPagerState), Error] {
+    failure_result_from_rep(txn.check_stream_quota(replay.state.tips[0u64].roots.streams,
+        options.streams_max))?
+    let mut state = failure_result_from_rep(host_stream.copy_follow_state(replay.state))?
+    let mut tiered = pager.disk_pager_state(None)
+    seed_claim_snapshots(replay, mut state, mut tiered)?
+    let mut db = disk_allocation(scoped fn() -> Result[Db, Error] {
+        Ok(empty_db(c, id, options))
+    })?
+    open_heads(mut db, take state)?
+    pages.set_next_node(mut db.holders, replay.next_node)
+    db.limits = limits_from_rep(replay.limits)
+    catalog.set_next_table(mut db.schema, replay.state.next_table)
+    db.accounting.tiered = replay.tiered.total
+    db.accounting.resident = failure_result_from_rep(journal.journal_account(replay))?
+    rebuild_keyed_credit(mut db, 0, options.journal_limit)?
+    Ok((take db, take tiered))
 }
 
 fn wrap_object_authority(take config: ObjectAuthorityConfig, kind: u8) -> Authority {

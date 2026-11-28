@@ -127,7 +127,20 @@ fn replay_law_lower_resident(root: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
             options.limits = None
             let written_manifest = failure_result_from_rep(manifest.read_page_manifest_bytes(dir))?
             let undersized = bound bytes 65536 {
-                open_authority(tasks, log_authority(dir), c, r, options)
+                let authority = log_authority(dir)
+                let Error(before) = (bound bytes 65537 {
+                    ()
+                }) else {
+                    fail("the Directory opener grant probe must exceed the initial grant")
+                }
+                let attempt = open_authority(tasks, take authority, c, r, options)
+                match (bound bytes 65537 {
+                    ()
+                }) {
+                    Error(after) if after.available == before.available => (),
+                    _ => fail("the refused Directory open did not refund the exact grant"),
+                }
+                take attempt
             }
             let Ok(Error(Refusal(error: Full(Allocation(room)), authority: take returned))) =
                 take undersized else {
