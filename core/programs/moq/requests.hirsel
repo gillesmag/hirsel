@@ -687,6 +687,7 @@ fn on_request_message[D](mut s: Session, mut io: LinkIo[D], idx: u64, take msg: 
 fn remove_request[D](mut s: Session, mut io: LinkIo[D], idx: u64) {
     let req_id = s.requests[idx].id
     let _ = list.remove(mut s.requests, idx)
+    drop_dead_subgroups(mut s, req_id)
     let mut f = 0u64
     while f < list.len(s.tx_fetches) {
         let (fetch_id, _) = s.tx_fetches[f]

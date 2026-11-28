@@ -196,8 +196,9 @@ fn priority_order() -> Result[(), ()] {
 }
 
 /// bug: OBJECT_DELIVERY_TIMEOUT and SUBGROUP_DELIVERY_TIMEOUT share one timer, start before
-/// FIN, fail to fire on handover vs Acked, ignore min(pub, sub) / max_timeout_ms cap, or apply
-/// the wrong rule to datagrams.
+/// FIN, fail to fire on handover vs Acked, ignore min(pub, sub) / max_timeout_ms cap, apply
+/// the wrong rule to datagrams, expire an object at exactly its timeout, read a present zero
+/// property as absent, or reopen a reset subgroup once later resets fill the table.
 /// oracle: moqt-23 §5.2 and MOQ-5 (M7), every edge worked by hand.
 @test
 fn delivery_timeouts_start_and_stop_apart() -> Result[(), ()] {
@@ -254,6 +255,30 @@ fn delivery_timeouts_start_and_stop_apart() -> Result[(), ()] {
     if !saw_40 || saw_60 || saw_after {
         fail(
             "OBJECT_DELIVERY_TIMEOUT did not send 40ms object or failed to suppress 60ms/follow-up")
+    }
+    //    512 further subgroups time out. Subgroup (2, 0) still opens no stream afterwards.
+    let t1 = t0 + 1000 * MS_NS
+    for g in 3u64 .. 515 {
+        let tg = t1 + g * 100 * MS_NS
+        if let Some(mut ss) = s1.sess {
+            result.unwrap(moq.publish_at(mut ss, mut s1.io, tg, tg, make_obj(clone(tr1), g, 0, 0,
+                Subgroup, 10, b"first"), false))
+            result.unwrap(moq.publish_at(mut ss, mut s1.io, tg + 60 * MS_NS, tg, make_obj(clone(
+                tr1), g, 0, 1, Subgroup, 10, b"late-60ms"), false))
+        }
+        settle_pair(mut c1, mut s1, tg + 61 * MS_NS)
+    }
+    list.clear(mut c1.events)
+    let t2 = t1 + 600 * 100 * MS_NS
+    if let Some(mut ss) = s1.sess {
+        result.unwrap(moq.publish_at(mut ss, mut s1.io, t2, t2, make_obj(clone(tr1), 2, 0, 3,
+            Subgroup, 10, b"long-after-reset"), false))
+    }
+    settle_pair(mut c1, mut s1, t2 + MS_NS)
+    for o in received_objects(c1.events) {
+        if o.group == 2 {
+            fail("a subgroup reset with DELIVERY_TIMEOUT reopened after 512 later resets")
+        }
     }
     // 2. SUBGROUP 200 ms: never starts before FIN; fires 200 ms after FIN if un-Acked;
     //    does NOT fire if Acked at 190 ms.

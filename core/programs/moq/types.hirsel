@@ -418,6 +418,9 @@ pub opaque type Session {
     // (request id, data stream) of each FETCH reply this session opened.
     tx_fetches: List[(u64, LinkStream)],
     dead_subgroups: List[(u64, u64, u64)],
+    // (request id, group): no new stream opens at or below this group once the request's
+    // oldest entry left `dead_subgroups`.
+    dead_floors: List[(u64, u64)],
     pub_tracks: List[PubTrack],
     guards: List[TrackGuard],
     outgoing: List[Outgoing],

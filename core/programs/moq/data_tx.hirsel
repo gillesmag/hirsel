@@ -127,21 +127,67 @@ fn remove_tx_subgroup(mut s: Session, stream: LinkStream) {
     }
 }
 
+const DEAD_SUBGROUPS: u64 = 512
+
+/// MOQ-5: a subgroup reset with DELIVERY_TIMEOUT opens no further stream. An entry displaced
+/// from the table stays dead through its request's floor, which also closes every subgroup
+/// without an open stream at or below that group.
 fn is_dead_subgroup(s: Session, req_id: u64, group: u64, subgroup: u64) -> bool {
     for d in s.dead_subgroups {
         if d == (req_id, group, subgroup) {
             return true
         }
     }
+    for f in s.dead_floors {
+        let (floor_req, floor_group) = f
+        if floor_req == req_id && group <= floor_group {
+            return tx_sg_index(s, req_id, group, subgroup) == None
+        }
+    }
     false
 }
 
 fn record_dead_subgroup(mut s: Session, req_id: u64, group: u64, subgroup: u64) {
-    if !is_dead_subgroup(s, req_id, group, subgroup) {
-        if list.len(s.dead_subgroups) >= 512 {
-            let _ = list.remove(mut s.dead_subgroups, 0)
+    if is_dead_subgroup(s, req_id, group, subgroup) {
+        return
+    }
+    if list.len(s.dead_subgroups) >= DEAD_SUBGROUPS {
+        let (old_req, old_group, _) = list.remove(mut s.dead_subgroups, 0)
+        let mut found = false
+        for i in 0u64 .. list.len(s.dead_floors) {
+            let (floor_req, floor_group) = s.dead_floors[i]
+            if floor_req == old_req {
+                s.dead_floors[i] = (old_req, order.max(floor_group, old_group))
+                found = true
+                break
+            }
         }
-        list.push(mut s.dead_subgroups, (req_id, group, subgroup))
+        if !found {
+            list.push(mut s.dead_floors, (old_req, old_group))
+        }
+    }
+    list.push(mut s.dead_subgroups, (req_id, group, subgroup))
+}
+
+/// Forget the dead subgroups of a request that has ended.
+fn drop_dead_subgroups(mut s: Session, req_id: u64) {
+    let mut i = 0u64
+    while i < list.len(s.dead_subgroups) {
+        let (dead_req, _, _) = s.dead_subgroups[i]
+        if dead_req == req_id {
+            let _ = list.remove(mut s.dead_subgroups, i)
+        } else {
+            i += 1
+        }
+    }
+    let mut j = 0u64
+    while j < list.len(s.dead_floors) {
+        let (floor_req, _) = s.dead_floors[j]
+        if floor_req == req_id {
+            let _ = list.remove(mut s.dead_floors, j)
+        } else {
+            j += 1
+        }
     }
 }
 
