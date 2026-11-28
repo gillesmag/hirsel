@@ -115,20 +115,15 @@ fn script_serve(mut s: Served[NetOp], id: u64, cert: u8, wire: Bytes, reply: Net
     match provide.next(mut s) {
         Some(take call) => {
             let op = match provide.net_op(call) {
-                Serve(socket, chain, alpn) => socket == id && chain == 9 && alpn == list.len(wire),
+                Serve(socket, chain, alpn) => socket == id && chain == 14 && alpn == list.len(wire),
                 _ => false
             }
             let mut packed: Bytes = list.with_capacity(16)
             provide.payload(call, 1, mut packed)
-            let mut expected: Bytes = list.with_capacity(9)
-            list.push(mut expected, 5)
-            list.push(mut expected, 0)
-            list.push(mut expected, 0)
-            list.push(mut expected, 0)
-            list.push(mut expected, 0x30)
-            list.push(mut expected, 3)
-            list.push(mut expected, 2)
-            list.push(mut expected, 1)
+            let mut expected: Bytes = list.with_capacity(14)
+            for byte in b"\x0a\x00\x00\x00\x30\x08\x30\x00\x30\x00\x03\x02\x00" {
+                list.push(mut expected, byte)
+            }
             list.push(mut expected, cert)
             let mut offered: Bytes = list.with_capacity(32)
             provide.payload(call, 2, mut offered)
@@ -140,11 +135,12 @@ fn script_serve(mut s: Served[NetOp], id: u64, cert: u8, wire: Bytes, reply: Net
 }
 
 fn chain_of(cert: u8) -> List[Bytes] {
-    let mut der: Bytes = list.with_capacity(5)
-    list.push(mut der, 0x30)
-    list.push(mut der, 3)
-    list.push(mut der, 2)
-    list.push(mut der, 1)
+    // The scripted provider needs a DER Certificate envelope and supplies
+    // the handshake result itself.
+    let mut der: Bytes = list.with_capacity(10)
+    for byte in b"\x30\x08\x30\x00\x30\x00\x03\x02\x00" {
+        list.push(mut der, byte)
+    }
     list.push(mut der, cert)
     let mut chain: List[Bytes] = list.with_capacity(1)
     list.push(mut chain, take der)

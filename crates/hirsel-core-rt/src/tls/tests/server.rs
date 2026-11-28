@@ -313,7 +313,14 @@ fn refusals(run: &mut Run, server: &Server) {
     let mut trailing = alpha.clone();
     trailing.push(0);
     let nine = [alpha.as_slice(); 9];
-    for chain in [&[][..], &nine, &[&trailing], &[&alpha, &over]] {
+    let empty_sequence: &[u8] = &[0x30, 0x00];
+    for chain in [
+        &[][..],
+        &nine,
+        &[&trailing],
+        &[&alpha, &over],
+        &[empty_sequence],
+    ] {
         crate::os::probe::CALLS.set(Some(Vec::new()));
         refused(run, server, chain, key, tls_failure(7, 0));
         let calls = crate::os::probe::CALLS.take().unwrap();
