@@ -84,6 +84,9 @@ pub fn receive(mut e: Endpoint, now: u64, r: Random, datagram: Bytes, mut data: 
     if let Some(c) = e.closed {
         return Error(Closed(c))
     }
+    if expire_deadline(mut e, now) {
+        return Error(Closed(Timeout))
+    }
     if !admitted(mut e, now, datagram) {
         return Ok(0)
     }

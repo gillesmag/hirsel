@@ -457,11 +457,29 @@ fn fresh_server(seed: u64) -> dtls.Endpoint {
 }
 
 /// bug: accept a peer message the DTLS-5 failure table refuses, or answer it with the wrong
-/// alert.
+/// alert, or issue a queued flight after the pin is supplied but before checking it.
 /// oracle: RFC 5246 sections 7.2, 7.4.1.2 and Appendix E.1, RFC 5764 section 4.1.3 and
-/// RFC 7627 by hand: 40, 47, 40, 40, 70, 47, 40, 51, 10, 42, 10.
+/// RFC 7627 by hand: 40, 47, 40, 40, 70, 47, 40, 51, 10, 42, 10. DTLS-7 requires
+/// the first poll after a mismatched pin to fail with alert 42.
 @test
 fn refusals() -> Result[(), ()] {
+    let rs = provide.random(143)
+    let (take found, _) = pending_final(140, rs)
+    let mut pending = take found
+    result.unwrap(dtls.expect(mut pending, list.new()))
+    let mut out: Bytes = list.with_capacity(1200)
+    match dtls.poll(mut pending, 0, rs, mut out) {
+        Error(Closed(SentAlert(42))) if out == b"" => (),
+        _ => fail("poll issued a queued flight before checking a pending pin"),
+    }
+    match dtls.poll(mut pending, 0, rs, mut out) {
+        Ok(Send(_)) if out[0] == 21 && epoch_of(out) == 1 => (),
+        _ => fail("poll did not issue the protected pin alert"),
+    }
+    match dtls.poll(mut pending, 0, rs, mut out) {
+        Error(Closed(SentAlert(42))) => (),
+        _ => fail("poll issued more than one terminal alert"),
+    }
     hello_refused(51, hello_record("fefd",
         "000a00040002001d000b00020100000d000400020403000e00050002000700ff01000100"), 40,
         "ClientHello without EMS")

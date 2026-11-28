@@ -552,18 +552,22 @@ fn wake(e: Endpoint) -> Poll {
     }
 }
 
-fn poll_step(mut e: Endpoint, now: u64, r: Random) -> Result[(), Failure] {
-    check_pin(mut e)?
-    try_connect(mut e)
+/// DTLS-5: an endpoint still handshaking at the absolute deadline closes as Timeout before
+/// the call does anything else, so neither a pin nor a peer message can connect it.
+fn expire_deadline(mut e: Endpoint, now: u64) -> bool {
     if !e.connected {
         if let Some(d) = e.deadline {
             if now >= d {
                 stop(mut e)
                 e.closed = Some(Timeout)
-                return Ok(())
+                return true
             }
         }
     }
+    false
+}
+
+fn poll_step(mut e: Endpoint, now: u64, r: Random) -> Result[(), Failure] {
     if e.timer.unsent {
         send_flight(mut e)?
     }
@@ -579,6 +583,16 @@ pub fn poll(mut e: Endpoint, now: u64, r: Random, mut out: Bytes) -> Result[Poll
         return Error(Config)
     }
     e.last = now
+    // The deadline and a pending pin (DTLS-7) are settled before any queued flight is issued.
+    if let None = e.closed {
+        if expire_deadline(mut e, now) {
+            return Error(Closed(Timeout))
+        }
+        if let Error(f) = check_pin(mut e) {
+            return Error(fail(mut e, f))
+        }
+        try_connect(mut e)
+    }
     if queued(e.out) != 0 {
         return hand_out(mut e, mut out)
     }

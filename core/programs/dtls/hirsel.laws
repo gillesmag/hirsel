@@ -13,7 +13,7 @@ dtls@1/laws/dtls_record_totality_property src=3f5cae55f69f4121 sig=ad3d3737b159c
 dtls@1/laws/exporter_once_after_pin src=7b95d28cc0cfa299 sig=33eb0fa5cebde72b run=c2c0c6612d4cbb79 bug=b6dbf9ebd8fa593e oracle=5c6f98cb2e8e661d rows=pending
 dtls@1/laws/final_flight_resent src=eef160e957cb26f1 sig=4ffd27b019303b2c run=c2c0c6612d4cbb79 bug=21fd642e34638984 oracle=d0a4ca114be92218 rows=pending
 dtls@1/laws/fingerprint_pins_peer src=ceb72cf336933b86 sig=c00b1de8a796b41d run=c2c0c6612d4cbb79 bug=e7dc8368c7338530 oracle=2ee23cd4144fb16b rows=pending
-dtls@1/laws/flight_timer_schedule src=79f3e2fcf1b5d7f1 sig=6b785673efb08878 run=c2c0c6612d4cbb79 bug=83724acde7662f9e oracle=b7079d49b788bcb8 rows=pending
+dtls@1/laws/flight_timer_schedule src=9e2486dc41a42fe1 sig=067b60e8dc7d5ae4 run=c2c0c6612d4cbb79 bug=83724acde7662f9e oracle=d4630449e1e17c79 rows=pending
 dtls@1/laws/fragments_reassemble src=68b1c80f8ff21c19 sig=2f0d4772a66aa598 run=c2c0c6612d4cbb79 bug=abf59674c58f4427 oracle=a2a510cb20c7741b rows=pending
 dtls@1/laws/handshake_survives_loss src=c6c62647edefd230 sig=76f50e4171d755e1 run=c2c0c6612d4cbb79 bug=ac51100699e780b5 oracle=44b33ba9c6c25ac2 rows=pending
 dtls@1/laws/identity_shares_key src=3af77ad4f8fb0a9b sig=497600fe1bf66d68 run=c2c0c6612d4cbb79 bug=0853948122675f21 oracle=e243a28391ff49a3 rows=pending
@@ -21,7 +21,7 @@ dtls@1/laws/offered_13_negotiates_12 src=05950a3dec244045 sig=70d92c61c0168aa4 r
 dtls@1/laws/oversized_epoch1_never_held src=4e34f33fc941cb04 sig=19a205a72bfce21f run=c2c0c6612d4cbb79 bug=b33c5fd46d0bebf9 oracle=cc95c83cca20629e rows=pending
 dtls@1/laws/possession_before_keys src=d940a7729b8ff900 sig=ca087300f953ac4e run=c2c0c6612d4cbb79 bug=630dc492bcc01d26 oracle=cca14c11a04dd324 rows=pending
 dtls@1/laws/record_replay_and_discards src=3898b4a922239894 sig=1f9d7d155b77f194 run=c2c0c6612d4cbb79 bug=607aaff82d41c798 oracle=bfa2c25b3df5cada rows=pending
-dtls@1/laws/refusals src=a6767cb9afb4ffd6 sig=085924cac046ecd5 run=c2c0c6612d4cbb79 bug=af06dd6b7710fec1 oracle=7fd526a5d29273c3 rows=pending
+dtls@1/laws/refusals src=aa174559570d1304 sig=1814edcad299984e run=c2c0c6612d4cbb79 bug=af06dd6b7710fec1 oracle=7fd526a5d29273c3 rows=pending
 dtls@1/laws/reviewed_dtls_record src=03bac8cac2605d95 sig=d692402d5df36de4 run=c2c0c6612d4cbb79 bug=360a1eabd8ac55d6 oracle=bd01bd26f16da3b6 rows=pending
 dtls@1/laws/setup_roles src=7de8597eb9c2b5cf sig=7f6d442a35d4fd01 run=c2c0c6612d4cbb79 bug=6fea91f438e18822 oracle=c4f02c85cf20cb2e rows=pending
 dtls@1/laws/vopr_attacker_never_interferes src=b86fc1c034c2d985 sig=78ebaa8efc356aa7 run=4e2c39d888a20f27 bug=48d1899beff9707a oracle=5f4b645284408f47 rows=pending
