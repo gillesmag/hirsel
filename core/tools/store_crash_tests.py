@@ -12,7 +12,8 @@ import tempfile
 from case_progress import run_case
 from store_tests import place_fixture
 
-SCENARIOS = ('checkpoint', 'gap', 'oversize', 'schema', 'refusal', 'genesis', 'branches', 'migrate', 'install', 'read-only', 'window', 'index-build', 'catch-up')
+SCENARIOS = ('checkpoint', 'gap', 'oversize', 'schema', 'refusal', 'genesis', 'branches', 'migrate', 'install', 'read-only', 'window', 'index-build', 'catch-up',
+             'publication-retain', 'publication-release')
 # A Tiered store's floor (cache, cut pins, dirty and pager task inside
 # `resident_limit`) does not fit the 64 MiB process limit, so these scenarios
 # run in their own binary.

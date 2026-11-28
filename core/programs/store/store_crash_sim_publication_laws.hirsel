@@ -1,0 +1,302 @@
+fn csim_publication_key(kind: u8, raw: Bytes) -> PublicationKey {
+    PublicationKey(kind, digest: blob_chunk_digest(raw))
+}
+
+fn csim_publication_entries(raw: Bytes, shared: Bytes) -> (PublicationKey, List[
+    PublicationMember]) {
+    let root = csim_publication_key(3, raw)
+    let mut members_out: List[PublicationMember] = list.new()
+    list.push(mut members_out, PublicationMember(key: csim_publication_key(0, shared),
+        canonical: clone(shared)))
+    list.push(mut members_out, PublicationMember(key: clone(root), canonical: clone(raw)))
+    (root, take members_out)
+}
+
+fn csim_publication_retain(mut db: Db, raw: Bytes, shared: Bytes) -> Result[PublicationHold,
+    Error] waits {
+    let (root, take members) = csim_publication_entries(raw, shared)
+    retain_publication(mut db, root, members)
+}
+
+fn csim_publication_read(db: Db, hold: PublicationHold, raw: Bytes, shared: Bytes) -> bool {
+    match publication_contents(db, hold) {
+        Ok((root, members, charged)) => root == csim_publication_key(3, raw) && charged == list.len(
+            raw) + list.len(shared) && list.len(members) == 2 && members[0].key ==
+            csim_publication_key(0, shared) && members[0].canonical == shared && members[1].key ==
+            root && members[1].canonical == raw,
+        Error(_) => false,
+    }
+}
+
+fn csim_publication_bundle(raw: Bytes, shared: Bytes) -> Bytes {
+    let mut out: Bytes = clone(b"HIRSCLOS\x01\x03")
+    list.append(mut out, blob_chunk_digest(raw))
+    list.append(mut out, b"\x02\x00")
+    list.append(mut out, blob_chunk_digest(shared))
+    list.append(mut out, b"\x80\x80\x06")
+    list.append(mut out, shared)
+    list.push(mut out, 3u8)
+    list.append(mut out, blob_chunk_digest(raw))
+    list.push(mut out, int.truncate(list.len(raw)))
+    list.append(mut out, raw)
+    take out
+}
+
+fn csim_publication_library(mut db: Db) -> Result[(), Error] waits {
+    // Canonical leaf and P from the registry's library admission law.
+    let content: Bytes =
+        b"\x03\x17github.com/example/leaf\x01\x00\x00\x00\x09charge-v1\x00\x01\x0bleaf.hirsel\x01\x04leaf\x1apub fn one() -> u64 { 1 }\x0a\x00"
+    let digest = option.unwrap(std.hex.decode(string.as_bytes(
+        "76ae24ce4d9a71210574fcf579054da206f4f2d70b109aa4908233a7e4bb3126")))
+    let root = PublicationKey(kind: 6, digest)
+    let mut members: List[PublicationMember] = list.new()
+    list.push(mut members, PublicationMember(key: clone(root), canonical: clone(content)))
+    let hold = retain_publication(mut db, root, members)?
+    let stored = publication_bytes(db, hold) ?=> |_| Missing("library hold byte count")
+    let bundle = export_publication(db, hold) ?=> |_| Missing("library bundle")
+    if stored != list.len(content) || list.len(bundle) <= 77 || bundle[76u64] >= 128u8 || list.len(
+        bundle) != 77u64 + int.widen(bundle[76u64]) || list.slice(bundle, 0, 10) !=
+        b"HIRSCLOS\x01\x06" || list.slice(bundle, 10, 42) != root.digest || list.slice(bundle, 42,
+        44) != b"\x01\x06" || list.slice(bundle, 44, 76) != root.digest {
+        return Error(Missing("library export did not preserve P and charge expanded C"))
+    }
+    let decoded = std.zstd.decode(list.slice(bundle, 77, list.len(bundle)), list.len(content),
+        8388608) ?=> |_| Missing("library export Zstandard frame")
+    if decoded != content {
+        return Error(Missing("library export did not reproduce canonical C"))
+    }
+    release_publication(mut db, hold) ?=> |_| Missing("release library hold")
+    Ok(())
+}
+
+fn csim_publication_set_up(root: Dir, name: String) -> Result[Dir, Error] waits {
+    host.mkdir(root, name) ?=> Io
+    host.sync_dir(root) ?=> Io
+    Ok(host.open_dir(root, name) ?=> Io)
+}
+
+fn csim_publication_options() -> Options {
+    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    // Even the ordinary minimum row/frame settings must admit multiple rows.
+    options.group_commits = 1
+    options.group_bytes = 131072
+    options.pack_bytes = 8192
+    options.checkpoint_bytes = 32768
+    options.resident_limit = 2097152
+    options.limits = Some(StoreLimits(frame: 69712, value: 4096, meta: 4096))
+    options
+}
+
+@test
+fn publication_holds_survive_power_cuts_and_release(tasks: Tasks) -> Result[(), Error] waits {
+    let (time, _) = provide.clock(0, 0)
+    let rng = provide.random(3645)
+    let mut options = csim_publication_options()
+    let mut shared: Bytes = list.with_capacity(98304)
+    list.fill(mut shared, 98304, 71u8)
+    let (root, server) = sim_disk_mount(tasks, time, std.sim.fs.new(), std.sim.world.plan(3645),
+        CSIM_ROOM)
+    let dir = csim_publication_set_up(root, "store")?
+    let mut db = open(tasks, dir, time, rng, options)?
+    let first = csim_publication_retain(mut db, b"first", shared)?
+    let second = csim_publication_retain(mut db, b"second", shared)?
+    options.create = false
+    drop(take db)
+    let mut image = sim_disk_unmount(take root, take server)
+    let mut plan = std.sim.world.plan(3646)
+    std.sim.fs.crash(mut image, mut plan)
+    let (root_two, server_two) = sim_disk_mount(tasks, time, take image, std.sim.world.plan(3647),
+        CSIM_ROOM)
+    let dir_two = host.open_dir(root_two, "store") ?=> Io
+    let mut db_two = open(tasks, dir_two, time, rng, options)?
+    if !csim_publication_read(db_two, first, b"first", shared) || !csim_publication_read(db_two,
+        second, b"second", shared) {
+        return Error(Missing("lost acknowledged publication bytes"))
+    }
+    let bundle = export_publication(db_two, first) ?=> |_| Missing("export live publication")
+    if bundle != csim_publication_bundle(b"first", shared) {
+        return Error(Missing("CAC-1 export of retained bytes"))
+    }
+    release_publication(mut db_two, first) ?=> |_| Missing("release publication")
+    drop(take db_two)
+    let mut image_two = sim_disk_unmount(take root_two, take server_two)
+    std.sim.fs.crash(mut image_two, mut plan)
+    let (root_three, server_three) = sim_disk_mount(tasks, time, take image_two, std.sim.world.plan(
+        3648), CSIM_ROOM)
+    let dir_three = host.open_dir(root_three, "store") ?=> Io
+    let mut db_three = open(tasks, dir_three, time, rng, options)?
+    let again = csim_publication_retain(mut db_three, b"first", shared)?
+    if let Error(RevisionUnknown) = export_publication(db_three, first) {
+        if csim_publication_read(db_three, second, b"second", shared) && csim_publication_read(
+            db_three, again, b"first", shared) {
+            close(take db_three)?
+            let _ = sim_disk_unmount(take root_three, take server_three)
+            return Ok(())
+        }
+    }
+    Error(Missing("released reference resolved or damaged an independent hold"))
+}
+
+@test
+fn unfunded_publication_leaves_no_hold(tasks: Tasks) -> Result[(), Error] waits {
+    let (time, _) = provide.clock(0, 0)
+    let rng = provide.random(3646)
+    let mut options = csim_publication_options()
+    options.resident_limit = 65536
+    let (root, server) = sim_disk_mount(tasks, time, std.sim.fs.new(), std.sim.world.plan(3651),
+        CSIM_ROOM)
+    let dir = csim_publication_set_up(root, "store")?
+    let mut db = open(tasks, dir, time, rng, options)?
+    let before = accounts(db).logical
+    let head = version(snapshot(db))
+    let refused = PublicationHold(store: identity(db), version: head + 1)
+    let mut shared: Bytes = list.with_capacity(98304)
+    list.fill(mut shared, 98304, 13u8)
+    match csim_publication_retain(mut db, b"unfunded", shared) {
+        Error(Full(Resident(_))) => (),
+        _ => return Error(Missing("ordinary Store data budget did not refuse the hold")),
+    }
+    drop(take db)
+    let mut image = sim_disk_unmount(take root, take server)
+    let mut plan = std.sim.world.plan(3652)
+    std.sim.fs.crash(mut image, mut plan)
+    let (recovered, restarted) = sim_disk_mount(tasks, time, take image, std.sim.world.plan(3653),
+        CSIM_ROOM)
+    let recovered_dir = host.open_dir(recovered, "store") ?=> Io
+    options.create = false
+    let reopened = open(tasks, recovered_dir, time, rng, options)?
+    if accounts(reopened).logical != before || version(snapshot(reopened)) != head {
+        return Error(Missing("unfunded hold left data or advanced Store state"))
+    }
+    if let Error(RevisionUnknown) = export_publication(reopened, refused) {
+        ()
+    } else {
+        return Error(Missing("unfunded hold resolved after recovery"))
+    }
+    close(take reopened)?
+    let _ = sim_disk_unmount(take recovered, take restarted)
+    Ok(())
+}
+
+fn disk_publication_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout,
+    phase: String, releasing: bool) -> Result[(), Exit] waits {
+    let mut options = csim_publication_options()
+    options.create = phase == "init"
+    let mut db = match open(tasks, d, c, r, options) {
+        Ok(take opened) => take opened,
+        Error(Io(_)) if phase == "write" => return Ok(()),
+        Error(Poisoned(_)) if phase == "write" => return Ok(()),
+        Error(_) => return Error(Exit(status: 81)),
+    }
+    let sid = identity(db)
+    let first = PublicationHold(store: sid, version: 1)
+    let second = PublicationHold(store: sid, version: 2)
+    let shared = b"shared object in both closures"
+    if phase == "init" {
+        let held = csim_publication_retain(mut db, b"first", shared) ?=> |_| Exit(status: 82)
+        if held != first {
+            return Error(Exit(status: 82))
+        }
+        if releasing {
+            let also_held = csim_publication_retain(mut db, b"second", shared) ?=> |_| Exit(
+                status: 82)
+            if also_held != second {
+                return Error(Exit(status: 82))
+            }
+        }
+    } else if phase == "write" {
+        if releasing {
+            match release_publication(mut db, first) {
+                Ok(()) => (),
+                Error(Store(Io(_))) => return Ok(()),
+                Error(Store(Poisoned(_))) => return Ok(()),
+                Error(_) => return Error(Exit(status: 83)),
+            }
+        } else {
+            let held = match csim_publication_retain(mut db, b"second", shared) {
+                Ok(accepted) => accepted,
+                Error(Io(_)) => return Ok(()),
+                Error(Poisoned(_)) => return Ok(()),
+                Error(_) => return Error(Exit(status: 83)),
+            }
+            if held != second {
+                return Error(Exit(status: 83))
+            }
+        }
+        let _ = stdout.write(out, "DONE")
+    } else {
+        let required_new = option.unwrap(args.get(argv, 2)) == "new"
+        if releasing {
+            let removed = match export_publication(db, first) {
+                Error(RevisionUnknown) => true,
+                _ => false,
+            }
+            if !csim_publication_read(db, second, b"second", shared) || (!removed &&
+                (required_new || !csim_publication_read(db, first, b"first", shared))) {
+                return Error(Exit(status: 84))
+            }
+        } else {
+            let absent = match export_publication(db, second) {
+                Error(RevisionUnknown) => true,
+                _ => false,
+            }
+            if !csim_publication_read(db, first, b"first", shared) || (!(absent && !required_new) &&
+                !csim_publication_read(db, second, b"second", shared)) {
+                return Error(Exit(status: 84))
+            }
+        }
+    }
+    match close(take db) {
+        Ok(()) => Ok(()),
+        Error(Io(_)) if phase == "write" => Ok(()),
+        Error(Poisoned(_)) if phase == "write" => Ok(()),
+        Error(_) => Error(Exit(status: 85)),
+    }
+}
+
+@test
+fn publication_charges_return_to_fresh_twin(tasks: Tasks) -> Result[(), Error] waits {
+    let (time, _) = provide.clock(0, 0)
+    let rng = provide.random(3647)
+    let mut options = csim_publication_options()
+    let (root, server) = sim_disk_mount(tasks, time, std.sim.fs.new(), std.sim.world.plan(3661),
+        CSIM_ROOM)
+    let d = csim_publication_set_up(root, "store") ?=> |_| Missing("setup charged Store")
+    let empty = csim_publication_set_up(root, "twin") ?=> |_| Missing("setup twin")
+    let mut db = open(tasks, d, time, rng, options) ?=> |_| Missing("open charged Store")
+    let mut twin = open(tasks, empty, time, rng, options) ?=> |_| Missing("open twin")
+    let mut shared: Bytes = list.with_capacity(8192)
+    list.fill(mut shared, 8192, 17u8)
+    let a = csim_publication_retain(mut db, b"a", shared) ?=> |_| Missing("retain a")
+    let after_first = accounts(db).logical
+    let b = csim_publication_retain(mut db, b"b", shared) ?=> |_| Missing("retain b")
+    if after_first < accounts(twin).logical + 8192 || accounts(db).logical >= after_first + 8192 {
+        return Error(Missing("shared payload was uncharged or charged twice"))
+    }
+    release_publication(mut db, a) ?=> |_| Missing("release first hold")
+    release_publication(mut db, b) ?=> |_| Missing("release second hold")
+    let _ = checkpoint(mut db) ?=> |_| Missing("checkpoint charged Store")
+    let _ = checkpoint(mut twin) ?=> |_| Missing("checkpoint twin")
+    close(take db) ?=> |_| Missing("close charged Store")
+    close(take twin) ?=> |_| Missing("close twin")
+    let mut image = sim_disk_unmount(take root, take server)
+    let mut plan = std.sim.world.plan(3662)
+    std.sim.fs.crash(mut image, mut plan)
+    let (recovered, restarted) = sim_disk_mount(tasks, time, take image, std.sim.world.plan(3663),
+        CSIM_ROOM)
+    let recovered_dir = host.open_dir(recovered, "store") ?=> Io
+    let recovered_empty = host.open_dir(recovered, "twin") ?=> Io
+    options.create = false
+    let mut reopened = open(tasks, recovered_dir, time, rng, options) ?=> |_| Missing(
+        "recover charged Store")
+    let reopened_twin = open(tasks, recovered_empty, time, rng, options) ?=> |_| Missing(
+        "recover twin")
+    if accounts(reopened).logical != accounts(reopened_twin).logical {
+        return Error(Missing("released bytes outlived maintenance and recovery"))
+    }
+    csim_publication_library(mut reopened)?
+    close(take reopened)?
+    close(take reopened_twin)?
+    let _ = sim_disk_unmount(take recovered, take restarted)
+    Ok(())
+}

@@ -489,6 +489,10 @@ pub fn disk_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, ou
     Result[(), Exit] waits {
     let phase = option.unwrap(args.get(argv, 0))
     let scenario = option.unwrap(args.get(argv, 1))
+    if scenario == "publication-retain" || scenario == "publication-release" {
+        return disk_publication_crash(d, c, r, tasks, argv, out, phase, scenario ==
+            "publication-release")
+    }
     if scenario == "window" || scenario == "window-chunk-failure" || scenario ==
         "window-sync-failure" {
         return disk_window_crash(d, c, r, tasks, argv, out, phase, scenario != "window")

@@ -24,7 +24,7 @@ See [MEM-20](../../../docs/spec/budgets.md#mem-20-limit-records-and-hand-over) a
 
 [Store history](STORE-HISTORY.md)
 
-For retained publications and incidents, see [CAC-4 (not yet built)](../../../docs/spec/launch.md#store-holds-restore-and-replay-not-yet-built).
+For retained publications and incidents, see [CAC-4](../../../docs/spec/launch.md#store-holds).
 
 ## 1. API
 

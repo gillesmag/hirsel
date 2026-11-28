@@ -252,7 +252,7 @@ manifest or lock write.
 
 ## 4. Bucket commit and recovery
 
-For the authority over exported copies, see [CAC-3 (not yet built)](launch.md#store-holds-restore-and-replay-not-yet-built).
+For the authority over exported copies, see [CAC-3](launch.md#store-holds).
 
 Use a bucket with strongly consistent per-key reads, conditional creation and strong ETags.
 Writers read the bucket directly. One witnessed checkpoint CAS publishes a nonempty batch in

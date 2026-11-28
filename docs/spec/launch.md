@@ -408,7 +408,7 @@ implement is `Unsupported`. There are three roles:
 |---|---|---|---|---|
 | `Serve` | exactly one, named `main` | PROG-3's entry | the grant bindings, approved by the operator for each deploy or by the caller of `hirsel run` | a launch of the assembled executable: `hirsel run`, the host's describe, preview, prepare and serving children, a standalone install |
 | `Replay` | zero or more, one per Place pairing the package offers for replay | `pub fn NAME() -> runner.ReplayEntry[G, H]`, no parameters and not `waits` | none, ever | `hirsel replay --candidate`<!-- doc-ref: planned --> on a package the local principal names (below, "Replay of a served call") |
-| `Publish` | zero or more, each a function the package publishes for invocation by name | a `pub fn`, not `waits`, whose parameter and result types have a PACK-15 adapter and that takes no capability parameter | none: no grant binding names it | [CAC-5 (not yet built)](#store-holds-restore-and-replay-not-yet-built) |
+| `Publish` | zero or more, each a function the package publishes for invocation by name | a `pub fn`, not `waits`, whose parameter and result types have a PACK-15 adapter and that takes no capability parameter | none: no grant binding names it | [CAC-5 (not yet built)](#restore-and-replay-not-yet-built) |
 
 Roles are compared exactly, also between exports of equal signature: a `Replay` export is
 never launched as a program, and `main` is never run by replay, even when `main`
@@ -846,9 +846,7 @@ to CAC-2. Local recipe admission and the launcher's missing-object exchange supp
 typed recipe inventory to CAC-2. A cache can supply bytes for a listed object. The
 verifier never discovers unlisted members through the cache.
 
-<!-- BEGIN deferred CAC rules -->
-
-### Store holds, restore and replay (not yet built)
+### Store holds
 
 **CAC-3. Authority over copies.** The registry controls distribution of its public copies
 under [Registry §4](registry.md#4-bucket-commit-and-recovery). The package cache owns its
@@ -858,9 +856,10 @@ bytes. Cache eviction, registry status and release of a hold each affect only th
 authority. Import into a different Store requires its own admission and acknowledgement.
 Scoped Git acquisition uses [GIT-1](packages.md#git-sources) independently of registry availability.
 
-**CAC-4. Durable hold.** An authorized retain operation names an exact typed root. On
-success the Store returns a reference identifying this hold in this Store. The Store
-acknowledges only after the complete verified closure and its hold survive recovery.
+**CAC-4. Durable hold.** The retaining caller runs CAC-2 on the exact typed root and
+passes its canonical entries to the Store in typed-key order. The Store requires
+write authority. On success the Store returns a reference identifying this hold in
+this Store. It acknowledges only after the closure and its hold survive recovery.
 Every admission refusal precedes acknowledgement. Until the owner explicitly releases
 the hold, collection preserves every member through recovery and loss of the source,
 launcher roots or local caches. Export under a live hold produces a self-contained CAC-1
@@ -871,10 +870,15 @@ recovery or a new hold on the same root. Releasing one hold preserves every othe
 
 The Store reports held bytes per reference as the sum of the canonical object lengths
 reachable from it, once per typed key (expanded C for a library). Two holds can report
-the same bytes. The Store charges held bytes like other Store data. Only the ordinary
-Store data budget applies. If that budget cannot fund a hold, the Store refuses the
-hold before acknowledgement. The operator sets retention duration, payer, caps and
+the same bytes. The Store charges shared objects once as ordinary Store data and
+charges each hold's rows. A closure may span multiple ordinary Store value rows.
+If the ordinary Store data budget cannot fund a hold, the Store refuses the hold
+before acknowledgement. The operator sets retention duration, payer, caps and
 availability terms outside Hirsel.
+
+<!-- BEGIN deferred CAC rules -->
+
+### Restore and replay (not yet built)
 
 **CAC-5. Restore, invoke and replay.** A supported host can restore a retained R
 under ordinary release admission. Only a publisher authorized by the owner for that
