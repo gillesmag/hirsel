@@ -27,3 +27,33 @@ kernels and argument reduction. `sin_cos` returns the sine first and shares
 one reduction. All finite inputs, including signed zero and the largest
 finite magnitudes, follow the same implementation on the evaluator,
 Cranelift, and LLVM. Infinities and NaN return canonical NaN.
+
+## Natural logarithms and powers
+
+`ln(x: f64) -> f64` returns the natural logarithm of a positive finite
+input, including a subnormal, within 0.501 ulp. It returns +0 for 1,
+−∞ for either signed zero, +∞ for +∞, and canonical NaN for a negative
+input or NaN.
+
+`pow(x: f64, y: f64) -> f64` returns x raised to y. For finite results
+its error is at most 0.55 ulp. Overflow yields infinity. Both bounds
+use the binary64 spacing at
+the exact result's magnitude, with spacing 2⁻¹⁰⁷⁴ in the subnormal range.
+
+The special cases follow IEEE 754 `pow` and C Annex F, in this order.
+
+| Condition | Result |
+|---|---|
+| y is either zero, or x is +1 | +1, including when the other operand is NaN |
+| Either operand is NaN | Canonical NaN |
+| y is infinite and \|x\| = 1 | +1 |
+| y is +∞ | +0 for \|x\| < 1, +∞ for \|x\| > 1 |
+| y is −∞ | +∞ for \|x\| < 1, +0 for \|x\| > 1 |
+| x is either zero | Zero for positive y, infinity for negative y |
+| x is either infinity | Infinity for positive y, zero for negative y |
+| x is negative and y is nonintegral | Canonical NaN |
+
+For finite nonzero y, a negative base gives a negative numeric result
+exactly when y is an odd integer. This sign rule includes signed zero and
+infinity, including results from underflow and overflow. Subnormal operands
+and results follow the same rules as other binary64 values.

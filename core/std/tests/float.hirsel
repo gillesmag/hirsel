@@ -948,3 +948,81 @@ fn trig_libm_bits() -> u64 {
     }
     0
 }
+
+// expect: run ln_pow_contract() = true
+fn ln_pow_contract() -> bool {
+    ln_pow_specials() && float.le(ln_max_error(), 0.501) && float.le(pow_max_error(), 0.55)
+}
+
+fn ln_pow_specials() -> bool {
+    let inf: u64 = 0x7ff0000000000000
+    let nan: u64 = 0x7ff8000000000000
+    let sign: u64 = 0x8000000000000000
+    let unity: u64 = 0x3ff0000000000000
+    let two: u64 = 0x4000000000000000
+    let three: u64 = 0x4008000000000000
+    let half: u64 = 0x3fe0000000000000
+    let logs: Inline[(u64, u64), 7] =[(unity, 0), (0, sign | inf), (sign, sign | inf), (sign |
+        unity, nan), (inf, inf), (sign | inf, nan), (nan, nan)]
+    for row in logs {
+        let (x, want) = row
+        if float.to_bits64(float.ln(float.from_bits64(x))) != want {
+            return false
+        }
+    }
+    let powers: Inline[(u64, u64, u64), 42] =[(nan, 0, unity), (nan, sign, unity), (unity, nan,
+        unity), (nan, unity, nan), (two, nan, nan), (sign | unity, nan, nan), (sign | unity, inf,
+        unity), (sign | unity, sign | inf, unity), (two, inf, inf), (two, sign | inf, 0), (sign |
+        half, inf, 0), (sign | half, sign | inf, inf), (0, half, 0), (0, sign | half, inf), (sign,
+        three, sign), (sign, two, 0), (sign, sign | three, sign | inf), (sign, sign | two, inf), (
+        sign, half, 0), (inf, three, inf), (inf, sign | three, 0), (sign | inf, three, sign | inf),
+        (sign | inf, two, inf), (sign | inf, half, inf), (sign | inf, sign | three, sign), (sign |
+        inf, sign | half, 0), (sign | two, half, nan), (sign | two, sign | half, nan), (sign |
+        unity, 0x433fffffffffffff, sign | unity), (sign | unity, 0x4340000000000000, unity), (sign |
+        unity, 0x4330000000000001, sign | unity), (sign | unity, 0x432fffffffffffff, nan), (two,
+        0x7fefffffffffffff, inf), (two, 0xffefffffffffffff, 0), (half, 0x7fefffffffffffff, 0), (
+        half, 0xffefffffffffffff, inf), (two, 1, unity), (sign | two, 1, nan), (sign | two,
+        0x4090040000000000, sign | inf), (sign | two, 0xc090cc0000000000, sign), (two,
+        0xc090cc0000000000, 0), (sign | two, 0x4007ffffffffffff, nan)]
+    for row in powers {
+        let (x, y, want) = row
+        if float.to_bits64(float.pow(float.from_bits64(x), float.from_bits64(y))) != want {
+            return false
+        }
+    }
+    true
+}
+
+// The fixture stores RN(exact), its ulp at the exact magnitude, and
+// (exact - RN(exact)) / ulp. Subtracting the rounded value first retains the residual.
+fn worst_error(worst: f64, got: f64, nearest: u64, unit: u64, residual: u64) -> f64 {
+    let error = float.abs((got - float.from_bits64(nearest)) / float.from_bits64(unit) -
+        float.from_bits64(residual))
+    if !float.is_finite(error) {
+        return float.from_bits64(0x7ff0000000000000)
+    }
+    if float.gt(error, worst) {
+        error
+    } else {
+        worst
+    }
+}
+
+fn ln_max_error() -> f64 {
+    let mut worst: f64 = 0.0
+    for row in ln_vectors() {
+        let (x, nearest, unit, residual) = row
+        worst = worst_error(worst, float.ln(float.from_bits64(x)), nearest, unit, residual)
+    }
+    worst
+}
+
+fn pow_max_error() -> f64 {
+    let mut worst: f64 = 0.0
+    for row in pow_vectors() {
+        let (x, y, nearest, unit, residual) = row
+        worst = worst_error(worst, float.pow(float.from_bits64(x), float.from_bits64(y)), nearest,
+            unit, residual)
+    }
+    worst
+}
