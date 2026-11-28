@@ -46,8 +46,7 @@ The owner inbox capacity `C` = 5 is now a fixed constant, so `Drained`, repair a
 - the `Credit` frame carrying the share;
 - `frame_max` in `Welcome`;
 - `CALLS_MAX` = 256;
-- FIFO raises and max-min shares;
-- the 30 s close for credit that is not forfeited.
+- FIFO raises and max-min shares.
 
 ## CHANGES-v2.93 (transaction adapters and HTTP streams)
 
