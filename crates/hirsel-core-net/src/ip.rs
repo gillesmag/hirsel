@@ -112,10 +112,23 @@ fn discovered(input: &[u8], _schedule: usize, expect: Option<&str>) -> String {
         .split_first()
         .and_then(|(&index, bytes)| Some((*laws::SURFACES.get(usize::from(index))?, bytes)));
     let observation = match surface {
-        Some((surface, bytes)) => match laws::observe(surface, bytes) {
-            Ok(projection) => format!("accepted {surface} {projection}"),
-            Err(reason) => format!("refused {surface} {reason}"),
-        },
+        Some((surface, bytes)) => {
+            let result = if surface == "scram" {
+                let fields = bytes.split_first_chunk::<2>().and_then(|(&length, body)| {
+                    body.split_at_checked(usize::from(u16::from_le_bytes(length)))
+                });
+                match fields {
+                    Some((password, exchange)) => laws::observe(surface, exchange, Some(password)),
+                    _ => Err("frame".into()),
+                }
+            } else {
+                laws::observe(surface, bytes, None)
+            };
+            match result {
+                Ok(projection) => format!("accepted {surface} {projection}"),
+                Err(reason) => format!("refused {surface} {reason}"),
+            }
+        }
         None => "refused surface unknown".into(),
     };
     if let Some(expect) = expect {
@@ -145,12 +158,16 @@ mod laws {
         Ok(text.join(","))
     }
 
-    pub(super) fn observe(surface: &str, bytes: &[u8]) -> Result<String, String> {
+    pub(super) fn observe(
+        surface: &str,
+        bytes: &[u8],
+        password: Option<&[u8]>,
+    ) -> Result<String, String> {
         match surface {
             "address-records" => records(bytes),
             "tls-name" => crate::tls::laws::name(bytes),
             "tls-policy" => crate::tls_rule::laws::policy(bytes),
-            "scram" => crate::scram::laws::exchange(bytes),
+            "scram" => crate::scram::laws::exchange(bytes, password.expect("SCRAM password")),
             other => panic!("no surface {other}"),
         }
     }
@@ -199,15 +216,15 @@ mod laws {
                 matches!(case.schedules.as_slice(), [one] if one.kind == "contiguous"),
                 "{id}"
             );
-            let password = (surface == "scram").then_some(crate::scram::laws::PASSWORD);
-            assert_eq!(
-                case.setup.password.as_deref().map(str::as_bytes),
-                password,
-                "{id}"
-            );
+            let password = case.setup.password.as_deref().map(str::as_bytes);
+            assert_eq!(password.is_some(), surface == "scram", "{id}");
             // Two replays, each over its own copy of the bytes.
-            let first = observe(surface, &bytes.clone());
-            assert_eq!(observe(surface, &bytes.clone()), first, "{id}: replay");
+            let first = observe(surface, &bytes.clone(), password);
+            assert_eq!(
+                observe(surface, &bytes.clone(), password),
+                first,
+                "{id}: replay"
+            );
             let observed = match first {
                 Ok(projection) => Expected::Accepted(projection),
                 Err(reason) => Expected::Refused(reason),

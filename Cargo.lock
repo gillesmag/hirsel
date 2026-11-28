@@ -1144,7 +1144,6 @@ dependencies = [
  "sha2 0.11.1",
  "stringprep",
  "subtle",
- "unicode-normalization",
  "x25519-dalek",
  "zeroize",
 ]

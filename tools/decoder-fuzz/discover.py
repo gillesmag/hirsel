@@ -219,6 +219,9 @@ class Host:
     def cases(self):
         cases = {}
         for name, (raw, case) in reviewed(self.bundle, self.name).items():
+            if (password := case["setup"].get("password")) is not None:
+                secret = password.encode()
+                raw = len(secret).to_bytes(2, "little") + secret + raw
             if self.surfaces:
                 raw = bytes([self.surfaces.index(case["setup"]["surface"])]) + raw
             # The archive reader's schedule is its largest read. The others read their input whole.

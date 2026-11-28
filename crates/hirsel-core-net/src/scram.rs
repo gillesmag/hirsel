@@ -4,7 +4,6 @@ use ring::{digest, hmac, pbkdf2};
 use std::{borrow::Cow, num::NonZeroU32};
 use stringprep::tables;
 use subtle::ConstantTimeEq;
-use unicode_normalization::UnicodeNormalization;
 
 /// The stream's RFC 5929 server-end-point value. An empty value denotes absence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,56 +227,28 @@ fn normalize(password: &[u8]) -> Cow<'_, [u8]> {
     if text.is_ascii() {
         return Cow::Borrowed(password);
     }
-    // PostgreSQL checks the mapped input for prohibited, unassigned and bidi
-    // characters, and falls back to the raw password if mapping empties it.
-    let mapped: String = text
-        .chars()
-        .filter_map(|c| {
-            if tables::non_ascii_space_character(c) {
-                Some(' ')
-            } else if tables::commonly_mapped_to_nothing(c) {
-                None
-            } else {
-                Some(c)
-            }
-        })
-        .collect();
-    let prohibited = |c| {
-        tables::ascii_control_character(c)
-            || tables::non_ascii_control_character(c)
-            || tables::private_use(c)
-            || tables::non_character_code_point(c)
-            || tables::surrogate_code(c)
-            || tables::inappropriate_for_plain_text(c)
-            || tables::inappropriate_for_canonical_representation(c)
-            || tables::change_display_properties_or_deprecated(c)
-            || tables::tagging_character(c)
-            || tables::unassigned_code_point(c)
-    };
-    if mapped.is_empty()
-        || mapped.contains(prohibited)
-        || (mapped.contains(tables::bidi_r_or_al)
-            && (mapped.contains(tables::bidi_l)
-                || !mapped.starts_with(tables::bidi_r_or_al)
-                || !mapped.ends_with(tables::bidi_r_or_al)))
-    {
+    // Newer NFKC tables can map a character outside SASLprep's Unicode 3.2
+    // repertoire to an assigned character. Such input still uses raw bytes.
+    if text.contains(tables::unassigned_code_point) {
         return Cow::Borrowed(password);
     }
-    Cow::Owned(mapped.nfkc().collect::<String>().into_bytes())
+    match stringprep::saslprep(text) {
+        Ok(Cow::Borrowed(prepared)) => Cow::Borrowed(prepared.as_bytes()),
+        Ok(Cow::Owned(prepared)) if !prepared.is_empty() => Cow::Owned(prepared.into_bytes()),
+        // PostgreSQL uses the raw password when preparation fails or empties it.
+        _ => Cow::Borrowed(password),
+    }
 }
 
 #[cfg(test)]
 pub(crate) mod laws {
     use super::*;
 
-    /// The password of every reviewed and discovered exchange.
-    pub(crate) const PASSWORD: &[u8] = b"pencil";
-
     /// A SCRAM-SHA-256 exchange's owner predicate (the `net` decoder cohort,
     /// `ip::laws`). The input is four lines: the channel binding in hex, the
     /// client-first, server-first and server-final messages. An accepted
     /// exchange projects its iteration count and client-final message.
-    pub(crate) fn exchange(bytes: &[u8]) -> Result<String, String> {
+    pub(crate) fn exchange(bytes: &[u8], password: &[u8]) -> Result<String, String> {
         let mut lines = bytes.split(|&byte| byte == b'\n');
         let (Some(binding), Some(client), Some(server), Some(last), None) = (
             lines.next(),
@@ -295,7 +266,7 @@ pub(crate) mod laws {
             .ok_or("frame")?;
         let transcript =
             Transcript::parse(client, server, &binding).map_err(|error| format!("{error:?}"))?;
-        let (message, signature) = transcript.derive(PASSWORD);
+        let (message, signature) = transcript.derive(password);
         assert_eq!(message.len(), transcript.final_len());
         if !verify(&signature, last) {
             return Err("ServerSignature".into());
