@@ -211,3 +211,88 @@ fn route_body_limits(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     }
     true
 }
+
+fn next_stream_item(mut state: u64) -> Result[Option[Bytes], Capacity] {
+    state += 1
+    if state == 1 {
+        Ok(Some(b"item"))
+    } else {
+        Ok(None)
+    }
+}
+
+fn decode_stream_state(take seed: stream.Seed) waits {
+    stream.produce(take seed, next_stream_item)
+}
+
+fn undecodable_stream_route(req: http.Request, scratch: Region, mut out: http.Responder,
+    state: ()) -> Result[http.Outcome, http.HandlerError] {
+    let room = stream.Bounds(event_max: 128, producer_bytes: 4096, producer_steps: 256)
+    Ok(Stream(stream.spec(req, 200, room, true, decode_stream_state)?))
+}
+
+fn stream_decode_failure_incomplete(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let mut cfg = request_config()
+    cfg.streams_max = 1
+    cfg.out_cap = 256
+    cfg.state_max = 64
+    cfg.heartbeat_ms = 10
+    cfg.lease_ms = 40
+    let mut routes: router.Builder[()] = router.builder()
+    result.unwrap(router.add(mut routes, "GET", "/broken", router.Route(
+        handler: undecodable_stream_route, body_max: None, upgrade_bytes: None, stream_bytes: Some(
+        32768), steps: None)))
+    let (_server, addr) = listen_requests(n, c, tasks, take cfg, take routes)
+    let request = b"GET /broken HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+    let received = exchange(n, c, addr, request, b"")
+    let mut head = http1.head()
+    if http1.response(received, mut head) != Complete || head.status != 200 {
+        return false
+    }
+    http.response_framing(received, view head, false, 128) == Ok(Chunked) && head.end == list.len(
+        received)
+}
+
+// §2. A producer state that cannot decode fails the source. The chunked body
+// is incomplete: no bytes or terminating zero chunk follow the head.
+// expect: run http_stream_decode_failure_incomplete(tasks) = true
+fn http_stream_decode_failure_incomplete(tasks: Tasks) -> bool waits {
+    coalesced_wire(tasks, stream_decode_failure_incomplete)
+}
+
+fn refused_segments_close_upload(n: Net, c: Clock, addr: Addr, take body: http_client.RequestBody,
+    take data: Bytes) -> bool waits {
+    let request = http_client.Request(method: "POST", target: "/echo", headers: list.new(),
+        body: take body)
+    let end = clock.deadline_after_ms(host.mono_ns(c), 100)
+    let mut client = result.unwrap(http_client.open(n, addr, "example.test", c, end))
+    result.unwrap(http_client.start(mut client, request, end))
+    let mut chunk: List[http_client.Segment] = list.with_capacity(1)
+    list.push(mut chunk, Plain(take data))
+    let refused = match http_client.write_segments(mut client, chunk) {
+        Error(InvalidRequest) => true,
+        _ => false,
+    }
+    let closed = match http_client.write(mut client, string.as_bytes("x")) {
+        Error(State) => true,
+        _ => false,
+    }
+    http_client.close(take client)
+    refused && closed
+}
+
+fn refused_segments_close(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let mut routes: router.Builder[()] = router.builder()
+    result.unwrap(router.add(mut routes, "POST", "/echo", router.raw(skip_body)))
+    let (_server, addr) = listen_requests(n, c, tasks, request_config(), take routes)
+    let fixed = refused_segments_close_upload(n, c, addr, Fixed(1), string.into_bytes("x"))
+    let empty = refused_segments_close_upload(n, c, addr, Chunked, list.new())
+    fixed && empty
+}
+
+// HTTP-17. Refusing a segmented write for a fixed upload or an empty chunk closes
+// the connection. The next write fails with State.
+// expect: run http_client_refused_segments_close(tasks) = true
+fn http_client_refused_segments_close(tasks: Tasks) -> bool waits {
+    coalesced_wire(tasks, refused_segments_close)
+}

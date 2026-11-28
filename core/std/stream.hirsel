@@ -296,7 +296,7 @@ pub fn produce[P: codec + send, E](take seed: Seed, next: fn(mut P) -> Result[Op
     match take decoded {
         Ok(take initial) => produce_items(take initial, take inbox, take credits, room, next),
         Error(_) => {
-            let _ = channel.send(inbox, SourceEnded)
+            let _ = channel.send(inbox, SourceFailed)
         },
     }
 }

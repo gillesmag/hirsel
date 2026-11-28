@@ -587,7 +587,9 @@ pub fn write(mut c: Connection, data: Bytes) -> Result[(), Error] waits {
 /// Sends one chunk of a `Chunked` upload made of plain and protected segments.
 /// The runtime writes the chunk size when a segment is protected (HTTP-17).
 pub fn write_segments(mut c: Connection, segments: List[Segment]) -> Result[(), Error] waits {
-    if c.phase != Upload {
+    let uploading = c.phase == Upload
+    c.phase = Closed
+    if !uploading {
         return Error(State)
     }
     match c.upload {
@@ -623,7 +625,6 @@ pub fn write_segments(mut c: Connection, segments: List[Segment]) -> Result[(), 
         let _ = list.set(mut marks, 3, list.len(c.wire.head.raw))
     }
     http_request.text(mut c.wire.head.raw, "\r\n")?
-    c.phase = Closed
     if protected {
         let mut secrets: List[Secret] = list.with_capacity(count)
         for segment in segments {
