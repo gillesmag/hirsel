@@ -156,9 +156,30 @@ pub fn write(mut raw: Bytes, key: Bytes, data: Bytes, fit: Fit) {
     list.copy_from_slice(mut raw, value + 3, data)
 }
 
+/// Borrow the common prefix and suffix at a valid leaf slot.
+pub fn leaf_key_parts(image: page.Image, slot: u64) -> (View[Bytes], View[Bytes]) in image {
+    let raw = page.payload(image)
+    let width = u16_at(raw, 4)
+    let slots = list.len(raw) - 2 * page.count(image)
+    let at = u16_at(raw, slots + 2 * slot)
+    let suffix = u16_at(raw, at)
+    (list.slice(raw, page.HEADER, page.HEADER + width), list.slice(raw, at + 2, at + 2 + suffix))
+}
+
 /// A hint for a later inline edit. Zero selects the normal key search.
 pub opaque type RowPath: key {
     slots: u64
+}
+
+/// Replace a leaf route's terminal 1 digit with one plus the leaf slot.
+/// Ancestor digits encode one plus each slot, root first at the low end.
+/// A zero route selects ordinary search.
+pub fn row_path(route: u64, slot: u64) -> RowPath {
+    if route == 0 || slot >= 65535 {
+        return RowPath(slots: 0)
+    }
+    let terminal: u64 = int.widen((63 - int.leading_zeros(route)) & 48)
+    RowPath(slots: (route ^ (1u64 << terminal)) | ((slot + 1) << terminal))
 }
 
 /// Look up a resident row, retaining its descent in one word when it fits.

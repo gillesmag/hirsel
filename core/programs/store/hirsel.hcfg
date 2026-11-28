@@ -123,6 +123,7 @@ pkg_v1.Package(
         ("store-api-declare.hirsel", "store"),
         ("store-catalog-work.hirsel", "catalog"),
         ("store-holders.hirsel", "pages"),
+        ("store-head-directory.hirsel", "head_directory"),
         ("store-api-tail.hirsel", "store"),
         ("store-read-tail.hirsel", "read"),
         ("store-api-layout.hirsel", "store"),
