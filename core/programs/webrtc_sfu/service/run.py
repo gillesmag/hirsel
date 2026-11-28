@@ -96,11 +96,19 @@ def package_workspace(libraries):
         if relative in members:
             return
         members.add(relative)
-        for filename in hcfg.package_files(directory):
+        manifest = hcfg.package(directory)
+        files = {"hirsel.hcfg", *manifest["sources"], *manifest["tests"]["sources"]}
+        for _, module in hcfg.option(manifest["foreign"]) or []:
+            fields = module["fields"]
+            if module["case"] == "Native":
+                files.update(archive["file"] for archive in fields["archives"])
+            else:
+                files.add(fields["file"])
+        for filename in sorted(files):
             dst = programs / relative / filename
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(directory / filename, dst)
-        for dependency in hcfg.package(directory)["dependencies"].values():
+        for dependency in manifest["dependencies"].values():
             if "path" in dependency:
                 copy((directory / dependency["path"]).resolve())
 
