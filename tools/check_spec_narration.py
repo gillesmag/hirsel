@@ -58,6 +58,9 @@ WIRE_VERSION = re.compile(
     r'[\s:`*=(]+|(?:^|[\s|])`?version`?[\s*]*[:=][\s*]*)[`*]*$', re.IGNORECASE)
 COMMIT_HASH = re.compile(rf'\b{HASH}\b')
 COMMIT_LABEL = re.compile(r'\b(?:commit|revision|sha)\s*[:=]?\s*[`(]*$', re.IGNORECASE)
+EXTERNAL_REFERENCE_PIN = re.compile(
+    r'\b(?:reference|oracle)\b.*\b(?:crate|implementation|suite|vectors?)\b.*\bcommit\b',
+    re.IGNORECASE)
 GIT_SOURCE = re.compile(r'\bgit:\S*#$')
 DATED_NOTE = re.compile(
     rf'(?<![\w./-])(?:{ISO_DATE}(?=T\d|(?![\w/-]|\.\w))|'
@@ -127,6 +130,7 @@ def line_findings(line):
         prefix = line[:match.start()]
         token = match[0]
         if (token.lower() != 'ed25519' and not GIT_SOURCE.search(prefix)
+                and not EXTERNAL_REFERENCE_PIN.search(line)
                 and (not token.isdecimal() or COMMIT_LABEL.search(prefix))):
             yield 'commit hash', token
     for match in DATED_NOTE.finditer(line):
