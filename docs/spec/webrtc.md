@@ -1,82 +1,40 @@
 # WebRTC sessions and the SFU router
 
-This chapter specifies three layers, each sans-IO:
+## Conformance profile
 
-- **SDP** (RTC-1, RTC-2): a minimal JSEP subset. One BUNDLE group, `rtcp-mux`, ICE-Lite on the
-  server, DTLS-SRTP, MID and RID, simulcast and SVC.
-- **PeerSession** (RTC-3, RTC-4): one remote endpoint's media transport. It uses the media
-  libraries: `stun_ice` (ICE-Lite), `dtls` (DTLS 1.2 and the `use_srtp` export), `srtp`,
-  `rtp` (headers, extensions, RTCP, the RTX ring, congestion control and the pacer) and
-  `media_bits` (codec payload descriptors).
-- **Router** (RTC-5, RTC-6, RTC-7): rooms of participants. It covers fan-out, generic
-  dynacast, active-speaker forwarding and the synchronous revocation fence
-  `revoke(room, participant, epoch)`.
-
-**Using the shipped package.** The installed toolchain ships `webrtc_sfu@1` in
-`core-packages/` with every package it binds: `turn@1`, `dtls@1`, `srtp@1`, `rtp@1`,
-`stun_ice@1`, `media_bits@1`, `runner@1` and `store@1`
-([building](../building.md#the-installation)). A service outside the repository binds it as
-`webrtc_sfu = { major = 1 }`, with `turn = { major = 1 }` if it names TURN types itself, and
-builds with the installed `hirsel` alone; it calls `webrtc_sfu.signal.serve_pool` (RTC-8, RTC-10). Inside
-the repository the workspace binds it by path, `core/programs/webrtc_sfu`.
-
-Signaling runs over the generic `runner.room` (RTC-8) through a sans-IO adapter.
-
-Every name here is a general media-routing primitive. A room is a set of participants that
-publish and subscribe to tracks. Nothing in this package knows what an application calls its
-rooms, who its users are, or why a subscriber picks a layer.
-
-**What the sibling specifications own.** This chapter uses their operations and does not
-specify them again:
-
-| Owner | Owns | Used here as |
-| --- | --- | --- |
-| [TLS-8](tls.md#tls-8-packet-ciphers-and-key-agreement) | key shares, the DTLS 1.2 and SRTP schedules, sealers, openers, `p256_key`, `sign`, `std.x509_build` | the only key material; sender ownership fixes RTC-4's SSRC rules |
-| [NET-15 to NET-17](net.md#udp) | `UdpSocket`, `udp_recv`, `udp_send`, `UdpTx`, the `UdpBind` and `UdpSend` rules | the PeerSession's datagrams |
-| `stun_ice` | STUN Binding, ICE-Lite `lite`, `lite_receive`, `lite_selected` | the server's ICE agent |
-| [DTLS and SRTP](dtls.md) | the DTLS 1.2 server handshake, flights and retransmission, the record layer, the `use_srtp` export; the SRTP and SRTCP contexts, ROC estimation and the replay window | the DTLS endpoint and the SRTP contexts |
-| [RTP and RTCP](rtp.md) | RTP header and extension parsing and writing, RTCP (SR, RR, SDES, BYE, NACK, PLI, FIR, TWCC), the retransmission `History` with RTX, delay-based BWE, the pacer, per-down-track sequence and timestamp rewriting (`Rewrite`, answering `Forward`, `Late`, `Drop` or `Wait`), the synchronous `close` operations of RTP-12, and RTP-13's RED reader, ring, writer and policy | every byte-level RTP and RTCP operation |
-| `media_bits` | Opus TOC, H.264 NAL and FU-A, VP9 descriptor, AV1 Dependency Descriptor, keyframe detection | layer identity and switch points |
-
-### Contract traceability
-
-The table links each forwarding requirement to its rule.
-
-| Requirement | Met by |
+| Subject | Normative edition and sections |
 | --- | --- |
-| A standalone, ephemeral media service with no store mount | RTC-5: all state is in units' memory, fixed per room at `open_room`, and gone at `close_room`; nothing is durable |
-| SDP certificate fingerprint from `x509_build`, negotiated DTLS roles | RTC-3 DTLS (one certificate per unit, `expect` pinning); RTC-1 and RTC-2 (`setup:passive` in answers, `actpass` in server offers, `tls-id` names the association, roles never change) |
-| Independent SRTP in and out keys, SSRC, ROC, replay window | dtls.md SRTP-2 and SRTP-3; RTC-3 authenticates before state (W19); RTC-4 keeps one SSRC per down-track and recovers from a collision |
-| BUNDLE with RTP/RTCP demux | RTC-1 BUNDLE rules, RTC-3 prefix `classify`, then authenticated MID, SSRC and unique payload-type binding (W3, W4) |
-| Negotiated MID, RID, extmap, payload types; Opus, VP8 and H.264 passed through, no server decode | RTC-1 and RTC-2 (offer's payload types and IDs kept, RIDs per direction, W1, W2); RTC-5 writes each subscriber's own PT, MID and extension IDs and forwards payloads as bytes (W8) |
-| SR/RR, NACK/RTX, PLI/FIR coalescing, TWCC, pacing | rtp RTP-4 to RTP-10; RTC-4 (per-down-track SRs, NACK answered on RTX only from the egress history), RTC-5 (RTCP terminated, TWCC per outbound transport), RTC-6 negotiated keyframe requests (W6, W8, W10) |
-| Per-subscriber sequence and timestamp continuity | rtp RTP-11 `Rewrite` per down-track; RTC-4 (one SSRC while collision-free, W7); RTC-6's switch timeline |
-| Keyframe-safe simulcast and SVC switching | RTC-6 mapping onto RTP-11 (W9) |
-| RFC 6464 audio level forwarded, for active speakers | RTC-6 active speakers (W12) and audio forwarding with the level bits kept and `V` per leg (W13) |
-| Generic dynacast: per-subscriber `Off` or a layer per video publication; unselected publisher layers paused | RTC-6 `Target`, the cross-unit wanted mask and `Event.Layers` (W11) |
-| `revoke(room_id, participant_id, epoch)`, one fence per participant | RTC-7, `revoke(r, room, participant, epoch)`, with fence capacity reserved at admission |
-| Synchronously stops ingress and egress, cancels queued RTX, invalidates DTLS and ICE | RTC-7 steps 1 to 5, by session-generation tags on every queue (W14, W15) |
-| Ack only once nothing more can be forwarded for the revoked epoch | RTC-7 acknowledgement: after every unit has applied the fence and every writer has handed off or cancelled its work, with both endpoints rechecked before any later send or retry (W14) |
-| TURN over TLS for strict firewalls | [TURN-2](turn.md#turn-2-the-tcp-fallback) |
-| runner.room: unicast, membership revision, targeted kick, expiry, SDK exposure | RTC-8 and the Runner room protocol |
-| Idle lease | The service holds one room membership per routed room. The Runner room protocol defines the membership's effect on the Place lifetime. |
+| SDP and JSEP | [RFC 8866 §§5–6, 9](https://www.rfc-editor.org/rfc/rfc8866#section-5) defines the fields and grammar. [RFC 9429 §§5.2–5.3, 5.8–5.11](https://www.rfc-editor.org/rfc/rfc9429#section-5.2) defines construction, validation and application of offers and answers. |
+| Bundled transport | [RFC 9143 §§7, 9, 15](https://www.rfc-editor.org/rfc/rfc9143#section-7) defines tagging, multiplexing and MID. [RFC 8859 §4.7](https://www.rfc-editor.org/rfc/rfc8859#section-4.7) defines identical payload-type configuration. [RFC 8858 §3](https://www.rfc-editor.org/rfc/rfc8858#section-3) defines the mux-only attribute. |
+| Datagram classification | [RFC 9443 §3](https://www.rfc-editor.org/rfc/rfc9443#section-3) updates RFC 7983's first-octet ranges. [RFC 5761 §4](https://www.rfc-editor.org/rfc/rfc5761#section-4) distinguishes RTP and RTCP. |
+| Transport identity | [RFC 8445 §§2.5, 7](https://www.rfc-editor.org/rfc/rfc8445#section-2.5) defines ICE-Lite and connectivity checks. [RFC 8122 §5](https://www.rfc-editor.org/rfc/rfc8122#section-5) defines fingerprints and [RFC 8842 §§5.2–5.5](https://www.rfc-editor.org/rfc/rfc8842#section-5.2) defines DTLS association negotiation. |
+| Header extensions | [RFC 8285 §§4, 6–7](https://www.rfc-editor.org/rfc/rfc8285#section-4) defines forms, IDs and directions. [RFC 6464 §§3–4](https://www.rfc-editor.org/rfc/rfc6464#section-3) defines the audio level and V bit. |
+| Stream identity and simulcast | [RFC 8851 §§6, 10](https://www.rfc-editor.org/rfc/rfc8851#section-6) defines SDP RID restrictions and syntax. [RFC 8852 §3](https://www.rfc-editor.org/rfc/rfc8852#section-3) defines the wire identifiers. [RFC 8853 §5](https://www.rfc-editor.org/rfc/rfc8853#section-5) defines simulcast lists and their negotiation. |
+| Glare | [W3C WebRTC 1.0 Recommendation §10.7](https://www.w3.org/TR/2025/REC-webrtc-20250313/#perfect-negotiation-example) illustrates the polite/impolite split. RTC-2 assigns the roles. |
+| Video orientation | 3GPP TS 26.114, release 18, edition 18.6.0 §7.4.5 defines CVO. [Edition cited by JSEP](https://www.rfc-editor.org/rfc/rfc9429#ref-TS26.114) |
+| Transport feedback and FEC | [draft-holmer-rmcat-transport-wide-cc-extensions-01 §§2–3](https://datatracker.ietf.org/doc/html/draft-holmer-rmcat-transport-wide-cc-extensions-01#section-2) and [draft-ietf-payload-flexible-fec-scheme-03 §4](https://datatracker.ietf.org/doc/html/draft-ietf-payload-flexible-fec-scheme-03#section-4) supply the formats selected by RTP-8 and RTP-14. |
+| Reports, collisions and repair | [RFC 3550 §§6.4, 8.2](https://www.rfc-editor.org/rfc/rfc3550#section-6.4), [RFC 4588 §§4, 8](https://www.rfc-editor.org/rfc/rfc4588#section-4), [RFC 4585 §§4, 6](https://www.rfc-editor.org/rfc/rfc4585#section-6), [RFC 5104 §4.3.1](https://www.rfc-editor.org/rfc/rfc5104#section-4.3.1) and [RFC 5506 §§4–5](https://www.rfc-editor.org/rfc/rfc5506#section-4) govern SR/RR, RTX, NACK/PLI, FIR and reduced-size RTCP. |
+| Payloads | [RFC 7587 §7.1](https://www.rfc-editor.org/rfc/rfc7587#section-7.1) defines Opus offer/answer. [RFC 2198 §3](https://www.rfc-editor.org/rfc/rfc2198#section-3) defines RED. [RFC 7741 §§4.2–4.3](https://www.rfc-editor.org/rfc/rfc7741#section-4.2), [RFC 9628 §4.2](https://www.rfc-editor.org/rfc/rfc9628#section-4.2), [RFC 6184 §§5, 8.1](https://www.rfc-editor.org/rfc/rfc6184#section-5) and [AV1 RTP 1.0.0 Appendix A.8](https://aomediacodec.github.io/av1-rtp-spec/#a8-dependency) define the video payload and dependency fields used for switching. |
+
+[RTP-3, RTP-8 and RTP-14](rtp.md) own the extension URIs, transport-wide feedback
+and `flexfec-03` wire profiles, including the libwebrtc extensions and 3GPP video orientation.
+[DTLS and SRTP](dtls.md) own the handshake, export, protection and replay checks.
+[TLS-8](tls.md#tls-8-packet-ciphers-and-key-agreement) owns key and counter lifetimes.
+[NET-15 through NET-17](net.md#udp) own UDP authority and batch commitment.
+
+The installed package is `webrtc_sfu@1`. A service binds `webrtc_sfu = { major = 1 }`
+and binds `turn = { major = 1 }` when it names TURN types. The workspace package is
+`core/programs/webrtc_sfu`. The service entry point is `signal.serve_pool`.
+[Toolchain installation](../building.md#the-installation)
 
 ## Session shape
 
-**One transport per participant.** A participant holds one PeerSession: one ICE-Lite agent,
-one DTLS association and one SRTP schedule, with every m-section bundled on it. The session
-carries both what the participant publishes and what it receives. Subscriptions are added by
-renegotiation on the same session, so a participant pays one handshake and one 5-tuple.
-
-**The server is ICE-Lite and DTLS passive.** The server has a public address and never sends
-the first packet. It answers every DTLS setup offer with `a=setup:passive`, so the remote end
-is always the DTLS client. One UDP port per media unit (RTC-5) is the only candidate.
-
-**Units.** A media service runs `u` media units ([CONC-15](tasks.md#conc-15-units)), each with one
-`udp_bind` socket on its own port. A participant's **home unit** is chosen when its first
-offer is accepted, and its session never moves. Port-per-unit makes the home unit a
-signaling decision, so no kernel steering is needed and no packet arrives at a unit that does
-not own its session.
+A participant publishes and subscribes on one bundled transport. The public server is
+ICE-Lite and DTLS passive. It never sends the first packet. Each media unit has one
+bound UDP port. The participant's home unit supplies its sole host candidate and remains
+its home throughout the session ([CONC-15](tasks.md#conc-15-units)). Adding a subscription reuses the handshake and 5-tuple.
+RTC-8 binds signaling to room membership. RTC-10 defines home selection and pooling.
+Rooms and routing state are ephemeral. The service needs no Store mount.
 
 ## RTC-1: SDP descriptions
 
@@ -137,108 +95,64 @@ pub fn parse(text: Bytes, mut out: Description) -> Result[(), SdpError]
 pub fn write(d: Description, mut out: Bytes) -> Result[u64, SdpError]
 ```
 
-`parse` reads RFC 8866 SDP as JSEP ([RFC 9429](https://www.rfc-editor.org/rfc/rfc9429))
-produces it, into a caller-owned `Description` whose lists it clears and refills, so a
-session reuses one description's storage. It is a line parser over `CRLF` or bare `LF` lines,
-with no backtracking.
+`parse` clears and refills the caller's `Description`. It accepts CRLF and bare LF.
+Limits are inclusive. Excess text is `TooLarge`, excess sections `TooManySections`,
+excess formats `TooManyFormats(i)` and excess RIDs across both directions `TooManyRids(i)`.
+The [settings table](#settings) names each bound. The parser never truncates to fit.
 
-**Bounds.** These are explicit refusals, never truncation. Each limit is accepted exactly
-and refused one past it:
+The profile reads `v`, `o`, `s`, `t`, `c`, `m` and the following attributes.
 
-- `TooLarge`: the text is longer than 32,000 bytes. A room message is at most 32,768 bytes
-  (`MESSAGE_MAX`, core/programs/runner/runner-room.hirsel), and RTC-8's envelope takes at
-  most 768 of the rest. RTC-8 **Offer size** says how a browser's offer fits.
-- `TooManySections`: more than 64 m-sections.
-- `TooManyFormats(i)`: more than 32 formats in section `i`.
-- `TooManyRids(i)`: more than 4 RIDs in section `i`, counted over both directions.
+| Fields | Profile |
+| --- | --- |
+| Transport | `group:BUNDLE`, `bundle-only`, `ice-ufrag`, `ice-pwd`, `ice-lite`, `ice-options`, `fingerprint`, `setup`, `tls-id`, `candidate`, `end-of-candidates`, `rtcp-mux`, `rtcp-rsize`. Session ICE credentials, fingerprint, setup and `tls-id` apply to sections lacking their own. `ice-lite` is session-level only. `tls-id` is retained as bytes. |
+| Section and sources | `mid`, the four directions, `msid`, `ssrc` with `cname` or `msid`, `ssrc-group:FID` and `ssrc-group:FEC-FR` (media SSRC first). |
+| Formats and streams | `rtpmap`, `fmtp`, `rtcp-fb`, `extmap`, `extmap-allow-mixed`, `rid`, `simulcast`. |
 
-**Attributes read.** `v`, `o`, `s`, `t`, `c`, `m` and these `a=` attributes: `group:BUNDLE`,
-`bundle-only`, `ice-ufrag`, `ice-pwd`, `ice-lite`, `ice-options`, `fingerprint`, `setup`,
-`tls-id`, `mid`, `rtcp-mux`, `rtcp-rsize`, `extmap-allow-mixed`, `extmap` (with its optional
-direction and its extension attributes), `sendrecv`, `sendonly`, `recvonly`, `inactive`,
-`msid`, `ssrc` (only the `cname` and `msid` forms), `ssrc-group:FID` (into `rtx_pairs`),
-`ssrc-group:FEC-FR` (media then FlexFEC SSRC, into `fec_pairs`), `rtpmap`, `fmtp`,
-`rtcp-fb`, `rid`, `simulcast`, `candidate` and `end-of-candidates`. Session-level `ice-ufrag`, `ice-pwd`,
-`fingerprint`, `setup` and `tls-id` apply to every section that lacks its own. `ice-lite` is
-read and written only at session level. Any other attribute is skipped, as RFC 8866 §5.13
-requires of an unknown attribute. An extension URI or codec name outside `Ext` or `Codec` is
-skipped with its payload type or ID. The answer never accepts it, so skipping it changes no
-negotiated behaviour.
+The parser requires tagged RTP to offer `rtcp-mux`. The profile uses multiplexed
+RTP exclusively and does not negotiate the separate `rtcp-mux-only` attribute
+of RFC 9143 §9.3.1 and RFC 8858 §3. Unknown attributes follow RFC 8866 §5.13. Unknown codec names and extension URIs are
+skipped along with the corresponding payload type or ID. The recognized encodings are
+`opus/48000/2`, `red/48000/2`, and `VP8`, `VP9`, `H264`, `AV1`, `rtx`, `ulpfec` and
+`flexfec-03` at 90000 Hz. Encoding names compare ASCII case-insensitively.
 
-**Codec names.** `opus/48000/2`, `VP8/90000`, `VP9/90000`, `H264/90000`, `AV1/90000`,
-`rtx/90000`, `red/48000/2`, `ulpfec/90000` and `flexfec-03/90000`, compared ASCII case-insensitively
-(RFC 8866 §6.6). The extension URIs are those of RFC 8843 (`mid`), RFC 8852 (`rtp-stream-id`,
-`repaired-rtp-stream-id`), RFC 6464 (`ssrc-audio-level`), `abs-send-time`,
-`transport-wide-cc-extensions-01`, the AV1 RTP specification's `dependency-descriptor`, and
-the four of RTP-3's C4 kinds: libwebrtc's `video-layers-allocation00`, `playout-delay` and
-`abs-capture-time` (`http://www.webrtc.org/experiments/rtp-hdrext/…`) and 3GPP TS 26.114's
-`urn:3gpp:video-orientation`.
-For `ssrc-audio-level`, the extension attribute `vad=on` or `vad=off` is kept in
-`Extmap.vad`, `None` when absent ([RFC 6464](https://www.rfc-editor.org/rfc/rfc6464) §4).
-An absent `vad` means `vad=on`, the RFC's default, everywhere this spec reads it.
-Other extension attributes are skipped.
+`Ext` selects MID, RID and repaired RID, audio level, absolute send time, transport-wide
+CC, the AV1 Dependency Descriptor, `video-layers-allocation00`, playout delay, video
+orientation and absolute capture time. An extmap keeps its direction and, for audio
+level, its optional `vad`. Absence has the RFC 6464 §4 default. Other extension
+attributes are skipped. `extmap-allow-mixed` selects `Mixed`. Otherwise an agreed ID
+above 14 selects `TwoOnly`, and the remaining case selects `OneOnly` (RTP-3).
 
-The negotiated extmap mode maps to `ext.Form` (RTP-3). `extmap-allow-mixed` gives `Mixed`.
-Without it, any negotiated ID above 14 gives `TwoOnly`, and otherwise the form is `OneOnly`.
+Only SHA-256 fingerprints are accepted. Offering only other RFC 8122 hash functions
+gives `NoFingerprint`. The server pins its peer through RTC-3.
 
-**Fingerprint.** Only `sha-256` is read. A description whose fingerprints are all of other
-hashes is `NoFingerprint`. RFC 8122 §5 lets an endpoint offer several. Every browser offers
-`sha-256`, and a weaker hash is not worth the second code path.
+### BUNDLE and stream validation
 
-**Ports.** A section's port is one of three things, and they are never confused:
-`Rejected` is port 0 without `a=bundle-only`, a section the other side declined or removed.
-`BundleOnly` is port 0 with `a=bundle-only`, an offered section that is live on the BUNDLE
-transport (RFC 9429 §§5.2.1, 5.3.1; RFC 9143 §7.3). `Port(n)` is any other port.
+`Port` distinguishes `Rejected` (zero port without `bundle-only`), `BundleOnly`
+(zero port with `bundle-only`) and `Port(n)`. A `BundleOnly` offer is live.
+The server requires one BUNDLE group covering every live section.
 
-**The BUNDLE rules ([RFC 9143](https://www.rfc-editor.org/rfc/rfc9143)).** These are
-checked at parse, because a description that breaks them cannot be answered:
+| Check at parse | Failure or result |
+| --- | --- |
+| Group present and all live sections included | `NoBundle` or `NotBundled(i)` |
+| Bundled section has a MID, and bundled RTP has the MID extension | `NoMid(i)` |
+| First MID in the group identifies the tagged section | Its credentials, fingerprint, setup, `tls-id`, candidates and `rtcp-mux` supply the description transport. `NoRtcpMux(i)` for missing required mux. `BundleOnly` needs no separate transport attributes. |
+| Bundled extension IDs and URIs give the same mapping across sections | `ExtmapConflict(id)` |
+| Reused payload type agrees on media kind, codec, clock and channels | `PayloadConflict(pt)` |
+| RTP payload type permits the RFC 5761 §4 mux split | `PayloadConflict(pt)` for types 64 through 95 |
 
-- a `group:BUNDLE` line names every section that is not `Rejected` (`NoBundle` when there is
-  no group, `NotBundled(i)` for a section outside it);
-- the **tagged** section is the first one the group names (RFC 9143 §9.3.1). Transport
-  attributes (`ice-ufrag`, `ice-pwd`, `fingerprint`, `setup`, `tls-id`, `rtcp-mux`,
-  candidates) are resolved on it, and the description's top-level fields hold its values.
-  `rtcp-mux` is required on the tagged section (`NoRtcpMux(i)`,
-  [RFC 8858](https://www.rfc-editor.org/rfc/rfc8858)). A `BundleOnly` section carries no
-  transport attributes of its own and is never refused for lacking them;
-- every bundled section has a `mid` (`NoMid(i)`);
-- one extension URI has one ID in every bundled section, and one ID one URI
-  (`ExtmapConflict(id)`, RFC 8843 §9.2);
-- a payload type reused across bundled sections must have the same media kind, codec,
-  clock rate and channel count (`PayloadConflict(pt)`). RFC 9143 §9.1.1 and RFC 8859
-  §4.7 specify additional restrictions on senders that reuse payload types. For browser
-  interoperability the SFU accepts section-local `fmtp`, RTX `apt` and `rtcp-fb` values
-  on a repeated payload type. For example, bundled mono microphone and stereo screen
-  audio can share Opus PT 111. RTC-3 resolves a repeated payload type by MID or SSRC
-  binding. Payload type alone can select a section only when it is unique among the
-  receiving sections.
-- with `rtcp-mux`, no RTP section uses payload types 64 to 95
-  ([RFC 5761](https://www.rfc-editor.org/rfc/rfc5761) §4), because their marker-bit form
-  collides with RTCP packet types 192 to 223 in the second octet (`PayloadConflict(pt)`).
+For browser interoperability the receiver accepts section-local `fmtp`, RTX `apt` and
+`rtcp-fb` on a repeated payload type. This relaxes RFC 9143 §9.1.1 and RFC 8859 §4.7.
+RTC-3 requires another binding when payload type alone is ambiguous.
 
-**RID and simulcast ([RFC 8851](https://www.rfc-editor.org/rfc/rfc8851),
-[RFC 8853](https://www.rfc-editor.org/rfc/rfc8853)).** A RID identifier is 1 to 16 ASCII
-alphanumeric, `-` or `_` bytes (`BadRid(i)` otherwise). The characters are RFC 8851 §10's
-grammar, which sets no length. The 16-byte cap is this spec's bound, the length browsers
-accept for `sendEncodings[].rid`. Each `a=rid` line
-keeps its direction, its `pt=` list, its `depend=` list (as indexes into `rids`) and the rest
-of its restrictions as bytes, so nothing the offerer said about a RID is lost (RFC 8851
-§§6.2.2 to 6.3). `a=simulcast` keeps its send list and its receive list separately. Each
-list is a sequence of streams. A stream is one or more alternative RIDs separated by `,`,
-each with its own `~` paused marker (RFC 8853 §5.1). Both forms are legal syntax and are
-parsed. What the answer does with each is RTC-2's rule. A list that names a RID absent
-from `rids`, or a RID in the wrong direction, is `BadRid(i)`. So is a section with RIDs and
-no `a=simulcast` line.
-A simulcast RID is negotiated only when it is ASCII alphanumeric (RFC 8852 §3 wire grammar).
+RID syntax follows RFC 8851 §10 up to the identifier width of `Rid.id`.
+Parsing retains direction, `pt`, dependencies as RID indexes, and other restriction
+bytes. It keeps both simulcast directions, stream order, alternatives and their
+individual paused bits (RFC 8853 §5.1). An invalid identifier, unresolved or
+wrong-direction simulcast reference, or RIDs without `a=simulcast` give `BadRid(i)`.
+Only alphanumeric identifiers can be negotiated for use on RTP (RFC 8852 §3).
 
-**`tls-id`.** The `tls-id` attribute ([RFC 8842](https://www.rfc-editor.org/rfc/rfc8842)
-§5.5) is kept as bytes. It names the DTLS association. RTC-2 compares it to decide whether a
-re-offer continues the running association.
-
-**Writing.** `write` emits the attributes above in RFC 9429 §5.2 order, one per line with
-`CRLF`, and returns the bytes appended. `ice-lite` goes at session level only.
-`parse(write(d))` gives back `d` for every `d` that `write` accepts. That is a property law of
-the writer. It is not the oracle for what the writer must say (RTC-2).
+`write` appends the supported attributes in RFC 9429 §5.2 order with CRLF and
+returns the byte count. Every description it accepts round-trips through `parse`.
 
 ## RTC-2: Offer and answer
 
@@ -279,146 +193,74 @@ pub fn offer(policy: Policy, current: Negotiated, local: LocalEnd, adds: List[Se
 pub fn accept_answer(current: Negotiated, sent: Description, remote: Description, mut agreed: Negotiated) -> Result[(), SdpError]
 ```
 
-`LocalEnd` is the server's half: its ICE ufrag and password (fresh per PeerSession,
-RTC-3), the SHA-256 fingerprint of its home unit's certificate, its `tls-id` (fresh per
-PeerSession), and the home unit's one host candidate. `SendSection` is a down-track the
-server adds (RTC-5).
+`LocalEnd` supplies the home unit's certificate fingerprint and host candidate, and a
+fresh ICE ufrag, password and `tls-id` per session. A `SendSection` describes a down-track.
 
-**`answer`.** The answer mirrors the offer's sections in order. For each section:
+### Answering a participant
 
-1. A `Rejected` offered section is answered `Rejected`. `Application` (SCTP data channels)
-   is answered `Rejected`. Data channels are outside this profile, and
-   RFC 9429 §5.3.1 rejects a section by port 0 without `bundle-only`. A `BundleOnly`
-   offered section is live and is answered like any other section. Its answer carries the
-   BUNDLE transport's port, since the answerer does not use `bundle-only` (RFC 9143 §7.3).
-2. The direction is the offer's mirror, restricted by what the server does: it receives on an
-   offered `sendrecv` or `sendonly` section and sends on an offered `recvonly` section, or on
-   one it created with `offer`. A `sendrecv` the client opens is answered `recvonly`.
-3. Formats are the offer's formats whose codec the policy lists, in the offer's order, with
-   their payload types, `fmtp` and `rtcp-fb` kept as offered. The answerer keeps the
-   offerer's payload types (RFC 9429 §5.3.1). H.264 formats are kept only with
-   `packetization-mode=1`, since FU-A and STAP-A are what `media_bits` reads. An `Rtx`
-   format is kept when its `apt` format is kept. A `Red` format is kept on an audio section when
-   the policy lists `Red` and its `fmtp` names one payload type for every block
-   (`111/111`), that of a format kept here; the answer keeps the offerer's mapping as
-   offered. `default_policy` lists `Opus` and `Red` for audio. A `Flexfec` format is kept
-   only on a video section offered `recvonly` (the server sends there and never receives
-   FEC) when the policy lists `Flexfec` and the section keeps a media format;
-   `default_policy` lists it for video. Chromium offers `flexfec-03` on every video
-   section; Firefox offers none, so its legs carry no FEC and are repaired by NACK and RTX
-   alone. `Flexfec` is never a section's media format. A section left with no media format is
-   answered `Rejected`.
-4. Extmaps are the offer's for extensions the policy lists, with the offer's IDs (RFC 8285
-   §7). An extmap with a direction is answered with the complementary direction, and one
-   whose direction does not overlap the section's answered direction is not kept (RFC 8285
-   §7). For `AudioLevel` the answer repeats the offer's `vad` value, so each leg's `V` bit
-   has the meaning that leg negotiated (RTC-6). `Mid` is required, and a section without it
-   was refused at parse. `DependencyDescriptor` is kept only on a section that describes
-   AV1 and allows mixed extmaps (session or section `extmap-allow-mixed`), since a
-   descriptor carrying its structure passes the one-byte form's 16 bytes (RFC 8285 §4.2).
-   On a section the server receives on, the first agreed media format must be AV1, since
-   the browser sends that codec: Chromium, answered the descriptor on VP8, sends VP8
-   without `TID`. On a section the server only sends on, AV1 must be among the agreed
-   formats. `offer` applies the same rule to the sections it creates.
-   `VideoLayersAllocation`, `PlayoutDelay`, `VideoOrientation` and `AbsCaptureTime` follow
-   the general rule: kept with the offer's ID and the complementary direction. Chromium
-   offers `playout-delay` without a direction and Firefox as `recvonly`, so a
-   recvonly section's answer carries it `sendonly` (W1's vectors).
-5. **RIDs and simulcast, one direction at a time** (RFC 8853 §5.3.2). The server receives
-   simulcast and never sends it. So the offer's `send` list is processed and its `recv`
-   list is declined: the answer carries no `send` list, and every `RidRecv` RID is left out.
-   For the `send` list, each RID is kept only when the intersection of its `pt=` list with
-   the formats kept in step 3 is not empty (an absent `pt=` means every kept format), and
-   when it meets RTC-1's wire grammar and every RID in its `depend=` list is also kept.
-   A kept RID is answered `recv` with its restrictions narrowed to that intersection and
-   otherwise as offered. A RID is never broadened. Each stream of the list keeps the
-   alternatives whose RID was kept, and a
-   stream left with none is removed. A paused alternative (`~`) is removed from the
-   answer: the server does not track a stream it was told not to expect. The answer's
-   `a=simulcast:recv` lists the remaining streams in the offer's order, which is a subset
-   the RFC allows. `Agreed.streams` records them, and the encoding index of RTC-6 is the
-   position in that list, whichever alternative's RID a packet carries. With
-   `policy.simulcast` false, or nothing left, the RID and simulcast lines are dropped and
-   the section takes only its unlabelled encoding. Every removal is counted per reason, so
-   none is silent.
-6. Every kept section names the server's ICE credentials, `setup:passive`, the fingerprint
-   and `tls-id`, and, in the tagged section, the candidate and `end-of-candidates`.
-   `ice-lite` is a session-level line. A section offered with `rtcp-rsize` is answered with
-   it ([RFC 5506 §5](https://www.rfc-editor.org/rfc/rfc5506#section-5); libwebrtc's answer
-   copies the offer's `rtcp_reduced_size`), and RTC-3 then reads RTCP as `Reduced`
-   (rtp.md). Chromium and Firefox both offer it and send transport-cc feedback alone in its
-   datagram, which `Compound` refuses as `NotCompound`.
+The answer preserves section count, order and MIDs. A rejected or `Application` section
+is rejected. A live `BundleOnly` section uses the BUNDLE transport port in the answer.
+The group lists only accepted MIDs, in offer order. The server receives on a
+client-created `sendonly` or `sendrecv` section and sends on `recvonly` or a section it
+created. A receive-only first offer is valid. Its sending sections acquire down-tracks
+on subscription. Admission to publish is governed by RTC-8.
 
-The BUNDLE group lists the MIDs of the sections that are not `Rejected`, in the offer's
-order. A `Rejected` section's MID is left out of the group (RFC 9143 §7.3). `agreed` records
-the result and is what RTC-3 and RTC-5 read.
+| Offered item | What the server accepts |
+| --- | --- |
+| Media format | The codecs selected by `Policy`, in offered order, with the offered PT, `fmtp` and feedback. H.264 requires `packetization-mode=1`. No surviving media format rejects the section. |
+| RTX | The `apt` format must survive. |
+| Audio RED | Policy must allow RED. Every block in `fmtp` must name the same kept primary PT. Keep that mapping. |
+| FlexFEC | Only on a video `recvonly` offer with a kept media format and `Flexfec` in policy. The server sends FEC only. FlexFEC cannot supply the primary format. Legs without it use their negotiated repair. |
+| Header extension | Policy must allow it. Keep the offered ID and answer with a complementary direction overlapping the section, per RFC 8285 §7. Repeat the audio-level `vad` value. MID is mandatory under RTC-1. |
+| Dependency Descriptor | Requires mixed extmaps and AV1 as the first agreed media format on a receiving section, or among the agreed formats on a send-only section. The server uses the same filter for its own offers. |
 
-**A re-offer on a running session.** When `current` is `Some`, the offer continues the
-association only if its ICE ufrag and password, its fingerprint and its `tls-id` are
-unchanged and its `setup` keeps the client's role (`active` or `actpass`, answered
-`passive`). Anything else is `AssociationChanged`, the running session is left exactly as
-it was, and the participant rejoins (RTC-7) to restart ICE or DTLS. The offer's sections
-must keep the running sections' count prefix, order, MIDs and media kinds (RFC 9429
-§5.8.3), or the offer is `AnswerMismatch(i)` for the first section that differs.
+The default audio policy includes Opus and RED. Default video includes FlexFEC.
+The four RTP-3 video extensions follow the same ID and direction rule as other extmaps.
 
-**`offer`.** After the first exchange the server offers to add or remove down-tracks
-(RTC-5). It reuses every existing section in place (RFC 9429 §5.2.2) and appends one
-`recvonly`-for-the-client section per added down-track, with a new MID drawn from the
-session's counter (`"s0"`, `"s1"`, ...), the first matching format from the publication's
-agreed formats (with the publication's agreed `Red` format whose blocks name it, when the
-policy lists `Red`), `rtcp-rsize` as libwebrtc offers it, and one SSRC and one RTX SSRC (RTC-4).
-A re-offer writes, per down-track that has a FlexFEC SSRC on a section that agreed `Flexfec`,
-an `a=ssrc-group:FEC-FR <media> <fec>` line and the FEC SSRC's `a=ssrc` lines; libwebrtc
-creates its FlexFEC receive stream only from that line. One server offer is in flight at a
-time: an offer asked for while one is outstanding is made when its answer is taken.
-When a subscription or rebind changes the Opus `fmtp` on a subscriber's sending section,
-the router re-offers that section with the publication's parameters and the subscriber's
-negotiated payload type. Each publication takes its Opus parameters from its own receiving
-section, including when the two sessions live on different units.
-A down-track that takes a section whose offer in flight, or else whose agreement in force,
-announces another track's SSRCs is re-offered too, since a browser does not hand an
-unsignaled SSRC to a MID that has signaled ones.
-`accept_answer` keeps `rtcp-rsize` on a section only when the answer repeats it. It marks a removed down-track's section
-`inactive` and reuses it for a later down-track of the same media kind, keeping its MID.
-A server offer carries `a=setup:actpass` as RFC 8842 §5.5 requires of every offer. Its ICE
-credentials, fingerprint, `tls-id` and candidate are those of the current session, and none
-of them changes. A server offer never restarts ICE or DTLS. A participant that needs either
-rejoins (RTC-7).
+The server receives simulcast only. It declines every `recv` RID and sends no simulcast
+`send` list. For the offer's `send` list, intersect each RID's PT restrictions with
+the kept formats (an absent `pt` allows all). Keep only wire-representable RIDs with
+a nonempty intersection and all dependencies retained. Answer `recv` with the
+narrowed restrictions, preserving the other restriction bytes. Remove paused
+alternatives and empty streams. The answer's receive list retains offer order. Each
+remaining stream has one encoding index, regardless of which alternative supplies a
+packet. With `Policy.simulcast` disabled or no surviving stream, use the unlabelled
+encoding and omit both kinds of attribute. Count removals by reason.
 
-**`accept_answer`.** Before it installs anything, it validates the answer against the
-offer it answers (`sent`), and refuses with nothing changed:
+Each kept section advertises the local ICE credentials, fingerprint, `tls-id` and
+`setup:passive`. The tagged section carries the candidate and `end-of-candidates`.
+Echo `rtcp-rsize` when offered, which permits reduced-size RTCP in RTC-3.
 
-- the same number of sections in the same order, each with the offered MID and media kind
-  (`AnswerMismatch(i)`);
-- the same protocol line as offered (`AnswerMismatch(i)`);
-- a direction that is a valid answer to the offered one (`AnswerMismatch(i)`);
-- only formats the offer listed, with the offered payload types (`AnswerMismatch(i)`);
-  Opus offer and answer parameters describe their respective endpoints (RFC 7587 §7.1).
-  The server keeps its offered Opus `fmtp` for future offers. If the section also receives,
-  its incoming Opus parameters come from the answer.
-- the remote ICE credentials, fingerprint and `tls-id` of the running association, and
-  `a=setup:active` (`AssociationChanged`).
+### Continuing a session
 
-Only after all of these pass is `agreed` replaced. A refused answer leaves the running
-session, its agreed sections and its `Signaling` state unchanged.
+A participant re-offer must preserve the ordered prefix of section MIDs and media
+kinds (`AnswerMismatch(i)` at the first mismatch). Its ICE ufrag and password,
+fingerprint and `tls-id` must match, with `setup:active` or `actpass`. An association
+change gives `AssociationChanged` and leaves the running session intact. ICE or DTLS
+restart requires rejoin.
 
-**Receive-only participants.** A first offer may contain only `recvonly` sections, or none
-that send, for example from a client that only watches. It is answered like any other.
-Each such section is answered `sendonly` and gets a down-track when the participant
-subscribes. A section the client sends on is a **publication** only when the seat's join-time
-capability (`PeerRights.publish`) permits publishing (RTC-8). A peer without publish rights
-that offers a sending audio or video section is refused with `Refused(12, ForOffer(version))`
-(`REFUSED_PUBLISH_DENIED`) before any build or ledger reservation, rather than silently
-downgraded to `inactive`.
+A server offer reuses existing sections in place. An ended down-track leaves an
+inactive section available for its media kind, with its MID. A newly appended
+down-track section sends toward the client, uses the next session MID (`s0`, `s1`, …)
+and offers `rtcp-rsize`. It takes the publication's first matching format and its
+matching RED mapping when allowed. RTC-4 governs SSRC signaling and repair pairs.
+A section advertising another track's SSRCs, in the outstanding offer or current
+agreement, needs a re-offer. A changed Opus `fmtp` on subscribe or rebind also needs
+a re-offer, using the publication's parameters from its own receiving section and
+the subscriber's PT, including across units.
 
-**Glare.** Both ends may offer. `Signaling` tracks the server's side, and the server never
-rolls back. When a client offer arrives while the server is `HaveLocalOffer(v)`, the server
-refuses it with `Signal.Glare(v)` (RTC-8). The client rolls back and answers the server's
-offer first. This is the "perfect negotiation" split of
-[W3C WebRTC §10.7](https://www.w3.org/TR/webrtc/#perfect-negotiation-example) with the
-server as the impolite peer. One side never rolls back, so two offers in flight always settle
-in one round trip. An answer whose version is not the outstanding `v` is stale and is
-refused as `AnswerMismatch(0)` with nothing changed.
+A server offer uses `setup:actpass` and the current credentials, fingerprint,
+`tls-id` and candidate. Only one can be outstanding. Further changes wait for its
+answer. `accept_answer` checks section count, order, MID, kind, protocol, direction
+and offered formats with their PTs (`AnswerMismatch(i)`). It checks the running
+remote ICE credentials, fingerprint, `tls-id` and `setup:active` (`AssociationChanged`).
+Opus parameters are directional under RFC 7587 §7.1. Future offers keep the offered
+parameters, and incoming media uses the answer's parameters. `rtcp-rsize` remains
+in force only if repeated. Validation is atomic across the agreement and signaling state.
+
+On glare the server keeps its outstanding offer and sends `Glare(v)`. The client
+rolls back and answers that offer first. A stale answer version gives `AnswerMismatch(0)`
+without changing the agreement. RTC-8 specifies delivery, retries and rejoin.
 
 [SDP offer and answer laws](../../core/programs/webrtc_sfu/sdp_wire_laws.hirsel)
 
@@ -456,213 +298,118 @@ pub fn renegotiated(mut p: PeerSession, agreed: sdp.Negotiated) -> Result[(), Pe
 pub fn close(take p: PeerSession, notify: bool, mut out: Outbox)
 ```
 
-A PeerSession is a sans-IO state machine over `(now, datagram)`. It never calls the network
-or reads a clock. Its estimate (RTP-9) starts at `PeerLimits.start_bps` before any feedback
-moves it, between a floor of 30 kbps and a ceiling of 20 Mbps; the service starts at
-300 kbps. A deployment whose subscribers' links are known
-to be fast raises it, so RTC-6's first allocation already reaches a higher encoding. The home unit (RTC-5) owns it, receives into `slot`, and passes `out` to
-`udp_send` as one batch. `out.data` is a TX staging buffer and each `UdpTx` names a span of
-it, so one `udp_send` sends every packet a turn produced.
+A `PeerSession` consumes the caller's time, datagrams and output buffers without
+network or clock access. RTP-9 starts at `PeerLimits.start_bps` within the bandwidth
+bounds in the settings table. Each `UdpTx` names a span of `out.data` and has a
+corresponding `out.tags` entry. Each tag carries its room and destination generation,
+and media and repair also carry the publisher generation. This identity survives
+pacing, cross-unit transfer and partial send, through every RTC-7 fence check.
 
-**Session generations on every output.** `UdpTx` (NET-16) carries no owner, so the outbox
-keeps one `Tag` beside each `UdpTx`, at the same position in `out.tags`. A tag names the
-destination session's generation `dst` (the subscriber's ID and participant epoch, RTC-5) and, for
-media and repair, the source publisher's generation `src`. Every other queue of this
-package carries the same pair: pacer entries, the cross-unit `Media` and `RepairReply`
-messages (RTC-5), and the uncommitted suffix of a partial `udp_send`. RTC-7 fences by these tags, so it never has to infer an owner from
-an SSRC or an address.
+### Datagram admission
 
-**UDP prefix classifier ([RFC 9443](https://www.rfc-editor.org/rfc/rfc9443) §3, which updates
-[RFC 7983](https://www.rfc-editor.org/rfc/rfc7983) §7).** `classify` reads a bounded prefix
-of the datagram, at most its first two bytes:
+`classify` uses at most two octets. Apply RFC 9443 §3, then RFC 5761 §4 to the
+RTP/RTCP range. The media port admits only STUN, DTLS, RTP and RTCP. Drop and
+count ZRTP, QUIC and TURN channels, including the range shared by TURN and QUIC.
+An unknown or empty prefix, or a missing second octet for RTP/RTCP, gives `Drop`.
+Classification gives no authority. Each reader drops and counts a short header
+(STUN 20 bytes, DTLS 13, RTP 12, RTCP 8).
 
-| First byte | Class |
-| --- | --- |
-| 0 to 3 | `Stun` |
-| 16 to 19 (ZRTP) | `Drop` |
-| 20 to 63 | `Dtls` |
-| 64 to 79 (TURN channel or QUIC) | `Drop` |
-| 80 to 127 (QUIC) | `Drop` |
-| 128 to 191 | `Rtp` or `Rtcp`, split by the second octet: 192 to 223 is `Rtcp` (RFC 5761 §4), any other value is `Rtp` |
-| 192 to 255 (QUIC) | `Drop` |
-| any other | `Drop` |
+A STUN Binding request must match an admitted member's ufrag in `USERNAME` and pass
+`MESSAGE-INTEGRITY` under that session's ICE password before it can select or move a path. Failure sends nothing and
+leaves the selected path unchanged. DTLS, RTP and RTCP outside a selected 5-tuple
+are dropped and counted. A session awaiting admission has no path or ufrag in this
+lookup. A refused admission releases its parked session.
 
-An empty datagram is `Drop`. A datagram in the 128 to 191 range with fewer than two bytes
-is `Drop`, because its second octet cannot be read. The class only routes. Each reader
-then checks its own minimum (12 bytes for RTP, 8 for RTCP, 20 for STUN, 13 for a DTLS
-record) and drops and counts a shorter datagram. The server speaks no TURN, ZRTP or QUIC,
-so those ranges are the local drop policy, counted. RTC-1 forbids RTP payload types 64 to
-95 under `rtcp-mux`, which is what makes the second octet unambiguous.
+The DTLS 1.2 server pins the offered fingerprint with `expect`. Mismatch fails the
+handshake as `Fingerprint`. The home unit shares a self-signed P-256 certificate
+from `std.x509_build.self_signed_p256` across sessions. Each session has independent traffic keys. `Config.srtp` prefers
+`AeadAes128Gcm`, `AeadAes256Gcm`, `Aes128CmHmacSha1_80` in that order.
+DTLS-5 chooses the first of those that the client offers.
+Drop and count media until `Connected` supplies the SRTP schedule through `take_srtp`.
 
-**Ingress authority.** A datagram reaches a PeerSession only from its **selected path**,
-except STUN. A STUN Binding request goes to `stun_ice.lite_receive`, which checks
-`MESSAGE-INTEGRITY` under this session's password and the `USERNAME` against its ufrag. A
-request that fails is answered with nothing and changes nothing, the selected path
-included. One that passes may move the selected path (`lite_selected`, NAT rebinding). The
-home unit keeps a table from remote 5-tuple to session, which only that move changes. A
-DTLS, RTP or RTCP datagram from a 5-tuple outside the table reaches no session and is
-dropped and counted. A source address is unauthenticated (NET-15). The ICE password is what
-binds a path to the participant who received it in the answer.
+An SRTP refusal changes only drop counters. Statistics, loss tracking, NACK, TWCC,
+history, rewriting, BWE, speaker scores and stream bindings require an authenticated
+packet. Bind RTP by RFC 9143 §9.2, among receiving sections only. A MID identifies
+its section and can update a binding only at a newer authenticated extended index.
+An unknown MID drops the packet. Without a MID use the bound SSRC, then a unique
+receiving PT. Ambiguous or unknown PTs, including PTs outside the bound section,
+drop and count. RID or repaired RID through `Agreed.streams`, or the RTX pairing,
+selects the encoding. `Media` gives the section, encoding, header, level, layer
+and a view of the payload in `slot`.
 
-**DTLS.** The session runs the DTLS endpoint (docs/spec/dtls.md, DTLS-2 to DTLS-9)
-as `server`, the passive side `negotiate_setup` gives for the offer's `actpass` or `active`.
-It passes the offer's fingerprint to `expect`, so the dtls endpoint does the pinning (RFC
-8122, DTLS-7) and a mismatch fails the handshake as `Fingerprint`. The server's
-`Config.srtp` lists `AeadAes128Gcm`, `AeadAes256Gcm`, `Aes128CmHmacSha1_80` in that order,
-and DTLS-5's server choice takes the first the client offers. Once `Connected`, the session
-calls `take_srtp` and builds one SRTP `session` (SRTP-2), which issues each SSRC's sealers at
-its first packet. Media before completion is dropped and counted. The certificate is the
-home unit's, made once at start with `std.x509_build.self_signed_p256` and paired by
-`identity`. Each session gets its own `Endpoint`, so the per-unit certificate is shared and
-no key is.
+RTX needs authentication on its own SSRC, an agreed `apt` and a media stream
+identified by FID or repaired RID. Extend its OSN against the media stream's
+highest index. An unextendible or already received index drops and counts. Otherwise
+`Repair` carries the media section, encoding, extended index and original payload
+view. RTC-5 routes it as late media. Authenticated RTCP must pass `rtcp.check` in
+the agreed mode before feedback is returned as `Control`.
 
-**Media in.** An `Rtp` datagram is unprotected in place in `slot` by the SRTP context
-for its SSRC, under the replay window that context keeps. The session then parses the header
-and extensions in place (RTP-3) and binds the packet to an agreed section, only after
-authentication:
-
-1. If the packet carries the MID extension and the MID names a receiving section, the
-   packet's SSRC is bound to that section, or rebound when the MID differs from the SSRC's
-   current binding and this packet is newer than the one that made it. Newer means a
-   higher extended index on that SSRC (RFC 8843 §9.2). An older packet carrying an earlier
-   MID does not rebind it. A MID that names no receiving section drops and counts the
-   packet.
-2. Otherwise, if the SSRC is bound, the packet goes to its bound section.
-3. Otherwise, if the payload type names exactly one receiving section, the packet goes there
-   and binds its SSRC. A payload type that names two or more sections, or none, drops and
-   counts the packet.
-
-The payload type is then checked against the bound section's agreed formats, and a type
-outside them drops and counts the packet. The encoding is found by RID (or repaired RID)
-through `Agreed.streams`, or by the RTX pairing. The session returns
-`Media(MediaIn(section, encoding, header, payload_at, payload_len, audio_level, layer))`,
-with views into `slot`. `layer` is the codec's layer and keyframe facts from `media_bits`.
-
-**Repair in.** A publisher's RTX packet is authenticated the same way, under the RTX SSRC's
-own SRTP context. Its payload type must be an agreed `Rtx` format, whose `apt` names the
-media format. The media stream it repairs is found by the `ssrc-group:FID` pairing, or by
-the `repaired-rtp-stream-id` extension's RID ([RFC 8852](https://www.rfc-editor.org/rfc/rfc8852)
-§3) mapped to its encoding. `rtx.unwrap` (RTP-7) reads the OSN, and the OSN is extended
-against the **media** stream's highest index. A repair whose OSN extends to `None`, or to an
-index the media stream has already received, is dropped and counted, so a duplicate never
-reaches routing. Otherwise it returns `Repair(MediaIn(...))` with the media stream's
-section, encoding, extended index and the original payload's view, and routing treats it
-as that media packet arriving late.
-
-**RTCP** is unprotected the same way. The session walks it with `rtcp.next(pkt, mut at)`
-after `rtcp.check(pkt, mode)` accepts the datagram, and its feedback returns as `Control`.
-
-**Authentication comes before state.** Before SRTP's `open` succeeds, the session may run
-only the RTP package's stateless readers (`header.parse`, `ext.find`, `rtcp.check`, `rtcp.next`
-and the value readers), because SRTP needs them to find the header and estimate the index.
-Every stateful operation waits for the authenticated extended RTP index
-([SRTP-4](dtls.md#srtp-4-receiving-roc-estimation-and-replay)). This includes
-statistics, loss tracking, NACK, TWCC, `History`, `Rewrite`, BWE, active-speaker
-scores and SSRC bindings. A packet discarded by SRTP changes only drop counters.
-The 5-tuple table uses its own authentication gate: only a STUN request that
-passed `MESSAGE-INTEGRITY` under the session's ICE password changes it.
-
-**Time.** `poll` drives every timer of the stack: DTLS retransmission, ICE consent (as
-`stun_ice` keeps it), RTCP report intervals, TWCC feedback, NACK generation, the pacer and
-keyframe-request throttles. It returns the earliest deadline as `WakeAt`. The home unit
-sleeps to the minimum over its sessions with one timer.
-
-**Lifetimes and fences.** `close` erases the session: the ICE credentials stop matching, the
-DTLS state, every sealer and opener drop (TLS-8 erases them), pacer entries and the RTX ring's
-down-track entries are freed, and the 5-tuple rows go. A closed session produces no datagram,
-except that `close` may append a DTLS `close_notify` alert to `out`. RTC-7 sends that alert
-only for an ordinary leave, never for a revoke.
+`poll` covers DTLS retransmissions, ICE consent, RTCP reports, TWCC, NACK, pacing
+and keyframe throttles. `WakeAt` gives the earliest deadline. Closing removes the
+path, invalidates credentials and erases DTLS and SRTP state. Pacer and repair
+entries are released. The sole permitted closing datagram is `close_notify` on
+ordinary leave. RTC-7 governs revoke.
 
 ## RTC-4: Outbound SSRCs, sequence numbers and repair
 
-TLS-8 fixes three rules for every sealer. These rules decide the egress design:
+### Sender identity
 
-1. A domain (here, the SSRC) is issued at most once per send epoch, so a sealer cannot be
-   re-made for an SSRC already used in the session.
-2. A sealer refuses any counter not above every counter it has sealed. For SRTP the counter
-   is the 48-bit packet index, `ROC · 2^16 + SEQ`.
-3. A packet is never sealed twice. A resend repeats the protected bytes.
+A down-track has a media SSRC and, for video with RTX, a paired RTX SSRC. Each is
+fresh within the session and distinct from any SSRC the peer has already used.
+TLS-8 and SRTP-3 govern sealer issuance and monotone packet indexes. Layer switches,
+`Off` and rebind preserve the down-track's SSRCs, sealers and RTP-11 sequence and
+timestamp continuity. A new DTLS session after rejoin has a new send epoch.
 
-So:
+An authenticated remote packet or RTCP report using a local sender SSRC confirms
+a collision (RFC 3550 §8.2). Send BYE, retire the colliding stream, and allocate
+fresh media and RTX SSRCs if either member of the pair collided. Clear the prior
+parameter sets and pending rebind. The new rewrite starts at a random sequence
+number and timestamp. Reapply the target, request a keyframe and start the new
+stream there. Re-offer the new SSRCs and FID. Retired SSRCs remain unavailable
+throughout the session. RTC-8 governs a refused re-offer.
 
-- **One SSRC per down-track while the session has no collision.** When a down-track is
-  created (RTC-5), the session draws its media SSRC and, for video, its RTX SSRC from a
-  per-session generator. The generator never repeats a value in the session and never
-  returns an SSRC that the remote end has used so far, and it issues one sealer for each.
-  Switching layers, going `Off` and back to a layer, and rebinding the down-track to another
-  publication all keep the SSRC and its sealer. The RTP package's rewriting keeps the sequence
-  number and timestamp continuous across each, so the index keeps rising. A participant
-  that rejoins after a revoke gets a new session with a new DTLS association, so the epoch
-  is new and every SSRC is free again.
-- **SSRC collision ([RFC 3550](https://www.rfc-editor.org/rfc/rfc3550) §8.2).** The
-  generator cannot predict an SSRC the remote end first uses later. A collision is
-  confirmed when an authenticated packet or RTCP report from the remote end uses an SSRC
-  that this session sends on. The session then retires the affected local SSRC: it sends
-  an RTCP BYE for it, calls `end_send` on it (SRTP-3, so its sealers drop and the SSRC
-  stays marked used), draws a fresh SSRC (and RTX SSRC, if the colliding one was either)
-  from the generator, issues new sealers for them, makes a fresh `Rewrite` for the
-  down-track at a new random first index, asks the publisher for a keyframe (RTC-6), and
-  re-offers the section with the new `a=ssrc` and `a=ssrc-group:FID` lines (RTC-2). If the
-  re-offer is refused, the session is closed and the participant renegotiates by rejoining.
-  A retired SSRC is never drawn again in the session, so its sealer is never reissued. The
-  RTX SSRC follows its media SSRC in this, as RFC 4588 §4 pairs them.
-- **Late packets go out as repair, never on the media SSRC.** The rewriter assigns outbound
-  sequence numbers in source order and leaves a gap for a source packet that has not arrived.
-  When that packet then arrives late, its outbound number is below the sealer's highest, and
-  the RTP package's `Rewrite.on_packet` answers `Late(index, ts)` (RTP-11). If RTX was
-  negotiated for the down-track's format, it is sent at once on the down-track's RTX SSRC as
-  an RFC 4588 retransmission: the low 16 bits of `index` as its OSN, the mapped timestamp
-  and marker, the RTX payload type, and the RTX stream's next sequence number, sealed under
-  the RTX sealer. Otherwise it is dropped and counted. A late packet is never given a new
-  media sequence number. Audio sections never negotiate RTX, and Opus concealment covers
-  the loss. On a leg that agreed `Red`, the redundant blocks of later packets cover it
-  as well (RTC-5).
-- **NACK repair is RTX only, from a per-down-track history.** Each video down-track keeps an
-  egress `History` (RTP-7) keyed by its extended outbound index. Each entry holds the source
-  generation (RTC-3 `Gen`), a handle to the plaintext in the publisher's ingress ring, and
-  the **original output rewrite** of that packet: its outbound sequence number, timestamp,
-  marker, payload type, MID value, extension IDs and the rewritten codec descriptor
-  counters. A NACK from a subscriber is looked up there. A hit whose source generation is
-  still current and whose plaintext is still in the ingress ring is rebuilt from the
-  recorded rewrite, never re-derived from the current state, and sent on the RTX SSRC with
-  the recorded sequence number as OSN and a fresh transport sequence number. The history is
-  gated at every source switch (`History.gate` with `Rewrite.switch_index`), so a NACK for a
-  packet from before a switch answers nothing. A subscriber that negotiated no RTX for the
-  format gets no answer, and the NACK is counted. Audio negotiates no RTX, so no audio
-  down-track keeps an egress history and a NACK on an audio leg is answered by nothing; it
-  feeds that leg's RED policy (RTC-5). When audio RTX is taken, a RED leg's history records
-  the RED payload type and payload as written, and a repair resends that payload, never a
-  RED payload rebuilt from the ring's later state. Its loss is covered by a keyframe request
-  when the RTP package's rules call for one. Caching sealed media bytes per subscriber to resend
-  them would cost a copy of every packet for every subscriber, so it is not done.
-- **Sender reports are per down-track.** An SR describes the RTP packets that its SSRC sent
-  ([RFC 3550](https://www.rfc-editor.org/rfc/rfc3550) §6.4.1), and `protect_rtcp` picks the
-  sealer by the clear sender SSRC (SRTP-3). So each down-track's SR is sent with that
-  down-track's media SSRC as its sender SSRC, sealed under that SSRC's `Rtcp` sealer and
-  SRTCP index. It carries the down-track's own outgoing NTP-to-RTP mapping (RTC-5) and its
-  own sent packet and octet counts (`stats.Sent`, RTP-5). Its report blocks are left empty,
-  since the server's reception reports go under the control SSRC.
-- **The server's own feedback.** Each session issues one `Rtcp` sealer for its control SSRC,
-  drawn from the same generator. Standalone receiver feedback (RR, NACK, PLI, FIR and TWCC)
-  uses it. SRTCP's 31-bit index rises once per packet on each sender SSRC.
+The join answer names no sender SSRC. Adding or resubscribing a down-track requires
+a re-offer when its negotiated RTX or FlexFEC pairing is absent from the agreement.
+Signal media and repair SSRCs and their `a=ssrc-group:FID` or `FEC-FR`. Without
+either repair pairing the browser can take the media by MID. Unsubscribe alone
+needs no re-offer. The next offer omits SSRCs for ended tracks. RTC-2 covers
+replacement of a section that still announces another track's SSRCs.
 
-`offer` (RTC-2) signals each down-track's two SSRCs with `a=ssrc` and `a=ssrc-group:FID`.
-A browser also accepts unsignaled SSRCs by MID, but signaling them pins the RTX pairing
-([RFC 4588](https://www.rfc-editor.org/rfc/rfc4588) §8.1), as libwebrtc, LiveKit and
-mediasoup do. The answer to the participant's one offer, at join, names no SSRC, since no
-down-track exists yet. A down-track whose RTX or FlexFEC SSRC the agreement in force does
-not pair with its media SSRC (`a=ssrc-group:FID` or `FEC-FR`) therefore re-offers the
-session when it is added, as a subscribe and a re-subscribe do. A down-track with neither,
-audio or video without RTX, raises no re-offer: its media goes by MID. An unsubscribe
-raises none either; the next re-offer names no SSRC for the ended track.
+### Late media and NACK
 
-- **FlexFEC SSRC ([RTP-14](rtp.md#rtp-14-flexfec-03)).** A video down-track on a section
-  that agreed `Flexfec` draws a third SSRC from the generator, with its own sealer and its
-  own sequence numbers from a random start. The browser learns it only from a server offer,
-  so adding such a down-track re-offers the session with its `FEC-FR` pair, and the leg
-  sends FEC only once an answer in force carries that pair. A collision on the FEC SSRC
-  retires and redraws it like the RTX SSRC, clears its group and re-offers. Repair packets
-  are never kept in the history: a NACK or report block naming the FEC SSRC answers nothing.
+RTP-11 assigns indexes in source order. `Late(index, ts)` fills an existing gap
+only by RTX. Send the low 16 bits of `index` as OSN, with its mapped timestamp
+and marker, RTX PT, and the RTX stream's next sequence number and sealer. A leg
+without negotiated RTX drops and counts the late packet. Audio has no RTX in this
+profile. RTC-5 governs RED on its later packets.
+
+Each video down-track's egress history maps an outbound extended index to the original
+rewrite and the publisher's plaintext. It preserves the source generation, sequence
+number, timestamp, marker, PT, MID, extension IDs and codec descriptor counters.
+A subscriber NACK can be answered only with negotiated RTX, a current source
+generation, a post-switch entry (RTP-7 `History.gate` at `Rewrite.switch_index`)
+and plaintext still in the ingress ring. Send the recorded rewrite with the original
+outbound sequence as OSN and a fresh transport sequence number. A NACK from a leg
+without RTX is counted and unanswered. Audio keeps no egress history. Its NACKs feed
+the leg's RED policy. Any repair of a RED payload must reproduce the original RED
+bytes and PT. RTP-6 governs keyframe requests for unrepaired loss.
+
+At publish, the ingress ring reserves `floor(rtx_bytes / RING_SLOT)` slots. Oversize
+packets are forwarded under the ordinary routing rules but cannot be kept for NACK.
+A lookup that misses increments `ring_misses`.
+
+### Reports and FlexFEC
+
+Each down-track sends an SR with its media SSRC as sender, that SSRC's SRTCP sealer
+and index, its own NTP-to-RTP mapping and its actual packet and octet counts. It leaves
+the report blocks empty. Standalone RR, NACK, PLI, FIR and TWCC use a separate control
+SSRC from the same generator. SRTCP indexes advance per sender SSRC (SRTP-3).
+
+A down-track with negotiated `Flexfec` has a separate FEC SSRC and sealer, and a
+sequence space with a random start. Send FEC only after the answer accepts its
+advertised FEC-FR pair. A FEC collision retires and redraws the FEC SSRC, clears
+the group and requires a re-offer. Repair packets have no retransmission history.
+A NACK or report block for the FEC SSRC receives no answer.
 
 ## RTC-5: Router, rooms and fan-out
 
@@ -702,106 +449,87 @@ pub fn turn(mut u: Unit, clock: Clock, mut sock: UdpSocket, until: u64) -> Resul
 pub fn take_events(mut u: Unit) -> List[Event]
 ```
 
-**Identity.** A participant is `(room, id, epoch)`. `id` is the caller's, a number below
-`RoomLimits.ids`. RTC-8 gives it a dense local id that it reuses (RTC-8, Identity).
-`epoch` is a value the caller raises each time `id` is admitted again. The router never
-compares `epoch` with anything but itself (RTC-7). A publication is one track a participant
-sends: one agreed receiving section with its encodings. A **down-track** is one subscriber's
-copy of one publication, bound to one sending section of the subscriber's session. A
-session's **generation** is its participant's `Gen(id, epoch)` (RTC-3), the tag every queue
-entry carries.
+A participant is `(room, id, epoch)`. The caller supplies `id` below `RoomLimits.ids`
+and increases its epoch on readmission. RTC-8 maps a room peer to this identity.
+Epoch ordering is meaningful only for the same room and participant ID. One receiving
+section and its encodings form a publication. One down-track binds a subscriber's
+sending section to its copy of a publication.
 
-**Units and the control order.** Every media unit runs one `Router` over its own socket. The
-unit that runs the signaling adapter (RTC-8) is the **control unit**. It submits a
-`router.Change` through `units.call` or the `units.begin` and `units.finished` pair. The unit
-that owns the affected session applies the change first. After it acknowledges success,
-the control unit sends the change to the other units. The call completes when those units
-acknowledge it.
+### Control and datagram delivery
 
-**Waking a unit.** A unit waits in `udp_recv` (NET-16), which no inbox message interrupts.
-So whenever a unit posts one or more messages to another unit's inbox in a turn, it ends
-the turn by sending that unit one zero-length **doorbell** datagram from its own socket to
-the other unit's port, at most one per destination per turn. Each unit's service rules
-allow `UdpSend` to the sibling units' ports. A zero-length datagram from a sibling unit's
-address only wakes the unit, and from any other address it is dropped and counted. A
-forged doorbell costs one turn and nothing else, because it carries no data. The unit sends
-doorbells before media with an independently measured deadline. It retries the unsent
-suffix on the next media-unit turn. The configured receive poll deadline recovers a lost
-doorbell. The default idle fallback is 50 ms and the default pool tick is 5 ms.
-**A media-unit turn.** `turn` drains the control inbox, then the cross-unit media inbox (below). It then
-takes one `udp_recv` batch, and **drains the control inbox again before it routes any
-datagram of that batch**, so a fence that arrived while the unit waited is in force for
-every datagram the wait returned. It runs each datagram through its session (RTC-3), routes
-each `Media` and `Repair` (below), drives `poll` for sessions whose deadline has passed, and
-ends with the send step: it drops every entry of `out` and of the uncommitted suffix whose
-tag names a fenced generation, or a suspended room with a `src`, then calls `udp_send`. A partial send (NET-16:
-`Ok(k)` with `k` below the count) keeps entries `k` onward as the **uncommitted suffix**,
-which the next turn's send step rechecks against the fences before it retries it. It
-queues signaling and dynacast events, which the adapter takes with `units.take_events`
-(RTC-8). It returns the earliest deadline, if any. The unit passes the earlier of that
-deadline and the configured poll deadline as the next turn's `until`.
+Each media unit runs one router on its socket. The signaling unit submits changes with
+`units.call` or `begin` and `finished`. The affected session's home unit applies a
+change first. Refusal stops it there. The control unit propagates success to the other
+units. Completion requires all their acknowledgements.
 
-**Fan-out.** For a `Media` packet of publication `P`, encoding `e`:
+An inbox post wakes the destination through a zero-length UDP doorbell. At most one is
+sent per destination per turn, from a permitted sibling unit address. Other sources'
+empty datagrams drop and count. A doorbell conveys no authority. The unit sends wakeups
+before media with a separate deadline, retries the unsent suffix next turn and recovers
+a lost wake at its receive poll deadline.
 
-1. The home unit decrypts once, in its receive slot (RTC-3).
-2. For each local down-track of `P` whose current or pending layer (RTC-6) is on encoding
-   `e`, the router calls the down-track's `Rewrite.on_packet` (RTP-11), which takes a
-   signed `ts: i64` extended by RTP-2 and decides whether the packet is forwarded, and under
-   which layer. `Forward` and `Late` carry the `u32` wire timestamp. For a `Forward`, the
-   RTP package writes a scratch copy of the header in the subscriber's wire identity: the
-   down-track's SSRC, the rewritten sequence number and timestamp, the subscriber's negotiated payload
-   type for that codec configuration, the subscriber section's MID value in the MID
-   extension, the subscriber's negotiated extension IDs for every extension it keeps, no
-   RID (a down-track is one unlabelled stream), and the codec descriptor's picture ID or
-   frame number through `media_bits`. The publisher's MID, RID, payload type and
-   transport sequence number never reach a subscriber. The packet is then queued, with
-   its `Tag`, for the subscriber's pacer, or straight to `out` when the RTP package does not
-   pace that down-track. A pacer entry (RTP-10's `Q`) is unsealed: the scratch header, the
-   tag and a `Shared[Bytes]` of the plaintext. When any down-track queues the packet, the
-   home unit first copies the payload out of its receive slot into that one `Shared[Bytes]`
-   (the copy step 3 makes for a remote unit), so the slot can be reused at the next
-   `udp_recv` while the entry waits. At send, it takes the next transport-wide sequence number of the
-   subscriber's own transport (`twcc.assign`, RTP-8). When the payload is unchanged, the
-   router calls TLS-8 `seal_into` with the scratch header in the subscriber's span of
-   `out.data` and the shared payload as source: one copy, made by the cipher. When the
-   codec descriptor was rewritten, it writes header, rewritten descriptor and the rest
-   of the payload into the span and calls `seal` in place from the header's end, so the
-   descriptor is encrypted (rtp RTP-11). The egress history records the original output
-   rewrite (RTC-4).
-3. For each other unit with at least one down-track of `P`, the home unit posts one
-   `Media(P, src, speaking, Shared[Bytes])` message, where `src` is the publisher's
-   generation and `speaking` is the publication's speaking state (RTC-6) after this packet. The
-   `Shared[Bytes]` holds the plaintext packet, and every remote unit runs step 2 from it.
-   One plaintext copy per remote unit, whatever its number of subscribers.
+A turn takes control, cross-unit media and one UDP receive batch. Fences arriving
+during the wait apply before routing any returned datagram. The unit routes media and
+repair, polls due sessions and submits its batch. `Ok(k)` commits exactly the first
+`k` datagrams. Before each send or retry, remove tags naming a fenced endpoint or a
+suspended room's media or repair (RTC-7). The next receive deadline is the earlier of
+the configured poll deadline and the earliest reported session deadline.
+`units.take_events` supplies signaling and dynacast events to the adapter.
 
-A `Repair` from the publisher (RTC-3) is routed the same way as the media packet whose
-index it carries. Each down-track's `Rewrite` answers it as it answers any packet arriving
-late. For an outbound RTX repair, `rtx.write` takes `pre` (the rewritten descriptor)
-before the shared remainder.
+### Fan-out and repair
 
-The home unit keeps, per publication, the set of units with down-tracks (a `u64` bitmap, so
-at most 64 units). The ingress RTX ring keeps the plaintext packet as the RTP package specifies,
-and only on the home unit. A remote unit's NACK is looked up in that down-track's egress
-history on the remote unit. A hit sends `RepairAsk(P, src, dst, ingress index)` to the home
-unit. The home unit replies `RepairReply(P, src, dst, Shared[Bytes])` if `src` is not fenced
-there, and the remote unit rechecks both `src` and `dst` against its own fences when it
-takes the reply. Only units with a subscriber pay anything for a publication.
+Steady-state routing allocates nothing per forwarded packet. The home unit decrypts
+once. For each interested remote unit it posts one shared plaintext `Media` message
+per packet regardless of subscriber count. The message carries the publisher
+generation, speaking state, encoding rate and dropped set. Units count the messages
+by kind (`UnitCounts`). Units without a down-track receive no copy. `UNITS_MAX`
+bounds the fan-out set.
 
-**Redundant audio (RED, [RTP-13](rtp.md#rtp-13-redundant-audio-red)).** RED is decided per
-down-track, never forwarded as the publisher sent it.
+On each subscribing unit, pass packets of both the current and pending encoding to
+RTP-11 `Rewrite.on_packet`. Its signed extended timestamp comes from RTP-2.
+`Forward` and `Late` carry wire timestamps. Each leg writes its own SSRC, mapped
+sequence and timestamp, PT for the agreed codec configuration, section MID, negotiated
+extension IDs and translated picture ID or frame number. A down-track emits one
+unlabelled stream. Publisher MID, RID, PT and transport sequence do not pass through.
+Egress media is protected for the subscriber, including any rewritten descriptor.
+RTC-6 governs the descriptor, marker and layer decision.
 
-- *Ingress.* A packet on a publisher's agreed `Red` payload type is read with `red.primary`;
-  the primary's bytes and payload type are the `Media` that is routed, and a payload
-  `red.primary` refuses is dropped and counted malformed. The publisher's redundant blocks
-  are not forwarded and do not repair the uplink: recovering a lost uplink packet from a
-  later packet's blocks is not taken.
-- *Ring.* Each Opus publication keeps a `red.Ring` of depth `MAX_DISTANCE` (2) on every
-  unit that routes it; other codecs keep a ring of depth 0. In step 2, after every local
-  down-track has been written, the unit keeps the packet's primary under its ingress index
-  and timestamp, so the ring holds only earlier packets while legs read it. **Deviation**
-  from the `Shared[Bytes]` handle the rest of fan-out uses: the ring copies each primary (at
-  most `MAX_BLOCK` bytes) into slots reserved when the publication is made, because W18
-  allows no allocation per forwarded packet and a held handle per primary would be one.
+A publisher repair follows the same path as the original media arriving late. An RTX
+repair puts the rewritten descriptor ahead of the remaining payload. For a remote
+NACK, use the down-track's egress history on its own unit and the publication's ingress
+ring on its home unit. `RepairAsk` identifies the publication, both generations and
+ingress index. The home replies with shared plaintext only for an unfenced source.
+The receiving unit checks both generations before sending.
+
+Each subscriber has an RTP-10 pacer bounded by `pacer_packets`. Sections with TWCC
+use it. Sections without TWCC send directly. The pacer treats audio as `Audio` even
+in debt, video as `Video` and RTX as `Retransmit`. Each slot can hold `peer.SLOT`
+payload bytes including any rewritten descriptor or RTX OSN. Payload and header
+identity survive pacing. The final header takes the session's next TWCC number at
+send, then the packet is sealed. The pace rate is the BWE target times `PACE_FACTOR`,
+raised to drain the queue within `QUEUE_LIMIT_NS`. A full pacer drops and counts
+`paced`. The outbound index stays used and available for NACK through the history.
+The pacer drains on enqueue and poll. Its next send contributes to `WakeAt`. A full
+outbox drops and counts `capacity` and draining continues. End and collision cancel
+queued track work. A retired SSRC cannot send. RTC-6 specifies `Probe` and `Pad`.
+
+`rebind(who, from, to, target)` preserves the subscriber's section, SSRCs, sealers,
+rewrite and history. The old publication forwards while the target awaits the new
+publication's keyframe, requested at once. Keep the H.264 parameter sets and repair
+rings of both sources available until the switch. If either publication ends, use the
+survivor. Return `NoPublication` for an absent source down-track or destination
+publication, `Exists` for a duplicate destination down-track, and
+`Peer(Sdp(AnswerMismatch(section)))` for an incompatible codec.
+
+### Redundant audio
+
+On a publisher's negotiated RED PT, route the primary bytes and PT from
+`red.primary`. Drop and count a malformed payload. Redundant blocks neither
+repair the uplink nor pass through to subscribers. On each routing unit, Opus
+retains up to RTP-13 `MAX_DISTANCE` earlier primaries, each bounded by `MAX_BLOCK`.
+Other codecs keep none. A primary first becomes eligible for redundancy on a
+later packet. Retention allocates nothing per forwarded packet.
+
 - *Policy.* Each audio down-track keeps a `red.Policy`. Each RR block for the down-track's
   SSRC is one loss sample: the larger of its `fraction` and the leg's NACK rate since the
   previous block, `min(255, 256 · nacked / forwarded)`, where `nacked` counts the packets
@@ -816,471 +544,306 @@ down-track, never forwarded as the publisher sent it.
   or whose policy is `Off`, gets the primary alone on its Opus payload type, so a publisher's
   RED never reaches a leg that did not agree it.
 
-**FlexFEC per leg (RTP-14).** Each video down-track whose FEC pair is in force keeps one
-`fec.Group` and one `fec.Policy`, set by each RR block for its media SSRC and the session's
-round trip. Each media packet, as rewritten and before it is sealed, is put in the group with
-the size its frame's class gives: every packet of a keyframe (the class is taken at the
-frame's first packet, whose descriptor says so) is `Key`, a frame in the lowest target's mask
-is `Base`, and the rest are `Upper` and go unprotected. When the group is full its repair is
-staged in the pacer as video right behind the packet that filled it, on the leg's `Flexfec`
-payload type and FEC SSRC, with its own next sequence number, the last protected packet's
-timestamp, the section's MID and a transport-wide number, so the repair is charged to the
-leg's estimate and reaches the browser before it NACKs the gap. A browser that rebuilds a
-packet from FEC does not NACK it; only a group with two losses leaves NACKs for RTX.
+### FlexFEC and RTCP
 
-**RTCP is terminated.** The session walks feedback with `rtcp.next(pkt, mut at)` after
-`rtcp.check(pkt, mode)` accepts the datagram (RTC-3). The router never forwards a subscriber's
-RR, NACK or TWCC to a publisher. Each session answers its own feedback (RTC-4) and estimates
-its own bandwidth (RTP-3). Publisher keyframe requests are the router's (RTC-6). A subscriber's sender
-reports are generated per down-track (RTC-4) from the down-track's own outgoing timeline.
-The router relies on RTP-11's `sr_timestamp` to answer that timeline's RTP timestamp for an
-NTP time, which is correct across a source switch only under RTC-6's switch rule.
+A leg with an accepted FEC pair uses its own loss reports for the media SSRC and
+its session RTT to choose RTP-14 protection. Protect rewritten packets before
+SRTP sealing. Classify all packets of a keyframe as `Key` from its first packet,
+lowest-target frames as `Base` and other frames as unprotected `Upper`. Pace a
+full group's repair as video directly after the packet that filled it. Use the
+leg's FEC PT, FEC SSRC and sequence number, last protected timestamp, MID and
+fresh transport number. The repair counts against that subscriber's estimate.
 
-**Bounds.** `RoomLimits` fixes every table's size when the room opens, so routing allocates
-nothing:
+Subscriber RR, NACK and TWCC terminate at the router. Each session estimates its
+own bandwidth and answers its own feedback (RTC-4). Only RTC-6 requests keyframes
+upstream. Use RTP-11 `sr_timestamp` for SRs across a switch.
 
-- `participants` is at most 256, the `runner.room` peer limit (`PEERS_MAX`);
-- `ids` is the fence capacity (RTC-7), at least `participants`. One entry is reserved when a
-  participant id is first admitted and kept until `close_room`;
-- `publications` is at most 8 per participant;
-- `down_tracks` is at most 64 per subscriber;
-- encodings are at most 4 per publication (RTC-1).
+### Admission bounds
 
-A call that would pass a bound is `Limit(bound)`, and nothing changes. A `join` with an id
-the room has never admitted, when all `ids` entries are reserved, is `Limit(ids)`: the
-identity is refused explicitly rather than admitted without a fence entry.
+`RoomLimits` bounds participants, distinct IDs, publications per participant and
+down-tracks per subscriber. The profile bounds are in the settings table. Each
+publication has at most `ENCODINGS_MAX` encodings. `ids` must cover `participants`.
+Admitting a new ID reserves a fence entry until `close_room`. Exceeding a bound
+returns `Limit(bound)` atomically, including `Limit(ids)` when every fence entry
+is reserved.
 
 ## RTC-6: Layers, dynacast and active speakers
 
-**Layer identity.** A packet's layer is `(encoding, spatial, temporal)`:
+### Layer targets and switch points
 
-- `encoding` is the position of its stream in the publication's agreed simulcast list
-  (`Agreed.streams`, RTC-2), found from its RID or any of the stream's alternatives (0
-  without simulcast);
-- `spatial` and `temporal` come from the AV1 Dependency Descriptor, the VP9 payload
-  descriptor or the VP8 `TID` (`media_bits`), and are 0 when the codec carries none.
+`Layer(e, s, t)` requests encoding `e` and all layers through spatial `s` and
+temporal `t`. Temporal 255 requests all temporal layers. `Off` requests none.
+The encoding is the position of the stream in `Agreed.streams`, including any
+of that stream's alternative RIDs. An unlabelled encoding is zero. Layer IDs
+come from the clear codec descriptor, or zero when the codec has no such ID.
 
-`Target = Off | Layer(e, s, t)` asks for encoding `e` with every spatial layer up to `s` and
-every temporal layer up to `t`. `t = 255` means every temporal layer. This is the
-generic dynacast selector. The subscriber's application decides why it wants a layer. The
-router never knows.
+Each down-track has an RTP-11 rewrite. Its source identifies the publication and
+encoding. Its decode target index fits the 32-bit `needs` and `switches` masks,
+or selection returns `Unrepresentable`. Newly observed layers cannot renumber
+an active target.
 
-**Mapping onto `rtp`'s rewrite.** The switching itself is the RTP package's `Rewrite`
-(RTP-11), one per down-track, whose masks hold 32 decode targets. The router translates each
-`Layer(e, s, t)` to `rewrite.target(Layer(source, i))`, which refuses `i > 31`
-(`Unrepresentable`). `source` is the router's key for encoding `e` of the publication and
-`i` comes from a **stable** per-codec map. The map never depends on how many layers a stream
-has shown so far, so a newly observed layer never
-renumbers a target that is in use. `Off` is `rewrite.target(Off)`.
+- For VP8, the index is `min(t, 3)` (two-bit TID). A target includes every frame
+  at or below its TID. A keyframe can switch any target. A layer-sync frame
+  (`Y = 1`) can switch its own TID. Non-SVC H.264 uses index zero.
+- For VP9, the index is `4 · s + t` for IDs through 3 in each dimension.
+  A frame exceeding this profile has empty masks for every down-track. Count
+  `unmapped` once, keep targets unchanged and leave no outbound sequence hole.
+  A target includes a frame at or below both its coordinates. Keyframes switch
+  any target. Within a spatial layer, a temporal up-switch from `T` can take
+  the first higher-TID layer frame following a picture with `U = 1` and `TID ≤ T`.
+  A spatial up-switch to `S` can take a picture whose layer frame at `S` has
+  `P = 0`, including its same-picture lower layers. Either down-switch can take
+  any picture start. Temporal eligibility depends on this leg's current TID.
+- For AV1, each decode target corresponds to the highest spatial and highest
+  temporal IDs among templates whose indication is present for that target.
+  `media_bits.target_layers` exposes this pair. Select an exact match, otherwise
+  the greatest pair at or below the request in both coordinates. Too many
+  targets for the mask, duplicate pairs or a request without a single greatest
+  eligible pair are unrepresentable. Count the refusal and keep the current
+  target. Include a frame unless its indication is Not Present. Switch at
+  `Switch` or a keyframe. Derive the map from the structure on its keyframe.
+  Drop and count `unparsed` a structure-carrying repair or reordered packet
+  older than the structure in force.
 
-- **VP8 and H.264.** `i = t`, clamped to 3 (VP8's `TID` has two bits). H.264 without SVC
-  carries no layer, so `i = 0`. `needs` bit `j` is set for a frame of temporal id `t'` when
-  `t' ≤ j`. `switches` has every bit at a keyframe, and, for VP8, bit `t'` at a frame with
-  `Y = 1` (a layer sync frame, which depends only on the base layer,
-  [RFC 7741](https://www.rfc-editor.org/rfc/rfc7741) §4.2).
-- **VP9** ([RFC 9628](https://www.rfc-editor.org/rfc/rfc9628) §4.2). `i = 4 · s + t`, with
-  `s` and `t` each at most 3, so 16 targets cover every structure the map accepts. A layer
-  frame whose `SID` or `TID` passes 3 is in no target, so no switch can reach it. Every
-  down-track keeps its current target, and the frame goes to each `Rewrite` with empty
-  `needs` and `switches`, so each leg closes it up and its numbering has no hole. The frame
-  is counted once (`unmapped`). Forwarding it is unsound: it may reference earlier frames
-  above 3, which the map never tracked, so no switch point for it can be computed. A lower
-  layer never references it, so the legs stay decodable. `needs` bit `4 · S + T` is set for a
-  layer frame `(s', t')` when `s' ≤ S` and `t' ≤ T`. `switches` follows VP9's own switch
-  facts. Every bit is set at a keyframe. A **temporal** up-switch from `T` to `T'` within
-  spatial `S` is allowed at the first layer frame with `TID` above `T` that follows a
-  picture with `U = 1` and `TID ≤ T`. `U` is the switching-up point, after which no frame
-  of a higher temporal layer references an earlier picture of a layer above it. A
-  **spatial** up-switch to `S'` is allowed at a picture whose layer frame at `S'` has
-  `P = 0` (not inter-picture predicted). Its only references are lower spatial layers of
-  the same picture (`D = 1`), and the target forwards all of those. A down-switch, temporal
-  or spatial, is allowed at any picture start, since a lower layer never references a
-  higher one. The temporal rule depends on the down-track's current `T`, so for VP9 the router
-  fills `switches` per down-track, once for each `on_packet` call, not once per packet.
-- **AV1** (Dependency Descriptor, [AV1 RTP §A.8](https://aomediacodec.github.io/av1-rtp-spec/#a8-dependency-descriptor-rtp-header-extension)).
-  `media_bits` `decode_target` answers the indication for a frame and a decode-target
-  index, and the router needs the inverse. `Structure` is opaque, so S2 adds
-  `media_bits.target_layers(View[Structure], d) -> Option[(u8, u8)]`, which reads the
-  templates' spatial and temporal ids and indications. At each new template structure it derives,
-  for every decode target `d`, the pair `(S_d, T_d)`: the highest spatial id and the highest
-  temporal id over the templates whose indication for `d` is not Not Present. `Layer(e, s,
-  t)` then maps to the `d` with `(S_d, T_d) = (s, t)`. With no such `d`, it maps to the `d`
-  whose pair is the greatest at or below `(s, t)` in both coordinates. A structure is
-  **unrepresentable**, and refused explicitly with the encoding kept at its current target
-  and the refusal counted, when it has more than 32 decode targets, or when two decode
-  targets share one pair, or when no single greatest pair exists at or below some request.
-  `needs` bit `d` is set unless the indication is Not Present, and `switches` bit `d` is set
-  for `Switch` and at every keyframe (RTP-11). The map is rebuilt only when the structure
-  changes, which happens only at a keyframe.
+`Rewrite` sees both current and pending sources. A source change commits at the
+first decodable frame start. Until then the old source forwards. The decision
+holds for the whole frame. `Wait` with no current layer requests a keyframe.
+`Off` takes effect immediately.
 
-**Video header extensions on egress (C4).** Each leg writes, with its own negotiated IDs
-(RTP-3), three values the publisher's header carried or the subscription set:
+For VP8, a start needs `S = 1` and partition zero, and the first frame byte's
+`P` bit identifies a keyframe. For VP9 use the descriptor (`B = 1`, `P = 0`,
+SID zero or no `L`). H.264 uses IDR or SPS, the slice's `pic_parameter_set_id`
+and the matching SPS and PPS. AV1 uses `N` with the Dependency Descriptor.
+The descriptor or marker identifies frame boundaries. H.264's `after_end`
+uses the newest index, timestamp and marker for that encoding, cleared on
+restart. Before any packet, a unit may start. On another source, use only
+the parameter sets it presents. The first packet forwarded from the new source
+clears the prior source's sets.
 
-- **CVO.** The home unit keeps the publication's current orientation: the last CVO byte any
-  fresh media packet of any encoding carried. Every packet a leg forwards with the marker
-  bit set (the frame's last packet, or a sub-layer leg's frame end above) carries that byte,
-  whether or not its own source packet had it. libwebrtc's receiver
-  (`rtp_video_stream_receiver2.cc`) takes a frame's rotation from its last packet and reads
-  a packet without CVO as 0°, while a sender is only required to send CVO on keyframes and
-  on a change (3GPP TS 26.114 §7.4.5; libwebrtc's sender adds it on every frame end while
-  the rotation is nonzero). Forwarding only the source's byte would render every delta
-  frame after a switch, and after a minimal sender's change, unrotated. Repairs carry the
-  byte their original packet was sent with (RTC-4's per-leg send record).
-- **Playout delay.** `set_playout(who, p, Some(Delay(min, max)))`, both in 10 ms units,
-  sets a static delay on that down-track: every media packet of the leg carries it, so a
-  viewer-class subscriber can buffer more and an interactive one can pin a low delay.
-  `None` stops writing it. `max` above 4095 or `min` above `max` is `Limit(4095)`. The
-  router does not adapt it; LiveKit's jitter-driven controller is a follow-up.
-- **Abs-capture-time.** Passed through unchanged: the leg writes the value the source
-  packet carried, 8 or 16 bytes, and estimates nothing. A cascade keeps lip-sync across
-  hops only when the original capture time survives each one.
+### Encrypted payloads
 
-A leg whose section did not negotiate a kind skips it (RTP-3), and an extension that does
-not fit costs the packet only that extension.
+Routing depends only on the following clear ranges in an encoded transform.
 
-**Marker bit and descriptor on egress.** A forwarded packet carries the marker bit when its
-source packet does, or when it is the last packet of a layer frame whose spatial id is the
-highest of the down-track's current target: VP9's `E = 1` at `SID = s` for target
-`4 · s + t`, AV1's last packet in frame at `S_d`. So a sub-layer leg's decoder sees each
-picture end. The current target is the rewrite's after this packet's decision. Every unit
-computes this from its own copy of the encoding's state, so a leg on a unit other than the
-publication's home gets the same markers. An AV1 down-track writes each packet's
-Dependency Descriptor on the ID the subscriber negotiated, with the source's bytes except
-`frame_number`, which goes through an RTP-11 `Translate` counter per down-track: 16 bits,
-restarted at 1 when the down-track's source changes, so the leg's first frame is 1 and a
-frame keeps its number across its packets. A paced packet keeps its descriptor in its slab
-slot and writes it when the pacer lets it out. A packet whose descriptor cannot be written
-(no ID negotiated, longer than 255 bytes, or a frame number the counter refuses) is sent
-without one rather than dropped. The active-decode-targets bitmask is passed through as
-the source wrote it, not narrowed to the leg's target.
+| Payload | Bytes the router may read |
+| --- | --- |
+| All | RTP header, extensions and padding |
+| VP8 | Payload descriptor and, on the start packet, ten keyframe bytes or one interframe byte |
+| VP9 | Payload descriptor including the scalability structure |
+| H.264 | STAP-A/FU-A headers and sizes, entire SPS and PPS, slice NAL header through `pic_parameter_set_id` (three `ue(v)` with emulation prevention), other NAL headers |
+| AV1 | Aggregation header, element lengths, OBU headers, extensions and sizes |
+| RED and Opus | RFC 2198 block headers. RED bodies and Opus frames are opaque. |
 
-**Presenting packets.** Each packet of the down-track's **current** source and of its
-**pending** source (the source of a target that has not yet taken effect) goes to
-`Rewrite.on_packet` (RTC-5 step 2). A filter that passed only the current layer would never
-show `Rewrite` the pending layer's keyframe. The router fills rtp's `Unit` per packet from
-`media_bits`: `start` and `end` from the descriptor or the marker bit (a VP8 packet with
-`S = 1` and partition index 0 starts a frame; a nonzero partition with `S = 1` does not),
-and `keyframe` from the codec's keyframe test, which reads only the bytes an end-to-end
-encrypted sender leaves clear (W25): VP8's `P` bit in the first frame byte (RFC 7741 §4.3),
-VP9's descriptor alone (`B = 1`, `P = 0`, SID 0 or no `L`; RFC 9628 §4.2, as libwebrtc's
-depacketizer, never the uncompressed header), an H.264 IDR slice or SPS by NAL type, with
-the slice's `pic_parameter_set_id` and the SPS and PPS it names, and AV1's `N` bit with the dependency descriptor. The
-RTP S9 unit adapter fills the 32-bit `needs` and `switches` masks from the map above.
+### Subscriber headers and time
 
-**End-to-end encrypted media.** A publisher using an encoded transform (SFrame, DAVE)
-encrypts every frame byte past a codec's clear range, and the router routes on that range
-alone. The ranges, the bytes libdave's `codec_utils.cpp` and the sframe package both keep
-clear: the RTP header, extensions and padding; VP8's payload descriptor, then 10 frame bytes
-of a keyframe and 1 of an interframe on the packet that starts the frame; VP9's payload
-descriptor with its scalability structure; H.264's STAP-A and FU-A headers and sizes, SPS and
-PPS whole, a slice's NAL header through `pic_parameter_set_id` (three `ue(v)`, read through
-emulation prevention), and any other NAL's header; AV1's aggregation header, element
-lengths, and each OBU's header, extension and size; RFC 2198's block headers. Opus frames
-and RED block bodies are opaque. LiveKit's client turns RED off under E2EE
-(`LocalParticipant.ts`, `disableRed: isE2EEEnabled`); the router does not depend on it.
-`Rewrite` commits a switch only at a decodable frame start. It forwards the rest of that
-frame under the same decision, and it keeps forwarding the old source until then.
-`Rewrite` answers `Wait` while it has no current layer, and the router then asks for a
-keyframe.
+Use the leg's own negotiated IDs. Omit an unnegotiated extension or one that
+does not fit, keeping the packet.
 
-**The timeline at a switch.** At the RTP-11 switch point for source B after source A,
-the down-track keeps its SSRC and sealer, and the first new outbound index is the last
-outbound index plus 1. The new timestamp offset is found by projecting the B packet's
-capture time (from B's SR) into A's RTP clock, subtracting A's current source-to-output
-offset, and clamping the result to at least the last outbound timestamp plus 1. That fixes
-B's offset. Every packet of that frame, including a second packet with the same source
-timestamp, takes the same output timestamp. When either source has no usable SR, the new
-output timestamp is the last outbound timestamp advanced by the elapsed arrival time at the
-negotiated clock rate.
+- The marker is set if the source set it or the packet ends a layer frame at
+  the highest spatial ID of the leg's current target after the switch decision.
+  Use VP9 `E` at the target SID, or AV1 last-packet-in-frame at the target's
+  maximum spatial ID. Local and remote legs use the same rule.
+- The marker packet carries the latest orientation byte on a fresh packet
+  of any encoding of the publication. This preserves rotation on receivers
+  that take it from the last packet, even when the publisher sends orientation
+  only on changes or keyframes. Repairs carry their original orientation.
+- `set_playout` applies the requested fixed min/max delay to every media packet,
+  in 10 ms wire units. `None` removes it. `min > max` or `max > 4095` gives
+  `Limit(4095)`. Pass absolute capture time through with its original 8 or 16 bytes.
+- Preserve the AV1 Dependency Descriptor, including its active-target mask,
+  except for the leg's translated 16-bit `frame_number`. It starts at 1 on
+  source change and is the same on every packet of a frame, including paced
+  packets. Omit the descriptor for a missing ID, length above 255, or refused
+  translation.
 
-**Selection per down-track.** Each down-track keeps `target`, the layer the subscriber asked
-for, `current`, the layer it forwards, and `pending`, a layer awaiting its switch point. The
-**effective target** is the target lowered to what the subscriber's RTP-9 bandwidth estimate can carry. Each turn that the estimate or a target changes, the router recomputes it
-for that subscriber:
+At a switch from A to B, keep the SSRC and sealer and advance the last outbound
+index by one. When both SRs share a sender clock, project B's capture time
+through A's RTP clock, subtract A's source-to-output offset, and clamp to at
+least the previous output timestamp plus one. Use the resulting offset for B,
+including all packets of the switch frame. Only SRs from the same publisher
+qualify. Across publishers or without usable SRs, advance by elapsed arrival
+time at the negotiated clock rate.
 
-1. Explicit `Off` targets stay `Off`.
-2. The budget is the estimate minus the measured rate of every audio down-track, which is
-   never lowered.
-3. Every other video down-track starts at `Off`.
-4. In ascending publication ID, round after round, each down-track is raised one step if
-   the step fits in the remaining budget. A step goes to the next encoding at or below its
-   target that is not dropped (below), lowest first, starting from `Off`; from `Off` with
-   none, to the lowest encoding. It costs that encoding's ingress rate (its planned rate
-   from the publisher's layers allocation where known, else its measured rate) minus the
-   rate of the level it leaves, and never less than 0, so no step pays for another. A
-   down-track with no next step stays where it is. The first step is always taken unless
-   the room declares `pause`; when it does not fit, the
-   remaining budget becomes 0. With `pause`, a first step that does not fit is not taken,
-   and the down-track stays `Off`. A
-   down-track whose later step does not fit stays where it is for the rest of the
-   computation. The others go on.
-5. The computation ends when a full round raises nothing.
+### Per-subscriber allocation
 
-Without `pause` (the default) the budget therefore never pauses a video down-track: one
-the estimate cannot carry forwards its lowest encoding, at its target's own spatial and
-temporal layers, as LiveKit's allocator does with pause disallowed (its default). A leg
-that goes `Off` on a budget sends no media, so only a probe can raise its estimate (2651).
-The result is deterministic and computable by hand.
+Allocate on target or estimate changes and on poll, including after unsubscribe,
+leave or revoke. Explicit `Off` stays off. Audio keeps its target and consumes
+its measured rate first. Video starts off for this calculation. In ascending
+publication ID, raise each leg by one encoding per round, from the lowest up
+to the target. Skip dropped encodings while a live step exists. With none
+available from `Off`, use the lowest. Preserve the target spatial and temporal
+layers at a lower encoding.
 
-**Probing.** When the computation leaves any video down-track of the subscriber below its
-target's reach (`Off` included), the subscriber's **want** is `needed + needed / 4`,
-where `needed` is the rate of every audio down-track plus, for each video down-track with a
-`Layer` target, the rate of its target's **reach**, the highest encoding at or below the
-target that is not dropped (else the lowest); a down-track below its reach is short.
-Otherwise the want is 0. The
-quarter is headroom for the measurement (TWCC's 250 µs arrival quantum). Each poll, a
-subscriber whose want exceeds its estimate asks its session to probe. The session asks
-rtp's `bwe.probe(want, now)` (RTP-9) and hands any cluster to its pacer (RTP-10), and
-starts none when:
+A step costs the increase above the previous encoding's rate, floored at
+zero. Use the publisher's planned rate where known and its measured rate
+otherwise. If a step fits, deduct its cost. A later step that fails ends
+that leg's allocation for this calculation. With `RoomLimits.pause` disabled,
+grant a first step even if it exhausts the budget. With pause enabled, an
+unaffordable first step leaves the leg off. End when a round grants nothing.
+A changed effective target requests a keyframe of the new encoding. The leg
+keeps the old encoding through the RTC-6 switch point.
 
-- it has no **pad track**, a live video down-track whose section negotiated TWCC and either
-  agreed RTX or, without RTX, can take RTP-11's `pad` now;
-- `bwe.probe` answers none (a cluster outstanding, the loss estimate decreasing, or the
-  want at or below the target);
-- the target has not risen since the last cluster started, and that was less than 5 s
-  ago (libwebrtc's `kAlrPeriodicProbingInterval`, so a link that cannot carry more is not
-  probed at every poll), or less than 1 s ago while within 5 s of the session's first
-  cluster, so a first cluster that got no result, with feedback not yet flowing, does
-  not hold the leg on its lowest layer for 5 s. The window and the spacing are those of
-  libwebrtc's repeated initial probing (`initial_probing` 5 s,
-  `kMaxWaitingTimeForProbingResult` 1 s). There it is opt-in, runs only while no
-  allocation is known and repeats at 3 times the estimate; here it always runs, a want
-  is always known, and each retry asks what any cluster asks. libwebrtc's paired start
-  clusters at 3 and 6 times the start rate are not adopted: `bwe` keeps one cluster
-  outstanding, and each round already doubles. A cluster that raised the target lets the
-  next start at once.
+The home unit measures fresh media bytes through payload end, excluding
+repairs, in `RATE_NS` windows aligned to the publication's first packet.
+Convert the count to bits per second. A paused encoding retains its last
+measured rate. Before its first sample it costs zero. On fresh packets, read
+negotiated `video-layers-allocation00`. Ignore a nonempty allocation whose
+stream index differs from the arrival encoding. Always accept an empty
+allocation. An active stream's cumulative top-layer rate becomes its planned
+rate (`stream_kbps`, RTP-3). Stopped streams retain their planned rate.
+Reallocate on a changed planned rate.
 
-Each `Probe(id, pad)` the pacer answers goes out on the first pad track: on an RTX track an
-RFC 4588 padding-only packet (`rtx.write_probe`) at the track's next RTX sequence number and
-its last media timestamp; on a media track, at the number and timestamp RTP-11's `pad`
-answers, with the payload type of its last media packet, counted in the SR as a packet of
-no payload octets ([RFC 3550](https://www.rfc-editor.org/rfc/rfc3550) §6.4.1) and kept out
-of the egress history. Each carries the section's MID and the session's next transport
-number, and the session reports it with `bwe.probe_sent(id, index)`. A media packet the
-pacer lets out while the cluster runs is reported as a member too, as libwebrtc's
-`PacingController` tags it, since it goes at the cluster's rate. A result that raises the
-estimate moves it, and the next poll's allocation takes the next step.
+An encoding enabled in the published mask is dropped when the newest allocation
+marks it inactive, or other encodings sent while it missed `STOP_WINDOWS` closed
+rate windows (one window if never measured). A packet or active allocation ends
+the drop. A router-paused encoding is distinct. Turning it on again clears its
+drop until new evidence. Affected legs take the highest live encoding below,
+otherwise the lowest live encoding above, keeping their spatial and temporal
+targets. If none is live they stay. Reallocate on every affected unit at once
+and request the new encoding's keyframe. Keep stopped encodings at or below the
+requested target wanted so the publisher can resume them. Each cross-unit
+`Media` supplies the dropped set and planned-or-measured rate.
 
-**The publisher's layers allocation.** When the publication negotiated
-`video-layers-allocation00`, its home unit reads the allocation on each fresh media packet
-(RTP-3 `Allocation`). Chromium sends the same allocation on every simulcast stream, each
-with that stream's index; one whose index is not the encoding it arrived on does not follow
-the section's encoding order and is ignored. The empty allocation is always read.
+### Probes and keyframe requests
 
-- **Planned rates.** An active stream's cumulative target at its top layer (RTP-3
-  `stream_kbps`) becomes the encoding's **planned rate**, and allocation (below) costs a
-  step at the planned rate where one is known, else at the measured rate (step 4 of the
-selection below). A stream the
-  publisher stops keeps its last planned rate, so un-pausing it is priced before any packet
-  is measured. A changed planned rate reallocates the publication's down-tracks.
-- **Dropped streams.** An encoding is **dropped** when the publication's published mask
-  has it on and the publisher stopped it on its own: the newest allocation leaves it
-  inactive, or it sent nothing in the last two closed rate windows (one, for an encoding
-  never measured) while the publication sent, as LiveKit's stream tracker marks a layer
-  stopped. Its next packet, or an allocation that makes it active, ends the drop. An
-  encoding the mask turned off is paused by the router, not dropped. Turning an encoding on
-  again clears its drop until its next allocation or rate windows say otherwise.
-- **Moving away.** A down-track whose effective encoding is dropped forwards the highest
-  live encoding below it, else the lowest live one above it, at its own spatial and
-  temporal layers; with none live it stays. When the dropped set changes, the home unit
-  reallocates its local subscribers of the publication and points each affected local
-  down-track again at once, which asks for the new encoding's keyframe, so it switches at
-  the next switch point with no freeze or pause-delay wait. Each `Media` message carries
-  the dropped set and the planned-or-measured rate to the remote units, which do the same
-  with their own down-tracks when the set changes.
-- **Demand stays on the target.** Allocation never gives a dropped encoding while a step to
-  a live one exists, and never prices one, so a stale or unmeasured rate can neither pay
-  for another down-track's step nor leave a leg waiting on a stream that is not coming. A
-  local mask still holds every dropped encoding at or below a down-track's target, so a
-  stopped encoding stays wanted and the publisher can resume it; on its resume the
-  allocation takes the step again at its known rate.
+A target's reach is its highest non-dropped encoding at or below the request,
+otherwise the lowest encoding. If any video leg is below reach, compute `needed`
+as all audio rates plus the reach rate of each video leg with a layer target.
+The probe want adds the probe headroom to `needed`. Otherwise want is zero.
+Poll requests a cluster through RTP-9 if want exceeds the estimate and a pad
+track is available. A pad track is live video with TWCC and either RTX or a
+media stream able to take RTP-11 `pad`. RTP-9 can refuse a cluster when one
+is outstanding, loss is decreasing the estimate, or want is at or below target.
 
-`current` moves to the effective target only at a switch point, by the rules of the map
-above, and only through `Rewrite`. A simulcast change (another encoding) happens at the
-first keyframe of the new encoding. On a change of effective target, the router asks the
-publisher for a keyframe of the new encoding (below) and keeps forwarding the old encoding
-until one arrives. Going to `Off` takes effect at once. A frame is forwarded whole or not at
-all.
+When the target has not risen since the last cluster, enforce `PROBE_RETRY_NS`
+between starts. During `PROBE_INITIAL_NS` from the first cluster use
+`PROBE_INITIAL_RETRY_NS` instead. A rise permits the next cluster immediately.
+A subscriber paused by the budget can recover through probing.
 
-**Keyframe requests.** A down-track that needs a keyframe calls `Keyframes.want(Loss|Switch, now)`
-(RTP-6). The home unit keeps one `Keyframes` per publication encoding. Picture loss, such
-as a subscriber's PLI or rtp's `Losses` answering `Reset`, is `Loss` and always requests
-PLI. A layer switch, a subscriber's FIR for a fresh decoder, or a `Wait` from the rewrite is
-`Switch`, which requests FIR when the publisher negotiated `ccm fir` for the encoding's
-payload type ([RFC 5104](https://www.rfc-editor.org/rfc/rfc5104) §4.3.1), and PLI otherwise.
-A PLI is sent only when the publisher negotiated `nack pli` for that payload type
-([RFC 4585](https://www.rfc-editor.org/rfc/rfc4585) §§4.2, 6.3.1). If the selected feedback
-was not negotiated, the down-track waits for the next independent frame and counts the wait.
-The throttle interval is `max(100 ms, rtt)`, where `rtt` is the publisher session's round-trip
-estimate. When the estimate moves by more than a quarter, the router updates the interval **in place** on the
-same `Keyframes`, keeping its outstanding request. It never makes a new one. Every FIR
-sent, a repeat too, takes the next command sequence number (RTP-6): Chromium answers a
-number once, so a repeat at the old number after a lost keyframe would hold a layer switch
-forever (N1, 2779). `Keyframes` coalesces, so N subscribers asking
-at once cost one request. The router calls `keyframe_seen` at each keyframe it reads.
+Send padding on the first pad track. With RTX, use RFC 4588 padding-only RTP,
+the next RTX sequence and the last media timestamp. Without RTX, use the sequence
+and timestamp from RTP-11 `pad` and the most recent media PT. Count the media
+padding packet in its SR with zero payload octets and omit it from history.
+Each carries the section MID and a fresh session transport number. Register
+`Probe(id, pad)` with `bwe.probe_sent(id, index)`. Media released at the cluster
+rate also counts toward the cluster. A higher estimate feeds the next allocation.
 
-**Publisher pause (dynacast).** For each publication, each unit computes its **local
-wanted mask**: bit `e` is set when one of its down-tracks of the publication has an
-effective target, a current layer or a pending layer on encoding `e`, or a target at or
-above a dropped encoding `e` (below), so the publisher can resume it. An old encoding still
-held during a pending switch keeps its bit, and an explicit `Off` sets none. A unit sends its
-local mask to the publication's home unit whenever the mask changes (`Wanted(P, unit,
-mask)`). The home unit keeps the latest mask from every unit, and the **wanted mask** is
-their union. A bit that turns on is published at once. A bit that turns off is published
-only after it has stayed off for `pause_delay_ms` (default 5,000). A target that comes back
-inside the delay costs no restart. Each published change is `Event.Layers(publication,
-mask)`, which the control unit's adapter sends to the publisher (RTC-8), so its encoder stops
-the unwanted encodings. Packets of an encoding outside the mask are never forwarded, whether
-or not the publisher has stopped it yet.
+Coalesce requests at the home per publication encoding (RTP-6). Subscriber PLI
+or a loss reset selects `Loss`, requesting PLI. A switch, FIR or `Wait` selects
+`Switch`, requesting FIR if `ccm fir` is agreed for that PT and PLI otherwise.
+Send PLI only for agreed `nack pli`. Without the chosen feedback, count the wait
+and await an independent frame. Throttle for `max(MIN_INTERVAL_NS, publisher RTT)`.
+An RTT change above the update threshold changes the interval while preserving
+the outstanding request. Each FIR, including a repeat, takes the next command
+sequence number. A keyframe received satisfies the outstanding request.
 
-**Active speakers.** For each audio publication that negotiated the RFC 6464 extension, the
-home unit keeps a score in integer arithmetic. This is LiveKit's algorithm
-(`pkg/sfu/audio/audiolevel.go`) expressed in integer arithmetic.
-It reads only the seven level bits. The `V` bit is ignored when the publisher's leg
-negotiated `vad=off`, and the score never reads it in any case.
+### Dynacast
 
-- `amp(l) = round(65536 · 10^(-l / 20))` for levels `l` 0 to 127, a fixed table of 128 Q16 values;
-- each packet whose extended RTP timestamp is above the highest seen adds its duration `d`
-  (the timestamp step, at the clock rate) to `observed`. When its level `l ≤ 35` (-35 dBov),
-  it adds `d` to `active` and lowers `loudest` to `l`. A reordered packet, whose timestamp is
-  not above the highest, adds no duration and changes nothing;
-- when `observed ≥ 400` ms, the window closes. If `active ≥ 160` ms (40 %), then
-  `lin = floor(amp(loudest) · active / 400)` and
-  `score = score + floor_div((lin − score) · 2, 3)`, which is the smoothing of two intervals.
-  All of this is signed 64-bit arithmetic, and `floor_div` rounds toward negative infinity,
-  so a falling score drops by at least one each window until it reaches `lin`. Otherwise
-  `score = 0`, as LiveKit's `observeLocked` does. Then `observed`, `active` and `loudest`
-  reset (`loudest` to 127). LiveKit computes
-  `10^(-(loudest - 20·log10(active / interval)) / 20)` with `interval` 400 ms, which equals
-  `amp(loudest) · active / interval`;
-- a publication with no packet for 800 ms has score 0;
-- a publication is **speaking** when `score ≥ amp(35)`;
-- beside the score, the home unit keeps a **murmur** by the same steps over every audible
-  level, `l ≤ 102` (the faintest level whose `amp` is not 0), in place of `l ≤ 35`: its
-  own counted duration and loudest level, the same 160 ms floor and the same smoothing.
-  It reads no `V` bit either, and an 800 ms expiry sets it to 0 with the score. A measured
-  level of 127 contributes no audible duration. A packet with audio payload and no level
-  contributes at level 80, below the speaking threshold. The murmur ranks only the
-  audio gate's free slots (below); speakers, `Event.Speakers` and `V` read the score
-  alone.
+Every encoding starts published. The wanted mask is the union over units of
+encodings used by a leg's effective, current or pending layer and dropped
+encodings at or below its requested target. A pending switch holds its old source
+wanted. Explicit `Off` contributes nothing. A held audio leg keeps its mask bit.
+A change in local demand replaces that unit's mask at the publisher's home.
+Publish demand increases immediately. A decrease must persist for `pause_delay_ms`,
+starting with the first empty-demand observation on `Wanted`, packet or poll.
+Publish each change through `Event.Layers` to the publisher (RTC-8). Forward
+no packet outside the published mask even if the publisher continues sending.
 
-The speakers are the speaking publications ranked by these integer scores, then by lower
-participant ID. Q16 quantization can tie two scores that LiveKit's floats would order, and
-the tie-break then decides. That is the specified rank. Each 400 ms in which the top 8
-changed, the control unit emits `Event.Speakers(room, top, count)`.
+### Active speakers and audio forwarding
 
-**Audio forwarding.** With `audio_forward = n > 0`, each subscriber has `n` slots. The
-highest-ranked speakers, excluding the subscriber itself, take them first. When fewer than
-`n` speak, the slots left free go to the subscriber's other audio publications that are not
-speaking and have a murmur above 0, by murmur, then lower participant ID, then lower
-publication ID, as Jitsi's loudest-N routing ranks every endpoint by its smoothed energy
-with no speaking threshold. So a quiet talker under −35 dBov is heard while a slot is free,
-and a muted one never is. No subscriber hears more than `n`. Other audio down-tracks are
-held at `Off` until they take a slot again. Opus needs no keyframe, so the gate
-switches at the next packet. The RFC 6464 extension is forwarded with the subscriber's ID and
-the seven level bits unchanged ([RFC 6464](https://www.rfc-editor.org/rfc/rfc6464) §3).
-The `V` bit follows each leg's negotiated `vad` (RTC-2 step 4). On a subscriber leg with
-`vad=off`, `V` is written 0 and means nothing. On a leg with `vad` on, `V` is the
-publisher's `V` when the publisher's leg also negotiated it on, and otherwise whether the
-publication is speaking by the score above. A remote unit takes that state from the
-`Media` message that carried the packet (RTC-5), so it never needs the home unit's score. So a bit that had no meaning on the way in is
-never given one on the way out. A leg on which the extension was not negotiated, or not in
-a direction toward the subscriber, carries no extension. With `n = 0`, all audio is
-forwarded. A voice room of N speakers then costs `N · n` audio packets per frame interval
-instead of `N · (N − 1)`.
+For each audio publication score the seven RFC 6464 level bits independently of
+`V`. Compute `amp(l) = round(65536 · 10^(-l / 20))`. Durations use RTP ticks at
+the publication clock rate. The first packet, and the first after silence expiry,
+contribute no duration. A strictly newer timestamp contributes its step to
+`observed`. Reordered packets change nothing. Missing level with audio payload
+uses the fallback level, and an empty packet without a level uses 127 (silence).
+
+When `level ≤ ACTIVE_LEVEL`, add the duration to `active` and keep its loudest
+level. At `observed ≥ WINDOW_MS`, compute the following with signed integer
+arithmetic and all durations in the same units.
+
+- If `active ≥ ACTIVE_MS`, `lin = floor(amp(loudest) · active / window)`.
+  Add `floor((lin − score) · smoothing weight)` to the score. Floor rounds
+  toward negative infinity.
+- Otherwise set the score to zero. Start a fresh window with zero durations
+  and loudest level 127. After `SILENT_NS` without a packet, reset the whole
+  window and both scores.
+- A publication is speaking when `score ≥ amp(ACTIVE_LEVEL)`. Compute its
+  murmur by the same rules using `AUDIBLE_LEVEL`, the faintest nonzero Q16
+  amplitude. Only audio gate vacancies use the murmur.
+
+Rank speaking publications by descending score, then ascending participant ID and
+publication ID. `Event.Speakers(room, top, count)` reports a changed top list on a
+`TICK_NS` router-clock boundary following a score change. `top` holds up to its
+declared width of entries. Each names the publication's participant. `count`
+gives the populated length.
+
+With `audio_forward = n > 0`, fill each subscriber's slots from its highest ranked
+speakers, excluding itself. Fill vacancies from nonspeaking subscribed publications
+with positive murmur, by descending murmur then ascending participant and publication
+IDs. Hold the rest off. The Opus gate switches on the next packet without a keyframe.
+Zero slots configured means unrestricted forwarding.
+
+A negotiated outgoing audio-level extension keeps the seven level bits under the
+subscriber's ID. With subscriber `vad=off`, write `V = 0`. With `vad` on, preserve
+the publisher's `V` if its `vad` is on, otherwise use the publication's speaking
+state for this packet. Remote units use the same state. An unnegotiated kind or
+direction toward the subscriber carries no level. `Wanted`, `Layers` and `Score`
+identify the publisher generation. Stale or fenced owners drop and count `stale`.
+Score messages carry murmur so remote units apply the same gate. The state ends
+with its publication or down-track.
 
 ## RTC-7: Revocation fence
 
-`revoke(r, room, participant, epoch)` stops every forwarding that involves `participant` at
-`epoch` or any lower epoch, on every unit, in both directions, before it returns.
+`revoke(r, room, id, epoch)` stops both directions of forwarding involving this
+identity at `epoch` or below, on every unit, before returning. Every admitted
+ID has fence capacity (RTC-5). The room retains its highest revoked epoch per ID
+through `close_room`. Repeated or older revokes cannot lower the fence. A rejoin
+at or below it returns `Fenced`. A higher epoch starts with fresh ICE credentials,
+DTLS association and SRTP schedule.
 
-**Fence state.** Each unit keeps, per room, `fenced[participant]`: the highest revoked participant epoch,
-initially absent. The table has `RoomLimits.ids` entries, fixed at `open_room`. An entry is
-reserved when `join` first admits an id (RTC-5 Bounds), so an admitted identity can always
-be revoked. A unit that applies a revoke sets the entry to `max(fenced[participant],
-epoch)`, so a repeated or older revoke changes nothing. An entry keeps its high-water mark
-until `close_room`. Nothing evicts it, because an evicted entry would let a stale epoch
-rejoin. A caller that churns through ids reuses them with rising epochs, as RTC-8 does, or
-gets `Limit(ids)` for an id beyond the table.
+### Applying and acknowledging the fence
 
-**What a unit does when it applies a revoke.** A unit applies a revoke at its next fence
-point: the start of its turn, or right after `udp_recv` returns (RTC-5, A turn). The control
-unit's message rings the unit's doorbell, so a waiting unit wakes for it. In control order,
-the unit does each of these before it routes any datagram or media message:
+A unit applies the fence before routing at turn start and after the UDP receive
+wait. The control unit wakes all units, including any with a subscription change
+in flight. Each unit must establish the following together before acknowledgement.
 
-1. **Ingress.** The participant's PeerSessions with epoch at or below the fence are closed
-   (RTC-3) without the `close_notify` alert. Their 5-tuple rows go, so their datagrams reach no
-   session. Their ICE credentials stop matching, so a Binding request under them gets no
-   answer, and their DTLS and SRTP state is erased, so nothing they hold can be unprotected.
-2. **Every queue, by tag.** Every entry whose `Tag` (RTC-3) has a fenced `src` or a fenced
-   `dst` is removed: in `out`, in the uncommitted suffix of a partial `udp_send`, in every
-   pacer (`Pacer.remove(stream)` for each removed down-track; for a down-track that stays, each entry its pacer hands out is checked against the fences before it is sealed, and a fenced one is dropped), and among the `RepairAsk` and `RepairReply` messages it holds. This covers
-   media, RTX repair (late-packet RTX and NACK answers), and RTCP addressed to a fenced
-   session.
-3. **Routing state.** Every down-track of their publications, and every down-track they
-   subscribe to, is removed. `Rewrite.close` is called on each, so every later `on_packet`
-   answers `Drop`. `History.clear` is called on their publications' ingress histories and on
-   the egress histories of every removed down-track (RTP-12).
-4. **In flight between units.** A `Media`, `RepairAsk` or `RepairReply` message whose `src`
-   or `dst` is fenced at its epoch is dropped when it is taken. The fence is set first, so a
-   message posted before the revoke and taken after it is dropped.
-5. **Writers.** Media units write only UDP (RTC-8 Strict firewalls). `udp_send` commits whole
-   datagrams (NET-16), and the suffix it did not commit was purged in step 2, so no writer
-   holds a partly sent packet.
+- Close matching sessions without `close_notify`. Invalidate their 5-tuples, ICE
+  credentials and DTLS/SRTP state. Their Binding requests receive no reply and
+  their datagrams cannot reach routing.
+- Cancel media, late and NACK RTX, and addressed RTCP whose source or destination
+  generation is fenced. This includes the outbox, any uncommitted send suffix,
+  paced packets and held repair requests and replies. A surviving down-track's
+  paced entry is subject to the same check before sealing.
+- Remove every affected publication's down-tracks and every subscription held
+  by the participant. Close their rewrites (later packets drop) and clear ingress
+  and egress repair histories under RTP-12.
+- Drop fenced inter-unit `Media`, `RepairAsk` and `RepairReply`, including work
+  posted before the revoke and taken after it. A writer has either handed a
+  complete UDP datagram to the kernel or cancelled the uncommitted work.
 
-**The acknowledgement.** The control unit applies the revoke, sends it to every other unit
-(not only those it thinks are involved, since a subscription change can be in flight), rings
-their doorbells, and returns `Ok(())` when every unit has acknowledged it. A unit
-acknowledges only after steps 1 to 5 hold together. Every older admission of the
-participant has stopped routing, and every writer has either finished handing its bytes to
-the kernel before the fence point or had its uncommitted work cancelled. No `udp_send`
-is in progress on a unit at its fence point, because the unit runs them on
-its own task between fence points. So once `revoke` returns:
+`Ok(())` requires every unit's acknowledgement. Before every later send or retry,
+both endpoints remain subject to the fence. Bytes handed to the kernel before
+the fence may still arrive. After return `Event.Fenced` becomes the room's
+`Fenced(peer, epoch)` acknowledgement (RTC-8). Completion depends on each unit
+making progress through its current turn. A lost wake is bounded by the receive
+poll deadline. No unit waits for another within its turn.
 
-- no unit will pass to `udp_send` a datagram that carries media or
-  repair of the participant at a fenced epoch, or that is addressed to one of its fenced
-  sessions. Before every send and every retry of an uncommitted suffix, the unit rechecks
-  both endpoints' tags against the fences;
-- no datagram from the participant's fenced sessions will reach any routing step.
+### Suspension and ordinary leave
 
-Bytes already handed to the kernel before the fence point have left the program and may
-still arrive. The fence is at the send, because the kernel cannot recall a datagram. The
-router emits `Event.Fenced(participant)` after the return. RTC-8's adapter turns it into the
-room message `Signal.Fenced(peer, epoch)`, and that is what the controlling application
-observes.
+`suspend(room, cause)` stops media and repair room-wide at the same fence points
+and waits for all units. Cancel queued entries with a source. Source-less STUN,
+DTLS and RTCP continue, including consent and receiver reports. The room tracks
+`Signaling`, `Lease` and `Term` independently ([cascade CAS-5 and CAS-7](sfu_cascade.md)).
+`resume(room, cause)` clears only that cause. Routing resumes only after all causes
+clear. `join`, `subscribe` and `set_target` return `Suspended` while held.
 
-**Rejoin.** `join` with `epoch ≤ fenced[participant]` is `Fenced`. A rejoin needs a higher
-epoch, and it makes a new PeerSession with fresh ICE credentials, a new DTLS association and a
-new SRTP schedule.
-
-**Suspend.** `suspend(r, room, cause)` uses the same machinery for a whole room without revoking
-anyone. `router.Change.Suspend` carries the cause to each unit. A room keeps a set of suspension causes: `Signaling` (RTC-8's signaling loss),
-`Lease` (a cascade edge whose lease ran out, [SFU cascade](sfu_cascade.md) CAS-5) and `Term`
-(a cascade home change, CAS-7). The room is suspended while the set is not empty. Every unit, at its fence point, stops routing media and repair for every session of
-the room, and removes every queued entry whose tag names the room and has a `src`, in step 2's
-queues and messages. Entries with no `src` (STUN, DTLS, RTCP) stay. Ingress stays up, so ICE consent and DTLS keep running and RTCP receiver reports
-continue. The control unit returns when every unit has acknowledged it, under the same rule
-as a revoke. `resume(r, room, cause)` removes only
-`cause` from the set, the same way, and the room routes again only when the set is empty. So
-RTC-8's signaling recovery cannot lift a lease or term suspension, and a lease renewal cannot
-lift a suspension that waits for a proven roster. A `join`, `subscribe` or `set_target` on a
-suspended room is `Suspended`. RTC-8 suspends and resumes with cause `Signaling`.
-
-**Liveness.** Completion waits for every unit's next fence point and acknowledgment.
-A lost doorbell is recovered by the configured receive poll deadline. A unit
-reaches its next fence point after its current media-unit turn makes progress.
-Units do not wait for each other inside a turn.
-
-**Leave is not revoke.** `leave` closes the participant's sessions with `close_notify`,
-removes its publications and drains nothing that is already queued. It is for ordinary
-departures. Revocation is for authority withdrawn.
+Ordinary `leave` closes with `close_notify` and removes publications. It does
+not drain already queued work. Withdrawal of authority requires `revoke`.
 
 ## RTC-8: Signaling through runner.room
 
-The router takes signaling as calls and emits it as `Event`s. The `signal` module adapts
-both to the generic `runner.room` (core/programs/runner/runner-room.hirsel): typed `State S`
-per peer plus addressed `Message M`. The room's types are the application's, so the adapter is
-generic over them:
+The sans-IO adapter translates between router calls and events and the application's
+typed `runner.room` messages. The service itself holds one `Join` membership per room.
 
 ```hirsel signatures webrtc_sfu/signal
 pub type Request: key + codec + send = ForJoin | ForOffer(u64) | ForAnswer(u64) | ForSubscribe(u64) | ForTarget(u64) | ForUnsubscribe(u64) | ForPublish(u8) | OtherSignal
@@ -1308,191 +871,159 @@ pub type RoomIn[M]: send = Part(Incarnation, u64, bool, bool) | PartEnd | Joined
 pub type RoomOut[M]: send = ToPeer(u32, M) | ToRoom(M)
 ```
 
-The service itself is one room peer, admitted by the application's room admission like any
-other caller (`Grant` `Join`). The application wraps `Signal` in its own `M`
-(`Embed.wrap`, `Embed.unwrap`), so the room carries one message type. `RoomIn.Joined` carries
-the relay-stamped authenticated `store.Caller` from `Part.joined`. When a peer joins, the
-adapter calls `Embed.admit` once with `PeerJoin(peer, caller, roster)` (the peer number,
-its unforgeable `Caller` identity, and the room's current admitted roster with each member's
-`Caller` and `PeerRights`) and stores the returned `PeerRights` capability on the seat for
-the life of that admission `(incarnation, peer)` (surviving same-incarnation signaling loss;
-revocation withdraws the room grant so the seat ends and rejoins afresh). Offer admission and
-publication both read `seat.rights.publish` without re-calling `Embed.admit`: a peer with
-`publish: false` that sends an offer containing any non-rejected `sendonly` or `sendrecv`
-audio or video section is refused immediately with `Refused(12, ForOffer(version))` (`REFUSED_PUBLISH_DENIED`),
-keeping `stage = Waiting` and reserving zero ledger bytes, so a client sees a typed refusal
-rather than a silently dropped track and may offer receive-only sections on the same seat.
+### Membership and authority
 
-`Incarnation`, `RoomIn` and `RoomOut` are built in `room_client`
-(core/programs/runner/room_client.hirsel, F1), with `Incarnation` a `key` so the adapter can
-compare a snapshot's incarnation with the pre-gap one. `room_client.next` appends the
-`RoomIn` of each frame the service's session reads, and `room_client.send` sends one
-`RoomOut`. The rest of the block is S7's.
+`Embed.wrap` and `unwrap` carry `Signal` within the application's message type.
+`Embed.admit` receives the relay-stamped peer number, authenticated `store.Caller` and
+the admitted roster with its callers and rights. It runs once per admission
+`(incarnation, peer)`. Both offer and publication admission use the returned
+`PeerRights`. Same-incarnation recovery preserves those rights for a continuing
+seat. With `publish = false`, any non-rejected sending audio or video section
+receives `Refused(12, ForOffer(version))` before a build or ledger reservation.
+The seat stays waiting and can offer receive-only sections.
 
-**The roster the adapter reads.** Each room Part the relay sends begins with a head,
-`Part(incarnation, revision, complete, snapshot)`, followed by that Part's `Joined`, then
-`Message`, then `Left` entries, the order the relay writes them. `complete` is the relay's
-existing flag on a membership's first Part. The room client appends `Lost` before a Part's
-head when that Part reports a gap (messages the relay dropped for this member), and appends
-`Lost` when its session or membership ends.
-`PartEnd` follows a Part's last entry. The fields are:
+The [Runner room protocol](../../core/programs/runner/RUNNER-SPEC.md) owns admission
+identity, roster revision and relay permissions. A roster incarnation is a fresh
+16-byte identity for the room lifetime, including after an empty interval. Peer
+numbers are unique within it. Revision starts at one and counts admissions and
+removals. `room_client.next` delivers a `Part(incarnation, revision, complete,
+snapshot)` head, then `Joined`, `Message`, `Left` entries, then `PartEnd`. A gap
+produces `Lost` before the head. Session or membership end also produces `Lost`.
+`complete` starts a full roster image. `snapshot` means all members at the revision
+have been delivered when the Part ends. `room_client.send` accepts one `RoomOut`.
 
-- the **incarnation** names one life of the room's roster. It is 16 random bytes, drawn by
-  the relay each time it creates the roster, and again before the first admission after
-  the roster has emptied. So it never repeats across rooms, empty periods or relay
-  restarts;
-- within one incarnation, peer numbers are never reused. The relay resets its peer counter
-  only when it draws a new incarnation. So `(incarnation, peer)` is the **admission
-  identity**: it names exactly one admission;
-- the **revision** is the roster's membership revision. It starts at 1 for each
-  incarnation and rises by one at every admission and every removal;
-- `snapshot` is set on the Part after which the peer's view of the roster is complete at
-  `revision`: every member at that revision has been told, and no change is pending.
+Each new admission gets the lowest free local ID below `RoomLimits.ids` and the
+next increasing room epoch. A reused ID is above its fence. Signals identify peers
+by their stamped room numbers. A sender cannot select another seat. The adapter
+unicasts offer, answer, candidate, glare and layers. Only the receiving peer learns
+its ICE password. `Published`, `Unpublished`, `Speakers` and `Fenced` are room
+messages. Watch and Join members may unicast. Only Join members may send to the room.
 
-- **Identity.** A participant is the room peer that sent the message, whose peer number the
-  relay stamps and a peer cannot forge. The adapter maps each admission identity
-  `(incarnation, peer)` to a router participant `(room, id, epoch)`. `id` is a dense local id
-  below `RoomLimits.ids`: the adapter gives each new admission the lowest id that has no live
-  admission, so ids are reused and never run out while the room has at most `participants`
-  members. `epoch` is the next value of one counter per room that only rises, so a reused id
-  always comes back above its fence. `Fenced`, `Published` and `Speakers` signals name the
-  peer number, never the local id.
-- **Unicast.** An offer, answer, candidate, glare or layer mask goes peer to peer
-  (`ToPeer`). Only the peer the answer was sent to learns its ICE password, which is what
-  binds the media path to that peer (RTC-3). `Published`, `Unpublished` and `Speakers` go to
-  the room (`ToRoom`). `runner.room` permits peer-to-peer sends for `Watch` and `Join` members,
-  and room sends for `Join` members (`room_permits`,
-  core/programs/runner/runner-room-grants.hirsel).
-- **Revocation from the roster.** `Left(peer)` calls `revoke(room, id, epoch)` for that
-  admission, and then sends `Fenced(peer, epoch)` to the room. The application's own kick
-  withdraws the peer's room grant, and the room's roster then removes it. So a kick is
-  acknowledged to the application's watchers by the `Fenced` message, sent only after RTC-7's
-  fence holds.
-- **Signaling loss suspends at once.** On `Lost` (the service's room session ended or
-  reported a gap), the adapter calls `suspend(room, Signaling)` (RTC-7) before it takes any other
-  input. Every unit stops routing the room's media and repair, and cancels what it has queued
-  for the room. The call returns when every unit has acknowledged it. The service cannot see
-  a kick while it cannot see the roster. Ingress stays up, so ICE consent and DTLS survive a
-  short gap.
-- **Resuming from a proven roster.** After `Lost`, the adapter builds a scratch roster. A Part
-  with `complete` set starts a new roster image: the scratch roster is emptied there, because
-  that image carries no `Left` for a peer that went during the gap, so absence from it is the
-  only sign. With no `complete` Part the service's membership continued and the relay's diffs
-  are exact, so the scratch roster starts as the pre-gap roster. A Part with `complete` set,
-  or with an incarnation other than the adapter's, that arrives with no `Lost` before it is
-  treated as `Lost` first. A `Message` taken while the room is suspended is answered
-  `Refused` to its stamped sender and applied to nothing. The adapter resumes only at the
-  `PartEnd` of a Part whose head has `snapshot` set, after every entry of that Part is
-  applied. It then compares the snapshot with what it knew before the gap:
-  - a snapshot whose incarnation equals the pre-gap incarnation and whose revision is below
-    the last revision the adapter applied is **stale**. It is discarded, and the room stays
-    suspended until a current snapshot arrives;
-  - if the incarnation equals the pre-gap incarnation, each pre-gap admission whose
-    `(incarnation, peer)` is in the snapshot continues with its id and epoch. Each one absent
-    from it is revoked and `Fenced` is sent;
-  - if the incarnation differs, the relay restarted or the room emptied during the gap, and
-    no pre-gap admission's continuity can be proved. Every pre-gap admission is revoked, and
-    each present peer must join afresh with a new offer. The same holds when an entry
-    arrives with no `Part` head since `Lost`, so the adapter fails closed against a relay that predates R1;
-  - new peers in the snapshot are admitted as new identities. Then `resume(room, Signaling)` is called.
+### Joining, subscribing and replying
 
-  Revoking every pre-gap session on any loss would also be sound. It is not the end state:
-  the relay change costs one 16-byte incarnation, one revision counter and one flag per Part,
-  the Hirsel room client (F1) and the SDK (F2) already read the head, so no consumer migrates, while a blanket revoke would force every
-  participant in the room through a new ICE and DTLS handshake on every reconnect of the
-  service's room session. The proof keeps an unchanged member's media flowing across a gap
-  and still fails closed whenever continuity is not proved.
-- **Refusals.** A `Signal` the router refuses is answered `Refused(code, request)` to the sender.
-  Subscription, retarget and unsubscribe refusals identify the operation and publication ID.
-  Offer and answer refusals carry the version, admission refusals carry `ForJoin`, and
-  automatic publication failures carry the offered section. `OtherSignal` covers messages
-  without a request identifier. A malformed `M` never reaches the adapter, because the
-  room's codec check refuses it first.
-- **Departures.** A publication lives as long as its owner's admission. When an admission
-  ends (its `Left`, its absence from the snapshot that ends a loss, or a refused re-offer
-  or session `Shut` that sends the seat to rejoin), the adapter drops each of
-  its publications. It sends `Unpublished(id)` to the room once per publication, and frees
-  the section each subscriber held for it. The revoke ends the subscribers' down-tracks on
-  every unit, and it runs before any later `Subscribe` in the control order, so a freed
-  section is never shared by two tracks. `PeerLimits.down_tracks` bounds a session's live
-  down-tracks, not the tracks it has ever held: an ended track's slot is taken by the next
-  one, and a re-offer names no SSRC for a section whose track ended. Ending a track ends
-  its media, RTX and FlexFEC SRTP send streams (`end_send`, SRTP-3) and its sender
-  reports, so the session's SRTP bound of three streams per down-track plus two counts
-  live tracks too. Law W33. An `Unsubscribe` of a
-  publication the peer does not hold, because it was never subscribed or its owner left,
-  is already done and changes nothing; it is not refused, since a client that hears
-  `Unpublished` and unsubscribes is racing nothing. mediasoup closes each consumer when its
-  producer closes (`producerclose`), and LiveKit removes every subscriber's down-track when
-  a published track closes (`MediaTrackReceiver.Close`); both free the subscriber's
-  transceiver for reuse.
-- **Joining peers learn the room's publications.** At admission, after `Servers`, the
-  adapter sends the new peer alone one `Published(peer, id, kind, encodings)` for each live
-  publication (`ToPeer`), as LiveKit's join response lists the other participants and their
-  tracks. A publication made later reaches it in the room's `Published`. A client keys
-  publications by id, so an id it hears twice is one publication.
-- **Offer size.** An offer travels in one room message, and the adapter refuses
-  offers longer than `signal.OFFER_MAX` (32,000 bytes, RTC-1's `TooLarge` bound). It
-  answers such an offer `Refused(11, ForOffer(version))` before any build. `MESSAGE_MAX` (32,768) is not raised
-  for SDP. Clients can bound offers by choosing codecs and limiting receive sections.
+At admission, send TURN `Servers` credentials to that peer alone before any offer,
+then unicast a `Published(peer, id, kind, encodings)` for every live publication.
+Subsequent publications are announced to the room. Publication ID identifies a
+single track even across repeated announcements.
 
-See the [Runner room protocol](../../core/programs/runner/RUNNER-SPEC.md) and the [roster identity law](../../core/programs/runner/runner_owner_laws.hirsel).
+Each offer fits in one room message. RTC-1's text limit is also `signal.OFFER_MAX`.
+Refuse an oversized offer with `Refused(11, ForOffer(version))` before any build.
+The seat retains its initial version and SHA-256 digest. An identical retry during
+build or admission shares the in-flight build. Once live, it receives the original
+answer bytes. Retain at most `OFFER_MAX` answer bytes for this admission. A different
+version or SDP on an occupied seat receives `Exists` under the incoming version.
 
-**Strict firewalls.** Media units listen on UDP only. A browser that cannot reach them over
-UDP uses TURN over TCP or TLS on 443 with a UDP relay ([turn.md](turn.md) TURN-2). The relay is
-a sibling place on the same host, so a relayed browser reaches a unit as an ordinary UDP
-source, authenticated by ICE and DTLS like any other (TURN-8). Signaling mints the TURN
-username and password beside the ICE credentials (TURN-5), at admission and before any
-offer, since a relay-only browser gathers no candidate without them. The adapter sends them
-to the admitted peer alone as `Servers(username, password)` (`ToPeer`); the TURN URLs are the
-deployment's and fixed (TURN-11). The ICE ufrag and password minted with them go into the
-answer. A revoke also reaches the relay (TURN-9), outside RTC-7's acknowledgement: the fence
-already drops the epoch's packets on every path. The wiring (one `RelayPlan` for both places,
-the subject derived from the admission identity, the forwarded `RelayRevoke`) is
-[TURN-7](turn.md#turn-7-the-relay-server). Passive ICE-TCP is outside this profile.
+`Subscribe` selects the first free send section of the publication's kind.
+No available section gives `Limit`. A pending or active subscription to the same
+publication gives `Exists`. Only router success yields the subscriber's unicast
+`Subscribed(publication_id, section, mid, generation)`. `section` is the zero-based
+SDP index, `mid` its negotiated bytes and `generation` the subscriber admission
+epoch. An unsubscribe for a publication the peer does not hold changes nothing
+and receives no answer. ICE-Lite accepts `Candidate` and `EndOfCandidates` without
+changing state.
+
+For a refusal send `Refused(code, request)` to the stamped sender. `ForSubscribe`,
+`ForTarget` and `ForUnsubscribe` carry the publication ID. `ForOffer` and `ForAnswer`
+carry the version, `ForPublish` the offered section, and `ForJoin` identifies an
+admission. Use `OtherSignal` for messages without a request identifier. Malformed
+application messages fail the room codec check before the adapter.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Client sent a server-only signal |
+| 1 through 10 | `RouterError` in declaration order: `NoRoom`, `NoParticipant`, `NoPublication`, `Fenced`, `Suspended`, `Exists`, `Limit`, `Unrepresentable`, `Peer`, `Capacity` |
+| 11 | Offer exceeds `OFFER_MAX` |
+| 12 | Join-time rights deny publication |
+
+### Renegotiation and departure
+
+Collisions from one receive produce one re-offer with all affected sender SSRCs,
+their negotiated pairings and the next origin version as the `Offer` version.
+The home unit sends it through the control unit to the affected peer alone.
+The peer's answer returns to the home unit. Drop either carry for a fenced
+participant. An answer requires a matching outstanding version and SDP accepted
+by RTC-2. `Refused(code, ForOffer(version))` refuses the matching server offer.
+
+On refused re-offer the home leaves the session unchanged and raises `Shut`.
+The adapter revokes the admission and sends `Fenced` only after the fence.
+Until then the session runs under the old agreement. The seat waits at the
+next epoch for a fresh offer. A server offer during signaling loss is refused.
+A full media inbox drops an offer or answer carry, leaving the offer outstanding.
+
+`Left` or absence from a proven roster revokes that admission. The application
+kicks by withdrawing the room grant. A seat without a session fences immediately.
+A seat being built admits and revokes when the build reports. Otherwise send
+`Fenced(peer, epoch)` to the room when RTC-7 completes, or immediately if there
+was nothing to fence.
+
+The publisher's departure, including rejoin after `Shut`, ends all its publications.
+Emit `Unpublished(id)` once per publication. Free subscriber sections only with the
+ordered revoke ahead of later subscriptions. `PeerLimits.down_tracks` bounds live
+tracks. End the media, RTX and FlexFEC send streams and SRs on release. The session
+SRTP stream bound is three per live down-track plus two. A later track may reuse
+the section and slot. RTC-4 defines what the next offer signals.
+
+`step` unicasts `Layers(publication, mask)` to the owner and sends
+`Speakers(peers, count)` to the room, translating router IDs to seat peer numbers.
+
+### Roster loss and recovery
+
+On `Lost`, put `Suspend(Signaling)` ahead of waiting changes, discard any pending
+resume and establish the RTC-7 suspension before processing further input. Until
+resume, answer every message `Refused(Suspended, request)`. Other rooms continue.
+
+Start from the pre-gap roster for exact membership diffs. A `complete` Part starts
+an empty scratch roster, so absence is meaningful. Treat a `complete` Part or a
+changed incarnation without a preceding `Lost` as loss first. Only the `PartEnd`
+of a `snapshot` Part can establish continuity after all its entries are applied.
+
+| Snapshot | Effect before `resume(Signaling)` |
+| --- | --- |
+| Same incarnation, revision behind the last applied revision | Discard the stale snapshot and remain suspended. |
+| Same incarnation, current revision or later | Retain ID, epoch and rights for present pre-gap admissions. Revoke absent admissions and send `Fenced`. |
+| Different incarnation, or entry without a Part head after loss | Continuity is unproved. Revoke every pre-gap admission. Each present peer needs a fresh admission and offer. |
+
+Admit newly present identities. Complete all queued revokes on every unit before
+resuming the room. [Roster identity law](../../core/programs/runner/runner_owner_laws.hirsel)
+
+### Strict firewalls
+
+The media unit listens only on UDP. A peer can reach it through the colocated TURN
+relay using TCP or TLS on port 443.
+The relay sends UDP to the unit, with the same ICE and DTLS checks. Signaling mints
+the peer's TURN username and password beside its ICE credentials. The answer uses
+those ICE credentials. The deployment supplies the TURN URLs. A revoke also reaches
+the relay, outside the RTC-7 acknowledgement. [TURN-2, TURN-5 and TURN-7 through TURN-11](turn.md)
+Passive ICE-TCP is outside the profile.
 
 ## RTC-9: Recording
 
-`media_record` (core/programs/media_record, its README is the package text)
-records a room's publications to files. It is a virtual down-track: a media
-unit with no PeerSession. Its seats are participants admitted with the
-recorder's unit as home, and it records what they subscribe to.
+`media_record` records the publications its virtual subscriber seats select.
+The recorder has a unit home and follows the accepted control order through
+`router.Observer`. It opens files for existing down-tracks on late attachment.
+Home units supply subscribed plaintext and sender reports. The recorder sends
+wanted masks and keyframe requests. It holds no peer transport keys or session
+and sends no RTP.
 
-- **A unit like the others.** The recorder applies the accepted control
-  order to a `router.Observer` and answers with its `Ack` (RTC-5). Starting
-  with a current Observer opens the files for its existing down-tracks.
-  Retarget discards the old target's buffered media. Unsubscribe finishes
-  and closes the file. Home units post it the
-  plaintext `Media` of each publication it subscribes to (fan-out step 3),
-  and the publishers' `Sender` reports. It posts each down-track's
-  `Wanted` mask and its `Key` requests to the home unit (RTC-6). It holds
-  no ICE, DTLS or SRTP state and sends no RTP.
-- **The fence.** RTC-7 applies unchanged. Step 4 drops a `Media` or
-  `Sender` message of a fenced generation, or of a suspended room, when it
-  is taken. Step 3 removes the down-tracks. Before it acknowledges, the
-  recorder drops what those tracks buffer and closes their files. So once
-  `revoke` returns, no frame of the fenced participant lands in a file.
-  The first suspension cause drops the room's buffered frames. Recording
-  stays paused until every cause clears.
-- **Frames and time.** Each recorded encoding has one `rtp_jitter` buffer.
-  Frames are placed on one timeline from the sender reports (rtp_jitter
-  `sync`), whose zero is the recording's first frame. Each file's times
-  rise.
-- **Loss.** On a gap, a video track asks the home unit for a key frame
-  (`Key(why: Loss)`, coalesced into one PLI or FIR upstream) and drops
-  non-key frames until the next key frame.
-- **Files.** One per down-track, never transcoded: Ogg Opus, WebM for VP8,
-  VP9 and AV1, and fragmented MP4 (`avc3`) for H.264.
+Retarget discards buffered media for the old target. Unsubscribe finishes and
+closes the file. Before acknowledging a revoke, discard affected buffered frames
+and close affected files. Fenced or suspended media and sender reports cannot
+enter the recording, including messages taken after the fence. After `revoke`
+returns no frame from the fenced admission lands in a file. The first suspension
+cause drops the room's buffered frames and recording waits until every cause clears.
 
-The laws are the package's: real FFmpeg frames through each codec's RTP
-packetization, against the frames sent and the sender reports. ffprobe and
-ffmpeg decode the files in `test-vectors.sh`.
+Each encoding's jitter buffer places frames on the common sender-report timeline,
+with zero at the recording's first frame and increasing file timestamps. A video
+gap requests a coalesced upstream keyframe for `Loss` and drops non-key frames
+until recovery. Each down-track produces one file without transcoding. Use Ogg
+for Opus, WebM for VP8, VP9 and AV1, and fragmented MP4 (`avc3`) for H.264.
+[Recording package and file checks](../../core/programs/media_record/README.md)
 
 ## RTC-10: Pooled rooms
 
-RTC-10 serves many rooms from one shared pool of units and one fixed set of ports.
-
-### Shape
+One pool serves all rooms on a fixed set of session-eligible units and UDP ports.
+The application submits orders and reads reports through `signal.serve_pool`.
+A single-room service uses the same entry point with one `Open` order.
 
 ```hirsel signatures webrtc_sfu/signal_pool
 // module signal_pool
@@ -1554,21 +1085,20 @@ pub type RoomCost {
 pub fn room_cost(limits: router.RoomLimits, session: peer.PeerLimits) -> RoomCost
 ```
 
-`serve` becomes `serve_pool` with one `Open` already queued: the single-room service is a
-pool of one room, and there is no second entry point to keep (`/wholehog`). The application
-sends `Open`, `Close`, bridge, and cascade orders on `orders` and reads `PoolReport`s. `RoomName` is the
-application's name for the room, 32 bytes, opaque to the pool. The pool keeps one
-`Adapter[M]` and one `room_client` membership per open room on the control unit (unit 0). `relay` is the TURN relay link every room mints its credentials from (TURN-11).
-`Pool.cascade` attaches the cascade distribution adapter ([SFU cascade](sfu_cascade.md) CAS-2, CAS-6).
+The application chooses an opaque 32-byte `RoomName`. Each open room has one
+adapter and room membership on the control unit (unit 0). `relay` supplies TURN
+credentials. `bridge` and `cascade` configure the optional virtual units.
 
-**Accepted-state projection.** `router.Router` owns routing and admission policy.
-Unit 0 orders each room's changes by sequence. A virtual unit applies a change after its
-first unit accepts it, including the publication shape returned by the publisher's home.
-`router.Observer` retains the virtual unit's down-tracks with their subscriber generation
-and target, the publication's owner generation, home and shape, the room's fence table,
-suspension causes and lease. Revokes, leaves and closes remove all matching down-tracks.
-A late attachment reads the post-change projection at the latest sequence, then follows
-later orders. The projection rejects stale orders on a live room and fences absent rooms.
+### Accepted changes and room identity
+
+The router owns admission and routing policy. Unit 0 orders changes by sequence
+within each room. A virtual unit applies only accepted changes, including the
+publication shape returned by its home. `router.Observer` exposes its subscriptions
+with subscriber generation and target, publication owner generation, home and shape,
+and each room's fence, suspension causes and lease. Revoke, leave and close remove
+matching down-tracks. A late attachment sees the projection through the latest
+accepted sequence, then subsequent changes. Stale orders on a live room are
+refused. An absent room is fenced.
 
 ```hirsel signatures webrtc_sfu/router_observe
 // module router_observe
@@ -1579,293 +1109,204 @@ pub fn observer_apply(mut o: Observer, room: peer.RoomId, seq: u64, c: Change) -
 pub fn observer_downs(o: Observer, room: peer.RoomId) -> List[DownInfo]
 pub fn observer_publication(o: Observer, room: peer.RoomId, p: PublicationId) -> Option[PublicationInfo]
 pub fn observer_fenced(o: Observer, room: peer.RoomId, who: peer.Gen) -> bool
-pub fn observer_routing_allowed(o: Observer, room: peer.RoomId, now_ms: u64) -> bool
+pub fn observer_routing_allowed(o: Observer, room: peer.RoomId, now: BootMs) -> bool
 ```
 
-**Virtual door.** A `VirtualUnit` has a control inbox, a media inbox and a doorbell.
-Virtual doors follow the session-eligible units in `units.Doors`. The 64-door limit
-includes Unit 0 and every configured virtual door (`Pool.bridge` and/or `Pool.cascade`):
-a pool with one virtual door supports 1 to 63 session-eligible units, and a pool with both
-supports 1 to 62. The primary and fallback session-home searches use only session-eligible
-indices. Virtual subscriptions and remote publications (`Change.PublishRemote`,
-`Origin.Remote(via)`) are validated on Unit 0 before they enter the accepted order. Each
-virtual unit answers at its own fence point with an `Ack`. It receives `router.Carried`
-media/layers/keyframe/SR messages and sends `Carry.Wanted`, `Carry.Demand`, `Carry.Key`,
-`Carry.RemoteMedia`, and `Carry.Sender`.
+Virtual doors follow session-eligible doors. `UNITS_MAX` includes the control unit
+and each configured virtual door. At least one session-eligible unit is required.
+Their maximum is `UNITS_MAX` minus the number of virtual doors. Only those eligible
+can home a session. Unit 0 validates virtual subscriptions and remote publications
+(`Change.PublishRemote`, `Origin.Remote(via)`) before accepting them. Virtual units
+acknowledge at their own fence points. Their control inbox, media inbox and doorbell
+carry ordered control and `router.Carried` media, layers, keyframes and sender reports.
+They send `Carry.Wanted`, `Carry.Demand`, `Carry.Key`, `Carry.RemoteMedia` and `Carry.Sender`.
 
-**Bridge lifecycle.** With `Pool.bridge`, the bridge task and its doors start
-with the pool. `AttachBridge` reserves the room's attachment bytes on the bridge virtual
-unit and admits one virtual subscriber seat in that room. The seat counts against
-the room's participant and id limits. The pool installs the attachment at the
-live room's latest sequence and subscribes the seat to the base encodings of
-existing and later publications through the control order. The bridge offers
-only installed down-tracks. A duplicate attachment returns `Exists`. A frame
-limit above the bridge configuration returns `Limit` at installation. On
-installation failure the pool removes the seat and refunds the reservation.
-`DetachBridge` waits for the bridge's socket fence, removes the seat and refunds
-the same reservation. `Close` waits for the normal room fence and refunds both
-the attachment and projection. Replies carry the room incarnation and request
-serial.
+`Opened` reports a pool-wide, strictly increasing `RoomId`. Reopening the same name
+gets a fresh ID. Cross-unit messages, tags, fence checks and path lookups identify
+the room. Old queued datagrams or replies for closed rooms drop and count `stale`,
+even if new admissions reuse the participant numbers. `Offer` and `Shut` identify
+the `Participant` with its room. `Layers` identifies the publication's room.
+Unit 0 dispatches events to the matching adapter. `PublicationId` is pool-wide.
 
-**Cascade lifecycle.** With `Pool.cascade`, the cascade virtual unit task and its doors
-start with the pool (`cascade.start_cascade`), and `Open` reserves `observer_room_bytes`
-on the cascade virtual unit's ledger. `AttachCascade` reserves `RoomCost.cascade`
-(`cascade.cascade_room_cost`) on the cascade virtual unit's ledger (refusing `NoParticipant`
-when `Pool.cascade` is absent, `NoRoom` when the room is not open, `Exists` on duplicate
-attach, or `Bytes` when the cascade unit lacks space) and sends `Control.CascadeOrder` to
-the cascade door. `DetachCascade` discards staged packets and queued link datagrams,
-clears cascade demand, purges repair histories, and refunds the reservation on
-`CascadeAck`. `Close` waits for the normal room fence and refunds both attachment and
-projection. `Change.Revoke` reserves a fence slot for an absent participant id up to
-`RoomLimits.ids` so cross-node fence tables and revokes hold before rejoin, and
-`Change.SetLease` updates each unit's room lease deadline and purges expired outbox entries.
+### Attachments and occupancy
 
-**Room occupancy and empty-room reclamation.** Unit 0 tracks each serving room's non-service
-seat count (`signal.room_peers`, excluding the service's own `you`/`former` peer numbers).
-`ServiceTiming.empty_idle_ns` (30 s in `DEFAULT_TIMING`; configurable via `signal.empty_idle`
-on sans-IO `Rooms`) sets how long a room must remain continuously empty before
-`PoolReport.Empty(name, room, idle_ns)` is emitted once. When the first peer joins a newly
-opened room, or a peer joins after `Empty` was reported, `PoolReport.Occupied(name, room)` is
-emitted; a peer joining during the grace period before `empty_idle_ns` cancels the timer
-without emitting `Empty` or a redundant `Occupied`. Occupancy transitions pause while a room
-is suspended for signaling loss (`Lost`) so a gap never raises a false `Empty` before a
-recovery snapshot proves the roster. Callers reclaim an idle room with `PoolOrder.Close(name)`
-(`signal.close_room`), which runs the normal `Close` fence and refunds every unit's ledger
-reservations back to baseline, reporting `Closed(name, room, Asked)`.
+With `Pool.bridge` the bridge task and doors start with the pool. `AttachBridge`
+reserves attachment bytes on the virtual unit and admits one virtual subscriber
+against participant and ID limits. Install at the live room's latest sequence and
+subscribe through the control order to the base encodings of existing and future
+publications. The bridge offers only installed down-tracks. Duplicate attachment
+gives `Exists`, and an excessive frame limit gives `Limit`. Installation failure
+removes the seat and refunds the reservation. Detach waits for the bridge socket
+fence, removes the seat and refunds attachment bytes. Close waits for the room
+fence and refunds attachment and projection. Replies identify the room incarnation
+and request serial. [MoQ bridge](moq.md)
 
-**Internal room ids are never reused.** `Open` draws the room's `RoomId` from a pool-wide
-counter that only rises, and `Opened` reports it. Closing a room and opening one with the
-same name gives a new `RoomId`. Every `Tag`, every cross-unit message, every fence table and
-every 5-tuple row names the `RoomId`, so a message, a queued datagram or a late `RepairReply`
-of a closed room can never be taken as the new room's: it names a room no unit has open, and
-the router drops and counts it (`stale`). Without this rule, a reopened room's adapter would
-hand out ids and epochs from 1 again, and a `Media` message posted before `close_room` and
-taken after the reopen would match a new admission's `(id, epoch)`, which RTC-7 promises
-never happens (law W35).
+With `Pool.cascade` the cascade task and doors start with the pool. Open reserves
+the observer projection. `AttachCascade` reserves `RoomCost.cascade` on the
+virtual unit and sends `Control.CascadeOrder`. An absent cascade gives `NoParticipant`,
+an absent room `NoRoom`, duplicate attach `Exists`, insufficient ledger bytes
+`Bytes`. Detach discards staged packets and queued link datagrams, clears demand,
+purges repair histories and refunds the attachment on `CascadeAck`. Close refunds
+the attachment and projection after the room fence. Revoke can reserve a fence for
+an absent ID up to `RoomLimits.ids`. `SetLease` updates each unit's room lease
+deadline and purges expired outbox entries. [Cascade CAS-2, CAS-5 and CAS-6](sfu_cascade.md)
 
-**Every key carries its room.** Ids and epochs are dense per room (RTC-8, Identity), so
-`Gen(id, epoch)` alone names a participant only inside one room. Each key that is a `Gen`
-alone gains the room: `units.Event.Offer` and `units.Event.Shut` carry a
-`Participant` (room and `Gen`), `units.Event.Layers` carries the publication's room, and the
-control unit routes each `Event` to its room's adapter by that room. `PublicationId` stays
-pool-wide (`router.next_publication` is one counter on the control unit), so publication ids
-never collide across rooms either. The build greps every `Gen`-keyed table and message in
-`webrtc_sfu` and either adds the room or states in a comment why one room is implied.
+Count non-service seats only (`room_peers` excludes the service's own `you` and
+`former` numbers). Emit `Empty(name, room, idle_ns)` once after continuous
+emptiness for `ServiceTiming.empty_idle_ns` (`signal.empty_idle` on sans-IO
+`Rooms`). Emit `Occupied` for the first peer after open or a reported `Empty`.
+A join inside the grace period cancels the timer without a redundant transition.
+Pause transitions on signaling loss until the recovery snapshot proves occupancy.
+The application chooses when to reclaim the room by `Close(name)`. The fence and
+refunds complete before `Closed(name, room, Asked)`.
 
 ### Sizing and admission
 
-A room's memory is fixed when it opens (RTC-5 Bounds): `room_cost(limits, session)` answers
-two exact numbers from the same sizes the router allocates with:
+`room_cost(limits, session)` prices reservations from the allocation bounds.
+`unit_bytes` is the grant per session-eligible unit. The ledger deducts fixed
+cost before admitting rooms. An insufficient fixed grant refuses startup with
+`Router(Capacity(..))`. Virtual units deduct their sockets, inboxes, work buffers
+and configured transport budgets from their own grants.
 
-- `replicated`: what **every** unit allocates for the room at `open_room`: the room record,
-  the fence table (`ids` entries), the roster rows, the publication table
-  (`publications` × `participants` rows with their wanted masks);
-- `per_session`: what one admitted participant's home unit allocates: one PeerSession at
-  `session` (`PeerLimits`: sections, down-tracks, RTX history, pacer), its publications'
-  ingress RTX rings (`floor(rtx_bytes / 1500)` slots of 1,500 bytes, home unit only) and RED
-  rings, and its down-tracks' rewrites, histories and FEC groups. A down-track on a unit
-  other than its publisher's home also holds that publication's RED ring there, which the
-  join that subscribes charges to that unit.
-- `per_remote`: what one down-track on a unit other than its publisher's home adds there: the
-  publication's RED ring on that unit, and the pacer headroom for the `Shared[Bytes]` the
-  home unit's fan-out hands it, up to the pacer's bound (RTC-5 step 3). A `Shared` buffer is
-  charged to the unit that allocated it until its last reference drops, so a remote
-  down-track's headroom is the bound on references it may hold, not a share of the buffer;
-- `control`: what the room holds on unit 0: its `Adapter[M]`, its `room_client` membership
-  and that task's channels, and its pending `Build`s, each up to the room's bounds;
-- `bridge`: the optional MoQ attachment's layer records, bounded RTP jitter windows,
-  frame budget and depacketization scratch ([MoQ](moq.md) MOQ-8). The unattached
-  room's projection has its own reservation on the virtual unit;
-- `cascade`: per cascade link the room is attached to, the link's room state
-  ([SFU cascade](sfu_cascade.md) CAS-6), else 0.
+| RoomCost term | Reservation |
+| --- | --- |
+| `replicated` | Per eligible unit, room records and the room's share of fence IDs, roster, publication rows and wanted masks. Rows already reserved pool-wide are charged there. The additional room charge includes the fence table, top speakers, encodings and RED rings. |
+| `per_session` | Home unit's `PeerSession` and DTLS handshake budget, publication ingress RTX and RED rings, and down-track rewrites, histories, pacer and FEC groups. `member_bytes` prices the ingress RTX rings beyond pool rows. |
+| `per_remote` | Subscriber unit's reserve for a remote publication's RED ring and headroom for shared plaintext up to its pacer bound. The originating unit retains the charge for a shared buffer until its final reference drops. |
+| `control` | Adapter, room membership and client task grant (`ROOM_CLIENT_BYTES`), channels and pending builds within the room bounds. |
+| `bridge` | Optional attached bridge's layer records, bounded RTP jitter windows, frame budget and depacketization scratch. |
+| `cascade` | Attached cascade link's per-room state. |
 
-`room_cost` is computed from the same constants the allocations use, never from a table of
-estimates, and law W34 checks it against the charges the units actually record. `signal.room_cost` prices each term from the router's, the session's and the
-adapter's allocation bounds (each `rtp` constructor has a `*_heap` price beside it).
-The session's DTLS transport sets its MTU, timers, message width and ahead window.
-The room ledger reserves its receive-side handshake budget as part of `per_session`.
-The service checks the configured MTU and message width against the media unit's grant
-before binding. The peer's repair profile sizes the RTP history and TWCC logs from the
-packet rate and retention interval, and the codec counters from the feedback interval.
-The default retains one second at 1,024 packets per second and sends feedback every 50 ms.
-The service derives its ingress RTX ring from the same packet count. Each session
-unit's ledger starts at `unit_bytes` minus the fixed unit cost (`units.fixed_bytes`
-plus `signal.serve_bytes`). Open reserves `replicated` on each of those units and
-`control` on Unit 0. Sessions and remote down-tracks reserve their own terms.
-The bridge and cascade virtual doors' ledgers start at their grants less their sockets,
-inboxes, work buffers and configured transport budgets. Open then reserves each room's
-Observer projection on every configured virtual door. `AttachBridge` reserves
-`RoomCost.bridge` on the bridge door and `AttachCascade` reserves `RoomCost.cascade`
-on the cascade door. `signal.room_cost` has zero optional attachment terms.
+The ordinary `signal.room_cost` returns zero for the optional attachments.
+`Open` reserves each configured virtual unit's observer projection. Reserve the
+optional attachment terms on their respective virtual ledgers at attach.
 
-**The fixed cost.** `units.fixed_bytes` is the unit's control and media
-inboxes at their byte budgets, its outbox, its receive, batch and slot buffers, the socket's
-slots, and `router.pool_bytes`: the router's pool-wide row lists, which `router.reserve_pool`
-allocates at exactly their bounds (`list.with_capacity`) before the unit serves any room.
-`MediaQueues` sets the ingress and egress packet and byte limits and the socket's
-capture envelope. The deployment sizes a media queue for at least one receive batch
-per homed session. NET-16 slot metadata is added to the admitted datagram width.
-Control messages reserve a typed inline slot each. Shared Opus parameters keep the
-charge of the unit that allocated them.
-The bounds (`router.pool_bounds`) are `rooms` rooms, up to `units × sessions` seats
-subject to the `u16` participant field per room, and `sessions` members, parked sessions
-and 5-tuple rows on each unit. Unit 0 admits a participant once its session is reserved on
-a ledger. A seat has at most `session.sections` publications, one per negotiated section,
-and at most `session.down_tracks` down-tracks. The router enforces these together with
-each room's own bounds. `replicated` prices only what is
-per room beyond those rows (the fence table, top speakers, and each publication's
-encodings and RED ring) and `member_bytes` only the ingress RTX rings. `signal.serve_bytes`
-is a worker's roster and build inboxes, and unit 0's hello and finished inboxes and ready
-channel. `serve_pool` refuses to start (`Router(Capacity(..))`) when a unit's fixed cost
-exceeds `unit_bytes`. `control` includes the room client task's grant
-(`ROOM_CLIENT_BYTES`).
+`units.fixed_bytes` includes control and media inbox budgets, outbox, receive,
+batch and slot buffers, socket slots and `router.pool_bytes`. `signal.serve_bytes`
+adds worker roster and build inboxes, and the control unit's hello/finished inboxes
+and ready channel. `MediaQueues` sizes packet and byte limits and the socket capture
+envelope. Provision at least one receive batch per homed session. Charge NET-16
+slot metadata in addition to admitted datagram width, and typed inline slots for
+control messages. Shared Opus parameters stay charged to their allocating unit.
 
-**Left out of `room_cost`, each sized by input or by the application:**
-a session's agreed SDP and section mids, ICE credentials, outgoing DTLS flights, SRTP state, and the
-offer text a re-offer keeps until it is answered; the room client's Dial, Embed and
-membership, and its entry and message channels (sized by the message type `M`); the
-adapter's per-seat `sends` and `subs`, and its `jobs`, `answers`, `former` and `revokes`
-queues; unit 0's `Ledger.held` and `Ledger.rooms` and `Rooms.served`; and a subscribe's
-transient scratch. `PeerSession.used` keeps every SSRC the session draws.
+The pool reserves up to `rooms` rooms and `units × sessions` seats, subject to the
+room's `u16` participant field. Each eligible unit has room for `sessions` members,
+parked sessions and path rows. Per seat, the pool admits up to `session.sections`
+publications (one per section) and `session.down_tracks` live down-tracks, also
+subject to room limits. The DTLS transport sets MTU, timers, message width and
+ahead window. Check MTU and message width against the unit grant before binding.
+Repair packet rate and retention size the RTP history and TWCC log. Feedback
+interval sizes the codec counters. The service sizes the ingress RTX ring from
+the same packet count (RTC-4).
 
-**Reservations are linearized on unit 0.** Unit 0 keeps every unit's ledger, and reserves
-from it before it posts any change that allocates: an `Open`, a `join`'s `Build` (reserved
-when the `Build` is queued, refunded if the build fails or is discarded), a subscription that
-adds a remote down-track. Workers only allocate what unit 0 has already reserved. So two
-pending `Build`s can never both pass a check that only one fits, and the reservation, not the
-allocation, decides admission.
+Input- or application-sized costs outside `room_cost` include agreed SDP and
+MIDs, ICE credentials, outgoing DTLS flights, SRTP state and an outstanding
+offer's text. They also include Dial, Embed, membership and channels depending
+on `M`, per-seat sends and subscriptions, adapter jobs, answers, former and
+revoke queues, ledger held/room lists, served rooms and transient subscription
+scratch. Each session remembers every SSRC it draws.
 
-- `Open` is admitted when the pool has fewer than `rooms` live rooms and every unit's ledger
-  holds `replicated` plus `per_session` for at least one participant. Otherwise it is
-  `Refused(Rooms)` or `Refused(Bytes(unit, need, free))`, and nothing is allocated. A room
-  is never opened on some units and not others.
-- A `join` is admitted on a home unit whose ledger holds `per_session` and whose live session
-  count is below `sessions`. When no unit has room, the join is `Limit(sessions)` and the
-  peer is answered `Refused` as any refused join is (RTC-8). Admission never evicts, and no
-  cap is hidden: every refusal names its bound.
+Unit 0 serializes reservations before posting allocating work. `Open` needs a
+room slot and enough free bytes on every eligible unit for its room share plus
+one participant. A configured virtual unit must fit its projection. Reserve
+only the shares at Open. Failure gives `Refused(Rooms)` or `Refused(Bytes(unit,
+need, free))` without a partial allocation. Reserve a join when queuing its
+`Build`. Refund on failure or discard. A remote subscription reserves its own
+term. Concurrent requests cannot both consume the same free bytes. Admission
+never evicts an existing reservation.
 
-**Home units.** At `Open` the pool picks the room's **primary unit**: the unit with the most
-free ledger bytes, lowest index on a tie. A participant's home is the room's primary unit
-while it has room for the session, and otherwise the unit with the most free bytes. Packing a
-room on one unit means one decryption and zero cross-unit copies for most of its fan-out
-(RTC-5 step 3 runs only for spilled subscribers), and it keeps a hot room's work mostly on
-one unit.
+After open, the eligible unit with the most free bytes, lowest index on ties,
+is the room's primary. Home a participant there while it has `per_session` bytes
+and a free session slot. Otherwise choose the eligible unit with the most free
+bytes that fits, using the same tie-break. Without one, return `Limit(sessions)`
+and signal the refusal under RTC-8. Each home advertises its own bound port.
 
-**Ports.** The pool binds `units` ports once. Every room's sessions advertise their home
-unit's port, so the port count is fixed by the pool and not by the room count.
+### Control scheduling
 
-### The control plane
+Each room's changes take effect in order on every unit. Orders and acknowledgements
+identify `(room, seq)`. Different rooms may proceed independently. Ordinarily one
+change per room and at most `inflight` changes pool-wide can be outstanding.
 
-Unit 0 runs every room's adapter.
+A room client's blocking join, rejoin, send or close leaves other rooms' control
+turns free. Unit 0 serves only ready rooms. Admit them round-robin starting after
+the room served first last turn, up to `inflight`. A backlog cannot take a second
+slot while another ready room waits for one.
 
-- **Per-room order, pool-wide window.** Each room's changes are applied in that room's
-  order on every unit, as RTC-5 requires. Changes of different rooms may be in flight
-  together, up to `inflight` across the pool and one per room. Every unit takes control
-  messages from one FIFO inbox, and the control unit posts each room's changes in that room's
-  order, so each unit applies each room's changes in order. Ordering across rooms is not
-  required, because no change names two rooms. Each order and acknowledgement carries
-  `(room, seq)`, and `seq` counts per room.
-- **Room clients off the turn loop.** Each room's `room_client` runs in its own task, which
-  makes the blocking calls (`join`, `rejoin`, `send`, `close`) and posts what it receives to
-  unit 0 on the room's channel, marking the room in unit 0's **ready set**. Unit 0 never
-  blocks on a room client and never polls an idle one: each control-unit turn it takes only rooms
-  in the ready set.
-- **Admission policy.** The current scheduler admits pending changes from ready rooms in
-  round-robin order, starting after the room served first in the previous turn, until
-  `inflight` is reached. A room with a backlog never takes a second slot while another room
-  waits for one.
-- **Inboxes are sized, and a full one is handled.** Each worker unit's control inbox holds at
-  least `inflight + rooms` messages, which is every change that can be in flight to it at
-  once (one per room plus a fence slot per room), and unit 0's inbox holds at least
-  `(units − 1) × (inflight + 2 × rooms)` messages: those acknowledgements and one room fault
-  per room from each worker (Fault containment). Both are sized at pool start from
-  `PoolLimits` and charged to the fixed per-unit cost. A post that still finds an inbox
-  `Full` is never ignored: the change stays pending in its room's order and is posted again
-  next turn, and the room's fence waits for it. An inbox overflow is not a pool fault
- .
-- **Revokes first.** A pending `Revoke`, `Suspend` or `Close` of a room is admitted before that
-  room's other pending changes, and a slot is held for it when every slot is taken: `inflight`
-  is the window for other changes, and fence changes may exceed it by one per room. A fence
-  therefore waits at most for its own room's change in flight, never for another room's
-  backlog.
+Each worker's control inbox holds at least `inflight + rooms` messages. Unit 0
+holds at least `(units − 1) × (inflight + 2 × rooms)` for acknowledgements and
+room faults. Charge these at pool start. A full inbox leaves the change pending
+in room order for retry on the next turn. Its fence waits. Pending revoke,
+suspend and close take precedence in their own room and have a reserved slot
+per room beyond the ordinary window. Only the room's own in-flight change
+can delay its fence.
 
 ### Isolation
 
-The pool isolates rooms against **outside input and load**: another room's peers, its
-signaling, its publishers' rates and its subscribers' estimates. It does not add mechanisms
-that guard against the router itself being wrong. A bug in the router is fixed in the router
-(host rules, "trust our own implementation").
+A room exceeding its reservation or limits is refused. Another room retains its
+admitted memory. A signaling loss suspends only its room. Each room has its own
+membership and rejoin backoff.
 
-1. **Memory.** A room only ever allocates within its `room_cost`, reserved at `Open` and at
-   each join. One room's growth is refused at its own bounds (`Limit`) and never takes memory
-   another room was admitted with (W34).
-2. **Fault containment, in three tiers.** Each `RouterError` has one scope:
-   - **Peer.** A `PeerError` of one session, or a re-offer the room's bounds refuse, ends only
-     that peer, as RTC-8 already answers a refused join or re-offer. The room runs on.
-   - **Room.** An error in the room's shared state is that room's fault. It is reported in
-     the room's `Event`s, and the control unit closes the room with the same fence as
-     `Close`, reporting `Closed(name, room, Fault(e))`.
-   - **Pool.** Only errors with no room end the pool: the socket's and a failed spawn. A full
-     control inbox is not one (the control plane above).
+| Failure scope | Result |
+| --- | --- |
+| Peer input | In `router.deliver`, a `Peer` error or `NoParticipant` for a departed row drops the datagram. In `router.accept`, a `Peer` error drops the media message. A re-offer refused by room bounds raises `Shut` and ends that admission under RTC-8. |
+| Room | Other errors receiving or keeping a session row (including routing, allocation, restarted stream and row capacity), or accepting a taken or held media message, fault the room. The unit holds media from that turn under its own cause. Each unit reports the fault once, retrying with its acknowledgements if unit 0's inbox is full. Close through the room fence and report `Closed(name, room, Fault(e))`. |
+| Pool | A socket or spawn failure, or lack of capacity for the unit's own receive slot, ends the pool. Full control inboxes retry. |
 
-   Error scopes. `router.deliver` (a unit's datagram): a `Peer` error of the
-   session, or `NoParticipant` for a row whose session has gone, drops only that datagram;
-   any other error of `receive` or of keeping the row (routing, allocation, a restarted
-   stream, the row table's `Capacity`) is the room's fault. `router.accept` (a media-inbox
-   message, taken or held): a `Peer` error drops only that message; any other is the
-   room's fault. A re-offer the room's bounds refuse raises `Shut`, and the adapter
-   revokes that peer, which rejoins (RTC-8). A unit's own receive slot that cannot grow
-   (`Capacity`) ends its `turn`, and so the pool. A room's fault holds the room on the
-   unit that raised it as a suspension does, under its own cause, from that turn, and is
-   raised once per unit: a worker sends it to unit 0 with its acknowledgements
-   (`Control.Fault`), which are retried, never dropped, when unit 0's inbox is full.
+`Close(room)` applies at each unit's fence point. Remove live and parked sessions,
+down-tracks and room rows. An absent room makes every tag ineligible for send, including queued
+messages and partial-send suffixes. Discard queued builds and refund them. A
+revoke or suspend in flight at a room fault completes successfully once the
+close fence holds.
 
-   **Closing is a fence.** `router.Change` gains `Close(room)`, applied at each unit's fence
-   point like a revoke. A unit applying it removes the room's sessions, down-tracks and
-   rows, drops the room's sessions parked for a `Build` (`r.parked`), and treats every queue
-   entry and message of the room as dead. RTC-7's tag check `dead(r, t)` answers `true` for
-   any tag whose room the unit does not have open, so the uncommitted suffix of a partial
-   `udp_send` and every message posted before the close are purged, not sent.
-   A `Build` still queued
-   for the room is discarded when taken and its reservation refunded. A `revoke` or
-   `suspend` in flight when its room faults returns `Ok(())` once the `Close` fence has
-   completed, because a closed room routes nothing.
-3. **Signaling.** Each room has its own room client membership. A `Lost` suspends only its own
-   room (RTC-8), and its rejoin backoff is its own. One room's relay session failing leaves
-   the others' media and control running.
-4. **Ingress rate.** Each publisher session may deliver at most `room_pps` media datagrams
-   per second to routing, measured by a token bucket of one second's depth. A datagram is
-   classified first (RTC-3): STUN, DTLS and RTCP are not counted. An SRTP datagram is
-   debited from its session's bucket only **after** SRTP authentication succeeds, so a
-   datagram spoofed from a publisher's 5-tuple, which fails authentication, cannot spend the
-   publisher's budget, and W19 holds unchanged. An authenticated datagram over the rate is
-   dropped before routing and counted (`over_rate`) per room. RTC-5 Bounds already cap a
-   room's down-tracks, so a room's fan-out work per turn is at most `room_pps` × its largest
-   publication's down-tracks per second. Authentication itself is bounded per unit, not per
-   room: with `open_pps` set, a unit attempts at most that many SRTP opens per second across
-   its sessions, and drops and counts (`over_open`) the rest before decryption; that cap is
-   part of the shared pre-authentication pool (item 6), not of a room's isolation.
-5. **Media inbox.** A unit takes at most the configured `media_take` messages per
-   media-unit turn. The current scheduler routes the per-room queues round-robin,
-   using the same share of the take budget for each ready room before another
-   round. Leftover messages carry forward ahead of new messages. An inbox or
-   room queue overflow drops the message and increases the unit's `full` counter.
-6. **What is not isolated: before authentication**. The receive pool of a unit's port (NET-16 `slots`) is shared by
-   every room homed there, because a datagram's room is known only after its 5-tuple
-   lookup. An unauthenticated flood at a port slows every room on that unit, as it slows a
-   one-room service. Pre-authentication cost stays bounded per datagram: STUN without a
-   matching ufrag gets no answer, and DTLS without a known 5-tuple gets no state (RTC-3).
-   Per-source limits belong to the TURN relay and the host's firewall, not to the router.
-   The line is authentication: before it, a unit's receive pool and `open_pps` are shared by
-   its rooms; after it, items 1 to 5 isolate each room. NET-16 gains no per-room receive
-   quota.
+Each publisher session can deliver up to `room_pps` media datagrams per second,
+with the burst depth in the settings table. Only authenticated SRTP media debits
+that session. Over-budget authenticated packets drop before routing and count
+`over_rate` per room. STUN, DTLS and RTCP do not spend a publisher's media budget.
+The publication's fan-out scales that permitted input by its subscriber count.
+Before authentication, `open_pps`, when set, limits SRTP opens per eligible unit,
+shared across rooms. Excess packets drop before decryption and count `over_open`.
 
-**Fence latency.** The pool supplies RTC-7's bounded-turn assumptions. The receive poll deadline
-uses `idle_poll_ns`, with a default and ceiling of 50 ms. A media-unit turn takes at most one `udp_recv` batch (`slots` datagrams),
-`media_take` media messages, and the control messages of at most `inflight` plus
-`rooms` calls, with each call bounded by RTC-5 Bounds.
+Take up to `media_take` messages per unit turn, sharing each round among ready
+room queues. Leftovers precede new messages. Unit inbox or room queue overflow
+drops and increments `full`. Before authentication all rooms on a unit share
+NET-16 receive slots. Traffic to one port can slow every room homed there.
+Unknown STUN ufrags receive nothing. Unknown 5-tuples allocate no DTLS state.
+The TURN relay and host firewall own per-source limits.
 
-### Pooling laws
+Each fence point follows at most one UDP receive batch of `slots` datagrams,
+`media_take` media messages and the control work of at most `inflight + rooms`
+calls subject to RTC-5 admission bounds. The idle receive wait is bounded by
+`idle_poll_ns`. RTC-7 defines what fence completion guarantees.
+
+## Settings
+
+Service and constructor settings name their fields. Uppercase names identify
+package bounds. Other rows identify the policy quantity used in the rule.
+
+| Setting or bound | Default or profile value |
+| --- | --- |
+| SDP `TEXT_LIMIT` (`signal.OFFER_MAX`) | 32,000 bytes, within one Runner `MESSAGE_MAX` message |
+| SDP `SECTION_LIMIT`, `FORMAT_LIMIT`, `RID_LIMIT` | 64 sections, 32 formats per section, 4 RIDs per section across both directions |
+| `PeerLimits.start_bps`, BWE `min_bps`, `max_bps` | Service start 300 kbps, lower bound 30 kbps, upper bound 20 Mbps |
+| RTC-5 `RoomLimits.participants`, `publications`, `down_tracks` profile ceilings | 256 participants, 8 publications per participant, 64 down-tracks per subscriber |
+| `router.ENCODINGS_MAX`, `router.UNITS_MAX` | 4 encodings per publication, 64 doors total |
+| Ingress `RING_SLOT`, egress `peer.SLOT` | 1,500 bytes each |
+| `PACE_FACTOR`, `QUEUE_LIMIT_NS` | 2.5 times the estimate, 2 s drain target |
+| `RoomLimits.pause`, `pause_delay_ms` | Off, 5,000 ms |
+| Probe headroom | One quarter of `needed`, rounded down |
+| `PROBE_RETRY_NS`, `PROBE_INITIAL_NS`, `PROBE_INITIAL_RETRY_NS` | 5 s between clusters, 5 s initial window, 1 s initial spacing |
+| `MIN_INTERVAL_NS`, RTT update threshold | 100 ms, change greater than one quarter |
+| `RATE_NS`, `STOP_WINDOWS` | 1 s, 2 missed windows for a measured stream |
+| `ACTIVE_LEVEL`, `ACTIVE_MS`, `WINDOW_MS` | Level 35, 160 ms active, 400 ms observed |
+| `SILENT_NS`, `TICK_NS` | 800 ms silence expiry, 400 ms speaker notification grid |
+| Score smoothing weight, missing audio level | Two thirds, level 80 |
+| `AUDIBLE_LEVEL` | Greatest level with nonzero Q16 amplitude |
+| `Timing.idle_poll_ns`, `ServiceTiming.active_tick_ns` | 50 ms idle default and ceiling, 5 ms pool tick |
+| `ServiceTiming.empty_idle_ns` | 30 s |
+| `RepairProfile.packets_per_second`, `history_ns`, `feedback_ns` | 1,024 packets/s, 1 s retention, 50 ms feedback |
+| Publisher ingress burst depth | One second of `room_pps` |
+
+## Law sources
 
 - [Room and pool laws](../../core/programs/webrtc_sfu/pool_laws.hirsel)
 - [Pool admission laws](../../core/programs/webrtc_sfu/pool_admission_laws.hirsel)
@@ -1873,9 +1314,8 @@ uses `idle_poll_ns`, with a default and ceiling of 50 ms. A media-unit turn take
 - [Pool fault laws](../../core/programs/webrtc_sfu/pool_fault_laws.hirsel)
 - [Pool authentication-rate laws](../../core/programs/webrtc_sfu/pool_rate_laws.hirsel)
 - [Pool signaling laws](../../core/programs/webrtc_sfu/pool_signal_laws.hirsel)
-- [Nightly 200-room scenario](../../core/programs/webrtc_sfu/nightly/run.py)
 
-## WebRTC build laws
+- [Nightly pool scenario](../../core/programs/webrtc_sfu/nightly/run.py)
 
 - [WebRTC law declarations](../../core/programs/webrtc_sfu/hirsel.hcfg)
 - [WebRTC browser qualification runner](../../core/programs/webrtc_sfu/service/run.py)
@@ -1883,164 +1323,3 @@ uses `idle_poll_ns`, with a default and ceiling of 50 ms. A media-unit turn take
 - [SRTP ingress and path-move laws](../../core/programs/webrtc_sfu/ingress_laws.hirsel)
 - [Probe and bandwidth laws](../../core/programs/webrtc_sfu/probe_laws.hirsel)
 - [Clear-range routing laws](../../core/programs/webrtc_sfu/e2ee_laws.hirsel)
-
-The steady-state fan-out path allocates nothing per forwarded packet.
-
-## Router and signaling rules
-
-- **Repair ring.** A publication's ring has `floor(rtx_bytes / 1500)` slots of 1500 bytes,
-  reserved at `publish`. A packet longer than a slot is not kept, so a NACK for it misses
-  and counts `ring_misses`.
-- **Rebind.** `rebind(who, from, to, target)` moves `who`'s down-track for `from` onto `to`.
-  The track keeps its section, SSRCs, sealers, history and `Rewrite`, so `to` is one more
-  source switch (RTC-6): `to`'s layer is pending, its keyframe is asked for at once, and `from`
-  forwards until that keyframe arrives. It refuses `NoPublication` when `who` has no down-track
-  for `from` or `to` is gone, `Exists` when `who` already has one for `to`, and
-  `Peer(Sdp(AnswerMismatch(section)))` when the section agreed no format for `to`'s codec.
-  Until the switch, the down-track keeps both publications' H.264 parameter-set state, and a
-  repair looks in both rings. Unpublishing either one settles the down-track on the other.
-- **SRs across a rebind.** RTP-11 projects a switch through two SRs only when they come from
-  one sender clock, and the caller vouches for that. Only one publisher's own SRs share a
-  clock, so the router presents a pending publication's SRs to the down-track only when the
-  same participant publishes the current one. Across publishers, the switch uses the arrival
-  rule.
-- **Collision restart.** After a collision (RTC-4), the session queues the down-track
-  (`peer.collided`). The router drains that queue after each `peer.receive`. It clears the
-  down-track's parameter sets and any rebind in flight, then applies its target again, which
-  asks for a keyframe. The fresh `Rewrite` starts at a random sequence number and timestamp,
-  so the new SSRC's stream begins at that keyframe.
-- **Pacer.** Each session has one RTP-10 pacer of `pacer_packets` slots. Every packet to
-  the subscriber on a section that agreed TWCC goes through it. A section without TWCC
-  feeds no estimate, so the 300 kbps start rate would hold for good: its packets go
-  straight to `out`, as RTC-5 step 2 allows. Paced packets go as media on the track's class (Audio, which leaves
-  whatever the debt, or Video) and RTX repairs as Retransmit. Each slot owns a 1500-byte
-  payload buffer, reserved at `open`, so pacing allocates nothing. A queued entry holds the
-  payload as the leg sends it (descriptor rewritten, an RTX repair's OSN first) and the
-  header fields. The header, with the next transport number of the session's TWCC
-  (RTP-8), is written when the pacer lets the packet out, and then the packet is sealed.
-  The rate is 2.5 times the BWE target (libwebrtc's pace multiplier), raised so a queue
-  drains within 2 s. A packet the full pacer refuses is dropped and counted `paced`. Its
-  outbound number stays used, so the subscriber's NACK repairs it from the history. The
-  session drains its pacer after each push and at each `poll`, and `poll`'s wake includes
-  the pacer's next send. A let-out packet that cannot be queued (a full outbox) is dropped
-  and counted `capacity`, and the drain goes on. `unpace` takes a down-track's entries out when the router ends
-  the track and at a collision. An entry whose SSRC a collision has retired is dropped
-  when it is let out. The pacer's `Probe` and `Pad` answers go out as RTC-6's probing
-  padding on the session's first pad track, and nothing pads without one.
-- **H.264 state per source.** RTP-11's `after_end` is a fact about a source, so the
-  router keeps it per encoding: the newest index seen, its timestamp and its marker,
-  moved only by a newer index and cleared when the stream restarts. Before any packet of
-  the source is seen, a packet may start a unit. A down-track keeps one set of parameter
-  sets and the source it sent them from; a packet of any other source is judged with
-  only the sets it carries, since nothing of that source reached the subscriber since
-  the last switch away from it. The first packet sent from another source clears the
-  sets. W9 found the earlier per-leg state switching to a pending H.264 encoding one
-  access unit late (2595).
-  A structure-carrying descriptor older than the structure in use
-  (a repair or reordered packet of an earlier keyframe) is dropped and counted
-  `unparsed`.
-
-- **Apply order.** A change is applied home unit first, then to the others. A change the
-  home unit refuses goes no further. `Event.Fenced` is raised on the control unit once a
-  revoke has returned.
-- **Sessions.** An opened `PeerSession` is parked on its home unit (`units.park`), and
-  `Admit` moves it into the room. An admission that is refused, for example `Fenced`,
-  unparks the session, so a refused join holds nothing.
-- **One outbox, no separate suffix.** A unit keeps one persistent outbox. `udp_send`
-  commits a prefix, and the rest stays queued as the uncommitted suffix. A purge runs at
-  `apply`, at the control drain and at `ready` (the send step). Every queued datagram's tag is
-  rechecked there against the fence, so nothing can survive in a copy outside the queue.
-- **Demux.** A unit resolves a datagram by its 5-tuple row, and a STUN check by its named
-  ufrag among admitted members (`named`). Parked sessions are never consulted.
-- **Messages.** `Media` carries the publisher's plaintext once per remote unit with a
-  down-track of the publication, shared between those units. It carries the
-  publication's speaking state and the encoding's measured rate. `RepairAsk` goes to the publication's home unit, and `RepairReply` comes back
-  with the ring's payload. A unit counts each kind it takes (`UnitCounts`).
-
-- **Masks start full.** Every encoding of a new publication starts published: the
-  publisher sends all of them until the mask says otherwise, so a remote subscriber whose
-  `Wanted` is still in flight sees no gap. The pause delay counts from the first check that
-  sees the union empty: a `Wanted` taken, a packet of the publication, or a poll.
-- **Per-unit union.** The home unit keeps one bit per unit for each encoding. A unit
-  sends `Carry.Wanted(unit, mask)` only when its local mask changed, and the home unit
-  replaces that unit's bits. `Carry.Layers` takes a published change from a home unit
-  that is not unit 0 to the control unit, which raises `Event.Layers`.
-- **Rates.** The home unit measures each encoding over 1 s windows on a grid from the
-  publication's first packet: the plaintext bytes up to the payload end of each fresh media
-  packet (not repairs), times 8. A window that closes sets the rate of each encoding that had
-  packets in it, so a paused encoding keeps its last rate. Each `Media` message carries its
-  encoding's rate (planned where known, else measured) and the publication's dropped set
-  to the remote units; there is no separate rate or allocation message. A window that
-  closes also counts, for each published encoding that had no packets in it, a window
-  toward its stop (Dropped streams, above); its next packet resets the count. Before the
-  first window closes no encoding is measured and each costs 0, so a down-track is lowered
-  only once its rates are known.
-- **Effective target.** A lowered video target is `Layer(e', s, t)` with the target's own
-  `s` and `t`. Audio's effective target is its target. A held audio down-track keeps its mask
-  bit, so the gate never pauses a publisher's audio. Allocation runs on every poll for every
-  local member, which covers a single unit's unsubscribe, leave and revoke and a moved
-  estimate.
-- **Scores.** Durations are counted in RTP ticks at the publication's clock rate, so 400 ms
-  is 19,200 ticks at 48 kHz. The first packet, and the first after an 800 ms expiry, adds no
-  duration. A packet without the level extension counts as level 80 when it carries audio
-  payload and as level 127 otherwise. An expiry resets the whole window, not only the score.
-- **Speakers.** Ticks fall on multiples of 400 ms of the router clock and are armed only
-  after a score changed. `count` is the number of entries in `top`. Each entry is one
-  publication, named by its owner's participant ID. Equal score and participant fall back to
-  the lower publication ID.
-- **Opus.** An Opus down-track that the gate releases asks for no keyframe.
-- **Fence.** `Wanted`, `Layers` and `Score` carry the publisher's generation. `Score`
-  carries the murmur beside the score, so a remote unit's gate fills the same free slots. A message
-  whose publisher is fenced or no longer owns the publication is dropped and counted
-  `stale`. The state lives in `Publication` and `Down`, so leaving a seat or ending a
-  down-track removes it.
-
-The seat keeps the initial offer version and SHA-256 digest. A matching retry while
-  building or admitting shares the in-flight build. Once live, the seat replays the original
-  answer SDP byte for byte. It retains at most `OFFER_MAX` answer bytes for this admission.
-  A different version or SDP on an occupied seat is refused with `Exists` under the incoming version.
-- **Ending an admission.** An admission with no session is fenced at once. One whose
-  session is being built is admitted and revoked when the build reports. Otherwise
-  `Revoke` is queued, and `Fenced(peer, epoch)` goes to the room when `Event.Fenced`
-  says the fence holds, or at once if the router had nothing to fence.
-- **Signals.** A `Candidate` or `EndOfCandidates` changes nothing, because the server is
-  ICE-Lite (RTC-3). `Subscribe` takes the peer's first free send section of the
-  publication's kind, and is refused `Limit` when there is none. On router success the
-  subscriber alone receives `Subscribed(publication_id, section, mid, generation)`. The
-  section is the zero-based SDP media index, the MID is its negotiated token in bytes,
-  and the generation is the subscriber's admission epoch. A pending or active subscription
-  to the same publication is refused with `Exists`. A section is free again
-  once its publication's owner departs (RTC-8 Departures). `Unsubscribe` of a publication
-  the peer does not hold changes nothing and is not answered. A server-only signal from
-  a peer is answered `Refused(0, request)`. Otherwise a `Refused` code is the `RouterError` tag,
-  counted from 1 (`signal.code`).
-- **Loss.** `Lost` puts `Suspend` ahead of every waiting call and drops a waiting resume.
-  Every `Message` from then until resume is answered `Refused(Suspended, request)`. The comparison
-  runs at the `PartEnd` of the first Part with `snapshot` set. A stale snapshot leaves the
-  room suspended. Revokes are queued before the resume, so each fence holds on every unit
-  before the room routes again.
-- **Layers and Speakers.** `step` sends `Event.Layers(publication, mask)` to the publication's
-  owner as `Layers(publication, mask)`, and `Event.Speakers` to the room as
-  `Speakers(peers, count)`, each router id replaced by its seat's peer number. `Speakers`
-  carries a `List[u64]`, because `Inline` is not `codec`.
-- **Re-offer.** After the collisions one `peer.receive` found, the home unit makes one
-  re-offer (`peer.reoffer`): every section a down-track sends on names the track's
-  current SSRC and RTX SSRC (`a=ssrc`, `a=ssrc-group:FID`), at the next origin version,
-  which is also the `Offer` signal's version. It reaches the control unit as `Carry.Offer`
-  (SDP in the packet) and `Event.Offer`, and the adapter sends it to the peer. The peer's
-  `Answer` while a re-offer is in flight goes back through `router.answer_reoffer` to the
-  home unit as `Carry.Answer`. Each carry is dropped if its participant is fenced. The
-  answer is refused when no re-offer is in flight, when it names another version, or when
-  it does not parse or match the offer (`sdp.accept_answer`). A peer's
-  `Refused(code, ForOffer(version))` also refuses the matching in-flight re-offer.
-- **Refused re-offer.** The home unit changes nothing and raises `Shut` (`Carry.Shut`,
-  then `Event.Shut`). The adapter revokes the admission at its epoch, which closes the
-  session on every unit, and sends `Fenced` once the fence holds. Until then the session
-  runs on, so no unit holds a closed session. The seat then waits at the next epoch for the peer's fresh offer: that is the
-  rejoin. A re-offer raised while the room is lost cannot be sent, so it is treated as
-  refused. A media inbox that is full drops the carry, as it drops media. A dropped
-  `Offer` leaves the re-offer unanswered, and a dropped `Answer` leaves it in flight.
-- **Refused codes.** Code 0 is a signal the peer may not send. Codes 1 to 10 are the
-  `RouterError` tags in declaration order: `NoRoom`, `NoParticipant`, `NoPublication`,
-  `Fenced`, `Suspended`, `Exists`, `Limit`, `Unrepresentable`, `Peer` and `Capacity`.
-  Code 11 is an offer longer than `signal.OFFER_MAX` (RTC-8 Offer size).
