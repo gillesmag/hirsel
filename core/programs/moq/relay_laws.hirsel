@@ -780,6 +780,31 @@ fn dedup_and_switchover() -> Result[(), ()] {
     if moq.relay_group_publisher(rig.r, clone(sc), clone(tr), 2) != Some(rig.peer_rids[pub2]) {
         fail("group 2 did not switch over cleanly to pub2")
     }
+    // 3b. A group whose owner record was displaced by 256 newer groups accepts no object from
+    //     another publisher while its owner lives.
+    let tr_old = track(ns1(b"m8"), b"old-groups")
+    let pub3 = rig_add_peer(mut rig, 1306, Publisher, clone(sc), lim, 60)
+    let _ = peer_subscribe(mut rig.peers[sub1], 70, clone(tr_old), NoFilter, 10, None)
+    rig_settle(mut rig, 71, true)
+    let _ = peer_accept_subscribes(mut rig.peers[pub2])
+    let _ = peer_accept_subscribes(mut rig.peers[pub3])
+    rig_settle(mut rig, 72, true)
+    peer_publish(mut rig.peers[pub2], 73, make_obj(clone(tr_old), 1, 0, 0, Subgroup, 10, b"old-0"),
+        false)
+    rig_settle(mut rig, 74, true)
+    for g in 100u64 .. 356 {
+        peer_publish(mut rig.peers[pub2], 80 + g, make_obj(clone(tr_old), g, 0, 0, Subgroup, 10,
+            b"newer"), true)
+        rig_settle(mut rig, 81 + g, true)
+    }
+    peer_publish(mut rig.peers[pub3], 500, make_obj(clone(tr_old), 1, 3, 5, Subgroup, 10,
+        b"takeover"), true)
+    rig_settle(mut rig, 501, true)
+    for o in received_objects(rig.peers[sub1].events) {
+        if o.track == tr_old && o.group == 1 && o.id == 5 {
+            fail("a second publisher continued a group whose live owner the relay had forgotten")
+        }
+    }
     // 4. Conflicting duplicate (same group 2, id 0, different payload) -> malformed track!
     //    The FETCH reply is opened and the conflict arrives before any reply byte leaves.
     let bytes_before = moq.relay_track_bytes(rig.r, clone(sc), clone(tr))

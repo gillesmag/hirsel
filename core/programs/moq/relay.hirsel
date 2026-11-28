@@ -33,6 +33,8 @@ type UpstreamSub {
     req_id: RequestId
 }
 
+const GROUP_OWNERS: u64 = 256
+
 /// Group ownership for publisher switchover at group boundaries (moqt-23 §7.5.1, §7.7.1, M8).
 type GroupOwner {
     group: u64,
@@ -46,6 +48,9 @@ type RelayTrack {
     downstream: List[DownstreamSub],
     upstream: List[UpstreamSub],
     group_owners: List[GroupOwner],
+    // Highest group whose owner left `group_owners`. Groups at or below it without an owner
+    // record accept no object, so a forgotten group never changes publisher.
+    owner_floor: Option[u64],
     primary_pub: Option[u32],
     malformed: bool
 }
@@ -209,7 +214,8 @@ fn ensure_rtrack(mut r: Relay, take scope: Scope, take tr: codec.TrackName) -> u
         return i
     }
     list.push(mut r.tracks, RelayTrack(scope: take scope, track: take tr, downstream: list.new(),
-        upstream: list.new(), group_owners: list.new(), primary_pub: None, malformed: false))
+        upstream: list.new(), group_owners: list.new(), owner_floor: None, primary_pub: None,
+        malformed: false))
     list.len(r.tracks) - 1
 }
 
@@ -485,8 +491,26 @@ fn on_relay_object[D](mut r: Relay, mut io: LinkIo[D], now: u64, pub_sess: u32, 
             }
         },
         None => {
-            if list.len(r.tracks[ti].group_owners) >= 256 {
-                let _ = list.remove(mut r.tracks[ti].group_owners, 0)
+            if let Some(floor) = r.tracks[ti].owner_floor {
+                if obj.group <= floor {
+                    return
+                }
+            }
+            if list.len(r.tracks[ti].group_owners) >= GROUP_OWNERS {
+                let mut low = 0u64
+                for k in 1u64 .. list.len(r.tracks[ti].group_owners) {
+                    if r.tracks[ti].group_owners[k].group < r.tracks[ti].group_owners[low].group {
+                        low = k
+                    }
+                }
+                let lowest = r.tracks[ti].group_owners[low].group
+                if obj.group < lowest {
+                    // Older than every remembered group: it is the one forgotten.
+                    r.tracks[ti].owner_floor = Some(obj.group)
+                    return
+                }
+                let _ = list.remove(mut r.tracks[ti].group_owners, low)
+                r.tracks[ti].owner_floor = Some(lowest)
             }
             list.push(mut r.tracks[ti].group_owners, GroupOwner(group: obj.group,
                 pub_session: pub_sess))

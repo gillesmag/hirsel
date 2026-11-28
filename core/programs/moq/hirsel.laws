@@ -6,7 +6,7 @@ moq@1/laws/cancel_frees_state src=67b2eb8835d1211c sig=bcb5c8ff2e817b74 run=c2c0
 moq@1/laws/data_stream_totality_property src=32599d9025799729 sig=a64ecf26fa431b5f run=c2c0c6612d4cbb79 bug=699f54fe597a2977 oracle=26852c0b91f7e640 rows=pending
 moq@1/laws/datagram_copybreak_preserves_admission src=f1f39e7a9a93dd94 sig=5400c959511cb4a9 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 moq@1/laws/datagram_properties_overflow_preserves_wire_and_mtu src=67e81b8f68e15a28 sig=293fbbcdcaba4ba0 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
-moq@1/laws/dedup_and_switchover src=fe0cab723f0dcd55 sig=b1ecd3a2dbf67018 run=c2c0c6612d4cbb79 bug=fb4e86c0814f4b26 oracle=77b2aa96452d1a99 rows=pending
+moq@1/laws/dedup_and_switchover src=09af3a5aeede8577 sig=b1ecd3a2dbf67018 run=c2c0c6612d4cbb79 bug=fb4e86c0814f4b26 oracle=77b2aa96452d1a99 rows=pending
 moq@1/laws/delivery_timeouts_start_and_stop_apart src=429be0d1ba832c54 sig=d7c38bbb8114292c run=c2c0c6612d4cbb79 bug=794668d87f32bfd5 oracle=b9aed96b9dc5e124 rows=pending
 moq@1/laws/mixed_relay_routes_pooled_sessions_and_fences_track src=e7874e070de33556 sig=bc6375957cb35f16 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 moq@1/laws/object_bytes_and_no_preread_reserve src=1fbccfedd745bdc0 sig=aaa799dd845b3444 run=c2c0c6612d4cbb79 bug=eeace234acba2054 oracle=527f2251e28c1027 rows=pending
