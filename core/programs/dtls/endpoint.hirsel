@@ -620,34 +620,41 @@ pub fn send(mut e: Endpoint, data: Bytes, mut out: Bytes) -> Result[u64, DtlsErr
     }
     let mtu = e.c.mtu
     let room: u64 = int.widen(mtu)
-    // RFC 5246 section 6.2.1: a record's plaintext is at most MAX_PLAINTEXT whatever the MTU.
-    let fits = room - record_overhead(e.layer, true)
-    let chunk = if fits > MAX_PLAINTEXT {
-        MAX_PLAINTEXT
-    } else {
-        fits
-    }
+    // RFC 5246 section 6.2.1 caps a record's plaintext at MAX_PLAINTEXT whatever the MTU, so
+    // a full datagram holds `most` records and `fits` plaintext bytes and is exactly `mtu`
+    // long: the caller finds datagram boundaries by cutting `out` there (DTLS-3).
+    let overhead = record_overhead(e.layer, true)
+    let most = (room + MAX_PLAINTEXT + overhead - 1) / (MAX_PLAINTEXT + overhead)
+    let fits = room - most * overhead
     let mut total = 0u64
     let mut at = 0u64
     while at < list.len(data) {
-        let end = if list.len(data) - at > chunk {
-            at + chunk
+        let mut left = list.len(data) - at
+        let mut count = most
+        if left > fits {
+            left = fits
         } else {
-            list.len(data)
+            count = (left + MAX_PLAINTEXT - 1) / MAX_PLAINTEXT
         }
         let mut d: Bytes = list.with_capacity(room)
-        match write_record(mut e.layer, mtu, APPLICATION, list.slice(data, at, end), mut d) {
-            Ok(_) => (),
-            Error(Packet(Range)) => {
-                stop(mut e)
-                let mut notify: Bytes = list.with_capacity(room)
-                let _ = write_close_notify(mut e.layer, mtu, mut notify)
-                e.closed = Some(Local)
-                return Error(Packet(Range))
-            },
-            Error(x) => {
-                return Error(record_error(x))
-            },
+        while count != 0 {
+            let end = at + (left + count - 1) / count
+            match write_record(mut e.layer, mtu, APPLICATION, list.slice(data, at, end), mut d) {
+                Ok(_) => (),
+                Error(Packet(Range)) => {
+                    stop(mut e)
+                    let mut notify: Bytes = list.with_capacity(room)
+                    let _ = write_close_notify(mut e.layer, mtu, mut notify)
+                    e.closed = Some(Local)
+                    return Error(Packet(Range))
+                },
+                Error(x) => {
+                    return Error(record_error(x))
+                },
+            }
+            left -= end - at
+            count -= 1
+            at = end
         }
         let available = list.capacity(out) - list.len(out)
         if available < list.len(d) {
@@ -655,7 +662,6 @@ pub fn send(mut e: Endpoint, data: Bytes, mut out: Bytes) -> Result[u64, DtlsErr
         }
         list.append(mut out, d)
         total += list.len(d)
-        at = end
     }
     Ok(total)
 }

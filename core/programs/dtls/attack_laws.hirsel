@@ -274,7 +274,7 @@ fn epoch1_record(length: u64) -> Bytes {
     out
 }
 
-/// A connected pair at the largest MTU sends more than one record's plaintext.
+/// A connected pair at the largest MTU sends more than one datagram of application data.
 fn large_mtu_send_splits() {
     let a = party(811)
     let b = party(812)
@@ -292,19 +292,21 @@ fn large_mtu_send_splits() {
     if !is_connected(client) || !is_connected(server) {
         fail("large-MTU pair did not connect")
     }
-    let mut payload: Bytes = list.with_capacity(16500)
-    for i in 0u64 .. 16500 {
+    let mut payload: Bytes = list.with_capacity(70000)
+    for i in 0u64 .. 70000 {
         list.push(mut payload, int.narrow(i % 251))
     }
-    let mut sealed: Bytes = list.with_capacity(20000)
+    let mut sealed: Bytes = list.with_capacity(80000)
     match dtls.send(mut client, payload, mut sealed) {
-        Ok(written) if written == 16500 + 2 * 37 && written == list.len(sealed) => (),
+        Ok(written) if written == 70000 + 5 * 37 && written == list.len(sealed) => (),
         _ => fail("large MTU must still split application data at the TLS plaintext limit"),
     }
-    let records = records_in(single(sealed))
-    if list.len(records) != 2 || list.len(records[0]) != 16384 + 37 || deliver(mut server, rs, 0,
-        records) != payload {
-        fail("large-MTU application records did not carry the complete payload")
+    // The caller cuts the output every `mtu` bytes: each piece must hold whole records.
+    let mut datagrams: List[Bytes] = list.new()
+    list.push(mut datagrams, owned(list.slice(sealed, 0, 65507)))
+    list.push(mut datagrams, owned(list.slice(sealed, 65507, list.len(sealed))))
+    if deliver(mut server, rs, 0, datagrams) != payload {
+        fail("large-MTU datagrams cut at the MTU did not carry the complete payload")
     }
 }
 
@@ -312,11 +314,13 @@ fn large_mtu_send_splits() {
 /// copied and held unauthenticated, about 2 MB of peer-chosen bytes at defaults (attack 2434
 /// F6).
 /// Also: with an MTU above the plaintext limit, `send` sized a record by the MTU and
-/// refused the data instead of splitting it.
+/// refused the data, or cut a datagram short of the MTU so a caller splitting the output
+/// there breaks a record.
 /// oracle: RFC 5246 section 6.2.3 by hand: a sealed record is at most 16,384 + 8 (explicit
 /// nonce) + 16 (tag) = 16,408 bytes, so one byte more is never genuine. Section 6.2.1 limits
-/// a record's plaintext to 16,384 bytes, so 16,500 bytes need records of 16,384 and 116,
-/// each 13 (header) + 8 + 16 bytes longer under AES-128-GCM.
+/// a record's plaintext to 16,384 bytes and a record costs 13 (header) + 8 + 16 = 37 bytes
+/// under AES-128-GCM, so a 65,507-byte datagram needs 4 records carrying 65,359 bytes and
+/// 70,000 bytes leave 4,641 for a fifth record: 70,185 bytes, cut at 65,507 (DTLS-3).
 @test
 fn oversized_epoch1_never_held() -> Result[(), ()] {
     large_mtu_send_splits()
@@ -569,7 +573,8 @@ fn capacity_sweep_handshake() -> Result[(), ()] {
 }
 
 /// bug: an off-path plaintext epoch-0 fatal alert or close_notify before the peer's
-/// Finished verifies closes the endpoint and aborts the handshake.
+/// Finished verifies closes the endpoint and aborts the handshake; or a local close refused
+/// for output room discards its close_notify.
 /// oracle: DTLS-4 Alerts and DTLS-6: plaintext epoch-0 closing alerts are counted in
 /// `early_alert` and dropped without closing; the handshake completes and authenticated
 /// epoch-1 alerts still close, while a dead handshake still ends in Timeout. DTLS-4: local

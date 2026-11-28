@@ -18,7 +18,7 @@ dtls@1/laws/fragments_reassemble src=68b1c80f8ff21c19 sig=2f0d4772a66aa598 run=c
 dtls@1/laws/handshake_survives_loss src=c6c62647edefd230 sig=76f50e4171d755e1 run=c2c0c6612d4cbb79 bug=ac51100699e780b5 oracle=44b33ba9c6c25ac2 rows=pending
 dtls@1/laws/identity_shares_key src=3af77ad4f8fb0a9b sig=497600fe1bf66d68 run=c2c0c6612d4cbb79 bug=0853948122675f21 oracle=e243a28391ff49a3 rows=pending
 dtls@1/laws/offered_13_negotiates_12 src=05950a3dec244045 sig=70d92c61c0168aa4 run=c2c0c6612d4cbb79 bug=3651c50719ab88eb oracle=bb77e1af7ab08b37 rows=pending
-dtls@1/laws/oversized_epoch1_never_held src=c499a466ce866545 sig=b5a701ac53d0cfc2 run=c2c0c6612d4cbb79 bug=b33c5fd46d0bebf9 oracle=cc95c83cca20629e rows=pending
+dtls@1/laws/oversized_epoch1_never_held src=17f2039fd25ef5c6 sig=4f1c3a203cabb11e run=c2c0c6612d4cbb79 bug=b33c5fd46d0bebf9 oracle=cc95c83cca20629e rows=pending
 dtls@1/laws/possession_before_keys src=d940a7729b8ff900 sig=ca087300f953ac4e run=c2c0c6612d4cbb79 bug=630dc492bcc01d26 oracle=cca14c11a04dd324 rows=pending
 dtls@1/laws/record_replay_and_discards src=3898b4a922239894 sig=1f9d7d155b77f194 run=c2c0c6612d4cbb79 bug=607aaff82d41c798 oracle=bfa2c25b3df5cada rows=pending
 dtls@1/laws/refusals src=aa174559570d1304 sig=1814edcad299984e run=c2c0c6612d4cbb79 bug=af06dd6b7710fec1 oracle=7fd526a5d29273c3 rows=pending
