@@ -129,6 +129,19 @@ fn restart_is_recognized() {
 }
 
 fn reset_lengths() {
+    // Width three leaves one excess u64 value. Reject the first draw (zero).
+    // The second draw (one) selects 44 bytes, including the 16-byte reset token.
+    let mut draws: Bytes = clone(
+        b"\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00")
+    list.fill(mut draws, 28, 0)
+    let mut sampled = result.unwrap(quic.endpoint(provide.random_tape(take draws),
+        endpoint_config(), None))
+    let mut sampled_events: List[quic.Event] = list.new()
+    deliver(mut sampled, 1, CLIENT_ADDR, short_trigger(46), mut sampled_events)
+    let sampled_replies = drain(mut sampled, 1)
+    if list.len(sampled_replies) != 1 || list.len(sampled_replies[0]) != 44 {
+        fail("a reset length draw must retry after rejecting an excess random word")
+    }
     let mut e = qs3_server(None)
     let mut events: List[quic.Event] = list.new()
     for n in 1u64 .. 1501 {

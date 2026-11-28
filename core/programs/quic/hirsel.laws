@@ -29,6 +29,6 @@ quic@1/laws/scheduler_fairness_partial_batch_and_slot_reuse src=218bd435db54ad34
 quic@1/laws/server_pto_probes_initial_and_handshake_together src=17ef01f72bc9e01e sig=70235b33dc83f043 run=c2c0c6612d4cbb79 bug=a5dd0490c87ffd9a oracle=7bb0547a62a3ce44 rows=pending
 quic@1/laws/server_resends_initial_crypto_on_duplicate_client_initial src=7025fc574d268bf0 sig=737fc2e39a30b20d run=c2c0c6612d4cbb79 bug=baf89e8a2949717d oracle=a18e4d93c757c394 rows=pending
 quic@1/laws/shared_slices_charge_their_backing src=1b70e14bdcb95997 sig=de7caffbd6d5d3d7 run=c2c0c6612d4cbb79 bug=79b6e948d92f3b6b oracle=21ab809fe71f546c rows=pending
-quic@1/laws/stateless_reset_closes_and_never_loops src=395bd1183d05779f sig=d29c640b3b31487b run=c2c0c6612d4cbb79 bug=e14fc711c196a607 oracle=54b16fe028393217 rows=pending
+quic@1/laws/stateless_reset_closes_and_never_loops src=53ec8c4f3178e269 sig=42a64b666416a61d run=c2c0c6612d4cbb79 bug=e14fc711c196a607 oracle=54b16fe028393217 rows=pending
 quic@1/laws/steer_reaches_owner src=d1558929313de1b9 sig=e51040aaf657c1f4 run=c7b2a52baff70a63 bug=fa0dc5dc8d7b3c3a oracle=44a7d82934c72886 rows=pending
 quic@1/laws/varint_and_packet_number_vectors src=5211d432c3f789b5 sig=faac2b82272d6d6f run=c2c0c6612d4cbb79 bug=4286390f4d5d8a55 oracle=322d7d0b04d42bd7 rows=pending

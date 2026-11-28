@@ -97,10 +97,17 @@ fn reset_length(r: Random, n: u64) -> u64 {
     if n <= 43 {
         return n - 1
     }
+    let width = n - 43
+    // Exclude 2^64 mod width words so every remainder has the same number of inputs.
+    let reject_below = int.wrapping_neg(width) % width
     let mut draw: Bytes = list.with_capacity(8)
     host.random(r, mut draw)
-    let word: u64 = list.word_le(draw, 0)
-    43 + word % (n - 43)
+    let mut word: u64 = list.word_le(draw, 0)
+    while word < reject_below {
+        host.random(r, mut draw)
+        word = list.word_le(draw, 0)
+    }
+    43 + word % width
 }
 
 /// A short-header datagram that matches no connection. A reset from a peer whose token
