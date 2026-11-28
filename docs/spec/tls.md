@@ -1,24 +1,45 @@
 # TLS and secrets
 
-TLS is a provider operation. The provider performs the cryptography: the OS provider
-uses rustls. A program never handles private keys or records. A client asks for a
-handshake on a connected socket (TLS-1). A server reads the ClientHello on an accepted
-socket, chooses a certificate chain by the name the client asked for, and hands the
-provider that chain and a `Secret` private key (TLS-9). Either way the program gets back
-the two halves of an encrypted stream. Those halves are the `ReadHalf` and `WriteHalf` of
-[Net](net.md). After the handshake, `host.recv_bounded` and `host.send_pair` move plaintext, so code written over the
-halves works over TCP and over TLS without change.
+## Conformance profile
 
-A `Secret` is a credential that program code cannot read. Its bytes are held by the run,
-outside program memory. The one operation that sends them, `tls.send_secret`, writes them
-on a TLS stream whose verified name the secret permits.
+| Operation | Wire specification |
+| --- | --- |
+| Stream handshake, records and alerts | TLS 1.3, [RFC 8446 §§4–7](https://www.rfc-editor.org/rfc/rfc8446#section-4). The client also accepts TLS 1.2, [RFC 5246 §§5–8](https://www.rfc-editor.org/rfc/rfc5246#section-5). TLS-1 and TLS-9 define the endpoint roles. |
+| Name, application protocol and channel binding | SNI [RFC 6066 §3](https://www.rfc-editor.org/rfc/rfc6066#section-3), ALPN [RFC 7301 §3](https://www.rfc-editor.org/rfc/rfc7301#section-3) and `tls-server-end-point` [RFC 5929 §4.1](https://www.rfc-editor.org/rfc/rfc5929#section-4.1). |
+| Password authentication | SCRAM exchange, channel binding and grammar [RFC 5802 §§3, 5–7](https://www.rfc-editor.org/rfc/rfc5802#section-3), SHA-256 [RFC 7677 §3](https://www.rfc-editor.org/rfc/rfc7677#section-3) and SASLprep [RFC 4013 §2](https://www.rfc-editor.org/rfc/rfc4013#section-2). TLS-6 specifies the accepted PostgreSQL profile. |
+| Secret MAC, derivation and encryption | HMAC (RFC 2104 §2), JWS HMAC (RFC 7518 §3.2), HKDF (RFC 5869 §2), Argon2id (RFC 9106 §3), ChaCha20-Poly1305 (RFC 8439 §2.8) and AES-GCM (NIST SP 800-38D §§5–8, 2007 edition). |
+| Keys, signatures and certificates | PKCS#8 (RFC 5958 §2), Ed25519 (RFC 8032 §5.1 and RFC 8410 §§3, 7), ECPrivateKey (RFC 5915 §3), deterministic ECDSA (RFC 6979 §3), JWS ECDSA (RFC 7518 §3.4) and RSA (RFC 8017 §8). X.509 uses RFC 5280 §4.1 and RFC 3279 §2.2.3. WebRTC fingerprints use RFC 8122 §5. |
+| Key agreement | X25519 (RFC 7748 §§5, 6.1) and SEC 1, edition 2.0, §§2.3.3, 3.3.1 (uncompressed P-256 point and shared coordinate). |
+| Credential request encodings | The form byte encode set in [WHATWG URL §§1.3, 5.2](https://url.spec.whatwg.org/review-drafts/2026-08/#application-x-www-form-urlencoded-percent-encode-set) for secret insertions. STS uses RFC 3986 §§2.1, 2.3 for field values and the STS API version pinned in TLS-7. |
+| Packet keys | TLS-8 pins the schedules for TLS, DTLS, QUIC v1, SRTP and SFrame, including the multipath draft and SRTP erratum. |
+
+The provider performs the stream handshake. The program receives Net halves for
+plaintext I/O. A `Secret` designates key material and its permitted uses (TLS-5).
+A `Cred` designates a source of fresh credentials (TLS-7).
+
+## Profile settings
+
+These are the defaults for the profile. TLS-7 gives the endpoint override syntax.
+[SET-5](settings.md#set-5-operator-reference) defines when a setting has an operator-visible name.
+
+| Setting | Default |
+| --- | --- |
+| ALPN entry limit | 16 |
+| SCRAM iteration floor and ceiling | 4,096 and 1,000,000 |
+| Credential reply and web identity token size limit | 64 KiB |
+| IMDS address and port | `169.254.169.254:80` |
+| Requested IMDS token lifetime | 21,600 seconds |
+| STS endpoint and trust | `sts.amazonaws.com:443`, system roots |
+| Supported RSA modulus range | 2,048 through 4,096 bits |
+| Host P-256 generation candidate limit | 100 |
+| Initial credential key ID and token buffer sizes | 128 and 4,096 bytes |
+| Credential refresh window and initial retry delay | 300 s and 100 ms |
+| SFrame import base-key length range | 16 through 64 bytes |
+| SFrame KID block bit limit | 16 |
+| SFrame ratchet step limit per call | 65,536 |
+| Server certificate chain entry and body limits | 8 entries and 65,535 bytes |
 
 ## Types
-
-Module `tls` declares `connect`, `send_secret`, and the server handshake's `hello`,
-`server_name` and `accept` (TLS-9), which add the `Hello` type and the `TlsFailure` cases
-`Chain` and `Key`. Module `secret` declares `seal`,
-`narrow`, `share`, `render`, the MAC sink and the SCRAM sink (TLS-6).
 
 ```hirsel
 pub type Trust = System | Roots(Bytes)
@@ -27,8 +48,7 @@ pub type TlsFailure = Certificate(CertFailure) | Name | Alpn | Roots | Protocol(
 pub type CertFailure = UnknownIssuer | NameMismatch | Expired | NotYetValid | Invalid
 ```
 
-`NetError` gains the case `Tls(TlsFailure)`. Every other error a TLS operation reports is
-an existing `NetError` case with its existing meaning.
+A TLS failure is the `Tls(TlsFailure)` case of `NetError`. Other Net errors retain their ordinary meanings.
 
 | type | kind | bounds | logical size | cleanup |
 |---|---|---|---|---|
@@ -66,10 +86,9 @@ pub fn connect(n: Net, take s: Socket, name: String, trust: Trust, alpn: List[St
   still applies its own local trust policy (revocation and distrust data it already holds,
   certificate transparency), with network fetch off, and a chain it rejects is a mapped
   certificate failure.
-- **ALPN.** `alpn` lists the protocols to offer, in order of preference. An empty list
-  offers none. Each entry is 1 to 255 bytes, no entry appears twice, and there are at
-  most 16 entries. If the server chose a protocol, `Handshake.protocol` is its zero-based
-  index in `alpn`. Otherwise it is `None`.
+- **ALPN.** `alpn` offers the entries in order of preference under RFC 7301 §3.1.
+  Entries must be distinct and fit the ALPN entry limit. An empty list offers none.
+  `Handshake.protocol` is the selected entry's zero-based index, or `None`.
 - **Peer.** `Handshake.peer` is the observed leaf certificate digest: SHA-256 over
   the DER, split into four big-endian `u64` words. The chain itself is never returned.
 - **Resumption.** The OS provider may resume TLS 1.3 using an in-memory ticket from this
@@ -83,12 +102,9 @@ pub fn connect(n: Net, take s: Socket, name: String, trust: Trust, alpn: List[St
   channel binding and the results of subsequent plaintext operations. TLS wire records
   and tickets stay outside the recording. Replay delivers the captured results without
   a live handshake or access to the ticket cache ([CONC-15](tasks.md#conc-15-units)).
-- **Channel binding.** The provider also computes the stream's **binding value**, RFC 5929
-  §4.1's `tls-server-end-point`: the hash of the leaf's DER encoding with the hash function
-  of the leaf's signature algorithm, where MD5 and SHA-1 are replaced by SHA-256. A leaf
-  signed with SHA-256, SHA-384 or SHA-512 gives 32, 48 or 64 bytes. A leaf whose signature
-  algorithm names no single hash, such as Ed25519, gives no binding value. The runtime keeps
-  it on the socket record for TLS-6; no operation returns it.
+- **Channel binding.** TLS-6 uses the provider's `tls-server-end-point` value
+  (RFC 5929 §4.1). A leaf whose signature algorithm names no single hash, such as
+  Ed25519, yields no binding value. No operation returns the value.
 - **STARTTLS.** `s` may be a socket that `net.join` rebuilt after a plaintext exchange
   ([NET-7](net.md#net-7-owned-connections)). The handshake treats it as it treats any
   socket from `host.connect`.
@@ -111,17 +127,16 @@ When the provider is asked to perform the handshake, these failures are possible
 | leaf not valid for `name` | `Tls(Certificate(NameMismatch))` |
 | leaf or chain outside its validity at the provider's time | `Tls(Certificate(Expired))` or `Tls(Certificate(NotYetValid))` |
 | a malformed or unacceptable certificate, including a bad signature or a disallowed key usage | `Tls(Certificate(Invalid))` |
-| the peer sent a fatal alert | `Tls(Protocol(d))`, where `d` is the alert's description code (RFC 8446 §6). Example: 120 is `no_application_protocol`.
-| the client detected a protocol violation | `Tls(Protocol(0))`. 0 means no alert code was reported. Hirsel does not report the alert rustls sends in this case. |
-| the host had already received bytes on the socket that nobody had read, when the handshake was issued | `Tls(Protocol(0))`, and no byte is sent. The provider checks with one nonblocking `MSG_PEEK` before it writes the ClientHello. A server never speaks first in a TLS handshake, so such bytes are plaintext injected before TLS started ([NET-7](net.md#net-7-owned-connections)). |
+| the peer sent a fatal alert | `Tls(Protocol(d))` with the peer's description code (RFC 8446 §6) |
+| the client detected a protocol violation | `Tls(Protocol(0))`. Zero means no peer alert code was reported. |
+| unread transport bytes were present at issue | `Tls(Protocol(0))` before the provider sends any byte ([NET-7](net.md#net-7-owned-connections)) |
 | the transport ended before the handshake finished | `Tls(Closed)` |
 | a transport error | `Reset`, `Unreachable` or `Other(errno)`, as for a plain receive |
 | `until` passed | `TimedOut` |
 | the task was cancelled while the handshake was in progress | `Aborted` |
 
-`s` is consumed whatever the result. On success it lives on as the two halves. On every
-failure, cancellation or refusal, it is closed exactly once and every byte of TLS state
-behind it is released. This is how CLOSE consumes a `HostFile` ([core](core.md)).
+`connect` consumes `s` on every result. Success transfers ownership to the two halves.
+Failure, refusal or cancellation closes the socket exactly once and releases its TLS state.
 
 ### TLS-2: Plaintext on a TLS stream
 
@@ -148,11 +163,9 @@ The halves from `tls.connect` are ordinary halves. The rules of
   above. A later send flushes committed ciphertext before processing its own input.
   Drop makes the nonblocking attempt below. The caller advances its plaintext input
   by the returned count.
-- **Both directions.** One TLS session serves both halves. The provider serialises the
-  two halves' use of it, but only inside a callback and never across a wait. So a
-  receive in one task and a send in another proceed together, as they do on a plain
-  socket. Records that the session must send in reply, such as a key update response,
-  are sent by the next callback that can write.
+- **Both directions.** A receive in one task and a send in another can proceed
+  concurrently on the same session. The next callback able to write sends any
+  required protocol response, including a key update.
 - **Drop.** Dropping a TLS write half queues `close_notify` and makes one nonblocking
   attempt to send it with any committed ciphertext, then performs `SHUT_WR`. After a
   send that ended in `Aborted` or `TimedOut`, with no later send, the close resets the
@@ -163,8 +176,7 @@ The halves from `tls.connect` are ordinary halves. The rules of
   frees the session. Hirsel makes no promise that the crypto library wipes key-schedule
   memory.
 
-A program that must know the peer received everything waits for the peer's reply, as
-on a plain socket. A send that returned `Ok` does not mean the peer has read it.
+A committed send does not acknowledge receipt by the peer.
 
 ### TLS-3: Authority
 
@@ -186,10 +198,7 @@ Two things are required for a handshake. The socket must exist, which means its
   does not cover a `Roots` handshake, and a rule that pins roots does not cover a
   `System` handshake.
 
-A rule covers a handshake when all of these hold: one of its patterns covers `name`, its
-port range holds the socket's peer port, and its trust matches. The check reads the
-socket's peer address from the runtime's socket record. Asking the provider is not
-necessary.
+Coverage requires a matching name, peer port and trust in the same rule, before issue.
 
 `net.narrow` intersects `Tls` rules as it intersects the other rules. Name patterns
 intersect as sets of names: an exact name with a pattern that covers it gives the exact
@@ -199,16 +208,12 @@ intersect. Trusts intersect only when they are equal. An intersection with no na
 ports or unequal trusts is dropped. Narrowing never widens a rule
 ([CAP-7](capabilities.md#cap-7-attenuation)).
 
-The halves of a TLS stream keep the socket's issuing provider and its peer. Their
-operations go to the provider that performed `connect`, and no operation can point them
-at another peer. The runtime also keeps the verified `name` on the socket record. That
-is how `tls.send_secret` checks it (TLS-5).
+The halves remain bound to the issuing provider and peer. TLS-5 checks the name
+verified on that connection.
 
 ### TLS-4: Provider calls
 
-Two operation tags are added for the handshake and the secret sink, and two more for the
-SCRAM sink (TLS-6), which takes the next two free codes in `hirsel-core-ids`'s `host_op`. Everything else on a TLS stream uses the existing socket
-operations.
+The provider uses the following operation tags and states.
 
 | tag | operation | states |
 |---|---|---|
@@ -216,17 +221,8 @@ operations.
 | 23 | `SEND_SECRET` | C, I, D |
 | 68 | `SCRAM` (`secret.scram_sha256`) | C, I, D |
 | 69 | `SCRAM_VERIFY` (`secret.scram_verify`) | C, D |
-| 27 | `RECV_BOUNDED` on a TLS half | C, I, D, unchanged |
-| 26 | `SEND_PAIR` on a TLS half | C, I, D, unchanged |
-
-**Why the handshake is a new operation and plaintext I/O is not.** A handshake has
-arguments and a result that no existing operation has. A receive or a send on a TLS
-stream has the same arguments, the same bounds, the same committed-prefix rule and the
-same deadline as a plain one. Only the bytes on the wire differ, and the provider
-already chooses those for each handle. Separate TLS receive and send tags would make
-two copies of the same contract. They would also give the HTTP reader and writer two
-code paths, and a recording two frame shapes. `SEND_SECRET` is new because its arguments
-cannot be the bytes it sends.
+| 27 | `RECV_BOUNDED` on a TLS half | C, I, D |
+| 26 | `SEND_PAIR` on a TLS half | C, I, D |
 
 **`TLS_CONNECT`.** `Request.handle` is the socket key. `Request.path` points to the
 runtime's `TlsRequest` extension. It holds the `NetworkRequest` fields the socket
@@ -258,9 +254,8 @@ The callbacks work like the other socket operations:
 designation, the socket key, the extension fields above and the `Until` triple, and
 returns a `HirselCoreHostOutcome`.
 
-**Plaintext I/O.** `RECV_BOUNDED` and `SEND_PAIR` use the handle of a TLS half. The
-provider sees that the handle belongs to a TLS session and moves plaintext through that
-session. Their request layouts, `Pending` use and abort meanings are unchanged.
+TLS halves use the ordinary Net receive and send request layouts, pending states
+and abort results. TLS-2 defines their plaintext effects.
 
 **Errors.** `NetError` tag 9 is `Tls`. `IoError.code` carries the `TlsFailure`:
 
@@ -269,18 +264,11 @@ session. Their request layouts, `Pending` use and abort meanings are unchanged.
 - the second byte is the `CertFailure` case (UnknownIssuer 0, NameMismatch 1, Expired 2,
   NotYetValid 3, Invalid 4), or the alert code for `Protocol`.
 
-**Providers.** The OS provider (`os.rs` and `os_net.rs`) implements both tags with rustls
-and the `ring` crypto provider. It loads the host roots with `rustls-native-certs`. A
-provider that does not implement TLS answers `TLS_CONNECT`, `TLS_HELLO` and `TLS_ACCEPT`
-with `Tls(Protocol(0))`, and that is still a delivery. The evaluator calls the same
-operations through its own call form, which by [CAP-5](capabilities.md#cap-5-provider-operations)
-has no different behaviour. The scripted provider plays a peer script instead of doing
-cryptography. A script states the handshake result (a `TlsFailure`, or a protocol and a
-peer digest), then the plaintext the peer sends and the plaintext it expects. That is
-enough for every law below that does not test rustls itself.
-
-The server handshake is TLS-9's two operations, `TLS_HELLO` and `TLS_ACCEPT`.
-A client offers no client certificate and a server requests none.
+**Providers.** A provider without TLS delivers `Tls(Protocol(0))` for
+`TLS_CONNECT`, `TLS_HELLO` and `TLS_ACCEPT`. CAP-5 applies to the evaluator.
+A scripted peer supplies the handshake failure or the negotiated protocol and peer
+digest, the plaintext to receive and the plaintext it expects to be sent.
+The client offers no client certificate. TLS-9 defines the server operations.
 
 ### TLS-5: Secrets
 
@@ -317,7 +305,7 @@ most once:
 | `srtp_import(<dir>)` | `schedule.import_srtp`, with the secret as SRTP master key and salt, making a schedule of direction `<dir>`, `send` or `receive` ([TLS-8](#tls-8-packet-ciphers-and-key-agreement)) |
 | `traffic_import(<dir>)` | `schedule.import_traffic`, with the secret as a TLS 1.3 or QUIC traffic secret, making a schedule of direction `<dir>` (TLS-8) |
 | `sframe_import(<dir>)` | `schedule.import_sframe`, with the secret as an RFC 9605 base key. `<dir>` is `receive`, or `send,<kid>,<bits>`, which names the KIDs the holder may seal (TLS-8, SFrame schedules) |
-| `mtls_client_id` | use as a TLS client identity |
+| `mtls_client_id` | reserved TLS client identity use |
 
 A bare `*` is not a `tls_send` pattern: `hirsel run` refuses a grant that has it, and a
 `seal` or `unwrap` policy that has it is `Invalid`.
@@ -342,9 +330,8 @@ the host `mac` and permits no MAC. A policy with no use, a word given twice, an 
 word or a malformed pattern list is `Invalid`. The canonical text, which recordings and
 diagnostics print, writes `tls_send` first, then `tls_serve`, then `mac` or `verify`, `kdf`, `digest`, the `sign` uses in the
 order above, the `aead` and `open` uses with their algorithms in the order above, `wrap`, `srtp_import(<dir>)`,
-`traffic_import(<dir>)`, `sframe_import(<dir>)` and `mtls_client_id`, with each pattern as TLS-3 prints it. No
-operation yet reads `mtls_client_id`: a policy may hold it and `narrow` intersects it, so
-the policy's shape is final.
+`traffic_import(<dir>)`, `sframe_import(<dir>)` and `mtls_client_id`, with each pattern as TLS-3 prints it.
+`mtls_client_id` participates in policy intersection and authorizes no built operation.
 
 **Ingestion.** A secret's bytes enter the run in one of three ways:
 
@@ -382,14 +369,11 @@ the policy's shape is final.
   nor the policy. On success, sealing copies the bytes, then zeroes and refunds the
   owned source storage. A sealed secret that crosses to another unit
   ([CONC-15](tasks.md#conc-15-units)) designates the same bytes and keeps its policy. The program can still access any copies it made before sealing.
-- **`stdin.read_secret`.** This reads one line typed at the terminal on the run's
-  standard input, with echo off, into run-owned storage, with a policy in canonical
-  spelling ([stdin](../../core/std/api/stdin.md#secret-input)). The bytes never reach
-  program memory, so the secret is as opaque as a granted one. It admits `seal`'s charge
-  with the length fixed at 1024, `round_up_8(pattern_bytes + 1024 + 32)`, so the charge
-  does not depend on what was typed. An `Invalid` policy or a refused admission is decided
-  before the terminal is touched. A recording holds the designation and never the bytes or
-  their length.
+- **`stdin.read_secret`.** One terminal line enters run-owned storage with echo off.
+  It checks the canonical policy and admits the seal charge for the terminal line
+  limit before touching the terminal. Neither the charge nor the recording reveals
+  the typed length. The recording holds the designation only.
+  [Secret input](../../core/std/api/stdin.md#secret-input).
 
 `secret.narrow` keeps the uses of `s` that the new policy also permits and designates the
 same bytes. Its `tls_send` patterns are the TLS-3 intersection of the two lists, so
@@ -409,8 +393,7 @@ designation is dropped, the designation is **released**: the charge that `narrow
 `provide.secret` admitted for it is refunded. The bytes of a sealed secret stay while
 any designation of them is held, since `narrow` and `provide.secret` designate the same
 bytes. When the last of them is released, the runtime zeroes the bytes and refunds the
-charge that `seal` or the derivation admitted. So a program that seals a fresh token every hour and drops
-the old one holds the storage of one token, not of every token it has sealed.
+charge that `seal` or the derivation admitted.
 
 A release is not a provider operation: it passes no replay point, takes no step and cannot
 fail. Its refund is a `refund` take in the stream of the unit that pays the charge, at the
@@ -447,9 +430,8 @@ the run's private memory and descriptors, which hold a sealed secret's bytes, an
 while the run stays non-dumpable; it can still read any file or shared memory that holds
 those bytes, and the run's public process metadata
 ([EXEC-7](exec.md#exec-7-a-run-granted-exec-keeps-its-children-out-of-its-private-state)).
-Received plaintext is outside the TL10 guarantee because an
-authorized peer can return any bytes, and a recording keeps its replies exactly
-([recording](../recording.md#credentials)).
+An authorized peer can return any bytes. Its replies enter program memory, and a
+recording keeps them exactly. [Credential recordings](../recording.md#credentials).
 
 **The sink.** `tls.send_secret` sends one message built from `wire`, the plain bytes,
 by inserting the secrets and the lengths that `marks` names. The runtime builds the message;
@@ -472,10 +454,9 @@ a length of zero is `0`. A length range may not hold the `at` of a length group.
 HTTP head can carry `Content-Length` for a body that holds secrets: the group sits where
 the value goes, and its range is the body. The program never learns the number.
 
-**Form-urlencoding** is the `application/x-www-form-urlencoded` byte serializer (WHATWG
-URL §5.2). The bytes `*`, `-`, `.`, `_`, `0`–`9`, `A`–`Z` and `a`–`z` stay as they are.
-A space becomes `+`. Every other byte becomes `%` followed by two uppercase hexadecimal
-digits. The runtime encodes the secret's bytes; they never pass through program memory.
+Kind 1 percent-encodes each secret byte with the WHATWG form-urlencoded encode set
+and space-as-plus. The encoded bytes stay outside program memory.
+[URL Standard §§1.3, 5.2](https://url.spec.whatwg.org/review-drafts/2026-08/#application-x-www-form-urlencoded-percent-encode-set).
 
 `marks` is well formed when its length is a multiple of four, every `at` and range lies in
 `wire`, the offsets are in order, every index names an element of `secrets`, `b` is 0 for
@@ -516,11 +497,7 @@ a transport error after some bytes were committed, the half is **spent**: every 
 send on it gives `Reset`. The reason is that the caller cannot resume in the middle of
 bytes it cannot read. A failure before any byte was committed leaves the half usable.
 
-The HTTP client sends a request that holds a `Secret`, in a header or in its body, with
-one `send_secret` call: `wire` is the head and any body bytes given with it, kind 0 marks
-place header values, kind 0 or 1 marks place body segments, and a kind 2 mark writes
-`Content-Length` ([http](http.md#http-17-client-request-bodies)). On a plain-TCP
-connection, such a request fails `Denied` before any byte is sent.
+[HTTP-17](http.md#http-17-client-request-bodies) specifies the HTTP client's use of this sink.
 
 **The MAC sink.** `secret.hmac_sha1`, `secret.hmac_sha256`, `secret.hmac_sha384`
 and `secret.hmac_sha512` use a secret as an HMAC key without sending it. The runtime computes from run-owned
@@ -543,11 +520,8 @@ policy and public arguments, plus that delivery.
 [HMAC API](../../core/std/api/hmac.md#secret-keys).
 [CAP-8](capabilities.md#cap-8-the-replay-point).
 
-**Key operations.** `secret.wrap`, `secret.unwrap` and `secret.sign` use a secret as a key
-without revealing it. A connector stores an OAuth refresh token as `wrap`'s blob in a
-`store` row, so the token commits atomically with its account row, and opens it with
-`unwrap` when it needs it. The runtime computes from run-owned memory with ring's
-primitives; Hirsel has no cryptographic code of its own.
+**Key operations.** `wrap` and `unwrap` bind a secret's bytes and policy under a
+key-encryption key (KEK). `sign` returns a signature.
 
 A secret is **opaque** when the program never held its bytes: one from an entry grant, one
 made by a derivation sink from an opaque parent, or one unwrapped under an opaque KEK.
@@ -564,15 +538,9 @@ and answers its length, `1 + 4 + len(policy) + 32 + len(s) + 16`. `policy` is th
 canonical text of `s`'s policy. The construction is ChaCha20-Poly1305 (RFC 8439) under a
 key derived per blob: HKDF-SHA256 (RFC 5869) with the 32 random salt bytes as salt, the KEK
 as input keying material and `hirsel secret.wrap 1 chacha20-poly1305` as info. The nonce
-is twelve zero bytes. The reason is the nonce: ring offers AES-GCM and ChaCha20-Poly1305,
-neither with a nonce long enough to draw at random for every wrap under one long-lived
-KEK, and neither XChaCha20 nor AES-GCM-SIV. A fresh 256-bit salt gives every blob its own
-key, so each key seals one message and its fixed nonce is never reused; two salts
-collide with negligible probability. ChaCha20-Poly1305 rather than AES-GCM, because it is
-constant time without AES instructions. The associated data is the bytes
-`hirsel secret.wrap 1` and a zero byte, then the header up to the ciphertext: the
-version, the policy and the salt. So the policy is authenticated with the bytes and
-cannot be swapped, and the version names the construction.
+is twelve zero bytes. The fresh salt separates the keys for independent wraps.
+The associated data is `hirsel secret.wrap 1`, a zero byte, then every header byte
+before the ciphertext, including the version, policy length, policy and salt.
 
 `unwrap(kek, blob, uses)` opens a blob under `kek` and answers a new designation with one
 holder, policy `uses` and the opened bytes. `uses` must be within the policy the blob
@@ -590,9 +558,9 @@ seal, and `sign(<alg>)` in its policy fixes the algorithm:
 
 | `alg` | scheme | key | signature |
 | --- | --- | --- | --- |
-| `Ed25519` | Ed25519 (RFC 8032) | PKCS#8 v1 or v2 with the RFC 8410 OID | 64 bytes |
+| `Ed25519` | Ed25519 (RFC 8032 §5.1) | PKCS#8 v1 or v2 with the RFC 8410 OID | 64 bytes |
 | `P256` | ECDSA over P-256 with SHA-256 (JWS `ES256`). Host `Random` supplies fresh randomness. Virtual `Random` selects RFC 6979 | PKCS#8 with an RFC 5915 EC key | 64 bytes, `r ‖ s` |
-| `Rs256` | RSASSA-PKCS1-v1_5 with SHA-256 (RFC 8017 §8.2, JWS `RS256`) | PKCS#8 RSA key of 2048 to 4096 bits | the modulus length |
+| `Rs256` | RSASSA-PKCS1-v1_5 with SHA-256 (RFC 8017 §8.2, JWS `RS256`) | PKCS#8 RSA key within the supported RSA modulus range | the modulus length |
 
 The results, decided in this order:
 
@@ -628,10 +596,9 @@ held, in it or in another unit, the charge stays with the unit's owner until the
 pub fn derive_hmac_sha256(s: Secret, key_prefix: Bytes, data: Bytes, uses: String) -> Result[Secret, SecretError]
 ```
 
-The runtime computes HMAC-SHA256 over `data` with `key_prefix` followed by the bytes
-of `s` as the key. It keeps the resulting 32 bytes as a new sealed secret. The
-parent and child policies follow the derivation rule below. The runtime admits 64 bytes
-for the child, `round_up_8(32 + 32)` by that rule.
+The HMAC key is `key_prefix` followed by the bytes of `s` and the message is
+`data`. The 32-byte HMAC-SHA256 result becomes a sealed child under the
+derivation rule below.
 
 The call never waits. A successful result passes the replay point. A recording
 holds the parent designation, the child policy, `key_prefix` and `data`, and a
@@ -664,19 +631,11 @@ pub fn derive_hkdf_sha256(s: Secret, salt: Bytes, info: Bytes, len: u64, uses: S
 pub fn derive_argon2id(s: Secret, salt: Bytes, cost: Argon2Cost, len: u64, uses: String) -> Result[Secret, SecretError]
 ```
 
-`derive_hkdf_sha256` is HKDF with SHA-256 ([RFC 5869](https://www.rfc-editor.org/rfc/rfc5869)):
-Extract with `salt` and the bytes of `s` as input keying material, then Expand with `info`
-to `len` bytes. An empty `salt` is the 32 zero bytes of §2.2, which gives the same PRK.
-`derive_argon2id` is `argon2.id` ([core](core.md#argon2id)) with the bytes of `s` as the
-password, `salt`, an empty secret value and associated data, `cost` and `len`. Each keeps
-the `len` result bytes as a new sealed secret. HKDF turns a high-entropy key into keys for
-separate purposes, such as one AEAD key per tenant or per file; Argon2id turns a granted
-passphrase into a key. The runtime computes from run-owned memory. HKDF is ring 0.17.14's
-`hkdf::Salt::new(HKDF_SHA256, salt).extract(ikm)`, then `Prk::expand(&[info], len)` and
-`Okm::fill`, with `len` given through a wrapper type implementing `hkdf::KeyType`. ring's
-`expand` fails exactly when `len` exceeds `255 × 32`, the bound the rule below checks
-first, and an empty `salt` is an HMAC key of no bytes, which HMAC pads to the same block as
-32 zero bytes. Argon2id is `argon2.id`'s wrapper.
+`derive_hkdf_sha256` applies [RFC 5869 §§2.2–2.3](https://www.rfc-editor.org/rfc/rfc5869#section-2.2)
+with SHA-256, `salt`, the bytes of `s` as input keying material, `info` and output length `len`.
+`derive_argon2id` applies [core Argon2id](core.md#argon2id) with `s` as its password,
+`salt`, empty secret value and associated data, `cost` and `len`. Each returns its
+output as a new sealed secret.
 
 **The derivation rule.** It governs `derive_hmac_sha256`, `derive_digest`,
 `derive_hkdf_sha256` and `derive_argon2id` alike. The results, in this order:
@@ -684,8 +643,8 @@ first, and an empty `salt` is an HMAC key of no bytes, which HMAC pads to the sa
 - `Invalid` before issue, with no effect: the parent does not permit `kdf` (`digest` for
   `derive_digest`); `uses` is not a policy, or holds a use outside `mac`, `verify`, `kdf`,
   `digest`, `aead(<alg>)` and `open(<alg>)`;
-  `len` is outside `16` to `8160` for HKDF (the top is 255 SHA-256 blocks, RFC 5869 §2.3;
-  the floor is below); or, for
+  `len` is below the 16-byte HKDF security floor or above 255 SHA-256 blocks
+  (RFC 5869 §2.3); or, for
   Argon2id, any of `argon2.id`'s `Params` checks fails, `key` and `data` being empty; or,
   for `derive_digest`, `Raw` with `Sha256` and both `prefix` and `suffix` empty, or `uses`
   holding `digest` or `kdf`.
@@ -710,15 +669,9 @@ its custody is decided where it is made; an import key comes only from outside t
 `aead(chacha20-poly1305)` and `aead(aes256-gcm)` children need `len = 32` and
 `aead(aes128-gcm)` children `len = 16`; any other length is refused at use (the AEAD sink).
 
-HKDF's floor of 16 bytes keeps a `kdf` holder from reading a child. The output for `len = n`
-is a prefix of the output for `n + 1`, and the MAC sinks take a key of any length, so with
-1-byte children allowed, `mac` children of length 1, 2, … would give up any child's bytes
-one at a time, each for at most 256 local HMAC guesses. A floor is the fix rather than a
-rule per child use, because a short child holding `kdf` or `digest` leaks the same way
-through a `mac` grandchild. A residue remains: HMAC zero-pads a key shorter than its
-block, so children of lengths `n` and `n + 1`, both at most 64, give equal tags exactly
-when byte `n + 1` of the output is zero. Comparing them tells a holder which of those bytes
-are zero and nothing more.
+The HKDF floor prevents searching a child's key one output byte at a time through
+MAC children or grandchildren. HMAC zero-padding still makes equal tags observable
+for children of lengths `n` and `n + 1` through one hash block when the added byte is zero.
 
 Charges are the rule's: one step per call, plus Argon2id's block steps, and the admissions
 above. HKDF's work is bounded by `len`, which the rule bounds, and by the lengths of `salt`
@@ -746,8 +699,7 @@ pub fn aead_open(key: Secret, alg: AeadAlg, nonce: Bytes, aad: Bytes, sealed: By
 appends to the spare of `out` the ciphertext followed by the 16-byte tag, answering
 `len(plain) + 16`. `aead_open` takes `sealed` in that layout, checks the tag over `aad`
 and the ciphertext, and only when it holds appends the plaintext, answering
-`len(sealed) − 16`. That layout is what RFC 8439, JWE (`A128GCM`, `A256GCM`, split at the
-tag) and most file formats store.
+`len(sealed) − 16`.
 
 | `alg` | construction | key | nonce | tag | longest `plain` |
 | --- | --- | --- | --- | --- | --- |
@@ -755,28 +707,14 @@ tag) and most file formats store.
 | `Aes128Gcm` | GCM ([NIST SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final)) with AES-128 | 16 bytes | 12 bytes | 16 bytes | `2^36 − 32` bytes |
 | `Aes256Gcm` | GCM with AES-256 | 32 bytes | 12 bytes | 16 bytes | `2^36 − 32` bytes |
 
-The runtime is ring 0.17.14's `aead`: `UnboundKey::new` with `CHACHA20_POLY1305`,
-`AES_128_GCM` or `AES_256_GCM`, which refuses a key of any other length (the delivered
-`Invalid` below), wrapped in a `LessSafeKey`, with `Nonce::try_assume_unique_for_key`,
-which takes exactly 12 bytes. The longest `plain` column is ring's per-nonce limit for each
-algorithm (its `MAX_IN_OUT_LEN`), which the sink checks before issue. A seal copies `plain`
-into the spare of `out`, encrypts it there with `seal_in_place_separate_tag` and appends
-the tag after it. An open copies the ciphertext into the spare of `out`, decrypts it there
-with `open_in_place_separate_tag` against the tag taken from `sealed`'s last 16 bytes
-(`Tag::try_from`), and extends `out`'s length only when that succeeds, so neither copies
-through any other buffer and nothing is admitted. ring offers no AES-192, no nonce of
-another length and no truncated tag, and none is offered here: GCM
-with a nonce other than 96 bits derives its counter through GHASH, which SP 800-38D
-§8.2 and the attacks on it make the weaker choice, and a short tag weakens every message.
+The table fixes the supported key, nonce and tag lengths. The sink appends only
+to capacity supplied by the caller.
 
-**Nonces are the caller's.** The sink keeps no state, so it cannot see a nonce used twice
-under one key, and reuse is catastrophic: it reveals the XOR of the two plaintexts, and
-under GCM the authentication key, after which an attacker forges at will. A caller either
-counts (a 96-bit counter stored with the key) or draws the 12 bytes with `host.random` and
-seals at most `2^32` messages under one key (SP 800-38D §8.3). Beyond that it derives a key
-per message or per batch with `derive_hkdf_sha256` and a fresh salt, as `wrap` does. The
-nonce is an argument because the formats a program must read and write fix it: JWE,
-age-style files and record protocols each say how theirs is made.
+**Nonces.** The caller must use a fresh nonce for each seal under the same key.
+The sink keeps no reuse state. Use a counter stored with the key or draw the nonce
+with `host.random`, using at most `2^32` random nonces per key under
+[NIST SP 800-38D §8.3](https://csrc.nist.gov/pubs/sp/800/38/d/final).
+Beyond that limit derive a fresh key per message or batch with HKDF and a fresh salt.
 
 The results, decided in this order:
 
@@ -794,10 +732,8 @@ The results, decided in this order:
   program only whether the length matches, which the grant's author chose.
 - `Tampered`, `aead_open` only: `sealed` is shorter than 16 bytes, or the tag does not
   verify. A wrong key, nonce, `aad`, ciphertext byte or tag byte gives the same answer, and
-  nothing more: not which byte, and no plaintext. Nothing is appended. ring decrypts as
-  it authenticates, then compares the tags in constant time and zeroes every decrypted
-  byte when they differ, before the call returns, so no unverified plaintext becomes part
-  of `out` or reaches the program.
+  nothing more. The comparison takes constant time. Nothing is appended and no
+  unverified plaintext reaches the program.
 
 The last two are deliveries. Each operation is a provider operation
 ([CAP-5](capabilities.md#cap-5-provider-operations)), as the MAC sink is: its issue and its
@@ -808,25 +744,12 @@ recorded result. A recording of `aead_open` holds the plaintext it opened, so it
 sensitive as that plaintext, as a recording of received TLS plaintext is. To keep opened
 bytes sealed, store them with `wrap` and open them with `unwrap`, which give a `Secret`.
 
-**Charge.** Nothing is admitted: the result lands in capacity the caller holds, and the key
-schedule and working state are run-owned and never charged, as
-`send_secret`'s encodings are. Each call takes one step and the work steps of `aad` and
-`plain` or `sealed` together, the weight 1 and one per 256 bytes or part of their summed length, after the
-refusals and before any work ([MEM-30](budgets.md#mem-30-step-bounds)), as
-`sha256.blocks` and the signature kernels do ([core](core.md#signature-verification)).
-Neither operation waits.
-
-**Constant time.** Nothing the sink computes from the key or the plaintext varies in time
-or memory address with their values. ChaCha20 and Poly1305 are fixed sequences of
-additions, rotations, XORs and multiplications. AES runs on the CPU's AES instructions when
-it has them (AES-NI, ARMv8 AES), otherwise on ring's vector-permute AES (`vpaes`, SSSE3 or
-NEON) or its bitsliced software (`aes_nohw`), none of which looks up a table by secret
-index. GHASH runs on carry-less multiply instructions (PCLMULQDQ, VPCLMULQDQ, ARMv8 PMULL)
-or on ring's constant-time software multiply (its `gcm` fallback, after BearSSL's). The
-tag comparison is constant time (`verify_slices_are_equal`). The time may depend
-on the lengths of `nonce`, `aad` and `plain`, which the program already knows. An engine
-may choose among these paths by CPU; every path gives the same bytes, so by
-[SEM-8](semantics.md#sem-8-determinism) a run behaves the same on every CPU.
+**Charge and timing.** An AEAD call never waits or admits bytes. After preflight
+refusals and before work, it charges the call step and the MEM-30 work steps for
+the combined length of `aad` and `plain` or `sealed`. Key state is run-owned.
+Timing and memory addresses are independent of key and plaintext values. Time may
+depend on public input lengths. Every CPU gives the same result.
+[MEM-30](budgets.md#mem-30-step-bounds).
 
 ### TLS-6: SCRAM-SHA-256
 
@@ -838,52 +761,26 @@ pub fn scram_final_len(w: WriteHalf, client_first: Bytes, server_first: Bytes) -
 pub fn scram_verify(take c: Scram, server_final: Bytes) -> bool
 ```
 
-These three are in module `secret`. They authenticate with a `Secret` password by
-SCRAM-SHA-256 (RFC 5802 with RFC 7677's hash), as PostgreSQL's `scram-sha-256` method
-needs, without the password or any key derived from it reaching program memory.
+The three `secret` operations implement SCRAM-SHA-256 with a `Secret` password.
+RFC 5802 §3 and RFC 7677 §3 define the proof and server signature over the exact
+transcript. The password, salted password, client key, stored key and server key
+stay outside program memory. The proof goes only to the authorized stream.
+The `Scram` retains the expected server signature and exposes only a verdict.
+There is no general SCRAM-key or PBKDF2 accessor over a `Secret`.
 
-**What must stay inside.** RFC 5802 §3 derives, from the password and the server's salt and
-iteration count:
-
-- `SaltedPassword = Hi(Normalize(password), salt, i)`, which is PBKDF2-HMAC-SHA256 with a
-  32-byte output;
-- `ClientKey = HMAC(SaltedPassword, "Client Key")`, `StoredKey = H(ClientKey)` and
-  `ServerKey = HMAC(SaltedPassword, "Server Key")`;
-- `ClientProof = ClientKey XOR HMAC(StoredKey, AuthMessage)` and
-  `ServerSignature = HMAC(ServerKey, AuthMessage)`.
-
-Every one of these except the proof the server receives must stay with the run's secret
-bytes. `SaltedPassword` reproduces both keys, so it is as good as the password against
-that server. `ClientKey` authenticates as the client. `StoredKey` together with any captured
-proof gives `ClientKey`, by computing the client signature from the transcript and XORing it
-out. `ServerKey` impersonates the server. So Hirsel has no general PBKDF2 or SCRAM-key
-operation over a `Secret`. An HMAC tag with `SaltedPassword` as key over `"Client Key"` would
-be `ClientKey` itself. The one SCRAM operation takes the exact transcript bytes, emits the
-proof only onto the authorized connection, and keeps the expected server signature in a
-host-held `Scram` that answers only with a verdict.
-
-**Flow.** The program builds `client-first-message` itself, taking the nonce from
-`host.random` (18 random bytes in base64, as libpq and pgx use, is enough), and sends it.
-It receives `server-first-message`. It then calls `scram_sha256`, which sends
-`before ‖ client-final-message ‖ after` on `w`, and later passes the server's
-`server-final-message` to `scram_verify`. `before` and `after` carry the framing the
-protocol wraps around the message. For PostgreSQL, `before` is the `SASLResponse` header
-`p` with its 4-byte length, and `after` is empty. The program learns the message's length
-from `scram_final_len`, which runs the same checks as `scram_sha256` (below) except the
-two checks on the secret, and returns the exact byte length of the `client-final-message`
-that `scram_sha256` would send for these arguments.
+The caller draws its nonce from `host.random`, sends its client-first message and
+reads the server-first message. `scram_sha256` sends `before ‖ client-final-message ‖ after`.
+This lets the caller supply protocol framing without obtaining the proof.
+`scram_final_len` returns the exact client-final byte length after the same checks,
+apart from the checks on the secret. The caller passes the received server-final
+message to `scram_verify`.
 
 **Checks.** These run in order before issue. Each refuses with no host effect and no step
 beyond the call's own:
 
-1. `w` is not a TLS half from `tls.connect`: `Denied`. SCRAM over plain TCP gives an
-   attacker on the path material for offline password guessing, and channel binding needs
-   TLS. A half from `tls.accept` has no verified name ([TLS-9](#tls-9-server-handshake)).
-2. No `tls_send` pattern of `s` covers the verified name of `w`'s stream: `Denied`. On a TLS half of a
-   `provide.net` `Net`, a `Secret` from an entry grant also gives `Denied`, as for
-   `send_secret` ([TLS-5](#tls-5-secrets)). `tls_send` is the only use needed. The operation sends a
-   value computed from the password only to a host the password itself may be sent to,
-   and that value tells the host less than the password does.
+1. `w` must be a client TLS half from `tls.connect`, or the result is `Denied`.
+2. A `tls_send` pattern of `s` must cover the stream's verified name. A granted
+   secret on a `provide.net` half also gives `Denied` under TLS-5.
 3. The transcript is malformed: `Transcript`. `client_first` must be a GS2 header followed
    by `client-first-message-bare` (RFC 5802 §7):
    - The GS2 header is exactly `n,,`, `y,,` or `p=<cb-name>,,`. An authorization identity
@@ -899,11 +796,9 @@ beyond the call's own:
      same byte rule.
    - `<salt>` is padded standard base64 that decodes to at least one byte.
    - `<count>` is 1 to 10 decimal digits with no leading zero.
-4. `<count>` is outside 4096 to 1,000,000 inclusive: `Iterations`. RFC 7677 §4 sets
-   4096 as the minimum, and it is PostgreSQL's default. A lower count chosen by a server
-   or by an attacker makes a captured exchange cheap to guess offline. The ceiling bounds
-   the work an untrusted server can demand, which is about a second of one core at
-   1,000,000. It is above the 600,000 that OWASP recommends for stored PBKDF2-HMAC-SHA256.
+4. A count outside the SCRAM iteration floor and ceiling gives `Iterations`.
+   Hirsel enforces a lower bound where RFC 7677 §3 gives a recommendation, and
+   an upper bound on work requested by the peer.
 5. The GS2 header is `p=` with a `cb-name` other than `tls-server-end-point`, or `w`'s
    stream has no binding value (TLS-1): `Binding`. `tls-unique` is undefined for TLS 1.3,
    and PostgreSQL offers only `tls-server-end-point`.
@@ -918,28 +813,16 @@ current limit, and a refusal raises `Capacity` with nothing sent. The storage is
 when the `Scram` is consumed or dropped, or at once when the operation fails, since no
 `Scram` then exists. Nothing else is admitted.
 
-**Issue.** From the run-owned bytes of `s`, the runtime computes:
+**Issue.** Apply SASLprep (RFC 4013 §2). For PostgreSQL interoperability, use the
+original bytes when they are invalid UTF-8 or contain a prohibited code point.
+Use the exact GS2 header and server-first bytes. For `p=`, channel-binding data
+is the stream's binding value. For `n` and `y` it is empty. Compute and encode
+the client-final message under RFC 5802 §§3, 5–7 with RFC 7677 §3's hash.
+Only the expected server signature survives in the `Scram`. Hirsel gives no
+wiping guarantee for discarded SCRAM crypto state.
 
-- **Normalize.** The password is prepared with SASLprep (RFC 4013) as PostgreSQL's
-  `pg_saslprep` does. If the bytes are not UTF-8, or they contain a code point SASLprep
-  prohibits, the raw bytes are used unchanged, so a password set through PostgreSQL works
-  either way.
-- **Message.** `client-final-message-without-proof` is
-  `c=<base64(gs2-header ‖ cbind-data)>,r=<nonce>`. `gs2-header` is the exact prefix of
-  `client_first`. `cbind-data` is the stream's binding value for `p=`, and empty for `n` and
-  `y`. `AuthMessage` is `client-first-message-bare ‖ "," ‖ server_first ‖ "," ‖
-  client-final-message-without-proof`.
-- **Proof and signature.** The runtime computes `ClientProof` and `ServerSignature`, keeps
-  `ServerSignature` in the `Scram`'s storage, and drops everything else. Hirsel makes no
-  promise that the memory is wiped. It then sends `before ‖ client-final-message-without-proof
-  ‖ ",p=" ‖ base64(ClientProof) ‖ after` on `w`.
-- **Sending.** The send works as for `send_secret`: every byte is sent or the operation
-  fails with `Net(e)`. If it fails after committing some bytes, the half is spent. The
-  derivation runs at issue, before the first send attempt, and is not a cancellation point.
-
-`client-final-message` is
-`2 + len(base64(gs2-header ‖ cbind-data)) + 3 + len(nonce) + 3 + 44` bytes long, and that is
-what `scram_final_len` returns.
+Derivation at issue precedes the first send and cannot be cancelled partway.
+A failed send gives `Net(e)` and spends the half if it committed any bytes (TLS-5).
 
 **Verdict.** `scram_verify` consumes `c` and returns `true` exactly when `server_final` is
 `v=` followed by 44 base64 characters that decode to the kept `ServerSignature`, then either
@@ -982,15 +865,10 @@ A recording never holds the password, its normalized bytes, `SaltedPassword`, `C
 recorded outcome and verdict from a `Scram` with no bytes behind it
 ([recording](../recording.md#credentials)).
 
-The server's `v=` is also received plaintext in program memory, since the program reads it
-before passing it to `scram_verify`. So guessing material is in the program as it is on the
-wire; the sink keeps out only what would let the program authenticate without the server.
-What a tape does hold is the received plaintext, which includes the salt, the iteration
-count, the server's nonce and the server's `v=`. With the client-first message that the
-same tape's sends describe, that is enough to test password guesses offline at `<count>`
-PBKDF2 iterations per guess. A proof with its transcript would be the same. That is why
-the proof is never stored and the tape is credential-bearing: it is readable only by its
-owner, created at a fresh path, and exported only with `--include-credentials`.
+Received plaintext includes the server's verifier. Together with the public
+transcript it permits offline password guesses. The tape is credential-bearing,
+owner-readable, created at a fresh path and exported only with `--include-credentials`.
+[Credential recordings](../recording.md#credentials).
 
 ### TLS-7: Credential grants
 
@@ -999,21 +877,12 @@ pub type CredError = Room(key_id: u64, token: u64) | Net(NetError) | Token(IoErr
 pub fn fetch(c: Cred, mut key_id: String, mut token: String, until: Until) -> Result[(Secret, u64), CredError] waits
 ```
 
-These are in module `cred`. A `Cred` is a plain capability that designates one
-**credential source**: a host endpoint that issues short-lived AWS-style credentials.
-`cred.fetch` obtains a fresh set from it. The secret access key arrives as a `Secret`
-that the host sealed itself, so no byte of it is ever in program memory. The access key
-id, the session token and the expiry are public, and the program receives them as
-ordinary values. A session token authorizes nothing without a signature made with the
-secret key, and SigV4 hashes it into the canonical request, so it needs no sealing.
-
-**Why a grant.** Authority to obtain credentials enters by grant (CAP-4), not by a `Net`
-rule. A `Net` that reaches the metadata endpoint or STS would also let the program fetch the
-same response itself and read the key in plaintext, so keeping the key out of program
-memory would be a library convention, not a property of the run. With a `Cred` grant, only
-the host provider reaches the endpoint, and the run needs no `Net` rule for it. A static key
-is already a `Secret` grant (TLS-5) with a public key id, so it is not a credential source:
-a second way to grant the same bytes would make two rules for one thing.
+A `Cred` is a plain capability designating one host source of short-lived
+AWS-style credentials. Only the host needs endpoint access. A `Cred` grant
+confers no `Net` access and requires no such grant. `cred.fetch` returns the secret
+access key as a host-sealed `Secret`. Its bytes never enter program memory.
+The access key ID, session token and expiration are public. A static key uses a
+TLS-5 `Secret` grant and a public ID.
 
 **Grants.** `main` takes a `Cred` parameter, which the run configuration grants:
 
@@ -1028,12 +897,11 @@ policy of every secret key fetched from it, in TLS-5's command-line spelling. Th
 the longest space-separated suffix that parses as one, as for a `Secret` grant. The
 sources are:
 
-- `imds`: the instance metadata service, IMDSv2, at `169.254.169.254` port 80.
-  `imds:<ipv4>:<port>` names another address, so a test can run its own server.
-- `sts:<role-arn> [at:<name>:<port>] [roots:<pem-path>] file:<token-path>`: STS
-  `AssumeRoleWithWebIdentity` with the web identity token in `<token-path>`. The endpoint is
-  `sts.amazonaws.com` port 443 with the host's roots (TLS-3's `System`) unless `at:` and
-  `roots:` name others. `<token-path>` comes last and may hold spaces.
+- `imds` uses IMDSv2 at the IMDS address and port. `imds:<ipv4>:<port>` selects
+  the address explicitly.
+- `sts:<role-arn> [at:<name>:<port>] [roots:<pem-path>] file:<token-path>` uses
+  `AssumeRoleWithWebIdentity`. `at:` and `roots:` override the STS endpoint and
+  trust. The token path comes last and may contain spaces.
 
 Any other source, `static` included, is a misspelt grant: like a misspelt `Secret` or `Net`
 grant, the command reports the grant syntax and exits 2 before it reads the program. The launcher reads nothing from a source before the run starts.
@@ -1041,12 +909,11 @@ The token file is read by the provider at each fetch, since the identity provide
 it, and its bytes never enter program memory either.
 
 **The fetch.** `cred.fetch` waits, and is a cancellation point at its issue
-([CONC-7](tasks.md#conc-7-cancellation-points)). At issue, the provider starts the exchange
-on a host helper and the task parks. The provider:
+([CONC-7](tasks.md#conc-7-cancellation-points)). The provider performs the following exchange.
 
 - For `imds`, sends three HTTP/1.1 requests, each on its own connection with
   `Connection: close`. The first is `PUT /latest/api/token` with
-  `X-aws-ec2-metadata-token-ttl-seconds: 21600`, whose body is the session token for the next
+  `X-aws-ec2-metadata-token-ttl-seconds` set to the requested IMDS token lifetime. Its body is the session token for the next
   two. The second is `GET /latest/meta-data/iam/security-credentials/` with
   `X-aws-ec2-metadata-token`, whose first line is the role name. The third is the same
   path followed by that role name, whose body is a JSON object.
@@ -1061,15 +928,14 @@ on a host helper and the task parks. The provider:
   WebIdentityToken
   ```
 
-  The request uses TLS 1.3 and verifies the endpoint's name. rustls runs the handshake; the provider opens the records after it in place in its
-  own buffer, since rustls' record layer keeps plaintext in memory it never zeroes. A server
-  that offers only TLS 1.2 gives `Net(Tls(Protocol(_)))`.
+  The request uses TLS 1.3 and verifies the endpoint's name. A TLS-1.2-only
+  endpoint gives `Net(Tls(Protocol(_)))`.
   Each value is sent with every byte outside RFC 3986's unreserved set as `%XX`. The reply
   is XML, and its fields are read inside its `Credentials` element.
 
-The provider receives each reply into run-owned host memory of at most 64 KiB, and zeroes
-each buffer that held key bytes before it frees it. It reads these fields from the last
-reply:
+Each reply must fit the credential reply size limit. The provider zeroes every
+host buffer containing key bytes before freeing it. It reads these fields from
+the final reply.
 
 | meaning | IMDS JSON member | STS XML element |
 |---|---|---|
@@ -1095,8 +961,9 @@ epoch. The caller compares it with `host.wall_ms(c) * 1000000`. The failures are
 - `Token(e)`: the `sts` token file could not be read (`NotFound` for a missing file,
   `Denied` for a permissions failure), or is empty (`Token(NotFound)`).
 - `Status(code)`: a reply whose HTTP status is not 200.
-- `Malformed`: a reply or web identity token over 64 KiB, a missing member or element,
-  a value with an escape, an expiry in another form, or an IMDS `Code` other than `Success`.
+- `Malformed`: a reply or web identity token exceeds its size limit, a required
+  member or element is missing, a value has an escape, the expiry is malformed,
+  or the IMDS `Code` differs from `Success`.
 
 The provider only reads regular files for `file:` and `roots:`. A named pipe gives
 `Token(Other(EINVAL))` or `Net(Tls(Roots))` respectively. File refusals include no file
@@ -1115,9 +982,7 @@ released, the runtime zeroes the bytes. A fetched secret is treated as a granted
 this chapter tells the two apart: it never satisfies a TLS half of `provide.net`
 (`send_secret` and `scram_sha256` give `Denied`).
 
-**No virtual form.** There is no `provide.cred`, and the model world grants no `Cred`. A
-test of a program that fetches credentials runs natively against a server of its own,
-named by the grant's `imds:` address or `sts` endpoint and roots.
+There is no `provide.cred`, and the model world grants no `Cred`.
 
 **Replay.** `cred.fetch` is a provider operation
 ([CAP-5](capabilities.md#cap-5-provider-operations)) and passes the replay point at issue
@@ -1133,9 +998,7 @@ A recording's grant record for a `Cred` holds the parameter name, the source tex
 canonical policy, as a `Secret` grant record does. A replay contacts no endpoint and
 reads no token file. It delivers the recorded outcome, and a recorded success makes a
 designation with no bytes behind it, as a replayed grant has
-([recording](../recording.md#credentials)). No operation reads a secret's bytes, so the
-program computes the same values. A MAC tag computed with the key is a delivery of its own
-and comes from the recording.
+([recording](../recording.md#credentials)).
 
 **Std credentials.** Std's `cred` module wraps the fetch in a record:
 
@@ -1145,46 +1008,30 @@ pub fn credentials(c: Cred, until: Until) -> Result[Credentials, CredError] wait
 pub fn from_secret(take access_key_id: String, take secret: Secret, take session_token: String) -> Credentials
 ```
 
-`credentials` reserves 128 bytes for the key id and 4096 for the token, and on `Room` it
-reserves the reported lengths and fetches once more. `from_secret` builds the record of a
-static key from a `Secret` grant, with `expires_ns` equal to `u64` max, so a client takes
-one record type whatever the key's source. The refresh policy belongs with the SigV4
-`Signer`. It fetches when the expiry is less than 300 s away, retries after 100 ms
-doubling, and validates new credentials with a signed `HEAD` of the bucket before it
-replaces the old set, which stays in use until it expires.
+`credentials` reserves the initial credential key ID and token buffer sizes.
+On `Room` it reserves both reported lengths and fetches once more. `from_secret`
+sets `expires_ns` to `u64` max for a static key. The refresh policy belongs with the
+SigV4 `Signer`. It fetches within the credential refresh window and doubles the
+delay after each retry, starting at the initial retry delay. It validates the
+new credentials with a signed bucket `HEAD` before replacing the old set, which
+remains usable until expiry.
 
 ### TLS-8: Packet ciphers and key agreement
 
-Datagram security protocols seal every packet under a long-lived key. QUIC
-([RFC 9001](https://www.rfc-editor.org/rfc/rfc9001)), DTLS 1.2
-([RFC 6347](https://www.rfc-editor.org/rfc/rfc6347)) and 1.3
-([RFC 9147](https://www.rfc-editor.org/rfc/rfc9147)), and SRTP and SRTCP
-([RFC 3711](https://www.rfc-editor.org/rfc/rfc3711), [RFC 7714](https://www.rfc-editor.org/rfc/rfc7714))
-do this thousands of times a second. They also agree a fresh key with each peer and mask
-packet numbers. TLS-5's AEAD sink suits file formats: it caches each expanded key with
-the owned secret bytes, and the caller picks the nonce. TLS-8 adds what packet protocols need:
+The packet APIs issue opaque key shares, schedules, sealers, openers and header
+masks. The schedule fixes the protocol labels, output boundaries and permitted
+purpose of each key. Agreement results and derived protocol keys never enter
+program memory. Libraries own handshake transcripts, authentication, retransmission,
+replay windows and key-update timing.
 
-- an ephemeral **key share** for X25519 or P-256 agreement;
-- a **key schedule** per protocol, which takes the share and the peer's public key and
-  derives every protocol key under the protocol's own labels;
-- **sealers** and **openers**, issued by a schedule, which hold an expanded key for their
-  whole life and derive each nonce from a packet counter;
-- **header masks** for QUIC header protection and DTLS 1.3 record-number encryption;
-- the Finished values of TLS 1.3 and TLS 1.2;
-- a P-256 **signing key** generated in the run, for a self-signed DTLS certificate.
-
-The handshake messages, transcripts, retransmission, replay windows and key-update
-timing are library code over these operations. Agreed values, master secrets, traffic
-secrets and derived protocol keys stay in the schedule, which uses each value for the
-purpose its protocol gives it. A `Secret` can designate caller-supplied import material.
-
-**Why schedules and not derivation sinks.** A generic derivation lets a caller pick the
-label, the output slice and the child's uses. Then a short slice of a key block, given a
-use that answers observable queries, can be found by trying every value, and slice by slice
-the whole block falls. The same parent derived twice with different uses yields the same
-bytes under two purposes, so a payload key could serve as a header-mask key. A schedule
-fixes the labels, the output boundaries and the purpose of every output, and it computes
-each output once.
+| Schedule | Normative construction |
+| --- | --- |
+| `Tls13` | [RFC 8446 §§4.4.4, 5.3, 7.1–7.3](https://www.rfc-editor.org/rfc/rfc8446#section-7.1) |
+| QUIC v1 and `QuicMultipath` | [RFC 9001 §§5, 6](https://www.rfc-editor.org/rfc/rfc9001#section-5) and [draft-ietf-quic-multipath-15 §§2.4, 2.5](https://www.ietf.org/archive/id/draft-ietf-quic-multipath-15.html#section-2.4) |
+| `Dtls13` | TLS 1.3 schedule with [RFC 9147 §§4.2.3, 4.5, 5.9, 8](https://www.rfc-editor.org/rfc/rfc9147#section-5.9) |
+| `dtls12` | [RFC 5246 §§5, 6.3, 7.4.9, 8.1](https://www.rfc-editor.org/rfc/rfc5246#section-5), [RFC 7627 §§3–4](https://www.rfc-editor.org/rfc/rfc7627#section-4), [RFC 6347 §4.1](https://www.rfc-editor.org/rfc/rfc6347#section-4.1), [RFC 5288 §3](https://www.rfc-editor.org/rfc/rfc5288#section-3) and [RFC 7905 §2](https://www.rfc-editor.org/rfc/rfc7905#section-2) |
+| DTLS-SRTP and imported SRTP | [RFC 5705 §4](https://www.rfc-editor.org/rfc/rfc5705#section-4), [RFC 5764 §§4.1.2, 4.2](https://www.rfc-editor.org/rfc/rfc5764#section-4.2), [RFC 3711 §§3.3–3.4, 4](https://www.rfc-editor.org/rfc/rfc3711#section-4), [RFC 6188 §§3, 7](https://www.rfc-editor.org/rfc/rfc6188#section-3) and [RFC 7714 §§8–12](https://www.rfc-editor.org/rfc/rfc7714#section-11) with [verified erratum 4938](https://www.rfc-editor.org/errata/eid4938) |
+| SFrame | [RFC 9605 §§4.4–4.5, 5.1](https://www.rfc-editor.org/rfc/rfc9605#section-4.4), suite `0x0004` |
 
 ```hirsel core
 pub opaque resource type KeyShare
@@ -1241,7 +1088,6 @@ pub fn open_into(c: Opener, domain: u64, seq: u64, src: Bytes, aad_at: u64, at: 
 pub fn mask(m: HeaderMask, sample: Bytes, at: u64) -> Inline[u8, 5]
 ```
 
-The `sign` operation takes the `Random` used by ECDSA (randomness, below).
 
 `inspect` reads a space's packet cipher and permitted directions without issuing a key.
 It answers `Invalid` for an absent space and `Spent` for a retired space.
@@ -1251,10 +1097,9 @@ neither domain is marked issued. A recorded pair binds each sealer to its positi
 
 | type | kind | bounds | logical size | cleanup |
 |---|---|---|---|---|
-| `KeyShare` | resource, mechanical | `cross` | 8 | erases what Hirsel owns of its state (zeroing, below) and refunds 64 bytes |
-| `Schedule` | resource, mechanical | `cross` | 8 | zeroes its secrets, retires its sender ledger and refunds its charges |
-| `Sealer`, `Opener` | resource, mechanical | `cross` | 8 | zeroes the state Hirsel owns and refunds 1024 bytes |
-| `HeaderMask` | resource, mechanical | `cross` | 8 | zeroes the state Hirsel owns and refunds 512 bytes |
+| `KeyShare` | resource, mechanical | `cross` | 8 | erase owned state and refund the share |
+| `Schedule` | resource, mechanical | `cross` | 8 | erase secrets, retire sender ledgers and refund schedule charges |
+| `Sealer`, `Opener`, `HeaderMask` | resource, mechanical | `cross` | 8 | erase owned state and refund the object |
 
 Each type is a capability type in the sense of `Secret`
 ([CAP-2](capabilities.md#cap-2-capabilities-are-opaque)). It has neither `key` nor `codec`, so
@@ -1275,32 +1120,22 @@ returns the agreed value or makes a `Secret` of it. The results, in this order:
 - `Capacity(c)` before issue when the current limit refuses the share's 64 bytes.
 - The share.
 
-The constructor computes the shared value. For X25519 that is the 32-byte output. For P-256
-it is the 32-byte X coordinate of the product (SEC 1 §3.3.1), which TLS uses as the premaster
-secret. It refuses a peer key that is not valid, as a delivered `Invalid`, with the share
-consumed. For X25519 that is any length but 32, or an all-zero output, which comes from a
-small-order point (ring's `x25519.rs:158-163`). For P-256 it is anything but an uncompressed
-point on the curve and not at infinity (ring's `ecdh.rs:99-120`).
-
-The other participant can compute the shared value too, and the program chooses the peer key
-it agrees with. So an agreement authenticates nobody. The handshake's signature and Finished
-values do that, and they are the library's to check. Opacity (randomness, below) records
-where key material came from and who has held it. It never means that no one else knows the
-value.
+Agreement uses RFC 7748 §6.1 for X25519 and the 32-byte product X coordinate of
+SEC 1 v2 §3.3.1 for P-256. A bad peer key delivers `Invalid` and consumes the share.
+X25519 requires a 32-byte peer key and a nonzero result. P-256 requires an
+uncompressed point on the curve other than infinity. The caller chooses the peer
+key. Authentication requires the library's signature and Finished checks.
 
 **Signing key and certificate.** `secret.p256_key(r, uses, mut public)` generates a P-256
-key. It makes a new designation, with policy `uses`, of the key's PKCS#8 v1 document: the
-138 bytes that ring's `EcdsaKeyPair::generate_pkcs8` writes for `ECDSA_P256_SHA256_FIXED_SIGNING`.
-That document is a fixed template around the 32-byte scalar and the 65-byte public point.
-The results, in this order:
+key. It designates the 138-byte PKCS#8 v1 document containing the 32-byte scalar
+and 65-byte public point, with policy `uses`. Results in order:
 
 - `Invalid` before issue: `uses` is not a policy whose set of uses is `{sign(p256)}` or
   `{sign(p256), tls_serve}`, in any order. The second makes a key that signs its own
   certificate and then serves it
   ([TLS-9](#tls-9-server-handshake)).
 - `Capacity(c)` before issue: `public`'s spare is shorter than 65.
-- `Capacity(c)` before issue: the current limit refuses `round_up_8(138 + 32) = 176` bytes
-  for the document, as `seal` admits.
+- `Capacity(c)` before issue if the current limit refuses the document charge below.
 - The draws, then the designation and the 65 public bytes appended to `public`.
 
 `sign` with the key signs the certificate. The self-signed certificate whose DER WebRTC
@@ -1318,31 +1153,20 @@ program. A host draw comes from `host.random`'s source, and a virtual stream nev
 
 | operation | host `Random` | virtual `Random` ([provide](core.md#provide)) |
 | --- | --- | --- |
-| `key_share(X25519)` | ring 0.17.14 `EphemeralPrivateKey::generate(&X25519, &SystemRandom)` | one 32-byte draw: the private key, as x25519-dalek's `StaticSecret::from` takes it |
-| `key_share(P256)`, `p256_key` | ring's `EphemeralPrivateKey::generate(&ECDH_P256, ..)` or `EcdsaKeyPair::generate_pkcs8`, with `SystemRandom` | 32-byte draws, each a big-endian candidate scalar, until a candidate `k` satisfies `1 <= k < n`, the group order. That candidate is the key, in RustCrypto `p256` 0.14.0's `SecretKey::from_bytes`. The provider loops with no cap; the stream is a pure function of the seed, so the count is too |
-| `sign(Ed25519)`, `sign(Rs256)` | no draw: both are deterministic (RFC 8032; ring's PKCS#1 v1.5 padding draws nothing) | no draw |
-| `sign(P256)` | ring's `EcdsaKeyPair::sign` with `SystemRandom` | no draw: deterministic ECDSA ([RFC 6979](https://www.rfc-editor.org/rfc/rfc6979)) by `p256` 0.14.0's `SigningKey`, which gives the same `r ‖ s` encoding |
+| `key_share(X25519)` | fresh host private key | one 32-byte draw interpreted under RFC 7748 §5 |
+| `key_share(P256)`, `p256_key` | fresh host private key | successive 32-byte big-endian candidates until `1 <= k < n` (group order), without a retry limit |
+| `sign(Ed25519)`, `sign(Rs256)` | no draw | no draw |
+| `sign(P256)` | fresh host randomness | no draw, deterministic ECDSA ([RFC 6979 §3](https://www.rfc-editor.org/rfc/rfc6979#section-3)) with the same fixed-width signature |
 
-**A host source that fails ends the run.** Core promises that `host.random` fills exactly
-the positive capacity it is given. The operation has no error result for a failed source. TLS-8
-makes the consequence explicit, for `host.random` and for every host draw here. Each of the
-following is a **terminal provider failure**:
-
-- a `getrandom` error, or a read that returns fewer bytes than asked and then an error;
-- ring's P-256 generation rejecting 100 candidates in a row (its `generate` and
-  `generate_pkcs8` return `Unspecified`);
-- ring's `EcdsaKeyPair::from_pkcs8` failing on its `SystemRandom` while initializing the
-  nonce key, after validating the document;
-- ring's `EcdsaKeyPair::sign` failing on its `SystemRandom`.
-
-On a terminal provider failure the runtime stops the run with a diagnostic naming the
-operation and the source error. No task observes a result: neither a short buffer, nor a
-refusal, nor `Invalid`. A recording ends at the last frame written. The native adapter must
-not deliver a `Random` request with fewer bytes than the requested capacity, and the signing wrapper must
-not map a ring failure on a host `Random` to `Invalid`; `Invalid` stays for a key that is not
-PKCS#8 for its algorithm. A virtual tape that runs out is a different thing: it is the
-drawing task's `Bounds` fault (`provide.random_tape`, below). Build law
-`host_random_failure_ends_run`.
+**Host random failure.** A host random operation fills the requested positive
+capacity or ends the run. Terminal failures include a source read error,
+including after a partial read, exhausting the host P-256 generation candidate
+limit, a randomness failure initializing the nonce key after validating a
+P-256 document, and a randomness failure signing with that key.
+A terminal provider failure stops the run with a diagnostic naming the operation
+and source error. No task obtains a result and a recording ends at its last frame.
+`Invalid` remains the verdict for an invalid signing document. A virtual random
+tape that runs out raises `Bounds` in the drawing task.
 
 A draw of `n` bytes takes `n / 8` steps of the cell's SplitMix64 stream, eight
 little-endian bytes per step, in the order the table gives. So the stream after a TLS-8
@@ -1359,19 +1183,12 @@ operation is exactly where `host.random` calls of those lengths would have left 
   issue. An opaque key is signed only with host randomness. A key drawn virtually may be
   signed with a host `Random`, through ring. The PKCS#8 template is ring's, so ring parses it.
 
-**The simulation backend.** The virtual rows run on RustCrypto `p256` 0.14.0 (features
-`arithmetic`, `ecdh`, `ecdsa` and `pkcs8`) and `x25519-dalek` 3.0.0 (`static_secrets` and
-`zeroize`), with default features off. A virtual `sign(P256)` takes the same key bytes a
-host one does: any PKCS#8 that ring's `EcdsaKeyPair::from_pkcs8` accepts for
-`ECDSA_P256_SHA256_FIXED_SIGNING`, not only `p256_key`'s 138-byte template. It decodes them
-with `p256`'s `SecretKey::from_pkcs8_der` and applies ring's checks too: PKCS#8 v1, the
-`id-ecPublicKey` algorithm with the P-256 curve OID, an RFC 5915 `ECPrivateKey` of version 1
-with a 32-byte private key, and the embedded public key present and equal to the scalar's
-point. A document that fails any of these is `Invalid`, as on the host path. The X25519
-adapter rejects an all-zero agreement with dalek's `SharedSecret::was_contributory`, and
-`Invalid` follows exactly as on ring. Neither consumes ring's `test::rand`: a virtual draw is computed by
-the provider and handed to the backend as bytes. The host rows stay on ring. Both backends
-compute the same functions, so a simulated peer agrees with a host peer (PC8).
+**Simulation.** Host and virtual P-256 signing accept the same PKCS#8 v1 inputs,
+including documents beyond the fixed template from `p256_key`. The algorithm is
+`id-ecPublicKey` with the P-256 curve OID. The inner RFC 5915 `ECPrivateKey`
+has version 1, a 32-byte scalar and an embedded public point equal to that
+scalar's point. Other documents give `Invalid`. Both providers apply the peer-key
+checks above and compute interoperable agreement values.
 
 **Schedules.** A schedule holds a protocol's secrets in its run-owned storage and derives
 everything the protocol needs from them, with the protocol's exact labels. The program
@@ -1404,35 +1221,18 @@ the registry entry's admissions.
 
 The constructors and transitions:
 
-- **`tls13(p, side, take k, peer, hello_hash)`** runs the
-  [RFC 8446 §7.1](https://www.rfc-editor.org/rfc/rfc8446#section-7.1) schedule with no PSK.
-  `hello_hash` is the transcript hash through ServerHello. The early secret is
-  `HKDF-Extract(0, 0^HashLen)`. The handshake secret is
-  `HKDF-Extract(Derive-Secret(early, "derived", ""), shared)`. The client and server handshake
-  traffic secrets are `HKDF-Expand-Label(hs, "c hs traffic" or "s hs traffic", hello_hash,
-  HashLen)`. `hello_hash` is already a transcript hash, so it is the context exactly as
-  supplied. RFC 8446's `Derive-Secret(s, l, m)` is `HKDF-Expand-Label(s, l,
-  Transcript-Hash(m), HashLen)`, so passing the hash where `m` goes would hash it a second
-  time and give a key no peer uses (build law `tls13_prehashed_context`). The two
-  `"derived"` steps keep `Derive-Secret(s, "derived", "")`, whose context is the hash of no
-  messages. The schedule is then at `Handshake`.
-- **`application(mut s, finished_hash)`** derives the master secret,
-  `HKDF-Extract(Derive-Secret(hs, "derived", ""), 0^HashLen)`, and the application traffic
-  secrets, `HKDF-Expand-Label(master, "c ap traffic" or "s ap traffic", finished_hash,
-  HashLen)`, with `finished_hash` as the context as supplied. Here `finished_hash` is the
-  transcript hash through the server's Finished. It is `Invalid` unless the schedule is a
-  `tls13` one at `Handshake`. The handshake traffic secrets stay:
-  `finished`, `verify_finished` and the `Handshake` space keep working after `application`,
-  because a server sends its first application data before it has the client's Finished,
-  and QUIC and DTLS 1.3 keep the handshake keys for retransmission. `retire` ends them.
-- **`key_update(mut s, local)`** replaces the sending (`local`) or receiving application
-  traffic secret with `HKDF-Expand-Label(secret, "traffic upd", "", HashLen)`. Both QUIC profiles use
-  `"quic ku"` ([RFC 9001 §6.1](https://www.rfc-editor.org/rfc/rfc9001#section-6.1)). A QUIC
-  header-protection key is not updated (§6). The DTLS 1.3 record-number key is, because
-  each key update starts a new epoch with its own `sn` key (RFC 9147 §4.2.3, §8). The
-  superseded secret and its keys are zeroed, sealers and openers already issued keep their
-  own copies, and its sender ledger retires (sender ownership, below). The kind table gives
-  the schedules it takes.
+- `tls13` uses RFC 8446 §7.1 without a PSK and produces `Handshake` keys. Pass the
+  transcript hash through ServerHello as `hello_hash`. This argument is already
+  the label context. Hashing it again produces different keys.
+- `application` takes the transcript hash through the server's Finished as
+  `finished_hash`, also prehashed. It derives the application secrets and keeps
+  both handshake directions and Finished operations available until `retire`.
+- `key_update` advances only the selected application secret, sending for `local`
+  and receiving otherwise. TLS and DTLS use RFC 8446 §7.2. Both QUIC profiles use
+  RFC 9001 §6.1 and retain their first application header-protection keys. DTLS 1.3
+  changes its record-number key with the epoch. A transition erases superseded
+  schedule keys and retires their sender ledger. Issued sealers and openers retain
+  their own generation's keys.
 - **`retire(mut s, space)`** erases the secrets and keys of `space`, both directions, and
   retires its ledgers. Sealers, openers and masks already issued keep working until dropped.
   Afterwards `sealer`, `opener`, `header_mask`, `finished` and `verify_finished` for that space
@@ -1440,54 +1240,23 @@ The constructors and transitions:
   ([RFC 9001 §4.9.2](https://www.rfc-editor.org/rfc/rfc9001#section-4.9.2)). Only that
   space is retired this way (the kind table); dropping the schedule ends the others. It
   refunds the retired ledgers' entries at the call, live and on replay alike.
-- **`quic_initial(side, dcid)`** is [RFC 9001 §5.2](https://www.rfc-editor.org/rfc/rfc9001#section-5.2):
-  `HKDF-Extract(initial_salt, dcid)`, with salt `0x38762cf7f55934b34d179ae6a4c80cadccbb7f0a`,
-  then `"client in"` and `"server in"`, over SHA-256 with AES-128-GCM. Its keys are computable
-  from public values, so the schedule is never opaque. It gives the `Initial` space only. Two
-  `quic_initial` schedules for one `dcid` hold the same keys, and no ledger spans them; a
-  repeated nonce under them loses nothing, because anyone can compute those keys.
-- **`dtls12(suite, side, epoch, take k, peer, client_random, server_random, session_hash)`**
-  is the TLS 1.2 schedule ([RFC 5246 §§5, 6.3, 8.1](https://www.rfc-editor.org/rfc/rfc5246#section-5)),
-  where `PRF` is `P_SHA256` or `P_SHA384` by suite. The master secret is
-  `PRF(shared, "master secret", client_random ‖ server_random)[0..48]`. When `session_hash` is
-  `Some`, it is instead `PRF(shared, "extended master secret", session_hash)[0..48]`
-  ([RFC 7627 §4](https://www.rfc-editor.org/rfc/rfc7627#section-4)). The key block is
-  `PRF(master, "key expansion", server_random ‖ client_random)`, cut in order into
-  client_write_key, server_write_key, client_write_IV and server_write_IV. The keys are 16, 32
-  and 32 bytes by suite. The IVs are 4 bytes for AES-GCM ([RFC 5288 §3](https://www.rfc-editor.org/rfc/rfc5288#section-3))
-  and 12 for ChaCha20-Poly1305 ([RFC 7905 §2](https://www.rfc-editor.org/rfc/rfc7905#section-2)).
-  The MAC keys are empty for these AEAD suites. `epoch` is the DTLS epoch the keys protect,
-  normally 1. The schedule is at `Application`, and `side`'s write key and IV are its sending
-  keys.
-- **`srtp(mut s, p)`** derives the DTLS-SRTP keying material from a `dtls12` schedule, once
-  ([RFC 5764 §4.2](https://www.rfc-editor.org/rfc/rfc5764#section-4.2)). It is the
-  [RFC 5705](https://www.rfc-editor.org/rfc/rfc5705#section-4) exporter
-  `PRF(master, "EXTRACTOR-dtls_srtp", client_random ‖ server_random)` in its no-context
-  encoding, with no context-length suffix. Its `2 × (key + salt)` bytes are cut into client
-  master key, server master key, client master salt and server master salt, in that order.
-  It makes a new SRTP schedule with the `dtls12` schedule's opacity. `side`'s master key and
-  salt are its sending keys and the other side's are its receiving keys. A second call is
-  `Issued`.
-- **`import_srtp(p, take s)`** and **`import_traffic(p, take s)`** take one direction's
-  keys made outside the run, in the direction the secret's policy names (imports, below).
+- `quic_initial` gives only the QUIC v1 `Initial` space for `side` and `dcid`,
+  using RFC 9001 §5.2 (SHA-256 and AES-128-GCM). Anyone with the DCID can compute
+  the keys. The schedule is never opaque. Separate schedules for the same DCID
+  use the same keys and have independent ledgers.
+- `dtls12` uses the suite's TLS 1.2 PRF and AEAD key block (RFC 5246 §§5, 6.3,
+  8.1). `Some(session_hash)` selects the extended master secret of RFC 7627 §4.
+  `None` selects the ordinary master secret. The resulting `Application` space
+  sends with `side`'s write key and IV and protects the caller's `epoch`.
+- `srtp` exports one new SRTP schedule from `dtls12` using the RFC 5764 §4.2
+  exporter with RFC 5705 §4's absent-context encoding. The child inherits the
+  parent's opacity. Its sending key and salt belong to `side` and its receiving
+  pair to the peer. A second export gives `Issued`.
+- The import operations take external material with the authority specified below.
 
-The TLS 1.2 PRF inputs never alias. Every label is fixed ASCII without a NUL, and every seed
-is fixed in length. Under `shared` the schedule runs one PRF only, the master's. Under the
-master, `P_hash` feeds HMAC three kinds of input: `label ‖ seed` (key block 77 bytes,
-exporter 83, Finished 15 plus HashLen); `A(i)`, which is HashLen bytes of HMAC output that no
-caller chooses; and `A(i) ‖ label ‖ seed`, HashLen more than the first. With HashLen 32 the
-caller-influenced lengths are 77, 109, 83, 115, 47 and 79; with 48 they are 77, 125, 83, 131,
-63 and 111. All differ, so no output of one derivation is an HMAC another computes. Under
-[RFC 8446 §7.1](https://www.rfc-editor.org/rfc/rfc8446#section-7.1)'s `HKDF-Expand-Label`, the
-label is the prefix followed by the label: `"tls13 "` for TLS 1.3 and QUIC, and `"dtls13"`, with
-no trailing space, for DTLS 1.3 ([RFC 9147 §5.9](https://www.rfc-editor.org/rfc/rfc9147#section-5.9)).
-So the DTLS 1.3 key label is `"dtls13key"`.
-
-**Each space's keys.** A schedule computes the keys of a space once, at the constructor or
-transition that makes the space's secret, and keeps them until `retire`, the `key_update`
-that supersedes them, or the drop. The QUIC `Application` header keys are computed at
-`application` from the first application secrets and kept across key updates. Every output
-has a label of its own:
+**Space keys.** Labels, lengths and output purposes are fixed by each schedule.
+DTLS 1.3 uses RFC 9147 §5.9's label prefix including its exact spacing. Keys
+remain available through the lifetime of their space or generation.
 
 | profile | payload key | IV or salt | authentication key | header key |
 | --- | --- | --- | --- | --- |
@@ -1497,50 +1266,22 @@ has a label of its own:
 | DTLS 1.2 | key block | key block, 4 or 12 | — | — |
 | SRTP `Rtp` / `Rtcp` | KDF label 0 / 3 | label 2 / 5: 14 bytes for CM, 12 for AEAD | label 1 / 4, 20 bytes, CM only | — |
 
-The SRTP KDF is RFC 3711 §4.3.1's AES-CM PRF with key derivation rate 0, as
-[RFC 5764 §4.1.2](https://www.rfc-editor.org/rfc/rfc5764#section-4.1.2) requires. A 16-byte
-master key gives AES-128 and a 32-byte one gives AES-256 ([RFC 6188 §7](https://www.rfc-editor.org/rfc/rfc6188#section-7)).
-The master salt is 14 bytes for `Aes128CmHmacSha1_80` (RFC 3711's 112 bits; a 12-byte salt
-is `Invalid` for it). It is 12 bytes for the AEAD profiles, and the KDF first appends two zero
-bytes to make 14
-([RFC 7714 §11](https://www.rfc-editor.org/rfc/rfc7714#section-11), as corrected by verified
-[erratum 4938](https://www.rfc-editor.org/errata/eid4938)). An imported 14-byte salt is kept
-as supplied. The KDF places the 14 bytes at the start of a 16-byte zero block, XORs the
-label into byte 7 (counting from zero), and generates AES-CM blocks from counter zero under
-the master key. The output is the first `len` bytes. The AEAD session salt is 12 bytes. [SRTP vectors](../../core/std/tests/secret_agree.hirsel).
+The SRTP KDF uses AES-CM with key derivation rate zero (RFC 5764 §4.1.2).
+`Aes128CmHmacSha1_80` takes its 14-byte master salt unchanged. The AEAD profiles
+take a 12-byte master salt and apply RFC 7714 §11 with verified erratum 4938.
+A 12-byte CM salt is `Invalid`. [SRTP vectors](../../core/std/tests/secret_agree.hirsel).
 
-**Imports.** A key from outside the run enters only through an import:
-
-- an SRTP master key and salt from SDES, or from a pre-shared configuration;
-- a TLS 1.3, DTLS 1.3 or QUIC traffic secret from a test vector or an interop harness;
-- an SFrame base key ([RFC 9605 §4.4.1](https://www.rfc-editor.org/rfc/rfc9605#section-4.4.1))
-  from an entry grant, a key distribution or a test vector.
+**Imports.** For SRTP the input is the master key followed by the master salt.
+For traffic it is one traffic secret, and for SFrame it is one base key.
 
 `import_traffic` accepts `Tls13`, `Dtls13`, `Quic` and `QuicMultipath` with their
 suite's hash length and labels. A `Dtls13` import holds the `Application` space
 and uses the full 64-bit protected-record sequence number.
 
-Three uses join TLS-5's table:
-
-| Use | Permits |
-| --- | --- |
-| `srtp_import(<dir>)` | `schedule.import_srtp`, with the secret as master key followed by master salt, for direction `<dir>` |
-| `traffic_import(<dir>)` | `schedule.import_traffic`, with the secret as one traffic secret, for direction `<dir>` |
-| `sframe_import(<dir>)` | `schedule.import_sframe`, with the secret as one RFC 9605 base key, for the KID directions `<dir>` names (SFrame schedules, below) |
-
-For the first two, `<dir>` is `send` or `receive`; `sframe_import`'s `<dir>` is given under
-SFrame schedules, below. The direction is part of the authority: whoever issues the
-secret decides whether its holder may seal, and the holder cannot change it. A policy
-naming both directions, or two import uses, is `Invalid`. `narrow` of one direction by the
-other leaves no use and is `Invalid`.
-
-An import use is **exclusive**. A policy holding an import use holds no
-other use, so `seal`, a grant or `unwrap` with such a policy and any other use is `Invalid`.
-`narrow` can only remove uses, so it cannot add one. No import use is in the derivation child
-set, so no derivation makes an import key. `wrap` of a secret holding an import use is
-`Denied` before issue, because an unwrap would make fresh bytes that a second import could
-use. The canonical text writes the three uses after `wrap` and before `mtls_client_id`, in
-the order of the table above.
+TLS-5 defines the exclusive import uses, canonical text and the `wrap`, `unwrap`
+and derivation restrictions. The issuer fixes the direction. A policy naming
+both directions or two imports is `Invalid`. Narrowing a send import by a receive
+use leaves no use and gives `Invalid`. SFrame uses the KID policy below.
 
 An import **spends the bytes**. It consumes the designation it is given. On success, on
 an `Invalid` length and on a registry `Spent` (below), it marks the run-owned bytes behind
@@ -1560,31 +1301,28 @@ takes precedence over the general order above:
   `import_srtp`, `traffic_import(..)` for `import_traffic`, `sframe_import(..)` for
   `import_sframe`). A spent SRTP designation given
   to `import_traffic` is therefore `Denied`. Then the import issues.
-- As a delivery, in this order: `Spent`: its bytes are spent. `Invalid`: the profile does
-  not fit the import kind. `SframeSuite` has one case, so `import_sframe` cannot meet
-  this refusal yet; it keeps its place in the order. `Capacity(c)`: the schedule's 512
-  bytes are refused, or for an `sframe_import(send,..)` import its 560, the schedule's 512
-  and a registry entry's 48 (below). Each of these returns the secret, with its holder
-  unchanged, and marks nothing. A spent designation with an unsupported profile is
-  `Spent`. This is the one admission TLS-8 makes after issue: it waits on the mark, which
-  no unit-local state decides.
+- As a delivery, in order: `Spent` if the bytes are spent, `Invalid` if the
+  profile does not fit the import kind, then `Capacity(c)` if the schedule
+  charge is refused. For an SFrame send import, admission includes the
+  send-key registry charge. The sole `SframeSuite` fits `import_sframe`.
+  Each refusal returns the secret with its holder intact and marks nothing.
+  A spent designation takes precedence over an unsupported profile. Only
+  import admission occurs after issue. Its position depends on the shared mark,
+  which another unit can change.
 - `Invalid` as a delivery, with the bytes spent and the secret consumed. For `import_srtp`
   the length is not the profile's master key length (16, 16 or 32) plus 14, or plus 12 for
   the AEAD profiles. For `import_traffic` it is not the suite's HashLen. For `import_sframe`
-  it is under 16 or over 64 bytes: RFC 9605 fixes no length, a sender key or ratchet output
-  is 32 and an MLS exporter's is 16, and 16 is TLS-5's HKDF floor.
+  it is outside the SFrame import base-key length range. RFC 9605 §4.4.2 leaves
+  the base-key length to the application.
 - For an `sframe_import(send,..)` import only, `Spent` as a delivery, with the bytes spent
   and the secret consumed: the run's **send-key registry** already holds the bytes'
-  fingerprint (sender ownership, below). Its 560 bytes are refunded. Bytes of an `Invalid`
-  length are never registered, so the length refusal comes first.
+  fingerprint (sender ownership, below). Refund both charges. Invalid-length
+  bytes are never registered, so the length refusal comes first.
 - The schedule, which holds the one direction the policy names. A `send` import is the
   sending secret, of the `Rtp` and `Rtcp` spaces or of `Application`, and issues sealers and
   sending masks only. A `receive` import issues openers and receiving masks only. The other
-  direction's issue is `Invalid`. SDES gives each endpoint its own sending key, so the
-  issuer grants an endpoint its own key as `srtp_import(send)` and the peer's as
-  `srtp_import(receive)`. A program granted only the peer's key can therefore never seal in
-  the peer's nonce space, whatever it passes (build law `import_direction_from_policy`). An
-  `import_sframe` schedule holds the KID directions its use names (SFrame schedules, below).
+  direction's issue is `Invalid`. An `import_sframe` schedule holds the KID
+  directions its use names (SFrame schedules, below).
 
 The mark covers the bytes of one grant, seal or unwrap within one run. It cannot see equal
 bytes that came in by another route: two grants of one source, the same source in a later
@@ -1622,44 +1360,23 @@ only within one cipher. A schedule enforces this for every key it holds:
   QUIC skips packet numbers. Past its profile's widest counter it is spent.
 - **Retiring.** A ledger retires when its epoch can issue no more: at the `key_update` that
   supersedes it, and when the schedule is dropped. Sealers already issued keep working.
-- **Agreements.** Two schedules can hold one key without sharing any object: the two ends
-  of an exchange made inside the run, or two shares against peers the program scaled so the
-  products meet (share `a` against `c·B` and share `b` against `c·A` both agree on
-  `c·ab·G`, and neither peer key is a share's public key). A ledger cannot see either, so
-  the run keeps one **agreement registry**. Once `tls13` or `dtls12` holds a valid agreed
-  value, it computes the value's **fingerprint**, `SHA-256("hirsel agreement 1" ‖ 0x00 ‖
-  shared)`, and looks up the pair (fingerprint, `side`). When the registry holds the pair,
-  the result is `Issued` as a delivery, the share consumed and every admission refunded.
-  Otherwise the pair is added and the schedule is made. The look-up and the addition are one
-  transition of the run, atomic across units. The two ends of a loopback exchange take
-  different sides and both pass. Two schedules that would send under one key cannot both be
-  made, at the same time or one after the other.
-- **Registry lifetime.** An entry records the run's **share count** at its construction:
-  how many shares `key_share` has issued so far. The entry retires, its fingerprint erased
-  and its 48 bytes refunded to the limit that admitted them, after every counted share is
-  dropped or its consuming constructor has decided its verdict. A constructor holds that
-  share's protection from issue through validation and the atomic registry transition.
-  No later host share can reach the same agreed value. For
-  an earlier share `x` against the chosen peer `P`, a host share `y` drawn afterwards would
-  need the peer `(x / y)·P`, which only someone who knows `y`'s scalar, and `x`'s or `P`'s,
-  can compute. That is the Diffie–Hellman assumption the agreement already rests on. A
-  later virtual share can reach it when the program knows the agreed value, which is the
-  next case. The registry holds
-  fingerprints only. It never passes the replay point itself (replay, below).
-- **SFrame send keys.** Two `send` imports of equal bytes would be two schedules sealing
-  under one base key, whatever their routes: two grants of one source, a key message
-  handled twice, or a sealed copy of a granted key's bytes. The run keeps one **send-key
-  registry**. An `sframe_import(send,..)` import whose length is valid computes
-  `SHA-256("hirsel sframe 1" ‖ 0x00 ‖ base)` and looks it up. When the registry holds it,
-  the import is `Spent` (imports, above). Otherwise the fingerprint is added and the
-  schedule is made. The look-up and the addition are one transition of the run, atomic
-  across units, so two imports racing in two units give one schedule and one `Spent`. An
-  entry lasts for the run, its 48 bytes charged to the limit that admitted the import and
-  refunded only when the run ends: an entry that retired with its schedule would let the
-  same bytes be imported and sealed again from CTR 0 once the first sender is dropped.
-  `receive` imports register nothing. The registry holds fingerprints only and never
-  passes the replay point (replay, below). It closes equal bytes within one run. It does
-  not reach bytes one ratchet step apart (SFrame schedules, below) or another run.
+- **Agreements.** For a valid `tls13` or `dtls12` agreement, the run atomically
+  reserves the pair (agreed value, `side`) across all units. A live reservation
+  of that pair gives a delivered `Issued`, consumes the share and refunds all
+  admissions. Opposite sides may each succeed. This applies even when different
+  peer public keys produce the same agreed value.
+- **Reservation lifetime.** Only a fingerprint is retained. When every share
+  issued by the time of reservation has been dropped or its consuming constructor
+  has decided its verdict, erase the fingerprint and refund the registry charge
+  to its original limit. In-flight constructors count through validation and
+  reservation. The registry itself never crosses the replay point.
+- **SFrame send keys.** For valid-length send imports the run atomically reserves
+  the base-key value across units. Equal bytes from separate sources give one
+  success and a delivered `Spent`, even if the first schedule has been dropped.
+  Only a fingerprint is retained. The original limit pays the registry charge
+  until run end. Receive imports reserve nothing. The registry itself never
+  crosses the replay point. Related ratchet steps and other runs remain the
+  issuer's responsibility.
 - **Keys the program can compute.** An agreed value the program can compute is outside
   this guarantee. That covers one made from a virtual share, from `provide.random` or
   `provide.random_tape`. It also covers a host share against a peer key whose scalar the
@@ -1675,19 +1392,14 @@ only within one cipher. A schedule enforces this for every key it holds:
   old generation's keys, which a receiver needs for packets reordered across the update. It holds no counter and no per-domain state, and any number may be
   issued.
 - **Next-phase openers.** `next_opener(s)` derives the next application receive payload key
-  and IV using `"quic ku"` and issues an ordinary `Opener` with the same 1024-byte charge.
+  and IV using `"quic ku"` and issues an ordinary `Opener` at the opener charge.
   The schedule keeps its current receive secret, header-protection key and ledgers. Use
   `packet.open` or `packet.open_into` on the candidate. QUIC commits with
   `key_update(s, false)` only after successful authentication. An opener already issued
   for the previous phase still holds its keys after the commit.
 
-A key that a schedule derived is never held outside it, every sending key is computed for at
-most one sealer per domain, or per KID in an SFrame schedule, and the agreement registry keeps two schedules of the run from sending under
-one agreed key. So each nonce is used at most once per key across every schedule of the run.
-That holds for every key not computable from public values (`quic_initial`) or by the
-program (agreements, above). For imported bytes it holds within the mark's reach
-(imports, above). Across runs it rests on fresh shares: every exchange draws new ones. Protocol lifetime limits are the library's to keep:
-
+Across runs, agreement requires fresh shares. Imported keys have the issuer and
+counter-floor obligations above. Libraries enforce the protocol lifetime limits:
 - QUIC counts the packets sealed under each key, and failed authentications across the
   connection ([RFC 9001 §6.6](https://www.rfc-editor.org/rfc/rfc9001#section-6.6));
 - SRTP and SRTCP rekey before `2^48` and `2^31` packets
@@ -1709,27 +1421,17 @@ does not see", below. The replay window, the policy for following a sender's rat
 reservations and the framing are the `sframe` library's
 ([SFRAME-14](sframe.md#sframe-14-keys-from-a-tls-8-schedule)), as SRTP's window is `srtp`'s.
 
-- **Derivation.** With `kid8` the KID as 8 bytes big-endian and `cs` the suite id `00 04`, a
-  sealer or opener for KID `kid` at a step whose base key is `base` holds:
-
-  ```text
-  sframe_secret = HKDF-Extract(salt = "", ikm = base)
-  sframe_key    = HKDF-Expand(sframe_secret, "SFrame 1.0 Secret key "  ‖ kid8 ‖ cs, 16)
-  sframe_salt   = HKDF-Expand(sframe_secret, "SFrame 1.0 Secret salt " ‖ kid8 ‖ cs, 12)
-  ```
-
-  Both over HMAC-SHA256, with RFC 5869's 32 zero bytes for the empty salt. The schedule holds
-  only the current step's base key; each `sframe_secret` is erased inside the operation that
-  computes it. Core computes this HMAC itself, over SHA-256 with the padded key blocks, the
-  inner digest and the PRK held in arrays the operation owns and zeroes before it returns,
-  so no keyed HMAC state outlives the call in a value Hirsel cannot erase (erasure, below). [SFrame schedule vectors](../../core/std/tests/sframe_schedule.hirsel).
+- **Derivation.** A KID's key and salt follow RFC 9605 §4.4.2 for suite `0x0004`.
+  The schedule retains the current base key. Each derivation erases its keyed
+  HMAC state and intermediate secrets before returning.
+  [SFrame schedule vectors](../../core/std/tests/sframe_schedule.hirsel).
 - **Directions.** RFC 9605 §4.4.1 stores one base key per KID and marks each "usable for
   encryption or decryption, never both". A schedule therefore fixes the direction per KID,
   and the use names it:
   - `sframe_import(receive)` opens every KID and seals none.
   - `sframe_import(send,<kid>,<bits>)` seals exactly the KIDs of its **block**,
-    `kid ≤ KID < kid + 2^bits`, and opens exactly the KIDs outside it. `<bits>` is 0 to 16,
-    `<kid>` is a multiple of `2^bits` below `2^64`, and both are minimal decimal. `hirsel run`
+    `kid ≤ KID < kid + 2^bits`, and opens exactly the KIDs outside it. `bits` runs
+    from zero to the KID block bit limit. `kid` is a multiple of `2^bits` below `2^64` and both are minimal decimal. `hirsel run`
     refuses a grant with any other spelling, and a `seal` or `unwrap` policy with one is
     `Invalid`.
   - A sender-keys sender (RFC 9605 §5.1) holds its own key as `send,<g·2^R>,<R>`, the block
@@ -1748,35 +1450,28 @@ reservations and the framing are the `sframe` library's
   `(base_key, KID, CTR)` stays unique across steps as RFC 9605 §9.1 requires: the same KID at
   a later step is a new key. The schedule does not count steps or know a KID scheme; which
   KID a step sends under is the library's (SFRAME-8).
-- **Step counts.** `steps` and `ahead` below are `u64` and at most `2^16`, a constant that
-  bounds each call's work (charge and steps, below). A caller needs more than 16 in one
-  call only to resume: a sender or receiver whose bytes are step 0's, such as a grant,
-  reaches a stored step `n` in one call, never by `n` calls of which a later one could
-  fail (sframe's `at`, SFRAME-14). Past `2^16` it is `Invalid`, and such a key must be
-  issued at its current step.
-- **`sframe_ratchet(mut s, steps)`** replaces the base key `steps` times with RFC 9605 §5.1's
-  `HKDF-Expand(HKDF-Extract("", base), "SFrame 1.0 Ratchet", 32)`, erases each superseded
-  base key, and retires the ledger, refunding its entries. `Invalid` before issue when
-  `steps` is 0 or over `2^16`. It admits nothing and has no other refusal.
-- **`sframe_sealer(mut s, steps, kid, floor)`** ratchets `steps` times, 0 to `2^16`, and
-  issues a sealer for `kid` at the step it reaches, as one transition. Its results, in this
-  order, each refusal before issue and with no effect:
-  - `Invalid`: `steps` over `2^16`, a `receive` import, or `kid` outside the block;
+- **Step counts.** `steps` and `ahead` are `u64`. A count above the SFrame
+  ratchet step limit per call is `Invalid`. A key further behind must be issued
+  at its current step.
+- **`sframe_ratchet(mut s, steps)`** advances by RFC 9605 §5.1, erases every
+  superseded base key and refunds the retired ledger. Zero steps or a count
+  over the limit gives `Invalid` before issue. It admits nothing and has no
+  other refusal.
+- **`sframe_sealer(mut s, steps, kid, floor)`** advances zero or more steps and
+  issues a sealer for `kid` in one transition. It checks in order before issue.
+  Each refusal leaves the schedule and ledger untouched.
+  - `Invalid`: the count exceeds the step limit, the import is receive-only, or `kid` is outside the block.
   - `Issued`: `steps` is 0 and the current ledger holds `kid`, whether or not that sealer has
     since been dropped;
-  - `Capacity(c)`: the sealer's 1024 bytes and the 16-byte ledger entry are refused;
-  - then, when `steps` is not 0, the schedule ratchets as `sframe_ratchet` does; the step's
-    ledger gains `kid`; and the sealer is issued, refusing any CTR below `floor`.
-
-  A sender that ratchets uses this one call, so no refusal can leave it with a moved schedule
-  and no sealer for the new step (law PC14).
+  - `Capacity(c)`: admission for the sealer and ledger entry fails.
+  - On success, advance the requested steps, add `kid` to that step's ledger and
+    issue the sealer with `floor` as its first permitted CTR.
 - **`sframe_opener(s, ahead, kid)`** issues an opener for `kid` under the base key `ahead`
-  steps past the current one, 0 to `2^16`, ratcheted on a copy that is then erased. The
-  schedule does not move. `Invalid` for `ahead` over `2^16` or a `kid` inside a send
-  import's block;
-  `Capacity(c)` for its 1024 bytes. Any number may be issued. A receiver tries a candidate
-  step with `ahead = d`, and commits it with `sframe_ratchet(s, d)` only after a frame
-  authenticates (SFRAME-8, law K2).
+  steps past the current one. It erases the candidate base and leaves the
+  schedule in place. `Invalid` for `ahead` over the step limit or a KID inside
+  the send block. `Capacity(c)` for a refused opener charge. Any number may be
+  issued. A receiver commits the candidate with `sframe_ratchet(s, ahead)` only
+  after authenticating the frame (SFRAME-8).
 - **Packets.** The profile table, below, has SFrame's row. A sealer's `seq` is the CTR, and
   its `floor` is the first CTR it may seal: 0 for a fresh key, the stored reservation ceiling
   for a resumed one (SFRAME-5). An opener's `domain` is 0, and `Range` otherwise. Lifetime
@@ -1798,26 +1493,15 @@ The algorithm is the suite's: AES-128-ECB, AES-256-ECB or ChaCha20. `packet.mask
 at)` returns 5 bytes computed from the 16 bytes `sample[at..at + 16]`. When those bytes are
 not there, the call faults with `Bounds`, as an out-of-range index does.
 
-- For AES, the first 5 bytes of the AES encryption of the sample
-  ([RFC 9001 §5.4.3](https://www.rfc-editor.org/rfc/rfc9001#section-5.4.3)).
-- For ChaCha20, `ChaCha20(hp_key, counter, nonce, {0,0,0,0,0})`, with the counter the
-  sample's first 4 bytes read little-endian and the nonce its last 12 bytes (§5.4.4).
-
-QUIC applies all 5 bytes (§5.4.1). DTLS 1.3 applies the first 1 or 2 bytes to the record
-number (RFC 9147 §4.2.3). A header key is derived under a label of its own and serves only
-masks, so its output says nothing about a payload key. ring's public mask API also returns 5
-bytes.
+The mask uses RFC 9001 §§5.4.3–5.4.4. QUIC applies all five bytes under §5.4.1.
+DTLS 1.3 uses only the record-number bytes specified by RFC 9147 §4.2.3.
 
 **Finished.** `finished(s, of, transcript_hash, mut out)` appends the Finished value of side
-`of` and answers its length. For a `tls13` schedule that is `HMAC(finished_key, transcript_hash)`,
-with `finished_key = HKDF-Expand-Label(of's handshake traffic secret, "finished", "", HashLen)`,
-HashLen bytes ([RFC 8446 §4.4.4](https://www.rfc-editor.org/rfc/rfc8446#section-4.4.4)). For
-`dtls12` it is `PRF(master, "client finished" or "server finished", transcript_hash)[0..12]`
-([RFC 5246 §7.4.9](https://www.rfc-editor.org/rfc/rfc5246#section-7.4.9)).
-`verify_finished` computes the same value and compares it with `received` in constant time.
-Other schedules are `Invalid` before issue, and a short `out` gives `Capacity(c)` before issue.
-A Finished value is a MAC under a key that serves nothing else, so any number of calls is
-safe.
+`of` and returns its length. Use RFC 8446 §4.4.4 (HashLen bytes) for `tls13` and
+RFC 5246 §7.4.9 (12 bytes) for `dtls12`. `verify_finished` compares the expected
+value with `received` in constant time. Other schedules give `Invalid` before
+issue. Short output space gives `Capacity(c)` before issue. Both operations may
+be called repeatedly.
 
 **The profile table.** A sealer or opener holds the payload key, the base, and for CM the
 authentication key. The base is the IV or salt placed at the start of `N` zero bytes. `N` is
@@ -1839,8 +1523,6 @@ sealer and the opener (`Range` when exceeded).
 | SRTCP CM `Rtcp` | as SRTP CM | SSRC at bytes 4..7 | bytes 10..13, index `< 2^31` | the RTCP header; `extra` `E ‖ index` (§3.4) | 10 |
 | SFrame, suite 0x0004 | AES-128-GCM | none: each KID has its own key and salt | bytes 4..11, the full 64-bit CTR, so the nonce is `sframe_salt XOR` the CTR as 12 bytes big-endian ([RFC 9605 §4.4.3](https://www.rfc-editor.org/rfc/rfc9605#section-4.4.3)) | RFC framing: the SFrame header, with `extra` the metadata. Ranged framing: the whole AAD of [SFRAME-9](sframe.md#sframe-9-the-ranged-framing), with `extra` empty | 16 |
 
-`QuicMultipath` uses the same labels as `Quic`. For 1-RTT packets it XORs the IV
-with the big-endian 32-bit path ID followed by the packet number in 64 bits.
 A `Quic` opener refuses a nonzero domain as `Range` before issue.
 
 The DTLS 1.2 GCM sealer's counter is the record number, which the caller also writes as the
@@ -1909,56 +1591,33 @@ answer, and nothing more. After `Tampered` from a short input, `buf` is unchange
 there is no ciphertext/tag partition to clear. After `Tampered` from a failed tag, `open`
 leaves `buf` at its length, with `buf[at..len − tag]` zeroed and all other bytes unchanged.
 `open_into` never changes `dst` on a refusal. No unverified plaintext reaches the program.
-AES-GCM and ChaCha20-Poly1305 compare tags in constant time and zero what they decrypted when
-the tags differ (ring's `algorithm.rs`, and `os_tls/gcm.rs`'s `open`). CM verifies its HMAC
-in constant time before it decrypts anything.
+Every algorithm verifies tags in constant time.
 
-**The AAD scratch.** The runtime feeds the two AAD spans to GHASH, Poly1305 or HMAC in
-order, as one string. GCM on `os_tls/gcm.rs` and HMAC-SHA1 stream them through a carry block
-of at most 64 bytes. A backend that takes the AAD as one slice cannot stream: ring's `aead`,
-which serves ChaCha20-Poly1305 and AES-GCM without VAES. For such a backend the runtime copies
-the two spans into run-owned scratch. A run must behave the same on every CPU, so the charge
-does not depend on the backend. Whenever both spans are non-empty, every AEAD seal and open
-admits `len(buf span) + len(extra)` logical bytes before issue, from the current limit, and
-refunds them at return. Two kinds of row can have two non-empty spans: SRTCP's AEAD rows, and
-SFrame's RFC framing with non-empty metadata. The QUIC, DTLS and SRTP RTP paths and SFrame's
-ranged framing admit nothing. `gcm.rs`'s existing optional trailing byte belongs to the
-plaintext, never the AAD, so the build must not pass `extra` through it.
+**AAD scratch.** All backends authenticate the two AAD spans as one string.
+When both spans are nonempty, any AEAD seal or open admits their summed byte
+length before issue from the current limit and refunds it at return. The charge
+is independent of CPU and backend. This applies to SRTCP AEAD and to SFrame RFC
+framing with metadata. Single-span AEAD and CM admit no AAD scratch.
 
-**State, lifetime and erasure.** Hirsel erases storage that it owns and still holds, with
-volatile writes of zeros before it releases or reuses that storage. That covers:
+**State, lifetime and erasure.** Hirsel zeroes the following storage it owns
+before release or reuse.
 
-- each schedule's secrets, held as byte arrays in its run-owned slot: the agreed value,
-  master and traffic secrets, the key block, the exporter output and Finished keys. A secret
-  is erased when a transition supersedes it, and the rest when the schedule is dropped. The
-  agreed value is erased once the handshake secret or master secret is made from it.
-- each SFrame schedule's base key, erased when a ratchet step supersedes it and when the
-  schedule is dropped, and every `sframe_secret`, ratchet PRK and ratcheted copy, erased
-  inside the operation that computes it;
-- each sealer's and opener's IV and base;
-- an import's spent bytes: the run-owned bytes of a granted or sealed secret, taken by the
-  import that spends them (imports, above) and erased before it returns, on success and on
-  every delivered refusal;
-- the SFrame HMAC state: the padded key blocks, inner digests and PRKs of each HKDF step,
-  held in arrays the operation owns. Core does not key ring's `hmac` for SFrame, because a
-  ring key is a typed value it cannot erase (below);
-- on the VAES path, the AES key schedule and GHASH table that `os_tls/gcm.rs` builds. T11
-  changes `GcmKey::new` to build them in place in the sealer's or opener's run-owned slot,
-  through a pointer to that slot, never into a local that is then returned.
+- The agreed value is erased once the handshake or master secret is derived.
+  Schedule master and traffic secrets, key blocks, exporter output and Finished
+  keys are erased on replacement or drop.
+- SFrame base keys are erased on ratchet or drop. Intermediate secrets, copies
+  used for lookahead, padded HMAC key blocks, inner digests and ratchet PRKs
+  are erased by the operation using them.
+- Sealer and opener IVs and bases are erased on drop. The VAES provider's owned
+  AES key schedule and GHASH table are also erased.
+- An import erases the bytes it spends before returning, including on a
+  delivered refusal that consumes the secret.
 
-Erasure happens at drop, after a construction refused as a delivery (the share was
-consumed), and when a schedule consumes a share. A construction refused before issue
-returns the share untouched, with its private key intact, and erases nothing.
-PC11 reads the still-allocated slot after erasure and before release.
-
-The rest is not erased. That covers the state of ring values: ChaCha20-Poly1305 and non-VAES
-AES-GCM keys, HMAC-SHA1 keys, `EphemeralPrivateKey` and `EcdsaKeyPair`. These hold no heap
-buffer, but they are constructed by value and moved. Erasing their final slot says nothing
-of earlier copies. Overwriting a live typed value, or reading a dropped one, is not sound.
-Such a value is dropped in place in its slot exactly once, and the slot is not overwritten.
- The simulation backend's values erase themselves
-where their crates do (`zeroize`). Registers and stack spills are never covered. core.md's
-open item 7 stays open for all of this.
+Consuming a share ends custody of its private key, including when construction
+fails after issue. A pre-issue refusal returns the share intact. Hirsel's
+erasure guarantee excludes crypto-library-owned keys (including parsed signing
+keys, ephemeral shares, non-VAES AEAD and HMAC keys), registers and stack
+spills. The simulation libraries provide their own erasure where implemented.
 
 **Charge and steps.** Each charge is admitted before issue from the current limit and paid by
 that limit ([MEM-19](budgets.md#mem-19-limits)). A refund after a unit move reaches the
@@ -1967,23 +1626,18 @@ construction refunds everything it admitted before it returns.
 
 | item | admits | refunded |
 | --- | --- | --- |
-| `KeyShare` | 64 | at drop, or when a constructor consumes it: after the schedule's 512 are admitted, at the same point. A constructor refused before issue returns the share with its 64 still held |
+| `KeyShare` | 64 | at drop, or when a constructor consumes the share after schedule admission. A pre-issue refusal returns the charged share |
 | `Schedule` (each constructor and `srtp`) | 512 | at drop |
-| an agreement registry entry (`tls13`, `dtls12`) | 48, admitted together with the schedule's 512 | when the entry retires (agreements, above), which may be after the schedule's drop; a refused construction refunds it at once |
-| a send-key registry entry (`import_sframe` of a `send` use) | 48, admitted together with the schedule's 512 | when the run ends; a refused import refunds it at once |
+| agreement registry entry (`tls13`, `dtls12`) | 48, together with the schedule | when the entry retires, possibly after schedule drop. A refused construction refunds it at once |
+| send-key registry entry (SFrame send import) | 48, together with the schedule | at run end. A refused import refunds it at once |
 | a ledger entry (each issued sealer) | 16 | when its ledger retires |
 | `Sealer`, `Opener` | 1024 | at drop |
 | `HeaderMask` | 512 | at drop |
-| `p256_key`'s document | 176 | when its last designation is released (TLS-5) |
+| `p256_key`'s document | `round_up_8(138 + 32)` | when its last designation is released (TLS-5) |
 | the AAD scratch | `len(buf span) + len(extra)` | at the call's return |
 
-Every operation in this section takes one step, whatever its lengths. `sframe_sealer`,
-`sframe_opener` and `sframe_ratchet` run at most `2^16` ratchet steps, each four SHA-256
-compressions of HKDF-Extract and four of HKDF-Expand, so a constant (`2^19` compressions)
-bounds their work. A program that ratchets one step per call pays one ratchet; only a
-resume pays more, once. The work of a seal,
-open or mask is bounded by bytes that a limit already bounds, which is the AEAD sink's rule.
-Charges are logical. No measured per-byte step charge is added. No operation here waits.
+Every TLS-8 operation takes one step and never waits. The ratchet step limit
+bounds work per call. Packet lengths do not add a per-byte step charge.
 
 **Replay and recording.** Whether key material can be recomputed on replay is a property of
 its own, separate from opacity. A `Secret` **has bytes on replay** when the operation that
@@ -2022,8 +1676,7 @@ stream. So does `sign` of any algorithm with a key that has no bytes on replay a
 virtual `Random`, such as a key unwrapped under a sealed KEK: live, it signs from the
 run-owned bytes. On replay the signature comes from the delivery, and the virtual stream
 advances as it did live, which is not at all, since RFC 6979, Ed25519 and RS256 draw
-nothing (build law `dark_key_sign_replays`). `sign(P256)` with an opaque key and a virtual
-`Random` stays `Denied`, because an opaque key is signed only with host randomness
+nothing. `sign(P256)` with an opaque key and virtual `Random` gives `Denied`
 (randomness, above). A schedule from a wholly virtual agreement uses the recorded registry verdict.
 The peer keys, hashes and received packets still suffice to compute its keys.
 
@@ -2059,30 +1712,22 @@ as follows. A ledger changes only in the rows that say so.
 | `open`, `open_into` | opener origin, `domain`, `seq`, offsets, the input spans and `extra` by the canonical-arguments rule | the plaintext, or `Tampered` with a reason: short or tag | success: the plaintext replaces the ciphertext and the length drops by the tag, or `dst` gains it; tag failure: `buf[at..len − tag]` is zeroed; short: `buf` unchanged; `dst` unchanged on any refusal |
 | `mask` | mask origin, the 16 sample bytes | the 5 mask bytes | the 5 bytes |
 
-A successful open on an opaque path records its plaintext in full, including through
-`open_into`. That plaintext is whatever the peer sent: voice and video, or credentials the
-peer sent in it. A recording is opt-in, owner-readable and credential-bearing
-([recording](../recording.md#credentials)), and that is the boundary this relies on. A build
-without recording machinery does nothing at these points beyond the operation (CAP-8), so the
-cost target is a non-recording build's.
+A recorded successful open on an opaque path contains the entire plaintext,
+including through `open_into`. Credential-bearing recordings are opt-in and
+owner-readable. [Credential recordings](../recording.md#credentials).
 
-**Constant time.** As for the AEAD sink: AES runs on AES-NI or VAES where present, otherwise
-on ring's `vpaes` or bitsliced `aes_nohw`. GHASH runs on PCLMULQDQ or VPCLMULQDQ, otherwise on
-ring's constant-time multiply. ChaCha20, Poly1305, HMAC-SHA1 and the PRFs are fixed
-instruction sequences. Tag and Finished comparison is constant time. X25519 and P-256 run
-constant-time scalar multiplication in both backends. Every CPU path gives the same bytes.
+**Timing.** Payload cryptography, PRFs, tag and Finished comparisons, and
+X25519 and P-256 scalar multiplication run in constant time with respect to
+secret values. All supported CPU paths produce the same bytes.
+**Packet cost.** The non-recording release build has a cost target on x86-64 with VAES and
+VPCLMULQDQ. In-place and into-buffer seal and open of a 1,200-byte QUIC
+`Aes128GcmSha256` packet must allocate nothing and add at most 30 ns to
+ring's fused AES-CTR/GHASH call. Compare expanded keys and equal payloads
+in one locked run on one pinned CPU. The baseline starts with its AAD
+accumulator ready. The packet operation includes AAD, nonce and tag work.
+The target applies only to this algorithm and CPU profile.
 
-**Cost.** On x86-64 with VAES and VPCLMULQDQ, sealing or opening a 1,200-byte QUIC packet
-under `Aes128GcmSha256`, in place or into a buffer, adds at most 30 ns per packet above
-ring's corresponding fused AES-CTR and GHASH call and makes zero allocations. Measure both
-in the same locked run on one pinned CPU, with expanded keys, the same payload length and
-a release build without recording. The fused baseline starts with the AAD accumulator
-ready. The packet operation includes its own AAD, tag and nonce work. The sealer runs
-`os_tls/gcm.rs` with its held key schedule and GHASH table. Other algorithms and CPUs
-have no target.
-
-**Checksums.** SCTP's CRC-32C is `crc32c.update` ([crc32c](../../core/std/api/crc32c.md)). No
-second spelling is added.
+SCTP uses [`crc32c.update`](../../core/std/api/crc32c.md).
 
 **Laws.**
 
@@ -2102,56 +1747,27 @@ pub fn server_name(h: Hello) -> View[String] in h
 pub fn accept(take h: Hello, chain: List[Bytes], key: Secret, alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits
 ```
 
-`TlsFailure` gains `Chain` and `Key`. A server handshake takes two steps. `tls.hello` reads
-the client's ClientHello on an accepted socket and stops. The program reads the server
-name the client asked for, chooses a certificate chain and key, and passes them to
-`tls.accept`, which completes the handshake. Between the two steps the program's own
-code runs, so it can look a name up, mint a certificate, or refuse.
+`hello` pauses after the ClientHello so the program can use its SNI to select
+or mint a certificate, or decline the connection. `accept` resumes with the
+chosen chain and key.
 
 | type | kind | bounds | logical size | cleanup |
 |---|---|---|---|---|
 | `Hello` | resource, mechanical | `send` | 8 | one nonblocking attempt to send a fatal `unrecognized_name` alert, then close |
 
-**The shape, and where it comes from.** Three established designs pick a server
-certificate by SNI:
-
-- rustls's `ResolvesServerCert::resolve(&self, ClientHello) -> Option<Arc<CertifiedKey>>`
-  is a synchronous callback inside the handshake.
-- Go's `crypto/tls` `Config.GetCertificate func(*ClientHelloInfo) (*Certificate, error)` is
-  a callback on the handshake's goroutine, which may block.
-- BoringSSL's `SSL_CTX_set_select_certificate_cb` may return `ssl_select_cert_retry`. That
-  return pauses the handshake after the ClientHello until the application calls back in.
-
-Hirsel adopts the pause, in rustls's own form of it: `rustls::server::Acceptor` reads the
-ClientHello and yields an `Accepted`, which exposes `client_hello()` and is completed by
-`into_connection(config)`. `hello` is `Acceptor` and `accept` is `into_connection`. A
-synchronous resolver is not possible here. A provider callback runs host code, never
-program code ([CAP-5](capabilities.md#cap-5-provider-operations)), so a resolver could be
-no more than a fixed table of names and chains given before the ClientHello. Such a table
-cannot mint a certificate for a name it has not seen, which a capture proxy does for each
-name its clients dial, and it would add a second table type to say what the program
-already says in code. Go's blocking callback needs a thread per handshake. The pause
-needs nothing beyond the two operations.
 
 **`tls.hello`.** It consumes `s`, an accepted TCP socket, and reads records until the
 client's ClientHello is complete.
 
-- **Name.** On success, `server_name(h)` is the ClientHello's `server_name` (RFC 6066 §3),
-  normalised as TLS-1 normalises a name: ASCII lowercase, trailing dot removed. It is the
-  empty string when the client sent no SNI, and when it sent an IP address literal, which
-  RFC 6066 §3 forbids and a few clients send anyway (rustls 0.23.46 parses it as
-  `ServerNamePayload::IpAddress` and reports no name). Any other `host_name` that is not a
-  DNS name, an extension with no `host_name` entry, and two `host_name` entries each make
-  the ClientHello malformed: `hello` gives `Tls(Protocol(0))` after rustls's alert
-  (`illegal_parameter` for the first two, `decode_error` for the third), and the program
-  sees no name. So a name is always 1 to 253 bytes of `a`–`z`, `0`–`9`, `-`, `_` and `.`.
-  An empty name is never a DNS name, so the empty string is unambiguous. The view borrows the `Hello`. The bytes live in the `Hello`'s host
-  record (at most 253) and are not charged, as TLS session state is not.
-- **The name is unauthenticated.** It is whatever the client wrote, in plaintext, before
-  any key exchange. It chooses a certificate and nothing else. It is not a verified name
-  (TLS-3), and no authority check reads it.
-- **ALPN offers** are not exposed. `accept` negotiates ALPN from the server's own list
-  (below).
+- **Name.** `server_name(h)` borrows the ASCII-lowercase DNS name without its
+  trailing dot. A nonempty result has 1–253 bytes from `a`–`z`, `0`–`9`, `-`,
+  `_` and `.`. Its storage carries no charge. Missing SNI yields the empty
+  string. For interoperability, an IP literal also yields the empty string
+  although RFC 6066 §3 forbids sending it. Any other invalid host name or an
+  extension without a host name gives `Tls(Protocol(0))` after `illegal_parameter`.
+  Two host names give the same result after `decode_error`.
+- The name is an unauthenticated input for certificate selection. No authority
+  check reads it. The program cannot inspect the client's ALPN offers.
 - **Server STARTTLS.** `s` may be an accepted socket that `net.join` rebuilt after a
   plaintext exchange ([NET-7](net.md#net-7-owned-connections)), such as a PostgreSQL
   `SSLRequest` answered `S`, or a [PROXY v2 header](launch.md#the-header-required-checked-consumed-exactly)
@@ -2159,14 +1775,9 @@ client's ClientHello is complete.
   ClientHello is read as TLS. Plaintext injected there therefore fails the handshake and
   never reaches the program.
 
-Checks before issue, each with no host effect except closing `s`:
-
-1. `s` was not made by `host.accept` on a host TCP listener, or by `net.join` of the halves of
-   such a socket, or by `net.accept` on a listener of a `provide.net` Net (a served
-   `Accept`), or by `net.join` of the halves of such a socket: `Denied`. A socket from
-   `host.connect`, a served `Connect` or a Unix socket is not an accepted TCP socket. A
-   provided socket is a socket: its server handshake is served, as the scripted provider
-   below states.
+Before issue, `hello` requires a host or served accepted TCP socket, including
+one rebuilt from its halves by `net.join`. A connected socket or a Unix socket
+gives `Denied`. Refusal closes `s` and has no other host effect.
 
 When the provider is asked to read the ClientHello, these failures are possible:
 
@@ -2186,57 +1797,43 @@ On success, `s` lives on in the `Hello` together with the ClientHello the provid
 to send the 7-byte plaintext alert record `15 03 03 00 02 02 70`: a fatal
 `unrecognized_name` (112, RFC 8446 §6 and RFC 6066 §3). Then it closes the socket. Like
 any drop, it cannot wait or fail and passes no replay point. A client that sent bytes after
-its ClientHello may see a reset instead of the alert. This is how a server answers
-an unknown name. A program that has no certificate for an empty name declines that the
-same way, and one with a default certificate serves it. Go's server serves its first
-certificate when a client sends no SNI. Hirsel leaves that choice to the program.
+its ClientHello may see a reset instead of the alert. For an unknown or absent
+name the program chooses whether to decline or to serve a default certificate.
 
 **`tls.accept`.** It consumes `h` and performs a TLS 1.3 server handshake with `chain` and
 `key`.
 
-- **Chain.** `chain` is the certificate list in DER, leaf first, each later entry
-  certifying the one before (RFC 8446 §4.4.2). It may come from `std.x509_build`, from a
-  file, or from anywhere else: a certificate is public. The provider does not check that
-  the chain verifies, that it is within its validity period, or that the leaf names
-  `server_name(h)`. The client checks those things. Serving a chain that does not match
-  the name is the program's choice, and the client refuses it.
+- **Chain.** Supply DER certificates in RFC 8446 §4.4.2 order, leaf first.
+  Verification of the chain, validity period and name belongs to the client.
 - **Key.** `key` is a `Secret` whose policy holds `tls_serve` (TLS-5). Its bytes are a
-  PKCS#8 private key of one of `secret.sign`'s three kinds (TLS-5, key operations): Ed25519,
-  P-256, or RSA of 2048 to 4096 bits. Its public half must be the leaf's subject public
-  key. The provider checks the kind itself, because rustls's `any_supported_type` also
-  takes P-384 keys. ring already refuses RSA keys outside 2048 to 4096 bits. The TLS 1.3
-  signature scheme follows from the key: `ed25519`, `ecdsa_secp256r1_sha256`, or one of
-  `rsa_pss_rsae_sha512`, `_sha384` and `_sha256` that the client offers (RFC 8446
-  §4.2.3). For RSA, rustls 0.23's order picks among these.
+  PKCS#8 private key of one of TLS-5's signing kinds, subject to the same RSA
+  modulus range. Its public half must be the leaf's subject public
+  key. Under RFC 8446 §4.2.3 the supported signatures are `ed25519`,
+  `ecdsa_secp256r1_sha256` and RSA-PSS-RSAE with SHA-512, SHA-384 or SHA-256,
+  selected in provider preference order from the client's offer.
 - **ALPN.** `alpn` lists the protocols the server supports, in its order of preference,
   with TLS-1's limits. If the client offered ALPN and some entry of `alpn` is among its
   offers, the server chooses the first such entry, and the result's `Option[u64]` is that
-  entry's index in `alpn`. This is RFC 7301 §3.2 with server preference, as in rustls and
-  Go. If the client offered ALPN and nothing in `alpn` matches, while `alpn` is not empty,
-  the handshake fails with the `no_application_protocol` alert. If the client offered
-  none, or `alpn` is empty, no protocol is chosen and the result is `None`. HTTP/1.1
-  servers pass `["http/1.1"]`.
+  entry's index in `alpn` (RFC 7301 §3.2). Two nonempty lists with no overlap
+  produce the `no_application_protocol` alert. If either list is empty the
+  result is `None`.
 - **Version and features.** Only TLS 1.3 is offered. A client that offers only TLS 1.2
   passes `hello` and then fails `accept` with `Tls(Protocol(0))`, after the
   `protocol_version` alert. The server issues no session tickets and keeps no session
-  cache, so every handshake is full. The provider uses `NoServerSessionStorage` and
-  sets `send_tls13_tickets` to 0. It disables key logging, secret extraction and early
-  data, requests no client certificate, and computes no binding value (TLS-6).
+  cache. Every handshake is full. Key logging, secret extraction and early data
+  are disabled. The server requests no client certificate and computes no channel
+  binding value (TLS-6).
 
 Checks before issue. Each sends one nonblocking fatal `internal_error` alert (80), closes
 the connection, and has no other host effect:
 
 1. `key`'s policy does not hold `tls_serve`: `Denied`.
-2. `chain` is empty, has more than 8 entries, has an entry that is not exactly one DER
-   X.509 `Certificate` (RFC 5280 §4.1, with no trailing bytes), or 4 plus the sum over the
-   entries of the DER length plus 5 is more than 65,535: `Tls(Chain)`. That sum is the
-   Certificate message body (RFC 8446 §4.4.2), and 65,535 is the largest body `tls.connect`
-   reads: it runs rustls's unbuffered client, which joins a handshake message body of at
-   most 0xffff bytes and refuses a longer one with `Tls(Protocol)`. rustls's buffered
-   connection caps its join buffer at 0xffff bytes of records instead, so it reads about
-   230 bytes less, but `tls.connect` does not use it. With 8 entries that is 65,491 bytes
-   of DER. The
-   runtime parses the outer structure only. It checks no signature.
+2. `Tls(Chain)` if `chain` is empty, exceeds the server certificate chain entry
+   limit, or contains an entry other than exactly one DER X.509 `Certificate`
+   (RFC 5280 §4.1) with no trailing bytes. The same refusal applies when
+   `4 + Σ(5 + DER length)` exceeds the server certificate body limit. This
+   measures the Certificate message body under RFC 8446 §4.4.2. The check
+   examines only the outer structure and verifies no signature.
 3. `alpn` breaks TLS-1's limits: `Tls(Alpn)`.
 
 When the provider is asked to perform the handshake, these failures are possible:
@@ -2253,65 +1850,27 @@ When the provider is asked to perform the handshake, these failures are possible
 | `until` passed | `TimedOut` |
 | the task was cancelled | `Aborted` |
 
-`Tls(Key)` tells the program whether `key` matches a leaf it supplied. That is one bit
-about the key's public half, and only about a public half the program already holds in the
-leaf. A program serving with the key learns more, and learns it legitimately: it can
-connect to itself and check the CertificateVerify against any public key it likes.
+`Tls(Key)` can reveal whether the supplied leaf's public key matches the secret.
 
-`h` is consumed whatever the result, as `s` is in TLS-1. On success, `Ok((r, w, p))` gives
-two ordinary halves. TLS-2 holds for them unchanged: plaintext receive and send,
-`close_notify`, `Tls(Truncated)`, the committed prefix and drop. The handshake finishes
-when the server has sent its Finished and has read and verified the client's. So the first
-receive returns application data, never part of the handshake.
+`accept` consumes `h` on every result. Success returns two TLS-2 halves and
+the negotiated index after the server sends Finished and verifies the client's
+Finished. A receive on the returned half yields application plaintext.
 
-**The key never leaves `Secret`.** The provider reads the key's bytes from run-owned
-memory, the same memory `secret.sign` reads. It parses them in place with ring directly:
-`Ed25519KeyPair::from_pkcs8_maybe_unchecked`, `EcdsaKeyPair::from_pkcs8` for P-256, or
-`RsaKeyPair::from_pkcs8`, chosen by the document's algorithm identifier, each borrowing the
-bytes. The provider gives rustls its own `SigningKey` over that key pair. Any other
-algorithm, P-384 included, is `Tls(Key)`. It then calls `CertifiedKey::new` and
-`keys_match`, and any `keys_match` error, `Unknown` included, is `Tls(Key)`. A host
-randomness failure while loading the key or signing the CertificateVerify is a terminal
-provider failure (TLS-8), never `Tls(Key)`. rustls's `any_supported_type` discards the
-cause of a failed load, which is why the provider does not use it. It never copies the
-PKCS#8 document. In particular it does not use
-`CertifiedKey::from_der`, whose `PrivateKeyDer<'static>` would need an owned copy. While
-ring loads a P-256 key, a stack temporary (`ec::Seed`) holds the scalar's bytes, and
-nothing zeroes it. The parsed signing key is held by the connection until the handshake
-ends, and is dropped on success, on failure and on abort. A provider may cache a parsed key
-for its designation and reuse it across accepts. Then it drops the cache when that
-designation is released (TLS-5). As TLS-2 says of key schedules, Hirsel makes no promise
-that ring wipes the memory of a parsed key. What reaches the program is `Ok` with two halves
-and an index, or a typed failure. No operation returns the key, its public half, a
-signature made with it, or a value computed from its bytes other than the CertificateVerify
-the provider sends on the wire. `secret.render` of `key` is `[secret]`, and diagnostics
-print the parameter name and `[secret]` (TLS-5).
+The provider borrows the run-owned PKCS#8 document without copying it. An
+indeterminate key match also gives `Tls(Key)`. A host randomness failure during
+loading or signing ends the run under TLS-8. The parsed key is released on
+success, failure or abort, or, for a provider cache, with its designation.
+There is no erasure guarantee for library-owned parsed keys or stack temporaries.
+`tls_serve` exposes only the handshake outcome to the program and the
+CertificateVerify to the peer. TLS-5 governs rendering and diagnostics.
 
-**A server half authorizes no secret.** A stream from `accept` has no verified name, since
-the client is not authenticated and `server_name` is its unverified claim. The runtime
-keeps none on the socket record. So `tls.send_secret` and `secret.scram_sha256` on a
-server half give `Denied` before issue, as on a plain-TCP half (TLS-5, TLS-6).
-`secret.scram_final_len` gives `Denied` too. Without
-this rule, a client that sent SNI `api.openai.com` would receive a secret granted
-`tls_send(api.openai.com)`. `net.join` of server halves gives `Unjoined`, as for any TLS
-stream ([NET-7](net.md#net-7-owned-connections)). `tls.connect` on an accepted socket stays
-`Denied` (TLS-1, check 1).
+**Server halves.** No verified name is bound to an accepted stream. On its
+write half `send_secret`, `scram_sha256` and `scram_final_len` give `Denied` before
+issue. `net.join` gives `Unjoined`. [NET-7](net.md#net-7-owned-connections).
 
-**Authority.** A server handshake needs two things: an accepted socket, whose `Listen`
-rule has already passed (NET-6), and a key whose policy holds `tls_serve`. It needs no
-`Tls` rule and no `Net` argument. A `Tls` rule says which names a client may verify and
-which trust it pins. A server verifies no name and trusts nothing, so such a rule would
-gate nothing. The one new authority is using the key as a TLS server identity, and the
-key's policy already carries authority over a key. A run grants a serving key as any
-other secret:
-
-```sh
-hirsel run app --grant 'Net=Listen 127.0.0.1/32 8443-8443' --grant 'Secret:tls_key=file:/run/secrets/alpha.p8 tls_serve'
-```
-
-No grant kind changes ([CAP-4](capabilities.md#cap-4-entry-grants)). The file holds the
-PKCS#8 document in DER, as `sign`'s keys are held. A PEM key converts with
-`openssl pkcs8 -topk8 -nocrypt -outform der`.
+**Authority.** A server needs an accepted socket under its listener's authority
+and a `Secret` permitting `tls_serve`. It takes no `Net` argument and needs
+no client `Tls` rule. A file grant supplies the PKCS#8 document in DER.
 
 Granting a serving key for a name the run's `Tls` rules trust makes the run that name: it
 can receive what the run may send there. `tls_serve` is authority to be the identity, not
@@ -2326,14 +1885,9 @@ narrows the key to `tls_serve`, and drops the key that can still sign (TLS-8). F
 and P-256 a `sign(<alg>)` holder can already make every signature a TLS 1.3 server makes.
 For RSA it cannot, because `sign(rs256)` is PKCS#1 v1.5 and TLS 1.3 signs with PSS; there
 the pairing adds PSS signatures over the content below and nothing else. In each case a
-`tls_serve` holder can get signatures only over the CertificateVerify content
-of RFC 8446 §4.4.3. That content is 64 spaces, the context string `TLS 1.3, server
-CertificateVerify`, a zero byte, and a transcript hash that covers the server's own random
-and key share, which the provider chooses. Alone, `tls_serve` is therefore not a signing
-oracle, either for other protocols or for a handshake the program could relay. Under
-`sign(rs256)` with `tls_serve`, one RSA key makes both PKCS#1 v1.5 and PSS signatures.
-Every server that offers TLS 1.2 and 1.3 with one RSA certificate does the same, and no
-rule could prevent it, since two grants of one key file give both uses.
+`tls_serve` holder obtains signatures only over RFC 8446 §4.4.3's server
+CertificateVerify content, which binds the provider's random and key share.
+The holder cannot choose arbitrary messages.
 
 **Recording and replay.** `TLS_HELLO`'s delivery records the outcome and, on success, the
 normalised name. `TLS_ACCEPT`'s issue records the `Hello`'s ordinal, the chain's entries in
@@ -2343,13 +1897,12 @@ and the key's bytes stay out of the recording. Replay delivers the recorded resu
 a listener, a handshake or the key ([recording](../recording.md#credentials)). A granted
 serving key on replay has no bytes, like any granted secret.
 
-**Provider calls.** Two operation tags are added. They take the next two free codes in
-`hirsel-core-ids`'s `host_op`, as SCRAM's did.
+**Provider calls.**
 
-| operation | states |
-|---|---|
-| `TLS_HELLO` (`tls.hello`) | C, I, D |
-| `TLS_ACCEPT` (`tls.accept`) | C, I, D |
+| tag | operation | states |
+| --- | --- | --- |
+| 174 | `TLS_HELLO` (`tls.hello`) | C, I, D |
+| 175 | `TLS_ACCEPT` (`tls.accept`) | C, I, D |
 
 `TLS_HELLO`'s `Request.handle` is the socket key. On success, `Outcome.value` is the
 `Hello` key, and the runtime's `Hello` record holds the provider's `Accepted` state with a
@@ -2366,8 +1919,7 @@ serving key on replay has no bytes, like any granted secret.
 
 Callbacks, `Pending`, readiness, deadlines and aborts are `TLS_CONNECT`'s (TLS-4). The C
 entries are `hirsel_core_host_tls_hello` and `hirsel_core_host_tls_accept`. `IoError.code`
-encodes `Chain` as 7 and `Key` as 8 in the low byte. A provider that does not implement
-TLS answers both with `Tls(Protocol(0))`, which is a delivery.
+encodes `Chain` as 7 and `Key` as 8 in the low byte.
 
 **Scripted provider.** The scripted provider is `provide.net`. On a socket its listener
 accepted, the server handshake is two served calls, and the server script plays the
@@ -2387,15 +1939,12 @@ client:
   `Accepted(protocol)` with the chosen index into the program's list, or `Failed(e)`; an
   index past the list fails the server.
 
-The server therefore decides the name, the handshake result and the ALPN choice, and a law
-can check which certificate the program chose for which name from field 1. The scripted
-provider does no cryptography and does not check that the key matches the leaf: a script
-that tests `Tls(Key)` answers `Failed(Tls(Key))`. A dropped `Hello` releases the socket
-(`Released(socket, Whole)`) and sends no alert, since no bytes were read; a failed
-`accept` releases the socket as on the OS path. A served server half has no verified name,
-so `send_secret` and SCRAM on it give `Denied`, as on the OS path. A `provide.net` socket
-from a served `Connect` is refused by check 1 before any call, as a `host.connect` socket
-is. The plaintext after `accept` is served as for a client half (TLS-4).
+The script decides the name, result and ALPN index. It can inspect the chain.
+It does no cryptography and reports any key mismatch itself with `Failed(Tls(Key))`.
+Dropping a served `Hello` releases `Released(socket, Whole)` and sends no alert.
+A failed `accept` releases the socket. The same provenance and sink restrictions
+apply to served sockets. After `accept` the provider serves plaintext I/O as
+for a client half (TLS-4).
 
 ## Laws
 
