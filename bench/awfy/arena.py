@@ -56,7 +56,7 @@ def build_hirsel(out, artifacts, rows, env=None, *, debug_lines=False, directory
             "--store", out / "store", "--backend", "llvm", "--release",
             "--runtime", artifacts["runtime"], "--cc", llvm_path() / "bin/clang",
             "--dir", out if directory_grant is None else directory_grant,
-            "--grant", "Stdout", *task_grant, "--limit", str(mib << 20),
+            "--grant", "Stdout", *task_grant, '--set', f"build.root_limit={mib << 20}",
             "--json", "-o", binary,
         ]
         if debug_lines:

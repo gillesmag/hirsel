@@ -59,7 +59,7 @@ def main():
         command = [
             compiler, "build", "--release", "--backend", "llvm", "--source-core",
             "--source-std", "--inputs", manifest, "--entry", "objstore_bench@1/main/main",
-            "--limit", str(64 << 20), "--runtime", archive / PLATFORM / "libhirsel_core_rt.a", "--cc", linker,
+            '--set', f"build.root_limit={64 << 20}", "--runtime", archive / PLATFORM / "libhirsel_core_rt.a", "--cc", linker,
             "--store", out / "build-store", "-o", out / name,
         ]
         for grant in grants:

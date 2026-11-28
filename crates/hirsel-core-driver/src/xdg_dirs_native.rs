@@ -10,7 +10,7 @@ fn xdg_program(law: &PackageLaw, dir: &str, source: &str) -> PathBuf {
     law.manifest("app", "local/app", "1.0.0", "sources: [(\"main.hirsel\", \"main\")], dependencies: [],");
     law.write("app/main.hirsel", source);
     let (status, stdout, stderr) =
-        law.run(&["build", "app", "--output", "program", "--dir", dir, "--grant", "Stdout", "--limit", "1048576"]);
+        law.run(&["build", "app", "--output", "program", "--dir", dir, "--grant", "Stdout", "--set", "build.root_limit=1048576"]);
     assert_eq!(status, Some(0), "{stdout}\n{stderr}");
     law.path("program")
 }
@@ -89,7 +89,7 @@ fn xdg_directory_name_is_refused_at_build() {
     let long = format!("xdg-data:{}", "a".repeat(65));
     for dir in ["xdg-config:..", "xdg-config:a/b", "xdg-cache:", "xdg-state:.hidden", "xdg-data:-flag", long.as_str()] {
         let (status, stdout, stderr) =
-            law.run(&["build", "app", "--output", "program", "--dir", dir, "--grant", "Stdout", "--limit", "1048576"]);
+            law.run(&["build", "app", "--output", "program", "--dir", dir, "--grant", "Stdout", "--set", "build.root_limit=1048576"]);
         assert_eq!(status, Some(2), "{dir}: {stdout}\n{stderr}");
         assert!(stderr.contains("the application name must match"), "{dir}: {stderr}");
         assert!(!law.path("program").exists(), "{dir}");

@@ -26,6 +26,7 @@ fn scoped_selectors_and_foreign_grants_split_at_the_first_at() {
         ],
         false,
         std::path::PathBuf::new(),
+        "run",
     )
     .expect("scoped names are valid definition paths");
     let parts = |p: &hirsel_core_ids::DefPath| {

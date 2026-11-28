@@ -272,7 +272,7 @@ holding the same bytes. The law catches a walker that follows links out of the p
 encoder that hashes the link target's text instead of the file's bytes.
 
 **L5. A test-only file is excluded from the root.** This is `jx` with
-`Tests.limit` of `67108864` and `Tests.sources` containing `("json_laws.hirsel", "json")`, where
+`Tests.root_limit` of `67108864` and `Tests.sources` containing `("json_laws.hirsel", "json")`, where
 `json_laws.hirsel` holds an `@test` function in module `json`, the library's own module.
 `hirsel pack` prints `fixture.test/json@1 1.0.0 <X>`, the root of `jx` without any test. `hirsel test` on it runs
 the test, so the test file did join module `json` for its own run. The law catches an

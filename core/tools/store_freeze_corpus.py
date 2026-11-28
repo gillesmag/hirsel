@@ -142,7 +142,7 @@ def freeze(args):
             '--backend', args.backend,
             '--runtime', str(args.runtime.resolve()),
             '--store', str(work / 'objects'),
-            '--limit', str(256 * 1024 * 1024),
+            '--set', f'build.root_limit={256 * 1024 * 1024}',
             '--dir', str(dir_out),
             '--dir', str(bucket_out),
             '--dir', str(meta_out),

@@ -17,7 +17,7 @@ pkg_v1.Package(
             ("tests/legacy.hirsel", "laws"),
             ("example.hirsel", "example"),
         ],
-        limit: 33554432,
+        root_limit: Some(33554432),
         grants: [
             Clock,
             Tasks,

@@ -63,7 +63,7 @@ def main():
                    '--dir', str(host), '--grant', 'Stdout', '--json', '-o', str(exe)]
         if engine == 'llvm':
             # Keep the former 64 MiB default across the numeric fixtures.
-            command.extend(['--release', '--limit', str(64 << 20)])
+            command.extend(['--release', '--set', f'build.root_limit={64 << 20}'])
         built = None
         if not reuse_hirsel:
             runner.wait_load()

@@ -30,7 +30,7 @@ def main():
         manifest.write_text(json.dumps(corpus))
         subprocess.run([
             args.hirsel.resolve(), "build", "--inputs", manifest, "--entry", "store@1/store/soak_place",
-            "--source-core", "--source-std", "--backend", "llvm", "--limit", "2147483648",
+            "--source-core", "--source-std", "--backend", "llvm", '--set', 'build.root_limit=2147483648',
             "--runtime", args.runtime.resolve(), "--cc", args.cc.resolve(), "--dir", "/proc/self/cwd",
             "--grant", "Clock", "--grant", "Random", "--grant", "Tasks", "--grant", "Stdin",
             "--grant", "Stdout",

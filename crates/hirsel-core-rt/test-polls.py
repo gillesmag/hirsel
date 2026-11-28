@@ -61,7 +61,7 @@ def main():
                        str(folder / 'store'), '--cc', str(wrapper), '--json', '-o', str(binary)]
             if engine == 'llvm':
                 # Keep the former 64 MiB default across the poll fixtures.
-                command.extend(['--release', '--limit', str(64 << 20)])
+                command.extend(['--release', '--set', f'build.root_limit={64 << 20}'])
             low_load()
             build = subprocess.run(command, capture_output=True, cwd=ROOT)
             (folder / 'build.json').write_bytes(build.stdout)

@@ -94,11 +94,11 @@ def build(out, counters_only=False):
     for flavor, target, phased in flavors:
         runtime = ROOT / paths["root" + target] / PLATFORM / "libhirsel_core_rt.a"
         linker = phase_linker(cc, out, flavor) if phased else cc
-        recording = ["--recording"] if flavor == "recorded" else []
+        recording = ["--set", "build.recording=true"] if flavor == "recorded" else []
         subprocess.run([
             compiler, "build", "--release", "--backend", "llvm", "--source-core",
             "--source-std", "--inputs", manifest_path, "--entry", "turn_cost@1/main/main", *recording,
-            "--limit", str(LIMIT), "--runtime", runtime, "--cc", linker, "--grant", "Stdout",
+            '--set', f"build.root_limit={LIMIT}", "--runtime", runtime, "--cc", linker, "--grant", "Stdout",
             "--grant", "Random", "--store", out / "build-store", "-o", out / flavor,
         ], cwd=ROOT, check=True, env=os.environ | {"HIRSEL_MEMORY_LIMIT": "2G"})
 

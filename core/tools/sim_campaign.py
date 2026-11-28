@@ -423,7 +423,7 @@ def prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_
             limits = {case.root_limit for case in group.values()} if kind == 'contracts' else {64 << 20}
             limit, = limits
             base.extend(['--inputs', str(manifest), '--source-core', '--source-std',
-                         '--limit', str(limit), '--grant', 'Tasks', '--grant', f'Env={SEED}'])
+                         '--set', f'build.root_limit={limit}', '--grant', 'Tasks', '--grant', f'Env={SEED}'])
         print(f'Preparing {len(entries)} {kind} laws', flush=True)
         for leg, launch in (('bin', normal), ('recording', recording)):
             report = reports / f'{prefix}prepare-{leg}.json'

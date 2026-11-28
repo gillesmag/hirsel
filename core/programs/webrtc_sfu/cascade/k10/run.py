@@ -110,7 +110,7 @@ def cmd_build(args):
         '--entry', 'cascade_k10@1/main/main',
         '--backend', args.backend,
         '--runtime', str(args.runtime),
-        '--limit', '1073741824',
+        '--set', 'build.root_limit=1073741824',
         '--dir', '.',
         *GRANTS,
         '--cc', str(args.cc),

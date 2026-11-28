@@ -96,15 +96,15 @@ serving budget, not per session. A standalone place has one `n_place`, `PlaceCon
 bounds `place` in the head and every session, and `Status` and Welcome report it.
 Each session takes the head's value directly rather than configuring its own. A standalone start ignores
 `--hirsel-n-place`. Under the platform host the recipe's `n_place` (`hirsel build --emit recipe --code-store DIR
---n-place`) replaces both. Generate the SDK with the same value (`hirsel sdk ts
---n-place`); a client whose bindings carry another value reports both on its
+--set place.n_place=BYTES`) replaces both. Generate the SDK with the same value (`hirsel sdk ts
+--set place.n_place=BYTES`); a client whose bindings carry another value reports both on its
 `launch identity mismatch` diagnostic.
 
-**Sizing `--limit`.** `platform.serve` uses `runner.operate` to start and drain the place.
+**Sizing `build.root_limit`.** `platform.serve` uses `runner.operate` to start and drain the place.
 `runner.operate_bytes(config)` is what `operate` spends: the
 head (`n_place`, `n_publisher` and its own reserve), every session's
 reserve up to `max_sessions`, and operate's own 256 KiB. The current task's root
-limit (`hirsel build --limit`) must exceed it plus what `main` keeps; a smaller one is
+limit (`hirsel build --set build.root_limit=BYTES`) must exceed it plus what `main` keeps; a smaller one is
 refused `Full(capacity)` with the requested and available bytes. The store takes the
 rest. `operate` derives the Store options and reservation using the sizing rules
 of `store.sized_with` ([store.md](store.md#sizing-a-store)). Use `store.derived_sizes()` for

@@ -9,7 +9,7 @@ pkg_v1.Package(
     ],
     tests: Some(Tests(
         sources: [("bounds.hirsel", "tests")],
-        limit: 536870912,
+        root_limit: Some(536870912),
         grants: [Foreign("hirsel.ai/h264@1/h264/H264")],
         runs: [],
     )),

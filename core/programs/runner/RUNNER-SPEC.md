@@ -8,11 +8,12 @@ This specification defines the [session protocol](#sessions), [place lifecycle](
 
 ## Settings
 
-Runner constructors take settings such as the publication budget directly. The table gives the bounds used in the rules below.
+Runner constructors take settings such as the publication budget directly. The
+[launch declarations](../../../docs/launch-settings.md) cover the registration
+allowance and Describe deadline. The table gives the remaining bounds used below.
 
 | Setting | Default, admissible limit or required choice |
 |---|---|
-| Describe registration allowance `n_place` and deadline (`--place-timeout`) | 16 MiB, 10 s |
 | Entry `DEFAULT_STEPS`, query `COVER_MAX` | 2³⁰ steps, 16 spans |
 | Publication `budget`, `max_subs` | 1 MiB, 128 |
 | `WIRE_OWNER_INBOX` (C), `CALLS_MAX`, `socket.max_frame` | 5 events, 256 items, 256 KiB |
@@ -576,10 +577,10 @@ Nothing that exists only to debug, replay, witness or audit a call runs or is st
   - **Streams.** The head keeps the request (key, arguments, Caller and digest) in memory from its arrival to its answer. A parked call keeps the request and the entry adapter beside the `Parked` (STORE §13.3a). After a crash the client re-sends its original request bytes. `admit` compares the request digest with the streams row (STORE §1.8: position, digest, state and reply). On `Duplicate(Stored{reply})` the head answers the stored reply (H2, H4).
   - **Keyed claims.** Recovery at open runs with no client. The arguments come from the claim's admission row (http.md K-8). The entry and its bounds come from the `KEYED_OPS` policy record. The Caller comes from the claim key (K-4).
 - **Recording is the tape, and only the operator turns it on.** Re-running a served call needs a recording of the serving process ([recording](../../../docs/recording.md)). It has two routes:
-  - a recording build (`hirsel build --recording`) started with `HIRSEL_RECORD=PATH`, or `hirsel run app --record PATH`;
-  - on a platform host, `host_v1.Group.recording` requests a recording image under `Approvals.recording` and a tape at `dir/<ID>.tape` for each serving start.
+  - a recording build (`hirsel build --set build.recording=true`) started with `HIRSEL_RECORD=PATH`, or `hirsel run app --record PATH`;
+  - on a platform host, the [group tape and retention settings](../../../docs/spec/launch.md#release-recipe-and-host-assembly) request a recording image and a tape at `dir/<ID>.tape` for each serving start.
 
-  The operator enables capture at launch or in the host configuration. No program operation, entry, registration form, client, wire frame or Store option turns recording on or observes it (CAP-9). A default serving deploy records nothing: a build without `--recording` links no recording machinery, and the host requests a tape only when the registration sets `record`. A program that reaches foreign code is refused for recording (FFI-8).
+  The operator enables capture at launch or in the host configuration. No program operation, entry, registration form, client, wire frame or Store option turns recording on or observes it (CAP-9). A default serving deploy records nothing: the default build links the plain runtime, and the host requests a tape only when the group grants a recording destination. A program that reaches foreign code is refused for recording (FFI-8).
 - **What a recording Place writes.** Its journal and its checkpoints are byte-equal to those of the same run unrecorded, because journal writes are provider operations and recording does not change them (CAP-9). The tape holds the serving start's provider operations and their results in order: the request bytes the Runner reads, every Store read and write, and the reply it sends. Each serving start writes one tape. Each unit owns one stream from entry through exit ([local scheduler order](../../../docs/recording.md#local-scheduler-order)).
 - **Re-running.** `hirsel tape replay app --tape PATH` re-runs a recorded serving start offline, with no host provider. With `--backend` or `--release` it re-runs the start on another build of the same code revision, which is exact unless the run hit a slice end or a step stop; in that case it may end `Diverged(Schedule)` (recording.md "Another build"). `--diagnose` admits a candidate of another revision and reports its first divergence. This is the only re-execution of a served call.
 - **The nightly second witness.** Each full VOPR night records the serving fixture once, on the Cranelift recording build, and replays the tape with `hirsel tape replay --backend llvm`. The receipt's `second_witness` field records the verdict. `Sealed` passes. `Diverged(Schedule)` and `Truncated` are inconclusive. Any other verdict fails the night. As a control, the same tape is replayed with `--diagnose` on a fixture build whose reply differs, and that replay must not end `Sealed`.
@@ -695,7 +696,7 @@ For generated subscriptions, Runner requires the eight-byte-rounded sum of `out_
 
 The public [Place configuration](runner.hirsel) names the backing, selection, registration, schema, task allowances, listener, wire binding, trigger configuration and mints. A mint has its own seed, byte and step bounds. It takes H and an input by view and returns a fresh grant without waiting. The call mint also lists its eligible entries. `Stopped(next_due)`, `Unstarted` and `Forced(count)` are the supervisor's terminal results.
 
-- **Place entry.** `platform.serve(take config, take stop, status, take watch)` accepts the `PlaceConfig`, stop receiver, status and optional phase watcher. It calls `runner.operate`, which derives the store share from the executable's `--limit`. Use `store.derived_sizes()` for the default Store options.
+- **Place entry.** `platform.serve(take config, take stop, status, take watch)` accepts the `PlaceConfig`, stop receiver, status and optional phase watcher. It calls `runner.operate`, which derives the store share from the executable's `build.root_limit`. Use `store.derived_sizes()` for the default Store options.
 
 - **Store sizes.** Before opening the store, `operate` makes `plan = store.planned(kind, share, p.sizes)` and opens with `store.planned_options(plan)`.
   - **Kind.** It is `Memory` for `Memory`, `Directory` for `Disk` and `Temp`, and `Bucket` for an objects@1 authority.
@@ -729,7 +730,7 @@ The public [Place configuration](runner.hirsel) names the backing, selection, re
 - **The serve supervisor (S).** It owns the sessions. It spawns one acceptor child (A) that holds the listener and sends `Accepted` to S. Sessions are S's children, not A's, so A can be cancelled without cancelling a session. This is HTTP-1's split of acceptor and supervisor, applied to `runner.serve_wire`.
 - **A stop watcher (W).** It waits on `stop`, then sends `StopRequested` to `operate`.
 - **A drain timer (T).** Spawned at the stop, it sends `AdmissionClose` at min(t₀ + `lag_ms`, D) and `Expired` at D, each with `host.sleep_until`. So `operate`'s timers are events on its inbox like every other.
-- **Mint tasks (M).** One per present `Mint` of `PlaceConfig.grants`, spawned by the head after `schema`, since each holds a share of H (rule 12), whatever the trigger configuration: a place with `call` and no triggers has its `call` task. Each task's `mint_bytes`, record and inbox are a term of `operate_bytes`, so the place's `--limit` counts them. The head keeps the `attempt` task's sender and passes senders to the `call`, `claim` and `bind` tasks to `operate` with `Published`, and `operate` gives them to S. At `Finish` (Draining step 6), when S's sessions and the trigger drive have ended, the head cancels and joins the mint tasks, then halts the publisher and closes the store. So a call or attempt admitted before admission closes always finds its mint. Before `Forced`, no request is answered `Failed(Gone)` for a missing mint.
+- **Mint tasks (M).** One per present `Mint` of `PlaceConfig.grants`, spawned by the head after `schema`, since each holds a share of H (rule 12), whatever the trigger configuration: a place with `call` and no triggers has its `call` task. Each task's `mint_bytes`, record and inbox are a term of `operate_bytes`, so the place's `build.root_limit` counts them. The head keeps the `attempt` task's sender and passes senders to the `call`, `claim` and `bind` tasks to `operate` with `Published`, and `operate` gives them to S. At `Finish` (Draining step 6), when S's sessions and the trigger drive have ended, the head cancels and joins the mint tasks, then halts the publisher and closes the store. So a call or attempt admitted before admission closes always finds its mint. Before `Forced`, no request is answered `Failed(Gone)` for a missing mint.
 
 Each child sends one last message to `operate` before it ends.
 

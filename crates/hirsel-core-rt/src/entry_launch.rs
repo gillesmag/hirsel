@@ -36,8 +36,10 @@ pub(super) fn parse<'a>(
     argv: impl Iterator<Item = &'a [u8]>,
     config: &OsConfig,
 ) -> Result<LaunchOptions<'a>, StartupError> {
-    let mut n_place = hirsel_core_ids::launch::DEFAULT_N_PLACE;
-    let mut n_place_explicit = false;
+    let bound_place = (config.place > 1).then(|| config.place - 1);
+    let mut n_place = bound_place.unwrap_or(hirsel_core_ids::launch::DEFAULT_N_PLACE);
+    let mut n_place_explicit = bound_place.is_some();
+    let mut passed_n_place = false;
     let mut describe_mode = false;
     let mut preview_mode = false;
     let mut wake = false;
@@ -136,11 +138,15 @@ pub(super) fn parse<'a>(
                     .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?,
             );
         } else if let Some(value) = argument.strip_prefix(b"--hirsel-n-place=") {
-            n_place_explicit = true;
             n_place = std::str::from_utf8(value)
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
+            if passed_n_place || bound_place.is_some_and(|bound| bound != n_place) {
+                return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
+            }
+            passed_n_place = true;
+            n_place_explicit = true;
         } else {
             break;
         }

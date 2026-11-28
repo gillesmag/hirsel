@@ -106,7 +106,7 @@ def build(out):
         subprocess.run([
             compiler, "build", "--release", "--backend", "llvm", "--source-core",
             "--source-std", "--inputs", manifest_path, "--entry", "rtp_cost@1/main/main",
-            "--limit", str(ROOT_LIMIT), "--runtime", runtime, "--cc", linker, "--grant", "Stdout",
+            '--set', f"build.root_limit={ROOT_LIMIT}", "--runtime", runtime, "--cc", linker, "--grant", "Stdout",
             "--store", out / "build-store", "-o", out / flavor,
         ], cwd=ROOT, check=True, env=os.environ | {"HIRSEL_MEMORY_LIMIT": "2G"})
 

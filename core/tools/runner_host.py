@@ -106,7 +106,7 @@ def cold_wake_trigger(compiler, engine, state, address, n_place, register, runni
 
         def call(entry, arg):
             result = checked([compiler, 'call', str(image), '--url', f'ws://{address}/hirsel',
-                              '--n-place', str(n_place), '--timeout', '10',
+                              '--set', f'place.n_place={n_place}', '--set', 'cli.call_timeout_ms=10000',
                               '--', f'runner_crash/{entry}', '--arg', str(arg)],
                              engine=engine, case=f'cold_wake_trigger:{entry}')
             return json.loads(result.stdout)
@@ -186,7 +186,7 @@ def cutover_survives_host_loss(root, work, engine, compiler, state, launch_store
     catalog = work / 'recovery-catalog'
     command = [compiler, 'build', '--inputs', str(platform_inputs), '--source-core',
                '--source-std', '--backend', engine, '--store', str(work / 'publish-cache'),
-               '--entry', 'platform@1/platform/hand_install_catalog', '--limit', str(268435456),
+               '--entry', 'platform@1/platform/hand_install_catalog', '--set', f'build.root_limit={268435456}',
                '--dir', str(state / 'catalog'), '-o', str(catalog)]
     for capability in ('Clock', 'Random', 'Tasks', 'Stdin'):
         command += ['--grant', capability]
@@ -210,7 +210,7 @@ def native_install_variants(work, engine, compiler, platform_inputs, launch_stor
     command = [compiler, 'build', '--inputs', str(platform_inputs), '--source-core',
                '--source-std', '--backend', engine, '--store', str(work / 'publish-cache'),
                '--entry', 'platform@1/platform/inspect_hand_install',
-               '--limit', str(134217728), '--dir', str(work), '--grant', 'Stdin', '--grant', 'Clock',
+               '--set', f'build.root_limit={134217728}', '--dir', str(work), '--grant', 'Stdin', '--grant', 'Clock',
                '-o', str(check_install)]
     checked(command, engine=engine, case='T1:wrong-allowance-build')
     for label, flags in (
@@ -251,7 +251,7 @@ def bucket_processes(work, engine, compiler, runtime, cc, manifest_path, limit):
                             'hirsel.ai/store_crash@1/runner_crash/bucket_main')
     command = [compiler, 'build', *package, '--source-core', '--source-std',
                '--backend', engine, *native, '--store', str(work / 'publish-cache'),
-               '--limit', str(limit),
+               '--set', f'build.root_limit={limit}',
                '--grant', 'Net=Resolve 127.0.0.1;Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535',
                '--grant', 'Secret:key=env:HIRSEL_BUCKET_T1_KEY kdf', '-o', str(executable)]
     for capability in ('Clock', 'Random', 'Tasks', 'Process', 'Stderr', 'Stdin', 'Stdout'):
@@ -624,7 +624,7 @@ def runner_idle_stop(args, work, engines, row, base, native_run, dir_for):
         command = [str(args.compiler.resolve()), 'build', *package, '--source-core',
                    '--source-std', '--backend', engine, '--runtime', str(args.runtime.resolve()),
                    '--store', str(store),
-                   '--limit', str(64 * 1024 * 1024), '--dir', str(dir_for(store)),
+                   '--set', f'build.root_limit={64 * 1024 * 1024}', '--dir', str(dir_for(store)),
                    '--grant', 'Net=Listen 127.0.0.0/8 0-65535', '-o', str(child)]
         for capability in ('Clock', 'Tasks', 'Random', 'Process', 'Stderr'):
             command += ['--grant', capability]

@@ -58,7 +58,7 @@ pub(crate) fn prepare(
             Opt::Json => {
                 forwarded.push("--json".to_owned());
             }
-            opt @ Opt::Limit(_) => {
+            Opt::Setting(ref setting) if setting.starts_with("build.root_limit=") => {
                 has_limit = true;
                 kept.push(opt);
             }
@@ -66,7 +66,7 @@ pub(crate) fn prepare(
         }
     }
     if !has_limit {
-        kept.push(Opt::Limit("536870912".to_owned()));
+        kept.push(Opt::Setting("build.root_limit=536870912".to_owned()));
     }
     kept.push(Opt::Entry("hirsel.ai/fleet@1/fleet_sim/main".to_owned()));
     for grant in ["Clock", "Tasks", "Stdout", "Stderr"] {

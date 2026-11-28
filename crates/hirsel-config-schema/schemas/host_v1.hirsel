@@ -19,13 +19,17 @@ pub type Group {
     package_roots: List[String],
     args: List[String],
     front: Option[Front],
-    recording: Option[Recording],
+    tape: Option[Tape],
+    recording_policy: Option[RecordingPolicy],
 }
 
 pub type Front = Http(List[String]) | Stream(List[String])
 
-pub type Recording {
+pub type Tape {
     dir: String,
+}
+
+pub type RecordingPolicy {
     retention_days: u64,
 }
 

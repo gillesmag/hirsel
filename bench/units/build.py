@@ -27,7 +27,7 @@ def main():
            "--entry", f"multicore@1/{case}/main", "--backend", "llvm", "--release",
            "--runtime", runtime, "--cc", llvm / "bin/clang", "--store", out / "store",
            "--grant", "Tasks", "--grant", "Clock",
-           "--grant", "Stderr", "--limit", os.environ.get("UNITS_LIMIT", "1073741824"),
+           "--grant", "Stderr", '--set', f"build.root_limit={os.environ.get('UNITS_LIMIT', '1073741824')}",
            "--debug-lines", "on", "--json", "-o", out / case]
     # Grant Net and a directory only to a program whose entry takes them.
     text = src.read_text()

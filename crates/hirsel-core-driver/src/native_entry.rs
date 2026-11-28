@@ -98,6 +98,7 @@ pub(crate) struct Plan<'a> {
     /// plain plan's encoding, which keeps every other program's link key.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     place: bool,
+    place_allowance: Option<u64>,
     #[serde(skip)]
     backend: Backend,
     /// `store@1/store/verify_teardown` symbol registered at `@test` startup.
@@ -139,6 +140,7 @@ pub(crate) fn policy(
     Option<&[u8]>,
     bool,
     Option<&crate::native::ReplayPlan>,
+    Option<u64>,
 ) {
     (
         options.root_limit,
@@ -155,6 +157,7 @@ pub(crate) fn policy(
             .map(|p| p.as_os_str().as_bytes()),
         options.recording,
         options.replay.as_ref(),
+        options.place_allowance,
     )
 }
 impl<'a> Plan<'a> {
@@ -290,6 +293,7 @@ impl<'a> Plan<'a> {
             recording: options.recording,
             coverage: options.coverage.is_some(),
             place: false,
+            place_allowance: options.place_allowance,
             backend: options.backend,
             store_teardown_fn: None,
             replay: options.replay.as_ref(),
@@ -429,7 +433,8 @@ impl<'a> Plan<'a> {
                 waits,
             )?;
         } else {
-            let launch = launch_config::emit(&mut object, format, self.place)?;
+            let launch =
+                launch_config::emit(&mut object, format, self.place, self.place_allowance)?;
             start::emit(
                 &mut object,
                 &mut unwind,

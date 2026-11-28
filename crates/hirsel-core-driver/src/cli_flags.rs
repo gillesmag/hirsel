@@ -2,6 +2,7 @@
 use super::{Flag, Switch, Value};
 
 flags! {
+    Setting ["--set"] "KEY=VALUE" => "Set a qualified launch setting. See hirsel settings describe.";
     Create ["--create"] "SPEC" => "Create a group from a host_v1.Group document if its observed name is absent.";
     Plan ["--plan"] => "Stop at a reviewable plan before activating the release.";
     DecisionFile ["--decision"] "FILE|-" => "Read a host_v1.Decision document from a file or standard input.";
@@ -42,12 +43,8 @@ flags! {
     OperatorListen ["--operator-listen"] "SOCKET" => "Operator socket the platform host accepts deploys on.";
     PlatformHost ["--platform-host"] "FILE" => "Use this platform host executable instead of the embedded host.";
     ReleaseManifest ["--manifest"] "PATH" => "Write a release manifest from an empty-list preview.";
-    PlaceTimeout ["--place-timeout"] "SECONDS" => "Describe and preview wall-clock deadline; default 10 seconds.";
-    NPlace ["--n-place"] "BYTES" => "Place registration allowance; default 16777216 bytes.";
     Url ["--url"] "URL" => "The running server's ws:// address.";
-    CallTimeout ["--timeout"] "SECONDS" => "Connection and call deadline; default 10 seconds.";
     CallStream ["--stream"] "32-HEX" => "Send once at position zero on this saved stream ID.";
-    Recording ["--recording"] => "Include recording support. Set HIRSEL_RECORD when running the executable to record.";
     EmbedRuntime ["--embed-runtime"] "ARCHIVE" => "Install the embedded runtime slot.";
     ExecHelper ["--exec-helper"] "EXECUTABLE" => "Install the desktop Exec helper for the embedded runtime.";
     RecordingRuntime ["--recording-runtime"] "ARCHIVE" => "Install this recording runtime archive alongside --runtime.";
@@ -136,7 +133,6 @@ flags! {
     CoreIr ["--coreir"] => "Export linked checked CoreIR, layouts and source annexes as JSON.";
     Emulator ["--emulator"] "FILE" => "Run through this explicit QEMU user executable.";
     Sysroot ["--sysroot"] "DIR" => "Use this QEMU runtime sysroot with --emulator.";
-    Limit ["--limit"] "BYTES" => "Set the root limit; test requires it when the manifest does not declare one.";
     Output ["-o", "--output"] "PATH" => "Write the command output to this path.";
     Entry ["--entry"] "DEFINITION" => "Select an entry by its full definition path.";
     Libraries ["--libraries"] "ROOT" => "Select a root containing core/ and std/.";
@@ -158,9 +154,6 @@ flags! {
     Lib ["--lib"] => "Create lib.hirsel and a runnable main that exercises it.";
     Place ["--place"] => "Create a Runner Place with a local issuer, blobs, and a browser client.";
     Admission ["--admission"] "FILE" => "Admission envelope the host declares for uploaded releases.";
-    MaxPlaces ["--max-places"] "N" => "Groups the platform host keeps live at once.";
-    IdleMs ["--idle-ms"] "MS" => "Idle time after which a serving group is stopped.";
-    Lifecycle ["--lifecycle"] "managed|leader" => "Child lifecycle on Linux: managed (delegated cgroup v2, fail if unavailable) or leader (pidfd direct-child tracking only).";
     Listen ["--listen"] "ADDR" => "TCP address of the group's inherited listener.";
     SourceDir ["--source"] "DIR" => "Deploy the source tree under DIR, sent by content: the host compiles it. The positional names the package within DIR. Default \".\".";
     Coverage ["--coverage"] => "Report the function entries and source arms the selected tests reached.";

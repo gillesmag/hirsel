@@ -34,7 +34,7 @@ pub(crate) fn scaffold_manifest(sources: impl Iterator<Item = &'static str>) -> 
         let module = file.strip_suffix(".hirsel").unwrap();
         writeln!(manifest, "        ({file:?}, {module:?}),").unwrap();
     }
-    manifest.push_str("    ],\n    dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))],\n    tests: Some(Tests(sources: [(\"tests.hirsel\", \"tests\")], limit: 67108864, grants: [], runs: [])),\n)\n");
+    manifest.push_str("    ],\n    dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))],\n    tests: Some(Tests(sources: [(\"tests.hirsel\", \"tests\")], root_limit: Some(67108864), grants: [], runs: [])),\n)\n");
     manifest
 }
 
@@ -235,7 +235,6 @@ pub(crate) fn path_rule(path: &str, suffix: &str) -> Result<(), String> {
 /// The selected package's `[program]` run configuration, read only for the
 /// package a command builds: never a dependency's.
 pub(crate) struct ProgramGrants {
-    limit: Option<u64>,
     grants: Grants,
 }
 
@@ -243,7 +242,12 @@ impl TestRuns {
     fn from_config(config: &cfg::Tests, path: &Path) -> io::Result<Self> {
         let refuse = |message: String| io::Error::other(format!("{}: {message}", path.display()));
         let package = Run {
-            limit: config.limit,
+            limit: config
+                .root_limit
+                .map(|value| crate::cli::launch_settings::TEST_ROOT.check(value))
+                .transpose()
+                .map_err(refuse)?
+                .unwrap_or(crate::cli::launch_settings::TEST_DEFAULT_ROOT),
             grants: grants::decode(config.grants.iter().cloned()).map_err(refuse)?,
         };
         let mut named = BTreeMap::new();
@@ -275,7 +279,12 @@ impl TestRuns {
             named.insert(
                 test,
                 Run {
-                    limit: run.limit.unwrap_or(package.limit),
+                    limit: run
+                        .root_limit
+                        .map(|value| crate::cli::launch_settings::TEST_RUN_ROOT.check(value))
+                        .transpose()
+                        .map_err(refuse)?
+                        .unwrap_or(package.limit),
                     grants,
                 },
             );
@@ -291,6 +300,7 @@ pub(crate) struct PackageDir {
     pub(crate) manifest: Option<PathBuf>,
     pub(crate) tests: Option<TestRuns>,
     pub(crate) program: Option<ProgramGrants>,
+    pub(crate) launch: crate::package_manifest::ManifestLaunch,
     /// The directory of each workspace member whose identity is a toolchain
     /// package's: `trust_library_root` decides whether the toolchain supplied it.
     toolchain_members: Vec<(PackageId, PathBuf)>,
@@ -324,6 +334,7 @@ impl PackageDir {
             manifest: None,
             tests: None,
             program: None,
+            launch: Default::default(),
             toolchain_members: Vec::new(),
         })
     }
@@ -459,10 +470,7 @@ impl PackageDir {
                         .map_err(|e| {
                             io::Error::other(format!("{}: {e}", member.manifest_path.display()))
                         })
-                        .map(|grants| ProgramGrants {
-                            limit: run.limit,
-                            grants,
-                        }),
+                        .map(|grants| ProgramGrants { grants }),
                 )
             })
             .transpose()?;
@@ -479,6 +487,9 @@ impl PackageDir {
             )),
             tests,
             program,
+            launch: selected_member
+                .map(|member| member.package.launch.clone())
+                .unwrap_or_default(),
             toolchain_members,
         })
     }
@@ -543,6 +554,7 @@ impl PackageDir {
             manifest: None,
             tests: None,
             program: None,
+            launch: Default::default(),
             toolchain_members: Vec::new(),
         })
     }
@@ -628,7 +640,6 @@ impl PackageDir {
         &mut self,
         command: &str,
         grants: &mut Grants,
-        root_limit: &mut Option<u64>,
     ) -> Result<(), String> {
         let Some(program) = self.program.take() else {
             return Ok(());
@@ -639,14 +650,16 @@ impl PackageDir {
         let mut configured = grants.clone();
         configured.foreign.clear();
         configured.exec.clear();
-        if root_limit.is_some() || !configured.is_empty() {
-            return Err("this package declares program grants in hirsel.hcfg. Set limit, dirs and grants there".into());
+        if !configured.is_empty() {
+            return Err(
+                "this package declares program grants in hirsel.hcfg. Set dirs and grants there"
+                    .into(),
+            );
         }
         let mut manifest = program.grants;
         manifest.foreign.append(&mut grants.foreign);
         manifest.exec.append(&mut grants.exec);
         *grants = manifest;
-        *root_limit = program.limit;
         Ok(())
     }
 

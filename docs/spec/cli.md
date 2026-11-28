@@ -286,12 +286,12 @@ sessions. A failed compile leaves the last activated edit serving.
 
 | Form | Does |
 |---|---|
-| `hirsel dev [DIR] [--listen ADDR] [--store DIR] [--fresh] [--n-place BYTES] [--json] [-- ARGS...]` | Runs the session. In JSON mode it streams edit receipts with attempted, active and superseded identities. |
+| `hirsel dev [DIR] [--listen ADDR] [--store DIR] [--fresh] [--set place.n_place=BYTES] [--json] [-- ARGS...]` | Runs the session. In JSON mode it streams edit receipts with attempted, active and superseded identities. |
 | `hirsel dev wait [DIR] [--json]` | Waits for the edit selected at invocation. Exits 0 when it activates, 1 on a failed edit and 75 if the outcome cannot be observed. |
 | `hirsel status [DIR] --context dev [--ready] [--json]` | Reads the live session's current serving state. |
 | `hirsel dev stop [DIR] [--json]` | Stops the session for the selected package. |
 
-`--n-place` defaults to 16 MiB. The session uses this allowance for describe, install and
+The [`place.n_place`](../launch-settings.md#place-n-place) setting binds at session start. The session uses this allowance for describe, install and
 serve. `--fresh` starts a new dev-owned store generation. A user-supplied `--store DIR`
 persists across sessions. The build options remain fixed for each session.
 

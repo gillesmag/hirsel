@@ -19,7 +19,7 @@ def check_index_repair(hirsel, release, root):
     injector = root / "damage-recovery-index"
     subprocess.run([hirsel, "build", package, "--entry", "store@1/store/damage_recovery_index",
                     "--dir", "/proc/self/cwd", "--grant", "Clock", "--grant", "Random", "--grant", "Tasks",
-                    "--limit", "2147483648", "-o", injector], cwd=root, check=True)
+                    '--set', 'build.root_limit=2147483648', "-o", injector], cwd=root, check=True)
     subprocess.run([injector], cwd=damaged, check=True)
     saved = {path.name: path.read_bytes() for path in damaged.iterdir()}
 

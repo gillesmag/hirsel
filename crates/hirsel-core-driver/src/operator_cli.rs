@@ -84,8 +84,6 @@ pub(crate) fn host(invocation: Request<HostOption>) -> Result<std::convert::Infa
         );
     }
     let mut state = None;
-    let mut max_places = false;
-    let mut lifecycle = None;
     let mut options = Vec::new();
     for option in invocation.options {
         let forwarded = match option {
@@ -93,24 +91,12 @@ pub(crate) fn host(invocation: Request<HostOption>) -> Result<std::convert::Infa
                 state = Some(PathBuf::from(value));
                 continue;
             }
-            HostOption::MaxPlaces(value) => {
-                max_places = true;
-                LauncherOption::MaxPlaces(value)
-            }
-            HostOption::Lifecycle(value) => {
-                lifecycle = Some(crate::launcher::parse_lifecycle(&value)?);
-                LauncherOption::Lifecycle(value)
-            }
-            HostOption::IdleMs(value) => LauncherOption::IdleMs(value),
+            HostOption::Setting(value) => LauncherOption::Setting(value),
             HostOption::Admission(value) => LauncherOption::Admission(value),
         };
         options.push(forwarded);
     }
     let state = state.ok_or("host requires --state DIR")?;
-    if !max_places {
-        return Err("host requires --max-places N".into());
-    }
-    crate::launcher::resolve_lifecycle(lifecycle)?;
     let path = |name: &str| state.join(name).to_string_lossy().into_owned();
     options.extend([
         LauncherOption::HostState(state.to_string_lossy().into_owned()),

@@ -33,45 +33,29 @@ pub struct Options {
     pub call: Vec<String>,
 }
 
-fn seconds(option: &str, text: &str) -> Result<Duration, Error> {
-    let seconds: f64 = text
-        .parse()
-        .map_err(|_| format!("{option} expects seconds, got `{text}`"))?;
-    let duration = Duration::try_from_secs_f64(seconds)
-        .map_err(|_| format!("{option} must be finite and positive"))?;
-    if duration.is_zero() {
-        return Err(format!("{option} must be positive").into());
-    }
-    Ok(duration)
-}
+use crate::cli::launch_settings as settings;
 
 impl Options {
     pub fn read(invocation: Request<Opt>) -> Result<Self, Error> {
-        let server = invocation
+        let server: PathBuf = invocation
             .positional
             .ok_or("call requires the server executable; use help call")?
             .into();
+        let mut settings = settings::Assignments::default();
         let mut options = Self {
-            server,
+            server: server.clone(),
             url: None,
-            n_place: 16 * 1024 * 1024,
-            place_timeout: Duration::from_secs(10),
-            timeout: Duration::from_secs(10),
+            n_place: crate::native_entry::launch_config::allowance(&server)
+                .unwrap_or(settings::PLACE_DEFAULT_BYTES),
+            place_timeout: Duration::from_millis(settings::PLACE_TIMEOUT_MS),
+            timeout: Duration::from_millis(settings::CALL_TIMEOUT_MS),
             stream: None,
             call: invocation.arguments,
         };
         for option in invocation.options {
             match option {
                 Opt::Url(text) => options.url = Some(text),
-                Opt::NPlace(text) => {
-                    options.n_place = text
-                        .parse()
-                        .map_err(|_| format!("--n-place expects BYTES, got `{text}`"))?
-                }
-                Opt::PlaceTimeout(text) => {
-                    options.place_timeout = seconds("--place-timeout", &text)?
-                }
-                Opt::CallTimeout(text) => options.timeout = seconds("--timeout", &text)?,
+                Opt::Setting(value) => settings.insert(&value)?,
                 Opt::CallStream(text) => {
                     let bytes: [u8; 16] = hex::decode(&text)
                         .and_then(|bytes| bytes.try_into().ok())
@@ -84,6 +68,16 @@ impl Options {
                 }
             }
         }
+        if let Some(bytes) = settings.number(settings::PLACE_BYTES)? {
+            options.n_place = bytes;
+        }
+        if let Some(ms) = settings.number(settings::PLACE_TIMEOUT)? {
+            options.place_timeout = settings::duration(settings::PLACE_TIMEOUT, ms)?;
+        }
+        if let Some(ms) = settings.number(settings::CALL_TIMEOUT)? {
+            options.timeout = settings::duration(settings::CALL_TIMEOUT, ms)?;
+        }
+        settings.finish()?;
         Ok(options)
     }
 }

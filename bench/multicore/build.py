@@ -243,7 +243,7 @@ def build_hirsel(out, compiler, runtime, engine, s0=False, regimes=False, *,
             common.append("--release")
         if regimes:
             common += ["--debug-lines", "on"]
-        grants = ["--grant", "Stdout", "--grant", "Tasks", "--limit", "268435456"]
+        grants = ["--grant", "Stdout", "--grant", "Tasks", '--set', 'build.root_limit=268435456']
         if case in {"knucleotide", "regimes"}:
             grants += ["--dir", out]
         if case == "mandelbrot" or regimes:
@@ -292,7 +292,7 @@ def build_checkbox(out, compiler, runtime, *, prefix=(ROOT / "tools/capped",), j
             stdout=log, env=env, entry="shipping_benchmark",
         )
     run([*prefix, compiler, "sdk", "ts", binary, "--output", web,
-         "--n-place", checkbox.N_PLACE], env=env)
+         '--set', f"place.n_place={checkbox.N_PLACE}"], env=env)
     run(["node", "--input-type=module", "-e", """
 import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';

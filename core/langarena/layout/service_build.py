@@ -167,7 +167,7 @@ def main():
                     command += ['--backend', args.backend, '--runtime', artifacts['runtime'], '--grant', 'Stdout', '-o', binary]
                     if args.backend == 'llvm':
                         # Keep the former 64 MiB default across the layout families.
-                        command += ['--release', '--limit', str(64 << 20)]
+                        command += ['--release', '--set', f'build.root_limit={64 << 20}']
                     if args.group == 'json':
                         command += ['--dir', Path(__file__).with_name('inputs').resolve()]
             else:

@@ -5,7 +5,7 @@ pkg_v1.VectorTests(
             ("drive.hirsel", "vectors"),
             ("frames.hirsel", "vectors"),
         ],
-        limit: 268435456,
+        root_limit: Some(268435456),
         grants: [Dir("out")],
         runs: [],
     ),

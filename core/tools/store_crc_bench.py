@@ -60,7 +60,7 @@ def main():
                 command = [identity['compiler'], 'build', '--inputs', manifest,
                            '--source-core', '--source-std', '--entry', 'omap_bench@1/main/main',
                            '--backend', backend, '--runtime', identity['runtime'], '--grant', 'Stdout',
-                           '--limit', '67108864', '--store', out / 'store',
+                           '--set', 'build.root_limit=67108864', '--store', out / 'store',
                            '--cc', ROOT / 'tools/buck2/toolchains/llvm-files/bin/hirsel-clang',
                            '-o', out / ('hirsel-' + algorithm + '-' + profile), '--json']
                 if profile == 'release':

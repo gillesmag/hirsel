@@ -186,7 +186,7 @@ Allowances of 0 and 1 return that capacity error intact. Capturing only
 `n_place` is a mutant of this law, not an allowed truncation.
 
 The CLI runs the built server as a child with an absolute wall-clock deadline,
-10 seconds by default, configurable with `--place-timeout`. It drains the
+set by [`build.place_timeout_ms`](../launch-settings.md#build-place-timeout-ms). It drains the
 bounded response while the child runs. At expiry it kills and reaps that child
 and reports `PlaceTimedOut`; no generated output is written. The deadline
 covers entry through `main`, registration, encoding and child exit. Capacity,
@@ -634,13 +634,14 @@ intent never does (RUNNER-SPEC §14.3 "What serves"), and a recording pin names 
 the run it records and is synced before `Pinned` is answered. A retained image carries its runtime. The host reads its recipe envelope to recover
 launch settings and keep referenced objects. A retained digest whose image is missing gives `ImageGone`.
 
-Setting `host_v1.Group.recording` enables capture at each serving start. Each admission
+A group supplies an explicit `tape` destination with a
+[`host.recording.retention_days`](../launch-settings.md#host-recording-retention-days)
+setting in `recording_policy` to enable capture at each serving start. Each admission
 requests the recording runtime and refuses a recipe with a foreign leaf
-([FFI-8](foreign.md#ffi-8-a-program-that-reaches-foreign-code-is-never-recorded-replayed-or-reused)),
-and the CLI refuses such a recipe itself before it creates DIRECTORY or sends anything. The host
-assigns each serving process a recording ID and syncs its pin before launching
-the process. A pin names the assembly record and carries its expiry. The
-retention period is the recording specification’s `retention_days`.
+([FFI-8](foreign.md#ffi-8-a-program-that-reaches-foreign-code-is-never-recorded-replayed-or-reused)).
+The CLI checks the recipe before it creates the tape directory or sends anything.
+The host assigns each serving process a recording ID and commits its pin before
+launch. The pin names the assembly and carries the checked expiry.
 `hirsel tape replay --state HOST_STATE --tape TAPE` resolves the recording ID through
 the pin. It asks a running host with `ResolvePin` on `HOST_STATE/operator.sock`. When no host
 listens there, it takes `HOST_STATE/launcher.lock` and then the catalog's `LOCK`, both without
@@ -969,17 +970,16 @@ marked separately below.
 
 | Form | Does |
 |---|---|
-| `hirsel dev [SERVER] [--listen ADDR] [--store DIR] [--fresh] [--n-place BYTES] [--json]` | Runs the loop. |
+| `hirsel dev [SERVER] [--listen ADDR] [--store DIR] [--fresh] [--set place.n_place=BYTES] [--json]` | Runs the loop. |
 | `hirsel dev wait [SERVER] [--json]` | Waits for the selected edit to activate or fail. |
 | `hirsel status [SERVER] --context dev [--json]` | Reads the current session. |
 | `hirsel dev stop [SERVER]` | Stops the loop for the package. |
 
 `SERVER` is a package directory with a server entry and defaults to the current directory.
-The loop also takes the build options `--limit`, `--grant`, `--dir`, `--backend`,
+The loop also accepts `--set build.root_limit=BYTES` and the build options `--grant`, `--dir`, `--backend`,
 `--libraries`, `--runtime`, `--source-core` and `--source-std`, and passes arguments after `--`
 to the place. Without a `[program]` run configuration dev builds with the store's `--dir`
-first, then the user's `--dir`, `--limit` and `--grant`, then the root limit `1610612736` unless
-`--limit` names one, `Clock`, `Random`, `Tasks`, `Process` and `Stderr`, and `Net=Listen
+first, then the user's `--dir` and `--grant`, then the declared [`build.root_limit`](../launch-settings.md#build-root-limit) or its dev default, `Clock`, `Random`, `Tasks`, `Process` and `Stderr`, and `Net=Listen
 127.0.0.1/32 0-65535` unless a `Net` grant is given. A package whose `[program]` declares
 `limit`, `grants` or `dirs` is the build's only source of them ([packages.md](packages.md)):
 dev adds none, the three flags are refused as for `hirsel build`, and the first `dirs` path is
@@ -991,7 +991,6 @@ the store slot.
 | `--store DIR` | use this existing or new store directory; dev never deletes it | the current dev-owned generation |
 | `--fresh`<!-- doc-ref: planned --> | start a new dev-owned store generation; refused with `--store` | off |
 | `--sdk DIR`<!-- doc-ref: planned --> | publish the TypeScript SDK to DIR for every activated generation | none |
-| `--n-place BYTES` | the one allowance for describe, install, serve and SDK generation | 16 MiB (`16777216`) |
 | `--json` | one JSON object per line on stdout and nothing else there | off |
 
 The control forms use a private, UID-checked Unix socket in the operator's runtime
@@ -999,10 +998,9 @@ directory. Its name is derived from the selected package directory's identity.
 
 **One allowance.** A describe has no `PlaceConfig`, so dev cannot learn `PlaceConfig.n_place`
 without opening the store. Dev therefore passes the allowance explicitly on every launch it
-makes, from `--n-place`, defaulting to the describe default of 16 MiB, and prints it in the
-`serving` line. An app's `PlaceConfig.n_place` does not apply under dev unless `--n-place`
-names it. So a supplied store that the app activated at its own allowance has another identity,
-and dev's first start migrates it unless `--n-place` names that allowance. Every launch uses
+makes from [`place.n_place`](../launch-settings.md#place-n-place), and prints it in the
+`serving` line. Supply the same policy for an existing release and its dev session.
+Every launch uses
 this argv order, so the allowance is inside the private prefix:
 
 ```text
@@ -1243,7 +1241,7 @@ superseded by activation. Failed edits can report a predecessor still serving.
 - destructive ownership (release gate): `--fresh --store X`<!-- doc-ref: planned --> refuses; a supplied store, an old
   generation that is a symlink, lacks the marker, holds a live `LOCK` or overlaps sources is
   never removed; a held `LOCK` inode is never unlinked;
-- the allowance and identity match the runner-emitted vectors, and a nondefault `--n-place`
+- the allowance and identity match the runner-emitted vectors, and a nondefault `place.n_place`
   session reports it in `Status.n_place`;
 - fencing: a different writer's install between OLD's exit and NEW's install is refused
   `InstallPredecessor`; a lost install reply after the cut probes NEW current and before it
@@ -1361,14 +1359,13 @@ refused with the quota it exceeds. The host never evicts a live group to admit a
 
 ### Starting the host
 
-`hirsel launcher --state S --control S/launcher.sock --lifecycle managed|leader
---operator-listen S/operator.sock --admission FILE --max-places N [--idle-ms M]`
-starts the platform host as its first and only
-bootstrap child. `--admission` and `--max-places` are required whenever the launcher starts
-the platform host. Passing either option or `--idle-ms` without `--operator-listen` is a
-usage error. Linux requires `--lifecycle` ("Child lifecycle" below).
-N and M are positive decimals. `--max-places` has no default and limits the live groups.
-`--idle-ms` defaults to 30000. The launcher binds both sockets
+`hirsel launcher --state S --control S/launcher.sock --set host.lifecycle=MODE
+--operator-listen S/operator.sock --admission FILE --set host.max_places=N`
+starts the platform host as its first and only bootstrap child. This mode requires
+`--admission` and [`host.max_places`](../launch-settings.md#host-max-places).
+The host startup accepts [`host.idle_ms`](../launch-settings.md#host-idle-ms) for
+passivation. The launcher requires [`host.lifecycle`](../launch-settings.md#host-lifecycle)
+on Linux. The launcher binds both sockets
 mode 0600 and creates `S/catalog`. The released `hirsel` executable embeds the native
 `platform_main` image in an ELF section on Linux and a signed Mach-O section on macOS.
 The launcher stages that image in a private temporary directory for its lifetime and
@@ -1539,10 +1536,10 @@ a recording image through `Approvals.recording`. Admission refuses a foreign cal
 
 ### The operator CLI
 
-`hirsel host --state S --admission FILE --max-places N --lifecycle managed|leader
-[--idle-ms M]` runs the launcher of "Starting the host" with `--control S/launcher.sock`,
+`hirsel host --state S --admission FILE --set host.max_places=N --set host.lifecycle=MODE
+[--set host.idle_ms=M]` runs the launcher of "Starting the host" with `--control S/launcher.sock`,
 `--operator-listen S/operator.sock` and its embedded `platform_main` image.
-It requires `--admission` and `--max-places`. Linux requires `--lifecycle`. On macOS it
+It requires `--admission` and `host.max_places`. Linux requires `host.lifecycle`. On macOS it
 defaults to `leader` and the launcher refuses `managed`. The state directory must be the
 operator's and mode 0700.
 
@@ -2149,8 +2146,8 @@ content-addressed: the code store, the image store and the assembly records, eac
 the hash of its own content (above). Such a file is either complete or absent after a crash,
 so keeping it is caching, not state. Its operations are these:
 
-`hirsel launcher --control SOCKET --state DIR --lifecycle managed|leader` serves the control
-session of RUNNER-SPEC §14.5 (`--lifecycle` is required on Linux). It holds the launcher lock and the groups' listeners, starts
+`hirsel launcher --control SOCKET --state DIR --set host.lifecycle=MODE` serves the control
+session of RUNNER-SPEC §14.5 (`host.lifecycle` is required on Linux). It holds the launcher lock and the groups' listeners, starts
 children, and collects unused objects. `Bind` names the group and its listener address.
 `Start` selects
 the child's mode, and a serving `Start` may name a recording (its 16-byte recording ID
@@ -2331,10 +2328,10 @@ descriptors. Standard streams use files or `/dev/null`. The runtime consumes the
 verified image descriptor at entry. A serving child receives the socket activation
 metadata and descriptors 3 through 5.
 
-On Linux, `--lifecycle managed|leader` is required; the launcher never falls back silently
+On Linux, `--set host.lifecycle=MODE` is required; the launcher never falls back silently
 from cgroup containment to leader-only tracking. Neither mode uses a pidfile.
 
-- **`--lifecycle managed`**: requires a delegated cgroup v2 subtree and fails startup before
+- **`--set host.lifecycle=managed`**: requires a delegated cgroup v2 subtree and fails startup before
   opening stores or binding sockets if one cannot be opened (no cgroup2 mount or cgroup v2
   membership, membership outside every cgroup2 root, or a non-delegated cgroup directory).
   The launcher uses a subtree keyed by its state directory, found through
@@ -2345,12 +2342,12 @@ from cgroup containment to leader-only tracking. Neither mode uses a pidfile.
   populated, epoll waits for a population change. The launcher reports `Ended` after
   observing `populated 0`, reaping any adopted descendants and removing the cgroup. An
   explicit kill targets the whole cgroup.
-- **`--lifecycle leader`**: explicitly chooses direct-child tracking without creating or
+- **`--set host.lifecycle=leader`**: explicitly chooses direct-child tracking without creating or
   recovering cgroups. The pidfd tracks and reaps the direct child; its descendants can
   outlive it and can keep inherited descriptors open.
 
 **macOS** (macOS slice S12). macOS has no cgroups, so the macOS launcher runs in `leader`
-mode (`--lifecycle` may be omitted or set to `leader`; `--lifecycle managed` fails startup).
+mode (`host.lifecycle` may be omitted or set to `leader`; `--set host.lifecycle=managed` fails startup).
 It starts each child with
 `posix_spawn` in a new session (`POSIX_SPAWN_SETSID`), never with `fork`, tracks it with
 `EVFILT_PROC` registered in its kqueue before it can be reaped, and kills its process group.
@@ -2362,7 +2359,7 @@ clone is a new file, and macOS charges about 130 ms on the first exec of a file.
 `posix_spawn` fixes the environment before the child has a PID, so a serving child's
 `LISTEN_PID` names the launcher, its parent (net.md, inherited listener).
 A descendant that starts its own session escapes the group kill and can outlive `Ended`.
-That is the same limit as Linux `--lifecycle leader`, stated here for operators. The
+That is the same limit as Linux `--set host.lifecycle=leader`, stated here for operators. The
 cgroup inventory a successor recovers, `cgroup.kill` and the `cgroup_lifecycle` law do not
 apply. Directory watches use `EVFILT_VNODE` on directory descriptors where Linux uses inotify.
 
@@ -2377,7 +2374,7 @@ apply. Directory watches use `EVFILT_VNODE` on directory descriptors where Linux
 | serving | the place | the group's store | the group's listener (3) | its private endpoint (4) and wake report (5) |
 
 The image's recipe declares its Hirsel grants. The launcher runs children under its
-OS user and uses cgroups for lifecycle management in `--lifecycle managed` mode. The serving child's private endpoint
+OS user and uses cgroups for lifecycle management in `--set host.lifecycle=managed` mode. The serving child's private endpoint
 reaches only the launcher's handler for that child. Serving also gets the group's private
 staging directory for the export exchange. Prepare receives the path of the named export
 directory and syncs `PREPARED` there before it exits.
@@ -2452,7 +2449,7 @@ child of any group; `child_mode_authority`, for descriptors and the control sock
 its listener before the watch resumes. The delegated `cgroup_lifecycle` law checks
 that a successor recovers the predecessor's cgroup inventory and that an ordinary child's
 grandchild PID is gone by `Ended`, and `law_managed_lifecycle_fails_without_delegation`
-checks that `--lifecycle managed` fails startup without a delegatable cgroup v2 subtree
+checks that `--set host.lifecycle=managed` fails startup without a delegatable cgroup v2 subtree
 instead of falling back silently. The platform host suite
 (`platform_laws.hirsel`) also covers `collect_reservation_handoff`'s host half,
 admit-after-collect, store-identity enforcement, and drift-retry pause recovery.

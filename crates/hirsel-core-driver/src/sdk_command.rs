@@ -1,4 +1,5 @@
 //! Build a server, then generate bindings from its bounded describe launch.
+use crate::cli::launch_settings as settings;
 use crate::cli::{Request, SdkOption as Opt};
 use crate::sdk::{Describe, manifest_json, write_with_frame};
 use std::io::Write;
@@ -20,7 +21,7 @@ pub struct Options {
 }
 impl Options {
     pub fn read(invocation: Request<Opt>) -> Result<Self, Error> {
-        let program = invocation
+        let program: PathBuf = invocation
             .positional
             .ok_or_else(|| {
                 let input = if invocation.command.name == "sdk swift" {
@@ -32,21 +33,12 @@ impl Options {
             })?
             .into();
         let mut out = None;
-        let mut timeout = Duration::from_secs(10);
-        let mut n_place = 16 * 1024 * 1024;
+        let mut settings = settings::Assignments::default();
         let mut build = Vec::new();
         for option in invocation.options {
             match option {
                 Opt::Output(text) => out = Some(PathBuf::from(text)),
-                Opt::PlaceTimeout(text) => {
-                    let seconds: f64 = text.parse()?;
-                    timeout = Duration::try_from_secs_f64(seconds)
-                        .map_err(|_| "--place-timeout must be finite and positive")?;
-                    if timeout.is_zero() {
-                        return Err("--place-timeout must be positive".into());
-                    }
-                }
-                Opt::NPlace(text) => n_place = text.parse()?,
+                Opt::Setting(value) => settings.insert(&value)?,
                 _ => {
                     let (name, value) = match option {
                         Opt::Runtime(value) => ("--runtime", Some(value)),
@@ -61,7 +53,6 @@ impl Options {
                         Opt::Entry(value) => ("--entry", Some(value)),
                         Opt::Store(value) => ("--store", Some(value)),
                         Opt::CoreProduct(value) => ("--core-product", Some(value)),
-                        Opt::Limit(value) => ("--limit", Some(value)),
                         Opt::SourceCore => ("--source-core", None),
                         Opt::SourceStd => ("--source-std", None),
                         Opt::Release => ("--release", None),
@@ -77,6 +68,37 @@ impl Options {
         }
         if matches!(invocation.command.name, "sdk ts" | "sdk swift") && out.is_none() {
             return Err(format!("{} requires --output DIR", invocation.command.name).into());
+        }
+        let timeout = settings::duration(
+            settings::PLACE_TIMEOUT,
+            settings
+                .number(settings::PLACE_TIMEOUT)?
+                .unwrap_or(settings::PLACE_TIMEOUT_MS),
+        )?;
+        let cli_place = settings.number(settings::PLACE_BYTES)?;
+        let manifest = if program.is_dir() {
+            crate::package_workspace::launch_settings(&program)?
+        } else {
+            Default::default()
+        };
+        let n_place = settings::merge(settings::PLACE_BYTES.key, cli_place, manifest.n_place)?
+            .or_else(|| crate::native_entry::launch_config::allowance(&program))
+            .unwrap_or(settings::PLACE_DEFAULT_BYTES);
+        let root = settings.number(settings::BUILD_ROOT)?;
+        settings.finish()?;
+        if let Some(root) = root {
+            build.extend([
+                "--set".into(),
+                format!("{}={root}", settings::BUILD_ROOT.key),
+            ]);
+        }
+        if let Some(bytes) = cli_place {
+            if !program.is_file() {
+                build.extend([
+                    "--set".into(),
+                    format!("{}={bytes}", settings::PLACE_BYTES.key),
+                ]);
+            }
         }
         Ok(Self {
             program,
@@ -170,10 +192,10 @@ mod tests {
             "server",
             "--output",
             "bindings",
-            "--place-timeout",
-            "0.5",
-            "--n-place",
-            "65536",
+            "--set",
+            "build.place_timeout_ms=500",
+            "--set",
+            "place.n_place=65536",
         ])
         .unwrap();
         assert_eq!(options.timeout, Duration::from_millis(500));
@@ -186,11 +208,27 @@ mod tests {
                     "server",
                     "--output",
                     "bindings",
-                    "--place-timeout",
-                    seconds
+                    "--set",
+                    &format!("build.place_timeout_ms={seconds}")
                 ])
                 .is_err()
             );
+        }
+        for extra in [
+            &["--n-place", "65536"][..],
+            &["--set", "place.n_place=65536", "--n-place", "65536"],
+            &["--set", "place.n_place=0"],
+            &[
+                "--set",
+                "place.n_place=65536",
+                "--set",
+                "place.n_place=65536",
+            ],
+            &["--set", "host.idle_ms=1000"],
+        ] {
+            let mut command = vec!["sdk", "ts", "server", "-o", "bindings"];
+            command.extend(extra);
+            assert!(parse(&command).is_err(), "{extra:?}");
         }
         assert!(parse(&["sdk", "ts", "server"]).is_err());
         assert!(parse(&["sdk", "js", "server", "--output", "bindings"]).is_err());

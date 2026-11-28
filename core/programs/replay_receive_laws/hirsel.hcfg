@@ -12,7 +12,7 @@ pkg_v1.Package(
     ],
     tests: Some(Tests(
         sources: [("replay_prop_laws.hirsel", "laws")],
-        limit: 67108864,
+        root_limit: Some(67108864),
         grants: [Env(["HIRSEL_TEST_SIM_SEED"])],
         runs: [],
     )),

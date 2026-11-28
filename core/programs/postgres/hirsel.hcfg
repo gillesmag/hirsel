@@ -10,7 +10,7 @@ pkg_v1.Package(
     dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
     tests: Some(Tests(
         sources: [("sim_tests.hirsel", "sim_tests"), ("example.hirsel", "example")],
-        limit: 16777216,
+        root_limit: Some(16777216),
         grants: [Tasks, Env(["HIRSEL_TEST_SIM_SEED"])],
         runs: [],
     )),

@@ -1,5 +1,7 @@
 //! Each command selects its argument schema and the request it constructs.
 pub use crate::cli_tools::{Scaffold, scaffold};
+#[path = "launch_settings.rs"]
+pub(crate) mod launch_settings;
 
 #[path = "cli_requests.rs"]
 mod requests;
@@ -108,6 +110,10 @@ commands! {
         Simple(NoOption), Namespace: HELP;
     "op get", "op get OP [--wait[=DURATION]] [--context NAME|/ABSOLUTE/FILE] [--json]", "Read a pinned host or Store operation.";
         [Operation] OpGet(OpGetOption), Operation: HELP, Context as Once, Wait as Once, Json;
+    "settings", "settings <describe>", "Inspect the operator settings declarations.";
+        Simple(NoOption), Namespace: HELP;
+    "settings describe", "settings describe [launch]", "Print the generated reference for operator settings.";
+        SettingsDescribe(NoOption), One: HELP;
     "config", "config <export|vector-package>", "Read a typed configuration document.";
         Simple(NoOption), Namespace: HELP;
     "config export", "config export FILE --json", "Export a checked configuration as versioned JSON.";
@@ -153,24 +159,24 @@ commands! {
     "pack", "pack [package-dir] -o FILE [options]", "Publish a library and its dependency closure to an archive.";
         Compiler(CompilerOption), One: PackageStore, Locked, Frozen, Libraries, HELP, Output;
     "build", "build [package-dir | --recipe HASH] [options]", "Build native output or publish a release recipe.";
-        Compiler(CompilerOption), One:
-            PackageStore, Locked, Frozen, Recipe, CodeStore, ReleaseManifest, PlaceTimeout, NPlace,
-            Recording, HELP, Resident, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release,
-            DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Limit, Output, Entry, Libraries,
+        Compiler(CompilerOption), One: Setting as Repeatable,
+            PackageStore, Locked, Frozen, Recipe, CodeStore, ReleaseManifest,
+            HELP, Resident, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release,
+            DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Output, Entry, Libraries,
             Store, Inputs, Metrics, ProfileFront, Image, Emit;
     "manifest", "manifest <show>", "Read a release manifest.";
         Simple(NoOption), Namespace: HELP;
     "manifest show", "manifest show PATH", "Print a release manifest.";
         Simple(NoOption), One: HELP;
-    "host", "host --state DIR --admission FILE --max-places N --lifecycle managed|leader [--idle-ms MS]", "Run the launcher and the installed platform host on STATE.";
-        Host(HostOption), One: HostState, HELP, Admission, MaxPlaces, IdleMs, Lifecycle;
+    "host", "host --state DIR --admission FILE --set host.max_places=N --set host.lifecycle=MODE", "Run the launcher and the installed platform host on STATE.";
+        Host(HostOption), One: Setting as Repeatable, HostState, HELP, Admission;
     "host adopt", "host adopt @RESTORE.json --as GROUP.hcfg [--assembly HEX] [--plan] [--wait] [--context NAME|/FILE] [--json]", "Admit a verified restored child as a new group.";
         [Deploy] Adopt(AdoptOption), One: HELP, AdoptSpec as Once, AdoptAssembly as Once, Plan as Once, Wait as Once, Context as Once, RequestId as Once, Json as Once;
     "host retire", "host retire --group NAME@INCARNATION [--plan] [--context NAME|/FILE] [--json]", "Propose retiring this exact incarnation and keeping its workdir.";
         [Retirement] Retire(RetireOption), None: HELP, GroupName as Once, Plan as Once, Context as Once, RequestId as Once, Json as Once;
-    "launcher", "launcher --control SOCKET --state DIR --lifecycle managed|leader [--operator-listen SOCKET --admission FILE --max-places N [--platform-host FILE] [--idle-ms MS]]", "Hold the groups' listeners and start their children for the platform host.";
-        Launcher(LauncherOption), One:
-            Control, HostState, OperatorListen, PlatformHost, HELP, Admission, MaxPlaces, IdleMs, Lifecycle;
+    "launcher", "launcher --control SOCKET --state DIR --set host.lifecycle=MODE [--operator-listen SOCKET --admission FILE --set host.max_places=N [--platform-host FILE]]", "Hold the groups' listeners and start their children for the platform host.";
+        Launcher(LauncherOption), One: Setting as Repeatable,
+            Control, HostState, OperatorListen, PlatformHost, HELP, Admission;
     "deploy", "deploy [DIR [--source ROOT] | --recipe R] [--create SPEC] [--plan] [--wait[=DURATION]] [--request-id D]", "Submit a release to a pinned group, or propose its creation.";
         [Deploy] Deploy(DeployOption), One: HELP, Recipe as Once, SourceDir as Once, CodeStore as Once, Create as Once, Plan as Once, Wait as Once, RequestId as Once, Context as Once, GroupName as Once, Json as Once;
     "rollback", "rollback ACTIVATION --group NAME[@INCARNATION] [--context NAME|/FILE] [--plan] [--wait[=DURATION]] [--request-id D] [--json]", "Deploy a retained release to its current group.";
@@ -184,8 +190,8 @@ commands! {
     "op decide", "op decide OP|@RECEIPT.json [--decision FILE] [--wait[=DURATION]] [--context NAME|/FILE] [--json]", "Approve or refuse an exact operator plan.";
         [Decision] Decide(DecideOption), DecisionOperation: HELP, DecisionFile as Once, Wait as Once, Context as Once, Json;
     "dev", "dev [DIR] [--listen ADDR] [--json] [options] [-- arguments...]", "Rebuild a local place and restore its open subscriptions.";
-        [DevStream] Dev(DevOption), Tail:
-            NPlace, HELP, SourceCore, SourceStd, Dir as Repeatable, Grant as Repeatable, Backend, Runtime, Limit, Libraries, Fresh,
+        [DevStream] Dev(DevOption), Tail: Setting as Repeatable,
+            HELP, SourceCore, SourceStd, Dir as Repeatable, Grant as Repeatable, Backend, Runtime, Libraries, Fresh,
             Store, Listen, Json;
     "dev wait", "dev wait [DIR] [--json]", "Wait for the edit present at invocation to finish.";
         [DevWait] DevControl(DevControlOption), One: HELP, Json;
@@ -228,29 +234,29 @@ commands! {
     "fleet", "fleet <sim>", "Run deterministic Fleet and Directory[K] simulations.";
         Simple(NoOption), Namespace: HELP;
     "fleet sim", "fleet sim [package-dir] [--hosts N] [--seed S] [--rounds R] [--places P] [--partitions K] [--json] [options]", "Drive the hirsel.ai/fleet@1 move kernel and Directory[K] in std.sim with seeded faults and check invariants and SM1 traces.";
-        Compiler(CompilerOption), One:
+        Compiler(CompilerOption), One: Setting as Repeatable,
             HELP, Json, SimSeed, FleetHosts, FleetRounds, FleetPlaces, FleetPartitions, FleetPlacement,
-            Release, Backend, Runtime, Limit, Libraries, Store;
+            Release, Backend, Runtime, Libraries, Store;
     "run", "run [package-dir] [options] [-- arguments...]", "Build and run a native executable.";
-        [Execute] Compiler(CompilerOption), Tail:
+        [Execute] Compiler(CompilerOption), Tail: Setting as Repeatable,
             PackageStore, Locked, Frozen, Record, HELP, Resident, Json, SourceCore, SourceStd, CoreProduct,
             Dir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator,
-            Sysroot, Limit, Output, Entry, Libraries, Store, Inputs, Metrics, ProfileFront, Image, Emit;
+            Sysroot, Output, Entry, Libraries, Store, Inputs, Metrics, ProfileFront, Image, Emit;
     "serve", "serve [--max-memory BYTES] [--stop]", "Serve this toolchain's build, run and test requests from every directory.";
         Serve(ServeOption), One: HELP, MaxMemory, Stop;
     "prof", "prof <command>", "Capture or inspect a CPU profile.";
         Simple(NoOption), Namespace: HELP;
     "prof run", "prof run [package-dir] [build-opts] [--tasks] [--mem[=sampled]] [--out FILE.hprof] [--freq 997] [--pmu LIST] [--kernel] [--stack-bytes 32768] [-- args...]", "Build and sample a native executable from exec until exit.";
-        [Execute] Compiler(CompilerOption), Tail:
+        [Execute] Compiler(CompilerOption), Tail: Setting as Repeatable,
             PackageStore, Locked, Frozen, Record, HELP, Resident, ProfTasks, ProfMem, ProfOut, ProfFrequency,
             ProfPmu, ProfKernel, ProfStackBytes, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release,
-            DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Limit, Entry,
+            DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Entry,
             Libraries, Store, Inputs, Metrics, ProfileFront, Image, Emit;
     "prof replay", "prof replay [package-dir | --inputs MANIFEST] --tape TAPE [--entry DEFINITION] [--tasks] [--mem[=exact|sampled]] [--out FILE.hprof]", "Profile serial replay through the recording and profiling runtime.";
-        Compiler(CompilerOption), One:
+        Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, Tape, ReplayUnit, HELP, ProfTasks, ProfMem, ProfOut, SourceCore,
             SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport,
-            Cc, Target, Limit, Output, Entry, Libraries, Store, Inputs, Metrics, Image, Emit;
+            Cc, Target, Output, Entry, Libraries, Store, Inputs, Metrics, Image, Emit;
     "prof attach", "prof attach <PID> [--duration SECS] [--freq 997] [--pmu LIST] [--kernel] [--debug PATH] [--out FILE.hprof]", "Snapshot mappings, then sample a running Linux process without stopping it.";
         Attach(AttachOption), One: HELP, ProfOut, ProfFrequency, ProfPmu, ProfKernel, ProfDuration, ProfDebug, REFUSE_MEM;
     "prof tail", "prof tail <FILE.hprof> [--limit 20] [--json]", "Report completed and censored task latencies and the observed causal edges.";
@@ -282,10 +288,10 @@ commands! {
     "coverage diff", "coverage diff BASE NEW [--json] | coverage diff PROFILE --test DEFINITION [--json]", "Report the sites one coverage profile reached and the other did not, or one test and the rest of its profile.";
         Coverage(CoverageOption), Pair: HELP, Json, CoverageTest;
     "tape replay", "tape replay FILE [--candidate DIR] [--entry NAME] | tape replay PACKAGE --tape TAPE [options]", "Replay a recorded program with no host grants.";
-        [Execute] Compiler(CompilerOption), One:
+        [Execute] Compiler(CompilerOption), One: Setting as Repeatable,
             Candidate, PackageStore, Locked, Frozen, HostState, Tape, ReplayUnit, ReplayOutputs, Diagnose, HELP, Json, SourceCore,
             SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport,
-            Cc, Target, Emulator, Sysroot, Limit, Output, Entry, Libraries, Store, Inputs, Metrics, Image, Emit;
+            Cc, Target, Emulator, Sysroot, Output, Entry, Libraries, Store, Inputs, Metrics, Image, Emit;
     "tape", "tape <export|inspect|replay>", "Export or replay recordings.";
         Simple(NoOption), Namespace: HELP;
     "tape export", "tape export TAPE --out FILE [--state DIR] [--json]", "Seal a recording with the key in HIRSEL_TAPE_KEY_FILE.";
@@ -293,11 +299,11 @@ commands! {
     "tape inspect", "tape inspect TAPE --include-credentials --out FILE [--json]", "Write credential-bearing frame details to a private file.";
         [TapeExport] Tape(TapeOption), One: IncludeCredentials, TapeOut, Json, HELP;
     "test", "test [package-dir] [options]", "Run each discovered @test in an independent process. When hirsel.hcfg declares tests, set limit, dirs and grants there.";
-        Compiler(CompilerOption), One:
+        Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, Replay, ExpectVerdict, Laws, WriteLaws, LawsBaseline, HELP,
             Resident, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Filter, TestExact as Repeatable, TestJobs,
             LinkOnly, TestTimeout, Rerun, TestCache, PropertyCorpus, Sim, SimSeeds, SimSeed, Release,
-            DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Limit, Output,
+            DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Output,
             Libraries, Store, Inputs, Metrics, Image, Coverage, CoverageOut, CoverageBase, CoverageTargets,
             CoverageRuns, SeedBase, Emit;
     "inspect", "inspect [package-dir | ARCHIVE.hpkg | DEPENDENCY | --core | --std] [--interface [--module MODULE] [--filter TEXT] [--json] | --foreign-header MODULE | --foreign-abi MODULE | --dependents DEF [--transitive] | --affected-tests DEF | --unused [--library]]", "Inspect a package's declarations and dependencies. The default is --interface.";
@@ -326,21 +332,21 @@ commands! {
     "sdk", "sdk <ts|json|swift>", "Export bindings or the schema for a place.";
         Simple(NoOption), Namespace: HELP;
     "sdk ts", "sdk ts <program> -o DIR [options]", "Generate TypeScript bindings and manifest.json.";
-        Sdk(SdkOption), One:
-            PackageStore, Locked, Frozen, PlaceTimeout, NPlace, HELP, SourceCore, SourceStd, CoreProduct,
-            Release, DebugLines, Backend, Runtime, Cc, Target, Limit, Output, Entry, Libraries, Store,
+        Sdk(SdkOption), One: Setting as Repeatable,
+            PackageStore, Locked, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
+            Release, DebugLines, Backend, Runtime, Cc, Target, Output, Entry, Libraries, Store,
             Inputs, Emit;
     "sdk json", "sdk json <program> [options]", "Write the SDK schema manifest to stdout.";
-        Sdk(SdkOption), One:
-            PackageStore, Locked, Frozen, PlaceTimeout, NPlace, HELP, SourceCore, SourceStd, CoreProduct,
-            Release, DebugLines, Backend, Runtime, Cc, Target, Limit, Entry, Libraries, Store, Inputs, Emit;
+        Sdk(SdkOption), One: Setting as Repeatable,
+            PackageStore, Locked, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
+            Release, DebugLines, Backend, Runtime, Cc, Target, Entry, Libraries, Store, Inputs, Emit;
     "sdk swift", "sdk swift <program> -o DIR [options]", "Generate Swift bindings and an Apple XCFramework.";
-        Sdk(SdkOption), One:
-            PackageStore, Locked, Frozen, NPlace, HELP, SourceCore, SourceStd, CoreProduct,
-            Release, DebugLines, Backend, Runtime, Cc, Target, Limit, Output, Entry, Libraries, Store,
+        Sdk(SdkOption), One: Setting as Repeatable,
+            PackageStore, Locked, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
+            Release, DebugLines, Backend, Runtime, Cc, Target, Output, Entry, Libraries, Store,
             Inputs, Emit;
     "call", "call SERVER --url ws://HOST:PORT/PATH [options] [-- ENTRY [--FLAG VALUE...]]", "List a running place's entries, or call one, typed from the server's Describe.";
-        Call(CallOption), Tail: PlaceTimeout, NPlace, Url, CallTimeout, CallStream, HELP;
+        Call(CallOption), Tail: Setting as Repeatable, Url, CallStream, HELP;
 }
 #[path = "cli_help.rs"]
 mod help_text;

@@ -146,7 +146,7 @@ fn touches(f: Foreign[Law]) -> Result[(), ()] {
         "{error}"
     );
     assert_eq!(lines.collect::<Vec<_>>(), [expected_replay], "{error}");
-    let (code, _, error) = run("build", &["--recording"]);
+    let (code, _, error) = run("build", &["--set", "build.recording=true"]);
     assert_eq!(code, Some(2), "{error}");
     assert!(
         error
@@ -154,7 +154,7 @@ fn touches(f: Foreign[Law]) -> Result[(), ()] {
             .any(|line| line == format!("refused: {expected_main}")),
         "{error}"
     );
-    let (code, output, error) = run("test", &["--replay", "--limit", "67108864"]);
+    let (code, output, error) = run("test", &["--replay", "--set", "tests.root_limit=67108864"]);
     assert_eq!(code, Some(1), "{output}\n{error}");
     assert!(output.lines().any(|line| line.ends_with("refused: FFI-8: a recording build cannot reach foreign code: local/app@1/main/touches reaches local/app@1/native/alpha")), "{output}\n{error}");
     assert!(!dir.path().join("program").exists());
@@ -257,7 +257,7 @@ pub fn main(a: Args, out: Stdout) -> Result[(), Exit] waits {
         "--libraries",
         libraries.to_str().unwrap(),
     ];
-    let source = [inputs.as_slice(), &["--grant", "Stdout", "--limit", "67108864"]];
+    let source = [inputs.as_slice(), &["--grant", "Stdout", "--set", "build.root_limit=67108864"]];
     let link = ["--cc", clang.to_str().unwrap()];
     let invoke = |args: &[&str]| {
         let mut call = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
@@ -306,7 +306,7 @@ pub fn main(a: Args, out: Stdout) -> Result[(), Exit] waits {
                 ]);
                 build.extend(profile);
                 if recording_on {
-                    build.push("--recording");
+                    build.extend(["--set", "build.recording=true"]);
                 }
                 let (status, _, err) = invoke(&build);
                 assert_eq!(status, Some(0), "{tag} build: {err}");
@@ -1742,7 +1742,7 @@ pub fn main(n: Net) -> Result[(), Exit] waits {
 /// and recording-on builds on both engines, stdout, exit status, cause sites,
 /// Capacity refusals, and Env visibility match. The release executable defines
 /// no `tape::` symbol and ignores `HIRSEL_RECORD`, the recording executable
-/// does not embed any recording path, and `build --recording` with a release
+/// does not embed any recording path, and `build --set build.recording=true` with a release
 /// runtime archive is refused before native emission.
 #[test]
 #[ignore = "explicit native integration target"]
@@ -1908,7 +1908,7 @@ pub fn main(out: Stdout) -> Result[(), Exit] {
 
     coverage_changes_nothing(dir.path(), &root, &release_rt, &record_rt);
 
-    // `hirsel build --recording` with a release runtime archive is refused before native emission.
+    // `hirsel build --set build.recording=true` with a release runtime archive is refused before native emission.
     let app = dir.path().join("rl1-refuse-app");
     std::fs::create_dir(&app).unwrap();
     std::fs::write(
@@ -1920,7 +1920,7 @@ pub fn main(out: Stdout) -> Result[(), Exit] {
     let args = vec![
         "build".to_owned(),
         app.display().to_string(),
-        "--recording".into(),
+        "--set".into(), "build.recording=true".into(),
         "--runtime".into(),
         release_rt.display().to_string(),
         "--cc".into(),
@@ -2167,8 +2167,8 @@ fn writes_and_replays(out: Stdout) -> Result[(), ()] {
     let base = vec![
         "test".to_owned(),
         app.display().to_string(),
-        "--limit".into(),
-        "1048576".into(),
+        "--set".into(),
+        "tests.root_limit=1048576".into(),
         "--grant".into(),
         "Stdout".into(),
         "--replay".into(),
@@ -2239,8 +2239,8 @@ fn scram_partial_send(tasks: Tasks) -> Result[(), ()] waits {
         &[
             "test".into(),
             app.display().to_string(),
-            "--limit".into(),
-            "1048576".into(),
+            "--set".into(),
+            "tests.root_limit=1048576".into(),
             "--grant".into(),
             "Tasks".into(),
             "--replay".into(),
@@ -2489,8 +2489,8 @@ pub fn main() -> Result[(), Exit] { Ok(()) }
             &app,
             &[
                 "--json",
-                "--limit",
-                "1048576",
+                "--set",
+                "tests.root_limit=1048576",
                 "--runtime",
                 runtime.to_str().unwrap(),
                 "--cc",
@@ -2537,7 +2537,7 @@ pub fn main() -> Result[(), Exit] { Ok(()) }
     sources: [("app.hirsel", "counter")],
     dependencies: [],
     program: Some(Program(module: Some("counter"))),
-    tests: Some(Tests(sources: [("laws.hirsel", "counter")], limit: 1048576, grants: [], runs: [])),
+    tests: Some(Tests(sources: [("laws.hirsel", "counter")], root_limit: Some(1048576), grants: [], runs: [])),
 )
 "#,
     )
@@ -2605,8 +2605,8 @@ fn rejected() -> Result[(), ()] { Error(()) }
     let base = [
         "test".into(),
         app.display().to_string(),
-        "--limit".into(),
-        "1048576".into(),
+        "--set".into(),
+        "tests.root_limit=1048576".into(),
         "--runtime".into(),
         runtime.display().to_string(),
         "--cc".into(),

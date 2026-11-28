@@ -59,7 +59,7 @@ def build(args):
     subprocess.run([
         args.compiler, "build", "--source-core", "--inputs", corpus,
         "--store", args.scratch / "store", "--entry", "webrtc_sfu@1/laws/main",
-        "--backend", "llvm", "--release", "--runtime", args.runtime, "--limit", str(1 << 30),
+        "--backend", "llvm", "--release", "--runtime", args.runtime, "--set", f"build.root_limit={1 << 30}",
         "--grant", "Clock", "--grant", "Tasks", "--grant", "Stdout", "-o", bundle / "n3",
     ], check=True, cwd=ROOT)
     (bundle / "n3.dwarf").unlink(missing_ok=True)

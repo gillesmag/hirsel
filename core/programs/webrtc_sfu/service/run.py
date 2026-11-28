@@ -83,7 +83,7 @@ def build(compiler, work, web, prefix=(), *, runtime=None):
             "--grant", "Tasks", "--grant", "Clock", "--grant", "Random", "--grant", "Stdout",
             "--grant", "Net=Listen 127.0.0.1/32 0-65535;UdpBind 127.0.0.1/32 0-65535;UdpSend 127.0.0.1/32 1-65535;"
                        "Connect 127.0.0.1/32 1-65535",
-            "--limit", str(4 << 30), "-o", executable,
+            "--set", f"build.root_limit={4 << 30}", "-o", executable,
         ]
         if runtime is not None:
             command += ["--runtime", runtime]
@@ -156,7 +156,7 @@ def prepare_web(compiler, executable, web):
     """The SDK bindings `hirsel sdk ts` writes for this place, the page, and its bundle."""
     generated = web / "generated"
     generated.mkdir(parents=True, exist_ok=True)
-    subprocess.run([compiler, "sdk", "ts", executable, "--output", generated, "--n-place", N_PLACE], check=True, cwd=ROOT)
+    subprocess.run([compiler, "sdk", "ts", executable, "--output", generated, "--set", f"place.n_place={N_PLACE}"], check=True, cwd=ROOT)
     shutil.copyfile(PROGRAM / "index.html", web / "index.html")
     npm = host_executable("npm")
     subprocess.run([

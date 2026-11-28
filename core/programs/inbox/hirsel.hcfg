@@ -18,7 +18,7 @@ pkg_v1.Package(
     ],
     tests: Some(Tests(
         sources: [("laws.hirsel", "laws"), ("peer-law.hirsel", "laws")],
-        limit: 134217728,
+        root_limit: Some(134217728),
         grants: [
             Clock,
             Random,

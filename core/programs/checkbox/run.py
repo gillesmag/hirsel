@@ -27,14 +27,14 @@ def build(compiler, work, web, listen, libraries=ROOT / "core", *,
         "--store", work / "compiler-store", "--entry", ENTRY + "/" + entry,
         "--dir", data, "--dir", web, "--grant", "Tasks", "--grant", "Clock", "--grant", "Process", "--grant", "Stderr",
         "--grant", "Random", "--grant", f"Net=Listen {listen.rsplit(':', 1)[0]}/32 {port}-{port}",
-        "--limit", str(3 << 30), "-o", executable,
+        "--set", f"build.root_limit={3 << 30}", "-o", executable,
     ], check=True, cwd=ROOT, env=env, stdout=stdout)
     return executable
 
 
 def prepare_web(compiler, executable, web):
     subprocess.run([
-        compiler, "sdk", "ts", executable, "--output", web, "--n-place", N_PLACE,
+        compiler, "sdk", "ts", executable, "--output", web, "--set", f"place.n_place={N_PLACE}",
     ], check=True, cwd=ROOT)
     shutil.copyfile(PROGRAM / "web/index.html", web / "index.html")
     subprocess.run([

@@ -113,7 +113,7 @@ pkg_v1.Package(
             ("vectors/rfc.hirsel", "vectors"),
             ("vectors/chromium_rtp.hirsel", "vectors"),
         ],
-        limit: 67108864,
+        root_limit: Some(67108864),
         grants: [
             Tasks,
             Clock,
@@ -124,11 +124,11 @@ pkg_v1.Package(
             Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
         ],
         runs: [
-            ("webrtc_sfu@1/laws/service_answers_over_the_room", TestRun(limit: Some(1476395008))),
-            ("webrtc_sfu@1/laws/pool_room_cost_is_exact", TestRun(limit: Some(268435456))),
-            ("webrtc_sfu@1/laws/idle_relay_waits_until_shutdown", TestRun(limit: Some(134217728), grant_change: Some(ReplaceNonDir([Tasks, Stdout])))),
-            ("webrtc_sfu@1/laws/stalled_turn_stream_releases_healthy_media", TestRun(limit: Some(134217728), grant_change: Some(ReplaceNonDir([Tasks, Stdout])))),
-            ("webrtc_sfu@1/laws/full_turn_stream_drops_before_first_byte", TestRun(limit: Some(134217728), grant_change: Some(ReplaceNonDir([Tasks, Stdout])))),
+            ("webrtc_sfu@1/laws/service_answers_over_the_room", TestRun(root_limit: Some(1476395008))),
+            ("webrtc_sfu@1/laws/pool_room_cost_is_exact", TestRun(root_limit: Some(268435456))),
+            ("webrtc_sfu@1/laws/idle_relay_waits_until_shutdown", TestRun(root_limit: Some(134217728), grant_change: Some(ReplaceNonDir([Tasks, Stdout])))),
+            ("webrtc_sfu@1/laws/stalled_turn_stream_releases_healthy_media", TestRun(root_limit: Some(134217728), grant_change: Some(ReplaceNonDir([Tasks, Stdout])))),
+            ("webrtc_sfu@1/laws/full_turn_stream_drops_before_first_byte", TestRun(root_limit: Some(134217728), grant_change: Some(ReplaceNonDir([Tasks, Stdout])))),
         ],
     )),
 )

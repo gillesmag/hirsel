@@ -84,7 +84,7 @@ def native(tools, paths, output, entry, document, service=False):
         directory = paths / "hirsel-db"
         directory.mkdir()
         try:
-            command += ["--dir", directory, "--limit", "1073741824",
+            command += ["--dir", directory, '--set', 'build.root_limit=1073741824',
                         "--grant", "Tasks", "--grant", "Random", "--grant", "Stderr",
                         "--grant", "Net=Connect 127.0.0.1/32 1-65535;Listen 127.0.0.1/32 0-65535"]
             run(command, extra_env=private_homes)
@@ -92,7 +92,7 @@ def native(tools, paths, output, entry, document, service=False):
             directory.rmdir()
     else:
         # Keep the former 64 MiB default for the B1 server.
-        run([*command, "--limit", str(64 << 20), "--debug-lines", "on", "--grant", "Stderr",
+        run([*command, '--set', f"build.root_limit={64 << 20}", "--debug-lines", "on", "--grant", "Stderr",
              "--grant", "Net=Listen 127.0.0.1/32 0-65535"],
             extra_env=private_homes)
     return output

@@ -293,7 +293,7 @@ def build_samples(args):
                 command += ['--backend', args.backend, '--runtime', str(args.runtime.resolve()),
                             *grant_args(args.module, host), '-o', str(scratch / 'hirsel')]
                 if args.backend == 'llvm':
-                    command.extend(['--release', '--limit', str(args.limit)])
+                    command.extend(['--release', '--set', f'build.root_limit={args.limit}'])
             samples = {side: value for side, value in prior['samples'].items() if value.get('status') == 'ok' and (side != 'hirsel' or previous.get('toolchain') == args.toolchain)} if prior else {}
             row = {'scenario': scenario, 'samples': samples, 'ratios': {}, 'toolchain': args.toolchain,
                    'source_lines': dict(prior.get('source_lines', previous['source_lines']) if prior else counts)}
@@ -422,7 +422,7 @@ def main():
             build = [str(args.compiler.resolve()), 'build', '--inputs', str(manifest), '--entry',
                      entry, '--backend', args.backend,
                      '--runtime', str(args.runtime.resolve()), '--store', str(host / 'store'),
-                     *grant_args(args.module, host), '--limit', str(args.limit), '--json', '-o', str(binary)]
+                     *grant_args(args.module, host), '--set', f'build.root_limit={args.limit}', '--json', '-o', str(binary)]
             if args.backend == 'llvm':
                 build.append('--release')
             shared = dict(task=args.task, backend=args.backend, config_sha256=hashlib.sha256(config_bytes).hexdigest())

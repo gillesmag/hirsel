@@ -128,8 +128,8 @@ pub(super) fn validate_target_and_flags(
     };
     for (enabled, flag) in [
         (
-            output == OutputKind::StaticLibrary && flags.recording_build,
-            "--recording",
+            output == OutputKind::StaticLibrary && flags.recording_build.unwrap_or(false),
+            "build.recording",
         ),
         (flags.release_manifest.is_some(), "--manifest"),
         (

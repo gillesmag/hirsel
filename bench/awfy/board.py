@@ -470,7 +470,7 @@ def compile_commands(out):
     hirsel = ["./pinned-compiler", "build", *release_flags({"runtime": "./pinned-runtime.a"}),
               "--inputs", "inputs.json",
               "--core-product", "packages", "--store", "store", "--entry", "langarena@1/suite/main",
-              "--dir", ".", "--grant", "Stdout", "--grant", "Tasks", "--limit", str(256 << 20), "-o", "hirsel"]
+              "--dir", ".", "--grant", "Stdout", "--grant", "Tasks", '--set', f"build.root_limit={256 << 20}", "-o", "hirsel"]
     return (out / "rust", out / "clbg.hirsel", hirsel,
             cargo("build", "-j1", "--message-format=json", *compile_profile(target)),
             executable, target / "release/benchmarks")
@@ -818,7 +818,7 @@ def prepare_checkbox(out, artifacts, env, *, wire_tools=None, jobs=2):
         executable = checkbox.build(artifacts["compiler"], out, web, address, prefix=(CAP,),
                                     flags=release_flags(artifacts), env=env, stdout=log)
     run([artifacts["compiler"], "sdk", "ts", executable, "--output", web,
-         "--n-place", checkbox.N_PLACE], env=env)
+         '--set', f"place.n_place={checkbox.N_PLACE}"], env=env)
     wants = out / "wants.bin"
     run(["node", "--input-type=module", "-e", '''
 import {writeFile} from "node:fs/promises";

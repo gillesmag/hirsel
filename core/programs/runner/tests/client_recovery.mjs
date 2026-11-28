@@ -333,7 +333,7 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
       },
       cli: async (value, stream) => {
         const {stdout} = await exec(compiler, [
-          'call', executable, '--url', place.ws, '--n-place', '1048576',
+          'call', executable, '--url', place.ws, '--set', 'place.n_place=1048576',
           ...(stream ? ['--stream', stream] : []), '--', 'runner/recovery_bump', '--value', String(value),
         ]);
         return JSON.parse(stdout);

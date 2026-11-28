@@ -42,10 +42,10 @@ pkg_v1.Package(
             ("move_laws.hirsel", "laws"),
             ("scale_sim_laws.hirsel", "laws"),
         ],
-        limit: 134217728,
+        root_limit: Some(134217728),
         grants: [Clock, Random, Tasks],
         runs: [
-            ("hirsel.ai/fleet@1/laws/sim_fleet_scale_1000_hosts", TestRun(limit: Some(536870912))),
+            ("hirsel.ai/fleet@1/laws/sim_fleet_scale_1000_hosts", TestRun(root_limit: Some(536870912))),
             ("hirsel.ai/fleet@1/laws/sim_sm1_trace_export_ndjson_and_itf", TestRun(grant_change: Some(ReplaceNonDir([Stdout])))),
             ("hirsel.ai/fleet@1/laws/fleet_expired_udp_polls_keep_draining", TestRun(
                 grant_change: Some(ReplaceNonDir([

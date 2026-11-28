@@ -1,7 +1,7 @@
 pkg_v1.VectorTests(
     tests: Tests(
         sources: [("tests.hirsel", "tests")],
-        limit: 805306368,
+        root_limit: Some(805306368),
         grants: [
             Foreign("hirsel.ai/h264@1/h264/H264"),
             Foreign("hirsel.ai/av1@1/av1/DecoderCodec"),

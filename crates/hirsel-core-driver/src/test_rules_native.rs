@@ -127,7 +127,7 @@ fn package_cred_grants_are_per_test_and_replay_uses_the_tape() {
     let (east, east_server) = fake_imds(b"fixture-east", b"east-token".to_vec(), 1);
     let (west, west_server) = fake_imds(b"fixture-west", b"west-token".to_vec(), 1);
     law.app("app", &format!(
-        "dependencies: [], tests: Some(Tests(sources: [], limit: 1048576, grants: [Cred(parameter: \"east\", source: \"imds:127.0.0.1:{east}\", policy: \"mac\"), Cred(parameter: \"west\", source: \"imds:127.0.0.1:{west}\", policy: \"mac\")], runs: [])),",
+        "dependencies: [], tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [Cred(parameter: \"east\", source: \"imds:127.0.0.1:{east}\", policy: \"mac\"), Cred(parameter: \"west\", source: \"imds:127.0.0.1:{west}\", policy: \"mac\")], runs: [])),",
     ));
     law.write(
         "app/main.hirsel",
@@ -185,7 +185,7 @@ fn default_test_store_rebuilds_when_named_grants_change() {
             &format!(
                 r#"sources: [("main.hirsel", "main")], dependencies: [], tests: Some(Tests(
     sources: [],
-    limit: 1048576,
+    root_limit: Some(1048576),
     grants: [],
     runs: [
         ("local/app@1/main/reads_env", TestRun(grant_change: Some(ReplaceNonDir([Stdout, Env(["{variable}"])])))),
@@ -280,7 +280,7 @@ const PROGRAM_GRANTED: &str = "pub fn main(out: Stdout, clock: Clock) -> Result[
 #[test]
 fn program_manifest_grants_build_an_executable_that_starts() {
     let law = PackageLaw::new();
-    law.manifest("app", "local/app", "1.0.0", "sources: [(\"main.hirsel\", \"main\")], dependencies: [], program: Some(Program(limit: Some(1048576), grants: Some([Stdout, Clock]))),");
+    law.manifest("app", "local/app", "1.0.0", "sources: [(\"main.hirsel\", \"main\")], dependencies: [], build: Some(Build(root_limit: Some(1048576))), program: Some(Program(grants: Some([Stdout, Clock]))),");
     law.write("app/main.hirsel", PROGRAM_GRANTED);
     let (status, stdout, stderr) = law.run(&["build", "app", "--output", "program"]);
     assert_eq!(status, Some(0), "{stdout}\n{stderr}");
@@ -291,15 +291,14 @@ fn program_manifest_grants_build_an_executable_that_starts() {
 }
 
 /// Law B (R3): a package that declares `[program]` grants takes none from the
-/// command line, as `[tests]` does (PROG-4). Red when `--dir`, `--grant` or
-/// `--limit` silently overrides or joins the manifest.
+/// command line, as `[tests]` does (PROG-4).
 #[test]
 fn program_manifest_grants_refuse_command_line_grants() {
     let law = PackageLaw::new();
     law.manifest("app", "local/app", "1.0.0", "sources: [(\"main.hirsel\", \"main\")], dependencies: [], program: Some(Program(grants: Some([Stdout, Clock]))),");
     law.write("app/main.hirsel", PROGRAM_GRANTED);
-    let reason = "this package declares program grants in hirsel.hcfg. Set limit, dirs and grants there";
-    for flags in [&["--dir", "data"][..], &["--grant", "Stdout"], &["--limit", "1048576"]] {
+    let reason = "this package declares program grants in hirsel.hcfg. Set dirs and grants there";
+    for flags in [&["--dir", "data"][..], &["--grant", "Stdout"]] {
         for command in ["build", "run"] {
             let mut args = vec![command, "app"];
             args.extend(flags);
@@ -413,7 +412,7 @@ fn resident_test_session_gives_the_one_shot_run() {
     law.manifest("app", "local/app", "1.0.0",
         r#"sources: [("main.hirsel", "main")], dependencies: [], tests: Some(Tests(
     sources: [],
-    limit: 1048576,
+    root_limit: Some(1048576),
     grants: [],
     runs: [
         ("local/app@1/main/reads_pwd", TestRun(grant_change: Some(ReplaceNonDir([Stdout, Env(["PWD"])])))),
@@ -860,7 +859,7 @@ fn test_reports_check_diagnostic_for_unparseable_test_source() {
     let law = PackageLaw::new();
     law.app(
         "app",
-        "dependencies: [], tests: Some(Tests(sources: [(\"laws.hirsel\", \"laws\")], limit: 67108864, grants: [], runs: [])),",
+        "dependencies: [], tests: Some(Tests(sources: [(\"laws.hirsel\", \"laws\")], root_limit: Some(67108864), grants: [], runs: [])),",
     );
     law.write(
         "app/laws.hirsel",

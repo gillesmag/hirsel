@@ -27,6 +27,7 @@ pub(super) fn launch_options(
         wire::Backend::Llvm => Backend::Llvm,
     };
     options.root_limit = recipe.launch.root_limit;
+    options.place_allowance = Some(recipe.launch.n_place);
     options.directories.clear();
     options.grant_mask = 0;
     options.net_rules.clear();
@@ -659,6 +660,20 @@ impl Publication {
         } else {
             None
         };
+        let is_place = crate::native_entry::reaches_place(
+            self.addresses.keys().map(|i| &i.definition),
+            |package| self.recipe.toolchain.contains(package),
+        );
+        if is_place {
+            crate::cli::launch_settings::PLACE_BYTES
+                .check(self.recipe.launch.n_place)
+                .map_err(NativeStop::Entry)?;
+            crate::cli::launch_settings::check_place_budget(
+                self.recipe.launch.n_place,
+                options.root_limit,
+            )
+            .map_err(NativeStop::Entry)?;
+        }
         let plan = crate::native_entry::Plan::new(
             entry.symbol(),
             entry.definition.to_string(),
@@ -667,10 +682,7 @@ impl Publication {
             launch_digest_unused,
             &options,
         )?
-        .with_place(crate::native_entry::reaches_place(
-            self.addresses.keys().map(|i| &i.definition),
-            |package| self.recipe.toolchain.contains(package),
-        ))
+        .with_place(is_place)
         .with_store_teardown(options.store_teardown, self.addresses.keys())
         .with_release_sites(&release_sites, &release_debug_sites, &remarks)
         .with_foreign(&self.recipe.foreign_modules, Some(&self.link_archives))

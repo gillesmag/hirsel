@@ -668,9 +668,8 @@ unsafe fn run_config_inner(
                 }
                 if std::ptr::eq(cause, context.root_refusal) {
                     let limit = config.root_limit;
-                    let hint = format!(
-                        " (root limit {limit} bytes; raise it with --limit or the manifest)"
-                    );
+                    let hint =
+                        format!(" (root limit {limit} bytes; raise it in the launch settings)");
                     diagnostic(config, hint.as_bytes());
                 }
                 diagnostic(config, b"\n");

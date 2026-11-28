@@ -1,3 +1,18 @@
+// A recorded group's serving start at `gen` is pinned in the transaction that allocates
+// `gen`, so no recording runs before the pin that names its assembly is durable.
+fn pin_start(mut tx: store.Tx, t: Tables, g: GroupRow, gen: u64, assembly: Bytes, now_s: u64) ->
+    Result[(), Refused] {
+    let retention = match g.record {
+        Some(r) => r.retention_s,
+        None => return Ok(()),
+    }
+    let Some(expires) = int.checked_add(now_s, retention) else {
+        return Error(Denied("host.recording.retention_days: pin expiry overflows"))
+    }
+    st(store.put(mut tx, t.pins, recording_id(g.incarnation, gen), Pin(assembly: clone(assembly),
+        expires: expires)))
+}
+
 // The collection roots, from one snapshot: each group's current and retained assemblies,
 // NEW's assembly of each Preparing, Pending or Undecided deploy (OLD's is the group's
 // current one, so both choices stay), and each unexpired recording pin's. A Failed or

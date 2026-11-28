@@ -99,7 +99,7 @@ def step_image_laws(args, evaluator, inputs, folder, source, recorder_linker):
             command += ['--grant', 'Tasks']
         if backend == 'llvm':
             # Keep the former 64 MiB default for the step-bound fixtures.
-            command.extend(['--release', '--limit', str(64 << 20)])
+            command.extend(['--release', '--set', f'build.root_limit={64 << 20}'])
         env = dict(os.environ, XDG_CACHE_HOME=str(store / 'cache'), XDG_DATA_HOME=str(store / 'data'))
         result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True)
         if result.returncode:
@@ -243,7 +243,7 @@ def check_event_order(args, work):
                            '--cc', str(fixture_linker), '--json', '-o', str(folder / backend)]
                 if args.release:
                     # Keep the former 64 MiB default across the event-order fixtures.
-                    command += ['--release', '--limit', str(64 << 20)]
+                    command += ['--release', '--set', f'build.root_limit={64 << 20}']
                 for grant in ('Tasks', 'Clock', 'Stdout'):
                     if re.search(rf':\s*{grant}\b', header):
                         command += ['--grant', grant]

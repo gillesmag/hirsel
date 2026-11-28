@@ -145,8 +145,8 @@ impl Fixture {
                 "runner",
                 "--listen",
                 "127.0.0.1:0",
-                "--n-place",
-                &self.allowance,
+                "--set",
+                &format!("place.n_place={}", self.allowance),
                 "--backend",
                 "cranelift",
                 "--source-core",
@@ -781,7 +781,7 @@ fn package_dev_releases_held_runs() {
 }
 
 // packages.md `[program]`: a package that declares its run configuration is the
-// build's only source of `--limit`, `--dir` and `--grant`, and dev's build is one
+// build's only source of `build.root_limit`, `--dir` and `--grant`, and dev's build is one
 // such build. Its first `dirs` path is the Dir slot dev's launch fills with the
 // store, so the place opens the store and serves through dev's listener.
 #[test]
@@ -792,14 +792,18 @@ fn package_dev_takes_grants_from_program() {
     assert!(manifest.contains(entry));
     fixture.law.write(
         "runner/hirsel.hcfg",
-        manifest.replacen(
-            entry,
-            r#"Program(module: Some("runner"), function: Some("dev_fixture"),
-                limit: Some(1610612736),
+        manifest
+            .replace(
+                "program: Some(",
+                "build: Some(Build(root_limit: Some(1610612736))),\n    program: Some(",
+            )
+            .replacen(
+                entry,
+                r#"Program(module: Some("runner"), function: Some("dev_fixture"),
                 grants: Some([Dir("."), Clock, Random, Tasks, Process, Stderr,
                     Net(Listen(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535))]))"#,
-            1,
-        ),
+                1,
+            ),
     );
     let mut dev = fixture.dev("program", &[]);
     dev.wait_for("hirsel dev listening on ");

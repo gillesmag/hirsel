@@ -5,6 +5,8 @@ pub type Package {
     sources: Map[String, String],
     dependencies: Map[String, Dependency],
     program: Option[Program],
+    build: Option[Build],
+    place: Option[Place],
     tests: Option[Tests],
     foreign: Option[Map[String, ForeignModule]],
     selections: Option[Map[String, Selection]],
@@ -41,10 +43,18 @@ pub type Locator = Store | Archive(String) | Url(String) | Git(url: String, rev:
 pub type Capability = Args | Compiler | Clock | Random | Tasks | Stdin | Stdout | Stderr | Dir | Net
     | Exec | Foreign | Secret | Cred | Env | Process
 
+pub type Build {
+    root_limit: Option[u64],
+    recording: Option[bool],
+}
+
+pub type Place {
+    n_place: Option[u64],
+}
+
 pub type Program {
     module: Option[String],
     function: Option[String],
-    limit: Option[u64],
     grants: Option[List[Grant]],
     exports: Option[Map[String, Export]],
 }
@@ -59,13 +69,13 @@ pub type Role = Replay | Publish
 
 pub type Tests {
     sources: Map[String, String],
-    limit: u64,
+    root_limit: Option[u64],
     grants: List[Grant],
     runs: Map[String, TestRun],
 }
 
 pub type TestRun {
-    limit: Option[u64],
+    root_limit: Option[u64],
     grant_change: Option[GrantChange],
 }
 

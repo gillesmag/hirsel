@@ -104,21 +104,17 @@ pub enum LeanOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostOption {
+    Setting(String),
     Admission(String),
     HostState(String),
-    IdleMs(String),
-    Lifecycle(String),
-    MaxPlaces(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LauncherOption {
+    Setting(String),
     Admission(String),
     Control(String),
     HostState(String),
-    IdleMs(String),
-    Lifecycle(String),
-    MaxPlaces(String),
     OperatorListen(String),
     PlatformHost(String),
 }
@@ -176,24 +172,21 @@ pub enum DecideOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallOption {
+    Setting(String),
     CallStream(String),
-    CallTimeout(String),
-    NPlace(String),
-    PlaceTimeout(String),
     Url(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DevOption {
+    Setting(String),
     Json,
     Backend(String),
     Dir(String),
     Fresh,
     Grant(String),
     Libraries(String),
-    Limit(String),
     Listen(String),
-    NPlace(String),
     Runtime(String),
     SourceCore,
     SourceStd,
@@ -230,6 +223,7 @@ pub enum ServeOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SdkOption {
+    Setting(String),
     Backend(String),
     Cc(String),
     CoreProduct(String),
@@ -239,12 +233,9 @@ pub enum SdkOption {
     Frozen,
     Inputs(String),
     Libraries(String),
-    Limit(String),
     Locked,
-    NPlace(String),
     Output(String),
     PackageStore(String),
-    PlaceTimeout(String),
     Release,
     Runtime(String),
     SourceCore,
@@ -283,6 +274,7 @@ pub enum ExplainOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompilerOption {
+    Setting(String),
     AffectedTests(String),
     Backend(String),
     Cc(String),
@@ -327,19 +319,16 @@ pub enum CompilerOption {
     Laws,
     LawsBaseline(String),
     Libraries(String),
-    Limit(String),
     LinkKit(String),
     LinkOnly,
     Locked,
     LogicalChargeReport(String),
     Metrics(String),
-    NPlace(String),
     Name(String),
     ObservedRecordingRuntime(String),
     ObservedRuntime(String),
     Output(String),
     PackageStore(String),
-    PlaceTimeout(String),
     ProfFrequency(String),
     ProfKernel,
     ProfMem(hirsel_prof::MemMode),
@@ -353,7 +342,6 @@ pub enum CompilerOption {
     PropertyCorpus(String),
     Recipe(String),
     Record(String),
-    Recording,
     RecordingRuntime(String),
     Release,
     ReleaseManifest(String),

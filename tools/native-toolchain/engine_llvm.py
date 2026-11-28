@@ -71,7 +71,7 @@ def arena(out):
     spec['packages'][-1]['sources'].append({'file': str(suite), 'modules': ['suite'], 'signatures': False})
     (out / 'arena.json').write_text(json.dumps(spec))
     return ['--inputs', str(out / 'arena.json'), '--entry', 'langarena@1/suite/main', '--dir', str(host),
-            '--grant', 'Stdout', '--grant', 'Tasks', '--limit', '1073741824']
+            '--grant', 'Stdout', '--grant', 'Tasks', '--set', 'build.root_limit=1073741824']
 
 
 def training(out):
@@ -89,7 +89,7 @@ def m1_programs(out):
         file.write_text(json.dumps(m1.inputs_for(manifest, e, ROOT)))
         # Match the former 64 MiB default, now explicit in m1.py as well.
         jobs.append((tag, ['--inputs', str(file), '--entry', f"{e['package']['name']}@1/{e['module']}/{e['function']}",
-                           '--limit', str(64 << 20), *m1.grant_args(e)]))
+                           '--set', f'build.root_limit={64 << 20}', *m1.grant_args(e)]))
     return jobs
 
 
@@ -101,7 +101,7 @@ def layout(out, group):
     extra = ['--dir', str(ROOT / 'core/langarena/layout/inputs')] if group == 'json' else []
     # Match service_build.py's former 64 MiB default.
     return (f'layout-{group}', ['--inputs', str(file), '--entry', f'layout@1/{group}/build_family',
-                               '--limit', str(64 << 20), '--grant', 'Stdout', *extra])
+                               '--set', f'build.root_limit={64 << 20}', '--grant', 'Stdout', *extra])
 
 
 def held_out(out):
@@ -125,7 +125,7 @@ def held_out(out):
         grants = [x for g in entry.get('grants', []) for x in ('--grant', g)]
         # Match the former 64 MiB default, now explicit in m2b.py as well.
         jobs.append((f'm2b-{workload}', ['--inputs', str(file), '--entry', f'{m2b.PROBE}@1/main/main',
-                                        '--limit', str(64 << 20), '--grant', 'Stdout', *grants]))
+                                        '--set', f'build.root_limit={64 << 20}', '--grant', 'Stdout', *grants]))
     return jobs
 
 

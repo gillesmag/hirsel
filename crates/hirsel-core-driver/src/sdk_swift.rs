@@ -82,8 +82,7 @@ pub(crate) fn run(request: Request<SdkOption>) -> Result<(), Error> {
         }
         let output = build
             .args(&options.build)
-            .args(["--emit", "staticlib", "--target", apple.triple, "--n-place"])
-            .arg(options.n_place.to_string())
+            .args(["--emit", "staticlib", "--target", apple.triple])
             .arg("-o")
             .arg(&archive)
             .output()?;

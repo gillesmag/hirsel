@@ -21,7 +21,7 @@ pkg_v1.Package(
     ],
     tests: Some(Tests(
         sources: [("pipeline_law.hirsel", "tests"), ("oracle_fixtures.hirsel", "tests")],
-        limit: 268435456,
+        root_limit: Some(268435456),
         grants: [
             Foreign("hirsel.ai/image_jpeg@1/image_jpeg/Jpeg"),
             Foreign("hirsel.ai/image_webp@1/webp/Webp"),

@@ -199,7 +199,7 @@ names count toward the input cap. The worker checks the source and links the uni
 of the selected functions' reachable units with their PACK-15 adapters. Reordering
 the selection preserves the module bytes and key. An empty selection builds the
 program entry. Policy bit 0 selects the same recording instrumentation as
-`hirsel build --emit module --recording`. It participates in the module key for both
+`hirsel build --emit module --set build.recording=true`. It participates in the module key for both
 program roots and typed exports. A reply is a module (its bytes, digest and key) or one refusal:
 
 | refusal | when | cached |

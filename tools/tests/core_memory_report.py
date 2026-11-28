@@ -75,7 +75,7 @@ pub fn caught() -> Result[(), Exit] {
                         archive = Path(os.environ[archive_env]).resolve() / 'x86_64-unknown-linux-gnu/libhirsel_core_rt.a'
                         binary, report_path = scratch / key, scratch / (key + '.json')
                         args = [str(compiler), 'build', str(source), '--entry', 'local/app@1/main/' + entry,
-                                '--backend', engine, '--limit', str(limit), '--runtime', str(archive),
+                                '--backend', engine, '--set', f'build.root_limit={limit}', '--runtime', str(archive),
                                 '--cc', str(cc), '--store', str(scratch / 'store'), '--json', '-o', str(binary)]
                         if engine == 'llvm':
                             args.append('--release')

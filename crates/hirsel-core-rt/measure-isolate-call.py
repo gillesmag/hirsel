@@ -144,7 +144,7 @@ def build_program(hirsel, runtime, source, engine, output, env, limit, grants=()
                     '--entry', 'packing_probe@1/main/main']
     else:
         command += [str(source), '--libraries', str(ROOT / 'core')]
-    command += ['--runtime', str(runtime), '--cc', str(LLVM / 'bin/clang'), '--limit', str(limit),
+    command += ['--runtime', str(runtime), '--cc', str(LLVM / 'bin/clang'), '--set', f'build.root_limit={limit}',
                 '--store', str(output.with_suffix('.store')), '--backend', engine, '-o', str(output)]
     for grant in grants:
         command += ['--grant', grant]

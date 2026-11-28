@@ -391,7 +391,7 @@ class CallEvaluator:
             command = [str(self.args.compiler.resolve()), 'build', '--inputs', str(selected),
                        '--source-core', '--source-std', '--backend', 'cranelift',
                        '--runtime', str(self.args.runtime.resolve()), '--cc', str(self.cc),
-                       '--store', str(store), '--limit', str(root_limit),
+                       '--store', str(store), '--set', f'build.root_limit={root_limit}',
                        '--entry', 'runner@1/observe_entry/main', '-o', str(binary),
                        '--grant', 'Stdout', '--grant', 'Stderr', '--grant', 'Clock', '--grant', 'Random', '--grant', 'Tasks',
                        '--grant', 'Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535',

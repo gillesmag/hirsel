@@ -199,7 +199,7 @@ def build_crash(root, compiler, runtime, bridge, cc, manifest, work, engine, ent
     command = [str(compiler.resolve()), 'build', *package, '--source-core', '--source-std',
                '--backend',
                'llvm' if engine == 'llvm-release' else engine, '--runtime', str(runtime.resolve()),
-               '--cc', str(wrapper), '--store', str(build / 'objects'), '--limit', str(limit),
+               '--cc', str(wrapper), '--store', str(build / 'objects'), '--set', f'build.root_limit={limit}',
                *entry_grants(manifest, entry, build), '-o', str(executable), '--json']
     if engine == 'llvm-release' or (engine == 'llvm' and adapter == 'runner_crash.c'):
         command.append('--release')

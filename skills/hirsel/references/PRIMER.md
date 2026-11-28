@@ -389,7 +389,7 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
-    tests: Some(Tests(sources: [("tests.hirsel", "tests")], limit: 67108864, grants: [], runs: [])),
+    tests: Some(Tests(sources: [("tests.hirsel", "tests")], root_limit: Some(67108864), grants: [], runs: [])),
 )
 ```
 
@@ -406,8 +406,8 @@ hirsel explain RULE                # explain the rule code a refusal prints, wit
 hirsel test                        # every @test, each in its own process
 hirsel run --grant Stdout -- a b   # build and run; grants are explicit
 hirsel tape replay . --tape run.tape    # replay a recording with no host grants
-hirsel build --release --limit 1048576 -o program  # a native executable
-hirsel prof run --release --limit 1048576 .        # sample CPU or replay memory into .hprof
+hirsel build --release --set build.root_limit=1048576 -o program  # a native executable
+hirsel prof run --release --set build.root_limit=1048576 .        # sample CPU or replay memory into .hprof
 hirsel prof top FILE.hprof         # hottest functions and source lines; profile before tuning
 hirsel inspect --core --interface  # public core declarations
 hirsel inspect --std --interface   # public std declarations
@@ -452,7 +452,7 @@ In `hirsel.hcfg`, set these keys in the existing `[tests]` table. The test
 starts in an empty directory, so `dirs = ["."]` grants that directory.
 
 ```hcfg
-tests: Some(Tests(sources: [], limit: 67108864, grants: [Stdout, Dir(".")], runs: [])),
+tests: Some(Tests(sources: [], root_limit: Some(67108864), grants: [Stdout, Dir(".")], runs: [])),
 ```
 
 ```sh
@@ -523,7 +523,7 @@ the OS can select the server port.
 ```hcfg
 tests: Some(Tests(
     sources: [],
-    limit: 67108864,
+    root_limit: Some(67108864),
     grants: [
         Clock,
         Tasks,

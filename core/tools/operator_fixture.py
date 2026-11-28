@@ -41,7 +41,7 @@ def group_spec(path, name, address, store, workdir, recording=None):
     items = [f"{k}: {json.dumps(v)}" for k, v in fields.items()]
     items += ["trusted: true", "grants: []", "package_roots: []", "args: []"]
     if recording:
-        items.append(f"recording: Some(Recording(dir: {json.dumps(str(recording))}, retention_days: 30))")
+        items.append(f"tape: Some(Tape(dir: {json.dumps(str(recording))})), recording_policy: Some(RecordingPolicy(retention_days: 30))")
     path.write_text("host_v1.Group(" + ", ".join(items) + ")\n")
 
 

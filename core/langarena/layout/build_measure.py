@@ -69,7 +69,7 @@ def main():
                            '--metrics', str((args.out / f'{stage}.metrics.json').resolve())]
                 if stage != 'check':
                     # Keep the former 64 MiB default across the layout families.
-                    command += ['--backend', 'llvm', '--release', '--limit', str(64 << 20),
+                    command += ['--backend', 'llvm', '--release', '--set', f'build.root_limit={64 << 20}',
                                 '--runtime', str(args.runtime.resolve()), '--grant', 'Stdout', '-o', str(binary.resolve())]
             else:
                 command = [str(rustc), *flags, str(rust.resolve()), '-o', str(binary.resolve())]

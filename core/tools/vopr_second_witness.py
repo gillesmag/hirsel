@@ -57,7 +57,7 @@ def check(compiler, runtime, work):
     tape = work / "call.tape"
     inputs = ["--libraries", libraries, "--source-core", "--source-std",
               "--runtime", runtime, "--cc", ROOT / "tools/buck2/toolchains/llvm-files/bin/hirsel-clang",
-              "--store", work / "cas", "--limit", "1073741824"]
+              "--store", work / "cas", '--set', 'build.root_limit=1073741824']
     recorded = subprocess.run([
         compiler, "run", package, *inputs, "--backend", "cranelift", "--record", tape,
         "--grant", "Clock", "--grant", "Random", "--grant", "Stdout",

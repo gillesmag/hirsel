@@ -68,7 +68,7 @@ def build(args, phase, backend, observed=False):
         command += ['--cc', linker]
     if backend == 'llvm':
         # Keep the former 64 MiB default across the layout phases.
-        command += ['--release', '--limit', str(64 << 20)]
+        command += ['--release', '--set', f'build.root_limit={64 << 20}']
     if observed:
         command += ['--logical-charge-report', stem.with_suffix('.memory.json')]
     result = execute(command)
@@ -146,7 +146,7 @@ def laws(args):
                 command = ([args.evaluator, request, entry] if evaluating else
                            [args.artifacts['compiler'], 'test', '--inputs', request, '--backend', backend,
                             '--runtime', args.artifacts['runtime'], '--store', args.out / 'store',
-                            '--limit', '67108864', '--test-timeout', '30', '--json', '-o', stem.with_suffix('.programs')])
+                            '--set', 'tests.root_limit=67108864', '--test-timeout', '30', '--json', '-o', stem.with_suffix('.programs')])
                 if backend == 'llvm':
                     command += ['--release']
                 result = execute(command)

@@ -240,7 +240,7 @@ def notes_phase(board, out, env, toolchain, phase, cold_parts=None):
     metrics = out / f"{phase}-metrics.json"
     target = out / phase
     command = [toolchain / "hirsel", "build", "notes", "--release", "--json",
-               "--limit", "268435456", "--dir", out / "data", "--grant", "Stdout",
+               '--set', 'build.root_limit=268435456', "--dir", out / "data", "--grant", "Stdout",
                "--grant", "Clock", "--grant", "Random", "--grant", "Tasks",
                "--grant", "Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535",
                "--metrics", metrics, "--store", out / "work", "-o", image]

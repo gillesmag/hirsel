@@ -76,7 +76,7 @@ def main():
             if module == 'json': command.extend(['--dir', str(Path(__file__).with_name('inputs'))])
             if backend == 'llvm':
                 # Keep the former 64 MiB default across the layout phases.
-                command.extend(['--release', '--limit', str(64 << 20)])
+                command.extend(['--release', '--set', f'build.root_limit={64 << 20}'])
             wait_load()
             built = subprocess.run(command, capture_output=True)
             stem.with_suffix('.build.stdout').write_bytes(built.stdout)

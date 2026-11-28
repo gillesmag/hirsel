@@ -19,7 +19,7 @@ pkg_v1.Package(
             ("reorder_laws.hirsel", "laws"),
             ("vectors/chromium.hirsel", "vectors"),
         ],
-        limit: 67108864,
+        root_limit: Some(67108864),
         grants: [],
         runs: [],
     )),

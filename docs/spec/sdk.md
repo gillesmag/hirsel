@@ -236,8 +236,10 @@ Outcome has Returned, Failed, Refused, Abandoned and InDoubt at tags 0 through
 4. Fault appends Conflict at tag 4 (RUNNER-SPEC §1.1). Refusal appends RequestMismatch at tag 6, HistoryUnavailable at tag 7 and StreamFuture at tag 8. StreamFuture carries the store's keyed time as a u64 in milliseconds (RUNNER-SPEC §1.1).
 Superseded is absent. The generated codecs follow the bundled declarations.
 
-`--place-timeout` is a positive number of seconds, default 10. `--n-place` fixes
-the registration allowance, default 16 MiB. Ordinary native build options select
+[`build.place_timeout_ms`](../launch-settings.md#build-place-timeout-ms) bounds
+Describe. [`place.n_place`](../launch-settings.md#place-n-place) sets the registration
+allowance. SDK generation uses the allowance from the package manifest or linked Place
+image when supplied, and accepts qualified settings via `--set KEY=VALUE`. Ordinary native build options select
 the runtime, engine and target. A built executable can also be supplied as the
 program. Describe and generation errors leave the output destination untouched.
 The CLI uses the driver's shared bounded describe child. Capacity and duplicate
@@ -463,8 +465,8 @@ sends one Call at position zero, and reads Batch and Reset frames until the
 matching Done arrives. A place applies its credential binding to the CLI's
 empty credential as it would to any other client. The upgrade offers `hirsel.5`
 and checks `Sec-WebSocket-Accept` and the selected subprotocol. The CLI sends
-one call within the window advertised by Welcome. `--timeout` bounds the
-connection and is the Call's `deadline_ms`; default 10 seconds. A session that
+one call within the window advertised by Welcome. [`cli.call_timeout_ms`](../launch-settings.md#cli-call-timeout-ms) bounds the
+connection and supplies the Call's `deadline_ms`. A session that
 ends after the Call was sent reports LocallyUnknown. The command sends once
 and prints the received outcome, including HistoryUnavailable or Overloaded.
 With `--stream`, it uses the supplied ID as-is. The 32 hexadecimal digits
@@ -473,9 +475,8 @@ digit first order. Repeat the command with the same Caller, ID and arguments
 to recover a retained outcome. `wss://` is refused as unsupported.
 
 **Schemas.** Entry identities, fingerprints and argument and result schemas come
-from SERVER's describe launch mode, as in `hirsel sdk ts`. `--n-place` and
-`--place-timeout` mean what they mean there. They must match the running place,
-so the types match what is running. The Frame codec is the same one the SDK
+from SERVER's describe launch mode, as in `hirsel sdk ts`. The registration
+allowance must match the serving Place. The Frame codec is the same one the SDK
 uses, from the checked-in Runner frame schema. Before sending a Call, the CLI
 checks two things:
 

@@ -24,8 +24,8 @@ def address():
 @contextmanager
 def launcher(hirsel, state, env):
     host = subprocess.Popen([hirsel, "launcher", "--control", state / "launcher.sock", "--state", state,
-                             "--lifecycle", "leader", "--operator-listen", state / "operator.sock",
-                             "--admission", "tools/tests/fixtures/host-admission.hcfg", "--max-places", "4"], env=env)
+                             '--set', 'host.lifecycle=leader', "--operator-listen", state / "operator.sock",
+                             "--admission", "tools/tests/fixtures/host-admission.hcfg", '--set', 'host.max_places=4'], env=env)
     try:
         start = time.monotonic()
         while not listening(state / "operator.sock"):
@@ -86,7 +86,7 @@ def drill(hirsel, work, recipe, code):
         raise AssertionError(f"{addr} failed to become ready")
 
     def write(addr, image, key):
-        result = json.loads(run("call", image, "--url", f"ws://{addr}/hirsel", "--n-place", "1048576",
+        result = json.loads(run("call", image, "--url", f"ws://{addr}/hirsel", '--set', 'place.n_place=1048576',
                                 "--timeout", "10", "--", "main/write_row", "--arg",
                                 json.dumps([key, ("%02x" % key) * 100])))
         assert result["tag"] == "Returned" and result["value"]["tag"] == "Ok", result
@@ -183,7 +183,7 @@ if __name__ == "__main__":
             code = work / "code"
             args = [hirsel, "build", package, "--entry", "hirsel.ai/recovery_drill@1/main/main",
                     "--emit", "recipe", "--backend", "cranelift", "--code-store", code,
-                    "--dir", "live", "--limit", "2147483648", "--n-place", "1048576"]
+                    "--dir", "live", '--set', 'build.root_limit=2147483648', '--set', 'place.n_place=1048576']
             for grant in ["Net=Listen 127.0.0.0/8 0-65535", "Clock", "Random", "Tasks", "Process", "Stderr"]:
                 args.extend(["--grant", grant])
             recipe = subprocess.check_output(args, text=True, cwd=work).strip()

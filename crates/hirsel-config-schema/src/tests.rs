@@ -63,3 +63,53 @@ fn proposal_roots_and_app_edits() {
     );
     assert_eq!(insert.replacement, "(\"rack\", \"blue\"), ");
 }
+
+#[test]
+fn launch_settings_law() {
+    use crate::launch::{self, RootLimit};
+    let read = |fields| {
+        let text = format!(
+            "pkg_v1.Package(name:\"local/law\", version:\"1.0.0\", charge:ChargeV1, sources:[], dependencies:[], {fields})"
+        );
+        pkg_v1::Package::read(text.as_bytes(), Limits::default())
+    };
+    assert!(read("program:Some(Program(limit:Some(67108864)))").is_err());
+    assert!(read("program:Some(Program(limit:Some(67108864))), build:Some(Build(root_limit:Some(33554432)) )").is_err());
+    for removed in [
+        "tests:Some(Tests(sources:[], grants:[], runs:[], limit:67108864))",
+        "tests:Some(Tests(sources:[], grants:[], runs:[], limit:67108864, root_limit:Some(67108864)))",
+        "tests:Some(Tests(sources:[], grants:[], runs:[(\"local/law@1/main/law\", TestRun(limit:Some(33554432)))]))",
+        "tests:Some(Tests(sources:[], grants:[], runs:[(\"local/law@1/main/law\", TestRun(limit:Some(33554432), root_limit:Some(33554432)))]))",
+    ] {
+        assert!(read(removed).is_err(), "{removed}");
+    }
+    let group = std::str::from_utf8(GROUP).unwrap();
+    let retired = "recording: Some(Recording(dir: \"/srv/orders/recordings\", retention_days: 30))";
+    let current = group
+        .lines()
+        .find(|line| line.contains("recording_policy:"))
+        .unwrap();
+    for replacement in [format!("{retired},"), format!("{current}\n{retired},")] {
+        let input = group.replace(current, &replacement);
+        assert!(host_v1::Group::read(input.as_bytes(), Limits::default()).is_err());
+    }
+    let input = read("build:Some(Build(root_limit:Some(33554432)))").unwrap();
+    assert_eq!(
+        launch::BUILD_ROOT.check(input.build.unwrap().root_limit.unwrap()),
+        Ok(33554432)
+    );
+    assert_eq!(
+        launch::root_limit(None, RootLimit::Development),
+        Ok(67108864)
+    );
+    assert!(launch::root_limit(None, RootLimit::Release).is_err());
+    for setting in launch::NUMERIC {
+        assert!(setting.check(0).is_err(), "{}", setting.key);
+    }
+    assert!(launch::PLACE_TIMEOUT.check(u64::MAX).is_err());
+    assert!(launch::check_place_budget(33_554_433, 33_554_432).is_err());
+    assert_eq!(
+        launch::reference(),
+        include_str!("../../../docs/launch-settings.md")
+    );
+}

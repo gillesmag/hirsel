@@ -21,7 +21,7 @@ binary=base/'hirsel-llvm-whole';wait_load()
 build = subprocess.run([
     args.compiler.resolve(), 'build', '--inputs', manifest,
     '--entry', 'langarena@1/tests/io/read_whole/main', '--backend', 'llvm',
-    '--release', '--limit', str(16 << 20), '--runtime', args.runtime.resolve(),
+    '--release', '--set', f'build.root_limit={16 << 20}', '--runtime', args.runtime.resolve(),
     '--store', base / 'store', '--dir', base / 'host', '--grant', 'Stdout', '--json', '-o', binary,
 ], capture_output=True)
 (base/'whole.build.json').write_bytes(build.stdout);assert build.returncode==0,(build.stdout,build.stderr)

@@ -71,7 +71,7 @@ def run(compiler, runtime, recording_runtime, evaluator):
             archive = recording_runtime if recording else runtime
             return subprocess.run([
                 compiler, *command.split(), app, "--libraries", libraries, "--source-core",
-                "--runtime", archive, "--store", work / "store", "--limit", "207000000000",
+                "--runtime", archive, "--store", work / "store", '--set', 'build.root_limit=207000000000',
                 "--debug-lines", "on", "--backend", backend, *extra,
                 "-o", app / (command + "-" + backend),
             ], cwd=work, capture_output=True, text=True)

@@ -68,7 +68,7 @@ def build(args):
     inputs.write_text(json.dumps({'core': core, 'packages': packages}))
     command = [str(args.compiler), 'build', '--source-core', '--inputs', str(inputs),
                '--store', str(args.scratch / 'store'), '--entry', 'quic_qns@1/main/main',
-               '--backend', args.backend, '--runtime', str(args.runtime), '--limit', '1073741824',
+               '--backend', args.backend, '--runtime', str(args.runtime), '--set', 'build.root_limit=1073741824',
                *GRANTS, '--cc', str(args.cc), '--json', '-o', str(context / 'endpoint')]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
     if result.returncode:

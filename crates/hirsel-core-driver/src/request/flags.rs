@@ -49,7 +49,7 @@ pub(super) struct CompilerFlags {
     pub(super) sysroot: Option<PathBuf>,
     pub(super) target: String,
     pub(super) cc: Option<PathBuf>,
-    pub(super) recording_build: bool,
+    pub(super) recording_build: Option<bool>,
     pub(super) additional_runtimes: BTreeMap<Flavour, PathBuf>,
     pub(super) record_path: Option<String>,
     pub(super) replay_outputs: Option<String>,
@@ -73,10 +73,13 @@ impl CompilerFlags {
         options: Vec<Opt>,
         source_core: bool,
         test_cache: PathBuf,
+        command: &str,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        use crate::cli::launch_settings as settings;
+        let mut settings = settings::Assignments::default();
         let mut flags = Self {
             source_core,
-            place_timeout: Duration::from_secs(10),
+            place_timeout: Duration::from_millis(settings::PLACE_TIMEOUT_MS),
             target: crate::host::HOST_TARGET.triple().to_owned(),
             test_cache,
             ..Self::default()
@@ -90,14 +93,7 @@ impl CompilerFlags {
                 }
                 Opt::CodeStore(value) => flags.code_store = Some(PathBuf::from(value)),
                 Opt::ReleaseManifest(value) => flags.release_manifest = Some(PathBuf::from(value)),
-                Opt::NPlace(value) => flags.n_place = Some(value.parse::<u64>()?),
-                Opt::PlaceTimeout(value) => {
-                    flags.place_timeout = Duration::from_secs(value.parse::<u64>()?);
-                    if flags.place_timeout.is_zero() {
-                        return Err("--place-timeout must be positive".into());
-                    }
-                }
-                Opt::Recording => flags.recording_build = true,
+                Opt::Setting(value) => settings.insert(&value)?,
                 Opt::EmbedRuntime(value) => {
                     flags
                         .additional_runtimes
@@ -226,7 +222,6 @@ impl CompilerFlags {
                 }
                 Opt::Emulator(value) => flags.emulator = Some(PathBuf::from(value)),
                 Opt::Sysroot(value) => flags.sysroot = Some(PathBuf::from(value)),
-                Opt::Limit(value) => flags.root_limit = Some(value.parse()?),
                 Opt::Output(value) => flags.output_path = Some(PathBuf::from(value)),
                 Opt::Entry(value) => {
                     flags.entry = Some(DefPath::from_full(&value).ok_or("invalid entry path")?)
@@ -290,6 +285,48 @@ impl CompilerFlags {
                 }
             }
         }
+        flags.root_limit = settings.number(if command == "test" {
+            settings::TEST_ROOT
+        } else {
+            settings::BUILD_ROOT
+        })?;
+        if matches!(command, "build" | "run") {
+            flags.n_place = settings.number(settings::PLACE_BYTES)?;
+            if command == "build"
+                && let Some(ms) = settings.number(settings::PLACE_TIMEOUT)?
+            {
+                flags.place_timeout = settings::duration(settings::PLACE_TIMEOUT, ms)?;
+            }
+            flags.recording_build = settings.recording()?;
+        }
+        settings.finish()?;
         Ok(flags)
     }
+}
+
+pub(super) fn tape_path(path: String) -> Result<String, Box<dyn std::error::Error>> {
+    if std::path::Path::new(&path).is_absolute() {
+        return Ok(path);
+    }
+    std::env::current_dir()?
+        .join(path)
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "tape path is not UTF-8".into())
+}
+
+pub(super) fn replay_plan(
+    tape: Option<String>,
+    diagnose: bool,
+    grants: &crate::package_dir::Grants,
+    args: &[String],
+) -> Result<crate::ReplayPlan, Box<dyn std::error::Error>> {
+    if !grants.is_empty() {
+        return Err("replay takes no host grants".into());
+    }
+    let path = tape_path(tape.ok_or("replay requires --tape TAPE")?)?;
+    if !args.is_empty() {
+        return Err("replay takes its arguments from the tape".into());
+    }
+    Ok(crate::ReplayPlan { path, diagnose })
 }

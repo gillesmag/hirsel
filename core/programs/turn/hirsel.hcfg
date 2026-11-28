@@ -26,7 +26,7 @@ pkg_v1.Package(
             ("stream_laws.hirsel", "laws"),
             ("relay_sweep_laws.hirsel", "laws"),
         ],
-        limit: 67108864,
+        root_limit: Some(67108864),
         grants: [Env(["HIRSEL_TEST_SIM_SEED"]), Tasks],
         runs: [],
     )),

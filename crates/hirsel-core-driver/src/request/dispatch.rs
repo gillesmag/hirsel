@@ -101,6 +101,17 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
         crate::cli::Action::Invoke(invocation) => invocation,
     };
     match invocation {
+        Invocation::SettingsDescribe(request) => {
+            match request.positional.as_deref() {
+                None => {
+                    print!("{}", include_str!("../../../../docs/operator-settings.md"));
+                    print!("\n{}", crate::cli::launch_settings::reference());
+                }
+                Some("launch") => print!("{}", crate::cli::launch_settings::reference()),
+                Some(other) => return Err(format!("unknown settings owner: {other}").into()),
+            }
+            conclude(Outcome::Exit(0))
+        }
         Invocation::OpGet(request) => conclude(Outcome::Exit(operator_cli::finite::get(request))),
         Invocation::Help(request) => conclude(Outcome::Exit(operator_cli::finite::help(request))),
         Invocation::Attach(request) => {
@@ -446,7 +457,6 @@ fn run_compiler(mut invocation: Request<Opt>) -> Result<Outcome, Box<dyn std::er
                     o,
                     Opt::Recipe(_)
                         | Opt::Output(_)
-                        | Opt::Recording
                         | Opt::ReleaseManifest(_)
                         | Opt::LogicalChargeReport(_)
                 )

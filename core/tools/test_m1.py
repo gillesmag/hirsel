@@ -67,7 +67,7 @@ print(json.dumps({'accepted':True, 'native':{'executable':str(output)}, 'diagnos
             directory = self.root / 'core/programs' / package
             directory.mkdir(parents=True)
             (directory / 'hirsel.hcfg').write_text('pkg_v1.Package(name: "local/sample", version: "1.0.0", charge: ChargeV1, sources: [], '
-                'dependencies: [], tests: Some(Tests(sources: [], limit: 1024, grants: [], runs: [])))\n')
+                'dependencies: [], tests: Some(Tests(sources: [], root_limit: Some(1024), grants: [], runs: [])))\n')
         self.compiler.write_text('''#!/usr/bin/env python3
 import json, pathlib, sys
 args = sys.argv[1:]

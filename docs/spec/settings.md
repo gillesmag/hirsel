@@ -1,6 +1,6 @@
 # Operator settings
 
-## Settings contract (built for `place.keyed` and `place.call_window`; other owners specified, not built)
+## Settings contract
 
 ### SET-1: Declaration and scope
 
@@ -102,9 +102,10 @@ gives the owner, scope, binding time, type, unit, applicability, default or
 derivation, legal values, refusal and effect on existing data. A required choice reads
 `required` in the default column.
 
-Not built: `hirsel settings describe`<!-- doc-ref: planned --> reads the
-same row. Its description of an effective configuration identifies the
-source of each value, including Store genesis.
+`hirsel settings describe` prints the declaration reference. `hirsel settings describe launch`
+prints the launch declarations. The [Runner reference](../operator-settings.md)
+and the [launch reference](../launch-settings.md) list the currently implemented fields.
+An effective configuration identifies the source of each value, including Store genesis.
 
 Each spec's settings table supplies its defaults until its owner's cutover.
 At that cutover the owning declarations supply the generated rows, the

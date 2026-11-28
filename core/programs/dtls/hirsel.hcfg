@@ -24,7 +24,7 @@ pkg_v1.Package(
             ("loss_laws.hirsel", "laws"),
             ("vopr_laws.hirsel", "laws"),
         ],
-        limit: 67108864,
+        root_limit: Some(67108864),
         grants: [Tasks, Env(["HIRSEL_TEST_SIM_SEED"])],
         runs: [],
     )),

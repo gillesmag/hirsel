@@ -124,7 +124,7 @@ stating dependency crate lines separately so the denominator is visible. This
 whole-suite comparison does not replace the per-task runtime comparisons.
 
 A task proven to exceed the default root with live data uses the driver's documented
-`--limit <bytes>` build setting. Choose the smallest power-of-two root that admits
+`--set build.root_limit=BYTES` build setting. Choose the smallest power-of-two root that admits
 the unchanged input on both engines and record it beside the task's measurements.
 Graph::BFS, Graph::DFS and Graph::AStar use root: 128 MiB (default 64).
 Maze::Generator, Maze::BFS and Maze::AStar use root: 256 MiB (default 64); their

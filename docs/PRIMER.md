@@ -389,7 +389,7 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
-    tests: Some(Tests(sources: [("tests.hirsel", "tests")], limit: 67108864, grants: [], runs: [])),
+    tests: Some(Tests(sources: [("tests.hirsel", "tests")], root_limit: Some(67108864), grants: [], runs: [])),
 )
 ```
 
@@ -410,8 +410,8 @@ hirsel test                        # run every @test, each in its own process
 hirsel run -- a b                  # build and run (pass --grant KIND when main takes grants)
 hirsel run . --record run.tape     # record a run into an owner-only tape
 hirsel tape replay . --tape run.tape    # replay a recording with no host grants
-hirsel build --release --limit 1048576 -o program  # build a native executable
-hirsel prof run --release --limit 1048576 .        # sample CPU into profile.hprof
+hirsel build --release --set build.root_limit=1048576 -o program  # build a native executable
+hirsel prof run --release --set build.root_limit=1048576 .        # sample CPU into profile.hprof
 hirsel prof top profile.hprof      # hottest functions and source lines; profile before tuning
 hirsel prof replay . --tape run.tape --mem=sampled --out replay.hprof  # sample replay memory
 hirsel inspect --core --interface  # public core declarations
@@ -456,7 +456,7 @@ In `hirsel.hcfg`, set these keys in the existing `[tests]` table. Each test star
 empty temporary directory, so `dirs = ["."]` grants that scratch directory:
 
 ```hcfg
-tests: Some(Tests(sources: [], limit: 67108864, grants: [Stdout, Dir(".")], runs: [])),
+tests: Some(Tests(sources: [], root_limit: Some(67108864), grants: [Stdout, Dir(".")], runs: [])),
 ```
 
 ```sh
@@ -526,7 +526,7 @@ covers `0-65535` and Connect covers `1-65535`:
 ```hcfg
 tests: Some(Tests(
     sources: [],
-    limit: 67108864,
+    root_limit: Some(67108864),
     grants: [
         Clock,
         Tasks,

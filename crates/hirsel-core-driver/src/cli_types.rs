@@ -46,6 +46,7 @@ pub enum NoOption {}
 
 #[derive(Debug)]
 pub enum Invocation {
+    SettingsDescribe(Request<NoOption>),
     OpGet(Request<OpGetOption>),
     Help(Request<HelpOption>),
     ConfigExport(Request<ConfigExportOption>),

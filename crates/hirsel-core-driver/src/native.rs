@@ -74,7 +74,6 @@ impl std::str::FromStr for Backend {
     }
 }
 pub(crate) const DEFAULT_INSTANCE_LIMIT: usize = 65_536;
-pub(crate) const DEFAULT_ROOT_LIMIT: u64 = 64 * 1024 * 1024;
 
 pub use stop::NativeStop;
 /// The libLLVM an LLVM object's key takes (`tool_inputs::llvm_library`):
@@ -1886,6 +1885,7 @@ pub(crate) mod tests {
             output_kind: OutputKind::Executable,
             module_exports: vec![],
             root_limit: 1_048_576,
+            place_allowance: None,
             // Glue operations are instances of their own: a program's walk counts each.
             instance_limit: 256,
             directories: vec![],

@@ -49,7 +49,7 @@ def main():
         command = [str(args.compiler.resolve()), 'build', str(libraries / 'programs/wire'),
                    '--libraries', str(libraries), '--source-core', '--store', str(output / 'store'),
                    '--entry', 'hirsel.ai/wire@1/' + entry, '--backend', args.backend,
-                   '--runtime', str(args.runtime.resolve()), '--limit', str(limit),
+                   '--runtime', str(args.runtime.resolve()), '--set', f'build.root_limit={limit}',
                    '--grant', 'Clock', '--grant', net, '--json', '-o', str(output / stem)]
         if name in ('main', 'idle_probe', 'session', 'session-idle', 'admission'):
             command.extend(['--grant', 'Stdout'])

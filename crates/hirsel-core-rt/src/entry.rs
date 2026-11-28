@@ -209,8 +209,8 @@ pub struct OsConfig {
     pub cred_grants_len: usize,
     /// The entry revision, or null for an embedder without one.
     pub revision: *const [u8; 32],
-    /// Nonzero when the linked program reaches the `runner` package, the one
-    /// place reading the place-only launch words (launch.md, private prefix).
+    /// Zero for an ordinary program. One selects the default Place allowance.
+    /// Other values carry the resolved allowance plus one.
     pub place: u64,
 }
 impl OsConfig {

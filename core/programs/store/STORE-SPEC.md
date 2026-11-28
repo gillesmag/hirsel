@@ -5354,7 +5354,7 @@ The Directory backup tool takes directory descriptors from the driver. A restore
   `hirsel store: refused: Full(Resident(requested: R, available: A))`. `Journal`,
   `Allocation`, `Cache`, `Slots`, `Pins` and `Register` print the same field names.
   The tool returns `Exit(1)` for these refusals, including `Allocation`, so the run
-  omits the generic `--limit` advice. 2: usage. 75: the store is held.
+  omits the generic `build.root_limit` advice. 2: usage. 75: the store is held.
 - **Memory.** Offline capture uses Check's parts plus a 65,536-byte copy chunk in the tool's 1 GiB root. The writer fallback uses `store.sized(Directory, 2 GiB)` in that root and can refuse `Full`. The restore emitter streams Cold data (§15.3).
 
 ### 15.5 Law L89 `backup_restore`

@@ -52,7 +52,7 @@ def observed(args, inputs, entry, label, backend, expected, directory=None):
                '--json', '-o', str(stem)]
     if backend == 'llvm':
         # Keep the former 64 MiB default across the peak-memory fixtures.
-        command.extend(['--release', '--limit', str(64 << 20)])
+        command.extend(['--release', '--set', f'build.root_limit={64 << 20}'])
     if label.startswith('layout-'):
         command += ['--grant', 'Stdout']
     if directory:

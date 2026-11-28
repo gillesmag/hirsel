@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the operator reference from the Runner's typed declarations."""
+"""Generate the references from the Runner and launch settings declarations."""
 import argparse
 import json
 import os
@@ -46,13 +46,19 @@ def main():
     parser.add_argument("--runtime", type=Path, default=os.environ.get("HIRSEL_CORE_RT_ARCHIVE"))
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    path = ROOT / "docs/operator-settings.md"
-    current = generate(args.compiler.resolve(), args.runtime.resolve() if args.runtime else None)
-    if args.check:
-        if not path.is_file() or path.read_bytes() != current:
-            raise SystemExit(f"{path} is stale. Regenerate it with core/tools/settings_reference.py.")
-    else:
-        path.write_bytes(current)
+    compiler = args.compiler.resolve()
+    runtime = args.runtime.resolve() if args.runtime else None
+    documents = (
+        (ROOT / "docs/operator-settings.md", generate(compiler, runtime)),
+        (ROOT / "docs/launch-settings.md",
+         subprocess.check_output([compiler, "settings", "describe", "launch"])),
+    )
+    for path, current in documents:
+        if args.check:
+            if not path.is_file() or path.read_bytes() != current:
+                raise SystemExit(f"{path} is stale. Regenerate it with core/tools/settings_reference.py.")
+        else:
+            path.write_bytes(current)
 
 
 if __name__ == "__main__":

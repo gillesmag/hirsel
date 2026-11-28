@@ -140,6 +140,7 @@ pub(crate) struct Package {
     pub(crate) tests: Option<cfg::Tests>,
     /// `[program]`'s run configuration, when it declares any of its keys.
     pub(crate) program: Option<cfg::Program>,
+    pub(crate) launch: ManifestLaunch,
     pub(crate) foreign: BTreeMap<Vec<String>, Foreign>,
 }
 
@@ -155,6 +156,34 @@ pub(crate) struct Manifest {
     pub(crate) selections: Option<Selections>,
     pub(crate) package: Option<Package>,
     pub(crate) workspace: Option<Workspace>,
+}
+
+/// Settings declared by the selected package, outside its content identity.
+#[derive(Clone, Default)]
+pub(crate) struct ManifestLaunch {
+    pub(crate) root_limit: Option<u64>,
+    pub(crate) n_place: Option<u64>,
+    pub(crate) recording: Option<bool>,
+}
+
+impl ManifestLaunch {
+    fn read(build: Option<cfg::Build>, place: Option<cfg::Place>) -> Result<Self, String> {
+        use crate::cli::launch_settings::{BUILD_ROOT, PLACE_BYTES};
+        let root_limit = build
+            .as_ref()
+            .and_then(|b| b.root_limit)
+            .map(|value| BUILD_ROOT.check(value))
+            .transpose()?;
+        let n_place = place
+            .and_then(|p| p.n_place)
+            .map(|value| PLACE_BYTES.check(value))
+            .transpose()?;
+        Ok(Self {
+            root_limit,
+            n_place,
+            recording: build.and_then(|b| b.recording),
+        })
+    }
 }
 
 impl Manifest {
@@ -254,6 +283,7 @@ impl Manifest {
         };
         let inherit_charge = package.charge == cfg::Charge::WorkspaceCharge;
         let dependencies = dependencies(package.dependencies, "dependencies", true)?;
+        let launch = ManifestLaunch::read(package.build, package.place)?;
         let program = package.program;
         let module = program
             .as_ref()
@@ -407,7 +437,8 @@ impl Manifest {
             dependencies,
             entry,
             tests,
-            program: program.filter(|p| p.limit.is_some() || p.grants.is_some()),
+            program: program.filter(|p| p.grants.is_some()),
+            launch,
             exports,
             foreign,
         })

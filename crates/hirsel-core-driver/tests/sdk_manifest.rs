@@ -296,7 +296,7 @@ fn swift_sdk_writes_one_projection_and_refuses_target_dependent_entries() {
             .arg(&libraries)
             .arg("--store")
             .arg(&store)
-            .args(["--limit", "1073741824", "-o"])
+            .args(["--set", "build.root_limit=1073741824", "-o"])
             .arg(output);
         command
     };

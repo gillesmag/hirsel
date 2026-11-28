@@ -15,7 +15,7 @@ pkg_v1.Package(
     ],
     tests: Some(Tests(
         sources: [("jwtbind_laws.hirsel", "jwtbind")],
-        limit: 67108864,
+        root_limit: Some(67108864),
         grants: [
             Clock,
             Random,
@@ -25,8 +25,8 @@ pkg_v1.Package(
             Dir("."),
         ],
         runs: [
-            ("jwtbind@1/jwtbind/jwt_default_place", TestRun(limit: Some(1342177280))),
-            ("jwtbind@1/jwtbind/jwt_hmac_bind", TestRun(limit: Some(1342177280))),
+            ("jwtbind@1/jwtbind/jwt_default_place", TestRun(root_limit: Some(1342177280))),
+            ("jwtbind@1/jwtbind/jwt_hmac_bind", TestRun(root_limit: Some(1342177280))),
         ],
     )),
 )

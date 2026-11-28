@@ -155,13 +155,13 @@ differing paths for a file or directory, and writing no formatted bytes for stdi
 reaches; `hirsel run DIR [-- arguments...]` builds it and runs it. Development builds
 default to Cranelift and `--release` to LLVM; `--backend cranelift|llvm` selects the
 engine explicitly. Release builds require a logical root limit in bytes from
-`--limit` or `[program].limit` in `hirsel.hcfg`. Native builds always emit debug rows
+`--set build.root_limit=BYTES` or the manifest's `build.root_limit`. Native builds always emit debug rows
 and write detached DWARF alongside the executable; `--debug-lines on` additionally
 embeds DWARF in the executable (see [CLI specification](spec/cli.md)). Failure
 positions are reported either way.
 
 ```sh
-hirsel build app --release --limit 1048576 -o hello
+hirsel build app --release --set build.root_limit=1048576 -o hello
 # When main takes Dir and Stdout parameters (see Primer §11):
 hirsel run app --dir . --grant Stdout -- input.txt normal
 ```
@@ -177,9 +177,10 @@ does not start (status 103) and names every ungranted parameter at once, one
 interface is refused before native code is emitted, one `not granted: Foreign[D]` line per
 interface. Everything after `--` is passed to the program as `Args`.
 
-A package whose `hirsel.hcfg` declares `limit`, `dirs` or `grants` in `[program]`
-([packages](spec/packages.md)) builds and runs under them, and `--limit`, `--dir` and
-`--grant` are refused; `Foreign` and `Exec` approvals still come from the command line.
+A package whose `hirsel.hcfg` declares program grants uses those grants for build
+and run. The CLI refuses competing `--dir` and `--grant` arguments. `Foreign` and
+`Exec` approvals can still come from the command line. The
+[package rules](spec/packages.md) describe manifest and CLI settings.
 A dependency's `[program]` is never applied. `hirsel build` warns once for each `main`
 parameter the build leaves ungranted, in parameter order:
 ``hirsel: warning: grant `NAME` is not in the build's configuration; the executable will not start``.
@@ -211,12 +212,12 @@ hirsel run app --record session.tape --dir inputs --grant Stdout -- input.json
 hirsel tape replay app --tape session.tape
 HIRSEL_TAPE_KEY_FILE=/private/tape.key hirsel tape export session.tape --out session.sealed
 hirsel tape replay app --tape session.tape --diagnose
-hirsel build app --recording -o app-rec
+hirsel build app --set build.recording=true -o app-rec
 hirsel test app --replay
 ```
 
 Recording is an optional switch, off by default, independent of `--release`
-and `--backend`. A build without it has no recording machinery; `--recording`,
+and `--backend`. A build without it has no recording machinery; `build.recording`,
 `--record`, `replay` and `test --replay` use a recording build of the same program.
 Recording and replay, what a recording holds and the replay verdicts are in
 [Recording and replay](recording.md). A recording is for diagnosis and testing.
@@ -250,8 +251,8 @@ hirsel test app
 `hirsel test` discovers each `@test` function ([test functions](spec/programs.md#prog-4-tests))
 in the package and runs each execution in its own process. A package whose
 `hirsel.hcfg` declares `[tests]` (including the scaffold from `hirsel new`) runs under that
-configuration, and `--limit`, `--dir` and `--grant` are refused — set `limit`, `dirs` and
-`grants` in `[tests]` instead. Without `[tests]`, `--limit BYTES` is mandatory and `--dir`
+configuration and refuses an explicit test setting, `--dir` or `--grant` on the CLI.
+Without the manifest section, `--set tests.root_limit=BYTES` is required and `--dir`
 and `--grant` configure capabilities as for `run`. Each test receives only the grants its
 parameters take.
 
@@ -285,11 +286,11 @@ profiling (`inspect`, `prof`, `primer`; [Profiling](spec/profiling.md)), residen
 `call`), and platform hosting (`host`, `launcher`, `register`, `deploy`, `decide`,
 `manifest show`; [Launch](spec/launch.md), [CLI](spec/cli.md)).
 
-Use `hirsel host --state DIR --admission FILE --max-places N --lifecycle managed|leader`
-on Linux. `--max-places` is a required positive count of live groups with no
+Use `hirsel host --state DIR --admission FILE --set host.max_places=N --set host.lifecycle=MODE`
+on Linux. `host.max_places` is a required positive count of live groups with no
 default. Linux requires an explicit lifecycle: `managed` requires a delegated
 cgroup v2 subtree, and `leader` tracks direct children using pidfds. On macOS the mode
-defaults to `leader` and startup refuses `managed`. `--idle-ms` defaults to 30000.
+defaults to `leader` and startup refuses `managed`. `host.idle_ms` defaults to 30000.
 The launcher starts the `platform_main` image embedded in the released executable.
 [Host startup](spec/launch.md#starting-the-host) describes direct launcher use.
 

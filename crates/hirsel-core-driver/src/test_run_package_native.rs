@@ -342,7 +342,7 @@ fn package_l4_symlink_escape() {
 fn package_l5_test_files_do_not_enter_content() {
     let law = PackageLaw::new();
     law.library("jx", "fixture.test/json", "1.0.0", PACKAGE_X_SOURCE,
-        "dependencies: [], tests: Some(Tests(sources: [(\"json_laws.hirsel\", \"json\")], limit: 67108864, grants: [], runs: [])),");
+        "dependencies: [], tests: Some(Tests(sources: [(\"json_laws.hirsel\", \"json\")], root_limit: Some(67108864), grants: [], runs: [])),");
     law.write("jx/json_laws.hirsel",
         "@test\nfn version_law() -> Result[(), ()] { if version() == 1u64 { Ok(()) } else { Error(()) } }\n");
     assert_eq!(PackageLaw::pass(law.run(&["pack", "jx", "--output", "jx.hpkg"])), format!("fixture.test/json@1 1.0.0 {PACKAGE_X}\n"));
@@ -619,8 +619,8 @@ resource type Probe { out: Stdout } drop(p) { let _ = stdout.is_terminal(p.out) 
 pub fn consume(out: Stdout) { effects.run(Probe(out: out)) }
 pub fn use_lib(c: Clock, out: Stdout) -> u64 waits { gen.stamp(1u64, c) + effects.twice(fn(o: Stdout) -> u64 waits { writer(o) }, out) }
 pub fn main() -> Result[(), Exit] { Ok(()) }
-"#, &format!(r#"program: Some(Program(module: Some("app"), function: Some("main"), limit: Some(67108864))),
-tests: Some(Tests(limit: 67108864, sources: [("helpers.hirsel", "helpers")], grants: [], runs: [])),
+"#, &format!(r#"build: Some(Build(root_limit: Some(67108864))), program: Some(Program(module: Some("app"), function: Some("main"))),
+tests: Some(Tests(root_limit: Some(67108864), sources: [("helpers.hirsel", "helpers")], grants: [], runs: [])),
 dependencies: [("gen", Published(package: "fixture.test/gen", major: 1, root: "{generic_root}", locator: Archive("../gen.hpkg"), authority: [{clock}])), ("middle", Path(package: "fixture.test/middle", major: 1, path: "../middle", authority: [{wide}])), {}],"#, row(list)));
     };
     app(wide);

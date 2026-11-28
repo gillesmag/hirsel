@@ -13,7 +13,7 @@ pkg_v1.Package(
     ],
     tests: Some(Tests(
         sources: [("laws.hirsel", "laws"), ("vectors.hirsel", "laws")],
-        limit: 16777216,
+        root_limit: Some(16777216),
         grants: [],
         runs: [],
     )),

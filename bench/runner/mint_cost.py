@@ -72,7 +72,7 @@ def build(out):
     subprocess.run([
         *BUILD_CPUS, identity["compiler"], "build", "--release", "--backend", "llvm",
         "--source-core", "--source-std", "--inputs", inputs_path,
-        "--entry", "runner@1/runner/mint_cost_main", "--limit", str(64 << 20),
+        "--entry", "runner@1/runner/mint_cost_main", '--set', f"build.root_limit={64 << 20}",
         "--runtime", identity["runtime"], "--cc",
         ROOT / "tools/buck2/toolchains/llvm-files/bin/hirsel-clang",
         "--grant", "Clock", "--grant", "Tasks", "--grant", "Stdout", "--grant", "Stdin",

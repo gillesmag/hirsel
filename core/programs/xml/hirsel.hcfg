@@ -9,5 +9,5 @@ pkg_v1.Package(
         ("write.hirsel", "xml"),
     ],
     dependencies: [],
-    tests: Some(Tests(sources: [("laws.hirsel", "tests")], limit: 33554432, grants: [], runs: [])),
+    tests: Some(Tests(sources: [("laws.hirsel", "tests")], root_limit: Some(33554432), grants: [], runs: [])),
 )

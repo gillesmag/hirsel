@@ -76,7 +76,7 @@ def build_scenario(args, source, build, store):
         str(args.compiler.resolve()), 'build', '--inputs', str(manifest), '--source-core', '--source-std',
         '--entry', entry, '--backend', 'llvm' if args.engine == 'llvm-release' else args.engine,
         '--runtime', str(args.runtime.resolve()), '--store', str(build / 'objects'),
-        '--limit', str(64 * 1024 * 1024), *entry_grants(manifest, entry, store),
+        '--set', f'build.root_limit={64 * 1024 * 1024}', *entry_grants(manifest, entry, store),
         '-o', str(executable), '--json',
     ]
     if args.engine == 'llvm-release':

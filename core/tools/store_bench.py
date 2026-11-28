@@ -66,7 +66,7 @@ def main():
                       '--source-core', '--source-std', '--entry', 'store@1/bench/main',
                       '--backend', backend, '--runtime', identity['runtime'], '--dir', host,
                       '--grant', 'Stdout', '--grant', 'Clock', '--grant', 'Random', '--grant', 'Tasks',
-                      '--limit', '134217728', '--store', out / 'store',
+                      '--set', 'build.root_limit=134217728', '--store', out / 'store',
                       '--cc', ROOT / 'tools/buck2/toolchains/llvm-files/bin/hirsel-clang',
                       '-o', out / ('hirsel-' + profile), '--json']
             if profile == 'release':

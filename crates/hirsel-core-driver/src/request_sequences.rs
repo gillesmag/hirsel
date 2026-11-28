@@ -2458,9 +2458,9 @@ fn cases() -> Vec<Case> {
         Case { name: "native options answer apart", steps: vec![
             build(MAIN_GRANTS),
             llvm(build(MAIN_GRANTS)),
-            opt(build(MAIN_GRANTS), &["--release", "--limit", "67108864"]),
+            opt(build(MAIN_GRANTS), &["--release", "--set", "build.root_limit=67108864"]),
             opt(build(MAIN_GRANTS), &["--debug-lines", "on"]),
-            opt(build(MAIN_GRANTS), &["--limit", "1048576"]),
+            opt(build(MAIN_GRANTS), &["--set", "build.root_limit=1048576"]),
             opt(build(MAIN_GRANTS), &["--dir", "."]),
             opt(build(MAIN_GRANTS), &["--grant", "Clock"]),
             hit(build(MAIN_GRANTS)),

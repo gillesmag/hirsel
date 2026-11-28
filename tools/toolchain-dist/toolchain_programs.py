@@ -95,7 +95,7 @@ def helpers(product, root, source, work, host_image):
         grants = helper_args(helper['grants'], values)
         image = host_image if helper.get('embedded') else directory / name
         subprocess.run([root / 'hirsel', 'build', staged, '--entry', f"{identity}/{helper['entry']}",
-                        *grants, '--limit', '1073741824', '-o', image],
+                        *grants, '--set', 'build.root_limit=1073741824', '-o', image],
                        stdout=subprocess.DEVNULL, check=True)
 
 

@@ -30,7 +30,7 @@ pub struct ReplayPlan {
 /// Runtime and linker inputs are explicit, independently produced artifacts.
 #[derive(Clone)]
 pub struct NativeOptions {
-    /// Recording runtime (`build --recording`, `run --record`, `replay`, `test --replay`).
+    /// Recording runtime (`build --set build.recording=true`, `run --record`, `replay`, `test --replay`).
     pub recording: bool,
     pub store_teardown: bool,
     /// Coverage build (`docs/coverage.md`) scope, or none.
@@ -48,6 +48,7 @@ pub struct NativeOptions {
     /// Optional explicit list of closed function exports for `OutputKind::Module` (PACK-14/15).
     pub module_exports: Vec<DefPath>,
     pub root_limit: u64,
+    pub(crate) place_allowance: Option<u64>,
     pub instance_limit: usize,
     pub directories: Vec<String>,
     pub grant_mask: u64,
@@ -106,7 +107,8 @@ impl NativeOptions {
             output,
             output_kind: OutputKind::Executable,
             module_exports: vec![],
-            root_limit: DEFAULT_ROOT_LIMIT,
+            root_limit: crate::cli::launch_settings::DEVELOPMENT_ROOT,
+            place_allowance: None,
             instance_limit: DEFAULT_INSTANCE_LIMIT,
             recording: false,
             store_teardown: false,

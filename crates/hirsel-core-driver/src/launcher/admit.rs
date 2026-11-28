@@ -647,12 +647,13 @@ fn publish(
             Ok(recipe) => recipe,
             Err(why) => return Some(Err(why)),
         };
-        args.extend([
-            "--limit".into(),
-            old.launch.root_limit.to_string(),
-            "--n-place".into(),
-            old.launch.n_place.to_string(),
-        ]);
+        if let Err(e) = crate::cli::launch_settings::forward_approved(
+            &source.join(&tree.package),
+            &old.launch,
+            &mut args,
+        ) {
+            return unrun(&e);
+        }
     }
     for grant in &tree.grants {
         args.extend(["--grant".into(), grant.clone()]);

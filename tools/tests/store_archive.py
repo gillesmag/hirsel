@@ -177,7 +177,7 @@ if __name__ == "__main__":
                 subprocess.run([compiler, "build", package, "--backend", "llvm", "--entry", f"hirsel.ai/recovery_drill@1/main/{entry}",
                                 "--grant", "Net=Listen 127.0.0.1/32 0-65535", "--dir", "/proc/self/cwd",
                                 "--grant", "Clock", "--grant", "Random", "--grant", "Tasks",
-                                "--grant", "Process", "--grant", "Stderr", "--limit", "2147483648",
+                                "--grant", "Process", "--grant", "Stderr", '--set', 'build.root_limit=2147483648',
                                 "-o", artifact], cwd=root, check=True)
         check_index_repair(compiler, indexed, root)
         check_archive_gap(compiler, release, root, FIXTURE.parent / "store-archive-gap-format18.json")

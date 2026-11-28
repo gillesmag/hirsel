@@ -71,8 +71,8 @@ def publish(compiler, scratch):
     for name in ("hirsel.hcfg", "main.hirsel"):
         shutil.copyfile(HERE / name, source / name)
     recipe = checked([
-        compiler, "build", source, "--emit", "recipe", "--backend", "llvm", "--limit", str(ROOT_LIMIT),
-        "--n-place", str(1 << 20), "--code-store", scratch / "code", "--store", scratch / "compile",
+        compiler, "build", source, "--emit", "recipe", "--backend", "llvm", '--set', f"build.root_limit={ROOT_LIMIT}",
+        '--set', f"place.n_place={1 << 20}", "--code-store", scratch / "code", "--store", scratch / "compile",
         "--dir", "live", "--grant", "Clock", "--grant", "Random", "--grant", "Tasks",
         "--grant", "Process", "--grant", "Stderr", "--grant", "Net=Listen 127.0.0.1/32 0-65535",
     ], timeout=120)
@@ -147,8 +147,8 @@ def stop_places(launcher):
 
 @contextmanager
 def host(compiler, state, log_path, *, measured=False, places=PLACES, idle_ms=HOST_IDLE_MS):
-    command = [compiler, "host", "--state", state, "--max-places", str(places),
-               "--idle-ms", str(idle_ms), "--lifecycle", "leader",
+    command = [compiler, "host", "--state", state, '--set', f"host.max_places={places}",
+               '--set', f"host.idle_ms={idle_ms}", '--set', 'host.lifecycle=leader',
                "--admission", ROOT / "tools/tests/fixtures/host-admission.hcfg"]
     names = ("hirsel",)
     if measured and in_timing_slice():

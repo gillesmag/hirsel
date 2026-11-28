@@ -65,6 +65,7 @@ fn run_compiler_request(
         invocation.options,
         inspect_library.is_some(),
         crate::TestCache::default_root(),
+        command,
     )?;
     output::validate_target_and_flags(command, output_kind, &flags)?;
     let CompilerFlags {
@@ -85,7 +86,7 @@ fn run_compiler_request(
         recipe_root,
         code_store,
         release_manifest,
-        n_place,
+        mut n_place,
         place_timeout,
         test_filter,
         test_exact,
@@ -108,7 +109,7 @@ fn run_compiler_request(
         sysroot,
         mut target,
         cc,
-        recording_build,
+        mut recording_build,
         mut additional_runtimes,
         mut record_path,
         replay_outputs,
@@ -281,35 +282,30 @@ fn run_compiler_request(
             package_mode.require_workspace("the request")?;
         }
     }
-    let mut replay_plan = None;
-    if replay_command {
-        if !grants.is_empty() {
-            return Err("replay takes no host grants".into());
-        }
-        let mut path = replay_tape.ok_or("replay requires --tape TAPE")?;
-        if !Path::new(&path).is_absolute() {
-            path = std::env::current_dir()?
-                .join(&path)
-                .to_str()
-                .ok_or("tape path is not UTF-8")?
-                .to_owned();
-        }
-        if !run_args.is_empty() {
-            return Err("replay takes its arguments from the tape".into());
-        }
-        replay_plan = Some(crate::ReplayPlan { path, diagnose });
+    use crate::cli::launch_settings as settings;
+    if let Some(app) = &workspace_app
+        && matches!(command, "build" | "run")
+    {
+        root_limit = settings::merge(settings::BUILD_ROOT.key, root_limit, app.launch.root_limit)?;
+        n_place = settings::merge(settings::PLACE_BYTES.key, n_place, app.launch.n_place)?;
+        recording_build =
+            settings::merge(settings::RECORDING, recording_build, app.launch.recording)?;
     }
-    if let Some(path) = &mut record_path {
-        if !Path::new(path).is_absolute() {
-            *path = std::env::current_dir()?
-                .join(&*path)
-                .to_str()
-                .ok_or("tape path is not UTF-8")?
-                .to_owned();
-        }
+    if recording_build == Some(true) && (emit_recipe || output_kind == OutputKind::StaticLibrary) {
+        return Err("build.recording is unavailable for recipes and static libraries".into());
     }
-    let needs_recording =
-        recording_build || record_path.is_some() || replay_command || test_replay || test_laws;
+    if let Some(bytes) = n_place {
+        settings::check_place_budget(bytes, root_limit.unwrap_or(settings::DEVELOPMENT_ROOT))?;
+    }
+    let replay_plan = replay_command
+        .then(|| flags::replay_plan(replay_tape, diagnose, &grants, &run_args))
+        .transpose()?;
+    record_path = record_path.map(flags::tape_path).transpose()?;
+    let needs_recording = recording_build.unwrap_or(false)
+        || record_path.is_some()
+        || replay_command
+        || test_replay
+        || test_laws;
     let stored_recipe = if let Some(root) = recipe_root {
         if dir.is_some()
             || manifest.is_some()
@@ -322,6 +318,7 @@ fn run_compiler_request(
             || explicit_target
             || root_limit.is_some()
             || n_place.is_some()
+            || recording_build.is_some()
             || !grants.is_empty()
         {
             return Err("--recipe supplies source, target, limits and grants".into());
@@ -658,7 +655,7 @@ fn run_compiler_request(
         };
         (test_owner, package_root) = (Some(app.package.package.clone()), app.manifest.clone());
         manifest_runs = app.tests.take();
-        app.program_grants(command, &mut grants, &mut root_limit)?;
+        app.program_grants(command, &mut grants)?;
         if let Some(root) = libraries {
             app.trust_library_root(root);
         }
@@ -691,13 +688,13 @@ fn run_compiler_request(
                 configured.foreign.clear();
                 configured.exec.clear();
                 if root_limit.is_some() || !configured.is_empty() {
-                    return Err("this package declares tests in hirsel.hcfg. Set limit, dirs and grants there".into());
+                    return Err("this package declares tests in hirsel.hcfg. Set tests.root_limit, dirs and grants there".into());
                 }
                 runs
             }
             None => {
                 if test_command && root_limit.is_none() {
-                    return Err("test requires an explicit --limit <bytes> for each run".into());
+                    settings::root_limit(root_limit, settings::RootLimit::AdHocTest)?;
                 }
                 // A test runs in a working directory of its own; a directory
                 // the command line names is the invoker's.
@@ -711,7 +708,7 @@ fn run_compiler_request(
                         .to_owned();
                 }
                 crate::package_dir::TestRuns::given(
-                    root_limit.unwrap_or(crate::native::DEFAULT_ROOT_LIMIT),
+                    root_limit.unwrap_or(settings::TEST_DEFAULT_ROOT),
                     grants.clone(),
                 )
             }
@@ -784,8 +781,8 @@ fn run_compiler_request(
     // errors only after check accepts the request.
     let mut prepared = if native_command {
         let prepare = || -> Result<_, Box<dyn std::error::Error>> {
-            if release && (recipe_command || command == "run") && root_limit.is_none() {
-                return Err(crate::code_admission::AdmissionError::MissingRootLimit.into());
+            if release && matches!(command, "build" | "run") && root_limit.is_none() {
+                settings::root_limit(root_limit, settings::RootLimit::Release)?;
             }
             let default_output = temporary_output.as_ref().map_or_else(
                 || output::default_path(output_kind),
@@ -810,7 +807,9 @@ fn run_compiler_request(
             }
             options.backend = backend.unwrap_or(options.backend);
             options.debug_lines = debug_lines.unwrap_or(options.debug_lines);
-            options.root_limit = root_limit.unwrap_or(options.root_limit);
+            options.root_limit =
+                settings::root_limit(root_limit, settings::RootLimit::Development)?;
+            options.place_allowance = n_place;
             grants.apply(&mut options);
             if !test_command {
                 options.bind_exec()?;
@@ -1091,7 +1090,7 @@ fn run_compiler_request(
                 reached,
                 options,
                 local_code.as_ref().unwrap_or(&code_store),
-                n_place.unwrap_or(hirsel_core_ids::launch::DEFAULT_N_PLACE),
+                n_place.unwrap_or(settings::PLACE_DEFAULT_BYTES),
             ) {
                 Ok(publication) => {
                     if command == "build" && !emit_recipe && output_kind == OutputKind::Executable {

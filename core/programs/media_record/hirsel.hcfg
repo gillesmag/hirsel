@@ -18,7 +18,7 @@ pkg_v1.Package(
     ],
     tests: Some(Tests(
         sources: [("laws.hirsel", "laws"), ("drive.hirsel", "laws"), ("frames.hirsel", "laws")],
-        limit: 268435456,
+        root_limit: Some(268435456),
         grants: [],
         runs: [],
     )),

@@ -1,7 +1,7 @@
 pkg_v1.VectorTests(
     tests: Tests(
         sources: [("tests.hirsel", "tests")],
-        limit: 16777216,
+        root_limit: Some(16777216),
         grants: [Foreign("hirsel.ai/video_yuv@1/video_yuv/Yuv"), Dir("fixtures")],
         runs: [],
     ),

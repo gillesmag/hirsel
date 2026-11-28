@@ -175,8 +175,8 @@ impl Fixture {
             .arg(&self.libraries)
             .arg("--store")
             .arg(store)
-            .arg("--limit")
-            .arg(limit.to_string())
+            .arg("--set")
+            .arg(format!("build.root_limit={limit}"))
             .args(&self.args)
             .arg("-o")
             .arg(output);

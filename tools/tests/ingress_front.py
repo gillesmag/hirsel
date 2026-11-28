@@ -36,7 +36,7 @@ def build(compiler, runtime, work):
         command = [str(compiler), 'build', str(ROOT / 'core/programs/wire'), '--libraries', str(ROOT / 'core'),
                    '--source-core', '--store', str(work / 'store'),
                    '--entry', 'hirsel.ai/wire@1/front/' + entry, '--backend', 'cranelift', '--runtime', str(runtime),
-                   '--limit', '268435456', '--cc', str(CC), '-o', str(work / entry)]
+                   '--set', 'build.root_limit=268435456', '--cc', str(CC), '-o', str(work / entry)]
         for grant in grants:
             command += ['--grant', grant]
         subprocess.run(command, cwd=ROOT, check=True)

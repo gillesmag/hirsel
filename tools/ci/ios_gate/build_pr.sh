@@ -69,7 +69,7 @@ store = { major = 1, path = "../store" }
 "counter.hirsel" = "counter"
 TOML
 "$host/.toolchain/hirsel" build "$app" --libraries "$checkout/core" --target aarch64-apple-ios-sim \
-  --staticlib --limit 1073741824 --grant Tasks --grant Clock --grant Random \
+  --staticlib --set build.root_limit=1073741824 --grant Tasks --grant Clock --grant Random \
   --grant Foreign=ios@1/ios/Ios --dir xdg-data:counter -o "$app/libpr_counter.a"
 
 mkdir "$output"

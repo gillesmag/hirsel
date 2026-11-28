@@ -98,7 +98,7 @@ def main():
         cmd = [
             opts.compiler, "build" if opts.g7 else "run", "--source-core", "--source-std",
             "--inputs", manifest, "--entry", "object_live@1/main/main",
-            "--runtime", opts.runtime, "--limit", "1073741824" if opts.g7 else "134217728",
+            "--runtime", opts.runtime, '--set', f"build.root_limit={1073741824 if opts.g7 else 134217728}",
             "--store", opts.scratch.resolve() / "live-store",
             "--grant", "Clock", "--grant", "Random", "--grant", "Stdout", "--grant", "Tasks",
             "--grant", "Secret:root=env:AWS_SECRET_ACCESS_KEY kdf",

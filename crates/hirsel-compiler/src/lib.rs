@@ -279,7 +279,7 @@ impl Service {
             .arg(hirsel_core_ids::module_build::WORKER)
             .arg(&source);
         if request.policy & hirsel_mod::RECORDING != 0 {
-            command.arg("--recording");
+            command.args(["--set", "build.recording=true"]);
         }
         command
             .args(["--target", request.target.triple(), "--backend"])

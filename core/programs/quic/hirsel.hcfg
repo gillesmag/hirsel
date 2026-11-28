@@ -57,7 +57,7 @@ pkg_v1.Package(
             ("datagram_laws.hirsel", "laws"),
             ("steer_laws.hirsel", "laws"),
         ],
-        limit: 67108864,
+        root_limit: Some(67108864),
         grants: [Tasks],
         runs: [],
     )),

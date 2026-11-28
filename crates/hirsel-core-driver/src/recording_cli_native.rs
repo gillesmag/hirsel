@@ -210,7 +210,7 @@ pub fn main(e: Exec) -> Result[(), Exit] waits {
         &[
             "--runtime",
             runtime.to_str().unwrap(),
-            "--recording",
+            "--set", "build.recording=true",
             "--grant",
             "Stdout",
             "-o",

@@ -156,7 +156,7 @@ def charged(args, root, work, engine, module, modes, figure, cc=None, entry=None
     if module in ('runner_rss', 'runner_cover'):
         command += ['--grant', 'Tasks', '--grant', 'Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535']
     if engine == 'llvm':
-        command.extend(['--release', '--limit', '67108864'])
+        command.extend(['--release', '--set', 'build.root_limit=67108864'])
     if cc or args.cc:
         command += ['--cc', str(cc or args.cc.resolve())]
     built = run_case(f'{module}:build', engine, command, capture_output=True, text=True)
@@ -368,7 +368,7 @@ def host_law(args, root, work, engine, name):
         command = [compiler, 'build', '--emit', 'recipe', *package, '--source-core', '--source-std',
                    '--backend', engine,
                    '--code-store', str(publish_store), '--store', str(work / 'publish-cache'),
-                   '--limit', str(root_limit), '--n-place', str(n_place), '--dir', 'live',
+                   '--set', f'build.root_limit={root_limit}', '--set', f'place.n_place={n_place}', '--dir', 'live',
                    '--grant', 'Net=Listen 127.0.0.0/8 0-65535']
         for capability in ('Clock', 'Random', 'Tasks', 'Process', 'Stderr'):
             command += ['--grant', capability]
@@ -401,9 +401,9 @@ def host_law(args, root, work, engine, name):
     @contextmanager
     def running_host(idle_ms=None):
         with tempfile.TemporaryFile(mode='w+') as log:
-            command = [compiler, 'host', '--state', str(state), '--max-places', '1', '--lifecycle', 'leader', '--admission', str(root / 'tools/tests/fixtures/host-admission.hcfg')]
+            command = [compiler, 'host', '--state', str(state), '--set', 'host.max_places=1', '--set', 'host.lifecycle=leader', '--admission', str(root / 'tools/tests/fixtures/host-admission.hcfg')]
             if idle_ms is not None:
-                command += ['--idle-ms', str(idle_ms)]
+                command += ['--set', f'host.idle_ms={idle_ms}']
             host = subprocess.Popen(command, stdout=log, stderr=log)
             try:
                 deadline = time.monotonic() + 120
@@ -657,7 +657,7 @@ def install_child_law(compiler, state, work, old, new):
             end(identity, 0, 1)
 
     with tempfile.TemporaryFile() as log:
-        launcher = subprocess.Popen([compiler, 'launcher', '--control', str(control), '--state', str(state), '--lifecycle', 'leader'],
+        launcher = subprocess.Popen([compiler, 'launcher', '--control', str(control), '--state', str(state), '--set', 'host.lifecycle=leader'],
                                     stdout=log, stderr=log)
         try:
             deadline = time.monotonic() + 10
@@ -1071,7 +1071,7 @@ def native_run(args, engine, inputs_path, store, prefix, cc=None, runtime=None, 
     command = [str(args.compiler.resolve()), 'test', '--inputs', str(inputs_path), '--source-core',
                '--source-std', '--backend', engine, '--runtime', str(runtime.resolve()),
                '--store', str(store), '--json', '--filter', prefix,
-               '--limit', str(64 * 1024 * 1024), '--grant', 'Clock', '--grant', 'Tasks', '--grant', 'Random',
+               '--set', f'tests.root_limit={64 * 1024 * 1024}', '--grant', 'Clock', '--grant', 'Tasks', '--grant', 'Random',
                '--grant', 'Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535',
                '--dir', str(dir_for(store))]
     if output is not None:

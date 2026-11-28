@@ -91,7 +91,7 @@ def main():
                         seen = set()
                         for choice, expected in [(None, False), ('off', False), ('on', True)]:
                             # The scaffold is an empty main, with no heap workload.
-                            flags = ['--release', '--limit', str(1 << 20)] if release else []
+                            flags = ['--release', '--set', f'build.root_limit={1 << 20}'] if release else []
                             if choice is not None:
                                 flags += ['--debug-lines', choice]
                             result = self.progress.run([str(compiler), 'build', str(app), '--runtime', str(runtime),
@@ -240,7 +240,7 @@ def main():
                     '    Ok(())\n'
                     '}\n')
                 (work / 'data' / 'input.txt').write_text('granted\n')
-                limit = ['--limit', '67108864']
+                limit = ['--set', 'build.root_limit=67108864']
                 invoke('fmt', '--check', str(app))
                 self.assertTrue(json.loads(invoke('check', str(app), '--json').stdout)['accepted'])
                 for engine in ['cranelift', 'llvm']:
@@ -251,7 +251,7 @@ def main():
                         invoke('run', str(app), *flags, '--dir', str(work / 'data'))
                         # The granted directory is the one the program reads.
                         invoke('run', str(app), *flags, '--dir', str(work / 'empty'), expected=3)
-                        invoke('test', str(app), *flags)
+                        invoke('test', str(app), '--backend', engine, *profile, '--set', 'tests.root_limit=67108864')
                 # An LLVM build in a fresh store loads the prefix's engine libLLVM, and
                 # with it none of the deb library's z3, ICU, libxml2, libedit, libffi,
                 # zstd or libbsd: the loader's own record of what it initialised.

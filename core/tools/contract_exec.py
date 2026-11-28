@@ -135,7 +135,7 @@ def native_build(compiler, runtime, inputs, entry, backend, store, output, *, li
     """Build `entry` of a source manifest natively, reading the manifest's core sources."""
     command = [str(compiler), 'build', '--source-core', '--inputs', str(inputs), '--entry', entry,
                '--backend', backend, '--runtime', str(runtime), '--store', str(store),
-               '--json', '--limit', str(limit), '-o', str(output)]
+               '--json', '--set', f'build.root_limit={limit}', '-o', str(output)]
     if release:
         command.append('--release')
     for grant in grants:

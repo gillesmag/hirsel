@@ -112,19 +112,18 @@ pub(super) fn group(path: &Path) -> Result<(Registration, Vec<String>), Failure>
             .map_err(|_| "path must be UTF-8")?)
     };
     let make = || -> Result<_, Error> {
-        let record = g
-            .recording
-            .map(|r| -> Result<_, Error> {
-                Ok(Record {
-                    dir: absolute(r.dir)?,
-                    retention_s: r
-                        .retention_days
-                        .checked_mul(86400)
-                        .filter(|s| *s > 0)
-                        .ok_or("invalid recording retention")?,
-                })
-            })
-            .transpose()?;
+        let record = match (g.tape, g.recording_policy) {
+            (None, None) => None,
+            (Some(tape), Some(policy)) => Some(Record {
+                dir: absolute(tape.dir)?,
+                retention_s: crate::cli::launch_settings::RETENTION.check(policy.retention_days)?
+                    * 86_400,
+            }),
+            _ => return Err(
+                "a tape destination and host.recording.retention_days must be supplied together"
+                    .into(),
+            ),
+        };
         let front = g.front.map(|f| match f {
             h::Front::Http(names) => Front {
                 names,

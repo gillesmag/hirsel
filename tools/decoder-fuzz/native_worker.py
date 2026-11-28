@@ -351,7 +351,7 @@ def stage(name, work):
         staged.write_text(source)
         inputs = work / "inputs.json"
         inputs.write_text(json.dumps(source_manifest(ROOT, "std", ["tests", owner], staged)))
-        return ["--inputs", str(inputs), "--source-core", "--source-std", "--limit", str(64 << 20),
+        return ["--inputs", str(inputs), "--source-core", "--source-std", '--set', f"build.root_limit={64 << 20}",
                 "--grant", "Env=" + ",".join(VARIABLES)]
     # A package's tests take their grants from its manifest: the copy's adds the Env grant.
     members = (owner, *rest[0])

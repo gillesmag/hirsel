@@ -535,7 +535,7 @@ unsafe extern "C" fn invoke(
     }
 }
 
-/// Startup entry for a recording build (`hirsel build --recording` / `hirsel run --record`).
+/// Startup entry for a recording build (`hirsel build --set build.recording=true` / `hirsel run --record`).
 /// Reads and removes `HIRSEL_RECORD` before any grant snapshot is taken.
 /// With HIRSEL_RECORD unset, forward to the ordinary runtime entry.
 /// # Safety

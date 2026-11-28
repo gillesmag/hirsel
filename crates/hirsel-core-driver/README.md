@@ -195,7 +195,7 @@ facts read by their emitter.
 
 `--backend cranelift|llvm` selects an engine. Development builds and runs default
 to Cranelift; `--release` defaults to LLVM with optimization. `--cc`, `--target`
-and `--limit` name the C linker driver, target and root logical limit. Without
+and `--set build.root_limit=BYTES` name the C linker driver, target and root logical limit. Without
 `--cc` an installed compiler links its host target through the recipe and link
 editor in its prefix and runs no C driver; another target refuses until `--cc`
 names one. A compiler that is not installed uses the pinned LLVM's
@@ -425,7 +425,7 @@ execution cost, not language-visible event order. This mode currently follows
 the single-worker cooperative scheduler; a future multi-worker scheduler must
 provide a synchronized run observer before using it.
 
-`hirsel test <package-dir> --limit <bytes> --runtime <archive>` discovers
+`hirsel test <package-dir> --set tests.root_limit=BYTES --runtime <archive>` discovers
 `@test` functions in the request's source modules, including private functions.
 Installed dependency tests are not rediscovered. Tests take only unmarked
 capabilities, no `Args` or type parameters, and return `Result[(), E]`; only
@@ -437,9 +437,8 @@ The selectors are mutually exclusive. The driver visits matching paths in
 lexical order. No matching test exits 2.
 
 Each selected test builds through the ordinary reachable closure and runs in
-its own process. When `hirsel.hcfg` declares `[tests]`, its `limit`, `dirs`, and `grants`
-keys configure the run (and CLI `--limit`/`--dir`/`--grant` are refused); otherwise `--limit`
-is mandatory and supplies each run's root limit while `--dir` and `--grant` configure
+its own process. When `hirsel.hcfg` declares `[tests]`, its root setting and grants configure the run. The CLI refuses competing
+assignments. Otherwise `--set tests.root_limit=BYTES` is required and supplies each run's root limit while `--dir` and `--grant` configure
 capabilities exactly as for `run`. The typed API exposes
 `CheckProduct::tests` and `run_test(test, options)`, allowing each invocation its
 own explicit configuration. A run stop ends only that test's process. All later

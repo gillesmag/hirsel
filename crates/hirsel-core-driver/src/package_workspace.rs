@@ -785,3 +785,14 @@ pub(crate) fn cycles(edges: &BTreeMap<Id, BTreeMap<Id, Edge>>) -> Result<(), Str
     }
     Ok(())
 }
+
+/// Read the launch choices of the selected package without building it.
+pub(crate) fn launch_settings(
+    directory: &Path,
+) -> Result<crate::package_manifest::ManifestLaunch, Box<dyn std::error::Error>> {
+    let Some(workspace) = Workspace::discover(directory)? else {
+        return Ok(Default::default());
+    };
+    let selected = workspace.selected()?;
+    Ok(workspace.members[selected].package.launch.clone())
+}

@@ -178,7 +178,7 @@ pub fn start_text(problem: StartError) -> String {
             string.push(mut line, "the executable's root limit cannot hold this place: ")
             push_capacity(mut line, cap)
             string.push(mut line,
-                "; rebuild with a larger --limit (runner.operate_bytes(config) is what operate spends)")
+                "; rebuild with a larger build.root_limit (runner.operate_bytes(config) is what operate spends)")
         },
         Listen(_) => string.push(mut line, "could not listen"),
         Open(Store(e)) => {

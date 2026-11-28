@@ -28,13 +28,13 @@ def main():
         executable = work / 'place'
         command = [compiler, 'build', *package, '--source-core', '--source-std',
                    '--runtime', args.runtime.resolve(),
-                   '--store', work / 'compiler', '--limit', '268435456', '--dir', work, '-o', executable]
+                   '--store', work / 'compiler', '--set', 'build.root_limit=268435456', '--dir', work, '-o', executable]
         for capability in ('Clock', 'Random', 'Tasks', 'Stdin', 'Stdout',
                            'Net=Listen 127.0.0.0/8 0-65535'):
             command.extend(['--grant', capability])
         subprocess.run(command, cwd=work, check=True)
         sdk = work / 'sdk'
-        subprocess.run([compiler, 'sdk', 'ts', executable, '--n-place', '1048576', '--output', sdk],
+        subprocess.run([compiler, 'sdk', 'ts', executable, '--set', 'place.n_place=1048576', '--output', sdk],
                        cwd=work, check=True)
         partner = tests / 'client.mjs'
         program = f'import {{recoveryLaws}} from {json.dumps(partner.as_uri())}; await recoveryLaws(...process.argv.slice(1));'

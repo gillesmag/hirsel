@@ -24,7 +24,7 @@ impl PackageLaw {
     }
     fn group_spec(&self, grants: &str, recording: bool) -> PathBuf {
         let recording = if recording {
-            ", recording: Some(Recording(dir: \"recordings\", retention_days: 30))"
+            ", tape: Some(Tape(dir: \"recordings\")), recording_policy: Some(RecordingPolicy(retention_days: 30))"
         } else {
             ""
         };
@@ -75,7 +75,9 @@ pub fn main(f: Foreign[laws.Laws]) -> Result[(), Exit] {
     };
     for engine in ["cranelift", "llvm"] {
         let root = PackageLaw::pass(law.run(&[
-            "build", "--emit", "recipe",
+            "build",
+            "--emit",
+            "recipe",
             "ffi_laws",
             "--backend",
             engine,
@@ -165,7 +167,7 @@ fn exec_test_and_deploy_require_the_exact_profile_approval() {
     let law = PackageLaw::new();
     law.app(
         "app",
-        "dependencies: [], tests: Some(Tests(sources: [], limit: 67108864, grants: [Exec(policy: \"profiles.hcfg\", profiles: [\"git\"])], runs: [])),",
+        "dependencies: [], tests: Some(Tests(sources: [], root_limit: Some(67108864), grants: [Exec(policy: \"profiles.hcfg\", profiles: [\"git\"])], runs: [])),",
     );
     law.write(
         "app/main.hirsel",
@@ -201,7 +203,14 @@ fn exec_test_and_deploy_require_the_exact_profile_approval() {
 
     let source = law.path("code-store");
     let source = source.to_str().unwrap();
-    let root = PackageLaw::pass(law.run(&["build", "--emit", "recipe", "app", "--grant", "Exec=profiles.hcfg git"]));
+    let root = PackageLaw::pass(law.run(&[
+        "build",
+        "--emit",
+        "recipe",
+        "app",
+        "--grant",
+        "Exec=profiles.hcfg git",
+    ]));
     let (_operator_root, _state, pin) = law.operator_state();
     let spec = law.group_spec(
         "Exec(policy: \"./profiles.hcfg\", profiles: [\"git\"])",

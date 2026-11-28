@@ -321,7 +321,7 @@ fn contained_calls_run_in_the_tasks_own_instance() {
             "--store", law.path("build").to_str().unwrap(),
             "--package-store", law.path("packages").to_str().unwrap(), "-o", image.to_str().unwrap(),
             "--grant", "Foreign=hirsel.ai/wasm_laws@1/laws/Box", "--grant", "Tasks", "--grant", "Stdout",
-            "--limit", "268435456",
+            "--set", "tests.root_limit=268435456",
         ].into_iter().chain(execution.link_args(&execution.runtime)).map(str::to_owned).collect::<Vec<_>>();
         let (status, output, error) = process::tape_request(&request, law.dir.path());
         assert_eq!(status, Some(0), "{engine}: build\n{output}\n{error}");
@@ -413,7 +413,7 @@ pub fn main(f: Foreign[laws.Box], tasks: Tasks, argv: Args, out: Stdout) -> Resu
             "--store", law.path("build").to_str().unwrap(),
             "--package-store", law.path("packages").to_str().unwrap(), "-o", image.to_str().unwrap(),
             "--grant", "Foreign=hirsel.ai/wasm_laws@1/laws/Box", "--grant", "Stdout", "--grant", "Tasks",
-            "--limit", "268435456",
+            "--set", "tests.root_limit=268435456",
         ].map(str::to_owned);
         let (status, output, error) = process::tape_request(&request, law.dir.path());
         assert_eq!(status, Some(0), "{engine}: build\n{output}\n{error}");
@@ -472,7 +472,7 @@ fn contained_tests_record_and_replay() {
         .replace("sources: [", r#"sources: [("other.hirsel", "other"), "#)
         .replace("foreign: Some([", r#"foreign: Some([("other", Native(symbols: "hwo_", archives: [])), "#)
         .replace("dependencies: [],", r#"dependencies: [], tests: Some(Tests(
-            sources: [], limit: 268435456, runs: [],
+            sources: [], root_limit: Some(268435456), runs: [],
             grants: [Foreign("hirsel.ai/wasm_laws@1/laws/Box"), Foreign("hirsel.ai/wasm_laws@1/laws/Other"), Tasks, Stdout],
         )),"#);
     law.write("wasm_laws/hirsel.hcfg", manifest);

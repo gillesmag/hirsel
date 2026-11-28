@@ -643,9 +643,11 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                     entry = f'{case.package}@1/{case.test_of or ("tests/" + case.file.stem)}/native_contract'
                 inputs = scratch / 'inputs.json'
                 inputs.write_text(json.dumps(source_rows))
-                command = [str(compiler), 'run' if https or case.argv is not None else 'test', '--inputs', str(inputs), '--backend', engine,
+                operation = 'run' if https or case.argv is not None else 'test'
+                owner = 'build' if operation == 'run' else 'tests'
+                command = [str(compiler), operation, '--inputs', str(inputs), '--backend', engine,
                            '--runtime', str((record_runtime or runtime) if https or replay else runtime),
-                           '--store', str(work / 'store'), '--json', '--limit', str(case.root_limit), '-o', str(scratch / 'programs')]
+                           '--store', str(work / 'store'), '--json', '--set', f'{owner}.root_limit={case.root_limit}', '-o', str(scratch / 'programs')]
                 if replay:
                     command.extend(['--replay', '--expect-verdict', 'Sealed', '--rerun'])
                 environment = None

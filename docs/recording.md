@@ -25,11 +25,11 @@ the recording runtime. These commands make one:
 
 | command | what it does |
 | --- | --- |
-| `hirsel build app --recording -o OUT` | builds a recording executable; it records only when started with `HIRSEL_RECORD` |
+| `hirsel build app --set build.recording=true -o OUT` | builds a recording executable; it records only when started with `HIRSEL_RECORD` |
 | `hirsel run app --record PATH [grants] [-- arguments...]` | builds the recording build and runs it with recording on, into PATH |
 | `hirsel tape replay app --tape PATH` | builds the recording build and replays PATH with it |
-| `hirsel test app --limit N --replay` | runs each selected test in the recording build, recording on, then replays it ([Testing with recordings](#testing-with-recordings)) |
-| `hirsel test app --limit N --laws` | observes law outcomes in selected tests ([law table](laws.md#observation)) |
+| `hirsel test app --set tests.root_limit=N --replay` | runs each selected test in the recording build, recording on, then replays it ([Testing with recordings](#testing-with-recordings)) |
+| `hirsel test app --set tests.root_limit=N --laws` | observes law outcomes in selected tests ([law table](laws.md#observation)) |
 
 **Law observation** is part of the recording runtime. A
 recording executable started with `HIRSEL_LAWS=PATH` writes into PATH the settled outcomes of
@@ -1439,7 +1439,7 @@ prefix through the launch arguments to find and verify the pin.
 ## Testing with recordings
 
 A test written in Hirsel makes ordinary assertions and never starts a replay. `hirsel test
-app --limit N --replay` adds the replay check to each selected test: the runner runs the
+app --set tests.root_limit=N --replay` adds the replay check to each selected test: the runner runs the
 test live in the recording build with recording on and requires its assertions to pass, then
 replays that recording and requires `Sealed`. A test fails on a failed assertion, a verdict
 other than `Sealed`, or a truncated recording. `--expect-verdict VERDICT` makes a selected

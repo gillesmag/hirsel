@@ -359,7 +359,7 @@ def main():
                             '--source-core', '--source-std', '--entry', 'store@1/store/disk_bench_main',
                             '--backend', 'llvm' if profile == 'release' else 'cranelift',
                             '--runtime', runtime, '--dir', host,
-                            '--limit', '1073741824', '--store', out / 'objects',
+                            '--set', 'build.root_limit=1073741824', '--store', out / 'objects',
                             '--cc', cc, '-o', out / binary, '--json']
             for grant in ['Clock', 'Random', 'Tasks', 'Stdout']:
                 command_line += ['--grant', grant]

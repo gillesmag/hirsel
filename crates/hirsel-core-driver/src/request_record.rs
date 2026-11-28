@@ -116,6 +116,7 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         // store is does not change the executable; the store holds the record.
         cas: _,
         root_limit,
+        place_allowance,
         instance_limit,
         directories,
         grant_mask,
@@ -155,6 +156,9 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         toolchain.environment,
     ))?;
     // Appended only when on, so a plain request's key is the key it had.
+    if let Some(bytes) = place_allowance {
+        tuple.extend(encode(&("hirsel.place-allowance.v1", bytes))?);
+    }
     if let Some(scope) = coverage {
         tuple.extend(encode(&(hirsel_core_ir::coverage::KEY_TAG, scope))?);
     }

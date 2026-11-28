@@ -262,26 +262,28 @@ adapter. `Replay` exports are optional. A build whose selected entry registers a
 a package manifest. The recipe's exports contribute to R. Like other `program` fields,
 `exports` is absent from `C`. Declaring an export grants it nothing.
 
-`Program.limit` and `Program.grants` configure execution. Directory grants appear in
-parameter order. Relative paths resolve where the executable starts. Build, publish, run
-and dev read these fields. Dev fills the first directory slot with its store at launch.
-An explicit limit or grant list gives the program ownership of its run configuration.
-The CLI refuses competing limit, directory and grant flags. Foreign and Exec approvals
-keep their CLI merge rules. A source build, publish or run with `--release`
-requires a root limit. Supply `limit` in `program`, or pass `--limit` when the manifest
-omits both run configuration fields. A missing limit refuses the
-release and names the field. Development builds use the development root limit.
-Assembly from `--recipe` uses the limit recorded in the recipe. `build` accepts a recipe
+The package's `build: Some(Build(root_limit: Some(...)))` supplies
+[`build.root_limit`](../launch-settings.md#build-root-limit). Build, run and dev bind
+the selected package's value. The driver also accepts `--set build.root_limit=BYTES`
+when the manifest omits the setting. Two explicit assignments refuse. A release requires
+an explicit root allowance. Assembly from `--recipe` uses the allowance recorded in the recipe.
+
+`Program.grants` supplies execution authority. Directory grants appear in parameter
+order and relative paths resolve where the executable starts. Dev fills the first
+directory slot with its store. The CLI refuses a competing directory or grant list.
+Foreign and Exec approvals keep their CLI merge rules. `build` accepts a recipe
 that leaves a `main` parameter ungranted and writes one
 ``hirsel: warning: grant `NAME` is not in the build's configuration; the executable will not
 start`` line per such parameter, in parameter order, whichever source configured it.
 
-**Test configuration.** `Tests.limit` sets the default root limit. The `grants` list includes
+**Test configuration.** `Tests.root_limit` supplies
+[`tests.root_limit`](../launch-settings.md#tests-root-limit). The `grants` list includes
 directory grants. The `sources` map lists files that join the package's modules for its own
 test runs. A test-only file may join a library module or form its own module.
 
 The keys in `runs` are full test definition paths in the package's identity. Each `TestRun`
-may override the limit. Omitting `grant_change` inherits all grants. `ReplaceAll` replaces
+may supply [`tests.runs.root_limit`](../launch-settings.md#tests-runs-root-limit).
+Omitting `grant_change` inherits all grants. `ReplaceAll` replaces
 the list, `ReplaceDirs` replaces only the directories and `ReplaceNonDir` retains the
 directories while replacing the other grants. A run naming an unknown test is refused.
 A dependency's test configuration does not enter `C`.
@@ -820,7 +822,6 @@ page provide no independent publisher authentication.
 
 | Setting | Default | Applies to |
 |---|---:|---|
-| Development root limit | 64 MiB | Development builds without an explicit root limit |
 | Content byte limit | 64 MiB | Encoded `C` and frame content size |
 | File and foreign archive row limit | 65,536 | Combined count per package |
 | Archive byte limit | 512 MiB | Stored archive, aggregate expanded archive, URL or Git fetch response, individual Git object result |

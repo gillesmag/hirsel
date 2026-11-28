@@ -189,7 +189,7 @@ fn ios_system_archives_carry_the_target_platform_and_floor() {
                 .args(["--grant", "Foreign=local/embed_place@1/laws/Laws"])
                 .arg("--store")
                 .arg(&fixture.store)
-                .args(["--limit", "1073741824", "-o"])
+                .args(["--set", "build.root_limit=1073741824", "-o"])
                 .arg(&archive),
         );
         check_archive(&archive, &runtime, apple);

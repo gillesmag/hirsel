@@ -69,7 +69,7 @@ def export(compiler, kit, output):
             shutil.copyfile(HERE / "counter.hirsel", app / "counter.hirsel")
             subprocess.run(
                 [compiler, "sdk", "swift", app, "--libraries", libraries,
-                 "--store", work / "compiler-store", "--limit", "1073741824",
+                 "--store", work / "compiler-store", '--set', 'build.root_limit=1073741824',
                  "-o", output / package],
                 check=True,
             )

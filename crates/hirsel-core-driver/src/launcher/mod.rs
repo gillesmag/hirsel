@@ -36,7 +36,7 @@ mod supervision_laws;
 pub(crate) use cgroup::Lifecycle;
 #[cfg(test)]
 use cli::bind_control;
-pub(crate) use cli::{parse_lifecycle, resolve_lifecycle, run};
+pub(crate) use cli::run;
 
 use admitting::Admissions;
 use control_session::{Conn, ControlSession, PeerPolicy};
@@ -217,7 +217,7 @@ impl<I: Images> Launcher<I> {
             Lifecycle::Managed if !crate::host::CGROUPS => {
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
-                    "--lifecycle managed requires a delegated cgroup v2 subtree",
+                    "host.lifecycle=managed requires a delegated cgroup v2 subtree",
                 ));
             }
             Lifecycle::Managed => Some(delegate(state)?),

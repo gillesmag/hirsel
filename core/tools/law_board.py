@@ -252,7 +252,7 @@ def run_package(args, member, env, commit, compiler_scratch, replay_row=None):
         command.extend(["--store", str(compiler_scratch / member)])
     manifest = hcfg.read(package / "hirsel.hcfg", "pkg_v1.Package", args.compiler)
     if hcfg.option(manifest["tests"]) is None:
-        command += ["--limit", "67108864"]
+        command += ['--set', 'tests.root_limit=67108864']
     for grant in FOREIGN_GRANTS.get(member, ()):
         command += ["--grant", grant]
     if args.mode == "seed":

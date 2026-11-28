@@ -37,7 +37,7 @@ pkg_v1.Package(
             ("webm_laws.hirsel", "tests"),
             ("hostile_laws.hirsel", "tests"),
         ],
-        limit: 16777216,
+        root_limit: Some(16777216),
         grants: [],
         runs: [],
     )),

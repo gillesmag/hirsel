@@ -230,7 +230,7 @@ Grant loopback listen/connect in `[tests]` in `hirsel.hcfg`:
 ```hcfg
 tests: Some(Tests(
     sources: [],
-    limit: 67108864,
+    root_limit: Some(67108864),
     grants: [
         Clock,
         Tasks,
@@ -615,8 +615,8 @@ Capture two runs and query them:
 
 ```sh
 # Choose a logical root limit in bytes for your workload. This example uses 64 MiB.
-hirsel prof run . --release --limit 67108864 --grant Stdout --pmu cycles,branch-misses --out run1.hprof
-hirsel prof run . --release --limit 67108864 --grant Stdout --pmu cycles,branch-misses --out run2.hprof
+hirsel prof run . --release --set build.root_limit=67108864 --grant Stdout --pmu cycles,branch-misses --out run1.hprof
+hirsel prof run . --release --set build.root_limit=67108864 --grant Stdout --pmu cycles,branch-misses --out run2.hprof
 hirsel prof top run1.hprof --limit 10                          # hottest functions, per event
 hirsel prof annotate run1.hprof local/app@1/main/work          # periods and remarks by definition (or file:line)
 hirsel prof callers run1.hprof local/app@1/main/work           # who calls one definition

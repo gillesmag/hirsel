@@ -97,7 +97,7 @@ def build(args):
     binary = args.scratch / 'interop-cranelift'
     command = [str(args.compiler), 'build', '--source-core', '--inputs', str(inputs),
                '--store', str(args.scratch / 'store'), '--entry', 'quic_interop@1/main/main',
-               '--backend', 'cranelift', '--runtime', str(args.runtime), '--limit', '268435456',
+               '--backend', 'cranelift', '--runtime', str(args.runtime), '--set', 'build.root_limit=268435456',
                '--grant', 'Clock', '--grant', 'Random', '--grant', 'Stdout',
                '--grant', 'Net=UdpBind 127.0.0.1/32 0-65535;UdpSend 127.0.0.1/32 1-65535',
                '--cc', str(args.cc), '--json', '-o', str(binary)]

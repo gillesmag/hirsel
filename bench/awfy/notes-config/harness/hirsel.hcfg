@@ -57,7 +57,7 @@ pkg_v1.Package(
             ("gateway_paging_laws.hirsel", "gateway_laws"),
             ("preview_test.hirsel", "preview"),
         ],
-        limit: 268435456,
+        root_limit: Some(268435456),
         grants: [
             Clock,
             Random,

@@ -114,6 +114,8 @@ struct Options {
 
 impl Options {
     fn read(invocation: Request<Opt>) -> Result<Self, Error> {
+        use crate::cli::launch_settings as settings;
+        let mut settings = settings::Assignments::default();
         let mut options = Self {
             server: fs::canonicalize(invocation.positional.as_deref().unwrap_or("."))?,
             listen: ([127, 0, 0, 1], 7700).into(),
@@ -124,7 +126,7 @@ impl Options {
             arguments: invocation.arguments,
             store: None,
             fresh: false,
-            n_place: hirsel_core_ids::launch::DEFAULT_N_PLACE,
+            n_place: settings::PLACE_DEFAULT_BYTES,
             json: false,
         };
         for option in invocation.options {
@@ -145,16 +147,9 @@ impl Options {
                     options.fresh = true;
                     continue;
                 }
-                Opt::NPlace(value) => {
-                    options.n_place = value.parse()?;
-                    if options.n_place == 0 {
-                        return Err("--n-place must be positive".into());
-                    }
+                Opt::Setting(value) => {
+                    settings.insert(&value)?;
                     continue;
-                }
-                Opt::Limit(value) => {
-                    options.limit = true;
-                    ("--limit", Some(value))
                 }
                 Opt::Grant(value) => {
                     options.net |= value.starts_with("Net");
@@ -170,6 +165,30 @@ impl Options {
             options.build.push(flag.into());
             options.build.extend(value.map(OsString::from));
         }
+        let manifest = crate::package_workspace::launch_settings(&options.server)?;
+        let place = settings.number(settings::PLACE_BYTES)?;
+        options.n_place = settings::merge(settings::PLACE_BYTES.key, place, manifest.n_place)?
+            .unwrap_or(settings::PLACE_DEFAULT_BYTES);
+        let root = settings.number(settings::BUILD_ROOT)?;
+        settings.finish()?;
+        options.limit = root.is_some();
+        if let Some(bytes) = place {
+            options.build.extend([
+                "--set".into(),
+                format!("{}={bytes}", settings::PLACE_BYTES.key).into(),
+            ]);
+        }
+        if let Some(root) = root {
+            options.build.extend([
+                "--set".into(),
+                format!("{}={root}", settings::BUILD_ROOT.key).into(),
+            ]);
+        }
+        settings::check_place_budget(
+            options.n_place,
+            root.or(manifest.root_limit)
+                .unwrap_or(settings::DEV_PLACE_ROOT),
+        )?;
         if options.fresh && options.store.is_some() {
             return Err(
                 "--fresh starts a dev-owned store; it cannot be combined with --store".into(),
@@ -188,25 +207,32 @@ impl Options {
         Ok(options)
     }
 
-    /// The build's `--dir`, `--limit` and `--grant`. A package whose `[program]`
-    /// declares its run configuration is their only source (packages.md, R3),
-    /// so dev adds none and its first `dirs` path is the store slot dev's
-    /// launch replaces. Otherwise dev grants what the place needs, store first.
+    /// Use the package's grants when it supplies them, or grant the dev
+    /// listener and store. Read the package's root setting at each build.
     fn grants(&self, store: &Path) -> Vec<OsString> {
-        let declared = Workspace::discover(&self.server)
+        let (has_grants, has_root) = Workspace::discover(&self.server)
             .ok()
             .flatten()
             .and_then(|workspace| {
                 let selected = workspace.selected().ok()?;
-                Some(workspace.members.get(selected)?.package.program.is_some())
-            });
-        if declared == Some(true) {
+                let package = &workspace.members.get(selected)?.package;
+                Some((
+                    package.program.is_some(),
+                    package.launch.root_limit.is_some(),
+                ))
+            })
+            .unwrap_or_default();
+        if has_grants {
             return self.build.clone();
         }
         let mut build = vec!["--dir".into(), store.into()];
         build.extend(self.build.iter().cloned());
-        if !self.limit {
-            build.extend(["--limit".into(), "1610612736".into()]);
+        if !self.limit && !has_root {
+            use crate::cli::launch_settings::{BUILD_ROOT, DEV_PLACE_ROOT};
+            build.extend([
+                "--set".into(),
+                format!("{}={DEV_PLACE_ROOT}", BUILD_ROOT.key).into(),
+            ]);
         }
         for grant in ["Clock", "Random", "Tasks", "Process", "Stderr"] {
             build.extend(["--grant".into(), grant.into()]);

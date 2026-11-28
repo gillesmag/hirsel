@@ -63,7 +63,7 @@ def run(compiler, runtime, root, cc=None, target=None, emulator=None, sysroot=No
             command = [str(compiler), 'build', '--source-core', '--inputs', str(inputs),
                        '--entry', 'app@1/main/main', '--backend', backend,
                        '--runtime', str(runtime), '--store', str(work / 'store'),
-                       '--limit', str(limit), '--json', '-o', str(binary)]
+                       '--set', f'build.root_limit={limit}', '--json', '-o', str(binary)]
             if optimize:
                 command.append('--release')
             if name.startswith('host') or name in ('mkdtemp', 'mkdtemp-bounds'):

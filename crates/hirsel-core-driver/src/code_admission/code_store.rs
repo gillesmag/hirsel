@@ -325,7 +325,7 @@ fn release_requires_a_root_limit_and_development_defaults() {
     assert_eq!(status, Some(2), "{stdout}\n{stderr}");
     assert_eq!(
         stderr,
-        "hirsel: release requires a root limit (`program.limit` or `--limit`)\n"
+        "hirsel: build.root_limit is required for release builds\n"
     );
     assert!(stdout.is_empty(), "{stdout}");
 
@@ -342,10 +342,10 @@ fn release_requires_a_root_limit_and_development_defaults() {
     };
     assert_eq!(admitted_limit(&[]), 67_108_864);
     assert_eq!(
-        admitted_limit(&["--release", "--limit", "1048576"]),
+        admitted_limit(&["--release", "--set", "build.root_limit=1048576"]),
         1_048_576
     );
-    fs::write(dir.path().join("hirsel.hcfg"), "pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [], program: Some(Program(limit: Some(2097152))))\n").unwrap();
+    fs::write(dir.path().join("hirsel.hcfg"), "pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [], build: Some(Build(root_limit: Some(2097152))), program: Some(Program()))\n").unwrap();
     assert_eq!(admitted_limit(&["--release"]), 2_097_152);
 }
 

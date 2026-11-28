@@ -88,7 +88,7 @@ if __name__ == "__main__":
                             "--dir", "/proc/self/cwd", "--grant", "Clock", "--grant", "Tasks",
                             "--grant", "Random", "--grant", "Net=Resolve 127.0.0.1;Connect 127.0.0.1/32 1-65535",
                             "--grant", "Secret:secret_key=env:PREVIEW_READER_SECRET kdf",
-                            "--limit", "2147483648", "-o", probe], check=True)
+                            '--set', 'build.root_limit=2147483648', "-o", probe], check=True)
         check_preview(driver, probe, archive, Path(temp),
                       dict(endpoint=f"http://127.0.0.1:{archive.server_port}", region="us-east-1",
                            bucket="drill", prefix="fixture/", parent=parent))

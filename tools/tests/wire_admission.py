@@ -389,7 +389,7 @@ def faulted_owner_releases_slot():
 def hirsel_call(url, *call, stream=None):
     # Describe the admission fixture at the same n_place it serves.
     command = [CLI['compiler'], 'call', CLI['server'], '--url', url,
-               '--n-place', '1048576']
+               '--set', 'place.n_place=1048576']
     if stream is not None:
         command.extend(['--stream', stream])
     return subprocess.Popen(command + ['--', *call], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)

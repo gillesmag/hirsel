@@ -525,18 +525,6 @@ fn recording_id(incarnation: u64, gen: u64) -> Bytes {
     b
 }
 
-// A recorded group's serving start at `gen` is pinned in the transaction that allocates
-// `gen`, so no recording runs before the pin that names its assembly is durable.
-fn pin_start(mut tx: store.Tx, t: Tables, g: GroupRow, gen: u64, assembly: Bytes, now_s: u64) ->
-    Result[(), Refused] {
-    let retention = match g.record {
-        Some(r) => r.retention_s,
-        None => return Ok(()),
-    }
-    st(store.put(mut tx, t.pins, recording_id(g.incarnation, gen), Pin(assembly: clone(assembly),
-        expires: now_s + retention)))
-}
-
 fn child_of(name: String, incarnation: u64, gen: u64) -> launcher.Child {
     launcher.Child(group: group_of(name, incarnation), role: Serving(gen))
 }

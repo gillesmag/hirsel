@@ -107,7 +107,7 @@ def build_hirsel(out, tree):
             ('counted', write_inputs('sender', 'sender.hirsel', {}), counted, allocation_linker(cc, out), GRANTS),
             ('batch', write_inputs('batch', 'batch.hirsel', seam), shipping, cc, GRANTS[:6])):
         subprocess.run([compiler, 'build', '--release', '--backend', 'llvm', '--source-core',
-                        '--inputs', inputs, '--entry', 'quic_cost@1/main/main', '--limit', str(1 << 30),
+                        '--inputs', inputs, '--entry', 'quic_cost@1/main/main', '--set', f'build.root_limit={1 << 30}',
                         '--runtime', runtime, '--cc', linker, *grants, '--store', out / 'store',
                         '-o', out / f'hirsel-{name}'], cwd=ROOT, check=True,
                        env=os.environ | {'HIRSEL_MEMORY_LIMIT': '2G'})

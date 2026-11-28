@@ -59,7 +59,7 @@ def main():
         subprocess.run([
             tools / "hirsel", "build", "core/programs/webtransport/browser", "--libraries", "core",
             "--cc", "/usr/bin/gcc", "--runtime", tools / "runtime.a", "--entry", ENTRY,
-            "--store", work / "build-store", "--limit", "268435456", "--grant", "Random", "--grant", "Clock", "--grant", "Stdout",
+            "--store", work / "build-store", "--set", "build.root_limit=268435456", "--grant", "Random", "--grant", "Clock", "--grant", "Stdout",
             "--grant", "Net=UdpBind 127.0.0.1/32 0-65535;UdpSend 127.0.0.1/32 1-65535",
             "-o", "echo",
         ], cwd=bundle, env=dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}"), check=True)

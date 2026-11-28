@@ -380,7 +380,7 @@ def authority_contract(compiler, runtime, libraries, scratch, run, cc=None):
 
     def policy(grants, ceiling):
         manifest.write_text(template.replace('dependencies: []',
-            f'program: Some(Program(module: Some("api"), function: Some("main"), limit: Some(67108864), '
+            f'build: Some(Build(root_limit: Some(67108864))), program: Some(Program(module: Some("api"), function: Some("main"), '
             f'grants: Some([{grants}]))), dependencies: [("dep", Path(package: "fixture.test/dep", major: 1, '
             f'path: "../dep", authority: [{ceiling}]))]'))
 

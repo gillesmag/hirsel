@@ -79,7 +79,7 @@ fn prog4_runs(backend: Backend) {
             let lines = String::from_utf8(outcome.output.stderr).unwrap();
             assert_eq!(lines.lines().count(), 1, "{name}: {lines}");
             assert!(lines.starts_with(stderr), "{name}: {lines}");
-            assert!(name != "raised_allocation" || lines.ends_with(" (root limit 288 bytes; raise it with --limit or the manifest)\n"), "{lines}");
+            assert!(name != "raised_allocation" || lines.ends_with(" (root limit 288 bytes; raise it in the launch settings)\n"), "{lines}");
         } else {
             assert_eq!(outcome.output.stderr, stderr.as_bytes(), "{name}");
         }
@@ -619,8 +619,8 @@ fn g_second_writer(dir: Dir, clock: Clock) -> Result[(), ()] waits { write_share
         cc.to_str().unwrap(),
         "--store",
         request.store.to_str().unwrap(),
-        "--limit",
-        "1048576",
+        "--set",
+        "tests.root_limit=1048576",
         "--json",
         "--test-timeout",
         "1",
@@ -706,9 +706,9 @@ fn allocation() -> Result[(), Capacity] {
     dependencies: [],
     tests: Some(Tests(
         sources: [],
-        limit: {limit},
+        root_limit: Some({limit}),
         grants: [],
-        runs: [("local/app@1/main/{test}", TestRun(limit: Some({test_limit})))],
+        runs: [("local/app@1/main/{test}", TestRun(root_limit: Some({test_limit})))],
     )),
 )
 "#
@@ -794,7 +794,7 @@ fn allocation() -> Result[(), Capacity] {
     configure(289, "allocation", 4096);
     run([("allocation", "cached"), ("good", "executed")]);
 
-    let (status, stdout, stderr) = request(&args(&["--limit", "4096"]));
+    let (status, stdout, stderr) = request(&args(&["--set", "tests.root_limit=4096"]));
     assert_ne!(status, Some(0), "{stdout}");
     assert!(stderr.contains("this package declares tests in hirsel.hcfg"), "{stderr}");
     configure(288, "missing", 296);
@@ -982,7 +982,7 @@ fn falsified() -> Result[(), ()] {
 
 fn prop_law_package() -> PackageLaw {
     let law = PackageLaw::new();
-    law.app("app", "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], limit: 67108864, grants: [], runs: [])),");
+    law.app("app", "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], root_limit: Some(67108864), grants: [], runs: [])),");
     law.write("app/main.hirsel", PROP_LAW_PACKAGE);
     law
 }
@@ -1073,7 +1073,7 @@ fn step_bound() -> Result[(), ()] {
 #[test]
 fn law_lock_checks_static_columns_and_preserves_unselected_lines() {
     let law = PackageLaw::new();
-    law.app("app", "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [(\"laws.hirsel\", \"main\")], limit: 67108864, grants: [], runs: [])),");
+    law.app("app", "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [(\"laws.hirsel\", \"main\")], root_limit: Some(67108864), grants: [], runs: [])),");
     law.write("app/laws.hirsel", PROP_LAW_PACKAGE);
     PackageLaw::pass(law.run(&["laws", "write", "app"]));
     let initial = std::fs::read_to_string(law.path("app/hirsel.laws")).unwrap();
@@ -1104,7 +1104,7 @@ fn law_lock_checks_static_columns_and_preserves_unselected_lines() {
 #[test]
 fn law_signature_covers_the_resolved_constructor_type_only() {
     let law = PackageLaw::new();
-    law.manifest("app", "local/app", "1.0.0", "sources: [(\"main.hirsel\", \"main\"), (\"shapes.hirsel\", \"shapes\"), (\"decoy.hirsel\", \"decoy\")], dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [(\"laws.hirsel\", \"laws\")], limit: 67108864, grants: [], runs: [])),");
+    law.manifest("app", "local/app", "1.0.0", "sources: [(\"main.hirsel\", \"main\"), (\"shapes.hirsel\", \"shapes\"), (\"decoy.hirsel\", \"decoy\")], dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [(\"laws.hirsel\", \"laws\")], root_limit: Some(67108864), grants: [], runs: [])),");
     law.write("app/main.hirsel", PACKAGE_MAIN);
     law.write("app/shapes.hirsel", "pub type Shape = Round(u64) | Flat\npub fn flat() -> Shape { Flat }\n");
     law.write("app/decoy.hirsel", "pub type Other = Bumpy | Lumpy\n");
@@ -1129,7 +1129,7 @@ fn law_signature_covers_the_resolved_constructor_type_only() {
 #[test]
 fn law_baseline_compares_full_runs_and_keeps_test_results() {
     let law = PackageLaw::new();
-    law.app("app", "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], limit: 67108864, grants: [], runs: [])),");
+    law.app("app", "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], root_limit: Some(67108864), grants: [], runs: [])),");
     law.write("app/main.hirsel", r#"
 fn property(x: u64) -> Result[(), String] {
     let _ = std.prop.sometimes("big", x > 100)
@@ -1176,7 +1176,7 @@ fn range() -> Result[(), ()] {
 #[test]
 fn prop_witness_counts_include_zero_and_spawned_tasks() {
     let law = PackageLaw::new();
-    law.app("app", "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], limit: 67108864, grants: [Tasks], runs: [])),");
+    law.app("app", "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], root_limit: Some(67108864), grants: [Tasks], runs: [])),");
     law.write("app/main.hirsel", r#"
 fn sometimes_big(x: u64) -> Result[(), String] {
     if std.prop.sometimes("big", x > 100) { Error(string.from("outside range")) } else { Ok(()) }
@@ -1273,7 +1273,7 @@ fn build_names_unmatched_grant_and_entry() {
     PackageLaw::pass(law.run(&["lock", "app"]));
     for mode in [
         &["run", "app", "--backend", "cranelift"][..],
-        &["build", "app", "--release", "--limit", "67108864"][..],
+        &["build", "app", "--release", "--set", "build.root_limit=67108864"][..],
     ] {
         for (option, value, grant) in [
             ("--grant", "Stderr", "--grant Stderr"),
@@ -1736,7 +1736,7 @@ fn package_member_tests_keep_capabilities() {
     let law = PackageLaw::new();
     law.write("work/hirsel.hcfg", "pkg_v1.Workspace(members: [\"app\", \"lib\"])\n");
     law.library("work/lib", "local/lib", "1.0.0", "@test\nfn dependency_only() -> Result[(), ()] { Error(()) }\n", "");
-    law.app("work/app", "dependencies: [(\"lib\", Path(package: \"local/lib\", major: 1, path: \"../lib\", authority: []))], tests: Some(Tests(sources: [(\"local.hirsel\", \"local\")], limit: 67108864, grants: [Stdout], runs: [])),");
+    law.app("work/app", "dependencies: [(\"lib\", Path(package: \"local/lib\", major: 1, path: \"../lib\", authority: []))], tests: Some(Tests(sources: [(\"local.hirsel\", \"local\")], root_limit: Some(67108864), grants: [Stdout], runs: [])),");
     law.write("work/app/local.hirsel", "@test\nfn capacity(out: Stdout) -> Result[(), WriteError] waits { stdout.write(out, \"own test\") }\n");
     for _ in 0..2 {
         let stdout = PackageLaw::pass(law.run(&["test", "work/app", "--json"]));
@@ -1804,7 +1804,7 @@ fn version() -> Result[(), ()] { if json.version() > 0u64 { Ok(()) } else { Erro
         locator: Archive("vendor/{archive}.hpkg"),
         authority: [],
     )),
-], tests: Some(Tests(sources: [], limit: 67108864, grants: [], runs: [])),"#));
+], tests: Some(Tests(sources: [], root_limit: Some(67108864), grants: [], runs: [])),"#));
         law.write("app/main.hirsel", app_source);
         law.write(&format!("app/vendor/{archive}.hpkg"),
             std::fs::read(law.path(&format!("vendor/{archive}.hpkg"))).unwrap());
@@ -1886,7 +1886,7 @@ fn same_site() -> Result[(), ()] {
         locator: Archive("{archive}"),
         authority: [],
     )),
-], tests: Some(Tests(sources: [("tests.hirsel", "tests")], limit: 67108864, grants: [], runs: [])),"#));
+], tests: Some(Tests(sources: [("tests.hirsel", "tests")], root_limit: Some(67108864), grants: [], runs: [])),"#));
         law.write("app/tests.hirsel", source);
     };
     let bind = |law: &PackageLaw, fixture: &str, text: &str| {
@@ -2407,7 +2407,7 @@ fn run_writes_main_error_value_then_names_the_outcome() {
 fn simulation_runs_fresh_seeds_and_reproduces_one_failure() {
     let law = PackageLaw::new();
     law.manifest("app", "local/app", "1.0.0",
-        "sources: [(\"main.hirsel\", \"main\")], dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], limit: 1048576, grants: [], runs: [])),",
+        "sources: [(\"main.hirsel\", \"main\")], dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [], runs: [])),",
     );
     law.write(
         "app/main.hirsel",
@@ -2471,7 +2471,7 @@ fn seeded(e: Env) -> Result[(), ()] {
 fn coverage_merges_seeds_and_writes_the_profile() {
     let law = PackageLaw::new();
     law.manifest("app", "local/app", "1.0.0",
-        "sources: [(\"main.hirsel\", \"main\")], dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], limit: 1048576, grants: [], runs: [])),",
+        "sources: [(\"main.hirsel\", \"main\")], dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [], runs: [])),",
     );
     law.write("app/main.hirsel", SEEDED_COVERAGE);
     let out = law.path("profile.json");
@@ -2525,7 +2525,7 @@ fn coverage_merges_seeds_and_writes_the_profile() {
 fn property_simulation_keeps_world_and_data_seeds_separate() {
     let law = PackageLaw::new();
     law.manifest("app", "local/app", "1.0.0",
-        "sources: [(\"main.hirsel\", \"main\")], dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], limit: 1048576, grants: [Tasks], runs: [])),",
+        "sources: [(\"main.hirsel\", \"main\")], dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [Tasks], runs: [])),",
     );
     law.write(
         "app/main.hirsel",
@@ -2578,7 +2578,7 @@ fn prop_seeds(e: Env, tasks: Tasks) -> Result[(), ()] waits {
 fn property_corpus_replays_minimized_case_before_search() {
     let law = PackageLaw::new();
     law.manifest("app", "local/app", "1.0.0",
-        "sources: [(\"main.hirsel\", \"main\")], dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], limit: 1048576, grants: [Tasks], runs: [])),",
+        "sources: [(\"main.hirsel\", \"main\")], dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [Tasks], runs: [])),",
     );
     let source = r#"
 fn classify(message: String) -> u64 {

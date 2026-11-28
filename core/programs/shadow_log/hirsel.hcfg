@@ -7,5 +7,5 @@ pkg_v1.Package(
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Tasks])),
     ],
-    tests: Some(Tests(sources: [("laws.hirsel", "laws"), ("crash.hirsel", "laws"), ("cost.hirsel", "laws")], limit: 134217728, grants: [Tasks, Stdout], runs: [])),
+    tests: Some(Tests(sources: [("laws.hirsel", "laws"), ("crash.hirsel", "laws"), ("cost.hirsel", "laws")], root_limit: Some(134217728), grants: [Tasks, Stdout], runs: [])),
 )

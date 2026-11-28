@@ -38,7 +38,7 @@ class ProductionBoundaries(unittest.TestCase):
     dependencies: [],
     tests: Some(Tests(
         sources: [("tools.hirsel", "helpers.extra"), ("tests.hirsel", "main")],
-        limit: 1024,
+        root_limit: Some(1024),
         grants: [],
         runs: [],
     )),

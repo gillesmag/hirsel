@@ -10,5 +10,5 @@ host_v1.Group(
     package_roots: [],
     args: [],
     front: Some(Http(["orders.example"])),
-    recording: Some(Recording(dir: "/srv/orders/recordings", retention_days: 30)),
+    tape: Some(Tape(dir: "/srv/orders/recordings")), recording_policy: Some(RecordingPolicy(retention_days: 30)),
 )

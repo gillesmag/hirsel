@@ -20,7 +20,7 @@ fn json_test_report_refuses_a_full_output_file() {
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [],
-    tests: Some(Tests(sources: [("test.hirsel", "tests")], limit: 67108864, grants: [], runs: [])),
+    tests: Some(Tests(sources: [("test.hirsel", "tests")], root_limit: Some(67108864), grants: [], runs: [])),
 )
 "#,
     )

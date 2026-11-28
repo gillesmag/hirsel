@@ -49,7 +49,7 @@ def build(args):
         '--entry', 'hirsel.ai/fleet@1/laws/isolated_node', '--dir', '.',
         '--grant', 'Clock', '--grant', 'Random', '--grant', 'Stdout',
         '--grant', 'Net=UdpBind 10.77.0.0/24 7339-7339;UdpSend 10.77.0.0/24 7339-7339',
-        '--limit', '134217728', '--runtime', args.runtime, '--store', args.work / 'probe-store',
+        '--set', 'build.root_limit=134217728', '--runtime', args.runtime, '--store', args.work / 'probe-store',
         '-o', args.work / 'isolated-node', *(['--release'] if args.release else []),
     ], cwd=ROOT, check=True)
 

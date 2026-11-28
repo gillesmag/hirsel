@@ -83,7 +83,7 @@ def build(args):
     binary = args.scratch / 'turn-interop'
     command = [*CPUS, str(args.compiler), 'build', '--source-core', '--inputs', str(inputs),
                '--store', str(args.scratch / 'store'), '--entry', 'turn_interop@1/main/main',
-               '--backend', 'cranelift', '--runtime', str(args.runtime), '--limit', '268435456',
+               '--backend', 'cranelift', '--runtime', str(args.runtime), '--set', 'build.root_limit=268435456',
                '--grant', 'Clock', '--grant', 'Random', '--grant', 'Stdout',
                '--grant', 'Net=UdpBind 127.0.0.1/32 0-65535;UdpSend 127.0.0.1/32 1-65535;'
                           'Connect 127.0.0.1/32 1-65535;Listen 127.0.0.1/32 0-65535',

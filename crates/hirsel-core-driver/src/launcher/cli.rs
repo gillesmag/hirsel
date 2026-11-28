@@ -11,23 +11,15 @@ use super::cgroup::Lifecycle;
 use super::stores::Stores;
 use super::{Launcher, STAGING_BYTES, private_dir};
 
-/// Default idle timeout passed to the platform host when `--idle-ms` is omitted.
-const DEFAULT_IDLE_MS: u64 = 30_000;
+use crate::cli::launch_settings as settings;
 
-pub(crate) fn parse_lifecycle(text: &str) -> Result<Lifecycle, Box<dyn std::error::Error>> {
-    match text {
-        "managed" => Ok(Lifecycle::Managed),
-        "leader" => Ok(Lifecycle::Leader),
-        _ => Err("--lifecycle takes managed or leader".into()),
-    }
-}
-
-pub(crate) fn resolve_lifecycle(
-    lifecycle: Option<Lifecycle>,
-) -> Result<Lifecycle, Box<dyn std::error::Error>> {
-    match lifecycle {
-        Some(mode) => Ok(mode),
-        None if crate::host::CGROUPS => Err("--lifecycle managed|leader is required".into()),
+fn resolve_lifecycle(value: Option<String>) -> Result<Lifecycle, Box<dyn std::error::Error>> {
+    match value.as_deref() {
+        Some("managed") if crate::host::CGROUPS => Ok(Lifecycle::Managed),
+        Some("managed") => Err("host.lifecycle=managed requires Linux cgroups".into()),
+        Some("leader") => Ok(Lifecycle::Leader),
+        Some(_) => Err("host.lifecycle requires managed or leader".into()),
+        None if crate::host::CGROUPS => Err("host.lifecycle is required on Linux".into()),
         None => Ok(Lifecycle::Leader),
     }
 }
@@ -40,7 +32,7 @@ pub(crate) fn run(
     use crate::cli::LauncherOption as Opt;
     let (mut control, mut state, mut admission_file) = (None, None, None);
     let (mut operator, mut platform_host) = (None, None);
-    let (mut max_places, mut idle_ms, mut lifecycle) = (None, None, None);
+    let mut settings = settings::Assignments::default();
     for option in invocation.options {
         match option {
             Opt::Control(value) => control = Some(PathBuf::from(value)),
@@ -48,28 +40,32 @@ pub(crate) fn run(
             Opt::HostState(value) => state = Some(PathBuf::from(value)),
             Opt::OperatorListen(value) => operator = Some(PathBuf::from(value)),
             Opt::PlatformHost(value) => platform_host = Some(PathBuf::from(value)),
-            Opt::MaxPlaces(text) => max_places = Some(positive(&text, "--max-places")?),
-            Opt::IdleMs(text) => idle_ms = Some(positive(&text, "--idle-ms")?),
-            Opt::Lifecycle(text) => lifecycle = Some(parse_lifecycle(&text)?),
+            Opt::Setting(value) => settings.insert(&value)?,
         }
     }
     let state_arg = state.ok_or("--state DIR is required")?;
     let control = control.ok_or("--control SOCKET is required")?;
-    let lifecycle = resolve_lifecycle(lifecycle)?;
+    let lifecycle = resolve_lifecycle(settings.take(settings::LIFECYCLE))?;
+    let max_places = settings.number(settings::MAX_PLACES)?;
+    let idle_ms = settings.number(settings::IDLE)?;
+    if let Some(ms) = idle_ms {
+        settings::duration(settings::IDLE, ms)?;
+    }
+    settings.finish()?;
     let bootstrap_spec = match (operator, platform_host) {
         (None, None) => {
             if max_places.is_some() || idle_ms.is_some() {
-                return Err("--max-places and --idle-ms require --operator-listen".into());
+                return Err("host.max_places and host.idle_ms require --operator-listen".into());
             }
             None
         }
         (Some(operator), program) => {
-            let max_places = max_places.ok_or("--max-places N is required")?;
+            let max_places = max_places.ok_or("host.max_places is required")?;
             Some((
                 operator,
                 program,
                 max_places,
-                idle_ms.unwrap_or(DEFAULT_IDLE_MS),
+                idle_ms.unwrap_or(settings::HOST_IDLE_MS),
             ))
         }
         _ => return Err("--platform-host requires --operator-listen".into()),
@@ -148,13 +144,6 @@ pub(crate) fn run(
             drop(embedded);
             std::process::exit(code);
         }
-    }
-}
-
-fn positive(text: &str, name: &str) -> Result<u64, Box<dyn std::error::Error>> {
-    match text.parse::<u64>() {
-        Ok(n) if n > 0 => Ok(n),
-        _ => Err(format!("{name} takes a positive decimal").into()),
     }
 }
 

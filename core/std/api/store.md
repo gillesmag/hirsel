@@ -383,7 +383,7 @@ The paged store uses packed pages, scoped views, and journaled forks:
 `sized(kind, share)` derives every byte figure from `share`, the bytes this store may use,
 and returns `Result[Options, Shortage]`. `kind` is
 `Memory | Directory | Bucket(std.object.LaneConfig)`. The runner computes `share` from the
-executable's root limit (`hirsel build --limit`), minus `operate_bytes` and main's keep,
+executable's root limit (`hirsel build --set build.root_limit=BYTES`), minus `operate_bytes` and main's keep,
 so a place has no store numbers to choose. `Overrides` holds an `Option` per figure,
 and each `Some` replaces the derived value. The result must still fit `share`. A
 `Shortage { need, have, parts }` names every part of the requirement with its bytes,

@@ -69,7 +69,7 @@ def fixture(work, compiler, cc):
     run([
         compiler, "build", source, "--entry", "runner@1/runner/l15_process",
         "--backend", "cranelift", "--libraries", ROOT / "core", "--source-std",
-        "--cc", cc, "--limit", "67108864", "--dir", directory,
+        "--cc", cc, '--set', 'build.root_limit=67108864', "--dir", directory,
         "--grant", "Clock", "--grant", "Random", "--grant", "Tasks", "--grant", NET,
         "-o", binary,
     ])
@@ -87,8 +87,8 @@ def keyed_claim_rebuild(work, compiler, runtime, engine, cc):
     directory.mkdir()
     command = [
         compiler, "build", source, "--entry", "runner@1/runner/keyed_http_claim_deploy",
-        "--backend", engine, "--libraries", ROOT / "core", "--recording",
-        "--cc", cc, "--limit", "67108864", "--dir", directory,
+        "--backend", engine, "--libraries", ROOT / "core", "--set", "build.recording=true",
+        "--cc", cc, '--set', 'build.root_limit=67108864', "--dir", directory,
         "--grant", "Random", "--grant", "Tasks", "--grant", NET,
     ]
     if runtime is not None:

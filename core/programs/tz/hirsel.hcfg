@@ -10,5 +10,5 @@ pkg_v1.Package(
         ("data.hirsel", "zone"),
     ],
     dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
-    tests: Some(Tests(sources: [("conformance.hirsel", "tests")], limit: 8388608, grants: [], runs: [])),
+    tests: Some(Tests(sources: [("conformance.hirsel", "tests")], root_limit: Some(8388608), grants: [], runs: [])),
 )
