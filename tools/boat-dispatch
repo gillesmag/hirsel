@@ -328,7 +328,8 @@ class LocalBudget:
         if self.state is None or job_class != "vopr":
             return None
         # sweep2.py names nightly campaigns by run timestamp, suffix and batch index.
-        nightly = re.fullmatch(r"vopr-nightly-([0-9]{8})T[0-9]{6}Z-[A-Za-z0-9]{6}-[0-9]{3,}", lane)
+        nightly = re.fullmatch(
+            r"vopr-nightly-([0-9]{4}-[0-9]{2}-[0-9]{2})T[0-9]{6}Z-[A-Za-z0-9]{6}-[0-9]{3,}", lane)
         if nightly is None:
             return None
         day = nightly[1]

@@ -93,8 +93,10 @@ raise SystemExit(subprocess.call(job["command"], shell=True, cwd=manifest.parent
         with tempfile.TemporaryDirectory() as scratch, redirect_stdout(io.StringIO()):
             root = Path(scratch)
             job = dispatcher["Job"]("vopr", dispatcher["Input"](root, False), "true", 1, ())
-            night_batches = [dispatcher["Job"](f"vopr-nightly-20261129T011500Z-aB3dE6-{index:03}",
+            night_batches = [dispatcher["Job"](f"vopr-nightly-2026-11-29T011500Z-aB3dE6-{index:03}",
                                               job.inputs, "true", 1, ()) for index in (1, 2)]
+            compact_date_job = dispatcher["Job"]("vopr-nightly-20261129T011500Z-aB3dE6-001",
+                                                 job.inputs, "true", 1, ())
             backend = FakeBoat()
             with (root / "laws.lock").open("a") as law:
                 fcntl.flock(law, fcntl.LOCK_SH)
@@ -108,6 +110,8 @@ raise SystemExit(subprocess.call(job["command"], shell=True, cwd=manifest.parent
                                           dry_run=True, job_class="vopr"), 0)
                 with self.assertRaisesRegex(ValueError, "law shards are pending"):
                     dispatch([[night_batches[1]]], 60, root, backend, dry_run=True, job_class="vopr")
+                with self.assertRaisesRegex(ValueError, "law shards are pending"):
+                    dispatch([[compact_date_job]], 60, root, backend, dry_run=True, job_class="vopr")
                 self.assertEqual(len(backend.started), 1)
             self.assertEqual(dispatch([[job]] * 178, 60, root, backend, dry_run=True), 0)
             self.assertEqual(dispatch([[job]], 60, root, backend, dry_run=True, job_class="vopr"), 0)
