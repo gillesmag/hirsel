@@ -854,24 +854,32 @@ fn commit(mut r: Receiver, first: u64, d: u64, id: u64, take w: std.replay.Windo
     map.insert(mut r.slots, id, Slot(opener: take opener, floor: 0, window: take w))
 }
 
-// The authenticated open shared by both framings: the window, capacity, AEAD and commit steps of
-// SFRAME-6. `src[aad_at..at]` and `extra` are the AAD, `src[at..]` the ciphertext and tag.
-fn open_core(mut r: Receiver, h: Header, src: Bytes, aad_at: u64, at: u64, extra: Bytes, room: u64,
-    mut plain: Bytes) -> Result[(), OpenError] {
+fn check_open(r: Receiver, h: Header) -> Result[Found, OpenError] {
     let found = locate(r, h.kid)?
-    let size = r.limits.window
     let jump = r.limits.jump
-    let need = list.len(src) - at - TAG
     match found {
         Held => {
-            {
-                let slot = option.unwrap(map.get(r.slots, h.kid))
-                check_window(slot, jump, h.ctr) ?=> |d| Discarded(d)
+            let slot = option.unwrap(map.get(r.slots, h.kid))
+            check_window(slot, jump, h.ctr) ?=> |d| Discarded(d)
+        },
+        Candidate(..) => {
+            // A new step's window is empty with floor 0: only the jump bound applies.
+            if jump != 0 && h.ctr > jump {
+                return Error(Discarded(TooFar))
             }
-            if room < need {
-                return Error(Capacity(Capacity(requested: need, available: room)))
-            }
-            list.try_reserve(mut plain, need) ?=> |c| Capacity(c)
+        },
+    }
+    Ok(found)
+}
+
+// Authenticates and commits a frame after key, replay and output-space checks.
+// `src[aad_at..at]` and `extra` are the AAD, `src[at..]` the ciphertext and tag.
+fn open_core(mut r: Receiver, h: Header, found: Found, src: Bytes, aad_at: u64, at: u64,
+    extra: Bytes, mut plain: Bytes) -> Result[(), OpenError] {
+    let need = list.len(src) - at - TAG
+    list.try_reserve(mut plain, need) ?=> |c| Capacity(c)
+    match found {
+        Held => {
             {
                 let slot = option.unwrap(map.get(r.slots, h.kid))
                 let _ = packet.open_into(slot.opener, 0, h.ctr, src, aad_at, at, extra,
@@ -883,14 +891,6 @@ fn open_core(mut r: Receiver, h: Header, src: Bytes, aad_at: u64, at: u64, extra
             Ok(())
         },
         Candidate(first, d) => {
-            // A new step's window is empty with floor 0: only the jump bound applies.
-            if jump != 0 && h.ctr > jump {
-                return Error(Discarded(TooFar))
-            }
-            if room < need {
-                return Error(Capacity(Capacity(requested: need, available: room)))
-            }
-            list.try_reserve(mut plain, need) ?=> |c| Capacity(c)
             candidate(mut r, first, d, h.kid)?
             let before = list.len(plain)
             {
@@ -898,7 +898,7 @@ fn open_core(mut r: Receiver, h: Header, src: Bytes, aad_at: u64, at: u64, extra
                 let _ = packet.open_into(p.opener, 0, h.ctr, src, aad_at, at, extra,
                     mut plain) ?=> |take e| opened(e)
             }
-            let mut w = match window(size) {
+            let mut w = match window(r.limits.window) {
                 Ok(take x) => take x,
                 Error(c) => {
                     list.truncate(mut plain, before)
@@ -932,8 +932,9 @@ pub fn open(mut r: Receiver, metadata: Bytes, frame: Bytes, mut out: Bytes) -> R
     if n - hlen < TAG {
         return Error(Discarded(Malformed))
     }
+    let found = check_open(r, h)?
+    short_of(out, n - hlen - TAG) ?=> |c| Capacity(c)
     let start = list.len(out)
-    let room = spare(out)
-    open_core(mut r, h, frame, 0, hlen, metadata, room, mut out)?
+    open_core(mut r, h, found, frame, 0, hlen, metadata, mut out)?
     Ok(Opened(kid: h.kid, ctr: h.ctr, len: list.len(out) - start))
 }

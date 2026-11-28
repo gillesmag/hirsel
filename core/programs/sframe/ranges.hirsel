@@ -124,29 +124,59 @@ fn get_uleb(b: Bytes, mut at: u64, end: u64) -> Option[u64] {
     None
 }
 
-// Decodes a layout filling exactly [lo, hi), canonical for a body of n bytes.
-pub fn decode_layout(b: Bytes, lo: u64, hi: u64, n: u64, most: u64) -> Option[Layout] {
+// Validates the layout and its start-code coverage without allocating a range list.
+pub fn layout_count(b: Bytes, lo: u64, hi: u64, n: u64, most: u64, starts: List[u64]) -> Option[
+    u64] {
     let mut at = lo
     let count = get_uleb(b, mut at, hi)?
     if count > most {
         return None
     }
-    let mut rs: List[Range] = list.with_capacity(count)
     let mut end: u64 = 0
-    for _ in 0u64 .. count {
+    let mut k: u64 = 0
+    for i in 0u64 .. count {
         let gap = get_uleb(b, mut at, hi)?
         let len = get_uleb(b, mut at, hi)?
-        list.push(mut rs, Range(at: end + gap, len))
-        end = end + gap + len
+        if len == 0 || (i != 0 && gap == 0) || gap > n - end {
+            return None
+        }
+        let first = end + gap
+        if len > n - first {
+            return None
+        }
+        end = first + len
+        while k < list.len(starts) && starts[k] < end {
+            if starts[k] < first || end - starts[k] < 4 {
+                return None
+            }
+            k += 1
+        }
     }
-    if at != hi {
+    if at != hi || k != list.len(starts) {
         return None
     }
-    let layout = Layout(ranges: take rs)
-    if !canonical(layout, n, most) {
-        return None
+    Some(count)
+}
+
+// Appends a layout after layout_count has validated it and the caller has reserved its ranges.
+pub fn collect_layout(b: Bytes, lo: u64, hi: u64, count: u64, mut rs: List[Range]) {
+    let mut at = lo
+    let _ = get_uleb(b, mut at, hi)
+    let mut end: u64 = 0
+    for _ in 0u64 .. count {
+        let first = end + option.unwrap(get_uleb(b, mut at, hi))
+        let len = option.unwrap(get_uleb(b, mut at, hi))
+        list.push(mut rs, Range(at: first, len))
+        end = first + len
     }
-    Some(layout)
+}
+
+// Decodes a layout filling exactly [lo, hi), canonical for a body of n bytes.
+pub fn decode_layout(b: Bytes, lo: u64, hi: u64, n: u64, most: u64) -> Option[Layout] {
+    let count = layout_count(b, lo, hi, n, most, list.new())?
+    let mut rs: List[Range] = list.with_capacity(count)
+    collect_layout(b, lo, hi, count, mut rs)
+    Some(Layout(ranges: take rs))
 }
 
 // ---------------------------------------------------------------- escapes
@@ -208,6 +238,31 @@ fn unescape(src: Bytes, lo: u64, hi: u64, mut out: Bytes) {
     }
 }
 
+// Checks the interior escape, with a final prevention byte allowed only in codec form.
+fn canonical_escape(src: Bytes, lo: u64, hi: u64, codec: bool) -> bool {
+    let mut zeros: u64 = 0
+    for i in lo .. hi {
+        let x = src[i]
+        if zeros >= 2 && x <= 3 {
+            if x != 3 {
+                return false
+            }
+            if i + 1 == hi {
+                return codec
+            }
+            if src[i + 1] > 3 {
+                return false
+            }
+        }
+        zeros = if x == 0 {
+            zeros + 1
+        } else {
+            0
+        }
+    }
+    true
+}
+
 // The wire unescape of one NAL body [lo, hi). Appends the body and answers true only when
 // `w` is the wire escape of it; otherwise appends nothing.
 pub fn wire_unescape(w: Bytes, lo: u64, hi: u64, mut out: Bytes) -> bool {
@@ -223,14 +278,10 @@ pub fn wire_unescape(w: Bytes, lo: u64, hi: u64, mut out: Bytes) -> bool {
     } else {
         hi
     }
-    let mark = list.len(out)
-    unescape(w, lo, end, mut out)
-    let mut again: Bytes = list.with_capacity(hi - lo)
-    wire_escape(out, mark, list.len(out), mut again)
-    if again != list.slice(w, lo, hi) {
-        list.truncate(mut out, mark)
+    if !canonical_escape(w, lo, end, false) {
         return false
     }
+    unescape(w, lo, end, mut out)
     true
 }
 
@@ -239,9 +290,11 @@ fn is_start(b: Bytes, i: u64) -> bool {
     i + 4 <= list.len(b) && b[i] == 0 && b[i + 1] == 0 && b[i + 2] == 0 && b[i + 3] == 1
 }
 
-fn push_start(mut nals: Nals) {
+fn push_start(mut nals: Nals) -> Result[(), Capacity] {
+    list.try_reserve(mut nals.starts, 1)?
     list.push(mut nals.starts, list.len(nals.work))
     list.append(mut nals.work, b"\x00\x00\x00\x01")
+    Ok(())
 }
 
 // The working form of a sender's frame under the input rules of SFRAME-9: a leading 4-byte
@@ -251,10 +304,11 @@ pub fn working(frame: Bytes) -> Result[Nals, RangeError] {
     if !is_start(frame, 0) {
         return Error(Malformed)
     }
-    let mut nals = Nals(work: list.with_capacity(n), starts: list.new())
+    let mut nals = Nals(work: list.new(), starts: list.new())
+    list.try_reserve(mut nals.work, n) ?=> |c| Capacity(c)
     let mut i: u64 = 0
     while i < n {
-        push_start(mut nals)
+        push_start(mut nals) ?=> |c| Capacity(c)
         let lo = i + 4
         let mut hi = n
         let mut j = lo
@@ -271,28 +325,26 @@ pub fn working(frame: Bytes) -> Result[Nals, RangeError] {
         if hi > lo && frame[hi - 1] == 0 {
             return Error(Malformed)
         }
-        let mark = list.len(nals.work)
-        unescape(frame, lo, hi, mut nals.work)
-        let mut again: Bytes = list.with_capacity(hi - lo)
-        codec_escape(nals.work, mark, list.len(nals.work), mut again)
-        if again != list.slice(frame, lo, hi) {
+        if !canonical_escape(frame, lo, hi, true) {
             return Error(Malformed)
         }
+        unescape(frame, lo, hi, mut nals.work)
         i = hi
     }
     Ok(nals)
 }
 
 // The working form of a received frame: split at `00 00 00 01`, each body wire-unescaped.
-pub fn unwire(frame: Bytes) -> Option[Nals] {
+pub fn try_unwire(frame: Bytes) -> Result[Nals, RangeError] {
     let n = list.len(frame)
     if !is_start(frame, 0) {
-        return None
+        return Error(Malformed)
     }
-    let mut nals = Nals(work: list.with_capacity(n), starts: list.new())
+    let mut nals = Nals(work: list.new(), starts: list.new())
+    list.try_reserve(mut nals.work, n) ?=> |c| Capacity(c)
     let mut i: u64 = 0
     while i < n {
-        push_start(mut nals)
+        push_start(mut nals) ?=> |c| Capacity(c)
         let lo = i + 4
         let mut hi = n
         let mut j = lo
@@ -304,11 +356,18 @@ pub fn unwire(frame: Bytes) -> Option[Nals] {
             j += 1
         }
         if !wire_unescape(frame, lo, hi, mut nals.work) {
-            return None
+            return Error(Malformed)
         }
         i = hi
     }
-    Some(nals)
+    Ok(nals)
+}
+
+pub fn unwire(frame: Bytes) -> Option[Nals] {
+    match try_unwire(frame) {
+        Ok(take nals) => Some(take nals),
+        Error(_) => None,
+    }
 }
 
 pub fn nal_end(nals: Nals, k: u64) -> u64 {

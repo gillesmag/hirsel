@@ -504,3 +504,70 @@ fn chromium_round_trip() -> Result[(), ()] {
         "normalize_h264 changes Chromium's own rewrite beyond start codes and trailing zeros")
     Ok(())
 }
+
+/// bug: ranged open builds its temporary ciphertext buffers before key selection and replay, so a missing or replayed key is hidden by a scratch Capacity.
+/// oracle: SFRAME-9 opening step 5: with sufficient output space, NoKey and SFRAME-7 replay refusals precede temporary-storage Capacity.
+@test
+fn ranged_key_order() -> Result[(), ()] {
+    let l = sframe.limits()
+    let mut plain: Bytes = list.new()
+    list.fill(mut plain, 30, 0x66u8)
+    let mut s = sender_at(Ranged(Bare), 6, 0, base_of(6), l)
+    let mut sealed = room(128)
+    let _ = result.unwrap(sframe.seal_ranged(mut s, layout2(0, 4), b"", plain, mut sealed))
+    let mut missing = result.unwrap(sframe.receiver(suite(), Ranged(Bare), l))
+    let mut missing_out = room(128)
+    let missing_key = result.unwrap(bound bytes 0 {
+        match sframe.open_ranged(mut missing, b"", sealed, mut missing_out) {
+            Error(NoKey(6)) => true,
+            _ => false,
+        }
+    })
+    check(missing_key && list.len(missing_out) == 0,
+        "a missing ranged key with no scratch did not return NoKey with untouched output")
+    let mut r = receiver_for(Ranged(Bare), 6, base_of(6), 0, l)
+    let mut first = room(128)
+    let _ = open_ok(sframe.open_ranged(mut r, b"", sealed, mut first))
+    let mut again = room(128)
+    let replay = result.unwrap(bound bytes 0 {
+        replayed(sframe.open_ranged(mut r, b"", sealed, mut again))
+    })
+    check(replay && list.len(again) == 0,
+        "a replayed ranged frame with no scratch did not return Replayed with untouched output")
+    Ok(())
+}
+
+/// bug: Annex B working-form construction raises or masks a refused allocation instead of returning Capacity from seal_ranged and open_ranged.
+/// oracle: SFRAME-9 Annex B: seal and open return Capacity when the working-form allocation fails.
+@test
+fn annexb_working_capacity() -> Result[(), ()] {
+    let l = sframe.limits()
+    let frame = annexb(nals1(unhex("41")))
+    let layout = layout2(0, 4)
+    let mut s = sender_at(Ranged(AnnexB), 7, 0, base_of(7), l)
+    let mut sealed_out = room(256)
+    let seal_refused = result.unwrap(bound bytes 0 {
+        match sframe.seal_ranged(mut s, layout, b"", frame, mut sealed_out) {
+            Error(Capacity(_)) => true,
+            _ => false,
+        }
+    })
+    check(seal_refused && list.len(sealed_out) == 0,
+        "an Annex B seal working-form refusal is not Capacity, or out changed")
+    let mut wire = room(256)
+    let sealed = result.unwrap(sframe.seal_ranged(mut s, layout, b"", frame, mut wire))
+    check(sealed.ctr == 0, "the refused Annex B seal consumed a counter")
+    let mut r = receiver_for(Ranged(AnnexB), 7, base_of(7), 0, l)
+    let mut opened_out = room(256)
+    let open_refused = result.unwrap(bound bytes 0 {
+        match sframe.open_ranged(mut r, b"", wire, mut opened_out) {
+            Error(Capacity(_)) => true,
+            _ => false,
+        }
+    })
+    check(open_refused && list.len(opened_out) == 0,
+        "an Annex B open working-form refusal is not Capacity, or out changed")
+    let _ = open_ok(sframe.open_ranged(mut r, b"", wire, mut opened_out))
+    check(opened_out == frame, "the refused Annex B frame could not be opened on retry")
+    Ok(())
+}

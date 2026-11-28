@@ -1,11 +1,13 @@
 hirsel.laws 1
 sframe@1/laws/annexb_escaping src=63b793c3d5397d46 sig=34e1d78d02ac9826 run=c2c0c6612d4cbb79 bug=e06155fa2441f894 oracle=f8957cfcc534fa43 rows=pending
+sframe@1/laws/annexb_working_capacity src=f7db4c75d553c336 sig=a30b7cf6a5807e93 run=c2c0c6612d4cbb79 bug=c6dd1a60355550a5 oracle=c56af6bdad7f97b1 rows=pending
 sframe@1/laws/candidate_cases src=2a7ad3c3e67a7cac sig=78129318b612ce08 run=c2c0c6612d4cbb79 bug=537894e7e85eb8be oracle=dc6408ac40b618be rows=pending
 sframe@1/laws/chromium_round_trip src=c68ec3fa7421e2db sig=8f03c91d20b285c3 run=c2c0c6612d4cbb79 bug=4edb0f577360a2d7 oracle=3d98a13bfae7f1d3 rows=pending
 sframe@1/laws/codec_ranges src=2bf6bafbba183a70 sig=e62f13332d8e2123 run=c2c0c6612d4cbb79 bug=3baee255544e5ba8 oracle=161315a50480017e rows=pending
 sframe@1/laws/forward_bounds src=d1931f81b02555f4 sig=062d0cfce6ae1eb2 run=c2c0c6612d4cbb79 bug=d7c27213a9c503d5 oracle=aaccb335e26c33a4 rows=pending
 sframe@1/laws/header_vectors src=5416763e7b842e00 sig=1ae7b40cb75ecd0f run=c2c0c6612d4cbb79 bug=f6b1b5dc6c85d528 oracle=14f147beaf3daa01 rows=pending
 sframe@1/laws/layout_binding src=5310f7925474bf29 sig=a30b7cf6a5807e93 run=c2c0c6612d4cbb79 bug=9e4134bd43171f5f oracle=20fb8029f95f707e rows=pending
+sframe@1/laws/ranged_key_order src=3b5ffc3a445d663b sig=b85d42940bcb7ad9 run=c2c0c6612d4cbb79 bug=3b79cb6afa3863ff oracle=952adf2b3843e66c rows=pending
 sframe@1/laws/ranged_lengths src=f14046648cd96b60 sig=d73f252227dadcc5 run=c2c0c6612d4cbb79 bug=48ef1d12b5f0c2d0 oracle=dc0520fecdf942d0 rows=pending
 sframe@1/laws/ratchet_atomic src=2235ff4c202dbf97 sig=aa9f5f7f0c806757 run=c2c0c6612d4cbb79 bug=45b242592b88d546 oracle=9c49b0361a63aea0 rows=pending
 sframe@1/laws/ratchet_resume src=1d251834746363f2 sig=4c8ee63f6ace6cd2 run=c2c0c6612d4cbb79 bug=787c9a16fae0524b oracle=9fc3aa7662fd4daf rows=pending

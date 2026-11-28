@@ -75,6 +75,7 @@ pub fn seal_ranged(mut s: Sender, layout: ranges.Layout, metadata: Bytes, frame:
     if is_annexb(s.framing) {
         let nals = match ranges.working(frame) {
             Ok(take x) => take x,
+            Error(Capacity(c)) => return Error(Capacity(c)),
             Error(_) => return Error(Invalid),
         }
         seal_work(mut s, layout, metadata, nals.work, nals, mut out)
@@ -143,9 +144,10 @@ pub fn open_ranged(mut r: Receiver, metadata: Bytes, frame: Bytes, mut out: Byte
         return Error(Discarded(Malformed))
     }
     if is_annexb(r.framing) {
-        let nals = match ranges.unwire(frame) {
-            Some(take x) => take x,
-            None => return Error(Discarded(Malformed)),
+        let nals = match ranges.try_unwire(frame) {
+            Ok(take x) => take x,
+            Error(Capacity(c)) => return Error(Capacity(c)),
+            Error(_) => return Error(Discarded(Malformed)),
         }
         open_work(mut r, metadata, nals.work, nals, mut out)
     } else {
@@ -172,18 +174,17 @@ fn open_work(mut r: Receiver, metadata: Bytes, work: Bytes, nals: ranges.Nals, m
     if hlen >= tail {
         return Error(Discarded(Malformed))
     }
-    let Some(layout) = ranges.decode_layout(work, hstart + hlen, n - 2, body_len,
-        r.limits.ranges) else {
+    let range_start = hstart + hlen
+    let Some(count) = ranges.layout_count(work, range_start, n - 2, body_len, r.limits.ranges,
+        nals.starts) else {
         return Error(Discarded(Malformed))
     }
-    if annexb && !ranges.starts_clear(nals, layout) {
-        return Error(Discarded(Malformed))
-    }
-    let room = spare(out)
-    let need = ranges.wire_bound(r.framing, body_len)
-    if room < need {
-        return Error(Capacity(Capacity(requested: need, available: room)))
-    }
+    short_of(out, ranges.wire_bound(r.framing, body_len)) ?=> |c| Capacity(c)
+    let found = check_open(r, h)?
+    let mut rs: List[ranges.Range] = list.new()
+    list.try_reserve(mut rs, count) ?=> |c| Capacity(c)
+    ranges.collect_layout(work, range_start, n - 2, count, mut rs)
+    let layout = ranges.Layout(ranges: take rs)
     let shown = clear_len(layout)
     // The AAD, then the ciphertext and tag, in one buffer for the opener.
     let alen = tail + ranges.starts_len(nals) + shown + list.len(metadata)
@@ -201,7 +202,7 @@ fn open_work(mut r: Receiver, metadata: Bytes, work: Bytes, nals: ranges.Nals, m
     let mut body: Bytes = list.new()
     list.try_reserve(mut body, body_len) ?=> |c| Capacity(c)
     let mut plain: Bytes = list.new()
-    open_core(mut r, h, src, 0, alen, b"", room, mut plain)?
+    open_core(mut r, h, found, src, 0, alen, b"", mut plain)?
     list.append(mut body, list.slice(work, 0, body_len))
     scatter(mut body, body_len, layout, plain)
     let start = list.len(out)
