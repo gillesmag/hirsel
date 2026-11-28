@@ -448,7 +448,8 @@ A run stop other than `Deadlock` writes no `END` to any stream, and each then re
 unit that stops.
 
 **Secret imports.** [TLS-8](spec/tls.md#tls-8-packet-ciphers-and-key-agreement)
-defines refusal order and custody. After the local use check, every `import_traffic`,
+defines refusal order and custody. Only the live delivery of the typed import query can
+read or spend the mark shared by the designations. After the local use check, every `import_traffic`,
 `import_srtp` and `import_sframe` issues one synchronous `MEDIA_CAPTURE` operation,
 including for a locally sealed secret. Its `OP` binds the import kind, designation,
 policy, profile and suite before the alias-shared mark is read. The delivery supplies

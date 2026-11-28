@@ -20,8 +20,7 @@ mod mac;
 pub use mac::*;
 pub(crate) mod p256_generation;
 use hirsel_core_net::{
-    ImportSpend, Name, Pattern, SecretGrant, SecretPolicy, SecretSource, SecretUse,
-    secret_aead::SecretBytes,
+    Name, Pattern, SecretGrant, SecretPolicy, SecretSource, SecretUse, secret_aead::SecretBytes,
 };
 pub use kdf::hirsel_core_secret_derive_hmac_sha256;
 use std::{
@@ -138,7 +137,7 @@ pub(crate) struct Secret {
     pub(crate) bytes: Option<Arc<SecretBytes>>,
     /// A sealed secret's charge, shared by every designation of its bytes.
     pub(crate) seal: Option<Arc<ChargeCell>>,
-    pub(crate) import: Option<Arc<ImportSpend>>,
+    pub(crate) import: Option<Arc<crate::host_input::ImportMark>>,
 }
 
 pub(crate) struct Granted {

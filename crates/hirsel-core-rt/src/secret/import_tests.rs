@@ -1,5 +1,5 @@
 use super::*;
-use hirsel_core_net::{ImportKind, ImportRefusal, ImportUse};
+use hirsel_core_net::{ImportRefusal, ImportUse};
 
 #[test]
 fn media_import_marks_follow_secret_aliases() {
@@ -15,26 +15,47 @@ fn media_import_marks_follow_secret_aliases() {
         None,
         None,
     );
-    for (secret, kind, want) in [
-        (stored, ImportKind::Traffic, ImportUse::TrafficSend),
-        (opaque, ImportKind::Srtp, ImportUse::SrtpReceive),
+    for (secret, want) in [
+        (stored, ImportUse::TrafficSend),
+        (opaque, ImportUse::SrtpReceive),
     ] {
         let mut slots = Secrets::default();
         let first = slots.register(secret);
         let narrowed = slots.entry(first).secret.clone();
         let second = slots.push(narrowed, None);
-        let issued = slots
-            .entry(second)
-            .secret
-            .begin_import(kind, || Ok::<_, ()>(()))
-            .map(|(authority, (), _)| authority);
-        assert_eq!(issued, Ok(want));
-        assert!(matches!(
-            slots
-                .entry(first)
-                .secret
-                .begin_import::<(), ()>(kind, || panic!("spent before prepare")),
-            Err(ImportRefusal::Spent)
-        ));
+        let mut files = crate::host_file::Files::default();
+        let mut context = Context::new(u64::MAX);
+        context.host_files = &raw mut files;
+        for (slot, spent) in [(second, false), (first, true)] {
+            let query = crate::host_input::SecretImport {
+                secret: &slots.entry(slot).secret,
+                authority: want,
+                profile: 0,
+                suite: 0,
+            };
+            // SAFETY: this context pins its files and the designation until delivery.
+            unsafe {
+                query.issue(
+                    &raw mut context,
+                    0,
+                    || {
+                        assert!(!spent, "spent before prepare");
+                        Ok::<_, ()>(())
+                    },
+                    |issued| {
+                        let authority = issued.map(|(authority, (), _)| authority);
+                        assert_eq!(
+                            authority,
+                            if spent {
+                                Err(ImportRefusal::Spent)
+                            } else {
+                                Ok(want)
+                            }
+                        );
+                        Outcome::default()
+                    },
+                );
+            }
+        }
     }
 }

@@ -1,5 +1,5 @@
 use super::*;
-use hirsel_core_net::{ImportKind, ImportRefusal, ImportUse, Spending};
+use crate::host_input::ImportMark;
 
 impl Secret {
     /// An import secret's bytes move into its spent mark, which every
@@ -17,7 +17,7 @@ impl Secret {
                     .unwrap_or_else(|_| unreachable!("an import secret is made from fresh bytes"))
                     .into_bytes()
             });
-            (None, ImportSpend::new(&policy, owned).map(Arc::new))
+            (None, ImportMark::new(&policy, owned).map(Arc::new))
         } else {
             (bytes, None)
         };
@@ -28,16 +28,5 @@ impl Secret {
             seal,
             import,
         }
-    }
-
-    pub(crate) fn begin_import<T, E>(
-        &self,
-        kind: ImportKind,
-        prepare: impl FnOnce() -> Result<T, E>,
-    ) -> Result<(ImportUse, T, Spending<'_>), ImportRefusal<E>> {
-        self.import
-            .as_ref()
-            .ok_or(ImportRefusal::Denied)?
-            .issue(kind, prepare)
     }
 }

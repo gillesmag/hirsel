@@ -45,6 +45,7 @@ pub mod foreign;
 mod growth;
 pub mod host;
 pub mod host_file;
+mod host_input;
 pub mod host_ops;
 pub mod isa;
 pub mod isolate;

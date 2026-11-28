@@ -90,10 +90,13 @@ unsafe fn import(
     };
     let mut schedule = None;
     let mut ran_live = false;
-    let mut execute = || {
+    let deliver = |issued: Result<_, ImportRefusal<IssueError>>| {
         ran_live = true;
-        let (authority, (shape, charge, entry), spending) = match import.begin_import(kind, prepare)
-        {
+        let (authority, (shape, charge, entry), spending): (
+            _,
+            (ImportProfile, _, _),
+            hirsel_core_net::Spending<'_>,
+        ) = match issued {
             Ok(prepared) => prepared,
             Err(ImportRefusal::Denied) => unreachable!("local use was checked before issue"),
             Err(ImportRefusal::Spent) => return before_issue(IssueError::Spent),
@@ -122,52 +125,14 @@ unsafe fn import(
             Outcome::default()
         })
     };
-    #[cfg(feature = "record")]
-    let answer = if unsafe { (*(*context).host_files).secret_mac_tape.is_some() } {
-        use super::capture::{self, Delivery};
-        let operation = match kind {
-            ImportKind::Traffic => 2,
-            ImportKind::Srtp => 16,
-            ImportKind::Sframe => 20,
-        };
-        let mut designation = Vec::new();
-        import.origin.put(&mut designation);
-        let policy = import.policy.text();
-        let args = capture::arguments(
-            operation,
-            0,
-            &[
-                &designation,
-                &profile.to_le_bytes(),
-                &suite.to_le_bytes(),
-                policy.as_bytes(),
-            ],
-        );
-        let mut output = crate::provider::Buffer {
-            data: std::ptr::null_mut(),
-            len: 0,
-            capacity: 0,
-        };
-        // SAFETY: this operation is synchronous and pins its closure and operands.
-        unsafe {
-            capture::issue(
-                context,
-                operation,
-                args,
-                Delivery::Import { send_key },
-                &mut output,
-                |_| execute(),
-                site,
-            )
-        }
-    } else {
-        execute()
+    let query = crate::host_input::SecretImport {
+        secret: &import,
+        authority,
+        profile,
+        suite,
     };
-    #[cfg(not(feature = "record"))]
-    let answer = {
-        let _ = site;
-        execute()
-    };
+    // SAFETY: the caller pins the context and designation through this synchronous query.
+    let answer = unsafe { query.issue(context, site, prepare, deliver) };
     if answer.status != 0 || answer.error != IoError::OK {
         if !ran_live && answer.status == 0 && answer.error.code == 0 {
             // SAFETY: the recorded refusal consumed this holder.
