@@ -1,9 +1,9 @@
 hirsel.laws 1
 hirsel.ai/jwtbind@1/jwtbind/jwt_caller_map src=6d5f7c4cfc0bed1c sig=c2494ed25e196d37 run=a58227ecac7d1e85 bug=- oracle=- rows=pending
 hirsel.ai/jwtbind@1/jwtbind/jwt_config_refused src=fccefd5224057a12 sig=1eefd1e43f24e349 run=a58227ecac7d1e85 bug=- oracle=- rows=pending
-hirsel.ai/jwtbind@1/jwtbind/jwt_default_place src=06a087bf152c21ba sig=53f7a7f68d214c50 run=607dcf6bff52df2b bug=- oracle=- rows=pending
+hirsel.ai/jwtbind@1/jwtbind/jwt_default_place src=06a087bf152c21ba sig=f2b11c142515f01c run=607dcf6bff52df2b bug=- oracle=- rows=pending
 hirsel.ai/jwtbind@1/jwtbind/jwt_expiry_instant src=c3a72a69885a87cf sig=1f065ba6d22a6bc4 run=a58227ecac7d1e85 bug=- oracle=- rows=pending
-hirsel.ai/jwtbind@1/jwtbind/jwt_hmac_bind src=75d2feda4c4881e7 sig=30601ba253e3636c run=b068454df6ce3cee bug=- oracle=- rows=pending
+hirsel.ai/jwtbind@1/jwtbind/jwt_hmac_bind src=75d2feda4c4881e7 sig=60a01fbfcb7ef489 run=b068454df6ce3cee bug=- oracle=- rows=pending
 hirsel.ai/jwtbind@1/jwtbind/jwt_rotation src=274103cf0067e518 sig=d7319bf04af97701 run=a58227ecac7d1e85 bug=- oracle=- rows=pending
 hirsel.ai/jwtbind@1/jwtbind/jwt_unavailable_remote src=dd96192703c92980 sig=986b82f1cceb1e3a run=a58227ecac7d1e85 bug=- oracle=- rows=pending
 hirsel.ai/jwtbind@1/jwtbind/jwt_unavailable_seed src=990638af14b036a2 sig=3821917fa1115fda run=a58227ecac7d1e85 bug=- oracle=- rows=pending
