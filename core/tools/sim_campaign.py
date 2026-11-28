@@ -355,6 +355,23 @@ def prepare_leg(command, scratch, report, leg, expected, errors):
     return rows, refused
 
 
+def staged_libraries(work):
+    """Stage a library root whose programs are a copy of the checkout's.
+
+    Package mode writes a workspace lock, so its sources stay away from the
+    checkout. The compiler trusts a toolchain package only under the library
+    root it was given, so the copy sits in a root beside core and std.
+    """
+    libraries = work / 'libraries'
+    if not libraries.exists():
+        libraries.mkdir()
+        for name in ('core', 'std'):
+            (libraries / name).symlink_to(ROOT / 'core' / name)
+        shutil.copytree(ROOT / 'core/programs', libraries / 'programs',
+                        ignore=shutil.ignore_patterns('hirsel.lock', 'node_modules'))
+    return libraries
+
+
 def prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_runtime,
             results=None, attempt=0, probes=None, *, defer_probe_gate=False):
     """Build a covered normal leg and a recording leg for SEM-8 replay."""
@@ -367,17 +384,15 @@ def prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_
             '--test-timeout', str(SEED_TIMEOUT_SECONDS),
             '--store', str(scratch / 'objects'), '--json']
     normal = ['--runtime', str(runtime)] if runtime else []
-    libraries = ['--libraries', str(ROOT / 'core')] if runtime else []
+    source_libraries = ['--libraries', str(ROOT / 'core')] if runtime else []
     recording = ['--laws', *(['--runtime', str(recording_runtime)] if recording_runtime else [])]
     errors = {}
     rows = {}
     probes = probes or {}
     if kind not in GENERATED_KINDS:
-        # Package mode writes a workspace lock. Stage its sources away from the checkout.
-        programs = work / 'programs'
-        if not programs.exists():
-            shutil.copytree(ROOT / 'core/programs', programs,
-                            ignore=shutil.ignore_patterns('hirsel.lock', 'node_modules'))
+        staged = staged_libraries(work)
+        programs = staged / 'programs'
+        libraries = ['--libraries', str(staged)] if runtime else []
         entries = group
         print(f'Preparing {len(entries)} {kind} laws', flush=True)
         for index, definition in enumerate(entries.values()):
@@ -394,7 +409,7 @@ def prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_
             package = scratch / 'postgres'
             shutil.copytree(ROOT / 'core/programs/postgres', package, ignore=shutil.ignore_patterns('hirsel.lock'))
             entries = {law: law for law in group}
-            base.extend(libraries + [str(package)])
+            base.extend(source_libraries + [str(package)])
         else:
             if kind == 'runner-adapters':
                 inputs, entries = runner_inputs(group, scratch)

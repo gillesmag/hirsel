@@ -4,11 +4,10 @@ import argparse
 import ctypes
 import json
 from pathlib import Path
-import shutil
 import struct
 import subprocess
 
-from sim_campaign import CANARY, ROOT, SEED
+from sim_campaign import CANARY, SEED, staged_libraries
 from store_crash_tests import bridge_env, compile_damage
 
 
@@ -42,14 +41,11 @@ def run_controls(log, checks):
 
 
 def store_control(args, name):
-    programs = args.manifest.parent / "programs"
-    if not programs.exists():
-        shutil.copytree(ROOT / "core/programs", programs,
-                        ignore=shutil.ignore_patterns("hirsel.lock", "node_modules"))
+    libraries = staged_libraries(args.manifest.parent)
     law = STORE_CONTROLS[name]
     result = run([args.compiler, "test", "--backend", "cranelift", "--runtime", args.runtime,
-                  "--libraries", ROOT / "core", "--store", args.work / "store-objects",
-                  "--json", "--exact", law, programs / "store"], cwd=args.work)
+                  "--libraries", libraries, "--store", args.work / "store-objects",
+                  "--json", "--exact", law, libraries / "programs" / "store"], cwd=args.work)
     if result.returncode:
         return result, False
     tests = json.loads(result.stdout)["tests"]
