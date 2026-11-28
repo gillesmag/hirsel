@@ -156,32 +156,15 @@ pub fn stream_edit[Event: inert + shareable + send](mut tx: TxState[Event], take
     Ok(())
 }
 
-pub fn reply_row[Event: inert + shareable + send](tx: TxState[Event], stream: Bytes, p: u64,
-    output: Bytes) -> Result[(Bytes, Bytes), types.Failure] {
-    // The reply keeps the digest bound at p (AH1).
-    let held = match transaction_stream(tx, stream) {
-        Some(raw) => {
-            let at = stream_state(raw)?
-            if at.p == p && at.state == 1 {
-                Some(at.digest)
-            } else {
-                None
-            }
-        },
-        None => None
+pub fn reply_row(stream: Bytes, p: u64, digest: Inline[u8, 32], output: Bytes) -> Result[(Bytes,
+    Bytes), types.Failure] {
+    let mut value: Bytes = list.with_capacity(format.STREAM_REPLY_HEADER + list.len(output))
+    types.capacity(format.le(mut value, p, 8))?
+    for byte in digest {
+        list.push(mut value, byte)
     }
-    let d = match held {
-        Some(d) => d,
-        None => return Error(Missing("reply"))
-    }
-    let value = stream_bytes(p, d, true, output)?
+    list.append(mut value, output)
     Ok((types.copied(stream)?, take value))
-}
-
-pub fn reply[Event: inert + shareable + send](mut tx: TxState[Event], stream: Bytes, p: u64,
-    take r: Bytes) -> Result[(), types.Failure] {
-    let (take key, take value) = reply_row(tx, stream, p, r)?
-    stream_write(mut tx, take key, take value, 0)
 }
 
 // Codec-independent S1 law fixtures. Byte keys are fixed-width big endian.
@@ -206,41 +189,18 @@ fn stream_live(resident: u64, retained: bool, streams: pages.PageTree, ops: page
 
 pub type StreamState {
     p: u64,
-    digest: Inline[u8, 32],
-    state: u8
+    digest: Inline[u8, 32]
 }
 
 pub fn stream_state(raw: Bytes) -> Result[StreamState, types.Failure] {
-    if list.len(raw) < 41 || (raw[40] != 1 && raw[40] != 2) || (raw[40] == 1 && list.len(raw) !=
-        41) {
+    if list.len(raw) < format.STREAM_REPLY_HEADER {
         return Error(pages.malformed(0))
     }
     let mut b: Inline[u8, 32] =[0u8; 32]
     for i in 0u64 .. 32 {
         b[i] = raw[8 + i]
     }
-    Ok(StreamState(p: format.read_le(raw, 0, 8), digest: b, state: raw[40]))
-}
-
-pub fn stream_bytes(p: u64, request: Inline[u8, 32], replied: bool, answer: Bytes) -> Result[Bytes,
-    types.Failure] {
-    let size = if replied {
-        list.len(answer)
-    } else {
-        0u64
-    }
-    let mut value: Bytes = list.with_capacity(41 + size)
-    types.capacity(format.le(mut value, p, 8))?
-    for byte in request {
-        list.push(mut value, byte)
-    }
-    if replied {
-        types.capacity(format.le(mut value, 2, 1))?
-        list.append(mut value, answer)
-    } else {
-        types.capacity(format.le(mut value, 1, 1))?
-    }
-    Ok(take value)
+    Ok(StreamState(p: format.read_le(raw, 0, 8), digest: b))
 }
 
 pub type CallerStreams {
@@ -261,7 +221,8 @@ pub type StreamSweepEdit {
 }
 
 pub fn stored_reply(raw: Bytes) -> Result[Bytes, types.Failure] {
-    types.copied(list.slice(raw, 41, list.len(raw)))
+    let _ = stream_state(raw)?
+    types.copied(list.slice(raw, format.STREAM_REPLY_HEADER, list.len(raw)))
 }
 
 pub fn caller_streams(tree: pages.PageTree, caller_prefix: Bytes) -> Result[CallerStreams,
@@ -269,6 +230,10 @@ pub fn caller_streams(tree: pages.PageTree, caller_prefix: Bytes) -> Result[Call
     let Some(raw) = pages.get_page_row(tree, caller_prefix) else {
         return Ok(CallerStreams(count: 0u64, floor: None))
     }
+    decode_caller_streams(raw)
+}
+
+fn decode_caller_streams(raw: Bytes) -> Result[CallerStreams, types.Failure] {
     let mut at = 0u64
     let saved_count = std.codec.take_u64(raw, mut at) ?=> Decode
     if at == list.len(raw) {
@@ -324,6 +289,41 @@ pub fn write_stream_changes[Event: inert + shareable + send](mut tx: TxState[Eve
     }
     write_caller_streams(mut tx, types.copied(edits.caller_prefix)?, edits.caller)?
     write_stream_control(mut tx, edits.control)
+}
+
+// The slot and victim keys were reserved in the live open. Read the counts
+// from the current draft base, so independent parked reservations commute.
+pub fn write_reserved_stream_changes[Event: inert + shareable + send](mut tx: TxState[Event],
+    active: StreamInsert, streams_max: u64) -> Result[(), types.Failure] {
+    let mut control = match transaction_stream(tx, b"") {
+        Some(raw) => decode_stream_control(raw)?,
+        None => StreamControl(max: streams_max, count: 0u64, expiry_floor: None),
+    }
+    let mut caller = match transaction_stream(tx, active.caller_prefix) {
+        Some(raw) => decode_caller_streams(raw)?,
+        None => CallerStreams(count: 0u64, floor: None),
+    }
+    for victim in active.deletes {
+        stream_edit(mut tx, types.copied(victim)?, None, 0u64)?
+        control.count -= 1u64
+        caller.count -= 1u64
+    }
+    control.count += 1u64
+    caller.count += 1u64
+    if let Some(floor) = active.expiry_floor {
+        raise_expiry(mut control, floor)
+    }
+    if let Some(floor) = active.caller_floor {
+        let raise = match caller.floor {
+            Some(prior) => stream_before(prior.t, prior.n, floor.t, floor.n),
+            None => true,
+        }
+        if raise {
+            caller.floor = Some(floor)
+        }
+    }
+    write_caller_streams(mut tx, types.copied(active.caller_prefix)?, caller)?
+    write_stream_control(mut tx, control)
 }
 
 pub fn remove_front(mut edits: StreamChanges, take key: Bytes) {

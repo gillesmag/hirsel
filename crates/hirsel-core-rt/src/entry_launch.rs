@@ -24,16 +24,11 @@ pub(super) struct LaunchOptions<'a> {
 pub(super) struct StoreOp<'a> {
     kind: u8,
     pub(super) directory: &'a Path,
-    recorded_image: Option<[u8; 32]>,
 }
 
 impl StoreOp<'_> {
     pub(super) fn configure(self, launch: Metadata) -> Metadata {
-        let launch = launch.with_store_op(self.kind);
-        match self.recorded_image {
-            Some(digest) => launch.with_recorded_image(digest),
-            None => launch,
-        }
+        launch.with_store_op(self.kind)
     }
 }
 
@@ -179,7 +174,7 @@ impl LaunchOptions<'_> {
     }
 
     /// `--hirsel-dry-run DIR` (1), `--hirsel-store-verify DIR` (2) or
-    /// `--hirsel-store-repair DIR` (3) or `--hirsel-tapes-check=SHA256 DIR` (4).
+    /// `--hirsel-store-repair DIR` (3).
     /// The launch word 20 value and the store
     /// directory the run uses instead of its granted one. Only a `place`
     /// program (one reaching the runner) reads them; any other takes them in
@@ -193,13 +188,10 @@ impl LaunchOptions<'_> {
         if !place {
             return Ok(None);
         }
-        let (kind, recorded_image) = match args.first().map(Vec::as_slice) {
-            Some(b"--hirsel-dry-run") => (1, None),
-            Some(b"--hirsel-store-verify") => (2, None),
-            Some(b"--hirsel-store-repair") => (3, None),
-            Some(flag) if let Some(digest) = flag.strip_prefix(b"--hirsel-tapes-check=") => {
-                (4, Some(prepare_hex(digest)?))
-            }
+        let kind = match args.first().map(Vec::as_slice) {
+            Some(b"--hirsel-dry-run") => 1,
+            Some(b"--hirsel-store-verify") => 2,
+            Some(b"--hirsel-store-repair") => 3,
             _ => return Ok(None),
         };
         let path = args.get(1).map(|value| Path::new(OsStr::from_bytes(value)));
@@ -215,7 +207,6 @@ impl LaunchOptions<'_> {
                 Ok(Some(StoreOp {
                     kind,
                     directory: dir,
-                    recorded_image,
                 }))
             }
             _ => Err(io::Error::from_raw_os_error(libc::EINVAL).into()),

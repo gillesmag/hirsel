@@ -816,7 +816,7 @@ fn l68_replay_put(branch_id: u32, head: u64, prior: u32, value: String) -> Resul
     list.push(mut ops, format.JournalOp(key: failure_result_from_rep(pager.log_key(9, 2))?,
         value: Some(string.into_bytes(string.from(value))), direct: None, prior: prior, trim: None))
     Ok(Commit(format.JournalCommit(branch: branch_id, version: head, at: head, data: take ops,
-        streams: list.new(), keyed: list.new(), call: None, payload: 0)))
+        streams: list.new(), keyed: list.new(), payload: 0)))
 }
 
 fn l68_check_replay_root(tree: pages.PageTree, rows: u64, charge: u64, expected_value: String) ->

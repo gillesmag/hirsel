@@ -74,28 +74,6 @@ fn delete_bytes(mut tx: Tx, id: u32, key: Bytes) -> Result[bool, Error] {
     Ok(true)
 }
 
-// The COMMIT frame this Tx encodes (section 2.4). A frame with stream ops and
-// no data ops has no data head.
-// G1: admit the entire frame before staging either the reply or the CALL.
-fn reply_recorded(mut tx: Tx, p: u64, take r: Bytes, take c: CallRecord) -> Result[(), Error] {
-    if let Some(_) = txn.tx_call(tx.inner) {
-        return Error(Exists("call"))
-    }
-    for layer in txn.tx_below(tx.inner) {
-        if let Some(_) = layer.call {
-            return Error(Exists("call"))
-        }
-    }
-    let (take key, take value) = failure_result_from_rep(txn.reply_row(tx.inner, result.unwrap(
-        stream_key_bytes(c.stream)), p, r))?
-    call_checked(c)?
-    let size = format.call_section_bytes(c.key, c.args, c.revision, c.code, None)
-    failure_result_from_rep(txn.stream_write(mut tx.inner, take key, take value, size))?
-    txn.set_tx_call(mut tx.inner, Some(format.CallSection(record: call_record_to_rep(take c),
-        settlement: None)))
-    Ok(())
-}
-
 fn get_raw(s: Snapshot, id: u32, key: Bytes) -> Result[Option[Bytes], Error] {
     let p = failure_result_from_rep(catalog.logical_key(id, key))?
     match pages.get_page_row(s.roots.collections, p) {
@@ -503,7 +481,7 @@ fn test_foreign(c: Clock) -> Result[(), ()] waits {
 fn encode_commit(ci: CallInfo, mut ops: pages.DataRows, seq: u64, offset: u64) -> Result[Bytes,
     Capacity] {
     let streams: pages.DataRows = pages.new_data_rows()
-    encode_sections(ci, mut ops, streams, None, seq, offset)
+    encode_sections(ci, mut ops, streams, seq, offset)
 }
 
 @test
@@ -539,11 +517,11 @@ fn journal_test_order_workspace() -> Result[(), ()] {
     Ok(())
 }
 
-fn encode_sections(ci: CallInfo, mut ops: pages.DataRows, streams: pages.DataRows, call: Option[
-    format.CallSection], seq: u64, offset: u64) -> Result[Bytes, Capacity] {
+fn encode_sections(ci: CallInfo, mut ops: pages.DataRows, streams: pages.DataRows, seq: u64,
+    offset: u64) -> Result[Bytes, Capacity] {
     let order = pages.data_order(ops)?
-    encode_staged(ci, None, None, None, mut ops, order, pages.NO_FRAME_TAIL, streams, call, None,
-        None, None, seq, offset, FRAME_LIMIT)
+    encode_staged(ci, None, None, None, mut ops, order, pages.NO_FRAME_TAIL, streams, None, seq,
+        offset, FRAME_LIMIT)
 }
 
 // Hand-derived COMMIT bytes: delete key 1, then put key 2 = 33. Check from
@@ -564,8 +542,7 @@ pub fn law_frames(c: Clock) -> bool {
         }
         let ci = info(mut tx)
         failure_result_from_rep(types.capacity(txn.test_encode_rows(mut tx.inner, scoped fn(
-            mut rows: pages.DataRows, _streams: pages.DataRows, _call: Option[
-            format.CallSection]) -> Result[Bytes, Capacity] {
+            mut rows: pages.DataRows, _streams: pages.DataRows) -> Result[Bytes, Capacity] {
             encode_commit(ci, mut rows, 1, 72)
         })))
     })

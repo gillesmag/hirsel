@@ -12,9 +12,8 @@ pub fn define_test_collection[Event: inert + shareable + send](mut tx: TxState[E
 
 // The frame fixtures encode in place so they exercise the spare tail bytes.
 pub fn test_encode_rows[Event: inert + shareable + send, R](mut tx: TxState[Event],
-    encode: scoped[view] fn(mut pages.DataRows, pages.DataRows, Option[format.CallSection]) -> R) ->
-    R {
-    encode(mut tx.ops.rows, tx.stream_ops.rows, tx.call)
+    encode: scoped[view] fn(mut pages.DataRows, pages.DataRows) -> R) -> R {
+    encode(mut tx.ops.rows, tx.stream_ops.rows)
 }
 
 pub fn set_tx_frame_bytes[Event: inert + shareable + send](mut tx: TxState[Event], frame: Option[
@@ -24,9 +23,4 @@ pub fn set_tx_frame_bytes[Event: inert + shareable + send](mut tx: TxState[Event
 
 pub fn set_tx_extra_bytes[Event: inert + shareable + send](mut tx: TxState[Event], extra: u64) {
     tx.extra_bytes = extra
-}
-
-pub fn set_tx_call[Event: inert + shareable + send](mut tx: TxState[Event], take section: Option[
-    format.CallSection]) {
-    tx.call = take section
 }

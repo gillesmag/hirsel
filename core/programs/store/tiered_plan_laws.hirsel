@@ -59,7 +59,7 @@ fn test_l63_tiered_plan_writes_deciding_priors() -> Result[(), Error] {
     let call = CallInfo(id: CallId(store: owner, branch: 0, version: 1), at: 1, seed: 0)
     let wire = failure_result_from_rep(types.capacity(encode_staged(call, Some(view base), None,
         Some(view plan.deltas), mut operations, order, pages.NO_FRAME_TAIL, pages.new_data_rows(),
-        None, None, None, None, 1, 72, FRAME_LIMIT)))?
+        None, 1, 72, FRAME_LIMIT)))?
     // The section starts at byte 37 and has a five-byte head. Each put
     // takes 31 bytes, and its prior comes 17 bytes after its tag.
     if list.len(wire) != 104 || format.word_be(wire, 51) != 2 || format.read_le(wire, 59, 4) != 7 ||

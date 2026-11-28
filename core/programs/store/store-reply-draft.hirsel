@@ -1,0 +1,80 @@
+fn registered_completion(db: Db, complete: Completion) -> Result[(), ServeError] {
+    if db.store != complete.store || open_number(db) != complete.open {
+        return Error(Before(Foreign, None))
+    }
+    if let Some(_) = complete.keyed {
+        return serve_before(check_claim_row(db, complete.stream, complete.request))
+    }
+    if let Some(active) = map.get(db.call_streams.admits, complete.stream) {
+        if active.reservation == complete.reservation && active.p == complete.p {
+            return Ok(())
+        }
+    }
+    Error(Before(Missing("reply"), None))
+}
+
+fn serve_before[R](take result: Result[R, Error]) -> Result[R, ServeError] {
+    match take result {
+        Ok(take value) => Ok(take value),
+        Error(take problem) => Error(Before(take problem, None)),
+    }
+}
+
+fn serve_after(take result: Result[(), Error]) -> Result[(), ServeError] {
+    match take result {
+        Ok(()) => Ok(()),
+        Error(take problem) => Error(After(take problem)),
+    }
+}
+
+fn save_reply(mut tx: Tx, complete: Completion, output: Bytes, credit: Option[format.KeyedCredit],
+    streams_max: u64) -> Result[(), Error] {
+    if let Some(keyed) = complete.keyed {
+        let Some(remaining) = credit else {
+            fail("store: keyed completion must apply its terminal credit")
+        }
+        return stage_claim_reply(mut tx, complete.stream, complete.request,
+            keyed.policy.retention_ms, output, remaining)
+    }
+    if let Some(insert) = view complete.insert {
+        failure_result_from_rep(txn.write_reserved_stream_changes(mut tx.inner, insert,
+            streams_max))?
+    }
+    let (take key, take value) = failure_result_from_rep(txn.reply_row(complete.stream, complete.p,
+        complete.request.b, output))?
+    failure_result_from_rep(txn.stream_write(mut tx.inner, take key, take value, 0))
+}
+
+fn stage_reply(mut tx: Tx, complete: Completion, reply_max: u64, credit: Option[format.KeyedCredit],
+    streams_max: u64, body: scoped[view] fn(mut Tx) -> Result[Bytes, Bytes]) -> Result[Bytes,
+    ServeReply] {
+    let returned = body(mut tx)
+    if let Some(problem) = txn.take_tx_refusal(mut tx.inner) {
+        return Error(BodyStop(OutOfBytes(problem)))
+    }
+    let (success, take output) = match take returned {
+        Ok(take payload) => {
+            match txn.tx_index_conflict(tx.inner) {
+                Some(Duplicate(name)) => return Error(BodyStop(Conflict(clone(name)))),
+                Some(Drifted(name)) => return Error(StoreFailure(Drift(clone(name)))),
+                None => (),
+            }
+            (true, take payload)
+        },
+        Error(take payload) => (false, take payload),
+    }
+    if list.len(output) > reply_max {
+        return Error(BodyStop(OutOfBytes(Capacity(requested: list.len(output),
+            available: reply_max))))
+    }
+    match save_reply(mut tx, complete, output, credit, streams_max) {
+        Ok(()) => (),
+        Error(Full(Allocation(problem))) => return Error(BodyStop(OutOfBytes(problem))),
+        Error(take problem) => return Error(StoreFailure(take problem)),
+    }
+    if success {
+        Ok(take output)
+    } else {
+        Error(KeptReply(take output))
+    }
+}

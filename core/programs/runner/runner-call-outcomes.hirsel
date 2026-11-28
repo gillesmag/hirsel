@@ -1,5 +1,5 @@
 pub fn wake_report_replay() -> runner.ReplayEntry[(), Hd] {
-    runner.replay_entry(code.describe(place), code.describe(schema), None, N_PLACE)
+    runner.replay_entry(code.describe(place), code.describe(schema), N_PLACE)
 }
 
 pub fn wake_report_main(a: Args, process: Process, err: Stderr, d: Dir, c: Clock, r: Random,

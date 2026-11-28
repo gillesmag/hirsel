@@ -58,8 +58,7 @@ pub fn empty_ops() -> DataOps {
 // copy). Lookups check a transaction's own ops, then its layers newest first.
 pub type Staged: shareable + send {
     ops: DataOps,
-    stream_ops: DataOps,
-    call: Option[format.CallSection]
+    stream_ops: DataOps
 }
 
 // The frame bytes of the op staged for `key`, in `ops` or the newest layer.

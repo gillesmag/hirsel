@@ -209,7 +209,7 @@ fn recovery_inspect(directory: Dir, clock: Clock, out: Stdout, options: store.Op
 }
 
 pub fn recovery_replay() -> ReplayEntry[(), RecoveryTables] {
-    replay_entry(code.describe(recovery_place), code.describe(recovery_schema), None,
+    replay_entry(code.describe(recovery_place), code.describe(recovery_schema),
         RECOVERY_PLACE_BYTES)
 }
 

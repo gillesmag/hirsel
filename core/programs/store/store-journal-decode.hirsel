@@ -1,18 +1,4 @@
 // S3 journal payloads are decoded exactly before their effects are applied.
-pub type CallRecord: codec + shareable + send {
-    key: Bytes,
-    args: Bytes,
-    stream: StreamKey,
-    // AD1: code.revision of the entry that ran, exactly 32 bytes; None only
-    // when the program was assembled without revisions. Never 32 zero bytes.
-    revision: Option[Bytes],
-    // The code that ran: u64 n ‖ u64 s, big-endian, then the replay identity
-    // (32 bytes, or none when the launch has no identity), RUNNER-SPEC §7.
-    code: Bytes
-}
-
-pub type StopKind: codec + key = Raised | OutOfSteps(u64) | OutOfBytes | Conflict
-
 fn journal_decode_commit(file: String, raw: Bytes) -> Result[format.JournalCommit, Error] {
     let mut at = 0u64
     let br: u32 = int.truncate(failure_result_from_rep(format.disk_number(file, raw, mut at, 4))?)
@@ -25,7 +11,6 @@ fn journal_decode_commit(file: String, raw: Bytes) -> Result[format.JournalCommi
     let mut data: List[format.JournalOp] = list.new()
     let mut streams: List[format.JournalOp] = list.new()
     let mut keyed: List[format.KeyedEdit] = list.new()
-    let mut call: Option[format.CallSection] = None
     let mut previous_tag: Option[u64] = None
     for _ in 0u64 .. sections {
         let tag = failure_result_from_rep(format.disk_number(file, raw, mut at, 1))?
@@ -39,12 +24,10 @@ fn journal_decode_commit(file: String, raw: Bytes) -> Result[format.JournalCommi
         previous_tag = Some(tag)
         match tag {
             0 => {
-                data = failure_result_from_rep(format.journal_ops(file, raw, false, mut at,
-                    mut call))?
+                data = failure_result_from_rep(format.journal_ops(file, raw, false, mut at))?
             },
             1 => {
-                streams = failure_result_from_rep(format.journal_ops(file, raw, true, mut at,
-                    mut call))?
+                streams = failure_result_from_rep(format.journal_ops(file, raw, true, mut at))?
                 for operation in streams {
                     if list.len(operation.key) == 0u64 {
                         return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
@@ -52,13 +35,9 @@ fn journal_decode_commit(file: String, raw: Bytes) -> Result[format.JournalCommi
                 }
             },
             2 => {
-                let mut no_call: Option[format.CallSection] = None
                 let mut control_rows = failure_result_from_rep(format.journal_ops(file, raw, true,
-                    mut at, mut no_call))?
+                    mut at))?
                 if list.len(control_rows) != 1u64 || list.len(control_rows[0u64].key) != 0u64 {
-                    return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
-                }
-                if let Some(_) = no_call {
                     return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
                 }
                 let row = option.unwrap(list.pop(mut control_rows))
@@ -82,20 +61,8 @@ fn journal_decode_commit(file: String, raw: Bytes) -> Result[format.JournalCommi
     if at != list.len(raw) {
         return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
     }
-    if let Some(c) = call {
-        let mut matching = 0u64
-        for op in streams {
-            if format.stream_record_matches(op.key, c.record.stream.caller.issuer,
-                c.record.stream.caller.subject, c.record.stream.id.t, c.record.stream.id.n) {
-                matching += 1
-            }
-        }
-        if matching != 1 {
-            return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
-        }
-    }
     Ok(format.JournalCommit(branch: br, version: head, at: wall, data: take data,
-        streams: take streams, keyed: take keyed, call: take call, payload: list.len(raw)))
+        streams: take streams, keyed: take keyed, payload: list.len(raw)))
 }
 
 fn journal_decode(file: String, kind: u16, raw: Bytes) -> Result[format.JournalEvent, Error] {

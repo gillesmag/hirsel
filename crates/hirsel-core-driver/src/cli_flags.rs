@@ -150,7 +150,6 @@ flags! {
     RestoreTarget ["--target"] "SELECTOR" => "Select latest, version:BRANCH,V, at:BRANCH,MS, or boundary:TOKEN.";
     RestoreTo ["--to"] "DEST" => "Publish under a fresh identity at this destination.";
     StoreRelease ["--release"] "EXE" => "The release executable that checks or repairs the store.";
-    RecordedExecutable ["--recorded"] "EXE" => "The release executable that wrote the journal's call records.";
     Inputs ["--inputs"] "MANIFEST" => "Read an explicit CorpusManifest JSON file.";
     Metrics ["--metrics"] "FILE" => "Write exclusive stage instruction measurements.";
     ProfileFront ["--profile-front"] => "Include nested published-image work in --metrics (adds profiling overhead).";

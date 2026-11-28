@@ -121,21 +121,6 @@ fn reserve_tiered_freed[R, A](mut db: Db, ran: Ran[R, A]) -> Option[StoreCapacit
 fn commit_prepared[R, A](mut db: Db, i: u64, take ran: Ran[R, A], take publication: Publication) ->
     (Outcome[R, A], Option[format.DraftFrame]) {
     db.call_streams.keyed_credit = txn.draft_credit(db.call_streams.keyed_credit, ran.keyed)
-    if i == 0u64 {
-        for reply_slot in 0u64 .. pages.data_row_count(ran.replies) {
-            let drafted_reply = pages.data_row(ran.replies, reply_slot)
-            if map.contains(db.call_streams.admits, drafted_reply.key) {
-                let settled = match drafted_reply.value {
-                    None => true,
-                    Some(raw) => result.unwrap(txn.stream_state(format.staged_bytes(raw))).state ==
-                        2u8,
-                }
-                if settled {
-                    let _ = map.remove(mut db.call_streams.admits, drafted_reply.key)
-                }
-            }
-        }
-    }
     let mut ready = take ran
     if let Some(take inline_plan) = replace(mut ready.inline_plan, None) {
         let mut plan = take inline_plan
@@ -219,8 +204,7 @@ fn keyed_draft_empty(db: Db, keyed: Option[format.KeyedDraft]) -> bool {
     }
 }
 
-fn draft_is_empty[R, A](db: Db, force_frame: bool, rec: Option[CallRecord], settlement: Option[
-    format.Settlement], prepared: txn.Prepared[R, A]) -> bool {
+fn draft_is_empty[R, A](db: Db, force_frame: bool, prepared: txn.Prepared[R, A]) -> bool {
     if force_frame || prepared.observed_info {
         return false
     }
@@ -231,15 +215,6 @@ fn draft_is_empty[R, A](db: Db, force_frame: bool, rec: Option[CallRecord], sett
         return false
     }
     if !keyed_draft_empty(db, prepared.keyed) {
-        return false
-    }
-    if let Some(_) = prepared.call {
-        return false
-    }
-    if let Some(_) = rec {
-        return false
-    }
-    if let Some(_) = settlement {
         return false
     }
     true

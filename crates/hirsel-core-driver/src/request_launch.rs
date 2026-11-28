@@ -101,7 +101,7 @@ pub(super) fn store_tool(
             .iter()
             .any(|option| matches!(option, crate::cli::StoreOption::StoreRelease(_)));
     conclude(Outcome::Exit(
-        if matches!(invocation.command.name, "store rehearse" | "tape check") || releases {
+        if invocation.command.name == "store rehearse" || releases {
             dry_run::run(invocation)?
         } else {
             store_cli::run(invocation)?

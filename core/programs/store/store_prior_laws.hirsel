@@ -42,8 +42,7 @@ fn cached_prior_conflict_safety(c: Clock) -> Result[(), Error] waits {
     }
     let before = failure_result_from_rep(types.capacity(encode_staged(ci, Some(pages.holder_heads(
         db.holders)[0].roots.collections), Some(staged.base_stamp), None, mut staged.ops,
-        staged.order, pages.NO_FRAME_TAIL, staged.stream_ops, None, None, None, None, 1, 72,
-        FRAME_LIMIT)))?
+        staged.order, pages.NO_FRAME_TAIL, staged.stream_ops, None, 1, 72, FRAME_LIMIT)))?
     if !prior_fixture_frame(before, 0, 1, 77, 35) {
         return Error(Missing("frame on the original head"))
     }
@@ -54,8 +53,7 @@ fn cached_prior_conflict_safety(c: Clock) -> Result[(), Error] waits {
     }
     let after = failure_result_from_rep(types.capacity(encode_staged(ci, Some(pages.holder_heads(
         db.holders)[0].roots.collections), Some(staged.base_stamp), None, mut staged.ops,
-        staged.order, pages.NO_FRAME_TAIL, staged.stream_ops, None, None, None, None, 1, 72,
-        FRAME_LIMIT)))?
+        staged.order, pages.NO_FRAME_TAIL, staged.stream_ops, None, 1, 72, FRAME_LIMIT)))?
     if !prior_fixture_frame(after, 0, 1, 77, 24) {
         return Error(Missing("frame on the moved head"))
     }
@@ -890,8 +888,8 @@ fn sorted_batch_equivalence() -> Result[(), Error] {
         let ci = CallInfo(id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: round + 1),
             at: round, seed: 0)
         let wire = failure_result_from_rep(types.capacity(encode_staged(ci, Some(view oracle), None,
-            None, mut ops, order, pages.NO_FRAME_TAIL, pages.new_data_rows(), None, None, None,
-            None, 1, 72, FRAME_LIMIT)))?
+            None, mut ops, order, pages.NO_FRAME_TAIL, pages.new_data_rows(), None, 1, 72,
+            FRAME_LIMIT)))?
         let frame = journal_decode_commit("batch", list.slice(wire, 16, list.len(wire)))?
         for op in frame.data {
             if let Some(value) = op.value {

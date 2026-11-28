@@ -400,7 +400,7 @@ fn l87_fold_fork_shape(source: pager.TieredPageSource, base: std.page.PagePtr) -
     list.push(mut deleted, format.JournalOp(key: failure_result_from_rep(pager.log_key(9, 2))?,
         value: None, direct: None, prior: 7, trim: None))
     journal_apply("j-1", mut replay, Commit(format.JournalCommit(branch: 0, version: 1, at: 1,
-        data: take deleted, streams: list.new(), keyed: list.new(), call: None, payload: 0)))?
+        data: take deleted, streams: list.new(), keyed: list.new(), payload: 0)))?
     journal_apply("j-1", mut replay, Fork(format.JournalFork(id: 1, parent: 0, forked_at: 1,
         name: "beta", watermark: 60)))?
     journal_apply("j-1", mut replay, l68_replay_put(1, 2, 0, "stored")?)?

@@ -694,8 +694,8 @@ fn answer_opened(mut r: Rig, name: String, version: u64) waits {
     let ch = last(r, name)
     let mut events: List[launcher.Event] = list.new()
     list.push(mut events, Placed(take ch, PlaceOpened(runner.PlaceReady(version: version,
-        store_hi: 1u64, store_lo: 2u64, release: release_at(version), retain_from: 0u64,
-        ready_ns: 0u64, read: list.new()))))
+        store_hi: 1u64, store_lo: 2u64, release: release_at(version), ready_ns: 0u64,
+        read: list.new()))))
     feed(mut r, take events)
 }
 
@@ -1308,8 +1308,7 @@ fn place_answers(mut r: Rig, store_at: u64) waits {
     }
     let reply: runner.HostReply = if selected == store_at {
         PlaceOpened(runner.PlaceReady(version: store_at, store_hi: 1u64, store_lo: 2u64,
-            release: release_at(store_at), retain_from: 0u64, ready_ns: 0u64, read: cutover_read(
-            store_at)))
+            release: release_at(store_at), ready_ns: 0u64, read: cutover_read(store_at)))
     } else {
         PlaceCurrent(store_at, cutover_read(store_at))
     }

@@ -12,7 +12,7 @@ fn schema(mut _d: store.Declare) -> Result[(), store.Error] {
 }
 
 pub fn replay() -> runner.ReplayEntry[(), ()] {
-    runner.replay_entry(code.describe(place), code.describe(schema), None, 1048576u64)
+    runner.replay_entry(code.describe(place), code.describe(schema), 1048576u64)
 }
 
 pub fn main(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, process: Process,

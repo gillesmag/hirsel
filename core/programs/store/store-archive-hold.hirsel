@@ -186,9 +186,8 @@ fn disk_start_with_mode(d: Dir, c: Clock, r: Random, options: Options, mode: Arc
             return Ok(journal.DiskStartup(store: id, fence: 0, state: take genesis, live: 0,
                 tiered: 0, resident_pages: 0, uncovered: 0, next_node: 0, next_table: 1,
                 generation: 1, cut_first: 1, archive_prev_first: 1, binding_id: 0,
-                held_receipts: list.new(), recorded_after: 0, seq: 1, segment: take segment,
-                end_file: take end_file, header: take header, creation: take creation,
-                pages: take page_disk, limits))
+                held_receipts: list.new(), seq: 1, segment: take segment, end_file: take end_file,
+                header: take header, creation: take creation, pages: take page_disk, limits))
         },
         Error(take problem) => return Error(take problem),
     }
@@ -202,7 +201,6 @@ fn disk_start_with_mode(d: Dir, c: Clock, r: Random, options: Options, mode: Arc
     let owners = disk_allocation(scoped fn() -> Result[Map[manifest.IncomingEdge, u64], Error] {
         Ok(manifest.located_owners(loaded.manifest))
     })?
-    let recorded_after = manifested.tips[0u64].head
     let initial = failure_result_from_rep(pager.journal_replay_manifest(take manifested,
         loaded.manifest))?
     let preview = match mode {
@@ -252,9 +250,9 @@ fn disk_start_with_mode(d: Dir, c: Clock, r: Random, options: Options, mode: Arc
         next_node: next_node, next_table: page_record.next_table,
         generation: page_record.generation, cut_first: page_record.first_live,
         archive_prev_first: page_record.prev_first, binding_id: page_record.binding_id,
-        held_receipts: take kept_receipts, recorded_after: recorded_after, seq: seq,
-        segment: take segment, end_file: take end_file, header: take header,
-        creation: take creation, pages: take page_disk, limits: page_record.limits))
+        held_receipts: take kept_receipts, seq: seq, segment: take segment, end_file: take end_file,
+        header: take header, creation: take creation, pages: take page_disk,
+        limits: page_record.limits))
 }
 
 fn disk_session_with_mode(d: Dir, clock: Clock, r: Random, options: Options,
@@ -459,9 +457,9 @@ fn open_started(tasks: Tasks, d: Dir, c: Clock, r: Random, options: Options,
         tiered: tiered, resident_pages: resident_pages, uncovered: uncovered, next_node: next_node,
         next_table: next_table, generation: generation, cut_first: cut_first,
         archive_prev_first: archive_prev_first, binding_id: binding_id,
-        held_receipts: take held_receipts, recorded_after: recorded_after, seq: seq,
-        segment: take segment, end_file: take end_file, header: take header,
-        creation: take creation, pages: take page_disk, limits: limits) = take startup
+        held_receipts: take held_receipts, seq: seq, segment: take segment, end_file: take end_file,
+        header: take header, creation: take creation, pages: take page_disk, limits: limits) =
+        take startup
     let id = store_key_from_rep(store)
     let mut db = disk_allocation(scoped fn() -> Result[Db, Error] {
         Ok(empty_db(c, id, options))
@@ -513,7 +511,7 @@ fn open_started(tasks: Tasks, d: Dir, c: Clock, r: Random, options: Options,
         take held_receipts)
     db.disk = Some(DiskState(scrub_reader: None, preview: take preview, random: r, open: seq,
         options: take held_options, transfer: transfer.new_state(),
-        retention: journal.record_retention(cut_first, recorded_after), packs: take page_disk,
+        retention: journal.record_retention(cut_first), packs: take page_disk,
         archive_hold: take archive_hold, pending_binding: None, archiver: None, backend: DirBackend(
         take directory), tasks, tiered: take reader_state))
     Ok(take db)

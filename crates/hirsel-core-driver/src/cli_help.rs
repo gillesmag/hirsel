@@ -157,9 +157,6 @@ pub(crate) fn describe(command: &CommandSpec) -> serde_json::Value {
             ),
             ReadContract::DevStop => ("dev", "operator_uid", "session stops", false),
             ReadContract::Rehearsal => ("store", "local", "migration preview completed", false),
-            ReadContract::TapeCheck => {
-                ("store", "local", "retained journal interval checked", false)
-            }
             ReadContract::Execute => ("local_or_host_pin", "local", "guest or replay ended", false),
             ReadContract::TapeExport => ("file", "local", "private export written", false),
             ReadContract::Operation => ("host", "operator_uid", "catalog row read", true),
@@ -173,8 +170,7 @@ pub(crate) fn describe(command: &CommandSpec) -> serde_json::Value {
             | ReadContract::TapeExport
             | ReadContract::DevStream
             | ReadContract::Execute
-            | ReadContract::Rehearsal
-            | ReadContract::TapeCheck => "execute",
+            | ReadContract::Rehearsal => "execute",
             ReadContract::DevWait | ReadContract::DevStop => "wait",
             ReadContract::Retirement | ReadContract::Expiry => "plan",
             _ => "read",

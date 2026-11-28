@@ -57,7 +57,6 @@ impl Wire for HostReply {
                 w.u64(ready.store_hi);
                 w.u64(ready.store_lo);
                 w.bytes(&ready.release);
-                w.u64(ready.retain_from);
                 w.u64(ready.ready_ns);
                 w.bytes(&ready.read);
             }
@@ -120,7 +119,6 @@ impl Wire for HostReply {
                 store_hi: r.u64()?,
                 store_lo: r.u64()?,
                 release: r.bytes()?,
-                retain_from: r.u64()?,
                 ready_ns: r.u64()?,
                 read: r.bytes()?,
             }),

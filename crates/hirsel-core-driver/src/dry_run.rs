@@ -4,10 +4,9 @@
 
 use crate::cli::{Request, StoreOption as Opt};
 use crate::native_entry::launch_config;
-use crate::package_content::Sha256Writer;
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, BufRead, Read, Seek},
+    io::{self, Read, Seek},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::Stdio,
@@ -59,11 +58,6 @@ fn execute(
             b"hirsel store verify\n",
             "store verify DIR --release EXE",
         ),
-        "tape check" => (
-            "--hirsel-tapes-check",
-            b"hirsel tapes check\n",
-            "tape check DIR --recorded EXE --release EXE",
-        ),
         _ => (
             "--hirsel-store-repair",
             b"hirsel store repair\n",
@@ -71,12 +65,10 @@ fn execute(
         ),
     };
     let (mut executable, store) = (None, invocation.positional.map(PathBuf::from));
-    let mut recorded = None;
     for option in invocation.options {
         let (destination, value) = match option {
             Opt::Json => continue,
             Opt::StoreRelease(value) => (&mut executable, value),
-            Opt::RecordedExecutable(value) if name == "tape check" => (&mut recorded, value),
             _ => return Err(format!("usage: hirsel {usage}").into()),
         };
         if destination.is_some() {
@@ -96,12 +88,6 @@ fn execute(
         eprintln!("hirsel: {} is not a place", executable.display());
         return Ok(NOT_A_PLACE);
     }
-    let witness = if name == "tape check" {
-        let recorded = recorded.ok_or_else(|| format!("usage: hirsel {usage}"))?;
-        Some(witness_pair(&recorded, &file)?)
-    } else {
-        None
-    };
     // A dry run and a verify read a clone and never write the store. A repair
     // writes it in place, so it needs the store stopped.
     let image = tempfile::tempdir()?;
@@ -122,11 +108,8 @@ fn execute(
     };
 
     let mut report = tempfile::tempfile()?;
-    let launch_flag = witness
-        .as_ref()
-        .map_or_else(|| flag.to_owned(), |(digest, _)| format!("{flag}={digest}"));
     let status = crate::host::release_command(&file, &executable)
-        .arg(launch_flag)
+        .arg(flag)
         .arg(target)
         .args(invocation.arguments)
         .stdin(Stdio::null())
@@ -140,29 +123,10 @@ fn execute(
     let mut seen = vec![0; header.len()];
     if report.read_exact(&mut seen).is_ok() && seen == header {
         if let Some(env) = machine {
-            if let Some((_, identity)) = witness {
-                let mut summary = None;
-                for line in io::BufReader::new(report).lines() {
-                    let line: serde_json::Value = serde_json::from_str(&line?)?;
-                    if line["through"].is_u64() {
-                        summary = Some(line);
-                    }
-                }
-                let mut coverage = summary.ok_or("the witness did not report journal coverage")?;
-                for value in coverage.as_object_mut().unwrap().values_mut() {
-                    let number = value.as_u64().ok_or("invalid tape check count")?;
-                    *value = serde_json::json!(number.to_string());
-                }
-                env.result = serde_json::json!({"witness":identity, "coverage":coverage});
-            } else {
-                let mut text = String::new();
-                report.read_to_string(&mut text)?;
-                env.result = serde_json::json!({"report":text});
-            }
+            let mut text = String::new();
+            report.read_to_string(&mut text)?;
+            env.result = serde_json::json!({"report": text});
         } else {
-            if let Some((_, identity)) = witness {
-                println!("{identity}");
-            }
             io::copy(&mut report, &mut io::stdout().lock())?;
         }
     } else if status.success() {
@@ -177,38 +141,6 @@ fn open_executable(path: &Path) -> Result<File, Error> {
         .custom_flags(libc::O_NONBLOCK)
         .open(path)
         .map_err(|error| format!("{}: {error}", path.display()))?)
-}
-
-fn witness_pair(recorded: &Path, witness: &File) -> Result<(String, serde_json::Value), Error> {
-    let writer = open_executable(recorded)?;
-    if !writer.metadata()?.is_file() {
-        return Err(format!("{} is not a file", recorded.display()).into());
-    }
-    let (writer_backend, writer_revision) = launch_config::witness_identity(&writer)
-        .ok_or("the recorded executable has no Place compiler identity")?;
-    let (witness_backend, witness_revision) = launch_config::witness_identity(witness)
-        .ok_or("the witness executable has no Place compiler identity")?;
-    if writer_revision != witness_revision {
-        return Err("the recorded and witness code revisions differ".into());
-    }
-    if writer_backend == witness_backend {
-        return Err("the witness must use the other compiler backend".into());
-    }
-    let digest = |mut file: &File| -> Result<String, Error> {
-        file.rewind()?;
-        let mut hash = Sha256Writer::default();
-        io::copy(&mut file, &mut hash)?;
-        Ok(hirsel_core_ids::hex::encode(&hash.finish()))
-    };
-    let writer_digest = digest(&writer)?;
-    let identity = serde_json::json!({
-        "revision": hirsel_core_ids::hex::encode(&writer_revision),
-        "recorded_backend": writer_backend,
-        "recorded_image": writer_digest,
-        "witness_backend": witness_backend,
-        "witness_image": digest(witness)?,
-    });
-    Ok((writer_digest, identity))
 }
 
 fn open_file(path: &Path) -> io::Result<File> {

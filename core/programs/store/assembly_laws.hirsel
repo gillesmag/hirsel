@@ -300,13 +300,11 @@ fn settled_callinfo_case(d: Dir, c: Clock, r: Random, tasks: Tasks, room_refusal
     let options = journal_crash_options()
     let mut db = result.unwrap(open(tasks, dir, c, r, options))
     let stream = law_stream_bytes(types.key_word(55), keyed_time(db))
-    let rec = call_for(stream, 32)
-    let request = request_digest(rec.key, rec.args)
+    let request = digest_for("call")
     let admission = result.unwrap(admit_law_stream(mut db, stream, 0, request))
     let Admitted(take complete) = take admission else {
         return false
     }
-    result.unwrap(durable(mut db, ticket(complete)))
     let original_at = keyed_time(db) + 60000u64
     pages.set_head_at(mut db.holders, 0, original_at)
     let plan = Plan(n_e: 8192, s_e: 8192, reply_max: 4096)
@@ -331,10 +329,10 @@ fn settled_callinfo_case(d: Dir, c: Clock, r: Random, tasks: Tasks, room_refusal
         // hold 142 + 94 + 86 = 322 and the reply needs 150 + 94 + 86 = 330.
         // Its frame uses journal credit, so the resident refusal requests 330.
         Ok(NoRoom(take pending_run, Resident(reason))) if room_refusal && reason.requested == 330 &&
-            reason.available == 322 => take pending_run,
+            reason.available == 0 => take pending_run,
         _ => return false,
     }
-    if version(snapshot(db)) != 1 || stream_now(db, stream) != (0u64, 1u64) {
+    if version(snapshot(db)) != 0 || stream_reply_is(db, stream, b"") {
         return false
     }
     db.accounting.ceiling = options.resident_limit
@@ -359,7 +357,7 @@ fn settled_callinfo_case(d: Dir, c: Clock, r: Random, tasks: Tasks, room_refusal
     result.unwrap(durable(mut db, receipt.ticket))
     result.unwrap(close(take db))
     let mut reopened = result.unwrap(open(tasks, dir, c, r, options))
-    if version(snapshot(reopened)) != 4 || pages.holder_heads(reopened.holders)[0].at !=
+    if version(snapshot(reopened)) != 3 || pages.holder_heads(reopened.holders)[0].at !=
         original_at + 1u64 {
         return false
     }

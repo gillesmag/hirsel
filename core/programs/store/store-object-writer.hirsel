@@ -309,7 +309,7 @@ fn open_object_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
         None => take blank,
     }
     let binding_id = history.open_base_binding_id(chosen_base)
-    let (generation, fence, recorded_after, sweep, take checkpoint_packs) = history.open_base_parts(
+    let (generation, fence, sweep, take checkpoint_packs) = history.open_base_parts(
         take chosen_base)
     let mut pages = take checkpoint_packs
     if let Some(take won) = take claim {
@@ -335,9 +335,9 @@ fn open_object_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
     db.accounting.page_resident = manifest.resident_location_charge(manifest.pack_locations(pages))
     db.disk = Some(DiskState(scrub_reader: Some((take scrub_reader, op_ms)),
         preview: take source_preview, random: r, open: head.pair.epoch, options: take held_options,
-        transfer: transfer.new_state(), retention: journal.record_retention(head.checkpoint.seq,
-        recorded_after), packs: take pages, archive_hold: manifest.recovered_archive_hold(
-        binding_id, None, head.checkpoint.seq, list.new()), pending_binding: None, archiver: None,
+        transfer: transfer.new_state(), retention: journal.record_retention(head.checkpoint.seq),
+        packs: take pages, archive_hold: manifest.recovered_archive_hold(binding_id, None,
+        head.checkpoint.seq, list.new()), pending_binding: None, archiver: None,
         backend: ObjectBackend(take object), tasks, tiered: take tiered))
     // Forced open-time cut (§12.11.5 step 7, AP16): a refused cut does not fail open.
     if force_open_cut {
@@ -628,15 +628,11 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
     let (take candidate_pages, take compaction, take published, generation, settled, take tails) =
         plan?
     let resident_pages = manifest.resident_location_charge(manifest.pack_locations(candidate_pages))
-    let recorded_after = match delta {
-        ReplaceMain(main, _) => main.head,
-        _ => pages.holder_heads(db.holders)[0].head,
-    }
     write_disk(mut db.disk, (take candidate_pages, take published), scoped fn(mut state: DiskState,
         take installation: (manifest.PackDiskState, object_writer.PublishedCut)) {
         let (take installed, take installed_cut) = take installation
         manifest.install_pack_cut(mut state.packs, take installed)
-        state.retention = journal.record_retention(seq, recorded_after)
+        state.retention = journal.record_retention(seq)
         if let Some(next_binding) = replace(mut state.pending_binding, None) {
             state.archive_hold.binding_id = next_binding
         }

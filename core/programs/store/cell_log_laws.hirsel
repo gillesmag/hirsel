@@ -217,7 +217,7 @@ fn cell_log_frame_case() -> bool {
     }
     list.append(mut payload, trims)
     // Section 1.8: issuer, subject length and subject, then two BE u64s.
-    let reply_header: Inline[u8, 13] =[1, 1, 0, 0, 0, 3, 19, 0, 0, 0, 0, 1, b's']
+    let reply_header: Inline[u8, 13] =[1, 1, 0, 0, 0, 1, 19, 0, 0, 0, 0, 1, b's']
     for byte in reply_header {
         list.push(mut payload, byte)
     }
@@ -226,18 +226,12 @@ fn cell_log_frame_case() -> bool {
     list.put_word_le(mut payload, 41u32)
     list.fill(mut payload, 40, 0u8)
     list.push(mut payload, 2u8)
-    list.fill(mut payload, 12, 0u8)
-    list.put_word_le(mut payload, 16u32)
-    list.fill(mut payload, 17, 0u8)
     let frame_ops = result.unwrap(journal_decode_commit("frame", payload))
-    let Some(call) = view frame_ops.call else {
-        return false
-    }
     let stream = StreamKey(caller: Caller(issuer: 0, subject: clone(string.as_bytes("s"))),
         id: StreamId(t: 1, n: 2))
-    if list.len(frame_ops.data) != 2 || list.len(frame_ops.streams) != 1 || call.record.stream !=
-        stream_key_to_rep(clone(stream)) || frame_ops.data[0].key != seven ||
-        frame_ops.data[1].key != eight {
+    if list.len(frame_ops.data) != 2 || list.len(frame_ops.streams) != 1 ||
+        frame_ops.streams[0].key != result.unwrap(stream_key_bytes(stream)) ||
+        frame_ops.data[0].key != seven || frame_ops.data[1].key != eight {
         return false
     }
     if let Some(_) = frame_ops.streams[0].trim {

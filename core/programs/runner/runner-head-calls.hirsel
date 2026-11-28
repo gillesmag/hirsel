@@ -49,8 +49,8 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
         }
         let ParkedCall(req: take q, served: take parked_call) = list.remove(mut hd.parked, i)
         let ran = match registered_adapter(hd.r, q.key) {
-            Some(Transact(_, _, _, _, go)) => (go.resume)(mut hd.db, take parked_call, hd.h,
-                q.caller, q.arg),
+            Some(Transact(_, _, _, go)) => (go.resume)(mut hd.db, take parked_call, hd.h, q.caller,
+                q.arg),
             _ => fail("runner: a parked call's entry is registered"),
         }
         settle_served(mut hd, take q, take ran)?
@@ -142,7 +142,6 @@ fn begin[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Reque
     }
     match take a {
         Admitted(take complete) => execute(mut hd, take q, take complete),
-        Abandoned(take complete) => execute(mut hd, take q, take complete),
         Duplicate(stored) => duplicate_reply(mut hd, take q, stored),
         Rejected(_) => {
             list.push(mut hd.waiting, Waiting(req: take q, parked: true, held_by_pause: false))
@@ -198,7 +197,7 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
         (Refused(Overloaded), None)
     } else if host.mono_ns(clock) >= deadline {
         (Refused(Deadline), None)
-    } else if let Some(Transact(_, _, _, _, adapters)) = registered_adapter(hd.r, key) {
+    } else if let Some(Transact(_, _, _, adapters)) = registered_adapter(hd.r, key) {
         let Some(run) = adapters.local else {
             return Error(Missing("unrecovered transaction"))
         }

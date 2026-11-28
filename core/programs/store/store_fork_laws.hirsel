@@ -785,33 +785,15 @@ fn mark_is(t: Ticket, n: u64) -> bool {
     }
 }
 
-// (position, state) of a stream on main, or (0, 0) when it has none.
-fn stream_now(db: Db, name: Bytes) -> (u64, u64) {
-    match pages.get_page_row(pages.holder_heads(db.holders)[0].roots.streams, name) {
-        Some(raw) => (format.read_le(raw, 0, 8), int.widen(raw[40])),
-        None => (0, 0)
-    }
-}
-
+// The latest completed position of a stream on main.
 fn stream_reply_is(db: Db, name: Bytes, want: Bytes) -> bool {
     match pages.get_page_row(pages.holder_heads(db.holders)[0].roots.streams, name) {
-        Some(raw) => list.len(raw) >= 41 && list.slice(raw, 41, list.len(raw)) == want,
+        Some(raw) => list.len(raw) >= format.STREAM_REPLY_HEADER && list.slice(raw,
+            format.STREAM_REPLY_HEADER, list.len(raw)) == want,
         None => false
     }
 }
 
-fn call_for(stream: Bytes, revision: u64) -> CallRecord {
-    let mut key: Bytes = list.new()
-    list.fill(mut key, 32, 1u8)
-    let mut args: Bytes = list.new()
-    list.fill(mut args, 16, 2u8)
-    let mut r: Bytes = list.new()
-    list.fill(mut r, revision, 3u8)
-    CallRecord(key: take key, args: take args, stream: option.unwrap(optional_stream_key_from_rep(
-        format.parse_stream_key(stream))), revision: Some(take r), code: code_vector())
-}
-
-// The digest of a request with call_for's entry key and these args.
 fn digest_for(args: String) -> RequestDigest {
     let mut key: Bytes = list.new()
     list.fill(mut key, 32, 1u8)

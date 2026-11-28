@@ -271,7 +271,7 @@ fn wire_plan_local[G: send, H: shareable + inert + send](s: WireSession[G], r: R
     if let Gone = known {
         return Ok(LocalRefusal(id, Failed(Gone)))
     }
-    let Some(Transact(_, _, _, _, adapters)) = registered_adapter(r, key) else {
+    let Some(Transact(_, _, _, adapters)) = registered_adapter(r, key) else {
         return Ok(LocalRefusal(id, Refused(Malformed(Bad(kind: 6u32, at: 0u64)))))
     }
     if none(adapters.local) {
@@ -448,7 +448,7 @@ fn wire_plan_call[G: send, H: shareable + inert + send](mut s: WireSession[G], r
                     },
                     _ => Uncallable,
                 },
-                Some(Transact(_, _, _, _, adapters)) => if none(adapters.local) {
+                Some(Transact(_, _, _, adapters)) => if none(adapters.local) {
                     Durable
                 } else {
                     return Ok(PlanRefusal(stream, p, Malformed(Bad(kind: 6u32, at: 0u64))))

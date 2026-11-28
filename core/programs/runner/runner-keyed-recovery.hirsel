@@ -193,14 +193,6 @@ fn startup_claims[G: send, H: shareable + inert + send](mut db: store.Db, reg: R
         sweep: store.claim_sweep_start(), timing: operator.recovery_timing(settings)))))
 }
 
-fn claim_run_record(activation: KeyedEntryRecord, arguments: Bytes, revision: Option[Bytes],
-    replay_identity: Bytes) -> Result[store.KeyedCallRecord, store.Error] {
-    let encoding = code_bytes(activation.n_e, activation.s_e, replay_identity) ?=> |problem| Full(
-        Allocation(problem))
-    Ok(store.KeyedCallRecord(entry: copy_bytes(activation.entry)?, args: copy_bytes(arguments)?,
-        revision: clone(revision), code: take encoding))
-}
-
 fn finish_recovered[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut queue: ClaimQueue,
     claim: Bytes, settled: store.Receipt) {
     recovery_replied(mut queue, claim)
@@ -311,23 +303,18 @@ fn run_claim_recovery[G: send, H: shareable + inert + send](mut hd: Head[G, H],
         }
         if transactional {
             let ran = {
-                let Some(Transact(_, _, revision, _, go)) = registered_adapter(hd.r,
-                    activation.entry) else {
+                let Some(Transact(_, _, _, go)) = registered_adapter(hd.r, activation.entry) else {
                     fail("runner: a keyed entry's slot was removed")
                 }
-                let record = claim_run_record(activation, run.arguments, revision,
-                    hd.replay_identity)?
                 let plan = store.Plan(n_e: activation.n_e, s_e: activation.s_e,
                     reply_max: store.CLAIM_DONE_MAX)
-                (go.serve)(mut hd.db, store.keyed_completion(take completion, take record), plan,
-                    hd.h, run.caller, mut run.arguments)
+                (go.serve)(mut hd.db, store.keyed_completion(take completion), plan, hd.h,
+                    run.caller, mut run.arguments)
             }
             return recovery_settlement(mut hd, mut state, take run, take ran)
         }
     }
-    let record = claim_run_record(activation, run.arguments, None, hd.replay_identity)?
-    let untried = store.untried(store.keyed_completion(take completion, take record),
-        store.next_call_info(hd.db))
+    let untried = store.untried(store.keyed_completion(take completion))
     conclude_recovered(mut hd, mut state.queue, take run, take untried, Failed(Gone))
 }
 
@@ -504,7 +491,7 @@ fn resume_recovery[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> 
         answer_claim_waiters(mut hd, take waiters, Abandoned, None)
     } else {
         let served = match registered_adapter(hd.r, run.entry) {
-            Some(Transact(_, _, _, _, go)) => (go.resume)(mut hd.db, take parked_call, hd.h,
+            Some(Transact(_, _, _, go)) => (go.resume)(mut hd.db, take parked_call, hd.h,
                 run.caller, run.arguments),
             _ => fail("runner: a parked keyed call's entry is registered"),
         }

@@ -194,8 +194,7 @@ pub type Prepared[R, A] {
     first_stamp: u64,
     inline_plan: Option[InlineDraft],
     observed_info: bool,
-    skipped: bool,
-    call: Option[format.CallSection]
+    skipped: bool
 }
 
 pub type BodyDraft[R, A] = BodyPrepared(Prepared[R, A]) | OutOfRoom(types.CapacityRep)
@@ -258,7 +257,7 @@ pub fn finish_body[Event: inert + shareable + send, R, A](take state: TxState[Ev
         tx.resident = keyed_draft_live(base, keyed.edits, tx.retain_old, tx.resident)
     }
     let TxState(roots: take roots, resident: live_bytes, frame_tail: frame_tail, ops: take ops,
-        stream_ops: take stream_ops, keyed: take keyed, call: take call, ..) = take tx
+        stream_ops: take stream_ops, keyed: take keyed, ..) = take tx
     let saw_info = cell.replace(observed, false)
     let pages.DataOps(cells: take cells, ..) = take ops
     seal_cell_edits(mut rows, cells)
@@ -276,7 +275,7 @@ pub fn finish_body[Event: inert + shareable + send, R, A](take state: TxState[Ev
         live: live_bytes, frame: None, ops: take rows, order: take order,
         base_stamp: pages.tree_stamp(base.collections), frame_tail: frame_tail,
         stream_ops: take stream_rows, keyed: take keyed, first_stamp: first_stamp,
-        inline_plan: None, observed_info: saw_info, skipped: false, call: take call))
+        inline_plan: None, observed_info: saw_info, skipped: false))
 }
 
 // A body whose commit the admission bound decides (section 1.11): one that

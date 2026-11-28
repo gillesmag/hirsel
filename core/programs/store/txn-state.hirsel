@@ -55,7 +55,6 @@ pub opaque scoped type TxState[Event: inert + shareable + send] {
     stream_ops: pages.DataOps,
     keyed: Option[format.KeyedDraft],
     extra_bytes: u64,
-    call: Option[format.CallSection],
     // Layers beneath `ops`, oldest first. The last `own` are this Tx's own
     // staged writes, frozen when it entered a callback; the rest are shared
     // with the transactions it runs inside. `rows` and `streams` count the
@@ -221,7 +220,6 @@ pub type Drafted[R, E] {
     view_tree: core.Cell[Option[TxView]],
     stream_ops: pages.DataOps,
     extra_bytes: u64,
-    call: Option[format.CallSection],
     rows: u64,
     cell_rows: u64,
     trim_rows: u64,
@@ -236,15 +234,13 @@ pub fn drafted_tx[Event: inert + shareable + send, R, E](take draft: TxState[Eve
     let TxState(roots: take roots, ids: ids, resident: resident, frame_tail: frame_tail,
         refusal: refusal, index_conflict: take conflict, drift: take drift,
         frame_bytes: frame_bytes, wrote: wrote, ops: take ops, tiered_writes: take tiered_writes,
-        view_tree: take cached, stream_ops: take stream_ops, extra_bytes: extra_bytes,
-        call: take call, rows: rows, cell_rows: cell_rows, trim_rows: trim_rows, streams: streams,
-        ..) = take draft
+        view_tree: take cached, stream_ops: take stream_ops, extra_bytes: extra_bytes, rows: rows,
+        cell_rows: cell_rows, trim_rows: trim_rows, streams: streams, ..) = take draft
     Drafted(roots: take roots, ids: ids, resident: resident, frame_tail: frame_tail,
         refusal: refusal, index_conflict: take conflict, drift: take drift,
         frame_bytes: frame_bytes, wrote: wrote, ops: take ops, tiered_writes: take tiered_writes,
-        view_tree: take cached, stream_ops: take stream_ops, extra_bytes: extra_bytes,
-        call: take call, rows: rows, cell_rows: cell_rows, trim_rows: trim_rows, streams: streams,
-        result: take result)
+        view_tree: take cached, stream_ops: take stream_ops, extra_bytes: extra_bytes, rows: rows,
+        cell_rows: cell_rows, trim_rows: trim_rows, streams: streams, result: take result)
 }
 
 // Moves what `tx` has staged into a layer its callback shares, leaving `tx`
@@ -252,7 +248,7 @@ pub fn drafted_tx[Event: inert + shareable + send, R, E](take draft: TxState[Eve
 // to copy. When it overruns, restore this overlay once the work is dropped.
 pub fn freeze[Event: inert + shareable + send](mut tx: TxState[Event]) {
     let layer = pages.Staged(ops: replace(mut tx.ops, pages.empty_ops()), stream_ops: replace(
-        mut tx.stream_ops, pages.empty_ops()), call: replace(mut tx.call, None))
+        mut tx.stream_ops, pages.empty_ops()))
     list.push(mut tx.below, arc.new(take layer))
     tx.own += 1
 }
@@ -262,10 +258,9 @@ pub fn restore_frozen[Event: inert + shareable + send](mut tx: TxState[Event]) {
         return
     }
     match arc.try_unwrap(take top) {
-        Ok(pages.Staged(ops: take ops, stream_ops: take stream_ops, call: take call)) => {
+        Ok(pages.Staged(ops: take ops, stream_ops: take stream_ops)) => {
             tx.ops = take ops
             tx.stream_ops = take stream_ops
-            tx.call = take call
             tx.own -= 1
         },
         Error(take shared) => list.push(mut tx.below, take shared),
@@ -284,7 +279,7 @@ fn fold_own[Event: inert + shareable + send](mut tx: TxState[Event]) {
         let layer = match arc.try_unwrap(take top) {
             Ok(take mine) => take mine,
             Error(take shared) => pages.Staged(ops: clone(shared.ops), stream_ops: clone(
-                shared.stream_ops), call: clone(shared.call)),
+                shared.stream_ops)),
         }
         list.push(mut frozen, take layer)
         tx.own -= 1
@@ -292,26 +287,18 @@ fn fold_own[Event: inert + shareable + send](mut tx: TxState[Event]) {
     let Some(oldest) = list.pop(mut frozen) else {
         return
     }
-    let pages.Staged(ops: take ops, stream_ops: take stream_ops, call: take call) = take oldest
+    let pages.Staged(ops: take ops, stream_ops: take stream_ops) = take oldest
     let mut data = take ops
     let mut streams = take stream_ops
-    let mut held = take call
     while let Some(take newer) = list.pop(mut frozen) {
-        let pages.Staged(ops: take o, stream_ops: take so, call: take c) = take newer
+        let pages.Staged(ops: take o, stream_ops: take so) = take newer
         fold_ops(mut data, tx.below, false, None, take o)
         fold_ops(mut streams, tx.below, true, None, take so)
-        if let Some(take section) = c {
-            held = Some(take section)
-        }
     }
     fold_ops(mut data, tx.below, false, None, replace(mut tx.ops, pages.empty_ops()))
     fold_ops(mut streams, tx.below, true, None, replace(mut tx.stream_ops, pages.empty_ops()))
-    if let Some(take section) = replace(mut tx.call, None) {
-        held = Some(take section)
-    }
     tx.ops = take data
     tx.stream_ops = take streams
-    tx.call = take held
 }
 
 // Stages `newer`'s rows over `ops` in their first-write order.
@@ -350,7 +337,7 @@ fn fold_ops(mut ops: pages.DataOps, below: List[Arc[pages.Staged]], streams: boo
     }
 }
 
-// Installs a callback's return. Streams, the CALL record, ids and a refusal
+// Installs a callback's return. Streams, ids and a refusal
 // stay on a typed Error too; table writes and their frame-tail slot install
 // only on Ok.
 pub fn install[Event: inert + shareable + send, R, E](mut tx: TxState[Event], take d: Drafted[R,
@@ -358,9 +345,8 @@ pub fn install[Event: inert + shareable + send, R, E](mut tx: TxState[Event], ta
     let Drafted(roots: take roots, ids: ids, resident: resident, frame_tail: frame_tail,
         refusal: refusal, index_conflict: take conflict, drift: take drift,
         frame_bytes: frame_bytes, wrote: wrote, ops: take ops, tiered_writes: take tiered_writes,
-        view_tree: take cached, stream_ops: take stream_ops, extra_bytes: extra_bytes,
-        call: take call, rows: rows, cell_rows: cell_rows, trim_rows: trim_rows, streams: streams,
-        result: take result) = take d
+        view_tree: take cached, stream_ops: take stream_ops, extra_bytes: extra_bytes, rows: rows,
+        cell_rows: cell_rows, trim_rows: trim_rows, streams: streams, result: take result) = take d
     fold_own(mut tx)
     tx.ids = ids
     tx.refusal = refusal
@@ -368,9 +354,6 @@ pub fn install[Event: inert + shareable + send, R, E](mut tx: TxState[Event], ta
     fold_ops(mut tx.stream_ops, tx.below, true, None, take stream_ops)
     tx.streams = streams
     tx.extra_bytes = extra_bytes
-    if let Some(take section) = call {
-        tx.call = Some(take section)
-    }
     if let Ok(_) = result {
         if let Some(take revised) = take roots {
             tx.roots = Some(take revised)
@@ -907,8 +890,7 @@ pub fn begin_tx[Event: inert + shareable + send](scope: TxViews[Event], bases: p
         attempt: scope.attempt, pins: scope.pins, refusal: None, index_conflict: None, drift: None,
         frame_bytes: frame_bytes, limits: start.limits, wrote: false, ops: pages.empty_ops(),
         tiered_writes: None, view_tree: cell.new(None), stream_ops: pages.empty_ops(), keyed: None,
-        extra_bytes: 0, call: None, below: list.new(), own: 0, rows: 0, cell_rows: 0, trim_rows: 0,
-        streams: 0)
+        extra_bytes: 0, below: list.new(), own: 0, rows: 0, cell_rows: 0, trim_rows: 0, streams: 0)
 }
 
 pub fn fork_tx[Event: inert + shareable + send](tx: TxState[Event]) -> TxState[Event] in tx {
@@ -924,9 +906,9 @@ pub fn fork_tx[Event: inert + shareable + send](tx: TxState[Event]) -> TxState[E
         refusal: tx.refusal, index_conflict: clone(tx.index_conflict), drift: None,
         frame_bytes: tx.frame_bytes, limits: tx.limits, wrote: tx.wrote, ops: pages.empty_ops(),
         tiered_writes: take tiered_writes, view_tree: cell.new(share_tx_view(tx.view_tree)),
-        stream_ops: pages.empty_ops(), keyed: None, extra_bytes: tx.extra_bytes, call: None,
-        below: clone(tx.below), own: 0, rows: tx.rows, cell_rows: tx.cell_rows,
-        trim_rows: tx.trim_rows, streams: tx.streams)
+        stream_ops: pages.empty_ops(), keyed: None, extra_bytes: tx.extra_bytes, below: clone(
+        tx.below), own: 0, rows: tx.rows, cell_rows: tx.cell_rows, trim_rows: tx.trim_rows,
+        streams: tx.streams)
 }
 
 pub fn tx_roots[Event: inert + shareable + send](tx: TxState[Event]) -> View[pages.Roots] in tx {
@@ -1010,11 +992,6 @@ pub fn tx_limits[Event: inert + shareable + send](tx: TxState[Event]) -> types.L
 pub fn tx_index_conflict[Event: inert + shareable + send](tx: TxState[Event]) -> View[Option[
     IndexStop]] in tx {
     view tx.index_conflict
-}
-
-pub fn tx_call[Event: inert + shareable + send](tx: TxState[Event]) -> View[Option[
-    format.CallSection]] in tx {
-    view tx.call
 }
 
 pub fn tx_view_tree[Event: inert + shareable + send](tx: TxState[Event]) -> View[core.Cell[Option[

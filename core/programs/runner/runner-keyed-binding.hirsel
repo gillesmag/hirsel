@@ -140,7 +140,7 @@ pub fn bind_keyed[G: send, H: shareable + inert + send](mut reg: Registry[G, H],
     let index = find_binding_entry(reg.t.exported, binding.entry) ?=> |_| keyed_registration_error(
         binding.op, NoEntry)
     let (n_e, s_e) = match registered_adapter(reg, binding.entry) {
-        Some(Transact(n, steps, _, _, _)) => (n, steps),
+        Some(Transact(n, steps, _, _)) => (n, steps),
         _ => return Error(keyed_registration_error(binding.op, Mode)),
     }
     let entry_args: Bytes = clone(reg.t.exported[index].described.args)
@@ -155,13 +155,8 @@ pub fn bind_keyed[G: send, H: shareable + inert + send](mut reg: Registry[G, H],
     let mut record_bytes: Bytes = list.new()
     std.codec.encode(codec, activation, mut record_bytes) ?=> |_| keyed_registration_error(
         binding.op, MetadataBytes)
-    let Some(call_record_max) = int.checked_add(binding.arg_max, 130 + list.len(
-        binding.entry)) else {
-        return Error(keyed_registration_error(binding.op, MetadataBytes))
-    }
     let policy = store.KeyedPolicy(retention_ms: retention_ms, keys_max: keys_max,
-        principal_keys_max: principal_keys_max, arg_max: binding.arg_max,
-        call_record_max: call_record_max, record: take record_bytes)
+        principal_keys_max: principal_keys_max, arg_max: binding.arg_max, record: take record_bytes)
     store.check_keyed_policy(policy) ?=> |_| keyed_registration_error(binding.op, MetadataBytes)
     keep_keyed(mut reg.t, clone(string.as_bytes(binding.op)), KeyedRegistration(claim: take claim,
         route: string.from(binding.path), method: binding.method, keys_max: keys_max, policy: Some(

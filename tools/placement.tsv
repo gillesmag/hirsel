@@ -878,8 +878,7 @@ stage_claim_reply	store-keyed-claims.hirsel	txn	txn	L12
 validate_claim_completion	store-keyed-claims.hirsel	store	store	-
 conclude_claim	store-keyed-claims.hirsel	store	store	-
 rebuild_keyed_credit	store-keyed-claims.hirsel	store	store	-
-KeyedCallRecord	store-keyed-claims.hirsel	store	store	-
-KeyedRun	store-keyed-claims.hirsel	txn	store	-	L12 root boundary: holds nominal KeyedPolicy and KeyedCallRecord
+KeyedRun	store-keyed-claims.hirsel	txn	store	-	L12 root boundary: holds nominal KeyedPolicy
 keyed_completion	store-keyed-claims.hirsel	store	store	-
 keyed_completion_credit	store-keyed-claims.hirsel	store	store	-
 check_keyed_completion	store-keyed-claims.hirsel	store	store	-
@@ -1637,7 +1636,6 @@ prepare_reexecute	store-reexec.hirsel	store	store	-
 replay_declaration_base	store-reexec.hirsel	txn	txn	L12
 declare_replay	store-reexec.hirsel	store	store	-
 replay_record	store-reexec.hirsel	store	store	-
-reexecute_with	store-reexec.hirsel	store	store	-
 ReplayProjection	store-reexec.hirsel	store	store	-
 project_recorded	store-reexec.hirsel	store	store	-
 RecordedClaim	store-reexec.hirsel	store	store	-
@@ -2754,7 +2752,7 @@ registered_completion	store.hirsel	txn	store	-	push-up txn -> store (refs at lay
 serve_before	store.hirsel	txn	store	-	L12 root boundary: constructs the public ServeError before handoff
 serve_after	store.hirsel	txn	store	-	L12 root boundary: constructs the public ServeError after handoff
 cause_number	store.hirsel	txn	txn	L12
-save_reply	store.hirsel	txn	store	-	L12 root boundary: dispatches on the root Completion and CallRecord
+save_reply	store-reply-draft.hirsel	txn	store	-	L12 root boundary: dispatches on the root Completion
 stage_reply	store.hirsel	txn	store	-	L12 root boundary: calls the nominal Tx callback and handles its reply
 serve	store.hirsel	store	store	-
 finish_served	store.hirsel	txn	store	-	push-up txn -> store (refs at layer 12)
@@ -2773,7 +2771,6 @@ Finished	store.hirsel	txn	txn	L12
 Prepared	store.hirsel	txn	txn	L12
 stage	store.hirsel	txn	store	-	push-up txn -> store (refs at layer 12)
 stage_with	store.hirsel	txn	store	-	push-up txn -> store (refs at layer 12)
-stage_call	store.hirsel	txn	store	-	push-up txn -> store (refs at layer 12)
 draft_body	store.hirsel	txn	store	-	push-up txn -> store (refs at layer 12)
 finish_stage	store.hirsel	txn	txn	L12
 wait_for_frame_room	store.hirsel	store	store	-
@@ -2957,7 +2954,6 @@ disk_lock	store.hirsel	journal	journal	L6
 disk_session	store.hirsel	journal	store	-	push-up journal -> store (refs at layer 12)
 DiskState	store.hirsel	store	store	-
 open_number	store.hirsel	store	store	-
-retained_main_after	store.hirsel	store	store	-
 healthy	store.hirsel	store	store	-
 open_heads	store.hirsel	store	store	-
 JournalChannels	store.hirsel	journal	object_writer	L9	push-up journal -> object_writer (refs at layer 8)
@@ -2976,11 +2972,8 @@ CutTiming	store.hirsel	store	store	-
 disk_cut_timed	store.hirsel	store	store	-
 disk_cut_with_limit	store.hirsel	store	store	-
 checkpoint	store.hirsel	store	store	-
-CallRecord	store.hirsel	store	store	-
-StopKind	store.hirsel	store	store	-
 Settlement	store.hirsel	format	format	L1
 CallSection	store.hirsel	format	format	L1
-Recorded	store.hirsel	store	store	-
 call_checked	store.hirsel	txn	txn	L12
 check_completion_record	store.hirsel	txn	txn	L12
 call_code_size	store.hirsel	format	format	L1

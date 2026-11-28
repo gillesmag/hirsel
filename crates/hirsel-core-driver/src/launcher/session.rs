@@ -97,7 +97,6 @@ pub(crate) struct PlaceReady {
     pub(crate) store_hi: u64,
     pub(crate) store_lo: u64,
     pub(crate) release: Vec<u8>,
-    pub(crate) retain_from: u64,
     pub(crate) ready_ns: u64,
     pub(crate) read: Vec<u8>,
 }

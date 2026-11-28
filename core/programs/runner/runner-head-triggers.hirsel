@@ -246,7 +246,7 @@ fn invoke_trigger_transaction[G: send, H: shareable + inert + send](mut db: stor
         Some(wanted) => registered_adapter(r, wanted),
         None => None
     }
-    let terminal: triggers.Terminal = if let Some(Transact(_, _, _, _, go)) = wire_slot {
+    let terminal: triggers.Terminal = if let Some(Transact(_, _, _, go)) = wire_slot {
         let ran = (go.trigger)(mut db, h, drive.author, drive.tables, p)
         match take ran {
             Ok(Committed(committed)) => return Ok(TriggerApplied(committed.ticket)),
@@ -595,10 +595,10 @@ pub fn journal_attempt_gate[H: shareable + inert + send](take db: store.Db,
     store.Error]) waits {
     let (to, from): (Sender[PubIn], Receiver[PubIn]) = channel.new(2u64)
     let mut head = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
-        r: take registered, replay_identity: list.new(), h: arc.new(take handles), out: take to,
-        busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(),
-        wakes: false, minted: 0u64, cut: false, trigger_drive: None, parked: list.new(),
-        recovery: None, upkeep: upkeep())
+        r: take registered, h: arc.new(take handles), out: take to, busy: map.new(),
+        waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false,
+        minted: 0u64, cut: false, trigger_drive: None, parked: list.new(), recovery: None,
+        upkeep: upkeep())
     let response = trigger_effect(mut head, t, store.Caller(issuer: 0u8, subject: list.new()), a,
         key, arg)
     let at = store.version(store.snapshot(head.db))
@@ -611,7 +611,7 @@ pub fn apply_attempt[G: send, H: shareable + inert + send](mut db: store.Db, reg
     H], h: H, trigger_tables: triggers.Tables, author: Caller, a: triggers.Attempt, key: Bytes,
     arg: Bytes) -> Result[store.Outcome[Outcome, FencedRefusal], store.Error] waits {
     match registered_adapter(registered, key) {
-        Some(Transact(_, _, _, _, go)) => (go.attempt)(mut db, h, author, trigger_tables, a, arg),
+        Some(Transact(_, _, _, go)) => (go.attempt)(mut db, h, author, trigger_tables, a, arg),
         Some(Fenced(_, _, go)) => go(mut db, h, trigger_tables, a, arg),
         _ => store.run(mut db, None, (store.copy_env(trigger_tables), store.copy_env(a)), fn(mut tx,
             env) -> Result[Outcome, FencedRefusal] {

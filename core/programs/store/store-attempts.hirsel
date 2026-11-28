@@ -134,7 +134,7 @@ fn draft_call(db: Db, complete: Completion, ci: CallInfo, plan: Plan, attempt: O
                     pages.holder_heads(db.holders)[0].roots, ci, keep, None, issued, attempt, pins,
                     scoped fn(mut tx: Tx) -> Result[Bytes, ServeReply] {
                     stage_reply(mut tx, complete, plan.reply_max, keyed_completion_credit(db,
-                        complete), body)
+                        complete), db.call_streams.streams_max, body)
                 })
                 if let Error(take failure) = prepare_writer_pages(db, pages.holder_heads(
                     db.holders)[0].roots, issued, attempt, pins, mut staged) {
@@ -148,7 +148,7 @@ fn draft_call(db: Db, complete: Completion, ci: CallInfo, plan: Plan, attempt: O
             let mut pending = (take draft)?
             // Encoding spends the call's steps and the head's frame bytes.
             if let Error(problem) = frame_draft(db, pages.holder_heads(
-                db.holders)[0].roots.collections, ci, None, None, false, mut pending.finished) {
+                db.holders)[0].roots.collections, ci, false, mut pending.finished) {
                 pending.finished = RolledBack(Aborted(Undone(value: StoreFailure(Full(Allocation(
                     problem))), ticket: None)))
             }
@@ -211,12 +211,6 @@ fn metered_draft(db: Db, complete: Completion, ci: CallInfo, plan: Plan, grant: 
         Error(limit) => Error(DraftStopped(OutOfSteps(limit.steps))),
         Ok(take drafted) => Ok(take drafted),
     }
-}
-
-fn stopped_pending(take pending_run: Pending, take stop: Stop) -> Served {
-    let mut pending = take pending_run
-    pending.stop = Some(stop_kind(stop))
-    Failed(take pending, take stop)
 }
 
 pub fn look[E: inert, R](r: Reader, s: Snapshot, steps: Option[u64], env: E, body: fn(Tx, E) ->
@@ -392,13 +386,4 @@ fn stage[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Op
     attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
     format.TieredFrame]], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Stage[R, A] {
     stage_with(mut db, i, wall, steps, keep_reply, false, attempt, pins, body)
-}
-
-fn stage_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[fn(A) ->
-    bool], force_frame: bool, attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[
-    pager.TieredCacheKey, Arc[format.TieredFrame]], body: scoped[view] fn(mut Tx) -> Result[R,
-    A]) -> Stage[R, A] {
-    let no_record: Option[CallRecord] = None
-    stage_call(mut db, i, wall, steps, keep_reply, no_record, None, force_frame, attempt, pins,
-        body)
 }

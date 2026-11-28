@@ -13,27 +13,6 @@ pub type StreamIdRep: key + shareable + send {
     n: u64
 }
 
-pub type CallRecordRep: shareable + send {
-    key: Bytes,
-    args: Bytes,
-    stream: StreamKeyRep,
-    // AD1: code.revision of the entry that ran, exactly 32 bytes; None only
-    // when the program was assembled without revisions. Never 32 zero bytes.
-    revision: Option[Bytes],
-    // The code that ran: u64 n ‖ u64 s, big-endian, then the replay identity
-    // (32 bytes, or none when the launch has no identity), RUNNER-SPEC §7.
-    code: Bytes
-}
-
-pub type KeyedCallRecordRep: shareable + send {
-    entry: Bytes,
-    args: Bytes,
-    revision: Option[Bytes],
-    code: Bytes
-}
-
-pub type StopKindRep: key = Raised | OutOfSteps(u64) | OutOfBytes | Conflict
-
 pub type DataOp: shareable + send {
     key: Bytes,
     value: Option[StagedValue],
@@ -123,19 +102,6 @@ pub fn encode_log_trim(mut payload: Bytes, key: Bytes, floor: u64, dropped: u64)
     list.put_word_be(mut payload, dropped)
 }
 
-pub fn encode_stream_op(mut payload: Bytes, operation: DataOp, call: Option[CallView],
-    settlement: Option[Settlement]) -> Result[(), Capacity] {
-    if let (Some(raw), Some(record)) = (view operation.value, view call) {
-        if stream_record_matches(operation.key, record.issuer, record.subject, record.t, record.n) {
-            le(mut payload, 3, 1)?
-            blob(mut payload, operation.key)?
-            blob(mut payload, staged_bytes(raw))?
-            return encode_call(mut payload, record, settlement)
-        }
-    }
-    encode_data_op(mut payload, operation.key, operation.value, None)
-}
-
 pub fn read_le(raw: Bytes, at: u64, width: u64) -> u64 {
     match width {
         1 => int.widen(raw[at]),
@@ -153,7 +119,9 @@ pub fn read_le(raw: Bytes, at: u64, width: u64) -> u64 {
 }
 
 // Store disk format. STORE-SPEC §2.3 and §11.10.
-pub const DISK_FORMAT: u64 = 15
+pub const STREAM_REPLY_HEADER: u64 = 40u64
+
+pub const DISK_FORMAT: u64 = 18
 
 pub type DiskContext {
     store: types.StoreKey,
@@ -325,25 +293,6 @@ pub fn disk_blob(file: String, raw: Bytes, mut at: u64, limit: u64) -> Result[By
     Ok(take out)
 }
 
-// The CALL carries the original execution context only when a later frame
-// settles the call. An inline reply uses the context of its own frame.
-pub type Settlement: shareable + send {
-    way: u8,
-    base: u64,
-    at: u64,
-    seed: u64,
-    stop: Option[StopKindRep]
-}
-
-pub type CallSection: shareable + send {
-    record: CallRecordRep,
-    settlement: Option[Settlement]
-}
-
-pub fn call_code_size(size: u64) -> bool {
-    size == 16 || size == 48
-}
-
 pub type JournalTrim: shareable + send {
     floor: u64,
     dropped: u64
@@ -364,7 +313,6 @@ pub type JournalCommit {
     data: List[JournalOp],
     streams: List[JournalOp],
     keyed: List[KeyedEdit],
-    call: Option[CallSection],
     // The COMMIT payload's length, checked against the recorded limits.
     payload: u64
 }
@@ -383,8 +331,8 @@ pub fn journal_event_kind(kind: u16) -> bool {
     kind == 0x0011 || kind == 0x0013
 }
 
-pub fn journal_ops(file: String, raw: Bytes, stream: bool, mut at: u64, mut call: Option[
-    CallSection]) -> Result[List[JournalOp], types.Failure] {
+pub fn journal_ops(file: String, raw: Bytes, stream: bool, mut at: u64) -> Result[List[JournalOp],
+    types.Failure] {
     let operation_count = disk_count(file, raw, mut at, if stream {
         5u64
     } else {
@@ -412,7 +360,7 @@ pub fn journal_ops(file: String, raw: Bytes, stream: bool, mut at: u64, mut call
                 trim: Some(JournalTrim(floor: floor, dropped: dropped))))
             continue
         }
-        if kind < 1 || kind > 4 || (stream && kind == 4) {
+        if kind < 1 || kind > 4 || (stream && kind > 2) {
             return Error(disk_fault(file, op_at, Malformed))
         }
         let key = disk_blob(file, raw, mut at, 4096)?
@@ -435,14 +383,8 @@ pub fn journal_ops(file: String, raw: Bytes, stream: bool, mut at: u64, mut call
             None
         } else {
             let stored = disk_blob(file, raw, mut at, value_limit)?
-            if kind == 3 {
-                if let Some(_) = call {
-                    return Error(disk_fault(file, op_at, Malformed))
-                }
-                if list.len(stored) < 41 || stored[40] != 2 {
-                    return Error(disk_fault(file, op_at, Malformed))
-                }
-                call = Some(decode_call(file, raw, mut at, types.copied(key)?)?)
+            if stream && list.len(key) != 0u64 && !valid_journal_stream_value(key, stored) {
+                return Error(disk_fault(file, op_at, Malformed))
             }
             Some(take stored)
         }
@@ -450,41 +392,6 @@ pub fn journal_ops(file: String, raw: Bytes, stream: bool, mut at: u64, mut call
             prior: int.truncate(prior), trim: None))
     }
     Ok(take ops)
-}
-
-pub fn decode_settlement(file: String, raw: Bytes, mut at: u64, way: u8) -> Result[Settlement,
-    types.Failure] {
-    if list.len(raw) - at < 24 {
-        return Error(disk_fault(file, at, Malformed))
-    }
-    let base = word_be(raw, at)
-    let wall = word_be(raw, at + 8)
-    let seed = word_be(raw, at + 16)
-    at += 24
-    let stop: Option[StopKindRep] = if way == 1 {
-        if at == list.len(raw) {
-            return Error(disk_fault(file, at, Malformed))
-        }
-        let tag = raw[at]
-        at += 1
-        match tag {
-            1 => Some(Raised),
-            2 => {
-                if list.len(raw) - at < 8 {
-                    return Error(disk_fault(file, at, Malformed))
-                }
-                let steps = word_be(raw, at)
-                at += 8
-                Some(OutOfSteps(steps))
-            },
-            3 => Some(OutOfBytes),
-            4 => Some(Conflict),
-            _ => return Error(disk_fault(file, at - 1, Malformed)),
-        }
-    } else {
-        None
-    }
-    Ok(Settlement(way: way, base: base, at: wall, seed: seed, stop: stop))
 }
 
 pub fn journal_torn(why: types.WhyRep) -> bool {

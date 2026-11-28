@@ -300,7 +300,6 @@ fn session_vectors() {
                     store_hi: 1,
                     store_lo: 2,
                     release: vec![5],
-                    retain_from: 1,
                     ready_ns: 99,
                     read: vec![],
                 }),

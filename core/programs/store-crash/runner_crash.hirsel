@@ -92,8 +92,7 @@ fn place(mut r: Calls) -> Result[(), runner.RegisterError] {
 const N_PLACE: u64 = 1048576u64
 
 pub fn disk_replay() -> runner.ReplayEntry[(), Hd] {
-    runner.replay_entry(code.describe(place), code.describe(schema), Some(code.describe(migrate)),
-        N_PLACE)
+    runner.replay_entry(code.describe(place), code.describe(schema), N_PLACE)
 }
 
 fn key_of(id: View[Bytes]) -> Bytes {
@@ -1015,7 +1014,6 @@ fn deadline_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args) -> () 
     let digest = store.request_digest(body_key(0u64), u64_bytes(9u64))
     match result.unwrap(store.admit(mut db, stream, 0u64, digest)) {
         Admitted(_) => (),
-        Abandoned(_) => (),
         _ => fail("runner-deadline: frozen position is not retryable without a prior reply"),
     }
     result.unwrap(store.close(take db))

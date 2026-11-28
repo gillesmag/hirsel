@@ -174,7 +174,7 @@ fn fold_rooms[G: send, H: shareable + inert + send](r: Registry[G, H]) -> RoomPl
     for row in r.slots {
         let entry = view row.adapter
         match entry {
-            Transact(n, _, _, _, _) => {
+            Transact(n, _, _, _) => {
                 plan.head_entry = order.max(plan.head_entry, n)
             },
             Fenced(n, _, _) => {

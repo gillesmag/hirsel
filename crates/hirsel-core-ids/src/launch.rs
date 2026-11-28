@@ -205,9 +205,8 @@ pub struct Metadata {
     witness: Option<u64>,
     move_envelope: Vec<u8>,
     /// Launch word 20: 0 serves, 1 `hirsel dry-run`, 2 `hirsel store verify`,
-    /// 3 `hirsel store repair`, 4 `hirsel tapes check`.
+    /// 3 `hirsel store repair`.
     store_op: u8,
-    recorded_image: Option<[u8; 32]>,
     /// Launch word 28: 1 when launched through the in-process embed ABI (EMB-3).
     embedded: bool,
 }
@@ -250,7 +249,6 @@ impl Metadata {
             witness: None,
             move_envelope: Vec::new(),
             store_op: 0,
-            recorded_image: None,
             embedded: false,
         }
     }
@@ -378,11 +376,6 @@ impl Metadata {
         self
     }
 
-    pub fn with_recorded_image(mut self, digest: [u8; 32]) -> Self {
-        self.recorded_image = Some(digest);
-        self
-    }
-
     pub fn with_witness(mut self, witness: Option<u64>) -> Self {
         self.witness = witness;
         self
@@ -461,10 +454,6 @@ impl Metadata {
                 .map_or(0, |(_, _, fates)| byte(fates)),
             25 => self.move_envelope.len() as u64,
             26 => byte(&self.move_envelope),
-            27 => self
-                .recorded_image
-                .as_ref()
-                .map_or(0, |digest| byte(digest)),
             28 => u64::from(self.embedded),
             _ => 0,
         }

@@ -38,7 +38,7 @@ fn recovery_law_policy() -> store.KeyedPolicy {
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, definition, mut raw))
     store.KeyedPolicy(retention_ms: 10000, keys_max: 2, principal_keys_max: 2, arg_max: 64,
-        call_record_max: 200, record: take raw)
+        record: take raw)
 }
 
 fn recovery_law_tick(take job: (ClockHand, Sender[HeadInput])) waits {
@@ -108,10 +108,9 @@ fn retired_quota_checked_before_idle_keyed_recovery(d: Dir, random: Random, task
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2)
     let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8))
     let mut hd = Head(db: take reopened, publish_images: true, anonymous: anonymous_streams(),
-        r: take reg, replay_identity: list.new(), h: arc.new(()), out: take out, busy: map.new(),
-        waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false,
-        minted: 0, cut: false, trigger_drive: None, parked: list.new(), recovery: take recovery,
-        upkeep: upkeep())
+        r: take reg, h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(),
+        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0, cut: false,
+        trigger_drive: None, parked: list.new(), recovery: take recovery, upkeep: upkeep())
     let (take woken, take helpers, setup) = head_wakes(mut hd, take from_head, None, tasks)
     setup?
     let driving = task.spawn(tasks, bytes 65536, (take clock_handle, take to_head),
@@ -225,8 +224,8 @@ fn quiet_reopen_recovers_bound_claims_once(d: Dir, random: Random, tasks: Tasks)
     let definition: HttpOpPlace = code.describe(keyed_http_place)
     let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
     let mut seeded = result.unwrap(store.open(tasks, dir, time, random, options))
-    let (take seed_reg, _, _, _) = result.unwrap(head_prepare(mut seeded, Install(fate.none()),
-        false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+    let (take seed_reg, _, _) = result.unwrap(head_prepare(mut seeded, Install(fate.none()), false,
+        definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let entry = http_law_key(seed_reg.t.exported[0u64])
     let inputs: std.codec.Codec[HttpOpInput] = std.codec.of()
     let mut raw: Bytes = list.new()
@@ -246,16 +245,15 @@ fn quiet_reopen_recovers_bound_claims_once(d: Dir, random: Random, tasks: Tasks)
     result.unwrap(store.close(take seeded))
     options.create = false
     let mut db = result.unwrap(store.open(tasks, dir, time, random, options))
-    let (take reg, take handles, _, take identity) = result.unwrap(head_prepare(mut db, Install(
-        fate.none()), false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES,
-        tasks))
+    let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
+        false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(16u64))
     let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take head, 2000000000u64),
         recovery_law_ticks)
-    if let Error(take problem) = run_head(take db, take reg, take identity, take handles,
-        placing_at(definition, HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take requests,
-        take mail, tasks, 1048576u64, None, None) {
+    if let Error(take problem) = run_head(take db, take reg, take handles, placing_at(definition,
+        HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64,
+        None, None) {
         fail(start_text(Open(take problem)))
     }
     let _ = task.join(take driving)
@@ -421,8 +419,8 @@ fn refused_front_fails_after_recover_max(d: Dir, random: Random, tasks: Tasks, n
     let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
     options.resident_limit = FRONT_LIMIT
     let mut seeded = result.unwrap(store.open(tasks, dir, time, random, options))
-    let (take seed_reg, _, _, _) = result.unwrap(head_prepare(mut seeded, Install(fate.none()),
-        false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+    let (take seed_reg, _, _) = result.unwrap(head_prepare(mut seeded, Install(fate.none()), false,
+        definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let entry = http_law_key(seed_reg.t.exported[0u64])
     let Some(KeyedRegistration(policy: Some(policy), ..)) = map.get(seed_reg.t.keyed,
         b"increment") else {
@@ -433,17 +431,16 @@ fn refused_front_fails_after_recover_max(d: Dir, random: Random, tasks: Tasks, n
     result.unwrap(store.close(take seeded))
     options.create = false
     let mut db = result.unwrap(store.open(tasks, dir, time, random, options))
-    let (take reg, take handles, _, take identity) = result.unwrap(head_prepare(mut db, Install(
-        fate.none()), false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES,
-        tasks))
+    let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
+        false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(16u64))
     let seed = KeyedHorizonDrive(head: take head, publisher: post(mail), clock: time,
         hand: take clock_handle, random, tasks, net)
     let work = task.spawn(tasks, bytes 16777216u64, take seed, front_drive)
-    if let Error(take problem) = run_head(take db, take reg, take identity, take handles,
-        placing_at(definition, HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take requests,
-        take mail, tasks, 1048576u64, None, None) {
+    if let Error(take problem) = run_head(take db, take reg, take handles, placing_at(definition,
+        HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64,
+        None, None) {
         fail(start_text(Open(take problem)))
     }
     match task.join(take work) {
@@ -487,8 +484,8 @@ fn first_keyed_refusal_uses_reserved_reply(d: Dir, random: Random, tasks: Tasks)
     let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
     options.resident_limit = FRONT_LIMIT
     let mut seeded = result.unwrap(store.open(tasks, dir, time, random, options))
-    let (take seed_reg, _, _, _) = result.unwrap(head_prepare(mut seeded, Install(fate.none()),
-        false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+    let (take seed_reg, _, _) = result.unwrap(head_prepare(mut seeded, Install(fate.none()), false,
+        definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let entry = http_law_key(seed_reg.t.exported[0u64])
     let Some(KeyedRegistration(policy: Some(policy), ..)) = map.get(seed_reg.t.keyed,
         b"increment") else {
@@ -498,18 +495,16 @@ fn first_keyed_refusal_uses_reserved_reply(d: Dir, random: Random, tasks: Tasks)
     result.unwrap(store.close(take seeded))
     options.create = false
     let mut db = result.unwrap(store.open(tasks, dir, time, random, options))
-    let (take reg, take handles, _, take identity) = result.unwrap(head_prepare(mut db, Install(
-        fate.none()), false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES,
-        tasks))
+    let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
+        false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(16u64))
     let work = task.spawn(tasks, bytes 65536u64, (take clock_handle, take head, 10000000u64),
         recovery_law_ticks)
     let placing = with_place_settings(registered_placing(definition, HTTP_LAW_PLACE_BYTES, reg),
         settings)
-    if let Error(take problem) = run_head(take db, take reg, take identity, take handles,
-        take placing, HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64, None,
-        None) {
+    if let Error(take problem) = run_head(take db, take reg, take handles, take placing,
+        HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64, None, None) {
         fail(start_text(Open(take problem)))
     }
     result.unwrap(task.join(take work))

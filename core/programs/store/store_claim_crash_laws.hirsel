@@ -80,7 +80,7 @@ fn claim_roots_survive_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
 
 fn claim_law_policy() -> KeyedPolicy {
     KeyedPolicy(retention_ms: 10000, keys_max: 5, principal_keys_max: 5, arg_max: 64,
-        call_record_max: 198, record: b"fixture")
+        record: b"fixture")
 }
 
 fn claim_law_key(key: Bytes) -> ClaimKey {
@@ -230,7 +230,7 @@ fn claim_reclaims_expired_front(c: Clock) -> Result[(), Error] waits {
 }
 
 @test
-fn claim_served_body_and_record_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+fn claim_served_body_and_reply_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let directory = disk_test_directory(d)
     let mut options = journal_crash_options()
@@ -243,8 +243,6 @@ fn claim_served_body_and_record_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks
     let first = claim_law_key(b"one")
     let second = claim_law_key(b"two")
     let third = claim_law_key(b"bad")
-    let record = KeyedCallRecord(entry: b"charge", args: b"args", revision: None,
-        code: b"0123456789abcdef")
     let plan = Plan(n_e: 1048576, s_e: 30000, reply_max: 64)
     let Accepted(one) = admit_claim(mut db, first, digest, b"args", Some(clone(policy)))? else {
         fail("first admit")
@@ -252,31 +250,29 @@ fn claim_served_body_and_record_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks
     let Accepted(two) = admit_claim(mut db, second, digest, b"args", Some(clone(policy)))? else {
         fail("second admit")
     }
-    let done = serve(mut db, keyed_completion(take one, clone(record)), plan, rows, fn(mut tx: Tx,
-        data: Table[u64, u64]) -> Result[Bytes, Bytes] {
+    let done = serve(mut db, keyed_completion(take one), plan, rows, fn(mut tx: Tx, data: Table[u64,
+        u64]) -> Result[Bytes, Bytes] {
         let _ = result.unwrap(put(mut tx, data, 1u64, 77u64))
         Ok(b"done")
     })
     let Ok(Committed(success)) = done else {
         fail("keyed success did not commit")
     }
-    let success_mark = version(snapshot(db))
     durable(mut db, success.ticket)?
-    let denied = serve(mut db, keyed_completion(take two, clone(record)), plan, rows, fn(mut tx: Tx,
-        data: Table[u64, u64]) -> Result[Bytes, Bytes] {
+    let denied = serve(mut db, keyed_completion(take two), plan, rows, fn(mut tx: Tx, data: Table[
+        u64, u64]) -> Result[Bytes, Bytes] {
         let _ = result.unwrap(put(mut tx, data, 2u64, 88u64))
         Error(b"denied")
     })
     let Ok(Kept(typed_error)) = denied else {
         fail("keyed error did not keep its reply")
     }
-    let error_mark = version(snapshot(db))
     durable(mut db, typed_error.ticket)?
     let Accepted(three) = admit_claim(mut db, third, digest, b"args", Some(clone(policy)))? else {
         fail("third admit")
     }
-    let crashed = serve(mut db, keyed_completion(take three, clone(record)), plan, rows, fn(
-        mut tx: Tx, data: Table[u64, u64]) -> Result[Bytes, Bytes] {
+    let crashed = serve(mut db, keyed_completion(take three), plan, rows, fn(mut tx: Tx,
+        data: Table[u64, u64]) -> Result[Bytes, Bytes] {
         let _ = result.unwrap(put(mut tx, data, 3u64, 99u64))
         fail("law body fault")
     })
@@ -286,27 +282,10 @@ fn claim_served_body_and_record_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks
     let Ok(Committed(fault_receipt)) = conclude(mut db, take settlement, b"failed", Claim) else {
         fail("keyed fault did not commit from its reserve")
     }
-    let fault_mark = version(snapshot(db))
     durable(mut db, fault_receipt.ticket)?
     close(take db)?
     options.create = false
     let mut reopened = open(tasks, directory, c, r, options)?
-    let Some(committed_call) = recorded_claim(reopened, success_mark)? else {
-        fail("keyed success call record missing")
-    }
-    let Some(aborted_call) = recorded_claim(reopened, error_mark)? else {
-        fail("keyed abort call record missing")
-    }
-    let Some(faulted_call) = recorded_claim(reopened, fault_mark)? else {
-        fail("keyed fault call record missing")
-    }
-    if committed_call.claim != b"\x03pay\x02\x05alice\x03one" || aborted_call.claim !=
-        b"\x03pay\x02\x05alice\x03two" || committed_call.call.entry != b"charge" ||
-        committed_call.call.args != b"args" || aborted_call.call.entry != b"charge" ||
-        aborted_call.call.args != b"args" || faulted_call.claim != b"\x03pay\x02\x05alice\x03bad" ||
-        faulted_call.settle != 1 || faulted_call.stop != Some(Raised) {
-        fail("keyed call record identity changed")
-    }
     let recovered = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let base = snapshot(reopened)
     let read = reader(reopened, 0u64)?
@@ -421,11 +400,9 @@ fn claim_crash_mark(mut db: Db, out: Stdout, marker: Ticket) -> Result[(), Error
 // which: 1 succeeds, 2 returns Error, 3 faults. Each increments its own row.
 fn claim_crash_execution(mut db: Db, rows: Table[u64, u64], take completion: ClaimCompletion,
     which: u64) -> Result[Ticket, Error] waits {
-    let call = KeyedCallRecord(entry: b"charge", args: b"args", revision: None,
-        code: b"0123456789abcdef")
     let plan = Plan(n_e: 1048576, s_e: 30000, reply_max: 64)
-    let tried = serve(mut db, keyed_completion(take completion, take call), plan, (copy_env(rows),
-        which), fn(mut tx: Tx, input: (Table[u64, u64], u64)) -> Result[Bytes, Bytes] {
+    let tried = serve(mut db, keyed_completion(take completion), plan, (copy_env(rows), which), fn(
+        mut tx: Tx, input: (Table[u64, u64], u64)) -> Result[Bytes, Bytes] {
         let before = match result.unwrap(fetch(tx, input.0, input.1)) {
             Some(n) => n,
             None => 0u64
@@ -891,10 +868,8 @@ fn claim_terminal_reserve_is_per_claim(c: Clock) -> Result[(), Error] waits {
     let held = snapshot(db)
     let _ = pin(mut db, "old", held)?
     claim_reserve_fill(mut db, rows, c, 1)?
-    let call = KeyedCallRecord(entry: b"charge", args: b"args", revision: None,
-        code: b"0123456789abcdef")
     // Larger than the first claim's whole reserve, smaller than both.
-    let pending = match claim_reserve_run(mut db, rows, keyed_completion(take first, clone(call)),
+    let pending = match claim_reserve_run(mut db, rows, keyed_completion(take first),
         hand_resident + 65536) {
         Ok(NoRoom(take pending, Resident(_))) => take pending,
         Ok(Committed(_)) => fail("a success spent the second claim's reserve"),

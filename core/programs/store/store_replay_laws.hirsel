@@ -234,10 +234,11 @@ fn journal_test_live_replay_versions(d: Dir, c: Clock, r: Random, tasks: Tasks) 
         replay_law_capture(db, dir, c, floor, base + step + 1)?
     }
     let stream = law_stream_bytes(b"replay", keyed_time(db))
-    let Admitted(admitted) = admit_law_stream(mut db, stream, 0, digest_for("replay"))? else {
+    let Admitted(take admitted) = admit_law_stream(mut db, stream, 0, digest_for("replay"))? else {
         fail("replay fixture did not admit a stream")
     }
-    durable(mut db, ticket(admitted))?
+    let saved = law_settle_reply(mut db, take admitted, b"replay")
+    durable(mut db, saved)?
     replay_law_capture(db, dir, c, floor, base + 5)?
     close(take db)?
     replay_law_lower_resident(d, c, r, tasks)

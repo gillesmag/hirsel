@@ -73,8 +73,8 @@ def check_preview(hirsel, probe, server, work, descriptor):
 
 
 if __name__ == "__main__":
-    fixture = Path("tools/tests/fixtures/store-archive-format15.json")
-    parent = "0bf3a9c6c8ae7ecec7ae1379345336d2"
+    fixture = Path("tools/tests/fixtures/store-archive-format18.json")
+    parent = "a1709e75ba2f627750a52b51bbf767d8"
     driver = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(os.environ["HIRSEL_TOOLCHAIN_BUNDLE"]) / "hirsel"
     with tempfile.TemporaryDirectory(dir=os.environ.get("HIRSEL_OPERATOR_TEST_ROOT")) as temp, ArchiveServer(fixture) as archive:
         driver = driver.resolve()

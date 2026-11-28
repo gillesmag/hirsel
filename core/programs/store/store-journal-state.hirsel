@@ -53,20 +53,15 @@ pub fn queue_accounting(uncovered: u64) -> QueueAccounting {
 }
 
 pub opaque type RecordRetention {
-    first: u64,
-    main_after: u64
+    first: u64
 }
 
-pub fn record_retention(first: u64, main_after: u64) -> RecordRetention {
-    RecordRetention(first: first, main_after: main_after)
+pub fn record_retention(first: u64) -> RecordRetention {
+    RecordRetention(first: first)
 }
 
 pub fn first_live(retention: RecordRetention) -> u64 {
     retention.first
-}
-
-pub fn retained_after(retention: RecordRetention) -> u64 {
-    retention.main_after
 }
 
 pub opaque type DirJournalState {

@@ -79,7 +79,7 @@ fn place(mut registry: Registry) -> Result[(), runner.RegisterError] {
 }
 
 pub fn replay() -> runner.ReplayEntry[(), Handles] {
-    runner.replay_entry(code.describe(place), code.describe(schema), None, N_PLACE)
+    runner.replay_entry(code.describe(place), code.describe(schema), N_PLACE)
 }
 
 fn asset(path: Bytes) -> Option[std.wsock.Asset] {

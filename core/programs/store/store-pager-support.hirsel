@@ -69,9 +69,8 @@ pub fn drain_cut_queue(cut: TieredPageSource, installed: Arc[std.page.Page], nex
 pub fn encode_frame(mut active: Bytes, available: u64, store: types.StoreKey, branch: u32,
     version: u64, at: u64, base: Option[View[pages.PageTree]], prior_stamp: Option[u64],
     tiered: Option[View[List[Option[format.TieredDataDelta]]]], mut ops: pages.DataRows,
-    order: format.DataOrder, tail: u64, streams: pages.DataRows, call: Option[format.CallView],
-    settlement: Option[format.Settlement], keyed: Option[format.KeyedDraft], seq: u64, offset: u64,
-    frame_limit: u64) -> Result[format.DraftFrame, Capacity] {
+    order: format.DataOrder, tail: u64, streams: pages.DataRows, keyed: Option[format.KeyedDraft],
+    seq: u64, offset: u64, frame_limit: u64) -> Result[format.DraftFrame, Capacity] {
     let keyed_size = match keyed {
         Some(draft) => format.keyed_frame_bytes(draft.edits),
         None => 0u64
@@ -107,21 +106,14 @@ pub fn encode_frame(mut active: Bytes, available: u64, store: types.StoreKey, br
     for slot in 0u64 .. pages.data_row_count(streams) {
         let operation = pages.data_row(streams, slot)
         size += format.data_op_size(operation, true)
-        if let (Some(_), Some(record)) = (view operation.value, view call) {
-            if format.stream_record_matches(operation.key, record.issuer, record.subject, record.t,
-                record.n) {
-                size += format.call_section_bytes(record.key, record.args, record.revision,
-                    record.code, settlement)
-            }
-        }
     }
     if size + 16 > frame_limit {
         return Error(Capacity(requested: size + 16, available: frame_limit))
     }
     if 16 + size + format.BINDING_BYTES <= available {
         write_frame(mut active, store, branch, version, at, base, prior_stamp, tiered, ops, order,
-            streams, call, settlement, keyed, seq, offset, size, data, control, stream_count,
-            sections + keyed_sections)?
+            streams, keyed, seq, offset, size, data, control, stream_count, sections +
+            keyed_sections)?
         return Ok(InGroup(16 + size))
     }
     let room = 16 + size + format.BINDING_BYTES
@@ -135,17 +127,15 @@ pub fn encode_frame(mut active: Bytes, available: u64, store: types.StoreKey, br
         list.with_capacity(room)
     }
     write_frame(mut out, store, branch, version, at, base, prior_stamp, tiered, ops, order, streams,
-        call, settlement, keyed, seq, offset, size, data, control, stream_count, sections +
-        keyed_sections)?
+        keyed, seq, offset, size, data, control, stream_count, sections + keyed_sections)?
     Ok(Detached(take out))
 }
 
 fn write_frame(mut out: Bytes, store: types.StoreKey, branch: u32, version: u64, at: u64,
     base: Option[View[pages.PageTree]], prior_stamp: Option[u64], tiered: Option[View[List[Option[
     format.TieredDataDelta]]]], ops: pages.DataRows, order: format.DataOrder,
-    streams: pages.DataRows, call: Option[format.CallView], settlement: Option[format.Settlement],
-    keyed: Option[format.KeyedDraft], seq: u64, offset: u64, size: u64, data: bool, control: Option[
-    u64], stream_count: u64, sections: u64) -> Result[(), Capacity] {
+    streams: pages.DataRows, keyed: Option[format.KeyedDraft], seq: u64, offset: u64, size: u64,
+    data: bool, control: Option[u64], stream_count: u64, sections: u64) -> Result[(), Capacity] {
     let start = list.len(out)
     format.le(mut out, 0x0011, 2)?
     format.le(mut out, 1, 2)?
@@ -159,7 +149,7 @@ fn write_frame(mut out: Bytes, store: types.StoreKey, branch: u32, version: u64,
         encode_data_ops(mut out, base, prior_stamp, tiered, ops, order)?
     }
     if stream_count != 0u64 {
-        encode_stream_ops(mut out, streams, stream_count, call, settlement)?
+        encode_stream_ops(mut out, streams, stream_count)?
     }
     if let Some(slot) = control {
         format.le(mut out, 2u64, 1u64)?
@@ -228,15 +218,15 @@ fn encode_data_ops(mut payload: Bytes, base: Option[View[pages.PageTree]], prior
     Ok(())
 }
 
-fn encode_stream_ops(mut payload: Bytes, ops: pages.DataRows, stream_count: u64, call: Option[
-    format.CallView], settlement: Option[format.Settlement]) -> Result[(), Capacity] {
+fn encode_stream_ops(mut payload: Bytes, ops: pages.DataRows, stream_count: u64) -> Result[(),
+    Capacity] {
     format.le(mut payload, 1, 1)?
     format.le(mut payload, stream_count, 4)?
     let order = pages.data_order(ops)?
     for slot_order in 0u64 .. pages.data_row_count(ops) {
         let operation = ordered_row(ops, order, slot_order)
         if list.len(operation.key) != 0u64 {
-            format.encode_stream_op(mut payload, operation, call, settlement)?
+            format.encode_data_op(mut payload, operation.key, operation.value, None)?
         }
     }
     Ok(())

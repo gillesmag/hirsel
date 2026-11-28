@@ -16,8 +16,8 @@ from store_gap_recovery import check_archive_gap
 from store_archive_server import ArchiveServer, KEYS
 
 
-FIXTURE = Path("tools/tests/fixtures/store-archive-format15.json")
-PARENT = "0bf3a9c6c8ae7ecec7ae1379345336d2"
+FIXTURE = Path("tools/tests/fixtures/store-archive-format18.json")
+PARENT = "a1709e75ba2f627750a52b51bbf767d8"
 
 
 def drill(hirsel, server, work, release):
@@ -180,6 +180,6 @@ if __name__ == "__main__":
                                 "--grant", "Process", "--grant", "Stderr", "--limit", "2147483648",
                                 "-o", artifact], cwd=root, check=True)
         check_index_repair(compiler, indexed, root)
-        check_archive_gap(compiler, release, root, FIXTURE.parent / "store-archive-gap-format15.json")
+        check_archive_gap(compiler, release, root, FIXTURE.parent / "store-archive-gap-format18.json")
         with ArchiveServer(FIXTURE) as archive:
             drill(compiler, archive, root, release)

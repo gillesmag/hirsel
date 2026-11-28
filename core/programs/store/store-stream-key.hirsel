@@ -22,3 +22,22 @@ pub fn stream_record_matches(raw: Bytes, issuer: u8, subject: Bytes, t: u64, n: 
         list.starts_with_at(raw, 2u64, subject) && word_be(raw, size + 2u64) == t && word_be(raw,
         size + 10u64) == n
 }
+
+pub fn valid_journal_stream_value(key: Bytes, value: Bytes) -> bool {
+    if list.len(key) < 2u64 {
+        return false
+    }
+    let subject_size: u64 = int.widen(key[1u64])
+    if subject_size > SUBJECT_MAX {
+        return false
+    }
+    let prefix = 2u64 + subject_size
+    if list.len(key) == prefix + 16u64 {
+        return list.len(value) >= 40u64
+    }
+    if list.len(key) != prefix {
+        return false
+    }
+    (list.len(value) == 9u64 && value[8u64] == 0u8) || (list.len(value) == 25u64 && value[8u64] ==
+        1u8)
+}

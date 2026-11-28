@@ -185,8 +185,10 @@ fn l63_serve_rerun(mut db: Db, handles: (Table[u64, u32], Table[u64, u32])) -> R
         fail("L63: a served miss with no pager is Before(Io(Closed))")
     }
     // A partition too small for one pin latches the pin limit: NoRoom(Cache).
-    let Abandoned(take starved) = admit_law_stream(mut db, stream, 0, request)? else {
-        fail("L63: the unserved call is handed back as Abandoned")
+    release_stream_admit(mut db, option.unwrap(optional_stream_key_from_rep(format.parse_stream_key(
+        stream))), 0u64)?
+    let Admitted(take starved) = admit_law_stream(mut db, stream, 0, request)? else {
+        fail("L63: the released call reserves its position again")
     }
     let partition = pager.replace_writer_pin_bytes(mut db.pager, 1)
     let refused = serve(mut db, take starved, plan, copy_env(handles), body)
@@ -195,8 +197,10 @@ fn l63_serve_rerun(mut db: Db, handles: (Table[u64, u32], Table[u64, u32])) -> R
         fail("L63: a served call over its pin partition is NoRoom(Cache)")
     }
     let before = version(snapshot(db))
-    let Abandoned(take again) = admit_law_stream(mut db, stream, 0, request)? else {
-        fail("L63: the refused call is handed back as Abandoned")
+    release_stream_admit(mut db, option.unwrap(optional_stream_key_from_rep(format.parse_stream_key(
+        stream))), 0u64)?
+    let Admitted(take again) = admit_law_stream(mut db, stream, 0, request)? else {
+        fail("L63: the refused call reserves its position again")
     }
     let parked = serve(mut db, take again, plan, copy_env(handles), body)
     let Ok(Committed(receipt)) = l63_settle(mut db, take parked, handles, body) else {

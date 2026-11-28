@@ -266,6 +266,6 @@ pub fn dev_fixture(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Ar
 }
 
 pub fn dev_fixture_replay() -> ReplayEntry[DevFixtureGrant, DevFixtureTables] {
-    replay_entry(code.describe(dev_fixture_registration), code.describe(dev_fixture_schema), Some(
-        code.describe(dev_fixture_migrate)), 1048576u64)
+    replay_entry(code.describe(dev_fixture_registration), code.describe(dev_fixture_schema),
+        1048576u64)
 }

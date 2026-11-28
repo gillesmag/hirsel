@@ -246,7 +246,7 @@ fn activation_settles_held(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     let dir = triggers.law_directory(d)
     let n_place = 1048576u64
     let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
-    let (take reg1, take h, _, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
+    let (take reg1, take h, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
         code.describe(fate_law_r1), None, code.describe(trigger_law_schema), n_place, tasks))
     let t: triggers.Tables = clone(h.triggers)
     let r1 = result.unwrap(trigger_stamp(reg1.t.exported, reg1.t.bindings, n_place))
@@ -272,7 +272,7 @@ fn activation_settles_held(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     string.push(mut entry_flag, "runner@1/runner/fate_law_c")
     string.push(mut entry_flag, "=cancel")
     let version = store.version(store.snapshot(db))
-    let (take reg2, take h2, _, _) = result.unwrap(head_prepare(mut db, Install(fate_law_flags(
+    let (take reg2, take h2, _) = result.unwrap(head_prepare(mut db, Install(fate_law_flags(
         fate_law_two(string.from("--hirsel-held=release"), take entry_flag))), false, code.describe(
         fate_law_r2), None, code.describe(trigger_law_schema), n_place, tasks))
     if store.version(store.snapshot(db)) != version + 1u64 {
@@ -302,10 +302,9 @@ fn activation_settles_held(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
         trigger_law_attempts(running)))
     let (out, published): (Sender[PubIn], Receiver[PubIn]) = channel.new(32u64)
     let mut head = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
-        r: take reg2, replay_identity: list.new(), h: arc.new(take h2), out: take out,
-        busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(),
-        wakes: false, minted: 0u64, cut: false, trigger_drive: Some(take drive), parked: list.new(),
-        recovery: None, upkeep: upkeep())
+        r: take reg2, h: arc.new(take h2), out: take out, busy: map.new(), waiting: list.new(),
+        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
+        trigger_drive: Some(take drive), parked: list.new(), recovery: None, upkeep: upkeep())
     let selected = option.unwrap(replace(mut head.trigger_drive, None))
     let late = trigger_effect(mut head, selected.tables, selected.author, a1, result.unwrap(
         trigger_law_entry_key()), result.unwrap(trigger_law_argument(9u64)))

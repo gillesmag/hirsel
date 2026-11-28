@@ -21,7 +21,6 @@ pub(crate) enum ReadContract {
     DevWait,
     DevStop,
     Rehearsal,
-    TapeCheck,
     Execute,
 }
 

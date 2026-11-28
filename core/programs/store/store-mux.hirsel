@@ -3,9 +3,8 @@ pub opaque type Parked {
     completion: Completion,
     plan: Plan,
     grant: CallReserve,
-    // The last attempt's context: its `at` is the call's start, raised to a
-    // later branch `at`, and an untried position settles at it.
-    attempted: CallInfo
+    // The call's start, raised to the last attempt's branch time.
+    at: u64
 }
 
 pub fn park_id(p: Parked) -> u64 {
@@ -51,8 +50,8 @@ pub fn poll_parked(mut db: Db) -> Result[List[u64], Error] {
 // The position is handed back untried, to conclude or drop.
 pub fn cancel_parked(mut db: Db, take p: Parked) -> Pending {
     pager.cancel_parked(mut db.pager, p.id)
-    let Parked(completion: take complete, attempted: attempted, ..) = take p
-    untried(take complete, attempted)
+    let Parked(completion: take complete, ..) = take p
+    untried(take complete)
 }
 
 // Runs a parked call's next attempt once it is ready; a call still parked
@@ -78,12 +77,12 @@ pub fn resume_parked[E: inert](mut db: Db, take p: Parked, env: E, body: fn(mut 
     if let Some(take problem) = take failed {
         return Error(Before(failure_from_rep(take problem), None))
     }
-    let Parked(id: id, completion: take complete, plan: plan, grant: grant, attempted: attempted) =
-        take p
+    let Parked(id: id, completion: take complete, plan: plan, grant: grant, at: at) = take p
+    registered_completion(db, complete)?
     let carry = txn.CallRun(id: Some(id), attempts: attempts, pins: take pins,
         pending: take pending, crowded: crowded)
-    drive_served(mut db, take complete, plan, grant, attempted.at, take carry, scoped fn(
-        mut tx: Tx) -> Result[Bytes, Bytes] {
+    drive_served(mut db, take complete, plan, grant, at, take carry, scoped fn(mut tx: Tx) ->
+        Result[Bytes, Bytes] {
         body(mut tx, env)
     })
 }
@@ -116,10 +115,10 @@ fn drive_served(mut db: Db, take complete: Completion, plan: Plan, grant: CallRe
             pager.tiered_window(call.pins))
         let metered = metered_draft(db, complete, ci, plan, grant, attempt, call.pins.frames, body)
         let Some(state) = pager.call_attempt_finish(take attempt) else {
-            return decide_served(mut db, take complete, ci, take metered)
+            return decide_served(mut db, take complete, take metered)
         }
         let refused = match state.stopped {
-            None => return decide_served(mut db, take complete, ci, take metered),
+            None => return decide_served(mut db, take complete, take metered),
             Some(AttemptPinLimit(problem)) => Cache(problem),
             Some(AttemptAllocation(problem)) => Allocation(problem),
             // The fold cut runs before the rerun and does not count as an attempt.
@@ -162,26 +161,25 @@ fn drive_served(mut db: Db, take complete: Completion, plan: Plan, grant: CallRe
                     take demand, take pending, crowded)
                 send_parked_demand(mut db)
                 return Ok(Parked(Parked(id: id, completion: take complete, plan: plan, grant: grant,
-                    attempted: ci)))
+                    at: ci.at)))
             },
         }
         let unchanged = pages.holder_next_node(db.holders)
-        return decide_served(mut db, take complete, ci, Ok(DraftedCall(stage: Over(Refused(
-            refused)), next_id: unchanged)))
+        return decide_served(mut db, take complete, Ok(DraftedCall(stage: Over(Refused(refused)),
+            next_id: unchanged)))
     }
 }
 
 // The deciding attempt's draft, settled as `serve` settles it.
-fn decide_served(mut db: Db, take complete: Completion, ci: CallInfo, take metered: Result[
-    DraftedCall, DraftRefusal]) -> Result[Served, ServeError] waits {
+fn decide_served(mut db: Db, take complete: Completion, take metered: Result[DraftedCall,
+    DraftRefusal]) -> Result[Served, ServeError] waits {
     let DraftedCall(stage: take draft, next_id: next_id) = match take metered {
         Error(AdmissionBytes(problem)) => return Error(Before(Full(Allocation(problem)), None)),
-        Error(DraftStopped(take stop)) => return Ok(stopped_pending(untried(take complete, ci),
-            take stop)),
+        Error(DraftStopped(take stop)) => return Ok(Failed(untried(take complete), take stop)),
         Ok(take draft) => take draft,
     }
     pages.set_next_node(mut db.holders, next_id)
-    let pending_run = Pending(completion: take complete, attempted: ci, stop: None)
+    let pending_run = untried(take complete)
     match take draft {
         Ran(take staged) => finish_served(mut db, take pending_run, take staged, false),
         DraftError(take problem) => Error(Before(take problem, None)),
@@ -189,16 +187,14 @@ fn decide_served(mut db: Db, take complete: Completion, ci: CallInfo, take meter
             serve_before(trip_drift(mut db, 0, take seen))?
             Error(Before(Drift(take name), None))
         },
-        Over(Stopped(limit)) => Ok(stopped_pending(take pending_run, OutOfSteps(limit.steps))),
-        Over(Failed(Raised(causes))) => Ok(stopped_pending(take pending_run, Raised(
-            txn.cause_number(causes)))),
-        Over(Failed(Conflict(take name))) => Ok(stopped_pending(take pending_run, Conflict(
-            take name))),
-        Over(Refused(Allocation(problem))) => Ok(stopped_pending(take pending_run, OutOfBytes(
-            problem))),
+        Over(Stopped(limit)) => Ok(Failed(take pending_run, OutOfSteps(limit.steps))),
+        Over(Failed(Raised(causes))) => Ok(Failed(take pending_run, Raised(txn.cause_number(
+            causes)))),
+        Over(Failed(Conflict(take name))) => Ok(Failed(take pending_run, Conflict(take name))),
+        Over(Refused(Allocation(problem))) => Ok(Failed(take pending_run, OutOfBytes(problem))),
         Over(Refused(take problem)) => Ok(NoRoom(take pending_run, take problem)),
-        Over(Aborted(Undone(value: BodyStop(take stop), ..))) => Ok(stopped_pending(
-            take pending_run, take stop)),
+        Over(Aborted(Undone(value: BodyStop(take stop), ..))) => Ok(Failed(take pending_run,
+            take stop)),
         Over(Aborted(Undone(value: StoreFailure(take problem), ..))) => Error(Before(take problem,
             None)),
         _ => fail("store: missing staged reply"),

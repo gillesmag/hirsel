@@ -100,16 +100,11 @@ fn stream_age_refusal_survives_longer_retention(d: Dir, c: Clock, r: Random, tas
         n: 1u64))
     let raw = result.unwrap(stream_key_bytes(name))
     let digest = digest_for("age")
-    if let Admitted(_) = result.unwrap(admit(mut before, name, 0u64, digest)) {} else {
+    let Admitted(take complete) = result.unwrap(admit(mut before, name, 0u64, digest)) else {
         return Error(1u64)
     }
-    let replied = result.unwrap(run(mut before, None, raw, fn(mut tx, tok) -> Result[(), Error] {
-        failure_result_from_rep(txn.reply(mut tx.inner, tok, 0u64, clone(b"reply")))
-    }))
-    let Committed(saved) = replied else {
-        return Error(2u64)
-    }
-    result.unwrap(durable(mut before, saved.ticket))
+    let saved = law_settle_reply(mut before, take complete, b"reply")
+    result.unwrap(durable(mut before, saved))
     let no_reply: Option[fn(Error) -> bool] = None
     let advanced = result.unwrap(store_body_at(mut before, 0u64, time + 3600000u64, None, no_reply,
         fn(mut tx: Tx) -> Result[(), Error] {
@@ -119,8 +114,16 @@ fn stream_age_refusal_survives_longer_retention(d: Dir, c: Clock, r: Random, tas
     if let Committed(_) = advanced {} else {
         return Error(3u64)
     }
+    let journal_before = accounts(before).journal
     if let HistoryUnavailable = result.unwrap(admit(mut before, name, 0u64, digest)) {} else {
         return Error(4u64)
+    }
+    // Frame header, branch/head/time/section count, section header, put and
+    // empty key, then the control row's maximum, count, tag and cutoff.
+    let control = 8u64 + 8u64 + 1u64 + 8u64
+    let frame = 16u64 + (4u64 + 8u64 + 8u64 + 1u64) + (1u64 + 4u64) + (1u64 + 4u64 + 4u64) + control
+    if accounts(before).journal != journal_before + frame {
+        return Error(8u64)
     }
     if !stream_reply_is(before, raw, b"reply") {
         return Error(5u64)
@@ -138,18 +141,20 @@ fn stream_age_refusal_survives_longer_retention(d: Dir, c: Clock, r: Random, tas
     Ok(())
 }
 
-fn count_stream_effect(mut db: Db, key: Bytes, effect: u64) -> Ticket waits {
-    let saved = result.unwrap(run(mut db, None, (copy_env(key), effect), fn(mut tx, args) -> Result[
-        (), Error] {
-        let row = failure_result_from_rep(catalog.logical_key(1u32, types.key_word(args.1)))?
+fn count_stream_effect(mut db: Db, take complete: Completion, effect: u64) -> Ticket waits {
+    let plan = Plan(n_e: 65536u64, s_e: 1048576u64, reply_max: 8u64)
+    let effect_result = result.unwrap(serve(mut db, take complete, plan, effect, fn(mut tx,
+        value) -> Result[Bytes, Bytes] {
+        let row = result.unwrap(failure_result_from_rep(catalog.logical_key(1u32, types.key_word(
+            value))))
         let prior = match pages.get_page_row(txn.tx_roots(tx.inner).collections, row) {
-            Some(value) => decode_word(value),
+            Some(raw) => decode_word(raw),
             None => 0u64,
         }
-        put_bytes(mut tx, 1u32, types.key_word(args.1), types.key_word(prior + 1u64))?
-        failure_result_from_rep(txn.reply(mut tx.inner, args.0, 0u64, types.key_word(args.1)))
+        result.unwrap(put_bytes(mut tx, 1u32, types.key_word(value), types.key_word(prior + 1u64)))
+        Ok(types.key_word(value))
     }))
-    let Committed(done) = saved else {
+    let Committed(done) = effect_result else {
         fail("stream effect did not commit")
     }
     done.ticket
@@ -170,12 +175,11 @@ fn stream_quota_reopen_lost_response(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     let second = StreamKey(caller: take caller, id: StreamId(t: birth, n: 2u64))
     let first_digest = digest_for("logical X")
     let second_digest = digest_for("logical Y")
-    let first_raw = result.unwrap(stream_key_bytes(first))
-    let second_raw = result.unwrap(stream_key_bytes(second))
-    if let Admitted(_) = result.unwrap(admit(mut before, first, 0u64, first_digest)) {} else {
+    let Admitted(take first_held) = result.unwrap(admit(mut before, first, 0u64,
+        first_digest)) else {
         return Error(1u64)
     }
-    let x = count_stream_effect(mut before, first_raw, 10u64)
+    let x = count_stream_effect(mut before, take first_held, 10u64)
     result.unwrap(durable(mut before, x))
     result.unwrap(close(take before))
     // A requested global quota of two cannot silently open with the
@@ -195,10 +199,11 @@ fn stream_quota_reopen_lost_response(d: Dir, c: Clock, r: Random, tasks: Tasks) 
         Duplicate(saved) if saved.reply == types.key_word(10u64) => (),
         _ => return Error(2u64),
     }
-    if let Admitted(_) = result.unwrap(admit(mut reopened, second, 0u64, second_digest)) {} else {
+    let Admitted(take second_held) = result.unwrap(admit(mut reopened, second, 0u64,
+        second_digest)) else {
         return Error(3u64)
     }
-    let y = count_stream_effect(mut reopened, second_raw, 20u64)
+    let y = count_stream_effect(mut reopened, take second_held, 20u64)
     result.unwrap(durable(mut reopened, y))
     result.unwrap(close(take reopened))
     // After the eviction the old key cannot run again, even across another open.
@@ -235,14 +240,16 @@ fn anonymous_startup_scan_keeps_current_open_caller(d: Dir, c: Clock, r: Random,
     let digest = digest_for("anonymous cohort")
     for n in 0u64 .. 20u64 {
         let key = StreamKey(caller: clone(old), id: StreamId(t: birth, n: n))
-        if let Admitted(_) = result.unwrap(admit(mut initial, key, 0u64, digest)) {} else {
+        let Admitted(take reserved) = result.unwrap(admit(mut initial, key, 0u64, digest)) else {
             return Error(1u64)
         }
+        let _ = law_settle_reply(mut initial, take reserved, b"")
     }
     let last_old = StreamKey(caller: clone(later), id: StreamId(t: birth, n: 0u64))
-    if let Admitted(_) = result.unwrap(admit(mut initial, last_old, 0u64, digest)) {} else {
+    let Admitted(take reserved) = result.unwrap(admit(mut initial, last_old, 0u64, digest)) else {
         return Error(2u64)
     }
+    let _ = law_settle_reply(mut initial, take reserved, b"")
     result.unwrap(close(take initial))
     let mut reopened = result.unwrap(open(tasks, dir, c, r, options))
     let mut cursor = result.unwrap(reclaim_startup_streams(mut reopened, anonymous_cursor(), fn(
@@ -253,9 +260,11 @@ fn anonymous_startup_scan_keeps_current_open_caller(d: Dir, c: Clock, r: Random,
         return Error(3u64)
     }
     let current = StreamKey(caller: clone(active), id: StreamId(t: birth, n: 1u64))
-    if let Admitted(_) = result.unwrap(admit(mut reopened, current, 0u64, digest)) {} else {
+    let Admitted(take current_held) = result.unwrap(admit(mut reopened, current, 0u64,
+        digest)) else {
         return Error(4u64)
     }
+    let _ = law_settle_reply(mut reopened, take current_held, b"")
     while let Some(take at) = replace(mut cursor, None) {
         cursor = result.unwrap(reclaim_startup_streams(mut reopened, at, fn(name: Caller) -> bool {
             name == active
@@ -265,7 +274,7 @@ fn anonymous_startup_scan_keeps_current_open_caller(d: Dir, c: Clock, r: Random,
         return Error(5u64)
     }
     let key = result.unwrap(stream_key_bytes(current))
-    if stream_now(reopened, key) != (0u64, 1u64) {
+    if !stream_reply_is(reopened, key, b"") {
         return Error(6u64)
     }
     result.unwrap(close(take reopened))

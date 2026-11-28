@@ -286,12 +286,10 @@ commands! {
             PackageStore, Locked, Frozen, HostState, Tape, ReplayUnit, ReplayOutputs, Diagnose, HELP, Json, SourceCore,
             SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport,
             Cc, Target, Emulator, Sysroot, Limit, Output, Entry, Libraries, Store, Inputs, Metrics, Image, Emit;
-    "tape", "tape <check|export|replay>", "Check, export or replay recordings.";
+    "tape", "tape <export|replay>", "Export or replay recordings.";
         Simple(NoOption), Namespace: HELP;
     "tape export", "tape export TAPE --include-credentials --out FILE [--json]", "Export credential-bearing frames to a new private file.";
         [TapeExport] Tape(TapeOption), One: IncludeCredentials, TapeOut, Json, HELP;
-    "tape check", "tape check DIR --recorded EXE --release EXE", "Re-execute calls in the live journal with the other compiler backend.";
-        [TapeCheck] Store(StoreOption), One: HELP, StoreRelease, RecordedExecutable, Json;
     "test", "test [package-dir] [options]", "Run each discovered @test in an independent process. When hirsel.hcfg declares tests, set limit, dirs and grants there.";
         Compiler(CompilerOption), One:
             PackageStore, Locked, Frozen, Replay, ExpectVerdict, Laws, WriteLaws, LawsBaseline, HELP,

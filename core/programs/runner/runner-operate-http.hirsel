@@ -90,10 +90,9 @@ pub fn operate_http_with_settings[G: send, H: shareable + inert + send, S: send]
     let (take db, take temporary) = open_backing(take backing, options, tasks, clock,
         random) ?=> |take problem| PlaceStart(backing_start_error(take problem))
     let mut owned = take db
-    let prepared = prepare_http_place(mut owned, selection, persistent, place, n_place,
-        take activation, on_migrate, schema, tasks, take raw, mail.to, frame_bytes)
-    let (take registered, take handles, take identity, take routes, take plans, take reads) =
-        match take prepared {
+    let prepared = prepare_http_place(mut owned, selection, persistent, n_place, take activation,
+        on_migrate, schema, tasks, take raw, mail.to, frame_bytes)
+    let (take registered, take handles, take routes, take plans, take reads) = match take prepared {
         Ok(take value) => take value,
         Error(take problem) => {
             let _ = close_store(take owned)
@@ -133,9 +132,9 @@ pub fn operate_http_with_settings[G: send, H: shareable + inert + send, S: send]
         },
     }
     let mint_handles: H = clone(handles)
-    let (take head, take publishing) = start_head(take owned, take registered, take identity,
-        take handles, placing, n_place, take mail, tasks, n_publisher,
-        take drive) ?=> |take problem| PlaceStart(Open(take problem))
+    let (take head, take publishing) = start_head(take owned, take registered, take handles,
+        placing, n_place, take mail, tasks, n_publisher, take drive) ?=> |take problem| PlaceStart(
+        Open(take problem))
     let mints = start_grants(tasks, mint_handles, take starting)
     let binding = match take verifier {
         Some(take w) => grant_binds_of(mints, take w),
@@ -174,15 +173,14 @@ fn serve_http_head[G: send, H: shareable + inert + send](take head: Head[G, H],
 }
 
 fn prepare_http_place[G: send, H: shareable + inert + send](mut db: store.Db, selection: Selection,
-    persistent: bool, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
-    n_place: u64, take activation: Registry[G, H], on_migrate: Option[StaticFn[fn(
+    persistent: bool, n_place: u64, take activation: Registry[G, H], on_migrate: Option[StaticFn[fn(
     mut store.Migration) -> Result[(), store.Error] waits]], schema: StaticFn[fn(
     mut store.Declare) -> Result[H, store.Error]], tasks: Tasks, take raw: std.router.Builder[
     HttpConnection[G, H]], pub_to: Sender[PubIn], frame_bytes: u64) -> Result[(Registry[G, H], H,
-    Bytes, std.router.Router[HttpConnection[G, H]], Arc[HttpRoutes], HttpReadAccess),
+    std.router.Router[HttpConnection[G, H]], Arc[HttpRoutes], HttpReadAccess),
     HttpPlaceError] waits {
-    let (take registered, take handles, _, take identity) = head_prepare_registered(mut db,
-        selection, persistent, place, Ok(take activation), on_migrate, schema, n_place, tasks,
+    let (take registered, take handles, _) = head_prepare_registered(mut db, selection, persistent,
+        Ok(take activation), on_migrate, schema, n_place, tasks,
         None) ?=> |take problem| PlaceStart(Open(take problem))
     let mut reg = take registered
     let previous = http_previous(db) ?=> |take problem| PlaceStart(Open(Store(take problem)))
@@ -204,7 +202,7 @@ fn prepare_http_place[G: send, H: shareable + inert + send](mut db: store.Db, se
         http_table_label(mut labels, entry.id, entry.name)
     }
     let reads = http_read_labels(pub_to, take labels, frame_bytes)
-    Ok((take reg, take handles, take identity, take routes, take plans, take reads))
+    Ok((take reg, take handles, take routes, take plans, take reads))
 }
 
 type HttpPlaceStop: send {

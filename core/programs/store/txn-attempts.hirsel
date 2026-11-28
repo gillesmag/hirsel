@@ -52,17 +52,5 @@ pub fn cause_number(causes: Causes) -> u32 {
     }
     0u32
 }
-
 // AD1: the CALL revision check. A Some that is not code.revision's 32 bytes is refused
 // before anything is committed.
-pub fn call_checked(revision: Option[Bytes], code_bytes: Bytes) -> Result[(), types.Failure] {
-    if let Some(r) = revision {
-        if list.len(r) != 32 {
-            return Error(Missing("revision"))
-        }
-    }
-    if !format.call_code_size(list.len(code_bytes)) {
-        return Error(Missing("code"))
-    }
-    Ok(())
-}

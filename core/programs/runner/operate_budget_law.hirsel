@@ -308,8 +308,8 @@ fn reopen_cached_bucket(take config: PlaceConfig[(), (), ()], id: store.StoreId)
     opening.expect = Some(id)
     let (take db, _) = open_backing(take backing, opening, tasks, clock,
         random) ?=> |problem| start_text(backing_start_error(take problem))
-    let active = activation_window(db) ?=> |problem| start_text(Open(Store(take problem)))
-    if store.identity_words(db) != (id.hi, id.lo) || active.0 != 3u64 {
+    let active = activation_version(db) ?=> |problem| start_text(Open(Store(take problem)))
+    if store.identity_words(db) != (id.hi, id.lo) || active != 3u64 {
         return Error("Bucket cache deletion changed the recovered place")
     }
     store.close(take db) ?=> |problem| start_text(Open(Store(take problem)))

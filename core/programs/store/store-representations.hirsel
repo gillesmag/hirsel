@@ -348,52 +348,6 @@ fn stream_id_from_rep(take value: format.StreamIdRep) -> StreamId {
     StreamId(t: t, n: n)
 }
 
-fn call_record_to_rep(take value: CallRecord) -> format.CallRecordRep {
-    let CallRecord(key: take key, args: take args, stream: take stream, revision: take revision,
-        code: take code) = take value
-    format.CallRecordRep(key: take key, args: take args, stream: stream_key_to_rep(take stream),
-        revision: take revision, code: take code)
-}
-
-fn call_record_from_rep(take value: format.CallRecordRep) -> CallRecord {
-    let format.CallRecordRep(key: take key, args: take args, stream: take stream,
-        revision: take revision, code: take code) = take value
-    CallRecord(key: take key, args: take args, stream: stream_key_from_rep(take stream),
-        revision: take revision, code: take code)
-}
-
-fn keyed_call_record_to_rep(take value: KeyedCallRecord) -> format.KeyedCallRecordRep {
-    let KeyedCallRecord(entry: take entry_key, args: take args, revision: take revision,
-        code: take code) = take value
-    format.KeyedCallRecordRep(entry: take entry_key, args: take args, revision: take revision,
-        code: take code)
-}
-
-fn keyed_call_record_from_rep(take value: format.KeyedCallRecordRep) -> KeyedCallRecord {
-    let format.KeyedCallRecordRep(entry: take entry_key, args: take args, revision: take revision,
-        code: take code) = take value
-    KeyedCallRecord(entry: take entry_key, args: take args, revision: take revision,
-        code: take code)
-}
-
-fn stop_kind_to_rep(take value: StopKind) -> format.StopKindRep {
-    match take value {
-        Raised => Raised,
-        OutOfSteps(item) => OutOfSteps(item),
-        OutOfBytes => OutOfBytes,
-        Conflict => Conflict,
-    }
-}
-
-fn stop_kind_from_rep(take value: format.StopKindRep) -> StopKind {
-    match take value {
-        Raised => Raised,
-        OutOfSteps(item) => OutOfSteps(item),
-        OutOfBytes => OutOfBytes,
-        Conflict => Conflict,
-    }
-}
-
 fn optional_host_stream_id_to_rep(take value: Option[HostStreamId]) -> Option[
     types.HostStreamIdRep] {
     match take value {
@@ -435,20 +389,6 @@ fn failure_result_to_rep[T](take value: Result[T, Error]) -> Result[T, types.Fai
     match take value {
         Ok(take output) => Ok(take output),
         Error(take failure) => Error(failure_to_rep(take failure)),
-    }
-}
-
-fn optional_stop_kind_to_rep(take value: Option[StopKind]) -> Option[format.StopKindRep] {
-    match take value {
-        Some(item) => Some(stop_kind_to_rep(item)),
-        None => None,
-    }
-}
-
-fn optional_stop_kind_from_rep(take value: Option[format.StopKindRep]) -> Option[StopKind] {
-    match take value {
-        Some(item) => Some(stop_kind_from_rep(item)),
-        None => None,
     }
 }
 

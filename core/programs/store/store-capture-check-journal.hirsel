@@ -1,36 +1,8 @@
-fn check_call_fields(path: String, raw: Bytes, mut at: u64) -> Result[RequestDigest, Error] {
-    let (key, end_key) = failure_result_from_rep(capture.check_journal_blob(path, raw, mut at,
-        16777280))?
-    let (args, end_args) = failure_result_from_rep(capture.check_journal_blob(path, raw, mut at,
-        16777280))?
-    let rev = failure_result_from_rep(format.capture_blob_width(path, raw, mut at, 32))?
-    if rev != 0 && rev != 32 {
-        return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))
-    }
-    at += rev
-    let code = failure_result_from_rep(format.capture_blob_width(path, raw, mut at, 48))?
-    if !format.call_code_size(code) {
-        return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))
-    }
-    at += code
-    let way = failure_result_from_rep(format.disk_number(path, raw, mut at, 1))?
-    if way > 2 {
-        return Error(failure_from_rep(format.disk_fault(path, at - 1, Malformed)))
-    }
-    if way != 0 {
-        let _ = failure_result_from_rep(format.decode_settlement(path, raw, mut at, int.truncate(
-            way)))?
-    }
-    Ok(request_digest(list.slice(raw, key, end_key), list.slice(raw, args, end_args)))
-}
-
 fn check_stream_ops(path: String, raw: Bytes, mut at: u64, control: bool) -> Result[(), Error] {
     let op_count = failure_result_from_rep(format.disk_count(path, raw, mut at, 5))?
     if control && op_count != 1 {
         return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))
     }
-    let start = at
-    let mut call: Option[StreamKey] = None
     for _ in 0u64 .. op_count {
         let kind = failure_result_from_rep(format.disk_number(path, raw, mut at, 1))?
         let (key, end_key) = failure_result_from_rep(capture.check_journal_blob(path, raw, mut at,
@@ -45,47 +17,16 @@ fn check_stream_ops(path: String, raw: Bytes, mut at: u64, control: bool) -> Res
                 format.disk_fault(path, at, Malformed))
             continue
         }
-        if end_key == key || kind == 0 || kind > 3 {
+        if end_key == key || kind == 0 || kind > 2 {
             return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))
         }
         if kind != 2 {
             let (first, end) = failure_result_from_rep(capture.check_journal_blob(path, raw, mut at,
                 1048576))?
-            if kind == 3 {
-                if call != None || end - first < 41 || raw[first + 40] != 2 {
-                    return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))
-                }
-                let Some(take name) = optional_stream_key_from_rep(format.parse_stream_key(
-                    list.slice(raw, key, end_key))) else {
-                    return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))
-                }
-                call = Some(take name)
-                let _ = check_call_fields(path, raw, mut at)?
+            if !format.valid_journal_stream_value(list.slice(raw, key, end_key), list.slice(raw,
+                first, end)) {
+                return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))
             }
-        }
-    }
-    if let Some(name) = call {
-        // The writer decoder requires exactly one edit for the called stream.
-        // Revisit the keys in this frame instead of retaining an op list.
-        let mut cursor = start
-        let mut matching = 0u64
-        for _ in 0u64 .. op_count {
-            let kind = failure_result_from_rep(format.disk_number(path, raw, mut cursor, 1))?
-            let (key, end_key) = failure_result_from_rep(capture.check_journal_blob(path, raw,
-                mut cursor, 4096))?
-            if stream_record_matches(list.slice(raw, key, end_key), name) {
-                matching += 1
-            }
-            if kind != 2 {
-                let _ = failure_result_from_rep(capture.check_journal_blob(path, raw, mut cursor,
-                    1048576))?
-                if kind == 3 {
-                    let _ = check_call_fields(path, raw, mut cursor)?
-                }
-            }
-        }
-        if matching != 1 {
-            return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))
         }
     }
     Ok(())
@@ -96,7 +37,6 @@ fn check_keyed_ops(path: String, raw: Bytes, mut at: u64) -> Result[bool, Error]
     if op_count == 0 {
         return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))
     }
-    let mut saw_call = false
     let mut deleted = false
     for _ in 0u64 .. op_count {
         let tree = failure_result_from_rep(format.disk_number(path, raw, mut at, 1))?
@@ -111,25 +51,8 @@ fn check_keyed_ops(path: String, raw: Bytes, mut at: u64) -> Result[bool, Error]
             _ => return Error(failure_from_rep(format.disk_fault(path, at - 1, Malformed))),
         }
         let kind = failure_result_from_rep(format.disk_number(path, raw, mut at, 1))?
-        if kind == 3 {
-            if tree != int.widen(format.CLAIMS) || saw_call {
-                return Error(failure_from_rep(format.disk_fault(path, at - 1, Malformed)))
-            }
-            let (first, end) = failure_result_from_rep(capture.check_journal_blob(path, raw, mut at,
-                41 + CLAIM_DONE_MAX))?
-            let claim = claim_parse(list.slice(raw, first, end)) ?=> |_| failure_from_rep(
-                format.disk_fault(path, at, Malformed))
-            let (start, claim_end) = failure_result_from_rep(capture.check_journal_blob(path, raw,
-                mut at, key_max))?
-            let key = list.slice(raw, start, claim_end)
-            let op_end = failure_result_from_rep(txn.claim_op_end(key))?
-            let _ = failure_result_from_rep(txn.claim_principal_end(key, op_end))?
-            let digest = check_call_fields(path, raw, mut at)?
-            if !claim.replied || RequestDigest(b: claim.digest) != digest {
-                return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))
-            }
-            saw_call = true
-            continue
+        if kind != 1 && kind != 2 {
+            return Error(failure_from_rep(format.disk_fault(path, at - 1, Malformed)))
         }
         let (key, end_key) = failure_result_from_rep(capture.check_journal_blob(path, raw, mut at,
             key_max))?

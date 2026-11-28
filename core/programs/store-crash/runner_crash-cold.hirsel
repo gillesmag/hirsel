@@ -62,7 +62,7 @@ fn cold_place(mut r: runner.Registry[(), ColdHandles]) -> Result[(), runner.Regi
 }
 
 pub fn cold_replay() -> runner.ReplayEntry[(), ColdHandles] {
-    runner.replay_entry(code.describe(cold_place), code.describe(cold_schema), None, N_PLACE)
+    runner.replay_entry(code.describe(cold_place), code.describe(cold_schema), N_PLACE)
 }
 
 pub fn cold_wake_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net,

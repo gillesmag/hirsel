@@ -96,8 +96,8 @@ pub(crate) struct Plan<'a> {
     /// The program reaches the toolchain's `runner` package, so the entry reads the
     /// place-only launch words (launch.md, "Private prefix"). Absent from a
     /// plain plan's encoding, which keeps every other program's link key.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    place_backend: Option<Backend>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    place: bool,
     #[serde(skip)]
     backend: Backend,
     /// `store@1/store/verify_teardown` symbol registered at `@test` startup.
@@ -289,7 +289,7 @@ impl<'a> Plan<'a> {
             directories: &options.directories,
             recording: options.recording,
             coverage: options.coverage.is_some(),
-            place_backend: None,
+            place: false,
             backend: options.backend,
             store_teardown_fn: None,
             replay: options.replay.as_ref(),
@@ -314,7 +314,7 @@ impl<'a> Plan<'a> {
 
     /// Marks a program that reaches the toolchain's `runner` package.
     pub(crate) fn with_place(mut self, place: bool) -> Self {
-        self.place_backend = place.then_some(self.backend);
+        self.place = place;
         self
     }
 
@@ -429,7 +429,7 @@ impl<'a> Plan<'a> {
                 waits,
             )?;
         } else {
-            let launch = launch_config::emit(&mut object, format, self.place_backend, revision)?;
+            let launch = launch_config::emit(&mut object, format, self.place)?;
             start::emit(
                 &mut object,
                 &mut unwind,

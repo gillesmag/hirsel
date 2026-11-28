@@ -55,8 +55,8 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let inventory = launcher.handle(mut e.f, Hello)
     let mut resume = apply(mut e, Got(clone(inventory[0u64])))
     let cached_open: launcher.Event = Placed(clone(new3), PlaceOpened(runner.PlaceReady(
-        version: 2u64, store_hi: 1u64, store_lo: 2u64, release: release_two(), retain_from: 0u64,
-        ready_ns: 0u64, read: cutover_read(2u64))))
+        version: 2u64, store_hi: 1u64, store_lo: 2u64, release: release_two(), ready_ns: 0u64,
+        read: cutover_read(2u64))))
     let notice: launcher.Event = Placed(clone(old3), PlaceWriteAck(0u64))
     let stale: launcher.Event = CutoverResult(clone(old3), launcher.Attempt(hi: attempt.hi ^ 1u64,
         lo: attempt.lo), PlaceInstalled(2u64, true))
@@ -121,8 +121,8 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "L44 Uncertain: decided before the candidate opened")
     let mut opened: List[launcher.Event] = list.new()
     list.push(mut opened, Placed(clone(new6), PlaceOpened(runner.PlaceReady(version: 2u64,
-        store_hi: 1u64, store_lo: 2u64, release: release_two(), retain_from: 0u64, ready_ns: 0u64,
-        read: cutover_read(2u64)))))
+        store_hi: 1u64, store_lo: 2u64, release: release_two(), ready_ns: 0u64, read: cutover_read(
+        2u64)))))
     feed(mut u2, take opened)
     expect(is_dirty(u2, "g", 2u64) && committed_once(u2),
         "L44 Uncertain: the candidate's open at v did not commit")

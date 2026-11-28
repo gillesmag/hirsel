@@ -13,7 +13,6 @@ pub type KeyedPolicy: codec + shareable + send {
     keys_max: u64,
     principal_keys_max: u64,
     arg_max: u64,
-    call_record_max: u64,
     record: Bytes
 }
 
@@ -79,8 +78,7 @@ fn keyed_policy_bytes(policy: KeyedPolicy) -> Result[Bytes, Error] {
 pub fn check_keyed_policy(policy: KeyedPolicy) -> Result[(), Error] {
     if policy.retention_ms == 0 || policy.retention_ms > 9007199254740992 ||
         policy.principal_keys_max == 0 || policy.principal_keys_max > policy.keys_max ||
-        policy.call_record_max > FRAME_LIMIT || policy.arg_max > types.FORMAT_VALUE_MAX - 41 ||
-        terminal_frame_credit(policy) > FRAME_LIMIT {
+        policy.arg_max > types.FORMAT_VALUE_MAX - 41 || txn.TERMINAL_FRAME_CREDIT > FRAME_LIMIT {
         return Error(Limit(Value))
     }
     let _ = keyed_policy_bytes(policy)?
@@ -142,8 +140,7 @@ pub fn admit_claim(mut db: Db, key: ClaimKey, d: RequestDigest, args: Bytes, tak
     }
     if policy.retention_ms == 0 || policy.retention_ms > 9007199254740992 ||
         policy.principal_keys_max == 0 || policy.principal_keys_max > policy.keys_max ||
-        policy.call_record_max > FRAME_LIMIT || policy.arg_max > types.FORMAT_VALUE_MAX - 41 ||
-        list.len(args) > policy.arg_max {
+        policy.arg_max > types.FORMAT_VALUE_MAX - 41 || list.len(args) > policy.arg_max {
         return Error(Limit(Value))
     }
     let width = 41 + list.len(args)
@@ -175,12 +172,16 @@ fn validate_claim_completion(db: Db, completion: ClaimCompletion) -> Result[(), 
         open_number(db) != bound_ticket.open {
         return Error(Foreign)
     }
+    check_claim_row(db, completion.key, completion.request)
+}
+
+fn check_claim_row(db: Db, key: Bytes, digest: RequestDigest) -> Result[(), Error] {
     let Some(raw) = pages.keyed_lookup(pages.holder_heads(db.holders)[0u64].roots.keyed,
-        format.CLAIMS, completion.key) else {
+        format.CLAIMS, key) else {
         return Error(Missing("claim"))
     }
     let row = claim_parse(raw)?
-    if row.replied || RequestDigest(b: row.digest) != completion.request {
+    if row.replied || RequestDigest(b: row.digest) != digest {
         return Error(Missing("claim"))
     }
     Ok(())
@@ -197,7 +198,7 @@ pub fn conclude_claim(mut db: Db, take completion: ClaimCompletion, reply_bytes:
     let keep: Option[fn(Error) -> bool] = None
     let outcome = store_body_on(mut db, 0, None, keep, scoped fn(mut tx: Tx) -> Result[(), Error] {
         stage_claim_reply(mut tx, completion.key, completion.request,
-            completion.policy.retention_ms, reply_bytes, after, None)
+            completion.policy.retention_ms, reply_bytes, after)
     })?
     match take outcome {
         Committed(done) => {
@@ -242,24 +243,17 @@ fn rebuild_keyed_credit(mut db: Db, uncovered: u64, journal_limit: u64) -> Resul
     Ok(())
 }
 
-pub type KeyedCallRecord: codec + shareable + send {
-    entry: Bytes,
-    args: Bytes,
-    revision: Option[Bytes],
-    code: Bytes
-}
-
 type KeyedRun {
     policy: KeyedPolicy,
     admitted_width: u64,
-    record: KeyedCallRecord
 }
 
-pub fn keyed_completion(take claim: ClaimCompletion, take record: KeyedCallRecord) -> Completion {
+pub fn keyed_completion(take claim: ClaimCompletion) -> Completion {
     let ClaimCompletion(ticket: admitted, key: take full, request: request, policy: take policy,
         admitted_width: width) = take claim
-    Completion(admitted: admitted, stream: take full, p: 0, request: request, keyed: Some(KeyedRun(
-        policy: take policy, admitted_width: width, record: take record)))
+    Completion(store: admitted.store, open: admitted.open, stream: take full, p: 0,
+        request: request, reservation: 0u64, lease: None, insert: None, keyed: Some(KeyedRun(
+        policy: take policy, admitted_width: width)))
 }
 
 fn keyed_completion_credit(db: Db, completion: Completion) -> Option[format.KeyedCredit] {
@@ -270,51 +264,19 @@ fn keyed_completion_credit(db: Db, completion: Completion) -> Option[format.Keye
     Some(txn.remove_keyed_credit(db.call_streams.keyed_credit, held))
 }
 
-fn check_keyed_completion(db: Db, completion: Completion, call_run: KeyedRun) -> Result[(), Error] {
-    let Some(raw) = pages.keyed_lookup(pages.holder_heads(db.holders)[0u64].roots.keyed,
-        format.CLAIMS, completion.stream) else {
-        return Error(Missing("claim"))
-    }
-    let row = claim_parse(raw)?
-    if row.replied || RequestDigest(b: row.digest) != completion.request || request_digest(
-        call_run.record.entry, call_run.record.args) != RequestDigest(b: row.digest) || list.slice(
-        raw, 41, list.len(raw)) != call_run.record.args {
-        return Error(Missing("claim"))
-    }
-    if !format.call_code_size(list.len(call_run.record.code)) {
-        return Error(Missing("code"))
-    }
-    if let Some(revision) = call_run.record.revision {
-        if list.len(revision) != 32 {
-            return Error(Missing("revision"))
-        }
-    }
-    if format.keyed_record_size(call_run.record.entry, call_run.record.args,
-        call_run.record.revision, call_run.record.code, None) + 33 >
-        call_run.policy.call_record_max {
-        return Error(Limit(Transaction))
-    }
-    Ok(())
-}
-
 fn claim_parse(raw: Bytes) -> Result[txn.ClaimRow, Error] {
     failure_result_from_rep(txn.claim_parse(raw))
 }
 
-fn terminal_frame_credit(policy: KeyedPolicy) -> u64 {
-    txn.terminal_frame_credit(policy.call_record_max)
-}
-
 fn claim_terminal_credit(ceiling: u64, policy: KeyedPolicy, admitted_width: u64) ->
     format.KeyedCredit {
-    txn.claim_terminal_credit(ceiling, policy.call_record_max, policy.arg_max, admitted_width)
+    txn.claim_terminal_credit(ceiling, policy.arg_max, admitted_width)
 }
 
 fn stage_claim_reply(mut tx: Tx, key: Bytes, digest: RequestDigest, retention_ms: u64,
-    reply_bytes: Bytes, credit: format.KeyedCredit, take call: Option[format.KeyedCallSection]) ->
-    Result[(), Error] {
+    reply_bytes: Bytes, credit: format.KeyedCredit) -> Result[(), Error] {
     failure_result_from_rep(txn.stage_claim_reply(mut tx.inner, key, digest.b, tx.info.at,
-        retention_ms, reply_bytes, credit, take call))
+        retention_ms, reply_bytes, credit))
 }
 
 fn stage_claim_admit(mut tx: Tx, address: txn.ClaimAddress, d: RequestDigest, args: Bytes,

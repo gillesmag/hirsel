@@ -64,11 +64,16 @@ fn journal_cap_restart(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     let empty_args: Bytes = list.new()
     let request = request_digest(types.key_word(7), empty_args)
     let extra_stream = law_stream_name(b"stream01", keyed_time(db))
-    match admit(mut db, extra_stream, 0, request) {
-        Error(Full(Journal(problem))) if problem.requested == 16781569 && problem.available ==
-            16781392 => (),
+    let Admitted(take reserved) = admit(mut db, extra_stream, 0u64, request)? else {
+        return Error(Foreign)
+    }
+    let terminal = untried(take reserved)
+    match conclude(mut db, take terminal, list.new(), Resident) {
+        Error(Before(Full(Journal(problem)), Some(_))) if problem.requested == 16781568 &&
+            problem.available == 16781392 => (),
         _ => return Error(Foreign),
     }
+    release_stream_admit(mut db, extra_stream, 0u64)?
     let id_before = pages.holder_next_branch(db.holders)
     let frame_before = db.frame_seq
     let bytes_before = pages.holder_record_bytes(db.holders)
@@ -119,8 +124,8 @@ fn journal_test_cap_restart(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
     journal_cap_restart(disk_test_directory(d), c, r, tasks)
 }
 
-// L50(e). Two 177-byte admits and a 3,742-byte put reach the threshold
-// exactly. The crossing COMMIT attempts a cut inside an insufficient grant.
+// L50(e). A 4,096-byte put reaches the threshold while two streams
+// hold reservations. The crossing COMMIT attempts a cut inside an insufficient grant.
 @test
 fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
     let directory = disk_test_directory(d)
@@ -136,8 +141,7 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     let mut db = result.unwrap(open(tasks, directory, c, r, options))
     let first_stream = law_stream_bytes(b"stream01", keyed_time(db))
     let other_stream = law_stream_bytes(b"stream02", keyed_time(db))
-    let record = call_for(other_stream, 32)
-    let digest = request_digest(record.key, record.args)
+    let digest = digest_for("call")
     let Admitted(take first) = result.unwrap(admit_law_stream(mut db, first_stream, 0,
         digest)) else {
         return Error(())
@@ -155,8 +159,8 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
         return Error(())
     }
     let padding = result.unwrap(run(mut db, None, rows, fn(mut tx, call_env) -> Result[(), Error] {
-        let mut body: Bytes = list.with_capacity(3669)
-        list.fill(mut body, 3669, 7u8)
+        let mut body: Bytes = list.with_capacity(4023)
+        list.fill(mut body, 4023, 7u8)
         put(mut tx, call_env, 1, body)
     }))
     let Committed(_) = padding else {
@@ -184,8 +188,7 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     if accounts(db).journal != 16781392 || queue_accounting(disk_state(db)).since_cut != 0 {
         return Error(())
     }
-    // Two section heads (47 including the frame header), one data put
-    // (31 bytes) and the 84-byte reply op. Nothing reaches the journal.
+    // The proposed frame carries the data put and the first reply with its two metadata rows.
     let refused = serve(mut db, take first, plan, rows, fn(mut tx, call_env) -> Result[Bytes,
         Bytes] {
         let empty: Bytes = list.new()
@@ -195,19 +198,24 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
         Ok(types.key_word(7))
     })
     match take refused {
-        Error(Before(Full(Journal(problem)), None)) if problem.requested == 16781554 &&
+        Error(Before(Full(Journal(problem)), None)) if problem.requested == 16781608 &&
             problem.available == 16781392 => (),
         _ => return Error(()),
     }
-    let Abandoned(_) = result.unwrap(admit_law_stream(mut db, first_stream, 0, digest)) else {
+    let first_name = option.unwrap(optional_stream_key_from_rep(format.parse_stream_key(
+        first_stream)))
+    result.unwrap(release_stream_admit(mut db, first_name, 0u64))
+    let alternative = digest_for("replacement")
+    let Admitted(take replacement) = result.unwrap(admit(mut db, first_name, 0u64,
+        alternative)) else {
         return Error(())
     }
-    // A 37-byte frame header and 5-byte Streams section head carry an 84-byte reply op.
+    // The concluded fault's terminal frame uses the same journal limit.
     let settle_refusal = conclude(mut db, take pend, types.key_word(7), Resident)
     let Error(Before(Full(Journal(problem)), Some(take retry))) = take settle_refusal else {
         return Error(())
     }
-    if problem.requested != 16781518 || problem.available != 16781392 || db.frame_seq != frames ||
+    if problem.requested != 16781741 || problem.available != 16781392 || db.frame_seq != frames ||
         version(snapshot(db)) != before {
         return Error(())
     }
@@ -220,6 +228,11 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
         return Error(())
     }
     result.unwrap(durable(mut db, receipt.ticket))
+    let terminal = law_settle_reply(mut db, take replacement, b"replacement")
+    result.unwrap(durable(mut db, terminal))
+    if let RequestMismatch = result.unwrap(admit(mut db, first_name, 0u64, digest)) {} else {
+        return Error(())
+    }
     let Duplicate(saved) = result.unwrap(admit_law_stream(mut db, other_stream, 0, digest)) else {
         return Error(())
     }
@@ -507,101 +520,40 @@ fn test_reserve_latches(c: Clock) -> Result[(), ()] waits {
     }
 }
 
-// G1: a refused run leaves the version and rows unchanged. Readmission
-// of the same position finds the original admit, with no saved reply.
-fn refused_reply(mut db: Db, oversized: bool) -> bool waits {
-    let admitted = version(snapshot(db)) + 1
-    // Creating the durable table advances its branch version by a cut.
-    let admit_sequence = if oversized {
-        db.frame_seq + 1
-    } else {
-        1u64
+// G1: a terminal draft that cannot fit leaves no position, effect or reply.
+fn refused_reply(mut db: Db) -> bool waits {
+    let before = main_commit_version(db)
+    let frames = db.frame_seq
+    let name = law_stream_name(b"s", keyed_time(db))
+    let digest = digest_for("oversized terminal frame")
+    let Admitted(take reserved) = result.unwrap(admit(mut db, name, 0u64, digest)) else {
+        return false
     }
-    let stream = law_stream_bytes(b"s", keyed_time(db))
-    let digest = digest_for("request")
-    match result.unwrap(admit_law_stream(mut db, stream, 0, digest)) {
-        Admitted(t) => {
-            if !mark_is(ticket(t), admit_sequence) {
-                return false
+    let plan = Plan(n_e: 67108864u64, s_e: 1048576u64, reply_max: 8u64)
+    match serve(mut db, take reserved, plan, (), fn(mut tx, unused_env) -> Result[Bytes, Bytes] {
+        for k in 1u64 .. 17u64 {
+            let size = if k == 16u64 {
+                1048086u64
+            } else {
+                1048576u64
             }
-            result.unwrap(durable(mut db, ticket(t)))
-        },
-        _ => return false
-    }
-    let attempted = result.unwrap(run(mut db, None, (copy_env(oversized), copy_env(stream)), fn(
-        mut tx, call_env) -> Result[(), Error] {
-        if call_env.0 {
-            // §2.4 and §13.1: 26 + 16*25 + 15*1048576 + 1048086
-            // leaves 128 bytes in the payload for the streams and CALL sections.
-            for k in 1u64 .. 17 {
-                let size = if k == 16 {
-                    1048086u64
-                } else {
-                    1048576u64
-                }
-                let mut v: Bytes = list.with_capacity(size)
-                list.fill(mut v, size, 0u8)
-                if let Error(_) = put_bytes(mut tx, 1, types.key_word(k), v) {
-                    fail("fixture data exhausted the frame before staging a reply")
-                }
-            }
-        } else {
-            put_bytes(mut tx, 1, types.key_word(1), types.key_word(10))?
+            let mut item: Bytes = list.with_capacity(size)
+            list.fill(mut item, size, 0u8)
+            result.unwrap(put_bytes(mut tx, 1u32, types.key_word(k), item))
         }
-        let mut call = call_for(call_env.1, if call_env.0 {
-            32u64
-        } else {
-            31u64
-        })
-        if call_env.0 {
-            list.fill(mut call.args, 1024, 0u8)
-        }
-        reply_recorded(mut tx, 0, failure_result_from_rep(types.copied(string.as_bytes(
-            "success")))?, take call)
-    }))
-    match take attempted {
-        Aborted(Undone(value: Limit(Transaction), ticket: None)) => if !oversized {
-            return false
-        },
-        Aborted(Undone(value: Missing(what), ticket: None)) => if oversized || what != "revision" {
-            return false
-        },
-        _ => return false
+        Ok(types.key_word(7u64))
+    }) {
+        Error(Before(Limit(Transaction), _)) => (),
+        _ => return false,
     }
-    let head = snapshot(db)
-    if version(head) != admitted {
+    if main_commit_version(db) != before || db.frame_seq != frames || result.unwrap(get_raw(
+        snapshot(db), 1u32, types.key_word(1u64))) != None {
         return false
     }
-    if let Some(_) = result.unwrap(get_raw(head, 1, types.key_word(1))) {
-        return false
-    }
-    match result.unwrap(admit_law_stream(mut db, stream, 0, digest)) {
-        Abandoned(t) => if !mark_is(ticket(t), admit_sequence) {
-            return false
-        },
-        _ => return false
-    }
-    if !oversized {
-        return true
-    }
-    // A runner refusal also discards an already staged reply and CALL.
-    let rejected = result.unwrap(run_with_reply(mut db, None, fn(_error: Error) -> bool {
-        false
-    }, stream, fn(mut tx, call_env) -> Result[(), Error] {
-        reply_recorded(mut tx, 0, failure_result_from_rep(types.copied(string.as_bytes(
-            "success")))?, call_for(call_env, 32))?
-        Error(Limit(Transaction))
-    }))
-    match take rejected {
-        Aborted(Undone(value: Limit(Transaction), ticket: None)) => {},
-        _ => return false
-    }
-    if version(snapshot(db)) != admitted {
-        return false
-    }
-    match result.unwrap(admit_law_stream(mut db, stream, 0, digest)) {
-        Abandoned(t) => mark_is(ticket(t), admit_sequence),
-        _ => false
+    result.unwrap(release_stream_admit(mut db, name, 0u64))
+    match result.unwrap(admit(mut db, name, 0u64, digest_for("replacement"))) {
+        Admitted(_) => true,
+        _ => false,
     }
 }
 
@@ -610,11 +562,9 @@ pub fn law_refused_reply(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wait
     options.resident_limit = 134217728
     let mut journal = result.unwrap(open(tasks, disk_test_directory(d), c, r, options))
     result.unwrap(law_table(mut journal, "rows", std.codec.key_u64(), std.codec.of_bytes()))
-    let frame = refused_reply(mut journal, true)
+    let frame = refused_reply(mut journal)
     result.unwrap(close(take journal))
-    let mut in_memory = raw_test_db(c, 1073741824)
-    let revision = refused_reply(mut in_memory, false)
-    frame && revision
+    frame
 }
 
 @test

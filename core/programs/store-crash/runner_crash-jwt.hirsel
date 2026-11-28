@@ -126,5 +126,5 @@ pub fn no_jwt_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: 
 }
 
 pub fn jwt_replay() -> runner.ReplayEntry[JwtGrant, Hd] {
-    runner.replay_entry(code.describe(jwt_place), code.describe(schema), None, N_PLACE)
+    runner.replay_entry(code.describe(jwt_place), code.describe(schema), N_PLACE)
 }

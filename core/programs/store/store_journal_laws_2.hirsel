@@ -444,8 +444,7 @@ fn journal_poison_write(mut db: Db, t: Table[u64, u64], out: Stdout, scenario: S
         _ => return false
     }
     if scenario == "poison-write" {
-        let b = main_branch(db)
-        if !journal_is_poisoned(recorded(db, b, pages.holder_heads(db.holders)[0].head)) {
+        if !journal_is_poisoned(durable(mut db, saved)) {
             return false
         }
         // The failure notice is retained, independently of ack consumption.
@@ -454,7 +453,7 @@ fn journal_poison_write(mut db: Db, t: Table[u64, u64], out: Stdout, scenario: S
             Some(Other(125)) => {},
             _ => return false
         }
-        if !journal_is_poisoned(recorded(db, b, pages.holder_heads(db.holders)[0].head)) {
+        if !journal_is_poisoned(durable(mut db, saved)) {
             return false
         }
     }
@@ -649,8 +648,8 @@ fn journal_crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, s
         }
     }
     if scenario == "journal" {
-        // L24(vi): head 8 is a CALL frame whose revision is AD1's vector.
-        let commit_ticket = journal_fixture_call(mut db, 0, false, Some(revision_vector()))?
+        // Head 8 stores a terminal reply.
+        let commit_ticket = journal_fixture_reply(mut db, 0)?
         durable(mut db, commit_ticket)?
         journal_note(out, pages.holder_heads(db.holders)[0].head)
     }
@@ -706,10 +705,10 @@ fn journal_crash_fork_write(take writer: Db, rows: Table[u64, u64], out: Stdout,
     }
     durable(mut db, child.ticket)?
     journal_note(out, 4)
-    let child_call = journal_fixture_call(mut db, 1, false, Some(revision_vector()))?
+    let child_call = journal_fixture_reply(mut db, 1)?
     durable(mut db, child_call)?
     journal_note(out, 5)
-    let main_call = journal_fixture_call(mut db, 0, false, None)?
+    let main_call = journal_fixture_reply(mut db, 0)?
     durable(mut db, main_call)?
     journal_note(out, 6)
     close(take db)
@@ -729,12 +728,7 @@ fn journal_crash_fork_read(mut db: Db, rows: Table[u64, u64], minimum: u64, fork
     }) || get(law_reader(main), main, rows, 2)? != None {
         return Ok(false)
     }
-    let main_call = recorded(db, main_branch(db), 3)?
-    if let Some(observed) = main_call {
-        if main_version != 3 || !revision_is_none(observed.record.revision) {
-            return Ok(false)
-        }
-    } else if main_version == 3 {
+    if fixture_reply_present(db, 0) != (main_version == 3) {
         return Ok(false)
     }
     let beta = branch(db, "beta")
@@ -758,15 +752,7 @@ fn journal_crash_fork_read(mut db: Db, rows: Table[u64, u64], minimum: u64, fork
         if main_version == 3 && child_head != 4 {
             return Ok(false)
         }
-        let child_call = recorded(db, b, 4)?
-        if let Some(observed) = child_call {
-            if child_head != 4 || !revision_is_vector(observed.record.revision) {
-                return Ok(false)
-            }
-        } else if child_head == 4 {
-            return Ok(false)
-        }
-        if let Some(_) = recorded(db, b, 2)? {
+        if fixture_reply_present(db, 1) != (child_head == 4) {
             return Ok(false)
         }
         event_count = child_head + 1 + (main_version - 2)
@@ -856,7 +842,7 @@ fn journal_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, minimum: u64, s
     }
     // The independent W2 provider returns wall_ms=phase: genesis0, writes1.
     // Every replayed write must retain1; recovery itself runs under clock2.
-    // The fixture CALL frame at head 8 takes the previous at + 1.
+    // The fixture reply frame at head 8 takes the previous at + 1.
     if pages.holder_heads(db.holders)[0].at != (if head == 1 || scenario == "orphan-end" {
         0u64
     } else if head == 8 {
@@ -866,16 +852,8 @@ fn journal_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, minimum: u64, s
     }) {
         return Ok(false)
     }
-    if scenario == "journal" {
-        let b = main_branch(db)
-        match recorded(db, b, 8)? {
-            Some(captured) => if head != 8 || !revision_is_vector(captured.record.revision) {
-                return Ok(false)
-            },
-            None => if head == 8 {
-                return Ok(false)
-            }
-        }
+    if scenario == "journal" && fixture_reply_present(db, 0) != (head == 8) {
+        return Ok(false)
     }
     for k in 0u64 .. 6 {
         let expected = if k + 1 < head {

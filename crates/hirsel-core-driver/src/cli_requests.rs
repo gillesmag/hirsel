@@ -219,7 +219,6 @@ pub enum StoreOption {
     Json,
     GroupName(String),
     HostState(String),
-    RecordedExecutable(String),
     StoreRelease(String),
 }
 

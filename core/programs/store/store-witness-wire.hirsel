@@ -31,7 +31,7 @@ type WitnessWire: codec {
     at: u64,
     seed: u64,
     settle: u8,
-    stop: Option[StopKind],
+    stop: Option[WitnessStop],
     reply: Bytes,
     writes: Bytes,
     ids: u64,
@@ -79,9 +79,6 @@ pub fn decode_witness(raw: Bytes) -> Result[Witness, Error] {
     let codec: std.codec.Codec[WitnessWire] = std.codec.of()
     let wire = std.codec.decode(codec, list.slice(raw, data, list.len(raw))) ?=> Decode
     let parts = claim_key_parts(wire.claim)?
-    let record = CallRecord(key: clone(wire.entry), args: clone(wire.args), stream: StreamKey(
-        caller: clone(parts.caller), id: StreamId(t: 0, n: 0)), revision: Some(clone(list.slice(raw,
-        prefix, prefix + 32))), code: clone(list.slice(raw, prefix + 32, data)))
     let stopped = match wire.stop {
         Some(_) => true,
         None => false
@@ -89,10 +86,10 @@ pub fn decode_witness(raw: Bytes) -> Result[Witness, Error] {
     if wire.settle > 1 || (wire.settle == 1) != stopped {
         return Error(bad_witness())
     }
-    let call = Recorded(record: take record, claim: Some(clone(wire.claim)), settle: wire.settle,
-        branch: Branch(store: wire.store, id: wire.branch), base: wire.base, at: wire.at,
-        seed: wire.seed, stop: clone(wire.stop))
-    let source = ReplaySource(store: wire.store, open: 0, reply: witness_digest(wire.reply)?,
+    let call = WitnessCall(entry: clone(wire.entry), caller: clone(parts.caller), args: clone(
+        wire.args), branch: wire.branch, base: wire.base, at: wire.at, seed: wire.seed, stop: clone(
+        wire.stop))
+    let source = ReplaySource(store: wire.store, reply: witness_digest(wire.reply)?,
         writes: witness_digest(wire.writes)?, call: take call, base: witness_unpack_roots(
         wire.roots)?)
     let start = txn.TxStart(store: types.StoreKey(hi: wire.store.hi, lo: wire.store.lo),

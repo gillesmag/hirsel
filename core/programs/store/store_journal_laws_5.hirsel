@@ -1,33 +1,4 @@
-// AD1 (vi): the hand-written revision 0x00, 0x01, ..., 0x1f.
-fn code_vector() -> Bytes {
-    let mut raw: Bytes = list.new()
-    list.fill(mut raw, 48, 9u8)
-    raw
-}
-
-fn revision_vector() -> Bytes {
-    let mut r: Bytes = list.with_capacity(32)
-    for i in 0u64 .. 32 {
-        list.push(mut r, int.truncate(i))
-    }
-    r
-}
-
-fn revision_is_vector(got: Option[Bytes]) -> bool {
-    match got {
-        Some(r) => r == revision_vector(),
-        None => false
-    }
-}
-
-fn revision_is_none(got: Option[Bytes]) -> bool {
-    match got {
-        Some(_) => false,
-        None => true
-    }
-}
-
-// L10/L12/L29: hand-laid payload with data followed by a Replied stream op and its CALL.
+// L10/L12/L29: Hand-laid data and Streams sections, with an exact reply payload.
 pub fn journal_law_payload() -> bool {
     let mut payload: Bytes = list.new()
     result.unwrap(format.le(mut payload, 3, 4))
@@ -45,19 +16,13 @@ pub fn journal_law_payload() -> bool {
     result.unwrap(format.le(mut payload, 10, 4))
     result.unwrap(format.le(mut payload, 1, 1))
     result.unwrap(format.le(mut payload, 1, 4))
-    result.unwrap(format.le(mut payload, 3, 1))
+    result.unwrap(format.le(mut payload, 1, 1))
     let stream = journal_vector_stream()
     result.unwrap(format.blob(mut payload, stream))
     let mut replied: Bytes = list.new()
     list.fill(mut replied, 40, 0u8)
-    list.push(mut replied, 2u8)
     list.append(mut replied, string.as_bytes("reply"))
     result.unwrap(format.blob(mut payload, replied))
-    result.unwrap(format.blob(mut payload, string.as_bytes("entry")))
-    result.unwrap(format.blob(mut payload, string.as_bytes("arguments")))
-    result.unwrap(format.blob(mut payload, revision_vector()))
-    result.unwrap(format.blob(mut payload, code_vector()))
-    result.unwrap(format.le(mut payload, 0, 1))
     let got = result.unwrap(journal_decode_commit("j-7", payload))
     if got.branch != 3 || got.version != 257 || got.at != 1234 || list.len(got.data) != 2 ||
         list.len(got.streams) != 1 {
@@ -85,42 +50,6 @@ pub fn journal_law_payload() -> bool {
         },
         None => return false
     }
-    match got.call {
-        Some(c) => if c.record.key != string.as_bytes("entry") || c.record.args != string.as_bytes(
-            "arguments") || c.record.stream != stream_key_to_rep(journal_vector_stream_name()) ||
-            !revision_is_vector(c.record.revision) {
-            return false
-        },
-        None => return false
-    }
-    // The 21-byte fixed header, 39-byte data section, 84-byte streams prefix,
-    // 9-byte entry key and 13-byte args place revision at [166, 202).
-    for size in 0u64 .. 2 {
-        let mut other: Bytes = result.unwrap(failure_result_from_rep(types.copied(list.slice(
-            payload, 0, 166))))
-        result.unwrap(format.le(mut other, size, 4))
-        if size == 1 {
-            list.push(mut other, 0u8)
-        }
-        list.append(mut other, list.slice(payload, 202, list.len(payload)))
-        let read_back = journal_decode_commit("j-7", other)
-        if size == 1 {
-            match read_back {
-                Error(Corrupt(fault)) => match fault.why {
-                    Malformed => {},
-                    _ => return false
-                },
-                _ => return false
-            }
-        } else {
-            match result.unwrap(take read_back).call {
-                Some(c) => if !revision_is_none(c.record.revision) {
-                    return false
-                },
-                None => return false
-            }
-        }
-    }
     for i in 0u64 .. list.len(payload) {
         if !disk_corrupt(journal_decode_commit("j-7", list.slice(payload, 0, i))) {
             return false
@@ -131,30 +60,21 @@ pub fn journal_law_payload() -> bool {
     if !disk_corrupt(journal_decode_commit("j-7", trailing)) {
         return false
     }
-    // The CALL's stream op must have state Replied. The value starts at 98.
-    let mut no_reply = result.unwrap(failure_result_from_rep(types.copied(payload)))
-    let _ = list.set(mut no_reply, 138, 1u8)
-    if !disk_corrupt(journal_decode_commit("j-7", no_reply)) {
+    let mut two_streams: Bytes = clone(payload)
+    let _ = list.set(mut two_streams, 20, 3u8)
+    list.append(mut two_streams, list.slice(payload, 60, list.len(payload)))
+    let Error(Corrupt(Fault(why: Malformed, ..))) = journal_decode_commit("j-7", two_streams) else {
         return false
     }
-    // A second op, put or delete, cannot overwrite the CALL's stream op.
-    for tag in 1u64 .. 3 {
-        let mut repeated: Bytes = result.unwrap(failure_result_from_rep(types.copied(payload)))
-        list.set_word_le(mut repeated, 61, 2u32)
-        result.unwrap(format.le(mut repeated, tag, 1))
-        result.unwrap(format.blob(mut repeated, stream))
-        if tag == 1 {
-            result.unwrap(format.blob(mut repeated, replied))
-        }
-        if !disk_corrupt(journal_decode_commit("j-7", repeated)) {
-            return false
-        }
-    }
-    let mut two_calls: Bytes = result.unwrap(failure_result_from_rep(types.copied(payload)))
-    list.set_word_le(mut two_calls, 61, 2u32)
-    list.append(mut two_calls, list.slice(payload, 65, list.len(payload)))
-    let _ = list.set(mut two_calls, list.len(payload) + 7, b'x')
-    if !disk_corrupt(journal_decode_commit("j-7", two_calls)) {
+    let mut keyed: Bytes = clone(list.slice(payload, 0, 20))
+    list.set_word_le(mut keyed, 0, 0u32)
+    list.push(mut keyed, 1u8)
+    list.push(mut keyed, 3u8)
+    list.put_word_le(mut keyed, 1u32)
+    list.push(mut keyed, format.CLAIMS)
+    list.push(mut keyed, 3u8)
+    result.unwrap(format.blob(mut keyed, b"k"))
+    let Error(Corrupt(Fault(why: Malformed, ..))) = journal_decode_commit("j-7", keyed) else {
         return false
     }
     // The stream section cannot precede data. Format 6 tag 2 accepts only control.

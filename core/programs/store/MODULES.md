@@ -479,15 +479,14 @@ L2 adds the root-owned follower list described in §3.5. Replacing or deleting a
 | 38 | `stream_sweep_after` | `Option[StreamSweepCursor]` | `txn.CallStreamState` | Incremental cursor for bounded call-stream expiry sweeps. |
 | 39 | `projectors` | `List[DeclaredProjector]` | **`store` (stays on `Db`)** | Registered local/follower projectors (`§1.14`); their `Fold` descriptors name root `Tx`/`Delta` (R4), so they stay at the root; `maintenance` receives neutral walk state. |
 
-### 4.4 `DiskState` (all 34 fields)
+### 4.4 `DiskState` (33 fields)
 
 | # | Current `DiskState` field | Type | New owner | Invariant |
 |---|---|---|---|---|
 | 1 | `open` | `u64` | **`store` (stays on `DiskState`)** | Open incarnation/epoch stamped into every `Ticket` and `Snapshot` (`seq` on Directory, `head.pair.epoch` on Object). |
 | 2 | `options` | `Options` | **`store` (stays on `DiskState`)** | Immutable validated `Options` snapshot fixed at open (also source for `forget_import` restoring `AccountingState.ceiling`). |
 | 3 | `tasks` | `Tasks` | **`store` (stays on `DiskState`)** | Task capability shared across `journal`, `pager`, `object_writer` (same capability previously duplicated on `ObjectWriterState.tasks`). |
-| 4 | `record_cut` | `u64` | `journal.RecordRetention` *(on `DiskState`)* | First coordinate of retention floor: first live `log@1` segment or `objects@1` checkpoint entry seq. |
-| 5 | `recorded_after` | `u64` | `journal.RecordRetention` *(on `DiskState`)* | Second distinct coordinate of retention floor: main-branch version at `record_cut`. Both coordinates installed together on every successful cut for either backend. |
+| 4 | `record_cut` | `u64` | `journal.RecordRetention` *(on `DiskState`)* | First live `log@1` segment or `objects@1` checkpoint entry seq. |
 | 6 | `pages` | `PageDisk` | `manifest.PackDiskState` | **Authoritative** pack allocator/location/list/owner state. The root installs it only after MANIFEST or Object checkpoint publication succeeds, alongside the `AccountingState.page_resident` refresh. Compaction progress lives on `Db` in L4 and moves to `pager.DiskPagerState` at L5. |
 | 7 | `scrubs` | `List[Arc[ScrubLease]]` | `manifest.PackDiskState` | Active scrub leases pinning referenced packs against AP21 reclamation. |
 | 8 | `pager_task` | `Option[Task[()]]` | `pager.DiskPagerState` | Owned Tiered pager worker task; cancelled and joined on `close`. |

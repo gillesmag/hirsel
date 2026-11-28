@@ -99,7 +99,7 @@ fn drive(take d: D) -> () waits {
 }
 
 pub fn replay() -> runner.ReplayEntry[(), Hd] {
-    runner.replay_entry(code.describe(place), code.describe(schema), None, 1048576u64)
+    runner.replay_entry(code.describe(place), code.describe(schema), 1048576u64)
 }
 
 pub fn main(clock: Clock, random: Random, tasks: Tasks, argv: Args, net: Net) -> Result[(),

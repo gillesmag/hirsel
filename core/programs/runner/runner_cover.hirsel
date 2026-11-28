@@ -113,7 +113,7 @@ fn fill(mut db: store.Db, t: store.Table[u64, u64], from: u64, to: u64) -> () wa
 }
 
 pub fn replay() -> runner.ReplayEntry[(), Hc] {
-    runner.replay_entry(code.describe(place), code.describe(schema), None, 1048576u64)
+    runner.replay_entry(code.describe(place), code.describe(schema), 1048576u64)
 }
 
 pub fn main(clock: Clock, random: Random, tasks: Tasks, net: Net, argv: Args) -> Result[(),

@@ -150,7 +150,6 @@ pub type DiskStartup: send {
     archive_prev_first: u64,
     binding_id: u64,
     held_receipts: List[manifest.HeldReceipt],
-    recorded_after: u64,
     seq: u64,
     segment: HostFile,
     end_file: HostFile,

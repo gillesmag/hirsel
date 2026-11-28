@@ -31,8 +31,7 @@ type TransactAdapters[H: shareable + inert + send]: send {
     trigger: own[send] fn(mut store.Db, H, Caller, triggers.Tables, triggers.Pending) -> Result[
         store.Outcome[(), TriggerBodyError], store.Error] waits,
     attempt: own[send] fn(mut store.Db, H, Caller, triggers.Tables, triggers.Attempt, Bytes) ->
-        Result[store.Outcome[Outcome, FencedRefusal], store.Error] waits,
-    replay: own[send] fn(H, Caller, Bytes) -> store.ReplayBody
+        Result[store.Outcome[Outcome, FencedRefusal], store.Error] waits
 }
 
 type TransactEntry[H, Env: inert + send, A, R, E]: send {
@@ -97,11 +96,6 @@ fn run_local_transact[H: shareable + inert + send, Env: inert + send, A, R, E](m
         Ok(Exhausted(cap)) => Error(Failed(OutOfBytes(capacity_room(cap)))),
         Error(cap) => Error(Failed(OutOfBytes(capacity_room(cap)))),
     }
-}
-
-fn transact_replay[H: shareable + inert + send, Env: inert + send, A, R, E](record: store.Recorded,
-    mut tx: store.Tx, env: TransactBody[H, Env, A, R, E]) -> Result[Bytes, Bytes] {
-    transact_reply(mut tx, env)
 }
 
 fn run_trigger_body[H: shareable + inert + send, Env: inert + send, A, R, E](mut tx: store.Tx,
@@ -202,23 +196,20 @@ fn register_transact[G: send, H: shareable + inert + send, F, Env: inert + send,
         Ok(describe_transact(code.identity(definition), code.revision(definition), recovery, ca,
             carried) ?=> |_| Bounds)
     })?
-    let revision: Option[Bytes] = match code.revision(definition) {
-        Some(digest) => {
-            let mut copied: Bytes = list.new()
-            list.append(mut copied, digest)
-            if list.len(copied) == 0u64 {
-                None
-            } else {
-                Some(take copied)
-            }
-        },
-        None => None,
-    }
     let check = fn(arg: Bytes) -> Option[Refusal] {
         check_arg(ca, arg, n)
     }
     let entry = TransactEntry(run: run, env: store.copy_env(descriptor), args: ca, reply: cr,
         error: ce)
+    if r.detached {
+        let replay = fn(h: H, author: Caller, arg: Bytes) -> store.ReplayBody {
+            let env = TransactBody(entry: store.copy_env(entry), handles: store.copy_env(h),
+                caller: clone(author), raw: clone(arg))
+            store.replay_body(take env, transact_reply)
+        }
+        return insert(mut r, take key, code.identity(definition), take d, DetachedTransact(n, s,
+            check, take replay), None)
+    }
     let local = if recovery == Unrecovered {
         let local_entry = store.copy_env(entry)
         let local_run: own[send] fn(mut store.Db, H, Caller, take Bytes) -> Result[store.Outcome[
@@ -267,16 +258,10 @@ fn register_transact[G: send, H: shareable + inert + send, F, Env: inert + send,
         store.run(mut db, Some(s), (take body, store.copy_env(tables), store.copy_env(active), n),
             run_transact_attempt)
     }
-    let replay = fn(h: H, author: Caller, arg: Bytes) -> store.ReplayBody {
-        let env = TransactBody(entry: store.copy_env(entry), handles: store.copy_env(h),
-            caller: clone(author), raw: clone(arg))
-        store.replay_body(take env, transact_replay)
-    }
     let adapters = TransactAdapters(local: take local, serve: take serve_entry,
-        resume: take resume_entry, trigger: take trigger, attempt: take attempt,
-        replay: take replay)
-    insert(mut r, take key, code.identity(definition), take d, Transact(n, s, take revision, check,
-        take adapters), Some(checked_argument(ca, n, s)))
+        resume: take resume_entry, trigger: take trigger, attempt: take attempt)
+    insert(mut r, take key, code.identity(definition), take d, Transact(n, s, check, take adapters),
+        Some(checked_argument(ca, n, s)))
 }
 
 pub fn transact_key[F, A, R](definition: StaticFn[F], recovery: Recovery, arg: std.codec.Codec[A],

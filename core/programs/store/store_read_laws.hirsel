@@ -1,12 +1,3 @@
-// L13 by hand on a memory store, whose commit_ticket marks count commits. Wrong
-// implementations caught: admitting latest+1 over an unreplied latest
-// (no_s7); an aborted body's data writes kept (abort_keeps_data), its reply
-// dropped (abort_drops_reply) or kept without a ticket (abort_no_ticket); an
-// over-bound abort that keeps its reply; an admit of an unreplied position
-// admitted in this open that commits again or answers Admitted; a new
-// stream admitting p > 0; a reply at a position not Admitted; a record
-// without a reply, twice, or with a 31-byte revision. L29: COMMIT sizes with
-// a streams section, with and without a data head, and a CALL section.
 fn law_stream_name(label: Bytes, time: u64) -> StreamKey {
     StreamKey(caller: Caller(issuer: 2u8, subject: clone(label)), id: StreamId(t: time, n: 0u64))
 }
@@ -21,322 +12,131 @@ fn admit_law_stream(mut db: Db, raw: Bytes, p: u64, digest: RequestDigest) -> Re
     admit(mut db, name, p, digest)
 }
 
+fn law_settle_reply(mut db: Db, take complete: Completion, reply: Bytes) -> Ticket waits {
+    let pending = untried(take complete)
+    let Committed(receipt) = result.unwrap(conclude(mut db, take pending, clone(reply),
+        Resident)) else {
+        fail("stream reply did not commit")
+    }
+    receipt.ticket
+}
+
 pub fn law_streams(c: Clock) -> bool waits {
-    let mut db = raw_test_db(c, 1073741824)
-    let birth = keyed_time(db)
-    let s = law_stream_bytes(b"s", birth)
-    let other_stream = law_stream_name(b"u", birth)
-    let d = digest_for("d")
-    let e = digest_for("e")
-    match result.unwrap(admit_law_stream(mut db, s, 1, d)) {
-        HistoryUnavailable => {},
-        _ => return false
-    }
-    if pages.holder_heads(db.holders)[0].head != 0 {
+    let mut db = raw_test_db(c, 1073741824u64)
+    let name = law_stream_name(b"s", keyed_time(db))
+    let key = result.unwrap(stream_key_bytes(name))
+    let ours = digest_for("ours")
+    let theirs = digest_for("theirs")
+    if let HistoryUnavailable = result.unwrap(admit(mut db, name, 1u64, ours)) {} else {
         return false
     }
-    match result.unwrap(admit_law_stream(mut db, s, 0, d)) {
-        Admitted(t) => if !mark_is(ticket(t), 1) {
-            return false
-        },
-        _ => return false
-    }
-    if pages.holder_heads(db.holders)[0].head != 1 || stream_now(db, s) != (0u64, 1u64) {
+    let Admitted(take stale) = result.unwrap(admit(mut db, name, 0u64, ours)) else {
         return false
     }
-    // S7: latest + 1 over an unreplied latest commits nothing.
-    match result.unwrap(admit_law_stream(mut db, s, 1, d)) {
-        Rejected(0) => {},
-        _ => return false
-    }
-    // AH1: another request at latest mismatches before Abandoned, binds
-    // nothing, and the bound request is still Abandoned after it.
-    match result.unwrap(admit_law_stream(mut db, s, 0, e)) {
-        RequestMismatch => {},
-        _ => return false
-    }
-    match result.unwrap(admit_law_stream(mut db, s, 0, d)) {
-        Abandoned(t) => if !mark_is(ticket(t), 1) {
-            return false
-        },
-        _ => return false
-    }
-    if pages.holder_heads(db.holders)[0].head != 1 {
+    if main_commit_version(db) != 0u64 || db.frame_seq != 0u64 || pages.get_page_row(
+        pages.holder_heads(db.holders)[0].roots.streams, key) != None {
         return false
     }
-    // The effect and its reply in one commit.
-    let replied = result.unwrap(run(mut db, None, s, fn(mut tx, call_env) -> Result[(), u64] {
-        if !missing_is(failure_result_from_rep(txn.reply(mut tx.inner, call_env, 1, list.new())),
-            "reply") {
-            return Error(1)
-        }
-        if let Error(_) = put_bytes(mut tx, 1, types.key_word(1), types.key_word(11)) {
-            return Error(2)
-        }
-        if let Error(_) = failure_result_from_rep(txn.reply(mut tx.inner, call_env, 0,
-            result.unwrap(failure_result_from_rep(types.copied(string.as_bytes("r0")))))) {
-            return Error(3)
-        }
-        // Ruling 2: position 0 is now Replied, so a second reply is refused.
-        if !missing_is(failure_result_from_rep(txn.reply(mut tx.inner, call_env, 0, list.new())),
-            "reply") {
-            return Error(4)
-        }
-        Ok(())
-    }))
-    match take replied {
-        Committed(_) => {},
-        _ => return false
-    }
-    if pages.holder_heads(db.holders)[0].head != 2 || stream_now(db, s) != (0u64, 2u64) ||
-        !stream_reply_is(db, s, string.as_bytes("r0")) {
+    result.unwrap(release_stream_admit(mut db, name, 0u64))
+    let Admitted(take winner) = result.unwrap(admit(mut db, name, 0u64, theirs)) else {
         return false
     }
-    match pages.get_page_row(pages.holder_heads(db.holders)[0].roots.collections, result.unwrap(
-        failure_result_from_rep(catalog.logical_key(1, types.key_word(1))))) {
-        Some(v) => if decode_word(v) != 11 {
-            return false
-        },
-        None => return false
+    let plan = Plan(n_e: 65536u64, s_e: 1048576u64, reply_max: 4096u64)
+    match serve(mut db, take stale, plan, (), fn(mut tx, env) -> Result[Bytes, Bytes] {
+        fail("the released reservation ran")
+    }) {
+        Error(Before(Missing(message), None)) if message == "reply" => (),
+        _ => return false,
     }
-    // The reply keeps d: e still mismatches, before Duplicate, and d's
-    // Duplicate follows it.
-    match result.unwrap(admit_law_stream(mut db, s, 0, e)) {
-        RequestMismatch => {},
-        _ => return false
+    match serve(mut db, take winner, plan, (), fn(mut tx, env) -> Result[Bytes, Bytes] {
+        result.unwrap(put_bytes(mut tx, 1u32, types.key_word(1u64), types.key_word(11u64)))
+        Ok(clone(b"r0"))
+    }) {
+        Ok(Committed(receipt)) if receipt.reply == b"r0" && mark_is(receipt.ticket, 1u64) => (),
+        _ => return false,
     }
-    match result.unwrap(admit_law_stream(mut db, s, 0, d)) {
-        Duplicate(r) => if r.reply != string.as_bytes("r0") {
-            return false
-        },
-        _ => return false
-    }
-    if pages.holder_heads(db.holders)[0].head != 2 {
+    if main_commit_version(db) != 1u64 || value_at(snapshot(db), 1u64) != 11u64 {
         return false
     }
-    match result.unwrap(admit_law_stream(mut db, s, 1, d)) {
-        Admitted(t) => if !mark_is(ticket(t), 3) {
-            return false
-        },
-        _ => return false
-    }
-    // F2: a body that replies and returns Error keeps the reply alone.
-    let kept = result.unwrap(run(mut db, None, s, fn(mut tx, call_env) -> Result[(), u64] {
-        if let Error(_) = put_bytes(mut tx, 1, types.key_word(2), types.key_word(22)) {
-            return Error(1)
-        }
-        if let Error(_) = failure_result_from_rep(txn.reply(mut tx.inner, call_env, 1,
-            result.unwrap(failure_result_from_rep(types.copied(string.as_bytes("r1")))))) {
-            return Error(2)
-        }
-        // A 113-byte reply frame plus the 5-byte data head and one 33-byte put.
-        let ci = info(mut tx)
-        if list.len(result.unwrap(txn.test_encode_rows(mut tx.inner, scoped fn(
-            mut rows: pages.DataRows, streams: pages.DataRows, call: Option[format.CallSection]) ->
-            Result[Bytes, Capacity] {
-            encode_sections(ci, mut rows, streams, None, 1, 72)
-        }))) != 151 {
-            return Error(3)
-        }
-        Error(7)
-    }))
-    match take kept {
-        Aborted(Undone(value: 7, ticket: Some(t))) => if !mark_is(t, 4) {
-            return false
-        },
-        _ => return false
-    }
-    if pages.holder_heads(db.holders)[0].head != 4 || stream_now(db, s) != (1u64, 2u64) ||
-        !stream_reply_is(db, s, string.as_bytes("r1")) {
+    if let RequestMismatch = result.unwrap(admit(mut db, name, 0u64, ours)) {} else {
         return false
     }
-    if let Some(_) = pages.get_page_row(pages.holder_heads(db.holders)[0].roots.collections,
-        result.unwrap(failure_result_from_rep(catalog.logical_key(1, types.key_word(2))))) {
+    let Admitted(take successor) = result.unwrap(admit(mut db, name, 1u64, ours)) else {
         return false
     }
-    match result.unwrap(admit_law_stream(mut db, s, 2, d)) {
-        Admitted(t) => if !mark_is(ticket(t), 5) {
+    if let Duplicate(saved) = result.unwrap(admit(mut db, name, 0u64, theirs)) {
+        if saved.reply != b"r0" {
             return false
-        },
-        _ => return false
-    }
-    // Aborted without a reply, Failed and Refused keep nothing; each later
-    // admit of 2 is Abandoned with the commit_ticket of 5 and commits nothing.
-    let dropped = result.unwrap(run(mut db, None, (), fn(mut tx, unused_env) -> Result[(), u64] {
-        if let Error(_) = put_bytes(mut tx, 1, types.key_word(3), types.key_word(33)) {
-            return Error(1)
         }
-        Error(8)
-    }))
-    match take dropped {
-        Aborted(Undone(value: 8, ticket: None)) => {},
-        _ => return false
+    } else {
+        return false
     }
-    match result.unwrap(admit_law_stream(mut db, s, 2, d)) {
-        Abandoned(t) => if !mark_is(ticket(t), 5) {
+    match serve(mut db, take successor, plan, (), fn(mut tx, env) -> Result[Bytes, Bytes] {
+        result.unwrap(put_bytes(mut tx, 1u32, types.key_word(2u64), types.key_word(22u64)))
+        Error(clone(b"typed error"))
+    }) {
+        Ok(Kept(receipt)) if receipt.reply == b"typed error" && mark_is(receipt.ticket, 2u64) => (),
+        _ => return false,
+    }
+    if main_commit_version(db) != 2u64 || result.unwrap(get_raw(snapshot(db), 1u32, types.key_word(
+        2u64))) != None {
+        return false
+    }
+    for digest in[ours, theirs] {
+        if let HistoryUnavailable = result.unwrap(admit(mut db, name, 0u64, digest)) {} else {
             return false
-        },
-        _ => return false
-    }
-    let faulted = result.unwrap(run(mut db, None, s, fn(mut tx, call_env) -> Result[(), u64] {
-        if let Error(_) = failure_result_from_rep(txn.reply(mut tx.inner, call_env, 2,
-            list.new())) {
-            return Error(1)
         }
-        fail("L13 injected fault")
-    }))
-    match take faulted {
-        Failed(_) => {},
-        _ => return false
     }
-    match result.unwrap(admit_law_stream(mut db, s, 2, d)) {
-        Abandoned(t) => if !mark_is(ticket(t), 5) {
-            return false
-        },
-        _ => return false
+    if let Rejected(1u64) = result.unwrap(admit(mut db, name, 3u64, ours)) {} else {
+        return false
     }
-    // An 8-byte reply grows the stored row's value from 41 to 49 bytes, past
-    // the admitted row's 48. A ceiling below the current resident therefore
-    // refuses it on both exits.
+    main_commit_version(db) == 2u64 && stream_reply_is(db, key, b"typed error")
+}
+
+fn stream_resident_holds_previous(c: Clock) -> bool waits {
+    let mut db = raw_test_db(c, 1073741824u64)
+    let name = law_stream_name(b"resident", keyed_time(db))
+    let ours = digest_for("initial")
+    let rejected = digest_for("too large")
+    let chosen = digest_for("winner")
+    let Admitted(take first) = result.unwrap(admit(mut db, name, 0u64, ours)) else {
+        return false
+    }
+    let _ = law_settle_reply(mut db, take first, b"1")
+    let previous = accounts(db).logical
+    let head_before = main_commit_version(db)
     let ceiling = db.accounting.ceiling
-    db.accounting.ceiling = db.accounting.resident - 1
-    let over = result.unwrap(run(mut db, None, s, fn(mut tx, call_env) -> Result[(), u64] {
-        if let Error(_) = failure_result_from_rep(txn.reply(mut tx.inner, call_env, 2,
-            types.key_word(9))) {
-            return Error(1)
-        }
-        Ok(())
-    }))
-    match take over {
-        Refused(_) => {},
-        _ => return false
+    // The successor's nine reply bytes need eight more rounded bytes than
+    // the one-byte reply they would replace. It exceeds the limit by one.
+    db.accounting.ceiling = previous + 7u64
+    let Admitted(take oversized) = result.unwrap(admit(mut db, name, 1u64, rejected)) else {
+        return false
     }
-    let over_abort = result.unwrap(run(mut db, None, s, fn(mut tx, call_env) -> Result[(), u64] {
-        if let Error(_) = failure_result_from_rep(txn.reply(mut tx.inner, call_env, 2,
-            types.key_word(9))) {
-            return Error(1)
-        }
-        Error(9)
-    }))
-    match take over_abort {
-        Refused(_) => {},
-        _ => return false
+    let pending = untried(take oversized)
+    let refused = conclude(mut db, take pending, clone(b"123456789"), Resident)
+    match take refused {
+        Ok(NoRoom(_, Resident(problem))) if problem.available == previous + 7u64 &&
+            problem.requested == previous + 8u64 => (),
+        _ => return false,
     }
-    // Ruling 3: an admit over the bound is Full and binds nothing.
-    match admit(mut db, other_stream, 0, e) {
-        Error(Full(_)) => {},
-        _ => return false
+    if main_commit_version(db) != head_before || accounts(db).logical != previous {
+        return false
+    }
+    if let Duplicate(saved) = result.unwrap(admit(mut db, name, 0u64, ours)) {
+        if saved.reply != b"1" {
+            return false
+        }
+    } else {
+        return false
     }
     db.accounting.ceiling = ceiling
-    match result.unwrap(admit_law_stream(mut db, s, 2, d)) {
-        Abandoned(t) => if !mark_is(ticket(t), 5) {
-            return false
-        },
-        _ => return false
-    }
-    if pages.holder_heads(db.holders)[0].head != 5 || stream_now(db, s) != (2u64, 1u64) {
+    let Admitted(take winner) = result.unwrap(admit(mut db, name, 1u64, chosen)) else {
         return false
     }
-    // AH2: below latest there is no digest to compare, whatever the bytes.
-    for (p, x) in[(1u64, d), (1u64, e), (0u64, d)] {
-        match result.unwrap(admit_law_stream(mut db, s, p, x)) {
-            HistoryUnavailable => {},
-            _ => return false
-        }
-    }
-    for p in[3u64, 5u64] {
-        match result.unwrap(admit_law_stream(mut db, s, p, d)) {
-            Rejected(2) => {},
-            _ => return false
-        }
-    }
-    if pages.holder_heads(db.holders)[0].head != 5 {
-        return false
-    }
-    // Recording checks the admission, revision, and one-CALL-per-frame rule.
-    let unadmitted = result.unwrap(run(mut db, None, s, fn(mut tx, call_env) -> Result[(), u64] {
-        if !missing_is(failure_result_from_rep(txn.reply(mut tx.inner, string.as_bytes("t"), 0,
-            list.new())), "reply") {
-            return Error(1)
-        }
-        if !missing_is(reply_recorded(mut tx, 3, list.new(), call_for(call_env, 32)), "reply") {
-            return Error(2)
-        }
-        if !missing_is(reply_recorded(mut tx, 2, list.new(), call_for(call_env, 31)), "revision") {
-            return Error(3)
-        }
-        if let Error(_) = reply_recorded(mut tx, 2, result.unwrap(failure_result_from_rep(
-            types.copied(string.as_bytes("r2")))), call_for(call_env, 32)) {
-            return Error(4)
-        }
-        match reply_recorded(mut tx, 2, list.new(), call_for(call_env, 32)) {
-            Error(Exists(n)) => if n != "call" {
-                return Error(5)
-            },
-            _ => return Error(6)
-        }
-        Ok(())
-    }))
-    match take unadmitted {
-        Committed(_) => {},
-        _ => return false
-    }
-    if pages.holder_heads(db.holders)[0].head != 6 {
-        return false
-    }
-    match result.unwrap(admit_law_stream(mut db, s, 3, d)) {
-        Admitted(t) => if !mark_is(ticket(t), 7) {
-            return false
-        },
-        _ => return false
-    }
-    // L29 by section 2.4: head 16, call info 21, streams section 5 + op
-    // (1 + 4 + 19 + 4 + 43) = 76, so 113 with no data section. The CALL
-    // is 145 B (four blobs of sizes 32, 16, 32 and 48, and the settle byte).
-    // A 12-byte key, 4-byte prior length and 8-byte value add 38 B for data.
-    let measured = result.unwrap(run(mut db, None, s, fn(mut tx, call_env) -> Result[(), u64] {
-        if let Error(_) = reply_recorded(mut tx, 3, result.unwrap(failure_result_from_rep(
-            types.copied(string.as_bytes("ab")))), call_for(call_env, 32)) {
-            return Error(1)
-        }
-        let ci = info(mut tx)
-        let one = list.len(result.unwrap(txn.test_encode_rows(mut tx.inner, scoped fn(
-            mut rows: pages.DataRows, streams: pages.DataRows, call: Option[format.CallSection]) ->
-            Result[Bytes, Capacity] {
-            encode_sections(ci, mut rows, streams, None, 1, 72)
-        })))
-        if one != 113 {
-            return Error(2)
-        }
-        let two = list.len(result.unwrap(txn.test_encode_rows(mut tx.inner, scoped fn(
-            mut rows: pages.DataRows, streams: pages.DataRows, call: Option[format.CallSection]) ->
-            Result[Bytes, Capacity] {
-            encode_sections(ci, mut rows, streams, call, 1, 72)
-        })))
-        if two != 258 {
-            return Error(4)
-        }
-        if let Error(_) = put_bytes(mut tx, 1, types.key_word(4), types.key_word(44)) {
-            return Error(5)
-        }
-        let three = list.len(result.unwrap(txn.test_encode_rows(mut tx.inner, scoped fn(
-            mut rows: pages.DataRows, streams: pages.DataRows, call: Option[format.CallSection]) ->
-            Result[Bytes, Capacity] {
-            encode_sections(ci, mut rows, streams, call, 1, 72)
-        })))
-        if three != 296 {
-            return Error(6)
-        }
-        Ok(())
-    }))
-    match take measured {
-        Committed(_) => {},
-        _ => return false
-    }
-    // The Full admit of e at u bound nothing: d admits there.
-    match result.unwrap(admit(mut db, other_stream, 0, d)) {
-        Admitted(_) => true,
-        _ => false
+    let _ = law_settle_reply(mut db, take winner, b"2")
+    match result.unwrap(admit(mut db, name, 1u64, rejected)) {
+        RequestMismatch => main_commit_version(db) == head_before + 1u64,
+        _ => false,
     }
 }
 
@@ -388,7 +188,7 @@ fn test_request_digest() -> Result[(), ()] {
 
 @test
 fn test_streams(c: Clock) -> Result[(), ()] waits {
-    if law_streams(c) {
+    if law_streams(c) && stream_resident_holds_previous(c) {
         Ok(())
     } else {
         Error(())
@@ -406,27 +206,29 @@ fn stream_quota_preserves_eviction_floor(c: Clock) -> Result[(), u64] waits {
     let first = StreamKey(caller: clone(caller), id: StreamId(t: time, n: 2u64))
     let second = StreamKey(caller: clone(caller), id: StreamId(t: time, n: 3u64))
     let digest = digest_for("same request")
-    if let Admitted(_) = result.unwrap(admit(mut db, first, 0u64, digest)) {} else {
+    let Admitted(take first_held) = result.unwrap(admit(mut db, first, 0u64, digest)) else {
         return Error(1u64)
     }
-    if let HistoryUnavailable = result.unwrap(admit(mut db, older, 0u64, digest)) {} else {
+    if let StreamOverloaded = result.unwrap(admit(mut db, second, 0u64, digest)) {} else {
         return Error(2u64)
     }
-    if let StreamOverloaded = result.unwrap(admit(mut db, second, 0u64, digest)) {} else {
+    let _ = law_settle_reply(mut db, take first_held, b"result")
+    if let HistoryUnavailable = result.unwrap(admit(mut db, older, 0u64, digest)) {} else {
         return Error(3u64)
     }
-    let raw = result.unwrap(stream_key_bytes(first))
-    let committed = result.unwrap(run(mut db, None, raw, fn(mut tx, key) -> Result[(), Error] {
-        failure_result_from_rep(txn.reply(mut tx.inner, key, 0u64, clone(b"result")))
-    }))
-    if let Committed(_) = committed {} else {
+    let Admitted(take second_held) = result.unwrap(admit(mut db, second, 0u64, digest)) else {
         return Error(4u64)
     }
-    if let Admitted(_) = result.unwrap(admit(mut db, second, 0u64, digest)) {} else {
-        return Error(5u64)
-    }
-    if let HistoryUnavailable = result.unwrap(admit(mut db, first, 0u64, digest)) {} else {
+    if let Duplicate(saved) = result.unwrap(admit(mut db, first, 0u64, digest)) {
+        if saved.reply != b"result" {
+            return Error(5u64)
+        }
+    } else {
         return Error(6u64)
+    }
+    let _ = law_settle_reply(mut db, take second_held, b"replacement")
+    if let HistoryUnavailable = result.unwrap(admit(mut db, first, 0u64, digest)) {} else {
+        return Error(7u64)
     }
     Ok(())
 }

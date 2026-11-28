@@ -219,7 +219,7 @@ fn head_uses_registered_query_slot(clock: Clock, random: Random, tasks: Tasks) -
     let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64)))
     let definition = code.describe(head_slot_after_compute)
     let n = 1048576u64
-    let (take r, _, _, _) = head_prepare(mut db, Reopen, false, definition, None, code.describe(
+    let (take r, _, _) = head_prepare(mut db, Reopen, false, definition, None, code.describe(
         subs_data), n, tasks) ?=> |_| 1u64
     let Some(Query(_, _, entry)) = registered_adapter(r, r.t.rows[1u64].key) else {
         return Error(2u64)

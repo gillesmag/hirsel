@@ -64,7 +64,7 @@ pub(super) fn emit(
         f.constant(plan.parameters.len() as u64),
         f.address(tables.names),
         f.address(revision),
-        f.constant(u64::from(plan.place_backend.is_some())),
+        f.constant(u64::from(plan.place)),
         f.constant(u64::from(waits)),
         f.address(tables.sources),
         f.b.ins().func_addr(I64, entry),

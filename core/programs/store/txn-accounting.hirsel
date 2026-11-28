@@ -15,23 +15,31 @@ pub fn new_accounting(ceiling: u64) -> AccountingState {
         ceiling: ceiling, checkpointed: 0)
 }
 
-pub type CallStreamState[T] {
+pub type CallStreamState {
     keyed_credit: format.KeyedCredit,
-    // Stream name to the unreplied Admitted(p) this open committed (§1.8).
-    admits: Map[Bytes, OpenAdmit[T]],
+    admits: Map[Bytes, OpenAdmit],
+    victims: Map[Bytes, ()],
+    pending_callers: Map[Bytes, u64],
+    pending_new: u64,
+    next_reservation: u64,
     stream_retention_ms: u64,
     streams_per_caller_max: u64,
     streams_max: u64,
     stream_sweep_after: Option[StreamSweepCursor],
 }
 
-// An Admitted(p) this open committed on main: a later admit of p while it is
-// still unreplied answers Abandoned with this commit_ticket and commits nothing.
-// A None ticket marks a reserved admit and answers nothing.
-pub type OpenAdmit[T]: shareable + send {
+pub type OpenAdmit: shareable + send {
+    reservation: u64,
     p: u64,
-    ticket: Option[T],
-    held: bool
+    lease: Arc[()],
+    insert: Option[Arc[StreamInsert]],
+}
+
+pub type StreamInsert: shareable + send {
+    caller_prefix: Bytes,
+    deletes: List[Bytes],
+    expiry_floor: Option[u64],
+    caller_floor: Option[format.StreamIdRep],
 }
 
 pub type StreamSweepCursor {
@@ -39,9 +47,10 @@ pub type StreamSweepCursor {
     inclusive: bool
 }
 
-pub fn new_call_streams[T](retention_ms: u64, per_caller_max: u64, streams_max: u64) ->
-    CallStreamState[T] {
-    CallStreamState(keyed_credit: format.no_keyed_credit(), admits: map.new(),
+pub fn new_call_streams(retention_ms: u64, per_caller_max: u64, streams_max: u64) ->
+    CallStreamState {
+    CallStreamState(keyed_credit: format.no_keyed_credit(), admits: map.new(), victims: map.new(),
+        pending_callers: map.new(), pending_new: 0u64, next_reservation: 0u64,
         stream_retention_ms: retention_ms, streams_per_caller_max: per_caller_max,
         streams_max: streams_max, stream_sweep_after: None)
 }

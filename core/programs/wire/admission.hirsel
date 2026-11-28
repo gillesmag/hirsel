@@ -109,7 +109,7 @@ fn place(mut r: Reg) -> Result[(), runner.RegisterError] {
 }
 
 pub fn replay() -> runner.ReplayEntry[Random, H] {
-    runner.replay_entry(code.describe(place), schema_descriptor(), None, 1048576u64)
+    runner.replay_entry(code.describe(place), schema_descriptor(), 1048576u64)
 }
 
 type Server: send {

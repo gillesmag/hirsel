@@ -228,8 +228,8 @@ fn session_vectors() -> Result[(), ()] {
         "090000000100000067030000000000000001000000070000000000000005000000040000000000000001") &&
         ok
     ok = vector_event(Placed(serving(), PlaceOpened(runner.PlaceReady(version: 4u64, store_hi: 1u64,
-        store_lo: 2u64, release: option.unwrap(std.hex.decode(b"05")), retain_from: 1u64,
-        ready_ns: 99u64, read: list.new()))),
+        store_lo: 2u64, release: option.unwrap(std.hex.decode(b"05")), ready_ns: 99u64,
+        read: list.new()))),
         "09000000010000006703000000000000000100000007000000000000000000000004000000000000000100000000000000020000000000000001000000050100000000000000630000000000000000000000") &&
         ok
     ok = vector_event(Placed(serving(), PlaceImported(option.unwrap(std.hex.decode(b"aa")),

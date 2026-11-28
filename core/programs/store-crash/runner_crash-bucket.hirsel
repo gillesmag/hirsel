@@ -302,8 +302,7 @@ fn bucket_follow(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: 
 }
 
 pub fn bucket_replay() -> runner.ReplayEntry[(), Hd] {
-    runner.replay_entry(code.describe(bucket_place), code.describe(schema), Some(code.describe(
-        migrate)), 524288u64)
+    runner.replay_entry(code.describe(bucket_place), code.describe(schema), 524288u64)
 }
 
 pub fn bucket_main(c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, process: Process,

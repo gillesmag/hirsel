@@ -3,13 +3,13 @@
 // One erased adapter per kind, holding the entry's byte bound n from registration
 // (RUNNER-SPEC v2.4 §1.1). A compute slot runs in the caller's task; a granted slot
 // starts a task under `bytes n` that holds the grant. A transact slot has two: the
-// session's check (rule 5: decode the argument, keep nothing) and the head's run, with the
-// entry's step bound and its code.revision, which each call record carries (R5, §7).
+// session's argument check and the head's run, with the entry's step bound.
 type Slot[G: send, H: shareable + inert + send]: send = Compute(own[send] fn(Bytes) -> Outcome)
-    | Granted(own[send] fn() -> GrantedLaunch[G]) | Transact(u64, u64, Option[Bytes], own[send] fn(
-    Bytes) -> Option[Refusal], TransactAdapters[H]) | Query(u64, u64, QueryEntry[H]) | Fenced(u64,
-    u64, own[send] fn(mut store.Db, H, triggers.Tables, triggers.Attempt, Bytes) -> Result[
-    store.Outcome[Outcome, FencedRefusal], store.Error] waits)
+    | Granted(own[send] fn() -> GrantedLaunch[G]) | Transact(u64, u64, own[send] fn(Bytes) ->
+    Option[Refusal], TransactAdapters[H]) | DetachedTransact(u64, u64, own[send] fn(Bytes) ->
+    Option[Refusal], own[send] fn(H, Caller, Bytes) -> store.ReplayBody) | Query(u64, u64,
+    QueryEntry[H]) | Fenced(u64, u64, own[send] fn(mut store.Db, H, triggers.Tables,
+    triggers.Attempt, Bytes) -> Result[store.Outcome[Outcome, FencedRefusal], store.Error] waits)
 
 // One granted call's launcher, made from its slot where the Registry is and called by the
 // task that holds the grant (§3 "One Registry").
@@ -50,6 +50,7 @@ type SlotRow: shareable + send {
 pub opaque type Registry[G: send, H: shareable + inert + send]: send {
     t: Arc[Template[G]],
     replay: bool,
+    detached: bool,
     at: u64,
     seen: u64,
     slots: List[RegisteredSlot[G, H]],
@@ -59,14 +60,14 @@ pub opaque type Registry[G: send, H: shareable + inert + send]: send {
 pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
     let empty: Template[G] = Template(exported: list.new(), rows: list.new(), by_key: map.new(),
         bindings: list.new(), keyed: map.new(), gone: map.new())
-    Registry(t: arc.new(take empty), replay: false, at: 0u64, seen: 0u64, slots: list.new(),
-        trigger_tables: None)
+    Registry(t: arc.new(take empty), replay: false, detached: false, at: 0u64, seen: 0u64,
+        slots: list.new(), trigger_tables: None)
 }
 
 // A fresh Registry that makes adapters against `t`.
 fn replaying[G: send, H: shareable + inert + send](t: Arc[Template[G]]) -> Registry[G, H] {
-    Registry(t: arc.share(t), replay: true, at: 0u64, seen: 0u64, slots: list.new(),
-        trigger_tables: None)
+    Registry(t: arc.share(t), replay: true, detached: false, at: 0u64, seen: 0u64,
+        slots: list.new(), trigger_tables: None)
 }
 
 // Changes the Template; a shared one is copied first (arc.update), so no other Registry
@@ -172,10 +173,17 @@ fn insert[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key:
 // once and every session plans against it.
 fn placed[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) -> Result[(),
     RegisterError]], n_place: u64) -> Result[Registry[G, H], RegisterError] {
+    placed_for(place, n_place, false)
+}
+
+fn placed_for[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) ->
+    Result[(), RegisterError]], n_place: u64, detached: bool) -> Result[Registry[G, H],
+    RegisterError] {
     let go = code.callable(place)
     let ran = isolate(scoped fn() -> Result[Result[Registry[G, H], RegisterError], Capacity] {
         bound bytes n_place {
             let mut r: Registry[G, H] = registry()
+            r.detached = detached
             match go(mut r) {
                 Ok(()) => Ok(take r),
                 Error(take e) => Error(take e),

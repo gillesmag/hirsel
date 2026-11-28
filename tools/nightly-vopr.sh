@@ -125,7 +125,7 @@ if (( ${#law_filter[@]} == 0 )); then
       --max-len 3 --workers 4 --report "$run/ace.json" || status=$?
   fi
   phase=second-witness
-  python3 core/tools/vopr_second_witness.py "${paths[0]}" "${paths[1]}" \
+  python3 core/tools/vopr_second_witness.py "${paths[0]}" "${paths[2]}" \
     "$scratch/second-witness" "$run/second-witness.jsonl" || status=$?
 fi
 

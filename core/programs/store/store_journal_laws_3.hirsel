@@ -9,120 +9,53 @@ pub fn journal_law_call_vector() -> bool {
     let mut stream_value: Bytes = list.new()
     result.unwrap(format.le(mut stream_value, 1, 8))
     list.fill(mut stream_value, 32, 5u8)
-    result.unwrap(format.le(mut stream_value, 2, 1))
     list.fill(mut stream_value, 8, 3u8)
     let stream = law_stream_bytes(b"stream00", 0u64)
     let mut streams: pages.DataRows = pages.new_data_rows()
     pages.push_data_row(mut streams, format.DataOp(key: result.unwrap(failure_result_from_rep(
         types.copied(stream))), value: Some(PageValue(take stream_value)), trim: None, prior: None))
-    let mut entry_key: Bytes = list.new()
-    list.fill(mut entry_key, 32, 1u8)
-    let mut args: Bytes = list.new()
-    list.fill(mut args, 16, 2u8)
-    let call = Some(format.CallSection(record: format.CallRecordRep(key: result.unwrap(
-        failure_result_from_rep(types.copied(entry_key))), args: result.unwrap(
-        failure_result_from_rep(types.copied(args))), stream: option.unwrap(format.parse_stream_key(
-        stream)), revision: Some(revision_vector()), code: code_vector()), settlement: None))
     let ci = CallInfo(id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: 257), at: 1234,
         seed: 0)
-    let raw = result.unwrap(encode_sections(ci, mut data, streams, call, 7, 72))
-    // L29 (d): independent layout from AP1a's fields, checked with libxxhash XXH3.
-    let expected: Inline[u8, 335] =[17, 0, 1, 0, 63, 1, 0, 0, 144, 45, 149, 40, 173, 54, 177, 241,
+    let raw = result.unwrap(encode_sections(ci, mut data, streams, 7, 72))
+    // L29 (d): 101 bytes for data, then an 88-byte Streams section.
+    // Independently sealed with libxxhash XXH3.
+    let expected: Inline[u8, 189] =[17, 0, 1, 0, 173, 0, 0, 0, 147, 167, 27, 143, 9, 196, 116, 177,
         0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 210, 4, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 1, 12, 0, 0,
         0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 34, 0, 0, 0, 0, 0, 4, 4, 4, 4, 4, 4, 4,
-        4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 0, 0, 0, 3,
+        4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 0, 0, 0, 1,
         26, 0, 0, 0, 2, 8, 115, 116, 114, 101, 97, 109, 48, 48, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 49, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
-        5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 2, 3, 3, 3, 3, 3, 3, 3, 3, 32, 0, 0,
-        0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-        1, 1, 16, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 32, 0, 0, 0, 0, 1, 2, 3,
-        4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
-        28, 29, 30, 31, 48, 0, 0, 0, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-        9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 0]
-    if list.len(raw) != 335 {
+        0, 0, 0, 0, 48, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
+        5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 3, 3, 3, 3, 3, 3, 3, 3]
+    if list.len(raw) != 189u64 {
         return false
     }
-    for i in 0u64 .. 335 {
+    for i in 0u64 .. 189u64 {
         if raw[i] != expected[i] {
             return false
         }
     }
-    for way in 1u64 .. 3 {
-        let settle: u8 = int.truncate(way)
-        let record = format.CallRecordRep(key: result.unwrap(failure_result_from_rep(types.copied(
-            entry_key))), args: result.unwrap(failure_result_from_rep(types.copied(args))),
-            stream: option.unwrap(format.parse_stream_key(stream)), revision: Some(
-            revision_vector()), code: code_vector())
-        let context = format.Settlement(way: settle, base: 256, at: 1122, seed: 3344,
-            stop: if way == 1 {
-            Some(Raised)
-        } else {
-            None
-        })
-        let shifted = result.unwrap(encode_sections(ci, mut data, streams, Some(format.CallSection(
-            record: take record, settlement: Some(context))), 7, 72))
-        let checksum = if way == 1 {
-            7732084696176172798u64
-        } else {
-            8704233826682833273u64
-        }
-        let width = if way == 1 {
-            360u64
-        } else {
-            359u64
-        }
-        if list.len(shifted) != width || format.read_le(shifted, 8, 8) != checksum ||
-            shifted[334] != settle {
-            return false
-        }
-        if format.word_be(shifted, 335) != 256 || format.word_be(shifted, 343) != 1122 ||
-            format.word_be(shifted, 351) != 3344 {
-            return false
-        }
-        let call_commit = result.unwrap(journal_decode_commit("j-7", list.slice(shifted, 16,
-            width)))
-        match call_commit.call {
-            Some(decoded_call) => match decoded_call.settlement {
-                Some(actual) => if actual.way != settle || actual.base != 256 || actual.at !=
-                    1122 || actual.seed != 3344 || (way == 1 && shifted[359] != 1u8) {
-                    return false
-                },
-                None => return false,
-            },
-            None => return false,
-        }
-    }
-    // Without the replay identity the entry's two allowances remain.
-    let available = code_vector()
-    let without_identity = Some(format.CallSection(record: format.CallRecordRep(key: result.unwrap(
-        failure_result_from_rep(types.copied(entry_key))), args: result.unwrap(
-        failure_result_from_rep(types.copied(args))), stream: option.unwrap(format.parse_stream_key(
-        stream)), revision: Some(revision_vector()), code: result.unwrap(failure_result_from_rep(
-        types.copied(list.slice(available, 0, 16))))), settlement: None))
-    let short = result.unwrap(encode_sections(ci, mut data, streams, without_identity, 7, 72))
-    if list.len(short) != 303 {
+    let payload = list.slice(raw, 16u64, list.len(raw))
+    let decoded = result.unwrap(journal_decode_commit("j-7", payload))
+    if list.len(decoded.data) != 1u64 || list.len(decoded.streams) != 1u64 ||
+        decoded.streams[0u64].key != stream {
         return false
     }
-    match result.unwrap(journal_decode_commit("j-7", list.slice(short, 16, 303))).call {
-        Some(c) => if c.record.code != list.slice(available, 0, 16) || !revision_is_vector(
-            c.record.revision) {
-            return false
-        },
-        None => return false,
-    }
-    // None is a zero length: 4 bytes, not 36, and reads back as None.
-    let no_revision = Some(format.CallSection(record: format.CallRecordRep(key: take entry_key,
-        args: take args, stream: option.unwrap(format.parse_stream_key(stream)), revision: None,
-        code: code_vector()), settlement: None))
-    let bare = result.unwrap(encode_sections(ci, mut data, streams, no_revision, 7, 72))
-    if list.len(bare) != 303 {
+    let Some(reply) = view decoded.streams[0u64].value else {
         return false
     }
-    match result.unwrap(journal_decode_commit("j-7", list.slice(bare, 16, 303))).call {
-        Some(c) => if !revision_is_none(c.record.revision) {
-            return false
-        },
-        None => return false
+    if list.len(reply) != 48u64 {
+        return false
+    }
+    let mut retired: Bytes = clone(payload)
+    retired[90u64] = 3u8
+    let Error(Corrupt(Fault(why: Malformed, ..))) = journal_decode_commit("j-7", retired) else {
+        return false
+    }
+    let mut short: Bytes = clone(payload)
+    list.set_word_le(mut short, 121u64, 39u32)
+    list.truncate(mut short, 164u64)
+    let Error(Corrupt(Fault(why: Malformed, ..))) = journal_decode_commit("j-7", short) else {
+        return false
     }
     true
 }
@@ -136,10 +69,7 @@ fn journal_test_call_vector() -> Result[(), ()] {
     }
 }
 
-// S3's producer fixture feeds the final three-section encoder and the normal
-// handoff. S5 adds record/reply's public validation on this same frame shape.
-fn journal_fixture_call(mut db: Db, i: u64, large: bool, take revision: Option[Bytes]) -> Result[
-    Ticket, Error] waits {
+fn journal_fixture_reply(mut db: Db, i: u64) -> Result[Ticket, Error] waits {
     // Y1: every Frame sender drains acks first, as run_on does at its start;
     // a W2 cut's write failure arrives here as Poisoned.
     journal_poll(mut db)?
@@ -148,31 +78,16 @@ fn journal_fixture_call(mut db: Db, i: u64, large: bool, take revision: Option[B
     let mut value: Bytes = list.new()
     result.unwrap(format.le(mut value, 1, 8))
     list.fill(mut value, 32, 0u8)
-    result.unwrap(format.le(mut value, 2, 1))
     list.fill(mut value, 32, 0u8)
-    list.fill(mut value, if large {
-        1000000u64
-    } else {
-        8u64
-    }, 3u8)
+    list.fill(mut value, 8u64, 3u8)
     let mut streams: pages.DataRows = pages.new_data_rows()
     pages.push_data_row(mut streams, format.DataOp(key: result.unwrap(failure_result_from_rep(
         types.copied(stream))), value: Some(PageValue(take value)), trim: None, prior: None))
-    let mut entry_key: Bytes = list.new()
-    list.fill(mut entry_key, 32, 1u8)
-    let mut args: Bytes = list.new()
-    list.fill(mut args, 16, 2u8)
-    let checked = CallRecord(key: take entry_key, args: take args, stream: option.unwrap(
-        optional_stream_key_from_rep(format.parse_stream_key(stream))), revision: take revision,
-        code: code_vector())
-    call_checked(checked)?
-    let call = Some(format.CallSection(record: call_record_to_rep(take checked), settlement: None))
     let ci = call_info(db.store, pages.holder_heads(db.holders)[i].id, pages.holder_heads(
         db.holders)[i].head + 1, pages.holder_heads(db.holders)[i].at + 1, pages.holder_heads(
         db.holders)[i].at)
     let mut data: pages.DataRows = pages.new_data_rows()
-    let raw = result.unwrap(encode_sections(ci, mut data, streams, call, file_seq(db), file_end(
-        db)))
+    let raw = result.unwrap(encode_sections(ci, mut data, streams, file_seq(db), file_end(db)))
     let size = list.len(raw)
     let commit = {
         let payload = list.slice(raw, 16, size)
@@ -200,77 +115,27 @@ fn journal_fixture_call(mut db: Db, i: u64, large: bool, take revision: Option[B
     Ok(commit_ticket)
 }
 
-fn journal_recorded_case(d: Dir, c: Clock, r: Random, tasks: Tasks, refuse: bool) -> bool waits {
-    let mut options = journal_crash_options()
-    options.resident_limit = 4194304
-    let mut db = result.unwrap(open(tasks, d, c, r, options))
-    // AD1: a revision of 31 or 33 bytes is refused and commits nothing.
-    for size in[31u64, 33u64] {
-        let mut wrong: Bytes = list.new()
-        list.fill(mut wrong, size, 7u8)
-        let before = pages.holder_heads(db.holders)[0].head
-        match journal_fixture_call(mut db, 0, refuse, Some(take wrong)) {
-            Error(Missing(name)) => if name != "revision" {
-                return false
-            },
-            _ => return false
-        }
-        if pages.holder_heads(db.holders)[0].head != before {
-            return false
-        }
-    }
-    let _ = result.unwrap(journal_fixture_call(mut db, 0, refuse, Some(revision_vector())))
-    let head = pages.holder_heads(db.holders)[0].head
-    let br = main_branch(db)
-    // The journal has not had a blocking turn since handoff. Only the
-    // write barrier makes this answer independent of when it drains.
-    match result.unwrap(recorded(db, br, head)) {
-        Some(captured) => if list.len(captured.record.key) != 32 || list.len(
-            captured.record.args) != 16 || captured.record.stream.caller.subject != b"stream00" ||
-            !revision_is_vector(captured.record.revision) {
-            return false
-        },
-        None => return false
-    }
-    if refuse {
-        for _ in 0u64 .. 2 {
-            let segment = file_seq(db)
-            match disk_cut_state(mut db, NoHolderChange, scoped fn(mut raw: Bytes,
-                context: format.DiskContext, fence: u32) -> Result[(), Error] {
-                failure_result_from_rep(types.capacity(bound bytes 0 {
-                    seal_page_manifest_file(mut raw, context, fence)
-                }))?
-            }) {
-                Error(Full(Allocation(_))) if file_seq(db) == segment + 1 => (),
-                _ => return false
-            }
-        }
-        match result.unwrap(recorded(db, br, head)) {
-            Some(_) => {},
-            None => return false
-        }
-    }
-    let cut = result.unwrap(checkpoint(mut db))
-    result.unwrap(durable(mut db, cut))
-    if let Some(_) = result.unwrap(recorded(db, br, head)) {
+fn fixture_reply_present(db: Db, i: u64) -> bool {
+    let key = law_stream_bytes(b"stream00", 0u64)
+    let Some(row) = pages.get_page_row(pages.holder_heads(db.holders)[i].roots.streams, key) else {
         return false
     }
-    result.unwrap(close(take db))
+    if list.len(row) != 80u64 || format.read_le(row, 0, 8) != 1u64 {
+        return false
+    }
+    for byte in list.slice(row, 8, 72) {
+        if byte != 0u8 {
+            return false
+        }
+    }
+    for byte in list.slice(row, 72, 80) {
+        if byte != 3u8 {
+            return false
+        }
+    }
     true
 }
 
-fn settle_body(mut tx: Tx, s: Bytes) -> Result[(), u64] {
-    if let Error(_) = put_bytes(mut tx, 1, types.key_word(9), types.key_word(5)) {
-        return Error(1)
-    }
-    if let Error(_) = reply_recorded(mut tx, 2, result.unwrap(failure_result_from_rep(types.copied(
-        string.as_bytes("r2")))), call_for(s, 32)) {
-        return Error(2)
-    }
-    Ok(())
-}
-
-// put_one's commit through run, which hands its frame to the journal.
 fn put_run(mut db: Db, k: u64, v: u64) -> bool waits {
     let outcome = run(mut db, None, (copy_env(k), copy_env(v)), fn(mut tx, call_env) -> Result[(),
         Error] {
@@ -296,209 +161,86 @@ fn journal_mark(t: Ticket) -> u64 {
 // dropped on Aborted with a reply (abort_drops_call); a settle that
 // re-encodes the data section only, so the reply and CALL are gone at reopen.
 pub fn journal_law_streams(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    let dir = disk_test_directory(d)
-    let mut options = journal_crash_options()
-    options.resident_limit = 4194304
-    let s = law_stream_bytes(b"s", host.wall_ms(c))
-    let ours = digest_for("d")
-    let theirs = digest_for("e")
+    for different in[false, true] {
+        if !journal_fold_case(disk_test_directory(d), c, r, tasks, different) {
+            return false
+        }
+    }
+    true
+}
+
+fn journal_fold_case(dir: Dir, c: Clock, r: Random, tasks: Tasks, different: bool) -> bool waits {
+    let options = journal_crash_options()
     let mut before = result.unwrap(open(tasks, dir, c, r, options))
     result.unwrap(law_table(mut before, "rows", std.codec.key_u64(), std.codec.of_u64()))
-    let first = match result.unwrap(admit_law_stream(mut before, s, 0, ours)) {
-        Admitted(t) => ticket(t),
-        _ => return false
+    let name = law_stream_name(b"s", keyed_time(before))
+    let ours = digest_for("ours")
+    let theirs = digest_for("theirs")
+    let start = main_commit_version(before)
+    let frames = before.frame_seq
+    let Admitted(take unused) = result.unwrap(admit(mut before, name, 0u64, ours)) else {
+        return false
     }
-    result.unwrap(durable(mut before, first))
+    let _ = take unused
+    if main_commit_version(before) != start || before.frame_seq != frames {
+        return false
+    }
     result.unwrap(close(take before))
-    let mut db = result.unwrap(open(tasks, dir, c, r, options))
-    let head = pages.holder_heads(db.holders)[0].head
-    // AH1 across a reopen: the digest replayed from the frame still binds
-    // 0, so theirs mismatches with no frame and the re-commit keeps ours.
-    let quiet = db.frame_seq
-    match result.unwrap(admit_law_stream(mut db, s, 0, theirs)) {
-        RequestMismatch => {},
-        _ => return false
-    }
-    if db.frame_seq != quiet || pages.holder_heads(db.holders)[0].head != head {
+    let mut retry = result.unwrap(open(tasks, dir, c, r, options))
+    if let HistoryUnavailable = result.unwrap(admit(mut retry, name, 1u64, ours)) {} else {
         return false
     }
-    // §1.8 with a refused re-commit: admit reserves its open entry before it
-    // commits, so a Full re-commit leaves a reserved entry behind, and that
-    // entry answers nothing: the next admit of 0 re-commits under this open.
-    // Wrong implementation caught: a reserved entry that answers Abandoned.
-    let limit = db.accounting.ceiling
-    db.accounting.ceiling = 1
-    match admit_law_stream(mut db, s, 0, ours) {
-        Error(Full(_)) => {},
-        _ => return false
+    let digest = if different {
+        theirs
+    } else {
+        ours
     }
-    db.accounting.ceiling = limit
-    if pages.holder_heads(db.holders)[0].head != head {
+    let Admitted(take restarted) = result.unwrap(admit(mut retry, name, 0u64, digest)) else {
         return false
     }
-    let again = match result.unwrap(admit_law_stream(mut db, s, 0, ours)) {
-        Abandoned(t) => ticket(t),
-        _ => return false
-    }
-    if again.open != open_number(db) || again.open == first.open || pages.holder_heads(
-        db.holders)[0].head != head + 1 {
+    let retry_frames = retry.frame_seq
+    let plan = Plan(n_e: 65536u64, s_e: 1048576u64, reply_max: 4096u64)
+    let Committed(receipt) = result.unwrap(serve(mut retry, take restarted, plan, (), fn(mut tx,
+        env) -> Result[Bytes, Bytes] {
+        result.unwrap(put_bytes(mut tx, 1u32, types.key_word(1u64), types.key_word(21u64)))
+        Ok(clone(b"exact reply"))
+    })) else {
         return false
     }
-    match result.unwrap(admit_law_stream(mut db, s, 0, ours)) {
-        Abandoned(complete) => if ticket(complete).open != again.open || journal_mark(ticket(
-            complete)) != journal_mark(again) {
-            return false
-        },
-        _ => return false
-    }
-    if pages.holder_heads(db.holders)[0].head != head + 1 {
+    if retry.frame_seq != retry_frames + 1u64 || main_commit_version(retry) != start + 1u64 {
         return false
     }
-    match result.unwrap(admit_law_stream(mut db, s, 0, theirs)) {
-        RequestMismatch => {},
-        _ => return false
-    }
-    let frames = db.frame_seq
-    let effect = result.unwrap(run(mut db, None, s, fn(mut tx, call_env) -> Result[(), u64] {
-        if let Error(_) = put_bytes(mut tx, 1, types.key_word(1), types.key_word(11)) {
-            return Error(1)
-        }
-        if let Error(_) = reply_recorded(mut tx, 0, result.unwrap(failure_result_from_rep(
-            types.copied(string.as_bytes("r0")))), call_for(call_env, 32)) {
-            return Error(2)
-        }
-        Ok(())
-    }))
-    match take effect {
-        Committed(_) => {},
-        _ => return false
-    }
-    if db.frame_seq != frames + 1 {
+    result.unwrap(durable(mut retry, receipt.ticket))
+    let Admitted(take successor) = result.unwrap(admit(mut retry, name, 1u64, ours)) else {
         return false
     }
-    let b = main_branch(db)
-    match result.unwrap(recorded(db, b, pages.holder_heads(db.holders)[0].head)) {
-        Some(call) => if !stream_record_matches(s, call.record.stream) {
-            return false
-        },
-        None => return false
-    }
-    match result.unwrap(admit_law_stream(mut db, s, 1, ours)) {
-        Admitted(_) => {},
-        _ => return false
-    }
-    let aborted = result.unwrap(run(mut db, None, s, fn(mut tx, call_env) -> Result[(), u64] {
-        if let Error(_) = put_bytes(mut tx, 1, types.key_word(2), types.key_word(22)) {
-            return Error(1)
-        }
-        if let Error(_) = reply_recorded(mut tx, 1, result.unwrap(failure_result_from_rep(
-            types.copied(string.as_bytes("r1")))), call_for(call_env, 32)) {
-            return Error(2)
-        }
-        Error(5)
-    }))
-    let kept = match take aborted {
-        Aborted(Undone(value: 5, ticket: Some(t))) => t,
-        _ => return false
-    }
-    match result.unwrap(recorded(db, b, pages.holder_heads(db.holders)[0].head)) {
-        Some(call) => if !stream_record_matches(s, call.record.stream) {
-            return false
-        },
-        None => return false
-    }
-    if let Some(_) = pages.get_page_row(pages.holder_heads(db.holders)[0].roots.collections,
-        result.unwrap(failure_result_from_rep(catalog.logical_key(1, types.key_word(2))))) {
+    let _ = take successor
+    if retry.frame_seq != retry_frames + 1u64 {
         return false
     }
-    // I4 with a pin: three overwrites of key 9 leave obsolete charges.
-    // Set the ceiling one byte below the conservative draft to force a
-    // settle and verify that the rebound data-and-reply frame replays.
-    if !put_run(mut db, 9, 1) {
-        return false
-    }
-    let held = snapshot(db)
-    let _ = result.unwrap(pin(mut db, "p", held))
-    if !put_run(mut db, 9, 2) || !put_run(mut db, 9, 3) || !put_run(mut db, 9, 4) {
-        return false
-    }
-    let final_item = match result.unwrap(admit_law_stream(mut db, s, 2, ours)) {
-        Admitted(t) => ticket(t),
-        _ => return false
-    }
-    result.unwrap(durable(mut db, kept))
-    result.unwrap(durable(mut db, final_item))
-    let wall = host.wall_ms(db.clock)
-    let keep_reply: Option[fn(u64) -> bool] = None
-    let attempt = pager.call_attempt(pages.tiered_collections(pages.holder_heads(
-        db.holders)[0].roots.collections.root), pager.pin_partition(db.pager), 0)
-    let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
-    let figure = match stage(mut db, 0, wall, None, keep_reply, attempt, no_pins, fn(mut tx: Tx) ->
-        Result[(), u64] {
-        settle_body(mut tx, s)
-    }) {
-        Ran(ran) => ran.live,
-        Over(_) => return false,
-        DraftError(_) => return false,
-        Latched => return false,
-        DriftStop(_, _) => return false
-    }
-    let ceiling = db.accounting.ceiling
-    let cut = db.accounting.checkpointed
-    db.accounting.ceiling = figure - 1
-    let settled = result.unwrap(run(mut db, None, s, fn(mut tx, call_env) -> Result[(), u64] {
-        settle_body(mut tx, call_env)
-    }))
-    match take settled {
-        Committed(_) => {},
-        _ => return false
-    }
-    if !accounts(db).exact || db.accounting.checkpointed != cut + 1 {
-        return false
-    }
-    db.accounting.ceiling = ceiling
-    let committed_at = pages.holder_heads(db.holders)[0].head
-    result.unwrap(close(take db))
+    result.unwrap(close(take retry))
     let mut after = result.unwrap(open(tasks, dir, c, r, options))
-    if stream_now(after, s) != (2u64, 2u64) || !stream_reply_is(after, s, string.as_bytes("r2")) {
+    let quiet = after.frame_seq
+    if let Duplicate(saved) = result.unwrap(admit(mut after, name, 0u64, digest)) {
+        if saved.reply != b"exact reply" {
+            return false
+        }
+    } else {
         return false
     }
-    match pages.get_page_row(pages.holder_heads(after.holders)[0].roots.collections, result.unwrap(
-        failure_result_from_rep(catalog.logical_key(1, types.key_word(9))))) {
-        Some(v) => if decode_word(v) != 5 {
+    if different {
+        if let RequestMismatch = result.unwrap(admit(mut after, name, 0u64, ours)) {} else {
             return false
-        },
-        None => return false
+        }
     }
-    let main = main_branch(after)
-    match result.unwrap(recorded(after, main, committed_at)) {
-        Some(call) => if !stream_record_matches(s, call.record.stream) {
-            return false
-        },
-        None => return false
-    }
-    // After the reopen, replied 2 keeps ours: Duplicate for ours, a mismatch
-    // for theirs, and below latest no answer from history; none writes a frame.
-    let still = after.frame_seq
-    match result.unwrap(admit_law_stream(mut after, s, 2, theirs)) {
-        RequestMismatch => {},
-        _ => return false
-    }
-    match result.unwrap(admit_law_stream(mut after, s, 2, ours)) {
-        Duplicate(x) => if x.reply != string.as_bytes("r2") {
-            return false
-        },
-        _ => return false
-    }
-    match result.unwrap(admit_law_stream(mut after, s, 1, ours)) {
-        HistoryUnavailable => {},
-        _ => return false
-    }
-    if after.frame_seq != still || pages.holder_heads(after.holders)[0].head != committed_at {
+    let Admitted(take now) = result.unwrap(admit(mut after, name, 1u64, ours)) else {
         return false
     }
+    let _ = take now
+    let ok = after.frame_seq == quiet && main_commit_version(after) == start + 1u64 && value_at(
+        snapshot(after), 1u64) == 21u64
     result.unwrap(close(take after))
-    true
+    ok
 }
 
 @test
@@ -629,29 +371,8 @@ fn journal_test_step_stop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     }
 }
 
-pub fn journal_law_recorded_barrier(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    journal_recorded_case(disk_test_directory(d), c, r, tasks, false) && journal_recorded_case(
-        disk_test_directory(d), c, r, tasks, true)
-}
-
-@test
-fn journal_test_recorded_barrier(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
-    if journal_law_recorded_barrier(d, c, r, tasks) {
-        Ok(())
-    } else {
-        Error(())
-    }
-}
-
-// L24 (iv)(b), Y1: the journal task's ack send never waits. group_commits = 1
-// and group_bytes = 1 make the frame queue 2 places and the ack channel 6.
-// Eight commits, each written and acked before the next (recorded's barrier
-// waits for the write; the journal syncs and acks before its next receive):
-// without the drain at the start of run the 7th ack finds 6/6 full and the
-// next barrier is never answered. A commit without a CALL section is None.
-// (iv)(a), syncs held across the writer's turns, is the provider scenario
-// journal-ack (journal_ack_held), because only the provider can hold a sync.
+// Force a barrier after each of eight commits. A missing drain fills the ack
+// channel and prevents the worker from answering the next barrier.
 fn journal_ack_options() -> Options {
     let mut options = journal_crash_options()
     options.group_commits = 1
@@ -665,7 +386,6 @@ pub fn journal_law_ack_channel(d: Dir, c: Clock, r: Random, tasks: Tasks) -> boo
     let mut db = result.unwrap(open(tasks, disk_test_directory(d), c, r, journal_ack_options()))
     result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     let t = result.unwrap(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
-    let br = main_branch(db)
     for k in 0u64 .. 8 {
         match result.unwrap(run(mut db, None, (copy_env(t), copy_env(k)), fn(mut tx, call_env) ->
             Result[(), Error] {
@@ -674,20 +394,16 @@ pub fn journal_law_ack_channel(d: Dir, c: Clock, r: Random, tasks: Tasks) -> boo
             Committed(_) => {},
             _ => return false
         }
-        let head = pages.holder_heads(db.holders)[0].head
-        match recorded(db, br, head) {
-            Ok(None) => {},
-            _ => return false
-        }
+        journal_barrier(disk_state(db))
     }
     result.unwrap(close(take db))
     true
 }
 
-// L24 (iv)(a), Y1's counterexample: the provider holds every journal sync for
+// The provider holds every journal sync for
 // one writer turn, so f2 and f3 queue, the 4th commit's send waits, and the
 // acks of f1..f3 arrive with no drain between them. At capacity 2g the ack of
-// f3 finds 2/2 full, recorded's Barrier waits behind f4, and every task blocks.
+// f3 finds 2/2 full, the barrier waits behind f4, and every task blocks.
 fn journal_ack_held(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let mut db = open(tasks, d, c, r, journal_ack_options())?
     let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
@@ -701,12 +417,7 @@ fn journal_ack_held(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
             _ => fail("journal-ack commit")
         }
     }
-    let br = main_branch(db)
-    let head = pages.holder_heads(db.holders)[0].head
-    match recorded(db, br, head)? {
-        None => {},
-        Some(_) => fail("journal-ack record")
-    }
+    journal_barrier(disk_state(db))
     let cut = checkpoint(mut db)?
     durable(mut db, cut)?
     close(take db)

@@ -238,12 +238,12 @@ fn managed_head[G: send, H: shareable + inert + send, S: send](take job: Managed
     }
     let prepared = match take registration {
         Some((take reg, take description, take record)) => head_prepare_registered(mut db,
-            selection, persistent, placing.place, Ok(take reg), on_migrate, schema, n_place, tasks,
-            Some((take description, take record))),
-        None => head_prepare_registered(mut db, selection, persistent, placing.place, instantiate(
-            placing), on_migrate, schema, n_place, tasks, None),
+            selection, persistent, Ok(take reg), on_migrate, schema, n_place, tasks, Some((
+            take description, take record))),
+        None => head_prepare_registered(mut db, selection, persistent, instantiate(placing),
+            on_migrate, schema, n_place, tasks, None),
     }
-    let (reg, local, release, replay_identity) = match take prepared {
+    let (reg, local, release) = match take prepared {
         Ok(take values) => take values,
         Error(take problem) => {
             let _ = close_store(take db);
@@ -251,8 +251,8 @@ fn managed_head[G: send, H: shareable + inert + send, S: send](take job: Managed
         },
     }
     // A place directory reopens a disk store at this version (RUNNER-SPEC §13.3).
-    let (version, retain_from) = if persistent {
-        match activation_window(db) {
+    let version = if persistent {
+        match activation_version(db) {
             Ok(found) => found,
             Error(take problem) => {
                 let _ = close_store(take db);
@@ -260,7 +260,7 @@ fn managed_head[G: send, H: shareable + inert + send, S: send](take job: Managed
             }
         }
     } else {
-        (0u64, 0u64)
+        0u64
     }
     let read: Bytes = if persistent {
         match capture_release(db, version, launch_env().witness) {
@@ -274,7 +274,7 @@ fn managed_head[G: send, H: shareable + inert + send, S: send](take job: Managed
         list.new()
     }
     if !head_advance(to, inbox, Activated(clone(release), version, store.identity_words(db),
-        retain_from, take read)) {
+        take read)) {
         return head_closed(take db)
     }
     let running_grants = match take granting {
@@ -305,8 +305,8 @@ fn managed_head[G: send, H: shareable + inert + send, S: send](take job: Managed
     let closing = HeadDrain(finish: take finish_from, events: take to, window: take drain,
         clock: clock, tasks: tasks, head_to: take head_to, n_place: n_place, cut: take cut,
         idle: idle)
-    let ended = run_head(take db, take reg, take replay_identity, take local, placing, n_place,
-        take inbox, take mail, tasks, n_publisher, Some(take closing), take trigger_drive)
+    let ended = run_head(take db, take reg, take local, placing, n_place, take inbox, take mail,
+        tasks, n_publisher, Some(take closing), take trigger_drive)
     stop_grants(take running_grants)
     let _ = take temporary
     match take ended {
@@ -322,12 +322,11 @@ fn head_closed(take db: store.Db) -> Result[Option[u64], StartError] waits {
 }
 
 fn run_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Registry[G, H],
-    take replay_identity: Bytes, take h: H, placing: Placing[G, H], n_place: u64,
-    take inbox: Receiver[HeadInput], take mail: Mailbox, tasks: Tasks, n_publisher: u64,
-    take drain: Option[HeadDrain], take trigger_drive: Option[Box[TriggerDrive[G]]]) -> Result[
-    Option[u64], OpenError] waits {
-    let (take hd, take publisher_task) = start_head(take db, take r, take replay_identity, take h,
-        placing, n_place, take mail, tasks, n_publisher, take trigger_drive)?
+    take h: H, placing: Placing[G, H], n_place: u64, take inbox: Receiver[HeadInput],
+    take mail: Mailbox, tasks: Tasks, n_publisher: u64, take drain: Option[HeadDrain],
+    take trigger_drive: Option[Box[TriggerDrive[G]]]) -> Result[Option[u64], OpenError] waits {
+    let (take hd, take publisher_task) = start_head(take db, take r, take h, placing, n_place,
+        take mail, tasks, n_publisher, take trigger_drive)?
     if let Some(control) = drain {
         if !head_advance(control.events, inbox, Published(channel.sender(hd.out))) {
             let _ = task.cancel_join(take publisher_task)
@@ -340,9 +339,9 @@ fn run_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Reg
 }
 
 fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Registry[G, H],
-    take replay_identity: Bytes, take h: H, placing: Placing[G, H], n_place: u64,
-    take mail: Mailbox, tasks: Tasks, n_publisher: u64, take trigger_drive: Option[Box[TriggerDrive[
-    G]]]) -> Result[(Head[G, H], Task[()]), OpenError] waits {
+    take h: H, placing: Placing[G, H], n_place: u64, take mail: Mailbox, tasks: Tasks,
+    n_publisher: u64, take trigger_drive: Option[Box[TriggerDrive[G]]]) -> Result[(Head[G, H], Task[
+    ()]), OpenError] waits {
     let mut owned = take db
     let recovery = match startup_claims(mut owned, r, placing.settings) {
         Ok(take prepared) => take prepared,
@@ -369,10 +368,10 @@ fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: R
         },
     }
     let hd = Head(db: take owned, publish_images: images, anonymous: anonymous_streams(), r: take r,
-        replay_identity: take replay_identity, h: take shared, out: take out, busy: map.new(),
-        waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false,
-        minted: 0u64, cut: false, trigger_drive: take trigger_drive, parked: list.new(),
-        recovery: take recovery, upkeep: upkeep())
+        h: take shared, out: take out, busy: map.new(), waiting: list.new(), group: list.new(),
+        last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
+        trigger_drive: take trigger_drive, parked: list.new(), recovery: take recovery,
+        upkeep: upkeep())
     Ok((take hd, take publisher_task))
 }
 

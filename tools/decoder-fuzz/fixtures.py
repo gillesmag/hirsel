@@ -10,8 +10,8 @@ import struct
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 CORPUS = ROOT / "core/tests/decoder-corpus"
-FORMAT15 = ROOT / "core/programs/store/corpus/format-15"
-FORMAT15_SOURCE = ROOT / "core/programs/store/store_corpus_format15.hirsel"
+FORMAT18 = ROOT / "core/programs/store/corpus/format-18"
+FORMAT18_SOURCE = ROOT / "core/programs/store/store_corpus_format18.hirsel"
 
 
 def unique(pairs):
@@ -36,13 +36,14 @@ def frozen_input(reference):
     keys(reference, "path")
     path = reference["path"]
     if not re.fullmatch(r"directory/(?:MANIFEST|p-[1-9][0-9]*)", path):
-        raise ValueError(f"invalid Format 15 reference {path!r}")
-    raw = (FORMAT15 / path).read_bytes()
+        raise ValueError(f"invalid Format 18 reference {path!r}")
+    raw = (FORMAT18 / path).read_bytes()
     name = Path(path).name
-    directory = FORMAT15_SOURCE.read_text().split("fn corpus_bucket_objects()", 1)[0]
-    match = re.search(rf'string\.from\("{name}"\), corpus_decode_b64\(b"([A-Za-z0-9+/=]+)"\)', directory)
+    directory = FORMAT18_SOURCE.read_text().split("fn corpus_bucket_objects()", 1)[0]
+    match = re.search(rf'string\.from\("{re.escape(name)}"\),\s+corpus_decode_b64\(\s*b"([A-Za-z0-9+/=]+)"\)',
+                      directory)
     if match is None or base64.b64decode(match[1], validate=True) != raw:
-        raise ValueError(f"embedded Format 15 corpus differs from {path}")
+        raise ValueError(f"embedded Format 18 corpus differs from {path}")
     return raw
 
 
@@ -54,7 +55,7 @@ def select(path, target, law):
     keys(bundle, "schema_version", "objects", "cases")
     objects = bundle["objects"]
     for digest, encoded in objects.items():
-        if target == "store-format15" and isinstance(encoded, dict):
+        if target == "store-format18" and isinstance(encoded, dict):
             raw = frozen_input(encoded)
         else:
             raw = bytes.fromhex(encoded)
@@ -203,9 +204,9 @@ NATIVE = {
         "classes": ("accepted", "discarded-malformed"),
         "selectors": ("fixed", "before-server-hello"), "limits": {"input_bytes": 64},
     },
-    "store-format15": {
-        "law": "reviewed_store_format15", "input_kind": "format15-wire", "oracle": "store-format15-wire-spec",
-        "source": "core/programs/store/store_format14_laws.hirsel", "constant": "REVIEWED_STORE_FORMAT15",
+    "store-format18": {
+        "law": "reviewed_store_format18", "input_kind": "format18-wire", "oracle": "store-format18-wire-spec",
+        "source": "core/programs/store/store_format14_laws.hirsel", "constant": "REVIEWED_STORE_FORMAT18",
         "classes": ("accepted", "truncated", "malformed"),
         "selectors": ("manifest", "pack-row", "direct-op", "page-index", "blob-index"),
         "limits": {"input_bytes": 1024},

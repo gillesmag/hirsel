@@ -118,7 +118,7 @@ fn detached_cursor_uses_the_served_step_budget(c: Clock) -> Result[(), Error] wa
         let rows = finish(mut schema, take declared)?
         let got = replay_witness(w, take schema, plan, fn(_stop) -> Bytes {
             b"failed"
-        }, rows, fn(_call, mut tx, handle) -> Result[Bytes, Bytes] {
+        }, rows, fn(mut tx, handle) -> Result[Bytes, Bytes] {
             detached_cursor_reply(mut tx, handle)
         })?
         match (missing, take got) {

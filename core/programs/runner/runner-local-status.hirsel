@@ -76,7 +76,6 @@ pub opaque type StatusImage: shareable + cross {
     release: Bytes,
     activation: u64,
     store_id: (u64, u64),
-    retain_from: u64,
     addr: Option[Addr],
     attention: Bytes,
     upkeep: UpkeepCounts,
@@ -88,16 +87,15 @@ fn status_image(s: Status) -> Result[Shared[StatusImage], StartError] {
     std.codec.encode(codec, s.store, mut attention) ?=> |_| Missing("status image")
     Ok(shared.new(StatusImage(phase: s.phase, digest: clone(s.digest), target: string.from(
         s.target), n_place: s.n_place, release: clone(s.release), activation: s.activation,
-        store_id: s.store_id, retain_from: s.retain_from, addr: s.addr, attention: take attention,
-        upkeep: s.upkeep)))
+        store_id: s.store_id, addr: s.addr, attention: take attention, upkeep: s.upkeep)))
 }
 
 pub fn status_of_image(s: Shared[StatusImage]) -> Status {
     let codec: std.codec.Codec[store.Attention] = std.codec.of()
     Status(phase: s.phase, digest: clone(s.digest), target: string.from(s.target),
         n_place: s.n_place, release: clone(s.release), activation: s.activation,
-        store_id: s.store_id, retain_from: s.retain_from, addr: s.addr, store: result.unwrap(
-        std.codec.decode(codec, s.attention)), upkeep: s.upkeep)
+        store_id: s.store_id, addr: s.addr, store: result.unwrap(std.codec.decode(codec,
+        s.attention)), upkeep: s.upkeep)
 }
 
 // Ends keep the full StartError that unload and watch return. The only open

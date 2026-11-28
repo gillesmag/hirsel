@@ -16,7 +16,7 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     let n_place = 1048576u64
     let options = triggers.law_options()
     let mut db = result.unwrap(store.open(tasks, dir, c, r, clone(options)))
-    let (take reg1, take h, _, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
+    let (take reg1, take h, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
         code.describe(fate_law_r1), None, code.describe(trigger_law_schema), n_place, tasks))
     let t: triggers.Tables = clone(h.triggers)
     let r1 = result.unwrap(trigger_stamp(reg1.t.exported, reg1.t.bindings, n_place))

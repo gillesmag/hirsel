@@ -6,8 +6,8 @@ fn stream_control(db: Db) -> Result[txn.StreamControl, Error] {
     failure_result_from_rep(txn.decode_stream_control(raw))
 }
 
-fn admit_stream(mut db: Db, name: StreamKey, key: Bytes, p: u64, digest: RequestDigest, at: u64,
-    protected: scoped[view] fn(StreamKey) -> bool) -> Result[Admission, Error] waits {
+fn admit_stream(mut db: Db, name: StreamKey, take key: Bytes, p: u64, digest: RequestDigest,
+    at: u64, protected: scoped[view] fn(StreamKey) -> bool) -> Result[Admission, Error] waits {
     if name.id.t > at && name.id.t - at > STREAM_FUTURE_SLACK_MS {
         return Ok(StreamFuture(at))
     }
@@ -40,10 +40,14 @@ fn admit_stream(mut db: Db, name: StreamKey, key: Bytes, p: u64, digest: Request
         None => None,
     }
     if let Some(state) = existing {
-        return admit_existing(mut db, name, key, p, digest, state, at, aged, control, protected)
+        return admit_existing(mut db, take key, p, digest, state)
     }
     if p != 0u64 {
         return Ok(HistoryUnavailable)
+    }
+    collect_released_streams(mut db)
+    if stream_admit_held(db, key) {
+        return Ok(StreamOverloaded)
     }
     let mut edits = stream_changes(db, name.caller, control)?
     if let Some(floor) = edits.caller.floor {
@@ -52,7 +56,8 @@ fn admit_stream(mut db: Db, name: StreamKey, key: Bytes, p: u64, digest: Request
         }
     }
     let oldest = reclaim_front(db, mut edits, aged, protected)?
-    if edits.caller.count >= db.call_streams.streams_per_caller_max {
+    let pending_caller = stream_pending_caller(db, edits.caller_prefix)
+    if edits.caller.count + pending_caller >= db.call_streams.streams_per_caller_max {
         let Some((take victim, id, busy)) = take oldest else {
             return Ok(StreamOverloaded)
         }
@@ -65,12 +70,10 @@ fn admit_stream(mut db: Db, name: StreamKey, key: Bytes, p: u64, digest: Request
         edits.caller.floor = Some(format.StreamIdRep(t: id.t, n: id.n))
         txn.remove_front(mut edits, take victim)
     }
-    if edits.control.count >= control.count && edits.control.count >= control.max {
+    if edits.control.count + db.call_streams.pending_new >= control.max {
         return Ok(StreamOverloaded)
     }
-    edits.caller.count += 1u64
-    edits.control.count += 1u64
-    admit_commit(mut db, key, 0u64, digest, false, at, Some(take edits))
+    reserve_stream(mut db, take key, 0u64, digest, Some(take edits))
 }
 
 fn stream_changes(db: Db, caller: Caller, control: txn.StreamControl) -> Result[txn.StreamChanges,
@@ -113,6 +116,7 @@ pub fn reclaim_streams(mut db: Db, caller: Caller) -> Result[u64, Error] waits {
     }
     journal_poll(mut db)?
     healthy(db)?
+    collect_released_streams(mut db)
     let at = keyed_time(db)
     let mut caller_prefix: Bytes = list.new()
     failure_result_from_rep(types.capacity(caller_key(caller, mut caller_prefix)))?
@@ -202,6 +206,7 @@ pub fn sweep_streams(mut db: Db, protected: scoped[view] fn(StreamKey) -> bool) 
     Error] waits {
     journal_poll(mut db)?
     healthy(db)?
+    collect_released_streams(mut db)
     let at = keyed_time(db)
     let age = txn.age_floor(at, db.call_streams.stream_retention_ms)
     let mut control = stream_control(db)?
@@ -318,36 +323,92 @@ pub fn sweep_streams(mut db: Db, protected: scoped[view] fn(StreamKey) -> bool) 
 }
 
 pub opaque type Completion {
-    admitted: Ticket,
+    store: StoreId,
+    open: u64,
     stream: Bytes,
     p: u64,
     request: RequestDigest,
+    reservation: u64,
+    lease: Option[Arc[()]],
+    insert: Option[Arc[txn.StreamInsert]],
     keyed: Option[KeyedRun]
 }
 
-pub fn ticket(c: Completion) -> Ticket {
-    c.admitted
-}
-
-pub type Admission = Admitted(Completion) | Duplicate(Stored) | Rejected(u64) | Abandoned(
-    Completion) | RequestMismatch | HistoryUnavailable | StreamFuture(u64) | StreamOverloaded
+pub type Admission = Admitted(Completion) | Duplicate(Stored) | Rejected(u64) | RequestMismatch
+    | HistoryUnavailable | StreamFuture(u64) | StreamOverloaded
 
 fn stream_admit_held(db: Db, key: Bytes) -> bool {
-    match map.get(db.call_streams.admits, key) {
-        Some(active) => active.held,
-        None => false
+    map.contains(db.call_streams.admits, key) || map.contains(db.call_streams.victims, key)
+}
+
+// The completion and the open each hold one lease. When the completion
+// drops, the open can reclaim its quota before the next admission or sweep.
+fn forget_released_stream(mut db: Db, key: Bytes) {
+    let dropped = map.update(mut db.call_streams.admits, key, scoped fn(
+        mut active: txn.OpenAdmit) -> Option[u64] {
+        let held_position = active.p
+        match arc.with_unique(mut active.lease, fn(mut unit: ()) {}) {
+            Some(()) => Some(held_position),
+            None => None,
+        }
+    })
+    if let Some(Some(held_position)) = dropped {
+        free_stream_reservation(mut db, key, held_position, None)
+    }
+}
+
+fn collect_released_streams(mut db: Db) {
+    if map.len(db.call_streams.admits) == 0u64 {
+        return
+    }
+    let mut keys: List[Bytes] = list.with_capacity(map.len(db.call_streams.admits))
+    for (key, _) in db.call_streams.admits {
+        list.push(mut keys, clone(key))
+    }
+    for key in keys {
+        forget_released_stream(mut db, key)
+    }
+}
+
+fn stream_pending_caller(db: Db, key: Bytes) -> u64 {
+    match map.get(db.call_streams.pending_callers, key) {
+        Some(pending_count) => pending_count,
+        None => 0u64,
+    }
+}
+
+fn free_stream_reservation(mut db: Db, key: Bytes, p: u64, id: Option[u64]) {
+    let matches = match map.get(db.call_streams.admits, key) {
+        Some(active) => active.p == p && (id == None || id == Some(active.reservation)),
+        None => false,
+    }
+    if !matches {
+        return
+    }
+    let active = option.unwrap(map.remove(mut db.call_streams.admits, key))
+    let Some(insert) = view active.insert else {
+        return
+    }
+    for victim in insert.deletes {
+        let _ = map.remove(mut db.call_streams.victims, victim)
+    }
+    if list.len(insert.deletes) == 0u64 {
+        db.call_streams.pending_new -= 1u64
+        let pending_count = stream_pending_caller(db, insert.caller_prefix)
+        if pending_count == 1u64 {
+            let _ = map.remove(mut db.call_streams.pending_callers, insert.caller_prefix)
+        } else {
+            let _ = map.update(mut db.call_streams.pending_callers, insert.caller_prefix, scoped fn(
+                mut pending: u64) {
+                pending -= 1u64
+            })
+        }
     }
 }
 
 pub fn release_stream_admit(mut db: Db, name: StreamKey, p: u64) -> Result[(), Error] {
     let key = failure_result_from_rep(types.capacity(stream_key_bytes(name)))?
-    if let Some(take prior) = map.remove(mut db.call_streams.admits, key) {
-        let mut active = take prior
-        if active.p == p {
-            active.held = false
-        }
-        map.insert(mut db.call_streams.admits, take key, take active)
-    }
+    free_stream_reservation(mut db, key, p, None)
     Ok(())
 }
 
@@ -364,109 +425,94 @@ pub fn admit_while(mut db: Db, stream: StreamKey, p: u64, d: RequestDigest,
     healthy(db)?
     let at = keyed_time(db)
     let key = failure_result_from_rep(types.capacity(stream_key_bytes(stream)))?
-    admit_stream(mut db, stream, key, p, d, at, protected)
+    admit_stream(mut db, stream, take key, p, d, at, protected)
 }
 
-fn admit_existing(mut db: Db, name: StreamKey, stream: Bytes, p: u64, d: RequestDigest,
-    state: txn.StreamState, at: u64, age: Option[u64], control: txn.StreamControl,
-    protected: scoped[view] fn(StreamKey) -> bool) -> Result[Admission, Error] waits {
+fn admit_existing(mut db: Db, take stream: Bytes, p: u64, d: RequestDigest,
+    state: txn.StreamState) -> Result[Admission, Error] {
     let latest = state.p
     if p < latest {
-        // AH2: one state per stream keeps no digest below latest.
         return Ok(HistoryUnavailable)
     }
-    if p > latest {
-        // S7: latest + 1 only after latest has its reply.
-        return if p == latest + 1 && state.state == 2 {
-            admit_next(mut db, name.caller, stream, p, d, false, at, age, control, protected)
-        } else {
-            Ok(Rejected(latest))
+    if p == latest {
+        if RequestDigest(b: state.digest) != d {
+            return Ok(RequestMismatch)
         }
-    }
-    // AH1: at latest the digest is compared before any other answer.
-    if RequestDigest(b: state.digest) != d {
-        return Ok(RequestMismatch)
-    }
-    if state.state == 2 {
-        let r = match pages.get_page_row(pages.holder_heads(db.holders)[0].roots.streams, stream) {
-            Some(raw) => stored_reply(raw)?,
-            None => return Error(failure_from_rep(pages.malformed(0)))
+        let Some(raw) = pages.get_page_row(pages.holder_heads(db.holders)[0].roots.streams,
+            stream) else {
+            return Error(failure_from_rep(pages.malformed(0)))
         }
-        return Ok(Duplicate(take r))
+        return Ok(Duplicate(stored_reply(raw)?))
     }
-    let mine = match map.get(db.call_streams.admits, stream) {
-        Some(a) => if a.p == p {
-            a.ticket
-        } else {
-            None
-        },
-        None => None
+    if p - latest != 1u64 {
+        return Ok(Rejected(latest))
     }
-    if let Some(t) = mine {
-        let active = txn.OpenAdmit(p: p, ticket: Some(t), held: true)
-        map.insert(mut db.call_streams.admits, failure_result_from_rep(types.copied(stream))?,
-            active)
-        return Ok(Abandoned(Completion(admitted: t, stream: failure_result_from_rep(types.copied(
-            stream))?, p: p, request: d, keyed: None)))
+    forget_released_stream(mut db, stream)
+    if map.contains(db.call_streams.victims, stream) {
+        collect_released_streams(mut db)
     }
-    // An earlier open's admit: re-commit, keeping the digest bound at p.
-    admit_next(mut db, name.caller, stream, p, d, true, at, age, control, protected)
+    if stream_admit_held(db, stream) {
+        return Ok(StreamOverloaded)
+    }
+    reserve_stream(mut db, take stream, p, d, None)
 }
 
-fn admit_next(mut db: Db, caller: Caller, key: Bytes, p: u64, digest: RequestDigest,
-    abandoned: bool, at: u64, age: Option[u64], control: txn.StreamControl,
-    protected: scoped[view] fn(StreamKey) -> bool) -> Result[Admission, Error] waits {
-    let mut edits = stream_changes(db, caller, control)?
-    let _ = reclaim_front(db, mut edits, age, protected)?
-    let stream_edits: Option[txn.StreamChanges] = if list.len(edits.deletes) == 0u64 {
-        None
-    } else {
-        Some(take edits)
-    }
-    admit_commit(mut db, key, p, digest, abandoned, at, take stream_edits)
-}
-
-fn admit_commit(mut db: Db, stream: Bytes, p: u64, d: RequestDigest, abandoned: bool, at: u64,
-    take edits: Option[txn.StreamChanges]) -> Result[Admission, Error] waits {
+fn reserve_stream(mut db: Db, take stream: Bytes, p: u64, request: RequestDigest,
+    take edits: Option[txn.StreamChanges]) -> Result[Admission, Error] {
     let held_stream = failure_result_from_rep(types.copied(stream))?
-    let key = failure_result_from_rep(types.copied(stream))?
-    // §1.8: a later admit of p in this open commits nothing, so the entry that
-    // remembers this one is reserved before the commit. Without room the admit
-    // is Full and commits nothing; the map is kept as it was.
-    if !map.contains(db.call_streams.admits, key) {
-        failure_result_from_rep(types.capacity(map.try_reserve(mut db.call_streams.admits, 1)))?
+    let Some(reservation) = int.checked_add(db.call_streams.next_reservation, 1u64) else {
+        return Error(Limit(Transaction))
     }
-    journal_poll(mut db)?
-    healthy(db)?
-    let i = branch_index(db, main_branch(db))?
-    let keep: Option[fn(Error) -> bool] = None
-    let outcome = store_body_at(mut db, i, at, None, keep, scoped fn(mut tx: Tx) -> Result[(),
-        Error] {
-        if let Some(stream_delta) = edits {
-            failure_result_from_rep(txn.write_stream_changes(mut tx.inner, stream_delta))?
+    failure_result_from_rep(types.capacity(map.try_reserve(mut db.call_streams.admits, 1u64)))?
+    let lease: Arc[()] = arc.new(())
+    let insert = match take edits {
+        Some(take plan) => Some(reserve_stream_insert(mut db, take plan)?),
+        None => None,
+    }
+    db.call_streams.next_reservation = reservation
+    let store = db.store
+    let opened = open_number(db)
+    let held = match insert {
+        Some(plan) => Some(arc.share(plan)),
+        None => None,
+    }
+    map.insert(mut db.call_streams.admits, take stream, txn.OpenAdmit(reservation, p,
+        lease: arc.share(lease), insert: take held))
+    Ok(Admitted(Completion(store, open: opened, stream: take held_stream, p, request, reservation,
+        lease: Some(take lease), insert: take insert, keyed: None)))
+}
+
+fn reserve_stream_insert(mut db: Db, take edits: txn.StreamChanges) -> Result[Arc[txn.StreamInsert],
+    Error] {
+    failure_result_from_rep(types.capacity(map.try_reserve(mut db.call_streams.victims, list.len(
+        edits.deletes))))?
+    let mut victims: List[Bytes] = list.with_capacity(list.len(edits.deletes))
+    for victim in edits.deletes {
+        list.push(mut victims, failure_result_from_rep(types.copied(victim))?)
+    }
+    let quota = if list.len(edits.deletes) == 0u64 {
+        let caller = failure_result_from_rep(types.copied(edits.caller_prefix))?
+        let pending_count = stream_pending_caller(db, caller)
+        if pending_count == 0u64 {
+            failure_result_from_rep(types.capacity(map.try_reserve(
+                mut db.call_streams.pending_callers, 1u64)))?
         }
-        let value = failure_result_from_rep(txn.stream_bytes(p, d.b, false, list.new()))?
-        failure_result_from_rep(txn.stream_write(mut tx.inner, failure_result_from_rep(types.copied(
-            stream))?, take value, 0))
-    })?
-    let admitted = match take outcome {
-        Committed(done) => done.ticket,
-        // Ruling 3: an admit over resident_limit is Full.
-        Refused(c) => return Error(Full(c)),
-        Aborted(Undone(value: take e, ticket: _)) => return Error(take e),
-        // The body is the store's own, runs unbounded and does not fault.
-        Failed(_) => return Error(Missing("admit")),
-        Stopped(_) => return Error(Missing("admit"))
-    }
-    map.insert(mut db.call_streams.admits, take key, txn.OpenAdmit(p: p, ticket: Some(admitted),
-        held: true))
-    let completion = Completion(admitted: admitted, stream: take held_stream, p: p, request: d,
-        keyed: None)
-    Ok(if abandoned {
-        Abandoned(take completion)
+        Some((take caller, pending_count + 1u64))
     } else {
-        Admitted(take completion)
-    })
+        None
+    }
+    let txn.StreamChanges(caller_prefix: take caller_prefix, control, caller,
+        deletes: take deletes) = take edits
+    let insert = arc.new(txn.StreamInsert(caller_prefix: take caller_prefix, deletes: take deletes,
+        expiry_floor: control.expiry_floor, caller_floor: caller.floor))
+    if let Some((take prefix, pending_count)) = take quota {
+        map.insert(mut db.call_streams.pending_callers, take prefix, pending_count)
+        db.call_streams.pending_new += 1u64
+    }
+    for take victim in take victims {
+        map.insert(mut db.call_streams.victims, take victim, ())
+    }
+    Ok(take insert)
 }
 
 fn stored_reply(raw: Bytes) -> Result[Stored, Error] {

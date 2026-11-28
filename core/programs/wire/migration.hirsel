@@ -25,7 +25,7 @@ fn candidate_schema(mut d: store.Declare) -> Result[Handles, store.Error] {
 }
 
 pub fn replay() -> runner.ReplayEntry[(), Handles] {
-    runner.replay_entry(code.describe(place), code.describe(candidate_schema), None, 1048576u64)
+    runner.replay_entry(code.describe(place), code.describe(candidate_schema), 1048576u64)
 }
 
 fn seed(d: Dir, c: Clock, random: Random, tasks: Tasks) -> Result[(), store.Error] waits {

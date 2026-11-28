@@ -36,19 +36,19 @@ fn witness_outside(causes: Causes) -> bool {
 // The recorded call on its base with only the witness in reach: no reader
 // grant is taken and no frame is fetched, so a miss ends the run as Outside.
 fn witness_replay_run(registry: indexes.IndexRegistry, w: Witness, plan: Plan, failed: scoped fn(
-    Stop) -> Result[Bytes, Error], body: scoped[view] fn(Recorded, mut Tx) -> Result[Bytes,
-    Bytes]) -> Result[SliceVerdict, Error] {
+    Stop) -> Result[Bytes, Error], body: scoped[view] fn(mut Tx) -> Result[Bytes, Bytes]) -> Result[
+    SliceVerdict, Error] {
     let source = view w.source
     let call = view source.call
-    let ci = CallInfo(id: CallId(store: source.store, branch: call.branch.id, version: call.base +
-        1), at: call.at, seed: call.seed)
+    let ci = CallInfo(id: CallId(store: source.store, branch: call.branch, version: call.base + 1),
+        at: call.at, seed: call.seed)
     let mut sample_bytes = 0u64
     loop {
         let attempt = pager.call_attempt(w.retry_capable, w.partition, 0)
         let mut trace: Option[RerunTrace] = Some(RerunTrace(unresolved_upload: false, sample_bytes,
             values: list.new(), reads: list.new(), outside: false))
         let reran = rerun_attempt(w.start, w.bases, w.tiered_bytes, registry, source.base, ci, plan,
-            call, attempt, w.touches.frames, mut trace, body)
+            attempt, w.touches.frames, mut trace, body)
         let RerunTrace(sample_bytes: needed, unresolved_upload: missing, outside: outside,
             values: take values, reads: take reads, ..) = option.unwrap(take trace)
         if missing {
@@ -77,8 +77,9 @@ fn witness_replay_run(registry: indexes.IndexRegistry, w: Witness, plan: Plan, f
     }
 }
 
-pub fn witness_record(w: Witness) -> Recorded {
-    clone(w.source.call)
+pub fn witness_arguments(w: Witness) -> (Bytes, Caller, Bytes) {
+    let call = view w.source.call
+    (clone(call.entry), clone(call.caller), clone(call.args))
 }
 
 // Bind the recorded schema after the source Store has closed.
@@ -89,21 +90,19 @@ pub fn declare_witness(w: Witness) -> Result[Declare, Error] {
 
 // Replay using the supplied code and historical declaration, without a Db or reader grant.
 pub fn replay_witness[E: inert](w: Witness, take selected: Declare, plan: Plan, failed: fn(Stop) ->
-    Bytes, env: E, body: fn(Recorded, mut Tx, E) -> Result[Bytes, Bytes]) -> Result[SliceVerdict,
-    Error] {
+    Bytes, env: E, body: fn(mut Tx, E) -> Result[Bytes, Bytes]) -> Result[SliceVerdict, Error] {
     let registry = replay_bindings(w.source, take selected)?
     witness_replay_run(registry, w, plan, scoped fn(stop: Stop) -> Result[Bytes, Error] {
         Ok(failed(stop))
-    }, scoped fn(call: Recorded, mut tx: Tx) -> Result[Bytes, Bytes] {
-        body(call, mut tx, env)
+    }, scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+        body(mut tx, env)
     })
 }
 
 pub fn replay_witness_body(w: Witness, take selected: Declare, plan: Plan, failed: fn(Stop) ->
     Result[Bytes, Error], body: ReplayBody) -> Result[SliceVerdict, Error] {
     let registry = replay_bindings(w.source, take selected)?
-    witness_replay_run(registry, w, plan, failed, scoped fn(call: Recorded, mut tx: Tx) -> Result[
-        Bytes, Bytes] {
-        (body.run)(call, mut tx)
+    witness_replay_run(registry, w, plan, failed, scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+        (body.run)(mut tx)
     })
 }
