@@ -1,6 +1,7 @@
 docs/spec/budgets.md
 docs/spec/capabilities.md
 docs/spec/compute.md
+docs/spec/core-crypto.md
 docs/spec/core.md
 docs/spec/diagnostics.md
 docs/spec/dtls.md
@@ -21,9 +22,11 @@ docs/spec/profiling.md
 docs/spec/programs.md
 docs/spec/provider-operations.md
 docs/spec/quic.md
+docs/spec/regex.md
 docs/spec/registry.md
 docs/spec/reserved.md
 docs/spec/rtp.md
+docs/spec/sdk.md
 docs/spec/semantics.md
 docs/spec/sframe.md
 docs/spec/sfu_cascade.md
