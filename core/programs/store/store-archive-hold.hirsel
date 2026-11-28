@@ -126,8 +126,7 @@ fn disk_start_with_mode(d: Dir, c: Clock, r: Random, options: Options, mode: Arc
         Ok((id, take page_record)) => {
             failure_result_from_rep(manifest.check_expected_store(optional_store_key_to_rep(
                 options.expect), store_key_to_rep(id)))?
-            failure_result_from_rep(types.check_limits(optional_limits_to_rep(options.limits),
-                page_record.limits))?
+            check_recorded_open_limits(options, page_record.limits)?
             if let ServingBound(..) = mode {
                 failure_result_from_rep(manifest.independent_source(page_record.origin))?
             }
@@ -173,9 +172,10 @@ fn disk_start_with_mode(d: Dir, c: Clock, r: Random, options: Options, mode: Arc
             if let Some(_) = restore_pending_origin(d)? {
                 return Error(ExportDirectory)
             }
+            let limits = types.named_limits(optional_limits_to_rep(options.limits))
+            check_open_journal_floor(options, limits.frame)?
             let id = failure_result_from_rep(types.capacity(types.disk_identity(r)))?
-            let page_record = manifest.page_manifest_empty(types.named_limits(
-                optional_limits_to_rep(options.limits)))
+            let page_record = manifest.page_manifest_empty(limits)
             let mut creation = failure_result_from_rep(journal.disk_creation_block())?
             let (take segment, take end_file, take header) = failure_result_from_rep(
                 journal.disk_new_segment(d, c, id, 1, 0, mut creation))?
@@ -188,8 +188,7 @@ fn disk_start_with_mode(d: Dir, c: Clock, r: Random, options: Options, mode: Arc
                 generation: 1, cut_first: 1, archive_prev_first: 1, binding_id: 0,
                 held_receipts: list.new(), recorded_after: 0, seq: 1, segment: take segment,
                 end_file: take end_file, header: take header, creation: take creation,
-                pages: take page_disk, limits: types.named_limits(optional_limits_to_rep(
-                options.limits))))
+                pages: take page_disk, limits))
         },
         Error(take problem) => return Error(take problem),
     }
@@ -281,7 +280,7 @@ fn open_directory_with_mode(tasks: Tasks, d: Dir, c: Clock, r: Random, options: 
         return Error(Unsupported(1))
     }
     failure_result_from_rep(object_writer.open_checks(options.group_commits, options.group_bytes,
-        optional_limits_to_rep(options.limits), options.checkpoint_bytes, options.journal_limit))?
+        optional_limits_to_rep(options.limits)))?
     let session = disk_session_with_mode(d, c, r, options, mode)?
     let preview: Option[pager.PreviewRead] = match mode {
         ServingPreview(source) => Some(pager.share_preview(source)),

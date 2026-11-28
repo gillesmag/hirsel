@@ -261,8 +261,7 @@ fn open_object_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
     Refusal] waits {
     if let Error(take problem) = failure_result_from_rep(object_writer.object_open_checks(
         options.group_commits, options.group_bytes, optional_limits_to_rep(options.limits),
-        options.checkpoint_bytes, options.journal_limit, options.head_poll_ms,
-        options.checkpoint_entries, options.retain)) {
+        options.head_poll_ms, options.checkpoint_entries, options.retain)) {
         return Error(Refusal(error: take problem, authority: wrap_object_authority(take config,
             authority_kind)))
     }

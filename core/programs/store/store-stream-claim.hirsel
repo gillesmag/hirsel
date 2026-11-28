@@ -506,8 +506,7 @@ fn stream_claim_prepare[T](mut read_source: history.ObjectPackRead, mut link: ho
             return Ok(ClaimTryAgain)
         }
         let replay = take loaded_settled
-        failure_result_from_rep(types.check_limits(optional_limits_to_rep(options.limits),
-            replay.limits))?
+        check_recorded_open_limits(options, replay.limits)?
         if let None = side.granted {
             let grant = failure_result_from_rep(host_stream.slot_attach(mut link, store, epoch + 1,
                 place_prefix, replay.limits))?
@@ -565,8 +564,7 @@ fn stream_claim_prepare[T](mut read_source: history.ObjectPackRead, mut link: ho
         return Ok(ClaimTryAgain)
     }
     let mut replay = take loaded_settled
-    failure_result_from_rep(types.check_limits(optional_limits_to_rep(options.limits),
-        replay.limits))?
+    check_recorded_open_limits(options, replay.limits)?
     let mut cursor = host_stream.TailScan(next: tail.from_seq, last_x: None)
     let ceiling = options.resident_limit
     let mut no_hold = false

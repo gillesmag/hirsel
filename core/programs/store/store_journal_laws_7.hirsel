@@ -46,7 +46,14 @@ pub fn journal_law_small_limits(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bo
     }
     result.unwrap(close(take db))
     options.limits = None
-    let mut reopened = result.unwrap(open(tasks, dir, c, r, options))
+    // AP4a and AP15: the floor is 1,048,576 + 327,760 = 1,376,336.
+    options.checkpoint_bytes = 1048576
+    options.journal_limit = 1376336
+    let mut reopened = match open(tasks, dir, c, r, options) {
+        Ok(take opened) => take opened,
+        Error(Full(Journal(_))) => fail("AP4a: reopen must accept the recorded journal floor"),
+        Error(take e) => result.unwrap(Error(take e)),
+    }
     if !types.same_limits(limits_to_rep(store_limits(reopened)), limits_to_rep(small)) ||
         page_row_count(pages.holder_heads(reopened.holders)[0].roots.collections) != 2 {
         return false
@@ -56,6 +63,12 @@ pub fn journal_law_small_limits(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bo
         return false
     }
     result.unwrap(close(take reopened))
+    options.journal_limit = 1376335
+    match open(tasks, dir, c, r, options) {
+        Error(Full(Journal(room))) if room.requested == 1376336 && room.available == 1376335 => (),
+        _ => fail("AP4a: reopen one byte short must report the recorded floor"),
+    }
+    options.journal_limit = 1376336
     options.limits = Some(default_limits())
     match open(tasks, dir, c, r, options) {
         Error(LimitsDiffer(found)) => types.same_limits(limits_to_rep(found), limits_to_rep(small)),

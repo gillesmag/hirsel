@@ -5,8 +5,9 @@ pub fn import_authority(take authority: Authority, take source: Preparation, r: 
         return Error(Unsupported(0))
     }
     failure_result_from_rep(object_writer.object_open_checks(options.group_commits,
-        options.group_bytes, optional_limits_to_rep(options.limits), options.checkpoint_bytes,
-        options.journal_limit, options.head_poll_ms, options.checkpoint_entries, options.retain))?
+        options.group_bytes, optional_limits_to_rep(options.limits), options.head_poll_ms,
+        options.checkpoint_entries, options.retain))?
+    check_open_journal_floor(options, store_limits(source.db).frame)?
     if !options.create || (options.activation != None && options.activation != Some(0u64)) {
         return Error(NotFound)
     }

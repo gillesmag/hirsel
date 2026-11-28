@@ -101,7 +101,7 @@ pub fn open_read_only(d: Dir, c: Clock, options: Options) -> Result[ReadOnly, Er
         return Error(Unsupported(1))
     }
     failure_result_from_rep(object_writer.open_checks(options.group_commits, options.group_bytes,
-        optional_limits_to_rep(options.limits), options.checkpoint_bytes, options.journal_limit))?
+        optional_limits_to_rep(options.limits)))?
     let mut restarted = false
     loop {
         let (take raw, store, take page_record) = failure_result_from_rep(
@@ -109,8 +109,7 @@ pub fn open_read_only(d: Dir, c: Clock, options: Options) -> Result[ReadOnly, Er
         let id = store_key_from_rep(store)
         failure_result_from_rep(manifest.check_expected_store(optional_store_key_to_rep(
             options.expect), store_key_to_rep(id)))?
-        failure_result_from_rep(types.check_limits(optional_limits_to_rep(options.limits),
-            page_record.limits))?
+        check_recorded_open_limits(options, page_record.limits)?
         let candidate = failure_result_from_rep(journal.capture_walk(d, store_key_to_rep(id),
             page_record.first_live, restarted))?
         let Some(take selected) = take candidate else {

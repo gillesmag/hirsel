@@ -319,9 +319,22 @@ fn open_directory(tasks: Tasks, d: Dir, c: Clock, r: Random, options: Options,
         return Error(Unsupported(1))
     }
     failure_result_from_rep(object_writer.open_checks(options.group_commits, options.group_bytes,
-        optional_limits_to_rep(options.limits), options.checkpoint_bytes, options.journal_limit))?
+        optional_limits_to_rep(options.limits)))?
     let session = disk_session(d, c, r, options)?
     open_started(tasks, d, c, r, options, cadence_spec, take session, None)
+}
+
+fn check_open_journal_floor(options: Options, frame: u64) -> Result[(), Error] {
+    if let Some(problem) = types.journal_floor(options.checkpoint_bytes, options.journal_limit,
+        frame) {
+        return Error(Full(Journal(problem)))
+    }
+    Ok(())
+}
+
+fn check_recorded_open_limits(options: Options, found: types.LimitsRep) -> Result[(), Error] {
+    failure_result_from_rep(types.check_limits(optional_limits_to_rep(options.limits), found))?
+    check_open_journal_floor(options, found.frame)
 }
 
 fn journal_poison(db: Db) -> Option[IoError] {

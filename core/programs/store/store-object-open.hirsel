@@ -131,12 +131,13 @@ fn history_open_genesis[T](mut client: std.object.Client, r: Random, holder: Sto
             return Error(NotFound)
         }
     }
+    let limits = types.named_limits(optional_limits_to_rep(options.limits))
+    check_open_journal_floor(options, limits.frame)?
     failure_result_from_rep(object_writer.history_check_empty(mut client, deadline))?
     let first = disk_allocation(scoped fn() -> Result[pages.State, Error] {
         failure_result_from_rep(types.capacity(pages.main_state(pages.empty_roots(), 0, 0)))
     })?
-    let initial = failure_result_from_rep(pager.journal_replay(take first, 0, limits_to_rep(
-        limits_from_rep(types.named_limits(optional_limits_to_rep(options.limits))))))?
+    let initial = failure_result_from_rep(pager.journal_replay(take first, 0, limits))?
     failure_result_from_rep(catalog.over_ceiling(failure_result_from_rep(journal.journal_account(
         initial))?, options.resident_limit))?
     let id = failure_result_from_rep(types.capacity(types.disk_identity(r)))?
@@ -219,8 +220,7 @@ fn history_open_existing[T](mut read_source: history.ObjectPackRead, c: Clock, r
             },
             Error(take problem) => return Error(take problem),
         }
-        failure_result_from_rep(types.check_limits(optional_limits_to_rep(options.limits),
-            replay.limits))?
+        check_recorded_open_limits(options, replay.limits)?
         let next_epoch = failure_result_from_rep(history.history_next_id(selected.head.pair.epoch))?
         let admitted_state = prepare_writer(store_key_from_rep(selected.head.store), next_epoch,
             history.has_deferred_pages(read_source.admitted_base), read_source.client, replay)?
