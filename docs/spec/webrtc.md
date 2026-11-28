@@ -1135,7 +1135,7 @@ pub fn observer_apply(mut o: Observer, room: peer.RoomId, seq: u64, c: Change) -
 pub fn observer_downs(o: Observer, room: peer.RoomId) -> List[DownInfo]
 pub fn observer_publication(o: Observer, room: peer.RoomId, p: PublicationId) -> Option[PublicationInfo]
 pub fn observer_fenced(o: Observer, room: peer.RoomId, who: peer.Gen) -> bool
-pub fn observer_routing_allowed(o: Observer, room: peer.RoomId, now: BootMs) -> bool
+pub fn observer_routing_allowed(o: Observer, room: peer.RoomId, now: BootNs) -> bool
 ```
 
 In the serving pool, the optional bridge door follows the session-eligible doors.
