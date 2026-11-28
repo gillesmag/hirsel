@@ -684,21 +684,27 @@ and replay recomputes them. The helper's step bound is not checked: it is half t
 remaining steps ([MEM-30](spec/budgets.md#mem-30-step-bounds)), which another build may count
 differently ([Another build](#replay)), and the helper's stream holds the bound it received.
 
-**Step accounts.** A same-unit spawn shares its spawner's step bound
-([MEM-30](spec/budgets.md#mem-30-step-bounds)), so the order of the sharing tasks' turns
-decides which of them spends the bound's last step. Each dispatch that starts or resumes a
-task that shares a step bound with another live task of the unit, chosen from the ready
-queue, writes a `TURN` naming that task, at the dispatch and before the task runs. A replay
-starts such a task only at a due `TURN` that names it: a `TURN` that names a task the unit
-does not have ready, or one that shares no bound, is `Diverged(Schedule)`, and so is a
-dispatch that would start a sharing task with no `TURN` due. A task that resumes in place,
-with no other task chosen between, writes none. A run with no shared bound writes no `TURN`.
-A due `TURN` never pauses the running task under the FIFO chooser: the recording chose the
-next task only where the running one left the processor by itself (a park, a slice end, its
-end), and a replay reaches that same point and takes the `TURN` at the dispatch that follows.
-A provider operation that parks with no event of its own, such as a call to a served port,
-so parks first even when the `TURN` is due at its entry; a task that commits an event before
-it leaves has passed the `TURN`'s position, which is `Diverged(Schedule)`.
+**Dispatch order.** Each dispatch of a ready task that shares a step bound with
+another live task in the unit writes a `TURN` before the task runs. Dispatch order decides
+which task spends the last step ([MEM-30](spec/budgets.md#mem-30-step-bounds)).
+Resuming the same turn in place requires no new dispatch.
+
+Every recorded FIFO dispatch that returns to the scheduler without committing an event or
+writing a frame gets exactly one `TURN` naming the dispatched task, whatever local wait it
+enters. The recorder writes it before taking the next input. A shared-step dispatch
+already wrote its frame at entry. Only an active recorder reads or compares the event
+counter and frame position on the dispatch path to detect a silent turn.
+
+Replay follows the recorded arrival order at each event coordinate. At a due `TURN`,
+input consumption stops. Under FIFO, the running task gives up the processor at its
+ordinary boundary, even when the marker is due at entry to an operation that parks.
+A shared-step dispatch requires a due marker naming a ready task that shares the bound.
+For an unshared FIFO
+turn, replay promotes the whole deferred queue if the ready queue is empty, then checks
+that the head is the named task. Replay consumes the marker at dispatch. The unshared
+task must return to the scheduler without another event or frame. If it waits locally,
+it must reach the park before replay takes the next input at that coordinate. Any
+mismatch in this dispatch or arrival order is `Diverged(Schedule)`.
 
 A helper's grant is the step bound its entry holds. Its `END` and its owner's helper-end
 `TAKE` both carry its **residual**, the steps of the grant it left unused (0 when it received
@@ -849,8 +855,9 @@ or a byte string with bytes left after its last field is `Corrupt`.
 The head is 20 bytes. The check covers the stream number, so a
 block moved between streams fails its check. Each stream's block 0 is its **header block**,
 with flags 0; its later blocks hold frames. The
-root's header block payload holds the current format tag (`0x0012`) and the tape id every check
-uses.
+root's header block payload starts with the format word 19 (`u16`, `0x0013`) and holds the
+tape id every check uses. Replay checks the word at open and refuses any other value with
+`UnsupportedFormat`.
 
 **Helper stream header.** A helper stream's header block payload is:
 
@@ -956,13 +963,6 @@ from a delivery position and the two members of a sealer pair. An agreement's sh
 operand uses origin kind 2 and the receiving ordinal `u64`. This applies even if the
 object was constructed virtually. A refused send keeps its sending unit's name. A key object made outside a recorded unit has no origin to write and cuts the recording that encounters it.
 
-The format tag is `0x0012` because a helper's `END` and its owner's helper-end `TAKE` carry
-the helper's residual steps, and a `TURN` frame records each turn of a task that shares a step
-bound (format `0x0011` gave a `Client` snapshot its connection's item layout, which an arriving
-client's replay rebuilds; format `0x0010` gave a `Fail` cause its message's
-capacity, which the join charges; format `0x000f` gave the media origin a charge ordinal and the SFrame
-schedule snapshot its sending block).
-
 A capability (tag 5) that arrives gets its new ordinal in the receiving unit, and its later
 operations there belong to that unit, on that ordinal. If the same word arrives again, the
 latest ordinal is the one used. An `Env` is read through the run's own grant wherever it is
@@ -1036,9 +1036,13 @@ task bit is 0, because a take names no task. Then:
   outstanding. The settlement completes it, as a `DONE` would, and its task may issue
   again. Any other position is `Corrupt`.
 
-**`TURN` frames.** `TURN` is frame kind 15. Its head is `0x1F` (kind 15 with the task bit),
-then the gap `varint`, as a `WAKE`'s, and the task `varint`: the stable unit-local identity
-of the task the dispatch starts. A `TURN` adds no scheduler event.
+**`TURN` frames.** A shared-step or silent FIFO `TURN` has kind 15 and adds no
+scheduler event. The head byte is followed by the gap since the previous frame in
+committed events, as an unsigned varint. If this is the block's first task ID or the
+ID differs from the last one in the block, the writer sets bit `0x10` (head `0x1F`)
+and writes the stable unit-local task ID as an unsigned varint after the gap. For a
+repeated ID the head is `0x0F` and the gap is the last field. An arrival recorded
+immediately after a silent turn at the same coordinate has gap zero.
 
 **Unit operations.** `UNIT_SPAWN`, `CONN_SEND`, `CONN_TRY_SEND` and `UNIT_CANCEL` are
 operation codes 164, 165, 166 and 167 of `ISSUE`, `DONE` and `OP`, in
@@ -1140,7 +1144,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00 00 00 00                stream 0
 00 00 00 00 00 00 00 00    seq 0
 4b 00 00 00                len 75
-12 00                      format version
+13 00                      format version
 01                         kind Run
 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f   tape id
 00                         identity: empty bytes
@@ -1151,7 +1155,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00                         chooser FIFO
 00                         arg: empty bytes
 00                         grants: empty bytes
-dc d0 35 8d 4b 5f eb 19    check
+ac 81 19 4c 71 a9 fb 09    check
 ```
 
 Block 1 (stream 0, seq 1, flags `END`, 25-byte payload), 53 bytes:
@@ -1183,10 +1187,10 @@ Block 1 (stream 0, seq 1, flags `END`, 25-byte payload), 53 bytes:
 
 | system | what it does for many actors | taken? |
 |---|---|---|
-| rr (`b3e8e72`) | One trace per recording with substreams (`events`, `raw data`, `mmaps`, `tasks`), and every event frame tagged with its thread id and a single global time. That one order exists because rr runs one thread at a time while recording, and replay follows its recorded decisions | **ADAPTED.** One file holding several streams is taken, as are tagged frames. The single global order is **NOT TAKEN**: it serializes every thread through one core while recording, which would undo the point of units, and Hirsel has no cross-unit event order to record. Weakness avoided: recording cost grows with parallelism. Win taken: one artifact per recording. |
-| TigerBeetle VOPR (`a2a3c70`) | Records nothing. The whole cluster, replicas and network alike, is a deterministic function of one seed, and the network is a simulator drawing loss, replay and partitions from that seed's PRNG | **NOT TAKEN** for recordings: a live Hirsel run's inputs come from the host, so they cannot be regenerated from a seed. It stays the model for `hirsel test --sim`, which already plays that part. Win noted: replaying a single actor needs only its own inputs, which is what per-unit streams give. |
+| [rr](https://github.com/rr-debugger/rr/blob/master/src/TraceStream.h) | One trace per recording with substreams (`events`, `raw data`, `mmaps`, `tasks`), and every event frame tagged with its thread id and a single global time. That one order exists because rr runs one thread at a time while recording, and replay follows its recorded decisions | **ADAPTED.** One file holding several streams is taken, as are tagged frames. The single global order is **NOT TAKEN**: it serializes every thread through one core while recording, which would undo the point of units, and Hirsel has no cross-unit event order to record. Weakness avoided: recording cost grows with parallelism. Win taken: one artifact per recording. |
+| [TigerBeetle VOPR](https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/internals/vopr.md) | Records nothing. The whole cluster, replicas and network alike, is a deterministic function of one seed, and the network is a simulator drawing loss, replay and partitions from that seed's PRNG | **NOT TAKEN** for recordings: a live Hirsel run's inputs come from the host, so they cannot be regenerated from a seed. It stays the model for `hirsel test --sim`, which already plays that part. Win noted: replaying a single actor needs only its own inputs, which is what per-unit streams give. |
 | Antithesis-style deterministic hypervisor (public documentation only, no source) | Runs the whole system on one deterministic machine and replays it from its seed and injected inputs, so every actor shares one order | **NOT TAKEN**, for the same reason as rr's global order: it needs a whole-machine single order, which units do not have and must not acquire. |
-| Goose (`d5ae5bb`) | Threads share no mutable memory and meet only through typed queues of flat values; it has no record or replay | **ADOPTED** as confirmation of the input model: when actors meet only through queues, each actor's queue takes are its whole outside input, and that is the `TAKE` frame. |
+| [Goose](https://github.com/aardappel/goose/blob/master/README.md#threads-with-no-shared-memory) | Threads share no mutable memory and meet only through typed queues of flat values; it has no record or replay | **ADOPTED** as confirmation of the input model: when actors meet only through queues, each actor's queue takes are its whole outside input, and that is the `TAKE` frame. |
 
 ### Unit-recording verification properties
 
@@ -1267,6 +1271,8 @@ recording. It runs against a controlled provider that the run's configuration ch
 |---|---|---|
 | **Recording changes nothing** | recording machinery that adds a charge, a step, a poll or a second read, or leaks into a build without recording | For a corpus of small programs with scripted providers and ordered senders, run the build without recording, the recording build with recording off and the same build with recording on, on both engines. Their outputs, outcomes, cause sites and chains, `Capacity` refusals, step counts and provider call logs are equal. The executable built without recording defines no symbol of the recording runtime. |
 | **Divergence ends replay at its position** | a replay that continues past a mismatch, or reports it to the program | Record a run, then replay it with the program edited to keep a dropped handle open, omit its last send, send different bytes, or read into a buffer too small for a recorded delivery. Each replay ends `Diverged` at the exact frame position, exits 1, and records zero provider calls. Replays that drop a handle at a different point or read into a larger buffer still end `Sealed`. |
+| **FIFO arrival order at one event coordinate** (PLANNED) | replay takes a completion on the wrong side of a silent dispatch | In the tape replay harness, record both orders at one event coordinate. Deliver the completion before FIFO dispatches the deferred receiver in one run and after the receiver parks in the other. Replay each tape and check the order of dispatch and delivery against its recording. |
+| **Complete Place transfer replay** (PLANNED) | a later schedule divergence escapes a prefix replay | In the tape replay harness, freshly record the `keynote2` Place workload through account setup, concurrent transfers, balance verification and shutdown. Replay the whole recording and require `Sealed` at its natural end. |
 | **Replay is offline** | replay reaching the host or needing keys | Record an HTTPS GET against a loopback server. Replay it with a refuse-all inner provider, the server stopped, and the roots file removed. The response bytes, the protocol and the peer digest equal the recorded run's, and the inner provider records zero calls. |
 | **Replay without the secret** | replay reading the secret's source | Replay a recorded run that sent a `Secret` ([TLS verification](spec/tls.md#laws)) with the environment variable unset. The run starts, its outputs match byte for byte, and the inner provider records zero calls. |
 | **Secrets never reach a recording** | a secret's bytes appearing in a frame or digest | Search a recording of a `Secret`-sending run for the secret value, its base64 encoding, and its raw bytes: there are no hits. |
