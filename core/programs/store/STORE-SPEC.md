@@ -29,7 +29,7 @@ review references cited below.
 
 **Conventions.**
 - Module `store`, in package `store`.
-- **Dictionaries are values.** A table takes `codec.Key[K]` and `codec.Codec[V]` values (S0, §7). It takes no `codec` bound.
+- **Dictionaries are values.** A table takes `codec.Key[K]` and `codec.Codec[V]` values. It takes no `codec` bound.
   - Use a type annotation to select a derived dictionary, for example `let c: codec.Codec[Account] = codec.of()`.
 - **Every handle names its store.** `Table`, `Index`, `Branch`, `Snapshot`, `Ticket` and `CallId` carry the 16-byte `StoreId`. `Snapshot` and `Ticket` also carry the number of the Db's open (§1.12). A handle from another Db is `Foreign`. That is checked before any effect.
 
@@ -1099,7 +1099,7 @@ AP1a sizes the data and streams sections of a one-key commit.
 - A table's first value schema has number 0, and its next number starts at 1.
 - A new table's schema epoch is 1; 0 is never a valid epoch.
 
-The key codec must be order-preserving and prefix-free. That is part of S0's `Key[T]` contract (§7).
+The key codec must be order-preserving and prefix-free.
 
 ### 2.5 Pack `p-<seq>`: HEADER(role 3), then NODE frames, children before parents
 
@@ -1202,7 +1202,7 @@ absent.
 - B-tree invariants, meaning key order inside and across nodes, separator bounds and fan-out minimums;
 - duplicate ops in a COMMIT.
 
-Reason: these bytes passed a 64-bit check bound to their place, so they are the bytes our writer produced there (up to the 2⁻⁶⁴ of E4). A wrong order would be our own writer's bug, and the host rule forbids guarding against that. This is Goose's line, "safety, not integrity" (§10). Safety still holds: decoding is total, a wrong order gives a wrong but well-formed tree, and nothing reads out of bounds.
+Reason: these bytes passed a 64-bit check bound to their place, so they are the bytes our writer produced there (up to the 2⁻⁶⁴ of E4). A wrong order would be our own writer's bug, and the host rule forbids guarding against that. Safety still holds: decoding is total, a wrong order gives a wrong but well-formed tree, and nothing reads out of bounds.
 
 ### 2.9 Rows 11 and 12: what is built, and what each still waits for
 
@@ -1248,7 +1248,7 @@ AP1b specifies PREPARED validation and the target limits in §3.5a.
 | group commit | write, then `sync(segment)`, then ack. **v2.92:** one aligned `Direct` write (O_DSYNC), then ack; no sync (§3.3b) | a ticket is durable only after the bytes are |
 | END write | ack first; then write END(d) with `Write`, then `sync(end file)`. **v2.92:** the END file is `Durable`, and the write's completion is the sync | `d` never names an unsynced byte; it never delays an ack |
 | window step (v2.80, v2.82) | write s zero bytes at w, `sync(segment)`, *then* w += s; only on an admitted provider. **v2.92:** one `zero_at` on the `Direct` handle, aligned, then w += s | a group is written in place only over zeros that are already durable. On an admitted provider (§3.3a) a crash leaves every byte past the frames zero, written or absent |
-| segment creation (at open and at each cut) | write HEADER, `sync(segment)`, write END(72), `sync(end file)`, `sync_dir`, *then* the first frame is sent. **v2.92:** the HEADER is one 4,096-byte `Direct` block and END is `Durable`, so only `sync_dir` remains | a lost directory entry would lose acked frames (ALICE, §10); a durable END name implies a durable header |
+| segment creation (at open and at each cut) | write HEADER, `sync(segment)`, write END(72), `sync(end file)`, `sync_dir`, *then* the first frame is sent. **v2.92:** the HEADER is one 4,096-byte `Direct` block and END is `Durable`, so only `sync_dir` remains | a lost directory entry would lose acked frames; a durable END name implies a durable header |
 | checkpoint | pack: write `.tmp`, `sync`, rename, `sync_dir`; manifest: write `.tmp`, `sync`, rename, `sync_dir`; *then* remove retired files | the manifest must never name a missing file, and a removed file must never be named by a durable manifest |
 | open | `sync_dir` after selecting or creating MANIFEST (O1), before any removal. `sync` each live segment before reading it. **v2.95:** take each segment's fence first (§3.3b) | O1 makes the selected manifest durable before cleanup can remove files the previous manifest needs. The segment sync prevents recording an unsynced page-cache tail as `prev_end`. |
 | live capture (log@1 follower, v2.83) | as open, without `LOCK`; then, after reading the terminal segment's frames and before publishing, `sync(segment)` again on the same handle. **v2.92 replaces this:** apply only frames ending at or below the terminal END's `d`, with no second sync (§3.3b). **v2.98:** the terminal segment's fence decides. If it is free, the reader syncs that segment and reads to the torn tail under the fence. If it is held while `LOCK` is held, the END bound applies, with no segment sync. An unchanged capture key reads and syncs nothing (§3.3b "Reader captures") | a writer can write a whole COMMIT inside the stat size after the first sync and pause before its group sync; the second sync makes every applied frame durable. A boundary above the stat size refreshes the size on the same handle before it means Truncated (under `LOCK` it is damage) |
@@ -1814,7 +1814,7 @@ The briefed "FSYNC only for `sync_dir`" holds for the journal path. It does not 
 
 ### 3.3c Sync on a macOS host (v2.104, built in v2.117; macOS decision D5, Store D13)
 
-**Rule.** On macOS, plain `fsync` returns before the drive has flushed its cache, so it is not `host.sync`. Every Store durability point on a macOS host is `fcntl(F_FULLFSYNC)`, and nothing weaker. This is the requirement §10 adopted from Goose for W1's `host.sync`. macOS is a development target. File and directory barriers require successful `F_FULLFSYNC` at each durability point. Physical persistence depends on the platform and device honoring Apple’s documented flush semantics.
+**Rule.** On macOS, plain `fsync` returns before the drive has flushed its cache, so it is not `host.sync`. Every Store durability point on a macOS host is `fcntl(F_FULLFSYNC)`, and nothing weaker. macOS is a development target. File and directory barriers require successful `F_FULLFSYNC` at each durability point. Physical persistence depends on the platform and device honoring Apple’s documented flush semantics.
 
 | Store need | Linux | macOS | note |
 |---|---|---|---|
@@ -1918,7 +1918,6 @@ The briefed "FSYNC only for `sync_dir`" holds for the journal path. It does not 
 3. **Compact.**
    - A pack whose live bytes are 0 is retired.
    - A pack whose live bytes are below half its bytes is copied forward: its live nodes are added to the new pack with the same ids, and the old pack is retired.
-   - Disk stays at most about 2 × the live bytes (GUESS), against Noms' conjoin, which is triggered by table count (§10).
 4. **Publish.** One `sync_dir` makes every pack rename durable (each pack was synced before its rename). Then the manifest, whose `next_pack` is one past the last pack this cut wrote: `retired` lists the packs dropped, `prev_first` is the previous `first_live` or the earlier retained segment of §15.7, and its `sync`, rename and `sync_dir` follow.
    - The commit point is the rename. After a crash the directory holds the old manifest or the new one, and each names only files that exist.
 5. **Remove** the retired packs and segments with their END files after excluding the durable hold (§15.7), ignoring NotFound. A crash before this step leaves them named in `retired` and `prev_first`, and the next open removes them.
@@ -2268,233 +2267,6 @@ Every expected value comes from M, from hand-derived arithmetic, or from a publi
 | **L93 `scoped_leaf_visitor`** | (v2.148, text only, not yet built) Four cases in existing harnesses: **(V1)** in `core/programs/store/store_cursor_laws.hirsel`, empty, 1-leaf, multi-leaf (splits + merges), prefix-compressed keys, >1 KiB BLOBs, and D1 schema-evolved (`V0 -> V1`) tables: `visit_scan`/`visit_scan_reverse` (across `Db`, `ReadOnly`, `Follower`, `SharedCapture`) and `visit_range`/`visit_range_reverse` (on `Tx` with staged writes and `look`) match model `M` across every `Bound` pair and every `row_*` accessor (`row_current_payload` returns `Ok(None)` on `V0` rows and `Error(Stale)` on unknown tag); **(V2)** in `core/programs/store/store_cursor_laws.hirsel`, 1,000-row `visit_scan` over 50,000 × 1 KB `Table[Bytes, Bytes]` reading `row_bytes(row)?` inside tight `bound bytes 8192` and a hand-derived per-row `bound steps` budget strictly below `scan`/`next`; **(V3)** in `core/programs/store/store_cursor_laws.hirsel`, early `Ok(Stop)` at row 0/$k$/leaf boundary, mid-scan `Error(e)` (`Ok(Error(e))`, `Reader`/`Snapshot` reusable), mid-scan `fail` (`isolate`) and `OutOfTime` (`bound steps`) propagating cleanly with scratch refunded, pre-visit `Foreign`/`Stale`/`Tiered(Scan)` returning outer `Error` with 0 visits, and `visit_range` exact `L15`/`L26` prefix read-span parity on full, `Stop`, and `Error(e)`; **(V4)** compile-refusal fixtures beside `core/programs/store/index_rows_escape_refused.hirsel` and `core/programs/store/look_put_refused.hirsel` proving `RowView` / `View[Bytes] in row` cannot escape into outer slots or return values (`OWN-19`–`OWN-22`) and `put(mut tx, ...)` is refused inside `visit_range(tx, ...)` (`OWN-10`). | M, hand-derived step/byte bounds, compiler refusal | off-by-one leaf boundaries, broken reverse order, broken prefix-key assembly, dropped BLOBs, or silent `D1` misread (V1); per-row key/value allocation or per-row `read_access`/reseek (V2); visiting past `Stop`/`Error`, sticky `Reader` fault, swallowed `OutOfTime`, tail-gap read over-recording on `Stop`, or missing `Tiered(Scan)` refusal (V3); missing `scoped` / `in row` anchor allowing leaf-slice escape or mutating `tx` mid-scan (V4). |
 | **L94 `journal_coalesce_and_end_cadence`** | Ready frames group up to the count and byte limits. A solo following a group is acknowledged on a held clock. The cumulative ack precedes its notice and covers only completed Direct writes. END advances at the count threshold, at the first unnamed group's deadline, on rotation and on close. Window extension waits for a named END. Torn-group, oversized, failure, follower and exact-share laws remain binding. | M, W2, held virtual clock, counted writes, hand-derived sizes | a solo waits for another arrival, a premature ack, a lost or reordered frame, END starvation, a regressed follower, or a leaked fence or deadline |
 | **L95 `ordered_bulk_ingest`** | (v2.150, text only, not yet built; obligations in /workspace/code/hirsel-briefs/store-write-path-design-v2-3103/DESIGN-v2.1.md §10 as amended by DESIGN-v2.2.md §10 (v2.159)) **(O1) wire**, extending `law_frames` (`store_put_laws.hirsel`): for `put_ordered`, ascending `put` (`InOrder`) and shuffled `put` (`SortedSlots`), the whole sealed frame equals independent hand-derived bytes with the libxxhash checksum, and the frozen Format 10 corpus (`store_corpus_format10.hirsel`) where the shape exists; cases include each REVIEW F3 producer sequence (higher table then lower cell, trim then lower table, interleaved index rows, folds, aborts); **(O2) pages**, extending `sorted_batch_equivalence` (`store_prior_laws.hirsel`): the three source entries against `apply_sorted_batch` on the same base, edits, `inline` and starting stamp, the empty base included (v2.159), with physically equal normalized images, separators, leaf boundaries, blob refs and accounts, and separately equal cursors and totals; **(O3) replay prior**, extending `cached_prior_conflict_safety` and `read_only_replay_step_budget`: a bad last prior after a valid first row, an existing-key mismatch, an empty-root delete with a nonzero prior in mutable and in immutable replay, each `Corrupt(Malformed)`; and, valid in both modes with equal trees (v2.153), a put of A with a zero-prior delete of absent B, and a run of only zero-prior deletes; **(v2.159, red-first)** lane 3136's five-row witness (4,001-byte keys, separators [4001, 1, 501, 501], 1,024-byte values, `inline` 1024): immutable capture, writer reopen, local materialization and `apply_sorted_batch` give physically equal trees (3 + 2 leaf groups), red against today's immutable `std.page.bulk` capture (2 + 3); lane 3136's F2 witness (a 64 KiB put with prior 0, then a delete of an absent key with a nonzero prior) at a grant below the value copy raises `Corrupt(Malformed)`, red against today's `Capacity`; the mutable analogue at a grant covering the page work to the bad prior but not today's `BatchEdit` copies raises `Corrupt(Malformed)`; an all-valid run succeeds at or below today's smallest succeeding grant; **(O4) refusal and costs**, extending `store_put_laws.hirsel`, `store_tx_range_laws.hirsel`, the index and Tiered fixtures and `store_size_laws.hirsel`: 2/8/9-row boundaries and a late inversion; `ReversePair` and the ≤ 8-row scan unchanged; base priors by per-row point lookup, at most n(h + 1) page visits for keys within one leaf and across leaves; **(v2.153)** a nested 1-row fold's `List[Staged]` and `Arc[Staged]` charges unchanged; **(v2.159) candidate `put_ordered` (failed ship gate in v2.162)**: one case per adjacent precedence rank (`OutOfOrder` at row 5 over `Limit(Value)` at row 1; astra 3148's `Limit(Value)` at row 2 over a unique `Conflict` at row 1, no latch, `tx` unchanged; a frame overflow over an earlier `Conflict`; a `Conflict` keeping the latch with nothing staged, and a later Tiered miss keeping the probe log unchanged); 3148's `Sums` witness one byte over a data-only estimate accepted with hand-derived frame bytes, and refused `Limit(Transaction)` with the cap one byte below the true frame; overlay cases (two rows in one `Sums` group, a unique key released then reacquired, a unique key acquired twice) each equal to the same rows put singly; a phase-2 returned `Full` keeps its prefix and raised `Capacity` refuses the whole attempt; equal input on equal state gives equal results and frames; on 3136's 64 unchanged 256 KiB covering payloads the phase-1 peak exceeds S₀ + I by at most O and one row's key, value and extract pair; the measured peak equals max(A1, A2, B, L) by hand for an A1-dominant, a B-dominant and a `Sums` table. **Ship gate (not a law):** `put_ordered` failed the wall gate on S1, S7 and S8 (§1.3). | M, W2, hand-derived frame bytes + libxxhash, Format 10 corpus, `apply_sorted_batch` reference, hand-derived bounds | the same wrong bytes on all paths, or an ascending flag a producer broke (O1); different split points or accounts (O2); a mismatched prior accepted or reported after a copy (O3); a charge above today's on an ascending `put` run, a new allocation on the small paths, or a `put_ordered` refusal out of precedence, a frame refused that fits, or a peak above max(A1, A2, B, L) (O4) |
-
-L5 counts frames because incrementality is itself a count. The bound is derived from the tree, not taken from a run, so it is not a pinned number.
-
----
-
-## 6. Measurements
-
-**Method.**
-- Protocol: core/MEASURE.md.
-- Host: turbo2, x86-64, Linux 6.8.0-137, the same machine and disk for every row and its baseline.
-- Builds: LLVM release and Cranelift speed, from `core/tools/measurement_artifacts.py`.
-- Unit: instructions (callgrind) unless the row says otherwise.
-- **Baselines are never the store itself.** Each is either a W6 Rust twin (889) or the old store's recorded figure (STORE-RECORD.md, historical cost targets).
-  - W6 twins live in `core/twins/m4/` and do the same work with the same inputs and outputs: same rows, same file bytes for the durable rows, same sync count.
-  - **A row's baseline does the work the spec requires of the store on that row (Q3).** That means its checks (I3's catalog check, frame checks on read), its encoding, its clock read, its isolation and its persistence: where the store must keep an old version, the twin keeps it too. A twin that skips required work is published beside the fair twin as a **bound**, never as the target.
-- **GUESS** targets are mine. The first measurement replaces each, and after that the row holds against regression.
-- Rows marked **PLAN** take their targets from M4-PLAN §4.
-
-| # | Row | Workload | Baseline (not the store) | Target | After |
-|---|---|---|---|---|---|
-| R1 | in-memory transaction | `memory` store, one table, 100,000 transactions each putting one row (8-byte key, Account value as in core/programs/m2b/table), then reading it back | **target:** W6 twin `store_pcopy.rs`, a persistent path-copying B+ tree with the spec's fan-out of 16–32 entries per node, `Arc` nodes and shared entry bytes, keeping the base version across each put and dropping it at publish, plus §3.1's per-commit clock read and `catch_unwind`, the I3 check, op-list append and I4 account update per put, and the I3 check, `Point` record and decode per fetch; no COMMIT encode (Q2). **Reference:** `store_im.rs` (`im::OrdMap`, base kept, 64-wide nodes), 109,213 per commit (RUN, store-r1-cost-1030). **Bound, not a target:** the in-place twin `store_mem.rs` (`BTreeMap`, no old version), 4,992; and the m2b table twin, 0.990 / 2.31 (M4-PLAN §4, PLAN) | ≤ 3.0× `store_pcopy.rs` LLVM, ≤ 6× Cranelift (**GUESS** until that twin is measured; 1030's ESTIMATE for a fan-out-matched twin with copied entries was ~25k, which puts today's store at ~4.0× and X6 at ~2.7×). Today: 0.91× `store_im.rs`, 19.8× `store_mem.rs` | S1 |
-| R2 | range scan per row | 100,000 rows as R1, one `range` over all of them, per row | W6 twin: `BTreeMap::range` over the same keys, decoding each value | ≤ 2.0× LLVM (GUESS) | S1 |
-| R3 | `get` on a reader task | Snapshot of R1's 100,000 rows sent to a spawned task; 100,000 `get`s in a fixed pseudo-random key order (splitmix64 from 1) | W6 twin: `Arc<BTreeMap>` read on a spawned thread, same key order | ≤ 3.0× LLVM (GUESS) | S1 |
-| R4 | durable one-key commit | one table, K = 16 keys (u64 key `i mod 16`, 8 codec bytes), 32-byte values (word j = (i × 0x9E3779B97F4A7C15) rotl 16j, LE), history 64 (commits 0–63 durable in the journal before timing, with no pin, fork or checkpoint, Z2); measured commits 64 … 63 + N, each `run` then `durable`, one at a time | old store: 75.5k instructions, 2,528 log bytes, 1 pwrite, 1 fdatasync; and W6 twin `durable_commit.rs`: encode the 91-byte frame, `write`, `fdatasync` | ≤ 75.5k instructions (PLAN); 97 log bytes (§2.4, arithmetic); 1 write and 1 sync per commit; ≤ 3× the twin's user instructions (GUESS) | S3 |
-| R5 | group throughput with a real sync | one writer, R4's commit sequence and history (Z2), 10 s of back-to-back one-key commits, a `durable` after every 64th; turbo2's local disk | W6 twin `group_commit.rs`: the same frames, a writer thread and a journal thread draining up to 64 frames per `fdatasync`; history only: old log host 4.5–5.7k transfers/s at one sync per group | ≥ 0.8× the twin's commits/s and ≤ the twin's syncs per commit (GUESS) | S3 |
-| R6 | checkpoint after 64 commits at 100k rows | 100,000 rows checkpointed, then 64 one-key commits on random keys, then `checkpoint` | old store full compaction: 372.1M instructions, 13.2 MB written | ≤ 3.7M instructions and ≤ 0.2 MB written (GUESS); NODE count within L5's bound (law) | S2 |
-| R7 | open at 100k rows | open of R6's store after one checkpoint and an empty journal: pack read, decode, build | old store load at 100k: 1,955.3M instructions; W6 twin `open.rs`: read the same pack file whole and build `BTreeMap` from its leaf entries | ≤ 200M instructions (GUESS, 0.1× the old store); ≤ 4× the twin (GUESS) | S2 |
-| R8 | resident memory | 1 M rows (12-byte keys, 32-byte values), no index and with one index; peak RSS after load and after open; a pin held across 10,000 commits | W6 twin: RSS of `BTreeMap<Vec<u8>, Vec<u8>>` with the same rows; old store: 343 B/row at 100k (34.3 MB) | measured RSS per row within ±25% of the §1.11 account (118 / 204 B/row), which calibrates its constants; ≤ 2× the twin's RSS (GUESS); the pin's extra ≤ 10,000 × (2h+1) × node size (law) | S2 (pin: S4) |
-| R9 | **MEASURED** (store-build-1010, main, 2026-11-16): checksum per 4 KiB | 10,000 checks of a fixed 4 KiB node image, LLVM release; each side's output equals its Rust reference on development and release builds | W6 twin: table-driven CRC-32C and scalar xxh3-64 in Rust on the same bytes; the Rust ratios follow from 889's parity check | **xxh3-64: 92,247,236 instructions, 5.6 ms (2.25 instr/byte). CRC-32C: 266,801,271 instructions, 74.3 ms (6.51 instr/byte).** Picked: xxh3-64, and the format fixes it (E1). From here the row guards against regression: xxh3-64 ≤ 92.3M instructions. | done |
-
-**Twins that skip required work (Q3, BY READING `core/twins/m4/` at origin/main 93f4029b and the rows above).** Each must gain the listed work before its row's ratio is a target. Until then it is published as a bound.
-- **R2: fair.** A read needs no old version. Per row both sides step the tree and decode; the store's one Span and one I3 check per range are not per row.
-- **R3:** the twin lacks I3's per-call check. `get` on a Snapshot looks up the Table's catalog key in the Snapshot's catalog on every call (§1.5). The twin should do one lookup in a catalog map per `get`.
-- **R4:** `durable_commit.rs` writes a 56-byte frame with CRC-32 (its MEASURE.md), not the store's 97-byte COMMIT with its xxh3-64 check (§2.4, E1). The method requires the same file bytes for durable rows, and the row's "91-byte frame" matches neither. It also updates a `BTreeMap` in place (no old version), and it reads no clock and has no isolation. It should write the store's exact frame bytes and do R1's per-commit work.
-- **R5:** `group_commit.rs` is not landed. When written, it does R4's per-commit work and §3.1's END policy (an END write and sync when the queue is idle or every 64th group), so syncs per commit compare like with like.
-- **R6:** no twin. The old store's full compaction is history, not a baseline. A fair twin does the cut's required work: walk the new nodes, encode each NODE frame with its xxh3-64 check, update a persistent node table's counts, write and sync a pack, and make the manifest with §3.2's 7 syncs. Until it exists, R6's targets stay absolute GUESSes.
-- **R7:** `open.rs` reads the pack and builds a `BTreeMap` from leaf entries. The store must check every frame's xxh3-64 (§2.8), rebuild the persistent nodes, build the checkpoint task's per-node table, and `sync` each live segment (§3.2). The twin should do all four.
-- **R8:** the twin holds the rows in a `BTreeMap`. The store must also hold the checkpoint task's per-node records (96 B per node, §1.11) and, for the pin part, the pinned old version. The twin should hold a per-node record table and, for the pin, a persistent map with the old version kept.
-- **R9: fair.** The same bytes and the same check on both sides.
-
----
-
-## 7. Build order: six slices
-
-Each slice lands in final form: no stepping stones, no adapters, and later slices only add. Every slice runs §5's laws for what it has, and §6's rows after it.
-
-**What each slice needs.** "—" means nothing.
-
-| Slice | From 998 (ordered map) | From 907 (tasks and providers) | From 880 (spec) | From the codec derive | From earlier slices |
-|---|---|---|---|---|---|
-| S0 codec (std-codec-1008, not a store slice; D4) | — | — | SEM-10 as landed | — | — |
-| S1 memory | **landed, std.omap 6b87c486:** the map at `K = V = Bytes` (memcmp order); `insert(mut ids, m, k, v)` and `remove(mut ids, m, k)` with one shared id counter; node views `root`, `node_id/level/count/len/key/value/child`; a range cursor of Arc shares (`send`); descent by recursion | — | — | — | std.codec as at 227d3382 plus D4's two additions (S1 may start before 1008 lands, and lands after it) |
-| S2 disk | the decoded constructors `leaf(id, keys, values)`, `branch(id, low_keys, children)` and `from_root`, without revalidation | W1 `host.sync`, `host.sync_dir` (**landed**, 596b3309); W2 with rename over an existing name, remove and append (**landed**, 1070c6a3); `host.random` (**landed**, 1951a976) | — | — | S1 |
-| S3 journal | — | `channel.try_receive` with §3.3's `Empty`/`Closed` rule (**landed**, 1070c6a3; tasks.md CONC-5); W1 failure injection (L8); W2 as for S2; W4 (L3 schedules, L9) | — | — | S2 |
-| S4 pins, forks, migrate | — | W2 | S5a field defaults (**landed**, beff7ef2) for the defaults half of L17 | — | S2, S3 |
-| S5 streams, scopes | — | W2 (L13) | — | — | S3 |
-
-**The codec derive is no slice's dependency.** P1's switch from hand-written codecs to `codec.of()` changes no store code. It belongs to the derive lane (core-derive-codec-v1), after 913 lands the bound. v1's S6 is therefore not a store slice.
-
-**S0, codec dictionaries and schema** is std-codec-1008's `core/std/codec.hirsel` (at 227d3382, not yet on main). The store depends on what it actually provides (D4):
-- `Codec[T]`, which is plain (computed);
-- `encode`;
-- `decode`, and `take_with` for decoding at an offset;
-- `schema` and `fingerprint`;
-- `resolve -> Reader[T]` and `read`;
-- `Key[T]` with `encode_key`, `decode_key` and `key_schema`, in the order-preserving, prefix-free key format §2.4 relies on.
-
-The store needs two more things, filed to 1008:
-- `Reader[T]: shareable + send`;
-- a `read` from an offset.
-
-v2's sketch (`codec_from` with `StaticFn`, decode over `View[Bytes]` with the writer schema as an argument, `resolve -> Codec[T]`) is withdrawn.
-
-**S1, the in-memory store.** It starts the day 998's map lands.
-- Delivers:
-  - `memory`, `Options`, `Error`, `StoreId`, `identity`;
-  - tables, indexes and schema epochs, with catalog entries made in memory;
-  - `run`, `run_on(main)`, `fetch`, `put`, `delete`, `range`, `lookup`, `next`, with `fetch` and `range` over a `Shape` (F5) and `Aborted(Undone[A])` (F2: the streams ops of an aborted Tx are committed alone; S1 has no `reply` yet, so its `ticket` is None);
-  - `look` and `changes` (F5, F6);
-  - read sets and CallInfo;
-  - `Snapshot`, `get`, `scan`, `find`;
-  - the resident account and `Refused` at the limit (§1.11);
-  - foreign-handle checks;
-  - uses `std.check`'s xxh3-64 (E7); a store lane writes `core/std/check.hirsel` if no other lane has.
-- `run`'s handoff is a no-op in a `memory` store, which has no journal.
-- Also: schema numbers and Readers (D1), and `follow` (D5).
-- Laws: L1, L2, L15, L16, L17 (schema numbers, in memory), L18 (a, b, d), L20 (in-memory handles), L22, L23 (in memory), L26, L27 (a), L29 (the encoder directly). Rows: R1–R3 (R9 is measured).
-- v2.6 follow-up to the landed S1 (I1–I4): `Read` as tree keys and `fetch`'s Point prefixed; `lookup` returning the scoped `IndexRows` that records a Point per row, and no index write when J is unchanged (J1); the liveness check on every read; exact overwrite accounting on main.
-
-**S2, on disk.**
-- Delivers:
-  - HEADER, NODE, MANIFEST, END creation, LOCK;
-  - `open` and `close` in final form (§1.10 steps), with no journal task yet. Disk `open` is not `pub` until S3 (T1): S2's laws reach it from inside the package;
-  - the checkpoint task, with packs capped at `pack_bytes`;
-  - GC and copy-forward;
-  - schema commits (`seal` of a `Migrate` declaration, and a migration's `drop_named_table`);
-  - `checkpoint`, `durable(Cut)`;
-  - identity at genesis;
-  - the exact account at each cut.
-- There is no journal yet and no public disk store, so nothing promises a `run` ticket's durability. The laws claim durability only at a `Checkpointed` ack. `durable(Journal)` and the `close` wait for frames are the final code paths, reached once S3 sends frames. No S2-only behaviour is built (T1).
-- Laws: L4, L5, L6, L11 and L12 (packs and manifest), L19, L21 (d), L25, L28. Rows: R6, R7, R8.
-
-**S3, the journal.**
-- Delivers:
-  - segments, COMMIT and END frames;
-  - the journal task and §3.3's drain and close rule;
-  - tickets and `durable(Journal)`;
-  - `open` made `pub` (T1);
-  - rotation and recovery (§3.4), with the `d` rule;
-  - poison, poisoned `close`, and cancellation.
-- Laws: L3, L8, L9, L10, L11 and L12 (segments and END files), L18 (c), L21 (a, b, c), L23 (across a checkpoint), L29 (disk). Rows: R4, R5.
-- Final as specified. Q1 is ruled, and C1 fixes the last-segment rule (the review's two reasons for not calling S3 final).
-
-**S4, pins, forks and migrate.**
-- Delivers `fork`, `adopt`, `delete_branch`, `run_on` for any branch, `pin`, `unpin`, `pinned`, `snapshot_of` and `migrate`.
-- Laws: L7, L16 (`migrate`), L17, L20 (stale Snapshots), L27 (b). Row: R8 (the pin). Also: `migrate` gives new ids (I3); memory cuts and settle before refusing (I4).
-
-**S5, streams and scopes.**
-- Delivers `admit` with rule S7 and the request digest (AH1, AH2; `request_digest` needs std's SHA-256 from std-sha256-1071), `reply` (kept on `Aborted`, F2, with its digest), `record`, stream reservation and terminal recovery, and `KeyScope`, `scope`, `scope_keys`, `union` and `narrow`. It also delivers `published_value` and `span_changes` (AG3), once the R2-contract (WIRE-SPEC §6, RUNNER-SPEC R2-b) has agreed its signature. Until then, nothing may publish `Change.value`.
-- Laws: L13, L33 (a model; the client half is built by WIRE W4c, the join halves by RUNNER L21), L34, L35.
-
-**Lanes per the delegation table:**
-- S0–S5 have this written specification, so they go to Sol, even on the critical path.
-- S2 and S3 carry durability, so a defect there is costly. Review them with an attack (astra), not by re-implementation.
-- Per the orchestrator, the format sections (§2, §3.2–3.6) get one more short review before S2 lands. S0 and S1 can start from this version at once.
-
----
-
-## 8. Language findings
-
-Outcomes re-run on 78e07cb1 (`probes-v2.txt`). All are the same as on 072c82b7.
-
-| # | Program (`programs/`) | Outcome | Refusing rule | Resolved by |
-|---|---|---|---|---|
-| 0 | the whole design | — | — | **No store-specific core operation is needed.** The wanted core operations are all general and are now ruled: `try_receive` (finding 9) and Random (finding 8), both 907. A positioned read (finding 10) is not M4 scope. |
-| 1 | `tx_body`: a transaction body as a `scoped[view]` closure over `mut Tx` (a Snapshot view, a writes map, `View[Log[Read]]`), run under `isolate` | ACCEPTED (RUN) | — | nothing needed. It took two annotations, findings 7 and 11. |
-| 2 | `snapshot_task`: a Snapshot of `Arc[Node]` roots held by a second task | ACCEPTED (RUN) | — | nothing needed |
-| 3 | `index_call`: an index keyed by `StaticFn[fn(V) -> Result[J, Capacity]]`, called through `code.callable` in a generic body; `code.identity` | ACCEPTED (RUN) | — | nothing needed. Body revisions wait for `code.revision` (M4-PLAN §2.5). |
-| 3b | `index_erase`: a `List` of `own[send] fn(V) -> Result[Bytes, Capacity]` that captures a StaticFn and a key codec, so J is erased | ACCEPTED (RUN) | — | library form. The literal's type `Result[own fn, (Capacity, F)]` has to be written in full: the error side is the capture tuple (LANG-14). |
-| 4 | `cursor_for`: `for k in rows` over a user cursor | REFUSED (RUN) | LANG-16 "this source is not iterable" | **library form:** `while let` over `next`, ACCEPTED with owned results (`cursor_owned`) and with `-> Option[View[Bytes]] in r` (`cursor_view`). No ruling asked: P1 already says "no `for` change". |
-| 5 | `codec_bound`: generic `Table[K, V: codec]` and `put[K: codec, V: codec]` | REFUSED (RUN, on 78e07cb1 too) | LANG-5 "unknown bound" | specified by beff7ef2 (OWN-4, SEM-10); 913 implements it. The store does not depend on it: library form, dictionary values (`tx_body`, ACCEPTED). |
-| 6 | `descend_loop`: tree descent that reassigns a view, `n = view b.kids[i]`, in a loop | REFUSED (RUN) | OWN-10 "a place of `n` is viewed" | **library form:** recursion (`snapshot_task`, ACCEPTED), at most about 6 deep. For 880: a spec clarification, unless OWN-10 is meant to forbid re-pointing a view local. I think it is, and recursion is fine. 998 adopted recursion. |
-| 7 | `tx_body`: `clone(key)` with `key: Bytes` | REFUSED until annotated (RUN) | LANG-12 "a type parameter of the callee is still open", because `clone[T, U](x: T) -> Result[U, Capacity]` (core.hirsel:142) leaves U open | **spec clarification** for 880: the result has to be annotated. A `clone` whose result type is its argument's would remove the annotation. That is a core API question, not the store's. |
-| 8 | identity at creation | `host.random(r, mut b)` **landed** (1951a976) | — | done: `open` draws 16 bytes once (§2.3). |
-| 9 | journal-side group drain | `channel.try_receive` **landed** (1070c6a3) with §3.3's rule | — | done; §3.3 states the `Empty`/`Closed` rule it must have. |
-| 10 | paging nodes from disk; a file's size; a directory listing | no operations (BY READING host.hirsel: sequential `read` only, no seek, stat or readdir) | — | **library form now:** whole-file reads, state in memory under `resident_limit`, a manifest naming every file. Paging waits for a general `host.read_at`, which is not M4 scope, and needs no change to node bytes (§1.11). |
-| 11 | `tx_body`: a local named `bytes` | REFUSED (RUN) | LANG-2/5 "expected a non-keyword name" (`bytes` is the spawn label keyword) | spec clarification: list `bytes` among the reserved words |
-| 12 | `narrow` (first version): `pub type OutOfScope = OutOfScope` | REFUSED (RUN) | LANG-9 "a chain of aliases reaches itself" | spec clarification: a one-variant sum named like its type is read as an alias. Library form: a two-variant `Error`. |
-| 13 | `db_task`: `Db` holding a `Task[u64]`, `Sender` and `Receiver`; a `Journal` record spawned with `take` | ACCEPTED (RUN) after `Journal: send` was declared (CONC-2) | — | nothing needed. It makes the writer non-send, so single-writer is a type fact. |
-| 14 | node identity for incremental checkpoints | no `Arc` pointer identity (BY READING core/core/arc.hirsel) | — | library form: writer-assigned node ids, which 998 adopted. Content hashing, as Dolt and Noms do, would cost a hash per node (§10). |
-| 15 | cancellation as a value | `isolate` does not catch `Cancelled` (FAIL-16, failure.md:260-265) | — | nothing needed: no `Error.Cancelled`. Each wait's effect is the crash cut it stands at (§3.7). |
-
----
-
-## 9. Decisions this spec makes, with their reasons and reversibility
-
-| Decision | Reason | Reversible? |
-|---|---|---|
-| state in memory; files read whole; `resident_limit` | no seek, size or listing in the host (ruling 2) | yes, when `read_at` exists; the format holds |
-| node ids from the writer, not content hashes | no Arc identity; hashing costs O(new bytes); ids are exact and free | no, it is format. Hashes could be added later as a non-MUST kind. |
-| schema, pin and fork changes only at a checkpoint | one catalog per journal suffix; pinned old versions need their nodes written | the API is unchanged either way |
-| a new segment at every open | there is no truncate; salts become unnecessary | no, it is format |
-| an END file per segment for the synced end | a flip in a synced last frame must be `Corrupt`, while a power cut's zeroed full-length frame must still open (D1, D3) | no, it is format (kind 0x0012, role 4) |
-| `UNKNOWN_LIMIT` = 64 KiB | an old reader must bound what it allocates for a kind it cannot know | no, it is format; a larger new kind is MUST=1 |
-| one FIFO frame queue with backpressure; bounded drain | classic group commit with no stranded tail; grouping touches only I/O | the queue capacity is a constant |
-| no `Error.Cancelled` | a cancellation is an uncatchable failure (CONC-7, FAIL-16) | — |
-| xxh3-64, a u64 bound to identity, file and offset | R9 measured it 2.9× cheaper than CRC-32C in Hirsel (`int.mul_wide`); one checksum across the compiler store, the tape and the store; 64 bits; the binding refuses moved and spliced frames | ruled 2026-11-16, reversible until S2 lands; then it is format |
-| no B-tree invariant re-check on read | host rule; Goose's "safety, not integrity" | — |
-| old reader pins become Snapshot values plus named pins | one writer process; a held value is the pin | — |
-| `adopt` only by fast-forward | no merge in scope (Noms FastForward) | a merge would be added |
-
----
-
-## 10. Prior art
-
-OPENED means I opened the file at that revision. KNOWN means I know it but did not open it.
-
-| Source | Mechanism | Verdict | Weakness, and what Hirsel does instead |
-|---|---|---|---|
-| SpacetimeDB 0b6f11a, OPENED | commit header with a crc32c on write and read (crates/commitlog/src/commit.rs:24-32, :163-177, :307-334) | ADAPTED | a per-commit checksum, kept; the algorithm REPLACED by xxh3-64, which is cheaper in Hirsel (R9) and 64 bits, and bound to the frame's place, which SpacetimeDB's CRC is not. min_tx_offset and epoch sit in every commit header, and an all-zero header means EOF only with preallocated segments (commit.rs:43-47). Hirsel has no preallocation; the version sits in COMMIT, the epoch in the file HEADER, and the synced end in the END file. |
-| SpacetimeDB | segment magic, log format version, checksum algorithm, `ensure_compatible` (segment.rs:19-42, :73-78) | ADAPTED | the checksum algorithm field is a negotiation one format does not need. Hirsel keeps magic and format and drops that field. |
-| SpacetimeDB | flush then sync (commitlog.rs:148-153) | ADOPTED | — |
-| SpacetimeDB | a failed fsync panics (commitlog.rs:123-140) | REPLACED | it kills the process. Hirsel poisons the Db value (§3.8), and `close` still cleans up. |
-| SpacetimeDB | snapshot pages addressed by blake3, hardlinked from the previous snapshot, objects synced before the root (crates/snapshot/src/lib.rs:198-240, :286-295, :367-427) | REPLACED | every snapshot still hashes every page to find the unchanged ones, which is O(state), and it needs hardlinks the host lacks. Hirsel skips subtrees already on disk by node id. |
-| SpacetimeDB | serial reducers with read sets (crates/datastore/src/locking_tx_datastore/mut_tx.rs:393, 624-682) | ADAPTED | a range read can depend on the whole table. Hirsel records one span per range. |
-| LMDB ba47717, OPENED | two meta pages; pick the newest valid one (libraries/liblmdb/mdb.c:1364-1395, `mdb_env_write_meta` :4881, `mdb_env_pick_meta` :5026) | REPLACED | the in-place meta write relies on sector atomicity. Hirsel writes a temporary file, syncs it, renames it and syncs the directory. The END file's in-place rewrite relies on nothing: a torn END is only lost detection. |
-| LMDB | copy-on-write page touch (`mdb_page_touch` :3028) | ADOPTED | in memory, as 998's path copy |
-| LMDB | free pages reused below the oldest reader (`mdb_find_oldest` :2651, `mdb_page_alloc` :2704, :2791-2831; FREE_DBI :1357) | REPLACED | one long reader holds back every page freed after it. A Hirsel pin keeps only the nodes it does not share with the head (reference-counted packs). |
-| LMDB | reader table in shared memory (mr_txnid :885, :3309-3367) | NOT TAKEN | stale slots after a crash need `mdb_reader_check`. Hirsel has one process and readers that are values. |
-| LMDB | single writer, `mdb_txn_commit` (:4652), `mdb_env_sync0` (:3120) | ADOPTED | the single writer is enforced by type: `Db` is not send |
-| SQLite e5cb4b0, OPENED | WAL header with salts and cumulative checksums; a commit frame ends a transaction (src/wal.c:40-100, header size 32 at :480, frame header 24 at :477, magic :491) | ADAPTED | the salts guard reuse of one WAL file (`walRestartLog` :3976). Hirsel never reuses: it starts a new segment at every open and every cut. One COMMIT frame per transaction gives atomicity by its own CRC. |
-| SQLite | checkpoint backfill bounded by readers' marks (wal.c:328-398, `walCheckpoint` :2282, `sqlite3WalCheckpoint` :4402) | REPLACED | a long reader starves the checkpoint and the WAL grows. Hirsel writes new packs and never writes into a file a reader depends on. |
-| SQLite | per-reader `mxFrame` snapshot (wal.c:111-157) | REPLACED | Hirsel readers hold immutable Arc roots |
-| Noms e5fa29d, OPENED | manifest = version:lock:root:tables, updated under flock by temp + rename (go/nbs/file_manifest.go:24-31, :100-147) | ADAPTED | the optimistic lock string serves multiple writers. NOT TAKEN: Hirsel has one writer. |
-| Noms | immutable table files, conjoined past 192 tables (go/nbs/store.go:29, conjoiner.go:33-37) | ADAPTED | conjoin is triggered by table count, not by garbage, and this path has no GC. Hirsel copies forward by live ratio and reference-counts nodes. |
-| Noms | prolly chunk boundaries by rolling hash (go/types/rolling_value_hasher.go:15-44) | NOT TAKEN | it gives trees independent of history, for diff and merge across stores. Hirsel does not merge, and it would pay a hash over every byte. |
-| Noms | datasets and heads, SetHead and FastForward (go/datas/database.go:18-90) | ADOPTED | as branches and `adopt` |
-| Dolt 356dd13, OPENED | NewBranchAtCommit and DeleteBranch (go/libraries/doltcore/doltdb/doltdb.go:1677, :1780) | ADAPTED | as `fork` and `delete_branch` in one store directory |
-| Dolt | node address = hash of its bytes; WalkAddresses (go/store/prolly/tree/node.go:175, :64-78) | REPLACED | a hash per new node. Sharing in memory already gives Hirsel the dedup across branches, so ids suffice. |
-| Dolt | DifferFromRoots skips equal subtrees (go/store/prolly/tree/diff.go:64-144) | ADAPTED | the checkpoint walk skips subtrees already on disk, by id |
-| Goose d5ae5bb, OPENED | a verified loader: "safety, not integrity"; a checksum shows the file is the one written (docs/design/serialization.md:26-55); container format outside the design (:245-247) | ADOPTED | there is no container or version. Hirsel adds HEADER and the kind rule (§2.7). The review checked the same distinction. |
-| Goose | F_FULLFSYNC on macOS (src/runtime/runtime_os.h:88-94) | ADOPTED | as a requirement on W1's `host.sync` on macOS |
-| PostgreSQL fsync failure, 2018, KNOWN | a failed fsync cannot be retried | ADOPTED | poison, no retry |
-| ALICE (Pillai et al., OSDI 2014), KNOWN | a rename is durable only after a directory fsync; a file's appended bytes can be zeros after a crash | ADOPTED | the `sync_dir` barriers in §3.2; the END rule's tolerance of zeroed full-length frames (D3) |
-| Neon, KNOWN | branches at an LSN over a shared WAL in a page server | NOT TAKEN | it needs a page server and object storage (row 12) |
-| the old Hirsel store (STORE-RECORD.md), BY READING | 54 core operations; checkpoints rebuilt from the whole state and nodes reused by SHA-256 digest (`checkpoint_tree`) | REPLACED | O(state) per checkpoint (372.1M at 100k rows). Hirsel is library code on general core and writes only new nodes. |
-| store-spec-review-1006 model.py, OPENED | an executable crash-cut model of v1 | ADAPTED | it had no oracle (every cut passed). v2's model adds one and the END rule, and its mutants show it can fail (§3.9). |
-| Convex npm-packages/convex/src/server/impl/query_impl.ts:279-312, OPENED | `paginate`: an opaque `continueCursor`, `maximumRowsRead` and `maximumBytesRead` | ADAPTED (v2.25) | its cursor is a served token that names a position but not the snapshot, so a later page can read another version, and its split cursors and page statuses serve a reactive query. Here a page names its Snapshot (`Moved` otherwise), and the served token waits for caller binding |
-| Goose stdlib/dictionary.goose:1-15, OPENED | the library's keyed collection is an open-addressing hash table with no order | NOT TAKEN (v2.25) | it has no ordered cursor to page, so there is nothing to adapt |
-| PostgreSQL 9ebc9a4, OPENED | `RecordTransactionCommit` (src/backend/access/transam/xact.c:1346-1616): lazy XID assignment skips WAL commit record and `XLogFlush` when `!TransactionIdIsValid(xid) && XactLastRecEnd == 0` | ADOPTED (v2.147) | `SELECT ... FOR UPDATE` still assigns an XID/row lock even on rejected branches; Hirsel's single writer needs no row locks and checks the final staged write set |
-| SQLite 795e28a, OPENED | `sqlite3PagerCommitPhaseOne` (src/pager.c:6558): skips `pagerWalFrames` / `sqlite3WalFrames` (src/wal.c:4376) and `xSync` when `eState < PAGER_WRITER_CACHEMOD` (including `BEGIN IMMEDIATE` with 0 dirty pages) | ADOPTED (v2.147) | once `PAGER_WRITER_CACHEMOD` is entered, a rolled-back savepoint with 0 dirty pages still writes page 1 as a commit frame (pager.c:6572-6578); Hirsel stages edits in memory and skips rolled-back callbacks cleanly |
-| FoundationDB 58f80b1, OPENED | `Transaction::commitMutations` (fdbclient/NativeAPI.cpp:4802-4811): returns immediately without contacting CommitProxy/TLog when `mutations` and `write_conflict_ranges` are empty (`committedVersion = invalidVersion`); explicit `write_conflict_ranges` still commits (CommitProxyServer.cpp:800-809) | ADAPTED (v2.147) | FDB's `getReadVersion()` is already TLog-durable; Hirsel's single writer can read an in-flight version, so Hirsel returns `Journal(frame_seq, branch, head)` instead of `invalidVersion` to gate output (L61) |
-| Turso 84382d4, OPENED | WAL (turso core/storage/pager.rs:4731-4737, 4846-4851): skips WAL write and sync when `dirty_pages.is_empty()`; MVCC (turso core/mvcc/database/mod.rs:3187-3192, 3347-3381, 3437-3455, 2841-2852): read-only and empty-log-record commits skip logical logging while still honoring Hekaton `WaitForDependencies` | ADOPTED (v2.147) | Hirsel mirrors MVCC's rule (skip WAL, wait for read-version durability) without per-tx dependency counters via `Journal(frame_seq, branch, head)` on its prefix-ordered journal |
-| TigerBeetle a2a3c706, OPENED | `Replica.on_request` / `primary_pipeline_prepare` (src/vsr/replica.zig:1937-2002, 7307-7430, 11257) and `StateMachine.commit` (src/state_machine.zig:2538-2740): routes read-only lookups and queries through the VSR journal and quorum commit for lease-free strict serializability (tigerbeetle docs/concepts/safety.md:31-35) | NOT TAKEN (v2.147, built in v2.152) | Directory (`log@1`) is LOCK-fenced so journaling read-only `store.run` buys no safety and caused 6.7× syncs on TATP; head-fenced Bucket and host-stream stores preserve lease-free authority freshness via one conditional head GET at skip time (F1) instead of writing a 0-op frame and `PUT head` |
-| LMDB ba47717, OPENED | `mdb_txn_renew0` (`libraries/liblmdb/mdb.c:3298-3374`), `mdb_find_oldest` (`:2649-2664`), `mdb_reader_check0` (`:12800-12849`), `mdb_cursor_next` (`:7884-7968`) | ADAPTED / REPLACED (v2.148) | O(1) read-only snapshot sharing over immutable pages and intra-leaf zero-copy pointers are adapted; fixed shared-memory reader slots (which block page reuse until `mdb_reader_check` on reader crash) and raw unsafe pointers are replaced by fd-free `Shared[SharedBacking]` (`CONC-15`) and statically checked `scoped fn` / `RowView[K, V]` (`OWN-19`–`OWN-22`) |
-| redb 2fc790d, OPENED | `ReadOnlyDatabase::begin_read` / `Database::begin_read` (`src/db.rs:666-703, 807-850`), `TransactionTracker` (`src/transaction_tracker.rs:106-210`), `Range` / `OwnedRange` (`src/table.rs:915-1044`), `AccessGuard::value` (`src/tree_store/btree_base.rs:222-284`) | ADAPTED (v2.148) | Refcounted immutable page sharing and lazy on-demand key/value decode are adapted; file-close reader invalidation (`DatabaseClosed`), MP active-transaction locks, and per-row `Arc` page-guard clones are replaced by self-contained `SharedBacking` (home `MEM-24` accounting) and leaf-run `visit_scan` (0 refcount ops per row) |
-| fjall 8700604, OPENED | `Snapshot` / `SnapshotNonce` / `SnapshotTracker` (`src/snapshot.rs:17-95`, `src/snapshot_nonce.rs:8-38`, `src/snapshot_tracker.rs:11-180`), `Iter` (`src/iter.rs:7-40`), `Guard::into_inner_if` (`src/guard.rs:8-153`) | ADAPTED / REPLACED (v2.148) | Independent refcounted snapshot lifetimes and selective filter-before-value decode are adapted; global MVCC GC watermark pinning (`lowest_freed_instant`) and boxed `dyn DoubleEndedIterator` returning owned slices are replaced by self-contained `SharedBacking` and zero-alloc `RowView[K, V]` |
-| SQLite 795e28a, OPENED | `walTryBeginRead` / `aReadMark[WAL_NREADER]` (`src/wal.c:358-396, 3258-3375, 3508-3612`), `sqlite3BtreePayloadFetch` (`src/btree.c:5481-5483`), `sqlite3BtreeNext` (`:6425-6443`), `OP_Column` lazy header parse (`src/vdbe.c:3115-3160`) | NOT TAKEN (#2) / ADAPTED (#3) (v2.148) | 5-slot `-shm` read-marks (which stall WAL checkpoint backfill) and duplicated per-connection caches are not taken; direct zero-copy leaf payload slicing and lazy prefix-field projection are adapted via `row_bytes` and `row_current_payload` without VDBE dispatch overhead |
-| fjall 8700604, OPENED | `JournalWriter` (`src/journal/writer.rs:19, 124-150, 203-234`): one flush/fsync per batch with no separate end-marker sync | ADAPTED (v2.150) | Hirsel keeps strict `O_DIRECT \| O_DSYNC` segment writes and a durable END for damage-vs-torn classification and live capture, and amortizes the END write over `end_groups` and `end_interval_ms` |
-| RocksDB 8582ee9, OPENED | `WriteThread::JoinBatchGroup` / `EnterAsBatchGroupLeader` (`db/write_thread.cc:226-259, 443-572`, bulk bypass `:454-458`): bounded leader-formed group commit with a bulk bypass | ADAPTED (v2.150) | RocksDB spins and yields across writer threads; Hirsel has one journal worker whose only wait is its own `receive_until`, with today's caps and a 64 KiB gather boundary past which an armed group admits nothing (v2.153) |
-| PostgreSQL 9ebc9a4, OPENED | `XLogFlush` (`src/backend/access/transam/xlog.c:139-140, 2867-2997`): `commit_delay` sleep gated by `commit_siblings` active backends | ADAPTED (v2.150) | a bounded commit delay, gated by worker-local arming instead of a sibling scan, ended at once by `Flush` when the single writer waits |
-| SQLite 795e28a, OPENED | `walFrames` (`src/wal.c:4139-4367`): one `sqlite3OsSync` (`:4313`) per commit, then the shared-memory header (`:4360`) with no second disk sync | ADAPTED (v2.150) | the `-shm` header is volatile and needs recovery; Hirsel keeps a durable END and amortizes its write |
-| LMDB ba47717, OPENED | `mdb_cursor_put` with `MDB_APPEND` (`libraries/liblmdb/mdb.c:8656-8668`): strict order against the rightmost key, refusing an out-of-order put with `MDB_KEYEXIST` without mutating | ADOPTED (v2.150; withdrawn v2.158; restored v2.159) | an opt-in ordered-write mode with its own refusal kind, which plain put never returns; `put_ordered` checks the whole input first (§1.3) |
-| RocksDB 8582ee9, OPENED | SST ingestion: `SstFileWriter::Rep::AddImpl` (`table/sst_file_writer.cc:264-270`) refuses a key not strictly above the previous one; `ExternalSstFileIngestionJob::Prepare` (`db/external_sst_file_ingestion_job.cc:244`) validates every file and refuses overlapping ranges (`:361`, `:377`, `:681`) before `Run` (`:777`) installs | ADOPTED (v2.159) | an opt-in bulk path with its own contract that validates its whole input before writing; Hirsel writes rows in place after validation instead of installing a file, so allocation `Full` can leave a staged prefix (§1.3) |
-| SQLite 795e28a, OPENED | statement journal: `subjournalPage` (`src/pager.c:4607`), statement rollback in `sqlite3VdbeCloseStatement` (`src/vdbeaux.c:3266-3289`): a multi-row statement saves each page's old image before changing it and rolls back on error | NOT TAKEN (v2.158) | all-or-nothing over a multi-row write keeps every replaced block until the statement ends, which is why `put_ordered` writes in place after validation (DESIGN-v2.2 §7.4 W1/W2) |
-| RocksDB 8582ee9, OPENED | `WriteBatch::RollbackToSavePoint` (`db/write_batch.cc:1894-1919`): truncates the batch to the save point and keeps its capacity | NOT TAKEN (v2.158) | a rollback after in-place staging leaves grown capacity charged |
-| FoundationDB record layer 915aa0e, OPENED | `FDBRecordStore.saveRecord` → `updateSecondaryIndexes` (`FDBRecordStore.java:628, 737-762`), `StandardIndexMaintainer.checkUniqueness` / `addUniquenessViolation` (`StandardIndexMaintainer.java:560, 576-612`): index entries maintained per record inside the transaction, violations recorded per record, no batch-wide pre-validation | ADOPTED (v2.158, as today's `put`) | per-record index maintenance and refusal, which `put_ordered`'s phase 2 reuses; its phase 1 is the batch layer (v2.159) |
 
 ---
 
@@ -6794,7 +6566,7 @@ Apply A2 to journal introductions too. A newly introduced pack must be fresh in 
 
 `proofs/store/StorePreviewHold.tla` checks these rules over conditional writes issued against a tag and applied later or never (`proofs/store/README.md` "Preview holds").
 
-**Prior art.** The direct-append file and directory barriers follow Goose's flush requirement (§10). RocksDB (8582ee9, `db/blob/blob_write_batch_transformer.cc`, `DBImpl::SyncBlobDirectWriteManagers`) writes the payload before the batch records its blob index. Format 15 adapts that order to independently retained journal, follower and archive prefixes. Goose’s file flush requirement (§10) also applies to restore publication on Darwin. Its syscall result alone cannot certify physical power cuts (§3.3c). ADAPTED: WAL-G refuses expiry when backup protection or a permanent WAL interval is unknown (64dcd4eb, `internal/databases/postgres/delete_util.go`, GetPermanentBackupsAndWalsChecked). The additional ordinal test here protects the unpublished upload that a reachability scan cannot see. ADOPTED for Preview holds: Neon's LSN lease (fa504217, `libs/pageserver_api/src/models.rs` `LsnLease`, `pageserver/src/tenant/timeline.rs` `make_lsn_lease`, `pageserver/src/tenant.rs` "Cull any expired leases"): `valid_until` guarantees access until that time, a renewal extends whatever lease the map still holds without checking that it is unexpired, and a lease ends when the GC pass culls it. ADAPTED: Neon keeps the map in one process and does not persist it, delaying GC by one lease length after a restart. Here the list is in the head, so the cull and the floor move are one conditional write.
+**Prior art.** The direct-append file and directory barriers follow the flush requirement in §3.2. RocksDB (8582ee9, `db/blob/blob_write_batch_transformer.cc`, `DBImpl::SyncBlobDirectWriteManagers`) writes the payload before the batch records its blob index. Format 15 adapts that order to independently retained journal, follower and archive prefixes. The file flush requirement also applies to restore publication on Darwin. Its syscall result alone cannot certify physical power cuts (§3.3c). ADAPTED: WAL-G refuses expiry when backup protection or a permanent WAL interval is unknown (64dcd4eb, `internal/databases/postgres/delete_util.go`, GetPermanentBackupsAndWalsChecked). The additional ordinal test here protects the unpublished upload that a reachability scan cannot see. ADOPTED for Preview holds: Neon's LSN lease (fa504217, `libs/pageserver_api/src/models.rs` `LsnLease`, `pageserver/src/tenant/timeline.rs` `make_lsn_lease`, `pageserver/src/tenant.rs` "Cull any expired leases"): `valid_until` guarantees access until that time, a renewal extends whatever lease the map still holds without checking that it is unexpired, and a lease ends when the GC pass culls it. ADAPTED: Neon keeps the map in one process and does not persist it, delaying GC by one lease length after a restart. Here the list is in the head, so the cull and the floor move are one conditional write.
 
 **Operations.** `archive describe` reports the binding, intervals, gaps, floor, through and settlement observations, garbage candidates and any supplied drill receipt. `archive verify` walks exact references and lengths; `--deep`<!-- doc-ref: planned --> verifies every reachable byte, digest and frame. Lost or corrupt data exits 1, contention 75. A cold drill uses the public restore and verify commands, read-only archive credentials and an offline source. Keep drill receipts outside the store. Without an independent source attestation a drill reports “restored and verified; source equality unmeasured.”
 
