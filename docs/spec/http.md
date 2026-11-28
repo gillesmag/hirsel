@@ -36,7 +36,8 @@ Neither backend nor transmit policy changes the HTTP result or replay inputs.
 ## Settings
 
 The runner column describes the unconfigured runner profile. Operators can select other
-limits. The Place entry point takes explicit HTTP and relay configurations. The std column
+limits. The Place entry point takes explicit HTTP and relay configurations. The runner
+binds the `place.http.*` settings listed below at activation. The std column
 gives the standalone defaults, including the fields returned by `std.http.defaults()`.
 An equals sign means the same value as the runner profile. Rows for other owners give their
 bounds or policies.
@@ -70,9 +71,10 @@ bounds or policies.
 | Ready request batch | 16 | = | Ready requests per cancellation check |
 | HTTP/1 chunk line bound | 1024 B | = | Includes extensions |
 | Length, chunk-size and port digit limits | 19, 16, 5 | = | Decimal, hexadecimal and decimal respectively |
-| Refusal retry delay | 1 s | = | `Retry-After` on socket, overload, abandoned or budget responses where specified |
-| Binding unavailable retry delay | 5 s | — | `Retry-After` on binding or mint unavailability |
-| Subscription retry delay | 1000 ms | — | SSE `retry` |
+| `place.http.refusal_retry_s` | 1 s | — | Refusal retry delay for runner responses under B-7 and B-11 |
+| Transport refusal retry delay | 1 s (fixed) | = | `Retry-After` on 503 responses issued by the std transport, including socket refusals |
+| `place.http.binding_retry_s` | 5 s | — | Binding unavailable retry delay for `Retry-After` on binding or mint unavailability |
+| `place.http.subscription_retry_ms` | 1000 ms | — | Subscription retry delay for the SSE `retry` field |
 | Fingerprinted asset lifetime | 31536000 s | = | `Cache-Control` max-age |
 | Raw stream data credits (`k`) | 2 | = | Outstanding data items |
 | I/O scratch size (`I`) | 8192 B | = | Connection, finish and client input buffer allowances |
@@ -84,7 +86,8 @@ bounds or policies.
 | Stream guard probe allowance | 4096 B | = | Writer's release-check workspace |
 | Encoded-body header allowance | 131072 B | = | Extra wire bytes when decoding |
 | JSON depth limit | 64 levels | — | Argument and reply nesting |
-| `relay_sends_max`, `relay_positions_max`, `relay_principal_max` | 1024, 1024, 5 | — | Outstanding sends, positions, positions per principal |
+| `relay_sends_max`, `relay_positions_max` | 1024, 1024 | — | Outstanding sends and positions |
+| `place.http.relay_principal_max` | 5 | — | Held relay positions per Caller |
 | Application error status | 422 | — | Generator default |
 | `op_record_max` | 16384 B | — | Stored operation metadata including both schemas |
 | Reclaim batch, orphan examination limit | 2, 3 | — | Expired rows per scope and entries examined per sweep |
@@ -121,7 +124,7 @@ cap again and move the count. The source rules cover absent, repeated and malfor
 `X-Forwarded-For` and ignore untrusted forwarding.
 [Ingress policy](../../core/std/api/ingress_policy.md)
 
-A refusal slot buys a static 503 with `Connection: close` and the refusal retry delay,
+A refusal slot buys a static 503 with `Connection: close` and the transport refusal retry delay,
 followed by `net.finish`, all by accept + `refuse_ms`. With no free slot the supervisor
 closes immediately without a response. Refusals occupy their own population and never wait
 on a client in the supervisor.
@@ -671,11 +674,12 @@ use publisher credit and have no producer task or producer-owned event.
 
 The runner's generated handler takes opaque connection state `HttpConnection[G,H]`. The
 matched route tag selects the registered binding and its entry for admission (B-2).
-Application-defined managed handlers use the deferred public `runner.Ctx`. It grants the
-admitted principal, calls on the entries named by the route, and reads or subscriptions on
-its named queries. A call through `ctx.call` outside that set returns `Refused(NotAllowed)`
-before forwarding. Only the runner holds managed-store write authority. A handler writes through a transact entry, with no `Db`, `Tx`, `Head` or
-Place grants.
+An application-defined managed handler receives a request-scoped `runner.Ctx`.
+`ctx.caller` returns the admitted Caller. The route declares which entries `ctx.call`
+may call, which queries `ctx.read` may read and which queries `ctx.subscribe` may
+subscribe to. A call outside its list returns `Refused(NotAllowed)` before forwarding.
+Only the runner holds managed-store write authority. A handler writes through a transact
+entry, with no `Db`, `Tx`, `Head` or Place grants.
 
 ### B-2: One transport-neutral ingress service
 
@@ -706,8 +710,10 @@ preparation, including K-9 for retirement, creates a `Send`. The stream key is
 `caller_key ‖ t u64 BE ‖ n u64 BE`. No bearer token is stored.
 
 Admission counts sockets per source and globally, session and pending slots, the runner's
-per-session send allowance, and HTTP relay sends and positions. HTTP uses relay capacity
-independently of WebSocket flow control. The per-source cap applies to sockets and does not
+per-session send allowance, and HTTP relay sends and positions. WebSocket sessions use
+cumulative grants in calls and bytes under the
+[runner call-credit protocol](../../core/programs/runner/RUNNER-SPEC.md#31-call-credit).
+HTTP uses relay capacity independently. The per-source cap applies to sockets and does not
 bound relay positions. Hirsel sets no request rate by IP or Caller. A proxy or application
 may impose such a policy. Before upgrade, HTTP-1 owns refusal. After upgrade, a full frame
 pool gives WebSocket Close 1013, a rejected credential Close 1008. A refused HTTP credential
@@ -1070,8 +1076,9 @@ mint refuses open with `KeyedNoGrant(op)`. A call mint is unnecessary.
 
 The first admission commits an immutable op record containing entry key, argument and result
 schemas, field mapping in declaration order, method, both statuses, retention and quotas,
-`arg_max`, entry byte and step bounds, deadline, claim function identity bytes (PROG-9) and
-selected header names. It contains no credential. A route may move if its captures still
+`body_max` (the maximum decoded request body in bytes), `arg_max`, entry byte and step
+bounds, deadline, claim function identity bytes (PROG-9) and selected header names.
+It contains no credential. A route may move if its captures still
 match the record's Path fields. Open compares active declarations with the record. For
 retirement it checks method, claim identity, header names and captures, and checks declared
 quota under K-8. A changed policy refuses open with `KeyedOpChanged(op, field)`. Use a new
@@ -1120,7 +1127,7 @@ credential (`Error(())`, 401).
 Keyed claims are Store control state (F2). A successful body commits its application effects
 and terminal control writes together. An application error or failed run commits only the
 control writes, including its reply. The journal and checkpoint carry the keyed trees.
-See STORE AP1a for the commit payload.
+Under STORE AP1a, a serving commit carries no call record.
 
 Let `O = len8 ‖ op`, `C = issuer u8 ‖ len8 ‖ subject` and `Q = O ‖ C ‖ len8 ‖ key`. Here
 each `len8` prefixes its following bytes. Use `o`, `c` and `q` for their maximum encoded
@@ -1334,13 +1341,6 @@ Scheduling inputs include the ready-batch cancellation point, admission outcomes
 offers and receives, retirement wakes and sweeps, and the recovery queue's starts. Request
 views, framing, routing, JSON, digest, SSE bytes, credit and timer decisions, byte charges
 and step accounting are computed from the run. Serving a built asset adds no file read.
-
-## Deferred contracts (not built)
-
-B-1 specifies the public context for application-defined managed handlers. B-3 and K-1 require recovery selection per
-transact entry. The runner owns the cumulative call-credit protocol that sizes grants in
-B-2. STORE AP1a owns the recording-free serving commit and its frame budget in K-4 and K-7.
-These contracts are specified here pending implementation.
 
 ## Law references
 
