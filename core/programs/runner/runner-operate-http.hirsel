@@ -66,6 +66,12 @@ type HttpPlaceFront[G: send, H: shareable + inert + send]: send {
 /// and drains the listener within http.drain_ms before closing the Store.
 pub fn operate_http[G: send, H: shareable + inert + send, S: send](take config: HttpPlaceConfig[G,
     H, S], take stop: Receiver[()]) -> Result[(), HttpPlaceError] waits {
+    operate_http_with_settings(take config, take stop, operator.defaults())
+}
+
+pub fn operate_http_with_settings[G: send, H: shareable + inert + send, S: send](
+    take config: HttpPlaceConfig[G, H, S], take stop: Receiver[()],
+    settings: operator.BoundPlace) -> Result[(), HttpPlaceError] waits {
     let HttpPlaceConfig(backing: take backing, options: take options, selection: take selection,
         place, schema, on_migrate, listener: take listener, raw: take raw, http: take http, relay,
         grants: take grants, triggers: take triggering, clock, tasks, random, n_place, n_publisher,
@@ -94,7 +100,7 @@ pub fn operate_http[G: send, H: shareable + inert + send, S: send](take config: 
             return Error(take problem)
         },
     }
-    let placing = registered_placing(place, n_place, registered)
+    let placing = with_place_settings(registered_placing(place, n_place, registered), settings)
     let (take drive_config, take attempt) = match take triggering {
         Some(HttpTriggers(drive: take cfg, attempt: take mint)) => (Some(take cfg), Some(
             take mint)),

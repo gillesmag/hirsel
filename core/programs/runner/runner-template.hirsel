@@ -205,6 +205,7 @@ pub opaque type Placing[G: send, H: shareable + inert + send]: send {
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
     n_place: u64,
     made: Result[(Arc[Template[G]], RoomPlan), RegisterError],
+    settings: operator.BoundPlace,
 }
 
 // The n_place a launch runs `p` under: the launch's explicit one (launch words 16 and 0, as
@@ -224,14 +225,16 @@ pub fn placing_of[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[
 
 fn registered_placing[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G,
     H]) -> Result[(), RegisterError]], n_place: u64, r: Registry[G, H]) -> Placing[G, H] {
-    Placing(place: place, n_place: n_place, made: Ok((arc.share(r.t), fold_rooms(r))))
+    Placing(place: place, n_place: n_place, made: Ok((arc.share(r.t), fold_rooms(r))),
+        settings: operator.defaults())
 }
 
 fn placing_at[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) ->
     Result[(), RegisterError]], n_place: u64) -> Placing[G, H] {
     match placed(place, n_place) {
         Ok(r) => registered_placing(place, n_place, r),
-        Error(take e) => Placing(place: place, n_place: n_place, made: Error(take e)),
+        Error(take e) => Placing(place: place, n_place: n_place, made: Error(take e),
+            settings: operator.defaults()),
     }
 }
 
@@ -246,7 +249,15 @@ pub fn share_placing[G: send, H: shareable + inert + send](p: Placing[G, H]) -> 
         Ok(kept) => Ok((arc.share(kept.0), kept.1)),
         Error(e) => Error(clone(e)),
     }
-    Placing(place: p.place, n_place: p.n_place, made: take made)
+    Placing(place: p.place, n_place: p.n_place, made: take made, settings: clone(p.settings))
+}
+
+/// Bind resolved settings for an instance before passing its Placing to operate_placed.
+pub fn with_place_settings[G: send, H: shareable + inert + send](take p: Placing[G, H],
+    settings: operator.BoundPlace) -> Placing[G, H] {
+    let mut configured = take p
+    configured.settings = clone(settings)
+    take configured
 }
 
 // A Registry whose adapters this task calls: `place` replayed against the shared Template

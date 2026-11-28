@@ -52,6 +52,7 @@ pkg_v1.Package(
         ("runner-http-binding.hirsel", "runner"),
         ("runner-keyed-binding.hirsel", "runner"),
         ("runner-keyed-recovery.hirsel", "runner"),
+        ("runner-settings.hirsel", "operator"),
         ("runner-http-arguments.hirsel", "runner"),
         ("runner-http-response.hirsel", "runner"),
         ("runner-http-stream.hirsel", "runner"),
@@ -213,6 +214,7 @@ pkg_v1.Package(
             // L21r: the front's run holds n_e = 192 MiB beside a 36,000,000 B store and the
             // HTTP listener, relay and client tasks.
             ("runner@1/runner/refused_front_fails_after_recover_max", TestRun(limit: Some(805306368))),
+            ("runner@1/runner/first_keyed_refusal_uses_reserved_reply", TestRun(limit: Some(805306368))),
             // L17: a store at the Tiered floor (r = 182,375,272 B, the pager's C + K + P
             // among it), the head, the HTTP listener, the relay and the client tasks.
             ("runner@1/runner/keyed_http_join_on_cold_read", TestRun(limit: Some(536870912))),

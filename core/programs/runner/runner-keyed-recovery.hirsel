@@ -1,7 +1,3 @@
-const CLAIM_RECOVER_MS: u64 = 1000
-
-const CLAIM_RECOVER_MAX: u8 = 3
-
 type ClaimMember: shareable + send {
     refusals: u8,
     queued: Option[u64]
@@ -11,11 +7,13 @@ type ClaimQueue {
     members: std.omap.OMap[Bytes, ClaimMember],
     fifo: std.omap.OMap[u64, Bytes],
     next_sequence: u64,
-    stamps: u64
+    stamps: u64,
+    retry_limit: u8,
 }
 
-fn new_claim_queue() -> ClaimQueue {
-    ClaimQueue(members: std.omap.new(), fifo: std.omap.new(), next_sequence: 0, stamps: 0)
+fn new_claim_queue(settings: operator.BoundPlace) -> ClaimQueue {
+    ClaimQueue(members: std.omap.new(), fifo: std.omap.new(), next_sequence: 0, stamps: 0,
+        retry_limit: operator.max_refusals(settings) - 1u8)
 }
 
 fn claim_map_bytes(n: u64, slot_width: u64) -> Option[u64] {
@@ -87,13 +85,17 @@ fn recovery_refused(mut queue: ClaimQueue, key: Bytes) -> bool {
     if let Some(sequence) = member.queued {
         queue.fifo = std.omap.remove(mut queue.stamps, queue.fifo, sequence)
     }
-    let refused = member.refusals + 1
-    set_claim_member(mut queue, key, ClaimMember(refusals: refused, queued: None))
-    if refused == CLAIM_RECOVER_MAX {
-        return true
+    let terminal = member.refusals >= queue.retry_limit
+    let refused = if terminal {
+        member.refusals
+    } else {
+        member.refusals + 1u8
     }
-    enqueue_recovery(mut queue, key)
-    false
+    set_claim_member(mut queue, key, ClaimMember(refusals: refused, queued: None))
+    if !terminal {
+        enqueue_recovery(mut queue, key)
+    }
+    terminal
 }
 
 fn recovery_replied(mut queue: ClaimQueue, key: Bytes) {
@@ -106,15 +108,23 @@ fn recovery_replied(mut queue: ClaimQueue, key: Bytes) {
 
 type ClaimRecoveryTimer: send {
     clock: Clock,
-    inbox: Sender[HeadInput]
+    inbox: Sender[HeadInput],
+    period_ns: u64,
+    first_tick: Option[u64],
 }
 
 fn tick_claim_recovery(take timer: ClaimRecoveryTimer) -> () waits {
-    loop {
-        std.clock.sleep_ns(timer.clock, CLAIM_RECOVER_MS * 1000000)
+    let mut next = match timer.first_tick {
+        Some(at) => Some(at),
+        None => int.checked_add(host.mono_ns(timer.clock), timer.period_ns),
+    }
+    while let Some(at) = next {
+        host.sleep_until(timer.clock, at)
         if let Error(Closed(_)) = channel.try_send(timer.inbox, RecoveryTick) {
             return
         }
+        // An out-of-range deadline has no tick within this clock's remaining time.
+        next = int.checked_add(host.mono_ns(timer.clock), timer.period_ns)
     }
 }
 
@@ -136,7 +146,8 @@ type ParkedRecovery {
 type RecoverClaims {
     queue: ClaimQueue,
     parked: List[ParkedRecovery],
-    sweep: store.ClaimSweep
+    sweep: store.ClaimSweep,
+    timing: (u64, Option[u64]),
 }
 
 fn recovery_registered[G: send, H: shareable + inert + send](reg: Registry[G, H], origin: Bytes,
@@ -152,8 +163,8 @@ fn recovery_registered[G: send, H: shareable + inert + send](reg: Registry[G, H]
     }
 }
 
-fn startup_claims[G: send, H: shareable + inert + send](mut db: store.Db, reg: Registry[G, H]) ->
-    Result[Option[Box[RecoverClaims]], OpenError] waits {
+fn startup_claims[G: send, H: shareable + inert + send](mut db: store.Db, reg: Registry[G, H],
+    settings: operator.BoundPlace) -> Result[Option[Box[RecoverClaims]], OpenError] waits {
     check_keyed_registrations(db, reg)?
     let origin = claim_origin(db)
     let dropped = store.check_dropped_claim_ops(mut db, scoped fn(op: Bytes) -> bool {
@@ -168,7 +179,7 @@ fn startup_claims[G: send, H: shareable + inert + send](mut db: store.Db, reg: R
             last_expiry: gone.last_expiry)))
     }
     let mut scan = store.open_claim_cursor(db)
-    let mut queue = new_claim_queue()
+    let mut queue = new_claim_queue(settings)
     while let Some(take claim) = store.next_open_claim(mut scan) {
         // The Store cursor returns length-prefixed operation keys.
         if list.starts_with_at(claim, 1, origin) {
@@ -179,7 +190,7 @@ fn startup_claims[G: send, H: shareable + inert + send](mut db: store.Db, reg: R
         return Ok(None)
     }
     Ok(Some(box.new(RecoverClaims(queue: take queue, parked: list.new(),
-        sweep: store.claim_sweep_start()))))
+        sweep: store.claim_sweep_start(), timing: operator.recovery_timing(settings)))))
 }
 
 fn claim_run_record(activation: KeyedEntryRecord, arguments: Bytes, revision: Option[Bytes],

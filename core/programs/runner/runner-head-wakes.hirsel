@@ -60,10 +60,11 @@ fn head_wakes[G: send, H: shareable + inert + send](mut hd: Head[G, H], take inb
     Result[(), store.Error]) {
     let mut helpers: List[Task[()]] = list.new()
     let notices = store.sync_notices(mut hd.db)
-    let recovering_claims = match hd.recovery {
-        Some(_) => true,
-        None => false
+    let recovery = match view hd.recovery {
+        Some(state) => Some(state.timing),
+        None => None,
     }
+    let recovering_claims = !none(recovery)
     if none(notices) && !recovering_claims {
         return (take inbox, take helpers, Ok(()))
     }
@@ -105,8 +106,9 @@ fn head_wakes[G: send, H: shareable + inert + send](mut hd: Head[G, H], take inb
             list.push(mut helpers, take running)
         }
     }
-    if recovering_claims {
-        let timer = ClaimRecoveryTimer(clock: store.claim_clock(hd.db), inbox: channel.sender(to))
+    if let Some((period_ns, first_tick)) = recovery {
+        let timer = ClaimRecoveryTimer(clock: store.claim_clock(hd.db), inbox: channel.sender(to),
+            period_ns, first_tick)
         match task.try_spawn(tasks, bytes 4096, take timer, tick_claim_recovery) {
             Ok(take running) => list.push(mut helpers, take running),
             Error((problem, _)) => return (take woken, take helpers, Error(Full(Allocation(

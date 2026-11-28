@@ -1,0 +1,165 @@
+pub type Settings {
+    place_template: Option[Place],
+    places: Option[Map[String, Place]],
+}
+
+pub type Place {
+    keyed: Option[Keyed],
+}
+
+pub type Keyed {
+    recover_ms: Option[u64],
+    recover_max: Option[u8],
+}
+
+pub type Source: send = Default | HostTemplate | PlaceInstance
+
+pub type Refusal = Data(document: String, place: String, detail: std.data.DataError) | Range(
+    document: String, place: String, source: Source, key: String, value: u64, min: u64, max: u64)
+    | Deadline(document: String, place: String, source: Source, key: String, period_ns: u64,
+    now_ns: u64)
+
+pub opaque type BoundPlace: shareable + send {
+    recovery_ns: u64,
+    max_refusals: u8,
+    first_tick: Option[u64],
+}
+
+type Setting {
+    key: String,
+    anchor: String,
+    value_type: String,
+    unit: String,
+    default_value: u64,
+    min: u64,
+    max: u64,
+    effect: String,
+    refusal: String,
+}
+
+const NS_PER_MS: u64 = 1000000u64
+
+fn recover_ms() -> Setting {
+    Setting(key: "place.keyed.recover_ms", anchor: "place-keyed-recover-ms", value_type: "u64",
+        unit: "milliseconds", default_value: 1000u64, min: 1u64, max: 18446744073709551615u64 /
+        NS_PER_MS,
+        effect: "Sets the interval of the keyed recovery timer. Stored claims and replies keep their existing format and contents.",
+        refusal: "Refuses a period outside the range or a first deadline that the activation clock cannot represent.")
+}
+
+fn recover_max() -> Setting {
+    Setting(key: "place.keyed.recover_max", anchor: "place-keyed-recover-max", value_type: "u8",
+        unit: "refusals per claim per open", default_value: 3u64, min: 1u64, max: 255u64,
+        effect: "Commits the reserved terminal reply on this refusal. Changing the count leaves each claim's terminal reservation intact.",
+        refusal: "Refuses zero and values outside the input type.")
+}
+
+pub fn defaults() -> BoundPlace {
+    BoundPlace(recovery_ns: recover_ms().default_value * NS_PER_MS, max_refusals: int.narrow(
+        recover_max().default_value), first_tick: None)
+}
+
+pub fn recovery_timing(settings: BoundPlace) -> (u64, Option[u64]) {
+    (settings.recovery_ns, settings.first_tick)
+}
+
+pub fn max_refusals(settings: BoundPlace) -> u8 {
+    settings.max_refusals
+}
+
+pub fn read(input: Bytes, limits: std.data.Limits, document: String, place: String, now_ns: u64) ->
+    Result[BoundPlace, Refusal] {
+    let witness: std.data.Witness[Settings] = std.data.witness("operator")
+    let settings = std.data.decode(witness, input, limits) ?=> |take detail| Data(document: clone(
+        document), place: clone(place), detail: take detail)
+    resolve(settings, document, place, now_ns)
+}
+
+fn keyed(input: Option[Keyed]) -> Keyed {
+    if let Some(settings) = input {
+        return clone(settings)
+    }
+    Keyed(recover_ms: None, recover_max: None)
+}
+
+fn selected[T: plain](instance: Option[T], template: Option[T], default_value: T) -> (T, Source) {
+    if let Some(value) = instance {
+        return (value, PlaceInstance)
+    }
+    if let Some(value) = template {
+        return (value, HostTemplate)
+    }
+    (default_value, Default)
+}
+
+fn range(setting: Setting, value: u64, source: Source, document: String, place: String) -> Refusal {
+    Range(document: clone(document), place: clone(place), source: source, key: clone(setting.key),
+        value: value, min: setting.min, max: setting.max)
+}
+
+pub fn resolve(settings: Settings, document: String, place: String, now_ns: u64) -> Result[
+    BoundPlace, Refusal] {
+    let template = match settings.place_template {
+        Some(template) => keyed(template.keyed),
+        None => keyed(None),
+    }
+    let instance = match settings.places {
+        Some(places) => match map.get(places, place) {
+            Some(instance) => keyed(instance.keyed),
+            None => keyed(None),
+        },
+        None => keyed(None),
+    }
+    let period_spec = recover_ms()
+    let count_spec = recover_max()
+    let (period, period_source) = selected(instance.recover_ms, template.recover_ms,
+        period_spec.default_value)
+    let (count, count_source) = selected(instance.recover_max, template.recover_max, int.narrow(
+        count_spec.default_value))
+    let Some(period_ns) = int.checked_mul(period, NS_PER_MS) else {
+        return Error(range(period_spec, period, period_source, document, place))
+    }
+    if period < period_spec.min {
+        return Error(range(period_spec, period, period_source, document, place))
+    }
+    let widened_count: u64 = int.widen(count)
+    if widened_count < count_spec.min {
+        return Error(range(count_spec, widened_count, count_source, document, place))
+    }
+    let Some(first_tick) = int.checked_add(now_ns, period_ns) else {
+        return Error(Deadline(document: clone(document), place: clone(place), source: period_source,
+            key: clone(period_spec.key), period_ns: period_ns, now_ns: now_ns))
+    }
+    Ok(BoundPlace(recovery_ns: period_ns, max_refusals: count, first_tick: Some(first_tick)))
+}
+
+pub fn reference() -> String {
+    let mut output = string.from("# Operator settings\n\n")
+    string.push(mut output, "<!-- Generated by core/tools/settings_reference.py. -->\n\n")
+    string.push(mut output,
+        "Resolve a Place's `.hcfg` document with `runner.operator.read` before opening it. Pass the result to `runner.with_place_settings` for a managed Place or to `runner.operate_http_with_settings` for an HTTP Place.\n")
+    for setting in[recover_ms(), recover_max()] {
+        string.push(mut output, "\n<a id=\"")
+        string.push(mut output, setting.anchor)
+        string.push(mut output, "\"></a>\n\n## `")
+        string.push(mut output, setting.key)
+        string.push(mut output, "`\n\n")
+        string.push(mut output,
+            "Runner binds this setting for a Place with keyed recovery at activation. The Place owner can override the default. The value is a `")
+        string.push(mut output, setting.value_type)
+        string.push(mut output, "` in ")
+        string.push(mut output, setting.unit)
+        string.push(mut output, ". The default is ")
+        string.push_u64(mut output, setting.default_value)
+        string.push(mut output, " and the range is ")
+        string.push_u64(mut output, setting.min)
+        string.push(mut output, " through ")
+        string.push_u64(mut output, setting.max)
+        string.push(mut output, ".\n\n")
+        string.push(mut output, setting.effect)
+        string.push(mut output, " ")
+        string.push(mut output, setting.refusal)
+        string.push(mut output, "\n")
+    }
+    take output
+}

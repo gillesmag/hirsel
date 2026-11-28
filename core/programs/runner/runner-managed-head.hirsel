@@ -344,7 +344,7 @@ fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: R
     take mail: Mailbox, tasks: Tasks, n_publisher: u64, take trigger_drive: Option[Box[TriggerDrive[
     G]]]) -> Result[(Head[G, H], Task[()]), OpenError] waits {
     let mut owned = take db
-    let recovery = match startup_claims(mut owned, r) {
+    let recovery = match startup_claims(mut owned, r, placing.settings) {
         Ok(take prepared) => take prepared,
         Error(take problem) => {
             let _ = close_store(take owned);

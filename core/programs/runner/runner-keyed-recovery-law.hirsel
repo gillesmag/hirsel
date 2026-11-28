@@ -85,7 +85,7 @@ fn retired_quota_checked_before_idle_keyed_recovery(d: Dir, random: Random, task
     let held = store.version(store.snapshot(reopened))
     for declared in[1u64, 3u64] {
         let incorrect = recovery_law_retired(declared)
-        match startup_claims(mut reopened, incorrect) {
+        match startup_claims(mut reopened, incorrect, operator.defaults()) {
             Error(KeyedOpQuotaChanged(op, requested, saved)) if op == b"pay" && requested ==
                 declared && saved == 2 => (),
             _ => fail("retired quota mismatch did not name the declaration and stored quota"),
@@ -102,7 +102,7 @@ fn retired_quota_checked_before_idle_keyed_recovery(d: Dir, random: Random, task
     if claim_recovery_bytes(2) != Some(reserved) {
         fail("recovery envelope differs from the declared quota cost")
     }
-    let Ok(take recovery) = startup_claims(mut reopened, reg) else {
+    let Ok(take recovery) = startup_claims(mut reopened, reg, operator.defaults()) else {
         fail("an exact retired quota was refused")
     }
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2)
@@ -156,7 +156,7 @@ fn recovery_law_order(mut queue: ClaimQueue) -> List[Bytes] {
 // replied by a client before its turn leaves no queue entry or member.
 @test
 fn recovery_queue_runs_each_claim_once() -> Result[(), ()] {
-    let mut queue = new_claim_queue()
+    let mut queue = new_claim_queue(operator.defaults())
     enqueue_recovery(mut queue, b"a")
     enqueue_recovery(mut queue, b"a")
     enqueue_recovery(mut queue, b"b")
@@ -468,5 +468,143 @@ fn refused_front_fails_after_recover_max(d: Dir, random: Random, tasks: Tasks, n
     }
     result.unwrap(store.close(take finished))
     result.unwrap(std.dir.remove_all(d, name))
+    Ok(())
+}
+
+@test
+fn first_keyed_refusal_uses_reserved_reply(d: Dir, random: Random, tasks: Tasks) -> Result[(),
+    ()] waits {
+    let (time, take clock_handle) = provide.clock(0u64, 100u64)
+    let input =
+        b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_ms: Some(10), recover_max: Some(2))))), places: Some([(\"checkout\", Place(keyed: Some(Keyed(recover_max: Some(1)))))]))"
+    let settings = result.unwrap(operator.read(input, recovery_settings_limits(), "serving.hcfg",
+        "checkout", host.mono_ns(time)))
+    let mut name = string.with_capacity(32u64)
+    let dir = result.unwrap(host.mkdtemp(d, mut name))
+    let definition: HttpOpPlace = code.describe(front_place)
+    let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
+    options.resident_limit = FRONT_LIMIT
+    let mut seeded = result.unwrap(store.open(tasks, dir, time, random, options))
+    let (take seed_reg, _, _, _) = result.unwrap(head_prepare(mut seeded, Install(fate.none()),
+        false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+    let entry = http_law_key(seed_reg.t.exported[0u64])
+    let Some(KeyedRegistration(policy: Some(policy), ..)) = map.get(seed_reg.t.keyed,
+        b"increment") else {
+        fail("the keyed op has no policy")
+    }
+    front_admit(mut seeded, entry, policy, b"one", "big")
+    result.unwrap(store.close(take seeded))
+    options.create = false
+    let mut db = result.unwrap(store.open(tasks, dir, time, random, options))
+    let (take reg, take handles, _, take identity) = result.unwrap(head_prepare(mut db, Install(
+        fate.none()), false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES,
+        tasks))
+    let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
+    let mail = result.unwrap(mailbox(16u64))
+    let work = task.spawn(tasks, bytes 65536u64, (take clock_handle, take head, 10000000u64),
+        recovery_law_ticks)
+    let placing = with_place_settings(registered_placing(definition, HTTP_LAW_PLACE_BYTES, reg),
+        settings)
+    if let Error(take problem) = run_head(take db, take reg, take identity, take handles,
+        take placing, HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64, None,
+        None) {
+        fail(start_text(Open(take problem)))
+    }
+    result.unwrap(task.join(take work))
+    if host.mono_ns(time) != 10000000u64 {
+        fail("the timer did not take its interval from the host template")
+    }
+    let mut finished = result.unwrap(store.open(tasks, dir, time, random, options))
+    let Failed(OutOfBytes(refused)) = front_reply(mut finished, entry, b"one", "big") else {
+        fail("the first refusal did not commit the reserved OutOfBytes reply")
+    }
+    if refused.available != FRONT_LIMIT || refused.requested < FRONT_ROWS * 78u64 {
+        fail("the reserved reply did not name the first refusal's capacity")
+    }
+    result.unwrap(store.close(take finished))
+    result.unwrap(std.dir.remove_all(d, name))
+    Ok(())
+}
+
+fn recovery_settings_limits() -> std.data.Limits {
+    std.data.Limits(input_bytes: 4096u64, depth: 32u64, nodes: 256u64, collection: 16u64,
+        decoded_bytes: 8192u64, comparison_bytes: 8192u64, diagnostics: 1u64)
+}
+
+@test
+fn keyed_recovery_refuses_invalid_settings() -> Result[(), ()] {
+    let limits = recovery_settings_limits()
+    let document = "serving.hcfg"
+    let place = "checkout"
+    let zero_count =
+        b"operator.Settings(places: Some([(\"checkout\", Place(keyed: Some(Keyed(recover_max: Some(0)))))]))"
+    match operator.read(zero_count, limits, document, place, 0u64) {
+        Error(Range(document: file, place: target, source: PlaceInstance, key, value: 0, min: 1,
+            max: 255)) if file == document && target == place && key == "place.keyed.recover_max" =>
+            (),
+        _ => fail("an explicit zero refusal count did not name its Place assignment"),
+    }
+    let zero_ms =
+        b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_ms: Some(0))))))"
+    match operator.read(zero_ms, limits, document, place, 0u64) {
+        Error(Range(source: HostTemplate, key, value: 0, min: 1, ..)) if key ==
+            "place.keyed.recover_ms" => (),
+        _ => fail("a zero interval did not name its host template assignment"),
+    }
+    let overflow =
+        b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_ms: Some(18446744073710))))))"
+    match operator.read(overflow, limits, document, place, 0u64) {
+        Error(Range(key, value: 18446744073710, max: 18446744073709, ..)) if key ==
+            "place.keyed.recover_ms" => (),
+        _ => fail("the settings resolver accepted a nanosecond conversion that overflows"),
+    }
+    let one_ms =
+        b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_ms: Some(1))))))"
+    match operator.read(one_ms, limits, document, place, 18446744073709551614u64) {
+        Error(Deadline(key, now_ns: 18446744073709551614, period_ns: 1000000, ..)) if key ==
+            "place.keyed.recover_ms" => (),
+        _ => fail(
+            "the settings resolver accepted an interval with no representable first deadline"),
+    }
+    let duplicate =
+        b"operator.Settings(places: Some([(\"checkout\", Place()), (\"checkout\", Place())]))"
+    match operator.read(duplicate, limits, document, place, 0u64) {
+        Error(Data(detail: error, ..)) if !none(error.related) => (),
+        _ => fail("the repeated Place setting did not report both spans"),
+    }
+    for input in[b"operator.Settings(keyed: Some(Keyed()))", b"operator.Settings(windows: None)",
+        b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_max: Some(256))))))",
+        b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_ms: Some(Seconds(1)))))))"] {
+        match operator.read(input, limits, document, place, 0u64) {
+            Error(Data(detail: std.data.DataError(reason: Invalid(_), ..), ..)) => (),
+            _ => fail("typed decode accepted an unsupported key, owner or value"),
+        }
+    }
+    let mut underfunded = limits
+    underfunded.input_bytes = 1u64
+    match operator.read(one_ms, underfunded, document, place, 0u64) {
+        Error(Data(detail: std.data.DataError(reason: Limit(_), ..), ..)) => (),
+        _ => fail("the settings decoder ignored its input budget"),
+    }
+    Ok(())
+}
+
+@test
+fn keyed_refusal_ceiling_does_not_wrap() -> Result[(), ()] {
+    let maximum =
+        b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_max: Some(255))))))"
+    let settings = result.unwrap(operator.read(maximum, recovery_settings_limits(), "serving.hcfg",
+        "checkout", 0u64))
+    let mut queue = new_claim_queue(settings)
+    for attempt in 1u64 .. 255u64 {
+        if recovery_refused(mut queue, b"claim") {
+            let mut shown = string.from("refusal terminated before 255 at ")
+            string.push_u64(mut shown, attempt)
+            fail(take shown)
+        }
+    }
+    if !recovery_refused(mut queue, b"claim") || !recovery_refused(mut queue, b"claim") {
+        fail("the claim did not stay terminal at the refusal ceiling")
+    }
     Ok(())
 }
