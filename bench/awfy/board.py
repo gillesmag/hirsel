@@ -25,6 +25,7 @@ import awfy_measure
 import board_baseline
 import board_host
 import board_markdown
+import board_rows
 import board_size
 import build
 import comparison
@@ -93,7 +94,7 @@ def load(name, path):
 
 place_density = load("place_density", ROOT / "bench/place-density/run.py")
 EXPECTED = {**awfy_measure.EXPECTED, "Startup": tuple(label for _, label in STARTUP.values()),
-            place_density.GOAL: (place_density.ROW,), **board_counters.EXPECTED}
+            place_density.GOAL: (place_density.ROW,), **board_counters.EXPECTED, "S4": tuple(board_rows.S4_COUNTS)}
 
 
 def git(directory, *args):
@@ -124,21 +125,6 @@ def accepted(path):
     result = json.loads(path.read_text())
     if not result.get("accepted") or result.get("stopped"):
         raise ValueError(f"build not accepted: {path}")
-
-
-def ratios(samples, fields):
-    numerator = samples.get("hirsel", {})
-    result = {}
-    for side in ("rust", "goose"):
-        denominator = samples.get(side, {})
-        result[side] = {}
-        if numerator.get("status") != "ok" or denominator.get("status") != "ok":
-            continue
-        for field in fields:
-            left, right = float(numerator[field]), float(denominator[field])
-            if math.isfinite(left) and math.isfinite(right) and left > 0 and right > 0:
-                result[side][field] = left / right
-    return result
 
 
 def inactive_counters(report):
@@ -193,6 +179,8 @@ class Board:
             nightly = self.finish_nightly(baseline)
             if nightly != 0:
                 status = nightly
+        if status == 0 and not self.report["complete"]:
+            status = 1
         self.report["exit_status"] = status
         self.save()
         print(self.out / "board.md", flush=True)
@@ -210,13 +198,13 @@ class Board:
             self.report["counter_refusal"] = str(error)
             return receipt.REFUSED
         self.report["counter_comparison"] = gates
-        if not self.report["complete"]:
+        if not self.performance_complete():
             return 1
         return 3 if any(gate["status"] == "fail" for gate in gates) else 0
 
     def finish_nightly(self, baseline):
         blocked = inactive_counters(self.report)
-        if not self.report["complete"] and not blocked:
+        if not self.performance_complete() and not blocked:
             status = 1
         elif baseline is not None:
             status = self.compare_previous(baseline, blocked)
@@ -226,7 +214,8 @@ class Board:
                 print(reason, file=sys.stderr)
         else:
             try:
-                validate_baseline(self.out / "board.json", self.report)
+                if self.report["complete"]:
+                    validate_baseline(self.out / "board.json", self.report)
                 self.report["instruction_comparison"] = {"status": "No baseline supplied", "details": []}
                 status = 0
             except (*receipt.INVALID_RECEIPT, ArithmeticError) as error:
@@ -237,6 +226,14 @@ class Board:
         if self.report.get("place_density", {}).get("regressed"):
             status = 3
         return status
+
+    def performance_complete(self):
+        return not self.report["failures"] and all(
+            row["status"] == "ok" for row in self.report["expected_rows"] if row["goal"] != "S4"
+        )
+
+    def ingest_s4(self, path):
+        self.report["rows"].extend(board_rows.read_s4(path, self.report["commit"]))
 
     def compare_previous(self, baseline, blocked):
         output = StringIO()
@@ -349,7 +346,7 @@ class Board:
         self.report["rows"].append({"goal": goal, "row": name,
                                     "status": "ok" if complete else "failed",
                                     "commit": self.report["commit"], "samples": samples,
-                                    "metrics": fields, "ratios": ratios(samples, tuple(
+                                    "metrics": fields, "ratios": board_rows.ratios(samples, tuple(
                                         field for field in fields if not self.persist or field != "seconds")),
                                     "notes": notes})
         self.save()
@@ -1044,7 +1041,6 @@ def prepare_awfy(out, args, goose, artifact_file, env, *, matched):
 
 def run_board(board, args):
     out = board.out
-    board.report["commit"] = git(ROOT, "rev-parse", "HEAD")
     validate_sources(args, {"runtime-memory"})
     env = build.capped_env(out, "8G", "2")
     artifact_file = out / "toolchain.json"
@@ -1358,6 +1354,7 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
+    parser.add_argument("s4_evidence", type=Path, nargs="?", help="S4 counts from law_board.py")
     parser.add_argument("--baseline", type=lambda path: Path(path).resolve(),
                         help="prior complete board.json for nightly gates")
     parser.add_argument("--counter-tier-only", action="store_true", help="run the unshielded counter rows")
@@ -1420,7 +1417,8 @@ def main():
         if toolchain:
             board.attempt("Nightly counters", board_counters.collect, board, artifact_file, toolchain[0])
         return board.finish(args.baseline)
-    board = Board(out, None)
+    board = Board(out, git(ROOT, "rev-parse", "HEAD"))
+    board.attempt("S4 evidence", board.ingest_s4, args.s4_evidence)
     board.save()
     board.attempt("Board", run_board, board, args)
     return board.finish(args.baseline)

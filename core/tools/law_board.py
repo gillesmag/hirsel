@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check, seed, or compare the core workspace's generated law locks.
+"""Check, seed, or compare the core workspace's generated law locks and collect S4 counts.
 
 `check` covers every workspace member and every directory with a tracked
 `hirsel.laws` (the `*/vectors` test packages). `check --changed-since BASE`
@@ -20,12 +20,26 @@ import subprocess
 import sys
 import tempfile
 
+import sdk_package
+
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/toolchain-dist"))
 import hcfg
 
 WORKSPACE = ROOT / "core" / "programs"
+S4_COUNTS = {
+    "transfer/body": {"fetches": 8192, "puts": 8192, "admissions": 4096},
+    "sdk/steady/one": {"argumentEncodes": 1, "resultDecodes": 1, "callEncodes": 1,
+                       "batchDecodes": 1, "sends": 1, "clones": 0, "logicalWrites": 3},
+    "durable/retry": {"executed_cases": 3, "failed_cases": 0},
+}
+S4_DURABLE = {
+    "runner": ("runner@1/runner/test_release_after_durable",),
+    "store": ("store@1/store/journal_test_streams", "store@1/store/stream_quota_reopen_lost_response"),
+}
+SDK_INPUTS = ("//:core-driver-runtime-pic", "//tools/buck2:sdk-node", "//tools/buck2:sdk-typescript",
+              "//tools/buck2:sdk-node-types", "//tools/buck2:sdk-undici-types")
 FOREIGN_GRANTS = {
     "ffi_laws": ("Foreign=hirsel.ai/ffi_laws@1/laws/Laws",),
     "h264": ("Foreign=hirsel.ai/h264@1/h264/H264",),
@@ -264,9 +278,98 @@ def run_package(args, member, env, commit, compiler_scratch, replay_row=None):
     return 0 if empty else status
 
 
+def sdk_count_row(stdout, error=None):
+    row = {"status": "incomplete", "workload": sdk_package.SELECTOR}
+    expected = S4_COUNTS["sdk/steady/one"]
+    try:
+        [evidence] = [json.loads(line) for line in stdout.splitlines() if line.startswith("{")]
+        counts = evidence["counts"]
+        if (evidence["workload"] != sdk_package.SELECTOR or counts.keys() != expected.keys()
+                or any(type(value) is not int or value < 0 for value in counts.values())):
+            raise ValueError("wrong workload or missing or invalid counter")
+    except (AttributeError, KeyError, TypeError, ValueError) as problem:
+        return row | {"reason": f"{error or 'invalid packed SDK count receipt'} ({problem})"}
+    row["counts"] = counts
+    failures = [f"{metric}={counts[metric]}, expected {target}" for metric, target in expected.items()
+                if counts[metric] != target]
+    if failures:
+        return row | {"status": "failed", "reason": ", ".join(failures)}
+    return row | ({"reason": error} if error else {"status": "ok"})
+
+
+def run_sdk_counts(compiler, logs):
+    output = logs / "sdk-packed.stdout"
+    error = None
+    try:
+        targets = subprocess.check_output([ROOT / ".buck2/bin/buck2", "build", "-j4", "--show-json-output",
+                                           *SDK_INPUTS], cwd=ROOT, text=True)
+        artifacts = json.loads(targets)
+        runtime, node, *tarballs = [ROOT / artifacts["root" + target] for target in SDK_INPUTS]
+        with output.open("w") as stdout:
+            sdk_package.check(ROOT, compiler, runtime, node, tarballs, packed_stdout=stdout)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as problem:
+        print(f"Packed SDK check failed: {problem}", file=sys.stderr)
+        error = "packed SDK check failed. See the nightly log."
+    return sdk_count_row(output.read_text() if output.is_file() else "", error)
+
+
+def run_durable_counts(compiler, logs, env, scratch):
+    cases = {}
+    problems = []
+    for package, expected in S4_DURABLE.items():
+        output = logs / f"durable-{package}.json"
+        command = [compiler, "test", WORKSPACE / package, "--libraries", ROOT / "core", "--backend", "cranelift",
+                   "--json", "--rerun", "--test-timeout", "300", "--store", scratch / package]
+        for case in expected:
+            command += ["--exact", case]
+        try:
+            with output.open("w") as stdout, output.with_suffix(".stderr").open("w") as stderr:
+                status = subprocess.run(command, cwd=ROOT, env=env, stdout=stdout, stderr=stderr).returncode
+            tests = json.loads(output.read_text())["tests"]
+            if (status not in (0, 1) or sorted(test["definition"] for test in tests) != sorted(expected)
+                    or status != int(any(test.get("passed") is not True for test in tests))):
+                raise ValueError(f"unexpected cases or exit {status}")
+            for test in tests:
+                elapsed = test.get("wall_ms")
+                if (test["source"] == "executed" and test.get("timed_out") is False
+                        and type(elapsed) in (int, float) and 0 <= elapsed < float("inf")
+                        and type(test.get("passed")) is bool):
+                    cases[test["definition"]] = "ok" if test["passed"] else "failed"
+                else:
+                    cases[test["definition"]] = "incomplete"
+        except (OSError, KeyError, TypeError, ValueError) as problem:
+            problems.append(f"{output.name}: {problem}")
+    incomplete = [case for expected in S4_DURABLE.values() for case in expected
+                  if cases.get(case, "incomplete") == "incomplete"]
+    failed = [case for case, status in cases.items() if status == "failed"]
+    counts = {"executed_cases": len(cases) - sum(status == "incomplete" for status in cases.values()),
+              "failed_cases": len(failed)}
+    row = {"workload": "cranelift", "cases": cases, "counts": counts}
+    if incomplete:
+        problems.append(f"missing executed verdicts for {', '.join(incomplete)}")
+    if failed:
+        problems.append(f"failed cases: {', '.join(failed)}")
+    status = "incomplete" if incomplete else "failed" if counts != S4_COUNTS["durable/retry"] else "ok"
+    return row | {"status": status, "reason": ". ".join(problems)}
+
+
+def collect_s4(compiler, logs, env, scratch):
+    logs.mkdir(parents=True)
+    rows = {
+        "transfer/body": {
+            "status": "missing", "workload": "keynote2-distinct-account-pairs-v1",
+            "reason": "the fixed transfer fixture and producer are only in unpublished hirsel-benchmarks",
+            "observations": dict.fromkeys(("instructions_per_transfer", "steps", "copy_bytes", "backing_allocations")),
+        },
+        "sdk/steady/one": run_sdk_counts(compiler, logs),
+        "durable/retry": run_durable_counts(compiler, logs, env, scratch),
+    }
+    (logs / "counts.json").write_text(json.dumps(rows, indent=2) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("check", "seed", "nightly"))
+    parser.add_argument("mode", choices=("check", "seed", "nightly", "s4"))
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("--commit")
     parser.add_argument("--logs", type=Path)
@@ -276,7 +379,7 @@ def main():
                         help="Parent directory for build stores and caches. Test directories still use TMPDIR.")
     args = parser.parse_args()
     if args.mode != "check" and args.logs is None:
-        parser.error("--logs is required for seed and nightly")
+        parser.error("--logs is required for seed, nightly and s4")
     if args.changed_since and args.mode != "check":
         parser.error("--changed-since is for check")
     args.compiler = args.compiler.absolute()
@@ -296,6 +399,9 @@ def main():
                 prefix="hirsel-law-builds-", dir=args.compiler_scratch.absolute())))
         cache = (compiler_scratch or Path(temp)) / "cache"
         env = os.environ | {"TMPDIR": temp, "XDG_CACHE_HOME": str(cache)}
+        if args.mode == "s4":
+            collect_s4(args.compiler, args.logs, env, compiler_scratch or Path(temp))
+            return 0
         if args.mode != "check":
             selected = members(args.compiler)
         elif args.changed_since:

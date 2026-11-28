@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parents[1]
 
@@ -363,6 +364,7 @@ import sys
 run, base, previous, inode = sys.argv[1:]
 promote(Path(run) / "board/board.json", Path(base), Path(previous) if previous else "", inode)' "$4" "$6" "$8" "${10}" ;;
   'python3 bench/awfy/board.py '*)
+    [[ "$4" == "${3%/board}/s4/counts.json" && -s "$4" ]] || exit 90
     mkdir -p "$3"
     printf '{"complete":true,"commit":"%s","exit_status":%s}\n' \
       "$(git rev-parse HEAD)" "$FIXTURE_BOARD_STATUS" >"$3/board.json"
@@ -370,6 +372,10 @@ promote(Path(run) / "board/board.json", Path(base), Path(previous) if previous e
     exit "$FIXTURE_BOARD_STATUS" ;;
   'python3 tools/buck2/prepare.py ') exit 0 ;;
   '.buck2/bin/buck2 build -j4') echo '{"root//:hirsel-toolchain":"prefix"}' ;;
+  'python3 core/tools/law_board.py s4')
+    [[ "$4" == --compiler && "$5" == "$PWD/prefix/hirsel" && "$8" == --logs ]] || exit 90
+    mkdir -p "$9"
+    echo '{}' >"$9/counts.json" ;;
   'python3 core/tools/law_board.py check')
     [[ -f "${HIRSEL_BOARD_BASE}/board-completed" && "$4" == --compiler && "$6" == --compiler-scratch ]] || exit 90
     exit 1 ;;
@@ -522,6 +528,54 @@ esac
             self.assertIn("Hirsel nightly VOPR sweep failed (exit 2)", vopr)
             self.assertIn("-u hirsel-vopr-nightly.service", vopr)
             self.assertEqual((base / "alerts" / f"{vopr[:10]}-vopr.txt").read_text(), vopr)
+
+    def test_s4_counts_refuse_promotion_and_reach_dated_alert(self):
+        with patch.object(sys, "path", [str(TOOLS.parent / "bench/awfy"),
+                                        str(TOOLS.parent / "core/tools"), *sys.path]):
+            import board
+            import law_board
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            states, _ = systemd_state_fixture(base)
+            invocation = "5" * 32
+            run = base / "runs/20261129T031500Z-test00"
+            out = run / "board"
+            out.mkdir(parents=True)
+            snapshot = base / "previous.json"
+            snapshot.write_text('{"complete": true}\n')
+            baseline = base / "last-complete.json"
+            baseline.symlink_to(snapshot)
+
+            sdk = {"argumentEncodes": 1, "resultDecodes": 1, "callEncodes": 1,
+                   "batchDecodes": 1, "sends": 1, "clones": 0, "logicalWrites": 4}
+            evidence = run / "s4.json"
+            evidence.write_text(json.dumps({"sdk/steady/one": law_board.sdk_count_row(json.dumps({
+                "workload": "sdk.client:packed_consumer", "counts": sdk,
+            }))}))
+
+            current = board.Board(out, "a" * 40)
+            current.expected = {"S4": current.expected["S4"]}
+            current.ingest_s4(evidence)
+            self.assertEqual(current.finish(), 1)
+            self.assertFalse(json.loads((out / "board.json").read_text())["complete"])
+            markdown = (out / "board.md").read_text()
+            self.assertIn("S4/sdk/steady/one", markdown)
+            self.assertIn("logicalWrites=4, expected 3", markdown)
+            self.assertIn("S4/transfer/body", markdown)
+            with self.assertRaisesRegex(ValueError, "requires a complete run"):
+                board.rebaseline(run, base)
+            self.assertEqual(baseline.resolve(), snapshot)
+
+            env = os.environ | {"PATH": f"{base / 'bin'}:{os.environ['PATH']}", "INVOCATION_ID": invocation}
+            tool = [sys.executable, TOOLS / "board-freshness.py", "--base", base]
+            subprocess.run([*tool, "--record", run, "--started", "1795922100", "--step", "board",
+                            "--status", "1"], env=env, check=True)
+            write_systemd_state(states, "hirsel-board.service", "exit-code", "1", invocation)
+            alert = subprocess.check_output([*tool, "--service-failure-producer", "board"], env=env, text=True)
+            self.assertIn("S4/sdk/steady/one failed", alert)
+            self.assertIn("S4/transfer/body missing", alert)
+            self.assertEqual((base / "alerts" / f"{alert[:10]}.txt").read_text(), alert)
 
     def test_failure_hook_publishes_startup_failure_ahead_of_staleness(self):
         with tempfile.TemporaryDirectory() as directory:

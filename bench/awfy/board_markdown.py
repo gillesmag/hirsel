@@ -13,7 +13,7 @@ def render(report, expected, density_goal):
              "| --- | --- | --- | ---: | ---: | --- |"]
     seconds = []
     for row in report["rows"]:
-        if row["goal"] == density_goal or row["goal"] in COUNTER_ROWS:
+        if row["goal"] in (density_goal, "S4") or row["goal"] in COUNTER_ROWS:
             continue
         for metric in row["metrics"]:
             if metric == "seconds":
@@ -52,6 +52,20 @@ def render(report, expected, density_goal):
                 lines.append(f"| {goal} | {name} | {metric} | {value:,} | {ceiling} | {gate.get('status', '')} |")
         if refusal := report.get("counter_refusal"):
             lines += ["", f"Counter comparison refused. {refusal}"]
+    if s4 := [row for row in expected if row["goal"] == "S4"]:
+        rows = {row["row"]: row for row in report["rows"] if row["goal"] == "S4"}
+        lines += ["", "## S4 fixed counts", "", "| Row | Verdict | Observed counts | Details |",
+                  "| --- | --- | --- | --- |"]
+        for item in s4:
+            name = item["row"]
+            row = rows.get(name, {})
+            sample = row.get("samples", {}).get("hirsel", {})
+            counts = ", ".join(f"{metric}={sample[metric]:,}" for metric in row.get("metrics", ()))
+            lines.append(f"| S4/{name} | {item['status']} | {counts} | {row.get('reason', '')} |")
+            if observations := row.get("observations"):
+                details = ", ".join(f"{key}={value if value is not None else 'unavailable'}"
+                                    for key, value in observations.items())
+                lines.append(f"| | Report only | {details} | |")
     notes = [f"- {row['goal']}/{row['row']}. {row['notes']}"
              for row in report["rows"] if row.get("notes")]
     if notes:

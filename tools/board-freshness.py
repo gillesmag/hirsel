@@ -353,16 +353,18 @@ def service_failure(base, producer):
             detail = f"failed (exit {status})" if status else detail
     if producer == "board":
         raw_detail = f"exit {status}" if exited and status else detail
-        attempt = record_service_failure(base, invocation, now.timestamp(), raw_detail)
+        attempt, report = record_service_failure(base, invocation, now.timestamp(), raw_detail)
+        failures = [f"S4/{row['row']} {row['status']}" for row in report.get("expected_rows", ())
+                    if row["goal"] == "S4" and row["status"] != "ok"]
         if attempt.get("service_failure"):
             detail = f"failed at {attempt['step']} ({raw_detail})"
         else:
             if attempt["status"] and attempt["step"] != "board comparison":
                 detail = f"failed at {attempt['step']} ({raw_detail})"
-            failures = [f"{label} (exit {code})" for label, code, deferred in auxiliary_exits(attempt)
-                        if code and not deferred]
-            if failures:
-                detail += ". " + " · ".join(failures)
+            failures.extend(f"{label} (exit {code})" for label, code, deferred in auxiliary_exits(attempt)
+                            if code and not deferred)
+        if failures:
+            detail += ". " + " · ".join(failures)
     line = f"{timestamp(now.timestamp())} Hirsel {config['subject']} {detail}. See `{journal}`."
     alerts = base / "alerts"
     alerts.mkdir(exist_ok=True)
@@ -380,12 +382,12 @@ def record_service_failure(base, invocation, now, detail):
                 if attempt["status"] is None:
                     attempt.update(status=1, service_failure=detail)
                     atomic_write(path, json.dumps(attempt) + "\n")
-                return attempt
+                return attempt, read_report(path.parent / "board/board.json")
     # Startup can fail before the script creates even its first attempt record.
     attempt = {"started": now, "commit": None, "step": "service startup", "status": 1,
                "service_failure": detail}
     atomic_write(base / "startup-failure.json", json.dumps(attempt) + "\n")
-    return attempt
+    return attempt, {}
 
 
 def main():

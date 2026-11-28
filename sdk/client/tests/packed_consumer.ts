@@ -182,14 +182,14 @@ try {
     resultDecodes: codecCounts.get(codec.Result3)?.decodes,
     ...wireCounts,
   };
+  console.log(JSON.stringify({workload: 'sdk.client:packed_consumer', counts: {
+    ...codecOperations, clones, logicalWrites,
+  }}));
   assert.deepEqual(codecOperations, {argumentEncodes: 1, resultDecodes: 1, callEncodes: 1, batchDecodes: 1, sends: 1},
   'one steady-state packed exchange must perform each client codec operation and wire send once');
   assert.equal(clones, 0, 'steady-state dispatch/settle must not deep-clone lane state');
   assert.ok(logicalWrites > 0 && logicalWrites <= 3,
     `one steady-state packed exchange must make 1–3 logical writes, got ${logicalWrites}`);
-  console.log(JSON.stringify({workload: 'sdk.client:packed_consumer', counts: {
-    ...codecOperations, clones, logicalWrites,
-  }}));
 
   // Raw wire calls own their input bytes on submission.
   const captured: SentCall[] = [];

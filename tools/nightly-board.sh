@@ -180,10 +180,30 @@ else
   law_status=$?
   printf 'Could not resolve the law comparison baseline (exit %s).\n' "$law_status" >>"$run/run.log"
 fi
+
+build_toolchain() {
+  local output
+  taskset -c 8-11 python3 tools/buck2/prepare.py >&2 || return
+  output=$(taskset -c 8-11 .buck2/bin/buck2 build -j4 --show-json-output //:hirsel-toolchain) || return
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["root//:hirsel-toolchain"])' <<<"$output"
+}
+
+step="Toolchain build"
+record
+toolchain_status=0
+compiler=$(build_toolchain 2>>"$run/run.log") || toolchain_status=$?
+if (( toolchain_status == 0 )); then
+  step="S4 fixed counts"
+  record
+  taskset -c 8-11 python3 core/tools/law_board.py s4 --compiler "$checkout/$compiler/hirsel" \
+    --compiler-scratch "$run" --logs "$run/s4" >>"$run/run.log" 2>&1 ||
+    printf 'S4 count collection failed. See %s/run.log.\n' "$run" >>"$run/run.log"
+fi
+
 step=board
 record
 if (( status == 0 )); then
-  taskset -c 8-11,16-19 python3 bench/awfy/board.py "$run/board" \
+  taskset -c 8-11,16-19 python3 bench/awfy/board.py "$run/board" "$run/s4/counts.json" \
     --build-cpus 8-11 --measure-cpus 16-19 --awfy "$base/peers/awfy" \
     --resid "$base/peers/resid" --goose "$base/peers/goose" --langarena "$base/peers/langarena" \
     "${baseline[@]}" >>"$run/run.log" 2>&1 || status=$?
@@ -200,13 +220,6 @@ elif (( status == 3 )); then
   step="board comparison"
 fi
 performance_step=$step
-
-build_toolchain() {
-  local output
-  taskset -c 8-11 python3 tools/buck2/prepare.py >&2 || return
-  output=$(taskset -c 8-11 .buck2/bin/buck2 build -j4 --show-json-output //:hirsel-toolchain) || return
-  python3 -c 'import json, sys; print(json.load(sys.stdin)["root//:hirsel-toolchain"])' <<<"$output"
-}
 
 run_vopr() (
   local ledger vopr manifest prepare_status=0 batch_status=0
@@ -232,10 +245,6 @@ run_vopr() (
   return "$batch_status"
 )
 
-step="Toolchain build"
-record
-toolchain_status=0
-compiler=$(build_toolchain 2>>"$run/run.log") || toolchain_status=$?
 if (( toolchain_status == 0 )); then
   step="Launcher cgroup law"
   record

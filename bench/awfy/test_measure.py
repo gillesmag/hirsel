@@ -17,7 +17,7 @@ from pathlib import Path
 
 import awfy_measure
 import board_baseline
-from board import EXPECTED, Board, board_counters, measurement_slot, place_density, rebaseline, receipt
+from board import EXPECTED, Board, board_counters, board_rows, measurement_slot, place_density, rebaseline, receipt
 from checkbox_gate import checkbox_value, session_rss_sample
 import bench_cpus
 import build
@@ -110,19 +110,20 @@ class BoardCompletion(unittest.TestCase):
     def test_receipt_requires_every_row_and_side(self):
         with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):
             out = Path(temp)
-            for omit_edit, sample_status, exit_code in (
-                (True, "ok", 1),
-                (False, "missing-counter", 1),
-                (False, "ok", 0),
+            for omit_edit, sample_status, omit_s4, exit_code in (
+                (True, "ok", False, 1),
+                (False, "missing-counter", False, 1),
+                (False, "ok", True, 1),
+                (False, "ok", False, 0),
             ):
-                with self.subTest(omit_edit=omit_edit, sample_status=sample_status):
-                    board = self.board_fixture(out, omit_edit, sample_status)
+                with self.subTest(omit_edit=omit_edit, sample_status=sample_status, omit_s4=omit_s4):
+                    board = self.board_fixture(out, omit_edit, sample_status, omit_s4)
                     self.assertEqual(board.finish(), exit_code)
                     report = json.loads((out / "board.json").read_text())
                     self.assertEqual(report["complete"], exit_code == 0)
                     edit = next(row for row in report["expected_rows"]
                                 if (row["goal"], row["row"]) == ("Compile", "LangArena edit"))
-                    status = "missing" if omit_edit else "failed" if exit_code else "ok"
+                    status = "missing" if omit_edit else "failed" if sample_status != "ok" else "ok"
                     self.assertEqual(edit["status"], status)
 
     def test_rebaseline_accepts_identity_only_refusals(self):
@@ -191,8 +192,13 @@ class BoardCompletion(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "baseline changed"):
                     rebaseline(run, base, snapshot, f"{stat.st_dev}:{stat.st_ino}")
 
-    def board_fixture(self, out, omit_edit=False, sample_status="ok"):
+    def board_fixture(self, out, omit_edit=False, sample_status="ok", omit_s4=False):
         board = Board(out, "abcd1234" * 5)
+        evidence = out / "s4.json"
+        evidence.write_text(json.dumps({name: {"status": "ok", "counts": counts}
+                                        for name, counts in board_rows.S4_COUNTS.items()
+                                        if not (omit_s4 and name == "transfer/body")}))
+        board.ingest_s4(evidence)
         board.report["counter_identity"] = {"cpu_model": "fixture"}
         board.report["size_measurement"] = {
             "strip_version": "GNU strip 2.42", "strip_flags": ["--strip-all"],
@@ -201,6 +207,8 @@ class BoardCompletion(unittest.TestCase):
         }
         suites = {goal: suite for suite, goal in awfy_measure.SUITES.items()}
         for goal, names in EXPECTED.items():
+            if goal == "S4":
+                continue
             for name in names:
                 if name == "LangArena edit" and omit_edit:
                     continue

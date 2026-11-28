@@ -10,7 +10,7 @@ import tempfile
 SELECTOR = 'sdk.client:packed_consumer'
 
 
-def check(root, compiler, runtime, node_dist, tool_tarballs):
+def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=None):
     sdk = root / 'sdk/client'
     fixture = sdk / 'tests/packed_consumer.hirsel'
     node = node_dist / 'bin/node'
@@ -89,7 +89,7 @@ def check(root, compiler, runtime, node_dist, tool_tarballs):
                         '--allowImportingTsExtensions', 'consumer.ts'],
                        cwd=consumer, env=env, check=True)
         subprocess.run([*isolated_node, f'--allow-fs-write={consumer}', 'consumer.ts'],
-                       cwd=consumer, env=env, check=True)
+                       cwd=consumer, env=env, stdout=packed_stdout, check=True)
 
         standalone = work / 'standalone'
         standalone.mkdir()
