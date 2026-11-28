@@ -87,7 +87,8 @@ pub fn connect(n: Net, take s: Socket, name: String, trust: Trust, alpn: List[St
   certificate transparency), with network fetch off, and a chain it rejects is a mapped
   certificate failure.
 - **ALPN.** `alpn` offers the entries in order of preference under RFC 7301 §3.1.
-  Entries must be distinct and fit the ALPN entry limit. An empty list offers none.
+  Each entry is 1 to 255 bytes (RFC 7301 §3.1), no entry appears twice, and the list
+  holds at most the ALPN entry limit of entries. An empty list offers none.
   `Handshake.protocol` is the selected entry's zero-based index, or `None`.
 - **Peer.** `Handshake.peer` is the observed leaf certificate digest: SHA-256 over
   the DER, split into four big-endian `u64` words. The chain itself is never returned.
@@ -370,6 +371,7 @@ order above, the `aead` and `open` uses with their algorithms in the order above
   owned source storage. A sealed secret that crosses to another unit
   ([CONC-15](tasks.md#conc-15-units)) designates the same bytes and keeps its policy. The program can still access any copies it made before sealing.
 - **`stdin.read_secret`.** One terminal line enters run-owned storage with echo off.
+  The bytes never reach program memory, so the secret is as opaque as a granted one.
   It checks the canonical policy and admits the seal charge for the terminal line
   limit before touching the terminal. Neither the charge nor the recording reveals
   the typed length. The recording holds the designation only.
@@ -643,8 +645,8 @@ output as a new sealed secret.
 - `Invalid` before issue, with no effect: the parent does not permit `kdf` (`digest` for
   `derive_digest`); `uses` is not a policy, or holds a use outside `mac`, `verify`, `kdf`,
   `digest`, `aead(<alg>)` and `open(<alg>)`;
-  `len` is below the 16-byte HKDF security floor or above 255 SHA-256 blocks
-  (RFC 5869 §2.3); or, for
+  `len` is below the 16-byte HKDF security floor or above `255 × 32` bytes, 255
+  SHA-256 outputs (RFC 5869 §2.3); or, for
   Argon2id, any of `argon2.id`'s `Params` checks fails, `key` and `data` being empty; or,
   for `derive_digest`, `Raw` with `Sha256` and both `prefix` and `suffix` empty, or `uses`
   holding `digest` or `kdf`.
@@ -779,8 +781,9 @@ message to `scram_verify`.
 beyond the call's own:
 
 1. `w` must be a client TLS half from `tls.connect`, or the result is `Denied`.
-2. A `tls_send` pattern of `s` must cover the stream's verified name. A granted
-   secret on a `provide.net` half also gives `Denied` under TLS-5.
+2. A `tls_send` pattern of `s` must cover the stream's verified name, or the result
+   is `Denied`. A granted secret on a `provide.net` half also gives `Denied` under
+   TLS-5. `tls_send` is the only use needed.
 3. The transcript is malformed: `Transcript`. `client_first` must be a GS2 header followed
    by `client-first-message-bare` (RFC 5802 §7):
    - The GS2 header is exactly `n,,`, `y,,` or `p=<cb-name>,,`. An authorization identity
@@ -957,7 +960,7 @@ epoch. The caller compares it with `host.wall_ms(c) * 1000000`. The failures are
   no designation. Like every core operation it never grows a buffer.
 - `Net(e)`: a connection, TLS or transport failure. A `roots:` file that cannot be read or
   holds no certificate gives `Net(Tls(Roots))`. A deadline gives `Net(TimedOut)` and a cancel gives `Net(Aborted)`. Each
-  ends the helper's exchange; a reply that comes later is zeroed and discarded.
+  ends the exchange; a reply that comes later is zeroed and discarded.
 - `Token(e)`: the `sts` token file could not be read (`NotFound` for a missing file,
   `Denied` for a permissions failure), or is empty (`Token(NotFound)`).
 - `Status(code)`: a reply whose HTTP status is not 200.
@@ -1280,7 +1283,8 @@ and uses the full 64-bit protected-record sequence number.
 
 TLS-5 defines the exclusive import uses, canonical text and the `wrap`, `unwrap`
 and derivation restrictions. The issuer fixes the direction. A policy naming
-both directions or two imports is `Invalid`. Narrowing a send import by a receive
+both directions, two imports, or an import use and any other use is `Invalid`
+wherever a policy is given. Narrowing a send import by a receive
 use leaves no use and gives `Invalid`. SFrame uses the KID policy below.
 
 An import **spends the bytes**. It consumes the designation it is given. On success, on
@@ -1719,6 +1723,7 @@ owner-readable. [Credential recordings](../recording.md#credentials).
 **Timing.** Payload cryptography, PRFs, tag and Finished comparisons, and
 X25519 and P-256 scalar multiplication run in constant time with respect to
 secret values. All supported CPU paths produce the same bytes.
+
 **Packet cost.** The non-recording release build has a cost target on x86-64 with VAES and
 VPCLMULQDQ. In-place and into-buffer seal and open of a 1,200-byte QUIC
 `Aes128GcmSha256` packet must allocate nothing and add at most 30 ns to
