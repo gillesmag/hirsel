@@ -64,6 +64,22 @@ fn nack_packing() {
     if loss.due(mut ring, 200 * MS, None, 16, mut pairs) != Done(None) || list.len(pairs) != 0 {
         fail("NACK after a reset")
     }
+    // Window 64 from 36 wraps at slot 0. Losses 40, 64 and 66 set bits in both
+    // spans. By hand: 40 is PID 40, 64 is 24 later and takes the second and last
+    // pair as PID 64, then 66 still joins it as bit 1 even though no new pair fits.
+    let mut wrapped = result.unwrap(loss.losses(nack_config(64), 36, 0))
+    i = 37
+    while i <= 100 {
+        if i != 40 && i != 64 && i != 66 {
+            arrive(mut wrapped, i)
+        }
+        i += 1
+    }
+    list.clear(mut pairs)
+    if loss.due(mut wrapped, 0, None, 2, mut pairs) != Done(Some(100 * MS)) || list.len(pairs) !=
+        2 || pairs[0] != (40u16, 0u16) || pairs[1] != (64u16, 2u16) {
+        fail("wrapped NACK join after full output")
+    }
     // 18 isolated losses, 1 + 17k: each needs its own pair.
     let mut wide = result.unwrap(loss.losses(nack_config(512), 0, 0))
     i = 1

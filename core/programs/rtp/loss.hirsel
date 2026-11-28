@@ -21,6 +21,13 @@ type Slot {
     asked: u8
 }
 
+type Scan {
+    written: u64,
+    pid: u64,
+    more: bool,
+    next: Option[u64]
+}
+
 // A ring of window slots over the indices [highest - window, highest - 1].
 // Slot index mod window holds that index's state; the highest itself is
 // never missing, so its slot holds highest - window.
@@ -111,6 +118,43 @@ fn retry_at(l: Losses, slot: u64, tries: u8, asked_at: u64, retry: u64) -> Optio
     Some(again)
 }
 
+fn consider(mut l: Losses, index: u64, slot: u64, now_ns: u64, retry: u64, room: u64,
+    mut pairs: List[(u16, u16)], mut scan: Scan) {
+    let tries = l.slots.asked[slot]
+    let age = int.saturating_sub(now_ns, l.slots.found_at[slot])
+    let waiting = tries > 0 && now_ns < int.saturating_add(l.slots.asked_at[slot], retry)
+    if tries >= l.config.tries || age >= l.config.max_age_ns {
+        std.bitset.clear(mut l.missing, slot)
+    } else if waiting {
+        if let Some(t) = retry_at(l, slot, tries, l.slots.asked_at[slot], retry) {
+            scan.next = earlier(scan.next, t)
+        }
+    } else {
+        let fits = scan.written > 0 && index - scan.pid <= 16
+        let mut took = fits
+        if fits {
+            let at = list.len(pairs) - 1
+            let (p, blp) = pairs[at]
+            let bit: u16 = 1u16 << int.truncate(index - scan.pid - 1)
+            pairs[at] = (p, blp | bit)
+        } else if scan.written < room {
+            list.push(mut pairs, (int.truncate(index), 0u16))
+            scan.written += 1
+            scan.pid = index
+            took = true
+        }
+        if took {
+            l.slots.asked_at[slot] = now_ns
+            l.slots.asked[slot] = tries + 1
+            if let Some(t) = retry_at(l, slot, tries + 1, now_ns, retry) {
+                scan.next = earlier(scan.next, t)
+            }
+        } else {
+            scan.more = true
+        }
+    }
+}
+
 pub fn due(mut l: Losses, now_ns: u64, rtt_ns: Option[u64], max: u32, mut pairs: List[(u16,
     u16)]) -> Due {
     let room: u64 = int.widen(max)
@@ -124,58 +168,39 @@ pub fn due(mut l: Losses, now_ns: u64, rtt_ns: Option[u64], max: u32, mut pairs:
         }
     }
     let w = window(l)
-    let mut index = if l.highest >= w {
+    let start = if l.highest >= w {
         l.highest - w
     } else {
         0
     }
-    let mut written = 0u64
-    let mut pid = 0u64
-    let mut more = false
-    let mut next: Option[u64] = None
-    while index < l.highest {
-        let slot = index % w
-        if std.bitset.get(l.missing, slot) {
-            let tries = l.slots.asked[slot]
-            let age = int.saturating_sub(now_ns, l.slots.found_at[slot])
-            let waiting = tries > 0 && now_ns < int.saturating_add(l.slots.asked_at[slot], retry)
-            if tries >= l.config.tries || age >= l.config.max_age_ns {
-                std.bitset.clear(mut l.missing, slot)
-            } else if waiting {
-                if let Some(t) = retry_at(l, slot, tries, l.slots.asked_at[slot], retry) {
-                    next = earlier(next, t)
-                }
-            } else {
-                let fits = written > 0 && index - pid <= 16
-                let mut took = fits
-                if fits {
-                    let at = list.len(pairs) - 1
-                    let (p, blp) = pairs[at]
-                    let bit: u16 = 1u16 << int.truncate(index - pid - 1)
-                    pairs[at] = (p, blp | bit)
-                } else if written < room {
-                    list.push(mut pairs, (int.truncate(index), 0u16))
-                    written += 1
-                    pid = index
-                    took = true
-                }
-                if took {
-                    l.slots.asked_at[slot] = now_ns
-                    l.slots.asked[slot] = tries + 1
-                    if let Some(t) = retry_at(l, slot, tries + 1, now_ns, retry) {
-                        next = earlier(next, t)
-                    }
-                } else {
-                    more = true
-                }
-            }
-        }
-        index += 1
+    let width = l.highest - start
+    let first_slot = start % w
+    let mut first = w - first_slot
+    if width < first {
+        first = width
     }
-    if more {
+    let mut scan = Scan(written: 0, pid: 0, more: false, next: None)
+    let mut bit = first_slot
+    while let Some(s) = std.bitset.next_set(l.missing, bit) {
+        if s >= first_slot + first {
+            break
+        }
+        consider(mut l, start + (s - first_slot), s, now_ns, retry, room, mut pairs, mut scan)
+        bit = s + 1
+    }
+    let rest = width - first
+    bit = 0
+    while let Some(s) = std.bitset.next_set(l.missing, bit) {
+        if s >= rest {
+            break
+        }
+        consider(mut l, start + first + s, s, now_ns, retry, room, mut pairs, mut scan)
+        bit = s + 1
+    }
+    if scan.more {
         More
     } else {
-        Done(next)
+        Done(scan.next)
     }
 }
 
