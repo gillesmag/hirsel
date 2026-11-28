@@ -12,13 +12,11 @@ and timeouts, relay, per-object SFrame and the SFU bridge. The bridge lives in
 native [QUIC](quic.md) or over [WebTransport](webtransport.md) for browsers, and it is the
 fan-out path for broadcast-shaped rooms where WebRTC's per-subscriber state costs too much.
 
-**One draft at a time.** The package speaks exactly one moq-transport draft: ALPN `moqt-23`
-on native QUIC, and `moqt-23` in `WT-Available-Protocols` on WebTransport. A peer that offers
-only another draft is refused at ALPN (`no_application_protocol`) or with
-`WT_ALPN_ERROR`. Moving to the next draft is a version bump of the whole package with its
-laws, never a second codec beside the first. Drafts still change wire formats between
-revisions (-23 has no MAX_REQUEST_ID and no UNSUBSCRIBE; request streams and stream credit
-replace them), so a multi-draft codec would be a compatibility layer with no end state.
+**One draft at a time.** Native QUIC uses ALPN `moqt-23`. WebTransport offers
+`moqt-23` in `WT-Available-Protocols`. A native ALPN mismatch is
+`no_application_protocol`. A non-success CONNECT reports its HTTP status.
+A successful CONNECT with a different selected protocol closes the MoQ session
+with `PROTOCOL_VIOLATION`. A version bump replaces the codec and its laws.
 
 ## Scope
 
@@ -168,7 +166,7 @@ pub type ObjectStatus: key = Normal | EndOfGroup | EndOfTrack
 ```
 
 The socket owner registers each native connection or WebTransport CONNECT through its
-driver. A `LinkId` identifies a registration within that driver. The driver limits live
+driver. A `LinkId` identifies a MoQ link registration within that driver. The driver limits live
 registrations to `max_links` and assigns each new registration an id it has never issued.
 Translate events at transport ingress, before reusing a transport handle. The driver retires
 a link on a terminal event or a local close. An owner disposing of a transport directly drains or discards
@@ -257,37 +255,41 @@ agrees on all of them is dropped silently (deduplication, MOQ-6).
 The three formats are byte-exact to moqt-23 §11: OBJECT_DATAGRAM, SUBGROUP_HEADER (then
 objects, each with its id delta, properties and payload length), FETCH_HEADER (then
 objects with full location). Properties the package does not know are carried through a
-relay unchanged and given to the application; the package interprets only the delivery
-timeout properties (MOQ-5). A data stream is reset with a reliable size of its header (QUIC
-RESET_STREAM_AT), so a receiver always learns which subscription a reset stream belonged to.
+timeout properties (MOQ-5). MoQ asks QUIC to retain a reliable prefix through the
+data-stream header (QUIC-5). If QUIC refuses that offset, MoQ retries with offset
+zero, which can leave the receiver without the header.
+
+SFrame uses its RFC framing once per MoQ object with keys scoped to the track.
+The bound form authenticates the track namespace and name, group ID, subgroup ID
+(zero for a DATAGRAM), object ID, delivery mode, publisher priority, status and
+properties. A relay preserves those fields for the ciphertext it forwards.
 
 A data stream or datagram may arrive before the request it belongs to is known on this side.
 At most `max_early_streams` such streams are held per session, header only; past that the
-newest is reset with STOP_SENDING, and early datagrams are dropped and counted.
+receiver asks the peer to stop the newest with STOP_SENDING, and early datagrams are dropped and counted.
 
 ## MOQ-5: Scheduling and timeouts
 
-Between objects competing for one connection, the order is moqt-23 §5.1.2's: subscriber
-priority first, then publisher priority, then group order (ascending or descending as the
-subscription asked), then subgroup id (Subgroup mode) or object id (Datagram mode), with a
-datagram ahead of a stream when the modes differ. In MoQ a lower number is a higher
-priority, as in `quic.Priority`. This maps onto `quic.Priority` exactly, with no second
-queue:
+MoQ supplies these fields to the QUIC comparator
+`(urgency, order, then_high, then, turn)` (QUIC-1). It compares fields in that order,
+lower first. The mode and identifier are separate fields, so the comparison uses
+all 64 bits of an object or subgroup ID.
 
 | Field | Value |
 | --- | --- |
-| `urgency` | 0 for the control streams, 1 for request streams, 2 for every object (§5.1.2: control first, then requests, then objects) |
-| `order` | subscriber priority (8 bits), publisher priority (8 bits), then the group's rank (48 bits), high bits first |
-| `then` | 0 for a datagram and 1 for a stream in the top bit, then the object id (datagram) or subgroup id (stream), which are varints below 2^64 |
+| `urgency` | 0 for control, 1 for requests, 2 for objects (moqt-23 §5.1.2) |
+| `order` | Subscriber priority (8 bits), publisher priority (8 bits), group rank (48 bits), high bits first |
+| `then_high` | 0 for a DATAGRAM, 1 for a stream |
+| `then` | Full 64-bit object ID for a DATAGRAM, full 64-bit subgroup ID for a stream |
 
 A group's rank is fixed for the life of its stream. Each subscription takes as its base the
 first group id it delivers. In ascending order the rank is `group − base`; in descending
 order it is `(2^48 − 1) − (group − base)`. Both are exact while `group − base < 2^48`; a
 group past that (over 8,900 years of groups at 1,000 a second) ends the subscription with
 PUBLISH_DONE and a named code, never a wrapped key. A group below the base is outside the
-subscription's filter and is not delivered on it. Ranks are compared only within one
-subscription, which is all §5.1.2 orders: between subscriptions at equal priorities the
-draft leaves the order to the implementation, and QUIC's turn-taking supplies it.
+subscription's filter and is not delivered on it. Between subscriptions with equal
+subscriber and publisher priorities, QUIC compares the packed group rank and tie key.
+Equal scheduling keys use QUIC's tie policy.
 Fill-delivered objects are outside Wave 2 (FETCH serves from cache only).
 
 **Delivery timeouts** (moqt-23 §5.2). For each of SUBGROUP_DELIVERY_TIMEOUT and
@@ -324,9 +326,9 @@ The relay half follows moqt-23 §7 and keeps every byte it holds counted.
   record, when it is inserted. The bounds: at most `cache_groups` groups and
   `per_track_cache_bytes` bytes per track, at most `max_objects_per_group` objects per group,
   no object over `max_object_bytes` (larger ones are forwarded and not cached), and
-  `cache_bytes` across the relay. When a bound is reached the relay evicts, oldest group
-  first, from the track furthest over its fair share of `cache_bytes` (the total divided by
-  the tracks cached), so one busy track cannot empty everyone else's cache; eviction is
+  `cache_bytes` across the relay. When a configured bound is reached, the current eviction policy removes the oldest group
+  from the track furthest over its share of `cache_bytes` (total bytes divided by the
+  number of cached tracks). Eviction is
   counted and reported as `RelayEvent.Evicted`, never silent. Payloads are the received
   `quic.PayloadSlice` ranges, so caching costs a reference, not a copy. Unknown and timed-out ranges are
   never cached (§7.1).
@@ -361,7 +363,7 @@ as bytes arrive (capped at `limits.object_bytes`), never pre-reserving a peer-de
 Each session uses `max_buffered` as an independent byte limit for its pending writes and
 for the payloads and properties kept by its duplicate guard. A pending write pays for each
 chunk's retained allocation and queue record, and one queue record per stream. A complete
-handoff releases the MoQ chunk charge. QUIC reserves its own charge for the backing until
+handoff releases the MoQ chunk charge. QUIC reserves its own retained-storage charge for the backing until
 it releases the piece. Partial raw writes retain their charge until the chunk leaves MoQ.
 If a pending write cannot fit, the session resets that stream with `DELIVERY_TIMEOUT` and
 drops its queue. A FETCH writer reports `Limit` when it cannot queue a write. The existing
@@ -416,11 +418,11 @@ depacketization and MoQ as payload bytes. The bridge holds no SFrame keys.
 **The socket fence** (RTC-7, law M12). The bridge applies the accepted
 `Revoke`, stops offering the covered down-tracks and drops their buffered
 RTP and pending subscription grants. The socket owner commits only the prefix
-accepted by UDP. It abandons any held sealed suffix, invalidates the wire and
+committed to UDP. It abandons any held sealed suffix, invalidates the wire and
 descriptors, and removes requeued track work before it can poll again.
 For each covered track and MoQ session it:
 
-1. Resets open subgroup streams at the end of the subgroup header and drops
+1. Resets open subgroup streams with the reliable offset at the end of the subgroup header and drops
    their application queues. If the reliable offset is unavailable it also
    tries offset zero. A WT stream blocked on its transport header has
    accepted no application payload. The bridge drops its pending application
@@ -432,8 +434,7 @@ For each covered track and MoQ session it:
 4. Acknowledges after all covered tracks and queues are settled.
 
 No object bytes from the revoked generation leave the bridge socket after
-the acknowledgment, including retransmissions. Bytes already accepted by
-UDP and copies at downstream relays remain outside this boundary. The fence
+the acknowledgment, including retransmissions. Bytes already committed to UDP and copies at downstream relays remain outside this boundary. The fence
 preserves other publications. Detach and room close apply the same send
 fence to every covered track. A suspension purges the room's pending payloads
 and holds delivery until every cause clears. Established subscriptions stay
@@ -443,7 +444,9 @@ open across suspension.
 
 | Case | Result |
 | --- | --- |
-| ALPN or `WT-Protocol` not `moqt-23` | connection refused (`no_application_protocol` / `WT_ALPN_ERROR`) |
+| Native QUIC ALPN is not `moqt-23` | `no_application_protocol` |
+| Non-success WebTransport CONNECT | The HTTP status |
+| Successful WebTransport CONNECT selects a different protocol | MoQ `PROTOCOL_VIOLATION` |
 | A connection without the QUIC DATAGRAM extension | refused at setup (moqt-23 §6.2) |
 | Namespace of more than 32 fields, or an empty field | `INVALID_TRACK_NAMESPACE` |
 | Request past `limits.requests` | QUIC `STREAM_LIMIT_ERROR` (the credit was never given) |
@@ -452,7 +455,7 @@ open across suspension.
 | Object id delta past 2^64 − 1 on its subgroup or fetch stream | `DELTA_ENCODING_OVERFLOW` |
 | A track meeting a §12.1 condition | malformed track (MOQ-3) |
 | Request the application refuses, at a session or a relay | REQUEST_ERROR with its code |
-| Early streams past `max_early_streams` | the newest reset with STOP_SENDING |
+| Early streams past `max_early_streams` | receiver asks the peer to stop the newest with STOP_SENDING |
 
 ## Laws
 
@@ -480,12 +483,6 @@ Red first in `core/programs/moq/laws.hirsel` unless named.
 - NAMESPACE (0x8) takes no Message Parameters: none names it in §9.19. REQUEST_UPDATE and
   REQUEST_OK accept the union of what any request kind allows; MS2 narrows them to the
   request on the stream.
-- **M2 `interop_with_moq_rs_draft_23`.** Against moq-rs at a pinned commit with `moqt-23`
-  named explicitly (its draft-23 port is not advertised by default, version.rs:282): a moq-rs
-  publisher through the Hirsel relay to a moq-rs subscriber, and a Hirsel publisher through
-  moq-relay to a Hirsel subscriber, 60 s of a 30 fps track of 3 subgroups each. *Oracle:*
-  each received object's SHA-256 against the publisher's log. Rides red until moq-rs's port
-  is complete (O1).
 - **M3 `relay_preserves_stream_order`.** Under `sim.udp` with 10 % loss and reordering, every
   subscriber of a relay receives each subgroup's objects in id order, with no gap except
   where the stream ends in a reset. *Oracle:* moqt-23 §7.5, checked over the trace.
@@ -548,14 +545,13 @@ Red first in `core/programs/moq/laws.hirsel` unless named.
 | Slice | Content | Depends on | Laws |
 | --- | --- | --- | --- |
 | **MS1** Codec | control messages, data formats, namespace and track names | — | M1 |
-| **MS2** Session | `LinkOps` over native QUIC and WebTransport, SETUP and `accept_setup`, request streams, tokens, publisher and subscriber roles, cancellation, `close`, malformed tracks | MS1, quic QS7, webtransport TS3 | M2 (peer rows), M11 |
+| **MS2** Session | `LinkOps` over native QUIC and WebTransport, SETUP and `accept_setup`, request streams, tokens, publisher and subscriber roles, cancellation, `close`, malformed tracks | MS1, quic QS7, webtransport TS3 | M11 |
 | **MS3** Scheduling | MOQ-5 over `quic.Priority`; the two delivery timers and `max_timeout_ms` | MS2 | M6, M7 |
 | **MS4** Relay | the `Relay` API, authorization, tenant-scoped cache and its bounds, per-publisher fan-out, order, dedup and switchover, unknown ranges | MS3 | M3, M4, M5, M8, M9 |
 | **MS5** SFrame | per-object SFrame for publishers and subscribers; relay opacity | MS4 | M10 |
 | **MS6** SFU bridge | MOQ-8: the virtual subscriber unit, budgeted reassembly, the egress fence | MS5, RTC-10 P3, quic QS7 | M12 |
 
-Reds that may ride: law M2 (external peer). Laws M4, M5, M9 and M12 bound memory or
-revocation and block.
+Laws M4, M5, M9 and M12 bound memory or revocation and block.
 
 ## Prior art
 
@@ -578,14 +574,9 @@ rs/moq-congestion, drafts/draft-lcurley-moq-cluster.md.
 
 Rulings of the media Wave 2 design review (VERDICT-MEDIA-W2, 2026-11-26), applied above:
 
-- **O1 (moqt-23 against an incomplete moq-rs port).** `moqt-23` only, with no `-22` path;
-  law M2 rides red until a `-23` peer is available.
 
 Not ruled by the review; the standing choice is kept as written:
 
-- **O2 (native QUIC and WebTransport).** Both from day one, now behind one `Io` and
-  `Transport` (MOQ-1): the review's API fix makes the second transport a variant, not a
-  second session type.
 - **O3 (relay meshes).** MoQ relays do not route among themselves in Wave 2;
   draft-lcurley-moq-cluster is an individual draft and is not taken. The SFU's own links are
   [sfu_cascade](sfu_cascade.md).

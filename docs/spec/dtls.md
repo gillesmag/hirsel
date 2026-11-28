@@ -38,9 +38,8 @@ Both are general primitives. They name no application, room, participant or medi
 A selective forwarder, a recorder, a media gateway and a test peer use the same operations.
 Neither package reaches `Foreign` code, so `hirsel test --sim` and recording and replay hold
 for every program built on them ([FFI-8](foreign.md)). Neither performs I/O: the caller owns
-sockets, clocks and demultiplexing. A UDP datagram whose first byte is 20 to 63 is DTLS and
-one whose first byte is 128 to 191 is RTP or RTCP
-([RFC 7983 §7](https://www.rfc-editor.org/rfc/rfc7983#section-7)); the caller routes it.
+sockets, clocks and demultiplexing. [RTC-3](webrtc.md#rtc-3-peersession) owns UDP prefix classification when DTLS shares
+a media port. DTLS validates the record after routing.
 
 **What TLS-8 already fixes, and these packages do not repeat.** Key agreement, the TLS 1.2
 PRF, the master secret with and without EMS, the key block, Finished values, the
@@ -49,28 +48,8 @@ in TLS-8. Its vectors (PC2, PC10) are the oracle for those values. The laws here
 what the libraries add: message framing, flights, the transcript, header boundaries, the
 rollover counter, replay and the SRTCP trailer.
 
-## DTLS 1.3 is out of Wave 1
-
-Wave 1 implements DTLS 1.2 only. This overturns PLAN row 1.2, which listed "DTLS 1.2 + DTLS
-1.3".
-
-- **The consumer asks for 1.2.** The Wave 1 consumer contract names the DTLS 1.2 handshake,
-  its flights, roles, fingerprint and exporter, and nothing of 1.3.
-- **1.3 is additive.** TLS-8 already holds the DTLS 1.3 key schedule (`tls13` with
-  `Dtls13(s)`), its record-number masks and the full 64-bit sequence width. A later `dtls13`
-  module adds the unified header, record-number encryption, ACK, HelloRetryRequest and
-  KeyUpdate behind the same `Endpoint` operations (DTLS-3). No operation in this text
-  changes when it lands, and nothing here needs migrating.
-- **It halves the attack surface of the one security review.** DTLS 1.3 brings its own state
-  machine (ACKs replace implicit flight acknowledgement, RFC 9147 §7), record-number
-  encryption and epoch-per-KeyUpdate. Reviewing one version well is worth more than
-  reviewing two once.
-- **A 1.3-capable peer still connects.** A client that offers 1.3 in `supported_versions`
-  and 1.2 beside it gets a 1.2 handshake (law `offered_13_negotiates_12`). Such a client can
-  send a ClientHello larger than one datagram (large key shares), so fragmented ClientHello
-  reassembly is required here too (law `fragments_reassemble`).
-
-Reversibility: fully reversible and additive. The decision is logged in `ENDSTATE.md`.
+The endpoint negotiates DTLS 1.2, including when a client offers both DTLS
+1.3 and DTLS 1.2. TLS-8 also supplies DTLS 1.3 packet operations.
 
 ## DTLS
 
@@ -234,10 +213,10 @@ retransmission recovers it. An epoch-1 record longer than a sealed 16,384-byte p
 (16,384 + 8 + 16 = 16,408 bytes) is `tampered` and never held, so held records stay
 bounded by `max_ahead` times that size. A record in any other epoch is `stale_epoch`.
 
-**Replay.** Epoch 1 has a 64-record sliding window (RFC 6347 §4.1.2.6), as in dimpl's
+**Replay.** Record epoch 1 has a 64-record sliding window (RFC 6347 §4.1.2.6), as in dimpl's
 `ReplayWindow` (`src/window.rs`). A record whose number is in the window and already
 marked, or below it, is discarded as `replayed` before decryption. The window is updated only
-after the record authenticates. **Epoch 0 keeps no replay window.** Its records cannot
+after the record authenticates. **Record epoch 0 keeps no replay window.** Its records cannot
 authenticate, so a window there would let one forged record numbered `2^48 − 1` push every
 later genuine epoch-0 record below the window and stall the handshake until `Timeout`.
 Instead an unauthenticated record number changes no state at all: handshake messages are
@@ -516,15 +495,10 @@ endpoint never validates a certificate chain, name or validity period: in this m
 peer is authenticated by the fingerprint that the signalling channel carried
 ([RFC 8122 §6.2](https://www.rfc-editor.org/rfc/rfc8122#section-6.2)).
 
-**Reading a certificate's key.** A new std module, `std.x509_key`<!-- doc-ref: planned -->,
-reads the `subjectPublicKeyInfo` of a DER certificate and answers `P256(point)` or
-`P384(point)` for an `id-ecPublicKey` key on those curves with an uncompressed point, and
-`Invalid` for anything else, including trailing bytes or a non-minimal DER length. It reads
-no other field. It lives in std because it is a general X.509 primitive, beside
-`x509_build`.
+**Reading a certificate's key.** `std.x509_key` extracts the leaf's public key for the
+configured DTLS identity profile.
 
-**Fingerprints.** `fingerprint(i, h)` is the hash `h` of the identity's whole certificate
-DER, signature included. `fingerprint_text(f, mut out)` appends RFC 8122 §5's form:
+**Fingerprints.** `fingerprint(i, h)` returns the observed leaf certificate digest, the hash `h` over its whole DER. `fingerprint_text(f, mut out)` appends RFC 8122 §5's form:
 `sha-256`, `sha-384` or `sha-512`, a space, and the digest as uppercase hexadecimal byte
 pairs separated by colons. `parse_fingerprint(text)` reads the same form after the
 `fingerprint:` attribute name: the hash name case-insensitively, the hex in either case (a
@@ -532,7 +506,7 @@ reader is liberal; RFC 8122's grammar requires uppercase on output), and refuses
 hash name, a digest of the wrong length, or malformed pairs as `Fingerprint`. SHA-1 and
 SHA-224, though in RFC 8122's registry, are refused: no current peer offers only those.
 
-**Pinning.** `expect(mut e, take fingerprints)` gives the peer fingerprints from signalling;
+**Pinning.** `expect(mut e, take fingerprints)` supplies the expected peer leaf certificate digests from signaling;
 any one matching suffices (RFC 8122 §5 allows several). It may be called before the
 handshake or after it has completed, because an answer can outrace signalling (RFC 8122
 §6.2). Until it has been called, a completed handshake stays `Handshaking`: no application
@@ -665,7 +639,7 @@ context serve sending, or the reverse.
 issued from the schedule at the SSRC's first packet (TLS-8 domain = SSRC), plus its highest
 sent index, ROC and SRTCP index. At most `send_streams` SSRCs exist at once; one more is
 `Streams`, before issue. `end_send(ssrc)` frees the stream's sealers but keeps the SSRC
-marked: TLS-8 never issues a domain twice in one send epoch, so a later packet on an ended
+marked: TLS-8 never issues a domain twice with the same sending schedule, so a later packet on an ended
 SSRC is `Retired`. A sender that needs a new stream uses a new SSRC.
 
 **Starting a send stream.** `send_from(ssrc, roc, seq, srtcp)` places a stream before its
@@ -675,13 +649,9 @@ is `srtcp` (the `Rtcp` sealer's floor), which must be below `2^31`. Without it a
 starts at ROC 0 with `s_l` equal to its first SEQ, and SRTCP index 0. `send_from` on an SSRC
 that has already sent, or has ended, is `Retired`: a start can never lower a floor.
 
-**Sending index.** The packet index is `i = 2^16 × ROC + SEQ` (RFC 3711 §3.3.1). For each
-packet the sender estimates `v` against its highest sent index with RFC 3711 Appendix A's
-three cases **without reducing modulo `2^32`**, exactly `rtp.seq.estimate`
-([RTP-2](rtp.md#rtp-2-extended-sequence-numbers)), and uses `i = 2^16 × v + SEQ`. `v = 2^32`
-(the next ROC past the last) is `Exhausted`, since the index would pass `2^48 − 1`. `v = ROC
-− 1`, at ROC 0 too (where `rtp.seq.estimate` answers `None`), is `Reused`: it names an index
-below the highest sent. The sealer refuses any index not above every index it sealed (TLS-8
+**Sending index.** SRTP calls `rtp.seq.estimate` ([RTP-2](rtp.md#rtp-2-extended-sequence-numbers))
+with the highest sent index and the wire SEQ. `Before` maps to `Reused` and `Beyond`
+maps to `Exhausted`. The sealer refuses an index at or below the highest index it sealed (TLS-8
 sender ownership), so `protect_rtp` of an index at or below the highest sent is `Reused`
 before issue, with `buf` unchanged and no counter consumed. This is a real constraint on
 callers:
@@ -725,7 +695,7 @@ Index `2^31 − 1` seals and the next is `Exhausted`. Nothing wraps.
 ### SRTP-4: Receiving, ROC estimation and replay
 
 **Receive streams.** A receive stream is keyed by SSRC and holds ROC, `s_l` (highest
-authenticated SEQ) and a replay window of 128 indices for RTP, plus a 128-entry window for
+wire SEQ of the highest authenticated RTP index) and a replay window of 128 indices for RTP, plus a 128-entry window for
 the SRTCP index. Openers are stateless (TLS-8), so the session holds one `Rtp` and one
 `Rtcp` opener. A packet on an unknown SSRC is authenticated first, with ROC 0 and `s_l` =
 its SEQ (RFC 3711 §3.3.1), or with the values `receive_from` set; only a packet that
@@ -752,13 +722,8 @@ raises its two indices. At most `ended_streams` entries exist; an `end_receive` 
 without one, beyond that, is `Streams` and leaves the stream open, windows and all, so the
 bound never costs replay protection.
 
-**Index estimate.** For a known stream, `v` is chosen from `{ROC − 1, ROC, ROC + 1}` by RFC
-3711 Appendix A's three cases, without reduction modulo `2^32`, and `i = 2^16 × v + SEQ`.
-This is exactly `rtp.seq.estimate` ([RTP-2](rtp.md#rtp-2-extended-sequence-numbers)), which
-also does not reduce; once that lands, `srtp` depends on `rtp` and calls it rather than
-keeping a second copy, and sending uses it too. `rtp.seq.estimate` answers `Before` (a `v`
-of `ROC − 1` when ROC is 0), which is `TooOld`, or `Beyond` (above `2^48 − 1`), which a
-receiver discards and a sender treats as exhausted.
+**Index estimate.** SRTP calls `rtp.seq.estimate` ([RTP-2](rtp.md#rtp-2-extended-sequence-numbers))
+on receive as well as send. On receive, both `Before` and `Beyond` map to `TooOld`.
 
 **Replay.** Before opening, an index more than 127 below the highest authenticated index is
 `TooOld`, and one inside the window already marked is `Replayed`. Both are discards with
@@ -771,7 +736,7 @@ str0m's `SeqNoWindow` (`src/rtp/seq_no_window.rs`); RFC 3711 asks for at least 6
 **Unprotecting RTP.** `unprotect_rtp(mut s, mut buf)` parses the header as protection does,
 checks replay, opens with domain = SSRC and the estimated index (`extra` = the 4-byte `v` for
 CM), truncates the tag and answers `Opened`: the plaintext length, the SSRC and the
-authenticated 48-bit index. Every stateful RTP operation downstream takes that index, never
+authenticated 48-bit extended RTP index. Every stateful RTP operation downstream takes that index, never
 one it estimated itself from an unauthenticated packet. A failed open is
 `Discarded(Tampered)`, with `buf`'s length unchanged and, per TLS-8, its ciphertext range
 zeroed. A packet shorter than its header plus tag is `Malformed`.

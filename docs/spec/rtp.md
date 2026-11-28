@@ -16,11 +16,11 @@ gains `cluster`. Amended 2026-11-25 by webrtc-hdrext-pack-2682 for plan item C4:
 [RTP-3](#rtp-3-header-extensions) adds the kinds `VideoLayersAllocation`, `PlayoutDelay`,
 `VideoOrientation` and `AbsCaptureTime`, each with a reader and a writer, and the typed
 `Allocation` view of a layers allocation; the build law `video_extension_values` and four
-`bounded_views` cases. Not yet built; the fences are `unbuilt`. The
+`bounded_views` cases. The
 section ends with the [build laws](#build-laws) and the [build slices](#build-slices).
 
-`rtp` is a pure Hirsel package at `core/programs/rtp/` <!-- doc-ref: planned -->. It holds the parts of a real-time
-media endpoint or forwarder that sit between the packet cipher and the codec:
+The Hirsel package `rtp` implements RTP and RTCP. It holds the parts of a media endpoint
+or forwarder that sit between the packet cipher and the codec:
 
 - the RTP fixed header and its header extensions, read in place from the packet bytes;
 - RTCP compound packets: sender and receiver reports, SDES, BYE, NACK, PLI, FIR and
@@ -96,13 +96,9 @@ section here or to a named owner.
 | Opus RED (RFC 2198) redundancy on lossy down-tracks | [RTP-13](#rtp-13-redundant-audio-red); which leg carries it is the forwarding spec's (RTC-5) |
 | FlexFEC-03 video repair per down-track | [RTP-14](#rtp-14-flexfec-03); negotiation and the leg that carries it are the WebRTC spec's (RTC-2, RTC-4, RTC-5) |
 
-**Not taken in Wave 1**, each a later decision with no hook left for it here: REMB, RTCP XR,
-RTCP APP (parsed as `Other` and skipped), FEC other than RED and FlexFEC-03 (ULPFEC, the
-RFC 8627 FlexFEC format; RED is [RTP-13](#rtp-13-redundant-audio-red), FlexFEC-03
-[RTP-14](#rtp-14-flexfec-03)), the video
-layers allocation extension, transport-cc v2's feedback request, RFC 8888 congestion control
-feedback, abs-capture-time, playout-delay, video-orientation, RFC 6465 mixer-to-client audio
-levels, SDES items other than CNAME, and libwebrtc's second-generation loss-based estimator.
+**Not taken in Wave 1:** REMB, RTCP XR, RTCP APP (parsed as `Other` and skipped),
+FEC other than RED and FlexFEC-03, transport-cc v2's feedback request, RFC 8888 congestion
+control feedback, RFC 6465 mixer-to-client audio levels, and SDES items other than CNAME.
 
 ## RTP-1: The fixed header
 
@@ -212,11 +208,9 @@ checked against the SRTP index domain `[0, 2^48 − 1]` before it is narrowed to
 A first packet has `highest` equal to its own `seq` (ROC 0), as RFC 3711 §3.3.1 starts it.
 The 48-bit bound is Appendix A's ROC modulo `2^32`, stated as a range instead of a wrap.
 
-SRTP calls `estimate` to pick the index it authenticates. **It never commits an
-unauthenticated estimate**: it commits the new `highest` only after `open` succeeds, and it
-hands the authenticated index to the caller. Every stateful `rtp` operation takes that
-index. `rtp` keeps no second unwrapper, so the index that SRTP authenticated is the index that
-statistics, loss tracking and rewriting use.
+Stateful RTP operations take the authenticated extended RTP index from SRTP,
+as [SRTP-4](dtls.md#srtp-4-receiving-roc-estimation-and-replay) specifies. Statistics,
+loss tracking and rewriting use that index.
 
 **Timestamps and TWCC reference times are signed.** `estimate32` applies the same
 `nearest` rule to 32-bit RTP timestamps, and `estimate24` to the 24-bit TWCC reference time.
@@ -419,7 +413,7 @@ pub fn write_pli(sender: u32, media: u32, mut out: Bytes) -> Result[u64, WriteEr
 pub fn write_fir(sender: u32, target: u32, seq: u8, mut out: Bytes) -> Result[u64, WriteError]
 ```
 
-**Demultiplexing.** On a BUNDLE transport RTP and RTCP share one port.
+**RTCP predicate.** On a BUNDLE transport RTP and RTCP share one port.
 `rtcp.is_rtcp(pkt)` is false for fewer than 4 bytes, the RTCP common header. Otherwise it is
 true when the second byte is 192 to 223, the payload-type range RFC 5761 §4 reserves for
 RTCP. A forwarder never negotiates an RTP payload type of 64 to 95, which that rule would
@@ -1055,10 +1049,9 @@ is computed as follows: take `top = ⌊log2 x⌋`, normalize `y = x >> (top − 
 DelayBased, with inherent loss 0.01. In each `on_acked`, after rate control and the probe
 measurement, and only once an acked rate exists:
 
-1. Within 2 s of the first `on_acked` (on `now_ns`), when at most one in a thousand of the
-   call's packets were reported lost, `L` and `current` are set to `A` and the call ends.
-   libwebrtc's send-side estimator trusts the delay-based estimate the same way during
-   its first 2 s (`IsInStartPhase`).
+1. Within 2 s of the first `on_acked` (on `now_ns`), if reported loss in the call is
+   at most 0.1% (one packet in a thousand), set `L` and `current` to `A` and end
+   the call. This is the start phase of the ported str0m loss controller.
 2. A probe result measured in this call sets `L` and `current` to `A`.
 3. The acked rate is recorded and the update above runs with the call's packets and `A`.
 
@@ -1191,8 +1184,8 @@ keyframe does not leave as one burst that overflows a bottleneck queue (`str0m`
   can report the media it lets out meanwhile as members (RTP-9), and `None` once it ended.
 - `pacer` refuses 0 slots, and `2^32 − 1` slots, with `Capacity`.
 - The caller logs each probe's send time ([RTP-8](#rtp-8-transport-wide-sequence-numbers-and-feedback))
-  as the `now` of the `poll` that answered it, so the estimator ends the cluster where the
-  pacer did.
+  as the `now` of the `poll` that answered it. The estimator may end its measurement
+  before the pacer ends the cluster, as RTP-9 specifies.
 - `push` with no free slot gives back `q` (`Error(q)`), which the caller drops. Nothing is
   dropped silently.
 - `remove(stream)` moves every queued entry of the stream to `out` and answers the count.
@@ -1734,8 +1727,8 @@ Goose (`/tmp/ref-goose` at `d5ae5bb`) is the language peer. `str0m` (`/tmp/ref-s
 
 The build lane writes each law **red first**: the case is added to its harness before the
 code it tests, and it fails there. Each law names its oracle, which comes from outside the
-code under test. The harness is the package's law suite, `core/programs/rtp/laws.hirsel` <!-- doc-ref: planned -->
-(`[tests.sources]` in `core/programs/rtp/hirsel.hcfg` <!-- doc-ref: planned -->), unless a law names another.
+code under test. The harness is the package's law suite, `core/programs/rtp/laws.hirsel`
+(`[tests.sources]` in `core/programs/rtp/hirsel.hcfg` ), unless a law names another.
 Where a law gives an expected value that is not quoted from a source, its arithmetic is
 written here and repeated in the law's comment.
 
@@ -2006,7 +1999,7 @@ written here and repeated in the law's comment.
   - A frame-number counter (`Translate`, width 16) restarted so 65,534 → 10: 65,535 → 11,
     0 omitted (a gap at 12), 1 → 13, and frame 1's reference difference 2 points at 11, the
     output of 65,535. An absent field is `Absent`; a 15-bit input into this counter is `Width`.
-- **`unit_adapter` (`media_bits`, RTP-11).** *Harness:* `core/programs/media_bits/vp8-laws.hirsel` <!-- doc-ref: planned -->
+- **`unit_adapter` (`media_bits`, RTP-11).** *Harness:* `core/programs/media_bits/vp8-laws.hirsel`
   and the existing `media_bits` laws for VP9, H.264 and AV1. Captured or hand-built packets
   give `Unit`: a VP8 packet with `S = 1`, `PID = 0` and a truncated first partition is not a
   `start`; a VP9 frame with `U` set whose referenced spatial layer was not forwarded has no
@@ -2082,7 +2075,7 @@ package. Each law is carried by exactly one slice.
 
 | slice | scope | needs | laws | size | lane |
 |---|---|---|---|---|---|
-| **S1** header and extensions | RTP-1, RTP-2, RTP-3: `core/programs/rtp/` <!-- doc-ref: planned --> with `hirsel.hcfg`, modules `header`, `seq`, `ext` | nothing | `header_chrome_vector`, `padding_counts`, `extension_forms`, `egress_form`, `index_estimate`, the RTP-1 and RTP-3 cases of `bounded_views` | M | Sol |
+| **S1** header and extensions | RTP-1, RTP-2, RTP-3: `core/programs/rtp/`  with `hirsel.hcfg`, modules `header`, `seq`, `ext` | nothing | `header_chrome_vector`, `padding_counts`, `extension_forms`, `egress_form`, `index_estimate`, the RTP-1 and RTP-3 cases of `bounded_views` | M | Sol |
 | **S2** RTCP | RTP-4: module `rtcp`, `check`, the `Packet` views and the writers | S1 | `rtcp_compound_rules`, the RTP-4 cases of `bounded_views`, the parse half of `nack_pairs` | M | Sol |
 | **S3** statistics and requests | RTP-5, RTP-6: modules `stats` and `loss` | S2 | `rtt_example`, `reception_report`, `keyframe_coalesce`, the packing half of `nack_pairs` | M | Sol |
 | **S4** history and RTX | RTP-7: modules `history` and `rtx`, plaintext layout and the per-leg contract | S1 | `history_lookup`, `rtx_layout`, the RTX case of `bounded_views` | S | Sol |
@@ -2097,5 +2090,5 @@ package. Each law is carried by exactly one slice.
 | **S13** RED | RTP-13: module `red` (parse, ring, write, policy); its webrtc use is RTC-5's | S1, S3 | `red_parse`, `red_write_round_trip` | S | Opus |
 | **S14** FlexFEC-03 | RTP-14: module `fec` (group, write, policy); its webrtc use is RTC-5's | S1, S3, S8 | WebRTC's W30 `flexfec_recovers_drops_without_nack` decodes its repairs | M | Opus |
 
-Every slice that changes a `.hirsel` source under `core/programs/rtp` <!-- doc-ref: planned --> or
+Every slice that changes a `.hirsel` source under `core/programs/rtp`  or
 `core/programs/media_bits` refreshes that package's `hirsel.laws` in the same commit.

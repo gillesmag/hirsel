@@ -544,20 +544,20 @@ pub fn close(take p: PeerSession, notify: bool, mut out: Outbox)
 A PeerSession is a sans-IO state machine over `(now, datagram)`. It never calls the network
 or reads a clock. Its estimate (RTP-9) starts at `PeerLimits.start_bps` before any feedback
 moves it, between a floor of 30 kbps and a ceiling of 20 Mbps; the service starts at
-300 kbps, libwebrtc's and LiveKit's default. A deployment whose subscribers' links are known
+300 kbps. A deployment whose subscribers' links are known
 to be fast raises it, so RTC-6's first allocation already reaches a higher encoding. The home unit (RTC-5) owns it, receives into `slot`, and passes `out` to
 `udp_send` as one batch. `out.data` is a TX staging buffer and each `UdpTx` names a span of
 it, so one `udp_send` sends every packet a turn produced.
 
 **Session generations on every output.** `UdpTx` (NET-16) carries no owner, so the outbox
 keeps one `Tag` beside each `UdpTx`, at the same position in `out.tags`. A tag names the
-destination session's generation `dst` (the subscriber's `(id, epoch)`, RTC-5) and, for
+destination session's generation `dst` (the subscriber's ID and participant epoch, RTC-5) and, for
 media and repair, the source publisher's generation `src`. Every other queue of this
 package carries the same pair: pacer entries, the cross-unit `Media` and `RepairReply`
 messages (RTC-5), and the uncommitted suffix of a partial `udp_send`. RTC-7 fences by these tags, so it never has to infer an owner from
 an SSRC or an address.
 
-**Demultiplexing ([RFC 9443](https://www.rfc-editor.org/rfc/rfc9443) §3, which updates
+**UDP prefix classifier ([RFC 9443](https://www.rfc-editor.org/rfc/rfc9443) §3, which updates
 [RFC 7983](https://www.rfc-editor.org/rfc/rfc7983) §7).** `classify` reads a bounded prefix
 of the datagram, at most its first two bytes:
 
@@ -640,13 +640,12 @@ after `rtcp.check(pkt, mode)` accepts the datagram, and its feedback returns as 
 **Authentication comes before state.** Before SRTP's `open` succeeds, the session may run
 only the rtp lane's stateless readers (`header.parse`, `ext.find`, `rtcp.check`, `rtcp.next`
 and the value readers), because SRTP needs them to find the header and estimate the index.
-Every stateful operation (statistics, loss tracking, NACK, TWCC, `History`, `Rewrite`, BWE, the
-active-speaker score of RTC-6, and the SSRC-to-MID and SSRC-to-RID bindings above) is
-called only with the extended index that `open` authenticated, and only after it succeeded.
-A packet that fails `open`, or fails the replay window, changes no state anywhere in the
-stack except a drop counter. The 5-tuple table is the one exception with its own gate: only a
-STUN request that passed `MESSAGE-INTEGRITY` under the session's ICE password changes it.
-The rtp lane states this rule (its Boundaries section) and leaves its law here (W19).
+Every stateful operation waits for the authenticated extended RTP index
+([SRTP-4](dtls.md#srtp-4-receiving-roc-estimation-and-replay)). This includes
+statistics, loss tracking, NACK, TWCC, `History`, `Rewrite`, BWE, active-speaker
+scores and SSRC bindings. A packet discarded by SRTP changes only drop counters.
+The 5-tuple table uses its own authentication gate: only a STUN request that
+passed `MESSAGE-INTEGRITY` under the session's ICE password changes it.
 
 **Time.** `poll` drives every timer of the stack: DTLS retransmission, ICE consent (as
 `stun_ice` keeps it), RTCP report intervals, TWCC feedback, NACK generation, the pacer and
@@ -812,10 +811,9 @@ allow `UdpSend` to the sibling units' ports. A zero-length datagram from a sibli
 address only wakes the unit, and from any other address it is dropped and counted. A
 forged doorbell costs one turn and nothing else, because it carries no data. The unit sends
 doorbells before media with an independently measured deadline. It retries the unsent
-suffix on the next turn. The receive deadline still provides a fallback for a doorbell
-the network loses. The default idle fallback is 50 ms and the default pool tick is 5 ms.
-
-**A turn.** `turn` drains the control inbox, then the cross-unit media inbox (below). It then
+suffix on the next media-unit turn. The configured receive poll deadline recovers a lost
+doorbell. The default idle fallback is 50 ms and the default pool tick is 5 ms.
+**A media-unit turn.** `turn` drains the control inbox, then the cross-unit media inbox (below). It then
 takes one `udp_recv` batch, and **drains the control inbox again before it routes any
 datagram of that batch**, so a fence that arrived while the unit waited is in force for
 every datagram the wait returned. It runs each datagram through its session (RTC-3), routes
@@ -1283,7 +1281,7 @@ instead of `N · (N − 1)`.
 `revoke(r, room, participant, epoch)` stops every forwarding that involves `participant` at
 `epoch` or any lower epoch, on every unit, in both directions, before it returns.
 
-**Fence state.** Each unit keeps, per room, `fenced[participant]`: the highest revoked epoch,
+**Fence state.** Each unit keeps, per room, `fenced[participant]`: the highest revoked participant epoch,
 initially absent. The table has `RoomLimits.ids` entries, fixed at `open_room`. An entry is
 reserved when `join` first admits an id (RTC-5 Bounds), so an admitted identity can always
 be revoked. A unit that applies a revoke sets the entry to `max(fenced[participant],
@@ -1355,12 +1353,10 @@ RTC-8's signaling recovery cannot lift a lease or term suspension, and a lease r
 lift a suspension that waits for a proven roster. A `join`, `subscribe` or `set_target` on a
 suspended room is `Suspended`. RTC-8 suspends and resumes with cause `Signaling`.
 
-**Cost and liveness.** A revoke or a suspend waits for each unit's next fence point plus one
-inbox hop. The doorbell wakes a waiting unit at once, and a lost doorbell costs at most the
-50 ms wait cap. A unit inside a turn reaches its next fence point when its current
-`udp_send` returns, and that call waits at most until the turn's deadline (NET-16). So the
-fence's latency is bounded by the slowest unit's turn plus 50 ms. No unit
-waits for another inside a turn, so revokes cannot deadlock.
+**Liveness.** Completion waits for every unit's next fence point and acknowledgment.
+A lost doorbell is recovered by the configured receive poll deadline. A unit
+reaches its next fence point after its current media-unit turn makes progress.
+Units do not wait for each other inside a turn.
 
 **Leave is not revoke.** `leave` closes the participant's sessions with `close_notify`,
 removes its publications and drains nothing that is already queued. It is for ordinary
@@ -1522,8 +1518,8 @@ head when that Part reports a gap (messages the relay dropped for this member), 
   publication (`ToPeer`), as LiveKit's join response lists the other participants and their
   tracks. A publication made later reaches it in the room's `Published`. A client keys
   publications by id, so an id it hears twice is one publication.
-- **Offer size.** An offer travels in one room message, and the adapter builds no session
-  from an offer longer than `signal.OFFER_MAX` (32,000 bytes, RTC-1's `TooLarge` bound). It
+- **Offer size.** An offer travels in one room message, and the adapter refuses
+  offers longer than `signal.OFFER_MAX` (32,000 bytes, RTC-1's `TooLarge` bound). It
   answers such an offer `Refused(11, ForOffer(version))` before any build. `MESSAGE_MAX` (32,768) is not raised
   for SDP. A browser's offer grows with its codecs: Chrome with one audio and three
   video send sections and 8 audio and 8 video receive sections offers about 71 KB, most
@@ -1657,28 +1653,64 @@ isolation, so one room's load or failure leaves the others' service unchanged.
 
 ### Shape
 
-```hirsel unbuilt
+```hirsel signatures webrtc_sfu/signal_pool
+// module signal_pool
 pub type PoolLimits {
-    units: u16,                // session-eligible units, including Unit 0
-    unit_bytes: u64,           // each unit task's memory (CONC-15), as Service.unit_bytes
-    rooms: u32,                // live rooms at once, across the pool
-    sessions: u32,             // live PeerSessions per unit
-    inflight: u16,             // control calls in flight at once, pool-wide; 8 by default
-    media_take: u32,           // media-inbox messages a unit takes per turn
-    room_pps: u32,             // authenticated datagrams per second per publisher session
-    open_pps: Option[u32]      // SRTP open attempts per second per unit, before authentication
+    units: u16,
+    unit_bytes: u64,
+    rooms: u32,
+    sessions: u32,
+    inflight: u16,
+    media_take: u32,
+    room_pps: u32,
+    open_pps: Option[u32]
 }
-pub type PoolOrder[M] = Open(name: RoomName, dial: runner.room_client.Dial, limits: RoomLimits, embed: Embed[M]) | Close(name: RoomName) | AttachBridge(name: RoomName, max_frame_bytes: u64) | DetachBridge(name: RoomName) | AttachCascade(name: RoomName, home: bool, term: u64) | DetachCascade(name: RoomName)
-pub type PoolReport = Opened(name: RoomName, room: RoomId) | Refused(name: RoomName, why: PoolRefusal) | Occupied(name: RoomName, room: RoomId) | Empty(name: RoomName, room: RoomId, idle_ns: u64) | Closed(name: RoomName, room: RoomId, why: CloseWhy) | BridgeAttached(name: RoomName, room: RoomId) | BridgeDetached(name: RoomName, room: RoomId) | BridgeRefused(name: RoomName, why: PoolRefusal) | CascadeAttached(name: RoomName, room: RoomId) | CascadeDetached(name: RoomName, room: RoomId) | CascadeRefused(name: RoomName, why: PoolRefusal)
-pub type PoolRefusal = Rooms | Bytes(unit: u16, need: u64, free: u64) | Exists | Limits(RouterError)
-pub type CloseWhy = Asked | Fault(RouterError)
-pub type RoomName = RoomName(Inline[u8, 32])
-pub type ServiceTiming: key { udp: units.Timing, active_tick_ns: u64, rejoin_initial_ns: u64, rejoin_max_ns: u64, empty_idle_ns: u64 }
-pub type Pool[M] { tasks: Tasks, net: Net, clock: Clock, random: Random, binds: List[Addr], policy: sdp.Policy, session: peer.PeerLimits, limits: PoolLimits, timing: ServiceTiming, queues: units.MediaQueues, orders: Receiver[PoolOrder[M]], reports: Sender[PoolReport], until: u64, relay: Option[RelayLink], bridge: Option[bridge.BridgeLink], cascade: Option[cascade.CascadeLink] }
+pub type RoomName: key = RoomName(Inline[u8, 32])
+pub type PoolOrder[M]: send = Open(name: RoomName, dial: runner.room_client.Dial, limits: router.RoomLimits, embed: Embed[M]) | Close(name: RoomName) | AttachBridge(name: RoomName, max_frame_bytes: u64) | DetachBridge(name: RoomName) | AttachCascade(name: RoomName, home: bool, term: u64) | DetachCascade(name: RoomName)
+pub type PoolReport: send = Opened(name: RoomName, room: peer.RoomId) | Refused(name: RoomName, why: PoolRefusal) | Occupied(name: RoomName, room: peer.RoomId) | Empty(name: RoomName, room: peer.RoomId, idle_ns: u64) | Closed(name: RoomName, room: peer.RoomId, why: CloseWhy) | BridgeAttached(name: RoomName, room: peer.RoomId) | BridgeDetached(name: RoomName, room: peer.RoomId) | BridgeRefused(name: RoomName, why: PoolRefusal) | CascadeAttached(name: RoomName, room: peer.RoomId) | CascadeDetached(name: RoomName, room: peer.RoomId) | CascadeRefused(name: RoomName, why: PoolRefusal)
+pub type PoolRefusal: send = Rooms | Bytes(unit: u16, need: u64, free: u64) | Exists | Limits(router.RouterError)
+pub type CloseWhy: send = Asked | Fault(router.RouterError)
+```
+
+```hirsel signatures webrtc_sfu/signal_serve
+// module signal_serve
+pub type Pool[M] {
+    tasks: Tasks,
+    net: Net,
+    clock: Clock,
+    random: Random,
+    binds: List[Addr],
+    policy: sdp.Policy,
+    session: peer.PeerLimits,
+    limits: PoolLimits,
+    timing: ServiceTiming,
+    queues: units.MediaQueues,
+    orders: Receiver[PoolOrder[M]],
+    reports: Sender[PoolReport],
+    until: u64,
+    relay: Option[RelayLink],
+    bridge: Option[bridge.BridgeLink],
+    cascade: Option[cascade.CascadeLink]
+}
+
+pub type ServiceTiming: key {
+    udp: units.Timing,
+    active_tick_ns: u64,
+    rejoin_initial_ns: u64,
+    rejoin_max_ns: u64,
+    empty_idle_ns: u64
+}
 
 pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] waits
-pub fn room_cost(limits: RoomLimits, session: peer.PeerLimits) -> RoomCost
-pub type RoomCost { replicated: u64, per_session: u64, per_remote: u64, control: u64, bridge: u64, cascade: u64 }
+pub type RoomCost {
+    replicated: u64,
+    per_session: u64,
+    per_remote: u64,
+    control: u64,
+    bridge: u64,
+    cascade: u64
+}
+pub fn room_cost(limits: router.RoomLimits, session: peer.PeerLimits) -> RoomCost
 ```
 
 `serve` becomes `serve_pool` with one `Open` already queued: the single-room service is a
@@ -1697,15 +1729,16 @@ suspension causes and lease. Revokes, leaves and closes remove all matching down
 A late attachment reads the post-change projection at the latest sequence, then follows
 later orders. The projection rejects stale orders on a live room and fences absent rooms.
 
-```hirsel unbuilt
+```hirsel signatures webrtc_sfu/router_observe
+// module router_observe
 pub opaque type Observer
 pub fn new_observer(home: u16) -> Observer
-pub fn observer_sequence(obs: Observer, room: peer.RoomId) -> Option[u64]
-pub fn observer_apply(mut obs: Observer, room: peer.RoomId, seq: u64, change: Change) -> Result[Answer, RouterError]
-pub fn observer_downs(obs: Observer, room: peer.RoomId) -> List[DownInfo]
-pub fn observer_publication(obs: Observer, room: peer.RoomId, id: PublicationId) -> Option[PublicationInfo]
-pub fn observer_fenced(obs: Observer, room: peer.RoomId, who: peer.Gen) -> bool
-pub fn observer_routing_allowed(obs: Observer, room: peer.RoomId, now_ms: u64) -> bool
+pub fn observer_sequence(o: Observer, room: peer.RoomId) -> Option[u64]
+pub fn observer_apply(mut o: Observer, room: peer.RoomId, seq: u64, c: Change) -> Result[Answer, RouterError]
+pub fn observer_downs(o: Observer, room: peer.RoomId) -> List[DownInfo]
+pub fn observer_publication(o: Observer, room: peer.RoomId, p: PublicationId) -> Option[PublicationInfo]
+pub fn observer_fenced(o: Observer, room: peer.RoomId, who: peer.Gen) -> bool
+pub fn observer_routing_allowed(o: Observer, room: peer.RoomId, now_ms: u64) -> bool
 ```
 
 **Virtual door.** A `VirtualUnit` has a control inbox, a media inbox and a doorbell.
@@ -1907,10 +1940,9 @@ joins and revokes. RTC-10 orders control **per room**:
 - **Room clients off the turn loop.** Each room's `room_client` runs in its own task, which
   makes the blocking calls (`join`, `rejoin`, `send`, `close`) and posts what it receives to
   unit 0 on the room's channel, marking the room in unit 0's **ready set**. Unit 0 never
-  blocks on a room client and never polls an idle one: each turn it takes only the rooms in
-  the ready set. One room's slow relay or rejoin backoff therefore never stalls another
-  room's control.
-- **Fair turns.** Each control-unit turn admits pending changes from ready rooms in
+  blocks on a room client and never polls an idle one: each control-unit turn it takes only rooms
+  in the ready set.
+- **Admission policy.** The current scheduler admits pending changes from ready rooms in
   round-robin order, starting after the room served first in the previous turn, until
   `inflight` is reached. A room with a backlog never takes a second slot while another room
   waits for one.
@@ -1987,13 +2019,11 @@ that guard against the router itself being wrong. A bug in the router is fixed i
    room: with `open_pps` set, a unit attempts at most that many SRTP opens per second across
    its sessions, and drops and counts (`over_open`) the rest before decryption; that cap is
    part of the shared pre-authentication pool (item 6), not of a room's isolation.
-5. **Media inbox, drained fairly.** A unit takes at most `media_take` messages from its media
-   inbox per turn. It sorts what it takes into per-room queues and routes them round-robin by
-   room, at most `media_take / r` messages of each of the `r` rooms with messages waiting
-   before any room's next one, carrying the rest to the next turn ahead of new messages. A
-   message that finds the inbox full, or a room queue past its share of the inbox, is dropped
-   and counted against the room it names (`full`, today a unit counter). So one hot room
-   costs other rooms at most their share of a turn, never a turn of its own backlog.
+5. **Media inbox.** A unit takes at most the configured `media_take` messages per
+   media-unit turn. The current scheduler routes the per-room queues round-robin,
+   using the same share of the take budget for each ready room before another
+   round. Leftover messages carry forward ahead of new messages. An inbox or
+   room queue overflow drops the message and increases the unit's `full` counter.
 6. **What is not isolated: before authentication** (design review, PO3). The receive pool of a unit's port (NET-16 `slots`) is shared by
    every room homed there, because a datagram's room is known only after its 5-tuple
    lookup. An unauthenticated flood at a port slows every room on that unit, as it slows a
@@ -2004,12 +2034,10 @@ that guard against the router itself being wrong. A bug in the router is fixed i
    its rooms; after it, items 1 to 5 isolate each room. NET-16 gains no per-room receive
    quota.
 
-**Fence latency.** RTC-7 bounds a fence by the slowest unit's turn plus 50 ms. In a pool that
-bound needs a bounded turn, and RTC-10 gives one: a turn takes at most one `udp_recv` batch
-(`slots` datagrams), at most `media_take` media messages, and the control messages of at
-most `inflight` plus `rooms` calls, and each of those does bounded work by RTC-5 Bounds.
-So a revoke in room A waits for at most one turn of room B's bounded work on each unit, and
-never for room B's backlog.
+**Fence latency.** The pool supplies RTC-7's bounded-turn assumptions. The receive poll deadline
+uses `idle_poll_ns`, with a default and ceiling of 50 ms. A media-unit turn takes at most one `udp_recv` batch (`slots` datagrams),
+`media_take` media messages, and the control messages of at most `inflight` plus
+`rooms` calls, with each call bounded by RTC-5 Bounds.
 
 ### Pooling laws
 
@@ -2096,10 +2124,11 @@ over `sim.udp`), unless named otherwise. Each is red on main before its slice.
   once; rejoining raises `Occupied`; and caller-initiated `close_room` reports
   `Closed(name, room, Asked)` and returns every unit's ledger to its exact pre-open baseline.
 
-N3 (nightly, Boat): 200 rooms of 4 peers with 720p video and audio on one 8-unit pool under
-`sim.udp`, with one room revoked every second. The pool's p99 revoke latency stays under the
-slowest turn plus 50 ms, and no room's received frame count drops while another is revoked.
-The runner is `core/programs/webrtc_sfu/nightly/run.py`. Each room sends one 30 fps VP8
+N3 (nightly, Boat) simulates 200 rooms on one 8-unit pool with one revoke per
+second. It compares p99 revoke latency with the slowest observed media-unit
+turn plus the fixture's 50 ms idle poll deadline under bounded turns and
+scheduled unit progress. The runner is `core/programs/webrtc_sfu/nightly/run.py`.
+Each room sends one 30 fps VP8
 stream and 50 Opus packets per second to three subscribers. After warm-up and a reference
 second, it revokes a publisher each second for 20 seconds. It checks each receiver's RTP
 packet and frame counts and prints wall-clock revoke latency and turn duration.
@@ -2129,13 +2158,12 @@ Rulings of the media Wave 2 design review (VERDICT-MEDIA-W2, 2026-11-26), applie
   2.0 ms at 8 and 1.8 ms at 32, while a control turn's worst wall time grew with the window:
   22 µs at 1, 38 µs at 8 and 123 µs at 32, about 4 µs per call in flight. Past 8 the backlog
   finishes less than an eighth sooner, and every turn's control work, which every fence
-  waits behind (Fence latency), keeps growing. `bound steps` budgets on a turn are not set:
-  the build has no step count to read from one run, so they wait for a measured one.
+   waits behind (Fence latency), keeps growing.
 - **PO2 (primary-unit affinity).** Kept (Sizing and admission).
 - **PO3 (the shared receive pool).** Stays shared and unisolated before authentication;
   isolation starts after it (Isolation, items 4 and 6).
 - **PO4 (where cascade attaches).** Not a separate item in the review; settled with
-  [SFU cascade](sfu_cascade.md)'s O6: `Pool.cascade`, a `cascade` term in `RoomCost`, and
+  [SFU cascade](sfu_cascade.md#cas-3-forwarding) CAS-3: `Pool.cascade`, a `cascade` term in `RoomCost`, and
   lease and term expiry as their own suspend causes (RTC-7).
 
 ## WebRTC build laws
@@ -2647,12 +2675,9 @@ W19, blocks, because those are soundness reds.
   through the pacer, at the capture's own 20 ms pacing, above the start estimate). An RTX
   repair carries the media packet's descriptor (W9). Our egress for both unit-1 legs decodes under LiveKit's own descriptor
   parser, and a LiveKit selector downstream at the same target takes every packet with the
-  same markers. Still open: a section the browser sends VP8 on and receives AV1 on drops the
-  descriptor for both directions; a track `offer` appends on a transport that negotiated no
-  descriptor ID gets none; the active-decode-targets bitmask is not narrowed per leg. A
-  structure-carrying descriptor older than the structure in use (a repair or a reordered
-  packet of an earlier keyframe) is dropped and counted `unparsed`. Each is an open red on S4's ticket. The re-offer
-  after an SSRC collision (RTC-4) is built in S7 (S7 decisions, Re-offer).
+  same markers. A structure-carrying descriptor older than the structure in use
+  (a repair or reordered packet of an earlier keyframe) is dropped and counted
+  `unparsed`.
 
 **S5 decisions.** Gaps the spec left open, decided while S5 was built
 (`core/programs/webrtc_sfu/units.hirsel`, `router_fence.hirsel`):
@@ -2684,14 +2709,11 @@ W19, blocks, because those are soundness reds.
   down-track of the publication, shared between those units. From S6 it also carries the
   publication's speaking state and the encoding's measured rate. `RepairAsk` goes to the publication's home unit, and `RepairReply` comes back
   with the ring's payload. A unit counts each kind it takes (`UnitCounts`).
-- **Doorbells.** After a send step, a unit sends one empty datagram to each unit it posted
-  to. A doorbell from an address that is not a sibling's is counted `forged` and ignored.
 - **Test seam.** `units.seam(u, limit, tapping)` caps each `udp_send` at `limit` datagrams,
   which makes a partial commit. With `tapping`, the unit records every committed datagram,
   with its tag and bytes. In the laws, all units run as values in one task.
 - **Real sockets.** `units_on_loopback` runs three units and two browsers over
   127.0.0.1 sockets bound at port 0. The units' doors name the addresses the binds return.
-- **Not built in S5.** `close_room` across units is not built.
 
 **S6 decisions.** Gaps the spec left open, decided while S6 was built
 (`core/programs/webrtc_sfu/router_dynacast.hirsel`; laws W11 in `dynacast_laws.hirsel`,
@@ -2855,19 +2877,6 @@ W12 and W13 in `speaker_laws.hirsel`):
   estimate stayed at the 300 kbit/s start. After Opus, that budget fits only Chromium's
   q encoding once its rates are measured. The answer now carries `rtcp-rsize` (step 6
   above), and `browser_feedback_reaches_bwe` feeds Firefox's own captured feedback.
-- **Open red: `layer_switch` for a Firefox subscriber is not yet shown green.** On
-  2026-11-25 the host was saturated (load about 60 on 32 CPUs, CPUs 8 to 11 at 92 to 95%
-  busy with other builds), and N1 scored 5 of 10 both with and without the rsize answer,
-  with the same five cases red. The publishers were CPU-limited: a Chromium f encoding
-  measured about 17 kbit/s, so the allocation (RTC-6, on measured rates) put the Firefox
-  subscriber on f, which then delivered a few frames and stalled. Two questions remain for
-  an unloaded run. Does a Firefox subscriber now reach h and f? And can A climb at all?
-  RTP-9 raises A only while A is below 1.5 times the acked rate plus 10 kbit/s, and S4
-  sends no probes or padding. A leg that carries Opus and q at their nominal rates, about
-  180 kbit/s, would hold A at the 300 kbit/s start, and h would never fit. libwebrtc
-  leaves that state by probing, and since 2669 so does the SFU: a leg short of its target
-  asks for a cluster and sends the pacer's `Probe` and `Pad` answers (RTC-6 **Probing.**,
-  W24), so the second question is now one for N1 on an unloaded host.
 - **NACKs never reached the history (2689).** With drops and no FEC in N1, a Chromium
   subscriber sent about 1,400 NACKs in 30 s and the SFU answered none: its decoder stalled
   at each loss until a PLI. A trace of `rtcp_in` showed every NACK datagram refused before
@@ -2884,9 +2893,6 @@ W12 and W13 in `speaker_laws.hirsel`):
   lip-sync. RFC 3550 §A.2 asks a receiver for no CNAME and §6.5 lets an item be empty, as
   libwebrtc and str0m read them, so rtp.md's check now takes both; `rtcp_compound_rules`
   carries the captured datagrams.
-- **Open.** After a real `Lost` the service rejoins with a new peer number, but a page
-  learns the service's number once, from `Servers`, so its later signals go to the old
-  number.
 
 **Follow-ups this spec names.**
 

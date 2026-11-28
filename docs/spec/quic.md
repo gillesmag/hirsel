@@ -35,8 +35,8 @@ stack inherits other people's fixes. A wrap could ship in weeks.
 
 **Why Hirsel anyway.**
 
-1. **Keys.** TLS-8's rule is that no protocol key is ever a `Secret` or a program value: it
-   lives inside a `Schedule`, used once for one purpose. quinn, quiche and msquic each run
+1. **Keys.** TLS-8's rule is that traffic secrets and derived protocol keys stay
+   inside a `Schedule`, used once for one purpose. quinn, quiche and msquic each run
    their own TLS (rustls, BoringSSL, schannel or OpenSSL) and hold every traffic secret in
    their own memory. Wrapping one means either a second key path outside TLS-8 or patching
    its crypto layer onto ours, which is most of the hard part of a QUIC stack anyway.
@@ -58,20 +58,20 @@ linked into the package.
 
 | Area | In Wave 2 | Not in Wave 2 (and why) |
 | --- | --- | --- |
-| Versions | QUIC v1 (`0x00000001`); Version Negotiation packets for any other version | v2 ([RFC 9369](https://www.rfc-editor.org/rfc/rfc9369)): no browser needs it; adding it later is a label and a version number |
+| Versions | QUIC v1 (`0x00000001`); Version Negotiation packets for any other version | v2 ([RFC 9369](https://www.rfc-editor.org/rfc/rfc9369)): unsupported |
 | Roles | server and client | — |
 | Handshake | TLS 1.3 in Hirsel over TLS-8 (QUIC-3); X25519 and P-256; the three TLS-8 suites; server signature P-256 ECDSA or Ed25519 | 0-RTT and resumption: TLS-8 has no PSK schedule, 0-RTT replay is a cost every consumer here would refuse; RSA server keys: `secret.sign`'s `rs256` is PKCS#1 v1.5, which TLS 1.3 forbids for CertificateVerify |
-| Peer authentication | server pinned by certificate or SPKI digest, any of a list (client role); client certificates required and pinned the same way when the server sets `client_pins` (mutual, for cascade) | Web PKI chain verification in the client role: no Hirsel chain verifier outside `tls.connect`'s provider; ruled out for Wave 2 (Design review, O4) |
+| Peer authentication | server pinned by certificate or SPKI digest, any of a list (client role); client certificates required and pinned the same way when the server sets `client_pins` (mutual, for cascade) | Web PKI chain verification in the client role: unsupported |
 | Address validation | Retry (RFC 9000 §8.1.2) with the RFC 9001 §5.8 integrity tag; NEW_TOKEN tokens; the 3× anti-amplification limit | — |
 | Connection IDs | NET-16 `Steer.Quic` format, so a `udp_bind_group` steers to the owning member; NEW_CONNECTION_ID, RETIRE_CONNECTION_ID; stateless reset | QUIC-LB encrypted CIDs ([draft-ietf-quic-load-balancers](https://datatracker.ietf.org/doc/draft-ietf-quic-load-balancers/)): one host, no external load balancer |
-| Migration | passive: path validation and NAT rebinding on the server; the client keeps its path | active client migration and `preferred_address`: no consumer needs them |
+| Migration | passive: path validation and NAT rebinding on the server; the client keeps its path | active client migration and `preferred_address` are unsupported |
 | Streams | bidirectional and unidirectional, stream and connection flow control, RESET_STREAM, STOP_SENDING, RESET_STREAM_AT ([draft-ietf-quic-reliable-stream-reset](https://datatracker.ietf.org/doc/draft-ietf-quic-reliable-stream-reset/)) | — (WebTransport requires RESET_STREAM_AT, webtrans-http3-17 §3.1) |
 | Datagrams | RFC 9221 DATAGRAM frames, never retransmitted, counted for congestion control | — |
-| Recovery | RFC 9002 loss detection, PTO, ACK frequency of every second ack-eliciting packet, `max_ack_delay` 25 ms; NewReno and CUBIC with HyStart++ ([RFC 9406](https://www.rfc-editor.org/rfc/rfc9406)) behind the `Controller` seam; pacing | BBRv3: still an Internet-Draft; later, behind the same seam (Design review, O2) |
+| Recovery | RFC 9002 loss detection, PTO, ACK frequency of every second ack-eliciting packet, `max_ack_delay` 25 ms; NewReno and CUBIC with HyStart++ ([RFC 9406](https://www.rfc-editor.org/rfc/rfc9406)) behind the `Controller` seam; pacing | — |
 | Path MTU | 1,200 bytes base; DPLPMTUD ([RFC 8899](https://www.rfc-editor.org/rfc/rfc8899)) probes up to the lesser of `EndpointConfig.max_mtu` and the peer's `max_udp_payload_size`, never the socket's `slot_bytes` (65,792 under `UDP_GRO`), and re-probes after `PMTU_RAISE_TIMER` (600 s, §5.1.1) when converged below the ceiling; packets are built to the size the path has acknowledged (QUIC-1, **Path MTU**) | — |
 | ECN | RFC 9000 §13.4 validation from NET-16's `ecn` field; CE reaction as loss | L4S: deferred with SCReAM (C3) |
 | Key update | RFC 9001 §6 over TLS-8 `key_update`, with a non-consuming next-phase open (QS0) and the §6.6 AEAD limits | — |
-| Multipath | — | draft-ietf-quic-multipath: TLS-8 has the `QuicMultipath` profile, but no consumer needs it in Wave 2 |
+| Multipath | TLS-8 exposes the `QuicMultipath` crypto profile | The QUIC endpoint does not implement multipath |
 | Batching | NET-16 GSO trains: equal-length packets to one peer in one `udp_send` | — |
 
 ## QUIC-1: Shape
@@ -113,6 +113,7 @@ pub type Controller = NewReno | Cubic
 pub type RetryPolicy: cross = Never | Always | Above(u32)
 pub type Priority: key {
     urgency: u8,
+    then_high: u8,
     order: u64,
     then: u64
 }
@@ -188,7 +189,7 @@ state for a single socket". It is sans-IO and the package never calls the host:
   `poll` returns the next deadline.
 - **Commit.** `udp_send` may commit only a prefix of a batch (NET-16). The caller reports the
   committed count with `committed(e, now, k)`, and only then does the endpoint record the
-  first `k` datagrams' packets as sent, start their loss timers and charge them to the
+  first `k` staged datagrams as committed to UDP, start their loss timers and charge them to the
   congestion window and the anti-amplification budget. The packets of the uncommitted suffix
   are abandoned: their packet numbers are skipped (RFC 9000 §12.3 allows gaps), their
   frames go back to their send queues as if never sent, with no congestion response, and a
@@ -266,11 +267,11 @@ pub fn framed_retained_bytes(f: FramedSlice) -> u64
 The queues hold only owned handles: a slice's backing lives as long as some queue, packet
 record or application value still holds it, and each holder is charged as QUIC-9 says.
 
-`priority` sets a stream's `Priority`: its urgency (0 to 7), then its `order` within that
-urgency, then `then` within equal orders, each lower first; among equal priorities streams
-take turns, as [RFC 9218](https://www.rfc-editor.org/rfc/rfc9218)'s `u` and `i` do. A
-datagram carries a `Priority` too and competes in the same schedule. MoQ's scheduling
-(moq-transport-23 §5.1.2) maps onto the two 64-bit keys exactly (MOQ-5).
+`priority` sets a stream's `Priority`. For each stream or DATAGRAM, QUIC compares
+`(urgency, order, then_high, then, turn)` lexicographically, with lower values first.
+Urgency is 0 to 7. `then_high` accepts only 0 and 1. Any other value returns `Config`.
+Streams with equal priority fields take turns. DATAGRAMs carry a `Priority` and compete
+in the same schedule. MOQ-5 defines the MoQ field mapping.
 
 `Acked` reports that every byte of a stream's send side, and its FIN, has been
 acknowledged (RFC 9000 §3.1's "Data Recvd"), which MoQ's subgroup delivery timeout
@@ -279,12 +280,12 @@ waits for (MOQ-5).
 `received` is the largest offset received on a stream so far, read or not, which
 WebTransport's session flow control counts on arrival (WT-5).
 
-`set_identity` replaces the server's certificate chain and key for connections that start
-after it; live connections keep the identity they were made with. It is how a
-WebTransport server rotates its 14-day certificate (WT-7). `set_client_pins` likewise
-replaces the pins new connections are checked against. `peer_params` gives the peer's
-transport parameters once the handshake has them, and `pto_ns` the connection's current
-probe timeout (RFC 9002 §6.2.1), which WebTransport's session drain uses.
+`set_identity` replaces the server's certificate chain and key for new connections.
+Live connections keep the identity with which they started. WebTransport uses this
+operation for certificate rotation (WT-7). `set_client_pins` replaces the pins used
+for new connections. `peer_params` gives the peer's transport parameters once the
+handshake has them. `pto_ns` gives the current probe timeout (RFC 9002 §6.2.1).
+WebTransport uses it for buffered-stream expiry (WT-4).
 
 ## QUIC-2: Packets and frames
 
@@ -364,21 +365,18 @@ what QUIC needs:
   `ECDSA-Sig-Value` (RFC 8446 §4.2.3), so the handshake DER-encodes it (minimal integers, a
   leading zero only where the high bit is set) before writing it. Ed25519's 64 bytes go as
   they are.
-- **Reading the peer's key.** `std.x509_key` (DTLS-7, slice S1 of the DTLS chapter) reads the
-  leaf's `subjectPublicKeyInfo`. QS2 adds two things to it: an `Ed25519(key)` answer for
-  `id-Ed25519` keys ([RFC 8410](https://www.rfc-editor.org/rfc/rfc8410) §4), and the byte
-  range of the whole DER `SubjectPublicKeyInfo`, which `Pin.Spki` digests.
+- **Reading the peer's key.** `std.x509_key` reads the leaf's `SubjectPublicKeyInfo`,
+  including `Ed25519(key)` for `id-Ed25519` keys ([RFC 8410](https://www.rfc-editor.org/rfc/rfc8410)
+  §4). It supplies the DER byte range used by `Pin.Spki`.
 - **Verifying.** The peer's CertificateVerify is checked with core `p256.verify_der` (strict
   DER, the wire form) or `ed25519.verify` against that key. A signature that does not verify
   is `decrypt_error` (RFC 8446 §4.4.3).
-- **Pins.** A `Pin` is a SHA-256 digest: `Cert` of the leaf certificate's whole DER, as
-  WebRTC's DTLS fingerprint (RFC 8122) and the W3C `serverCertificateHashes` are; `Spki` of
-  its DER `SubjectPublicKeyInfo`, which survives re-issuing a certificate on the same key.
-  The leaf passes if it matches *any* pin in the list, so a client given `[old, new]` rides
-  across a server's certificate rotation. There is no chain verification and no name check:
-  the pin is the authentication. For browser WebTransport the server's certificate must be
-  ECDSA P-256 with a validity of at most 14 days, the W3C rule for hashed certificates;
-  `std.x509_build.self_signed_p256` makes one.
+- **Pins.** A `Pin` supplies an expected SHA-256 digest. `Cert` is a leaf certificate
+  digest over the whole DER. `Spki` is an SPKI digest over the DER
+  `SubjectPublicKeyInfo` and survives re-issuing a certificate on the same key.
+  The leaf passes if any pin matches. A client given both the old and the new pin
+  can connect across a certificate rotation. The pin authenticates the peer without
+  chain verification or name checking. WT-7 specifies the browser identity profile.
 - **Client authentication.** A server whose `TransportConfig.client_pins` is `Some(pins)`
   sends CertificateRequest and requires a client certificate: an empty client Certificate is
   `certificate_required` (RFC 8446 §4.4.2.4, QUIC error `0x0174`), and a leaf matching no pin
@@ -395,10 +393,6 @@ what QUIC needs:
   `reset_stream_at` with a non-empty value is `TRANSPORT_PARAMETER_ERROR`. The endpoint
   sends DATAGRAM frames only to a peer that advertised `max_datagram_frame_size`, and
   RESET_STREAM_AT only to one that advertised `reset_stream_at`.
-
-This module could later serve DTLS 1.3; it is written over `Profile13`, not over QUIC
-framing, so a DTLS 1.3 record layer could drive it. That is not a Wave 2 deliverable, and the
-module stays inside `quic` until one exists (Design review, O6).
 
 ## QUIC-4: Connections, CIDs and address validation
 
@@ -481,7 +475,7 @@ out-of-order ranges. A STREAM frame that would make one more is dropped unacknow
 if lost; the peer retransmits it. Without the cap, a peer could make a credit-bounded buffer
 cost one range record per byte.
 
-**Send memory.** Local send memory is bounded locally, never by the peer's credit (which may
+**Send memory.** Local send memory is bounded locally, never by the peer's flow-control credit (which may
 be up to 2^62). `send_bytes` bounds the bytes a connection holds queued and unacknowledged
 across all its streams. `write` takes at most what fits under the smaller of the stream's
 credit and `send_bytes`, and returns the count (no hidden cap: the count says so).
@@ -517,17 +511,15 @@ RFC 9002 as written, with its Appendix A and B pseudocode as the oracle:
 - the controller is `NewReno` (RFC 9002 §7) or `Cubic` (RFC 9438 with HyStart++, RFC 9406),
   `Cubic` by default, as quinn (quinn-proto/src/congestion/cubic.rs) and quiche
   (quiche/src/recovery/congestion/cubic.rs) default to CUBIC; HyStart++ follows quiche
-  (quiche/src/recovery/congestion/hystart.rs), since quinn has none. `Controller` is the
-  seam a later BBRv3 or delay-based controller is added behind (Design review, O2);
-- a pacer spreads each congestion window over the smoothed RTT with a burst of 10 packets, as
-  RFC 9002 §7.7 recommends; each `Transmit` carries its `send_at`, and `poll` returns the
-  next send time as `Wake` when paced;
+  (quiche/src/recovery/congestion/hystart.rs);
+- the pacer spreads each congestion window over the smoothed RTT. Hirsel uses a burst of
+  10 packets. Each `Transmit` carries `send_at`, and `poll` returns the next send time as
+  `Wake` when paced;
 - an endpoint tracks at most 64 received packet-number ranges per space for its ACK frames;
   past that the oldest range is forgotten (RFC 9000 §13.2.3 lets an endpoint limit the
   ranges it reports), and an ACK frame is written with at most 64 ranges;
-- DATAGRAM frames are ack-eliciting and congestion-controlled but never retransmitted (RFC
-  9221 §5.2); a datagram that cannot be sent within its connection's window is dropped and
-  counted, not queued past one RTT;
+- DATAGRAM frames are ack-eliciting and congestion-controlled but never
+  retransmitted (RFC 9221 §5.2). QUIC-7 gives the local expiry policy;
 - ECN: counts from ACK_ECN validate the path (§13.4.2); a validated path that reports CE
   reacts once per round trip as a loss would.
 
@@ -545,9 +537,11 @@ failed to open:
 | Confidentiality (seals per key) | 2^23 (§6.6) | — (§6.6: larger than the packet-number space) | key update well before the limit (at 2^22); if one cannot be made, close with `AEAD_LIMIT_REACHED` (`0x0f`) |
 | Integrity (failed opens per key) | 2^52 | 2^36 | close with `AEAD_LIMIT_REACHED` |
 
-Initial keys are discarded when the first Handshake packet is sent or received (§4.9.1),
-Handshake keys when the handshake is confirmed (§4.9.2), through `schedule.retire`. The
-server sends HANDSHAKE_DONE once its handshake is complete (§4.1.2).
+The client discards Initial keys when it commits its first Handshake packet.
+The server discards Initial keys when it first successfully processes a Handshake
+packet (RFC 9001 §4.9.1). An endpoint discards Handshake keys through
+`schedule.retire` when its handshake is confirmed (§4.9.2). The server sends
+HANDSHAKE_DONE once its handshake is complete (§4.1.2).
 
 ## QUIC-7: Datagrams
 
@@ -563,8 +557,8 @@ in each of the two lists it passes through, queued then staged, each grown to at
 its peak length (budgets.md's growth rule). The record stores the charge it was admitted
 with; the charge moves with it from queued to staged and back when an uncommitted suffix is
 requeued, and the stored amount is released exactly once, when its packet is committed or
-it is dropped or expires. Past `send_bytes`, `send_datagram` is `Limit`. A datagram the window has not let out within one
-smoothed RTT of the first `poll` that saw it is dropped and counted as `DatagramLate`.
+it is dropped or expires. Past `send_bytes`, `send_datagram` is `Limit`. A datagram still uncommitted to UDP one
+smoothed RTT after the first `poll` that saw it is dropped and counted as `DatagramLate`.
 
 Each queued datagram carries a `Priority`, which schedules it among the streams (QUIC-1),
 and a `DatagramTag`: a structured `owner` and the caller's `tag`. `quic` gives `owner` no
@@ -615,7 +609,7 @@ charged then, so a connection's cost is exact like RTC-10's room cost:
 Per endpoint, received datagrams are bounded by `EndpointLimits.datagram_bytes`.
 
 **Retained memory.** Wire checks (path MTU, `max_datagram_frame_size`) use a slice's
-length; memory caps charge what a holder keeps alive, by budgets.md's MEM-24 recipes, so a
+length; retained-storage charges account for what a holder keeps alive, by budgets.md's MEM-24 recipes, so a
 short slice never hides an uncharged backing. A held slice is charged
 `payload_retained_bytes`: its backing's storage at its capacity rounded up to 8, plus its
 `Shared[Bytes]` node, round8(`bytes[Bytes]` + 40) = 64, whatever range it covers; aliases
@@ -816,8 +810,7 @@ Rulings of the media Wave 2 design review (VERDICT-MEDIA-W2, 2026-11-26), applie
 - **O1, O4 (pin-only authentication, no X.509 chain verifier).** Pin-only is right for Wave 2:
   `Pin.Cert` and `Pin.Spki`, a list per connection, and server `client_pins` (QUIC-3). The
   client role does not talk to public QUIC servers in Wave 2.
-- **O2 (controller).** CUBIC with HyStart++ first, behind the `Controller` seam; BBRv3 later
-  (QUIC-6).
+- **O2 (controller).** CUBIC with HyStart++ is the default controller (QUIC-6).
 - **O3 (0-RTT).** Omitted in Wave 2 (Scope).
 
 Not ruled by the review; the standing choice is kept as written:
@@ -825,9 +818,5 @@ Not ruled by the review; the standing choice is kept as written:
 - **O5 (RESET_STREAM_AT is a draft).** Track draft-ietf-quic-reliable-stream-reset-11's
   codepoints (`0x1d`, `0x24`) in the build; WebTransport requires the frame
   (webtrans-http3-17 §4.4), so holding for the RFC would hold WebTransport (QUIC-5).
-- **O6 (the handshake module's home).** Inside `quic` until a DTLS 1.3 consumer exists
-  (QUIC-3).
 
-**Scaling note.** One cascade link per node pair is one QUIC connection, so one unit carries
-it. That is acceptable for the first cascade (KS1 to KS5); the scaling path is one link per
-`Steer.Quic` member pair (CAS-2).
+**Cascade topology.** One cascade link per node pair is one QUIC connection, so one unit carries it (CAS-2).

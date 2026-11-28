@@ -17,8 +17,7 @@ H1-a's `proxy.accept`). Earlier (turn-spec-amend-2376): review 2354's seven amen
 (relay-local addresses, the 401 rate limit and per-source derivation budget, TLS-5's
 long-key rules, stream connections, the recording and vector oracles, quota per subject).
 Earlier (media-turn-spec-2335): first text of TURN-1 to TURN-11, the Wave 1
-connectivity remainder of the real-time media consumer contract (§2). Not yet built: every
-fence is `unbuilt`, and every test path is planned. The sections end with
+connectivity remainder of the real-time media consumer contract (§2). The sections end with
 [build laws](#build-laws), [cost targets](#cost-targets) and [build slices](#build-slices).
 
 The built `core/programs/stun_ice/` package covers STUN Binding with short-term credentials
@@ -40,9 +39,9 @@ Both packages are general primitives. They name no application, room, participan
 kind: a selective forwarder, a peer-to-peer client, a gateway and a test peer use the same
 operations. Neither reaches `Foreign` code, so `hirsel test --sim` and recording and replay
 hold for every program built on them ([FFI-8](foreign.md)). Neither performs I/O: the caller
-owns sockets, clocks, randomness, credential storage and demultiplexing. A UDP datagram whose
-first byte is 0 to 3 is STUN and one whose first byte is 64 to 79 is TURN ChannelData
-([RFC 7983 §7](https://www.rfc-editor.org/rfc/rfc7983#section-7)); the caller routes it.
+owns sockets, clocks, randomness, credential storage and demultiplexing.
+[RFC 7983 §7](https://www.rfc-editor.org/rfc/rfc7983#section-7) assigns the TURN
+ChannelData range. TURN's parser checks ChannelData separately from STUN.
 
 ## TURN
 
@@ -368,8 +367,7 @@ slots, sized once at `relay`; a prefix's slot is chosen by a keyed hash whose ke
 from `relay`'s `Random`, and prefixes that share a slot share its two counters
 (challenges and derivations), which reset at each whole second of `mono_ns`. Sharing can
 only refuse sooner, never admit more, and its effect is a counted discard that the
-client's retransmission retries. The table is the only per-source state, and its size is
-fixed whatever the traffic. No slot is ever evicted, so an attacker can share an honest
+client's retransmission retries. This is the relay's fixed pre-authentication rate counter table. No slot is ever evicted, so an attacker can share an honest
 client's slot but never remove it. An attacker who spoofs, or holds, addresses in every slot
 can refuse new UDP clients while it sends; it cannot touch an established allocation or a
 stream client. A spoofer naming one address denies that address new UDP allocations, as in
@@ -455,7 +453,7 @@ inside `packet`; no copy.
 Any other error response to Allocate is `Closed(Rejected(code))`. 403, 443 or 508 to a
 CreatePermission or ChannelBind drops that permission or channel and is counted; the
 caller sees `Unpermitted` on its next `send_to`. Channel numbers are chosen as the lowest
-free number from 0x4000, so runs are deterministic; a number whose binding lapsed is not
+free number from 0x4000, so runs are deterministic; quarantine begins when the channel binding expires and the number is not
 reused for 300 s (RFC 8656 §12).
 The client's CreatePermission names the peer's whole address, port included: the relay
 judges its policy on IP and port (TURN-7), and the permission it installs covers the IP.
@@ -671,18 +669,6 @@ answered.
 
 **Decisions made building U4.** Each is reversible inside the package.
 
-- **ChannelData needs a live permission for its peer's IP**, as well as a live channel;
-  without one it is discarded and counted `no_permission`. U3 followed Pion
-  (`handleChannelData` at `7bffbda` checks only the binding). RFC 8656 §12.6 states no
-  server rule either way, but §2 gives a channel a longer life than a permission (600 s
-  against 300 s) so that the client must keep refreshing the permission, and coturn
-  (`/tmp/ref-coturn` at `04fad0c`) deletes a permission's channels when the permission
-  expires (`turn_permission_clean`, from its sweep in `ns_turn_server.c`). Without the
-  check a client that stopped refreshing kept relaying to the peer for up to 300 s more,
-  past the window RFC 8656 §9 sets. The relay keeps the binding until 600 s, unlike coturn,
-  so the 300 s quarantine of TURN-6 starts at the channel's own expiry. A ChannelBind
-  refreshes the permission, and the client refreshes it every 240 s (TURN-6), so a client
-  that keeps its channel keeps its permission.
 - `relay` also answers `Config` for a policy with a prefix whose length exceeds its family
   (32 or 128) or that has a bit set past its length, or an `allow` whose `ports_lo`
   exceeds `ports_hi`. A typo then refuses the relay instead of covering the wrong range.
@@ -714,7 +700,7 @@ module (`signal_turn.hirsel`), and the turn package names no application.
 - **The subject names one admission.** It is RTC-8's admission identity
   `(incarnation, peer)`, written as the 16 incarnation bytes in lowercase hex, `-`, and the
   peer number in decimal: 34 to 53 bytes, no `:`. Signaling derives it at mint and at revoke
-  with no table. The incarnation never repeats across rooms, empty periods or room relay
+  with no table. The roster incarnation never repeats across rooms, empty periods or room relay
   restarts, so a subject the relay still holds revoked is never handed to a new admission.
 - **Credentials are minted at admission, before any offer.** A relay-only browser gathers
   no candidate until it has its TURN credentials, so `mint_session` mints the ICE ufrag
@@ -782,8 +768,7 @@ token bucket fits TURN-7's paths without changing a signature other than `RelayC
 **The peer policy.** An address is denied when its class is not `Public`
 ([NET-18](net.md#net-18-public-only-connects)'s table, through `net.class`), a `deny` prefix
 contains it, or its IP is in `local`, and no `allow` entry covers it and its port. The
-table is the one a `public` Net rule uses, so an IPv4-mapped, NAT64, 6to4 or Teredo
-address is judged by the IPv4 address inside it. An IPv4-mapped address is checked as its
+Classification of embedded addresses follows NET-18. An IPv4-mapped address is checked as its
 IPv4 address against `deny`, `local` and `allow` too. A NAT64, 6to4 or Teredo address is
 also denied when an IPv4 address inside it is in `deny` or `local`, and `allow` covers it
 only as written. `local` is the relay host's own addresses: the caller lists every address
@@ -858,8 +843,7 @@ The local demo and browser fixture supply 16 allocations by default.
 
 `revoke(r, subject, until_unix_s, now)` deletes every allocation whose username's subject is
 `subject` at once (no further `ToPeer` or `ToClient` for them), returns their addresses to the
-pool, and refuses that subject at TURN-5 step 4 until `until_unix_s`, which the caller sets
-to the latest expiry it minted for the subject. Entries leave the revoked set at their time.
+pool, and refuses that subject at TURN-5 step 4 until the caller-selected `until_unix_s`. The caller covers every credential it minted for the subject. Entries leave the revoked set at their time.
 The revoked set is in memory only and is lost when the relay restarts: the caller that
 needs revocation to survive a restart calls `revoke` again for each live entry it keeps.
 It answers the number of allocations deleted. When an SFU revokes a participant (webrtc.md

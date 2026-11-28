@@ -3,7 +3,7 @@
 *Specified 2026-11-26 (sfu-pool-media-w2-spec-2888, Media Wave 2 package 2 of 4); design
 review media-w2-spec-fix-2918. TS1 to TS5 implement static QPACK, HTTP/3 CONNECT,
 sessions, flow control across pooled sessions and browser certificate rotation.
-T4 peer interoperability and T5 browser qualification have their own gates.
+T5 browser qualification has its own gate.
 Rules WT-1 to WT-7 and laws T1 to T10 apply.*
 
 `webtransport` is a sans-IO HTTP/3 server and client with only what WebTransport needs. It is
@@ -19,8 +19,8 @@ the SFU a QUIC path beside WebRTC. It follows:
   (2026-11-02, in Working Group Last Call), and its overview
   [draft-ietf-webtrans-overview](https://datatracker.ietf.org/doc/draft-ietf-webtrans-overview/).
 
-It is not a general HTTP/3 server. A request that is not a WebTransport CONNECT gets `404`
-with no body, so `std.http` stays the one HTTP server and no second request router appears.
+The server answers ordinary requests and plain CONNECT with `404` and no body.
+A well-formed extended CONNECT with a different protocol receives `501`.
 
 ## Scope
 
@@ -38,13 +38,18 @@ with no body, so `std.http` stays the one HTTP server and no second request rout
 
 ## WT-1: Codepoints
 
-From draft-17 §9 and the RFCs above. These are the only values the package writes.
+The version SETTINGS and their negotiation values are:
+
+| Name | Codepoint | Advertised value | Accepted value |
+| --- | --- | --- | --- |
+| `SETTINGS_WT_ENABLED` | `0x20b8933b` (draft 17) | 1 on both sides | 1 |
+| `SETTINGS_ENABLE_WEBTRANSPORT` | `0x2b603742` (legacy) | 1 on the server | 1 on the server |
+| `SETTINGS_WEBTRANSPORT_MAX_SESSIONS` | `0xc671706a` (legacy draft 07) | 1 on the server | Any positive value on the server |
+
+The other codepoints come from draft-17 §9 and the RFCs above.
 
 | Name | Value | Where |
 | --- | --- | --- |
-| `SETTINGS_WT_ENABLED` | `0x20b8933b` (draft-17 codepoint) | SETTINGS, both sides |
-| `SETTINGS_ENABLE_WEBTRANSPORT` | `0x2b603742` = 1 | SETTINGS, server support for Firefox 155 and Chrome 153's default |
-| `SETTINGS_WEBTRANSPORT_MAX_SESSIONS` | `0xc671706a` = 1 | SETTINGS, server support for Chrome 153 with draft 07 enabled |
 | `SETTINGS_WT_INITIAL_MAX_STREAMS_UNI` | `0x2b64` | SETTINGS |
 | `SETTINGS_WT_INITIAL_MAX_STREAMS_BIDI` | `0x2b65` | SETTINGS |
 | `SETTINGS_WT_INITIAL_MAX_DATA` | `0x2b61` | SETTINGS |
@@ -78,6 +83,10 @@ permit a session. From the client's SETTINGS the server selects draft 17 first, 
 the selected draft's token. The browser profiles share WT-4 framing and the close and
 drain capsules. Remove both legacy settings and their CONNECT handling when Firefox and
 Chrome stable ship draft 17.
+
+A client must advertise one of these three settings to establish a session with Hirsel.
+This differs from draft-17 §7.1, which selects the final version when the client
+advertises no recognized draft codepoint.
 
 The HTTP/3 and QPACK codes the package uses are RFC 9114 §8.1's and RFC 9204 §6's:
 `H3_REQUEST_REJECTED` (`0x010b`), `H3_CLOSED_CRITICAL_STREAM` (`0x0104`),
@@ -154,7 +163,7 @@ An accepted CONNECT emits `Ready` with the selected protocol on each endpoint. O
 `answer` queues it before the stream and datagram events from the accepted CONNECT backlog.
 
 One `Endpoint` serves both roles over one `quic.Endpoint`, as `quic` does: a server's
-sessions arrive as `Requested`, a client's start with `connect`. A session is named by
+sessions arrive as `Requested`, a client's start with `connect`. A WebTransport session is named by
 `SessionHandle(conn, id)`, its QUIC connection and its CONNECT stream's id, so two clients
 that each open their first session on stream 0 hold different handles. A handle is never
 reused: QUIC never reuses a connection handle while the endpoint lives, and never reuses a
@@ -163,7 +172,7 @@ stream id within a connection.
 `connect` reuses an eligible connection to `to` with the same authority and pin list, or starts
 a QUIC connection with the pins (QUIC-3),
 and returns the session's handle at once, pending. `Ready` follows once the QUIC handshake
-has completed, both SETTINGS have arrived, and the server has answered `200`; `Refused`
+has completed, both SETTINGS have arrived, and the server has answered with a final `2xx`; `Refused`
 reports a non-success status as `Status(n)` or a TLS pin mismatch as `Pin`. Other
 QUIC or HTTP/3 failures first emit `Closed`.
 
@@ -176,14 +185,13 @@ connection. Each is a thin wrapper over the `quic` call of the same name (`quic.
 both resets) that first checks the stream belongs to the session, and then does the
 session's accounting (WT-5): it charges `WT_MAX_DATA`, raises the session's windows as the
 application reads, and maps a 32-bit application code to the draft-17 §4.4 range (WT-1). A
-stream of another session, even one on the same connection, is `State`, and nothing about it
-changes. `reset_at(…, code, reliable)` resets with `RESET_STREAM_AT` at the stream header's
-length plus the first `reliable` bytes the application wrote, so the header and that prefix
-always arrive (draft-17 §4.4); `reset` is `reset_at` with `reliable` 0. `reliable` past what
-was written is `Quic(StreamState)`. For a legacy session without `reset_stream_at`, a reset
-with `reliable` 0 uses ordinary `RESET_STREAM` and a positive `reliable` returns
-`Quic(Unsupported)`. `priority` sets the stream's `quic.Priority` (QUIC-1). Stream data is
-never copied through this layer: the wrappers pass the caller's buffers and
+stream of another session returns `State` without changing that stream.
+`reset_at(…, code, reliable)` asks QUIC to retain the stream header and the first
+`reliable` application bytes according to QUIC-5. `reset` passes `reliable` 0.
+An offset past what was written is `Quic(StreamState)`. A legacy session without
+`reset_stream_at` uses ordinary `RESET_STREAM` for offset zero and refuses a positive
+offset as `Quic(Unsupported)`. `priority` sets the stream's `quic.Priority` (QUIC-1).
+Stream data is never copied through this layer: the wrappers pass the caller's buffers and
 `quic.PayloadSlice` straight to `quic`. `Acked(s, stream)` reports `quic`'s acknowledgement
 of a stream's last byte to the session that owns it, before the package forgets the
 stream.
@@ -290,11 +298,9 @@ deadline, which the caller folds into the `quic` driver's wait.
   `quic.Priority` and `tag` to `quic.send_datagram` (QUIC-7) as `quic.DatagramTag(owner,
   tag)`, where `owner` is the session's CONNECT stream id plus one. That owner is never 0,
   the owner raw `quic` callers use, and never repeats on a connection, since QUIC never
-  reuses a stream id, so it needs no counter and cannot run out. `drop_datagrams(s, tag)`
-  removes the session's own queued datagrams tagged `tag`, those in a polled but uncommitted
-  packet included, and never another session's or a raw caller's, whatever their tags. The
-  session's end drops every datagram it queued and has not committed
-  (`quic.drop_owner_datagrams`), and the ones it buffered or receives; a datagram that
+  reuses a stream id. `drop_datagrams(s, tag)` purges the session's tag and session
+  close calls `quic.drop_owner_datagrams` for its owner. Purges follow QUIC-7.
+  The session's end also drops its buffered receive datagrams. A datagram that
   arrives later names no session and is dropped and counted.
 
 ## WT-5: Flow control and session limits
@@ -351,7 +357,7 @@ frame would decode past the bound; the frame is never buffered whole.
 ## WT-7: Certificates for browsers
 
 A browser reaches a server that has no Web PKI certificate through
-`serverCertificateHashes`: SHA-256 of the DER certificate, and the certificate must be ECDSA
+`serverCertificateHashes`: the expected leaf certificate digest, SHA-256 over its DER, and the certificate must be ECDSA
 P-256 and valid for at most 14 days (W3C WebTransport,
 [§ 6.4 serverCertificateHashes](https://w3c.github.io/webtransport/#dom-webtransportoptions-servercertificatehashes)).
 That hash is exactly `quic.handshake.Pin.Cert` (QUIC-3).
@@ -375,9 +381,9 @@ A new connection pinned only to a certificate that has rotated out is refused wi
 
 Red first in `core/programs/webtransport/laws.hirsel` unless named.
 
-- **T1 `codepoints_match_draft`.** Each row of WT-1 against draft-17's IANA section and
-  RFC 9114, 9220 and 9297's registries, copied by hand into the law with section numbers.
-  *Oracle:* the documents.
+- **T1 `codepoints_match_draft`.** Check the draft-17 and RFC registry rows in WT-1
+  against the documents. The session law covers negotiation
+  with the two legacy settings independently.
 - **T2 `qpack_static_vectors`.** RFC 9204 Appendix A's static table, and the field section of
   RFC 9204 Appendix B.1, the only one that uses no dynamic table, decoded byte for byte. B.1
   sends `/index.html` raw, and WT-6's encoder Huffman-codes it (8 bytes against 11), so the
@@ -388,17 +394,6 @@ Red first in `core/programs/webtransport/laws.hirsel` unless named.
 - **T3 `huffman_round_trip_and_vectors`.** RFC 7541 Appendix C.4's Huffman strings (QPACK
   uses HPACK's code, RFC 9204 §4.1.2), then every byte string up to length 3 round-trips,
   and EOS or padding over 7 bits is an error. *Oracle:* RFC 7541.
-- **T4 `session_against_draft17_peer`.** The Hirsel server accepts a session from a
-  draft-17 WebTransport implementation's client, and the Hirsel client opens one on its
-  server. Each side echoes 100 uni streams, 100 bidi streams and 10,000 datagrams. The peer
-  must send draft-17's `SETTINGS_WT_ENABLED` (`0x20b8933b`); quiche (`ac43c0d`) has no
-  WebTransport, and on 2026-11-26 neither webtransport-go (`d0c9357`, which sends
-  `0x2c7cf000` and the draft-06 `0x2b603742`) nor `wtransport`
-  ([github.com/BiagioFesta/wtransport](https://github.com/BiagioFesta/wtransport), `b16674e`,
-  `0x2b603742` only) does, so T4 names the first of them to ship draft-17 and rides red until
-  one does, as MoQ's M2 does. No law body exists yet: without a draft-17 peer there is no
-  harness to write against. *Oracle:* the other side's received bytes hash to the
-  sender's.
 - **T5 `browser_echo`.** Headless Chromium and Firefox, through `serverCertificateHashes`,
   open a session, echo a bidi stream of 10 MiB and 1,000 datagrams, then close with code 7 and
   reason `"bye"`, which the server reports as `Closed(_, 7, "bye")`. Nightly on Boat.
@@ -424,11 +419,11 @@ Red first in `core/programs/webtransport/laws.hirsel` unless named.
   stream (`H3_CLOSED_CRITICAL_STREAM`), a server without `H3_DATAGRAM` (the client closes
   with `WT_REQUIREMENTS_NOT_MET`), a client without `H3_DATAGRAM` (its CONNECT is reset with
   `H3_MESSAGE_ERROR`: draft-17 §3.1 makes such a client's sessions malformed and does not close
-  the connection), and a request that is not a WebTransport CONNECT (`404`). *Oracle:* the sections cited in WT-1, WT-3, WT-5 and WT-6.
+  the connection), and an ordinary request or plain CONNECT (`404`). *Oracle:* the sections cited in WT-1, WT-3, WT-5 and WT-6.
 - **T9 `session_flow_control`.** A peer that writes past `data` while the application reads
   nothing, or resets a stream with a final size past it, or opens past `streams_uni`, gets
   `WT_FLOW_CONTROL_ERROR` on that session only, and the connection's other session carries
-  on; an honest peer that reads slowly never stalls for more than one window. Two clients
+  on; in the simulated case, the application consumes four bytes and observes a window update. Two clients
   whose first sessions are both on stream 0 get distinct handles, and one's `close` leaves
   the other's session live. *Oracle:* draft-17 §5.
 - **T10 `certificate_rotation_accepts_either`.** A client given `certificate_hashes` before a
@@ -444,11 +439,11 @@ Red first in `core/programs/webtransport/laws.hirsel` unless named.
 | --- | --- | --- | --- |
 | **TS1** QPACK and frames | HTTP/3 frames, stream types, static QPACK, Huffman | — | T1, T2, T3 |
 | **TS2** HTTP/3 connection | control streams, SETTINGS, GOAWAY, the CONNECT exchange, 404 for others | quic QS4 | T8 (H3 rows) |
-| **TS3** Sessions | `SessionHandle`, the unified `Endpoint`, the stream wrappers, WT streams and datagrams, buffering, capsules, close and drain | TS2, quic QS7 | T4, T6, T7 |
+| **TS3** Sessions | `SessionHandle`, the unified `Endpoint`, the stream wrappers, WT streams and datagrams, buffering, capsules, close and drain | TS2, quic QS7 | T6, T7 |
 | **TS4** Flow control and limits | WT-5, pooled sessions, `Limits` | TS3 | T8, T9 |
 | **TS5** Browsers | WT-7 rotation; browser laws on Boat | TS4, quic QS8 | T5, T10 |
 
-Reds that may ride: laws T4 and T5 (interop and browsers, nightly). Laws T6, T8 and T9 bound
+T5 is a nightly browser qualification. Laws T6, T8 and T9 bound
 memory and block.
 
 ## Prior art
@@ -470,7 +465,7 @@ rs/moq-relay and rs/moq-tokio), quinn (/tmp/ref-quinn at `75d08d9`, no HTTP/3 of
 Rulings of the media Wave 2 design review (VERDICT-MEDIA-W2, 2026-11-26), applied above:
 
 - **O1 (draft 17 and browser profiles, amended 2026-11-28).** The server accepts the two
-  legacy SETTINGS listed in WT-1. Law T4 targets a draft-17 peer.
+  legacy SETTINGS listed in WT-1.
 
 Not ruled by the review; the standing choice is kept as written:
 

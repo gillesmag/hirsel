@@ -42,7 +42,7 @@ An address argument outside the grant returns `Denied` before issue.
 An ephemeral listen whose matching rules leave a nonzero port uncovered returns
 `EphemeralOutsideNetGrant` before issue. `listen` has a backlog, with no
 `Until` parameter.
-`NetError = Denied | Refused | Unreachable | InUse | Reset | TimedOut | Aborted | Other(u32) | Tls(TlsFailure) | BoundNotListening(u32) | EphemeralOutsideNetGrant`.
+`NetError = Denied | Refused | Unreachable | InUse | Reset | TimedOut | Aborted | Other(u32) | Tls(TlsFailure) | BoundNotListening(u32) | EphemeralOutsideNetGrant | Oversize(max: u32) | Exhausted`.
 [TLS-1](tls.md#tls-1-client-handshake) defines `Tls`. On a TLS stream, receive and send
 move plaintext ([TLS-2](tls.md#tls-2-plaintext-on-a-tls-stream)).
 
@@ -56,11 +56,12 @@ reads the socket's address without waiting for network I/O.
 
 `net.split(take s: Socket) -> (ReadHalf, WriteHalf)` consumes the socket and
 transfers its existing record to two directional owners. It allocates and admits
-nothing, cannot fail, and passes no replay point. Dropping a write half performs
-`SHUT_WR`, ignoring the result. On a TLS stream it first queues `close_notify` and makes
-one nonblocking attempt to send it ([TLS-2](tls.md#tls-2-plaintext-on-a-tls-stream)). Dropping a read half releases its ownership.
-The last owner closes the descriptor once. Dropping an unsplit socket or a
-listener closes it once. No finalizer waits or enables positive linger. A send that
+nothing, cannot fail, and passes no replay point. Dropping an ordinary write half
+performs `SHUT_WR`, ignoring the result. TLS halves use
+[TLS-2's drop rule](tls.md#tls-2-plaintext-on-a-tls-stream). Dropping a read half
+releases its ownership. The last owner closes the descriptor once. Dropping an
+unsplit socket or a listener closes it once. No finalizer waits or enables positive
+linger. A send that
 ends in `Aborted` or `TimedOut` marks its socket abandoned until the next send on it
 starts: closing an abandoned socket resets the connection (`SO_LINGER` with a zero
 timeout), so bytes still queued for a peer that stopped reading are dropped at the close
@@ -140,6 +141,10 @@ fn pg_starttls(n: Net, take s: Socket, name: String, trust: Trust, until: Until)
 or an attacker sent.
 
 ### NET-6: Network rules
+
+```hirsel core
+pub type Rule = Rule(dir: NetDirection, prefix: Ip, bits: u8, ports: (u16, u16), reach: Reach) | Tls(names: String, ports: (u16, u16), trust: TlsPin) | Resolve(names: String) | Unix(dir: UnixDirection, root: String, path: String)
+```
 
 `net.narrow(n: Net, rules: List[Rule]) -> Result[Net, RuleError]` limits `n` to the
 union of `rules`: each parent rule is kept as its intersection with every listed rule of
@@ -276,11 +281,10 @@ the address-class table below calls public, so a program granted
 `Connect 0.0.0.0/0 443-443 public` can reach any web server on the internet. It cannot
 reach the host's loopback, a private network, link-local addresses (including the cloud
 metadata service at `169.254.169.254`), or the host's own addresses. This is a filter on
-the grant, not authentication. It says where a socket may go and nothing about who opens it.
+the grant, not authentication. It says where a socket may go and nothing about who opens it. See NET-6 for `Rule`.
 
 ```hirsel core
 pub type Reach = Any | Public
-pub type Rule = Rule(dir: NetDirection, prefix: Ip, bits: u8, ports: (u16, u16), reach: Reach) | Tls(names: String, ports: (u16, u16), trust: TlsPin) | Resolve(names: String) | Unix(dir: UnixDirection, root: String, path: String)
 pub type AddressClass = Public | Unspecified | ThisNetwork | Private | SharedCgnat | Loopback | LinkLocal | Protocol | Documentation | Relay6to4 | Benchmarking | Multicast | Reserved | Broadcast | UniqueLocal | Nat64Local | NotGlobal6
 pub fn class(ip: Ip) -> AddressClass
 pub type NetDenials { not_public: u64, own_address: u64 }
@@ -396,15 +400,12 @@ from one provider shares the counts. It is a capability query, answered at issue
 waiting, and its value is a function of the run's checks and recorded deliveries, so a
 replay reads the same counts. Operators read it in the program's trace.
 
-**The HTTP client pool.** `std.http_client.Pool` dials through `host.connect` under the
-pool's `Net` ([HTTP-18](http.md#http-18-client-fetch-redirects-decoding-and-reuse)), so
-every dial is checked. That includes every address a name resolves to and every redirect
-hop that needs a new connection. A hop that reuses a parked connection goes to the peer
-that was checked when that connection was dialed. A dial skips an address refused with
-`Denied` and tries the next one, so a name that resolves to `[127.0.0.1, 8.8.8.8]`
-connects to the second, and never to the first. When no address
-connects, the ask's error is `Http(Connect(Denied))` if every address tried was denied,
-and otherwise the last other address's error.
+**The HTTP client pool.** [HTTP-18](http.md#http-18-client-fetch-redirects-decoding-and-reuse)
+owns connection reuse. Each fresh dial uses the pool's grant, including after a redirect.
+A dial refused with `Denied` is skipped. `Deadline` and `Cancelled` end the ask at once.
+For another error the pool tries the next address and remembers the error. If no dial
+succeeds, the ask returns `Http(Connect(Denied))` when every address was denied, or
+the last other address's error.
 
 **The address-class table.** `net.class` reads this table. An IPv4 address is `Public`
 unless a row below contains it. An IPv6 address is first checked for an embedded IPv4
@@ -507,10 +508,6 @@ reversible before 1.0:
   `public_only` operation. Each listed rule is checked before any is applied; one invalid
   rule makes the whole narrow `Invalid`. Charging and the tape are those of the one-rule
   narrow, over the kept intersections.
-- A dial refused with `Denied` for any reason is skipped, not only a `not_public` one,
-  since every `Denied` means the address is outside the grant. `Deadline` and
-  `Cancelled` end the ask at once; every other error is remembered and the next address
-  tried.
 - `sim.net.resolve_sequence(mut n, name, answers)` takes one address list per resolve.
   The `k`-th resolve of the name through the served `Net` gets answer `k`, and every
   resolve past the last gets the last again. An empty answer list fails the world.
@@ -519,16 +516,9 @@ reversible before 1.0:
 
 The table knows only IANA's ranges. A platform address in public space (Azure
 `168.63.129.16`) or an operator's own NAT64 prefix (RFC 6052 §2.2) is `Public`; an
-operator who must exclude one writes prefixes that leave it out. An operator deny list on
-Net is a later amendment.
+operator who must exclude one writes prefixes that leave it out.
 
-**TURN shares the table.** TURN-7's peer policy denies a peer whose class is not
-`Public` ([TURN-7](turn.md#turn-7-the-relay-server)). `default_deny` is withdrawn, and the
-policy's `deny` list holds only the operator's additions. Like the `Any` rules here,
-`allow` is the explicit exception. The two filters guard the same thing, a program or a
-relay client steering traffic into the host's networks, so they use one table. TURN's
-`local` is this rule's part 2, kept in the relay because the relay sends from its own
-pool sockets.
+[TURN-7](turn.md#turn-7-the-relay-server) uses `net.class` with its own peer policy.
 
 **Laws.** The build makes each pass, red first, in the named harness.
 
@@ -621,8 +611,9 @@ Core's `Rule` type includes `Unix` for directory-relative endpoints. Use
 
 ```hirsel core
 pub type UnixDirection = UnixConnect | UnixListen | UnixBind | UnixSend
-pub type Rule = Rule(dir: NetDirection, prefix: Ip, bits: u8, ports: (u16, u16), reach: Reach) | Tls(names: String, ports: (u16, u16), trust: TlsPin) | Resolve(names: String) | Unix(dir: UnixDirection, root: String, path: String)
 ```
+
+NET-6 defines `Rule`.
 
 A `Unix` rule names one exact endpoint as a **root label** and a valid path beneath it
 ([core](core.md#contracts-the-signatures-do-not-state)). The launcher binds each root label to
@@ -851,10 +842,6 @@ checks are in [TLS-9](tls.md#tls-9-server-handshake).
 
 ## UDP
 
-Version note (2026-11-24, media-w0-udp-2201): first text of NET-15 to NET-17, Wave 0.1 of the
-real-time media track. Not yet built; the fences are `unbuilt`. MEM-19 and MEM-24 gain the
-receive pool charge in the same change.
-
 Version note (2026-11-24, media-udp-amend-2225): closes the 13 findings of the
 media-udp-attack-2219 review. A group is one exclusively bound socket that the host
 dispatches, with no `SO_REUSEPORT`. Charges are refunded at a recorded retirement and
@@ -976,7 +963,7 @@ pub fn udp_send(mut s: UdpSocket, data: Bytes, pkts: List[UdpTx], until: Until) 
 pub fn udp_local_addr(s: UdpSocket) -> Result[Addr, NetError] waits
 ```
 
-`NetError` gains two variants:
+`NetError` has two further variants used by UDP:
 
 - `Oversize(max: u32)` (below).
 - `Exhausted`, a host resource the provider could not obtain after issue: the UDP host
@@ -1013,8 +1000,7 @@ and `slot_bytes` a multiple of 8 from 1,536 to 65,792. Invalid option values ret
 `Other(22)` (`EINVAL`) before issue. Every option has an effect on every provider;
 there is no option a host may ignore. There is no buffer-size option: `SO_RCVBUF` and
 `SO_SNDBUF` are clamped by the kernel to `net.core.rmem_max` and `wmem_max` without telling
-the caller, which a hidden cap may not do. The socket keeps the host's defaults, and the
-pool below is what a program sizes.
+the caller, which a hidden cap may not do. The socket keeps the host's defaults, and the receive pool below is what a program sizes.
 
 **Datagram sizes.** A datagram payload is at most 65,507 bytes on IPv4 and 65,527 on IPv6,
 the largest a UDP header's length field and the IP header allow without jumbograms. A send
@@ -1418,8 +1404,9 @@ discards. The poller's turn budget bounds it instead (NET-17).
 
 **Deadlines and cancellation.** Each operation keeps one absolute deadline through readiness
 retries and is a cancellation point at issue and while it waits
-([CONC-7](tasks.md#conc-7-cancellation-points)). A receive or send whose host call has
-committed delivers its result even when cancellation arrives after it. A cancellation or a
+([CONC-7](tasks.md#conc-7-cancellation-points)). A receive or send that has committed
+delivers its result even when cancellation arrives later. For a send, that result covers
+only the staged prefix committed to UDP. A cancellation or a
 deadline can stop a send only between two `sendmmsg` windows (NET-17), never inside one kernel
 message. An accepted train is therefore never split, while a refused train resent as single
 datagrams can stop between them. A cancelled
@@ -1578,20 +1565,17 @@ through it.
 
 ### NET-17: UDP datapaths
 
-NET-16's behaviour is the same on both host backends. This section fixes how the Linux host
-reaches it; nothing here is visible to a program except through time.
+NET-16's behaviour is the same on both host backends. This section describes the
+Linux datapath.
 
-**Backend.** A socket uses its owning slot's poller ([NET-7](#net-7-owned-connections) and
-`HIRSEL_NET_REACTOR`): io_uring on Linux 6.13 and later where the ring opens, epoll
-otherwise. That is today's D5 default for every Net socket (Sam's Ruling 5, 2026-11-24:
-io_uring stays the `auto` default on 6.13 and later until the unified net and disk ring is
-measured), and UDP follows it with no selection of its own. A group's intake uses the poller
-of its home slot (NET-16).
+**Backend.** A socket uses its owning slot's poller. With `HIRSEL_NET_REACTOR=auto`
+the current default is io_uring on Linux 6.13 and later where the ring opens, and
+epoll otherwise. UDP uses the same setting as other Net sockets. A group's intake
+uses the poller of its home slot (NET-16).
 
 **One datapath.** Both backends move UDP datagrams with the same system calls on the owning
 poller's thread: `recvmmsg` into a pool and `sendmmsg` from the caller's `data`. A backend only
-tells the poller when a descriptor is ready, by an io_uring multishot poll as for every Net
-socket (NET-7) or by epoll. So no completion queue entry carries a datagram, a send's result
+tells the poller when a descriptor is ready, by an io_uring multishot poll (Two rings, below) or by epoll. So no completion queue entry carries a datagram, a send's result
 or a retirement, and a UDP socket adds one readiness watch to its ring and nothing more.
 
 **Two rings.** On io_uring, each poller has two rings with different loss rules:
@@ -1693,7 +1677,7 @@ ring that would reach the end fails its poller with a resource failure. It never
 id. The ids replace the old registration tags as the poll's identity, so the 16-bit
 generation of a shared tag no longer decides staleness.
 
-**Turn budget.** All UDP host work on one poller shares one budget per poller turn. A turn
+**Poller turn budget.** All UDP host work on one poller shares one budget per poller turn. A poller turn
 handles at most 64 logical datagrams and copies at most 256 KiB of payload. A **logical
 datagram** is one datagram split from a record. It counts whether it is delivered, copied
 into a member queue, or discarded by the ingress filter, a full or dropped member, or the
@@ -1721,7 +1705,7 @@ up to 128 datagrams (NET-16), so the budget can end inside a record. The record 
 its slot and its cursor, and dispatch resumes there in a later turn.
 
 A source with work left when the budget ends stays **runnable**: a partly dispatched record,
-a kernel queue that was not read to `EAGAIN`, or a `udp_recv` still waiting. Each turn starts
+a kernel queue that was not read to `EAGAIN`, or a `udp_recv` still waiting. Each poller turn starts
 at the runnable source after the one that started the previous turn. So within as many turns
 as there are runnable sources, each one starts a fresh turn, where its read or copy fits. A
 busy intake cannot hold the head of every turn, and no source that needs a whole room
@@ -1885,11 +1869,11 @@ laws (M1 to M3) are required as well, but each is a single case.
 - **`udp_receive_mode` (build comparison).** *Scenario:* readiness receive and multishot
   completion receive ran on Linux 7.0 loopback, on the same CPUs, kernel, pool options, `UDP_GRO` setting and
   turn budget, through the same `udp_recv`. Each arm is measured at two shapes:
-  - **S1**: the NET-17 Target, one `udp_bind` socket fed 1.0 million 1,200-byte datagrams
+  - **One busy source**: the NET-17 Target, one `udp_bind` socket fed 1.0 million 1,200-byte datagrams
     per second in 64-packet sends from one source.
-  - **S2**: 100,000 datagrams per second, from 2,000 source endpoints at 50 per second each
+  - **Many media sources**: 100,000 datagrams per second, from 2,000 source endpoints at 50 per second each
     (20 ms audio). Each has a 200-byte payload, chosen to cover a 64 kbit/s Opus frame with
-    its RTP header and SRTP tag. S2 runs once on a standalone `udp_bind` socket and once on
+    its RTP header and SRTP tag. This case runs once on a standalone `udp_bind` socket and once on
     a `Hash`-steered group of 8 members, 4 on the intake's poller and 4 on others.
 
   *Oracle:* the measurement, matched as the host rules require. Each arm and shape reports:
@@ -1898,7 +1882,7 @@ laws (M1 to M3) are required as well, but each is a single case.
   delivered datagram, with cycles from 60 interleaved pairs on shielded CPUs; delivered
   datagrams and each named discard; and the p99 and p99.9 delay from send to `udp_recv`
   return for every workload, plus the interval from intake read to member delivery for the group. *Decision:* the completion
-  arm wins only if, at S1 and at both runs of S2, it spends at least 3% fewer cycles per
+  arm wins only if, for one busy source and both runs with many media sources, it spends at least 3% fewer cycles per
   delivered datagram, delivers no fewer datagrams, and keeps p99 within 1.10× of readiness.
   Every other outcome is a readiness win, including a split between shapes or a difference
   within 3%. The tie goes to the arm that needs no buffer ring and no completion

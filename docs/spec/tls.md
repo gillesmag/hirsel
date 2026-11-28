@@ -36,7 +36,7 @@ an existing `NetError` case with its existing meaning.
 
 `Secret` is a capability type ([CAP-2](capabilities.md#cap-2-capabilities-are-opaque)).
 It designates bytes that let a program act as an account. It has neither `key` nor
-`codec`. So no program can compare two secrets, encode one, or store one in a type that
+`codec`. So no program can compare two `Secret` values, encode one, or store one in a type that
 declares `codec` ([OWN-4](ownership.md#own-4-bounds)). Unlike the other capabilities it is
 a resource ([OWN-3](ownership.md#own-3-kinds)) that holds run-owned storage, so `let` moves
 it, dropping it releases that storage (TLS-5), and no `Rc` or `Arc` payload holds one. It
@@ -70,12 +70,12 @@ pub fn connect(n: Net, take s: Socket, name: String, trust: Trust, alpn: List[St
   offers none. Each entry is 1 to 255 bytes, no entry appears twice, and there are at
   most 16 entries. If the server chose a protocol, `Handshake.protocol` is its zero-based
   index in `alpn`. Otherwise it is `None`.
-- **Peer.** `Handshake.peer` is the SHA-256 of the DER encoding of the peer's leaf
-  certificate, split into four big-endian `u64` words. The chain itself is never returned.
+- **Peer.** `Handshake.peer` is the observed leaf certificate digest: SHA-256 over
+  the DER, split into four big-endian `u64` words. The chain itself is never returned.
 - **Resumption.** The OS provider may resume TLS 1.3 using an in-memory ticket from this
   run for the same verification name, trust configuration and ordered ALPN offer. It
   limits the retained configurations and tickets. A resumed server proves possession of
-  the resumption secret. The provider uses the originally verified leaf for the peer
+  the resumption secret. The provider uses the originally verified leaf for the leaf certificate
   digest and channel binding. A server that declines the ticket completes a full
   handshake with the usual certificate checks. TLS 1.2 always uses a full handshake.
   Early data is disabled.
@@ -145,8 +145,9 @@ The halves from `tls.connect` are ordinary halves. The rules of
   holds at most the connection's slot cap of committed ciphertext beyond what the
   socket has accepted. A send that commits its entire input waits for its final
   ciphertext to reach the socket, subject to the deadline and cancellation rules
-  above. The next send or drop flushes any outstanding ciphertext first. Each byte
-  reaches the peer exactly once when the caller continues from the returned count.
+  above. A later send flushes committed ciphertext before processing its own input.
+  Drop makes the nonblocking attempt below. The caller advances its plaintext input
+  by the returned count.
 - **Both directions.** One TLS session serves both halves. The provider serialises the
   two halves' use of it, but only inside a callback and never across a wait. So a
   receive in one task and a send in another proceed together, as they do on a plain
@@ -278,9 +279,8 @@ cryptography. A script states the handshake result (a `TlsFailure`, or a protoco
 peer digest), then the plaintext the peer sends and the plaintext it expects. That is
 enough for every law below that does not test rustls itself.
 
-The server handshake is TLS-9's two operations, `TLS_HELLO` and `TLS_ACCEPT`. Client
-certificates are not in v1, on either side: a client offers none and a server requests
-none. When they come, the client key is a `Secret` that only the provider reads.
+The server handshake is TLS-9's two operations, `TLS_HELLO` and `TLS_ACCEPT`.
+A client offers no client certificate and a server requests none.
 
 ### TLS-5: Secrets
 
@@ -1187,11 +1187,10 @@ the owned secret bytes, and the caller picks the nonce. TLS-8 adds what packet p
 - the Finished values of TLS 1.3 and TLS 1.2;
 - a P-256 **signing key** generated in the run, for a self-signed DTLS certificate.
 
-The protocols themselves (handshake messages, transcripts, retransmission, replay windows,
-key-update timing) are library code over these operations. A program never holds a protocol
-key, and no protocol key is ever a `Secret`: an agreed secret, a master secret, a traffic
-secret or a key block lives only inside a schedule, which uses each value for the one
-purpose its protocol gives it.
+The handshake messages, transcripts, retransmission, replay windows and key-update
+timing are library code over these operations. Agreed values, master secrets, traffic
+secrets and derived protocol keys stay in the schedule, which uses each value for the
+purpose its protocol gives it. A `Secret` can designate caller-supplied import material.
 
 **Why schedules and not derivation sinks.** A generic derivation lets a caller pick the
 label, the output slice and the child's uses. Then a short slice of a key block, given a
@@ -2176,11 +2175,9 @@ and the count for a seed is fixed, so the work is finite. It is not charged per 
 under MEM-30 a core call takes one step. That is a different argument from the seal and open
 one (charge and steps, above), where bytes a limit already admitted bound the work.
 
-PC1 to PC6, PC10 and PC12 to PC14 belong in `core/core/tests/packet_vectors.hirsel`<!-- doc-ref: planned -->,
-with the vector files next to AE's. PC7 and PC8 belong in
-`core/std/tests/secret_agree.hirsel`<!-- doc-ref: planned -->. PC9 belongs in the runtime tape
-laws. PC11 belongs in the reference evaluator's limit laws and the runtime's unit tests. PC6's
-type errors go in a `refused` fence when the module is built.
+PC1 to PC8 and PC10 use [the agreement and packet cipher laws](../../core/std/tests/secret_agree.hirsel).
+PC12 to PC14 use [the SFrame schedule laws](../../core/std/tests/sframe_schedule.hirsel).
+PC9 uses the runtime tape laws. PC11 uses the evaluator limit laws and runtime unit tests.
 
 **Build laws.** These come from the media-crypto-recheck-2252 review, one for each blocker
 and high finding. Each is required. The build must first make it fail on the design before
@@ -2190,14 +2187,13 @@ build's own output.
 
 | law | finding | scenario | oracle | harness |
 | --- | --- | --- | --- | --- |
-| `same_agreement_same_side_refused` | B1 | Two host shares `a` and `b`, with public keys `A` and `B`. **(a)** `tls13(Tls13(Aes128GcmSha256), Client, a, B, h)`, then `tls13(.., Client, b, A, h)` with the same `h`. **(b)** The first schedule seals counter 0 and is dropped, its sealer too, and only then is `b` constructed as `Client` against `A`. **(c)** As control, `b` against `A` as `Server`. **(e)** Scaled peers: two X25519 shares from `random_tape`s holding fixed scalars `a` and `b`, constructed as `Client` against `X25519(c, B)` and `X25519(c, A)` for a fixed `c`, the peers precomputed in Python, so neither peer is a share's public key. **(d)** In the tape harness, `a` from a host `Random` and `b` from `provide.random_tape` holding RFC 8448 §3's client private key, recorded and replayed. | (a) and (b): the second construction gives `Issued` as a delivery, `b` is consumed, and the limit is where it was before `key_share` made `b` (its 64, the 512 and the 48 all refunded). Before this amend, both schedules seal counter 0 under one key, and the two records' ciphertexts XOR to their plaintexts' XOR. (c): the server schedule opens the client's record. (e): the second gives `Issued`, as in (a), although no peer key equals a share's public key, which a build matching peer bytes would miss. Once `a` and `b` are both gone, the 48 bytes of the entry are refunded. (d): replay gives the same `Issued` and ends `Sealed`. These follow from the invariant one sending key per side per agreed value (sender ownership), and the charges are worked out by hand from the charge table | `core/core/tests/packet_vectors.hirsel`<!-- doc-ref: planned --> (PC3's cases); (d) in the runtime tape laws (PC9's) |
+| `same_agreement_same_side_refused` | B1 | Two host shares `a` and `b`, with public keys `A` and `B`. **(a)** `tls13(Tls13(Aes128GcmSha256), Client, a, B, h)`, then `tls13(.., Client, b, A, h)` with the same `h`. **(b)** The first schedule seals counter 0 and is dropped, its sealer too, and only then is `b` constructed as `Client` against `A`. **(c)** As control, `b` against `A` as `Server`. **(e)** Scaled peers: two X25519 shares from `random_tape`s holding fixed scalars `a` and `b`, constructed as `Client` against `X25519(c, B)` and `X25519(c, A)` for a fixed `c`, the peers precomputed in Python, so neither peer is a share's public key. **(d)** In the tape harness, `a` from a host `Random` and `b` from `provide.random_tape` holding RFC 8448 §3's client private key, recorded and replayed. | (a) and (b): the second construction gives `Issued` as a delivery, `b` is consumed, and the limit is where it was before `key_share` made `b` (its 64, the 512 and the 48 all refunded). Before this amend, both schedules seal counter 0 under one key, and the two records' ciphertexts XOR to their plaintexts' XOR. (c): the server schedule opens the client's record. (e): the second gives `Issued`, as in (a), although no peer key equals a share's public key, which a build matching peer bytes would miss. Once `a` and `b` are both gone, the 48 bytes of the entry are refunded. (d): replay gives the same `Issued` and ends `Sealed`. These follow from the invariant one sending key per side per agreed value (sender ownership), and the charges are worked out by hand from the charge table | [`secret_agree.hirsel`](../../core/std/tests/secret_agree.hirsel) (PC3's cases); (d) in the runtime tape laws (PC9's) |
 | `root_virtual_agreement_verdicts_are_recorded_and_replayed` | T14 | Two root tasks hold different virtual X25519 shares and construct as Client against each other's public key. | One is accepted and one is `Issued`. The two verdicts are recorded and replayed without consulting the agreement engine. The 48-byte registry charges return to their respective payers. | the runtime tape laws |
-| `helper_virtual_agreement_verdicts_are_recorded_and_replayed` | T14 ([unit recordings](../recording.md#unit-recordings), slice U5; not built) | Two helper units hold different virtual X25519 shares and construct as Client against each other's public key. | One is accepted and one is `Issued`. Each verdict is a frame of its own helper's stream, and each helper replays alone (`hirsel tape replay --unit`<!-- doc-ref: planned -->) without consulting the agreement engine. The 48-byte registry charges return to their respective payers. | the runtime tape laws |
 | `tls13_prehashed_context` | B2 | RFC 8448 §3's handshake secret `1dc826e9…` and its transcript hash through ServerHello, `860c06ed…`, as `hello_hash`, through `tls13` with the tape share of PC1. | The server's handshake record opens with server traffic secret `b67b7d690cc16c4e75e54213cb2d37b4e9c912bcded9105d42befd59d391ad38`. The client Finished record opens with client traffic secret `b3eddb126e067f35a780b3abf45e2d8f3b1a950738f52e9600746a0e27a55a21` (RFC 8448 §3). Hashing `hello_hash` again gives server traffic secret `5491f576b791c18774e3f4398f9de8eca47846e828ac43a00efc324fa5cd57af`, under which the server record fails authentication (Python HMAC-SHA256). The application law also checks the prehashed context against independent record bytes. | [`secret_agree.hirsel`](../../core/std/tests/secret_agree.hirsel) (PC1) |
 | `dark_key_sign_replays` | B3 | **(a)** `p256_key` from a `random_tape` holding RFC 6979 A.2.5's private key, policy `sign(p256)`. It is wrapped under a KEK sealed as `wrap` and unwrapped with `sign(p256)`. Then `sign(P256)` of `sample` with `provide.random(7)`. **(b)** RFC 8032 §7.1 TEST 1's secret key as RFC 8410 PKCS#8 v1, sealed as `sign(ed25519)`, wrapped and unwrapped the same way, then `sign(Ed25519)` of the empty message with `provide.random(7)`. Each run is recorded and replayed. | (a) gives A.2.5's SHA-256 `r ‖ s` (`efd48b2a…3716 ‖ f7cb1c94…cda8`), and (b) gives TEST 1's signature `e5564300…7a100b`, live and on replay. Both replays end `Sealed`, and a `host.random` draw on the same cell afterwards reads the same bytes live and on replay. Before this amend the replay has no key bytes and cannot sign | the runtime tape laws (PC9's) |
-| `import_direction_from_policy` | H1 | The first 30 bytes of libSRTP `srtp_validate`'s `test_key`, sealed as `srtp_import(receive)`, through `import_srtp(Aes128CmHmacSha1_80, ..)`. Also: `narrow` of that secret by `srtp_import(send)`, and `seal` with policy `srtp_import(send) srtp_import(receive)`. | `sealer(Rtp, 0xcafebabe, 0)` gives `Invalid` before issue, with no ledger entry admitted. An `opener` opens the file's protected RTP packet to `srtp_plaintext_ref`. The `narrow` and the `seal` give `Invalid`. These follow from the libSRTP fixture and the policy rule (imports) | `core/core/tests/packet_vectors.hirsel`<!-- doc-ref: planned --> (PC2 and PC6) |
+| `import_direction_from_policy` | H1 | The first 30 bytes of libSRTP `srtp_validate`'s `test_key`, sealed as `srtp_import(receive)`, through `import_srtp(Aes128CmHmacSha1_80, ..)`. Also: `narrow` of that secret by `srtp_import(send)`, and `seal` with policy `srtp_import(send) srtp_import(receive)`. | `sealer(Rtp, 0xcafebabe, 0)` gives `Invalid` before issue, with no ledger entry admitted. An `opener` opens the file's protected RTP packet to `srtp_plaintext_ref`. The `narrow` and the `seal` give `Invalid`. These follow from the libSRTP fixture and the policy rule (imports) | [`secret_agree.hirsel`](../../core/std/tests/secret_agree.hirsel) (PC2 and PC6) |
 | `replay_issue_binds_arguments` | H2 | Opaque schedules from a host share against a fixed peer. **(a)** On a `Quic(Aes128GcmSha256)` `tls13` schedule after `application`, `header_mask(Application, true)`, recorded. The source is changed to `false` and replayed. **(b)** On an opaque `dtls12` schedule, `srtp(s, AeadAes128Gcm)`, recorded, then replayed with `AeadAes256Gcm`. **(c)** `opener(Application)`, then `sealer(Application, 0, 0)`. **(d)** `retire(Handshake)`, then `sealer(Handshake, 0, 0)`. **(e)** A host `p256_key`, then `sign(P256)` with `out` spare 63, recorded, then replayed with spare 64. | (a), (b) and (e): `Diverged(Arg)` at that issue (recording's verdict table). (c): live and replay both issue the sealer and admit the same 1024 and 1040, with no `Issued`. (d): live and replay both give `Spent` with the same charges, and the handshake ledger's entries are refunded at `retire` on both. Worked out by hand from the replay table | the runtime tape laws (PC9's) |
-| `dtls13_seq_beyond_48_bits` | H3 | A fixed 32-byte secret sealed as `traffic_import(send)`, through `import_traffic(Dtls13(Aes128GcmSha256), ..)`, then `sealer(Application, 0, 0)`. Seal at sequence `2^48`, then at `2^64 − 1`, then at `2^64 − 1` again. A copy of the secret sealed as `traffic_import(receive)` gives an opener, which opens the `2^48` record at sequence `2^48`. | The opener authenticates and returns the plaintext, where the design before this amend gave `Range` before authentication. The first two seal, and each equals Python `cryptography` `AESGCM` under key `HKDF-Expand-Label(secret, "key", "", 16)` and IV `HKDF-Expand-Label(secret, "iv", "", 12)` with prefix `"dtls13"`, the nonce being the IV XOR the 64-bit sequence number (RFC 9147 §§4, 5.9). The third gives `Reused`, because the sealer is spent. Neither of the first two gives `Range` | `core/core/tests/packet_vectors.hirsel`<!-- doc-ref: planned --> (PC4) |
+| `dtls13_seq_beyond_48_bits` | H3 | A fixed 32-byte secret sealed as `traffic_import(send)`, through `import_traffic(Dtls13(Aes128GcmSha256), ..)`, then `sealer(Application, 0, 0)`. Seal at sequence `2^48`, then at `2^64 − 1`, then at `2^64 − 1` again. A copy of the secret sealed as `traffic_import(receive)` gives an opener, which opens the `2^48` record at sequence `2^48`. | The opener authenticates and returns the plaintext, where the design before this amend gave `Range` before authentication. The first two seal, and each equals Python `cryptography` `AESGCM` under key `HKDF-Expand-Label(secret, "key", "", 16)` and IV `HKDF-Expand-Label(secret, "iv", "", 12)` with prefix `"dtls13"`, the nonce being the IV XOR the 64-bit sequence number (RFC 9147 §§4, 5.9). The third gives `Reused`, because the sealer is spent. Neither of the first two gives `Range` | [`secret_agree.hirsel`](../../core/std/tests/secret_agree.hirsel) (PC4) |
 | `host_random_failure_ends_run` | H4 | In the native runtime's unit tests, the `getrandom` call of `os/random.rs` is replaced by a test seam. A `host.random` request with a spare of 32 is issued through the OS provider's issue entry and its `deliver`, the path a native program's call takes. **(a)** The seam fails with `EIO` on the first call. **(b)** It returns 8 of 32 bytes, then fails. | Before this amend, `request_outcome` turns the error into an `Outcome` whose `error` is set and whose status is 0, `deliver` passes it on, and native lowering of `Random` reads the status alone, so the program's call returns with a short buffer. After it, the `probe` records no delivery for either request. Both end the run as a terminal provider failure whose diagnostic names `EIO`. This follows from core's promise that `host.random` fills the whole requested capacity, and from TLS-8's terminal rule. The runtime key-issue law also fails Linux's `getrandom` with `EIO` after generating a valid PKCS#8 document. This reaches ring's nonce-key initialization in `from_pkcs8` before signing. The run ends before issue returns, with `P-256 key loading: RNG failed` | `crates/hirsel-core-rt` unit tests of `os.rs`, with its `probe` module |
 
 The mediums of that review are closed in the text and in PC5, PC7, PC8, PC10 and PC11, and
@@ -2214,20 +2210,6 @@ hosted place on the shared port 443 still sits behind the front
 deployment, not a missing operation. The section adds the `tls_serve` use (TLS-5), lets
 `p256_key` mint a serving key (TLS-8), adds the laws TL18 to TL24 and slice T15. It goes to
 a crypto soundness review before it is built.*
-
-*Amendment (2026-11-25, tls-accept-build-2679): the one amend round after the crypto
-soundness review (tls-accept-review-2677, 0 Blockers, 10 Fixes, 10 Notes). A malformed SNI
-other than an IP literal is refused inside `hello`, as rustls 0.23.46 does (F1). rustls's
-default session cache and tickets are named and TL23 checks for no `NewSessionTicket` (F2).
-The RSA size bound is ring's, and TL19 gains a P-384 key that only the provider's kind check
-refuses (F3). The chain has a byte cap equal to the largest Certificate message
-body `tls.connect` reads (F4; restated by tls-accept-followups-2762 with its reason in check 2). The provider loads the key with ring itself, so a host randomness
-failure is a terminal provider failure and never `Tls(Key)` (F5). TL21 pins the empty
-`secrets` case and `scram_final_len` (F6). TLS-5's closed list names the `Tls(Key)` verdict
-(F7). `hello` takes only a socket from a host TCP listener (F8). TL18 serves Ed25519 and
-RSA leaves (F9). The pairing argument with `sign(<alg>)` is corrected for RSA (F10). Notes
-N1, N3, N5 to N10 are applied where they correct or complete the text; N2 and N4 propose no
-change. There is no re-review.*
 
 ```hirsel core
 pub opaque resource type Hello
@@ -2353,16 +2335,10 @@ certificate when a client sends no SNI. Hirsel leaves that choice to the program
   servers pass `["http/1.1"]`.
 - **Version and features.** Only TLS 1.3 is offered. A client that offers only TLS 1.2
   passes `hello` and then fails `accept` with `Tls(Protocol(0))`, after the
-  `protocol_version` alert. Current browsers, curl, Python, Node, Go and the JVM all offer
-  TLS 1.3. A client that does not cannot connect. 1.3 alone removes the TLS 1.2
-  key-exchange signature over the client's random. *Reversible:* TLS 1.2 can be added with
-  its own review. The server issues no session tickets and keeps no session cache, so every
-  handshake is full. rustls's default `ServerConfig` does both (a 256-entry cache and two
-  tickets per connection), so the provider builds its config with `NoServerSessionStorage`
-  and `send_tls13_tickets` 0, and keeps rustls's defaults of no key log and no secret
-  extraction. It accepts no early data and requests no
-  client certificate. It computes no binding value, since SCRAM runs only on the client
-  side (TLS-6).
+  `protocol_version` alert. The server issues no session tickets and keeps no session
+  cache, so every handshake is full. The provider uses `NoServerSessionStorage` and
+  sets `send_tls13_tickets` to 0. It disables key logging, secret extraction and early
+  data, requests no client certificate, and computes no binding value (TLS-6).
 
 Checks before issue. Each sends one nonblocking fatal `internal_error` alert (80), closes
 the connection, and has no other host effect:
@@ -2543,6 +2519,9 @@ built. It replaces the earlier note, under which check 1 refused every `provide.
 socket and TL18, TL21, TL22 and TL23 had no scripted cases.*
 
 ## Laws
+
+[Served TLS accepts and pre-issue refusals](../../core/core/tests/provide_tls_serve.hirsel)
+cover the served listener path in TLS-9.
 
 Each law names the bug it catches and the oracle its expected value comes from. Where a
 harness is named, the cases go into it. Certificate fixtures are a test CA and two leaf
