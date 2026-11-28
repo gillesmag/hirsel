@@ -1,0 +1,101 @@
+# Operator settings
+
+## Settings contract (specified, not built)
+
+### SET-1: Declaration and scope
+
+Each setting has one typed declaration in the package that owns its behavior.
+Its qualified name identifies the same field in a settings file (`.hcfg`), a
+scoped CLI assignment and a programmatic opener. The declaration gives the
+field's type, unit, applicable configurations, legal values and binding time.
+It identifies fields that enter Store genesis or entry registration identity.
+
+| Scope | Who supplies the value and when it binds |
+|---|---|
+| Build | The package author supplies the manifest's build section. Build choices that affect the artifact enter its identity. Scheduling choices that produce identical output do not. |
+| Host | The operator configures a host instance at startup, before allocating service resources or opening listeners. An embedded host or SDK binds its client settings at construction. |
+| Store | The creator supplies genesis fields. The opener supplies open-time fields for the Store named by its deployment binding. Standalone and Place openers take the same Store section. |
+| Place | The deployment owner names the Place and supplies its settings at activation, within the host's limits. |
+| Entry | The author chooses the entry semantics at registration. The deployment may narrow only declared operator bounds. The registered entry and its generated client description bind together. |
+
+A library declares which scope owns its profile. A build-bound choice requires
+an artifact built with that value. A serving call uses the settings bound for
+its instance. Exposing a choice must add no measurable serving work at the
+same effective values. A policy whose cost precludes both open-time and
+build-time configuration stays fixed.
+
+### SET-2: Omission and resolution
+
+A declaration gives an overridable default, requires an explicit choice by
+its owner, or declares a diagnostic that defaults off. An omitted field has
+no assignment. Explicit zero, false and a value equal to the default all
+count as assignments.
+
+For a defaulted field, the owning instance's assignment takes precedence
+over an applicable host template, which takes precedence over the declared
+default. A derived default uses the resolved values of its dependencies.
+A cycle in those dependencies refuses the schema at build. Assigning a
+field twice at the same level refuses even when both values agree. Only
+the named owner can supply a required choice. A host template cannot
+select an entry's recovery semantics.
+
+Host ceilings constrain the resolved value. Settings confer no grants.
+Recording requires a recording-capable artifact and an explicit destination
+grant. A query for a disabled observation reports that it was not collected.
+
+### SET-3: Refusal and activation
+
+The owner accepts the configuration as a whole or refuses it before use.
+Unknown or unimplemented names, wrong scopes, incorrect types or units,
+unsupported choices and missing required fields refuse. A removed key
+refuses even alongside its replacement. After resolving defaults, the owner
+checks ranges and unit conversions, relations between fields, and whether
+the available budget can fund the resulting reservations. An out-of-range
+value or an arithmetic overflow refuses. The owner never clamps a request
+to a legal value.
+
+A refusal identifies the qualified field, configuration source, effective
+scope and failed constraint. Duplicate assignments identify both sources
+and their file spans where present. A derived floor reports the supplied
+value, its contributing terms and their required sum. A budget shortage
+names the parts of the reservation. Diagnostics redact secret handles.
+
+### SET-4: Lifetime and reopen
+
+Editing a settings file takes effect at the field's next binding boundary.
+In-flight work keeps its entry identity, grants, leases and reservations.
+Peers validate their negotiated limits at connection setup and receive the
+resolved values they need to honor them. A unilateral change cannot shorten
+an outstanding promise.
+
+On reopen, an omitted genesis choice takes its recorded value, even if the
+declared default differs. An explicit choice, including one supplied by an
+applied template, must match the recorded value or the Store refuses with
+`LimitsDiffer`. If two creators race, only one creates the Store. The other checks
+its explicit choices against that Store's recorded values.
+Reopening a registered entry preserves its recovery identity.
+
+Before admitting new work, the opener checks the proposed limits against
+outstanding terminal credits, resident rows, journal bytes, leases and
+pinned generations. An increase still requires the corresponding budget.
+A failed open or activation releases provisional reservations and preserves
+the existing instance, durable roots and grants. Writer exclusion and Store
+identity checks still apply.
+
+### SET-5: Operator reference
+
+The typed input, CLI help and generated reference use the same declarations.
+A field becomes operator-visible only when its applicable range, relational
+and budget checks are implemented and each has a refusal case. Each reference
+row has a stable anchor keyed by qualified name. The operator can read the
+same row with `hirsel settings describe`<!-- doc-ref: planned -->. The row
+gives the owner, scope, binding time, type, unit, applicability, default or
+derivation, legal values, refusal and effect on existing data. A required choice reads
+`required` in the default column. The description of an effective
+configuration identifies the source of each value, including Store genesis.
+
+Each spec's settings table supplies its defaults until its owner's cutover.
+At that cutover the owning declarations supply the generated rows, the
+owning rules link each qualified name to its row, and the owner deletes
+the per-spec table in the same change. Other specs cite the owning rule by ID. Derived limits use formulas over named settings
+and format sizes.
