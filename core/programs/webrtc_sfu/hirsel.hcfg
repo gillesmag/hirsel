@@ -127,6 +127,7 @@ pkg_v1.Package(
             ("webrtc_sfu@1/laws/pool_room_cost_is_exact", TestRun(limit: Some(268435456))),
             ("webrtc_sfu@1/laws/idle_relay_waits_until_shutdown", TestRun(limit: Some(134217728), grant_change: Some(ReplaceNonDir([Tasks, Stdout])))),
             ("webrtc_sfu@1/laws/stalled_turn_stream_releases_healthy_media", TestRun(limit: Some(134217728), grant_change: Some(ReplaceNonDir([Tasks, Stdout])))),
+            ("webrtc_sfu@1/laws/full_turn_stream_drops_before_first_byte", TestRun(limit: Some(134217728), grant_change: Some(ReplaceNonDir([Tasks, Stdout])))),
         ],
     )),
 )

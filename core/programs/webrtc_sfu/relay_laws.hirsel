@@ -477,7 +477,8 @@ fn idle_relay_waits_until_shutdown(tasks: Tasks, out: Stdout) -> Result[(), turn
     }
     clock.advance_to(mut time, until)
     let _ = take revoke
-    result.unwrap(task.join(take relay))
+    let _ = result.unwrap(task.join(take relay))?
+    Ok(())
 }
 
 // Socket IDs in this virtual Net are 1..3 for UDP, 4 for the listener, and 5..6
@@ -576,6 +577,7 @@ fn relay_net_open(mut net: RelayNet, socket: u64, rnd: Random) -> turn.Client wa
     relay_net_request(mut net, socket, mut client, rnd)
     let _ = result.unwrap(turn.bind(mut client, SFU_MEDIA, tnow(0)))
     relay_net_request(mut net, socket, mut client, rnd)
+    relay_net_request(mut net, socket, mut client, rnd)
     take client
 }
 
@@ -598,15 +600,12 @@ fn relay_net_datagram(mut net: RelayNet, client: turn.Client, payload: Bytes) {
     result.unwrap(provide.reply(mut net.port, take read, provide.net_reply(UdpPackets(count: 1))))
 }
 
-/// bug: a TCP client that stops reading parks the relay inside its write, keeping another client's queued media from reaching it.
-/// oracle: a virtual Net holds one TCP write pending and delivers media to both bound allocations. The stalled connection releases both socket halves within 100 ms and the healthy client receives its original media bytes.
-@test
-fn stalled_turn_stream_releases_healthy_media(tasks: Tasks, out: Stdout) -> Result[(),
-    turn.TurnError] waits {
-    let until = 1000u64 * MS
+const RELAY_NET_UNTIL: u64 = 1000 * MS
+
+fn relay_net_start(tasks: Tasks, out: Stdout) -> (RelayNet, ClockHand, Random, Sender[
+    signal.RelayRevoke], Task[Result[u64, turn.TurnError]]) waits {
     let sockets = option.unwrap(signal.relay_socket_plan(2, 1200, 1))
     let (test_clock, take hand) = provide.clock(0, MINT_UNIX * 1000)
-    let mut time = take hand
     let (net, take port) = provide.net(bytes 4194304)
     let mut served = RelayNet(port: take port, pending: map.new(), binds: 0,
         slow_read_closed: false, slow_write_closed: false)
@@ -616,18 +615,16 @@ fn stalled_turn_stream_releases_healthy_media(tasks: Tasks, out: Stdout) -> Resu
     let rnd = provide.random(11)
     let job = turn_runtime.Start(net, clock: test_clock, random: rnd, tasks, out,
         listen: RELAY_LISTEN, master: master("mac kdf"), nonce: master("mac"), plan: plan(),
-        sockets, revokes: take revokes, ready: take ready, until)
+        sockets, revokes: take revokes, ready: take ready, until: RELAY_NET_UNTIL)
     let relay = task.spawn(tasks, bytes turn_runtime.reserve_bytes(sockets), take job,
         turn_runtime.run)
     relay_net_drain(mut served)
     result.unwrap(channel.try_receive(started))
-    let slow = relay_net_open(mut served, 5, rnd)
-    let mut healthy = relay_net_open(mut served, 6, rnd)
-    relay_net_datagram(mut served, slow, b"one")
-    relay_net_drain(mut served)
-    let stalled = relay_net_call(mut served, 13)
-    relay_net_datagram(mut served, healthy, b"two")
-    relay_net_drain(mut served)
+    (take served, take hand, rnd, take revoke, take relay)
+}
+
+fn relay_net_timeout(mut served: RelayNet, mut time: ClockHand, take stalled: Call[NetOp]) ->
+    u64 waits {
     let Some(due) = clock.idle(mut time) else {
         fail("the outstanding TCP write registered no deadline")
     }
@@ -640,6 +637,34 @@ fn stalled_turn_stream_releases_healthy_media(tasks: Tasks, out: Stdout) -> Resu
         0))) else {
         fail("the stalled write stayed live after its deadline")
     }
+    due
+}
+
+/// bug: a TCP client that stops reading parks the relay inside its write, keeping another client's queued media from reaching it.
+/// oracle: after a partial ChannelData write, the stalled connection releases both halves within 100 ms and the healthy client receives its original media bytes.
+@test
+fn stalled_turn_stream_releases_healthy_media(tasks: Tasks, out: Stdout) -> Result[(),
+    turn.TurnError] waits {
+    let (take network, take hand, rnd, take revoke, take relay) = relay_net_start(tasks, out)
+    let mut served = take network
+    let mut time = take hand
+    let slow = relay_net_open(mut served, 5, rnd)
+    let mut healthy = relay_net_open(mut served, 6, rnd)
+    relay_net_datagram(mut served, slow, b"one")
+    relay_net_drain(mut served)
+    let first = relay_net_call(mut served, 13)
+    let Send(prefix: 8, tail: 0, ..) = provide.net_op(first) else {
+        fail("expected a padded eight-byte ChannelData frame")
+    }
+    result.unwrap(provide.reply(mut served.port, take first, provide.net_reply(Count(2))))
+    relay_net_drain(mut served)
+    let stalled = relay_net_call(mut served, 13)
+    let Send(prefix: 6, tail: 0, ..) = provide.net_op(stalled) else {
+        fail("the relay did not try to send the rest of the ChannelData frame")
+    }
+    relay_net_datagram(mut served, healthy, b"two")
+    relay_net_drain(mut served)
+    let due = relay_net_timeout(mut served, mut time, take stalled)
     if !served.slow_read_closed || !served.slow_write_closed {
         fail("the stalled TURN connection did not release both halves")
     }
@@ -650,7 +675,43 @@ fn stalled_turn_stream_releases_healthy_media(tasks: Tasks, out: Stdout) -> Resu
     if from != SFU_MEDIA || !same(list.slice(data, range.lo, range.hi), b"two") {
         fail("the healthy TURN client received different media")
     }
-    clock.advance_to(mut time, until)
+    clock.advance_to(mut time, RELAY_NET_UNTIL)
     let _ = take revoke
-    result.unwrap(task.join(take relay))
+    if result.unwrap(task.join(take relay))? != 0 {
+        fail("a partial ChannelData write counted as an unwritten frame")
+    }
+    Ok(())
+}
+
+/// bug: a full stream writer closes the TURN connection even when it has sent no bytes.
+/// oracle: a timed-out first write counts one drop. The same socket delivers the next frame.
+@test
+fn full_turn_stream_drops_before_first_byte(tasks: Tasks, out: Stdout) -> Result[(),
+    turn.TurnError] waits {
+    let (take network, take hand, rnd, take revoke, take relay) = relay_net_start(tasks, out)
+    let mut served = take network
+    let mut time = take hand
+    let mut client = relay_net_open(mut served, 5, rnd)
+    relay_net_datagram(mut served, client, b"one")
+    relay_net_drain(mut served)
+    let stalled = relay_net_call(mut served, 13)
+    let due = relay_net_timeout(mut served, mut time, take stalled)
+    if served.slow_read_closed || served.slow_write_closed {
+        fail("a TURN connection closed before writing the first byte")
+    }
+    relay_net_datagram(mut served, client, b"two")
+    relay_net_drain(mut served)
+    let mut data = relay_net_send(mut served, 5)
+    let Ok(Data(from, range)) = turn.receive(mut client, tnow(due / MS), rnd, mut data) else {
+        fail("the TURN client did not receive the next frame on the same stream")
+    }
+    if from != SFU_MEDIA || !same(list.slice(data, range.lo, range.hi), b"two") {
+        fail("the TURN client received different media after the drop")
+    }
+    clock.advance_to(mut time, RELAY_NET_UNTIL)
+    let _ = take revoke
+    if result.unwrap(task.join(take relay))? != 1 {
+        fail("the relay did not count exactly one unwritten frame")
+    }
+    Ok(())
 }

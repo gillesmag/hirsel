@@ -87,26 +87,30 @@ type Runtime {
     next_conn: u64,
     next_allocation: u64,
     allocation_revision: u64,
-    live: u64
+    live: u64,
+    stream_drops: u64
 }
 
 fn now_of(clock: Clock) -> turn.Now {
     turn.Now(mono_ns: host.mono_ns(clock), unix_s: host.wall_ms(clock) / 1000)
 }
 
-fn send_all(mut writer: WriteHalf, data: Bytes, until: Until) -> bool waits {
+type StreamWrite = Sent | Backpressured | Failed
+
+fn send_all(mut writer: WriteHalf, data: Bytes, until: Until) -> StreamWrite waits {
     let end = list.len(data)
     let mut pos = 0u64
     while pos < end {
-        let Ok(count) = host.send_pair(mut writer, list.slice(data, pos, end), b"", until) else {
-            return false
+        match host.send_pair(mut writer, list.slice(data, pos, end), b"", until) {
+            Ok(0) => return Failed,
+            Ok(count) => {
+                pos += count
+            },
+            Error(TimedOut) if pos == 0 => return Backpressured,
+            Error(_) => return Failed,
         }
-        if count == 0 {
-            return false
-        }
-        pos += count
     }
-    true
+    Sent
 }
 
 // A STUN request (RFC 8489 section 5: top bits 00, class bits 0) is logged whole, so N1 can
@@ -205,8 +209,12 @@ fn to_client(mut s: Runtime, o: turn.Origin, data: Bytes) -> Result[(), turn.Tur
         Udp(_) => send_datagram(mut s.server, o.client, data)?,
         Stream(conn) => if let Some(i) = stream_index(s, conn) {
             let until = At(s.clock, host.mono_ns(s.clock) + STREAM_WRITE_NS)
-            if !send_all(mut s.streams[i].writer, data, until) {
-                disconnect(mut s, conn)
+            match send_all(mut s.streams[i].writer, data, until) {
+                Sent => (),
+                Backpressured => {
+                    s.stream_drops += 1
+                },
+                Failed => disconnect(mut s, conn),
             }
         },
     }
@@ -337,8 +345,9 @@ fn on_revoke(mut s: Runtime, revoke: signal.RelayRevoke) waits {
     say(s.out, line)
 }
 
-/// Runs UDP and TCP TURN until the monotonic deadline in Start.
-pub fn run(take s: Start) -> Result[(), turn.TurnError] waits {
+/// Runs UDP and TCP TURN until the monotonic deadline in Start, returning the count of
+/// stream messages dropped before their first byte due to back-pressure.
+pub fn run(take s: Start) -> Result[u64, turn.TurnError] waits {
     let Start(net: n, clock, random, tasks, out, listen: at, master: take master, nonce: take nonce,
         plan: take plan, sockets, revokes: take revokes, ready: take ready, until) = take s
     let options = signal.relay_udp_options(sockets)
@@ -371,10 +380,11 @@ pub fn run(take s: Start) -> Result[(), turn.TurnError] waits {
         forward_revokes) ?=> |(cap, _)| Capacity(cap)
     let mut state = Runtime(clock, random, tasks, out, local, options, relay: take relay,
         inbox: take to, server: take server, spare: take spare, active: list.new(),
-        streams: list.new(), next_conn: 1, next_allocation: 1, allocation_revision: 0, live: 0)
+        streams: list.new(), next_conn: 1, next_allocation: 1, allocation_revision: 0, live: 0,
+        stream_drops: 0)
     say_number(out, "turn listening", int.widen(local.port))
     if let Error(_) = channel.send(ready, ()) {
-        return Ok(())
+        return Ok(0)
     }
     while host.mono_ns(clock) < until {
         let due = next_wake(mut state, now_of(clock), until)?
@@ -402,5 +412,8 @@ pub fn run(take s: Start) -> Result[(), turn.TurnError] waits {
             Revoked(take revoke) => on_revoke(mut state, revoke),
         }
     }
-    Ok(())
+    if state.stream_drops != 0 {
+        say_number(out, "turn stream drops", state.stream_drops)
+    }
+    Ok(state.stream_drops)
 }
