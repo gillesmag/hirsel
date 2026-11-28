@@ -1,101 +1,58 @@
 # TURN, long-term credentials and the TCP fallback
 
-The `core/programs/stun_ice/` package covers STUN Binding with short-term credentials
-and ICE ([RFC 8489](https://www.rfc-editor.org/rfc/rfc8489),
-[RFC 8445](https://www.rfc-editor.org/rfc/rfc8445)). TURN uses the following operations:
+The following editions define the wire formats and procedures used by this profile.
 
-- **TURN** ([RFC 8656](https://www.rfc-editor.org/rfc/rfc8656)): Allocate, Refresh,
-  CreatePermission, ChannelBind, Send and Data indications, and ChannelData, as a sans-IO
-  client and a sans-IO relay server, in `core/programs/turn/`.
-- **Long-term credentials** (RFC 8489 §9.2): realm, nonce, the nonce cookie and bid-down
-  prevention, PASSWORD-ALGORITHM(S), MESSAGE-INTEGRITY and MESSAGE-INTEGRITY-SHA256 keyed
-  by a `Secret`, and USERHASH. The STUN message layer for them belongs to `stun_ice`
-  (TURN-4); TLS-5 sinks keep every long-term key inside the secret boundary (TURN-5).
-- **The TCP fallback** for peers that reach only TCP 443: TURN over a stream, with UDP
-  relays, and the host terminating TLS in front of it (TURN-2).
-
-Both packages are general primitives. They name no application, room, participant or media
-kind: a selective forwarder, a peer-to-peer client, a gateway and a test peer use the same
-operations. Neither reaches `Foreign` code, so `hirsel test --sim` and recording and replay
-hold for every program built on them ([FFI-8](foreign.md)). Neither performs I/O: the caller
-owns sockets, clocks, randomness, credential storage and demultiplexing.
-[RFC 7983 §7](https://www.rfc-editor.org/rfc/rfc7983#section-7) assigns the TURN
-ChannelData range. TURN's parser checks ChannelData separately from STUN.
+| Standard | Normative sections |
+|---|---|
+| [STUN, RFC 8489](https://www.rfc-editor.org/rfc/rfc8489) | §§5–6 for messages and transactions, §9 for integrity processing and §9.2 for long-term credentials, §14 for attributes and integrity, §§18.1–18.5 for codepoints and password algorithms |
+| [TURN, RFC 8656](https://www.rfc-editor.org/rfc/rfc8656) | §3.1 for transport scope, §§4–6 for discovery, general behavior and allocations, §§7–12 for Allocate, Refresh, permissions, indications and channels, §§17–19 for methods, attributes and errors |
+| [Multiplexing, RFC 7983](https://www.rfc-editor.org/rfc/rfc7983#section-7) | §§6–7 for the ChannelData range and first-byte demultiplexing on shared sockets |
+| [Base encodings, RFC 4648](https://www.rfc-editor.org/rfc/rfc4648#section-4) | §4 for padded base64 in minted credentials |
+| [TURN URIs, RFC 7065](https://www.rfc-editor.org/rfc/rfc7065#section-3) | §3 for the advertised scheme, port and transport |
 
 ## TURN
 
 ### TURN-1: Scope
 
-In scope, for client and server:
+`turn@1` provides a sans-I/O client and relay. A client reaches the relay by UDP, TCP
+or TLS over TCP. Each allocation has one IPv4 or IPv6 relayed UDP address. TURN-7
+defines the answers for other requested transports, address families and port reservations.
+The caller opens no DTLS listener.
 
-- RFC 8656 §7 to §12: Allocate, Refresh, CreatePermission, ChannelBind, Send and Data
-  indications, ChannelData, with UDP relayed transport addresses only.
-- Client-to-server transport over UDP or over a stream (TCP, or TLS that the caller or host
-  terminates), RFC 8656 §3.1. The server-to-peer leg is always UDP.
-- IPv4 and IPv6 allocations (REQUESTED-ADDRESS-FAMILY), one family per allocation.
-- Long-term credentials as RFC 8489 §9.2 specifies, with MD5 and SHA-256 password
-  algorithms, MESSAGE-INTEGRITY and MESSAGE-INTEGRITY-SHA256 (full 32 bytes, no truncation),
-  and USERHASH on the client.
-- Time-limited credentials minted from one master `Secret` (TURN-5), the scheme coturn,
-  Pion and LiveKit all use, so signaling can hand a browser a password the relay never
-  stores.
+The relay authenticates time-limited credentials under a deployment master (TURN-5).
+It ignores ACCESS-TOKEN. It never sends ALTERNATE-SERVER, SOFTWARE or ICMP attributes
+or a 300 response. Both ends ignore received SOFTWARE and ICMP attributes. A client
+receiving 300 reports `Rejected(300)`.
 
-Out of scope, each with the exact answer the server gives (TURN-7):
-
-| feature | answer |
-|---|---|
-| TCP relays to peers, [RFC 6062](https://www.rfc-editor.org/rfc/rfc6062) (REQUESTED-TRANSPORT 6) | 442 Unsupported Transport Protocol |
-| DONT-FRAGMENT | 420 Unknown Attribute, UNKNOWN-ATTRIBUTES listing 0x001A (RFC 8656 §7.2 step 4) |
-| RESERVATION-TOKEN | 400 with EVEN-PORT or an address-family attribute; 508 alone, since no token is ever issued (§7.2 step 5) |
-| EVEN-PORT with R = 1 | 400 with ADDITIONAL-ADDRESS-FAMILY, else 508 (step 8); R = 0 is honoured from the pool |
-| a second family in one allocation (ADDITIONAL-ADDRESS-FAMILY IPv6) | success for IPv4 only, with ADDRESS-ERROR-CODE 440 (step 9's partial case) |
-| TURN over DTLS | nothing to answer: the caller opens no DTLS listener (TURN-2) |
-| ALTERNATE-SERVER, 300 Try Alternate | never sent; the client treats a 300 as `Rejected(300)` |
-| SOFTWARE, ICMP (0x8004) | never sent; received ones are ignored |
-| OAuth third-party authorization ([RFC 7635](https://www.rfc-editor.org/rfc/rfc7635)) | not offered; a request with ACCESS-TOKEN is handled as one without it |
-| static user tables (coturn `userdb`) | not offered: every username is a time-limited credential (TURN-5) |
+Neither `turn` nor its STUN message package `stun_ice` performs I/O or calls
+`Foreign`. Callers supply sockets, clocks, randomness, credentials and demultiplexing.
+The installed packages support simulation and explicit recording and replay under
+[FFI-8](foreign.md).
 
 ### TURN-2: The TCP fallback
 
-TURN uses UDP relays for both datagram and stream clients.
+The relay accepts a plaintext stream. A direct TCP listener uses the accepted
+connection's addresses. On the shared TLS port (TURN-11), a separate TLS front routes on the
+TURN hostname in SNI without requiring ALPN. The front's idle timeout must exceed
+`lifetime_max_s` so the front does not cut short a quiet allocation.
 
-**Where TLS terminates.** A hosted relay shares port 443, and the host's front terminates
-inbound TLS in front of the program (dependency H1, below). A relay could terminate TLS
-itself on a dedicated address ([TLS-9](tls.md#tls-9-server-handshake)), but it does not:
-one code path for both is simpler, and a front already holds the certificate. So the relay
-never sees TLS. It sees a plaintext
-stream from an accepted socket ([NET-1](net.md#net-1-socket-operation-declarations)), and
-TURN over TCP and TURN over TLS are one code path in the program. The difference is only the
-host's ingress: plain TCP on 3478 or a dedicated 443 address, or TLS on 443 terminated by the
-front and handed over as plaintext. The front routes by SNI (the TURN URL's host name); this
-text assumes no TURN ALPN, since browsers do not send one reliably.
-
-**Dependency H1, host TLS ingress for a stream listener** (owner: the runner and launch
-track, not this text). A TLS front that hands an accepted plaintext stream to a non-HTTP
-listener must also give the program the client's real address, which the Allocate response
-returns as XOR-MAPPED-ADDRESS and which the nonce and quotas bind to. H1 is specified as a
-contract in [launch.md's H1 section](launch.md#stream-ingress-behind-a-tls-front), not
-here: a separate front prepends a PROXY protocol v2 header, which an H1 listener requires:
-`proxy.accept` closes the connection on any `Refusal` before any byte reaches the `Framer`.
-What the relay takes from H1 is the header's source address as `Origin.client` and its
-destination address as the nonce's local address (TURN-5). The front's idle timeout must
-exceed `lifetime_max_s`, since an allocation on a quiet stream lives that long.
-
-**Not taken.** RFC 6062 (TCP from relay to peer; LiveKit refuses it too, with its
-`rejectTCPRelayAddressGenerator`): media peers are UDP. TURN over DTLS: no browser offers it,
-and it would need a server DTLS listener for no network class TLS does not reach.
+[Launch H1](launch.md#stream-ingress-behind-a-tls-front) defines the trusted front
+and its required PROXY protocol v2 header. On an H1 listener, `proxy.accept` closes
+the connection on any refusal before the TURN framer sees a byte. Pass the accepted
+header's source to `connected` and as every `Origin.client` on that connection.
+Pass its destination as `connected`'s local address. These are the addresses for the
+nonce, source limits and mapped-address response in TURN-5 and TURN-7.
 
 ### TURN-3: Types
 
 ```hirsel signatures turn/turn
-// package turn
 pub type Family: key = V4 | V6
-pub type Algorithm: key = Md5 | Sha256      // RFC 8489 §18.5.1
-pub type Transport: key = Datagram | Stream  // client-to-server leg; the relay leg is UDP
+pub type Algorithm: key = Md5 | Sha256
+pub type Transport: key = Datagram | Stream
 
-pub type Now { mono_ns: u64, unix_s: u64 }  // monotonic for timers, wall for credential expiry
+pub type Now { mono_ns: u64, unix_s: u64 }
 
-pub type Poll = Send(u64) | WakeAt(u64) | Close(u64) | Idle   // Close: relay only (TURN-7)
+pub type Poll = Send(u64) | WakeAt(u64) | Close(u64) | Idle
 
 pub type TurnError = Config | Clock | Closed(Failure) | NotAllocated | Unpermitted(Addr)
                    | ChannelsFull | StreamsFull | Framing | Wire(stun_ice.Error)
@@ -103,26 +60,24 @@ pub type TurnError = Config | Clock | Closed(Failure) | NotAllocated | Unpermitt
 pub type Failure = Local | Rejected(u16) | Timeout | Credentials | Mismatch | Disconnected
 ```
 
-`Now.mono_ns` is the caller's monotonic clock in nanoseconds; a value smaller than an
-earlier call's is `Clock`, with no effect. `Now.unix_s` is wall seconds, used only to compare
-against a credential's expiry (TURN-5). Every `TurnError` from `receive` or `poll` other
-than `Capacity`, `Config`, `Clock`, `NotAllocated`, `Unpermitted`, `ChannelsFull` and
-`StreamsFull` is
-**fatal** for a `Client`, as in [DTLS-3](dtls.md#dtls-3-sans-io-driving): state becomes
-`Closed`, and every later call answers `Closed(f)`. A `Relay` is never closed by an error:
-a `Secret`, `Mac` or `Wire` error while handling one request fails that request (500 if it
-was authenticated far enough to answer, else a counted discard) and leaves every allocation
-as it was. Transient conditions are counted
-discards (TURN-6, TURN-7), never errors.
+The caller supplies monotonic nanoseconds for timers and Unix seconds for wall-time
+expiry checks. Monotonic time going backwards gives `Clock` with no effect.
+`WakeAt` is an exact deadline without jitter.
 
-There is no jitter anywhere. A `WakeAt` is exact, so a run under `std.sim.udp` or
-`std.sim.net` is a function of its seeds.
+A client error from `receive` or `poll` is recoverable for `Capacity`, `Config`,
+`Clock`, `NotAllocated`, `Unpermitted`, `ChannelsFull` and `StreamsFull`.
+Any other error closes the client. Subsequent calls report `Closed(f)`.
+Transient packet refusals are counted discards (TURN-6, TURN-10).
+
+A relay error affects the request and leaves the relay open. `Capacity`, `Clock`
+and `Config` reach the caller. A `Secret`, `Mac` or `Wire` failure preserves
+the allocations. Before authentication it counts as `malformed` with no reply.
+After authentication the relay answers with a signed 500.
 
 ### TURN-4: The STUN message layer
 
 ```hirsel signatures stun_ice/stun_ice
-// package stun_ice, added beside the Binding functions
-pub type Key = Short(Bytes) | Long(Secret)            // RFC 8489 §9.1 and §9.2
+pub type Key = Short(Bytes) | Long(Secret)
 pub type Attr { kind: u16, value: Range }
 pub type Header { method: u16, class: Class, transaction: Transaction, length: u16 }
 
@@ -138,195 +93,133 @@ pub fn add_error(mut b: Builder, code: u16, mut out: Bytes) -> Result[(), Error]
 pub fn finish(take b: Builder, integrity: Integrity, key: Key, fingerprint: bool, mut out: Bytes, mut scratch: Bytes) -> Result[u64, Error]
 ```
 
-- `attrs` walks every attribute once, checks padding, length and order (nothing but
-  FINGERPRINT after MESSAGE-INTEGRITY-SHA256, nothing but those two after
-  MESSAGE-INTEGRITY), and appends each `Attr` with its value range. An unknown attribute
-  below 0x8000 is `UnknownRequired(kind)`; the caller answers 420 with UNKNOWN-ATTRIBUTES.
-- `Key.Short` is the ICE password, which SDP already carries in plaintext; `Key.Long` is a
-  long-term key derived as TURN-5 says, always a `Secret` with `mac` or `verify`.
-- For `Long`, the MAC input (the message up to the attribute before the tag, with the length
-  field adjusted, RFC 8489 §14.5 and §14.6) is copied once into `scratch`, and the tag is
-  `secret.hmac_sha1` or `secret.hmac_sha256` over it; verification is the matching
-  `secret.verify_hmac_*` (TURN-5, [TLS-5](tls.md#tls-5-secrets)). For `Short`, the existing
-  streaming `integrity.hirsel` path is kept.
-- `binding_request`, `binding_success`, `binding_error`, `decode` and `verify` use `start`/`add`/`finish` and `attrs`.
+`header` reads the RFC 8489 §5 header. `attrs` appends attribute value ranges in
+wire order and checks lengths, padding and integrity-trailer order. After
+MESSAGE-INTEGRITY it accepts only MESSAGE-INTEGRITY-SHA256 and FINGERPRINT, in
+that order if both occur. Only FINGERPRINT may follow MESSAGE-INTEGRITY-SHA256.
+Hirsel rejects a misplaced trailer to keep a single accepted attribute order.
+RFC 8489 §9 directs receivers to ignore unexpected attributes after integrity. An unknown comprehension-required kind yields
+`UnknownRequired(kind)`. TURN-5 specifies when it may receive a 420.
 
-Attribute and method numbers are constants in `stun_ice` (RFC 8656 §18, RFC 8489
-§18.3): CHANNEL-NUMBER 0x000C, LIFETIME 0x000D, XOR-PEER-ADDRESS 0x0012, DATA 0x0013,
-REALM 0x0014, NONCE 0x0015, XOR-RELAYED-ADDRESS 0x0016, REQUESTED-ADDRESS-FAMILY 0x0017,
-EVEN-PORT 0x0018, REQUESTED-TRANSPORT 0x0019, DONT-FRAGMENT 0x001A, MESSAGE-INTEGRITY-SHA256
-0x001C, PASSWORD-ALGORITHM 0x001D, USERHASH 0x001E, RESERVATION-TOKEN 0x0022,
-ADDITIONAL-ADDRESS-FAMILY 0x8000, ADDRESS-ERROR-CODE 0x8001, PASSWORD-ALGORITHMS 0x8002,
-ICMP 0x8004; methods Allocate 0x003, Refresh 0x004, Send 0x006, Data 0x007,
-CreatePermission 0x008, ChannelBind 0x009.
+`Key.Short` holds ICE password bytes. `Key.Long` holds the derived `Secret` of
+TURN-5. Signing requires `mac`, verification requires `mac` or `verify`.
+The MAC input, tag and fingerprint follow RFC 8489 §§14.5–14.7. This profile
+uses the full 32-byte SHA-256 tag. Verification selects SHA-256 when present,
+otherwise SHA-1. The caller supplies scratch space for long-key integrity.
 
 ### TURN-5: Long-term credentials and secrets
 
-**The key.** RFC 8489 §18.5.1: `key = H(username ":" OpaqueString(realm) ":"
-OpaqueString(password))`, H being MD5 (16 bytes) or SHA-256 (32 bytes). The library
-applies no OpaqueString processing: the caller passes realm and password already processed,
-and every credential this text mints is printable ASCII, which OpaqueString leaves unchanged.
-
-**Two TLS-5 sinks**, so that no long-term key and no password the relay
-checks is ever plaintext in program memory:
-
-```hirsel signatures core/secret
-// package secret, beside the MAC and derivation sinks of TLS-5
-pub type DigestAlg = Md5 | Sha256
-pub type Inner = Raw | Base64
-pub fn derive_digest(s: Secret, alg: DigestAlg, prefix: Bytes, inner: Inner, suffix: Bytes, uses: String) -> Result[Secret, SecretError]
-pub fn hmac_sha1(s: Secret, data: Bytes) -> Result[Inline[u8, 20], MacError]
-pub fn verify_hmac_sha1(s: Secret, data: Bytes, tag: Bytes) -> Result[bool, MacError]
-```
-
-- `derive_digest` keeps `H(prefix ‖ enc(bytes of s) ‖ suffix)` as a new sealed secret, where
-  `enc` is the identity for `Raw` and RFC 4648 §4 padded base64 for `Base64`. It is under
-  TLS-5's derivation rule, with the long-key rules of the next bullet: the parent needs
-  `digest`, the child set is the rule's without `digest` and `kdf` (here `mac`), the child is opaque exactly
-  when the parent is, and the charges, frames and replay follow `derive_hmac_sha256`'s. MD5 runs in the provider over
-  RustCrypto `md-5` (ring has none), SHA-256 over ring's `digest`. MD5 is offered only
-  because RFC 8489 makes it the algorithm every TURN client without PASSWORD-ALGORITHMS
-  uses.
-- `derive_digest` with `Raw` and `Sha256` is `Invalid` when `prefix` and `suffix` are both
-  empty, and `derive_digest` needs `digest`, which a `kdf` grant does not carry
-  ([TLS-5, the long-key rules](tls.md#tls-5-secrets)). HMAC-SHA256 replaces a key longer
-  than its 64-byte block with the key's SHA-256, so without these rules a secret could be
-  turned into its own MAC key, and a derived child's sealed bytes could be recomputed in
-  plaintext by `hmac_sha256`. A master of any length works.
-- `hmac_sha1` and `verify_hmac_sha1` extend TLS-5's MAC sink to the 20-byte HMAC-SHA1 that
-  MESSAGE-INTEGRITY is, with the same use requirements (`mac` to sign, `mac` or `verify` to
-  verify), the same charges and the same frames. SHA-1 is acceptable as HMAC; it is the only
-  MAC browsers send in TURN.
-
-**Time-limited credentials.** One master `Secret` per deployment, never sent:
-
-- `username = expiry ":" subject`: `expiry` is decimal Unix seconds, 1 to 20 digits with no
-  leading zero and a value that fits `u64`; `subject` is 1 to 64 printable ASCII bytes
-  chosen by the minting application, with no `:`.
-- `password = base64(HMAC-SHA256(master, username))`, 44 ASCII bytes.
+The password algorithms are SHA-256 and MD5 (RFC 8489 §18.5.1). The caller
+supplies realm and password after OpaqueString processing. Minted credentials
+are printable ASCII. [TLS-5](tls.md#tls-5-secrets) owns the secret MAC sinks,
+digest derivation, use grants, opacity, charges and recording behavior.
 
 ```hirsel signatures turn/turn
-// package turn
 pub fn mint(master: Secret, expiry_unix_s: u64, subject: Bytes, mut username: Bytes, mut password: Bytes) -> Result[(), TurnError]
 pub fn relay_key(master: Secret, username: Bytes, realm: Bytes, alg: Algorithm) -> Result[Secret, TurnError]
 ```
 
-`mint` is for the signaling side, which must hand the browser its password in plaintext: it
-calls `secret.hmac_sha256(master, username)` (master needs `mac`) and base64-encodes the tag
-into `password`. This password is a bearer value that leaves the program by design, and it
-expires at `expiry`. Because the MAC sink's tag is a delivery at the replay point
-([TLS-5](tls.md#tls-5-secrets)), **a recording of the signaling side holds every password
-it minted, in raw bytes, and each stays a live bearer credential until its `expiry`**: such
-a recording is as sensitive as the credentials themselves until the latest expiry in it
-passes. The relay side's recording holds no password and no key. Every credential expires
-at `expiry`, which must therefore cover the session: TURN-5 step 4 runs on Refresh too, so
-an allocation ends within one lifetime of its credential's expiry. `relay_key` is for the relay: `derive_hmac_sha256(master, "", username,
-"digest")`, then `derive_digest(that, alg, username ":" realm ":", Base64, "", "mac")`. The
-relay's master needs only `kdf`; the relay never holds the password or the key in plaintext.
-Signaling and the relay may be separate places, each granted the master with its one use.
-Run as one place the grant is `mac kdf`: that place computes every password and key in
-plaintext, as signaling does, and its one recording is a signaling recording.
+A minted username is `expiry ":" subject`. Expiry is a positive decimal Unix
+second that fits in `u64`, without leading zeroes. The subject is 1–64 printable
+ASCII bytes excluding colon. The password is the padded base64 of
+`HMAC-SHA256(master, username)`.
 
-A **client** holding a password that it did not mint (a configured corporate TURN server)
-takes it as a `Secret` with `digest`, from a grant or `seal`, and derives
-`derive_digest(password, alg, username ":" realm ":", Raw, "", "mac")`.
+| Holder | Authority and result |
+|---|---|
+| Signaling | `mint` uses `mac` on the master. Its plaintext output is a bearer password until expiry. An explicit signaling recording contains the raw MAC delivery and discloses every password minted in it. |
+| Relay | `relay_key` needs only `kdf` on the master. It derives a secret with `derive_hmac_sha256(master, "", username, "digest")`, then derives the MAC key with `derive_digest` using `Base64`, prefix `username ":" realm ":"` and an empty suffix. Neither the password nor the key appears in plaintext or in a relay-only recording. |
+| Client with a provisioned password | The client receives a `Secret` with `digest` from a grant or `seal`. It derives the MAC key with the same prefix and suffix and `Raw` encoding. |
 
-**The nonce** is stateless and bound to the client's 5-tuple:
+The master may have any length. A place combining signaling and relay uses
+`mac kdf` and can compute every password and key in plaintext. Its recordings
+have signaling sensitivity. Signaling never seals a password it minted.
+Credential validity includes Refresh. To serve a session through renewal, the
+minted expiry must cover it. An allocation ends within one lifetime of credential expiry.
 
-`nonce = "obMatJos2" ‖ base64(features, 3 bytes) ‖ hex(t) ‖ hex(HMAC-SHA256(nonce_key, t ‖ five_tuple)[0..16])`
+#### Nonce and source limits
 
-`t` is `mono_ns / 10^6` as 8 bytes big-endian, `five_tuple` is the ingress kind, the
-server's local address and the client's address as their canonical byte forms (for a
-`Stream` origin behind H1, the local address is the PROXY v2 header's destination address,
-as the caller passes it to `connected`, and the client's is its source), and
-`nonce_key` is a `Secret` with `mac` (from `derive_hkdf_sha256(master, "", "hirsel turn
-nonce", 32, "mac")` or any caller key). A nonce older than `nonce_s`, with a wrong tag, or
-whose `t` is ahead of the current `mono_ns / 10^6` (issued before a restart of the caller's
-monotonic clock) is stale (438). The features byte string has bit 0 (Password algorithms) set and bit 1
-(Username anonymity) clear (RFC 8489 §18.1).
+The nonce is the RFC 8489 §9.2 cookie followed by the base64 feature word, the
+issue time in hex, and the first 16 bytes of a keyed tag in hex. The issue time
+is `floor(mono_ns / 10^6)` encoded as eight big-endian bytes. The tag is
+HMAC-SHA256 over those bytes followed by the ingress kind, canonical local
+address and canonical client address. TURN-2 supplies both addresses behind H1.
+The nonce key has `mac`. A caller can supply it directly or derive it with
+`derive_hkdf_sha256(master, "", "hirsel turn nonce", 32, "mac")`.
+Verification requires no per-client nonce state.
 
-**Why the server sets no Username anonymity bit.** A stateless server cannot invert
-`SHA-256(username ":" realm)`: it has no table of usernames to hash. The minted `subject` is
-the application's opaque per-session identifier, so USERHASH would hide nothing the
-username reveals. The client implements USERHASH anyway, for servers that offer it (RFC
-8489 §9.2.5); its value is `SHA-256(username ":" realm)` with `std.sha256`, since username
-and realm are not secret.
+The feature word advertises Password algorithms and clears Username anonymity
+(RFC 8489 §18.1). The stateless relay cannot recover a minted username from
+USERHASH. The client sends USERHASH to a server that offers anonymity, using
+RFC 8489 §14.4.
 
-**Server check order** (RFC 8489 §9.2.4, applied to every request; indications and
-ChannelData are never authenticated):
+A source prefix is an IPv4 /32 or IPv6 /64. An IPv4-mapped address uses its
+IPv4 prefix. The relay assigns prefixes to `sources` slots using a fresh random
+key per relay. Two prefixes share a slot with probability `1 / sources`.
+Prefixes in one slot share its challenge and derivation budgets.
+Both reset at each whole second of monotonic time. A new prefix cannot evict
+another prefix's counters. Sharing can cause an earlier refusal, never an extra
+admission. Retransmission can retry a discarded request.
+Every UDP response before integrity verification, including Binding success,
+costs one `challenge_per_s` unit in the source's slot. Exhaustion discards the
+request and increments `challenged`. Stream replies spend no challenge budget.
+The derivation budget applies whenever a request needs a new key.
+Pre-authentication state is bounded by the source table. Before key selection
+a request costs one STUN parse, at most one nonce MAC check and one source
+counter. Exhausted UDP challenge slots can refuse new UDP clients while traffic
+continues. Exhausting the source table must leave established allocations and
+stream clients able to proceed.
 
-1. No MESSAGE-INTEGRITY and no MESSAGE-INTEGRITY-SHA256: 401 with REALM, a fresh NONCE and
-   PASSWORD-ALGORITHMS [SHA-256, MD5]. The answer is computed, not stored.
+#### Request authentication
 
-**Pre-authentication replies are rate-limited on `Udp` ingress**, where the source address
-may be spoofed. Step 1's 401 is 116 to 176 bytes (REALM of 1 to 64 bytes) for a 20-byte
-request, and steps 2 to 5 and 7 answer forged requests with a 400, 401 or 438 of the same
-order. So every reply to a request whose integrity has not verified, whatever its code or
-step, takes one unit of its source prefix's `challenge_per_s` for the current second; with none
-left, the request is discarded and counted `challenged`. Stream ingress is not limited: a
-stream's source completed a TCP handshake and cannot be spoofed. The only state the relay
-keeps for unauthenticated requests is the source table below.
-2. Integrity present but USERNAME (or USERHASH), REALM or NONCE missing: 400, unauthenticated.
-3. The NONCE carries the cookie with the Password algorithms bit (every nonce this relay
-   issues does). If the request has neither PASSWORD-ALGORITHMS nor PASSWORD-ALGORITHM, it is
-   processed as MD5 and must succeed. Otherwise, unless both
-   are present, PASSWORD-ALGORITHMS equals [SHA-256, MD5] and PASSWORD-ALGORITHM is one of
-   them: 400 (bid-down, §9.2.1).
-4. USERHASH present: 401 (not offered). USERNAME not `expiry ":" subject` by the grammar
-   above, `expiry` at or before `unix_s`, `expiry` more than `credential_max_s` after
-   `unix_s`, or `subject` revoked (TURN-9): 401 with REALM, a fresh NONCE and
-   PASSWORD-ALGORITHMS. This step runs on every request, Refresh included.
-5. The nonce's tag does not verify for this 5-tuple (a nonce this relay never issued to this
-   client): 438 with a fresh NONCE, REALM and PASSWORD-ALGORITHMS. This step is ahead of
-   §9.2.4's order on purpose: it costs one `secret.verify_hmac_sha256` and no derivation, and
-   it means every derivation below is for a client that received a nonce at its own address.
-   A genuine nonce that has merely aged is handled at step 8, in RFC order.
-6. Key. A request on an existing allocation whose USERNAME equals the allocation's uses the
-   key `Secret` the allocation keeps from its Allocate (no derivation). Otherwise (no
-   allocation, or another username, which step 9 then answers once integrity holds) the
-   relay derives `relay_key`, if the client's source prefix has derivations left this second
-   (`derive_per_source_s`, in the source table); if not, the request is discarded and
-   counted `throttled`, and the client's retransmission retries. Step 5 has already shown the
-   source received a nonce at its address, so a host can spend only the budget of its own
-   prefix's slot: forged usernames from one host delay another's first Allocate only when
-   the two prefixes share a slot, which a fresh slot key at every `relay` makes a
-   `1 / sources` chance per pair.
-7. Integrity does not verify: 401 with REALM and NONCE. MESSAGE-INTEGRITY-SHA256 is checked
-   when present, else MESSAGE-INTEGRITY. An unknown comprehension-required attribute is
-   answered 420 only after integrity verifies (RFC 8489 §6.3.1); before that the request
-   goes through steps 1 to 7.
-8. Nonce older than `nonce_s`: 438 with a fresh NONCE, REALM and PASSWORD-ALGORITHMS.
-9. On an existing allocation, a username other than the one that made it: 441.
+Binding returns XOR-MAPPED-ADDRESS without integrity. Indications and ChannelData
+carry no request authentication. For other requests, including Refresh, apply
+the following order. A challenge carries REALM, a fresh NONCE and
+PASSWORD-ALGORITHMS containing SHA-256 then MD5 with no parameters.
+RFC 8489 §9.2.4 defines the base exchange.
 
-**The source table.** A source prefix is the client address's IPv4 /32 or IPv6 /64 (an
-IPv4-mapped IPv6 address counts as IPv4). The relay keeps a table of `sources` counter
-slots, sized once at `relay`; a prefix's slot is chosen by a keyed hash whose key comes
-from `relay`'s `Random`, and prefixes that share a slot share its two counters
-(challenges and derivations), which reset at each whole second of `mono_ns`. Sharing can
-only refuse sooner, never admit more, and its effect is a counted discard that the
-client's retransmission retries. This is the relay's fixed pre-authentication rate counter table. No slot is ever evicted, so an attacker can share an honest
-client's slot but never remove it. An attacker who spoofs, or holds, addresses in every slot
-can refuse new UDP clients while it sends; it cannot touch an established allocation or a
-stream client. A spoofer naming one address denies that address new UDP allocations, as in
-coturn, and all new clients behind one NAT share its prefix's 10 a second.
+1. Missing both integrity attributes gives a 401 challenge.
+2. With integrity present, missing a name (USERNAME or USERHASH), REALM or NONCE
+   gives an unsigned 400.
+3. If both password-algorithm attributes are absent, process the request as MD5.
+   Otherwise the request must echo the exact list and select one entry. A missing
+   attribute or mismatch gives 400.
+4. USERHASH, a username outside the minted grammar, a revoked subject, or an
+   expiry outside `unix_s < expiry <= unix_s + credential_max_s` gives a 401
+   challenge.
+5. A nonce with the wrong tuple or tag, or an issue time in the future, gives
+   a 438 challenge before key derivation. This advances the tuple check ahead
+   of RFC 8489 §9.2.4 integrity verification so an unconfirmed source cannot
+   consume a derivation. A genuine aged nonce reaches step 8.
+6. The same username on an existing allocation uses its held key without
+   derivation. Otherwise charge one `derive_per_source_s` unit for `relay_key`.
+   Exhaustion discards the request and increments `throttled`.
+7. Bad integrity gives 401 with REALM and NONCE. After successful verification,
+   an unknown required attribute gives signed 420 with UNKNOWN-ATTRIBUTES.
+8. A nonce older than `nonce_s` gives 438 with the challenge attributes.
+9. A different username on an existing allocation gives 441.
 
-Every response to an authenticated request carries MESSAGE-INTEGRITY-SHA256 under the same
-key, except when the request was processed as MD5 (step 3): then it carries
-MESSAGE-INTEGRITY and no REALM, NONCE, USERNAME or USERHASH (§9.2.4, last paragraph). The
-pre-authentication cost of a request is one STUN parse, at most one nonce MAC check, and
-one source-table counter.
+Responses to authenticated requests use the same key. Under RFC 8489 §9.2.4,
+absence of both password-algorithm attributes at step 3 selects MESSAGE-INTEGRITY
+and omits REALM, NONCE, USERNAME and USERHASH. Otherwise the response carries
+MESSAGE-INTEGRITY-SHA256.
 
-**Client rules** (RFC 8489 §9.2.5): the first request goes without integrity. On 401 with
-REALM and NONCE it derives the key once for that realm and algorithm (SHA-256 when the nonce
-cookie has the Password algorithms bit and PASSWORD-ALGORITHMS lists it, else MD5) and
-retries once; a second 401 with the same credentials is `Closed(Credentials)`, never a loop.
-A `Capacity` refusal while deriving that key is the client's `Capacity`, not `Secret`, and
-leaves the client as it was, so the same 401 received again is taken; `Secret` stays fatal
-for every other secret failure.
-On 438 it retries with the new nonce, without re-deriving. Once a response has shown
-PASSWORD-ALGORITHMS, it never falls back to MD5 for that server. A 400 without integrity
-after a request with integrity is discarded and counted (it may be forged). Every response to
-an authenticated request must verify, or it is discarded and counted `tampered`.
+#### Client authentication
+
+The client's initial request has no integrity. On a 401 with REALM and NONCE the client
+derives one key per realm and algorithm and retries once. It prefers SHA-256
+when the cookie advertises password algorithms and the list includes it.
+Otherwise it uses MD5 when available. Preferring SHA-256 selects the stronger
+supported algorithm even when the server lists MD5 first, a departure from
+RFC 8489 §9.2.5. Once offered PASSWORD-ALGORITHMS, the client refuses a
+downgrade to MD5 for that server. A second 401 for the same credentials closes with
+`Credentials`. A 438 retries with the new nonce and the same key.
+
+A capacity refusal during derivation leaves the client ready to process the same
+401 again and reports `Capacity`. Other secret failures are fatal. Replies to a
+request with integrity must verify. The client counts and discards an unsigned
+400 and counts tampered responses. It discards a bad tag on either transport,
+including on a stream, where RFC 8489 §9.2.5 calls for ending the transaction.
+A discarded packet leaves the transaction pending for its TURN-6 deadline.
 
 ### TURN-6: The client
 
@@ -334,12 +227,12 @@ an authenticated request must verify, or it is discarded and counted `tampered`.
 pub type ClientConfig {
     transport: Transport,
     family: Family,
-    lifetime_s: u32,        // requested; default 600; 0 asks for the server's default
-    rto_ms: u32,            // Datagram only; default 500 (RFC 8489 §6.2.1)
-    rc: u8,                 // requests sent per transaction; default 7
-    rm: u8,                 // final wait, in units of rto; default 16
-    ti_ms: u32,             // Stream only; default 39,500 (RFC 8489 §6.2.2)
-    channels: u16           // most channels bound at once; 1 to 4,096; default 64
+    lifetime_s: u32,
+    rto_ms: u32,
+    rc: u8,
+    rm: u8,
+    ti_ms: u32,
+    channels: u16
 }
 pub type ClientState = Allocating | Allocated(Allocation) | Closed(Failure)
 pub type Allocation { relayed: Addr, mapped: Addr, expires_ns: u64 }
@@ -360,40 +253,38 @@ pub fn client_state(c: Client) -> ClientState
 pub fn client_discards(c: Client) -> ClientDiscards
 ```
 
-**Driving.** As DTLS-3: `receive` takes one whole datagram, or one whole message from the
-stream framer (TURN-8); `poll` hands out queued requests (`Send(n)` appends one message to
-`out`), runs due timers, and answers `WakeAt` or `Idle`; `Random` gives the 96-bit
-transaction IDs and is never kept. The client starts Allocate at its first `poll`.
+The first `poll` starts Allocate. `receive` accepts one datagram or one complete
+TURN-8 frame. `poll` runs due timers, appends one request to the caller's output
+and returns `Send(n)`, or returns `WakeAt` or `Idle`. Transaction IDs use the caller's
+`Random` for the 96-bit transaction width in RFC 8489 §5. The client retains no random grant.
 
-**Data in place.** `send_to` frames the payload at `slot[lo..hi]` in place: the caller leaves
-`HEADROOM` = 48 bytes before `lo` and 3 after `hi`, and the result is the range to send.
-ChannelData (4-byte header, padded to 4 on a `Stream`) is used once the peer's ChannelBind
-succeeded; before that a Send indication (header, XOR-PEER-ADDRESS, DATA). A peer whose IP
-has no installed permission is `Unpermitted(peer)` before anything is written. `receive`
-answers `Data(peer, range)` for a ChannelData or Data indication, the range being the payload
-inside `packet`; no copy.
+`permit` names the whole peer address, including the port. A successful
+permission covers the IP. `bind` chooses the lowest free number in the RFC 8656
+§12 channel range. An expired number remains unavailable through the §12
+quarantine. The client uses a Send indication until ChannelBind succeeds.
 
-**Timers**, all exact:
+`send_to` frames `slot[lo..hi)` in place and returns the range to transmit.
+Leave `HEADROOM` before the payload and room for up to three pad bytes after it.
+An IP without an installed permission yields `Unpermitted(peer)` before any
+write. A received Data indication or ChannelData message yields
+`Data(peer, range)` pointing into the input packet.
 
-- Transactions over `Datagram`: sends at 0, `rto`, `3·rto`, `7·rto` and so on to `rc`
-  sends, then `Timeout` after a further `rm·rto` (defaults: 0, 500, 1,500, 3,500, 7,500,
-  15,500, 31,500 ms; failure at 39,500 ms). Over `Stream`: one send, failure at `ti_ms`.
-  An Allocate or Refresh timeout is `Closed(Timeout)`; a CreatePermission or ChannelBind
-  timeout drops that permission or channel and is not fatal.
-- Allocation refresh at granted lifetime minus 60 s; permission refresh every 240 s while
-  the permission is wanted; channel refresh every 540 s (RFC 8656 §9 and §12 lifetimes of
-  300 s and 600 s, minus 60 s of margin).
-- `close` sends Refresh with LIFETIME 0 once, without retransmission, and moves to
-  `Closed(Local)`.
+The timer settings below parameterize RFC 8489 §§6.2.1–6.2.2. Datagram send
+number `k`, starting at zero, is due at `(2^k - 1) * rto_ms` after the first
+send. After `rc` sends, the final wait is `rm * rto_ms`. A stream transaction
+sends once and expires at `ti_ms`. An Allocate or Refresh timeout closes with
+`Timeout`. A CreatePermission or ChannelBind timeout drops the affected
+permission or channel and leaves the client open.
 
-**Errors.** 437 is `Closed(Mismatch)`. 441 and a repeated 401 are `Closed(Credentials)`.
-Any other error response to Allocate is `Closed(Rejected(code))`. 403, 443 or 508 to a
-CreatePermission or ChannelBind drops that permission or channel and is counted; the
-caller sees `Unpermitted` on its next `send_to`. Channel numbers are chosen as the lowest
-free number from 0x4000, so runs are deterministic; quarantine begins when the channel binding expires and the number is not
-reused for 300 s (RFC 8656 §12).
-The client's CreatePermission names the peer's whole address, port included: the relay
-judges its policy on IP and port (TURN-7), and the permission it installs covers the IP.
+The client refreshes the allocation at the granted lifetime minus the refresh
+margin. For a wanted permission or channel it refreshes at the RFC 8656 §9 or
+§12 lifetime minus the same margin. To close an allocation, `close` sends one
+Refresh with LIFETIME zero and enters `Closed(Local)`.
+
+437 closes with `Mismatch`, and 441 closes with `Credentials`. TURN-5 covers
+401 and 438. Other Allocate errors close with `Rejected(code)`. A 403, 443 or
+508 to CreatePermission or ChannelBind drops the affected permission or channel
+and counts the refusal. The next `send_to` for that peer reports `Unpermitted`.
 
 ### TURN-7: The relay server
 
@@ -403,24 +294,24 @@ pub type Allow: send { prefix: Prefix, ports_lo: u16, ports_hi: u16 }
 pub type PeerPolicy { deny: List[Prefix], allow: List[Allow], local: List[Ip] }
 
 pub type RelayConfig {
-    realm: Bytes,             // printable ASCII, 1 to 64 bytes
-    lifetime_s: u32,          // default 600 (RFC 8656 §7.2)
-    lifetime_max_s: u32,      // default 3,600
-    nonce_s: u32,             // default 600
-    credential_max_s: u32,    // furthest a credential's expiry may be ahead; default 86,400
-    quota: u16,               // allocations per subject; default 12 (LiveKit)
-    permissions: u16,         // per allocation; default 64
-    channels: u16,            // per allocation; default 64
-    streams: u32,             // stream connections at once; default 4,096
-    streams_per_source: u16,  // stream connections per source prefix; default 64
-    stream_allocate_s: u32,   // a stream with no allocation is closed after this; default 60
-    sources: u32,             // source-table slots (TURN-5); default 65,536
-    challenge_per_s: u16,     // pre-authentication replies per source prefix per second, Udp only; default 10
-    derive_per_source_s: u16, // relay_key derivations per source prefix per second; default 10
+    realm: Bytes,
+    lifetime_s: u32,
+    lifetime_max_s: u32,
+    nonce_s: u32,
+    credential_max_s: u32,
+    quota: u16,
+    permissions: u16,
+    channels: u16,
+    streams: u32,
+    streams_per_source: u16,
+    stream_allocate_s: u32,
+    sources: u32,
+    challenge_per_s: u16,
+    derive_per_source_s: u16,
     policy: PeerPolicy
 }
-pub type Ingress: key = Udp(Addr) | Stream(u64)     // the local UDP address, or a connection
-pub type Origin: key { ingress: Ingress, client: Addr }  // the client side of the 5-tuple
+pub type Ingress: key = Udp(Addr) | Stream(u64)
+pub type Origin: key { ingress: Ingress, client: Addr }
 pub type Out = ToClient(Origin, stun_ice.Range) | ToPeer(Addr, Addr, stun_ice.Range) | Reply(Origin, u64) | Nothing
 pub type RelayDiscards { malformed: u64, no_allocation: u64, no_permission: u64, policy: u64,
                          unbound_channel: u64, reserved_channel: u64, throttled: u64,
@@ -442,200 +333,159 @@ pub fn relay_discards(r: Relay) -> RelayDiscards
 pub fn relay_counts(r: Relay) -> RelayCounts
 ```
 
-**Sockets.** The caller binds every address in `pool` as a UDP socket before `relay`
-([NET-15](net.md#net-15-udp-rules)) and maps each relayed address to its socket. The pool
-is the relay's whole capacity: an allocation takes one address, chosen with `rnd` among the
-free ones of the requested family (RFC 6056 randomization, from 49152 to 65535 when the
-caller binds those), and returns it at the tail of the free list when the allocation ends.
+#### Settings
 
-**Paths.** `from_client` takes one datagram or one framed message. Its answer:
-`Reply(o, n)` (a response appended to `out`, to send back on `o`), `ToPeer(relayed, peer,
-range)` (send `packet[range]` from the socket bound to `relayed` to `peer`; the range lies in
-`packet`, no copy), or `Nothing` (consumed or discarded). `from_peer` takes a datagram
-received on `relayed` from `peer` into `slot[lo..hi]` with `HEADROOM` before `lo` and 3 bytes
-after `hi`; it writes the ChannelData or Data indication header in place and answers
-`ToClient(o, range)`. ChannelData is used when a channel binds that peer (MUST, RFC 8656
-§12.4), with padding to 4 on a `Stream` origin. A peer IP without permission, or no
-allocation on `relayed`, is `Nothing` and counted. A peer whose IP has a permission but whose
-full address (IP and source port) the policy denies is `Nothing`, counted `policy`. `poll`
-expires allocations, permissions, channels and channel quarantines at their exact times and
-answers the next `WakeAt`.
+The table covers constructor defaults, client timing and deployment settings. A zero requested client lifetime
+asks for the server's default. Channel counts must fit the RFC 8656 §12 channel
+range. The realm must satisfy the settings table.
 
-**Stream connections.** The caller calls `connected(r, conn, local, source, now)` once per
-accepted stream, before its first `from_client`: `local` is the address the client connected
-to and `client` the client's address (behind H1, the PROXY v2 header's destination and
-source). The client's address arrives again, as for UDP, in each `from_client`'s
-`Origin.client`. With `streams` connections open, or `streams_per_source` of them from the
-client's prefix (the source table's prefix), it answers `StreamsFull`, and the caller closes
-the connection. A `Stream(conn)` origin that was never `connected`, or whose `Origin.client`
-differs from `connected`'s, is discarded and counted `unknown_stream`. All stream clients
-behind one NAT share its prefix's `streams_per_source`, so a deployment serving a large site
-behind one address raises it; an attacker holding `streams / streams_per_source` prefixes (64
-by default, one IPv6 /58) can still hold every stream slot for `stream_allocate_s` at a time.
-A connection that holds no allocation `stream_allocate_s` after
-`connected`, or `stream_allocate_s` after its last allocation ended (the timer restarts
-then), is forgotten by the relay, counted `idle_stream`, and `poll` answers `Close(conn)`:
-the caller closes it, need not call `disconnected`, and calls `poll` again until it answers
-`WakeAt` or `Idle`. Without this bound a stream that never allocates would hold the caller's
-65,552-byte framer buffer for ever.
+| Owner | Setting | Default | Meaning |
+|---|---|---|---|
+| Client | `transport`, `family` | `Datagram`, `V4` | Client transport and requested allocation family |
+| Client | `lifetime_s` | 600 s | Requested allocation lifetime |
+| Client | `rto_ms` | 500 ms | Datagram retransmission base |
+| Client | `rc` | 7 | Sends per datagram transaction |
+| Client | `rm` | 16 | Final wait in units of RTO |
+| Client | `ti_ms` | 39,500 ms | Stream transaction timeout |
+| Client | `channels` | 64 | Simultaneous bindings |
+| Client timing | Refresh margin | 60 s | Lead time for allocation, permission and channel renewal. The client API exposes no override. |
+| Relay | `realm` | Caller supplies | 1–64 printable ASCII bytes for TURN-5 |
+| Relay | `lifetime_s` | 600 s | Default and minimum allocation lifetime |
+| Relay | `lifetime_max_s` | 3,600 s | Maximum allocation lifetime |
+| Relay | `nonce_s` | 600 s | Nonce lifetime |
+| Relay | `credential_max_s` | 86,400 s | Furthest acceptable credential expiry |
+| Relay | `quota` | 12 | Allocations per subject |
+| Relay | `permissions`, `channels` | 64 each | Distinct permitted IPs and live bindings per allocation |
+| Relay | `streams` | 4,096 | Open stream connections |
+| Relay | `streams_per_source` | 64 | Open streams per exact source prefix |
+| Relay | `stream_allocate_s` | 60 s | Idle interval for a stream without an allocation |
+| Relay | `sources` | 65,536 | Shared rate-counter slots |
+| Relay | `challenge_per_s` | 10 | UDP pre-authentication replies per slot per second |
+| Relay | `derive_per_source_s` | 10 | Key derivations per slot per second |
+| Relay | `policy.deny`, `policy.allow`, `policy.local` | Empty lists | Operator exclusions, exceptions and host addresses |
+| Standalone SFU | Allocation count | Caller supplies | Number of bound relay sockets |
+| Local demo and browser fixture | Allocation count | 16 | Pool size supplied to the standalone deployment |
 
-**Allocate**, RFC 8656 §7.2 steps 2 to 10 in this order, after TURN-5's checks (step 1):
+The client channel limit must be positive. `relay` returns `Config` for zero
+`lifetime_s`, `nonce_s`, `credential_max_s`, `quota`, `permissions`, `channels`,
+`streams`, `streams_per_source`, `stream_allocate_s` or `sources`. It also refuses
+a maximum lifetime below the default, too many channels, an empty pool, duplicate
+pool addresses or an invalid peer policy.
 
-2. The origin already has an allocation: a retransmission (same transaction ID) gets the
-   allocation's success again; any other Allocate is 437.
-3. REQUESTED-TRANSPORT missing or malformed: 400; not 17: 442.
-4. DONT-FRAGMENT: treated as an unknown comprehension-required attribute, 420 with
-   UNKNOWN-ATTRIBUTES 0x001A.
-5. RESERVATION-TOKEN with EVEN-PORT, REQUESTED-ADDRESS-FAMILY or ADDITIONAL-ADDRESS-FAMILY:
-   400; otherwise 508, since no token is valid.
-6. REQUESTED-ADDRESS-FAMILY and ADDITIONAL-ADDRESS-FAMILY both: 400.
-7. REQUESTED-ADDRESS-FAMILY names a family with no address in the pool, or it is absent and
-   the pool has no IPv4 address: 440.
-8. EVEN-PORT with R = 1: 400 with ADDITIONAL-ADDRESS-FAMILY, otherwise 508 (no reservation
-   is ever made).
-9. ADDITIONAL-ADDRESS-FAMILY with value IPv4: 400. With IPv6: the allocation is IPv4 only,
-   and success carries ADDRESS-ERROR-CODE 440 (the partial case).
-10. The username's subject holds `quota` allocations, under any of its usernames: 486. A
-    subject gets a new username at every mint, so a quota per username would give it a
-    fresh 12 each time.
+#### Allocation and refusal order
 
-Then: no free pool address of the family (an even port under EVEN-PORT R = 0): 508.
+Before construction, the caller binds every pool address to its own UDP socket
+and keeps the address-to-socket mapping. Each allocation takes one free address
+of its family using caller randomness. The pool bounds total allocations. On
+release the address returns to the tail of the free pool. [NET-15](net.md#net-15-udp-rules)
+owns UDP socket authority.
 
-Success carries XOR-RELAYED-ADDRESS, LIFETIME, XOR-MAPPED-ADDRESS (`o.client`) and, for a
-dual-family request, ADDRESS-ERROR-CODE 440 for IPv6. The lifetime is the requested one
-clamped to `[lifetime_s, lifetime_max_s]`: a request below the default gets the default.
-The allocation keeps its username, realm, algorithm and the derived key `Secret` (TURN-5
-step 6) until it ends.
+Allocate applies TURN-5 first. The rows below follow RFC 8656 §7.2 in order.
+They fix the result when more than one condition applies.
 
-**Refresh.** LIFETIME 0 deletes the allocation and answers success with LIFETIME 0. A
-REQUESTED-ADDRESS-FAMILY other than the allocation's: 443. No allocation on the origin: 437.
+| §7.2 step | Hirsel result |
+|---|---|
+| 2. Existing allocation on the origin | Same transaction ID returns the existing success with remaining whole seconds rounded down. Otherwise 437. |
+| 3. Requested transport | Missing or malformed gives 400. Any protocol other than UDP (17), including TCP, gives 442. |
+| 4. DONT-FRAGMENT | 420 with DONT-FRAGMENT in UNKNOWN-ATTRIBUTES. |
+| 5. RESERVATION-TOKEN | With EVEN-PORT or either address-family attribute, 400. Otherwise 508. The relay issues no tokens. |
+| 6. Both address-family attributes | 400. |
+| 7. Requested family | A malformed width gives 400. An unsupported family or a family absent from the pool gives 440. The implicit family is IPv4. |
+| 8. EVEN-PORT | A malformed width gives 400. With R set, 400 if ADDITIONAL-ADDRESS-FAMILY is present, otherwise 508. With R clear, require an even port at selection. |
+| 9. Additional family | Only IPv6 is valid. Other values or malformed encoding give 400. For IPv6 the relay grants IPv4 only and includes ADDRESS-ERROR-CODE 440 for IPv6. |
+| 10. Subject quota | At `quota` return 486, counting all the subject's usernames together. |
+| Lifetime and pool selection | A malformed LIFETIME gives 400. No eligible free address gives 508. |
 
-**CreatePermission.** One or more XOR-PEER-ADDRESS. A family other than the allocation's:
-443; any address the policy denies: 403, and none is installed; more than `permissions`: 508.
-Each installs or refreshes a permission for the IP (not the port) for 300 s.
+Success uses RFC 8656 §7.2's allocation format with `Origin.client` as the
+mapped address. The relay clamps the requested lifetime
+to `[lifetime_s, lifetime_max_s]`, or `lifetime_s` when
+absent. The allocation retains its username, realm, algorithm and key through
+expiry.
 
-**ChannelBind.** CHANNEL-NUMBER outside 0x4000 to 0x4FFF, a number bound to another peer,
-a peer bound to another number, or a pair still in its 300 s quarantine: 400. Family: 443.
-Policy: 403. More than `channels`: 508. Success installs or refreshes the channel for 600 s
-and the peer's permission for 300 s.
+#### Permissions, channels and peer policy
 
-**Send indication.** No allocation, no DATA, no XOR-PEER-ADDRESS, or no permission for the
-peer's IP: discarded and counted. The policy is checked again on the full address (an `Allow`
-carries ports, a permission does not). A Send never refreshes a permission. **ChannelData**
-on an unbound number, with a length past the datagram, numbered 0x5000 to 0xFFFF, or whose
-peer's IP has no live permission: discarded and counted. A Send or ChannelData payload over 65,507 bytes (possible only from a `Stream`
-origin) cannot be one UDP datagram to the peer: discarded and counted `oversize`.
-Indications and ChannelData without an allocation on the origin are discarded, never
-answered.
+TURN-11 defines the SFU relay plan and admission subject. TURN-9 defines
+forwarded revocation.
 
-- `relay` answers `Config` for:
-  - a zero `lifetime_s`, `quota`, `permissions` or `channels`;
-  - `lifetime_max_s` below `lifetime_s`, or more than 4,096 `channels`;
-  - an empty pool, or an address listed twice.
-  One function checks the policy, and all five paths call it.
-- `Reply(o, n)` loans out `out[0..n)`, as the client's `poll` does.
-- A Send indication is discarded and counted `malformed` when it carries any of:
-  - DONT-FRAGMENT;
-  - an unknown comprehension-required attribute;
-  - a peer of the other family.
-- A retransmitted Allocate gets the whole seconds left in its LIFETIME, rounded down.
-- These values answer 400:
-  - a LIFETIME or a REQUESTED-ADDRESS-FAMILY not 4 bytes long;
-  - an EVEN-PORT not 1 byte long;
-  - an ADDITIONAL-ADDRESS-FAMILY that is neither IPv4 nor IPv6;
-  - a CreatePermission with no XOR-PEER-ADDRESS.
+An authenticated request for an unsupported method gets signed 400. Refresh,
+CreatePermission and ChannelBind require an allocation on the origin or return
+437. Refresh with a different family gets 443. A malformed LIFETIME or family
+attribute gets 400. A zero LIFETIME deletes the allocation and succeeds with zero.
 
-  A well-formed REQUESTED-ADDRESS-FAMILY naming another family answers 440. Two peers on
-  one IP count once against `permissions`.
-- An error is handled by when it happens:
-  - before authentication: counted `malformed` and not answered;
-  - after authentication: a signed 500;
-  - `Capacity`, `Clock` and `Config` reach the caller, and the relay stays open.
-- An authenticated request of another method is answered with a signed 400.
-- A datagram whose first byte is 0x50 or more, and so is neither STUN nor a channel from
-  0x4000 to 0x4FFF, is counted `reserved_channel`.
-- A `from_peer` payload too long for one Data indication's 16-bit length is counted
-  `oversize`.
-- `RelayCounts.channels` counts live bindings, not quarantined ones.
-- stun_ice knows ACCESS-TOKEN (0x001B), so a request carrying it is not answered with
-  420 (TURN-1).
-- `relay` answers `Config` for a zero `streams`, `streams_per_source` or
-  `stream_allocate_s`, as for the other zero limits.
-- `connected` for a connection already connected answers `Config`; `disconnected` for one
-  the relay does not know (it was never connected, or `Close` already forgot it) does nothing.
-- `streams_per_source` counts connections by their exact prefix: the IPv4 /32, the IPv6
-  /64, an IPv4-mapped address as its IPv4. It is not the source table's hashed slot, so two
-  prefixes that share a slot never share a stream limit.
-- Every allocation ends through one function, `end_lease`. Expiry, Refresh with LIFETIME 0
-  and U4's `revoke` all call it. It returns the address to the pool, and for a `Stream`
-  origin it restarts the `stream_allocate_s` timer from the allocation's end. For an expiry
-  that is the expiry time itself, not the time of the sweep that found it, so the timer is
-  exact. `disconnected` deletes its allocation directly, since the connection is gone.
-- An idle connection is forgotten in the first `advance` at or after its time, whichever
-  entry point that is. Its `Close` waits in a queue. `relay_poll` answers queued `Close`s
-  first, in the order they fell due (oldest connection first within one sweep), and only
-  then `WakeAt` or `Idle`.
-- The `Framer` checks a STUN header's length and cookie together, once 8 bytes are
-  buffered. Before that it answers `Pending`. Only a first byte 0x80 to 0xFF fails at once.
-- `relay` also answers `Config` for a policy with a prefix whose length exceeds its family
-  (32 or 128) or that has a bit set past its length, or an `allow` whose `ports_lo`
-  exceeds `ports_hi`. A typo then refuses the relay instead of covering the wrong range.
-- `relay` keeps the pool's IPs beside `local` and checks both, so the caller's `local`
-  holds only the host's other addresses.
-- An `allow` entry covers an IPv4-mapped address when it contains either the written
-  address or its IPv4 address; `deny`, `local` and the pool are matched against the written
-  address and every IPv4 address embedded in it (mapped, NAT64, 6to4, and both of
-  Teredo's). `64:ff9b:1::/48` embeds nothing.
-- `revoke` answers `Config` for a subject outside TURN-5's grammar, and reserves the pool
-  space before it changes anything, so a `Capacity` failure leaves the relay as it was.
-- `revoke` takes `now` like the other entry points: it advances the clock first, and ends
-  each allocation through `end_lease` at `now`, so a `Stream` origin's idle timer restarts
-  from the revoke.
+CreatePermission checks the entire request before installing any permission.
+Missing or malformed XOR-PEER-ADDRESS gives 400, a different family gives 443,
+a policy denial gives 403, and exceeding `permissions` gives 508. Count distinct
+IPs, including any already permitted, once each. RFC 8656 §§9–10 define the
+IP scope and lifetime.
 
-- **One plan configures both places.** `RelayPlan { realm, lifetime_s, media, host }`.
-  `relay_config(plan)` is `relay_defaults(realm)` with `credential_max_s = lifetime_s` and
-  the policy `deny = [0.0.0.0/0, ::/0]`, `allow = media`, `local = host`. Signaling mints
-  every credential with `expiry = now + lifetime_s`, so step 4 accepts each credential it
-  mints and nothing longer. An empty `media` or a zero `lifetime_s` is `Config`: a
-  relay-only relay with no `allow` relays to nothing.
-- **The subject names one admission.** It is RTC-8's admission identity
-  `(incarnation, peer)`, written as the 16 incarnation bytes in lowercase hex, `-`, and the
-  peer number in decimal: 34 to 53 bytes, no `:`. Signaling derives it at mint and at revoke
-  with no table. The roster incarnation never repeats across rooms, empty periods or room relay
-  restarts, so a subject the relay still holds revoked is never handed to a new admission.
-- **Credentials are minted at admission, before any offer.** A relay-only browser gathers
-  no candidate until it has its TURN credentials, so `mint_session` mints the ICE ufrag
-  (base64 of 6 random bytes, 8 characters) and password (base64 of 18, 24 characters),
-  which are ice-char with no padding, together with the TURN username and password.
-- **The forwarded revoke is `RelayRevoke { subject, until_unix_s }`,** a `codec + send`
-  value, and the relay place calls `revoke(r, subject, until_unix_s, now)` with its own
-  `now`. `until_unix_s` is the revoke's time plus `lifetime_s`, which covers the latest
-  expiry minted for the subject without a table, since every mint for it happened at or
-  before the revoke.
-- The relay answers a Binding request (RFC 8656 §4: a TURN server is a STUN server) with
-  XOR-MAPPED-ADDRESS and no integrity, before authentication, as RFC 8489 answers it. On a
-  `Udp` ingress it is charged to `challenge_per_s`, as a 401 is, so it amplifies no more
-  than a challenge.
-**The peer policy.** An address is denied when its class is not `Public`
-([NET-18](net.md#net-18-public-only-connects)'s table, through `net.class`), a `deny` prefix
-contains it, or its IP is in `local`, and no `allow` entry covers it and its port. The
-Classification of embedded addresses follows NET-18. An IPv4-mapped address is checked as its
-IPv4 address against `deny`, `local` and `allow` too. A NAT64, 6to4 or Teredo address is
-also denied when an IPv4 address inside it is in `deny` or `local`, and `allow` covers it
-only as written. `local` is the relay host's own addresses: the caller lists every address
-assigned to the host, and `relay` adds every pool IP. Without it a client could send UDP from the
-relay to any service on the relay's own public addresses, its pool or its TURN port, and
-the host would deliver it locally past its firewall. The check is made on the full address
-in CreatePermission, ChannelBind, Send, ChannelData and `from_peer`, so a datagram from an
-uncovered port of an admitted IP is discarded. `deny` holds only the operator's additions
-and is empty by default. A
-co-located SFU's own address and media ports go in `allow` (TURN-8). A relay that serves
-only one set of media addresses sets `deny` to `0.0.0.0/0` and `::/0` and lists those
-addresses and their media ports in `allow`, so it relays to nothing else.
+ChannelBind gives 400 for an invalid number, conflicting number or peer, or a
+quarantined pair. A different family gives 443, policy denial 403, and a channel
+or permission limit 508. Success refreshes both the channel and its IP permission
+under RFC 8656 §12. The relay also enforces the §12 client quarantine on the
+server, even for the same expired pair, to keep the binding unavailable for
+the whole interval.
+
+An `allow` entry admits a peer when its prefix and inclusive port interval match.
+Otherwise the address must be `Public` under [NET-18](net.md#net-18-public-only-connects)
+and outside `deny`, `local` and the pool IPs. The caller lists every other host
+address in `local`. Prefix lengths must fit the family, host bits must be clear,
+and each port interval must be in ascending order.
+
+Match exclusions against both the written address and each embedded IPv4 address
+in IPv4-mapped, well-known NAT64, 6to4 and Teredo forms, including both Teredo
+addresses. The local-use NAT64 prefix `64:ff9b:1::/48` embeds none. An allow
+entry may match an IPv4-mapped address in either form. Other embedded forms
+require an allow entry covering the address as written. Apply this policy to
+the full peer address on CreatePermission, ChannelBind, Send, ChannelData
+and `from_peer`. An IP permission alone cannot open another port.
+
+#### Relaying datagrams
+
+`from_client` consumes one datagram or framed message. `Reply(o, n)` lends
+`out[0..n)` for the origin. `ToPeer(relayed, peer, range)` lends the payload in
+the input packet for transmission from the bound relayed socket. `Nothing`
+means consumed or discarded. Indications and ChannelData with no allocation
+receive no reply.
+
+Send needs DATA, XOR-PEER-ADDRESS and a live permission. DONT-FRAGMENT, an
+unknown required attribute or a peer in the wrong family counts as `malformed`.
+Send never refreshes a permission. ChannelData needs a live binding, a complete
+payload and a live IP permission. Discard a reserved number. A datagram whose
+first byte is at least 0x50 counts as `reserved_channel`. For both families the relay bounds a forwarded UDP payload by the IPv4 maximum
+packet size minus the minimum IPv4 and UDP header sizes. Excess counts as `oversize`, including over a stream.
+
+`from_peer` takes the relayed socket address, peer address and payload range with
+TURN-6 headroom and padding space. It frames the result in place and returns
+`ToClient(origin, range)`. A bound peer receives ChannelData under RFC 8656
+§§12.4–12.7. Other permitted peers receive a Data indication. A payload too
+large for the indication's 16-bit length counts as `oversize`. Missing allocation,
+missing permission and policy denial each give counted `Nothing`. An established
+ChannelData relay path makes zero allocations and zero `Secret` calls per packet.
+
+#### Stream admission and expiry
+
+Call `connected(conn, local, source, now)` once before accepting messages on a
+connection. A duplicate ID gives `Config`. Reaching `streams` or
+`streams_per_source` gives `StreamsFull` and the caller closes the connection.
+The per-source count uses the exact TURN-5 prefix, independent of rate-counter
+slot collisions. An unknown connection or mismatching `Origin.client` discards
+the message and increments `unknown_stream`.
+
+A stream without an allocation has `stream_allocate_s` from connection admission
+or its last allocation's end. Expiry, Refresh with zero lifetime and revocation
+each release the address and restart that timer. For expiry, the interval
+starts at the actual expiry instant, even if the next call comes later.
+`disconnected` deletes the connection and allocation immediately. An unknown
+connection ID has no effect.
+
+The relay expires due allocations, permissions, bindings, quarantines and idle
+streams before processing new input at that time. It forgets an idle connection
+on the first advance at or after its deadline and counts `idle_stream`.
+`relay_poll` returns pending `Close(conn)` events before `WakeAt` or `Idle`,
+in due order and oldest connection first within a sweep. The caller closes
+each connection and polls again. No `disconnected` call is needed for that close.
 
 ### TURN-8: Streams, simulation and co-location
-
-**Stream framing.** One sans-IO framer per accepted or connected stream, used by both ends:
 
 ```hirsel signatures turn/turn
 pub opaque type Framer
@@ -645,110 +495,87 @@ pub fn frame_next(mut f: Framer, buffer: Bytes) -> Result[Frame, TurnError]
 pub fn frame_consumed(mut f: Framer, mut buffer: Bytes)
 ```
 
-The caller appends whatever a `recv` returned to `buffer` and calls `frame_next` until
-`Pending`. A first byte whose top two bits are 00 starts a STUN message of `20 + length`
-bytes; 01 starts ChannelData of `4 + length` bytes rounded up to a multiple of 4 (RFC 8656
-§12.5). Top bits 10 or 11 are `Framing`, and so is a STUN header (once its first 8 bytes are
-buffered) whose length is not a multiple of 4 or whose magic cookie is not 0x2112A442, so
-that a stray byte cannot make the framer wait for up to 65,552 bytes that will never form a
-message. `Framing` is fatal: a byte stream that lost its
-framing cannot be resynchronized, and the caller closes the connection (and the relay is told
-`disconnected`). A STUN message is at most 20 + 65,532 = 65,552 bytes (its length is a
-multiple of 4) and a padded ChannelData message at most 4 + 65,536 = 65,540, so a buffer of
-65,552 bytes past the consumed prefix always suffices. On a stream
-there is no retransmission and no loss, and RFC 8656 §3.1 ties the allocation to the
-connection: `disconnected(conn)` deletes it at once.
+Use one framer per stream. Append received bytes and call `frame_next` until
+`Pending`. A complete frame is a range in the caller's buffer including stream
+padding. `frame_consumed` removes the frames handed out. RFC 8489 §5 and RFC 8656
+§§12.4–12.6 determine frame sizes. Beyond the consumed prefix, the buffer must hold the larger of
+`20 + floor(u16_max / 4) * 4` and `4 + round_up_4(u16_max)` bytes to accept
+every legal frame.
 
-**Back-pressure.** The relay never queues. Toward a `Stream` client the caller writes
-`ToClient` ranges to the connection and, when the socket's send buffer is full, drops the
-message and counts it; media prefers loss to delay. Toward a UDP client or peer the caller's
-`udp_send` batch is the queue.
+First-byte top bits 00 select STUN and 01 select ChannelData. Either other
+value gives `Framing` immediately. For STUN, the framer returns `Pending` until
+eight bytes are available, then rejects an invalid length alignment or cookie
+without waiting for the body. Framing failure is permanent. The caller closes
+the socket and calls `disconnected`.
 
-**Determinism.** Over UDP, client, relay and peer run under `std.sim.udp`
-(`core/std/api/sim/udp.md`) with its seeded loss, delay and rebinding. Over a stream, they run
-under `std.sim.net` (`core/std/api/sim/net.md`), whose seeded prefix plan splits and joins
-every send and receive, which is exactly what the framer must survive. Neither needs a new
-simulator.
+The relay queues no media. For a full stream send buffer the caller drops the
+message and counts the drop. For UDP the caller's send batch is the queue.
+Seeded `std.sim.udp` supplies loss, delay and rebinding. Seeded `std.sim.net`
+supplies fragmented or coalesced stream reads and writes. Given the seeds and
+inputs, timers and outputs are deterministic.
 
-**Co-location with the SFU.** The relay is its own place, not code inside the media units:
-webrtc.md's RTC-3 still drops `Turn`-class datagrams on media ports, because the media ports
-are not TURN ports. The relay sends `ToPeer` datagrams from its pool sockets to the SFU's
-media port, and the SFU sees an ordinary UDP source, the relayed address. That source is
-authenticated like any other: by the ICE connectivity check under the session's ICE
-password, then by DTLS fingerprint pinning, so a relayed path gets no trust a direct one
-does not. The operator adds the SFU's address and media port range to `allow`, as LiveKit
-restricts its embedded relay to the node's media ports. An in-process hand-off that skips
-the socket is not offered: it would need a relayed path kind in `PeerSession`, a second
-path identity.
+A co-located SFU runs the relay in its own place. TURN-7 admits the SFU's media
+addresses and ports through `allow`. The relay sends from the allocated UDP
+socket to the media port. The SFU applies its ordinary ICE and DTLS fingerprint
+checks to that source. [RTC-3](webrtc.md) owns demultiplexing and the discard of
+TURN traffic on media ports.
 
-The standalone SFU deployment requires an allocation count. It funds the TURN listener
-and that many relayed UDP sockets before starting the pool. Each socket's receive window
-uses the configured packet rate and the media datagram width plus TURN framing overhead.
-The local demo and browser fixture supply 16 allocations by default.
+The standalone deployment funds the TURN listener and the configured number
+of bound UDP relay sockets before starting the pool. Each socket's receive
+window uses the configured packet rate and media datagram width plus TURN
+framing overhead.
 
 ### TURN-9: Revocation
 
-`revoke(r, subject, until_unix_s, now)` deletes every allocation whose username's subject is
-`subject` at once (no further `ToPeer` or `ToClient` for them), returns their addresses to the
-pool, and refuses that subject at TURN-5 step 4 until the caller-selected `until_unix_s`. The caller covers every credential it minted for the subject. Entries leave the revoked set at their time.
-The revoked set is in memory only and is lost when the relay restarts: the caller that
-needs revocation to survive a restart calls `revoke` again for each live entry it keeps.
-It answers the number of allocations deleted. When an SFU revokes a participant (webrtc.md
-RTC-7), its signaling side also sends the participant's subject to the relay place, which
-calls `revoke`. That is not part of RTC-7's acknowledgement condition: the SFU's own fence
-already stops every packet for the epoch, whatever path it arrives on, and the relay revoke
-only reclaims the allocation and refuses new ones. The SFU's `until_unix_s` is the revoke's time plus the plan's
-credential lifetime, which covers every credential it minted for the subject.
+`revoke(r, subject, until_unix_s, now)` requires a TURN-5 subject or returns
+`Config`. It advances the clock, ends all the subject's allocations at `now`
+and returns their count. Neither direction forwards another packet for them.
+A capacity refusal leaves the relay as it was. TURN-7 governs address and
+stream release. TURN-5 step 4 refuses the subject until `until_unix_s`.
+
+The caller chooses a deadline covering all credentials it minted for the subject.
+Entries expire at their deadline. A restart clears the revoked set. A caller
+requiring revocation across restart must retain and reapply outstanding revokes.
+
+SFU signaling forwards a `codec + send` value `RelayRevoke { subject, until_unix_s }`
+to the relay place, which applies it with its own clock. The deadline is the
+revoke's Unix time plus the TURN-11 plan lifetime. Relay reclamation is outside
+the [RTC-7](webrtc.md) acknowledgement condition. The SFU's epoch fence stops
+packets on both direct and relayed paths.
 
 ### TURN-10: Discards and counters
 
-Every discard is counted in `ClientDiscards` or `RelayDiscards` by cause, as DTLS-6 counts
-its own; none is an error and none is logged per packet. The relay also reports allocations,
-permissions and channels live, and pool addresses free, through `relay_counts`, which the
-caller's trace reads.
+Every discard increments its cause in `ClientDiscards` or `RelayDiscards`.
+Discards produce neither errors nor per-packet logs. `relay_counts` exposes live
+allocations, IP permissions, live channel bindings and free pool addresses
+to the caller. Quarantined bindings do not count as live.
 
 ### TURN-11: What the caller does
 
-- Binds the pool and the client-facing UDP and TCP sockets; accepts streams and tells the
-  relay `connected`; runs one `Framer` per stream; closes a stream on `Close(conn)` or
-  `Framing`; tells the relay `disconnected` when the client closes.
-- Lists every address assigned to the host in `PeerPolicy.local`.
-- Owns `Random` (transaction IDs, pool choice) and both clocks.
-- Holds the master `Secret` (signaling: `mac`; relay: `kdf`) and the nonce key; never seals
-  a password it minted.
-- Puts the minted username and password into the session's ICE servers list next to the ICE
-  credentials, with `turn:` on UDP 3478, `turn:` with `transport=tcp` on 443 (dedicated
-  address), and `turns:` on 443 once H1 exists.
-- On an H1 listener, calls `proxy.accept` (launch.md H1), which closes on any refusal,
-  before the first byte reaches the `Framer`, and passes the header's source as
-  `connected`'s `client` and every `Origin.client`, and its destination as `connected`'s
-  `local`.
-- Demultiplexes by first byte (RFC 7983) on every socket it shares.
+The caller binds the client-facing sockets, accepts streams and demultiplexes
+shared sockets by RFC 7983 §7. TURN-2 governs the trusted front, TURN-7 owns
+pool and connection admission, and TURN-8 owns stream framing and back-pressure.
 
-**Using the shipped package.** The installed toolchain ships `turn@1` with `stun_ice@1` in
-`core-packages/` ([building](../building.md#the-installation)). A caller outside the repository
-binds it as `turn = { major = 1 }` and builds with the installed `hirsel` alone; inside the
-repository the workspace binds it by path, `core/programs/turn`.
+SFU signaling and relay share a `RelayPlan { realm, lifetime_s, media, host }`.
+`relay_config(plan)` starts with the relay defaults for the realm, sets
+`credential_max_s` to the plan lifetime, denies `0.0.0.0/0` and `::/0`, and
+sets `allow = media` and `local = host`. Empty media or zero plan lifetime gives
+`Config`.
 
-## Consumer contract coverage
+The subject identifies one RTC-8 admission. Encode the 16 incarnation bytes as
+lowercase hex, then a hyphen and the decimal peer number. The incarnation
+does not repeat across rooms, empty periods or relay restarts, so a revoked
+subject cannot name a new admission.
 
-| requirement (CONSUMER-CONTRACT §2) | where | laws |
-|---|---|---|
-| TURN over TLS-over-TCP, or ICE-TCP on the SFU, for strict firewalls | TURN-2 (TURN over a stream; UDP media relay), TURN-8 framing; TLS on shared 443 waits on H1 | `stream_framing`, `interop_coturn` (TCP), `sim_relay_loss` |
-| alongside public-IP ICE-Lite | TURN-8 co-location: relayed peers reach the ICE-Lite SFU as ordinary UDP sources | `sim_relay_loss` (SFU-shaped peer) |
-| TURN client and relay server (brief) | TURN-6, TURN-7 | `allocate_check_order`, `unsupported_answers`, `lifetimes_exact`, `permissions_by_ip`, `channel_rules`, `interop_coturn`, `interop_pion` |
-| long-term credentials, MI-SHA256, USERHASH (brief) | TURN-4, TURN-5 | `long_term_key_vectors`, `userhash_vector`, `challenge_exchange`, `bid_down_refused`, `nonce_bound_to_tuple`, `minted_credentials` |
-| secrets never plaintext where a sink can do the job (brief) | TURN-5 sinks, `relay_key` | `long_term_key_vectors`, `no_key_in_recording` |
-| relay abuse | TURN-7 policy (`local`, full-address checks) and quota per subject, TURN-5 steps 1 to 6 and the source table, TURN-7 stream connections | `peer_policy`, `quota_and_capacity`, `expired_costs_no_derivation`, `stream_framing` |
-| revocation | TURN-9 | `revoke_drops_paths` |
+At admission, before any offer, `mint_session` mints the TURN credential with
+`expiry = unix_s + plan.lifetime_s` alongside the ICE credentials. The ICE ufrag
+and password encode six and eighteen random bytes respectively as unpadded
+base64. Signaling supplies the TURN username and password with the ICE server
+URLs. Advertise `turn:` for UDP, `turn:` with `transport=tcp` for plain TCP, and
+`turns:` for TLS behind the TURN-2 front. A deployment can share the TURN port (3478) for UDP and plain TCP. On
+the firewall fallback port (443), plain TCP needs a dedicated address and TLS
+uses the H1 front.
 
-## Build laws
-
-- [TURN client, relay and credential laws](../../core/programs/turn/laws.hirsel)
-- [TURN address policy laws](../../core/programs/turn/policy_laws.hirsel)
-- [TURN stream and framing laws](../../core/programs/turn/stream_laws.hirsel)
-- [TURN coturn and Pion interoperability runner](../../core/programs/turn/interop.py)
-
-## Relay costs
-
-An established ChannelData relay path makes zero allocations or `Secret` calls per packet.
+To use the installed package, bind `turn = { major = 1 }` with the installed toolchain.
+Workspace callers can bind `core/programs/turn` by path. The installation
+includes both packages in `core-packages/`. [Toolchain installation](../building.md#the-installation)
