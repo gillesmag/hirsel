@@ -108,8 +108,9 @@ successful response. A refusal carries `Status(n)` for an unsuccessful final sta
 
 The application receives session events and uses the session API for all stream operations.
 An unknown handle returns `UnknownSession`. An invalid phase or a stream belonging to another
-session returns `State` and leaves that stream untouched. An invalid `connect` URL
-(expected form `https://authority/path`) returns `Url`. QUIC errors propagate as `Quic`.
+session returns `State` and leaves that stream untouched. `connect` requires an HTTPS URL
+with an authority. For `https://authority` it sends `/` as the request path (RFC 9114
+§4.3.1). An invalid URL returns `Url`. QUIC errors propagate as `Quic`.
 
 Stream reads and writes pass application buffers or shared slices without a WebTransport copy.
 While an opened stream's header waits for QUIC credit, `write` returns 0 and `write_shared`
@@ -149,8 +150,10 @@ input under WT-4 and returns the next deadline for the QUIC driver's wait.
    of the session's streams. On peer close, the endpoint answers with FIN and STOP_SENDING
    (`WT_SESSION_GONE`) and emits `Closed` with the peer's code and reason. FIN or reset
    without a close capsule gives code zero and an empty reason. Local `close` truncates an
-   overlong reason at a UTF-8 boundary and sends the capsule and FIN. Before the session is
-   live it resets CONNECT with `H3_REQUEST_CANCELLED`. Local close emits no `Closed` event.
+   overlong reason at a UTF-8 boundary and sends the capsule and FIN for a live session.
+   For a pending session it resets an opened CONNECT stream with `H3_REQUEST_CANCELLED`
+   (RFC 9114 §4.1.1). If CONNECT is still unsent, it closes the unused connection with
+   `H3_NO_ERROR`. Local close emits no `Closed` event.
 6. `Draining` reports WT_DRAIN_SESSION or GOAWAY. On GOAWAY the client reports `Closed`
    for unsent sessions and those at or above the indicated stream ID. RFC 9114 §5.2 governs
    invalid or increasing GOAWAY IDs.

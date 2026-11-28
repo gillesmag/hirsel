@@ -50,7 +50,7 @@ and leaves the association intact. DTLS-4 governs stale records.
 ```hirsel core
 // package dtls
 pub type Setup = Active | Passive | ActPass
-pub type HashFunc = Sha256 | Sha384 | Sha512
+pub type HashFunc: key = Sha256 | Sha384 | Sha512
 pub type Fingerprint { hash: HashFunc, digest: Bytes }
 
 pub type Config {
@@ -140,8 +140,11 @@ nanoseconds for `now`. A time earlier than the endpoint's last call returns
   number of bytes appended. Handshake progress can queue a flight for `poll`.
 - `poll` starts the client's first flight. `Send(n)` appends one datagram of
   at most `mtu` bytes. Insufficient spare returns `Capacity` before issue
-  and keeps the datagram queued. `WakeAt(t)` means the queue is empty and
-  the caller must poll at or after `t`. Such a poll services the timer first.
+  and keeps the datagram queued. While handshaking, `poll` checks the
+  DTLS-5 absolute deadline and then any pending DTLS-7 pin before issuing a
+  queued flight. It drains queued datagrams before servicing a due
+  retransmission timer. `WakeAt(t)` means the queue is empty and the caller
+  must poll at or after `t`.
   `Idle` means the queue is empty and no timer is armed.
 - `send` requires `Connected` or returns `NotConnected` while handshaking.
   It seals application data in epoch 1, splits at `mtu`, appends the
@@ -155,8 +158,9 @@ No call delivers application data before `Connected`.
 
 Discards (DTLS-6) do not fail the call. Errors from `receive`, `poll` or
 `send` are fatal except for `Capacity`, `Config` and `NotConnected`.
-After a fatal error the state is `Closed(c)` and subsequent driving calls
-return `Closed(c)`.
+The failing call returns its error and the endpoint enters `Closed(c)`.
+Subsequent driving calls return `Closed(c)`, except that `poll` hands
+out any queued fatal alert once under the usual output-space check.
 
 ### DTLS-4: Records
 
@@ -192,8 +196,10 @@ The bound on held ciphertext fragment bytes is this maximum size times
 `max_ahead`. Records in any other epoch count as `stale_epoch`.
 
 For epoch 1, a record below the DTLS replay window or already marked in it
-counts as `replayed` before opening. Only authentication advances the
-window. Authentication failure counts as `tampered`, sends no alert and
+counts as `replayed` before opening. The endpoint marks an authenticated
+record even if it discards the contents, except for application data
+dropped as `overflow`. Unauthenticated input leaves the window unchanged.
+Authentication failure counts as `tampered`, sends no alert and
 leaves the association open (RFC 6347 §§4.1.2.6–4.1.2.7).
 
 An authenticated fatal alert closes as `PeerAlert(n)`. Authenticated
@@ -220,8 +226,8 @@ start at offset zero and include the complete cookie field.
 | Result | Caller action |
 |---|---|
 | `Reply(n)` | An absent or invalid cookie earns one HelloVerifyRequest. Send the appended bytes to the source address. |
-| `Admitted` | Construct a `Cookie(key)` server and pass the same datagram to `receive`. The endpoint reassembles the remaining fragments. |
-| `Discard` | Send nothing. This includes malformed framing, later or insufficient first fragments and insufficient reply space. |
+| `Admitted` | A valid cookie needs no reply space. Construct a `Cookie(key)` server and pass the same datagram to `receive`. The endpoint reassembles the remaining fragments. |
+| `Discard` | Send nothing. This includes malformed framing, later or insufficient first fragments, or insufficient space for a required HelloVerifyRequest. |
 
 Admission never amplifies a datagram. The shortest eligible request occupies
 61 bytes. The reply occupies 60 bytes, copies the request's record sequence
@@ -304,9 +310,10 @@ of further messages.
 The first flight starts with `start_rto_ns`. Each expiry resends the whole
 flight with fresh record numbers and doubles the interval up to `max_rto_ns`.
 After `retries` unanswered retransmissions, the next expiry closes as
-`Timeout`. Any part of the next peer flight stops the retransmission timer.
-RFC 6347 §4.2.4 keeps the timer running on partial reads. Hirsel uses
-the absolute handshake deadline to bound the wait for the rest.
+`Timeout`. The first complete handshake message processed from the next
+peer flight stops the timer. A fragment or ChangeCipherSpec alone leaves
+it running. RFC 6347 §4.2.4 waits for the whole flight. Hirsel bounds
+the wait for the remaining messages with the absolute handshake deadline.
 An answer without retransmission resets the next flight's interval to
 `start_rto_ns`. Otherwise the next flight keeps the backed-off interval.
 Timers have no jitter.
@@ -319,13 +326,17 @@ only fragments returns `WakeAt` for that deadline. An endpoint still
 Until close or drop, the connected server resends its final flight exactly
 once for each retransmitted client Finished that authenticates with a fresh
 epoch-1 record number. No other input triggers this response. A server
-waiting for flight 5 resends flight 4 on a retransmitted flight 3. Other
+waiting for flight 5 resends flight 4 on a retransmitted flight 3 at most
+once per armed timer interval and keeps the expiry unchanged. This departs
+from RFC 6347 §4.2.4 to bound replies to repeated epoch-0 input. Other
 retransmitted messages are ignored, subject to the DTLS-4 discard rules.
 
 #### Fatal alerts
 
-A handshake failure queues one fatal alert, protected when epoch 1 is
-active, and closes as `SentAlert(n)`. DTLS-8 maps failures from TLS-8.
+On a fatal handshake failure the endpoint attempts to queue one fatal
+alert, protected when epoch 1 is active. It closes as `SentAlert(n)`
+even if it cannot seal or queue the alert (RFC 5246 §7.2.2).
+DTLS-8 maps failures from TLS-8.
 The profile groups an unsolicited ServerHello extension with other invalid
 selections under alert 47. RFC 5246 §7.4.1.4 prescribes alert 110.
 
@@ -340,9 +351,10 @@ selections under alert 47. RFC 5246 §7.4.1.4 prescribes alert 110.
 
 ### DTLS-6: Discards
 
-`discards(e)` counts each dropped datagram or record. A drop changes no
-other state. DTLS-4 and DTLS-5 specify when to drop the rest of a datagram
-or wait for retransmission.
+`discards(e)` counts each dropped datagram or record. Apart from that
+counter, a discard affects only the DTLS-2 call clock and the replay
+window as specified in DTLS-4. DTLS-4 and DTLS-5 specify when to drop
+the rest of a datagram or wait for retransmission.
 
 | Counter | Cause |
 |---|---|
@@ -417,7 +429,7 @@ an agreement on the same side can cause TLS-8 to refuse the second issue.
 | DTLS schedule `Issued` | Fatal `Schedule(Issued)`, alert 40 |
 | Schedule `Capacity(c)` before issue | Return `Capacity(c)` and retry on the next call |
 | SRTP exporter `Issued` | Return `Taken` |
-| Record seal `Range` at epoch-1 sequence exhaustion | Fatal `Packet(Range)`, close with `close_notify` |
+| Record seal `Range` at epoch-1 sequence exhaustion | Return `Packet(Range)` and close as `Local` without a notification. The endpoint reserves no record number for closure (RFC 6347 §4.1, RFC 9147 §4.2.1 and RFC 8446 §5.3). |
 | Record seal `Capacity(c)` | Return `Capacity(c)` without sending the record |
 | Record open `Tampered` or `Range` | Count `tampered` |
 | Record seal `Reused` or `TooLong` | Unreachable for records numbered and split by the endpoint |
@@ -446,7 +458,7 @@ HMAC-SHA1 tag profile and NULL cipher are outside the profile.
 
 ```hirsel core
 // package srtp
-pub type Discard = Malformed | Replayed | TooOld | Tampered
+pub type Discard: key = Malformed | Replayed | TooOld | Tampered
 pub type SrtpError = Discarded(Discard) | Reused | Exhausted | Streams | Retired
                    | Short | Direction | Schedule(schedule.ScheduleError)
                    | Capacity(Capacity)

@@ -96,6 +96,8 @@ pub fn working(frame: Bytes) -> Result[Nals, RangeError]
 pub fn unwire(frame: Bytes) -> Option[Nals]
 pub fn nal_end(nals: Nals, k: u64) -> u64
 pub fn starts_clear(nals: Nals, layout: Layout) -> bool
+pub fn starts_len(nals: Nals) -> u64
+pub fn encode_starts(nals: Nals, mut out: Bytes)
 pub fn vp8(frame: Bytes) -> Layout
 pub fn h264(frame: Bytes, l: sframe.Limits) -> Result[Layout, RangeError]
 pub fn h265(frame: Bytes, l: sframe.Limits) -> Result[Layout, RangeError]
@@ -270,7 +272,10 @@ a fixed KID inside a generation, or an overlapping generation.
 at `Follow.step` with `Follow.floor`. The accepted settings are in
 SFRAME-2. Require `keep + 1 + forward ≤ 2^bits` so each low KID selects
 at most one retained, current or forward step. An invalid combination is
-`Invalid`. SFRAME-14 applies to the step of the imported bytes.
+`Invalid`. Both `install_ratcheted` and `advance` return `Invalid`
+before issuing an opener if the supplied schedule's send block overlaps
+the generation's KID block. SFRAME-14 applies to the step of the imported
+bytes.
 
 A fixed key counts once against `Limits.keys`. A generation reserves
 `keep + 1` slots at install. An install above that limit returns `Keys`.
@@ -310,8 +315,7 @@ move that step out of reach.
 when the receiver misses more than `forward` steps. An unknown generation
 or a step at or below its current step is `Invalid`. Previously held
 steps in `[step − keep, step)` keep their windows. Older steps and the old
-schedule are released. The `Keys` decision uses the count after trimming,
-before issue. Refusal returns the supplied schedule and leaves the
+schedule are released. Refusal returns the supplied schedule and leaves the
 generation unchanged.
 
 ## SFRAME-9: The ranged framing
@@ -392,7 +396,9 @@ Capacity checks use two bounds.
    range. A format failure is `Discarded(Malformed)`.
 4. Check the spare output against `wire_bound(framing, body_length)`.
    A short buffer returns `Capacity(c)` with that bound as `requested`.
-5. Apply SFRAME-6 starting at key lookup. The RFC ciphertext is
+5. Apply SFRAME-6 starting at key lookup. With sufficient output space,
+   `NoKey(kid)` and SFRAME-7 replay refusals take precedence over
+   `Capacity(c)` for temporary storage. The RFC ciphertext is
    `header ‖ secret(body) ‖ tag`. Form the same metadata as on seal,
    using the received layout, the observed starts and the clear bytes
    from the body. Only the trailer, start codes and escapes need parsing
