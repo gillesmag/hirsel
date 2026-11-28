@@ -729,62 +729,77 @@ pub(crate) fn leave_on_ended() -> ! {
     crate::process::uncontained_stop(Stop::from_static(b"Stopped"))
 }
 
-/// Run `entry` inside a contained generation on a dedicated runtime worker
-/// thread (never touching the calling host thread's signal stack or the
-/// process-wide `SIGPIPE` disposition).
+/// Access to a dedicated runtime thread with its own alternate signal stack.
+pub struct ContainedWorker {
+    _alternate: crate::fiber::Alternate,
+}
+
+impl ContainedWorker {
+    /// Run a host dispatch loop on one runtime thread. The alternate signal
+    /// stack stays installed until the loop exits, across execution changes.
+    pub fn scope<R: Send>(body: impl FnOnce(&mut Self) -> R + Send) -> Result<R, Stop> {
+        crate::fiber::arm_embedded().map_err(Stop::from)?;
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .name("hirsel-embed-worker".into())
+                .spawn_scoped(scope, || {
+                    let mut worker = Self {
+                        _alternate: crate::fiber::Alternate::install()?,
+                    };
+                    Ok(body(&mut worker))
+                })
+                .map_err(|_| Stop::from_static(b"HostThreads"))?
+                .join()
+                .map_err(|_| Stop::from_static(b"WorkerPanic"))?
+        })
+    }
+
+    /// Enter the selected execution for one call on this worker.
+    ///
+    /// # Safety
+    /// The entry must match the configuration. Its code and all configuration
+    /// pointers must stay valid through guest return and cleanup.
+    pub unsafe fn run(
+        &mut self,
+        execution: &Execution,
+        config: &crate::process::Config,
+        entry: crate::process::Entry,
+    ) -> Result<u8, EndReason> {
+        if let Some(reason) = execution.end_reason() {
+            if let Some(close) = config.close_grants {
+                // SAFETY: the host supplied these grants for this invocation.
+                unsafe { close(config.state) };
+            }
+            return Err(reason);
+        }
+        // SAFETY: the execution borrow covers the entire attachment.
+        let _scope = unsafe { ExecutionScope::enter(execution) };
+        // SAFETY: the caller pins every input and this worker owns the signal stack.
+        unsafe { crate::process::run_config_contained(config, entry, execution) }
+    }
+}
+
+/// Run a single entry on a dedicated worker and join it.
 ///
 /// # Safety
-/// `config` and `entry` must remain live until this function returns.
+/// The entry must match the configuration. The configuration, its pointer
+/// targets and the entry must be valid for use on the worker through return.
 pub unsafe fn run_contained_worker(
     generation: &Execution,
     config: &crate::process::Config,
     entry: crate::process::Entry,
 ) -> Result<u8, EndReason> {
-    if let Err(err) = crate::fiber::arm_embedded() {
-        let name = match err {
-            crate::fiber::ArmError::SignalStack => b"SignalStack".as_slice(),
-            crate::fiber::ArmError::FaultHandlerReplaced => b"FaultHandlerReplaced".as_slice(),
-        };
-        let stop = Stop::from_bytes(name);
-        generation.record_stop(stop);
-        return Err(EndReason::RunStop(stop));
-    }
-    // SAFETY: worker thread is joined before this function returns, so `config`
-    // and `generation` outlive the worker thread.
-    struct SendPtr<T>(*const T);
-    unsafe impl<T> Send for SendPtr<T> {}
-    let cfg_ptr = SendPtr(config as *const _);
-    let gen_ptr = SendPtr(generation as *const _);
-    let handle = std::thread::Builder::new()
-        .name("hirsel-embed-worker".into())
-        .spawn(move || {
-            let cfg_ptr = cfg_ptr;
-            let gen_ptr = gen_ptr;
-            // SAFETY: caller pins generation and config until join completes.
-            unsafe {
-                let gen_ref = &*gen_ptr.0;
-                let _scope = ExecutionScope::enter(gen_ref);
-                let _alt = match crate::fiber::Alternate::install() {
-                    Ok(alt) => alt,
-                    Err(stop) => {
-                        gen_ref.record_stop(stop);
-                        return Err(EndReason::RunStop(stop));
-                    }
-                };
-                crate::process::run_config_contained(&*cfg_ptr.0, entry, gen_ref)
-            }
-        });
-    match handle {
-        Ok(join) => match join.join() {
-            Ok(result) => result,
-            Err(_) => {
-                let stop = Stop::from_static(b"WorkerPanic");
-                generation.record_stop(stop);
-                Err(EndReason::RunStop(stop))
-            }
-        },
-        Err(_) => {
-            let stop = Stop::from_static(b"HostThreads");
+    struct WorkerConfig<'a>(&'a crate::process::Config);
+    // SAFETY: the caller provides a configuration for this dedicated worker.
+    unsafe impl Send for WorkerConfig<'_> {}
+    let config = WorkerConfig(config);
+    match ContainedWorker::scope(move |worker| {
+        let config = config;
+        // SAFETY: scope joins the worker before the caller releases the inputs.
+        unsafe { worker.run(generation, config.0, entry) }
+    }) {
+        Ok(result) => result,
+        Err(stop) => {
             generation.record_stop(stop);
             Err(EndReason::RunStop(stop))
         }

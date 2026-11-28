@@ -9,7 +9,7 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_rt::{
     Context,
     process::{Config, MainResult},
-    run_stop::{EndReason, Execution, run_contained_worker},
+    run_stop::{ContainedWorker, EndReason, Execution},
     tasks::SchedulerProvider,
 };
 use hirsel_mod::Mask;
@@ -57,7 +57,12 @@ unsafe extern "C" fn root(
     }
 }
 
-fn run_main(main: Main, execution: &Execution, root_limit: u64) -> Result<u8, EndReason> {
+fn run_main(
+    runtime: &mut ContainedWorker,
+    main: Main,
+    execution: &Execution,
+    root_limit: u64,
+) -> Result<u8, EndReason> {
     let mut main = main;
     let config = Config {
         launch: std::ptr::null(),
@@ -77,11 +82,15 @@ fn run_main(main: Main, execution: &Execution, root_limit: u64) -> Result<u8, En
         capabilities_len: 0,
         close_grants: None,
     };
-    // SAFETY: the worker joins before the checkout releases its entry and configuration.
-    unsafe { run_contained_worker(execution, &config, root) }
+    // SAFETY: the checkout pins main until the synchronous call returns.
+    unsafe { runtime.run(execution, &config, root) }
 }
 
 fn main() {
+    ContainedWorker::scope(drive).expect("runtime worker");
+}
+
+fn drive(runtime: &mut ContainedWorker) {
     let mut args = std::env::args().skip(1);
     let path = args.next().expect("a module path");
     let rounds: usize = args.next().map_or(1, |n| n.parse().unwrap());
@@ -127,7 +136,7 @@ fn main() {
             .unwrap();
         let outcome = place
             .dispatch(&mut worker, 0, |main, execution, &limit| {
-                run_main(main, execution, limit)
+                run_main(runtime, main, execution, limit)
             })
             .unwrap()
             .unwrap();

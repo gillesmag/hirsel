@@ -388,6 +388,10 @@ fn host_signal_stack_is_untouched_and_distinct_from_worker() {
 // ---------------------------------------------------------------------------
 #[test]
 fn returned_stops_release_locks_and_allow_restart() {
+    crate::run_stop::ContainedWorker::scope(run_restarts).unwrap();
+}
+
+fn run_restarts(worker: &mut crate::run_stop::ContainedWorker) {
     static PROVIDER_LOCK: Mutex<usize> = Mutex::new(0);
 
     unsafe extern "C" fn count_overflow_entry(
@@ -444,11 +448,12 @@ fn returned_stops_release_locks_and_allow_restart() {
     let gen1 = Execution::contained();
     let mut retained: *mut crate::causes::Cell = ptr::null_mut();
     let cfg = test_config((&raw mut retained).cast());
-    match unsafe { run_contained_worker(&gen1, &cfg, count_overflow_entry) } {
+    match unsafe { worker.run(&gen1, &cfg, count_overflow_entry) } {
         Err(EndReason::RunStop(stop)) => assert_eq!(stop.name(), "CountOverflow"),
         other => panic!("expected CountOverflow, got {other:?}"),
     }
 
+    assert!(crate::run_stop::current_execution().is_none());
     drop(gen1);
     // SAFETY: the worker transferred the native cause chain before it stopped.
     unsafe {
@@ -483,7 +488,7 @@ fn returned_stops_release_locks_and_allow_restart() {
     }
 
     let gen2 = Execution::contained();
-    match unsafe { run_contained_worker(&gen2, &cfg, locked_host_memory_entry) } {
+    match unsafe { worker.run(&gen2, &cfg, locked_host_memory_entry) } {
         Err(EndReason::RunStop(stop)) => assert_eq!(stop.name(), "HostMemory"),
         other => panic!("expected HostMemory, got {other:?}"),
     }
@@ -509,10 +514,22 @@ fn returned_stops_release_locks_and_allow_restart() {
         unreachable!()
     }
     let interrupted = Execution::contained();
-    match unsafe { run_contained_worker(&interrupted, &cfg, physical_overflow) } {
+    match unsafe { worker.run(&interrupted, &cfg, physical_overflow) } {
         Err(EndReason::RunStop(stop)) => assert_eq!(stop.name(), "HostMemory"),
         other => panic!("expected HostMemory after admission, got {other:?}"),
     }
+    unsafe extern "C" fn close_grants(state: *mut u8) {
+        // SAFETY: this configuration points to the live close counter below.
+        unsafe { *state += 1 };
+    }
+    let mut closed = 0u8;
+    let refused = Config {
+        close_grants: Some(close_grants),
+        ..test_config(&raw mut closed)
+    };
+    let stopped = unsafe { worker.run(&interrupted, &refused, reuse_lock_entry) };
+    assert_eq!(stopped, Err(interrupted.end_reason().unwrap()));
+    assert_eq!(closed, 1);
     drop(interrupted);
 
     // Generation 3 acquires the exact same lock and runs to completion.
@@ -526,10 +543,7 @@ fn returned_stops_release_locks_and_allow_restart() {
         0
     }
     let gen3 = Execution::contained();
-    assert_eq!(
-        unsafe { run_contained_worker(&gen3, &cfg, reuse_lock_entry) },
-        Ok(0)
-    );
+    assert_eq!(unsafe { worker.run(&gen3, &cfg, reuse_lock_entry) }, Ok(0));
     assert_eq!(*PROVIDER_LOCK.lock().unwrap(), 11);
 }
 
