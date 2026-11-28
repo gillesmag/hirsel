@@ -1,6 +1,6 @@
 # Operator settings
 
-## Settings contract (specified, not built)
+## Settings contract (built for `place.keyed`; other owners specified, not built)
 
 ### SET-1: Declaration and scope
 
@@ -46,9 +46,14 @@ grant. A query for a disabled observation reports that it was not collected.
 ### SET-3: Refusal and activation
 
 The owner accepts the configuration as a whole or refuses it before use.
-Unknown or unimplemented names, wrong scopes, incorrect types or units,
-unsupported choices and missing required fields refuse. A removed key
-refuses even alongside its replacement. After resolving defaults, the owner
+Unknown or unimplemented names, wrong scopes, incorrect types or units and
+unsupported choices refuse. A missing required field refuses, except that
+a genesis field is required only at genesis (SET-4). A name with no
+current declaration is an unknown name and refuses whatever else the
+configuration assigns. A document that names a Place the program does not
+declare refuses as an unknown name. A Place that the program declares and
+this open does not activate is accepted and ignored. After resolving
+defaults, the owner
 checks ranges and unit conversions, relations between fields, and whether
 the available budget can fund the resulting reservations. An out-of-range
 value or an arithmetic overflow refuses. The owner never clamps a request
@@ -68,16 +73,21 @@ Peers validate their negotiated limits at connection setup and receive the
 resolved values they need to honor them. A unilateral change cannot shorten
 an outstanding promise.
 
-On reopen, an omitted genesis choice takes its recorded value, even if the
-declared default differs. An explicit choice, including one supplied by an
-applied template, must match the recorded value or the Store refuses with
-`LimitsDiffer`. If two creators race, only one creates the Store. The other checks
-its explicit choices against that Store's recorded values.
-Reopening a registered entry preserves its recovery identity.
+On reopen, an omitted genesis choice, required or defaulted, takes its
+recorded value, even if the declared default differs. An explicit choice, including one supplied by an
+applied template, must match the recorded value or the open refuses with
+the field's typed refusal, which is `LimitsDiffer` for the Store's frame,
+value and meta limits. If two creators race, only one creates the Store.
+The other checks its explicit choices against that Store's recorded values.
+Registering an existing entry with a different recovery choice refuses with
+a typed refusal that names the entry. A different recovery choice requires
+a new entry name.
 
-Before admitting new work, the opener checks the proposed limits against
-outstanding terminal credits, resident rows, journal bytes, leases and
-pinned generations. An increase still requires the corresponding budget.
+A limit below the obligations already granted is accepted. New admissions
+use the new limit at once. Outstanding terminal credits, resident rows,
+journal bytes, leases and pinned generations keep their grants until they
+drain. The Store's genesis-recorded limits are the exception and refuse as
+above. An increase still requires the corresponding budget.
 A failed open or activation releases provisional reservations and preserves
 the existing instance, durable roots and grants. Writer exclusion and Store
 identity checks still apply.
@@ -87,12 +97,14 @@ identity checks still apply.
 The typed input, CLI help and generated reference use the same declarations.
 A field becomes operator-visible only when its applicable range, relational
 and budget checks are implemented and each has a refusal case. Each reference
-row has a stable anchor keyed by qualified name. The operator can read the
-same row with `hirsel settings describe`<!-- doc-ref: planned -->. The row
+row has a stable anchor keyed by qualified name. The row
 gives the owner, scope, binding time, type, unit, applicability, default or
 derivation, legal values, refusal and effect on existing data. A required choice reads
-`required` in the default column. The description of an effective
-configuration identifies the source of each value, including Store genesis.
+`required` in the default column.
+
+Not built: `hirsel settings describe`<!-- doc-ref: planned --> reads the
+same row. Its description of an effective configuration identifies the
+source of each value, including Store genesis.
 
 Each spec's settings table supplies its defaults until its owner's cutover.
 At that cutover the owning declarations supply the generated rows, the

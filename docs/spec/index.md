@@ -70,7 +70,7 @@ These goals decide between designs. A rule that would break one of them is wrong
 | [Profiling](profiling.md) | |
 | [Packages](packages.md) | |
 | [Launch](launch.md) | |
-| [Operator settings](settings.md) | SET-1 to SET-5 (specified, not built) |
+| [Operator settings](settings.md) | SET-1 to SET-5 (built for `place.keyed`; other owners specified, not built) |
 | [Foreign calls](foreign.md) | FFI-1 to FFI-16 |
 | [Process creation](exec.md) | EXEC-1 to EXEC-8 |
 | [In-process code loading](packing.md) | PACK-1 to PACK-17 |
