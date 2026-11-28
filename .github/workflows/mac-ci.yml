@@ -1,7 +1,5 @@
 name: Mac CI
 on:
-  push:
-    branches: [main]
   schedule:
     - cron: '30 */6 * * *'
     - cron: '30 3 * * *'
@@ -319,7 +317,7 @@ jobs:
 
   ios_inputs:
     name: Build Apple embed packages on Linux
-    if: ${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.control || 'none') == 'none' }}
+    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.control || 'none') == 'none' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     steps:
@@ -343,7 +341,7 @@ jobs:
   ios_simulator:
     name: Qualify Swift embed on iOS simulator and macOS
     needs: ios_inputs
-    if: ${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.control || 'none') == 'none' }}
+    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.control || 'none') == 'none' }}
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -375,7 +373,7 @@ jobs:
   ios_comparison:
     name: Measure both iOS counter hosts
     needs: ios_inputs
-    if: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.control || 'none') == 'none' }}
+    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.control || 'none') == 'none' }}
     runs-on: macos-26
     timeout-minutes: 90
     steps:
