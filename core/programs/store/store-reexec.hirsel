@@ -229,11 +229,13 @@ fn rerun_attempt[R](start: txn.TxStart, bases: pages.TailBases, tiered_bytes: u6
                     Some(held) => Some(view held),
                     None => None,
                 }
-                let staged = draft_at(start, bases, tiered_bytes, registry, base, ci, keep, observed_reads, values, issued, attempt, pins, scoped fn(mut tx: Tx) -> Result[R, R] {
+                let mut staged = draft_at(start, bases, tiered_bytes, registry, base, ci, keep,
+                    observed_reads, values, issued, attempt, pins, scoped fn(mut tx: Tx) -> Result[
+                    R, R] {
                     body(call, mut tx)
                 })
-                match prepare_metered_pages(base, issued, attempt, pins, take staged) {
-                    Ok(take ready) => take ready,
+                match prepare_metered_pages(base, issued, attempt, pins, mut staged) {
+                    Ok(()) => take staged,
                     Error(Full(problem)) => RolledBack(Refused(problem)),
                     Error(_) => fail("store: invalid re-run pages"),
                 }

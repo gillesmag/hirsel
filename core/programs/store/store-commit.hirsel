@@ -410,6 +410,8 @@ fn append_transaction_at_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option
     take outcome
 }
 
-fn prepare_metered_pages[R, A](base: pages.Roots, issued: core.Cell[u64], attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]], take finished: Finished[R, A]) -> Result[Finished[R, A], Error] {
-    failure_result_from_rep(txn.prepare_metered_pages(base, issued, attempt, pins, take finished))
+fn prepare_metered_pages[R, A](base: pages.Roots, issued: core.Cell[u64], attempt: Option[core.Cell[
+    pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    mut finished: Finished[R, A]) -> Result[(), Error] {
+    failure_result_from_rep(txn.prepare_metered_pages(base, issued, attempt, pins, mut finished))
 }

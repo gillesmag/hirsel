@@ -323,53 +323,53 @@ pub fn finish_stage[R, A, Info, Event, Outcome, Failure](take ci: Info, take fin
 // Memory rows apply first; the Tiered plan then stages its collections over
 // that tree, and its tree is the commit's collection map. Every stamp drawn
 // here is raised into `issued`, so the watermark covers it.
-pub fn prepare_metered_pages[R, A, Outcome, Failure](base: pages.Roots, issued: core.Cell[u64], attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]], take finished: Finished[R, A, Outcome, Failure]) -> Result[Finished[R, A, Outcome, Failure], types.Failure] {
-    match take finished {
-        RolledBack(take outcome) => Ok(RolledBack(take outcome)),
-        DraftFault(take problem) => Ok(DraftFault(take problem)),
-        Drifted(take name, take seen) => Ok(Drifted(take name, take seen)),
-        Prepared(take staged) => {
-            let mut prepared = take staged
-            if pages.data_row_count(prepared.ops) == 0 && pages.data_row_count(prepared.stream_ops) == 0 {
-                if let None = prepared.keyed {
-                    return Ok(Prepared(take prepared))
+pub fn prepare_metered_pages[R, A, Outcome, Failure](base: pages.Roots, issued: core.Cell[u64],
+    attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
+    format.TieredFrame]], mut finished: Finished[R, A, Outcome, Failure]) -> Result[(),
+    types.Failure] {
+    if let Prepared(mut prepared) = finished {
+        if pages.data_row_count(prepared.ops) == 0 && pages.data_row_count(prepared.stream_ops) ==
+            0 {
+            if let None = prepared.keyed {
+                return Ok(())
+            }
+        }
+        let first = prepared.first_stamp
+        let mut draw = first
+        let memory_only = match attempt {
+            Some(_) => true,
+            None => false,
+        }
+        if !memory_only && !pages.draft_has_chunks(prepared.ops) {
+            prepared.inline_plan = plan_inline_draft(prepared, base, mut draw)?
+        }
+        if let None = prepared.inline_plan {
+            let mut roots = match replace(mut prepared.roots, None) {
+                Some(take private_roots) => take private_roots,
+                None => pages.share_roots(base),
+            }
+            materialize_ordered_rows(mut roots.collections, prepared.ops, prepared.order,
+                memory_only, first, mut draw)?
+            materialize_rows(mut roots.streams, prepared.stream_ops, false, first, mut draw)?
+            if let Some(record) = attempt {
+                if let Some(take tiered_plan) = pager.plan_tiered_edits(roots.collections, record,
+                    pins, prepared.ops, prepared.order, draw)? {
+                    roots.collections = pages.share_page_tree(tiered_plan.tree)
+                    draw = tiered_plan.next_stamp
+                    prepared.plan = Some(take tiered_plan)
                 }
             }
-            let first = prepared.first_stamp
-            let mut draw = first
-            let memory_only = match attempt {
-                Some(_) => true,
-                None => false,
+            if let Some(keyed) = prepared.keyed {
+                pages.materialize_keyed_edits(mut roots, keyed.edits, first, mut draw)?
             }
-            if !memory_only && !pages.draft_has_chunks(prepared.ops) {
-                prepared.inline_plan = plan_inline_draft(prepared, base, mut draw)?
-            }
-            if let None = prepared.inline_plan {
-                let mut roots = match replace(mut prepared.roots, None) {
-                    Some(take private_roots) => take private_roots,
-                    None => pages.share_roots(base),
-                }
-                materialize_ordered_rows(mut roots.collections, prepared.ops, prepared.order, memory_only, first, mut draw)?
-                materialize_rows(mut roots.streams, prepared.stream_ops, false, first, mut draw)?
-                if let Some(record) = attempt {
-                    if let Some(take tiered_plan) = pager.plan_tiered_edits(roots.collections, record, pins, prepared.ops, prepared.order, draw)? {
-                        roots.collections = pages.share_page_tree(tiered_plan.tree)
-                        draw = tiered_plan.next_stamp
-                        prepared.plan = Some(take tiered_plan)
-                    }
-                }
-                if let Some(keyed) = prepared.keyed {
-                    pages.materialize_keyed_edits(mut roots, keyed.edits, first, mut draw)?
-                }
-                pages.canonical_roots(mut roots)?
-                prepared.roots = Some(take roots)
-            }
-            let drawn = draw - 1
-            let high = cell.replace(issued, drawn)
-            if high > drawn {
-                let _ = cell.replace(issued, high)
-            }
-            Ok(Prepared(take prepared))
-        },
+            pages.canonical_roots(mut roots)?
+            prepared.roots = Some(take roots)
+        }
+        let drawn = draw - 1
+        let high = cell.replace(issued, drawn)
+        if high > drawn {
+            let _ = cell.replace(issued, high)
+        }
     }
+    Ok(())
 }

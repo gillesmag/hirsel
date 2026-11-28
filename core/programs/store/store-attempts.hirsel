@@ -113,23 +113,29 @@ fn draft_call(db: Db, complete: Completion, ci: CallInfo, plan: Plan, rec: Optio
             let keep: Option[fn(ServeReply) -> bool] = None
             let draft = bound bytes plan.n_e {
                 let issued: core.Cell[u64] = cell.new(0)
-                let staged = draft_body(db, indexes.index_registry(db.indexes), pages.holder_heads(db.holders)[0].roots, ci, keep, None, issued, attempt, pins, scoped fn(mut tx: Tx) -> Result[Bytes, ServeReply] {
-                    stage_reply(mut tx, complete, rec, plan.reply_max, keyed_completion_credit(db, complete), body)
+                let mut staged = draft_body(db, indexes.index_registry(db.indexes),
+                    pages.holder_heads(db.holders)[0].roots, ci, keep, None, issued, attempt, pins,
+                    scoped fn(mut tx: Tx) -> Result[Bytes, ServeReply] {
+                    stage_reply(mut tx, complete, rec, plan.reply_max, keyed_completion_credit(db,
+                        complete), body)
                 })
-                let finished = match prepare_writer_pages(db, pages.holder_heads(db.holders)[0].roots, issued, attempt, pins, take staged) {
-                    Ok(take ready) => take ready,
-                    Error(Full(problem)) => RolledBack(Refused(problem)),
-                    Error(take problem) => DraftFault(take problem),
+                if let Error(take failure) = prepare_writer_pages(db, pages.holder_heads(
+                    db.holders)[0].roots, issued, attempt, pins, mut staged) {
+                    staged = match take failure {
+                        Full(problem) => RolledBack(Refused(problem)),
+                        take problem => DraftFault(take problem),
+                    }
                 }
-                CallDraft(finished: take finished, issued: take issued)
+                CallDraft(finished: take staged, issued: take issued)
             }
-            let CallDraft(finished: take result, issued: take issued) = (take draft)?
+            let mut pending = (take draft)?
             // Encoding spends the call's steps and the head's frame bytes.
-            let framed = match frame_draft(db, pages.holder_heads(db.holders)[0].roots.collections, ci, rec, None, false, take result) {
-                Ok(take finished) => take finished,
-                Error(problem) => RolledBack(Aborted(Undone(value: StoreFailure(Full(Allocation(problem))), ticket: None))),
+            if let Error(problem) = frame_draft(db, pages.holder_heads(
+                db.holders)[0].roots.collections, ci, rec, None, false, mut pending.finished) {
+                pending.finished = RolledBack(Aborted(Undone(value: StoreFailure(Full(Allocation(
+                    problem))), ticket: None)))
             }
-            Ok(CallDraft(finished: take framed, issued: take issued))
+            Ok(take pending)
         }
         bound steps plan.s_e {
             perform()
@@ -297,4 +303,21 @@ fn draft_at[R, A](start: txn.TxStart, bases: pages.TailBases, tiered_bytes: u64,
         DuplicateIndex(take name) => RolledBack(Failed(Conflict(take name))),
         BodyDrifted(take name, take evidence) => Drifted(take name, take evidence),
     }
+}
+
+// Runs the body on branch `i` inside isolate. Everything but a body that
+// returned Ok, or Error after a reply, is final here.
+fn stage[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[fn(A) -> bool],
+    attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
+    format.TieredFrame]], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Stage[R, A] {
+    stage_with(mut db, i, wall, steps, keep_reply, false, attempt, pins, body)
+}
+
+fn stage_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[fn(A) ->
+    bool], force_frame: bool, attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[
+    pager.TieredCacheKey, Arc[format.TieredFrame]], body: scoped[view] fn(mut Tx) -> Result[R,
+    A]) -> Stage[R, A] {
+    let no_record: Option[CallRecord] = None
+    stage_call(mut db, i, wall, steps, keep_reply, no_record, None, force_frame, attempt, pins,
+        body)
 }

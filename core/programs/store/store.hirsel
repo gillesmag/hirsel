@@ -848,17 +848,6 @@ fn maybe_checkpoint(mut db: Db) -> Result[(), Error] waits {
     Ok(())
 }
 
-// Runs the body on branch `i` inside isolate. Everything but a body that
-// returned Ok, or Error after a reply, is final here.
-fn stage[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[fn(A) -> bool], attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Stage[R, A] {
-    stage_with(mut db, i, wall, steps, keep_reply, false, attempt, pins, body)
-}
-
-fn stage_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[fn(A) -> bool], force_frame: bool, attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Stage[R, A] {
-    let no_record: Option[CallRecord] = None
-    stage_call(mut db, i, wall, steps, keep_reply, no_record, None, force_frame, attempt, pins, body)
-}
-
 // The caller keeps owning the record so a refused publication can return it.
 fn stage_call[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[fn(A) -> bool], rec: Option[CallRecord], settlement: Option[format.Settlement], force_frame: bool, attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Stage[R, A] {
     let reads: core.Log[Read] = log.new()
@@ -866,14 +855,17 @@ fn stage_call[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_repl
     let ci = call_info(db.store, pages.holder_heads(db.holders)[i].id, pages.holder_heads(db.holders)[i].head + 1, wall, pages.holder_heads(db.holders)[i].at)
     let caught = isolate(fn() -> Result[Finished[R, A], OutOfTime] {
         let perform = scoped fn() -> Finished[R, A] {
-            let staged = draft_body(db, indexes.index_registry(db.indexes), pages.holder_heads(db.holders)[i].roots, ci, keep_reply, Some(view reads), issued, attempt, pins, body)
-            let prepared = match prepare_writer_pages(db, pages.holder_heads(db.holders)[i].roots, issued, attempt, pins, take staged) {
-                Ok(take ready) => take ready,
-                Error(Full(problem)) => RolledBack(Refused(problem)),
-                Error(take problem) => DraftFault(take problem),
+            let mut staged = draft_body(db, indexes.index_registry(db.indexes), pages.holder_heads(
+                db.holders)[i].roots, ci, keep_reply, Some(view reads), issued, attempt, pins, body)
+            match prepare_writer_pages(db, pages.holder_heads(db.holders)[i].roots, issued, attempt,
+                pins, mut staged) {
+                Ok(()) => (),
+                Error(Full(problem)) => return RolledBack(Refused(problem)),
+                Error(take problem) => return DraftFault(take problem),
             }
-            match frame_draft(db, pages.holder_heads(db.holders)[i].roots.collections, ci, rec, settlement, force_frame, take prepared) {
-                Ok(take framed) => take framed,
+            match frame_draft(db, pages.holder_heads(db.holders)[i].roots.collections, ci, rec,
+                settlement, force_frame, mut staged) {
+                Ok(()) => take staged,
                 Error(problem) => RolledBack(Refused(Allocation(problem))),
             }
         }

@@ -1,6 +1,7 @@
-fn prepare_writer_pages[R, A](db: Db, base: pages.Roots, issued: core.Cell[u64], attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]], take finished: Finished[R, A]) -> Result[Finished[R, A], Error] {
-    let mut staged = take finished
-    if let Prepared(mut prepared) = staged {
+fn prepare_writer_pages[R, A](db: Db, base: pages.Roots, issued: core.Cell[u64], attempt: Option[
+    core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    mut finished: Finished[R, A]) -> Result[(), Error] {
+    if let Prepared(mut prepared) = finished {
         if pages.draft_has_chunks(prepared.ops) {
             let disk = disk_state(db)
             let (epoch, authority) = match disk.backend {
@@ -31,8 +32,8 @@ fn prepare_writer_pages[R, A](db: Db, base: pages.Roots, issued: core.Cell[u64],
             cell.set(issued, stamp - 1)
         }
     }
-    let mut finished_pages = prepare_metered_pages(base, issued, attempt, pins, take staged)?
-    if let Prepared(mut prepared) = finished_pages {
+    prepare_metered_pages(base, issued, attempt, pins, mut finished)?
+    if let Prepared(mut prepared) = finished {
         if pages.draft_has_chunks(prepared.ops) {
             if let Some(mut roots) = prepared.roots {
                 let next_stamp = failure_result_from_rep(catalog.stamp_after(cell.get(issued)))?
@@ -40,7 +41,7 @@ fn prepare_writer_pages[R, A](db: Db, base: pages.Roots, issued: core.Cell[u64],
             }
         }
     }
-    Ok(take finished_pages)
+    Ok(())
 }
 
 fn direct_writes(ops: pages.DataRows) -> Result[List[Arc[format.DirectWrite]], types.Failure] {
