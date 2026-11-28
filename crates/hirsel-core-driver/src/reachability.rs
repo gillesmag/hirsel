@@ -389,14 +389,16 @@ impl CheckProduct {
         entry: &DefPath,
         options: &NativeOptions,
     ) -> io::Result<Reachable<'_>> {
-        self.reachable_rebuilding(entry, options, &BTreeSet::new())
+        self.reachable_rebuilding(entry, options, &BTreeSet::new(), false)
     }
     /// [`Self::reachable_objects`], rebuilding the instances in `damaged`.
+    /// A plan can keep the encoded instances and discard the decoded modules.
     pub(crate) fn reachable_rebuilding(
         &self,
         entry: &DefPath,
         options: &NativeOptions,
         damaged: &BTreeSet<Identity>,
+        compact: bool,
     ) -> io::Result<Reachable<'_>> {
         let _phase = crate::meter::trace::span("reach");
         let inputs = crate::native::native_inputs(self, options)?;
@@ -404,7 +406,7 @@ impl CheckProduct {
         let (lim, td) = (options.instance_limit, options.store_teardown);
         let mut reached = hirsel_core_ids::published::catch_io(|| {
             let Some(records) = inputs.records.as_ref() else {
-                return self.reachable_inner(entry, lim, None, None, false, target, td);
+                return self.reachable_inner(entry, lim, None, None, compact, target, td);
             };
             let Some(selection) = crate::reach::selection(self, records, entry, options)? else {
                 return self.reachable_inner(
@@ -412,7 +414,7 @@ impl CheckProduct {
                     lim,
                     Some((records, None, damaged)),
                     None,
-                    false,
+                    compact,
                     target,
                     td,
                 );
@@ -480,7 +482,7 @@ impl CheckProduct {
                 damaged,
             ));
             let mut reached =
-                self.reachable_inner(entry, lim, prior_rec, None, false, target, td)?;
+                self.reachable_inner(entry, lim, prior_rec, None, compact, target, td)?;
             reached.counters.record_bytes = record_bytes as u64;
             let complete = reached.accepted() && reached.first_stops.is_empty();
             let draft = match (complete, reached.graph.take()) {

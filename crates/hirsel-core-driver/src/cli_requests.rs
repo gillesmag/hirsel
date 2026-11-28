@@ -275,7 +275,6 @@ pub enum ExplainOption {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompilerOption {
     Setting(String),
-    AffectedTests(String),
     Backend(String),
     Cc(String),
     CodeStore(String),
@@ -362,6 +361,8 @@ pub enum CompilerOption {
     Sysroot(String),
     Tape(String),
     Target(String),
+    ExplainTests,
+    TestSince(String),
     TestCache(String),
     TestExact(String),
     TestJobs(String),

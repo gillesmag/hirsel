@@ -59,6 +59,8 @@ pub(super) struct CompilerFlags {
     pub(super) test_write_laws: bool,
     pub(super) law_baseline: Option<PathBuf>,
     pub(super) test_rerun: bool,
+    pub(super) test_explain: bool,
+    pub(super) test_since: Option<String>,
     pub(super) test_cache: PathBuf,
     pub(super) coverage: crate::test_run::Flags,
     pub(super) seed_base: Option<u64>,
@@ -138,6 +140,8 @@ impl CompilerFlags {
                 Opt::LawsBaseline(value) => flags.law_baseline = Some(PathBuf::from(value)),
                 Opt::Rerun => flags.test_rerun = true,
                 Opt::LinkOnly => {}
+                Opt::ExplainTests => flags.test_explain = true,
+                Opt::TestSince(value) => flags.test_since = Some(value),
                 Opt::TestCache(value) => flags.test_cache = PathBuf::from(value),
                 Opt::Coverage => flags.coverage.on = true,
                 Opt::CoverageOut(value) => flags.coverage.out = Some(PathBuf::from(value)),
@@ -234,8 +238,7 @@ impl CompilerFlags {
                 // Routed before the request runs (`resident::submit`).
                 Opt::Resident => {}
                 Opt::Image(value) => flags.image_path = Some(PathBuf::from(value)),
-                Opt::AffectedTests(_)
-                | Opt::Dependents(_)
+                Opt::Dependents(_)
                 | Opt::FleetHosts(_)
                 | Opt::FleetPartitions(_)
                 | Opt::FleetPlacement
@@ -263,6 +266,9 @@ impl CompilerFlags {
                 | Opt::Transitive
                 | Opt::Unused => unreachable!("CLI early command option"),
             }
+        }
+        if flags.test_since.is_some() && !flags.test_explain {
+            return Err("test: --since requires --explain".into());
         }
         if flags.test_filter.is_some() && !flags.test_exact.is_empty() {
             return Err("test: --filter and --exact cannot be combined".into());

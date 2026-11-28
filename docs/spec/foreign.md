@@ -51,7 +51,7 @@ admits no archive that could run code any other way: no member holds an initiali
 finalizer, constructor or destructor section or an indirect-function resolver, and no symbol
 it defines can stand in for one of the runtime's, the generated code's or the system
 libraries'. So a process with no `Foreign` grant runs no foreign code, before `main`, at exit,
-in describe or preview, or in a parameterless test whose reach holds a foreign function.
+or in describe or preview.
 
 **The audit and the operator.** The audit unit of a foreign module is its wrapper, its
 foreign module's headers (the ABI text of FFI-3), the archive of each target row and
@@ -550,7 +550,7 @@ For a source-free recipe, the decision uses its native leaves and the site is th
 | `hirsel test --replay`: each selected foreign-reaching test | fails before its live recording half is built, with that test's line ending in `refused: FFI-8: a recording build cannot reach foreign code: E reaches G`. The other tests run as usual. |
 | A creation (`hirsel deploy --create SPEC`) or deploy with serving-start capture enabled in the group settings and a foreign leaf in the recipe | `deploy --create` refuses it before it creates the recording directory or connects, exiting 2 with `FFI-8: a recording build cannot reach foreign code: E reaches G`. A subsequent deploy with capture enabled is refused at the recipe's admission, after admission step 1 and before any object is fetched, assembled, published, previewed or launched, as `Failed(Denied)` with `FFI-8: a recording build cannot reach foreign code: E reaches G`. The same check runs on every assembly with the recording runtime, and on a cached assembly record before it is used. |
 | `hirsel tape replay --state HOST_STATE --tape TAPE` | reads only the tape's routing header, resolves the recording ID through its pin to the assembly record, and checks that record's recipe. A recipe with a foreign leaf exits 2 with `replay: refused: FFI-8: …` before any record of the tape is read and before the image runs. |
-| `hirsel test`: a foreign-reaching test | gets no pass key. It neither looks up nor publishes a cached pass ([PROG-4](programs.md#prog-4-tests)). It always runs, and it is never reported as reused. |
+| `hirsel test`: a test that reaches native foreign code | gets no pass key. It neither looks up nor publishes a cached pass ([PROG-4](programs.md#prog-4-tests)). It always runs, and it is never reported as reused. |
 
 There is no recording form that leaves foreign calls out. A recording without a foreign call's
 result and its handle transitions could be replayed to `Sealed` while having changed what the
@@ -1190,8 +1190,7 @@ and nothing compares it across builds (SEM-8).
 **Replay.** A program reaching native code follows FFI-8. A contained-only call
 runs again during tape replay from the same program values without its own tape
 record. Its steps, slice ends, charges, refusals and failures follow SEM-8.
-[PROG-4](programs.md#prog-4-tests) owns pass reuse. A test taking
-`Foreign[I]` runs on each invocation.
+[PROG-4](programs.md#prog-4-tests) governs reuse for contained-only tests.
 
 **Grants.** A contained interface's `Foreign[I]` gives no process authority. So FFI-1's and
 FFI-4's launch rules do not apply to it: no `--grant` is needed on the command line, no

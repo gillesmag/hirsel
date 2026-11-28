@@ -29,12 +29,13 @@
 use super::*;
 use crate::instances::{Adapter, CodeSignatures, Location};
 use crate::native::EntryAbi;
+pub(crate) use crate::native_sources::files_digest;
 use crate::store::Bare;
 use hirsel_core_ir::{Closure, Identity};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-pub(crate) const REACH_SCHEMA: u32 = 14;
+pub(crate) const REACH_SCHEMA: u32 = 15;
 
 /// One consulted definition's row: its index identity, the request's body
 /// record for it, and its header when the request owns that header. An image
@@ -67,6 +68,7 @@ pub(crate) struct Entry {
     pub own: Option<ContentHash>,
     /// The instance's PROG-10 body hash.
     pub body: ContentHash,
+    pub pass: Arc<crate::test_run::PassFacts>,
     pub location: Location,
     pub object: Bare,
     pub debug: Option<Bare>,
@@ -87,6 +89,7 @@ pub(crate) struct Fresh {
     pub own: Option<ContentHash>,
     /// The instance's PROG-10 body hash.
     pub body: ContentHash,
+    pub pass: Arc<crate::test_run::PassFacts>,
     pub location: Location,
     pub object: Bare,
     pub debug: Option<Bare>,
@@ -126,6 +129,7 @@ struct StoredEntry<S, H, U, Slots, Signatures, Adapters> {
     closure_hashes: H,
     own: Option<ContentHash>,
     body: ContentHash,
+    pass: Arc<crate::test_run::PassFacts>,
     location: Location,
     object: Bare,
     debug: Option<Bare>,
@@ -500,6 +504,7 @@ impl Reach {
                 },
                 own: e.own,
                 body: e.body,
+                pass: e.pass,
                 location: e.location,
                 object: e.object,
                 debug: e.debug,
@@ -929,6 +934,7 @@ fn encode_record<'a>(
             closure_hashes: &e.identity.closures,
             own: e.own,
             body: e.body,
+            pass: Arc::clone(&e.pass),
             location: e.location,
             object: e.object,
             debug: e.debug,
@@ -1088,18 +1094,6 @@ fn write_place(out: &mut [u8], i: usize, row: &crate::native_sources::SourceRow<
     {
         out[at + k * 4..at + k * 4 + 4].copy_from_slice(&word.to_le_bytes());
     }
-}
-
-/// What a source map rests on besides the image (which the record's key
-/// names) and its items: each request file's occurrence, module, name and
-/// text. Equal files give each item the same file and offset.
-pub(crate) fn files_digest(product: &CheckProduct) -> io::Result<ContentHash> {
-    let files: Vec<_> = product
-        .files
-        .iter()
-        .map(|f| (f.file, f.module, product.file_name(f), f.source))
-        .collect();
-    crate::native::key("hirsel.core-reach-files.v2", &files)
 }
 
 /// The digest of the source map `source_map(rows)` builds: each item's path,

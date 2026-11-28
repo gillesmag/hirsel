@@ -34,9 +34,11 @@ pub(crate) mod std_release;
 #[path = "native_stop.rs"]
 mod stop;
 use cleanup::result_cleanup;
+mod table;
 pub(crate) use link::command;
 pub(crate) use link::direct_link;
 pub use object_product::ObjectProduct;
+use table::Table;
 mod options;
 pub use options::BuildProduct;
 pub use options::{Link, NativeOptions, ReplayPlan};
@@ -245,75 +247,6 @@ pub(crate) fn native_inputs(
     })
 }
 
-/// The table entries a Cranelift development build's objects give the reach
-/// record, with their closures.
-#[derive(Default)]
-pub(crate) struct Table {
-    entries: Vec<crate::reach::Fresh>,
-    closures: Vec<Arc<hirsel_core_ir::Closure>>,
-    by_hash: std::collections::BTreeMap<ContentHash, u32>,
-}
-impl Table {
-    #[allow(clippy::too_many_arguments)]
-    fn push<'c>(
-        &mut self,
-        instances: &[Identity],
-        foreign: &BTreeSet<Identity>,
-        identity: &Identity,
-        own: Option<ContentHash>,
-        body: ContentHash,
-        location: crate::instances::Location,
-        object: Bare,
-        debug: Option<Bare>,
-        children: impl IntoIterator<Item = (Option<u32>, &'c Identity)>,
-        slots: &[Identity],
-        signatures: &crate::instances::CodeSignatures,
-        adapters: &[crate::instances::Adapter],
-        described: impl IntoIterator<Item = (Option<u32>, &'c Identity)>,
-        items: Vec<DefPath>,
-        closures: impl IntoIterator<Item = &'c Arc<hirsel_core_ir::Closure>>,
-    ) {
-        // A child's position in the prior record is its position here when
-        // the instance there is the same.
-        let index = |(hint, c): (Option<u32>, &Identity)| match hint {
-            Some(k) if instances.get(k as usize) == Some(c) => k,
-            _ => instances
-                .binary_search(c)
-                .expect("the instances an instance calls or describes are reached")
-                as u32,
-        };
-        let children = children
-            .into_iter()
-            .filter(|(_, child)| !foreign.contains(child))
-            .map(index)
-            .collect();
-        let described = described.into_iter().map(index).collect();
-        let closures = closures
-            .into_iter()
-            .map(|c| {
-                *self.by_hash.entry(c.hash).or_insert_with(|| {
-                    self.closures.push(Arc::clone(c));
-                    self.closures.len() as u32 - 1
-                })
-            })
-            .collect();
-        self.entries.push(crate::reach::Fresh {
-            identity: identity.clone(),
-            own,
-            body,
-            location,
-            object,
-            debug,
-            children,
-            slots: slots.to_vec(),
-            signatures: signatures.clone(),
-            adapters: adapters.to_vec(),
-            described,
-            items,
-            closures,
-        });
-    }
-}
 /// A link's outcome: the build, or the instance whose stored object or debug
 /// rows failed their check and were removed.
 enum Linked {
@@ -454,6 +387,7 @@ impl CheckProduct {
                             instance,
                             e.own,
                             e.body,
+                            &e.pass,
                             e.location,
                             e.object,
                             e.debug,
@@ -489,6 +423,7 @@ impl CheckProduct {
                             instance,
                             record.own,
                             record.body,
+                            &record.pass,
                             location,
                             record.object,
                             record.debug,
@@ -503,7 +438,8 @@ impl CheckProduct {
                     }
                     continue;
                 }
-                let module = materialized.get(instance).ir()?;
+                let materialized_body = materialized.get(instance);
+                let module = materialized_body.ir()?;
                 let symbols = materialized.link_symbols(instance, &mut names)?;
                 let object = emit_unit(module, || symbols, options, object_key, instance).map_err(
                     |message| NativeStop::Emit {
@@ -517,6 +453,7 @@ impl CheckProduct {
                     identity: instance.clone(),
                     own: fields.own,
                     body: fields.body,
+                    pass: Arc::clone(&materialized_body.pass),
                     env: records.digest,
                     object: Default::default(),
                     debug: None,
@@ -536,6 +473,7 @@ impl CheckProduct {
                         instance,
                         fields.own,
                         fields.body,
+                        &materialized_body.pass,
                         location,
                         bare,
                         debug,
@@ -681,7 +619,7 @@ impl CheckProduct {
                         }
                     }
                     rebuild = instances.into_iter().collect();
-                    let again = self.reachable_rebuilding(entry, options, &rebuild)?;
+                    let again = self.reachable_rebuilding(entry, options, &rebuild, false)?;
                     linked = self.build_once(entry, &again, options, &rebuild)?;
                 }
             }
@@ -1056,6 +994,7 @@ impl CheckProduct {
             identity: identity.clone(),
             own: Some(own),
             body: code.hash(),
+            pass: Arc::new(crate::test_run::PassFacts::of(&module)),
             env: records.digest,
             object: Default::default(),
             debug: None,

@@ -40,7 +40,7 @@ pub(crate) fn scaffold_manifest(sources: impl Iterator<Item = &'static str>) -> 
 
 /// One run's grants, as `--dir` and `--grant` give them or a package's
 /// manifest declares them, in the same syntax.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize)]
 pub(crate) struct Grants {
     pub directories: Vec<String>,
     pub mask: u64,
@@ -153,7 +153,7 @@ pub(crate) fn private_directory(path: &str) -> bool {
         .all(|c| matches!(c, Component::CurDir | Component::Normal(_)))
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 struct Run {
     limit: u64,
     grants: Grants,
@@ -162,6 +162,7 @@ struct Run {
 /// Each test's root limit and grants (PROG-4): one run for the package's
 /// tests, any part of which a named test's own run replaces. Of these a
 /// test is granted only what its parameters take; the launch masks the rest.
+#[derive(serde::Serialize)]
 pub(crate) struct TestRuns {
     package: Run,
     named: BTreeMap<DefPath, Run>,

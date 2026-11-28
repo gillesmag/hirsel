@@ -23,7 +23,7 @@ pub(crate) fn bind_values(module: &mut Module, values: &[(DefPath, hirsel_core_i
 pub(super) enum MaterializedModule {
     Decoded(Module),
     Recipe {
-        sites: hirsel_core_ir::normal::RetainedSites,
+        sites: Arc<hirsel_core_ir::normal::RetainedSites>,
         decoded: std::sync::OnceLock<Module>,
     },
 }
@@ -55,6 +55,7 @@ pub(crate) struct Materialised {
     pub(super) signatures: CodeSignatures,
     pub(super) adapters: Vec<Adapter>,
     pub(super) described: Vec<Identity>,
+    pub(super) pass: Arc<crate::test_run::PassFacts>,
     pub(super) selected_target: bool,
     /// The reason of a `target.unsupported` call the retained code makes (PROG-6).
     pub(super) unsupported: Option<String>,
@@ -175,11 +176,15 @@ pub(super) fn materialise(
     if let Some(module) = built.module.as_mut() {
         bind_values(module, bindings.as_deref().unwrap_or_default());
     }
+    let pass = Arc::new(crate::test_run::PassFacts::of(
+        built.module.as_ref().expect("materialized module"),
+    ));
     Ok(Materialised {
+        pass: Arc::clone(&pass),
         module: built.module.map(|module| {
             Arc::new(if compact_recipe {
                 MaterializedModule::Recipe {
-                    sites: hirsel_core_ir::normal::RetainedSites::take(module),
+                    sites: Arc::clone(&pass.sites),
                     decoded: std::sync::OnceLock::new(),
                 }
             } else {

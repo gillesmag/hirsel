@@ -8,6 +8,7 @@ use hirsel_core_ir::Identity;
 
 mod cache;
 mod coverage;
+mod identity;
 mod launch;
 #[cfg(test)]
 pub(crate) use launch::capture;
@@ -16,10 +17,11 @@ mod link_only;
 mod replay;
 mod session;
 mod slots;
+mod snapshot;
 pub use cache::TestCache;
-use cache::test_key;
 use coverage::CoverageCapture;
 pub(crate) use coverage::{Flags, RunCoverage, Session, header, records};
+pub(crate) use identity::PassFacts;
 use launch::Observe;
 pub(crate) use launch::{LaunchSpec, Plan, Ran, Steps, drive};
 pub(crate) use laws::{LawReport, LawRow, class_rank};
@@ -27,6 +29,7 @@ pub(crate) use link_only::{link_only, requested as link_only_requested};
 pub use session::TestSession;
 pub(crate) use session::{Prepare, select_tests};
 use slots::InheritedSlots;
+pub(crate) use snapshot::Snapshot;
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -264,8 +267,18 @@ enum TestLaunch {
     Run(LaunchSpec, PathBuf),
 }
 
-pub(crate) fn parameterless_test(decl: &Result<EntryDecl, String>) -> Option<&EntryDecl> {
-    decl.as_ref().ok().filter(|decl| decl.parameters.is_empty())
+struct CheckedLaunch<'a> {
+    decl: &'a EntryDecl,
+    options: NativeOptions,
+    reached: crate::Reachable<'a>,
+    foreign_laws: bool,
+}
+
+impl CheckedLaunch<'_> {
+    fn recipe(&self) -> bool {
+        self.options.llvm_release()
+            || !self.options.foreign_grants.is_empty() && !self.options.recording
+    }
 }
 
 impl CheckProduct {
@@ -341,59 +354,30 @@ impl CheckProduct {
         seed: Option<u64>,
         laws: Option<Option<&Path>>,
         timeout: Option<Duration>,
+        plan: Option<&identity::InstancePlan>,
     ) -> Result<TestLaunch, NativeStop> {
-        let Some(decl) = self.test_entries.get(test) else {
-            return Err(NativeStop::Entry(format!(
-                "{test} is not a discovered @test"
-            )));
+        let checked = self.checked_test_launch(test, options, laws, false)?;
+        let pass = if let Some(cache) = cache {
+            let key = match plan {
+                Some(plan) => plan.key(seed),
+                None => checked
+                    .plan(self, test, runner, laws.is_some(), false, timeout)?
+                    .key(seed),
+            };
+            key.filter(|key| !cache.disputed(*key))
+                .map(|key| (cache, key))
+        } else {
+            None
         };
-        let parameterless = parameterless_test(decl);
-        // An unused launch grant could otherwise touch host state before the
-        // test starts.
-        let mut options = self.granted(test, options);
-        options.store_teardown = self.store_teardown_def().is_some();
+        let recipe = checked.recipe();
+        let CheckedLaunch {
+            mut options,
+            reached,
+            foreign_laws: foreign,
+            ..
+        } = checked;
         let slots = InheritedSlots::take(&mut options);
-        let foreign_recipe =
-            |options: &NativeOptions| !options.foreign_grants.is_empty() && !options.recording;
-        let reach = |options: &NativeOptions| {
-            if options.llvm_release() {
-                self.reachable_recipe(test, options)
-            } else if foreign_recipe(options) {
-                self.reachable(test, options.instance_limit)
-            } else {
-                self.reachable_objects(test, options)
-            }
-        };
-        let mut reached = reach(&options)?;
-        let foreign = laws.is_some() && reached.native_foreign_functions(self).next().is_some();
-        if foreign {
-            options.recording = false;
-            if let Some(runtime) = laws.flatten() {
-                options.runtime = runtime.to_owned();
-            }
-            if !options.llvm_release() {
-                reached = reach(&options)?;
-            }
-        }
         let options = &options;
-        let pass = cache
-            .filter(|_| {
-                matches!(runner, Runner::Native)
-                    && reached.foreign_functions().next().is_none()
-                    && (!options.recording || laws.is_some())
-                    && options.replay.is_none()
-                    && options.logical_charge_report.is_none()
-            })
-            .zip(parameterless)
-            .and_then(|(cache, decl)| {
-                let sites = crate::native::recipe_build::test_site_digest(
-                    self,
-                    test,
-                    options.instance_limit,
-                )
-                .ok()?;
-                test_key(self, test, decl, &reached, sites, options).map(|key| (cache, key))
-            });
         if !rerun
             && let Some((cache, key)) = pass
             && let Some((output, laws, coverage)) =
@@ -409,7 +393,7 @@ impl CheckProduct {
                 coverage,
             }));
         }
-        let built = if options.llvm_release() || foreign_recipe(options) {
+        let built = if recipe {
             self.publish_reached(test, reached, options)?.assemble()?
         } else {
             self.build_objects(test, &reached, options)?
@@ -439,11 +423,54 @@ impl CheckProduct {
                 .coverage
                 .is_some()
                 .then(|| built.coverage.as_deref().cloned()),
-            pass: pass.map(|(cache, key)| (cache.root().to_owned(), key)),
+            pass: pass.map(|(cache, key)| (cache.root().to_owned(), key, seed)),
             foreign,
         };
         let spec = LaunchSpec::new(&command, slots, observe, timeout);
         Ok(TestLaunch::Run(spec, executable))
+    }
+
+    fn checked_test_launch(
+        &self,
+        test: &DefPath,
+        options: &NativeOptions,
+        laws: Option<Option<&Path>>,
+        planning: bool,
+    ) -> Result<CheckedLaunch<'_>, NativeStop> {
+        let decl = self
+            .test_entries
+            .get(test)
+            .ok_or_else(|| NativeStop::Entry(format!("{test} is not a discovered @test")))?
+            .as_ref()
+            .map_err(|error| NativeStop::Entry(error.clone()))?;
+        let mut options = self.granted(test, options);
+        options.store_teardown = self.store_teardown_def().is_some();
+        let reach = |options: &NativeOptions| {
+            if options.llvm_release() || !options.foreign_grants.is_empty() && !options.recording {
+                self.reachable_recipe(test, options)
+            } else {
+                self.reachable_rebuilding(test, options, &Default::default(), planning)
+            }
+        };
+        let mut reached = reach(&options)?;
+        let foreign_laws =
+            laws.is_some() && reached.native_foreign_functions(self).next().is_some();
+        if foreign_laws {
+            options.recording = false;
+            if let Some(runtime) = laws.flatten() {
+                options.runtime = runtime.to_owned();
+            }
+            if !options.llvm_release() {
+                reached = reach(&options)?;
+            }
+        }
+        reached.require()?;
+        Ok(CheckedLaunch {
+            decl,
+            options,
+            reached,
+            foreign_laws,
+        })
     }
 
     /// Publish `test`'s release recipe from its compact reach, which this

@@ -27,7 +27,7 @@ pub(crate) struct LaunchSpec {
     /// The site map of a coverage build (the inner None: the build has none).
     coverage: Option<Option<Fragment>>,
     /// The pass cache's root and this run's key: a pass is stored there.
-    pass: Option<(PathBuf, ContentHash)>,
+    pass: Option<(PathBuf, ContentHash, Option<u64>)>,
     /// A run reaching foreign code reports no law rows (FFI-8).
     foreign: bool,
     timeout: Option<Duration>,
@@ -68,7 +68,7 @@ impl Ran {
 pub(super) struct Observe {
     pub laws: Option<Sites>,
     pub coverage: Option<Option<Fragment>>,
-    pub pass: Option<(PathBuf, ContentHash)>,
+    pub pass: Option<(PathBuf, ContentHash, Option<u64>)>,
     pub foreign: bool,
 }
 
@@ -122,6 +122,13 @@ impl LaunchSpec {
         let coverage = self
             .coverage
             .map(|map| CoverageCapture::attach(&mut command, map.map(Arc::new).as_ref()));
+        let cache = self
+            .pass
+            .as_ref()
+            .and_then(|(root, _, _)| TestCache::open(root));
+        let execution = cache
+            .as_ref()
+            .and_then(|cache| cache.begin(self.pass.as_ref()?.1).ok());
         let (output, timed_out, wall_time) = execute(&mut command, self.timeout)?;
         let laws = if self.foreign {
             LawReport::Foreign
@@ -133,14 +140,18 @@ impl LaunchSpec {
             .as_ref()
             .map_or_else(RunCoverage::default, CoverageCapture::report);
         drop(directory);
-        let passed = !timed_out && output.status.success();
-        if passed
-            && (!observed || matches!(laws, LawReport::Observed(_)))
-            && (coverage.is_none() || matches!(coverage_report, RunCoverage::Observed(_)))
-            && let Some((root, key)) = &self.pass
-            && let Some(cache) = TestCache::open(root)
-        {
-            cache.put(*key, &output, &laws, &coverage_report);
+        let complete = (!observed || matches!(laws, LawReport::Observed(_)))
+            && (coverage.is_none() || matches!(coverage_report, RunCoverage::Observed(_)));
+        if let (Some(execution), Some((_, key, seed))) = (&execution, &self.pass) {
+            match execution.finish(&output, timed_out, &laws, &coverage_report, complete) {
+                Ok(true) => eprintln!(
+                    "hirsel: disputed test pass {key} at seed {seed:?}, status {}{}",
+                    output.status,
+                    if timed_out { " (timeout)" } else { "" },
+                ),
+                Err(error) => eprintln!("hirsel: test pass store {key}: {error}"),
+                Ok(false) => (),
+            }
         }
         use std::os::unix::process::ExitStatusExt;
         Ok(Ran {
@@ -312,5 +323,56 @@ mod tests {
         assert!(!timed_out);
         assert!(output.status.success());
         assert_eq!(output.stdout, b"after");
+    }
+
+    #[test]
+    fn a_delayed_success_cannot_replace_a_disputed_pass() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = TestCache::open(directory.path()).unwrap();
+        let key = ContentHash::of_bytes(b"same configured execution");
+        let success = Command::new("sh")
+            .args(["-c", "printf pass"])
+            .output()
+            .unwrap();
+        let failure = Command::new("sh")
+            .args(["-c", "printf fail; exit 1"])
+            .output()
+            .unwrap();
+        let laws = LawReport::default();
+        let coverage = RunCoverage::default();
+        assert!(success.status.success());
+        assert_eq!(failure.status.code(), Some(1));
+        assert!(
+            !cache
+                .begin(key)
+                .unwrap()
+                .finish(&success, false, &laws, &coverage, true)
+                .unwrap()
+        );
+
+        let audit = cache.begin(key).unwrap();
+        let ready = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                ready.wait();
+                let writer = cache.begin(key).unwrap();
+                assert!(
+                    !writer
+                        .finish(&success, false, &laws, &coverage, true)
+                        .unwrap()
+                );
+            });
+            ready.wait();
+            let (prior, _, _) = cache.get(key, false, false).unwrap();
+            assert_eq!(prior.stdout, b"pass");
+            assert!(
+                audit
+                    .finish(&failure, false, &laws, &coverage, true)
+                    .unwrap()
+            );
+            drop(audit);
+        });
+        assert!(cache.disputed(key));
+        assert!(cache.get(key, false, false).is_none());
     }
 }

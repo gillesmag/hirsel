@@ -105,6 +105,18 @@ pub(crate) fn compile_module(
     compile_bytes(leaf, row.pin, &row.path, &bytes, target, cache)
 }
 
+/// Check a test's captured module before the runner looks for a stored pass.
+pub(crate) fn validate_module(
+    leaf: &ForeignLeaf,
+    module: &ForeignArchiveCapture,
+    target: &str,
+) -> Result<(), AdmissionError> {
+    let bytes = sealed_bytes(module)?;
+    admit_checked(leaf, module.pin, &module.path, &bytes)?;
+    supported_target(target)?;
+    Ok(())
+}
+
 /// Admit and precompile a contained module's bytes, as a recipe's admission
 /// loads them from the code store, for `target`. `path` names the module
 /// in refusals. The module is admitted on every build; only its artifact
@@ -118,18 +130,7 @@ pub(crate) fn compile_bytes(
     cache: Option<&PartCache>,
 ) -> Result<Vec<u8>, AdmissionError> {
     let checked = admit_checked(leaf, pin, path, bytes)?;
-    let target = Target::from_triple(target)
-        .ok_or_else(|| AdmissionError::Refused(format!("{target} is not a Hirsel target")))?;
-    match target {
-        Target::X86_64Linux | Target::Aarch64Linux => {}
-        Target::Aarch64Darwin => return Err(not_built()),
-        Target::Aarch64Ios | Target::Aarch64IosSim => {
-            return Err(AdmissionError::Refused(format!(
-                "FFI-10: no contained foreign code for {}",
-                target.triple()
-            )));
-        }
-    }
+    let target = supported_target(target)?;
     let key = cache.map(|cache| (cache, cache.key(pin, target)));
     if let Some((cache, key)) = key
         && let Some(artifact) = cache.store.get(key)?
@@ -142,6 +143,22 @@ pub(crate) fn compile_bytes(
         cache.store.put_keyed(key, &artifact)?;
     }
     Ok(artifact)
+}
+
+fn supported_target(target: &str) -> Result<Target, AdmissionError> {
+    let target = Target::from_triple(target)
+        .ok_or_else(|| AdmissionError::Refused(format!("{target} is not a Hirsel target")))?;
+    match target {
+        Target::X86_64Linux | Target::Aarch64Linux => {}
+        Target::Aarch64Darwin => return Err(not_built()),
+        Target::Aarch64Ios | Target::Aarch64IosSim => {
+            return Err(AdmissionError::Refused(format!(
+                "FFI-10: no contained foreign code for {}",
+                target.triple()
+            )));
+        }
+    }
+    Ok(target)
 }
 
 fn sealed_bytes(row: &ForeignArchiveCapture) -> Result<Vec<u8>, AdmissionError> {

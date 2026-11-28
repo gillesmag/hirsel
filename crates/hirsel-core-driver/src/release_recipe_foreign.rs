@@ -213,6 +213,64 @@ impl CheckProduct {
         Ok(sealed)
     }
 
+    /// Verify captured foreign inputs without assembling a native executable.
+    pub(crate) fn admit_test_foreign(
+        &self,
+        reached: &Reachable<'_>,
+        options: &NativeOptions,
+    ) -> Result<Vec<ContentHash>, NativeStop> {
+        let mut functions = reached.materialized.foreign.clone();
+        for interface in &options.foreign_grants {
+            let mut owners = self
+                .foreign_headers
+                .iter()
+                .filter(|(_, (name, _))| name.to_string() == *interface);
+            let (first, _) = owners
+                .next()
+                .ok_or_else(|| NativeStop::Entry(format!("unknown grant Foreign={interface}")))?;
+            if owners.any(|(path, _)| {
+                path.0.package != first.0.package || path.0.modules != first.0.modules
+            }) {
+                return Err(NativeStop::Entry(format!(
+                    "FFI-4: two foreign modules name {interface}"
+                )));
+            }
+            if self.is_contained(first) {
+                functions.insert(Identity::plain(first.clone()));
+            } else {
+                let (module, capture) = self.foreign_capture(first)?;
+                if let ForeignCode::Native(archives) = &capture.code {
+                    select(&module, archives, &options.target)?;
+                }
+            }
+        }
+        let mut modules = Vec::new();
+        let mut sealed = LinkArchives::default();
+        for leaf in self.foreign_modules(&functions)?.values() {
+            let function = &leaf.functions[0].identity.definition;
+            let (_, capture) = self.foreign_capture(function)?;
+            match &capture.code {
+                ForeignCode::Wasm(module) => {
+                    contained::validate_module(leaf, module, &options.target)?;
+                    modules.push(ContentHash(module.pin));
+                }
+                ForeignCode::Native(archives) => {
+                    let row = select(&leaf.module, archives, &options.target)?;
+                    sealed.admit(
+                        archive_ref(row),
+                        leaf,
+                        &options.target,
+                        Some(&row.path),
+                        &Debit::unlimited(),
+                        || Ok(row.bytes.to_vec()),
+                    )?;
+                }
+            }
+        }
+        sealed.definitions(&Debit::unlimited())?;
+        Ok(modules)
+    }
+
     /// A function of a contained module (FFI-10).
     pub(crate) fn is_contained(&self, function: &DefPath) -> bool {
         self.foreign_capture(function)

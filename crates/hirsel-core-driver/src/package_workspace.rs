@@ -191,6 +191,44 @@ impl Workspace {
         Self::discover_for(dir, true)
     }
 
+    pub(crate) fn discover_vector(
+        member: &Path,
+        vector: &Path,
+    ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+        let directory = open_directory(member)?;
+        let original =
+            read_manifest(&directory, member)?.ok_or("vector parent has no package manifest")?;
+        let prefix = vector
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("invalid vector path")?;
+        let fragment = walk(&directory, &Path::new(prefix).join("test.hcfg"))
+            .map_err(|error| error.explain("package", "a vector test fragment"))?
+            .read(ARCHIVE_LIMIT)
+            .map_err(|error| error.explain("package", "a vector test fragment"))?;
+        let source_path = |source: &str| {
+            let local = format!("{prefix}/{source}");
+            if matches!(walk(&directory, Path::new(&local)), Err(WalkError::Missing)) {
+                source.to_owned()
+            } else {
+                local
+            }
+        };
+        let composed = hirsel_config_schema::vector_static_package(
+            &original.bytes,
+            &fragment.bytes,
+            source_path,
+        )?;
+        let manifests = BTreeMap::from([(
+            identity(&directory)?,
+            Some(Captured {
+                bytes: composed.into_bytes().into(),
+                identity: original.identity,
+            }),
+        )]);
+        Self::discover_with(member, true, false, manifests)
+    }
+
     pub(crate) fn discover_for(
         dir: &Path,
         needs_package: bool,

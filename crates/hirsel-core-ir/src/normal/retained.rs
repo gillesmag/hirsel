@@ -62,11 +62,13 @@ pub fn retained_annex(retained: &Module, sources: &SourcePositions<'_>) -> Annex
 }
 
 /// Source anchors and optimization hints left out of a canonical body.
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct RetainedSites {
     items: Vec<DefPath>,
     functions: Vec<Option<SourceRows>>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct SourceRows {
     instructions: Vec<Option<Anchor>>,
     terminators: Vec<Option<Anchor>>,
@@ -84,19 +86,46 @@ impl RetainedSites {
             .iter_mut()
             .map(|function| {
                 let body = function.body.take()?;
-                Some(SourceRows {
-                    instructions: body.inst_anchors,
-                    terminators: body.blocks.iter().map(|block| block.anchor).collect(),
-                    decisions: body.blocks.iter().map(|block| block.decision).collect(),
-                    cold_calls: body.calls.iter().map(|call| call.cold).collect(),
-                    cold_edges: body.edges.iter().map(|edge| edge.cold).collect(),
-                    callable_parameters: body.callable_parameters,
-                })
+                let mut rows = Self::rows(&body);
+                rows.instructions = body.inst_anchors;
+                rows.callable_parameters = body.callable_parameters;
+                Some(rows)
             })
             .collect();
         Self {
             items: module.items,
             functions,
+        }
+    }
+
+    /// Read the source rows without retaining the module.
+    pub fn read(module: &Module) -> Self {
+        let functions = module
+            .functions
+            .iter()
+            .map(|function| {
+                let body = function.body.as_ref()?;
+                let mut rows = Self::rows(body);
+                rows.instructions.clone_from(&body.inst_anchors);
+                rows.callable_parameters
+                    .clone_from(&body.callable_parameters);
+                Some(rows)
+            })
+            .collect();
+        Self {
+            items: module.items.clone(),
+            functions,
+        }
+    }
+
+    fn rows(body: &crate::Body) -> SourceRows {
+        SourceRows {
+            instructions: Vec::new(),
+            terminators: body.blocks.iter().map(|block| block.anchor).collect(),
+            decisions: body.blocks.iter().map(|block| block.decision).collect(),
+            cold_calls: body.calls.iter().map(|call| call.cold).collect(),
+            cold_edges: body.edges.iter().map(|edge| edge.cold).collect(),
+            callable_parameters: Vec::new(),
         }
     }
 

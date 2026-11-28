@@ -200,16 +200,13 @@ umask and standard streams, and then restores its own. Its output is
 byte-identical to a one-shot build. A `run` request's program runs in the
 client process, under the client's terminal and signals.
 
-A `test` request is a session on its connection. The compiler checks
-the request, builds each test and hands the client each launch; the
-client runs every test, in a private working directory under the
-client's own environment and execution deadline, reads its law and
-coverage files, and writes a pass to the pass cache. The compiler reads
-the pass cache, reports each row as its test ends, in order, and folds
-coverage, the law lock and a law baseline when the client finishes the
-session. A one-shot `test` runs the same session in one process, so its
-rows, verdicts and pass-cache writes are the same. The compiler serves
-the session alone; closing the connection drops it.
+A `test` request is a session on its connection. The compiler checks and plans the
+request under [PROG-4](programs.md#prog-4-tests), reads recorded passes, and hands
+the client the launches to execute. The client runs those tests under its environment
+and execution deadlines. It collects their output and observations and publishes passes.
+The compiler reports rows in request order and folds the observations when the session
+ends. A one-shot `test` uses the same planner and runner. Closing the connection drops
+the session.
 
 If the connection ends before the compiler answers, `--resident`
 reconnects to a resident compiler, starting one if needed, and retries
@@ -379,7 +376,6 @@ flag (R28).
 | `--coverage-base FILE` | adds a diff against an earlier profile |
 | `--coverage-targets FILE` | restricts the uncovered list to the source ranges in FILE |
 | `--coverage-runs` | keeps one row per run in the profile |
-| `--seed-base K` | with `--seeds N`, runs seeds K to K+N-1 |
 | `hirsel coverage merge FILE|DIR|@LIST... [--map FILE]... [--base FILE] [--targets FILE] [--json] [-o FILE]` | merges profiles, and raw files read against their site maps, and reports; runs nothing |
 | `hirsel coverage diff BASE NEW [--json]` | lists the sites reached in one profile and not the other |
 | `hirsel coverage diff PROFILE --test DEFINITION [--json]` | lists the sites only the profile's other tests reached, and only that test reached |
@@ -392,6 +388,26 @@ different sources) and 2 on usage errors.
 
 `hirsel laws` stays static and about the lock: `check` and `write` run no test, and it has
 no coverage option. Coverage never enters a law row or `hirsel.laws`.
+
+## Test rounds and explanation
+
+| Form | Runs |
+|---|---|
+| `hirsel test PKG` | One round with no seed. |
+| `--sim` | One round with seed zero. |
+| `--seed S` | One round with seed S. |
+| `--sim --seeds N [--seed-base K]` | N rounds beginning at K, or zero if omitted. A zero round count or a range past the last u64 is refused. |
+
+`--explain` checks the selected package and prints the plan digest and each selected
+test and seed's bindings, eligibility, action and reason. It runs no tests and publishes
+no pass or snapshot. `--since BASE` compares that plan to a stored snapshot digest or
+a checked Git revision. It reports differences in reached instances and launch inputs.
+Every requested test remains in the plan. A comparison reports changes independently
+of whether the current pass is in the store.
+
+`--test-cache DIR` selects the trusted host pass store. By default it is
+`hirsel/core-packages/test-results` under the user's cache directory.
+`--rerun` executes the selected tests. `--test-timeout` bounds child execution.
 
 ## Registry publication and routing
 

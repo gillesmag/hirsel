@@ -1784,18 +1784,10 @@ nothing:
    root, never the user's default cache), the toolchain's memory limit and no test filter, so it runs
    every test of the package (PROG-4). Its `--json` report goes to a file in the scratch
    and is read whole, never cut at a size. Tests run in the `hirsel test` client, never in the
-   compiler (cli.md "Resident compiler"). When the launcher user's resident compiler serves
-   (lane cas-s4-shared-daemon-2781: one per user per toolchain), the session goes through
-   it.
-3. **Reuse is PROG-4's and no wider.** A test whose program and run configuration are
-   unchanged since a recorded pass reports that pass (`Source::Cached`) without running. Only
-   a pass is reused, only for a test without parameters, and never for one whose reach holds a
-   foreign function. The pass cache is `STATE/test-results`, mode 0700 under `STATE`. The
-   editor cannot write it, because its UID differs, and an editable group's `Dir` can never
-   reach it ("What editing delegates"). Its key covers the test's program, its run
-   configuration and the toolchain's identity (PROG-4). The resident compiler only speeds the
-   gate up: a one-shot `test` gives the same rows, verdicts and cache writes (cli.md), so the
-   verdict never depends on whether a daemon served.
+   compiler ([Resident compiler](cli.md#resident-compiler)).
+3. **Pass storage.** The gate uses `STATE/test-results` under the launcher's account
+   for [PROG-4](programs.md#prog-4-tests) passes. The editor's UID and an editable
+   group's `Dir` cannot write to it ("What editing delegates").
 4. **The verdict.**
    - **Green**: every test passes, whether executed or reused. A package with no tests is
      green.

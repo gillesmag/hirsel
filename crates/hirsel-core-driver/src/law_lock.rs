@@ -4,7 +4,7 @@
 use crate::package_dir::TestRuns;
 use crate::test_run::{LawReport, LawRow};
 use crate::{CheckProduct, NativeOptions};
-use hirsel_core_ids::{DefPath, PackageId};
+use hirsel_core_ids::{ContentHash, DefPath, PackageId};
 use hirsel_core_syntax::Item;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,7 +18,7 @@ pub(crate) use comparison::Baseline;
 const NAME: &str = "hirsel.laws";
 const HEADER: &str = "hirsel.laws 1";
 
-type TestFiles = BTreeSet<(PackageId, String)>;
+pub(crate) type TestFiles = BTreeSet<(PackageId, String)>;
 
 pub(crate) fn test_files(request: &crate::CheckRequest) -> TestFiles {
     request
@@ -38,7 +38,7 @@ pub(crate) fn test_files(request: &crate::CheckRequest) -> TestFiles {
         .collect()
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 struct Columns {
     src: String,
     sig: String,
@@ -382,6 +382,127 @@ impl Lock {
                     rows,
                 });
         }
+    }
+}
+
+fn check_key(
+    request: &crate::CheckRequest,
+    library: Option<ContentHash>,
+    runs: &TestRuns,
+    lock: &Lock,
+) -> io::Result<ContentHash> {
+    let packages = request
+        .inputs
+        .packages
+        .iter()
+        .map(|package| {
+            let sources = package
+                .sources
+                .iter()
+                .map(|source| {
+                    let captured = source
+                        .captured
+                        .as_ref()
+                        .expect("static check captured its inputs");
+                    (
+                        &source.modules,
+                        source.mode() as u8,
+                        &captured.name,
+                        captured.test,
+                        ContentHash::of_bytes(&captured.bytes),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let namespace = package.namespace.as_ref().map(|ns| {
+                let masks: Vec<_> = ns.authority.iter().map(|(_, mask)| *mask).collect();
+                (ns, masks)
+            });
+            (
+                &package.package,
+                &package.dependencies,
+                package.toolchain,
+                namespace,
+                sources,
+            )
+        })
+        .collect::<Vec<_>>();
+    let locked = lock
+        .0
+        .iter()
+        .map(|(name, line)| (name, &line.columns))
+        .collect::<Vec<_>>();
+    crate::native::key(
+        "hirsel.law-static-check.v2",
+        &(
+            crate::reuse::compiler_identity(),
+            library,
+            &request.inputs.core,
+            packages,
+            runs,
+            locked,
+        ),
+    )
+}
+
+fn report_differences(differences: &[String]) -> i32 {
+    for difference in differences {
+        println!("{difference}");
+    }
+    i32::from(!differences.is_empty())
+}
+
+pub(crate) struct StaticCheck {
+    lock: Lock,
+    memo: Option<(crate::TestCache, ContentHash)>,
+}
+
+impl StaticCheck {
+    pub(crate) fn read(
+        request: &crate::CheckRequest,
+        directory: &Path,
+        pass_store: &Path,
+        runs: &TestRuns,
+        library: Option<ContentHash>,
+    ) -> io::Result<Self> {
+        let lock = read(directory)?;
+        let memo = crate::TestCache::open(pass_store).and_then(|cache| {
+            let key = check_key(request, library, runs, &lock).ok()?;
+            Some((cache, key))
+        });
+        Ok(Self { lock, memo })
+    }
+
+    pub(crate) fn answer_cached(&self) -> Option<i32> {
+        let (cache, key) = self.memo.as_ref()?;
+        cache
+            .static_check(*key)
+            .map(|rows| report_differences(&rows))
+    }
+
+    fn answer(self, current: &Inventory) -> i32 {
+        let differences = self.lock.differences(current);
+        if let Some((cache, key)) = self.memo {
+            cache.save_static_check(key, &differences);
+        }
+        report_differences(&differences)
+    }
+}
+
+pub(crate) fn answer_static(
+    product: &CheckProduct,
+    owner: Option<&PackageId>,
+    files: &TestFiles,
+    runs: &TestRuns,
+    directory: &Path,
+    check: Option<StaticCheck>,
+) -> Result<i32, Box<dyn std::error::Error>> {
+    let tests = crate::test_run::select_tests(product, runs, owner, None, &[])?;
+    let current = Inventory::of(product, &tests, files, runs)?;
+    if let Some(check) = check {
+        Ok(check.answer(&current))
+    } else {
+        update(directory, |lock| lock.refresh(current))?;
+        Ok(0)
     }
 }
 

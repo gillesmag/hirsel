@@ -93,6 +93,7 @@ sys.exit(index.read_text() != 'current')
         self.base = self.git('rev-parse', 'HEAD').strip()
         self.git('update-ref', 'refs/remotes/origin/main', self.base)
         self.preflights = dict(check_file_lengths=lambda root: True, check_boundaries=lambda root: True,
+                               check_spec_narration=lambda root, blocking: True,
                                check_target=lambda root: True, check_runners=lambda root: True,
                                check_spec_narration=lambda root, *, blocking: True,
                                apple_check=SimpleNamespace(rust_changed=lambda: True, check=lambda: 0))
@@ -213,6 +214,18 @@ sys.exit(index.read_text() != 'current')
         index = self.write('core/std/API-INDEX.md', 'stale')
         self.assertEqual(self.run_fmt('--check'), 1)
         self.assertEqual(index.read_text(), 'stale')
+
+    def test_law_lock_check_covers_the_full_workspace(self):
+        self.write('core/tools/law_board.py', '''import sys
+from pathlib import Path
+
+assert sys.argv[1:] == ['check', '--compiler', str(Path.cwd() / '.buck2/bin/hirsel')]
+print('fixture.test/codec@1/vectors/round_trip: stale oracle')
+sys.exit(1)
+''')
+        status, output = self.run_fmt_result('--check')
+        self.assertEqual(status, 1)
+        self.assertIn('fixture.test/codec@1/vectors/round_trip: stale oracle', output)
 
     def test_refusal_fixtures_are_preserved_even_when_their_syntax_parses(self):
         for text in ['// expect: refuse LANG-5 at 2:7\nfn f(\n',

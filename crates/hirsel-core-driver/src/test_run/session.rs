@@ -4,8 +4,10 @@
 //! with what ran. Its rows print in unit order as units end; coverage and the
 //! law lock fold at [`TestSession::finish`]. A one-shot request drives its
 //! own session; a resident compiler's client drives the server's.
+use super::identity::InstancePlan;
 use super::launch::{LaunchSpec, Plan, Ran, Steps};
 use super::replay::{self, Recording};
+use super::snapshot::{Snapshot, TestPlan};
 use super::{LawReport, RunCoverage, Runner, SEED_ENV, Source, TestCache, TestLaunch, TestOutcome};
 use crate::meter::Meter;
 use crate::property_corpus::{self, Corpus, SavedEntry};
@@ -28,6 +30,7 @@ pub(super) struct Context<'a> {
     pub expect_verdict: Option<&'a str>,
     pub cache: Option<&'a TestCache>,
     pub rerun: bool,
+    pub plan: Option<&'a TestPlan>,
     pub laws: bool,
     pub plain_runtime: Option<&'a Path>,
     pub corpus: Option<&'a Corpus>,
@@ -44,6 +47,7 @@ impl Default for Context<'_> {
             expect_verdict: None,
             cache: None,
             rerun: false,
+            plan: None,
             laws: false,
             plain_runtime: None,
             corpus: None,
@@ -52,6 +56,28 @@ impl Default for Context<'_> {
 }
 
 impl Context<'_> {
+    fn cached(
+        &self,
+        test: &DefPath,
+        seed: Option<u64>,
+        plan: &InstancePlan,
+        covered: bool,
+    ) -> Option<TestOutcome> {
+        if self.rerun {
+            return None;
+        }
+        let (output, laws, coverage) = self.cache?.get(plan.key(seed)?, self.laws, covered)?;
+        Some(TestOutcome {
+            definition: test.clone(),
+            output,
+            timed_out: false,
+            wall_time: Duration::ZERO,
+            corpus: None,
+            laws,
+            coverage,
+        })
+    }
+
     fn law_runtime(&self) -> Option<Option<&Path>> {
         self.laws.then_some(self.plain_runtime)
     }
@@ -176,15 +202,29 @@ impl Unit {
                         }
                     };
                 }
+                let plan = match cx.plan {
+                    Some(plan) => match &plan.checked {
+                        Ok(plan) => Some(plan),
+                        Err(reason) => return Err(NativeStop::Entry(reason.clone())),
+                    },
+                    None => None,
+                };
+                if let Some(plan) = plan
+                    && let Some(outcome) =
+                        cx.cached(test, self.seed, plan, options.coverage.is_some())
+                {
+                    return Ok(Err((outcome, Source::Cached)));
+                }
                 match product.test_launch(
                     test,
                     &options,
                     cx.runner,
                     cx.cache,
-                    cx.rerun,
+                    cx.rerun || plan.is_some(),
                     self.seed,
                     cx.law_runtime(),
                     cx.timeout,
+                    plan,
                 )? {
                     TestLaunch::Cached(outcome) => Ok(Err((outcome, Source::Cached))),
                     TestLaunch::Run(spec, _) => {
@@ -305,6 +345,7 @@ fn corpus_launch(
         seed,
         cx.law_runtime(),
         cx.timeout,
+        None,
     )?
     else {
         unreachable!("corpus runs have no pass cache")
@@ -319,10 +360,13 @@ pub(crate) struct Prepare {
     pub options: NativeOptions,
     pub runs: crate::package_dir::TestRuns,
     pub tests: Vec<DefPath>,
+    pub owner: Option<PackageId>,
+    pub explain: bool,
     pub law_inventory: Option<crate::law_lock::Inventory>,
     pub law_directory: PathBuf,
     pub law_baseline: Option<crate::law_lock::Baseline>,
     pub corpus: Option<Corpus>,
+    pub corpus_requested: bool,
     pub cache: Option<TestCache>,
     pub sim: bool,
     pub replay: bool,
@@ -360,6 +404,7 @@ pub struct TestSession {
     corpus: Option<Corpus>,
     units: Vec<Unit>,
     plan: Plan,
+    snapshot: Option<Snapshot>,
     /// Ended units not yet reported, until every earlier one is.
     ended: BTreeMap<usize, TestResult>,
     reported: usize,
@@ -379,7 +424,7 @@ pub struct TestSession {
 }
 
 impl TestSession {
-    pub(crate) fn prepare(prepare: Prepare) -> Self {
+    pub(crate) fn prepare(mut prepare: Prepare) -> Self {
         let Prepare {
             product,
             options,
@@ -405,7 +450,7 @@ impl TestSession {
                     options,
                     test,
                     seed.is_some(),
-                    corpus.is_some(),
+                    prepare.corpus_requested,
                     *replay,
                 );
                 exclusive.push(configured.as_ref().is_ok_and(|test_options| {
@@ -413,6 +458,30 @@ impl TestSession {
                 }));
                 units.push(Unit::new(test.clone(), seed, configured));
             }
+        }
+        let snapshot = if prepare.explain || prepare.cache.is_some() {
+            let configured = units.iter().take(tests.len());
+            let tests = configured
+                .map(|unit| {
+                    let Phase::Start(options) = &unit.phase else {
+                        unreachable!()
+                    };
+                    let row = match options {
+                        Ok(options) => TestPlan::of(unit.test.clone(), product, options, &prepare),
+                        Err(stop) => TestPlan::refused(unit.test.clone(), stop.to_string()),
+                    };
+                    (unit.test.clone(), row)
+                })
+                .collect();
+            Some(Snapshot::new(&prepare, tests))
+        } else {
+            None
+        };
+        if !prepare.explain
+            && let Some(cache) = &prepare.cache
+            && let Some(snapshot) = &snapshot
+        {
+            snapshot.save(cache);
         }
         let serial = tests.len() <= 1
             || *replay
@@ -426,6 +495,7 @@ impl TestSession {
             .coverage
             .map(|flags| (super::Session::new(&prepare.options, flags.runs), flags));
         let no_tests = prepare.tests.is_empty();
+        prepare.meter.finish("test planning");
         Self {
             product: prepare.product,
             options: prepare.options,
@@ -441,6 +511,7 @@ impl TestSession {
             corpus: prepare.corpus,
             units,
             plan: Plan { jobs, exclusive },
+            snapshot,
             ended: BTreeMap::new(),
             reported: 0,
             rows: Vec::new(),
@@ -462,6 +533,17 @@ impl TestSession {
         &self.plan
     }
 
+    pub(crate) fn into_snapshot(self) -> Snapshot {
+        self.snapshot.expect("an explained session has a snapshot")
+    }
+
+    pub(crate) fn explain(&self, base: Option<&Snapshot>) -> io::Result<i32> {
+        self.snapshot
+            .as_ref()
+            .expect("an explained session has a snapshot")
+            .write(self.cache.as_ref(), self.rerun, self.json, base)
+    }
+
     /// The launch `unit` needs after `ran` (None to start it); None once it
     /// ended, its row reported as soon as every earlier unit's is.
     pub(crate) fn step(
@@ -476,6 +558,10 @@ impl TestSession {
             expect_verdict: self.expect_verdict.as_deref(),
             cache: self.cache.as_ref(),
             rerun: self.rerun,
+            plan: self
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.tests.get(&self.units.get(unit)?.test)),
             laws: self.laws,
             plain_runtime: self.plain_runtime.as_deref(),
             corpus: self.corpus.as_ref(),

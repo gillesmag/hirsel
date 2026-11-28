@@ -42,22 +42,14 @@ and rows and comparisons are runner output, never failures.
 `hirsel test --locked` keeps its meaning: it requires a current workspace lock
 ([packages](spec/packages.md)). Nothing in this document adds to it.
 
-Version note (2026-11-25, laws-land-lint-2703): land lint is
-`tools/buck2/fmt.py --check`. It builds the compiler from the tree being checked
-and runs `core/tools/law_board.py check --changed-since origin/main`, which runs
-`hirsel laws check PKG --libraries core` on each lock package (a member of
-`core/programs/hirsel.hcfg` or a directory with a tracked `hirsel.laws`, such as
-the `*/vectors` packages) that a change since the merge base can move: a changed
-path inside the package or inside a package it reaches through `path`
-dependencies. A change to `core/std`, `core/core`, the workspace manifest or
-lock, `law_board.py`, or a crate source that computes a lock's hashes
-(`law_lock.rs` and `law_lock/`, `reuse.rs`'s header and signature digests,
-`native_entry.rs`'s policy tuple, `hirsel-core-ids/src/lib.rs`, and
-`hirsel-core-syntax`'s `token.rs`, `lexer.rs` and `lib.rs`) checks every lock
-package. Without `--changed-since`, `law_board.py check` checks them all. The
-nightly runs that full check, so a lock moved by any other compiler change is
-caught within a day, then runs the members and reports law regressions in its
-run log, with per-package results under `laws/`.
+Land lint builds the compiler from the tree being checked and calls
+`core/tools/law_board.py check`. The board runs `hirsel laws check PKG --libraries core`
+on every workspace member and fixture projection, including the composed
+`*/vectors` packages. The compiler reuses static results by content in the shared
+test pass store. The nightly runs the same static check and runs the full ordinary
+member suites against the prior baseline. Per-package results under `laws/` retain
+the `cached` or `executed` source of each verdict. The nightly rotates forced repeats
+and runs fresh-seed exploration separately.
 
 ## Pass and fail are unchanged
 

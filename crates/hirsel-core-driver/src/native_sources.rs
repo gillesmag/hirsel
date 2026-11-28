@@ -151,3 +151,15 @@ pub(crate) struct SourceRow<'p> {
     pub(crate) source: SourceId,
     pub(crate) file_offset: u32,
 }
+
+/// What a source map rests on besides the image (which the record's key
+/// names) and its items: each request file's occurrence, module, name and
+/// text. Equal files give each item the same file and offset.
+pub(crate) fn files_digest(product: &CheckProduct) -> io::Result<ContentHash> {
+    let files: Vec<_> = product
+        .files
+        .iter()
+        .map(|f| (f.file, f.module, product.file_name(f), f.source))
+        .collect();
+    crate::native::key("hirsel.core-reach-files.v2", &files)
+}

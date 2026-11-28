@@ -1,6 +1,6 @@
 //! Package inspection over the check product and the native reach walk.
+use crate::CheckProduct;
 use crate::cli::{CompilerOption as Opt, Request};
-use crate::{CheckProduct, reuse};
 use hirsel_core_ids::{DefPath, PackageId};
 use hirsel_core_resolve::{DefinitionId, DefinitionKind};
 use hirsel_core_syntax::{Item, NodeKind, TokenKind};
@@ -12,7 +12,6 @@ enum Query {
     Interface,
     Foreign(DefPath, crate::foreign_header::Print),
     Dependents(String),
-    AffectedTests(String),
     Unused,
 }
 
@@ -41,7 +40,6 @@ impl Inspection {
                     | ForeignHeader(..)
                     | ForeignAbi(..)
                     | Dependents(..)
-                    | AffectedTests(..)
                     | Unused
                     | Transitive
                     | InspectLibrary
@@ -64,7 +62,6 @@ impl Inspection {
                     queries.push(Query::Foreign(path, print));
                 }
                 Dependents(value) => queries.push(Query::Dependents(value)),
-                AffectedTests(value) => queries.push(Query::AffectedTests(value)),
                 Unused => queries.push(Query::Unused),
                 Transitive => transitive = true,
                 InspectLibrary => library = true,
@@ -90,7 +87,7 @@ impl Inspection {
         let query = match queries.len() {
             0 => Query::Interface,
             1 => queries.pop().unwrap(),
-            _ => return Err("inspect takes at most one of --interface, --foreign-header, --foreign-abi, --dependents, --affected-tests or --unused".into()),
+            _ => return Err("inspect takes at most one of --interface, --foreign-header, --foreign-abi, --dependents or --unused".into()),
         };
         let json = invocation.options.iter().any(|id| *id == Json);
         if json && !matches!(query, Query::Interface) {
@@ -176,7 +173,6 @@ impl Inspection {
                     let definition = graph.resolve(&name)?;
                     graph.dependents(definition, self.transitive)
                 }
-                Query::AffectedTests(name) => graph.affected_tests(&name)?,
                 Query::Unused => graph.unused(entry, self.library),
                 Query::Interface | Query::Foreign(..) => unreachable!(),
             };
@@ -547,66 +543,6 @@ impl<'a> Definitions<'a> {
         }
         let used = walk(roots, |id| self.reads(id));
         self.own_paths(|id| !used.contains(&id))
-    }
-
-    fn affected_tests(&self, name: &str) -> io::Result<Vec<DefPath>> {
-        let definitions: BTreeSet<_> = match name.split_once('@') {
-            Some((package, version)) if !version.contains('/') => {
-                let identity = PackageId {
-                    name: package.to_owned(),
-                    version: version.to_owned(),
-                };
-                let bound = self
-                    .product
-                    .index
-                    .symbols
-                    .find(package)
-                    .zip(self.product.index.symbols.find(version))
-                    .and_then(|(name, version)| self.product.index.package(name, version));
-                if bound.is_none() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!("unknown package: {name}"),
-                    ));
-                }
-                self.names
-                    .iter()
-                    .filter_map(|(path, definition)| {
-                        (path.0.package == identity).then_some(*definition)
-                    })
-                    .collect()
-            }
-            _ => BTreeSet::from([self.resolve(name)?]),
-        };
-        let (implicit, siblings) = reuse::implicit_reads(&self.product.index);
-        let mut affected = Vec::new();
-        for test in self
-            .product
-            .tests()
-            .filter(|test| test.0.package == self.package)
-        {
-            if crate::test_run::parameterless_test(&self.product.test_entries[test]).is_none() {
-                continue;
-            }
-            let reached = self
-                .product
-                .reachable(test, crate::native::DEFAULT_INSTANCE_LIMIT)?;
-            let instances = reached.require().map_err(io::Error::other)?;
-            // The address hashes the reached code. That code can also depend on
-            // declaration reads, including constants that lowering folded away.
-            let roots = instances
-                .iter()
-                .filter_map(|instance| self.names.get(&instance.definition).copied())
-                .chain(implicit.iter().copied());
-            let covered = walk(roots, |id| {
-                self.reads(id)
-                    .chain(siblings.get(&id).into_iter().flatten().copied())
-            });
-            if !covered.is_disjoint(&definitions) {
-                affected.push(test.clone());
-            }
-        }
-        Ok(affected)
     }
 }
 

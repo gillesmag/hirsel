@@ -394,6 +394,10 @@ impl Store {
         }
     }
 
+    pub(crate) fn flat_reader(root: &Path) -> Self {
+        Self::flat(root, None)
+    }
+
     pub(super) fn for_package_check() -> Self {
         Self::flat(Path::new(""), Some(Arc::new(check_records::Records::new())))
     }
@@ -739,6 +743,20 @@ impl Store {
         bytes.drain(..HEADER);
         Ok(Some(bytes))
     }
+    pub(crate) fn get_bounded(
+        &self,
+        key: ContentHash,
+        payload_limit: u64,
+    ) -> io::Result<Option<Vec<u8>>> {
+        let limit = payload_limit.saturating_add((HEADER + TRAILER) as u64);
+        Ok(self
+            .checked_at(&self.path(key), true, key, Some(limit))?
+            .map(|(mut bytes, end)| {
+                bytes.truncate(end);
+                bytes.drain(..HEADER);
+                bytes
+            }))
+    }
     /// A record's payload in one shared copy, never moved within its read
     /// buffer first.
     pub(crate) fn get_shared(&self, key: ContentHash) -> io::Result<Option<Arc<[u8]>>> {
@@ -750,7 +768,7 @@ impl Store {
     /// payload ends.
     fn checked(&self, key: ContentHash) -> io::Result<Option<(Vec<u8>, usize)>> {
         for (path, own) in self.layers(self.path(key)) {
-            if let Some(checked) = self.checked_at(&path, own, key)? {
+            if let Some(checked) = self.checked_at(&path, own, key, None)? {
                 return Ok(Some(checked));
             }
         }
@@ -761,9 +779,10 @@ impl Store {
         path: &Path,
         own: bool,
         key: ContentHash,
+        limit: Option<u64>,
     ) -> io::Result<Option<(Vec<u8>, usize)>> {
         let image = crate::meter::ImageRead::start(self.image);
-        let Some(bytes) = self.read_whole(path, own, image.as_ref(), None)? else {
+        let Some(bytes) = self.read_whole(path, own, image.as_ref(), limit)? else {
             return Ok(None);
         };
         let size = bytes.len();

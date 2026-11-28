@@ -1,0 +1,260 @@
+#[test]
+fn simulation_runs_fresh_seeds_and_reproduces_one_failure() {
+    let law = PackageLaw::new();
+    law.manifest("app", "local/app", "1.0.0",
+        "sources: [(\"main.hirsel\", \"main\")], dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [Env([\"HIRSEL_TEST_SIM_SEED\"])], runs: [])),",
+    );
+    law.write(
+        "app/main.hirsel",
+        r#"
+@test
+fn seeded(e: Env) -> Result[(), ()] {
+    match std.sim.world.test_seed(e) {
+        Some(0) => Ok(()),
+        Some(1) => Error(()),
+        None => fail("absent simulation seed"),
+        Some(2) => Ok(()),
+        _ => fail("unexpected simulation seed")
+    }
+}
+"#,
+    );
+    let shared = law.path("shared-passes");
+    let result = |checkout: &PackageLaw, args: &[&str], expected| {
+        let mut arguments = args.to_vec();
+        arguments.extend(["--test-cache", shared.to_str().unwrap()]);
+        let (status, stdout, stderr) = checkout.run_with_closed_loader(&arguments);
+        assert_eq!(status, Some(expected), "{stdout}\n{stderr}");
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()
+    };
+    let sweep = result(&law, &["test", "app", "--sim", "--seeds", "3", "--json"], 1);
+    let runs = sweep["tests"].as_array().unwrap();
+    assert_eq!(runs.len(), 3);
+    for (row, (seed, passed)) in runs.iter().zip([(0u64, true), (1, false), (2, true)]) {
+        assert_eq!(row["seed"], seed);
+        assert_eq!(row["source"], "executed");
+        assert_eq!(row["passed"], passed);
+        assert_eq!(row["status"], if passed { 0 } else { 1 });
+    }
+    let other = PackageLaw::new();
+    for file in ["app/hirsel.hcfg", "app/main.hirsel"] {
+        other.write(file, std::fs::read(law.path(file)).unwrap());
+    }
+    let warm = result(
+        &other,
+        &[
+            "test",
+            "app",
+            "--sim",
+            "--seeds",
+            "2",
+            "--seed-base",
+            "1",
+            "--json",
+        ],
+        1,
+    );
+    let rows = warm["tests"].as_array().unwrap();
+    assert_eq!(rows[0]["seed"], 1);
+    assert_eq!(rows[0]["source"], "executed");
+    assert_eq!(rows[0]["passed"], false);
+    assert_eq!(rows[1]["seed"], 2);
+    assert_eq!(rows[1]["source"], "cached", "{warm}");
+    assert_eq!(rows[1]["passed"], true);
+    let unseeded = result(&other, &["test", "app", "--json"], 1);
+    let row = &unseeded["tests"][0];
+    assert!(row["seed"].is_null());
+    assert_eq!(row["source"], "executed");
+    assert_eq!(row["status"], 101);
+    assert!(
+        row["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("absent simulation seed"),
+        "{row}"
+    );
+    let deadline = result(
+        &other,
+        &[
+            "test",
+            "app",
+            "--seed",
+            "2",
+            "--test-timeout",
+            "300",
+            "--json",
+        ],
+        0,
+    );
+    let row = &deadline["tests"][0];
+    assert_eq!(row["source"], "executed");
+    assert_eq!(row["passed"], true);
+    let (status, stdout, stderr) = law.run(&["test", "app", "--seed", "1"]);
+    assert_eq!(status, Some(1), "{stdout}\n{stderr}");
+    assert!(
+        stdout.contains(
+            "fail executed local/app@1/main/seeded (seed 1): returned an error, exit status 1"
+        ),
+        "{stdout}"
+    );
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+}
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn prog4_independent_runs_limits_and_outcomes_cranelift() {
+    if reexec_with_closed_loader(
+        "native::tests::prog4_independent_runs_limits_and_outcomes_cranelift",
+    ) {
+        return;
+    }
+    prog4_runs(Backend::Cranelift);
+    prog4_pass_cache(Backend::Cranelift);
+    coverage_off_and_known_arms(Backend::Cranelift, false);
+}
+#[test]
+#[ignore = "explicit native integration target"]
+fn prog4_independent_runs_limits_and_outcomes_llvm() {
+    if reexec_with_closed_loader("native::tests::prog4_independent_runs_limits_and_outcomes_llvm") {
+        return;
+    }
+    prog4_runs(Backend::Llvm);
+    prog4_pass_cache(Backend::Llvm);
+    // Engines agree: every site of the program, for one input, is reached or
+    // not alike under Cranelift and both LLVM builds.
+    let cranelift = coverage_off_and_known_arms(Backend::Cranelift, false);
+    assert_eq!(coverage_off_and_known_arms(Backend::Llvm, false), cranelift);
+    assert_eq!(coverage_off_and_known_arms(Backend::Llvm, true), cranelift);
+    reordered_blocks_refused();
+    release_engines_agree();
+}
+
+fn reexec_with_closed_loader(test: &str) -> bool {
+    if std::env::var_os("LD_LIBRARY_PATH").is_none() {
+        return false;
+    }
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", test])
+        .env_remove("LD_LIBRARY_PATH")
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    true
+}
+
+fn test_pass_cache_cli() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("test-app");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(
+        app.join("main.hirsel"),
+        r#"
+@test
+fn good() -> Result[(), ()] waits { Ok(()) }
+@test
+fn rejected() -> Result[(), ()] { Error(()) }
+"#,
+    )
+    .unwrap();
+    let runtime = root.join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap());
+    let llvm = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap());
+    let base = [
+        "test".into(),
+        app.display().to_string(),
+        "--set".into(),
+        "tests.root_limit=1048576".into(),
+        "--runtime".into(),
+        runtime.display().to_string(),
+        "--cc".into(),
+        llvm.join("bin/clang").display().to_string(),
+        "--libraries".into(),
+        root.join("core").display().to_string(),
+        "--source-core".into(),
+        "--store".into(),
+        dir.path().join("store").display().to_string(),
+    ];
+    let run = |args: &[&str], code| {
+        let mut invocation = base.to_vec();
+        invocation.extend(args.iter().map(|s| (*s).to_owned()));
+        let output = process::tape_request_command(&invocation, dir.path())
+            .env("XDG_CACHE_HOME", dir.path().join("cache"))
+            .env_remove("LD_LIBRARY_PATH")
+            .env("HIRSEL_HOST_PID", "invalid")
+            .env("HIRSEL_CONTROL_FD", "4")
+            .env("HIRSEL_SCRATCH", dir.path().join("absent-scratch"))
+            .output()
+            .unwrap();
+        let out = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{out}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let out = out.split_once(process::CHILD_MARK).unwrap().1;
+        if args.contains(&"--json") {
+            return out.to_owned();
+        }
+        out.lines()
+            .map(|line| {
+                if line.starts_with("pass executed ") || line.starts_with("fail executed ") {
+                    let (row, time) = line.rsplit_once(" (").unwrap();
+                    assert!(time.strip_suffix(" ms)").unwrap().parse::<f64>().unwrap() >= 0.0);
+                    row
+                } else {
+                    line
+                }
+            })
+            .flat_map(|line| [line, "\n"])
+            .collect::<String>()
+    };
+
+    let executed = "pass executed local/app@1/main/good\nfail executed local/app@1/main/rejected: returned an error, exit status 1: error: ()\n";
+    let cached = "pass cached local/app@1/main/good\nfail executed local/app@1/main/rejected: returned an error, exit status 1: error: ()\n";
+    assert_eq!(run(&["-j", "1"], 1), executed);
+    assert_eq!(run(&["-j", "2"], 1), cached);
+    assert_eq!(run(&["--rerun"], 1), executed);
+    let mut rows: serde_json::Value = serde_json::from_str(&run(&["--json"], 1)).unwrap();
+    let executed_time = rows["tests"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("wall_ms")
+        .unwrap();
+    assert!(executed_time.as_f64().unwrap() >= 0.0);
+    assert_eq!(
+        rows,
+        serde_json::json!({
+            "passed": false,
+            "tests": [
+                {"definition":"local/app@1/main/good","passed":true,"source":"cached","status":0,"stdout":"","stderr":"","timed_out":false,"wall_ms":null},
+                {"definition":"local/app@1/main/rejected","passed":false,"source":"executed","status":1,"stdout":"","stderr":"error: ()\n","timed_out":false}
+            ]
+        })
+    );
+
+    let good = ["--filter", "/good"];
+    assert_eq!(run(&good, 0), "pass cached local/app@1/main/good\n");
+    assert_eq!(run(&["--filter", "/absent"], 2), "");
+    let with_grant = ["--filter", "/good", "--grant", "Stdout"];
+    assert_eq!(run(&with_grant, 0), "pass cached local/app@1/main/good\n");
+    let missing = dir.path().join("absent-dir");
+    let with_dir = ["--filter", "/good", "--dir", missing.to_str().unwrap()];
+    assert_eq!(run(&with_dir, 0), "pass cached local/app@1/main/good\n");
+    let mut rerun_with_dir = with_dir.to_vec();
+    rerun_with_dir.push("--rerun");
+    assert_eq!(
+        run(&rerun_with_dir, 0),
+        "pass executed local/app@1/main/good\n"
+    );
+    assert_eq!(run(&with_dir, 0), "pass cached local/app@1/main/good\n");
+    assert!(!missing.exists());
+}

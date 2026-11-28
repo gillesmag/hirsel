@@ -8,7 +8,10 @@ struct PackageLaw {
 impl PackageLaw {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core").canonicalize().unwrap();
+        let libraries = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../core")
+            .canonicalize()
+            .unwrap();
         std::fs::create_dir(dir.path().join("packages")).unwrap();
         std::fs::create_dir(dir.path().join("fixtures")).unwrap();
         Self { dir, libraries }
@@ -25,21 +28,43 @@ impl PackageLaw {
     }
 
     fn manifest(&self, dir: &str, name: &str, version: &str, fields: &str) {
-        self.write(&format!("{dir}/hirsel.hcfg"), format!(
-            "pkg_v1.Package(name: {name:?}, version: {version:?}, charge: ChargeV1, {fields})\n"));
+        self.write(
+            &format!("{dir}/hirsel.hcfg"),
+            format!(
+                "pkg_v1.Package(name: {name:?}, version: {version:?}, charge: ChargeV1, {fields})\n"
+            ),
+        );
     }
 
     fn library(&self, dir: &str, name: &str, version: &str, source: &str, fields: &str) {
         let module = name.rsplit('/').next().unwrap();
-        let fields = if fields.is_empty() { "dependencies: []," } else { fields };
-        self.manifest(dir, name, version, &format!("sources: [(\"{module}.hirsel\", {module:?})], {fields}"));
+        let fields = if fields.is_empty() {
+            "dependencies: [],"
+        } else {
+            fields
+        };
+        self.manifest(
+            dir,
+            name,
+            version,
+            &format!("sources: [(\"{module}.hirsel\", {module:?})], {fields}"),
+        );
         self.write(&format!("{dir}/{module}.hirsel"), source);
     }
 
     fn app(&self, dir: &str, fields: &str) {
         self.write(&format!("{dir}/main.hirsel"), PACKAGE_MAIN);
-        let fields = if fields.is_empty() { "dependencies: []," } else { fields };
-        self.manifest(dir, "local/app", "1.0.0", &format!("sources: [(\"main.hirsel\", \"main\")], {fields}"));
+        let fields = if fields.is_empty() {
+            "dependencies: [],"
+        } else {
+            fields
+        };
+        self.manifest(
+            dir,
+            "local/app",
+            "1.0.0",
+            &format!("sources: [(\"main.hirsel\", \"main\")], {fields}"),
+        );
     }
 
     fn with_store(&self, arguments: &[&str], store: &str) -> (Option<i32>, String, String) {
@@ -48,20 +73,48 @@ impl PackageLaw {
 
     /// The request child for `arguments` over package store `store`, not yet run.
     fn command(&self, arguments: &[&str], store: &str) -> std::process::Command {
-        let mut args = arguments.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-        args.extend(["--package-store".into(), self.path(store).to_str().unwrap().into()]);
-        if matches!(arguments[0], "check" | "test" | "run" | "build" | "inspect" | "laws") {
+        let mut args = arguments
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect::<Vec<_>>();
+        args.extend([
+            "--package-store".into(),
+            self.path(store).to_str().unwrap().into(),
+        ]);
+        if matches!(
+            arguments[0],
+            "check" | "test" | "run" | "build" | "inspect" | "laws"
+        ) {
             if !arguments.contains(&"--recipe") && !arguments.contains(&"--libraries") {
-                args.extend(["--libraries".into(), self.libraries.to_str().unwrap().into()]);
+                args.extend([
+                    "--libraries".into(),
+                    self.libraries.to_str().unwrap().into(),
+                ]);
             }
-            args.extend(["--store".into(), self.path("compiler-store").to_str().unwrap().into()]);
+            args.extend([
+                "--store".into(),
+                self.path("compiler-store").to_str().unwrap().into(),
+            ]);
         }
         if matches!(arguments[0], "build") {
-            args.extend(["--code-store".into(), self.path("code-store").to_str().unwrap().into()]);
+            args.extend([
+                "--code-store".into(),
+                self.path("code-store").to_str().unwrap().into(),
+            ]);
         }
         if matches!(arguments[0], "run" | "test" | "build") {
-            let runtime = if arguments.iter().any(|arg| matches!(*arg, "--laws" | "--write-laws" | "--laws-baseline")) { env_record_runtime() } else { native_options(Backend::Cranelift, self.dir.path()).runtime };
-            args.extend(["--runtime".into(), runtime.canonicalize().unwrap().to_str().unwrap().into()]);
+            let runtime = if arguments
+                .iter()
+                .any(|arg| matches!(*arg, "--laws" | "--write-laws" | "--laws-baseline"))
+            {
+                env_record_runtime()
+            } else {
+                native_options(Backend::Cranelift, self.dir.path()).runtime
+            };
+            args.extend([
+                "--runtime".into(),
+                runtime.canonicalize().unwrap().to_str().unwrap().into(),
+            ]);
         }
         let mut command = process::tape_request_command(&args, self.dir.path());
         command.env("XDG_CACHE_HOME", self.path("cache"));
@@ -75,22 +128,40 @@ impl PackageLaw {
             let (_, text) = text.split_once(process::CHILD_MARK).unwrap();
             text.to_owned()
         };
-        (output.status.code(), after(&output.stdout), after(&output.stderr))
+        (
+            output.status.code(),
+            after(&output.stdout),
+            after(&output.stderr),
+        )
     }
 
     fn run(&self, args: &[&str]) -> (Option<i32>, String, String) {
         self.with_store(args, "packages")
     }
 
+    fn run_with_closed_loader(&self, args: &[&str]) -> (Option<i32>, String, String) {
+        let mut command = self.command(args, "packages");
+        // Buck's loader path serves the test harness. A reproducible launch
+        // fixture uses the native loader's ordinary search instead.
+        command.env_remove("LD_LIBRARY_PATH");
+        Self::output(command)
+    }
+
     /// A request with no package or build options, such as `hirsel coverage`.
     fn tool(&self, args: &[&str]) -> (Option<i32>, String, String) {
         let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
-        let output = process::tape_request_command(&args, self.dir.path()).output().unwrap();
+        let output = process::tape_request_command(&args, self.dir.path())
+            .output()
+            .unwrap();
         let after = |bytes: &[u8]| {
             let text = String::from_utf8_lossy(bytes);
             text.split_once(process::CHILD_MARK).unwrap().1.to_owned()
         };
-        (output.status.code(), after(&output.stdout), after(&output.stderr))
+        (
+            output.status.code(),
+            after(&output.stdout),
+            after(&output.stderr),
+        )
     }
 
     fn pass(output: (Option<i32>, String, String)) -> String {
@@ -113,8 +184,14 @@ impl PackageLaw {
         self.library("jx", "fixture.test/json", "1.0.0", PACKAGE_X_SOURCE, "");
         self.library("jy", "fixture.test/json", "1.0.1", PACKAGE_Y_SOURCE, "");
         std::fs::create_dir_all(self.path("vendor")).unwrap();
-        assert_eq!(self.fixture("jx", "vendor/jx.hpkg"), format!("fixture.test/json@1 1.0.0 {PACKAGE_X}\n"));
-        assert_eq!(self.fixture("jy", "vendor/jy.hpkg"), format!("fixture.test/json@1 1.0.1 {PACKAGE_Y}\n"));
+        assert_eq!(
+            self.fixture("jx", "vendor/jx.hpkg"),
+            format!("fixture.test/json@1 1.0.0 {PACKAGE_X}\n")
+        );
+        assert_eq!(
+            self.fixture("jy", "vendor/jy.hpkg"),
+            format!("fixture.test/json@1 1.0.1 {PACKAGE_Y}\n")
+        );
     }
 
     fn encoded(&self, root: &str) -> Vec<u8> {
@@ -122,10 +199,14 @@ impl PackageLaw {
     }
 
     fn empty_store(&self) {
-        assert!(std::fs::read_dir(self.path("packages")).unwrap().next().is_none());
+        assert!(
+            std::fs::read_dir(self.path("packages"))
+                .unwrap()
+                .next()
+                .is_none()
+        );
     }
 }
-
 
 #[test]
 fn package_known_roots() {
@@ -133,12 +214,15 @@ fn package_known_roots() {
     let (status, stdout, stderr) = law.run(&["pack", "jx", "--out", "jx.hpkg"]);
     assert_eq!(status, Some(2), "{stdout}\n{stderr}");
     assert!(stdout.is_empty(), "{stdout}");
-    assert_eq!(stderr, concat!(
-        "hirsel: InvalidInput: unknown option `--out` for pack; use help pack\n",
-        "field arguments\n",
-        "pack (exit 2)  {\"effect\":\"none\",\"kind\":\"Invalid\"}\n",
-        "retry none\n",
-    ));
+    assert_eq!(
+        stderr,
+        concat!(
+            "hirsel: InvalidInput: unknown option `--out` for pack; use help pack\n",
+            "field arguments\n",
+            "pack (exit 2)  {\"effect\":\"none\",\"kind\":\"Invalid\"}\n",
+            "retry none\n",
+        )
+    );
     law.library("jx", "fixture.test/json", "1.0.0", PACKAGE_X_SOURCE, "");
     law.library("jy", "fixture.test/json", "1.0.1", PACKAGE_Y_SOURCE, "");
     for (dir, root) in [("jx", PACKAGE_X), ("jy", PACKAGE_Y)] {
@@ -152,16 +236,29 @@ fn package_known_roots() {
     }
     // A local name is never published (packages.md section 1): pack writes no archive.
     law.library("lx", "local/json", "1.0.0", PACKAGE_X_SOURCE, "");
-    PackageLaw::refuse(law.run(&["pack", "lx", "-o", "lx.hpkg"]),
-        "lx/hirsel.hcfg: local/json is a local name and is never packed; give it a scoped name to publish it");
+    PackageLaw::refuse(
+        law.run(&["pack", "lx", "-o", "lx.hpkg"]),
+        "lx/hirsel.hcfg: local/json is a local name and is never packed; give it a scoped name to publish it",
+    );
     assert!(!law.path("lx.hpkg").exists());
     // Nor is one that a packed member reaches through a path binding.
-    law.write("ws/hirsel.hcfg", "pkg_v1.Workspace(members: [\"api\", \"util\"])\n");
-    law.library("ws/util", "local/util", "1.0.0", "pub fn one() -> u64 { 1u64 }\n", "");
+    law.write(
+        "ws/hirsel.hcfg",
+        "pkg_v1.Workspace(members: [\"api\", \"util\"])\n",
+    );
+    law.library(
+        "ws/util",
+        "local/util",
+        "1.0.0",
+        "pub fn one() -> u64 { 1u64 }\n",
+        "",
+    );
     law.library("ws/api", "fixture.test/api", "1.0.0", "pub fn two() -> u64 { 2u64 }\n",
         "dependencies: [(\"util\", Path(package: \"local/util\", major: 1, path: \"../util\", authority: []))],");
-    PackageLaw::refuse(law.run(&["pack", "ws/api", "-o", "api.hpkg"]),
-        "ws/util/hirsel.hcfg: local/util is a local name and is never packed; give it a scoped name to publish it");
+    PackageLaw::refuse(
+        law.run(&["pack", "ws/api", "-o", "api.hpkg"]),
+        "ws/util/hirsel.hcfg: local/util is a local name and is never packed; give it a scoped name to publish it",
+    );
     assert!(!law.path("api.hpkg").exists());
 }
 
@@ -320,11 +417,22 @@ fn package_l40_pack_checks_before_publishing() {
 #[test]
 fn package_l4_symlink_escape() {
     let law = PackageLaw::new();
-    law.manifest("p", "fixture.test/p", "1.0.0", "sources: [(\"a.hirsel\", \"a\")], dependencies: [],");
+    law.manifest(
+        "p",
+        "fixture.test/p",
+        "1.0.0",
+        "sources: [(\"a.hirsel\", \"a\")], dependencies: [],",
+    );
     law.write("outside.hirsel", PACKAGE_MAIN);
     std::os::unix::fs::symlink("../outside.hirsel", law.path("p/a.hirsel")).unwrap();
-    for args in [&["check", "p"][..], &["pack", "p", "--output", "p.hpkg"][..]] {
-        PackageLaw::refuse(law.run(args), "p/hirsel.hcfg: sources: \"a.hirsel\" resolves outside the package");
+    for args in [
+        &["check", "p"][..],
+        &["pack", "p", "--output", "p.hpkg"][..],
+    ] {
+        PackageLaw::refuse(
+            law.run(args),
+            "p/hirsel.hcfg: sources: \"a.hirsel\" resolves outside the package",
+        );
         assert!(!law.path("p/hirsel.lock").exists());
         assert!(!law.path("p.hpkg").exists());
     }
@@ -333,9 +441,17 @@ fn package_l4_symlink_escape() {
     std::os::unix::fs::symlink("real/a.hirsel", law.path("p/a.hirsel")).unwrap();
     PackageLaw::pass(law.run(&["check", "p"]));
     let linked = PackageLaw::pass(law.run(&["pack", "p", "--output", "p.hpkg"]));
-    law.manifest("copy", "fixture.test/p", "1.0.0", "sources: [(\"a.hirsel\", \"a\")], dependencies: [],");
+    law.manifest(
+        "copy",
+        "fixture.test/p",
+        "1.0.0",
+        "sources: [(\"a.hirsel\", \"a\")], dependencies: [],",
+    );
     law.write("copy/a.hirsel", PACKAGE_MAIN);
-    assert_eq!(linked, PackageLaw::pass(law.run(&["pack", "copy", "--output", "copy.hpkg"])));
+    assert_eq!(
+        linked,
+        PackageLaw::pass(law.run(&["pack", "copy", "--output", "copy.hpkg"]))
+    );
 }
 
 #[test]
@@ -345,12 +461,18 @@ fn package_l5_test_files_do_not_enter_content() {
         "dependencies: [], tests: Some(Tests(sources: [(\"json_laws.hirsel\", \"json\")], root_limit: Some(67108864), grants: [], runs: [])),");
     law.write("jx/json_laws.hirsel",
         "@test\nfn version_law() -> Result[(), ()] { if version() == 1u64 { Ok(()) } else { Error(()) } }\n");
-    assert_eq!(PackageLaw::pass(law.run(&["pack", "jx", "--output", "jx.hpkg"])), format!("fixture.test/json@1 1.0.0 {PACKAGE_X}\n"));
+    assert_eq!(
+        PackageLaw::pass(law.run(&["pack", "jx", "--output", "jx.hpkg"])),
+        format!("fixture.test/json@1 1.0.0 {PACKAGE_X}\n")
+    );
     let stdout = PackageLaw::pass(law.run(&["test", "jx", "--json"]));
     let results: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     let tests = results["tests"].as_array().unwrap();
     assert_eq!(tests.len(), 1);
-    assert_eq!(tests[0]["definition"], "fixture.test/json@1/json/version_law");
+    assert_eq!(
+        tests[0]["definition"],
+        "fixture.test/json@1/json/version_law"
+    );
     assert_eq!(tests[0]["source"], "executed");
     assert_eq!(tests[0]["passed"], true);
 }
@@ -358,21 +480,34 @@ fn package_l5_test_files_do_not_enter_content() {
 #[test]
 fn package_l12_walks_never_leave_their_root() {
     let law = PackageLaw::new();
-    law.write("W/hirsel.hcfg", "pkg_v1.Workspace(members: [\"app\", \"lib\"])\n");
+    law.write(
+        "W/hirsel.hcfg",
+        "pkg_v1.Workspace(members: [\"app\", \"lib\"])\n",
+    );
     law.app("W/app", "");
     law.library("elsewhere/lib", "local/lib", "1.0.0", PACKAGE_MAIN, "");
     std::os::unix::fs::symlink("../elsewhere/lib", law.path("W/lib")).unwrap();
-    PackageLaw::refuse(law.run(&["lock", "W"]), "W/hirsel.hcfg: workspace.members: \"lib\" resolves outside the workspace");
+    PackageLaw::refuse(
+        law.run(&["lock", "W"]),
+        "W/hirsel.hcfg: workspace.members: \"lib\" resolves outside the workspace",
+    );
     assert!(!law.path("W/hirsel.lock").exists());
 
-    law.manifest("p", "fixture.test/p", "1.0.0", "sources: [(\"a.hirsel\", \"a\")], dependencies: [],");
+    law.manifest(
+        "p",
+        "fixture.test/p",
+        "1.0.0",
+        "sources: [(\"a.hirsel\", \"a\")], dependencies: [],",
+    );
     law.write("p/real.hirsel", PACKAGE_MAIN);
     std::os::unix::fs::symlink("..", law.path("p/up")).unwrap();
     std::os::unix::fs::symlink("up/p/real.hirsel", law.path("p/a.hirsel")).unwrap();
-    PackageLaw::refuse(law.run(&["check", "p"]), "p/hirsel.hcfg: sources: \"a.hirsel\" resolves outside the package");
+    PackageLaw::refuse(
+        law.run(&["check", "p"]),
+        "p/hirsel.hcfg: sources: \"a.hirsel\" resolves outside the package",
+    );
     assert!(!law.path("p/hirsel.lock").exists());
 }
-
 
 fn package_entry(store: &str, root: &str) -> String {
     let hex = root.strip_prefix("sha256:").unwrap();
@@ -395,11 +530,17 @@ fn package_frame(entry: &[u8]) -> Vec<u8> {
 }
 
 fn package_bundle(entries: &[&[u8]]) -> Vec<u8> {
-    let frames: Vec<_> = entries.iter().map(|entry| {
-        let root = hirsel_core_ids::ContentHash::of_parts("hirsel.library-root.v1", [*entry]);
-        (root.0, package_frame(entry))
-    }).collect();
-    let rows: Vec<_> = frames.iter().map(|(root, frame)| (*root, frame.as_slice())).collect();
+    let frames: Vec<_> = entries
+        .iter()
+        .map(|entry| {
+            let root = hirsel_core_ids::ContentHash::of_parts("hirsel.library-root.v1", [*entry]);
+            (root.0, package_frame(entry))
+        })
+        .collect();
+    let rows: Vec<_> = frames
+        .iter()
+        .map(|(root, frame)| (*root, frame.as_slice()))
+        .collect();
     package_frames(rows[0].0, &rows)
 }
 
@@ -444,24 +585,48 @@ fn package_bad_compressed_entry() {
     bad_checksum.extend_from_slice(&[0; 4]);
     let dictionary = [&frame[..4], &[0x21, 1], &frame[5..]].concat();
     for (compressed, rule) in [
-        ([frame.as_slice(), frame.as_slice()].concat(), "not one Zstandard frame"),
-        (vec![0x50, 0x2a, 0x4d, 0x18, 0, 0, 0, 0], "not one Zstandard frame"),
-        (vec![0x28, 0xb5, 0x2f, 0xfd, 0, 0, 1, 0, 0], "no content size"),
-        (vec![0x28, 0xb5, 0x2f, 0xfd, 0xa0, 1, 0, 0, 4], "content size 67108865 over 64 MiB"),
-        (vec![0x28, 0xb5, 0x2f, 0xfd, 0xa0, 1, 0, 128, 0], "window 8388609 over 8 MiB"),
+        (
+            [frame.as_slice(), frame.as_slice()].concat(),
+            "not one Zstandard frame",
+        ),
+        (
+            vec![0x50, 0x2a, 0x4d, 0x18, 0, 0, 0, 0],
+            "not one Zstandard frame",
+        ),
+        (
+            vec![0x28, 0xb5, 0x2f, 0xfd, 0, 0, 1, 0, 0],
+            "no content size",
+        ),
+        (
+            vec![0x28, 0xb5, 0x2f, 0xfd, 0xa0, 1, 0, 0, 4],
+            "content size 67108865 over 64 MiB",
+        ),
+        (
+            vec![0x28, 0xb5, 0x2f, 0xfd, 0xa0, 1, 0, 128, 0],
+            "window 8388609 over 8 MiB",
+        ),
         (dictionary, "needs a dictionary"),
         (bad_checksum, "checksum mismatch"),
         (wrong_size, "inflates to 88 bytes, not 89"),
         (too_much, "inflates to 88 bytes, not 87"),
     ] {
-        law.write("app/json.hpkg", package_frames(root, &[(root, &compressed)]));
-        PackageLaw::refuse(law.run(&["fetch", "app"]), &format!(
-            "fixture.test/json@1: archive:json.hpkg is not a package archive: bad compressed entry 0: {rule}"
-        ));
+        law.write(
+            "app/json.hpkg",
+            package_frames(root, &[(root, &compressed)]),
+        );
+        PackageLaw::refuse(
+            law.run(&["fetch", "app"]),
+            &format!(
+                "fixture.test/json@1: archive:json.hpkg is not a package archive: bad compressed entry 0: {rule}"
+            ),
+        );
         law.empty_store();
         assert!(!law.path("app/hirsel.lock").exists());
     }
-    law.write("app/json.hpkg", package_frames(root, &[(root, &frame), ([0xff; 32], b"wrong magic")]));
+    law.write(
+        "app/json.hpkg",
+        package_frames(root, &[(root, &frame), ([0xff; 32], b"wrong magic")]),
+    );
     PackageLaw::refuse(
         law.run(&["fetch", "app"]),
         "fixture.test/json@1: archive:json.hpkg is not a package archive: bad compressed entry 1: not one Zstandard frame",
@@ -490,10 +655,24 @@ fn package_l42_frozen_makes_no_connection() {
         let trace_dir = tempfile::tempdir().unwrap();
         let trace = trace_dir.path().join("network");
         let result = std::process::Command::new("unshare")
-            .args(["--user", "--net", "--", "strace", "-f", "-qq", "-e", "trace=network", "-o"])
+            .args([
+                "--user",
+                "--net",
+                "--",
+                "strace",
+                "-f",
+                "-qq",
+                "-e",
+                "trace=network",
+                "-o",
+            ])
             .arg(&trace)
             .arg(std::env::current_exe().unwrap())
-            .args(["--exact", "native::tests::package_l42_frozen_makes_no_connection", "--nocapture"])
+            .args([
+                "--exact",
+                "native::tests::package_l42_frozen_makes_no_connection",
+                "--nocapture",
+            ])
             .env(IN_NAMESPACE, "1")
             .env("TMPDIR", trace_dir.path())
             .output()
@@ -503,20 +682,31 @@ fn package_l42_frozen_makes_no_connection() {
         let phase = |name: &str| {
             let marker = format!("sun_path=\"l42/{name}\"");
             let start = trace.find(&marker).unwrap();
-            trace[start..].split("\n").skip(1)
+            trace[start..]
+                .split("\n")
+                .skip(1)
                 .take_while(|line| !line.contains("sun_path=\"l42/"))
                 .collect::<Vec<_>>()
         };
         for name in ["frozen", "resident-frozen"] {
-            let network: Vec<_> = phase(name).into_iter()
-                .filter(|line| line.contains("AF_INET") || line.contains("nscd/socket")
-                    || line.contains("io.systemd.Resolve"))
+            let network: Vec<_> = phase(name)
+                .into_iter()
+                .filter(|line| {
+                    line.contains("AF_INET")
+                        || line.contains("nscd/socket")
+                        || line.contains("io.systemd.Resolve")
+                })
                 .collect();
             assert!(network.is_empty(), "{name}: {network:?}");
         }
         for name in ["ordinary", "resident-ordinary"] {
-            assert!(phase(name).iter().any(|line| line.contains("connect(") && line.contains("AF_INET")),
-                "{name}: {}", phase(name).join("\n"));
+            assert!(
+                phase(name)
+                    .iter()
+                    .any(|line| line.contains("connect(") && line.contains("AF_INET")),
+                "{name}: {}",
+                phase(name).join("\n")
+            );
         }
         return;
     }
@@ -555,15 +745,24 @@ fn package_l42_frozen_makes_no_connection() {
         }
         let mut command = law.command(&args, "packages");
         shared(&mut command);
-        command.env("XDG_CACHE_HOME", law.path(&format!("cache-{name}")))
+        command
+            .env("XDG_CACHE_HOME", law.path(&format!("cache-{name}")))
             .env("XDG_CONFIG_HOME", law.path(config))
             .env("HIRSEL_TRACE_REQUEST_PHASES", "1")
             // A numeric proxy makes the attempt observable without working DNS.
-            .env_remove("https_proxy").env_remove("all_proxy").env_remove("ALL_PROXY")
-            .env_remove("NO_PROXY").env_remove("no_proxy")
+            .env_remove("https_proxy")
+            .env_remove("all_proxy")
+            .env_remove("ALL_PROXY")
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
             .env("HTTPS_PROXY", "http://192.0.2.1:9");
         let answer = PackageLaw::output(command);
-        assert_eq!(answer.2.contains("hirsel-request-phases"), resident, "{}", answer.2);
+        assert_eq!(
+            answer.2.contains("hirsel-request-phases"),
+            resident,
+            "{}",
+            answer.2
+        );
         PackageLaw::pass(answer);
     };
     build("frozen", true, "config", false);
@@ -582,12 +781,18 @@ fn package_l42_frozen_makes_no_connection() {
 #[test]
 fn package_generic_codec_uses_callers_type() {
     let law = PackageLaw::new();
-    law.library("lib", "fixture.test/encoder", "1.0.0", r#"
+    law.library(
+        "lib",
+        "fixture.test/encoder",
+        "1.0.0",
+        r#"
 pub fn make[T: codec](x: T, mut out: Bytes) {
     let c: std.codec.Codec[T] = std.codec.of()
     result.unwrap(std.codec.encode(c, x, mut out))
 }
-"#, r#"dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],"#);
+"#,
+        r#"dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],"#,
+    );
     law.app("app", "");
     let pack = law.fixture("lib", "app/encoder.hpkg");
     let root = pack.split_whitespace().last().unwrap();
@@ -607,10 +812,16 @@ pub fn main() -> Result[(), Exit] {
     PackageLaw::pass(law.run(&["run", "app", "--backend", "cranelift"]));
 
     // The derive can use std, while an authored reference still needs a binding.
-    law.write("app/main.hirsel", format!("{source}\nfn unbound() -> std.codec.Codec[Row] {{ std.codec.of() }}"));
+    law.write(
+        "app/main.hirsel",
+        format!("{source}\nfn unbound() -> std.codec.Codec[Row] {{ std.codec.of() }}"),
+    );
     let (status, _, error) = law.run(&["check", "app"]);
     assert_eq!(status, Some(1), "{error}");
-    assert!(error.contains("LANG-7 `std` is not a local, module, package or constant"), "{error}");
+    assert!(
+        error.contains("LANG-7 `std` is not a local, module, package or constant"),
+        "{error}"
+    );
 }
 
 /// L41. Make a published package, use it with sufficient ceilings, then narrow
@@ -626,24 +837,53 @@ pub fn spawn(e: Exec, l: Launch) -> Result[Spawned, ExecError] waits { exec.spaw
 pub fn run[T](take x: T) {}
 pub fn twice(f: fn(Stdout) -> u64 waits, out: Stdout) -> u64 waits { f(out) + f(out) }
 "#;
-    law.library("lib", "fixture.test/effects", "1.0.0", source, "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))],");
+    law.library(
+        "lib",
+        "fixture.test/effects",
+        "1.0.0",
+        source,
+        "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))],",
+    );
     let packed = law.fixture("lib", "lib.hpkg");
     let root = packed.split_whitespace().last().unwrap();
-    law.write("w/hirsel.hcfg", "pkg_v1.Workspace(members: [\"app\", \"middle\", \"consumer\"])\n");
+    law.write(
+        "w/hirsel.hcfg",
+        "pkg_v1.Workspace(members: [\"app\", \"middle\", \"consumer\"])\n",
+    );
     law.write("w/lib.hpkg", std::fs::read(law.path("lib.hpkg")).unwrap());
-    let row = |list: &str| format!(r#"("effects", Published(package: "fixture.test/effects", major: 1, root: "{root}", locator: Archive("../lib.hpkg"), authority: [{list}]))"#);
-    law.library("generic", "fixture.test/gen", "1.0.0",
-        "pub fn stamp[T](x: T, c: Clock) -> u64 { host.wall_ms(c) }", "");
+    let row = |list: &str| {
+        format!(
+            r#"("effects", Published(package: "fixture.test/effects", major: 1, root: "{root}", locator: Archive("../lib.hpkg"), authority: [{list}]))"#
+        )
+    };
+    law.library(
+        "generic",
+        "fixture.test/gen",
+        "1.0.0",
+        "pub fn stamp[T](x: T, c: Clock) -> u64 { host.wall_ms(c) }",
+        "",
+    );
     let generic = law.fixture("generic", "w/gen.hpkg");
     let generic_root = generic.split_whitespace().last().unwrap();
     let wide = "Dir, Net, Clock, Exec";
-    law.library("w/middle", "fixture.test/middle", "1.0.0", "pub fn idle() {}\n", &format!("dependencies: [{}],", row(wide)));
-    let consumer = |mask: &str| law.library("w/consumer", "fixture.test/consumer", "1.0.0", PACKAGE_MAIN, &format!(
-        "dependencies: [(\"app\", Path(package: \"fixture.test/app\", major: 1, path: \"../app\", authority: [{mask}]))],"));
+    law.library(
+        "w/middle",
+        "fixture.test/middle",
+        "1.0.0",
+        "pub fn idle() {}\n",
+        &format!("dependencies: [{}],", row(wide)),
+    );
+    let consumer = |mask: &str| {
+        law.library("w/consumer", "fixture.test/consumer", "1.0.0", PACKAGE_MAIN, &format!(
+        "dependencies: [(\"app\", Path(package: \"fixture.test/app\", major: 1, path: \"../app\", authority: [{mask}]))],"))
+    };
     let kinds = "Dir, Net, Clock, Exec";
     let all = format!("{kinds}, Stdout");
     consumer(&all);
-    law.write("w/app/helpers.hirsel", "pub fn reads(e: Env) -> u64 { env.len(e) }");
+    law.write(
+        "w/app/helpers.hirsel",
+        "pub fn reads(e: Env) -> u64 { env.len(e) }",
+    );
     let app = |list: &str| {
         let clock = if list.is_empty() { "" } else { "Clock" };
         law.library("w/app", "fixture.test/app", "1.0.0", r#"
@@ -665,15 +905,28 @@ dependencies: [("gen", Published(package: "fixture.test/gen", major: 1, root: "{
     consumer(kinds);
     let (status, _, error) = law.run(&["check", "w/consumer"]);
     assert_eq!(status, Some(2), "{error}");
-    assert!(error.contains("dependencies.app: fixture.test/app@1 reaches Stdout"), "{error}");
+    assert!(
+        error.contains("dependencies.app: fixture.test/app@1 reaches Stdout"),
+        "{error}"
+    );
     consumer(&all);
     app("");
-    for command in [&["check", "w/app"][..], &["build", "w/app", "--output", "narrow"][..], &["pack", "w/app", "--output", "forbidden.hpkg"][..]] {
+    for command in [
+        &["check", "w/app"][..],
+        &["build", "w/app", "--output", "narrow"][..],
+        &["pack", "w/app", "--output", "forbidden.hpkg"][..],
+    ] {
         let (status, _, stderr) = law.run(command);
         assert_eq!(status, Some(2), "{stderr}");
-        for want in ["app/hirsel.hcfg: dependencies.effects: fixture.test/effects@1 reaches Dir, Net, Clock, Exec",
-            "/effects/open -> std@1/file/open -> Open", "/effects/ping -> Connect", "/effects/fake -> ProvideClock", "ExecSpawn",
-            "app/hirsel.hcfg: dependencies.gen: fixture.test/gen@1 reaches Clock", "/gen/stamp -> WallMs"] {
+        for want in [
+            "app/hirsel.hcfg: dependencies.effects: fixture.test/effects@1 reaches Dir, Net, Clock, Exec",
+            "/effects/open -> std@1/file/open -> Open",
+            "/effects/ping -> Connect",
+            "/effects/fake -> ProvideClock",
+            "ExecSpawn",
+            "app/hirsel.hcfg: dependencies.gen: fixture.test/gen@1 reaches Clock",
+            "/gen/stamp -> WallMs",
+        ] {
             assert!(stderr.contains(want), "missing {want} in {stderr}");
         }
     }
@@ -689,8 +942,14 @@ dependencies: [("gen", Published(package: "fixture.test/gen", major: 1, root: "{
         };
         law.manifest(name, &format!("fixture.test/{name}"), "1.0.0", &format!(
             "sources: [(\"api.hirsel\", \"api\"), (\"bridge.hirsel\", \"bridge\")], dependencies: [], foreign: Some([(\"bridge\", {foreign})]),"));
-        law.write(&format!("{name}/api.hirsel"), "pub opaque type Api {}\npub fn ping(f: Foreign[Api]) -> u64 { bridge.ping(f) }");
-        law.write(&format!("{name}/bridge.hirsel"), "pub fn ping(f: Foreign[api.Api]) -> u64");
+        law.write(
+            &format!("{name}/api.hirsel"),
+            "pub opaque type Api {}\npub fn ping(f: Foreign[Api]) -> u64 { bridge.ping(f) }",
+        );
+        law.write(
+            &format!("{name}/bridge.hirsel"),
+            "pub fn ping(f: Foreign[api.Api]) -> u64",
+        );
         std::fs::create_dir_all(law.path("ffi")).unwrap();
         let pack = law.fixture(name, &format!("ffi/{name}.hpkg"));
         let root = pack.split_whitespace().last().unwrap();
@@ -700,74 +959,13 @@ dependencies: [("gen", Published(package: "fixture.test/gen", major: 1, root: "{
             PackageLaw::pass(result);
         } else {
             assert_eq!(result.0, Some(2), "{}", result.2);
-            assert!(result.2.contains("fixture.test/native@1 reaches Foreign"), "{}", result.2);
+            assert!(
+                result.2.contains("fixture.test/native@1 reaches Foreign"),
+                "{}",
+                result.2
+            );
         }
     }
 }
 
-#[test]
-fn package_l6_archive_closure_and_atomic_refusal() {
-    let law = PackageLaw::new();
-    law.fixture_json();
-    law.app("app", &format!("dependencies: [(\"json\", Published(package: \"fixture.test/json\", major: 1, root: \"{PACKAGE_X}\", locator: Archive(\"vendor/jy.hpkg\"), authority: []))],"));
-    let jy = std::fs::read(law.path("vendor/jy.hpkg")).unwrap();
-    law.write("app/vendor/jy.hpkg", jy);
-    PackageLaw::refuse(law.run(&["check", "app"]), &format!("fixture.test/json@1: archive:vendor/jy.hpkg holds {PACKAGE_Y}, but the binding pins {PACKAGE_X}"));
-    law.empty_store();
-    assert!(!law.path("app/hirsel.lock").exists());
-
-    law.write("work/hirsel.hcfg", "pkg_v1.Workspace(members: [\"wrap\"])\n");
-    law.write("work/vendor/jx.hpkg", std::fs::read(law.path("vendor/jx.hpkg")).unwrap());
-    law.library("work/wrap", "fixture.test/wrap", "1.0.0", "pub fn one() -> u64 { 1u64 }\n",
-        &format!("dependencies: [(\"json\", Published(package: \"fixture.test/json\", major: 1, root: \"{PACKAGE_X}\", locator: Archive(\"../vendor/jx.hpkg\"), authority: []))],"));
-    assert_eq!(law.fixture("work/wrap", "app/vendor/wrap.hpkg"), format!("fixture.test/wrap@1 1.0.0 {PACKAGE_W}\nfixture.test/json@1 1.0.0 {PACKAGE_X}\n"));
-    let w = law.encoded(PACKAGE_W);
-    assert_eq!(w.len(), 141);
-    let x = law.encoded(PACKAGE_X);
-    let y = law.encoded(PACKAGE_Y);
-    let correct = std::fs::read(law.path("app/vendor/wrap.hpkg")).unwrap();
-    law.manifest("app", "fixture.test/app", "1.0.0", &format!("sources: [(\"main.hirsel\", \"main\")], dependencies: [(\"wrap\", Published(package: \"fixture.test/wrap\", major: 1, root: \"{PACKAGE_W}\", locator: Archive(\"vendor/wrap.hpkg\"), authority: []))],"));
-    let missing = format!("fixture.test/wrap@1: archive:vendor/wrap.hpkg is not a package archive: closure lacks {PACKAGE_X}, which fixture.test/wrap@1 binds as fixture.test/json@1");
-    for (entries, refusal) in [
-        (vec![w.as_slice(), y.as_slice()], missing.as_str()),
-        (vec![w.as_slice(), x.as_slice(), y.as_slice()], &format!("fixture.test/wrap@1: archive:vendor/wrap.hpkg is not a package archive: closure holds {PACKAGE_Y}, which nothing in it binds")),
-    ] {
-        law.write("app/vendor/wrap.hpkg", package_bundle(&entries));
-        PackageLaw::refuse(law.run(&["check", "app"]), refusal);
-        law.empty_store();
-    }
-    law.write(&package_entry("packages", PACKAGE_X), &x);
-    law.write("app/vendor/wrap.hpkg", package_bundle(&[&w]));
-    PackageLaw::refuse(law.run(&["check", "app"]), &missing);
-    assert_eq!(std::fs::read_dir(law.path("packages")).unwrap().count(), 1);
-    assert!(!law.path("app/hirsel.lock").exists());
-
-    let mut wrong_kind = package_bundle(&[&w, &x]);
-    wrong_kind[43] = 2;
-    for (bytes, reason) in [
-        (package_bundle(&[&w]), "closure lacks"),
-        (package_bundle(&[&w, &x, &y]), "which nothing in it binds"),
-        (wrong_kind, "Unsupported(library closure kind 2)"),
-    ] {
-        law.write("app/vendor/wrap.hpkg", bytes);
-        let (status, _, stderr) = law.run(&["pack", "app", "--output", "bad.hpkg"]);
-        assert_eq!(status, Some(2), "{stderr}");
-        assert!(stderr.contains(reason), "{stderr}");
-        assert!(!law.path("bad.hpkg").exists());
-        let (status, _, stderr) = law.run(&["check", "app"]);
-        assert_eq!(status, Some(2), "{stderr}");
-        assert!(stderr.contains(reason), "{stderr}");
-        assert!(!law.path("app/hirsel.lock").exists());
-    }
-
-    // Encode the same C bytes with raw Zstandard blocks and resolve the same P.
-    let raw = package_bundle(&[&w, &x]);
-    assert_ne!(raw, correct);
-    law.write("app/vendor/wrap.hpkg", raw);
-    PackageLaw::pass(law.run(&["check", "app"]));
-    assert_eq!(std::fs::read_dir(law.path("packages")).unwrap().count(), 2);
-    // Removing a transitive entry must reopen the carrier even when W is warm.
-    std::fs::remove_file(law.path(&package_entry("packages", PACKAGE_X))).unwrap();
-    PackageLaw::pass(law.run(&["check", "app"]));
-    assert_eq!(std::fs::read(law.path(&package_entry("packages", PACKAGE_X))).unwrap(), x);
-}
+include!("test_run_package_archives_native.rs");

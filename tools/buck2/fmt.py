@@ -6,7 +6,7 @@
 Changed new-language sources are checked, never rewritten. Documentation references
 and the std operation index must match the code. Package law locks must be current:
 `hirsel laws check`, with the compiler built from this tree and std from core/, runs on
-each lock package a change since origin/main can move (core/tools/law_board.py).
+every workspace member and fixture projection (core/tools/law_board.py).
 Changed source files must fit
 their line limits, cleaned specs must stay free of revision history,
 production sources must keep test code out, and platform decisions
@@ -152,8 +152,7 @@ def check_compiler_metadata():
         [sys.executable, str(ROOT / 'core/tools/check_std_api_recipes.py'), '--compiler', str(compiler)],
         cwd=ROOT)
     return recipes.returncode or subprocess.run(
-        [sys.executable, str(ROOT / 'core/tools/law_board.py'), 'check', '--compiler', str(compiler),
-         '--changed-since', 'origin/main'],
+        [sys.executable, str(ROOT / 'core/tools/law_board.py'), 'check', '--compiler', str(compiler)],
         cwd=ROOT).returncode
 
 

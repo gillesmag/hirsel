@@ -696,8 +696,7 @@ fn law_tiers_swept(e: Env, tasks: Tasks) -> Result[(), ()] waits {
 - The test's grants must include `Env=HIRSEL_TEST_SIM_SEED`, in `hirsel.hcfg` or by
   `--grant`.
 - A property without tasks sets `c.seed` only.
-- A test that takes `Env` is not parameterless, so its pass is never reused. Each seed is a
-  fresh run.
+- Each test and seed has its own result and profile under [PROG-4](spec/programs.md#prog-4-tests).
 - Without `--sim`, `test_seed` returns `None`, and the property keeps `seed = 0` as before.
 
 Then:
@@ -782,14 +781,9 @@ Seed 0 runs at preparation under `hirsel test` and is not in the campaign's prof
   coverage is on. Unit memos are off under coverage.
 - **Library coverage on release.** When the scope names `core` or `std`, the release std side
   is empty and the program's own release build lowers every unit, so each unit gets records.
-- **Test passes.** The pass cache schema becomes 5. A cached pass gains its raw profile. A
-  `--coverage` run reuses a pass only when the pass was recorded with its profile, the rule
-  `--laws` uses for rows. This is sound because a flag profile is a function of a determined
-  run, and only parameterless tests are cached. Runs under `--sim`, `--replay` or
-  `--property-corpus` are never cached, with or without coverage.
-- **C1 confirmed** that the test key's build-record digest covers the environment tuple,
-  and that the resident compiler's memo is keyed by it. A plain pass is not served to a
-  coverage run.
+- **Test passes.** [PROG-4](spec/programs.md#prog-4-tests) requires a recorded profile
+  for a coverage pass. The reporting session places its item-relative observations in
+  the current sources.
 
 ## Laws
 

@@ -404,6 +404,7 @@ fn check_registry_member(
         None,
         PackageInput::Captured(app),
         None,
+        None,
     ) {
         Ok(Outcome::Exit(0)) => Ok(()),
         other => {
@@ -504,5 +505,6 @@ fn run_compiler(mut invocation: Request<Opt>) -> Result<Outcome, Box<dyn std::er
         streams,
         PackageInput::Discover(package_mode, store),
         remote,
+        None,
     )
 }

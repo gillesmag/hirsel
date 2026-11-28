@@ -50,23 +50,40 @@ fn profile_fixture_replay(common: &[String], cwd: &Path, tape: &Path) {
     let out = scratch.path().join("tape.hprof");
     let mut build = common.to_vec();
     let argument = |flag: &str| common.iter().position(|arg| arg == flag).unwrap() + 1;
-    build[argument("--runtime")] = env_observe_runtime().into_os_string().into_string().unwrap();
+    build[argument("--runtime")] = env_observe_runtime()
+        .into_os_string()
+        .into_string()
+        .unwrap();
     // The original replay checks the C fixture's independent callback
     // witnesses. This replay uses the standalone shipping runtime.
     build[argument("--cc")] = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap())
-        .join("bin/clang").into_os_string().into_string().unwrap();
+        .join("bin/clang")
+        .into_os_string()
+        .into_string()
+        .unwrap();
     let mut args = vec!["prof".into(), "replay".into()];
     args.extend(build);
     args.extend([
-        "--tasks".into(), "--tape".into(), tape.display().to_string(),
-        "--out".into(), out.display().to_string(),
+        "--tasks".into(),
+        "--tape".into(),
+        tape.display().to_string(),
+        "--out".into(),
+        out.display().to_string(),
     ]);
     let (status, stdout, stderr) = process::tape_request(&args, cwd);
     assert_eq!(status, Some(0), "{tape:?}: {stderr}");
-    assert!(stdout.is_empty(), "{tape:?}: unexpected live stdout {stdout:?}");
+    assert!(
+        stdout.is_empty(),
+        "{tape:?}: unexpected live stdout {stdout:?}"
+    );
     let profile = hirsel_prof::Profile::open(&out).unwrap();
-    let closed: i64 = profile.connection()
-        .query_row("SELECT count(*) FROM task WHERE end_ns IS NOT NULL", [], |row| row.get(0))
+    let closed: i64 = profile
+        .connection()
+        .query_row(
+            "SELECT count(*) FROM task WHERE end_ns IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     assert!(closed > 0, "{tape:?}: runtime observations");
 }
@@ -117,7 +134,10 @@ fn touches(f: Foreign[Law]) -> Result[(), ()] {
     let llvm = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap());
     let runtime = env_record_runtime();
     let run = |command: &str, args: &[&str]| {
-        let mut argv = command.split_ascii_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let mut argv = command
+            .split_ascii_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
         argv.push(dir.path().display().to_string());
         argv.extend([
             "--runtime".into(),
@@ -165,7 +185,10 @@ fn code_revision_of(executable: &Path) -> [u8; 32] {
     use object::{Object, ObjectSection, ObjectSymbol};
     let bytes = std::fs::read(executable).unwrap();
     let file = object::File::parse(&*bytes).unwrap();
-    let name = format!("{}hirsel_code_revision", crate::host::HOST_TARGET.symbol_prefix());
+    let name = format!(
+        "{}hirsel_code_revision",
+        crate::host::HOST_TARGET.symbol_prefix()
+    );
     let symbol = file
         .symbols()
         .find(|s| s.name() == Ok(name.as_str()))
@@ -245,7 +268,11 @@ pub fn main(a: Args, out: Stdout) -> Result[(), Exit] waits {
         let bytes = std::fs::read(archive).unwrap();
         let defines = |name| crate::installation::archive_defines_symbol(&bytes, name);
         assert_eq!(defines(b"hirsel_core_prof_runtime"), prof, "{archive:?}");
-        assert_eq!(defines(b"hirsel_core_os_run_recording"), record, "{archive:?}");
+        assert_eq!(
+            defines(b"hirsel_core_os_run_recording"),
+            record,
+            "{archive:?}"
+        );
     }
     let store = dir.path().join("store");
     let code_store = dir.path().join("code");
@@ -257,7 +284,10 @@ pub fn main(a: Args, out: Stdout) -> Result[(), Exit] waits {
         "--libraries",
         libraries.to_str().unwrap(),
     ];
-    let source = [inputs.as_slice(), &["--grant", "Stdout", "--set", "build.root_limit=67108864"]];
+    let source = [
+        inputs.as_slice(),
+        &["--grant", "Stdout", "--set", "build.root_limit=67108864"],
+    ];
     let link = ["--cc", clang.to_str().unwrap()];
     let invoke = |args: &[&str]| {
         let mut call = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
@@ -314,14 +344,17 @@ pub fn main(a: Args, out: Stdout) -> Result[(), Exit] waits {
                 let bytes = std::fs::read(&program).unwrap();
                 let image = object::File::parse(bytes.as_slice()).unwrap();
                 let definitions = || {
-                    image.symbols().filter(|symbol| symbol.is_definition())
+                    image
+                        .symbols()
+                        .filter(|symbol| symbol.is_definition())
                         .filter_map(|symbol| symbol.name().ok())
                         .map(|name| match image.format() {
                             object::BinaryFormat::MachO => name.strip_prefix('_').unwrap_or(name),
                             _ => name,
                         })
                 };
-                let defines_recording_entry = definitions().any(|name| name == "hirsel_core_os_run_recording");
+                let defines_recording_entry =
+                    definitions().any(|name| name == "hirsel_core_os_run_recording");
                 assert_eq!(
                     defines_recording_entry, recording_on,
                     "RL1 recording entry: {tag}, recipe={use_recipe}"
@@ -404,7 +437,10 @@ pub fn main(a: Args, out: Stdout) -> Result[(), Exit] waits {
                             }
                             let (status, stdout, stderr) = invoke(&replay);
                             assert_eq!(status, Some(0), "{tag} replay on {archive:?}: {stderr}");
-                            assert_eq!(code_revision_of(&replay_output), code_revision_of(&program));
+                            assert_eq!(
+                                code_revision_of(&replay_output),
+                                code_revision_of(&program)
+                            );
                             if profiled {
                                 let hprof = hirsel_prof::Profile::open(&out).unwrap();
                                 let completed: i64 = hprof.connection().query_row(
@@ -491,7 +527,11 @@ fn tape_run_build(
         product.incomplete
     );
     let mut options = native_options(backend, dir);
-    options.runtime = if replay.is_some() { env_observe_runtime() } else { env_record_runtime() };
+    options.runtime = if replay.is_some() {
+        env_observe_runtime()
+    } else {
+        env_record_runtime()
+    };
     options.cas = dir.join(store);
     options.output = dir.join(format!("{store}-program"));
     options.grant_mask = if replay.is_some() {
@@ -523,13 +563,24 @@ fn tape_run(program: &Path, argv: &[&str], record: Option<&Path>) -> (Option<i32
 
 fn observed_tape_run(program: &Path, args: &[&str]) -> (Option<i32>, String, String) {
     let raw = tempfile::NamedTempFile::new().unwrap();
-    let output = Command::new(program).args(args).env_remove("HIRSEL_RECORD")
-        .env("HIRSEL_PROFILE", raw.path()).output().unwrap();
+    let output = Command::new(program)
+        .args(args)
+        .env_remove("HIRSEL_RECORD")
+        .env("HIRSEL_PROFILE", raw.path())
+        .output()
+        .unwrap();
     if output.status.success() {
         let data = std::fs::read(raw.path()).unwrap();
-        assert!(data.starts_with(b"HIRSOBS3") && data.len() > 8, "{program:?}: runtime observations");
+        assert!(
+            data.starts_with(b"HIRSOBS3") && data.len() > 8,
+            "{program:?}: runtime observations"
+        );
     }
-    (output.status.code(), String::from_utf8(output.stdout).unwrap(), String::from_utf8(output.stderr).unwrap())
+    (
+        output.status.code(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
 }
 
 /// External recording and replay end to end: recording runs with HIRSEL_RECORD
@@ -566,8 +617,15 @@ fn tape_run_replays(backend: Backend, other: Backend) {
 
     let switched = tape_run_build(other, dir.path(), "e", ("", ""), Some(replay_plan.clone()));
     let (code, again, err) = tape_run(&switched, &["three"], None);
-    assert_eq!((code, again), (Some(0), String::new()), "the other engine: {err}");
-    assert!(err.lines().any(|line| line == "replay: build differs"), "{err}");
+    assert_eq!(
+        (code, again),
+        (Some(0), String::new()),
+        "the other engine: {err}"
+    );
+    assert!(
+        err.lines().any(|line| line == "replay: build differs"),
+        "{err}"
+    );
 
     let changed = tape_run_build(
         backend,
@@ -918,7 +976,9 @@ pub fn main(p: Process, out: Stdout) -> Result[(), Exit] waits {
         .unwrap();
     assert!(name.status.success());
     assert_eq!(
-        Path::new(String::from_utf8(name.stdout).unwrap().trim()).file_name().unwrap(),
+        Path::new(String::from_utf8(name.stdout).unwrap().trim())
+            .file_name()
+            .unwrap(),
         built.executable.file_name().unwrap()
     );
     // SAFETY: this is the still-owned child, which wrote the ready marker.
@@ -1039,7 +1099,8 @@ fn tape_http_replays_both_native_engines() {
         hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => "kqueue",
     };
     for (engine, recorded_on, replayed_on) in
-        [("cranelift", "auto", reactor), ("llvm", reactor, "auto")] {
+        [("cranelift", "auto", reactor), ("llvm", reactor, "auto")]
+    {
         std::fs::write(&main, fixture).unwrap();
         let tape = dir.path().join(format!("{engine}.tape"));
         let common = [
@@ -1058,7 +1119,10 @@ fn tape_http_replays_both_native_engines() {
             dir.path().join("cache").display().to_string(),
         ];
         let invoke = |command: &str, args: &[&str]| {
-            let mut call = command.split_ascii_whitespace().map(str::to_owned).collect::<Vec<_>>();
+            let mut call = command
+                .split_ascii_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
             call.extend(common.iter().cloned());
             call.extend(args.iter().map(|&arg| arg.to_owned()));
             call
@@ -1162,14 +1226,28 @@ fn tape_http_replays_both_native_engines() {
         assert!(stdout.is_empty(), "{engine}: {stdout}");
         assert_eq!(sent.as_bytes(), wire, "{engine} replay compared to wire");
         let export = dir.path().join(format!("{engine}-output"));
-        let args = invoke("tape replay", &["--tape", tape.to_str().unwrap(), "--outputs", export.to_str().unwrap()]);
+        let args = invoke(
+            "tape replay",
+            &[
+                "--tape",
+                tape.to_str().unwrap(),
+                "--outputs",
+                export.to_str().unwrap(),
+            ],
+        );
         let (code, _, err) = process::tape_request(&args, dir.path());
         assert_eq!(code, Some(0), "{engine}: {err}");
-        let mut connections: Vec<_> = std::fs::read_dir(&export).unwrap().map(Result::unwrap)
+        let mut connections: Vec<_> = std::fs::read_dir(&export)
+            .unwrap()
+            .map(Result::unwrap)
             .filter(|entry| entry.file_name().as_encoded_bytes().starts_with(b"socket-"))
-            .map(|entry| std::fs::read(entry.path()).unwrap()).collect();
+            .map(|entry| std::fs::read(entry.path()).unwrap())
+            .collect();
         connections.sort();
-        let mut expected = vec![wire[..fast_reply_len].to_vec(), wire[fast_reply_len..].to_vec()];
+        let mut expected = vec![
+            wire[..fast_reply_len].to_vec(),
+            wire[fast_reply_len..].to_vec(),
+        ];
         expected.sort();
         assert_eq!(connections, expected);
         assert_eq!(std::fs::read(&tape).unwrap(), sealed);
@@ -1330,7 +1408,10 @@ fn cli_tls_replay(with_secret: bool) {
             .arg(&observer_obj),
     )
     .unwrap();
-    let scripted = root.join(std::env::var_os("HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE").expect("scripted recording runtime archive"));
+    let scripted = root.join(
+        std::env::var_os("HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE")
+            .expect("scripted recording runtime archive"),
+    );
     let (runtime, linker) = with_link_wrappers(
         dir.path(),
         "clang-observe-tls",
@@ -1355,7 +1436,10 @@ fn cli_tls_replay(with_secret: bool) {
     ];
     let tape_path = tape.to_str().unwrap();
     let invoke = |command: &str, args: &[&str]| {
-        let mut call = command.split_ascii_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let mut call = command
+            .split_ascii_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
         call.extend(common.iter().cloned());
         call.extend(args.iter().map(|&arg| arg.to_owned()));
         process::tape_request_command(&call, dir.path())
@@ -1475,13 +1559,16 @@ fn cli_tls_replay(with_secret: bool) {
     }
     std::fs::remove_file(&roots).unwrap();
     let outputs = dir.path().join("tls-outputs");
-    let replay = invoke("tape replay", &["--tape", tape_path, "--outputs", outputs.to_str().unwrap()])
-        .env("SSL_CERT_FILE", &roots)
-        .env_remove("SSL_CERT_DIR")
-        .env_remove("HIRSEL_TL10_TOKEN")
-        .env_remove("HIRSEL_TL10_KDF")
-        .output()
-        .unwrap();
+    let replay = invoke(
+        "tape replay",
+        &["--tape", tape_path, "--outputs", outputs.to_str().unwrap()],
+    )
+    .env("SSL_CERT_FILE", &roots)
+    .env_remove("SSL_CERT_DIR")
+    .env_remove("HIRSEL_TL10_TOKEN")
+    .env_remove("HIRSEL_TL10_KDF")
+    .output()
+    .unwrap();
     let replay_log = after(&replay.stderr);
     assert_eq!(replay.status.code(), Some(0), "{replay_log}");
     profile_fixture_replay(&common, dir.path(), &tape);
@@ -1498,8 +1585,13 @@ fn cli_tls_replay(with_secret: bool) {
         }
     }
     let destination = dir.path().join("raw-export.txt");
-    let mut arguments = vec!["tape".into(), "inspect".into(), tape_path.into(),
-        "--out".into(), destination.display().to_string()];
+    let mut arguments = vec![
+        "tape".into(),
+        "inspect".into(),
+        tape_path.into(),
+        "--out".into(),
+        destination.display().to_string(),
+    ];
     let (code, _, error) = process::tape_request(&arguments, dir.path());
     assert_eq!(code, Some(2));
     assert!(!destination.exists());
@@ -1674,7 +1766,10 @@ pub fn main(n: Net) -> Result[(), Exit] waits {
         dir.path().join("cache").display().to_string(),
     ];
     let invoke = |command: &str, args: &[&str]| {
-        let mut call = command.split_ascii_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let mut call = command
+            .split_ascii_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
         call.extend(common.iter().cloned());
         call.extend(args.iter().map(|&arg| arg.to_owned()));
         process::tape_request_command(&call, dir.path())
@@ -1795,7 +1890,14 @@ pub fn main(a: Args, out: Stdout) -> Result[(), Exit] {
             1 << 4,
             &["ok"],
             true,
-        ), ("units", RL7_UNITS, (1 << 4) | (1 << grant_kind("Tasks").unwrap()) | (1 << grant_kind("Random").unwrap()), &[], false),
+        ),
+        (
+            "units",
+            RL7_UNITS,
+            (1 << 4) | (1 << grant_kind("Tasks").unwrap()) | (1 << grant_kind("Random").unwrap()),
+            &[],
+            false,
+        ),
         (
             "cause_site",
             r#"
@@ -1920,7 +2022,8 @@ pub fn main(out: Stdout) -> Result[(), Exit] {
     let args = vec![
         "build".to_owned(),
         app.display().to_string(),
-        "--set".into(), "build.recording=true".into(),
+        "--set".into(),
+        "build.recording=true".into(),
         "--runtime".into(),
         release_rt.display().to_string(),
         "--cc".into(),
@@ -2022,11 +2125,17 @@ fn coverage_changes_nothing(dir: &Path, root: &Path, release_rt: &Path, record_r
     let mut request = source_request(STOP_POINTS, dir);
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default().check(request, &mut Meter::new(false)).unwrap();
+    let product = Driver::default()
+        .check(request, &mut Meter::new(false))
+        .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let scope: hirsel_core_ir::coverage::Scope = [package("app")].into();
-    for (backend, optimize) in [(Backend::Cranelift, false), (Backend::Llvm, false), (Backend::Llvm, true)] {
+    for (backend, optimize) in [
+        (Backend::Cranelift, false),
+        (Backend::Llvm, false),
+        (Backend::Llvm, true),
+    ] {
         let build = |recording: bool, coverage: bool| {
             let name = format!("cov-{backend:?}-{optimize}-{recording}-{coverage}");
             let options = NativeOptions {
@@ -2043,7 +2152,11 @@ fn coverage_changes_nothing(dir: &Path, root: &Path, release_rt: &Path, record_r
         let plain = tape_run(&build(false, false).0, &[], None);
         assert_eq!(plain.0, Some(0), "{backend:?} {optimize}: {}", plain.2);
         // The tasks' outputs interleave only when their slices end.
-        assert!(plain.1.contains("tt") && plain.1.contains("ab") && plain.1.contains("ba"), "{}", plain.1);
+        assert!(
+            plain.1.contains("tt") && plain.1.contains("ab") && plain.1.contains("ba"),
+            "{}",
+            plain.1
+        );
         let covered = tape_run(&build(false, true).0, &[], None);
         assert_eq!(covered, plain, "{backend:?} {optimize}: same observations");
 
@@ -2059,7 +2172,11 @@ fn coverage_changes_nothing(dir: &Path, root: &Path, release_rt: &Path, record_r
         });
         let replayed = product.build(&entry, &replay).unwrap();
         let (code, out, err) = tape_run(&replayed.executable, &[], None);
-        assert_eq!((code, out), (Some(0), String::new()), "{backend:?} {optimize}: tape crosses: {err}");
+        assert_eq!(
+            (code, out),
+            (Some(0), String::new()),
+            "{backend:?} {optimize}: tape crosses: {err}"
+        );
     }
 }
 include!("recording_units_native.rs");
@@ -2201,9 +2318,21 @@ fn writes_and_replays(out: Stdout) -> Result[(), ()] {
     let (code, out, err) = process::tape_request(&covered, dir.path());
     assert_eq!(code, Some(0), "test --replay --coverage: {out}\n{err}");
     let coverage = &serde_json::from_str::<serde_json::Value>(&out).unwrap()["coverage"];
-    assert_eq!((&coverage["runs"], &coverage["unobserved_runs"]), (&1.into(), &0.into()), "{coverage}");
-    let entered = coverage["functions"].as_array().unwrap().iter().find(|f| f["definition"] == "local/app@1/main/writes_and_replays");
-    assert_eq!(entered.map(|f| &f["entered_runs"]), Some(&1.into()), "{coverage}");
+    assert_eq!(
+        (&coverage["runs"], &coverage["unobserved_runs"]),
+        (&1.into(), &0.into()),
+        "{coverage}"
+    );
+    let entered = coverage["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["definition"] == "local/app@1/main/writes_and_replays");
+    assert_eq!(
+        entered.map(|f| &f["entered_runs"]),
+        Some(&1.into()),
+        "{coverage}"
+    );
 
     let mut wrong_verdict = base;
     wrong_verdict.extend(["--expect-verdict".into(), "Diverged(Arg)".into()]);
@@ -2263,7 +2392,10 @@ fn scram_partial_send(tasks: Tasks) -> Result[(), ()] waits {
     let report: serde_json::Value = serde_json::from_str(&out).unwrap();
     let tests = report["tests"].as_array().unwrap();
     assert_eq!(tests.len(), 1, "{report}");
-    assert_eq!(tests[0]["definition"], "local/app@1/main/scram_partial_send");
+    assert_eq!(
+        tests[0]["definition"],
+        "local/app@1/main/scram_partial_send"
+    );
     assert_eq!(tests[0]["source"], "executed");
     assert_eq!(tests[0]["passed"], true);
 }
@@ -2314,7 +2446,8 @@ fn host_ready_wait_replays_exactly() {
     options.grant_mask = (1 << grant_kind("Net").unwrap()) | (1 << grant_kind("Stdout").unwrap());
     options.runtime = env_record_runtime();
     options.recording = true;
-    options.net_rules = vec![GrantRule::parse(&format!("Connect 127.0.0.1/32 {port}-{port}")).unwrap()];
+    options.net_rules =
+        vec![GrantRule::parse(&format!("Connect 127.0.0.1/32 {port}-{port}")).unwrap()];
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let record = product.build(&entry, &options).unwrap();
 
@@ -2392,347 +2525,6 @@ fn host_ready_wait_replays_exactly() {
     );
 }
 
-fn inspect_cli() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path().join("app");
-    std::fs::create_dir(&app).unwrap();
-    let file = app.join("main.hirsel");
-    let source = r#"
-pub opaque type Token {
-    private_word: u64,
-}
-pub fn echo[T: plain](x: T, output: Stdout) -> T waits {
-    result.unwrap(stdout.write(output, "echo"))
-    x
-}
-
-fn base() -> u64 { 7u64 }
-fn middle() -> u64 { base() }
-const ANSWER: u64 = 11u64
-fn folded() -> u64 { ANSWER }
-fn orphan() {}
-
-pub fn main() -> Result[(), Exit] { Ok(()) }
-
-@test fn from_base() -> Result[(), ()] {
-    if middle() >= 7u64 { Ok(()) } else { Error(()) }
-}
-@test fn from_constant() -> Result[(), ()] {
-    if folded() >= 11u64 { Ok(()) } else { Error(()) }
-}
-@test fn independent() -> Result[(), ()] { Ok(()) }
-"#;
-    std::fs::write(&file, source).unwrap();
-    let runtime = root.join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap());
-    let llvm = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap());
-    let command = |name: &str, package: &Path, args: &[&str]| {
-        let mut invocation = vec![
-            name.into(),
-            package.display().to_string(),
-            "--libraries".into(),
-            root.join("core").display().to_string(),
-            "--source-core".into(),
-        ];
-        invocation.extend(args.iter().map(|s| (*s).to_owned()));
-        let output = process::tape_request_command(&invocation, dir.path())
-            .env("XDG_CACHE_HOME", dir.path().join("cache"))
-            .output()
-            .unwrap();
-        let out = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "{invocation:?}\n{out}\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        out.split_once(process::CHILD_MARK).unwrap().1.to_owned()
-    };
-    let inspect = |args| command("inspect", &app, args);
-    let interface: serde_json::Value =
-        serde_json::from_str(&inspect(&["--interface", "--json"])).unwrap();
-    assert_eq!(
-        interface,
-        serde_json::json!({
-            "version": 1,
-            "package": {"name": "local/app", "version": "1"},
-            "modules": [{"path": ["main"], "extends_core": false, "items": [
-                {"definition": "local/app@1/main/Token", "name": "Token", "kind": "type", "signature": "pub opaque type Token"},
-                {"definition": "local/app@1/main/echo", "name": "echo", "kind": "function", "signature": "pub fn echo[T: plain](x: T, output: Stdout) -> T waits"},
-                {"definition": "local/app@1/main/main", "name": "main", "kind": "function", "signature": "pub fn main() -> Result[(), Exit]"}
-            ]}],
-        })
-    );
-    assert_eq!(
-        inspect(&["--dependents", "main/base"]),
-        "local/app@1/main/middle\n"
-    );
-    assert_eq!(
-        inspect(&["--dependents", "local/app@1/main/base", "--transitive"]),
-        "local/app@1/main/from_base\nlocal/app@1/main/middle\n",
-    );
-    assert_eq!(
-        inspect(&["--unused"]),
-        "local/app@1/main/Token\nlocal/app@1/main/echo\nlocal/app@1/main/orphan\n",
-    );
-    let library = inspect(&["--unused", "--library"]);
-    assert!(library.lines().any(|line| line == "local/app@1/main/orphan"));
-    assert!(!library.lines().any(|line| line == "local/app@1/main/echo"));
-
-    let executed = || {
-        let clang = llvm.join("bin/clang");
-        let output: serde_json::Value = serde_json::from_str(&command(
-            "test",
-            &app,
-            &[
-                "--json",
-                "--set",
-                "tests.root_limit=1048576",
-                "--runtime",
-                runtime.to_str().unwrap(),
-                "--cc",
-                clang.to_str().unwrap(),
-            ],
-        ))
-        .unwrap();
-        let tests = output["tests"].as_array().unwrap();
-        assert_eq!(tests.len(), 3);
-        tests
-            .iter()
-            .filter(|row| row["source"] == "executed")
-            .map(|row| row["definition"].as_str().unwrap().to_owned())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        executed(),
-        [
-            "local/app@1/main/from_base",
-            "local/app@1/main/from_constant",
-            "local/app@1/main/independent"
-        ]
-    );
-
-    let affected = inspect(&["--affected-tests", "main/base"]);
-    assert_eq!(affected, "local/app@1/main/from_base\n");
-    let edited = source.replace("7u64 }", "8u64 }");
-    std::fs::write(&file, &edited).unwrap();
-    assert_eq!(executed(), affected.lines().collect::<Vec<_>>());
-
-    let affected = inspect(&["--affected-tests", "main/ANSWER"]);
-    assert_eq!(affected, "local/app@1/main/from_constant\n");
-    std::fs::write(&file, edited.replace("= 11u64", "= 12u64")).unwrap();
-    assert_eq!(executed(), affected.lines().collect::<Vec<_>>());
-
-    let manifest_app = dir.path().join("manifest-app");
-    std::fs::create_dir(&manifest_app).unwrap();
-    std::fs::write(
-        manifest_app.join("hirsel.hcfg"),
-        r#"pkg_v1.Package(
-    name: "local/counter",
-    version: "2.0.0",
-    charge: ChargeV1,
-    sources: [("app.hirsel", "counter")],
-    dependencies: [],
-    program: Some(Program(module: Some("counter"))),
-    tests: Some(Tests(sources: [("laws.hirsel", "counter")], root_limit: Some(1048576), grants: [], runs: [])),
-)
-"#,
-    )
-    .unwrap();
-    std::fs::write(
-        manifest_app.join("app.hirsel"),
-        r#"
-pub fn main() -> Result[(), Exit] { Ok(()) }
-pub fn count() -> u64 { start() + 1u64 }
-fn start() -> u64 { 4u64 }
-pub fn spare() -> u64 { 0u64 }
-"#,
-    )
-    .unwrap();
-    std::fs::write(
-        manifest_app.join("laws.hirsel"),
-        r#"
-@test fn counts() -> Result[(), ()] { if count() == 5u64 { Ok(()) } else { Error(()) } }
-@test fn independent() -> Result[(), ()] { Ok(()) }
-"#,
-    )
-    .unwrap();
-    let inspect = |args| command("inspect", &manifest_app, args);
-    let interface: serde_json::Value =
-        serde_json::from_str(&inspect(&["--interface", "--json"])).unwrap();
-    assert_eq!(
-        interface,
-        serde_json::json!({
-            "version": 1,
-            "package": {"name": "local/counter", "version": "2"},
-            "modules": [{"path": ["counter"], "extends_core": false, "items": [
-                {"definition": "local/counter@2/counter/main", "name": "main", "kind": "function", "signature": "pub fn main() -> Result[(), Exit]"},
-                {"definition": "local/counter@2/counter/count", "name": "count", "kind": "function", "signature": "pub fn count() -> u64"},
-                {"definition": "local/counter@2/counter/spare", "name": "spare", "kind": "function", "signature": "pub fn spare() -> u64"}
-            ]}],
-        })
-    );
-    assert_eq!(
-        inspect(&["--affected-tests", "counter/start"]),
-        "local/counter@2/counter/counts\n",
-    );
-    assert_eq!(inspect(&["--unused"]), "local/counter@2/counter/spare\n");
-}
-
-fn test_pass_cache_cli() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path().join("test-app");
-    std::fs::create_dir(&app).unwrap();
-    std::fs::write(
-        app.join("main.hirsel"),
-        r#"
-@test
-fn good() -> Result[(), ()] waits { Ok(()) }
-@test
-fn rejected() -> Result[(), ()] { Error(()) }
-"#,
-    )
-    .unwrap();
-    let runtime = root.join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap());
-    let llvm = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap());
-    let base = [
-        "test".into(),
-        app.display().to_string(),
-        "--set".into(),
-        "tests.root_limit=1048576".into(),
-        "--runtime".into(),
-        runtime.display().to_string(),
-        "--cc".into(),
-        llvm.join("bin/clang").display().to_string(),
-        "--libraries".into(),
-        root.join("core").display().to_string(),
-        "--source-core".into(),
-        "--store".into(),
-        dir.path().join("store").display().to_string(),
-    ];
-    let run = |args: &[&str], code| {
-        let mut invocation = base.to_vec();
-        invocation.extend(args.iter().map(|s| (*s).to_owned()));
-        let output = process::tape_request_command(&invocation, dir.path())
-            .env("XDG_CACHE_HOME", dir.path().join("cache"))
-            .env("HIRSEL_HOST_PID", "invalid")
-            .env("HIRSEL_CONTROL_FD", "4")
-            .env("HIRSEL_SCRATCH", dir.path().join("absent-scratch"))
-            .output()
-            .unwrap();
-        let out = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(code),
-            "{out}\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let out = out.split_once(process::CHILD_MARK).unwrap().1;
-        if args.contains(&"--json") {
-            return out.to_owned();
-        }
-        out.lines()
-            .map(|line| {
-                if line.starts_with("pass executed ") || line.starts_with("fail executed ") {
-                    let (row, time) = line.rsplit_once(" (").unwrap();
-                    assert!(time.strip_suffix(" ms)").unwrap().parse::<f64>().unwrap() >= 0.0);
-                    row
-                } else {
-                    line
-                }
-            })
-            .flat_map(|line| [line, "\n"])
-            .collect::<String>()
-    };
-
-    let executed = "pass executed local/app@1/main/good\nfail executed local/app@1/main/rejected: returned an error, exit status 1: error: ()\n";
-    let cached = "pass cached local/app@1/main/good\nfail executed local/app@1/main/rejected: returned an error, exit status 1: error: ()\n";
-    assert_eq!(run(&["-j", "1"], 1), executed);
-    assert_eq!(run(&["-j", "2"], 1), cached);
-    assert_eq!(run(&["--rerun"], 1), executed);
-    let mut rows: serde_json::Value = serde_json::from_str(&run(&["--json"], 1)).unwrap();
-    let executed_time = rows["tests"][1]
-        .as_object_mut()
-        .unwrap()
-        .remove("wall_ms")
-        .unwrap();
-    assert!(executed_time.as_f64().unwrap() >= 0.0);
-    assert_eq!(
-        rows,
-        serde_json::json!({
-            "passed": false,
-            "tests": [
-                {"definition":"local/app@1/main/good","passed":true,"source":"cached","status":0,"stdout":"","stderr":"","timed_out":false,"wall_ms":null},
-                {"definition":"local/app@1/main/rejected","passed":false,"source":"executed","status":1,"stdout":"","stderr":"error: ()\n","timed_out":false}
-            ]
-        })
-    );
-
-    let good = ["--filter", "/good"];
-    assert_eq!(run(&good, 0), "pass cached local/app@1/main/good\n");
-    assert_eq!(run(&["--filter", "/absent"], 2), "");
-    let with_grant = ["--filter", "/good", "--grant", "Stdout"];
-    assert_eq!(run(&with_grant, 0), "pass cached local/app@1/main/good\n");
-    let missing = dir.path().join("absent-dir");
-    let with_dir = ["--filter", "/good", "--dir", missing.to_str().unwrap()];
-    assert_eq!(run(&with_dir, 0), "pass cached local/app@1/main/good\n");
-    let mut rerun_with_dir = with_dir.to_vec();
-    rerun_with_dir.push("--rerun");
-    assert_eq!(run(&rerun_with_dir, 0), "pass executed local/app@1/main/good\n");
-    assert_eq!(run(&with_dir, 0), "pass cached local/app@1/main/good\n");
-    assert!(!missing.exists());
-}
-
-#[test]
-fn run_tape_replays_granted_terminal_bits() {
-    use crate::terminal_fixture;
-    use std::process::Stdio;
-
-    let dir = tempfile::tempdir().unwrap();
-    let bits = dir.path().join("bits");
-    let tape = dir.path().join("terminals.tape");
-    let product = terminal_fixture::product(dir.path());
-    let entry = DefPath::from_full("app@1/main/main").unwrap();
-    let mut options = terminal_fixture::options(Backend::Cranelift, dir.path());
-    options.runtime = env_record_runtime();
-    options.recording = true;
-    let record = product.build(&entry, &options).unwrap();
-    let (_master, slave) = terminal_fixture::pty();
-    let output = Command::new(&record.executable)
-        .env("HIRSEL_RECORD", &tape)
-        .stdin(Stdio::from(slave.try_clone().unwrap()))
-        .stdout(Stdio::from(slave))
-        .stderr(Stdio::piped())
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{:?}", output.stderr);
-    assert_eq!(std::fs::read(&bits).unwrap(), [1, 1, 0]);
-    std::fs::remove_file(&bits).unwrap();
-
-    options.grant_mask = 0;
-    options.directories.clear();
-    options.replay = Some(crate::ReplayPlan {
-        path: tape.to_str().unwrap().into(),
-        diagnose: false,
-    });
-    let replay = product.build(&entry, &options).unwrap();
-    let output = Command::new(replay.executable)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{:?}", output.stderr);
-    assert!(!bits.exists());
-}
-
 /// A loopback IMDSv2 server (TLS-7) that answers `rounds` credential
 /// fetches with `key` as the secret access key and `token` as the session
 /// token.
@@ -2742,7 +2534,8 @@ fn fake_imds(
     rounds: usize,
 ) -> (u16, std::thread::JoinHandle<()>) {
     let json = [
-        &br#"{"Code":"Success","Type":"AWS-HMAC","AccessKeyId":"ASIAEXAMPLE","SecretAccessKey":""#[..],
+        &br#"{"Code":"Success","Type":"AWS-HMAC","AccessKeyId":"ASIAEXAMPLE","SecretAccessKey":""#
+            [..],
         key,
         br#"","Token":""#,
         &token,
@@ -2784,15 +2577,21 @@ fn imds_script(rounds: Vec<ImdsRound>) -> (u16, std::thread::JoinHandle<()>) {
         let answer = |mut socket: std::net::TcpStream, status: u16, body: &[u8]| {
             socket
                 .write_all(
-                    format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\n\r\n", body.len())
-                        .as_bytes(),
+                    format!(
+                        "HTTP/1.1 {status} X\r\nContent-Length: {}\r\n\r\n",
+                        body.len()
+                    )
+                    .as_bytes(),
                 )
                 .unwrap();
             socket.write_all(body).unwrap();
         };
         for round in rounds {
             let (mut socket, request) = accept();
-            assert!(request.starts_with("PUT /latest/api/token HTTP/1.1\r\n"), "{request}");
+            assert!(
+                request.starts_with("PUT /latest/api/token HTTP/1.1\r\n"),
+                "{request}"
+            );
             assert!(request.contains("\r\nX-aws-ec2-metadata-token-ttl-seconds: 21600\r\n"));
             if let ImdsRound::Silent = round {
                 // Held open until the fetch gives up and closes it.
@@ -2801,11 +2600,19 @@ fn imds_script(rounds: Vec<ImdsRound>) -> (u16, std::thread::JoinHandle<()>) {
             }
             answer(socket, 200, b"SESSION-1");
             let (socket, request) = accept();
-            assert!(request.starts_with("GET /latest/meta-data/iam/security-credentials/ HTTP/1.1\r\n"), "{request}");
+            assert!(
+                request.starts_with("GET /latest/meta-data/iam/security-credentials/ HTTP/1.1\r\n"),
+                "{request}"
+            );
             assert!(request.contains("\r\nX-aws-ec2-metadata-token: SESSION-1\r\n"));
             answer(socket, 200, b"app-role\n");
             let (socket, request) = accept();
-            assert!(request.starts_with("GET /latest/meta-data/iam/security-credentials/app-role HTTP/1.1\r\n"), "{request}");
+            assert!(
+                request.starts_with(
+                    "GET /latest/meta-data/iam/security-credentials/app-role HTTP/1.1\r\n"
+                ),
+                "{request}"
+            );
             assert!(request.contains("\r\nX-aws-ec2-metadata-token: SESSION-1\r\n"));
             match round {
                 ImdsRound::Credentials(json) => answer(socket, 200, &json),
@@ -2886,8 +2693,10 @@ pub fn main(c: Cred, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
     let document = |fields: &str| -> Vec<u8> {
-        format!(r#"{{"Code":"Success","Type":"AWS-HMAC",{fields}"Expiration":"2026-11-23T12:00:00Z"}}"#)
-            .into_bytes()
+        format!(
+            r#"{{"Code":"Success","Type":"AWS-HMAC",{fields}"Expiration":"2026-11-23T12:00:00Z"}}"#
+        )
+        .into_bytes()
     };
     let good = document(
         r#""AccessKeyId":"ASIAIOSFODNN7EXAMPLE","SecretAccessKey":"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY","Token":"TOKEN07","#,
@@ -2895,7 +2704,9 @@ pub fn main(c: Cred, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
     let (port, server) = imds_script(vec![
         ImdsRound::Credentials(good.clone()),
         ImdsRound::Status(404),
-        ImdsRound::Credentials(document(r#""AccessKeyId":"ASIAIOSFODNN7EXAMPLE","Token":"TOKEN07","#)),
+        ImdsRound::Credentials(document(
+            r#""AccessKeyId":"ASIAIOSFODNN7EXAMPLE","Token":"TOKEN07","#,
+        )),
         ImdsRound::Credentials(document(
             r#""AccessKeyId":"ASIA\u0049OSFODNN7EXAMPLE","SecretAccessKey":"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY","Token":"TOKEN07","#,
         )),
@@ -3035,7 +2846,11 @@ pub fn main(c: Cred, i: Stdin, out: Stdout) -> Result[(), Exit] waits {
         let mut line = Vec::new();
         stdout.read_until(b'\n', &mut line).unwrap();
         server.join().unwrap();
-        let key_id: &[u8] = if sts { b"ASIASTSEXAMPLE " } else { b"ASIAEXAMPLE " };
+        let key_id: &[u8] = if sts {
+            b"ASIASTSEXAMPLE "
+        } else {
+            b"ASIAEXAMPLE "
+        };
         assert_eq!(line, [key_id, token, b"\n"].concat());
 
         // The program is parked on stdin: scan its readable mappings.
@@ -3045,7 +2860,12 @@ pub fn main(c: Cred, i: Stdin, out: Stdout) -> Result[(), Exit] waits {
         stdout.read_to_end(&mut mac).unwrap();
         let status = child.wait().unwrap();
         let mut stderr = String::new();
-        child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+        child
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_string(&mut stderr)
+            .unwrap();
         assert!(status.success(), "{status} {stderr}");
         (hits, mac)
     };
@@ -3053,12 +2873,18 @@ pub fn main(c: Cred, i: Stdin, out: Stdout) -> Result[(), Exit] waits {
     for sts in [false, true] {
         let (hits, mac) = run(sts, b"IQoJb3JpZ2luX2VjEXAMPLETOKEN");
         if let Some(hits) = hits {
-            assert_eq!(hits, 1, "the fetched key outside its sealed store (sts: {sts})");
+            assert_eq!(
+                hits, 1,
+                "the fetched key outside its sealed store (sts: {sts})"
+            );
         }
         assert_eq!(hirsel_core_ids::hex::encode(&mac), MAC_OF_X);
         let (hits, _) = run(sts, KEY);
         if let Some(hits) = hits {
-            assert!(hits >= 2, "the scan missed a key in a program String: {hits} (sts: {sts})");
+            assert!(
+                hits >= 2,
+                "the scan missed a key in a program String: {hits} (sts: {sts})"
+            );
         }
     }
 }
@@ -3112,8 +2938,9 @@ pub fn main(c: Cred, out: Stdout) -> Result[(), Exit] waits {
     options.grant_mask = 1 << grant_kind("Stdout").unwrap();
     options.runtime = env_record_runtime();
     options.recording = true;
-    options.cred_grants =
-        vec![hirsel_core_net::CredGrant::new("c", &format!("imds:127.0.0.1:{port}"), "mac").unwrap()];
+    options.cred_grants = vec![
+        hirsel_core_net::CredGrant::new("c", &format!("imds:127.0.0.1:{port}"), "mac").unwrap(),
+    ];
     let tape = dir.path().join("cred.tape");
     let record = product.build(&entry, &options).unwrap();
     let output = Command::new(&record.executable)
@@ -3136,13 +2963,20 @@ pub fn main(c: Cred, out: Stdout) -> Result[(), Exit] waits {
 
     let recorded = std::fs::read(&tape).unwrap();
     let holds = |needle: &[u8]| recorded.windows(needle.len()).any(|w| w == needle);
-    assert!(holds(b"ASIAEXAMPLE") && holds(TOKEN), "the delivery keeps the public fields");
+    assert!(
+        holds(b"ASIAEXAMPLE") && holds(TOKEN),
+        "the delivery keeps the public fields"
+    );
     for form in [
         KEY,
         hirsel_core_ids::hex::encode(KEY).as_bytes(),
         crate::call::base64(KEY).as_bytes(),
     ] {
-        assert!(!holds(form), "the tape holds the key as {:?}", String::from_utf8_lossy(form));
+        assert!(
+            !holds(form),
+            "the tape holds the key as {:?}",
+            String::from_utf8_lossy(form)
+        );
     }
 
     // The server is gone: a fetch that reached the source would be refused.
@@ -3233,7 +3067,10 @@ fn fake_sts(
             }
             let head = String::from_utf8(head).unwrap();
             assert!(head.starts_with("POST / HTTP/1.1\r\n"), "{head}");
-            assert!(head.contains(&format!("\r\nHost: localhost:{port}\r\n")), "{head}");
+            assert!(
+                head.contains(&format!("\r\nHost: localhost:{port}\r\n")),
+                "{head}"
+            );
             assert!(head.contains("\r\nContent-Type: application/x-www-form-urlencoded\r\n"));
             let length: usize = head
                 .split("\r\n")
@@ -3277,8 +3114,11 @@ fn fake_sts(
             };
             stream
                 .write_all(
-                    format!("HTTP/1.1 {status}\r\nContent-Type: text/xml\r\nContent-Length: {}\r\n\r\n", reply.len())
-                        .as_bytes(),
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: text/xml\r\nContent-Length: {}\r\n\r\n",
+                        reply.len()
+                    )
+                    .as_bytes(),
                 )
                 .unwrap();
             stream.write_all(&reply).unwrap();
@@ -3578,11 +3418,16 @@ pub fn main(c: Cred, out: Stdout) -> Result[(), Exit] waits {
     );
     // Two rounds: the Room answer and the refetch. A third fetch finds no
     // server and fails the run.
-    let (port, server) = fake_imds(b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", token.clone(), 2);
+    let (port, server) = fake_imds(
+        b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        token.clone(),
+        2,
+    );
     let mut options = native_options(Backend::Cranelift, dir.path());
     options.grant_mask = 1 << grant_kind("Stdout").unwrap();
-    options.cred_grants =
-        vec![hirsel_core_net::CredGrant::new("c", &format!("imds:127.0.0.1:{port}"), "mac").unwrap()];
+    options.cred_grants = vec![
+        hirsel_core_net::CredGrant::new("c", &format!("imds:127.0.0.1:{port}"), "mac").unwrap(),
+    ];
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let build = product.build(&entry, &options).unwrap();
     let output = Command::new(build.executable).output().unwrap();
@@ -3681,8 +3526,14 @@ pub fn main(n: Net, password: Secret, out: Stdout) -> Result[(), Exit] waits {
     ]
     .map(|text| GrantRule::parse(&text).unwrap())
     .into();
-    options.secret_grants =
-        vec![SecretGrant::new("password", "env:HIRSEL_SCRAM_PASSWORD", "tls_send(alpha.test)").unwrap()];
+    options.secret_grants = vec![
+        SecretGrant::new(
+            "password",
+            "env:HIRSEL_SCRAM_PASSWORD",
+            "tls_send(alpha.test)",
+        )
+        .unwrap(),
+    ];
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let record = product.build(&entry, &options).unwrap();
 

@@ -1,127 +1,319 @@
-use crate::native::EntryDecl;
-use crate::{NativeOptions, PackageProduct, Reachable, Store};
-use hirsel_core_ids::{ContentHash, DefPath};
+use super::{LawReport, RunCoverage};
+use crate::Store;
+use hirsel_core_ids::ContentHash;
+use serde::{Deserialize, Serialize};
 use std::{
-    os::unix::process::ExitStatusExt,
+    fs::{self, DirBuilder, File},
+    io,
+    os::unix::{
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+        process::ExitStatusExt,
+    },
     path::{Path, PathBuf},
     process::{ExitStatus, Output},
 };
 
-const TEST_PASS_SCHEMA: u32 = 5;
+const SCHEMA: u32 = 6;
+const RECORD_LIMIT: u64 = 4096;
+const EVIDENCE_LIMIT: u64 = 256 * 1024 * 1024;
 
-/// Reused passes of determined tests (PROG-4).
+type Pass = (Output, LawReport, RunCoverage);
+
+pub(super) enum Miss {
+    Cold,
+    Damaged,
+    MissingEvidence,
+    Disputed,
+}
+
+impl Miss {
+    pub(super) fn reason(&self) -> &'static str {
+        match self {
+            Self::Cold => "no pass record",
+            Self::Damaged => "damaged or inaccessible pass evidence",
+            Self::MissingEvidence => "missing pass evidence",
+            Self::Disputed => "disputed pass",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+struct Blob {
+    hash: ContentHash,
+    len: u64,
+}
+
+impl Blob {
+    fn of(bytes: &[u8]) -> Self {
+        Self {
+            hash: ContentHash::of_parts("hirsel.test-evidence.v1", [bytes]),
+            len: bytes.len() as u64,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+struct Evidence {
+    stdout: Blob,
+    stderr: Blob,
+    laws: Blob,
+    coverage: Blob,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+enum Verdict {
+    Pass(Evidence),
+    Disputed,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Record {
+    schema: u32,
+    key: ContentHash,
+    verdict: Verdict,
+}
+
+/// Passes of determined tests in a single account's execution domain (PROG-4).
 pub struct TestCache {
     root: PathBuf,
     store: Store,
 }
 
 impl TestCache {
+    pub fn default_root() -> PathBuf {
+        crate::PackageProduct::default_cache().join("test-results")
+    }
+
     /// A cache that cannot be opened leaves every test to execute.
     pub fn open(root: &Path) -> Option<Self> {
+        let cache = Self::at(root)?;
+        if !private_directory(&cache.root) {
+            let parent = cache.root.parent()?;
+            fs::create_dir_all(parent).ok()?;
+            match DirBuilder::new().mode(0o700).create(&cache.root) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(_) => return None,
+            }
+        }
+        private_directory(&cache.root).then_some(cache)
+    }
+
+    /// Explanation may consult an existing store without creating one.
+    pub(crate) fn read_only(root: &Path) -> Option<Self> {
+        let cache = Self::at(root)?;
+        private_directory(&cache.root).then_some(cache)
+    }
+
+    fn at(root: &Path) -> Option<Self> {
+        let root = std::path::absolute(root).ok()?.join("passes-v6");
         Some(Self {
-            root: root.to_owned(),
-            store: Store::new(root).ok()?,
+            store: Store::flat_reader(&root),
+            root,
         })
     }
 
     pub(super) fn root(&self) -> &Path {
-        &self.root
+        self.root.parent().expect("pass store has a parent")
     }
 
-    pub fn default_root() -> PathBuf {
-        PackageProduct::default_cache().join("test-results")
+    pub(super) fn save_snapshot(&self, digest: ContentHash, bytes: &[u8]) {
+        if bytes.len() as u64 <= EVIDENCE_LIMIT
+            && self
+                .store
+                .get_bounded(digest, bytes.len() as u64)
+                .ok()
+                .flatten()
+                .as_deref()
+                != Some(bytes)
+        {
+            let _ = self.store.put_keyed(digest, bytes);
+        }
     }
 
-    /// A stored pass, when it carries each observation the run asks for: law
-    /// rows under `observe`, a profile under `coverage`.
-    pub(super) fn get(
+    pub(super) fn snapshot(&self, digest: ContentHash) -> Option<Vec<u8>> {
+        self.store.get_bounded(digest, EVIDENCE_LIMIT).ok()?
+    }
+
+    pub(crate) fn static_check(&self, key: ContentHash) -> Option<Vec<String>> {
+        crate::decode(&self.store.get_bounded(key, EVIDENCE_LIMIT).ok()??)
+    }
+
+    pub(crate) fn save_static_check(&self, key: ContentHash, differences: &[String]) {
+        if let Ok(bytes) = crate::encode(&differences) {
+            let _ = self.store.put_keyed(key, &bytes);
+        }
+    }
+
+    fn record(&self, key: ContentHash) -> Result<Verdict, Miss> {
+        let bytes = self
+            .store
+            .get_bounded(key, RECORD_LIMIT)
+            .map_err(|_| Miss::Damaged)?
+            .ok_or_else(|| self.absent(key, Miss::Cold))?;
+        let record: Record = crate::decode(&bytes).ok_or(Miss::Damaged)?;
+        if record.schema != SCHEMA || record.key != key {
+            return Err(Miss::Damaged);
+        }
+        Ok(record.verdict)
+    }
+
+    fn put_record(&self, key: ContentHash, verdict: Verdict) -> io::Result<()> {
+        self.store.put_keyed(
+            key,
+            &crate::encode(&Record {
+                schema: SCHEMA,
+                key,
+                verdict,
+            })?,
+        )
+    }
+
+    fn blob(&self, blob: Blob) -> Option<Vec<u8>> {
+        self.load_blob(blob).ok()
+    }
+
+    fn load_blob(&self, blob: Blob) -> Result<Vec<u8>, Miss> {
+        if blob.len > EVIDENCE_LIMIT {
+            return Err(Miss::Damaged);
+        }
+        let bytes = self
+            .store
+            .get_bounded(blob.hash, blob.len)
+            .map_err(|_| Miss::Damaged)?
+            .ok_or_else(|| self.absent(blob.hash, Miss::MissingEvidence))?;
+        if Blob::of(&bytes) != blob {
+            return Err(Miss::Damaged);
+        }
+        Ok(bytes)
+    }
+
+    pub(super) fn disputed(&self, key: ContentHash) -> bool {
+        matches!(self.record(key), Ok(Verdict::Disputed))
+    }
+
+    pub(super) fn get(&self, key: ContentHash, observe: bool, coverage: bool) -> Option<Pass> {
+        self.lookup(key, observe, coverage).ok()
+    }
+
+    fn absent(&self, key: ContentHash, missing: Miss) -> Miss {
+        match fs::symlink_metadata(self.store.path(key)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => missing,
+            _ => Miss::Damaged,
+        }
+    }
+
+    pub(super) fn lookup(
         &self,
         key: ContentHash,
         observe: bool,
         coverage: bool,
-    ) -> Option<(Output, LawReport, RunCoverage)> {
-        let bytes = self.store.get(key).ok()??;
-        let (TEST_PASS_SCHEMA, stdout, stderr, laws, profile) = crate::decode(&bytes)? else {
-            return None;
+    ) -> Result<Pass, Miss> {
+        let Verdict::Pass(evidence) = self.record(key)? else {
+            return Err(Miss::Disputed);
         };
+        let laws = crate::decode(&self.load_blob(evidence.laws)?).ok_or(Miss::Damaged)?;
+        let profile = crate::decode(&self.load_blob(evidence.coverage)?).ok_or(Miss::Damaged)?;
         if observe && !matches!(laws, LawReport::Observed(_))
             || coverage && !matches!(profile, RunCoverage::Observed(_))
         {
-            return None;
+            return Err(Miss::MissingEvidence);
         }
-        Some((
+        Ok((
             Output {
                 status: ExitStatus::from_raw(0),
-                stdout,
-                stderr,
+                stdout: self.load_blob(evidence.stdout)?,
+                stderr: self.load_blob(evidence.stderr)?,
             },
             laws,
             profile,
         ))
     }
 
-    pub(super) fn put(
-        &self,
-        key: ContentHash,
-        output: &Output,
-        laws: &LawReport,
-        coverage: &RunCoverage,
-    ) {
-        if let Ok(bytes) = crate::encode(&(
-            TEST_PASS_SCHEMA,
-            &output.stdout,
-            &output.stderr,
-            laws,
-            coverage,
-        )) {
-            let _ = self.store.put_keyed(key, &bytes);
-        }
+    /// Hold the same key from before child startup through the verdict. Even
+    /// two callers that both planned a miss cannot execute the key concurrently.
+    pub(super) fn begin(&self, key: ContentHash) -> io::Result<Execution<'_>> {
+        let locks = self.root.join("locks");
+        fs::create_dir_all(&locks)?;
+        let lock = File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(locks.join(key.to_string()))?;
+        lock.lock()?;
+        Ok(Execution {
+            cache: self,
+            key,
+            _lock: lock,
+        })
     }
 }
 
-pub(super) fn test_key(
-    product: &crate::CheckProduct,
-    test: &DefPath,
-    decl: &EntryDecl,
-    reached: &Reachable<'_>,
-    site_digest: ContentHash,
-    options: &NativeOptions,
-) -> Option<ContentHash> {
-    let address = reached.address(test).ok()?;
-    let release;
-    let inputs = match &reached.native {
-        Some(inputs) => inputs,
-        None if options.llvm_release() => {
-            release = crate::native::native_inputs(product, options).ok()?;
-            &release
-        }
-        None => return None,
-    };
-    let environment = match &inputs.records {
-        Some(records) => records.digest,
-        None => {
-            let env = crate::native::environment(options, inputs.toolchain.runtime).ok()?;
-            ContentHash::of_parts("hirsel.core-environment.v1", [&env[..]])
-        }
-    };
-    // A test may compare site words or write them in its output. Its annexes
-    // are keyed separately from the address of its code.
-    crate::native::key(
-        "hirsel.test-pass.v1",
-        &(
-            TEST_PASS_SCHEMA,
-            test,
-            decl,
-            address,
-            site_digest,
-            environment,
-            inputs.toolchain.image,
-            inputs.recipe.identity,
-            inputs.toolchain.environment,
-            crate::native_entry::policy(options),
-            None::<u64>, // Seed, once test execution can select one.
-        ),
-    )
-    .ok()
+fn private_directory(path: &Path) -> bool {
+    // SAFETY: geteuid has no arguments or preconditions.
+    let uid = unsafe { libc::geteuid() };
+    fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0)
 }
-use super::{LawReport, RunCoverage};
+
+pub(super) struct Execution<'a> {
+    cache: &'a TestCache,
+    key: ContentHash,
+    _lock: File,
+}
+
+impl Execution<'_> {
+    /// A contradictory execution removes the pass even if new evidence is too
+    /// large to store. An incomplete observation supplies no contrary evidence.
+    pub(super) fn finish(
+        &self,
+        output: &Output,
+        timed_out: bool,
+        laws: &LawReport,
+        profile: &RunCoverage,
+        complete: bool,
+    ) -> io::Result<bool> {
+        let prior = match self.cache.record(self.key) {
+            Ok(Verdict::Disputed) => return Ok(false),
+            Ok(Verdict::Pass(evidence)) => Some(evidence),
+            Err(_) => None,
+        };
+        if timed_out || !output.status.success() {
+            if prior.is_some() {
+                self.cache.put_record(self.key, Verdict::Disputed)?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if !complete {
+            return Ok(false);
+        }
+        let (laws, coverage) = (crate::encode(laws)?, crate::encode(profile)?);
+        let evidence = Evidence {
+            stdout: Blob::of(&output.stdout),
+            stderr: Blob::of(&output.stderr),
+            laws: Blob::of(&laws),
+            coverage: Blob::of(&coverage),
+        };
+        if prior.is_some_and(|prior| prior != evidence) {
+            self.cache.put_record(self.key, Verdict::Disputed)?;
+            return Ok(true);
+        }
+        for (blob, bytes) in [
+            (evidence.stdout, output.stdout.as_slice()),
+            (evidence.stderr, output.stderr.as_slice()),
+            (evidence.laws, &laws),
+            (evidence.coverage, &coverage),
+        ] {
+            if blob.len > EVIDENCE_LIMIT {
+                return Ok(false);
+            }
+            if self.cache.blob(blob).is_none() {
+                self.cache.store.put_keyed(blob.hash, bytes)?;
+            }
+        }
+        self.cache.put_record(self.key, Verdict::Pass(evidence))?;
+        Ok(false)
+    }
+}

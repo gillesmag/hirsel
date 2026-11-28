@@ -237,6 +237,7 @@ impl Expand<'_> {
     }
 }
 pub(crate) struct InstanceBody {
+    pub(crate) pass: Arc<crate::test_run::PassFacts>,
     /// The published definition; None for a glue instance.
     pub product: Option<Arc<DefinitionProduct>>,
     module: Option<Arc<MaterializedModule>>,
@@ -367,6 +368,28 @@ impl InstanceSet {
     pub fn get(&self, key: &Identity) -> &InstanceBody {
         &self.bodies[self.rows[key]]
     }
+    pub(crate) fn pass_row<'a>(
+        &'a self,
+        key: &Identity,
+        prior: Option<&'a crate::reach::Reach>,
+    ) -> (
+        ContentHash,
+        &'a [Identity],
+        &'a [ContentHash],
+        &'a crate::test_run::PassFacts,
+    ) {
+        if let Some(&row) = self.rows.get(key) {
+            let body = &self.bodies[row];
+            return (body.body, &body.slots, &body.signatures.values, &body.pass);
+        }
+        if let Some(row) = self.hits.get(key) {
+            return (row.body, &row.slots, &row.signatures.values, &row.pass);
+        }
+        let prior = prior.expect("a retained instance has its record");
+        let row = prior.entry(prior.instance(key).expect("the instance is in its record"));
+        (row.body, &row.slots, &row.signatures.values, &row.pass)
+    }
+
     /// The source items `key`'s module names: its record's, on a hit.
     pub fn items(&self, key: &Identity) -> io::Result<&[DefPath]> {
         match self.hits.get(key) {
@@ -838,6 +861,7 @@ impl CheckProduct {
                 signatures,
                 adapters,
                 described,
+                pass,
                 selected_target,
                 unsupported,
                 values,
@@ -895,6 +919,7 @@ impl CheckProduct {
             instances.rows.insert(key.clone(), row);
             instances.bodies.push(InstanceBody {
                 product,
+                pass,
                 module,
                 function,
                 body,

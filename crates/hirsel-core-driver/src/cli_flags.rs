@@ -31,7 +31,6 @@ flags! {
     ForeignAbi ["--foreign-abi"] "MODULE" => "Print the ABI text of a foreign module by its full definition path.";
     Dependents ["--dependents"] "DEF" => "List definitions that use DEF. Use a full or package-relative definition path.";
     Transitive ["--transitive"] => "Follow indirect users with --dependents.";
-    AffectedTests ["--affected-tests"] "DEF" => "List cache-eligible tests a semantic edit to DEF may rerun.";
     Unused ["--unused"] => "List unreachable definitions. An app starts at main and its tests. A library starts at its public items.";
     InspectLibrary ["--library"] => "Use library roots for --unused even if the package has a main function.";
     InspectStd ["--std"] => "Inspect the source standard library from --libraries or the checkout.";
@@ -112,6 +111,8 @@ flags! {
     LinkOnly ["--link-only"] => "Link each selected test without running it. Check Mach-O structure for Darwin.";
     TestTimeout ["--test-timeout"] "SECONDS" => "Bound each test's execution, excluding build time.";
     Rerun ["--rerun"] => "Execute every selected test, reusing no recorded pass.";
+    ExplainTests ["--explain"] => "Explain which test instances would execute without launching them.";
+    TestSince ["--since"] "BASE" => "Compare the explained plan to a snapshot digest or Git revision.";
     TestCache ["--test-cache"] "DIR" => "Read and write recorded passes under DIR instead of the user's cache.";
     PropertyCorpus ["--property-corpus"] "DIR" => "Replay and save minimized failures from opt-in properties in DIR.";
     Sim ["--sim"] => "Run fresh simulations and grant their seed through Env as HIRSEL_TEST_SIM_SEED.";

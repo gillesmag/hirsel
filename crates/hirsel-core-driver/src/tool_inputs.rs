@@ -729,7 +729,7 @@ impl CaptureEnvironment {
 /// `hirsel.keyed-environment.v1` over `children`, the (name, value) pairs a
 /// toolchain's child tools run under, then the listed compiler reads. A
 /// request takes nothing else from the environment.
-fn keyed_environment(children: &[(&str, &[u8])]) -> ContentHash {
+pub(crate) fn keyed_environment(children: &[(&str, &[u8])]) -> ContentHash {
     use std::os::unix::ffi::OsStrExt;
     let compiler = COMPILER_VARIABLES
         .into_iter()

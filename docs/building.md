@@ -264,12 +264,8 @@ not stop later tests, and no matching test exits 2.
 A failing row names the outcome (`returned an error, exit status N`, `failed`,
 `stopped`, `did not start` or the terminating signal), then the test's stderr, and
 the lines below it repeat the test's stdout.
-Hirsel reuses passing results for capability-free native tests with matching code
-and configuration, and each row says `cached` or `executed`.
-`--test-cache DIR` keeps them under DIR instead of the user's cache.
-Use `--rerun` to execute every selected test and refresh passing results, `-j N` to
-run tests in parallel, and `--sim` / `--seed` / `--seeds` / `--property-corpus` for
-deterministic simulation and property campaigns.
+Each row says `cached` or `executed`. See [test rounds and explanation](spec/cli.md#test-rounds-and-explanation)
+for pass lookup, forced execution and seed options. Use `-j N` to run tests in parallel.
 
 `hirsel test app --laws` adds a strength column (held, truncated, vacuous, …) beside pass
 and fail ([law table](laws.md)). `--write-laws` rewrites the rows

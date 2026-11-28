@@ -234,3 +234,33 @@ pub(super) fn answer_hit(
         remote,
     )
 }
+
+pub(super) fn installed_std_image(
+    meter: &mut crate::Meter,
+    source_libraries: bool,
+    image_path: Option<&std::path::Path>,
+    workspace_app: Option<&crate::package_dir::PackageDir>,
+    installed: Option<&crate::installation::Installed>,
+) -> std::io::Result<Option<std::sync::Arc<crate::CoreImage>>> {
+    let installed_std = if !source_libraries
+        && image_path.is_none()
+        && workspace_app.as_ref().is_none_or(|app| app.needs_std())
+        && let Some(installed) = installed
+    {
+        installed.product("std")?
+    } else {
+        None
+    };
+    if image_path.is_some() {
+        meter.result.image_selection = Some("image used: explicit image".into());
+    } else if installed_std.is_some() {
+        meter.result.image_selection = Some("image used: installed std product".into());
+    } else if source_libraries {
+        meter.result.image_selection = Some("source checked: explicit library source".into());
+    } else if installed.is_some() {
+        meter.result.image_selection = Some("source checked: no registered std product".into());
+    } else {
+        meter.result.image_selection = Some("source checked: no installed image".into());
+    }
+    Ok(installed_std)
+}

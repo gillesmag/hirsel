@@ -260,7 +260,7 @@ if (( toolchain_status == 0 )); then
   # Build stores and caches go to disk under the run; each law's working files stay on
   # tmpfs. With both on the shared /dev/shm, a night's stores filled it beside other lanes
   # and stopped 197 laws with ENOSPC or SIGBUS (run 20261126T031505Z-YivHTQ).
-  # The full lock check catches a lock moved by a compiler change the land lint does not select.
+  # Check every workspace and fixture lock with the shipped compiler.
   taskset -c 8-11 python3 core/tools/law_board.py check --compiler "$checkout/$compiler/hirsel" \
     --compiler-scratch "$run" >>"$run/run.log" 2>&1 || {
     law_status=$?

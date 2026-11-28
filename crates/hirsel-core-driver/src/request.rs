@@ -25,9 +25,12 @@ mod output;
 use output::{Output, ReachableOutput, admit_target, output_kind};
 mod packages;
 mod release;
+mod test_command;
+mod test_revision;
 use flags::CompilerFlags;
 pub(crate) use release::local_admission_limits;
 
+#[allow(clippy::too_many_arguments)]
 fn run_compiler_request(
     mut invocation: Request<Opt>,
     command: &str,
@@ -37,8 +40,22 @@ fn run_compiler_request(
     streams: Option<[std::fs::File; 2]>,
     package_input: PackageInput,
     remote: Option<Arc<Remote>>,
+    capture: Option<&mut Option<crate::test_run::Snapshot>>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
-    let conclude = |outcome| launch::conclude_with_remote(outcome, remote.as_deref());
+    let historical = capture.is_some();
+    let conclude = |outcome| {
+        if historical {
+            Ok(outcome)
+        } else {
+            launch::conclude_with_remote(outcome, remote.as_deref())
+        }
+    };
+    let comparison = (!historical
+        && invocation
+            .options
+            .iter()
+            .any(|opt| matches!(opt, Opt::TestSince(_))))
+    .then(|| test_revision::Inputs::of(&invocation, &package_input));
     let replay_command = command == "tape replay";
     let inspection = (command == "inspect")
         .then(|| crate::inspect::Inspection::read(&mut invocation))
@@ -92,7 +109,7 @@ fn run_compiler_request(
         test_exact,
         test_jobs,
         test_timeout,
-        mut test_sim,
+        test_sim,
         corpus_path,
         test_seeds,
         test_seed,
@@ -119,6 +136,8 @@ fn run_compiler_request(
         test_write_laws,
         law_baseline,
         test_rerun,
+        test_explain,
+        test_since,
         test_cache,
         coverage,
         seed_base,
@@ -143,23 +162,8 @@ fn run_compiler_request(
     if corpus_path.is_some() && (test_replay || test_seeds.is_some()) {
         return Err("--property-corpus requires ordinary tests or a single simulation seed".into());
     }
-    test_sim |= test_seed.is_some();
-    if !test_sim && test_seeds.is_some() {
-        return Err("--seeds requires --sim".into());
-    }
-    if test_seed.is_some() && test_seeds.is_some() {
-        return Err("choose one of --seed and --seeds".into());
-    }
-    if seed_base.is_some() && test_seeds.is_none() {
-        return Err("--seed-base requires --seeds".into());
-    }
-    let seed_base = seed_base.unwrap_or(0);
-    if seed_base.checked_add(test_seeds.unwrap_or(1) - 1).is_none() {
-        return Err("--seed-base and --seeds run past the last u64 seed".into());
-    }
-    if test_sim && test_replay {
-        return Err("choose one of --sim and --replay".into());
-    }
+    let (test_sim, seed_base) =
+        test_command::rounds(test_sim, test_seed, test_seeds, seed_base, test_replay)?;
     let archive = dir.as_deref().filter(|path| {
         inspection.is_some() && path.extension().is_some_and(|ext| ext == "hpkg") && !path.is_dir()
     });
@@ -168,11 +172,16 @@ fn run_compiler_request(
         .filter(|_| inspection.is_some())
         .and_then(Path::to_str)
         .filter(|name| crate::package_manifest::name::alias(name) && !Path::new(name).exists());
+    let vector = dir
+        .as_deref()
+        .filter(|dir| (static_laws || test_explain) && dir.join("test.hcfg").is_file());
     let app_directory = if let Some(archive) = archive {
         archive
             .parent()
             .filter(|path| !path.as_os_str().is_empty())
             .map(Path::to_owned)
+    } else if let Some(vector) = vector {
+        vector.parent().map(Path::to_owned)
     } else if dependency.is_some() {
         Some(PathBuf::from("."))
     } else {
@@ -216,7 +225,11 @@ fn run_compiler_request(
     {
         if let Some(directory) = &app_directory {
             if let Some(workspace) = package_stages.measure("workspace", || {
-                crate::package_workspace::Workspace::discover(directory)
+                if let Some(vector) = vector {
+                    crate::package_workspace::Workspace::discover_vector(directory, vector)
+                } else {
+                    crate::package_workspace::Workspace::discover(directory)
+                }
             })? {
                 let member = workspace.selected()?;
                 let selected = if let Some(name) = dependency {
@@ -232,7 +245,7 @@ fn run_compiler_request(
                     crate::package_resolve::Resolution::resolve(
                         workspace,
                         package_store,
-                        package_mode == crate::package_lock::Mode::Frozen,
+                        historical || package_mode == crate::package_lock::Mode::Frozen,
                     )
                 })?;
                 if let Some((path, _)) = inspect_foreign {
@@ -246,7 +259,14 @@ fn run_compiler_request(
                         path,
                     )?);
                 }
-                if !static_laws || package_mode.flag().is_some() {
+                if historical && vector.is_none() {
+                    crate::package_lock::Lock::compare(
+                        &resolved,
+                        crate::package_lock::Mode::Frozen,
+                    )?;
+                } else if vector.is_none()
+                    && ((!static_laws && !test_explain) || package_mode.flag().is_some())
+                {
                     package_stages.measure("lock", || {
                         crate::package_lock::Lock::compare(&resolved, package_mode)?
                             .commit(&resolved.workspace)?;
@@ -415,26 +435,13 @@ fn run_compiler_request(
     if profile_front {
         meter.profile_image_index();
     }
-    let installed_std = if !source_libraries
-        && image_path.is_none()
-        && workspace_app.as_ref().is_none_or(|app| app.needs_std())
-        && let Some(installed) = &installed
-    {
-        installed.product("std")?
-    } else {
-        None
-    };
-    if image_path.is_some() {
-        meter.result.image_selection = Some("image used: explicit image".into());
-    } else if installed_std.is_some() {
-        meter.result.image_selection = Some("image used: installed std product".into());
-    } else if source_libraries {
-        meter.result.image_selection = Some("source checked: explicit library source".into());
-    } else if installed.is_some() {
-        meter.result.image_selection = Some("source checked: no registered std product".into());
-    } else {
-        meter.result.image_selection = Some("source checked: no installed image".into());
-    }
+    let installed_std = output::installed_std_image(
+        &mut meter,
+        source_libraries,
+        image_path.as_deref(),
+        workspace_app.as_ref(),
+        installed.as_ref(),
+    )?;
     // A checkout supplies sources when requested. Default native builds
     // use the bundled libraries even when invoked from the checkout.
     let libraries = libraries.as_deref().or_else(|| {
@@ -731,7 +738,31 @@ fn run_compiler_request(
     let selected_entry = request.entry.clone();
     request.capture_sources()?;
     let law_files = (static_laws || test_write_laws).then(|| crate::law_lock::test_files(&request));
-    let law_directory = &package_root.or_else(|| dir.clone()).unwrap_or_default();
+    let law_directory = &vector
+        .map(Path::to_owned)
+        .or(package_root)
+        .or_else(|| dir.clone())
+        .unwrap_or_default();
+    let static_check = (command == "laws check")
+        .then(|| {
+            crate::law_lock::StaticCheck::read(
+                &request,
+                law_directory,
+                &test_cache,
+                test_runs.as_ref().unwrap(),
+                image
+                    .as_ref()
+                    .or(installed_std.as_ref())
+                    .map(|image| image.identity),
+            )
+        })
+        .transpose()?;
+    if let Some(exit) = static_check
+        .as_ref()
+        .and_then(crate::law_lock::StaticCheck::answer_cached)
+    {
+        return conclude(Outcome::Exit(exit));
+    }
     let sources = crate::SourceFiles::of(&request);
     if let Some(owner) = &test_owner {
         if let Some(image) = image {
@@ -774,9 +805,10 @@ fn run_compiler_request(
     }
     meter.finish("startup/discovery");
     // Concurrent requests share keyed artifacts. Their launch paths are private.
-    let temporary_output = (matches!(command, "run" | "test") && output_path.is_none())
-        .then(|| request_store.scratch())
-        .transpose()?;
+    let temporary_output =
+        (matches!(command, "run" | "test") && output_path.is_none() && !test_explain)
+            .then(|| request_store.scratch())
+            .transpose()?;
     // The Cranelift reach walks records keyed by these options. Report option
     // errors only after check accepts the request.
     let mut prepared = if native_command {
@@ -963,28 +995,15 @@ fn run_compiler_request(
         .as_ref()
         .map_or_else(|| product.accepted(), |r| r.accepted());
     if static_laws && accepted {
-        let tests = product
-            .tests()
-            .filter(|path| {
-                test_owner
-                    .as_ref()
-                    .is_none_or(|owner| &path.0.package == owner)
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        let runs = test_runs.as_ref().unwrap();
-        runs.check_names(&tests.iter().collect())?;
-        let current =
-            crate::law_lock::Inventory::of(&product, &tests, law_files.as_ref().unwrap(), runs)?;
-        if command == "laws write" {
-            crate::law_lock::update(law_directory, |lock| lock.refresh(current))?;
-            return conclude(Outcome::Exit(0));
-        }
-        let differences = crate::law_lock::read(law_directory)?.differences(&current);
-        for difference in &differences {
-            println!("{difference}");
-        }
-        return conclude(Outcome::Exit(i32::from(!differences.is_empty())));
+        let exit = crate::law_lock::answer_static(
+            &product,
+            test_owner.as_ref(),
+            law_files.as_ref().unwrap(),
+            test_runs.as_ref().unwrap(),
+            law_directory,
+            static_check,
+        )?;
+        return conclude(Outcome::Exit(exit));
     }
     if accepted && let Some(inspection) = inspection {
         inspection.write(&product, selected_entry.as_ref(), json)?;
@@ -1005,71 +1024,46 @@ fn run_compiler_request(
         None
     };
     if test_command && accepted {
-        let runs = test_runs.expect("a test request has its run configuration");
-        let tests = crate::test_run::select_tests(
-            &product,
-            &runs,
-            test_owner.as_ref(),
-            test_filter.as_deref(),
-            &test_exact,
-        )?;
-        let options = native_options.expect("a test request has native options");
-        if link_only {
-            drop(reach);
-            let exit = crate::test_run::link_only(product, &options, &runs, &tests, json);
-            return conclude(Outcome::Exit(exit));
-        }
-        let law_inventory = law_files
-            .as_ref()
-            .map(|files| crate::law_lock::Inventory::of(&product, &tests, files, &runs))
-            .transpose()?;
-        let corpus = corpus_path
-            .as_deref()
-            .map(crate::property_corpus::Corpus::open)
-            .transpose()?;
-        let session = crate::test_run::TestSession::prepare(crate::test_run::Prepare {
-            options,
-            runs,
-            tests,
-            law_inventory,
+        let request = test_command::Request {
+            product,
+            runs: test_runs.expect("test run configuration"),
+            owner: test_owner,
+            filter: test_filter,
+            exact: test_exact,
+            options: native_options.expect("native test options"),
+            link_only,
+            test_explain,
+            test_since,
+            comparison,
+            law_files,
             law_directory: law_directory.clone(),
             law_baseline,
-            // The server reads the pass cache; the process that runs a test writes it.
-            cache: (corpus.is_none()
-                && !test_sim
-                && !test_replay
-                && matches!(runner, crate::Runner::Native))
-            .then(|| crate::TestCache::open(&test_cache))
-            .flatten(),
-            corpus,
-            sim: test_sim,
-            replay: test_replay,
-            laws: test_laws,
-            write_laws: test_write_laws,
-            rerun: test_rerun || test_write_laws,
-            coverage: test_coverage.then_some(coverage),
-            jobs: test_jobs.map_or_else(crate::test_run::affinity_jobs, Ok)?,
-            timeout: test_timeout,
-            seeds: test_seeds.unwrap_or(1),
-            seed: test_seed,
+            corpus_path,
+            test_cache,
+            test_sim,
+            test_replay,
+            test_laws,
+            test_write_laws,
+            test_rerun,
+            test_coverage,
+            coverage,
+            test_jobs,
+            test_timeout,
+            test_seeds,
+            test_seed,
             seed_base,
-            plain_runtime: installed.as_ref().and_then(|installed| {
-                let flavour = if charge_observation {
-                    Flavour::OBSERVED
-                } else {
-                    Flavour::PLAIN
-                };
-                installed.runtime(&target, flavour)
-            }),
+            installed,
+            charge_observation,
+            target,
             runner,
             expect_verdict,
             json,
             meter,
             metrics,
-            output: temporary_output,
-            product,
-        });
-        return conclude(Outcome::Test(Box::new(session)));
+            temporary_output,
+            capture,
+        };
+        return conclude(request.prepare()?);
     }
     let mut stopped = None;
     let mut module_unsupported = None;

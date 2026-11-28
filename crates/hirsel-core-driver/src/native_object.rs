@@ -217,6 +217,7 @@ pub(crate) struct Instance {
     pub own: Option<ContentHash>,
     /// The module's PROG-10 body hash, which a hit's revision reads.
     pub body: ContentHash,
+    pub pass: std::sync::Arc<crate::test_run::PassFacts>,
     /// The digest of the encoded environment the key was made with.
     pub env: ContentHash,
     pub object: Bare,
@@ -233,7 +234,7 @@ pub(crate) struct Instance {
     /// Every closure a child's arguments name, deduplicated, by hash.
     pub closures: Vec<std::sync::Arc<hirsel_core_ir::Closure>>,
 }
-pub(crate) const INSTANCE_SCHEMA: u32 = 7;
+pub(crate) const INSTANCE_SCHEMA: u32 = 8;
 
 /// Publish an emitted instance's object, debug rows and record under its
 /// key; the object and the debug rows' blobs.
@@ -327,6 +328,9 @@ mod tests {
             identity: hirsel_core_ir::Identity::plain(hirsel_core_ids::DefPath::core(name)),
             own: None,
             body: ContentHash::of_bytes(b"body"),
+            pass: std::sync::Arc::new(crate::test_run::PassFacts::of(
+                &hirsel_core_ir::Module::default(),
+            )),
             env: ContentHash::of_bytes(b"env"),
             object: Default::default(),
             debug: None,

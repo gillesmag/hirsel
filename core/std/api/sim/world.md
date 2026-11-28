@@ -51,8 +51,8 @@ provider with [`sim.udp.start`](udp.md#driven-clocks) instead. A world
 without `clocks` keeps the single-clock spelling above.
 
 A test that takes an `Env` parameter can pass the seed from `test_seed` to
-`new`. `hirsel test --sim --seeds N` runs seeds 0 through N−1 in fresh
-processes. `hirsel test --seed S` runs one seed.
+`new`. The [test command](../../../../docs/spec/cli.md#test-rounds-and-explanation)
+selects seeds and reports each round separately.
 
 ## Scripted plans
 

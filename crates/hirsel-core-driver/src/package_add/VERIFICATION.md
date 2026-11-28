@@ -302,8 +302,9 @@ refused, each leaving the store as it was:
 **L7. A dependency change reaches each key.** `app`'s test calls `json.version()`, and the lock
 binds X.
 
-- After the test passes once, rebinding to Y makes `hirsel test` run the test again (its
-  address changed) and `hirsel inspect app --affected-tests fixture.test/json@1` list it.
+- After the test passes once, rebinding to Y changes its address and makes `hirsel test`
+  run it again. `hirsel test app --explain --since BASE` reports the changed
+  `json.version` instance when BASE names the plan for X.
 - Rebinding instead to the root of a `jx` copy whose only difference is a second listed file
   that `app` never reaches makes `hirsel test` report the pass as reused.
 - No body record checked under X is reused under Y. The environment holds the root, so the
@@ -852,8 +853,9 @@ prints 123. So two packages both named `json` from two hosts build in one closur
 of `p1.T` is a `p2.T`. The lock has one row for each of `a.test/json@1`, `b.test/json@1` and
 `fixture.test/pt@1`, and `local/app@1`'s edges are those three and `std@1`. Then:
 
-- `hirsel inspect app --affected-tests a.test/json@1/json/version` lists the test of `app`
-  that calls `json.version()`, and not one that calls only `bjson.version()`;
+- An edit to `a.test/json@1/json/version` changes the plan for the test that calls
+  `json.version()`. Comparing the plans with `hirsel test app --explain --since BASE`
+  also lists the unchanged test that calls only `bjson.version()`;
 - a `[tests.runs]` key `local/app@1/main/uses_json` and the grant
   `--grant Foreign=fixture.test/demo@1/api/A` (on a workspace binding `fixture.test/demo` at D)
   are read back as the identity, module and item they name, each split at the first `@`;

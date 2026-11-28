@@ -1,17 +1,12 @@
 #!/usr/bin/env python3
 """Check, seed, or compare the core workspace's generated law locks and collect S4 counts.
 
-`check` covers every workspace member and every directory with a tracked
-`hirsel.laws` (the `*/vectors` test packages). `check --changed-since BASE`
-checks only those whose lock could move: a package is selected when a path
-changed since BASE (worktree and untracked files included) lies in it or in a
-package it reaches through `path` dependencies (a vectors package reaches its
-parent). A change under any of ALL_TRIGGERS selects every package: std, the
-core library, the workspace manifest and lock, the crate sources that compute
-the lock's hashes and this file."""
+`check` covers every workspace member and fixture projection. Static checks
+reuse results by content in the shared test pass store."""
 
 import argparse
 from contextlib import ExitStack
+from datetime import date
 import json
 import math
 import os
@@ -65,23 +60,6 @@ STORE_LAW_RENAMES = (
 )
 OLD_REPLAY_TEST = "srtp@1/srtp/replay_reference_model"
 REPLAY_TEST = "hirsel.ai/replay_receive_laws@1/laws/replay_reference_model"
-# A full check is about 400 s cold, so a general compiler change does not select
-# everything; only the code that computes the lock columns does. A compiler change
-# that moves digests elsewhere is caught by the next check that selects the package.
-# The crate sources that compute a lock's columns: src and sig (law_lock), the
-# header and signature digests sig records (reuse.rs), their hash framing and
-# definition identity (hirsel-core-ids), the canonical token stream they hash
-# (token kinds, lexer, syntax tree) and the policy tuple run records
-# (native_entry.rs). Any other compiler change that moves a lock is caught by
-# the nightly's full check.
-ALL_TRIGGERS = (
-    "core/std/", "core/core/",
-    "core/programs/hirsel.hcfg", "core/programs/hirsel.lock",
-    "crates/hirsel-core-driver/src/law_lock", "crates/hirsel-core-driver/src/reuse.rs",
-    "crates/hirsel-core-driver/src/native_entry.rs", "crates/hirsel-core-ids/src/lib.rs",
-    "crates/hirsel-core-syntax/src/token.rs", "crates/hirsel-core-syntax/src/lexer.rs",
-    "crates/hirsel-core-syntax/src/lib.rs", "core/tools/law_board.py",
-)
 
 
 def members(compiler):
@@ -89,63 +67,14 @@ def members(compiler):
 
 
 def lock_packages(compiler):
-    """Workspace members and every directory holding a tracked hirsel.laws."""
+    """Workspace members and checked fixture projections."""
     listed = set(members(compiler))
     tracked = subprocess.check_output(
-        ["git", "ls-files", "-z", "--", "core/programs/**/hirsel.laws"], cwd=ROOT, text=True)
+        ["git", "ls-files", "-z", "--", "core/programs/**/hirsel.laws",
+         "core/programs/**/vectors/test.hcfg"], cwd=ROOT, text=True)
     listed.update((ROOT / path).parent.relative_to(WORKSPACE).as_posix()
                    for path in tracked.split("\0") if path)
     return sorted(listed)
-
-
-def reached_directories(member, compiler):
-    """The package directory and every directory it reaches by path dependency."""
-    start = (WORKSPACE / member).resolve()
-    inherited = None
-    seen, pending = set(), [start]
-    while pending:
-        directory = pending.pop()
-        if directory in seen:
-            continue
-        seen.add(directory)
-        vector = directory / "test.hcfg"
-        manifest = directory / "hirsel.hcfg"
-        if vector.is_file():
-            pending.append(directory.parent)
-            data = hcfg.read(vector, "pkg_v1.VectorTests", compiler)
-        elif manifest.is_file():
-            data = hcfg.read(manifest, "pkg_v1.Package", compiler)
-        else:
-            continue
-        for alias, binding in data["dependencies"]:
-            parent = directory
-            if binding["case"] == "Inherit":
-                if inherited is None:
-                    workspace = hcfg.read(WORKSPACE / "hirsel.hcfg", "pkg_v1.Workspace", compiler)
-                    inherited = dict(hcfg.option(workspace["dependencies"]) or [])
-                binding = inherited[alias]
-                parent = WORKSPACE
-            if binding["case"] == "Path":
-                pending.append((parent / binding["fields"]["path"]).resolve())
-    return [directory.relative_to(ROOT).as_posix() + "/" for directory in seen]
-
-
-def changed_paths(base):
-    merge_base = subprocess.check_output(["git", "merge-base", "HEAD", base], cwd=ROOT, text=True).strip()
-    diff = subprocess.check_output(
-        ["git", "diff", "--name-only", "--no-renames", "-z", merge_base], cwd=ROOT, text=True)
-    untracked = subprocess.check_output(
-        ["git", "ls-files", "--others", "--exclude-standard", "-z"], cwd=ROOT, text=True)
-    return {path for path in (diff + "\0" + untracked).split("\0") if path}
-
-
-def selected_packages(base, compiler):
-    packages = lock_packages(compiler)
-    changed = changed_paths(base)
-    if any(path.startswith(ALL_TRIGGERS) for path in changed):
-        return packages
-    return [member for member in packages
-            if any(path.startswith(tuple(reached_directories(member, compiler))) for path in changed)]
 
 
 def renamed_baseline(text, member, package_name):
@@ -228,6 +157,8 @@ def run_package(args, member, env, commit, compiler_scratch, replay_row=None):
         action = "check" if args.mode == "check" else "write"
         lock_store = (compiler_scratch or Path(env["TMPDIR"])) / "store"
         command = [str(args.compiler), "laws", action, *inputs, "--store", str(lock_store)]
+        if args.mode == "check":
+            command += ["--test-cache", str(args.test_cache)]
         status = subprocess.run(command, cwd=ROOT, env=env).returncode
         if args.mode == "check":
             incomplete = incomplete_lock_rows(package)
@@ -240,7 +171,8 @@ def run_package(args, member, env, commit, compiler_scratch, replay_row=None):
     logs = args.logs / member
     logs.mkdir(parents=True, exist_ok=True)
     command = [str(args.compiler), "test", *inputs,
-               "--laws", "--json", "--test-timeout", "300"]
+               "--laws", "--json", "--test-timeout", "300",
+               "--test-cache", str(args.test_cache)]
     if compiler_scratch is not None:
         command.extend(["--store", str(compiler_scratch / member)])
     manifest = hcfg.read(package / "hirsel.hcfg", "pkg_v1.Package", args.compiler)
@@ -254,11 +186,15 @@ def run_package(args, member, env, commit, compiler_scratch, replay_row=None):
         baseline = baseline_for(commit, member, logs / "baseline.laws", manifest["name"], replay_row)
         if not baseline:
             print(f"{member}: no previous lock", flush=True)
-        command.extend(baseline)
+        # Forced repeats use the same ordinary profile without folding a narrowed baseline.
+        baseline_options = baseline
+    if args.mode == "seed":
+        baseline_options = []
 
     output = logs / "tests.json"
     with output.open("w") as stdout, (logs / "stderr.log").open("w") as stderr:
-        status = subprocess.run(command, cwd=ROOT, env=env, stdout=stdout, stderr=stderr).returncode
+        status = subprocess.run(command + baseline_options, cwd=ROOT, env=env,
+                                stdout=stdout, stderr=stderr).returncode
     try:
         report = json.loads(output.read_text())
     except ValueError:
@@ -268,6 +204,16 @@ def run_package(args, member, env, commit, compiler_scratch, replay_row=None):
     print(f"{member}: {'no tests' if empty else f'exit {status}'}", flush=True)
     for red in regressions:
         print(f"  {red}", flush=True)
+    if args.mode == "nightly":
+        cached = sorted(row["definition"] for row in report.get("tests", [])
+                        if row.get("source") == "cached")
+        if cached:
+            test = cached[date.today().toordinal() % len(cached)]
+            print(f"  repeat {test}", flush=True)
+            with (logs / "repeat.json").open("w") as stdout, (logs / "repeat.stderr").open("w") as stderr:
+                repeated = subprocess.run(command + ["--exact", test, "--rerun"],
+                                          cwd=ROOT, env=env, stdout=stdout, stderr=stderr)
+            status = status or repeated.returncode
     return 0 if empty else status
 
 
@@ -413,16 +359,16 @@ def main():
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("--commit")
     parser.add_argument("--logs", type=Path)
-    parser.add_argument("--changed-since", metavar="BASE",
-                        help="check: only packages whose lock a change since merge-base(HEAD, BASE) can move")
+    user_cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    parser.add_argument("--test-cache", type=Path,
+                        default=user_cache / "hirsel/core-packages/test-results")
     parser.add_argument("--compiler-scratch", type=Path,
                         help="Parent directory for build stores and caches. Test directories still use TMPDIR.")
     args = parser.parse_args()
     if args.mode != "check" and args.logs is None:
         parser.error("--logs is required for seed, nightly and s4")
-    if args.changed_since and args.mode != "check":
-        parser.error("--changed-since is for check")
     args.compiler = args.compiler.absolute()
+    args.test_cache = args.test_cache.absolute()
     if args.logs is not None:
         args.logs = args.logs.absolute()
     commit = None
@@ -442,12 +388,7 @@ def main():
         if args.mode == "s4":
             collect_s4(args.compiler, args.logs, env, compiler_scratch or Path(temp))
             return 0
-        if args.mode != "check":
-            selected = members(args.compiler)
-        elif args.changed_since:
-            selected = selected_packages(args.changed_since, args.compiler)
-        else:
-            selected = lock_packages(args.compiler)
+        selected = lock_packages(args.compiler) if args.mode == "check" else members(args.compiler)
         if args.mode == "check":
             print(f"laws check: {len(selected)} package(s)", flush=True)
         replay_row = moved_replay_row(commit, selected) if args.mode == "nightly" else None

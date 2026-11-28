@@ -143,11 +143,27 @@ directory grant resolves against it as a launch's does
 ([launch](launch.md#release-recipe-and-host-assembly)). `Ok(())`
 passes the test; `Error(e)` fails it, `e` cleaned as its run ends whatever `E` is, an `Exit`
 included; a failure fails it; a run stop fails the test it stops and ends no other test's
-run. A test that takes no parameters has its outcome fixed by its program and its run's
-configuration, so an implementation may report a pass it recorded for the same program and
-configuration in place of the run, unless its reach holds a native foreign function, whose pass is
-never reused ([FFI-8](foreign.md#ffi-8-a-program-that-reaches-foreign-code-is-never-recorded-replayed-or-reused)), and then says that test's pass was reused; it never
-reuses any other outcome. A test function can be named, called or taken as a value only by
+run. A recorded pass can stand in for a determined run. A determined run has fixed
+guest-observable inputs under the runner's bindings and scheduling policy. The runner
+classifies the concrete launch after checking its target-retained reach, including cleanup
+and foreign calls. Each host grant keeps the provider named by the configuration. A
+seed-only environment supplies the runner's seed or its absence. Native foreign reach or
+a native foreign grant requires execution ([FFI-8](foreign.md#ffi-8-a-program-that-reaches-foreign-code-is-never-recorded-replayed-or-reused)).
+Live or unsupported launches execute.
+
+The pass key covers the test identity and entry ABI, retained code and site annexes,
+constant slots and foreign bindings, effective grant bindings and limits, native
+toolchain and run profile, seed, requested observations and execution timeout. An absent
+seed and seed zero have distinct keys. An edit outside the retained closure preserves a
+matching key. A reused pass reproduces the result, output and requested observations.
+The report marks the pass cached and omits child execution time. A reused pass certifies
+a completed run, and carries no claim about current host capacity or speed.
+
+The shared pass store belongs to the account that ran the tests. Each pass record binds
+its key to the complete, verified stdout, stderr and observation payloads. Missing or
+damaged evidence requires execution. An executed failure or contradictory evidence for
+a recorded pass makes its key ineligible for reuse until the run profile changes or the
+store is rebuilt. A test function can be named, called or taken as a value only by
 another test function, and a value so taken may be passed on and called anywhere, as any function value;
 otherwise it is an ordinary function of its module (PROG-2), so it may call that module's
 private functions.
@@ -161,8 +177,7 @@ directory is outside the test's grants.
 With `--laws` ([law table](../laws.md)), the runner also reports a strength row per
 test beside this outcome: how strong the evidence of the test's `std.prop` and `std.model`
 calls was (held, truncated, vacuous, closed, to depth, …). A row never changes the outcome
-above, and no program reads it (R28). Under `--laws` a pass is reused only together with the
-rows recorded with it; otherwise the test is executed.
+above, and no program reads it (R28).
 
 In `hirsel.hcfg`, `Tests.grants` lists the grants for the test run, including
 directory grants. A `TestRun.grant_change` can replace all, only directories,

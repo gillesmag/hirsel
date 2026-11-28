@@ -2,7 +2,7 @@
 use hirsel_data::DataError;
 pub mod launch;
 mod vector;
-pub use vector::compose as vector_package;
+pub use vector::{compose as vector_package, compose_static as vector_static_package};
 
 pub use hirsel_data::{Descriptor, Document, Edit, Limits, PathPart, quote};
 use serde_json::Value;

@@ -139,7 +139,7 @@ commands! {
     "laws", "laws <check|write> [package-dir] [options]", "Check or refresh the generated law lock.";
         Simple(NoOption), Namespace: HELP;
     "laws check", "laws check [package-dir] [options]", "Check the static columns of the law lock without running tests.";
-        Compiler(CompilerOption), One: PackageStore, Locked, Frozen, HELP, Libraries, Store;
+        Compiler(CompilerOption), One: PackageStore, Locked, Frozen, HELP, Libraries, Store, TestCache;
     "laws write", "laws write [package-dir] [options]", "Refresh the static columns of the law lock without running tests.";
         Compiler(CompilerOption), One: PackageStore, Locked, Frozen, HELP, Libraries, Store;
     "fetch", "fetch [package-dir] [options]", "Fetch the pinned libraries a workspace uses.";
@@ -302,14 +302,14 @@ commands! {
         Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, Replay, ExpectVerdict, Laws, WriteLaws, LawsBaseline, HELP,
             Resident, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Filter, TestExact as Repeatable, TestJobs,
-            LinkOnly, TestTimeout, Rerun, TestCache, PropertyCorpus, Sim, SimSeeds, SimSeed, Release,
+            LinkOnly, TestTimeout, Rerun, TestCache, ExplainTests, TestSince, PropertyCorpus, Sim, SimSeeds, SimSeed, Release,
             DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Output,
             Libraries, Store, Inputs, Metrics, Image, Coverage, CoverageOut, CoverageBase, CoverageTargets,
             CoverageRuns, SeedBase, Emit;
-    "inspect", "inspect [package-dir | ARCHIVE.hpkg | DEPENDENCY | --core | --std] [--interface [--module MODULE] [--filter TEXT] [--json] | --foreign-header MODULE | --foreign-abi MODULE | --dependents DEF [--transitive] | --affected-tests DEF | --unused [--library]]", "Inspect a package's declarations and dependencies. The default is --interface.";
+    "inspect", "inspect [package-dir | ARCHIVE.hpkg | DEPENDENCY | --core | --std] [--interface [--module MODULE] [--filter TEXT] [--json] | --foreign-header MODULE | --foreign-abi MODULE | --dependents DEF [--transitive] | --unused [--library]]", "Inspect a package's declarations and dependencies. The default is --interface.";
         Compiler(CompilerOption), One:
             PackageStore, Locked, Frozen, Interface, InspectModule, InspectFilter, ForeignHeader, ForeignAbi,
-            Dependents, Transitive, AffectedTests, Unused, InspectLibrary, InspectStd, InspectCore, HELP,
+            Dependents, Transitive, Unused, InspectLibrary, InspectStd, InspectCore, HELP,
             Json, SourceCore, Libraries, Store;
     "image", "image [library-root] [options]", "Publish checked core and std source libraries.";
         Compiler(CompilerOption), One: HELP, Json, Libraries, Store, Inputs, Metrics;

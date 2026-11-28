@@ -471,11 +471,8 @@ A package also records whether the toolchain supplied it: an installed toolchain
 member under the invoker's library root `programs/`, or an `--inputs` package marked
 `"toolchain": true`. Any other member or published package never is, whatever its name. These
 are the invoker's trust, as `core@1` is ([launch](launch.md), the `place` bit).
-X's `tests.sources` join X's modules in X's test runs and in the queries about X's tests
-(`hirsel inspect --affected-tests`), and in no other build. `hirsel test` runs the tests
-declared in X's own `sources` and `tests.sources`, including tests with capability
-parameters, as PROG-4 specifies. Only parameterless tests can get a cached pass.
-`hirsel inspect --affected-tests` considers the parameterless tests in those same files.
+The member's `tests.sources` join its ordinary sources for testing and inspection of
+test declarations. [PROG-4](programs.md#prog-4-tests) defines test execution and pass reuse.
 A dependency's tests are compiled as its other declarations are, for ordinary checks, and
 are never selected, run or given a per-test configuration. A request never holds two
 packages with one `name@major`, so name resolution reads each identity once.
@@ -1099,20 +1096,6 @@ target, invalidates checks, images and reach results for the old environment.
 Reach results must include the FFI-8 foreign summary. Compiled calls depend on
 the callee's address and its relocated C symbol. A warm link checks the captured
 archive against its pin before invoking the linker, as a cold link does (FFI-3).
-
-**Test results.** A reusable pass depends on the test's code address (PROG-10),
-run configuration (PROG-4) and site digest. The digest is SHA-256 over the annex
-hash of every reached body, in ascending body-hash order. The toolchain fixes
-the test runner's site context. A change to reached code or a reached site makes
-the test run again, even if only the annex changes. An edit confined to unreached
-code preserves a matching pass. Foreign-reaching tests have no pass key (FFI-8).
-
-**`hirsel inspect --affected-tests`.** Accept a definition path or a package
-identity within the member's closure. For a definition, list the member's
-parameterless tests that cover it. Coverage includes reached instances, declarations
-they read transitively, folded constants and implicit reads. For a package, take
-the union over its definitions. The list includes foreign-reaching tests and can
-include tests that retain a cached pass after a particular edit.
 
 **The recipe.** R covers every reached body and annex, the foreign leaves needed
 to recompute addresses and the digests of linked archives (FFI-3). For the same
