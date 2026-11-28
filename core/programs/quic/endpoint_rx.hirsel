@@ -230,8 +230,14 @@ fn admit(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut credit: u64, h: cod
         dropped(mut e.drops, MalformedHeader)
         return
     }
-    if no_token {
-        if retry_due(e) {
+    let admission: Result[ConnectionHandle, QuicError] = if e.unconfirmed >= int.widen(
+        e.config.limits.unvalidated) {
+        Error(Limit)
+    } else {
+        reserve_handle(e)
+    }
+    if no_token && retry_due(e) {
+        if let Ok(_) = admission {
             send_retry(mut e, now, from, h, wire)
             return
         }
@@ -249,11 +255,7 @@ fn admit(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut credit: u64, h: cod
                 refuse_initial(mut e, mut c, 0x0b)
                 return
             }
-            let Ok(handle) = reserve_handle(e) else {
-                refuse_initial(mut e, mut c, 0x02)
-                return
-            }
-            if e.unconfirmed >= int.widen(e.config.limits.unvalidated) {
+            let Ok(handle) = admission else {
                 refuse_initial(mut e, mut c, 0x02)
                 return
             }

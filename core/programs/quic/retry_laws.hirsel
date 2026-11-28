@@ -170,6 +170,39 @@ fn spoofed_initials_keep_nothing() {
     }
 }
 
+fn limits_precede_retry(connections: u32, unvalidated: u32, fill: bool) {
+    let mut config = endpoint_config()
+    config.retry = Always
+    config.limits.connections = connections
+    config.limits.unvalidated = unvalidated
+    let mut server = result.unwrap(quic.endpoint(provide.random(17), take config, Some((
+        p256_identity(false), transport_config(None)))))
+    if fill {
+        let mut existing = get_retry(mut server, 41)
+        handshake_completes(mut server, mut existing.client, 3)
+    }
+    let live = quic.live_connections(server)
+    let mut client = seeded_client(42)
+    let _ = result.unwrap(quic.connect(mut client, 20, SERVER_ADDR, "server", cert_pin(
+        old_digest()), None, transport_config(None)))
+    let sent = drain(mut client, 21)
+    let mut at_server: List[quic.Event] = list.new()
+    let mut at_client: List[quic.Event] = list.new()
+    deliver(mut server, 21, CLIENT_ADDR, sent[0], mut at_server)
+    for reply in drain(mut server, 21) {
+        deliver(mut client, 21, SERVER_ADDR, reply, mut at_client)
+    }
+    if quic.live_connections(server) != live || list.len(at_server) != 0 {
+        fail("a connection refused at a limit must leave no new state")
+    }
+    if list.len(at_client) == 1 {
+        if let Closed(_, Transport(code: 0x02, frame: 0)) = at_client[0] {
+            return
+        }
+    }
+    fail("a new Initial at a limit must receive CONNECTION_REFUSED before Retry")
+}
+
 fn replayed_tokens_refused() {
     // From another IP and from another port: the token binds both (QUIC-4).
     let mut server = retry_server(17, 0, 1)
@@ -310,11 +343,15 @@ fn expired_address_token_loses_validation() {
 /// another address or port, on another connection, after its lifetime or relabeled from
 /// a NEW_TOKEN token; a bad NEW_TOKEN token is refused instead of ignored; a member of a
 /// group cannot open another member's token; an expired NEW_TOKEN still validates an address.
+/// A new Initial gets Retry when either connection admission limit is already full.
 /// oracle: RFC 9000 §8.1.2, §8.1.3, §17.2.5 and §20.1 (INVALID_TOKEN = 0x0b), RFC 9001
 /// §5.8 with its published key and nonce, and QUIC-4's 10 s Retry and 10 min NEW_TOKEN
-/// lifetimes. The Retry is parsed and its tag checked here, not by the endpoint.
+/// lifetimes and CONNECTION_REFUSED (0x02) at either limit. The Retry is parsed and its
+/// tag checked here, not by the endpoint.
 @test
 fn retry_validates_address() -> Result[(), ()] {
+    limits_precede_retry(1, 1, true)
+    limits_precede_retry(2, 0, false)
     retried_client_connects()
     spoofed_initials_keep_nothing()
     replayed_tokens_refused()
