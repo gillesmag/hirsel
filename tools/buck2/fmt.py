@@ -8,7 +8,8 @@ and the std operation index must match the code. Package law locks must be curre
 `hirsel laws check`, with the compiler built from this tree and std from core/, runs on
 each lock package a change since origin/main can move (core/tools/law_board.py).
 Changed source files must fit
-their line limits, production sources must keep test code out, and platform decisions
+their line limits, cleaned specs must stay free of revision history,
+production sources must keep test code out, and platform decisions
 must be exhaustive on the target with host `cfg`s only in host seams. A Rust change
 must pass the Apple target checks (tools/apple_check.py). The Darwin runtime
 must link against the shipped link kit when archive or link-kit inputs change.
@@ -31,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 from check_boundaries import check as check_boundaries
 from check_file_lengths import check_changed as check_file_lengths
+from check_spec_narration import check as check_spec_narration
 from check_target import check as check_target
 from check_test_runners import check as check_runners
 import apple_check
@@ -166,7 +168,8 @@ def check_cases(paths):
 def main():
     if sys.argv[1:] == ['--darwin-import-law']:
         return check_darwin_import_law()
-    if not check_file_lengths(ROOT) or not check_boundaries(ROOT) or not check_target(ROOT):
+    if (not check_file_lengths(ROOT) or not check_spec_narration(ROOT, blocking=True)
+            or not check_boundaries(ROOT) or not check_target(ROOT)):
         return 1
     if apple_check.rust_changed() and apple_check.check():
         return 1
