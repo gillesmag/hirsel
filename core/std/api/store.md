@@ -184,18 +184,8 @@ The journal ack channel holds 3 × `group_commits` + 3 acks (`open` returns
 `Full` if it is refused), and every frame send drains it first, so the journal
 task's ack send never waits.
 
-`recorded(db, branch, version)` waits on a write barrier without consuming
-journal acks, skipping it only when every frame this Db has sent is acked. It
-returns the CALL attached to a Replied operation in the live segments.
-The last published generation sets the boundary. A covering cut or memory
-mode gives None. A journal
-failure is retained on the write-notice channel, so repeated calls return the
-same `Poisoned` error. CALL carries key, args, stream and revision; the frame
-supplies CallInfo and the stream operation supplies position. `revision` is the
-32 bytes `code.revision` gave for the entry that ran, or None when the program
-has no revisions. It is written as a u32 length of 0 or 32, any other length is
-`Corrupt(Malformed)`, and a Some that is not 32 bytes is `Missing("revision")`
-before anything commits.
+The journal holds no call record (STORE-SPEC AP1a): a reply is an
+ordinary Replied streams put, and nothing reads a call back from a frame.
 
 Streams live in the streams root, keyed by
 stream bytes; a value is the position as u64 LE, the 32-byte `RequestDigest`
@@ -343,10 +333,10 @@ The paged store uses packed pages, scoped views, and journaled forks:
   or a live-head `fork` returns `Full(Journal(c))`. `serve` returns
   `Before(Full(Journal(c)), None)`, and `conclude` returns
   `Before(Full(Journal(c)), Some(p))`, handing its Pending back so a retry after
-  a checkpoint writes the original context. Here c is
+  a checkpoint writes the same reply. Here c is
   `Capacity{requested: journal + frame bytes (saturated), available: journal_limit}`.
   A journal refusal is never `NoRoom`, so it never counts toward a claim's
-  resident refusals or settle 2. A `checkpoint` or any other cut-made
+  resident refusals. A `checkpoint` or any other cut-made
   operation is the way out.
 - **Fork.** A Snapshot whose version and three root stamps match its live
   branch head takes the journal path on disk. `fork` returns after the FORK

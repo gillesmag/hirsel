@@ -157,13 +157,11 @@ Only the head runs it, in a store run under the entry's n: `Ok` commits and its
 reply is written with the effects; `Error` aborts the effects and the store keeps the
 reply alone in the aborted run's frame.
 
-Every reply a run writes carries, in the same commit, a `store.CallRecord`: the requested
-key, the exact argument bytes, the stream, and the `code.revision` of the entry that ran,
-which `transact` copies when it registers the entry. That holds for a commit, for an
-abort's kept reply, and for the runner's `store.conclude` after a body fails or runs out
-of steps. The one exception is `Failed(Gone)`, whose entry no longer exists: its reply has
-no record. `store.recorded(db, branch, v)` reads a record back from a disk store; a memory
-store keeps none.
+A reply commits with its effects, and nothing else about the call is stored: no key,
+arguments, code identity or bounds. To re-run served calls later, the operator records the
+serving process ([recording](../../../docs/recording.md)) and replays its tape with
+`hirsel tape replay`. Only the operator turns recording on, and a default deploy records
+nothing ([RUNNER-SPEC §7](../../programs/runner/RUNNER-SPEC.md#7-recording-r5)).
 
 Call `place_head(db, place, n_place, on_migrate, schema, inbox, mail, tasks, n_publisher)`
 on the task that opened the `store.Db`. The head runs `place` under `bytes n_place`
@@ -397,18 +395,8 @@ and a duplicate send returns its saved reply unchanged. The catalog changes only
 when `schema` runs in `Migrate` mode, published in one commit; in `Open` mode it only
 checks the catalog against the declaration. `store.serve` owns each
 admitted position's `Completion`. It runs the body as one isolated execution over
-one snapshot and commits the record with the reply, so neither commits alone. It
-returns a receipt for the first delivery. Replay reads the Caller back from the
-recorded stream key or claim key, and a concluded run's base, time and seed from
-its record. A run concluded after a refusal for room replays as
-`Unknown(AdmissionRefused)`. A run whose step stop differs from the record's
-replays as `Unknown(Residency)`. Its recorded-code mode requires an equal replay
-identity (the launch digest with the selected constructors, derived by
-`place_head`); otherwise its verdict is `Unknown(RevisionUnknown)`. Offline, the
-recorded code comes only from a verified installed release's `Replay` export, a
-zero-parameter `fn() -> ReplayEntry[G, H]` the package declares
-([launch](../../../docs/spec/launch.md#release-recipe-and-host-assembly)). A chosen
-candidate always runs.
+one snapshot and commits the reply with the body's effects. It returns a receipt
+for the first delivery.
 
 **Operating a place.**
 `operate(config, stop, status, watch)` owns a place from store open to store close.

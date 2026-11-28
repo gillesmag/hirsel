@@ -203,10 +203,9 @@ the leading run of arguments that are recognised private launch options: the fir
 that is not one ends it, and that argument and every one after it become `Args` verbatim, so a
 private option written after a place argument is never read as one. `--hirsel-install`<!-- doc-ref: external -->
 and `--hirsel-activation=<version>`<!-- doc-ref: external --> are place arguments, read from `Args`
-by `runner.launch_selection`, so they come after every private option. Five words are read
+by `runner.launch_selection`, so they come after every private option. Four words are read
 from the first argument after the prefix, and only in a place: `--hirsel-dry-run <dir>`<!-- doc-ref: external -->,
-`--hirsel-store-verify <dir>`<!-- doc-ref: external -->, `--hirsel-store-repair <dir>`<!-- doc-ref: external -->,
-`--hirsel-tapes-check=<writer-digest> <dir>`<!-- doc-ref: external --> (launch word 20, below) and
+`--hirsel-store-verify <dir>`<!-- doc-ref: external -->, `--hirsel-store-repair <dir>`<!-- doc-ref: external --> (launch word 20, below) and
 `--hirsel-prepare`<!-- doc-ref: external --> (below). The linker bakes a `place` bit into the executable's launch
 configuration when the program reaches the toolchain's `runner` package, which holds every
 reader of these words. The link decides by where the package came from, never by its name: the
@@ -408,24 +407,20 @@ implement is `Unsupported`. There are three roles:
 | Role | Exports | Required signature | Grants | Invoked by |
 |---|---|---|---|---|
 | `Serve` | exactly one, named `main` | PROG-3's entry | the grant bindings, approved by the operator for each deploy or by the caller of `hirsel run` | a launch of the assembled executable: `hirsel run`, the host's describe, preview, prepare and serving children, a standalone install |
-| `Replay` | zero or more, one per Place pairing the package offers for replay | `pub fn NAME() -> runner.ReplayEntry[G, H]`, no parameters and not `waits` | none, ever | the offline replay resolver (below, "Recorded-code replay"), on a release the local principal has installed, and `hirsel replay --candidate`<!-- doc-ref: planned --> on a package the local principal names |
+| `Replay` | zero or more, one per Place pairing the package offers for replay | `pub fn NAME() -> runner.ReplayEntry[G, H]`, no parameters and not `waits` | none, ever | `hirsel replay --candidate`<!-- doc-ref: planned --> on a package the local principal names (below, "Replay of a served call") |
 | `Publish` | zero or more, each a function the package publishes for invocation by name | a `pub fn`, not `waits`, whose parameter and result types have a PACK-15 adapter and that takes no capability parameter | none: no grant binding names it | only an explicit owner authorization over the exact (R, name, `Publish`) (below, "Authority"); the invocation path is not specified yet, so no host invokes one today |
 
 Roles are compared exactly, also between exports of equal signature: a `Replay` export is
-never launched as a program, and `main` is never run by the replay resolver, even when `main`
+never launched as a program, and `main` is never run by replay, even when `main`
 takes no parameters. A program whose closure includes the runner's Place code (the `place`
-bit, "Describe launch") and reaches no foreign function declares at least one `Replay` export, so turning CALL
-recording on for an installed release never needs a rebuild: any call it records has a grant-free factory to replay under; the build refuses such a
-program without one and names the `exports` field. A program without the `place` bit, and a
+bit, "Describe launch") and reaches no foreign function may declare `Replay` exports; none is required, because no Store holds a call for one
+to replay (RUNNER-SPEC §7). A program without the `place` bit, and a
 program that reaches foreign code, which is never replayed
 ([FFI-8](foreign.md#ffi-8-a-program-that-reaches-foreign-code-is-never-recorded-replayed-or-reused)),
-has an empty `Replay` set. Which
-`Replay` export pairs with which activation is decided when a recording is resolved, never at
-admission, because only the activation's own registration says which `place`, `migrate` and
-`schema` it selected.
+has an empty `Replay` set. No host pairs a `Replay` export with an activation.
 
 **Authority.** Knowing an export grants nothing. Its name, its member's address or identity,
-R, the replay directory commitment (below) and the image digest are names: holding one lets a
+R and the image digest are names: holding one lets a
 party ask for nothing it could not ask for without it. `Serve` runs only through a launch the
 host or the local caller makes, with the grants that launch approves. `Replay` runs only in
 the offline replay runtime with no grant; the factory takes no parameter, so it holds no
@@ -474,22 +469,10 @@ from source to obtain v5 and replay support. A place's `place`, `migrate`, handl
 and launch code is reached from `main`, so the closure covers it. Code reached only from a
 `Replay` export, the factory and any helper only it calls, is in the closure too.
 
-**Serving image and replay directory commitment.** Assembly emits native code from the
+**Serving image.** Assembly emits native code from the
 closure of the `Serve` export alone: no group, body or value reached only from a `Replay`
-export enters the executable, and the executable holds no replay factory or replay-only
-symbol. Two recipes that differ only in their `Replay` exports would then link to the same
-serving bytes, so an old recording could not tell which factory was in force when it was
-written. The serving image therefore carries, in its image metadata, the 32-byte **replay
-directory commitment**: SHA-256 over `u8 26 ‖ "hirsel.replay-directory.v1" ‖` the canonical
-encoding of the `Replay` exports (name, member identity, address and closed signature, in
-name order), followed by the hash of every group, body, annex and value reached from them,
-each list in strictly ascending order of hash. Assembly computes it from the admitted recipe
-before linking and writes it into the image, so the image digest, which is taken over the
-finished image's bytes ("Immutable launch identity"), covers it. Verification recomputes it
-from the admitted recipe and compares it with the bytes in the image. Format 15 and the
-store's `releases` rows are unchanged: the recorded replay identity already hashes the
-writer's image digest (RUNNER-SPEC §7). A program with no `Replay` export carries the
-commitment of the empty directory. The annexes hold the site
+export enters the executable, and the executable holds no replay factory, replay-only
+symbol or replay directory commitment. The annexes hold the site
 maps failures report, so a comment that moves lines changes R but no address. The optimized
 native link stores coordinates for the site words its retained sections reference. Each
 surviving site word keeps its original value. R does not cover the host's toolchain: one R
@@ -639,11 +622,11 @@ build cache, where a power cut may turn a write into a miss, is never used for t
 Pin acquisition, reservation and deletion take one collection lock, so no object or image is
 removed between a presence check and the pin that keeps it. Collection removes only what no
 root reaches. The roots are the union of: the assembly record of each retained activation
-(current, previous, and each live `releases` interval), each pending record, each recording pin, and
-each live reservation. An assembly record keeps its image, its recipe and the recipe's closure.
+(current and previous), each pending record, each recording pin, and each live reservation. No
+older `releases` interval is a root: nothing re-runs a stored call, so no retained journal needs its
+code (RUNNER-SPEC §7). An assembly record keeps its image, its recipe and the recipe's closure.
 The host keeps a per-store index from activation version to the assembly record that serves it,
-so the store's `releases` rows keep their format. Each entry also holds what the activation's
-registration selected ("Recorded-code replay" below), and the index is searchable by selection digest. A decided selection, a commit, an Installed
+so the store's `releases` rows keep their format. A decided selection, a commit, an Installed
 outcome (at the attempt's `v`), a genesis adoption, a no-record group's adoption (at the read's
 activation) and a host-run install write it; a probe's
 intent never does (RUNNER-SPEC §14.3 "What serves"), and a recording pin names the assembly record of
@@ -669,72 +652,27 @@ host that does not answer exits 75 "temporarily unavailable"; a reader error is 
 (FFI-8), and runs the verified image from the host image store. Replay takes the
 arguments and launch metadata from the recording.
 
-**Recorded-code replay.** A Store CALL record, and a portable `.hrep` witness made from one,
-carries the recorded replay identity: the selection digest over the writer's image digest and
-the identities of the `place`, optional `migrate` and `schema` the activation selected
-(RUNNER-SPEC §7). It carries no executable or checked program bytes. `ReplayMode::RecordedCode`
-runs a recorded call under the code that wrote it, resolved only from a release installed on
-this host, and never fetches anything over the network.
-This applies to CALL records written while CALL recording was explicitly turned on; it
-assumes no Store holds any, and a Store without them has nothing for it to resolve.
+**Replay of a served call.** No Store holds a call record (RUNNER-SPEC §7, STORE AP1a),
+so no host resolves recorded code, and an activation has no replay identity, selection digest
+or owner replay pin. A served call is re-run only from a tape of its serving start, which carries the recorded image
+itself ("Recording a group" below; [recording](../recording.md)).
 
-- **Install and retain.** A release is replayable here only after it is installed: its
-  approved assembly record and its whole v5 closure, `Replay` exports included, are in the
-  host's stores and rooted ("Durable publication"). Every Installed outcome, genesis
-  adoption, no-record adoption, decided selection and host-run install that writes the
-  activation index also writes, for that activation, the selection digest its open reported,
-  with the entry revisions and the `n` and `s` bounds its registration selected and its
-  `n_place`; a standalone install that the host adopts writes them at adoption. Retention
-  is a mechanism: an owner pin on the assembly record is a durable retention root of that
-  Store. Admission refuses before the pin is acknowledged, and an acknowledged root keeps its
-  whole closure until an explicit release and survives that Store's recovery, as a recording
-  pin is synced before `Pinned`. The bytes a root holds are measurable per root and count
-  under the Store's existing charging. After release, collection may remove the record, and
-  its calls then resolve as `RevisionUnknown`, never under other code. With no policy
-  configured a root is kept until it is released; that is a default behaviour, not a promised
-  duration. Retention windows, caps, who pays and when to release are operator policy. No
-  guarantee spans Stores beyond a self-contained exported bundle.
-- **Resolve.** The resolver looks the recorded selection digest up in the activation index.
-  The index is a hint and decides nothing. For each assembly record it names, the resolver
-  pins the record for the run, then verifies, in this order: the image's bytes hash to the
-  record's image digest; the image's replay directory commitment equals the one recomputed
-  from the record's admitted recipe; the `Replay` exports of that recipe are materialized
-  (below), and each factory's returned `place`, `migrate` and `schema` identities, with the
-  record's image digest as the writer digest, recompute the recorded selection digest. One
-  export that recomputes it is the candidate. The recorded key must then be registered by that
-  `place`, at the `n_place` of the index entry that named the record and never at a
-  constant of the factory, with the recorded revision and both recorded bounds before
-  the handler is invoked; a mismatch is `Unknown(RevisionUnknown)`. Records that share one
-  image digest share one commitment and one directory, so the entries that pass give one
-  candidate (records that differ only in grants or `n_place` are such twins). No candidate, or two candidates whose image digests or commitments differ,
-  is `Unknown(RevisionUnknown)`, and nothing runs. A record whose image or objects fail
-  verification is corruption, reported as the failure of that check and never as
-  `RevisionUnknown`. No rule resolves replay code from an entry revision, a release
-  identity or an image digest alone: each names code without saying which factory pairs with
-  the recorded selection.
-- **Materialize.** The offline driver lowers the closure of the selected `Replay` export,
+- **Materialize.** For `hirsel replay --candidate`<!-- doc-ref: planned -->, the offline driver lowers the closure of the selected `Replay` export,
   verifying each final CoreIR module as assembly does, and links it with the replay runtime.
   The replay runtime's provider table holds the projected witness Store and nothing else: no
   live provider, grant constructor, foreign entry point or process launch. Any other provider
   operation the replay closure reaches, directly or through an indirect adapter, has no
   capability to be called with, since the factory takes none; if reached it is a run stop
-  (`Unsupported`). The registration and the handler run under the recorded limits against
-  the projected witness state. A recorded migration identity takes part in the match, and no
-  migration runs. An upload read whose body is not present locally and digest-verified is
+  (`Unsupported`). The registration and the handler run under the witness's limits against
+  the projected witness state, and no migration runs. An upload read whose body is not present locally and digest-verified is
   `UnresolvedUpload`; a read the projection cannot answer is `Outside`. Materialized replay
   code may be cached under the key (R, export name, toolchain fingerprint), like a native object.
-- **Commands.** `hirsel replay WITNESS [--state HOST_STATE] [--json]`<!-- doc-ref: planned -->
-  runs `RecordedCode` with this resolver. `hirsel replay WITNESS --candidate DIR [--entry NAME]`<!-- doc-ref: planned -->
-  runs `Candidate` mode on the package at DIR: it builds DIR's v5 recipe locally and selects
+- **Commands.** `hirsel replay WITNESS --candidate DIR [--entry NAME]`<!-- doc-ref: planned -->
+  runs the package at DIR against a witness: it builds DIR's v5 recipe locally and selects
   its only `Replay` export, or the one `--entry` names when DIR declares several; a package
-  with none, or several and no `--entry`, is refused before anything runs. The candidate's
-  code digest may differ from the recorded one; that is its purpose. A comparison with the
-  original first reproduces the recorded observation under `RecordedCode`, then runs the
-  candidate on the same projected witness, and reports both builds and the bounds each run
-  actually had. The candidate registers under its own adapter limits; the report claims a
-  same-limits comparison only when the candidate's registered bounds equal the recorded ones.
-  An exact-build claim also needs the retained record that recorded the call. `Outside` and
-  `UnresolvedUpload` are reported as such, in both modes.
+  with none, or several and no `--entry`, is refused before anything runs. `Outside` and
+  `UnresolvedUpload` are reported as such. No serving path makes a witness, because a Store
+  holds no recorded call; a witness made from a tape is not specified yet.
 
 When the host starts, before any collection, it reconciles every attempt. Staging with no
 pending record is removed. A pending record that no surviving child or held answer can decide
@@ -842,35 +780,15 @@ image; `admit_refuses` covers each refusal above, and nothing is assembled until
 pass; `shared_digest`, where two recipes sharing one digest and one recipe with two digests
 each keep their own record, bytes and allowance through a host restart and a collection;
 `site_only_change`, where a moved comment keeps every address, changes R, and the failure sites
-reported move with it. Untested until v5 is built: `swapped_factory`, where two recipes whose
-serving closures are equal and whose `Replay` factories differ give two images, two
-commitments and two selection digests, and a call recorded under one resolves to its own
-factory and is `RevisionUnknown` with only the other installed; `granted_main_not_replayed`,
-where a `main` that takes a `Clock` grant and writes a startup line before `runner.main` is
-never run by the resolver (no line, no clock read) while its `Replay` export reproduces the
-recorded call; `serving_image_has_no_replay_code`, where the serving executable's symbols
+reported move with it. Untested until v5 is built: `serving_image_has_no_replay_code`, where the serving executable's symbols
 and data hold no object reached only from a `Replay` export and its dormant Places hold no
 per-Place replay state (PACK-17); `replay_export_roles`, where a `Replay` export with a
-parameter, a `waits` factory, a recipe with a foreign leaf and a `Replay` export, two
-exports with one name, and a `place`-bit program with no `Replay` export are each refused,
+parameter, a `waits` factory, a recipe with a foreign leaf and a `Replay` export, and two
+exports with one name are each refused, a `place`-bit program with no `Replay` export builds,
 a zero-parameter `main` listed as `Replay` is refused as a role mismatch, and a `Publish`
 export with a capability parameter or a grant binding is refused;
-`replay_twins_resolve`, where two records that differ only in `n_place` resolve a call
-recorded under each to one candidate at its own allowance, and a call recorded at an
-allowance no index entry names is `RevisionUnknown`. The oracle of each is the hand-derived
+The oracle of each is the hand-derived
 outcome stated here.
-
-Version note (2026-11-28, recipe v5 with declared typed exports): the recipe lists declared
-exports with roles in place of its one entry; admission walks each export's closure and
-verifies their union once; the serving image carries the replay directory commitment;
-`RecordedCode` resolves only from an installed, verified release. Deleted in the same build
-change, with no compatibility path: the v4 recipe reader and writer (a v4 R is `Unsupported`
-and is republished from source; a host whose state holds a v4 assembly record refuses to
-start, naming the record, since recovering a retained image's launch settings reads its
-recipe, and its groups are redeployed from source onto fresh host state);
-and every path that infers a release's replay code from its revision, release identity or
-image digest alone, including a recorded-code run of another image's callbacks under the
-writer's digest outside `tape check`'s equal-commitment rule (RUNNER-SPEC §7).
 
 Version note (2026-11-21, deploy trust): the recipe lists grant bindings by parameter instead of
 sorted grant strings, and object lengths; admission is bounded before the host asks for
@@ -918,7 +836,7 @@ listener.
 
 *(See RUNNER-SPEC v2.45 and STORE-SPEC v2.57.)*
 
-`hirsel store rehearse DIR --release NEW` opens a private copy-on-write image of the place's offline store at DIR, runs NEW's `on_migrate` and then `schema` in mode `Migrate` against it, and prints what an activation would do: each table and index the declaration adds, drops or renames, each backfill with its row count, each unique index whose backfill would fail with the first conflicting key pair, and the sizes `store.sized` derives for the place's root limit with any `Shortage`. It commits nothing to DIR and exits nonzero when the activation would fail. `hirsel dev` (below) activates each edit through the ordinary install and reopen. Neither verb has a mode the serving path lacks: both run the ordinary place open (RUNNER-SPEC §6). Each backfill line names why the index rebuilds (`new index`, or the inputs whose revision changed). A store another process holds exits 75. `hirsel store verify DIR --release EXE` and `hirsel store repair DIR --release EXE` start the release the same way, verify on a copy and repair on DIR itself; launch word 20 says which (0 serves, 1 dry-run, 2 store verify, 3 store repair, 4 tape check), and [STORE-SPEC §15.6](../../core/programs/store/STORE-SPEC.md) has what verify and repair do. Store verify checks the store and its indexes, which says nothing about whether the store's recorded calls can be replayed: neither a clean scrub nor the executable's `place` bit establishes that. Where verify, `Status` or any report claims recorded-code replay availability, the claim comes from the host-side installed-release check of "Recorded-code replay" (the same resolver `hirsel replay`<!-- doc-ref: planned --> uses, run without invoking a handler): each activation of the store's `releases` rows whose calls it claims resolves to one verified installed candidate. `hirsel tape check DIR --recorded WRITER --release WITNESS` starts WITNESS on a copy and carries WRITER's 32-byte executable digest in launch word 27. [RUNNER-SPEC §7](../../core/programs/runner/RUNNER-SPEC.md#7-recording-and-re-execution-r5-at-store-spec-v24) defines the check.
+`hirsel store rehearse DIR --release NEW` opens a private copy-on-write image of the place's offline store at DIR, runs NEW's `on_migrate` and then `schema` in mode `Migrate` against it, and prints what an activation would do: each table and index the declaration adds, drops or renames, each backfill with its row count, each unique index whose backfill would fail with the first conflicting key pair, and the sizes `store.sized` derives for the place's root limit with any `Shortage`. It commits nothing to DIR and exits nonzero when the activation would fail. `hirsel dev` (below) activates each edit through the ordinary install and reopen. Neither verb has a mode the serving path lacks: both run the ordinary place open (RUNNER-SPEC §6). Each backfill line names why the index rebuilds (`new index`, or the inputs whose revision changed). A store another process holds exits 75. `hirsel store verify DIR --release EXE` and `hirsel store repair DIR --release EXE` start the release the same way, verify on a copy and repair on DIR itself; launch word 20 says which (0 serves, 1 dry-run, 2 store verify, 3 store repair; any other value is refused), and [STORE-SPEC §15.6](../../core/programs/store/STORE-SPEC.md) has what verify and repair do. A store holds no recorded calls (RUNNER-SPEC §7), so no verify, `Status` or report claims replay availability for one. There is no tape check: re-running a served call is a replay of a recorded serving start (`hirsel tape replay`, [RUNNER-SPEC §7](../../core/programs/runner/RUNNER-SPEC.md#7-recording-r5)), and launch word 27 is unused.
 
 Backfill counts give the source rows read and the rows emitted into the
 preview image. A unique backfill reports the first duplicate by encoded

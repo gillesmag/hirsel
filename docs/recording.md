@@ -70,6 +70,19 @@ language-level fault of a run without recording when that run's inputs recur. It
 recover such a run's inputs, and it does not reproduce a fault in that build's machine
 code, native stack layout or host memory pressure.
 
+## Recording a serving Place
+
+A tape is the only record of what a serving Place ran. The Place's store keeps no call
+record: a reply commits with its effects, and nothing about the call's entry, arguments,
+code or bounds is stored ([RUNNER-SPEC §7](../core/programs/runner/RUNNER-SPEC.md#7-recording-r5)).
+To re-run served calls later, the operator records the serving start, either by starting a
+recording build with `HIRSEL_RECORD` (or `hirsel run --record`) or by registering a
+[recording group](spec/launch.md) on a platform host. No program, entry, client or deploy
+default turns recording on, and a default serving deploy records nothing. A recorded
+Place writes the same journal and checkpoints as an unrecorded one. `hirsel tape replay`
+re-runs the start offline, on the same build or, with `--backend` or `--release`, on another
+build of the same revision (below).
+
 ## What a recording holds
 
 A recording holds the values the run receives at the replay point, in the run's order:
