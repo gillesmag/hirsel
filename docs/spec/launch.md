@@ -875,14 +875,10 @@ recovery or a new hold on the same root. Releasing one hold preserves every othe
 
 The Store reports held bytes per reference as the sum of the canonical object lengths
 reachable from it, once per typed key (expanded C for a library). Two holds can report
-the same bytes. Ordinary Store accounting charges the stored data. The Store binds
-retention settings at open under [SET-1 to SET-4](settings.md). The operator sets
-retention duration and availability terms outside Hirsel.
-
-| Setting | Default and effect |
-|---|---|
-| `store.retention.payer` | The Store's ordinary charge account. An operator may assign a payer for a new hold. |
-| `store.retention.byte_limit` | The Store's applicable data budget. An additional byte ceiling limits new holds. A smaller ceiling preserves acknowledged holds. |
+the same bytes. The Store charges held bytes like other Store data. Only the ordinary
+Store data budget applies. If that budget cannot fund a hold, the Store refuses the
+hold before acknowledgement. The operator sets retention duration, payer, caps and
+availability terms outside Hirsel.
 
 **CAC-5. Restore, invoke and replay.** A supported host can restore a retained R
 under ordinary release admission. Only a publisher authorized by the owner for that
