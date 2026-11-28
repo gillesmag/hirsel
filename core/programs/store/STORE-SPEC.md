@@ -33,7 +33,14 @@ For retained publications and incidents, see [CAC-4 (not yet built)](../../../do
 - Module `store`, in package `store`.
 - **Dictionaries are values.** A table takes `codec.Key[K]` and `codec.Codec[V]` values. It takes no `codec` bound.
   - Use a type annotation to select a derived dictionary, for example `let c: codec.Codec[Account] = codec.of()`.
-- **Every handle names its store.** `Table`, `Index`, `Branch`, `Snapshot`, `Ticket` and `CallId` carry the 16-byte `StoreId`. `Snapshot` and `Ticket` also carry the number of the Db's open (§1.12). A handle from another Db is `Foreign`. That is checked before any effect.
+### 1.12 Handles and their store
+
+- `StoreId` is the 16-byte identity in every file header (§2.3).
+- `open` is the open's number: on log@1, the first journal segment this open created; on objects@1 and sim@1, a writer open's epoch; for a follower, `2⁶³ | n` with n from a process-wide counter (§12.1, v2.47). Segments and epochs are never reused and stay below 2⁶³, so it is unique per open of a store, and a follower's never equals a writer's.
+- A handle is checked against the Db or Snapshot it is used with before anything is read or written:
+  - `Table`, `Index` and `Branch` must name the same `StoreId`. A Table or Index from an earlier open of the same store reads validly, because every use checks its id against the catalog it reads; a write also needs the table id in the write Tx's registry (`Stale`, I3, §1.2).
+  - A `Snapshot` passed to `fork` or `pin`, and every `Ticket`, must also carry this open's number.
+- Any mismatch is `Foreign`, and nothing changes.
 
 ### 1.1 Opening and closing
 
@@ -845,16 +852,6 @@ The writer accounts for Memory rows. AP15 defines the exact charge at open and t
 
 **Paging later needs no change to node bytes.** A NODE frame is self-contained (§2.5), and the manifest names every pack. A store with a positioned read (finding 10) can keep the node table's pack and offset in place of the Arc and load a node on first touch. Only the in-memory record changes.
 
-### 1.12 Handles and their store
-
-- `StoreId` is the 16-byte identity in every file header (§2.3).
-- `open` is the open's number: on log@1, the first journal segment this open created; on objects@1 and sim@1, a writer open's epoch; for a follower, `2⁶³ | n` with n from a process-wide counter (§12.1, v2.47). Segments and epochs are never reused and stay below 2⁶³, so it is unique per open of a store, and a follower's never equals a writer's.
-- A handle is checked against the Db or Snapshot it is used with before anything is read or written:
-  - `Table`, `Index` and `Branch` must name the same `StoreId`. A Table or Index from an earlier open of the same store reads validly, because every use checks its id against the catalog it reads; a write also needs the table id in the write Tx's registry (`Stale`, I3, §1.2).
-  - A `Snapshot` passed to `fork` or `pin`, and every `Ticket`, must also carry this open's number.
-- Any mismatch is `Foreign`, and nothing changes.
-- Cost: one 16-byte compare per call (GUESS: below the noise of R1).
-
 ### 1.13 Trigger rows: the attempt fence and the hold mark (v2.31 AO3)
 
 Triggers and the step wrapper are a library over transact entries (ENDSTATE storage::triggers, storage::steps). The store adds no API, frame kind or tree for them: a trigger row is a row of the library's own table, and the trigger build implements both names below. They are named here because each is a store-level fact about which commits land.
@@ -1003,56 +1000,19 @@ L16, L17, L31 and L38 are restated in place in §5 and §11 for the v2.57 handle
 
 AP1 defines the disk format word and refusal point. The frame envelope, checksums, journal continuity and extension rules apply to every backend.
 
-All integers are little-endian unless marked BE. "str" means a u16 length followed by that many UTF-8 bytes; the decoder checks the UTF-8 (`Malformed`). "bytes" means a u32 length followed by the bytes.
+### 2.1 Frame
 
-### 2.1 Frame (every file is a sequence of frames)
-
-| Offset | Size | Field | Rule |
-|---|---|---|---|
-| 0 | 2 | kind u16 | 0 is invalid |
-| 2 | 2 | flags u16 | bit 0 = MUST; bits 1–15 must be zero, else `Flags` |
-| 4 | 4 | len u32 | payload length; above the kind's limit (§2.7), or above `UNKNOWN_LIMIT` for an unknown kind, is refused before any allocation |
-| 8 | 8 | check u64 | xxh3-64 (seed 0, default secret) of the 33-byte binding `identity[16] ‖ role u8 ‖ seq u64 LE ‖ offset u64 LE`, then bytes [0, 8) of this head, then the payload. A mismatch is `Checksum`. |
-| 16 | len | payload | decoded exactly; bytes left over are `Malformed` |
-
-**The binding.**
-- `identity` comes from the file's HEADER. For the HEADER frame itself, it comes from that HEADER's own payload, which is then compared with the manifest's (L19).
-- `role` and `seq` are the file's: from its name for segments, packs and END files, and the HEADER's `seq` (the generation) for MANIFEST.
-- `offset` is the frame's first byte in its file.
-- So a frame is valid only in the one place its writer put it: a copy from another store, another file or another offset fails its check.
-- Copy-forward (§3.5) recomputes the check of each node it moves.
-
-**Why xxh3-64** (E1, ruled 2026-11-16):
-- xxh3-64 is fast on short inputs. The frame check hashes the file identity, role, sequence, and frame offset with the header and payload so it detects misplaced frames.
-- It is 64 bits.
-- It is the checksum of the compiler store and the tape, so the project has one checksum.
-- Detection is probabilistic: about 2⁻⁶⁴ per damaged frame (E4).
-- It is library code: `std.check` (E7), not a core operation.
+The frame layout is defined in [the Store format reference](STORE-FORMAT.md#directory-frames).
 
 ### 2.2 Files and their roles
 
-| File | Role | Contents | Written |
-|---|---|---|---|
-| `MANIFEST` | 1 | HEADER, then exactly one MANIFEST frame; unknown kinds per §2.7 may come before or after it, within `UNKNOWN_ROOM` (V1). | `.tmp`, sync, rename, sync_dir (log@1); on objects@1 the bytes are `m-<generation>-<epoch>-<digest>`, created once and named by a CHECKPOINT entry's MARK (§12.2) |
-| `j-<seq>` | 2 | HEADER, then COMMIT frames | created at open and at each cut; appended by the journal task |
-| `p-<seq>` | 3 | HEADER, then NODE frames, children first | `.tmp`, sync, rename, sync_dir |
-| `j-<seq>.end` | 4 | HEADER, END | created with its segment; rewritten whole (open `Write` truncates) and synced by the journal task |
+[Directory files and roles (§2.2)](STORE-FORMAT.md#directory-files)
 
 objects@1 has its own names (§12.2): entries (role 2), MANIFESTs (role 1), packs (role 3), `head` (role 7) and locator chunks (role 8, v2.47).
 
 ### 2.3 HEADER (kind 0x0001, MUST): the first frame of every file, 56-byte payload
 
-| Off | Size | Field | Rule |
-|---|---|---|---|
-| 0 | 8 | magic | `HIRSTORE`, else `Header` |
-| 8 | 4 | format u32 | the format word in §11.1 AP1 |
-| 12 | 1 | role u8 | 1 manifest, 2 journal segment (and an objects@1 entry), 3 pack, 4 end file, 7 the objects@1 `head` (v2.46), 8 an objects@1 locator chunk (v2.47); must match the file's or object's name |
-| 13 | 1 | authority u8 | 0 = log (unchanged for every existing directory store), 1 = objects, 2 = sim (§12.1), the same in every file of the store; a memory store writes no file. 3–255 are `Unsupported` |
-| 14 | 2 | zero | |
-| 16 | 16 | identity | equal to the manifest's, else `Header` (a file from another store) |
-| 32 | 8 | epoch u64 | 0, except in every objects@1 object (entry, MANIFEST, pack, `head`), where it is the creating epoch (≥ 1) and must match the object's name (§12.2); non-zero elsewhere is `Unsupported` |
-| 40 | 8 | seq u64 | manifest generation, segment number or pack number (role 4: its segment's); must match the file name |
-| 48 | 8 | prev_end u64 | segment only: the valid byte length of segment seq − 1, or 0 when the manifest's cut covers it. 0 for other roles. |
+[HEADER fields (§2.3)](STORE-FORMAT.md#header-fields)
 
 **Writer schema.** The writer schema of each table is in the catalog tree, which the manifest roots, and is matched by name at `table` (SEM-10). The catalog changes only at a manifest swap, so one copy is exact.
 
@@ -1066,13 +1026,7 @@ Keyed claims reserve journal bytes as specified by [HTTP K-7](../../../docs/spec
 
 **COMMIT (kind 0x0011, MUST)**, payload:
 
-| Field | Encoding |
-|---|---|
-| branch | u32 |
-| version | u64: must equal the branch head + 1 during replay, else `Gap(version)` |
-| at | u64 milliseconds |
-| sections | u8 count, 1–4; each section is: tag u8, strictly ascending (the catalog never appears). Tags 0 (data) and 1 (streams) are ops u32, then ops. Tag 2 is the stream control row (format 6, below) and tag 3 the keyed edits ([HTTP K-4](../../../docs/spec/http.md#k-4-the-store-control-extension)). No section carries a call (AP1a). |
-| op | tag u8 (1 put, 2 delete), key bytes, value bytes only when tag = 1 |
+[COMMIT fields (§2.4)](STORE-FORMAT.md#commit-fields)
 
 - Ops are in ascending key order with no duplicates; the writer emits them from the op list sorted and deduplicated.
 - The decoder does not check order (§2.8): applying a checksummed frame in order gives the state the writer had either way.
@@ -1086,9 +1040,7 @@ AP1a sizes the data and streams sections of a one-key commit.
 
 **END (kind 0x0012, MUST)**, in `j-<seq>.end` after its HEADER, payload 8 bytes:
 
-| Field | Encoding |
-|---|---|
-| d | u64: a byte length of segment `seq` whose every byte was synced before this frame was written; always a frame boundary |
+[END fields (§2.4)](STORE-FORMAT.md#end-fields)
 
 - The whole END file is 72 + 24 = **96 bytes**.
 - It is created beside its segment with `d` = 72 (the HEADER alone: 16 + 56), synced, and named by the same `sync_dir` as the segment (§3.2).
@@ -1097,12 +1049,7 @@ AP1a sizes the data and streams sections of a one-key commit.
 
 **Keys in trees.**
 
-| Tree | Key | Value |
-|---|---|---|
-| data, table rows | table id u32 BE ‖ `Key[K]` bytes | schema number u16 LE ‖ the `Codec[V]` bytes under that schema (D1) |
-| data, index entries | index id u32 BE ‖ `Key[J]` bytes ‖ `Key[K]` bytes | empty. A `put` whose old and new index keys are byte-equal writes no entry (J1). |
-| streams | stream name | terminal stream value (§2.4, AH3) |
-| catalog | 1 ‖ table name, or 2 ‖ table id u32 BE ‖ index name | kind u8, id u32, owner u32, schema epoch u64, key schema bytes, value schemas (u16 count; each: number u16, fingerprint u64, schema bytes; ascending, retired numbers absent, next number u16), by-identity bytes, revision bytes (empty = absent) |
+[Catalog and stream keys (§2.4)](STORE-FORMAT.md#tree-keys)
 
 **Initial values (orchestrator, 2026-11-16 02:31, from store-build-1010's question; reversible until S2 lands).**
 - Catalog value `kind`: 1 = table, 2 = index, the same numbers as the catalog key prefix.
@@ -1162,37 +1109,7 @@ A reader walks every frame from offset 72 to the end of the file. Exactly one is
 
 ### 2.7 Kinds, limits and the rule for new kinds
 
-| Kind | Frame | File or role | MUST | Payload limit in bytes |
-|---|---|---|---|---|
-| 0x0001 | HEADER | First frame of every file | 1 | 56 |
-| 0x0011 | COMMIT | Journal | 1 | 16,777,280 (AP1a, AP4a) |
-| 0x0012 | END | Journal end file | 1 | 8 |
-| 0x0013 | FORK | Journal | 1 | 281 (AP19) |
-| 0x0021 | PAGE | Data, inventory and Tiered data packs | 1 | 8,384 (AP3) |
-| 0x0022 | BLOB | Blob and Tiered blob packs | 1 | 16,711,688 (AP8) |
-| 0x0023 | PACK_INDEX | Tiered packs | 1 | 1 MiB minus the 16-byte envelope (§13.1) |
-| 0x0031 | MANIFEST | MANIFEST | 1 | AP4a |
-| 0x0040 | CLAIM | CLAIM entry after LINK | 1 | 24 |
-| 0x0070 | FENCE | MANIFEST | 1 | 4 |
-| 0x0071 | RESTORE_ORIGIN | Restored MANIFEST | 1 | §15.3 |
-| 0x0080 | Export stamp | EXPORT | 1 | 164 |
-| 0x0081 | Preparation metadata | PREPARED | 1 | 1,048,832 (AP1b) |
-| 0x0082 | Catalog delta | PREPARED | 1 | 2,097,480 |
-| 0x0083 | Inventory | PREPARED | 1 | 20 |
-| 0x0084, 0x0085 | Prepared rows, activation rewrites | PREPARED | 1 | 16,715,784 |
-| 0x0086, 0x0087 | Metadata, entry op | ROUND | 1 | 1,048,832 and 16,715,784 respectively |
-| 0x0088, 0x0089 | Metadata, step | STEPS | 1 | 1,048,832 and 16,715,784 respectively |
-| 0x008A | Round history | SCRUB | 1 | §11.17 |
-| 0x008B | Migrate source map | PREPARED | 1 | 1,048,832 (§13.10a) |
-| 0x0090 | MARK | CHECKPOINT entry after LINK | 1 | 8,213 |
-| 0x00A0 | HEAD | Head object after HEADER | 1 | 136 |
-| 0x00B0 | LINK | Entry after HEADER | 1 | 24 |
-| 0x00C0 | LOCATE | CHECKPOINT entry after MARK, or locator chunk | 1 | 1 MiB |
-| 0x00D0 | AUTHORITY | Head after HEAD | 1 | 64 KiB |
-| 0x00E0 | ORIGIN | Head at epoch 2 or higher, after AUTHORITY and any ATTACH | 1 | 49 |
-| 0x0100–0x0105 | ATTACH, INDEX, TERM, REG, XINDEX, FOOTER | Head and host stream objects (§12.11.2) | 1 | 512, 727,480, 32, 1,048,576, 16,777,216 and 32 respectively |
-| 0x0110, 0x0111 | Archive head and index | Archive roles 16 and 17 | 1 | 65,536 minus the HEADER and frame envelope |
-| 0x0020, 0x0030, 0x0050, 0x0060 | Reserved | Never assigned to new frames | — | Extension rules below |
+The §2.7 kind registry is defined in [the Store format reference](STORE-FORMAT.md#frame-kinds).
 
 **FENCE.** Its payload is one little-endian `u32`, the cumulative opener
 obligation level. Absence identifies an unfenced store. Zero, a duplicate, a
@@ -2355,33 +2272,7 @@ PreparedTarget { describe: Bytes, release: Bytes, digest: Bytes, resident_limit:
 
 The built `PreparedTarget` ends `resident_limit u64, checkpoint_task_bytes u64` (92 + d bytes). Format 3 deletes `checkpoint_task_bytes` with the checkpoint task and appends three u64s. With d = |describe|:
 
-| Off | Size | Field | Rule |
-|---|---|---|---|
-| 0 | 4 | attempt count u32 | 16 |
-| 4 | 16 | attempt | |
-| 20 | 8 | store_hi u64 | as built (the PREPARED HEADER's store) |
-| 28 | 8 | store_lo u64 | as built |
-| 36 | 8 | opened u64 | the HEADER's seq |
-| 44 | 4 | branch u32 | 0 |
-| 48 | 8 | head u64 | as built |
-| 56 | 4 | next_table u32 | non-zero |
-| 60 | 8 | activation u64 | as built |
-| 68 | 8 | terminal u64 | as built |
-| 76 | 8 | end u64 | as built |
-| 84 | 4 | describe count u32 | d ≥ 1 |
-| 88 | d | describe | |
-| 88 + d | 4 | release count u32 | 32 |
-| 92 + d | 32 | release | |
-| 124 + d | 4 | digest count u32 | 32 |
-| 128 + d | 32 | digest | |
-| 160 + d | 8 | resident_limit u64 | NEW's |
-| 168 + d | 8 | pack_bytes u64 | NEW's |
-| 176 + d | 8 | checkpoint_bytes u64 | NEW's |
-| 184 + d | 8 | journal_limit u64 | NEW's |
-| 192 + d | 4 or 28 | limits | v2.141 (AP4a): u32 tag 0 for `None` (NEW adopts the store's recorded limits), or u32 tag 1 then frame, value and meta u64. Install refuses `Some(l)` unequal to the installing store's limits as `LimitsDiffer` |
-| 196 + d + q | 4 | next_table u32 | ≥ `base.next_table`; q is 0 for `None`, 24 for `Some` |
-| 200 + d + q | 8 | changes u64 | the 0x0082 frame count |
-| 208 + d + q | 8 | ranges u64 | the 0x0083 frame count |
+[Preparation metadata (AP1b)](STORE-FORMAT.md#prepared-fields)
 
 So the payload is 216 + d + q bytes: 84 of `ExportStamp` (20 + 64), 112 + d + q of target and 20 of tail.
 - **Writer.** `prepare` stores NEW's effective options, the values NEW's open will use with every default filled in, never the caller's raw `Options`. It encodes the metadata into one buffer before it opens PREPARED and compares that buffer's actual length, not a formula, with the kind limit 1,048,832. Longer is `Scratch(Limit(Value))`, the built writer's mapping, and no PREPARED is created. With the fixed 212 bytes, the longest `describe` that fits is 1,048,620 bytes.
@@ -2427,20 +2318,7 @@ So the payload is 216 + d + q bytes: 84 of `ExportStamp` (20 + 64), 112 + d + q 
 
 **AP3. PAGE payload (kind 0x0021): one page.**
 
-| Off | Size | Field | Rule |
-|---|---|---|---|
-| 0 | 1 | level u8 | 0 = leaf; a branch's level is its children's + 1 |
-| 1 | 1 | zero u8 | |
-| 2 | 2 | count u16 | entries, ≥ 1 |
-| 4 | 2 | prefix u16 | P, the length of the page prefix |
-| 6 | 2 | dead u16 | bytes of dead entries in the heap; 0 on disk |
-| 8 | 8 | stamp u64 | non-zero (AP6) |
-| 16 | 4 | heap u32 | the offset of the first byte after the last heap entry |
-| 20 | 4 | zero u32 | |
-| 24 | P | prefix | the page prefix bytes |
-| 24 + P | heap − 24 − P | heap | the entries |
-| heap | len − heap − 2·count | free | 0 bytes on disk |
-| len − 2·count | 2·count | slots | count u16 offsets into the page, one per entry, in ascending key order |
+[PAGE fields (AP3)](STORE-FORMAT.md#page-fields)
 
 `len` is the payload length.
 
@@ -2668,20 +2546,7 @@ Each failure is `Corrupt(Checksum)`. A pack not listed, or an offset at which no
 
 **AP14. MANIFEST payload (kind 0x0031):**
 
-| Field | Encoding |
-|---|---|
-| generation | u64 (equals the HEADER's seq) |
-| limits | value u32, meta u32, inline u32 (0–1024; genesis writes 1024, later MANIFESTs keep the loaded value, AP8), transaction u32 = frame − 16. Format 10 (v2.141): value, meta and frame are the store's AP4a limits, written at genesis and copied by every cut; at the ceilings they are 16,711,680, 16,777,216 and 16,777,280. Limits outside AP4a's floors and ceilings, an inline above 1024, or a payload over 236 + meta are `Corrupt(Malformed)` (V5 restated). Formats up to 9 held key = 4096 and page = 4096 in the first two slots |
-| next_stamp | u64: every frame in a listed pack, and every list page, has a lower stamp (AP6) |
-| next_branch | u32 |
-| next_table | u32 |
-| next_pack | u64 |
-| first_live | u64 |
-| prev_first | u64 |
-| account | u64: the exact logical account (AP15) at this cut |
-| packs | PagePtr (36 bytes): the root of the **pack list**, an AP3 page tree whose pages are in class-2 packs; all zero when no pack is listed. Each row: key = seq u64 BE (8 bytes); value, inline, 21 bytes = class u8 (0 pages, 1 blobs; other values `Corrupt(Malformed)`), frames u32 (every PAGE or BLOB frame in the pack, live or dead), live u64 (payload bytes of the frames live at this cut), bytes u64 (payload bytes of all its PAGE or BLOB frames, live or dead; live ≤ bytes, else `Corrupt(Malformed)`) |
-| branches | u32 count. Each branch holds id u32, name str, parent u32, forked_at, version and at (u64 each), three PagePtrs and a transition byte (§15.3). Branches are ordered by id, with main at id 0. AP4a gives the encoded size. |
-| pins | u32 count. Each pin holds owner u8, name length u8 and UTF-8 name, branch u32, version u64, three PagePtrs and watermark u64. AP4a includes the name and any keyed roots in admission. |
+[MANIFEST fields (AP14)](STORE-FORMAT.md#manifest-fields)
 
 **Format 7.** A MANIFEST pin starts with `owner u8 ‖ name_len u8 ‖ name UTF-8`. Owner 1 is application, owner 2 is local projector and owner 3 is a pin holding a pending publish's private pages: a deploy's import pin, name `import` (v2.129, §3.5a "The kept import"), or a hot Tiered build's pin, name `build` (v2.169, §13.10a "Hot Tiered builds"; no format change). Any other owner is `Corrupt(Malformed)`. The remaining fields are branch, version, the three root pointers and watermark (§13.1). The record remains 130 + name_len bytes. Order is ascending by name bytes, then owner tag. A duplicate (name, owner) or an out-of-order record is `Corrupt(Order)`.
 
@@ -2999,53 +2864,7 @@ where a pack written by H1's singleton rule holds one frame and still counts its
 
 **M3 consequence.** Incoming lists are rebuilt at open from a full decode. M3's lazy open cannot rebuild them without reading every pack, so M3 must either persist the reverse edges or find a closure by walking the roots it has loaded. M1's format forecloses neither. **v2.56:** Tiered frames live in their own pack classes with no incoming lists; their compaction finds closures by §13.6's top-down probe.
 
-**AP21. Open: validate the format-3 graph, then resolve live edges by location (B3, M3, S6, S7, T12; built).** A parsed MANIFEST and the pages decoded from its files are a **validated inventory and live graph** only after steps 0–4. Every consumer takes that validated value or a projection of it, never the raw MANIFEST fields:
-- writer open, which builds the trees and the location table from it (step 5);
-- a follower, which attaches the holder roots for entry replay, with packs resolved through the checkpoint's LOCATE rows (§12.2, §12.5);
-- cleanup's retirement, which removes a pack only if it is a seq of the validated R that no lease holds, after O1 has selected the MANIFEST;
-- an install's pre-activation check (§11.1 T10), which runs steps 0–4 over the private packs it wrote and the prospective MANIFEST, before the rename and before activation, with NEW's limits, taking the installed generation's packs as settled (below);
-- the prepare opener (§3.5a), which runs steps 0–4 over the EXPORT's captured MANIFEST and packs before it replays the export prefix, and removes nothing (v2.40 C-7).
-
-`std.page.decode` checks one payload. Location, frame identity and class belong to this procedure. The opening task runs it before the writer serves any call, so the paused writer starts from the validated value and keeps it current only through its own cuts (AP16). No reserve, plan or hand-off state is built.
-0. **Resolve the two lists and validate their files first (N8, S6, S7).**
-   - **Bound each read before making it (v2.40 C-7).** For each PagePtr a list read follows, first require `len` ≤ 8,384, and require `offset` + 16 + `len` ≤ the file's length by checked u64 arithmetic (`Corrupt(Malformed)` otherwise). Only after the read do AP20's five checks confirm the target, and the streamed PAGE-head confirmation (T12, below) still follows.
-   - Resolve the `packs` root by exact location with AP20's five checks, reading only that frame (16 + `len` bytes at `offset`), and require its stamp below `next_stamp`. Decode the page (AP3), apply the order rule, and follow its branch edges the same way. Each read is one PAGE frame, at most 16 + 8,384 = 8,400 bytes (8,384 is the payload limit).
-   - Check every row's shape (AP14) and strict seq order within each list, across leaves as within one.
-   - Let L be the listed seqs and C the distinct class-2 seqs the pack list reaches. Require L and C disjoint, and every seq of L ∪ C below `next_pack` (`Corrupt(Malformed)` otherwise). This happens before any removal and after O1 has selected this MANIFEST.
-   - **The file then confirms the pointer reads (T12).** Each reached list page enters, by stamp, the one reached-stamp table that step 3 also uses for data pages. A stamp reached at two locations, in either graph or across them, is `Corrupt(Malformed)`, and one location reached twice is marked once (each list keeps its own strict row-order traversal). The table's entries are grouped by file and sorted by offset.
-   - Then stream each pack of C once, front to back, through a fixed 65,536-byte chunk buffer, with the checksum state carried across chunks. Check its HEADER and every frame as step 2 checks a listed pack's: retired kinds, wrong-class kinds, unknown MUST, stamps below `next_stamp`, and §2.7's extension limits, `UNKNOWN_LIMIT` per frame and `UNKNOWN_ROOM` per file, so a skippable extension larger than one PAGE read is still checked in chunks. Record each PAGE head's offset, and merge those offsets with the file's reached offsets: every reached offset must be a PAGE head that the stream visited (`Corrupt(Malformed)` otherwise).
-   - Sum the file's PAGE payload bytes, which is its `bytes` for selection (AP16). Only reached pages are decoded.
-1. Read each listed pack whole, bounded at 72 + `frames` × (16 + the class's payload limit: 8,384 for class 0, 16,711,688 for class 1) + `UNKNOWN_ROOM`, by checked arithmetic (V2). Check its HEADER.
-2. Frame-check every frame. Refuse a retired kind (`Unsupported`) and a wrong-class kind (`Corrupt(Kind)`). For every PAGE and BLOB frame, read its stamp and require it below `next_stamp` (`Corrupt(Malformed)`), whether or not the frame is live. Index the frames by offset. Check `frames` and `bytes` (AP14).
-3. Resolve each MANIFEST root by its PagePtr, by exact location, with AP20's five checks. Decode that page (AP3) and resolve its owning edges the same way: branch children, map-leaf collection roots, and BlobRefs (AP8). Apply the order rule to each page edge (AP20). A page reached twice by one location is one page, shared. A stamp reached at two locations, in the data graph or across it and the list graph (step 0's table), is `Corrupt(Malformed)`.
-4. Frames not reached are dead. They are never decoded beyond step 2, and their edges are never followed, so a dead frame may repeat a live stamp or name a retired pack.
-5. Build the `Arc[Page]` values children first, then attach every branch and pin root. Then rebuild the location table and the pack inventory from the validated graph (AP16): one record per reached stamp, the `live` and `bytes` of each pack of L and C, and R as the historical retirement set where applicable. Then replay the journal (§3.4, in the order below).
-**Open order (AP21, Format 15 amendment to §3.4).** The steps run in this order. A failure ends the open, and nothing that comes after the failing step runs:
-0. **Options.** Apply §3.4 step 0 before LOCK. Step 2 resolves the frame limit for the journal floor.
-1. **Lock**, as built.
-2. **MANIFEST.** For genesis, check AP15's floor using AP4a's selected frame limit before writing AP14's fields. Otherwise read `MANIFEST`. A payload over `MANIFEST_LIMIT` is refused before it is decoded. Decode the HEADER, the MANIFEST and any FENCE. A requirement the opener does not support ends the open here. Resolve AP4a's recorded limits and check AP15's floor before O1 or cleanup.
-3. **O1**, as built (§3.4 step 2b).
-4. **Validate.** AP21 steps 0–4 over the selected MANIFEST and its files. A failure is `Corrupt`, `Dangling` or `Unsupported`, and nothing has been removed.
-5. **Rebuild.** AP21 graph step 5, from the selected MANIFEST. Keep temporary allocation and inventory private.
-6. **Journal.** Run §3.4 step 5's bounded segment scan and replay in order, with the segment fences, END, successor `prev_end` and torn-tail decision unchanged. Collect J (§3.5) from each accepted COMMIT. Validate its direct references before accepting the recovered state. A bad or missing pack behind a valid frame fails recovery, even beyond END. It cannot turn that frame into a torn tail. D6 concerns damage to the journal frame itself. U is the saturating sum of the admitted event lengths.
-7. **Cleanup, from the validated base and replay prefix** (H2, Format 15). A bound Directory first includes the durable receipts of §15.7 in this inventory and follows its segment rule. An unbound Directory removes:
-   - `MANIFEST.tmp`;
-   - every dead or temporary pack file found by streaming the store directory (`host.entries` / `host.next_entries`) in O(1) memory (a 1,024-byte entry buffer and a 64-entry sorted batch, closing `HostEntries` before unlinking each batch): every canonical `p-<seq>.tmp` (seq ≥ 1) and every canonical `p-<seq>` (seq ≥ 1) not in the validated positive inventory L ∪ C ∪ J (skipping directories, symlinks and non-canonical names). Because a normal open holds no lease, this reclaims step-6 crash orphans, formerly leased carried packs, and non-contiguous leftovers at or above `next_pack` in one pass;
-   - the segments [`prev_first`, `first_live`) with their `.end` files.
-
-   NotFound is ignored, and any other failure (including a directory-listing `IoError`) is `Io(e)`, as built. The open starts with an empty carried set and with no deferred segment d (AP16).
-8. **Account.** Recover the exact logical account. Existing resident rows retain their grants under AP15 **Open**, including when their total exceeds the writer's new limit.
-9. **Rotate**, as built (§3.4 step 8). Set `since` = 0 (AP15).
-10. **Streams**, as built.
-11. **Tasks.** Spawn the journal task alone. There is no checkpoint task (AP16).
-
-Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsupported`), a capacity refusal (`Full(cause)`), and an I/O failure (`Io(e)`).
-- **The prepare opener (§3.5a)** runs steps 0–4 of AP21 over the EXPORT's captured MANIFEST and packs, with the opener's own limits, before it replays the export prefix. It removes nothing from any directory. A validation failure there is the prepare's `Store(e)`, with e AP21's error.
-- **NEW's private output** is validated by T10's step 2 (§11.1) and AP16 step 4: AP21 steps 0–4 run over the packs the install wrote and over the prospective MANIFEST, before the rename.
-- **Settled packs at a cut (v2.131, store-catchup-pause-2758).** The install's check reads only the packs its cut wrote, the seqs at or above the installed `next_pack` (a cut writes no lower seq, §2.6). In Format 15 a previously journal-only pack adopted by this cut counts as new for prepublication validation. Only an exact, already listed installed pack qualifies for its class’s **settled** check; an allocator watermark alone cannot settle a pack. Step 0 still runs in full: every list tree and every class-2 file. For a settled pack, steps 1–2 read no file: its `packs` row in the prospective MANIFEST must equal the installed inventory's row for that seq in `class`, `frames`, `payload_bytes` and `index`, else `Corrupt(Malformed)`. In step 3, an edge into a settled pack ends the descent: the pack must be listed with the edge's class (0 for a page, 1 for a blob), else `Corrupt(Malformed)`, and the installed record map must hold the stamp, else `Dangling`, at exactly the edge's place (pack, offset, length, checksum and stamp; a blob's length is 8 + `len`), else `Corrupt(Checksum)`.
-  - **What it proves.** The record map holds exactly the frames the installed generation reaches, at their locations (AP16), and packs are immutable once listed. So every frame NEW reaches in a settled pack is a frame the installed generation reaches at the same place, and the bytes below it are the installed generation's bytes. Every frame the cut wrote is read and checked in full, with its edges into settled packs matched to the record map. So the install adds no byte to what an open reaches that this check has not read: a fault NEW could meet in a settled pack is a fault the installed generation already has. Such a fault is not the install's to find. Open never takes settled packs (it passes no installed generation), so its full AP21 still refuses the store at that frame (L-IX catch-up's damaged case).
-  - **Cuts under an export lease (v2.133).** On a Directory store, every cut made while an export lease is held runs this same check, without target limits, over the packs it wrote before its MANIFEST rename: the import pin's cuts (`keep_import`'s and each `apply_round`'s, which need the lease) and every other cut, plain checkpoints included. The installed generation includes the import pin (§3.5a "The kept import"), so its packs are settled like main's. A checkpoint writes main's dirty pages and, when it relocates a sparse pack's members whatever holds them (§2.6), import frames too, so the import pin's cuts alone would not cover the packs an install settles. With every leased cut checked, every class-0 or class-1 pack written after the export copy was read back once by the cut that wrote it, while OLD serves; packs that existed at the copy were read by the prepare opener's full walk. The export copy itself is the reason for the lease condition: a cut with no lease is not walked, and its packs are read at the next open. A refused check is a cut that did not publish: the store stays open and its next cut writes the same pack seqs through `.tmp` and rename. What this leaves open is a pack that changes on disk after its one read; open's full AP21 still finds it (L-IX catch-up's settled case). An objects@1 writer's cut runs neither this check nor the install's, so this paragraph is about Directory stores.
-  - **Cost.** The check is linear in the cut's output and the list trees, not in the store. A catch-up install that writes a few MiB checks a few MiB.
+AP21 defines the open order, including step 8 for recovered resident rows, in [the Store format reference](STORE-FORMAT.md#directory-recovery).
 
 ### 11.13 Instant journaled fork
 
@@ -3090,12 +2909,7 @@ So no `Branch` value, `branch(db, name)` answer or CallId ever names an id whose
 
 **AP19. FORK payload (kind 0x0013, MUST), in a journal segment:**
 
-| Field | Encoding | Replay rule (each failure is `Corrupt(Malformed)`) |
-|---|---|---|
-| id | u32 | `next_branch` ≤ id < 2³² − 1, checked before any addition (a cut-path fork refused before its cut may have consumed ids below it; an exhausted watermark of 2³² − 1 accepts no FORK); then `next_branch` = id + 1 |
-| parent | u32 | names a live branch |
-| forked_at | u64 | equals the parent's head version at this point of replay |
-| name | str, 0–255 bytes | no live branch has this name |
+[FORK fields (AP19)](STORE-FORMAT.md#fork-fields)
 
 **Replay keeps the record-byte total (S10).** Recovery and `replay_export` start a running total T of the AP4a records of the validated MANIFEST, and at each FORK add the new branch record including its keyed roots by checked arithmetic before installing the branch. T past the store's meta limit (AP4a; `META_LIMIT` at the ceilings) is `Corrupt(Malformed)`, so a recovered branch set always satisfies AP4. The live writer keeps the same T: `fork` and `pin` check T + their record ≤ the store's meta limit (AP4's expression, without summing the branches), and `adopt`, `unpin` and `delete_branch` subtract the record they remove. **T changes where its records do (S10):** a record counts from its admission (AP4), a live-head fork's from step 8, and leaves T when the cut that removes it publishes. An operation refused before it publishes, a fork or a pin refused at admission, at the journal cap or by a refused cut included, leaves T exactly as it was.
 
@@ -3238,10 +3052,6 @@ A later version may add these without a format change.
 - **Clean control.** Before the damage, the same generation reads with no fault, and `checked` equals the sum of the listed packs' file sizes.
 - **A scrub racing compaction.** A tour is begun, then a cut retires every data pack it holds. Each held file still exists, and the tour finishes clean. After the tour is dropped, the next cut leaves exactly the still-listed packs on disk.
 
-### 11.18 Bucket authority (v2.43, deleted by v2.46)
-
-Replaced by §12's objects@1. There is no reader for a v2.43 bucket store.
-
 ### 11.19 Read-only open and multi-unit shared capture
 
 `open_read_only(d: Dir, c: Clock, options: Options) -> Result[ReadOnly, Error] waits`
@@ -3346,52 +3156,7 @@ None of these is retried by `open`'s claim loop, and none writes a byte.
 
 The rest of this section is objects@1. sim@1 is the same protocol over a `std.sim.s3` client, with HEADER `authority` 2, its declaration in AUTHORITY and the level rule of §12.4 (v2.73). Its objects carry `epoch` exactly as objects@1's do.
 
-**Every objects@1 object is a format-3 file (AP1).**
-- Its HEADER carries `authority` 1 and its creating `epoch`, which is non-zero only on objects@1.
-- Frame checks keep §2.1's 33-byte binding unchanged: `identity ‖ role ‖ seq ‖ offset`, with `seq` the HEADER's (a position, generation or pack seq). **The binding never contains an object name, so it is not circular** (Astra #1, Fable F8).
-- An object's **digest** is xxh3-64 (seed 0) over its complete bytes, from offset 0 to its end, computed after every frame is sealed. The digest appears in the object's name and in whatever references it (LINK, HEAD, MARK, LOCATE). A reader recomputes it over the bytes it read, and a mismatch is `Corrupt(Fault{file: name, offset: 0, why: Checksum})`.
-- A HEADER whose `role`, `seq` or `epoch` differs from the name's is `Corrupt(Header)`. So a copy moved to another position's or epoch's name fails before its digest is compared.
-
-**Names.** All names sit under the AUTHORITY's `prefix`. Numbers are decimal, zero-padded to 20 digits, and digests are 16 lower-case hex digits.
-
-| Key | Role | Bytes | Written by |
-|---|---|---|---|
-| `head` | 7 | HEADER(seq = position) ‖ HEAD ‖ AUTHORITY, then ATTACH while the Place is attached to a host stream (§12.11.2) | genesis: create (`If-None-Match: *`); after that only `store_if` with `Match(t)` (§12.3) |
-| `e-<position>-<epoch>-<digest>` | 2 | one entry: HEADER(seq = position, `prev_end` 0) ‖ LINK ‖ body frames | create-only |
-| `m-<generation>-<epoch>-<digest>` | 1 | a MANIFEST (AP14) | create-only |
-| `p-<seq>-<epoch>-<digest>` | 3 | a pack (class 0, 1 or 2) | create-only multipart (`upload(NoClobber)`, `parts`, `complete`) |
-| `l-<position>-<epoch>-<digest>` | 8 | a locator chunk: HEADER(seq = the position of the CHECKPOINT entry that first wrote it) ‖ one LOCATE frame (v2.47, "The pack locator") | create-only |
-
-- **Create-only everywhere** (Astra #20). Every entry, MANIFEST, pack and chunk is written with `If-None-Match: *`, and a name is never written twice with different bytes:
-  - one holder writes an entry's (position, epoch) once. An epoch has one holder, and a holder that cannot finish an entry write is poisoned, so it never writes that position again;
-  - a holder never reuses a pack seq or MANIFEST generation within its epoch, including numbers consumed by refused cuts. Its counters only move up during an open, and the MANIFEST's `next_pack` is at least every seq it used. A retry at the same prospective checkpoint position can create a chunk under a distinct digest. The abandoned chunk is absent from the retained locators. It becomes a reclaim candidate under rule 4 once a later checkpoint has passed its position, or under rule 3 after another holder takes over (§12.6);
-  - a different epoch gives a different name.
-
-  A create answered `Exists` (412) is resolved by one GET. Exactly this holder's bytes are `Created`. Any other bytes are `Corrupt(Fault{file: name, offset: 0, why: Malformed})`, refused before publication. Nothing is ever overwritten.
-- **Multipart completion is not a PUT retry (Astra #18).** `complete` with `If-None-Match: *` has these outcomes:
-  - a well-formed `CompleteMultipartUploadResult` is `Created`;
-  - an HTTP 200 whose body is an `Error` element is that error, never success;
-  - 412 is `Exists` and is resolved by the one GET above;
-  - 409 (`ConditionalRequestConflict`), `NoSuchUpload`, or an `Uncertain` reply resolves as follows. A GET finds the key: exact bytes are `Created`, and other bytes are `Corrupt(.. Malformed)`. NotFound **restarts the upload with a fresh upload id and the same immutable bytes**, within the cut's remaining budget. Replaying a completion on a spent upload id is never done.
-
-  When the budget ends, the cut is refused with `Remote(e)`. Nothing is published, AP16 loses nothing, the holder stays healthy, and the next trigger retries the cut.
-- **The head's bytes differ for every (epoch, holder, position).** The residual assumption is stated as §2.1 states one for checksums: the provider's validator for two distinct head bodies is equal only with negligible probability while an old request can still arrive (Astra #17). This is a provider requirement (v2.77). The store compares tags only for equality and never reads one as a digest of the body. Q5's exact readback covers a 412. The validator assumption covers only an `Applied` reply, which is never read back.
-
-**Frames of objects@1** (all MUST, all format 5 under §2.7 rules 1–5):
-
-| Frame | Kind | Payload |
-|---|---|---|
-| CLAIM | 0x0040, 24 B | `epoch u64 ‖ holder.hi u64 ‖ holder.lo u64` (v2.43's layout, unchanged) |
-| AUTHORITY | **0x00D0**, ≤ 64 KiB | `style u8` (0 virtual-hosted, 1 path-style; any other value is `Corrupt(Malformed)`), then `endpoint`, `aws_region`, `bucket` and `prefix`, each a u16 LE length and that many bytes of UTF-8. `endpoint` is 1–2,048 bytes, `aws_region` 0–64, `bucket` 3–63 and `prefix` 0–1,024. Then the **level declaration**: `count u8` (1–16), and for each level, weakest first, `name` (a u16 length and 1–64 bytes of UTF-8, unique) and `survives u8` (0 the process, 1 a host crash, 2 a holder change). On objects@1 `count` is 1 and `survives` is 2. On sim@1 (v2.73) every level but the last has `survives` 0 and the last has 2. A recorded sim@1 declaration that breaks this is `Corrupt(Malformed)`. Leftover bytes, a field outside its range, invalid UTF-8, a count of 0 or over 16, a duplicate name, or a `survives` above 2 is `Corrupt(Malformed)`. Genesis refuses a grant whose fields exceed these ranges with `Limit(Name)` before any request. It is config, never a credential. **0x0050, v2.43's AUTHORITY, is retired** (rule 5: a known kind's payload never grows). Its layout is the first five fields above, and v2.43 stores have no reader (§11.18), so a 0x0050 frame is `Unsupported(0x0050)`. |
-| MARK | 0x0090, ≤ 8,213 bytes | `generation u64 ‖ m_epoch u64 ‖ m_digest u64 ‖ m_len u64` (the MANIFEST's name and length), `floor u64`, `depth u8` (0–3, the locator's depth), `count u32` (0–254), the checkpoint’s activation (u64 LE) and binding (32 bytes), then `count` rows `position u64 ‖ epoch u64 ‖ digest u64 ‖ len u64`. The rows are **every earlier retained checkpoint**, one row each, the oldest included, ascending by position, all below this entry's position (§12.6). The entry itself is retained implicitly. `floor` is the smallest retained position: the first row's position, or this entry's own position when `count` is 0 (v2.48, Delta #2). A MARK is 85 + 32·count bytes, at most 8,213. |
-| HEAD | 0x00A0, **136 B** | thirteen u64 LE, then 32 bytes. In order: `epoch`, `holder.hi`, `holder.lo`, `activation`, `position`, **`entry_epoch`**, `len`, `digest` (the latest entry is `e-<position>-<entry_epoch>-<digest>`, of length `len`), `c_position`, `c_epoch`, `c_len`, `c_digest` (the latest CHECKPOINT entry), `floor`, then **`binding`** (32 bytes, §12.1; named `image` before v2.55, same bytes and place). The store identity is in the HEADER. |
-| LINK | 0x00B0, 24 B | `prev_epoch u64 ‖ prev_len u64 ‖ prev_digest u64`, naming the entry at position − 1. All zero at position 1. |
-| LOCATE | 0x00C0, ≤ 1 MiB | rows of 32 B, at most 32,768 per frame. At depth 0 each row is `seq u64 ‖ epoch u64 ‖ len u64 ‖ digest u64`, naming a pack, ascending strictly by seq. At depth d ≥ 1 each row is `position u64 ‖ epoch u64 ‖ len u64 ‖ digest u64`, naming a depth-(d − 1) chunk object `l-<position>-<epoch>-<digest>` and its length, in seq order of the rows they hold. |
-| ORIGIN | 0x00E0, **49 B** | `epoch u64 ‖ attempt [16] ‖ class u8 ‖ permit_epoch u64 ‖ permit_attempt [16]` (v2.166, Format 11). After AUTHORITY and any ATTACH, before the binding's frames; rules O1–O4 in §12.3 "ORIGIN" |
-
-Leaf rows ascend strictly by seq across every chunk of a level, and a reader checks that order across chunk boundaries.
-
-ATTACH (0x0100) and the host stream's own keys and frames (`reg`, `b-`, `x-`, `probe`; INDEX, TERM, REG, XINDEX, FOOTER) are defined in §12.11.2. The stream's keys sit under the deployment's stream root, never under a Place prefix.
+The Bucket object names and grammar (§12.2) is defined in [the Store format reference](STORE-FORMAT.md#bucket-objects).
 
 **HEAD rules.** These are checked on every head read, and each failure is `Corrupt(Malformed)` (Fable A3):
 - `epoch ≥ 1`, `position ≥ 1`, `1 ≤ entry_epoch ≤ epoch`, `1 ≤ c_epoch ≤ epoch`, `1 ≤ floor ≤ c_position ≤ position`;
@@ -3995,7 +3760,7 @@ No oracle reads the store under test. Each law names the bug that turns it red, 
 
 **L54m, a case of L54:** a pack's `complete` replies 200 with an `Error` body, then `NoSuchUpload` on retry. The store restarts the upload with a fresh id and the same bytes and publishes the cut, or refuses it with `Remote` at the budget, with nothing published and the holder healthy.
 
-Deleted with §11.18: the generation-publish parts of L4, "the fence" and BK5's orphan-pack overwrite. "Reopen after a cut" and "Soak" are kept, restated over entries. §11.19's S2 `read-only` crash law is kept, restated over a log@1 follower. It gains the cut "after `durable` returned and before END was rewritten" (Astra #6), and a cut-only pin whose MANIFEST rename is visible but not yet covered by `sync_dir`, which the follower shows only after its O1 (Astra #19).
+The entry laws cover reopening after a cut and sustained operation. The Directory follower crash cases include a durable group before its END update and a cut-only pin whose MANIFEST rename precedes directory sync. The follower exposes that pin only after O1.
 
 **BUILD (v2.69 B).** The code that moves: `store-followers.hirsel` (`follower`, `log_follow_private`'s per-call spawn and its inline floor recovery, `follower_floor`, `catch_up`), `store-object-follower.hirsel` (`object_follow_private`'s per-call spawn and its endpoint handback), and `sizes.hirsel` (`follower_plan`, Q and N beside `sized_reservation`). Every caller of `follower(..)` changes signature: `replication_laws.hirsel`, `bucket_laws.hirsel`, `authority_laws.hirsel`, `object_cut_laws.hirsel`, `object_journal_laws.hirsel`, `cell_log_laws.hirsel`, `store_declare_laws.hirsel`, `platform/platform_object_recovery_laws.hirsel` and `store-crash/runner_crash-bucket.hirsel`. m2-finish-2021's `follower_steps.patch` becomes L85's bounded case.
 
@@ -4133,14 +3898,7 @@ pub type Why = … | Regressed                                                  
 
 **Frames** (new kinds under §2.7's rule 1; the reviewed numbers are kept, so 0x0102 is TERM):
 
-| Frame | Kind | MUST | Limit | Payload |
-|---|---|---|---|---|
-| ATTACH | 0x0100 | 1 | 512 | `settles u64`; `live` (a u8 tag 0/1, then `sid [16] ‖ inc u64 ‖ from_seq u64 ‖ from_frame u32`); `count u8` (0–8), then `count` sealed entries `sid [16] ‖ inc u64 ‖ from_seq u64 ‖ from_frame u32 ‖ cutoff u64 ‖ at u64` (52 B). At most 8 + 37 + 1 + 416 = 462 bytes. |
-| INDEX | 0x0101 | 1 | **727,480** = 4 + 8 + 4 + 68 × 10,698 | `byte_len u32 ‖ seen_rev u64 ‖ count u32`, then `count` rows `store [16] ‖ epoch u64 ‖ offset u32 ‖ len u32 ‖ frames u32 ‖ digest [32]` (68 B), one per Place with frames in the batch, ascending by `store` |
-| TERM | 0x0102 | 1 | 32 | `sid [16] ‖ inc u64 ‖ seq u64`: the terminal fence of incarnation `inc` at `seq` |
-| REG | 0x0103 | 1 | **`REG_LIMIT` = 1,048,576** | the register (below) |
-| XINDEX | 0x0104 | 1 | 16,777,216 | for each (store, epoch) with rows in `[low, covers_through]`, the batch seqs that hold its frames; then the pins in force when it was written (§12.11.8) |
-| FOOTER | 0x0105 | 1 | 32 | `body_digest [32]`, SHA-256 over HEADER through the last frame before FOOTER |
+[Bucket host stream frames (§12.11.2)](STORE-FORMAT.md#host-stream-frames)
 
 - **ATTACH** is the frame after AUTHORITY in `head`, present only while the Place is attached. `live` names the stream that holds the Place's current tail, from the position `(from_seq, from_frame)`: frame index `from_frame` of the Place's slice in batch `from_seq` (M4). Each `sealed` entry is an earlier tail that a claim froze: the Place's frames of `(sid, inc)` from `(from_seq, from_frame)` through the end of its slice in batch `cutoff`, which are immutable. `at` is the entry position at which the tail was frozen. `settles` rises by 1 on every settle head write (§12.11.6), so two settles never write the same head body (M1). ATTACH rules, each `Corrupt(Malformed)` otherwise: `sealed` is in non-decreasing `at` order, each `at` ≤ HEAD `position`; each sealed entry has `cutoff ≥ from_seq`; `count ≤ 8`. That a sealed entry with `cutoff = from_seq` has a frame at `from_frame` or later in its slice is not a head check: the tail read checks it when it reads that slice, and a slice with fewer frames is `Corrupt(Fault{file, 0, Malformed})`.
 - **A non-streamed opener refuses an attached head.** A writer, genesis, import or export whose Authority is not from `streamed`, that reads a head carrying ATTACH, returns `Attached(live)` (`live`'s sid, or `None` under direct service) before any write (§12.1). A follower, `open_read_only`, scrub or verify without a stream root returns the same; with one, it reads the tails (§12.11.9).
@@ -4459,15 +4217,7 @@ The Format 15 Blobs chunk slot is a class-4 edge even when its metadata is resid
 
 **PACK_INDEX.** Every class 3 and class 4 pack ends with one or more PACK_INDEX frames within the framed limit in §2.7. Together they list every PAGE or BLOB in offset order, one row per frame.
 
-| Field | Size | Rule |
-|---|---|---|
-| offset | u64 | the frame head's offset; strictly increasing across the pack's rows |
-| len | u32 | the payload length (AP20 `len`): `PagePtr.len` for a PAGE, and 8 + `BlobRef.len` for a BLOB, whose payload is the blob's stamp u64 followed by the value (AP8; v2.59) |
-| kind | u8 | PAGE or BLOB |
-| collection | u32 | the owning collection's id |
-| stamp | u64 | a PAGE's header stamp; for a BLOB, the blob's own stamp, the first 8 bytes of its payload, which its BlobRef also carries (AP8; v2.59, astra 1990 #10) |
-| shared | u16 | bytes of the previous row's key shared by this row's key; 0 on each frame's first row |
-| suffix | u16 + bytes | the rest of the key |
+[Tiered pack index (§13.1)](STORE-FORMAT.md#tiered-pack-index)
 
 - The key, with the collection prefix (AP5), is one that every tree reaching the frame routes to it (v2.91, §13.6a T5):
   - a leaf's first stored row key, or the empty key for an empty root leaf;
@@ -4480,15 +4230,7 @@ The Format 15 Blobs chunk slot is a class-4 edge even when its metadata is resid
 - **Counted inside `pack_bytes`.** A pack closes before a frame whose payload plus the PACK_INDEX bytes its row adds would take the pack past `pack_bytes`, unless the pack holds no frame yet. The writer adds each row's worst-case encoded size (29 + full key length) to the running total as it admits the frame. For every PACK_INDEX frame the rows will need, it also adds that frame's head (§2.1) and its 12-byte `rows`/`prev` prefix.
 - A Tiered pack's row `frames` counts PAGE and BLOB frames, not PACK_INDEX frames. `bytes` counts the whole object.
 
-**MANIFEST 0x0031, with the format-13 binding.** AP14's `account u64` becomes two fields in its place: `account_memory u64` and `account_tiered u64`. They are the exact logical accounts of the Memory and the Tiered collections at this generation, and the sum is AP15's logical account (astra #20). These fields follow them, in this order:
-
-| Field | Size | Meaning |
-|---|---|---|
-| lineage | PagePtr 36 | root of the lineage tree (§13.6): fork rows and deadlist cells (boundaries are derived, v2.91); a class-2 list tree |
-| deferred_frees | PagePtr 36 | root of the deferred-free queue (§13.6); a class-2 list tree |
-| deferred_next | u64 | the next queue sequence number |
-| binding_id | u64 | Zero for an unbound store; nonzero installs an archive binding for §15.7 source holds and background archiving. |
-| sweep | 3 × u64 | the reclaim sweep cursor (§12.6): (position, epoch, digest) of the last `e-` key fully examined; all zero = before the first |
+The MANIFEST stores the two exact class accounts, lineage, deferred frees, archive binding and sweep cursor in the [AP14 field order](STORE-FORMAT.md#manifest-fields).
 
 - AP4a bounds the MANIFEST payload. Exact GET and recovery include the envelope and optional provenance frame (§15.3) in the containing file's bound.
 - `lineage` and `deferred_frees` are class-2 list roots. AP16 and LOCATE cover their packs. AP15 excludes their bytes.
@@ -6471,13 +6213,7 @@ It prints `changed X` for each changed index identity, each scrub fault, `findin
 
 A bounded background lane of the source holder copies stable native units to an independently credentialed Bucket at `<sink-prefix>/<StoreId-32hex>/`. In Format 15 only `archive-head` is directly under that prefix and every other archive object is in the directory of the head's incarnation ("Preview holds", Keys). Source, host stream, archive and restore destination must be disjoint. For an offline restore to Bucket, the caller supplies the source Place and host stream Bucket namespaces from trusted configuration, or records their absence for a Directory or standalone Place. Store compares all supplied prefixes with the archive and destination before writing. The holder can read archive objects, create immutable units and conditionally write the archive head. Only the expiry operator has DELETE. Automatic Bucket lifecycle deletion is incompatible with a recovery promise.
 
-| Key | Contents and authority |
-|---|---|
-| `archive-head` | The sole publication point, sealed under the source StoreId. It names the source kind, binding ID, `through` (physical cursor and main version/time), one `floor` (oldest restorable base and its allocation frontier), the index tail and the intervals from each independent first base through its last unit. Gaps are explicit. Create with `Absent`, then replace only with `Match(etag)`. A Format 15 head also carries the `incarnation` its creation drew, which names the directory of every other key in this table ("Preview holds"). |
-| `index-<ordinal>-<xxh3>` | Create-only chained segments of at most 64 KiB, with increasing ordinals and exact predecessor references. Every cut is a base. Record checkpoint/generation, epoch, digest, first unit, main version/time and per-kind allocation frontier. Directory base rows page the exact pack keys and lengths across segments. Bound the head tail by spilling full rows and interval boundaries to these pages. Stop traversal at the named floor, preserving any segment spanning it. |
-| `e-`, `m-`, `l-`, `p-` on objects@1 | Store verbatim source bytes under their exact source keys. Walk LINK, MARK and LOCATE through all transitive dependencies, including retained MARKs and shared packs. Only Advanced source history qualifies. |
-| `m-<gen>-<xxh3>`, `p-<seq>-<xxh3>` on log@1 | Store the exact durable MANIFEST and pack bytes, verified by native frame checks and xxh3-64. A Directory cut qualifies only after the MANIFEST rename and directory barrier. |
-| `j-<seq>-<from>` on log@1 | Create-only raw journal bytes from `from` through a complete group end, at or below durable END (sealed predecessor bounded by its successor's `prev_end`). Derive the successor from the verified byte length or the next segment's starting offset. On `Exists`, compare exact bytes: accept an identical chunk or a shorter, complete verified prefix, resuming at its actual end. A mismatch is `Diverged` and stops publication. |
+The archive key grammar (§15.7) is defined in [the Store format reference](STORE-FORMAT.md#archive-keys).
 
 **A1. Publish after storage.** A CAS may extend a continuous interval only by its exact next unit, or open an interval at a verified independent base. Exact GET establishes the length, digest and frame checks of its complete closure, including index continuations and the path back to a surviving base. Uploads alone advertise nothing. A LIST can find garbage candidates and never proves continuity or completeness. A lost CAS reply is resolved against the exact head. On contention, a fresh decision checks the binding, source authority, old through, index and floor again. A deposed holder or stale binding cannot acquire publication authority by reading a new tag. A stale attempt may leave only immutable debris.
 
@@ -6515,11 +6251,9 @@ Apply A2 to journal introductions too. A newly introduced pack must be fresh in 
 
 **Format 15 Preview pack ownership (specified).** A by-reference Preview has its own StoreId, writer, MANIFEST, journal and class-2 inventory pages. Its founding cut records the verified parent's image at the exact requested boundary, including an interior COMMIT. Section 15.3 defines the provenance payload. The read-only archive capability is supplied on mount/open. Neither a path nor a credential in a row authorizes I/O.
 
-| Format 15 field | Binding |
-|---|---|
-| Pack-list row, keyed by seq | After the AP14/§13.1 29-byte value, append a source tag u8. Local (0) ends the row. Foreign (1) adds parent StoreId (16 bytes in HEADER order), incarnation (16 bytes), origin pack epoch, whole sealed length and whole-pack xxh3 (three u64 LE). Unknown tags, invalid lengths or duplicate seqs are malformed. Class, frame count, byte counts and PACK_INDEX offset keep their meanings. |
-| Exact archive key | The origin's source kind, row seq, epoch and digest encode precisely the existing §15.7 pack name. Directory requires epoch zero. Prefix it with the row's parent and incarnation after validating them against `RESTORE_ORIGIN`. Free-form keys, endpoints, paths and redirects have no wire representation. |
-| Bucket child locator | LOCATE covers local data and child class-2 packs. The MANIFEST's foreign rows provide the only locator for their seqs. The disjoint union covers the inventory exactly. No local row or object can shadow a foreign binding. A Directory opens a foreign seq through the same resolver and never tries a local filename for it. |
+The Preview pack encodings (§15.7) is defined in [the Store format reference](STORE-FORMAT.md#preview-packs).
+
+
 
 - **Genesis and reopen.** Resolve the exact parent boundary and verify its archive metadata under the admitted hold. Enumerate the selected base plus the accepted successor prefix, replay through the target, and build the child roots. Each inherited data pack uses its original seq and immutable identity in the child pack list. Genesis can adopt a pack introduced only by the suffix. Rebuild the child's inventory, lineage/deferred list trees and locator metadata in child-owned class-2 packs. Emit edited pages locally and reserve child pack/stamp counters beyond the imported frontiers and fixed suffix identities. Preserve pointer order and AP6 live stamp uniqueness. Start with an empty child journal. Publish through the Directory fence or Bucket genesis CAS in §15.3, after the exact hold check. On open validate row shape, origin, incarnation, binding, class, seq and exact key/length/digest membership in that boundary's verified pack closure. Foreign is legal only in a Preview. Use a single read-only resolver for each captured inventory. A foreign row outside the closure is corruption even if valid bytes exist at that key.
 - **Reads.** Verify metadata and all pages needed for replay/admission at mount. Hydrate Memory rows required by synchronous resident reads during admission, through the parent resolver. Cold pages and direct BLOB bodies use the pager on demand. Neither kind requires copying an inherited pack to the destination. For a Cold range fetch validate HEADER and original parent StoreId/pack role/seq, extent, native frame checksum at its original offset, BLOB or PAGE stamp and payload check, and the PACK_INDEX evidence as applicable. The whole-object digest is bound by the verified archive locator/key; a range read claims verification only of its checked frame. Read a complete object to attest its whole digest. Account dependent I/O and memory to their ordinary limits. No foreign payload copy or full-data scrub is required for genesis. Mount time still includes metadata and suffix replay. The sub-second target is measured on the A2 fixture with its Memory footprint and suffix stated.
