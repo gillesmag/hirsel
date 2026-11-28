@@ -10,6 +10,7 @@ docs/spec/exec.md
 docs/spec/failure.md
 docs/spec/fleet.md
 docs/spec/foreign.md
+docs/spec/http.md
 docs/spec/index.md
 docs/spec/language.md
 docs/spec/memory.md
