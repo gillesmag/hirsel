@@ -176,12 +176,18 @@ and `hirsel.lock` v2 records the resolved dependencies.
 
 - [checkbox](core/programs/checkbox/) — shared board of one million checkboxes.
 
-The durable LLM agent harness and its notes example app live in their own repository,
-[lash-hirsel](https://github.com/hirsel-lang/lash-hirsel), and build against an installed toolchain.
-
 Internal verification harnesses and benchmarks (`m1`, `m2b`, `ffi_laws`, `store-crash`,
 `wire`, `omap`, `sha256`) also live under [core/programs/](core/programs/) for compiler
 and runtime testing.
+
+## Separate repositories
+
+These live in their own repositories under [hirsel-lang](https://github.com/hirsel-lang) and
+build against an installed toolchain.
+
+- [lash-hirsel](https://github.com/hirsel-lang/lash-hirsel) — durable LLM agent harness and its notes example app.
+- [hirsel-gallery](https://github.com/hirsel-lang/hirsel-gallery) — showcase apps and examples.
+- [hirsel-site](https://github.com/hirsel-lang/hirsel-site) — the hirsel.ai website, written in Hirsel.
 
 ## Runnable examples
 
