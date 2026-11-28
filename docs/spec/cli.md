@@ -90,6 +90,12 @@ executable and detached debug file in the user's content store
 filesystem has none; a stored executable that fails its check is linked again,
 never run.
 
+### Structured execution
+
+With `hirsel run --json`, redirect guest stdout to file descriptor 3 and guest
+stderr to file descriptor 4. Standard output carries one JSON document with
+the guest exit code or signal.
+
 ### Remote cache
 
 A build or test request can also read a remote cache, configured in
@@ -105,15 +111,15 @@ user_v1.Config(
 )
 ```
 
-Every configured remote requires a transfer policy. `record-bytes` bounds the
-whole signed envelope, including its signature. `blob-bytes` bounds each blob
-or std side pack, including temporary storage for that body. `work-bytes`
+Every configured remote requires a transfer policy. `record_bytes` bounds the
+whole signed envelope, including its signature. `blob_bytes` bounds each blob
+or std side pack, including temporary storage for that body. `work_bytes`
 bounds the sum of blob lengths named by one record. All three are positive
-and `work-bytes` is at least `blob-bytes`. The same limits apply to reads and
+and `work_bytes` is at least `blob_bytes`. The same limits apply to reads and
 uploads. Blobs and packs stream through bounded buffers. A size refusal does
 not mark the endpoint down.
 
-An unknown field in `[cache.remote]` is an error. The remote is a plain HTTP
+An unknown field in the `Remote` record is an error. The remote is a plain HTTP
 store: `GET`, `HEAD` and `PUT` of `o/<sha256>` blobs and of
 `r/<key id>/<key>` signed records, where a key id is
 `hirsel.builder-key.v1` over the public key. The trust rules:
@@ -130,7 +136,7 @@ store: `GET`, `HEAD` and `PUT` of `o/<sha256>` blobs and of
   objects of a development build), and Cranelift development instances. No kind exists for an executable, a test verdict or coverage;
   a coverage build and a program with foreign grants (FFI-8) neither read nor
   write the remote.
-- Without `signing-key` the remote is read-only. With it, the request uploads
+- Without `signing_key` the remote is read-only. With it, the request uploads
   what it built itself in the background (blobs first, then the record signed
   with that key) and waits for the uploads before it exits. A received record
   is never signed again.
@@ -322,9 +328,8 @@ Directory Store commands grant the installed `store_tool` the source and destina
 | `hirsel store verify DIR --release EXE` | on a copy, declares the release's schema, scrubs, and checks every Public index against its table under the release's extractors; prints each changed revision, fault and wrong entry; changes nothing |
 | `hirsel store repair DIR --release EXE` | on DIR itself: demotes each index with a wrong entry and builds every index to the end; refuses while a deploy's export lease is held |
 
-A Place store holds no call records, so no store command re-runs a served call. Record
-the serving start and replay its tape instead ([recording](../recording.md),
-[RUNNER-SPEC §7](../../core/programs/runner/RUNNER-SPEC.md#7-recording-r5)).
+For offline replay of served calls, see
+[Recording a serving Place](../recording.md#recording-a-serving-place).
 
 `inspect` and `stats` do not open the store. They reserve the prepared capture's computed need
 inside `store_tool`'s fixed 1 GiB root, and print `hirsel store <verb> needs N bytes` on stderr
@@ -434,78 +439,23 @@ the audit. [Registry verification](registry.md#3-the-two-logs) [Packages](packag
 ## CPU profiles
 
 ```text
-hirsel prof run [package-dir] [build-opts] [--tasks] [--mem[=sampled]] [--out FILE.hprof] [--freq 997] [--pmu LIST] [--stack-bytes 32768] [-- args...]
-hirsel prof replay [package-dir] --tape TAPE [--tasks] [--mem[=exact|sampled]] [--out FILE.hprof]
-hirsel prof attach <PID> [--duration SECS] [--freq 997] [--pmu LIST] [--debug PATH] [--out FILE.hprof]
+hirsel prof run [package-dir] [build-opts] [--tasks] [--mem[=sampled]] [--out FILE.hprof] [--freq HZ] [--pmu LIST] [--kernel] [--stack-bytes BYTES] [--json] [-- args...]
+hirsel prof replay [package-dir | --inputs MANIFEST] --tape TAPE [--entry DEFINITION] [--tasks] [--mem[=exact|sampled]] [--out FILE.hprof]
+hirsel prof attach <PID> [--duration SECS] [--freq HZ] [--pmu LIST] [--kernel] [--debug PATH] [--out FILE.hprof]
 hirsel prof summary <FILE.hprof> [--json]
-hirsel prof tail <FILE.hprof> [--limit 20] [--json]
+hirsel prof tail <FILE.hprof> [--limit N] [--json]
 hirsel prof schema <FILE.hprof> [--json]
-hirsel prof top <FILE.hprof> [--by self|inclusive] [--event NAME] [--group def_path|instance] [--filter GLOB] [--limit 20] [--json]
+hirsel prof top <FILE.hprof> [--by self|inclusive] [--event NAME] [--group def_path|instance] [--filter GLOB] [--limit N] [--json]
 hirsel prof annotate <FILE.hprof> <DEF_PATH|FILE:LINE> [--json]
-hirsel prof peak-mem <FILE.hprof> [--limit 20] [--json]
-hirsel prof callers <FILE.hprof> <DEF_OR_SYM> [--depth 5] [--json]
-hirsel prof callees <FILE.hprof> <DEF_OR_SYM> [--depth 5] [--json]
-hirsel prof diff <BASE.hprof> <HEAD.hprof> [--by self|inclusive] [--group def_path|instance] [--min-delta-pct 1.0] [--json]
-hirsel prof sql <FILE.hprof> "<SQL>" [--limit 500] [--timeout-ms 5000] [--json]
+hirsel prof peak-mem <FILE.hprof> [--limit N] [--json]
+hirsel prof callers <FILE.hprof> <DEF_OR_SYM> [--depth N] [--json]
+hirsel prof callees <FILE.hprof> <DEF_OR_SYM> [--depth N] [--json]
+hirsel prof diff <BASE.hprof> <HEAD.hprof> [--by self|inclusive] [--group def_path|instance] [--min-delta-pct PCT] [--json]
+hirsel prof sql <FILE.hprof> "<SQL>" [--limit N] [--timeout-ms MS] [--json]
 hirsel prof export <FILE.hprof> --format pprof --out <PATH>
 ```
 
-For each target, `core-product --install` and `std-product --install` accept
-`--prof-runtime ARCHIVE` and `--prof-recording-runtime ARCHIVE` to register
-the profiling and combined profiling/recording archives. `hirsel env` lists
-both archive paths. `hirsel --version` reports their content identities.
-
-`prof run` takes the native build options of `run`. Its `--tasks` option selects the
-profiling runtime and adds task, wake, host-stack and provider I/O rows.
-When CPU sampling is unavailable, a task capture still runs and reports the
-perf diagnostic in its quality header. It passes arguments after
-`--` to the executable, leaves its standard streams connected, and returns
-a nonzero guest status as exit 1. `--out` names the profile and defaults to `profile.hprof`. In structured `run` and `prof run`, redirect guest stdout to fd 3 and stderr to fd 4. Result stdout carries one JSON document and preserves the guest exit or signal.
-The command writes a [portable SQLite profile](profiling.md) after the
-process exits. The sampler resolves verified detached DWARF, embedded DWARF
-and ELF symbols.
-
-`prof replay` executes the tape serially with the combined profiling and
-recording runtime. `--tasks` captures runtime observations. The replay
-verdict determines the command's status. A refused or divergent replay
-leaves no profile.
-
-`prof attach` snapshots mappings before sampling a running process without
-stopping it. It ends the capture after `--duration`, at process exit, or on
-Ctrl+C. `--debug` selects a detached DWARF file to verify when the executable
-has no embedded DWARF.
-
-For `prof replay`, use `--mem=exact` for exact peak counters and backing
-lifetimes, or `--mem=sampled` for weighted allocation estimates. A bare
-`--mem` selects sampled mode. `prof run --mem` samples every live worker and
-reports weighted allocated and resident backing bytes at the peak and
-last RSS reads, plus allocation rates by callsite. Live
-memory is sampled only: `prof run --mem=exact` refuses and names replay.
-`prof attach --mem` refuses, because attaching cannot sample allocations
-made before it. `prof peak-mem` reads the memory results and budget scopes
-from a profile.
-
-Start with `prof summary` for data quality and the five hottest functions
-per event. Use `prof schema` for tables and columns, and `prof sql` for
-read-only queries. Query commands accept `--limit` and `--json`. The default
-limit is 20 rows, or 500 for SQL. JSON includes a `quality` object and a
-command-specific `result` object. Unsigned values above 2^53 use decimal strings.
-
-`prof top` defaults to self cost and groups by definition path. `prof diff`
-uses those same defaults, refuses incompatible targets, clocks and primary
-events or units, and reports unmatched functions. A live-only capture
-cannot be compared with replay. A single cycle or wall-time comparison
-reports possible sampling noise.
-
-`prof annotate` returns one row per source line, with saved source text and
-separate `cpu`, `remarks` and `allocations` arrays. It sums CPU periods and
-sample counts per event across the selected functions on each line.
-
-`prof sql` accepts one read-only statement that returns rows. An SQLite
-authorizer denies writes, ATTACH, and connection-changing statements.
-The result includes the ordered column names, rows, row limit, returned row
-count, and a truncation flag. The profiler interrupts a query that exceeds
-`--timeout-ms`.
-
-`prof export --format pprof` writes a standard uncompressed pprof protobuf to
-the requested path.
+See [live capture](profiling.md#linux-sampling), [tape replay](profiling.md#tape-replay),
+[memory and budgets](profiling.md#memory-and-budgets),
+[profile queries](profiling.md#query-results), and
+[runtime archives](profiling.md#runtime-archives).

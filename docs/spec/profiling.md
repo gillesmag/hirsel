@@ -72,6 +72,9 @@ the mapping and relative PC when neither source is available.
 
 ## Profile file
 
+`prof run`, `prof attach` and `prof replay` take an output path with `--out`.
+The default path is `profile.hprof`.
+
 A `.hprof` is a self-contained SQLite database with `application_id =
 0x48505246` and `user_version = 5`. Readers open the current version
 read-only and refuse other versions. A `cpu_sample` row's `cpu` is NULL when
@@ -126,11 +129,24 @@ membership rule. Line summaries attribute self totals only.
 
 ## Linux sampling
 
+### Run
+
+`hirsel prof run` takes native build options and passes arguments after `--`
+to the executable. The guest inherits standard streams by default.
+`prof run --json` uses [structured execution](cli.md#structured-execution).
+An unsuccessful guest exit gives command status 1. The command writes the
+profile after the guest exits.
+
 `hirsel prof run` builds a native executable and opens the perf events before
-releasing the child to exec. Linux enables the events at exec. Sampling uses
-`CLOCK_MONOTONIC`, per-CPU mmap rings, and a timestamp merge across CPUs. The
-capture records kernel-reported losses. The default frequency is 997 Hz and
-the default user stack snapshot is 32 KiB.
+releasing the child to exec. Linux enables the events at exec. With `--tasks`,
+capture continues if CPU sampling is unavailable and reports the perf
+diagnostic in `fallback_reason`.
+
+### Sampling and unwinding
+
+Sampling uses `CLOCK_MONOTONIC`, per-CPU mmap rings and a timestamp merge across CPUs. The
+capture records kernel-reported losses. `--freq` defaults to 997 Hz and
+`--stack-bytes` defaults to a 32 KiB user stack snapshot.
 
 The default event is `cycles`. The profiler uses `cpu-clock` if the PMU lacks
 hardware cycles and records the reason in `fallback_reason`. Each `--pmu`
@@ -191,7 +207,14 @@ under `/usr/lib/debug/.build-id`. It also looks for its GNU debuglink file
 next to the library, under its `.debug` directory, or under the mirrored
 directory in `/usr/lib/debug`. The build ID or debuglink CRC must match.
 
-`hirsel prof attach` enables mapping, command and task records before it
+### Attach
+
+`hirsel prof attach` samples a running process without stopping it.
+Sampling ends after `--duration`, at process exit or on Ctrl+C. For an
+executable without embedded DWARF, `--debug` selects a detached file for
+[identity verification](#dwarf-and-symbol-resolution).
+
+The profiler enables mapping, command and task records before it
 reads the target's thread list or mappings. It snapshots the vDSO build ID
 and enables CPU sampling after recording the initial mappings.
 The profiler opens per-CPU events until the CPU count times the target's
@@ -201,8 +224,9 @@ that follows the thread across CPUs.
 ## Memory and budgets
 
 `prof replay --mem` observes a serial replay using the recorded tape's
-divergence check. `--mem=sampled` samples backing allocations with a 512 KiB
-mean geometric byte interval. An allocation of `n` bytes is included with
+divergence check. A bare `--mem` selects sampled mode. `--mem=sampled` samples
+backing allocations with a 512 KiB mean geometric byte interval. An allocation
+of `n` bytes is included with
 probability `1 - (1 - 1/524288)^n`. The estimate weights its count and bytes
 by the inverse of that probability. `--mem=exact` records every observed
 backing lifetime and tracks the peak membership in bounded runtime storage.
@@ -273,22 +297,47 @@ would miss everything the process allocated before it.
 
 ## Query results
 
+`--limit` sets the row limit. It defaults to 20 rows, or 500 for SQL.
 Every JSON query includes `quality` and `result`. `quality` contains the
 `run_meta` fields, an `unresolved_pct`, a `host_stack_share` between zero
 and one, a `verdict` and `warnings`. A share is null when no samples were
 captured. Query results encode unsigned integers above 2^53 as decimal
-strings. `summary` groups hotspots by event and shows at most five rows
-per event. It reports lost samples, truncated stacks and samples ending at
+strings.
+
+### Summary and schema
+
+`prof schema` lists the profile's tables and columns. `prof summary` groups
+hotspots by event and shows at most five rows per event. It reports lost
+samples, truncated stacks and samples ending at
 a fiber root separately in `samples_lost`, `stacks_truncated` and
 `fiber_root_samples`. Function grouping deduplicates the definition across all
 instances in a stack. A frame with a source location and no function name
 appears as `<file>:<line>` in hotspots.
 
+### Top, callers and callees
+
+`prof top` defaults to self cost and groups by definition path. `prof callers`
+and `prof callees` follow sampled stacks up to the depth selected with
+`--depth`, which defaults to 5.
+
+### Diff
+
+`prof diff` uses the same cost and grouping defaults as `prof top`. The two
+captures must share the same target, clock, primary event and primary unit,
+and must both be live or both be replay captures. The result identifies
+functions found in only one capture. `--min-delta-pct` defaults to 1.0 and
+filters matched functions by absolute percent change. For events other than
+`instructions`, the result flags possible sampling noise.
+
+### Annotate
+
 `annotate FILE:LINE` uses an exact stored path if present. Otherwise it accepts
 a unique path suffix on component boundaries. An ambiguous suffix reports the
 matching paths, even if only one contains observations for the requested line.
 
-`annotate` aggregates CPU events by source line and event. It aggregates
+`annotate` returns one row per source line with saved source text and separate
+`cpu`, `remarks` and `allocations` arrays. It sums CPU periods and sample counts
+across the selected functions by source line and event. It aggregates
 compiler remarks by source line, kind, outcome and evidence level. It
 aggregates backing allocation totals by source line and allocation kind.
 The join reports each CPU sample period once even when the line has several
@@ -304,15 +353,30 @@ The linked image's debug product binds the remarks to the current source
 coordinates and carries them into the profile even when the line gets no
 CPU samples.
 
-`prof export` supports the pprof format. It preserves mapping addresses,
-inline frame order, and one value per event. Values that exceed the signed
+### SQL
+
+`prof sql` accepts one read-only statement that returns rows. An SQLite
+authorizer denies writes, ATTACH and connection-changing statements. The
+result includes the ordered column names, rows, row limit, returned row count
+and a truncation flag. The profiler interrupts a query that exceeds
+`--timeout-ms`, which defaults to 5000 ms.
+
+### Export
+
+`prof export --format pprof` writes an uncompressed pprof protobuf to the
+requested path. It preserves mapping addresses, inline frame order and one
+value per event. Values that exceed the signed
 64-bit fields in pprof are refused.
 
 ## Runtime archives
 
-The default runtime archive compiles out runtime profiling. Installations
-register separate profiling and profiling-with-recording archives for each
-target. The recording entry reads and clears recording environment variables
+The default runtime archive compiles out runtime profiling.
+`core-product --install` and `std-product --install` take `--prof-runtime ARCHIVE`
+and `--prof-recording-runtime ARCHIVE` to register the profiling and combined
+profiling/recording archives for each target. `hirsel env` lists both paths and
+`hirsel --version` reports their content identities.
+
+The recording entry reads and clears recording environment variables
 even when there is no recording destination. Live profiling can use the
 profiling archive without paying for that startup path.
 
@@ -322,8 +386,9 @@ selection preserves semantic code addresses and `hirsel_code_revision`.
 
 ## Task, host-stack and I/O observations
 
-`hirsel prof run --tasks` adds task lifetimes, state and dispatch intervals,
-measured wakes, host-stack intervals and provider I/O operations. A task row
+`hirsel prof run --tasks` selects the profiling runtime and adds task
+lifetimes, state and dispatch intervals, measured wakes, host-stack
+intervals and provider I/O operations. A task row
 has a scheduler-local runtime ID and a profile-wide ID. A causal edge records
 the witnessed source, destination and object. Timer, external and unresolved
 wakes end the measured chain. Latest reads and publishes do not park.
@@ -358,12 +423,15 @@ in the wait, issue, resume, deliver and abort callbacks contributes to
 
 ## Tape replay
 
-`hirsel prof replay --tape TAPE --tasks` records the same runtime task
-observations during serial replay. For an executable built with
-`--inputs MANIFEST --entry DEFINITION`, pass the same two options to replay.
+`hirsel prof replay --tape TAPE` executes the tape serially with the combined
+profiling and recording runtime. `--tasks` captures runtime task observations.
+For an executable built with `--inputs MANIFEST --entry DEFINITION`, pass the
+same two options to replay.
 The entry is a full definition path. The regular replay verifier checks
-revision, event positions and outcome. A refusal or divergence leaves no
-profile. Replay records no CPU samples. Its I/O timing describes the
+revision, event positions and outcome. Its
+[verdict](../recording.md#replay) determines the command's exit status. A
+refusal or divergence leaves no profile. Replay records no CPU samples.
+Its I/O timing describes the
 replay callbacks and passes through the tape provider.
 
 Replay starts with executable mappings from `/proc/self/maps`. FFI-8
