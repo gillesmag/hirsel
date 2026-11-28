@@ -274,13 +274,52 @@ fn epoch1_record(length: u64) -> Bytes {
     out
 }
 
+/// A connected pair at the largest MTU sends more than one record's plaintext.
+fn large_mtu_send_splits() {
+    let a = party(811)
+    let b = party(812)
+    let rc = provide.random(813)
+    let rs = provide.random(814)
+    let Party(id: take client_id, certificate: client_certificate) = take a
+    let Party(id: take server_id, certificate: server_certificate) = take b
+    let mut large = no_srtp()
+    large.mtu = 65507
+    let mut client = result.unwrap(dtls.client(take client_id, large, address(3)))
+    let mut server = result.unwrap(dtls.server(take server_id, large, address(4), Verified))
+    result.unwrap(dtls.expect(mut client, pin_list(server_certificate)))
+    result.unwrap(dtls.expect(mut server, pin_list(client_certificate)))
+    run(mut client, rc, mut server, rs, 0)
+    if !is_connected(client) || !is_connected(server) {
+        fail("large-MTU pair did not connect")
+    }
+    let mut payload: Bytes = list.with_capacity(16500)
+    for i in 0u64 .. 16500 {
+        list.push(mut payload, int.narrow(i % 251))
+    }
+    let mut sealed: Bytes = list.with_capacity(20000)
+    match dtls.send(mut client, payload, mut sealed) {
+        Ok(written) if written == 16500 + 2 * 37 && written == list.len(sealed) => (),
+        _ => fail("large MTU must still split application data at the TLS plaintext limit"),
+    }
+    let records = records_in(single(sealed))
+    if list.len(records) != 2 || list.len(records[0]) != 16384 + 37 || deliver(mut server, rs, 0,
+        records) != payload {
+        fail("large-MTU application records did not carry the complete payload")
+    }
+}
+
 /// bug: before the opener existed, epoch-1 records of any length up to 65,535 bytes were
 /// copied and held unauthenticated, about 2 MB of peer-chosen bytes at defaults (attack 2434
 /// F6).
+/// Also: with an MTU above the plaintext limit, `send` sized a record by the MTU and
+/// refused the data instead of splitting it.
 /// oracle: RFC 5246 section 6.2.3 by hand: a sealed record is at most 16,384 + 8 (explicit
-/// nonce) + 16 (tag) = 16,408 bytes, so one byte more is never genuine.
+/// nonce) + 16 (tag) = 16,408 bytes, so one byte more is never genuine. Section 6.2.1 limits
+/// a record's plaintext to 16,384 bytes, so 16,500 bytes need records of 16,384 and 116,
+/// each 13 (header) + 8 + 16 bytes longer under AES-128-GCM.
 @test
 fn oversized_epoch1_never_held() -> Result[(), ()] {
+    large_mtu_send_splits()
     let rc = provide.random(801)
     let rs = provide.random(802)
     let mut server = fresh_server(803)
@@ -533,7 +572,8 @@ fn capacity_sweep_handshake() -> Result[(), ()] {
 /// Finished verifies closes the endpoint and aborts the handshake.
 /// oracle: DTLS-4 Alerts and DTLS-6: plaintext epoch-0 closing alerts are counted in
 /// `early_alert` and dropped without closing; the handshake completes and authenticated
-/// epoch-1 alerts still close, while a dead handshake still ends in Timeout.
+/// epoch-1 alerts still close, while a dead handshake still ends in Timeout. DTLS-4: local
+/// close queues close_notify, so one refused for output room is still the next poll's.
 @test
 fn atk_early_epoch0_alert_dropped() -> Result[(), ()] {
     let a = party(831)
@@ -586,13 +626,26 @@ fn atk_early_epoch0_alert_dropped() -> Result[(), ()] {
         b"after alert" {
         fail("application data after off-path alert")
     }
-    // Once connected, an authenticated epoch-1 close_notify still closes the peer.
+    // Once connected, an authenticated epoch-1 close_notify still closes the peer. A close
+    // refused for output room keeps the notification queued for poll, once.
+    let mut short: Bytes = list.new()
+    match dtls.close(mut client, mut short) {
+        Error(Capacity(_)) if short == b"" => (),
+        _ => fail("close with a short output did not return Capacity"),
+    }
     let mut closing: Bytes = list.with_capacity(1200)
-    let _ = result.unwrap(dtls.close(mut client, mut closing))
+    match dtls.poll(mut client, 0, rc, mut closing) {
+        Ok(Send(n)) if n == list.len(closing) => (),
+        _ => fail("poll lost the close notification after a short output"),
+    }
     let mut empty: Bytes = list.new()
     match dtls.receive(mut server, 0, rs, closing, mut empty) {
         Error(Closed(PeerClosed)) => (),
         _ => fail("authenticated epoch-1 close_notify did not close the peer"),
+    }
+    match dtls.poll(mut client, 0, rc, mut closing) {
+        Error(Closed(Local)) => (),
+        _ => fail("close notification issued more than once"),
     }
     // A dead handshake whose peer only sent a plaintext alert still ends at handshake_ns.
     let mut doomed = fresh_client(835)

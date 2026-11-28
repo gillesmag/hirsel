@@ -620,7 +620,13 @@ pub fn send(mut e: Endpoint, data: Bytes, mut out: Bytes) -> Result[u64, DtlsErr
     }
     let mtu = e.c.mtu
     let room: u64 = int.widen(mtu)
-    let chunk = room - record_overhead(e.layer, true)
+    // RFC 5246 section 6.2.1: a record's plaintext is at most MAX_PLAINTEXT whatever the MTU.
+    let fits = room - record_overhead(e.layer, true)
+    let chunk = if fits > MAX_PLAINTEXT {
+        MAX_PLAINTEXT
+    } else {
+        fits
+    }
     let mut total = 0u64
     let mut at = 0u64
     while at < list.len(data) {
@@ -666,6 +672,8 @@ pub fn close(mut e: Endpoint, mut out: Bytes) -> Result[u64, DtlsError] {
         Ok(n) => {
             let available = list.capacity(out) - list.len(out)
             if available < n {
+                // DTLS-4: the notification stays queued for poll.
+                let _ = enqueue(mut e.out, take d)
                 return Error(Capacity(Capacity(requested: n, available: available)))
             }
             list.append(mut out, d)
