@@ -689,9 +689,9 @@ another live task in the unit writes a `TURN` before the task runs. Dispatch ord
 which task spends the last step ([MEM-30](spec/budgets.md#mem-30-step-bounds)).
 Resuming the same turn in place requires no new dispatch.
 
-Every recorded FIFO dispatch that returns to the scheduler without committing an event or
-writing a frame gets exactly one `TURN` naming the dispatched task, whatever local wait it
-enters. The recorder writes it before taking the next input. A shared-step dispatch
+While a tape is being recorded, every FIFO dispatch that returns to the scheduler without
+committing an event or writing a frame gets exactly one `TURN` naming the dispatched task,
+whatever local wait it enters. The recorder writes it before taking the next input. A shared-step dispatch
 already wrote its frame at entry. Only an active recorder reads or compares the event
 counter and frame position on the dispatch path to detect a silent turn.
 
