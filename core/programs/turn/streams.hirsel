@@ -142,7 +142,7 @@ pub fn connected(mut r: Relay, conn: u64, local: Addr, source: Addr, now: Now) -
 /// The client closed the stream: its allocation, if any, ends at once (RFC 8656 section 3.1).
 pub fn disconnected(mut r: Relay, conn: u64) {
     if let Some(k) = conn_index(r, conn) {
-        let _ = list.swap_remove(mut r.conns, k)
+        let _ = list.remove(mut r.conns, k)
     }
     let mut i = 0u64
     while i < list.len(r.leases) {

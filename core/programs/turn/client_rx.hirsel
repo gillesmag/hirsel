@@ -250,7 +250,34 @@ fn response(mut c: Client, now: Now, h: stun_ice.Header, packet: Bytes) -> Resul
     } else {
         0u16
     }
-    // 401 and 438 carry no integrity (TURN-5 steps 1, 4, 5, 7 and 8).
+    if tx.authed && integrity != NoIntegrity {
+        let have = list.len(c.scratch)
+        if have < list.len(packet) {
+            list.try_reserve(mut c.scratch, list.len(packet) - have) ?=> Capacity
+            list.fill(mut c.scratch, list.len(packet), 0)
+        }
+        let mut held: Option[Secret] = None
+        if let Some(k) = c.key {
+            held = Some(secret.share(k))
+        }
+        let key = match take held {
+            Some(k) => k,
+            None => return discard_unauthenticated(mut c),
+        }
+        match stun_ice.verify_key(packet, Long(take key), mut c.scratch) {
+            Ok(_) => (),
+            Error(BadIntegrity) => {
+                c.discards.tampered += 1
+                return Ok(Discarded)
+            },
+            Error(Mac(e)) => return Error(Mac(e)),
+            Error(_) => {
+                c.discards.tampered += 1
+                return Ok(Discarded)
+            },
+        }
+    }
+    // Credential challenges can arrive before the server verified the request.
     if code == 401 || (code == 438 && !tx.authed) {
         if tx.authed {
             return Error(fail(mut c, Credentials))
@@ -264,6 +291,20 @@ fn response(mut c: Client, now: Now, h: stun_ice.Header, packet: Bytes) -> Resul
         let Some(n) = find(fields, stun_ice.NONCE) else {
             c.discards.malformed += 1
             return Ok(Discarded)
+        }
+        let negotiated = match cookie_of(packet, n.lo, n.hi) {
+            Some(cookie) => cookie.algorithms,
+            None => false,
+        }
+        if negotiated {
+            let Some(offer) = find(fields, stun_ice.PASSWORD_ALGORITHMS) else {
+                return discard_unauthenticated(mut c)
+            }
+            if c.seen_algorithms && pick_algorithm(packet, offer) != Some(c.algorithm) {
+                return discard_unauthenticated(mut c)
+            }
+        } else if c.seen_algorithms {
+            return discard_unauthenticated(mut c)
         }
         if tx.stale {
             return failed(mut c, i, 438, now.mono_ns)
@@ -283,31 +324,6 @@ fn response(mut c: Client, now: Now, h: stun_ice.Header, packet: Bytes) -> Resul
             return Ok(Discarded)
         }
         return discard_unauthenticated(mut c)
-    }
-    let have = list.len(c.scratch)
-    if have < list.len(packet) {
-        list.try_reserve(mut c.scratch, list.len(packet) - have) ?=> Capacity
-        list.fill(mut c.scratch, list.len(packet), 0)
-    }
-    let mut held: Option[Secret] = None
-    if let Some(k) = c.key {
-        held = Some(secret.share(k))
-    }
-    let key = match take held {
-        Some(k) => k,
-        None => return discard_unauthenticated(mut c),
-    }
-    match stun_ice.verify_key(packet, Long(take key), mut c.scratch) {
-        Ok(_) => (),
-        Error(BadIntegrity) => {
-            c.discards.tampered += 1
-            return Ok(Discarded)
-        },
-        Error(Mac(e)) => return Error(Mac(e)),
-        Error(_) => {
-            c.discards.tampered += 1
-            return Ok(Discarded)
-        },
     }
     if h.class == Success {
         succeeded(mut c, i, packet, fields, now.mono_ns)

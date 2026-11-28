@@ -340,6 +340,16 @@ fn stream_framing(tasks: Tasks) -> Result[(), turn.TurnError] waits {
     if d.idle_stream != 1 || d.unknown_stream != 1 {
         fail("the idle stream was not counted idle_stream")
     }
+    turn.connected(mut rl, 99, SERVER, HOST_C, ns(67 * S))?
+    turn.connected(mut rl, 13, SERVER, HOST_C, ns(68 * S))?
+    turn.connected(mut rl, 4, SERVER, HOST_C, ns(69 * S))?
+    turn.disconnected(mut rl, 99)
+    let Close(13) = turn.relay_poll(mut rl, ns(129 * S)) else {
+        fail("a disconnected stream changed the order of surviving idle closes")
+    }
+    let Close(4) = turn.relay_poll(mut rl, ns(129 * S)) else {
+        fail("the remaining idle stream was not closed")
+    }
     Ok(())
 }
 

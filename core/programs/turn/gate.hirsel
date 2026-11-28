@@ -110,18 +110,21 @@ pub fn gate_counts(g: Gate) -> GateCounts {
 }
 
 /// Refuse subject at step 4 until until_unix_s (TURN-9).
-pub fn gate_revoke(mut g: Gate, subject: Bytes, until_unix_s: u64) {
+pub fn gate_revoke(mut g: Gate, subject: Bytes, until_unix_s: u64) -> Result[(), TurnError] {
     for i in 0u64 .. list.len(g.revoked) {
         if list.compare_bytes(g.revoked[i].subject, subject) == Equal {
             if g.revoked[i].until < until_unix_s {
                 g.revoked[i].until = until_unix_s
             }
-            return
+            return Ok(())
         }
     }
-    let mut subject_copy: Bytes = list.with_capacity(list.len(subject))
+    let mut subject_copy: Bytes = list.new()
+    list.try_reserve(mut subject_copy, list.len(subject)) ?=> Capacity
+    list.try_reserve(mut g.revoked, 1) ?=> Capacity
     list.append(mut subject_copy, subject)
     list.push(mut g.revoked, Revoked(subject: take subject_copy, until: until_unix_s))
+    Ok(())
 }
 
 fn revoked(mut g: Gate, packet: Bytes, subject: stun_ice.Range, unix_s: u64) -> bool {
@@ -311,10 +314,9 @@ fn stream_of(o: Origin) -> bool {
     }
 }
 
-/// An unauthenticated error response: code, then REALM, a fresh NONCE and
-/// PASSWORD-ALGORITHMS when challenge is true.
-fn refuse(g: Gate, r: Request, code: u16, challenge_attrs: bool, now: Now, o: Origin, local: Addr,
-    mut out: Bytes, mut scratch: Bytes) -> Result[u64, TurnError] {
+/// Start an error response, adding the challenge attributes when needed.
+fn challenge_builder(g: Gate, r: Request, code: u16, challenge_attrs: bool, now: Now, o: Origin,
+    local: Addr, mut out: Bytes) -> Result[stun_ice.Builder, TurnError] {
     let mut b = stun_ice.start(r.method, Failure, r.tx, mut out) ?=> Wire
     stun_ice.add_error(mut b, code, mut out) ?=> Wire
     if challenge_attrs {
@@ -324,7 +326,7 @@ fn refuse(g: Gate, r: Request, code: u16, challenge_attrs: bool, now: Now, o: Or
         stun_ice.add(mut b, stun_ice.NONCE, n, mut out) ?=> Wire
         stun_ice.add(mut b, stun_ice.PASSWORD_ALGORITHMS, offered_algorithms(), mut out) ?=> Wire
     }
-    Ok(stun_ice.finish(take b, NoIntegrity, Short(b""), false, mut out, mut scratch) ?=> Wire)
+    Ok(b)
 }
 
 /// A pre-authentication reply, sent only when the source's challenge budget allows.
@@ -333,7 +335,9 @@ fn challenge_reply(mut g: Gate, r: Request, code: u16, challenge_attrs: bool, no
     if !challenge(mut g, o, now) {
         return Ok(Dropped)
     }
-    Ok(Reply(refuse(g, r, code, challenge_attrs, now, o, local, mut out, mut scratch)?))
+    let b = challenge_builder(g, r, code, challenge_attrs, now, o, local, mut out)?
+    Ok(Reply(stun_ice.finish(take b, NoIntegrity, Short(b""), false, mut out,
+        mut scratch) ?=> Wire))
 }
 
 /// RFC 8656 section 4: a TURN server is a STUN server, so a Binding request (method 1) is
@@ -470,7 +474,8 @@ pub fn admit(mut g: Gate, now: Now, o: Origin, local: Addr, packet: Bytes, exist
     // 8. A genuine nonce that has aged.
     let lifetime_ms: u64 = int.widen(g.c.nonce_s)
     if now_ms - t >= 1000 * lifetime_ms {
-        return Ok(Reply(refuse(g, r, 438, true, now, o, local, mut out, mut scratch)?))
+        let b = challenge_builder(g, r, 438, true, now, o, local, mut out)?
+        return Ok(Reply(sign(v, take b, mut out, mut scratch)?))
     }
     // 9. Another username on an existing allocation.
     if let Some(_) = existing {

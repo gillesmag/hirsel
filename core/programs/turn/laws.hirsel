@@ -302,19 +302,24 @@ fn expires(cl: turn.Client) -> u64 {
 }
 
 /// A 401 to the client's first request, from the request's own transaction.
-fn challenge_for(first_msg: Bytes, nonce: Bytes, algorithms: Bytes) -> Bytes {
+fn challenge_for(first_msg: Bytes, code: u16, nonce: Bytes, algorithms: Bytes, tampered: bool) ->
+    Bytes {
     let h = result.unwrap(stun_ice.header(first_msg))
     let mut out = buffer(512)
-    let mut scratch = buffer(64)
+    let mut scratch = buffer(512)
     let mut b = result.unwrap(stun_ice.start(h.method, Failure, h.transaction, mut out))
-    result.unwrap(stun_ice.add_error(mut b, 401, mut out))
+    result.unwrap(stun_ice.add_error(mut b, code, mut out))
     result.unwrap(stun_ice.add(mut b, stun_ice.REALM, b"example.org", mut out))
     result.unwrap(stun_ice.add(mut b, stun_ice.NONCE, nonce, mut out))
     if list.len(algorithms) > 0 {
         result.unwrap(stun_ice.add(mut b, stun_ice.PASSWORD_ALGORITHMS, algorithms, mut out))
     }
-    let n = result.unwrap(stun_ice.finish(take b, NoIntegrity, Short(b""), false, mut out,
-        mut scratch))
+    let n = if tampered {
+        result.unwrap(stun_ice.finish(take b, Sha256, Long(forged_key()), false, mut out,
+            mut scratch))
+    } else {
+        result.unwrap(stun_ice.finish(take b, NoIntegrity, Short(b""), false, mut out, mut scratch))
+    }
     list.truncate(mut out, n)
     out
 }
@@ -339,8 +344,8 @@ fn userhash_vector() -> Result[(), turn.TurnError] {
         "digest"))?
     let first = first_request(mut cl, at(1000), rnd)?
     // Cookie features "wAAA": bit 0 (Password algorithms) and bit 1 (Username anonymity).
-    let challenge = challenge_for(first, b"obMatJos2wAAAf//499k954d6OL34oL9FSTvy64sA",
-        b"\x00\x02\x00\x00\x00\x01\x00\x00")
+    let challenge = challenge_for(first, 401, b"obMatJos2wAAAf//499k954d6OL34oL9FSTvy64sA",
+        b"\x00\x02\x00\x00\x00\x01\x00\x00", false)
     let mut packet = take challenge
     if let Control = turn.receive(mut cl, at(1001), rnd, mut packet)? {} else {
         fail("anonymity challenge not taken")
@@ -392,7 +397,19 @@ fn nonce_bound_to_tuple() -> Result[(), turn.TurnError] {
     if admit_code(mut g, at(1000 + 599999), HOST_A, good, None)? != 0 {
         fail("genuine nonce refused at nonce_s - 1 ms")
     }
-    if admit_code(mut g, at(1000 + 600000), HOST_A, good, None)? != 438 {
+    let mut fields: List[stun_ice.Attr] = list.new()
+    let mut out = buffer(1500)
+    let mut scratch = buffer(1500)
+    let origin = turn.Origin(ingress: Udp(HOST_A), client: HOST_A)
+    let Reply(length) = turn.admit(mut g, at(1000 + 600000), origin, SERVER, good, None, mut fields,
+        mut out, mut scratch)? else {
+        fail("nonce accepted at nonce_s")
+    }
+    list.truncate(mut out, length)
+    let Ok(Sha256) = stun_ice.verify_key(out, Long(user_key(Sha256)), mut scratch) else {
+        fail("a verified request with an expired nonce did not get a signed 438")
+    }
+    if code_of(out) != 438 {
         fail("nonce accepted at nonce_s")
     }
     let mut restarted = new_gate(config(), 32)
@@ -447,7 +464,8 @@ fn bid_down_refused() -> Result[(), turn.TurnError] {
     let rnd = provide.random(42)
     let mut cl = turn.client(turn.client_defaults(), SERVER, username(), user_password())?
     let first = first_request(mut cl, at(1000), rnd)?
-    let challenge = challenge_for(first, b"obMatJos2gAAAf//499k954d6OL34oL9FSTvy64sA", b"")
+    let challenge = challenge_for(first, 401, b"obMatJos2gAAAf//499k954d6OL34oL9FSTvy64sA", b"",
+        false)
     let mut packet = take challenge
     if let Discarded = turn.receive(mut cl, at(1001), rnd, mut packet)? {} else {
         fail("cookie bit without PASSWORD-ALGORITHMS taken")
@@ -458,6 +476,20 @@ fn bid_down_refused() -> Result[(), turn.TurnError] {
     let mut next = buffer(512)
     if wake_of(turn.poll(mut cl, at(1001), rnd, mut next)?) != 1500 * MS {
         fail("turn.client retried after a bid-down challenge")
+    }
+    let offer_nonce = b"obMatJos2gAAAf//499k954d6OL34oL9FSTvy64sA"
+    let mut offered = challenge_for(first, 401, offer_nonce, b"\x00\x02\x00\x00\x00\x01\x00\x00",
+        false)
+    let Control = turn.receive(mut cl, at(1001), rnd, mut offered)? else {
+        fail("client refused the SHA-256 offer")
+    }
+    let authenticated = first_request(mut cl, at(1001), rnd)?
+    let mut changed = challenge_for(authenticated, 438, offer_nonce, b"\x00\x01\x00\x00", false)
+    let Discarded = turn.receive(mut cl, at(1002), rnd, mut changed)? else {
+        fail("client accepted a stale-nonce challenge that removed SHA-256")
+    }
+    if wake_of(turn.poll(mut cl, at(1002), rnd, mut next)?) != 1501 * MS {
+        fail("client retried after the changed algorithm offer")
     }
     Ok(())
 }
@@ -513,7 +545,7 @@ fn replies(mut g: turn.Gate, now: turn.Now, from: Addr, packet: Bytes, count: u6
 fn expired_costs_no_derivation() -> Result[(), turn.TurnError] {
     let mut g = new_gate(config(), 51)
     let n = challenge_nonce(mut g, at(1000), HOST_A)?
-    turn.gate_revoke(mut g, b"mallory", 1700000001)
+    turn.gate_revoke(mut g, b"mallory", 1700000001)?
     let mut forged = copy_of(n)
     forged[40] = if forged[40] == b'0' {
         b'1'
@@ -631,6 +663,25 @@ fn challenge_exchange() -> Result[(), turn.TurnError] {
     }
     if let Closed(Credentials) = turn.client_state(wrong) {} else {
         fail("wrong password state")
+    }
+    let mut checking = turn.client(turn.client_defaults(), SERVER, username(), user_password())?
+    let first = first_request(mut checking, at(1000), rnd)?
+    let mut next_reply = buffer(512)
+    let challenge = serve(mut wrong_rl, at(1000), first, mut next_reply)?
+    list.truncate(mut next_reply, challenge)
+    let _ = turn.receive(mut checking, at(1001), rnd, mut next_reply)?
+    let sent = first_request(mut checking, at(1001), rnd)?
+    let next_nonce = b"obMatJos2gAAAf//499k954d6OL34oL9FSTvy64sA"
+    for code in[401u16, 438u16] {
+        let mut bad_reply = challenge_for(sent, code, next_nonce,
+            b"\x00\x02\x00\x00\x00\x01\x00\x00", true)
+        let Discarded = turn.receive(mut checking, at(1002), rnd, mut bad_reply)? else {
+            fail("a credential error with a tampered tag changed the transaction")
+        }
+    }
+    let mut out = buffer(512)
+    if wake_of(turn.poll(mut checking, at(1002), rnd, mut out)?) != 1501 * MS {
+        fail("the transaction did not stay pending after a tampered credential error")
     }
     Ok(())
 }

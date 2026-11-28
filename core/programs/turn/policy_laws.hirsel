@@ -399,6 +399,19 @@ fn revoke_drops_paths() -> Result[(), turn.TurnError] {
         }
     }
     let until = UNIX + 100
+    let revoked_subject = b"alice"
+    let rejected = bound bytes 0 {
+        turn.revoke(mut rl, revoked_subject, until, ns(602 * S))
+    }
+    for k in 0u64 .. 3 {
+        let (host, _, _) = who[k]
+        if carries(mut rl, at(1500), rnd, udp(host), relayed[k], 25 + k) != (true, true) {
+            fail("a refused revoke advanced the clock or ended an allocation")
+        }
+    }
+    if let Ok(Error(Capacity(_))) = rejected {} else {
+        fail("revocation did not return Capacity for an unfunded entry")
+    }
     if result.unwrap(turn.revoke(mut rl, b"alice", until, at(2000))) != 2 {
         fail("revoke did not delete alice's two allocations")
     }

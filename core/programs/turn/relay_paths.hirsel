@@ -329,10 +329,6 @@ fn send_indication(mut r: Relay, o: Origin, h: stun_ice.Header, packet: Bytes) -
 fn channel_data_in(mut r: Relay, o: Origin, packet: Bytes) -> Out {
     let n = list.len(packet)
     let number: u16 = list.word_be(packet, 0)
-    if number > LAST_CHANNEL {
-        r.discards.reserved_channel += 1
-        return Nothing
-    }
     let len16: u16 = list.word_be(packet, 2)
     let len: u64 = int.widen(len16)
     if 4 + len > n {
@@ -386,6 +382,10 @@ pub fn from_client(mut r: Relay, now: Now, rnd: Random, o: Origin, mut packet: B
     }
     let n = list.len(packet)
     if n >= 1 && packet[0] >= 0x40 {
+        if packet[0] >= 0x50 {
+            r.discards.reserved_channel += 1
+            return Ok(Nothing)
+        }
         if n < 4 {
             r.discards.malformed += 1
             return Ok(Nothing)

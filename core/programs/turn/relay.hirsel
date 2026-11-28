@@ -567,9 +567,11 @@ pub fn revoke(mut r: Relay, subject: Bytes, until_unix_s: u64, now: Now) -> Resu
     if !subject_ok(subject, 0, list.len(subject)) {
         return Error(Config)
     }
+    if now.mono_ns < r.last_ns {
+        return Error(Clock)
+    }
+    gate_revoke(mut r.g, subject, until_unix_s)?
     advance(mut r, now.mono_ns)?
-    list.try_reserve(mut r.free, list.len(r.leases)) ?=> Capacity
-    gate_revoke(mut r.g, subject, until_unix_s)
     let mut deleted = 0u64
     let mut i = 0u64
     while i < list.len(r.leases) {

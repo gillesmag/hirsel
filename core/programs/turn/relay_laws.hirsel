@@ -577,8 +577,11 @@ fn channel_rules() -> Result[(), turn.TurnError] {
             fail("ChannelData on a reserved or unbound number relayed")
         }
     }
+    if let Some(_) = relayed_to(mut rl, at(3000), rnd, o, b"\x50") {
+        fail("a short datagram with a reserved channel number relayed")
+    }
     let d = turn.relay_discards(rl)
-    if d.reserved_channel != 1 || d.unbound_channel != 1 {
+    if d.reserved_channel != 2 || d.unbound_channel != 1 || d.malformed != 0 {
         fail("reserved and unbound ChannelData not counted apart")
     }
     let Some((_, peer, payload)) = relayed_to(mut rl, at(3000), rnd, o, channel_data(0x4fff,
