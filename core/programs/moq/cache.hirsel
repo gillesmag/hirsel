@@ -327,31 +327,67 @@ fn cache_fetch_entries(c: Cache, scope: Scope, tr: codec.TrackName, from: codec.
             cursor_g = g
             cursor_o = 0
         }
+        // The last object ID the group can hold, when an end of group was cached for it.
+        let mut group_last: Option[u64] = None
+        for ge in c.tracks[ti].group_ends {
+            let (eg, last_o) = ge
+            if eg == g {
+                group_last = Some(last_o)
+            }
+        }
+        // `past` is set once the object after 2^64 - 1 would be next: nothing is left unseen.
+        let mut past = false
         for oi in 0u64 .. list.len(c.tracks[ti].groups[gi].objects) {
             let obj = c.tracks[ti].groups[gi].objects[oi].obj
             let loc = codec.Location(group: g, object: obj.id)
             if loc_gt(from, loc) || loc_gt(loc, to) {
                 continue
             }
+            if obj.id > cursor_o {
+                // Objects [cursor_o .. id - 1] of a cached group were never seen.
+                list.push(mut entries, ReplyUnknown(end: codec.Location(group: g, object: obj.id -
+                    1)))
+            }
             list.push(mut entries, ReplyObject(clone(obj)))
             has_any_held = true
-            cursor_g = g
-            cursor_o = int.saturating_add(obj.id, 1)
-        }
-        if cursor_g == g {
-            if g == 0xffffffffffffffff {
-                break
+            if obj.id == 0xffffffffffffffff {
+                past = true
+            } else {
+                cursor_o = obj.id + 1
             }
-            cursor_g = int.saturating_add(g, 1)
-            cursor_o = 0
         }
+        // Whatever follows the last cached object is unseen unless the group is known to end.
+        let last_wanted = if g == to.group {
+            to.object
+        } else {
+            0xffffffffffffffff
+        }
+        let ended = match group_last {
+            Some(last_o) => cursor_o > last_o,
+            None => false,
+        }
+        if !past && !ended && cursor_o <= last_wanted {
+            list.push(mut entries, ReplyUnknown(end: codec.Location(group: g, object: last_wanted)))
+        }
+        if g == 0xffffffffffffffff {
+            return finish_fetch_entries(take entries, has_any_held, to)
+        }
+        cursor_g = g + 1
+        cursor_o = 0
     }
-    if !has_any_held {
-        list.clear(mut entries)
-        list.push(mut entries, ReplyUnknown(end: to))
-    } else if cursor_g <= to.group && to.group < 0xffffffffffffffff {
+    if has_any_held && cursor_g <= to.group {
         list.push(mut entries, ReplyUnknown(end: to))
     }
-    let _ = cursor_o
-    take entries
+    finish_fetch_entries(take entries, has_any_held, to)
+}
+
+/// A reply holding no cached object is one unknown range over the whole request.
+fn finish_fetch_entries(take entries: List[FetchReplyEntry], has_any_held: bool,
+    to: codec.Location) -> List[FetchReplyEntry] {
+    if has_any_held {
+        return take entries
+    }
+    let mut whole: List[FetchReplyEntry] = list.new()
+    list.push(mut whole, ReplyUnknown(end: to))
+    take whole
 }

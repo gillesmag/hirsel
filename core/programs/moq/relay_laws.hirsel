@@ -843,7 +843,8 @@ fn dedup_and_switchover() -> Result[(), ()] {
 
 /// bug: FETCH triggers an upstream request, cache exceeds cache_bytes / per_track_cache_bytes /
 /// max_objects_per_group, busy track evicts another track below fair share, zero-byte objects
-/// with large properties escape bounds, or FETCH over an evicted group omits End of Unknown Range.
+/// with large properties escape bounds, or FETCH over an evicted group or over the uncached
+/// tail of a cached group omits End of Unknown Range.
 /// oracle: MOQ-6 and moqt-23 §11.4.2 (M9).
 @test
 fn cache_bounded_and_fetch_served() -> Result[(), ()] {
@@ -946,11 +947,27 @@ fn cache_bounded_and_fetch_served() -> Result[(), ()] {
     if g5_count > 2 {
         fail("cache exceeded max_objects_per_group (2)")
     }
+    // Group 5 holds objects 0 and 1; object 2 met the per-group bound. The rest of the requested
+    // range is unknown, not absent.
+    let mut saw_tail = false
+    for ev in rig.peers[fetch_sub].events {
+        if let Unknown(track: ut, to: uto, ..) = ev {
+            if ut == tr_a && uto.group == 5 && uto.object == 10 {
+                saw_tail = true
+            }
+        }
+    }
+    if !saw_tail {
+        fail("FETCH reported the uncached tail of a cached group as nonexistent")
+    }
     Ok(())
 }
 
-/// bug: caching an object in group 2^64 - 1 and serving a FETCH covering it overflows g + 1 in cache_fetch_entries and ends the relay task.
-/// oracle: moqt-23 §11.4.2 and MOQ-6: group 2^64 - 1 is cached and served cleanly by FETCH without overflow.
+/// bug: caching an object in group 2^64 - 1 and serving a FETCH covering it overflows g + 1 in
+/// cache_fetch_entries and ends the relay task, or a FETCH reports an unseen object between two
+/// cached ones as nonexistent.
+/// oracle: moqt-23 §11.4.2 and MOQ-6: group 2^64 - 1 is cached and served cleanly by FETCH
+/// without overflow, and an unseen range is End of Unknown Range.
 @test
 fn cache_fetch_max_group() -> Result[(), ()] {
     let lim = moq_limits()
@@ -975,6 +992,31 @@ fn cache_fetch_max_group() -> Result[(), ()] {
     let got = received_objects(rig.peers[fetch_sub].events)
     if list.len(got) != 1 || got[0].group != 0xffffffffffffffff || got[0].id != 0 {
         fail("FETCH covering group 2^64 - 1 did not return the cached object")
+    }
+    // On a second track, objects 0 and 2 of group 7 are cached; object 1 was never seen.
+    let gap_tr = track(ns1(b"p01"), b"gap")
+    let _ = peer_subscribe(mut rig.peers[sub_i], 56, clone(gap_tr), NoFilter, 10, None)
+    rig_settle(mut rig, 57, true)
+    let _ = peer_accept_subscribes(mut rig.peers[pub_i])
+    rig_settle(mut rig, 58, true)
+    peer_publish(mut rig.peers[pub_i], 60, make_obj(clone(gap_tr), 7, 0, 0, Subgroup, 10,
+        b"seen-0"), true)
+    peer_publish(mut rig.peers[pub_i], 61, make_obj(clone(gap_tr), 7, 1, 2, Subgroup, 10,
+        b"seen-2"), true)
+    rig_settle(mut rig, 65, true)
+    let gap_sub = rig_add_peer(mut rig, 2405, Subscriber, clone(sc), lim, 70)
+    let _ = peer_fetch(mut rig.peers[gap_sub], 80, clone(gap_tr), loc(7, 0), loc(7, 2))
+    rig_settle(mut rig, 85, true)
+    let mut saw_gap = false
+    for ev in rig.peers[gap_sub].events {
+        if let Unknown(to: uto, ..) = ev {
+            if uto.group == 7 && uto.object == 1 {
+                saw_gap = true
+            }
+        }
+    }
+    if !saw_gap || list.len(received_objects(rig.peers[gap_sub].events)) != 2 {
+        fail("FETCH reported an unseen object between two cached ones as nonexistent")
     }
     Ok(())
 }
