@@ -385,6 +385,19 @@ fn delivery_timeouts_start_and_stop_apart() -> Result[(), ()] {
         if moq.timed_out_objects(ss) != 2 {
             fail("pub 80 / sub 0 did not apply 80ms")
         }
+        // A zero property present on the first object replaces the track's 80 ms with no
+        // publisher timeout; only the 500 ms cap remains, so 200 ms passes.
+        let mut zero_kvs: List[codec.KeyValue] = list.new()
+        list.push(mut zero_kvs, Number(kind: moq.PROP_OBJECT_DELIVERY_TIMEOUT, value: 0))
+        let mut zero_props: Bytes = list.new()
+        result.unwrap(codec.write_key_values(zero_kvs, mut zero_props))
+        result.unwrap(moq.publish_at(mut ss, mut s3.io, base_t + 200 * MS_NS, base_t, moq.Object(
+            track: clone(tr_pub), group: 3, subgroup: 0, id: 0, mode: Subgroup,
+            publisher_priority: 10, status: Normal, properties: take zero_props,
+            payload: quic.payload_whole(shared.new(b"zero"))), true))
+        if moq.timed_out_objects(ss) != 2 {
+            fail("a zero timeout property on the first object did not override the track's 80ms")
+        }
         // both 0 + max_timeout_ms 500 -> 500: 450ms passes, 510ms times out.
         result.unwrap(moq.publish_at(mut ss, mut s3.io, base_t + 450 * MS_NS, base_t, make_obj(
             clone(tr_cap), 1, 0, 0, Subgroup, 10, b"e"), true))

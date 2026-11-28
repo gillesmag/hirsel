@@ -78,22 +78,24 @@ fn effective_timeout_ms(pub_ms: u64, sub_ms: u64, cap_ms: u64) -> u64 {
     }
 }
 
-fn parse_object_timeouts(props_bytes: Bytes) -> (u64, u64) {
+/// The object's own delivery timeouts. `None` is an absent property; a present zero is the
+/// publisher's "no timeout" (moqt-23 §5.2).
+fn parse_object_timeouts(props_bytes: Bytes) -> (Option[u64], Option[u64]) {
     if list.len(props_bytes) == 0 {
-        return (0, 0)
+        return (None, None)
     }
     let mut at = 0u64
     let Ok(kvs) = codec.read_key_values(props_bytes, mut at, list.len(props_bytes)) else {
-        return (0, 0)
+        return (None, None)
     }
-    let mut obj_ms = 0u64
-    let mut sg_ms = 0u64
+    let mut obj_ms: Option[u64] = None
+    let mut sg_ms: Option[u64] = None
     for kv in kvs {
         if let Number(kind: kind, value: val) = kv {
             if kind == PROP_OBJECT_DELIVERY_TIMEOUT {
-                obj_ms = val
+                obj_ms = Some(val)
             } else if kind == PROP_SUBGROUP_DELIVERY_TIMEOUT {
-                sg_ms = val
+                sg_ms = Some(val)
             }
         }
     }
@@ -368,15 +370,13 @@ pub fn publish_at[D](mut s: Session, mut io: LinkIo[D], now: u64, born_ns: u64, 
         let (eff_obj_ms, eff_sg_ms) = match existing_sg {
             Some(si) => (s.tx_subgroups[si].obj_timeout_ms, s.tx_subgroups[si].sg_timeout_ms),
             None => {
-                let pub_obj_ms = if obj_prop_ms > 0 {
-                    obj_prop_ms
-                } else {
-                    s.requests[ri].pub_obj_timeout_ms
+                let pub_obj_ms = match obj_prop_ms {
+                    Some(ms) => ms,
+                    None => s.requests[ri].pub_obj_timeout_ms,
                 }
-                let pub_sg_ms = if sg_prop_ms > 0 {
-                    sg_prop_ms
-                } else {
-                    s.requests[ri].pub_sg_timeout_ms
+                let pub_sg_ms = match sg_prop_ms {
+                    Some(ms) => ms,
+                    None => s.requests[ri].pub_sg_timeout_ms,
                 }
                 (effective_timeout_ms(pub_obj_ms, s.requests[ri].sub_obj_timeout_ms,
                     s.limits.max_timeout_ms), effective_timeout_ms(pub_sg_ms,
