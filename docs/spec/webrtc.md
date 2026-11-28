@@ -208,6 +208,7 @@ on subscription. Admission to publish is governed by RTC-8.
 
 | Offered item | What the server accepts |
 | --- | --- |
+| Section protocol | Only `UDP/TLS/RTP/SAVPF`. For any other protocol, answer that section with port zero and `a=inactive`. |
 | Media format | The codecs selected by `Policy`, in offered order, with the offered PT, `fmtp` and feedback. H.264 requires `packetization-mode=1`. No surviving media format rejects the section. |
 | RTX | The `apt` format must survive. |
 | Audio RED | Policy must allow RED. Every block in `fmtp` must name the same kept primary PT. Keep that mapping. |
@@ -283,7 +284,7 @@ pub type PeerLimits {
     dtls_transport: dtls.Transport,
     repair_profile: RepairProfile
 }
-pub type PeerError = Sdp(sdp.SdpError) | Fenced | Closed | Ice(stun_ice.IceError) | Dtls(dtls.DtlsError) | Srtp(srtp.SrtpError) | Rtp(rtp.header.WriteError) | Capacity(Capacity) | RepairConfig
+pub type PeerError = Sdp(sdp.SdpError) | Fenced | Closed | Ice(stun_ice.IceError) | Dtls(dtls.DtlsError) | Srtp(srtp.SrtpError) | Rtp(rtp.header.WriteError) | Capacity(Capacity) | RepairConfig | IngressFailure
 pub type Class: key = Stun | Dtls | Rtp | Rtcp | Drop
 pub type Input = Nothing | Replied | Media(MediaIn) | Repair(MediaIn) | Control(ControlIn)
 pub type Poll = Transmit | WakeAt(u64) | Idle
@@ -331,7 +332,9 @@ Drop and count media until `Connected` supplies the SRTP schedule through `take_
 
 An SRTP refusal changes only drop counters. Statistics, loss tracking, NACK, TWCC,
 history, rewriting, BWE, speaker scores and stream bindings require an authenticated
-packet. Bind RTP by RFC 9143 §9.2, among receiving sections only. A MID identifies
+packet. If the isolated RTP decoder fails on an authenticated packet, `receive`
+returns `IngressFailure`. A malformed RTP header counts as a drop and returns `Nothing`.
+Bind RTP by RFC 9143 §9.2, among receiving sections only. A MID identifies
 its section and can update a binding only at a newer authenticated extended index.
 An unknown MID drops the packet. Without a MID use the bound SSRC, then a unique
 receiving PT. Ambiguous or unknown PTs, including PTs outside the bound section,
@@ -393,8 +396,7 @@ generation, a post-switch entry (RTP-7 `History.gate` at `Rewrite.switch_index`)
 and plaintext still in the ingress ring. Send the recorded rewrite with the original
 outbound sequence as OSN and a fresh transport sequence number. A NACK from a leg
 without RTX is counted and unanswered. Audio keeps no egress history. Its NACKs feed
-the leg's RED policy. Any repair of a RED payload must reproduce the original RED
-bytes and PT. RTP-6 governs keyframe requests for unrepaired loss.
+the leg's RED policy. RTP-6 governs keyframe requests for unrepaired loss.
 
 At publish, the ingress ring reserves `floor(rtx_bytes / RING_SLOT)` slots. Oversize
 packets are forwarded under the ordinary routing rules but cannot be kept for NACK.
@@ -423,7 +425,7 @@ pub type RoomLimits { participants: u16, ids: u16, publications: u16, down_track
 pub type Cause = Signaling | Lease | Term
 pub type RouterError = NoRoom | NoParticipant | NoPublication | Fenced | Suspended | Exists | Limit(u32) | Unrepresentable | Peer(peer.PeerError) | Capacity(Capacity)
 
-pub fn router(r: Random) -> Router
+pub fn router(r: Random, clock: Clock) -> Router
 pub fn open_room(mut r: Router, room: peer.RoomId, limits: RoomLimits) -> Result[(), RouterError]
 pub fn close_room(mut r: Router, room: peer.RoomId, mut out: peer.Outbox) -> Result[(), RouterError]
 pub fn join(mut r: Router, take session: peer.PeerSession) -> Result[(), RouterError]
@@ -443,7 +445,7 @@ pub opaque type Unit
 pub type Event = Fenced(peer.Participant) | Fault(room: peer.RoomId, error: router.RouterError) | Layers(room: peer.RoomId, publication: router.PublicationId, mask: u8) | Speakers(room: peer.RoomId, top: Inline[u64, 8], count: u8) | Offer(who: peer.Participant, version: u64, text: Bytes) | Shut(who: peer.Participant)
 pub type Plane: key { inflight: u16, rooms: u32, media_take: u32 }
 pub fn inboxes(addr: Addr, index: u16, units: u16, plane: Plane) -> Result[(Doors, Inbox[ControlMessage], Inbox[router.Carried]), router.RouterError]
-pub fn unit(r: Random, index: u16, doors: List[Doors], take control: Inbox[ControlMessage], take media: Inbox[router.Carried], out_bytes: u64, out_packets: u64, plane: Plane) -> Result[Unit, router.RouterError]
+pub fn unit(r: Random, clock: Clock, index: u16, doors: List[Doors], take control: Inbox[ControlMessage], take media: Inbox[router.Carried], out_bytes: u64, out_packets: u64, plane: Plane) -> Result[Unit, router.RouterError]
 pub fn begin(mut u: Unit, now: u64, take c: router.Change) -> Result[(), router.RouterError]
 pub fn finished(mut u: Unit, room: peer.RoomId) -> Option[Result[router.Answer, router.RouterError]]
 pub fn call(mut u: Unit, clock: Clock, mut sock: UdpSocket, take c: router.Change) -> Result[router.Answer, router.RouterError] waits
@@ -562,9 +564,12 @@ upstream. Use RTP-11 `sr_timestamp` for SRs across a switch.
 
 ### Admission bounds
 
-`RoomLimits` bounds participants, distinct IDs, publications per participant and
-down-tracks per subscriber. The profile bounds are in the settings table. Each
-publication has at most `ENCODINGS_MAX` encodings. `ids` must cover `participants`.
+The caller sets `RoomLimits.participants` and `ids` per room, `publications` per
+participant and `down_tracks` per subscriber. In a pool, admissions also consume
+the session slots in RTC-10. The lower of the room's publication limit and
+`session.sections` bounds publications per participant. The lower of the room's
+down-track limit and `session.down_tracks` bounds down-tracks per subscriber.
+Each publication has at most `ENCODINGS_MAX` encodings. `ids` must cover `participants`.
 Admitting a new ID reserves a fence entry until `close_room`. Exceeding a bound
 returns `Limit(bound)` atomically, including `Limit(ids)` when every fence entry
 is reserved.
@@ -857,7 +862,7 @@ pub type PeerMember: key + send { peer: u32, caller: store.Caller, rights: PeerR
 pub type PeerJoin: send { peer: u32, caller: store.Caller, roster: List[PeerMember] }
 pub type Embed[M]: send { wrap: own[send] fn(take Signal) -> M, unwrap: own[send] fn(take M) -> Option[Signal], admit: own[send] fn(PeerJoin) -> PeerRights }
 pub type Build: cross { who: peer.Participant, home: u16, peer: u32, version: u64, offer: Bytes, publish: bool, ice_ufrag: Bytes, ice_pwd: Bytes }
-pub type Built: cross { answer: Bytes, recvs: List[u8], sends: List[(u8, sdp.Media)] }
+pub type Built: cross { answer: Bytes, recvs: List[u8], sends: List[(u8, sdp.Media, sdp.Id)] }
 
 pub fn adapter[M: codec](room: peer.RoomId, limits: router.RoomLimits, take embed: Embed[M]) -> Adapter[M]
 pub fn you[M](mut a: Adapter[M], peer: Option[u32])
@@ -906,8 +911,10 @@ messages. Watch and Join members may unicast. Only Join members may send to the 
 
 ### Joining, subscribing and replying
 
-At admission, send TURN `Servers` credentials to that peer alone before any offer,
-then unicast a `Published(peer, id, kind, encodings)` for every live publication.
+At admission, unicast `Servers(username, password)` to the peer before any offer
+when the adapter mints TURN credentials for it. Without `Pool.relay`, the adapter
+sends no `Servers` message and the home unit generates ICE credentials for the answer.
+The adapter then unicasts `Published(peer, id, kind, encodings)` for every live publication.
 Subsequent publications are announced to the room. Publication ID identifies a
 single track even across repeated announcements.
 
@@ -1002,6 +1009,12 @@ the peer's TURN username and password beside its ICE credentials. The answer use
 those ICE credentials. The deployment supplies the TURN URLs. A revoke also reaches
 the relay, outside the RTC-7 acknowledgement. [TURN-2, TURN-5 and TURN-7 through TURN-11](turn.md)
 Passive ICE-TCP is outside the profile.
+
+### Cascade partition reporting (not built)
+
+When the home drops an edge under the [CAS-5 partition fence](sfu_cascade.md#cas-5-partitions-fail-closed),
+the router emits `Event.Severed(room, node)` for that edge. The signaling adapter
+reports the room name and the dropped edge's node ID to the application.
 
 ## RTC-9: Recording
 
@@ -1177,9 +1190,9 @@ and configured transport budgets from their own grants.
 
 | RoomCost term | Reservation |
 | --- | --- |
-| `replicated` | Per eligible unit, room records and the room's share of fence IDs, roster, publication rows and wanted masks. Rows already reserved pool-wide are charged there. The additional room charge includes the fence table, top speakers, encodings and RED rings. |
-| `per_session` | Home unit's `PeerSession` and DTLS handshake budget, publication ingress RTX and RED rings, and down-track rewrites, histories, pacer and FEC groups. `member_bytes` prices the ingress RTX rings beyond pool rows. |
-| `per_remote` | Subscriber unit's reserve for a remote publication's RED ring and headroom for shared plaintext up to its pacer bound. The originating unit retains the charge for a shared buffer until its final reference drops. |
+| `replicated` | Per eligible unit, room records and the room's share of fence IDs, roster, publication rows and wanted masks. Rows already reserved pool-wide are charged there. The additional room charge includes the fence table, top speakers, encodings and space for one RED ring per publication. Each eligible unit allocates the ring when it adds an Opus publication, before any subscription. |
+| `per_session` | Home unit's `PeerSession` and DTLS handshake budget, publication ingress RTX rings, and down-track rewrites, histories, pacer and FEC groups. `member_bytes` prices the ingress RTX rings beyond pool rows. |
+| `per_remote` | Per remote subscription, headroom on the subscriber's unit for shared plaintext up to its pacer bound. The originating unit retains the charge for a shared buffer until its final reference drops. |
 | `control` | Adapter, room membership and client task grant (`ROOM_CLIENT_BYTES`), channels and pending builds within the room bounds. |
 | `bridge` | Optional attached bridge's layer records, bounded RTP jitter windows, frame budget and depacketization scratch. |
 | `cascade` | Attached cascade link's per-room state. |
@@ -1198,9 +1211,8 @@ control messages. Shared Opus parameters stay charged to their allocating unit.
 
 The pool reserves up to `rooms` rooms and `units × sessions` seats, subject to the
 room's `u16` participant field. Each eligible unit has room for `sessions` members,
-parked sessions and path rows. Per seat, the pool admits up to `session.sections`
-publications (one per section) and `session.down_tracks` live down-tracks, also
-subject to room limits. The DTLS transport sets MTU, timers, message width and
+parked sessions and path rows. RTC-5 bounds publications and down-tracks per seat.
+The DTLS transport sets MTU, timers, message width and
 ahead window. Check MTU and message width against the unit grant before binding.
 Repair packet rate and retention size the RTP history and TWCC log. Feedback
 interval sizes the codec counters. The service sizes the ingress RTX ring from
@@ -1295,7 +1307,7 @@ package bounds. Other rows identify the policy quantity used in the rule.
 | SDP `TEXT_LIMIT` (`signal.OFFER_MAX`) | 32,000 bytes, within one Runner `MESSAGE_MAX` message |
 | SDP `SECTION_LIMIT`, `FORMAT_LIMIT`, `RID_LIMIT` | 64 sections, 32 formats per section, 4 RIDs per section across both directions |
 | `PeerLimits.start_bps`, BWE `min_bps`, `max_bps` | Service start 300 kbps, lower bound 30 kbps, upper bound 20 Mbps |
-| RTC-5 `RoomLimits.participants`, `publications`, `down_tracks` profile ceilings | 256 participants, 8 publications per participant, 64 down-tracks per subscriber |
+| `RoomLimits.participants`, `publications`, `down_tracks` | The service requires participant and down-track limits at launch and sets 8 publications per participant. |
 | `router.ENCODINGS_MAX`, `router.UNITS_MAX` | 4 encodings per publication, 64 doors total |
 | Ingress `RING_SLOT`, egress `peer.SLOT` | 1,500 bytes each |
 | `PACE_FACTOR`, `QUEUE_LIMIT_NS` | 2.5 times the estimate, 2 s drain target |
