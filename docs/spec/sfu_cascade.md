@@ -15,7 +15,9 @@ Participants can join the nearest SFU node. Each room forms a star with one
 home and any number of edges. An edge links only to the home for that room.
 The home relays media between edges, so a layer crosses at most two links.
 A node pair shares one QUIC connection across all its rooms. The home assigns
-a link-local room number to each attachment. A link never reuses a number.
+a link-local room number to each attachment. The edge opens the room stream
+only after matching the home's reply to its attach request, using the number
+in that reply. A link never reuses a room number.
 
 The directory is linearizable per room. It associates a room with its home,
 term, term lease expiry and committed participant fences, and each node with
@@ -100,7 +102,8 @@ pub fn poll_revoke(mut a: CascadeAdapter, mut hub: LinkHub, room_name: Bytes, fe
 intended peer. The acceptor sets `client_pins` to the union of its listed
 `PeerPins`. An unknown certificate fails the handshake before any stream opens.
 
-Each side sends one `Hello` on the link control stream. The receiver checks
+Each side sends one `Hello` on the link control stream. A wire version
+mismatch closes the link with `ERR_MALFORMED_CTRL`. The receiver checks
 that `quic.peer_pin` belongs to the claimed `NodeId` and, on a dialed link,
 that the identity matches the intended peer. A mismatched identity or pin,
 a second `Hello`, or any other control message before a verified `Hello`
@@ -121,7 +124,8 @@ body length and the body. [Wire message definitions](../../core/programs/webrtc_
 give the tags and field encodings. Room-scoped control messages carry
 `(room_num, term, seq)`. The sequence is per room, stream and direction.
 The receiver applies messages in order and acknowledgments name the sequence
-they cover.
+they cover. Each `Score` identifies the audio publication whose RTC-6 score
+it carries. A participant can publish multiple audio tracks in the same epoch.
 
 | Stream | Initiation and priority | Traffic |
 | --- | --- | --- |
@@ -140,9 +144,9 @@ Before its first datagram for a layer, the sender announces the room, term,
 sequence, layer number, participant, epoch, kind and RID on the control
 stream. The layer number permanently identifies that participant, epoch and
 encoding within the attachment. Numbers increase within a room number and
-term. If a room would use more than 2³² layer numbers in one term, it
-detaches and reattaches under a new room number. A receiver drops and counts datagrams for an
-unannounced layer.
+term. After assigning the largest `u32` layer number, the sender must detach
+and reattach the room under a fresh room number before assigning another
+layer number. A receiver drops and counts datagrams for an unannounced layer.
 
 On the link, RTP header-extension IDs follow the RTC-1 `Ext` order starting
 at 1. Payload types follow the RTC-2 codec order starting at 96. The sender
@@ -150,10 +154,11 @@ rewrites to this [canonical table](../../core/programs/webrtc_sfu/cascade/canon.
 The receiver treats the layer as a publication negotiated with that table
 and applies the RTC-5 subscriber rewrite.
 
-DPLPMTUD must validate enough datagram payload for the room's largest admitted
-RTP packet plus its cascade header. The payload floor is `MIN_MTU_PAYLOAD`.
-Until the path qualifies, the node refuses and reports media on the link.
-It neither splits a packet nor carries it on a stream.
+The link's DPLPMTUD-validated payload must reach `MIN_MTU_PAYLOAD` to carry
+media. The sender admits a room datagram only if the RTP packet plus its
+cascade header fits the link's validated QUIC-7 `max_datagram_payload`.
+If either check fails, the sender refuses and reports the media. It neither
+splits the packet nor carries it on a stream.
 
 ## CAS-3: Forwarding
 
@@ -172,7 +177,7 @@ A node never reflects a publication toward its source. Loss of a link,
 detachment or replacement of a peer withdraws that peer's demand. Inbound
 delivery and repair share the RTP payload. Fan-out adds no payload copy per edge.
 
-- Each node answers its local subscribers' NACKs from its RTP-12 history.
+- Each node answers its local subscribers' NACKs from its RTP-7 history.
   For a missing packet it requests the sequence number once from the upstream
   node on the room stream. That node replies by datagram if it has the packet.
   The home never relays a NACK across a second link.
@@ -208,29 +213,35 @@ no node routes the participant's media at a fenced epoch.
 
 **Clocks.** The directory, home and edges use suspend-inclusive
 `std.clock.boot_ns` for leases and commit eligibility. QUIC, socket deadlines
-and media timing use monotonic time. Each lease clock's rate must stay within
-`d = drift_ppm / 10⁶` of real time. Wall clocks need no alignment. A node
-holding a lease must not pause a VM whose boot clock stops during the pause.
+and media timing use monotonic time. Let `d = drift_ppm / 10⁶` be the common
+bound on fractional clock drift, with `0 ≤ d < 1`. Each lease clock runs
+between `1 − d` and `1 + d` times the real-time rate. Wall clocks need no
+alignment. A node holding a lease must not pause a VM whose boot clock
+stops during the pause.
 
 **Term lease.** The home may route room media or grant an edge lease only
-while it holds the directory term lease. Its deadline is the time it sent
-`renew` plus the duration returned. The directory measures from its answer.
-For a lease of `x` milliseconds define `W(x) = ceil(x × (1 + d) / (1 − d))`.
+while it holds the directory term lease. A successful `claim` returns the
+term and grants zero forwarding time. The home neither routes media nor
+grants leases until its first successful `renew` in that term. Its deadline
+is the time it sent `renew` plus the duration returned. The directory
+measures from its answer.
+For a lease of `T` milliseconds define `W(T) = ceil(T × (1 + d) / (1 − d))`.
 The directory refuses another claim until `W` of the duration it returned
 has passed on its own clock after its last answer.
 
 **Edge lease.** An edge may forward a room's media, to local subscribers or
 over the link, only while it holds an edge lease from the home. It requests
 renewal at the renewal interval, using a strictly increasing sequence. The
-home echoes that sequence in its grant. Let `L` be the home's `lease_ms`.
+home echoes that sequence in its grant. Let `Lh` be the home's `lease_ms`.
 If `R` milliseconds remain on the home's own term lease at grant time,
 the grant's `remaining` is
-`min(L, floor(R × (1 − d) / (1 + d)) − guard_ms)`.
+`min(Lh, floor(R × (1 − d) / (1 + d)) − guard_ms)`.
 The home sends no grant for a nonpositive result.
 
 The edge accepts a grant only for a request it sent. Its deadline is that
 request's send time on its lease clock plus `min(lease_ms, remaining)`,
-using its own `lease_ms`. A delayed grant therefore cannot extend the lease
+using its own `lease_ms`. The edge rounds its remaining time down to whole
+milliseconds. A delayed grant therefore cannot extend the lease
 from a later request's send time. The home measures from when it sent the
 grant. The edge holds at most `remaining / (1 − d)` of real time after the
 grant. The home holds at least `R / (1 + d)`. Every edge lease therefore
@@ -251,33 +262,46 @@ On expiry the edge applies RTC-7 suspension with cause `Lease`. All room
 forwarding, to local subscribers and over the link, stops until a new lease.
 Local ICE and DTLS stay up.
 
-**Partition fence.** For each room and term the home keeps a grant ledger:
-every edge it has granted a lease and the time of its last grant. From sending a
-fence until acknowledgment, the home grants that edge no renewal for the
-room. An edge leaves the ledger only after detaching and acknowledging
-every fence sent to it, or after the last grant's wait expires. Link loss
+**Partition fence.** For each room and term the home enters each edge in the
+grant ledger at attach and records the send time of each edge's last grant.
+From sending a fence until acknowledgment, the home withholds all grants
+from that edge for the room. If the home has never sent the edge a grant
+in this term, fence completion need not wait for that edge. An edge leaves
+the ledger only after detaching and acknowledging every fence sent to it,
+or after the last grant's wait expires. Link loss
 or detachment alone cannot make an edge safe.
 
-An unacknowledged edge is safe once `W(L)` has elapsed on the home's lease
+An unacknowledged edge is safe once `W(Lh)` has elapsed on the home's lease
 clock since the last grant before the fence. The home then closes the room
 on that link. The edge sent its request before the grant, so even the slowest
-edge clock expires within `L / (1 − d)` of real time after the grant.
+edge clock expires within `Lh / (1 − d)` of real time after the grant.
 Rounding the home's wait up covers that interval even on the fastest home
 clock. The UDP commit assumption covers batches already handed off.
 
 For every dropped edge the router emits `Event.Severed(room, node)` and the
-RTC-8 adapter reports it to the application. Under these scheduling, clock
-and send assumptions, when every edge answers the completion bound is the
-directory commit plus the slowest edge's RTC-7 bound and one link round
-trip. For an unreachable edge, its last grant precedes the fence send. The
-partition wait therefore costs at most `L × (1 + d) / (1 − d)²` of real
-time plus 1 ms for rounding after the fence is sent.
+RTC-8 adapter reports it to the application.
+
+Under the clock and send assumptions above, the CAS-4 completion bound
+adds the CAS-1 directory commit time, the home's RTC-7 barrier time and
+the longest applicable edge wait.
+
+- For answering edges, take the slowest acknowledgment. Each takes one
+  CAS-2 control-stream round trip plus that edge's RTC-7 barrier time.
+- For an unreachable edge, the last grant precedes the fence send. The
+  partition wait adds at most `W(Lh) / (1 − d)` milliseconds of real time
+  after the send.
+
+CAS-1 sets no time limit on a directory commit. RTC-7 bounds a lost wake
+by the receive poll deadline but requires each unit to finish its current
+turn. Neither the duration of that turn nor the CAS-2 round trip has a
+time bound in this chapter.
 
 ## CAS-6: Memory and bounds
 
-At attach, RTC-10 charges `cascade_room_cost(RoomLimits, LinkLimits)` on the
-cascade virtual door for each room on a link. The charge covers layer tables,
-sequence windows, room-stream buffers, RTP-12 histories and the home's
+For every cascade attach, including a room's attachment to an additional link,
+the RTC-10 pool ledger charges `cascade_room_cost(RoomLimits, LinkLimits)`
+on the cascade virtual door. The charge covers layer tables,
+sequence windows, room-stream buffers, RTP-7 histories and the home's
 ledger entry per edge and room. QUIC-9 owns the link's transport cost.
 An attach beyond `LinkLimits.rooms` or `LinkLimits.layers` returns a named
 refusal. A node drops and counts datagrams it cannot route immediately.
@@ -303,17 +327,25 @@ room stream. An edge never forwards a room's media under a lease while
 missing a fence the room has.
 
 A new directory term ends all old-term leases. The new home reads the fence
-table with its term and applies it locally before routing. Each edge detaches
-from the old home when it sees the new term. It attaches to the new home
-under the same fence-table and lease ordering as on reconnection. A node
-that sees the new term applies RTC-7 suspension with cause `Term` to the room.
+table with its term and applies it locally before routing. A node that sees
+the new term applies RTC-7 suspension with cause `Term` to the room. At
+that point the edge ends its old-term leases, discards staged room output
+and detaches from the old home. It reattaches in the order above and clears
+`Term` on its first valid lease of the new term after applying the fence
+table. The home clears `Term` on a successful directory `renew` for its term.
 
 ## CAS-8: Topology and capability exclusions
 
 CAS-1 fixes the topology. Cascade does not relay MoQ. [MOQ-6](moq.md) owns
 MoQ relays. An edge does not record. RTC-9 recording runs on the room's
-home. A participant moving to another node must rejoin with a higher epoch
-under RTC-8.
+home. A participant moving to another node must rejoin with a higher epoch.
+Only an authenticated RTC-8 admission carrying the prior generation may
+raise the epoch. A participant hint alone confers no such authority.
+
+## Not built
+
+Until a cascade directory authority is available to the serving pool, the
+pool refuses a cascade configuration.
 
 ## Settings
 
