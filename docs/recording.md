@@ -586,11 +586,12 @@ the bytes of that one post; posts a drain folds are taken in posting order. A dr
 position whether or not mail was pending, so the count does not depend on when other units
 posted. Only a post from another unit is taken; a refund one task of the unit posts to
 another task's limit in the same unit is recomputed. Several take points can
-fall between two events, so a `TAKE` carries the gap of events since the previous frame, as
-a `WAKE` does, and the take point's count: the number of in-operation take-point positions
-the unit's code reached since its last event or frame, counted whether or not anything had
-arrived there. A scheduler pump, between tasks or at an idle wake, adds nothing to the
-count; a take there carries the count the unit has reached. A `TAKE` also carries its
+fall between two events. A `TAKE` carries the gap in committed events since the previous
+frame and the stream's count of in-operation take points. The count starts at zero and
+resets only when the stream commits an event. Each in-operation take point adds one, even
+when nothing arrives. A take at a scheduler pump carries the count reached so far. If
+the count is zero and an empty receive visits one take point before a silent park, a take
+at the following pump has gap zero and count one. A `TAKE` also carries its
 **point kind**, 0 for an in-operation take point and 1 for a scheduler pump, because a take
 at the count's in-operation position and one at the next pump after it have the same gap
 and count. Replay applies every `TAKE` recorded for a position when it reaches that
@@ -695,16 +696,19 @@ whatever local wait it enters. The recorder writes it before taking the next inp
 already wrote its frame at entry. Only an active recorder reads or compares the event
 counter and frame position on the dispatch path to detect a silent turn.
 
-Replay follows the recorded arrival order at each event coordinate. At a due `TURN`,
-input consumption stops. Under FIFO, the running task gives up the processor at its
-ordinary boundary, even when the marker is due at entry to an operation that parks.
-A shared-step dispatch requires a due marker naming a ready task that shares the bound.
-For an unshared FIFO
-turn, replay promotes the whole deferred queue if the ready queue is empty, then checks
-that the head is the named task. Replay consumes the marker at dispatch. The unshared
-task must return to the scheduler without another event or frame. If it waits locally,
-it must reach the park before replay takes the next input at that coordinate. Any
-mismatch in this dispatch or arrival order is `Diverged(Schedule)`.
+Replay follows arrival order within each stream. A due `TURN` holds later input in that
+stream. Under FIFO the running task gives up the processor at its ordinary boundary, even
+when the marker is due at entry to an operation that parks. FIFO promotes the whole deferred
+queue when the ready queue is empty and selects the head. On a queue shared by any number
+of tape groups, a group's due marker must name the next task dispatched from that group.
+Any head outside that group runs in queue order and leaves its marker pending.
+
+Replay consumes the matching marker at dispatch. A shared-step dispatch requires a due
+marker naming a ready task that shares the bound. An unshared FIFO task with a marker must
+return to the scheduler without committing an event or consuming another frame in its
+stream. Only then may replay take the next input in that stream. A mismatch in dispatch
+or arrival order is `Diverged(Schedule)`, including a silent FIFO dispatch without its
+marker or a pending marker that no remaining dispatch can satisfy.
 
 A helper's grant is the step bound its entry holds. Its `END` and its owner's helper-end
 `TAKE` both carry its **residual**, the steps of the grant it left unused (0 when it received
