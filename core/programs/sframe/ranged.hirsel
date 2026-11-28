@@ -39,11 +39,9 @@ fn scatter(mut body: Bytes, n: u64, layout: ranges.Layout, fill: Bytes) {
     list.copy_from_slice(mut body, pos, list.slice(fill, src, src + (n - pos)))
 }
 
-fn bare_nals(frame: Bytes) -> Result[ranges.Nals, Capacity] {
-    let mut work: Bytes = list.new()
-    list.try_reserve(mut work, list.len(frame))?
-    list.append(mut work, frame)
-    Ok(ranges.Nals(work: take work, starts: list.new()))
+// A Bare frame is its own working form and has no start codes.
+fn no_starts() -> ranges.Nals {
+    ranges.Nals(work: list.new(), starts: list.new())
 }
 
 // Each NAL of `body[0, n)` with its start code, through `escape`.
@@ -74,16 +72,23 @@ pub fn seal_ranged(mut s: Sender, layout: ranges.Layout, metadata: Bytes, frame:
     if list.len(frame) > s.limits.frame {
         return Error(Invalid)
     }
-    let annexb = is_annexb(s.framing)
-    let nals = if annexb {
-        match ranges.working(frame) {
+    if is_annexb(s.framing) {
+        let nals = match ranges.working(frame) {
             Ok(take x) => take x,
             Error(_) => return Error(Invalid),
         }
+        seal_work(mut s, layout, metadata, nals.work, nals, mut out)
     } else {
-        bare_nals(frame) ?=> |c| Capacity(c)
+        let nals = no_starts()
+        seal_work(mut s, layout, metadata, frame, nals, mut out)
     }
-    let n = list.len(nals.work)
+}
+
+// Seals the working form `work`, whose NALs start at `nals.starts`.
+fn seal_work(mut s: Sender, layout: ranges.Layout, metadata: Bytes, work: Bytes, nals: ranges.Nals,
+    mut out: Bytes) -> Result[Sealed, SframeError] {
+    let annexb = is_annexb(s.framing)
+    let n = list.len(work)
     if !ranges.canonical(layout, n, s.limits.ranges) || (annexb && !ranges.starts_clear(nals,
         layout)) {
         return Error(Invalid)
@@ -109,10 +114,10 @@ pub fn seal_ranged(mut s: Sender, layout: ranges.Layout, metadata: Bytes, frame:
     let _ = encode_header(h, mut scratch) ?=> |c| Capacity(c)
     ranges.encode_layout(layout, mut scratch)
     ranges.encode_starts(nals, mut scratch)
-    gather(nals.work, n, layout, mut scratch, mut hidden)
+    gather(work, n, layout, mut scratch, mut hidden)
     list.append(mut scratch, metadata)
     seal_frame(mut s, h.ctr, hidden, mut scratch, 0, b"")?
-    list.append(mut body, nals.work)
+    list.append(mut body, work)
     scatter(mut body, n, layout, list.slice(scratch, alen, alen + hidden_len))
     list.append(mut body, list.slice(scratch, alen + hidden_len, alen + hidden_len + TAG))
     list.append(mut body, list.slice(scratch, 0, hlen + elen))
@@ -137,30 +142,37 @@ pub fn open_ranged(mut r: Receiver, metadata: Bytes, frame: Bytes, mut out: Byte
         r.limits)) {
         return Error(Discarded(Malformed))
     }
-    let annexb = is_annexb(r.framing)
-    let nals = if annexb {
-        match ranges.unwire(frame) {
+    if is_annexb(r.framing) {
+        let nals = match ranges.unwire(frame) {
             Some(take x) => take x,
             None => return Error(Discarded(Malformed)),
         }
+        open_work(mut r, metadata, nals.work, nals, mut out)
     } else {
-        bare_nals(frame) ?=> |c| Capacity(c)
+        let nals = no_starts()
+        open_work(mut r, metadata, frame, nals, mut out)
     }
-    let n = list.len(nals.work)
+}
+
+// Opens the working form `work`, whose NALs start at `nals.starts`.
+fn open_work(mut r: Receiver, metadata: Bytes, work: Bytes, nals: ranges.Nals, mut out: Bytes) ->
+    Result[Opened, OpenError] {
+    let annexb = is_annexb(r.framing)
+    let n = list.len(work)
     if n < 20 {
         return Error(Discarded(Malformed))
     }
-    let tail: u64 = (w8(nals.work[n - 2]) << 8) | w8(nals.work[n - 1])
+    let tail: u64 = (w8(work[n - 2]) << 8) | w8(work[n - 1])
     if tail < 2 || n < tail + 18 {
         return Error(Discarded(Malformed))
     }
     let hstart = n - 2 - tail
     let body_len = hstart - TAG
-    let (h, hlen) = decode_header(nals.work, hstart) ?=> |_| Discarded(Malformed)
+    let (h, hlen) = decode_header(work, hstart) ?=> |_| Discarded(Malformed)
     if hlen >= tail {
         return Error(Discarded(Malformed))
     }
-    let Some(layout) = ranges.decode_layout(nals.work, hstart + hlen, n - 2, body_len,
+    let Some(layout) = ranges.decode_layout(work, hstart + hlen, n - 2, body_len,
         r.limits.ranges) else {
         return Error(Discarded(Malformed))
     }
@@ -179,17 +191,18 @@ pub fn open_ranged(mut r: Receiver, metadata: Bytes, frame: Bytes, mut out: Byte
     list.try_reserve(mut src, alen + body_len - shown + TAG) ?=> |c| Capacity(c)
     let mut sealed: Bytes = list.new()
     list.try_reserve(mut sealed, body_len - shown + TAG) ?=> |c| Capacity(c)
-    list.append(mut src, list.slice(nals.work, hstart, n - 2))
+    list.append(mut src, list.slice(work, hstart, n - 2))
     ranges.encode_starts(nals, mut src)
-    gather(nals.work, body_len, layout, mut src, mut sealed)
+    gather(work, body_len, layout, mut src, mut sealed)
     list.append(mut src, metadata)
     list.append(mut src, sealed)
-    list.append(mut src, list.slice(nals.work, body_len, hstart))
-    let mut plain: Bytes = list.new()
-    open_core(mut r, h, src, 0, alen, b"", room, mut plain)?
+    list.append(mut src, list.slice(work, body_len, hstart))
+    // Reserved before the open: nothing after it can refuse (SFRAME-9 opening step 6).
     let mut body: Bytes = list.new()
     list.try_reserve(mut body, body_len) ?=> |c| Capacity(c)
-    list.append(mut body, list.slice(nals.work, 0, body_len))
+    let mut plain: Bytes = list.new()
+    open_core(mut r, h, src, 0, alen, b"", room, mut plain)?
+    list.append(mut body, list.slice(work, 0, body_len))
     scatter(mut body, body_len, layout, plain)
     let start = list.len(out)
     if annexb {

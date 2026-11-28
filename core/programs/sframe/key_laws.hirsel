@@ -136,6 +136,10 @@ fn forward_bounds() -> Result[(), ()] {
     let mut j = follower(follow, steps(counting(), 5), jl)
     check(too_far(open_rfc(mut j, b"", step_frame(7, 65))),
         "a step's first frame more than jump above 0 is not TooFar")
+    // SFRAME-6 orders the replay refusal (step 3) before the output's Capacity (step 4).
+    let mut none = room(0)
+    check(too_far(sframe.open(mut j, b"", step_frame(7, 65), mut none)),
+        "a forward candidate beyond the jump bound with no spare output is not TooFar")
     check(no_key(open_rfc(mut j, b"", step_frame(8, 0))),
         "a TooFar candidate moved the current step")
     check(opened(open_rfc(mut j, b"", step_frame(7, 64))),

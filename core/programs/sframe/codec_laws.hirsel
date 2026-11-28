@@ -78,6 +78,49 @@ fn ranged_lengths() -> Result[(), ()] {
         Error(Capacity(c)) => check(c.requested == 30, "the open bound is not the body length"),
         _ => fail("a spare under the open bound is not Capacity"),
     }
+    // SFRAME-9's refusal order with no memory at all: sealing refuses a noncanonical layout as
+    // Invalid and a spent reservation as Unreserved before any Capacity, and opening refuses a
+    // bad L as Malformed.
+    let mut fresh = made(sframe.sender(suite(), Ranged(Bare), Fixed(3), sending(base_of(3), 3, 0),
+        0, sframe.Mark(ctr: 0, volume: 0), wide))
+    let mut dry = room(128)
+    let mut bad = copy_of(sealed)
+    bad[n - 2] = 0u8
+    bad[n - 1] = 0u8
+    let past = layout2(0, 31)
+    let all = ranges.none()
+    let ordered = result.unwrap(bound bytes 0 {
+        let layout = match sframe.seal_ranged(mut b, past, b"", plain, mut dry) {
+            Error(Invalid) => true,
+            _ => false,
+        }
+        let reservation = match sframe.seal_ranged(mut fresh, all, b"", plain, mut dry) {
+            Error(Unreserved) => true,
+            _ => false,
+        }
+        layout && reservation && malformed(sframe.open_ranged(mut rb, b"", bad, mut dry))
+    })
+    check(ordered && list.len(dry) == 0,
+        "a ranged refusal with no memory is Capacity ahead of its SFRAME-9 reason")
+    // SFRAME-9 opening step 6: at every byte limit the frame is refused with nothing appended and
+    // its CTR unmarked, or it opens. A refusal that marked the CTR is Replayed at the next limit.
+    let mut swept = room(128)
+    let mut limit: u64 = 0
+    let mut done = false
+    while !done {
+        let got = result.unwrap(bound bytes limit {
+            match sframe.open_ranged(mut rb, b"", sealed, mut swept) {
+                Ok(_) => 1u64,
+                Error(Capacity(_)) => 0u64,
+                Error(_) => 2u64,
+            }
+        })
+        check(got != 2, "a Capacity refusal changed the receiving state")
+        check(got == 1 || list.len(swept) == 0, "a Capacity refusal appended output")
+        done = got == 1
+        limit += 1
+    }
+    check(swept == plain, "a frame refused for Capacity does not open to the sender's bytes")
     Ok(())
 }
 

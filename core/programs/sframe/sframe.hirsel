@@ -883,14 +883,14 @@ fn open_core(mut r: Receiver, h: Header, src: Bytes, aad_at: u64, at: u64, extra
             Ok(())
         },
         Candidate(first, d) => {
-            if room < need {
-                return Error(Capacity(Capacity(requested: need, available: room)))
-            }
-            list.try_reserve(mut plain, need) ?=> |c| Capacity(c)
             // A new step's window is empty with floor 0: only the jump bound applies.
             if jump != 0 && h.ctr > jump {
                 return Error(Discarded(TooFar))
             }
+            if room < need {
+                return Error(Capacity(Capacity(requested: need, available: room)))
+            }
+            list.try_reserve(mut plain, need) ?=> |c| Capacity(c)
             candidate(mut r, first, d, h.kid)?
             let before = list.len(plain)
             {
