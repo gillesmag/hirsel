@@ -609,6 +609,9 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     let mut zs = native_server(132, none_lim)
     establish_native(mut zc, mut zs, lim, b"moq.test", b"/zero", None)
     if let Some(mut zsess) = zc.sess {
+        if !moq.is_established(zsess) {
+            fail("a zero request limit kept the session from being established")
+        }
         if let Ok(_) = moq.subscribe(mut zsess, mut zc.io, 4, track(ns1(b"zero"), b"t"), NoFilter,
             10, None) {
             fail("a peer granting zero requests still let one request stream open")

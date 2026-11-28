@@ -15,7 +15,7 @@ moq@1/laws/priority_order src=08ade6344e95733e sig=0b27ba8891d0264b run=c2c0c661
 moq@1/laws/relay_never_sees_plaintext src=afd3d680101650bc sig=f98b6029145f95d1 run=c2c0c6612d4cbb79 bug=f04ae2e1650b024e oracle=451446b511c5db7b rows=pending
 moq@1/laws/relay_preserves_stream_order src=9d9d9d38ef63fafd sig=e54babaebe6a440a run=c2c0c6612d4cbb79 bug=db6460d6d5956891 oracle=c3b7cbd2d7659e67 rows=pending
 moq@1/laws/reviewed_moq_wire src=d1e861b970945ddd sig=1c9a21d658dfe17f run=c2c0c6612d4cbb79 bug=360a1eabd8ac55d6 oracle=469f9aa14d923d10 rows=pending
-moq@1/laws/session_native_webtransport_and_refusals src=15a6da6d47e9c5b2 sig=7d1b86d4f8e9ecae run=c2c0c6612d4cbb79 bug=c1e7ce9d9d177de4 oracle=201cc178352a46c6 rows=pending
+moq@1/laws/session_native_webtransport_and_refusals src=a6a07771d71c481e sig=a29af0b9ba4e44c8 run=c2c0c6612d4cbb79 bug=c1e7ce9d9d177de4 oracle=201cc178352a46c6 rows=pending
 moq@1/laws/session_object_limits_and_fetch_extremes src=e75dd3a6c731c8ea sig=6282d1d1a314b570 run=c2c0c6612d4cbb79 bug=4f95e3e379f83877 oracle=f260fbcabbf21205 rows=pending
 moq@1/laws/slow_subscriber_costs_only_itself src=ecc085e6c62228f6 sig=50a70c2cddd0f8f1 run=c2c0c6612d4cbb79 bug=929f78b21e03ec6f oracle=78e8c0181ce2eff1 rows=pending
 moq@1/laws/stalled_subgroup_charges_backing_until_fence src=a4f065ef995f4d3a sig=df75d8661e659135 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
