@@ -29,7 +29,7 @@ fn find_stream(w: Endpoint, s: SessionHandle, stream: quic.StreamId) -> Result[(
 fn usable(conn: Conn, k: u64) -> bool {
     match conn.sessions[k].phase {
         Live => true,
-        Awaiting => conn.client,
+        Awaiting(_) => conn.client,
         _ => false,
     }
 }

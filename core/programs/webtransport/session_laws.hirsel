@@ -17,6 +17,8 @@ const CLIENT_CONTROL_NO_DATAGRAM: String = "00 04 05 a0b8933b 01"
 /// (0x08) 1 and SETTINGS_WT_ENABLED 1 (RFC 9220 §3, draft-17 §3.1).
 const SERVER_CONTROL_NO_DATAGRAM: String = "00 04 07 08 01 a0b8933b 01"
 
+const SERVER_CONTROL: String = "00 04 09 08 01 33 01 a0b8933b 01"
+
 type Side {
     q: quic.Endpoint,
     wt: webtransport.Endpoint,
@@ -203,14 +205,19 @@ fn connect_fields(protocol: Bytes, authority: Option[Bytes], origin: Option[Byte
 /// A request on a new bidirectional stream: one HEADERS frame (RFC 9114 §4.1).
 fn send_request(mut side: Side, c: quic.ConnectionHandle, fields: List[qpack.Field]) ->
     quic.StreamId {
+    let id = result.unwrap(quic.open(mut side.q, c, true))
+    write_headers(mut side, c, id, fields)
+    id
+}
+
+fn write_headers(mut side: Side, c: quic.ConnectionHandle, id: quic.StreamId, fields: List[
+    qpack.Field]) {
     let mut section: Bytes = list.new()
     qpack.encode_section(fields, mut section)
     let mut frame: Bytes = list.new()
     h3_wire.write_head(h3_wire.FRAME_HEADERS, list.len(section), mut frame)
     list.append(mut frame, section)
-    let id = result.unwrap(quic.open(mut side.q, c, true))
     write_all(mut side, c, id, frame, false)
-    id
 }
 
 /// The :status of the response on a raw client's request stream, or 0.
@@ -302,9 +309,10 @@ fn refused_row(take l: webtransport.Limits, control: Bytes, fields: List[qpack.F
 }
 
 /// bug: a CONNECT the package must refuse reaches the application, or a refusal carries the
-/// wrong status or stream error; a client takes a session on a server without a requirement.
+/// wrong status or stream error. A client can also accept a session on a server without a
+/// requirement, or either endpoint can accept a protocol outside the client's offer.
 /// oracle: RFC 9114 §4.1.2, §4.3.1, §6.2.1, RFC 9220 §3, draft-17 §3.1, §3.2, §5.1, §5.2,
-/// the Limits rules of WT-3 and WT-6, and the codes of WT-1.
+/// §3.3 and RFC 9651 for protocol selection, the Limits rules of WT-3 and WT-6, and WT-1's codes.
 @test
 fn refusals() -> Result[(), ()] {
     let control = hex_text(CLIENT_CONTROL)
@@ -315,7 +323,8 @@ fn refusals() -> Result[(), ()] {
         let mut client = client_side(limits(1024, 4, false), true)
         let mut protocols: List[String] = list.new()
         list.push(mut protocols, "a")
-        list.push(mut protocols, "b")
+        let choice = "b,quoted\"\\name"
+        list.push(mut protocols, clone(choice))
         let s = result.unwrap(webtransport.connect(mut client.wt, mut client.q, 0, SERVER_ADDR,
             "https://server/chat", pins(), take protocols))
         settle(mut client, mut server, 1)
@@ -324,24 +333,120 @@ fn refusals() -> Result[(), ()] {
         for event in server.app {
             if let Requested(h, r) = event {
                 if r.authority != "server" || r.path != "/chat" || list.len(r.protocols) != 2 ||
-                    r.protocols[1] != "b" {
+                    r.protocols[1] != choice {
                     fail("the Request does not carry the CONNECT's fields")
                 }
                 asked = Some(h)
             }
         }
+        let handle = option.unwrap(asked)
+        let invalid = webtransport.answer(mut server.wt, mut server.q, handle, Accept(
+            protocol: Some("outside"), headers: list.new()))
+        if let Error(State) = invalid {} else {
+            fail("the server must refuse a choice outside the offer")
+        }
+        let mut injected: List[(String, String)] = list.new()
+        list.push(mut injected, ("wt-protocol", "\"outside\""))
+        let overridden = webtransport.answer(mut server.wt, mut server.q, handle, Accept(
+            protocol: None, headers: take injected))
+        if let Error(State) = overridden {} else {
+            fail("additional headers must not bypass protocol selection")
+        }
         let mut accept: List[(String, String)] = list.new()
         result.unwrap(webtransport.answer(mut server.wt, mut server.q, option.unwrap(asked), Accept(
-            protocol: Some("b"), headers: take accept)))
+            protocol: Some(clone(choice)), headers: take accept)))
         settle(mut client, mut server, 2)
         let mut ready = false
         for event in client.app {
             if let Ready(s: got, protocol: Some(p)) = event {
-                ready = got == s && p == "b"
+                ready = got == s && p == choice
             }
         }
         if !ready {
-            fail("Accept must reach the client as Ready with WT-Protocol b")
+            fail("Accept must reach the client as Ready with the selected protocol")
+        }
+    }
+    // The raw offer uses two field lines and an escaped quote, backslash and comma.
+    let valid_tail: Bytes = b"\"last\";x=?1"
+    let tails: Inline[Bytes, 3] =[clone(valid_tail), b"not-a-string", b"\xff"]
+    for last in tails {
+        let l = limits(1024, 4, false)
+        let mut server = server_side(clone(l), true)
+        let mut client = client_side(clone(l), false)
+        let c = raw_client(mut client, mut server, l)
+        let _ = raw_streams(mut client, c, control, false)
+        let mut fields = connect_good()
+        list.push(mut fields, field(b"wt-available-protocols",
+            b"\"a,b\";hint=\"x,y\", \"a\\\"b\\\\c\""))
+        list.push(mut fields, field(b"wt-available-protocols", last))
+        let _ = send_request(mut client, c, fields)
+        settle(mut client, mut server, 2)
+        let mut checked = false
+        for event in server.app {
+            if let Requested(_, r) = event {
+                let mut expected: List[String] = list.new()
+                if last == valid_tail {
+                    list.push(mut expected, "a,b")
+                    list.push(mut expected, "a\"b\\c")
+                    list.push(mut expected, "last")
+                }
+                if r.protocols != expected {
+                    fail("the server must decode the entire structured offer or ignore it")
+                }
+                checked = true
+            }
+        }
+        if !checked {
+            fail("a protocol offer is optional and must not stop a valid CONNECT")
+        }
+    }
+    // RFC 9651 Item parsing and draft-17 §3.3's client membership check.
+    for selected in[b"\"outside\"", b"\"chat\";hint=\"x,y\"", b"chat"] {
+        let l = limits(1024, 4, false)
+        let mut server = server_side(clone(l), false)
+        let mut client = client_side(clone(l), true)
+        let mut offer: List[String] = list.new()
+        list.push(mut offer, "chat")
+        let s = result.unwrap(webtransport.connect(mut client.wt, mut client.q, 0, SERVER_ADDR,
+            "https://server/chat", pins(), take offer))
+        let webtransport.SessionHandle(id: id, ..) = s
+        settle(mut client, mut server, 1)
+        let c = connected(server.raw)
+        let _ = raw_streams(mut server, c, hex_text(SERVER_CONTROL), false)
+        settle(mut client, mut server, 2)
+        let mut fields: List[qpack.Field] = list.new()
+        list.push(mut fields, field(b":status", b"200"))
+        list.push(mut fields, field(b"wt-protocol", selected))
+        write_headers(mut server, c, id, fields)
+        settle(mut client, mut server, 3)
+        if selected == b"\"outside\"" {
+            expect(reset_code(server.raw, id), 0x0817b3dd,
+                "an unoffered choice aborts CONNECT with WT_ALPN_ERROR")
+            expect(closed_code(server.raw), 0, "an unoffered choice leaves HTTP/3 open")
+            let mut closed = false
+            for event in client.app {
+                if let Closed(s: got, code: code, ..) = event {
+                    closed = got == s && code == 0x0817b3dd
+                }
+            }
+            if !closed || ready_session(client.app, s) {
+                fail("an unoffered choice must close its session without Ready")
+            }
+        } else {
+            let expected: Option[String] = if selected == b"chat" {
+                None
+            } else {
+                Some("chat")
+            }
+            let mut ready = false
+            for event in client.app {
+                if let Ready(s: got, protocol: p) = event {
+                    ready = got == s && p == expected
+                }
+            }
+            if !ready {
+                fail("valid parameters are ignored and a non-string choice is treated as absent")
+            }
         }
     }
     // RFC 9220 §3 and WT-3: another :protocol is 501.

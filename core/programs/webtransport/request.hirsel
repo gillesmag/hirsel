@@ -16,7 +16,7 @@ fn handle_of(w: Endpoint, i: u64, k: u64) -> SessionHandle {
 fn session_readable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, mut out: List[Event]) {
     let reading = match w.conns[i].sessions[k].phase {
         Reading => true,
-        Awaiting => true,
+        Awaiting(_) => true,
         _ => false,
     }
     if reading {
@@ -161,7 +161,7 @@ fn pending(conn: Conn) -> u64 {
             Held(_) => {
                 n += 1
             },
-            Asked => {
+            Asked(_) => {
                 n += 1
             },
             _ => (),
@@ -174,7 +174,7 @@ fn live_here(conn: Conn) -> u64 {
     let mut n = 0u64
     for s in conn.sessions {
         match s.phase {
-            Asked => {
+            Asked(_) => {
                 n += 1
             },
             Live => {
@@ -233,7 +233,7 @@ fn request(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, take fields: L
         return
     }
     w.conns[i].sessions[k].draft = selected
-    w.conns[i].sessions[k].phase = Asked
+    w.conns[i].sessions[k].phase = Asked(clone(req.protocols))
     w.live += 1
     list.push(mut out, Requested(SessionHandle(conn: c, id: id), take req))
 }
@@ -293,53 +293,266 @@ fn connection_specific(f: qpack.Field) -> bool {
         b"transfer-encoding" || f.name == b"upgrade"
 }
 
-/// An sf-string (RFC 9651 §3.3.3) without escapes, as draft-17 §3.3 uses for protocols.
-fn sf_string(b: Bytes) -> Option[String] {
+/// Parse the quoted form of an RFC 9651 String, leaving the cursor after the quote.
+fn read_sf_string(b: Bytes, mut at: u64) -> Option[String] {
     let n = list.len(b)
-    if n < 2 || b[0] != 0x22 || b[n - 1] != 0x22 {
+    if at >= n || b[at] != b'"' {
         return None
     }
-    for x in list.slice(b, 1, n - 1) {
-        if x == 0x22 || x == 0x5c || x < 0x20 || x > 0x7e {
-            return None
+    at += 1
+    let mut out: Bytes = list.new()
+    while at < n {
+        let x = b[at]
+        at += 1
+        if x == b'"' {
+            return match string.from_utf8(take out) {
+                Ok(take value) => Some(take value),
+                Error(_) => None,
+            }
+        }
+        if x == 0x5c {
+            if at >= n || (b[at] != b'"' && b[at] != 0x5c) {
+                return None
+            }
+            list.push(mut out, b[at])
+            at += 1
+        } else {
+            if x < 0x20 || x > 0x7e {
+                return None
+            }
+            list.push(mut out, x)
         }
     }
-    let mut inner: Bytes = list.with_capacity(n - 2)
-    list.append(mut inner, list.slice(b, 1, n - 1))
-    match string.from_utf8(take inner) {
-        Ok(take s) => Some(take s),
-        Error(_) => None,
+    None
+}
+
+fn skip_sf_spaces(b: Bytes, mut at: u64, allow_tab: bool) {
+    while at < list.len(b) && (b[at] == 0x20 || (allow_tab && b[at] == 0x09)) {
+        at += 1
     }
 }
 
-/// WT-Available-Protocols, an sf-list of sf-strings (draft-17 §3.3). A value that does not
-/// parse is ignored, as the draft requires.
+fn sf_lower(c: u8) -> bool {
+    c >= b'a' && c <= b'z'
+}
+
+fn skip_sf_digits(b: Bytes, mut at: u64) -> u64 {
+    let lo = at
+    while at < list.len(b) && int.is_ascii_digit(b[at]) {
+        at += 1
+    }
+    at - lo
+}
+
+fn skip_sf_number(b: Bytes, mut at: u64, decimal: bool) -> bool {
+    if at < list.len(b) && b[at] == b'-' {
+        at += 1
+    }
+    let whole = skip_sf_digits(b, mut at)
+    if whole == 0 || whole > 15 {
+        return false
+    }
+    if at < list.len(b) && b[at] == b'.' {
+        if !decimal || whole > 12 {
+            return false
+        }
+        at += 1
+        let fraction = skip_sf_digits(b, mut at)
+        return fraction >= 1 && fraction <= 3
+    }
+    true
+}
+
+fn skip_sf_binary(b: Bytes, mut at: u64) -> bool {
+    at += 1
+    let lo = at
+    let n = list.len(b)
+    while at < n && (int.is_ascii_alpha(b[at]) || int.is_ascii_digit(b[at]) || b[at] == b'+' ||
+        b[at] == b'/') {
+        at += 1
+    }
+    let digits = at - lo
+    let padding_start = at
+    while at < n && b[at] == b'=' {
+        at += 1
+    }
+    if at == n || b[at] != b':' || digits % 4 == 1 || at - padding_start > (4 - digits % 4) % 4 {
+        return false
+    }
+    at += 1
+    true
+}
+
+fn skip_sf_display(b: Bytes, mut at: u64) -> bool {
+    let n = list.len(b)
+    if at + 1 >= n || b[at + 1] != b'"' {
+        return false
+    }
+    at += 2
+    let mut decoded: Bytes = list.new()
+    while at < n {
+        let c = b[at]
+        at += 1
+        if c == b'"' {
+            return match string.from_utf8(take decoded) {
+                Ok(_) => true,
+                Error(_) => false,
+            }
+        }
+        if c == b'%' {
+            if at + 1 >= n || b[at] >= b'A' && b[at] <= b'F' || b[at + 1] >= b'A' && b[at + 1] <=
+                b'F' {
+                return false
+            }
+            let Some(hi) = int.ascii_digit(b[at], 16) else {
+                return false
+            }
+            let Some(lo) = int.ascii_digit(b[at + 1], 16) else {
+                return false
+            }
+            let octet = hi * 16 + lo
+            list.push(mut decoded, octet)
+            at += 2
+        } else {
+            if c < 0x20 || c > 0x7e {
+                return false
+            }
+            list.push(mut decoded, c)
+        }
+    }
+    false
+}
+
+/// Parameters have no WebTransport meaning. Validate their bare items before ignoring them.
+fn skip_sf_value(b: Bytes, mut at: u64) -> bool {
+    let n = list.len(b)
+    if at >= n {
+        return false
+    }
+    let c = b[at]
+    if c == b'"' {
+        return read_sf_string(b, mut at) != None
+    }
+    if c == b'?' {
+        if at + 1 >= n || (b[at + 1] != b'0' && b[at + 1] != b'1') {
+            return false
+        }
+        at += 2
+        return true
+    }
+    if c == b':' {
+        return skip_sf_binary(b, mut at)
+    }
+    if c == b'%' {
+        return skip_sf_display(b, mut at)
+    }
+    if c == b'@' {
+        at += 1
+        return skip_sf_number(b, mut at, false)
+    }
+    if c == b'-' || int.is_ascii_digit(c) {
+        return skip_sf_number(b, mut at, true)
+    }
+    if !int.is_ascii_alpha(c) && c != b'*' {
+        return false
+    }
+    at += 1
+    while at < n && (std.http1.token(b[at]) || b[at] == b':' || b[at] == b'/') {
+        at += 1
+    }
+    true
+}
+
+fn read_protocol(b: Bytes, mut at: u64) -> Option[String] {
+    let protocol = read_sf_string(b, mut at)?
+    let n = list.len(b)
+    while at < n && b[at] == b';' {
+        at += 1
+        skip_sf_spaces(b, mut at, false)
+        if at >= n || (!sf_lower(b[at]) && b[at] != b'*') {
+            return None
+        }
+        at += 1
+        while at < n && (sf_lower(b[at]) || int.is_ascii_digit(b[at]) || list.contains(b"_-.*",
+            b[at])) {
+            at += 1
+        }
+        if at < n && b[at] == b'=' {
+            at += 1
+            if !skip_sf_value(b, mut at) {
+                return None
+            }
+        }
+    }
+    Some(take protocol)
+}
+
+/// WT-Available-Protocols is an sf-list of Strings. Ignore a malformed field as a whole.
 fn available_protocols(b: Bytes) -> List[String] {
     let mut protocols: List[String] = list.new()
     let mut at = 0u64
     let n = list.len(b)
-    while at <= n {
-        let end = match list.find_byte(b, at, n, 0x2c) {
-            Some(x) => x,
-            None => n,
+    skip_sf_spaces(b, mut at, false)
+    while at < n {
+        let Some(take protocol) = read_protocol(b, mut at) else {
+            return list.new()
         }
-        let mut lo = at
-        let mut hi = end
-        while lo < hi && (b[lo] == 0x20 || b[lo] == 0x09) {
-            lo += 1
+        list.push(mut protocols, take protocol)
+        skip_sf_spaces(b, mut at, true)
+        if at == n {
+            break
         }
-        while hi > lo && (b[hi - 1] == 0x20 || b[hi - 1] == 0x09) {
-            hi -= 1
+        if b[at] != b',' {
+            return list.new()
         }
-        let mut item: Bytes = list.with_capacity(hi - lo)
-        list.append(mut item, list.slice(b, lo, hi))
-        match sf_string(item) {
-            Some(take s) => list.push(mut protocols, take s),
-            None => return list.new(),
+        at += 1
+        skip_sf_spaces(b, mut at, true)
+        if at == n {
+            return list.new()
         }
-        at = end + 1
     }
     take protocols
+}
+
+/// WT-Protocol is an sf-item with a String value.
+fn selected_protocol(b: Bytes) -> Option[String] {
+    let mut at = 0u64
+    skip_sf_spaces(b, mut at, false)
+    let protocol = read_protocol(b, mut at)?
+    skip_sf_spaces(b, mut at, false)
+    if at != list.len(b) {
+        return None
+    }
+    Some(take protocol)
+}
+
+fn append_protocol_field(mut combined: Option[Bytes], value: Bytes) {
+    if let Some(mut raw) = combined {
+        list.push(mut raw, b',')
+        list.append(mut raw, value)
+    } else {
+        combined = Some(clone(value))
+    }
+}
+
+fn valid_protocol(protocol: String) -> bool {
+    for x in string.as_bytes(protocol) {
+        if x < 0x20 || x > 0x7e {
+            return false
+        }
+    }
+    true
+}
+
+fn write_protocol(protocol: String, mut out: Bytes) {
+    list.push(mut out, b'"')
+    for x in string.as_bytes(protocol) {
+        if x == b'"' || x == 0x5c {
+            list.push(mut out, 0x5c)
+        }
+        list.push(mut out, x)
+    }
+    list.push(mut out, b'"')
 }
 
 fn set_once(mut slot: Option[Bytes], value: Bytes) -> Result[(), ()] {
@@ -375,7 +588,7 @@ fn parse_request(fields: List[qpack.Field], limits: Limits, draft: Option[Draft]
     let mut path: Option[Bytes] = None
     let mut protocol: Option[Bytes] = None
     let mut origin: Option[String] = None
-    let mut protocols: List[String] = list.new()
+    let mut offered: Option[Bytes] = None
     let mut headers: List[(String, String)] = list.new()
     let mut regular = false
     for f in fields {
@@ -405,14 +618,24 @@ fn parse_request(fields: List[qpack.Field], limits: Limits, draft: Option[Draft]
         }
         regular = true
         let name = text(f.name)?
-        let value = text(f.value)?
+        let is_offer = f.name == b"wt-available-protocols"
+        if is_offer {
+            append_protocol_field(mut offered, f.value)
+        }
+        let value = match text(f.value) {
+            Ok(take value) => take value,
+            Error(()) => {
+                if is_offer {
+                    continue
+                }
+                return Error(())
+            },
+        }
         if f.name == b"origin" {
             if let Some(_) = origin {
                 return Error(())
             }
             origin = Some(clone(value))
-        } else if f.name == b"wt-available-protocols" {
-            protocols = available_protocols(f.value)
         }
         list.push(mut headers, (take name, take value))
     }
@@ -479,6 +702,10 @@ fn parse_request(fields: List[qpack.Field], limits: Limits, draft: Option[Draft]
             }
         },
     }
+    let protocols = match offered {
+        Some(raw) => available_protocols(raw),
+        None => list.new(),
+    }
     Ok(Connect(Request(authority: take authority_text, path: take path_text, origin: take origin,
         protocols: take protocols, headers: take headers)))
 }
@@ -496,11 +723,16 @@ pub fn answer(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, take v: V
     if w.conns[i].client {
         return Error(State)
     }
-    let asked = match w.conns[i].sessions[k].phase {
-        Asked => true,
+    let valid = match w.conns[i].sessions[k].phase {
+        Asked(offer) => {
+            match v {
+                Accept(protocol: Some(p), ..) => member(offer, p),
+                _ => true,
+            }
+        },
         _ => false,
     }
-    if !asked {
+    if !valid {
         return Error(State)
     }
     let mut ignored: List[Event] = list.new()
@@ -512,6 +744,11 @@ pub fn answer(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, take v: V
             refuse_with(mut w, mut e, i, k, status, mut ignored)
         },
         Accept(protocol: protocol, headers: headers) => {
+            for (name, _) in headers {
+                if std.http1.equal_ascii(string.as_bytes(name), b"wt-protocol") {
+                    return Error(State)
+                }
+            }
             let mut fields: List[qpack.Field] = list.new()
             push_status(200, mut fields)
             let legacy02 = w.conns[i].sessions[k].draft == Legacy2b603742
@@ -521,9 +758,7 @@ pub fn answer(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, take v: V
             }
             if let Some(p) = protocol {
                 let mut value: Bytes = list.with_capacity(string.byte_len(p) + 2)
-                list.push(mut value, 0x22)
-                list.append(mut value, string.as_bytes(p))
-                list.push(mut value, 0x22)
+                write_protocol(p, mut value)
                 list.push(mut fields, qpack.Field(name: b"wt-protocol", value: take value))
             }
             for (name, value) in headers {
@@ -607,6 +842,11 @@ pub fn connect(mut w: Endpoint, mut e: quic.Endpoint, now: u64, to: Addr, url: S
     let Some((host, authority, path)) = split_url(url) else {
         return Error(Url)
     }
+    for p in protocols {
+        if !valid_protocol(p) {
+            return Error(State)
+        }
+    }
     let all: u64 = int.widen(w.limits.sessions)
     if w.live >= all {
         return Error(Blocked)
@@ -632,12 +872,12 @@ pub fn connect(mut w: Endpoint, mut e: quic.Endpoint, now: u64, to: Addr, url: S
             let c = w.conns[i].handle
             if let Ok(id) = quic.open(mut e, c, true) {
                 let k = list.len(w.conns[i].sessions)
-                list.push(mut w.conns[i].sessions, new_session(id, Awaiting, request_bound(
-                    w.limits) + 16))
+                let frame = connect_frame(take authority, take path, protocols)
+                list.push(mut w.conns[i].sessions, new_session(id, Awaiting(take protocols),
+                    request_bound(w.limits) + 16))
                 w.live += 1
                 start_credit(mut w, i, k)
-                send(mut w, mut e, i, id, connect_frame(take authority, take path, protocols),
-                    false)
+                send(mut w, mut e, i, id, take frame, false)
                 return Ok(SessionHandle(conn: c, id: id))
             }
         }
@@ -671,9 +911,11 @@ fn send_first_connect(mut w: Endpoint, mut e: quic.Endpoint, i: u64, mut out: Li
         return
     }
     if let Unsent(authority: take authority, path: take path, protocols: take protocols) = replace(
-        mut w.conns[i].sessions[0].phase, Awaiting) {
+        mut w.conns[i].sessions[0].phase, Awaiting(list.new())) {
+        let frame = connect_frame(take authority, take path, protocols)
+        w.conns[i].sessions[0].phase = Awaiting(take protocols)
         start_credit(mut w, i, 0)
-        send(mut w, mut e, i, id, connect_frame(take authority, take path, protocols), false)
+        send(mut w, mut e, i, id, take frame, false)
     }
 }
 
@@ -691,9 +933,7 @@ fn connect_frame(take authority: String, take path: String, protocols: List[Stri
             if list.len(value) > 0 {
                 list.append(mut value, b", ")
             }
-            list.push(mut value, 0x22)
-            list.append(mut value, string.as_bytes(p))
-            list.push(mut value, 0x22)
+            write_protocol(p, mut value)
         }
         list.push(mut fields, qpack.Field(name: b"wt-available-protocols", value: take value))
     }
@@ -707,7 +947,7 @@ fn response(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, fields: List[
     let id = w.conns[i].sessions[k].id
     let s = handle_of(w, i, k)
     let mut status: Option[u16] = None
-    let mut protocol: Option[String] = None
+    let mut protocol_field: Option[Bytes] = None
     for f in fields {
         if f.name == b":status" && list.len(f.value) == 3 {
             let mut n = 0u16
@@ -724,7 +964,7 @@ fn response(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, fields: List[
                 status = Some(n)
             }
         } else if f.name == b"wt-protocol" {
-            protocol = sf_string(f.value)
+            append_protocol_field(mut protocol_field, f.value)
         }
     }
     let Some(n) = status else {
@@ -736,6 +976,25 @@ fn response(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, fields: List[
         return true
     }
     if n < 300 {
+        let protocol = match protocol_field {
+            Some(raw) => selected_protocol(raw),
+            None => None,
+        }
+        let mismatch = match w.conns[i].sessions[k].phase {
+            Awaiting(offer) => {
+                match protocol {
+                    Some(p) => !member(offer, p),
+                    None => false,
+                }
+            },
+            _ => false,
+        }
+        if mismatch {
+            refuse_stream(mut e, c, id, h3_wire.WT_ALPN_ERROR)
+            let code: u32 = int.truncate(h3_wire.WT_ALPN_ERROR)
+            end_session(mut w, mut e, i, k, true, code, list.new(), mut out)
+            return false
+        }
         w.conns[i].sessions[k].phase = Live
         list.push(mut out, Ready(s: s, protocol: take protocol))
         if adopt(mut w, mut e, i, k, mut out) {

@@ -47,8 +47,8 @@ pub type WtError = UnknownSession | State | Url | Blocked | Quic(quic.QuicError)
 /// A session's phase. Server: Reading until its HEADERS frame is whole, Held until the
 /// peer's SETTINGS arrive (draft-17 §3.1), Asked until answer, then Live. Client: Unsent
 /// until the server's SETTINGS allow a CONNECT, Awaiting its response, then Live.
-type Phase = Reading | Held(List[qpack.Field]) | Asked | Live | Unsent(authority: String,
-    path: String, protocols: List[String]) | Awaiting
+type Phase = Reading | Held(List[qpack.Field]) | Asked(List[String]) | Live | Unsent(
+    authority: String, path: String, protocols: List[String]) | Awaiting(List[String])
 
 type Draft: key = Draft17 | Legacy2b603742 | Legacy07c671706a
 
@@ -235,7 +235,7 @@ fn app_holds(conn: Conn, k: u64) -> bool {
         return true
     }
     match conn.sessions[k].phase {
-        Asked => true,
+        Asked(_) => true,
         Live => true,
         _ => false,
     }
@@ -246,7 +246,7 @@ fn counts_live(conn: Conn, k: u64) -> bool {
         return true
     }
     match conn.sessions[k].phase {
-        Asked => true,
+        Asked(_) => true,
         Live => true,
         _ => false,
     }
