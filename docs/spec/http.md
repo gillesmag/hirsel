@@ -35,10 +35,11 @@ Neither backend nor transmit policy changes the HTTP result or replay inputs.
 
 ## Settings
 
-`Config` takes every field explicitly. The table gives the runner profile and the values
-returned by `std.http.defaults()`. An equals sign in the std column means the same value as
-the runner. Other rows identify the owner of a bound or policy. Rows below the stream
-deadlines also cover client, runner, Store and host policy.
+The runner column describes the unconfigured runner profile. Operators can select other
+limits. The Place entry point takes explicit HTTP and relay configurations. The std column
+gives the standalone defaults, including the fields returned by `std.http.defaults()`.
+An equals sign means the same value as the runner profile. Rows for other owners give their
+bounds or policies.
 
 | Setting or bound | Runner or owning profile | std default | Meaning |
 |---|---:|---:|---|
@@ -79,6 +80,8 @@ deadlines also cover client, runner, Store and host policy.
 | `REDIRECT_DRAIN`, `ADDRESSES` | 2048 B, 64 | = | Redirect drain and dial candidates |
 | Dial workspace | 16384 B | = | Authority, resolved addresses and protocol list |
 | Monitor scratch, timer allowance | 64 B, 4096 B | = | Reader monitor and timer reservations |
+| Raw stream control allowance | 520 B | = | Owner inbox, writer and credit channels, queue and control slot |
+| Stream guard probe allowance | 4096 B | = | Writer's release-check workspace |
 | Encoded-body header allowance | 131072 B | = | Extra wire bytes when decoding |
 | JSON depth limit | 64 levels | — | Argument and reply nesting |
 | `relay_sends_max`, `relay_positions_max`, `relay_principal_max` | 1024, 1024, 5 | — | Outstanding sends, positions, positions per principal |
@@ -96,8 +99,8 @@ take cfg: Config, take routes: router.Router[S], take state: S) -> Result[(), Se
 owns the listeners and shares S with handlers. The runner makes one call per process.
 Independent calls have independent caps. `serve_with_stop` also takes a stop receiver
 carrying the deadline. `serve_with_factory[S: send]` gives each admitted connection an owned S. The factory runs under `state_bytes` in the supervisor.
-Its surviving allocations add at most `http_max × state_bytes` to the supervisor charge. A
-managed handler receives its relay endpoint in this state.
+HTTP-15 accounts for the surviving state. A generated handler receives its relay endpoint
+in this state.
 
 `serve_https` uses TLS 1.3 and offers `http/1.1`. It selects the identity matching the
 client's SNI, ignoring ASCII case, or the first identity for an unmatched name, absent name
@@ -220,14 +223,14 @@ them. Durations below are relative to the stated start.
 | Idle | End of previous response | `idle_ms` until first byte |
 | Later head | Its first byte | `head_ms` |
 | Body (including drain) | Complete head | `body_ms` |
-| Handler | Complete head | `handler_ms`, exposed as `Request.deadline` |
+| Handler | Complete head | `handler_ms`, exposed by `http.handler_deadline(req)` |
 | Output unit | Before first send | `write_ms` for the whole response, or one stream event or control item |
 | Drain | Handler returns with unread body | Earlier of body deadline and return + `drain_ms` |
 | Linger | Start of close | `linger_ms` for `net.finish` |
 
 Each read and write carries its deadline. Between successful operations the task checks the
 clock again, including when the next operation is ready. Every handler wait uses the
-earlier of its own deadline and `Request.deadline`. Check the handler deadline on return
+earlier of its own deadline and the handler deadline. Check the handler deadline on return
 from the wait. Body reads, runner calls and reads obey this bound. A route's `steps` bounds pure computation (MEM-30). Before commit an expired
 first-head, idle, head or body deadline gives 408, and an expired handler deadline gives
 503. Both close the connection. After commit, timeout closes without another status.
@@ -236,7 +239,7 @@ first-head, idle, head or body deadline gives 408, and an expired handler deadli
 
 The scoped `Request in buf` anchors `method`, `target`, `path`, `segments`, `query` and
 `field` views to the connection's frozen input. Offsets are private. The handler can keep
-bytes by copying with `http.copy`, charged to its scope. The checker rejects a request view
+bytes by copying with `http.copy_bytes`, charged to its scope. The checker rejects a request view
 in a sendable outcome, stream or upgrade spec, or producer state (OWN-19–22).
 
 `query_param` returns an owned optional UTF-8 value. It follows B-4 for separators and
@@ -284,8 +287,8 @@ byte of that field.
 
 ### HTTP-10: Outcomes
 
-`Outcome` is a sendable `Response`, `Stream` or `Upgrade`. A response owns its status,
-fields and known-length body. HTTP-9 writes it. A stream or upgrade transfers ownership only
+The sendable `Outcome` variants are `Reply(Response)`, `Stream(stream.Spec)` and
+`Upgrade(upgrade.Spec)`. A response owns its status, fields and known-length body. HTTP-9 writes it. A stream or upgrade transfers ownership only
 after admission. A refused promotion returns the socket to the connection for a 503 and
 close.
 
@@ -324,8 +327,8 @@ matching strong ETag keeps the range. A weak tag, HTTP-date or mismatch selects 
 object (RFC 9110 §§8.8.3.2, 13.1.5).
 
 `object.open` includes Range in the signed GET, with the earlier of its `open_ms` deadline
-and `Request.deadline`. At the store's head it returns `Ready(part, connection)` with the
-status, half-open span, size and ETag, or `Unsatisfiable` for 416. A 206 span inconsistent
+and the HTTP-5 handler deadline. At the store's head it returns `Ready(part, connection)` with
+the status, half-open span, size and ETag, or `Unsatisfiable` for 416. A 206 span inconsistent
 with the request and reported size, or a 200 without Content-Length, gives `Malformed`.
 
 | Result | Downstream answer |
@@ -410,22 +413,27 @@ promotion while the connection still owns its slot.
 | Reservation | Contents and release |
 |---|---|
 | 1, 7, 7a · Fixed supervisor | Task, event inbox, router, config, `T(0) + 64` per acceptor and `refuse_max × R` at serve; refunded at stop. A refused task costs `R = T(0) + 64 + I`. Accepted sockets waiting in the inbox occupy items already paid for. |
-| 2–6, 9a–9b · Connection C | `T(0) + B_r + out_cap + I + X + handler_bytes + J + ch(1, reply)`, from spawn through task end. `B_r = head_max + pipeline_max + body_inline`. X is the fixed head and cursor. J is the B-5 depth stack. The one scratch allowance covers body, drain and finish in succession. |
+| 2–6, 9a–9b · Connection C | `T(0) + B_r + round8(out_cap) + I + handler_bytes + J + ch(1, reply)`, from spawn through task end. `B_r = round8(head_max + pipeline_max + body_inline)`. The head and cursor are inline. J is the B-5 depth stack. The one scratch allowance covers body, drain and finish in succession. |
 | 8–9 · Handler | Admit in C per request. Failure to admit answers 503 before the handler. Copies, body, encoded result and `arg_max` all fit this scope. Write the response before exit. The handovers below survive it. |
-| 13c · Stream handover `W_s` | Encoded head and P, bounded by `out_cap + state_max`, charged to the connection and then its supervisor until the writer copies the head and the producer decodes P. |
-| 13d · Relayed upstream connection | Its dial storage (about `2 × http1.HEAD_MAX + I`) stays charged to the handler's allocation record through handover until its owner or producer drops it. |
+| 13c · Stream handover | The handler funds one block of `round8(out_cap + state_max)` for the head and encoded state, or `round8(out_cap)` for a relay's head alone. The charge survives until the writer copies the head and the source releases the block. |
+| 13d · Relayed upstream connection | The handler also funds the boxed connection, including its wire buffer, final-head storage (HTTP-16), authority and encoding buffer. Its allocation record follows MEM-20 through connection exit until the stream owner or producer drops it. |
 | 10–13b · Stream group S | Admit before head commit and release at group end. The sum in §2 includes every child, credit and control slot. |
 | 14, 14a · Subscription and one-shot frame | Publisher's session budget pays for held content until retirement (§2, B-11). `reads_max` bounds waiting reads. |
 | 14b · Release fences | Each read or group funds its root, first `Arc[Fence]` and two handles. At `Joined` the publisher reserves two further `Arc[Fence]` and one `Arc[u64]` on its ledger. The writer shares the Place's round register (runner §3). |
 | Upgraded task U | `T(0) + n` for its declared byte allowance n. |
-| 15 · Upgrade handover `W_u` | At most `B_r + out_cap + state_max`. Charge transfers to the supervisor at connection exit. Free the 101 head when written, argument when decoded under n, and buffer when dropped. |
+| 15 · Upgrade handover `W_u` | At most `B_r + round8(out_cap) + round8(state_max)`. Charge transfers to the supervisor at connection exit. Free the 101 head when written, argument when decoded under n, and buffer when dropped. |
 | 16–16c · Relay | B-8 specifies admission and refund for each relay charge. |
 | 17 · Keyed claims | K-7 prices Store rows and K-8 the recovery queue. |
 
-The server byte bound is
-`fixed + http_max × C + streams_max × (S + W_s) + upgrades_max × (U_max + W_u)`, where
-`U_max` is the largest `bytes n` declared by an upgrade route. Factory state and the
-surviving blocks identified above retain their payer under MEM-20.
+At the population caps the server byte bound is
+`fixed + http_max × (C + F) + streams_max × max(S + W_s + F_s) + upgrades_max × (U_max + W_u)`.
+The supervisor funds the connection factory's `F = state_bytes` per slot and the stream
+context factory's `F_s = stream_bytes` per stream that needs it. Each factory term is zero
+when that factory is unused. Take the stream maximum over admitted route kinds. For each, `W_s` covers the
+surviving charges in rows 13c and 13d together, bounded by `handler_bytes`. The connection
+reservation covers those blocks while its slot is occupied. After exit the supervisor
+covers them even when a new connection uses the slot. `U_max = T(0) + max(n)` over upgrade
+routes.
 
 ### HTTP-16: Client response body storage
 
@@ -504,8 +512,10 @@ for its own origin. Otherwise close.
 
 Across origins, including an HTTPS downgrade, permanently strip every `Protected` header and
 any `Authorization`, `Proxy-Authorization` or `Cookie` field, case-insensitively. Returning
-to the original origin does not restore them. A cross-origin 307 or 308 with a `Sealed` body
-segment gives `CrossOriginSecret` before forwarding.
+to the original origin does not restore them. RFC 9110 §15.4 permits the client to decline
+a redirect. On an otherwise permitted cross-origin hop, if the table calls for resending a
+body with any `Sealed` segment, return `CrossOriginSecret` before forwarding. This includes
+301 and 302 for methods other than POST.
 
 **Coding.** When `decode` is true, the caller supplies neither Range nor Accept-Encoding,
 and the method is not HEAD, offer `gzip, deflate, zstd` at each hop. Decode the final
@@ -637,24 +647,34 @@ message, dropping session, Cover, read set and held content. At most
 joined session before that message's sweep. Ordinary call responses do not join. An unmarked
 WebSocket session retires through `Left`.
 
-**Reservation.** In HTTP-15's units, S sums these simultaneous charges.
+**Reservation.** The supervisor pays `S = T(0) + group grant` before promotion. Let
+`h` be a socket half's result size. The release guard and the exclusive wall-clock expiry
+determine two additions to the group grant.
 
-| Owner | Charge |
+| Condition | Additional grant |
 |---|---|
-| 10 · Group | `T(0) + ch(cap, event) + (k + 1) × u + I`, plus `ch(1, ())` for a subscription retirement mark. Here u is a queued descriptor, cap is `k + 4` for raw sources or the session inbox capacity for subscriptions. |
-| 12 · Writer | `T(h) + out_cap + ch(1, unit)`, plus J for subscription encoding. h is a socket half's result size. |
-| 13a · Reader and timer | `T(h) + monitor scratch + T(0) + timer allowance` |
-| 11, 13, 13b · Data, producer and credits | `T(0) + producer_bytes + ch(k, unit)`. Require `producer_bytes ≥ (k + 1) × event_max + state_max` for a raw producer, omitting the state term for a relay. A spec that cannot fit fails before commit. |
-| Subscription source | The publisher funds its frames and session budget outside S. |
+| Release guard present | One stream guard probe allowance for the writer |
+| Release guard present or expiry set | One expiry task, `T(0) + timer allowance`, even when both conditions hold |
+
+| Source | Group grant before those additions |
+|---|---|
+| Raw producer or relay (rows 10–13b) | Raw stream control allowance + I for finish + `T(h) + round8(out_cap)` for the writer + `T(h) + monitor scratch` for the reader + `T(0) + timer allowance` for the heartbeat + `T(0) + producer_bytes` for the producer. |
+| Managed subscription | `std.stream.managed_reservation(out_cap) + round8(encoded seed length)`. The base is `std.stream.MANAGED_BYTES + round8(out_cap)`. It covers the owner inbox, retirement mark, encoding stack, writer, reader, heartbeat and finish workspace. The publisher funds frames and session content outside S. |
+
+For a raw producer, require `producer_bytes ≥ (k + 1) × event_max + state_max`. A relay
+requires only the event term. Refuse an undersized spec before commit. Managed subscriptions
+use publisher credit and have no producer task or producer-owned event.
 
 ## 3. Runner bindings
 
 ### B-1: The sealed handler context
 
-A managed handler's opaque `runner.Ctx` grants its admitted principal, calls on the entries
-named by the route, and reads or subscriptions on its named queries. `ctx.call` outside that
-set returns `Refused(NotAllowed)` before forwarding. Only the runner holds managed-store
-write authority. A handler writes through a transact entry, with no `Db`, `Tx`, `Head` or
+The runner's generated handler takes opaque connection state `HttpConnection[G,H]`. The
+matched route tag selects the registered binding and its entry for admission (B-2).
+Application-defined managed handlers use the deferred public `runner.Ctx`. It grants the
+admitted principal, calls on the entries named by the route, and reads or subscriptions on
+its named queries. A call through `ctx.call` outside that set returns `Refused(NotAllowed)`
+before forwarding. Only the runner holds managed-store write authority. A handler writes through a transact entry, with no `Db`, `Tx`, `Head` or
 Place grants.
 
 ### B-2: One transport-neutral ingress service
@@ -663,7 +683,7 @@ HTTP and WebSocket ingress apply these four steps in order.
 
 1. Determine the source under HTTP-1.
 2. Bind in the transport's task. WebSocket binds once at Hello. HTTP binds once per request
-   under `Request.deadline`. The application's `Wire.bind` maps the credential to a Caller
+   under the HTTP-5 handler deadline. The application's `Wire.bind` maps the credential to a Caller
    or refuses. Without it, each HTTP request or WebSocket session receives a fresh anonymous
    16-byte random subject. K-2 supplies a keyed request's binding. A waiting HTTP binding
    runs within the request scope. Deadline expiry cancels and joins the child, discards any
@@ -697,8 +717,10 @@ and a full relay or slot table follow B-7.
 
 `HttpBinding` declares `op`, method, path, entry key, field sources, mode, success and error
 statuses, `body_max`, `arg_max`, `deadline_ms` and `steps`. Register bindings as immutable
-library values after entries. `describe` finalizes them together. A binding error names the
-failed check, fails `place` and describe (exit 2), and prevents startup.
+library values after entries. `bind` returns `Result[(), RegisterError]`. A failed binding
+check gives `InvalidBinding(BindError(op, check))`, identifying the operation and failed
+check. `describe` finalizes the bindings together. A binding error fails `place` and
+describe (exit 2) and prevents startup.
 
 1. The entry must exist, except for a retirement (K-9).
 2. Query takes Read or Subscribe (GET, SSE for Subscribe). Compute takes Read (GET or POST)
@@ -840,6 +862,7 @@ cleanup to finish. Reopen reclaims unreachable anonymous rows.
 | Successful query | B-9 or B-11 |
 | `Returned(Error(e))` | `error_status` with e in JSON |
 | `Failed(Raised(k))`, `Failed(OutOfBytes(_))`, `Failed(OutOfTime(_))`, `Failed(Gone)` | 500 `{"fault":"<variant>", ...}` |
+| `Failed(Conflict(name))` | 500 `{"fault":"conflict","name":<JSON string>}` carrying the conflict name |
 | `InDoubt` | 502 `{"outcome":"in_doubt"}`. Retry with the same key. |
 
 On a Stream binding, every authoritative commit carries `Idempotent-Outcome: committed`,
@@ -862,15 +885,30 @@ V1–V5 order.
 | Charge | Cap and lifetime |
 |---|---|
 | 16 · Ask and reply channel | The connection pays `ch(1, DONE_MAX + 16)`. Take an Ask credit before posting or answer 503 without posting. Even if the connection ends, the Ask holds its credit until taken. |
-| 16a · Send record and deadline timer | Up to `relay_sends_max × (64 + T(0) + timer allowance)`. Held from acceptance to handover and timer retirement. |
-| 16b · Position | Up to `relay_positions_max × (round8(arg_max) + overhead + DONE_MAX)`, also bounded per principal. Overhead is the fixed record, 32-byte digest and rounded maximum Caller, stream key copies and longest current or gone entry key. Derive from this registry with checked arithmetic. |
-| 16c · Delivery blocks | Up to `(http_max + 1) × DONE_MAX`. The relay pays for each delivered Outcome through response write or closed reply channel. One block may be copied while each connection holds one. |
+| 16a · Send records and timers | `seq(RelaySend, s) + s × (T(0) + timer allowance)`. Each accepted send holds its slot through handover and timer retirement. |
+| 16b · Positions | `seq(RelayPosition, p) + p × backing`. Positions also obey the per-principal cap. The record holds the digest. |
+| 16c · Delivery blocks | `(h + 1) × round8(DONE_MAX)`. The relay funds each delivered Outcome through response write or closed reply channel. One block may be copied while each connection holds one. |
 
-The relay reserves its task, inbox and all three relay-funded charges at their caps. Its
-inbox has `http_max` credits each for Asks and anonymous retirements, `relay_sends_max` for
-timers and `relay_positions_max` for Told. A replacement retirement may wait for a
-retirement credit, independently of Asks. Each connection waits for at most one reply at a
-time. Every posted Ask, Expired, retirement and Told has room in its share.
+Here `h = http_max`, `s = relay_sends_max` and `p = relay_positions_max`. In these formulas
+a type in a size argument denotes its MEM-24 logical size and `seq(t, n) = round8(t × n)`.
+For each position, let `c` be the maximum Caller subject length and `e` the maximum entry
+key length among registered, gone and keyed entries. Its backing is
+`counted(OwnerNumber) + round8(c) + 2 × round8(c + 18) + round8(DONE_MAX) + round8(arg_max) + round8(e)`.
+The two stream keys include the Caller encoding and stream ID. Add `round8(K-3 key limit)`
+per position when the registry has keyed bindings.
+
+The startup reservation is the sum of rows 16a–c and
+`T(0) + ch(2h + s + p, RelayEvent) + 2 × ch(h, ()) + head lease + ch(1, Relay) + seq(Option[RelayTell], p)`.
+The last two terms fund the startup channel and the publisher's pending tells. The head
+lease costs a MEM-24 resource block for its wire head, two Latest handles and one
+`Arc[HeadLife]`, plus two Latest roots, two counted HeadLife nodes and one counted
+OwnerNumber. Compute the sum with checked arithmetic before starting the relay.
+
+The two credit channels reserve independent inbox capacity for Asks and anonymous
+retirements. The remaining inbox slots cover send timers and Told messages. A replacement
+retirement may wait for a retirement credit independently of Asks. Each connection waits
+for at most one reply at a time. Every posted Ask, Expired, retirement and Told has room
+in its share.
 
 At acceptance check the send deadline. Refuse a passed deadline or an exceeded cap without
 forwarding (B-7). Forward a new position only if the head inbox can take it immediately. A
@@ -964,7 +1002,7 @@ claim header names and K-6's retention extensions.
 A query returns `Answer[R]` with a value and an opaque CoverSet. A Read takes one of
 `reads_max` slots or gives 503 `Refused(Overloaded)`. The handler joins under its Caller and
 subscribes on PubIn with a retirement mark. It waits for the completing initial Batch under
-`Request.deadline`. The publisher's base version at subscription determines the Cover's rows
+the HTTP-5 handler deadline. The publisher's base version at subscription determines the Cover's rows
 (runner G3). The WebSocket frame bounds apply over either transport.
 
 The successful 200 body is B-9's completing Batch JSON with exactly one group, the full
@@ -1300,7 +1338,7 @@ and step accounting are computed from the run. Serving a built asset adds no fil
 
 ## Deferred contracts (not built)
 
-B-1 names the public `runner.Ctx` surface. B-3 and K-1 require recovery selection per
+B-1 specifies the public context for application-defined managed handlers. B-3 and K-1 require recovery selection per
 transact entry. The runner owns the cumulative call-credit protocol that sizes grants in
 B-2. STORE AP1a owns the recording-free serving commit and its frame budget in K-4 and K-7.
 These contracts are specified here pending implementation.
