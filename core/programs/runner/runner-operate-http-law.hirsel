@@ -33,11 +33,12 @@ fn operate_http_law_config(c: Clock, r: Random, tasks: Tasks, cfg: std.http.Conf
         bind: take mint, claim: None)
     HttpPlaceConfig(backing: Memory, options: result.unwrap(store.sized(Memory, 67108864u64)),
         selection: Reopen, place: code.describe(operate_http_law_place), schema: code.describe(
-        sse_law_schema), on_migrate: None, listener: take listener, raw: take raw, http: clone(cfg),
-        relay: RelayConfig(http_max: 4u64, sends_max: 4u64, positions_max: 4u64, arg_max: 4096u64),
-        grants: Some(take grants), triggers: None, clock: c, tasks, random: r,
-        n_place: HTTP_LAW_PLACE_BYTES, n_publisher: 8388608u64, n_server: 16777216u64,
-        state_bytes: 2097152u64, request_bytes: 65536u64, frame_bytes: 65536u64, stream_queue: 4u64)
+        sse_law_schema), on_migrate: None, listener: take listener, raw: take raw,
+        managed: list.new(), http: clone(cfg), relay: RelayConfig(http_max: 4u64, sends_max: 4u64,
+        positions_max: 4u64, arg_max: 4096u64), grants: Some(take grants), triggers: None, clock: c,
+        tasks, random: r, n_place: HTTP_LAW_PLACE_BYTES, n_publisher: 8388608u64,
+        n_server: 16777216u64, state_bytes: 2097152u64, request_bytes: 65536u64,
+        frame_bytes: 65536u64, stream_queue: 4u64)
 }
 
 type HttpOperateLaw: send {
@@ -99,8 +100,10 @@ fn operate_http_serves_routes_and_stops(c: Clock, r: Random, tasks: Tasks, n: Ne
         fail("operate_http did not commit the generated mutation")
     }
     let patch = sse_law_event(mut events)
-    if patch != sse_law_vector(B9_INSERTED, 3u64) {
-        fail("operate_http live patch differs from B-9")
+    if patch != sse_law_vector(B9_INSERTED, 2u64) {
+        let mut detail = string.from("operate_http live patch differs from B-9: ")
+        string.push(mut detail, result.unwrap(string.from_utf8(take patch)))
+        fail(take detail)
     }
     result.unwrap(channel.send(stop, ()))
     result.unwrap(result.unwrap(task.join(take server)))
@@ -129,5 +132,175 @@ fn operate_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Task
     if out_cap != 8192u64 || state_max != 2097152u64 || handler_bytes != 262144u64 {
         fail("the SSE handoff refusal must report the three configured byte counts")
     }
+    Ok(())
+}
+
+fn operate_http_law_busy(_seed: (), credential: Bytes) -> Result[BoundCaller, BindRefusal] {
+    if credential == b"busy" || credential == b"Bearer busy" {
+        return Error(Unavailable)
+    }
+    sse_law_bind((), credential)
+}
+
+@test
+fn operate_http_uses_place_retry_delays(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
+    ()] waits {
+    let input =
+        b"operator.Settings(place_template: Some(Place(http: Some(Http(binding_retry_s: Some(7), refusal_retry_s: Some(0), subscription_retry_ms: Some(37))))), places: Some([(\"checkout\", Place(http: Some(Http(binding_retry_s: Some(9)))))]))"
+    let mut names: List[String] = list.new()
+    list.push(mut names, "checkout")
+    let settings = match operator.read(input, recovery_settings_limits(), "serving.hcfg",
+        "checkout", names, host.mono_ns(c)) {
+        Ok(value) => value,
+        Error(_) => fail("HTTP Place settings refused a binding retry override"),
+    }
+    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
+        port: 0u16), 8u16))
+    let mut config = operate_http_law_config(c, r, tasks, operate_http_law_http(), take listener)
+    config.http.reads_max = 0u64
+    let mut grants = option.unwrap(replace(mut config.grants, None))
+    grants.check = wire(code.describe(operate_http_law_busy), 8192u64, DEFAULT_STEPS)
+    config.grants = Some(take grants)
+    let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let run = fn(take job: (HttpPlaceConfig[(), SseLawTables, ()], Receiver[()],
+        operator.BoundPlace)) -> Result[(), HttpPlaceError] waits {
+        let (take cfg, take end, selected) = take job
+        operate_http_with_settings(take cfg, take end, selected)
+    }
+    let server = task.spawn(tasks, bytes 50331648u64, (take config, take stopping, take settings),
+        run)
+    let unavailable = http_law_exchange(n, c, addr,
+        b"GET /read HTTP/1.1\r\nHost: a\r\nAuthorization: Bearer busy\r\nConnection: close\r\n\r\n")
+    if unavailable.status != 503u16 || unavailable.retry_after != Some(9u64) {
+        fail("HTTP binding refusal did not publish the instance's retry delay")
+    }
+    let capacity_reply = http_law_exchange(n, c, addr,
+        b"GET /read HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n")
+    if capacity_reply.status != 503u16 || capacity_reply.retry_after != Some(0u64) {
+        fail("HTTP read capacity refusal lost the template's zero retry delay")
+    }
+    let mut events = sse_law_dial(n, c, addr, "/events", false)
+    result.unwrap(std.http_client.finish_request(mut events, 4096u64))
+    let mut first: Bytes = list.with_capacity(4096u64)
+    let expected = b"retry: 37\n\n"
+    while list.len(first) < list.len(expected) {
+        if result.unwrap(std.http_client.read(mut events, mut first)) == 0u64 {
+            fail("HTTP subscription ended before its retry field")
+        }
+    }
+    if list.slice(first, 0u64, list.len(expected)) != expected {
+        fail("HTTP subscription did not publish the template's retry delay")
+    }
+    std.http_client.close(take events)
+    result.unwrap(channel.send(stop, ()))
+    result.unwrap(result.unwrap(task.join(take server)))
+    Ok(())
+}
+
+fn operate_http_law_call_key() -> Bytes {
+    client.entry_key(client.transact_entry(code.describe(operate_http_law_insert)))
+}
+
+fn operate_http_law_managed(req: std.http.Request, _scratch: Region, mut _resp: std.http.Responder,
+    context: Ctx) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let caller = ctx.caller(context)
+    if caller.issuer != 7u8 || caller.subject != b"A" {
+        fail("the managed route did not receive the admitted Caller")
+    }
+    let stream = option.unwrap(http_request_identity(req))
+    let codec: std.codec.Codec[SseLawValue] = std.codec.of()
+    let mut arg: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, SseLawValue(), mut arg))
+    let outcome = ctx.call(context, CallWant(key: operate_http_law_call_key(), stream: stream.0,
+        p: stream.1, arg: take arg, deadline_ms: 1000u32))
+    let status = match outcome {
+        Returned(_) => 201u16,
+        Refused(NotAllowed) => 403u16,
+        _ => fail("the managed route returned an unexpected call outcome"),
+    }
+    Ok(Reply(std.http.response(status, list.new(), false)?))
+}
+
+fn operate_http_law_query_key() -> Bytes {
+    client.entry_key(client.query_entry(code.describe(sse_law_query), sse_law_views()))
+}
+
+fn operate_http_law_managed_place(mut r: Registry[(), SseLawTables]) -> Result[(), RegisterError] {
+    query(mut r, code.describe(sse_law_query), sse_law_views(), 65536u64, DEFAULT_STEPS)?
+    transact_recovered(mut r, code.describe(operate_http_law_insert), 65536u64, DEFAULT_STEPS)
+}
+
+fn operate_http_law_managed_query(req: std.http.Request, _scratch: Region,
+    mut resp: std.http.Responder, context: Ctx) -> Result[std.http.Outcome,
+    std.http.HandlerError] waits {
+    let key = operate_http_law_query_key()
+    if http_accepts_events(req) {
+        return ctx.subscribe(context, take key, list.new())
+    }
+    ctx.read(context, resp, take key, list.new())
+}
+
+fn operate_http_law_handler(path: String, take calls: List[Bytes]) -> HttpHandlerRoute {
+    HttpHandlerRoute(method: "POST", path: string.from(path), handler: operate_http_law_managed,
+        calls: take calls, reads: list.new(), subscriptions: list.new(), arg_max: 4096u64,
+        body_max: Some(0u64), steps: None)
+}
+
+@test
+fn operate_http_attenuates_managed_handlers(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
+    ()] waits {
+    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
+        port: 0u16), 8u16))
+    let mut config = operate_http_law_config(c, r, tasks, operate_http_law_http(), take listener)
+    config.place = code.describe(operate_http_law_managed_place)
+    let mut calls: List[Bytes] = list.new()
+    list.push(mut calls, operate_http_law_call_key())
+    list.push(mut config.managed, operate_http_law_handler("/allowed", take calls))
+    list.push(mut config.managed, operate_http_law_handler("/denied", list.new()))
+    let mut reads: List[Bytes] = list.new()
+    list.push(mut reads, operate_http_law_query_key())
+    list.push(mut config.managed, HttpHandlerRoute(method: "GET", path: "/managed-read",
+        handler: operate_http_law_managed_query, calls: list.new(), reads: clone(reads),
+        subscriptions: list.new(), arg_max: 4096u64, body_max: Some(0u64), steps: None))
+    list.push(mut config.managed, HttpHandlerRoute(method: "GET", path: "/managed-events",
+        handler: operate_http_law_managed_query, calls: list.new(), reads: list.new(),
+        subscriptions: take reads, arg_max: 4096u64, body_max: Some(0u64), steps: None))
+    let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let server = task.spawn(tasks, bytes 50331648u64, HttpOperateLaw(config: take config,
+        stop: take stopping), operate_http_law_run)
+    let stamp = http_law_stream(host.wall_ms(c), 1u32)
+    let denied = http_law_post(n, c, addr, "/denied", b"token", stamp, 0u64, b"", 1000u32)
+    if denied.status != 403u16 {
+        fail("the route forwarded a call outside its entry list")
+    }
+    let mut events = sse_law_dial(n, c, addr, "/managed-events", false)
+    result.unwrap(std.http_client.finish_request(mut events, 65536u64))
+    let initial = sse_law_event(mut events)
+    if initial != sse_law_vector(B9_EMPTY, 1u64) {
+        fail("the refused call changed the managed subscription snapshot")
+    }
+    let denied_read = http_law_exchange(n, c, addr,
+        b"GET /managed-events HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n")
+    if denied_read.status != 403u16 {
+        fail("subscription authority permitted a one-shot read")
+    }
+    let allowed = http_law_post(n, c, addr, "/allowed", b"token", stamp, 0u64, b"", 1000u32)
+    if allowed.status != 201u16 {
+        fail("the route refused a call inside its entry list")
+    }
+    let patch = sse_law_event(mut events)
+    if patch != sse_law_vector(B9_INSERTED, 2u64) {
+        let mut detail = string.from("the permitted call did not update the managed subscription: ")
+        string.push(mut detail, result.unwrap(string.from_utf8(take patch)))
+        fail(take detail)
+    }
+    std.http_client.close(take events)
+    let read = http_law_exchange(n, c, addr,
+        b"GET /managed-read HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n")
+    if read.status != 200u16 || !std.http1.contains(read.body, b"\"present\":true") {
+        fail("the managed one-shot read did not see the call's committed rows")
+    }
+    result.unwrap(channel.send(stop, ()))
+    result.unwrap(result.unwrap(task.join(take server)))
     Ok(())
 }

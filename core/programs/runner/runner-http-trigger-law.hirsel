@@ -106,10 +106,11 @@ fn webhook_trigger_config(c: Clock, r: Random, tasks: Tasks, take listener: List
         HttpPlaceConfig(backing: Memory, options: result.unwrap(store.sized(Memory, 67108864)),
         selection: Reopen, place: code.describe(webhook_trigger_place), schema: code.describe(
         trigger_law_schema), on_migrate: None, listener: take listener, raw: std.router.builder(),
-        http: http_law_config(), relay: RelayConfig(http_max: 2, sends_max: 2, positions_max: 2,
-        arg_max: 4096), grants: Some(take grants), triggers: Some(take triggering), clock: c, tasks,
-        random: r, n_place: HTTP_LAW_PLACE_BYTES, n_publisher: 8388608, n_server: 16777216,
-        state_bytes: 2097152, request_bytes: 65536, frame_bytes: 65536, stream_queue: 4)
+        managed: list.new(), http: http_law_config(), relay: RelayConfig(http_max: 2, sends_max: 2,
+        positions_max: 2, arg_max: 4096), grants: Some(take grants), triggers: Some(
+        take triggering), clock: c, tasks, random: r, n_place: HTTP_LAW_PLACE_BYTES,
+        n_publisher: 8388608, n_server: 16777216, state_bytes: 2097152, request_bytes: 65536,
+        frame_bytes: 65536, stream_queue: 4)
     take config
 }
 

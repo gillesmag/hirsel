@@ -2,7 +2,7 @@ type HttpOperation: shareable + send {
     binding: HttpBinding,
     input: Arc[std.json.JsonPlan],
     output: Arc[std.json.JsonPlan],
-    projections: Arc[List[HttpSlotPlan]],
+    query: Option[u64],
     kind: Kind,
     alias: bool,
     retention_ms: Option[u64],
@@ -11,6 +11,9 @@ type HttpOperation: shareable + send {
 
 pub opaque type HttpRoutes: shareable + send {
     operations: List[HttpOperation],
+    queries: List[HttpQueryPlan],
+    handlers: List[HttpHandlerRoute],
+    policy: operator.HttpPolicy,
     openapi: Arc[Bytes],
     gone: List[Bytes],
 }
@@ -83,8 +86,8 @@ pub fn retain_http_previous[G: send, H: shareable + inert + send](mut registered
     Ok(())
 }
 
-fn compile_http_operation(saved: HttpDescribe, entry: Exported, alias: bool) -> Result[
-    HttpOperation, BindCheck] {
+fn compile_http_operation(saved: HttpDescribe, entry: Exported, alias: bool, query_index: Option[
+    u64], queries: List[HttpQueryPlan]) -> Result[HttpOperation, BindCheck] {
     let mut defaults: List[std.codec.SchemaDefault] = list.with_capacity(list.len(saved.defaults))
     for item in saved.defaults {
         list.push(mut defaults, std.codec.SchemaDefault(def: item.definition, field: string.from(
@@ -93,24 +96,13 @@ fn compile_http_operation(saved: HttpDescribe, entry: Exported, alias: bool) -> 
     let restored = std.codec.restore_schema(entry.described.args, take defaults) ?=> |_| Shape(0u8,
         0u8)
     let args = std.json.prepare_schema(take restored, Strict) ?=> binding_shape
-    let schema_bytes = if entry.described.kind == Query {
-        view entry.value
-    } else {
-        view entry.described.result
+    let output = match query_index {
+        Some(index) => arc.share(queries[index].output),
+        None => arc.new(bind_shape(entry.described.result)?),
     }
-    let output = bind_shape(schema_bytes)?
-    let mut projections: List[HttpSlotPlan] = list.with_capacity(list.len(entry.slots))
-    for row in entry.slots {
-        let mut name = string.new()
-        openapi_text(mut name, row.name)
-        let key = bind_shape(row.key_json)?
-        let value = bind_shape(row.value)?
-        list.push(mut projections, HttpSlotPlan(name: take name, key: arc.new(take key),
-            value: arc.new(take value)))
-    }
-    Ok(HttpOperation(binding: clone(saved.binding), input: arc.new(take args), output: arc.new(
-        take output), projections: arc.new(take projections), kind: entry.described.kind,
-        alias: alias, retention_ms: None, claim_headers: list.new()))
+    Ok(HttpOperation(binding: clone(saved.binding), input: arc.new(take args), output: take output,
+        query: query_index, kind: entry.described.kind, alias: alias, retention_ms: None,
+        claim_headers: list.new()))
 }
 
 fn compile_keyed_operation(name: Bytes, route: String, policy: store.KeyedPolicy, alias: bool) ->
@@ -131,15 +123,23 @@ fn compile_keyed_operation(name: Bytes, route: String, policy: store.KeyedPolicy
         body_max: record.body_max, arg_max: policy.arg_max, deadline_ms: record.deadline_ms,
         steps: record.s_e)
     Ok(HttpOperation(binding: take binding, input: arc.new(take args), output: arc.new(take output),
-        projections: arc.new(list.new()), kind: Transact, alias: alias, retention_ms: Some(
-        policy.retention_ms), claim_headers: clone(record.headers)))
+        query: None, kind: Transact, alias: alias, retention_ms: Some(policy.retention_ms),
+        claim_headers: clone(record.headers)))
 }
 
 fn add_http_operation[G: send, H: shareable + inert + send](mut builder: std.router.Builder[
     HttpConnection[G, H]], mut plan: HttpRoutes, entry: Exported, saved: HttpDescribe,
     alias: bool) -> Result[(), BindError] {
-    let operation = compile_http_operation(saved, entry, alias) ?=> |take check| BindError(
-        op: string.from(saved.binding.op), check: take check)
+    let failed = scoped fn(take check: BindCheck) -> BindError {
+        BindError(op: string.from(saved.binding.op), check: take check)
+    }
+    let query_index = if entry.described.kind == Query {
+        Some(add_http_query(mut plan.queries, saved.binding.entry, entry) ?=> failed)
+    } else {
+        None
+    }
+    let operation = compile_http_operation(saved, entry, alias, query_index,
+        plan.queries) ?=> failed
     add_compiled_http_operation(mut builder, mut plan, take operation)
 }
 
@@ -222,10 +222,19 @@ pub fn http_router_with_retirements[G: send, H: shareable + inert + send](regist
     H], previous: Option[Describe], retired: HttpRetirements, take routes: std.router.Builder[
     HttpConnection[G, H]]) -> Result[(std.router.Router[HttpConnection[G, H]], Arc[HttpRoutes]),
     BindError] {
+    http_router_with_policy(registered, previous, retired, take routes, list.new(),
+        operator.http_defaults())
+}
+
+fn http_router_with_policy[G: send, H: shareable + inert + send](registered: Registry[G, H],
+    previous: Option[Describe], retired: HttpRetirements, take routes: std.router.Builder[
+    HttpConnection[G, H]], take handlers: List[HttpHandlerRoute],
+    http_policy: operator.HttpPolicy) -> Result[(std.router.Router[HttpConnection[G, H]], Arc[
+    HttpRoutes]), BindError] {
     let mut builder = take routes
     std.router.clear_tags(mut builder)
-    let mut plan = HttpRoutes(operations: list.new(), openapi: arc.new(list.new()),
-        gone: list.new())
+    let mut plan = HttpRoutes(operations: list.new(), queries: list.new(), handlers: list.new(),
+        policy: clone(http_policy), openapi: arc.new(list.new()), gone: list.new())
     for saved in registered.t.bindings {
         let index = find_binding_entry(registered.t.exported,
             saved.binding.entry) ?=> |_| BindError(op: string.from(saved.binding.op),
@@ -265,7 +274,10 @@ pub fn http_router_with_retirements[G: send, H: shareable + inert + send](regist
             add_http_operation(mut builder, mut plan, prior.exported[index], saved, true)?
         }
     }
-    plan.openapi = arc.new(http_openapi(plan.operations))
+    for take handler in take handlers {
+        add_http_handler(mut builder, mut plan, registered, take handler)?
+    }
+    plan.openapi = arc.new(http_openapi(plan.operations, plan.queries, http_policy))
     let openapi_route: std.router.Route[HttpConnection[G, H]] = std.router.raw(http_openapi_handler)
     std.router.add(mut builder, "GET", OPENAPI_PATH, take openapi_route) ?=> |_| BindError(
         op: string.new(), check: Route)
@@ -380,52 +392,93 @@ fn http_check_caller(req: std.http.Request, caller: Caller) -> HttpCallerCheck {
     }
 }
 
+fn http_credential(req: std.http.Request) -> Option[Bytes] {
+    match std.http.field(req, b"authorization") {
+        Some(value) => Some(std.http.copy_bytes(value)),
+        None => None,
+    }
+}
+
+fn http_binding_error(take problem: HttpBindError, policy: operator.HttpPolicy) -> Result[
+    std.http.Response, std.http.HandlerError] {
+    match take problem {
+        RejectedCredential => http_reply(401u16, "", false, None, false),
+        BindingUnavailable => http_reply(503u16, "", false, Some(policy.binding_retry_s), false),
+        BindMintFailed(OutOfBytes(_)) => http_reply(503u16, "", false, Some(policy.binding_retry_s),
+            false),
+        BindMintFailed(fault) => http_fault(fault, false),
+        _ => http_reply(503u16, "", false, Some(policy.refusal_retry_s), false),
+    }
+}
+
+fn http_relay_send[G: send, H: shareable + inert + send](state: HttpConnection[G, H],
+    take sent: Send, deadline: u64) -> RelayDelivery waits {
+    if sent.stream.caller.issuer == 1u8 {
+        latest.publish(state.retire, arc.new(Some(clone(sent.stream.caller.subject))))
+    }
+    relay_call(state.relay, take sent, state.clock, state.tasks, deadline)
+}
+
+fn http_bound_read[G: send, H: shareable + inert + send](req: std.http.Request,
+    resp: std.http.Responder, state: HttpConnection[G, H], plan: HttpQueryPlan, context: Admitted,
+    take key: Bytes, take arg: Bytes) -> Result[std.http.Response, std.http.HandlerError] waits {
+    let retry_s = state.routes.policy.refusal_retry_s
+    let Some(reads) = view state.reads else {
+        return http_refusal(Overloaded, retry_s)
+    }
+    let mut response = http_one_shot(req, resp, reads, plan, clone(context.caller), take key,
+        take arg, context.budget, state.clock, state.tasks, retry_s)?
+    std.http.guard_read(mut response, std.stream_watch.copy_guard(context.guard),
+        context.expires_at_ms)
+    Ok(take response)
+}
+
+fn http_bound_query_stream(req: std.http.Request, context: Admitted, route: u64, take key: Bytes,
+    take arg: Bytes) -> Result[std.stream.Spec, std.http.HandlerError] {
+    let seed = HttpStreamSeed(route, caller: clone(context.caller), key: take key, arg: take arg,
+        budget: context.budget, expires_at_ms: context.expires_at_ms)
+    http_stream_offer(req, take seed, std.stream_watch.copy_guard(context.guard))
+}
+
 fn http_generated_handler[G: send, H: shareable + inert + send](req: std.http.Request,
     _scratch: Region, mut resp: std.http.Responder, state: HttpConnection[G, H]) -> Result[
     std.http.Outcome, std.http.HandlerError] waits {
+    let retry_s = state.routes.policy.refusal_retry_s
     let operation = view state.routes.operations[std.http.route_tag(req) - 1u64]
     let binding = view operation.binding
     if binding.mode == Keyed {
         return http_keyed_handler(req, mut resp, state, operation)
     }
     if binding.mode == Subscribe && !http_accepts_events(req) {
-        return Ok(Reply(http_reply(406u16, "", false, false, false)?))
+        return Ok(Reply(http_reply(406u16, "", false, None, false)?))
     }
     let payload = match http_assemble(req, mut resp, operation.input, binding, operation.alias) {
         Ok(take arg) => take arg,
-        Error(take problem) => return Ok(Reply(http_assembly_error(take problem)?)),
+        Error(take problem) => return Ok(Reply(http_assembly_error(take problem, retry_s)?)),
     }
     let (stream_id, position) = if binding.mode == Stream {
         let Some(identity) = http_request_identity(req) else {
-            return Ok(Reply(http_reply(400u16, "", false, false, false)?))
+            return Ok(Reply(http_reply(400u16, "", false, None, false)?))
         }
         identity
     } else {
         (store.StreamId(t: 0u64, n: 0u64), 0u64)
     }
-    let credential = match std.http.field(req, b"authorization") {
-        Some(value) => Some(std.http.copy_bytes(value)),
-        None => None,
-    }
     let mut entries: List[Bytes] = list.with_capacity(1u64)
     list.push(mut entries, std.http.copy_bytes(binding.entry))
     let deadline = std.http.handler_deadline(req)
-    let context = match bind_http(state.wire, take credential, take entries, state.random,
+    let context = match bind_http(state.wire, http_credential(req), take entries, state.random,
         state.clock, state.tasks, deadline, state.budget, binding.arg_max) {
         Ok(take admit) => take admit,
-        Error(RejectedCredential) => return Ok(Reply(http_reply(401u16, "", false, false, false)?)),
-        Error(BindingUnavailable) => return Ok(Reply(http_binding_unavailable()?)),
-        // A failed bind mint is never 401: the credential was not judged (RUNNER-SPEC v2.70 F5).
-        Error(BindMintFailed(OutOfBytes(_))) => return Ok(Reply(http_binding_unavailable()?)),
-        Error(BindMintFailed(fault)) => return Ok(Reply(http_fault(fault, false)?)),
-        Error(_) => return Ok(Reply(http_reply(503u16, "", false, true, false)?)),
+        Error(take problem) => return Ok(Reply(http_binding_error(take problem,
+            state.routes.policy)?)),
     }
     if binding.mode == Stream {
         match http_check_caller(req, context.caller) {
             MatchCaller => (),
-            BadCaller => return Ok(Reply(http_reply(400u16, "", false, false, false)?)),
+            BadCaller => return Ok(Reply(http_reply(400u16, "", false, None, false)?)),
             FencedCaller => return Ok(Reply(http_reply(403u16, "{\"refused\":\"fenced\"}", false,
-                false, false)?)),
+                None, false)?)),
         }
     }
     let call_deadline = match validate_call(state.registered, context, binding.entry, payload,
@@ -433,9 +486,9 @@ fn http_generated_handler[G: send, H: shareable + inert + send](req: std.http.Re
         Ok(end) => end,
         Error(take why) => {
             let response = if binding.mode == Stream {
-                http_refused_attempt(req, take why)?
+                http_refused_attempt(req, take why, retry_s)?
             } else {
-                http_refusal(take why)?
+                http_refusal(take why, retry_s)?
             }
             return Ok(Reply(take response))
         },
@@ -444,45 +497,29 @@ fn http_generated_handler[G: send, H: shareable + inert + send](req: std.http.Re
         Transact => {
             let sent = prepare_send(context, std.http.copy_bytes(binding.entry), stream_id,
                 position, take payload, call_deadline)
-            if sent.stream.caller.issuer == 1u8 {
-                latest.publish(state.retire, arc.new(Some(clone(sent.stream.caller.subject))))
-            }
-            let delivery = relay_call(state.relay, take sent, state.clock, state.tasks, deadline)
-            Ok(Reply(http_render_delivery(req, binding, operation.output, take delivery)?))
+            let delivery = http_relay_send(state, take sent, deadline)
+            Ok(Reply(http_render_delivery(req, binding, operation.output, take delivery, retry_s)?))
         },
         Compute => match call(state.registered, binding.entry, payload) {
             Returned(take data) => Ok(Reply(http_json_reply(binding.ok_status, take data, 0u64,
                 operation.output, operation.output.root, false)?)),
             Failed(detail) => Ok(Reply(http_fault(detail, false)?)),
-            Refused(take why) => Ok(Reply(http_refusal(take why)?)),
+            Refused(take why) => Ok(Reply(http_refusal(take why, retry_s)?)),
             _ => fail("compute cannot be owed or be in doubt"),
         },
         Query => {
-            let Some(reads) = view state.reads else {
-                return Ok(Reply(http_refusal(Overloaded)?))
-            }
+            let query_index = option.unwrap(operation.query)
+            let key = std.http.copy_bytes(binding.entry)
             if binding.mode == Read {
-                let mut response = http_one_shot(req, resp, reads, operation, clone(context.caller),
-                    std.http.copy_bytes(binding.entry), take payload, state.budget, state.clock,
-                    state.tasks)?
-                std.http.guard_read(mut response, std.stream_watch.copy_guard(context.guard),
-                    context.expires_at_ms)
-                Ok(Reply(take response))
+                Ok(Reply(http_bound_read(req, resp, state, state.routes.queries[query_index],
+                    context, take key, take payload)?))
             } else {
-                let Admitted(caller: take caller, guard: take guard, expires_at_ms, ..) =
-                    take context
-                let seed = HttpStreamSeed(route: std.http.route_tag(req), caller: take caller,
-                    key: std.http.copy_bytes(binding.entry), arg: take payload,
-                    budget: state.budget, expires_at_ms)
-                let mut stream = http_stream_offer(req, take seed)?
-                if let Some(take check) = take guard {
-                    std.stream.guard_release(mut stream, take check)
-                }
-                Ok(Stream(take stream))
+                Ok(Stream(http_bound_query_stream(req, context, query_index + 1u64, take key,
+                    take payload)?))
             }
         },
-        Granted => Ok(Reply(http_refusal(NoEntry)?)),
-        Room => Ok(Reply(http_refusal(NoEntry)?)),
+        Granted => Ok(Reply(http_refusal(NoEntry, retry_s)?)),
+        Room => Ok(Reply(http_refusal(NoEntry, retry_s)?)),
     }
 }
 
@@ -583,75 +620,77 @@ fn derive_http_claim[G: send](req: std.http.Request, body: Bytes, mint: Sender[M
 fn http_keyed_handler[G: send, H: shareable + inert + send](req: std.http.Request,
     mut resp: std.http.Responder, state: HttpConnection[G, H], operation: HttpOperation) -> Result[
     std.http.Outcome, std.http.HandlerError] waits {
+    let retry_s = state.routes.policy.refusal_retry_s
     let arrived = host.mono_ns(state.clock)
     let binding = view operation.binding
     let horizon = std.order.min(std.http.handler_deadline(req), std.clock.deadline_after_ms(arrived,
         binding.deadline_ms))
     let name = string.as_bytes(binding.op)
     let Some(registered) = map.get(state.registered.t.keyed, name) else {
-        return Ok(Reply(http_refusal(NoEntry)?))
+        return Ok(Reply(http_refusal(NoEntry, retry_s)?))
     }
     let Some(mint) = view state.grants else {
-        return Ok(Reply(http_reply(401u16, "", false, false, false)?))
+        return Ok(Reply(http_reply(401u16, "", false, None, false)?))
     }
     let body = match http_request_body_bytes(req, mut resp, true) {
         Ok(take value) => take value,
-        Error(take problem) => return Ok(Reply(http_assembly_error(take problem)?)),
+        Error(take problem) => return Ok(Reply(http_assembly_error(take problem, retry_s)?)),
     }
     if host.mono_ns(state.clock) >= horizon {
-        return Ok(Reply(http_refusal(Deadline)?))
+        return Ok(Reply(http_refusal(Deadline, retry_s)?))
     }
     // K-2: a failed mint is 503 for capacity and B-7's 500 for a fault or step bound.
     let classified = match derive_http_claim(req, body, mint, registered.claim, state.tasks,
         state.clock, horizon) {
         Ok(take derived) => take derived,
-        Error(OutOfBytes(_)) => return Ok(Reply(http_binding_unavailable()?)),
+        Error(OutOfBytes(_)) => return Ok(Reply(http_reply(503u16, "", false, Some(
+            state.routes.policy.binding_retry_s), false)?)),
         Error(take fault) => return Ok(Reply(http_fault(fault, false)?)),
     }
     if host.mono_ns(state.clock) >= horizon {
-        return Ok(Reply(http_refusal(Deadline)?))
+        return Ok(Reply(http_refusal(Deadline, retry_s)?))
     }
     let Some(take derived) = take classified else {
-        return Ok(Reply(http_reply(401u16, "", false, false, false)?))
+        return Ok(Reply(http_reply(401u16, "", false, None, false)?))
     }
     let Claimed(caller: take caller, key: take claim_key) = take derived
     if list.len(claim_key) == 0 || list.len(claim_key) > 255 {
-        return Ok(Reply(http_reply(400u16, "", false, false, false)?))
+        return Ok(Reply(http_reply(400u16, "", false, None, false)?))
     }
     for byte in claim_key {
         if byte < 0x21 || byte > 0x7e {
-            return Ok(Reply(http_reply(400u16, "", false, false, false)?))
+            return Ok(Reply(http_reply(400u16, "", false, None, false)?))
         }
     }
     let (take arguments, has_body) = http_argument_sources(operation.input, binding,
         operation.alias)
     if has_body && !http_json_content_type(req) {
-        return Ok(Reply(http_assembly_error(MediaType)?))
+        return Ok(Reply(http_assembly_error(MediaType, retry_s)?))
     }
     if !has_body && list.len(body) != 0 {
-        return Ok(Reply(http_assembly_error(BadArgument(1u32))?))
+        return Ok(Reply(http_assembly_error(BadArgument(1u32), retry_s)?))
     }
     let Ok(take text) = string.from_utf8(take body) else {
-        return Ok(Reply(http_assembly_error(BadArgument(2u32))?))
+        return Ok(Reply(http_assembly_error(BadArgument(2u32), retry_s)?))
     }
     let raw = match http_assemble_fields(req, operation.input, binding, take arguments, text,
         has_body) {
         Ok(take value) => take value,
-        Error(take problem) => return Ok(Reply(http_assembly_error(take problem)?)),
+        Error(take problem) => return Ok(Reply(http_assembly_error(take problem, retry_s)?)),
     }
     if list.len(raw) > state.budget {
         return Ok(Reply(http_refusal(Budget(Room(requested: list.len(raw),
-            available: state.budget)))?))
+            available: state.budget)), retry_s)?))
     }
     if let Some(policy) = registered.policy {
         if let Some(check) = argument_check(state.registered, binding.entry) {
             if let Some(take problem) = validate_argument(check, raw, policy.arg_max) {
-                return Ok(Reply(http_refusal(take problem)?))
+                return Ok(Reply(http_refusal(take problem, retry_s)?))
             }
         }
     }
     if host.mono_ns(state.clock) >= horizon {
-        return Ok(Reply(http_refusal(Deadline)?))
+        return Ok(Reply(http_refusal(Deadline, retry_s)?))
     }
     let digest = store.request_digest(binding.entry, raw)
     let stream = store.StreamKey(caller: take caller, id: store.StreamId(t: 0, n: 0))
@@ -659,7 +698,7 @@ fn http_keyed_handler[G: send, H: shareable + inert + send](req: std.http.Reques
         deadline: horizon, budget: state.budget, expires_at_ms: None, claim: Some(take claim_key))
     let delivered = relay_call(state.relay, take sent, state.clock, state.tasks,
         std.http.handler_deadline(req))
-    Ok(Reply(http_render_delivery(req, binding, operation.output, take delivered)?))
+    Ok(Reply(http_render_delivery(req, binding, operation.output, take delivered, retry_s)?))
 }
 
 fn http_retire_subject(subject: Option[Bytes]) -> Option[Bytes] {

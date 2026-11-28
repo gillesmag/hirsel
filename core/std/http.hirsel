@@ -97,7 +97,8 @@ pub type ReleaseRound: shareable + send {
 pub type ReleaseGate: send {
     fence: Latest[ReleaseFence],
     round: Latest[ReleaseRound],
-    version: u64
+    version: u64,
+    retry_s: u64,
 }
 
 pub fn release_passes(round: u64, fence: ReleaseFence, version: u64) -> bool {
@@ -119,12 +120,21 @@ pub fn read_fence(round: Latest[ReleaseRound], fence: Latest[ReleaseFence], vers
 }
 
 pub fn guard_response(mut reply: Response, round: Latest[ReleaseRound], fence: Latest[ReleaseFence],
-    version: u64) {
+    version: u64, retry_s: u64) {
+    if let Some(_) = view reply.release {
+        return
+    }
     reply.release = Some(ReleaseGate(fence: latest.handle(fence), round: latest.handle(round),
-        version: version))
+        version: version, retry_s))
 }
 
 pub fn guard_read(mut reply: Response, take check: Option[stream_watch.Guard], end: Option[u64]) {
+    if let Some(_) = view reply.auth_guard {
+        return
+    }
+    if reply.auth_end != None {
+        return
+    }
     reply.auth_guard = take check
     reply.auth_end = end
 }
@@ -960,11 +970,6 @@ pub fn write_wire_until(mut w: WriteHalf, prefix: Bytes, body: Bytes, c: Clock, 
     http_writer.write_until(mut w, prefix, body, c, deadline, signal)
 }
 
-fn reply_error(mut w: WriteHalf, status: u16, c: Clock, deadline: u64) -> Result[(),
-    NetError] waits {
-    http_writer.reply_error_until(mut w, status, c, deadline, None)
-}
-
 pub fn write_promotion_unit(mut w: WriteHalf, head: Bytes, c: Clock, at: u64, ms: u64,
     signal: Option[DrainSignal]) -> Result[(), NetError] waits {
     write_wire_until(mut w, head, string.as_bytes(""), c, clock.deadline_after_ms(at, ms), signal)
@@ -1274,15 +1279,8 @@ fn send_response(mut b: Body, mut out: Bytes, r: Response, version: u8, suppress
     if let Some(release) = r.release {
         if !read_fence(release.round, release.fence, release.version) {
             let end = clock.deadline_after_ms(host.mono_ns(b.clock), cfg.write_ms)
-            let head =
-                b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nRetry-After: 1\r\nContent-Type: application/json\r\nContent-Length: 19\r\n\r\n"
-            let reset = if suppress {
-                b""
-            } else {
-                b"{\"refused\":\"reset\"}"
-            }
-            return ClosingReply(write_succeeded(write_wire_until(mut b.writer, head, reset, b.clock,
-                end, b.stop)))
+            return ClosingReply(write_succeeded(http_writer.reply_reset_until(mut b.writer,
+                suppress, release.retry_s, b.clock, end, b.stop)))
         }
     }
     if suppress || !has_body(r.status) {
@@ -2129,7 +2127,7 @@ fn refusal_worker(take worker: RefusalWorker) waits {
         let until = clock.deadline_after_ms(at, ms)
         let (input, output) = net.split(take socket)
         let mut w = take output
-        let _ = reply_error(mut w, 503, c, until)
+        let _ = http_writer.reply_error_until(mut w, 503, c, until, None)
         let _ = net.finish(take w, take input, c, until)
         if let Error(_) = channel.send(inbox, Refused(slot)) {
             return

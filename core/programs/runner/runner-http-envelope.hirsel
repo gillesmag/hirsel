@@ -187,14 +187,13 @@ fn http_value_write(plan: std.json.JsonPlan, payload: Bytes, span: std.http1.Spa
     }
 }
 
-fn http_batch_reply(operation: HttpOperation, tables: Arc[Map[u32, String]], version: u64,
+fn http_batch_reply(operation: HttpQueryPlan, tables: Arc[Map[u32, String]], version: u64,
     take data: Arc[Bytes]) -> Result[std.http.Response, std.http.HandlerError] {
     let group = HttpGroup(version: version, complete: true, payload: take data, output: arc.share(
         operation.output), slots: arc.share(operation.projections), tables: arc.share(tables))
     let size = match http_group_size(group) {
         Ok(n) => n,
-        Error(DepthLimit) => return http_reply(500u16, "{\"fault\":\"depth\"}", false, false,
-            false),
+        Error(DepthLimit) => return http_reply(500u16, "{\"fault\":\"depth\"}", false, None, false),
         Error(_) => return Error(StatusInvalid),
     }
     let write: std.http.BodyWriter = fn(mut out: Bytes, flush: scoped fn(Bytes) -> bool waits) ->
@@ -206,14 +205,17 @@ fn http_batch_reply(operation: HttpOperation, tables: Arc[Map[u32, String]], ver
     Ok(take reply)
 }
 
-fn http_sse_batch(operation: HttpOperation, tables: Arc[Map[u32, String]], version: u64,
-    complete: bool, take data: Arc[Bytes], initial: bool, take release: Option[
+fn http_sse_batch(operation: HttpQueryPlan, tables: Arc[Map[u32, String]], version: u64,
+    complete: bool, take data: Arc[Bytes], initial: bool, retry_ms: u64, take release: Option[
     std.http.ReleaseGate]) -> Result[std.stream.MeasuredEvent, std.json.TypedWriteError] {
     let group = HttpGroup(version: version, complete: complete, payload: take data,
         output: arc.share(operation.output), slots: arc.share(operation.projections),
         tables: arc.share(tables))
     let prefix = if initial {
-        "retry: 1000\n\nevent: batch\ndata: "
+        let mut first = string.from("retry: ")
+        string.push_u64(mut first, retry_ms)
+        string.push(mut first, "\n\nevent: batch\ndata: ")
+        take first
     } else {
         "event: batch\ndata: "
     }
@@ -248,8 +250,8 @@ fn http_sse_expired() -> std.stream.MeasuredEvent {
     std.stream.MeasuredEvent(length: length, body: take body, gate: None)
 }
 
-fn http_sse_control(owner: HttpOwner, format: Arc[std.json.JsonPlan], take frame: HttpFrame) ->
-    Result[std.stream.MeasuredEvent, std.json.TypedWriteError] {
+fn http_sse_control(owner: HttpOwner, format: Arc[std.json.JsonPlan], take frame: HttpFrame,
+    retry_s: u64) -> Result[std.stream.MeasuredEvent, std.json.TypedWriteError] {
     match take frame {
         HttpReset(at) => Ok(http_sse_reset(at)),
         HttpEnded(at, take outcome) => {
@@ -268,7 +270,7 @@ fn http_sse_control(owner: HttpOwner, format: Arc[std.json.JsonPlan], take frame
                     flush) && flush(b"}\n\n")
             }
             Ok(std.stream.MeasuredEvent(length: length, body: take body, gate: http_stream_gate(
-                owner, at)))
+                owner, at, retry_s)))
         },
         HttpBatch(..) => fail("batch cannot terminate an SSE stream"),
     }

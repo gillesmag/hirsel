@@ -20,6 +20,7 @@ pub type HttpPlaceConfig[G: send, H: shareable + inert + send, S: send]: send {
     on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]],
     listener: Listener,
     raw: std.router.Builder[HttpConnection[G, H]],
+    managed: List[HttpHandlerRoute],
     http: std.http.Config,
     relay: RelayConfig,
     /// None gives generated routes anonymous callers.
@@ -73,9 +74,10 @@ pub fn operate_http_with_settings[G: send, H: shareable + inert + send, S: send]
     take config: HttpPlaceConfig[G, H, S], take stop: Receiver[()],
     settings: operator.BoundPlace) -> Result[(), HttpPlaceError] waits {
     let HttpPlaceConfig(backing: take backing, options: take options, selection: take selection,
-        place, schema, on_migrate, listener: take listener, raw: take raw, http: take http, relay,
-        grants: take grants, triggers: take triggering, clock, tasks, random, n_place, n_publisher,
-        n_server, state_bytes, request_bytes, frame_bytes, stream_queue) = take config
+        place, schema, on_migrate, listener: take listener, raw: take raw, managed: take managed,
+        http: take http, relay, grants: take grants, triggers: take triggering, clock, tasks,
+        random, n_place, n_publisher, n_server, state_bytes, request_bytes, frame_bytes,
+        stream_queue) = take config
     let activation = placed(place, n_place) ?=> |take problem| PlaceStart(Open(Place(take problem)))
     let mut has_subscriptions = false
     for route in activation.t.bindings {
@@ -84,6 +86,9 @@ pub fn operate_http_with_settings[G: send, H: shareable + inert + send, S: send]
             break
         }
     }
+    for handler in managed {
+        has_subscriptions = has_subscriptions || list.len(handler.subscriptions) != 0u64
+    }
     check_http_config(http, has_subscriptions, stream_queue) ?=> Server
     let mail = mailbox(PUBLISHER_INBOX) ?=> |cap| PlaceStart(Full(cap))
     let persistent = persistent_backing(backing)
@@ -91,7 +96,8 @@ pub fn operate_http_with_settings[G: send, H: shareable + inert + send, S: send]
         random) ?=> |take problem| PlaceStart(backing_start_error(take problem))
     let mut owned = take db
     let prepared = prepare_http_place(mut owned, selection, persistent, n_place, take activation,
-        on_migrate, schema, tasks, take raw, mail.to, frame_bytes)
+        on_migrate, schema, tasks, take raw, take managed, mail.to, frame_bytes,
+        operator.http_policy(settings))
     let (take registered, take handles, take routes, take plans, take reads) = match take prepared {
         Ok(take value) => take value,
         Error(take problem) => {
@@ -176,17 +182,17 @@ fn prepare_http_place[G: send, H: shareable + inert + send](mut db: store.Db, se
     persistent: bool, n_place: u64, take activation: Registry[G, H], on_migrate: Option[StaticFn[fn(
     mut store.Migration) -> Result[(), store.Error] waits]], schema: StaticFn[fn(
     mut store.Declare) -> Result[H, store.Error]], tasks: Tasks, take raw: std.router.Builder[
-    HttpConnection[G, H]], pub_to: Sender[PubIn], frame_bytes: u64) -> Result[(Registry[G, H], H,
-    std.router.Router[HttpConnection[G, H]], Arc[HttpRoutes], HttpReadAccess),
-    HttpPlaceError] waits {
+    HttpConnection[G, H]], take managed: List[HttpHandlerRoute], pub_to: Sender[PubIn],
+    frame_bytes: u64, policy: operator.HttpPolicy) -> Result[(Registry[G, H], H, std.router.Router[
+    HttpConnection[G, H]], Arc[HttpRoutes], HttpReadAccess), HttpPlaceError] waits {
     let (take registered, take handles, _) = head_prepare_registered(mut db, selection, persistent,
         Ok(take activation), on_migrate, schema, n_place, tasks,
         None) ?=> |take problem| PlaceStart(Open(take problem))
     let mut reg = take registered
     let previous = http_previous(db) ?=> |take problem| PlaceStart(Open(Store(take problem)))
     let retired = http_retirements(db, reg) ?=> |take problem| PlaceStart(Open(take problem))
-    let (take routes, take plans) = http_router_with_retirements(reg, previous, take retired,
-        take raw) ?=> Route
+    let (take routes, take plans) = http_router_with_policy(reg, previous, take retired, take raw,
+        take managed, policy) ?=> Route
     if list.len(plans.gone) != 0u64 {
         edit_template(mut reg, scoped fn(mut t: Template[G]) {
             for key in plans.gone {
@@ -234,7 +240,7 @@ fn serve_http_place_front[G: send, H: shareable + inert + send](take job: HttpPl
         state_bytes, request_bytes, stream_queue, stop: take stop) = take job
     let (take endpoint, take relaying) = match placing.made {
         Ok(made) => start_registered_relay(made.0, list.len(made.0 .rows), head, pub_to, clock,
-            tasks, relay) ?=> RelayFailure,
+            tasks, relay, plans.policy.relay_principal_max) ?=> RelayFailure,
         Error(problem) => return Error(PlaceStart(Open(Place(clone(problem))))),
     }
     let make: scoped[view] fn() -> HttpConnection[G, H] = fn() -> HttpConnection[G, H] {

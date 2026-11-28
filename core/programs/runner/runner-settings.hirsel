@@ -4,6 +4,7 @@ pub type Settings {
 }
 
 pub type Place {
+    http: Option[Http],
     keyed: Option[Keyed],
     call_window: Option[CallWindow],
 }
@@ -25,6 +26,20 @@ pub type Window: shareable + send {
     reclaim_ns: u64,
 }
 
+pub type Http {
+    relay_principal_max: Option[u64],
+    refusal_retry_s: Option[u64],
+    binding_retry_s: Option[u64],
+    subscription_retry_ms: Option[u64],
+}
+
+pub type HttpPolicy: shareable + send {
+    relay_principal_max: u64,
+    refusal_retry_s: u64,
+    binding_retry_s: u64,
+    subscription_retry_ms: u64,
+}
+
 pub type Source: shareable + cross + send = Default | HostTemplate | PlaceInstance
 
 pub type WindowOrigin: shareable + cross + send {
@@ -40,6 +55,7 @@ pub type Refusal = Data(document: String, place: String, detail: std.data.DataEr
     source: Source, key: String, period_ns: u64, now_ns: u64)
 
 pub opaque type BoundPlace: shareable + send {
+    http: HttpPolicy,
     recovery_ns: u64,
     max_refusals: u8,
     first_tick: Option[u64],
@@ -100,9 +116,78 @@ fn recover_max() -> Setting {
         refusal: "Refuses zero and values outside the input type.")
 }
 
+fn relay_principal_max() -> Setting {
+    Setting(key: "place.http.relay_principal_max", anchor: "place-http-relay-principal-max",
+        value_type: "u64", unit: "held positions per Caller", default_value: 5u64, min: 1u64,
+        max: 18446744073709551615u64,
+        effect: "Limits new relay positions from one Caller. The relay's total position ceiling still applies. Joined attempts on the same position use send slots.",
+        refusal: "Refuses zero.")
+}
+
+fn refusal_retry_s() -> Setting {
+    Setting(key: "place.http.refusal_retry_s", anchor: "place-http-refusal-retry-s",
+        value_type: "u64", unit: "seconds", default_value: 1u64, min: 0u64,
+        max: 18446744073709551615u64,
+        effect: "Sets Retry-After on Runner HTTP capacity refusals, abandoned calls and read resets.",
+        refusal: "Refuses values outside the input type.")
+}
+
+fn binding_retry_s() -> Setting {
+    Setting(key: "place.http.binding_retry_s", anchor: "place-http-binding-retry-s",
+        value_type: "u64", unit: "seconds", default_value: 5u64, min: 0u64,
+        max: 18446744073709551615u64,
+        effect: "Sets Retry-After when the Runner HTTP binding or claim mint is unavailable.",
+        refusal: "Refuses values outside the input type.")
+}
+
+fn subscription_retry_ms() -> Setting {
+    Setting(key: "place.http.subscription_retry_ms", anchor: "place-http-subscription-retry-ms",
+        value_type: "u64", unit: "milliseconds", default_value: 1000u64, min: 0u64,
+        max: 18446744073709551615u64,
+        effect: "Sets the leading retry field in each completing initial SSE batch.",
+        refusal: "Refuses values outside the input type.")
+}
+
+fn http_fields(input: Option[Http]) -> Http {
+    if let Some(settings) = input {
+        return clone(settings)
+    }
+    Http(relay_principal_max: None, refusal_retry_s: None, binding_retry_s: None,
+        subscription_retry_ms: None)
+}
+
+fn resolve_http(instance: Http, template: Http, document: String, place: String) -> Result[
+    HttpPolicy, Refusal] {
+    let cap = relay_principal_max()
+    let (positions, source) = selected(instance.relay_principal_max, template.relay_principal_max,
+        cap.default_value)
+    if positions < cap.min {
+        return Error(range(cap, positions, source, document, place))
+    }
+    let (refusal, _) = selected(instance.refusal_retry_s, template.refusal_retry_s,
+        refusal_retry_s().default_value)
+    let (binding, _) = selected(instance.binding_retry_s, template.binding_retry_s,
+        binding_retry_s().default_value)
+    let (subscription, _) = selected(instance.subscription_retry_ms, template.subscription_retry_ms,
+        subscription_retry_ms().default_value)
+    Ok(HttpPolicy(relay_principal_max: positions, refusal_retry_s: refusal,
+        binding_retry_s: binding, subscription_retry_ms: subscription))
+}
+
+pub fn http_defaults() -> HttpPolicy {
+    HttpPolicy(relay_principal_max: relay_principal_max().default_value,
+        refusal_retry_s: refusal_retry_s().default_value,
+        binding_retry_s: binding_retry_s().default_value,
+        subscription_retry_ms: subscription_retry_ms().default_value)
+}
+
+pub fn http_policy(settings: BoundPlace) -> HttpPolicy {
+    clone(settings.http)
+}
+
 pub fn defaults() -> BoundPlace {
-    BoundPlace(recovery_ns: recover_ms().default_value * NS_PER_MS, max_refusals: int.narrow(
-        recover_max().default_value), first_tick: None, window: Window(
+    BoundPlace(http: http_defaults(), recovery_ns: recover_ms().default_value * NS_PER_MS,
+        max_refusals: int.narrow(recover_max().default_value), first_tick: None, window: Window(
         calls: window_calls().default_value, byte_count: window_bytes().default_value,
         reclaim_ns: reclaim_delay().default_value * NS_PER_MS), window_origin: None)
 }
@@ -148,7 +233,7 @@ fn range(setting: Setting, value: u64, source: Source, document: String, place: 
 
 pub fn resolve(settings: Settings, document: String, place: String, declared_places: List[String],
     now_ns: u64) -> Result[BoundPlace, Refusal] {
-    let empty = Place(keyed: None, call_window: None)
+    let empty = Place(http: None, keyed: None, call_window: None)
     let template: Place = match settings.place_template {
         Some(template) => clone(template),
         None => empty,
@@ -196,10 +281,12 @@ pub fn resolve(settings: Settings, document: String, place: String, declared_pla
         return Error(Deadline(document: clone(document), place: clone(place), source: period_source,
             key: clone(period_spec.key), period_ns: period_ns, now_ns: now_ns))
     }
+    let http = resolve_http(http_fields(instance.http), http_fields(template.http), document,
+        place)?
     let (window, take origin) = resolve_window(instance.call_window, template.call_window, document,
         place, now_ns)?
-    Ok(BoundPlace(recovery_ns: period_ns, max_refusals: count, first_tick: Some(first_tick), window,
-        window_origin: Some(take origin)))
+    Ok(BoundPlace(http, recovery_ns: period_ns, max_refusals: count, first_tick: Some(first_tick),
+        window, window_origin: Some(take origin)))
 }
 
 fn resolve_window(instance: Option[CallWindow], template: Option[CallWindow], document: String,
@@ -245,7 +332,8 @@ pub fn reference() -> String {
     string.push(mut output, "<!-- Generated by core/tools/settings_reference.py. -->\n\n")
     string.push(mut output,
         "Resolve a Place's `.hcfg` document with `runner.operator.read` before opening it. Supply the active Place name and all Place names the program declares. `UnknownPlace` identifies any undeclared Place named in the document. Settings for declared inactive Places are ignored. Pass the result to `runner.with_place_settings` for a managed Place or to `runner.operate_http_with_settings` for an HTTP Place.\n")
-    for setting in[recover_ms(), recover_max(), window_calls(), window_bytes(), reclaim_delay()] {
+    for setting in[recover_ms(), recover_max(), window_calls(), window_bytes(), reclaim_delay(),
+        relay_principal_max(), refusal_retry_s(), binding_retry_s(), subscription_retry_ms()] {
         string.push(mut output, "\n<a id=\"")
         string.push(mut output, setting.anchor)
         string.push(mut output, "\"></a>\n\n## `")

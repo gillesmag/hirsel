@@ -229,10 +229,10 @@ fn keyed_delivery(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] w
     let cfg = runner.HttpPlaceConfig(backing: Memory, options: result.unwrap(store.sized(Memory,
         67108864)), selection: Reopen, place: code.describe(register), schema: code.describe(
         schema), on_migrate: None, listener: take listener, raw: std.router.builder(),
-        http: take http, relay: runner.RelayConfig(http_max: 2, sends_max: 2, positions_max: 2,
-        arg_max: 4096), grants: Some(take grants), triggers: Some(take triggers), clock: c, tasks,
-        random: r, n_place: 1048576, n_publisher: 8388608, n_server: 16777216, state_bytes: 2097152,
-        request_bytes: 65536, frame_bytes: 65536, stream_queue: 4)
+        managed: list.new(), http: take http, relay: runner.RelayConfig(http_max: 2, sends_max: 2,
+        positions_max: 2, arg_max: 4096), grants: Some(take grants), triggers: Some(take triggers),
+        clock: c, tasks, random: r, n_place: 1048576, n_publisher: 8388608, n_server: 16777216,
+        state_bytes: 2097152, request_bytes: 65536, frame_bytes: 65536, stream_queue: 4)
     let server = task.spawn(tasks, bytes 100663296, Server(cfg: take cfg, stop: take ending), serve)
     let denied = post(n, c, addr, b"denied", b"{\"value\":7}")
     let refused = post(n, c, addr, b"a", b"{\"value\":0}")

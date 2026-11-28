@@ -1,5 +1,3 @@
-const RELAY_POSITIONS_PER_CALLER: u64 = 5u64
-
 pub type RelayConfig: send {
     http_max: u64,
     sends_max: u64,
@@ -59,6 +57,7 @@ type RelayState {
     clock: Clock,
     tasks: Tasks,
     config: RelayConfig,
+    principal_max: u64,
     key_max: u64,
 }
 
@@ -68,6 +67,7 @@ type RelayStart: send {
     clock: Clock,
     tasks: Tasks,
     config: RelayConfig,
+    principal_max: u64,
     inbox_size: u64,
     key_max: u64,
 }
@@ -148,12 +148,13 @@ fn relay_start_bytes(c: RelayConfig, child: u64) -> Option[u64] {
 pub fn start_relay[G: send, H: shareable + inert + send](r: Registry[G, H], head: Sender[HeadInput],
     pub_to: Sender[PubIn], clock: Clock, tasks: Tasks, c: RelayConfig) -> Result[(Relay, Task[()]),
     Refusal] waits {
-    start_registered_relay(r.t, list.len(r.slots), head, pub_to, clock, tasks, c)
+    start_registered_relay(r.t, list.len(r.slots), head, pub_to, clock, tasks, c,
+        operator.http_defaults().relay_principal_max)
 }
 
 fn start_registered_relay[G: send](template: Template[G], registered: u64, head: Sender[HeadInput],
-    pub_to: Sender[PubIn], clock: Clock, tasks: Tasks, c: RelayConfig) -> Result[(Relay, Task[()]),
-    Refusal] waits {
+    pub_to: Sender[PubIn], clock: Clock, tasks: Tasks, c: RelayConfig, principal_max: u64) ->
+    Result[(Relay, Task[()]), Refusal] waits {
     if c.http_max == 0u64 || c.positions_max == 0u64 || c.sends_max == 0u64 {
         return Error(Overloaded)
     }
@@ -170,7 +171,7 @@ fn start_registered_relay[G: send](template: Template[G], registered: u64, head:
     let started: Result[Result[(Relay, Task[()]), Refusal], Capacity] = bound bytes total {
         let (to, from): (Sender[Relay], Receiver[Relay]) = channel.new(1u64)
         let setup = RelayStart(to: take to, head: channel.sender(head), clock: clock, tasks: tasks,
-            config: c, inbox_size: inbox_size, key_max: key_max)
+            config: c, principal_max, inbox_size: inbox_size, key_max: key_max)
         let child = task.try_spawn(tasks, bytes child_bytes, take setup, relay_owner) ?=> |(_,
             _)| Overloaded
         let endpoint = channel.receive(from) ?=> |_| Overloaded
@@ -241,7 +242,7 @@ fn relay_owner(take initial: RelayStart) waits {
 fn relay_boot(take initial: RelayStart) -> Option[(RelayState, Receiver[RelayEvent], Receiver[()],
     Receiver[()])] {
     let RelayStart(to: take started, head: take head, clock: clock, tasks: tasks, config: c,
-        inbox_size: inbox_size, key_max: key_max) = take initial
+        principal_max, inbox_size: inbox_size, key_max: key_max) = take initial
     let (inbox, from): (Sender[RelayEvent], Receiver[RelayEvent]) = channel.new(inbox_size)
     let (credit, credits): (Sender[()], Receiver[()]) = channel.new(c.http_max)
     let (end_credit, end_credits): (Sender[()], Receiver[()]) = channel.new(c.http_max)
@@ -253,7 +254,7 @@ fn relay_boot(take initial: RelayStart) -> Option[(RelayState, Receiver[RelayEve
     let positions: List[RelayPosition] = list.with_capacity(c.positions_max)
     let state = RelayState(sends: take sends, positions: take positions, generation: 0u64,
         owner: take owner, inbox: channel.sender(inbox), clock: clock, tasks: tasks, config: c,
-        key_max: key_max)
+        principal_max, key_max: key_max)
     if let Error(_) = channel.try_send(started, Relay(inbox: take inbox, credit: take credit,
         end_credit: take end_credit, head: take head)) {
         return None
@@ -362,8 +363,8 @@ fn relay_ask(mut s: RelayState, take send: Send, take reply: Sender[RelayResult]
     let position = match held {
         Some(found) => found,
         None => {
-            if list.len(s.positions) == s.config.positions_max || principal_positions ==
-                RELAY_POSITIONS_PER_CALLER || list.len(send.arg) > s.config.arg_max {
+            if list.len(s.positions) == s.config.positions_max || principal_positions >=
+                s.principal_max || list.len(send.arg) > s.config.arg_max {
                 relay_refuse(reply, Overloaded)
                 return
             }

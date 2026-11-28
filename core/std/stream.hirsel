@@ -18,7 +18,7 @@ pub opaque type Spec: send {
 
 type Source: send = Encoded(fn(take Seed) waits) | Owned(own[send] fn(take Seed, Clock, Option[
     Dir]) waits, Option[Dir]) | Relayed(Box[http_client.Connection], u64) | Fixed(own[send] fn(
-    take Seed, take Sender[Read]) waits, Sender[Read]) | Managed | Contextual
+    take Seed, take Sender[Read]) waits, Sender[Read]) | Managed(StaticFn[fn()]) | Contextual
 
 pub fn spec[P: codec + send](req: http.Request, response_status: u16, room: Bounds, state: P,
     driver: fn(take Seed) waits) -> Result[Spec, http.HandlerError] {
@@ -35,14 +35,18 @@ pub fn spec[P: codec + send](req: http.Request, response_status: u16, room: Boun
 }
 
 /// Places a subscription's codec seed in the connection's handoff block.
-pub fn spec_managed[P: codec + send](req: http.Request, state: P) -> Result[Spec,
+pub fn spec_managed[P: codec + send](req: http.Request, state: P, owner: StaticFn[fn()],
+    take guard: Option[stream_watch.Guard], expires_at_ms: Option[u64]) -> Result[Spec,
     http.HandlerError] {
     if http.route_tag(req) == 0u64 {
         return Error(InvalidStream)
     }
     let (out_cap, state_max) = http.handover_limits(req)
-    encode_spec(200u16, Bounds(event_max: 0u64, producer_bytes: 0u64, producer_steps: 0u64), state,
-        out_cap, state_max, Managed)
+    let mut offer = encode_spec(200u16, Bounds(event_max: 0u64, producer_bytes: 0u64,
+        producer_steps: 0u64), state, out_cap, state_max, Managed(owner))?
+    offer.guard = take guard
+    offer.expires_at_ms = expires_at_ms
+    Ok(take offer)
 }
 
 fn encode_spec[P: codec + send](spec_status: u16, room: Bounds, state: P, out_cap: u64,
@@ -78,7 +82,7 @@ fn relayed(source: Source) -> bool {
 }
 
 pub fn managed(offer: Offer) -> bool {
-    if let Managed = offer.source {
+    if let Managed(_) = offer.source {
         true
     } else {
         false
@@ -87,7 +91,7 @@ pub fn managed(offer: Offer) -> bool {
 
 pub fn needs_context(offer: Offer) -> bool {
     match offer.source {
-        Managed => true,
+        Managed(_) => true,
         Contextual => true,
         _ => false,
     }
@@ -170,6 +174,9 @@ fn held_spec(req: http.Request, response_status: u16, room: Bounds, take head_fi
 
 /// Gives a private stream its binding's exclusive wall-clock deadline.
 pub fn expire_at(mut offer: Spec, expires_at_ms: Option[u64]) {
+    if let Managed(_) = offer.source {
+        return
+    }
     offer.expires_at_ms = expires_at_ms
 }
 
@@ -457,7 +464,7 @@ fn writer[E: send](take job: Writer[E]) -> WriteHalf waits {
             }))
             break
         }
-        if !unit_allowed(unit) {
+        if let Some(retry_s) = unit_refusal(unit) {
             if !unit_started(unit) {
                 let _ = channel.send(inbox, notify(UnitDropped))
                 continue
@@ -469,7 +476,11 @@ fn writer[E: send](take job: Writer[E]) -> WriteHalf waits {
                     Error(_) => false
                 }
             } else {
-                write_reset_refusal(mut socket, suppressed, c, ms, signal)
+                match http_writer.reply_reset_until(mut socket, suppressed, retry_s, c,
+                    clock.deadline_after_ms(now, ms), signal) {
+                    Ok(()) => true,
+                    Error(_) => false,
+                }
             }
             let _ = channel.send(inbox, notify(if wrote {
                 Sent(EndSent)
@@ -616,16 +627,18 @@ fn write_auth_refusal(mut socket: WriteHalf, c: Clock, ms: u64, signal: Option[h
     }
 }
 
-fn unit_allowed(unit: Unit) -> bool {
+fn unit_refusal(unit: Unit) -> Option[u64] {
     let gate = match unit {
         Measured(event, _, _) => view event.gate,
         FirstFailure(_, fence) => view fence,
-        _ => return true,
+        _ => return None,
     }
-    match gate {
-        Some(check) => http.read_fence(check.round, check.fence, check.version),
-        None => true
+    if let Some(check) = gate {
+        if !http.read_fence(check.round, check.fence, check.version) {
+            return Some(check.retry_s)
+        }
     }
+    None
 }
 
 fn unit_started(unit: Unit) -> bool {
@@ -633,22 +646,6 @@ fn unit_started(unit: Unit) -> bool {
         Measured(_, _, initial) => initial,
         FirstFailure(_, _) => true,
         _ => false
-    }
-}
-
-fn write_reset_refusal(mut socket: WriteHalf, suppressed: bool, c: Clock, ms: u64, signal: Option[
-    http.DrainSignal]) -> bool waits {
-    let deadline = clock.deadline_after_ms(host.mono_ns(c), ms)
-    let head =
-        b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nRetry-After: 1\r\nContent-Type: application/json\r\nContent-Length: 19\r\n\r\n"
-    let body: Bytes = if suppressed {
-        b""
-    } else {
-        b"{\"refused\":\"reset\"}"
-    }
-    match http.write_wire_until(mut socket, head, body, c, deadline, signal) {
-        Ok(()) => true,
-        Error(_) => false,
     }
 }
 
@@ -709,12 +706,20 @@ pub fn managed_state[P: codec](packet: Bytes, start: u64) -> Result[P, codec.Dec
     codec.decode_at((codec.of() : codec.Codec[P]), packet, start)
 }
 
-pub fn start_managed[E: send](take work: Work, to: Sender[E], notify: fn(take Delivery) -> E) ->
-    Option[ManagedWriter] {
+pub fn start_managed[E: send](take work: Work, owner: StaticFn[fn()], to: Sender[E], notify: fn(
+    take Delivery) -> E) -> Option[ManagedWriter] {
     let Work(transport: take transport, tasks, control: take control) = take work
     let Transfer(reader: take input, writer: take output, offer: take offer, buffered, clock: c,
         out_cap: capacity, pipeline_max: allowance, write_ms: ms, linger_ms: linger,
         heartbeat_ms: period, lease_ms: _) = take transport
+    {
+        let Managed(stamped) = view offer.source else {
+            return None
+        }
+        if code.identity(owner) != code.identity(stamped) {
+            return None
+        }
+    }
     if buffered > allowance {
         return None
     }
@@ -830,6 +835,9 @@ fn stop_producer(mut running: Option[Task[()]]) {
 }
 
 pub fn guard_release(mut offer: Spec, take check: stream_watch.Guard) {
+    if let Managed(_) = offer.source {
+        return
+    }
     offer.guard = Some(take check)
 }
 
@@ -986,7 +994,7 @@ fn drive_stream[P: send](take job: Work, take initial: Option[P], run: fn(take S
                                     Some(task.spawn(tasks, bytes room.producer_bytes, (take seed, c,
                                         take state, run), producer_run))
                                 },
-                                Managed => fail("managed offer uses the subscription owner"),
+                                Managed(_) => fail("managed offer uses the subscription owner"),
                             }
                         }
                         let _ = channel.try_send(units, Head)

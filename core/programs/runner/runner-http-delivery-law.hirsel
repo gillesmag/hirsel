@@ -69,8 +69,9 @@ fn l15_timers(tasks: Tasks) waits {
         list.push(mut records, Vacant)
         let mut state = RelayState(sends: take records, positions: list.with_capacity(
             cfg.positions_max), generation: 0u64, owner: take own_head, inbox: channel.sender(to),
-            clock: time, tasks: tasks, config: cfg, key_max: relay_key_max(reg.t, list.len(
-            reg.slots)))
+            clock: time, tasks: tasks, config: cfg,
+            principal_max: operator.http_defaults().relay_principal_max, key_max: relay_key_max(
+            reg.t, list.len(reg.slots)))
         let (first, closed_first): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
         relay_step(mut state, RelayAsk(l15_send(reg, key, time, 1u32, 0u64, 1u64), take first))
         let _ = take closed_first
@@ -198,6 +199,23 @@ fn l15_position_caps(mut state: RelayState, from: Receiver[RelayEvent], reg: Reg
 
 @test
 fn http_caller_cap_structured(tasks: Tasks) -> Result[(), ()] waits {
+    let input =
+        b"operator.Settings(place_template: Some(Place(http: Some(Http(relay_principal_max: Some(2))))))"
+    let mut names: List[String] = list.new()
+    list.push(mut names, "checkout")
+    let settings = match operator.read(input, recovery_settings_limits(), "serving.hcfg",
+        "checkout", names, 0u64) {
+        Ok(value) => value,
+        Error(_) => fail("HTTP Place settings refused the relay Caller quota"),
+    }
+    let disabled =
+        b"operator.Settings(place_template: Some(Place(http: Some(Http(relay_principal_max: Some(0))))))"
+    match operator.read(disabled, recovery_settings_limits(), "serving.hcfg", "checkout", names,
+        0u64) {
+        Error(Range(source: HostTemplate, key: setting, value: 0u64, min: 1u64, ..)) if setting ==
+            "place.http.relay_principal_max" => (),
+        _ => fail("the Place admitted a zero relay Caller quota"),
+    }
     let (take world, time) = std.sim.world.new(15u64, 0u64, 0u64)
     let clock_task = task.spawn(tasks, bytes 65536u64, take world, sse_law_sim_clock)
     let reg = result.unwrap(placed(code.describe(http_op_original), HTTP_LAW_PLACE_BYTES))
@@ -212,12 +230,27 @@ fn http_caller_cap_structured(tasks: Tasks) -> Result[(), ()] waits {
     list.push(mut sends, Vacant)
     let mut state = RelayState(sends: take sends, positions: list.with_capacity(6u64),
         generation: 0u64, owner: take owner, inbox: take to, clock: time, tasks: tasks, config: cfg,
-        key_max: relay_key_max(reg.t, list.len(reg.slots)))
-    l15_position_caps(mut state, from, reg, key, time)
-    for _ in 0u64 .. 6u64 {
+        principal_max: operator.http_policy(settings).relay_principal_max, key_max: relay_key_max(
+        reg.t, list.len(reg.slots)))
+    for id in 1u32 .. 3u32 {
+        let (reply, dropped): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
+        relay_step(mut state, RelayAsk(l15_send(reg, key, time, id, 0u64, 1u64), take reply))
+        let _ = take dropped
+        relay_step(mut state, result.unwrap(channel.receive(from)))
+    }
+    l15_over_capacity(mut state, l15_send(reg, key, time, 3u32, 0u64, 1u64), 2u64)
+    let (reply, dropped): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
+    relay_step(mut state, RelayAsk(l15_send_for(reg, key, time, 3u32, 0u64, 1u64, 2u64),
+        take reply))
+    let _ = take dropped
+    relay_step(mut state, result.unwrap(channel.receive(from)))
+    for _ in 0u64 .. 3u64 {
         if let Ok(RunRequest(_)) = channel.try_receive(forwarded) {} else {
             fail("L15 counted a position without forwarding it")
         }
+    }
+    if let Error(Empty) = channel.try_receive(forwarded) {} else {
+        fail("L15 forwarded the refused position")
     }
     let _ = std.task.cancel_join(take clock_task)
     Ok(())
@@ -248,8 +281,8 @@ fn relay_handler_expiry_leaves_ask_queued(tasks: Tasks) -> Result[(), ()] waits 
     let (head, forwarded): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let (to, from): (Sender[Relay], Receiver[Relay]) = channel.new(1u64)
     let setup = RelayStart(to: take to, head: take head, clock: time, tasks: tasks, config: cfg,
-        inbox_size: option.unwrap(relay_inbox_size(cfg)), key_max: relay_key_max(reg.t, list.len(
-        reg.slots)))
+        principal_max: operator.http_defaults().relay_principal_max, inbox_size: option.unwrap(
+        relay_inbox_size(cfg)), key_max: relay_key_max(reg.t, list.len(reg.slots)))
     let (take booted, take incoming, take credits, take end_credits) = option.unwrap(relay_boot(
         take setup))
     let mut state = take booted
@@ -290,8 +323,8 @@ fn http_retire_end_credit_survives_owner_failure(tasks: Tasks) -> Result[(), ()]
     let (head, forwarded): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let (to, from): (Sender[Relay], Receiver[Relay]) = channel.new(1u64)
     let setup = RelayStart(to: take to, head: take head, clock: time, tasks: tasks, config: cfg,
-        inbox_size: option.unwrap(relay_inbox_size(cfg)), key_max: relay_key_max(reg.t, list.len(
-        reg.slots)))
+        principal_max: operator.http_defaults().relay_principal_max, inbox_size: option.unwrap(
+        relay_inbox_size(cfg)), key_max: relay_key_max(reg.t, list.len(reg.slots)))
     let (take booted, take incoming, take asks, take ends) = option.unwrap(relay_boot(take setup))
     let mut state = take booted
     let endpoint = result.unwrap(channel.receive(from))
@@ -524,7 +557,8 @@ fn l15_start_relay(reg: Registry[(), HttpLawHandles], head: Sender[HeadInput], p
     let (join_to, joined): (Sender[()], Receiver[()]) = channel.new(1u64)
     let key_max = relay_key_max(reg.t, list.len(reg.slots))
     let seed = RelayStart(to: take ready, head: channel.sender(head), clock: clock, tasks: tasks,
-        config: cfg, inbox_size: option.unwrap(relay_inbox_size(cfg)), key_max: key_max)
+        config: cfg, principal_max: operator.http_defaults().relay_principal_max,
+        inbox_size: option.unwrap(relay_inbox_size(cfg)), key_max: key_max)
     let child = task.spawn(tasks, bytes option.unwrap(relay_child_bytes(cfg, key_max, false)),
         L15Relay(seed: take seed, joined: take join_to), l15_relay)
     let endpoint = result.unwrap(channel.receive(from))

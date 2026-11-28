@@ -1,18 +1,14 @@
-fn http_binding_unavailable() -> Result[std.http.Response, std.http.HandlerError] {
-    let mut response = std.http.response(503u16, list.new(), false)?
-    std.http.header(mut response, b"Retry-After", b"5")?
-    Ok(take response)
-}
-
-fn http_reply(status: u16, take body: String, close: bool, retry: bool, replayed: bool) -> Result[
-    std.http.Response, std.http.HandlerError] {
+fn http_reply(status: u16, take body: String, close: bool, retry: Option[u64], replayed: bool) ->
+    Result[std.http.Response, std.http.HandlerError] {
     let has_body = string.byte_len(body) != 0u64
     let mut response = std.http.response(status, std.http.copy_bytes(string.as_bytes(body)), close)?
     if has_body {
         std.http.content_type(mut response, ApplicationJson)?
     }
-    if retry {
-        std.http.header(mut response, b"Retry-After", b"1")?
+    if let Some(seconds) = retry {
+        let mut value = string.new()
+        string.push_u64(mut value, seconds)
+        std.http.header(mut response, b"Retry-After", string.into_bytes(take value))?
     }
     if replayed {
         std.http.header(mut response, b"Idempotent-Replayed", b"true")?
@@ -20,24 +16,25 @@ fn http_reply(status: u16, take body: String, close: bool, retry: bool, replayed
     Ok(take response)
 }
 
-fn http_refusal(take why: Refusal) -> Result[std.http.Response, std.http.HandlerError] {
+fn http_refusal(take why: Refusal, retry_s: u64) -> Result[std.http.Response,
+    std.http.HandlerError] {
     match take why {
-        NoEntry => http_reply(404u16, "", false, false, false),
-        NotAllowed => http_reply(403u16, "", false, false, false),
+        NoEntry => http_reply(404u16, "", false, None, false),
+        NotAllowed => http_reply(403u16, "", false, None, false),
         Malformed(detail) => {
             let mut body_text = string.from("{\"refused\":\"malformed\",\"kind\":")
             string.push_u64(mut body_text, int.widen(detail.kind))
             string.push(mut body_text, "}")
-            http_reply(400u16, take body_text, false, false, false)
+            http_reply(400u16, take body_text, false, None, false)
         },
-        Overloaded => http_reply(503u16, "", false, true, false),
-        Budget(_) => http_reply(503u16, "", false, true, false),
-        Deadline => http_reply(504u16, "", false, false, false),
-        RequestMismatch => http_reply(422u16, "{\"refused\":\"request_mismatch\"}", false, false,
+        Overloaded => http_reply(503u16, "", false, Some(retry_s), false),
+        Budget(_) => http_reply(503u16, "", false, Some(retry_s), false),
+        Deadline => http_reply(504u16, "", false, None, false),
+        RequestMismatch => http_reply(422u16, "{\"refused\":\"request_mismatch\"}", false, None,
             false),
-        HistoryUnavailable => http_reply(410u16, "", false, false, false),
+        HistoryUnavailable => http_reply(410u16, "", false, None, false),
         StreamFuture(at) => {
-            let mut response = http_reply(400u16, "{\"refused\":\"stream_future\"}", false, false,
+            let mut response = http_reply(400u16, "{\"refused\":\"stream_future\"}", false, None,
                 false)?
             let mut now = string.new()
             string.push_u64(mut now, at)
@@ -73,16 +70,20 @@ fn http_fault(detail: Fault, replayed: bool) -> Result[std.http.Response, std.ht
         },
     }
     string.push(mut text, "}")
-    http_reply(500u16, take text, false, false, replayed)
+    http_reply(500u16, take text, false, None, replayed)
 }
 
-fn http_assembly_error(take problem: HttpAssemblyError) -> Result[std.http.Response,
+fn http_assembly_error(take problem: HttpAssemblyError, retry_s: u64) -> Result[std.http.Response,
     std.http.HandlerError] {
     match take problem {
-        RequestBody(e) => http_reply(e.status, "", e.close, e.status == 503u16, false),
-        MediaType => http_reply(415u16, "", true, false, false),
-        BadArgument(kind) => http_refusal(Malformed(Bad(kind: kind, at: 0u64))),
-        ArgumentCapacity => http_reply(503u16, "", false, true, false),
+        RequestBody(e) => http_reply(e.status, "", e.close, if e.status == 503u16 {
+            Some(retry_s)
+        } else {
+            None
+        }, false),
+        MediaType => http_reply(415u16, "", true, None, false),
+        BadArgument(kind) => http_refusal(Malformed(Bad(kind: kind, at: 0u64)), retry_s),
+        ArgumentCapacity => http_reply(503u16, "", false, Some(retry_s), false),
     }
 }
 
@@ -97,9 +98,9 @@ fn http_json_reply(status: u16, take data: Bytes, offset: u64, plan: Arc[std.jso
             }
             Ok(take reply)
         },
-        Error(JsonEncoding(DepthLimit)) => http_reply(500u16, "{\"fault\":\"depth\"}", false, false,
+        Error(JsonEncoding(DepthLimit)) => http_reply(500u16, "{\"fault\":\"depth\"}", false, None,
             replayed),
-        Error(JsonEncoding(_)) => http_reply(500u16, "{\"fault\":\"codec\"}", false, false,
+        Error(JsonEncoding(_)) => http_reply(500u16, "{\"fault\":\"codec\"}", false, None,
             replayed),
         Error(JsonResponse(e)) => Error(e),
     }
@@ -123,7 +124,8 @@ fn http_mark_outcome(mut reply: std.http.Response, req: std.http.Request, mode: 
 }
 
 fn http_render_stream(req: std.http.Request, binding: HttpBinding, plan: Arc[std.json.JsonPlan],
-    take delivered: RelayOutcome) -> Result[std.http.Response, std.http.HandlerError] {
+    take delivered: RelayOutcome, retry_s: u64) -> Result[std.http.Response,
+    std.http.HandlerError] {
     let RelayOutcome(payload: take payload, replayed: replayed, expires: expires) = take delivered
     let mut offset = 0u64
     let tag = std.codec.take_tag(payload, mut offset, 5u32) ?=> |_| StatusInvalid
@@ -161,16 +163,16 @@ fn http_render_stream(req: std.http.Request, binding: HttpBinding, plan: Arc[std
             http_mark_outcome(mut reply, req, binding.mode, expires)?
             Ok(take reply)
         },
-        Refused(take why) => http_refused_attempt(req, take why),
-        Abandoned => http_reply(409u16, "", false, true, false),
-        InDoubt => http_reply(502u16, "{\"outcome\":\"in_doubt\"}", false, false, replayed),
+        Refused(take why) => http_refused_attempt(req, take why, retry_s),
+        Abandoned => http_reply(409u16, "", false, Some(retry_s), false),
+        InDoubt => http_reply(502u16, "{\"outcome\":\"in_doubt\"}", false, None, replayed),
     }
 }
 
-fn http_refused_attempt(req: std.http.Request, take why: Refusal) -> Result[std.http.Response,
-    std.http.HandlerError] {
+fn http_refused_attempt(req: std.http.Request, take why: Refusal, retry_s: u64) -> Result[
+    std.http.Response, std.http.HandlerError] {
     if let None = std.http.field(req, b"idempotency-key") {
-        return http_refusal(take why)
+        return http_refusal(take why, retry_s)
     }
     let kind = match why {
         NoEntry => b"no_entry",
@@ -183,16 +185,17 @@ fn http_refused_attempt(req: std.http.Request, take why: Refusal) -> Result[std.
         HistoryUnavailable => b"history_unavailable",
         StreamFuture(_) => b"stream_future",
     }
-    let mut response = http_refusal(take why)?
+    let mut response = http_refusal(take why, retry_s)?
     std.http.mark_refused(mut response, req, kind)?
     Ok(take response)
 }
 
 fn http_render_delivery(req: std.http.Request, binding: HttpBinding, plan: Arc[std.json.JsonPlan],
-    take delivery: RelayDelivery) -> Result[std.http.Response, std.http.HandlerError] {
+    take delivery: RelayDelivery, retry_s: u64) -> Result[std.http.Response,
+    std.http.HandlerError] {
     match take delivery {
-        Answered(take delivered) => http_render_stream(req, binding, plan, take delivered),
-        RefusedBeforePost(take why) => http_refused_attempt(req, take why),
-        Unanswered(take why) => http_refusal(take why),
+        Answered(take delivered) => http_render_stream(req, binding, plan, take delivered, retry_s),
+        RefusedBeforePost(take why) => http_refused_attempt(req, take why, retry_s),
+        Unanswered(take why) => http_refusal(take why, retry_s),
     }
 }

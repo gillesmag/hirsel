@@ -43,3 +43,35 @@ Caps outstanding encoded item bytes across the Place. Old grants keep their back
 Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in milliseconds. The default is 30000 and the range is 1 through 18446744073709.
 
 Sets the time a peer has to forfeit excess unused credit. A running timer keeps its deadline. Refuses zero, an unrepresentable duration or a first deadline outside the activation clock's range.
+
+<a id="place-http-relay-principal-max"></a>
+
+## `place.http.relay_principal_max`
+
+Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in held positions per Caller. The default is 5 and the range is 1 through 18446744073709551615.
+
+Limits new relay positions from one Caller. The relay's total position ceiling still applies. Joined attempts on the same position use send slots. Refuses zero.
+
+<a id="place-http-refusal-retry-s"></a>
+
+## `place.http.refusal_retry_s`
+
+Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in seconds. The default is 1 and the range is 0 through 18446744073709551615.
+
+Sets Retry-After on Runner HTTP capacity refusals, abandoned calls and read resets. Refuses values outside the input type.
+
+<a id="place-http-binding-retry-s"></a>
+
+## `place.http.binding_retry_s`
+
+Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in seconds. The default is 5 and the range is 0 through 18446744073709551615.
+
+Sets Retry-After when the Runner HTTP binding or claim mint is unavailable. Refuses values outside the input type.
+
+<a id="place-http-subscription-retry-ms"></a>
+
+## `place.http.subscription_retry_ms`
+
+Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in milliseconds. The default is 1000 and the range is 0 through 18446744073709551615.
+
+Sets the leading retry field in each completing initial SSE batch. Refuses values outside the input type.

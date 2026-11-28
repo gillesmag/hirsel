@@ -637,6 +637,11 @@ fn validate_call[G: send, H: shareable + inert + send](r: Registry[G, H], a: Adm
     if !allowed {
         return Error(NotAllowed)
     }
+    validate_admitted_call(r, a, key, arg, relative)
+}
+
+fn validate_admitted_call[G: send, H: shareable + inert + send](r: Registry[G, H], a: Admitted,
+    key: Bytes, arg: Bytes, relative: u64) -> Result[u64, Refusal] {
     let size = list.len(arg)
     if size > a.arg_max {
         return Error(Budget(Room(requested: size, available: a.arg_max)))

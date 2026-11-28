@@ -22,7 +22,8 @@ fn openapi_write_schema(mut doc: String, plan: std.json.JsonPlan, index: u64, ro
     string.push(mut doc, string.slice(document, 1u64, string.byte_len(document)))
 }
 
-fn openapi_binding(mut doc: String, op: HttpOperation, index: u64) {
+fn openapi_binding(mut doc: String, op: HttpOperation, queries: List[HttpQueryPlan], index: u64,
+    policy: operator.HttpPolicy) {
     let binding = view op.binding
     let input = view op.input
     let transactional = binding.mode == Stream || binding.mode == Keyed
@@ -104,10 +105,10 @@ fn openapi_binding(mut doc: String, op: HttpOperation, index: u64) {
     } else {
         (output.root, output.root)
     }
-    openapi_reply(mut doc, op, index, binding.ok_status, ok, "ok")
+    openapi_reply(mut doc, op, queries, index, binding.ok_status, ok, "ok")
     if transactional {
         string.push(mut doc, ",")
-        openapi_reply(mut doc, op, index, binding.error_status, error_case, "error")
+        openapi_reply(mut doc, op, queries, index, binding.error_status, error_case, "error")
     }
     for (status, description) in[
         (400u16, "Bad request"),
@@ -134,15 +135,20 @@ fn openapi_binding(mut doc: String, op: HttpOperation, index: u64) {
         openapi_text(mut doc, description)
         if status == 409u16 || status == 503u16 {
             string.push(mut doc,
-                ",\"headers\":{\"Retry-After\":{\"schema\":{\"type\":\"integer\",\"const\":1}}}")
+                ",\"headers\":{\"Retry-After\":{\"schema\":{\"type\":\"integer\",\"minimum\":0")
+            if status == 409u16 {
+                string.push(mut doc, ",\"const\":")
+                string.push_u64(mut doc, policy.refusal_retry_s)
+            }
+            string.push(mut doc, "}}}")
         }
         string.push(mut doc, "}")
     }
     string.push(mut doc, "}}")
 }
 
-fn openapi_reply(mut doc: String, op: HttpOperation, index: u64, status: u16, root: u64,
-    role: String) {
+fn openapi_reply(mut doc: String, op: HttpOperation, queries: List[HttpQueryPlan], index: u64,
+    status: u16, root: u64, role: String) {
     string.push(mut doc, "\"")
     string.push_u64(mut doc, int.widen(status))
     string.push(mut doc, "\":{\"description\":")
@@ -161,7 +167,7 @@ fn openapi_reply(mut doc: String, op: HttpOperation, index: u64, status: u16, ro
     } else {
         string.push(mut doc, "\"application/json\":{\"schema\":")
         if op.kind == Query {
-            openapi_query_schema(mut doc, op, index)
+            openapi_query_schema(mut doc, queries[option.unwrap(op.query)], index)
         } else {
             openapi_schema(mut doc, op.output, root, index, role)
         }
@@ -169,7 +175,7 @@ fn openapi_reply(mut doc: String, op: HttpOperation, index: u64, status: u16, ro
     }
 }
 
-fn openapi_query_schema(mut doc: String, op: HttpOperation, index: u64) {
+fn openapi_query_schema(mut doc: String, op: HttpQueryPlan, index: u64) {
     string.push(mut doc,
         "{\"type\":\"object\",\"required\":[\"version\",\"complete\",\"groups\",\"outcomes\"],\"properties\":{\"version\":{\"type\":\"string\",\"pattern\":\"^(0|[1-9][0-9]*)$\"},\"complete\":{\"const\":[0]},\"outcomes\":{\"const\":[]},\"groups\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":1,\"items\":{\"type\":\"object\",\"required\":[\"sub\",\"value\",\"rows\"],\"properties\":{\"sub\":{\"const\":0},\"value\":")
     openapi_schema(mut doc, op.output, op.output.root, index, "group")
@@ -221,7 +227,8 @@ fn openapi_row(mut doc: String, slot_plan: HttpSlotPlan, index: u64, slot_index:
     string.push(mut doc, "}}")
 }
 
-fn http_openapi(ops: List[HttpOperation]) -> Bytes {
+fn http_openapi(ops: List[HttpOperation], queries: List[HttpQueryPlan],
+    policy: operator.HttpPolicy) -> Bytes {
     let mut paths: Map[String, List[u64]] = map.new()
     for index in 0u64 .. list.len(ops) {
         let op = view ops[index]
@@ -260,7 +267,7 @@ fn http_openapi(ops: List[HttpOperation]) -> Bytes {
                 string.to_lower(http_method(op.binding.method))
             })
             string.push(mut doc, ":")
-            openapi_binding(mut doc, op, index)
+            openapi_binding(mut doc, op, queries, index, policy)
         }
         string.push(mut doc, "}")
     }

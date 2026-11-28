@@ -211,51 +211,54 @@ fn http_initial_frame(mut owner: HttpOwner, clock: Clock, tasks: Tasks, deadline
 }
 
 fn http_one_shot(req: std.http.Request, resp: std.http.Responder, access: HttpReadAccess,
-    operation: HttpOperation, take caller: Caller, take key: Bytes, take arg: Bytes, budget: u64,
-    clock: Clock, tasks: Tasks) -> Result[std.http.Response, std.http.HandlerError] waits {
+    operation: HttpQueryPlan, take caller: Caller, take key: Bytes, take arg: Bytes, budget: u64,
+    clock: Clock, tasks: Tasks, retry_s: u64) -> Result[std.http.Response,
+    std.http.HandlerError] waits {
     let Some(take permit) = std.http.read_slot(resp, tasks) else {
-        return http_refusal(Overloaded)
+        return http_refusal(Overloaded, retry_s)
     }
     let mut owner = match http_subscribe(access, take caller, take key, take arg, budget) {
         Ok(take running) => take running,
         Error(take problem) => {
             std.http.read_done(take permit)
-            return http_refusal(take problem)
+            return http_refusal(take problem, retry_s)
         },
     }
     let answer = http_initial_frame(mut owner, clock, tasks, std.http.handler_deadline(req))
-    let mut reply = http_read_reply(owner, operation, access.tables, take answer)?
+    let mut reply = http_read_reply(owner, operation, access.tables, take answer, retry_s)?
     let mark = replace(mut owner.retirement.mark, None)
     std.http.hold_read(mut reply, take permit, take mark)
     Ok(take reply)
 }
 
-fn http_read_reply(owner: HttpOwner, operation: HttpOperation, tables: Arc[Map[u32, String]],
-    take answer: Result[HttpFrame, Refusal]) -> Result[std.http.Response, std.http.HandlerError] {
+fn http_read_reply(owner: HttpOwner, operation: HttpQueryPlan, tables: Arc[Map[u32, String]],
+    take answer: Result[HttpFrame, Refusal], retry_s: u64) -> Result[std.http.Response,
+    std.http.HandlerError] {
     match take answer {
         Ok(HttpBatch(version, true, take data)) => {
             let mut reply = http_batch_reply(operation, tables, version, take data)?
             let Some(register) = view owner.round else {
-                return http_refusal(Overloaded)
+                return http_refusal(Overloaded, retry_s)
             }
-            std.http.guard_response(mut reply, register, owner.fence, version)
+            std.http.guard_response(mut reply, register, owner.fence, version, retry_s)
             Ok(take reply)
         },
         Ok(HttpEnded(version, take outcome)) => {
-            let mut reply = http_ended_reply(take outcome)?
+            let mut reply = http_ended_reply(take outcome, retry_s)?
             let Some(register) = view owner.round else {
-                return http_refusal(Overloaded)
+                return http_refusal(Overloaded, retry_s)
             }
-            std.http.guard_response(mut reply, register, owner.fence, version)
+            std.http.guard_response(mut reply, register, owner.fence, version, retry_s)
             Ok(take reply)
         },
-        Ok(_) => http_reply(503u16, "{\"refused\":\"reset\"}", false, true, false),
-        Error(Deadline) => http_reply(503u16, "", false, true, false),
-        Error(take why) => http_refusal(take why),
+        Ok(_) => http_reply(503u16, "{\"refused\":\"reset\"}", false, Some(retry_s), false),
+        Error(Deadline) => http_reply(503u16, "", false, Some(retry_s), false),
+        Error(take why) => http_refusal(take why, retry_s),
     }
 }
 
-fn http_ended_reply(take outcome: Outcome) -> Result[std.http.Response, std.http.HandlerError] {
+fn http_ended_reply(take outcome: Outcome, retry_s: u64) -> Result[std.http.Response,
+    std.http.HandlerError] {
     match take outcome {
         Refused(Budget(problem)) => {
             let mut text = string.from("{\"refused\":\"budget\",\"requested\":\"")
@@ -263,9 +266,9 @@ fn http_ended_reply(take outcome: Outcome) -> Result[std.http.Response, std.http
             string.push(mut text, "\",\"available\":\"")
             string.push_u64(mut text, problem.available)
             string.push(mut text, "\"}")
-            http_reply(503u16, take text, false, false, false)
+            http_reply(503u16, take text, false, None, false)
         },
-        Refused(take why) => http_refusal(take why),
+        Refused(take why) => http_refusal(take why, retry_s),
         Failed(detail) => http_fault(detail, false),
         _ => fail("subscription ended with a call outcome"),
     }
@@ -280,10 +283,12 @@ type HttpStreamSeed: codec + send {
     expires_at_ms: Option[u64]
 }
 
-fn http_stream_offer(req: std.http.Request, take seed: HttpStreamSeed) -> Result[std.stream.Spec,
-    std.http.HandlerError] {
-    let mut stream = std.stream.spec_managed(req, seed)?
-    std.stream.expire_at(mut stream, seed.expires_at_ms)
+fn http_stream_owner() {}
+
+fn http_stream_offer(req: std.http.Request, take seed: HttpStreamSeed, take guard: Option[
+    std.stream_watch.Guard]) -> Result[std.stream.Spec, std.http.HandlerError] {
+    let mut stream = std.stream.spec_managed(req, seed, code.describe(http_stream_owner),
+        take guard, seed.expires_at_ms)?
     std.stream.header(mut stream, b"Content-Type", b"text/event-stream")?
     Ok(take stream)
 }
@@ -340,6 +345,9 @@ pub fn http_serve[G: send, H: shareable + inert + send](take listeners: List[Lis
             break
         }
     }
+    for handler in plans.handlers {
+        has_subscriptions = has_subscriptions || list.len(handler.subscriptions) != 0u64
+    }
     check_http_config(cfg, has_subscriptions, q)?
     let inbox_size = 1u64 + q
     let format: std.codec.Codec[Outcome] = std.codec.of()
@@ -376,8 +384,8 @@ fn http_stream_drive(take work: std.stream.Work, take site: HttpStreamSite) wait
         return
     }
     let mut joined = take owner
-    let Some(take writer) = std.stream.start_managed(take work, joined.to,
-        http_stream_notice) else {
+    let Some(take writer) = std.stream.start_managed(take work, code.describe(http_stream_owner),
+        joined.to, http_stream_notice) else {
         return
     }
     http_stream_loop(writer, mut joined, take ports, site, clock, pre_head, lease_ms, write_ms,
@@ -407,6 +415,7 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
         refund)))
     let mut operation_index = 0u64
     let mut budget = 0u64
+    let retry_s = site.routes.policy.refusal_retry_s
     let mut held = 0u64
     let mut sending = 0u64
     let mut version = 0u64
@@ -568,13 +577,13 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                     EndNormally => return,
                     EndWithExpiry => std.stream.managed_auth_refusal(writer),
                     EndWithRefusal(take why) => std.stream.managed_failure(writer, result.unwrap(
-                        http_refusal(take why)), None),
+                        http_refusal(take why, retry_s)), None),
                     EndWithFrame(take terminal) => match take terminal {
                         HttpEnded(at, take outcome) => std.stream.managed_failure(writer,
-                            result.unwrap(http_ended_reply(take outcome)), http_stream_gate(owner,
-                            at)),
-                        _ => std.stream.managed_failure(writer, result.unwrap(http_reset_reply()),
-                            None),
+                            result.unwrap(http_ended_reply(take outcome, retry_s)),
+                            http_stream_gate(owner, at, retry_s)),
+                        _ => std.stream.managed_failure(writer, result.unwrap(http_reset_reply(
+                            retry_s)), None),
                     },
                 }
                 ending = Some((until, EndNormally))
@@ -587,7 +596,8 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                     ending = Some((until, EndNormally))
                 },
                 EndWithFrame(take terminal) => {
-                    let control = match http_sse_control(owner, site.outcome, take terminal) {
+                    let control = match http_sse_control(owner, site.outcome, take terminal,
+                        retry_s) {
                         Ok(take unit) => take unit,
                         Error(_) => http_sse_reset(version),
                     }
@@ -614,10 +624,10 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
             }
             let HttpQueuedBatch(version: at, complete, payload: take payload, charge) = list.remove(
                 mut batches, 0u64)
-            let spec = view site.routes.operations[operation_index]
+            let spec = view site.routes.queries[operation_index]
             let initial = lease == None
             match http_sse_batch(spec, site.tables, at, complete, take payload, initial,
-                http_stream_gate(owner, at)) {
+                site.routes.policy.subscription_retry_ms, http_stream_gate(owner, at, retry_s)) {
                 Ok(take item) => {
                     if !std.stream.managed_offer(writer, take item, 18446744073709551615u64,
                         initial) {
@@ -629,9 +639,9 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                 Error(fault) => {
                     if initial {
                         let reply = if let DepthLimit = fault {
-                            http_reply(500u16, "{\"fault\":\"depth\"}", false, false, false)
+                            http_reply(500u16, "{\"fault\":\"depth\"}", false, None, false)
                         } else {
-                            http_reply(500u16, "{\"fault\":\"codec\"}", false, false, false)
+                            http_reply(500u16, "{\"fault\":\"codec\"}", false, None, false)
                         }
                         std.stream.managed_failure(writer, result.unwrap(take reply), None)
                         busy = true
@@ -688,14 +698,14 @@ fn http_stream_join(owner: HttpOwner, take ports: HttpJoinPorts, take caller: Ca
     http_join(owner, take ports, take input, take credit)
 }
 
-fn http_stream_gate(owner: HttpOwner, version: u64) -> Option[std.http.ReleaseGate] {
+fn http_stream_gate(owner: HttpOwner, version: u64, retry_s: u64) -> Option[std.http.ReleaseGate] {
     let Some(register) = view owner.round else {
         return None
     }
     Some(std.http.ReleaseGate(fence: latest.handle(owner.fence), round: latest.handle(register),
-        version: version))
+        version: version, retry_s))
 }
 
-fn http_reset_reply() -> Result[std.http.Response, std.http.HandlerError] {
-    http_reply(503u16, "{\"refused\":\"reset\"}", false, true, false)
+fn http_reset_reply(retry_s: u64) -> Result[std.http.Response, std.http.HandlerError] {
+    http_reply(503u16, "{\"refused\":\"reset\"}", false, Some(retry_s), false)
 }
