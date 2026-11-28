@@ -123,25 +123,8 @@ fn bridge_order(take work: BridgeOrders) -> bool waits {
                 let _ = channel.send(orders, AttachBridge(name: name, max_frame_bytes: 512))
                 phase = 5
             },
-            Ok(BridgeAttached(name: n, room: _)) if n == name && phase == 5 => {
-                let _ = channel.send(orders, AttachCascade(name: name, home: true, term: 1))
-                phase = 6
-            },
-            Ok(CascadeAttached(name: n, room: _)) if n == name && phase == 6 => {
-                let _ = channel.send(orders, AttachCascade(name: name, home: true, term: 1))
-                phase = 7
-            },
-            Ok(CascadeRefused(name: n, why: Exists)) if n == name && phase == 7 => {
-                let _ = channel.send(orders, DetachCascade(name: name))
-                phase = 8
-            },
-            Ok(CascadeDetached(name: n, room: _)) if n == name && phase == 8 => {
-                let _ = channel.send(orders, AttachCascade(name: name, home: true, term: 2))
-                phase = 9
-            },
-            Ok(CascadeAttached(name: n, room: _)) if n == name && phase == 9 => return true,
+            Ok(BridgeAttached(name: n, room: _)) if n == name && phase == 5 => return true,
             Ok(BridgeRefused(..)) => return false,
-            Ok(CascadeRefused(..)) => return false,
             Ok(_) => (),
             Error(_) => host.sleep_until(c, host.mono_ns(c) + MS),
         }
@@ -183,15 +166,10 @@ fn service_answers_over_the_room(c: Clock, random: Random, tasks: Tasks, net: Ne
     let limits = signal.PoolLimits(units: 2, unit_bytes: 67108864, rooms: 1, sessions: 8,
         inflight: 1, media_take: 1024, room_pps: 100000, open_pps: None)
     let (take key, take certificate) = signal.unit_certificate(random, c) ?=> |_| 7u64
-    let (take ckey, take ccert) = signal.unit_certificate(random, c) ?=> |_| 7u64
     let bridge_link = bridge.BridgeLink(bind: loopback(0), config: bridge.BridgeConfig(unit: 2,
         window: 16, max_wait_us: 5000, max_frame_bytes: 512, mode: StreamsAndDatagrams),
         endpoint: m12_ep_cfg(), certificate: take certificate, key: take key, algorithm: P256,
         web_origin: None, moq: m12_moq_limits(), links: 4, authority: "sfu.bridge", path: "/room",
-        transport_bytes: 8388608)
-    let cascade_link = cascade.CascadeLink(bind: loopback(0), unit: 3, node: cascade.node_id(
-        b"pool-casc"), limits: cascade.default_link_limits(), certificate: take ccert,
-        key: take ckey, algorithm: P256, cert_pins: list.new(), max_connections: 4,
         transport_bytes: 8388608)
     let bridge_orders = task.spawn(tasks, bytes 1048576, BridgeOrders(clock: c, until: until,
         orders: take order_to, reports: take reported), bridge_order)
@@ -200,7 +178,7 @@ fn service_answers_over_the_room(c: Clock, random: Random, tasks: Tasks, net: Ne
         rtx_bytes: 1048576, pacer_packets: 64, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT,
         repair_profile: peer.DEFAULT_REPAIR), limits: limits, timing: signal.DEFAULT_TIMING,
         queues: units.DEFAULT_MEDIA_QUEUES, orders: take orders, reports: take reports,
-        until: until, relay: None, bridge: Some(take bridge_link), cascade: Some(take cascade_link))
+        until: until, relay: None, bridge: Some(take bridge_link), cascade: None)
     let served = signal.serve_pool(take pool)
     let answer = result.unwrap(task.join(take browser))
     let bridge_ok = result.unwrap(task.join(take bridge_orders))
@@ -246,6 +224,43 @@ fn sdp_words(b: Bytes) -> List[Bytes] {
     }
     list.push(mut out, take cur)
     out
+}
+
+/// bug: a serving pool accepts a cascade configuration before a term authority exists,
+/// starting links whose participant fences cannot be committed or revoked.
+/// oracle: docs/spec/sfu_cascade.md CAS-1: only the directory confers the home role;
+/// `signal.Pool` has no directory input, so `cascade: Some(_)` must refuse before it starts.
+@test
+fn pool_cascade_refused_before_configuration(c: Clock, random: Random, tasks: Tasks, net: Net) ->
+    Result[(), u64] waits {
+    let mut binds: List[Addr] = list.new()
+    list.push(mut binds, loopback(0))
+    let (_, orders): (Sender[signal.PoolOrder[signal.Signal]], Receiver[signal.PoolOrder[
+        signal.Signal]]) = channel.new(1u64)
+    let (reports, reported): (Sender[signal.PoolReport], Receiver[signal.PoolReport]) = channel.new(
+        1u64)
+    let limits = signal.PoolLimits(units: 1, unit_bytes: 67108864, rooms: 1, sessions: 1,
+        inflight: 1, media_take: 1024, room_pps: 1000, open_pps: None)
+    let (take key, take certificate) = signal.unit_certificate(random, c) ?=> |_| 1u64
+    let cascade_link = cascade.CascadeLink(bind: loopback(0), unit: 1, node: cascade.node_id(
+        b"pool-casc"), limits: cascade.default_link_limits(), certificate: take certificate,
+        key: take key, algorithm: P256, cert_pins: list.new(), max_connections: 1,
+        transport_bytes: 8388608)
+    let pool = signal.Pool(tasks: tasks, net: net, clock: c, random: random, binds: binds,
+        policy: sdp.default_policy(), session: peer.PeerLimits(sections: 1, down_tracks: 1,
+        rtx_bytes: 65536, pacer_packets: 8, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT,
+        repair_profile: peer.DEFAULT_REPAIR), limits: limits, timing: signal.DEFAULT_TIMING,
+        queues: units.DEFAULT_MEDIA_QUEUES, orders: take orders, reports: take reports,
+        until: host.mono_ns(c), relay: None, bridge: None, cascade: Some(take cascade_link))
+    match signal.serve_pool(take pool) {
+        Error(CascadeUnavailable) => (),
+        Ok(()) => fail("serving pool accepted a cascade link without a term authority"),
+        Error(_) => fail("serving pool reached startup validation before refusing cascade"),
+    }
+    if let Ok(_) = channel.try_receive(reported) {
+        fail("refused pool emitted a room report")
+    }
+    Ok(())
 }
 
 /// bug: mint two unit certificates with the same issuer and serial, so Firefox refuses the

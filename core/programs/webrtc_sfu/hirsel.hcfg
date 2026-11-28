@@ -36,7 +36,6 @@ pkg_v1.Package(
         ("signal_room.hirsel", "signal"),
         ("signal_ledger.hirsel", "signal"),
         ("signal_bridge.hirsel", "signal"),
-        ("signal_cascade.hirsel", "signal"),
         ("cascade/directory.hirsel", "cascade"),
         ("cascade/canon.hirsel", "cascade"),
         ("cascade/wire.hirsel", "cascade"),

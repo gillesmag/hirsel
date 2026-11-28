@@ -244,7 +244,7 @@ fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, ou
                 Timers => 104,
                 Queues => 105,
                 Bridge(_) => 106,
-                Cascade(_) => 107,
+                CascadeUnavailable => 107,
             })
             say(out, line)
         },

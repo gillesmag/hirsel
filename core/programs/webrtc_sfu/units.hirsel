@@ -92,7 +92,6 @@ pub opaque type Unit {
     virtual: Option[VirtualUnit],
     cascade: Option[VirtualUnit],
     bridge_replies: List[BridgeReply],
-    cascade_replies: List[CascadeReply],
     doors: List[Doors],
     control: Inbox[ControlMessage],
     media: Inbox[router.Carried],
@@ -303,12 +302,12 @@ pub fn unit_with(r: Random, clock: Clock, index: u16, doors: List[Doors], take c
             addr: d.addr))
     }
     Ok(Unit(r: router.on_unit(r, clock, index), index: index, virtual_mask: 0, virtual: None,
-        cascade: None, bridge_replies: list.new(), cascade_replies: list.new(), doors: take all,
-        control: take control, media: take media, out: take out, rx: take rx, batch: take batch,
-        slot: take slot, datagram_bytes: width, rung: 0, acks: list.new(), counts: UnitCounts(
-        media: 0, asks: 0, replies: 0, forged: 0, full: 0, refused: 0, truncated: 0), limit: 0,
-        tapping: false, tap: list.new(), plane: plane, timing: DEFAULT_TIMING, last_room: 0,
-        calls: list.new(), cursor: None, ordinary: 0, held: list.new(), events: list.new()))
+        cascade: None, bridge_replies: list.new(), doors: take all, control: take control,
+        media: take media, out: take out, rx: take rx, batch: take batch, slot: take slot,
+        datagram_bytes: width, rung: 0, acks: list.new(), counts: UnitCounts(media: 0, asks: 0,
+        replies: 0, forged: 0, full: 0, refused: 0, truncated: 0), limit: 0, tapping: false,
+        tap: list.new(), plane: plane, timing: DEFAULT_TIMING, last_room: 0, calls: list.new(),
+        cursor: None, ordinary: 0, held: list.new(), events: list.new()))
 }
 
 pub fn router_of(u: Unit) -> View[router.Router] in u {
@@ -757,14 +756,6 @@ pub fn take_control(mut u: Unit, now: u64) {
                         answer: take a))
                 }
             },
-            Ok(ControlMessage(step: CascadeAck(room: room, serial: serial, unit: from,
-                answer: take a), opus_fmtp: _)) => {
-                if u.index == 0 && u.cascade == virtual_unit(from) && u.cascade != None &&
-                    router.room_open(u.r, room) {
-                    list.push(mut u.cascade_replies, CascadeReply(room: room, serial: serial,
-                        answer: take a))
-                }
-            },
             Ok(ControlMessage(step: CascadePropose(change: change), opus_fmtp: _)) => {
                 if u.index == 0 && u.cascade != None {
                     let room = router.change_room(change)
@@ -776,6 +767,7 @@ pub fn take_control(mut u: Unit, now: u64) {
             },
             Ok(ControlMessage(step: BridgeOrder(..), opus_fmtp: _)) => (),
             Ok(ControlMessage(step: CascadeOrder(..), opus_fmtp: _)) => (),
+            Ok(ControlMessage(step: CascadeAck(..), opus_fmtp: _)) => (),
             Error(_) => break,
         }
     }
@@ -783,9 +775,6 @@ pub fn take_control(mut u: Unit, now: u64) {
         {
             let r = view (u.r)
             list.retain(mut u.bridge_replies, scoped fn(a: BridgeReply) -> bool {
-                router.room_open(r, a.room)
-            })
-            list.retain(mut u.cascade_replies, scoped fn(a: CascadeReply) -> bool {
                 router.room_open(r, a.room)
             })
         }
