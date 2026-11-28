@@ -2,7 +2,7 @@
 
 This chapter specifies std `regex`: regular expressions over `String`. The API uses a lazy DFA with literal prefilters and falls back to the PikeVM.
 
-**Reference.** The pattern language and its meaning are those of the Rust `regex` crate at commit `fde4946`, built with default features off and the features `std`, `perf`, `unicode-case` and `unicode-perl`: its `regex::Regex` type, with the `*_at` semantics of `find_at`, `is_match_at` and `captures_at`. Where this chapter says "the crate", it means that build. A conformance corpus generated from it is the oracle for every answer below. [UNI-1](unicode.md#uni-1-one-pinned-unicode-version) owns the Unicode data version. [RE-3](#re-3-matching) defines the start-offset condition. [RE-8](#re-8-size-limits) defines the compiled size refusal.
+**Reference.** The pattern language and its meaning are those of the Rust `regex` crate, built with default features off and the features `std`, `perf`, `unicode-case` and `unicode-perl`: its `regex::Regex` type, with the `*_at` semantics of `find_at`, `is_match_at` and `captures_at`. Where this chapter says "the crate", it means that build. A conformance corpus generated from it is the oracle for every answer below. [UNI-1](unicode.md#uni-1-one-pinned-unicode-version) owns the Unicode data version. [RE-3](#re-3-matching) defines the start-offset condition. [RE-8](#re-8-size-limits) defines the compiled size refusal.
 
 **Naming.** `regex` is std's alone, so another package writes `std.regex.new`, `std.regex.Regex` and so on. Variants are written bare (`Syntax(e)`, `TooBig(n)`).
 

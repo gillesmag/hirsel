@@ -233,7 +233,7 @@ Describe contains only per-program data. A Frame change requires a subprotocol
 change. The client checks the negotiated subprotocol. The server answers HTTP
 400 if the offer omits `hirsel.4`. The SDK reports Close 1009 as `ReplyTooLarge`.
 Outcome has Returned, Failed, Refused, Abandoned and InDoubt at tags 0 through
-4. Fault appends Conflict at tag 4 (RUNNER-SPEC v2.45). Refusal appends RequestMismatch at tag 6, HistoryUnavailable at tag 7 and StreamFuture at tag 8. StreamFuture carries the store's keyed time as a u64 in milliseconds (RUNNER-SPEC v2.88).
+4. Fault appends Conflict at tag 4 (RUNNER-SPEC §1.1). Refusal appends RequestMismatch at tag 6, HistoryUnavailable at tag 7 and StreamFuture at tag 8. StreamFuture carries the store's keyed time as a u64 in milliseconds (RUNNER-SPEC §1.1).
 Superseded is absent. The generated codecs follow the bundled declarations.
 
 `--place-timeout` is a positive number of seconds, default 10. `--n-place` fixes
@@ -429,7 +429,7 @@ pending work only when Welcome returns the same Caller. If an anonymous
 connection receives a new anonymous Caller, the client reports any pending
 outcome as LocallyUnknown and starts at position zero for that Caller.
 
-A place's binding may give the session an expiry (RUNNER-SPEC CHANGES-v2.57).
+A place's binding may give the session an expiry (RUNNER-SPEC §3).
 When it is reached, the place closes an established socket with the private
 code 4401 `AuthExpired` and answers a private HTTP call with 401. A client that
 was offline past its credential's expiry first sees Close 1008 before Welcome
