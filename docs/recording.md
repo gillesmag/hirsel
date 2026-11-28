@@ -812,7 +812,8 @@ admission, wait, issue, resume, abort and delivery. Consecutive reads can disagr
 An absent deadline and a decision made entirely from replayed local state need no
 input. A clock operation already recorded at the read site supplies its own answer.
 
-For an uncrossed served call, a passed host deadline can return a timeout before the
+The deadline query identifies a clock read inside a substituted provider or the issue
+or resume of an uncrossed served call. In the latter case, a passed host deadline can return a timeout before the
 port allocates a call id. A future deadline lets the port queue the call and notify its
 server. If it tests again after publication, that observation can time out the queued
 call in the same turn. Replay runs the ordinary port transitions for each answer.
@@ -824,7 +825,9 @@ observation after local grant and payer checks and before calling the port.
 The request is one handle for a socket, or one plus the member count for a UDP
 group. Exhaustion returns `Exhausted` and releases the pending charge without
 calling the provider. A reservation continues to the provider with private replay
-handles. Neither branch reads the live run-wide handle counter on replay.
+handles. The same replay allocator supplies the private carriers after a substituted
+UDP provider delivers a successful open. Neither route consults the live allowance
+or changes a delivered success into exhaustion.
 
 For a provider transition supplied in full, the first pre-issue park uses `WAIT`,
 an immediate result uses `OP`, and a pending issue uses `ISSUE` and its later `DONE`.

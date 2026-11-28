@@ -1,6 +1,7 @@
 //! System name lookup on a helper with no access to the caller's list.
 use crate::{
-    os_net::{Due, Operations, deadline as due, signal},
+    host_input::{DeadlineSite, Due},
+    os_net::{Operations, signal},
     provider::*,
     resolve::{ResolveRequest, append, spare},
     tasks::Outside,
@@ -45,7 +46,7 @@ unsafe fn step(request: *mut Request, token: u64, first: bool) -> Step {
         (request, resolve)
     };
     // SAFETY: the adapter pins the optional clock for the request.
-    let due = unsafe { due(resolve.network.until, token) };
+    let due = unsafe { DeadlineSite::Provider.query(resolve.network.until, token) };
     if due == Due::Passed {
         return done(abandon(resolve, ABORT_DEADLINE));
     }

@@ -310,9 +310,10 @@ fn serve(take tasks: Tasks) -> bool waits {
     admitted
 }
 
-pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
+pub fn main(n: Net, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     let t = result.unwrap(task.spawn_unit(tasks, bytes 131072, tasks, serve))
     let admitted = result.unwrap(task.join(take t))
+    if open(n) != admitted { fail("substituted UDP open disagrees with its delivery") }
     result.unwrap(stdout.write(out, if admitted { "reserved" } else { "exhausted" }))
     Ok(())
 }
@@ -325,31 +326,52 @@ fn standalone_helper_replays_served_udp_admission() {
     let dir = tempfile::tempdir().unwrap();
     let runtime = std::env::var_os("HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE")
         .expect("scripted recording runtime archive");
-    let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(runtime);
+    let runtime = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(runtime);
     for backend in [Backend::Cranelift, Backend::Llvm] {
         for (recorded, replayed, expected) in [("0", "1", "reserved"), ("1", "0", "exhausted")] {
-            let envs = [("HIRSEL_TEST_UDP_EXHAUSTED", recorded), ("HIRSEL_UNTIED", "1")];
+            let envs = [
+                ("HIRSEL_TEST_UDP_EXHAUSTED", recorded),
+                ("HIRSEL_UNTIED", "1"),
+            ];
             let tape = rl9_record_configured(
                 SERVED_UDP_HELPER,
                 dir.path(),
                 expected,
                 (backend, expected),
-                &["Tasks", "Stdout"],
-                |options| options.runtime = runtime.clone(),
+                &["Net", "Tasks", "Stdout"],
+                |options| {
+                    options.runtime = runtime.clone();
+                    options.net_rules = vec![
+                        hirsel_core_net::GrantRule::parse("UdpSend 127.0.0.1/32 1-65535").unwrap(),
+                    ];
+                },
                 &envs,
             );
-            let output = Command::new(tape.with_extension(""))
-                .args(["--hirsel-replay-recording", "same", tape.to_str().unwrap(), "root.0"])
-                .env_remove("HIRSEL_RECORD")
-                .env("HIRSEL_TEST_UDP_EXHAUSTED", replayed)
-                .env("HIRSEL_UNTIED", "4")
-                .output()
-                .unwrap();
-            assert_eq!(
-                (output.status.code(), output.stdout.as_slice(), output.stderr.as_slice()),
-                (Some(0), &b""[..], &b""[..]),
-                "{backend:?} {expected}"
-            );
+            for unit in ["root.0", "root"] {
+                let output = Command::new(tape.with_extension(""))
+                    .args([
+                        "--hirsel-replay-recording",
+                        "same",
+                        tape.to_str().unwrap(),
+                        unit,
+                    ])
+                    .env_remove("HIRSEL_RECORD")
+                    .env("HIRSEL_TEST_UDP_EXHAUSTED", replayed)
+                    .env("HIRSEL_UNTIED", "4")
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    (
+                        output.status.code(),
+                        output.stdout.as_slice(),
+                        output.stderr.as_slice()
+                    ),
+                    (Some(0), &b""[..], &b""[..]),
+                    "{backend:?} {expected} {unit}"
+                );
+            }
         }
     }
 }

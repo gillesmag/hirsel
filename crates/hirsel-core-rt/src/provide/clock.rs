@@ -24,6 +24,14 @@ pub(crate) unsafe fn retire_deadline(provider: &Provider, token: u64) {
     }
 }
 
+pub(super) fn deadline(request: &Request) -> u64 {
+    if request.buffer.len < 8 {
+        return 0;
+    }
+    // SAFETY: SLEEP_UNTIL carries its eight-byte deadline in the buffer.
+    unsafe { request.buffer.data.cast::<u64>().read_unaligned() }
+}
+
 /// The clock and deadline from the served call's adapter (NOTES 35).
 /// # Safety
 /// `request` is a pinned call on a port of this vocabulary.
@@ -289,9 +297,15 @@ pub(super) unsafe fn await_call(
 ) -> Step {
     // SAFETY: this call pins its adapter and clock.
     let until = unsafe { call_until(lock(port).vocab, request) };
-    let due = unsafe { call_deadline(request.operation, until, token, resume) };
+    let due = unsafe {
+        crate::host_input::DeadlineSite::Served {
+            operation: request.operation,
+            resume,
+        }
+        .query(until, token)
+    };
     match due {
-        crate::os_net::Due::Passed => {
+        crate::host_input::Due::Passed => {
             unsafe { collect(port, request, token, Some(timed_out(request.operation))) }
                 .map_or_else(pending, done)
         }
@@ -300,29 +314,5 @@ pub(super) unsafe fn await_call(
             deadline_ns: due.host().unwrap_or(0),
             ..Step::default()
         },
-    }
-}
-
-/// # Safety
-/// The caller pins the clock and token for this served operation.
-#[inline(always)]
-pub(super) unsafe fn call_deadline(
-    _operation: u8,
-    until: Option<(Provider, u64, u64)>,
-    token: u64,
-    _resume: bool,
-) -> crate::os_net::Due {
-    #[cfg(feature = "record")]
-    {
-        let phase = if _resume {
-            hirsel_tape_format::Phase::Resume
-        } else {
-            hirsel_tape_format::Phase::Issue
-        };
-        unsafe { crate::tape::observe_deadline(_operation, until, token, phase) }
-    }
-    #[cfg(not(feature = "record"))]
-    unsafe {
-        crate::os_net::deadline(until, token)
     }
 }

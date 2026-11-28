@@ -263,6 +263,8 @@ pub(crate) struct Unit {
     /// The unit's scheduler-less waiter (replaces the thread's ALONE).
     pub(crate) alone: std::sync::OnceLock<Arc<crate::tasks::Readies>>,
     pub(crate) alone_depth: Cell<usize>,
+    #[cfg(any(test, feature = "charge-observation"))]
+    pub(crate) observations: crate::peak::Stack,
     config: crate::entry::OsConfig,
     /// The execution this unit runs for: its entry, its base configuration
     /// and the record a stop of it is written to (PACK-13).

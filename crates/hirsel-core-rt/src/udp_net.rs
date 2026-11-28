@@ -10,9 +10,10 @@ use crate::{
     Context,
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     host_file::{Files, RunGrants, RunPart},
+    host_input::{DeadlineSite, Due},
     limit::Payer,
     net::{Address, AddressOutcome, DENIED, Rules},
-    os_net::{Due, deadline, error, signal},
+    os_net::{error, signal},
     provider::*,
     secret::{Charge, ChargeCell, HandedCharge, HandedOver},
 };
@@ -31,21 +32,19 @@ use std::{
     },
 };
 
-const HANDLE: u64 = 1 << 60;
+use crate::host_input::UdpHandles;
 const OVERSIZE: u8 = 12;
 const EXHAUSTED: u8 = 13;
 
 pub(crate) use served::valid_creation;
 pub(crate) fn is_socket(key: u64) -> bool {
-    key & HANDLE != 0 && key < HANDLE * 2
+    UdpHandles::is_socket(key)
 }
 
 pub(crate) struct Allowance {
     left: AtomicU64,
     per_socket: u64,
-    next: AtomicU64,
-    #[cfg(feature = "record")]
-    replay_next: AtomicU64,
+    handles: UdpHandles,
     charges: Mutex<BTreeMap<u64, Weak<ChargeCell>>>,
 }
 
@@ -62,20 +61,10 @@ impl Default for Allowance {
                 Err(std::env::VarError::NotUnicode(_)) => stop_allowance(),
             }
         };
-        let next = 1;
-        #[cfg(all(feature = "testing", feature = "record"))]
-        let next =
-            if std::env::var_os("HIRSEL_TEST_UDP_EXHAUSTED").is_some_and(|value| value == "1") {
-                HANDLE
-            } else {
-                next
-            };
         Self {
             left: AtomicU64::new(bytes),
             per_socket: crate::host::sys::udp_queue_bytes().unwrap_or(u64::MAX),
-            next: AtomicU64::new(next),
-            #[cfg(feature = "record")]
-            replay_next: AtomicU64::new(1),
+            handles: UdpHandles::default(),
             charges: Mutex::default(),
         }
     }
@@ -124,16 +113,6 @@ impl Allowance {
             })
             .ok()?;
         Some(KernelCharge(self.clone()))
-    }
-
-    fn handles(&self, count: u64) -> Option<u64> {
-        let index = self
-            .next
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |index| {
-                (index + count <= HANDLE).then_some(index + count)
-            })
-            .ok()?;
-        Some(HANDLE | index)
     }
 }
 
@@ -574,13 +553,13 @@ pub(crate) unsafe fn step(request: *mut Request, token: u64) -> Step {
         let sending = request.operation == UDP_SEND;
         let waiters = &run_state(files.registry.run_grants()).waiters;
         resource.cancel_waiter(sending, token, waiters);
-        let due = deadline(call.until, token);
+        let due = DeadlineSite::Provider.query(call.until, token);
         let mut runnable = false;
         if sending {
             let packets = operands(call.packets);
             let bytes = crate::tls::bytes(&*call.bytes);
             while call.progress < packets.len() {
-                if deadline(call.until, token) == Due::Passed {
+                if DeadlineSite::Provider.query(call.until, token) == Due::Passed {
                     return complete(if call.progress == 0 {
                         signal(6)
                     } else {
@@ -844,16 +823,7 @@ unsafe fn create(
             key: if served {
                 let handles = members.map_or(1, |n| 1 + u64::from(n.get()));
                 let allowance = &run_state((*files).registry.run_grants()).allowance;
-                #[cfg(feature = "record")]
-                let key = crate::tape::observe_handles(
-                    operation,
-                    handles,
-                    || allowance.handles(handles),
-                    || HANDLE | allowance.replay_next.fetch_add(handles, Ordering::Relaxed),
-                );
-                #[cfg(not(feature = "record"))]
-                let key = allowance.handles(handles);
-                let Some(key) = key else {
+                let Some(key) = allowance.handles.served(operation, handles) else {
                     return fail(signal(EXHAUSTED));
                 };
                 key

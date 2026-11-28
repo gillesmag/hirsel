@@ -264,6 +264,8 @@ fn new_unit(id: u32, execution: &crate::run_stop::Execution) -> Box<Unit> {
         timer_next: AtomicU32::new(NONE),
         alone: std::sync::OnceLock::new(),
         alone_depth: Cell::new(0),
+        #[cfg(any(test, feature = "charge-observation"))]
+        observations: Default::default(),
         config,
         execution,
         job: Cell::new(None),

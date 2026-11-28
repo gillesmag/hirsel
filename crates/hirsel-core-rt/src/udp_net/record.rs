@@ -265,9 +265,9 @@ impl Call {
                 .clone();
             if let Some(mut charge) = self.charge.take() {
                 let count = self.served.ids.len() as u64;
-                let Some(first) = allowance.handles(count + u64::from(self.group.is_some())) else {
-                    return signal(EXHAUSTED);
-                };
+                let first = allowance
+                    .handles
+                    .replayed(count + u64::from(self.group.is_some()));
                 self.key = first;
                 let intake = self.group.is_some().then(|| {
                     Arc::new(SocketCharge::new(

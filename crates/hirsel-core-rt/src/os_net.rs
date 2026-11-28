@@ -6,6 +6,7 @@ mod tls_server;
 use addr::{address, decoded, query_address};
 pub(crate) use tls_server::{ACCEPT_OPERATIONS, HELLO_OPERATIONS};
 
+use crate::host_input::{DeadlineSite, Due};
 use crate::{
     entry::SocketActivation,
     host::inherited::{adopt_listener, receive_listener, receive_operator},
@@ -592,107 +593,14 @@ unsafe fn finish(request: &Request, n: &mut NetworkRequest, mut outcome: Outcome
         ..Step::default()
     }
 }
-/// Where a network deadline stands (CONC-7): the deadline lives on its own
-/// Clock's timers.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Due {
-    /// No deadline.
-    Never,
-    /// Reached: the operation times out.
-    Passed,
-    /// Not reached; the scheduler's timer fires at this host deadline.
-    Host(u64),
-    /// A replay supplies the expiry at a later scheduler pump.
-    #[cfg(feature = "record")]
-    RecordedHost,
-    /// Not reached; the clock itself readies the operation's token when it is
-    /// (a virtual clock's `advance_to`). No host timer stands in for it.
-    Clock,
-}
-impl Due {
-    pub(crate) fn host(self) -> Option<u64> {
-        match self {
-            Due::Host(at) => Some(at),
-            _ => None,
-        }
-    }
-}
-
-fn deadline_source(provider: Provider, clock: u64) -> Option<(Provider, u64)> {
-    // Deadline scheduling is outside the program's taped clock reads.
-    #[cfg(feature = "record")]
-    if crate::tape::owns(&provider) {
-        return crate::tape::source(&provider, clock);
-    }
-    Some((provider, clock))
-}
-
-/// Retire a completed operation's timer on a provided clock.
-/// # Safety
-/// The clock provider and handle in `until` are live.
-pub(crate) unsafe fn retire_deadline(until: Option<(Provider, u64, u64)>, token: u64) {
-    if let Some((provider, clock, _)) = until
-        && let Some((provider, _)) = deadline_source(provider, clock)
-    {
-        // SAFETY: the caller pins the clock through retirement.
-        unsafe { crate::provide::retire_deadline(&provider, token) };
-    }
-}
-
-/// The deadline `until` for the operation `token`. On the OS clock it is the
-/// program deadline plus the provider's epoch, as `sleep_wait` converts it,
-/// against a fresh host read. Any other clock answers its own SLEEP_UNTIL wait
-/// for this token: ready when reached, Until in the scheduler's domain, or
-/// Park, after which the clock readies the token when the deadline is reached.
-/// Host time never translates another clock's reading.
-pub(crate) unsafe fn deadline(
-    until: Option<(crate::provider::Provider, u64, u64)>,
-    token: u64,
-) -> Due {
-    unsafe {
-        let Some((p, clock, at)) = until else {
-            return Due::Never;
-        };
-        let Some((p, clock)) = deadline_source(p, clock) else {
-            return Due::Never;
-        };
-        let host = |at: u64| {
-            if at <= crate::os::monotonic_ns() {
-                Due::Passed
-            } else {
-                Due::Host(at)
-            }
-        };
-        if crate::os::owns(&p) {
-            return host(crate::os::epoch(p.state).saturating_add(at));
-        }
-        let mut bytes = at.to_ne_bytes();
-        let mut r = Request {
-            operation: crate::provider::SLEEP_UNTIL,
-            mode: 0,
-            handle: clock,
-            path: ptr::null(),
-            path_len: 0,
-            buffer: Buffer {
-                data: bytes.as_mut_ptr(),
-                len: 8,
-                capacity: 8,
-            },
-            site: 0,
-        };
-        let w = (p.wait)(p.state, &mut r, token);
-        match w.kind {
-            crate::provider::WAIT_READY => Due::Passed,
-            crate::provider::WAIT_UNTIL => host(w.deadline_ns),
-            _ => Due::Clock,
-        }
-    }
-}
 pub(crate) unsafe fn step(request: *mut Request, token: u64, first: bool) -> Step {
     unsafe {
         let request = &mut *request;
         let n = &mut *request.path.cast_mut().cast::<NetworkRequest>();
-        if first && request.operation == SEND_SECRET && deadline(n.until, token) == Due::Passed {
+        if first
+            && request.operation == SEND_SECRET
+            && DeadlineSite::Provider.query(n.until, token) == Due::Passed
+        {
             return finish(request, n, signal(6));
         }
         let drained = first
@@ -704,7 +612,7 @@ pub(crate) unsafe fn step(request: *mut Request, token: u64, first: bool) -> Ste
                 .as_ref()
                 .is_none_or(|sessions| !sessions.contains_key(&(request.handle & !3)));
         let deadline = if drained {
-            let due = deadline(n.until, token);
+            let due = DeadlineSite::Provider.query(n.until, token);
             // Even a drained reader gets one try at an already-expired deadline.
             if due == Due::Passed {
                 let outcome = attempt(request, n, first).unwrap_or_else(|| signal(6));
@@ -715,7 +623,7 @@ pub(crate) unsafe fn step(request: *mut Request, token: u64, first: bool) -> Ste
             if let Some(outcome) = attempt(request, n, first) {
                 return finish(request, n, outcome);
             }
-            let due = deadline(n.until, token);
+            let due = DeadlineSite::Provider.query(n.until, token);
             if due == Due::Passed {
                 return finish(request, n, signal(6));
             }
@@ -800,7 +708,7 @@ unsafe fn tls_step(request: *mut Request, token: u64, first: bool) -> Step {
                 Err(outcome) => return tls_finish(tls, key, outcome),
             }
         } else if s.stream.as_ref().unwrap().waiting_for_trust() {
-            if deadline(n.until, token) == Due::Passed {
+            if DeadlineSite::Provider.query(n.until, token) == Due::Passed {
                 return tls_finish(tls, key, signal(6));
             }
         } else {
@@ -832,7 +740,7 @@ unsafe fn tls_step(request: *mut Request, token: u64, first: bool) -> Step {
                 }
             }
             Ok(Handshake::Socket { write }) => {
-                let due = deadline(n.until, token);
+                let due = DeadlineSite::Provider.query(n.until, token);
                 if due == Due::Passed {
                     return tls_finish(tls, key, signal(6));
                 }
@@ -849,7 +757,7 @@ unsafe fn tls_step(request: *mut Request, token: u64, first: bool) -> Step {
                 }
             }
             Ok(Handshake::Trust) => {
-                let due = deadline(n.until, token);
+                let due = DeadlineSite::Provider.query(n.until, token);
                 if due == Due::Passed {
                     return tls_finish(tls, key, signal(6));
                 }

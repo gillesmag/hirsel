@@ -4,7 +4,8 @@
 //! storage; a tape records the outcome and the designation's position only.
 use crate::{
     Context, entry,
-    os_net::{Due, signal},
+    host_input::Due,
+    os_net::signal,
     provider::*,
     secret::{Made, Origin},
     stdin::{Stream, Until, other},
@@ -173,7 +174,7 @@ pub(crate) unsafe fn step(request: *mut Request, token: u64, issue: bool) -> Ste
         let request = &mut *request;
         let read = &mut *request.path.cast_mut().cast::<SecretRequest>();
         let stream = &*(request.handle as *const Stream);
-        let due = crate::os_net::deadline(read.until, token);
+        let due = crate::host_input::DeadlineSite::Provider.query(read.until, token);
         if issue {
             if due == Due::Passed {
                 return done(signal(TIMED_OUT));

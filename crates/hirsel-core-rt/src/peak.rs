@@ -1,5 +1,5 @@
 //! Optional MEM-19 balances and native backing observations. Shipping builds
-//! omit the module and all hooks. The observer is worker-local.
+//! omit the module and all hooks. An active observer follows its running unit across workers.
 use crate::{Context, limit::Funding};
 use std::{
     cell::{Cell, RefCell},
@@ -120,11 +120,22 @@ fn json_string(out: &mut String, value: &str) {
     out.push('"');
 }
 thread_local! {
-    static ACTIVE: RefCell<Vec<Observation>> = const { RefCell::new(Vec::new()) };
+    static THREAD_STACK: Stack = const { Stack(RefCell::new(Vec::new())) };
     static LAST: Cell<u64> = const { Cell::new(0) };
     static LAST_REPORT: RefCell<String> = const { RefCell::new(String::new()) };
     static STACK_LIKE: Cell<bool> = const { Cell::new(false) };
 }
+#[derive(Default)]
+pub(crate) struct Stack(RefCell<Vec<Observation>>);
+
+fn with_active<R>(f: impl FnOnce(&RefCell<Vec<Observation>>) -> R) -> R {
+    if let Some(unit) = crate::units::running() {
+        f(&unit.observations.0)
+    } else {
+        THREAD_STACK.with(|stack| f(&stack.0))
+    }
+}
+
 /// While held, a backing request stands in for a task stack and is not
 /// retained backing: a stack is not one, and whether a waiting task keeps its
 /// stack is not observable (tasks.md, "Every charged byte has one payer").
@@ -153,7 +164,7 @@ impl Run {
         Self::begin(context, Some(context.available()))
     }
     fn begin(context: &Context, allowance: Option<u64>) -> Self {
-        ACTIVE.with(|active| {
+        with_active(|active| {
             active.borrow_mut().push(Observation {
                 root: context.current.clone(),
                 allowance,
@@ -173,7 +184,7 @@ impl Run {
 }
 impl Drop for Run {
     fn drop(&mut self) {
-        ACTIVE.with(|active| {
+        with_active(|active| {
             let mut observation = active.borrow_mut().pop().unwrap();
             observation.checkpoint("run_end");
             LAST.set(observation.peak.charged);
@@ -183,14 +194,14 @@ impl Drop for Run {
 }
 #[inline]
 pub(crate) fn sample() {
-    ACTIVE.with(|active| {
+    with_active(|active| {
         if let Some(o) = active.borrow_mut().last_mut() {
             o.sample();
         }
     });
 }
 pub(crate) fn checkpoint(name: &str) {
-    ACTIVE.with(|active| {
+    with_active(|active| {
         if let Some(o) = active.borrow_mut().last_mut() {
             o.checkpoint(name);
         }
@@ -200,7 +211,7 @@ pub(crate) fn allocated(pointer: *const u8, bytes: usize) {
     if STACK_LIKE.get() {
         return;
     }
-    ACTIVE.with(|active| {
+    with_active(|active| {
         if let Some(o) = active.borrow_mut().last_mut() {
             o.allocations.insert(pointer.addr(), bytes);
             o.current.retained += bytes as u64;
@@ -209,7 +220,7 @@ pub(crate) fn allocated(pointer: *const u8, bytes: usize) {
     });
 }
 pub(crate) fn resized(pointer: *const u8, bytes: usize) {
-    ACTIVE.with(|active| {
+    with_active(|active| {
         for o in active.borrow_mut().iter_mut().rev() {
             if let Some(size) = o.allocations.get_mut(&pointer.addr()) {
                 o.current.retained = o.current.retained - *size as u64 + bytes as u64;
@@ -221,7 +232,7 @@ pub(crate) fn resized(pointer: *const u8, bytes: usize) {
     });
 }
 pub(crate) fn deallocated(pointer: *const u8) {
-    ACTIVE.with(|active| {
+    with_active(|active| {
         // A nested host run can release backing allocated by an enclosing run.
         // Attribute that free to its owning observation, not the current one.
         for o in active.borrow_mut().iter_mut().rev() {
@@ -236,7 +247,7 @@ pub(crate) fn deallocated(pointer: *const u8) {
 /// # Safety
 /// ABI region is pinned until Drop; its cursor/end remain live at each sample.
 pub(crate) unsafe fn region_open(pointer: *const crate::region::Region) {
-    ACTIVE.with(|active| {
+    with_active(|active| {
         if let Some(o) = active.borrow_mut().last_mut() {
             o.regions.insert(
                 pointer.addr(),
@@ -252,7 +263,7 @@ pub(crate) unsafe fn region_open(pointer: *const crate::region::Region) {
 }
 pub(crate) fn region_refill(region: &crate::region::Region, chunk: usize) {
     let key = std::ptr::from_ref(region).addr();
-    ACTIVE.with(|active| {
+    with_active(|active| {
         for o in active.borrow_mut().iter_mut().rev() {
             if let Some(r) = o.regions.get_mut(&key) {
                 r.reserved += chunk as u64;
@@ -266,7 +277,7 @@ pub(crate) fn region_refill(region: &crate::region::Region, chunk: usize) {
     });
 }
 pub(crate) fn region_close(pointer: *const crate::region::Region) {
-    ACTIVE.with(|active| {
+    with_active(|active| {
         for o in active.borrow_mut().iter_mut().rev() {
             if let Some(r) = o.regions.remove(&pointer.addr()) {
                 o.current.retained -= r.reserved;
@@ -281,7 +292,7 @@ pub(crate) fn region_close(pointer: *const crate::region::Region) {
 #[cfg(feature = "charge-observation")]
 #[unsafe(no_mangle)]
 pub extern "C" fn hirsel_core_observe_charge() {
-    ACTIVE.with(|active| {
+    with_active(|active| {
         if let Some(o) = active.borrow_mut().last_mut() {
             o.refresh_regions(None);
             o.sample();
@@ -390,7 +401,7 @@ mod tests {
         assert_eq!(LAST.get(), 80);
     }
     fn figures() -> Figures {
-        ACTIVE.with(|active| {
+        with_active(|active| {
             let mut active = active.borrow_mut();
             let o = active.last_mut().unwrap();
             o.refresh_regions(None);

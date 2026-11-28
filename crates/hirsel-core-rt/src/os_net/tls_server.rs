@@ -29,7 +29,7 @@ fn done(outcome: Outcome) -> Step {
 /// Wait for the socket in one direction, or time out.
 unsafe fn wait(n: &mut NetworkRequest, key: u64, write: bool, token: u64) -> Result<Step, Outcome> {
     unsafe {
-        let due = deadline(n.until, token);
+        let due = DeadlineSite::Provider.query(n.until, token);
         if due == Due::Passed {
             return Err(signal(6));
         }

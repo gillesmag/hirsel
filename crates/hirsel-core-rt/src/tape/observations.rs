@@ -1,5 +1,5 @@
 use super::*;
-use crate::os_net::{self, Due};
+use crate::host_input::Due;
 use format::{Deadline, Observation, Phase, TakePoint};
 
 pub(crate) fn observe_handles(
@@ -38,29 +38,24 @@ pub(crate) fn observe_handles(
 
 /// Use the taped decision only for an outside clock; a local clock's arms
 /// are state of the recomputed provider transition.
-///
-/// # Safety
-/// The enclosing served call pins its clock and token.
-pub(crate) unsafe fn observe_deadline(
+pub(crate) fn observe_deadline(
     op: u8,
     until: Option<(Provider, u64, u64)>,
-    token: u64,
     phase: Phase,
+    sample: impl FnOnce() -> Due,
 ) -> Due {
     let Some((provider, clock, at)) = until else {
         return Due::Never;
     };
     let group = crate::tasks::provider_group().filter(|_| owns(&provider));
     let Some(group) = group else {
-        // SAFETY: the caller pins this clock.
-        return unsafe { os_net::deadline(until, token) };
+        return sample();
     };
     // Evaluate the actual wait outside the tape lock. The clock may use the same cell.
     let due = if group.replaying() {
         Due::RecordedHost
     } else {
-        // SAFETY: the caller pins this clock.
-        unsafe { os_net::deadline(until, token) }
+        sample()
     };
     let answer = match due {
         Due::Passed => Deadline::Passed,

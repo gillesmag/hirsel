@@ -5,9 +5,10 @@ use crate::{
         path::{DIRECTORY_HANDLE, Refuse},
         unix::{self, Endpoint},
     },
+    host_input::{DeadlineSite, Due},
     net::DENIED,
     os::{OsProvider, open_beneath},
-    os_net::{Due, adopt_socket, deadline, error, retry, signal},
+    os_net::{adopt_socket, error, retry, signal},
     provider::*,
     unix_net::UnixRequest,
 };
@@ -514,7 +515,7 @@ pub(super) unsafe fn step(os: &OsProvider, request: &mut Request, token: u64, fi
         Err(libc::EAGAIN) if op != DATAGRAM_CONNECT => {}
         Err(e) => return finish(n, error(e)),
     }
-    let due = unsafe { deadline(n.until, token) };
+    let due = unsafe { DeadlineSite::Provider.query(n.until, token) };
     if due == Due::Passed {
         return finish(n, signal(6));
     }

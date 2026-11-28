@@ -5,8 +5,9 @@
 use crate::{
     Context,
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
+    host_input::{DeadlineSite, Due},
     net::{Address, NetworkRequest, deadline},
-    os_net::{Due, Operations, deadline as due},
+    os_net::Operations,
     provider::*,
     secret::{Made, Origin, Secret},
     tasks::Outside,
@@ -149,7 +150,7 @@ unsafe fn step(request: *mut Request, token: u64, first: bool) -> Step {
     // SAFETY: CRED_FETCH pins its adapter extension through delivery.
     let cred = unsafe { &mut *(*request).path.cast_mut().cast::<CredRequest>() };
     // SAFETY: the adapter pins the optional clock for the request.
-    let due = unsafe { due(cred.network.until, token) };
+    let due = unsafe { DeadlineSite::Provider.query(cred.network.until, token) };
     if due == Due::Passed {
         cred.job.take();
         return done(net(NET_TIMED_OUT));

@@ -18,7 +18,8 @@ impl Call {
             let keys = self
                 .group
                 .map_or(1, |(members, _)| 1 + u64::from(members.get()));
-            let (Some(kernel), Some(key)) = (allowance.reserve(), allowance.handles(keys)) else {
+            let (Some(kernel), Some(key)) = (allowance.reserve(), allowance.handles.native(keys))
+            else {
                 return signal(EXHAUSTED);
             };
             let v6 = self.endpoint.family == 1;

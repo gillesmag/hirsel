@@ -32,7 +32,7 @@ pub(crate) use clock::hirsel_core_clock_advance_to;
 #[cfg(all(test, feature = "record"))]
 pub(crate) use clock::next_call_id;
 pub(crate) use clock::{ChannelClock, retire_deadline};
-use clock::{ClockCell, call_until};
+use clock::{ClockCell, call_until, deadline};
 use hirsel_core_ids::dir_port::DirOp;
 use hirsel_core_layout::charge::PROVIDE_CELL;
 use hirsel_core_net::{
@@ -632,14 +632,6 @@ pub(crate) fn owns(provider: &Provider) -> bool {
         .is_some_and(|hooks| std::ptr::fn_addr_eq(provider.wait, hooks.wait))
 }
 
-fn deadline(request: &Request) -> u64 {
-    if request.buffer.len < 8 {
-        return 0;
-    }
-    // SAFETY: SLEEP_UNTIL carries its eight-byte deadline in the buffer.
-    unsafe { request.buffer.data.cast::<u64>().read_unaligned() }
-}
-
 fn park() -> Wait {
     Wait {
         kind: WAIT_PARK,
@@ -844,7 +836,7 @@ unsafe fn collect(
     let vocab = port.vocab;
     drop(port);
     // SAFETY: the call still pins its adapter and clock through delivery.
-    unsafe { crate::os_net::retire_deadline(call_until(vocab, request), token) };
+    unsafe { crate::host_input::retire_deadline(call_until(vocab, request), token) };
     Some(outcome)
 }
 
@@ -928,12 +920,17 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
         (Cell::Port(port), operation) if operation != CLOSE_CALL && operation != CLOSE_SERVED => {
             // SAFETY: a caller's operation pins its request through delivery.
             let until = unsafe { call_until(lock(port).vocab, request) };
-            let passed = unsafe { clock::call_deadline(operation, until, token, false) }
-                == crate::os_net::Due::Passed;
+            let passed = unsafe {
+                crate::host_input::DeadlineSite::Served {
+                    operation,
+                    resume: false,
+                }
+                .query(until, token)
+            } == crate::host_input::Due::Passed;
             let mut p = lock(port);
             if p.withdrawn || p.stale(request) {
                 drop(p);
-                unsafe { crate::os_net::retire_deadline(until, token) };
+                unsafe { crate::host_input::retire_deadline(until, token) };
                 return done(if operation == CLOSE {
                     Outcome::default()
                 } else {
@@ -1009,7 +1006,7 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
             drop(p);
             // The deadline check can arm the clock even if no call was queued.
             // SAFETY: the request still pins the clock.
-            unsafe { crate::os_net::retire_deadline(until, token) };
+            unsafe { crate::host_input::retire_deadline(until, token) };
         }
         (Cell::Port(port), CLOSE_CALL) => {
             let mut p = lock(port);
