@@ -546,7 +546,7 @@ pub fn published_cell[V](c: Cell[V], ch: Change) -> Result[Option[Bytes], Error]
 pub fn published_log[V](l: Log[V], ch: Change) -> Result[Option[Bytes], Error]     // v2.61: a Log row's value in its current codec (AG3, §14.8)
 pub fn span_changes(s: Snapshot, lo: Bytes, hi: Bytes) -> Result[List[Change], Error]     // the data-tree rows of s in [lo, hi), key order, each with Some(stored bytes) (AG3); an inline Cell once (v2.61)
 pub fn changes(a: Snapshot, b: Snapshot) -> Result[List[Change], Error]   // F6
-pub type ChangePage { changes: List[Change], trimmed: List[Trimmed], bounds: List[Bytes], next: Option[Bytes] }   // v2.58: trimmed Log spans; v2.61: bounds items and clipped spans (§14.8)
+// Section 14.8 defines ChangePage.
 pub fn changes_page(a: Option[Snapshot], b: Snapshot, lo: Bytes, hi: Bytes, l: Limits) -> Result[ChangePage, Error]   // v2.57: changes in [lo, hi), one page; None = the empty snapshot
 ```
 
@@ -654,13 +654,13 @@ pub type CallInfo { id: CallId, at: u64, seed: u64 }
   - `seed = sm(sm(sm(sm(store.hi) ^ store.lo) ^ branch) ^ version)`, where `sm` is the splitmix64 output function: `z += 0x9E3779B97F4A7C15; z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9; z = (z ^ (z >> 27)) * 0x94D049BB133111EB; z ^ (z >> 31)`, all wrapping.
   - Check value: `sm(0) = 0xE220A8397B1DCDAF`, the published first output of splitmix64 seeded with 0. With `store = {1, 2}`, branch 0 and version 1, `seed = 0xC817A9BF84F9A191` (RUN, by a separate Python implementation; L18 uses both values).
 - v2.26 AJ4: the caller needs no frame kind. Its key is the prefix of the stream key, so the stream key names it (RUNNER-SPEC v2.15 item 7).
-- **Zero-mutation commits (v2.147, built in v2.152).** Calling `info(mut tx)` inside a `run` body that returns `Ok` commits a 0-op `COMMIT` frame advancing `(version, at)`, so `CallId` and `seed` stay unique, `at` stays monotone across reopens, and `Done.info == Some(info(mut tx))`. When a zero-mutation `run` skips its frame because `info(mut tx)` was never called, `Done.info` is `None` (F2), so no `CallId` or `seed` is repeated or aliased.
+- Calling `info(mut tx)` exposes a CallId. A successful body that requested one advances the version even with no staged edits (§1.3). A skipped commit returns `Done.info = None`.
 
 ### 1.8 Call streams (row 6)
 
 ```hirsel
 pub opaque type RequestDigest: shareable + send   // 32 bytes; made only by request_digest or read from a streams value; compared with == (AH1)
-pub fn request_digest(key: Bytes, args: Bytes) -> RequestDigest   // SHA-256 (std, std-sha256-1071) of u8 17 ‖ "hirsel.request.v1" ‖ u32 len ‖ key ‖ u32 len ‖ args
+pub fn request_digest(key: Bytes, args: Bytes) -> RequestDigest
 pub type Admission = Admitted(Completion) | Duplicate(Stored) | Rejected(u64)
                    | RequestMismatch | HistoryUnavailable | StreamFuture(u64) | StreamOverloaded
 pub type StreamId: codec + key + shareable + send { t: u64, n: u64 }
@@ -702,7 +702,6 @@ For a missing row at p = 0, apply the Caller's floor before considering admissio
 **Client positions (P1–P3).**
 
 - **P1.** A client advances `p` only after a reply the store holds for `p`: the `Returned` or reply-only `Failed` of a call the runner admitted. An answer the runner gives without calling `admit` (its V1 refusals, and every Outcome of a compute or granted call, a `Returned` included) does not consume `p`.
-  - A refusal before admission does not consume `p`.
   - The client gives that `p` to its next request only when no admitted attempt of the refused request can remain, which means the refusal answered the request's only send. Otherwise it keeps the request and sends it again.
   - The wire deadline Outcome `Abandoned` and the runner's retryable refusals (RUNNER-SPEC owns their list) keep the request and `p`.
   - Advancing after a refusal sends `p` + 1 while latest is `p` − 1. A retained predecessor gives `Rejected(latest)`. An empty stream gives `HistoryUnavailable`.
@@ -1136,22 +1135,37 @@ A reader walks every frame from offset 72 to the end of the file. Exactly one is
 
 ### 2.7 Kinds, limits and the rule for new kinds
 
-| Kind | Name | Where | MUST | Payload limit | Status |
-|---|---|---|---|---|---|
-| 0x0001 | HEADER | first frame of every file | 1 | 56 | v1 |
-| 0x0011 | COMMIT | j-* | 1 | 16 MiB + 64 = 16,777,280, the transaction limit itself (U1) | v1 |
-| 0x0012 | END | j-*.end, after HEADER | 1 | 8 | v1 |
-| 0x0020, 0x0030, 0x0050 | reserved, never reused | — | — | — | unknown-kind rules below |
-| 0x0040 | CLAIM | an objects@1 CLAIM entry, after LINK | 1 | 24 | v2.46, §12.2 |
-| 0x0060 | PRINCIPAL | — | 0 | — | reserved, never reused |
-| 0x0070 | FENCE | MANIFEST | 1 | 4 | v1 |
-| 0x0090 | MARK | an objects@1 CHECKPOINT entry, after LINK | 1 | 8 KiB | v2.46, §12.2 |
-| 0x00A0 | HEAD | the objects@1 `head` object (role 7), after HEADER | 1 | 136 | v2.47, §12.2: `entry_epoch` and `image` added; never built at 96 |
-| 0x00B0 | LINK | every objects@1 entry, right after HEADER | 1 | 24 | v2.46, §12.2 |
-| 0x00C0 | LOCATE | an objects@1 CHECKPOINT entry, after MARK; a locator chunk (role 8), after HEADER | 1 | 1 MiB | v2.46, v2.47 §12.2: the pack locator, a tree |
-| 0x00D0 | AUTHORITY | the `head` object of an objects@1 store, after HEAD | 1 | 64 KiB | v2.47, §12.2: `style`, config and the level declaration |
-| any other | unknown | anywhere after HEADER | 0 | **`UNKNOWN_LIMIT` = 64 KiB** (C3) | skipped |
-| any other | unknown | — | 1 | — | `Unsupported(kind)` |
+| Kind | Frame | File or role | MUST | Payload limit in bytes |
+|---|---|---|---|---|
+| 0x0001 | HEADER | First frame of every file | 1 | 56 |
+| 0x0011 | COMMIT | Journal | 1 | 16,777,280 (AP1a, AP4a) |
+| 0x0012 | END | Journal end file | 1 | 8 |
+| 0x0013 | FORK | Journal | 1 | 281 (AP19) |
+| 0x0021 | PAGE | Data, inventory and Tiered data packs | 1 | 8,384 (AP3) |
+| 0x0022 | BLOB | Blob and Tiered blob packs | 1 | 16,711,688 (AP8) |
+| 0x0023 | PACK_INDEX | Tiered packs | 1 | 1 MiB minus the 16-byte envelope (§13.1) |
+| 0x0031 | MANIFEST | MANIFEST | 1 | AP4a |
+| 0x0040 | CLAIM | CLAIM entry after LINK | 1 | 24 |
+| 0x0070 | FENCE | MANIFEST | 1 | 4 |
+| 0x0071 | RESTORE_ORIGIN | Restored MANIFEST | 1 | §15.3 |
+| 0x0080 | Export stamp | EXPORT | 1 | 164 |
+| 0x0081 | Preparation metadata | PREPARED | 1 | 1,048,832 (AP1b) |
+| 0x0082 | Catalog delta | PREPARED | 1 | 2,097,480 |
+| 0x0083 | Inventory | PREPARED | 1 | 20 |
+| 0x0084, 0x0085 | Prepared rows, activation rewrites | PREPARED | 1 | 16,715,784 |
+| 0x0086, 0x0087 | Metadata, entry op | ROUND | 1 | 1,048,832 and 16,715,784 respectively |
+| 0x0088, 0x0089 | Metadata, step | STEPS | 1 | 1,048,832 and 16,715,784 respectively |
+| 0x008A | Round history | SCRUB | 1 | §11.17 |
+| 0x008B | Migrate source map | PREPARED | 1 | 1,048,832 (§13.10a) |
+| 0x0090 | MARK | CHECKPOINT entry after LINK | 1 | 8,213 |
+| 0x00A0 | HEAD | Head object after HEADER | 1 | 136 |
+| 0x00B0 | LINK | Entry after HEADER | 1 | 24 |
+| 0x00C0 | LOCATE | CHECKPOINT entry after MARK, or locator chunk | 1 | 1 MiB |
+| 0x00D0 | AUTHORITY | Head after HEAD | 1 | 64 KiB |
+| 0x00E0 | ORIGIN | Head at epoch 2 or higher, after AUTHORITY and any ATTACH | 1 | 49 |
+| 0x0100–0x0105 | ATTACH, INDEX, TERM, REG, XINDEX, FOOTER | Head and host stream objects (§12.11.2) | 1 | 512, 727,480, 32, 1,048,576, 16,777,216 and 32 respectively |
+| 0x0110, 0x0111 | Archive head and index | Archive roles 16 and 17 | 1 | 65,536 minus the HEADER and frame envelope |
+| 0x0020, 0x0030, 0x0050, 0x0060 | Reserved | Never assigned to new frames | — | Extension rules below |
 
 **FENCE.** Its payload is one little-endian `u32`, the cumulative opener
 obligation level. Absence identifies an unfenced store. Zero, a duplicate, a
@@ -1210,7 +1224,7 @@ AP1b specifies PREPARED validation and the target limits in §3.5a.
 
 1. `run` drains the journal ack channel with `try_receive` until `Empty`, applying each ack (Y1), checks for poison, takes `at`, and builds `Tx` over the branch head: views of the three roots, empty working copies that share them, an empty op list, and a Log view.
 2. The body runs inside `isolate`. With `steps = Some(n)`, the isolate's argument is `bound steps n { make the Tx (step 1's build); body(mut tx); step 3's encode }`. A stop returns `Stopped(OutOfTime { steps: n })` with nothing written, published or sent; a mixed chain leaves the scope and is `Failed` (AC1). `put` and `delete` path-copy the working tree, using new node ids from the Db's counter, append to the op list and maintain the indexes. Limit checks happen here.
-3. If the body returns `Ok` and meets §1.3's zero-mutation skip rule (v2.147, built in v2.152: zero staged data/stream ops, no keyed draft or empty edits with `keyed.after == db.keyed_credit`, `info(mut tx)` not called, not a forced clock-floor commit), steps 3–5 and `maybe_checkpoint` are skipped: no frame is encoded, no head or `follow` publish occurs, nothing is handed off; on head-fenced stores (`objects@1`, `sim@1`, attached host streams) when `journaled >= frame_seq`, one conditional head GET verifies the claim (returning and latching `Fenced` if lost, F1); and step 6 returns `Committed(Done)` with `ticket = Journal(seq, branch, head)` (`changes` on memory, `frame_seq` on disk) and `info = None`. Otherwise, if the body returns `Ok` and the store has a journal, the COMMIT frame is encoded; a `memory` store encodes no frame (Q2). Then the resident account is checked (§1.11). A `Capacity` failure or a passed limit gives `Refused(c)`, and the frame is dropped. In a store with a journal the size limit `Limit(Transaction)` was already enforced during the body by arithmetic on the COMMIT payload size against 16,777,280 (U1, L29). A `memory` store computes no COMMIT size and refuses no transaction by size (v2.55, Spec Q4): a transaction that fits its resident limit commits, so a transaction near 16 MiB may commit in memory and be `Limit(Transaction)` on disk.
+3. If the body returns `Ok` and meets the skip rule in §1.3, steps 3–5 and `maybe_checkpoint` are skipped: no frame is encoded, no head or `follow` publish occurs, nothing is handed off; on head-fenced stores (`objects@1`, `sim@1`, attached host streams) when `journaled >= frame_seq`, one conditional head GET verifies the claim (returning and latching `Fenced` if lost, F1); and step 6 returns `Committed(Done)` with `ticket = Journal(seq, branch, head)` (`changes` on memory, `frame_seq` on disk) and `info = None`. Otherwise, if the body returns `Ok` and the store has a journal, the COMMIT frame is encoded; a `memory` store encodes no frame (Q2). Then the resident account is checked (§1.11). A `Capacity` failure or a passed limit gives `Refused(c)`, and the frame is dropped. In a store with a journal the size limit `Limit(Transaction)` was already enforced during the body by arithmetic on the COMMIT payload size against 16,777,280 (U1, L29). A `memory` store computes no COMMIT size and refuses no transaction by size (v2.55, Spec Q4): a transaction that fits its resident limit commits, so a transaction near 16 MiB may commit in memory and be `Limit(Transaction)` on disk.
 4. **Publish point:** the branch head becomes the working roots at version + 1. The commit is now visible. If the branch is followed (§1.5), `latest.publish` of its new Snapshot follows at once; it never waits and never fails.
 5. **Handoff:** `send(frame, seq)` on the journal channel (capacity 128). It waits only when the queue is full (§3.3). If the commit triggers a cut, that cut's step 0 then waits for this frame's ack (§3.5, X1).
 6. `run` returns `Committed(Done{value, ticket: {store, open, Journal(seq, branch, version)}, info, reads})`.
@@ -2277,31 +2291,7 @@ Integers are little-endian unless marked BE, as in §2. "str" and "bytes" have �
 
 **AP1. The format word is 18 (§2.4 AH3, AP1a).** Open returns `Unsupported(format)` at the first HEADER with any other word (§13.1). On Directory this precedes LOCK, cleanup, rotation and worker startup. On Bucket it precedes claim. This also refuses a Store containing pending admissions in an older format, before it reads a row or changes any bytes. To deploy on the new format, the operator provisions a fresh Store, which starts with an empty stream inventory. Open itself leaves the refused Store intact.
 
-**Kinds of format 3:**
-
-| Kind | Name | Where | MUST | Payload limit (a decode ceiling of format 3, AP4) | Status |
-|---|---|---|---|---|---|
-| 0x0001 | HEADER | first frame of every file | 1 | 56 | unchanged |
-| 0x0011 | COMMIT | j-* | 1 | 16,777,280 (U1) | **payload (AP1a)**: no call section or call op; keys are logical keys (AP5) |
-| 0x0012 | END | j-*.end | 1 | 8 | unchanged |
-| 0x0013 | FORK | j-* | 1 | 4 + 4 + 8 + 2 + 255 = 273 | new (AP19) |
-| 0x0020 | NODE | — | — | — | **retired; never reused** |
-| 0x0021 | PAGE | p-* of class 0 (data trees) or class 2 (the two list trees, AP14) | 1 | 8,384 (AP3) | new |
-| 0x0022 | BLOB | p-* of class 1 | 1 | 8 + 16,711,680 = 16,711,688 | new (AP8) |
-| 0x0030 | MANIFEST (format 2) | — | — | — | **retired; never reused** |
-| 0x0031 | MANIFEST | MANIFEST | 1 | AP4a | new (AP14) |
-| 0x0040, 0x0050, 0x0060, 0x0070 | CLAIM, AUTHORITY, PRINCIPAL, FENCE | as §2.7 | as §2.7 | as §2.7 | CLAIM: v2.46, §12.2; AUTHORITY 0x0050 retired by v2.47; MARK 0x0090, HEAD 0x00A0, LINK 0x00B0, LOCATE 0x00C0 and AUTHORITY 0x00D0 are new kinds of format 3 under rules 1–5 |
-| 0x0080, 0x0082, 0x0083 | export stamp, catalog delta, inventory | EXPORT (role 5), PREPARED (role 6), §3.5a | as built | as built | unchanged payloads |
-| 0x0081 | preparation metadata | PREPARED (role 6) | as built | 1,048,832 (as built) | **payload changed (AP1b, C-1)**: the target loses `checkpoint_task_bytes` and gains NEW's `pack_bytes`, `checkpoint_bytes` and `journal_limit` |
-| 0x0084 | prepared rows | PREPARED (role 6) | as built | 4096 + 16,711,680 + 8 = 16,715,784 (was 4096 + 1 MiB + 8) | payload unchanged |
-| 0x0085 | activation rewrites | PREPARED (role 6) | required when present | 16,715,784 | §3.5a |
-| 0x0086 | round metadata | ROUND (role 9) | 1 | 1,048,832 | §3.5a "The kept import" (v2.129) |
-| 0x0087 | round entry op | ROUND (role 9) | 1 | 16,715,784 | §3.5a "The kept import" (v2.129) |
-| 0x0088 | steps metadata | STEPS (role 10) | 1 | 1,048,832 | §3.5a "Catch-up" (v2.138) |
-| 0x0089 | step | STEPS (role 10) | 1 | 16,715,784 | §3.5a "Catch-up" (v2.138) |
-| 0x008B | migrate source map | PREPARED (role 6) | required when present | 1,048,832 | §13.10a: after the last 0x0083, before the first 0x0084; present only when the image holds a Tiered collection and the delta has a `migrate_table` target |
-| 0x00E0 | ORIGIN | `head`, after AUTHORITY and any ATTACH; present exactly when HEAD's epoch is at least 2 | 1 | 49 | §12.3 "ORIGIN" (v2.166, Format 11) |
-| 0x0100–0x0105 | ATTACH, INDEX, TERM, REG, XINDEX, FOOTER | `head` (ATTACH); host stream objects of roles 11 REGISTER, 12 BATCH, 13 XINDEX (14 PROBE holds only a HEADER) | 1 | ATTACH 512; INDEX 727,480; TERM 32; REG 1,048,576; XINDEX 16,777,216; FOOTER 32 | §12.11.2 (Bucket host stream) |
+Section 2.7 lists frame kinds, roles, required flags and decode limits.
 
 Reserved kinds follow §2.7's unknown-kind rules. A known kind found in a file of another role, or a PAGE in a class-1 pack or a BLOB in a class-0 or class-2 pack, is `Corrupt(Kind(kind))`.
 
@@ -3228,10 +3218,7 @@ Replaced by §12's objects@1. There is no reader for a v2.43 bucket store.
 ### 11.19 Read-only open and multi-unit shared capture
 
 `open_read_only(d: Dir, c: Clock, options: Options) -> Result[ReadOnly, Error] waits`
-captures an existing log@1 Directory store using §3.3b's reader protocol. The caller
-supplies the clock for the segment fence poll. If the terminal fence is refused and
-`LOCK` is free, the reader polls the fence every 1 ms with no deadline. Table reads
-after the open use the captured roots. §12.5 covers followers.
+captures an existing log@1 Directory store using §3.3b's reader protocol. The caller supplies the clock. Capture waits without a deadline. Table reads use the captured roots. Section 12.5 covers followers.
 
 **Multi-unit shared verified capture (v2.148, text only, not yet built).** A program reading one durable head across multiple units (`task.spawn_unit`, `CONC-15`) captures once and hands out unit-local readers over shared immutable backing:
 
@@ -3799,15 +3786,7 @@ pub fn claim_of(db: Db) -> Result[Claim, Error]                                 
 - **Checks.** A follower checks exactly §2.8's list and §12.2's digest, header, chain and locator checks on every object. It is a reader of outside input, as recovery is.
 - **Resident memory.** A follower keeps the AP15 account under its own `resident_limit`, the plan's (§1.1). An apply that would pass it stops the follower with sticky `Full(Resident(c))`. To follow a store, give a follower a `resident_limit` at least the holder's. It is the operator's setting, and the refusal is explicit.
 - **log@1 followers are offline (Astra #6, #19; reader protocol v2.98).** The caller excludes the writer for the follower's life. That exclusion is what gives the freshness promise below. It is not what makes a read safe: a live writer can still be open beside the follower (the held-fence case), and then §13.5 "Followers" decides whether an old capture's Cold reads are still allowed (v2.189). The promise of freshness under exclusion is unchanged. `follower` and `catch_up` read the store as §3.4 steps 2, 2b and 4–6 do, with no `LOCK`, no cleanup, no rotation and no write, by §3.3b "Reader captures":
-  - **O1 first.** On every capture whose key changed, the follower syncs the store directory (`sync_dir`, §3.4 step 2b) before it reads the selected MANIFEST, and a failure is `Io(e)`. Syncing a file handle does not supply the directory barrier, so without O1 the follower could show a MANIFEST name that a power cut can take back. An unchanged key names MANIFEST bytes that an earlier capture already synced under O1.
-  - **The terminal segment's fence decides the bound.**
-    - **Free.** The follower syncs that segment (a failed sync is `Io(e)`) and reads past END's `d` to the first bad frame, per §3.4's torn-tail rule. That is exactly what a §3.4 recovery would recover.
-    - **Held, with `LOCK` held.** A live writer is open beside the follower. The capture applies only frames ending at or below the terminal END's `d`, with no segment sync, and `d` names only writes that completed successfully.
-    - **Held, with `LOCK` free.** A dead owner's last write is still at the device. The follower waits for it within the call's deadline.
-  - **Middle segments** are read to their successor's `prev_end` with no sync, because those bytes were durable before the successor named them.
-  - **The gate.** A capture whose key is unchanged repeats the last attempt, with no read and no flush (BL10). The key records the bound, so an END-bounded capture is never reused as a torn-tail one.
-  - **Monotone.** A candidate that is behind the published state on any branch is not published if it is END-bounded, and is `Diverged(b)` if it is torn-tail-bounded (§3.3b "The monotone rule", BL9).
-  - Either way, a published head never runs past what a power cut keeps, apart from §3.3b's page-cache residual. A boundary above the stat size refreshes the size on the same handle before it is `Truncated`.
+  - A follower captures and publishes according to §3.3b, including O1, the terminal fence and the monotone publication rule.
   - **The waits on log@1 (v2.95, v2.98).**
     - `at_least` captures on each poll until the branch reaches the requested position or the caller's deadline passes. A live writer exposes the position through the END cadence in §3.3. After the worker closes its segment fence, a capture under exclusion reads to the torn tail. An unchanged capture key requires no flush.
     - **`fresh`** makes one capture by the rules above and returns it, or returns the published snapshot when the monotone rule keeps a behind candidate out.
@@ -4112,7 +4091,6 @@ pub type StreamRefusal = WeakLevels | Overlap | Bound(StreamField)
 pub type StreamLatch = Superseded | Batch | Register | Unreachable
 pub type Error = … | Attached(Option[HostStreamId]) | Stream(StreamRefusal) | Latched(StreamLatch) | …   // Attached: a non-streamed opener found ATTACH; the value is `live`'s sid, or None under direct service. Latched: the Place's host stream latched (§12.11.10)
 pub type Why = … | Regressed                                                   // a register body with a lower rev than one already seen
-pub type Health = Ok(u32) | Fenced(u64) | Undecided | Poisoned(IoError) | Remote(std.object.Error) | Latched(StreamLatch)
 ```
 
 #### 12.11.2 Objects and frames
@@ -4458,7 +4436,7 @@ A **Tiered** collection can be larger than RAM. Its sealed pages live in packs. 
 
 The Format 15 Blobs chunk slot is a class-4 edge even when its metadata is resident. The class-4 pack participates in the Tiered holder, probe and lease walks wherever such an edge occurs. A Blobs holder that can reach a Cold chunk precludes the Tiered-idle shortcut. For other values, a Tiered frame is never written into a class 0, 1 or 2 pack, and a Memory frame never into a class 3 or 4 pack. So Memory packs keep AP16's incoming lists and location table unchanged, and a Tiered pack has no per-frame state in RAM. The pack row grows from 21 to 29 bytes: `class u8, frames u32, live u64, bytes u64, index u64`. `index` is the offset of the pack's first PACK_INDEX frame, and is 0 for classes 0–2.
 
-**PACK_INDEX, kind 0x0023, MUST 1 in the kinds table's sense (Fable F11, astra #14).** It is a required kind: an old reader refuses it as `Unsupported(0x0023)`. Every class 3 and class 4 pack ends with one or more PACK_INDEX frames, each ≤ 1 MiB. Together they list every PAGE or BLOB frame of the pack in offset order, one row per frame:
+**PACK_INDEX.** Every class 3 and class 4 pack ends with one or more PACK_INDEX frames within the framed limit in §2.7. Together they list every PAGE or BLOB in offset order, one row per frame.
 
 | Field | Size | Rule |
 |---|---|---|
@@ -5177,7 +5155,7 @@ AP16's paused cut is the only publisher, on every store. On a store with a Tiere
 
 A cut that seals the collection map while a Tiered `CollectionRoot` still names a tree without those writes publishes a generation that has lost acknowledged writes. That cut is forbidden. Every cut over an overlay is the fold cut until one publishes (§13.7), on the `checkpoint`, threshold, schema, pin, fork and install paths alike. L68 (e) is this case.
 
-**An overlay that H supersedes is discarded, not folded (v2.156, D-D7-5).** H can remove a collection id from a branch's map, or redefine it with a tree H built without reading the old one (a demotion's empty root, for example). The overlay on that (branch, id) then describes a tree the generation no longer holds, and the cover rule does not ask the cut to fold it. Those writes are not lost: H discards the collection's whole content by its own definition, and whatever H's new tree needs it builds from collections the cut keeps, which fold as usual (a demotion's builder refills the index from its table). §13.7 "An overlay H supersedes" gives the classes and the order.
+The cut applies §13.7's overlay classification to each collection in the candidate.
 
 **Plan additions T1–T9.** They are numbered apart from AP16's items 0–8, and each one says where it runs among them. **The mandatory candidate** (AP16 items 0–2) runs in this order:
 1. item 0 (H);
@@ -5464,7 +5442,7 @@ The brief called the ZFS and Btrfs designs the (a) family. On reading, none of t
 
 **An overlay H supersedes (v2.156, D-D7-5, store-d7-demote-replay-3143).** A schema cut is the fold cut too, and its H can change an overlaid collection. H classifies each (branch, collection id) that holds an overlay. It names its **superseded** set itself, and the cut never infers it from root identity:
 - **Kept.** H leaves the branch's `CollectionRoot` at the id naming the Cold tree the overlay sits on. The fold applies the overlay as above, with every check. This covers every collection of a cut that is not a schema cut.
-- **Superseded.** H removes the id from that branch's map, or redefines it with a tree it built without reading the old one: a demotion's empty root (`demote_index`, reached from `rebuild_index`, `rebuild_aggregate`, a repair and a drift demotion). A removed declared index (`remove_declared_index`, run only under `Migrate`), a dropped table and its indexes, `migrate_table`'s source and retired ids, AP13's finished bulk build at the id, and an install's replaced range follow the same rule once M3b-S5 lifts `Tiered(Migrate)` and `Tiered(Install)` (v2.161, 3150 F2). A hot Tiered build's publish names the same ids, and its build cuts may already have folded their overlays (§13.10a "Hot Tiered builds", v2.169). Until then no overlay reaches them. The fold applies nothing from that overlay and checks nothing against it. Its Cold base root is a released root of what H drops: §13.6a step 3 takes it, and T8 step 3 enqueues it in `deferred_frees` with its branch, also when H redefines the id. The published root is the one H built.
+- **Superseded.** H removes the id from that branch's map, or redefines it with a tree it built without reading the old one: a demotion's empty root (`demote_index`, reached from `rebuild_index`, `rebuild_aggregate`, a repair and a drift demotion). The set includes a removed declared index, a dropped table and its indexes, a migrate source and its retired indexes, a redefined index’s old id, a whole-rebuilt Backfilling index at its own id, AP13's finished bulk build at an id and an install’s replaced range. A hot build can fold an overlay before publication (§13.10a). The fold applies nothing from that overlay and checks nothing against it. Its Cold base root is a released root of what H drops: §13.6a step 3 takes it, and T8 step 3 enqueues it in `deferred_frees` with its branch, also when H redefines the id. The published root is the one H built.
 - **Transformed.** H rewrites the collection's rows and keeps their content. `set_residency` runs after the fold in the same cut (§13.8 "Who pays for the load"), so it loads or re-stamps the folded tree. An `index_build_step` chunk that writes a Tiered index holding an overlay first runs the fold cut with no head change, as `checkpoint` does, and plans its chunk at the head that cut publishes. A refused or corrupt fold returns what that chunk's own cut would have returned: the cut's `Full(..)` cause, or the store error path of §13.3. The chunk then never plans over an overlay of its target.
 
 The discard happens on the cut's candidate. The head's overlay is not edited, so a refused, failed or crashed cut leaves it for the next cut or open, and AP16's redo carries H's superseded set unchanged. **No epoch is needed.** A schema commit is a cut, never a journal frame (§1.2 "Schema commits"), and every cut captures `first_live` = n + 1 with its roots (§3.5 step 3). So on holder reopen and in a log@1 follower capture, no live journal frame predates a supersession, and an overlay always describes the MANIFEST's tree. **The prepare child is the exception (v2.161, 3150 F1).** The export lease keeps every segment from its `first` (§3.5a "Copy the tail"), so a catch-up round replays frames from before and after a step over one base. A step therefore carries H's superseded ids, and `apply_steps` applies this same rule to the child (§3.5a "Replay", D-CU-1).
@@ -5597,7 +5575,7 @@ pub type TieredRefusal = Memory | Export | Install | Shared | Scan   // Shared, 
   - (iii) The activation cut's MANIFEST rename publishes NEW and drops the pin. It is the point of no return.
 - **Catch-up.** A round:
   - **Finishes the Tiered diff.** It finishes every deferred Tiered range diff (`ChangeOutput.deferred`) at the two captured roots through the child's pager, before patching index ranges. The compare continues past a Tiered collection to every later one, skips every superseded id (v2.167, 3177 F4: its content is replaced whole, and its entries arrive as step rows, so the round never reads a before-root handed to `deferred_frees`), and a deferred range the round cannot finish is `Drift`, never dropped (v2.161). (v2.177, built: L109, L110) Each present side is read by its own descriptor, and an absent side supplies no rows (§1.5 "Each side by its own descriptor"). A present Memory side needs no paging, so it is never a reason for `Drift`. A schema step that OLD classifies as `Drift` still ends the round there. An export copy still copies its leased pack list as bytes. OLD validates rewrites, and takes settlement rows, from the leased base. For a Tiered operand it reads the leased tree through the pager in a waiting phase before it decides settlement, never with a resident cursor.
-  - **Steps supersede in the child (v2.161, D-CU-1; v2.167, 3177 F4).** Each step carries H's superseded ids and its own rows, recorded at its cut, and `apply_steps` applies D-D7-5 to the child (§3.5a "Replay"): dropping main's overlay share only (a `FORK` in the tail keeps its own `Arc`), dropping a superseded Tiered descriptor's `bytes` from exact replay `account_tiered`, and refusing `Drift` for any superseded id whose new root is not empty. `export_step` diffs no roots. Built in M3b-S3 before M3b-S5 lifts `Tiered(Migrate)` and `Tiered(Install)`.
+  - Each STEPS record carries its cut's superseded ids and rows. The child applies the step under §3.5a. Export does not diff roots.
   - **Keeps the account.** It starts the replay's Tiered account at the source's exact `account_tiered`.
   - **Resolves Tiered ops.** OLD applies each op on a Tiered range by resolving its key's path and siblings (≤ 3h pages) from the import pin's root through OLD's pager, as a call attempt on the writer partition pinned against `writer_pin_bytes`; a miss reruns it. The resolved pages become Hot pages of the held tree, and at `dirty_bytes` the round ends a chunk with a `hold_import` cut. Memory ranges keep their resident path. The totals check reads the rebuilt descriptor's row count.
   - **The child's side.** The child applies the rounds to its own Tiered ranges with the same resolver through its own pager and writer partition, cutting at `dirty_bytes`: `patch_index_ranges`, `round_ops` and `range_totals`.
@@ -5614,7 +5592,7 @@ pub type TieredRefusal = Memory | Export | Install | Shared | Scan   // Shared, 
   - `Tiered(Install)`: `install_activation`, `install_bound_activation`, `reserve_import` and `perform_cutover`, and the runner's explicit and implicit install checks (`activation_install_allowed` is deleted);
   - the prepare child's Tiered builds: `declare_export` with or without a `Migration`, including chunked Tiered `migrate_table` targets (`run_deferred_migrates`) and Tiered index builds (`write_prepared`);
   - in a hot `Migrate`: `drop_named_table`, `rename_table`, `list_collections`, removing an index, and every step on a Memory collection.
-  - **Superseded ids (3150 F2).** `remove_declared_index`, a dropped table and its indexes (`stage_drop_table_key`), and a `migrate_table` source and its retired indexes record their ids in the plan's superseded set and discard their replayed overlays (D-D7-5); a Tiered migrate source's overlay is discarded after the child reads its rows.
+  - Apply the superseded-id rule in §13.7 after the child has read the Tiered migrate source.
   - **The hot Tiered build (lifted in v2.175, M3b-S5b).** v2.170 kept it refused (`Tiered(Migrate)`): a hot `Migrate` step that would queue a `DeferredMigrate` or a deferred Tiered index build returned before it changed the plan, and only the prepare child, whose `write_prepared` and `run_deferred_migrates` cut the build through the export directory's own pack sequence, deferred one (`SchemaPlan.defer_tiered`, still set only by `declare_export`). `seal` no longer builds deferred indexes on the live directory: that build wrote packs under the installed `next_pack`, which the publishing cut then reused (a reopen was `Corrupt`). The hot build is "Hot Tiered builds" below, built with L102; the refusal and `refuse_hot_tiered_build` are deleted, `preview_migration`'s included.
 - **objects@1.** `set_residency` there stays `Tiered(Install)` until Tiered is built on the bucket, so no Bucket store holds a Tiered collection.
   - When it is built, the object export reads the named class-3/4 object versions through the verified pack cache (3082), refetching on a miss or a damaged entry.
@@ -5732,7 +5710,7 @@ python3 "$lane/run-serve.py"
 
   Catalog rows apply as staged. A hot `Migrate` edits no row of a kept collection: its `Migration` operations are `migrate_table`, `drop_named_table`, `rename_table` and `list_collections`. `stage_rewrite` takes an install's `StagedMigration`, never a hot plan, so no staged edit sits over a Cold path that a build cut could move.
 - **Publish.** One schema commit at version + 1, through `publish_schema_plan_binding` with `drop_pin` naming whatever `build` pin is listed, an earlier build's orphan included (`None` when none is). It is `ReplaceMain`, so the MANIFEST that publishes NEW holds no build pin. The publish cut always emits the working map's Hot pages, whether or not a build cut ran. Frames of the last pin that a later Hot page replaced, and every scratch frame, are then in neither H nor a pin, and the probe retires them. The cut's account and `install_account` leave out only the pin the cut drops, never every owner-3 pin.
-- **Superseded ids (D-D7-5).** The publish's H names its superseded set: each removed declared index, each dropped table and its indexes, each `migrate_table` source and retired id, each redefined index's old id, and a whole-rebuilt `Backfilling` index's id. A removal charges 126 bytes per descriptor, not the collection's rows. The cut discards no overlay on those ids: the build cuts already folded them under the cover rule, which D-D7-5 allows (folding a superseded overlay is wasted work, never a lost write). Each superseded id's Cold base root goes to `deferred_frees` through §13.6a step 3. If no build cut ran, the publish cut discards those overlays as §13.7 says.
+- The publishing cut classifies superseded ids under §13.7. A removal charges 126 bytes per descriptor, not the collection's rows. The cut discards no overlay on those ids: the build cuts already folded them under the cover rule, which D-D7-5 allows (folding a superseded overlay is wasted work, never a lost write). Each superseded id's Cold base root goes to `deferred_frees` through §13.6a step 3. If no build cut ran, the publish cut discards those overlays as §13.7 says.
 - **Readers.** Until the publish cut's MANIFEST rename, every reader sees OLD: the old catalog, the source table present, and no target. A build cut changes no head version. Snapshots and Readers keep their roots under their leases while the probe relocates (§13.6). After the publish, handles from the old catalog are `Stale` (I3), and an older Snapshot reads the old version, as after any schema commit.
 - **Refusals (v2.171, review 3228 F5).** The build's only Memory charges are its run workspace and 126 bytes per descriptor it adds. Before the first build step the call admits W₀ = 126 × (built descriptors) + min(`dirty_bytes`, Σ over the build's sources of (`row_bytes` + 8 × `rows`)) against the writer's resident admission (`available_resident`, as AP13's W). A shortfall is `Full(Resident(Capacity{requested, available}))` with no build draw, no build cut and no pin. W₀ is an estimate, because an extractor may give a row several entries; a run whose charge would pass it grows it as AP13's W grows, with the same refusal. After that, **every** error return forgets the build and publishes nothing. That covers a `Unique` duplicate (`Conflict(name)`), a duplicate migrate key (`Exists`), a converter's error, `Full(Resident(..))` from a growing run, `Full(Cache(..))` from a source read, `Limit(Ids)` from a draw, `Corrupt` from a source or run read, a build cut's `Full(..)` and the publish's `Capacity`. The build lives only in the call's own value, so no flag outlives an exit. A cancelled task and a failed write reach reopen through §3.7 and §3.8. The declaration has committed nothing, and the build pin left by an earlier build cut is an orphan (§3.5a "Orphans"). `Exists` from staging is found before any build.
 - **Crash at each boundary.** There is no resume across a crash; the next `Migrate` builds again.
@@ -6005,7 +5983,6 @@ These are logical page visits per attempt, plus the value bytes read or decoded 
 ### 14.4a Retention (v2.128, Store 1.6)
 
 ```hirsel
-pub type Retain: codec = Forever | Keep(u64)
 pub fn retain_step(mut db: Db, limit: u64) -> Result[Option[Ticket], Error] waits
 ```
 
@@ -6094,7 +6071,7 @@ pub fn changes(r: Reader, a: Snapshot, b: Snapshot) -> Result[Changes, Error] wa
 pub type ChangePage { changes: List[Change], trimmed: List[Trimmed], bounds: List[Bytes], next: Option[Bytes] }
 ```
 
-They replace §13.4's `changes` result and §1.5's `ChangePage`. A `Trimmed` never overlaps a `Change`'s key. Each list is in key order (a span by its `lo`).
+A `Trimmed` never overlaps a `Change`'s key. Each list is in key order (a span by its `lo`).
 
 **Bounds items (v2.61, astra 1998 #2).** `bounds` lists, in id order, the 4-byte key `id` of each Log whose (first_seq, next_seq) differ between a and b, two empty Logs with different bounds included, and of each Log present on one side only. It is the invalidation of the dependency that `bounds` records, `Point(id)` (§14.4). The walk decides it from the two descriptors before any root-stamp shortcut. It carries no value: it is not a slot row, a deletion or a trimmed span, and nothing publishes it. RUNNER G2 matches it against read sets only (RUNNER v2.46 §1.1, "Log bounds are read state").
 
