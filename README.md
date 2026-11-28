@@ -3,7 +3,6 @@
 </p>
 
 <p align="center">
-  A language for agents 🐑<br>
   A native systems language with explicit authority, logical byte budgets, and recorded replay.<br>
   Unbounded generation, bounded execution.
 </p>
