@@ -1,6 +1,5 @@
 pkg_v1.Workspace(
     members: [
-        "archive",
         "auth",
         "av1",
         "blob",
@@ -12,7 +11,6 @@ pkg_v1.Workspace(
         "ffi_laws",
         "fleet",
         "h264",
-        "hybrid",
         "image_core",
         "image_jpeg",
         "image_pipeline",

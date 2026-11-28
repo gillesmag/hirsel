@@ -153,12 +153,10 @@ and `hirsel.lock` v2 records the resolved dependencies.
 - [video_packager](core/programs/video_packager/) — CMAF, HLS, and DASH media packaging.
 - [image_core](core/programs/image_core/) — image probing and transforms, PNG and QOI encoding and decoding, and GIF decoding. AVIF support covers muxing and demuxing encoded AV1 data. Pixel decoding is outside that API.
 - [vector](core/programs/vector/) — exact and IVF-RaBitQ top-k nearest neighbours over a `store` table, read from a transaction.
-- [hybrid](core/programs/hybrid/) — exact reciprocal rank fusion of ranked lists, such as `search` and `vector` results.
 - [spatial](core/programs/spatial/) — Hilbert-curve spatial indexing over a `store` table.
 - [jwtbind](core/programs/jwtbind/) — JWT verification and runner caller binding.
 - [toml](core/programs/toml/) — TOML parser and serializer.
 - [yaml](core/programs/yaml/) — YAML parser and serializer.
-- [archive](core/programs/archive/) — tar (ustar/pax) and zip archive reader and writer with explicit safety limits.
 - [tz](core/programs/tz/) — IANA time zones and instant/local-time conversion.
 - [xml](core/programs/xml/) — streaming and tree XML parser and UTF-8 serializer.
 
@@ -185,6 +183,8 @@ and runtime testing.
 These live in their own repositories under [hirsel-lang](https://github.com/hirsel-lang) and
 build against an installed toolchain.
 
+- [archive](https://github.com/hirsel-lang/archive) (`hirsel.ai/archive`) — reads and writes TAR and ZIP archives with explicit safety limits.
+- [search](https://github.com/hirsel-lang/search) (`hirsel.ai/hybrid`) — fuses ranked lists by exact reciprocal rank fusion.
 - [lash-hirsel](https://github.com/hirsel-lang/lash-hirsel) — durable LLM agent harness and its notes example app.
 - [hirsel-gallery](https://github.com/hirsel-lang/hirsel-gallery) — showcase apps and examples.
 - [hirsel-site](https://github.com/hirsel-lang/hirsel-site) — the hirsel.ai website, written in Hirsel.

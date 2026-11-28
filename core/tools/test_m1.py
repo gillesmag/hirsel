@@ -63,7 +63,7 @@ print(json.dumps({'accepted':True, 'native':{'executable':str(output)}, 'diagnos
                    self.root, self.root / 'store')
 
     def test_darwin_reports_links_and_keeps_going_after_a_failed_package(self):
-        for package in ('archive', 'image_core'):
+        for package in ('h264', 'image_core'):
             directory = self.root / 'core/programs' / package
             directory.mkdir(parents=True)
             (directory / 'hirsel.hcfg').write_text('pkg_v1.Package(name: "local/sample", version: "1.0.0", charge: ChargeV1, sources: [], '
@@ -95,16 +95,16 @@ raise SystemExit(not linked)
         result = subprocess.run(
             [sys.executable, str(Path(__file__).with_name('m1.py')), '--compiler', str(self.compiler),
              '--runtime', str(self.root / 'runtime.a'), '--root', str(self.root),
-             '--target', 'aarch64-apple-darwin', '--only', 'archive', 'image_core',
+             '--target', 'aarch64-apple-darwin', '--only', 'h264', 'image_core',
              '--report', str(artifact)], capture_output=True, text=True,
             env=dict(os.environ, HIRSEL_CONFIG_EXPORTER=str(self.root / 'unavailable-exporter')))
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(
             [(row['program'], row['engine'], row['linked']) for row in json.loads(artifact.read_text())],
-            [('archive', 'cranelift', False), ('archive', 'llvm', False),
+            [('h264', 'cranelift', False), ('h264', 'llvm', False),
              ('image_core', 'cranelift', True), ('image_core', 'llvm', True)],
         )
-        self.assertIn('hirsel.ai/archive@1/tests/law: undefined symbol _fixture', result.stdout)
+        self.assertIn('hirsel.ai/h264@1/tests/law: undefined symbol _fixture', result.stdout)
         self.assertIn('| image_core | llvm | 1/1 |', result.stdout)
 
     def test_debug_lines_choice_reaches_the_build_request(self):

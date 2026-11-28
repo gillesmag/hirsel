@@ -26,12 +26,6 @@ source = "member:effect"
 edges = ["runner@1", "std@1", "store@1"]
 
 [[package]]
-id = "hirsel.ai/archive@1"
-version = "1.0.0"
-source = "member:archive"
-edges = ["std@1"]
-
-[[package]]
 id = "hirsel.ai/av1@1"
 version = "1.0.0"
 source = "member:av1"
@@ -72,12 +66,6 @@ id = "hirsel.ai/h264@1"
 version = "1.0.0"
 source = "member:h264"
 edges = ["media_bits@1", "std@1"]
-
-[[package]]
-id = "hirsel.ai/hybrid@1"
-version = "1.0.0"
-source = "member:hybrid"
-edges = ["std@1"]
 
 [[package]]
 id = "hirsel.ai/image_core@1"

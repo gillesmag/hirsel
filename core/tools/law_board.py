@@ -40,7 +40,7 @@ FOREIGN_GRANTS = {
 }
 # Package IDs renamed by aa5cd037. A pre-cutover baseline still covers these laws.
 SCOPED_LAW_PACKAGES = frozenset((
-    "archive", "ffi_laws", "h264", "image_core", "image_pipeline", "jwtbind",
+    "ffi_laws", "h264", "image_core", "image_pipeline", "jwtbind",
     "postgres", "spatial", "sqlite", "toml", "tz", "vector", "video_packager",
     "xml", "yaml",
 ))
