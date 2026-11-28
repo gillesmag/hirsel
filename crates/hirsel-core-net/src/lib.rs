@@ -576,7 +576,7 @@ mod tests {
     }
 
     #[test]
-    fn secret_grant_names_destinations_only_inside_tls_send() {
+    fn secret_grant_policy_grammar() {
         // TLS-5: `to <patterns>` is CLI sugar for tls_send(<patterns>), so
         // `to mac` sends to the host `mac` and grants no MAC use; a bare name
         // is no policy; the policy is the longest suffix that parses.
@@ -603,6 +603,19 @@ mod tests {
         assert_eq!(
             SecretPolicy::parse("tls_send(a.test) tls_send(b.test)"),
             None
+        );
+        // TLS-5 allows a single AEAD construction on a designation.
+        for uses in [
+            "aead(aes256-gcm) open(chacha20-poly1305)",
+            "open(chacha20-poly1305) open(aes256-gcm)",
+        ] {
+            assert_eq!(SecretPolicy::parse(uses), None, "{uses}");
+            assert!(SecretGrant::new("k", "env:V", uses).is_none(), "{uses}");
+        }
+        let combined = "aead(aes256-gcm) wrap";
+        assert_eq!(
+            policy(&format!("Secret:k=env:V {combined}")),
+            pair("env:V", combined)
         );
     }
     #[test]

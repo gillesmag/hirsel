@@ -117,6 +117,12 @@ impl SecretUse {
         }
     }
 
+    const AEAD: Self = Self(
+        Self::aead(AeadAlg::ChaCha20Poly1305, AeadMode::Seal).0
+            | Self::aead(AeadAlg::Aes128Gcm, AeadMode::Seal).0
+            | Self::aead(AeadAlg::Aes256Gcm, AeadMode::Seal).0,
+    );
+
     /// Each use word in canonical order, with a use ahead of any it implies.
     const WORDS: [(&str, Self); 16] = [
         ("tls_serve", Self::TLS_SERVE),
@@ -213,8 +219,10 @@ impl SecretPolicy {
                 send = Some(patterns);
             } else {
                 let word = SecretUse::word(token)?;
-                // Reject duplicate permissions, including implied uses.
-                if uses.0 & word.0 != 0 {
+                // Reject duplicate permissions and a second AEAD construction.
+                if uses.0 & word.0 != 0
+                    || (uses.0 & SecretUse::AEAD.0 != 0 && word.0 & SecretUse::AEAD.0 != 0)
+                {
                     return None;
                 }
                 uses.0 |= word.0;
@@ -279,12 +287,7 @@ impl SecretPolicy {
             return None;
         }
         let allowed = SecretUse(
-            SecretUse::MAC.0
-                | SecretUse::KDF.0
-                | SecretUse::DIGEST.0
-                | SecretUse::aead(AeadAlg::ChaCha20Poly1305, AeadMode::Seal).0
-                | SecretUse::aead(AeadAlg::Aes128Gcm, AeadMode::Seal).0
-                | SecretUse::aead(AeadAlg::Aes256Gcm, AeadMode::Seal).0,
+            SecretUse::MAC.0 | SecretUse::KDF.0 | SecretUse::DIGEST.0 | SecretUse::AEAD.0,
         );
         (send.is_empty() && allowed.permits(*uses)).then_some(child)
     }
