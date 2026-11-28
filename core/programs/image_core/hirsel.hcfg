@@ -28,8 +28,8 @@ pkg_v1.Package(
     ],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
-        ("media_container", Path(package: "media_container", major: 1, path: "../media_container", authority: [Dir])),
-        ("media_bits", Path(package: "media_bits", major: 1, path: "../media_bits", authority: [])),
+        ("media_container", Inherit),
+        ("media_bits", Inherit),
     ],
     tests: Some(Tests(
         sources: [

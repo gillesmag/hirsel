@@ -937,7 +937,6 @@ name = "hirsel-config-export"
 version = "0.1.0"
 dependencies = [
  "hirsel-config-schema",
- "hirsel-data",
  "hirsel-guard",
 ]
 

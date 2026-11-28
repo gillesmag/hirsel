@@ -22,6 +22,7 @@ Code Hirsel adapts into its own sources is listed in [third-party/NOTICES.md](th
 | `libexec/hirsel/archive_tool` | the Hirsel archive inspection and recovery tool, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/store_tool` | the Hirsel store backup and restore tool, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/.hirsel-debug/*.debug` | detached debug information for the platform executables | Hirsel |
+| `libexec/hirsel/darwin-foreign/*` | Hirsel's Darwin foreign archive scripts, input pins and link stubs | Hirsel |
 | `bin/ld.lld` | the linker, a static PIE (tools/native-toolchain/build-static-lld) | native component `static_lld`, below |
 | `bin/llvm-ar` | the static library archiver | native component `bootstrap_llvm`, below |
 | `bin/llvm-objcopy` | the static library symbol rewriter | native component `bootstrap_llvm`, below |
@@ -2507,6 +2508,10 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
   {
    "contents": "detached debug information for the platform executables",
    "path": "libexec/hirsel/.hirsel-debug/*.debug"
+  },
+  {
+   "contents": "Hirsel's Darwin foreign archive scripts, input pins and link stubs",
+   "path": "libexec/hirsel/darwin-foreign/*"
   },
   {
    "contents": "the linker, a static PIE (tools/native-toolchain/build-static-lld)",

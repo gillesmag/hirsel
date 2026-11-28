@@ -8,5 +8,4 @@ rust-version.workspace = true
 
 [dependencies]
 hirsel-config-schema = { path = "../hirsel-config-schema" }
-hirsel-data = { path = "../hirsel-data" }
 hirsel-guard = { path = "../hirsel-guard" }

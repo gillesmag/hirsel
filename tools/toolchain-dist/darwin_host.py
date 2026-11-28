@@ -31,6 +31,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import darwin_foreign
 import hcfg
 import urllib.request
 
@@ -490,6 +491,9 @@ def build(output, work, release_tag, archives):
          *[option for slot, archive in archives.items() for option in (f'--{slot}', archive)],
          '--target', TARGET, '--link-kit', kit, '--exec-helper', helper_image],
         env=install, stdout=subprocess.DEVNULL)
+    native_tools = ROOT / 'tools/native-toolchain'
+    darwin_foreign.install(output / 'libexec/hirsel/darwin-foreign', kit,
+                           native_tools / 'llvm-23.lock', native_tools / 'darwin', TARGET)
     programs = ROOT / 'tools/toolchain-dist/toolchain_programs.py'
     packages = hcfg.read(ROOT / 'core/programs/toolchain-packages.hcfg', 'toolchain_v1.Packages')['packages']
     run([sys.executable, programs, 'pack', compiler, ROOT / 'core/programs', output / 'core-packages', scratch / 'packs',

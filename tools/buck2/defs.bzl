@@ -734,6 +734,26 @@ def hirsel_dev_fixture_cache(name, hirsel, runtime):
     testdata = ["crates/hirsel-core-driver/src/testdata/" + file for file in ["dev_fixture.sh", "dev_place.hirsel"]]
     _dev_fixture_cache(name = name, hirsel = hirsel, runtime = runtime, libraries = libraries, testdata = testdata, visibility = ["PUBLIC"])
 
+def _darwin_foreign_kit_impl(ctx):
+    output = ctx.actions.declare_output("darwin-foreign", dir = True)
+    sources = ctx.actions.symlinked_dir("foreign-sources", {src.basename: src for src in ctx.attrs.sources})
+    ctx.actions.run(
+        cmd_args("python3", ctx.attrs._install, output.as_output(), ctx.attrs._link_kit[DefaultInfo].default_outputs[0],
+                 ctx.attrs.llvm_lock, sources, APPLE_TARGETS["macos"]["triple"]),
+        category = "darwin_foreign_kit",
+    )
+    return [DefaultInfo(default_output = output)]
+
+hirsel_darwin_foreign_kit = rule(
+    impl = _darwin_foreign_kit_impl,
+    attrs = {
+        "llvm_lock": attrs.source(),
+        "sources": attrs.list(attrs.source()),
+        "_install": attrs.source(default = "root//tools/toolchain-dist:darwin_foreign.py"),
+        "_link_kit": attrs.dep(default = "root//tools/buck2/native-toolchain:kit"),
+    },
+)
+
 def _toolchain_bundle_impl(ctx):
     # The self-contained installation the driver discovers beside itself: the
     # compiler as `hirsel` with RPATH $ORIGIN/lib, libLLVM and the libraries it
@@ -750,12 +770,17 @@ def _toolchain_bundle_impl(ctx):
         compiler = ctx.actions.copy_file("hirsel", ctx.attrs._bolt_compiler, executable_bit_override = True)
     runtime_targets = [HOST_TRIPLE] if ctx.attrs.host_only else RUNTIME_TARGETS.keys()
     embed_targets = [] if ctx.attrs.host_only else EMBED_RUNTIME_TARGETS.keys()
+    foreign_kit = ctx.attrs.foreign_kit[DefaultInfo].default_outputs if ctx.attrs.foreign_kit else []
     script = ctx.actions.write("install.sh", [
         "set -eu",
         'compiler="$1"; mkdir -p "$2" "$3"; root="$(cd "$2" && pwd)"; export TMPDIR="$(cd "$3" && pwd)"',
         'kit="$4"; packages="$5"; platform="$6"; programs="$7"; product="$8"; objcopy="$9"; shift 9',
         '"$compiler" core-product --install "$root" > /dev/null',
-    ] + [
+    ] + ([
+        'foreign="$1"; shift',
+        'mkdir -p "$root/libexec/hirsel"',
+        'cp -R "$foreign" "$root/libexec/hirsel/darwin-foreign"',
+    ] if foreign_kit else []) + [
         '"$compiler" std-product --install "$root" --link-kit "$kit" --target "$1" ' +
         " ".join(['--{} "${{{}}}"'.format(slot, i + 2) for i, slot in enumerate(ctx.attrs.runtimes)]) +
         (' --exec-helper "${{{}}}"'.format(len(ctx.attrs.runtimes) + 2) if triple in EXEC_HELPER_TARGETS else '') +
@@ -786,7 +811,7 @@ def _toolchain_bundle_impl(ctx):
                  ctx.attrs._link_kit[DefaultInfo].default_outputs[0],
                  ctx.attrs.toolchain_packages[DefaultInfo].default_outputs[0],
                  platform_sources, ctx.attrs._programs, ctx.attrs._product,
-                 cmd_args(ctx.attrs._clang[DefaultInfo].default_outputs[0], format = "{}/bin/llvm-objcopy"), runtimes,
+                 cmd_args(ctx.attrs._clang[DefaultInfo].default_outputs[0], format = "{}/bin/llvm-objcopy"), foreign_kit, runtimes,
                  hidden = [ctx.attrs._hcfg] + ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
         env = {"HIRSEL_MEMORY_LIMIT": bundle_memory, "HIRSEL_JOBS": str(DIST_BUNDLE_JOBS)},
         category = "toolchain_bundle",
@@ -804,6 +829,7 @@ hirsel_toolchain_bundle = rule(
         "embed_runtime": attrs.option(attrs.dep(), default = None),
         "exec_helpers": attrs.dep(),
         "host_only": attrs.bool(default = False),
+        "foreign_kit": attrs.option(attrs.dep(), default = None),
         "toolchain_packages": attrs.dep(),
         "platform_sources": attrs.list(attrs.source()),
         "_product": attrs.source(default = "root//tools/toolchain-dist:product.hcfg"),

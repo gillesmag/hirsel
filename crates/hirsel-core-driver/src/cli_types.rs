@@ -50,6 +50,7 @@ pub enum Invocation {
     OpGet(Request<OpGetOption>),
     Help(Request<HelpOption>),
     ConfigExport(Request<ConfigExportOption>),
+    ConfigVectorPackage(Request<NoOption>),
     Compiler(Request<CompilerOption>),
     Simple(Request<NoOption>),
     Lsp(Request<NoOption>),

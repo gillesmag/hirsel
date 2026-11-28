@@ -1,5 +1,8 @@
 //! Versioned toolchain-owned data schemas and their generated Rust projections.
 use hirsel_data::DataError;
+mod vector;
+pub use vector::compose as vector_package;
+
 pub use hirsel_data::{Descriptor, Document, Edit, Limits, PathPart, quote};
 use serde_json::Value;
 #[cfg(test)]

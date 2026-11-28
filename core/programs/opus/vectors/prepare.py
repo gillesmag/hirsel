@@ -4,14 +4,12 @@ from concurrent.futures import ThreadPoolExecutor
 import filecmp
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools/toolchain-dist"))
-import hcfg
 import tarfile
 
 ARCHIVES = (
@@ -95,7 +93,10 @@ def stage(work):
         shutil.copyfile(vectors / filename, work / filename)
 
     # The test runs in its own empty working directory, so its grant is absolute.
-    hcfg.vector_package(codec, vectors, work, fixtures)
+    (work / "hirsel.hcfg").write_bytes(subprocess.check_output([
+        os.environ.get("HIRSEL", "hirsel"), "config", "vector-package",
+        codec / "hirsel.hcfg", codec / "vectors/test.hcfg", fixtures.resolve(),
+    ]))
 
 
 def main():

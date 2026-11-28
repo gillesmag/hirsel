@@ -82,9 +82,16 @@ def distribution_gates(out, call, Raw, reads, slots):
     runtimes = {flag: "//:hirsel-core-rt" + slot["buck_suffix"] + "-archives"
                 for flag, slot in slots.items()}
     platform_sources = Raw('glob(["core/programs/platform/*.hirsel", "core/programs/store-archive-tool/*.hirsel"]) + ["core/programs/platform/hirsel.hcfg", "core/programs/store-archive-tool/hirsel.hcfg"]')
+    out.append("\n" + call("hirsel_darwin_foreign_kit", name="darwin-foreign-kit",
+                            llvm_lock="tools/native-toolchain/llvm-23.lock",
+                            sources=["tools/native-toolchain/darwin/" + name for name in (
+                                "foreign-alloc.h", "foreign-archive.sh", "foreign-cc.sh", "foreign-env.sh",
+                                "foreign-lto.cmake", "prepare-inputs.py", "zig-headers.lock.json",
+                            )]))
     out.append("\n" + call("hirsel_toolchain_bundle", name="hirsel-toolchain", hirsel="//:hirsel-core-driver-bin-hirsel",
                             runtimes=runtimes,
                             embed_runtime="//:hirsel-core-rt-ios-embed-archives",
+                            foreign_kit="//:darwin-foreign-kit",
                             exec_helpers="//:hirsel-exec-helpers",
                             toolchain_packages="//:toolchain-packages",
                             platform_sources=platform_sources,
@@ -129,7 +136,8 @@ def distribution_gates(out, call, Raw, reads, slots):
     out.append("\n" + call("hirsel_script_test", name="gate-distribution-notices", script="tools/tests/distribution_notices.py",
                             args=["--present", *adapted_citations_present(reads)],
                             data=["tools/tests/distribution_notices.py", TOOLCHAIN_MANIFEST, "//tools/toolchain-dist:build",
-                                  "//tools/toolchain-dist:darwin_host.py", "//tools/buck2/native-toolchain:link-kit-source",
+                                  "//tools/toolchain-dist:darwin_host.py", "//tools/toolchain-dist:darwin_foreign.py",
+                                  "//tools/buck2/native-toolchain:link-kit-source",
                                   "//tools/buck2:apple_records.py", "//tools/buck2:generated.py",
                                   "tools/native-toolchain/apple-targets.json",
                                   "//tools/toolchain-dist:install.sh.in", "//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py",

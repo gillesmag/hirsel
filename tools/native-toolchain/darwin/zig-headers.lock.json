@@ -1,0 +1,12 @@
+{
+  "revision": "bff490a23889750de7096d9057c0a432efc929a8",
+  "archive": {
+    "url": "https://codeload.github.com/ziglang/zig/tar.gz/bff490a23889750de7096d9057c0a432efc929a8",
+    "size": 36009006,
+    "sha256": "2dc44daa29401fa10c35e62f724fede7e7c0eea46f06fc101807269fc5f8eafc"
+  },
+  "trees": {
+    "lib/libc/include/any-darwin-any": "656c81e3ec448c5a2cf234f1ccbdaa140858c87c46de1576da2923f4f222b874",
+    "lib/libcxx/include": "5f9a3695c897e9f21ba97ae8de2c43b195e0e0c4b440aafa4474ebfcaf3c4805"
+  }
+}

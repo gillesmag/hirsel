@@ -1,6 +1,6 @@
 //! Prepare a generated vector package using only checked source intervals.
+use crate::{Config, Edit, Limits, PathPart, pkg_v1, quote, read_bounded};
 use PathPart::{Field, Index, Key};
-use hirsel_config_schema::{Config, Edit, Limits, PathPart, pkg_v1, quote, read_bounded};
 use hirsel_data::decode;
 use std::{error::Error, fs::File, path::Path};
 
@@ -15,6 +15,7 @@ fn apply(source: &mut String, edit: Option<Edit>) {
     }
 }
 
+/// Compose a checked test manifest for a generated fixture directory.
 pub fn compose(package: &Path, vector: &Path, directory: &Path) -> Result<String, Failure> {
     let directory = directory
         .to_str()

@@ -94,6 +94,7 @@ def lock_packages(compiler):
 def reached_directories(member, compiler):
     """The package directory and every directory it reaches by path dependency."""
     start = (WORKSPACE / member).resolve()
+    inherited = None
     seen, pending = set(), [start]
     while pending:
         directory = pending.pop()
@@ -109,9 +110,16 @@ def reached_directories(member, compiler):
             data = hcfg.read(manifest, "pkg_v1.Package", compiler)
         else:
             continue
-        for _, binding in data["dependencies"]:
+        for alias, binding in data["dependencies"]:
+            parent = directory
+            if binding["case"] == "Inherit":
+                if inherited is None:
+                    workspace = hcfg.read(WORKSPACE / "hirsel.hcfg", "pkg_v1.Workspace", compiler)
+                    inherited = dict(hcfg.option(workspace["dependencies"]) or [])
+                binding = inherited[alias]
+                parent = WORKSPACE
             if binding["case"] == "Path":
-                pending.append((directory / binding["fields"]["path"]).resolve())
+                pending.append((parent / binding["fields"]["path"]).resolve())
     return [directory.relative_to(ROOT).as_posix() + "/" for directory in seen]
 
 

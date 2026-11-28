@@ -1,18 +1,9 @@
 //! Host bootstrap exporter. The caller pins the accepted root before opening the document.
-mod vector;
 hirsel_guard::install!();
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let usage = "usage: hirsel-config-export MODULE.ROOT FILE";
     let root = args.next().ok_or(usage)?;
-    if root == "--vector-package" {
-        let paths: Vec<_> = args.map(std::path::PathBuf::from).collect();
-        let [package, vector, directory] = paths.as_slice() else {
-            return Err("expected PACKAGE VECTOR DIRECTORY".into());
-        };
-        print!("{}", vector::compose(package, vector, directory)?);
-        return Ok(());
-    }
     let path = args.next().ok_or(usage)?;
     if args.next().is_some() {
         return Err(usage.into());

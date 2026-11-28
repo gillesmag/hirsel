@@ -4,30 +4,16 @@ from pathlib import Path
 import json
 import os
 import random
-import shutil
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools/toolchain-dist"))
-import hcfg
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import codec_vectors
 
 
 def main(work, reference):
     vectors = Path(__file__).resolve().parent
-    codec = vectors.parent
-    fixtures = work / "fixtures"
-    fixtures.mkdir(parents=True, exist_ok=True)
-    staged = work / "codec"
-    staged.mkdir(exist_ok=True)
-    dependencies = ["image_core", "media_container", "media_bits"]
-    hcfg.workspace(work, ["codec", *dependencies])
-    for dependency in dependencies:
-        shutil.copytree(codec.parent / dependency, work / dependency, dirs_exist_ok=True)
-    for name in ("image_jpeg.hirsel", "native.hirsel", "libhirsel_jpeg.a"):
-        shutil.copyfile(codec / name, staged / name)
-    for name in ("tests.hirsel", "example.hirsel"):
-        shutil.copyfile(vectors / name, staged / name)
-    hcfg.vector_package(codec, vectors, staged, fixtures)
+    fixtures = codec_vectors.stage(os.environ.get("HIRSEL", "hirsel"), vectors, work)
 
     direct = work / "direct"
     subprocess.run([

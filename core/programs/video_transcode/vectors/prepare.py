@@ -3,9 +3,8 @@
 Usage: prepare.py WORK law
        prepare.py WORK bench WORKERS
 
-Builds WORK/ as its own Hirsel workspace (a path dependency must be a
-workspace member), with the packages copied from core/programs and the
-test sources from vectors/, and writes fixtures with ffmpeg:
+Stages the declared codec members and uses installed media dependencies.
+FFmpeg writes the fixtures:
 
 law   case 0: H.264 High 640x360 30 fps, 6 s, 3 B-frames, IDRs forced at
               0, 1.3, 2.0, 3.7, 4.1 and 5.5 s (uneven closed GOPs), a 90°
@@ -17,18 +16,18 @@ bench case 0: H.264 1920x1080 30 fps, 20 s, 2 s GOPs, temporal noise and
 """
 
 import json
+import os
 from pathlib import Path
 import shutil
 import struct
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools/toolchain-dist"))
-import hcfg
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import codec_vectors
 
 import numpy as np
 
-PACKAGES = ["av1", "h264", "media_bits", "media_container", "video_packager", "video_yuv"]
 MIB = 1 << 20
 
 # SMPTE ST 2084 constants.
@@ -111,23 +110,8 @@ def main():
     work = Path(sys.argv[1]).resolve()
     mode = sys.argv[2]
     vectors = Path(__file__).resolve().parent
-    package = vectors.parent
-    programs = package.parent
     shutil.rmtree(work, ignore_errors=True)
-    work.mkdir(parents=True)
-    members = PACKAGES + ["video_transcode"]
-    hcfg.workspace(work, members)
-    # Members must resolve inside the workspace, so copy rather than link.
-    for name in PACKAGES:
-        shutil.copytree(programs / name, work / name, ignore=shutil.ignore_patterns("vectors", "hirsel.lock"))
-    target = work / "video_transcode"
-    target.mkdir()
-    for source in package.glob("*.hirsel"):
-        shutil.copyfile(source, target / source.name)
-    shutil.copyfile(vectors / "tests.hirsel", target / "tests.hirsel")
-    fixtures = work / "fixtures"
-    fixtures.mkdir()
-    hcfg.vector_package(package, vectors, target, fixtures)
+    fixtures = codec_vectors.stage(os.environ.get("HIRSEL", "hirsel"), vectors, work)
 
     cases = []
     if mode == "law":

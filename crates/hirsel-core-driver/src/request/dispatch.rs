@@ -257,6 +257,23 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             )?;
             conclude(Outcome::Exit(0))
         }
+        Invocation::ConfigVectorPackage(request) => {
+            let (Some(package), [vector, directory]) =
+                (request.positional.as_deref(), request.arguments.as_slice())
+            else {
+                return Err(
+                    "config vector-package requires PACKAGE.hcfg VECTOR.hcfg ABSOLUTE_FIXTURE_DIR"
+                        .into(),
+                );
+            };
+            let composed = hirsel_config_schema::vector_package(
+                Path::new(package),
+                Path::new(vector),
+                Path::new(directory),
+            )?;
+            std::io::Write::write_all(&mut std::io::stdout().lock(), composed.as_bytes())?;
+            conclude(Outcome::Exit(0))
+        }
         Invocation::Lsp(_) => conclude(Outcome::Exit(crate::lsp::run()?)),
         Invocation::Compiler(request) => run_compiler(request),
     }

@@ -8,9 +8,6 @@ import shutil
 import struct
 import subprocess
 import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools/toolchain-dist"))
-import hcfg
 import tempfile
 
 CODEC = Path(__file__).resolve().parents[1]
@@ -117,7 +114,10 @@ def main(work, reference):
     fixtures.mkdir(parents=True, exist_ok=True)
     shutil.copy2(CODEC / "vectors/tests.hirsel", work)
     # The test runs in its own empty working directory, so its grant is absolute.
-    hcfg.vector_package(CODEC, CODEC / "vectors", work, fixtures)
+    (work / "hirsel.hcfg").write_bytes(subprocess.check_output([
+        os.environ.get("HIRSEL", "hirsel"), "config", "vector-package",
+        CODEC / "hirsel.hcfg", CODEC / "vectors/test.hcfg", fixtures.resolve(),
+    ]))
     executable = work / "reference"
     llvm = Path(os.environ["LLVM_SYS_231_PREFIX"])
     run(llvm / "bin/clang", "-O2", "-I", reference,

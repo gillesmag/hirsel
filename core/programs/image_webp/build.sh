@@ -1,19 +1,28 @@
 #!/bin/sh
 set -eu
-darwin=
+darwin_kit=
 if [ "${1:-}" = --darwin ]; then
-    darwin=1
-    shift
+    if [ "$#" -lt 3 ]; then
+        echo 'usage: build.sh --darwin KIT SCRATCH [hirsel inspect options]' >&2
+        exit 2
+    fi
+    darwin_kit=$(cd "$2" && pwd)
+    mkdir -p -- "$3"
+    darwin_scratch=$(cd "$3" && pwd)
+    shift 3
 fi
 cd "$(dirname "$0")"
 compiler=${HIRSEL:-hirsel}
-llvm=${LLVM_SYS_231_PREFIX:?set LLVM_SYS_231_PREFIX to the pinned LLVM tree}
-stage=$(mktemp -d)
+if [ -n "$darwin_kit" ]; then
+    . "$darwin_kit/foreign-env.sh"
+    darwin_setup "$darwin_scratch"
+else
+    llvm=${LLVM_SYS_231_PREFIX:?set LLVM_SYS_231_PREFIX to the pinned LLVM tree}
+    stage=$(mktemp -d)
+fi
 trap 'rm -rf "$stage"' EXIT
 archive=libhirsel_webp.a
-if [ -n "$darwin" ]; then
-    . ../../../tools/native-toolchain/darwin/foreign-archive.sh
-    darwin_compilers
+if [ -n "$darwin_kit" ]; then
     archive=libhirsel_webp-aarch64-apple-darwin.a
 fi
 "$compiler" inspect . --foreign-header hirsel.ai/image_webp@1/native "$@" > "$stage/native.h"
@@ -26,19 +35,19 @@ cp hirsel_webp.c "$stage"
         sha256sum --check --status || { echo 'libwebp v1.6.0 source checksum mismatch' >&2; exit 1; }
     tar -xf libwebp.tar.gz
     cd libwebp-1.6.0
-    if [ -n "$darwin" ]; then
-        cmake -S . -B build -G Ninja -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR=arm64 \
-            -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_C_COMPILER="$stage/darwin-cc" \
-            -DCMAKE_PROJECT_INCLUDE="$darwin_tools/foreign-lto.cmake" \
+    if [ -n "$darwin_kit" ]; then
+        cmake -S . -B build -G Ninja -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR="$darwin_arch" \
+            -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_C_COMPILER="$darwin_kit/darwin-cc" \
+            -DCMAKE_PROJECT_INCLUDE="$darwin_kit/foreign-lto.cmake" \
             -DCMAKE_AR="$llvm/bin/llvm-ar" -DCMAKE_RANLIB="$llvm/bin/llvm-ranlib" \
-            -DCMAKE_C_FLAGS="-O2 -std=c11 -fPIC -fno-strict-aliasing -ffile-prefix-map=$PWD=." \
+            -DCMAKE_C_FLAGS="-O2 -std=c11 -fPIC -fno-strict-aliasing \"-ffile-prefix-map=$PWD=.\"" \
             -DBUILD_SHARED_LIBS=OFF -DWEBP_BUILD_LIBWEBPMUX=OFF -DWEBP_BUILD_ANIM_UTILS=OFF \
             -DWEBP_BUILD_CWEBP=OFF -DWEBP_BUILD_DWEBP=OFF -DWEBP_BUILD_IMG2WEBP=OFF \
             -DWEBP_BUILD_VWEBP=OFF -DWEBP_BUILD_WEBPINFO=OFF -DWEBP_BUILD_EXTRAS=OFF
         cmake --build build --target webp webpdemux --parallel "${HIRSEL_JOBS:-4}"
-        "$stage/darwin-cc" -std=c11 -O2 -flto -fPIC -fno-strict-aliasing -Wall -Wextra -Werror \
+        "$darwin_kit/darwin-cc" -std=c11 -O2 -flto -fPIC -fno-strict-aliasing -Wall -Wextra -Werror \
             -Wno-unterminated-string-initialization -I src -c ../hirsel_webp.c -o ../hirsel_webp.o
-        darwin_archive "../$archive" hwebp_ ../hirsel_webp.o \
+        "$darwin_kit/foreign-archive.sh" "../$archive" hwebp_ ../hirsel_webp.o \
             build/libwebpdemux.a build/libwebp.a build/libsharpyuv.a
         exit
     fi

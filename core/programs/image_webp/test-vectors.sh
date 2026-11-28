@@ -9,6 +9,7 @@ work=$1
 reference=$2
 data=$3
 shift 3
-python3 "$codec/vectors/prepare.py" "$work" "$reference" "$data" "$llvm"
-"$compiler" test "$work/image_webp" --exact hirsel.ai/image_webp@1/tests/libwebp_vectors \
+HIRSEL="$compiler" python3 "$codec/vectors/prepare.py" "$work" "$reference" "$data" "$llvm"
+"$compiler" lock "$work/image_webp"
+"$compiler" test "$work/image_webp" --frozen --exact hirsel.ai/image_webp@1/tests/libwebp_vectors \
     --exact hirsel.ai/image_webp@1/tests/decode_lossless_rgba --grant Foreign=hirsel.ai/image_webp@1/webp/Webp "$@"

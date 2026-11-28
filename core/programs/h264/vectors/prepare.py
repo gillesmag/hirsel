@@ -17,8 +17,8 @@ import struct
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools/toolchain-dist"))
-import hcfg
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import codec_vectors
 import tarfile
 
 TARBALL_SHA256 = "5178775c8b440073e70920e97d195efff721c0e56d0a78cc82c919e95d54924d"
@@ -185,20 +185,8 @@ def encode_vector(reference, source, fixtures, index, profile, arm):
 def main():
     work, reference_dir, tarball = (Path(arg).resolve() for arg in sys.argv[1:])
     vectors = Path(__file__).resolve().parent
-    codec = vectors.parent
-    fixtures = work / "fixtures"
-    package = work / "h264"
     shutil.rmtree(work, ignore_errors=True)
-    fixtures.mkdir(parents=True)
-    package.mkdir()
-    # A path dependency must be a workspace member.
-    hcfg.workspace(work, ["h264", "media_bits"])
-    shutil.copytree(codec.parent / "media_bits", work / "media_bits")
-    for filename in ("h264.hirsel", "native.hirsel", "libhirsel_h264.a"):
-        shutil.copyfile(codec / filename, package / filename)
-    shutil.copyfile(vectors / "tests.hirsel", package / "tests.hirsel")
-    # The test runs in its own empty working directory, so its grant is absolute.
-    hcfg.vector_package(codec, vectors, package, fixtures)
+    fixtures = codec_vectors.stage(os.environ.get("HIRSEL", "hirsel"), vectors, work)
 
     with tarball.open("rb") as archive:
         if hashlib.file_digest(archive, "sha256").hexdigest() != TARBALL_SHA256:

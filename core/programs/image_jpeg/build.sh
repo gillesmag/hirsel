@@ -1,21 +1,30 @@
 #!/bin/sh
 set -eu
-darwin=
+darwin_kit=
 if [ "${1:-}" = --darwin ]; then
-    darwin=1
-    shift
+    if [ "$#" -lt 3 ]; then
+        echo 'usage: build.sh --darwin KIT SCRATCH [hirsel inspect options]' >&2
+        exit 2
+    fi
+    darwin_kit=$(cd "$2" && pwd)
+    mkdir -p -- "$3"
+    darwin_scratch=$(cd "$3" && pwd)
+    shift 3
 fi
 cd "$(dirname "$0")"
 compiler=${HIRSEL:-hirsel}
-llvm=${LLVM_SYS_231_PREFIX:?set LLVM_SYS_231_PREFIX to the pinned LLVM tree}
 version=3.2.1
 source_sha=6f5819c51649bce2571a23b1b0cd41eae2f57fc3f8908c7ec9e7047efb65ca13
-stage=$(mktemp -d)
+if [ -n "$darwin_kit" ]; then
+    . "$darwin_kit/foreign-env.sh"
+    darwin_setup "$darwin_scratch"
+else
+    llvm=${LLVM_SYS_231_PREFIX:?set LLVM_SYS_231_PREFIX to the pinned LLVM tree}
+    stage=$(mktemp -d)
+fi
 trap 'rm -rf "$stage"' EXIT
 archive=libhirsel_jpeg.a
-if [ -n "$darwin" ]; then
-    . ../../../tools/native-toolchain/darwin/foreign-archive.sh
-    darwin_compilers
+if [ -n "$darwin_kit" ]; then
     archive=libhirsel_jpeg-aarch64-apple-darwin.a
 fi
 "$compiler" inspect . --foreign-header hirsel.ai/image_jpeg@1/native "$@" > "$stage/native.h"
@@ -30,14 +39,14 @@ cp hirsel_jpeg.c "$stage"
     }
     tar -xf jpeg.tar.gz
     src="libjpeg-turbo-$version"
-    flags="-O2 -fPIC -fno-ident -fno-strict-aliasing -DNO_GETENV -ffile-prefix-map=$PWD=."
+    flags="-O2 -fPIC -fno-ident -fno-strict-aliasing -DNO_GETENV \"-ffile-prefix-map=$PWD=.\""
     set -- -DCMAKE_C_COMPILER="$llvm/bin/clang" -DCMAKE_C_COMPILER_TARGET=x86_64-unknown-linux-gnu
     require_simd=ON
-    if [ -n "$darwin" ]; then
+    if [ -n "$darwin_kit" ]; then
         require_simd=OFF
-        set -- -DCMAKE_C_COMPILER="$stage/darwin-cc" -DCMAKE_SYSTEM_NAME=Darwin \
-            -DCMAKE_SYSTEM_PROCESSOR=arm64 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
-            -DCMAKE_PROJECT_INCLUDE="$darwin_tools/foreign-lto.cmake" -DWITH_SIMD=OFF
+        set -- -DCMAKE_C_COMPILER="$darwin_kit/darwin-cc" -DCMAKE_SYSTEM_NAME=Darwin \
+            -DCMAKE_SYSTEM_PROCESSOR="$darwin_arch" -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+            -DCMAKE_PROJECT_INCLUDE="$darwin_kit/foreign-lto.cmake" -DWITH_SIMD=OFF
     fi
     cmake -S "$src" -B codec -G Ninja \
         "$@" \
@@ -46,10 +55,10 @@ cp hirsel_jpeg.c "$stage"
         -DBUILD=20261124 -DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DREQUIRE_SIMD="$require_simd" \
         -DWITH_ARITH_DEC=OFF -DWITH_ARITH_ENC=OFF -DWITH_TURBOJPEG=OFF -DWITH_TOOLS=OFF -DWITH_TESTS=OFF
     cmake --build codec --target jpeg-static --parallel "${HIRSEL_JOBS:-4}"
-    if [ -n "$darwin" ]; then
-        "$stage/darwin-cc" -std=c11 -O2 -flto -fPIC -fno-strict-aliasing -Wall -Wextra -Werror \
+    if [ -n "$darwin_kit" ]; then
+        "$darwin_kit/darwin-cc" -std=c11 -O2 -flto -fPIC -fno-strict-aliasing -Wall -Wextra -Werror \
             -Wno-unterminated-string-initialization -I codec -I "$src/src" -c hirsel_jpeg.c -o hirsel_jpeg.o
-        darwin_archive "$archive" hjpg_ hirsel_jpeg.o codec/libjpeg.a
+        "$darwin_kit/foreign-archive.sh" "$archive" hjpg_ hirsel_jpeg.o codec/libjpeg.a
         exit
     fi
     "$llvm/bin/clang" --target=x86_64-unknown-linux-gnu -std=c11 -O2 \

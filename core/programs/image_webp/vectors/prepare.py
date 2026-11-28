@@ -1,14 +1,14 @@
 """Run the pinned upstream libwebp directly to make the wrapper's test fixtures."""
 
 import json
+import os
 from pathlib import Path
-import shutil
 import struct
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools/toolchain-dist"))
-import hcfg
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import codec_vectors
 
 
 TEST_DATA_REVISION = "06ddd96e276c2c638a72d39d3c0f340afd61978c"
@@ -65,34 +65,13 @@ def reference(executable, mode, infile, outfile):
         subprocess.run([executable, mode, infile], stdout=target, check=True)
 
 
-def stage_dependency(programs, work, name):
-    original = programs / name
-    target = work / name
-    target.mkdir(exist_ok=True)
-    for filename in hcfg.package_files(original):
-        shutil.copyfile(original / filename, target / filename)
-
-
 def main():
     work, libs, test_data, llvm = (Path(arg).resolve() for arg in sys.argv[1:])
     revision = subprocess.check_output(["git", "-C", test_data, "rev-parse", "HEAD"], text=True).strip()
     if revision != TEST_DATA_REVISION:
         raise SystemExit(f"expected libwebp test data at {TEST_DATA_REVISION}")
     vectors = Path(__file__).resolve().parent
-    codec = vectors.parent
-    fixtures = work / "fixtures"
-    fixtures.mkdir(parents=True, exist_ok=True)
-    package = work / "image_webp"
-    package.mkdir(exist_ok=True)
-    dependencies = ("image_core", "media_container", "media_bits")
-    for name in dependencies:
-        stage_dependency(codec.parent, work, name)
-    hcfg.workspace(work, [*dependencies, "image_webp"])
-    for filename in ("webp.hirsel", "native.hirsel", "libhirsel_webp.a"):
-        shutil.copyfile(codec / filename, package / filename)
-    for filename in ("tests.hirsel", "example.hirsel"):
-        shutil.copyfile(vectors / filename, package / filename)
-    hcfg.vector_package(codec, vectors, package, fixtures)
+    fixtures = codec_vectors.stage(os.environ.get("HIRSEL", "hirsel"), vectors, work)
 
     executable = work / "reference"
     subprocess.run([

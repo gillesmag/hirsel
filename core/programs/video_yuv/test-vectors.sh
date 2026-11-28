@@ -10,17 +10,10 @@ work=$(cd "$1" && pwd)
 reference=$(cd "$2" && pwd)
 shift 2
 cp "$codec"/*.hirsel "$codec"/*.a "$codec/vectors/tests.hirsel" "$work"
-python3 - "$codec" "$work" <<'PYTHON'
-from pathlib import Path
-import sys
-
-codec, work = map(Path, sys.argv[1:])
-sys.path.insert(0, str(codec.parents[2] / "tools/toolchain-dist"))
-import hcfg
-hcfg.vector_package(codec, codec / "vectors", work, work / "fixtures")
-PYTHON
+"$compiler" config vector-package "$codec/hirsel.hcfg" "$codec/vectors/test.hcfg" "$work/fixtures" > "$work/hirsel.hcfg"
 "$llvm/bin/clang" -O2 -std=c11 -Wall -Wextra -Werror -I "$reference/include" \
     "$codec/vectors/reference.c" "$reference/libyuv.a" -o "$work/reference"
 (cd "$work/fixtures" && ../reference)
-"$compiler" test "$work" --exact hirsel.ai/video_yuv@1/tests/direct_libyuv_vectors \
+"$compiler" lock "$work"
+"$compiler" test "$work" --frozen --exact hirsel.ai/video_yuv@1/tests/direct_libyuv_vectors \
     --grant Foreign=hirsel.ai/video_yuv@1/video_yuv/Yuv "$@"

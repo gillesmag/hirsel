@@ -1,35 +1,13 @@
 #!/usr/bin/env python3
 """Stage the conformance package and generate the independent ffmpeg fixtures."""
-import json
+import os
 from pathlib import Path
 import shlex
-import shutil
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools/toolchain-dist"))
-import hcfg
-
-
-def stage(work):
-    vectors = Path(__file__).resolve().parent
-    programs = vectors.parent.parent
-    packages = (
-        "av1", "h264", "image_core", "image_jpeg", "image_pipeline", "image_webp", "media_bits",
-        "media_container", "video_yuv", "video_thumb",
-    )
-    for name in packages:
-        source = programs / name
-        target = work / name
-        target.mkdir(parents=True, exist_ok=True)
-        for filename in hcfg.package_files(source):
-            shutil.copyfile(source / filename, target / filename)
-    hcfg.workspace(work, packages)
-    fixtures = work / "fixtures"
-    fixtures.mkdir(exist_ok=True)
-    hcfg.vector_package(vectors.parent, vectors, work / "video_thumb", fixtures)
-    shutil.copyfile(vectors / "tests.hirsel", work / "video_thumb" / "tests.hirsel")
-    return fixtures
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import codec_vectors
 
 
 def generate(fixtures):
@@ -71,6 +49,7 @@ def generate(fixtures):
 
 if __name__ == "__main__":
     work = Path(sys.argv[1]).resolve()
-    fixtures = stage(work)
+    vectors = Path(__file__).resolve().parent
+    fixtures = codec_vectors.stage(os.environ.get("HIRSEL", "hirsel"), vectors, work)
     if "--stage-only" not in sys.argv[2:]:
         generate(fixtures)

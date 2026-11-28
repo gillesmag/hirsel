@@ -61,4 +61,8 @@ pkg_v1.Workspace(
         "xml",
         "yaml",
     ],
+    dependencies: Some([
+        ("media_bits", Path(package: "media_bits", major: 1, path: "media_bits", authority: [])),
+        ("media_container", Path(package: "media_container", major: 1, path: "media_container", authority: [Dir])),
+    ]),
 )

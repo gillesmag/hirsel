@@ -1,21 +1,32 @@
 #!/bin/sh
 set -eu
-target=x86_64-unknown-linux-gnu
+darwin_kit=
 if [ "${1:-}" = --darwin ]; then
-    target=aarch64-apple-darwin
-    shift
+    if [ "$#" -lt 3 ]; then
+        echo 'usage: build.sh --darwin KIT SCRATCH [hirsel inspect options]' >&2
+        exit 2
+    fi
+    darwin_kit=$(cd "$2" && pwd)
+    mkdir -p -- "$3"
+    darwin_scratch=$(cd "$3" && pwd)
+    shift 3
 fi
 cd "$(dirname "$0")"
 compiler=${HIRSEL:-hirsel}
-llvm=${LLVM_SYS_231_PREFIX:?set LLVM_SYS_231_PREFIX to the pinned LLVM tree}
-stage=$(mktemp -d)
+if [ -n "$darwin_kit" ]; then
+    . "$darwin_kit/foreign-env.sh"
+    darwin_setup "$darwin_scratch"
+else
+    llvm=${LLVM_SYS_231_PREFIX:?set LLVM_SYS_231_PREFIX to the pinned LLVM tree}
+    stage=$(mktemp -d)
+fi
 trap 'rm -rf "$stage"' EXIT
 "$compiler" inspect . --foreign-header hirsel.ai/ffi_laws@1/native "$@" > "$stage/native.h"
-if [ "$target" = aarch64-apple-darwin ]; then
-    ../../../tools/native-toolchain/darwin/foreign-cc.sh -std=c11 -O2 -fPIC \
+if [ -n "$darwin_kit" ]; then
+    "$darwin_kit/darwin-cc" -std=c11 -O2 -fPIC \
         -I "$stage" -c laws.c -o "$stage/laws.o"
     archive=libffi_laws-aarch64-apple-darwin.a
-    "$llvm/bin/llvm-ar" --format=darwin rcs "$stage/$archive" "$stage/laws.o"
+    "$darwin_kit/foreign-archive.sh" --native "$stage/$archive" "$stage/laws.o"
     cp "$stage/$archive" "$archive"
     exit
 fi

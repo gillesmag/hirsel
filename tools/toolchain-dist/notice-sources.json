@@ -54,6 +54,9 @@
     "libexec/hirsel/.hirsel-debug/*.debug": {
       "contents": "detached debug information for the platform executables"
     },
+    "libexec/hirsel/darwin-foreign/*": {
+      "contents": "Hirsel's Darwin foreign archive scripts, input pins and link stubs"
+    },
     "@llvm_library@": {
       "native": "engine_llvm",
       "contents": "the compiler's LLVM library (tools/native-toolchain/build-libllvm)"

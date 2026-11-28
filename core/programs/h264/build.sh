@@ -1,19 +1,26 @@
 #!/bin/sh
 set -eu
-darwin=
+darwin_kit=
 if [ "${1:-}" = --darwin ]; then
-    darwin=1
-    shift
+    if [ "$#" -lt 3 ]; then
+        echo 'usage: build.sh --darwin KIT SCRATCH [hirsel inspect options]' >&2
+        exit 2
+    fi
+    darwin_kit=$(cd "$2" && pwd)
+    mkdir -p -- "$3"
+    darwin_scratch=$(cd "$3" && pwd)
+    shift 3
 fi
 cd "$(dirname "$0")"
 compiler=${HIRSEL:-hirsel}
-llvm=${LLVM_SYS_231_PREFIX:?set LLVM_SYS_231_PREFIX to the pinned LLVM tree}
-stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
-if [ -n "$darwin" ]; then
-    . ../../../tools/native-toolchain/darwin/foreign-archive.sh
-    darwin_compilers
+if [ -n "$darwin_kit" ]; then
+    . "$darwin_kit/foreign-env.sh"
+    darwin_setup "$darwin_scratch"
+else
+    llvm=${LLVM_SYS_231_PREFIX:?set LLVM_SYS_231_PREFIX to the pinned LLVM tree}
+    stage=$(mktemp -d)
 fi
+trap 'rm -rf "$stage"' EXIT
 "$compiler" inspect . --foreign-header hirsel.ai/h264@1/native "$@" > "$stage/native.h"
 cp hirsel_h264.cpp decoder-allocation.patch "$stage"
 (
@@ -31,15 +38,15 @@ cp hirsel_h264.cpp decoder-allocation.patch "$stage"
     patch --batch -p1 < ../decoder-allocation.patch
     cxx="-fPIC -fno-ident -fno-exceptions -fno-rtti -fcheck-new -fno-threadsafe-statics -fno-sized-deallocation"
     printf '%s\n' '#include "native.h"' 'HIRSEL_ABI_TEXT' > ../abi.c
-    if [ -n "$darwin" ]; then
-        make -j "${HIRSEL_JOBS:-4}" ARCH=arm64 OS=darwin USE_ASM=No \
-            CC="$stage/darwin-cc" CXX="$stage/darwin-cxx" AR="$llvm/bin/llvm-ar" \
-            CFLAGS_OPT="-O2 -flto -ffile-prefix-map=$PWD=. -DHIRSEL_WRAP_CALLOC -include $darwin_tools/foreign-alloc.h" \
+    if [ -n "$darwin_kit" ]; then
+        make -j "${HIRSEL_JOBS:-4}" ARCH="$darwin_arch" OS=darwin USE_ASM=No \
+            CC="\"$darwin_kit/darwin-cc\"" CXX="\"$darwin_kit/darwin-cxx\"" AR="\"$llvm/bin/llvm-ar\"" \
+            CFLAGS_OPT="-O2 -flto \"-ffile-prefix-map=$PWD=.\" -DHIRSEL_WRAP_CALLOC -include \"$darwin_kit/foreign-alloc.h\"" \
             CXXFLAGS="$cxx" libopenh264.a
-        "$stage/darwin-cxx" -std=c++17 -O2 -flto $cxx -Wall -Wextra -Werror \
+        "$darwin_kit/darwin-cxx" -std=c++17 -O2 -flto $cxx -Wall -Wextra -Werror \
             -I codec/api/wels -c ../hirsel_h264.cpp -o ../hirsel_h264.o
-        "$stage/darwin-cc" -flto -fPIC -c ../abi.c -o ../abi.o
-        darwin_archive ../libhirsel_h264-aarch64-apple-darwin.a hh264_ \
+        "$darwin_kit/darwin-cc" -flto -fPIC -c ../abi.c -o ../abi.o
+        "$darwin_kit/foreign-archive.sh" ../libhirsel_h264-aarch64-apple-darwin.a hh264_ \
             ../hirsel_h264.o ../abi.o libopenh264.a
         exit
     fi
@@ -68,7 +75,7 @@ cp hirsel_h264.cpp decoder-allocation.patch "$stage"
     fi
 )
 archive=libhirsel_h264.a
-if [ -n "$darwin" ]; then
+if [ -n "$darwin_kit" ]; then
     archive=libhirsel_h264-aarch64-apple-darwin.a
 fi
 cp "$stage/$archive" "$archive"

@@ -7,7 +7,8 @@ compiler=${HIRSEL:-hirsel}
 work=$1
 reference=$2
 shift 2
-python3 "$codec/vectors/prepare.py" "$work" "$reference"
-"$compiler" test "$work/codec" --exact hirsel.ai/image_jpeg@1/tests/libjpeg_vectors \
+HIRSEL="$compiler" python3 "$codec/vectors/prepare.py" "$work" "$reference"
+"$compiler" lock "$work/image_jpeg"
+"$compiler" test "$work/image_jpeg" --frozen --exact hirsel.ai/image_jpeg@1/tests/libjpeg_vectors \
     --exact hirsel.ai/image_jpeg@1/tests/decode_rgb_strips \
     --grant Foreign=hirsel.ai/image_jpeg@1/image_jpeg/Jpeg "$@"

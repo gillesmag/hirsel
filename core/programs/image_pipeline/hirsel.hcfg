@@ -16,7 +16,7 @@ pkg_v1.Package(
         ("image_jpeg", Path(package: "hirsel.ai/image_jpeg", major: 1, path: "../image_jpeg", authority: [Foreign])),
         ("image_webp", Path(package: "hirsel.ai/image_webp", major: 1, path: "../image_webp", authority: [Foreign])),
         ("av1", Path(package: "hirsel.ai/av1", major: 1, path: "../av1", authority: [Foreign])),
-        ("media_bits", Path(package: "media_bits", major: 1, path: "../media_bits", authority: [])),
+        ("media_bits", Inherit),
         ("video_yuv", Path(package: "hirsel.ai/video_yuv", major: 1, path: "../video_yuv", authority: [Foreign])),
     ],
     tests: Some(Tests(

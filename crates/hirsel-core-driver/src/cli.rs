@@ -108,10 +108,12 @@ commands! {
         Simple(NoOption), Namespace: HELP;
     "op get", "op get OP [--wait[=DURATION]] [--context NAME|/ABSOLUTE/FILE] [--json]", "Read a pinned host or Store operation.";
         [Operation] OpGet(OpGetOption), Operation: HELP, Context as Once, Wait as Once, Json;
-    "config", "config <export>", "Read a typed configuration document.";
+    "config", "config <export|vector-package>", "Read a typed configuration document.";
         Simple(NoOption), Namespace: HELP;
     "config export", "config export FILE --json", "Export a checked configuration as versioned JSON.";
         ConfigExport(ConfigExportOption), One: HELP, Json;
+    "config vector-package", "config vector-package PACKAGE.hcfg VECTOR.hcfg ABSOLUTE_FIXTURE_DIR", "Compose a checked package manifest for a vector suite and write it to stdout.";
+        ConfigVectorPackage(NoOption), Many: HELP;
     "check", "check [package-dir] [options]", "Check a package or an explicit input manifest.";
         Compiler(CompilerOption), One:
             PackageStore, Locked, Frozen, HELP, Json, SourceCore, SourceStd, CoreProduct, Entry, Libraries,

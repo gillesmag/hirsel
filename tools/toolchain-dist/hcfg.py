@@ -55,29 +55,9 @@ def product(path, compiler=None):
                 row[field] = value
     return data
 
-def vector_package(package, vectors, destination, directory):
-    text = subprocess.check_output([host_exporter(), '--vector-package',
-                                    package / 'hirsel.hcfg', vectors / 'test.hcfg', directory.resolve()])
-    (destination / 'hirsel.hcfg').write_bytes(text)
-
-
 def workspace(directory, members):
     (directory / 'hirsel.hcfg').write_text(
         'pkg_v1.Workspace(members: ' + json.dumps(list(members), ensure_ascii=False) + ')\n')
-
-
-def package_files(directory):
-    package = read(directory / 'hirsel.hcfg', 'pkg_v1.Package')
-    yield 'hirsel.hcfg'
-    yield from dict(package['sources'])
-    if tests := option(package['tests']):
-        yield from dict(tests['sources'])
-    for _, module in option(package['foreign']) or []:
-        fields = module['fields']
-        if module['case'] == 'Native':
-            yield from (archive['file'] for archive in fields['archives'])
-        else:
-            yield fields['file']
 
 
 def package(directory, compiler=None):
