@@ -601,6 +601,19 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     if !has_closed(oc.events, moq.ERR_INVALID_PARAMETER) {
         fail("REQUEST_OK narrowing did not refuse LARGEST_OBJECT on PUBLISH_NAMESPACE")
     }
+    // 6b. A server whose Limits.requests is zero grants no bidirectional stream: the client
+    //     cannot open a request at all.
+    let none_lim = moq.Limits(requests: 0, tracks: 16, control_bytes: 65535, object_bytes: 65536,
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
+    let mut zc = native_client(131)
+    let mut zs = native_server(132, none_lim)
+    establish_native(mut zc, mut zs, lim, b"moq.test", b"/zero", None)
+    if let Some(mut zsess) = zc.sess {
+        if let Ok(_) = moq.subscribe(mut zsess, mut zc.io, 4, track(ns1(b"zero"), b"t"), NoFilter,
+            10, None) {
+            fail("a peer granting zero requests still let one request stream open")
+        }
+    }
     // 7. The SETUP token is gone from the session once the SETUP that carried it is sent.
     let Some(take sent_setup) = replace(mut oc.sess, None) else {
         fail("missing oc session")
