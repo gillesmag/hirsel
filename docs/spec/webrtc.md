@@ -902,8 +902,10 @@ produces `Lost` before the head. Session or membership end also produces `Lost`.
 `complete` starts a full roster image. `snapshot` means all members at the revision
 have been delivered when the Part ends. `room_client.send` accepts one `RoomOut`.
 
-Each new admission gets the lowest free local ID below `RoomLimits.ids` and the
-next increasing room epoch. A reused ID is above its fence. Signals identify peers
+In a local room each new admission gets the lowest free ID below `RoomLimits.ids`
+and the next increasing room epoch. A cascaded room takes its canonical ID and
+epoch from the serving home under [CAS-1](sfu_cascade.md#cas-1-topology-and-the-directory-contract).
+A reused ID is above its fence. Signals identify peers
 by their stamped room numbers. A sender cannot select another seat. The adapter
 unicasts offer, answer, candidate, glare and layers. Only the receiving peer learns
 its ICE password. `Published`, `Unpublished`, `Speakers` and `Fenced` are room
@@ -969,10 +971,10 @@ be delivered and has the same result as a refused one.
 A full media inbox drops an offer or answer carry, leaving the offer outstanding.
 
 `Left` or absence from a proven roster revokes that admission. The application
-kicks by withdrawing the room grant. A seat without a session fences immediately.
-A seat being built admits and revokes when the build reports. Otherwise send
-`Fenced(peer, epoch)` to the room when RTC-7 completes, or immediately if there
-was nothing to fence.
+kicks by withdrawing the room grant. A seat being built admits and revokes when the build reports. In a local room,
+send `Fenced(peer, epoch)` when RTC-7 completes, or immediately for a seat with
+nothing to fence. In a cascaded room, report the original ticket at global
+completion under [CAS-4](sfu_cascade.md#cas-4-the-cross-node-fence).
 
 The publisher's departure, including rejoin after `Shut`, ends all its publications.
 Emit `Unpublished(id)` once per publication. Free subscriber sections only with the
@@ -1170,9 +1172,9 @@ before it starts a cascade task, creates a door or charges the ledger.
 
 On revoke, the cascade adapter applies the local fence, discards staged output
 and queued room datagrams, and purges repair history for the fenced admission
-before acknowledging the order. Revoke can fence an absent ID up to
-`RoomLimits.ids`. `SetLease` updates the room's lease deadline and guard on each
-routing unit and purges expired outbox entries. [Cascade fence and lease rules](sfu_cascade.md#cas-4-the-cross-node-fence)
+before acknowledging the order. Revoke can fence an absent ID below
+`RoomLimits.ids`. With leases enabled, each routing unit blocks room media in
+`AwaitingLease`. `SetLease` installs the lease state and purges ineligible outbox entries. [Cascade fence and lease rules](sfu_cascade.md#cas-4-the-cross-node-fence)
 
 Count non-service seats only (`room_peers` excludes the service's own `you` and
 `former` numbers). Emit `Empty(name, room, idle_ns)` once after continuous

@@ -196,27 +196,37 @@ window:
 
 ## FLT-5: Dedicated `Directory[K]` Places (Archetype B)
 
-`Directory[K]` (`core/programs/fleet/directory.hirsel`, `core/programs/fleet/directory_place.hirsel`)
-runs in dedicated, ordinary durable `Place`s partitioned by keyspace — never inside `fleet@1` —
-so controller takeovers, disruption freezes and Fleet deploys never stall ephemeral room, relay
-or cache failovers.
+Fleet and the SFU use the same `Directory[K]` package. It depends only on std, Store
+and Runner. Each partition is a dedicated durable Place with its own writer and Store
+identity. Controller takeover or a Fleet disruption freeze does not suspend its leases.
 
-### Partitioning and durable Place schema
+### Partition and holder
 
-Each `Directory[K]` Place owns one closed keyspace interval `[min_key, max_key]` compared over
-the canonical order-preserving `std.codec.Key[K]` byte encoding. A key outside the partition's
-bounds is refused with `OutOfPartition`.
+A partition owns the closed interval `[min_key, max_key]` in the canonical
+order-preserving `std.codec.Key[K]` encoding. A key outside it gives `OutOfPartition`.
+Its `<name>.meta` cell records the partition identity and bounds, drift bound,
+default lease and cap, greatest granted duration `L_max`, and writer epoch
+`dir_epoch`. A reopen uses the recorded configuration and refuses a mismatch.
+The `<name>.leases` table records each key's term, holder, grant duration,
+writer epoch, last head and holder samples, renewal sequence, exclusion
+deadline and application payload.
+The row distinguishes a first-renew window, an active term and a retired term.
 
-Each partition stores two durable collections inside its own `store.Declare` schema (never
-shared with `fleet@1`'s tables):
+The holder is the catalog's enrolled node and incarnation plus a fresh certified
+session key held exclusively by the launch that owns the grant ledger. The Place's
+`bind` verifies the issuer, directory namespace, current host assignment, role and
+possession of the key by channel-bound or one-use proof. It binds a stable `Caller`
+to that owner. The holder lease identifies the verified key by its 32-byte digest.
+Each entry checks current eligibility and the bound caller. A mutation
+compares the expected term and, for an incumbent operation, the recorded holder in
+the same transaction. A holder can reconnect with that key while it owns the ledger.
+Closing the room or losing the ledger retires its term locally. A new launch needs
+its own key even within the same host incarnation.
 
-- **`<name>.meta` (`store.Cell[PartitionMeta]`):** durable partition identity (`partition_id`),
-  keyspace bounds (`min_key_bytes`, `max_key_bytes`), fleet drift bound `drift_ppm` (`d`),
-  durable lease-duration high-water mark `max_lease_ns` (`L_max`), and monotone directory Place
-  epoch `dir_epoch`.
-- **`<name>.leases` (`store.Table[K, LeaseRow]`):** per-key term CAS state: `(holder_node,
-  holder_incarnation, term, lease_ns, dir_epoch, last_dir_boot_ns, lease_end_boot_ns,
-  last_holder_boot_ns, seq, payload)`.
+Clients authenticate the directory endpoint and require the expected Store identity.
+Cross-host writer succession uses the Store's `objects@1` claim under `ClaimAuth`.
+A `log@1` writer reopens on the same host. Operators must never run independent
+byte copies of a directory Store as the same authority.
 
 ```hirsel
 pub type DirectoryConfig: codec + key + send {
@@ -238,6 +248,7 @@ pub type LeaseGrant: codec + key + send {
 pub type HolderLease: codec + key + send {
     holder_node: u64,
     holder_incarnation: u64,
+    session_key_digest: Bytes,
     term: u64,
     send_boot_ns: u64,
     lease_ns: u64,
@@ -249,61 +260,82 @@ pub type DirError: codec + key + send = Stale(u64) | Held(u64) | Quarantined(u64
 
 ### Normative rules `D1`–`D6`
 
-- **D1 (Durable renewal barrier).** The directory releases a `claim`, `renew` or `release`
-  reply only after it observes `Applied` for a durable transaction that started after
-  the request arrived. A single commit can cover several requests in the batching interval.
-- **D2 (Suspend-inclusive elapsed clock).** Both the directory and every lease holder measure
-  lease windows strictly with `std.clock.boot_ns(clock)` (`CLOCK_BOOTTIME` /
-  `mach_continuous_time`). A monotonic clock that freezes across OS suspend or VM pause
-  (`host.mono_ns`) is forbidden for lease deadlines: across a pause of duration `>= L`, a
-  paused holder's `boot_ns` advances past its deadline while `mono_ns` stays frozen.
-- **D3 (Drift-bounded lease wait `W`).** For lease duration `L` (nanoseconds) and fleet clock
-  drift bound `d = drift_ppm / 10^6` (`0 <= drift_ppm <= MAX_DRIFT_PPM < 10^6`), the directory
-  computes the exact integer ceiling:
+- **D1 (Request and durability).** The exclusive Runner head supplies the writer-open
+  session and stamps each participating call once with its own boot reading after
+  receipt, retaining both across transaction retries in that open. Only the head
+  supplies directory and takeover time. Directory mutations use Runner's
+  **Unrecovered calls** (H5). The reply follows durability of the transaction
+  that processed the request. Each result
+  binds to the original request on its connection, including key, owner, term,
+  sequence and local send instant at the caller. After possible dispatch a lost
+  reply is `LocallyUnknown`. The client never resends it or counts it as a lease.
+  A caller resolves an uncertain claim by reading the row. A late reply cannot
+  reactivate a term the caller has retired. [Runner H5](../../core/programs/runner/RUNNER-SPEC.md)
+- **D2 (Lease clocks).** The head and holders measure lease time on
+  `std.clock.boot_ns(clock)`. Exclusion assumes every participating clock advances
+  through suspend and at a rate in `[1 − d, 1 + d]` relative to elapsed real time.
+  No host clock source establishes that bound. If a holder's boot clock freezes
+  while a successor takes over, both can serve on resumption for the remaining
+  old lease, at most one lease on the resumed clock. Repeated freezes give no
+  elapsed-real-time bound.
+- **D3 (Exclusion).** For duration `L` and fractional bound
+  `d = drift_ppm / 10⁶`, the wait is `W(L,d) = ceil(L × (1 + d) / (1 − d))`
+  in the promised duration unit. A holder stops at its original request's send
+  instant plus the granted duration. The head starts exclusion at its D1 stamp,
+  which is at or after that send. Even at the fastest head rate, the wait covers
+  `L / (1 − d)` of real time. Grant instants retain nanosecond precision. For
+  a whole-millisecond wait, round the duration up to milliseconds before adding
+  it to the instant. Keep the maximum outstanding exclusion deadline across
+  renewals and duration changes. Check term and epoch increments, waits and
+  deadline sums for representability before issuing a grant or changing state.
+  Overflow refuses the operation.
+- **D4 (Every writer open).** Before admitting calls the exclusive writer runs
+  takeover, increments the durable directory epoch and starts a new session in
+  its own boot domain. It quarantines the entire partition from the open instant
+  for `W(L_max,d)` using D3's duration unit. The wait at genesis is zero.
+  During quarantine a conflicting claim returns `Quarantined`. Only the recorded
+  incumbent that still owns the live ledger may first renew in the new domain,
+  with a fresh sequence. That renewal establishes a new D3 exclusion. A new
+  term must wait out both it and the quarantine. Boot deadlines from distinct
+  writer opens are never compared.
+- **D5 (Admission checks).** Require `0 ≤ drift_ppm ≤ MAX_DRIFT_PPM < 10⁶`
+  and `0 < default_lease_ns ≤ max_lease_cap_ns`. A zero duration request takes
+  the partition default. Refuse a request above the cap. On claim and renew,
+  refuse a declared holder drift greater than the recorded bound. Refuse a
+  regressing sample within the same clock domain. For comparable head and holder
+  deltas `D` and `H`, when `D` exceeds the bounded round trip `r`, require both
+  `H × (1+d) ≥ (D−r) × (1−d)` and `H × (1−d) ≤ (D+r) × (1+d)` by exact
+  integer comparison. These checks report invalid configuration or incompatible
+  observations. The actual clock rates remain a deployment assumption under D2.
+- **D6 (Term and sequence).** A claim compares the expected term (`Stale(current)`
+  on mismatch) and requires the previous exclusion and any first-renew window
+  to have ended (`Held` while either holds), subject to D4. It atomically
+  advances the term and records the bound holder. For a claim that grants a
+  lease, D3 applies immediately. A cascade claim gives zero
+  forwarding time and reserves one configured home renewal interval from the
+  head stamp for its first renew. The success reply identifies the new term and
+  reports the remaining first-renew window. Both `Held` and `Quarantined` report
+  the remaining wait measured at the head, for retry scheduling. Those durations confer no lease.
+  A renew sequence must strictly exceed the last accepted sequence in that term.
+  Refuse repeats, lower sequences and ordinary current-domain mutations after
+  expiry. Only a timely first renew can activate a claimed cascade term. An
+  expired or retired incumbent must reacquire by claim. Every positive grant
+  raises `L_max` to at least its duration in the same durable transaction.
+  Release retires the holder while preserving exclusion for outstanding child leases.
 
-  `W(L, d) = ceil(L * (1 + d) / (1 - d)) = L + floor(L / (PPM - d)) * 2d + ceil((L mod (PPM - d)) * 2d / (PPM - d))`
+### Cascade home profile
 
-  with zero floating-point rounding and no `u64` overflow. A holder starting a request at
-  `send_boot_ns` stops believing it holds the lease at `send_boot_ns + L` (at most `L / (1 - d)`
-  true time), while the directory waits at least `W(L, d)` on its own `boot_ns` (at least
-  `W(L, d) / (1 + d) >= L / (1 - d)` true time) before granting any conflicting new term.
-- **D4 (Takeover quarantine wait `W`).** When a replacement host opens a `Directory[K]` Place
-  (`takeover_partition_tx`), it increments durable `dir_epoch`, captures its own local
-  `takeover_boot_ns = std.clock.boot_ns(clock)`, and establishes a volatile session quarantine
-  `quarantine_until_boot_ns = takeover_boot_ns + W(L_max, d)` from the durably stored
-  `L_max = meta.max_lease_ns` (for genesis with `L_max == 0`, `W = 0`). During quarantine:
-  - Same-term `renew` by an existing durably-recorded incumbent resumes immediately (updating
-    durable `seq`, `lease_ns`, `dir_epoch`, `last_dir_boot_ns` and `lease_end_boot_ns`).
-  - Any new-term `claim` is refused with `Quarantined(quarantine_until_boot_ns)` until
-    `now_boot_ns >= quarantine_until_boot_ns`.
-- **D5 (Drift bound enforcement and refusal).** A partition configuration with
-  `drift_ppm > MAX_DRIFT_PPM` (or `drift_ppm >= 1_000_000`) or `default_lease_ns == 0` is
-  refused with `InvalidConfig` / `DriftExceeded`. Every `claim` and `renew` carries the
-  caller's declared oscillator drift bound `reported_drift_ppm` and current `holder_boot_ns`
-  (plus bounded `max_rtt_ns`). The directory refuses with `DriftExceeded(observed_ppm, limit_ppm)`
-  whenever:
-  1. `reported_drift_ppm > config.drift_ppm`,
-  2. `holder_boot_ns < row.last_holder_boot_ns` (regressed clock), or
-  3. across a positive directory interval `dir_delta = now_boot_ns - row.last_dir_boot_ns`
-     exceeding `max_rtt_ns`, the holder's elapsed `holder_delta = holder_boot_ns - row.last_holder_boot_ns`
-     falls outside the drift envelope checked with exact 128-bit integer products:
-     `holder_delta * (PPM + d) < (dir_delta - max_rtt_ns) * (PPM - d)` (slow clock) or
-     `holder_delta * (PPM - d) > (dir_delta + max_rtt_ns) * (PPM + d)` (fast clock).
-- **D6 (Term CAS and holder exclusivity).** `claim(key, holder, expect_term, ...)` checks
-  partition bounds, drift, takeover quarantine, `expect_term == current_term` (`Stale(cur)` on
-  mismatch), and active lease expiration `now_boot_ns >= row.lease_end_boot_ns` (`Held(until)`
-  while active), then atomically increments `term = expect_term + 1`, updates
-  `max_lease_ns = max(max_lease_ns, lease_ns)`, commits durably (D1) and returns `LeaseGrant`.
-  Holders record `expires_boot_ns = send_boot_ns + grant.lease_ns` from request send time and
-  verify `std.clock.boot_ns(holder_clock) < expires_boot_ns` before acting.
+| Setting | Default | Applies to |
+| --- | --- | --- |
+| Home lease duration | 24 s | Requested term lease |
+| Home renewal interval | 8 s | First-renew window and subsequent renewals |
+| Directory takeover budget | 8 s | Home failover qualification |
+| Partition `drift_ppm` | 1,000 ppm | Same value as the [CAS deployment setting](sfu_cascade.md#settings) for head, home and edges |
 
-### Initial qualification profile (`sfu_cascade`)
-
-Maximum home lease `L = 24 s`, renew every `8 s`, directory takeover budget `T = 8 s`
-(`L:T = 3:1`), fleet drift bound `d = 200 ppm` (`W = 24,009,601,921 ns`), giving `<= 25.01 s`
-home-loss failover and `<= 32.76 s` simultaneous home+directory failover under qualified bounds.
-Senders recheck the suspend-inclusive deadline at socket handoff and latch closed on post-send
-stall detection.
+Home failover also depends on directory and transport delays. Edge discovery
+and restoration of forwarding follow [CAS-5 and CAS-7](sfu_cascade.md).
+Senders recheck the boot deadline at socket handoff and latch closed on a detected
+post-send stall.
 
 ## FLT-6: Code trust, revocation clearance, transport and bucket boundaries
 
