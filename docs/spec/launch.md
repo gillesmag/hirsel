@@ -634,9 +634,8 @@ intent never does (RUNNER-SPEC §14.3 "What serves"), and a recording pin names 
 the run it records and is synced before `Pinned` is answered. A retained image carries its runtime. The host reads its recipe envelope to recover
 launch settings and keep referenced objects. A retained digest whose image is missing gives `ImageGone`.
 
-A `host_v1.Group` with a recording directory registers a recording group ("Recording a group"
-below): every admission for it assembles with the recording runtime and refuses any recipe
-with a foreign leaf
+Setting `host_v1.Group.recording` enables capture at each serving start. Each admission
+requests the recording runtime and refuses a recipe with a foreign leaf
 ([FFI-8](foreign.md#ffi-8-a-program-that-reaches-foreign-code-is-never-recorded-replayed-or-reused)),
 and the CLI refuses such a recipe itself before it creates DIRECTORY or sends anything. The host
 assigns each serving process a recording ID and syncs its pin before launching
@@ -655,7 +654,7 @@ arguments and launch metadata from the recording.
 
 **Replay of a served call.** A serving Store keeps only the reply-recovery state its
 entry declares (RUNNER-SPEC §7, STORE AP1a). To replay a serving start, the operator
-supplies its explicit tape. For a recording group, the host resolves the tape's
+supplies the tape captured from that start’s entry. For a platform start, the host resolves its
 recording ID to the pinned assembly and reads its verified image as described above.
 
 - **Materialize.** For `hirsel replay --candidate`<!-- doc-ref: planned -->, the offline driver lowers the closure of the selected `Replay` export,
@@ -1298,8 +1297,8 @@ store. Grants are approved per group at each deploy.
   checker, under its own compiler caches and package images and the limits of "Authority"
   above (the launcher's `Source` input, "Publish and assemble" below). It never accepts a raw R, a code object or an image from such an author, because
   the source checker enforces language-level capabilities, grants and module visibility beyond
-  CoreIR well-formedness (step 9 above). Foreign code, an
-  `Exec` grant and a recording build are refused for a group whose author is untrusted
+  CoreIR well-formedness (step 9 above). Admission refuses foreign code, an
+  `Exec` grant and a recording build for source submitted by an untrusted author
   (FFI-1, EXEC-1).
 
 ### The platform host
@@ -1527,16 +1526,15 @@ and frees the name. A second group naming a store directory another group alread
 `Error(Conflict)`. A Register before the host has reconciled with the launcher is
 `Error(Busy)`.
 
-**Recording a group.** A group's `args` are the program's arguments in every serving start.
-A group registered with a `record` has every serving start recorded: its 16-byte recording
-ID is the group's incarnation and the start's generation, each a little-endian u64, so no
+**Recording a serving start.** The platform passes the registered `args` to every serving start.
+With `record` set, each start opens its tape before guest entry and each helper owns its
+[stream](../recording.md#local-scheduler-order) from entry through exit. The 16-byte recording
+ID contains the deployment group's incarnation and the start's generation, each a little-endian u64, so no
 two starts share one and a start sent again after a host restart names the same pin; its
 destination is `dir/<ID in lowercase hex>.tape`. The pin (ID → assembly, expiry = the
 host's wall clock in Unix seconds + retentionSeconds) is written in the transaction that
-allocates the start's generation, so no recording runs before its pin is durable. Every
-admission for such a group, its registration and each deploy, asks the launcher for a
-recording image (`Approvals.recording`), so each serving start can record; an image the
-recording runtime cannot replay (a Foreign call) is refused before assembly.
+allocates the start's generation, so no recording runs before its pin is durable. Registration and each subsequent deploy request
+a recording image through `Approvals.recording`. Admission refuses a foreign call before assembly.
 
 ### The operator CLI
 
@@ -2155,7 +2153,9 @@ session of RUNNER-SPEC §14.5 (`--lifecycle` is required on Linux). It holds the
 children, and collects unused objects. `Bind` names the group and its listener address.
 `Start` selects
 the child's mode, and a serving `Start` may name a recording (its 16-byte recording ID
-and destination), which the child receives as `HIRSEL_RECORD` and `HIRSEL_RECORD_ID`.
+and destination). The child receives the destination as `HIRSEL_RECORD` and the ID as
+`HIRSEL_RECORD_ID`. A recording assembly requires this capture on a serving start
+([local scheduler order](../recording.md#local-scheduler-order)).
 The launcher waits on a single epoll set for its control session, cold listeners,
 child endpoints, pidfds and cgroup population changes.
 
