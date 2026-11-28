@@ -2,6 +2,7 @@
 //! hostile compile makes a real worker do. The expected refusals are PACK-3's table.
 
 use super::*;
+use c_v3_fixtures::{TestBinding, encode_c_v3, encode_c_v3_exact_size};
 use hirsel_mod::{Header, Image};
 use std::os::unix::fs::PermissionsExt;
 
@@ -204,133 +205,6 @@ fn a_full_queue_answers_busy_and_a_queued_request_runs_later() {
 // ---------------------------------------------------------------------------
 // G22: Registry check_library boundary, graph/history rules, and confinement
 // ---------------------------------------------------------------------------
-
-enum TestBinding {
-    Toolchain,
-    Exact(ContentHash),
-    Floor {
-        tested: ContentHash,
-        minor: u32,
-        patch: u32,
-    },
-}
-
-fn c_leb(out: &mut Vec<u8>, mut value: usize) {
-    while value >= 128 {
-        out.push((value as u8 & 127) | 128);
-        value >>= 7;
-    }
-    out.push(value as u8);
-}
-
-fn c_frame(out: &mut Vec<u8>, bytes: &[u8]) {
-    c_leb(out, bytes.len());
-    out.extend_from_slice(bytes);
-}
-
-/// Independent Phase 0 canonical C v3 encoder (`docs/spec/packages.md` §1).
-fn encode_c_v3(
-    name: &str,
-    (major, minor, patch): (u32, u32, u32),
-    pre: &str,
-    bindings: &[(&str, &str, u32, TestBinding)],
-    files: &[(&str, &[&str], &[u8])],
-) -> (ContentHash, Vec<u8>) {
-    let mut out = Vec::new();
-    c_leb(&mut out, 3); // C v3
-    c_frame(&mut out, name.as_bytes());
-    for n in [major, minor, patch] {
-        c_leb(&mut out, n as usize);
-    }
-    c_frame(&mut out, pre.as_bytes());
-    c_frame(&mut out, b"charge-v1");
-    c_leb(&mut out, bindings.len());
-    for (alias, dep_name, dep_major, binding) in bindings {
-        c_frame(&mut out, alias.as_bytes());
-        c_frame(&mut out, dep_name.as_bytes());
-        c_leb(&mut out, *dep_major as usize);
-        match binding {
-            TestBinding::Toolchain => c_leb(&mut out, 0),
-            TestBinding::Exact(root) => {
-                c_leb(&mut out, 1);
-                out.extend_from_slice(&root.0);
-            }
-            TestBinding::Floor {
-                tested,
-                minor,
-                patch,
-            } => {
-                c_leb(&mut out, 2);
-                out.extend_from_slice(&tested.0);
-                c_leb(&mut out, *minor as usize);
-                c_leb(&mut out, *patch as usize);
-            }
-        }
-    }
-    c_leb(&mut out, files.len());
-    for (path, module, bytes) in files {
-        c_frame(&mut out, path.as_bytes());
-        c_leb(&mut out, module.len());
-        for part in *module {
-            c_frame(&mut out, part.as_bytes());
-        }
-        c_frame(&mut out, bytes);
-    }
-    c_leb(&mut out, 0); // foreign modules
-    let root = ContentHash::of_parts("hirsel.library-root.v1", [&out[..]]);
-    (root, out)
-}
-
-/// Build a well-formed C v3 payload whose total encoded length is `exact_len` bytes,
-/// carrying a pinned contained WebAssembly foreign module row sized to hit `exact_len`.
-fn encode_c_v3_exact_size(name: &str, exact_len: usize) -> (ContentHash, Vec<u8>) {
-    use sha2::{Digest, Sha256};
-
-    let (_, mut prefix) = encode_c_v3(
-        name,
-        (1, 0, 0),
-        "",
-        &[],
-        &[
-            (
-                "ext.hirsel",
-                &["ext"],
-                b"pub fn noop(f: Foreign[lib.Box]) -> u64\n",
-            ),
-            (
-                "lib.hirsel",
-                &["lib"],
-                b"pub opaque type Box {}\npub fn ok() -> u64 { 1 }\n",
-            ),
-        ],
-    );
-    prefix.pop(); // replace 0 foreign-module count with 1 contained wasm module
-    c_leb(&mut prefix, 1);
-    c_leb(&mut prefix, 1);
-    c_frame(&mut prefix, b"ext");
-    c_frame(&mut prefix, b"ext_");
-    c_leb(&mut prefix, 1);
-    c_frame(&mut prefix, b"ext.wasm");
-    let mut wasm_len = exact_len - prefix.len() - 40;
-    loop {
-        let mut wasm = vec![0u8; wasm_len];
-        wasm[..8].copy_from_slice(b"\0asm\x01\x00\x00\x00");
-        let pin: [u8; 32] = Sha256::digest(&wasm).into();
-        let mut out = Vec::with_capacity(exact_len + 16);
-        out.extend_from_slice(&prefix);
-        out.extend_from_slice(&pin);
-        c_frame(&mut out, &wasm);
-        if out.len() == exact_len {
-            let root = ContentHash::of_parts("hirsel.library-root.v1", [&out[..]]);
-            return (root, out);
-        }
-        wasm_len = if out.len() > exact_len {
-            wasm_len - (out.len() - exact_len)
-        } else {
-            wasm_len + (exact_len - out.len())
-        };
-    }
-}
 
 fn real_worker_path() -> PathBuf {
     let raw = std::env::var_os("HIRSEL_COMPILER_WORKER")
@@ -769,21 +643,25 @@ fn g22_check_library_boundary() {
         std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o755)).unwrap();
         worker
     };
+    let run_worker_in =
+        |fdir: &tempfile::TempDir, shebang: &str, body: &str, caps: CheckLibraryCaps| -> Refusal {
+            let fscratch = fdir.path().join("scratch");
+            let svc = Service::new(
+                make_worker(fdir.path(), shebang, body),
+                fscratch.clone(),
+                Caps::HOST,
+                1,
+                0,
+            );
+            let result = svc
+                .check_library_with_caps(&req(leaf_root, &leaf_bytes, &[], &[]), caps)
+                .unwrap_err();
+            assert_scratch_empty(&fscratch);
+            result
+        };
     let run_worker = |shebang: &str, body: &str, caps: CheckLibraryCaps| -> Refusal {
         let fdir = tempfile::tempdir().unwrap();
-        let fscratch = fdir.path().join("scratch");
-        let svc = Service::new(
-            make_worker(fdir.path(), shebang, body),
-            fscratch.clone(),
-            Caps::HOST,
-            1,
-            0,
-        );
-        let result = svc
-            .check_library_with_caps(&req(leaf_root, &leaf_bytes, &[], &[]), caps)
-            .unwrap_err();
-        assert_scratch_empty(&fscratch);
-        result
+        run_worker_in(&fdir, shebang, body, caps)
     };
     let run_sh = |body: &str, caps: CheckLibraryCaps| run_worker("#!/bin/sh", body, caps);
     let run_py =
@@ -816,17 +694,49 @@ sys.stderr.write('confinement-denied-secret\\n'); sys.exit(1)",
     );
 
     // 4b. Inherited host env vars must not leak; HOME/XDG must stay in private scratch.
+    let env_dir = tempfile::tempdir().unwrap();
+    let env_scratch = env_dir.path().join("scratch");
+    let parent_home = std::env::var("HOME").unwrap_or_default();
     let env_py = "\
 import os, sys
 allowed = {'HIRSEL_MEMORY_LIMIT','HOME','TMPDIR','XDG_CACHE_HOME','XDG_DATA_HOME','XDG_RUNTIME_DIR'}
 extra = sorted(k for k in os.environ if k not in allowed and not (k == 'LC_CTYPE' and os.environ[k] == 'C.UTF-8'))
 if extra:
     sys.stderr.write(f'ENV_LEAK:{extra}\\n'); sys.exit(1)
-if '/check-' not in os.environ.get('HOME', ''):
-    sys.stderr.write(f'BAD_HOME={os.environ.get(\"HOME\")}\\n'); sys.exit(1)
-sys.stderr.write('env-clean\\n'); sys.exit(1)";
+scratch = os.path.realpath(__SERVICE_SCRATCH__)
+parent_home = os.path.realpath(__PARENT_HOME__) if __PARENT_HOME__ else ''
+def within(path, root):
+    try:
+        return os.path.commonpath((path, root)) == root
+    except ValueError:
+        return False
+bad = []
+job_roots = []
+for name in ['HOME'] + sorted(k for k in os.environ if k.startswith('XDG_')):
+    value = os.environ.get(name, '')
+    real = os.path.realpath(value)
+    if not value or not os.path.isabs(value) or real == scratch or not within(real, scratch):
+        bad.append(f'{name}={value}')
+        continue
+    if parent_home and real == parent_home:
+        bad.append(f'{name}={value}')
+        continue
+    job_roots.append(os.path.relpath(real, scratch).split(os.sep)[0])
+if len(set(job_roots)) != 1:
+    bad.append(f'scattered={job_roots}')
+if bad:
+    sys.stderr.write(f'BAD_SCRATCH_ENV:{bad}\\n'); sys.exit(1)
+sys.stderr.write('env-clean\\n'); sys.exit(1)"
+        .replace(
+            "__SERVICE_SCRATCH__",
+            &serde_json::to_string(&env_scratch.display().to_string()).unwrap(),
+        )
+        .replace(
+            "__PARENT_HOME__",
+            &serde_json::to_string(&parent_home).unwrap(),
+        );
     assert_eq!(
-        run_py(env_py, base_caps),
+        run_worker_in(&env_dir, "#!/usr/bin/python3 -S", &env_py, base_caps),
         Refusal::Rejected("env-clean\n".into())
     );
 
@@ -997,4 +907,5 @@ sys.stderr.write('MEMORY_CAP_BYPASSED\\n'); sys.exit(1)";
     assert_eq!(checked_64.header.charge, "charge-v1");
 }
 
+mod c_v3_fixtures;
 mod worker_result_tests;
