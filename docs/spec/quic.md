@@ -16,10 +16,11 @@ The following editions govern its wire protocol.
 
 ## Settings
 
-The caller supplies the configuration fields in QUIC-1. The other entries describe
-protocol parameters and local bounds selected by the profile.
+The caller supplies every configuration field in QUIC-1 explicitly, and the table gives
+the recommended value for those fields. The other entries are protocol parameters and
+local bounds selected by the profile.
 
-| Setting | Profile default or selection |
+| Setting | Recommended value or profile selection |
 | --- | --- |
 | `EndpointConfig.cid_len` | 8 bytes |
 | `EndpointConfig.retry` | `Above(unvalidated / 2)` |
@@ -29,7 +30,7 @@ protocol parameters and local bounds selected by the profile.
 | Retry token lifetime, NEW_TOKEN lifetime | 10 seconds and 10 minutes, respectively |
 | `MAX_PROBES`, `PMTU_RAISE_TIMER` | 3 losses per size and 600 seconds (RFC 8899 §§5.1.1–5.1.2) |
 | Credit update threshold | Half the receive window |
-| Application ACK frequency, local `max_ack_delay` | Every second ack-eliciting packet and 25 ms (RFC 9000 §§13.2, 18.2) |
+| Local `max_ack_delay` | 25 ms (RFC 9000 §18.2) |
 | Received and advertised ACK ranges | 64 ranges per packet number space |
 | Packet threshold, time threshold, timer granularity and initial RTT | RFC 9002 §6 and Appendix A.2 defaults (3 packets, 9/8, 1 ms and 333 ms) |
 | Pacer burst | 10 packets |
@@ -144,8 +145,9 @@ pub type Pin = Spki(Inline[u8, 32]) | Cert(Inline[u8, 32])
 ```
 
 A destination CID selects the connection. The caller uses its handle. `receive_datagram`
-takes the NET-16 peer, ECN and borrowed range `buf[at, at + len)`, opens the packet in
-place and needs no local address. Pass only complete datagrams. `timeout` runs timers due
+takes the NET-16 peer, ECN and borrowed range `buf[at, at + len)` and needs no local
+address. It removes header protection inside that range, which changes those bytes, and
+keeps no reference to the buffer. Pass only complete datagrams. `timeout` runs timers due
 at `now`. `poll` returns the next deadline and appends one ordered `Transmit` per datagram
 in `out`. Its `at` and `len` select the bytes, and `send_at` is the earliest send time. QUIC-10 describes NET-16 batching.
 
@@ -158,7 +160,8 @@ suffix. A second `poll` without a commit abandons the entire first batch.
 ### Path MTU
 
 The validated UDP payload size starts at the QUIC minimum of 1,200 bytes (RFC 9000 §14)
-and supplies `max_datagram_size` for recovery. `endpoint` refuses a smaller `max_mtu`.
+and supplies `max_datagram_size` for recovery. `endpoint` refuses a `max_mtu` outside
+1,200 to 65,527 bytes (RFC 9000 §18.2).
 The ceiling is the lesser of `max_mtu` and the peer's `max_udp_payload_size`. A socket's
 receive slot can hold a coalesced datagram and does not determine this ceiling.
 
@@ -170,9 +173,9 @@ remaining interval to byte precision. Probe loss neither reduces the congestion 
 nor starts a persistent congestion period (RFC 9000 §14.4).
 
 Below the ceiling, a converged search reports `PMTU_RAISE_TIMER` through `poll`. Expiry
-reopens the search above the validated size. At the ceiling the timer stops. A new peer
+reopens the search above the validated size. At the ceiling the timer stops. A new peer IP
 address or persistent congestion above the base returns the MTU to base and restarts
-discovery. Frame space is the validated size less the header and AEAD tag. For 1-RTT,
+discovery. A change of port alone keeps the validated size. Frame space is the validated size less the header and AEAD tag. For 1-RTT,
 subtract one header byte, the peer CID length, four packet-number bytes and a 16-byte tag.
 
 ### Payloads and stream events
@@ -229,7 +232,9 @@ requires the minimal width for a frame type (§12.4). It sends and requires the 
 [RFC 9369](https://www.rfc-editor.org/rfc/rfc9369) version 2.
 
 The first applicable receive decision determines the reply or counted drop reason.
-Drops are silent unless a reply is specified.
+Drops are silent unless a reply is specified. A reply to an unmatched datagram (Version
+Negotiation, Retry, refusal or stateless reset) waits for the next `poll`. The endpoint
+holds at most `max(1, connections)` such replies and sends none beyond that.
 
 1. Drop a datagram shorter than 21 bytes (RFC 9000 §10.3).
 2. For Version Negotiation (§6.2), a server drops the packet. A client considers it
@@ -304,24 +309,29 @@ Only an unmatched short-header datagram of length `n > 21 + cid_len` can elicit 
 The endpoint sends at most one short-header reset per datagram. For `n ≤ 43` the reply is
 `n − 1` bytes. Otherwise its length is uniform in `[43, n − 1]` (RFC 9000 §§10.3–10.3.3).
 
-On an unvalidated server path the RFC 9000 §8.1 amplification budget counts UDP bytes,
-including padding and coalesced packets. QUIC-1 defines when sends count. For passive
+On an unvalidated server path the RFC 9000 §8.1 amplification budget counts UDP bytes
+per path, including padding and coalesced packets. QUIC-1 defines when sends count. For passive
 rebinding a non-probing packet from a new address starts PATH_CHALLENGE. Data waits for
-PATH_RESPONSE. Congestion state resets unless only the port changed (§§9.3–9.4). The
+PATH_RESPONSE, and the budget applies to the new path until then. Congestion state resets unless only the port changed (§§9.3–9.4). The
 client keeps its path. Active migration and `preferred_address` are unsupported.
 
 An address token encodes `type ‖ salt ‖ sealed`. A Retry token (`0x01`) binds client IP
 and port, original DCID and Retry SCID. A NEW_TOKEN token (`0x02`) binds client IP.
-The bindings cover AAD and plaintext. Each token uses a fresh
+Each token uses a fresh
 16-byte salt from `Random` and ChaCha20-Poly1305 with a zero nonce. The 32-byte sealing
 key is derived with HKDF-SHA256 from `token_key`, the salt and `"hirsel quic token" ‖ type`.
-The plaintext includes the bound fields and issue time. A wrong type or binding, or age
-past the token's lifetime, invalidates it. An invalid Retry token gives `INVALID_TOKEN`.
-An invalid NEW_TOKEN is ignored (RFC 9000 §§8.1.2–8.1.3). A valid NEW_TOKEN can validate
-an Initial on another endpoint sharing the key through the end of its lifetime.
+The AAD is `type ‖ salt ‖ address ‖ Retry SCID`. The address includes the port and the
+SCID is present only for Retry. The plaintext is the original DCID for Retry, then the
+issue time. The server recomputes the AAD from the Initial that presents the token, whose
+DCID is the Retry SCID. A wrong binding, or age past the token's lifetime, invalidates
+it. An invalid Retry token gives `INVALID_TOKEN`. An invalid NEW_TOKEN is ignored
+(RFC 9000 §§8.1.2–8.1.3), and so is a token with any other type octet. A valid NEW_TOKEN
+can validate an Initial on another endpoint sharing the key through the end of its lifetime.
 
-`RetryPolicy` selects never, always or a threshold of unvalidated connections in
-progress. `endpoint` refuses `Above(n)` if `n ≥ unvalidated`. Retry uses the v1
+`RetryPolicy` decides whether a tokenless Initial receives Retry: never, always, or
+with `Above(n)` while at least `n` handshakes are in progress. `endpoint` returns
+`Config` for `Above(n)` with `n ≥ unvalidated`, `unvalidated > connections`,
+`members = 0`, `member ≥ members` or a `cid_len` outside 3 to 20. Retry uses the v1
 integrity tag in RFC 9001 §5.8. `connections` bounds live connections per endpoint and
 `unvalidated` bounds handshakes in progress. A new Initial over either limit receives
 an Initial CONNECTION_CLOSE with `CONNECTION_REFUSED` and leaves no connection state.
@@ -332,15 +342,16 @@ RFC 9000 §§2–4 govern bidirectional and unidirectional streams, MAX_STREAMS,
 and stream credit, `FLOW_CONTROL_ERROR` and `STREAM_LIMIT_ERROR`. The endpoint sends
 the applicable `*_BLOCKED` frame when blocked and treats received ones as advisory.
 Receive credit bounds buffered bytes by `initial_max_stream_data` per stream and
-`initial_max_data` per connection. Only application reads advance credit, at the credit
-update threshold. A frame that would exceed `max_gaps` disjoint out-of-order ranges is
+`initial_max_data` per connection. Application reads advance credit, at the credit
+update threshold. Unread data that a peer reset discards also returns its connection
+credit. A frame that would exceed `max_gaps` disjoint out-of-order ranges is
 dropped without an ACK, so the sender can retransmit.
 
 `send_bytes` bounds queued and unacknowledged data across the connection's streams.
 `write` returns the count that fits stream credit and the remaining local budget,
 including rounding. `write_shared` admits a whole slice with `Ok(true)` or returns
-`Ok(false)` when its charge would exceed the budget. ACKs that free room then produce
-`Writable` for that stream. QUIC-9 owns the charges.
+`Ok(false)` when its charge would exceed the budget. A short `write` or an `Ok(false)`
+requests one `Writable` for that stream, emitted when ACKs or peer credit leave room. QUIC-9 owns the charges.
 
 `reset(e, c, s, code, reliable)` sends RESET_STREAM for zero reliable size. For a
 positive size it sends RESET_STREAM_AT (type `0x24`) only if the peer advertised
@@ -357,7 +368,8 @@ backoff and persistent congestion. Recovery uses the peer's `max_ack_delay`. `cc
 selects NewReno or CUBIC with HyStart++. Pacing spreads a window over a smoothed RTT,
 subject to the pacer burst. `poll` reports `Wake` at the next paced send time.
 
-The endpoint uses the profile ACK frequency and delay. It forgets the oldest received
+An ack-eliciting packet makes an ACK due at the next `poll` (RFC 9000 §13.2.1). The
+endpoint advertises the profile `max_ack_delay`. It forgets the oldest received
 range when a new one would exceed its per-space ACK range limit and bounds the ranges it advertises
 by the same limit (RFC 9000 §13.2.3). NET-16 supplies received ECN marks. ACK_ECN
 validates the path under RFC 9000 §13.4.2. A validated CE increase elicits the loss
@@ -368,11 +380,13 @@ phase. Only an authenticated packet under the next key advances receive keys and
 the corresponding send update. A forged phase flip leaves the current key usable. The
 previous receive key stays usable for its profile lifetime (RFC 9001 §§6.1–6.5).
 
-The profile counts seals and failed opens per key. RFC 9001 §6.6 gives the numerical
+The profile counts seals per send key and failed opens over the connection, across all
+keys. RFC 9001 §6.6 gives the numerical
 limits for AES-GCM (2^23 seals and 2^52 failed opens) and ChaCha20-Poly1305 (2^36
 failed opens and a seal limit beyond the packet number space). AES-GCM updates at the profile
-threshold. Reaching the limit without an update, or reaching the integrity limit,
-closes the connection with `AEAD_LIMIT_REACHED` (`0x0f`).
+threshold. A send key that reaches its seal limit without an update, or a failed-open
+count that exceeds the integrity limit, closes the connection with `AEAD_LIMIT_REACHED`
+(`0x0f`).
 
 RFC 9001 §§4.1.2 and 4.9 govern HANDSHAKE_DONE and retirement of Initial and Handshake
 keys. For the client, sending its first Handshake packet means committing it to UDP.
@@ -380,10 +394,11 @@ keys. For the client, sending its first Handshake packet means committing it to 
 ## QUIC-7: Datagrams
 
 RFC 9221 §§3–5 govern negotiation, frame size, ACK elicitation, congestion control
-and delivery without retransmission. `send_datagram` requires peer advertisement.
+and delivery without retransmission. `send_datagram` returns `Unsupported` unless the
+peer advertised `max_datagram_frame_size`.
 Its frame size is one type byte plus the length varint plus `framed_len`. Exceeding
 the peer's limit or the frame space of one empty 1-RTT packet (QUIC-1) gives
-`TooLarge(n)` for payload length `n` and sends nothing. Exceeding `send_bytes` gives
+`TooLarge(n)` with `n = framed_len` and sends nothing. Exceeding `send_bytes` gives
 `Limit`. An expired datagram still uncommitted to UDP is dropped and counted as
 `DatagramLate`. QUIC-9 defines its charge.
 
@@ -396,7 +411,8 @@ datagrams, return the number removed and leave UDP-committed datagrams alone.
 Receive delivers `Event.Datagram` in arrival order without reassembly or an application
 ACK. `EndpointLimits.datagram_bytes` bounds the sum of payload lengths across held events
 for all endpoint connections. A datagram that would exceed the remaining room is dropped
-and counted as `DatagramBuffer`. The same admission point applies within a receive batch.
+and counted as `DatagramBuffer`. Within one receive batch each admitted datagram
+reduces the room for those after it.
 
 ## QUIC-8: Timers, closing and idling
 
@@ -407,7 +423,7 @@ byte count. Draining discards all input. The caller learns all deadlines from `p
 
 ## QUIC-9: Memory and bounds
 
-The connection's configuration fixes its table bounds and admission charges at start.
+The connection's configuration bounds every per-connection table for its lifetime.
 QUIC-5 bounds receive and send buffering, QUIC-6 bounds ACK ranges, QUIC-4 bounds CIDs
 in each direction, and QUIC-7 bounds endpoint receive events. Sent-packet records are
 bounded by the congestion window in packets plus PTO probes. The CRYPTO receive limit
