@@ -180,7 +180,7 @@ their responses, updates and cancellation, see §§6.3–6.4 and 9.
 `Event.Setup` exposes AUTHORITY, PATH and the optional token. The application's
 `accept_setup` decision fixes the session's scope or closes it with the supplied
 code. `default_scope` uses AUTHORITY and the path before the query.
-Each request carries its own optional token to the application for a decision.
+Each request admitted for an application decision carries its own optional token.
 MoQ advertises MAX_AUTH_TOKEN_CACHE_SIZE zero and retains no token beyond the
 request that carried it. MOQ-6 applies this decision to relay operations.
 
@@ -252,11 +252,15 @@ following order (§5.1.2).
 | `then_high` | Datagram 0, stream 1 |
 | `then` | Full unsigned 64-bit object ID for a datagram or subgroup ID for a stream |
 
-The first group delivered on a subscription sets its base. The ascending rank
-is `group − base`. The descending rank is the maximum rank minus that difference.
-A stream keeps its rank for its lifetime. A subscription skips groups below its
-base. If the difference exceeds the rank field, it ends with PUBLISH_DONE and
-a named error code. Across subscriptions with equal priorities, the same group
+An absolute location filter sets the rank base to its start group. Other
+filters use zero if the first eligible group fits in the rank field, or that
+group's ID otherwise. A late group that passes the filter and fits the rank
+window remains eligible (§5.1). Groups below the base are skipped. The
+ascending rank is `group − base`, and the descending rank is the maximum rank
+minus that difference. A stream keeps its rank for its lifetime. A difference
+above the maximum ends the subscription with PUBLISH_DONE(TOO_FAR_BEHIND).
+The `priority_order` law checks late delivery and overflow.
+Across subscriptions with equal priorities, the same group
 rank, mode and ID decide the order. QUIC's tie policy applies to equal keys.
 
 Section 5.2 governs the independent object and subgroup timers, including
@@ -270,21 +274,26 @@ neither peer requests a timeout, to bound retention for an unacknowledged send.
 
 ## MOQ-6: The relay
 
-`relay_add` takes ownership of a session under its MOQ-2 scope. For every
-request, `relay_receive` emits `RelayEvent.Authorize` with the session, request
+`relay_add` takes ownership of a session. A scope granted by MOQ-2 takes
+precedence over the supplied scope (`one_upstream_per_track`).
+For SUBSCRIBE, PUBLISH and FETCH, `relay_receive` emits `RelayEvent.Authorize` with the session, request
 ID, scope, track and token. Cache lookup, upstream requests and fan-out wait
 for `relay_authorize`. MOQ-9 gives the refusal.
 
 The relay keys both cache access and upstream subscriptions by (scope, track).
 It opens one upstream subscription per matching publisher for that key, however
-many subscribers share it (§§7.3, 7.5). It deduplicates by location under MOQ-3
-and switches publishers only at group boundaries (§§7.5.1, 7.7.1).
+many subscribers share it (§§7.3, 7.5). It deduplicates by location under MOQ-3.
+A group stays with its publisher while that publisher's session lives.
+After it ends, a surviving publisher may continue the group on the same
+downstream subscription (§7.7.1). The `dedup_and_switchover` law checks
+live ownership and deduplication. A same-group continuation after owner
+close is a PLANNED case of that law.
 Fan-out shares the received payload range. Each downstream session has its own MOQ-5 deadlines and scheduling.
 A slow subscriber can lose objects to its own timeouts without delaying another.
 Within a multi-object stream the relay neither drops nor reorders objects. On
 timeout it resets the stream and starts a fresh one for the next group.
 
-The relay accounts for every byte it retains. Within a scoped track, the cache keys objects by group and object ID.
+Within a scoped track, the cache keys objects by group and object ID.
 `RelayLimits` bounds groups and bytes per track, objects per group, charge per
 object and bytes across the relay. Oversize objects can still be forwarded.
 Each cached object pays its MEM-24 logical charge on admission, including its
@@ -292,9 +301,14 @@ entire shared payload backing, property and track-name capacity, and its record
 with list growth allowance. Each holder pays independently. Cache admission
 shares the payload range. Eviction refunds the original charge.
 
-At a configured bound, eviction removes the oldest group from the track
-furthest over its share (relay byte limit divided by the number of cached
-tracks). `RelayEvent.Evicted` reports the scope, track, groups and bytes.
+To admit a new group at `cache_groups`, the relay evicts the incoming
+track's lowest group ID. It also evicts from that track alone to meet
+`per_track_cache_bytes`. For `cache_bytes`, it includes the incoming charge
+when choosing the nonempty track furthest over its equal share, then evicts
+that track's lowest group ID. At insertion, a group at
+`max_objects_per_group` skips the incoming object. These limits govern
+caching independently of live forwarding. `RelayEvent.Evicted` reports the
+scope, track, groups and bytes (`cache_bounded_and_fetch_served`).
 The cache excludes unknown and timed-out ranges (§7.1).
 
 The relay serves FETCH entirely from cache. Where §3.2.3 calls for fetching
@@ -316,10 +330,20 @@ limit in MOQ-2 uses `Limits.control_bytes` subject to the §9.1.8 floor.
 | Duplicate entries per track | 1024 | Recent objects available for comparison |
 | MAX_REQUEST_UPDATES advertised in SETUP | 16 | Outstanding updates per request |
 | `MAX_PROPERTIES` | 65535 bytes | Encoded properties on one object |
+| Object-header read target | 65,536 bytes | Stream buffer growth before object header decode |
+| Payload read-ahead | 256 bytes | Stream buffer growth after object header decode |
 
-A declared payload above `Limits.object_bytes` yields FIELD_LENGTH_EXCEEDED at
-header decode. Data-stream receive buffers grow with arriving bytes up to
-that limit. A length declaration alone reserves no payload storage.
+Subgroup and FETCH reads grow on demand toward the object-header target,
+including properties and framing. If an incomplete header fills that buffer
+without FIN, reading stops and the stream stays open. An observed FIN in an
+incomplete object closes the session with TRUNCATED_OBJECT.
+[Subgroup decode](../../core/programs/moq/data_rx.hirsel#L315),
+[subgroup read limit](../../core/programs/moq/data_rx.hirsel#L359),
+[FETCH decode and read limit](../../core/programs/moq/data_rx.hirsel#L481).
+A declared payload above `Limits.object_bytes` yields FIELD_LENGTH_EXCEEDED
+at header decode. Otherwise the growth target is the smaller of
+`length + payload read-ahead` and `Limits.object_bytes`. The length alone
+reserves no payload storage (`object_bytes_and_no_preread_reserve`).
 
 `Limits.max_buffered` applies independently to pending writes and duplicate
 evidence in each session. Pending writes pay for each chunk's retained
@@ -393,7 +417,80 @@ subscriptions stay open.
 | Control length exceeds the MOQ-2 limit | FIELD_LENGTH_EXCEEDED (§9) |
 | Namespace violates the field count or nonempty-field rule | INVALID_TRACK_NAMESPACE (§8.7) |
 | Object ID delta overflows on a subgroup or fetch stream | DELTA_ENCODING_OVERFLOW (§§11.3.1, 11.4.1) |
+| Valid TRACK_STATUS, PUBLISH_NAMESPACE, SUBSCRIBE_NAMESPACE or SUBSCRIBE_TRACKS opener | REQUEST_ERROR(NOT_SUPPORTED) after request-ID and token checks, without an application event (`session_native_webtransport_and_refusals`) |
 | Application rejects a request at the session or relay | REQUEST_ERROR with the application's code |
+
+## Planned requirements
+
+**MOQ-10. Cached group ends (PLANNED).** A scoped track may retain one final
+object ID per cached group, charged with that group to `cache_groups`,
+`per_track_cache_bytes` and `cache_bytes`. A repeated end consumes no
+additional record. MOQ-6 eviction refunds the end record with the group.
+If the group cannot be admitted, the cache keeps no separate end record.
+A FETCH covering an evicted group reports End of Unknown Range. Law
+(PLANNED) `cache_group_ends_follow_eviction`.
+
+**MOQ-11. Session track records (PLANNED).** Each session admits at most
+`Limits.tracks` distinct tracks in its receive guards and at most
+`Limits.tracks` in its publisher records. A guard keeps MOQ-3 evidence
+across requests for that track until session close. A publisher record
+survives the last request while the track is published or the relay can
+still forward it. Withdrawal or closure of the publisher's session releases
+its record once the relay detaches that publisher and its requests, streams
+and queued sends have drained or been cancelled. A downstream subscriber
+continues on the same subscription if another authorized publisher serves
+the track. If the last publisher leaves, the relay ends the subscription
+with PUBLISH_DONE(TRACK_ENDED) (§12.4). Admission reserves the required record before accepting a
+request. When that table is full, an opener requiring a new record receives
+REQUEST_ERROR(UNAVAILABLE). A local publication requiring a new record
+returns `Limit`. Existing tracks continue at capacity. Law (PLANNED)
+`session_track_record_lifetimes`.
+
+**MOQ-12. Object-header bounds (PLANNED).** After the stream header,
+the largest legal subgroup object header is `MAX_PROPERTIES + 4 × 9`
+(65,571 bytes). Figure 27 permits four vi64 fields for the object ID delta,
+properties length, payload length and, for an empty payload, status.
+For FETCH the bound is `MAX_PROPERTIES + 6 × 9 + 1` (65,590 bytes).
+Figure 29 permits six vi64 fields for the flags, group ID delta, subgroup ID,
+object ID delta, properties length and payload length. Priority adds
+one byte. Section 8.1 permits nine bytes even for a small vi64 value.
+Each receiver admits a complete legal header up to its bound. If the
+header is still incomplete at that bound, it closes the session with
+MALFORMED_OBJECT (§12.2) without waiting for more bytes or FIN. Law
+(PLANNED) `stream_headers_fit_or_refuse_at_bound`.
+
+**MOQ-13. Relay registration and object time (PLANNED).** The owner calls
+`relay_add(mut r: Relay, take s: Session) -> u32` after a successful MOQ-2
+SETUP decision. That decision supplies the relay scope
+(`one_upstream_per_track`). The session emits
+`Event.Received(object: Object, header_at: u64)` once it has the object.
+`header_at` is the instant the last header byte made that object header
+decodable, even if the stream opened earlier or its request arrived later.
+The timestamp and the relay timer use the same suspend-inclusive monotonic
+clock in nanoseconds.
+For a datagram it is the datagram arrival time. The relay measures each
+downstream object timeout from that stamp through transport handoff (§5.2).
+Law (PLANNED) `relay_object_timeout_from_header`.
+
+**MOQ-14. Relay request decisions (PLANNED).** The relay serves all seven
+request openers (§1.6). The following variants of `Event` carry the four
+additional decisions. `RelayEvent` has the same four variants with
+`session: u32` and `scope: Scope` prepended to their fields. The application
+answers with `accept` or `relay_authorize`. Until it grants the request,
+the relay exposes no matching name, status or object and initiates no
+upstream request. A denial follows MOQ-9. Each grant applies only within
+the requesting session's SETUP scope.
+
+| Request and event variant | Result on grant |
+| --- | --- |
+| TRACK_STATUS · `TrackStatus(id: RequestId, track: codec.TrackName, include_properties: bool, token: Option[Bytes])` | Determine status as for SUBSCRIBE, using a qualifying upstream subscription or querying a matching publisher (§§7.5, 9.12). Return TRACK_STATUS_OK with applicable LARGEST_OBJECT and requested track properties, then FIN. A failed lookup returns REQUEST_ERROR and FIN. The query creates no downstream subscription and sends no objects. |
+| PUBLISH_NAMESPACE · `PublishNamespace(id: RequestId, prefix: codec.Namespace, token: Option[Bytes])` | Send REQUEST_OK and register this publisher for tracks under the tuple prefix. Route matching subscriptions per §7.7. Withdrawal or session close removes this advertisement. |
+| SUBSCRIBE_NAMESPACE · `SubscribeNamespace(id: RequestId, prefix: codec.Namespace, token: Option[Bytes])` | Send REQUEST_OK, then NAMESPACE for each matching published namespace. Send NAMESPACE and NAMESPACE_DONE as the set changes, using suffixes relative to the prefix (§§4.2, 9.14–9.16). Cancellation ends notifications. |
+| SUBSCRIBE_TRACKS · `SubscribeTracks(id: RequestId, prefix: codec.Namespace, params: List[codec.Param], token: Option[Bytes])` | Send REQUEST_OK. For each matching existing or future publication, apply §§3.6 and 7.7, including track filters and exclusion of the subscriber's own publications. Send PUBLISH on its own stream with SUBSCRIBE_TRACKS_ID, or PUBLISH_SKIPPED on the request stream. Cancellation ends new offers and preserves established subscriptions. |
+
+`SubscribeTracks.params` carries the validated §9.17 parameters other than
+the separately exposed token. Section 3.6.2 defines which parameters apply
+to each resulting PUBLISH. Law (PLANNED) `relay_request_decisions`.
 
 ## Laws
 
