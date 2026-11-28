@@ -6,7 +6,9 @@ use hirsel_core_ids::DefPath;
 use hirsel_core_ir::Identity;
 use hirsel_core_layout::{Layout, case_of, compute};
 use hirsel_core_resolve::{CorpusManifest, ModuleSource, PackageManifest};
-use hirsel_core_syntax::{NodeKind, ParseMode, Symbols, TokenKind, format, parse};
+use hirsel_core_syntax::{
+    DataParseError, NodeKind, ParseMode, Symbols, TokenId, TokenKind, format, parse, parse_data,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -125,6 +127,59 @@ fn names_library(source: &str, name: &str) -> bool {
     })
 }
 
+fn check_hcfg(source: &str) -> Result<(), String> {
+    let parsed = match parse_data(source.as_bytes()) {
+        Ok(parsed) => parsed,
+        Err(error @ DataParseError::Syntax(_)) => {
+            // Some fences show only fields to insert into an enclosing record.
+            let wrapped = format!("spec_fence.Fragment(\n{source}\n)");
+            if let Ok(fragment) = parse_data(wrapped.as_bytes()) {
+                let item = fragment.item();
+                let fields = &item.tree.children(item.root)[1..];
+                if !fields.is_empty()
+                    && fields
+                        .iter()
+                        .all(|&field| item.tree.node(field).kind == NodeKind::LabelledArgument)
+                {
+                    return Ok(());
+                }
+            }
+            return Err(format!("hcfg does not parse: {}", data_error(error)));
+        }
+        Err(error) => return Err(format!("hcfg does not parse: {}", data_error(error))),
+    };
+    let item = parsed.item();
+    let head = item.tree.node(item.tree.children(item.root)[0]);
+    let mut words = head
+        .origin
+        .tokens
+        .clone()
+        .filter(|&i| !item.tree.tokens[i as usize].kind.is_trivia())
+        .map(|i| item.tree.token_text(item.text, TokenId(i)));
+    let module = words.next().unwrap();
+    let name = words.nth(1).unwrap();
+    let root = format!("{module}.{name}");
+    if let Some(schema) = hirsel_config_schema::schema(&root) {
+        hirsel_data::decode(
+            source.as_bytes(),
+            &[schema],
+            hirsel_config_schema::Limits::default(),
+        )
+        .map_err(|error| format!("hcfg does not validate as {root}: {error}"))?;
+    }
+    Ok(())
+}
+
+fn data_error(error: DataParseError) -> String {
+    match error {
+        DataParseError::Syntax(span) => {
+            format!("data syntax at bytes {}..{}", span.start, span.end)
+        }
+        DataParseError::Resource(resource) => resource.to_string(),
+        DataParseError::HostMemory => "host memory".to_owned(),
+    }
+}
+
 fn read_fences(
     path: &Path,
     std_by_default: bool,
@@ -144,9 +199,18 @@ fn read_fences(
         let mode = match info {
             "hirsel" | "hirsel run" | "hirsel unbuilt" => ParseMode::Source,
             "hirsel core" => ParseMode::Signatures,
+            "hcfg" => {
+                if let Err(error) = check_hcfg(&source) {
+                    failures.push(format!("{location}: {error}"));
+                }
+                continue;
+            }
             "" | "ebnf" | "json" | "sh" | "text" | "toml" => continue,
             _ if signature_module.is_some() => ParseMode::Signatures,
-            _ => panic!("{location}: unknown fence info string {info:?}"),
+            _ => {
+                failures.push(format!("{location}: unknown fence info string {info:?}"));
+                continue;
+            }
         };
         let signatures = mode == ParseMode::Signatures;
         let unbuilt = info == "hirsel unbuilt";
