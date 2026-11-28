@@ -4,8 +4,8 @@ set -u
 # tools/toolchain-dist/build reads this assignment for the release gate.
 glibc_floor=2.28
 macos_floor=@MACOS_FLOOR@
-release_url=https://github.com/SamGalanakis/hirsel/releases
-release_api=https://api.github.com/repos/SamGalanakis/hirsel/releases
+release_url=https://github.com/hirsel-lang/hirsel/releases
+release_api=https://api.github.com/repos/hirsel-lang/hirsel/releases
 modify_path=true
 uninstall=false
 download_dir=

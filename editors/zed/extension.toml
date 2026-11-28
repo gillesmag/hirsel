@@ -4,18 +4,18 @@ description = "Syntax highlighting and language server support for Hirsel"
 version = "0.1.0"
 schema_version = 1
 authors = ["Samuel Galanakis"]
-repository = "https://github.com/SamGalanakis/hirsel"
+repository = "https://github.com/hirsel-lang/hirsel"
 
 [language_servers.hirsel]
 name = "Hirsel"
 languages = ["Hirsel", "Hirsel Config"]
 
 [grammars.hirsel]
-repository = "https://github.com/SamGalanakis/hirsel"
+repository = "https://github.com/hirsel-lang/hirsel"
 rev = "e8a3c970a40a911fc29368380ada2863a3f1f061"
 path = "editors/tree-sitter-hirsel"
 
 [grammars.hirsel_data]
-repository = "https://github.com/SamGalanakis/hirsel"
+repository = "https://github.com/hirsel-lang/hirsel"
 rev = "15d6e6ffe3051b9b2d80e07b6c41ec0f3f0d8197"
 path = "editors/tree-sitter-hirsel/data"

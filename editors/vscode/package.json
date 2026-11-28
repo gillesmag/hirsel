@@ -7,7 +7,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/SamGalanakis/hirsel.git",
+    "url": "https://github.com/hirsel-lang/hirsel.git",
     "directory": "editors/vscode"
   },
   "engines": {

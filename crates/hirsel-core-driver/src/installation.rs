@@ -372,7 +372,7 @@ fn register_product<'a>(
     registration.write(&root)
 }
 pub const DOCS_URL: &str = "https://hirsel.ai";
-pub const REPOSITORY_URL: &str = "https://github.com/SamGalanakis/hirsel";
+pub const REPOSITORY_URL: &str = "https://github.com/hirsel-lang/hirsel";
 
 /// Full release or pre-release version of this compiler binary.
 pub fn version() -> &'static str {

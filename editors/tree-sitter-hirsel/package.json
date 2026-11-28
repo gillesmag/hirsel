@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Hirsel grammar for Tree-sitter",
   "license": "MIT",
-  "repository": "https://github.com/SamGalanakis/hirsel",
+  "repository": "https://github.com/hirsel-lang/hirsel",
   "main": "bindings/node",
   "files": ["binding.gyp", "bindings/node/*", "grammar.js", "rules.js", "data/**", "queries/*", "src/**", "tree-sitter.json"],
   "scripts": {

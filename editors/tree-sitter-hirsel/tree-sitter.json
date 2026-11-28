@@ -26,7 +26,7 @@
     "license": "MIT",
     "description": "Hirsel grammar for Tree-sitter",
     "links": {
-      "repository": "https://github.com/SamGalanakis/hirsel"
+      "repository": "https://github.com/hirsel-lang/hirsel"
     }
   },
   "bindings": {

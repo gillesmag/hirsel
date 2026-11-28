@@ -27,7 +27,7 @@ from bench.turn import cost as turn
 CAP = ROOT / "tools/capped"
 JOBS = 4
 BUNDLE = "//:hirsel-toolchain"
-NOTES_ORIGIN = "https://github.com/SamGalanakis/lash-hirsel.git"
+NOTES_ORIGIN = "https://github.com/hirsel-lang/lash-hirsel.git"
 NOTES_REV = "f8d230c3165f2caa17ed74eab812404e493e60b8"
 NOTES_CONFIG = Path(__file__).resolve().with_name("notes-config")
 NOTES_EDIT = ('emit(out, "you: ", prompt)', 'emit(out, "You: ", prompt)')

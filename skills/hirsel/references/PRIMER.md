@@ -320,7 +320,7 @@ fn bounded_sum(n: u64) -> Result[u64, OutOfTime] {
 
 Files, directories, network, clocks, randomness, standard streams, environment variables,
 secrets, credentials, foreign interfaces, child processes (`Exec`), and tasks are reached
-only through capability parameters (full list in [capabilities](https://github.com/SamGalanakis/hirsel/blob/main/docs/spec/capabilities.md)). A function
+only through capability parameters (full list in [capabilities](https://github.com/hirsel-lang/hirsel/blob/main/docs/spec/capabilities.md)). A function
 holds exactly the authority it is passed, and no constant holds any.
 `main`'s parameters are granted at launch with `--grant` and `--dir`.
 

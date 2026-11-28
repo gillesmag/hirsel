@@ -13,7 +13,7 @@ export LLVM_SYS_231_PREFIX="$llvm"
 
 cd "$checkout"
 git init -q
-git remote add origin https://github.com/SamGalanakis/hirsel.git
+git remote add origin https://github.com/hirsel-lang/hirsel.git
 pr_commit=65a6f54ae9e7c11eea8934cbfa11c502aa856a49
 git fetch --depth=1 origin pull/11/head
 if [[ "$(git rev-parse FETCH_HEAD)" != "$pr_commit" ]]; then

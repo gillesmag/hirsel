@@ -6,7 +6,7 @@ members = ["crates/*"]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/SamGalanakis/hirsel"
+repository = "https://github.com/hirsel-lang/hirsel"
 rust-version = "1.99"
 
 [profile.dev]

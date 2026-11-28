@@ -55,13 +55,13 @@ for arg do
 done
 printf '%s\n' "$url" >> "$FETCH_LOG"
 case "$url" in
-    'https://api.github.com/repos/SamGalanakis/hirsel/releases?per_page=100&page=1')
+    'https://api.github.com/repos/hirsel-lang/hirsel/releases?per_page=100&page=1')
         [ "$auth" = "${EXPECTED_API_AUTH:-}" ] || exit 1
         cat "$RELEASES" ;;
-    'https://api.github.com/repos/SamGalanakis/hirsel/releases?per_page=100&page=2')
+    'https://api.github.com/repos/hirsel-lang/hirsel/releases?per_page=100&page=2')
         [ "$auth" = "${EXPECTED_API_AUTH:-}" ] || exit 1
         cat "$NEXT_RELEASES" ;;
-    "https://github.com/SamGalanakis/hirsel/releases/download/$EXPECTED_TAG/"*)
+    "https://github.com/hirsel-lang/hirsel/releases/download/$EXPECTED_TAG/"*)
         [ -z "$auth" ] || exit 1
         asset=${url##*/}
         if [ -n "$RELEASE_ASSETS" ]; then
@@ -95,7 +95,7 @@ check_error() {
 
 check_tag() {
     EXPECTED_TAG=$1
-    check_error "cannot download https://github.com/SamGalanakis/hirsel/releases/download/$EXPECTED_TAG/hirsel-$EXPECTED_TAG-x86_64-unknown-linux-gnu.tar.gz"
+    check_error "cannot download https://github.com/hirsel-lang/hirsel/releases/download/$EXPECTED_TAG/hirsel-$EXPECTED_TAG-x86_64-unknown-linux-gnu.tar.gz"
 }
 
 # The public releases list on 2026-11-22, reduced to the fields relevant here.
@@ -179,7 +179,7 @@ export HOST_OS=Linux HOST_ARCH=x86_64 RELEASE_ASSETS="$work"
 printf '%s\n' '[{"tag_name":"v0.4.0-pre"}, {"tag_name":"v0.3.0"}]' > "$RELEASES"
 EXPECTED_TAG=v0.4.0-pre
 asset=hirsel-v0.4.0-pre-x86_64-unknown-linux-gnu.tar.gz
-asset_base=https://github.com/SamGalanakis/hirsel/releases/download/v0.4.0-pre
+asset_base=https://github.com/hirsel-lang/hirsel/releases/download/v0.4.0-pre
 printf '%s\n' '#!/bin/sh' 'printf "%s\n" "hirsel 0.4.0-pre" "compiler fixture"' > "$work/bundle/hirsel"
 make_bundle "$asset" "$linux_llvm"
 : > "$FETCH_LOG"

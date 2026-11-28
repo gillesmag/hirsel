@@ -113,7 +113,7 @@ def run(args):
     shutil.copytree(args.scratch / 'context', bundle / 'context')
     shutil.copytree(runner, bundle / 'runner', ignore=shutil.ignore_patterns('.git'))
     implementations = json.loads((runner / 'implementations_quic.json').read_text())
-    implementations['hirsel'] = {'image': 'hirsel-qns:local', 'url': 'https://github.com/SamGalanakis/hirsel', 'role': 'both'}
+    implementations['hirsel'] = {'image': 'hirsel-qns:local', 'url': 'https://github.com/hirsel-lang/hirsel', 'role': 'both'}
     (bundle / 'runner/implementations_quic.json').write_text(json.dumps(implementations, indent=2))
     cases = args.cases.split(',')
     shards = [{'lane': f'qs8-{peer}', 'bundle': str(bundle), 'command': job(peer, cases), 'seconds': 3600,
