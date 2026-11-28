@@ -30,17 +30,22 @@ class FileLengthRatchet(unittest.TestCase):
                 shutil.copy2(ROOT / path, root / path)
             (root / 'tools/check_boundaries.py').write_text('# No Hirsel packages in this fixture.\n')
 
-            targets = {'below.py': 1150, 'equal.py': 1200, 'legacy.hirsel': 2077}
-            entries = {
-                path: {'lines': 1880 if path == 'legacy.hirsel' else 1200, 'reason': 'fixture-lane'}
-                for path in targets
-            }
+            targets = {'below.py': 1150, 'equal.py': 1200, 'long.hirsel': 2077}
+            initial = {'below.py': (1100, 1200), 'equal.py': (1100, 1200),
+                       'long.hirsel': (2010, 2040), 'short.hirsel': (1880, 2050)}
+            entries = {path: {'lines': cap, 'reason': 'fixture-lane'}
+                       for path, (_, cap) in initial.items()}
             (root / RATCHET).write_text(json.dumps(entries))
-            for path in targets:
-                (root / path).write_text('# line\n' * (1880 if path == 'legacy.hirsel' else 1100))
+            for path, (lines, _) in initial.items():
+                (root / path).write_text('# line\n' * lines)
             run('git', 'add', '.')
             run('git', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'Fixture with stale caps')
             run('git', 'config', 'core.hooksPath', '.githooks')
+
+            refused = run(sys.executable, '-B', CHECK, '--raise', 'short.hirsel', '2051',
+                          '--reason', 'fixture-lane', check=False)
+            self.assertIn('short.hirsel must exceed 2,000 lines in HEAD', refused.stderr)
+            self.assertEqual(refused.returncode, 2)
 
             for path, lines in targets.items():
                 (root / path).write_text('# line\n' * lines)
@@ -81,7 +86,16 @@ class FileLengthRatchet(unittest.TestCase):
             run('git', 'commit', '-qm', 'Grow both files with explicit raises')
             self.assertEqual(run('git', 'rev-list', '--count', 'HEAD').stdout.strip(), '2')
             committed = json.loads(run('git', 'show', f'HEAD:{RATCHET}').stdout)
-            self.assertEqual({path: entry['lines'] for path, entry in committed.items()}, targets)
+            self.assertEqual({path: entry['lines'] for path, entry in committed.items()},
+                             targets | {'short.hirsel': 2050})
+
+            redundant = committed | {'new.hirsel': {'lines': 2000}}
+            (root / RATCHET).write_text(json.dumps(redundant))
+            run('git', 'add', RATCHET)
+            refused = run(sys.executable, '-B', CHECK, check=False)
+            self.assertIn('invalid cap for new.hirsel', refused.stderr)
+            self.assertEqual(refused.returncode, 1)
+            run('git', 'restore', '--source=HEAD', '--staged', '--worktree', RATCHET)
 
             # A move keeps the file's cap under its new path and does not lift it.
             (root / 'moved').mkdir()
