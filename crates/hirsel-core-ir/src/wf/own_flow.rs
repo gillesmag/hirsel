@@ -1,9 +1,81 @@
 use super::own::{Act, D, F, Own, T, Z, begun, dropped, halves};
-use super::own_names::{Pl, overlap, ptr_args};
+use super::own_names::{Pl, covers, overlap, ptr_args};
 use super::*;
 use crate::decode::Debit;
 
+/// Per address, whether its type needs cleanup: only computed when some `copy` or
+/// `move` reads a `view` parameter's place, since only that starts a view-derived one.
+pub(super) fn cleaning(
+    b: &Body,
+    n: &super::own_names::Names,
+    views: &[bool],
+    dropping: bool,
+    layouts: &mut super::own_names::Layouts<'_, '_>,
+    scratch: &Debit<'_>,
+) -> Result<Vec<bool>, Error> {
+    let mut cleans = Vec::new();
+    scratch.reserve(&mut cleans, b.addresses.len())?;
+    cleans.resize(b.addresses.len(), false);
+    let slots = b.slots.len();
+    let viewed = |a: AddressId| {
+        n.addrs[a.index()]
+            .iter()
+            .any(|r| r.root >= slots && views.get(r.root - slots) == Some(&true))
+    };
+    let starts = b.insts.iter().any(|i| match *i {
+        Inst::Copy { from, .. } | Inst::Move { from, .. } => viewed(from),
+        _ => false,
+    });
+    if dropping && starts {
+        let facts = layouts.rows()?;
+        for (a, info) in b.addresses.iter().enumerate() {
+            cleans[a] = matches!(info.ty, PlaceTy::Declared(t)
+                if facts.get(t.index()).is_some_and(|f| f.drops));
+        }
+    }
+    Ok(cleans)
+}
+
 impl Own<'_> {
+    /// Whether place `r` roots at a `view` parameter's place.
+    pub(super) fn is_view(&self, r: &Pl) -> bool {
+        r.root >= self.slots && r.root < self.roots && self.views[r.root - self.slots]
+    }
+    /// The tracked places address `a` reaches: through a join, and under it.
+    pub(super) fn reach(&self, a: AddressId) -> impl Iterator<Item = usize> + '_ {
+        let under = self.n.addrs[a.index()]
+            .iter()
+            .filter_map(|r| self.tracked.iter().position(|t| t == r));
+        self.hits[a.index()].iter().copied().chain(under)
+    }
+    /// A copy into `to` of bytes that may be a view's, or view-derived, makes every
+    /// tracked place it may write whole view-derived. A place that only holds the
+    /// written one (a holder whose field took a view) is not: its drop recipe may
+    /// not drop that field (a `View` field never is). Joins OR the bit; only places
+    /// some drop reaches are tracked, so a chain through an untracked slot is lost.
+    pub(super) fn derive(&self, m: &Module, now: &mut [u8], to: AddressId, from: AddressId) {
+        let viewed = self.n.addrs[from.index()].iter().any(|r| self.is_view(r))
+            || self.reach(from).any(|q| now[self.derived + q] != 0);
+        if viewed {
+            let written = if self.routed[to.index()] {
+                &self.j.addrs[to.index()]
+            } else {
+                &self.n.addrs[to.index()]
+            };
+            let covered = |q: &usize| {
+                written
+                    .iter()
+                    .chain(&self.n.addrs[to.index()])
+                    .any(|r| !r.cut && covers(m, self.b, r, &self.tracked[*q]))
+            };
+            for q in self.reach(to).filter(covered).collect::<Vec<_>>() {
+                now[self.derived + q] = 1;
+                for &t in &self.shadow[q] {
+                    now[self.derived + t] = 1;
+                }
+            }
+        }
+    }
     pub(super) fn solve(&self, m: &Module, width: usize, scratch: &Debit<'_>) -> Result<(), Error> {
         let b = self.b;
         let insts = |bi: usize| b.blocks[bi].insts.get(&b.insts).unwrap_or_default();
@@ -25,6 +97,9 @@ impl Own<'_> {
             if self.has_dest {
                 init[self.dest_escaped] = 0;
             }
+            for slot in &mut init[self.derived..] {
+                *slot = 0;
+            }
             start[0] = Some(init);
         }
         let mut queued = Vec::new();
@@ -45,7 +120,7 @@ impl Own<'_> {
             .map(|site| site.args.len as usize)
             .max()
             .unwrap_or(0);
-        scratch.reserve(&mut acts, (max_args + 1).max(3))?;
+        scratch.reserve(&mut acts, (max_args + 1).max(4))?;
         let mut now = Vec::new();
         scratch.reserve(&mut now, width)?;
         now.resize(width, 0);
@@ -244,6 +319,7 @@ impl Own<'_> {
     /// this path: each tracked join place takes the state of the places it is now.
     pub(super) fn transfer(&self, now: &mut [u8], e: EdgeId) {
         let mut set = vec![];
+        let mut derive = vec![];
         let mut bind = vec![];
         for (a, p) in ptr_args(self.b, &self.b.edges[e.index()]) {
             let Some(k) = self.joins.iter().position(|&j| j == p.index()) else {
@@ -262,6 +338,7 @@ impl Own<'_> {
                     continue;
                 }
                 let mut v = 0;
+                let mut vd = 0;
                 for src in &srcs {
                     let mut x = src.clone();
                     x.steps.extend(tp.steps.iter().copied());
@@ -269,9 +346,11 @@ impl Own<'_> {
                     for q in (0..self.tracked.len()).filter(|&q| overlap(&x, &self.tracked[q])) {
                         let z = self.pairs[q].iter().any(|&p| now[p] & Z != 0);
                         v |= if self.may_drop(now, q) { D } else { 0 } | if z { Z } else { 0 };
+                        vd |= now[self.derived + q];
                     }
                 }
                 set.push((t, if v & D == 0 { Z } else { v | D }));
+                derive.push((t, vd));
                 // Bind the join to what its argument names here: a joined
                 // argument's binding, or each place it names.
                 for q in 0..self.tracked.len() {
@@ -319,6 +398,9 @@ impl Own<'_> {
         }
         for (bp, v) in bind {
             now[bp] = v;
+        }
+        for (t, vd) in derive {
+            now[self.derived + t] = vd;
         }
     }
 }

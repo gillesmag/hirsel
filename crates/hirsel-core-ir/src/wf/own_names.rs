@@ -471,6 +471,8 @@ fn spans(
 pub(super) struct LayoutFact {
     fixed_size: Option<u64>,
     plain: bool,
+    /// Cleaning a value of the type does something (it has a drop recipe).
+    pub(super) drops: bool,
 }
 
 /// Keep only the facts ownership needs from the module's checked layouts.
@@ -501,6 +503,7 @@ impl<'s, 'b> Layouts<'s, 'b> {
                     hirsel_core_layout::Layout::Compact(_) => None,
                 },
                 plain: recipe.plain,
+                drops: recipe.drop.is_some(),
             }));
             self.rows = Some(facts);
         }

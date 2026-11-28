@@ -41,7 +41,12 @@
 //!
 //! A drop or use of a place overlapping (one's steps a prefix of the other's) a
 //! place that may be dropped is an error naming both.
+//!
+//! A `copy`/`move` of a type that needs cleanup from a view-rooted (or tracked
+//! view-derived) place makes the tracked places it writes whole view-derived; their
+//! drop is R3 ([`Own::derive`]). Covering writes, `live` and `dead` clear the bit.
 
+use super::own_flow::cleaning;
 use super::own_names::{
     Layouts, Names, Pl, check_call, check_moves, covers, local_owned_slots, names, overlap,
     ptr_args,
@@ -98,15 +103,17 @@ pub(super) enum Act {
     Fresh(usize),
     /// A call has begun borrow `k`: its dest now views its anchors.
     Lend(usize),
+    /// A copy/move into `to` from `from` of a type that needs cleanup.
+    Derive(AddressId, AddressId),
 }
 
 pub(super) struct Own<'a> {
     pub(super) b: &'a Body,
     pub(super) n: Names,
     /// What addresses reached through a join name, by the join's root.
-    j: Names,
+    pub(super) j: Names,
     /// Per address: whether it reaches its places through a join.
-    routed: Vec<bool>,
+    pub(super) routed: Vec<bool>,
     pub(super) slots: usize,
     /// The first join root: the slots, then the entry values.
     pub(super) roots: usize,
@@ -115,16 +122,20 @@ pub(super) struct Own<'a> {
     /// Per join: its parameter's value index.
     pub(super) joins: Vec<usize>,
     /// Entry values that are `view` parameters' pointers, by entry index.
-    views: Vec<bool>,
+    pub(super) views: Vec<bool>,
+    /// Per address: whether its type needs cleanup (has a drop recipe).
+    pub(super) cleans: Vec<bool>,
+    /// The state index of tracked place 0's view-derived bit.
+    pub(super) derived: usize,
     pub(super) tracked: Vec<Pl>,
     /// Per address: the tracked places it overlaps.
-    hits: Vec<Vec<usize>>,
+    pub(super) hits: Vec<Vec<usize>>,
     /// Per address: the tracked places its deref steps read through.
     deref_hits: Vec<Vec<usize>>,
     /// Per tracked place: its pairings (indices into the state).
     pub(super) pairs: Vec<Vec<usize>>,
     /// Per tracked place: the tracked join places that may be it, in part.
-    shadow: Vec<Vec<usize>>,
+    pub(super) shadow: Vec<Vec<usize>>,
     /// Per tracked place: (join place, pairing, state index) for each join in its
     /// shadow and each of its pairings, the state saying where the join may be bound
     /// to it (`D`) or not (`Z`), in that pairing's flag halves.
@@ -231,6 +242,9 @@ impl Own<'_> {
                 {
                     out.push(Act::CopyToDest(from));
                 }
+                if self.cleans[to.index()] || self.cleans[from.index()] {
+                    out.push(Act::Derive(to, from));
+                }
             }
             Inst::Grow { carrier, .. } | Inst::PromoteFrame { carrier } => {
                 out.push(Act::Use(carrier));
@@ -309,10 +323,18 @@ impl Own<'_> {
                 let roots = &self.n.addrs[a.index()];
                 if check {
                     for r in roots {
-                        need(
-                            !(r.root >= self.slots && self.views[r.root - self.slots]),
-                            || format!("a{}: drops a view parameter's place", a.0),
-                        )?;
+                        need(!self.is_view(r), || {
+                            format!("a{}: drops a view parameter's place", a.0)
+                        })?;
+                    }
+                    for q in self.reach(a) {
+                        need(now[self.derived + q] == 0, || {
+                            format!(
+                                "a{}: drops a view-derived place {}",
+                                a.0,
+                                self.show(&self.tracked[q])
+                            )
+                        })?;
                     }
                     for &q in &self.hits[a.index()] {
                         need(!self.may_drop(now, q), || {
@@ -392,6 +414,7 @@ impl Own<'_> {
                     }
                     for &q in &self.hits[a.index()] {
                         if covers(m, self.b, r, &self.tracked[q]) {
+                            now[self.derived + q] = 0;
                             self.end(now, q);
                             self.mark(now, q, begun, true);
                             for &t in &self.shadow[q] {
@@ -422,6 +445,7 @@ impl Own<'_> {
                 self.invalidate(now, &self.anchor_slots[s], seen);
                 for (q, t) in self.tracked.iter().enumerate() {
                     if t.root == s {
+                        now[self.derived + q] = 0;
                         self.end(now, q);
                         self.mark(now, q, f, true);
                         for &t in &self.shadow[q] {
@@ -449,6 +473,7 @@ impl Own<'_> {
             Act::Fresh(ri) => {
                 now[self.stale_base + ri] = 0;
             }
+            Act::Derive(to, from) => self.derive(m, now, to, from),
         }
         Ok(())
     }
@@ -710,6 +735,7 @@ pub(super) fn check(
         }
     }
     let local_owned = local_owned_slots(m, sig, b, &n, &scratch)?;
+    let cleans = cleaning(b, &n, &views, dropping, layouts, &scratch)?;
     let mut lent: Vec<Vec<usize>> = Vec::new();
     scratch.reserve(&mut lent, tracked.len())?;
     lent.resize_with(tracked.len(), Vec::new);
@@ -844,6 +870,8 @@ pub(super) fn check(
         shadow,
         slots: b.slots.len(),
         views,
+        cleans,
+        derived: 0,
         hits,
         deref_hits,
         pairs,
@@ -965,5 +993,7 @@ pub(super) fn check(
     width += flag_reads_count;
     own.dest_escaped = width;
     width += usize::from(has_dest);
+    own.derived = width;
+    width += own.tracked.len();
     own.solve(m, width, &scratch)
 }
