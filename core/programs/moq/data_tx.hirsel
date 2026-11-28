@@ -604,21 +604,27 @@ pub fn send_fetch_stream[D](mut s: Session, mut io: LinkIo[D], id: RequestId, en
                     mut fst, mut eb) {
                     return Error(Wire(e))
                 }
-                enqueue_raw(mut s, mut io, st, take eb, last)
+                if !enqueue_raw_timed(mut s, mut io, st, take eb, last, None, 0) {
+                    return Error(Limit)
+                }
             },
             ReplyGroupEnd => {
                 let mut eb: Bytes = list.new()
                 if let Error(e) = codec.write_fetch_entry(FetchGroupEnd, mut fst, mut eb) {
                     return Error(Wire(e))
                 }
-                enqueue_raw(mut s, mut io, st, take eb, last)
+                if !enqueue_raw_timed(mut s, mut io, st, take eb, last, None, 0) {
+                    return Error(Limit)
+                }
             },
             ReplyTrackEnd => {
                 let mut eb: Bytes = list.new()
                 if let Error(e) = codec.write_fetch_entry(FetchTrackEnd, mut fst, mut eb) {
                     return Error(Wire(e))
                 }
-                enqueue_raw(mut s, mut io, st, take eb, last)
+                if !enqueue_raw_timed(mut s, mut io, st, take eb, last, None, 0) {
+                    return Error(Limit)
+                }
             },
         }
     }

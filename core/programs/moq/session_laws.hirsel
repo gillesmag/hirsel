@@ -614,8 +614,12 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: an object length of 2^64 - 1 on a subgroup or fetch stream overflows p.length + 256 and ends the relay task, or a Descending FETCH with EndOfRange at group 2^64 - 1 overflows last_group + 1.
-/// oracle: moqt-23 §11 and MOQ-7/MOQ-9: lengths past Limits.object_bytes end only the offending session with FIELD_LENGTH_EXCEEDED (0x401), a second session on the same relay still delivers objects, and extreme group ids do not overflow.
+/// bug: an object length of 2^64 - 1 on a subgroup or fetch stream overflows p.length + 256 and
+/// ends the relay task, a Descending FETCH with EndOfRange at group 2^64 - 1 overflows
+/// last_group + 1, or the FETCH writer returns Ok after its queue refused an entry.
+/// oracle: moqt-23 §11 and MOQ-7/MOQ-9: lengths past Limits.object_bytes end only the offending
+/// session with FIELD_LENGTH_EXCEEDED (0x401), a second session on the same relay still delivers
+/// objects, extreme group ids do not overflow, and a write past max_buffered reports Limit.
 @test
 fn session_object_limits_and_fetch_extremes() -> Result[(), ()] {
     let lim = moq_limits()
@@ -742,6 +746,39 @@ fn session_object_limits_and_fetch_extremes() -> Result[(), ()] {
     }
     if unknown_n != 2 {
         fail("descending fetch did not deliver both EndOfRange Unknown events")
+    }
+    // 4. A FETCH reply whose range entries no longer fit max_buffered reports Limit.
+    let wlim = moq.Limits(requests: 16, tracks: 16, control_bytes: 65535, object_bytes: 262144,
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 300000)
+    let mut wc = native_client(2401)
+    let mut ws = native_server(2402, wlim)
+    establish_native(mut wc, mut ws, wlim, b"sec.test", b"/fetch-limit", None)
+    let wtr = track(ns1(b"p01"), b"limit")
+    let _ = if let Some(mut cs) = wc.sess {
+        result.unwrap(moq.fetch(mut cs, mut wc.io, 10, clone(wtr), loc(0, 0), loc(100000, 0), 10,
+            Ascending, None))
+    } else {
+        fail("missing wc")
+    }
+    settle_pair(mut wc, mut ws, 11)
+    let wsid = first_fetch_id(ws.events)
+    if let Some(mut ss) = ws.sess {
+        moq.accept(mut ss, mut ws.io, wsid, Ok(()))
+    }
+    settle_pair(mut wc, mut ws, 12)
+    // The 200 KiB object exceeds the stream window, so its tail and every later entry queue.
+    let mut blocker: Bytes = list.with_capacity(200000)
+    list.fill(mut blocker, 200000, 0x33u8)
+    let mut reply: List[moq.FetchReplyEntry] = list.new()
+    list.push(mut reply, ReplyObject(make_obj(clone(wtr), 1, 0, 0, Subgroup, 10, take blocker)))
+    for g in 2u64 .. 20002 {
+        list.push(mut reply, ReplyUnknown(end: loc(g, 0)))
+    }
+    if let Some(mut ss) = ws.sess {
+        match moq.send_fetch_stream(mut ss, mut ws.io, wsid, reply) {
+            Error(Limit) => {}
+            _ => fail("FETCH writer returned Ok after max_buffered refused a range entry"),
+        }
     }
     Ok(())
 }
