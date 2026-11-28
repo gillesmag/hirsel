@@ -326,11 +326,13 @@ fn k3_home_task(take cfg: K3HomeCfg) -> K3HomeStats waits {
     let mut rlim = k_room_limits()
     rlim.pause_delay_ms = 200
     knode_open_room(mut n, mut hub, K_ROOM, rlim, 0)
-    let mut dir = cascade.sim_directory(clock, lim.drift_ppm)
+    let mut dir = result.unwrap(cascade.sim_directory(std.clock.boot_ns(clock), lim.drift_ppm))
     cascade.set_lease_ms(mut dir, 3000)
-    let term = result.unwrap(cascade.claim(mut dir, b"room-k3", nid, 0))
+    let term = result.unwrap(cascade.claim(mut dir, b"room-k3", nid, 0, std.clock.boot_ns(clock),
+        std.clock.boot_ns(clock))).term
     result.unwrap(cascade.open_home_room(mut n.a, K_ROOM, b"room-k3", term, rlim))
-    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-k3"))
+    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-k3", router.boot_time(
+        clock), std.clock.boot_ns(clock)))
     knode_pump(mut n, mut hub, 0)
     let b_id = cascade.node_id(b"edge-b-k3")
     let pub1_key = cascade.PubKey(participant: 1, epoch: 1, pub_slot: 1)
@@ -654,7 +656,8 @@ fn one_copy_per_layer_per_node(tasks: Tasks) -> Result[(), ()] waits {
     let (take sim_world, clock) = std.sim.world.new(303, 0, 0)
     let (vnet, take net_task) = std.sim.udp.start(tasks, config, std.sim.world.plan_from(script, 0),
         take sim_world, clock, list.new(), 2097152)
-    let mut dir = cascade.sim_directory(clock, cascade.DEFAULT_DRIFT_PPM)
+    let mut dir = result.unwrap(cascade.sim_directory(std.clock.boot_ns(clock),
+        cascade.DEFAULT_DRIFT_PPM))
     let (take hk, take hc) = result.unwrap(signal.unit_certificate(provide.random(311), clock))
     let home_pin: quic.handshake.Pin = Cert(std.sha256.hash(hc))
     let (take ak, take ac) = result.unwrap(signal.unit_certificate(provide.random(312), clock))
@@ -667,7 +670,8 @@ fn one_copy_per_layer_per_node(tasks: Tasks) -> Result[(), ()] waits {
     cascade.register_node(mut dir, home_id, K3_HOME_ADDR, single_pin(clone(home_pin)))
     cascade.register_node(mut dir, a_id, K3_EDGE_A_ADDR, single_pin(take a_pin))
     cascade.register_node(mut dir, b_id, K3_EDGE_B_ADDR, single_pin(take b_pin))
-    let _ = result.unwrap(cascade.claim(mut dir, b"room-k3", home_id, 0))
+    let _ = result.unwrap(cascade.claim(mut dir, b"room-k3", home_id, 0, std.clock.boot_ns(clock),
+        std.clock.boot_ns(clock)))
     let (take s_home, _) = result.unwrap(host.udp_bind(vnet, K3_HOME_ADDR, K_SOCKET))
     let (take s_a, _) = result.unwrap(host.udp_bind(vnet, K3_EDGE_A_ADDR, K_SOCKET))
     let (take s_b, _) = result.unwrap(host.udp_bind(vnet, K3_EDGE_B_ADDR, K_SOCKET))
@@ -821,16 +825,20 @@ fn k7_home_task(take cfg: K3HomeCfg) -> K7HomeStats waits {
     let r_clean: peer.RoomId = RoomId(2)
     knode_open_room(mut n, mut hub, r_shaped, k_room_limits(), 0)
     knode_open_room(mut n, mut hub, r_clean, k_room_limits(), 0)
-    let mut dir = cascade.sim_directory(clock, lim.drift_ppm)
+    let mut dir = result.unwrap(cascade.sim_directory(std.clock.boot_ns(clock), lim.drift_ppm))
     cascade.set_lease_ms(mut dir, 4000)
-    let shaped_term = result.unwrap(cascade.claim(mut dir, b"room-shaped", nid, 0))
-    let clean_term = result.unwrap(cascade.claim(mut dir, b"room-clean", nid, 0))
+    let shaped_term = result.unwrap(cascade.claim(mut dir, b"room-shaped", nid, 0,
+        std.clock.boot_ns(clock), std.clock.boot_ns(clock))).term
+    let clean_term = result.unwrap(cascade.claim(mut dir, b"room-clean", nid, 0, std.clock.boot_ns(
+        clock), std.clock.boot_ns(clock))).term
     result.unwrap(cascade.open_home_room(mut n.a, r_shaped, b"room-shaped", shaped_term,
         k_room_limits()))
     result.unwrap(cascade.open_home_room(mut n.a, r_clean, b"room-clean", clean_term,
         k_room_limits()))
-    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-shaped"))
-    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-clean"))
+    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-shaped",
+        router.boot_time(clock), std.clock.boot_ns(clock)))
+    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-clean", router.boot_time(
+        clock), std.clock.boot_ns(clock)))
     let owner: peer.Gen = Gen(id: 1, epoch: 1)
     let p_shaped = knode_publish_synthetic(mut n, mut hub, r_shaped, owner, 0, PublicationId(1),
         Vp8, 3, 0)
@@ -995,7 +1003,8 @@ fn congested_link_costs_its_rooms(tasks: Tasks) -> Result[(), ()] waits {
     let (take sim_world, clock) = std.sim.world.new(707, 0, 0)
     let (vnet, take net_task) = std.sim.udp.start(tasks, config, std.sim.world.plan_from(script, 0),
         take sim_world, clock, list.new(), 2097152)
-    let mut dir = cascade.sim_directory(clock, cascade.DEFAULT_DRIFT_PPM)
+    let mut dir = result.unwrap(cascade.sim_directory(std.clock.boot_ns(clock),
+        cascade.DEFAULT_DRIFT_PPM))
     let (take hk, take hc) = result.unwrap(signal.unit_certificate(provide.random(711), clock))
     let home_pin: quic.handshake.Pin = Cert(std.sha256.hash(hc))
     let (take ak, take ac) = result.unwrap(signal.unit_certificate(provide.random(712), clock))

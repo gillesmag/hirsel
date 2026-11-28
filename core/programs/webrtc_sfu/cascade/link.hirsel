@@ -286,7 +286,7 @@ pub fn link_room_count(hub: LinkHub, h: quic.ConnectionHandle) -> u64 {
 
 /// Dial a peer node whose address and pins come from `RoomDirectory` (CAS-1, CAS-2).
 pub fn dial_peer(mut hub: LinkHub, d: RoomDirectory, peer: NodeId, now: u64,
-    take identity: quic.handshake.Identity) -> Result[quic.ConnectionHandle, LinkError] waits {
+    take identity: quic.handshake.Identity) -> Result[quic.ConnectionHandle, LinkError] {
     let NodeEntry(addr: addr, pins: take pins) = node(d, peer) ?=> |e| Dir(e)
     dial_addr(mut hub, peer, addr, take pins, now, take identity)
 }

@@ -72,7 +72,7 @@ fn run_controller(mut root: TestHost, mut db: store.Db, cell: store.Cell[roster.
                     }
                     if list.compare_bytes(data, b"lookup:42") == Equal {
                         let row = lease(dir_db)
-                        let wire: std.codec.Codec[directory.LeaseRow] = std.codec.of()
+                        let wire: std.codec.Codec[lease_directory.LeaseRow] = std.codec.of()
                         let mut response: Bytes = list.new()
                         result.unwrap(std.codec.encode(wire, row, mut response))
                         result.unwrap(roster.rpc(mut root.hub, node, nonce, take response))
@@ -140,9 +140,9 @@ fn run_worker(mut h: TestHost, node: u64, clock: Clock, out: Stdout) waits {
                 if from != 0 || inc != 5 || id != nonce || sent == 0 {
                     fail("lookup reply identity")
                 }
-                let wire: std.codec.Codec[directory.LeaseRow] = std.codec.of()
+                let wire: std.codec.Codec[lease_directory.LeaseRow] = std.codec.of()
                 let row = result.unwrap(std.codec.decode(wire, data))
-                if row.term != 1 || row.holder_node != 2 || row.holder_incarnation != 7 ||
+                if row.term != 1 || row.holder.node != 2 || row.holder.incarnation != 7 ||
                     list.compare_bytes(row.payload, b"room-42") != Equal {
                     fail("directory view")
                 }

@@ -50,35 +50,35 @@ fn tick(mut h: TestHost, clock: Clock) waits {
 
 type DirectoryFixture {
     db: store.Db,
-    handles: directory.DirectoryHandles[u64]
+    handles: lease_directory.DirectoryHandles[u64]
 }
 
 fn cluster_directory(clock: Clock, random: Random) -> DirectoryFixture waits {
     let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 16777216u64)))
     let mut decl = result.unwrap(store.declare(db, Migrate))
-    let handles = result.unwrap(directory.directory_u64_schema(mut decl))
+    let handles = result.unwrap(lease_directory.declare_directory(mut decl, "directory",
+        std.codec.key_u64()))
     let _ = result.unwrap(store.seal(mut db, take decl))
-    let cfg = directory.DirectoryConfig(partition_id: 1, drift_ppm: 200,
-        default_lease_ns: 24000000000, max_lease_cap_ns: 60000000000)
-    let init = result.unwrap(store.run(mut db, None, (store.copy_env(handles), cfg), fn(mut tx,
-        input) -> Result[Result[directory.PartitionMeta, directory.DirError], store.Error] {
-        Ok(directory.init_partition_tx(mut tx, input.0, input.1, 0u64, 999u64))
+    let cfg = lease_directory.DirectoryConfig(partition_id: 1, drift_ppm: 200,
+        default_lease_ns: 24000000000, max_lease_cap_ns: 60000000000, first_renew_ns: 24000000000,
+        wait_unit: Nanoseconds)
+    let now = std.clock.boot_ns(clock)
+    let init = result.unwrap(store.run(mut db, None, (store.copy_env(handles), cfg, now), fn(mut tx,
+        input) -> Result[lease_directory.DirSession, lease_directory.DirError] {
+        lease_directory.init_partition_tx(mut tx, input.0, input.1, 0u64, 999u64, input.2)
     }))
     let Committed(take done) = take init else {
         fail("directory init")
     }
     let _ = result.unwrap(store.durable(mut db, done.ticket))
-    let init_result: Result[directory.PartitionMeta, directory.DirError] = clone(done.value)
-    let _ = result.unwrap(take init_result)
-    let now = std.clock.boot_ns(clock)
-    let req = directory.ClaimReq(key: 42u64, holder_node: 2, holder_incarnation: 7, expect_term: 0,
-        lease_ns: 24000000000, holder_boot_ns: now, reported_drift_ppm: 200, payload: b"room-42")
-    let _ = result.unwrap(directory.durable_claim(mut db, handles, directory.DirSession(
-        dir_epoch: 1, takeover_boot_ns: now, quarantine_until_boot_ns: now), clock, req))
+    let req = lease_directory.ClaimReq(key: 42u64, holder: lease_directory.HolderId(node: 2,
+        incarnation: 7, session_key_digest: (0, 0, 0, 0)), expect_term: 0, holder_boot_ns: now,
+        reported_drift_ppm: 200, payload: b"room-42")
+    let _ = result.unwrap(lease_directory.durable_claim(mut db, handles, done.value, now, req))
     DirectoryFixture(db: take db, handles: take handles)
 }
 
-fn lease(d: DirectoryFixture) -> directory.LeaseRow waits {
+fn lease(d: DirectoryFixture) -> lease_directory.LeaseRow waits {
     let reader = result.unwrap(store.reader(d.db, 1048576))
     option.unwrap(result.unwrap(store.get(reader, store.snapshot(d.db), d.handles.leases, 42u64)))
 }
@@ -114,7 +114,7 @@ fn check_time(clock: Clock, start: u64, why: String) {
 // A lookup is one authenticated request and one reply containing the actual
 // durable Directory row. Measure through application receipt and decoding.
 fn lookup_rpc(mut caller: TestHost, node: u64, mut root: TestHost, clock: Clock,
-    d: DirectoryFixture, nonce: u64) -> (directory.LeaseRow, u64) waits {
+    d: DirectoryFixture, nonce: u64) -> (lease_directory.LeaseRow, u64) waits {
     let start = host.mono_ns(clock)
     result.unwrap(roster.rpc(mut caller.hub, 0, nonce, b"lookup:42"))
     while true {
@@ -124,7 +124,7 @@ fn lookup_rpc(mut caller: TestHost, node: u64, mut root: TestHost, clock: Clock,
                 if origin != 0 || inc != 5 || id != nonce {
                     fail("directory reply identity or nonce")
                 }
-                let co: std.codec.Codec[directory.LeaseRow] = std.codec.of()
+                let co: std.codec.Codec[lease_directory.LeaseRow] = std.codec.of()
                 let row = result.unwrap(std.codec.decode(co, data))
                 return (take row, host.mono_ns(clock) - start)
             }
@@ -137,7 +137,7 @@ fn lookup_rpc(mut caller: TestHost, node: u64, mut root: TestHost, clock: Clock,
                     fail("directory lookup identity or nonce")
                 }
                 let row = lease(d)
-                let co: std.codec.Codec[directory.LeaseRow] = std.codec.of()
+                let co: std.codec.Codec[lease_directory.LeaseRow] = std.codec.of()
                 let mut bytes_out: Bytes = list.new()
                 result.unwrap(std.codec.encode(co, row, mut bytes_out))
                 result.unwrap(roster.rpc(mut root.hub, from, id, take bytes_out))
@@ -294,7 +294,7 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     }
     timed_value(out, "join_roster_ns", host.mono_ns(clock) - start)
     let expected = lease(d)
-    if expected.holder_node != 2 || expected.holder_incarnation != 7 || expected.term != 1 ||
+    if expected.holder.node != 2 || expected.holder.incarnation != 7 || expected.term != 1 ||
         list.compare_bytes(expected.payload, b"room-42") != Equal {
         fail("room 42 initial durable view")
     }

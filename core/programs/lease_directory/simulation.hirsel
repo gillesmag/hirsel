@@ -1,0 +1,65 @@
+// In-memory Store substitute for callers exercising the same FLT-5 transitions in simulation.
+pub opaque type SimDirectory[K: key]: send {
+    meta: PartitionMeta,
+    session: DirSession,
+    key_codec: std.codec.Key[K],
+    rows: Map[K, LeaseRow]
+}
+
+pub fn sim_directory_new[K: key](cfg: DirectoryConfig, take key_codec: std.codec.Key[K], min_key: K,
+    max_key: K, boot_ns: u64) -> Result[SimDirectory[K], DirError] {
+    let meta = new_partition(cfg, key_codec, min_key, max_key)?
+    let (take next, session) = eval_takeover(meta, boot_ns)?
+    Ok(SimDirectory(meta: take next, session: session, key_codec: take key_codec, rows: map.new()))
+}
+
+pub fn sim_directory_takeover[K: key](mut d: SimDirectory[K], boot_ns: u64) -> Result[DirSession,
+    DirError] {
+    let (take next, session) = eval_takeover(d.meta, boot_ns)?
+    d.meta = take next
+    d.session = session
+    Ok(session)
+}
+
+pub fn sim_directory_claim[K: key](mut d: SimDirectory[K], boot_ns: u64, take req: ClaimReq[K]) ->
+    Result[LeaseGrant, DirError] {
+    check_key_in_partition(d.meta, d.key_codec, req.key)?
+    let existing = sim_row(d, req.key)
+    let (take row, grant) = eval_claim(d.meta, d.session, take existing, boot_ns, req)?
+    let ClaimReq(key: take key, ..) = take req
+    map.insert(mut d.rows, take key, take row)
+    Ok(grant)
+}
+
+pub fn sim_directory_renew[K: key](mut d: SimDirectory[K], boot_ns: u64, take req: RenewReq[K]) ->
+    Result[LeaseGrant, DirError] {
+    check_key_in_partition(d.meta, d.key_codec, req.key)?
+    let existing = sim_row(d, req.key)
+    let (take next, take row, grant) = eval_renew(d.meta, d.session, take existing, boot_ns, req)?
+    d.meta = take next
+    let RenewReq(key: take key, ..) = take req
+    map.insert(mut d.rows, take key, take row)
+    Ok(grant)
+}
+
+fn sim_row[K: key](d: SimDirectory[K], key: K) -> Option[LeaseRow] {
+    match map.get(d.rows, key) {
+        Some(row) => Some(clone(row)),
+        None => None,
+    }
+}
+
+pub fn sim_directory_read[K: key](d: SimDirectory[K], key: K) -> Result[LeaseRow, DirError] {
+    check_key_in_partition(d.meta, d.key_codec, key)?
+    let existing = sim_row(d, key)
+    let Some(take row) = take existing else {
+        return Error(Unknown)
+    }
+    Ok(take row)
+}
+
+pub fn sim_check_mutation[K: key](d: SimDirectory[K], key: K, boot_ns: u64, holder: HolderId,
+    term: u64) -> Result[(), DirError] {
+    let row = sim_directory_read(d, key)?
+    check_mutation(d.meta, d.session, row, boot_ns, holder, term)
+}

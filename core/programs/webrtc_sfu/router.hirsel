@@ -21,20 +21,20 @@ pub type RouterError = NoRoom | NoParticipant | NoPublication | Fenced | Suspend
 
 pub type PublicationId: key = PublicationId(u64)
 
-/// Suspend-inclusive milliseconds for local lease timestamps and deadlines.
-pub type BootMs: key + cross {
-    ms: u64
+/// Suspend-inclusive nanoseconds for local lease timestamps and deadlines.
+pub type BootNs: key + cross {
+    ns: u64
 }
 
-pub type RoutingLease: cross = AwaitingLease | Leased(deadline_ms: BootMs, guard_ms: u32)
+pub type RoutingLease: cross = AwaitingLease | Leased(deadline_ns: BootNs, guard_ms: u32)
 
 /// Monotonic nanoseconds for transport and media timing.
 pub type MonotonicNs: key {
     ns: u64
 }
 
-pub fn boot_time(clock: Clock) -> BootMs {
-    BootMs(ms: std.clock.boot_ns(clock) / 1000000)
+pub fn boot_time(clock: Clock) -> BootNs {
+    BootNs(ns: std.clock.boot_ns(clock))
 }
 
 pub fn monotonic_time(clock: Clock) -> MonotonicNs {

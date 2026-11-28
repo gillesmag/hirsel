@@ -578,13 +578,18 @@ fn run_home(a: Args, net: Net, dir: Dir, clock: Clock, random: Random, out: Stdo
     let start_ns = host.mono_ns(clock)
     let _ = result.unwrap(k10_apply(mut n, mut hub, start_ns, Open(room: K10_ROOM,
         limits: k10_room_limits())))
-    let mut directory = webrtc_sfu.cascade.sim_directory(clock, lim.drift_ppm)
-    let term = result.unwrap(webrtc_sfu.cascade.claim(mut directory, room_name(), nid, 0))
+    let created_ns = std.clock.boot_ns(clock)
+    let mut directory = result.unwrap(webrtc_sfu.cascade.sim_directory(created_ns, lim.drift_ppm))
+    let term = result.unwrap(webrtc_sfu.cascade.claim(mut directory, room_name(), nid, 0,
+        created_ns, created_ns)).term
     result.unwrap(webrtc_sfu.cascade.open_home_room(mut n.a, K10_ROOM, room_name(), term,
         k10_room_limits()))
-    let _ = result.unwrap(webrtc_sfu.cascade.home_renew_term(mut n.a, mut directory, room_name()))
-    let renew_period_ms: u64 = int.widen(lim.lease_ms / 3)
-    let mut next_renew_ms = webrtc_sfu.router.boot_time(clock).ms + renew_period_ms
+    let first_send = webrtc_sfu.router.boot_time(clock)
+    let _ = result.unwrap(webrtc_sfu.cascade.home_renew_term(mut n.a, mut directory, room_name(),
+        first_send, first_send.ns))
+    let renew_period_ms: u64 = int.widen(lim.lease_ms / 3u32)
+    let renew_period_ns = renew_period_ms * MS
+    let mut next_renew_ns = option.unwrap(int.checked_add(first_send.ns, renew_period_ns))
     register_local_participants(mut n, mut hub, start_ns)
     let mut local_srs: List[Option[webrtc_sfu.cascade.SrTiming]] = list.with_capacity(p_count)
     list.fill(mut local_srs, p_count, None)
@@ -601,11 +606,11 @@ fn run_home(a: Args, net: Net, dir: Dir, clock: Clock, random: Random, out: Stdo
     let mut events: List[webrtc_sfu.cascade.LinkEvent] = list.new()
     while host.mono_ns(clock) < end_ns {
         let now = host.mono_ns(clock)
-        let boot_ms = webrtc_sfu.router.boot_time(clock).ms
-        if boot_ms >= next_renew_ms {
+        let boot = webrtc_sfu.router.boot_time(clock)
+        if boot.ns >= next_renew_ns {
             let _ = result.unwrap(webrtc_sfu.cascade.home_renew_term(mut n.a, mut directory,
-                room_name()))
-            next_renew_ms = boot_ms + renew_period_ms
+                room_name(), boot, boot.ns))
+            next_renew_ns = option.unwrap(int.checked_add(boot.ns, renew_period_ns))
         }
         let until = order.min(now + 2 * MS, end_ns)
         webrtc_sfu.cascade.enforce_leases(mut n.a, mut hub, webrtc_sfu.router.MonotonicNs(ns: now))

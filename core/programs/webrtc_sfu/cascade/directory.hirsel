@@ -1,6 +1,5 @@
-// CAS-1: RoomDirectory contract and `sim_directory` fake.
-// Linearizable per room over (home, term, lease_end_ms, fences), with injectable
-// unavailability and delay for the K laws.
+// CAS-1 in-memory room and peer directory for the cascade simulation.
+// The caller supplies the head's boot reading for every lease mutation.
 pub type NodeId: key + cross = NodeId(Inline[u8, 16])
 
 pub type DirEntry {
@@ -14,13 +13,12 @@ pub type NodeEntry {
     pins: List[quic.handshake.Pin]
 }
 
-/// Directory binding from one peer `NodeId` to its allowed certificate pins (CAS-2).
 pub type PeerPins: send {
     node: NodeId,
     pins: List[quic.handshake.Pin]
 }
 
-pub type DirError = Stale(term: u64) | Held(until_ms: u64) | Unknown | Unavailable
+pub type DirError = LeaseRefused(lease_directory.DirError) | Unavailable
 
 pub const DEFAULT_LEASE_MS: u32 = 2000
 
@@ -28,30 +26,18 @@ pub const DEFAULT_DRIFT_PPM: u32 = 1000
 
 pub const DEFAULT_GUARD_MS: u32 = 5
 
-const PPM: u64 = 1000000
-
-type DirRoom {
-    room: Bytes,
-    home: NodeId,
-    term: u64,
-    lease_end_ms: router.BootMs,
-    last_seq: u64,
-    fences: List[(u64, u64)]
-}
-
 type NodeRecord {
     id: NodeId,
     entry: NodeEntry
 }
 
 pub opaque type RoomDirectory {
-    clock: Clock,
-    drift_ppm: u32,
+    terms: lease_directory.SimDirectory[Bytes],
+    drift_ppm: u64,
     lease_ms: u32,
     unavailable: bool,
-    delay_ns: u64,
     nodes: List[NodeRecord],
-    rooms: List[DirRoom]
+    fences: Map[Bytes, List[(u64, u64)]]
 }
 
 /// Build a `NodeId` from `b`'s first 16 bytes, zero-padded.
@@ -64,44 +50,53 @@ pub fn node_id(b: Bytes) -> NodeId {
     NodeId(out)
 }
 
-/// CAS-1 / CAS-5: `ceil(lease_ms * (1 + d) / (1 - d))` where `d = drift_ppm / 10^6`.
-pub fn lease_wait_ms(lease_ms: u32, drift_ppm: u32) -> u64 {
-    let l: u64 = int.widen(lease_ms)
-    let d: u64 = int.widen(drift_ppm)
-    let num = l * (PPM + d)
-    let den = PPM - d
-    (num + den - 1) / den
+// Each simulated node owns a single grant ledger. Serving binds a certified holder separately.
+fn simulated_holder(n: NodeId) -> lease_directory.HolderId {
+    let NodeId(raw) = n
+    let mut node_word = 0u64
+    let mut incarnation = 0u64
+    for i in 0u64 .. 8 {
+        node_word = (node_word << 8) | int.widen(raw[i])
+        incarnation = (incarnation << 8) | int.widen(raw[8 + i])
+    }
+    lease_directory.HolderId(node: node_word, incarnation: incarnation, session_key_digest: (0, 0,
+        0, 0))
 }
 
-/// CAS-5: `floor(R * (1 - d) / (1 + d)) - guard_ms`, saturating at 0.
-pub fn transitive_remaining_ms(home_remaining_ms: u64, drift_ppm: u32, guard_ms: u32) -> u64 {
-    let d: u64 = int.widen(drift_ppm)
-    let scaled = (home_remaining_ms * (PPM - d)) / (PPM + d)
-    int.saturating_sub(scaled, int.widen(guard_ms))
+fn simulated_node(holder: lease_directory.HolderId) -> NodeId {
+    let mut raw: Inline[u8, 16] =[0; 16]
+    for i in 0u64 .. 8 {
+        let shift = (7 - i) * 8
+        raw[i] = int.narrow((holder.node >> shift) & 255u64)
+        raw[8 + i] = int.narrow((holder.incarnation >> shift) & 255u64)
+    }
+    NodeId(raw)
 }
 
-/// CAS-1: in-memory linearizable `RoomDirectory` fake under the simulator's clock.
-pub fn sim_directory(clock: Clock, drift_ppm: u32) -> RoomDirectory {
-    RoomDirectory(clock: clock, drift_ppm: drift_ppm, lease_ms: DEFAULT_LEASE_MS,
-        unavailable: false, delay_ns: 0, nodes: list.new(), rooms: list.new())
+pub fn sim_directory(boot_ns: u64, drift_ppm: u32) -> Result[RoomDirectory, DirError] {
+    let drift: u64 = int.widen(drift_ppm)
+    let lease_ms: u64 = int.widen(DEFAULT_LEASE_MS)
+    let cfg = lease_directory.DirectoryConfig(partition_id: 0, drift_ppm: drift,
+        default_lease_ns: lease_ms * lease_directory.NS_PER_MS, max_lease_cap_ns: 4294967295u64 *
+        lease_directory.NS_PER_MS, first_renew_ns: 8000000000, wait_unit: Milliseconds)
+    // Match the Attach room-name bound.
+    let mut max_room: Bytes = list.new()
+    list.fill(mut max_room, 256, 255u8)
+    let terms = lease_directory.sim_directory_new(cfg, std.codec.key_bytes(), b"", max_room,
+        boot_ns) ?=> |e| LeaseRefused(e)
+    Ok(RoomDirectory(terms: take terms, drift_ppm: drift, lease_ms: DEFAULT_LEASE_MS,
+        unavailable: false, nodes: list.new(), fences: map.new()))
 }
 
-/// Configure the directory's term lease duration in milliseconds.
+/// Configure the duration requested by the simulated home on renew.
 pub fn set_lease_ms(mut d: RoomDirectory, lease_ms: u32) {
     d.lease_ms = lease_ms
 }
 
-/// Inject or clear directory unavailability (CAS-1 / CAS-4).
 pub fn set_unavailable(mut d: RoomDirectory, down: bool) {
     d.unavailable = down
 }
 
-/// Inject per-operation delay on the directory's clock.
-pub fn set_delay_ns(mut d: RoomDirectory, delay_ns: u64) {
-    d.delay_ns = delay_ns
-}
-
-/// Register or update a node's address and certificate pins in `sim_directory`.
 pub fn register_node(mut d: RoomDirectory, n: NodeId, addr: Addr, take pins: List[
     quic.handshake.Pin]) {
     for i in 0u64 .. list.len(d.nodes) {
@@ -113,7 +108,6 @@ pub fn register_node(mut d: RoomDirectory, n: NodeId, addr: Addr, take pins: Lis
     list.push(mut d.nodes, NodeRecord(id: n, entry: NodeEntry(addr: addr, pins: take pins)))
 }
 
-/// Every listed node's `(NodeId, pins)` binding from the directory, for `link_hub`.
 pub fn peer_pins(d: RoomDirectory) -> List[PeerPins] {
     let mut out: List[PeerPins] = list.with_capacity(list.len(d.nodes))
     for rec in d.nodes {
@@ -122,36 +116,19 @@ pub fn peer_pins(d: RoomDirectory) -> List[PeerPins] {
     take out
 }
 
-fn dir_wait(d: RoomDirectory) waits {
-    if d.delay_ns > 0 {
-        let now = host.mono_ns(d.clock)
-        host.sleep_until(d.clock, now + d.delay_ns)
-    }
-}
-
-fn room_index(d: RoomDirectory, room: Bytes) -> Option[u64] {
-    for i in 0u64 .. list.len(d.rooms) {
-        if list.compare_bytes(d.rooms[i].room, room) == Equal {
-            return Some(i)
-        }
-    }
-    None
-}
-
-pub fn read(d: RoomDirectory, room: Bytes) -> Result[DirEntry, DirError] waits {
-    dir_wait(d)
+pub fn read(d: RoomDirectory, room: Bytes) -> Result[DirEntry, DirError] {
     if d.unavailable {
         return Error(Unavailable)
     }
-    let Some(i) = room_index(d, room) else {
-        return Error(Unknown)
+    let row = lease_directory.sim_directory_read(d.terms, room) ?=> |e| LeaseRefused(e)
+    let fences: List[(u64, u64)] = match map.get(d.fences, room) {
+        Some(items) => clone(items),
+        None => list.new(),
     }
-    let r = d.rooms[i]
-    Ok(DirEntry(home: r.home, term: r.term, fences: clone(r.fences)))
+    Ok(DirEntry(home: simulated_node(row.holder), term: row.term, fences: take fences))
 }
 
-pub fn node(d: RoomDirectory, n: NodeId) -> Result[NodeEntry, DirError] waits {
-    dir_wait(d)
+pub fn node(d: RoomDirectory, n: NodeId) -> Result[NodeEntry, DirError] {
     if d.unavailable {
         return Error(Unavailable)
     }
@@ -160,80 +137,51 @@ pub fn node(d: RoomDirectory, n: NodeId) -> Result[NodeEntry, DirError] waits {
             return Ok(NodeEntry(addr: rec.entry.addr, pins: clone(rec.entry.pins)))
         }
     }
-    Error(Unknown)
+    Error(LeaseRefused(Unknown))
 }
 
-pub fn claim(mut d: RoomDirectory, room: Bytes, n: NodeId, seen: u64) -> Result[u64,
-    DirError] waits {
-    dir_wait(d)
+pub fn claim(mut d: RoomDirectory, room: Bytes, n: NodeId, expect_term: u64, holder_boot_ns: u64,
+    boot_ns: u64) -> Result[lease_directory.LeaseGrant, DirError] {
     if d.unavailable {
         return Error(Unavailable)
     }
-    let boot = router.boot_time(d.clock)
-    let end = router.BootMs(ms: boot.ms + lease_wait_ms(d.lease_ms, d.drift_ppm))
-    let Some(i) = room_index(d, room) else {
-        if seen != 0 {
-            return Error(Stale(term: 0))
-        }
-        list.push(mut d.rooms, DirRoom(room: clone(room), home: n, term: 1, lease_end_ms: end,
-            last_seq: 0, fences: list.new()))
-        return Ok(1)
-    }
-    let cur_term = d.rooms[i].term
-    if cur_term != seen {
-        return Error(Stale(term: cur_term))
-    }
-    if boot.ms < d.rooms[i].lease_end_ms.ms {
-        return Error(Held(until_ms: d.rooms[i].lease_end_ms.ms))
-    }
-    let next = seen + 1
-    d.rooms[i].home = n
-    d.rooms[i].term = next
-    d.rooms[i].lease_end_ms = end
-    d.rooms[i].last_seq = 0
-    Ok(next)
+    let grant = lease_directory.sim_directory_claim(mut d.terms, boot_ns, lease_directory.ClaimReq(
+        key: clone(room), holder: simulated_holder(n), expect_term: expect_term,
+        holder_boot_ns: holder_boot_ns, reported_drift_ppm: d.drift_ppm,
+        payload: b"")) ?=> |e| LeaseRefused(e)
+    Ok(grant)
 }
 
-pub fn renew(mut d: RoomDirectory, room: Bytes, n: NodeId, term: u64, seq: u64) -> Result[u32,
-    DirError] waits {
-    dir_wait(d)
+pub fn renew(mut d: RoomDirectory, room: Bytes, n: NodeId, term: u64, seq: u64, holder_boot_ns: u64,
+    boot_ns: u64) -> Result[lease_directory.LeaseGrant, DirError] {
     if d.unavailable {
         return Error(Unavailable)
     }
-    let Some(i) = room_index(d, room) else {
-        return Error(Unknown)
-    }
-    if d.rooms[i].term != term || d.rooms[i].home != n {
-        return Error(Stale(term: d.rooms[i].term))
-    }
-    if seq > d.rooms[i].last_seq {
-        d.rooms[i].last_seq = seq
-    }
-    let boot = router.boot_time(d.clock)
-    let end = router.BootMs(ms: boot.ms + lease_wait_ms(d.lease_ms, d.drift_ppm))
-    if end.ms > d.rooms[i].lease_end_ms.ms {
-        d.rooms[i].lease_end_ms = end
-    }
-    Ok(d.lease_ms)
+    let duration: u64 = int.widen(d.lease_ms)
+    let grant = lease_directory.sim_directory_renew(mut d.terms, boot_ns, lease_directory.RenewReq(
+        key: clone(room), holder: simulated_holder(n), term: term, seq: seq, lease_ns: duration *
+        lease_directory.NS_PER_MS, holder_boot_ns: holder_boot_ns, reported_drift_ppm: d.drift_ppm,
+        max_rtt_ns: 0)) ?=> |e| LeaseRefused(e)
+    Ok(grant)
 }
 
-pub fn commit_fence(mut d: RoomDirectory, room: Bytes, term: u64, participant: u64, epoch: u64) ->
-    Result[(), DirError] waits {
-    dir_wait(d)
+pub fn commit_fence(mut d: RoomDirectory, room: Bytes, n: NodeId, term: u64, participant: u64,
+    epoch: u64, boot_ns: u64) -> Result[(), DirError] {
     if d.unavailable {
         return Error(Unavailable)
     }
-    let Some(i) = room_index(d, room) else {
-        return Error(Unknown)
+    lease_directory.sim_check_mutation(d.terms, room, boot_ns, simulated_holder(n),
+        term) ?=> |e| LeaseRefused(e)
+    let mut fences: List[(u64, u64)] = match map.get(d.fences, room) {
+        Some(items) => clone(items),
+        None => list.new(),
     }
-    if d.rooms[i].term != term {
-        return Error(Stale(term: d.rooms[i].term))
-    }
-    for (p, ep) in d.rooms[i].fences {
-        if p == participant && ep == epoch {
+    for pair in fences {
+        if pair == (participant, epoch) {
             return Ok(())
         }
     }
-    list.push(mut d.rooms[i].fences, (participant, epoch))
+    list.push(mut fences, (participant, epoch))
+    map.insert(mut d.fences, clone(room), take fences)
     Ok(())
 }

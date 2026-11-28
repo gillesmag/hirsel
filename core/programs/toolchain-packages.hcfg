@@ -3,6 +3,7 @@ toolchain_v1.Packages(
     packages: [
         "store",
         "runner",
+        "lease_directory",
         "effect",
         "inbox",
         "auth",

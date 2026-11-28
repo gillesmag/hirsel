@@ -145,49 +145,53 @@ pub fn purge(r: Router, mut out: peer.Outbox) -> u64 {
 }
 
 /// CAS-5: Set the room's lease on this media unit. An absent deadline blocks media.
-pub fn set_lease_deadline(mut r: Router, room: peer.RoomId, deadline_ms: Option[BootMs],
+pub fn set_lease_deadline(mut r: Router, room: peer.RoomId, deadline_ns: Option[BootNs],
     guard_ms: u32) {
     if let Some(ri) = room_at(r, room) {
-        r.rooms[ri].lease = Some(match deadline_ms {
-            Some(dl) => Leased(deadline_ms: dl, guard_ms: guard_ms),
+        r.rooms[ri].lease = Some(match deadline_ns {
+            Some(dl) => Leased(deadline_ns: dl, guard_ms: guard_ms),
             None => AwaitingLease,
         })
     }
 }
 
-/// Whether a queued entry's room lease has passed `deadline_ms - guard_ms` at `now_ms`.
-pub fn lease_expired(r: Router, t: peer.Tag, now: BootMs) -> bool {
+/// Whether a queued entry's room lease has passed `guarded deadline` at `now`.
+pub fn lease_expired(r: Router, t: peer.Tag, now: BootNs) -> bool {
     if t.src == None {
         return false
     }
     lease_expired_room(r, t.room, now)
 }
 
-/// Whether `room`'s lease deadline has passed `deadline_ms - guard_ms` at `now_ms`.
-/// Equality (`now_ms + guard_ms == deadline_ms`) is permitted; strictly greater is expired.
-pub fn lease_expired_room(r: Router, room: peer.RoomId, now: BootMs) -> bool {
+/// Whether `room`'s lease deadline has passed `guarded deadline` at `now`.
+/// Equality at the guarded deadline is permitted.
+pub fn lease_expired_room(r: Router, room: peer.RoomId, now: BootNs) -> bool {
     let Some(ri) = room_at(r, room) else {
         return true
     }
     lease_blocks_media(r.rooms[ri].lease, now)
 }
 
-fn lease_blocks_media(lease: Option[RoutingLease], now: BootMs) -> bool {
+fn lease_blocks_media(lease: Option[RoutingLease], now: BootNs) -> bool {
     match lease {
         Some(AwaitingLease) => true,
-        Some(Leased(deadline_ms: dl, guard_ms: guard)) => lease_deadline_passed(now, dl, guard),
+        Some(Leased(deadline_ns: dl, guard_ms: guard)) => lease_deadline_passed(now, dl, guard),
         None => false,
     }
 }
 
 /// Whether the given boot time leaves less than the required send guard.
-pub fn lease_deadline_passed(now: BootMs, deadline: BootMs, guard_ms: u32) -> bool {
-    int.saturating_add(now.ms, int.widen(guard_ms)) > deadline.ms
+pub fn lease_deadline_passed(now: BootNs, deadline: BootNs, guard_ms: u32) -> bool {
+    let guard: u64 = int.widen(guard_ms)
+    let Some(guarded) = int.checked_add(now.ns, guard * lease_directory.NS_PER_MS) else {
+        return true
+    }
+    guarded > deadline.ns
 }
 
 /// CAS-5: Purge both fenced/suspended entries and media entries whose room lease
-/// cannot cover `guard_ms` at `now_ms` right before `udp_send`.
-pub fn purge_at(r: Router, now: BootMs, mut out: peer.Outbox) -> u64 {
+/// cannot cover `guard_ms` at `now` right before `udp_send`.
+pub fn purge_at(r: Router, now: BootNs, mut out: peer.Outbox) -> u64 {
     let n = list.len(out.pkts)
     let mut kept = 0u64
     for i in 0u64 .. n {

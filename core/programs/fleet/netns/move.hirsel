@@ -106,9 +106,9 @@ fn iso_room(key: u64) -> Bytes {
     string.into_bytes(take name)
 }
 
-// The refusal hint is on the holder's boot clock. The three namespaces share
-// one kernel, so the client reads the same clock.
-fn iso_idle(mut cl: IsoClient, clock: Clock, until: u64) waits {
+// Keep the hosts running for the refusal's remaining wait.
+fn iso_idle(mut cl: IsoClient, clock: Clock, wait_ns: u64) waits {
+    let until = result.unwrap(lease_directory.deadline_ns(std.clock.boot_ns(clock), wait_ns))
     while std.clock.boot_ns(clock) < until {
         iso_step(mut cl, clock)
     }
@@ -118,9 +118,10 @@ fn iso_claim(mut cl: IsoClient, clock: Clock, place: u64, key: u64, mut epochs: 
     u64 waits {
     let start = host.mono_ns(clock)
     while true {
-        let req = directory.ClaimReq(key, holder_node: 0, holder_incarnation: 5, expect_term: 0,
-            lease_ns: 0, holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 200,
-            payload: iso_room(key))
+        let req = lease_directory.ClaimReq(key, holder: lease_directory.HolderId(node: 0,
+            incarnation: 5, session_key_digest: (0, 0, 0, 0)), expect_term: 0,
+            holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 200, payload: iso_room(
+            key))
         match iso_ask(mut cl, clock, place, OpClaim(take req), None, mut epochs) {
             Granted(grant) => return grant.term,
             Denied(Quarantined(until)) => iso_idle(mut cl, clock, until),
@@ -139,7 +140,7 @@ fn iso_check(mut cl: IsoClient, clock: Clock, place: u64, acked: List[(u64, u64)
         let Found(take row) = iso_ask(mut cl, clock, place, OpRead(key), None, mut epochs) else {
             fail("acknowledged key is missing after the move")
         }
-        if row.term != term || row.holder_node != 0 || row.holder_incarnation != 5 ||
+        if row.term != term || row.holder.node != 0 || row.holder.incarnation != 5 ||
             list.compare_bytes(row.payload, iso_room(key)) != Equal {
             fail("acknowledged key changed across the move")
         }
@@ -282,8 +283,9 @@ fn move_worker(mut h: TestHost, node: u64, clock: Clock, random: Random, out: St
     let mut w = result.unwrap(live.open_worker(mut db, 0))
     if node == 1 {
         for place in 1u64 .. 3 {
-            let cfg = directory.DirectoryConfig(partition_id: place, drift_ppm: 200,
-                default_lease_ns: 50000000, max_lease_cap_ns: 60000000000)
+            let cfg = lease_directory.DirectoryConfig(partition_id: place, drift_ppm: 200,
+                default_lease_ns: 50000000, max_lease_cap_ns: 60000000000, first_renew_ns: 50000000,
+                wait_unit: Nanoseconds)
             result.unwrap(live.worker_genesis(mut w, mut db, clock, place, cfg, 0u64, 999u64,
                 iso_pair(place)))
         }

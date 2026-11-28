@@ -23,9 +23,11 @@ fn stale_term_ignored() -> Result[(), ()] waits {
     let h_old: quic.ConnectionHandle = ConnectionHandle(0)
     // Open room at term 1, then advance to term 2 (edge learned new term from directory/new home).
     result.unwrap(cascade.open_home_room(mut n.a, K_ROOM, b"room-k5", 1, k_room_limits()))
-    let mut dir = cascade.sim_directory(clock, lim.drift_ppm)
-    let _ = result.unwrap(cascade.claim(mut dir, b"room-k5", edge_id, 0))
-    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-k5"))
+    let mut dir = result.unwrap(cascade.sim_directory(std.clock.boot_ns(clock), lim.drift_ppm))
+    let _ = result.unwrap(cascade.claim(mut dir, b"room-k5", edge_id, 0, std.clock.boot_ns(clock),
+        std.clock.boot_ns(clock)))
+    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-k5", router.boot_time(
+        clock), std.clock.boot_ns(clock)))
     knode_pump(mut n, mut hub, 0)
     cascade.advance_room_term(mut n.a, mut hub, b"room-k5", 2, router.MonotonicNs(ns: 100 * MS))
     knode_pump(mut n, mut hub, 100 * MS)
@@ -76,7 +78,7 @@ fn stale_term_ignored() -> Result[(), ()] waits {
     }
     knode_pump(mut n, mut hub, 600 * MS)
     if cascade.room_lease_deadline(n.a, b"room-k5") != None || cascade.lease_allows_media(n.a,
-        b"room-k5", router.BootMs(ms: 600)) {
+        b"room-k5", router.BootNs(ns: 600 * MS)) {
         fail("term 2 media allowed before LeaseGrant")
     }
     Ok(())
@@ -152,14 +154,18 @@ fn k6_home_task(take cfg: K6HomePlan) -> K6HomeOut waits {
     let r2: peer.RoomId = RoomId(2)
     knode_open_room(mut n, mut hub, r1, k_room_limits(), 0)
     knode_open_room(mut n, mut hub, r2, k_room_limits(), 0)
-    let mut dir = cascade.sim_directory(clock, lim.drift_ppm)
+    let mut dir = result.unwrap(cascade.sim_directory(std.clock.boot_ns(clock), lim.drift_ppm))
     cascade.set_lease_ms(mut dir, 30000)
-    let _ = result.unwrap(cascade.claim(mut dir, b"room-k6-1", nid, 0))
-    let _ = result.unwrap(cascade.claim(mut dir, b"room-k6-2", nid, 0))
+    let _ = result.unwrap(cascade.claim(mut dir, b"room-k6-1", nid, 0, std.clock.boot_ns(clock),
+        std.clock.boot_ns(clock)))
+    let _ = result.unwrap(cascade.claim(mut dir, b"room-k6-2", nid, 0, std.clock.boot_ns(clock),
+        std.clock.boot_ns(clock)))
     result.unwrap(cascade.open_home_room(mut n.a, r1, b"room-k6-1", 1, k_room_limits()))
     result.unwrap(cascade.open_home_room(mut n.a, r2, b"room-k6-2", 1, k_room_limits()))
-    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-k6-1"))
-    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-k6-2"))
+    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-k6-1", router.boot_time(
+        clock), std.clock.boot_ns(clock)))
+    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-k6-2", router.boot_time(
+        clock), std.clock.boot_ns(clock)))
     let owner_p: peer.Gen = Gen(id: 10, epoch: 1)
     let owner_q: peer.Gen = Gen(id: 20, epoch: 1)
     let pid_p = knode_publish_synthetic(mut n, mut hub, r1, owner_p, 0, PublicationId(1), Vp8, 1, 0)
@@ -202,7 +208,7 @@ fn k6_home_task(take cfg: K6HomePlan) -> K6HomeOut waits {
         // During the 5 s cut, revoke participant 10 (fenced in directory & home).
         if cut_done && !revoked_p && ms >= 1200 {
             let _ = result.unwrap(cascade.begin_revoke(mut n.a, mut hub, mut dir, b"room-k6-1", 10,
-                1))
+                1, std.clock.boot_ns(clock)))
             knode_pump(mut n, mut hub, cur)
             revoked_p = true
         }
@@ -228,7 +234,7 @@ fn k6_home_task(take cfg: K6HomePlan) -> K6HomeOut waits {
         // on room 1 over urgency-0 link control stream — must still be acked!
         if restored && !sent_post_flood_fence && ms >= 7000 {
             fseq2 = result.unwrap(cascade.begin_revoke(mut n.a, mut hub, mut dir, b"room-k6-1", 30,
-                1))
+                1, std.clock.boot_ns(clock)))
             knode_pump(mut n, mut hub, cur2)
             sent_post_flood_fence = true
         }

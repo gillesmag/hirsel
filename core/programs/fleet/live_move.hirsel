@@ -18,7 +18,7 @@ pub type MoveError: codec + key + send = Storage | UnknownPlace | TargetNotServi
 pub type Seal: codec + key + send {
     rows: u64,
     digest: roster.Pin,
-    meta: directory.PartitionMeta
+    meta: lease_directory.PartitionMeta
 }
 
 pub type Stage: codec + key + send {
@@ -39,11 +39,11 @@ pub type SealedPlace: codec + key + send {
 pub type Tenure: codec + key + send = Vacant | Staging(Stage) | Holding(move_kernel.HeadPair)
     | Sealed(SealedPlace)
 
-pub type ClientOp: codec + key + send = OpClaim(directory.ClaimReq[u64]) | OpRenew(
-    directory.RenewReq[u64]) | OpRead(u64)
+pub type ClientOp: codec + key + send = OpClaim(lease_directory.ClaimReq[u64]) | OpRenew(
+    lease_directory.RenewReq[u64]) | OpRead(u64)
 
-pub type OpResult: codec + key + send = Granted(directory.LeaseGrant) | Found(directory.LeaseRow)
-    | Denied(directory.DirError) | NotHolder
+pub type OpResult: codec + key + send = Granted(lease_directory.LeaseGrant) | Found(
+    lease_directory.LeaseRow) | Denied(lease_directory.DirError) | NotHolder
 
 /// `MoveFreeze(place, attempt, target)`, `MoveFrozen(place, attempt, seal)`,
 /// `MoveClaim(place, auth, source, seal)`, `MovePull(place, attempt, seq)`,
@@ -53,18 +53,18 @@ pub type OpResult: codec + key + send = Granted(directory.LeaseGrant) | Found(di
 /// `PlaceOp(place, epoch, op)`, `PlaceReply(place, epoch, result)`.
 pub type Wire: codec + key + send = MoveFreeze(u64, move_kernel.Id16, u64) | MoveFrozen(u64,
     move_kernel.Id16, Seal) | MoveClaim(u64, move_kernel.ClaimAuth, u64, Seal) | MovePull(u64,
-    move_kernel.Id16, u64) | MoveRow(u64, move_kernel.Id16, u64, u64, directory.LeaseRow) | MoveCas(
-    u64, move_kernel.ClaimAuth, move_kernel.Id16) | MoveWon(u64, move_kernel.Id16,
+    move_kernel.Id16, u64) | MoveRow(u64, move_kernel.Id16, u64, u64, lease_directory.LeaseRow)
+    | MoveCas(u64, move_kernel.ClaimAuth, move_kernel.Id16) | MoveWon(u64, move_kernel.Id16,
     move_kernel.HeadView) | MoveSuperseded(u64, move_kernel.Id16, move_kernel.HeadPair)
     | MoveRelease(u64, move_kernel.Id16) | MoveReleased(u64, move_kernel.Id16) | PlaceOp(u64, u64,
     ClientOp) | PlaceReply(u64, u64, OpResult)
 
 pub type Worker {
     controller: u64,
-    parts: List[directory.DirectoryHandles[u64]],
+    parts: List[lease_directory.DirectoryHandles[u64]],
     cells: List[store.Cell[Tenure]],
     tenure: List[Tenure],
-    sessions: List[directory.DirSession],
+    sessions: List[lease_directory.DirSession],
     staged: List[u64],
     sent_at: List[u64]
 }
@@ -96,16 +96,16 @@ pub fn decode(data: Bytes) -> Option[Wire] {
 /// Declare the partition slots in a fresh host database and seal its schema.
 pub fn open_worker(mut db: store.Db, controller: u64) -> Result[Worker, MoveError] waits {
     let mut decl = store.declare(db, Migrate) ?=> |_| Storage
-    let mut parts: List[directory.DirectoryHandles[u64]] = list.new()
+    let mut parts: List[lease_directory.DirectoryHandles[u64]] = list.new()
     let mut cells: List[store.Cell[Tenure]] = list.new()
     let mut tenure: List[Tenure] = list.new()
-    let mut sessions: List[directory.DirSession] = list.new()
+    let mut sessions: List[lease_directory.DirSession] = list.new()
     let mut staged: List[u64] = list.new()
     let mut sent_at: List[u64] = list.new()
     for i in 0u64 .. PLACES {
         let mut name = string.from("part")
         string.push_u64(mut name, i)
-        let handles = directory.declare_directory(mut decl, name,
+        let handles = lease_directory.declare_directory(mut decl, name,
             std.codec.key_u64()) ?=> |_| Storage
         list.push(mut parts, take handles)
         string.push(mut name, ".tenure")
@@ -113,7 +113,7 @@ pub fn open_worker(mut db: store.Db, controller: u64) -> Result[Worker, MoveErro
         let cell = store.declare_cell(mut decl, name, take co) ?=> |_| Storage
         list.push(mut cells, take cell)
         list.push(mut tenure, Vacant)
-        list.push(mut sessions, directory.DirSession(dir_epoch: 0, takeover_boot_ns: 0,
+        list.push(mut sessions, lease_directory.DirSession(dir_epoch: 0, takeover_boot_ns: 0,
             quarantine_until_boot_ns: 0))
         list.push(mut staged, 0)
         list.push(mut sent_at, 0)
@@ -142,8 +142,8 @@ pub fn place_seal(db: store.Db, w: Worker, place: u64) -> Result[Seal, MoveError
     let Some(take meta) = take found else {
         return Error(UnknownPlace)
     }
-    let meta_codec: std.codec.Codec[directory.PartitionMeta] = std.codec.of()
-    let row_codec: std.codec.Codec[directory.LeaseRow] = std.codec.of()
+    let meta_codec: std.codec.Codec[lease_directory.PartitionMeta] = std.codec.of()
+    let row_codec: std.codec.Codec[lease_directory.LeaseRow] = std.codec.of()
     let mut sha = std.sha256.start()
     let mut buf: Bytes = list.new()
     std.codec.encode(meta_codec, meta, mut buf) ?=> |_| Storage
@@ -183,8 +183,8 @@ pub fn worker_bytes(db: store.Db, w: Worker) -> Result[Bytes, MoveError] waits {
     Ok(take out)
 }
 
-fn nth_row(db: store.Db, h: directory.DirectoryHandles[u64], seq: u64) -> Result[Option[(u64,
-    directory.LeaseRow)], MoveError] waits {
+fn nth_row(db: store.Db, h: lease_directory.DirectoryHandles[u64], seq: u64) -> Result[Option[(u64,
+    lease_directory.LeaseRow)], MoveError] waits {
     let reader = store.reader(db, 1048576) ?=> |_| Storage
     let mut rows = store.scan(reader, store.snapshot(db), h.leases, Unbounded,
         Unbounded) ?=> |_| Storage
@@ -205,7 +205,7 @@ fn nth_row(db: store.Db, h: directory.DirectoryHandles[u64], seq: u64) -> Result
 // Commit a tenure change, optionally erasing the rows or installing metadata,
 // and update the volatile mirror only after Store reports the commit durable.
 fn commit_tenure(mut w: Worker, mut db: store.Db, i: u64, take next: Tenure, wipe: bool,
-    meta: Option[directory.PartitionMeta]) -> Result[(), MoveError] waits {
+    meta: Option[lease_directory.PartitionMeta]) -> Result[(), MoveError] waits {
     let ran = store.run(mut db, None, (store.copy_env(w.parts[i]), store.copy_env(w.cells[i]),
         store.copy_env(next), wipe, store.copy_env(meta)), fn(mut tx, input) -> Result[(),
         store.Error] {
@@ -237,26 +237,26 @@ fn commit_tenure(mut w: Worker, mut db: store.Db, i: u64, take next: Tenure, wip
 
 /// Create a partition on this host as its first holder.
 pub fn worker_genesis(mut w: Worker, mut db: store.Db, clock: Clock, place: u64,
-    cfg: directory.DirectoryConfig, min_key: u64, max_key: u64, pair: move_kernel.HeadPair) ->
+    cfg: lease_directory.DirectoryConfig, min_key: u64, max_key: u64, pair: move_kernel.HeadPair) ->
     Result[(), MoveError] waits {
     let Some(i) = slot(place) else {
         return Error(UnknownPlace)
     }
-    let ran = store.run(mut db, None, (store.copy_env(w.parts[i]), cfg, min_key, max_key), fn(
-        mut tx, input) -> Result[Result[directory.PartitionMeta, directory.DirError], store.Error] {
-        Ok(directory.init_partition_tx(mut tx, input.0, input.1, input.2, input.3))
+    let now = std.clock.boot_ns(clock)
+    let ran = store.run(mut db, None, (store.copy_env(w.parts[i]), store.copy_env(w.cells[i]), cfg,
+        min_key, max_key, pair, now), fn(mut tx, input) -> Result[lease_directory.DirSession,
+        lease_directory.DirError] {
+        let session = lease_directory.init_partition_tx(mut tx, input.0, input.2, input.3, input.4,
+            input.6)?
+        store.cell_set(mut tx, input.1, Holding(input.5)) ?=> |_| StoreErr
+        Ok(session)
     }) ?=> |_| Storage
     let Committed(take done) = take ran else {
         return Error(Storage)
     }
-    let made: Result[directory.PartitionMeta, directory.DirError] = clone(done.value)
-    if let Error(_) = made {
-        return Error(Storage)
-    }
-    commit_tenure(mut w, mut db, i, Holding(pair), false, None)?
-    let now = std.clock.boot_ns(clock)
-    w.sessions[i] = directory.DirSession(dir_epoch: 1, takeover_boot_ns: now,
-        quarantine_until_boot_ns: now)
+    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    w.sessions[i] = done.value
+    w.tenure[i] = Holding(pair)
     Ok(())
 }
 
@@ -273,8 +273,8 @@ fn fresh_holder(random: Random) -> move_kernel.Id16 {
     move_kernel.Id16(lo, hi)
 }
 
-fn stage_row(mut db: store.Db, h: directory.DirectoryHandles[u64], key: u64,
-    row: directory.LeaseRow) -> Result[(), MoveError] waits {
+fn stage_row(mut db: store.Db, h: lease_directory.DirectoryHandles[u64], key: u64,
+    row: lease_directory.LeaseRow) -> Result[(), MoveError] waits {
     let ran = store.run(mut db, None, (store.copy_env(h), key, store.copy_env(row)), fn(mut tx,
         input) -> Result[(), store.Error] {
         store.put(mut tx, input.0 .leases, input.1, clone(input.2))
@@ -292,55 +292,38 @@ fn promote(mut w: Worker, mut db: store.Db, clock: Clock, i: u64, pair: move_ker
     Result[(), MoveError] waits {
     let now = std.clock.boot_ns(clock)
     let ran = store.run(mut db, None, (store.copy_env(w.parts[i]), store.copy_env(w.cells[i]), pair,
-        now), fn(mut tx, input) -> Result[Result[directory.DirSession, directory.DirError],
-        store.Error] {
-        let session = directory.takeover_partition_tx(mut tx, input.0, input.3)
-        if let Ok(_) = session {
-            store.cell_set(mut tx, input.1, Holding(input.2))?
-        }
+        now), fn(mut tx, input) -> Result[lease_directory.DirSession, lease_directory.DirError] {
+        let session = lease_directory.start_takeover_session(mut tx, input.0, input.3)?
+        store.cell_set(mut tx, input.1, Holding(input.2)) ?=> |_| StoreErr
         Ok(session)
     }) ?=> |_| Storage
     let Committed(take done) = take ran else {
         return Error(Storage)
     }
     let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
-    let opened: Result[directory.DirSession, directory.DirError] = clone(done.value)
-    let Ok(session) = opened else {
-        return Error(Storage)
-    }
+    let session = done.value
     w.sessions[i] = session
     w.tenure[i] = Holding(pair)
     Ok(())
 }
 
-fn lookup(db: store.Db, h: directory.DirectoryHandles[u64], key: u64) -> Result[Option[
-    directory.LeaseRow], MoveError] waits {
+fn lookup(db: store.Db, h: lease_directory.DirectoryHandles[u64], key: u64) -> Result[Option[
+    lease_directory.LeaseRow], MoveError] waits {
     let reader = store.reader(db, 1048576) ?=> |_| Storage
     let row = store.get(reader, store.snapshot(db), h.leases, key) ?=> |_| Storage
     Ok(take row)
 }
 
-// A repeated claim that already committed reads back its own grant.
-fn run_op(mut db: store.Db, h: directory.DirectoryHandles[u64], session: directory.DirSession,
-    clock: Clock, op: ClientOp) -> Result[OpResult, MoveError] waits {
+fn run_op(mut db: store.Db, h: lease_directory.DirectoryHandles[u64],
+    session: lease_directory.DirSession, boot_ns: u64, op: ClientOp) -> Result[OpResult,
+    MoveError] waits {
     match op {
-        OpClaim(req) => {
-            if let Some(row) = lookup(db, h, req.key)? {
-                if row.term == req.expect_term + 1 && row.holder_node == req.holder_node &&
-                    row.holder_incarnation == req.holder_incarnation && list.compare_bytes(
-                    row.payload, req.payload) == Equal {
-                    return Ok(Granted(directory.LeaseGrant(term: row.term, lease_ns: row.lease_ns,
-                        wait_ns: 0, dir_boot_ns: row.last_dir_boot_ns, dir_epoch: row.dir_epoch,
-                        seq: row.seq)))
-                }
-            }
-            match directory.durable_claim(mut db, h, session, clock, req) {
-                Ok(grant) => Ok(Granted(grant)),
-                Error(StoreErr) => Error(Storage),
-                Error(e) => Ok(Denied(e)),
-            }
+        OpClaim(req) => match lease_directory.durable_claim(mut db, h, session, boot_ns, req) {
+            Ok(grant) => Ok(Granted(grant)),
+            Error(StoreErr) => Error(Storage),
+            Error(e) => Ok(Denied(e)),
         },
-        OpRenew(req) => match directory.durable_renew(mut db, h, session, clock, req) {
+        OpRenew(req) => match lease_directory.durable_renew(mut db, h, session, boot_ns, req) {
             Ok(grant) => Ok(Granted(grant)),
             Error(StoreErr) => Error(Storage),
             Error(e) => Ok(Denied(e)),
@@ -391,7 +374,7 @@ pub fn worker_message(mut w: Worker, mut db: store.Db, mut hub: roster.HostLinks
             }
             let current: Tenure = clone(w.tenure[i])
             if let Vacant = current {
-                let meta: directory.PartitionMeta = clone(seal.meta)
+                let meta: lease_directory.PartitionMeta = clone(seal.meta)
                 let stage = Stage(auth, source, seal: take seal, holder: fresh_holder(random))
                 commit_tenure(mut w, mut db, i, Staging(take stage), true, Some(take meta))?
                 w.staged[i] = 0
@@ -478,7 +461,8 @@ pub fn worker_message(mut w: Worker, mut db: store.Db, mut hub: roster.HostLinks
             }
             if let Holding(pair) = w.tenure[i] {
                 if pair.epoch == epoch {
-                    let result = run_op(mut db, w.parts[i], w.sessions[i], clock, op)?
+                    let result = run_op(mut db, w.parts[i], w.sessions[i], std.clock.boot_ns(clock),
+                        op)?
                     send(mut hub, from, nonce, PlaceReply(place, pair.epoch, take result))
                     return Ok(())
                 }
@@ -509,7 +493,7 @@ pub fn worker_poll(mut w: Worker, mut db: store.Db, mut hub: roster.HostLinks, c
             continue
         }
         if place_seal(db, w, i + 1)? != st.seal {
-            let meta: directory.PartitionMeta = clone(st.seal.meta)
+            let meta: lease_directory.PartitionMeta = clone(st.seal.meta)
             commit_tenure(mut w, mut db, i, Staging(take st), true, Some(take meta))?
             w.staged[i] = 0
             continue

@@ -59,7 +59,7 @@ edges = []
 id = "hirsel.ai/fleet@1"
 version = "1.0.0"
 source = "member:fleet"
-edges = ["hirsel.ai/compute@1", "quic@1", "runner@1", "std@1", "store@1"]
+edges = ["hirsel.ai/compute@1", "lease_directory@1", "quic@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "hirsel.ai/h264@1"
@@ -242,6 +242,12 @@ source = "member:inbox"
 edges = ["effect@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
+id = "lease_directory@1"
+version = "1.0.0"
+source = "member:lease_directory"
+edges = ["std@1", "store@1"]
+
+[[package]]
 id = "mcp@1"
 version = "1.0.0"
 source = "member:mcp"
@@ -346,7 +352,7 @@ edges = ["std@1", "stun_ice@1"]
 id = "webrtc_sfu@1"
 version = "1.0.0"
 source = "member:webrtc_sfu"
-edges = ["dtls@1", "media_bits@1", "moq@1", "quic@1", "rtp@1", "rtp_jitter@1", "runner@1", "srtp@1", "std@1", "store@1", "stun_ice@1", "turn@1", "webtransport@1"]
+edges = ["dtls@1", "lease_directory@1", "media_bits@1", "moq@1", "quic@1", "rtp@1", "rtp_jitter@1", "runner@1", "srtp@1", "std@1", "store@1", "stun_ice@1", "turn@1", "webtransport@1"]
 
 [[package]]
 id = "webtransport@1"

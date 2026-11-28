@@ -52,6 +52,7 @@ pkg_v1.Package(
     ],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("lease_directory", Path(package: "lease_directory", major: 1, path: "../lease_directory", authority: [Dir, Clock, Random])),
         ("dtls", Path(package: "dtls", major: 1, path: "../dtls", authority: [Random, Secret])),
         ("media_bits", Path(package: "media_bits", major: 1, path: "../media_bits", authority: [])),
         ("rtp", Path(package: "rtp", major: 1, path: "../rtp", authority: [])),

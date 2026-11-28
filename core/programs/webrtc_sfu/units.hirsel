@@ -1019,9 +1019,9 @@ pub fn ready(mut u: Unit) -> u64 {
 }
 
 /// CAS-5: Set a room's lease deadline on this media unit, checked where media leaves.
-pub fn set_lease_deadline(mut u: Unit, room: peer.RoomId, deadline_ms: Option[router.BootMs],
+pub fn set_lease_deadline(mut u: Unit, room: peer.RoomId, deadline_ns: Option[router.BootNs],
     guard_ms: u32) {
-    router.set_lease_deadline(mut u.r, room, deadline_ms, guard_ms)
+    router.set_lease_deadline(mut u.r, room, deadline_ns, guard_ms)
 }
 
 /// The send step's second half: the first `k` datagrams were committed. What

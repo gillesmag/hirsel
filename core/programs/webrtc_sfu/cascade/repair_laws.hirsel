@@ -39,10 +39,12 @@ fn k4_home_task(take cfg: K3HomeCfg) -> K4HomeOut waits {
         take c), take pins, 8))
     let mut n = new_knode(clock, 4011, nid, lim)
     knode_open_room(mut n, mut hub, K_ROOM, k_room_limits(), 0)
-    let mut dir = cascade.sim_directory(clock, lim.drift_ppm)
-    let term = result.unwrap(cascade.claim(mut dir, b"room-k4", nid, 0))
+    let mut dir = result.unwrap(cascade.sim_directory(std.clock.boot_ns(clock), lim.drift_ppm))
+    let term = result.unwrap(cascade.claim(mut dir, b"room-k4", nid, 0, std.clock.boot_ns(clock),
+        std.clock.boot_ns(clock))).term
     result.unwrap(cascade.open_home_room(mut n.a, K_ROOM, b"room-k4", term, k_room_limits()))
-    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-k4"))
+    let _ = result.unwrap(cascade.home_renew_term(mut n.a, mut dir, b"room-k4", router.boot_time(
+        clock), std.clock.boot_ns(clock)))
     knode_pump(mut n, mut hub, 0)
     let pub1 = cascade.PubKey(participant: 1, epoch: 1, pub_slot: 1)
     let mut local_pli_sent = false
@@ -271,7 +273,8 @@ fn repair_is_edge_local(tasks: Tasks) -> Result[(), ()] waits {
     result.unwrap(std.sim.udp.link(vnet, K4_HOME_ADDR.ip, K4_EDGE_A_ADDR.ip, Impaired(
         std.sim.udp.Impairment(loss: 50000, delay_ns: 5 * MS, jitter_ns: 0, reorder: 0,
         reorder_ns: 0, duplicate: 0))))
-    let mut dir = cascade.sim_directory(clock, cascade.DEFAULT_DRIFT_PPM)
+    let mut dir = result.unwrap(cascade.sim_directory(std.clock.boot_ns(clock),
+        cascade.DEFAULT_DRIFT_PPM))
     let (take hk, take hc) = result.unwrap(signal.unit_certificate(provide.random(411), clock))
     let home_pin: quic.handshake.Pin = Cert(std.sha256.hash(hc))
     let (take ak, take ac) = result.unwrap(signal.unit_certificate(provide.random(412), clock))

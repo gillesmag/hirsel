@@ -81,8 +81,9 @@ fn seed_place(mut cl: MoveCluster, clock: Clock, place: u64, node: u64) ->
     move_kernel.HeadPair waits {
     let pair = result.unwrap(live.assign(mut cl.control, mut cl.db, place, node, 5 + node,
         move_kernel.id16_from_u64(100 + place)))
-    let cfg = directory.DirectoryConfig(partition_id: place, drift_ppm: 200,
-        default_lease_ns: 50000000, max_lease_cap_ns: 60000000000)
+    let cfg = lease_directory.DirectoryConfig(partition_id: place, drift_ppm: 200,
+        default_lease_ns: 50000000, max_lease_cap_ns: 60000000000, first_renew_ns: 50000000,
+        wait_unit: Nanoseconds)
     if node == 1 {
         result.unwrap(live.worker_genesis(mut cl.w1, mut cl.db1, clock, place, cfg, 0u64, 999u64,
             pair))
@@ -187,9 +188,9 @@ fn room(key: u64) -> Bytes {
     string.into_bytes(take name)
 }
 
-// Keep every host running until the holder's refusal hint passes. The hint is
-// on the holder's boot clock, which all three hosts of this process share.
-fn idle_until(mut cl: MoveCluster, clock: Clock, random: Random, until: u64) waits {
+// Keep every host running for the refusal's remaining wait.
+fn idle_until(mut cl: MoveCluster, clock: Clock, random: Random, wait_ns: u64) waits {
+    let until = result.unwrap(lease_directory.deadline_ns(std.clock.boot_ns(clock), wait_ns))
     while std.clock.boot_ns(clock) < until {
         move_step(mut cl, clock, random)
     }
@@ -200,9 +201,9 @@ fn claim_key(mut cl: MoveCluster, clock: Clock, random: Random, place: u64, key:
     mut epochs: List[u64]) -> u64 waits {
     let start = host.mono_ns(clock)
     while true {
-        let req = directory.ClaimReq(key, holder_node: 0, holder_incarnation: 5,
-            expect_term: expect, lease_ns: 0, holder_boot_ns: std.clock.boot_ns(clock),
-            reported_drift_ppm: 200, payload: room(key))
+        let req = lease_directory.ClaimReq(key, holder: lease_directory.HolderId(node: 0,
+            incarnation: 5, session_key_digest: (0, 0, 0, 0)), expect_term: expect,
+            holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 200, payload: room(key))
         match place_ask(mut cl, clock, random, place, OpClaim(take req), None, mut epochs) {
             Granted(grant) => return grant.term,
             Denied(Quarantined(until)) => idle_until(mut cl, clock, random, until),
@@ -224,7 +225,7 @@ fn check_acked(mut cl: MoveCluster, clock: Clock, random: Random, place: u64, ac
             mut epochs) else {
             fail("acknowledged key is missing after the move")
         }
-        if row.term != term || row.holder_node != 0 || row.holder_incarnation != 5 ||
+        if row.term != term || row.holder.node != 0 || row.holder.incarnation != 5 ||
             list.compare_bytes(row.payload, room(key)) != Equal {
             fail("acknowledged key changed across the move")
         }
@@ -323,9 +324,9 @@ fn fleet_live_move_keeps_committed_keys(network: Net, clock: Clock, random: Rand
     if !nondecreasing(epochs, 1, 2) {
         fail("an acknowledgement came from an older head epoch")
     }
-    let renew = directory.RenewReq(key: 15u64, holder_node: 0, holder_incarnation: 5, term: 1,
-        seq: 1, lease_ns: 0, holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 200,
-        max_rtt_ns: 1000000000)
+    let renew = lease_directory.RenewReq(key: 15u64, holder: lease_directory.HolderId(node: 0,
+        incarnation: 5, session_key_digest: (0, 0, 0, 0)), term: 1, seq: 1, lease_ns: 0,
+        holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 200, max_rtt_ns: 1000000000)
     let Granted(_) = place_ask(mut cl, clock, random, 1, OpRenew(renew), None, mut epochs) else {
         fail("the new holder refused a renewal")
     }
@@ -374,9 +375,9 @@ fn fleet_stale_move_claims_change_nothing(network: Net, clock: Clock, random: Ra
         place_ask(mut cl, clock, random, 1, OpRead(0), Some((2, 1)), mut epochs) != NotHolder {
         fail("a request at the old head epoch was served")
     }
-    let stale = directory.ClaimReq(key: 0u64, holder_node: 9, holder_incarnation: 9, expect_term: 0,
-        lease_ns: 0, holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 200,
-        payload: b"late")
+    let stale = lease_directory.ClaimReq(key: 0u64, holder: lease_directory.HolderId(node: 9,
+        incarnation: 9, session_key_digest: (0, 0, 0, 0)), expect_term: 0,
+        holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 200, payload: b"late")
     // The new holder answers every claim `Quarantined` until its takeover wait ends.
     let mut late = place_ask(mut cl, clock, random, 1, OpClaim(clone(stale)), None, mut epochs)
     if let Denied(Quarantined(until)) = late {

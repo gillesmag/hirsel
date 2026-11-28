@@ -48,7 +48,7 @@ TEST_DATA = {
         "crates/hirsel-core-front/src/testdata/**", "crates/hirsel-core-rt/fixtures/order/step-bounds.hirsel",
         "README.md", "docs/COOKBOOK.md", "docs/PRIMER.md", "docs/spec/**",
         *[f"core/programs/{package}/{pattern}"
-          for package in ("dtls", "media_bits", "moq", "quic", "rtp", "rtp_jitter",
+          for package in ("dtls", "lease_directory", "media_bits", "moq", "quic", "rtp", "rtp_jitter",
                           "runner", "sframe", "srtp", "store", "stun_ice", "turn",
                           "webrtc_sfu", "webtransport")
           for pattern in ("*.hirsel", "hirsel.hcfg")],

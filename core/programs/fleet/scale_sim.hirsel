@@ -96,12 +96,16 @@ type SimPlace {
 type SimWire = WireMoveClaim(u64, move_kernel.ClaimAuth) | WireJanitorContinue(u64,
     move_kernel.ClaimAuth) | WireClaimReply(u64, move_kernel.Id16, move_kernel.SinkOutcome)
 
+fn scale_holder(node: u64) -> lease_directory.HolderId {
+    lease_directory.HolderId(node: node, incarnation: 1, session_key_digest: (0, 0, 0, 0))
+}
+
 type EphemeralRoom {
     room_key: u64,
     partition_idx: u64,
     holder_node: u64,
     term: u64,
-    lease: Option[directory.HolderLease]
+    lease: Option[lease_directory.HolderLease]
 }
 
 type ScaleSm1Event: codec + key = EvMoveAuth(u64, u64) | EvRecoveryAuth(u64, u64) | EvCasWon(u64,
@@ -303,8 +307,8 @@ fn pick_healthy_target(mut world: std.sim.world.World, hosts: List[SimHost], exc
 
 fn host_boot_from_base(base_ns: u64, rate_ppm: i64) -> u64 {
     let rate: u64 = int.truncate(int.abs(rate_ppm))
-    let drift = int.saturating_add(int.saturating_mul(base_ns / directory.DIR_PPM, rate), (base_ns %
-        directory.DIR_PPM) * rate / directory.DIR_PPM)
+    let drift = int.saturating_add(int.saturating_mul(base_ns / 1000000u64, rate), (base_ns %
+        1000000u64) * rate / 1000000u64)
     if rate_ppm >= 0 {
         int.saturating_add(base_ns, drift)
     } else {
@@ -378,17 +382,19 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     }
     // Build P dedicated, keyspace-partitioned Directory[u64] Places (strictly outside fleet@1).
     let span = (cfg.hosts + cfg.partitions - 1u64) / cfg.partitions
-    let mut dirs: List[directory.SimDirectory[u64]] = list.with_capacity(cfg.partitions)
+    let mut dirs: List[lease_directory.SimDirectory[u64]] = list.with_capacity(cfg.partitions)
     for p in 0u64 .. cfg.partitions {
         let lo = p * span
         let hi = lo + span - 1u64
-        let dcfg = directory.DirectoryConfig(
+        let dcfg = lease_directory.DirectoryConfig(
             partition_id: p,
             drift_ppm: SIM_DRIFT_PPM,
             default_lease_ns: SIM_LEASE_NS,
             max_lease_cap_ns: 60000 * NS_PER_MS,
+            first_renew_ns: SIM_LEASE_NS,
+            wait_unit: Nanoseconds,
         )
-        let dir = result.unwrap(directory.sim_directory_new(dcfg, std.codec.key_u64(), lo, hi,
+        let dir = result.unwrap(lease_directory.sim_directory_new(dcfg, std.codec.key_u64(), lo, hi,
             std.clock.boot_ns(dir_clocks[p])))
         list.push(mut dirs, take dir)
     }
@@ -425,24 +431,28 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         let holder = (k % cfg.hosts) + 1u64
         let dir_boot = std.clock.boot_ns(dir_clocks[p_idx])
         let h_boot = if k == 0 {
-            directory.holder_begin_request(clk_paused_holder)
+            std.clock.boot_ns(clk_paused_holder)
         } else {
             host_boot_from_base(0u64, hosts[holder - 1].rate_ppm)
         }
-        let g = result.unwrap(directory.sim_directory_claim(mut dirs[p_idx], dir_boot,
-            directory.ClaimReq(
+        let g = result.unwrap(lease_directory.sim_directory_claim(mut dirs[p_idx], dir_boot,
+            lease_directory.ClaimReq(
             key: k,
-            holder_node: holder,
-            holder_incarnation: 1u64,
+            holder: scale_holder(holder),
             expect_term: 0u64,
-            lease_ns: SIM_LEASE_NS,
             holder_boot_ns: h_boot,
             reported_drift_ppm: SIM_DRIFT_PPM,
             payload: b"init",
         )))
+        let renew = result.unwrap(lease_directory.sim_directory_renew(mut dirs[p_idx], dir_boot,
+            lease_directory.RenewReq(key: k, holder: scale_holder(holder), term: g.term, seq: 1,
+            lease_ns: SIM_LEASE_NS, holder_boot_ns: h_boot, reported_drift_ppm: SIM_DRIFT_PPM,
+            max_rtt_ns: 0)))
         rooms[k].holder_node = holder
         rooms[k].term = g.term
-        rooms[k].lease = Some(directory.holder_accept_grant(holder, 1u64, h_boot, g))
+        rooms[k].lease = Some(result.unwrap(lease_directory.holder_accept_grant(scale_holder(
+            holder), h_boot, renew)))
+        dir_renews += 1u64
         dir_claims += 1u64
     }
     // Also register key (span - 1) on partition 0 with the out-of-bound drifter host (-5000 ppm) to test D5 refusal!
@@ -451,13 +461,11 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     } else {
         0u64
     }
-    let bad_decl = directory.sim_directory_claim(mut dirs[0], std.clock.boot_ns(dir_clocks[0]),
-        directory.ClaimReq(
+    let bad_decl = lease_directory.sim_directory_claim(mut dirs[0], std.clock.boot_ns(
+        dir_clocks[0]), lease_directory.ClaimReq(
         key: drifter_key,
-        holder_node: 9999u64,
-        holder_incarnation: 1u64,
+        holder: scale_holder(9999u64),
         expect_term: 1u64,
-        lease_ns: SIM_LEASE_NS,
         holder_boot_ns: std.clock.boot_ns(clk_bad_drifter),
         reported_drift_ppm: SIM_DRIFT_PPM + 50u64,
         payload: b"bad-drift",
@@ -663,19 +671,19 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         }
         let dir_boot = std.clock.boot_ns(dir_clocks[p_idx])
         let h_boot = host_boot_from_base(500 * NS_PER_MS, hosts[holder - 1].rate_ppm)
-        let g = result.unwrap(directory.sim_directory_renew(mut dirs[p_idx], dir_boot,
-            directory.RenewReq(
+        let g = result.unwrap(lease_directory.sim_directory_renew(mut dirs[p_idx], dir_boot,
+            lease_directory.RenewReq(
             key: k,
-            holder_node: holder,
-            holder_incarnation: 1u64,
+            holder: scale_holder(holder),
             term: rooms[k].term,
-            seq: 1u64,
+            seq: 2u64,
             lease_ns: SIM_LEASE_NS,
             holder_boot_ns: h_boot,
             reported_drift_ppm: SIM_DRIFT_PPM,
             max_rtt_ns: 0u64,
         )))
-        rooms[k].lease = Some(directory.holder_accept_grant(holder, 1u64, h_boot, g))
+        rooms[k].lease = Some(result.unwrap(lease_directory.holder_accept_grant(scale_holder(
+            holder), h_boot, g)))
         dir_renews += 1u64
     }
     // Heal isolated zone and thaw circuit breaker after 2 healthy windows.
@@ -691,14 +699,12 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     // ---- PHASE D: Fault 2 (Clock Pause + Directory[K] Exclusivity + Directory Takeover Quarantine W) ----
     // Advance past W (~1000.4ms) while paused holder (room 0) is STILL paused [100ms, 1400ms)!
     host.sleep_until(clk_world, 1050 * NS_PER_MS)
-    let chal_send = directory.holder_begin_request(clk_challenger)
-    let chal_grant = result.unwrap(directory.sim_directory_claim(mut dirs[0], std.clock.boot_ns(
-        dir_clocks[0]), directory.ClaimReq(
+    let chal_send = std.clock.boot_ns(clk_challenger)
+    let chal_grant = result.unwrap(lease_directory.sim_directory_claim(mut dirs[0],
+        std.clock.boot_ns(dir_clocks[0]), lease_directory.ClaimReq(
         key: 0u64,
-        holder_node: 2u64,
-        holder_incarnation: 1u64,
+        holder: scale_holder(2u64),
         expect_term: 1u64,
-        lease_ns: SIM_LEASE_NS,
         holder_boot_ns: chal_send,
         reported_drift_ppm: SIM_DRIFT_PPM,
         payload: b"challenger",
@@ -709,78 +715,79 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     let old_room0_lease = option.unwrap(rooms[0].lease)
     rooms[0].holder_node = 2u64
     rooms[0].term = chal_grant.term
-    rooms[0].lease = Some(directory.holder_accept_grant(2u64, 1u64, chal_send, chal_grant))
+    let renew = result.unwrap(lease_directory.sim_directory_renew(mut dirs[0], std.clock.boot_ns(
+        dir_clocks[0]), lease_directory.RenewReq(key: 0u64, holder: scale_holder(2),
+        term: chal_grant.term, seq: 1, lease_ns: SIM_LEASE_NS, holder_boot_ns: chal_send,
+        reported_drift_ppm: SIM_DRIFT_PPM, max_rtt_ns: 0)))
+    rooms[0].lease = Some(result.unwrap(lease_directory.holder_accept_grant(scale_holder(2),
+        chal_send, renew)))
+    dir_renews += 1u64
     dir_claims += 1u64
     // Advance past pause end (1400ms -> 1500ms): paused holder wakes up; MUST see boot_ns lease expired (0 dual holders)!
     host.sleep_until(clk_world, 1500 * NS_PER_MS)
     if host.mono_ns(clk_paused_holder) >= SIM_LEASE_NS {
         fail("scale_sim setup: pause_at did not freeze paused holder mono_ns")
     }
-    if directory.holder_holds_lease(old_room0_lease, clk_paused_holder) {
+    if lease_directory.holder_holds_lease(old_room0_lease, std.clock.boot_ns(clk_paused_holder)) {
         fail("scale_sim VIOLATION: paused holder still believed it held term 1 after suspend")
     }
     dir_pause_expirations += 1u64
     // Now trigger a Directory[u64] partition 0 takeover onto replacement host clk_dir_repl!
-    let repl_sess = result.unwrap(directory.sim_directory_takeover(mut dirs[0], std.clock.boot_ns(
-        clk_dir_repl)))
+    let repl_boot = std.clock.boot_ns(clk_dir_repl)
+    let repl_sess = result.unwrap(lease_directory.sim_directory_takeover(mut dirs[0], repl_boot))
     dir_takeovers += 1u64
     // During quarantine (< W): new-term claim on partition 0 MUST be refused Quarantined!
-    let q_try = directory.sim_directory_claim(mut dirs[0], std.clock.boot_ns(clk_dir_repl),
-        directory.ClaimReq(
+    let q_try = lease_directory.sim_directory_claim(mut dirs[0], repl_boot,
+        lease_directory.ClaimReq(
         key: 0u64,
-        holder_node: 3u64,
-        holder_incarnation: 1u64,
+        holder: scale_holder(3u64),
         expect_term: 2u64,
-        lease_ns: SIM_LEASE_NS,
         holder_boot_ns: std.clock.boot_ns(clk_challenger),
         reported_drift_ppm: SIM_DRIFT_PPM,
         payload: b"too-early",
     ))
-    if let Error(Quarantined(until)) = q_try {
-        if until != repl_sess.quarantine_until_boot_ns {
-            fail("scale_sim: wrong quarantine deadline")
+    if let Error(Quarantined(wait)) = q_try {
+        if wait != repl_sess.quarantine_until_boot_ns - repl_boot {
+            fail("scale_sim: wrong quarantine wait")
         }
         dir_quarantine_refusals += 1u64
     } else {
         fail("scale_sim VIOLATION: Directory[K] granted new term during takeover quarantine")
     }
     // Same-term renewal of room 0 by incumbent challenger 2 MUST succeed immediately during quarantine!
-    let c_ren_send = directory.holder_begin_request(clk_challenger)
-    let c_ren = result.unwrap(directory.sim_directory_renew(mut dirs[0], std.clock.boot_ns(
-        clk_dir_repl), directory.RenewReq(
+    let c_ren_send = std.clock.boot_ns(clk_challenger)
+    let c_ren = result.unwrap(lease_directory.sim_directory_renew(mut dirs[0], std.clock.boot_ns(
+        clk_dir_repl), lease_directory.RenewReq(
         key: 0u64,
-        holder_node: 2u64,
-        holder_incarnation: 1u64,
+        holder: scale_holder(2u64),
         term: 2u64,
-        seq: 1u64,
+        seq: 2u64,
         lease_ns: SIM_LEASE_NS,
         holder_boot_ns: c_ren_send,
         reported_drift_ppm: SIM_DRIFT_PPM,
         max_rtt_ns: 0u64,
     )))
-    rooms[0].lease = Some(directory.holder_accept_grant(2u64, 1u64, c_ren_send, c_ren))
+    rooms[0].lease = Some(result.unwrap(lease_directory.holder_accept_grant(scale_holder(2),
+        c_ren_send, c_ren)))
     dir_renews += 1u64
     // Advance past W (1500ms + 1050ms = 2550ms) and verify post-quarantine claim succeeds + out-of-bound drift refused!
     host.sleep_until(clk_world, 2600 * NS_PER_MS)
-    let post_q_send = directory.holder_begin_request(clk_bad_drifter)
-    let _ = result.unwrap(directory.sim_directory_claim(mut dirs[0], std.clock.boot_ns(
-        clk_dir_repl), directory.ClaimReq(
+    let post_q_send = std.clock.boot_ns(clk_bad_drifter)
+    let _ = result.unwrap(lease_directory.sim_directory_claim(mut dirs[0], std.clock.boot_ns(
+        clk_dir_repl), lease_directory.ClaimReq(
         key: 0u64,
-        holder_node: 4u64,
-        holder_incarnation: 1u64,
+        holder: scale_holder(4u64),
         expect_term: 2u64,
-        lease_ns: SIM_LEASE_NS,
         holder_boot_ns: post_q_send,
         reported_drift_ppm: SIM_DRIFT_PPM,
         payload: b"drifter-test",
     )))
     dir_claims += 1u64
     host.sleep_until(clk_world, 3000 * NS_PER_MS)
-    let drift_check = directory.sim_directory_renew(mut dirs[0], std.clock.boot_ns(clk_dir_repl),
-        directory.RenewReq(
+    let drift_check = lease_directory.sim_directory_renew(mut dirs[0], std.clock.boot_ns(
+        clk_dir_repl), lease_directory.RenewReq(
         key: 0u64,
-        holder_node: 4u64,
-        holder_incarnation: 1u64,
+        holder: scale_holder(4u64),
         term: 3u64,
         seq: 1u64,
         lease_ns: SIM_LEASE_NS,
@@ -864,7 +871,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     }
     for k in 0u64 .. cfg.hosts {
         let p_idx = rooms[k].partition_idx
-        let row = result.unwrap(directory.sim_directory_read(dirs[p_idx], k))
+        let row = result.unwrap(lease_directory.sim_directory_read(dirs[p_idx], k))
         if row.term == 0 {
             fail("scale_sim end invariant: Directory[K] key has term 0")
         }

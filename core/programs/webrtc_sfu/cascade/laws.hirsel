@@ -326,7 +326,8 @@ fn unpinned_node_refused(tasks: Tasks) -> Result[(), ()] waits {
     let (vnet, take net_task) = std.sim.udp.start(tasks, config, std.sim.world.plan_from(script, 0),
         take sim_world, clock, list.new(), 1048576)
     // Register home and edge in sim_directory; rogue is NOT registered.
-    let mut dir = cascade.sim_directory(clock, cascade.DEFAULT_DRIFT_PPM)
+    let mut dir = result.unwrap(cascade.sim_directory(std.clock.boot_ns(clock),
+        cascade.DEFAULT_DRIFT_PPM))
     let r_home = provide.random(911)
     let (take hk, take hc) = result.unwrap(signal.unit_certificate(r_home, clock))
     let home_pin: quic.handshake.Pin = Cert(std.sha256.hash(hc))
@@ -345,10 +346,11 @@ fn unpinned_node_refused(tasks: Tasks) -> Result[(), ()] waits {
     if h_entry.addr != K_HOME_ADDR {
         fail("sim_directory returned wrong address for home")
     }
-    let Error(Unknown) = cascade.node(dir, rogue_id) else {
+    let Error(LeaseRefused(Unknown)) = cascade.node(dir, rogue_id) else {
         fail("sim_directory returned an entry for unregistered rogue node")
     }
-    let term = result.unwrap(cascade.claim(mut dir, b"room-k9", home_id, 0))
+    let term = result.unwrap(cascade.claim(mut dir, b"room-k9", home_id, 0, std.clock.boot_ns(
+        clock), std.clock.boot_ns(clock))).term
     if term != 1 {
         fail("first claim did not yield term 1")
     }
@@ -514,7 +516,8 @@ fn listed_node_hello_bound_to_pin(tasks: Tasks) -> Result[(), ()] waits {
     let (take sim_world, clock) = std.sim.world.new(919, 0, 0)
     let (vnet, take net_task) = std.sim.udp.start(tasks, config, std.sim.world.plan_from(script, 0),
         take sim_world, clock, list.new(), 1048576)
-    let mut dir = cascade.sim_directory(clock, cascade.DEFAULT_DRIFT_PPM)
+    let mut dir = result.unwrap(cascade.sim_directory(std.clock.boot_ns(clock),
+        cascade.DEFAULT_DRIFT_PPM))
     let (take hk, take hc) = result.unwrap(signal.unit_certificate(provide.random(931), clock))
     let home_pin: quic.handshake.Pin = Cert(std.sha256.hash(hc))
     let (take ak, take ac) = result.unwrap(signal.unit_certificate(provide.random(932), clock))

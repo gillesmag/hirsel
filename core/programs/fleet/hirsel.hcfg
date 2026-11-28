@@ -12,8 +12,6 @@ pkg_v1.Package(
         ("links.hirsel", "roster"),
         ("health.hirsel", "roster"),
         ("peer_rpc.hirsel", "roster"),
-        ("directory.hirsel", "directory"),
-        ("directory_place.hirsel", "directory"),
         ("live_move.hirsel", "live"),
         ("live_control.hirsel", "live"),
         ("scale_sim.hirsel", "scale_sim"),
@@ -22,6 +20,7 @@ pkg_v1.Package(
     ],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("lease_directory", Path(package: "lease_directory", major: 1, path: "../lease_directory", authority: [Dir, Clock, Random])),
         ("quic", Path(package: "quic", major: 1, path: "../quic", authority: [Net, Clock, Random, Secret])),
         ("compute", Path(package: "hirsel.ai/compute", major: 1, path: "../compute", authority: [])),
         ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Tasks])),
