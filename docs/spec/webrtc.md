@@ -919,11 +919,13 @@ Subsequent publications are announced to the room. Publication ID identifies a
 single track even across repeated announcements.
 
 Each offer fits in one room message. RTC-1's text limit is also `signal.OFFER_MAX`.
-Refuse an oversized offer with `Refused(11, ForOffer(version))` before any build.
+Refuse an oversized offer with `Refused(11, ForOffer(version))` before any build,
+including on an occupied seat: the size refusal takes precedence over `Exists`.
 The seat retains its initial version and SHA-256 digest. An identical retry during
 build or admission shares the in-flight build. Once live, it receives the original
 answer bytes. Retain at most `OFFER_MAX` answer bytes for this admission. A different
 version or SDP on an occupied seat receives `Exists` under the incoming version.
+A re-offer on a live session follows RTC-2, including glare.
 
 `Subscribe` selects the first free send section of the publication's kind.
 No available section gives `Limit`. A pending or active subscription to the same
