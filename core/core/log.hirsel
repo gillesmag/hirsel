@@ -37,31 +37,41 @@ fn samples(capacity: u64) -> Samples {
     Samples(buffer: cell.new(SampleBuffer(storage: take raw, required: 0)))
 }
 
-// Append the ordinary event before sampling it. The sample contains two
-// length-prefixed byte strings. skip_last strips a forward cursor's end byte.
-pub fn append_sampled[E: inert](l: Log[E], take event: E, observer: Samples, key: Bytes,
-    skip_last: bool, value: Bytes) {
-    cell.with(l.entries, take event, list.push)
-    let mut b = cell.replace(observer.buffer, SampleBuffer(storage: list.new(), required: 0))
-    let start = b.required
-    let k = if skip_last && list.len(key) > 0 {
-        list.len(key) - 1
-    } else {
-        list.len(key)
+// Dependency readers advance their normal log. A detached reader supplies its
+// own storage and records only the two ends of its access and the row key.
+// direction is absent for an exhausted interval, false for forward, true for reverse.
+pub fn cursor_reads[E: inert](reads: Option[View[Log[E]]], observer: Option[Samples],
+    leading: Bytes, key: Bytes, edge: Bytes, direction: Option[bool]) -> Option[View[Log[
+    E]]] in reads {
+    let Some(held) = view observer else {
+        return reads
     }
-    let v = list.len(value)
-    b.required = int.saturating_add(start, int.saturating_add(16u64, int.saturating_add(k, v)))
+    let mut b = cell.replace(held.buffer, SampleBuffer(storage: list.new(), required: 0))
+    let at = b.required
+    let prefix = list.len(leading)
+    let k = int.saturating_add(prefix, list.len(key))
+    let n = list.len(edge)
+    b.required = int.saturating_add(at, int.saturating_add(17u64, int.saturating_add(k, n)))
     if b.required <= list.len(b.storage) {
-        list.set_word_le(mut b.storage, start, k)
-        list.set_word_le(mut b.storage, start + 8, v)
-        for i in 0u64 .. k {
-            b.storage[start + 16 + i] = key[i]
+        b.storage[at] = match direction {
+            None => 0u8,
+            Some(false) => 1u8,
+            Some(true) => 2u8,
         }
-        for i in 0u64 .. v {
-            b.storage[start + 16 + k + i] = value[i]
+        list.set_word_le(mut b.storage, at + 1, k)
+        list.set_word_le(mut b.storage, at + 9, n)
+        for i in 0u64 .. prefix {
+            b.storage[at + 17 + i] = leading[i]
+        }
+        for i in 0u64 .. list.len(key) {
+            b.storage[at + 17 + prefix + i] = key[i]
+        }
+        for i in 0u64 .. n {
+            b.storage[at + 17 + k + i] = edge[i]
         }
     }
-    cell.set(observer.buffer, take b)
+    cell.set(held.buffer, take b)
+    None
 }
 
 pub fn finish_samples(take observer: Samples) -> Result[Bytes, u64] {

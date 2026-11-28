@@ -68,8 +68,8 @@ fn witness_replay_run(registry: indexes.IndexRegistry, w: Witness, plan: Plan, f
         if outside || missed || !witness_contains_reads(w.touches.observed, reads) {
             return Ok(Outside)
         }
-        for found in values {
-            if !map.contains(w.touches.value_keys, found.key) {
+        for key in values {
+            if !map.contains(w.touches.value_keys, key) {
                 return Ok(Outside)
             }
         }

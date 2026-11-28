@@ -353,7 +353,8 @@ core@1/log/new
 # sampling, only under a caller-supplied Some(samples) sink).
 core@1/log/SampleBuffer
 core@1/log/Samples
-core@1/log/append_sampled
+# DECISIONS.md 2026-11-28 20:05Z (3608): detached cursor dispatch.
+core@1/log/cursor_reads
 core@1/log/finish_samples
 core@1/log/samples
 core@1/map/$key_equal

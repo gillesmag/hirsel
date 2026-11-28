@@ -460,13 +460,22 @@ fn step_tx_walk[K, V](tx: Tx, reads: Option[View[core.Log[Read]]], decoder: RowD
     }
     match take found {
         Some((key, raw)) => {
-            if let Some(logged) = reads {
-                note_tx_row(logged, tx.values.observed, mut r.low, mut r.high, r.reverse, key, raw)?
+            let row_reads = {
+                let edge = if r.reverse {
+                    view r.high
+                } else {
+                    view r.low
+                }
+                log.cursor_reads(reads, tx.values.observed, b"", key, edge, Some(r.reverse))
+            }
+            if let Some(logged) = row_reads {
+                note_tx_row(logged, mut r.low, mut r.high, r.reverse, key)?
             }
             Ok(Some(decode_table_row(decoder, list.slice(key, 4, list.len(key)), raw)?))
         },
         None => {
-            if let Some(logged) = reads {
+            let end_reads = log.cursor_reads(reads, tx.values.observed, b"", r.low, r.high, None)
+            if let Some(logged) = end_reads {
                 if r.low < r.high {
                     let low = replace(mut r.low, list.new())
                     let high = replace(mut r.high, list.new())
@@ -483,24 +492,20 @@ fn next_tx_page[K, V](mut walk: std.page.Cursor, leading: Bytes, decoder: RowDec
     reverse: bool) -> Option[(Option[Bytes], Result[(K, V), Error])] {
     std.page.cursor_read(mut walk, scoped fn(suffix: Bytes, raw: Bytes) -> (Option[Bytes], Result[(
         K, V), Error]) {
-        let boundary = match reads {
+        let boundary = match log.cursor_reads(reads, observed, leading, suffix, if reverse {
+            view high
+        } else {
+            view low
+        }, Some(reverse)) {
             Some(logged) => {
                 let mut key = pages.collection_row_key(leading, suffix)
                 if reverse {
                     let event: Read = Span(clone(key), clone(high))
-                    match view observed {
-                        Some(samples) => log.append_sampled(logged, take event, samples, key, false,
-                            raw),
-                        None => log.append(logged, take event),
-                    }
+                    log.append(logged, take event)
                 } else {
                     list.push(mut key, 0u8)
                     let event: Read = Span(clone(low), clone(key))
-                    match view observed {
-                        Some(samples) => log.append_sampled(logged, take event, samples, key, true,
-                            raw),
-                        None => log.append(logged, take event),
-                    }
+                    log.append(logged, take event)
                 }
                 Some(take key)
             },
@@ -510,24 +515,18 @@ fn next_tx_page[K, V](mut walk: std.page.Cursor, leading: Bytes, decoder: RowDec
     })
 }
 
-fn note_tx_row(reads: core.Log[Read], observed: Option[log.Samples], mut low: Bytes,
-    mut high: Bytes, reverse: bool, key: Bytes, raw: Bytes) -> Result[(), Error] {
+fn note_tx_row(reads: core.Log[Read], mut low: Bytes, mut high: Bytes, reverse: bool, key: Bytes) ->
+    Result[(), Error] {
     if reverse {
         let new_high = failure_result_from_rep(types.copied(key))?
         let end = replace(mut high, take new_high)
         let event: Read = Span(failure_result_from_rep(types.copied(key))?, take end)
-        match view observed {
-            Some(samples) => log.append_sampled(reads, take event, samples, key, false, raw),
-            None => log.append(reads, take event),
-        }
+        log.append(reads, take event)
     } else {
         let mut end = failure_result_from_rep(pager.scan_page_after(key))?
         let start = replace(mut low, failure_result_from_rep(types.copied(end))?)
         let event: Read = Span(take start, take end)
-        match view observed {
-            Some(samples) => log.append_sampled(reads, take event, samples, key, false, raw),
-            None => log.append(reads, take event),
-        }
+        log.append(reads, take event)
     }
     Ok(())
 }

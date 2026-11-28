@@ -214,7 +214,7 @@ type Rerun[R] = RanTo(R, pages.DataRows) | Halted(Stop) | RoomRefused
 type RerunTrace {
     unresolved_upload: bool,
     sample_bytes: u64,
-    values: List[txn.ValueRead],
+    values: List[Bytes],
     reads: List[Read],
     outside: bool
 }
@@ -268,7 +268,7 @@ fn rerun_attempt[R](start: txn.TxStart, bases: pages.TailBases, tiered_bytes: u6
         }
         match log.finish_samples(option.unwrap(take observed)) {
             Ok(take raw) => {
-                kept.values = witness_samples(raw)
+                witness_cursor_reads(raw, mut kept)
             },
             Error(needed) => {
                 kept.sample_bytes = needed
@@ -277,7 +277,7 @@ fn rerun_attempt[R](start: txn.TxStart, bases: pages.TailBases, tiered_bytes: u6
         for take event in log.finish(option.unwrap(take reads)) {
             match take event {
                 Span(take key, upper) if list.len(upper) == 0 => {
-                    list.push(mut kept.values, txn.ValueRead(key: clone(key), cursor_value: None))
+                    list.push(mut kept.values, clone(key))
                     list.push(mut kept.reads, Point(take key))
                 },
                 take read => list.push(mut kept.reads, take read),

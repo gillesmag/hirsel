@@ -108,8 +108,8 @@ pub fn decode_witness(raw: Bytes) -> Result[Witness, Error] {
     } else {
         None
     }
-    let mut touches = WitnessTouches(observed: clone(wire.observed), value_keys: map.new(),
-        frames: map.new())
+    let mut touches = WitnessTouches(observed: witness_union(clone(wire.observed)),
+        value_keys: map.new(), frames: map.new())
     for key in wire.values {
         map.insert(mut touches.value_keys, clone(key), ())
     }

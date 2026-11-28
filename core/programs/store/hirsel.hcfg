@@ -353,6 +353,7 @@ pkg_v1.Package(
             ("manifest_manifest_page_laws_2_white_box.hirsel", "manifest"),
             ("manifest_manifest_page_laws_white_box.hirsel", "manifest"),
             ("store_capture_laws.hirsel", "store"),
+            ("store_detached_cursor_laws.hirsel", "store"),
             ("store_trust_laws.hirsel", "store"),
             ("store_size_laws.hirsel", "store"),
             ("location_laws.hirsel", "store"),

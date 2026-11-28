@@ -134,6 +134,7 @@ store@1/store/claim_terminal_credit_survives_reopen src=caf565e493733668 sig=aa8
 store@1/store/claim_terminal_reserve_is_per_claim src=30c85c50858984d4 sig=943472d1695949da run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/collection_descriptor_invalid_residency src=dece168063a0a44e sig=78d8daff6934a171 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 store@1/store/describe_suffix_free src=108fb04927f64f52 sig=aafc22fae2ab4b12 run=aa75ab2775f5e821 bug=- oracle=- rows=pending
+store@1/store/detached_cursor_uses_the_served_step_budget src=139f0cadc98c025a sig=dba9504d6fc78525 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/diff_leaves_oracle src=a68652441df847d8 sig=a48f93683caeaf79 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 store@1/store/direct_blob_bucket_cut_adopts_resident_edges src=d62eb0df3e97a788 sig=8edc65274a597ea3 run=2f2681ca48ebe043 bug=- oracle=- rows=pending
 store@1/store/direct_blob_directory_cut_adopts_resident_edges src=b34e0828cf2818bf sig=a300226498fcc3c0 run=ea720f3846592392 bug=- oracle=- rows=pending

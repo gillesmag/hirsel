@@ -861,11 +861,6 @@ pub fn fetch_logical[Event: inert + shareable + send](tx: TxState[Event], take k
     Ok(found)
 }
 
-pub type ValueRead {
-    key: Bytes,
-    cursor_value: Option[Bytes]
-}
-
 pub type ValueSink[Event: inert] {
     point: fn(take Bytes) -> Event,
     observed: Option[log.Samples],
