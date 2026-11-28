@@ -15,6 +15,26 @@ import unittest
 TOOLS = Path(__file__).resolve().parents[1]
 
 
+def systemd_state_fixture(base):
+    bindir = base / "bin"
+    states = base / "systemd-states"
+    bindir.mkdir()
+    states.mkdir()
+    log = base / "systemctl.log"
+    systemctl = bindir / "systemctl"
+    systemctl.write_text("#!/bin/bash\n"
+                         "unit=\n"
+                         "for arg in \"$@\"; do case $arg in *.service) unit=$arg ;; esac; done\n"
+                         f"printf '%s\\n' \"$unit\" >> {log}\n"
+                         f"cat {states}/\"$unit\"\n")
+    systemctl.chmod(0o755)
+    return states, log
+
+
+def write_systemd_state(states, unit, result, status, invocation):
+    (states / unit).write_text(f"Result={result}\nExecMainStatus={status}\nInvocationID={invocation}\n")
+
+
 def without_host_mise(base):
     # The wrapper fixtures exercise board stages. Tool discovery has its own fixture.
     mise = base / "mise"
@@ -23,6 +43,48 @@ def without_host_mise(base):
 
 
 class BoardFreshnessTest(unittest.TestCase):
+    def test_failure_instances_select_their_own_producer(self):
+        template = TOOLS / "hirsel-alert@.service"
+        self.assertIn("--service-failure-producer", template.read_text())
+        producers = {
+            "board": ("hirsel-board.service", "Hirsel nightly board incomplete (exit 1)", ""),
+            "weekly": ("hirsel-board-weekly.service", "Hirsel weekly board incomplete (exit 1)", "-weekly"),
+            "vopr": ("hirsel-vopr-nightly.service", "Hirsel nightly VOPR sweep failed (exit 1)", "-vopr"),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            states, log = systemd_state_fixture(base)
+            for producer, (unit, _, _) in producers.items():
+                invocation = producer * 32 if producer == "board" else ""
+                write_systemd_state(states, unit, "exit-code", "1", invocation)
+            environment = os.environ | {
+                "PATH": f"{base / 'bin'}:{os.environ['PATH']}",
+                "MONITOR_UNIT": "systemd-trigger-propagation-must-not-win.service",
+                "MONITOR_EXIT_CODE": "exited",
+                "MONITOR_EXIT_STATUS": "9",
+            }
+            for producer, (unit, sentence, suffix) in producers.items():
+                with self.subTest(producer=producer):
+                    if producer == "board":
+                        run = base / "runs/20261124T020001Z-test00"
+                        run.mkdir(parents=True)
+                        (run / "attempt.json").write_text(json.dumps({
+                            "started": time.time(), "status": 1, "step": "board comparison",
+                            "commit": "scheduled-commit", "invocation": "board" * 32,
+                        }))
+                    result = subprocess.check_output(
+                        [sys.executable, TOOLS / "board-freshness.py", "--base", base,
+                         "--service-failure-producer", producer],
+                        env=environment, text=True,
+                    )
+                    self.assertIn(sentence, result)
+                    if producer == "board":
+                        self.assertIn("_SYSTEMD_INVOCATION_ID=", result)
+                    else:
+                        self.assertIn(f"-u {unit}", result)
+                    self.assertEqual((base / "alerts" / f"{result[:10]}{suffix}.txt").read_text(), result)
+            self.assertEqual(log.read_text().splitlines(), [unit for unit, _, _ in producers.values()])
+
     def test_nightly_service_path_includes_cargo_and_mise_shims(self):
         environment = next(
             line.removeprefix("Environment=PATH=")
@@ -270,6 +332,7 @@ esac
     def test_auxiliary_reds_fail_the_service_and_preserve_the_performance_verdict(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
+            states, _ = systemd_state_fixture(base)
             without_host_mise(base)
             main = base / "main"
             main.mkdir()
@@ -395,11 +458,11 @@ esac
                         self.assertIn("VOPR deferred", log)
                     if board_status == 0:
                         self.assertIn("Finished with auxiliary failures", current)
+                        write_systemd_state(states, "hirsel-board.service", "exit-code", "4", invocation)
                         hook = subprocess.check_output(
                             [sys.executable, TOOLS / "board-freshness.py", "--base", base,
-                             "--service-failure-tier", "nightly", "--current", base / "CURRENT-BOARD.md"],
-                            env=os.environ | {"MONITOR_EXIT_CODE": "exited", "MONITOR_EXIT_STATUS": "4",
-                                              "MONITOR_INVOCATION_ID": invocation}, text=True,
+                             "--service-failure-producer", "board", "--current", base / "CURRENT-BOARD.md"],
+                            env=os.environ | {"PATH": f"{base / 'bin'}:{os.environ['PATH']}"}, text=True,
                         )
                         self.assertIn("auxiliary checks failed (exit 4)", hook)
                         self.assertIn("Laws (exit 1)", hook)
@@ -408,6 +471,8 @@ esac
     def test_service_failure_appends_to_dated_alerts(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
+            states, _ = systemd_state_fixture(base)
+            environment = os.environ | {"PATH": f"{base / 'bin'}:{os.environ['PATH']}"}
             culprit = "Culprit fc72987650b1cd38f85493120edf157d2d8c2343 arena/Json::ParseMapping\n"
             expected = {}
             for status, outcome in ((1, "incomplete"), (2, "refused"), (3, "regressed")):
@@ -422,11 +487,11 @@ esac
                     "started": time.time(), "status": status, "step": "board comparison",
                     "commit": "scheduled-commit", "invocation": invocation,
                 }))
+                write_systemd_state(states, "hirsel-board.service", "exit-code", str(status), invocation)
                 result = subprocess.check_output(
                     [sys.executable, TOOLS / "board-freshness.py", "--base", base,
-                     "--service-failure-tier", "nightly"],
-                    env=os.environ | {"MONITOR_EXIT_CODE": "exited", "MONITOR_EXIT_STATUS": str(status),
-                                      "MONITOR_INVOCATION_ID": invocation},
+                     "--service-failure-producer", "board"],
+                    env=environment,
                     text=True,
                 )
                 self.assertRegex(result, r"^\d{4}-\d{2}-\d{2} .* UTC Hirsel nightly board ")
@@ -435,11 +500,11 @@ esac
                 expected[path] = expected.get(path, "") + result
                 for alert, contents in expected.items():
                     self.assertEqual(alert.read_text(), contents)
+            write_systemd_state(states, "hirsel-board-weekly.service", "exit-code", "1", "")
             weekly = subprocess.check_output(
                 [sys.executable, TOOLS / "board-freshness.py", "--base", base,
-                 "--service-failure-tier", "weekly"],
-                env=os.environ | {"MONITOR_EXIT_CODE": "exited", "MONITOR_EXIT_STATUS": "1",
-                                  "MONITOR_INVOCATION_ID": ""},
+                 "--service-failure-producer", "weekly"],
+                env=environment,
                 text=True,
             )
             self.assertIn("Hirsel weekly board incomplete (exit 1)", weekly)
@@ -447,11 +512,11 @@ esac
             self.assertEqual((base / "alerts" / f"{weekly[:10]}-weekly.txt").read_text(), weekly)
             for alert, contents in expected.items():
                 self.assertEqual(alert.read_text(), contents)
+            write_systemd_state(states, "hirsel-vopr-nightly.service", "exit-code", "2", "")
             vopr = subprocess.check_output(
                 [sys.executable, TOOLS / "board-freshness.py", "--base", base,
-                 "--service-failure-tier", "nightly"],
-                env=os.environ | {"MONITOR_UNIT": "hirsel-vopr-nightly.service", "MONITOR_EXIT_CODE": "exited",
-                                  "MONITOR_EXIT_STATUS": "2", "MONITOR_INVOCATION_ID": ""},
+                 "--service-failure-producer", "vopr"],
+                env=environment,
                 text=True,
             )
             self.assertIn("Hirsel nightly VOPR sweep failed (exit 2)", vopr)
@@ -461,6 +526,7 @@ esac
     def test_failure_hook_publishes_startup_failure_ahead_of_staleness(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
+            states, _ = systemd_state_fixture(base)
             board = base / "previous.json"
             board.write_text(json.dumps({"complete": True, "commit": "last-good", "exit_status": 0}))
             board.with_suffix(".md").write_text("Previous complete board\n")
@@ -468,10 +534,10 @@ esac
             os.utime(board, (old, old))
             (base / "last-complete.json").symlink_to(board)
             freshness = [sys.executable, TOOLS / "board-freshness.py", "--base", base]
+            write_systemd_state(states, "hirsel-board.service", "exit-code", "2", "b" * 32)
             hook = subprocess.check_output(
-                [*freshness, "--service-failure-tier", "nightly", "--current", base / "CURRENT-BOARD.md"],
-                env=os.environ | {"MONITOR_EXIT_CODE": "exited", "MONITOR_EXIT_STATUS": "2",
-                                  "MONITOR_INVOCATION_ID": "b" * 32}, text=True,
+                [*freshness, "--service-failure-producer", "board", "--current", base / "CURRENT-BOARD.md"],
+                env=os.environ | {"PATH": f"{base / 'bin'}:{os.environ['PATH']}"}, text=True,
             )
             self.assertIn("failed at service startup (exit 2)", hook)
             self.assertEqual((base / "last-complete.json").resolve(), board)

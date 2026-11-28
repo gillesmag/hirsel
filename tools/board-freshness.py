@@ -29,6 +29,11 @@ AUXILIARY_STAGES = {
     "decoder": "Decoder discovery",
 }
 DEFERRED_STAGES = {"vopr", "w2", "sanitizers", "decoder"}
+SERVICE_FAILURE_PRODUCERS = {
+    "board": {"unit": "hirsel-board.service", "subject": "nightly board", "suffix": ""},
+    "weekly": {"unit": "hirsel-board-weekly.service", "subject": "weekly board", "suffix": "-weekly"},
+    "vopr": {"unit": "hirsel-vopr-nightly.service", "subject": "nightly VOPR sweep", "suffix": "-vopr"},
+}
 
 
 def read_report(path):
@@ -317,31 +322,36 @@ def atomic_write(path, content):
         pending.replace(path)
 
 
-def service_failure(base, tier):
+def systemd_state(unit):
+    shown = subprocess.check_output(
+        ["systemctl", "--user", "show", unit,
+         "-p", "Result", "-p", "ExecMainStatus", "-p", "InvocationID"],
+        text=True,
+    )
+    return dict(line.split("=", 1) for line in shown.splitlines() if "=" in line)
+
+
+def service_failure(base, producer):
+    config = SERVICE_FAILURE_PRODUCERS[producer]
     now = datetime.now(timezone.utc)
-    status = os.environ.get("MONITOR_EXIT_STATUS", "")
-    exited = os.environ.get("MONITOR_EXIT_CODE") == "exited"
+    state = systemd_state(config["unit"])
+    status = state.get("ExecMainStatus", "")
+    exited = state.get("Result") == "exit-code"
     if exited and status in ("1", "2", "3", "4"):
         outcome = {"1": "incomplete", "2": "refused", "3": "regressed", "4": "auxiliary checks failed"}[status]
         detail = f"{outcome} (exit {status})"
     else:
-        result = os.environ.get("MONITOR_SERVICE_RESULT", "unknown")
+        result = state.get("Result") or "unknown"
         detail = f"failed ({result}{', status ' + status if status else ''})"
-    invocation = os.environ.get("MONITOR_INVOCATION_ID")
-    vopr = os.environ.get("MONITOR_UNIT") == "hirsel-vopr-nightly.service"
-    suffix = "-vopr" if vopr else "-weekly" if tier == "weekly" else ""
-    unit = "hirsel-vopr-nightly.service" if vopr else f"hirsel-board{suffix}.service"
+    invocation = state.get("InvocationID") or None
     journal = (f"journalctl --user _SYSTEMD_INVOCATION_ID={invocation}" if invocation
-               else f"journalctl --user -u {unit}")
-    if vopr:
-        subject = "nightly VOPR sweep"
+               else f"journalctl --user -u {config['unit']}")
+    if producer == "vopr":
         if exited and status == "75":
             detail = "swept no seeds: Boat deferred it or no batch ran (exit 75)"
         else:
             detail = f"failed (exit {status})" if status else detail
-    else:
-        subject = f"{tier} board"
-    if not vopr and tier == "nightly":
+    if producer == "board":
         raw_detail = f"exit {status}" if exited and status else detail
         attempt = record_service_failure(base, invocation, now.timestamp(), raw_detail)
         if attempt.get("service_failure"):
@@ -353,13 +363,13 @@ def service_failure(base, tier):
                         if code and not deferred]
             if failures:
                 detail += ". " + " · ".join(failures)
-    line = f"{timestamp(now.timestamp())} Hirsel {subject} {detail}. See `{journal}`."
+    line = f"{timestamp(now.timestamp())} Hirsel {config['subject']} {detail}. See `{journal}`."
     alerts = base / "alerts"
     alerts.mkdir(exist_ok=True)
-    with (alerts / f"{now.date()}{suffix}.txt").open("a") as stream:
+    with (alerts / f"{now.date()}{config['suffix']}.txt").open("a") as stream:
         stream.write(line + "\n")
     print(line)
-    return not vopr and tier == "nightly"
+    return producer == "board"
 
 
 def record_service_failure(base, invocation, now, detail):
@@ -384,8 +394,8 @@ def main():
     parser.add_argument("--current", type=Path)
     parser.add_argument("--alert", action="store_true", help="print new attempt failures and current staleness")
     parser.add_argument("--nightly-dir", type=Path, default=NIGHTLY_DIR)
-    parser.add_argument("--service-failure-tier", choices=("nightly", "weekly"),
-                        help="record the failing systemd invocation for this board tier")
+    parser.add_argument("--service-failure-producer", choices=tuple(SERVICE_FAILURE_PRODUCERS),
+                        help="record the failing systemd invocation for this producer")
     parser.add_argument("--last-complete-commit", action="store_true")
     parser.add_argument("--prune", type=Path, metavar="CURRENT_RUN", help=argparse.SUPPRESS)
     parser.add_argument("--record", type=Path, help="attempt run directory")
@@ -405,7 +415,7 @@ def main():
                 remove_run(run)
                 print(f"Pruned board run {run}")
             return
-        if args.service_failure_tier and not service_failure(args.base, args.service_failure_tier):
+        if args.service_failure_producer and not service_failure(args.base, args.service_failure_producer):
             return
         if args.record:
             if args.started is None or not args.step:

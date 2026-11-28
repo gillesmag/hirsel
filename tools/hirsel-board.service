@@ -1,6 +1,6 @@
 [Unit]
 Description=Measure the nightly Hirsel board
-OnFailure=hirsel-board-alert.service
+OnFailure=hirsel-alert@board.service
 
 [Service]
 Type=oneshot

@@ -1,6 +1,6 @@
 [Unit]
 Description=Hirsel weekly capacity and multicore board
-OnFailure=hirsel-board-weekly-failure.service
+OnFailure=hirsel-alert@weekly.service
 
 [Service]
 Type=oneshot
