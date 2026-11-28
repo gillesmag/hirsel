@@ -521,6 +521,12 @@ fn terminate_malformed_track[D](mut r: Relay, mut io: LinkIo[D], take scope: Sco
     take tr: codec.TrackName) {
     let cti = ensure_cache_track(mut r.cache, clone(scope), clone(tr))
     r.cache.tracks[cti].malformed = true
+    // Reset every FETCH reply stream for the track with MALFORMED_TRACK (0x12).
+    for si in 0u64 .. list.len(r.sessions) {
+        if r.sessions[si].alive && r.sessions[si].scope == scope {
+            reset_fetch_streams(mut r.sessions[si].sess, mut io, clone(tr))
+        }
+    }
     let Some(ti) = rtrack_index(r, scope, tr) else {
         return
     }

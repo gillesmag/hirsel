@@ -17,9 +17,10 @@ fn session(side: schedule.Side, role: Role, link: LinkId, address_mode: AddressM
         peer_bidi_heads: list.new(), requests: list.new(), uni_heads: list.new(),
         early_streams: list.new(), dropped_early_datagrams: 0, padding_streams: list.new(),
         rx_subgroups: list.new(), finished_rx_subgroups: list.new(), rx_fetches: list.new(),
-        tx_subgroups: list.new(), dead_subgroups: list.new(), pub_tracks: list.new(),
-        guards: list.new(), outgoing: list.new(), outgoing_bytes: 0, seen_bytes: 0,
-        timed_out_objects: 0, datagram_payload_copies: 0, timed_out_subgroups: 0, now: 0)
+        tx_subgroups: list.new(), tx_fetches: list.new(), dead_subgroups: list.new(),
+        pub_tracks: list.new(), guards: list.new(), outgoing: list.new(), outgoing_bytes: 0,
+        seen_bytes: 0, timed_out_objects: 0, datagram_payload_copies: 0, timed_out_subgroups: 0,
+        now: 0)
 }
 
 /// Optional client SETUP options (AUTHORITY, PATH, AUTHORIZATION TOKEN) before SETUP is sent.
@@ -110,6 +111,7 @@ fn clear_session_state(mut s: Session) {
     list.clear(mut s.finished_rx_subgroups)
     list.clear(mut s.rx_fetches)
     list.clear(mut s.tx_subgroups)
+    list.clear(mut s.tx_fetches)
     list.clear(mut s.dead_subgroups)
     s.outgoing = list.new()
     s.outgoing_bytes = 0

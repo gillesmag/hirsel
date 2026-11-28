@@ -723,8 +723,10 @@ fn slow_subscriber_costs_only_itself() -> Result[(), ()] {
 }
 
 /// bug: overlapping publishers duplicate objects, switch mid-group, accept conflicting duplicates
-/// without terminating downstream subscriptions with PUBLISH_DONE(MALFORMED_TRACK), or reject
-/// interleaved object ids across two subgroup streams of one group.
+/// without terminating downstream subscriptions with PUBLISH_DONE(MALFORMED_TRACK) and resetting
+/// open FETCH reply streams with MALFORMED_TRACK, reject interleaved object ids across two
+/// subgroup streams of one group, or let a second publisher continue a group whose owner
+/// record 256 newer groups displaced.
 /// oracle: moqt-23 §2.2, §7.1, §7.3, §7.5.1, §7.7.1, §12.1 (M8).
 @test
 fn dedup_and_switchover() -> Result[(), ()] {
@@ -734,6 +736,8 @@ fn dedup_and_switchover() -> Result[(), ()] {
     let mut rig = new_relay_rig(1301, lim, rlim, 8)
     let sc = moq.default_scope(b"dup.test", b"/m8")
     let pub1 = rig_add_peer(mut rig, 1302, Publisher, clone(sc), lim, 0)
+    // The relay hears this peer before pub2 within one delivery round.
+    let fetcher = rig_add_peer(mut rig, 1305, Subscriber, clone(sc), lim, 5)
     let pub2 = rig_add_peer(mut rig, 1303, Publisher, clone(sc), lim, 10)
     let sub1 = rig_add_peer(mut rig, 1304, Subscriber, clone(sc), lim, 20)
     let tr = track(ns1(b"m8"), b"stream")
@@ -777,10 +781,23 @@ fn dedup_and_switchover() -> Result[(), ()] {
         fail("group 2 did not switch over cleanly to pub2")
     }
     // 4. Conflicting duplicate (same group 2, id 0, different payload) -> malformed track!
+    //    The FETCH reply is opened and the conflict arrives before any reply byte leaves.
     let bytes_before = moq.relay_track_bytes(rig.r, clone(sc), clone(tr))
-    peer_publish(mut rig.peers[pub2], 53, make_obj(clone(tr), 2, 0, 0, Datagram, 10,
+    let _ = peer_fetch(mut rig.peers[fetcher], 600, clone(tr), loc(1, 0), loc(2, 10))
+    peer_publish(mut rig.peers[pub2], 600, make_obj(clone(tr), 2, 0, 0, Datagram, 10,
         b"forged-conflict"), false)
-    rig_settle(mut rig, 54, true)
+    rig_settle(mut rig, 601, true)
+    let mut fetch_reset = false
+    for ev in rig.peers[fetcher].raw {
+        if let Reset(code: code, ..) = ev {
+            if code == moq.RESET_MALFORMED_TRACK {
+                fetch_reset = true
+            }
+        }
+    }
+    if !fetch_reset {
+        fail("malformed track did not reset the open FETCH reply stream with MALFORMED_TRACK")
+    }
     let mut saw_malformed_done = false
     for ev in rig.peers[sub1].events {
         if let Done(code: c, ..) = ev {

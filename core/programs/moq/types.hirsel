@@ -415,6 +415,8 @@ pub opaque type Session {
     finished_rx_subgroups: List[(codec.TrackName, u64, u64)],
     rx_fetches: List[RxFetch],
     tx_subgroups: List[TxSubgroup],
+    // (request id, data stream) of each FETCH reply this session opened.
+    tx_fetches: List[(u64, LinkStream)],
     dead_subgroups: List[(u64, u64, u64)],
     pub_tracks: List[PubTrack],
     guards: List[TrackGuard],

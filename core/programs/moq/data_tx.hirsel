@@ -537,6 +537,31 @@ fn purge_track[D](mut s: Session, mut io: LinkIo[D], track: codec.TrackName, cod
     (reset_streams, dropped_dgs)
 }
 
+/// MOQ-3 (moqt-23 §12.1): reset every FETCH reply stream this session opened for `track` with
+/// MALFORMED_TRACK and end its request.
+pub fn reset_fetch_streams[D](mut s: Session, mut io: LinkIo[D], track: codec.TrackName) {
+    let mut i = 0u64
+    while i < list.len(s.tx_fetches) {
+        let (req_id, st) = s.tx_fetches[i]
+        let Some(ri) = req_by_id(s, req_id) else {
+            let _ = list.remove(mut s.tx_fetches, i)
+            continue
+        }
+        if s.requests[ri].track != Some(clone(track)) {
+            i += 1
+            continue
+        }
+        tx_reset(s.link, mut io, st, RESET_MALFORMED_TRACK, 0)
+        drop_outgoing(mut s, st)
+        let stream = s.requests[ri].stream
+        if !s.requests[ri].tx_fin {
+            tx_reset(s.link, mut io, stream, RESET_MALFORMED_TRACK, 0)
+        }
+        drop_outgoing(mut s, stream)
+        remove_request(mut s, mut io, ri)
+    }
+}
+
 /// Send a FETCH response stream (FETCH_HEADER + entries) for an accepted FETCH request (MOQ-6).
 pub type FetchReplyEntry = ReplyObject(Object) | ReplyUnknown(end: codec.Location) | ReplyGroupEnd
     | ReplyTrackEnd
@@ -550,7 +575,14 @@ pub fn send_fetch_stream[D](mut s: Session, mut io: LinkIo[D], id: RequestId, en
     let Some(ri) = req_by_id(s, raw_id) else {
         return Error(State)
     }
+    for f in s.tx_fetches {
+        let (fetch_id, _) = f
+        if fetch_id == raw_id {
+            return Error(State)
+        }
+    }
     let st = tx_open(s.link, mut io, false)?
+    list.push(mut s.tx_fetches, (raw_id, st))
     let sp: u64 = int.widen(s.requests[ri].priority)
     let prio_ord: u64 = sp << 56
     tx_priority(s.link, mut io, st, quic.Priority(urgency: URGENCY_OBJECT, then_high: 1,
