@@ -31,11 +31,11 @@ class ToolchainPackages(unittest.TestCase):
                     f'sources: [("{package.name}.hirsel", "{package.name}")], dependencies: [{", ".join(deps)}])\n',
                     encoding='utf-8')
             (store / 'store.hirsel').write_text(
-                'fn encode_witness() -> u64 {\n'
+                'pub fn sample_count() -> u64 {\n'
                 '    let kept = log.samples(0)\n'
                 '    let _ = log.finish_samples(take kept)\n'
                 '    7u64\n}\n')
-            (runner / 'runner.hirsel').write_text('pub fn load() -> u64 { store.encode_witness() }\n')
+            (runner / 'runner.hirsel').write_text('pub fn load() -> u64 { store.sample_count() }\n')
 
             compiler = Path(os.environ['HIRSEL_PACK_COMPILER']).resolve()
             untrusted = subprocess.run([compiler, 'pack', store, '--libraries', root, '--output',

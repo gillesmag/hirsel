@@ -1,5 +1,4 @@
 // The file prefix carries the release selector and the two CALL bounds.
-// Only the certified Runner export may turn a live CALL into a portable file.
 fn witness_magic() -> Bytes {
     b"HIRSHREP\x01"
 }
@@ -54,11 +53,6 @@ type WitnessWire: codec {
     frames: List[WitnessWireFrame]
 }
 
-fn witness_pack_roots(roots: pages.Roots) -> Result[WitnessRoots, Error] {
-    Ok(WitnessRoots(collections: witness_pack_tree(roots.collections)?, catalog: witness_pack_tree(
-        roots.catalog)?, stream_inline: roots.streams.inline))
-}
-
 fn witness_unpack_roots(roots: WitnessRoots) -> Result[pages.Roots, Error] {
     Ok(pages.PageRoots(collections: witness_unpack_tree(roots.collections, CollectionMap)?,
         streams: pages.new_page_tree(Unprefixed, roots.stream_inline), catalog: witness_unpack_tree(
@@ -74,75 +68,6 @@ fn witness_digest(raw: Bytes) -> Result[Inline[u8, 32], Error] {
         digest[i] = raw[i]
     }
     Ok(digest)
-}
-
-fn witness_digest_bytes(digest: Inline[u8, 32]) -> Bytes {
-    let mut raw: Bytes = list.with_capacity(32)
-    for byte in digest {
-        list.push(mut raw, byte)
-    }
-    take raw
-}
-
-fn witness_pack_frames(w: Witness) -> Result[List[WitnessWireFrame], Error] {
-    let mut frames: List[WitnessWireFrame] = list.new()
-    for loc in witness_frames(w) {
-        let frame = option.unwrap(map.get(w.touches.frames, (loc.pack, loc.offset)))
-        let payload: WitnessPayload = match frame.payload {
-            TieredImage(page) => {
-                let mut nodes: List[WitnessPage] = list.new()
-                let _ = witness_pack_page(page, mut nodes)?
-                FramePage(take nodes)
-            },
-            TieredValue(raw) => FrameBody(failure_result_from_rep(types.copied(raw))?),
-        }
-        list.push(mut frames, WitnessWireFrame(pack: loc.pack, offset: loc.offset, stamp: loc.stamp,
-            len: loc.len, checksum: frame.identity.checksum, payload: take payload))
-    }
-    Ok(take frames)
-}
-
-fn encode_witness(w: Witness) -> Result[Bytes, Error] {
-    let call = view w.source.call
-    let Some(claim) = view call.claim else {
-        return Error(bad_witness())
-    }
-    let Some(revision) = view call.record.revision else {
-        return Error(bad_witness())
-    }
-    if list.len(revision) != 32 || list.len(call.record.code) != 48 {
-        return Error(bad_witness())
-    }
-    let mut tails: List[(String, u32, u64, WitnessRoots)] = list.new()
-    if let Some(bases) = view w.bases {
-        for i in 0u64 .. list.len(bases) {
-            let tail = view bases[i]
-            list.push(mut tails, (string.from(tail.name), tail.branch, tail.version,
-                witness_pack_roots(tail.roots)?))
-        }
-    }
-    let mut values: List[Bytes] = list.new()
-    for (key, _) in w.touches.value_keys {
-        list.push(mut values, clone(key))
-    }
-    std.list.sort(mut values, list.compare_bytes)
-    let start = view w.start
-    let wire = WitnessWire(store: w.source.store, entry: clone(call.record.key), args: clone(
-        call.record.args), claim: clone(claim), branch: call.branch.id, base: call.base,
-        at: call.at, seed: call.seed, settle: call.settle, stop: clone(call.stop),
-        reply: witness_digest_bytes(w.source.reply), writes: witness_digest_bytes(w.source.writes),
-        ids: start.ids, resident: start.resident, retain_old: start.retain_old,
-        journaled: start.journaled, limits: start.limits, tiered_bytes: w.tiered_bytes,
-        retry_capable: w.retry_capable, partition: w.partition, next_table: w.next_table,
-        ceiling: w.ceiling, roots: witness_pack_roots(w.source.base)?, tails: take tails,
-        observed: clone(w.touches.observed), values: take values, pages: witness_resident(w),
-        bodies: witness_bodies(w), frames: witness_pack_frames(w)?)
-    let codec: std.codec.Codec[WitnessWire] = std.codec.of()
-    let mut raw: Bytes = witness_magic()
-    list.append(mut raw, revision)
-    list.append(mut raw, call.record.code)
-    std.codec.encode(codec, wire, mut raw) ?=> |_| Limit(Value)
-    Ok(take raw)
 }
 
 pub fn decode_witness(raw: Bytes) -> Result[Witness, Error] {
@@ -184,16 +109,9 @@ pub fn decode_witness(raw: Bytes) -> Result[Witness, Error] {
         None
     }
     let mut touches = WitnessTouches(observed: clone(wire.observed), value_keys: map.new(),
-        inline_slots: map.new(), resident: map.new(), bodies: map.new(), tiered: map.new(),
         frames: map.new())
     for key in wire.values {
         map.insert(mut touches.value_keys, clone(key), ())
-    }
-    for stamp in wire.pages {
-        map.insert(mut touches.resident, stamp, ())
-    }
-    for stamp in wire.bodies {
-        map.insert(mut touches.bodies, stamp, ())
     }
     for frame in wire.frames {
         let (kind, take payload): (u16, format.TieredPayload) = match frame.payload {
@@ -221,7 +139,6 @@ pub fn decode_witness(raw: Bytes) -> Result[Witness, Error] {
         }
         map.insert(mut touches.frames, key, arc.new(format.TieredFrame(identity: facts,
             payload: take payload)))
-        map.insert(mut touches.tiered, facts.stamp, ())
     }
     Ok(Witness(source: take source, start, bases: take bases, tiered_bytes: wire.tiered_bytes,
         retry_capable: wire.retry_capable, partition: wire.partition, next_table: wire.next_table,

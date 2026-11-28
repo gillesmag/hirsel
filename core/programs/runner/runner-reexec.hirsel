@@ -179,44 +179,7 @@ fn tapes_emit(line: String) -> Result[(), StartError] {
     }
 }
 
-// A portable claim must name the certified binding from this release and the
-// immutable policy at its admission. A missing certificate refuses the claim
-// before any request bytes reach the exporter.
-pub type WitnessError = IneligibleWitness | Unavailable(store.UnknownReason) | Open(OpenError)
-
-fn eligible_claim[G: send, H: shareable + inert + send](db: store.Db, registered: Registry[G, H],
-    source: store.ReplaySource, record: store.Recorded) -> Result[(), WitnessError] {
-    let Some(key) = view record.claim else {
-        return Error(IneligibleWitness)
-    }
-    let parts = store.claim_key_parts(key) ?=> |take e| Open(Store(take e))
-    let origin = claim_origin(db)
-    if !list.starts_with_at(parts.op, 0, origin) {
-        return Error(IneligibleWitness)
-    }
-    let name = claim_operation_name(parts.op) ?=> |_| IneligibleWitness
-    if claim_operation(origin, name) != parts.op {
-        return Error(IneligibleWitness)
-    }
-    let Some(registration) = map.get(registered.t.keyed, name) else {
-        return Error(IneligibleWitness)
-    }
-    let Some(current) = view registration.policy else {
-        return Error(IneligibleWitness)
-    }
-    let Some(saved) = store.replay_claim_policy(source) ?=> |take e| Open(Store(take e)) else {
-        return Error(IneligibleWitness)
-    }
-    if current.record != saved.record {
-        return Error(IneligibleWitness)
-    }
-    let codec: std.codec.Codec[KeyedEntryRecord] = std.codec.of()
-    let entry = std.codec.decode(codec, saved.record) ?=> |_| IneligibleWitness
-    if !public_claim_identity(entry.claim_identity) || entry.entry != record.record.key {
-        return Error(IneligibleWitness)
-    }
-    Ok(())
-}
+pub type WitnessError = Unavailable(store.UnknownReason) | Open(OpenError)
 
 // A package's replay entry returns this pair without running its serving main.
 // The optional migration contributes its identity to the recorded selection.
@@ -232,51 +195,6 @@ pub fn replay_entry[G: send, H: shareable + inert + send](place: StaticFn[fn(mut
     on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]],
     n_place: u64) -> ReplayEntry[G, H] {
     ReplayEntry(place, schema, on_migrate, n_place)
-}
-
-pub fn capture_recorded_claim[G: send, H: shareable + inert + send](db: store.Db, version: u64,
-    entry: ReplayEntry[G, H]) -> Result[store.Witness, WitnessError] waits {
-    let identity = activation_identity(code.identity(entry.place), entry.on_migrate, code.identity(
-        entry.schema)) ?=> Open
-    capture_recorded_claim_at(db, version, entry.place, entry.n_place, identity, entry.schema)
-}
-
-pub fn export_recorded_claim[G: send, H: shareable + inert + send](db: store.Db, version: u64,
-    entry: ReplayEntry[G, H]) -> Result[Bytes, WitnessError] waits {
-    let witness = capture_recorded_claim(db, version, entry)?
-    Ok(store.encode_witness(witness) ?=> |take problem| Open(Store(take problem)))
-}
-
-fn capture_recorded_claim_at[G: send, H: shareable + inert + send](db: store.Db, version: u64,
-    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64,
-    identity: Bytes, schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]]) -> Result[
-    store.Witness, WitnessError] waits {
-    let loaded = store.prepare_reexecute_claim(db, version) ?=> |take e| Open(Store(take e))
-    let source = (take loaded) ?=> Unavailable
-    let registered = placed(place, n_place) ?=> |take e| Open(Place(take e))
-    let recorded = store.replay_record(source)
-    eligible_claim(db, registered, source, recorded)?
-    let Some(Transact(n, s, revision, check, go)) = registered_adapter(registered,
-        recorded.record.key) else {
-        return Error(Unavailable(NoEntry))
-    }
-    let expected = code_bytes(n, s, identity) ?=> |e| Open(Store(Full(Allocation(e))))
-    if list.len(identity) != 32 || none(revision) || revision != recorded.record.revision ||
-        expected != recorded.record.code {
-        return Error(Unavailable(RevisionUnknown))
-    }
-    if let Some(Malformed(_)) = check(recorded.record.args) {
-        return Error(Unavailable(ArgsUnresolved))
-    }
-    let mut declared = store.declare_replay(db, source) ?=> |take e| Open(Store(take e))
-    let handles = (code.callable(schema))(mut declared) ?=> |take e| Open(Store(take e))
-    let plan = store.Plan(n_e: n, s_e: s, reply_max: MAX_RETURNED_BYTES + 8)
-    let body = (go.replay)(handles, recorded.record.stream.caller, recorded.record.args)
-    match store.capture_witness_with(db, source, take declared, plan, body) ?=> |take e| Open(Store(
-        take e)) {
-        Some(take witness) => Ok(take witness),
-        None => Error(Unavailable(StateGone)),
-    }
 }
 
 pub fn replay_detached[G: send, H: shareable + inert + send](witness: store.Witness,

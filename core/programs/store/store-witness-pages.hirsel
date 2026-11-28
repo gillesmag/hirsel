@@ -13,59 +13,6 @@ type WitnessTree: codec {
     nodes: List[WitnessPage]
 }
 
-fn witness_domain(domain: std.page.Domain) -> u8 {
-    match domain {
-        Collection => 1u8,
-        CollectionMap => 2u8,
-        Unprefixed => 3u8,
-    }
-}
-
-fn witness_pack_page(page: Arc[std.page.Page], mut nodes: List[WitnessPage]) -> Result[u64, Error] {
-    let image = std.page.image_of(page)
-    let mut children: List[Option[u64]] = list.new()
-    let mut blobs: List[Option[Bytes]] = list.new()
-    for slot in 0u64 .. std.page.count(image) {
-        match std.page.owning_edge(image, slot) {
-            Some(PageEdge(_)) => {
-                let child = match option.unwrap(std.page.child_slot(page, slot)) {
-                    HotPage(kid) => Some(witness_pack_page(kid, mut nodes)?),
-                    ColdPage(_) => None,
-                }
-                list.push(mut children, take child)
-            },
-            Some(BlobEdge(ref)) => {
-                let payload: Option[Bytes] = match option.unwrap(std.page.blob_slot(page,
-                    ref.body)) {
-                    HotBlob(value) => Some(failure_result_from_rep(types.copied(value))?),
-                    ColdBlob(_) => None,
-                }
-                list.push(mut blobs, take payload)
-            },
-            None => (),
-        }
-    }
-    let mut sealed: Bytes = list.new()
-    if std.page.count(image) != 0 {
-        failure_result_from_rep(pages.page_result(std.page.seal_located(mut sealed, page,
-            std.page.sealed_size(image), std.page.unlocated)))?
-    }
-    let pos = list.len(nodes)
-    list.push(mut nodes, WitnessPage(domain: witness_domain(std.page.key_domain(image)),
-        sealed: take sealed, children: take children, blobs: take blobs))
-    Ok(pos)
-}
-
-fn witness_pack_tree(tree: pages.PageTree) -> Result[WitnessTree, Error] {
-    let mut nodes: List[WitnessPage] = list.new()
-    let _ = witness_pack_page(tree.root, mut nodes)?
-    let inventory = match tree.paging {
-        Some(saved) => Some((saved.generation, saved.next_stamp)),
-        None => None,
-    }
-    Ok(WitnessTree(inline: tree.inline, inventory, nodes: take nodes))
-}
-
 fn bad_witness() -> Error {
     Decode(Invalid(0))
 }

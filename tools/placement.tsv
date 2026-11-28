@@ -3231,10 +3231,8 @@ preview_extend	archive-review.hirsel	store	store	L15	Format 15
 preview_release	archive-review.hirsel	store	store	L15	Format 15
 PreviewHoldRep	archive-format.hirsel	format	format	L15	Format 15
 Witness	store-witness.hirsel	store	store	L15	Format 15
-WitnessFrame	store-witness.hirsel	store	store	L15	Format 15
 SliceVerdict	store-witness.hirsel	store	store	L15	Format 15
 declare_witness	store-witness.hirsel	store	store	L15	Format 15
-capture_witness	store-witness.hirsel	store	store	L15	Format 15
 replay_witness	store-witness.hirsel	store	store	L15	Format 15
 prepare_reexecute_claim	store-reexec.hirsel	store	store	L15	Format 15
 replay_claim	store-reexec.hirsel	store	store	L15	Format 15

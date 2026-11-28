@@ -212,7 +212,6 @@ type Rerun[R] = RanTo(R, pages.DataRows) | Halted(Stop) | RoomRefused
 // What a witness capture keeps of one attempt (store-witness.hirsel): the
 // logical reads, and whether the body stopped on a page outside the slice.
 type RerunTrace {
-    detached: bool,
     unresolved_upload: bool,
     sample_bytes: u64,
     values: List[txn.ValueRead],
@@ -235,11 +234,7 @@ fn rerun_attempt[R](start: txn.TxStart, bases: pages.TailBases, tiered_bytes: u6
     }
     let values: txn.ValueSink[Read] = match trace {
         Some(kept) => txn.ValueSink(point: witness_point_event, observed: Some(log.samples(
-            kept.sample_bytes)), unresolved_upload: if kept.detached {
-            Some(cell.new(false))
-        } else {
-            None
-        }),
+            kept.sample_bytes)), unresolved_upload: Some(cell.new(false))),
         None => txn.ValueSink(point: point_event, observed: None, unresolved_upload: None),
     }
     let issued: core.Cell[u64] = cell.new(0)
@@ -571,19 +566,6 @@ pub fn prepare_reexecute_claim(db: Db, v: u64) -> Result[Result[ReplaySource, Un
 
 pub fn replay_claim(source: ReplaySource) -> Option[Bytes] {
     clone(source.call.claim)
-}
-
-// Admission policy on the recorded base, including calls settled after a
-// restart. Never substitute the current head's policy for this one.
-pub fn replay_claim_policy(source: ReplaySource) -> Result[Option[KeyedPolicy], Error] {
-    let Some(key) = view source.call.claim else {
-        return Ok(None)
-    }
-    let end = failure_result_from_rep(txn.claim_op_end(key))?
-    match pages.keyed_lookup(source.base.keyed, txn.KEYED_OPS, list.slice(key, 0, end)) {
-        Some(raw) => Ok(Some(read_keyed_policy(raw)?)),
-        None => Ok(None),
-    }
 }
 
 fn replay_source_matches(db: Db, source: ReplaySource) -> bool {
