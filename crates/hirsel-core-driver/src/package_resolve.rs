@@ -795,7 +795,8 @@ fn assemble(
         let content = member_content
             .get(&root)
             .copied()
-            .unwrap_or_else(|| &libraries[&root]);
+            .or_else(|| libraries.get(&root))
+            .ok_or_else(|| format!("pack input lacks {root}"))?;
         for (id, recorded) in content.content.edges() {
             if let Some(recorded) = recorded {
                 if let Some(effective) = published.get(&id)
@@ -982,7 +983,7 @@ impl Resolution {
             &self.libraries,
             id,
         )?;
-        decoded.verify(id, decoded.head, "pack output")?;
+        decoded.expect_root(id, decoded.head, "pack output")?;
         Ok((bytes, decoded))
     }
 }

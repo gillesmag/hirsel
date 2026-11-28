@@ -111,15 +111,19 @@ fn refusal_keeps_workspace_and_checks_full_closure() {
     let w = law.encoded(PACKAGE_W);
     let y = law.encoded(PACKAGE_Y);
     let corrupt = &x[..x.len() - 1];
-    for (entries, message) in [
-        (vec![w.as_slice(), corrupt], "truncated"),
-        (vec![w.as_slice()], "lacks"),
+    let mut wrong_kind = package_bundle(&[&w, &x]);
+    wrong_kind[43] = 2;
+    for (bundle, message) in [
+        (package_bundle(&[&w, corrupt]), "truncated"),
+        (package_bundle(&[&w]), "lacks"),
+        (package_bundle(&[&w, &x, &y]), "nothing in it binds"),
+        (wrong_kind, "Unsupported(library closure kind 2)"),
         (
-            vec![w.as_slice(), x.as_slice(), y.as_slice()],
-            "nothing in it binds",
+            b"HIRSCLOS\x02".to_vec(),
+            "Unsupported(closure bundle version)",
         ),
     ] {
-        law.write("work/app/bad.hpkg", package_bundle(&entries));
+        law.write("work/app/bad.hpkg", bundle);
         let (status, _, stderr) = invoke(&law, "work/app", &["bad.hpkg"]);
         assert_eq!(status, Some(2), "{stderr}");
         assert!(stderr.contains(message), "{stderr}");
@@ -334,11 +338,10 @@ fn https(
                     tls.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
                     let chunks = crate::package_content::ARCHIVE_LIMIT / 65536 + 1;
                     let mut bytes = [0; 65536];
-                    let tag = b"hirsel.package-archive.v2";
-                    bytes[0] = tag.len() as u8;
-                    bytes[1..1 + tag.len()].copy_from_slice(tag);
-                    // One frame of 512 MiB plus its archive framing exceeds the body cap.
-                    bytes[1 + tag.len()..][..6].copy_from_slice(&[1, 0x80, 0x80, 0x80, 0x80, 2]);
+                    bytes[..10].copy_from_slice(b"HIRSCLOS\x01\x06");
+                    bytes[42..44].copy_from_slice(&[1, 6]);
+                    // One frame of 512 MiB plus its bundle framing exceeds the body cap.
+                    bytes[76..81].copy_from_slice(&[0x80, 0x80, 0x80, 0x80, 2]);
                     for _ in 0..chunks {
                         if tls
                             .write_all(b"10000\r\n")
@@ -533,25 +536,30 @@ fn archive_memory_limits() {
         let law = PackageLaw::new();
         law.app("app", "");
         let payload = vec![b' '; len];
-        let mut children = Vec::new();
-        for index in 1..packages {
-            let name = format!("child{index:04}");
-            let part = prefix(&name, &[], len);
+        let hash_part = |part: &[u8]| {
             let mut hash = Sha256::new();
             let domain = b"hirsel.library-root.v1";
             hash.update((domain.len() as u64).to_le_bytes());
             hash.update(domain);
             hash.update(((part.len() + len + 1) as u64).to_le_bytes());
-            hash.update(&part);
+            hash.update(part);
             hash.update(&payload);
             hash.update([0]);
-            children.push((name, hash.finalize().into(), part));
+            <[u8; 32]>::from(hash.finalize())
+        };
+        let mut children = Vec::new();
+        for index in 1..packages {
+            let name = format!("child{index:04}");
+            let part = prefix(&name, &[], len);
+            children.push((name, hash_part(&part), part));
         }
         let head = prefix("library", &children, len);
+        let root = hash_part(&head);
+        children.push(("library".into(), root, head));
         children.sort_by_key(|(_, root, _)| *root);
         let mut archive = fs::File::create(law.path("app/memory.hpkg")).unwrap();
-        let mut header = Vec::new();
-        wire_text("hirsel.package-archive.v2", &mut header);
+        let mut header = b"HIRSCLOS\x01\x06".to_vec();
+        header.extend_from_slice(&root);
         number(packages, &mut header);
         archive.write_all(&header).unwrap();
         let mut encoder = zstd_safe::CCtx::create();
@@ -560,7 +568,7 @@ fn archive_memory_limits() {
             .unwrap();
         let mut content = Vec::new();
         let mut frame = Vec::new();
-        for part in std::iter::once(&head).chain(children.iter().map(|(_, _, part)| part)) {
+        for (_, key, part) in &children {
             content.clear();
             content.extend_from_slice(part);
             content.extend_from_slice(&payload);
@@ -569,6 +577,8 @@ fn archive_memory_limits() {
             frame.reserve(zstd_safe::compress_bound(content.len()));
             encoder.compress2(&mut frame, &content).unwrap();
             header.clear();
+            header.push(6);
+            header.extend_from_slice(key);
             number(frame.len(), &mut header);
             archive.write_all(&header).unwrap();
             archive.write_all(&frame).unwrap();

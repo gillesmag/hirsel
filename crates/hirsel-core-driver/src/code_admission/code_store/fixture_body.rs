@@ -167,7 +167,58 @@ fn replay_export_roles() {
     ));
 }
 
-pub(super) fn assert_retired_frames(harness: &Harness) {
+pub(super) fn assert_admission_refusals(harness: &Harness) {
+    assert_retired_frames(harness);
+    let store = CodeStore::new(harness.root());
+    let fixture = Fixture::leaf();
+    let body = fixture.recipe.bodies[0];
+    for (kind, object) in [
+        (ObjectKind::Body, body.body),
+        (ObjectKind::Annex, body.annex),
+        (ObjectKind::Group, fixture.recipe.groups[0]),
+    ] {
+        fixture.publish_object(&store, kind, object);
+    }
+    assert!(harness.admit(&fixture).is_ok());
+
+    let mut fixture = fixture;
+    fixture.recipe.bodies.clear();
+    let recipe = store
+        .put(ObjectKind::Recipe, &fixture.recipe.encode())
+        .unwrap();
+    assert!(matches!(
+        admit_local(&store, recipe.hash, &limits(), &NativeSemantics),
+        Err(AdmissionError::Missing(hash)) if hash == body.body.hash
+    ));
+    assert!(matches!(
+        failure(harness.admit(&fixture)),
+        AdmissionError::Missing(hash) if hash == body.body.hash
+    ));
+
+    fixture.recipe.bodies.push(body);
+    let value = fixture.object(
+        ObjectKind::Value,
+        hirsel_core_ir::static_data::encode_value_object(
+            ContentHash([7; 32]),
+            &hirsel_core_ir::StaticValue::Bits(7),
+        ),
+    );
+    fixture.recipe.values.push(value);
+    fixture.publish_object(&store, ObjectKind::Value, value);
+    let recipe = store
+        .put(ObjectKind::Recipe, &fixture.recipe.encode())
+        .unwrap();
+    assert!(matches!(
+        admit_local(&store, recipe.hash, &limits(), &NativeSemantics),
+        Err(AdmissionError::Extra(hash)) if hash == value.hash
+    ));
+    assert!(matches!(
+        failure(harness.admit(&fixture)),
+        AdmissionError::Extra(hash) if hash == value.hash
+    ));
+}
+
+fn assert_retired_frames(harness: &Harness) {
     let mut fixture = Fixture::new("entry");
     let callee = fixture.body("old", "()", "", "return");
     let mut old = fixture

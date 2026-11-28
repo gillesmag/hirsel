@@ -236,8 +236,6 @@ pub(crate) fn acquire_any(
             unreachable!("run_at binds the forms that fetch nothing without acquiring")
         }
     };
-    let head = &archive.entries[&archive.head].content.id;
-    archive.verify(head, archive.head, &locator.to_string())?;
     Ok((archive, Some(locator), len, Vec::new(), None))
 }
 

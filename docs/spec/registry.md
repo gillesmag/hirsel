@@ -120,8 +120,8 @@ The registry constructs `history` **only** from release leaves whose inclusion i
 a trusted checkpoint of the registry routed for the child's scope. The uploader may supply
 proofs and bytes but cannot assert a verified history row. Supply a row for every distinct floor
 target in the closure; supplied rows for exact children must match their decoded headers too. The worker computes every root and decodes every C with the driver's
-canonical v3 decoder. Walk the tested graph without substitutions, require complete and
-unique matching children, reject extras and cycles, and perform the library front-end check
+canonical v3 decoder. Verify the exact tested closure under
+[CAC-2](launch.md#content-addressed-publications), then perform the library front-end check
 with the installed toolchain. For **each** floor compare the child's decoded identity,
 version and root against both the binding and its verified history tuple. A self-declared
 SemVer, a label, or a valid proof from another scope's registry cannot establish a floor.
@@ -252,7 +252,7 @@ manifest or lock write.
 
 ## 4. Bucket commit and recovery
 
-For the authority over exported copies, see [CAC-3 (not yet built)](launch.md#content-addressed-publications-not-yet-built).
+For the authority over exported copies, see [CAC-3 (not yet built)](launch.md#store-holds-restore-and-replay-not-yet-built).
 
 Use a bucket with strongly consistent per-key reads, conditional creation and strong ETags.
 Writers read the bucket directly. One witnessed checkpoint CAS publishes a nonempty batch in

@@ -12,6 +12,7 @@ mod wf_laws;
 
 pub use crate::code_store::ObjectKind;
 use crate::code_store::{CodeStore, Object};
+use crate::publication_closure::ExactClosure;
 pub(crate) use exchange::send_release_until;
 pub use exchange::{ControlConnection, send_release};
 pub use reservation::AdmissionStore;
@@ -372,11 +373,12 @@ fn admit_local_with_verifier(
     let held = budget.debit();
     let bytes = read_recipe(store, root, limits.recipe_bytes, &held)?;
     let recipe = Recipe::decode(&bytes, &held)?;
-    listed_objects(&recipe, limits, &held.scratch())?;
+    let listing = listed_objects(&recipe, limits, &held)?;
     verify_release(
         root,
         bytes,
         recipe,
+        &listing,
         &held,
         semantics,
         verify_core,
@@ -456,6 +458,7 @@ impl AdmissionStore {
             root,
             recipe_bytes,
             recipe,
+            &reservation.objects,
             &held,
             semantics,
             hirsel_core_ir::wf::metering_with_budget,
@@ -483,11 +486,23 @@ fn verify_release(
     root: ContentHash,
     recipe_bytes: Vec<u8>,
     recipe: Recipe,
+    listing: &Listing,
     budget: &Debit<'_>,
     semantics: &impl BackendSemantics,
     verify_core: CoreVerifier,
     mut load: impl FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
 ) -> Result<VerifiedRelease, AdmissionError> {
+    let inventory_memory = budget.scratch();
+    charge_rows::<(ObjectKey, bool)>(
+        &inventory_memory,
+        listing.len().saturating_add(1).saturating_mul(4),
+    )?;
+    let root_key = ObjectKey {
+        kind: ObjectKind::Recipe,
+        hash: root,
+    };
+    let mut closure = ExactClosure::new(listing.keys().copied().chain([root_key]));
+    closure.require(root_key);
     let groups = decode_rows(&recipe.groups, budget, |object, budget| {
         let raw = load(ObjectKind::Group, object, budget)?;
         Ok(Group::decode(&raw, budget)?)
@@ -500,18 +515,20 @@ fn verify_release(
         let annex = Annex::decode(&raw, &body.module, budget)?;
         Body::new(body, annex, budget)
     })?;
-    if recipe.has_foreign() {
-        check_foreign_archive_inventory(&recipe, &budget.scratch())?;
-    }
-    let export_groups = closure::check(&recipe, &groups, &bodies, semantics, budget)?;
+    check_foreign_archive_bindings(&recipe, &budget.scratch(), &mut closure)?;
+    let export_groups =
+        closure::check_bindings(&recipe, &groups, &bodies, semantics, budget, &mut closure)?;
     let values = decode_rows(&recipe.values, budget, |object, budget| {
         let raw = load(ObjectKind::Value, object, budget)?;
-        Ok(hirsel_core_ir::static_data::decode_value_object(
-            &raw, budget,
-        )?)
+        let (hash, value) = hirsel_core_ir::static_data::decode_value_object(&raw, budget)?;
+        Ok((hash, object.hash, value))
     })?;
     let mut bodies = bodies;
-    bind_constant_slots(&recipe, &groups, &mut bodies, values, budget)?;
+    bind_constant_slots(&recipe, &groups, &mut bodies, values, budget, &mut closure)?;
+    if let Some(extra) = closure.extra() {
+        return Err(AdmissionError::Extra(extra.hash));
+    }
+    drop((closure, inventory_memory));
     for body in &bodies {
         verify_core(&body.decoded.module, &budget.scratch())?;
     }
@@ -564,24 +581,34 @@ fn verify_release(
     })
 }
 
+fn require_object(
+    closure: &mut ExactClosure<ObjectKey>,
+    kind: ObjectKind,
+    hash: ContentHash,
+) -> Result<bool, AdmissionError> {
+    closure
+        .require(ObjectKey { kind, hash })
+        .ok_or(AdmissionError::Missing(hash))
+}
+
 /// Bind every constant slot of the closure to its value (PROG-10), so no
 /// verified body holds an unbound computed constant: a member's group binds
 /// each slot `Value(h)`, and the value object whose claim is `h` must have the
-/// slot's type and hash to `h` under it. A value no slot binds is `Extra`, a
-/// slot whose value is not listed `Missing`.
+/// slot's type and hash to `h` under it.
 fn bind_constant_slots(
     recipe: &Recipe,
     groups: &[Group],
     bodies: &mut [Body],
-    values: Vec<(ContentHash, hirsel_core_ir::StaticValue)>,
+    values: Vec<(ContentHash, ContentHash, hirsel_core_ir::StaticValue)>,
     budget: &Debit<'_>,
+    closure: &mut ExactClosure<ObjectKey>,
 ) -> Result<(), AdmissionError> {
     use hirsel_core_ir::static_data::{fits, value_closure, value_hash};
     use hirsel_core_ir::{Static, StaticValue};
     use std::collections::BTreeMap;
-    let mut by_hash: BTreeMap<ContentHash, (StaticValue, bool)> = BTreeMap::new();
-    for (hash, value) in values {
-        if by_hash.insert(hash, (value, false)).is_some() {
+    let mut by_hash: BTreeMap<ContentHash, (ContentHash, StaticValue)> = BTreeMap::new();
+    for (hash, object, value) in values {
+        if by_hash.insert(hash, (object, value)).is_some() {
             return Err(AdmissionError::Malformed(
                 "two value objects claim one value",
             ));
@@ -611,10 +638,8 @@ fn bind_constant_slots(
                     "a value binds exactly the constant slots",
                 ));
             };
-            let (value, used) = by_hash
-                .get_mut(&hash)
-                .ok_or(AdmissionError::Missing(hash))?;
-            *used = true;
+            let (object, value) = by_hash.get(&hash).ok_or(AdmissionError::Missing(hash))?;
+            require_object(closure, ObjectKind::Value, *object)?;
             for row in 0..module.statics.len() {
                 let Static::Computed { ty, constant } = &module.statics[row] else {
                     continue;
@@ -636,18 +661,14 @@ fn bind_constant_slots(
             }
         }
     }
-    if let Some((&hash, _)) = by_hash.iter().find(|(_, (_, used))| !used) {
-        return Err(AdmissionError::Extra(hash));
-    }
     Ok(())
 }
 
-fn check_foreign_archive_inventory(
+fn check_foreign_archive_bindings(
     recipe: &Recipe,
     budget: &Debit<'_>,
+    closure: &mut ExactClosure<ObjectKey>,
 ) -> Result<(), AdmissionError> {
-    charge_rows::<bool>(budget, recipe.foreign_archives.len())?;
-    let mut selected = vec![false; recipe.foreign_archives.len()];
     let mut visit = |archive: ObjectRef| {
         budget.check()?;
         let at = recipe
@@ -659,7 +680,7 @@ fn check_foreign_archive_inventory(
                 "inconsistent lengths for a foreign archive",
             ));
         }
-        selected[at] = true;
+        require_object(closure, ObjectKind::ForeignArchive, archive.hash)?;
         Ok(())
     };
     for leaf in &recipe.foreign_modules {
@@ -681,15 +702,7 @@ fn check_foreign_archive_inventory(
             visit(archive)?;
         }
     }
-    match recipe
-        .foreign_archives
-        .iter()
-        .zip(selected)
-        .find(|(_, selected)| !selected)
-    {
-        Some((extra, _)) => Err(AdmissionError::Extra(extra.hash)),
-        None => Ok(()),
-    }
+    Ok(())
 }
 
 fn deadline(limits: &AdmissionLimits) -> Result<Instant, AdmissionError> {

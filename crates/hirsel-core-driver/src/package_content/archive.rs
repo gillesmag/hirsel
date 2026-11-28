@@ -1,8 +1,8 @@
 use super::*;
+use crate::publication_closure::{LIBRARY, MAGIC, VERSION};
 use std::io::{self, BufRead, BufReader, Read};
 use zstd_safe::{CCtx, CParameter, DCtx, DParameter, InBuffer, OutBuffer};
 
-const ARCHIVE_TAG: &str = "hirsel.package-archive.v2";
 const WINDOW_LOG: u32 = 23;
 const WINDOW_LIMIT: u64 = 1 << WINDOW_LOG;
 const COMPRESSION_LEVEL: i32 = 19;
@@ -46,8 +46,6 @@ impl PackageArchive {
                 return Err(format!("over the limit of {ARCHIVE_LIMIT} bytes").into());
             }
             let (archive, _) = Self::read(file, toolchain)?;
-            let id = &archive.entries[&archive.head].content.id;
-            archive.verify(id, archive.head, "archive")?;
             Ok(archive)
         };
         read().map_err(|error| format!("{}: {error}", path.display()).into())
@@ -58,16 +56,15 @@ impl PackageArchive {
             return Err(format!("over the limit of {PACKAGE_LIMIT} packages"));
         }
         let mut out = Writer::new(ARCHIVE_LIMIT);
-        out.text(ARCHIVE_TAG);
+        check_library_closure(head, entries)?;
+        out.raw(MAGIC);
+        out.raw(&[VERSION, LIBRARY]);
+        out.raw(&head.0);
         out.number(entries.len());
         let mut encoder = frame_encoder()?;
         let mut compressed = Vec::new();
         let mut total = 0;
-        for library in std::iter::once(&entries[&head]).chain(
-            entries
-                .iter()
-                .filter_map(|(root, library)| (*root != head).then_some(library)),
-        ) {
+        for (root, library) in entries {
             let bytes = &library.encoded;
             total += bytes.len();
             if total > ARCHIVE_LIMIT {
@@ -78,6 +75,8 @@ impl PackageArchive {
             encoder
                 .compress2(&mut compressed, bytes)
                 .map_err(zstd_safe::get_error_name)?;
+            out.raw(&[LIBRARY]);
+            out.raw(&root.0);
             out.frame(&compressed);
             if out.exceeded {
                 break;
@@ -97,24 +96,26 @@ impl PackageArchive {
     /// hashed as bytes come out of its decompressor.
     pub(crate) fn read(reader: impl Read, toolchain: bool) -> Result<(Self, usize), String> {
         let mut input = BufReader::new(reader.take(ARCHIVE_LIMIT as u64 + 1));
-        let tag_len = number(&mut input, 0)?;
-        let mut tag = [0; ARCHIVE_TAG.len()];
-        if tag_len != tag.len() {
-            return Err("unknown package archive tag".into());
+        let mut magic = [0; MAGIC.len()];
+        input.read_exact(&mut magic).map_err(|e| e.to_string())?;
+        if &magic != MAGIC {
+            return Err("Unsupported(closure bundle magic)".into());
         }
-        input.read_exact(&mut tag).map_err(|e| e.to_string())?;
-        if tag != ARCHIVE_TAG.as_bytes() {
-            return Err("unknown package archive tag".into());
+        let mut version = [0];
+        input.read_exact(&mut version).map_err(|e| e.to_string())?;
+        if version[0] != VERSION {
+            return Err("Unsupported(closure bundle version)".into());
         }
-        let count = number(&mut input, 1 + tag.len())?;
+        let head = library_key(&mut input)?;
+        let mut offset = MAGIC.len() + 1 + 33;
+        let count = number(&mut input, offset)?;
         if count == 0 {
             return Err("no packages".into());
         }
         if count > PACKAGE_LIMIT {
             return Err(format!("over the limit of {PACKAGE_LIMIT} packages"));
         }
-        let mut offset = 1 + tag.len() + number_len(count);
-        let mut head = None;
+        offset += number_len(count);
         let mut last = None;
         let mut entries = BTreeMap::new();
         let mut total = 0;
@@ -123,6 +124,10 @@ impl PackageArchive {
             .set_parameter(DParameter::WindowLogMax(WINDOW_LOG))
             .map_err(zstd_safe::get_error_name)?;
         for index in 0..count {
+            let claimed = library_key(&mut input)?;
+            ordered(last.as_ref(), &claimed, "closure keys", &claimed)?;
+            last = Some(claimed);
+            offset += 33;
             let len = number(&mut input, offset)?;
             offset += number_len(len);
             if len > ARCHIVE_LIMIT.saturating_sub(offset) {
@@ -137,16 +142,12 @@ impl PackageArchive {
             )
             .map_err(|error| format!("bad compressed entry {index}: {error}"))?;
             offset += len;
-            let content = Content::decode_as(&encoded, toolchain && index == 0)?;
-            if let Some(head) = head {
-                if root == head {
-                    return Err(format!("archive repeats {root}"));
-                }
-                ordered(last.as_ref(), &root, "packages", &root)?;
-                last = Some(root);
-            } else {
-                head = Some(root);
+            if root != claimed {
+                return Err(format!(
+                    "closure key {claimed} does not match computed {root}"
+                ));
             }
+            let content = Content::decode_as(&encoded, toolchain && root == head)?;
             entries.insert(root, Library { content, encoded });
         }
         if !input.fill_buf().map_err(|e| e.to_string())?.is_empty() {
@@ -155,13 +156,8 @@ impl PackageArchive {
             }
             return Err(format!("trailing bytes at {offset}"));
         }
-        Ok((
-            Self {
-                head: head.unwrap(),
-                entries,
-            },
-            offset,
-        ))
+        check_library_closure(head, &entries)?;
+        Ok((Self { head, entries }, offset))
     }
 }
 
@@ -192,6 +188,17 @@ impl Library {
         let content = Content::decode_as(&encoded, false)?;
         Ok((root, Self { content, encoded }))
     }
+}
+
+fn library_key(input: &mut impl Read) -> Result<Root, String> {
+    let mut kind = [0];
+    input.read_exact(&mut kind).map_err(|e| e.to_string())?;
+    if kind[0] != LIBRARY {
+        return Err(format!("Unsupported(library closure kind {})", kind[0]));
+    }
+    let mut digest = [0; 32];
+    input.read_exact(&mut digest).map_err(|e| e.to_string())?;
+    Ok(Root(digest))
 }
 
 fn number(input: &mut impl Read, offset: usize) -> Result<usize, String> {
@@ -375,6 +382,14 @@ fn frame_buffer_reserves_at_most_64_kib_before_decoding() {
 #[test]
 fn reviewed_short_reads() {
     short_reads::matrix();
+    for unsupported in [
+        &b"\x19hirsel.package-archive.v2"[..],
+        &b"HIRSCLOS\x02"[..],
+        &b"HIRSCLOS\x01\x03"[..],
+    ] {
+        let error = PackageArchive::read(unsupported, false).err().unwrap();
+        assert!(error.starts_with("Unsupported("), "{error}");
+    }
 }
 
 // tools/decoder-fuzz/BUCK builds this crate's test configuration with the
@@ -545,8 +560,20 @@ mod short_reads {
         schedule: &Schedule,
     ) -> (bool, Option<String>) {
         let mut wrapped = Writer::new(ARCHIVE_LIMIT);
-        wrapped.text(ARCHIVE_TAG);
+        let root = match expected {
+            Expected::Decoded { root, .. } => Root::parse(root).unwrap(),
+            Expected::Refused { .. } => {
+                let mut decoder = DCtx::create();
+                entry(frame, Some(frame.len()), &mut 0, &mut decoder, |_, _, _| {})
+                    .map_or(Root([0; 32]), |(root, _)| root)
+            }
+        };
+        wrapped.raw(MAGIC);
+        wrapped.raw(&[VERSION, LIBRARY]);
+        wrapped.raw(&root.0);
         wrapped.number(1);
+        wrapped.raw(&[LIBRARY]);
+        wrapped.raw(&root.0);
         wrapped.frame(frame);
         let mut wrapped = wrapped.finish().unwrap();
         let mut reader = Reads::new(&wrapped, schedule);

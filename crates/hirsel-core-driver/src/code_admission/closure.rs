@@ -1,5 +1,9 @@
-use super::{AdmissionError, BackendSemantics, Body, EngineTag, Limit, SlotContract, charge_rows};
+use super::{
+    AdmissionError, BackendSemantics, Body, EngineTag, Limit, ObjectKey, ObjectKind, SlotContract,
+    charge_rows, require_object,
+};
 use crate::foreign_header::Abi;
+use crate::publication_closure::ExactClosure;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::address::{Binding, Group, contained_address, foreign_address};
 use hirsel_core_ir::decode::Debit;
@@ -125,12 +129,13 @@ impl<'a> ForeignIndex<'a> {
     }
 }
 
-pub(super) fn check(
+pub(super) fn check_bindings(
     recipe: &Recipe,
     groups: &[Group],
     bodies: &[Body],
     semantics: &impl BackendSemantics,
     retained: &Debit<'_>,
+    closure: &mut ExactClosure<ObjectKey>,
 ) -> Result<Vec<Vec<usize>>, AdmissionError> {
     let scratch = retained.scratch();
     let budget = &scratch;
@@ -156,11 +161,8 @@ pub(super) fn check(
     let entry = main.ok_or(AdmissionError::Binding("missing Serve export named main"))?;
     let mut foreign = ForeignIndex::new(recipe, budget)?;
 
-    charge_rows::<bool>(budget, groups.len() + bodies.len())?;
     charge_rows::<usize>(budget, groups.len() * 3)?;
     charge_rows::<Vec<usize>>(budget, groups.len())?;
-    let mut reached_groups = vec![false; groups.len()];
-    let mut reached_bodies = vec![false; bodies.len()];
     let mut pending = Vec::with_capacity(groups.len());
     let mut out = vec![Vec::new(); groups.len()];
     let mut indegree = vec![0; groups.len()];
@@ -168,7 +170,7 @@ pub(super) fn check(
     charge_map::<&Identity, BoundIdentity>(budget, member_count)?;
     let mut identities = HashMap::with_capacity(member_count);
     for root in &roots {
-        if !std::mem::replace(&mut reached_groups[root.group], true) {
+        if require_object(closure, ObjectKind::Group, recipe.groups[root.group].hash)? {
             pending.push(root.group);
         }
     }
@@ -185,7 +187,8 @@ pub(super) fn check(
             let indexed = &members[group][member];
             let body = indexed.body.ok_or(AdmissionError::Missing(row.body))?;
             let decoded = &bodies[body];
-            reached_bodies[body] = true;
+            require_object(closure, ObjectKind::Body, row.body)?;
+            require_object(closure, ObjectKind::Annex, recipe.bodies[body].annex.hash)?;
             let identity = &decoded.identity;
             if previous.is_some_and(|prev| prev >= identity) {
                 binding.get_or_insert("group members are not in ascending identity order");
@@ -264,7 +267,11 @@ pub(super) fn check(
                             out[group].push(target.group);
                             indegree[target.group] += 1;
                         }
-                        if !std::mem::replace(&mut reached_groups[target.group], true) {
+                        if require_object(
+                            closure,
+                            ObjectKind::Group,
+                            recipe.groups[target.group].hash,
+                        )? {
                             pending.push(target.group);
                         }
                         target
@@ -302,12 +309,6 @@ pub(super) fn check(
         }
     }
 
-    if let Some(n) = reached_groups.iter().position(|&seen| !seen) {
-        return Err(AdmissionError::Extra(recipe.groups[n].hash));
-    }
-    if let Some(n) = reached_bodies.iter().position(|&seen| !seen) {
-        return Err(AdmissionError::Extra(recipe.bodies[n].body.hash));
-    }
     if let Some(address) = foreign.extra() {
         return Err(AdmissionError::Extra(address));
     }

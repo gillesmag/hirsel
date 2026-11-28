@@ -522,15 +522,10 @@ edge, §8 its pin in the lock, and §10 its root in the check environment.
 
 ## 7. Package archives, fetching and the store
 
-See [CAC-1 and CAC-2 (not yet built)](launch.md#content-addressed-publications-not-yet-built) for the shared closure bundle.
-
-**Archive.** Encode the text `hirsel.package-archive.v2` as in §1, the nonzero
-package count, then each entry's byte length and compressed bytes. Entry 0 is the
-head. Remaining entries appear in strictly ascending root order. Together they
-contain precisely the head and its transitive non-toolchain dependencies. The
-archive byte limit bounds both stored bytes and total decompressed bytes. The
-package count limit applies to the complete archive. The `.hpkg` extension is
-conventional. Roots identify the decompressed content independently of compression.
+**Archive.** Encode the head's library key and the exact tested closure under
+[CAC-1 and CAC-2](launch.md#content-addressed-publications). The archive byte limit
+bounds both stored bytes and total decompressed bytes. The package count limit applies
+to the complete archive. The `.hpkg` extension is conventional.
 
 **Zstandard profile.** Each entry contains exactly one non-skippable frame encoding
 one `C`. Hirsel requires a declared content size within the content byte limit,
@@ -1021,8 +1016,8 @@ Roots are always written in full.
 | inherit missing | `hirsel: <manifest>: dependencies.<alias>: the workspace declares no <alias>` |
 | no source | `hirsel: <id> sha256:<P> is not in the package store and its binding names no source` |
 | archive outside | `hirsel: <manifest>: dependencies.<alias>: archive "<path>" is not inside the workspace root. To share an archive across packages, add a parent hirsel.hcfg with a pkg_v1.Workspace and members listing the package directories, then use a relative path within that workspace` |
-| archive incomplete | `hirsel: <id>: <source> lacks sha256:<P>, which <binder> binds as <name>@<major>`, the least such edge |
-| archive extra | `hirsel: <id>: <source> holds sha256:<Q>, which nothing in it binds`, the least such root |
+| archive incomplete | `hirsel: <id>: <source> is not a package archive: closure lacks sha256:<P>, which <binder> binds as <name>@<major>`, the first missing edge in the walk |
+| archive extra | `hirsel: <id>: <source> is not a package archive: closure holds sha256:<Q>, which nothing in it binds`, the least such root |
 | fetch mismatch | `hirsel: <id>: <source> holds sha256:<Q>, but the binding pins sha256:<P>` |
 | fetched identity | `hirsel: <id>: sha256:<P> is <other>@<m>`, for every edge whatever the content's origin |
 | malformed | `hirsel: <id>: <source> is not a package archive: <first decoding failure>`, the failure in the words of section 1, and `<source>` the archive or url the bytes came from |

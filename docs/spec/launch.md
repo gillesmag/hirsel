@@ -408,7 +408,7 @@ implement is `Unsupported`. There are three roles:
 |---|---|---|---|---|
 | `Serve` | exactly one, named `main` | PROG-3's entry | the grant bindings, approved by the operator for each deploy or by the caller of `hirsel run` | a launch of the assembled executable: `hirsel run`, the host's describe, preview, prepare and serving children, a standalone install |
 | `Replay` | zero or more, one per Place pairing the package offers for replay | `pub fn NAME() -> runner.ReplayEntry[G, H]`, no parameters and not `waits` | none, ever | `hirsel replay --candidate`<!-- doc-ref: planned --> on a package the local principal names (below, "Replay of a served call") |
-| `Publish` | zero or more, each a function the package publishes for invocation by name | a `pub fn`, not `waits`, whose parameter and result types have a PACK-15 adapter and that takes no capability parameter | none: no grant binding names it | [CAC-5 (not yet built)](#content-addressed-publications-not-yet-built) |
+| `Publish` | zero or more, each a function the package publishes for invocation by name | a `pub fn`, not `waits`, whose parameter and result types have a PACK-15 adapter and that takes no capability parameter | none: no grant binding names it | [CAC-5 (not yet built)](#store-holds-restore-and-replay-not-yet-built) |
 
 Roles are compared exactly, also between exports of equal signature: a `Replay` export is
 never launched as a program, and `main` is never run by replay, even when `main`
@@ -796,9 +796,7 @@ objects; a raw R is the caller's attestation; assembly records replace one recor
 and host stores follow the publication order above. Pre-1.0, no recipe had been published, so
 nothing migrates.
 
-## Content-addressed publications (not yet built)
-
-<!-- BEGIN deferred CAC rules -->
+## Content-addressed publications
 
 **CAC-1. Closure bundle.** A package archive, a code publication export and a retained
 incident export use one envelope. Its fields, in order, are the eight ASCII bytes
@@ -841,17 +839,16 @@ duplicate, out-of-order, malformed or wrong-kind entries refuse before admission
   pin for the affected start binds the tape's recording ID to this assembly at capture.
   Exact replay also checks the tape's build digest under CAC-5.
 
-The single reader excludes `hirsel.package-archive.v2` (head-first compressed entries),
-including its `PackageArchive` writer and reader in
-`crates/hirsel-core-driver/src/package_content/archive.rs`. Unsupported bundles
-require recreation from their source objects. Code publications have no separate bundle framing.
-CAC-2 owns the completeness checks listed below.
+Pack writes a library bundle from canonical objects. Archive, URL and Git admission use
+the same reader and verifier. Recreate an unsupported archive from its source objects.
+The confined registry worker supplies its explicit inventory of expanded library objects
+to CAC-2. Local recipe admission and the launcher's missing-object exchange supply the
+typed recipe inventory to CAC-2. A cache can supply bytes for a listed object. The
+verifier never discovers unlisted members through the cache.
 
-| Superseded verifier | Scope of deletion |
-|---|---|
-| `PackageArchive::verify` in `crates/hirsel-core-driver/src/package_content.rs` | Package-only tested-root walk and missing/extra comparison. Archive, URL and Git admission use CAC-2. |
-| `verify_graph` in `crates/hirsel-core-driver/src/check_library.rs` | Independent package completeness walk in the confined compiler worker. Its cycle, identity, toolchain and authenticated history checks apply to the verified graph. |
-| `closure::check` in `crates/hirsel-core-driver/src/code_admission/closure.rs`, called by `verify_release` in `crates/hirsel-core-driver/src/code_admission/mod.rs` | Independent recipe completeness comparison. Its typed edge derivation, CoreIR, export, value, ABI and backend checks remain release admission rules. Local admission and the launcher's missing-object exchange supply their assembled inventory to the same verifier. |
+<!-- BEGIN deferred CAC rules -->
+
+### Store holds, restore and replay (not yet built)
 
 **CAC-3. Authority over copies.** The registry controls distribution of its public copies
 under [Registry §4](registry.md#4-bucket-commit-and-recovery). The package cache owns its

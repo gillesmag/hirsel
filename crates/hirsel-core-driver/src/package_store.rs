@@ -298,7 +298,7 @@ impl PackageStore {
             SourceLocation::Url(url) => {
                 let (archive, _) =
                     fetch_https(&self.transport, url, &mut |_| Ok(()), &format!("{id}: "))?;
-                archive.verify(id, pin, &spelling)?;
+                archive.expect_root(id, pin, &spelling)?;
                 (archive, None)
             }
             SourceLocation::Registry(origin) => {
@@ -466,7 +466,7 @@ pub(crate) fn decode(
 ) -> Result<PackageArchive, String> {
     let archive = PackageArchive::decode_as(bytes.into(), false)
         .map_err(|error| format!("{id}: {source} is not a package archive: {error}"))?;
-    archive.verify(id, pin, source)?;
+    archive.expect_root(id, pin, source)?;
     Ok(archive)
 }
 

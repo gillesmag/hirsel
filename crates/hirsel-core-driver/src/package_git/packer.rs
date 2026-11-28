@@ -154,7 +154,7 @@ pub(crate) fn pack_listed(
                     &mut |n| budget.receive(n).map_err(|failure| failure.to_string()),
                     &format!("{binder}: "),
                 )?;
-                archive.verify(binder, root, &source_text)?;
+                archive.expect_root(binder, root, &source_text)?;
                 fetched.push(source_text.clone());
                 archive.entries
             }
@@ -185,7 +185,7 @@ pub(crate) fn pack_listed(
         }
     })?;
     let pin = pin.unwrap_or(archive.head);
-    archive.verify(id, pin, &spelling)?;
+    archive.expect_root(id, pin, &spelling)?;
     Ok((pin, Acquired { archive, fetched }))
 }
 

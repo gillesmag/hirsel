@@ -749,54 +749,58 @@ pub(crate) struct PackageArchive {
 }
 
 impl PackageArchive {
-    pub(crate) fn verify(&self, expected: &Id, pin: Root, source: &str) -> Result<(), String> {
+    pub(crate) fn expect_root(&self, expected: &Id, pin: Root, source: &str) -> Result<(), String> {
         if self.head != pin {
             return Err(format!(
                 "{expected}: {source} holds {}, but the binding pins {pin}",
                 self.head
             ));
         }
-        check_identity(expected, pin, &self.entries[&self.head].content.id)?;
-        let mut reached = BTreeSet::new();
-        let mut queued = vec![self.head];
-        let mut missing = BTreeSet::new();
-        let mut wrong = BTreeSet::new();
-        while let Some(root) = queued.pop() {
-            if !reached.insert(root) {
-                continue;
-            }
-            let binder = &self.entries[&root].content;
-            for (id, binding) in binder.bindings.values() {
-                let Some(root) = binding.root() else {
-                    continue;
-                };
-                let root = &root;
-                match self.entries.get(root) {
-                    Some(entry) if entry.content.id == *id => queued.push(*root),
-                    Some(entry) => {
-                        wrong.insert((&binder.id, id, *root, &entry.content.id));
-                    }
-                    None => {
-                        missing.insert((&binder.id, id, *root));
-                    }
-                }
-            }
-        }
-        if let Some((binder, id, root)) = missing.first() {
-            return Err(format!(
-                "{expected}: {source} lacks {root}, which {binder} binds as {id}"
-            ));
-        }
-        if let Some((_, id, root, found)) = wrong.first() {
-            return check_identity(id, *root, found);
-        }
-        if let Some(extra) = self.entries.keys().find(|root| !reached.contains(root)) {
-            return Err(format!(
-                "{expected}: {source} holds {extra}, which nothing in it binds"
-            ));
-        }
-        Ok(())
+        check_identity(expected, pin, &self.entries[&self.head].content.id)
     }
+}
+
+/// Derive the exact closure from the tested bindings, with no cache lookup.
+pub(crate) fn check_library_closure(
+    head: Root,
+    entries: &BTreeMap<Root, Library>,
+) -> Result<(), String> {
+    use crate::publication_closure::ExactClosure;
+
+    let head_entry = entries
+        .get(&head)
+        .ok_or_else(|| format!("missing root {head}"))?;
+    let mut closure = ExactClosure::new(entries.keys().copied());
+    closure.require(head);
+    let head = &head_entry.content;
+    let mut visiting = BTreeSet::from([&head.id]);
+    let mut stack = vec![(head, head.bindings.values())];
+    while let Some((binder, bindings)) = stack.last_mut() {
+        let Some((id, binding)) = bindings.next() else {
+            visiting.remove(&binder.id);
+            stack.pop();
+            continue;
+        };
+        let Some(root) = binding.root() else {
+            continue;
+        };
+        let first = closure
+            .require(root)
+            .ok_or_else(|| format!("closure lacks {root}, which {} binds as {id}", binder.id))?;
+        let child = &entries[&root].content;
+        check_identity(id, root, &child.id)?;
+        if visiting.contains(&child.id) {
+            return Err(format!("dependency cycle involving {id}"));
+        }
+        if first {
+            visiting.insert(&child.id);
+            stack.push((child, child.bindings.values()));
+        }
+    }
+    if let Some(extra) = closure.extra() {
+        return Err(format!("closure holds {extra}, which nothing in it binds"));
+    }
+    Ok(())
 }
 
 pub(crate) fn check_identity(expected: &Id, root: Root, found: &Id) -> Result<(), String> {

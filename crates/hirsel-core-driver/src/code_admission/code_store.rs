@@ -747,8 +747,7 @@ return",
 
 #[test]
 fn admit_refuses() {
-    let harness = Harness::new(LARGE);
-    fixture_body::assert_retired_frames(&harness);
+    fixture_body::assert_admission_refusals(&Harness::new(LARGE));
 }
 
 fn refused_before_need(

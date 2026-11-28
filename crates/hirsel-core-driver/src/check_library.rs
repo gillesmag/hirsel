@@ -4,14 +4,14 @@
 //! Reads one binary length-delimited request from stdin, enforces all input
 //! caps before allocating, verifies every Phase 0 library root (`Root::of`),
 //! decodes every `C` with the canonical v3 decoder (`package_content.rs`),
-//! walks the tested dependency graph without substitutions, validates verified
+//! verifies the tested closure with CAC-2, validates verified
 //! release history for floor (and optional exact) children, runs the
 //! target-independent library front-end + §11 CoreIR authority card check, and
 //! emits RFC 8785 canonical JSON for `CheckedLibrary` on stdout.
 
 use crate::checked::RejectedCheck;
 use crate::package_content::{
-    Binding, CHARGE, Content, Id, Library, PackageArchive, Root, toolchain_bindings,
+    Binding, CHARGE, Content, Id, Library, PackageArchive, Root, check_library_closure,
 };
 use crate::package_dir::PackageDir;
 use crate::package_manifest::name::{self as names, Version};
@@ -32,13 +32,6 @@ impl From<[u8; 32]> for Root {
     fn from(value: [u8; 32]) -> Self {
         Self(value)
     }
-}
-
-struct VerifiedHistoryRow {
-    origin: String,
-    identity: Id,
-    version: Version,
-    root: Root,
 }
 
 #[derive(Serialize)]
@@ -133,16 +126,9 @@ fn check_library(
     entries: BTreeMap<Root, Library>,
     rows: Vec<WireHistory<Root>>,
 ) -> Result<Value, Failure> {
-    // 3. Parse and validate caller-supplied verified release history tuples.
-    let history = validate_history(rows, actual_head, &entries)?;
+    check_library_closure(actual_head, &entries).map_err(Failure::Rejected)?;
+    check_history(rows, actual_head, &entries)?;
 
-    // 4. Walk the tested dependency graph without substitutions, verifying
-    //    completeness, uniqueness, acyclicity, exact pins, floor history, and
-    //    toolchain bindings.
-    verify_graph(actual_head, &entries, &history)?;
-
-    // 5. Build target-independent library CheckRequest and run front-end + §11
-    //    CoreIR authority card check (no linking, no foreign init, no tests).
     let archive = PackageArchive {
         head: actual_head,
         entries,
@@ -227,12 +213,12 @@ fn check_library(
     }))
 }
 
-fn validate_history(
+fn check_history(
     rows: Vec<WireHistory<Root>>,
     head_root: Root,
     entries: &BTreeMap<Root, Library>,
-) -> Result<BTreeMap<Root, VerifiedHistoryRow>, Failure> {
-    let mut by_root = BTreeMap::new();
+) -> Result<(), Failure> {
+    let mut verified = BTreeSet::new();
     for row in rows {
         if !valid_origin(&row.origin) {
             return Err(Failure::Rejected(format!(
@@ -284,192 +270,44 @@ fn validate_history(
                 ContentHash(row.root.0)
             )));
         }
-        if by_root
-            .insert(
-                row.root,
-                VerifiedHistoryRow {
-                    origin: row.origin,
-                    identity,
-                    version,
-                    root: row.root,
-                },
-            )
-            .is_some()
-        {
+        if !verified.insert(row.root) {
             return Err(Failure::Rejected(format!(
                 "duplicate history entry for root {}",
                 ContentHash(row.root.0)
             )));
         }
     }
-    Ok(by_root)
-}
-
-fn verify_graph(
-    head_root: Root,
-    entries: &BTreeMap<Root, Library>,
-    history: &BTreeMap<Root, VerifiedHistoryRow>,
-) -> Result<(), Failure> {
-    struct Walk<'a> {
-        entries: &'a BTreeMap<Root, Library>,
-        history: &'a BTreeMap<Root, VerifiedHistoryRow>,
-        visiting_roots: BTreeSet<Root>,
-        visiting_ids: BTreeSet<Id>,
-        visited: BTreeSet<Root>,
-        identity_roots: BTreeMap<Id, Root>,
-        toolchain: BTreeSet<Id>,
-    }
-
-    impl Walk<'_> {
-        fn visit(&mut self, root: Root) -> Result<(), Failure> {
-            let content = &self.entries[&root].content;
-            if self.visiting_roots.contains(&root) || self.visiting_ids.contains(&content.id) {
+    for library in entries.values() {
+        let content = &library.content;
+        for (alias, (id, binding)) in &content.bindings {
+            let Binding::Floor {
+                tested,
+                minor,
+                patch,
+            } = *binding
+            else {
+                continue;
+            };
+            let required = Version {
+                major: id.major,
+                minor,
+                patch,
+                pre: String::new(),
+            };
+            let child = &entries[&tested].content;
+            if child.version != required {
                 return Err(Failure::Rejected(format!(
-                    "dependency cycle involving {}",
+                    "{}: floor binding {alias} = {id} requires tested version {required}, but child header declares {}",
+                    content.id, child.version
+                )));
+            }
+            if !verified.contains(&tested) {
+                return Err(Failure::Rejected(format!(
+                    "{}: floor binding {alias} = {id} ({tested}) is missing verified release history",
                     content.id
                 )));
             }
-            if let Some(&existing) = self.identity_roots.get(&content.id) {
-                if existing != root {
-                    return Err(Failure::Rejected(format!(
-                        "{} is bound to both {} and {}",
-                        content.id,
-                        ContentHash(existing.0),
-                        ContentHash(root.0)
-                    )));
-                }
-                if self.visited.contains(&root) {
-                    return Ok(());
-                }
-            }
-            self.identity_roots.insert(content.id.clone(), root);
-            self.visiting_roots.insert(root);
-            self.visiting_ids.insert(content.id.clone());
-
-            for (alias, (bound_id, binding)) in &content.bindings {
-                match *binding {
-                    Binding::Toolchain => {
-                        if toolchain_bindings(bound_id).is_none() {
-                            return Err(Failure::Rejected(format!(
-                                "{}: binding {alias} names unknown toolchain package {bound_id}",
-                                content.id
-                            )));
-                        }
-                        self.toolchain.insert(bound_id.clone());
-                    }
-                    Binding::Exact(child_root) => {
-                        let child = self.entries.get(&child_root).ok_or_else(|| {
-                            Failure::Rejected(format!(
-                                "{}: binding {alias} = {bound_id} is missing closure entry {}",
-                                content.id,
-                                ContentHash(child_root.0)
-                            ))
-                        })?;
-                        if child.content.id != *bound_id {
-                            return Err(Failure::Rejected(format!(
-                                "{}: binding {alias} expects {bound_id} at {}, but closure holds {}",
-                                content.id,
-                                ContentHash(child_root.0),
-                                child.content.id
-                            )));
-                        }
-                        if let Some(row) = self.history.get(&child_root)
-                            && (row.root != child_root
-                                || row.identity != *bound_id
-                                || row.version != child.content.version
-                                || row.origin.is_empty())
-                        {
-                            return Err(Failure::Rejected(format!(
-                                "{}: exact binding {alias} = {bound_id} disagrees with verified history",
-                                content.id
-                            )));
-                        }
-                        self.visit(child_root)?;
-                    }
-                    Binding::Floor {
-                        tested: child_root,
-                        minor,
-                        patch,
-                    } => {
-                        let child = self.entries.get(&child_root).ok_or_else(|| {
-                            Failure::Rejected(format!(
-                                "{}: floor binding {alias} = {bound_id} is missing closure entry {}",
-                                content.id,
-                                ContentHash(child_root.0)
-                            ))
-                        })?;
-                        if child.content.id != *bound_id {
-                            return Err(Failure::Rejected(format!(
-                                "{}: floor binding {alias} expects {bound_id} at {}, but closure holds {}",
-                                content.id,
-                                ContentHash(child_root.0),
-                                child.content.id
-                            )));
-                        }
-                        let bound_version = Version {
-                            major: bound_id.major,
-                            minor,
-                            patch,
-                            pre: String::new(),
-                        };
-                        if child.content.version != bound_version {
-                            return Err(Failure::Rejected(format!(
-                                "{}: floor binding {alias} = {bound_id} requires tested version {bound_version}, but child header declares {}",
-                                content.id, child.content.version
-                            )));
-                        }
-                        let Some(row) = self.history.get(&child_root) else {
-                            return Err(Failure::Rejected(format!(
-                                "{}: floor binding {alias} = {bound_id} ({}) is missing verified release history",
-                                content.id,
-                                ContentHash(child_root.0)
-                            )));
-                        };
-                        if row.root != child_root
-                            || row.identity != *bound_id
-                            || row.version != bound_version
-                            || row.origin.is_empty()
-                        {
-                            return Err(Failure::Rejected(format!(
-                                "{}: floor binding {alias} = {bound_id} ({bound_version}) does not match verified history ({} {} at {})",
-                                content.id, row.identity, row.version, row.origin
-                            )));
-                        }
-                        self.visit(child_root)?;
-                    }
-                }
-            }
-
-            self.visiting_roots.remove(&root);
-            self.visiting_ids.remove(&content.id);
-            self.visited.insert(root);
-            Ok(())
         }
-    }
-
-    let mut walk = Walk {
-        entries,
-        history,
-        visiting_roots: BTreeSet::new(),
-        visiting_ids: BTreeSet::new(),
-        visited: BTreeSet::new(),
-        identity_roots: BTreeMap::new(),
-        toolchain: BTreeSet::new(),
-    };
-    walk.visit(head_root)?;
-
-    for id in &walk.toolchain {
-        if walk.identity_roots.contains_key(id) {
-            return Err(Failure::Rejected(format!(
-                "{id} is bound both to the toolchain and to a published library"
-            )));
-        }
-    }
-    if let Some(extra) = entries.keys().find(|root| !walk.visited.contains(root)) {
-        return Err(Failure::Rejected(format!(
-            "closure contains unreferenced entry {}",
-            ContentHash(extra.0)
-        )));
     }
     Ok(())
 }

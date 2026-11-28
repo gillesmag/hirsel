@@ -28,6 +28,7 @@ mod operator;
 mod operator_cli;
 mod product;
 mod property_corpus;
+mod publication_closure;
 pub mod sdk;
 pub mod sdk_command;
 #[cfg(test)]
@@ -165,7 +166,6 @@ pub struct ResourceRefusal {
     pub primary: Site,
     pub message: String,
 }
-
 pub use body::DefinitionProduct;
 mod body;
 mod program_exports;
