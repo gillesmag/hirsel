@@ -91,6 +91,9 @@ pub fn reader(db: Db, pin_bytes: u64) -> Result[Reader, Error] waits {
 
 pub fn follower_reader(f: Follower, pin_bytes: u64) -> Result[Reader, Error] waits {
     let mut reading = open_reader(store_key_from_rep(f.capture.store), f.open, f.pager, pin_bytes)?
+    if let Some(d) = f.directory {
+        read.witness_directory(mut reading.inner, d)
+    }
     if let Some(_) = f.pager {
         reading.retiring = Some(channel.sender(f.slot.retiring))
     }

@@ -2,8 +2,8 @@ pub fn read_tiered_point[R](source: pager.TieredPageSource, root_grant: Arc[
     pager.TieredReaderGrant], root: pager.TieredPinRoot, tree: pages.PageTree, logical: Bytes,
     decode_row: scoped[view] fn(Option[View[Bytes]]) -> Result[R, types.Failure]) -> Result[R,
     types.Failure] waits {
-    read_tiered_point_with(pager.page_backend(source), source.packs, source.next_stamp,
-        source.deadline, root_grant, root, tree, logical, decode_row)
+    read_tiered_point_witnessed(pager.page_backend(source), source.packs, source.next_stamp,
+        source.deadline, source.witness, root_grant, root, tree, logical, decode_row)
 }
 
 pub fn read_tiered_point_with[R](take backend: pager.TieredPageBackend, packs: std.omap.OMap[u64,
@@ -11,6 +11,15 @@ pub fn read_tiered_point_with[R](take backend: pager.TieredPageBackend, packs: s
     pager.TieredReaderGrant], root: pager.TieredPinRoot, tree: pages.PageTree, logical: Bytes,
     decode_row: scoped[view] fn(Option[View[Bytes]]) -> Result[R, types.Failure]) -> Result[R,
     types.Failure] waits {
+    read_tiered_point_witnessed(take backend, packs, next_stamp, deadline, None, root_grant, root,
+        tree, logical, decode_row)
+}
+
+fn read_tiered_point_witnessed[R](take backend: pager.TieredPageBackend, packs: std.omap.OMap[u64,
+    pages.TieredPagerPack], next_stamp: u64, deadline: u64, witness: Option[pager.DirectoryWitness],
+    root_grant: Arc[pager.TieredReaderGrant], root: pager.TieredPinRoot, tree: pages.PageTree,
+    logical: Bytes, decode_row: scoped[view] fn(Option[View[Bytes]]) -> Result[R, types.Failure]) ->
+    Result[R, types.Failure] waits {
     if list.len(logical) < 4 {
         return decode_row(None)
     }
@@ -30,8 +39,8 @@ pub fn read_tiered_point_with[R](take backend: pager.TieredPageBackend, packs: s
     }
     if let Some(row) = pager.tiered_replayed_row(tree, logical) {
         if let ReplayDirect(place) = view row.now {
-            return retry_tiered_read_with(take backend, packs, next_stamp, deadline, root_grant,
-                root, logical, None, TieredPoint, scoped fn(attempt: core.Cell[
+            return retry_tiered_read_witnessed(take backend, packs, next_stamp, deadline, witness,
+                root_grant, root, logical, None, TieredPoint, scoped fn(attempt: core.Cell[
                 pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[
                 format.TieredFrame]]) -> Result[R, types.Failure] {
                 let resident = pager.tiered_pinned_blob(attempt, visible, format.direct_ref(place))?
@@ -45,9 +54,9 @@ pub fn read_tiered_point_with[R](take backend: pager.TieredPageBackend, packs: s
         return decode_row(stored)
     }
     let key = list.slice(logical, 4, list.len(logical))
-    retry_tiered_read_with(take backend, packs, next_stamp, deadline, root_grant, root, key, None,
-        TieredPoint, scoped fn(attempt: core.Cell[pager.TieredTouchSet], visible: Map[
-        pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[R, types.Failure] {
+    retry_tiered_read_witnessed(take backend, packs, next_stamp, deadline, witness, root_grant,
+        root, key, None, TieredPoint, scoped fn(attempt: core.Cell[pager.TieredTouchSet],
+        visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[R, types.Failure] {
         pager.tiered_reading(attempt, ValuesAt)
         let backing = pager.TieredBorrowedRoot(edge: view edge, pins: view visible)
         let stored = pager.tiered_point_bytes(attempt, backing, key)?
@@ -60,8 +69,8 @@ pub fn retry_tiered_read[R](source: pager.TieredPageSource, root_grant: Arc[
     direction: pager.TieredDirection, read: scoped[view] fn(core.Cell[pager.TieredTouchSet], Map[
     pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[R, types.Failure]) -> Result[R,
     types.Failure] waits {
-    retry_tiered_read_with(pager.page_backend(source), source.packs, source.next_stamp,
-        source.deadline, root_grant, root, key, upper, direction, read)
+    retry_tiered_read_witnessed(pager.page_backend(source), source.packs, source.next_stamp,
+        source.deadline, source.witness, root_grant, root, key, upper, direction, read)
 }
 
 pub fn retry_tiered_read_with[R](take backend: pager.TieredPageBackend, packs: std.omap.OMap[u64,
@@ -70,6 +79,40 @@ pub fn retry_tiered_read_with[R](take backend: pager.TieredPageBackend, packs: s
     direction: pager.TieredDirection, read: scoped[view] fn(core.Cell[pager.TieredTouchSet], Map[
     pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[R, types.Failure]) -> Result[R,
     types.Failure] waits {
+    let (take staged, _) = retry_tiered_staged(take backend, packs, next_stamp, deadline,
+        root_grant, root, key, upper, direction, read)
+    take staged
+}
+
+// A follower's result that depends on a Cold resolution, a pin-map hit of the
+// deciding attempt included, is released only through the witness. A read of
+// Hot slots alone does no retention I/O.
+pub fn retry_tiered_read_witnessed[R](take backend: pager.TieredPageBackend, packs: std.omap.OMap[
+    u64, pages.TieredPagerPack], next_stamp: u64, deadline: u64, witness: Option[
+    pager.DirectoryWitness], root_grant: Arc[pager.TieredReaderGrant], root: pager.TieredPinRoot,
+    key: Bytes, upper: Option[View[Bytes]], direction: pager.TieredDirection, read: scoped[view] fn(
+    core.Cell[pager.TieredTouchSet], Map[pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[
+    R, types.Failure]) -> Result[R, types.Failure] waits {
+    let (take staged, cold) = retry_tiered_staged(take backend, packs, next_stamp, deadline,
+        root_grant, root, key, upper, direction, read)
+    match witness {
+        Some(w) => if cold {
+            decide_cold(w, packs, take staged)
+        } else {
+            take staged
+        },
+        None => take staged,
+    }
+}
+
+// The staged result, and whether it depends on a Cold resolution: a frame
+// the deciding attempt touched, or a demand that failed.
+fn retry_tiered_staged[R](take backend: pager.TieredPageBackend, packs: std.omap.OMap[u64,
+    pages.TieredPagerPack], next_stamp: u64, deadline: u64, root_grant: Arc[
+    pager.TieredReaderGrant], root: pager.TieredPinRoot, key: Bytes, upper: Option[View[Bytes]],
+    direction: pager.TieredDirection, read: scoped[view] fn(core.Cell[pager.TieredTouchSet], Map[
+    pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[R, types.Failure]) -> (Result[R,
+    types.Failure], bool) waits {
     let mut pins = pager.empty_tiered_pins(root, root_grant.pin_bytes)
     let mut pending: Option[(format.TieredTarget, types.Failure)] = None
     loop {
@@ -95,15 +138,21 @@ pub fn retry_tiered_read_with[R](take backend: pager.TieredPageBackend, packs: s
                     SeekUpper => option.unwrap(upper),
                     SeekOperation => view key,
                 }
-                object_writer.serve_tiered_miss_with(backend, packs, next_stamp, deadline, root,
-                    state, sought, direction, Some(arc.share(root_grant)), mut pins, mut pending)?
+                if let Error(problem) = object_writer.serve_tiered_miss_with(backend, packs,
+                    next_stamp, deadline, root, state, sought, direction, Some(arc.share(
+                    root_grant)), mut pins, mut pending) {
+                    return (Error(problem), true)
+                }
             },
-            Some(AttemptPinLimit(problem)) => return Error(Full(Cache(problem))),
-            Some(AttemptAllocation(problem)) => return Error(Full(Allocation(problem))),
+            Some(AttemptPinLimit(problem)) => return (Error(Full(Cache(problem))), false),
+            Some(AttemptAllocation(problem)) => return (Error(Full(Allocation(problem))), false),
             Some(AttemptFold(_)) => fail("store: a read attempt cannot wait for a fold"),
             None => {
-                let observed = (take isolated)?
-                return take observed
+                let cold = map.len(state.stamps) != 0
+                return match take isolated {
+                    Ok(take observed) => (take observed, cold),
+                    Error(problem) => (Error(problem), cold),
+                }
             },
         }
     }

@@ -11,7 +11,10 @@ type ReaderPool: send {
 
 pub opaque type ReaderState: send {
     access: ReadAccess,
-    pool: Option[ReaderPool]
+    pool: Option[ReaderPool],
+    // A Directory follower's reader keeps its own directory authority, so
+    // its Cold results are witnessed after the follower is gone (§13.5).
+    directory: Option[Dir]
 }
 
 type ReadAccess {
@@ -34,7 +37,11 @@ pub fn open_reader(input: ReaderInput, requests_in: Option[Sender[pager.TieredPa
 
 fn make_reader(store: types.StoreKey, opened: u64, take pool: Option[ReaderPool]) -> ReaderState {
     ReaderState(access: ReadAccess(store: store, opened: opened, check: hot_read_access),
-        pool: take pool)
+        pool: take pool, directory: None)
+}
+
+pub fn witness_directory(mut r: ReaderState, d: Dir) {
+    r.directory = Some(d)
 }
 
 fn hot_read_access(id: types.StoreKey, opened: u64, captured: types.StoreKey, capture_open: u64) ->
@@ -70,7 +77,8 @@ pub fn snapshot_pager(r: ReaderState, inventory: pages.TieredReadInventory, open
         },
     }
     let source = pager.TieredPageSource(pager: take requests, packs: std.omap.snapshot(
-        inventory.packs), next_stamp: inventory.next_stamp, deadline: 0)
+        inventory.packs), next_stamp: inventory.next_stamp, deadline: 0, witness: reader_witness(r,
+        inventory))
     let root = pager.TieredPinRoot(domain: opened, branch, generation: inventory.generation,
         root_stamp, tails: list.new())
     Ok((take source, take grant, root))

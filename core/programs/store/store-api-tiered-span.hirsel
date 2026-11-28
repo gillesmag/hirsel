@@ -3,7 +3,7 @@ fn snapshot_tiered_span_step(r: Reader, s: Snapshot, inventory: pages.TieredRead
     Error] waits {
     let (take source, take grant, root) = snapshot_pager(r, s, inventory)?
     snapshot_tiered_span_step_with(pager.page_backend(source), source.packs, source.next_stamp,
-        source.deadline, take grant, root, s, low, high, previous)
+        source.deadline, source.witness, take grant, root, s, low, high, previous)
 }
 
 fn snapshot_tiered_span_step_direct(d: Dir, owner: StoreId, pin_bytes: u64, s: Snapshot,
@@ -17,13 +17,14 @@ fn snapshot_tiered_span_step_direct(d: Dir, owner: StoreId, pin_bytes: u64, s: S
         generation: inventory.generation, root_stamp: pages.tree_stamp(s.roots.collections),
         tails: list.new())
     snapshot_tiered_span_step_with(PagerDirect(d, store_key_to_rep(owner)), std.omap.snapshot(
-        inventory.packs), inventory.next_stamp, 0, take grant, root, s, low, high, previous)
+        inventory.packs), inventory.next_stamp, 0, None, take grant, root, s, low, high, previous)
 }
 
 fn snapshot_tiered_span_step_with(take backend: pager.TieredPageBackend, packs: std.omap.OMap[u64,
-    pages.TieredPagerPack], next_stamp: u64, deadline: u64, grant: Arc[pager.TieredReaderGrant],
-    root: pager.TieredPinRoot, s: Snapshot, low: Bytes, high: Bytes, previous: Option[Bytes]) ->
-    Result[Option[(Bytes, Arc[Bytes], Bytes)], Error] waits {
+    pages.TieredPagerPack], next_stamp: u64, deadline: u64, witness: Option[pager.DirectoryWitness],
+    grant: Arc[pager.TieredReaderGrant], root: pager.TieredPinRoot, s: Snapshot, low: Bytes,
+    high: Bytes, previous: Option[Bytes]) -> Result[Option[(Bytes, Arc[Bytes], Bytes)],
+    Error] waits {
     let beginning = disk_allocation(scoped fn() -> Result[Bytes, Error] {
         match previous {
             Some(last_key) => failure_result_from_rep(pager.scan_page_after(last_key)),
@@ -31,10 +32,10 @@ fn snapshot_tiered_span_step_with(take backend: pager.TieredPageBackend, packs: 
         }
     })?
     let empty_hint: Bytes = list.new()
-    retry_tiered_read_with(take backend, packs, next_stamp, deadline, grant, root, empty_hint, None,
-        TieredForward, scoped fn(attempt: core.Cell[pager.TieredTouchSet], visible: Map[
-        pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[Option[(Bytes, Arc[Bytes],
-        Bytes)], Error] {
+    retry_tiered_read_witnessed(take backend, packs, next_stamp, deadline, witness, grant, root,
+        empty_hint, None, TieredForward, scoped fn(attempt: core.Cell[pager.TieredTouchSet],
+        visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[Option[(Bytes, Arc[
+        Bytes], Bytes)], Error] {
         let Some((take key, take value)) = failure_result_from_rep(pager.tiered_span_row(attempt,
             visible, s.roots.collections, beginning, high))? else {
             return Ok(None)

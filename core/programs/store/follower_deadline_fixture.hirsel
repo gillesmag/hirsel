@@ -265,7 +265,7 @@ fn follower_deadline_trial(r: Random, tasks: Tasks, on_read: bool) -> Result[(),
     let previous = result.unwrap(channel.receive(bound_inbox))
     let mut replica = Follower(open: history.HISTORY_OPEN_LIMIT | 1, pager: None, slot: take slot,
         workers: None, on_log: true, op_ms: 0, clock: time, capture: arc.share(previous),
-        stopped: None)
+        stopped: None, directory: None)
     let width = 5 * journal.JOURNAL_CHUNK_BYTES
     let expected = follower_deadline_value(width, 9)
     follower_deadline_put(mut writer, rows, 2u64, clone(expected))?
@@ -349,4 +349,229 @@ fn follower_deadline_trial(r: Random, tasks: Tasks, on_read: bool) -> Result[(),
     let _ = sim_disk_unmount(take directory, take filesystem)
     result.unwrap(task.join(take observer))
     Ok(())
+}
+
+// VP2 epilogue: post-heal bounded convergence. After a law's scripted faults
+// heal (every hold released, no fault left in the plan), a follower must reach
+// the writer's head within one object poll interval of sim time and at most
+// two head GETs.
+// The bound's source: STORE §12.10 names no follower poll interval, so the
+// interval is `at_least`'s object poll, 10 ms (store-followers.hirsel), and the
+// heal model is bucket_law_sim's: `std.sim.net` latency 0 and an empty fault
+// list, so a request sent after the heal is answered at the virtual instant it
+// is sent. The first wait after the heal reads the head (§12.5 "Fresh": one
+// head GET plus the entries the follower lacks). If that read raced the heal,
+// the next poll 10 ms later reads it again. Hence 10 ms and 2 head GETs.
+// Every request of a heal shares one virtual instant, so the head GETs are
+// counted between two marker GETs the law sends, not by time.
+// A miss fails with "bounded progress:", which sim-campaign records as the
+// seed's failure class.
+const FOLLOWER_HEAL_NS: u64 = 10000000
+
+const FOLLOWER_HEAL_HEAD_READS: u64 = 2
+
+fn follower_heal_failed(time: Clock, healed_ns: u64, wanted: Position, law: String,
+    observed: Result[Position, Error]) -> Never {
+    let mut out = string.from("bounded progress: ")
+    string.push(mut out, law)
+    match observed {
+        Ok(at) => {
+            string.push(mut out, " follower at branch ")
+            string.push_u64(mut out, int.widen(at.branch))
+            string.push(mut out, " version ")
+            string.push_u64(mut out, at.version)
+        },
+        Error(_) => string.push(mut out, " follower with no applied main branch"),
+    }
+    string.push(mut out, " did not reach branch ")
+    string.push_u64(mut out, int.widen(wanted.branch))
+    string.push(mut out, " version ")
+    string.push_u64(mut out, wanted.version)
+    string.push(mut out, " within 10000000 ns of the heal (elapsed ")
+    string.push_u64(mut out, host.mono_ns(time) - healed_ns)
+    string.push(mut out, " ns)")
+    fail(take out)
+}
+
+fn follower_heal_mark(mut marker: std.object.Client, key: String) waits {
+    let due = std.object.deadline_after_ms(marker, BUCKET_LAW_OP_MS)
+    let (observed, _) = std.object.fetch(mut marker, key, list.new(), due)
+    if let Error(NotFound) = observed {} else {
+        fail("VP2: a heal marker GET did not reach the simulator")
+    }
+}
+
+// The law's marker client does not participate in follower reads.
+fn follower_heal_start(mut marker: std.object.Client, time: Clock) -> u64 waits {
+    follower_heal_mark(mut marker, "vp2-healed")
+    host.mono_ns(time)
+}
+
+fn follower_heal_end(mut marker: std.object.Client, time: Clock, healed_ns: u64, wanted: Position,
+    law: String, at: Position) waits {
+    if host.mono_ns(time) - healed_ns > FOLLOWER_HEAL_NS || !types.same(at.store.hi, at.store.lo,
+        wanted.store.hi, wanted.store.lo) || at.branch != wanted.branch || at.version <
+        wanted.version {
+        follower_heal_failed(time, healed_ns, wanted, law, Ok(at))
+    }
+    follower_heal_mark(mut marker, "vp2-reached")
+}
+
+fn follower_snapshot_position(s: Snapshot) -> Position {
+    Position(store: s.store, branch: s.branch, version: s.head)
+}
+
+// Call at the heal. `wanted` names the writer's head by hand.
+fn follower_converges(mut f: Follower, mut marker: std.object.Client, time: Clock, wanted: Position,
+    law: String) -> Snapshot waits {
+    let healed_ns = follower_heal_start(mut marker, time)
+    let observed = at_least(mut f, wanted, clock.deadline_after_ms(healed_ns, BUCKET_LAW_OP_MS))
+    match take observed {
+        Ok(take snap) => {
+            follower_heal_end(mut marker, time, healed_ns, wanted, law, follower_snapshot_position(
+                snap))
+            take snap
+        },
+        Error(_) => follower_heal_failed(time, healed_ns, wanted, law, applied(f, follower_main(
+            f))),
+    }
+}
+
+// Head GETs the sim decided between the two marker GETs.
+fn follower_heal_reads(report: std.sim.s3.Report, law: String) {
+    let mut inside = false
+    let mut closed = false
+    let mut reads = 0u64
+    for item in report.requests {
+        if item.method == "GET" && item.key == "vp2-healed" {
+            inside = true
+        }
+        if item.method == "GET" && item.key == "vp2-reached" {
+            if inside {
+                closed = true
+            };
+            inside = false
+        }
+        if inside && item.method == "GET" && item.key == "head" {
+            reads += 1
+        }
+    }
+    if !closed {
+        fail("VP2: the request log lacks the heal markers")
+    }
+    if reads > FOLLOWER_HEAL_HEAD_READS {
+        let mut out = string.from("bounded progress: ")
+        string.push(mut out, law)
+        string.push(mut out, " follower made ")
+        string.push_u64(mut out, reads)
+        string.push(mut out, " head GETs after the heal, bound 2")
+        fail(take out)
+    }
+}
+
+// L66 (b) and (c): forwards a follower's directory operations to the store's
+// directory. The first open of `pause` waits there while the writer's
+// publication lands: the staged MANIFEST of G is renamed over g's, the
+// directory synced and the paused pack removed; then the open goes on. Once a
+// message arrives on `refuse`, every directory sync fails, so the follower's
+// O1 fails, until the next message.
+type FollowerPausePort: send {
+    directory: Dir,
+    port: core.Served[DirOp],
+    pause: String,
+    staged: String,
+    refuse: Receiver[()]
+}
+
+fn follower_pause_serve(take fixture: FollowerPausePort) -> bool waits {
+    let FollowerPausePort(directory, port: take port, pause: take pause, staged: take staged,
+        refuse: take refuse) = take fixture
+    let mut server = take port
+    let mut files: List[Option[HostFile]] = list.new()
+    list.push(mut files, None)
+    let mut paused = false
+    let mut refusing = false
+    while let Some(take submitted) = provide.next(mut server) {
+        let mut call = take submitted
+        let reply: DirReply = match provide.dir_op(call) {
+            Open(path: width, mode: mode, ..) => {
+                let mut name_bytes: Bytes = list.with_capacity(width)
+                provide.payload(call, 1, mut name_bytes)
+                let name = result.unwrap(string.from_utf8(take name_bytes))
+                if !paused && name == pause {
+                    paused = true
+                    result.unwrap(host.rename(directory, staged, "MANIFEST"))
+                    result.unwrap(host.sync_dir(directory))
+                    result.unwrap(host.remove(directory, pause))
+                }
+                match host.open(directory, name, mode) {
+                    Ok(take file) => {
+                        let id = list.len(files)
+                        list.push(mut files, Some(take file))
+                        File(id)
+                    },
+                    Error(e) => Failed(e),
+                }
+            },
+            ReadAt(file: id, at: at, room: room) => follower_deadline_read(mut server, mut call,
+                mut files, id, room, Some(at)),
+            Read(file: id, room: room) => follower_deadline_read(mut server, mut call, mut files,
+                id, room, None),
+            StatFile(file: id) => {
+                follower_deadline_reply(follower_deadline_file(mut files, id, host.stat_file), fn(
+                    take s) {
+                    Stat(take s)
+                })
+            },
+            SyncDir(..) => {
+                if let Ok(()) = channel.try_receive(refuse) {
+                    refusing = !refusing
+                }
+                if refusing {
+                    Failed(Other(5))
+                } else {
+                    follower_deadline_reply(host.sync_dir(directory), fn(take ignored) {
+                        Done
+                    })
+                }
+            },
+            Sync(file: id) => {
+                follower_deadline_reply(follower_deadline_file(mut files, id, host.sync), fn(
+                    take ignored) {
+                    Done
+                })
+            },
+            TryLockShared(file: id) => {
+                follower_deadline_reply(follower_deadline_file(mut files, id, host.try_lock_shared),
+                    fn(take held) {
+                    Locked(held)
+                })
+            },
+            TryLock(file: id) => {
+                follower_deadline_reply(follower_deadline_file(mut files, id, host.try_lock), fn(
+                    take held) {
+                    Locked(held)
+                })
+            },
+            Unlock(file: id) => {
+                follower_deadline_reply(follower_deadline_file(mut files, id, host.unlock), fn(
+                    take ignored) {
+                    Done
+                })
+            },
+            Close(file: id) => {
+                let file = option.unwrap(replace(mut files[id], None))
+                follower_deadline_reply(host.close(take file), fn(take ignored) {
+                    Done
+                })
+            },
+            Released(id: id) => {
+                let _ = replace(mut files[id], None)
+                continue
+            },
+            _ => fail("pause law: unexpected filesystem operation"),
+        }
+        result.unwrap(provide.reply(mut server, take call, provide.dir_reply(reply)))
+    }
+    paused
 }

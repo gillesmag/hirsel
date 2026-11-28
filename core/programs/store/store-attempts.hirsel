@@ -235,6 +235,7 @@ pub fn look[E: inert, R](r: Reader, s: Snapshot, steps: Option[u64], env: E, bod
     let root = capture_pin_root(s.open, s.branch, s.roots.collections, s.bases)
     let mut pins = pager.empty_tiered_pins(root, partition)
     let mut pending: Option[(format.TieredTarget, types.Failure)] = None
+    let witness = look_witness(r, s)
     loop {
         let attempt = pager.call_attempt(tiered, partition, pager.tiered_window(pins))
         let looked = look_attempt(s, steps, env, body, attempt, pins.frames)
@@ -242,7 +243,16 @@ pub fn look[E: inert, R](r: Reader, s: Snapshot, steps: Option[u64], env: E, bod
             return Ok(take looked)
         }
         match state.stopped {
-            None => return Ok(take looked),
+            None => {
+                // The deciding attempt's Cold touches, pin-map hits included,
+                // are decided at this waiting boundary (§13.5 "Cost").
+                if map.len(state.stamps) != 0 {
+                    if let Some((w, packs)) = view witness {
+                        failure_result_from_rep(read.decide_cold(w, packs, Ok(())))?
+                    }
+                }
+                return Ok(take looked)
+            },
             Some(AttemptPinLimit(problem)) => return Ok(Refused(Cache(problem), list.new())),
             Some(AttemptAllocation(problem)) => return Ok(Refused(Allocation(problem), list.new())),
             Some(AttemptFold(_)) => fail("store: a read attempt cannot wait for a fold"),
@@ -256,11 +266,37 @@ pub fn look[E: inert, R](r: Reader, s: Snapshot, steps: Option[u64], env: E, bod
                 let pager_link = read.reader_requests(r.inner)
                 let source = capture_page_source(pager_link, s.roots.collections, s.bases,
                     state.miss_source)?
-                failure_result_from_rep(object_writer.serve_tiered_miss(source, clone(pins.root),
-                    state, sought, TieredPoint, Some(arc.share(grant)), mut pins, mut pending))?
+                if let Error(problem) = object_writer.serve_tiered_miss(source, clone(pins.root),
+                    state, sought, TieredPoint, Some(arc.share(grant)), mut pins, mut pending) {
+                    return failure_result_from_rep(match view witness {
+                        Some((w, packs)) => read.decide_cold(w, packs, Error(problem)),
+                        None => Error(problem),
+                    })
+                }
             },
         }
     }
+}
+
+// The identity a follower capture's Cold roots came from, its primary's or a
+// tail base's, with the reader's directory authority.
+fn look_witness(r: Reader, s: Snapshot) -> Option[(pager.DirectoryWitness, std.omap.OMap[u64,
+    pages.TieredPagerPack])] {
+    if let Some(inventory) = view s.roots.collections.paging {
+        if let Some(w) = read.reader_witness(r.inner, inventory) {
+            return Some((w, std.omap.snapshot(inventory.packs)))
+        }
+    }
+    if let Some(held) = view s.bases {
+        for at in 0u64 .. list.len(held) {
+            if let Some(inventory) = view held[at].roots.collections.paging {
+                if let Some(w) = read.reader_witness(r.inner, inventory) {
+                    return Some((w, std.omap.snapshot(inventory.packs)))
+                }
+            }
+        }
+    }
+    None
 }
 
 fn look_attempt[E: inert, R](s: Snapshot, steps: Option[u64], env: E, body: fn(Tx, E) -> R,

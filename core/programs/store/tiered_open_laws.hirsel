@@ -473,3 +473,108 @@ fn test_l68_fold_cut_counts_pinned_cold_root(d: Dir, c: Clock, r: Random, tasks:
     }
     close(take reopened)
 }
+
+// L66 (b), the Directory follower arms (§13.5 "Followers on log@1"). A
+// follower captures the Cold-row fixture's row 7 = A at g; each read uses a
+// new reader, so its demand opens the pack named by the captured Cold root.
+fn l66_follower_get(mirror: Follower, s: Snapshot, rows: Table[u64, Bytes]) -> Result[Option[Bytes],
+    Error] waits {
+    get(follower_reader(mirror, VALUE_LIMIT + 1048576)?, s, rows, 7)
+}
+
+fn l66_flip_byte(d: Dir, path: String, at: u64) -> Result[(), Error] waits {
+    let mut file = failure_result_from_rep(manifest.disk_io(host.open(d, path, ReadWrite)))?
+    let mut byte: Bytes = list.with_capacity(1)
+    if failure_result_from_rep(manifest.disk_io(host.read_at(mut file, at, mut byte)))? != 1 {
+        fail("L66 (b): the frame byte is inside the pack")
+    }
+    let mut flipped: Bytes = list.with_capacity(1)
+    list.push(mut flipped, byte[0] ^ 0xFF)
+    host.write_at(mut file, at, flipped) ?=> |problem| Io(problem.error)
+    failure_result_from_rep(manifest.disk_io(host.sync(mut file)))?
+    failure_result_from_rep(manifest.disk_io(host.close(take file)))
+}
+
+@test
+fn test_l66_directory_follower_erased_pack(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let options = directory_cold_follower_options()?
+    let rows = follower_cold_fixture(d, c, r, tasks, options, b"A")?
+    let plan = result.unwrap(follower_plan(Directory, options))
+    let service = follower_law_service(tasks, plan, 1)?
+    let mut ids = followers()
+    {
+        let mirror = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
+            log_authority(d), c, None)?
+        let old = snapshot_follower(mirror, follower_main(mirror))?
+        let root = captured_cold_root(old, rows.id)?
+        let pack = failure_result_from_rep(manifest.paged_pack_path(root.pack))?
+        // A bad checksum in a present pack at g keeps its frame fault.
+        l66_flip_byte(d, pack, root.offset + int.widen(root.len) - 1)?
+        match l66_follower_get(mirror, old, rows) {
+            Error(Corrupt(Fault(why: Absent, ..))) => fail(
+                "L66 (b): a damaged frame at g is not Absent"),
+            Error(Corrupt(Fault(file: name, ..))) if name == pack => (),
+            _ => fail("L66 (b): a damaged frame at g keeps its own fault"),
+        }
+        l66_flip_byte(d, pack, root.offset + int.widen(root.len) - 1)?
+        // The pack erased outside the store while g is current.
+        failure_result_from_rep(manifest.disk_io(host.remove(d, pack)))?
+        match l66_follower_get(mirror, old, rows) {
+            Error(Corrupt(Fault(file: name, offset: at, why: Absent))) if name == pack && at ==
+                root.offset => (),
+            _ => fail("L66 (b): an erased pack at g is Corrupt(Absent) at its pack and offset"),
+        }
+    }
+    close_follower_service(take service)
+}
+
+// A demand paused before its pack open while the writer publishes G and the
+// pack is removed: the open fails, and the read is `Reclaimed(G)`.
+@test
+fn test_l66_directory_follower_paused_pack_open(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
+    Result[(), Error] waits {
+    let options = directory_cold_follower_options()?
+    let rows = follower_cold_fixture(d, c, r, tasks, options, b"A")?
+    let plan = result.unwrap(follower_plan(Directory, options))
+    let service = follower_law_service(tasks, plan, 2)?
+    let mut ids = followers()
+    let pack = {
+        let direct = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
+            log_authority(d), c, None)?
+        let s = snapshot_follower(direct, follower_main(direct))?
+        failure_result_from_rep(manifest.paged_pack_path(captured_cold_root(s, rows.id)?.pack))?
+    }
+    let at_g = failure_result_from_rep(manifest.read_page_manifest_bytes(d))?
+    let (proxy, take port) = provide.dir(bytes 1048576)
+    let (_kept, refuse): (Sender[()], Receiver[()]) = channel.new(1)
+    let observer = task.spawn(tasks, bytes 1048576, FollowerPausePort(directory: d, port: take port,
+        pause: clone(pack), staged: string.from("MANIFEST.next"), refuse: take refuse),
+        follower_pause_serve)
+    {
+        let mirror = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
+            log_authority(proxy), c, None)?
+        let old = snapshot_follower(mirror, follower_main(mirror))?
+        let g = directory_generation(d)?
+        let mut writing = open(tasks, d, c, r, options)?
+        l96_put_bytes(mut writing, rows, 8, b"B")?
+        let _ = checkpoint(mut writing)?
+        close(take writing)?
+        let published = directory_generation(d)?
+        if published <= g {
+            fail("L66 (b): the writer's cut publishes a newer generation")
+        }
+        // G's MANIFEST waits beside g's; the paused open renames it in.
+        let at_published = failure_result_from_rep(manifest.read_page_manifest_bytes(d))?
+        failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST.next", at_published))?
+        failure_result_from_rep(manifest.publish_page_manifest_bytes(d, at_g))?
+        expect_reclaimed(l66_follower_get(mirror, old, rows), published,
+            "L66 (b): a demand paused before its pack open across G gets Reclaimed(G)")
+    }
+    close_follower_service(take service)?
+    drop(take proxy)
+    if !result.unwrap(task.join(take observer)) {
+        fail("L66 (b): the demand never opened the captured pack")
+    }
+    Ok(())
+}

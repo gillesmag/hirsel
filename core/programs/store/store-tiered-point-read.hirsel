@@ -111,5 +111,5 @@ pub fn tx_page_source(pager: Option[View[Sender[TieredPagerMessage]]], tree: pag
         fail("store: a Cold edge has no pack inventory")
     }
     Ok(TieredPageSource(pager: Some(channel.sender(requests)), packs: std.omap.snapshot(
-        inventory.packs), next_stamp: inventory.next_stamp, deadline: 0))
+        inventory.packs), next_stamp: inventory.next_stamp, deadline: 0, witness: None))
 }

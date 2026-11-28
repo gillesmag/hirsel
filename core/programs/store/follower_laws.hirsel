@@ -859,7 +859,7 @@ fn follower_cancel_apply(take job: FollowerCancelApply) waits {
         published: take published, hold: take hold) = take job
     let mut replica = Follower(open: history.HISTORY_OPEN_LIMIT | 1, pager: None, slot: take slot,
         workers: None, on_log: true, op_ms: 0, clock: current_clock, capture: take capture,
-        stopped: None)
+        stopped: None, directory: None)
     let due = clock.deadline_after_ms(host.mono_ns(current_clock), BUCKET_LAW_OP_MS)
     let _ = result.unwrap(catch_up(mut replica, due))
     result.unwrap(channel.send(published, result.unwrap(snapshot_follower(replica, follower_main(
@@ -937,120 +937,56 @@ fn follower_replay_deadline_with_read_in_flight(r: Random, tasks: Tasks) -> Resu
     follower_deadline_trial(r, tasks, true)
 }
 
-// VP2 epilogue: post-heal bounded convergence. After a law's scripted faults
-// heal (every hold released, no fault left in the plan), a follower must reach
-// the writer's head within one object poll interval of sim time and at most
-// two head GETs.
-// The bound's source: STORE §12.10 names no follower poll interval, so the
-// interval is `at_least`'s object poll, 10 ms (store-followers.hirsel), and the
-// heal model is bucket_law_sim's: `std.sim.net` latency 0 and an empty fault
-// list, so a request sent after the heal is answered at the virtual instant it
-// is sent. The first wait after the heal reads the head (§12.5 "Fresh": one
-// head GET plus the entries the follower lacks). If that read raced the heal,
-// the next poll 10 ms later reads it again. Hence 10 ms and 2 head GETs.
-// Every request of a heal shares one virtual instant, so the head GETs are
-// counted between two marker GETs the law sends, not by time.
-// A miss fails with "bounded progress:", which sim-campaign records as the
-// seed's failure class.
-const FOLLOWER_HEAL_NS: u64 = 10000000
-
-const FOLLOWER_HEAL_HEAD_READS: u64 = 2
-
-fn follower_heal_failed(time: Clock, healed_ns: u64, wanted: Position, law: String,
-    observed: Result[Position, Error]) -> Never {
-    let mut out = string.from("bounded progress: ")
-    string.push(mut out, law)
-    match observed {
-        Ok(at) => {
-            string.push(mut out, " follower at branch ")
-            string.push_u64(mut out, int.widen(at.branch))
-            string.push(mut out, " version ")
-            string.push_u64(mut out, at.version)
-        },
-        Error(_) => string.push(mut out, " follower with no applied main branch"),
-    }
-    string.push(mut out, " did not reach branch ")
-    string.push_u64(mut out, int.widen(wanted.branch))
-    string.push(mut out, " version ")
-    string.push_u64(mut out, wanted.version)
-    string.push(mut out, " within 10000000 ns of the heal (elapsed ")
-    string.push_u64(mut out, host.mono_ns(time) - healed_ns)
-    string.push(mut out, " ns)")
-    fail(take out)
-}
-
-fn follower_heal_mark(mut marker: std.object.Client, key: String) waits {
-    let due = std.object.deadline_after_ms(marker, BUCKET_LAW_OP_MS)
-    let (observed, _) = std.object.fetch(mut marker, key, list.new(), due)
-    if let Error(NotFound) = observed {} else {
-        fail("VP2: a heal marker GET did not reach the simulator")
-    }
-}
-
-// The law's marker client does not participate in follower reads.
-fn follower_heal_start(mut marker: std.object.Client, time: Clock) -> u64 waits {
-    follower_heal_mark(mut marker, "vp2-healed")
-    host.mono_ns(time)
-}
-
-fn follower_heal_end(mut marker: std.object.Client, time: Clock, healed_ns: u64, wanted: Position,
-    law: String, at: Position) waits {
-    if host.mono_ns(time) - healed_ns > FOLLOWER_HEAL_NS || !types.same(at.store.hi, at.store.lo,
-        wanted.store.hi, wanted.store.lo) || at.branch != wanted.branch || at.version <
-        wanted.version {
-        follower_heal_failed(time, healed_ns, wanted, law, Ok(at))
-    }
-    follower_heal_mark(mut marker, "vp2-reached")
-}
-
-fn follower_snapshot_position(s: Snapshot) -> Position {
-    Position(store: s.store, branch: s.branch, version: s.head)
-}
-
-// Call at the heal. `wanted` names the writer's head by hand.
-fn follower_converges(mut f: Follower, mut marker: std.object.Client, time: Clock, wanted: Position,
-    law: String) -> Snapshot waits {
-    let healed_ns = follower_heal_start(mut marker, time)
-    let observed = at_least(mut f, wanted, clock.deadline_after_ms(healed_ns, BUCKET_LAW_OP_MS))
-    match take observed {
-        Ok(take snap) => {
-            follower_heal_end(mut marker, time, healed_ns, wanted, law, follower_snapshot_position(
-                snap))
-            take snap
-        },
-        Error(_) => follower_heal_failed(time, healed_ns, wanted, law, applied(f, follower_main(
-            f))),
-    }
-}
-
-// Head GETs the sim decided between the two marker GETs.
-fn follower_heal_reads(report: std.sim.s3.Report, law: String) {
-    let mut inside = false
-    let mut closed = false
-    let mut reads = 0u64
-    for item in report.requests {
-        if item.method == "GET" && item.key == "vp2-healed" {
-            inside = true
+// L66 (a), Directory: a capture of A at g keeps reading A after B is only
+// journaled. A checkpoint then publishes G = g + 1 at the same branch version
+// and leaves row 7's pack in place. With no poll in between, a warm and a cold
+// reader of the old capture both get Reclaimed(G); a new capture reads B.
+@test
+fn test_l66_directory_follower_publication_ends_capture(d: Dir, c: Clock, r: Random,
+    tasks: Tasks) -> Result[(), Error] waits {
+    let options = directory_cold_follower_options()?
+    let rows = follower_cold_fixture(d, c, r, tasks, options, b"A")?
+    let plan = result.unwrap(follower_plan(Directory, options))
+    let service = follower_law_service(tasks, plan, 1)?
+    let mut ids = followers()
+    {
+        let mut mirror = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
+            log_authority(d), c, None)?
+        let old = snapshot_follower(mirror, follower_main(mirror))?
+        let warm = follower_reader(mirror, VALUE_LIMIT + 1048576)?
+        let g = directory_generation(d)?
+        let pack = failure_result_from_rep(manifest.paged_pack_path(captured_cold_root(old,
+            rows.id)?.pack))?
+        if get(warm, old, rows, 7)? != Some(b"A") {
+            fail("L66 (a): the capture at g reads A")
         }
-        if item.method == "GET" && item.key == "vp2-reached" {
-            if inside {
-                closed = true
-            };
-            inside = false
+        let mut writing = open(tasks, d, c, r, options)?
+        l96_put_bytes(mut writing, rows, 8, b"B")?
+        if get(warm, old, rows, 7)? != Some(b"A") || directory_generation(d)? != g {
+            fail("L66 (a): a journal commit with no cut keeps the capture")
         }
-        if inside && item.method == "GET" && item.key == "head" {
-            reads += 1
+        let _ = checkpoint(mut writing)?
+        close(take writing)?
+        let Ok(_) = host.open(d, pack, Read) else {
+            fail("L66 (a): the publishing cut keeps row 7's pack")
+        }
+        expect_reclaimed(get(warm, old, rows, 7), g + 1,
+            "L66 (a): a warm reader of g gets Reclaimed(G)")
+        expect_reclaimed(l66_scan_first(warm, old, rows), g + 1,
+            "L66 (a): a scan of g gets Reclaimed(G)")
+        drop(take warm)
+        expect_reclaimed(get(follower_reader(mirror, VALUE_LIMIT + 1048576)?, old, rows, 7), g + 1,
+            "L66 (a): a cold reader of g gets Reclaimed(G)")
+        let current = fresh(mut mirror, clock.deadline_after_ms(host.mono_ns(c), BUCKET_LAW_OP_MS))?
+        if get(follower_reader(mirror, VALUE_LIMIT + 1048576)?, current, rows, 8)? != Some(b"B") {
+            fail("L66 (a): a capture after catch-up reads B")
         }
     }
-    if !closed {
-        fail("VP2: the request log lacks the heal markers")
-    }
-    if reads > FOLLOWER_HEAL_HEAD_READS {
-        let mut out = string.from("bounded progress: ")
-        string.push(mut out, law)
-        string.push(mut out, " follower made ")
-        string.push_u64(mut out, reads)
-        string.push(mut out, " head GETs after the heal, bound 2")
-        fail(take out)
-    }
+    close_follower_service(take service)
+}
+
+fn l66_scan_first(reading: Reader, s: Snapshot, rows: Table[u64, Bytes]) -> Result[Option[(u64,
+    Bytes)], Error] waits {
+    let mut scanned = scan(reading, s, rows, Unbounded, Unbounded)?
+    next(reading, mut scanned)
 }

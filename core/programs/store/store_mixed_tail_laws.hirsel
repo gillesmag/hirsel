@@ -449,3 +449,60 @@ fn mixed_same_reads(a: List[Read], b: List[Read]) -> bool {
     }
     true
 }
+
+// L107 and L110, the Directory follower arm (§13.5 "Followers on log@1"): a
+// follower whose primary is Memory reads the literal tail through its only
+// Tiered projector image, so the reader's pin map holds the image's Cold
+// frames. The writer then replaces the image and publishes G with a cut. The
+// same reader's next `look` at the old capture is Cold-dependent and gets
+// `Reclaimed(G)`, though every frame it needs is in its map and the pack is
+// still on disk. A read of the old primary that uses only Hot slots still
+// succeeds.
+@test
+fn test_l107_directory_follower_image_ends_capture(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
+    Result[(), Error] waits {
+    let options = l70_open_options(300000000)?
+    let (image, expected) = mixed_capture(d, c, r, tasks, options, true, false, true)?
+    let (take writing, take fixture) = mixed_reopen(d, c, r, tasks, options, image)?
+    close(take writing)?
+    let plan = result.unwrap(follower_plan(Directory, directory_cold_follower_options()?))
+    let service = follower_law_service(tasks, plan, 1)?
+    let mut ids = followers()
+    {
+        let mirror = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
+            log_authority(d), c, None)?
+        let old = snapshot_follower(mirror, follower_main(mirror))?
+        let reading = follower_reader(mirror, VALUE_LIMIT + 1048576)?
+        let first: (ProjectionDecl, Table[u64, Bytes]) = (clone(fixture.decl), clone(
+            fixture.source))
+        let Seen(Seen(value: Ok((take seen, _)), ..)) = look(reading, old, Some(
+            PROJECTOR_LAW_STEPS), take first, mixed_pages)? else {
+            fail("L107: the follower reads its tail through the Cold image")
+        }
+        if seen != expected {
+            fail("L107: the follower's tail is the hand difference of image and head")
+        }
+        let g = directory_generation(d)?
+        let (take republishing, take rebound) = mixed_reopen(d, c, r, tasks, options, image)?
+        let mut republished = take republishing
+        mixed_write(mut republished, rebound.source, 40u64, Some(mixed_value(69, 1)))?
+        project_until_idle(mut republished, Limits(rows: 64, byte_limit: 65536))?
+        if tail_image_of(republished, rebound.decl)? == image {
+            fail("L107: the writer replaces the image")
+        }
+        let _ = checkpoint(mut republished)?
+        close(take republished)?
+        let published = directory_generation(d)?
+        if published <= g {
+            fail("L107: the cut publishes a newer generation")
+        }
+        let again: (ProjectionDecl, Table[u64, Bytes]) = (clone(fixture.decl), clone(
+            fixture.source))
+        expect_reclaimed(look(reading, old, Some(PROJECTOR_LAW_STEPS), take again, mixed_pages),
+            published, "L107: a completed look through the replaced image gets Reclaimed(G)")
+        if get(reading, old, fixture.source, 10u64)? != Some(mixed_value(68, 1)) {
+            fail("L107: a Hot-only read of the old primary still succeeds")
+        }
+    }
+    close_follower_service(take service)
+}

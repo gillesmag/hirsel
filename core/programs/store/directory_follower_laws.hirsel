@@ -206,3 +206,25 @@ fn test_directory_follower_cold_projector_image(d: Dir, c: Clock, r: Random, tas
     }
     close_follower_service(take service)
 }
+
+// The generation of the MANIFEST the directory names now (§3.3b).
+fn directory_generation(d: Dir) -> Result[u64, Error] waits {
+    let (_, _, selected) = failure_result_from_rep(capture.read_only_manifest(d))?
+    Ok(selected.generation)
+}
+
+// The Cold root of a captured Tiered table: the frame its first demand opens.
+fn captured_cold_root(s: Snapshot, collection: u32) -> Result[std.page.PagePtr, Error] {
+    let id = failure_result_from_rep(catalog.prefix(collection))?
+    let Some((ColdPage(root), _)) = std.page.collection_slot(s.roots.collections.root, id) else {
+        fail("the captured Tiered table has no Cold root")
+    }
+    Ok(root)
+}
+
+fn expect_reclaimed[T](observed: Result[T, Error], generation: u64, law: String) {
+    match observed {
+        Error(Reclaimed(floor)) if floor == generation => (),
+        _ => fail(clone(law)),
+    }
+}

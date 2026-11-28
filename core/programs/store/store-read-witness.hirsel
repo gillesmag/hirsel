@@ -1,0 +1,90 @@
+// A Directory follower decides every Cold-dependent result against the
+// MANIFEST its directory names now (§13.5 "Followers on log@1 (Directory)").
+// The result is staged first; the open of the matching MANIFEST is the read's
+// linearization point.
+// A different candidate seen across the O1 barrier restarts the witness; past
+// this many the read reports contention.
+const WITNESS_RESTARTS: u64 = 4
+
+pub fn tiered_witness(inventory: pages.TieredReadInventory, directory: Option[View[Dir]]) -> Option[
+    pager.DirectoryWitness] {
+    let Some(d) = directory else {
+        return None
+    }
+    let Some((store, digest)) = inventory.directory else {
+        return None
+    }
+    Some(pager.DirectoryWitness(directory: d, store: store, digest: digest,
+        generation: inventory.generation))
+}
+
+pub fn reader_witness(r: ReaderState, inventory: pages.TieredReadInventory) -> Option[
+    pager.DirectoryWitness] {
+    let directory: Option[View[Dir]] = match view r.directory {
+        Some(d) => Some(view d),
+        None => None,
+    }
+    tiered_witness(inventory, directory)
+}
+
+// Same identity: Ok. A durable newer generation of the same store:
+// `Reclaimed(G)`, after O1. Another store: `Foreign`. Anything else is its
+// own error and gives no floor.
+pub fn directory_witness(w: pager.DirectoryWitness) -> Result[(), types.Failure] waits {
+    let mut restarts = 0u64
+    loop {
+        let raw = manifest.read_page_manifest_bytes(w.directory)?
+        if std.sha256.hash(raw) == w.digest {
+            return Ok(())
+        }
+        let (store, selected) = manifest.disk_read_page_manifest("MANIFEST", raw)?
+        if store != w.store {
+            return Error(Foreign)
+        }
+        if selected.generation <= w.generation {
+            return Error(format.disk_fault("MANIFEST", 0, Regressed))
+        }
+        manifest.disk_io(host.sync_dir(w.directory))?
+        if manifest.read_page_manifest_bytes(w.directory)? == raw {
+            return Error(Reclaimed(selected.generation))
+        }
+        restarts += 1
+        if restarts == WITNESS_RESTARTS {
+            return Error(Held)
+        }
+    }
+}
+
+// Releases a staged Cold-dependent result through the witness. A Dangling
+// fault at a pack the captured inventory lists is reopened before the witness
+// (after the failed open, never before it): NotFound there is the evidence of
+// absence, `Corrupt(Absent)` at that pack and offset when g still matches. A
+// present pack keeps its own fault.
+pub fn decide_cold[R](w: pager.DirectoryWitness, packs: std.omap.OMap[u64, pages.TieredPagerPack],
+    take staged: Result[R, types.Failure]) -> Result[R, types.Failure] waits {
+    let absent = match staged {
+        Error(Corrupt(types.FaultRep(file: file, offset: at, why: Dangling(_)))) => missing_pack(
+            w.directory, packs, file, at)?,
+        _ => None,
+    }
+    directory_witness(w)?
+    if let Some(take fault) = take absent {
+        return Error(take fault)
+    }
+    take staged
+}
+
+fn missing_pack(d: Dir, packs: std.omap.OMap[u64, pages.TieredPagerPack], file: String, at: u64) ->
+    Result[Option[types.Failure], types.Failure] waits {
+    let mut listed = std.omap.range(packs, Unbounded, Unbounded)
+    while let Some((seq, _)) = std.omap.next(mut listed) {
+        let path = manifest.paged_pack_path(seq)?
+        if path == file {
+            return match host.open(d, path, Read) {
+                Error(NotFound) => Ok(Some(format.disk_fault(path, at, Absent))),
+                _ => Ok(None),
+            }
+        }
+    }
+    Ok(None)
+}

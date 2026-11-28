@@ -174,7 +174,8 @@ fn drain_cut(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]],
         next_stamp)) {
         Ok(paging) => {
             let source = pager.TieredPageSource(pager: Some(channel.sender(requests)),
-                packs: std.omap.snapshot(paging.packs), next_stamp: next_stamp, deadline: 0)
+                packs: std.omap.snapshot(paging.packs), next_stamp: next_stamp, deadline: 0,
+                witness: None)
             failure_result_from_rep(pager.drain_cut_queue(source, manifest.pack_lists(
                 installed).deferred, manifest.pack_lists(installed).deferred_next, mut queue,
                 moving, budget))

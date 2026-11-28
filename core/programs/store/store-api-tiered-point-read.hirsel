@@ -57,3 +57,17 @@ fn retry_tiered_read_with[R](take backend: pager.TieredPageBackend, packs: std.o
         failure_result_to_rep(read_row(attempt, visible))
     }))
 }
+
+fn retry_tiered_read_witnessed[R](take backend: pager.TieredPageBackend, packs: std.omap.OMap[u64,
+    pages.TieredPagerPack], next_stamp: u64, deadline: u64, witness: Option[pager.DirectoryWitness],
+    root_grant: Arc[pager.TieredReaderGrant], root: pager.TieredPinRoot, key: Bytes, upper: Option[
+    View[Bytes]], direction: pager.TieredDirection, read_row: scoped[view] fn(core.Cell[
+    pager.TieredTouchSet], Map[pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[R,
+    Error]) -> Result[R, Error] waits {
+    failure_result_from_rep(read.retry_tiered_read_witnessed(take backend, packs, next_stamp,
+        deadline, witness, root_grant, root, key, upper, direction, scoped fn(attempt: core.Cell[
+        pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]]) ->
+        Result[R, types.Failure] {
+        failure_result_to_rep(read_row(attempt, visible))
+    }))
+}

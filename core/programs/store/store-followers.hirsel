@@ -22,7 +22,10 @@ pub opaque type Follower {
     op_ms: u64,
     clock: Clock,
     capture: Arc[object_writer.FollowCapture],
-    stopped: Option[StoreCapacity]
+    stopped: Option[StoreCapacity],
+    // The directory authority a Directory follower's readers witness their
+    // Cold results through (§13.5 "Followers on log@1").
+    directory: Option[Dir]
 }
 
 type FollowerObservation: send = FollowerReached(Option[Arc[object_writer.FollowCapture]], Snapshot,
@@ -295,10 +298,13 @@ pub fn follower(mut source: Followers, take slot: FollowerSlot, take authority: 
     expect: Option[StoreId]) -> Result[Follower, Error] waits {
     let minted = failure_result_from_rep(history.history_next_id(source.issued))?
     let opened = history.HISTORY_OPEN_LIMIT | minted
+    let mut witnessed: Option[Dir] = None
     let (take transport, take workers, on_log, op_ms, due): (object_writer.FollowerTransport,
         Option[std.object.Workers], bool, u64, u64) = match (slot.plan.kind, take authority) {
-        (Directory, LogAuthority(directory, _)) => (DirectoryFollow(directory, c, opened), None,
-            true, 0u64, 0u64),
+        (Directory, LogAuthority(directory, _)) => {
+            witnessed = Some(directory)
+            (DirectoryFollow(directory, c, opened), None, true, 0u64, 0u64)
+        },
         (Bucket(lanes), ObjectAuthority(take config)) => object_follow_transport(take config, lanes,
             1)?,
         (Bucket(lanes), SimAuthority(take config)) => object_follow_transport(take config, lanes,
@@ -314,7 +320,7 @@ pub fn follower(mut source: Followers, take slot: FollowerSlot, take authority: 
     task.check_cancel()
     source.issued = minted
     Ok(Follower(open: opened, pager: take requests, slot: take slot, workers: take workers, on_log,
-        op_ms, clock: c, capture: take captured, stopped: None))
+        op_ms, clock: c, capture: take captured, stopped: None, directory: take witnessed))
 }
 
 fn object_follow_transport(take config: ObjectAuthorityConfig, lanes: std.object.LaneConfig,
@@ -619,6 +625,9 @@ fn log_floor(directory: Dir, store_id: StoreId, ceiling: u64, at_most: u64) -> R
         Some((store, std.sha256.hash(raw))))?
     let resident = failure_result_from_rep(journal.journal_account(recovered))?
     failure_result_from_rep(catalog.over_ceiling(resident, ceiling))?
+    // O1 (§3.3b) before the floor is taken: a generation seen for the first
+    // time is made durable, then reread unchanged (§13.5 "Capture").
+    failure_result_from_rep(manifest.disk_io(host.sync_dir(directory)))?
     failure_result_from_rep(object_writer.check_read_only_manifest(directory, raw))?
     let pager.JournalReplay(state: take state, next_node, ..) = take recovered
     Ok(Some(failure_result_from_rep(object_writer.follow_capture(store_key_to_rep(id), take state,
