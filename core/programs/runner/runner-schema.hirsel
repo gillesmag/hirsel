@@ -225,8 +225,7 @@ fn settle_held[G: send, H: shareable + inert + send](db: store.Db, mut stage: st
         list.push(mut registered, triggers.identity_path(entry.described.identity))
     }
     if let Some(prior) = current {
-        let codec: std.codec.Codec[Describe] = std.codec.of()
-        let old = std.codec.decode(codec, prior) ?=> |problem| Store(Decode(problem))
+        let old = decode_description(prior) ?=> Store
         for entry in old.exported {
             list.push(mut registered, triggers.identity_path(entry.described.identity))
         }

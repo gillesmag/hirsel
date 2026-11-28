@@ -52,8 +52,8 @@ fn webhook_trigger_place(mut r: Registry[WebhookTriggerGrant, TriggerLawTables])
     use_trigger_tables(mut r, fn(h: TriggerLawTables) -> triggers.Tables {
         clone(h.triggers)
     })
-    transact(mut r, code.describe(webhook_trigger_schedule), 131072, DEFAULT_STEPS)?
-    transact(mut r, code.describe(trigger_law_body), 131072, DEFAULT_STEPS)?
+    transact_recovered(mut r, code.describe(webhook_trigger_schedule), 131072, DEFAULT_STEPS)?
+    transact_recovered(mut r, code.describe(trigger_law_body), 131072, DEFAULT_STEPS)?
     granted(mut r, code.describe(webhook_trigger_send), 131072, DEFAULT_STEPS)?
     let mut fields: List[FieldSource] = list.new()
     list.push(mut fields, FieldSource(field: "test", source: Body))

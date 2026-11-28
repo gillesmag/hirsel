@@ -471,9 +471,9 @@ fn kept_place(mut r: Calls) -> Result[(), runner.RegisterError] {
     runner.use_trigger_tables(mut r, fn(h: Hd) -> runner.triggers.Tables {
         ping_tables(h)
     })
-    runner.transact(mut r, code.describe(keep), 65536u64, runner.DEFAULT_STEPS)?
-    runner.transact(mut r, code.describe(kept), 65536u64, runner.DEFAULT_STEPS)?
-    runner.transact(mut r, code.describe(ping_outcome), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(keep), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(kept), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(ping_outcome), 65536u64, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(ping), 65536u64, runner.DEFAULT_STEPS)
 }
 
@@ -634,7 +634,7 @@ fn schema(mut d: store.Declare) -> Result[Hd, store.Error] {
 }
 
 fn place(mut r: Calls) -> Result[(), runner.RegisterError] {
-    runner.transact(mut r, code.describe(kept), 65536u64, runner.DEFAULT_STEPS)
+    runner.transact_recovered(mut r, code.describe(kept), 65536u64, runner.DEFAULT_STEPS)
 }
 
 // The reply of every transact here: Result[u64, u32].
@@ -650,11 +650,8 @@ fn reply() -> std.codec.Codec[Result[u64, u32]] {
 
 // A key as a client builds it: identity ++ fingerprint(A) ++ fingerprint(reply).
 fn key_of[A, R](id: View[Bytes], ca: std.codec.Codec[A], cr: std.codec.Codec[R]) -> Bytes {
-    let mut key: Bytes = list.new()
-    list.append(mut key, id)
-    std.codec.put_u64(result.unwrap(std.codec.schema_fingerprint(ca)), mut key)
-    std.codec.put_u64(result.unwrap(std.codec.schema_fingerprint(cr)), mut key)
-    key
+    runner.entry_key(id, result.unwrap(std.codec.schema_fingerprint(ca)), result.unwrap(
+        std.codec.schema_fingerprint(cr)), Some(Recovered))
 }
 
 fn u64_arg(x: u64) -> Bytes {
@@ -721,11 +718,11 @@ fn unit_grant(seed: (), unused_handles: Hd, context: runner.TriggerContext) -> R
 
 fn ping_call(client: runner.wire_client.Conn, ping_keys: List[Bytes], key: Bytes, position: u64,
     arg: u64) -> u64 waits {
-    runner.wire_client.send_frame(client, Call(client.stream, position, runner.wire_client.slot(
-        ping_keys, key), 1000u32, u64_arg(arg)))
+    runner.wire_client.send_frame(client, runner.single_call(client.stream, position,
+        runner.wire_client.slot(ping_keys, key), 1000u32, u64_arg(arg)))
     loop {
         match runner.wire_client.next(client) {
-            Ok(Batch(_, _, _, done)) => for item in done {
+            Ok(Batch(_, _, _, done, _)) => for item in done {
                 if item.p == position {
                     let Returned(raw) = view item.outcome else {
                         fail("local: call not returned")

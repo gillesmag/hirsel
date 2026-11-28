@@ -45,11 +45,8 @@ fn e1(take x: u64) -> Result[u64, Capacity] {
 // A key as a client builds it: identity ++ fingerprint(A) ++ fingerprint(R), from
 // code.identity and the std codec, not from the runner.
 fn key_of[A, R](id: View[Bytes], ca: std.codec.Codec[A], cr: std.codec.Codec[R]) -> Bytes {
-    let mut key: Bytes = list.new()
-    list.append(mut key, id)
-    std.codec.put_u64(result.unwrap(std.codec.schema_fingerprint(ca)), mut key)
-    std.codec.put_u64(result.unwrap(std.codec.schema_fingerprint(cr)), mut key)
-    key
+    runner.entry_key(id, result.unwrap(std.codec.schema_fingerprint(ca)), result.unwrap(
+        std.codec.schema_fingerprint(cr)), None)
 }
 
 fn u32_arg(x: u32) -> Bytes {
@@ -316,7 +313,7 @@ pub fn law_p15_types_roundtrip() -> bool {
     list.push(mut id, 1u8)
     let mut out: Bytes = list.new()
     let d = runner.Described(kind: Transact, identity: take id, args: u32_arg(1u32),
-        result: u32_arg(2u32))
+        result: u32_arg(2u32), recovery: Some(Recovered))
     result.unwrap(std.codec.encode(dc, d, mut out))
     let back = match std.codec.decode(dc, out) {
         Ok(take x) => take x,

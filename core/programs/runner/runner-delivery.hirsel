@@ -2,11 +2,8 @@
 // for a consumer that reads its variants.
 type DeliveryOutcome: send = Immediate(Outcome) | EncodedOutcome(Bytes)
 
-type DeliveryRow: send {
-    stream: Bytes,
-    p: u64,
-    outcome: DeliveryOutcome
-}
+type DeliveryRow: send = DeliveryRow(stream: Bytes, p: u64, outcome: DeliveryOutcome,
+    credit: Option[CreditPart]) | LocalDelivery(u64, DeliveryOutcome, Option[CreditPart])
 
 type EncodedDone: send {
     stream: StreamId,
@@ -25,7 +22,9 @@ fn unpack_outcome(take outcome: DeliveryOutcome) -> Outcome {
 }
 
 fn unpack_delivery(take row: DeliveryRow) -> KeyedDone {
-    let DeliveryRow(stream: take stream, p: p, outcome: take outcome) = take row
+    let DeliveryRow(stream: take stream, p: p, outcome: take outcome, ..) = take row else {
+        fail("runner: local completion on the stream transport")
+    }
     KeyedDone(stream: take stream, p: p, outcome: unpack_outcome(take outcome))
 }
 
@@ -48,7 +47,7 @@ fn materialize_done(take rows: List[EncodedDone]) -> List[Done] {
 
 fn all_encoded(rows: List[DeliveryRow]) -> bool {
     for row in rows {
-        if let Immediate(_) = row.outcome {
+        if let DeliveryRow(outcome: EncodedOutcome(_), ..) = row {} else {
             return false
         }
     }
@@ -66,10 +65,10 @@ fn materialize_outcomes(take frame: Frame, take packed: List[EncodedDone]) -> Fr
     if list.len(packed) == 0u64 {
         return take frame
     }
-    let Batch(version, take complete, take groups, _) = take frame else {
+    let Batch(version, take complete, take groups, _, take local) = take frame else {
         fail("runner: packed outcomes outside Batch")
     }
-    Batch(version, take complete, take groups, materialize_done(take packed))
+    Batch(version, take complete, take groups, materialize_done(take packed), take local)
 }
 
 fn wire_encoded_answer[G: send](mut s: WireSession[G], mut completed: List[u64], drain: Option[
@@ -78,7 +77,8 @@ fn wire_encoded_answer[G: send](mut s: WireSession[G], mut completed: List[u64],
     if wire_cut_at(drain, s.clock) {
         return Ok(())
     }
-    let DeliveryRow(stream: take stream, p: p, outcome: EncodedOutcome(take raw)) = take told else {
+    let DeliveryRow(stream: take stream, p: p, outcome: EncodedOutcome(take raw), ..) =
+        take told else {
         fail("runner: expected receipt bytes")
     }
     let mut at = 0u64
@@ -96,17 +96,18 @@ fn wire_encoded_answer[G: send](mut s: WireSession[G], mut completed: List[u64],
         let owed = replace(mut h.owed, list.new())
         h.queued += list.len(owed)
         for take owing in owed {
-            let WireOwed(generation: generation, reply: take backing) = take owing
+            let WireOwed(generation: generation, reply: take backing, credit: take credit) =
+                take owing
             list.push(mut completed, generation)
             let mut reply = take backing
             list.append(mut reply, raw)
-            let mark: WireMark = if tag <= 1u32 {
+            let mark: WireMarkKind = if tag <= 1u32 {
                 WriteUnit(clone(key))
             } else {
                 Unit(clone(key))
             }
             list.push(mut done, EncodedDone(stream: h.stream, p: h.p, raw: take reply))
-            list.push(mut marks, take mark)
+            list.push(mut marks, WireMark(kind: take mark, credit: take credit))
         }
         if h.queued != 0u64 {
             map.insert(mut s.held, take key, take h)
@@ -120,10 +121,10 @@ fn encode_delivery_frame(out: std.wsock.Outbound, frame: Frame, groups: List[Owe
     if list.len(rows) == 0u64 {
         return encode_published_frame(out, frame, groups)
     }
-    let Batch(version, _, _, _) = view frame else {
+    let Batch(version, _, _, _, local) = view frame else {
         fail("runner: packed outcomes outside Batch")
     }
-    let mut size = 24u64
+    let mut size = BATCH_HEADER_BYTES + wire_local_done_bytes(local)
     for row in rows {
         size += DONE_POSITION_BYTES + list.len(row.raw)
     }
@@ -139,6 +140,8 @@ fn encode_delivery_frame(out: std.wsock.Outbound, frame: Frame, groups: List[Owe
             std.codec.put_u64(row.p, mut dst)
             list.append(mut dst, row.raw)
         }
+        let codec: std.codec.Codec[List[LocalDone]] = std.codec.of_list()
+        std.codec.encode(codec, local, mut dst) ?=> |_| 1011u16
         Ok(())
     })
 }
@@ -152,8 +155,8 @@ fn call_answer_with_expiry(take waiter: CallWaiter, stream: Bytes, p: u64,
     take outcome: DeliveryOutcome, replayed: bool, expires: Option[u64]) -> CallAnswer {
     let CallWaiter(owner: owner, target: take target) = take waiter
     match take target {
-        WireReply(take to) => CallAnswer(Recipient(owner: owner, to: take to), DeliveryRow(
-            stream: clone(stream), p: p, outcome: take outcome)),
+        WireReply(take to, take credit) => CallAnswer(Recipient(owner: owner, to: take to),
+            DeliveryRow(stream: clone(stream), p: p, outcome: take outcome, credit: take credit)),
         RelayReply(take recipient) => RelayAnswer(take recipient, take outcome, replayed, expires),
     }
 }

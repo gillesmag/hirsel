@@ -92,7 +92,7 @@ pub struct Caller {
     pub issuer: u8,
     pub subject: Vec<u8>,
 }
-/// One room's delta in a Live frame (RUNNER-SPEC §3, hirsel.4).
+/// One room's delta in a Live frame (RUNNER-SPEC §3, hirsel.5).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Part {
     pub sub: u32,

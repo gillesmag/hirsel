@@ -157,6 +157,9 @@ pub unsafe extern "C" fn hirsel_core_launch_word(
     field: u64,
     index: u64,
 ) -> u64 {
+    if let Some(word) = hirsel_core_ids::launch::describe_version_word(field, index) {
+        return word;
+    }
     // SAFETY: the launch owner pins Config and its immutable metadata.
     unsafe {
         let run = (*context).run;

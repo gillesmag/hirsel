@@ -3,7 +3,7 @@
 //! Drives the shared 3145 leased-stream lane kernel ([`super::kernel`]) over
 //! the in-process [`super::dial::Transport`], maintaining:
 //! - Separation between host call/sub/room IDs and wire `(stream, p)` / `sub_id`.
-//! - Concurrent leased stream lanes up to `1 + q`, FIFO queue beyond `1 + q`.
+//! - Concurrent leased stream lanes bounded by call credit, with a FIFO queue.
 //! - Subscription image caching with 4-byte collection-ID prefix stripping and
 //!   `ClientAccount` enforcement (`SubEnd::ClientCapacity`).
 //! - Room state machine matching `sdk/client/room.ts` + EMB-4 pre/post-message
@@ -15,8 +15,9 @@ use super::{
     },
     account::{AccountError, CALL_BASE_BYTES, ClientAccount, SUB_BASE_BYTES},
     codec::{
-        Change, Frame, Group, KeyedDone, MessageIn, Outcome, Part, Peer, PeerState, PeersChange,
-        Refusal, RoomEvent, RowChange, SessionEnd, StreamId, SubEnd, ValueChange, Want,
+        CallCredit, Change, Frame, Group, KeyedDone, LocalDone, LocalItem, MessageIn, Outcome,
+        Part, Peer, PeerState, PeersChange, Recovery, Refusal, RoomEvent, RowChange, SessionEnd,
+        StreamId, SubEnd, ValueChange, Want, WindowWant,
     },
     delivery::{Delivery, DeliveryItem},
     dial::{Transport, TransportCmd, TransportEvent},
@@ -67,6 +68,13 @@ pub(super) struct SessionState {
     decoder: WsDecoder,
     max_frame: usize,
     stream_birth_ms: u64,
+    wire_epoch: Option<u64>,
+    grant: CallCredit,
+    spent_calls: u64,
+    spent_bytes: u64,
+    demand: WindowWant,
+    local: HashMap<u64, QueuedCall>,
+    next_local: u64,
     welcome_target: Option<String>,
     /// Leased stream lanes (`0..width`), each owning a unique `StreamId`.
     lanes: Vec<StreamLane>,
@@ -111,6 +119,10 @@ impl ClientEngine {
                 identity: e.identity.clone(),
                 args_fp: e.args_fp,
                 result_fp: e.result_fp,
+                recovery: e.recovery.map(|recovery| match recovery {
+                    hirsel_core_ids::embed::Recovery::Recovered => Recovery::Recovered,
+                    hirsel_core_ids::embed::Recovery::Unrecovered => Recovery::Unrecovered,
+                }),
             })
             .collect();
         Arc::new(Self {
@@ -146,6 +158,13 @@ impl ClientEngine {
             decoder: WsDecoder::new(super::account::DEFAULT_MAX_FRAME as usize),
             max_frame: super::account::DEFAULT_MAX_FRAME as usize,
             stream_birth_ms: 0,
+            wire_epoch: None,
+            grant: CallCredit::default(),
+            spent_calls: 0,
+            spent_bytes: 0,
+            demand: WindowWant::default(),
+            local: HashMap::new(),
+            next_local: 0,
             welcome_target: None,
             lanes: Vec::new(),
             call_queue: VecDeque::new(),
@@ -192,6 +211,9 @@ impl ClientEngine {
     }
 
     pub(super) fn refund_session(&self, st: &mut SessionState) {
+        for (_, call) in st.local.drain() {
+            self.account.refund(call.charge);
+        }
         for q in st.call_queue.drain(..) {
             self.account.refund(q.charge);
         }

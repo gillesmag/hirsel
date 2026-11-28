@@ -6,11 +6,50 @@ pub type Done: codec + send {
     outcome: Outcome
 }
 
-pub type Frame: codec + send = Hello(Option[Bytes], List[Want]) | Call(StreamId, u64, u32, u32,
-    Bytes) | Subscribe(u32, u32, Bytes, Option[Bytes]) | Unsubscribe(u32) | Welcome(Caller, u32,
-    u64, Bytes, String, u64, u64, u64) | Placed(Entry) | Batch(u64, List[u32], List[Group], List[
-    Done]) | Ended(u32, Outcome) | Reset(u64, List[Done]) | Set(u32, Option[Bytes]) | Send(u32,
-    Option[u32], Bytes) | Live(List[Part])
+pub type CallItem: codec + send {
+    stream: StreamId,
+    p: u64,
+    slot: u32,
+    deadline_ms: u32,
+    arg: Bytes,
+}
+
+pub type LocalItem: codec + send {
+    id: u64,
+    slot: u32,
+    deadline_ms: u32,
+    arg: Bytes,
+}
+
+pub type LocalDone: codec + send {
+    id: u64,
+    outcome: Outcome,
+}
+
+pub type Frame: codec + send = Hello(Option[Bytes], List[Want], WindowWant) | Call(List[CallItem],
+    List[LocalItem]) | Subscribe(u32, u32, Bytes, Option[Bytes]) | Unsubscribe(u32) | Welcome(
+    Caller, u64, CallCredit, u32, u64, Bytes, String, u64, u64, u64) | Placed(Entry) | Batch(u64,
+    List[u32], List[Group], List[Done], List[LocalDone]) | Ended(u32, Outcome) | Reset(u64, List[
+    Done], List[LocalDone]) | Set(u32, Option[Bytes]) | Send(u32, Option[u32], Bytes) | Live(List[
+    Part]) | Window(u64, WindowWant, u64, u64) | Credit(u64, CallCredit) | WindowRefused(u64, u32,
+    u32)
+
+const CALL_FRAME_HEADER_BYTES: u64 = 12u64
+
+const CALL_ITEM_HEADER_BYTES: u64 = 36u64
+
+const LOCAL_ITEM_HEADER_BYTES: u64 = 20u64
+
+const BATCH_HEADER_BYTES: u64 = 28u64
+
+const RESET_HEADER_BYTES: u64 = 20u64
+
+pub fn single_call(stream: StreamId, p: u64, wire_slot: u32, deadline_ms: u32, take arg: Bytes) ->
+    Frame {
+    let mut items: List[CallItem] = list.with_capacity(1u64)
+    list.push(mut items, CallItem(stream, p, slot: wire_slot, deadline_ms, arg: take arg))
+    Call(take items, list.new())
+}
 
 pub type Part: codec + send {
     sub: u32,
@@ -71,6 +110,14 @@ fn wire_done_bytes(done: List[Done]) -> u64 {
     size
 }
 
+fn wire_local_done_bytes(done: List[LocalDone]) -> u64 {
+    let mut size = 0u64
+    for d in done {
+        size += wire_done_size(d.outcome) - 16u64
+    }
+    size
+}
+
 fn wire_part_size(p: Part) -> u64 {
     let mut size = ROOM_PART_FIXED + 4u64 * list.len(p.left)
     if let Some(_) = p.you {
@@ -90,24 +137,37 @@ fn wire_part_size(p: Part) -> u64 {
 
 fn wire_output_size(f: Frame) -> u64 {
     match f {
-        Hello(token, wanted) => {
-            let mut size = 12u64 + wire_optional_bytes(token)
+        Hello(token, wanted, _) => {
+            let mut size = 28u64 + wire_optional_bytes(token)
             for entry in wanted {
-                size += 20u64 + list.len(entry.identity)
+                size += 24u64 + list.len(entry.identity)
+                if let Some(_) = entry.recovery {
+                    size += 4u64
+                }
             }
             size
         },
-        Call(_, _, _, _, arg) => 40u64 + list.len(arg),
+        Call(calls, local) => {
+            let mut size = CALL_FRAME_HEADER_BYTES
+            for item in calls {
+                size += CALL_ITEM_HEADER_BYTES + list.len(item.arg)
+            }
+            for item in local {
+                size += LOCAL_ITEM_HEADER_BYTES + list.len(item.arg)
+            }
+            size
+        },
         Subscribe(_, _, arg, resume) => 20u64 + list.len(arg) + wire_optional_bytes(resume),
         Unsubscribe(_) => 8u64,
-        Welcome(caller, _, _, digest, target, _, _, _) => 53u64 + list.len(caller.subject) +
+        Welcome(caller, _, _, _, _, digest, target, _, _, _) => 89u64 + list.len(caller.subject) +
             list.len(digest) + string.byte_len(target),
         Placed(Ready(_)) => 12u64,
         Placed(Resolve(_, args)) => 16u64 + list.len(args),
         Placed(Gone) => 8u64,
-        Batch(_, complete, groups, done) => 24u64 + 4u64 * list.len(complete) + wire_groups_size(
-            groups) + wire_done_bytes(done),
-        Reset(_, done) => 16u64 + wire_done_bytes(done),
+        Batch(_, complete, groups, done, local) => BATCH_HEADER_BYTES + 4u64 * list.len(complete) +
+            wire_groups_size(groups) + wire_done_bytes(done) + wire_local_done_bytes(local),
+        Reset(_, done, local) => RESET_HEADER_BYTES + wire_done_bytes(done) + wire_local_done_bytes(
+            local),
         Ended(_, o) => 8u64 + wire_done_size(o) - DONE_POSITION_BYTES,
         Set(_, state) => 12u64 + wire_optional_bytes(state),
         Send(_, destination, message) => 16u64 + (if let Some(_) = destination {
@@ -122,6 +182,9 @@ fn wire_output_size(f: Frame) -> u64 {
             }
             size
         },
+        Window(..) => 44u64,
+        Credit(..) => 40u64,
+        WindowRefused(..) => 20u64,
     }
 }
 
@@ -187,14 +250,14 @@ fn materialize_frame(take frame: Frame, tapes: List[OwedGroup]) -> Frame {
     if list.len(tapes) == 0u64 {
         return take frame
     }
-    let Batch(version, take complete, _, take done) = take frame else {
+    let Batch(version, take complete, _, take done, take local) = take frame else {
         fail("runner: group tapes outside Batch")
     }
     let mut groups: List[Group] = list.with_capacity(list.len(tapes))
     for group in tapes {
         list.push(mut groups, unpack_group(group))
     }
-    Batch(version, take complete, take groups, take done)
+    Batch(version, take complete, take groups, take done, take local)
 }
 
 fn encode_published_frame(out: std.wsock.Outbound, frame: Frame, tapes: List[OwedGroup]) -> Result[
@@ -202,7 +265,7 @@ fn encode_published_frame(out: std.wsock.Outbound, frame: Frame, tapes: List[Owe
     if list.len(tapes) == 0u64 {
         return wire_encode(out, frame)
     }
-    let Batch(version, complete, _, done) = view frame else {
+    let Batch(version, complete, _, done, local) = view frame else {
         fail("runner: group tapes outside Batch")
     }
     let size = wire_output_size(frame) + cached_groups_size(tapes)
@@ -218,6 +281,8 @@ fn encode_published_frame(out: std.wsock.Outbound, frame: Frame, tapes: List[Owe
         }
         let outcomes: std.codec.Codec[List[Done]] = std.codec.of_list()
         std.codec.encode(outcomes, done, mut bytes_out) ?=> |_| 1011u16
+        let locals: std.codec.Codec[List[LocalDone]] = std.codec.of_list()
+        std.codec.encode(locals, local, mut bytes_out) ?=> |_| 1011u16
         Ok(())
     })
 }
@@ -227,7 +292,7 @@ fn filter_output_groups(take output: WireOutput, stamps: List[(u32, u64)], prese
     let WireOutput(frame: take frame, encoded: take packed_rows, tapes: take packed,
         marks: take marks, generations: take generations, external: external, check: check) =
         take output
-    let Batch(version, take ids, take groups, take done) = take frame else {
+    let Batch(version, take ids, take groups, take done, take local) = take frame else {
         return None
     }
     let mut complete = take ids
@@ -243,10 +308,11 @@ fn filter_output_groups(take output: WireOutput, stamps: List[(u32, u64)], prese
         group.sub
     })
     let content = list.len(complete) != 0u64 || list.len(held) != 0u64 || list.len(tapes) != 0u64
-    if !content && list.len(done) == 0u64 && list.len(packed_rows) == 0u64 {
+    if !content && list.len(done) == 0u64 && list.len(packed_rows) == 0u64 && list.len(local) ==
+        0u64 {
         return None
     }
-    Some(WireOutput(frame: Batch(version, take complete, take held, take done),
+    Some(WireOutput(frame: Batch(version, take complete, take held, take done, take local),
         encoded: take packed_rows, tapes: take tapes, marks: take marks,
         generations: take generations, external: external, check: if content {
         check
@@ -294,9 +360,6 @@ fn session_problem(c: WireConfig, max_sessions: u64, target_size: u64) -> Option
 // The first WireConfig setting a session cannot run with. The place's one Registry is
 // the serving task's (serving_bytes), not a session's.
 fn wire_problem(c: WireConfig, target_size: u64) -> Option[StartError] {
-    if c.q > 4u64 {
-        return exceeds("q", c.q, 4u64)
-    }
     if c.socket.max_frame > 262144u64 {
         return exceeds("socket.max_frame", c.socket.max_frame, 262144u64)
     }
@@ -321,7 +384,7 @@ fn wire_problem(c: WireConfig, target_size: u64) -> Option[StartError] {
     if c.n_granted > WIRE_SESSION_CEILING {
         return exceeds("n_granted", c.n_granted, WIRE_SESSION_CEILING)
     }
-    let peak = wire_variable_peak(c) + c.n_granted
+    let peak = wire_fixed_pool_bytes(c) + c.n_granted
     if peak > WIRE_SESSION_CEILING {
         return exceeds("session peak", peak, WIRE_SESSION_CEILING)
     }
@@ -333,7 +396,7 @@ fn wire_problem(c: WireConfig, target_size: u64) -> Option[StartError] {
     } else {
         125u64
     }
-    let floor = std.order.max(mandatory, wire_outcome_reserve(c) + 28u64)
+    let floor = std.order.max(mandatory, DONE_FRAME_RESERVE + 28u64)
     if c.socket.max_frame < floor {
         return Some(Missing("socket.max_frame (below the Welcome and outcome frames)"))
     }
@@ -343,14 +406,58 @@ fn wire_problem(c: WireConfig, target_size: u64) -> Option[StartError] {
     None
 }
 
-fn wire_decode(b: Bytes) -> Result[Frame, u16] {
+// Read both list counts without constructing any items. Stop on an over-credit
+// message even when its claimed argument count would fail typed decoding too.
+fn wire_call_cost(b: Bytes, remaining: CreditAmount) -> Result[CreditAmount, u16] {
+    let size = list.len(b)
+    if size < CALL_FRAME_HEADER_BYTES {
+        return Error(1007u16)
+    }
+    let count: u32 = list.word_le(b, 4u64)
+    let calls: u64 = int.widen(count)
+    let bytes_spent = size - CALL_FRAME_HEADER_BYTES
+    if count > CALLS_MAX || calls > remaining.calls || bytes_spent > remaining.byte_count {
+        return Error(1008u16)
+    }
+    let mut next = 8u64
+    for _ in 0u64 .. calls {
+        if size - next < CALL_ITEM_HEADER_BYTES {
+            return Error(1007u16)
+        }
+        let arg_len: u32 = list.word_le(b, next + CALL_ITEM_HEADER_BYTES - 4u64)
+        let n: u64 = int.widen(arg_len)
+        next += CALL_ITEM_HEADER_BYTES
+        if n > size - next {
+            return Error(1007u16)
+        }
+        next += n
+    }
+    if size - next < 4u64 {
+        return Error(1007u16)
+    }
+    let local: u32 = list.word_le(b, next)
+    let local_calls: u64 = int.widen(local)
+    let all = calls + local_calls
+    let max_calls: u64 = int.widen(CALLS_MAX)
+    if all == 0u64 || all > max_calls || all > remaining.calls {
+        return Error(1008u16)
+    }
+    Ok(CreditAmount(calls: all, byte_count: bytes_spent))
+}
+
+fn wire_decode(b: Bytes, remaining: CreditAmount) -> Result[(Frame, Option[CreditAmount]), u16] {
     if list.len(b) < 4u64 {
         return Error(1007u16)
     }
     let tag: u32 = list.word_le(b, 0u64)
-    if tag > 3u32 && tag != 9u32 && tag != 10u32 {
+    if tag > 3u32 && tag != 9u32 && tag != 10u32 && tag != 12u32 {
         return Error(1007u16)
     }
+    let cost = if tag == 1u32 {
+        Some(wire_call_cost(b, remaining)?)
+    } else {
+        None
+    }
     let codec: std.codec.Codec[Frame] = std.codec.of()
-    Ok(std.codec.decode(codec, b) ?=> |_| 1007u16)
+    Ok((std.codec.decode(codec, b) ?=> |_| 1007u16, cost))
 }

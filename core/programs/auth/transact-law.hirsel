@@ -37,8 +37,8 @@ type Drive: send {
 fn call_protected(d: Drive, issuer: u8, subject: Bytes, n: u64, remove: bool) -> Result[Bytes,
     auth.Error] waits {
     let reply_codec: std.codec.Codec[Result[Bytes, auth.Error]] = std.codec.of()
-    let key = result.unwrap(runner.attempt_key(code.describe(use_session), std.codec.of_bool(),
-        reply_codec))
+    let key = result.unwrap(runner.transact_key(code.describe(use_session), Recovered,
+        std.codec.of_bool(), reply_codec))
     let mut arg: Bytes = list.new()
     result.unwrap(std.codec.encode(std.codec.of_bool(), remove, mut arg))
     let (to, from): (Sender[runner.WireEvent], Receiver[runner.WireEvent]) = channel.new(1)

@@ -102,8 +102,8 @@ fn call_entries() -> runner.triggers.Entries {
 
 fn place_registration(mut r: runner.Registry[PlaceGrant, PlaceTables]) -> Result[(),
     runner.RegisterError] {
-    runner.transact(mut r, code.describe(put), 131072u64, runner.DEFAULT_STEPS)?
-    runner.transact(mut r, code.describe(get), 131072u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(put), 131072u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(get), 131072u64, runner.DEFAULT_STEPS)?
     runner.query(mut r, code.describe(list_items), items_slots()?, 262144u64, runner.DEFAULT_STEPS)?
     runner.room(
         mut r,

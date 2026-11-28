@@ -35,7 +35,7 @@ use std::{
 /// Serialize tests touching the process-static embed singleton registry.
 static TEST_SERIAL: Mutex<()> = Mutex::new(());
 
-const TEST_MANIFEST: &[u8] = br#"{"version":1,"launch":{"digest":[],"target":"x86_64-unknown-linux-gnu","n_place":"16777216","revision":[]},"tables":[],"entries":[{"module":["app"],"name":"echo","kind":"transact","identity":[1,2,3],"revision":[],"args_fp":"101","result_fp":"202","args":{"root":[0],"definitions":[],"key":false},"result":{"root":[0],"definitions":[],"key":false},"slots":[]},{"module":["app"],"name":"watch","kind":"query","identity":[4,5,6],"revision":[],"args_fp":"303","result_fp":"404","args":{"root":[0],"definitions":[],"key":false},"result":{"root":[0],"definitions":[],"key":false},"slots":[{"name":"items","kind":"table","key":{"root":[0],"definitions":[],"key":true},"key_json":{"root":[0],"definitions":[],"key":false},"value":{"root":[0],"definitions":[],"key":false}}]},{"module":["app"],"name":"lobby","kind":"room","identity":[7,8,9],"revision":[],"args_fp":"505","result_fp":"606","args":{"root":[0],"definitions":[],"key":false},"result":{"root":[0],"definitions":[],"key":false},"slots":[],"room":{"peers":4,"state_max":16,"message_max":16,"state":{"root":[0],"definitions":[],"key":false},"message":{"root":[0],"definitions":[],"key":false}}}]}"#;
+const TEST_MANIFEST: &[u8] = br#"{"version":2,"launch":{"digest":[],"target":"x86_64-unknown-linux-gnu","n_place":"16777216","revision":[]},"tables":[],"entries":[{"module":["app"],"name":"echo","kind":"transact","recovery":"recovered","identity":[1,2,3],"revision":[],"args_fp":"101","result_fp":"202","args":{"root":[0],"definitions":[],"key":false},"result":{"root":[0],"definitions":[],"key":false},"slots":[]},{"module":["app"],"name":"watch","kind":"query","recovery":null,"identity":[4,5,6],"revision":[],"args_fp":"303","result_fp":"404","args":{"root":[0],"definitions":[],"key":false},"result":{"root":[0],"definitions":[],"key":false},"slots":[{"name":"items","kind":"table","key":{"root":[0],"definitions":[],"key":true},"key_json":{"root":[0],"definitions":[],"key":false},"value":{"root":[0],"definitions":[],"key":false}}]},{"module":["app"],"name":"lobby","kind":"room","recovery":null,"identity":[7,8,9],"revision":[],"args_fp":"505","result_fp":"606","args":{"root":[0],"definitions":[],"key":false},"result":{"root":[0],"definitions":[],"key":false},"slots":[],"room":{"peers":4,"state_max":16,"message_max":16,"state":{"root":[0],"definitions":[],"key":false},"message":{"root":[0],"definitions":[],"key":false}}}]}"#;
 
 static TEST_PARAMS: &[Requirement] = &[
     Requirement {
@@ -234,6 +234,7 @@ unsafe extern "C" fn mock_place_entry(
                     complete: vec![],
                     groups: vec![],
                     outcomes,
+                    local: vec![],
                 };
                 send_ws_bytes(
                     &mut unit,
@@ -386,7 +387,7 @@ unsafe extern "C" fn mock_place_entry(
                         continue;
                     };
                     match frame {
-                        Frame::Hello(_cred, wants) => {
+                        Frame::Hello(_cred, wants, _) => {
                             // Read compiled target from Launch metadata.
                             // SAFETY: `cfg.launch` is live.
                             let target = unsafe { (*(*cfg).launch).target().to_owned() };
@@ -395,7 +396,14 @@ unsafe extern "C" fn mock_place_entry(
                                     issuer: 1,
                                     subject: vec![1, 2, 3, 4],
                                 },
-                                q: 4,
+                                epoch: 1,
+                                grant: super::codec::CallCredit {
+                                    calls: 5,
+                                    byte_count: 262144,
+                                    share_calls: 5,
+                                    share_bytes: 262144,
+                                },
+                                frame_max: 262144,
                                 budget: version,
                                 digest: vec![],
                                 target,
@@ -417,7 +425,10 @@ unsafe extern "C" fn mock_place_entry(
                                 );
                             }
                         }
-                        Frame::Call(stream, p, _want, _deadline_ms, args) => {
+                        Frame::Call(mut calls, local) => {
+                            assert!(local.is_empty() && calls.len() == 1);
+                            let item = calls.pop().unwrap();
+                            let (stream, p, args) = (item.stream, item.p, item.arg);
                             if matches!(mode, MockMode::HoldTwoCallsThenRelease) {
                                 held_calls.push((stream, p, args));
                                 HELD_CALL_COUNT.fetch_add(1, Ordering::AcqRel);
@@ -435,6 +446,7 @@ unsafe extern "C" fn mock_place_entry(
                                         outcome: o,
                                         raw_outcome: raw,
                                     }],
+                                    local: vec![],
                                 };
                                 send_ws_bytes(
                                     &mut unit,
@@ -458,6 +470,7 @@ unsafe extern "C" fn mock_place_entry(
                                     }],
                                 }],
                                 outcomes: vec![],
+                                local: vec![],
                             };
                             send_ws_bytes(
                                 &mut unit,

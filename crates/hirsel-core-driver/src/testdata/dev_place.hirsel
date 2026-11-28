@@ -86,7 +86,8 @@ fn dev_fixture_registration(mut target_registry: Registry[DevFixtureGrant, DevFi
     query(mut target_registry, code.describe(dev_fixture_read), slots(), 65536u64, DEFAULT_STEPS)?
     let key = {
         let export = target_registry.t.exported[0u64]
-        entry_key(view export.described.identity, export.args_fp, export.result_fp)
+        entry_key(view export.described.identity, export.args_fp, export.result_fp,
+            export.described.recovery)
     }
     bind(mut target_registry, HttpBinding(op: "read", method: Get, path: "/read", entry: take key,
         fields: list.new(), mode: Read, ok_status: 200u16, error_status: 422u16, body_max: 0u64,

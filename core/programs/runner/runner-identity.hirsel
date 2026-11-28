@@ -50,12 +50,25 @@ pub fn identity_digest(description: Describe) -> Result[Bytes, RegisterError] {
     Ok(take out)
 }
 
-pub fn decode_description(raw: Bytes) -> Option[Describe] {
-    let codec: std.codec.Codec[Describe] = std.codec.of()
-    match std.codec.decode(codec, raw) {
-        Ok(take description) => Some(take description),
-        Error(_) => None,
+fn check_describe_layout(raw: Bytes) -> Result[(), store.Error] {
+    let mut at = 0u64
+    let marker = std.codec.take_u32(raw, mut at) ?=> Decode
+    let found = if marker == DESCRIBE_MAGIC {
+        std.codec.take_u32(raw, mut at) ?=> Decode
+    } else {
+        0u32
     }
+    let supported: u32 = int.narrow(launch_word(DESCRIBE_VERSION_FIELD, int.widen(found)))
+    if supported != 0u32 {
+        return Error(UnsupportedDescribeVersion(found, supported))
+    }
+    Ok(())
+}
+
+pub fn decode_description(raw: Bytes) -> Result[Describe, store.Error] {
+    check_describe_layout(raw)?
+    let codec: std.codec.Codec[Describe] = std.codec.of()
+    Ok(std.codec.decode(codec, raw) ?=> Decode)
 }
 
 pub type ReleaseRecord: codec + send {
@@ -145,9 +158,7 @@ fn follower_description(f: store.Follower, read_handle: store.Reader, captured: 
     let Some(take raw) = store.get(read_handle, captured, table, 0u8)? else {
         return Ok((None, None))
     }
-    let Some(decoded) = decode_description(raw) else {
-        return Ok((None, None))
-    }
+    let decoded = decode_description(raw)?
     let Ok(actual) = identity_digest(decoded) else {
         return Ok((None, None))
     }
@@ -258,9 +269,9 @@ fn prepare_activation[G: send, H: shareable + inert + send](r: Registry[G, H], n
     let launch = launch_env()
     let image = launch_bytes(launch.digest)
     let target = owned_launch_target(launch.target)
-    let description = Describe(digest: take image, target: take target, n_place: n_place,
-        revision: launch_bytes(launch.revision), exported: clone(r.t.exported), tables: take tables,
-        bindings: clone(r.t.bindings))
+    let description = Describe(layout: describe_layout(), digest: take image, target: take target,
+        n_place: n_place, revision: launch_bytes(launch.revision), exported: clone(r.t.exported),
+        tables: take tables, bindings: clone(r.t.bindings))
     let binding: Bytes = if launch.revision.size == 0u64 {
         list.new()
     } else {
@@ -279,8 +290,8 @@ fn trigger_stamp(exported: List[Exported], bindings: List[HttpDescribe], n_place
         return Ok(list.new())
     }
     let revision = launch_bytes(entry)
-    let identity = Describe(digest: list.new(), target: string.new(), n_place: n_place,
-        revision: take revision, exported: clone(exported), tables: list.new(), bindings: clone(
-        bindings))
+    let identity = Describe(layout: describe_layout(), digest: list.new(), target: string.new(),
+        n_place: n_place, revision: take revision, exported: clone(exported), tables: list.new(),
+        bindings: clone(bindings))
     Ok(identity_digest(identity) ?=> |_| Limit(Value))
 }

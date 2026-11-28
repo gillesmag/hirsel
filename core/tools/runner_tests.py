@@ -305,7 +305,7 @@ def l10_module(path, e):
              'type Reg = runner.Registry[(), ()]', f'type E: codec {{ {e} }}',
              'fn te(mut tx: store.Tx, h: (), caller: runner.Caller, take a: u64) -> Result[u64, E] { Ok(a) }', '',
              'fn entry() -> Option[runner.Described] {', '    let mut r: Reg = runner.registry()',
-             '    result.unwrap(runner.transact(mut r, code.describe(te), 65536u64, runner.DEFAULT_STEPS))',
+             '    result.unwrap(runner.transact_recovered(mut r, code.describe(te), 65536u64, runner.DEFAULT_STEPS))',
              '    let mut b: Bytes = list.new()', '    result.unwrap(runner.describe(r, mut b))',
              '    let c: std.codec.Codec[List[runner.Described]] = std.codec.of()',
              '    match std.codec.decode(c, b) {',

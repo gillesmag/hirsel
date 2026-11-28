@@ -323,9 +323,9 @@ fn head_interleaves_projector_under_load(random: Random) -> Result[(), store.Err
     let source = store.binding(rows, store.main_branch(db))
     let definition = code.describe(upkeep_law_write)
     let result_codec: std.codec.Codec[Result[(), u64]] = std.codec.of()
-    let entry = result.unwrap(attempt_key(definition, std.codec.of_u64(), result_codec))
+    let entry = result.unwrap(transact_key(definition, Recovered, std.codec.of_u64(), result_codec))
     let mut entries: Registry[(), store.Table[u64, u64]] = registry()
-    result.unwrap(transact(mut entries, definition, 131072, 65536))
+    result.unwrap(transact_recovered(mut entries, definition, 131072, 65536))
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(34)
     let (reply_to, _replies): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1)
     // Each request commits admission and then the write. The queued stop

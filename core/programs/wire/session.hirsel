@@ -7,19 +7,20 @@ fn ready(context: ()) -> bool {
 fn step(mut context: (), mut work: runner.WireWork, take input: runner.ServiceInput) -> Result[
     Option[runner.Frame], u16] {
     match take input {
-        WClient(Call(stream, p, _, _, take arg), _) => {
+        WClient(Send(sub, None, take arg), _) => {
+            let stream = store.StreamId(t: 0u64, n: int.widen(sub))
             let mut done: List[runner.Done] = list.new()
-            list.push(mut done, runner.Done(stream: stream, p: p, outcome: Returned(take arg)))
-            Ok(Some(Batch(0u64, list.new(), list.new(), take done)))
+            list.push(mut done, runner.Done(stream: stream, p: 2u64, outcome: Returned(take arg)))
+            Ok(Some(Batch(0u64, list.new(), list.new(), take done, list.new())))
         },
-        WClient(Hello(Some(token), _), _) => {
+        WClient(Hello(Some(token), _, _), _) => {
             if token == string.as_bytes("deadline") {
-                Ok(Some(Reset(0u64, list.new())))
+                Ok(Some(Reset(0u64, list.new(), list.new())))
             } else {
                 Error(1013u16)
             }
         },
-        WClient(Unsubscribe(_), _) => Ok(Some(Reset(0u64, list.new()))),
+        WClient(Unsubscribe(_), _) => Ok(Some(Reset(0u64, list.new(), list.new()))),
         WClient(_, _) => Error(1013u16),
         _ => Ok(None),
     }

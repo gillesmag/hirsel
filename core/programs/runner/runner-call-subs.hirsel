@@ -33,11 +33,11 @@ fn keyed(take outcomes: List[runner.Done]) -> List[runner.KeyedDone] {
 
 fn projected(take f: runner.Frame) -> runner.Down {
     match take f {
-        Batch(v, take complete, take groups, take outcomes) => Batched(runner.KeyedBatch(version: v,
-            complete: take complete, rows: runner.publication_rows(take groups), outcomes: keyed(
-            take outcomes))),
+        Batch(v, take complete, take groups, take outcomes, _) => Batched(runner.KeyedBatch(
+            version: v, complete: take complete, rows: runner.publication_rows(take groups),
+            outcomes: keyed(take outcomes))),
         Ended(sub, take o) => Ended(sub, take o),
-        Reset(v, take outcomes) => KeyedReset(v, keyed(take outcomes)),
+        Reset(v, take outcomes, _) => KeyedReset(v, keyed(take outcomes)),
         _ => fail("calls: unexpected wire frame"),
     }
 }

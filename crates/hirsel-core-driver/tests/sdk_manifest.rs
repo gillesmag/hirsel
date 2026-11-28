@@ -112,7 +112,7 @@ fn sdk_manifest_round_trips_the_packed_consumer() {
     round_trip.push(b'\n');
     assert_eq!(bytes, round_trip);
 
-    assert_eq!(manifest["version"], 1);
+    assert_eq!(manifest["version"], 2);
     assert_eq!(manifest["launch"]["n_place"], "16777216");
     let tables = manifest["tables"].as_array().unwrap();
     assert_eq!(tables.len(), 2);

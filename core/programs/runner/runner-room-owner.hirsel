@@ -453,9 +453,9 @@ fn copy_room_link(link: RoomLink) -> RoomLink {
 
 fn wire_room_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32,
     take request: RoomRequest, take prepared: SubscriptionInput) -> Result[(), u16] {
-    if let None = work.rooms {
+    if let None = work.state.rooms {
         let Some(take link) = copy_configured_room_link(s.room_link) else {
-            wire_end(mut s, mut work.output, sub, Refused(Overloaded))
+            wire_end(mut s, mut work.state.output, sub, Refused(Overloaded))
             return Ok(())
         }
         let owner = wire_me(s)
@@ -464,22 +464,22 @@ fn wire_room_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: 
         let hooks = (link.hooks)()
         match (hooks.open)(take link, id, owner) {
             Ok(take room_owner_state) => {
-                work.rooms = Some(take room_owner_state)
+                work.state.rooms = Some(take room_owner_state)
             },
             Error(cap) => {
-                wire_end(mut s, mut work.output, sub, Refused(Budget(capacity_room(cap))));
+                wire_end(mut s, mut work.state.output, sub, Refused(Budget(capacity_room(cap))));
                 return Ok(())
             },
         }
     }
-    let mut owned = option.unwrap(replace(mut work.rooms, None))
+    let mut owned = option.unwrap(replace(mut work.state.rooms, None))
     let caller: Caller = clone(prepared.caller)
     let hooks = (owned.link.hooks)()
     let installed = (hooks.join)(mut owned, sub, s.sub_generation + 1u64, take request, take caller)
     let grants = RoomGrants(root: latest.handle(owned.grants), hooks: owned.link.hooks)
-    work.rooms = Some(take owned)
+    work.state.rooms = Some(take owned)
     if let Error(take refusal) = take installed {
-        wire_end(mut s, mut work.output, sub, Refused(take refusal))
+        wire_end(mut s, mut work.state.output, sub, Refused(take refusal))
         return Ok(())
     }
     let mut input = take prepared
@@ -490,7 +490,7 @@ fn wire_room_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: 
 }
 
 fn wire_room_sync[G: send](s: WireSession[G], mut work: WireWork) {
-    let Some(take state) = replace(mut work.rooms, None) else {
+    let Some(take state) = replace(mut work.state.rooms, None) else {
         return
     }
     let mut rooms = take state
@@ -500,7 +500,7 @@ fn wire_room_sync[G: send](s: WireSession[G], mut work: WireWork) {
     }
     let hooks = (rooms.link.hooks)()
     (hooks.sync)(mut rooms, pending, s.subs)
-    work.rooms = Some(take rooms)
+    work.state.rooms = Some(take rooms)
 }
 
 fn room_owner_sync(mut rooms: RoomOwner, pending: Option[u32], subs: List[(u32, u64)]) {
@@ -523,13 +523,13 @@ fn wire_room_state[G: send](s: WireSession[G], mut work: WireWork, sub: u32, val
     if let None = sub_generation(s.subs, sub) {
         return wire_check_room_input(s, sub)
     }
-    let Some(take previous) = replace(mut work.rooms, None) else {
+    let Some(take previous) = replace(mut work.state.rooms, None) else {
         return Error(1002u16)
     }
     let mut rooms = take previous
     let hooks = (rooms.link.hooks)()
     let handled = (hooks.set)(mut rooms, sub, value)
-    work.rooms = Some(take rooms)
+    work.state.rooms = Some(take rooms)
     handled
 }
 
@@ -545,13 +545,13 @@ fn wire_room_message[G: send](s: WireSession[G], mut work: WireWork, sub: u32, t
     if let None = sub_generation(s.subs, sub) {
         return wire_check_room_input(s, sub)
     }
-    let Some(take previous) = replace(mut work.rooms, None) else {
+    let Some(take previous) = replace(mut work.state.rooms, None) else {
         return Error(1002u16)
     }
     let mut rooms = take previous
     let hooks = (rooms.link.hooks)()
     let handled = (hooks.send)(mut rooms, sub, to, value)
-    work.rooms = Some(take rooms)
+    work.state.rooms = Some(take rooms)
     handled
 }
 
@@ -571,11 +571,11 @@ fn copy_configured_room_link(link: Option[RoomLink]) -> Option[RoomLink] {
 }
 
 fn wire_room_drain(mut work: WireWork) {
-    if let Some(take previous) = replace(mut work.rooms, None) {
+    if let Some(take previous) = replace(mut work.state.rooms, None) {
         let mut rooms = take previous
         let hooks = (rooms.link.hooks)()
         (hooks.drain)(mut rooms)
-        work.rooms = Some(take rooms)
+        work.state.rooms = Some(take rooms)
     }
 }
 
@@ -585,14 +585,14 @@ fn room_owner_pass(mut rooms: RoomOwner) {
 }
 
 fn wire_room_bell(work: WireWork, token: RoomBell) {
-    if let Some(rooms) = work.rooms {
+    if let Some(rooms) = work.state.rooms {
         let hooks = (rooms.link.hooks)()
         (hooks.ring)(rooms, token)
     }
 }
 
 fn wire_room_done(take work: WireWork) -> () waits {
-    let WireWork(rooms: take owned, ..) = take work
+    let WireWork(state: WireState(rooms: take owned, ..), ..) = take work
     if let Some(take rooms) = take owned {
         let hooks = (rooms.link.hooks)()
         (hooks.finish)(take rooms)
@@ -607,7 +607,7 @@ fn wire_room_sent[C: send](mut st: WireLoop[C], take writer: Box[std.wsock.Write
     }
     st.busy = false
     st.room_pass = None
-    if let Some(rooms) = st.work.rooms {
+    if let Some(rooms) = st.work.state.rooms {
         let _ = channel.try_send(rooms.link.relay, Back(rooms.id, take buffer))
     }
 }
@@ -620,7 +620,7 @@ fn wire_room_pass[C: send](mut st: WireLoop[C], mut service: Box[Service[C]]) ->
     match channel.try_receive(st.inbox) {
         Ok(take event) => {
             st.room_pass = Some(left - 1u64)
-            if wire_taken(mut st.run, 1u64 + st.c.q) {
+            if wire_taken(mut st.run, WIRE_OWNER_INBOX) {
                 let _ = (st.apply_input)(mut service.context, mut st.work, WDrained)
             }
             Some(take event)
@@ -633,7 +633,7 @@ fn wire_room_pass[C: send](mut st: WireLoop[C], mut service: Box[Service[C]]) ->
 }
 
 fn wire_room_offer[C: send](mut st: WireLoop[C]) -> bool waits {
-    let held = match st.work.rooms {
+    let held = match st.work.state.rooms {
         Some(rooms) => list.len(rooms.fills),
         None => 0u64
     }
@@ -643,15 +643,15 @@ fn wire_room_offer[C: send](mut st: WireLoop[C]) -> bool waits {
     }
     if st.room_pass != Some(0u64) {
         if let None = st.room_pass {
-            st.room_pass = Some(1u64 + st.c.q);
+            st.room_pass = Some(WIRE_OWNER_INBOX);
             return true
         }
         return false
     }
-    let mut owner = option.unwrap(replace(mut st.work.rooms, None))
+    let mut owner = option.unwrap(replace(mut st.work.state.rooms, None))
     let hooks = (owner.link.hooks)()
     let selected = (hooks.live)(mut owner)
-    st.work.rooms = Some(take owner)
+    st.work.state.rooms = Some(take owner)
     let Some(take framed) = take selected else {
         st.room_pass = None;
         return false

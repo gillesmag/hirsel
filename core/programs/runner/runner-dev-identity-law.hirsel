@@ -8,7 +8,7 @@ fn dev_vector_bytes(byte: u8) -> Bytes {
 
 fn dev_vector_description(which: u64) -> Describe {
     let entry_shape = Described(kind: Query, identity: b"example/query", args: b"request",
-        result: b"answer")
+        result: b"answer", recovery: None)
     let mut schemas: List[SlotSchema] = list.new()
     list.push(mut schemas, SlotSchema(name: "rows", kind: Table(), key: b"key", key_json: b"json",
         value: if which == 3u64 {
@@ -33,7 +33,8 @@ fn dev_vector_description(which: u64) -> Describe {
     } else {
         (1u8, "cranelift")
     }
-    Describe(digest: dev_vector_bytes(image), target: target, n_place: if which == 1u64 {
+    Describe(layout: describe_layout(), digest: dev_vector_bytes(image), target: target,
+        n_place: if which == 1u64 {
         8388608u64
     } else {
         16777216u64
@@ -41,8 +42,57 @@ fn dev_vector_description(which: u64) -> Describe {
         bindings: take bindings)
 }
 
+fn recovery_law_body(mut tx: store.Tx, unused: (), caller: Caller, take arg: u32) -> Result[u32,
+    u32] {
+    Ok(arg)
+}
+
+fn recovery_in_key() -> bool {
+    let definition = code.describe(recovery_law_body)
+    let mut old: Registry[(), ()] = registry()
+    let mut replacement: Registry[(), ()] = registry()
+    result.unwrap(transact_recovered(mut old, definition, 65536u64, DEFAULT_STEPS))
+    result.unwrap(transact_unrecovered(mut replacement, definition, 65536u64, DEFAULT_STEPS))
+    let entry = old.t.exported[0u64]
+    let old_want = Want(identity: clone(entry.described.identity), args_fp: entry.args_fp,
+        result_fp: entry.result_fp, recovery: entry.described.recovery)
+    let key = wire_key(old_want)
+    if let Ready(0u32) = answer_want(old, key, 0u32) {} else {
+        return false
+    }
+    if let Gone = answer_want(replacement, key, 0u32) {} else {
+        return false
+    }
+    let mut old_description: Bytes = list.new()
+    let mut new_description: Bytes = list.new()
+    result.unwrap(describe(old, mut old_description))
+    result.unwrap(describe(replacement, mut new_description))
+    old_description != new_description && result.unwrap(release_digest(old.t.exported)) !=
+        result.unwrap(release_digest(replacement.t.exported))
+}
+
+fn describe_version_refuses() -> bool {
+    let mut description = dev_vector_description(0u64)
+    let (marker, supported) = description.layout
+    if let Error(_) = decode_description(result.unwrap(encode_describe(description))) {
+        return false
+    }
+    for found in[supported - 1u32, supported + 1u32] {
+        description.layout = (marker, found)
+        match decode_description(result.unwrap(encode_describe(description))) {
+            Error(UnsupportedDescribeVersion(actual, expected)) if actual == found && expected ==
+                supported => (),
+            _ => return false,
+        }
+    }
+    true
+}
+
 @test
 fn dev_identity_vectors(out: Stdout) -> Result[(), ()] waits {
+    if !recovery_in_key() || !describe_version_refuses() {
+        return Error(())
+    }
     for which in 0u64 .. 5u64 {
         let description = dev_vector_description(which)
         let digest = identity_digest(description) ?=> |_| ()

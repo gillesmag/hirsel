@@ -154,6 +154,7 @@ pkg_v1.Package(
         ("archive-restore-read.hirsel", "store"),
         ("archive-restore-segments.hirsel", "store"),
         ("store.hirsel", "store"),
+        ("store-journal-decode.hirsel", "store"),
         ("capture-manifest.hirsel", "capture"),
         ("history-directory.hirsel", "history"),
         ("store-limits.hirsel", "types"),

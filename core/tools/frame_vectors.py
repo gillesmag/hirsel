@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the Runner's hirsel.4 byte oracle directly from the wire widths."""
+"""Generate the Runner's hirsel.5 byte oracle directly from the wire widths."""
 import argparse
 import json
 from pathlib import Path
@@ -57,8 +57,8 @@ def group(sub, value, rows):
     return u32(sub) + blob(value) + seq(rows)
 
 
-def batch(complete, groups, outcomes, version=V):
-    return pack('<IQ', 6, version) + seq([u32(sub) for sub in complete]) + seq(groups) + seq(outcomes)
+def batch(complete, groups, outcomes, version=V, local=()):
+    return pack('<IQ', 6, version) + seq([u32(sub) for sub in complete]) + seq(groups) + seq(outcomes) + seq(local)
 
 
 def vectors():
@@ -75,21 +75,28 @@ def vectors():
         add(name, 'Frame', value, payload, derivation, wire)
 
     identity = bytes.fromhex('aabb')
-    want = blob(identity) + pack('<QQ', V, OTHER)
-    want_expr = f'runner.Want(identity: b("aabb"), args_fp: {HV}, result_fp: 0x1112131415161718u64)'
-    add('want', 'Want', want_expr, want, 'identity blob, then two u64 fingerprints')
+    want = blob(identity) + pack('<QQII', V, OTHER, 1, 0)
+    want_expr = f'runner.Want(identity: b("aabb"), args_fp: {HV}, result_fp: 0x1112131415161718u64, recovery: Some(Recovered))'
+    add('want', 'Want', want_expr, want, 'identity blob, two u64 fingerprints and the recovery option')
+    empty = 'runner.WindowWant(calls: 0u32, byte_count: 0u64, head_bytes: 0u32)'
+    demand = 'runner.WindowWant(calls: 2u32, byte_count: 90u64, head_bytes: 38u32)'
+    demand_bytes = pack('<IQI', 2, 90, 38)
     entries = [('ready', f'Ready({HN})', pack('<II', 0, N)),
                ('resolve', 'Resolve(7u32, b("cafe"))', pack('<II', 1, 7) + blob(bytes.fromhex('cafe'))),
                ('gone', 'Gone', u32(2))]
     for name, value, payload in entries:
         add('entry_' + name, 'Entry', value, payload, 'Entry tag u32, then declared payload')
-    frame('hello_empty', 'Hello(None, list.new())', bytes(12), 'Hello tag, None tag and zero Wants')
-    frame('hello_credential', f'Hello(Some(b("aabb")), one({want_expr}))',
-          pack('<II', 0, 1) + blob(identity) + seq([want]), 'Hello tag, Some credential blob and one Want')
+    frame('hello_empty', f'Hello(None, list.new(), {empty})', bytes(28), 'Hello with empty credential, entries and demand')
+    frame('hello_credential', f'Hello(Some(b("aabb")), one({want_expr}), {demand})',
+          pack('<II', 0, 1) + blob(identity) + seq([want]) + demand_bytes, 'Hello with credential, entry key and demand')
     stream = pack('<QQ', V, NONCE)
-    frame('call_streamid', f'Call({HS}, 0x{POSITION:016x}u64, 0x11121314u32, 0x21222324u32, b("aabb"))',
-          u32(1) + stream + pack('<QII', POSITION, 0x11121314, 0x21222324) + blob(identity),
-          'Call tag, stream timestamp and nonce, position, slot, deadline and argument blob')
+    frame('call_streamid', f'runner.single_call({HS}, 0x{POSITION:016x}u64, 0x11121314u32, 0x21222324u32, b("aabb"))',
+          u32(1) + seq([stream + pack('<QII', POSITION, 0x11121314, 0x21222324) + blob(identity)]) + seq([]),
+          'Call tag, one recovered item and no local items')
+    local = 'runner.LocalItem(id: 7u64, slot: 3u32, deadline_ms: 10u32, arg: b("aabb"))'
+    frame('call_local', f'Call(list.new(), one({local}))',
+          u32(1) + seq([]) + seq([pack('<QII', 7, 3, 10) + blob(identity)]),
+          'Call tag, no recovered items and one local item')
     subscribe = pack('<III', 2, N, 7) + blob(identity)
     frame('subscribe_none', f'Subscribe({HN}, 7u32, b("aabb"), None)',
           subscribe + u32(0), 'Subscribe tag, sub, slot, argument blob and None')
@@ -100,10 +107,19 @@ def vectors():
     digest = bytes(range(32))
     target = 'x86_64-unknown-linux-gnu'
     caller = f'store.Caller(issuer: 2u8, subject: b("{subject.hex()}"))'
-    welcome = f'Welcome({caller}, 4u32, 1048576u64, b("{digest.hex()}"), "{target}", 16777216u64, 0x{NOW:016x}u64, {RETENTION}u64)'
-    frame('welcome_times', welcome, pack('<IB', 4, 2) + blob(subject) + pack('<IQ', 4, 1048576)
+    grant = 'runner.CallCredit(calls: 4u64, byte_count: 512u64, share_calls: 3u32, share_bytes: 384u64)'
+    grant_bytes = pack('<QQIQ', 4, 512, 3, 384)
+    welcome = f'Welcome({caller}, 9u64, {grant}, 1048576u32, 1048576u64, b("{digest.hex()}"), "{target}", 16777216u64, 0x{NOW:016x}u64, {RETENTION}u64)'
+    frame('welcome_times', welcome, pack('<IB', 4, 2) + blob(subject) + pack('<Q', 9) + grant_bytes + pack('<IQ', 1048576, 1048576)
           + blob(digest) + blob(target.encode()) + pack('<QQQ', 16777216, NOW, RETENTION),
-          'Welcome tag, Caller issuer and subject, q, budget, digest, target, n_place, keyed time, retention', True)
+          'Welcome tag, Caller, epoch, grant, frame limit, budget, identity and clock fields', True)
+    frame('window', f'Window(9u64, {demand}, 3u64, 66u64)',
+          pack('<IQ', 12, 9) + demand_bytes + pack('<QQ', 3, 66),
+          'Window tag, epoch, demand and cumulative spend')
+    frame('credit', f'Credit(9u64, {grant})', pack('<IQ', 13, 9) + grant_bytes,
+          'Credit tag, epoch and cumulative grant')
+    frame('window_refused', 'WindowRefused(9u64, 513u32, 512u32)', pack('<IQII', 14, 9, 513, 512),
+          'WindowRefused tag, epoch, head bytes and maximum bytes')
     for name, value, payload in entries:
         frame('placed_' + name, f'Placed({value})', u32(5) + payload, 'Placed tag and Entry bytes')
 
@@ -132,19 +148,22 @@ def vectors():
         row(3, key, None), 'slot u16, key blob and None tag')
     sample = board_row(0x05060708)
     add('row', 'Row', 'row(0x05060708u32)', sample, 'slot u16, key blob, Some tag and value blob')
-    frame('batch_empty', 'batch_empty()', batch([], [], []), 'Batch tag, version and three empty lists')
+    frame('batch_empty', 'batch_empty()', batch([], [], []), 'Batch tag, version and four empty lists')
     frame('empty_initial', 'batch_initial()', batch([7], [group(7, b'', [])], []),
           'one complete id and its group with an empty value and no rows', True)
     update = group(7, b'', [sample])
     frame('viewer_update', 'batch_viewer()', batch([], [update], []), 'one group with one row and no outcomes', True)
     frame('caller_update', 'batch_caller()', batch([], [update], [done]), 'one group with one row and one Done', True)
+    local_done = u32(0) + blob(bytes.fromhex('aabb'))
+    frame('local_update', f'Batch({HV}, list.new(), list.new(), list.new(), one(runner.LocalDone(id: 7u64, outcome: Returned(b("aabb")))))',
+          batch([], [], [], local=[pack('<Q', 7) + local_done]), 'one local outcome with no subscription or stream outcomes')
     board = group(7, b'', [board_row(chunk) for chunk in range(1954)])
     frame('full_board', 'batch_board()', batch([7], [board], []), 'one complete id and one group with 1954 rows', True)
     moved = group(7, pack('<I', 19), [row(0, key, None), row(2, key, b'\x07')])
     frame('slot_move', 'batch_move()', batch([], [moved], []), 'one group holding the new value and both slot changes', True)
     reset = pack('<IQ', 8, V)
-    frame('reset_empty', f'Reset({HV}, list.new())', reset + seq([]), 'Reset tag, version and no outcomes')
-    frame('reset_outcome', f'Reset({HV}, one({HD}))', reset + seq([done]), 'Reset tag, version and one Done')
+    frame('reset_empty', f'Reset({HV}, list.new(), list.new())', reset + seq([]) + seq([]), 'Reset tag, version and no outcomes')
+    frame('reset_outcome', f'Reset({HV}, one({HD}), list.new())', reset + seq([done]) + seq([]), 'Reset tag, version and one Done')
     for tag, (name, value, _) in enumerate(refusals[6:], 6):
         add('done_refused_' + name, 'Done', f'runner.Done(stream: {HS}, p: {HV}, outcome: Refused({value}))',
             stream + pack('<QII', V, 2, tag), 'stream timestamp and nonce, position and precise refusal')
@@ -153,10 +172,10 @@ def vectors():
     budget_expr = f'runner.Done(stream: {HS}, p: 0x{POSITION:016x}u64, outcome: {budget})'
     budget_done = stream + pack('<QIIQQ', POSITION, 2, 4, 0x4142434445464748, 0x5152535455565758)
     add('done_refused_budget', 'Done', budget_expr, budget_done, '48 bytes: stream, position, two tags and Room')
-    frame('batch_one_refusal', f'Batch(0x{VERSION:016x}u64, list.new(), list.new(), one({budget_expr}))',
-          batch([], [], [budget_done], VERSION), '24-byte Batch prefix and one 48-byte Done', True)
-    frame('reset_one_refusal', f'Reset(0x{VERSION:016x}u64, one({budget_expr}))',
-          pack('<IQ', 8, VERSION) + seq([budget_done]), '16-byte Reset prefix and one 48-byte Done', True)
+    frame('batch_one_refusal', f'Batch(0x{VERSION:016x}u64, list.new(), list.new(), one({budget_expr}), list.new())',
+          batch([], [], [budget_done], VERSION), '28-byte Batch envelope and one 48-byte Done', True)
+    frame('reset_one_refusal', f'Reset(0x{VERSION:016x}u64, one({budget_expr}), list.new())',
+          pack('<IQ', 8, VERSION) + seq([budget_done]) + seq([]), '20-byte Reset envelope and one 48-byte Done', True)
     future = f'Refused(StreamFuture(0x{NOW:016x}u64))'
     add('done_stream_future', 'Done', f'runner.Done(stream: {HS}, p: 0u64, outcome: {future})',
         stream + pack('<QIIQ', 0, 2, 8, NOW), 'stream, position, Outcome tag 2, Refusal tag 8, keyed time')
@@ -184,7 +203,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', required=True, type=Path)
     args = parser.parse_args()
-    document = dict(contract='RUNNER-SPEC section 3, hirsel.4',
+    document = dict(contract='RUNNER-SPEC section 3, hirsel.5',
                     oracle='Derived from codec.md widths. hex is the payload; wire_bytes includes the unmasked server header.',
                     vectors=vectors())
     (RUNNER / 'frame-vectors.json').write_text(json.dumps(document, indent=2) + '\n')

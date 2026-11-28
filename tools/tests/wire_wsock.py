@@ -19,7 +19,9 @@ KEY = b'dGhlIHNhbXBsZSBub25jZQ=='
 GUID = b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 REQUEST = (b'GET /hirsel HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n'
            b'Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n'
-           b'Sec-WebSocket-Key: ' + KEY + b'\r\nSec-WebSocket-Protocol: hirsel.4\r\n\r\n')
+           b'Sec-WebSocket-Key: ' + KEY + b'\r\nSec-WebSocket-Protocol: hirsel.5\r\n\r\n')
+EMPTY_RESET = struct.pack('<IQII', 8, 0, 0, 0)
+EMPTY_HELLO = struct.pack('<IIIIQI', 0, 0, 0, 0, 0, 0)
 
 
 def exact(s, count):
@@ -111,10 +113,10 @@ def concurrent_copies_own_bound_endpoints(first, first_port, executable, env, st
 def session_with_hello(port):
     s = connect(port)
     try:
-        hello = struct.pack('<III', 0, 1, 8) + b'deadline' + struct.pack('<I', 0)
+        hello = struct.pack('<III', 0, 1, 8) + b'deadline' + struct.pack('<IIQI', 0, 0, 0, 0)
         s.sendall(REQUEST + frame(2, hello))
         assert b'HTTP/1.1 101 ' in head(s)
-        assert read_frame(s) == (2, struct.pack('<IQI', 8, 0, 0))
+        assert read_frame(s) == (2, EMPTY_RESET)
         return s
     except BaseException:
         s.close()
@@ -135,20 +137,21 @@ def incomplete_deadline(port):
         print('incomplete_message_deadline: PASS', flush=True)
 
 
-def max_batch_call():
-    # Call and Done both carry StreamId(t, n) as two little-endian u64s.
-    # The Batch has a 24-byte prefix and a 32-byte Returned row header.
-    arg = b'a' * (262144 - 56)
-    call = struct.pack('<IQQQIII', 1, 0, 7, 2, 0, 1000, len(arg)) + arg
-    batch = struct.pack('<IQIII', 6, 0, 0, 0, 1) + struct.pack('<QQQII', 0, 7, 2, 0, len(arg)) + arg
+def max_batch_exchange():
+    # The transport fixture echoes Send as a Batch with one Done and no LocalDone rows.
+    # The Batch envelope is 28 bytes and the Returned row header is 32 bytes.
+    arg = b'a' * (262144 - 60)
+    request = struct.pack('<IIII', 10, 7, 0, len(arg)) + arg
+    batch = (struct.pack('<IQIII', 6, 0, 0, 0, 1) +
+             struct.pack('<QQQII', 0, 7, 2, 0, len(arg)) + arg + struct.pack('<I', 0))
     assert len(batch) == 262144
-    return call, batch
+    return request, batch
 
 
 def blocked_write_deadline(port):
     with session_with_hello(port) as s:
-        call, _ = max_batch_call()
-        s.sendall(frame(2, call))
+        request, _ = max_batch_exchange()
+        s.sendall(frame(2, request))
         time.sleep(37)
         s.settimeout(3)
         got = bytearray()
@@ -194,7 +197,7 @@ def main():
                             with connect(port) as s:
                                 s.sendall(REQUEST + frame(2, struct.pack('<II', 3, 7)))
                                 assert b'HTTP/1.1 101 ' in head(s)
-                                assert read_frame(s) == (2, struct.pack('<IQI', 8, 0, 0))
+                                assert read_frame(s) == (2, EMPTY_RESET)
                                 s.sendall(frame(9, b'p'))
                                 assert read_frame(s) == (10, b'p')
                                 s.sendall(frame(8, b'\x03\xe8'))
@@ -202,11 +205,11 @@ def main():
                                 assert s.recv(1) == b''
                         print('session concurrent upgrades, tail, dispatch, Pong, Close: PASS', flush=True)
 
-                        call, batch = max_batch_call()
+                        request, batch = max_batch_exchange()
                         with connect(port) as s:
                             s.sendall(REQUEST)
                             assert b'HTTP/1.1 101 ' in head(s)
-                            s.sendall(frame(2, call) + frame(8, b'\x03\xe8') + b'x' * 65536)
+                            s.sendall(frame(2, request) + frame(8, b'\x03\xe8') + b'x' * 65536)
                             s.shutdown(socket.SHUT_WR)
                             time.sleep(.1)
                             assert read_frame(s) == (2, batch)
@@ -217,7 +220,7 @@ def main():
                         with connect(port) as s:
                             s.sendall(REQUEST)
                             assert b'HTTP/1.1 101 ' in head(s)
-                            s.sendall(frame(2, call) + frame(2, struct.pack('<III', 0, 0, 0)) + frame(9, b'late'))
+                            s.sendall(frame(2, request) + frame(2, EMPTY_HELLO) + frame(9, b'late'))
                             time.sleep(.1)
                             assert read_frame(s) == (2, batch)
                             assert read_frame(s) == (8, struct.pack('!H', 1013))
@@ -226,7 +229,7 @@ def main():
                             assert s.recv(1) == b''
                         print('session local Close stays ahead of later Ping: PASS', flush=True)
 
-                        for payload, code in [(struct.pack('<I', 8), 1007), (struct.pack('<III', 0, 0, 0), 1013)]:
+                        for payload, code in [(struct.pack('<I', 8), 1007), (EMPTY_HELLO, 1013)]:
                             with connect(port) as s:
                                 s.sendall(REQUEST + frame(2, payload))
                                 assert b'HTTP/1.1 101 ' in head(s)
@@ -366,9 +369,9 @@ def main():
                     request = head(peer)
                     key = next(line.split(b':',1)[1].strip() for line in request.split(b'\r\n') if line.lower().startswith(b'sec-websocket-key:'))
                     assert len(base64.b64decode(key, validate=True)) == 16
-                    assert b'Sec-WebSocket-Protocol: hirsel.4' in request
+                    assert b'Sec-WebSocket-Protocol: hirsel.5' in request
                     accept = base64.b64encode(hashlib.sha1(key + GUID).digest())
-                    peer.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: hirsel.4\r\nSec-WebSocket-Accept: '+accept+b'\r\n\r\n'+frame(2,b'abc',False))
+                    peer.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: hirsel.5\r\nSec-WebSocket-Accept: '+accept+b'\r\n\r\n'+frame(2,b'abc',False))
                     for opcode, payload in [(2,b'abc'), (9,b'abc'), (10,b'abc')]:
                         assert read_frame(peer, True) == (opcode, payload)
                         if opcode == 9:

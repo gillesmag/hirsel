@@ -11,6 +11,8 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
     // The forwarded request channel closed (InboxEnded); the head ends once idle.
     let mut ended = false
     let mut reported: Option[((u64, u64, bool), (u64, u64, u64, u64, u64, u64))] = None
+    let mut waiting: List[List[Req]] = list.new()
+    let mut take_waiter = false
     let group_limit = store.manage_journal_groups(mut head.db)
     head.upkeep.project_checked = store.main_commit_version(head.db)
     loop {
@@ -72,14 +74,23 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                 continue
             }
         }
-        let next = match replace(mut input, None) {
-            Some(take next) => Some(take next),
-            None => head_next(inbox, false),
+        let next = if take_waiter && list.len(waiting) != 0u64 {
+            head_batch_item(mut waiting)
+        } else {
+            match replace(mut input, None) {
+                Some(take next) => Some(take next),
+                None => match head_next(inbox, false) {
+                    Some(take next) => Some(take next),
+                    None => head_batch_item(mut waiting),
+                },
+            }
         }
+        take_waiter = !take_waiter
         match take next {
             Some(ReadStreamTime(to)) => {
+                let (stream_max, caller_max) = store.stream_caps(head.db)
                 let _ = channel.try_send(to, StreamTime(now_ms: store.keyed_time(head.db),
-                    retention_ms: store.stream_retention_ms(head.db)))
+                    retention_ms: store.stream_retention_ms(head.db), stream_max, caller_max))
                 continue
             },
             Some(RunRequest(take req)) => {
@@ -88,6 +99,12 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                     continue
                 }
                 held_write = held_write || list.len(head.waiting) != 0u64
+            },
+            Some(RunRequests(take requests)) => {
+                if list.len(requests) != 0u64 {
+                    list.push(mut waiting, take requests)
+                }
+                continue
             },
             Some(StartCutover(take boxed)) => {
                 let starting = none(pause)
@@ -326,6 +343,18 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
             None => return Ok(false)
         }
     }
+}
+
+fn head_batch_item(mut waiting: List[List[Req]]) -> Option[HeadInput] {
+    if list.len(waiting) == 0u64 {
+        return None
+    }
+    let mut batch = list.remove(mut waiting, 0u64)
+    let first = list.remove(mut batch, 0u64)
+    if list.len(batch) != 0u64 {
+        list.push(mut waiting, take batch)
+    }
+    Some(RunRequest(take first))
 }
 
 // Sends the store's attention to Status when its mark moved since the last

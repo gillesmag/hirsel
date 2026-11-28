@@ -42,13 +42,10 @@ fn place(mut r: Spans) -> Result[(), runner.RegisterError] {
 
 // identity ++ fingerprint(A) ++ fingerprint(row schemas), as a client builds a query's key.
 fn k_span() -> Bytes {
-    let mut key: Bytes = list.new()
-    list.append(mut key, code.identity(code.describe(span)))
-    std.codec.put_u64(result.unwrap(std.codec.schema_fingerprint(std.codec.of_u64())), mut key)
     let result_schema = result.unwrap(runner.query_result_schema(std.codec.of_unit(), result.unwrap(
         query_slots())))
-    std.codec.put_u64(std.codec.fingerprint_of(result_schema), mut key)
-    key
+    runner.entry_key(code.identity(code.describe(span)), result.unwrap(std.codec.schema_fingerprint(
+        std.codec.of_u64())), std.codec.fingerprint_of(result_schema), None)
 }
 
 fn arg(n: u64) -> Bytes {
@@ -70,7 +67,7 @@ type D: send {
 // The initial Batch of `sub`, whole: it names sub complete and carries `rows` rows.
 fn initial(cn: wire_client.Conn, sub: u32, rows: u64) -> () waits {
     match wire_client.next(cn) {
-        Ok(Batch(_, take complete, take groups, _)) => {
+        Ok(Batch(_, take complete, take groups, _, _)) => {
             let got = runner.publication_rows(take groups)
             if list.len(complete) != 1u64 || complete[0u64] != sub || list.len(got) != rows {
                 fail("runner_cover: an initial Batch not whole")
@@ -85,7 +82,6 @@ fn drive(take d: D) -> () waits {
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, k_span())
     let mut config = runner.wire_defaults(131072u64)
-    config.q = 0u64
     config.budget = 262144u64
     config.socket.max_frame = 131072u64
     // The session task funds the connection owner's floor and its pool, which at 128 KiB

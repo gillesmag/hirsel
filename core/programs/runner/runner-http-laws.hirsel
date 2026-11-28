@@ -89,7 +89,7 @@ fn http_law_schema(mut declared: store.Declare) -> Result[HttpLawHandles, store.
 }
 
 fn http_law_place(mut reg: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
-    transact(mut reg, code.describe(http_law_increment), 65536u64, DEFAULT_STEPS)?
+    transact_recovered(mut reg, code.describe(http_law_increment), 65536u64, DEFAULT_STEPS)?
     query(mut reg, code.describe(http_law_query), slots(), 65536u64, DEFAULT_STEPS)?
     let mut fields: List[FieldSource] = list.with_capacity(1u64)
     list.push(mut fields, FieldSource(field: "request", source: Body))
@@ -488,10 +488,10 @@ fn http_law_socket(d: HttpLawDrive, keys: List[Bytes], take credential: Bytes) -
 
 fn http_law_wire(s: wire_client.Conn, stream: store.StreamId, p: u64, index: u32, deadline_ms: u32,
     data: Bytes) -> Outcome waits {
-    wire_client.send_frame(s, Call(stream, p, index, deadline_ms, clone(data)))
+    wire_client.send_frame(s, single_call(stream, p, index, deadline_ms, clone(data)))
     loop {
         match result.unwrap(wire_client.next(s)) {
-            Batch(_, _, _, take outcomes) => {
+            Batch(_, _, _, take outcomes, _) => {
                 for row in outcomes {
                     if row.stream == stream && row.p == p {
                         return clone(row.outcome)
@@ -511,7 +511,7 @@ fn http_law_stream(birth: u64, n: u32) -> store.StreamId {
 }
 
 fn http_law_key(row: Exported) -> Bytes {
-    entry_key(view row.described.identity, row.args_fp, row.result_fp)
+    entry_key(view row.described.identity, row.args_fp, row.result_fp, row.described.recovery)
 }
 
 fn http_law_count(value: Outcome) -> u64 {

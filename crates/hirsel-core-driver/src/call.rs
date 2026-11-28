@@ -17,7 +17,9 @@ use websocket::{MESSAGE_LIMIT, MESSAGE_LIMIT_MIB, UPGRADE_HEAD_LIMIT, upgrade_he
 
 type Error = Box<dyn std::error::Error>;
 
+mod exchange;
 pub(crate) mod websocket;
+use exchange::exchange;
 const KINDS: [&str; 5] = ["compute", "transact", "query", "granted", "room"];
 
 pub struct Options {
@@ -908,7 +910,7 @@ fn float(x: f64, canonical_nan: bool) -> Result<Value, String> {
 }
 
 // ---------------------------------------------------------------------------
-// One RFC 6455 client session speaking hirsel.4
+// One RFC 6455 client session speaking hirsel.5
 
 struct Url {
     host: String,
@@ -980,7 +982,7 @@ impl Session {
         };
         let key = base64(&random::<16>()?);
         let request = format!(
-            "GET {} HTTP/1.1\r\nHost: {}:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Protocol: hirsel.4\r\n\r\n",
+            "GET {} HTTP/1.1\r\nHost: {}:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Protocol: hirsel.5\r\n\r\n",
             url.path, url.host, url.port
         );
         session.stream.write_all(request.as_bytes())?;
@@ -1014,8 +1016,8 @@ impl Session {
         if header("Sec-WebSocket-Accept").as_deref() != Some(accept.as_str()) {
             return Err("server's Sec-WebSocket-Accept does not answer our key".into());
         }
-        if header("Sec-WebSocket-Protocol").as_deref() != Some("hirsel.4") {
-            return Err("server did not select the hirsel.4 subprotocol".into());
+        if header("Sec-WebSocket-Protocol").as_deref() != Some("hirsel.5") {
+            return Err("server did not select the hirsel.5 subprotocol".into());
         }
         Ok(session)
     }
@@ -1132,120 +1134,6 @@ impl Session {
     fn close(&mut self) {
         let _ = self.send(0x8, &1000u16.to_be_bytes());
         let _ = self.stream.shutdown(std::net::Shutdown::Write);
-    }
-}
-
-/// Hello for one entry, Welcome, Placed, then one Call at position 0.
-/// The Call is sent only once the server has
-/// placed the entry under the Describe fingerprints; it is never resent.
-fn exchange(
-    url: &Url,
-    frame: &Schema,
-    description: &Describe,
-    name: &str,
-    entry: &Exported,
-    argument: Vec<u8>,
-    options: &Options,
-) -> Result<Value, Error> {
-    let timeout = options.timeout;
-    let deadline = Instant::now() + timeout;
-    let mut session = Session::open(url, deadline)?;
-    let want = json!({"identity": hex::encode(&entry.identity), "args_fp": entry.args_fp, "result_fp": entry.result_fp});
-    let hello = json!({"tag": "Hello", "values": [{"tag": "None"}, [want]]});
-    session.send(0x2, &encode(frame, &hello)?)?;
-    let mut stream = None;
-    let mut sent = false;
-    let deadline_ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
-    loop {
-        let bytes = match session.message() {
-            Ok(bytes) => bytes,
-            Err(error) if sent => return Err(format!("LocallyUnknown: {error}").into()),
-            Err(error) => return Err(error),
-        };
-        let received = decode(frame, &bytes).map_err(|e| format!("server frame: {e}"))?;
-        let (tag, _) = tagged(&received, "server frame")?;
-        let values = &received["values"];
-        match tag {
-            "Welcome" if stream.is_none() => {
-                let subject = values[0]["subject"]
-                    .as_str()
-                    .and_then(hex::decode)
-                    .ok_or("Welcome carries an invalid Caller")?;
-                if subject.len() > 64 {
-                    return Err("Welcome Caller subject exceeds 64 bytes".into());
-                }
-                let now = values[6].as_u64().ok_or("Welcome has no keyed time")?;
-                let (t, n) = match options.stream {
-                    Some(id) => id,
-                    None => (now, u64::from_le_bytes(random::<8>()?)),
-                };
-                stream = Some(json!({"t": t, "n": n}));
-                let digest =
-                    hex::decode(values[3].as_str().unwrap_or_default()).unwrap_or_default();
-                let target = values[4].as_str().unwrap_or_default();
-                let n_place = values[5].as_u64().unwrap_or_default();
-                if !digest.is_empty()
-                    && (digest != description.digest
-                        || target != description.target
-                        || n_place != description.n_place)
-                {
-                    session.close();
-                    return Err(format!(
-                        "the server runs release {} ({target}, n_place {n_place}), not the described {} ({}, n_place {}); the call was not sent",
-                        hex::encode(&digest),
-                        hex::encode(&description.digest),
-                        description.target,
-                        description.n_place
-                    )
-                    .into());
-                }
-            }
-            "Placed" if stream.is_some() && !sent => {
-                let (placed, _) = tagged(&received["value"], "Placed")?;
-                match placed {
-                    "Ready" => {
-                        let slot = &received["value"]["value"];
-                        let call = json!({"tag": "Call", "values": [stream, 0, slot, deadline_ms, hex::encode(&argument)]});
-                        session
-                            .send(0x2, &encode(frame, &call)?)
-                            .map_err(|error| format!("LocallyUnknown: {error}"))?;
-                        sent = true;
-                    }
-                    "Gone" => {
-                        session.close();
-                        return Err(format!(
-                            "the server does not serve `{name}` with the described identity and fingerprints (args {:016x}, result {:016x}): Placed Gone; the call was not sent",
-                            entry.args_fp, entry.result_fp
-                        )
-                        .into());
-                    }
-                    other => {
-                        session.close();
-                        return Err(format!(
-                            "Placed {other} is not supported by hirsel call; the call was not sent"
-                        )
-                        .into());
-                    }
-                }
-            }
-            "Batch" | "Reset" if sent => {
-                let outcomes = &values[if tag == "Batch" { 3 } else { 1 }];
-                if let Some(done) = outcomes
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .find(|d| Some(&d["stream"]) == stream.as_ref() && d["p"] == 0)
-                {
-                    session.close();
-                    return Ok(done["outcome"].clone());
-                }
-            }
-            "Batch" | "Ended" if stream.is_some() => {}
-            other => {
-                session.close();
-                return Err(format!("server sent {other} out of order").into());
-            }
-        }
     }
 }
 

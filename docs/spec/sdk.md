@@ -224,14 +224,14 @@ The launch identity contains digest bytes, target and `n_place`. Fingerprints
 come from the described program; the generator does not implement fingerprinting.
 
 `frame.js` exports the Frame, Outcome, Fault and Refusal codecs, the fixed Raised
-and BadKind number tables, and `subprotocol = "hirsel.4"`. Frame is a protocol
+and BadKind number tables, and `subprotocol = "hirsel.5"`. Frame is a protocol
 type shared by every executable. The schema `std.codec.schema(of[runner.Frame]())`
 is generated from the Runner and std sources by `core/tools/frame_schema.py`
 and checked in as `core/programs/runner/frame-schema.bin`. The
 `core-runner-frame-schema` CI target regenerates it and compares the bytes. The generator reads that file, and
 Describe contains only per-program data. A Frame change requires a subprotocol
 change. The client checks the negotiated subprotocol. The server answers HTTP
-400 if the offer omits `hirsel.4`. The SDK reports Close 1009 as `ReplyTooLarge`.
+400 if the offer omits `hirsel.5`. The SDK reports Close 1009 as `ReplyTooLarge`.
 Outcome has Returned, Failed, Refused, Abandoned and InDoubt at tags 0 through
 4. Fault appends Conflict at tag 4 (RUNNER-SPEC §1.1). Refusal appends RequestMismatch at tag 6, HistoryUnavailable at tag 7 and StreamFuture at tag 8. StreamFuture carries the store's keyed time as a u64 in milliseconds (RUNNER-SPEC §1.1).
 Superseded is absent. The generated codecs follow the bundled declarations.
@@ -369,65 +369,29 @@ in the owning process and commits state snapshots atomically with no disk I/O. A
 NodeStorage claim records the owner's PID and a unique token.
 After the PID exits, contenders advance to a new claim without deleting the
 old one. A PID that has been reused can delay recovery until it exits.
-Recovery format 4 stores a random installation ID and random fencing generation.
-Generation validation and each work send share the installation lock. Missing
-stream records fence the generation. Pending requests keep their original Caller.
+Recovery state stores an installation ID and a fencing generation. Generation
+validation and each work send share the installation lock. Missing stream records
+fence the generation. A pending request keeps its original Caller.
 
-A stream passes a position only after its reply is stored (STORE-SPEC §1.8 S7).
-Each active lane leases one stream belonging to the session's Caller. On the
-`hirsel.4` wire, Welcome carries `q`, the number of queued calls beyond the one
-running call. The client admits up to `1 + q` active lanes and keeps later
-calls in memory in submission order.
+A client sends Call items within the calls and bytes granted for its connection
+epoch. It sends a Window with its demand when the head does not fit. A
+WindowRefused for the current head ends that call with its size and the maximum.
+See RUNNER-SPEC §3, “Call credit,” for demand, credit and frame bounds.
 
-The client sends one Call frame per delivery. It records pending calls and
-marks their deliveries in flight before sending. Calls admitted together share
-the pending write and the in-flight write under the installation lock. Opening
-the client leases each free stream of the Caller that still holds a call, so
-recovery can resume it on the same stream. Completions settle their own lanes
-in any order. Returned and Failed answers in one Batch commit in one storage
-write. Adjacent reply-only Batches also share a commit when the client has no
-subscription, optimistic overlay or Batch observer. Each Call frame carries
-`min(deadlineMs, the call's remaining time)`. When a call's own deadline passes
-or its `signal` aborts before any delivery, its pending record is deleted, the
-position stays free, and the call is refused with Deadline (or rejected with
-the signal's reason). Once a delivery may have happened, the caller is answered
-LocallyUnknown and the lane keeps recovering under the same `(stream, position)`,
-reporting the outcome to `onRecovered`. The local observer's deadline does not
-settle a pending call at the Place. A reconnect closes the old connection and
-resends each recoverable call at its original `(stream, position)`. The client
-drops answers from the old connection. Each
-lane's first call mints a stream ID from the keyed time in Welcome and a cryptographic
-64-bit nonce. The client persists the stream ID, position, argument bytes and
-in-flight flag before sending. A stream position belongs to a stored call: a
-call to a transact entry. Returned and Failed outcomes of a stored call commit
-together with the next position. A compute or granted call is sent at the
-stream's next position, which only labels its Outcome row, and its outcome
-leaves the position unchanged. Nothing is stored for it, so a re-send runs it
-again, and a granted call whose delivery is uncertain is reported
-LocallyUnknown and never re-sent. The client reads the generated `kind` for each
-Want. A lost attempt of a stored or compute call
-retries the original identity after backoff. A decisive refusal reuses the position only when every attempt received
-a no-commit answer.
+A recovered call leases a stream and persists its stream ID, position, argument
+bytes and in-flight flag before sending. The client settles a terminal reply and
+the next position in one storage write before delivering the result. Adjacent
+reply-only Batches can share a write when no observer needs the intermediate
+states. The successor uses that next position. A reconnect with the same Caller
+resumes unsettled recovered calls at their original positions after Placed.
+Each send carries the smaller of the configured deadline and the call's
+remaining time.
 
-On WebSocket, HistoryUnavailable allows one remint when the installation
-minted the stream and every attempt received a no-commit answer. If prior
-delivery is uncertain, the client retires that stream alone and reports
-LocallyUnknown for its call; other lanes and the client continue.
-On HTTP a matching 410 marker applies to its own delivery. An earlier request
-could have reached the place through a proxy retry, so the client reports
-LocallyUnknown and retires the stream. Every POST comes from an explicit
-recovery transition. RequestMismatch fences the generation: the call that
-sent it learns RequestMismatch and every other in-flight call LocallyUnknown.
-
-Incompatible closes remain terminal until an explicit reconnect or bindings
-reload. Reconnection waits for all Placed frames, recovers pending calls, and
-restores subscriptions using new IDs. Disconnect invalidates old images.
-Each subscription stays pending until its new `complete` (above).
-
-The client sends the bytes of the application's credential source in Hello and stores the returned Caller with the stream. It replays
-pending work only when Welcome returns the same Caller. If an anonymous
-connection receives a new anonymous Caller, the client reports any pending
-outcome as LocallyUnknown and starts at position zero for that Caller.
+An unrecovered transaction sends a LocalItem once and uses the connection-local
+ID to match its reply. It creates no persisted pending record. The client
+reports LocallyUnknown if the reply is lost. A new anonymous Caller likewise
+cannot replay a pending call of the old Caller. After a reconnect, subscriptions
+use fresh IDs and wait for their new complete images.
 
 A place's binding may give the session an expiry (RUNNER-SPEC §3).
 When it is reached, the place closes an established socket with the private
@@ -497,7 +461,7 @@ as the TypeScript client's is. It sends Hello without an application credential.
 It mints a fresh stream ID from the keyed time in Welcome and a random nonce,
 sends one Call at position zero, and reads Batch and Reset frames until the
 matching Done arrives. A place applies its credential binding to the CLI's
-empty credential as it would to any other client. The upgrade offers `hirsel.4`
+empty credential as it would to any other client. The upgrade offers `hirsel.5`
 and checks `Sec-WebSocket-Accept` and the selected subprotocol. The CLI sends
 one call within the window advertised by Welcome. `--timeout` bounds the
 connection and is the Call's `deadline_ms`; default 10 seconds. A session that

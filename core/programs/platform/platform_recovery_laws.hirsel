@@ -99,7 +99,7 @@ pub fn inspect_hand_install(root: Dir, c: Clock, argv: Args, input: Stdin) -> Re
         "T1: the native install recorded a prepared witness")
     let handle = result.unwrap(store.declare_activation_table(mut schema))
     let raw = option.unwrap(result.unwrap(store.read_only_get(source, handle, 0u8)))
-    let installed = option.unwrap(runner.decode_description(raw))
+    let installed = result.unwrap(runner.decode_description(raw))
     let binding = result.unwrap(runner.identity_digest(installed))
     expect(installed.n_place == 524288 && binding == expected,
         "T1: the native install described another release")

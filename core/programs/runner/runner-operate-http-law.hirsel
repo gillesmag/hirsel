@@ -12,7 +12,7 @@ fn operate_http_law_insert(mut tx: store.Tx, h: SseLawTables, _caller: Caller,
 
 fn operate_http_law_place(mut r: Registry[(), SseLawTables]) -> Result[(), RegisterError] {
     sse_law_place(mut r)?
-    transact(mut r, code.describe(operate_http_law_insert), 65536u64, DEFAULT_STEPS)?
+    transact_recovered(mut r, code.describe(operate_http_law_insert), 65536u64, DEFAULT_STEPS)?
     let entry = http_law_key(r.t.exported[1u64])
     bind(mut r, HttpBinding(op: "insert", method: Post, path: "/insert", entry: take entry,
         fields: list.new(), mode: Stream, ok_status: 201u16, error_status: 422u16, body_max: 0u64,

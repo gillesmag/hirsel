@@ -121,7 +121,7 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
     async positions_move_only_on_stored_calls(h) {
       const calls = [];
       const a = await h.client('mixed', {
-        socket: observedSocket(Frame, frame => { if (frame.tag === 'Call') calls.push([frame.values[1], frame.values[2]]); }),
+        socket: observedSocket(Frame, frame => { if (frame.tag === 'Call') for (const item of frame.values[0]) calls.push([item.p, item.slot]); }),
       });
       assert.deepEqual(await a.bump(21), returned(21));
       assert.deepEqual(await within(a.double(5), 'compute'), answered(10));
@@ -140,7 +140,7 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
         onState: state => { if (dropped && state === 'Ready') back.resolve(); },
         socket: (url, protocol) => {
           const socket = observedSocket(Frame, frame => {
-            if (frame.tag === 'Call') calls.push([frame.values[1], frame.values[2]]);
+            if (frame.tag === 'Call') for (const item of frame.values[0]) calls.push([item.p, item.slot]);
           }, (frame, deliver) => {
             if (!dropped && outcomes(frame).some(row => row.p === 1n)) { dropped = true; socket.close(); }
             else deliver();
@@ -167,6 +167,24 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
       assert.notEqual(first.directory[0], second.directory[0]);
       await h.checkEffects([1, 1, 0]);
     },
+    async full_credit_batch(h) {
+      const count = 40;
+      for (const memory of [false, true]) {
+        let largest = 0;
+        const a = await h.client(memory ? 'memory' : 'node', {
+          memory,
+          socket: observedSocket(Frame, frame => {
+            if (frame.tag === 'Call') largest = Math.max(largest, frame.values[0].length);
+          }),
+        });
+        const replies = await within(Promise.all(Array.from({length: count}, () => a.bump(21))),
+          'credited Call batch');
+        assert.deepEqual(replies, Array.from({length: count}, () => returned(21)));
+        assert.equal(largest, count);
+        await a.client.close();
+      }
+      await h.checkEffects([2 * count, 0, 0]);
+    },
     async concurrent_same_caller_bridge(h) {
       const captured = Promise.withResolvers();
       const browser = await h.client('browser', {
@@ -192,7 +210,7 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
       const calls = [], answers = [];
       const a = await h.client('old', {
         socket: observedSocket(Frame, frame => {
-          if (frame.tag === 'Call') calls.push(frame.values.slice(0, 2));
+          if (frame.tag === 'Call') for (const item of frame.values[0]) calls.push([item.stream, item.p]);
         }, (frame, deliver) => {
           answers.push(...outcomes(frame).map(row => row.outcome.tag === 'Returned' ? 'Returned' : row.outcome));
           deliver();
@@ -281,7 +299,8 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
   for (const [name, test] of Object.entries(tests)) {
     const directory = join(name, 'disk');
     await mkdir(directory, {recursive: true});
-    const quota = name !== 'fresh_installations_share_caller' && name !== 'concurrent_same_caller_bridge';
+    const quota = !['fresh_installations_share_caller', 'concurrent_same_caller_bridge',
+      'full_credit_batch'].includes(name);
     const clients = [];
     let place;
     const stop = async () => {
@@ -294,12 +313,12 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
       start: async () => { place = await startPlace(executable, quota ? 'quota-one' : 'serve', directory); },
       stop,
       client: async (label, options = {}) => {
-        const {fetch, ready = true, followPlace = false, ...callbacks} = options;
+        const {fetch, ready = true, followPlace = false, memory = false, ...callbacks} = options;
         const transport = followPlace ? {
           socket: (_url, protocol) => new WebSocket(place.ws, protocol),
           http: {url: place.http, fetch: (url, request) => fetch(new URL(url.pathname, place.http), request)},
         } : {http: {url: place.http, fetch}};
-        const storage = new runtime.NodeStorage(join(name, label));
+        const storage = memory ? new runtime.MemoryStorage() : new runtime.NodeStorage(join(name, label));
         const client = await runtime.Client.open({
           url: place.ws, frame: Frame, wants: want, kinds: kind, identity, storage, ...callbacks,
           ...transport,

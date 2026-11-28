@@ -3,8 +3,10 @@
 fn drive_deadline_hung(take d: Drive, steps: u64) -> () waits {
     let s0 = conn(d, 1u64)
     let s1 = conn(d, 1u64)
-    let kh = key_of(code.identity(code.describe(hung)), std.codec.of_u64(), reply())
-    let ka = key_of(code.identity(code.describe(answer)), std.codec.of_u64(), std.codec.of_u64())
+    let kh = key_of(code.identity(code.describe(hung)), std.codec.of_u64(), reply(), Some(
+        Recovered))
+    let ka = key_of(code.identity(code.describe(answer)), std.codec.of_u64(), std.codec.of_u64(),
+        None)
     ask(s0, d.clock, 0u64, 0u64, clone(kh), u64_arg(5u64), LATER)
     ask(s1, d.clock, 1u64, 0u64, take ka, u64_arg(19u64), LATER)
     let computed = frame(s1)

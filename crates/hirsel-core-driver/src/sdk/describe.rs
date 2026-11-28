@@ -1,5 +1,18 @@
-use super::{DeclaredCollection, Describe, Error, Exported, ExportedSlot, HttpBinding, Reader};
+use super::{
+    DeclaredCollection, Describe, Error, Exported, ExportedSlot, HttpBinding, Reader, Recovery,
+};
 use sha2::{Digest, Sha256};
+
+const DESCRIBE_MAGIC: usize = u32::MAX as usize;
+
+fn check_describe_layout(r: &mut Reader<'_>) -> Result<(), Error> {
+    let found = if r.count()? == DESCRIBE_MAGIC {
+        r.count()? as u32
+    } else {
+        0
+    };
+    Ok(hirsel_core_ids::launch::check_describe_version(found)?)
+}
 
 impl Describe {
     pub fn read(bytes: &[u8]) -> Result<Self, Error> {
@@ -29,6 +42,7 @@ impl Describe {
         r: &mut Reader<'_>,
         mut identity: Option<&mut Sha256>,
     ) -> Result<Self, Error> {
+        check_describe_layout(r)?;
         let digest = r.bytes()?;
         let target = r.name()?;
         let n_place = r.word()?;
@@ -50,11 +64,24 @@ impl Describe {
             if kind > 4 {
                 return Err("Malformed: entry kind".into());
             }
+            let identity_bytes = r.bytes()?;
+            let args = r.bytes()?;
+            let result = r.bytes()?;
+            let recovery = match (kind, r.count()?) {
+                (1, 1) => Some(match r.count()? {
+                    0 => Recovery::Recovered,
+                    1 => Recovery::Unrecovered,
+                    _ => return Err("Malformed: reply recovery".into()),
+                }),
+                (1, _) | (_, 1..) => return Err("Malformed: entry recovery option".into()),
+                (_, 0) => None,
+            };
             let mut entry = Exported {
                 kind,
-                identity: r.bytes()?,
-                args: r.bytes()?,
-                result: r.bytes()?,
+                identity: identity_bytes,
+                args,
+                result,
+                recovery,
                 args_fp: r.word()?,
                 result_fp: r.word()?,
                 revision: r.bytes()?,

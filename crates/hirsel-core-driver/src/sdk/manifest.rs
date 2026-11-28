@@ -14,7 +14,7 @@ pub(super) fn render(describe: &Describe, paths: &[Vec<String>]) -> Result<Strin
         .map(|(entry, path)| entry_json(entry, path))
         .collect::<Result<Vec<_>, _>>()?;
     let manifest = json!({
-        "version": 1,
+        "version": 2,
         "launch": {
             "digest": describe.digest,
             "target": describe.target,
@@ -78,6 +78,7 @@ fn entry_json(entry: &Exported, path: &[String]) -> Result<Value, Error> {
         "module": module,
         "name": name,
         "kind": kind,
+        "recovery": entry.recovery,
         "identity": entry.identity,
         "revision": entry.revision,
         "args_fp": entry.args_fp.to_string(),

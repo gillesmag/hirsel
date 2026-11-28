@@ -121,10 +121,10 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
         initial_value))
     let operation = code.describe(sim_release_tx)
     let codec: std.codec.Codec[Result[u64, u64]] = std.codec.of()
-    let (take key, _) = result.unwrap(described(code.identity(operation), code.revision(operation),
-        Transact, std.codec.of_u64(), codec))
+    let (take key, _) = result.unwrap(describe_transact(code.identity(operation), code.revision(
+        operation), Recovered, std.codec.of_u64(), codec))
     let mut operations: Registry[(), Qh] = registry()
-    result.unwrap(transact(mut operations, operation, 65536, DEFAULT_STEPS))
+    result.unwrap(transact_recovered(mut operations, operation, 65536, DEFAULT_STEPS))
     let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
         r: take operations, replay_identity: list.new(), h: arc.new(take handles), out: take out,
         busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(),
@@ -183,13 +183,16 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
         fail("L56: the release did not carry a subscription batch")
     }
     if got.version != 7 || list.len(owe_content_view(content).groups) != 1 || list.len(
-        got.outcomes) != 1 || got.outcomes[0].p != 0 {
+        got.outcomes) != 1 {
         fail("L56: the received batch or reply did not identify the release")
+    }
+    let DeliveryRow(p: 0u64, outcome: outcome, ..) = view got.outcomes[0] else {
+        fail("L56: the reply did not identify the stream position")
     }
     let committed = sim_release_bytes(codec, Ok(7u64))
     std.sim.history.check(std.sim.history.committed(mut history, b"L56/stream-1/0",
         published.version, take committed))
-    let replied: Option[Bytes] = match unpack_outcome(clone(got.outcomes[0].outcome)) {
+    let replied: Option[Bytes] = match unpack_outcome(clone(outcome)) {
         Returned(data) => Some(clone(data)),
         _ => None,
     }

@@ -152,7 +152,7 @@ granted entry is `Refused(NotAllowed)`, whatever the place's `Wire`. A spawn the
 that task, and a task that fails or is cancelled gives `Failed(Raised)`. A key that
 names no entry of the kind being asked for gives `NoEntry`.
 
-`transact(mut r, f, n, s)` registers a body `fn(mut store.Tx, H, Caller, take A) -> Result[R, E]`.
+`transact_recovered(mut r, f, n, s)` registers a body `fn(mut store.Tx, H, Caller, take A) -> Result[R, E]`.
 Only the head runs it, in a store run under the entry's n: `Ok` commits and its
 reply is written with the effects; `Error` aborts the effects and the store keeps the
 reply alone in the aborted run's frame.
@@ -258,30 +258,19 @@ subscriptions, its Joiner (ledger and mark) and, in the retry pass, its waiting 
 unmarked (WebSocket) session sends `Left`. Not built yet: a budget ledger bounding
 pending publisher bytes per session.
 
-`connect(tasks, place, n_place, head, publisher, client, clock, q, n_session, marked)` spawns a session
-task under `bytes n_session` and returns its inbox sender and its task. The session
-runs `place` itself under n_place, and its task ends with that `RegisterError` if it
-fails. The session answers local refusals directly: a passed deadline (`Deadline`),
-a key that is not a transact entry (`NoEntry`), an argument that does not decode
-under the entry's n (`Malformed`), an n its account cannot grant (`Budget`), and a
-full slot table (`Overloaded`). It forwards the rest to the head and holds each
-forwarded position in a slot until the head's answer arrives. Every send gets exactly
-one Outcome. A send of a position already held joins its slot without being forwarded
-again if its request digest equals the held one (32 B per held position); with another
-digest the session ends with no row for either send, which is Close (1008) on the wire.
-Each send has its own deadline timer, which answers that send alone with
-`Abandoned`. The head's answer goes once to each send still unanswered, so to none
-when the position was Abandoned and not sent again. The slot table counts, per held
-position, the larger of 1 and its unanswered sends, at most 1 + q in all: a joined
-send takes a slot, and a re-send of an Abandoned position whose slot is still held
-reuses it. `hang_up()` closes the session.
+Each Call item spends a call and its encoded bytes from the session's grant.
+A recovered item names a stream and position. A second send of the same
+position joins a pending answer when its digest matches. A mismatch closes
+the session with 1008. Each send has its own deadline. An unrecovered item
+uses a session-local identifier. `hang_up()` closes the session.
 
-`Frame` is the wire envelope of subprotocol `hirsel.4`. Its declared variants fix tags
-0 through 11: Hello, Call, Subscribe, Unsubscribe, Welcome, Placed, Batch, Ended,
-Reset, Set, Send and Live. Call and Done use `store.StreamId { t: u64, n: u64 }`.
-Welcome carries the Caller, q, budget, executable digest, target, n_place,
-keyed time and stream retention. Batch carries the
-version, completing subscription ids, groups and outcomes, in that order. A Group is
+`Frame` is the wire envelope of subprotocol `hirsel.5`. Its declared variants fix tags
+0 through 14 in order. Hello reports the entry Wants and call demand. Welcome carries
+the Caller, epoch, initial credit, frame maximum, budget, executable digest, target,
+`n_place`, keyed time and stream retention. `Window` reports demand and cumulative
+spend. `Credit` reports the current share and cumulative grant. `WindowRefused` ends a
+demand that exceeds the maximum grant. Batch carries the version, completing
+subscription ids, groups, recovered outcomes and local outcomes, in that order. A Group is
 `{sub, value, rows}`: `value` is the query's R bytes, empty when unchanged, and each
 Row is `{slot, key, value}`. A Row key
 is the logical key, with big-endian table and integer key components;
@@ -291,10 +280,9 @@ Outcome tags are Returned 0, Failed 1, Refused 2, Abandoned 3 and InDoubt 4.
 Refusal appends RequestMismatch 6, HistoryUnavailable 7 and StreamFuture 8 after NotAllowed 5.
 StreamFuture carries the store's keyed time in milliseconds as a u64.
 Fault tags are Raised 0, OutOfBytes 1, OutOfTime 2, Gone 3 and Conflict 4.
-An upgrade that omits `hirsel.4` receives HTTP 400.
+An upgrade that omits `hirsel.5` receives HTTP 400.
 
-The head's stream state is the store's own (`store.admit` and `store.reply`, with no
-separate runner table). The gate waits on `store.durable` for the group's last ticket.
+The head's stream state is the store's own (`store.admit` and `store.serve`). The gate waits on `store.durable` for the group's last ticket.
 Crash-recovery tests run on a disk store under a single-cut crash adapter: at every
 filesystem cut, the recovered store holds every version a client saw in a frame reporting
 a commit, and a re-send of each position gets its reply byte-equal with the effect once;

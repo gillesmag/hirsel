@@ -40,7 +40,7 @@ fn prepare_adopted_launch(input: operator.Input, key: Bytes, digest: Bytes, witn
     let Some(raw) = view witness else {
         return Error(Denied("missing recovery evidence"))
     }
-    let Some(desc) = runner.decode_description(raw) else {
+    let Ok(desc) = runner.decode_description(raw) else {
         return Error(Denied("invalid restored Describe"))
     }
     let Some(token) = store.decode_restore_token(recovered.boundary) else {

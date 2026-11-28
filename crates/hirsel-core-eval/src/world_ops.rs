@@ -260,7 +260,10 @@ impl Machine<'_> {
                     .copied()
                     .unwrap_or(0),
             ],
-            RtOp::LaunchWord => vec![self.host.world.launch.as_ref().unwrap().word(a[0], a[1])],
+            RtOp::LaunchWord => vec![
+                hirsel_core_ids::launch::describe_version_word(a[0], a[1])
+                    .unwrap_or_else(|| self.host.world.launch.as_ref().unwrap().word(a[0], a[1])),
+            ],
             RtOp::LaunchHandle => vec![0],
             RtOp::SecretShare => vec![self.secret_share(a[0])],
             RtOp::DescribeEmit => {

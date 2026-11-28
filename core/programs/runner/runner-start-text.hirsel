@@ -23,6 +23,8 @@ fn push_store_error(mut line: String, problem: store.Error) {
             string.push_u64(mut line, version);
             string.push(mut line, " is not this build's")
         },
+        UnsupportedDescribeVersion(found, supported) => push_describe_refusal(mut line, found,
+            supported),
         Io(_) => string.push(mut line, "an I/O error in the store directory"),
         Poisoned(_) => string.push(mut line,
             "an earlier write failed, so the store refuses further writes"),
@@ -140,6 +142,14 @@ fn push_store_error(mut line: String, problem: store.Error) {
         Stream(reason) => string.push(mut line, store.stream_refusal_text(reason)),
         Latched(cause) => string.push(mut line, store.stream_latch_text(cause)),
     }
+}
+
+fn push_describe_refusal(mut line: String, found: u32, supported: u32) {
+    string.push(mut line, "UnsupportedDescribeVersion(")
+    string.push_u64(mut line, int.widen(found))
+    string.push(mut line, ", ")
+    string.push_u64(mut line, int.widen(supported))
+    string.push(mut line, ")")
 }
 
 fn push_capacity(mut line: String, cap: Capacity) {

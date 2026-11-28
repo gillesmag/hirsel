@@ -23,16 +23,14 @@ fn named(mut tx: store.Tx, h: Hd, author: runner.Caller, take s: String) -> Resu
 }
 
 fn place(mut r: Calls) -> Result[(), runner.RegisterError] {
-    runner.transact(mut r, code.describe(named), 16384u64, runner.DEFAULT_STEPS)
+    runner.transact_recovered(mut r, code.describe(named), 16384u64, runner.DEFAULT_STEPS)
 }
 
 fn k_named() -> Bytes {
-    let mut key: Bytes = list.new()
-    list.append(mut key, code.identity(code.describe(named)))
-    std.codec.put_u64(result.unwrap(std.codec.schema_fingerprint(std.codec.of_string())), mut key)
     let carried: std.codec.Codec[Result[u64, u32]] = std.codec.of()
-    std.codec.put_u64(result.unwrap(std.codec.schema_fingerprint(carried)), mut key)
-    key
+    runner.entry_key(code.identity(code.describe(named)), result.unwrap(
+        std.codec.schema_fingerprint(std.codec.of_string())), result.unwrap(
+        std.codec.schema_fingerprint(carried)), Some(Recovered))
 }
 
 fn string_arg(n: u64, trailing: bool) -> Bytes {
@@ -60,7 +58,7 @@ type D: send {
 
 fn answer(cn: wire_client.Conn) -> runner.Outcome waits {
     match wire_client.next(cn) {
-        Ok(Batch(_, _, _, take outcomes)) => {
+        Ok(Batch(_, _, _, take outcomes, _)) => {
             for take t in outcomes {
                 let runner.Done(stream: _, p: _, outcome: take o) = take t
                 return take o
@@ -81,7 +79,7 @@ fn drive(take d: D) -> () waits {
     let bad = string_arg(4096u64, true)
     for _ in 0u64 .. d.flood {
         let a: Bytes = clone(bad)
-        let request: runner.Frame = Call(store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32,
+        let request: runner.Frame = runner.single_call(store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32,
             4294967295u32, take a)
         wire_client.send_frame(cn, take request)
         match answer(cn) {
@@ -89,8 +87,8 @@ fn drive(take d: D) -> () waits {
             _ => fail("runner_rss: a malformed call not Refused(Malformed)"),
         }
     }
-    let request: runner.Frame = Call(store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32, 4294967295u32,
-        string_arg(4096u64, false))
+    let request: runner.Frame = runner.single_call(store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32,
+        4294967295u32, string_arg(4096u64, false))
     wire_client.send_frame(cn, take request)
     match answer(cn) {
         Returned(_) => (),

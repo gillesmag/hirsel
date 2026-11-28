@@ -208,8 +208,8 @@ pub fn transact[G: send, H: shareable + inert + send, A: codec, R: codec, E: cod
     if issuer < 2 {
         return Error(Bounds)
     }
-    runner.transact_via(mut reg, handler, Env(issuer, tables, authorize, refuse, handler), adapt,
-        bytes_max, steps_max)
+    runner.transact_via_recovered(mut reg, handler, Env(issuer, tables, authorize, refuse, handler),
+        adapt, bytes_max, steps_max)
 }
 
 /// Authorize a locally dispatched write with a cookie before calling the handler.

@@ -54,6 +54,7 @@ Checks:
 """
 import sys
 from collections import deque
+from dataclasses import dataclass, replace
 
 STREAMS = 2
 KEYS = 4  # (stream, p) -> stream*2 + p
@@ -483,8 +484,194 @@ def explore(name, mutant, machine=False):
     return {"ok": True, **stats}
 
 
+@dataclass(frozen=True)
+class Flight:
+    size: int
+    head_done: bool = False
+    row: str = "pending"
+
+
+@dataclass(frozen=True)
+class CreditState:
+    granted: tuple = (0, 0)
+    arrived: tuple = (0, 0)
+    returned: tuple = (0, 0)
+    seen: tuple = (0, 0)
+    flights: tuple = ()
+    attempted: int = 0
+    closed: bool = False
+
+
+def add_credit(a, b):
+    return a[0] + b[0], a[1] + b[1]
+
+
+def subtract_credit(a, b):
+    return a[0] - b[0], a[1] - b[1]
+
+
+def credit_covers(allowance, cost):
+    return cost[0] <= allowance[0] and cost[1] <= allowance[1]
+
+
+def receive_credit(window, message_epoch, grant):
+    if message_epoch != 1 or not credit_covers(grant, window.seen):
+        return window
+    return replace(window, seen=grant)
+
+
+def model_stalled_credit():
+    """Enumerate stalled writes and late head answers for two connections."""
+    # Small call and byte windows preserve the independent credit dimensions.
+    place = (3, 196)
+    share = (2, 108)
+    ceiling = 16 * 1024 * 1024
+    sigma = 8_420
+    budget, max_frame, floor = 1_048_576, 262_144, 65_536
+    writer = (max_frame + 14 + 7) // 8 * 8
+    sizes = (37, 68, 53)
+
+    def backing(amount):
+        return amount[0] * sigma + amount[1] * 2
+
+    def outstanding(window):
+        return subtract_credit(window.granted, window.returned)
+
+    def advance_attempt(window, i, *, head_done=None, row=None):
+        item = window.flights[i]
+        item = replace(item, head_done=item.head_done if head_done is None else head_done,
+                       row=item.row if row is None else row)
+        if item.head_done and item.row == "freed":
+            returned = add_credit(window.returned, (1, item.size))
+            return replace(window, returned=returned, flights=window.flights[:i] + window.flights[i + 1:])
+        return replace(window, flights=window.flights[:i] + (item,) + window.flights[i + 1:])
+
+    def transitions(window, other, stalled):
+        held = outstanding(window)
+        if not window.closed:
+            room = subtract_credit(place, add_credit(held, outstanding(other)))
+            free = subtract_credit(share, held)
+            raise_by = tuple(min(*pair) for pair in zip(room, free))
+            if raise_by != (0, 0):
+                yield replace(window, granted=add_credit(window.granted, raise_by))
+            # A dead connection drops its unspent credit and rows, but retains
+            # the charge of work still at the head.
+            unused = subtract_credit(window.granted, window.arrived)
+            ending = replace(window, closed=True, returned=add_credit(window.returned, unused))
+            for i in range(len(ending.flights) - 1, -1, -1):
+                ending = advance_attempt(ending, i, row="freed")
+            yield ending
+            if window.granted != window.seen:
+                yield receive_credit(window, 1, window.granted)
+            if window.attempted < len(sizes):
+                size = sizes[window.attempted]
+                cost = (1, size)
+                if credit_covers(subtract_credit(window.seen, window.arrived), cost):
+                    yield replace(window, arrived=add_credit(window.arrived, cost),
+                                  flights=window.flights + (Flight(size),), attempted=window.attempted + 1)
+        for i, item in enumerate(window.flights):
+            if not item.head_done:
+                yield advance_attempt(window, i, head_done=True,
+                                      row="queued" if item.row == "pending" else item.row)
+            if item.row == "pending":
+                yield advance_attempt(window, i, row="queued")
+            if item.row == "queued" and not stalled:
+                yield advance_attempt(window, i, row="freed")
+
+    initial = (CreditState(), CreditState())
+    all_states = {initial}
+    queue = deque([initial])
+    peak = 0
+    while queue:
+        state = queue.popleft()
+        total = (0, 0)
+        charged = 0
+        for i, window in enumerate(state):
+            held = outstanding(window)
+            assert credit_covers(window.granted, window.arrived)
+            assert credit_covers(window.granted if window.closed else window.arrived, window.returned)
+            assert credit_covers(window.granted, window.seen)
+            assert credit_covers(share, held)
+            assert receive_credit(window, 0, add_credit(window.granted, place)) == window
+            assert receive_credit(window, 1, (0, 0)) == window
+            unused = (0, 0) if window.closed else subtract_credit(window.granted, window.arrived)
+            calls = len(window.flights)
+            actual = sum(item.size for item in window.flights)
+            assert held == add_credit(unused, (calls, actual))
+            # The per-item layout, independently summed. In particular a
+            # stalled unit has both encodings charged until the writer returns.
+            objects = sum(64 + 8_228 + 48 + 64 + 2 * ((item.size + 7) // 8 * 8)
+                          for item in window.flights)
+            variable = backing(unused) + objects
+            assert variable <= backing(held) <= ceiling
+            charged += variable + budget + writer + floor
+            total = add_credit(total, held)
+            for next_window in transitions(window, state[1 - i], stalled=i == 0):
+                next_state = (next_window, state[1]) if i == 0 else (state[0], next_window)
+                if next_state not in all_states:
+                    all_states.add(next_state)
+                    queue.append(next_state)
+        assert credit_covers(place, total)
+        assert charged <= backing(place) + len(state) * (budget + writer + floor)
+        peak = max(peak, charged)
+    return len(all_states), peak
+
+
+def model_fragmented_call():
+    """Check preflight, including a split tag and count and an intervening control."""
+    from struct import pack, unpack_from
+
+    frame_max = 256 * 1024
+    header = 12
+    body = bytes(frame_max - header - 36)
+    payload = pack("<IIQQQIII", 1, 1, 1, 2, 0, 0, 10, len(body)) + body + bytes(4)
+    assert len(payload) == frame_max
+
+    def assemble(split, byte_credit, call_credit):
+        prefix = b""
+        have = capacity = peak = 0
+        for fragment in (*split[:2], None, *split[2:]):
+            if fragment is None:
+                continue
+            prefix = (prefix + fragment[:8])[:8]
+            have += len(fragment)
+            limit = 8
+            if len(prefix) >= 4:
+                assert unpack_from("<I", prefix)[0] == 1
+                limit = min(frame_max, header + byte_credit)
+                if call_credit == 0 or have > limit:
+                    return False, peak
+            if len(prefix) >= 8 and unpack_from("<I", prefix, 4)[0] > call_credit:
+                return False, peak
+            if have > capacity:
+                chosen = capacity or 4
+                while chosen < have:
+                    chosen = min(limit, chosen * 2)
+                peak = max(peak, capacity + chosen)
+                capacity = chosen
+            assert have <= capacity <= limit
+        return have == frame_max, peak
+
+    cases = 0
+    for a in range(1, 4):
+        for b in range(5, 8):
+            for c in (8, 1024, frame_max // 2, frame_max - 1):
+                split = (payload[:a], payload[a:b], payload[b:c], payload[c:])
+                accepted, peak = assemble(split, frame_max - header, 1)
+                assert accepted and peak <= 2 * frame_max
+                assert not assemble(split, frame_max - header - 1, 1)[0]
+                assert not assemble(split, frame_max - header, 0)[0]
+                cases += 3
+    return cases
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
+    if args == ["credit"]:
+        states, peak = model_stalled_credit()
+        print(f"credit: states={states} peak_charged_bytes={peak}")
+        print(f"fragmented_credit: cases={model_fragmented_call()}")
+        sys.exit()
     scen = [a[2:] for a in args if a.startswith("s=")]
     only = [a for a in args if not a.startswith("s=")] or list(MUTANTS)
     for m in only:

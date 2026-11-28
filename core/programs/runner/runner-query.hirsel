@@ -201,8 +201,10 @@ fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert
             None => (Query, encode_query_schema(clone(value), clone(schemas)) ?=> |_| Bounds),
         }
         let described_query = match body {
-            Plain(f) => described_result(code.identity(f), code.revision(f), kind, ca, take result),
-            As(f) => described_result(code.identity(f), code.revision(f), kind, ca, take result),
+            Plain(f) => described_result(code.identity(f), code.revision(f), kind, None, ca,
+                take result),
+            As(f) => described_result(code.identity(f), code.revision(f), kind, None, ca,
+                take result),
         }
         let mut entry = described_query ?=> |_| Bounds
         entry.1 .slots = take schemas

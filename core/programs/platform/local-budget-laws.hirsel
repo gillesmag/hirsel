@@ -30,8 +30,8 @@ fn small_put(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Res
 }
 
 fn small_place(mut r: Calls) -> Result[(), runner.RegisterError] {
-    runner.transact(mut r, code.describe(small_put), 16384u64, runner.DEFAULT_STEPS)?
-    runner.transact(mut r, code.describe(kept), 16384u64, runner.DEFAULT_STEPS)
+    runner.transact_recovered(mut r, code.describe(small_put), 16384u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(kept), 16384u64, runner.DEFAULT_STEPS)
 }
 
 fn small_keys() -> List[Bytes] {
@@ -51,7 +51,6 @@ fn small_dialed_place(take supplied: local.Supplied) -> Result[runner.PlaceConfi
     config.session.n_pool = 524288u64
     config.session.socket.max_frame = 16384u64
     config.session.budget = 65536u64
-    config.session.q = 0u64
     Ok(take config)
 }
 

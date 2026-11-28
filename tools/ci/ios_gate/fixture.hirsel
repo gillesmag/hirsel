@@ -76,7 +76,7 @@ fn tls_status(n: Net, take socket: Socket, name: String, take roots: Option[Byte
 
 fn place(mut registry: runner.Registry[Net, Handles]) -> Result[(), runner.RegisterError] {
     runner.compute(mut registry, code.describe(answer), 1024u64, runner.DEFAULT_STEPS)?
-    runner.transact(mut registry, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut registry, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
     runner.granted(mut registry, code.describe(handshake), 1048576u64, runner.DEFAULT_STEPS)?
     runner.query(mut registry, code.describe(rows), slots()?, 65536u64, runner.DEFAULT_STEPS)?
     let codec: std.codec.Codec[u64] = std.codec.of()

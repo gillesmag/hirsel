@@ -244,9 +244,8 @@ fn prepare_old_entries(source: store.Preparation) -> Result[List[Exported], Prep
     let Some(take prior_description) = take raw else {
         return Ok(list.new())
     }
-    let codec: std.codec.Codec[Describe] = std.codec.of()
-    let Describe(exported: take prior_entries, ..) = std.codec.decode(codec,
-        prior_description) ?=> |problem| Open(Store(Decode(problem)))
+    let Describe(exported: take prior_entries, ..) = decode_description(
+        prior_description) ?=> |take problem| Open(Store(take problem))
     Ok(take prior_entries)
 }
 

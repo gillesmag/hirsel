@@ -296,7 +296,7 @@ fn front_body(mut tx: store.Tx, h: HttpLawHandles, caller: Caller, take input: H
 }
 
 fn front_place(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
-    transact(mut r, code.describe(front_body), 201326592u64, 2000000000u64)?
+    transact_recovered(mut r, code.describe(front_body), 201326592u64, 2000000000u64)?
     let mut binding = http_op_binding(r, "increment", "/old", 201u16)
     binding.mode = Keyed
     bind_keyed(mut r, take binding, KeyedRule(claim: keyed_http_law_claim(), retention_ms: 10000,

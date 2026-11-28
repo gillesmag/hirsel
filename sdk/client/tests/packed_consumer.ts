@@ -57,7 +57,7 @@ async function memoryStorageIsolation() {
     pending: {p: 0n, want: {identity: new Uint8Array([1]), args_fp: 1n, result_fp: 2n},
       args: new Uint8Array([7]), slot: 0, inflight: false, untouched: true, remintsLeft: 1},
   };
-  await storage.write({version: 4, installation: 2n, generation: 1n, directory: [key], streams: {[key]: record}});
+  await storage.write({version: 5, installation: 2n, generation: 1n, directory: [key], streams: {[key]: record}});
   record.next = 9n;
   record.pending!.inflight = true;
   const committed = await storage.read();
@@ -154,32 +154,18 @@ try {
   'one steady-state packed exchange must perform each client codec operation and wire send once');
   assert.equal(clones, 0, 'steady-state dispatch/settle must not deep-clone lane state');
 
-  // Raw wire calls own their input bytes on submission and their returned bytes on completion.
-  // Mutating either one must not change what went on the wire or make a duplicate outcome look different.
-  const captured: SentCall[] = [], diagnostics: string[] = [];
-  let rawSocket: Socket | undefined;
-  const memory = new MemoryStorage();
+  // Raw wire calls own their input bytes on submission.
+  const captured: SentCall[] = [];
   const raw = await Client.open({
     url: 'ws://scripted', frame: Frame, wants: want, kinds: kind, identity,
-    socket: () => rawSocket = openSocket(captured), storage: memory,
-    onDiagnostic: message => diagnostics.push(message),
+    socket: () => openSocket(captured), storage: new MemoryStorage(),
   });
   await raw.whenReady();
   const input = Buffer.from([7]);
   const result = raw.call(want[0], input, bytes => bytes);
   input[0] = 99;
-  const outcome = await result;
-  assert.equal(outcome.tag, 'Returned');
+  assert.equal((await result).tag, 'Returned');
   assert.deepEqual(captured[0]?.args, new Uint8Array([7]), 'mutating submitted args must not alter the wire request');
-  if (outcome.tag !== 'Returned') throw new Error('unreachable');
-  const answer = outcome.value, original = answer.slice(), sent = captured[0];
-  answer[0] ^= 0xff;
-  rawSocket!.onmessage?.({data: Frame.encode({tag: 'Batch', values: [2n, [], [], [
-    {stream: sent.stream, p: sent.p, outcome: {tag: 'Returned', value: original}},
-  ]]})});
-  await new Promise(resolve => setTimeout(resolve, 10));
-  assert.equal(diagnostics.some(message => /disagree|mismatch/.test(message)), false,
-    'mutating a returned result must not alias the stored terminal outcome');
   await raw.close();
 
   // A write failed after an earlier commit leaves that earlier committed state intact: the

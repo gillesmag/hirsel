@@ -17,7 +17,7 @@ fn query_key(f: StaticFn[fn(store.Tx, Qh, take u32) -> Result[Answer[()], Capaci
     let ca: std.codec.Codec[u32] = std.codec.of()
     let result_schema = result.unwrap(query_result_schema(std.codec.of_unit(), result.unwrap(
         law_query_slots())))
-    let (take k, _) = result.unwrap(described_result(code.identity(f), None, Query, ca,
+    let (take k, _) = result.unwrap(described_result(code.identity(f), None, Query, None, ca,
         take result_schema))
     k
 }

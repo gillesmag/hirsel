@@ -142,7 +142,7 @@ pub fn law_rows_normalized(c: Clock, r: Random) -> bool waits {
     let result_schema = result.unwrap(query_result_schema(std.codec.of_unit(), result.unwrap(
         account_slots())))
     let (take key, _) = result.unwrap(described_result(code.identity(code.describe(accounts_q)),
-        None, Query, ca, take result_schema))
+        None, Query, None, ca, take result_schema))
     let mut bound_registry = take reg
     result.unwrap(bind_query_slots(mut bound_registry, h))
     let mut b = Board(r: take bound_registry, h: arc.new(take h), read_handle: result.unwrap(
@@ -200,7 +200,7 @@ fn faulting_projection(c: Clock, r: Random, balance: u64) -> bool waits {
     let result_schema = result.unwrap(query_result_schema(std.codec.of_unit(), result.unwrap(
         account_slots())))
     let (take key, _) = result.unwrap(described_result(code.identity(code.describe(accounts_q)),
-        None, Query, ca, take result_schema))
+        None, Query, None, ca, take result_schema))
     let mut bound_registry = take reg
     result.unwrap(bind_query_slots(mut bound_registry, h))
     let mut b = Board(r: take bound_registry, h: arc.new(take h), read_handle: result.unwrap(

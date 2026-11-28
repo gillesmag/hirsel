@@ -60,9 +60,9 @@ fn terminal_age_case(tasks: Tasks, clock: Clock, random: Random, replaced: bool)
     let mut batch_seen = false
     let mut fresh_end_seen = false
     let mut old_end_seen = false
-    for item in work.output {
+    for item in work.state.output {
         match item.frame {
-            Batch(9u64, done, _, _) => {
+            Batch(9u64, done, _, _, _) => {
                 if item.check != Some(9u64) || list.len(done) != 1u64 || done[0u64] != 3u32 {
                     return Error("an older Ended changed the Batch's release check")
                 }

@@ -131,6 +131,12 @@ pub enum EntryKind {
     Room,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Recovery {
+    Recovered,
+    Unrecovered,
+}
+
 impl EntryKind {
     pub fn is_callable(self) -> bool {
         matches!(self, Self::Compute | Self::Transact | Self::Granted)
@@ -158,6 +164,7 @@ pub struct RoomLimits {
 pub struct ManifestEntry {
     pub index: u32,
     pub kind: EntryKind,
+    pub recovery: Option<Recovery>,
     pub identity: Vec<u8>,
     pub args_fp: u64,
     pub result_fp: u64,
@@ -173,7 +180,7 @@ pub struct ParsedManifest {
 }
 
 /// Compute the canonical EMB-5 binding projection of a schema manifest JSON document:
-/// strips top-level `launch` and each entry's `revision`, keeps `version: 1`, `tables`,
+/// strips top-level `launch` and each entry's `revision`, keeps `version`, `tables`,
 /// and `entries`, and serializes compact JSON with lexicographically sorted keys and a
 /// trailing `\n`.
 pub fn binding_projection(manifest_json: &[u8]) -> Result<Vec<u8>, String> {
@@ -227,6 +234,16 @@ pub fn parse_manifest(manifest_json: &[u8]) -> Result<ParsedManifest, String> {
             },
             _ => return Err(format!("manifest entry {idx} missing kind")),
         };
+        let recovery = match (kind, obj.get("recovery")) {
+            (EntryKind::Transact, Some(JsonValue::String(policy))) if policy == "recovered" => {
+                Some(Recovery::Recovered)
+            }
+            (EntryKind::Transact, Some(JsonValue::String(policy))) if policy == "unrecovered" => {
+                Some(Recovery::Unrecovered)
+            }
+            (kind, Some(JsonValue::Null)) if kind != EntryKind::Transact => None,
+            _ => return Err(format!("manifest entry {idx} has invalid recovery policy")),
+        };
         let identity = parse_bytes_field(obj.get("identity"), idx)?;
         let args_fp = parse_u64_field(obj.get("args_fp"), "args_fp", idx)?;
         let result_fp = parse_u64_field(obj.get("result_fp"), "result_fp", idx)?;
@@ -257,6 +274,7 @@ pub fn parse_manifest(manifest_json: &[u8]) -> Result<ParsedManifest, String> {
         entries.push(ManifestEntry {
             index,
             kind,
+            recovery,
             identity,
             args_fp,
             result_fp,
@@ -275,8 +293,8 @@ fn project_value(root: &mut JsonValue) -> Result<(), String> {
         return Err("manifest root must be a JSON object".into());
     };
     match obj.get("version") {
-        Some(JsonValue::Number(n)) if n == "1" => {}
-        _ => return Err("manifest version must be 1".into()),
+        Some(JsonValue::Number(n)) if n == "2" => {}
+        _ => return Err("manifest version must be 2".into()),
     }
     obj.remove("launch");
     let Some(JsonValue::Array(entries)) = obj.get_mut("entries") else {
@@ -666,8 +684,8 @@ mod tests {
 
     #[test]
     fn binding_projection_strips_launch_and_revision_and_sorts_keys() {
-        let a = br#"{"version":1,"launch":{"digest":[1,2],"target":"x86_64-unknown-linux-gnu","n_place":"16777216","revision":[3]},"tables":[{"name":"items","id":1,"owner":0,"kind":0}],"entries":[{"name":"inc","module":["main"],"kind":"transact","identity":[10,11],"revision":[9,8],"args_fp":"100","result_fp":"200","args":{"root":[0],"definitions":[],"key":false},"result":{"root":[0],"definitions":[],"key":false},"slots":[]}]}"#;
-        let b = br#"{"entries":[{"slots":[],"result":{"key":false,"definitions":[],"root":[0]},"args":{"definitions":[],"key":false,"root":[0]},"result_fp":"200","args_fp":"100","revision":[77,78],"identity":[10,11],"kind":"transact","module":["main"],"name":"inc"}],"tables":[{"kind":0,"owner":0,"id":1,"name":"items"}],"launch":{"digest":[99],"target":"aarch64-apple-ios","n_place":"999","revision":[5]},"version":1}"#;
+        let a = br#"{"version":2,"launch":{"digest":[1,2],"target":"x86_64-unknown-linux-gnu","n_place":"16777216","revision":[3]},"tables":[{"name":"items","id":1,"owner":0,"kind":0}],"entries":[{"name":"inc","module":["main"],"kind":"transact","recovery":"recovered","identity":[10,11],"revision":[9,8],"args_fp":"100","result_fp":"200","args":{"root":[0],"definitions":[],"key":false},"result":{"root":[0],"definitions":[],"key":false},"slots":[]}]}"#;
+        let b = br#"{"entries":[{"slots":[],"result":{"key":false,"definitions":[],"root":[0]},"args":{"definitions":[],"key":false,"root":[0]},"result_fp":"200","args_fp":"100","revision":[77,78],"identity":[10,11],"kind":"transact","recovery":"recovered","module":["main"],"name":"inc"}],"tables":[{"kind":0,"owner":0,"id":1,"name":"items"}],"launch":{"digest":[99],"target":"aarch64-apple-ios","n_place":"999","revision":[5]},"version":2}"#;
         assert_eq!(
             binding_projection(a).unwrap(),
             binding_projection(b).unwrap()
@@ -684,7 +702,7 @@ mod tests {
 
     #[test]
     fn parse_manifest_reads_entries_and_room_limits() {
-        let json = br#"{"version":1,"launch":{},"tables":[],"entries":[{"module":["m"],"name":"f","kind":"transact","identity":[1,2],"revision":[],"args_fp":"11","result_fp":"22","args":{},"result":{},"slots":[]},{"module":["m"],"name":"r","kind":"room","identity":[3,4],"revision":[],"args_fp":"33","result_fp":"44","args":{},"result":{},"slots":[{},{}],"room":{"peers":8,"state_max":256,"message_max":512,"state":{},"message":{}}}]}"#;
+        let json = br#"{"version":2,"launch":{},"tables":[],"entries":[{"module":["m"],"name":"f","kind":"transact","recovery":"recovered","identity":[1,2],"revision":[],"args_fp":"11","result_fp":"22","args":{},"result":{},"slots":[]},{"module":["m"],"name":"r","kind":"room","recovery":null,"identity":[3,4],"revision":[],"args_fp":"33","result_fp":"44","args":{},"result":{},"slots":[{},{}],"room":{"peers":8,"state_max":256,"message_max":512,"state":{},"message":{}}}]}"#;
         let parsed = parse_manifest(json).unwrap();
         assert_eq!(parsed.entries.len(), 2);
         assert_eq!(parsed.entries[0].kind, EntryKind::Transact);

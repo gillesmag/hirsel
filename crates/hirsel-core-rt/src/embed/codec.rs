@@ -207,6 +207,86 @@ pub struct Want {
     pub identity: Vec<u8>,
     pub args_fp: u64,
     pub result_fp: u64,
+    pub recovery: Option<Recovery>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Recovery {
+    Recovered,
+    Unrecovered,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct WindowWant {
+    pub calls: u32,
+    pub byte_count: u64,
+    pub head_bytes: u32,
+}
+
+impl WindowWant {
+    fn encode(self, w: &mut Writer) {
+        w.put_u32(self.calls);
+        w.put_u64(self.byte_count);
+        w.put_u32(self.head_bytes);
+    }
+
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeErr> {
+        Ok(Self {
+            calls: r.take_u32()?,
+            byte_count: r.take_u64()?,
+            head_bytes: r.take_u32()?,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CallCredit {
+    pub calls: u64,
+    pub byte_count: u64,
+    pub share_calls: u32,
+    pub share_bytes: u64,
+}
+
+impl CallCredit {
+    fn encode(self, w: &mut Writer) {
+        w.put_u64(self.calls);
+        w.put_u64(self.byte_count);
+        w.put_u32(self.share_calls);
+        w.put_u64(self.share_bytes);
+    }
+
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeErr> {
+        Ok(Self {
+            calls: r.take_u64()?,
+            byte_count: r.take_u64()?,
+            share_calls: r.take_u32()?,
+            share_bytes: r.take_u64()?,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CallItem {
+    pub stream: StreamId,
+    pub p: u64,
+    pub slot: u32,
+    pub deadline_ms: u32,
+    pub arg: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LocalItem {
+    pub id: u64,
+    pub slot: u32,
+    pub deadline_ms: u32,
+    pub arg: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LocalDone {
+    pub id: u64,
+    pub outcome: Outcome,
+    pub raw_outcome: Vec<u8>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -412,13 +492,15 @@ pub struct Part {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Frame {
-    Hello(Option<Vec<u8>>, Vec<Want>),
-    Call(StreamId, u64, u32, u32, Vec<u8>),
+    Hello(Option<Vec<u8>>, Vec<Want>, WindowWant),
+    Call(Vec<CallItem>, Vec<LocalItem>),
     Subscribe(u32, u32, Vec<u8>, Option<Vec<u8>>),
     Unsubscribe(u32),
     Welcome {
         caller: Caller,
-        q: u32,
+        epoch: u64,
+        grant: CallCredit,
+        frame_max: u32,
         budget: u64,
         digest: Vec<u8>,
         target: String,
@@ -432,35 +514,73 @@ pub enum Frame {
         complete: Vec<u32>,
         groups: Vec<Group>,
         outcomes: Vec<KeyedDone>,
+        local: Vec<LocalDone>,
     },
     Ended(u32, Outcome, Vec<u8>),
-    Reset(u64, Vec<KeyedDone>),
+    Reset(u64, Vec<KeyedDone>, Vec<LocalDone>),
     Set(u32, Option<Vec<u8>>),
     Send(u32, Option<u32>, Vec<u8>),
     Live(Vec<Part>),
+    Window(u64, WindowWant, u64, u64),
+    Credit(u64, CallCredit),
+    WindowRefused(u64, u32, u32),
 }
 
 impl Frame {
+    pub fn single_call(
+        stream: StreamId,
+        p: u64,
+        slot: u32,
+        deadline_ms: u32,
+        arg: Vec<u8>,
+    ) -> Self {
+        Self::Call(
+            vec![CallItem {
+                stream,
+                p,
+                slot,
+                deadline_ms,
+                arg,
+            }],
+            Vec::new(),
+        )
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::new();
         match self {
-            Self::Hello(cred, wants) => {
+            Self::Hello(cred, wants, demand) => {
                 w.put_u32(0);
                 w.put_option(cred.as_ref(), |w, b| w.put_bytes(b));
                 w.put_list(wants, |w, want| {
                     w.put_bytes(&want.identity);
                     w.put_u64(want.args_fp);
                     w.put_u64(want.result_fp);
+                    w.put_option(want.recovery.as_ref(), |w, tag| {
+                        w.put_u32(match tag {
+                            Recovery::Recovered => 0,
+                            Recovery::Unrecovered => 1,
+                        });
+                    });
                 });
+                demand.encode(&mut w);
             }
-            Self::Call(stream, p, want, deadline_ms, args) => {
+            Self::Call(calls, local) => {
                 w.put_u32(1);
-                w.put_u64(stream.t);
-                w.put_u64(stream.n);
-                w.put_u64(*p);
-                w.put_u32(*want);
-                w.put_u32(*deadline_ms);
-                w.put_bytes(args);
+                w.put_list(calls, |w, call| {
+                    w.put_u64(call.stream.t);
+                    w.put_u64(call.stream.n);
+                    w.put_u64(call.p);
+                    w.put_u32(call.slot);
+                    w.put_u32(call.deadline_ms);
+                    w.put_bytes(&call.arg);
+                });
+                w.put_list(local, |w, call| {
+                    w.put_u64(call.id);
+                    w.put_u32(call.slot);
+                    w.put_u32(call.deadline_ms);
+                    w.put_bytes(&call.arg);
+                });
             }
             Self::Subscribe(sub, want, args, resume) => {
                 w.put_u32(2);
@@ -475,7 +595,9 @@ impl Frame {
             }
             Self::Welcome {
                 caller,
-                q,
+                epoch,
+                grant,
+                frame_max,
                 budget,
                 digest,
                 target,
@@ -485,7 +607,9 @@ impl Frame {
             } => {
                 w.put_u32(4);
                 caller.encode(&mut w);
-                w.put_u32(*q);
+                w.put_u64(*epoch);
+                grant.encode(&mut w);
+                w.put_u32(*frame_max);
                 w.put_u64(*budget);
                 w.put_bytes(digest);
                 w.put_str(target);
@@ -513,6 +637,7 @@ impl Frame {
                 complete,
                 groups,
                 outcomes,
+                local,
             } => {
                 w.put_u32(6);
                 w.put_u64(*version);
@@ -532,13 +657,14 @@ impl Frame {
                     w.put_u64(d.p);
                     d.outcome.encode(w);
                 });
+                w.put_list(local, encode_local_done);
             }
             Self::Ended(sub, outcome, _) => {
                 w.put_u32(7);
                 w.put_u32(*sub);
                 outcome.encode(&mut w);
             }
-            Self::Reset(version, outcomes) => {
+            Self::Reset(version, outcomes, local) => {
                 w.put_u32(8);
                 w.put_u64(*version);
                 w.put_list(outcomes, |w, d| {
@@ -547,6 +673,7 @@ impl Frame {
                     w.put_u64(d.p);
                     d.outcome.encode(w);
                 });
+                w.put_list(local, encode_local_done);
             }
             Self::Set(sub, state) => {
                 w.put_u32(9);
@@ -588,6 +715,24 @@ impl Frame {
                     w.put_bool(p.full);
                 });
             }
+            Self::Window(epoch, demand, calls, bytes) => {
+                w.put_u32(12);
+                w.put_u64(*epoch);
+                demand.encode(&mut w);
+                w.put_u64(*calls);
+                w.put_u64(*bytes);
+            }
+            Self::Credit(epoch, grant) => {
+                w.put_u32(13);
+                w.put_u64(*epoch);
+                grant.encode(&mut w);
+            }
+            Self::WindowRefused(epoch, head, max) => {
+                w.put_u32(14);
+                w.put_u64(*epoch);
+                w.put_u32(*head);
+                w.put_u32(*max);
+            }
         }
         w.out
     }
@@ -602,18 +747,37 @@ impl Frame {
                         identity: r.take_bytes()?,
                         args_fp: r.take_u64()?,
                         result_fp: r.take_u64()?,
+                        recovery: r.take_option(|r| match r.take_u32()? {
+                            0 => Ok(Recovery::Recovered),
+                            1 => Ok(Recovery::Unrecovered),
+                            _ => Err(DecodeErr("invalid recovery tag")),
+                        })?,
                     })
                 })?;
-                Self::Hello(cred, wants)
+                Self::Hello(cred, wants, WindowWant::decode(&mut r)?)
             }
             1 => {
-                let t = r.take_u64()?;
-                let n = r.take_u64()?;
-                let p = r.take_u64()?;
-                let want = r.take_u32()?;
-                let deadline_ms = r.take_u32()?;
-                let args = r.take_bytes()?;
-                Self::Call(StreamId { t, n }, p, want, deadline_ms, args)
+                let calls = r.take_list(|r| {
+                    Ok(CallItem {
+                        stream: StreamId {
+                            t: r.take_u64()?,
+                            n: r.take_u64()?,
+                        },
+                        p: r.take_u64()?,
+                        slot: r.take_u32()?,
+                        deadline_ms: r.take_u32()?,
+                        arg: r.take_bytes()?,
+                    })
+                })?;
+                let local = r.take_list(|r| {
+                    Ok(LocalItem {
+                        id: r.take_u64()?,
+                        slot: r.take_u32()?,
+                        deadline_ms: r.take_u32()?,
+                        arg: r.take_bytes()?,
+                    })
+                })?;
+                Self::Call(calls, local)
             }
             2 => {
                 let sub = r.take_u32()?;
@@ -625,7 +789,9 @@ impl Frame {
             3 => Self::Unsubscribe(r.take_u32()?),
             4 => Self::Welcome {
                 caller: Caller::decode(&mut r)?,
-                q: r.take_u32()?,
+                epoch: r.take_u64()?,
+                grant: CallCredit::decode(&mut r)?,
+                frame_max: r.take_u32()?,
                 budget: r.take_u64()?,
                 digest: r.take_bytes()?,
                 target: r.take_str()?,
@@ -663,6 +829,7 @@ impl Frame {
                     complete,
                     groups,
                     outcomes,
+                    local: r.take_list(decode_local_done)?,
                 }
             }
             7 => {
@@ -675,7 +842,7 @@ impl Frame {
             8 => {
                 let version = r.take_u64()?;
                 let outcomes = r.take_list(decode_keyed_done)?;
-                Self::Reset(version, outcomes)
+                Self::Reset(version, outcomes, r.take_list(decode_local_done)?)
             }
             9 => {
                 let sub = r.take_u32()?;
@@ -711,11 +878,36 @@ impl Frame {
                 })?;
                 Self::Live(parts)
             }
+            12 => Self::Window(
+                r.take_u64()?,
+                WindowWant::decode(&mut r)?,
+                r.take_u64()?,
+                r.take_u64()?,
+            ),
+            13 => Self::Credit(r.take_u64()?, CallCredit::decode(&mut r)?),
+            14 => Self::WindowRefused(r.take_u64()?, r.take_u32()?, r.take_u32()?),
             _ => return Err(DecodeErr("invalid frame tag")),
         };
         r.done()?;
         Ok(frame)
     }
+}
+
+fn encode_local_done(w: &mut Writer, row: &LocalDone) {
+    w.put_u64(row.id);
+    row.outcome.encode(w);
+}
+
+fn decode_local_done(r: &mut Reader<'_>) -> Result<LocalDone, DecodeErr> {
+    let id = r.take_u64()?;
+    let start = r.pos();
+    let outcome = Outcome::decode(r)?;
+    let raw_outcome = r.src[start..r.pos()].to_vec();
+    Ok(LocalDone {
+        id,
+        outcome,
+        raw_outcome,
+    })
 }
 
 fn decode_keyed_done(r: &mut Reader<'_>) -> Result<KeyedDone, DecodeErr> {

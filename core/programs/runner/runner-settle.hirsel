@@ -67,10 +67,7 @@ fn host_import(head: Sender[HeadInput], exported: store.Exported, description: B
 // NEW's identity digest, as its prepare child computes it to classify held rows: empty for
 // a Describe with no revision.
 fn import_image(description: Bytes) -> Result[Bytes, store.DeployError] {
-    let codec: std.codec.Codec[Describe] = std.codec.of()
-    let Ok(shown) = std.codec.decode(codec, description) else {
-        return Error(ImportMalformed)
-    }
+    let shown = decode_description(description) ?=> Store
     if list.len(shown.revision) == 0u64 {
         return Ok(list.new())
     }

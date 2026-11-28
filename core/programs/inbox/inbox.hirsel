@@ -30,7 +30,8 @@ pub fn bind[G: send, H: shareable + inert + send, A: codec, R: codec, E: codec](
     bytes_max: u64, steps_max: u64) -> Result[(), runner.RegisterError] {
     let args: std.codec.Codec[A] = std.codec.of()
     let reply: std.codec.Codec[Result[R, E]] = std.codec.of()
-    let key = runner.attempt_key(handler, args, reply) ?=> |_| Bounds
-    runner.transact_via(mut reg, handler, Env(verify, handler), adapt, bytes_max, steps_max)?
+    let key = runner.transact_key(handler, Recovered, args, reply) ?=> |_| Bounds
+    runner.transact_via_recovered(mut reg, handler, Env(verify, handler), adapt, bytes_max,
+        steps_max)?
     runner.bind_keyed(mut reg, binding(take key), take rule)
 }

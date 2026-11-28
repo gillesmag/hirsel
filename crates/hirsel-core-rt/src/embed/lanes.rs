@@ -64,7 +64,7 @@ impl StreamLane {
 
 #[cfg(test)]
 mod tests {
-    use super::super::codec::{Caller, Entry, Frame};
+    use super::super::codec::{CallCredit, Caller, Entry, Frame};
     use super::super::kernel::*;
     use super::*;
 
@@ -92,7 +92,14 @@ mod tests {
                 issuer: 1,
                 subject: vec![1, 2],
             },
-            q: 2,
+            epoch: 1,
+            grant: CallCredit {
+                calls: 3,
+                byte_count: 262144,
+                share_calls: 3,
+                share_bytes: 262144,
+            },
+            frame_max: 262144,
             budget: 0,
             digest: vec![],
             target: "x86_64-unknown-linux-gnu".into(),
@@ -193,6 +200,7 @@ mod tests {
                     complete: vec![],
                     groups: vec![],
                     outcomes: vec![],
+                    local: vec![],
                 },
             },
             ctx,

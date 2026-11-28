@@ -98,8 +98,8 @@ fn retired() -> Bytes {
 }
 
 fn place(mut r: Reg) -> Result[(), runner.RegisterError] {
-    runner.transact(mut r, code.describe(put), 65536u64, runner.DEFAULT_STEPS)?
-    runner.transact(mut r, code.describe(large), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(put), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(large), 65536u64, runner.DEFAULT_STEPS)?
     runner.compute(mut r, code.describe(big), 65536u64, runner.DEFAULT_STEPS)?
     runner.query(mut r, code.describe(read), query_slots()?, 65536u64, runner.DEFAULT_STEPS)?
     runner.query(mut r, code.describe(stream_q), query_slots()?, 65536u64, runner.DEFAULT_STEPS)?
@@ -180,7 +180,7 @@ fn fault_step(mut context: (), mut work: runner.WireWork, take input: runner.Ser
     Result[Option[runner.Frame], u16] {
     match take input {
         WClient(Unsubscribe(1u32), _) => fail("wire listener law: owner fault"),
-        WClient(Unsubscribe(2u32), _) => Ok(Some(Reset(0u64, list.new()))),
+        WClient(Unsubscribe(2u32), _) => Ok(Some(Reset(0u64, list.new(), list.new()))),
         _ => Ok(None),
     }
 }

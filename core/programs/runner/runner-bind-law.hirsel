@@ -99,8 +99,8 @@ fn probe_place(mut r: runner.Registry[Probe, Hd]) -> Result[(), runner.RegisterE
     runner.use_trigger_tables(mut r, fn(h: Hd) -> triggers.Tables {
         ping_tables(h)
     })
-    runner.transact(mut r, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
-    runner.transact(mut r, code.describe(arm_probe), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(arm_probe), 65536u64, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(probed), 65536u64, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(probed_run), 65536u64, runner.DEFAULT_STEPS)
 }

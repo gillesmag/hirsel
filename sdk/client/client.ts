@@ -1,3 +1,6 @@
+import {ClientError, WindowRefused, compareIdentity, type EntryKind, type Options, type State, type Transport} from './client-api.js';
+export {ClientError, WindowRefused} from './client-api.js';
+export type {CallTiming, EntryKind, Identity, Options, State, Transport} from './client-api.js';
 import {defaultClock, listenForBrowserWake, type Clock, type Socket} from './browser.js';
 import {claimStream, CorruptState, leaseStreams, recover, sameCaller, emptyStream, fresh, hex, intact, maxU64, randomGeneration, streamHex, replaceStream,
   streamLock, u64, validCaller, validHttpRequest, replaceRecords, type Caller, type HttpRequest, type Installation,
@@ -5,60 +8,26 @@ import {claimStream, CorruptState, leaseStreams, recover, sameCaller, emptyStrea
 export {CorruptState, RECOVERY_VERSION, intact, validCaller, validHttpRequest} from './persistence.js';
 export type {Clock, Socket} from './browser.js';
 export type {Caller, HttpRequest, Installation, Lease, Pending, Storage, StreamId, StreamRecord} from './persistence.js';
-import {applyImage, commitVisible, equal, invalidation, rawSubscription, runOverlay,
-  stageImage, subscriptionHandle, type CallOptions, type Change, type Draft, type ImageEdits, type ImageSlots,
-  type Layer, type Overlay, type Sub, type Subscription, type SubscriptionCodec} from './image.js';
-import {RoomMember, type Decoded, type LiveLink, type LiveRoom, type RoomCodec, type RoomHandlers} from './room.js';
+import {applyImage, stageImage, type CallOptions, type Change, type Draft, type ImageEdits, type ImageSlots,
+  type Overlay, type Sub, type Subscription, type SubscriptionCodec} from './image.js';
+import type {LiveRoom, RoomCodec, RoomHandlers} from './room.js';
+import {Subscriptions} from './subscriptions.js';
 export type {LiveRoom, PeerId, RoomCodec, RoomHandlers, RoomPeer, RoomPeersChange, ValueCodec} from './room.js';
 export type {Access, CallOptions, Change, Draft, Frozen, RowChange, Subscription, SubscriptionCodec, SubscriptionControl} from './image.js';
-
 import {canReconnect, credential, current, initialPhase, laneOwed, stableMs, step, type Action, type Event, type Phase} from './state.js';
-import {Inbox, type Codec, type Done, type Entry, type Fault, type Frame, type Group, type Option, type Outcome,
-  type Part, type Refusal, type Room, type SlotRow, type SubscriptionEnd, type Want, type WireOutcome} from './wire.js';
+import {callHeader, callItemBytes, callsMax, Inbox, localItemBytes, SendWindow,
+  type CallItem, type Codec, type Done, type Entry, type Fault, type Frame, type Group, type LocalDone, type LocalItem,
+  type Option, type Outcome, type Part, type Refusal, type Room, type SlotRow, type SubscriptionEnd, type Want,
+  type WindowWant, type WireOutcome} from './wire.js';
 export type {Codec, Done, Entry, Fault, Frame, Group, Option, Outcome, Part, Refusal, Room, SlotRow, SubscriptionEnd, Want} from './wire.js';
-export interface Transport {
-  call<R>(want: Want, args: Uint8Array, decode: (bytes: Uint8Array) => R, options?: CallOptions): Promise<Outcome<R>>;
-  subscribe(want: Want, args: Uint8Array, onChange: (sub: Subscription, change: Change<Uint8Array, Record<number, SlotRow>>) => void,
-    onEnd?: (reason: SubscriptionEnd) => void): Subscription;
-  subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
-    onChange: (sub: Subscription<V, Slots, Keys>, change: Change<V, Slots>) => void,
-    onEnd: ((reason: SubscriptionEnd) => void) | undefined,
-    decode: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>;
-  room<S, M, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
-    handlers: RoomHandlers<S, M, V, Slots, Keys>, decode: SubscriptionCodec<V, Slots, Keys>, live: RoomCodec<S, M>): LiveRoom<S, M, V, Slots, Keys>;
-}
-import {copyWant, deadlineRefused, expired, owner, pendingFor, recoverLanes, resolveBinding, sameWant, settle, takeCalls, timeCall,
+import {buildCallFrame, callDemand, copyWant, deadlineRefused, expired, owner, pendingFor, recoverLanes, resolveBinding, sameWant, settle, takeCalls, timeCall,
   type Binding, type Completion, type Lane, type Leased, type QueuedCall, type Waiter} from './lanes.js';
-import {authorization, httpVerdict, sendHttp, type HttpAttempt, type HttpOptions, type HttpReply} from './delivery.js';
+import {authorization, httpVerdict, sendHttp, type HttpAttempt, type HttpReply} from './delivery.js';
 export type {HttpReply} from './delivery.js';
-export type State = 'Connecting' | 'Ready' | 'Backoff' | 'Incompatible' | 'Unbound' | 'CredentialNeeded' | 'Fenced' | 'StorageUnavailable' | 'Closed';
-export interface Identity {digest: Uint8Array; target: string; n_place: bigint}
-// The generated bindings' `kind`, one per `want`. Only a transact call is stored, so only its
-// reply moves the stream position; a granted call's body is never re-sent once it may have run.
-export type EntryKind = 'compute' | 'transact' | 'query' | 'granted' | 'room';
-/** Milliseconds on the client clock. A call can end while still waiting for a lane. */
-export interface CallTiming { readonly enqueuedAt: number; readonly admittedAt?: number; readonly outcomeAt: number }
-export interface Options {
-  url: string; storage: Storage; frame: Codec; wants: Want[]; kinds: readonly EntryKind[]; identity?: Identity;
-  // Called for the first Hello and once per credential recovery, outside the client's
-  // serialized work and storage lock. Undefined bytes mean none can be had.
-  credential?: () => Promise<Uint8Array | undefined>;
-  http?: HttpOptions;
-  onHttpRecovered?: (reply: HttpReply) => void;
-  socket?: (url: string, protocol: string) => Socket; clock?: Clock; deadlineMs?: number;
-  onState?: (state: State) => void;
-  onDiagnostic?: (diagnostic: string) => void;
-  onRecovered?: (outcome: Outcome<Uint8Array>) => void;
-  onBatch?: (version: bigint) => void;
-  onCallTiming?: (timing: CallTiming) => void;
-}
-const lost = (options: Options) => () => options.onRecovered?.({tag: 'LocallyUnknown'});
 const futureSlackMs = 300000n;
 const credentialUsable = (state: State) => state === 'Ready' || state === 'Connecting' || state === 'Backoff';
+const gone: Outcome<Uint8Array> = {tag: 'Failed', value: {tag: 'Gone'}};
 
-export class ClientError extends Error {
-  constructor(public readonly code: string) { super(code); this.name = 'ClientError'; }
-}
 export class Client implements Transport {
   state: State = 'Connecting';
   readonly generation: bigint;
@@ -70,6 +39,11 @@ export class Client implements Transport {
   private nextLane = 0;
   private phase: Phase = initialPhase;
   private socket?: Socket;
+  private window?: SendWindow;
+  private helloWant: WindowWant = {calls: 0, byte_count: 0n, head_bytes: 0};
+  private absent = new Set<number>();
+  private local = new Map<bigint, QueuedCall>();
+  private nextLocal = 0n;
   private readonly inbox = new Inbox();
   private work: Promise<void> = Promise.resolve();
   private pumpQueued = false;
@@ -80,18 +54,23 @@ export class Client implements Transport {
   private stableTimer?: unknown;
   private clock: Clock;
   private removeBrowserWake?: () => void;
-  private nextSub = 0;
-  private subs = new Set<Sub>();
-  private rooms = new Map<Sub, RoomMember>();
-  private live: LiveLink = {
-    ready: () => this.phase.tag === 'Ready' && this.socket !== undefined, backlog: () => this.socket?.bufferedAmount ?? 0,
-    write: frame => this.writeFrame(frame, this.phase.epoch),
-    clock: {set: (fn, ms) => this.clock.set(fn, ms), clear: id => this.clock.clear(id)},
-  };
-  private handles = new WeakMap<object, Sub>();
+  private subscriptions: Subscriptions;
+  private makeSubscriptions(): Subscriptions {
+    return new Subscriptions(this.wants, {
+      ready: () => this.phase.tag === 'Ready' && this.socket !== undefined,
+      backlog: () => this.socket?.bufferedAmount ?? 0,
+      write: frame => this.writeFrame(frame, this.phase.epoch),
+      clock: {set: (fn, ms) => this.clock.set(fn, ms), clear: id => this.clock.clear(id)},
+    }, () => { void this.enqueue(() => this.subscribeAll()); }, id => {
+      const {epoch} = this.phase;
+      void this.enqueue(async () => {
+        this.recompute();
+        if (id !== undefined && this.state === 'Ready') await this.send({tag: 'Unsubscribe', value: id}, epoch);
+      });
+    });
+  }
   private overlays = new Map<symbol, Overlay>();
   private earlyOverlays = new Set<symbol>();
-  private layer: Layer = new Map();
   private notifications?: Array<() => void>;
   private calls = new Set<QueuedCall>();
   private readyResolve!: () => void;
@@ -104,10 +83,10 @@ export class Client implements Transport {
     this.caller = state.streams[leased[0][0]].caller;
     for (const [stream, lease, binding] of leased) this.addLeased(stream, state.streams[stream], lease, binding);
     this.clock = options.clock ?? defaultClock;
+    this.subscriptions = this.makeSubscriptions();
     this.ready = new Promise((resolve, reject) => {this.readyResolve = resolve; this.readyReject = reject;});
     void this.ready.catch(() => {});
   }
-
   private addLeased(stream: string, record: StreamRecord, lease: Lease, binding?: Binding): Lane {
     const lane: Lane = {id: this.nextLane++, stream, record, lease, binding};
     this.lanes.set(lane.id, lane);
@@ -119,9 +98,10 @@ export class Client implements Transport {
       if (this.lanes.get(lane.id) === lane && lane.lease === lease && this.state !== 'Closed') await this.stop('Fenced', 'LocallyUnknown');
     }));
   }
-
   static async open(options: Options): Promise<Client> {
-    if (options.kinds.length !== options.wants.length) throw new ClientError('InvalidBindings');
+    if (options.kinds.length !== options.wants.length || options.wants.some((want, i) =>
+      (options.kinds[i] === 'transact') !== (want.recovery?.tag === 'Some')))
+      throw new ClientError('InvalidBindings');
     const wants = options.wants.map(copyWant), kinds = options.kinds.slice();
     const lock = await options.storage.lock('install', true);
     if (!lock) throw new ClientError('StorageUnavailable');
@@ -139,7 +119,7 @@ export class Client implements Transport {
       }
       leased.push(...await leaseStreams(options.storage, state));
       if (leased.length === 0) throw new ClientError('StreamLeaseUnavailable');
-      const {changed, lanes} = recoverLanes(state, leased, wants, kinds, lost(options));
+      const {changed, lanes} = recoverLanes(state, leased, wants, kinds, () => options.onRecovered?.({tag: 'LocallyUnknown'}));
       if (changed) await options.storage.write(state, replaceRecords);
       if (reset) options.onRecovered?.({tag: 'LocallyUnknown'});
       const client = new Client(options, state, wants, kinds, lanes);
@@ -152,7 +132,6 @@ export class Client implements Transport {
       await lock.release(); throw error;
     }
   }
-
   whenReady(): Promise<void> { return this.ready; }
   private enqueue(fn: () => Promise<void>): Promise<void> {
     this.inbox.seal();
@@ -224,17 +203,22 @@ export class Client implements Transport {
           this.timer = this.stableTimer = undefined;
           for (const lane of this.lanes.values()) lane.retry = undefined;
           break;
-        case 'ClearSubscriptions': this.clearSubscriptions(); break;
+        case 'ClearSubscriptions': this.subscriptions.clear(); break;
         case 'CloseSocket': {
           const socket = this.socket;
           this.socket = undefined;
+          this.window = undefined;
+          this.absent.clear();
+          this.nextLocal = 0n;
+          for (const [id] of this.local) this.finishLocal(id, {tag: 'LocallyUnknown'});
           for (const lane of this.lanes.values()) { lane.abort?.abort(); lane.abort = undefined; }
           socket?.close();
           break;
         }
         case 'OpenSocket': this.openSocket(epoch); break;
         case 'SendHello':
-          await this.send({tag: 'Hello', values: [this.helloCredential(), this.wants]}, epoch);
+          this.helloWant = this.callDemand();
+          await this.send({tag: 'Hello', values: [this.helloCredential(), this.wants, this.helloWant]}, epoch);
           break;
         case 'RefreshCredential':
           void Promise.resolve().then(this.options.credential!).then(
@@ -266,6 +250,13 @@ export class Client implements Transport {
           break;
         }
         case 'BindWelcome': await this.bindWelcome(action.frame, epoch); break;
+        case 'Credit':
+          if (this.window?.apply(...action.frame.values)) this.schedulePump();
+          break;
+        case 'WindowRefused': await this.refuseWindow(...action.frame.values); break;
+        case 'Placed':
+          if (action.entry.tag === 'Gone') this.absent.add(action.index);
+          break;
         case 'BecomeReady':
           this.stableTimer = this.clock.set(() => this.post({tag: 'StableElapsed', epoch, at: this.clock.now()}),
             Math.max(0, stableMs - (this.clock.now() - action.welcomedAt)));
@@ -274,7 +265,7 @@ export class Client implements Transport {
         case 'Update': await this.receive(action.frame, epoch); break;
         // A lane freed its unit inside a storage step; the queue moves once that step is done.
         case 'SendPending': this.schedulePump(); break;
-        case 'ContinueFrame': this.flushRooms(); this.schedulePump(); break;
+        case 'ContinueFrame': this.subscriptions.flushRooms(); this.schedulePump(); break;
         case 'RejectReady': this.readyReject(new ClientError(action.code)); break;
         case 'RejectCalls':
           for (const lane of this.lanes.values()) {
@@ -298,7 +289,7 @@ export class Client implements Transport {
   }
   private openSocket(epoch: number): void {
     let socket: Socket;
-    try { socket = (this.options.socket ?? ((url, protocol) => new WebSocket(url, protocol) as unknown as Socket))(this.options.url, 'hirsel.4'); }
+    try { socket = (this.options.socket ?? ((url, protocol) => new WebSocket(url, protocol) as unknown as Socket))(this.options.url, 'hirsel.5'); }
     catch { void this.run({tag: 'Transient', epoch}); return; }
     this.socket = socket; socket.binaryType = 'arraybuffer';
     socket.onopen = () => this.post({tag: 'SocketOpen', epoch});
@@ -306,7 +297,7 @@ export class Client implements Transport {
       schedule: run => this.post({tag: 'Resume', epoch, run}),
       frame: frame => this.run({tag: 'Frame', frame, epoch}),
       invalid: () => this.incompatible(1007, epoch),
-      unobserved: () => this.phase.tag === 'Ready' && !this.options.onBatch && !this.subs.size && !this.overlays.size,
+      unobserved: () => this.phase.tag === 'Ready' && !this.options.onBatch && !this.subscriptions.entries.size && !this.overlays.size,
     });
     socket.onclose = ({code}) => { void this.run({tag: 'SocketLost', epoch, code}); };
     socket.onerror = () => { void this.run({tag: 'SocketLost', epoch}); };
@@ -322,9 +313,10 @@ export class Client implements Transport {
     void this.run({tag: 'Reconnect'});
   }
   private async bindWelcome(frame: Extract<Frame, {tag: 'Welcome'}>, epoch: number): Promise<void> {
-    const [caller, q, , digest, target, n_place, now, retention] = frame.values;
-    if (!validCaller(caller) || !Number.isInteger(q) || q < 0 || !u64(now) || !u64(retention)) { await this.incompatible(1007, epoch); return; }
-    this.compareIdentity({digest, target, n_place});
+    const [caller, wireEpoch, grant, frameMax, , digest, target, n_place, now, retention] = frame.values;
+    if (!validCaller(caller) || !u64(wireEpoch) || !Number.isInteger(frameMax) || frameMax < callHeader ||
+        !u64(now) || !u64(retention)) { await this.incompatible(1007, epoch); return; }
+    compareIdentity(this.options, {digest, target, n_place});
     const previous = this.caller;
     if (previous && !sameCaller(previous, caller) && (previous.issuer !== 1 || caller.issuer !== 1)) {
       await this.fence('LocallyUnknown', undefined, epoch); return;
@@ -352,17 +344,18 @@ export class Client implements Transport {
     }
     await this.run({tag: 'Resume', epoch, run: () => {
       this.sampleTime(now, retention);
-      return this.run({tag: 'WelcomeBound', epoch, at: this.clock.now(), width: 1 + q});
+      this.window = new SendWindow(wireEpoch, grant, frameMax, this.helloWant);
+      return this.run({tag: 'WelcomeBound', epoch, at: this.clock.now()});
     }});
   }
   private async receive(frame: Extract<Frame, {tag: 'Batch' | 'Reset' | 'Live' | 'Ended'}>, epoch: number): Promise<void> {
     if (frame.tag === 'Batch') {
-      const [version, complete, groups, outcomes] = frame.values;
+      const [version, complete, groups, outcomes, local] = frame.values;
       const byId = new Map(groups.map(group => [group.sub, group]));
       const completing = new Set(complete);
       const staged = new Map<Sub, ReturnType<typeof stageImage>>();
       try {
-        for (const sub of this.subs) {
+        for (const sub of this.subscriptions.entries) {
           if (sub.id === undefined) continue;
           const replace = completing.has(sub.id);
           const group = byId.get(sub.id);
@@ -373,6 +366,7 @@ export class Client implements Transport {
       } catch { await this.incompatible(1007); return; }
       this.notifications = [];
       await this.outcomes(outcomes);
+      this.localOutcomes(local);
       await this.run({tag: 'AdvanceVersion', epoch, version, apply: async () => {
         for (const [sub, edit] of staged) {
           if (sub.id !== edit.id) { staged.delete(sub); continue; }
@@ -385,10 +379,11 @@ export class Client implements Transport {
       }});
       this.publish();
     } else if (frame.tag === 'Reset') {
-      const [version, outcomes] = frame.values;
-      this.clearSubscriptions();
+      const [version, outcomes, local] = frame.values;
+      this.subscriptions.clear();
       this.notifications = [];
       await this.outcomes(outcomes);
+      this.localOutcomes(local);
       await this.run({tag: 'AdvanceVersion', epoch, version, apply: async () => {
         this.recompute();
         this.publish();
@@ -396,33 +391,17 @@ export class Client implements Transport {
       }});
       this.publish();
     } else if (frame.tag === 'Live') {
-      for (const part of frame.value) {
-        if (part.sub >= this.nextSub) { await this.incompatible(1008); return; }
-        const sub = [...this.subs].find(s => s.id === part.sub);
-        if (!sub) continue;
-        const room = this.rooms.get(sub);
-        if (!room) { await this.incompatible(1008); return; }
-        let decoded: Decoded;
-        try { decoded = room.decode(part); } catch { await this.incompatible(1007); return; }
-        room.apply(part, decoded);
-      }
+      const code = this.subscriptions.receiveLive(frame.value);
+      if (code !== undefined) await this.incompatible(code);
     } else if (frame.tag === 'Ended') {
       const [id, reason] = frame.values;
-      const sub = [...this.subs].find(s => s.id === id);
+      const sub = this.subscriptions.find(id);
       if (sub) {
-        this.removeSubscription(sub);
+        this.subscriptions.remove(sub);
         this.recompute();
         sub.onEnd?.(reason);
       }
     }
-  }
-  private compareIdentity(actual: Identity): void {
-    const expected = this.options.identity;
-    if (actual.digest.length === 0) this.options.onDiagnostic?.('identity unknown');
-    else if (expected && expected.n_place !== actual.n_place)
-      this.options.onDiagnostic?.(`launch identity mismatch: these bindings were generated with n_place ${expected.n_place} and the place serves ${actual.n_place}; regenerate with hirsel sdk ts --n-place ${actual.n_place}`);
-    else if (expected && (!equal(expected.digest, actual.digest) || expected.target !== actual.target))
-      this.options.onDiagnostic?.('launch identity mismatch');
   }
   private async startSession(epoch: number): Promise<void> {
     for (const lane of [...this.lanes.values()]) {
@@ -430,6 +409,8 @@ export class Client implements Transport {
       // neither its re-send nor its position can be decided: report it unknown and retire its stream.
       const pending = lane.record.pending;
       if (pending && !pending.http && !lane.binding) await this.retire(lane, 'LocallyUnknown');
+      else if (pending && lane.binding && this.absent.has(lane.binding.slot))
+        await this.completeCalls([{lane, outcome: gone, advance: false, retire: true}]);
       else if (lane.remintOnWelcome) {
         lane.remintOnWelcome = false;
         await this.remint(lane, this.keyedAt);
@@ -503,6 +484,11 @@ export class Client implements Transport {
         if (overlay) this.earlyOverlays.delete(overlay);
         if (this.state !== 'Ready') throw new ClientError(this.state);
         if (!http && !binding) throw new ClientError('UnknownWant');
+        if (binding && this.absent.has(binding.slot)) {
+          if (overlay && this.overlays.delete(overlay)) this.recompute();
+          call.resolve(gone);
+          return;
+        }
         const recovered = http && [...this.lanes.values()].find(({record: {pending}}) => pending?.http && sameWant(pending.want, copied)
           && pending.http.path === http.path && pending.http.body === http.body);
         if (recovered) {
@@ -544,6 +530,11 @@ export class Client implements Transport {
       if ('error' in why) call.reject(why.error); else call.resolve(outcome);
     };
     if (this.calls.delete(call as QueuedCall)) { end(deadlineRefused); return; }
+    for (const [id, pending] of this.local) if (pending === call) {
+      this.finishLocal(id, {tag: 'LocallyUnknown'});
+      this.recompute();
+      return;
+    }
     const lane = [...this.lanes.values()].find(lane => lane.call === call);
     if (!lane) return;
     const owed = laneOwed(this.phase, lane.id);
@@ -562,15 +553,49 @@ export class Client implements Transport {
       end({tag: 'LocallyUnknown'});
     }
   }
+  private callDemand(): WindowWant {
+    return callDemand(this.lanes.values(), this.local.values(), this.calls);
+  }
+  private async refuseWindow(wireEpoch: bigint, head: number, max: number): Promise<void> {
+    if (wireEpoch !== this.window?.epoch || this.callDemand().head_bytes !== head) return;
+    this.window.refused();
+    const error = new WindowRefused(head, max);
+    const oldest = [...this.lanes.values()].find(lane => lane.record.pending &&
+      !lane.record.pending.http && !lane.record.pending.inflight);
+    if (oldest) {
+      // Recovery may refer to work sent on a previous connection.
+      this.options.onDiagnostic?.(`${error.code}(${head}, ${max})`);
+      await this.retire(oldest, 'LocallyUnknown');
+    } else {
+      const call = [...this.calls].find(call => !call.http);
+      if (call && this.calls.delete(call)) {
+        if (call.overlay && this.overlays.delete(call.overlay)) this.recompute();
+        call.reject(error);
+      }
+    }
+    this.schedulePump();
+  }
   private async pump(): Promise<void> {
-    if (this.phase.tag !== 'Ready') return;
-    const take = takeCalls(this.calls, this.lanes.values(), this.phase.width);
-    if (take.length === 0) return this.sendLanes();
-    // Pending and in-flight are separate durable writes under one installation lock.
-    await this.installation(async state => {
-      await this.dispatch(state, take);
-      await this.sendLanes(state);
-    });
+    if (this.phase.tag !== 'Ready' || !this.window) return;
+    const {epoch} = this.phase, window = this.window;
+    const request = window.request(this.callDemand(), false);
+    if (request) this.writeFrame(request, epoch);
+    await this.sendLanes();
+    if (!current(this.phase, {epoch})) return;
+    for (const call of this.calls) if (expired(call, this.clock.now())) await this.drop(call, {});
+    const {stored: take, local} = takeCalls(this.calls, window);
+    if (take.length > 0) {
+      await this.installation(async state => {
+        await this.dispatch(state, take);
+        await this.sendLanes(state, local);
+      });
+    } else if (local.length > 0) {
+      this.sendCallFrame(epoch, [], local);
+    }
+    if (!current(this.phase, {epoch})) return;
+    const demand = this.callDemand();
+    const update = window.request(demand, true);
+    if (update) this.writeFrame(update, epoch);
   }
   // One pump runs after the work already queued, so calls and answers arriving together share its writes.
   private schedulePump(): void {
@@ -617,7 +642,7 @@ export class Client implements Transport {
       if (ours.has(n) || record.retired || record.pending || !sameCaller(record.caller, this.caller)) continue;
       const lease = await this.options.storage.lock(streamLock(state, n), false);
       if (!lease) continue;
-      recover(state, n, false, lost(this.options));
+      recover(state, n, false, () => this.options.onRecovered?.({tag: 'LocallyUnknown'}));
       return this.addLeased(n, state.streams[n], lease);
     }
     let stream: string;
@@ -625,20 +650,33 @@ export class Client implements Transport {
     const record = emptyStream(this.caller);
     return this.addLeased(stream, record, await claimStream(this.options.storage, state, undefined, stream, record, true));
   }
-  private async sendLanes(state?: Installation): Promise<void> {
-    const {epoch} = this.phase, ready: Lane[] = [];
+  private async sendLanes(state?: Installation, local: readonly QueuedCall[] = []): Promise<void> {
+    const {epoch} = this.phase, ready: Lane[] = [], window = this.window;
+    if (!window) return;
+    const room = window.available();
+    let count = local.length, bytes = local.reduce((sum, call) => sum + localItemBytes(call.args), 0);
     for (const lane of [...this.lanes.values()]) {
       if (lane.call && expired(lane.call, this.clock.now())) await this.drop(lane.call, {}, state);
-      if (!lane.record.pending) continue;
+      const pending = lane.record.pending;
+      if (!pending || (this.phase.tag === 'Ready' &&
+          (this.phase.attempts.get(lane.id)?.attempt.tag ?? 'Idle') !== 'Idle')) continue;
+      const cost = pending.http ? 0 : callItemBytes(pending.args);
+      if (cost && (count === callsMax || BigInt(count + 1) > room.calls || BigInt(bytes + cost) > room.bytes ||
+          bytes + cost + callHeader > window.frameMax)) break;
+      const prior = ready.length;
       await this.run({tag: 'PrepareCall', epoch, lane: lane.id, prepare: () => { ready.push(lane); }});
+      if (cost && ready.length !== prior) { count++; bytes += cost; }
     }
-    if (ready.length === 0) return;
+    if (ready.length === 0) {
+      if (local.length > 0) this.sendCallFrame(epoch, [], local);
+      return;
+    }
     const prepare = (state: Installation) =>
-      this.run({tag: 'Resume', epoch, run: () => this.prepareLanes(state, ready, epoch)});
+      this.run({tag: 'Resume', epoch, run: () => this.prepareLanes(state, ready, local, epoch)});
     if (state) await prepare(state);
     else await this.installation(prepare);
   }
-  private async prepareLanes(state: Installation, lanes: readonly Lane[], epoch: number): Promise<void> {
+  private async prepareLanes(state: Installation, lanes: readonly Lane[], local: readonly QueuedCall[], epoch: number): Promise<void> {
     const now = this.keyedTime(), wire = this.options.deadlineMs ?? 30000, margin = futureSlackMs + BigInt(wire) + 1n;
     for (const lane of lanes) {
       let record = state.streams[lane.stream];
@@ -654,6 +692,7 @@ export class Client implements Transport {
         pending: {...pending, slot, inflight: true, untouched: pending.untouched && !pending.inflight}};
     }
     await this.options.storage.write(state, replaceRecords);
+    const calls: CallItem[] = [];
     for (const lane of lanes) {
       const record = lane.record = state.streams[lane.stream], pending = record.pending!, id = record.id!;
       const delivery = pending.http ? {tag: 'Http', p: pending.p} as const : {tag: 'WebSocket'} as const;
@@ -661,10 +700,31 @@ export class Client implements Transport {
       const left = lane.call?.deadlineAt === undefined ? wire : Math.ceil(lane.call.deadlineAt - this.clock.now());
       await this.run({tag: 'SendCall', epoch, lane: lane.id, delivery, send: () => {
         if (pending.http) this.startHttp(lane, pending.http, id, pending.p, record.caller!, epoch);
-        else this.writeFrame({tag: 'Call', values: [id, pending.p, pending.slot,
-          Math.max(1, Math.min(wire, left)), pending.args]}, epoch);
+        else calls.push({stream: id, p: pending.p, slot: pending.slot,
+          deadline_ms: Math.max(1, Math.min(wire, left)), arg: pending.args});
       }});
     }
+    this.sendCallFrame(epoch, calls, local);
+  }
+  private sendCallFrame(epoch: number, calls: CallItem[], waiting: readonly QueuedCall[]): void {
+    if (!current(this.phase, {epoch}) || !this.window) return;
+    const local: LocalItem[] = [];
+    const defaultDeadline = this.options.deadlineMs ?? 30000;
+    for (const call of waiting) {
+      if (!this.calls.delete(call)) continue;
+      const remaining = call.deadlineAt === undefined ? defaultDeadline : Math.ceil(call.deadlineAt - this.clock.now());
+      if (remaining <= 0) {
+        if (call.overlay && this.overlays.delete(call.overlay)) this.recompute();
+        call.resolve(deadlineRefused);
+        continue;
+      }
+      const id = ++this.nextLocal;
+      this.local.set(id, call);
+      call.timing?.admit();
+      local.push({id, slot: call.binding!.slot, deadline_ms: Math.min(defaultDeadline, remaining), arg: call.args});
+    }
+    const frame = buildCallFrame(this.window, calls, local);
+    if (frame) this.writeFrame(frame, epoch);
   }
   private startHttp(lane: Lane, request: HttpRequest, id: StreamId, p: bigint, caller: Caller, epoch: number): void {
     const abort = new AbortController();
@@ -836,6 +896,21 @@ export class Client implements Transport {
       } else await this.incompatible(1008);
     }
   }
+  private localOutcomes(rows: LocalDone[]): void {
+    for (const {id, outcome} of rows)
+      this.finishLocal(id, outcome.tag === 'Abandoned' ? {tag: 'LocallyUnknown'} : outcome);
+  }
+  private finishLocal(id: bigint, outcome: Outcome<Uint8Array>): void {
+    const call = this.local.get(id);
+    if (!call) return;
+    this.local.delete(id);
+    if (call.overlay) {
+      const overlay = this.overlays.get(call.overlay);
+      if (outcome.tag === 'Returned' && overlay) overlay.done = true;
+      else this.overlays.delete(call.overlay);
+    }
+    this.notify(() => call.resolve(outcome));
+  }
   private notify(fn: () => void): void {
     if (this.notifications) this.notifications.push(fn); else fn();
   }
@@ -855,29 +930,7 @@ export class Client implements Transport {
     this.notify(() => { if (call) call.resolve(outcome); else this.options.onRecovered?.(outcome); });
   }
   private recompute(staged?: Map<Sub, ReturnType<typeof stageImage>>): void {
-    const next: Layer = new Map();
-    const diagnostics: string[] = [];
-    for (const [id, overlay] of this.overlays) {
-      if (overlay.done && [...overlay.writes].every(sub => !sub.active || sub.server)) {
-        this.overlays.delete(id);
-        continue;
-      }
-      try { runOverlay(overlay, next, this.handles, code => new ClientError(code)); }
-      catch (error) {
-        this.overlays.delete(id);
-        diagnostics.push(String(error));
-      }
-    }
-    const changes: Array<() => void> = [];
-    const affected = new Set([...staged?.keys() ?? [], ...this.layer.keys(), ...next.keys()]);
-    for (const sub of affected) {
-      const change = commitVisible(sub, staged?.get(sub), this.layer.get(sub), next.get(sub));
-      const id = sub.id;
-      if (change) changes.push(() => { if (sub.id === id) sub.notify(change); });
-    }
-    this.layer = next;
-    for (const change of changes) this.notify(change);
-    for (const diagnostic of diagnostics) this.notify(() => this.options.onDiagnostic?.(diagnostic));
+    this.subscriptions.recompute(this.overlays, fn => this.notify(fn), this.options.onDiagnostic, staged);
   }
   private stop(state: 'Fenced' | 'Closed', outcome?: 'LocallyUnknown' | 'RequestMismatch'): Promise<void> {
     return this.run({tag: 'Stop', state, outcome});
@@ -917,61 +970,15 @@ export class Client implements Transport {
   subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
     onChange: (sub: Subscription<V, Slots, Keys>, change: Change<V, Slots>) => void,
     onEnd?: (reason: SubscriptionEnd) => void, decode?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys> {
-    if (!this.wants.some(w => sameWant(w, want))) throw new ClientError('UnknownWant');
-    const codec = (decode ?? rawSubscription) as unknown as Sub['codec'];
-    const sub: Sub = {
-      want: copyWant(want), args: args.slice(), active: true, codec, onEnd,
-      notify: change => onChange(handle, change as Change<V, Slots>),
-    };
-    const handle = subscriptionHandle<V, Slots, Keys>(sub, codec, () => this.unsubscribe(sub));
-    this.handles.set(handle, sub);
-    this.subs.add(sub);
-    void this.enqueue(async () => this.subscribeAll());
-    return handle;
-  }
-  private flushRooms(): void {
-    for (const room of this.rooms.values()) room.flush();
+    return this.subscriptions.subscribe(want, args, onChange, onEnd, decode);
   }
   room<S, M, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
     handlers: RoomHandlers<S, M, V, Slots, Keys>, decode: SubscriptionCodec<V, Slots, Keys>, live: RoomCodec<S, M>): LiveRoom<S, M, V, Slots, Keys> {
-    if (!this.wants.some(w => sameWant(w, want))) throw new ClientError('UnknownWant');
-    const codec = decode as unknown as Sub['codec'];
-    let handle: LiveRoom<S, M, V, Slots, Keys> | undefined;
-    const sub: Sub = {
-      want: copyWant(want), args: args.slice(), active: true, codec, onEnd: handlers.onEnd,
-      notify: change => handlers.onChange?.(handle!, change as Change<V, Slots>),
-    };
-    const room = new RoomMember(live as RoomCodec<unknown, unknown>, handlers as never, this.live, sub);
-    handle = room.handle(subscriptionHandle<V, Slots, Keys>(sub, codec, () => this.unsubscribe(sub))) as LiveRoom<S, M, V, Slots, Keys>;
-    this.handles.set(handle, sub);
-    this.rooms.set(sub, room);
-    this.subs.add(sub);
-    void this.enqueue(async () => this.subscribeAll());
-    return handle;
+    return this.subscriptions.room(want, args, handlers, decode, live);
   }
-  private clearSubscriptions(): void {
-    for (const room of this.rooms.values()) room.end();
-    const cleared: Sub[] = [];
-    this.layer.clear();
-    for (const sub of this.subs) {
-      if (sub.image) cleared.push(sub);
-      sub.id = undefined; sub.image = sub.server = undefined;
-    }
-    for (const sub of cleared) sub.notify(invalidation);
-  }
-  private removeSubscription(sub: Sub): void {
-    sub.active = false; sub.id = undefined; sub.image = sub.server = undefined; this.subs.delete(sub);
-    this.layer.delete(sub);
-    this.rooms.get(sub)?.drop();
-    this.rooms.delete(sub);
-  }
-  private unsubscribe(sub: Sub): void {
-    const id = sub.id, {epoch} = this.phase;
-    this.removeSubscription(sub);
-    void this.enqueue(async () => {
-      this.recompute();
-      if (id !== undefined && this.state === 'Ready') await this.send({tag: 'Unsubscribe', value: id}, epoch);
-    });
+  private subscribeAll(): Promise<void> {
+    return this.subscriptions.sendPending(() => this.phase.tag === 'Ready',
+      frame => this.send(frame, this.phase.epoch), () => this.incompatible(1008));
   }
   private writeFrame(frame: Frame, epoch: number): void {
     try { this.socket?.send(this.options.frame.encode(frame)); }
@@ -979,16 +986,6 @@ export class Client implements Transport {
   }
   private async send(frame: Frame, epoch: number): Promise<void> {
     await this.installation(() => this.run({tag: 'Resume', epoch, run: () => this.writeFrame(frame, epoch)}));
-  }
-  private async subscribeAll(): Promise<void> {
-    for (const sub of this.subs) {
-      if (this.phase.tag !== 'Ready') return;
-      if (!sub.active || sub.id !== undefined) continue;
-      if (this.nextSub > 0xffffffff) { await this.incompatible(1008); return; }
-      sub.id = this.nextSub++;
-      await this.send({tag: 'Subscribe', values: [sub.id, this.wants.findIndex(w => sameWant(w, sub.want)),
-        sub.args, {tag: 'None'}]}, this.phase.epoch);
-    }
   }
   async close(): Promise<void> {
     this.removeBrowserWake?.(); this.removeBrowserWake = undefined;

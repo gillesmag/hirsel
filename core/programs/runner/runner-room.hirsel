@@ -286,7 +286,7 @@ fn spawn_room_relay(plan: RoomPlan, c: WireConfig, limit: u64, pub_to: Sender[Pu
         return Error(Exceeds(Bound(name: "socket.max_frame", value: plan.min_frame,
             limit: plan.live_limit)))
     }
-    let peak = int.saturating_add(wire_variable_peak(c), int.saturating_add(c.n_granted,
+    let peak = int.saturating_add(wire_fixed_pool_bytes(c), int.saturating_add(c.n_granted,
         plan.owner_bytes))
     if peak > WIRE_SESSION_CEILING {
         return Error(Exceeds(Bound(name: "session peak", value: peak, limit: WIRE_SESSION_CEILING)))

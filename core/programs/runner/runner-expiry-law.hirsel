@@ -55,7 +55,7 @@ fn drive_expiry_at_bind(take job: Expiring) -> () waits {
 fn expiry_ends(wire: wire_client.Conn, context: String) -> () waits {
     loop {
         match wire_client.wait(wire) {
-            Got(Batch(_, _, _, done)) if list.len(done) != 0u64 => fail(clone(context)),
+            Got(Batch(_, _, _, done, _)) if list.len(done) != 0u64 => fail(clone(context)),
             Got(_) => (),
             Woke(_) => (),
             Gone => break,
@@ -108,9 +108,8 @@ fn drive_expiry_late(take job: Expiring) -> () waits {
     let mut hand = take h
     let mut requested: List[Bytes] = list.new()
     list.push(mut requested, key_of(code.identity(code.describe(expiry_held)), std.codec.of_u64(),
-        std.codec.of_u64()))
+        std.codec.of_u64(), Some(Recovered)))
     let mut config = runner.wire_defaults(524288u64)
-    config.q = 0u64
     config.budget = 65536u64
     config.socket.max_frame = 32768u64
     config.n_granted = 131072u64
@@ -129,7 +128,8 @@ fn drive_expiry_late(take job: Expiring) -> () waits {
     let (take wire, take session) = paired(wire_client.pair_config(d.tasks, d.net, d.clock,
         d.random, take binding, runner.grant_calls_of(running), d.head, d.post, code.describe(
         expiry_hold_place), requested, Some(take credential), config, 2097152u64))
-    wire_client.send_frame(wire, Call(wire.stream, 0u64, 0u32, 10000u32, u64_arg(7u64)))
+    wire_client.send_frame(wire, runner.single_call(wire.stream, 0u64, 0u32, 10000u32, u64_arg(
+        7u64)))
     clock.set_wall(mut hand, 1050u64)
     clock.advance_to(mut hand, 1u64)
     expiry_ends(wire, string.from("bind_expiry: a call answered after the expiry was delivered"))

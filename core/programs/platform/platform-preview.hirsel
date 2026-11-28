@@ -456,7 +456,7 @@ fn keeps_entries(required: List[launcher.RequiredEntry], exported: List[runner.E
 
 // The new image's preview receives the old image's exported list.
 fn old_entries(b: Bytes) -> Option[(Bytes, List[runner.Exported], Binding)] {
-    let Some(take describe) = runner.decode_description(b) else {
+    let Ok(take describe) = runner.decode_description(b) else {
         return None
     }
     let Some(take binding) = binding_of(describe) else {

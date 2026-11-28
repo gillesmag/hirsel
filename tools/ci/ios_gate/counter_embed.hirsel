@@ -8,7 +8,8 @@ fn counter_step(mut tx: store.Tx, table: store.Table[u64, u64], _author: runner.
 
 fn place(mut registry: runner.Registry[(), store.Table[u64, u64]]) -> Result[(),
     runner.RegisterError] {
-    runner.transact(mut registry, code.describe(counter_step), 65536u64, runner.DEFAULT_STEPS)
+    runner.transact_recovered(mut registry, code.describe(counter_step), 65536u64,
+        runner.DEFAULT_STEPS)
 }
 
 pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock: Clock,

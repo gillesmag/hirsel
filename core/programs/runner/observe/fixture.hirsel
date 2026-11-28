@@ -17,11 +17,9 @@ pub type Recorded: codec + send {
 pub fn entry() -> Bytes {
     let ca: std.codec.Codec[Request] = std.codec.of()
     let cr: std.codec.Codec[Result[Recorded, u32]] = std.codec.of()
-    let mut b: Bytes = list.new()
-    list.append(mut b, code.identity(code.describe(record)))
-    std.codec.put_u64(result.unwrap(std.codec.schema_fingerprint(ca)), mut b)
-    std.codec.put_u64(result.unwrap(std.codec.schema_fingerprint(cr)), mut b)
-    b
+    runner.entry_key(code.identity(code.describe(record)), result.unwrap(
+        std.codec.schema_fingerprint(ca)), result.unwrap(std.codec.schema_fingerprint(cr)), Some(
+        Recovered))
 }
 
 // STORE v2.24 section 1.8. This hashes fixture inputs, not store-private state.

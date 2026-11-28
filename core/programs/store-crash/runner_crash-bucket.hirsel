@@ -95,7 +95,7 @@ fn bucket_sim(key: Secret, c: Clock, n: Net, out: Stdout) -> Result[(), Exit] wa
 
 fn live_counter(cn: runner.wire_client.Conn, out: Stdout) -> u64 waits {
     runner.wire_client.send_frame(cn, Subscribe(1u32, 1u32, list.new(), None))
-    let Ok(Batch(_, complete, groups, outcomes)) = runner.wire_client.next(cn) else {
+    let Ok(Batch(_, complete, groups, outcomes, _)) = runner.wire_client.next(cn) else {
         fail("L61: missing initial Batch")
     }
     want(list.len(complete) == 1u64 && complete[0u64] == 1u32 && list.len(outcomes) == 0u64,
@@ -110,13 +110,13 @@ fn live_counter(cn: runner.wire_client.Conn, out: Stdout) -> u64 waits {
 // One bump at stream 0 position p. If subscribed, observe both the group and outcome.
 fn bump_once(cn: runner.wire_client.Conn, p: u64, observed: Option[(Stdout, u64)]) -> Option[(bool,
     u64)] waits {
-    runner.wire_client.send_frame(cn, Call(store.StreamId(t: 0u64, n: 0u64), p, 0u32, 30000u32,
-        u64_bytes(p)))
+    runner.wire_client.send_frame(cn, runner.single_call(store.StreamId(t: 0u64, n: 0u64), p, 0u32,
+        30000u32, u64_bytes(p)))
     let mut published: Option[u64] = None
     let mut replied: Option[(bool, u64)] = None
     loop {
         match runner.wire_client.next(cn) {
-            Ok(Batch(at, complete, groups, done)) => {
+            Ok(Batch(at, complete, groups, done, _)) => {
                 if let Some((out, expected_count)) = observed {
                     if list.len(groups) != 0u64 {
                         want(published == None && list.len(complete) == 0u64 && list.len(groups) ==

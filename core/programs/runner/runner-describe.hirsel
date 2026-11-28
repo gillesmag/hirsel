@@ -39,7 +39,18 @@ pub fn release_digest(exported: List[Exported]) -> Result[Bytes, std.codec.Encod
     Ok(take out)
 }
 
+// The first word used to be a digest length. This value exceeds every Store
+// metadata and launch response bound, so an older reader refuses the document.
+const DESCRIBE_MAGIC: u32 = 0xffffffffu32
+
+const DESCRIBE_VERSION_FIELD: u64 = 29u64
+
+pub fn describe_layout() -> (u32, u32) {
+    (DESCRIBE_MAGIC, int.narrow(launch_word(DESCRIBE_VERSION_FIELD, 0u64)))
+}
+
 pub type Describe: codec + send {
+    layout: (u32, u32),
     digest: Bytes,
     target: String,
     n_place: u64,
@@ -101,7 +112,8 @@ fn preview_answers[G: send, H: shareable + inert + send](r: Registry[G, H],
     let mut answers: List[Entry] = list.with_capacity(list.len(old))
     for i in 0u64 .. list.len(old) {
         let row = view old[i]
-        let key = entry_key(view row.described.identity, row.args_fp, row.result_fp)
+        let key = entry_key(view row.described.identity, row.args_fp, row.result_fp,
+            row.described.recovery)
         list.push(mut answers, answer_want(r, key, int.narrow(i)))
     }
     Ok(take answers)
@@ -139,9 +151,10 @@ fn describe_registered[G: send, H: shareable + inert + send](launch: LaunchEnv, 
         Some(old) => Some(preview_answers(r, old)?),
         None => None
     }
-    let description = Describe(digest: launch_bytes(launch.digest), target: owned_launch_target(
-        launch.target), n_place: launch.n_place, revision: launch_bytes(launch.revision),
-        exported: clone(r.t.exported), tables: take tables, bindings: clone(r.t.bindings))
+    let description = Describe(layout: describe_layout(), digest: launch_bytes(launch.digest),
+        target: owned_launch_target(launch.target), n_place: launch.n_place, revision: launch_bytes(
+        launch.revision), exported: clone(r.t.exported), tables: take tables, bindings: clone(
+        r.t.bindings))
     if let Some(take answers) = take preview {
         return encode_preview(take description, take answers)
     }

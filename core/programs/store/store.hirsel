@@ -34,7 +34,7 @@ pub type Error: shareable + cross = Held | NotFound | Corrupt(Fault) | Unsupport
     | Endpoint(EndpointRefusal) | HistoryMissing(String, Option[u64]) | Reclaimed(u64) | Retired
     | Remote(std.object.Error) | Missed | Tiered(TieredRefusal) | NotReady(String) | Drift(String)
     | LimitsDiffer(StoreLimits) | Attached(Option[HostStreamId]) | Stream(StreamRefusal) | Latched(
-    StreamLatch)
+    StreamLatch) | UnsupportedDescribeVersion(u32, u32)
 
 pub opaque type Db {
     store: StoreId,
@@ -621,6 +621,10 @@ pub fn next_call_info(db: Db) -> CallInfo {
 
 pub fn stream_retention_ms(db: Db) -> u64 {
     db.call_streams.stream_retention_ms
+}
+
+pub fn stream_caps(db: Db) -> (u64, u64) {
+    (db.call_streams.streams_max, db.call_streams.streams_per_caller_max)
 }
 
 pub fn untried(take complete: Completion, attempted: CallInfo) -> Pending {
@@ -1907,168 +1911,6 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
 pub fn checkpoint(mut db: Db) -> Result[Ticket, Error] waits {
     healthy(db)?
     cut_install(mut db, NoHolderChange)
-}
-
-// S3 journal payloads are decoded exactly before their effects are applied.
-pub type CallRecord: codec + shareable + send {
-    key: Bytes,
-    args: Bytes,
-    stream: StreamKey,
-    // AD1: code.revision of the entry that ran, exactly 32 bytes; None only
-    // when the program was assembled without revisions. Never 32 zero bytes.
-    revision: Option[Bytes],
-    // The code that ran: u64 n ‖ u64 s, big-endian, then the replay identity
-    // (32 bytes, or none when the launch has no identity), RUNNER-SPEC §7.
-    code: Bytes
-}
-
-pub type StopKind: codec + key = Raised | OutOfSteps(u64) | OutOfBytes | Conflict
-
-fn journal_decode_commit(file: String, raw: Bytes) -> Result[format.JournalCommit, Error] {
-    let mut at = 0u64
-    let br: u32 = int.truncate(failure_result_from_rep(format.disk_number(file, raw, mut at, 4))?)
-    let head = failure_result_from_rep(format.disk_number(file, raw, mut at, 8))?
-    let wall = failure_result_from_rep(format.disk_number(file, raw, mut at, 8))?
-    let sections = failure_result_from_rep(format.disk_number(file, raw, mut at, 1))?
-    if sections == 0 || sections > 4 {
-        return Error(failure_from_rep(format.disk_fault(file, at - 1, Malformed)))
-    }
-    let mut data: List[format.JournalOp] = list.new()
-    let mut streams: List[format.JournalOp] = list.new()
-    let mut keyed: List[format.KeyedEdit] = list.new()
-    let mut call: Option[format.CallSection] = None
-    let mut previous_tag: Option[u64] = None
-    for _ in 0u64 .. sections {
-        let tag = failure_result_from_rep(format.disk_number(file, raw, mut at, 1))?
-        if tag > 3u64 || (if let Some(prior_tag) = previous_tag {
-            tag <= prior_tag
-        } else {
-            false
-        }) {
-            return Error(failure_from_rep(format.disk_fault(file, at - 1, Malformed)))
-        }
-        previous_tag = Some(tag)
-        match tag {
-            0 => {
-                data = failure_result_from_rep(format.journal_ops(file, raw, false, mut at,
-                    mut call))?
-            },
-            1 => {
-                streams = failure_result_from_rep(format.journal_ops(file, raw, true, mut at,
-                    mut call))?
-                for operation in streams {
-                    if list.len(operation.key) == 0u64 {
-                        return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
-                    }
-                }
-            },
-            2 => {
-                let mut no_call: Option[format.CallSection] = None
-                let mut control_rows = failure_result_from_rep(format.journal_ops(file, raw, true,
-                    mut at, mut no_call))?
-                if list.len(control_rows) != 1u64 || list.len(control_rows[0u64].key) != 0u64 {
-                    return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
-                }
-                if let Some(_) = no_call {
-                    return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
-                }
-                let row = option.unwrap(list.pop(mut control_rows))
-                {
-                    let Some(control) = view row.value else {
-                        return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
-                    }
-                    let _ = txn.decode_stream_control(control) ?=> |_| failure_from_rep(
-                        format.disk_fault(file, at, Malformed))
-                }
-                list.insert(mut streams, 0u64, take row)
-            },
-            _ => {
-                if br != 0 {
-                    return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
-                }
-                keyed = decode_keyed_edits(file, raw, mut at)?
-            },
-        }
-    }
-    if at != list.len(raw) {
-        return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
-    }
-    if let Some(c) = call {
-        let mut matching = 0u64
-        for op in streams {
-            if format.stream_record_matches(op.key, c.record.stream.caller.issuer,
-                c.record.stream.caller.subject, c.record.stream.id.t, c.record.stream.id.n) {
-                matching += 1
-            }
-        }
-        if matching != 1 {
-            return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
-        }
-    }
-    Ok(format.JournalCommit(branch: br, version: head, at: wall, data: take data,
-        streams: take streams, keyed: take keyed, call: take call, payload: list.len(raw)))
-}
-
-fn journal_decode(file: String, kind: u16, raw: Bytes) -> Result[format.JournalEvent, Error] {
-    if kind == 0x0011 {
-        return Ok(Commit(journal_decode_commit(file, raw)?))
-    }
-    Ok(Fork(failure_result_from_rep(format.journal_decode_fork(file, raw))?))
-}
-
-// Middle segments stop at the next HEADER's prev_end. Only the last segment
-// reads beyond its durable boundary, stopping at the first physically bad frame.
-fn journal_scan[S](mut input: format.JournalInput, path: String, id: StoreId, seq: u64, start: u64,
-    boundary: Option[u64], final_item: bool, mut destination: S, consume: scoped fn(mut S,
-    take format.JournalEvent) -> Result[(), Error] waits) -> Result[(u64, u64), Error] waits {
-    let header = failure_result_from_rep(manifest.disk_read_header(path, failure_result_from_rep(
-        manifest.journal_prefix(mut input, path, 0, 72))?, 2, Some(seq), optional_store_key_to_rep(
-        Some(id))))?
-    let durable_end = match boundary {
-        Some(d) => d,
-        None => 72u64
-    }
-    if durable_end < 72 || durable_end > format.journal_input_size(input) {
-        return Error(failure_from_rep(format.disk_fault(path, format.journal_input_size(input),
-            Truncated)))
-    }
-    let stop = if final_item {
-        format.journal_input_size(input)
-    } else {
-        durable_end
-    }
-    // A catch-up resumes a segment at the end the previous round replayed.
-    if start < 72 || start > durable_end {
-        return Error(failure_from_rep(format.disk_fault(path, start, Truncated)))
-    }
-    let mut at = start
-    let mut accepted = 0u64
-    while at < stop {
-        let received = failure_result_from_rep(manifest.journal_read_frame(mut input, path,
-            header.context, at))
-        let frame = match take received {
-            Ok(take valid) => take valid,
-            Error(Corrupt(take fault)) => {
-                if !final_item || at < durable_end || !format.journal_torn(why_to_rep(fault.why)) {
-                    return Error(Corrupt(take fault))
-                }
-                break
-            },
-            Error(take problem) => return Error(take problem),
-        }
-        if at < durable_end && frame.end > durable_end {
-            return Error(failure_from_rep(format.disk_fault(path, at, Truncated)))
-        }
-        if let Some(payload) = frame.payload {
-            let event = disk_allocation(scoped fn() -> Result[format.JournalEvent, Error] {
-                journal_decode(path, frame.kind, payload)
-            })?
-            consume(mut destination, take event)?
-            accepted += frame.end - at
-        }
-        at = frame.end
-    }
-    Ok((at, accepted))
 }
 
 fn reserve_tx(mut tx: Tx, fault: bool) -> Result[Bytes, Bytes] {

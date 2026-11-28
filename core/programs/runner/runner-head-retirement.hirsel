@@ -179,12 +179,12 @@ fn wire_connection_owner[C: send](take x: WireOwner[C]) -> Result[(), std.wsock.
         Some(take a) => take a,
         None => return Error(Configuration)
     }
-    let allocated: Result[(Sender[WireAllocation[C]], Task[()]), Capacity] = start_wire_pool(
-        owner.tasks, c, owner.clock, wire_connection_pool_bytes(c), WIRE_SESSION_SLOTS,
-        take allocate)
-    let (take to, take holding) = match take allocated {
+    let allocated: Result[(Sender[WireAllocation[C]], Sender[CreditRelease], Task[()]), Capacity] =
+        start_wire_pool(owner.tasks, c, owner.clock, wire_connection_pool_bytes(c),
+        WIRE_SESSION_SLOTS, take allocate)
+    let (take to, take releases, take holding) = match take allocated {
         Ok(take pair) => take pair,
         Error(cap) => return Error(Allocation(cap)),
     }
-    wire_owner(take owner, take to, Pooled(take holding))
+    wire_owner(take owner, take to, take releases, Pooled(take holding))
 }

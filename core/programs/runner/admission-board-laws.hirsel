@@ -58,7 +58,7 @@ pub fn law_repair_coalesced(tasks: Tasks, c: Clock, r: Random) -> bool {
     let mut reset = false
     while let Some(take frame) = transport_receive(mut owner, mut work) {
         match take frame {
-            Batch(_, take complete, take groups, _) => {
+            Batch(_, take complete, take groups, _, _) => {
                 let rows = publication_rows(take groups)
                 if list.len(complete) == 1u64 && complete[0] == 1u32 {
                     image = map.new()
@@ -138,7 +138,7 @@ pub fn law_removal_waits_for_writer(tasks: Tasks, c: Clock, r: Random) -> bool w
     // The writer holds a content unit. RUNNER-SPEC §3 "Subscription instances"
     // requires a fresh, strictly increasing id for a successor, and "The owner
     // asks for removal" posts deferred successors only after the removals.
-    work.check = Some(4u64)
+    work.state.check = Some(4u64)
     let unsubscribed = match wire_step(mut owner, mut work, WClient(Unsubscribe(8u32), 0u64)) {
         Ok(_) => true,
         Error(_) => false
@@ -161,7 +161,7 @@ pub fn law_removal_waits_for_writer(tasks: Tasks, c: Clock, r: Random) -> bool w
         _ => false,
     } && held_quiet(from)
     // A Reset made while the writer holds a unit keeps the session joined until it is sent.
-    work.check = Some(5u64)
+    work.state.check = Some(5u64)
     let reset: ServicePlan = ResumeReset
     let reset_made = match wire_step(mut owner, mut work, WPrepared(box.new(take reset))) {
         Ok(_) => true,
@@ -274,7 +274,7 @@ pub fn law_repair_one_unsent(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     let held = repair_offer(mut b, mut joined) == 0u64 && joined[0].due
     // The writer sends the first repair; the owner wakes the publisher.
     let sent_complete = match wire_step(mut owner, mut work, WPoll(true)) {
-        Ok(Some(Batch(_, complete, _, _))) => list.len(complete) == 1u64 && complete[0] == 1u32,
+        Ok(Some(Batch(_, complete, _, _, _))) => list.len(complete) == 1u64 && complete[0] == 1u32,
         _ => false,
     }
     let sent = sent_complete && match wire_step(mut owner, mut work, WSent) {
@@ -341,7 +341,7 @@ pub fn law_join_waits(tasks: Tasks, c: Clock, r: Random) -> bool waits {
         Ok(_) => true,
         Error(_) => false
     }
-    let not_refused_full = wire_no_end(work.output)
+    let not_refused_full = wire_no_end(work.state.output)
     let draining = task.spawn(tasks, bytes 1048576u64, BurstDrain(from: take from_pub,
         back: take back_to), burst_drain)
     wire_join_send(mut work, to_pub)
@@ -375,7 +375,7 @@ pub fn law_join_waits(tasks: Tasks, c: Clock, r: Random) -> bool waits {
         Ok(_) => true,
         Error(_) => false
     }
-    let not_refused = wire_no_end(work.output)
+    let not_refused = wire_no_end(work.state.output)
     let generation = match take carried {
         Some(take f) => if f.sub == 1u32 {
             f.generation

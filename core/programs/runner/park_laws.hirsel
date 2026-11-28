@@ -67,7 +67,7 @@ fn park_law_places(mut reg: Registry[(), ParkLawHandles]) -> Result[(), Register
     use_trigger_tables(mut reg, fn(h: ParkLawHandles) -> triggers.Tables {
         clone(h.triggers)
     })
-    transact(mut reg, code.describe(park_law_wake), 131072u64, DEFAULT_STEPS)
+    transact_recovered(mut reg, code.describe(park_law_wake), 131072u64, DEFAULT_STEPS)
 }
 
 fn park_law_grants(_seed: (), _handles: ParkLawHandles, _ctx: TriggerContext) -> Result[(),

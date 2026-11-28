@@ -111,7 +111,7 @@ fn probe_ready(network: Net, address: Addr, clock: Clock) -> () waits {
 }
 
 fn fixture_place(mut r: Calls) -> Result[(), runner.RegisterError] {
-    runner.transact(mut r, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(ping), 65536u64, runner.DEFAULT_STEPS)?
     runner.compute(mut r, code.describe(answer), 65536u64, runner.DEFAULT_STEPS)
 }
@@ -589,10 +589,10 @@ fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net:
         Ok(take connected) => take connected,
         Error(_) => fail("lag: connection refused inside the lag window"),
     }
-    wire_client.send_frame(connection, Call(connection.stream, 0u64, wire_client.slot(client_keys(),
-        k_write()), 1000u32, u64_arg(43u64)))
+    wire_client.send_frame(connection, runner.single_call(connection.stream, 0u64, wire_client.slot(
+        client_keys(), k_write()), 1000u32, u64_arg(43u64)))
     match wire_client.next(connection) {
-        Ok(Batch(_, _, _, done)) => {
+        Ok(Batch(_, _, _, done, _)) => {
             want(list.len(done) == 1u64 && done[0u64].p == 0u64, "lag: wrong outcome count")
             if let Returned(_) = done[0u64].outcome {} else {
                 fail("lag: send refused before admission closed")
@@ -702,8 +702,8 @@ fn ping_place(mut r: Calls) -> Result[(), runner.RegisterError] {
     runner.use_trigger_tables(mut r, fn(h: Hd) -> triggers.Tables {
         ping_tables(h)
     })
-    runner.transact(mut r, code.describe(schedule_ping), 65536u64, runner.DEFAULT_STEPS)?
-    runner.transact(mut r, code.describe(ping_outcome), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(schedule_ping), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(ping_outcome), 65536u64, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(ping), 65536u64, runner.DEFAULT_STEPS)
 }
 
@@ -714,11 +714,11 @@ fn unit_grant(seed: (), unused_handles: Hd, context: runner.TriggerContext) -> R
 
 fn ping_call(client: wire_client.Conn, ping_keys: List[Bytes], key: Bytes, position: u64,
     arg: u64) -> u64 waits {
-    wire_client.send_frame(client, Call(client.stream, position, wire_client.slot(ping_keys, key),
-        1000u32, u64_arg(arg)))
+    wire_client.send_frame(client, runner.single_call(client.stream, position, wire_client.slot(
+        ping_keys, key), 1000u32, u64_arg(arg)))
     loop {
         match wire_client.next(client) {
-            Ok(Batch(_, _, _, done)) => for item in done {
+            Ok(Batch(_, _, _, done, _)) => for item in done {
                 if item.p == position {
                     let Returned(raw) = view item.outcome else {
                         fail("stop: call not returned")
@@ -759,8 +759,9 @@ pub fn law_stop_after_trigger_run(parent: Dir, clock: Clock, random: Random, tas
         }
     }
     let k_schedule = key_of(code.identity(code.describe(schedule_ping)), std.codec.of_u64(),
-        reply())
-    let k_outcome = key_of(code.identity(code.describe(ping_outcome)), std.codec.of_u64(), reply())
+        reply(), Some(Recovered))
+    let k_outcome = key_of(code.identity(code.describe(ping_outcome)), std.codec.of_u64(), reply(),
+        Some(Recovered))
     let mut ping_keys: List[Bytes] = list.new()
     list.push(mut ping_keys, clone(k_schedule))
     list.push(mut ping_keys, clone(k_outcome))

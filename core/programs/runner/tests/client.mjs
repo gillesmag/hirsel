@@ -11,24 +11,26 @@ import {realRecoveryLaws} from './client_recovery.mjs';
 
 const source = new URL('../../../../sdk/client/', import.meta.url);
 const bytes = (...values) => Uint8Array.of(...values);
-const want = {identity: bytes(1), args_fp: 1n, result_fp: 2n};
-const other = {identity: bytes(2), args_fp: 3n, result_fp: 4n};
+const recovered = {tag:'Some',value:{tag:'Recovered'}};
+const unrecovered = {tag:'Some',value:{tag:'Unrecovered'}};
+const want = {identity: bytes(1), args_fp: 1n, result_fp: 2n, recovery: recovered};
+const other = {identity: bytes(2), args_fp: 3n, result_fp: 4n, recovery: recovered};
 const credential = bytes(...Array(16).fill(1));
 const caller = {issuer:2,subject:bytes(...Array(16).fill(7))};
-const initial = () => ({version:4,installation:2n,generation:1n,directory:[],streams:{}});
+const initial = () => ({version:5,installation:2n,generation:1n,directory:[],streams:{}});
 const birth = 14000000n, retention = 5184000000n;
 const streamKey = id => typeof id === 'object'
   ? id.t.toString(16).padStart(16,'0') + id.n.toString(16).padStart(16,'0') : String(id);
 const savedStream = (state, position=0) => state.streams[state.directory[position]];
 const returned = n => ({tag:'Returned',value:bytes(n)});
 const refused = tag => ({tag:'Refused',value:{tag}});
-const call = (stream,p,arg,slot=0,deadline=30000) => ({tag:'Call',values:[stream,p,slot,deadline,bytes(arg)]});
+const call = (stream,p,arg,slot=0,deadline=30000) => ({stream,p,slot,deadline_ms:deadline,arg:bytes(arg)});
 const equalBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const settle = async () => { for (let i=0;i<40;i++) await new Promise(resolve => setImmediate(resolve)); };
 const row = (slot, key, value) => ({slot,key:bytes(key),value:value === undefined
   ? {tag:'None'} : {tag:'Some',value:bytes(value)}});
 const group = (sub, rows, value = bytes()) => ({sub,value,rows});
-const batch = (version, complete, groups, outcomes = []) => ({tag:'Batch',values:[version,complete,groups,outcomes]});
+const batch = (version, complete, groups, outcomes = []) => ({tag:'Batch',values:[version,complete,groups,outcomes,[]]});
 
 class Time {
   time=0; serial=0; timers=new Map();
@@ -62,26 +64,45 @@ class Memory {
   }
 }
 class Server {
-  sockets=[];calls=[];sent=[];errors=[];onCall;onHello;placed=true;anonymous=1;q=4;
+  sockets=[];calls=[];sent=[];errors=[];onCall;onHello;placed=true;anonymous=1;windowCalls=5;pauseCredit=false;onLocal;
   constructor(codec,storage){this.codec=codec;this.storage=storage;}
   socket=()=>{
-    const s={onopen:null,onmessage:null,onclose:null,onerror:null,binaryType:'',closed:false,
+    const s={epoch:BigInt(this.sockets.length+1),credit:this.emptyCredit(),spentCalls:0n,spentBytes:0n,
+      active:new Map(),demand:{calls:0,byte_count:0n,head_bytes:0},onopen:null,onmessage:null,onclose:null,onerror:null,binaryType:'',closed:false,
       send:data=>{
         const f=this.codec.decode(data);this.sent.push(f);
         if(f.tag==='Hello') {
           if(this.welcome===false)return;
           const identity=f.values[0].tag==='Some'?caller:{issuer:1,subject:bytes(...Array(16).fill(++this.anonymous))};
-          this.emit(s,{tag:'Welcome',values:[identity,this.q,262144n,bytes(3),'test',1024n,birth,retention]});
+          s.demand=f.values[2];this.allocate(s,false);
+          this.emit(s,{tag:'Welcome',values:[identity,s.epoch,s.credit,262144,262144n,
+            bytes(3),'test',1024n,birth,retention]});
           s.principal=identity.subject;this.onHello?.(s,f);
           if(this.placed)for(const _ of f.values[1])this.emit(s,{tag:'Placed',value:{tag:'Ready',value:0}});
+        } else if(f.tag==='Window') {
+          const [epoch,demand,calls,bytes]=f.values;
+          assert.equal(epoch,s.epoch);
+          assert(calls>=s.spentCalls && calls<=s.credit.calls);
+          assert(bytes>=s.spentBytes && bytes<=s.credit.byte_count);
+          s.spentCalls=calls;s.spentBytes=bytes;s.demand=demand;
+          this.allocate(s);
         } else if(f.tag==='Call') {
-          this.calls.push({frame:f,socket:s});
-          const p=this.storage.raw?.streams[streamKey(f.values[0])]?.pending;
+          const [stored,local]=f.values;
           try {
-            assert(p,'a send requires a durable pending request');
-            assert.equal(p.p,f.values[1]);assert.deepEqual(p.args,f.values[4]);
-            assert(p.inflight,'the send attempt must be durable');
-            this.onCall?.(f,s);
+            for (const item of stored) {
+              const key=streamKey(item.stream)+':'+item.p;
+              this.spend(s,key,36+item.arg.byteLength);
+              this.calls.push({frame:item,socket:s});
+              const pending=this.storage.raw?.streams[streamKey(item.stream)]?.pending;
+              assert(pending,'a send requires a durable pending request');
+              assert.equal(pending.p,item.p);assert.deepEqual(pending.args,item.arg);
+              assert(pending.inflight,'the send attempt must be durable');
+              this.onCall?.(item,s);
+            }
+            for (const item of local) {
+              this.spend(s,'local:'+item.id,20+item.arg.byteLength);
+              this.onLocal?.(item,s);
+            }
           }catch(e){this.errors.push(e);}
         }
       },
@@ -89,10 +110,47 @@ class Server {
     };
     this.sockets.push(s);queueMicrotask(()=>s.onopen?.());return s;
   };
-  emit(socket,frame){const data=this.codec.encode(frame);queueMicrotask(()=>{if(!socket.closed)socket.onmessage?.({data:data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength)});});}
+  emptyCredit(){return {calls:0n,byte_count:0n,share_calls:0,share_bytes:0n};}
+  spend(socket,key,size){
+    socket.spentCalls++;
+    socket.spentBytes+=BigInt(size);
+    assert(socket.spentCalls<=socket.credit.calls && socket.spentBytes<=socket.credit.byte_count,
+      'an item must fit the cumulative grant');
+    socket.active.set(key,BigInt(size));
+  }
+  allocate(socket,announce=true){
+    if(this.pauseCredit)return;
+    const demand=socket.demand;
+    if(demand.head_bytes>262132){
+      if(announce)this.emit(socket,{tag:'WindowRefused',values:[socket.epoch,demand.head_bytes,262132]});
+      return;
+    }
+    const calls=Math.min(this.windowCalls,demand.calls);
+    const bytes=demand.byte_count;
+    const activeBytes=[...socket.active.values()].reduce((sum,n)=>sum+n,0n);
+    const countRoom=socket.spentCalls+BigInt(Math.max(0,calls-socket.active.size));
+    const byteRoom=socket.spentBytes+(bytes>activeBytes ? bytes-activeBytes : 0n);
+    const prior=socket.credit;
+    socket.credit={calls:countRoom>prior.calls ? countRoom : prior.calls,
+      byte_count:byteRoom>prior.byte_count ? byteRoom : prior.byte_count,
+      share_calls:calls,share_bytes:bytes};
+    if(announce && Object.keys(prior).some(key=>prior[key]!==socket.credit[key]))
+      this.emit(socket,{tag:'Credit',values:[socket.epoch,socket.credit]});
+  }
+  emit(socket,frame){
+    const data=this.codec.encode(frame);
+    queueMicrotask(()=>{if(!socket.closed)socket.onmessage?.({data:data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength)});});
+    const outcomes=frame.tag==='Batch' ? frame.values[3] : frame.tag==='Reset' ? frame.values[1] : [];
+    const local=frame.tag==='Batch' ? frame.values[4] : frame.tag==='Reset' ? frame.values[2] : [];
+    let freed=false;
+    for(const row of outcomes)freed=socket.active.delete(streamKey(row.stream)+':'+row.p)||freed;
+    for(const row of local)freed=socket.active.delete('local:'+row.id)||freed;
+    if(freed)this.allocate(socket);
+  }
   answer(socket,stream,p,outcome,tag='Batch'){
-    if(stream===0)stream=this.calls.findLast(row=>row.socket===socket)?.frame.values[0];
-    this.emit(socket,tag==='Batch'?{tag,values:[1n,[],[],[{stream,p,outcome}]]}:{tag,values:[1n,[{stream,p,outcome}]]});
+    if(stream===0)stream=this.calls.findLast(row=>row.socket===socket)?.frame.stream;
+    const row={stream,p,outcome};
+    this.emit(socket,tag==='Batch'?batch(1n,[],[],[row]):{tag,values:[1n,[row],[]]});
   }
   close(socket,code,reason){socket.closed=true;socket.onclose?.({code,reason});}
   check(){if(this.errors.length)throw this.errors[0];}
@@ -103,7 +161,7 @@ class Server {
 class Ledger {
   streams=new Map();effects=0;byValue=new Map();
   attempt(principal,frame) {
-    const [stream,p,,,arg]=frame.values,k=Buffer.from(principal).toString('hex')+':'+streamKey(stream);
+    const {stream,p,arg}=frame,k=Buffer.from(principal).toString('hex')+':'+streamKey(stream);
     const old=this.streams.get(k);
     if(old && p<old.p)return refused('HistoryUnavailable');
     if(old && p===old.p)return Buffer.from(arg).equals(Buffer.from(old.arg))?old.outcome:refused('RequestMismatch');
@@ -118,7 +176,7 @@ export async function loadRuntime(mutant) {
   const dir=await mkdtemp(join(tmpdir(),'hirsel-client-'));
   try {
     await writeFile(join(dir,'package.json'),'{"type":"module"}');
-    for(const name of ['client','delivery','image','lanes','persistence','browser','memory','node','room','state','wire']) {
+    for(const name of ['client','client-api','delivery','image','lanes','persistence','browser','memory','node','room','state','subscriptions','wire']) {
       let text=await readFile(new URL(name+'.ts',source),'utf8');
       if(mutant)text=mutant(name,text);
       await writeFile(join(dir,name+'.js'),stripTypeScriptTypes(text,{mode:'transform'}));
@@ -156,9 +214,70 @@ export async function laws(codec, only, mutant, entries, http) {
     return {client,server,storage,time,events,diagnostics,opts};
   }
   async function ready(h){await h.client.whenReady();h.server.check();}
+  tests.lone_call_untimed=async()=>{
+    const h=await setup(undefined,{prepare:server=>{
+      server.onCall=(item,socket)=>server.answer(socket,item.stream,item.p,returned(item.arg[0]));
+    }});
+    await ready(h);
+    const at=h.time.now();
+    assert.deepEqual(await h.client.call(want,bytes(7),x=>x),returned(7));
+    assert.equal(h.time.now(),at);
+    assert.equal(h.server.calls.length,1);
+  };
+  tests.credit_fenced=async()=>{
+    const h=await setup(undefined,{prepare:server=>{server.windowCalls=1;}});
+    await ready(h);
+    const first=h.client.call(want,bytes(7),x=>x);await settle();
+    const socket=h.server.sockets[0],grant=socket.credit;
+    h.server.pauseCredit=true;
+    const second=h.client.call(want,bytes(8),x=>x);await settle();
+    h.server.emit(socket,{tag:'Credit',values:[socket.epoch+1n,{...grant,calls:20n,byte_count:1000n}]});
+    h.server.emit(socket,{tag:'Credit',values:[socket.epoch,{...grant,calls:0n,byte_count:1000n}]});
+    await settle();
+    assert.equal(h.server.calls.length,1);
+    h.server.pauseCredit=false;
+    const sent=h.server.calls[0].frame;
+    h.server.answer(socket,sent.stream,sent.p,returned(7));
+    assert.deepEqual(await first,returned(7));
+    await settle();
+    assert.equal(h.server.calls.length,2);
+    const next=h.server.calls[1].frame;
+    h.server.answer(socket,next.stream,next.p,returned(8));
+    assert.deepEqual(await second,returned(8));
+    h.server.check();
+  };
+  tests.unrecovered_send_once=async()=>{
+    const localWant={...want,recovery:unrecovered};
+    const items=[],storage=new Memory();
+    const h=await setup(storage,{wants:[localWant],prepare:server=>{
+      server.onLocal=(item,socket)=>{items.push(item);server.close(socket,1006);};
+    }});
+    await ready(h);
+    const before=await storage.read();
+    assert.deepEqual(await h.client.call(localWant,bytes(7),x=>x),{tag:'LocallyUnknown'});
+    await h.time.advance(1000);
+    assert.equal(items.length,1);
+    const after=await storage.read();
+    assert.deepEqual(after,before);
+    await h.client.close();
+    const reopened=await setup(storage,{wants:[localWant],prepare:server=>{
+      server.onLocal=item=>items.push(item);
+    }});
+    await ready(reopened);await settle();
+    assert.equal(items.length,1);
+    h.server.check();
+  };
+  tests.repeated_window_refusal_is_terminal=async()=>{
+    const h=await setup();await ready(h);
+    const arg=new Uint8Array(262144);
+    for(let i=0;i<2;i++)
+      await assert.rejects(h.client.call(want,arg,x=>x),{code:'WindowRefused',head:262180,max:262132});
+    assert.equal(h.server.calls.length,0);
+    assert.equal(h.client.state,'Ready');
+  };
   tests.cleared_storage_restarts_under_same_caller=async()=>{
     const store=new Ledger(),storage=new Memory();
-    const prepare=server=>{server.onCall=(f,s)=>server.answer(s,f.values[0],f.values[1],store.attempt(s.principal,f));};
+    const prepare=server=>{server.onCall=(f,s)=>server.answer(s,f.stream,f.p,store.attempt(s.principal,f));};
     const h=await setup(storage,{prepare});await ready(h);
     assert.deepEqual(await h.client.call(want,bytes(21),x=>x),returned(21));
     const old=storage.raw.installation;
@@ -166,7 +285,7 @@ export async function laws(codec, only, mutant, entries, http) {
     const reopened=await setup(storage,{prepare});await ready(reopened);
     assert.deepEqual(await reopened.client.call(want,bytes(22),x=>x),returned(22));
     assert.notEqual(storage.raw.installation,old);
-    assert.notDeepEqual(h.server.calls[0].frame.values[0],reopened.server.calls[0].frame.values[0]);
+    assert.notDeepEqual(h.server.calls[0].frame.stream,reopened.server.calls[0].frame.stream);
     assert.deepEqual(store.byValue,new Map([[21,1],[22,1]]));
   };
   tests.first_marked_410_can_hide_an_upstream_retry=async()=>{
@@ -194,7 +313,7 @@ export async function laws(codec, only, mutant, entries, http) {
     const late=birth+retention*3n/4n;
     const lateWelcome=onCall=>server=>{
       const emit=server.emit.bind(server);
-      server.emit=(s,f)=>{if(f.tag==='Welcome')f.values[6]=late;return emit(s,f);};
+      server.emit=(s,f)=>{if(f.tag==='Welcome')f.values[8]=late;return emit(s,f);};
       server.onCall=onCall(server);
     };
     const h=await setup(new Memory(),{prepare:server=>{server.onCall=()=>{};}});await ready(h);
@@ -204,15 +323,15 @@ export async function laws(codec, only, mutant, entries, http) {
     const original=savedStream(h.storage.raw).id;
     const copy=new Memory();copy.raw=structuredClone(h.storage.raw);copy.raw.installation=3n;
     h.storage.afterWrite=undefined;await h.client.close();await settle();
-    const own=await setup(h.storage,{prepare:lateWelcome(server=>(f,s)=>server.answer(s,f.values[0],f.values[1],returned(21)))});
+    const own=await setup(h.storage,{prepare:lateWelcome(server=>(f,s)=>server.answer(s,f.stream,f.p,returned(21)))});
     await ready(own);await settle();
-    assert.notDeepEqual(own.server.calls[0].frame.values[0],original);
-    assert.equal(own.server.calls[0].frame.values[0].t,late);
+    assert.notDeepEqual(own.server.calls[0].frame.stream,original);
+    assert.equal(own.server.calls[0].frame.stream.t,late);
     await own.client.close();await settle();
-    const restored=await setup(copy,{prepare:lateWelcome(server=>(f,s)=>server.answer(s,f.values[0],f.values[1],refused('HistoryUnavailable')))});
+    const restored=await setup(copy,{prepare:lateWelcome(server=>(f,s)=>server.answer(s,f.stream,f.p,refused('HistoryUnavailable')))});
     await ready(restored);await settle();await restored.time.advance(1000);
     assert.equal(restored.server.calls.length,1);
-    assert.deepEqual(restored.server.calls[0].frame.values[0],original);
+    assert.deepEqual(restored.server.calls[0].frame.stream,original);
     // Retiring ends that stream's call alone; the client stays Ready.
     assert.equal(restored.client.state,'Ready');assert(savedStream(restored.storage.raw).retired);
   };
@@ -289,7 +408,7 @@ export async function laws(codec, only, mutant, entries, http) {
 
     const store=new Ledger();
     const recovered=await setup(h.storage,{prepare:server=>{server.onCall=(f,s)=>{
-      server.answer(s,f.values[0],f.values[1],store.attempt(s.principal,f));
+      server.answer(s,f.stream,f.p,store.attempt(s.principal,f));
     };}});
     await ready(recovered);await settle();
     assert.deepEqual(recovered.server.calls.map(({frame})=>frame),
@@ -313,10 +432,10 @@ export async function laws(codec, only, mutant, entries, http) {
     c.server.answer(c.server.sockets[0],newId,0n,returned(8));c.server.answer(c.server.sockets[0],recoveredId,0n,returned(7));await settle();
     assert.deepEqual(await next,returned(8));assert.deepEqual(c.events,[returned(7)]);c.server.check();
   };
-  // Calls multiplex as lanes, one store stream each, at most 1+q owed at once (q from Welcome).
+  // Calls multiplex as lanes, one store stream each, with at most two items outstanding under that fixture's grant.
   tests.calls_multiplex_within_width=async()=>{
     const timings=[],kinds=['transact'];
-    const h=await setup(new Memory(),{kinds,prepare:server=>{server.q=1;},onCallTiming:timing=>timings.push(timing)});await ready(h);
+    const h=await setup(new Memory(),{kinds,prepare:server=>{server.windowCalls=2;},onCallTiming:timing=>timings.push(timing)});await ready(h);
     const args=bytes(7),a=h.client.call(want,args,x=>x);args[0]=0;
     const b=h.client.call(want,bytes(8),x=>x),c=h.client.call(want,bytes(9),x=>x);
     await settle();
@@ -327,7 +446,7 @@ export async function laws(codec, only, mutant, entries, http) {
     // b's answer arrives first and reaches b alone; its unit sends c on b's stream at its next position.
     kinds[0]='compute';
     await h.time.advance(30);
-    h.server.answer(h.server.sockets[0],h.server.calls[1].frame.values[0],0n,returned(80));await settle();
+    h.server.answer(h.server.sockets[0],h.server.calls[1].frame.stream,0n,returned(80));await settle();
     assert.deepEqual(await b,returned(80));
     assert.deepEqual(sent(),[[ka,0n,7],[kb,0n,8],[kb,1n,9]]);
     const d=h.client.call(want,bytes(10),x=>x);const closed=assert.rejects(d,{code:'Closed'});await settle();
@@ -696,7 +815,7 @@ export async function laws(codec, only, mutant, entries, http) {
     assert.deepEqual(h.server.sent,[],'the old socket must not send Hello when its lock arrives');
     assert.equal(h.client.state,'Backoff');
     h.client.reconnect();await settle();
-    const welcome={tag:'Welcome',values:[caller,4,262144n,bytes(3),'test',1024n,birth,retention]};
+    const welcome={tag:'Welcome',values:[caller,2n,{calls:0n,byte_count:0n,share_calls:0,share_bytes:0n},262144,262144n,bytes(3),'test',1024n,birth,retention]};
     const placed={tag:'Placed',value:{tag:'Ready',value:0}};
     const before=structuredClone(h.storage.raw);
     late({data:codec.encode(welcome)});late({data:codec.encode(placed)});await settle();
@@ -733,7 +852,7 @@ export async function laws(codec, only, mutant, entries, http) {
 
     const ws=h.client.call(want,bytes(3),x=>x);
     await settle();
-    const [id,p]=h.server.calls.at(-1).frame.values;
+    const {stream:id,p}=h.server.calls.at(-1).frame;
     const previous=h.server.sockets[1];
     h.server.close(previous,1001);await settle();h.client.reconnect();await ready(h);
     previous.onmessage({data:codec.encode(batch(5n,[],[],[{stream:id,p,outcome:returned(99)}]))});
@@ -806,7 +925,7 @@ export async function laws(codec, only, mutant, entries, http) {
     assert.equal(h.server.calls.length,1,'must wait for every Placed');
     h.server.emit(h.server.sockets[1],{tag:'Placed',value:{tag:'Ready',value:0}});await settle();
     assert.deepEqual(h.server.calls[1].frame,call(savedStream(h.storage.raw).id,0n,7));
-    assert.deepEqual(h.server.sent.slice(-2),[call(savedStream(h.storage.raw).id,0n,7),{tag:'Subscribe',values:[1,0,bytes(1),{tag:'None'}]}]);
+    assert.deepEqual(h.server.sent.filter(f=>f.tag!=='Window').slice(-2),[{tag:'Call',values:[[call(savedStream(h.storage.raw).id,0n,7)],[]]},{tag:'Subscribe',values:[1,0,bytes(1),{tag:'None'}]}]);
     h.server.answer(h.server.sockets[1],0,0n,refused('Deadline'));await settle();await h.time.advance(100);
     assert.deepEqual(h.server.calls[2].frame,call(savedStream(h.storage.raw).id,0n,7));
     h.server.answer(h.server.sockets[1],0,0n,returned(7));await settle();await a;h.server.check();
@@ -822,14 +941,14 @@ export async function laws(codec, only, mutant, entries, http) {
     const h=await setup();await ready(h);const caches=[];
     h.client.subscribe(want,bytes(1),(sub,change)=>{if(!change.invalidated)caches.push(sub.rows(0).value);});await settle();
     const a=h.client.call(want,bytes(7),x=>x);await settle();
-    h.server.emit(h.server.sockets[0],{tag:'Batch',values:[1n,[0],[{sub:0,value:bytes(),rows:[{slot:0,key:bytes(1),value:{tag:'Some',value:bytes(2)}}]}],[{stream:savedStream(h.storage.raw).id,p:0n,outcome:returned(7)}]]});await settle();await a;
+    h.server.emit(h.server.sockets[0],{tag:'Batch',values:[1n,[0],[{sub:0,value:bytes(),rows:[{slot:0,key:bytes(1),value:{tag:'Some',value:bytes(2)}}]}],[{stream:savedStream(h.storage.raw).id,p:0n,outcome:returned(7)}],[]]});await settle();await a;
     assert.equal(caches[0][0].value.value[0],2);
-    h.server.emit(h.server.sockets[0],{tag:'Reset',values:[2n,[]]});await settle();assert.equal(caches.length,1);
-    h.server.emit(h.server.sockets[0],{tag:'Batch',values:[2n,[],[{sub:0,value:bytes(),rows:[{slot:0,key:bytes(1),value:{tag:'None'}}]}],[]]});await settle();assert.equal(caches.length,1);
-    h.server.emit(h.server.sockets[0],{tag:'Batch',values:[2n,[1],[{sub:1,value:bytes(),rows:[]}],[]]});await settle();assert.deepEqual(caches,[caches[0],[]]);
+    h.server.emit(h.server.sockets[0],{tag:'Reset',values:[2n,[],[]]});await settle();assert.equal(caches.length,1);
+    h.server.emit(h.server.sockets[0],{tag:'Batch',values:[2n,[],[{sub:0,value:bytes(),rows:[{slot:0,key:bytes(1),value:{tag:'None'}}]}],[],[]]});await settle();assert.equal(caches.length,1);
+    h.server.emit(h.server.sockets[0],{tag:'Batch',values:[2n,[1],[{sub:1,value:bytes(),rows:[]}],[],[]]});await settle();assert.deepEqual(caches,[caches[0],[]]);
     const before=caches.length;
-    h.server.emit(h.server.sockets[0],{tag:'Reset',values:[3n,[]]});await settle();
-    h.server.emit(h.server.sockets[0],{tag:'Batch',values:[3n,[],[{sub:2,value:bytes(),rows:[{slot:0,key:bytes(1),value:{tag:'Some',value:bytes(3)}}]}],[]]});await settle();
+    h.server.emit(h.server.sockets[0],{tag:'Reset',values:[3n,[],[]]});await settle();
+    h.server.emit(h.server.sockets[0],{tag:'Batch',values:[3n,[],[{sub:2,value:bytes(),rows:[{slot:0,key:bytes(1),value:{tag:'Some',value:bytes(3)}}]}],[],[]]});await settle();
     assert.equal(h.client.state,'Incompatible');assert.equal(caches.length,before);
   };
   tests.grouped_accessors=async()=>{
@@ -851,7 +970,7 @@ export async function laws(codec, only, mutant, entries, http) {
     await settle();
     const socket=h.server.sockets[0];
     const sample={slot:0,key:bytes(8),value:{tag:'Some',value:bytes(12)}};
-    const batch=(version,complete,groups)=>h.server.emit(socket,{tag:'Batch',values:[version,complete,groups,[]]});
+    const batch=(version,complete,groups)=>h.server.emit(socket,{tag:'Batch',values:[version,complete,groups,[],[]]});
     batch(1n,[0,1],[{sub:0,value:bytes(),rows:[sample]},{sub:1,value:bytes(9),rows:[]}]);
     await settle();
     assert.deepEqual(calls,[[{tag:'Ready',value:undefined},{tag:'Ready',value:9}]]);
@@ -868,7 +987,7 @@ export async function laws(codec, only, mutant, entries, http) {
     assert.deepEqual(first.rows('left'),{tag:'Ready',value:[]});
     assert.deepEqual(first.rows('right'),{tag:'Ready',value:[{...sample,slot:'right'}]});
 
-    h.server.emit(socket,{tag:'Reset',values:[3n,[]]}); await settle();
+    h.server.emit(socket,{tag:'Reset',values:[3n,[],[]]}); await settle();
     assert.deepEqual(first.rows('right'),pending);
     assert.deepEqual(second.value(),pending);
     batch(3n,[],[{sub:0,value:bytes(42),rows:[]}]); await settle();
@@ -987,7 +1106,7 @@ export async function laws(codec, only, mutant, entries, http) {
     const expectCleared=(offset,handles=[left,right])=>{
       assert.deepEqual(events.slice(offset),handles.map(sub=>({sub,change:invalidation,view:bothPending})));
     };
-    await emit(first,{tag:'Reset',values:[2n,[]]});
+    await emit(first,{tag:'Reset',values:[2n,[],[]]});
     expectCleared(2);
     await emit(first,batch(2n,[0],[group(0,[secret],bytes(90))]));
     expectCleared(2);
@@ -1044,7 +1163,7 @@ export async function laws(codec, only, mutant, entries, http) {
     const subscription=h.client.subscribe(want,bytes(1),()=>assert.fail('unexpected row delivery'),reason=>reasons.push(reason));
     await settle();
     const socket=h.server.sockets[0];
-    h.server.emit(socket,{tag:'Reset',values:[2n,[]]});await settle();
+    h.server.emit(socket,{tag:'Reset',values:[2n,[],[]]});await settle();
     assert.deepEqual(reasons,[],'Reset only resubscribes');
     assert.deepEqual(h.server.sent.at(-1),{tag:'Subscribe',values:[1,0,bytes(1),{tag:'None'}]});
     const reason={tag:'Refused',value:{tag:'Budget',value:{requested:9007199254740993n,available:4n}}};
@@ -1052,7 +1171,7 @@ export async function laws(codec, only, mutant, entries, http) {
     assert.deepEqual(reasons,[reason],'Ended delivers the decoded refusal');
     assert.deepEqual(subscription.value(),{tag:'Ended'});
     h.server.emit(socket,{tag:'Ended',values:[1,reason]});
-    h.server.emit(socket,{tag:'Reset',values:[3n,[]]});await settle();
+    h.server.emit(socket,{tag:'Reset',values:[3n,[],[]]});await settle();
     subscription.unsubscribe();await settle();
     assert.deepEqual(reasons,[reason]);
     assert.deepEqual(h.server.sent.filter(f=>f.tag==='Subscribe').map(f=>f.values[0]),[0,1]);
@@ -1155,7 +1274,7 @@ export async function laws(codec, only, mutant, entries, http) {
     let answer=false;
     const h=await setup(storage,{prepare:server=>{server.onCall=(f,s)=>{
       const outcome=store.attempt(s.principal,f);
-      if(answer)server.answer(s,f.values[0],f.values[1],outcome);
+      if(answer)server.answer(s,f.stream,f.p,outcome);
     };}});await ready(h);
     const calls=[7,8,9].map(n=>h.client.call(want,bytes(n),x=>x));await settle();
     const before=h.server.calls.map(({frame})=>frame);
@@ -1261,7 +1380,7 @@ export async function laws(codec, only, mutant, entries, http) {
         const proceed=()=>once(process,'message');
         if(mode==='crash') {
           await storage.lock('install',true);
-          const state={version:4,installation:2n,generation:1n,directory:[],streams:{}};
+          const state={version:5,installation:2n,generation:1n,directory:[],streams:{}};
           await storage.write(state);
           const stop=proceed();
           process.send('committed');

@@ -1,4 +1,4 @@
-import type {Outcome, Want} from './client.js';
+import type {Want} from './client.js';
 
 export interface Caller { readonly issuer: number; readonly subject: Uint8Array }
 export interface HttpRequest { readonly path: string; readonly body?: string }
@@ -8,11 +8,10 @@ export interface Pending {
   inflight: boolean; untouched: boolean; remintsLeft: 0 | 1;
 }
 export interface StreamRecord {
-  readonly caller: Caller | null; next: bigint; pending?: Pending;
-  terminal?: {readonly p: bigint; readonly outcome: Outcome<Uint8Array>}; retired: boolean;
+  readonly caller: Caller | null; next: bigint; pending?: Pending; retired: boolean;
   readonly id?: StreamId; minter: bigint | null; sent: boolean;
 }
-export const RECOVERY_VERSION = 4;
+export const RECOVERY_VERSION = 5;
 export interface Installation {
   readonly version: typeof RECOVERY_VERSION; readonly installation: bigint; readonly generation: bigint;
   directory: string[]; streams: Record<string, StreamRecord>;
@@ -22,8 +21,7 @@ export interface Lease { release(): Promise<void>; lost: Promise<void> }
 // those records between its committed snapshot and the client's working state.
 export const replaceRecords = Symbol('replaceRecords');
 // The installation shell, directory, stream records and pending records are mutable working
-// state between read and write. Nested caller, want, args, http, stream id and terminal outcome
-// values are immutable once stored.
+// state between read and write. Nested caller, want, args, http and stream id are immutable once stored.
 // Hold the installation lease across a read/modify/write sequence.
 export interface Storage {
   lock(name: string, wait: boolean): Promise<Lease | null>;
@@ -74,7 +72,7 @@ export function intact(s: Installation): boolean {
     if (!Object.hasOwn(s.streams, n)) return false;
     const record = s.streams[n];
     return record.caller === null
-      ? record.next === 0n && !record.pending && !record.terminal
+      ? record.next === 0n && !record.pending
       : validCaller(record.caller);
   });
 }
@@ -186,7 +184,9 @@ const u32 = (n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as n
 const token = (n: unknown) => typeof n === 'bigint' && n >= 0n && n < 1n << 128n;
 const streamKey = (name: unknown) => typeof name === 'string' && /^(?:pending-)?[a-f0-9]{32}$/.test(name);
 function want(w: Want): boolean {
-  return !!w && w.identity instanceof Uint8Array && u64(w.args_fp) && u64(w.result_fp);
+  return !!w && w.identity instanceof Uint8Array && u64(w.args_fp) && u64(w.result_fp)
+    && (w.recovery?.tag === 'None' || (w.recovery?.tag === 'Some' &&
+      (w.recovery.value?.tag === 'Recovered' || w.recovery.value?.tag === 'Unrecovered')));
 }
 function pending(p: Pending, r: StreamRecord): boolean {
   return p.p === r.next && want(p.want)
@@ -200,11 +200,10 @@ function validRecord(r: StreamRecord, name: string): boolean {
       typeof r.retired !== 'boolean' || typeof r.sent !== 'boolean' ||
       (r.minter !== null && !token(r.minter))) return false;
   if (r.id === undefined) {
-    return name.startsWith('pending-') && r.next === 0n && !r.pending && !r.terminal && !r.sent && r.minter === null;
+    return name.startsWith('pending-') && r.next === 0n && !r.pending && !r.sent && r.minter === null;
   }
   if (!r.id || !u64(r.id.t) || !u64(r.id.n) || streamHex(r.id) !== name || r.caller === null ||
       (!r.sent && r.minter === null) || (r.pending && !pending(r.pending, r))) return false;
-  if (r.terminal && (!u64(r.terminal.p) || !r.terminal.outcome || !['Returned', 'Failed', 'Refused'].includes(r.terminal.outcome.tag))) return false;
   return true;
 }
 

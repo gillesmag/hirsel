@@ -73,7 +73,7 @@ fn board(tx: store.Tx, h: Handles, take _arg: ()) -> Result[runner.Answer[()], C
 }
 
 fn place(mut registry: Registry) -> Result[(), runner.RegisterError] {
-    runner.transact(mut registry, code.describe(toggle), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut registry, code.describe(toggle), 65536u64, runner.DEFAULT_STEPS)?
     runner.query(mut registry, code.describe(board), query_slots()?, 1048576u64,
         runner.DEFAULT_STEPS)
 }

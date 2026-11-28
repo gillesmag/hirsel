@@ -63,6 +63,11 @@ fn host_refusal(why: store.DeployError) -> String {
         Store(Full(_)) => "Full",
         Store(Missing(_)) => "Missing",
         Store(Exists(_)) => "Exists",
+        Store(UnsupportedDescribeVersion(found, supported)) => {
+            let mut refusal = string.new()
+            push_describe_refusal(mut refusal, found, supported)
+            take refusal
+        },
         Store(_) => "Store",
         Scratch(_) => "Scratch",
         ExportMismatch => "ExportMismatch",

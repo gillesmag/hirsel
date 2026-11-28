@@ -1,0 +1,291 @@
+use super::stubs::stub_path;
+use super::*;
+fn scalar(op: u8) -> Vec<u8> {
+    vec![3, 0, 0, 0, 0, op]
+}
+fn entry(module: &str, name: &str) -> Exported {
+    Exported {
+        kind: 0,
+        identity: format!("\x01app@1/{module}/{name}(take u64)->u64").into_bytes(),
+        args: scalar(6),
+        result: scalar(6),
+        recovery: None,
+        args_fp: u64::MAX,
+        result_fp: 7,
+        revision: vec![1; 32],
+        slots: vec![],
+        value: vec![],
+    }
+}
+#[test]
+fn sdk_schema_opcodes_and_shapes() {
+    for op in 0..=13 {
+        let s = Schema::read(&scalar(op)).unwrap();
+        assert_eq!(s.root, json!([op]));
+        assert!(!s.declarations("T").is_empty());
+    }
+    for (tail, want) in [
+        (vec![14, 3], "Uint8Array"),
+        (vec![15, 13, 6], "ReadonlyMap<string, bigint>"),
+        (vec![16, 16, 5], "Option<Option<number>>"),
+        (vec![17, 6, 13], "Result<bigint, string>"),
+        (vec![17, 3, 20], "Result<number, never>"),
+        (vec![18, 2, 0, 0, 0, 6, 13], "[bigint, string]"),
+    ] {
+        let mut bytes = scalar(0);
+        bytes.pop();
+        bytes.extend(tail);
+        let s = Schema::read(&bytes).unwrap();
+        assert!(s.declarations("T").contains(want));
+    }
+    let s = Schema {
+        root: json!([19, 0]),
+        definitions: vec![
+            json!({"name":"S","kind":1,"body":[{"name":"A","removed":false,"fields":[]},{"name":"B","removed":false,"fields":[[6]]},{"name":"C","removed":false,"fields":[[6],[13]]}]}),
+        ],
+        key: false,
+    };
+    let d = s.declarations("T");
+    assert!(d.contains("{ tag: \"A\" }"));
+    assert!(d.contains("{ tag: \"B\"; value: bigint }"));
+    assert!(d.contains("{ tag: \"C\"; values: [bigint, string] }"));
+    let empty = Schema {
+        root: json!([19, 0]),
+        definitions: vec![json!({"name":"Empty","kind":1,"body":[]})],
+        key: false,
+    };
+    assert!(
+        empty
+            .declarations("Empty")
+            .contains("export type EmptyDef0 = never;")
+    );
+}
+#[test]
+fn sdk_stub_paths_namespace_by_module() {
+    // Oracle: docs/spec/sdk.md section 4. Stubs are api.call.<module>.<name>,
+    // nested for a nested module; a clash or a function/namespace overlap is
+    // DuplicateStubName before any output is written.
+    let mut d = Describe {
+        digest: vec![1],
+        target: "t".into(),
+        n_place: 16,
+        revision: vec![],
+        exported: vec![entry("a", "get"), entry("b", "get"), entry("x/y", "get")],
+        tables: vec![],
+        bindings: vec![],
+    };
+    let files = generate(&d).unwrap();
+    for line in [
+        "ns(call,[\"a\"])[\"get\"] = (args,options) => client.call(want[0],codec.Args0.encode(args),codec.Result0.decode,options);\n",
+        "ns(call,[\"b\"])[\"get\"] = (args,options) => client.call(want[1],codec.Args1.encode(args),codec.Result1.decode,options);\n",
+        "ns(call,[\"x\",\"y\"])[\"get\"] = (args,options) => client.call(want[2],codec.Args2.encode(args),codec.Result2.decode,options);\n",
+    ] {
+        assert!(files["entries.js"].contains(line), "{line}");
+    }
+    assert!(files["entries.d.ts"].contains(
+        "export function bind(client: Transport): {call: { \"a\": { \"get\": (args: codec.Args0, options?: CallOptions) => Promise<Outcome<codec.Result0>> }; \"b\": { \"get\": (args: codec.Args1, options?: CallOptions) => Promise<Outcome<codec.Result1>> }; \"x\": { \"y\": { \"get\": (args: codec.Args2, options?: CallOptions) => Promise<Outcome<codec.Result2>> } } }; subscribe: {  }; subscribeDecoded: {  }; room: {  } };\n"
+    ));
+    assert_eq!(
+        stub_path(&entry("x", "%74oggle").identity).unwrap(),
+        ["x", "toggle"]
+    );
+    assert_eq!(
+        stub_path(b"\x01runner@1/runner_launch/echo(take u64)->u64").unwrap(),
+        ["runner_launch", "echo"]
+    );
+    let generic_cases: &[(&[u8], [&str; 2])] = &[
+        (
+            b"\x01app@1/main/pick[u64]{plain[u64]}($0,$0)->$0",
+            ["main", "pick"],
+        ),
+        (
+            b"\x01app@1/main/swap[u64,core@1/core/Text]{send[u64]}(take($0,$1))->($1,$0)",
+            ["main", "swap"],
+        ),
+        (b"\x01app@1/main/a%5Bb(u64)->u64", ["main", "a[b"]),
+    ];
+    for &(identity, expected) in generic_cases {
+        assert_eq!(stub_path(identity).unwrap(), expected);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("absent");
+    d.exported.push(entry("x", "y"));
+    assert_eq!(
+        write(&d, &out).unwrap_err().to_string(),
+        "DuplicateStubName(x.y::get, x::y)"
+    );
+    assert!(!out.exists());
+    d.exported.truncate(2);
+    d.exported[0].identity = generic_cases[0].0.to_vec();
+    d.exported[1].identity = b"\x01app@1/main/pick[u32]{plain[u32]}($0,$0)->$0".to_vec();
+    assert_eq!(
+        write(&d, &out).unwrap_err().to_string(),
+        "DuplicateStubName(main::pick, main::pick)"
+    );
+    assert!(!out.exists());
+    let existing = dir.path().join("existing");
+    std::fs::create_dir(&existing).unwrap();
+    std::fs::write(existing.join("codec.js"), "original").unwrap();
+    assert!(write(&d, &existing).is_err());
+    assert_eq!(
+        std::fs::read_to_string(existing.join("codec.js")).unwrap(),
+        "original"
+    );
+}
+#[test]
+fn sdk_generation_preserves_identity_fingerprints_and_entry_kinds() {
+    let mut query = entry("m", "rows");
+    query.kind = 2;
+    query.value = scalar(0);
+    query.slots = vec![
+        ExportedSlot {
+            name: "data".into(),
+            kind: 0,
+            key: vec![4, 0, 0, 0, 0, 6],
+            key_json: scalar(6),
+            value: scalar(13),
+        },
+        ExportedSlot {
+            name: "other".into(),
+            kind: 1,
+            key: vec![],
+            key_json: scalar(0),
+            value: scalar(5),
+        },
+    ];
+    let mut computed = entry("m", "total");
+    computed.kind = 2;
+    computed.value = scalar(6);
+    let d = Describe {
+        digest: vec![1, 2],
+        target: "x86_64-unknown-linux-gnu".into(),
+        n_place: u64::MAX,
+        revision: vec![],
+        exported: vec![entry("m", "toggle"), query, computed],
+        tables: vec![],
+        bindings: vec![],
+    };
+    let files = generate(&d).unwrap();
+    assert_eq!(files, generate(&d).unwrap());
+    assert!(files["place.ts"].contains("export async function openPlace("));
+    assert!(!files["place.ts"].contains("from './http.js'"));
+    assert!(files["entries.js"].contains("n_place:18446744073709551615n"));
+    assert!(files["entries.js"].contains("args_fp:18446744073709551615n"));
+    assert!(files["entries.js"].contains("ns(call,[\"m\"])[\"toggle\"]"));
+    assert!(files["entries.js"].contains("ns(subscribe,[\"m\"])[\"rows\"]"));
+    assert!(files["entries.js"].contains("ns(subscribeDecoded,[\"m\"])[\"rows\"]"));
+    assert!(files["entries.js"].contains("ns(subscribe,[\"m\"])[\"total\"]"));
+    assert!(files["entries.js"].contains("ns(subscribeDecoded,[\"m\"])[\"total\"]"));
+    assert!(files["codec.d.ts"].contains("export type Args0 = bigint"));
+    assert!(files["codec.d.ts"].contains("export type Key1_0 = bigint"));
+    assert!(files["codec.d.ts"].contains("export type RowValue1_0 = string"));
+    assert!(files["codec.d.ts"].contains("export type Value1 = undefined"));
+    assert!(files["codec.d.ts"].contains("export type RowValue1_1 = number"));
+    assert!(!files["codec.js"].contains("require("));
+    assert_eq!(
+        serde_json::from_str::<Value>(&files["package.json"]).unwrap()["type"],
+        "module"
+    );
+}
+#[test]
+fn sdk_describe_and_nominal_schemas() {
+    // Describe {digest: [], target: "t", n_place: 17, revision: [], exported: [], tables: [], bindings: []}.
+    let bytes = [
+        255, 255, 255, 255, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, b't', 17, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let describe = Describe::read(&bytes).unwrap();
+    assert_eq!(describe.target, "t");
+    assert_eq!(describe.n_place, 17);
+    assert!(describe.exported.is_empty());
+    for at in 0..bytes.len() {
+        assert!(Describe::read(&bytes[..at]).is_err());
+    }
+    let mut extra = bytes.to_vec();
+    extra.push(0);
+    assert!(Describe::read(&extra).is_err());
+    assert_eq!(
+        Describe::read(&bytes[8..]).err().unwrap().to_string(),
+        "UnsupportedDescribeVersion(0, 1)"
+    );
+    let mut newer = bytes;
+    newer[4] = 2;
+    assert_eq!(
+        Describe::read(&newer).err().unwrap().to_string(),
+        "UnsupportedDescribeVersion(2, 1)"
+    );
+    // One nominal record R{x:u32}, root reference 0.
+    let schema = [
+        3, 1, 0, 0, 0, 1, 0, 0, 0, b'R', 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, b'x', 5, 19, 0,
+        0, 0, 0,
+    ];
+    let record = Schema::read(&schema).unwrap();
+    assert!(record.declarations("R").contains("\"x\": number"));
+    assert!(record.javascript("R").contains("makeCodec([19,0]"));
+    // Same definition identity, via u64 instead of a record body.
+    let via = [
+        3, 1, 0, 0, 0, 1, 0, 0, 0, b'V', 0, 0, 0, 0, 2, 6, 19, 0, 0, 0, 0,
+    ];
+    assert!(
+        Schema::read(&via)
+            .unwrap()
+            .declarations("V")
+            .contains("export type VDef0 = bigint;")
+    );
+}
+#[test]
+fn sdk_place_errors_retain_tiny_allowance_capacity_and_duplicate_identity() {
+    let capacity = [0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
+    assert_eq!(
+        place_error(&capacity).unwrap(),
+        "PlaceCapacity(Room { requested: 9, available: 1 })"
+    );
+    let duplicate = [1, 0, 0, 0, 2, 0, 0, 0, 1, 2];
+    assert_eq!(
+        place_error(&duplicate).unwrap(),
+        "AlreadyRegistered([1, 2])"
+    );
+    assert!(place_error(&capacity[..19]).is_err());
+    assert_eq!(place_error(&[2, 0, 0, 0]).unwrap(), "Bounds");
+    assert!(place_error(&[3, 0, 0, 0]).is_err());
+}
+#[test]
+fn sdk_describe_result_is_the_complete_returned_codec() {
+    fn blob(out: &mut Vec<u8>, value: &[u8]) {
+        out.extend_from_slice(&(value.len() as u32).to_le_bytes());
+        out.extend_from_slice(value);
+    }
+    let e = entry("m", "commit");
+    let mut bytes = vec![255, 255, 255, 255, 1, 0, 0, 0];
+    blob(&mut bytes, &[]);
+    blob(&mut bytes, b"t");
+    bytes.extend_from_slice(&17u64.to_le_bytes());
+    blob(&mut bytes, &[42; 32]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    blob(&mut bytes, &e.identity);
+    blob(&mut bytes, &e.args);
+    blob(&mut bytes, &[3, 0, 0, 0, 0, 17, 6, 13]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&e.args_fp.to_le_bytes());
+    bytes.extend_from_slice(&e.result_fp.to_le_bytes());
+    blob(&mut bytes, &e.revision);
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    blob(&mut bytes, &[]);
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    let description = Describe::read(&bytes).unwrap();
+    assert_eq!(description.revision, [42; 32]);
+    assert!(matches!(
+        description.exported[0].recovery,
+        Some(Recovery::Recovered)
+    ));
+    assert_eq!(description.exported[0].args_fp, u64::MAX);
+    assert_eq!(description.exported[0].result_fp, 7);
+    assert_eq!(description.exported[0].revision, e.revision);
+    let files = generate(&description).unwrap();
+    assert!(files["codec.d.ts"].contains("export type Result0 = Result<bigint, string>"));
+    assert!(files["entries.js"].contains("codec.Result0.decode"));
+    assert!(!files["codec.js"].contains("export const Error0"));
+}

@@ -3,7 +3,7 @@ fn challenge() -> Bytes {
 }
 
 fn request_bytes() -> Bytes {
-    b"GET /hirsel HTTP/1.1\r\nHost: server.example.com\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.4\r\n\r\n"
+    b"GET /hirsel HTTP/1.1\r\nHost: server.example.com\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.5\r\n\r\n"
 }
 
 fn response_bytes() -> Bytes {
@@ -11,7 +11,7 @@ fn response_bytes() -> Bytes {
 }
 
 fn selected_response_bytes() -> Bytes {
-    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.4\r\n\r\n"
+    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.5\r\n\r\n"
 }
 
 fn status(b: Bytes) -> u16 {
@@ -85,16 +85,16 @@ fn upgrade_checks() -> bool {
 // Mutant: protocol_case_fold, accept_duplicate_key, interpret_body_as_frames.
 // expect: run protocol_and_ambiguity() = true
 fn protocol_and_ambiguity() -> bool {
-    for refused in["Sec-WebSocket-Protocol: hirsel.1\r\n", "Sec-WebSocket-Protocol: HIRSEL.4\r\n",
-        "Sec-WebSocket-Protocol: hirsel.4\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
-        "Sec-WebSocket-Protocol: hirsel.4\r\nContent-Length: 3\r\n"] {
+    for refused in["Sec-WebSocket-Protocol: hirsel.1\r\n", "Sec-WebSocket-Protocol: HIRSEL.5\r\n",
+        "Sec-WebSocket-Protocol: hirsel.5\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
+        "Sec-WebSocket-Protocol: hirsel.5\r\nContent-Length: 3\r\n"] {
         if status(request_with("GET", "/hirsel", "upgrade", "websocket", "13",
             "dGhlIHNhbXBsZSBub25jZQ==", refused)) != 400 {
             return false
         }
     }
     status(request_with("GET", "/hirsel", "UpGrAdE", "WeBsOcKeT", "13", "dGhlIHNhbXBsZSBub25jZQ==",
-        "Sec-WebSocket-Protocol: other, hirsel.4\r\n")) == 101
+        "Sec-WebSocket-Protocol: other, hirsel.5\r\n")) == 101
 }
 
 // Mutant: drop_tail. The masked binary frame is hand-derived with zero mask.
@@ -142,7 +142,7 @@ fn client_negotiation_tail() -> bool {
     let mut protocol_response: Bytes = list.new()
     let response = response_bytes()
     list.append(mut protocol_response, list.slice(response, 0, list.len(response) - 2))
-    list.append(mut protocol_response, b"Sec-WebSocket-Protocol: hirsel.4\r\n\r\n")
+    list.append(mut protocol_response, b"Sec-WebSocket-Protocol: hirsel.5\r\n\r\n")
     let offered = match websocket.client(protocol_response, challenge(), true) {
         Ready(_, selected) => selected,
         _ => false

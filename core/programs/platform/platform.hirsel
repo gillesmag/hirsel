@@ -3158,7 +3158,7 @@ fn prep_pending(mut h: Host, name: String, take p: Prep, head: u64, digest: Byte
             d.release = clone(call_env.5 .release)
             d.describe = clone(call_env.5 .describe)
             d.old_binding = clone(call_env.5 .old_binding)
-            let Some(description) = runner.decode_description(call_env.5 .describe) else {
+            let Ok(description) = runner.decode_description(call_env.5 .describe) else {
                 return Error(Missing("preview description"))
             }
             let Some(take binding) = binding_of(description) else {

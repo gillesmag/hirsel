@@ -676,13 +676,13 @@ fn handshake(
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .split(',')
-        .any(|token| token.trim() == "hirsel.4");
+        .any(|token| token.trim() == "hirsel.5");
     if !current {
         return Err(Response::builder().status(400).body(None).unwrap());
     }
     response
         .headers_mut()
-        .insert("Sec-WebSocket-Protocol", "hirsel.4".parse().unwrap());
+        .insert("Sec-WebSocket-Protocol", "hirsel.5".parse().unwrap());
     Ok(response)
 }
 

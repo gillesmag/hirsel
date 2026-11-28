@@ -235,7 +235,8 @@ fn holding(take h: Holding) -> () waits {
         match take q {
             ReadStreamTime(take to) => {
                 let _ = channel.try_send(to, runner.StreamTime(now_ms: host.wall_ms(h.clock),
-                    retention_ms: store.STREAM_RETENTION_MS))
+                    retention_ms: store.STREAM_RETENTION_MS, stream_max: 4096u64,
+                    caller_max: 256u64))
             },
             take other => {
                 let _ = channel.send(h.hold, take other)
@@ -561,8 +562,8 @@ fn note_revoke(mut tx: store.Tx, hd: NoteHandles, caller: runner.Caller, take ow
 }
 
 fn note_place(mut r: NoteRegistry) -> Result[(), runner.RegisterError] {
-    runner.transact(mut r, code.describe(note_write), 65536u64, 8192u64)?
-    runner.transact(mut r, code.describe(note_revoke), 65536u64, 8192u64)
+    runner.transact_recovered(mut r, code.describe(note_write), 65536u64, 8192u64)?
+    runner.transact_recovered(mut r, code.describe(note_revoke), 65536u64, 8192u64)
 }
 
 type NoteDriver: send {
@@ -576,7 +577,7 @@ fn note_send(d: NoteDriver, owner: u8, stream: u32, p: u64, f: StaticFn[fn(mut s
     list.push(mut subject, owner)
     let caller = store.Caller(issuer: 1u8, subject: take subject)
     let name = store.StreamId(t: d.birth, n: int.widen(stream))
-    let key = key_of(code.identity(f), std.codec.of_u64(), reply())
+    let key = key_of(code.identity(f), std.codec.of_u64(), reply(), Some(Recovered))
     let (to, from): (Sender[runner.WireEvent], Receiver[runner.WireEvent]) = channel.new(1u64)
     result.unwrap(channel.send(d.head, RunRequest(runner.head_request(take caller, name, p,
         take key, u64_arg(arg), take to))))
@@ -644,10 +645,10 @@ fn reserve_registration() -> bool {
     let wrap = 18446744073709551584u64
     let entry = code.describe(write)
     let mut first: Calls = runner.registry()
-    if let Error(Bounds) = runner.transact(mut first, entry, wrap, 8192) {} else {
+    if let Error(Bounds) = runner.transact_recovered(mut first, entry, wrap, 8192) {} else {
         return false
     }
-    match runner.transact(mut first, entry, 8, 18446744073709551615u64) {
+    match runner.transact_recovered(mut first, entry, 8, 18446744073709551615u64) {
         Error(Bounds) => true,
         _ => false,
     }

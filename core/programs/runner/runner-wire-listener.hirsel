@@ -18,6 +18,7 @@ type WireAccept[C: send]: send {
     control: Option[OwnerControl],
     completion: OwnerCompletion,
     allocation: Sender[WireAllocation[C]],
+    credit_returns: Sender[CreditRelease],
     report: Option[Stderr],
 }
 
@@ -25,7 +26,7 @@ fn wire_accepted[C: send](take x: WireAccept[C]) -> Result[(), std.wsock.Error] 
     let WireAccept(completion: take completion, arrival: take arrival, accepted: accepted,
         wire_slot: take wire_slot, proxies: take proxies, service: take service,
         publisher: take pub_to, c: c, clock: clock, tasks: tasks, control: take control,
-        allocation: take allocation, report: report) = take x
+        allocation: take allocation, credit_returns: take credit_returns, report: report) = take x
     let admission = scoped fn(ip: Ip) -> bool {
         match control {
             Some(life) => !closing_at(life.drain, clock),
@@ -60,7 +61,7 @@ fn wire_accepted[C: send](take x: WireAccept[C]) -> Result[(), std.wsock.Error] 
     let ended: Result[(), std.wsock.Error] = match take received {
         Ok(Some(take up)) => return wire_owner(WireOwner(upgraded: take up, service: take service,
             publisher: take pub_to, config: c, clock: clock, tasks: tasks, managed: take control,
-            allocate: None), take allocation, Served(take completion)),
+            allocate: None), take allocation, take credit_returns, Served(take completion)),
         Ok(None) => Ok(()),
         Error(e) => Error(e),
     }
@@ -297,9 +298,10 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
     let pool = std.wsock.pending(config.socket)?
     // Room for every session's requests at once; past it (owners being
     // reaped) a request is refused with 1013, never dropped.
-    let allocated: Result[(Sender[WireAllocation[C]], Task[()]), Capacity] = start_wire_pool(tasks,
-        config, time, config.n_pool, int.saturating_mul(limit, WIRE_SESSION_SLOTS), take allocate)
-    let (allocation, allocation_task) = match take allocated {
+    let allocated: Result[(Sender[WireAllocation[C]], Sender[CreditRelease], Task[()]), Capacity] =
+        start_wire_pool(tasks, config, time, config.n_pool, int.saturating_mul(limit,
+        WIRE_SESSION_SLOTS), take allocate)
+    let (allocation, returns, allocation_task) = match take allocated {
         Ok(take pair) => take pair,
         Error(cap) => return Error(Allocation(cap)),
     }
@@ -506,7 +508,7 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                     proxies: take prefixes, service: take boxed, publisher: channel.sender(pub_to),
                     c: config, clock: time, tasks: tasks, control: take control,
                     completion: take completion, allocation: channel.sender(allocation),
-                    report: match lifecycle {
+                    credit_returns: channel.sender(returns), report: match lifecycle {
                     Some(life) => life.report,
                     None => None
                 })

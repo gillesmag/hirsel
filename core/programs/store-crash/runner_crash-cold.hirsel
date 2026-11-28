@@ -56,9 +56,9 @@ fn cold_place(mut r: runner.Registry[(), ColdHandles]) -> Result[(), runner.Regi
     runner.use_trigger_tables(mut r, fn(h: ColdHandles) -> runner.triggers.Tables {
         clone(h.triggers)
     })
-    runner.transact(mut r, code.describe(cold_arm), 131072u64, runner.DEFAULT_STEPS)?
-    runner.transact(mut r, code.describe(cold_mark), 131072u64, runner.DEFAULT_STEPS)?
-    runner.transact(mut r, code.describe(cold_probe), 131072u64, runner.DEFAULT_STEPS)
+    runner.transact_recovered(mut r, code.describe(cold_arm), 131072u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(cold_mark), 131072u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(cold_probe), 131072u64, runner.DEFAULT_STEPS)
 }
 
 pub fn cold_replay() -> runner.ReplayEntry[(), ColdHandles] {

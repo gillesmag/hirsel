@@ -411,7 +411,7 @@ def supplied_id_never_rotates():
                            if line.lower().startswith(b'sec-websocket-key:'))
                 accept = base64.b64encode(hashlib.sha1(key + GUID).digest())
                 s.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
-                          b'Sec-WebSocket-Accept: ' + accept + b'\r\nSec-WebSocket-Protocol: hirsel.4\r\n\r\n')
+                          b'Sec-WebSocket-Accept: ' + accept + b'\r\nSec-WebSocket-Protocol: hirsel.5\r\n\r\n')
                 op, payload = read_frame(s, masked=True)
                 assert op == 2 and payload[:4] == u32(0)
                 caller = bytes([2]) + blob(b'one-caller')
@@ -466,7 +466,7 @@ def cli_call_fingerprint_mismatch():
                            if line.lower().startswith(b'sec-websocket-key:'))
                 accept = base64.b64encode(hashlib.sha1(key + GUID).digest())
                 s.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
-                          b'Sec-WebSocket-Accept: ' + accept + b'\r\nSec-WebSocket-Protocol: hirsel.4\r\n\r\n')
+                          b'Sec-WebSocket-Accept: ' + accept + b'\r\nSec-WebSocket-Protocol: hirsel.5\r\n\r\n')
                 op, hello_bytes = read_frame(s, masked=True)
                 # Hello with no credential, exactly one want.
                 assert op == 2 and Decode(hello_bytes).word() == 0, hello_bytes

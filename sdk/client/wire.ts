@@ -1,8 +1,15 @@
 import type {Caller, StreamId} from './persistence.js';
 
-// The wire frames and the values they carry (hirsel.4).
+// The wire frames and the values they carry (hirsel.5).
 export type Option<T> = {tag: 'None'} | {tag: 'Some'; value: T};
-export interface Want { readonly identity: Uint8Array; readonly args_fp: bigint; readonly result_fp: bigint }
+export type Recovery = {tag: 'Recovered' | 'Unrecovered'};
+export interface Want {
+  readonly identity: Uint8Array; readonly args_fp: bigint; readonly result_fp: bigint; readonly recovery: Option<Recovery>;
+}
+export interface WindowWant {calls: number; byte_count: bigint; head_bytes: number}
+export interface Grant {calls: bigint; byte_count: bigint; share_calls: number; share_bytes: bigint}
+export interface CallItem {stream: StreamId; p: bigint; slot: number; deadline_ms: number; arg: Uint8Array}
+export interface LocalItem {id: bigint; slot: number; deadline_ms: number; arg: Uint8Array}
 export interface Room { requested: bigint; available: bigint }
 export type Fault = {tag: 'Raised'; value: number} | {tag: 'OutOfBytes'; value: Room}
   | {tag: 'OutOfTime'; value: bigint} | {tag: 'Gone'} | {tag: 'Conflict'; value: string};
@@ -15,6 +22,7 @@ export type Outcome<R> = WireOutcome<R> | {tag: 'LocallyUnknown' | 'RequestMisma
 export interface SlotRow { slot: number; key: Uint8Array; value: Option<Uint8Array> }
 export interface Group { sub: number; value: Uint8Array; rows: SlotRow[] }
 export interface Done {stream: StreamId; p: bigint; outcome: Outcome<Uint8Array>}
+export interface LocalDone {id: bigint; outcome: Outcome<Uint8Array>}
 export type Entry = {tag: 'Ready'; value: number} | {tag: 'Resolve'; values: [number, Uint8Array]} | {tag: 'Gone'};
 export interface Part {
   sub: number; complete: boolean; you: Option<number>;
@@ -23,20 +31,69 @@ export interface Part {
   states: [number, Option<Uint8Array>][]; msgs: [number, boolean, Uint8Array][];
   left: number[]; gap: number; lost: number; full: boolean;
 }
-export type Frame = {tag: 'Hello'; values: [Option<Uint8Array>, Want[]]}
-  | {tag: 'Call'; values: [StreamId, bigint, number, number, Uint8Array]}
+export type Frame = {tag: 'Hello'; values: [Option<Uint8Array>, Want[], WindowWant]}
+  | {tag: 'Call'; values: [CallItem[], LocalItem[]]}
   | {tag: 'Subscribe'; values: [number, number, Uint8Array, Option<Uint8Array>]}
   | {tag: 'Unsubscribe'; value: number}
-  | {tag: 'Welcome'; values: [Caller, number, bigint, Uint8Array, string, bigint, bigint, bigint]}
+  | {tag: 'Welcome'; values: [Caller, bigint, Grant, number, bigint, Uint8Array, string, bigint, bigint, bigint]}
   | {tag: 'Placed'; value: Entry}
-  | {tag: 'Batch'; values: [bigint, number[], Group[], Done[]]}
+  | {tag: 'Batch'; values: [bigint, number[], Group[], Done[], LocalDone[]]}
   | {tag: 'Ended'; values: [number, WireOutcome<Uint8Array>]}
-  | {tag: 'Reset'; values: [bigint, Done[]]}
+  | {tag: 'Reset'; values: [bigint, Done[], LocalDone[]]}
   | {tag: 'Set'; values: [number, Option<Uint8Array>]}
   | {tag: 'Send'; values: [number, Option<number>, Uint8Array]}
-  | {tag: 'Live'; value: Part[]};
+  | {tag: 'Live'; value: Part[]}
+  | {tag: 'Window'; values: [bigint, WindowWant, bigint, bigint]}
+  | {tag: 'Credit'; values: [bigint, Grant]}
+  | {tag: 'WindowRefused'; values: [bigint, number, number]};
 export interface Codec { encode(frame: Frame): Uint8Array; decode(bytes: Uint8Array): Frame }
 export type SubscriptionEnd = Extract<Frame, {tag: 'Ended'}>['values'][1];
+
+export const callsMax = 256;
+export const callHeader = 12;
+export const callItemBytes = (arg: Uint8Array) => 36 + arg.byteLength;
+export const localItemBytes = (arg: Uint8Array) => 20 + arg.byteLength;
+
+export class SendWindow {
+  private spentCalls = 0n;
+  private spentBytes = 0n;
+
+  constructor(readonly epoch: bigint, private grant: Grant, readonly frameMax: number, private want: WindowWant | undefined) {}
+
+  apply(epoch: bigint, grant: Grant): boolean {
+    if (epoch !== this.epoch || grant.calls < this.grant.calls || grant.byte_count < this.grant.byte_count) return false;
+    this.grant = grant;
+    return true;
+  }
+
+  refused(): void { this.want = undefined; }
+
+  available(): {calls: bigint; bytes: bigint} {
+    return {calls: this.grant.calls - this.spentCalls, bytes: this.grant.byte_count - this.spentBytes};
+  }
+
+  spend(calls: number, bytes: number): void {
+    const room = this.available();
+    if (BigInt(calls) > room.calls || BigInt(bytes) > room.bytes || bytes + callHeader > this.frameMax)
+      throw new RangeError('Call credit exceeded');
+    this.spentCalls += BigInt(calls);
+    this.spentBytes += BigInt(bytes);
+  }
+
+  request(want: WindowWant, forfeit: boolean): Extract<Frame, {tag: 'Window'}> | undefined {
+    const changed = want.calls !== this.want?.calls || want.byte_count !== this.want?.byte_count || want.head_bytes !== this.want?.head_bytes;
+    const room = this.available();
+    const keepCalls = BigInt(Math.min(want.calls, this.grant.share_calls));
+    const keepBytes = want.byte_count < this.grant.share_bytes ? want.byte_count : this.grant.share_bytes;
+    const calls = forfeit && room.calls > keepCalls ? room.calls - keepCalls : 0n;
+    const bytes = forfeit && room.bytes > keepBytes ? room.bytes - keepBytes : 0n;
+    if (!changed && calls === 0n && bytes === 0n) return;
+    this.spentCalls += calls;
+    this.spentBytes += bytes;
+    this.want = want;
+    return {tag: 'Window', values: [this.epoch, want, this.spentCalls, this.spentBytes]};
+  }
+}
 
 type Incoming = {epoch: number; data: unknown[]};
 interface Receive {
@@ -68,7 +125,7 @@ export class Inbox {
   private async drain(messages: unknown[], codec: Codec, receive: Receive): Promise<void> {
     let version: bigint | undefined, done: Done[] = [];
     const flush = async () => {
-      if (version !== undefined) await receive.frame({tag: 'Batch', values: [version, [], [], done]});
+      if (version !== undefined) await receive.frame({tag: 'Batch', values: [version, [], [], done, []]});
       version = undefined; done = [];
     };
     for (const message of messages) {
@@ -80,7 +137,7 @@ export class Inbox {
       // Preserve every boundary where an image, a refusal or a callback can
       // observe the version between these calls.
       if (frame.tag === 'Batch' && receive.unobserved() && frame.values[1].length === 0 &&
-          frame.values[2].length === 0 && frame.values[3].every(({outcome}) =>
+          frame.values[2].length === 0 && frame.values[4].length === 0 && frame.values[3].every(({outcome}) =>
             outcome.tag === 'Returned' || outcome.tag === 'Failed')) {
         version = frame.values[0];
         for (const row of frame.values[3]) done.push(row);

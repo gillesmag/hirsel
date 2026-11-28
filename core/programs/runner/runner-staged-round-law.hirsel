@@ -192,7 +192,7 @@ fn staged_subscribe(to: Sender[PubIn], tasks: Tasks, clock: Clock, random: Rando
     let mut owner = take fresh
     owner.handshake = Open(caller: law_caller(1u64), entries: list.new())
     let mut work = wire_work()
-    work.splice = true
+    work.state.splice = true
     let (events, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
     let reply_to = channel.sender(events)
     let (told, admission): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
@@ -222,11 +222,11 @@ fn staged_packet(mut peer: StagedOwner, take notice: Notice) -> (u64, Bytes) {
     result.unwrap(wire_step(mut peer.owner, mut peer.work, WRunner(take notice)))
     let frame = option.unwrap(result.unwrap(wire_take_output(peer.owner, mut peer.work)))
     let version = match frame {
-        Batch(at, _, _, _) => at,
+        Batch(at, _, _, _, _) => at,
         _ => fail("L61 expected a subscription Batch"),
     }
     let out = result.unwrap(std.wsock.outbound(Server, wire_defaults(0u64).socket, None))
-    let packed = result.unwrap(encode_published_frame(out, frame, peer.work.packing))
+    let packed = result.unwrap(encode_published_frame(out, frame, peer.work.state.packing))
     (version, take packed)
 }
 
@@ -729,7 +729,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let raw_stream = result.unwrap(store.stream_key_bytes(skey))
     let held_slot = slot_key(raw_stream, 0u64)
     let mut owed_list: List[WireOwed] = list.with_capacity(1u64)
-    list.push(mut owed_list, WireOwed(generation: 1u64, reply: list.new()))
+    list.push(mut owed_list, WireOwed(generation: 1u64, reply: list.new(), credit: None))
     let req_digest = store.request_digest(b"f5", b"")
     let held_entry = WireHeld(stream: sid, p: 0u64, digest: req_digest, forwarded: true,
         queued: 0u64, owed: take owed_list)
@@ -737,11 +737,11 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let reply_payload: Bytes = clone(b"2")
     let who = option.unwrap(peer.owner.joined)
     let mut waiters: List[CallWaiter] = list.with_capacity(1u64)
-    list.push(mut waiters, CallWaiter(owner: who, target: WireReply(channel.sender(peer.to))))
+    list.push(mut waiters, CallWaiter(owner: who, target: WireReply(channel.sender(peer.to), None)))
     let held_worker = Worker(p: 0u64, digest: req_digest, version: v, outcome: Immediate(Returned(
         clone(reply_payload))), waiters: take waiters)
     map.insert(mut hd.busy, clone(raw_stream), take held_worker)
-    list.push(mut hd.group, take raw_stream)
+    list.push(mut hd.group, StreamReply(take raw_stream))
     hd.last = Some(done_b2.ticket)
     close_group(mut hd)
     if let Error(_) = release_held(mut hd, true) {
@@ -752,7 +752,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     }
     result.unwrap(wire_step(mut peer.owner, mut peer.work, WRunner(take reply_notice)))
     let out_frame = option.unwrap(result.unwrap(wire_take_output(peer.owner, mut peer.work)))
-    let Batch(batch_at, dropped_subs, sub_groups, reply_rows) = view out_frame else {
+    let Batch(batch_at, dropped_subs, sub_groups, reply_rows, _) = view out_frame else {
         return Error("L91 F5: expected Batch reply frame")
     }
     if batch_at != v || list.len(dropped_subs) != 0u64 || list.len(sub_groups) != 0u64 || list.len(
@@ -761,7 +761,8 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
             "L91 F5: unchanged-version Release emitted a subscription frame or wrong reply count")
     }
     let out_ws = result.unwrap(std.wsock.outbound(Server, wire_defaults(0u64).socket, None))
-    let actual_bytes = result.unwrap(encode_published_frame(out_ws, out_frame, peer.work.packing))
+    let actual_bytes = result.unwrap(encode_published_frame(out_ws, out_frame,
+        peer.work.state.packing))
     result.unwrap(channel.send(rec_cmds, ()))
     if result.unwrap(host.send_pair(mut socket, actual_bytes, b"", Never)) != list.len(
         actual_bytes) {
@@ -773,7 +774,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     list.push(mut expected_rows, Done(stream: sid, p: 0u64, outcome: Returned(take reply_payload)))
     let expected_ws = result.unwrap(std.wsock.outbound(Server, wire_defaults(0u64).socket, None))
     let expected_bytes = result.unwrap(encode_published_frame(expected_ws, Batch(v, list.new(),
-        list.new(), take expected_rows), peer.work.packing))
+        list.new(), take expected_rows, list.new()), peer.work.state.packing))
     if recorded_bytes != expected_bytes {
         return Error("L91 F5: socket bytes did not equal the reply-only frame")
     }

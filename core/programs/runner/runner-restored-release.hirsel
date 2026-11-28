@@ -11,9 +11,7 @@ pub fn restored_release(db: store.Db) -> Result[store.RestoreRelease, store.Erro
     let Some(raw) = current_description(db)? else {
         return Error(Missing("restored Describe"))
     }
-    let Some(desc) = decode_description(raw) else {
-        return Error(Changed("restored Describe"))
-    }
+    let desc = decode_description(raw)?
     let Some(record) = release_record(db, version)? else {
         return Error(Missing("restored release"))
     }

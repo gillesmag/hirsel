@@ -251,7 +251,7 @@ pub fn step(phase: Phase, event: Event, ctx: StepContext) -> Transition {
                     };
                 }
                 (Phase::Ready { version, .. }, Frame::Batch { version: fv, .. })
-                | (Phase::Ready { version, .. }, Frame::Reset(fv, _))
+                | (Phase::Ready { version, .. }, Frame::Reset(fv, ..))
                     if fv >= version =>
                 {
                     return Transition {

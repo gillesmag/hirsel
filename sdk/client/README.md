@@ -65,8 +65,7 @@ exists. Call arguments and Want bytes are copied before asynchronous work.
 `LocallyUnknown` means the original effect cannot be determined locally.
 `RequestMismatch` fences the installation generation. Neither result causes
 replacement work. A stream whose history is gone retires alone: its call
-resolves `LocallyUnknown`, and the client and its other calls go on. Retired
-streams retain their historical record and are never leased again. A later
+resolves `LocallyUnknown`, and the client and its other calls go on. Retired streams are never leased again. A later
 explicit client can allocate another stream.
 
 `Incompatible` is terminal until `reconnect()` or a bindings reload. `Unbound`

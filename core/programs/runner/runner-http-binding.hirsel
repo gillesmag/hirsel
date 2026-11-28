@@ -165,6 +165,9 @@ fn check_http_binding[G: send, H: shareable + inert + send](reg: Registry[G, H],
     }
     let entry_index = find_binding_entry(reg.t.exported, binding.entry) ?=> |_| NoEntry
     let entry = view reg.t.exported[entry_index]
+    if let Some(Unrecovered) = entry.described.recovery {
+        return Error(Mode)
+    }
     validate_http_address(reg.t.bindings, binding, entry.described.kind)?
     let description = (validator.description)() ?=> |_| Shape(0u8, 0u8)
     let mut defaults: List[HttpDefault] = list.new()
@@ -184,7 +187,8 @@ fn check_http_binding[G: send, H: shareable + inert + send](reg: Registry[G, H],
 fn find_binding_entry(exports: List[Exported], key: Bytes) -> Result[u64, ()] {
     for index in 0u64 .. list.len(exports) {
         let entry = view exports[index]
-        if key == entry_key(view entry.described.identity, entry.args_fp, entry.result_fp) {
+        if key == entry_key(view entry.described.identity, entry.args_fp, entry.result_fp,
+            entry.described.recovery) {
             return Ok(index)
         }
     }

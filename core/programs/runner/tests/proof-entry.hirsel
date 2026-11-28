@@ -23,5 +23,5 @@ fn adapt(mut tx: store.Tx, rows: Rows, caller: runner.Caller, take arg: u64, env
 
 pub fn register(mut r: runner.Registry[(), Rows], f: StaticFn[fn(mut store.Tx, Rows, Proof,
     take u64) -> Result[u64, u64]], n: u64, s: u64) -> Result[(), runner.RegisterError] {
-    runner.transact_via(mut r, f, Env(handler: f), adapt, n, s)
+    runner.transact_via_recovered(mut r, f, Env(handler: f), adapt, n, s)
 }

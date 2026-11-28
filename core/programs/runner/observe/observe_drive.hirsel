@@ -34,7 +34,8 @@ const LATER: u64 = 10000000000u64
 const N_PLACE: u64 = 1048576u64
 
 fn place(mut r: Reg) -> Result[(), runner.RegisterError] {
-    runner.transact(mut r, code.describe(observe_fixture.record), 65536u64, runner.DEFAULT_STEPS)
+    runner.transact_recovered(mut r, code.describe(observe_fixture.record), 65536u64,
+        runner.DEFAULT_STEPS)
 }
 
 fn entry() -> Bytes {
@@ -109,8 +110,8 @@ fn ask(c: Conn, trace: Log[observe.Obs], a: observe_fixture.Request, key: Bytes,
         digest: observe_fixture.digest(key, raw), deadline: deadline, at: at)))
     let mut offset = 0u64
     let stream_number: u32 = int.narrow(result.unwrap(std.codec.take_u64(a.stream, mut offset)))
-    wire_client.send_frame(c.wire, Call(store.StreamId(t: 0u64, n: int.widen(stream_number)), a.p,
-        wire_client.slot(keys(), key), ms, take raw))
+    wire_client.send_frame(c.wire, runner.single_call(store.StreamId(t: 0u64, n: int.widen(
+        stream_number)), a.p, wire_client.slot(keys(), key), ms, take raw))
 }
 
 type Got {
@@ -124,7 +125,7 @@ type Got {
 // number remains the observer's logical key across its shared-principal sockets.
 fn received(take incoming: runner.Frame) -> Got {
     match take incoming {
-        Batch(v, _, take rows, take outcomes) => {
+        Batch(v, _, take rows, take outcomes, _) => {
             if list.len(rows) != 0u64 || list.len(outcomes) != 1u64 {
                 fail("observe drive: one outcome per Batch")
             }
@@ -287,7 +288,8 @@ fn answer_head_time(take seed: HeadTime) -> () waits {
         match take input {
             ReadStreamTime(take to) => {
                 let _ = channel.try_send(to, runner.StreamTime(now_ms: host.wall_ms(seed.clock),
-                    retention_ms: store.STREAM_RETENTION_MS))
+                    retention_ms: store.STREAM_RETENTION_MS, stream_max: 4096u64,
+                    caller_max: 256u64))
             },
             take request => {
                 let _ = channel.send(seed.forward, take request)

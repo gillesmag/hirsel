@@ -34,7 +34,7 @@ fn keyed_http_place(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterE
 
 fn keyed_http_bind_increment(mut r: Registry[(), HttpLawHandles], take claim: Claim[()]) -> Result[
     (), RegisterError] {
-    transact(mut r, code.describe(http_op_increment), 65536u64, DEFAULT_STEPS)?
+    transact_recovered(mut r, code.describe(http_op_increment), 65536u64, DEFAULT_STEPS)?
     let mut binding = http_op_binding(r, "increment", "/old", 201u16)
     binding.mode = Keyed
     bind_keyed(mut r, take binding, KeyedRule(claim: take claim, retention_ms: 10000, keys_max: 4,
@@ -66,7 +66,7 @@ fn http_op_increment_text(mut tx: store.Tx, h: HttpLawHandles, _caller: Caller,
 }
 
 fn keyed_http_changed_result(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
-    transact(mut r, code.describe(http_op_increment_text), 65536u64, DEFAULT_STEPS)?
+    transact_recovered(mut r, code.describe(http_op_increment_text), 65536u64, DEFAULT_STEPS)?
     let mut binding = http_op_binding(r, "increment-text", "/new", 201u16)
     binding.mode = Keyed
     bind_keyed(mut r, take binding, KeyedRule(claim: keyed_http_law_claim(), retention_ms: 10000,
@@ -104,7 +104,7 @@ fn keyed_http_quota_rule() -> KeyedRule[()] {
 }
 
 fn keyed_http_quota_place(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
-    transact(mut r, code.describe(http_op_increment), 65536u64, DEFAULT_STEPS)?
+    transact_recovered(mut r, code.describe(http_op_increment), 65536u64, DEFAULT_STEPS)?
     let mut first = http_op_binding(r, "first", "/first", 201u16)
     first.mode = Keyed
     bind_keyed(mut r, take first, keyed_http_quota_rule())?
@@ -650,7 +650,7 @@ fn keyed_join_body(mut tx: store.Tx, h: HttpLawHandles, _caller: Caller, take in
 }
 
 fn keyed_join_place(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
-    transact(mut r, code.describe(keyed_join_body), 65536u64, DEFAULT_STEPS)?
+    transact_recovered(mut r, code.describe(keyed_join_body), 65536u64, DEFAULT_STEPS)?
     let mut binding = http_op_binding(r, "increment", "/old", 201u16)
     binding.mode = Keyed
     bind_keyed(mut r, take binding, KeyedRule(claim: keyed_http_law_claim(), retention_ms: 10000,

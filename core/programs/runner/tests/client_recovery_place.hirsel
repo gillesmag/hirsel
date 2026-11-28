@@ -42,12 +42,12 @@ fn recovery_echo(_g: (), _caller: Caller, take input: RecoveryInput) -> Result[u
 }
 
 fn recovery_place(mut entries: Registry[(), RecoveryTables]) -> Result[(), RegisterError] {
-    transact(mut entries, code.describe(recovery_bump), 65536u64, DEFAULT_STEPS)?
+    transact_recovered(mut entries, code.describe(recovery_bump), 65536u64, DEFAULT_STEPS)?
     compute(mut entries, code.describe(recovery_double), 65536u64, DEFAULT_STEPS)?
     granted(mut entries, code.describe(recovery_echo), 65536u64, DEFAULT_STEPS)?
     let entry = {
         let row = view entries.t.exported[0u64]
-        entry_key(view row.described.identity, row.args_fp, row.result_fp)
+        entry_key(view row.described.identity, row.args_fp, row.result_fp, row.described.recovery)
     }
     let mut fields: List[FieldSource] = list.new()
     list.push(mut fields, FieldSource(field: "value", source: Body))

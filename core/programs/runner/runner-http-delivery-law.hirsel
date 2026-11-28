@@ -411,7 +411,7 @@ fn l15_body(mut tx: store.Tx, h: HttpLawHandles, caller: Caller, take input: Htt
 }
 
 fn l15_place(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
-    transact(mut r, code.describe(l15_body), 65536u64, DEFAULT_STEPS)?
+    transact_recovered(mut r, code.describe(l15_body), 65536u64, DEFAULT_STEPS)?
     let binding = http_op_binding(r, "increment", "/old", 201u16)
     bind(mut r, take binding)
 }

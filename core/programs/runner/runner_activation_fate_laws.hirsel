@@ -40,7 +40,7 @@ fn fate_law_r2(mut reg: Registry[TriggerContext, TriggerLawTables]) -> Result[()
     use_trigger_tables(mut reg, fn(h: TriggerLawTables) -> triggers.Tables {
         clone(h.triggers)
     })
-    transact(mut reg, code.describe(trigger_law_body), 131072u64, DEFAULT_STEPS)?
+    transact_recovered(mut reg, code.describe(trigger_law_body), 131072u64, DEFAULT_STEPS)?
     granted(mut reg, code.describe(fate_law_a), 131072u64, DEFAULT_STEPS)?
     granted(mut reg, code.describe(fate_law_b), 131072u64, DEFAULT_STEPS)?
     granted(mut reg, code.describe(fate_law_c), 131072u64, DEFAULT_STEPS)?

@@ -8,7 +8,7 @@ fn witness_entry(mut _tx: store.Tx, _h: (), _caller: Caller, take value: u64) ->
 }
 
 fn witness_place(mut r: Registry[(), ()]) -> Result[(), RegisterError] {
-    transact(mut r, code.describe(witness_entry), WITNESS_BYTES, WITNESS_STEPS)
+    transact_recovered(mut r, code.describe(witness_entry), WITNESS_BYTES, WITNESS_STEPS)
 }
 
 fn witness_schema(mut _d: store.Declare) -> Result[(), store.Error] {
@@ -27,7 +27,7 @@ fn witness_record(d: Dir, c: Clock, r: Random, tasks: Tasks, answer: u64) -> () 
         536870912u64))))
     let f = code.describe(witness_entry)
     let reply_codec: std.codec.Codec[Result[u64, u64]] = std.codec.of()
-    let key = result.unwrap(attempt_key(f, std.codec.of_u64(), reply_codec))
+    let key = result.unwrap(transact_key(f, Recovered, std.codec.of_u64(), reply_codec))
     let mut raw: Bytes = list.new()
     std.codec.put_u64(41u64, mut raw)
     let stream = store.StreamKey(caller: store.Caller(issuer: 1u8, subject: list.new()),

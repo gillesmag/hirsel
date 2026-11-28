@@ -171,8 +171,67 @@ fn worker[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Requ
     let named: Bytes = clone(stream)
     map.insert(mut hd.busy, take named, Worker(p: p, digest: d, version: version, outcome: take o,
         waiters: take waiters))
-    list.push(mut hd.group, take stream)
+    list.push(mut hd.group, StreamReply(take stream))
     hd.last = Some(t)
+    Ok(())
+}
+
+fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: LocalRequest,
+    closed: bool) -> Result[(), store.Error] waits {
+    if !latest.read(q.lease).active {
+        return Ok(())
+    }
+    let mut request = take q
+    if latest.read(request.identity).number == 0u64 {
+        hd.minted += 1u64
+        let owner = hd.minted
+        let mut seed = option.unwrap(replace(mut request.seed, None))
+        let _ = arc.with_unique(mut seed, scoped fn(mut value: OwnerNumber) {
+            value.number = owner
+        })
+        latest.publish(request.identity, take seed)
+    }
+    let LocalRequest(id: id, clock: clock, deadline: deadline, credit: take credit,
+        caller: take caller, key: take key, arg: take arg, owner: take to, identity: identity, ..) =
+        take request
+    let (take outcome, ticket): (Outcome, Option[store.Ticket]) = if closed {
+        (Refused(Overloaded), None)
+    } else if host.mono_ns(clock) >= deadline {
+        (Refused(Deadline), None)
+    } else if let Some(Transact(_, _, _, _, adapters)) = registered_adapter(hd.r, key) {
+        let Some(run) = adapters.local else {
+            return Error(Missing("unrecovered transaction"))
+        }
+        match run(mut hd.db, hd.h, caller, take arg)? {
+            Committed(store.Done(value: take value, ticket: ticket, ..)) => (take value, Some(
+                ticket)),
+            Aborted(store.Undone(value: take value, ticket: ticket)) => (take value, ticket),
+            Failed(Raised(causes)) => (Failed(Raised(raised(causes))), None),
+            Failed(Conflict(take name)) => (Failed(Conflict(take name)), None),
+            Failed(Drift(take reason)) => return Error(Drift(take reason)),
+            Refused(_) => (Refused(Overloaded), None),
+            Stopped(limit) => (Failed(OutOfTime(limit.steps)), None),
+        }
+    } else {
+        (Failed(Gone), None)
+    }
+    if let Some(written) = ticket {
+        hd.last = Some(written)
+    }
+    let answer = CallAnswer(Recipient(owner: latest.read(identity).number, to: take to),
+        LocalDelivery(id, Immediate(take outcome), take credit))
+    if let Some(_) = hd.last {
+        list.push(mut hd.group, LocalReply(take answer))
+    } else {
+        let mut answers: List[CallAnswer] = list.new()
+        list.push(mut answers, take answer)
+        let release = Release(version: None, snapshot: None, answers: take answers)
+        if list.len(hd.held) == 0u64 {
+            publish_release(mut hd, take release)
+        } else {
+            list.push(mut hd.held, Loose(take release))
+        }
+    }
     Ok(())
 }
 
@@ -217,5 +276,57 @@ fn close_group[G: send, H: shareable + inert + send](mut hd: Head[G, H]) {
             }
         }
         list.push(mut hd.held, Sealed(t, take at, take group))
+    }
+}
+
+fn head_arrival[G: send, H: shareable + inert + send](mut hd: Head[G, H], take message: Req,
+    closed: bool, hold: bool) -> Result[(), store.Error] waits {
+    let Req(e: take e) = take message
+    match take e {
+        Requested(take q) => {
+            if none(q.claim) {
+                see_anonymous(mut hd.anonymous, q.caller)
+            }
+            refresh_waiting(mut hd, true)
+            if latest.read(q.live).active {
+                let mut req = take q
+                if latest.read(req.identity).number == 0u64 {
+                    hd.minted += 1u64
+                    let number = hd.minted
+                    let mut id = option.unwrap(replace(mut req.seed, None))
+                    let _ = arc.with_unique(mut id, scoped fn(mut value: OwnerNumber) {
+                        value.number = number
+                    })
+                    latest.publish(req.identity, take id)
+                    if !latest.read(req.live).active {
+                        return Ok(())
+                    }
+                }
+                if hold && !closed {
+                    list.push(mut hd.waiting, Waiting(req: take req, parked: false,
+                        held_by_pause: true))
+                } else {
+                    route_admission(mut hd, take req, closed)?
+                }
+            }
+        },
+        LocalRequested(take q) => execute_local(mut hd, take q, closed || hold)?,
+        OwnerLeft => refresh_waiting(mut hd, false),
+    }
+    Ok(())
+}
+
+// Read the owner's mark before keeping an old request or admitting replacement work.
+fn refresh_waiting[G: send, H: shareable + inert + send](mut hd: Head[G, H], unpark: bool) {
+    let mut i = 0u64
+    while i < list.len(hd.waiting) {
+        if !latest.read(hd.waiting[i].req.live).active {
+            let _ = list.remove(mut hd.waiting, i)
+        } else {
+            if unpark {
+                hd.waiting[i].parked = false
+            }
+            i += 1u64
+        }
     }
 }

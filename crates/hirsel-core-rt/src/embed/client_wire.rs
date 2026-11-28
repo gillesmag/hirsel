@@ -33,7 +33,12 @@ impl ClientEngine {
                     let tr = kernel::step(st.phase.clone(), Event::SocketOpen { epoch }, ctx);
                     st.phase = tr.phase;
                     if tr.actions.contains(&Action::SendHello) {
-                        Some(Frame::Hello(st.credential.clone(), self.wants.clone()))
+                        st.demand = self.call_demand(st);
+                        Some(Frame::Hello(
+                            st.credential.clone(),
+                            self.wants.clone(),
+                            st.demand,
+                        ))
                     } else {
                         None
                     }
@@ -121,6 +126,37 @@ impl ClientEngine {
     }
 
     fn handle_frame_locked(&self, st: &mut SessionState, frame: Frame) -> (Vec<Frame>, bool) {
+        match frame {
+            Frame::Credit(epoch, grant) => {
+                if st.wire_epoch == Some(epoch)
+                    && grant.calls >= st.grant.calls
+                    && grant.byte_count >= st.grant.byte_count
+                {
+                    st.grant = grant;
+                    return (self.pump_calls_locked(st), false);
+                }
+                return (Vec::new(), false);
+            }
+            Frame::WindowRefused(epoch, head, max) => {
+                if st.wire_epoch != Some(epoch) || self.call_demand(st).head_bytes != head {
+                    return (Vec::new(), false);
+                }
+                if let Some(call) = st.call_queue.pop_front() {
+                    let mut bytes = crate::embed::codec::Writer::new();
+                    Outcome::Refused(Refusal::Budget(crate::embed::codec::Room {
+                        requested: u64::from(head),
+                        available: u64::from(max),
+                    }))
+                    .encode(&mut bytes);
+                    self.account.refund(call.charge);
+                    let paused = self.deliver_call(st, call.host_call, bytes.out);
+                    st.demand = WindowWant::default();
+                    return (self.pump_calls_locked(st), paused);
+                }
+                return (Vec::new(), false);
+            }
+            _ => {}
+        }
         let ctx = StepContext {
             wants: self.wants.len(),
             has_credential_source: false,
@@ -134,20 +170,20 @@ impl ClientEngine {
         for action in tr.actions {
             match action {
                 Action::BindWelcome(Frame::Welcome {
-                    q, target, now_ms, ..
+                    epoch,
+                    grant,
+                    frame_max,
+                    target,
+                    now_ms,
+                    ..
                 }) => {
                     st.welcome_target = Some(target.clone());
                     *self.last_welcome_target.lock().unwrap() = Some(target);
                     st.stream_birth_ms = now_ms;
-                    let width = 1usize.saturating_add(q as usize);
-                    while st.lanes.len() < width {
-                        let lane_id = st.lanes.len() as u32;
-                        let stream = StreamId {
-                            t: st.stream_birth_ms,
-                            n: next_unique_stream_n(),
-                        };
-                        st.lanes.push(StreamLane::new(lane_id, stream));
-                    }
+                    st.wire_epoch = Some(epoch);
+                    st.grant = grant;
+                    st.max_frame = st.max_frame.min(frame_max as usize);
+                    let width = 256;
                     let tr2 = kernel::step(
                         st.phase.clone(),
                         Event::WelcomeBound {
@@ -206,6 +242,16 @@ impl ClientEngine {
             wants: self.wants.len(),
             has_credential_source: false,
         };
+        self.request_window(st, &mut out);
+        let width = st.grant.calls.min(256) as usize;
+        while st.lanes.len() < width {
+            let lane_id = st.lanes.len() as u32;
+            let stream = StreamId {
+                t: st.stream_birth_ms,
+                n: next_unique_stream_n(),
+            };
+            st.lanes.push(StreamLane::new(lane_id, stream));
+        }
         // First replay any pending non-inflight lane calls (e.g. after reconnect).
         for lane_idx in 0..st.lanes.len() {
             if st.lanes[lane_idx].retired {
@@ -216,6 +262,10 @@ impl ClientEngine {
                 .as_ref()
                 .is_some_and(|p| !p.inflight)
             {
+                let size = 36 + st.lanes[lane_idx].pending.as_ref().unwrap().args.len() as u64;
+                if !self.can_send(st, size) {
+                    break;
+                }
                 let lane_id = st.lanes[lane_idx].id;
                 let epoch = st.phase.epoch();
                 let tr = kernel::step(
@@ -245,19 +295,43 @@ impl ClientEngine {
                     let stream = st.lanes[lane_idx].stream;
                     if let Some(p) = st.lanes[lane_idx].pending.as_mut() {
                         p.inflight = true;
-                        out.push(Frame::Call(
+                        out.push(Frame::single_call(
                             stream,
                             p.p,
                             p.want,
                             p.deadline_ms,
                             p.args.clone(),
                         ));
+                        st.spent_calls += 1;
+                        st.spent_bytes += size;
                     }
                 }
             }
         }
-        // Then assign queued calls to idle non-retired lanes up to width `1 + q`.
-        while !st.call_queue.is_empty() {
+        while let Some(call) = st.call_queue.front() {
+            let local = self.wants[call.want as usize].recovery == Some(Recovery::Unrecovered);
+            let size = (if local { 20 } else { 36 }) + call.args.len() as u64;
+            if !self.can_send(st, size) {
+                break;
+            }
+            if local {
+                let item = st.call_queue.pop_front().unwrap();
+                st.next_local += 1;
+                let id = st.next_local;
+                out.push(Frame::Call(
+                    Vec::new(),
+                    vec![LocalItem {
+                        id,
+                        slot: item.want,
+                        deadline_ms: item.deadline_ms,
+                        arg: item.args.clone(),
+                    }],
+                ));
+                st.local.insert(id, item);
+                st.spent_calls += 1;
+                st.spent_bytes += size;
+                continue;
+            }
             let free_idx = st
                 .lanes
                 .iter()
@@ -296,13 +370,15 @@ impl ClientEngine {
             st.phase = tr2.phase;
             let p_num = st.lanes[idx].next;
             let stream = st.lanes[idx].stream;
-            out.push(Frame::Call(
+            out.push(Frame::single_call(
                 stream,
                 p_num,
                 queued.want,
                 queued.deadline_ms,
                 queued.args.clone(),
             ));
+            st.spent_calls += 1;
+            st.spent_bytes += size;
             st.lanes[idx].pending = Some(PendingLaneCall {
                 p: p_num,
                 want: queued.want,
@@ -314,6 +390,53 @@ impl ClientEngine {
             });
         }
         out
+    }
+
+    fn can_send(&self, st: &SessionState, bytes: u64) -> bool {
+        st.spent_calls < st.grant.calls
+            && bytes <= st.grant.byte_count - st.spent_bytes
+            && bytes + 12 <= st.max_frame as u64
+    }
+
+    fn call_demand(&self, st: &SessionState) -> WindowWant {
+        let mut want = WindowWant::default();
+        let mut add = |bytes: u64, queued: bool| {
+            if want.calls >= 256 {
+                return;
+            }
+            want.calls += 1;
+            want.byte_count += bytes;
+            if queued && want.head_bytes == 0 {
+                want.head_bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
+            }
+        };
+        for pending in st.lanes.iter().filter_map(|lane| lane.pending.as_ref()) {
+            add(36 + pending.args.len() as u64, !pending.inflight);
+        }
+        for inflight in st.local.values() {
+            add(20 + inflight.args.len() as u64, false);
+        }
+        for queued in &st.call_queue {
+            let overhead =
+                if self.wants[queued.want as usize].recovery == Some(Recovery::Unrecovered) {
+                    20
+                } else {
+                    36
+                };
+            add(overhead + queued.args.len() as u64, true);
+        }
+        want
+    }
+
+    fn request_window(&self, st: &mut SessionState, out: &mut Vec<Frame>) {
+        let Some(epoch) = st.wire_epoch else {
+            return;
+        };
+        let demand = self.call_demand(st);
+        if st.demand != demand {
+            st.demand = demand;
+            out.push(Frame::Window(epoch, demand, st.spent_calls, st.spent_bytes));
+        }
     }
 
     fn apply_update_locked(&self, st: &mut SessionState, frame: Frame) -> (Vec<Frame>, bool) {
@@ -329,6 +452,7 @@ impl ClientEngine {
                 complete,
                 groups,
                 outcomes,
+                local,
             } => {
                 let epoch = st.phase.epoch();
                 let tr = kernel::step(
@@ -366,13 +490,14 @@ impl ClientEngine {
                     }
                 }
                 // 2. Apply call outcomes.
+                pause_reads |= self.apply_local_locked(st, local);
                 let (more, paused) = self.apply_outcomes_locked(st, outcomes);
                 out.extend(more);
                 if paused {
                     pause_reads = true;
                 }
             }
-            Frame::Reset(version, outcomes) => {
+            Frame::Reset(version, outcomes, local) => {
                 let epoch = st.phase.epoch();
                 let tr = kernel::step(
                     st.phase.clone(),
@@ -421,6 +546,7 @@ impl ClientEngine {
                         st.wire_subs.insert(new_wire, sub);
                     }
                 }
+                pause_reads |= self.apply_local_locked(st, local);
                 let (more, paused) = self.apply_outcomes_locked(st, outcomes);
                 out.extend(more);
                 if paused {
@@ -632,7 +758,7 @@ impl ClientEngine {
             );
             st.phase = tr.phase;
 
-            // Replace retired lane with a fresh stream id so width `1 + q` stays available.
+            // Replace the retired stream before reusing the lane.
             if st.lanes[idx].retired {
                 let fresh = StreamId {
                     t: st.stream_birth_ms,
@@ -664,6 +790,35 @@ impl ClientEngine {
         }
         let more = self.pump_calls_locked(st);
         (more, pause_reads)
+    }
+
+    fn apply_local_locked(&self, st: &mut SessionState, local: Vec<LocalDone>) -> bool {
+        let mut pause = false;
+        for outcome in local {
+            if let Some(call) = st.local.remove(&outcome.id) {
+                self.account.refund(call.charge);
+                pause |= self.deliver_call(st, call.host_call, outcome.raw_outcome);
+            }
+        }
+        pause
+    }
+
+    fn deliver_call(&self, st: &mut SessionState, call: u64, bytes: Vec<u8>) -> bool {
+        let Some(started) = st.live_calls.remove(&call) else {
+            return false;
+        };
+        let reserved = self.account.try_reserve(bytes.len() as u64);
+        let pause = reserved.is_err();
+        let _ = self.delivery.enqueue(DeliveryItem::Outcome {
+            session: st.session_id,
+            call,
+            bytes,
+            charge: reserved.unwrap_or_default(),
+            on_start: Some(Box::new(move || {
+                started.store(true, Ordering::Release);
+            })),
+        });
+        pause
     }
 
     pub(super) fn send_frames(&self, session: u64, frames: Vec<Frame>) {

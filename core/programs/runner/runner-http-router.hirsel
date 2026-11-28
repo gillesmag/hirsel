@@ -56,7 +56,8 @@ fn previous_http_keys[G: send, H: shareable + inert + send](registered: Registry
     previous: Describe) -> List[Bytes] {
     let mut keys: List[Bytes] = list.new()
     for entry in previous.exported {
-        let key = entry_key(view entry.described.identity, entry.args_fp, entry.result_fp)
+        let key = entry_key(view entry.described.identity, entry.args_fp, entry.result_fp,
+            entry.described.recovery)
         if none(registered_ordinal(registered, key)) {
             list.push(mut keys, take key)
         }
@@ -64,17 +65,12 @@ fn previous_http_keys[G: send, H: shareable + inert + send](registered: Registry
     take keys
 }
 
-/// Reads the preceding activation of the current Place. Returns Ok(None)
-/// when the activation table or its previous row is absent. Store errors
-/// propagate. A malformed description returns Error(Limit(Value)).
+/// Reads the preceding activation of the current Place.
 pub fn http_previous(db: store.Db) -> Result[Option[Describe], store.Error] waits {
     let Some(raw) = activation_description_at(db, 1u8)? else {
         return Ok(None)
     }
-    match decode_description(raw) {
-        Some(take description) => Ok(Some(take description)),
-        None => Error(Limit(Value)),
-    }
+    Ok(Some(decode_description(raw)?))
 }
 
 /// Adds the previous activation's absent entries before sizing the relay.

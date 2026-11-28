@@ -21,6 +21,8 @@ fn check_arg[A](ca: std.codec.Codec[A], arg: Bytes, n: u64) -> Option[Refusal] {
 }
 
 type TransactAdapters[H: shareable + inert + send]: send {
+    local: Option[own[send] fn(mut store.Db, H, Caller, take Bytes) -> Result[store.Outcome[Outcome,
+        Outcome], store.Error] waits],
     serve: own[send] fn(mut store.Db, take store.Completion, store.Plan, H, Caller, mut Bytes) ->
         Result[store.Served, store.ServeError] waits,
     // A parked served call's next attempt, with the request's bytes decoded afresh (STORE-SPEC §13.3a).
@@ -83,6 +85,20 @@ fn transact_reply[H: shareable + inert + send, Env: inert + send, A, R, E](mut t
     encode_entry_reply(mut tx, take value)
 }
 
+fn run_local_transact[H: shareable + inert + send, Env: inert + send, A, R, E](mut tx: store.Tx,
+    env: (TransactBody[H, Env, A, R, E], u64)) -> Result[Outcome, Outcome] {
+    let ran = bound bytes env.1 {
+        transact_body(mut tx, env.0)
+    }
+    match take ran {
+        Ok(Commit(take payload)) => Ok(Returned(take payload)),
+        Ok(Abort(take payload)) => Error(Returned(take payload)),
+        Ok(Refuse(take refusal)) => Error(Refused(take refusal)),
+        Ok(Exhausted(cap)) => Error(Failed(OutOfBytes(capacity_room(cap)))),
+        Error(cap) => Error(Failed(OutOfBytes(capacity_room(cap)))),
+    }
+}
+
 fn transact_replay[H: shareable + inert + send, Env: inert + send, A, R, E](record: store.Recorded,
     mut tx: store.Tx, env: TransactBody[H, Env, A, R, E]) -> Result[Bytes, Bytes] {
     transact_reply(mut tx, env)
@@ -135,10 +151,16 @@ fn run_transact_attempt[H: shareable + inert + send, Env: inert + send, A, R, E]
     }
 }
 
-pub fn transact[G: send, H: shareable + inert + send, A: codec, R: codec, E: codec](mut r: Registry[
-    G, H], f: StaticFn[fn(mut store.Tx, H, Caller, take A) -> Result[R, E]], n: u64, s: u64) ->
-    Result[(), RegisterError] {
-    transact_via(mut r, f, f, plain_transact, n, s)
+pub fn transact_recovered[G: send, H: shareable + inert + send, A: codec, R: codec, E: codec](
+    mut r: Registry[G, H], f: StaticFn[fn(mut store.Tx, H, Caller, take A) -> Result[R, E]], n: u64,
+    s: u64) -> Result[(), RegisterError] {
+    transact_via_recovered(mut r, f, f, plain_transact, n, s)
+}
+
+pub fn transact_unrecovered[G: send, H: shareable + inert + send, A: codec, R: codec, E: codec](
+    mut r: Registry[G, H], f: StaticFn[fn(mut store.Tx, H, Caller, take A) -> Result[R, E]], n: u64,
+    s: u64) -> Result[(), RegisterError] {
+    transact_via_unrecovered(mut r, f, f, plain_transact, n, s)
 }
 
 fn plain_transact[H, A, R, E](mut tx: store.Tx, handles: H, author: Caller, take arg: A,
@@ -146,11 +168,30 @@ fn plain_transact[H, A, R, E](mut tx: store.Tx, handles: H, author: Caller, take
     (code.callable(f))(mut tx, handles, author, take arg)
 }
 
-/// Registers the described entry under its wire identity. Each execution calls
-/// run inside the writer transaction with the original Caller and environment.
-pub fn transact_via[G: send, H: shareable + inert + send, F, Env: inert + send, A: codec, R: codec,
+pub fn transact_via_recovered[G: send, H: shareable + inert + send, F, Env: inert + send, A: codec,
+    R: codec, E: codec](mut r: Registry[G, H], definition: StaticFn[F], descriptor: Env, run: fn(
+    mut store.Tx, H, Caller, take A, Env) -> Result[R, E], n: u64, s: u64) -> Result[(),
+    RegisterError] {
+    register_transact(mut r, definition, descriptor, run, Recovered, n, s)
+}
+
+pub fn transact_via_unrecovered[G: send, H: shareable + inert + send, F, Env: inert + send,
+    A: codec, R: codec, E: codec](mut r: Registry[G, H], definition: StaticFn[F], descriptor: Env,
+    run: fn(mut store.Tx, H, Caller, take A, Env) -> Result[R, E], n: u64, s: u64) -> Result[(),
+    RegisterError] {
+    register_transact(mut r, definition, descriptor, run, Unrecovered, n, s)
+}
+
+fn describe_transact[A, R](identity: View[Bytes], revision: Option[View[Bytes]], recovery: Recovery,
+    ca: std.codec.Codec[A], cr: std.codec.Codec[R]) -> Result[(Bytes, Exported),
+    std.codec.EncodeError] {
+    described_result(identity, revision, Transact, Some(recovery), ca, std.codec.schema(cr)?)
+}
+
+fn register_transact[G: send, H: shareable + inert + send, F, Env: inert + send, A: codec, R: codec,
     E: codec](mut r: Registry[G, H], definition: StaticFn[F], descriptor: Env, run: fn(mut store.Tx,
-    H, Caller, take A, Env) -> Result[R, E], n: u64, s: u64) -> Result[(), RegisterError] {
+    H, Caller, take A, Env) -> Result[R, E], recovery: Recovery, n: u64, s: u64) -> Result[(),
+    RegisterError] {
     check_call_reserve(n, s)?
     let ca: std.codec.Codec[A] = std.codec.of()
     let cr: std.codec.Codec[R] = std.codec.of()
@@ -158,7 +199,7 @@ pub fn transact_via[G: send, H: shareable + inert + send, F, Env: inert + send, 
     let carried: std.codec.Codec[Result[R, E]] = std.codec.of()
     let (take key, take d) = entry_described(r, code.identity(definition), scoped fn() -> Result[(
         Bytes, Exported), RegisterError] {
-        Ok(described(code.identity(definition), code.revision(definition), Transact, ca,
+        Ok(describe_transact(code.identity(definition), code.revision(definition), recovery, ca,
             carried) ?=> |_| Bounds)
     })?
     let revision: Option[Bytes] = match code.revision(definition) {
@@ -178,6 +219,19 @@ pub fn transact_via[G: send, H: shareable + inert + send, F, Env: inert + send, 
     }
     let entry = TransactEntry(run: run, env: store.copy_env(descriptor), args: ca, reply: cr,
         error: ce)
+    let local = if recovery == Unrecovered {
+        let local_entry = store.copy_env(entry)
+        let local_run: own[send] fn(mut store.Db, H, Caller, take Bytes) -> Result[store.Outcome[
+            Outcome, Outcome], store.Error] waits = fn(mut db: store.Db, h: H, author: Caller,
+            take raw: Bytes) -> Result[store.Outcome[Outcome, Outcome], store.Error] waits {
+            let body = TransactBody(entry: store.copy_env(local_entry), handles: store.copy_env(h),
+                caller: clone(author), raw: take raw)
+            store.run(mut db, Some(s), (take body, n), run_local_transact)
+        }
+        Some(take local_run)
+    } else {
+        None
+    }
     let serve_entry_descriptor = store.copy_env(entry)
     let serve_entry = fn(mut db: store.Db, take complete: store.Completion, plan: store.Plan, h: H,
         author: Caller, mut arg: Bytes) -> Result[store.Served, store.ServeError] waits {
@@ -218,17 +272,24 @@ pub fn transact_via[G: send, H: shareable + inert + send, F, Env: inert + send, 
             caller: clone(author), raw: clone(arg))
         store.replay_body(take env, transact_replay)
     }
-    let adapters = TransactAdapters(serve: take serve_entry, resume: take resume_entry,
-        trigger: take trigger, attempt: take attempt, replay: take replay)
+    let adapters = TransactAdapters(local: take local, serve: take serve_entry,
+        resume: take resume_entry, trigger: take trigger, attempt: take attempt,
+        replay: take replay)
     insert(mut r, take key, code.identity(definition), take d, Transact(n, s, take revision, check,
         take adapters), Some(checked_argument(ca, n, s)))
+}
+
+pub fn transact_key[F, A, R](definition: StaticFn[F], recovery: Recovery, arg: std.codec.Codec[A],
+    reply: std.codec.Codec[R]) -> Result[Bytes, std.codec.EncodeError] {
+    Ok(entry_key(code.identity(definition), std.codec.schema_fingerprint(arg)?,
+        std.codec.schema_fingerprint(reply)?, Some(recovery)))
 }
 
 pub fn attempt_key[F, A, R](definition: StaticFn[F], arg: std.codec.Codec[A],
     reply: std.codec.Codec[R]) -> Result[Bytes, std.codec.EncodeError] {
     let identity = code.identity(definition)
-    Ok(entry_key(identity, std.codec.schema_fingerprint(arg)?, std.codec.schema_fingerprint(
-        reply)?))
+    Ok(entry_key(identity, std.codec.schema_fingerprint(arg)?, std.codec.schema_fingerprint(reply)?,
+        None))
 }
 
 // An attempt entry has no wire slot or call record. Only the head can attach

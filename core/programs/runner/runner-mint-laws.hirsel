@@ -128,8 +128,8 @@ fn mn_place(mut r: runner.Registry[Mn, Hd]) -> Result[(), runner.RegisterError] 
     runner.use_trigger_tables(mut r, fn(h: Hd) -> triggers.Tables {
         ping_tables(h)
     })
-    runner.transact(mut r, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
-    runner.transact(mut r, code.describe(mn_arm), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(mn_arm), 65536u64, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(mn_called), 65536u64, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(mn_unlisted), 65536u64, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(mn_run), 65536u64, runner.DEFAULT_STEPS)

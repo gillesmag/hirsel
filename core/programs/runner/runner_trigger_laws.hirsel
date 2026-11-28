@@ -145,7 +145,7 @@ fn trigger_law_places(mut reg: Registry[TriggerContext, TriggerLawTables]) -> Re
     use_trigger_tables(mut reg, fn(h: TriggerLawTables) -> triggers.Tables {
         clone(h.triggers)
     })
-    transact(mut reg, code.describe(trigger_law_body), 131072u64, DEFAULT_STEPS)?
+    transact_recovered(mut reg, code.describe(trigger_law_body), 131072u64, DEFAULT_STEPS)?
     granted(mut reg, code.describe(trigger_law_granted_body), 131072u64, DEFAULT_STEPS)
 }
 
@@ -324,8 +324,8 @@ fn journal_test_trigger_transact(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
 fn trigger_law_entry_key() -> Result[Bytes, std.codec.EncodeError] {
     let args: std.codec.Codec[u64] = std.codec.of()
     let returned: std.codec.Codec[Result[u64, u64]] = std.codec.of()
-    let (take key, _) = described(code.identity(code.describe(trigger_law_body)), None, Transact,
-        args, returned)?
+    let (take key, _) = describe_transact(code.identity(code.describe(trigger_law_body)), None,
+        Recovered, args, returned)?
     Ok(take key)
 }
 
@@ -590,13 +590,13 @@ fn trigger_scan_law_removed_run(ctx: TriggerContext, caller: Caller, take value:
 fn trigger_scan_law_new(mut reg: Registry[TriggerContext, TriggerLawTables]) -> Result[(),
     RegisterError] {
     trigger_law_places(mut reg)?
-    transact(mut reg, code.describe(trigger_scan_law_unchanged), 131072u64, DEFAULT_STEPS)
+    transact_recovered(mut reg, code.describe(trigger_scan_law_unchanged), 131072u64, DEFAULT_STEPS)
 }
 
 fn trigger_scan_law_old(mut reg: Registry[TriggerContext, TriggerLawTables]) -> Result[(),
     RegisterError] {
     trigger_scan_law_new(mut reg)?
-    transact(mut reg, code.describe(trigger_scan_law_removed), 131072u64, DEFAULT_STEPS)?
+    transact_recovered(mut reg, code.describe(trigger_scan_law_removed), 131072u64, DEFAULT_STEPS)?
     granted(mut reg, code.describe(trigger_scan_law_removed_run), 131072u64, DEFAULT_STEPS)
 }
 
@@ -661,9 +661,9 @@ fn trigger_scan_image(d: Dir, c: Clock, r: Random, tasks: Tasks, options: store.
         exported[0u64].revision = trigger_scan_law_bytes(32u64, 3u8)
     }
     let release = result.unwrap(release_digest(exported))
-    let old_description = Describe(digest: clone(old_digest), target: "", n_place: n_place,
-        revision: launch_bytes(launch_env().revision), exported: take exported, tables: list.new(),
-        bindings: list.new())
+    let old_description = Describe(layout: describe_layout(), digest: clone(old_digest), target: "",
+        n_place: n_place, revision: launch_bytes(launch_env().revision), exported: take exported,
+        tables: list.new(), bindings: list.new())
     let old_binding = result.unwrap(identity_digest(old_description))
     let old_desc = result.unwrap(encode_describe(old_description))
     let mut declaration = result.unwrap(store.declare(db, Migrate))

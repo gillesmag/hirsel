@@ -11,6 +11,43 @@ use std::{
 use std::sync::{Arc, LazyLock};
 
 pub const DEFAULT_N_PLACE: u64 = 16 * 1024 * 1024;
+/// The only supported layout for a Runner description.
+pub const DESCRIBE_VERSION: u32 = 1;
+
+/// The head, follower, restore and host manifest readers use the same version check.
+#[derive(Debug)]
+pub struct UnsupportedDescribeVersion(pub u32, pub u32);
+
+impl fmt::Display for UnsupportedDescribeVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "UnsupportedDescribeVersion({}, {})", self.0, self.1)
+    }
+}
+
+impl std::error::Error for UnsupportedDescribeVersion {}
+
+pub fn check_describe_version(found: u32) -> Result<(), UnsupportedDescribeVersion> {
+    if found == DESCRIBE_VERSION {
+        Ok(())
+    } else {
+        Err(UnsupportedDescribeVersion(found, DESCRIBE_VERSION))
+    }
+}
+
+/// A Runner launch word independent of the metadata of a particular launch.
+/// Version zero queries the writer's version. A successful check returns zero.
+pub fn describe_version_word(field: u64, index: u64) -> Option<u64> {
+    const DESCRIBE_VERSION_FIELD: u64 = 29;
+    if field != DESCRIBE_VERSION_FIELD {
+        return None;
+    }
+    Some(
+        check_describe_version(index as u32)
+            .err()
+            .map_or(0, |error| u64::from(error.1)),
+    )
+}
+
 /// The byte limit of the opaque move envelope on an install or serving launch.
 pub const MAX_MOVE_ENVELOPE: usize = 4096;
 /// Private platform transport for the launcher PID, image descriptor and SHA-256.

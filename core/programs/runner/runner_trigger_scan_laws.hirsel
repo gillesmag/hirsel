@@ -90,7 +90,7 @@ fn trigger_scan_law_last(mut reg: Registry[TriggerContext, TriggerLawTables]) ->
     use_trigger_tables(mut reg, fn(h: TriggerLawTables) -> triggers.Tables {
         clone(h.triggers)
     })
-    transact(mut reg, code.describe(trigger_scan_law_removed), 131072u64, DEFAULT_STEPS)
+    transact_recovered(mut reg, code.describe(trigger_scan_law_removed), 131072u64, DEFAULT_STEPS)
 }
 
 fn trigger_scan_law_empty(mut reg: Registry[TriggerContext, TriggerLawTables]) -> Result[(),
@@ -162,9 +162,10 @@ fn trigger_scan_last_entry(d: Dir, c: Clock, r: Random, tasks: Tasks, options: s
     if list.len(shown_tables) == 0u64 {
         fail("L40: the law schema declares no table")
     }
-    let preview = Describe(digest: launch_bytes(launch.digest), target: owned_launch_target(
-        launch.target), n_place: n_place, revision: launch_bytes(launch.revision),
-        exported: take shown, tables: take shown_tables, bindings: take shown_bindings)
+    let preview = Describe(layout: describe_layout(), digest: launch_bytes(launch.digest),
+        target: owned_launch_target(launch.target), n_place: n_place, revision: launch_bytes(
+        launch.revision), exported: take shown, tables: take shown_tables,
+        bindings: take shown_bindings)
     let prepared = result.unwrap(store.validate_prepared(exported_store.dir))
     if !store.prepared_matches(prepared, result.unwrap(encode_describe(preview)), shown_release,
         launch_bytes(launch.digest)) {

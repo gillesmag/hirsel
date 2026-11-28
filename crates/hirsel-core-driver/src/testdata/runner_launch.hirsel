@@ -4,7 +4,7 @@ fn echo(take x: u64) -> Result[u64, Capacity] {
 
 fn place(mut r: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
     runner.compute(mut r, code.describe(echo), 1024u64, runner.DEFAULT_STEPS)?
-    runner.transact(mut r, code.describe(transaction), 1024u64, runner.DEFAULT_STEPS)
+    runner.transact_recovered(mut r, code.describe(transaction), 1024u64, runner.DEFAULT_STEPS)
 }
 
 fn duplicate(mut r: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {

@@ -69,7 +69,7 @@ def ws_connect(port: int, timeout: float = 10.0) -> socket.socket:
         f"Connection: Upgrade\r\n"
         f"Sec-WebSocket-Key: {key}\r\n"
         f"Sec-WebSocket-Version: 13\r\n"
-        f"Sec-WebSocket-Protocol: hirsel.4\r\n\r\n"
+        f"Sec-WebSocket-Protocol: hirsel.5\r\n\r\n"
     )
     sock.sendall(req.encode("ascii"))
     buf = b""
@@ -127,8 +127,8 @@ def ws_recv_binary(sock: socket.socket) -> bytes:
             raise RuntimeError(f"WS closed: {body!r}")
 
 
-def enc_hello(manifest: dict) -> bytes:
-    # Frame::Hello (tag 0): cred=Some(16B matching CRED16), wants=list of (identity, args_fp, result_fp)
+def enc_hello(manifest: dict, item_sizes: list[int]) -> bytes:
+    # Frame::Hello includes the entry's recovery mode and the initial call demand.
     cred = bytes(range(1, 17))
     out = bytearray(struct.pack("<III", 0, 1, len(cred)))
     out.extend(cred)
@@ -138,18 +138,22 @@ def enc_hello(manifest: dict) -> bytes:
         out.extend(struct.pack("<I", len(ident)))
         out.extend(ident)
         out.extend(struct.pack("<QQ", int(e["args_fp"]), int(e["result_fp"])))
+        recovery = e["recovery"]
+        out.extend(struct.pack("<I", 0) if recovery is None else
+                   struct.pack("<II", 1, {"recovered": 0, "unrecovered": 1}[recovery]))
+    out.extend(struct.pack("<IQI", len(item_sizes), sum(item_sizes), item_sizes[0]))
     return bytes(out)
 
 
 def enc_call(stream_t: int, stream_n: int, p: int, want: int, deadline_ms: int, args: bytes) -> bytes:
     return (
-        struct.pack("<IQQQIII", 1, stream_t, stream_n, p, want, deadline_ms, len(args))
-        + args
+        struct.pack("<IIQQQIII", 1, 1, stream_t, stream_n, p, want, deadline_ms, len(args))
+        + args + struct.pack("<I", 0)
     )
 
 
 def parse_welcome_now_ms(payload: bytes) -> int:
-    # Frame::Welcome (tag 4): caller(issuer u8, subject Bytes), q u32, budget u64,
+    # Frame::Welcome (tag 4): caller, epoch, grant, frame limit, budget,
     # digest Bytes, target String, n_place u64, now_ms u64, retention_ms u64
     off = 0
     (tag,) = struct.unpack_from("<I", payload, off)
@@ -158,7 +162,7 @@ def parse_welcome_now_ms(payload: bytes) -> int:
     off += 1  # caller.issuer
     (subj_len,) = struct.unpack_from("<I", payload, off)
     off += 4 + subj_len
-    off += 4 + 8  # q + budget
+    off += struct.calcsize("<QQQIQIQ")  # epoch, grant (QQIQ), frame limit, budget
     (dig_len,) = struct.unpack_from("<I", payload, off)
     off += 4 + dig_len
     (tgt_len,) = struct.unpack_from("<I", payload, off)
@@ -190,11 +194,20 @@ def extract_first_outcome_from_batch(payload: bytes) -> bytes:
                 (rlen,) = struct.unpack_from("<I", payload, off)
                 off += 4 + rlen
     (n_out,) = struct.unpack_from("<I", payload, off)
-    assert n_out >= 1, "expected at least 1 outcome in Batch"
+    assert n_out == 1, "expected one outcome in Batch"
     off += 4
-    # KeyedDone: stream(t:u64, n:u64), p:u64, outcome:Outcome (remaining bytes for single outcome!)
+    # Done carries the stream and position. The last word counts local outcomes.
     off += 24
-    return payload[off:]
+    assert payload[-4:] == bytes(4), "expected an empty local outcome list"
+    return payload[off:-4]
+
+
+def recv_batch_outcome(sock: socket.socket) -> str:
+    while True:
+        payload = ws_recv_binary(sock)
+        (tag,) = struct.unpack_from("<I", payload)
+        if tag != 13:  # Credit may be written before the Batch.
+            return extract_first_outcome_from_batch(payload).hex()
 
 
 COMPILER = None
@@ -524,7 +537,11 @@ class EmbedRealPlaceLaws(unittest.TestCase):
         try:
             sock = ws_connect(port, timeout=15.0)
             try:
-                ws_send_binary(sock, enc_hello(self.manifest))
+                args_put = struct.pack("<QI", 100, 10) + b"diff-hello"
+                args_get100 = struct.pack("<Q", 100)
+                args_get999 = struct.pack("<Q", 999)
+                item_sizes = [36 + len(arg) for arg in (args_put, args_get100, args_get999)]
+                ws_send_binary(sock, enc_hello(self.manifest, item_sizes))
                 welcome = ws_recv_binary(sock)
                 now_ms = parse_welcome_now_ms(welcome)
                 for _ in range(len(self.manifest["entries"])):
@@ -532,17 +549,16 @@ class EmbedRealPlaceLaws(unittest.TestCase):
                     self.assertEqual(struct.unpack_from("<I", placed, 0)[0], 5)  # Placed
 
                 # Call 0: put(100, b"diff-hello")
-                args_put = struct.pack("<QI", 100, 10) + b"diff-hello"
                 ws_send_binary(sock, enc_call(now_ms, 1, 0, 0, 5000, args_put))
-                ws_put = extract_first_outcome_from_batch(ws_recv_binary(sock)).hex()
+                ws_put = recv_batch_outcome(sock)
 
                 # Call 1: get(100)
-                ws_send_binary(sock, enc_call(now_ms, 1, 1, 1, 5000, struct.pack("<Q", 100)))
-                ws_get100 = extract_first_outcome_from_batch(ws_recv_binary(sock)).hex()
+                ws_send_binary(sock, enc_call(now_ms, 1, 1, 1, 5000, args_get100))
+                ws_get100 = recv_batch_outcome(sock)
 
                 # Call 2: get(999)
-                ws_send_binary(sock, enc_call(now_ms, 1, 2, 1, 5000, struct.pack("<Q", 999)))
-                ws_get999 = extract_first_outcome_from_batch(ws_recv_binary(sock)).hex()
+                ws_send_binary(sock, enc_call(now_ms, 1, 2, 1, 5000, args_get999))
+                ws_get999 = recv_batch_outcome(sock)
 
                 self.assertTrue(ws_put.startswith("00000000"), f"put not Returned: {ws_put}")
                 self.assertIn("646966662d68656c6c6f", ws_get100)  # "diff-hello"

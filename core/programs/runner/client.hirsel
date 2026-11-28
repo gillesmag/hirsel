@@ -1,7 +1,7 @@
 // Client for a place's WIRE entries. One-shot callers read and write inline.
 // A following stream can park on transport frames, external changes or its heartbeat.
-pub type CallError: send = Deadline(u64) | Closed | Protocol(String) | Decode(std.codec.DecodeError)
-    | Full(Capacity)
+pub type CallError: send = Deadline(u64) | Closed | Protocol(String) | WindowRefused(u32, u32)
+    | Decode(std.codec.DecodeError) | Full(Capacity)
 
 pub type Answer[R] = Returned(R) | Failed(runner.Fault) | Refused(runner.Refusal) | Abandoned
 
@@ -53,6 +53,7 @@ pub opaque type Client {
     subs: Map[u32, Sub],
     version: u64,
     clock: Clock,
+    window: wire_client.ClientWindow,
 }
 
 // A typed entry: the key registration computes, so a Callee cannot name another key.
@@ -69,7 +70,12 @@ pub fn entry_key[A, R](e: Callee[A, R]) -> Bytes {
 
 fn callee[F, A, R](f: StaticFn[F], kind: runner.Kind, args: std.codec.Codec[A],
     reply: std.codec.Codec[R]) -> Callee[A, R] {
-    let key = match runner.attempt_key(f, args, reply) {
+    let derived = if kind == Transact {
+        runner.transact_key(f, Recovered, args, reply)
+    } else {
+        runner.attempt_key(f, args, reply)
+    }
+    let key = match take derived {
         Ok(take k) => take k,
         Error(_) => fail("client: entry schema has no fingerprint")
     }
@@ -98,7 +104,7 @@ fn query_callee[F, H: send, A: codec, R: codec](f: StaticFn[F], declared: runner
     let schema = result.unwrap(runner.query_result_schema(reply, declared))
     let identity = code.identity(f)
     let key = runner.entry_key(identity, result.unwrap(std.codec.schema_fingerprint(args)),
-        std.codec.fingerprint_of(schema))
+        std.codec.fingerprint_of(schema), None)
     Callee(key: take key, kind: Query, args: args, reply: reply)
 }
 
@@ -132,7 +138,7 @@ pub fn entry_keys[G: send, H: shareable + inert + send](place: StaticFn[fn(mut r
     let mut keys: List[Bytes] = list.with_capacity(list.len(entries))
     for d in entries {
         list.push(mut keys, runner.entry_key(view d.identity, std.codec.fingerprint_of(d.args),
-            std.codec.fingerprint_of(d.result)))
+            std.codec.fingerprint_of(d.result), d.recovery))
     }
     Ok(take keys)
 }
@@ -148,9 +154,9 @@ pub fn client_at(net: Net, clock: Clock, random: Random, keys: List[Bytes],
 }
 
 fn client_over(take made: Result[(std.wsock.Reader, std.wsock.Writer, std.wsock.Outbound,
-    runner.Caller, store.StreamId), std.wsock.Error], clock: Clock, keys: List[Bytes],
-    resume: Option[wire_client.Resume]) -> Result[Client, CallError] {
-    let (take input, take output, take outgoing, take caller, minted) = match take made {
+    runner.Caller, store.StreamId, wire_client.ClientWindow), std.wsock.Error], clock: Clock,
+    keys: List[Bytes], resume: Option[wire_client.Resume]) -> Result[Client, CallError] {
+    let (take input, take output, take outgoing, take caller, minted, window) = match take made {
         Ok(take connected) => take connected,
         Error(_) => return Error(Closed),
     }
@@ -161,7 +167,7 @@ fn client_over(take made: Result[(std.wsock.Reader, std.wsock.Writer, std.wsock.
     }, next_p: match resume {
         Some(r) => r.next,
         None => 0u64,
-    }, next_sub: 0u32, subs: map.new(), version: 0u64, clock: clock))
+    }, next_sub: 0u32, subs: map.new(), version: 0u64, clock: clock, window: window))
 }
 
 // `client_at` on an in-process place, through the dialer its host's lease holds
@@ -348,7 +354,7 @@ fn consume(mut c: Client, take next: In) -> Result[bool, CallError] waits {
 fn step(mut c: Client, take f: runner.Frame, want: Option[u64]) -> Result[Option[runner.Done],
     CallError] {
     match take f {
-        Batch(version, take complete, take groups, take done) => {
+        Batch(version, take complete, take groups, take done, _) => {
             let rows = runner.publication_rows(take groups)
             apply(mut c, version, complete, take rows)
             for take d in take done {
@@ -360,7 +366,10 @@ fn step(mut c: Client, take f: runner.Frame, want: Option[u64]) -> Result[Option
         Ended(sub, _) => {
             let _ = map.remove(mut c.subs, sub)
         },
-        Reset(_, _) => return Error(Protocol("Reset")),
+        Reset(_, _, _) => return Error(Protocol("Reset")),
+        Credit(epoch, grant) => wire_client.grant(mut c.window, epoch, grant),
+        WindowRefused(epoch, head, maximum) if epoch == c.window.epoch => return Error(
+            WindowRefused(head, maximum)),
         _ => (),
     }
     Ok(None)
@@ -406,9 +415,23 @@ pub fn call[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a: A, deadl
     let arg = encoded(e.args, a)?
     let p = c.next_p
     let on_stream = c.stream
-    write(mut c, Call(on_stream, p, slot, deadline_ms, take arg))?
     let ms: u64 = int.widen(deadline_ms)
     let until = std.clock.deadline_after_ms(host.mono_ns(c.clock), ms)
+    let amount = 36u64 + list.len(arg)
+    if !wire_client.can_send(c.window, amount) {
+        let epoch = c.window.epoch
+        let spent_calls = c.window.spent_calls
+        let spent_bytes = c.window.spent_bytes
+        write(mut c, Window(epoch, runner.WindowWant(calls: 1u32, byte_count: amount,
+            head_bytes: int.narrow(amount)), spent_calls, spent_bytes))?
+        while !wire_client.can_send(c.window, amount) {
+            let next = direct(mut c, until, ms)?
+            let _ = step(mut c, take next, None)?
+        }
+    }
+    c.window.spent_calls += 1u64
+    c.window.spent_bytes += amount
+    write(mut c, runner.single_call(on_stream, p, slot, deadline_ms, take arg))?
     loop {
         let f = direct(mut c, until, ms)?
         if let Some(r) = step(mut c, take f, Some(p))? {

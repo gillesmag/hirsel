@@ -84,7 +84,12 @@ pub opaque type Callee[A, R]: shareable + send {
 
 fn callee[F, A, R](f: StaticFn[F], kind: runner.Kind, args: std.codec.Codec[A],
     reply: std.codec.Codec[R]) -> Callee[A, R] {
-    let key = match runner.attempt_key(f, args, reply) {
+    let derived = if kind == Transact {
+        runner.transact_key(f, Recovered, args, reply)
+    } else {
+        runner.attempt_key(f, args, reply)
+    }
+    let key = match take derived {
         Ok(take k) => take k,
         Error(_) => fail("fixture: entry schema has no fingerprint")
     }
@@ -113,7 +118,7 @@ fn query_callee[F, H: send, A: codec, R: codec](f: StaticFn[F], declared: runner
     let schema = result.unwrap(runner.query_result_schema(reply, declared))
     let identity = code.identity(f)
     let key = runner.entry_key(identity, result.unwrap(std.codec.schema_fingerprint(args)),
-        std.codec.fingerprint_of(schema))
+        std.codec.fingerprint_of(schema), None)
     Callee(key: take key, kind: Query, args: args, reply: reply)
 }
 
@@ -147,7 +152,7 @@ fn place_keys[G: send, H: shareable + inert + send](place: StaticFn[fn(mut runne
     let mut keys: List[Bytes] = list.with_capacity(list.len(entries))
     for d in entries {
         list.push(mut keys, runner.entry_key(view d.identity, std.codec.fingerprint_of(d.args),
-            std.codec.fingerprint_of(d.result)))
+            std.codec.fingerprint_of(d.result), d.recovery))
     }
     Ok(take keys)
 }
@@ -474,7 +479,7 @@ fn step(mut c: Client, want: Option[u64]) -> Step waits {
         return Gone
     }
     match wire_client.wait(c.conn) {
-        Got(Batch(version, take complete, take groups, take done)) => {
+        Got(Batch(version, take complete, take groups, take done, _)) => {
             let rows = runner.publication_rows(take groups)
             apply(mut c, version, complete, rows)
             if let Some(p) = want {
@@ -491,7 +496,7 @@ fn step(mut c: Client, want: Option[u64]) -> Step waits {
             end_sub(mut c, sub);
             Applied
         },
-        Got(Reset(_, _)) => Bad("Reset"),
+        Got(Reset(_, _, _)) => Bad("Reset"),
         Got(_) => Applied,
         Woke(g) => if g == c.generation {
             TimedOut
@@ -530,8 +535,8 @@ pub fn call[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a: A, deadl
     }
     let arg = encoded(e.args, a)?
     let p = c.next_p
-    if let Error(_) = channel.send(c.conn.to, Send(Call(c.conn.stream, p, slot, deadline_ms,
-        take arg))) {
+    if let Error(_) = channel.send(c.conn.to, Send(runner.single_call(c.conn.stream, p, slot,
+        deadline_ms, take arg))) {
         return Error(Closed)
     }
     loop {

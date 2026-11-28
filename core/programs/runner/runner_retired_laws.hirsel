@@ -345,7 +345,7 @@ fn retired_state(c: Clock, r: Random) -> bool waits {
         http_credit: None))
     let mut outcomes: List[DeliveryRow] = list.new()
     list.push(mut outcomes, DeliveryRow(stream: no_arg(), p: 0u64, outcome: Immediate(Refused(
-        Overloaded))))
+        Overloaded)), credit: None))
     let mut waiting: List[Replies] = list.new()
     list.push(mut waiting, Replies(recipient: Recipient(owner: 2u64, to: take m_told),
         rows: take outcomes))
@@ -406,10 +406,10 @@ fn retired_owner(take seed: RetiredOwner) -> Result[(), ()] waits {
         let WireEvent(e: take input_event) = take event
         let input = match take input_event {
             // As the real owner does, a Subscribe is planned against the Registry and stepped prepared.
-            Input(Subscribe(sub, wire_slot, take arg, take resume), _) => WPrepared(box.new(
+            Input(Subscribe(sub, wire_slot, take arg, take resume), _, _, _) => WPrepared(box.new(
                 result.unwrap(wire_service_allocate(mut service.context, places, ValidateSubscribe(
                 sub, wire_slot, take arg, take resume))))),
-            Input(take frame, at) => WClient(take frame, at),
+            Input(take frame, at, _, _) => WClient(take frame, at),
             FromRunner(take notice) => WRunner(take notice),
             JoinReady => WPoll(false),
             Ended(_) => break,
@@ -420,11 +420,11 @@ fn retired_owner(take seed: RetiredOwner) -> Result[(), ()] waits {
             WPoll(true))) {
             let _ = result.unwrap((service.step)(mut service.context, mut work, WSent))
             let down = match take frame {
-                Batch(v, take complete, take groups, _) => Batched(KeyedBatch(version: v,
+                Batch(v, take complete, take groups, _, _) => Batched(KeyedBatch(version: v,
                     complete: take complete, rows: publication_rows(take groups),
                     outcomes: list.new())),
                 Ended(sub, take outcome) => Ended(sub, take outcome),
-                Reset(v, _) => KeyedReset(v, list.new()),
+                Reset(v, _, _) => KeyedReset(v, list.new()),
                 _ => continue,
             }
             let _ = channel.send(output, take down)
@@ -453,7 +453,7 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
         output: take down_to, publisher: channel.sender(to))
     let mut running = task.spawn(tasks, bytes 4194304u64, take seed, retired_owner)
     if let Error(_) = channel.send(inbox, wire_event(Input(Subscribe(1u32, 0u32, no_arg(), None),
-        0u64))) {
+        0u64, deque.new(), None))) {
         return false
     }
     let joining = match channel.receive(from) {
@@ -490,7 +490,7 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
     }
     if end == 1u64 {
         if let Error(_) = channel.send(inbox, wire_event(Input(Subscribe(3u32, 0u32, no_arg(),
-            None), 0u64))) {
+            None), 0u64, deque.new(), None))) {
             return false
         }
         let generation = match channel.receive(from) {
@@ -519,10 +519,11 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
             groups: take groups, ended: list.new(), group_bytes: 0u64,
             frame_limit: 18446744073709551615u64)))
         if let Error(_) = channel.send(inbox, wire_event(Input(Subscribe(4u32, 0u32, no_arg(),
-            None), 0u64))) {
+            None), 0u64, deque.new(), None))) {
             return false
         }
-        if let Error(_) = channel.send(inbox, wire_event(Input(Unsubscribe(1u32), 0u64))) {
+        if let Error(_) = channel.send(inbox, wire_event(Input(Unsubscribe(1u32), 0u64, deque.new(),
+            None))) {
             return false
         }
         if let Error(_) = channel.send(inbox, wire_event(FromRunner(update(9u64, Some(take o),
@@ -547,7 +548,7 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
         list.fill(mut big, 8388608u64, 0u8)
         let mut answers: List[DeliveryRow] = list.new()
         list.push(mut answers, DeliveryRow(stream: take big, p: 0u64, outcome: Immediate(Refused(
-            Overloaded))))
+            Overloaded)), credit: None))
         if let Error(_) = channel.send(inbox, wire_event(FromRunner(update(0u64, None,
             take answers)))) {
             return false
@@ -756,7 +757,7 @@ fn trap_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let before = latest.read(register).at == v0
     let mut answers: List[CallAnswer] = list.new()
     for i in 0u64 .. 16384u64 {
-        let row = DeliveryRow(stream: list.new(), p: i, outcome: Immediate(Abandoned))
+        let row = DeliveryRow(stream: list.new(), p: i, outcome: Immediate(Abandoned), credit: None)
         list.push(mut answers, CallAnswer(Recipient(owner: 999u64, to: channel.sender(s_to)),
             take row))
     }

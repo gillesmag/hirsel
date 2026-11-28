@@ -39,7 +39,7 @@ fn http_op_read(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError
 }
 
 fn http_op_original(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
-    transact(mut r, code.describe(http_op_increment), 65536u64, DEFAULT_STEPS)?
+    transact_recovered(mut r, code.describe(http_op_increment), 65536u64, DEFAULT_STEPS)?
     let first = http_op_binding(r, "keep", "/old", 201u16)
     bind(mut r, take first)?
     let second = http_op_binding(r, "remove", "/remove", 201u16)
@@ -48,7 +48,7 @@ fn http_op_original(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterE
 }
 
 fn http_op_moved(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
-    transact(mut r, code.describe(http_op_increment), 65536u64, DEFAULT_STEPS)?
+    transact_recovered(mut r, code.describe(http_op_increment), 65536u64, DEFAULT_STEPS)?
     let first = http_op_binding(r, "keep", "/new", 201u16)
     bind(mut r, take first)?
     http_op_read(mut r)

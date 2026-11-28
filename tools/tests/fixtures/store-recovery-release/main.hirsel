@@ -31,7 +31,8 @@ fn write_row(mut tx: store.Tx, h: Handles, _caller: runner.Caller, take row: (u6
 }
 
 fn place(mut registry: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
-    runner.transact(mut registry, code.describe(write_row), 65536u64, runner.DEFAULT_STEPS)
+    runner.transact_recovered(mut registry, code.describe(write_row), 65536u64,
+        runner.DEFAULT_STEPS)
 }
 
 // The archive was captured after one committed row per version. Check all

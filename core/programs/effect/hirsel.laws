@@ -1,4 +1,4 @@
 hirsel.laws 1
 effect@1/laws/preview_command_without_grant src=37abf8e07d1d4a6e sig=79e647e1a3aab518 run=ad14684581476a83 bug=- oracle=- rows=pending
-effect@1/laws/restored_op_is_inert src=a00d7b428a220014 sig=8fdb2ca13542ad07 run=ba799caff9b50348 bug=- oracle=- rows=pending
-effect@1/laws/sequenced_push src=a3b7c53c5b1f032e sig=3c78056351b558c4 run=7338608ae6c89dee bug=- oracle=- rows=pending
+effect@1/laws/restored_op_is_inert src=a00d7b428a220014 sig=8702e29c343432c5 run=ba799caff9b50348 bug=- oracle=- rows=pending
+effect@1/laws/sequenced_push src=a3b7c53c5b1f032e sig=7016c1928cbd1d0d run=7338608ae6c89dee bug=- oracle=- rows=pending
