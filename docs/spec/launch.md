@@ -481,9 +481,11 @@ the decoded member's ABI and annex. It requires a public, non-waiting declaratio
 zero capability mask for both roles. For Replay, it also requires zero source parameters
 and checks the lowered result type for the toolchain runner's `ReplayEntry`.
 
-A host refuses a version 4 or 5 recipe as `Unsupported`. A host reading one of these recipes
-to restore an assembly record refuses to start and names the record. Redeploy from source
-onto fresh host state. Version 6 uses the FFI-16 leaf encoding.
+The host checks both version fields on admission and when restoring an assembly record.
+It refuses v4 and v5 recipes and v6 recipes with a different normal-form version as
+`Unsupported`. If a version check fails during restoration, the host refuses to start and
+names the record. Redeploy from source onto fresh host state. Version 6 uses the FFI-16 leaf
+encoding.
 
 **Serving image.** Assembly emits native code from the
 closure of the `Serve` export alone: no group, body or value reached only from a `Replay`
@@ -535,7 +537,7 @@ objects it lacks.
 1. The request comes through the control socket and names R. The recipe fits the launcher's
    recipe byte limit, hashes to R, and decodes completely and canonically (PROG-10's
    rule for one encoding per value): every list in strictly ascending order with no repeat, no
-   bytes left over, and a version and normal-form version the host supports. The closure must
+   bytes left over, and the current recipe and normal-form versions. The closure must
    fit the launcher's object count limit. A failure is `Unsupported`, `Hash`, `Malformed`, or `Limit(which)`.
 2. The host takes the collection lock and reserves every object the recipe lists that the code
    store already holds, so collection cannot remove it, and only then computes what it lacks.

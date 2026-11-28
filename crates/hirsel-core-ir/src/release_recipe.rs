@@ -450,20 +450,6 @@ impl Recipe {
                 "recipe normal-form version. Republish from source",
             ));
         }
-        Self::decode_fields(input)
-    }
-
-    /// Read the recipe envelope for a host-owned assembly record. This names
-    /// an executable the host already assembled, whose runtime owns the body
-    /// version. The host uses these fields to launch it and retain its objects.
-    /// Admission and assembly of code must use `decode`.
-    pub fn decode_retained(bytes: &[u8], budget: &Debit<'_>) -> DecodeResult<Self> {
-        let mut input = Read::new(bytes, MAGIC, budget)?;
-        u16::read(&mut input)?;
-        Self::decode_fields(input)
-    }
-
-    fn decode_fields(mut input: Read<'_, '_>) -> DecodeResult<Self> {
         let mut previous = None;
         let count = input.count()?;
         let exports = input.read_vec(count, |input| {

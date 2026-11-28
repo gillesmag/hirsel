@@ -193,8 +193,6 @@ pub(super) fn assert_retired_frames(harness: &Harness) {
         AdmissionError::Unsupported("code frame version")
     ));
 
-    // A retained executable can still be launched with its admitted envelope.
-    // The same old recipe version is refused at a new admission.
     let mut prior = fixture.recipe.encode();
     prior[11..13].copy_from_slice(&2u16.to_le_bytes());
     let error = failure(harness.run(limits(), &NativeSemantics, |peer| {
@@ -202,10 +200,13 @@ pub(super) fn assert_retired_frames(harness: &Harness) {
         assert!(read_need(peer).is_none());
     }));
     assert!(matches!(error, AdmissionError::Unsupported(reason) if reason.contains("Republish")));
-    assert_eq!(
-        Recipe::decode_retained(&prior, &Debit::unlimited()).unwrap(),
-        fixture.recipe
-    );
+    let store = CodeStore::new(harness.root());
+    let stored = store.put(ObjectKind::Recipe, &prior).unwrap();
+    let restore = crate::launcher::read_recipe(&store, stored.hash, None).unwrap_err();
+    assert!(matches!(
+        restore.get_ref().and_then(|error| error.downcast_ref::<hirsel_core_ir::decode::DecodeError>()),
+        Some(hirsel_core_ir::decode::DecodeError::Unsupported(reason)) if reason.contains("Republish")
+    ));
     for (version, domain) in [
         (4, "hirsel.release-recipe.v4"),
         (5, "hirsel.release-recipe.v5"),

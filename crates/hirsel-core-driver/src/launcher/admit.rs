@@ -71,7 +71,7 @@ pub(crate) fn read_recipe(
             "stored recipe hash or length",
         ));
     }
-    Ok(Recipe::decode_retained(&bytes, &Debit::unlimited())?)
+    Ok(Recipe::decode(&bytes, &Debit::unlimited())?)
 }
 
 /// The authority `new`'s grants give that `old`'s do not, and the authority they drop.
