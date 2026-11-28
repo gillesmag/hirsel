@@ -300,7 +300,9 @@ type K3EdgeAStats: send {
     sub_mid_total: u64,
     sub_high_total: u64,
     pub2_total: u64,
-    sr_matched: bool
+    sr_matched: bool,
+    subscribed_packet: bool,
+    unsubscribed_packet: bool
 }
 
 type K3EdgeBStats: send {
@@ -362,6 +364,9 @@ fn k3_home_task(take cfg: K3HomeCfg) -> K3HomeStats waits {
         }
         let hb_opt = cascade.find_link(hub, b_id)
         for f in cascade.take_forward_logs(mut n.a) {
+            if f.seq == 40 || f.seq == 41 {
+                continue
+            }
             if hb_opt == Some(f.handle) {
                 stats.reflected_to_b += 1
             }
@@ -398,8 +403,10 @@ fn k3_edge_a_task(take cfg: K3EdgeACfg) -> K3EdgeAStats waits {
     let mut unsubbed_low = false
     let pub1 = cascade.PubKey(participant: 1, epoch: 1, pub_slot: 1)
     let pub2 = cascade.PubKey(participant: 1, epoch: 1, pub_slot: 2)
+    let mut second_layer: Option[(u32, u32)] = None
+    let mut subscribe_seq = 100u64
     let mut stats = K3EdgeAStats(sub_low_total: 0, sub_mid_total: 0, sub_high_total: 0,
-        pub2_total: 0, sr_matched: false)
+        pub2_total: 0, sr_matched: false, subscribed_packet: false, unsubscribed_packet: false)
     let mut events: List[cascade.LinkEvent] = list.new()
     let end = 2500 * MS
     while host.mono_ns(clock) < end {
@@ -411,6 +418,20 @@ fn k3_edge_a_task(take cfg: K3EdgeACfg) -> K3EdgeAStats waits {
             if let LinkUp(handle: h, ..) = ev {
                 if h == h_home {
                     got_up = true
+                }
+            }
+            if let ControlIn(handle: _, msg: Layer(room_num: rn, layer_num: ln, rid: rid,
+                ..)) = ev {
+                let slot: u32 = list.word_be(rid, 0)
+                if slot == 2 {
+                    second_layer = Some((rn, ln))
+                }
+            }
+            if let MediaIn(handle: _, room_num: rn, layer_num: ln, rtp: packet, ..) = ev {
+                if second_layer == Some((rn, ln)) {
+                    let seq: u16 = list.word_be(quic.payload_bytes(packet), 2)
+                    stats.subscribed_packet = stats.subscribed_packet || seq == 40
+                    stats.unsubscribed_packet = stats.unsubscribed_packet || seq == 41
                 }
             }
         }
@@ -444,6 +465,14 @@ fn k3_edge_a_task(take cfg: K3EdgeACfg) -> K3EdgeAStats waits {
                 knode_unsubscribe(mut n, mut hub, K_ROOM, 61, pid1, cur)
                 knode_pump(mut n, mut hub, cur)
                 unsubbed_low = true
+            }
+        }
+        if let Some((rn, ln)) = second_layer {
+            if (subscribe_seq == 100 && cur >= 1900 * MS) || (subscribe_seq == 101 && cur >= 2250 *
+                MS) {
+                result.unwrap(cascade.send_room_msg(mut hub, h_home, rn, Subscribe(room_num: rn,
+                    term: 1, seq: subscribe_seq, layer_num: ln, on: subscribe_seq == 100)))
+                subscribe_seq += 1
             }
         }
         let pid2_opt = cascade.remote_pub_id(n.a, b"room-k3", pub2)
@@ -488,6 +517,7 @@ fn k3_edge_b_task(take cfg: K3EdgeBCfg) -> K3EdgeBStats waits {
     let mut pub1_id: router.PublicationId = PublicationId(0)
     let mut pub2_id: router.PublicationId = PublicationId(0)
     let mut sent_count = 0u16
+    let mut next_subscribe_packet = 40u16
     let mut next_send_ns = 700 * MS
     let mut stats = K3EdgeBStats(admitted_id: 0, sent_enc0: 0, sent_enc1: 0, sent_enc2: 0,
         sent_total: 0, paused_after_delay: false)
@@ -559,7 +589,19 @@ fn k3_edge_b_task(take cfg: K3EdgeBCfg) -> K3EdgeBStats waits {
                 stats.paused_after_delay = true
             }
         }
+        if published_ok && ((next_subscribe_packet == 40 && cur >= 2100 * MS) ||
+            (next_subscribe_packet == 41 && cur >= 2400 * MS)) {
+            let who: peer.Gen = Gen(id: stats.admitted_id, epoch: 1)
+            let sent_seq: u32 = int.widen(next_subscribe_packet)
+            let ts = 120000u32 + sent_seq * 3000u32
+            let packet = make_canon_rtp(Vp8, next_subscribe_packet, ts, 0x200, 120)
+            knode_inject_media(mut n, mut hub, K_ROOM, pub2_id, who, 0, take packet, cur)
+            next_subscribe_packet += 1
+        }
         for f in cascade.take_forward_logs(mut n.a) {
+            if f.seq == 40 || f.seq == 41 {
+                continue
+            }
             stats.sent_total += 1
             if f.encoding == 0 {
                 stats.sent_enc0 += 1
@@ -577,7 +619,8 @@ fn k3_edge_b_task(take cfg: K3EdgeBCfg) -> K3EdgeBStats waits {
 /// outside the union wanted mask (such as the middle simulcast layer or an unsubscribed
 /// publisher), reflects packets back to the source edge, fails to keep remote demand
 /// alive while local demand holds or pause after `pause_delay_ms`, fails to assign
-/// canonical participant IDs at home, or drops RTCP SRs.
+/// canonical participant IDs at home, drops RTCP SRs, or ignores a peer's layer
+/// subscription changes.
 /// oracle: docs/spec/sfu_cascade.md K3 and CAS-3, driven through real `router.Router`
 /// + `cascade.CascadeAdapter`.
 @test
@@ -641,6 +684,9 @@ fn one_copy_per_layer_per_node(tasks: Tasks) -> Result[(), ()] waits {
     if a_s.sub_low_total != 500 || a_s.sub_mid_total != 0 || a_s.sub_high_total != 10 ||
         a_s.pub2_total != 0 {
         fail("edge A local router fanout did not deliver 50x10 low, 1x10 high, 0 mid, 0 pub2")
+    }
+    if !a_s.subscribed_packet || a_s.unsubscribed_packet {
+        fail("room-stream Subscribe did not start and stop delivery of its layer")
     }
     if !a_s.sr_matched {
         fail("forwarded RTCP SR timing did not reach edge A")

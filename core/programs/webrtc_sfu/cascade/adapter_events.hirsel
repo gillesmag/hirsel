@@ -483,6 +483,34 @@ fn on_room_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
             list.push(mut a.admitted, AdmittedPeer(req_id: req_id, ok: ok, participant: p,
                 epoch: ep, reason: why))
         },
+        Subscribe(room_num: _, term: term, seq: _, layer_num: ln, on: on) => {
+            if a.rooms[ri].role != Home || term != a.rooms[ri].term {
+                return
+            }
+            let Some(ei) = find_edge(a.rooms[ri], h) else {
+                return
+            }
+            for i in 0u64 .. list.len(a.rooms[ri].edges[ei].outbound_layers) {
+                if a.rooms[ri].edges[ei].outbound_layers[i].layer_num != ln {
+                    continue
+                }
+                let key = a.rooms[ri].edges[ei].outbound_layers[i].key
+                let encoding = a.rooms[ri].edges[ei].outbound_layers[i].encoding
+                if encoding > MAX_ENC_INDEX {
+                    return
+                }
+                let current = edge_wanted_mask(a.rooms[ri].edges[ei], key)
+                let bit: u8 = 1u8 << encoding
+                let mask = if on {
+                    current | bit
+                } else {
+                    current & ~bit
+                }
+                set_edge_wanted_mask(mut a.rooms[ri].edges[ei], key, mask)
+                recompute_key_demand(mut a, ri, key)
+                return
+            }
+        },
         WantedMask(room_num: _, term: term, seq: _, participant: p, epoch: ep, pub_slot: ps,
             mask: mask) => {
             if term < a.rooms[ri].term {
