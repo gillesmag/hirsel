@@ -252,29 +252,14 @@ and makes no query ([recording](../recording.md#what-a-recording-holds)).
 
 ### NET-18: Public-only connects
 
-Version note (2026-11-24, net-public-only-amend-2441): review 2431's F1 to F9 applied. The
-own-address flag covers address and port, and part 2 also denies an embedded IPv4 address
-assigned to the host and drains the netlink socket before it answers. The `public` grant
-word and `public_connect_preflight` move to S3. A bare `*` is not a `tls_send` pattern.
-The two law oracles are corrected. The table's, part 2's and `Resolve *`'s limits are
-stated.
-
-Version note (2026-11-25, macos-s0-spec-2495): part 2's provider reads the host's
-address-change source, which is netlink on Linux and `PF_ROUTE` on macOS. Nothing a program
-sees changes.
-
-Version note (2026-11-25, macos-s11-own-address-2587): the address table and its lookup are
-one module behind a compile-time host seam (`crates/hirsel-core-net/src/own_address/`), with
-a netlink source and a `PF_ROUTE` source. On macOS the routing socket is read until it would
-block before each public-only connect, as the netlink socket is, rather than registered in
-the kqueue. Any `RTM_NEWADDR` or `RTM_DELADDR`, an `ENOBUFS` or a message that does not
+Any `RTM_NEWADDR` or `RTM_DELADDR`, an `ENOBUFS` or a message that does not
 parse takes a new `getifaddrs` snapshot, so the table is never patched from an
-`ifa_msghdr`. Nothing a program sees changes.
+`ifa_msghdr`.
 
-Version note (2026-11-26, ios-spec-3137): on iOS there is no address-change source, so the
+On iOS there is no address-change source, so the
 provider takes a fresh `getifaddrs` snapshot for every public-only connect, after the
 connect is requested and before it is issued, and classifies against that snapshot
-([EMB-7](embed.md#emb-7-capabilities-on-ios)). Nothing a program sees changes.
+([EMB-7](embed.md#emb-7-capabilities-on-ios)).
 
 A `Connect` rule may carry the reach `Public`. That rule then covers only an address that
 the address-class table below calls public, so a program granted
@@ -293,16 +278,16 @@ pub fn denials(n: Net) -> NetDenials
 
 **The grant.** In a grant, `public` is an optional last word of an address rule:
 `Connect <prefix>/<len> <lo>-<hi> public`. Without it the rule's reach is `Any`, which is
-what every rule means today. `Public` is valid only on `Connect`. On `Listen`, `UdpBind`
+what every rule means. `Public` is valid only on `Connect`. On `Listen`, `UdpBind`
 or `UdpSend`, `net.narrow` returns `Invalid` and `hirsel run` refuses the grant with the
 rule syntax. Listening binds a local address, which has no peer to classify. A `UdpSend`
 reach would also have to filter every datagram of a batch, and an opened socket's
 ingress (NET-15) for the host's own addresses. That is a design of its own: it is not
-specified here and is reversible by a later amendment. A `Public` rule whose prefix
+specified here. A `Public` rule whose prefix
 covers no public address, for example `Connect 10.0.0.0/8 5432-5432 public`, is
 `Invalid`. That is computed exactly over the table's intervals, so an operator's typo
 cannot leave a rule that silently reaches nothing. Every constructor of `Rule` names
-`reach`, with no default (the build slice updates every call site).
+`reach`, with no default.
 
 A fetcher that reaches arbitrary public hosts also needs to resolve and verify arbitrary
 names. So a name pattern may be a bare `*`, which covers every name, in `Resolve` and
@@ -383,8 +368,7 @@ The check has two parts, kept apart because they depend on different things.
    `RTM_NEWADDR` and `RTM_DELADDR` messages. When the socket reports `ENOBUFS` (messages
    lost), the provider dumps again before it answers the next public-only connect. Before
    it answers a public-only connect, the provider reads the netlink socket until it would
-   block. A connect issued while a dump runs waits for the dump. On macOS (macOS slice S11,
-   compile-checked on Linux) the source is `getifaddrs` for the snapshot and a `PF_ROUTE`
+   block. A connect issued while a dump runs waits for the dump. On macOS the source is `getifaddrs` for the snapshot and a `PF_ROUTE`
    socket, read until it would block before each public-only connect, whose `RTM_NEWADDR`
    and `RTM_DELADDR` messages each take a new snapshot. A lost message (`ENOBUFS`) takes a
    new snapshot too, as a netlink dump does. A `std.sim.net` server answers
@@ -414,8 +398,7 @@ address inside it. Any other IPv6 address is `Public` only if it lies in global 
 `2000::/3` (RFC 4291 §2.4; IANA IPv6 address space) and in no IPv6 row. IPv6 therefore
 fails closed: an address outside `2000::/3` that no row names is `NotGlobal6`. The rows
 come from the IANA IPv4 and IPv6 Special-Purpose Address Registries
-(`iana-ipv4-special-registry-1.csv`, `iana-ipv6-special-registry-1.csv`, fetched
-2026-11-24). Where the registry marks a block "globally reachable" but the table denies
+(`iana-ipv4-special-registry-1.csv`, `iana-ipv6-special-registry-1.csv`). Where the registry marks a block "globally reachable" but the table denies
 it, the table says so.
 
 | family | range | class | source |
@@ -456,8 +439,6 @@ NAT64. The table is one Rust table (`crates/hirsel-core-net/src/class.rs`)
 behind both the preflight and `net.class`, a core operation, so Hirsel code and the
 runtime cannot disagree.
 
-Decided in S1 (2026-11-24, net18-s1-2446), where the text above is silent:
-
 - An embedded address's class is the class of the IPv4 address inside it, so
   `net.class(64:ff9b::7f00:1)` is `Loopback`. For Teredo, the server's class is
   returned when the server is not `Public`, and otherwise the client's.
@@ -472,14 +453,10 @@ Decided in S1 (2026-11-24, net18-s1-2446), where the text above is silent:
 - Narrowed rules are recomputed on replay. A replay makes part 1's check, and so
   counts `not_public`, from the recorded launch rules.
 
-Decided in S3 (2026-11-25, net18-s3-2482), where the text above is silent:
-
 - **TAPE.** A launch grant's `Public` address rule is written as the byte 8
   followed by its unchanged 23-byte address row; an `Any` rule is the bare row. A
-  bare row reads back as `Any`, so a tape recorded before S3 replays as before. A
   row after the byte 8 reads back as `Public` and must still be a valid `Public`
-  rule, or the header is `Corrupt`. No format number changes: an older build
-  reading a tagged row refuses the header, since 8 is no direction byte.
+  rule, or the header is `Corrupt`.
 - **Counting `own_address`.** The caller counts it from the delivery, so a replay
   counts the recorded answer again. For a served `Net`, a `Denied` delivered after
   issue to a public-only connect counts. For the host provider, the provider's
@@ -496,18 +473,11 @@ Decided in S3 (2026-11-25, net18-s3-2482), where the text above is silent:
   under `own_address`: ambiguity denies.
 - **`sim.net.local_as`** appends to the addresses the server holds for the
   `Network`'s whole serve; the sim answers by exact address only and does not
-  read the embedded forms. The sim half of `own_address_denied` replaces the
-  address deletion with a public-only connect to a second public address the
-  sim does not hold.
+  read the embedded forms.
 
-Decided in S2 (2026-11-24, net18-s2-2481), where the text above is silent; each is
-reversible before 1.0:
-
-- `net.narrow` takes a rule list (NET-6) rather than one rule, so a `Public` `Connect`
-  rule and a `Resolve` rule narrow one `Net` together. A rule list replaces any
-  `public_only` operation. Each listed rule is checked before any is applied; one invalid
-  rule makes the whole narrow `Invalid`. Charging and the tape are those of the one-rule
-  narrow, over the kept intersections.
+- One rule list can narrow a `Public` `Connect` rule and a `Resolve` rule together.
+  The operation checks every listed rule before applying any. One invalid rule makes the
+  whole narrow `Invalid`. Charging and recording cover the retained intersections.
 - `sim.net.resolve_sequence(mut n, name, answers)` takes one address list per resolve.
   The `k`-th resolve of the name through the served `Net` gets answer `k`, and every
   resolve past the last gets the last again. An empty answer list fails the world.
@@ -520,83 +490,14 @@ operator who must exclude one writes prefixes that leave it out.
 
 [TURN-7](turn.md#turn-7-the-relay-server) uses `net.class` with its own peer policy.
 
-**Laws.** The build makes each pass, red first, in the named harness.
+**Laws.**
 
-- **`public_class_table`** (S1). *Scenario:* for every row, its first and last address,
-  and the public address just outside it where one exists. Embedded forms:
-  `64:ff9b::a00:1` (10.0.0.1) and `64:ff9b::a9fe:a9fe` denied, `64:ff9b::808:808` public,
-  `2002:7f00:1::1` denied, `2002:808:808::1` public; a Teredo address with server
-  `8.8.8.8` and client `127.0.0.1` (`2001:0:808:808::80ff:fffe`) denied, and with both
-  public, public; a Teredo address with a private server (`2001:0:a00:1::f7f7:f7f7`,
-  server `10.0.0.1`, client `8.8.8.8`) denied; `::7f00:1` (IPv4-compatible) denied.
-  *Oracle:* the IANA registry CSVs above (a row whose "Globally Reachable" is `False` must
-  be denied, except `::ffff:0:0/96` and Teredo `2001::/32` inside `2001::/23`, which are
-  judged by the IPv4 addresses inside), and CPython 3.14.0
-  `ipaddress.ip_address(a).is_global` over the same addresses, run once with its answers
-  written into the case. The cases where this table and CPython disagree are named in the
-  case: CPython calls all of `64:ff9b::/96` global and all of `2002::/16` and Teredo not
-  global, while this table judges the embedded address; and CPython's `is_global` is
-  `True` where the table denies for `224.0.0.0/4`, `192.88.99.0/24`, `192.0.0.9`,
-  `192.0.0.10`, `ff00::/8`, every IPv6 address outside `2000::/3` that CPython does not
-  list (`fec0::1`, `::7f00:1`, `5f00::1`), and `2001:1::1`, `2001:1::2`, `2001:3::/32`,
-  `2001:4:112::/48`, `2001:20::/28` and `2001:30::/28`. *Bug caught:* a missing row, an
-  off-by-one prefix length, or an embedded form passed without its IPv4 judged. *Harness:* the
-  `hirsel-core-net` unit tests.
-- **`public_reach_narrows`** (S1). *Scenario:* `Public` on `Listen`, `UdpBind` and
-  `UdpSend`. `Connect 10.0.0.0/8 1-1 public`. `Any ∩ Public`, `Public ∩ Any`, and a
-  `Public` `0.0.0.0/0` rule narrowed to `10.0.0.0/8`. *Oracle:* this section by hand: three
-  `Invalid`, one `Invalid`, both intersections `Public`, and the last one dropped.
-  *Harness:* the `hirsel-core-net` unit tests.
-- **`public_connect_preflight`** (S3). *Scenario:* under
-  `Connect 0.0.0.0/0 1-65535 public;Connect 10.0.0.5/32 5432-5432`, connects to
-  `127.0.0.1:80`, `169.254.169.254:80`, `10.0.0.1:5432` and `10.0.0.5:5432`, natively, in
-  the interpreter, and on a `std.sim.net` Net narrowed by the same rules. *Oracle:* by hand:
-  three `Denied` with no issue (the sim server records no `Connect`, and `denials` reads
-  `not_public` 3), and the fourth issued. *Harness:* the NET law suite
-  (`core/std/tests/net.hirsel`).
-- **`public_fetch_rebinding`** (S2). *Scenario:* in `std.sim.net`,
-  `sim.net.resolve_sequence` answers a name's first resolve with
-  a public address and its second with `127.0.0.1`. Two fetches go to that name, with
-  the first connection closed in between. A redirect goes to a second name that resolves
-  to `169.254.169.254`. A third name resolves to `[127.0.0.1, <public>]`. *Oracle:* by
-  hand: the second fetch and the redirect end with `Http(Connect(Denied))`, the third
-  connects to its public address, and the sim server records no `Connect` to a non-public
-  address. *Bug caught:* a check on the name, a cached first answer, or a redirect dialed
-  outside the pool's `Net`. *Harness:* `core/std/tests/http_fetch.hirsel`.
-- **`own_address_denied`** (S3). *Scenario:* natively, in a network namespace the law
-  makes, issue one public-only connect, then add `192.31.196.1/32` (public class) to a
-  dummy interface and connect to it. With an `Any` rule covering that address and port,
-  connect again. Delete the address and connect again. In `std.sim.net`, the same with
-  `local_as`. *Oracle:* by hand from the addresses the law itself adds and deletes:
-  `Denied` with `own_address` 1, then issued, then issued. A host whose addresses are all
-  RFC 1918 cannot make this red, because part 1 answers first. *Harness:* the NET law
-  suite. The native half runs on a Boat VM, where the law's driver adds and deletes the
-  address with `sudo -n ip addr`; the build host refuses unprivileged user namespaces.
-- TURN's `peer_policy` law (turn.md U4) takes its expected answers from `net.class`'s
-  table and `allow`, with LiveKit's list kept as a second oracle only where it agrees.
-
-**Build slices.**
-
-| slice | size | depends on | content | laws | engine |
-|---|---|---|---|---|---|
-| **S0** `*` name pattern | S | — | the bare `*` in `Resolve` and `Tls` patterns (`tls_rule.rs`, the resolve rule), its intersection, the NET-11 and TLS-3 text | a `*` case in the existing TLS-3 pattern-intersection tests | Devin SWE-2.1 high |
-| **S1** class table and `Public` reach | M | — | `class.rs`; `reach` in `Rule` (Rust and Hirsel), `Invalid` cases, intersection; the preflight; `net.class` and the `not_public` count | `public_class_table`, `public_reach_narrows` | Sol |
-| **S2** pool dials and sim rebinding | S | S1 | HTTP-18's dial skip and error rule; `sim.net.resolve_sequence` | `public_fetch_rebinding` | Devin SWE-2.1 high |
-| **S3** the host's own addresses | M | S1 | the grant parser's `public` word; `public` on the `Connect` provider operation; the native address table over the Linux netlink source (the macOS `PF_ROUTE` source is macOS slice S11); `sim.net.local_as`; `own_address` | `public_connect_preflight`, `own_address_denied` | Sol |
-
-S0 and S1 run in parallel, and S2 and S3 run in parallel after S1. TURN's U4 uses `net.class`
-and so waits on S1. The grant word `public` is parsed only from S3 on, in the commit that
-lands `own_address_denied`. Before it, `Public` exists only through `net.narrow`, which can
-only remove authority.
-
-**Prior art.**
-
-| system | what it does | verdict |
-|---|---|---|
-| Goose (`/tmp/ref-goose` at `d5ae5bb`) | no network stack or address policy | NOT TAKEN |
-| Stripe Smokescreen (`/tmp/ref-smokescreen` at `530ed8c`, `pkg/smokescreen/smokescreen.go`) | an egress proxy that classifies the resolved address before dialing (`classifyAddr`), denies CGNAT, denies NAT64, 6to4 and Teredo outright (`addrHasIPv6Embedding`), and denies the proxy's own addresses (`LocalIPs`) | ADAPTED. The resolved-address check and the own-address rule are taken. Embedded forms are judged by their IPv4 rather than denied, so IPv6-only hosts keep NAT64. Its weakness, a check that a proxy's name-based bypass list can skip (`IPFilterBypassedDomains`), is not taken: here only an `Any` address rule makes an exception. |
-| CPython `ipaddress` (3.14.0, `is_global`) | a registry-derived global or not-global predicate | ADOPTED as the table's second oracle, with its embedded-form disagreements named |
-| LiveKit `isRestrictedPeerIP` (`/tmp/ref-livekit` at `d210b4d`) | TURN's former `default_deny` list | REPLACED by the shared table, which also denies documentation, `192.0.0/24`, `192.88.99/24`, the `2001::/23` blocks and private IPv4 inside 6to4 and Teredo, and admits a public IPv4 inside `64:ff9b::/96` |
+- [Address classification cases](../../crates/hirsel-core-net/src/class/tests.rs)
+- [Public rule narrowing cases](../../crates/hirsel-core-net/src/lib.rs)
+- [Public connect and UDP laws](../../core/std/tests/net.hirsel)
+- [HTTP rebinding law](../../core/std/tests/http_fetch.hirsel)
+- [Native own-address law](../../core/tools/net_own_address.py)
+- [TURN peer policy law](../../core/programs/turn/policy_laws.hirsel)
 
 ## Unix-domain sockets
 
@@ -657,7 +558,7 @@ its one line names the missing operation.
 Law: for every pair of Net rule lists, `net.narrow` keeps a `Unix` rule exactly when both
 lists hold it. Each operation that designates a Unix endpoint succeeds only under a matching
 rule of its originating Net. Opening an unbound datagram socket designates no endpoint and
-gives no endpoint authority. A connected send uses its previously authorized peer, a receive
+gives no endpoint authority. A connected send uses its authorized peer, a receive
 needs a bound socket, and accepted streams and existing connections keep the authority they
 were made with. The host, a replay and a served Net make the same checks.
 
@@ -709,7 +610,7 @@ can change.
 iOS does not offer, so a program that reaches a Unix operation is refused at build for both
 iOS targets ([EMB-7](embed.md#emb-7-capabilities-on-ios)).
 
-**The macOS provider** (macOS slice S7). Darwin cannot bind or connect a Unix socket
+**The macOS provider**. Darwin cannot bind or connect a Unix socket
 through a descriptor, and a socket file cannot be opened there to pin it. So the macOS
 provider resolves and pins the parent as above, enters it with `pthread_fchdir_np`, and binds
 or connects by name. The parent components are still resolved through no symbolic link and
@@ -841,40 +742,6 @@ alpn)`, answered `Accepted(protocol)`, also join `NetOp` and `NetReply`; their f
 checks are in [TLS-9](tls.md#tls-9-server-handshake).
 
 ## UDP
-
-Version note (2026-11-24, media-udp-amend-2225): closes the 13 findings of the
-media-udp-attack-2219 review. A group is one exclusively bound socket that the host
-dispatches, with no `SO_REUSEPORT`. Charges are refunded at a recorded retirement and
-not at the drop. An opened socket receives only from sources its `UdpSend` rules cover.
-Sends run in bounded windows, and an empty datagram ends a GSO train. Served receives stage
-packet records apart from payload bytes. Each ring holds a completion reservation per
-socket, and both calls take byte steps. `NetError` gains `Exhausted`.
-
-Version note (2026-11-24, media-udp-amend2-2245): closes the ten findings of the
-media-udp-recheck-2240 review. Both backends now share one datapath: `recvmmsg` and
-`sendmmsg` on the owner's poller, with io_uring giving only readiness. No datagram and no
-retirement waits on a completion. A helper's join keeps every unretired socket's charge
-held. A sealed port retires its sockets. A member queue has one fixed owner, the intake. GRO
-records split by a checked stride, and a cut record loses whole datagrams only. UDP host work
-on a poller shares one budget per turn. A send window counts iovecs as well as messages. The
-host allowance is a nominal per-run admission. A group's throughput is qualified apart from
-the standalone target.
-
-Version note (2026-11-24, media-udp-amend3-2259): closes the eight findings of the
-media-udp-recheck2-2256 review. A datagram split from a `UDP_GRO` record is truncated, like
-any other, when it is the first of a batch and the caller's buffer is short. Each poller
-gets a **completion ring** whose queue cannot overflow, and zero-copy sends move to it. Each
-readiness poll arm has its own identity. Member readers and writers publish their waiters
-and then recheck, with a sequentially consistent fence on both sides. A writable edge wakes
-every member writer waiting on the group's socket. The turn budget starts no step that does
-not fit what is left, and reaping counts every completion it examines. Served packet
-staging is paid from the port's room. The receive-mode comparison kept readiness
-receive with `recvmmsg`. The section ends with the [UDP build laws](#udp-build-laws).
-
-Version note (2026-11-24, uring-cq-size-2455): the completion ring's queue is sized to one
-submission batch (128 entries) instead of 65,536, which cost about 1 MB resident per
-poller. Overflow is kept by `IORING_FEAT_NODROP` and drained every turn, file operations no
-longer wait for a completion credit, and a dropped completion on that ring fails the poller.
 
 UDP gives programs IP datagrams for media, QUIC and DNS-like protocols. Its operations
 move **batches**: one call receives or sends many datagrams, so a program pays one call,
@@ -1183,7 +1050,7 @@ wait returns `EBADR`, and every reader and writer parked on it rechecks.
 A reader leaves the waiting state by a wake, a deadline or a cancellation. On a deadline or
 a cancellation it swaps its word to empty. If the swap returns empty, the intake has already
 taken the waiter and a wake is in flight. That wake later reaches a call that is no longer
-waiting and is ignored, as a stale token is today. A member moves only between calls,
+waiting and is ignored,. A member moves only between calls,
 because a waiting call holds the handle. So a published waiter never travels with a move.
 The new reader checks its queue when it attaches and before every wait. A wake to the old
 poller is harmless.
@@ -1241,12 +1108,7 @@ provider, the host and `std.sim.udp` compute it with the same function:
   source address in network order (4 or 16 bytes) and the source port (2 bytes,
   big-endian), and `fnv1a64` is 64-bit FNV-1a (offset `0xcbf29ce484222325`, prime
   `0x100000001b3`, each byte XORed then multiplied, modulo 2^64). One source endpoint
-  always reaches one member. Shared vectors:
-  - `192.0.2.1:443` has key `04c000020101bb` and hash `0x8a708e0d333ba182`, so member 2 of 8;
-  - `198.51.100.7:50000` has key `04c6336407c350` and hash `0x5b30a0307882ad36`, so member
-    2 of 3;
-  - `[2001:db8::1]:4433` has key `0620010db80000000000000000000000011151` and hash
-    `0x313cf93d25cae0e6`, so member 230 of 1,024.
+  always reaches one member. [Steering laws](../../core/programs/quic/steer_laws.hirsel).
 - `Quic` reads only QUIC's version-independent header (RFC 8999 §5), so it treats v1, v2
   and every other version alike. A server using it issues every connection ID in this
   format: one first octet the server chooses (QUIC-LB keeps it for config rotation), then
@@ -1267,9 +1129,7 @@ provider, the host and `std.sim.udp` compute it with the same function:
   carries a DCID the server issued and reaches the member it names. A Retry token or a
   Handshake that names a member reaches that member whatever the source address. A
   client-chosen DCID whose bytes 1 and 2 happen to form a member field also goes to that
-  member, which is still a function of the DCID. A shared vector: the long-header DCID
-  `8394c8f03e515708` (its member field `94c8` is out of range for 8 members) hashes to
-  `0xa3c8f732fcd9bf08`, so member 0 of 8.
+  member, which is still a function of the DCID.
 
 Steering gives affinity only. A sender chooses its source address (spoofed) and its DCID
 bytes, so it can aim every datagram at one member. Steering promises no fairness and
@@ -1558,7 +1418,7 @@ family's unspecified address with port 0. A reply that fails any check fails the
 `Fail`, as an id reply does under the port contract. The caller validates all of this and
 reserves every id before it appends any handle, so a group is created whole or not at all. The caller has already checked the rules, the options and the
 handle state before queueing the call, and has admitted the pool. A simulated network
-(`std.sim.udp`, Wave 0.3) is a server over exactly these calls. It decides loss, delay,
+(`std.sim.udp`) is a server over exactly these calls. It decides loss, delay,
 reordering, duplication and address rebinding from its seed, applies the same `steer`
 function and the same named discards, and `hirsel test --sim` stands in for the host
 through it.
@@ -1674,8 +1534,7 @@ these rules:
 
 The counter cannot wrap in a ring's life: 2^62 arms at one per nanosecond take 146 years. A
 ring that would reach the end fails its poller with a resource failure. It never reuses an
-id. The ids replace the old registration tags as the poll's identity, so the 16-bit
-generation of a shared tag no longer decides staleness.
+id.
 
 **Poller turn budget.** All UDP host work on one poller shares one budget per poller turn. A poller turn
 handles at most 64 logical datagrams and copies at most 256 KiB of payload. A **logical
@@ -1784,125 +1643,10 @@ A move of a standalone socket removes its watch on the old poller and adds it on
 It carries every filled slot not yet delivered, and the cursor of a partly delivered record. A
 member's move touches no descriptor and no ring (NET-16, Member queues).
 
-**Target.** The build lane measures `udp_bind` sockets on Linux 7.0 loopback with
-1,200-byte payloads. One unit on one pinned core receives, counted as datagrams returned by
-`udp_recv`. One unit on another pinned core sends 64-packet logical batches to one peer,
-counted as packets committed by `udp_send`. Each side must reach at least 1.0 million
-datagrams per second. A 64 × 1,200-byte batch is 76,800 bytes, so it goes to the kernel as
-two trains under the 65,507-byte limit (54 and 10 packets), which make one window (2 messages,
-64 iovecs). The matched peer is `quinn-udp` (`recvmmsg` with `UDP_GRO`, `sendmsg` with
-`UDP_SEGMENT`) on the same CPUs, kernel and packet size, run from a minimal Rust loop with the
-same two-train split. Both arms report instructions and cycles per datagram.
-
-The target applies to `udp_bind` only. A group adds steering, a copy into the member queue,
-wakes across pollers and queue discards, so the standalone figure says nothing about it. The
-build lane qualifies a group separately, with no target number:
-
-- members both on the intake's poller and on other pollers;
-- a stated offered load (packets per second, sizes and the number of source endpoints);
-- delivered datagrams per member, and each named discard counted apart;
-- cycles per datagram on the intake core and on the member cores, and the p99 and p99.9
-  delay from intake read to member delivery.
-
-A group's receive rate is bounded by its one intake core in W0.1. Any deployment envelope (for
-example the number of 20 ms audio streams one endpoint carries) is quoted from that
-measurement per endpoint, never derived from the standalone target.
+A group's receive rate is bounded by its one intake core.
 
 ### UDP build laws
 
-The W0.1 build lane makes each law below pass, and writes it **red first**: the case is added
-to its named harness before the code it tests, and it fails there. A law's oracle comes from
-outside the code under test: a hand derivation from this spec, the kernel's own counters,
-or an exhaustive schedule. Each law exists because of the named finding of the
-media-udp-recheck2-2256 review. The laws for B1 and H1 to H4 are required, and the build
-does not close until they pass. The receive-mode law decides an end-state path. The medium
-laws (M1 to M3) are required as well, but each is a single case.
-
-- **`udp_gro_first_truncates` (B1).** *Scenario:* on loopback, a `UDP_SEGMENT` send of two
-  1,200-byte packets to a `udp_bind` socket with `slot_bytes` 65,792 (`UDP_GRO` on) reaches
-  it as one intact 2,400-byte record. A local GSO send reaches a GRO socket unsegmented
-  (NET-16). The first `udp_recv` has 100 bytes of `buf` spare and two entries. The second
-  has room for both. *Oracle:* NET-16 Receiving, steps 2 and 3, by hand. The first receive
-  returns `Ok(1)` with `len` 1,200, 100 appended bytes equal to the first packet's first
-  100, and `truncated` true. The second returns `Ok(1)` with the second packet whole. The
-  receive validator accepts both recorded deliveries. *Harness:* the NET law suite
-  (`core/std/tests/net.hirsel`), plus one replay of the recording through the receive
-  validator.
-- **`a_completion_overflow_burst_loses_no_completion` (H1).** *Scenario:* a production
-  poller issues 1,024 one-byte zero-copy TCP sends to a loopback peer and queues 1,024
-  one-shot file NOPs, one per unit, then enters without reaping until all are submitted.
-  The 3,072 completions are 24 times the 128-entry queue, and `IORING_SQ_CQ_OVERFLOW` is
-  set. *Oracle:* the count of submitted operations. Reaping with one-second turns calls each
-  file reply exactly once, recycles every transmit slot after 1,024 notifications, and ends
-  within five seconds, so no turn slept while the overflow list held completions. The ring's
-  `cq_overflow` word stays 0, and the peer reads the 1,024 sent bytes. *Harness:* the
-  reactor tests (`crates/hirsel-core-net/src/reactor/tests.rs`).
-- **`replaced_watch_leaves_one_poll` (H2).** *Scenario:* register a UDP socket on an io_uring
-  poller and run overflow recovery twice in a row without reaping. Then reap everything,
-  including the old watches' terminal `-ECANCELED` completions, and tear the socket down.
-  *Oracle:* the kernel's `PollList` in the ring's `/proc/self/fdinfo` entry
-  (`fdinfo.c:231`). Its rows name no file or `user_data`, so the law counts them against
-  the ring's count before registration: the readiness ring also holds the poll on the
-  completion ring's descriptor. After pending task work and submissions settle, it lists
-  one more armed poll and none more after teardown. The law also puts a readable edge in
-  pending task work to get `-EALREADY` from removal, then checks the same poll count after
-  the retry. With 32 watches and recovery invoked again before reaping, the next turn fits
-  at most 64 of its 96 submission entries and carries the rest. *Harness:* the reactor tests.
-- **`member_reader_never_misses_its_wake` (H3).** *Scenario:* the reader's three steps
-  (publish, fence and recheck, park) and the intake's three steps (store the write index,
-  fence, swap the word and wake), run under every one of the 20 interleavings of those six
-  steps, with an unlimited deadline. The wake from an earlier turn is already reaped. A
-  test-only seam in the member queue pauses each side between steps. *Oracle:* exhaustive
-  enumeration against the invariant that no interleaving ends with a nonempty queue, a
-  parked reader and no wake queued for its poller. The check-then-publish order of the
-  finding fails the schedule *reader checks, intake stores and sees no waiter, reader
-  publishes and parks*. *Harness:* the reactor tests. The fences' weak-memory role is
-  argued in NET-16 and is not tested by this enumeration.
-- **`every_member_writer_is_woken` (H4).** *Scenario:* two waiters arm the write direction
-  of one registration (members 0 and 1 of a group), and then one writable edge is
-  dispatched. A third case cancels one waiter before the edge. *Oracle:* by hand from NET-16
-  Member writers. The edge readies both tokens. With a cancellation, it readies only the
-  other, and the cancelled token is never readied. Today's registry keeps one write waiter
-  per socket, and the second `arm` replaces the first (`reactor.rs`, `Sockets::arm`), so
-  the law is red. *Harness:* the reactor tests, beside
-  `a_writer_parked_beside_a_waiting_reader_is_woken_alone`.
-- **`udp_receive_mode` (build comparison).** *Scenario:* readiness receive and multishot
-  completion receive ran on Linux 7.0 loopback, on the same CPUs, kernel, pool options, `UDP_GRO` setting and
-  turn budget, through the same `udp_recv`. Each arm is measured at two shapes:
-  - **One busy source**: the NET-17 Target, one `udp_bind` socket fed 1.0 million 1,200-byte datagrams
-    per second in 64-packet sends from one source.
-  - **Many media sources**: 100,000 datagrams per second, from 2,000 source endpoints at 50 per second each
-    (20 ms audio). Each has a 200-byte payload, chosen to cover a 64 kbit/s Opus frame with
-    its RTP header and SRTP tag. This case runs once on a standalone `udp_bind` socket and once on
-    a `Hash`-steered group of 8 members, 4 on the intake's poller and 4 on others.
-
-  *Oracle:* the measurement, matched as the host rules require. Each arm and shape reports:
-  system calls per second on the receiving threads, counted by `raw_syscalls:sys_enter`,
-  with receive calls and `io_uring_enter` counted apart; instructions and cycles per
-  delivered datagram, with cycles from 60 interleaved pairs on shielded CPUs; delivered
-  datagrams and each named discard; and the p99 and p99.9 delay from send to `udp_recv`
-  return for every workload, plus the interval from intake read to member delivery for the group. *Decision:* the completion
-  arm wins only if, for one busy source and both runs with many media sources, it spends at least 3% fewer cycles per
-  delivered datagram, delivers no fewer datagrams, and keeps p99 within 1.10× of readiness.
-  Every other outcome is a readiness win, including a split between shapes or a difference
-  within 3%. The tie goes to the arm that needs no buffer ring and no completion
-  reservation for receive. **Result:** readiness receive won on S1 and on the group.
-  The group had 23 complete pairs before ring allocation failed. The paired mean completion
-  cost was 24.9% higher, with a 95% confidence interval of 23.6% to 26.3%. The build kept
-  `recvmmsg`. The NET-17 Target bench retains the three workload shapes.
-- **`turn_budget_starts_only_what_fits` (M1).** *Scenario:* the finding's turn: four
-  65,507-byte datagrams copied to member queues, then a ready kernel queue with 65,536-byte
-  rooms. *Oracle:* by hand. The read asks for 0 messages, a fifth copy waits, and the next
-  turn starts with the next runnable source and admits the read. *Harness:* the reactor
-  tests.
-- **`reaping_counts_every_completion` (M2).** *Scenario:* 129 removal answers queued on a
-  readiness ring. *Oracle:* by hand. One turn examines 128 and leaves 1, and the next turn's
-  wait has a zero timeout. Today's reap loop takes all 129 (`uring.rs`, `reap`), so the law
-  is red. *Harness:* the reactor tests.
-- **`served_staging_has_one_payer` (M3).** *Scenario:* one spare entry, 48 bytes free in the
-  port's room and 0 in the server's current limit, and then the reverse balances. Each is
-  settled once by a reply, a `Fail`, a withdrawal, a dropped call and the seal. *Oracle:*
-  MEM-24 Charge parity, by hand. The first stages the record and the second raises
-  `Capacity` in the server. After each settlement the room is back to its starting balance
-  and the current limit is unchanged. *Harness:* the native Net provider laws
-  (`core/std/tests/net.hirsel`).
+- [UDP laws](../../core/std/tests/net.hirsel)
+- [Native UDP runner](../../core/tools/std_native.py)
+- [Runtime networking laws](../../crates/hirsel-core-rt/src/net_tests.rs)

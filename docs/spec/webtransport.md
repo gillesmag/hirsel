@@ -1,11 +1,5 @@
 # WebTransport over HTTP/3
 
-*Specified 2026-11-26 (sfu-pool-media-w2-spec-2888, Media Wave 2 package 2 of 4); design
-review media-w2-spec-fix-2918. TS1 to TS5 implement static QPACK, HTTP/3 CONNECT,
-sessions, flow control across pooled sessions and browser certificate rotation.
-T5 browser qualification has its own gate.
-Rules WT-1 to WT-7 and laws T1 to T10 apply.*
-
 `webtransport` is a sans-IO HTTP/3 server and client with only what WebTransport needs. It is
 written in Hirsel under `core/programs/webtransport` and runs over
 [QUIC](quic.md). It carries [MoQ](moq.md) to browsers, and gives a browser client of
@@ -16,7 +10,7 @@ the SFU a QUIC path beside WebRTC. It follows:
 - [RFC 9220](https://www.rfc-editor.org/rfc/rfc9220) extended CONNECT over HTTP/3, and
   [RFC 9297](https://www.rfc-editor.org/rfc/rfc9297) HTTP Datagrams and the Capsule Protocol;
 - [draft-ietf-webtrans-http3-17](https://datatracker.ietf.org/doc/draft-ietf-webtrans-http3/17/)
-  (2026-11-02, in Working Group Last Call), and its overview
+  and its overview
   [draft-ietf-webtrans-overview](https://datatracker.ietf.org/doc/draft-ietf-webtrans-overview/).
 
 The server answers ordinary requests and plain CONNECT with `404` and no body.
@@ -24,16 +18,16 @@ A well-formed extended CONNECT with a different protocol receives `501`.
 
 ## Scope
 
-| Area | In Wave 2 | Not in Wave 2 (and why) |
+| Area | Supported | Excluded |
 | --- | --- | --- |
 | HTTP/3 | control streams, SETTINGS, GOAWAY, HEADERS, DATA, the frame and stream-type registries, unknown-type skipping (RFC 9114 §9) | server push, PRIORITY_UPDATE: no consumer uses them; a received PUSH_PROMISE is `H3_FRAME_UNEXPECTED` (a server never receives one; a client never enables push) |
-| QPACK | static table, literal fields, Huffman decode and encode; `SETTINGS_QPACK_MAX_TABLE_CAPACITY` 0 | dynamic table: a WebTransport session has one CONNECT, so a dynamic table saves nothing (Design review, O3) |
+| QPACK | static table, literal fields, Huffman decode and encode; `SETTINGS_QPACK_MAX_TABLE_CAPACITY` 0 | dynamic table: a WebTransport session has one CONNECT, so a dynamic table saves nothing |
 | CONNECT | extended CONNECT with `:protocol` `webtransport-h3` for draft 17 and `webtransport` for the two browser profiles in WT-1 | other `:protocol` values (`connect-udp`, `websocket`) answer `501` |
 | Sessions | several per connection when both sides give flow-control limits (draft-17 §5); one otherwise | — |
 | Streams | unidirectional (type `0x54`) and bidirectional (signal `0x41`), each tagged with its session id | — |
 | Datagrams | HTTP Datagrams on the session's quarter stream id (RFC 9297 §2.1) over QUIC DATAGRAM | — |
 | Capsules | WT_CLOSE_SESSION, WT_DRAIN_SESSION, WT_MAX_DATA, WT_MAX_STREAMS, WT_DATA_BLOCKED, WT_STREAMS_BLOCKED | DATAGRAM capsules: QUIC DATAGRAM is mandatory here |
-| Browsers | Chromium and Firefox `new WebTransport(url, {serverCertificateHashes})` | Web PKI server certificates: ruled out for Wave 2 ([quic](quic.md) Design review, O4) |
+| Browsers | Chromium and Firefox `new WebTransport(url, {serverCertificateHashes})` | Web PKI server certificates are outside this profile (QUIC-3) |
 | Versions | draft 17 and the two server-side browser profiles in WT-1 | other draft codepoints |
 
 ## WT-1: Codepoints
@@ -94,10 +88,6 @@ The HTTP/3 and QPACK codes the package uses are RFC 9114 §8.1's and RFC 9204 §
 `QPACK_DECOMPRESSION_FAILED` (`0x0200`) and `QPACK_ENCODER_STREAM_ERROR` (`0x0201`). The
 package also sends `SETTINGS_MAX_FIELD_SECTION_SIZE` (`0x06`, RFC 9114 §4.2.2) as
 `Limits.header_bytes`.
-
-Because the draft is in Last Call, the IANA values may change at RFC publication. WT-1 is the
-only place they live, and law T1 checks each against the draft's text, so a change of
-codepoint is one table edit and one law update.
 
 ## WT-2: Shape
 
@@ -257,9 +247,7 @@ deadline, which the caller folds into the `quic` driver's wait.
    reason at a UTF-8 boundary; on a session not yet live it resets the CONNECT stream with
    `H3_REQUEST_CANCELLED`. The application hears no `Closed` for its own `close`. A server
    reads nothing after the request's HEADERS until it accepts (draft-17 §3.2): capsules the
-   client sent ahead are read on `Accept` and dropped with a refused request. Capsules other
-   than WT_CLOSE_SESSION and WT_DRAIN_SESSION, the DATAGRAM capsule among them, are skipped;
-   the flow-control capsules are TS4's (WT-5).
+   client sent ahead are read on `Accept` and dropped with a refused request.
 6. WT_DRAIN_SESSION and an HTTP/3 GOAWAY ask the peer to finish; `Draining` reports them.
    A client's sessions at or past a GOAWAY's stream id, and those it has not sent yet, were
    never processed (RFC 9114 §5.2) and are `Closed`; a GOAWAY id that grows, or from a server
@@ -379,98 +367,9 @@ A new connection pinned only to a certificate that has rotated out is refused wi
 
 ## Laws
 
-Red first in `core/programs/webtransport/laws.hirsel` unless named.
-
-- **T1 `codepoints_match_draft`.** Check the draft-17 and RFC registry rows in WT-1
-  against the documents. The session law covers negotiation
-  with the two legacy settings independently.
-- **T2 `qpack_static_vectors`.** RFC 9204 Appendix A's static table, and the field section of
-  RFC 9204 Appendix B.1, the only one that uses no dynamic table, decoded byte for byte. B.1
-  sends `/index.html` raw, and WT-6's encoder Huffman-codes it (8 bytes against 11), so the
-  encode vectors are derived by hand from Appendix A and RFC 7541's code; a
-  dynamic reference in any position is `QPACK_DECOMPRESSION_FAILED`, and a Set Dynamic Table
-  Capacity of 1 or an insert on the encoder stream is `QPACK_ENCODER_STREAM_ERROR`.
-  *Oracle:* the RFC.
-- **T3 `huffman_round_trip_and_vectors`.** RFC 7541 Appendix C.4's Huffman strings (QPACK
-  uses HPACK's code, RFC 9204 §4.1.2), then every byte string up to length 3 round-trips,
-  and EOS or padding over 7 bits is an error. *Oracle:* RFC 7541.
-- **T5 `browser_echo`.** Headless Chromium and Firefox, through `serverCertificateHashes`,
-  open a session, echo a bidi stream of 10 MiB and 1,000 datagrams, then close with code 7 and
-  reason `"bye"`, which the server reports as `Closed(_, 7, "bye")`. Nightly on Boat.
-  *Oracle:* the browser's `WebTransportCloseInfo` and the hashes. Run T5 and T10 with
-  `python3 core/programs/webtransport/browser/run.py --compiler HIRSEL --runtime PIC_ARCHIVE --linker LD_LLD --work DIR`.
-  Boat mints the echo identities in the VM. Chromium 153 and Firefox 155 use the WT-1
-  browser profiles for T5.
-- **T6 `buffered_streams_bounded`.** Under `sim.udp`, a client whose CONNECT is delayed
-  opens `buffered` + 5 streams: the first `buffered` are delivered once the session is
-  accepted, the rest are reset with `WT_BUFFERED_STREAM_REJECTED`, and a refused session's
-  buffered streams are reset too. *Oracle:* draft-17 §4.6.
-- **T7 `session_close_resets_its_streams_only`.** Two sessions on one connection; closing one
-  resets each of its streams with `WT_SESSION_GONE` and drops its datagrams while the
-  other's streams complete. *Oracle:* draft-17 §6.
-- **T8 `refusals`.** A CONNECT with a mismatched `:protocol` (`501`), a client offering
-  only an unsupported WebTransport codepoint (`H3_MESSAGE_ERROR` on its draft-17 CONNECT), a
-  missing `:authority` (stream error `H3_MESSAGE_ERROR`), an `:authority` outside
-  `authorities` (`404`), an Origin outside `origins` (`403`, and no session), no Origin with
-  `require_origin` (`403`), a second session without flow-control SETTINGS (CONNECT stream
-  reset with `H3_REQUEST_REJECTED`), a session past `sessions_per_connection` with flow
-  control (`429`), CONNECTs past `pending_connects` (`H3_REQUEST_REJECTED`), a field section
-  past `header_bytes` (`H3_MESSAGE_ERROR`, decoding stopped at the bound), a closed control
-  stream (`H3_CLOSED_CRITICAL_STREAM`), a server without `H3_DATAGRAM` (the client closes
-  with `WT_REQUIREMENTS_NOT_MET`), a client without `H3_DATAGRAM` (its CONNECT is reset with
-  `H3_MESSAGE_ERROR`: draft-17 §3.1 makes such a client's sessions malformed and does not close
-  the connection), and an ordinary request or plain CONNECT (`404`). *Oracle:* the sections cited in WT-1, WT-3, WT-5 and WT-6.
-- **T9 `session_flow_control`.** A peer that writes past `data` while the application reads
-  nothing, or resets a stream with a final size past it, or opens past `streams_uni`, gets
-  `WT_FLOW_CONTROL_ERROR` on that session only, and the connection's other session carries
-  on; in the simulated case, the application consumes four bytes and observes a window update. Two clients
-  whose first sessions are both on stream 0 get distinct handles, and one's `close` leaves
-  the other's session live. *Oracle:* draft-17 §5.
-- **T10 `certificate_rotation_accepts_either`.** A client given `certificate_hashes` before a
-  rotation (`[old, new]`) connects both before and after `rotate`; a client pinned to `[old]`
-  only connects before and is refused with `Refused(Pin)` after; a connection made before
-  the rotation stays up across it. A certificate valid for 15 days is refused by
-  `browser_identity` before it can be served. *Oracle:* the W3C rule, and
-  QUIC-3's any-pin rule.
-
-## Build slices
-
-| Slice | Content | Depends on | Laws |
-| --- | --- | --- | --- |
-| **TS1** QPACK and frames | HTTP/3 frames, stream types, static QPACK, Huffman | — | T1, T2, T3 |
-| **TS2** HTTP/3 connection | control streams, SETTINGS, GOAWAY, the CONNECT exchange, 404 for others | quic QS4 | T8 (H3 rows) |
-| **TS3** Sessions | `SessionHandle`, the unified `Endpoint`, the stream wrappers, WT streams and datagrams, buffering, capsules, close and drain | TS2, quic QS7 | T6, T7 |
-| **TS4** Flow control and limits | WT-5, pooled sessions, `Limits` | TS3 | T8, T9 |
-| **TS5** Browsers | WT-7 rotation; browser laws on Boat | TS4, quic QS8 | T5, T10 |
-
-T5 is a nightly browser qualification. Laws T6, T8 and T9 bound
-memory and block.
-
-## Prior art
-
-Goose (/tmp/ref-goose at `d5ae5bb`) has no HTTP/3. References: quiche (/tmp/ref-quiche at
-`ac43c0d`, quiche/src/h3), moq-rs (/tmp/ref-moq at `d791d54`, its `web-transport` dependency in
-rs/moq-relay and rs/moq-tokio), quinn (/tmp/ref-quinn at `75d08d9`, no HTTP/3 of its own).
-
-| Source | Mechanism | Verdict |
-| --- | --- | --- |
-| quiche h3 | HTTP/3 as a layer over the transport's stream API, polled for events (quiche/src/h3/mod.rs `Connection::poll`) | **ADOPTED** as `receive` over `quic.Event`s |
-| quiche h3 | full QPACK with dynamic table (quiche/src/h3/qpack) | **NOT TAKEN**: static only (WT-6, O3) |
-| quiche h3 | generic request/response HTTP/3 server | **NOT TAKEN**: `std.http` is the HTTP server; this package refuses non-WebTransport requests |
-| moq-rs | WebTransport as one of two transports under MoQ, native QUIC the other (rs/moq-relay, rs/moq-tokio) | **ADOPTED** in [MoQ](moq.md) MOQ-1 |
-| Goose | one obvious path per capability | **ADOPTED**: one WebTransport draft, one QPACK mode |
-
-## Design review
-
-Rulings of the media Wave 2 design review (VERDICT-MEDIA-W2, 2026-11-26), applied above:
-
-- **O1 (draft 17 and browser profiles, amended 2026-11-28).** The server accepts the two
-  legacy SETTINGS listed in WT-1.
-
-Not ruled by the review; the standing choice is kept as written:
-
-- **O2 (a WebTransport browser client of the SFU).** Not specified in Wave 2: MoQ over
-  WebTransport is the browser QUIC path, and a second media framing over WebTransport
-  datagrams would be a second path for one capability.
-- **O3 (static-only QPACK).** Static only. Every browser must accept a peer advertising table
-  capacity 0 (RFC 9204 §3.2.3), and law T5 exercises it against Chromium and Firefox.
+- [Codepoint and QPACK laws](../../core/programs/webtransport/laws.hirsel)
+- [CONNECT negotiation and refusal laws](../../core/programs/webtransport/session_laws.hirsel)
+- [Buffering, close and stream laws](../../core/programs/webtransport/stream_laws.hirsel)
+- [Session flow-control laws](../../core/programs/webtransport/flow_laws.hirsel)
+- [Certificate laws](../../core/programs/webtransport/certificate_laws.hirsel)
+- [Browser qualification runner](../../core/programs/webtransport/browser/run.py)

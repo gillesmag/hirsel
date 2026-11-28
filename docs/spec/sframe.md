@@ -1,53 +1,8 @@
 # SFrame: end-to-end media encryption
 
-Version note (2026-11-25, sframe-import-build-2702, E1 built): slice E1 is built on TLS-8
-slice T16. SFRAME-2 to SFRAME-13, the keying cost, the cost targets and the build laws now
-describe the schedule build. The byte-keyed API, `salt_of` and the library's key and salt
-derivation are gone; `ratchet_key`, a distribution helper, keeps its one HKDF over `std.hmac`.
-
-Version note (2026-11-25, sframe-activate-2688): `sframe@1` ships in the toolchain bundle. A
+`sframe@1` ships in the toolchain bundle. A
 program outside the repository binds it as `sframe = { major = 1 }`; the toolchain supplies it
-with `media_bits@1` ([building](../building.md#the-installation)). `remove_generation` answers
-`false` for a generation of `2^(64 − bits)` or more, as `install_ratcheted` refuses one, instead
-of removing the installed generation it aliases after the shift (SFRAME-8, law K2).
-
-Version note (2026-11-25, sframe-import-build-2702 v6): v6 applies the import attack
-(sframe-import-attack-2699) to SFRAME-14 before E1 builds it. `sender` and `Follow` take `at`,
-the step of the imported bytes, so a granted key resumes at a stored step in one core call
-(M3). `install` takes the schedule and issues its own opener, `install_from` replaces
-`opener` (S2), and a generation keeps its last forward candidate (S3). Intermediate openers
-are all or nothing (S1), and a `Capacity` from a packet operation is the caller's
-`Capacity` with nothing advanced (M4). The one-sender claim is narrowed to what TLS-8's new
-send-key registry gives (M1), the erasure claims to what survives a ratchet (M2, S5), and a
-granted send key is a resumed key (S6). A core key-seal operation to replace `ratchet_key`
-is an open item (S7).
-
-v4 (sframe-fixes-2680) applies the crypto recheck
-(sframe-recheck-2678).
-- **B1:** the ranged AAD now binds the frame's NAL start codes as `enc(starts)` (SFRAME-9). Before
-  v4 an on-path party could merge two NALs, by rewriting a start code as an escaped body, or split
-  one, by deleting an emulation-prevention byte, and the frame still opened with output that
-  differed from the sender's. Every ranged tag changes; the wire length does not.
-- **F1:** `jump` now bounds an empty window too, anchored at its floor, so one member frame no
-  longer blacks out a key before its first frame or a ratchet step (SFRAME-7), and a caller with
-  `jump` set installs with a floor near the sender's CTR (SFRAME-13).
-- **F2:** a sender resumed from a `Mark` at or past the volume limit is `Exhausted`, from `seal` as
-  from `reserve`, instead of trapping (SFRAME-5).
-- The recheck's notes correct three claims: two forward commits can evict the real step (SFRAME-8),
-  the framing is not in the AAD (SFRAME-9), and G1's rewrite cases rest on `oracle.py`'s reading of
-  libwebrtc (build laws).
-
-v3 (sframe-c9a-spec-2642) is the text as built. It names the
-built API (`current_kid`, `wire_bound`, the `ranges` helpers), and its law G2 covers H.264 only,
-because headless Chromium 153 has no H.265 encoder. v2 was amended after the crypto attack
-(sframe-attack-2649). The Annex B escape is now a bijection (SFRAME-9), H.264 parameter sets
-are made stable against Chrome's receive-side SPS rewrite (SFRAME-10), a ratcheted `base` is
-the key at its step and a receiver can be advanced (SFRAME-8), ranged capacity and length rules
-are bounded before any CTR is spent (SFRAME-9), and sender reservations, receive floors, a
-jump bound and the per-track rule close S1 to S5. v1 (same day) was the first text of SFRAME-1
-to SFRAME-13, the C9a item of the SOTA video-calls plan. The sections end with
-[decisions](#decisions), [build laws](#build-laws), [cost targets](#cost-targets) and
-[build slices](#build-slices).
+with `media_bits@1` ([building](../building.md#the-installation)).
 
 This text defines the package `core/programs/sframe/`. It is a pure library implementing
 [RFC 9605](https://www.rfc-editor.org/rfc/rfc9605) (SFrame) with the cipher suite
@@ -87,11 +42,10 @@ base-key bytes through `secret.seal` and `import_sframe`.
 Who uses it:
 
 1. server-side group members holding keys, such as AI voice agents and recorders;
-2. MoQ end-to-end encryption (Wave 2.3), which uses the RFC framing (SFRAME-12);
+2. MoQ end-to-end encryption, which uses the RFC framing (SFRAME-12);
 3. a Hirsel-native client SDK, and the JavaScript transform Hirsel ships for browsers.
 
-The JavaScript transform implements this text over WebRTC Encoded Transform, Baseline since
-Chrome 141. No browser ships native SFrame.
+The JavaScript transform uses WebRTC Encoded Transform.
 
 `sframe` is not `core/std`: SFrame is a media-framing protocol, not a general primitive.
 
@@ -101,7 +55,7 @@ Chrome 141. No browser ships native SFrame.
 
 `sframe` implements RFC 9605 §4.2 to §4.4 and §5.1 for suite 0x0004, plus a ranged
 framing for encoded-transform tracks; everything else in RFC 9605 and its neighbours is out of
-scope or a named later slice.
+scope.
 
 In scope:
 
@@ -251,15 +205,7 @@ length as `Invalid`. The import policy fixes permitted seal and open directions
 derivation. An issue that returns a `ScheduleError` gives `Schedule(e)` and installs
 nothing.
 
-Check against the vector (RFC 9605 C.3, suite 0x0004, recomputed with Python `hmac` and
-`cryptography` for this text):
-
-- base key `00..0f` and KID `0x123` give `sframe_secret` `d926952c…314c40c0`;
-- `sframe_key` is `d34f547f4ca4f9a7447006fe7fcbf768`;
-- `sframe_salt` is `75234edefe07819026751816`.
-
-Law V2 checks these through the ciphertext a schedule's sealer gives; TLS-8 PC12 checks the
-schedule directly.
+[RFC 9605 vectors](../../core/programs/sframe/vectors.hirsel)
 
 ### SFRAME-5: Sealing
 
@@ -752,30 +698,7 @@ sender computes one, because the receiver reads the layout from the trailer.
   clear keyframe bytes and the RTP stream reveal anyway. SEI, AUD and the other NALs are
   encrypted beyond their headers, which keeps SEI user data private. LiveKit leaves leading SEI
   clear; this text does not.
-- **Browser evidence (law G2).** The H.264 rule is checked against Chromium itself:
-  a capture script drives headless Chromium through a loopback peer connection with
-  `RTCRtpScriptTransform` on both ends, sets each sender frame's data to a given byte string,
-  and records what the receiver's transform is handed. A Chrome-to-Chrome capture cannot see
-  M1-class failures, because Chrome's own sender has already normalized, so the capture sends
-  frames from a non-libwebrtc encoder (`ffmpeg`'s `libx264` with B-frames, whose SPS meets a
-  rewrite condition) as well as Chrome's own:
-  - Chrome's own H.264 frames, sealed by `oracle.py` with the rules here, arrive unchanged
-    and open.
-  - The native frames sealed without normalizing arrive with their SPS rewritten and are
-    discarded: `Malformed` when the rewrite changes the SPS length, as `libx264`'s does,
-    since the trailer's ranges no longer meet the start codes, and `Tampered` otherwise.
-    `h264` refuses them as `Unstable`. This is the failure the gate exists to see.
-  - The same frames after `normalize_h264` arrive unchanged and open, and `normalize_h264`'s
-    SPS equals the SPS Chrome produced from the raw one, trailing zeros aside.
-  - If Chrome inserts or drops NALs (for example out-of-band `sprop-parameter-sets`, which
-    Hirsel's SDP never signals), the codec's rule is re-gated like B3.
-  - H.265 is not captured: headless Chromium 153 offers no H.265 encoder, so no H.265 frame can
-    be sent. Its rule rests on G1 and on libwebrtc's H.265 depacketizer, which rewrites
-    nothing. A Chromium build with an H.265 encoder adds those cases to G2.
-  - The capture (`capture.mjs`, run by `oracle.py g2`) uses Chromium's fake camera, and the
-    receiver's transform records frames without decoding them. It never calls
-    `generateKeyFrame()`, which stops Chromium 153's encoder; the receiver's keyframe requests
-    bring keyframes instead.
+- [Browser codec capture and vector runner](../../core/programs/sframe/oracle.py).
 - **Pre-authentication parsing.** The sender's parsers read its own encoder's output. The
   receiver parses only the trailer and, for Annex B, the start codes and escapes. Both are
   linear, bounded by `l.frame` and `l.ranges`, and total.
@@ -833,24 +756,11 @@ webrtc package's.
 - **Counters.** Count `Discard` reasons and `NoKey` per track. An elevated `Tampered` rate is
   a forgery signal (RFC 9605 §7.5).
 - **Metadata.** Use authenticated metadata only after `open` succeeds (RFC 9605 §9.4).
-- **What the SFU must guarantee for an E2EE track** (C9b, a separate lane after the AV1
-  follow-ups, about size S):
+- **What the SFU must guarantee for an E2EE track**:
   - route on the RTP header and the DD only;
   - read only the clear ranges of SFRAME-10: VP8's 3 or 10 bytes, and H.264 and H.265 NAL
     headers, parameter sets and slice-header prefixes. The parameter-set check stays;
   - treat RED blocks as opaque.
-  - Law: W9's vectors with every byte outside the clear ranges replaced by random bytes route
-    identically.
-
-## Keying end state
-
-This section was specified by sframe-import-spec-2696 (v5), and slice E1 builds it. The clean
-end state is a TLS-8 SFrame schedule
-([TLS-8](tls.md#tls-8-packet-ciphers-and-key-agreement), SFrame schedules). Base keys,
-`sframe_secret`, salts and ratchet outputs never become program bytes, and core guarantees one
-sealer per ratchet step and KID. TLS-8 prefers schedules to generic derivation sinks for the
-same reasons: fixed labels, fixed output boundaries and one purpose per output. E1 is built
-(sframe-import-build-2702), and SFRAME-2 to SFRAME-13 describe it.
 
 ### SFRAME-14: Keys from a TLS-8 schedule
 
@@ -861,9 +771,7 @@ reservations, its volume limit and its framing.
 [TLS-8](tls.md#tls-8-packet-ciphers-and-key-agreement) defines the SFrame
 schedule types and operations.
 
-- **The byte-keyed API goes.** No sender or receiver takes a `Bytes` base key.
-  - `salt_of` is deleted, `ssrc_key` is never built, and the library's key derivation over
-    `std.hmac` goes with them.
+- No sender or receiver takes a `Bytes` base key.
   - `ratchet_key(base: Bytes) -> Bytes` stays, as a **distribution** helper only. A party
     that hands out a sender key holds it as bytes: it made the key in the run or received it,
     and a key distribution sends bytes. On a join it must hand the joiner the current step's
@@ -874,15 +782,11 @@ schedule types and operations.
     from there (sending and following, below). So the helper is for keys the program made
     or received as bytes, and never a route for a granted key, which cannot be handed to a
     joiner from inside the run at all.
-  - No test or interop surface keeps them. A test vector, or a key that arrives as bytes (a
+  - A key that arrives as bytes (a
     browser peer's key over `runner.room`), becomes a schedule through
     `secret.seal(bytes, "sframe_import(..)")` and `import_sframe`. That path is two calls, and
     it goes through the same spent mark and ledger as a granted key. `ratchet_key`'s output
     is used the same way.
-  - A byte path kept for tests would be a second key path without the guarantees, which is the
-    stepping stone /wholehog rules out. The vectors lose nothing by going through the import:
-    they check the schedule's derivation, not a library copy of it.
-  - `SframeError`'s `Secret(secret.SecretError)` becomes `Schedule(schedule.ScheduleError)`.
 
   Every refusal returns what the call took, as TLS-8's constructors return a share. The
   library's own `Invalid` and `Keys` checks come first. A schedule refusal is
@@ -894,7 +798,7 @@ schedule types and operations.
     distance is over `2^16`. It then issues `sframe_sealer(keys, step − at, kid, from.ctr)`,
     where `kid` is the scheme's current KID, so a sender resumed at a stored step from a
     granted key reaches that step's key in the one call that issues its sealer, and a
-    refusal leaves the schedule where it was (attack 2699 M3). The sender then owns the
+    refusal leaves the schedule where it was. The sender then owns the
     schedule and the sealer. A KID outside the import's block is `Schedule(Invalid)`.
   - Within the run, one schedule is owned by one `Sender`, a second import of the same
     designation is `Spent`, and a second `send` import of equal bytes by any route is
@@ -917,9 +821,9 @@ schedule types and operations.
     `PacketError.Capacity(c)` from `seal_into` is `Capacity(c)` from `seal`, and from
     `open_into` or `open` it is `OpenError.Capacity(c)`. The library advances its CTR,
     volume and window only after the core call succeeds, so such a refusal changes nothing
-    and the next seal uses the same CTR (law S1, attack 2699 M4). `Reused`, `Range` and
+    and the next seal uses the same CTR (law S1). `Reused`, `Range` and
     `TooLong` are ruled out by the library's checks, so one of them is a failure of the
-    library, as the AEAD sink's refusal is today.
+    library,.
   - `install_from(r, kid, s, floor)` installs `sframe_opener(keys, 0, kid)` on the sender's
     schedule. A member that holds a shared group key as `send,<own kid>,0` uses it to open
     the other members' KIDs. It is `Schedule(Invalid)` for a KID inside the block.
@@ -939,18 +843,18 @@ schedule types and operations.
   - A forward candidate at distance `d` is `sframe_opener(keys, d, kid(s + d))`. The
     generation keeps its last candidate, `(d, opener)`, until a commit or `advance` and
     reuses it for the next frame at that `d`, so a stream of forged frames at one `d` costs
-    one ratchet run and one key expansion, then one AEAD open a frame (attack 2699 S3). The
+    one ratchet run and one key expansion, then one AEAD open a frame. The
     candidate is admitted from the current limit, 1024 bytes, and is not counted in
     `l.keys`.
   - **When the candidate authenticates**, the library issues openers for the intermediate
     steps that the new current step retains, `max(1, d − keep) ≤ j < d`, all or nothing: if
     one is refused with `Capacity(c)`, the ones issued are dropped, the schedule does not
     move, the frame's window is not marked, and `open` answers `Capacity(c)`. The caller
-    frees memory and offers the frame again (attack 2699 S1). Then `sframe_ratchet(keys, d)`
+    frees memory and offers the frame again. Then `sframe_ratchet(keys, d)`
     commits, which cannot fail, and the candidate becomes the step's opener.
   - **When the candidate fails**, it is kept for the next frame at that `d`, the schedule
     never moved, and its 1024 bytes stay admitted until a commit, `advance` or removal.
-  - **What survives a ratchet** (RFC 9605 §5.1, "deleted promptly"; attack 2699 S5). Once
+  - **What survives a ratchet** (RFC 9605 §5.1, "deleted promptly"). Once
     the schedule passes a step, that step's base key and PRKs are gone, and so are the
     imported bytes, which the import zeroed (TLS-8, imports). What remains is the
     `sframe_key` and `sframe_salt` of each retained step and KID, in its opener, for up to
@@ -975,8 +879,6 @@ schedule types and operations.
     `send,<own kid>,0`, with a `Fixed` sender and `opener` for the other KIDs. The library
     does not ratchet a shared key, because its ratchet is the sender-key ratchet of
     RFC 9605 §5.1. A rekey is a new key.
-  - **MLS** (§5.2) stays out of scope (SFRAME-1). An exporter inside a future MLS schedule
-    would reach this library as an import grant.
 - **What stays the caller's** (SFRAME-13 at E1):
   - KID assignment, and issuing each sender its key once, to one run. Core cannot connect
     `base_key[i]` with `base_key[i + 1]`, or a key with the same key in another run.
@@ -984,8 +886,7 @@ schedule types and operations.
   - The volume, the reservation store and the framing per key. A granted send key is a
     resumed key unless its issuer states it is fresh for this run: a `file:` or `env:` grant
     is the same bytes in every run. A sender on a granted key takes `from` from the
-    reservation store, and `Mark(0, 0)` is for a key the run made or was just handed (attack
-    2699 S6).
+    reservation store, and `Mark(0, 0)` is for a key the run made or was just handed.
   - A key that reaches a member as program bytes is sealed into a schedule at once. Sealing
     copies the bytes and zeroes the program's source buffer (TLS-5), and the import zeroes
     the sealed copy. What stays is any other copy the program made, and the recording of
@@ -1001,10 +902,6 @@ schedule types and operations.
   is one core call that takes one step. A ratchet or candidate is one call of at most 16
   ratchet steps (`forward` is at most 16), and a resume is one call of at most `2^16`, where
   the library HKDF ran one call per step.
-- **Laws at E1.** These are in the same harness, beside TLS-8's PC12 to PC14, and repeat none
-  of them.
-  The [build laws](#build-laws) cover V2, K1, K2, S1 and I1.
-
 ## Consumer contract coverage
 
 | Plan item (C9) | Where |
@@ -1016,90 +913,16 @@ schedule types and operations.
 | `UnencryptedRanges` hook over `media_bits` | SFRAME-9, SFRAME-10 |
 | Replay window; TLS-8 opener-window decision | SFRAME-7 |
 | `moq_e2ee` superseded | SFRAME-12 |
-| SFU E2EE-safe routing law | SFRAME-13, lane C9b |
-
-## Prior art
-
-- **RFC 9605 and its test vectors**: the C.1 header cases and C.3's suite 0x0004 case, also
-  published as JSON in the sframe-wg repository at commit `025d568`.
-- **draft-ietf-avtcore-rtp-sframe-02** (January 2026): the payload descriptor, the two modes,
-  `a=sframe`, and per-SSRC keys.
-- **Discord DAVE** (daveprotocol.com, libdave):
-  - codec-aware unencrypted ranges authenticated as AAD, with Opus fully encrypted;
-  - an MLS-exported per-sender key with a hash ratchet;
-  - a truncated 8-byte tag and a custom footer, which are not taken.
-  - It handles H.26x start-code emulation by resealing under a new nonce, up to 10 times
-    (libdave `encryptor.cpp`), and leaves H.265 slices clear for the 2-byte header only.
-- **LiveKit E2EE** (client-sdk-js FrameCryptor, its native FrameCryptor in webrtc-sdk): it
-  keeps VP8's 10 or 3 bytes clear, and for H.264 and H.265 every byte up to two bytes into the
-  first slice. It reseals H.264 IDR frames until the PPS id reads right, normalizes 3-byte start
-  codes, and escapes ciphertext and trailer with `writeRbsp` (read in `src/e2ee/worker/`
-  `FrameCryptor.ts` and `naluUtils.ts` on main, 2026-11-25). Its trailer is LiveKit's own, not SFrame,
-  and the SFU strips its `LKTS` trailer (`pkg/sfu/packettrailer/packet_trailer.go`), which
-  shows that SFU-side awareness of E2EE framing is needed in practice.
-- **Hirsel `srtp`**: the replay window after authentication, local `Discard` reasons, and
-  refusals that consume no counter. The ranged framing's local discard names are `srtp`'s.
-
-## Decisions
-
-Each decision gives its reason and how hard it is to reverse.
-
-| # | Decision | Why | Reversal |
-| --- | --- | --- | --- |
-| D1 | No core change; the base key and salt are program bytes, and the AEAD key sits behind the secret boundary | Required by the brief, and the salt cannot come from a `Secret` | Reversed by D16 when slice E1 lands |
-| D2 | The per-KID AEAD key comes from `derive_hkdf_sha256` and not from sealing a library-computed key | It names the sink the brief asks for, gives receivers an `open`-only key, and C.3 checks both HKDF computations against each other | Trivial: one call site |
-| D3 | Suite 0x0004 only | TLS-5 has no truncated tag and no HKDF-SHA512 sink | Adding 0x0005 is S plus a core sink |
-| D4 | Range rules, the Annex B splitter and the SPS normalizer live in `sframe.ranges`; `media_bits` is unchanged | A clear range is an E2EE packetizer decision, not codec parsing | Moving the rules into `media_bits` is mechanical |
-| D5 | Annex B emulation is handled by escaping, not by retrying, with a tail rule that makes the wire escape a bijection and a separate codec escape for the output | Deterministic, wastes no CTR, works when the trailer holds an emulation, and every NAL body has one wire form; `enc(starts)` in the AAD (D15) fixes the split into NALs. The uniform tail rule adds one `03` to a clear NAL ending in `00 03`, which pre-decryption parsers read past; the alternative, a layout-dependent tail rule, makes unescape depend on the trailer | Wire format: fine before the first deployed client, hard after |
-| D6 | The trailer is `tag ‖ header ‖ layout ‖ L` and a key has one framing for life | It parses from the end with no magic number, keeps the codec's own leading bytes in place, and stops cross-framing confusion | Wire format: fine before the first deployed client, hard after |
-| D7 | H.264 and H.265 keep start codes, parameter sets, NAL headers and each slice header through its PPS id clear; everything else is encrypted | Chrome parses parameter sets and every slice's PPS id before decryption (libwebrtc source), and the SFU keeps its parameter-set check; the PPS-id prefix removes LiveKit's reseal retry. Checked against Chromium by law G2 | A layout change with no wire-format change, since layouts are sent |
-| D8 | `NoKey(kid)` is separate from `Discarded(_)`; discard reasons stay local | RFC 9605 §4.4.4 lets the caller buffer a frame with no key and requires a discard otherwise | Trivial |
-| D9 | A receiver commits a forward ratchet step only after authentication, with `keep + 1 + forward ≤ 2^bits` | An attacker who picks a KID cannot move the receiver, and every KID's low bits have one meaning | Trivial |
-| D10 | A sender volume limit of `2^34` blocks plus frames per key | The AES-GCM confidentiality bound (aead-limits §5.1.1) at about TLS 1.3's margin | A constant |
-| D11 | An H.264 SPS Chrome would rewrite is refused (`Unstable`), and `normalize_h264` applies libwebrtc's rewrite before sealing | Keeps the SPS authenticated and the track working with a Chrome receiver. Leaving the SPS out of the AAD instead would let an SFU change the resolution and profile the decoder sees | Moving the SPS out of the AAD is a framing change; adding more normalizations is S |
-| D12 | A ratcheted `base` is the key at its step, and `advance` re-keys a following receiver | A joiner never needs step 0's key, construction is one derivation, and a receiver that falls behind recovers without dropping its retained steps | Trivial before deployment |
-| D13 | A sender seals only within a reserved ceiling the caller has stored | A per-frame durable write is not practical; a ceiling makes a crash skip counters instead of reusing them, and carries the volume across runs | Removing reservations is trivial; it reopens nonce reuse on resume |
-| D14 | Receive floors, `keep ≥ forward`, and an optional `jump` bound, off by default, that applies to every window, anchored at the floor before the first frame | Floors stop replay into a fresh window; `keep ≥ forward` stops one member frame from evicting the real step (two can; only `advance` recovers); `jump` bounds a member's one-frame blackout, of a key before its first frame and of a ratchet step too, at the cost of discarding genuine large gaps and of a floor within `jump` of the sender's CTR, so a deployment opts in | Constants and a default |
-| D15 | The ranged AAD binds the NAL start codes as `enc(starts)` (v4) | The working form does not say where NALs begin, so without it an on-path party merges or splits NALs and the frame opens (recheck 2678 B1). Refusing clear `00 00 00 01` instead stops only the split and refuses real SPSs | Wire format: fine before the first deployed client, hard after |
-| D16 | Senders and receivers take keys only from TLS-8 SFrame schedules. `take base: Bytes`, `salt_of` and the library key derivation are deleted, and `ssrc_key` is withdrawn, with no byte-keyed test or interop surface left. `ratchet_key` stays as a distribution helper (SFRAME-14) | One key path with one set of guarantees. Bytes become a schedule in one `secret.seal`, and the vectors then check the schedule's derivation, not a library copy of it. A distributor that holds a sender key as bytes still has to hand out the current step's key | S before deployment, since the API is the library's. A byte path back would reopen every v4 keying cost. `ratchet_key` goes when core can seal a schedule's current key for a recipient |
-| D17 | The policy fixes direction per KID: `sframe_import(receive)` opens every KID, and `sframe_import(send,<kid>,<bits>)` seals its block and opens the rest | RFC 9605 §4.4.1 marks each stored (KID, base key) entry. A shared group key needs both directions from one grant, because the spent mark cannot connect two grants of one source | Policy text is recorded and granted, so a new spelling is a format change; adding a use is S |
-| D18 | A receiver commits a candidate step by `sframe_ratchet` after authentication. Intermediate openers are issued all or nothing, and a refusal is the frame's `Capacity` with nothing moved (v6) | The commit then cannot fail, and a step is never lost to a transient limit: best-effort retention made reordered frames of a skipped step `NoKey` for good, with the caller told nothing (attack 2699 S1) | Trivial |
-| D19 | `sender`, `Follow` and `advance` take `at`, the step of the imported bytes, and core ratchets `step − at` in the call that issues the sealer or opener, up to `2^16` | A granted key is step 0's in every run, and a resumed sender at step `n` must reach `base_key[n]`; two calls could leave a moved schedule on a refusal, and a library that cannot see the bytes' step would seal step 0's key under step `n`'s KID (attack 2699 M3) | A parameter; the cap is a constant |
-| D20 | One-sender-per-key in a run is a core registry of send-key fingerprints (TLS-8), not only the spent mark | Equal bytes sealed twice are two designations to the mark, and SFRAME-14 makes `seal` of program bytes the normal path for non-granted keys; the registry treats like bytes alike whatever their route (/wholehog), for 48 bytes and one hash per send import (attack 2699 M1) | Removing it reopens the in-run route; the charge is a constant |
-| D21 | `install` takes the schedule and issues the opener; there is no `opener` | The library never holds an opener it did not issue, so a wrong KID or profile cannot be installed (attack 2699 S2) | Trivial before deployment |
+| SFU E2EE-safe routing law | SFRAME-13 |
 
 ## Build laws
 
-Each law names the bug it alone catches, its oracle, and a seeded bug that turns it red.
-The harness is `core/programs/sframe/laws.hirsel`, with K1, K2 and I1 in
-`core/programs/sframe/key_laws.hirsel` and L1, G1, A1 and G2 in
-`core/programs/sframe/codec_laws.hirsel` (module `laws`). Every key enters through
-`secret.seal` and `import_sframe`. A test imports a given send key once, as the send-key
-registry requires, so senders in one test use distinct base keys. Vectors are in
-`vectors.hirsel`, generated from the RFC text and the JSON at `025d568`. Ranged-framing vectors
-are generated by `oracle.py`, an independent Python reference written from SFRAME-9 over
-`cryptography`'s `AESGCM` and the stdlib `hmac`, which never imports Hirsel output.
-
-| Law | Bug it catches | Oracle and case | Seeded bug that goes red |
-| --- | --- | --- | --- |
-| **V1** header vectors | a wrong length field, KID and CTR in the wrong order, or non-minimal output | All 289 C.1 cases: `encode_header` gives `header`, and `decode_header` gives `kid` and `ctr` with the full length. Hand-made non-minimal headers (`80 05`, `08 00`, `90 00 01`, `81 00 ff`, …) give `Malformed`, and each prefix of a C.1 header gives `Short`. `Short` is checked first: `88 05` announces 3 bytes and is `Short` | `K` set to the length instead of the length minus one |
-| **V2** C.3 suite 0x0004 | a wrong label (compressed KID, missing suite, missing space), the salt XORed at the little end, or metadata left out of the AAD | C.3's case through the import: `00..0f` sealed as `sframe_import(send,291,0)`, a `Fixed(0x123)` sender from `Mark(0x4567, 0)` with a reservation, gives `ct`; a `receive` import installed for `0x123` opens `pt`. The same `ct` with one metadata byte changed is `Tampered` | the metadata passed outside the AAD |
-| **R1** round trip | a framing, layout, escape or scatter bug that loses or moves bytes | Seeded property: random frames (0 to 64 KiB, heavy in `00` runs), canonical layouts, both framings, `Bare` and `AnnexB`, KIDs and CTRs across header-length edges (7/8, 255/256, `2^56`). `open` of `seal` is the frame, and `Sealed.len` is the bytes appended and at most the bound. Ranged frames also equal `oracle.py`'s bytes for 32 fixed cases | no `03` appended after a NAL's final `00` |
-| **T1** tamper rejection | a header, ciphertext, tag, clear byte, layout, `L` or NAL boundary not authenticated, or a start code inside a hidden range accepted | For a sealed frame of each framing with a 3-range layout, every single-bit flip of every byte is `Discarded(_)` or, for a KID bit, `NoKey(_)`, and never `Ok`. Metadata changed by one byte is `Tampered`. For a 4-NAL Annex B frame whose clear range holds a working `00 00 00 01` and whose third NAL ends in ciphertext, every insertion of one `03` at every wire position and every deletion of a wire `03` is refused or opens to exactly the sender's frame (SFRAME-9 opening step 6). A frame whose chosen ciphertext holds `00 00 00 01`, with the wire `03` deleted, is `Malformed` | the clear bytes left out of `metadata′` (a clear-range flip opens); `enc(starts)` left out (a merge opens); the open-side start-code check removed (the hidden start is `Tampered`, not `Malformed`) |
-| **T2** layout binding | a layout not in the AAD | A constructed pair: a frame `[c][x]` with layout `{(0,1)}`, sealed under successive CTRs until the ciphertext byte equals `c` (expected 256 tries, deterministic under the fixed seed). The relayout `{(1,1)}` of the same wire bytes is `Tampered` | `enc(layout)` left out of `metadata′` |
-| **W1** replay window | a window that marks before authentication, an off-by-one at `W`, a shift that drops bits on a large gap, a floor not applied by `install`, `install_ratcheted` or `advance`, a reinstall over a live key, or `jump` off by one or not applied to an empty window | Reference model, as `replay_receive_laws`'s `replay_reference_model`: seeded CTR sequences with reorder, duplicates, gaps up to `2^20`, floors and `jump` on and off, and the edges `W − 1`, `W`, `W + 1`, `jump`, `jump + 1`, against a model set "accepted iff unseen, at or above the floor, `ctr > highest − W` and, with `jump`, `ctr ≤ highest + jump`, `highest` being the floor before the first frame". A forged frame at `highest + 1000` followed by a genuine `highest + 1` opens. With `jump 64` and floor 10, a first frame at 75 is `TooFar` and 74 opens. `Follow.floor 4`: CTR 3 is `TooOld`, 4 opens; after `advance` with floor 7, CTR 6 is `TooOld`, 7 opens. A second `install` of a KID is `Invalid` and a frame opened before it is still `Replayed` | the window marked before the tag check |
-| **K1** ratchet | a wrong KID mask, `at` ignored, or a resumed sender sealing the wrong step's key | `ratchet_key(00..0f)` is Python `hmac`'s `base_key[1] = fb75d8d5782da6c6cbf18ac43eca5da9e47f7e6ac7926a78e486226bd2af0f87`. A sender at step 1 over those bytes sealed as `sframe_import(send,4,2)` and a receiver over `00..0f` as `sframe_import(receive)`, installed at step 0 with `forward = 1`, agree. A sender with `bits = 2` ratchets five times; its KIDs are `g<<2 \| 1, 2, 3, 0, 1`, and the receiver opens each frame in order. Resume: `Ratcheted(Ratchet(1, 2, 3))` with `at = 0` seals `hirsel` at CTR 0 to Python's step-3 frame `70bc317de7760a88b1039fee32a291b1b8933de0c10a30`, a `Follow { step: 3, at: 0, .. }` opens it, and `at = 4` is `Invalid` for both | `sender` issuing at distance 0 whatever `at` is |
-| **K2** forward bounds | a candidate committed before authentication, a forward step past the bound, the jumped-from step evicted, `advance` losing retained steps, a removal whose oversized generation aliases an installed one, a candidate reissued per frame, or an intermediate opener's refusal skipped or reported as `Tampered` | A forged frame at `d = forward` leaves `s` unchanged, and a genuine frame at the old step still opens. `d = forward + 1` is `NoKey`. A genuine member frame at `s + forward` commits and the real step `s` still opens. `remove_generation(4, 3 \| 2^60)` with generation 3 installed at `bits 4` is `false` and step 5 still opens. `install_ratcheted` with `keep < forward` or `keep + 1 + forward > 2^bits` is `Invalid`. A receiver behind by `forward + 3` steps is `NoKey`, then opens after `advance`, and a frame at a step still within `keep` opens too. With `jump 64`, a step-`s + 2` frame at CTR 65 is `TooFar` and leaves `s` current; at CTR 64 it opens. After a forged frame at `s + 2`, a second one under `bound bytes 0` is still `Tampered` (the candidate is reused), and a genuine frame at `s + 2` commits. With `keep = 2` and `bound bytes 2047`, the genuine `s + 2` frame is `Capacity` with 1024 requested and nothing appended; then a frame at `s` opens, the `s + 2` frame opens, and a frame at `s + 1` opens | the candidate committed before the open, or the schedule ratcheted before the tag check (a step passed over does not open); a new candidate per frame; an intermediate refusal skipped (the `s + 1` frame is `NoKey`); an intermediate `Capacity` mapped to `Tampered` |
-| **S1** sender counters | a refusal that consumes a CTR, a reused CTR, a seal past the reservation, or exhaustion off by one | `Capacity` from a short spare, then a successful seal with the same `ctr`. A fresh sender is `Unreserved` until `reserve`. A sender resumed from a stored ceiling seals first at that ceiling's CTR, never below. A sender from `Mark(2^64 − 2, 0)` seals once, then `Exhausted`. A volume one block below the limit seals, and one over is `Exhausted`. A sender from `Mark(0, 2^34 + 1)` is `Exhausted` from `reserve` and `seal`. From volume `2^34 − 3`, a 16-byte plaintext (cost 3, counted by hand from SFRAME-5's formula) seals and a 17-byte one (cost 4) is `Exhausted`, under `seal` and under `seal_ranged` with `Bare` and no ranges. RFC framing with 40 bytes of metadata under `bound bytes 40 { seal(..) }`, one byte short of the 41-byte AAD scratch, gives `Capacity` with 41 requested, and the next seal outside the bound uses the same CTR | CTR advanced before the `Capacity` check; the CTR advanced before `seal_into` |
-| **L1** ranged lengths | a capacity known only after the AEAD call, an unbounded or mismatched input bound, or an underflow on a short frame | `seal_ranged` with a spare one byte under `wire_bound(AnnexB, n + trailer)` is `Capacity` with that bound as `requested`, and the next seal at the bound uses the same CTR. A frame of all-zero working bytes reaches the bound's order (`3n/2`) on the wire and opens. `open_ranged` refuses, as `Malformed` and with nothing appended, a frame one byte over `wire_bound(l.frame + T(l))`, every frame shorter than 20 bytes, and `L` values 0, 1, `n − 17` and `0xffff`. A spare one byte under the open bound is `Capacity` | the seal's spare checked against the unescaped length |
-| **G1** codec ranges | a wrong VP8 keyframe bit, a start code left out, a parameter set encrypted, a PPS id cut by a wrong `ue(v)` length, a wrong H.265 header length, or an SPS Chrome would rewrite accepted | Hand-built frames: a VP8 keyframe and an interframe (RFC 6386 §9.1) give `{(0,10)}` and `{(0,3)}`, and a 2-byte frame gives `{(0,2)}`. An H.264 access unit SPS, PPS, SEI, IDR slice (`first_mb 0`, `slice_type 7`, `pps_id 300`: 1 + 7 + 17 = 25 bits of `ue(v)`, so 4 bytes after the NAL header) gives ranges counted by hand from H.264 §7.3.3 and Exp-Golomb §9.1. The same for H.265 with 2-byte headers. libwebrtc's four `sps_vui_rewriter_unittest.cc` SPS modes (no VUI, no bitstream restriction, suboptimal restriction, optimal) give `Unstable` three times and a layout once. The expected rewrite of the three is `oracle.py`'s construction from its reading of libwebrtc; only G2's libx264 shape is checked against Chromium's own rewrite | the PPS id's `ue(v)` read as a fixed 8 bits |
-| **G2** Chromium round trip | a rule that Chrome's depacketizer breaks: an SPS rewritten, a NAL dropped or added, a start code changed, or a slice header that fails libwebrtc's parse | Vectors captured from headless Chromium 153 (loopback, `RTCRtpScriptTransform`, the capture script in the package): Chrome's own H.264 keyframe and delta frames, and `libx264` frames with B-frames, each sealed by `oracle.py` (H.265 is not captured: SFRAME-10). The receiver-side bytes of Chrome's frames and of normalized `libx264` frames equal the sent bytes, equal `seal_ranged` over `h264`'s layout, and open to their plaintext. The raw `libx264` keyframe arrives with its SPS rewritten and is `Malformed`, and `h264` refuses it as `Unstable`. `normalize_h264` of the raw frame equals Chrome's rewrite of it, start codes and trailing zeros aside | `normalize_h264` that keeps `num_reorder_frames` |
-| **A1** Annex B escaping | an emulation left in the wire, a boundary taken from the sealed bytes, a non-injective tail rule, or a non-canonical stream accepted | Exhaustive over every body of length 0 to 8 on the alphabet `00 01 02 03 41`: wire unescape of wire escape is the identity, the escaped body never contains `00 00 0x` (`x ≤ 2`) and never ends in `00`, and no two bodies share a wire form. Exhaustive over every wire string of length 0 to 8 on the same alphabet: unescape accepts it exactly when it is the escape of some body. Named cases: a body ending in a single `00`, a clear NAL ending `00 03`, and a trailer with `L = 256` round-trip. A sealed frame whose ciphertext contains `00 00 01` keeps its NAL count. 3-byte start codes and trailing zeros are refused by `seal_ranged` and rewritten by `normalize_h264` | a wire tail rule that appends `03` only after a final `00` |
-
-| **I1** ratchet atomicity | a ratchet that moves the schedule when the new sealer is refused | `Ratcheted(Ratchet(1, 2, 0))` over `00..0f` as `sframe_import(send,4,2)`, KID 4. Under `bound bytes 1039 { ratchet(s) }` it is `Schedule(Capacity(..))` with 1040 requested, and the KID is still 4. The next `seal` of `hirsel` at CTR 0 is TLS-8 PC12's step-0 frame `40bc3483bd855c43d811deeb3085fc86274cff324394b9`, and after a ratchet with 1040 available the next seal is PC12's step-1 frame `501779b9607a5841322c5952a56cb455d5803b545e1d1b` (KID 5), both Python `cryptography`'s | `sframe_ratchet` then `sframe_sealer(keys, 0, ..)` as two calls |
-
-No law repeats TLS-8's PC12 to PC14 schedule vectors. V2 and K1 reach the schedule only through
-SFrame's own inputs.
+- [SFrame sealing and replay laws](../../core/programs/sframe/laws.hirsel)
+- [SFrame key laws](../../core/programs/sframe/key_laws.hirsel)
+- [SFrame codec laws](../../core/programs/sframe/codec_laws.hirsel)
+- [Independent SFrame oracle](../../core/programs/sframe/oracle.py)
+- [SFU clear-range routing laws](../../core/programs/webrtc_sfu/e2ee_laws.hirsel)
+- [Core SFrame schedule laws](../../core/std/tests/sframe_schedule.hirsel)
 
 ## Cost targets
 
@@ -1114,16 +937,3 @@ SFrame's own inputs.
   at most one 1024-byte candidate. A sender holds its schedule and its sealer (1536 bytes and
   a 16-byte ledger entry), and a `send` import admits 48 more for its registry entry until the
   run ends. `l.keys` bounds the table: at 256, 256 KiB per receiver.
-
-## Build slices
-
-| Slice | Size | Depends on | Delivers | Laws |
-| --- | --- | --- | --- | --- |
-| **B1** core | M | — | `hirsel.hcfg` (std and `media_bits`), `sframe` module: header, library HKDF, key schedule, `Sender`, `Receiver`, `seal`, `open`, window, ratchet; `vectors.hirsel` from RFC C.1 and C.3 | V1, V2, W1, K1, K2, S1, and R1 and T1 for the RFC framing |
-| **B2** ranged | M | B1 | `ranges` module: layout encoding, `seal_ranged`, `open_ranged`, Annex B escaping, `vp8`, `h264`, `h265`, `normalize_h264`, `normalize_h265`; `oracle.py`; the Chromium capture script and its vectors | R1 and T1 for ranged framing, T2, L1, G1, G2, A1 |
-| **C9b** SFU routing law | S | B2, the AV1 follow-ups | SFRAME-13's routing guarantees in `webrtc_sfu` | W25 `e2ee_routes_on_clear_bytes` (RTC-6) |
-| **E1** keying end state (built, sframe-import-build-2702) | M | TLS-8 slice T16 | SFRAME-14: `sframe` takes schedules; the byte-keyed API, `salt_of` and the library key derivation are deleted; SFRAME-2 to SFRAME-13, the keying cost, the cost targets and these laws are rewritten to match | V2 and K1 as SFRAME-14 restates them, K2's and S1's added cases, I1 |
-
-B1 and B2 make up this lane's build. Some test reds may ride along when landing unblocks other
-work. Compile, lint, spec-fence and docs reds never may. The package ships in the toolchain bundle
-as `sframe@1` (sframe-activate-2688).

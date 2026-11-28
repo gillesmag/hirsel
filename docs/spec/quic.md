@@ -1,10 +1,5 @@
 # QUIC
 
-*Specified 2026-11-26 (sfu-pool-media-w2-spec-2888, Horizon H3 part 2, Media Wave 2 package 1
-of 4), with design review media-w2-spec-fix-2918. QS0 to QS7 implement the endpoint
-and UDP driver. QS8 adds the interop runner and cost benchmark. Rules QUIC-1 to QUIC-10
-and laws Q1 to Q18 apply.*
-
 `quic` is a sans-IO QUIC version 1 endpoint, written in Hirsel under `core/programs/quic`.
 It is the transport under [WebTransport](webtransport.md), [MoQ](moq.md) and
 [sfu_cascade](sfu_cascade.md). It covers:
@@ -18,45 +13,12 @@ It is the transport under [WebTransport](webtransport.md), [MoQ](moq.md) and
   WebTransport, MoQ and cascade media need;
 - [RFC 9438](https://www.rfc-editor.org/rfc/rfc9438) (CUBIC) as the default controller.
 
-Like every Wave 1 and Wave 2 media package it is pure Hirsel with no `Foreign` code in its
+The package is pure Hirsel with no `Foreign` code in its
 reach, so FFI-8 replay and `hirsel test --sim` cover it end to end.
-
-## Wrap a reference stack, or write it in Hirsel
-
-The question the brief asks, answered first because it decides the rest.
-
-**The case for wrapping.** quinn-proto (/tmp/ref-quinn at `75d08d9`) is already sans-IO
-(`Endpoint::handle_event`, `Connection::poll_transmit`, `handle_timeout`;
-quinn-proto/src/endpoint.rs, connection/mod.rs), so its shape matches ours. It has years of
-interop-runner results, fuzzing, and production use; quiche (/tmp/ref-quiche at `ac43c0d`)
-and msquic (/tmp/ref-msquic at `aa31c3f`) have the same at Cloudflare and Microsoft scale.
-QUIC's loss recovery and congestion control are where bugs hide for years, and a wrapped
-stack inherits other people's fixes. A wrap could ship in weeks.
-
-**Why Hirsel anyway.**
-
-1. **Keys.** TLS-8's rule is that traffic secrets and derived protocol keys stay
-   inside a `Schedule`, used once for one purpose. quinn, quiche and msquic each run
-   their own TLS (rustls, BoringSSL, schannel or OpenSSL) and hold every traffic secret in
-   their own memory. Wrapping one means either a second key path outside TLS-8 or patching
-   its crypto layer onto ours, which is most of the hard part of a QUIC stack anyway.
-2. **Replay and simulation.** A `Foreign` stack is outside FFI-8 replay and outside
-   `hirsel test --sim`. QUIC's hardest laws (loss, reordering, migration, amplification)
-   are exactly the ones `sim.udp` exists to drive deterministically.
-3. **Memory.** Foreign allocations are outside MEM-19 accounting, so a connection's charges
-   would be a guess, and RTC-10's exact room cost could not extend to a cascade link.
-4. **Units and zero copy.** The SFU's fan-out shares one plaintext `Shared[Bytes]` across
-   units (RTC-5). A wrapped stack copies into and out of its own buffers.
-5. **The plan already ruled it.** hirsel-briefs research-1124/realtime-media/PLAN.md, line 10: every Wave 1
-   and Wave 2 protocol library is pure Hirsel.
-
-**Verdict: write it in Hirsel**, with quinn-proto's decomposition as the model (ADAPTED, see
-Prior art) and quinn and quiche as interop peers and differential oracles in the laws, never
-linked into the package.
 
 ## Scope
 
-| Area | In Wave 2 | Not in Wave 2 (and why) |
+| Area | Supported | Excluded |
 | --- | --- | --- |
 | Versions | QUIC v1 (`0x00000001`); Version Negotiation packets for any other version | v2 ([RFC 9369](https://www.rfc-editor.org/rfc/rfc9369)): unsupported |
 | Roles | server and client | — |
@@ -218,8 +180,7 @@ A `Connection` is reached only through its handle, which the endpoint looks up f
 datagram's destination CID.
 
 **Payload slices.** Payloads cross between `quic`, `webtransport`, `moq` and
-`webrtc_sfu/cascade` as two opaque owned types (media-seams-design-3072, Performancesmash
-#6), so a relay that fans one object out to many connections holds one copy and no layer
+`webrtc_sfu/cascade` as two opaque owned types, so a relay that fans one object out to many connections holds one copy and no layer
 copies to add or strip a header:
 
 ```hirsel signatures quic/quic
@@ -496,8 +457,7 @@ its streams this way so the stream header is never lost (webtrans-http3-17 §4.4
 revocation fence relies on the discard (MOQ-8).
 
 RESET_STREAM_AT is advertised by the `reset_stream_at` transport parameter (`0x1d`) and uses
-frame type `0x24`, the codepoints of draft-ietf-quic-reliable-stream-reset-11; the build
-tracks that draft's codepoints until it is an RFC (Design review, O5). To a peer that did
+frame type `0x24`, the codepoints of draft-ietf-quic-reliable-stream-reset-11. To a peer that did
 not advertise it, `reset` with `reliable > 0` is `Unsupported`, never a silent RESET_STREAM.
 
 ## QUIC-6: Loss detection and congestion control
@@ -655,168 +615,5 @@ shows as `Truncated` drops.
 
 ## Laws
 
-Laws live in `core/programs/quic/laws.hirsel` and the adjacent `*_laws.hirsel` files, with each oracle outside
-the package. RFC 9001's Appendix A vectors are TLS-8's PC1 and are not repeated here.
-
-- **Q1 `varint_and_packet_number_vectors`.** RFC 9000 Appendix A.1's varints
-  (`c2197c5eff14e88c` is 151,288,809,941,952,652; `9d7f3e7d` is 494,878,333; `7bbd` is
-  15,293; `25` and `4025` are both 37) and A.3's packet number example (largest
-  `0xa82f30ea`, truncated `0x9b32` decodes to `0xa82f9b32`). *Oracle:* the RFC's text.
-- **Q2 `rfc9001_client_initial_parses`.** RFC 9001 A.2's protected client Initial is opened
-  and parsed: its CRYPTO frame's ClientHello, its transport parameters and its padding, with
-  the fields written by hand from A.2's listing. A.3's server Initial and A.4's Retry
-  likewise; A.4's integrity tag verifies and a one-bit change does not.
-- **Q3 `frame_refusals`.** One packet per refusal of QUIC-2 and QUIC-5: a frame type in the
-  wrong packet type (each row of RFC 9000 Table 3 that forbids one), a non-minimal frame
-  type, a STREAM frame past the stream's credit, an ACK of an unsent packet number, a
-  RESET_STREAM_AT with a reliable size past the final size, a non-empty `reset_stream_at`
-  parameter, a DATAGRAM frame on a connection that did not advertise it. Cases for each
-  silent drop of the QUIC-2 classifier: a 1,199-byte datagram carrying a client Initial and
-  one carrying an unsupported version both get no reply and keep no state; a short header
-  too short for its header-protection sample is dropped without reaching `packet.mask`; a
-  33rd out-of-order gap on one stream is dropped unacknowledged and arrives on
-  retransmission. *Oracle:* the error code or drop each RFC section names.
-- **Q4 `handshake_against_quinn_and_quiche`.** Over loopback UDP, the Hirsel server accepts
-  quinn's and quiche's example clients (quinn `examples/client.rs`, quiche
-  `apps/src/bin/quiche-client.rs`) for each suite and group, and the Hirsel client connects
-  to their servers, pinned. Each side transfers 10 MiB on one stream and 1,000 datagrams.
-  *Oracle:* the other implementation's view: its handshake completes, its received bytes
-  hash to the sender's SHA-256, and its reported ALPN and transport parameters equal ours.
-- **Q5 `interop_runner_cases`.** The QUIC Interop Runner's server and client test cases that
-  are in scope (`handshake`, `transfer`, `retry`, `keyupdate`, `chacha20`, `multiconnect`,
-  `rebind-port`, `rebind-addr`, `ecn`, `amplificationlimit`, `blackhole`, `handshakeloss`,
-  `transferloss`, `handshakecorruption`, `transfercorruption`) against quinn, quiche and
-  msquic. Nightly on Boat. *Oracle:* the runner's own checks on its pcap.
-- **Q6 `amplification_never_exceeds_three`.** Under `sim.udp`, a client's Initial reaches a
-  server whose replies are all lost and whose certificate chain needs 4 KiB. For every prefix
-  of the trace, the server's bytes sent to the unvalidated address are at most 3 × the bytes
-  received from it. *Oracle:* RFC 9000 §8.1, as a check over the trace.
-- **Q7 `retry_validates_address`.** With `RetryPolicy.Always`, a spoofed Initial gets one
-  Retry and no state is kept (a seam counter); the real client's second Initial is accepted;
-  a Retry token replayed from a different address or port, with a different original DCID
-  or Retry SCID, or after 10 s, is refused with `INVALID_TOKEN`; a NEW_TOKEN token presented
-  as a Retry token, and the reverse, is refused; a token sealed by one member of a 4-member
-  group is accepted by another. *Oracle:* RFC 9000 §8.1.2, §8.1.3 and §17.2.5, by hand.
-- **Q8 `stateless_reset_closes_and_never_loops`.** A server restarted with the same
-  `reset_key` answers a short-header packet of a lost connection with a short-header reset
-  the client recognizes. For every trigger length `n` from 1 to 1,500 and `cid_len` 8: no
-  reset for `n ≤ 21 + cid_len` or for any long-header trigger; otherwise exactly one reset,
-  of length `n − 1` when `n ≤ 43` and in `[43, n − 1]` above, never below 21. Two endpoints
-  that reset each other, started from a 1,500-byte trigger, exchange a bounded number of
-  resets and stop, each one shorter than the last. *Oracle:* RFC 9000 §10.3 and §10.3.3, by
-  hand.
-- **Q9 `loss_recovery_matches_rfc9002`.** Traces (a single loss, a tail loss, three PTOs in
-  a row, persistent congestion) against a hand trace of RFC 9002 Appendix A and B's
-  pseudocode: each packet's declared-lost time, each PTO time and the congestion window
-  after each ACK, first on the recovery module and then end to end through a stream over
-  a 10 ms `sim.udp` path whose client loses the datagrams each case names. *Oracle:* the
-  pseudocode, worked by hand in the law's comments.
-- **Q10 `cubic_matches_rfc9438`.** A scripted ACK sequence through a loss: `W_max`, `K` and
-  `W_cubic(t)` at chosen `t`, and HyStart++'s exit round. *Oracle:* RFC 9438 §4 and RFC 9406
-  §4's formulas, by hand.
-- **Q11 `flow_control_bounds_memory`.** A peer that sends at full credit and a reader that
-  reads nothing: the receiver's charge never passes `initial_max_data` plus its fixed
-  connection cost, and a frame past credit is `FLOW_CONTROL_ERROR`. The send side: a peer
-  that grants 2^62 of credit and acknowledges nothing; the sender's charge never passes
-  `send_bytes` plus its fixed cost, `write` returns short and `write_shared` returns
-  `Ok(false)`, and a later acknowledgement brings `Writable`. *Oracle:* QUIC-9.
-- **Q12 `rebind_validates_new_path`.** Under `sim.udp`, the client's NAT rebinds its port
-  and then its address mid-transfer. *Oracle:* RFC 9000 §9.3. No stream data goes to the
-  new address before its PATH_RESPONSE, the transfer completes with the same hash, and the
-  controller resets only on the address change.
-- **Q13 `key_update_both_directions`.** Each side initiates two key updates during a
-  transfer; packets in flight across the update are still opened (one previous key kept for
-  3 PTOs). A forged short-header packet with the key phase flipped and a bad tag leaves the
-  receive key unchanged, and the next genuine packet opens. With the AES-GCM confidentiality
-  limit scaled down by a seam, the sender updates its key before the limit; with updates
-  blocked, it closes with `AEAD_LIMIT_REACHED`. *Oracle:* RFC 9001 §6 and §6.6, and quinn as
-  the peer.
-- **Q14 `steer_reaches_owner`.** A group of 4 members with `steer: Quic`: every packet of a
-  connection, long and short header, after CID rotation and after rebinding, reaches the
-  member that issued the CID. *Oracle:* NET-16's steering vectors and the CID format.
-- **Q15 `datagram_never_retransmitted`.** Under 5 % loss, 10,000 datagrams: every one that
-  arrives arrives once, none is sent twice (a seam counter), and they consume congestion
-  window. *Oracle:* RFC 9221 §5.2.
-- **Q17 `path_mtu_fills_admitted_size`.** Under `sim.udp`, both ends set `max_mtu` 1,600
-  and each socket's slot truncates anything over 1,496 bytes, which `drive` drops. After the
-  search, the client's `send_datagram` accepts a 1,464-byte payload, which arrives whole,
-  and refuses 1,465 bytes as `TooLarge`. *Oracle:* 1,496 less the 1-RTT header (1 byte, the
-  server's 8-byte CID and a 4-byte packet number), the 16-byte AEAD tag and the DATAGRAM
-  frame's type (1 byte) and length (2 bytes), by hand: a packet filled to exactly 1,496.
-- **Q18 `path_mtu_reprobes_after_raise_timer`.** Over a simulated 10 ms path under a 1,600
-  ceiling, the path initially carries 1,350 bytes, then rises to 1,496 bytes and later to
-  1,600 bytes. After converging at 1,350, `PMTU_RAISE_TIMER` (600 s) does not fire early;
-  once it fires, the search re-probes above 1,350 and reaches 1,496 (admitting 1,464 bytes
-  and refusing 1,465), re-arming the timer for 600 s; after the second expiry it reaches the
-  1,600 ceiling (admitting 1,568 bytes) and disarms the timer. *Oracle:* RFC 8899 §5.1.1 and
-  §5.2, plus exact 1-RTT packet room by hand.
-- **Q16 `pin_mismatch_refuses`.** A server whose leaf matches no pin in the client's list
-  (`Cert` and `Spki` each off by one bit) is refused before any stream opens, with
-  `Refused(Pin)` and TLS alert `bad_certificate` (QUIC error `0x012a`); a list `[old, new]`
-  accepts a server on either certificate. A server with `client_pins` set refuses a client
-  that sends no certificate with `certificate_required` (`0x0174`) and one off its pins with
-  `bad_certificate`, in both cases before `Event.Connected` and before any 1-RTT stream frame
-  is delivered. The P-256 CertificateVerify is DER on the wire: quinn verifies ours, and ours
-  verifies quinn's. *Oracle:* RFC 8446 §4.4.2.4, §4.4.3 and §6.2, RFC 9001 §4.8.
-
-**Cost target** (S9-style, measured under host matched-comparison rules): bulk transfer of
-one stream on loopback at ≥ 50 % of quinn's throughput per core with the same cipher, GSO
-on both, on the same CPU; 0 allocations per packet in steady state. The PLAN's 8 Gbps/core
-is the long-run bar; the first build is held to the quinn ratio, which is a matched
-comparison.
-
-## Build slices
-
-| Slice | Content | Depends on | Laws |
-| --- | --- | --- | --- |
-| **QS0** TLS-8 additions | `schedule.next_opener(s)` opens the next receive phase through `packet.open` before `key_update(s, false)` commits it (QUIC-6). Retry uses `secret.aead_seal` with the published AES-128-GCM key and nonce, and empty plaintext. | — | Q2's A.4 rows in TLS-8's PC1 and Q13's forged-phase case |
-| **QS1** Codec | varints, headers, every frame, coalescing, packet-number decoding | — | Q1, Q3 (codec rows) |
-| **QS2** Handshake | `quic.handshake`: TLS 1.3 messages and extensions, transport parameters, `Pin.Cert` and `Pin.Spki` lists, DER ECDSA signing, `verify_der` and Ed25519 verifying, `std.x509_key`'s Ed25519 answer and SPKI range | QS1, QS0 | Q2, Q16 |
-| **QS3** Connection core | Initial, Handshake and 1-RTT spaces, the receive classifier, CIDs, ACKs, CONNECTION_CLOSE, idle, `client_pins` (mutual TLS), the `Endpoint`, `committed` | QS2 | Q3, Q4 (handshake only), Q16 (client pins) |
-| **QS4** Streams | stream states, flow control, `max_gaps`, `send_bytes` and `write_shared` backpressure, RESET_STREAM_AT and its discard, priority | QS3 | Q4, Q11 |
-| **QS5** Recovery | RFC 9002, NewReno, CUBIC with HyStart++, pacing, ECN | QS3 | Q9, Q10 |
-| **QS6** Validation and resets | anti-amplification, Retry and NEW_TOKEN tokens, stateless reset, path validation, key update and AEAD limits | QS3, QS5 | Q6, Q7, Q8, Q12, Q13 |
-| **QS7** Datagrams, driver, steering | RFC 9221 with `Priority`, `tag` and `drop_datagrams`, `drive`, GSO trains, `Steer.Quic` CIDs, DPLPMTUD | QS4, QS5, QS6 | Q14, Q15, Q17 |
-| **QS8** Interop and cost | the interop runner on Boat; the cost bench | QS6, QS7 | Q5, cost target |
-
-Reds that may ride: law Q5 and the cost target. Laws Q6, Q7, Q8, Q11 and Q16 are soundness laws and
-block their slices.
-
-## Prior art
-
-Goose (/tmp/ref-goose at `d5ae5bb`) has no UDP or QUIC code. References: quinn
-(/tmp/ref-quinn at `75d08d9`), quiche (/tmp/ref-quiche at `ac43c0d`), msquic
-(/tmp/ref-msquic at `aa31c3f`), moq-quic, moq-dev's fork of quinn-proto
-(/tmp/ref-moq at `d791d54`, rs/moq-quic).
-
-| Source | Mechanism | Verdict |
-| --- | --- | --- |
-| Goose | networking as library code over explicit costs | **ADOPTED**, as for every media package |
-| quinn-proto | sans-IO `Endpoint` per socket dispatching to `Connection`s; `poll_transmit`, `handle_event`, `handle_timeout` (quinn-proto/src/endpoint.rs:102, connection/mod.rs:466, 1154, 1226) | **ADAPTED** as `receive` and `poll`; the endpoint also returns events in one list, as RTC-5's `turn` does |
-| quinn-proto | pluggable crypto session over rustls (quinn-proto/src/crypto/rustls.rs) | **REPLACED** by `quic.handshake` over TLS-8: keys never leave a schedule |
-| quinn-proto, quiche | CUBIC as the default controller (quinn-proto/src/congestion/cubic.rs; quiche/src/recovery/congestion/cubic.rs) | **ADOPTED** |
-| quiche | HyStart++ slow-start exit (quiche/src/recovery/congestion/hystart.rs; quinn has none) | **ADOPTED** |
-| quiche | BBR variants (quiche/src/recovery/gcongestion) | **NOT TAKEN** in Wave 2 (O2) |
-| msquic | per-core partitions owning connections, with the RSS hash or CID picking the partition (src/core/partition.c, binding.c) | **ADOPTED** as NET-16's `Steer.Quic` CIDs and one endpoint per unit |
-| msquic | Retry when handshake memory passes a fraction (`RetryMemoryLimit`, src/core/binding.c:1285, settings.c:45) | **ADAPTED** to `RetryPolicy.Above(n)`, a count of unvalidated connections, which is exact rather than a memory fraction; default `Above(unvalidated / 2)` |
-| moq-quic | quinn-proto fork with a deterministic simulator (rs/moq-quic/src/sim) | **ADOPTED** in spirit: `sim.udp` drives every loss and migration law |
-| quinn, quiche, msquic | 0-RTT and session tickets | **NOT TAKEN** (Scope) |
-| quiche | built-in HTTP/3 in the transport crate (quiche/src/h3) | **REPLACED** by a separate `webtransport` package over `quic`'s streams |
-
-## Design review
-
-Rulings of the media Wave 2 design review (VERDICT-MEDIA-W2, 2026-11-26), applied above:
-
-- **O1, O4 (pin-only authentication, no X.509 chain verifier).** Pin-only is right for Wave 2:
-  `Pin.Cert` and `Pin.Spki`, a list per connection, and server `client_pins` (QUIC-3). The
-  client role does not talk to public QUIC servers in Wave 2.
-- **O2 (controller).** CUBIC with HyStart++ is the default controller (QUIC-6).
-- **O3 (0-RTT).** Omitted in Wave 2 (Scope).
-
-Not ruled by the review; the standing choice is kept as written:
-
-- **O5 (RESET_STREAM_AT is a draft).** Track draft-ietf-quic-reliable-stream-reset-11's
-  codepoints (`0x1d`, `0x24`) in the build; WebTransport requires the frame
-  (webtrans-http3-17 §4.4), so holding for the RFC would hold WebTransport (QUIC-5).
-
-**Cascade topology.** One cascade link per node pair is one QUIC connection, so one unit carries it (CAS-2).
+- [QUIC law declarations](../../core/programs/quic/hirsel.hcfg)
+- [QUIC interoperability runner](../../core/programs/quic/interop.py)

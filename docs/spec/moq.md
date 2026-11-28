@@ -1,14 +1,9 @@
 # Media over QUIC
 
-*Specified 2026-11-26 (sfu-pool-media-w2-spec-2888, Media Wave 2 package 3 of 4); design
-review media-w2-spec-fix-2918. MS1 to MS6 implement the codec, sessions, scheduling
-and timeouts, relay, per-object SFrame and the SFU bridge. The bridge lives in
-`core/programs/webrtc_sfu/moq_bridge.hirsel`. Rules MOQ-1 to MOQ-9 and laws M1 to M12 apply.*
-
 `moq` is a sans-IO MoQ Transport endpoint and relay, written in Hirsel under
 `core/programs/moq`. It follows
 [draft-ietf-moq-transport-23](https://datatracker.ietf.org/doc/draft-ietf-moq-transport/23/)
-(2026-11-02; -22 was 2026-10-01), cited by section below as "moqt-23 §n". It runs over
+(moqt-23). It runs over
 native [QUIC](quic.md) or over [WebTransport](webtransport.md) for browsers, and it is the
 fan-out path for broadcast-shaped rooms where WebRTC's per-subscriber state costs too much.
 
@@ -20,14 +15,14 @@ with `PROTOCOL_VIOLATION`. A version bump replaces the codec and its laws.
 
 ## Scope
 
-| Area | In Wave 2 | Not in Wave 2 (and why) |
+| Area | Supported | Excluded |
 | --- | --- | --- |
 | Roles | publisher, subscriber, and relay (moqt-23 §7) in one endpoint | — |
 | Transport | native QUIC (ALPN `moqt-23`, URI scheme `moqt`), WebTransport; the QUIC DATAGRAM extension required on every MoQ connection (moqt-23 §6.2) | WebSocket fallback (moq-rs's `qmux`): not in the draft |
 | Setup | one SETUP each way (moqt-23 §9.1) with AUTHORITY, PATH, AUTHORIZATION TOKEN, MAX_AUTH_TOKEN_CACHE_SIZE (0: no cache), MOQT IMPLEMENTATION, MAX FILTER RANGES, MAX_REQUEST_UPDATES, MAX_CONTROL_MESSAGE_SIZE | — |
 | Requests | SUBSCRIBE, PUBLISH, FETCH, TRACK_STATUS, PUBLISH_NAMESPACE, SUBSCRIBE_NAMESPACE, SUBSCRIBE_TRACKS, each on its own bidirectional stream; REQUEST_UPDATE; cancellation by STOP_SENDING or RESET_STREAM | — |
 | Data | OBJECT_DATAGRAM (§11.2.1), SUBGROUP_HEADER streams (§11.3.1), FETCH_HEADER streams (§11.4.1) | — |
-| Relay | tenant-scoped caching, fan-out, deduplication, switchover, delivery timeouts (moqt-23 §5.2, §7) | relay-to-relay meshes with routing: [sfu_cascade](sfu_cascade.md) carries the SFU's own links; MoQ cluster routing (draft-lcurley-moq-cluster) is not taken (Design review, O3) |
+| Relay | tenant-scoped caching, fan-out, deduplication, switchover, delivery timeouts (moqt-23 §5.2, §7) | relay-to-relay meshes with routing: [sfu_cascade](sfu_cascade.md) carries the SFU's own links; MoQ cluster routing (draft-lcurley-moq-cluster) is not taken |
 | Encryption | object payloads opaque to the relay (moqt-23 §7.9); end-to-end per object with [SFrame](sframe.md), keyed per track by the publisher | — |
 | Catalogs and packaging | none in the package: the payload is bytes | `hang`, LOC, MSF catalogs: applications choose; the SFU bridge (MOQ-8) uses its own track naming |
 
@@ -230,6 +225,14 @@ request is STOP_SENDING or RESET_STREAM on that stream; there is no UNSUBSCRIBE.
   event. The application decides every request. Tokens are never cached
   (MAX_AUTH_TOKEN_CACHE_SIZE 0), so no token outlives the request that carried it.
 
+- MAX_CONTROL_MESSAGE_SIZE (Setup Option 0x09) is odd, so by §8.3 its value is Length and
+  bytes, while §9.1.8 calls it a varint. The codec frames it by parity and requires the
+  bytes to hold exactly one varint (else `MALFORMED_KEY_VALUE`), at least 65535
+  (else `PROTOCOL_VIOLATION`).
+- The REDIRECT detail's Connect URI takes GOAWAY's 8,192-byte bound (§9.2).
+- NAMESPACE (0x8) takes no Message Parameters: none names it in §9.19. REQUEST_UPDATE and
+  REQUEST_OK accept the union of what any request kind allows; the session checks them against the request on the stream.
+
 ## MOQ-3: The data model
 
 A track is named by a namespace of 0 to 32 byte-string fields and a name (moqt-23 §2). A
@@ -268,6 +271,11 @@ A data stream or datagram may arrive before the request it belongs to is known o
 At most `max_early_streams` such streams are held per session, header only; past that the
 receiver asks the peer to stop the newest with STOP_SENDING, and early datagrams are dropped and counted.
 
+- Object Properties Length (§11.1.2) has no bound; the codec refuses one past 65535, the
+  Key-Value-Pair value bound of §8.3, with `FIELD_LENGTH_EXCEEDED` before it is buffered.
+- A fetch stream whose first entry is End of Group or End of Track names no prior object;
+  it is `MALFORMED_OBJECT`.
+
 ## MOQ-5: Scheduling and timeouts
 
 MoQ supplies these fields to the QUIC comparator
@@ -290,7 +298,7 @@ PUBLISH_DONE and a named code, never a wrapped key. A group below the base is ou
 subscription's filter and is not delivered on it. Between subscriptions with equal
 subscriber and publisher priorities, QUIC compares the packed group rank and tie key.
 Equal scheduling keys use QUIC's tie policy.
-Fill-delivered objects are outside Wave 2 (FETCH serves from cache only).
+FETCH serves from cache only.
 
 **Delivery timeouts** (moqt-23 §5.2). For each of SUBGROUP_DELIVERY_TIMEOUT and
 OBJECT_DELIVERY_TIMEOUT, the publisher's value is the first object's property when present,
@@ -343,8 +351,7 @@ The relay half follows moqt-23 §7 and keeps every byte it holds counted.
 - **Several publishers.** Objects from several publishers of one track are deduplicated by
   location (moqt-23 §7.3), and a duplicate that disagrees is a malformed track (MOQ-3).
   Switching between publishers follows §7.5.1 and §7.7.1: at group boundaries only.
-- **FETCH from cache.** A FETCH is served from the cache. A range the cache no longer holds,
-  because it was evicted or never seen, is answered as End of Unknown Range (§11.4.2), never
+- **FETCH from cache.** A FETCH is served from the cache. An evicted or unseen range is answered as End of Unknown Range (§11.4.2), never
   as objects that do not exist, so a subscriber never learns a false permanent gap; the
   relay goes on serving the objects it does hold (§2.1.2). A subscriber receives the range
   as `Event.Unknown`.
@@ -459,126 +466,6 @@ open across suspension.
 
 ## Laws
 
-Red first in `core/programs/moq/laws.hirsel` unless named.
-
-- **M1 `wire_vectors_from_the_draft`.** SETUP, each request type, REQUEST_OK and
-  REQUEST_ERROR, OBJECT_DATAGRAM, SUBGROUP_HEADER and FETCH_HEADER, written by hand from
-  moqt-23 §9 and §11's field lists, round-trip byte for byte; a truncated message at every
-  length is an error and never a partial read. Subgroup object ids, fetch entries in both
-  Group Orders (End of Group, End of Track and End of Range included), padding, the §8.6
-  range example, and the draft's refusals (each with its §12 code) ride in the same law.
-  *Oracle:* the draft text.
-
-**Codec choices where moqt-23 is silent or self-contradictory** (MS1):
-
-- MAX_CONTROL_MESSAGE_SIZE (Setup Option 0x09) is odd, so by §8.3 its value is Length and
-  bytes, while §9.1.8 calls it a varint. The codec frames it by parity and requires the
-  bytes to hold exactly one varint (else `MALFORMED_KEY_VALUE`), at least 65535
-  (else `PROTOCOL_VIOLATION`).
-- Object Properties Length (§11.1.2) has no bound; the codec refuses one past 65535, the
-  Key-Value-Pair value bound of §8.3, with `FIELD_LENGTH_EXCEEDED` before it is buffered.
-- The REDIRECT detail's Connect URI takes GOAWAY's 8,192-byte bound (§9.2).
-- A fetch stream whose first entry is End of Group or End of Track names no prior object;
-  it is `MALFORMED_OBJECT`.
-- NAMESPACE (0x8) takes no Message Parameters: none names it in §9.19. REQUEST_UPDATE and
-  REQUEST_OK accept the union of what any request kind allows; MS2 narrows them to the
-  request on the stream.
-- **M3 `relay_preserves_stream_order`.** Under `sim.udp` with 10 % loss and reordering, every
-  subscriber of a relay receives each subgroup's objects in id order, with no gap except
-  where the stream ends in a reset. *Oracle:* moqt-23 §7.5, checked over the trace.
-- **M4 `one_upstream_per_track`.** 1,000 subscribers to one track through a relay cause one
-  upstream SUBSCRIBE per publisher of the track (one, then two when a second publisher
-  appears) and one copy of each payload in memory (a seam count of `Shared` references
-  against allocations). Two scopes subscribing to the same track name cause two upstream
-  subscriptions and share no cached object, and a request the application has not yet
-  authorized causes no upstream request and no cache read. *Oracle:* moqt-23 §7.3 and §7.5,
-  and MOQ-6.
-- **M5 `slow_subscriber_costs_only_itself`.** One subscriber capped at 10 % of the track's
-  rate and nine uncapped: the nine receive every object within the delivery timeout; the slow
-  one's lost objects are counted as timed out. *Oracle:* MOQ-6, checked by each
-  subscriber's object log.
-- **M6 `priority_order`.** A scripted queue of objects across tracks with chosen subscriber
-  and publisher priorities and group orders, with group ids near 2^32 and 2^47 and subgroup
-  ids past 2^16, and a datagram and a stream in one group, is sent on one congested
-  connection; the sending order equals moqt-23 §5.1.2's order worked by hand. *Oracle:* the
-  draft.
-- **M7 `delivery_timeouts_start_and_stop_apart`.** Each timer on its own trigger: with OBJECT
-  50 ms, an object whose header arrived 60 ms before it could be handed to `quic` resets its
-  stream with `DELIVERY_TIMEOUT`, and one handed over at 40 ms is sent however long it then
-  takes to be acknowledged. With SUBGROUP 200 ms, a subgroup whose FIN arrived and whose
-  stream is not `Acked` 200 ms later is reset, and one acknowledged at 190 ms is not; the
-  subgroup timer never starts before the FIN. With publisher OBJECT 80 ms and subscriber 50
-  ms the 50 applies; with either 0 the other applies; with both 0 and `max_timeout_ms` 500,
-  the relay's cap applies. A datagram with OBJECT 100 ms and SUBGROUP 30 ms is dropped after
-  30 ms. *Oracle:* moqt-23 §5.2 and its table, by hand.
-- **M8 `dedup_and_switchover`.** Two publishers of one track with overlapping groups: each
-  location is delivered once, and switching publishers happens at a group boundary. A
-  duplicate with a different payload, subgroup, priority or mode makes the track malformed:
-  downstream subscriptions end with PUBLISH_DONE and the object is not cached. Objects of
-  one group arriving on two subgroup streams in interleaved id order are all accepted.
-  *Oracle:* moqt-23 §2.2, §7.1, §7.3, §7.5.1, §7.7.1 and §12.1.
-- **M9 `cache_bounded_and_fetch_served`.** A FETCH of the last 3 groups is served from the
-  cache with no upstream request; at `cache_bytes` the oldest group of the track furthest
-  over its share is evicted and counted, and the charge, at MEM-24 logical size, never
-  passes `cache_bytes`, `per_track_cache_bytes` or `max_objects_per_group`. A publisher of
-  zero-byte objects with large properties is bounded the same. A FETCH spanning an evicted
-  group gets End of Unknown Range for it and the held groups after it. *Oracle:* MOQ-6 and
-  moqt-23 §11.4.2.
-- **M10 `relay_never_sees_plaintext`.** SFrame-encrypted objects through the relay: the relay
-  process's memory, scanned at the end, holds no plaintext frame (a marker payload), and
-  subscribers with the key decrypt every object. *Oracle:* the marker search and SFrame's
-  own vectors.
-- **M11 `cancel_frees_state`.** A subscriber that sends STOP_SENDING on its request stream
-  frees the relay's per-subscription state; when the last subscriber of a track leaves,
-  the upstream request ends. *Oracle:* moqt-23 §6.4.2 and the seam's table counts.
-- **M12 `bridge_ends_on_revoke`** (in
-  `core/programs/webrtc_sfu/pool_laws.hirsel`). Scoped to the bridge's send boundary (MOQ-8). Under
-  `sim.udp` with 20 % loss, so retransmissions are pending, and with a polled but
-  uncommitted batch at the moment of revocation: a revoked participant's MoQ tracks end
-  with PUBLISH_DONE before the RTC-7 fence acknowledges, and after it no datagram leaves the
-  bridge's socket carrying a byte of their objects past a stream header, neither a first
-  send nor a retransmission, nor a queued datagram of theirs. Their reassembly buffers are
-  freed. *Oracle:* RTC-7, checked on the socket trace.
-
-## Build slices
-
-| Slice | Content | Depends on | Laws |
-| --- | --- | --- | --- |
-| **MS1** Codec | control messages, data formats, namespace and track names | — | M1 |
-| **MS2** Session | `LinkOps` over native QUIC and WebTransport, SETUP and `accept_setup`, request streams, tokens, publisher and subscriber roles, cancellation, `close`, malformed tracks | MS1, quic QS7, webtransport TS3 | M11 |
-| **MS3** Scheduling | MOQ-5 over `quic.Priority`; the two delivery timers and `max_timeout_ms` | MS2 | M6, M7 |
-| **MS4** Relay | the `Relay` API, authorization, tenant-scoped cache and its bounds, per-publisher fan-out, order, dedup and switchover, unknown ranges | MS3 | M3, M4, M5, M8, M9 |
-| **MS5** SFrame | per-object SFrame for publishers and subscribers; relay opacity | MS4 | M10 |
-| **MS6** SFU bridge | MOQ-8: the virtual subscriber unit, budgeted reassembly, the egress fence | MS5, RTC-10 P3, quic QS7 | M12 |
-
-Laws M4, M5, M9 and M12 bound memory or revocation and block.
-
-## Prior art
-
-Goose (/tmp/ref-goose at `d5ae5bb`) has no MoQ. moq-rs (/tmp/ref-moq at `d791d54`) is the
-reference: rs/moq-net (the IETF codec under src/ietf, versions in src/version.rs, the
-moq-lite variant under src/lite), rs/moq-relay (src/cache.rs, src/cluster.rs), rs/moq-quic,
-rs/moq-congestion, drafts/draft-lcurley-moq-cluster.md.
-
-| Source | Mechanism | Verdict |
-| --- | --- | --- |
-| moq-rs moq-net | several drafts and moq-lite negotiated in one codec (src/version.rs, ALPN `moqt-20`, `moqt-22`, `moqt-23`) | **REPLACED** by one draft per package version |
-| moq-rs moq-lite | a simpler non-IETF wire (src/lite) | **NOT TAKEN**: the IETF draft is the interoperable target |
-| moq-rs moq-relay | cache of recent groups per track, one upstream per track (src/cache.rs) | **ADOPTED**, with exact byte charges and counted eviction |
-| moq-rs cluster | HOP_PATH and ROUTE_COST relay mesh (drafts/draft-lcurley-moq-cluster.md, src/cluster.rs) | **NOT TAKEN** in Wave 2 (O3); sfu_cascade has its own directory |
-| moq-rs moq-e2ee | end-to-end encryption above the transport (rs/moq-e2ee) | **ADAPTED** as SFrame per object, the same SFRAME chapter the SFU uses |
-| moq-rs moq-congestion | delay-based controllers for media (gcc, scream) beside cubic and bbr | **NOT TAKEN** in Wave 2; [quic](quic.md) O2 |
-| Goose | one path per capability | **ADOPTED** as one draft, one relay |
-
-## Design review
-
-Rulings of the media Wave 2 design review (VERDICT-MEDIA-W2, 2026-11-26), applied above:
-
-
-Not ruled by the review; the standing choice is kept as written:
-
-- **O3 (relay meshes).** MoQ relays do not route among themselves in Wave 2;
-  draft-lcurley-moq-cluster is an individual draft and is not taken. The SFU's own links are
-  [sfu_cascade](sfu_cascade.md).
-- **O4 (bridge track naming and packaging).** The bridge's own naming (MOQ-8), with the
-  canonical participant id; no MSF or LOC packaging in Wave 2.
+- [MoQ law declarations](../../core/programs/moq/hirsel.hcfg)
+- [Codec, scheduling and relay laws](../../core/programs/moq/laws.hirsel)
+- [MoQ end-to-end encryption laws](../../core/programs/moq/e2ee_laws.hirsel)

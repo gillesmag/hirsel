@@ -1,24 +1,5 @@
 # RTP and RTCP
 
-Version note (2026-11-24, media-rtp-spec-2318): first text of RTP-1 to RTP-12, Wave 1.4 of the
-real-time media track. Amended by rtp-spec-amend-2340 for the 16 findings of review 2336 and the
-rtp side of WebRTC review 2333 (findings 4 and 5). Amended by rtp-s8-rewrite-2476 for the five
-RTP-11 gaps slice S9 (2362) found: `Unit.frame`, `Unit`'s home, the H.264 caller state, the
-target-number sentence, and AV1 without chains; and for the switch projection's rounding. Amended by webrtc-opus-red-c1-2652 (2026-11-25) for [RTP-13](#rtp-13-redundant-audio-red), RFC 2198
-redundant audio: the `red` module, its ring and the redundancy policy, the RTP-12 exception for a
-ring of depth 0, and the matching line of *Not taken in Wave 1*.
-Amended 2026-11-25 by webrtc-rtp-fec-2771 for [RTP-14](#rtp-14-flexfec-03), FlexFEC-03:
-the `fec` module, its wire format with mutable extensions zeroed, groups, the keyframe and
-base-layer policy, the FEC/NACK rule, slice S14 and the matching line of *Not taken*.
-Amended 2026-11-25 by webrtc-bwe-probe-2669: RTP-9 counts the media a pacer lets out during a
-cluster as members and allows probing on a media stream through RTP-11's new `pad`; RTP-10
-gains `cluster`. Amended 2026-11-25 by webrtc-hdrext-pack-2682 for plan item C4:
-[RTP-3](#rtp-3-header-extensions) adds the kinds `VideoLayersAllocation`, `PlayoutDelay`,
-`VideoOrientation` and `AbsCaptureTime`, each with a reader and a writer, and the typed
-`Allocation` view of a layers allocation; the build law `video_extension_values` and four
-`bounded_views` cases. The
-section ends with the [build laws](#build-laws) and the [build slices](#build-slices).
-
 The Hirsel package `rtp` implements RTP and RTCP. It holds the parts of a media endpoint
 or forwarder that sit between the packet cipher and the codec:
 
@@ -48,14 +29,14 @@ what, and why a stream is closed are the caller's to decide.
 Three neighbours own what `rtp` does not.
 
 - **SRTP and SRTCP** ([TLS-8](tls.md#tls-8-packet-ciphers-and-key-agreement) and the SRTP
-  section of the DTLS spec, media-dtls-spec-2317) authenticate and decrypt every packet.
+  section of [DTLS](dtls.md)) authenticate and decrypt every packet.
   `rtp` never sees a key. SRTP uses two `rtp` operations: `header.parse` to find where the
   header ends, and `seq.estimate` ([RTP-2](#rtp-2-extended-sequence-numbers)) to estimate the
   48-bit packet index. There is one unwrapper in the stack, and it is `seq.estimate`.
 - **Codec bitstreams** belong to `media_bits`. `rtp` treats every payload as opaque bytes.
   A caller that switches layers tells `rtp` what each frame is (a `Unit`,
   [RTP-11](#rtp-11-stream-rewriting-and-layer-switching)), using `media_bits` to find out.
-- **Session and forwarding policy** belongs to the forwarding service (media-webrtc-sfu-spec-2319):
+- **Session and forwarding policy** belongs to the [forwarding service](webrtc.md):
   SDP, the demultiplexing of STUN, DTLS and SRTP on one socket, which subscriber gets which
   publication, layer selection, active-speaker ranking, and the revocation fence. `rtp`
   gives that service synchronous `close` operations that leave nothing queued
@@ -69,34 +50,7 @@ succeeded. The caller must not feed an unauthenticated packet to a stateful oper
 rule belongs to the session glue and its law is the forwarding spec's. `rtp` itself cannot
 tell, because a plaintext packet is only bytes.
 
-### Contract traceability
-
-Every requirement of the Wave 1 consumer contract
-(`research-1124/media-wave1/CONSUMER-CONTRACT.md` §1, "RTP / RTCP SFU forwarding") maps to a
-section here or to a named owner.
-
-| contract requirement | where |
-|---|---|
-| BUNDLE with RTP/RTCP demux | [RTP-4](#rtp-4-rtcp-compound-packets) `rtcp.is_rtcp` ([RFC 5761 §4](https://www.rfc-editor.org/rfc/rfc5761#section-4)); STUN/DTLS/SRTP first-byte demux ([RFC 7983](https://www.rfc-editor.org/rfc/rfc7983)) is the forwarding spec's |
-| negotiated MID, RID and extmap | [RTP-3](#rtp-3-header-extensions): one `ExtMap` per direction and peer, `mid`, `rid` and `repaired-rid` readers and writers |
-| negotiated payload types | the forwarding spec maps them; `header.write` ([RTP-1](#rtp-1-the-fixed-header)) writes the payload type the caller gives |
-| each subscriber's own wire identity (PT, MID, extension IDs, transport numbers) and repair | [RTP-7](#rtp-7-retransmission-history-and-rtx) per-leg send contract |
-| Opus, VP8 and H.264 passed through with no server decode | payloads are opaque here; frame facts come from the `media_bits` unit adapter ([RTP-11](#rtp-11-stream-rewriting-and-layer-switching), slice S9), which gains a VP8 payload descriptor module |
-| SR/RR | [RTP-5](#rtp-5-reception-statistics-reports-and-round-trip-time) |
-| NACK/RTX | [RTP-6](#rtp-6-loss-tracking-nack-and-keyframe-requests), [RTP-7](#rtp-7-retransmission-history-and-rtx) |
-| PLI/FIR coalescing | [RTP-6](#rtp-6-loss-tracking-nack-and-keyframe-requests) `Keyframes` |
-| TWCC | [RTP-8](#rtp-8-transport-wide-sequence-numbers-and-feedback) |
-| pacing | [RTP-10](#rtp-10-pacer), driven by [RTP-9](#rtp-9-bandwidth-estimation) |
-| per-subscriber sequence and timestamp continuity | [RTP-11](#rtp-11-stream-rewriting-and-layer-switching) |
-| keyframe-safe simulcast and SVC layer switching | [RTP-11](#rtp-11-stream-rewriting-and-layer-switching) |
-| RFC 6464 audio-level forwarding | [RTP-3](#rtp-3-header-extensions) reads it on ingress and writes it on egress; ranking speakers is the forwarding spec's |
-| dynacast (`Off | Layer(rid)` per subscriber, unselected layers paused) | the forwarding spec; `Rewrite.target` ([RTP-11](#rtp-11-stream-rewriting-and-layer-switching)) takes `Off` or a layer |
-| revocation: stop forwarding, flush or cancel queued RTX | the fence is the forwarding spec's; [RTP-12](#rtp-12-state-charges-and-close) gives the synchronous `close` of rewrite, history and pacer state |
-| DTLS, SRTP and SRTCP | the DTLS spec |
-| Opus RED (RFC 2198) redundancy on lossy down-tracks | [RTP-13](#rtp-13-redundant-audio-red); which leg carries it is the forwarding spec's (RTC-5) |
-| FlexFEC-03 video repair per down-track | [RTP-14](#rtp-14-flexfec-03); negotiation and the leg that carries it are the WebRTC spec's (RTC-2, RTC-4, RTC-5) |
-
-**Not taken in Wave 1:** REMB, RTCP XR, RTCP APP (parsed as `Other` and skipped),
+**Outside the profile:** REMB, RTCP XR, RTCP APP (parsed as `Other` and skipped),
 FEC other than RED and FlexFEC-03, transport-cc v2's feedback request, RFC 8888 congestion
 control feedback, RFC 6465 mixer-to-client audio levels, and SDES items other than CNAME.
 
@@ -329,7 +283,7 @@ that reads several kinds of one packet scans once instead of walking the block p
 
 An `Overrun` comes from an authenticated sender that broke the format. The forwarder drops
 the packet. `str0m` stops reading at the overrun and keeps the packet
-(`src/rtp/ext.rs:472-531` at `2ada76a`); `rtp` refuses it instead, so a forwarder never
+(`src/rtp/ext.rs:472-531`); `rtp` refuses it instead, so a forwarder never
 re-sends a header it could not read.
 
 **Values.** Each reader checks the buffer against `h`, checks that `e` lies inside `h`'s
@@ -343,9 +297,9 @@ block, and checks its value's length. It answers `Buffer` or `Value(k)` otherwis
 | `DependencyDescriptor` | `https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension` | 3 to 255 bytes: the three mandatory octets of [AV1 RTP §A.8](https://aomediacodec.github.io/av1-rtp-spec/#a8-dependency-descriptor-rtp-header-extension), then its extended fields | the element's range, unchanged; `media_bits.dependency` reads it with the stream's structure |
 | `Mid` | RFC 9143 §15 | 1 to 255 bytes, each an SDP `token-char` ([RFC 8866 §9](https://www.rfc-editor.org/rfc/rfc8866#section-9)), the grammar of the negotiated `a=mid` identification-tag; so `audio-1` is legal | the element's range, unchanged |
 | `VideoOrientation` | `urn:3gpp:video-orientation` | exactly 1 byte `0 0 0 0 C F R1 R0` ([3GPP TS 26.114 §7.4.5](https://www.3gpp.org/ftp/Specs/archive/26_series/26.114/)): camera, flip, rotation in 90° steps | the byte, unchanged; a forwarder carries it and never rotates |
-| `PlayoutDelay` | `http://www.webrtc.org/experiments/rtp-hdrext/playout-delay` | exactly 3 bytes: 12-bit MIN then 12-bit MAX, in 10 ms units (libwebrtc's [playout-delay README](https://webrtc.googlesource.com/src/+/b2946b39/docs/native-code/rtp-hdrext/playout-delay/README.md)); MIN above MAX is `Value`, as libwebrtc's `VideoPlayoutDelay` refuses it | `(min, max)` |
-| `AbsCaptureTime` | `http://www.webrtc.org/experiments/rtp-hdrext/abs-capture-time` | exactly 8 or 16 bytes: a UQ32.32 NTP capture time, then optionally a Q32.32 estimated capture clock offset (libwebrtc's [abs-capture-time README](https://webrtc.googlesource.com/src/+/b2946b39/docs/native-code/rtp-hdrext/abs-capture-time/README.md)) | `(ts, offset)`, the offset two's complement |
-| `VideoLayersAllocation` | `http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00` | 1 to 255 bytes in the grammar of libwebrtc's [video-layers-allocation00 README](https://webrtc.googlesource.com/src/+/b2946b39/docs/native-code/rtp-hdrext/video-layers-allocation00/README.md): the stream index, the stream count and shared mask, per-stream spatial masks, two-bit temporal counts, a leb128 cumulative target per temporal layer, then optional width, height and fps per active layer; the single byte 0 is the empty allocation | an `Allocation`; a value that ends inside a field, whose size trailer is not exactly 5 bytes per active layer, with a rate above 1 000 000 kbps, or whose stream index is past its last active stream (libwebrtc `AllocationIsValid`) is `Value` |
+| `PlayoutDelay` | `http://www.webrtc.org/experiments/rtp-hdrext/playout-delay` | exactly 3 bytes: 12-bit MIN then 12-bit MAX, in 10 ms units (libwebrtc's [playout-delay README](https://webrtc.googlesource.com/src/+/refs/heads/main/docs/native-code/rtp-hdrext/playout-delay/README.md)); MIN above MAX is `Value`, as libwebrtc's `VideoPlayoutDelay` refuses it | `(min, max)` |
+| `AbsCaptureTime` | `http://www.webrtc.org/experiments/rtp-hdrext/abs-capture-time` | exactly 8 or 16 bytes: a UQ32.32 NTP capture time, then optionally a Q32.32 estimated capture clock offset (libwebrtc's [abs-capture-time README](https://webrtc.googlesource.com/src/+/refs/heads/main/docs/native-code/rtp-hdrext/abs-capture-time/README.md)) | `(ts, offset)`, the offset two's complement |
+| `VideoLayersAllocation` | `http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00` | 1 to 255 bytes in the grammar of libwebrtc's [video-layers-allocation00 README](https://webrtc.googlesource.com/src/+/refs/heads/main/docs/native-code/rtp-hdrext/video-layers-allocation00/README.md): the stream index, the stream count and shared mask, per-stream spatial masks, two-bit temporal counts, a leb128 cumulative target per temporal layer, then optional width, height and fps per active layer; the single byte 0 is the empty allocation | an `Allocation`; a value that ends inside a field, whose size trailer is not exactly 5 bytes per active layer, with a rate above 1 000 000 kbps, or whose stream index is past its last active stream (libwebrtc `AllocationIsValid`) is `Value` |
 | `Rid`, `RepairedRid` | RFC 8852 §3 | 1 to 255 bytes, each ASCII `A-Z a-z 0-9`; the wire `RtpStreamId` grammar is narrower than SDP's `rid-id`, so `a_b` is refused | the element's range, unchanged |
 
 A token reader answers a range in the packet, not a `String`. The caller compares it with
@@ -706,13 +660,13 @@ a payload into a history.
   `index` than the current gate changes nothing. The rewriter sets it at a source
   switch ([RTP-11](#rtp-11-stream-rewriting-and-layer-switching)): a packet from before a
   switch belongs to the old source, which the receiver's decoder discards. LiveKit filters
-  NACKs the same way (`pkg/sfu/rtpmunger.go:261-274` at `d210b4d`).
+  NACKs the same way (`pkg/sfu/rtpmunger.go:261-274`).
 - `clear` drops every entry and answers how many it dropped.
 
 **Per-leg send contract.** One publication reaches many subscribers, each a separate leg
 with its own negotiation, so nothing on a leg's wire may come from the publisher's. For each
 output (RFC 4588 §§4–5, RFC 8852 §3; mediasoup restores each consumer's fields before RTX in
-`RtpStreamSend.cpp:575-599` at `90ca2ae`):
+`RtpStreamSend.cpp:575-599`):
 
 - Use that leg's negotiated payload type, MID value, extension ids ([RTP-3](#rtp-3-header-extensions))
   and stream identifiers (SSRC, RID, repaired RID).
@@ -874,10 +828,7 @@ choices are fixed, so its output can be derived by hand:
   (`src/rtp/rtcp/twcc.rs:217-226`). The parser accepts both.
 - The feedback packet count increases by one per packet written, mod 256.
 
-Law: `write` then `on_feedback` gives back every recorded arrival, quantized to 250 µs, with
-no drift across a long run or a full revolution of the reference time. `parse` accepts
-exactly the draft's FCI grammar with bounded work, overlapping reports never count a
-receipt twice or turn it into a loss, and a refusal for room changes nothing.
+[TWCC feedback laws](../../core/programs/rtp/net_laws.hirsel).
 
 ## RTP-9: Bandwidth estimation
 
@@ -898,7 +849,7 @@ pub fn probe_sent(mut b: Bwe, id: u32, index: u64)
 The estimator is Google congestion control's delay-based controller
 ([draft-ietf-rmcat-gcc-02](https://datatracker.ietf.org/doc/html/draft-ietf-rmcat-gcc-02)),
 with the trendline detector and constants of libwebrtc as `str0m` carries them
-(`src/bwe/delay/` at `2ada76a`), libwebrtc's loss-based estimator v2 in exact integers, and
+(`src/bwe/delay/`), libwebrtc's loss-based estimator v2 in exact integers, and
 probing. Floats are SEM-2 floats: every expression below is evaluated as written, so two
 runs give the same bits. `exp` is
 `std.float.exp`. Times inside the estimator are `f64` milliseconds.
@@ -972,7 +923,7 @@ value.) The cap applies after the increase, so it may lower `A`, as in str0m.
   change to now.
 
 **Loss.** A second estimate `L` is libwebrtc's loss-based estimator v2 (`LossBasedBweV2`) as
-`str0m` ports it (`src/bwe/loss_controller.rs` at `2ada76a`), in exact integers. Rates are
+`str0m` ports it (`src/bwe/loss_controller.rs`), in exact integers. Rates are
 whole bit/s, times nanoseconds and sizes bytes. Probabilities, weights and logarithms are Q16,
 a value `x` held as `x · 65536`. Every `/` truncates toward zero. `ln(x)` for `x > 0` in Q16
 is computed as follows: take `top = ⌊log2 x⌋`, normalize `y = x >> (top − 16)` (or
@@ -1270,12 +1221,12 @@ answers its own `media_bits.unit.Unit` with the same five facts, and the caller,
 depends on both, builds `rtp.rewrite.Unit` from it and adds `frame`. Moving the type to a
 package both import would change no decision.
 
-`rtp` knows no codec. The **unit adapter** in `media_bits` (slice S9) fills `Unit` from the
+`rtp` knows no codec. The **unit adapter** in `media_bits` fills `Unit` from the
 payload and owns every codec fact, as the RFCs define them:
 
 - VP8 ([RFC 7741 §4.2](https://www.rfc-editor.org/rfc/rfc7741#section-4.2)): `start` is `S = 1`
   with `PID = 0`, checked against the first partition's header and body as libwebrtc does
-  (`video_rtp_depacketizer_vp8.cc:175-191` at `3710345`) before the frame type is read;
+  (`video_rtp_depacketizer_vp8.cc:175-191`) before the frame type is read;
   `keyframe` is the payload header's `P = 0`; `switches` for an upper temporal layer comes
   from `Y`.
 - VP9 ([RFC 9628 §4.2](https://www.rfc-editor.org/rfc/rfc9628#section-4.2)): `start` is `B`;
@@ -1405,7 +1356,7 @@ within a frame. At a switch from source A to source B, at the accepted frame sta
 
 So at 90 kHz, an old source value 90,000 mapped to 9,000, followed 10 ms later by B's first
 frame, gives 9,900 in either case (mediasoup adds the saved offset the same way,
-`SimulcastProducerStreamManager.cpp:533` at `90ca2ae`).
+`SimulcastProducerStreamManager.cpp:533`).
 
 **Switch record.** At every source switch the rewrite records the first outgoing index of
 the new generation. `switch_index` answers it, and the caller passes it to `History.gate`
@@ -1510,14 +1461,7 @@ operations, which never wait:
 After these return, no packet of that stream can come out of `rtp` again, and every other
 stream is untouched.
 
-**Cost.** PLAN Wave 1.4 sets the target: **at most 80 ns to parse and rewrite one packet,
-with 0 allocations**. The measured path is `header.parse`, one `ext.scan` read for MID, audio level
-and transport sequence number, `Rewrite.on_packet`, and `header.write` of a subscriber
-header with audio level and transport sequence number from one writer `reset` per packet, on a 1,200-byte packet shaped like
-the vector of law `header_chrome_vector`. Instructions come from one `perf stat` run, and
-cycles from 60 interleaved pairs on a shielded CPU, as the host rules say. The forwarding
-spec owns the per-subscriber fan-out target (250 ns), of which this path is part. No peer
-ratio is quoted.
+The steady-state per-packet parse and rewrite path allocates nothing.
 
 ## RTP-13: Redundant audio (RED)
 
@@ -1695,400 +1639,8 @@ a repair does not NACK it; only a group with two or more losses leaves packets t
 RTX (RTP-6, RTP-7). The forwarder sends each group's repair right behind its last packet,
 before the next frame's, so the repair reaches the receiver before it NACKs the gap.
 
-## Prior art
-
-Goose (`/tmp/ref-goose` at `d5ae5bb`) is the language peer. `str0m` (`/tmp/ref-str0m` at
-`2ada76a`) is the protocol peer. The rewriter is checked against LiveKit's
-(`/tmp/ref-livekit` at `d210b4d`).
-
-| source | mechanism | verdict | why |
-|---|---|---|---|
-| Goose `stdlib/binary.goose:9-18` | checked reads that test `at <= len && size <= len − at`, so a bad offset cannot wrap | ADOPTED | every offset check in RTP-1, RTP-3 and RTP-4 |
-| Goose `stdlib/slot_pool.goose` | a freelist pool whose freed slot is reused while old references still see it | REPLACED | `History` is a ring indexed by `index mod slots` that checks the stored index on every lookup, so a stale entry cannot answer for a new one |
-| str0m `src/rtp/header.rs:129-226` | one-pass fixed header and extension parse | ADAPTED | the parse stops at the header and leaves padding until after decryption, because SRTP encrypts it |
-| str0m `src/rtp/ext.rs:472-531` | one- and two-byte element walk that stops quietly at an overrun | ADAPTED | `rtp` refuses an overrun, so a forwarder never re-sends a header it could not read |
-| str0m `src/rtp/header.rs:256-292` | ROC-style extension of 16- and 32-bit counters | ADOPTED | as `seq.estimate`, shared with SRTP so the stack has one unwrapper |
-| str0m `src/streams/rtx_cache.rs` | an evicting buffer of sent packets by sequence and age, plus a size index for padding | ADAPTED | the history stores the caller's handle, never a copy; the size index is not taken, because probes are padding only |
-| str0m `src/rtp/rtcp/twcc.rs` | TWCC register and wire format, with deltas from quantized absolute times | ADOPTED | the format and the no-drift quantization; padding is zero bytes in the FCI with `P` clear |
-| str0m `src/bwe/delay/` | GCC arrival groups, trendline, detector, AIMD | ADOPTED | the constants and the arithmetic, written out in RTP-9 |
-| str0m `src/bwe/acked_bitrate_estimator.rs` | Bayesian acked-rate estimate | REPLACED | a 500 ms window rate, which is enough for the decrease and the increase cap |
-| str0m `src/bwe/loss_controller.rs` | libwebrtc's loss-based estimator v2 | ADOPTED | RTP-9's loss estimate, in Q16 integers, checked against the file by `loss_vector`. Two places where str0m differs from libwebrtc are kept, because str0m is the oracle: the bias reads `f · (d / 0.002 + \|d\|)` where libwebrtc's `AdjustBiasFactor` is `f · d / (0.002 + \|d\|)`, and the bandwidth enters it in bit/s where libwebrtc uses kbit/s. Together they weigh rate about 10⁵ times more. With libwebrtc's form, a fluid model of 3% random loss collapsed the estimate. |
-| str0m `src/bwe/probe/control.rs` `can_probe` | no probe while loss-limited and decreasing | ADOPTED | `probe` answers no cluster while `L` is Decreasing |
-| str0m `src/pacer/leaky.rs` | leaky-bucket pacer with debt and padding | ADAPTED | strict classes with audio never held, an explicit full answer, and removal by stream |
-| LiveKit `pkg/sfu/rtpmunger.go:135-274` | range map of sequence offsets, drop close-up, NACK gate after a keyframe switch | ADAPTED | the same model, with a bounded ring of ranges per source generation and a `Late` answer, because a TLS-8 sealer cannot seal a reordered index |
-| LiveKit `pkg/sfu/codecmunger/vp8.go:130-145,238-290` | VP8 picture ID and TL0PICIDX munging that closes up dropped pictures | ADAPTED | `Counter`'s `Compact` mode, keyed per picture so every fragment maps alike; `Translate` for codecs whose references are picture differences |
-| mediasoup `RtpStreamSend.cpp:575-599`, `SimulcastProducerStreamManager.cpp:533` at `90ca2ae` | restore each consumer's fields before RTX; add the saved offset at a simulcast switch | ADOPTED | the per-leg send contract (RTP-7) and the switch anchor minus A's offset (RTP-11) |
-| LiveKit `pkg/sfu/forwarder.go` | codec-aware layer selection | REPLACED | `rtp` takes `needs` and `switches` masks and knows no codec; `media_bits` computes them |
-| libwebrtc's [rtp-hdrext READMEs](https://webrtc.googlesource.com/src/+/b2946b39/docs/native-code/rtp-hdrext/) (video-layers-allocation00, playout-delay, abs-capture-time, video-orientation) and `rtp_video_layers_allocation_extension.cc` at `b2946b39` | the four value grammars and libwebrtc's refusals | ADOPTED | RTP-3's four readers and writers; `video_extension_values` decodes each README value by hand |
-| Janus `src/rtp.c:464-527` `janus_rtp_header_extension_parse_video_layers_allocation` at `2f1e1ca` | a VLA parse that reconstructs only the spatial and temporal layer counts, ignores rates and sizes, and answers an error for a value under 2 bytes | ADAPTED | `Allocation` keeps the per-layer targets and sizes, because RTC-6 allocates on the planned rate, and accepts the single byte 0 as the empty allocation, which is how a publisher says it stopped every layer |
-| str0m `src/rtp/rtcp/remb.rs`, `xr.rs` | REMB and XR | NOT TAKEN | TWCC replaces REMB, and no Wave 1 consumer reads XR |
-
 ## Build laws
 
-The build lane writes each law **red first**: the case is added to its harness before the
-code it tests, and it fails there. Each law names its oracle, which comes from outside the
-code under test. The harness is the package's law suite, `core/programs/rtp/laws.hirsel`
-(`[tests.sources]` in `core/programs/rtp/hirsel.hcfg` ), unless a law names another.
-Where a law gives an expected value that is not quoted from a source, its arithmetic is
-written here and repeated in the law's comment.
-
-- **`header_chrome_vector` (RTP-1, RTP-3).** *Input:* the 48 bytes of `hb1` in str0m's
-  `src/rtp/header.rs:545-549`, with a `Mixed` map `1 AudioLevel, 2 AbsSendTime,
-  3 TransportSeq, 4 Mid` (`ext.rs:373-386`) and `vad` on. *Oracle:* str0m's expectation
-  (`header.rs:567-588`), checked by hand. `seq` 47000, `ts` 10000, `ssrc` 777459193, `P` and
-  `X` set, `end` 32, MID `xYj`, audio level `(Some(true), 42)`, abs-send-time `0xFE206A`
-  (63.531654 s), transport sequence 0. After `header.payload` the payload is `[1, 2, 3, 4]`,
-  from offset 32 with 12 bytes of padding.
-- **`padding_counts` (RTP-1).** A 13-byte packet with `P` set and last byte 0 is `Padding`.
-  Last byte 2 is `Padding` (only 1 byte follows the header). Last byte 1 gives an empty
-  payload. A 12-byte packet with `P` set is `Padding` without reading a count. *Oracle:* RFC
-  3550 §5.1.
-- **`bounded_views` (RTP-1, RTP-3, RTP-4).** Every accessor on hostile or mismatched input
-  answers a bounded error and changes nothing. *Inputs, by hand:* every prefix of `hb1` from
-  0 to 47 bytes through `parse`, never a read past the prefix: `Short` below 12 bytes;
-  `Extension` from 12 to 31 bytes, because `hb1` has `X` set and no CSRCs, so its block runs
-  to byte 32; and from 32 to 47 bytes `Ok` with `end` 32 and `len` the prefix's length,
-  because the whole header is present and `parse` never reads padding (`payload` checks it,
-  as `padding_counts` shows); a header with `CC = 2` read at `csrc` 1 (a value) and 2 (`Index`); the
-  `Header` of `hb1` used with a 47-byte buffer (`Buffer`); a two-byte block whose last byte
-  is a lone nonzero id (`Overrun`); a one-byte block where the `Mid` element is followed by an
-  element that overruns (`find` answers `Overrun`, not the match); an RR with `RC = 1` read at
-  `block` 1 (`Index`); `is_rtcp` on 0 to 3 bytes (false); a 3-byte RTCP datagram (`Length`
-  before `Version`); `rtx.unwrap` of `hb1`'s `Header` with a 47-byte buffer (`Buffer`). The
-  RTP-1 and RTP-3 cases land in S1, the RTP-4 cases in S2, and the RTX case in S4. After each refusal the cursor and the state passed in are unchanged.
-  *Oracle:* RFC 3550 §§5.1, 6.4 and RFC 8285 §§4.2–4.3, by hand.
-- **`extension_forms` (RTP-3).** A hand-built two-byte block (`0x1000`): a padding byte, an
-  element of id 7 with length 0, an element of id 20 with a 17-byte RID, then an element whose
-  length runs one byte past the block. `next` answers the first two, the RID's range, and then
-  `Overrun`. A one-byte block with id 15 before a valid element answers `None` at id 15, and
-  so does one whose byte is `0x03` (id 0, `L = 3`). After `None`, `next` answers `None` again.
-  A `OneOnly` map refuses `bind` of id 16 (`BadId`); a `Mixed` map accepts it. `token` of MID
-  `audio-1` is accepted; of RID `a_b` is `Value(Rid)`. `audio_level` of `0xAA` is
-  `(Some(true), 42)` with `vad` on and `(None, 42)` with `vad` off; a 2-byte audio-level
-  element is `Value(AudioLevel)`. *Oracle:* RFC 8285 §§4.2, 4.3 and 6, RFC 8852 §3, RFC 9143
-  §15, RFC 6464 §§3–4, by hand.
-- **`video_extension_values` (RTP-3).** *Input:* one hand-built header with CVO `0x0b`,
-  playout delay `00 a0 64` and a 16-byte abs-capture-time; README layers allocations
-  (single stream, three simulcast streams, per-stream masks, sizes, the empty allocation)
-  and two VLA values Chromium 156 sent in 2682's capture. *Expected:* each value decoded by
-  hand from the README or TS 26.114 in the test comment; every writer's bytes equal the
-  vector; each malformed value is `Value(k)`. *Catches:* a misread field of any of the four
-  kinds, a writer that disagrees with its reader, or a value libwebrtc refuses taken as valid.
-- **`egress_form` (RTP-3).** A `Mixed` subscriber map with audio level on id 1, transport
-  sequence on id 2 and RID on 3: writing audio level `(true, 42)` and transport sequence
-  0x1234 gives the one-byte block `BE DE 00 02 | 10 AA 21 12 34 00 00 00`. Adding a 17-byte
-  RID makes the whole header two-byte: `10 00 00 07 | 01 01 AA 02 02 12 34 03 11` then the
-  17 RID bytes and 2 zero bytes (3 + 4 + 19 = 26 bytes of elements, padded to 28, length 7). The same two
-  short values under `TwoOnly` give `10 00 00 02 | 01 01 AA 02 02 12 34 00`. Under `OneOnly`,
-  the 17-byte RID is refused with `Form` and nothing is appended. With `vad` off, the level
-  octet is `0x2A`. *Oracle:* RFC 8285 §§4.2, 4.3 and RFC 6464 §3, by hand.
-- **`index_estimate` (RTP-2).** *Oracle:* RFC 3711 Appendix A, by hand.
-  `estimate(65535, 0) = Index(65536)`; `estimate(65536, 65535) = Index(65535)`;
-  `estimate(0, 65535) = Before`. Ties at half the range keep ROC: with highest
-  `65636` (`s_l = 100`), wire `32868` (difference exactly 32768) gives `Index(98404)` and its
-  neighbour `32869` gives `Index(32869)`; with highest `105536` (`s_l = 40000`), wire `7232`
-  (`s_l − 2^15 = 7232`, not greater) gives `Index(72768)` and its neighbour `7231` gives
-  `Index(138303)`. Highest `65536` with wire `40000` gives `Index(40000)`, even if the sender's
-  true index was 105536: the estimate is the nearest cycle, and the packet would fail
-  authentication. Highest `2^48 − 1` with wire 0 gives `Beyond`. The exhaustion of a real
-  sender is the DTLS law `sender_index_monotone`.
-- **`nack_pairs` (RTP-4, RTP-6).** The pair `(65436, 0b1000_0000_0000_1001)` read against a
-  highest index of 196,618 expands to 196,508, 196,509, 196,512 and 196,524. *Oracle:* str0m
-  `src/rtp/rtcp/nack.rs:134-155`. A `Losses` with those four due packs them back into that
-  one pair. *Oracle:* RFC 4585 §6.2.1. A `Losses` with `window` 9 is charged 2 bytes of
-  bitmap (`ceil(9 / 8)`). With `window` 512 and 18 isolated indices due (each 17 apart, so
-  each needs its own pair) and `max` 16, `due` appends 16 pairs and answers `More`; the next `due` at the
-  same time appends the other 2 at their first try. `window` 0 is `Capacity`.
-- **`rtcp_compound_rules` (RTP-4).** Hand-built datagrams through `check`, each pinned as
-  full bytes in the law. *Accepted:* SR + SDES(CNAME of the SR's SSRC) with `P` set on the
-  SDES and a count of 4; with `Reduced`, the lone PLI `81 CE 00 02 00 00 00 01 00 00 00 02`
-  (sender 1, media 2), the NACK `81 CD 00 03 00 00 00 01 00 00 00 02 FF 9C 80 09` and the FIR
-  `84 CE 00 04 00 00 00 01 00 00 00 00 00 00 00 02 07 00 00 00` (target 2, sequence 7,
-  reserved 0); without `Reduced` (and so with it), a lone RR (count 1), an RR with one report
-  block followed by a NACK and no SDES (count 2), the shape libwebrtc sends, an RR with an
-  SDES whose CNAME belongs to another SSRC (count 2), and two datagrams captured in N1
-  (2639): Firefox's RR with one report block and no SDES (count 1) and Chromium's simulcast
-  SR followed by an SDES whose CNAME is empty (count 2). *Refused:* `P` on the SR (`Padding`); the lone PLI without `Reduced` (`NotCompound`); a
-  length word one past the datagram (`Length`); an SDES with `SC = 2` whose second chunk is
-  cut (`Body(202)`); a BYE whose reason length runs past its body (`Body(203)`); a PLI with 4
-  bytes of FCI, a NACK with an empty FCI and a FIR with 12 bytes of FCI (`Body(205)` for the NACK);
-  a NACK whose 6 bytes of FCI are padded to a word with a count of 2 (`Padding`, which `check`
-  answers before any body check, because a word-bodied count is a multiple of 4); a valid SR
-  + SDES followed by a final RR whose padding count is 3 (`Padding`). `is_rtcp` holds for
-  second bytes 192 and 223 and fails for 191 and 224. `write_rr` of 32 blocks writes an RR
-  of 31 and an RR of 1, each parsing back. `write_cname` of 256 bytes is `Unrepresentable`
-  with any spare, and a spare one byte short of a valid CNAME packet is `Capacity`; neither
-  appends.
-  `write_fir`, `write_pli` and `write_nack` give exactly the bytes above. *Oracle:* RFC 3550
-  §6.1, §6.4 and A.2, RFC 4585 §§6.2.1, 6.3.1, RFC 5104 §4.3.1.1, RFC 5506 §3, RFC 5761 §4.
-- **`rtt_example` (RTP-5).** A block with `lsr = 0xB7052000` and `dlsr = 0x00054000`, read at
-  an NTP time whose middle bits are `0xB7108000`, gives 6.125 s. *Oracle:* the worked example
-  of RFC 3550 §6.4.1. Across the compact wrap, `A = 0x00010000`, `lsr = 0xFFFF0000`,
-  `dlsr = 0x00008000` give `(0x00010000 − 0xFFFF0000 − 0x00008000) mod 2^32 = 0x00018000`,
-  98,304 / 65,536 = 1.5 s. `lsr = 0` gives `None`; `A = lsr`, `dlsr = 1` gives `None`
-  (`r = 2^32 − 1`).
-- **`reception_report` (RTP-5).** Clock 90,000. Indices 65,530 + `i` for `i` 0 to 9, with
-  `i` = 3 and 7 missing (the 16-bit sequence wraps at `i = 6`), each with timestamp `3000·i`,
-  arriving at `i · 33.4 ms`. The first report has `lost = 2`, fraction `(2 << 8) / 10 = 51`,
-  and jitter 2: A.8's recurrence over the eight packets leaves `J = 45`, and `45 >> 4 = 2`,
-  worked in the law's comment. *Oracle:* RFC 3550 A.3 and A.8. A second interval: `i` 10 to 19
-  all arrive, and the missing `i = 3` arrives late among them. Then `expected_interval = 10`,
-  received in the interval 11, `lost_interval = −1`, so the fraction is 0; cumulative
-  `lost = 20 − 19 = 1`; `highest = 65,549 = 0x0001000D` (cycle 1, sequence 13). Then index
-  70,549 (5,000 above the highest) is `Held`, and 70,550 is `Restarted`: the next report has
-  `expected = 2`, `lost = 0` and `highest = 70,550`. An RTX
-  repair of `i = 7` counts in the RTX SSRC's `Received`, not here. *Oracle:* RFC 3550 A.3 and
-  §6.4.1, by hand.
-- **`keyframe_coalesce` (RTP-6).** Interval 200 ms, `fir` set. `want(Switch)` at 0, 10 and
-  50 ms answers `Fir(0)`, `None`, `None`. At 210 ms it answers `Fir(0)` again (repeat, same
-  number). `set_interval` to 100 ms at 250 ms: `want(Switch)` at 300 ms answers `None`, and at
-  310 ms answers `Fir(0)` (a repeat, 100 ms after 210). After `keyframe_seen`,
-  `want(Switch)` at 320 ms answers `Fir(1)`. After
-  `keyframe_seen` again, `want(Loss)` at 500 ms answers `Pli`, and `want(Switch)` at 510 ms answers
-  `None` (covered). With `fir` clear, `want(Switch)` answers `Pli`. *Oracle:* RFC 5104
-  §§4.3.1.1–4.3.1.2, by hand.
-- **`history_lookup` (RTP-7).** Four slots. Put indices 1 to 6. `get(2)` is `Missing`
-  (overwritten), `get(5)` is `Found(5)`, and a second `get(5)` inside `min_resend` is
-  `Throttled`. Past `max_age` it is `Missing`. After `gate(6)`, `get(5)` is `BeforeSwitch`.
-  `clear` answers 4, and `get(6)` is then `Missing`. Put 65,537 into a fresh four-slot
-  history after 1 (same slot, same low 16 bits): `get(1)` is `Missing`. `history(0, ..)` and
-  `history(2^15 + 1, ..)` are `Capacity`. *Oracle:* RTP-7, by hand.
-- **`rtx_layout` (RTP-7).** The plaintext layout, before protection. `rtx.write` with RTX
-  payload type 97, RTX SSRC 0x0000BEEF, RTX sequence 5, timestamp 3000, marker set, OSN
-  0x1234 and payload `AA BB CC` gives `80 E1 00 05 00 00 0B B8 00 00 BE EF 12 34 AA BB CC` and
-  answers header length 12, the `at` from which protection starts. `unwrap` of an RTX packet
-  whose payload is all padding is `Probe`, and of a 1-byte payload is an error. **Two legs:**
-  one source packet forwarded to leg 1 (PT 96, MID `0`, transport-seq id 3, RTX PT 97) and leg
-  2 (PT 100, MID `v-1`, transport-seq id 5, RTX PT 101), each with its own rewritten VP8
-  picture ID. A NACK on each leg yields that leg's RTX PT and SSRC, its next RTX sequence, its
-  own output index as OSN, and its own rewritten descriptor in the payload; the media send and
-  the repair on a leg carry two distinct transport numbers. After a source switch, a NACK for
-  an index before the switch yields nothing (`BeforeSwitch`). *Oracle:* RFC 4588 §4 and RFC
-  8852 §3, by hand.
-- **`rtx_protected` (RTP-7, with SRTP).** *Harness:* `core/programs/srtp/laws.hirsel`.
-  For each SRTP profile TLS-8 names (`Aes128CmHmacSha1_80`, `AeadAes128Gcm`,
-  `AeadAes256Gcm`), the law uses a fixed master key and salt and calls `srtp.protect_rtp` on
-  the `rtx_layout` packet at index 5. Protection starts at `at = 12`. *Oracle:* an independent
-  opener in `core/programs/srtp/oracle.py` uses Python `cryptography` (RFC 3711 §4 AES-CM
-  with HMAC-SHA1-80 and RFC 7714 AES-GCM with the 12-byte header as AAD). The law compares
-  the protected packet with the expected wire bytes in `core/programs/srtp/vectors.hirsel`.
-  The independent opener recovers OSN 0x1234 and `AA BB CC`, and the wire bytes at
-  offsets 12 to 16 differ from `12 34 AA BB CC`. Negative control, the same packet sealed
-  with the OSN left in the authenticated header (protection from offset 14): under each GCM
-  profile the independent opener's tag check fails; under AES-CM the tag passes, because the
-  HMAC covers the same bytes, but the opener's decryption from offset 12 yields an OSN other
-  than 0x1234.
-- **`twcc_report_bytes` (RTP-8).** Arrivals of transport numbers 10, 11, 12 and 13 at 0, 12,
-  23 and 43 ms (the arrivals of str0m's `twcc.rs:1529-1549`). `write` with sender 1 and media
-  2 gives the FCI `00 0A 00 04 00 00 00 00 | BC 00 | 00 30 2C 50 | 00 00` and an RTCP length
-  of 6. *Oracle:* the draft's layout, by hand: one 1-bit vector chunk of four received
-  symbols, and deltas of 0, 48, 44 and 80 quarter-milliseconds.
-- **`twcc_chunks` (RTP-8).** *Oracle:* the draft's §3.1, by hand.
-  - 221 packets received with small deltas encode as the one run-length chunk `0x20DD`.
-  - Two packets, the second arriving 1 ms *before* the first (delta −4), give status count 2,
-    the 2-bit vector chunk `0xD800` (symbols `01`, `10`, then five clipped `00`) and the deltas
-    `04 FF FC` (the log's origin is the earlier arrival, the second packet, so the first
-    packet's `q` is 4 and the reference 0).
-  - A delta of 8.2 s ends the packet before that number.
-  - A reference time of `0xFFFFFF` followed by `0x000000` extends to the next 64 ms.
-  - A full revolution: an arrival with `q_first = 256 · 2^24 + 1` writes reference time 0 and
-    first delta 1, and parses back to the same arrival.
-  - Parsing: a zero-length run chunk followed by a valid vector parses to the vector's
-    statuses; an FCI cut inside a chunk is `Chunk`; a `11` symbol is `Symbol`; a missing last
-    delta is `Deltas`; 4 nonzero trailing bytes are `Tail`. None emits an `Acked`.
-  - Overlap: a report of 10 to 13 all received, then a report of 12 to 15 with 12 marked not
-    received, emits 12 once, as received, and never as lost.
-  - Room: a report of 4 statuses with `max` 2 answers `Capacity` and leaves the log as it
-    was; the retry with `max` 4 emits all four. A report of 65,535 statuses with `max` 1,000
-    is refused before any `Acked`.
-- **`trendline_flat` (RTP-9).** Packets fed through `on_acked`, packet `k` sent and arriving
-  at `10k` ms, so each is a new group under the strict `> 5 ms` rule and every delay change
-  is 0: every answer is `Normal`. The window fills at packet 21. The threshold stays 12.5 at the first update (`Δt = 0`), then
-  `γ = 12.5 − 0.039 · 12.5 · 10 = 7.625`, then `7.625 · 0.61 = 4.65125`, clamped to 6.0 on
-  the third update. *Oracle:* RTP-9's recurrence, by hand; the first update's `Δt = 0` is
-  str0m's (`src/bwe/delay/trendline.rs:234-260`).
-- **`trendline_overuse` (RTP-9).** The input sequence of str0m's `test_overuse`
-  (`src/bwe/delay/trendline.rs:323-388`), fed as explicit group deltas with that test's
-  threshold clock (`100g` ms in the warm-up, 600 ms after it), gives the hypotheses that
-  test expects after warm-up: `Normal`, `Normal`, `Overuse`. On the arrival clock instead
-  the third is still `Normal`. *Oracle:* the peer's test,
-  which shares RTP-9's constants.
-- **`aimd_steps` (RTP-9).** From `A = 1,000,000` in Increase, not near convergence, after a
-  first `Normal` at 0 with `R = 600,000` that only stamps the time, then `Normal` with
-  `R = 1,000,000` at `t = 1`: `A = 1,080,000` (within the 1.08 rounding of `exp`, which the
-  law states to the bit). An `Overuse` with `R = 800,000` gives `A = 680,000`. *Oracle:* RTP-9,
-  by hand.
-- **`probe_result` (RTP-9, RTP-10).** Target 1 Mbit/s (`A = 1,000,000`, `L = 3,000,000`), `want`
-  3 Mbit/s: the cluster rate is 2 Mbit/s, the probe size `max(200, 2,000,000 · 0.001 / 8) =
-  250` bytes (a 20-byte header and `pad` 230, representable), one every 1 ms, so the cluster
-  ends with its 16th probe, at 15 ms. The pacer, with empty queues,
-  answers `Probe` every 1 ms and `Wait` between them, never `Idle`. Feedback reports 13 of the
-  16 received (members 5, 9 and 12 missing; 13/16 ≥ 80%), arriving 1.25 ms apart per send
-  slot. On the 13 received members, `bytes = 3,250`, the send span 15 ms and the arrival span
-  18.75 ms: send rate `(3,250 − 250) · 8 / 0.015 = 1,600,000`, receive rate
-  `(3,250 − 250) · 8 / 0.01875 = 1,280,000`, so `A = 1,280,000` and `target() = 1,280,000`. A
-  variant puts the loss estimate in Decreasing at 900,000 once the cluster is out. The probe
-  result sets `L` to `A`, and this first feedback only opens an observation, so it ends with
-  `A = 1,280,000` and `target() = 1,280,000` (3 of 16 lost is above the start phase's 0.1%).
-  With only 12 received (75%), there is no result.
-  *Oracle:* RTP-9's rate arithmetic, by hand.
-- **`loss_vector` (RTP-9).** The loss estimate alone (`min_bps` 30,000, `max_bps`
-  10,000,000, start 3,000,000), fed 110 feedback steps of 100 ms in five phases. Each phase
-  gives its packets per step, packet size, loss per mille, `A` and acked rate: 20 steps of
-  40 × 1,000 bytes at 1%, `A` 4 Mbit/s, acked 1.5 Mbit/s; 20 at 8%; 20 at 30%; 30 at 0%;
-  and 20 steps of 60 packets at 3% with `A` 6 Mbit/s and acked 2 Mbit/s. Packet `g`, counted
-  over the run, is sent in step `k` at `k · 100 ms + j · 100 ms / n` and lost when
-  `(g · 7919) mod 1000` is below the per mille. After each step, the state must equal the
-  oracle's, the estimate must be within 0.1% or 2 bit/s, and the inherent loss within 33 in
-  Q16. *Oracle:* `str0m` `2ada76a` `src/bwe/loss_controller.rs` in `f64`, run over the same
-  packets by `core/programs/rtp/vectors/loss_vector.py`. The script clones `str0m` into
-  `/tmp`, builds the file standalone and prints the tables.
-- **`pacer_spacing` (RTP-10).** Target 400 kbit/s, factor 2.5 (pacing 1 Mbit/s, 125 bytes per
-  ms), queue limit 100 ms. *Scenario 1:* three 1,250-byte video packets queued at 0 leave at
-  0, 10 and 20 ms. *Scenario 2:* the same three, and a 250-byte audio packet queued at 5 ms.
-  The audio leaves at 5 ms (debt 625 + 250 = 875 bytes), so the debt reaches 0 at 12 ms: the
-  second video packet leaves at 12 ms and the third at 22 ms. A pacer with two slots refuses
-  a third push and gives it back. `remove` of the video stream answers its queued count.
-  *Oracle:* RTP-10's debt arithmetic, by hand.
-- **`rewrite_continuity` (RTP-11).** One source, target 0. Indices 100 to 105, with 102 a
-  frame that target 0 does not need and 104 padding only. Outgoing indices are 1000, 1001,
-  1002 and 1003 for 100, 101, 103 and 105, and the timestamps keep their source spacing. A
-  late 102 answers `Drop`. *Oracle:* RTP-11, by hand.
-- **`rewrite_late` (RTP-11).** Index 201 arrives after 202 was forwarded as 2002: it answers
-  `Late(2001, ts)`. A real gap (203 lost, 204 forwarded as 2004) leaves 2003 unsent. *Oracle:*
-  TLS-8's sealer rule and RTP-11, by hand.
-- **`simulcast_switch` (RTP-11).** Clock 90,000. *Oracle:* RTP-11's clock rules, by hand.
-  - Source A (sequence base 7,000) is current with offset 81,000. Its frame of timestamp
-    90,000 is three packets; the first went out as outgoing index 500 with timestamp 9,000.
-  - The target moves to B (sequence base 31,000, unrelated). B's packets answer `Drop` until
-    one with `start`, `keyframe` and the target's `switches` bit. A's other two fragments,
-    interleaved with B's dropped packets, go out as 501 and 502 at 9,000, the last at arrival
-    `t0`; B's drops change none of A's offsets.
-  - *SR case:* A's SR maps NTP 1000 s to 90,000; B's maps NTP 1000 s to 5,000,000. B's
-    keyframe has timestamp 5,000,900, so its capture time is 1000.010 s, which is 90,900 on
-    A's timeline, minus A's offset 81,000: 9,900.
-  - *No-SR case:* the same keyframe arrives at `t0 + 10 ms`: `9,000 + 900 = 9,900`.
-  - The keyframe is two packets with equal timestamps: both go out as 9,900, as outgoing
-    indices 503 and 504. `switch_index` is 503.
-  - B's next frame, at timestamp 5,003,900, goes out as `5,003,900 − 4,991,000 = 12,900` (B's
-    offset is `5,000,900 − 9,900`).
-  - Then C (timestamp base near the wrap, no SR): its keyframe at timestamp 4,294,967,000
-    arrives 20 ms after B's last output 12,900, so it goes out as `12,900 + 1,800 = 14,700`;
-    C's next frame, at wire timestamp 296 (592 ticks later across the 32-bit wrap), goes out
-    as 15,292.
-  - An SR sent 5 ms after 15,292 went out, with no SR from C, carries
-    `15,292 + 450 = 15,742` under the outgoing SSRC with that stream's own counts.
-- **`svc_masks` (RTP-11).** A stream with targets 0 to 31 and hand-written `needs` and
-  `switches` masks per frame. Target 31 is accepted and target 32 is `Unrepresentable`.
-  Target 2 is asked for at frame 1. It takes effect at the first frame whose `switches` has
-  bit 2, and frames no target needs are closed up. From `Off`, the first packet with `start`,
-  `keyframe` and the bit is forwarded (not `Wait`). A frame of three packets keeps one
-  decision even when its later packets carry other masks. Two layer frames of one picture
-  share a timestamp with `frame` 0 and 1, and only the first is needed by the target: the
-  first goes out and the second is closed up. *Oracle:* RTP-11, by hand.
-- **`codec_counter_continuity` (RTP-11).** *Oracle:* RTP-11's counter rules, by hand.
-  A VP8 picture-ID counter (`Compact`, width 7) and a TL0PICIDX counter (`Compact`, width 8),
-  target 0, then target 1 after the switch:
-  - A: picture 125 (TL0 254, base, in two fragments) → 125 for both fragments, TL0 254;
-    picture 126 (an enhancement, filtered) → omitted; 127 (TL0 255) → 126, TL0 255; 0
-    (TL0 0) → 127, TL0 0 (TL0 wraps 255 → 0).
-  - A switch to B, whose pictures are 15 bits and whose TL0 happens to be 254, a key still
-    in A's ring before `restart`: keyframe 4000 (TL0 254) → 0 (picture wraps 127 → 0), TL0 1,
-    not A's stale 254; its dependent enhancement 4001 (TL0 254) → 1, with TL0
-    `lookup(254) = 1`, so the base it references is the picture sent as 0.
-  - A frame-number counter (`Translate`, width 16) restarted so 65,534 → 10: 65,535 → 11,
-    0 omitted (a gap at 12), 1 → 13, and frame 1's reference difference 2 points at 11, the
-    output of 65,535. An absent field is `Absent`; a 15-bit input into this counter is `Width`.
-- **`unit_adapter` (`media_bits`, RTP-11).** *Harness:* `core/programs/media_bits/vp8-laws.hirsel`
-  and the existing `media_bits` laws for VP9, H.264 and AV1. Captured or hand-built packets
-  give `Unit`: a VP8 packet with `S = 1`, `PID = 0` and a truncated first partition is not a
-  `start`; a VP9 frame with `U` set whose referenced spatial layer was not forwarded has no
-  `switches` bit; an H.264 FU-A start of the second NAL of an IDR access unit is not a `start`;
-  an AV1 frame whose descriptor marks target 31 as Switch with satisfied chains has bit 31 of
-  `switches`. *Oracle:* RFC 7741 §4.2, RFC 9628 §4.2, RFC 6184 §§5.7–5.8, AV1 RTP Appendix A,
-  by hand.
-- **`close_leaves_nothing` (RTP-12).** Two streams, each with known queued pacer entries and
-  history entries. First, each delivers: a `poll` answers an entry of each, and a `get`
-  answers `Found` on each. Then `Rewrite.close`, `History.clear` and `Pacer.remove` for
-  stream 1: its `on_packet` answers `Drop`, every lookup is `Missing`, `remove` handed back
-  exactly its queued entries, and `poll` never answers one of them. Stream 2 still forwards,
-  still answers `Found`, and its queued entries still leave. *Oracle:* RTP-12, by hand.
-- **`nack_recovery_under_loss` (RTP-6, RTP-7).** *Harness:* `std.sim.udp` (W0.3), with a
-  sender (history, RTX, pacer) and a receiver (`Losses`) as two sans-IO ends. Fifty packets
-  at 50 per second, then two sentinel packets, over a link of 40 ms delay with a **fixed
-  delivery schedule** written in the law: media 10 lost once (its first NACK repairs it);
-  media 20 lost with its first two RTX repairs (the third repairs it); media 30 lost and every
-  repair of it lost (permanently lost after `tries` 3); media 49, the last, lost and revealed
-  only by the first sentinel. `tries` 3, `retry_ns` 100 ms, `max_age_ns` and the history's
-  age 2 s, `min_resend` 50 ms. *Oracle:* the schedule, by hand: the receiver ends with every
-  media index but 30 delivered once, sends exactly the NACKs the schedule implies, and every
-  RTX packet's OSN and payload equal the original's. Eight random schedules at 10% loss each
-  way also run, as simulation coverage with no fixed expectation beyond RTP-6's laws.
-- **`congestion_backoff` (RTP-8 to RTP-10).** *Harness:* `std.sim.udp`, a 1 Mbit/s
-  bottleneck with a 100-packet queue. The sender starts at 300 kbit/s and offers 3 Mbit/s of
-  1,200-byte packets through the pacer. Within 10 s the target is between 0.7 and 1.1 Mbit/s
-  and stays there; the receiver's goodput over the last 5 s is at least 0.7 Mbit/s; at least
-  1,000 queue-delay samples are taken in the last 5 s, and their 95th percentile is below
-  200 ms. *Oracle:* the scenario's capacity, with 10 s and 200 ms as acceptance thresholds.
-- **`policer_converges_to_policed_rate` (RTP-9).** *Harness:* `std.sim.udp`, a token-bucket
-  policer at `R` = 1.5 Mbit/s with no queue (four 1,220-byte packets deep; a packet the
-  bucket cannot pay for is dropped). The sender offers 3 Mbit/s for 30 s. From 10 s on, no
-  target is below `0.85 R` and the median target is at most `1.3 R`. A probe still lifts the
-  target to `A` for a moment while `L` is Increasing, so single targets above `1.3 R` are
-  allowed. *Oracle:* `R` and RTP-9's constants: 0.85 is the delay estimate's decrease
-  factor and 1.3 the loss estimate's `MaxIncreaseFactor`. A fluid model of `str0m`'s
-  controller settles at 1.05 to 1.2 `R` with about 9% loss, not the `[0.85 R, R]` with at
-  most 1% loss once planned: the acked-rate floor and the 1.2× hold ramp keep the estimate
-  probing above `R`.
-- **`inherent_loss_does_not_collapse` (RTP-9).** *Harness:* `std.sim.udp`, 3% independent
-  loss each way and no bottleneck. The sender offers 4 Mbit/s for 30 s. From 10 s on, every
-  target is at least 0.9 times the offered rate. *Oracle:* the configured source rate, with
-  0.9 and 10 s as acceptance thresholds. The classic loss rule settles near 0.8 Mbit/s
-  here.
-- **`red_parse` (RTP-13).** *Harness:* `core/programs/rtp/red_laws.hirsel`. RFC 2198 §4's
-  example behind 3 bytes of prefix gives LPC (PT 7, offset 320, 14 bytes at 8) and the DVI4
-  primary (PT 5, 6 bytes at 22). An Opus chain `ef 1e 00 03 ef 0f 01 2c 6f` gives (111, 1920,
-  3 at 9), (111, 960, 300 at 12) and (111, 0, 5 at 312): 1920 = 30 << 6 and 960 = 15 << 6.
-  `ef ff ff ff` is offset 16,383 and length 1,023. A 0-byte primary is legal; a cut header,
-  a missing final header and an empty payload are `Short`, and lengths past the end are
-  `Overrun`, with `out` left empty. *Oracle:* RFC 2198 §3 and §4, by hand.
-- **`red_write_round_trip` (RTP-13).** A ring of depth 2 holding indices 7 and 8 at
-  timestamps 1000 and 1960, and primary 9 at 2920, writes `ef 1e 00 03 ef 0f 00 02 6f`, `abc`,
-  `de`, the primary; distance 1, distance 0, `since` 8, a missing index, an overwritten slot,
-  a 1,024-byte primary and a 16,384-tick offset each leave out exactly the blocks RTP-13
-  says, and 16,383 ticks back is carried (`ef ff fc 01`). A write with no room names 7 bytes
-  wanted in 5 and appends nothing; `parse` reads back what `write` wrote. *Oracle:* RTP-13
-  and RFC 2198 §3, by hand.
-- **`parse_rewrite_cost` (RTP-12).** The cost path of RTP-12: at most 80 ns, 0 allocations. Passing since
-  rtp-s11b-ext-2501: 74.6 ns median (p99 78.7), 304.5 cycles and 1,530 instructions per packet
-  on shielded CPU 16 at 4.1 GHz, against 92.8 ns and 1,966 instructions for its parent.
-  Each run first checks one rewritten packet's outgoing index, timestamp, SSRC and
-  extension bytes against values worked by hand, and folds every output header into a
-  checksum read after the timed region, so a skipped rewrite cannot pass. *Oracle:* the
-  measurement, on a shielded CPU.
-
-## Build slices
-
-Each slice is one lane's commit sequence. It lands when its laws pass. The order is a
-dependency order. S1 to S9 need neither `sim.udp` nor any crypto build; S12 needs the SRTP
-package. Each law is carried by exactly one slice.
-
-| slice | scope | needs | laws | size | lane |
-|---|---|---|---|---|---|
-| **S1** header and extensions | RTP-1, RTP-2, RTP-3: `core/programs/rtp/`  with `hirsel.hcfg`, modules `header`, `seq`, `ext` | nothing | `header_chrome_vector`, `padding_counts`, `extension_forms`, `egress_form`, `index_estimate`, the RTP-1 and RTP-3 cases of `bounded_views` | M | Sol |
-| **S2** RTCP | RTP-4: module `rtcp`, `check`, the `Packet` views and the writers | S1 | `rtcp_compound_rules`, the RTP-4 cases of `bounded_views`, the parse half of `nack_pairs` | M | Sol |
-| **S3** statistics and requests | RTP-5, RTP-6: modules `stats` and `loss` | S2 | `rtt_example`, `reception_report`, `keyframe_coalesce`, the packing half of `nack_pairs` | M | Sol |
-| **S4** history and RTX | RTP-7: modules `history` and `rtx`, plaintext layout and the per-leg contract | S1 | `history_lookup`, `rtx_layout`, the RTX case of `bounded_views` | S | Sol |
-| **S5** TWCC | RTP-8: module `twcc` | S2 | `twcc_report_bytes`, `twcc_chunks` | M | Sol |
-| **S6** bandwidth estimation | RTP-9: module `bwe` | S5 | `trendline_flat`, `trendline_overuse`, `aimd_steps`, `loss_vector` | M | Sol |
-| **S7** pacer and probing | RTP-10 and RTP-9's probe | S4, S6 | `pacer_spacing`, `probe_result` | S | Sol |
-| **S8** rewriting | RTP-11, RTP-12: modules `rewrite` and `counter`, and the close operations | S1, S4, S7 | `rewrite_continuity`, `rewrite_late`, `simulcast_switch`, `svc_masks`, `codec_counter_continuity`, `close_leaves_nothing` | L | Opus |
-| **S9** unit adapter in `media_bits` | a `vp8` module (RFC 7741 descriptor: picture ID, TL0PICIDX, TID, `Y`, `S`, `PID`, keyframe from `P`, in-place rewrite of picture ID and TL0PICIDX at the output width), and the `Unit` adapter for VP8, VP9, H.264 and AV1. The one owner of the VP8 parser and descriptor laws; WebRTC slice S2 consumes them at egress | nothing | `unit_adapter` | M | Opus |
-| **S10** network laws | the four `sim.udp` laws | S4 to S7, `std.sim.udp` (media-w0-sim-udp-2324) | `nack_recovery_under_loss`, `congestion_backoff`, `policer_converges_to_policed_rate`, `inherent_loss_does_not_collapse` | M | Sol |
-| **S11** cost | the RTP-12 cost path; the only slice with a cost target and the only one that runs a benchmark | S1, S3, S8 | `parse_rewrite_cost`: [`python3 bench/rtp/cost.py <scratch-dir>`](../../bench/rtp/cost.py) checks 0 allocations per packet (the default mode), reports instructions (mode `instructions`) and times the path on a shielded CPU (mode `time`) | S | Sol |
-| **S12** protected RTX | the SRTP wire case of RTP-7, in `core/programs/srtp/` | S4, DTLS slice S5 | `rtx_protected` in `core/programs/srtp/laws.hirsel` | S | Devin |
-| **S13** RED | RTP-13: module `red` (parse, ring, write, policy); its webrtc use is RTC-5's | S1, S3 | `red_parse`, `red_write_round_trip` | S | Opus |
-| **S14** FlexFEC-03 | RTP-14: module `fec` (group, write, policy); its webrtc use is RTC-5's | S1, S3, S8 | WebRTC's W30 `flexfec_recovers_drops_without_nack` decodes its repairs | M | Opus |
-
-Every slice that changes a `.hirsel` source under `core/programs/rtp`  or
-`core/programs/media_bits` refreshes that package's `hirsel.laws` in the same commit.
+- [RTP law declarations](../../core/programs/rtp/hirsel.hcfg)
+- [Media unit adapter laws](../../core/programs/media_bits/vp8-laws.hirsel)
+- [SRTP integration laws](../../core/programs/srtp/laws.hirsel)

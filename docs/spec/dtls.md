@@ -1,25 +1,6 @@
 # DTLS and SRTP
 
-Version note (2026-11-24, dtls-s3-handshake-2371, from attack 2434): a ChangeCipherSpec
-that arrives before the flight preceding it is complete is now discarded as `overflow`
-instead of refused with 10, as OpenSSL does (`ssl/record/rec_layer_d1.c` 649-657), and
-`possession_before_keys` (a) ends in `Timeout`. Plain reordering is normal on UDP and the
-peer's retransmission brings the ChangeCipherSpec again; a CertificateVerify can still never
-be skipped silently, because keys are derived only after it verifies. Once the peer's
-ChangeCipherSpec has arrived, every other epoch-0 record is `stale_epoch` (DTLS-4 Replay),
-and a first ClientHello with `message_seq` above 1 is not admitted (DTLS-3).
-
-Version note (2026-11-24, media-dtls-spec-2317): first text of DTLS-1 to DTLS-9 and SRTP-1
-to SRTP-6, the Wave 1 rows 1.2 and 1.3 of the real-time media track. Built at
-`core/programs/dtls/` and `core/programs/srtp/`, and shipped in the toolchain bundle
-(`dtls@1`, `srtp@1`). The sections end with
-[build laws](#build-laws), [cost targets](#cost-targets) and [build slices](#build-slices).
-
-Amended 2026-11-24 (dtls-spec-amend-2341) for the soundness review dtls-spec-review-2331:
-the required message order and proof of possession (DTLS-5 Message order), stateless
-cookie admission through `admit` (DTLS-5 Admission), no epoch-0 replay window (DTLS-4),
-flight 6 resent only for an authenticated Finished, kept replay floors after `end_receive`
-(SRTP-4), the unreduced sender estimate (SRTP-3), and the version fields (DTLS-1, DTLS-4).
+The toolchain ships `dtls@1` and `srtp@1`.
 
 Two pure Hirsel packages sit over [TLS-8](tls.md#tls-8-packet-ciphers-and-key-agreement) and
 under any program that carries real-time media over UDP ([NET-15 to NET-17](net.md#udp)):
@@ -57,7 +38,7 @@ The endpoint negotiates DTLS 1.2, including when a client offers both DTLS
 
 One `Endpoint` holds one DTLS 1.2 association with one peer address. It implements:
 
-| item | Wave 1 | reference |
+| item | Supported profile | reference |
 |---|---|---|
 | version | DTLS 1.2 (`{254, 253}`) only. A ClientHello body's `client_version` is `{254, 253}` or newer (DTLS-5 Versions); `{254, 255}` appears only in record headers sent before the version is fixed (DTLS-4 Framing) and in HelloVerifyRequest's `server_version` | RFC 6347 §4.1, §4.2.1 |
 | cipher suites | `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256` (0xC02B), `TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384` (0xC02C), `TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256` (0xCCA9): TLS-8's `Suite12` | RFC 5289, RFC 7905 |
@@ -70,7 +51,7 @@ One `Endpoint` holds one DTLS 1.2 association with one peer address. It implemen
 | HelloVerifyRequest cookie | stateless, by `admit` before any `Endpoint` exists, or skipped for an ICE-verified address (DTLS-5 Admission) | RFC 6347 §4.2.1 |
 | application data | sealed records in epoch 1, for a caller that tunnels a protocol over DTLS | RFC 6347 §4.1 |
 
-Not in Wave 1, each refused explicitly: renegotiation (a ClientHello after the handshake
+The endpoint explicitly refuses the following: renegotiation (a ClientHello after the handshake
 gets a warning `no_renegotiation` (100) alert and changes nothing), session resumption and
 tickets (a non-empty `session_id` or `SessionTicket` from a client is ignored, and the
 server always sends an empty `session_id`), PSK, RSA, DHE, CBC and CCM suites, compression
@@ -145,7 +126,7 @@ or `max_message` below 2,048 is `Config`. No field is silently clamped.
 
 ### DTLS-3: Sans-IO driving
 
-The endpoint is driven by three calls, as [dimpl](#prior-art) is:
+The endpoint is driven by three calls:
 
 - **`receive(mut e, now, r, datagram, mut data)`** takes one whole UDP datagram from the
   peer. It processes every record in it in order (a datagram may hold several, RFC 6347
@@ -395,7 +376,7 @@ caller allocate nothing per address. It reads only the first record of `datagram
   `fragment_offset` 0 that reaches at least through the cookie field, and the cookie is
   empty or wrong. `admit` appends one HelloVerifyRequest datagram of `n` = 60 bytes to `out`
   and the caller sends it to `peer`.
-- `Admitted`: the same, and the cookie is right. The caller now builds
+- `Admitted`: the same, and the cookie is right. The caller builds
   `server(take id, c, peer, Cookie(key))` and passes it the same datagram through `receive`.
 - `Discard`: anything else (not a ClientHello, a later fragment, a first fragment cut before
   the cookie, malformed framing, an `out` without 60 bytes spare). Nothing is sent.
@@ -417,11 +398,7 @@ ClientHello fragment and require that the cookie must be contained within it"). 
 fragments of a cookieless ClientHello are `Discard`; the client resends the whole message
 with the cookie. Once `admit` answers `Admitted`, the server endpoint exists and
 reassembles the rest of that ClientHello under DTLS-5 Fragmentation, so a large
-DTLS 1.3-style ClientHello still connects under `Cookie` (law
-`cookie_bounds_unproven_address`). The
-review asked for `Discard` of every ClientHello that does not fit one datagram; that would
-refuse such peers under `Cookie` for no gain, since the first fragment already carries all
-the cookie binds.
+DTLS 1.3-style ClientHello still connects under `Cookie`.
 
 **No amplification.** The smallest datagram that earns a reply is 13 (record header) + 12
 (handshake header) + 2 (`client_version`) + 32 (random) + 1 (`session_id` length, 0) + 1
@@ -435,14 +412,6 @@ server's record numbers continue from the copied one, and its message numbers fr
 ClientHello whose `message_seq` is above 1 is `Discard`, as in OpenSSL
 (`ssl/d1_lib.c:1009-1013`): a first ClientHello is 0 and its cookie copy 1, and admitting
 `0xFFFF` would push flight 4's numbering past 16 bits.
-
-**Why stateless, against OpenSSL, pion and webrtc-rs.** OpenSSL's `DTLSv1_listen` is
-stateless in the same way and is the model here. pion's listener creates a connection per
-source address before any cookie (`listener.go:17` accepts any handshake record, and the
-cookie is per-connection random state, `internal/flight/flight12/flight0handler.go:211`), as
-does webrtc-rs (`rtc-dtls/src/endpoint.rs:227` inserts a connection per `SocketAddr` on
-first read). Both let a spoofing sender make the server allocate per address, which is what
-RFC 6347 §4.2.1's cookie exists to prevent; the clean end state is the stateless gate.
 
 **Deviations in the cookie.** dimpl binds the cookie to the client random only
 (`src/dtls12/server.rs:1217`); binding the address and time bucket too means a cookie seen
@@ -583,7 +552,7 @@ listen first), runs `admit` on each datagram from an unproven address and builds
 only on `Admitted`, passes the setup side and the fingerprints from signalling, calls `poll` until
 `Idle` or `WakeAt` after every `receive`, and polls again at `WakeAt`. Once `Connected`, it
 calls `take_srtp` and builds an SRTP `Session`. Lifetime limits beyond the handshake (rekey)
-are not in Wave 1: a new association is a new endpoint.
+require a new endpoint for a new association.
 
 ## SRTP
 
@@ -772,7 +741,7 @@ the session; the library never resets an index.
 
 ## Consumer contract coverage
 
-Every in-scope requirement of the Wave 1 consumer contract, in generic form:
+The package rules and law names are listed below.
 
 | requirement | where | laws |
 |---|---|---|
@@ -788,276 +757,18 @@ Every in-scope requirement of the Wave 1 consumer contract, in generic form:
 The rest of the contract (RTP forwarding, dynacast, the `revoke` call itself, ICE, rooms)
 belongs to media-rtp and media-webrtc-sfu, which consume these two packages.
 
-## Prior art
-
-Goose (`/tmp/ref-goose` at `d5ae5bb`) and dimpl (`/tmp/ref-dimpl` at `e341a90`) for DTLS,
-with str0m (`/tmp/ref-str0m` at `2ada76a`) for SRTP. The 2341 amend added OpenSSL
-(`/tmp/ref-openssl` at `ce0aecb6`), pion/dtls (`/tmp/ref-pion-dtls` at `67c3adf`) and
-webrtc-rs's sans-IO `rtc` (`/tmp/ref-webrtc-rs` at `0fbcaa7`) for cookie admission and
-record versions.
-
-| item | source | verdict |
-|---|---|---|
-| Any DTLS, SRTP, UDP or crypto surface | Goose: its standard library is `base64`, `binary`, `csv`, `dictionary`, `exception`, `ffi`, `json`, `math`, `os`, `regex`, `slice_pool`, `slot_pool`, `std` and `vec` (`stdlib/`); it has no network or cryptography modules | NOT TAKEN: nothing to take |
-| Fixed-size inline state with no heap per packet | Goose's no-heap design (`README.md`) | NOT TAKEN as a source: the zero-allocation target here comes from PLAN, and the replay windows are inline `u128` bitmaps for their own reason |
-| Sans-IO `handle_packet` / `poll_output` / `handle_timeout` | dimpl `src/lib.rs:58` | ADOPTED as `receive` / `poll` (timers run inside `poll`) |
-| Every error fatal, noise discarded | dimpl `src/lib.rs:80` | ADOPTED, with counted discards (DTLS-6) where dimpl only logs |
-| Application validates the peer certificate | dimpl `src/lib.rs:50` | ADAPTED: the library pins RFC 8122 fingerprints itself, so no caller can forget |
-| DTLS 1.3 and version auto-sense | dimpl `src/lib.rs:27` | NOT TAKEN for Wave 1 (DTLS 1.3 is out of Wave 1) |
-| Stateless cookie `HMAC(secret, client_random)` | dimpl `src/dtls12/server.rs:378`, `:1217` | ADAPTED: the address is bound too, and an ICE-verified address skips it |
-| Stateless listen before any connection; cookie judged from the first ClientHello fragment | OpenSSL `DTLSv1_listen`, `ssl/d1_lib.c:1015-1026` | ADOPTED as `admit` |
-| `{254, 255}` on records before the version is fixed, including HelloVerifyRequest | OpenSSL `ssl/record/rec_layer_d1.c:929-931`, `ssl/d1_lib.c:1111` | ADOPTED for HelloVerifyRequest; accepted on receipt (DTLS-4 Framing) |
-| A connection per source address before the cookie | pion/dtls `listener.go:17`, `internal/flight/flight12/flight0handler.go:211`; webrtc-rs `rtc-dtls/src/endpoint.rs:227` | REPLACED by `admit`: per-address state before the cookie is what RFC 6347 §4.2.1 exists to prevent |
-| Flight timer 1 s, 4 retries, 40 s handshake, 50% jitter | dimpl `src/config.rs:93-95`, `src/timer.rs` | ADAPTED: RFC 6347's 1 s doubling to 60 s, 7 retries, 60 s deadline, no jitter, so sim time is exact |
-| MTU 1,150, 30 queued records | dimpl `src/config.rs:88-89` | ADAPTED: MTU 1,200 and 32 held fragments, both explicit `Config` |
-| 64-record replay window per epoch, updated after decryption | dimpl `src/window.rs` | ADAPTED: epoch 1 only; epoch 0 keeps none, since its records cannot authenticate (DTLS-4 Replay) |
-| Extended Master Secret enforced | dimpl `src/lib.rs:48` | ADOPTED |
-| PSK and CCM_8 suites, P-384 key exchange | dimpl `src/lib.rs:36-44` | NOT TAKEN: TLS-8 offers X25519 and P-256 only, and WebRTC peers use certificates |
-| Pluggable crypto provider traits | dimpl `src/crypto/provider.rs` | REPLACED by TLS-8 schedules, which never let a key leave |
-| 128-entry SRTP replay window, check before and update after authentication | str0m `src/rtp/seq_no_window.rs` | ADOPTED |
-| `index >> 16` as ROC | str0m `src/rtp/srtp.rs:314` | ADOPTED (RFC 3711 §3.3.1) |
-| SRTCP index wraps modulo `2^31` | str0m `src/rtp/srtp.rs:471` | REPLACED: wrapping reuses a nonce under the same key; SRTP-3 refuses with `Exhausted` |
-| `protect_rtcp` returns a new `Vec` | str0m `src/rtp/srtp.rs:464` | REPLACED: in place in the caller's spare, zero allocations |
-
 ## Build laws
 
-Each law is written red first in its named harness. Its oracle is outside the code under
-test. Laws that run a handshake in-process use a virtual `Random` per endpoint with distinct
-seeds (DTLS-8). `std.sim.udp` (Wave 0.3) has not landed, so the loss law drives a seeded
-in-process pair. It switches to `std.sim.udp` once that lands. The DTLS harness is
-`core/programs/dtls/laws.hirsel`<!-- doc-ref: planned --> and the SRTP harness is
-`core/programs/srtp/laws.hirsel`<!-- doc-ref: planned -->. The OpenSSL interop runs from
-`core/programs/dtls/interop.py` on loopback; it also runs the dimpl law.
-
-### DTLS
-
-- **`interop_openssl`.** *Scenario:* a Hirsel client against
-  `openssl s_server -dtls1_2 -use_srtp <profile> -keymatexport EXTRACTOR-dtls_srtp -keymatexportlen <n>`
-  with a P-256 certificate and `-verify 1`, and a Hirsel server against
-  `openssl s_client -dtls1_2` with the same options. Run each of the three suites at least
-  once and each of the three SRTP profiles at least once, the Hirsel server once in
-  `Cookie` mode through `admit` (OpenSSL's client answers a HelloVerifyRequest by default,
-  and its ClientHello records carry `{254, 255}`), and the Hirsel client once against
-  `openssl s_server -dtls1_2 -listen`, whose HelloVerifyRequest record and body carry
-  `{254, 255}` (DTLS-4 Framing). *Oracle:* OpenSSL's wire output and printed keying
-  material. The handshake completes on both sides. Python `cryptography`
-  seals one RTP packet under OpenSSL's exported bytes, cut as TLS-8 `srtp` cuts them, and
-  gets the bytes Hirsel's `protect_rtp` makes, and the reverse opens. The peer certificate
-  Hirsel reports has the SHA-256 that `openssl x509 -fingerprint -sha256` prints for
-  OpenSSL's certificate.
-- **`interop_dimpl`.** *Scenario:* a Hirsel client against a dimpl 1.2 server and a Hirsel
-  server against a dimpl 1.2 client, each for one GCM suite and one GCM SRTP profile, through
-  a Rust driver (`core/programs/dtls/interop_dimpl.rs`) that exchanges datagrams with the
-  Hirsel endpoint over loopback UDP, since the two run as separate processes. *Oracle:* dimpl's wire output and its
-  exported keying material, which the driver prints. Both complete, and the SRTP keys cut from
-  dimpl's exporter output equal the Hirsel session's, checked by one packet sealed on each
-  side and opened on the other.
-- **`handshake_survives_loss`.** *Scenario:* client and server in process, each datagram
-  independently dropped with probability 0.2, duplicated with 0.05 and delayed by up to
-  three datagrams, from a seeded stream; 32 seeds, under 15 s. Then the same 32 seeds with
-  duplication and delay but no loss. *Oracle:* an exhaustive list of ends per seed, by hand
-  from DTLS-5. Let `t_c` be the client's first send and `t_s` the instant the server accepted
-  its first ClientHello, both read from the harness's own delivery log. At defaults a flight
-  cannot exhaust its 7 retries before `handshake_ns` (that takes at least 1 + 2 + 4 + 8 + 16
-  + 32 + 60 + 60 = 183 s, past 60 s), so every `Timeout` is at its side's start plus 60 s. The
-  allowed ends are exactly: (1) both `Connected`, with a cross-check (the client's SRTP
-  packet opens at the server and the reverse); (2) the client `Timeout` at `t_c + 60 s` and
-  the server `Timeout` at `t_s + 60 s`; (3) the client `Timeout` at `t_c + 60 s` and the
-  server `Connected` (flight 5 arrived and every flight 6 was lost); (4) the client
-  `Timeout` at `t_c + 60 s` and the server still `Handshaking` with `poll` answering `Idle`,
-  because no ClientHello ever reached it. The client cannot connect without the server,
-  since flight 6 follows a verified flight 5. Any other end fails. With no loss, every seed
-  ends in (1). The number of
-  lossy seeds that connect is reported and gates nothing, since no hand bound on it is
-  tight.
-- **`flight_timer_schedule`.** *Scenario:* a client whose every datagram is dropped, three
-  times: at defaults; with `handshake_ns` raised to 300 s; and with `retries` 2. Then a client
-  whose flight 1 is answered without loss and whose flight 3 needs one retransmission. *Oracle:*
-  RFC 6347 §4.2.4.1 by hand, each `WakeAt` exact. At defaults the ClientHello is sent at 0 and
-  resent at 1, 3, 7, 15 and 31 s, and the deadline closes it as `Timeout` at 60 s, before the
-  next resend at 63 s. With 300 s it is resent at 1, 3, 7, 15, 31, 63 and 123 s (the timer
-  capped at 60 s for the last), and the eighth expiry closes it as `Timeout` at 183 s. With
-  `retries` 2 it is resent at 1 and 3 s and closes at 7 s. In the last case flight 1 is
-  answered at 0.5 s, so flight 3 starts at 0.5 s with a 1 s timer; it is resent at 1.5 s and
-  answered at 2 s, so flight 5 starts at 2 s with the doubled 2 s timer (`WakeAt` 4 s).
-- **`final_flight_resent`.** *Scenario:* `mtu` 300, so flight 5 spans three datagrams. The
-  server's flight 6 is dropped. The client retransmits flight 5 twice. Then, at the
-  connected server, a replay of an epoch-0 Certificate record from flight 5 and a replay of
-  the epoch-1 Finished record with its original record number; at the connected client, a
-  retransmitted flight 4. *Oracle:* RFC 6347 §4.2.4 by hand. The server is `Connected`
-  after flight 5. Each retransmitted flight 5 gets exactly one flight 6, with record numbers
-  above the previous ones, and the client then connects. The replayed Certificate produces
-  no datagram and counts `stale_epoch`; the replayed Finished produces none and counts
-  `replayed`; the flight 4 at the client produces none and counts `stale_epoch`. Red on a
-  server that answers flight 6 per epoch-0 record or per datagram.
-- **`fragments_reassemble`.** *Scenario:* a 3,000-byte Certificate split into fragments
-  delivered in reverse order with one overlap and one duplicate; a ClientHello split in two;
-  `openssl s_server -mtu 300` live. *Oracle:* the source messages and OpenSSL. The
-  reassembled message equals the original bytes, the transcript enters it once with the
-  unfragmented header (RFC 6347 §4.2.6), and the handshake completes. Fragments with
-  conflicting `length`, or a range past `length`, fail with `illegal_parameter`.
-- **`offered_13_negotiates_12`.** *Scenario:* a hand-built ClientHello with
-  `supported_versions` listing `{254, 252}` and `{254, 253}` and a `key_share` extension, plus
-  this text's other extensions. *Oracle:* RFC 9147 §5.3 and RFC 6347 by hand. The server
-  answers a ServerHello of `{254, 253}` with no `supported_versions` and no `key_share`.
-- **`fingerprint_pins_peer`.** *Scenario:* `expect` with a fingerprint that differs in one
-  byte; `expect` called only after the handshake completes; two fingerprints with the
-  second matching. *Oracle:* RFC 8122 §6.2 by hand. In the first case the endpoint sends
-  alert 42 and closes as `SentAlert(42)` without `Connected`. In the second it stays
-  `Handshaking` and delivers no data until `expect`, then connects. In the third it
-  connects. `fingerprint_text` of a fixed certificate equals the
-  `openssl x509 -noout -fingerprint -sha256` output after its `=`, and parses back.
-- **`setup_roles`.** *Oracle:* the DTLS-7 table from RFC 5763 §5 by hand, all 9 pairs of
-  `Setup`.
-- **`refusals`.** *Scenario:* hand-built peer messages, one handshake each: a ClientHello
-  without EMS; one with a non-empty `srtp_mki`; one sharing no SRTP profile while
-  `Config.srtp` is non-empty; one whose `signature_algorithms` lacks 0x0403; one whose body
-  `client_version` is `{254, 255}`; a ServerHello choosing a suite the client did not offer;
-  a ServerHello without `use_srtp` to a client that offered it; a ServerKeyExchange with a
-  broken signature; a server flight 4 with no ServerKeyExchange; a client flight 5 with an
-  empty Certificate; a client flight 5 whose Finished is sent in epoch 0, ahead of its
-  ChangeCipherSpec (after it, DTLS-4 Replay discards it). *Oracle:* the
-  DTLS-5 failure table and RFC 5246 §7.3, §7.4.1.2 and Appendix E.1 by hand: alerts 40, 47,
-  40, 40, 70, 47, 40, 51, 10, 42 and 10.
-- **`possession_before_keys`.** *Scenario:* a genuine handshake between client A and server
-  S records A's Certificate message. A hand-built client C, with its own P-256 key, then
-  runs against a fresh server that `expect`s A's fingerprint. C's flight 5 carries A's
-  certificate and (a) no CertificateVerify, then ChangeCipherSpec and a Finished, which C
-  numbers with the `message_seq` CertificateVerify would have had, and an
-  application record that C seals under keys it derived itself; (b) a CertificateVerify
-  signed by C's key instead. *Oracle:* RFC 5246 §7.4.8 and RFC 8122 §6.2 by hand: only
-  CertificateVerify proves possession, and the fingerprint is public. The server closes as
-  `Timeout` at the 60 s deadline in (a), its ChangeCipherSpec discarded as early, and
-  `SentAlert(51)` in (b), and in both it never reports
-  `Connected`, delivers 0 bytes of C's application record, and answers `take_srtp` with
-  `NotConnected` before closing and `Closed(_)` after. Red on any state machine that treats
-  CertificateVerify as optional or pins on the certificate alone.
-- **`record_replay_and_discards`.** *Scenario:* after connecting, an application record
-  delivered twice, one 70 records behind the newest, one with a flipped tag bit, and one in
-  epoch 2. Separately, mid-handshake, after the client has processed flight 4: an injected
-  epoch-0 record with sequence number `2^48 − 1` carrying a copy of ServerHelloDone (a
-  `message_seq` already processed), then the genuine flight 6, whose ChangeCipherSpec
-  record has a low epoch-0 number. *Oracle:* RFC 6347 §§4.1.2.6, 4.1.2.7 and §4.2.2 by hand.
-  The four are discarded and counted as `replayed`, `replayed`, `tampered` and
-  `stale_epoch`, no alert is sent, and the next genuine record is delivered. In the second
-  part the client connects with no retransmission from either side and `replayed` stays 0.
-  Red on an epoch-0 replay window.
-- **`cookie_bounds_unproven_address`.** *Scenario:* `admit` alone, with one key: 10
-  cookieless ClientHellos from 10 addresses; one with a cookie computed for another address;
-  a 61-byte first fragment of a cookieless ClientHello (empty `session_id`, ending after the
-  cookie length byte); a 60-byte one ending before that byte; the second fragment of a
-  cookieless ClientHello; and the first fragment of a two-fragment ClientHello carrying the
-  right cookie. A second server built on that `Admitted` receives only the first fragment at
-  `t`: its `poll` answers `WakeAt(t + 60 s)`, and a `poll` at `t + 60 s` closes it as
-  `Timeout`. Then a server built on that `Admitted` receives both fragments. Last, a
-  `Cookie` server built without `admit` receives a cookieless ClientHello. *Oracle:* RFC 6347
-  §4.2.1 by hand, with each expected cookie from Python's `hmac` over the hand-built address
-  bytes and client random. The first 12 inputs each give `Reply(60)`, and the appended bytes
-  equal a hand-built HelloVerifyRequest: `{254, 255}` in the record header and in
-  `server_version`, the ClientHello record's sequence number, `message_seq` 0 and the Python
-  cookie; no reply is longer than its input. The 60-byte input and the second fragment give
-  `Discard` with `out` unchanged. The last `admit` gives `Admitted`, no `Endpoint` having
-  been built before it; that server reassembles the ClientHello and sends flight 4, whose
-  first record has the first fragment's record sequence number and whose ServerHello has
-  `message_seq` 1. The server built without `admit` sends nothing and counts one
-  `malformed`.
-- **`exporter_once_after_pin`.** *Scenario:* `take_srtp` before `Connected`, after
-  `Connected`, and again; an endpoint that negotiated no profile. *Oracle:* DTLS-8 by hand:
-  `NotConnected`, a schedule, `Taken`, `NoSrtp`.
-
-### SRTP
-
-- **`rtp_header_boundary`.** *Scenario:* RTP packets with CC 0, 1 and 15, with no extension,
-  a one-byte-header extension (`0xBEDE`) and a two-byte-header one (`0x100`), and with the
-  padding bit; then a header extension whose length runs past the packet, and version 1.
-  *Oracle:* Python `cryptography` over session keys derived from libSRTP `srtp_validate_gcm`'s
-  and `srtp_validate`'s master keys (TLS-8 gives the derived values), with the whole header as
-  AAD and the hand-computed index. Each protected packet equals Python's and unprotects
-  back. The last two are `Malformed` with `buf` unchanged.
-- **`roc_rollover`.** *Scenario:* a sender sends SEQ 65,534, 65,535, 0 and 1. A receiver gets
-  them in the order 65,535, 1, 65,534, 0. A third receiver is given ROC 5 by `receive_from`.
-  *Oracle:* RFC 3711 §3.3.1 and Appendix A by hand. The sender's indices are 65,534, 65,535,
-  65,536 and 65,537, and its CM packets carry ROC 0, 0, 1 and 1 in the authentication. The
-  receiver opens all four, and ends with ROC 1 and `s_l` 1. The third receiver opens a packet
-  sent at index `5 × 2^16 + 7`.
-- **`replay_window`.** *Scenario:* after indices 0 to 200 except 73, a repeat of 150, then 73,
-  then 72, then a forged packet at index 10,000 with a bad tag, then 201. *Oracle:* SRTP-4 by
-  hand. 150 is `Replayed`. 73 is 127 below and unseen in the window, so it opens. 72 is
-  `TooOld`. The forgery is `Tampered` and moves nothing, so 201 opens. Then, on a second
-  SSRC with `ended_streams` 1: open RTP indices 0 to 5 and SRTCP indices 0 to 3, a forged
-  SRTCP packet at index 10,000 with a bad tag (`Tampered`, and SRTCP 4 then opens),
-  `end_receive`, then RTP index 3 (`TooOld`), SRTCP index 2 (`TooOld`), `receive_from` on
-  that SSRC (`Retired`), RTP index 6, which opens, and then RTP index 4
-  and SRTCP index 2 again, both `TooOld`. Last, a third SSRC's `end_receive`
-  while the one kept entry is full is `Streams`, and that stream still answers a repeat of
-  its last index with `Replayed`. *Oracle:* RFC 3711 §3.3.2 by hand: a key opens every packet
-  it ever sealed, so only a kept floor refuses a recorded one.
-- **`srtcp_trailer_order`.** *Scenario:* `protect_rtcp` of libSRTP `rtcp_plaintext_ref`
-  under both validation keys; an `E = 0` compound; then a stream placed by
-  `send_from(ssrc, 0, 0, 2^31 − 1)` sends one compound and one more, and a receiver placed
-  by `receive_from(ssrc, 0, 0, 2^31 − 1)` opens the first. *Oracle:* libSRTP
-  `test/srtp_driver.c` at `fd08747f` for the protected bytes (the tag before `E ‖ index`
-  under AEAD, after it under CM), RFC 3711 §3.4 for `E = 0`, Python `cryptography` with the
-  RFC 7714 §9.1 nonce for index `2^31 − 1` (the trailer is `0xFFFFFFFF`), and SRTP-3 for the
-  last: it seals, and the next is `Exhausted`.
-- **`directions_independent`.** *Scenario:* the two sessions of one in-process DTLS
-  association. *Oracle:* TLS-8's direction rule by hand. A's protected packet unprotects at
-  B. A's own `unprotect_rtp` of it is `Discarded(Tampered)`, because its opener holds B's key.
-  `session_pair` with two `send` imports is `Direction`.
-- **`sender_index_monotone`.** *Scenario:* send SEQ 10, then 9, then 11; on a second fresh
-  stream send SEQ 5, then SEQ 40,000; on a stream placed by `send_from(ssrc, 2^32 − 1,
-  65,535, 0)`, send SEQ 65,535, then SEQ 0; then `send_from` on the first SSRC. *Oracle:*
-  RFC 3711 Appendix A's three cases computed by hand, unreduced, and RFC 7714 §10's `2^48`
-  limit. 9 gives `v` 0 and index 9, below 10: `Reused` with `buf` unchanged, and 11 then
-  seals. 40,000 against `s_l` 5 is more than `2^15` above, so `v` = ROC − 1 at ROC 0:
-  `Reused`. 65,535 gives index `2^48 − 1`, which seals; 0 against `s_l` 65,535 gives `v` =
-  `2^32`: `Exhausted`, where an estimate reduced modulo `2^32` would answer index 0 and
-  `Reused`. The late `send_from` is `Retired`.
-- **`streams_after_auth`.** *Scenario:* `receive_streams` 2. Forged packets on 5 new SSRCs,
-  then genuine packets on 3 new SSRCs. Then `end_send` of an SSRC and a packet on it.
-  *Oracle:* SRTP-3 and SRTP-4 by hand. The forgeries create no stream and no kept entry. The
-  first two genuine SSRCs open, and the third is `Streams`. The ended SSRC is `Retired`.
-- **`fan_out_into`.** *Scenario:* one 1,000-byte payload through `protect_rtp_into` to three
-  sessions with three different headers. *Oracle:* Python per session. Each output equals
-  Python's, and `src` is unchanged.
+- [DTLS law declarations](../../core/programs/dtls/hirsel.hcfg)
+- [DTLS loss and retransmission laws](../../core/programs/dtls/loss_laws.hirsel)
+- [DTLS OpenSSL and dimpl interoperability runner](../../core/programs/dtls/interop.py)
+- [SRTP laws](../../core/programs/srtp/laws.hirsel)
+- [SRTP packet vectors](../../core/programs/srtp/vectors.hirsel)
 
 ## Cost targets
-
-From PLAN rows 1.2 and 1.3, and nothing else:
 
 - **SRTP: 0 allocations per packet.** `protect_rtp`, `protect_rtp_into`, `unprotect_rtp`,
   `protect_rtcp` and `unprotect_rtcp` on an established stream allocate nothing. The
   measurement is a counted allocator over 10^6 packets of 1,200 bytes per operation and
   profile, after setup. Stream creation and session construction are outside it.
-- **SRTP AES-128-GCM kernel within TLS-8's bound.** TLS-8's ≤30 ns over ring's fused call per
-  1,200-byte packet, which media-w0-crypto-build-2282 met (seal 25.94 ns, open 27.79 ns). The
-  SRTP lane reports instructions per packet for `protect_rtp` and `unprotect_rtp` beside the
-  kernel's, as the library's overhead on top. PLAN sets no number for that overhead, so it is
-  reported and gates nothing.
-- **DTLS: the handshake under 20% loss and reordering** (`handshake_survives_loss`). PLAN
-  sets no time or throughput target for DTLS.
-
-## Build slices
-
-| slice | size | depends on | content | laws |
-|---|---|---|---|---|
-| **S0** expose TLS-8 DTLS and SRTP schedule operations (landed: 034e6dcd, e07a09da) | M | — | `schedule.dtls12`, `schedule.srtp`, `schedule.finished`, `schedule.verify_finished`, `schedule.import_srtp` and `schedule.SrtpProfile`, `schedule.Suite12` in `core/core/schedule.hirsel`, over the TLS-8 T14 kernels | TLS-8 PC10 and PC2. The [source laws](../../core/std/tests/secret_agree.hirsel) check DTLS 1.2 records and Finished, SRTP import direction and libSRTP packets, and both sides of the DTLS-SRTP exporter on the evaluator, Cranelift and LLVM. |
-| **S1** `std.x509_key` | S | — | SPKI reader for P-256 and P-384 points (DTLS-7) | one case in the std x509 laws: OpenSSL-generated P-256 and P-384 certificates give the points `openssl ec -pubout` prints; RSA and trailing bytes give `Invalid` |
-| **S2** DTLS records | M | S0 | `core/programs/dtls/`<!-- doc-ref: planned --> package, record framing and versions, epochs, the epoch-1 replay window and no epoch-0 window, alerts, fragmentation and reassembly, the transcript (DTLS-4, DTLS-5 Fragmentation and Transcript, DTLS-6) | `record_replay_and_discards` (the connected part, hand-built records), `fragments_reassemble` (hand-built parts) |
-| **S3** DTLS handshake | L | S1, S2 | `admit`, client and server flights, message order, versions, server choice, EMS, `use_srtp`, failures, timers and final flights, early data held to `Connected`, `take_srtp`, error mapping (DTLS-3, DTLS-5, DTLS-8) | `possession_before_keys`, `refusals`, `cookie_bounds_unproven_address`, `final_flight_resent`, `record_replay_and_discards` (the mid-handshake epoch-0 part), `flight_timer_schedule`, `offered_13_negotiates_12`, `exporter_once_after_pin`, `handshake_survives_loss`. Its attack must bound the flight 4 resends that repeated epoch-0 `message_seq` values trigger in a server waiting for flight 5 to one per timer period. |
-| **S4** identity, fingerprints, roles | S | S1 | DTLS-7, `share_identity` | `fingerprint_pins_peer`, `setup_roles` |
-| **S5** SRTP sessions | M | S0; `rtp.seq.estimate` once rtp.md's RTP-2 lands (until then S5 keeps the same unreduced Appendix A estimate and switches) | `core/programs/srtp/`<!-- doc-ref: planned --> package (SRTP-2 to SRTP-6), with `send_from`/`receive_from` SRTCP starts and kept floors after `end_receive` | `rtp_header_boundary`, `roc_rollover`, `replay_window`, `srtcp_trailer_order`, `directions_independent`, `sender_index_monotone`, `streams_after_auth`, `fan_out_into` |
-| **S6** interop | M | S3, S4, S5 | `interop.py` against OpenSSL on loopback (including `s_server -listen`, whose `{254, 255}` HelloVerifyRequest record DTLS-4 Framing accepts), and against dimpl at `e341a90` through a small Rust driver built from a clone in `/tmp`, never vendored | `interop_openssl`, `interop_dimpl`, the live part of `fragments_reassemble` |
-| **S7** SRTP cost | S | S5 | counted-allocator and instruction-count run (cost targets) | [`python3 bench/srtp/cost.py <scratch-dir>`](../../bench/srtp/cost.py) checks 0 allocations per packet and reports instructions per packet |
-
-S1, S2 and S5 run in parallel after S0. S0 blocks S2 and S5. A Sol lane can take
-S0, S1, S2, S4, S5 and S7 from this text. S3 is the security-bearing slice: PLAN row 1.2
-asks for an Astra security attack on it (the handshake state machine and message order,
-`admit`, fingerprint pinning and proof of possession, the exporter) before it lands. S6 closes the build.
-
-**Deviation from PLAN row 1.2's verification.** PLAN asks for interop with Chromium, Firefox,
-str0m and dimpl under `sim.udp` at 20% loss. This text covers OpenSSL and dimpl at wire level
-(S6), and loss in process (`handshake_survives_loss`), because `std.sim.udp` has not landed
-and a browser needs the SDP and ICE glue of PLAN row 1.6. Browser interop therefore moves to
-row 1.6's headless Chromium end-to-end test, which drives this endpoint; str0m uses dimpl for
-DTLS, so the dimpl law covers it. The loss law moves to `std.sim.udp` when that lands.
+[SRTP cost runner](../../bench/srtp/cost.py).
