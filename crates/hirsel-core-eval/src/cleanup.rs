@@ -302,6 +302,12 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 what,
             ));
         }
-        work.push(Work::Rows(columns, 0, length));
+        // Terminal rows only need a walk when a slot kernel has left marks to check.
+        if length != 0
+            && (!hirsel_core_layout::terminal(&self.m.types, &self.recipes, ty)
+                || !self.mem[split(block).0].marks.is_empty())
+        {
+            work.push(Work::Rows(columns, 0, length));
+        }
     }
 }
