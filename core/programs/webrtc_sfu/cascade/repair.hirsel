@@ -146,8 +146,8 @@ pub fn handle_local_nack(mut a: CascadeAdapter, mut hub: LinkHub, room_name: Byt
     }
     let room = a.rooms[ri].room
     let owner: peer.Gen = Gen(id: key.participant, epoch: key.epoch)
-    if router.observer_fenced(a.obs, room, owner) || !router.observer_routing_allowed(a.obs, room,
-        router.boot_time(a.clock)) {
+    if router.observer_fenced(a.obs, room, owner) || !room_allows_media(a, ri, router.boot_time(
+        a.clock)) {
         return LocalRepairResult(answered_local: 0, asked_upstream: 0, already_asked: 0)
     }
     let Some(hi) = ensure_layer_history(mut a.repair, room_name, key, encoding) else {

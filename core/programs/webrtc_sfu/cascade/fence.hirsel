@@ -178,16 +178,36 @@ pub fn advance_room_term(mut a: CascadeAdapter, mut hub: LinkHub, room_name: Byt
     }
     if new_term > a.rooms[ri].term {
         a.rooms[ri].term = new_term
+        a.rooms[ri].term_awaiting_grant = a.rooms[ri].role == Edge
         let room = a.rooms[ri].room
         let li = ensure_lease(mut a.fence, room_name)
         a.fence.leases[li].proposed_deadline_ms = router.BootMs(ms: 0)
         a.fence.leases[li].fence_table_applied = false
+        list.retain(mut a.fence.pending_reqs, scoped fn(req: LeaseReqRecord) -> bool {
+            list.compare_bytes(req.room_name, room_name) != Equal
+        })
         let _ = discard_staged(mut hub, now)
         drop_all_room_datagrams(a, mut hub, ri)
         clear_local_demand(mut a, ri)
         router.observer_set_lease(mut a.obs, room, AwaitingLease)
         list.push(mut a.changes, SetLease(room: room, lease: AwaitingLease))
-        list.push(mut a.changes, Suspend(room: room, cause: Term, on: true))
+        propose_term_suspension(mut a, ri, true)
+    }
+}
+
+// Keep the edge closed while its Term changes are still in the router's control queue.
+fn propose_term_suspension(mut a: CascadeAdapter, ri: u64, on: bool) {
+    if a.rooms[ri].role == Edge {
+        a.rooms[ri].pending_term_orders += 1
+    }
+    list.push(mut a.changes, Suspend(room: a.rooms[ri].room, cause: Term, on: on))
+}
+
+fn advance_edge_control_term(mut a: CascadeAdapter, mut hub: LinkHub, ri: u64, term: u64,
+    now: router.MonotonicNs) {
+    if a.rooms[ri].role == Edge && term > a.rooms[ri].term {
+        let room_name: Bytes = clone(a.rooms[ri].room_name)
+        advance_room_term(mut a, mut hub, room_name, term, now)
     }
 }
 
@@ -214,12 +234,17 @@ pub fn is_fenced(a: CascadeAdapter, room_name: Bytes, participant: u64, epoch: u
     router.observer_fenced(a.obs, a.rooms[ri].room, Gen(id: participant, epoch: epoch))
 }
 
-/// CAS-5 check performed right where media leaves (and at ingress), delegated to `router.Observer`.
+/// CAS-5 and CAS-7 check at media ingress and egress.
 pub fn lease_allows_media(a: CascadeAdapter, room_name: Bytes, now: router.BootMs) -> bool {
     let Some(ri) = find_room(a, room_name) else {
         return false
     }
-    router.observer_routing_allowed(a.obs, a.rooms[ri].room, now)
+    room_allows_media(a, ri, now)
+}
+
+fn room_allows_media(a: CascadeAdapter, ri: u64, now: router.BootMs) -> bool {
+    !a.rooms[ri].term_awaiting_grant && a.rooms[ri].pending_term_orders == 0 &&
+        router.observer_routing_allowed(a.obs, a.rooms[ri].room, now)
 }
 
 /// CAS-5: Enforce lease deadlines right before committing QUIC packets.
@@ -426,6 +451,10 @@ pub fn reattach_edge_room(mut a: CascadeAdapter, mut hub: LinkHub, room_name: By
     let Some(ri) = find_room(a, room_name) else {
         return Error(UnknownRoom)
     }
+    if term > a.rooms[ri].term {
+        let now = router.monotonic_time(a.clock)
+        advance_room_term(mut a, mut hub, room_name, term, now)
+    }
     let rn = alloc_room_num(mut hub, new_home_handle)?
     attach_room_stream(mut hub, new_home_handle, rn, term, true)?
     let seq = a.rooms[ri].next_ctrl_seq
@@ -435,9 +464,6 @@ pub fn reattach_edge_room(mut a: CascadeAdapter, mut hub: LinkHub, room_name: By
     a.rooms[ri].home_handle = Some(new_home_handle)
     a.rooms[ri].edge_room_num = rn
     a.rooms[ri].edge_attached = false
-    if term > a.rooms[ri].term {
-        a.rooms[ri].term = term
-    }
     let li = ensure_lease(mut a.fence, room_name)
     a.fence.leases[li].fence_table_applied = false
     a.fence.leases[li].last_req_ms = router.BootMs(ms: 0)
@@ -603,6 +629,15 @@ pub fn flush_pending_fence_acks(mut a: CascadeAdapter, mut hub: LinkHub, boot: r
     let mut i = 0u64
     while i < list.len(a.fence.pending_acks) {
         let room = a.fence.pending_acks[i].room
+        let binding_index = find_room_by_id(a, room)
+        if let Some(ri) = binding_index {
+            if a.rooms[ri].role == Edge && (a.fence.pending_acks[i].term != a.rooms[ri].term ||
+                a.rooms[ri].home_handle != Some(a.fence.pending_acks[i].handle) ||
+                a.fence.pending_acks[i].room_num != a.rooms[ri].edge_room_num) {
+                let _ = list.remove(mut a.fence.pending_acks, i)
+                continue
+            }
+        }
         let mut ready = true
         for (p, ep) in a.fence.pending_acks[i].fences {
             if !router.observer_fenced(a.obs, room, Gen(id: p, epoch: ep)) {
@@ -616,7 +651,7 @@ pub fn flush_pending_fence_acks(mut a: CascadeAdapter, mut hub: LinkHub, boot: r
         }
         let ack = list.remove(mut a.fence.pending_acks, i)
         if ack.is_table {
-            if let Some(ri) = find_room_by_id(a, ack.room) {
+            if let Some(ri) = binding_index {
                 let rname: Bytes = clone(a.rooms[ri].room_name)
                 let li = ensure_lease(mut a.fence, rname)
                 a.fence.leases[li].fence_table_applied = true
@@ -687,6 +722,7 @@ pub fn on_fence_ctrl_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.Connec
                 a.fence.stale_msgs_ignored += 1
                 return
             }
+            advance_edge_control_term(mut a, mut hub, ri, term, now)
             let room = a.rooms[ri].room
             let rname: Bytes = clone(a.rooms[ri].room_name)
             // CAS-5: match `grant_seq` against a request this edge actually sent, and
@@ -715,9 +751,15 @@ pub fn on_fence_ctrl_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.Connec
             let rem_w: u64 = int.widen(rem_ms)
             let dur = order.min(lease_w, rem_w)
             let cand_dl = router.BootMs(ms: sent_ms.ms + dur)
-            let cur_dl = match router.observer_lease(a.obs, room) {
-                Some((d, _)) => order.max(d.ms, a.fence.leases[li].proposed_deadline_ms.ms),
-                None => a.fence.leases[li].proposed_deadline_ms.ms,
+            let proposed_dl = a.fence.leases[li].proposed_deadline_ms.ms
+            let cur_dl = if a.rooms[ri].term_awaiting_grant || a.rooms[ri].pending_term_orders !=
+                0 {
+                proposed_dl
+            } else {
+                match router.observer_lease(a.obs, room) {
+                    Some((d, _)) => order.max(d.ms, proposed_dl),
+                    None => proposed_dl,
+                }
             }
             if cand_dl.ms <= cur_dl {
                 a.fence.late_grants_ignored += 1
@@ -734,9 +776,10 @@ pub fn on_fence_ctrl_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.Connec
                     a.fence.leases[li].lease_suspend_proposed = false
                     list.push(mut a.changes, Suspend(room: room, cause: Lease, on: false))
                 }
-                if (causes & 4u8) != 0 && a.fence.leases[li].fence_table_applied && term ==
-                    a.rooms[ri].term {
-                    list.push(mut a.changes, Suspend(room: room, cause: Term, on: false))
+                if ((causes & 4u8) != 0 || a.rooms[ri].term_awaiting_grant) &&
+                    a.fence.leases[li].fence_table_applied && term == a.rooms[ri].term {
+                    a.rooms[ri].term_awaiting_grant = false
+                    propose_term_suspension(mut a, ri, false)
                 }
             }
             list.push(mut a.fence.trace, FenceTrace(kind: TraceLeaseGrant, room_num: rn, term: term,
@@ -750,6 +793,7 @@ pub fn on_fence_ctrl_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.Connec
                 a.fence.stale_msgs_ignored += 1
                 return
             }
+            advance_edge_control_term(mut a, mut hub, ri, term, now)
             let room = a.rooms[ri].room
             let rname: Bytes = clone(a.rooms[ri].room_name)
             list.push(mut a.changes, Revoke(room: room, id: p, epoch: ep))
@@ -772,6 +816,7 @@ pub fn on_fence_ctrl_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.Connec
                 a.fence.stale_msgs_ignored += 1
                 return
             }
+            advance_edge_control_term(mut a, mut hub, ri, term, now)
             let rname: Bytes = clone(a.rooms[ri].room_name)
             if let Some(idx) = find_ledger_by_handle(a.fence, rname, h) {
                 if fseq > a.fence.ledger[idx].acked_fence_seq {
@@ -792,6 +837,7 @@ pub fn on_fence_ctrl_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.Connec
                 a.fence.stale_msgs_ignored += 1
                 return
             }
+            advance_edge_control_term(mut a, mut hub, ri, term, now)
             let room = a.rooms[ri].room
             let rname: Bytes = clone(a.rooms[ri].room_name)
             for (p, ep) in fs {
@@ -816,6 +862,7 @@ pub fn on_fence_ctrl_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.Connec
                 a.fence.stale_msgs_ignored += 1
                 return
             }
+            advance_edge_control_term(mut a, mut hub, ri, term, now)
             let rname: Bytes = clone(a.rooms[ri].room_name)
             if let Some(idx) = find_ledger_by_handle(a.fence, rname, h) {
                 if a.fence.ledger[idx].fence_table_seq == ft_seq {

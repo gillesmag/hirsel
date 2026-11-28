@@ -115,6 +115,8 @@ type RoomBinding {
     home_handle: Option[quic.ConnectionHandle],
     edge_room_num: u32,
     edge_attached: bool,
+    term_awaiting_grant: bool,
+    pending_term_orders: u64,
     // Monotonic floor for canonical participant ids handed out to edges on Home.
     next_admit_id: u64,
     next_remote_section: u8,
@@ -306,9 +308,9 @@ pub fn open_home_room(mut a: CascadeAdapter, room: peer.RoomId, room_name: Bytes
     }
     list.push(mut a.rooms, RoomBinding(room: room, room_name: clone(room_name), role: Home,
         term: term, limits: limits, home_handle: None, edge_room_num: 0, edge_attached: false,
-        next_admit_id: 1, next_remote_section: 0, local_layers: list.new(),
-        local_wanted: list.new(), remote_links: list.new(), edges: list.new(), next_ctrl_seq: 1,
-        next_room_seq: 1))
+        term_awaiting_grant: false, pending_term_orders: 0, next_admit_id: 1,
+        next_remote_section: 0, local_layers: list.new(), local_wanted: list.new(),
+        remote_links: list.new(), edges: list.new(), next_ctrl_seq: 1, next_room_seq: 1))
     enable_leases(mut a, room_name, list.new())
     Ok(())
 }
@@ -329,9 +331,9 @@ pub fn attach_edge_room(mut a: CascadeAdapter, mut hub: LinkHub, room: peer.Room
         room_name)))?
     list.push(mut a.rooms, RoomBinding(room: room, room_name: clone(room_name), role: Edge,
         term: term, limits: limits, home_handle: Some(home_handle), edge_room_num: rn,
-        edge_attached: false, next_admit_id: 1, next_remote_section: 0, local_layers: list.new(),
-        local_wanted: list.new(), remote_links: list.new(), edges: list.new(), next_ctrl_seq: 2,
-        next_room_seq: 1))
+        edge_attached: false, term_awaiting_grant: false, pending_term_orders: 0, next_admit_id: 1,
+        next_remote_section: 0, local_layers: list.new(), local_wanted: list.new(),
+        remote_links: list.new(), edges: list.new(), next_ctrl_seq: 2, next_room_seq: 1))
     enable_leases(mut a, room_name, list.new())
     let _ = find_congestion(mut a, home_handle)
     Ok(rn)
@@ -522,8 +524,12 @@ fn on_observed_change(mut a: CascadeAdapter, mut hub: LinkHub, now: router.Monot
                 flush_pending_fence_acks(mut a, mut hub, boot)
             }
         },
-        Suspend(room: _, cause: _, on: on) => {
+        Suspend(room: _, cause: cause, on: on) => {
             if let Some(ri) = find_room_by_id(a, room) {
+                if let Term = cause {
+                    a.rooms[ri].pending_term_orders = int.saturating_sub(
+                        a.rooms[ri].pending_term_orders, 1)
+                }
                 if on {
                     let _ = discard_staged(mut hub, now)
                     drop_all_room_datagrams(a, mut hub, ri)

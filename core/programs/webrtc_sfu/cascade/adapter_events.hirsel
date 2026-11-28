@@ -19,7 +19,7 @@ pub fn carried(mut a: CascadeAdapter, mut hub: LinkHub, now: router.MonotonicNs,
                 a.fence.dropped_fenced_media += 1
                 return
             }
-            if !router.observer_routing_allowed(a.obs, room, router.boot_time(a.clock)) {
+            if !room_allows_media(a, ri, router.boot_time(a.clock)) {
                 a.fence.dropped_expired_media += 1
                 return
             }
@@ -324,11 +324,14 @@ fn on_ctrl_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
     now: router.MonotonicNs) {
     match take msg {
         Attach(room_num: rn, term: term, seq: seq, room_name: name) => {
-            let Some(ri) = find_room(a, name) else {
-                a.attach_refusals += 1
-                let _ = send_control(mut hub, h, AttachAck(room_num: rn, term: term, seq: seq,
-                    ok: false, reason: REFUSE_UNKNOWN_ROOM))
-                return
+            let ri = match find_room(a, name) {
+                Some(ri) if a.rooms[ri].role == Home => ri,
+                _ => {
+                    a.attach_refusals += 1
+                    let _ = send_control(mut hub, h, AttachAck(room_num: rn, term: term, seq: seq,
+                        ok: false, reason: REFUSE_UNKNOWN_ROOM))
+                    return
+                },
             }
             if term < a.rooms[ri].term {
                 a.attach_refusals += 1
@@ -395,6 +398,7 @@ fn on_ctrl_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
             if term < a.rooms[ri].term {
                 return
             }
+            advance_edge_control_term(mut a, mut hub, ri, term, now)
             if !ok {
                 a.attach_refusals += 1
                 detach_room(mut hub, h, rn)
@@ -414,6 +418,7 @@ fn on_ctrl_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
             if term < a.rooms[ri].term {
                 return
             }
+            advance_edge_control_term(mut a, mut hub, ri, term, now)
             let (pub_slot, encoding, total_encodings, user_rid) = decode_pub_rid(wire_rid)
             let key = PubKey(participant: p, epoch: ep, pub_slot: pub_slot)
             let mut found_pi: Option[u64] = None
@@ -672,7 +677,7 @@ fn on_media_in(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
         a.fence.dropped_fenced_media += 1
         return
     }
-    if !router.observer_routing_allowed(a.obs, room, router.boot_time(a.clock)) {
+    if !room_allows_media(a, ri, router.boot_time(a.clock)) {
         a.fence.dropped_expired_media += 1
         return
     }

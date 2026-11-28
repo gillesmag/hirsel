@@ -51,6 +51,7 @@ webrtc_sfu@1/laws/probe_pads_media_without_rtx src=84ab61699d7fa2fd sig=98cdd881
 webrtc_sfu@1/laws/probe_ramps_to_top_layer src=44654443ef8016ce sig=c8c95f71db5fcc8c run=c2c0c6612d4cbb79 bug=c6a97a5268015a26 oracle=261414b481a8de6d rows=pending
 webrtc_sfu@1/laws/probe_resumes_paused_leg src=380551a2e3a14d41 sig=512b5b21cc5c31de run=c2c0c6612d4cbb79 bug=ff4c748775f4b754 oracle=37bb8fd6125eb11c rows=pending
 webrtc_sfu@1/laws/quiet_speakers_fill_free_slots src=92b7826a3092b8c5 sig=2bcb97cb312a26b8 run=c2c0c6612d4cbb79 bug=9e3abe047e02c357 oracle=2610257fde701e43 rows=pending
+webrtc_sfu@1/laws/reattach_to_higher_term_suspends_old_lease src=9f9d7f2aa2007106 sig=a4d7ac263cb84154 run=c7b2a52baff70a63 bug=efcd1c8dd51e7ff7 oracle=98368fb6ee061a56 rows=pending
 webrtc_sfu@1/laws/red_recovers_bursty_loss_10 src=86deb2927d5d5e4c sig=99dc88e092557b85 run=c7b2a52baff70a63 bug=513bd4978f532620 oracle=30a91c9f8d207370 rows=pending
 webrtc_sfu@1/laws/red_recovers_bursty_loss_20 src=c9a42b104cd72c43 sig=99dc88e092557b85 run=c7b2a52baff70a63 bug=e0eb19fd67a493c8 oracle=d8746b772842d1dc rows=pending
 webrtc_sfu@1/laws/red_steps_down_on_a_clean_leg src=4942c42b608eb393 sig=4a88aa7b2c571ee7 run=c2c0c6612d4cbb79 bug=ec31ef3d23898fc9 oracle=e3ca2027776b7da1 rows=pending

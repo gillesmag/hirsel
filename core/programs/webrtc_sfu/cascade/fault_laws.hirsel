@@ -435,6 +435,223 @@ fn link_loss_recovers(tasks: Tasks) -> Result[(), ()] waits {
     Ok(())
 }
 
+// ---- CAS-7: term advance on reattach ----
+const KT_OLD_HOME_ADDR: Addr = Addr(ip: V4(0x0a070101), port: 4570)
+
+const KT_NEW_HOME_ADDR: Addr = Addr(ip: V4(0x0a070102), port: 4571)
+
+const KT_EDGE_ADDR: Addr = Addr(ip: V4(0x0a070103), port: 4572)
+
+const KT_END: u64 = 3200 * MS
+
+fn kt_link_limits() -> cascade.LinkLimits {
+    let mut lim = cascade.default_link_limits()
+    lim.lease_ms = 10000
+    lim
+}
+
+type KTHomePlan: send {
+    clock: Clock,
+    socket: UdpSocket,
+    node_id: cascade.NodeId,
+    key: Secret,
+    cert: Bytes,
+    edge_id: cascade.NodeId,
+    edge_pin: quic.handshake.Pin
+}
+
+fn kt_home_task(take cfg: KTHomePlan) waits {
+    let KTHomePlan(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c,
+        edge_id: eid, edge_pin: epin) = take cfg
+    let mut sock = take given
+    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(7101), kt_link_limits(),
+        rebuild_id(take k, take c), node_pins(eid, take epin), 4))
+    let mut events: List[cascade.LinkEvent] = list.new()
+    while host.mono_ns(clock) < KT_END {
+        let now = host.mono_ns(clock)
+        result.unwrap(cascade.drive_links(mut hub, clock, mut sock, order.min(now + 10 * MS,
+            KT_END), mut events))
+        events = list.new()
+    }
+}
+
+type KTEdgePlan: send {
+    clock: Clock,
+    socket: UdpSocket,
+    node_id: cascade.NodeId,
+    key: Secret,
+    cert: Bytes,
+    old_id: cascade.NodeId,
+    new_id: cascade.NodeId,
+    old_pin: quic.handshake.Pin,
+    new_pin: quic.handshake.Pin
+}
+
+fn kt_edge_task(take cfg: KTEdgePlan) -> Result[(), String] waits {
+    let KTEdgePlan(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c,
+        old_id: oid, new_id: nid2, old_pin: opin, new_pin: npin) = take cfg
+    let mut sock = take given
+    let lim = kt_link_limits()
+    let id_srv = rebuild_id(secret.share(k), clone(c))
+    let id_old = rebuild_id(secret.share(k), clone(c))
+    let id_new = rebuild_id(take k, take c)
+    let mut pins: List[cascade.PeerPins] = list.with_capacity(2)
+    push_node_pin(mut pins, oid, clone(opin))
+    push_node_pin(mut pins, nid2, clone(npin))
+    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(7102), lim, take id_srv,
+        take pins, 4))
+    let mut n = new_knode(clock, 7103, nid, lim)
+    let h_old = result.unwrap(cascade.dial_addr(mut hub, oid, KT_OLD_HOME_ADDR, single_pin(opin), 0,
+        take id_old))
+    let h_new = result.unwrap(cascade.dial_addr(mut hub, nid2, KT_NEW_HOME_ADDR, single_pin(npin),
+        0, take id_new))
+    let owner: peer.Gen = Gen(id: 7, epoch: 1)
+    let mut old_up = false
+    let mut new_up = false
+    // Use real authenticated links for room stream allocation and datagram staging.
+    // Drive the home control messages in order without waiting for the old lease to expire.
+    let mut events: List[cascade.LinkEvent] = list.new()
+    while host.mono_ns(clock) < KT_END {
+        let now = host.mono_ns(clock)
+        result.unwrap(cascade.drive_links(mut hub, clock, mut sock, order.min(now + 10 * MS,
+            KT_END), mut events))
+        for ev in events {
+            if let LinkUp(handle: h, ..) = ev {
+                if h == h_old {
+                    old_up = true
+                }
+                if h == h_new {
+                    new_up = true
+                }
+            }
+        }
+        events = list.new()
+        if old_up && new_up && cascade.mtu_ready(hub, h_old) && cascade.mtu_ready(hub, h_new) {
+            break
+        }
+    }
+    if host.mono_ns(clock) >= KT_END {
+        return Error("test setup did not establish both media-capable home links")
+    }
+    let now = host.mono_ns(clock)
+    let room = b"room-term"
+    knode_open_room(mut n, mut hub, K_ROOM, k_room_limits(), now)
+    let rn_old = result.unwrap(cascade.attach_edge_room(mut n.a, mut hub, K_ROOM, room, h_old, 1,
+        k_room_limits()))
+    let pub_id = knode_publish_synthetic(mut n, mut hub, K_ROOM, owner, 0, PublicationId(1), Vp8, 1,
+        now)
+    list.push(mut events, ControlIn(handle: h_old, msg: AttachAck(room_num: rn_old, term: 1, seq: 1,
+        ok: true, reason: 0)))
+    list.push(mut events, ControlIn(handle: h_old, msg: FenceTable(room_num: rn_old, term: 1,
+        seq: 1, fences: list.new())))
+    list.push(mut events, RoomIn(handle: h_old, room_num: rn_old, msg: WantedMask(room_num: rn_old,
+        term: 1, seq: 1, participant: 7, epoch: 1, pub_slot: 1, mask: 1)))
+    knode_step(mut n, mut hub, take events, now)
+    events = list.new()
+    list.push(mut events, ControlIn(handle: h_old, msg: LeaseGrant(room_num: rn_old, term: 1,
+        seq: 1, remaining_ms: 10000)))
+    knode_step(mut n, mut hub, take events, now)
+    let boot = router.boot_time(clock)
+    if !cascade.lease_allows_media(n.a, room, boot) {
+        return Error("test setup did not establish the term 1 lease")
+    }
+    knode_inject_media(mut n, mut hub, K_ROOM, pub_id, owner, 0, make_canon_rtp(Vp8, 10, 30000,
+        0x710, 64), now)
+    events = list.new()
+    let _ = cascade.stage_links(mut hub, now, mut events)
+    if list.len(cascade.take_forward_logs(mut n.a)) == 0 || cascade.staged_count(hub) == 0 {
+        return Error("test setup did not forward and stage term 1 media")
+    }
+    let rn_new = result.unwrap(cascade.reattach_edge_room(mut n.a, mut hub, room, h_new, 2))
+    let kept_staged = cascade.staged_count(hub) != 0
+    let blocked_before_order = !cascade.lease_allows_media(n.a, room, boot)
+    knode_pump(mut n, mut hub, now)
+    let suspended_with_term = (router.observer_causes(cascade.observer(n.a), K_ROOM) & 4u8) != 0
+    let ended_old_lease = cascade.room_lease_deadline(n.a, room) == None
+    events = list.new()
+    list.push(mut events, ControlIn(handle: h_new, msg: AttachAck(room_num: rn_new, term: 2, seq: 2,
+        ok: true, reason: 0)))
+    list.push(mut events, RoomIn(handle: h_new, room_num: rn_new, msg: WantedMask(room_num: rn_new,
+        term: 2, seq: 1, participant: 7, epoch: 1, pub_slot: 1, mask: 1)))
+    knode_step(mut n, mut hub, take events, now)
+    knode_inject_media(mut n, mut hub, K_ROOM, pub_id, owner, 0, make_canon_rtp(Vp8, 11, 33000,
+        0x710, 64), now)
+    if list.len(cascade.take_forward_logs(mut n.a)) != 0 {
+        return Error("edge forwarded room media under its old lease before the term 2 grant")
+    }
+    if !blocked_before_order || !suspended_with_term || !ended_old_lease {
+        return Error("higher-term reattach did not end the old lease and suspend with Term")
+    }
+    if kept_staged {
+        return Error("higher-term reattach kept staged term 1 output")
+    }
+    let mut fences: List[(u64, u64)] = list.with_capacity(1)
+    list.push(mut fences, (99, 1))
+    events = list.new()
+    list.push(mut events, ControlIn(handle: h_new, msg: FenceTable(room_num: rn_new, term: 2,
+        seq: 1, fences: take fences)))
+    knode_step(mut n, mut hub, take events, now)
+    if !cascade.is_fenced(n.a, room, 99, 1) || cascade.lease_allows_media(n.a, room, boot) {
+        return Error("term 2 fence table did not apply while waiting for the new lease")
+    }
+    // Give the edge a tick to request the lease once its fence table has applied.
+    knode_step(mut n, mut hub, list.new(), now)
+    events = list.new()
+    list.push(mut events, ControlIn(handle: h_new, msg: LeaseGrant(room_num: rn_new, term: 2,
+        seq: 2, remaining_ms: 5000)))
+    knode_step(mut n, mut hub, take events, now)
+    knode_inject_media(mut n, mut hub, K_ROOM, pub_id, owner, 0, make_canon_rtp(Vp8, 12, 36000,
+        0x710, 64), now)
+    if list.len(cascade.take_forward_logs(mut n.a)) == 0 {
+        return Error("edge did not forward again after the term 2 fence table and first grant")
+    }
+    Ok(())
+}
+
+/// bug: an edge reattaching to a home in a higher directory term keeps forwarding under its
+/// old-term lease before the new home's fence table and first grant, and keeps staged output.
+/// oracle: docs/spec/sfu_cascade.md CAS-5 and CAS-7: seeing the higher term ends old-term
+/// leases, discards staged output and applies RTC-7 `Term` suspension; forwarding resumes only
+/// after the new term's fence table is applied and its first lease grant arrives.
+@test
+fn reattach_to_higher_term_suspends_old_lease(tasks: Tasks) -> Result[(), ()] waits {
+    let script = std.sim.world.Script(tail_seed: 717, streams: list.new())
+    let mut config = std.sim.udp.defaults()
+    config.delay_ns = 5 * MS
+    let (take sim_world, clock) = std.sim.world.new(717, 0, 0)
+    let (vnet, take net_task) = std.sim.udp.start(tasks, config, std.sim.world.plan_from(script, 0),
+        take sim_world, clock, list.new(), 2097152)
+    let (take ok, take oc) = result.unwrap(signal.unit_certificate(provide.random(721), clock))
+    let old_pin: quic.handshake.Pin = Cert(std.sha256.hash(oc))
+    let (take nk, take nc) = result.unwrap(signal.unit_certificate(provide.random(722), clock))
+    let new_pin: quic.handshake.Pin = Cert(std.sha256.hash(nc))
+    let (take ek, take ec) = result.unwrap(signal.unit_certificate(provide.random(723), clock))
+    let edge_pin: quic.handshake.Pin = Cert(std.sha256.hash(ec))
+    let old_id = cascade.node_id(b"old-home-term")
+    let new_id = cascade.node_id(b"new-home-term")
+    let edge_id = cascade.node_id(b"edge-term")
+    let (take s_old, _) = result.unwrap(host.udp_bind(vnet, KT_OLD_HOME_ADDR, K_SOCKET))
+    let (take s_new, _) = result.unwrap(host.udp_bind(vnet, KT_NEW_HOME_ADDR, K_SOCKET))
+    let (take s_edge, _) = result.unwrap(host.udp_bind(vnet, KT_EDGE_ADDR, K_SOCKET))
+    let t_old = task.spawn(tasks, bytes 12582912, KTHomePlan(clock: clock, socket: take s_old,
+        node_id: old_id, key: take ok, cert: take oc, edge_id: edge_id, edge_pin: clone(edge_pin)),
+        kt_home_task)
+    let t_new = task.spawn(tasks, bytes 12582912, KTHomePlan(clock: clock, socket: take s_new,
+        node_id: new_id, key: take nk, cert: take nc, edge_id: edge_id, edge_pin: take edge_pin),
+        kt_home_task)
+    let t_edge = task.spawn(tasks, bytes 16777216, KTEdgePlan(clock: clock, socket: take s_edge,
+        node_id: edge_id, key: take ek, cert: take ec, old_id: old_id, new_id: new_id,
+        old_pin: take old_pin, new_pin: take new_pin), kt_edge_task)
+    let edge = result.unwrap(task.join(take t_edge))
+    result.unwrap(task.join(take t_old))
+    result.unwrap(task.join(take t_new))
+    result.unwrap(task.join(take net_task))
+    if let Error(take reason) = take edge {
+        fail(take reason)
+    }
+    Ok(())
+}
+
 // ---- P2-4: room stream drain is linear and capped ----
 const KD_HOME_ADDR: Addr = Addr(ip: V4(0x0a0b0001), port: 4600)
 
