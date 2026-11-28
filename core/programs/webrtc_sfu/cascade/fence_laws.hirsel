@@ -317,7 +317,7 @@ fn run_k1_drift_arm(tasks: Tasks, seed: u64, home_ppm: i64, edge_ppm: i64) waits
 /// ±drift_ppm clocks), miscomputes the guarded send boundary (`now + guard == dl` vs `+1`),
 /// honours an expired lease after suspend, or an old home / transitive-lease edge sends
 /// after a new home claims the next term and revokes, or a late grant answering an
-/// older request extends a lease.
+/// older request extends a lease. A home change can also lose earlier committed epochs.
 /// oracle: docs/spec/sfu_cascade.md K1, CAS-1, CAS-5 worked by hand at d = 200 ppm.
 @test
 fn partition_fence_fails_closed(tasks: Tasks) -> Result[(), ()] waits {
@@ -344,6 +344,8 @@ fn partition_fence_fails_closed(tasks: Tasks) -> Result[(), ()] waits {
     if t1 != 1 {
         fail("old home did not claim term 1")
     }
+    result.unwrap(cascade.commit_fence(mut dir, b"room-term", t1, 9, 1))
+    result.unwrap(cascade.commit_fence(mut dir, b"room-term", t1, 9, 3))
     let (take ok1, take oc1) = result.unwrap(signal.unit_certificate(provide.random(1191),
         dir_clock))
     let mut ohub = result.unwrap(cascade.link_hub(old_id, provide.random(1192), lim, rebuild_id(
@@ -396,7 +398,19 @@ fn partition_fence_fails_closed(tasks: Tasks) -> Result[(), ()] waits {
     if t2 != 2 {
         fail("new home did not claim term 2 after old term lease ended")
     }
-    result.unwrap(cascade.commit_fence(mut dir, b"room-term", 2, 9, 1))
+    result.unwrap(cascade.commit_fence(mut dir, b"room-term", t2, 9, 2))
+    let entry = result.unwrap(cascade.read(dir, b"room-term"))
+    for epoch in 1u64 .. 4 {
+        let mut retained = false
+        for (id, committed) in entry.fences {
+            if id == 9 && committed == epoch {
+                retained = true
+            }
+        }
+        if !retained {
+            fail("directory lost a committed participant epoch across home changes")
+        }
+    }
     if cascade.lease_allows_media(old_n.a, b"room-term", router.boot_time(old_clock)) {
         fail("old home still allowed media after new home claimed term 2 and revoked")
     }

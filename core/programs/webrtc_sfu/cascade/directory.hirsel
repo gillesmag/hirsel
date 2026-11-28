@@ -229,12 +229,8 @@ pub fn commit_fence(mut d: RoomDirectory, room: Bytes, term: u64, participant: u
     if d.rooms[i].term != term {
         return Error(Stale(term: d.rooms[i].term))
     }
-    for j in 0u64 .. list.len(d.rooms[i].fences) {
-        let (p, ep) = d.rooms[i].fences[j]
-        if p == participant {
-            if epoch > ep {
-                d.rooms[i].fences[j] = (participant, epoch)
-            }
+    for (p, ep) in d.rooms[i].fences {
+        if p == participant && ep == epoch {
             return Ok(())
         }
     }
