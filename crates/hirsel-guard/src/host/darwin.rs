@@ -34,6 +34,7 @@ const DISALLOW_OS_ALLOC: libc::c_int = 17;
 // (naming the crate keeps it in the link); these are in its public API.
 use libmimalloc_sys as _;
 unsafe extern "C" {
+    fn mi_arena_min_size() -> usize;
     fn mi_option_set(option: libc::c_int, value: libc::c_long);
     fn mi_reserve_os_memory(size: usize, commit: bool, allow_large: bool) -> libc::c_int;
 }
@@ -104,6 +105,17 @@ static LIMIT: AtomicU64 = AtomicU64::new(0);
 /// Hold the process to `requested` bytes of `mimalloc` memory. A reservation
 /// the host refuses leaves no arena, so the first allocation reports the limit.
 pub(crate) fn set_limit(requested: u64) {
+    // SAFETY: mimalloc returns the size of one arena bitmap chunk without allocating.
+    let block = unsafe { mi_arena_min_size() } as u64;
+    if !requested.is_multiple_of(block) {
+        crate::Line::new()
+            .text(b"hirsel: HIRSEL_MEMORY_LIMIT=")
+            .size(requested)
+            .text(b" must be a multiple of the allocator's ")
+            .number(block >> 20)
+            .text(b" MiB arena block\n")
+            .exit(crate::USAGE_STATUS);
+    }
     survive_fork();
     // SAFETY: option setting and the reservation are mimalloc's documented
     // start-up calls; none of them allocates through the guard.

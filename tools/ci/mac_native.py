@@ -12,6 +12,9 @@ import subprocess
 import tempfile
 
 SUITES = {
+    "hirsel-guard": ("--lib", (
+        "tests::an_eight_mib_limit_cannot_allow_a_nine_mib_allocation",
+    )),
     "hirsel-core-rt": ("--lib", (
         "tls::tests::platform::system_trust_laws",
     )),

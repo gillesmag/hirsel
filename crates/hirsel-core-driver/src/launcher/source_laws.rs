@@ -206,7 +206,11 @@ fn source_publishes_with_the_normal_checker() {
                     .map_or(hirsel_guard::DEFAULT_LIMIT, |cap| {
                         hirsel_guard::parse_limit(cap.as_bytes()).unwrap()
                     });
-                command.env("HIRSEL_MEMORY_LIMIT", inherited.min(8 << 20).to_string());
+                let cap = match crate::host::HOST_TARGET.os() {
+                    hirsel_core_layout::Os::Linux => 8 << 20,
+                    hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => 32 << 20,
+                };
+                command.env("HIRSEL_MEMORY_LIMIT", inherited.min(cap).to_string());
                 Ok(command)
             }
             Compile::Held => {
@@ -306,7 +310,7 @@ fn source_publishes_with_the_normal_checker() {
 
     // The lexer retains a token, a significant index and a canonical offset
     // for each punctuation byte. This stays within SOURCE_BYTES while taking
-    // more than one 64 MiB arena block before reachability can omit the body.
+    // enough memory to exhaust the cap before reachability can omit the body.
     let large = format!(
         "pub fn main() -> Result[(), Exit] {{ Ok(()) }}\nfn filler() {{ {} }}",
         "();".repeat(1_300_000)

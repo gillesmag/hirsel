@@ -18,9 +18,10 @@
 //! where an address-space limit would not.
 //!
 //! That is Linux. Darwin ignores the data limit, so there the limit is one
-//! `mimalloc` arena that every `malloc` in the process draws from, and
-//! children read `HIRSEL_MEMORY_LIMIT` themselves (`host/darwin.rs` states
-//! what it does not hold).
+//! `mimalloc` arena that every `malloc` in the process draws from. The guard
+//! refuses limits that cannot be represented in whole arena blocks. Children
+//! read `HIRSEL_MEMORY_LIMIT` themselves (`host/darwin.rs` states what the
+//! arena does not hold).
 //!
 //! In debug builds it also traps every allocation and free made while a Free
 //! recorder section is open on the calling thread ([`section`]): such a call
@@ -753,6 +754,40 @@ mod tests {
         let output = child("tests::exhaustion_child", &[("HIRSEL_MEMORY_LIMIT", "4GB")]);
         assert_eq!(output.status.code(), Some(USAGE_STATUS));
         assert!(String::from_utf8_lossy(&output.stderr).contains("HIRSEL_MEMORY_LIMIT=4GB is not"));
+    }
+
+    #[test]
+    fn nine_mib_child() {
+        if std::env::var_os(CHILD).is_none() {
+            return;
+        }
+        println!("starting allocation");
+        std::hint::black_box(vec![1u8; 9 << 20]);
+        println!("allocation returned");
+    }
+
+    #[test]
+    fn an_eight_mib_limit_cannot_allow_a_nine_mib_allocation() {
+        let output = child("tests::nine_mib_child", &[("HIRSEL_MEMORY_LIMIT", "8M")]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if host::KERNEL_LIMIT {
+            assert_eq!(
+                output.status.code(),
+                Some(EXIT_STATUS),
+                "{stdout}\n{stderr}"
+            );
+            assert!(stderr.contains("memory limit 8M reached (HIRSEL_MEMORY_LIMIT); allocating 9437184 more bytes failed"), "{stderr}");
+            assert!(!stdout.contains("allocation returned"), "{stdout}");
+        } else {
+            assert_eq!(
+                output.status.code(),
+                Some(USAGE_STATUS),
+                "{stdout}\n{stderr}"
+            );
+            assert!(stderr.contains("HIRSEL_MEMORY_LIMIT=8M must be a multiple of the allocator's 32 MiB arena block"), "{stderr}");
+            assert!(!stdout.contains("starting allocation"), "{stdout}");
+        }
     }
 
     #[test]

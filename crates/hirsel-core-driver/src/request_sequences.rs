@@ -2359,9 +2359,6 @@ const MAIN: &str = "pub fn main()->Result[(),Exit]{Error(Exit(status:7u8))}";
 const MAIN_GRANTS: &str = "pub fn main(files: Dir, clock: Clock)->Result[(),Exit]{Error(Exit(status:7u8))}";
 const MAIN_B: &str = "pub fn main()->Result[(),Exit]{Error(Exit(status:9u8))}";
 const MAIN_BAD: &str = "pub fn main()->Result[(),Exit]{Error(Exit(status:nope))}";
-/// A memory limit the harness starts under and checking core does not
-/// (measured: 8M refuses the check, 12M passes it).
-const LOW_LIMIT: &str = "8M";
 fn with(mut step: Step, change: impl FnOnce(&mut Step)) -> Step {
     change(&mut step);
     step
@@ -2419,7 +2416,9 @@ fn cases() -> Vec<Case> {
     let check = |text: &str| step("check", &[("main.hirsel", "main", text)]);
     let build = |text: &str| step("build", &[("main.hirsel", "main", text)]);
     let llvm = |step: Step| opt(step, &["--backend", "llvm"]);
-    let low = |step: Step| with(step, |s| s.env = vec![("HIRSEL_MEMORY_LIMIT", Some(LOW_LIMIT))]);
+    let (low_limit, memory_main) = memory_limit_request(MAIN);
+    let memory_check = || check(&memory_main);
+    let low = |step: Step| with(step, |s| s.env = vec![("HIRSEL_MEMORY_LIMIT", Some(low_limit))]);
     let refused = |step: Step| with(low(step), |s| s.exit = hirsel_guard::EXIT_STATUS);
     // A check that reports a diagnostic exits 1.
     let diagnosed = |step: Step| Step { exit: 1, ..step };
@@ -2447,8 +2446,8 @@ fn cases() -> Vec<Case> {
         Case { name: "build edit, revert, no change, moved", steps: vec![build(MAIN), hit(build(MAIN)), build(MAIN_B), hit(build(MAIN)), hit(with(build(MAIN), |s| s.dir = "moved"))] },
         Case { name: "commands and variants answer apart", steps: vec![check(MAIN), build(MAIN), hit(check(MAIN)), Step { exit: 7, ..step("run", &[("main.hirsel", "main", MAIN)]) }, hit(build(MAIN))] },
         // A record made under a higher memory limit must not answer a lower one.
-        Case { name: "memory limit, success then refusal", steps: vec![check(MAIN), refused(check(MAIN)), hit(check(MAIN))] },
-        Case { name: "memory limit, refusal then success", steps: vec![refused(check(MAIN)), check(MAIN), hit(check(MAIN))] },
+        Case { name: "memory limit, success then refusal", steps: vec![memory_check(), refused(memory_check()), hit(memory_check())] },
+        Case { name: "memory limit, refusal then success", steps: vec![refused(memory_check()), memory_check(), hit(memory_check())] },
         // D3: the output is a directory, so writing the executable fails after
         // the build stored it.
         Case { name: "output failure, then retry", steps: vec![unwritable(build(MAIN)), hit(build(MAIN)), hit(unwritable(build(MAIN)))] },

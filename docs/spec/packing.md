@@ -223,7 +223,9 @@ program roots and typed exports. A reply is a module (its bytes, digest and key)
   cap.
 - **Memory.** The worker's startup memory guard holds `memory_bytes`
   (`HIRSEL_MEMORY_LIMIT`): on Linux the soft `RLIMIT_DATA`, on macOS the allocator's capped
-  arena. A refused allocation ends the worker with exit status 71.
+  arena. If the allocator cannot represent the limit in whole arena blocks, the worker
+  refuses to start and reports the block size. A refused allocation ends the worker with
+  exit status 71.
 - **Output.** The kernel's file size limit (`RLIMIT_FSIZE`) is `output_bytes + 1`, and the
   supervisor refuses a module longer than `output_bytes`.
 - **Wall.** The supervisor kills the worker's process group at the deadline.
