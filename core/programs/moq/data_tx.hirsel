@@ -11,15 +11,51 @@ fn pub_track_at(s: Session, track: codec.TrackName) -> Option[u64] {
     None
 }
 
-fn ensure_pub_track(mut s: Session, take track: codec.TrackName) -> u64 {
+/// MOQ-11: the publisher record of `track`, admitting a new one only below `Limits.tracks`.
+fn reserve_pub_track(mut s: Session, track: codec.TrackName) -> Option[u64] {
     if let Some(i) = pub_track_at(s, track) {
-        return i
+        return Some(i)
+    }
+    if list.len(s.pub_tracks) >= int.widen(s.limits.tracks) {
+        return None
     }
     let tag = s.next_tag
     s.next_tag += 1
-    list.push(mut s.pub_tracks, PubTrack(track: take track, tag: tag, largest: None,
+    list.push(mut s.pub_tracks, PubTrack(track: clone(track), tag: tag, largest: None,
         obj_timeout_ms: 0, sg_timeout_ms: 0))
-    list.len(s.pub_tracks) - 1
+    Some(list.len(s.pub_tracks) - 1)
+}
+
+fn has_publishing_request(s: Session, track: codec.TrackName) -> bool {
+    for r in s.requests {
+        let is_pub = (r.kind == ReqSubscribe && !r.local) || (r.kind == ReqPublish && r.local)
+        if is_pub && r.track == Some(clone(track)) {
+            return true
+        }
+    }
+    false
+}
+
+/// MOQ-11: release the publisher record of a track no request on this session can still be
+/// served from. The relay calls this once it can no longer forward the track here.
+fn release_pub_track(mut s: Session, track: codec.TrackName) {
+    if has_publishing_request(s, track) {
+        return
+    }
+    if let Some(pt) = pub_track_at(s, track) {
+        let _ = list.remove(mut s.pub_tracks, pt)
+    }
+}
+
+/// MOQ-11: a record reserved for a request that ended before anything was published or
+/// configured on the track holds nothing, so the reservation ends with the request.
+fn release_unused_pub_track(mut s: Session, track: codec.TrackName) {
+    if let Some(pt) = pub_track_at(s, track) {
+        if s.pub_tracks[pt].largest == None && s.pub_tracks[pt].obj_timeout_ms == 0 &&
+            s.pub_tracks[pt].sg_timeout_ms == 0 {
+            release_pub_track(mut s, track)
+        }
+    }
 }
 
 /// MOQ-5 priority mapping onto quic.Priority (moqt-23 §5.1.2).
@@ -298,7 +334,9 @@ pub fn publish_at[D](mut s: Session, mut io: LinkIo[D], now: u64, born_ns: u64, 
         Error(e) => return Error(Wire(e)),
     }
     let (obj_prop_ms, sg_prop_ms) = parse_object_timeouts(o.properties)
-    let pt = ensure_pub_track(mut s, clone(o.track))
+    let Some(pt) = reserve_pub_track(mut s, o.track) else {
+        return Error(Limit)
+    }
     let tag = s.pub_tracks[pt].tag
     let loc = codec.Location(group: o.group, object: o.id)
     let update_largest = match s.pub_tracks[pt].largest {

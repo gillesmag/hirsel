@@ -60,6 +60,14 @@ pub fn publisher_receive[D](mut p: Publisher, mut io: LinkIo[D], now: u64, event
                     REQ_NOT_SUPPORTED)),
                 Publish(id: id, ..) => accept(mut p.sessions[i], mut io, id, Error(
                     REQ_NOT_SUPPORTED)),
+                TrackStatus(id: id, ..) => accept(mut p.sessions[i], mut io, id, Error(
+                    REQ_NOT_SUPPORTED)),
+                PublishNamespace(id: id, ..) => accept(mut p.sessions[i], mut io, id, Error(
+                    REQ_NOT_SUPPORTED)),
+                SubscribeNamespace(id: id, ..) => accept(mut p.sessions[i], mut io, id, Error(
+                    REQ_NOT_SUPPORTED)),
+                SubscribeTracks(id: id, ..) => accept(mut p.sessions[i], mut io, id, Error(
+                    REQ_NOT_SUPPORTED)),
                 _ => (),
             }
         }

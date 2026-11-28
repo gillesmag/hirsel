@@ -69,7 +69,7 @@ fn drain_in_order(mut server: Peer, mut client: Peer, mut now: u64) -> Bytes {
                     let before = list.len(client.events)
                     moq.receive(mut cs, mut client.io, now, tevs, mut client.events)
                     for k in before .. list.len(client.events) {
-                        if let Received(o) = client.events[k] {
+                        if let Received(object: o, ..) = client.events[k] {
                             if quic.payload_len(o.payload) > 0 {
                                 list.push(mut order_tags, quic.payload_bytes(o.payload)[0])
                             }

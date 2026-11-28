@@ -150,7 +150,7 @@ fn relay_never_sees_plaintext() -> Result[(), ()] {
     let mut live_decrypted = 0u64
     let mut tampered_checked = false
     for ev in rig.peers[sub_ok].events {
-        if let Received(o) = ev {
+        if let Received(object: o, ..) = ev {
             if !tampered_checked {
                 // Tampering with routing metadata (group id) must fail AAD verification.
                 let bad_meta = moq.Object(track: clone(o.track), group: o.group + 99,
@@ -187,7 +187,7 @@ fn relay_never_sees_plaintext() -> Result[(), ()] {
     // Subscriber without the key cannot open any object.
     let mut nokey_seen = 0u64
     for ev in rig.peers[sub_nokey].events {
-        if let Received(o) = ev {
+        if let Received(object: o, ..) = ev {
             match moq.open_object_bound(mut recv_empty, o) {
                 Error(NoKey(k)) => {
                     if k != kid {
@@ -210,7 +210,7 @@ fn relay_never_sees_plaintext() -> Result[(), ()] {
     rig_settle(mut rig, 140, true)
     let mut fetch_decrypted = 0u64
     for ev in rig.peers[sub_fetch].events {
-        if let Received(o) = ev {
+        if let Received(object: o, ..) = ev {
             let (take plain_obj, _) = result.unwrap(moq.open_object_bound(mut recv_fetch, o))
             if !moq.bytes_contain(quic.payload_bytes(plain_obj.payload), marker) {
                 fail("M10: FETCH-decrypted object did not recover plaintext marker")

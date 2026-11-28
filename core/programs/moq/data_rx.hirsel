@@ -70,16 +70,18 @@ fn finish_uni_header[D](mut s: Session, mut io: LinkIo[D], idx: u64, fin: bool,
             }
         },
         SubgroupStream(sh) => {
-            attach_or_park_subgroup(mut s, mut io, stream, sh, take rest, fin, mut out)
+            let seen = s.now
+            attach_or_park_subgroup(mut s, mut io, stream, sh, take rest, fin, seen, mut out)
         },
         FetchStream(request: req_id) => {
-            attach_or_park_fetch(mut s, mut io, stream, req_id, take rest, fin, mut out)
+            let seen = s.now
+            attach_or_park_fetch(mut s, mut io, stream, req_id, take rest, fin, seen, mut out)
         },
     }
 }
 
 fn attach_or_park_subgroup[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream,
-    sh: codec.SubgroupHeader, take buf: Bytes, fin: bool, mut out: List[Event]) {
+    sh: codec.SubgroupHeader, take buf: Bytes, fin: bool, at: u64, mut out: List[Event]) {
     if let Some(ri) = req_by_alias(s, sh.alias, true) {
         let tr_opt: Option[codec.TrackName] = clone(s.requests[ri].track)
         let def_prio = s.requests[ri].default_pub_priority
@@ -99,7 +101,7 @@ fn attach_or_park_subgroup[D](mut s: Session, mut io: LinkIo[D], stream: LinkStr
             }
             list.push(mut s.rx_subgroups, RxSubgroup(stream: stream, header: sh, track: take tr,
                 default_priority: def_prio, prev_id: None, subgroup_id: sg_id, buf: take full,
-                fin: fin, pending_obj: None))
+                fin: fin, pending_obj: None, pending_at: at, seen_at: at))
             rx_subgroup_readable(mut s, mut io, list.len(s.rx_subgroups) - 1, mut out)
             return
         }
@@ -110,11 +112,11 @@ fn attach_or_park_subgroup[D](mut s: Session, mut io: LinkIo[D], stream: LinkStr
         return
     }
     list.push(mut s.early_streams, EarlyStream(stream: stream, header: SubgroupStream(sh),
-        buf: take buf, fin: fin))
+        buf: take buf, fin: fin, at: at))
 }
 
 fn attach_or_park_fetch[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream, req_id: u64,
-    take buf: Bytes, fin: bool, mut out: List[Event]) {
+    take buf: Bytes, fin: bool, at: u64, mut out: List[Event]) {
     if let Some(ri) = req_by_id(s, req_id) {
         if s.requests[ri].kind == ReqFetch && s.requests[ri].local {
             let tr_opt: Option[codec.TrackName] = clone(s.requests[ri].track)
@@ -126,7 +128,7 @@ fn attach_or_park_fetch[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream
                 let st = codec.fetch_state(go)
                 list.push(mut s.rx_fetches, RxFetch(stream: stream, request_id: req_id,
                     track: take tr, state: st, buf: take full, fin: fin, pending_obj: None,
-                    last_group: 0, last_object: 0, has_last: false))
+                    pending_at: at, seen_at: at, last_group: 0, last_object: 0, has_last: false))
                 rx_fetch_readable(mut s, mut io, list.len(s.rx_fetches) - 1, mut out)
                 return
             }
@@ -138,7 +140,7 @@ fn attach_or_park_fetch[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream
         return
     }
     list.push(mut s.early_streams, EarlyStream(stream: stream, header: FetchStream(request: req_id),
-        buf: take buf, fin: fin))
+        buf: take buf, fin: fin, at: at))
 }
 
 fn resolve_early_streams[D](mut s: Session, mut io: LinkIo[D], mut out: List[Event]) {
@@ -150,13 +152,13 @@ fn resolve_early_streams[D](mut s: Session, mut io: LinkIo[D], mut out: List[Eve
             _ => false,
         }
         if ready {
-            let EarlyStream(stream: st, header: take h, buf: take buf, fin: fin) = list.remove(
-                mut s.early_streams, i)
+            let EarlyStream(stream: st, header: take h, buf: take buf, fin: fin, at: at) =
+                list.remove(mut s.early_streams, i)
             match take h {
                 SubgroupStream(sh) => attach_or_park_subgroup(mut s, mut io, st, sh, take buf, fin,
-                    mut out),
+                    at, mut out),
                 FetchStream(request: req_id) => attach_or_park_fetch(mut s, mut io, st, req_id,
-                    take buf, fin, mut out),
+                    take buf, fin, at, mut out),
                 _ => {},
             }
             if s.phase == Ended {
@@ -231,12 +233,26 @@ fn encode_props_bytes(kvs: List[codec.KeyValue]) -> Bytes {
     take b
 }
 
+/// MOQ-12: the largest legal subgroup object header, `MAX_PROPERTIES + 4 × 9`: the object ID
+/// delta, properties length, payload length and status each as a nine-byte vi64 (Figure 27).
+const SUBGROUP_OBJECT_HEADER_BOUND: u64 = 65571
+
+/// MOQ-12: the largest legal FETCH object header, `MAX_PROPERTIES + 6 × 9 + 1`: flags, group ID
+/// delta, subgroup ID, object ID delta, properties length and payload length each as a
+/// nine-byte vi64, and one priority byte (Figure 29).
+const FETCH_OBJECT_HEADER_BOUND: u64 = 65590
+
 fn rx_pending_cap(object_bytes: u64, length: u64) -> u64 {
     order.min(int.saturating_add(length, 256u64), object_bytes)
 }
 
 fn rx_subgroup_readable[D](mut s: Session, mut io: LinkIo[D], idx: u64, mut out: List[Event]) {
     let stream = s.rx_subgroups[idx].stream
+    // MOQ-13: bytes already buffered arrived by the last call that read this stream; bytes
+    // read below arrive now.
+    let old_at = s.rx_subgroups[idx].seen_at
+    let mut old_len = list.len(s.rx_subgroups[idx].buf)
+    s.rx_subgroups[idx].seen_at = s.now
     loop {
         let Some(cur) = rx_sg_index(s, stream) else {
             return
@@ -246,7 +262,7 @@ fn rx_subgroup_readable[D](mut s: Session, mut io: LinkIo[D], idx: u64, mut out:
         if !s.rx_subgroups[cur].fin {
             let max_cap: u64 = match s.rx_subgroups[cur].pending_obj {
                 Some(p) => rx_pending_cap(s.limits.object_bytes, p.length),
-                None => 65536u64,
+                None => SUBGROUP_OBJECT_HEADER_BOUND,
             }
             let before_len = list.len(s.rx_subgroups[cur].buf)
             let (fin, rc) = tx_read_more(s.link, mut io, stream, mut s.rx_subgroups[cur].buf,
@@ -276,6 +292,8 @@ fn rx_subgroup_readable[D](mut s: Session, mut io: LinkIo[D], idx: u64, mut out:
                 let mut payload: Bytes = list.with_capacity(need)
                 list.append(mut payload, list.slice(s.rx_subgroups[i].buf, 0, need))
                 list.drop_prefix(mut s.rx_subgroups[i].buf, need)
+                old_len = int.saturating_sub(old_len, need)
+                let header_at = s.rx_subgroups[i].pending_at
                 s.rx_subgroups[i].pending_obj = None
                 let sg = match s.rx_subgroups[i].subgroup_id {
                     Some(v) => v,
@@ -293,7 +311,7 @@ fn rx_subgroup_readable[D](mut s: Session, mut io: LinkIo[D], idx: u64, mut out:
                     mode: Subgroup, publisher_priority: prio, status: pending.status,
                     properties: encode_props_bytes(props_kvs), payload: quic.payload_whole(
                     shared.new(take payload)))
-                deliver_object(mut s, mut io, take obj, props_kvs, false, mut out)
+                deliver_object(mut s, mut io, take obj, props_kvs, false, header_at, mut out)
                 if s.phase == Ended {
                     return
                 }
@@ -308,13 +326,27 @@ fn rx_subgroup_readable[D](mut s: Session, mut io: LinkIo[D], idx: u64, mut out:
                 s.rx_subgroups[i].header, s.rx_subgroups[i].prev_id, s.limits.object_bytes) {
                 Ok(take obj_hdr) => {
                     list.drop_prefix(mut s.rx_subgroups[i].buf, at)
+                    s.rx_subgroups[i].pending_at = if at <= old_len {
+                        old_at
+                    } else {
+                        s.now
+                    }
+                    old_len = int.saturating_sub(old_len, at)
                     s.rx_subgroups[i].prev_id = Some(obj_hdr.id)
                     if s.rx_subgroups[i].subgroup_id == None {
                         s.rx_subgroups[i].subgroup_id = Some(obj_hdr.id)
                     }
                     s.rx_subgroups[i].pending_obj = Some(take obj_hdr)
                 },
-                Error(Truncated) => break,
+                Error(Truncated) => {
+                    if len >= SUBGROUP_OBJECT_HEADER_BOUND {
+                        // MOQ-12: no legal header is still incomplete at the bound.
+                        fail_session(mut s, mut io, ERR_MALFORMED_OBJECT,
+                            b"subgroup object header exceeds its bound", mut out)
+                        return
+                    }
+                    break
+                },
                 Error(e) => {
                     fail_session(mut s, mut io, refusal_code(e), b"bad subgroup object", mut out)
                     return
@@ -358,7 +390,7 @@ fn rx_subgroup_readable[D](mut s: Session, mut io: LinkIo[D], idx: u64, mut out:
         }
         let next_cap: u64 = match s.rx_subgroups[i2].pending_obj {
             Some(p) => rx_pending_cap(s.limits.object_bytes, p.length),
-            None => 65536u64,
+            None => SUBGROUP_OBJECT_HEADER_BOUND,
         }
         if list.len(s.rx_subgroups[i2].buf) >= next_cap {
             return
@@ -368,6 +400,9 @@ fn rx_subgroup_readable[D](mut s: Session, mut io: LinkIo[D], idx: u64, mut out:
 
 fn rx_fetch_readable[D](mut s: Session, mut io: LinkIo[D], idx: u64, mut out: List[Event]) {
     let stream = s.rx_fetches[idx].stream
+    let old_at = s.rx_fetches[idx].seen_at
+    let mut old_len = list.len(s.rx_fetches[idx].buf)
+    s.rx_fetches[idx].seen_at = s.now
     loop {
         let Some(cur) = rx_fetch_index(s, stream) else {
             return
@@ -377,7 +412,7 @@ fn rx_fetch_readable[D](mut s: Session, mut io: LinkIo[D], idx: u64, mut out: Li
         if !s.rx_fetches[cur].fin {
             let max_cap: u64 = match s.rx_fetches[cur].pending_obj {
                 Some(p) => rx_pending_cap(s.limits.object_bytes, p.length),
-                None => 65536u64,
+                None => FETCH_OBJECT_HEADER_BOUND,
             }
             let (fin, rc) = tx_read_more(s.link, mut io, stream, mut s.rx_fetches[cur].buf, max_cap)
             hit_cap = list.len(s.rx_fetches[cur].buf) >= max_cap
@@ -399,6 +434,8 @@ fn rx_fetch_readable[D](mut s: Session, mut io: LinkIo[D], idx: u64, mut out: Li
                 let mut payload: Bytes = list.with_capacity(need)
                 list.append(mut payload, list.slice(s.rx_fetches[i].buf, 0, need))
                 list.drop_prefix(mut s.rx_fetches[i].buf, need)
+                old_len = int.saturating_sub(old_len, need)
+                let header_at = s.rx_fetches[i].pending_at
                 s.rx_fetches[i].pending_obj = None
                 let (mode, sg) = match pending.subgroup {
                     Some(v) => (Subgroup, v),
@@ -410,7 +447,7 @@ fn rx_fetch_readable[D](mut s: Session, mut io: LinkIo[D], idx: u64, mut out: Li
                     id: pending.location.object, mode: mode, publisher_priority: pending.priority,
                     status: Normal, properties: encode_props_bytes(props_kvs),
                     payload: quic.payload_whole(shared.new(take payload)))
-                deliver_object(mut s, mut io, take obj, props_kvs, false, mut out)
+                deliver_object(mut s, mut io, take obj, props_kvs, false, header_at, mut out)
                 if s.phase == Ended {
                     return
                 }
@@ -427,6 +464,12 @@ fn rx_fetch_readable[D](mut s: Session, mut io: LinkIo[D], idx: u64, mut out: Li
                 Ok(take entry) => {
                     s.rx_fetches[i].state = st
                     list.drop_prefix(mut s.rx_fetches[i].buf, at)
+                    s.rx_fetches[i].pending_at = if at <= old_len {
+                        old_at
+                    } else {
+                        s.now
+                    }
+                    old_len = int.saturating_sub(old_len, at)
                     match take entry {
                         FetchedObject(fo) => {
                             s.rx_fetches[i].last_group = fo.location.group
@@ -479,7 +522,15 @@ fn rx_fetch_readable[D](mut s: Session, mut io: LinkIo[D], idx: u64, mut out: Li
                         },
                     }
                 },
-                Error(Truncated) => break,
+                Error(Truncated) => {
+                    if len >= FETCH_OBJECT_HEADER_BOUND {
+                        // MOQ-12: no legal header is still incomplete at the bound.
+                        fail_session(mut s, mut io, ERR_MALFORMED_OBJECT,
+                            b"fetch object header exceeds its bound", mut out)
+                        return
+                    }
+                    break
+                },
                 Error(e) => {
                     fail_session(mut s, mut io, refusal_code(e), b"bad fetch entry", mut out)
                     return
@@ -505,7 +556,7 @@ fn rx_fetch_readable[D](mut s: Session, mut io: LinkIo[D], idx: u64, mut out: Li
         }
         let next_cap: u64 = match s.rx_fetches[i2].pending_obj {
             Some(p) => rx_pending_cap(s.limits.object_bytes, p.length),
-            None => 65536u64,
+            None => FETCH_OBJECT_HEADER_BOUND,
         }
         if list.len(s.rx_fetches[i2].buf) >= next_cap {
             return
@@ -557,7 +608,8 @@ fn on_datagram[D](mut s: Session, mut io: LinkIo[D], take data: quic.PayloadSlic
     let obj = Object(track: take tr, group: dg_group, subgroup: 0, id: dg_obj, mode: Datagram,
         publisher_priority: prio, status: status, properties: encode_props_bytes(props_kvs),
         payload: take payload)
-    deliver_object(mut s, mut io, take obj, props_kvs, dg_eog, mut out)
+    let arrived = s.now
+    deliver_object(mut s, mut io, take obj, props_kvs, dg_eog, arrived, mut out)
 }
 
 /// Total object/datagram bytes received past stream headers for `track` (MOQ-8 / M12).
@@ -578,6 +630,8 @@ fn guard_index(s: Session, track: codec.TrackName) -> Option[u64] {
     None
 }
 
+/// The guard of a track this session receives. MOQ-11 reserves it when the request that
+/// carries the track is admitted, so receive paths find it already present.
 fn ensure_guard(mut s: Session, take track: codec.TrackName) -> u64 {
     if let Some(i) = guard_index(s, track) {
         return i
@@ -586,6 +640,50 @@ fn ensure_guard(mut s: Session, take track: codec.TrackName) -> u64 {
         group_ends: list.new(), subgroups: list.new(), seen: list.new(), non_existent: list.new(),
         rx_past_header_bytes: 0))
     list.len(s.guards) - 1
+}
+
+/// MOQ-11: whether `track` has a guard or one can still be admitted under `Limits.tracks`.
+fn guard_admits(s: Session, track: codec.TrackName) -> bool {
+    guard_index(s, track) != None || list.len(s.guards) < int.widen(s.limits.tracks)
+}
+
+fn reserve_guard(mut s: Session, track: codec.TrackName) -> Option[u64] {
+    if !guard_admits(s, track) {
+        return None
+    }
+    Some(ensure_guard(mut s, clone(track)))
+}
+
+/// MOQ-11: a guard reserved for a request that ended without leaving MOQ-3 evidence holds
+/// nothing, so the reservation ends with the last request and stream of the track.
+fn release_unused_guard(mut s: Session, track: codec.TrackName) {
+    let Some(gi) = guard_index(s, track) else {
+        return
+    }
+    let holds_evidence = {
+        let g = s.guards[gi]
+        g.malformed || g.track_end != None || list.len(g.group_ends) > 0 || list.len(g.subgroups) >
+            0 || list.len(g.seen) > 0 || list.len(g.non_existent) > 0 || g.rx_past_header_bytes > 0
+    }
+    if holds_evidence {
+        return
+    }
+    for r in s.requests {
+        if r.track == Some(clone(track)) {
+            return
+        }
+    }
+    for rx in s.rx_subgroups {
+        if rx.track == track {
+            return
+        }
+    }
+    for rx in s.rx_fetches {
+        if rx.track == track {
+            return
+        }
+    }
+    let _ = list.remove(mut s.guards, gi)
 }
 
 fn loc_gt(a: codec.Location, b: codec.Location) -> bool {
@@ -644,7 +742,7 @@ fn payload_eq(a: quic.PayloadSlice, b: quic.PayloadSlice) -> bool {
 }
 
 fn deliver_object[D](mut s: Session, mut io: LinkIo[D], take obj: Object, props_kvs: List[
-    codec.KeyValue], end_of_group: bool, mut out: List[Event]) {
+    codec.KeyValue], end_of_group: bool, header_at: u64, mut out: List[Event]) {
     let gi = ensure_guard(mut s, clone(obj.track))
     if s.guards[gi].malformed {
         return
@@ -759,7 +857,7 @@ fn deliver_object[D](mut s: Session, mut io: LinkIo[D], take obj: Object, props_
         properties: clone(obj.properties), payload: quic.payload_share(obj.payload),
         charge: charge))
     s.seen_bytes += charge
-    list.push(mut out, Received(take obj))
+    list.push(mut out, Received(object: take obj, header_at: header_at))
 }
 
 fn record_group_end(mut s: Session, take track: codec.TrackName, group: u64, last_obj: u64) ->

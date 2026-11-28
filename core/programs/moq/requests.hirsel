@@ -108,19 +108,59 @@ fn send_request_error[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream, 
     }
 }
 
-/// MOQ-2: `Event` carries no decision for TRACK_STATUS, PUBLISH_NAMESPACE, SUBSCRIBE_NAMESPACE
-/// or SUBSCRIBE_TRACKS, so each is refused with NOT_SUPPORTED (moqt-23 §9) and holds no state.
-fn refuse_unsupported[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream, id: u64,
-    params: List[codec.Param], mut out: List[Event]) {
+/// A request stream holding only its identity: the kinds of MOQ-14 keep no delivery state.
+fn bare_request(stream: LinkStream, id: u64, kind: ReqKind, local: bool, take rest: Bytes,
+    fin: bool) -> ReqStream {
+    ReqStream(stream: stream, id: id, kind: kind, local: local, state: Pending, track: None,
+        prefix: None, alias: None, filter: NoFilter, priority: 128, group_order: Ascending,
+        paused: false, sub_obj_timeout_ms: 0, sub_sg_timeout_ms: 0, pub_obj_timeout_ms: 0,
+        pub_sg_timeout_ms: 0, default_pub_priority: 128, base_group: None, streams_sent: 0,
+        pending_updates: 0, rx_buf: take rest, rx_fin: fin, tx_fin: false, props: list.new())
+}
+
+/// MOQ-14: the checks every TRACK_STATUS and namespace opener passes before its decision
+/// reaches the application (moqt-23 §6.4.2.1, §6.5, §8.9). `None` means it was refused here.
+fn admit_peer_opener[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream, id: u64,
+    params: List[codec.Param], ns: codec.Namespace, mut out: List[Event]) -> Option[Option[Bytes]] {
     if !check_peer_request_id(mut s, id) {
         fail_session(mut s, mut io, ERR_INVALID_REQUEST_ID, b"invalid request id", mut out)
-        return
+        return None
     }
-    if let Error(code) = extract_req_token(params) {
-        fail_session(mut s, mut io, code, b"bad auth token", mut out)
-        return
+    let tok = match extract_req_token(params) {
+        Ok(t) => t,
+        Error(code) => {
+            fail_session(mut s, mut io, code, b"bad auth token", mut out)
+            return None
+        },
     }
-    send_request_error(mut s, mut io, stream, REQ_NOT_SUPPORTED, b"request type not supported")
+    if is_session_namespace(ns) {
+        send_request_error(mut s, mut io, stream, REQ_DOES_NOT_EXIST, b"unknown session namespace")
+        return None
+    }
+    if count_filter_ranges(params) > int.widen(s.limits.filter_ranges) {
+        send_request_error(mut s, mut io, stream, REQ_INVALID_FILTER, b"too many filter ranges")
+        return None
+    }
+    if list.len(s.requests) >= int.widen(s.limits.requests) {
+        send_request_error(mut s, mut io, stream, REQ_EXCESSIVE_LOAD, b"request limit")
+        return None
+    }
+    tx_priority(s.link, mut io, stream, quic.Priority(urgency: URGENCY_REQUEST, then_high: 0,
+        order: 0, then: 0))
+    Some(take tok)
+}
+
+/// Queue the request and its decision event, then read what followed the opener.
+fn park_peer_opener[D](mut s: Session, mut io: LinkIo[D], take req: ReqStream, take ev: Event,
+    mut out: List[Event]) {
+    let stream = req.stream
+    list.push(mut s.requests, take req)
+    list.push(mut out, take ev)
+    if let Some(idx) = req_by_stream(s, stream) {
+        if list.len(s.requests[idx].rx_buf) > 0 {
+            request_readable(mut s, mut io, idx, mut out)
+        }
+    }
 }
 
 fn bidi_head_readable[D](mut s: Session, mut io: LinkIo[D], idx: u64, mut out: List[Event]) {
@@ -188,6 +228,11 @@ fn open_peer_request[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream,
                 send_request_error(mut s, mut io, stream, REQ_EXCESSIVE_LOAD, b"request limit")
                 return
             }
+            // MOQ-11: the publisher record is reserved before the request is admitted.
+            if reserve_pub_track(mut s, track) == None {
+                send_request_error(mut s, mut io, stream, REQ_UNAVAILABLE, b"track limit")
+                return
+            }
             let mut filter: codec.Filter = NoFilter
             let mut prio = 128u8
             let mut go: codec.Direction = Ascending
@@ -224,7 +269,8 @@ fn open_peer_request[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream,
                 filter), priority: prio, group_order: go, paused: paused,
                 sub_obj_timeout_ms: obj_to, sub_sg_timeout_ms: sg_to, pub_obj_timeout_ms: 0,
                 pub_sg_timeout_ms: 0, default_pub_priority: 128, base_group: None, streams_sent: 0,
-                pending_updates: 0, rx_buf: take rest, rx_fin: fin, tx_fin: false)
+                pending_updates: 0, rx_buf: take rest, rx_fin: fin, tx_fin: false,
+                props: list.new())
             list.push(mut s.requests, take req)
             let idx = list.len(s.requests) - 1
             list.push(mut out, Subscribe(id: RequestId(id), track: track, filter: filter,
@@ -261,6 +307,11 @@ fn open_peer_request[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream,
                     return
                 },
             }
+            // MOQ-11: the receive guard is reserved before the request is admitted.
+            if reserve_guard(mut s, track) == None {
+                send_request_error(mut s, mut io, stream, REQ_UNAVAILABLE, b"track limit")
+                return
+            }
             tx_priority(s.link, mut io, stream, quic.Priority(urgency: URGENCY_REQUEST,
                 then_high: 0, order: 0, then: 0))
             let req = ReqStream(stream: stream, id: id, kind: ReqPublish, local: false,
@@ -268,7 +319,8 @@ fn open_peer_request[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream,
                 filter: NoFilter, priority: 128, group_order: def_order, paused: false,
                 sub_obj_timeout_ms: 0, sub_sg_timeout_ms: 0, pub_obj_timeout_ms: p_obj,
                 pub_sg_timeout_ms: p_sg, default_pub_priority: def_prio, base_group: None,
-                streams_sent: 0, pending_updates: 0, rx_buf: take rest, rx_fin: fin, tx_fin: false)
+                streams_sent: 0, pending_updates: 0, rx_buf: take rest, rx_fin: fin, tx_fin: false,
+                props: clone(properties))
             list.push(mut s.requests, take req)
             let idx = list.len(s.requests) - 1
             list.push(mut out, Publish(id: RequestId(id), track: track, token: take tok))
@@ -339,7 +391,8 @@ fn open_peer_request[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream,
                 filter: filter, priority: prio, group_order: go, paused: false,
                 sub_obj_timeout_ms: 0, sub_sg_timeout_ms: 0, pub_obj_timeout_ms: 0,
                 pub_sg_timeout_ms: 0, default_pub_priority: 128, base_group: None, streams_sent: 0,
-                pending_updates: 0, rx_buf: take rest, rx_fin: fin, tx_fin: false)
+                pending_updates: 0, rx_buf: take rest, rx_fin: fin, tx_fin: false,
+                props: list.new())
             list.push(mut s.requests, take req)
             let idx = list.len(s.requests) - 1
             list.push(mut out, Fetch(id: RequestId(id), track: track, from: from, to: to,
@@ -348,17 +401,57 @@ fn open_peer_request[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream,
                 request_readable(mut s, mut io, idx, mut out)
             }
         },
-        TrackStatus(id: id, params: params, ..) => {
-            refuse_unsupported(mut s, mut io, stream, id, params, mut out)
+        TrackStatus(id: id, track: track, params: params) => {
+            let Some(take tok) = admit_peer_opener(mut s, mut io, stream, id, params, track.ns,
+                mut out) else {
+                return
+            }
+            let mut include = true
+            for p in params {
+                if let IncludeProperties(b) = p {
+                    include = b
+                }
+            }
+            let mut req = bare_request(stream, id, ReqTrackStatus, false, take rest, fin)
+            req.track = Some(clone(track))
+            park_peer_opener(mut s, mut io, take req, TrackStatus(id: RequestId(id), track: track,
+                include_properties: include, token: take tok), mut out)
         },
-        PublishNamespace(id: id, params: params, ..) => {
-            refuse_unsupported(mut s, mut io, stream, id, params, mut out)
+        PublishNamespace(id: id, prefix: prefix, params: params) => {
+            let Some(take tok) = admit_peer_opener(mut s, mut io, stream, id, params, prefix,
+                mut out) else {
+                return
+            }
+            let mut req = bare_request(stream, id, ReqPublishNamespace, false, take rest, fin)
+            req.prefix = Some(clone(prefix))
+            park_peer_opener(mut s, mut io, take req, PublishNamespace(id: RequestId(id),
+                prefix: prefix, token: take tok), mut out)
         },
-        SubscribeNamespace(id: id, params: params, ..) => {
-            refuse_unsupported(mut s, mut io, stream, id, params, mut out)
+        SubscribeNamespace(id: id, prefix: prefix, params: params) => {
+            let Some(take tok) = admit_peer_opener(mut s, mut io, stream, id, params, prefix,
+                mut out) else {
+                return
+            }
+            let mut req = bare_request(stream, id, ReqSubscribeNamespace, false, take rest, fin)
+            req.prefix = Some(clone(prefix))
+            park_peer_opener(mut s, mut io, take req, SubscribeNamespace(id: RequestId(id),
+                prefix: prefix, token: take tok), mut out)
         },
-        SubscribeTracks(id: id, params: params, ..) => {
-            refuse_unsupported(mut s, mut io, stream, id, params, mut out)
+        SubscribeTracks(id: id, prefix: prefix, params: params) => {
+            let Some(take tok) = admit_peer_opener(mut s, mut io, stream, id, params, prefix,
+                mut out) else {
+                return
+            }
+            let mut rest_params: List[codec.Param] = list.new()
+            for p in params {
+                if codec.param_code(p) != 0x03 {
+                    list.push(mut rest_params, clone(p))
+                }
+            }
+            let mut req = bare_request(stream, id, ReqSubscribeTracks, false, take rest, fin)
+            req.prefix = Some(clone(prefix))
+            park_peer_opener(mut s, mut io, take req, SubscribeTracks(id: RequestId(id),
+                prefix: prefix, params: take rest_params, token: take tok), mut out)
         },
         _ => {
             // MOQ-2: a message type opening a bidi stream that may not is PROTOCOL_VIOLATION.
@@ -371,8 +464,8 @@ fn open_peer_request[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream,
 /// moqt-23 §9.3).
 fn check_request_ok_narrow(kind: ReqKind, is_update_ok: bool, params: List[codec.Param],
     properties: List[codec.KeyValue]) -> Result[(), u64] {
-    let allow_largest = is_update_ok || kind == ReqFetch
-    let allow_props = !is_update_ok && kind == ReqFetch
+    let allow_largest = is_update_ok || kind == ReqFetch || kind == ReqTrackStatus
+    let allow_props = !is_update_ok && (kind == ReqFetch || kind == ReqTrackStatus)
     for p in params {
         let code = codec.param_code(p)
         if code == 0x09 && !allow_largest {
@@ -399,6 +492,9 @@ fn check_request_update_narrow(kind: ReqKind, params: List[codec.Param]) -> Resu
             0x32),
         ReqFetch => (1 << 0x03) | (1 << 0x20),
         ReqPublishNamespace => 1 << 0x03,
+        ReqTrackStatus => 0,
+        ReqSubscribeNamespace => (1 << 0x03) | (1 << 0x34),
+        ReqSubscribeTracks => (1 << 0x03) | (1 << 0x11) | (1 << 0x29) | (1 << 0x34),
     }
     for p in params {
         let code = codec.param_code(p)
@@ -507,7 +603,9 @@ fn request_readable[D](mut s: Session, mut io: LinkIo[D], idx: u64, mut out: Lis
         if fin {
             if let Some(i) = req_by_stream(s, stream) {
                 s.requests[i].rx_fin = true
-                if s.requests[i].state == Pending {
+                // moqt-23 §9.12: a TRACK_STATUS is its stream's only message, so the peer's
+                // FIN leaves the pending answer owed.
+                if s.requests[i].state == Pending && s.requests[i].kind != ReqTrackStatus {
                     let id = s.requests[i].id
                     remove_request(mut s, mut io, i)
                     list.push(mut out, Done(id: RequestId(id), code: ERR_NO_ERROR))
@@ -552,6 +650,7 @@ fn on_request_message[D](mut s: Session, mut io: LinkIo[D], idx: u64, take msg: 
             }
             s.requests[idx].alias = Some(alias)
             s.requests[idx].state = Active
+            s.requests[idx].props = clone(properties)
             s.requests[idx].default_pub_priority = def_prio
             s.requests[idx].pub_obj_timeout_ms = p_obj
             s.requests[idx].pub_sg_timeout_ms = p_sg
@@ -573,6 +672,16 @@ fn on_request_message[D](mut s: Session, mut io: LinkIo[D], idx: u64, take msg: 
             }
             if is_update_ok {
                 s.requests[idx].pending_updates -= 1
+            } else if kind == ReqTrackStatus {
+                // moqt-23 §9.12: the answer is the only message; the request ends with it.
+                let mut largest: Option[codec.Location] = None
+                for p in params {
+                    if let LargestObject(l) = p {
+                        largest = Some(l)
+                    }
+                }
+                list.push(mut s.status_answers, (id, largest, clone(properties)))
+                remove_request(mut s, mut io, idx)
             } else {
                 s.requests[idx].state = Active
                 if kind == ReqFetch {
@@ -615,12 +724,37 @@ fn on_request_message[D](mut s: Session, mut io: LinkIo[D], idx: u64, take msg: 
                 fail_session(mut s, mut io, ERR_INVALID_REQUEST_ID, b"invalid update id", mut out)
                 return
             }
+            if kind == ReqTrackStatus {
+                // moqt-23 §9.12: a TRACK_STATUS cannot be updated.
+                fail_session(mut s, mut io, ERR_PROTOCOL_VIOLATION, b"update of track_status",
+                    mut out)
+                return
+            }
             if let Error(code) = check_request_update_narrow(kind, params) {
                 fail_session(mut s, mut io, code, b"request_update narrowed violation", mut out)
                 return
             }
             if let Error(code) = extract_req_token(params) {
                 fail_session(mut s, mut io, code, b"bad update auth token", mut out)
+                return
+            }
+            // MOQ-14 serves a namespace request with the prefix and filters of its opener; an
+            // update that would change them is refused and leaves the request as it was.
+            let mut reshapes = false
+            if kind == ReqSubscribeNamespace || kind == ReqSubscribeTracks {
+                for p in params {
+                    if codec.param_code(p) != 0x03 {
+                        reshapes = true
+                    }
+                }
+            }
+            if reshapes {
+                let mut no_wire: Bytes = list.new()
+                if let Ok(()) = codec.write_message(RequestError(code: REQ_NOT_SUPPORTED, retry: 0,
+                    reason: b"namespace request update", details: list.new()), s.peer_max_control,
+                    mut no_wire) {
+                    enqueue_raw(mut s, mut io, stream, take no_wire, false)
+                }
                 return
             }
             if count_filter_ranges(params) > int.widen(s.limits.filter_ranges) {
@@ -686,7 +820,11 @@ fn on_request_message[D](mut s: Session, mut io: LinkIo[D], idx: u64, take msg: 
 
 fn remove_request[D](mut s: Session, mut io: LinkIo[D], idx: u64) {
     let req_id = s.requests[idx].id
-    let _ = list.remove(mut s.requests, idx)
+    let gone = list.remove(mut s.requests, idx)
+    if let Some(tr) = gone.track {
+        release_unused_pub_track(mut s, tr)
+        release_unused_guard(mut s, tr)
+    }
     drop_dead_subgroups(mut s, req_id)
     let mut f = 0u64
     while f < list.len(s.tx_fetches) {
@@ -755,6 +893,27 @@ pub fn accept[D](mut s: Session, mut io: LinkIo[D], id: RequestId, ok: Result[()
                 let _ = codec.write_message(SubscribeOk(alias: alias, params: list.new(),
                     properties: take props), s.peer_max_control, mut wire)
                 enqueue_raw(mut s, mut io, stream, take wire, false)
+            } else if kind == ReqTrackStatus {
+                // moqt-23 §9.12: the parameters and properties a SUBSCRIBE_OK would carry.
+                let mut largest: Option[codec.Location] = None
+                let mut props: List[codec.KeyValue] = list.new()
+                let tr_opt: Option[codec.TrackName] = clone(s.requests[idx].track)
+                if let Some(tr) = tr_opt {
+                    if let Some(pt) = pub_track_at(s, tr) {
+                        largest = s.pub_tracks[pt].largest
+                        let ot = s.pub_tracks[pt].obj_timeout_ms
+                        let st = s.pub_tracks[pt].sg_timeout_ms
+                        if ot > 0 {
+                            list.push(mut props, Number(kind: PROP_OBJECT_DELIVERY_TIMEOUT,
+                                value: ot))
+                        }
+                        if st > 0 {
+                            list.push(mut props, Number(kind: PROP_SUBGROUP_DELIVERY_TIMEOUT,
+                                value: st))
+                        }
+                    }
+                }
+                answer_track_status(mut s, mut io, id, largest, props)
             } else {
                 s.requests[idx].state = Active
                 let _ = codec.write_message(RequestOk(params: list.new(), properties: list.new()),
@@ -789,6 +948,9 @@ pub fn subscribe_with[D](mut s: Session, mut io: LinkIo[D], now: u64, track: cod
     if list.len(s.requests) >= int.widen(s.limits.requests) {
         return Error(Limit)
     }
+    if !guard_admits(s, track) {
+        return Error(Limit)
+    }
     let stream = tx_open(s.link, mut io, true)?
     tx_priority(s.link, mut io, stream, quic.Priority(urgency: URGENCY_REQUEST, then_high: 0,
         order: 0, then: 0))
@@ -815,12 +977,13 @@ pub fn subscribe_with[D](mut s: Session, mut io: LinkIo[D], now: u64, track: cod
         tx_reset(s.link, mut io, stream, RESET_CANCELLED, 0)
         return Error(Wire(e))
     }
+    let _ = reserve_guard(mut s, track)
     let req = ReqStream(stream: stream, id: id, kind: ReqSubscribe, local: true, state: Pending,
         track: Some(clone(track)), prefix: None, alias: None, filter: clone(f), priority: priority,
         group_order: group_order, paused: false, sub_obj_timeout_ms: obj_timeout_ms,
         sub_sg_timeout_ms: sg_timeout_ms, pub_obj_timeout_ms: 0, pub_sg_timeout_ms: 0,
         default_pub_priority: 128, base_group: None, streams_sent: 0, pending_updates: 0,
-        rx_buf: list.with_capacity(128), rx_fin: false, tx_fin: false)
+        rx_buf: list.with_capacity(128), rx_fin: false, tx_fin: false, props: list.new())
     list.push(mut s.requests, take req)
     enqueue_raw(mut s, mut io, stream, take wire, false)
     Ok(RequestId(id))
@@ -838,6 +1001,9 @@ pub fn fetch[D](mut s: Session, mut io: LinkIo[D], now: u64, track: codec.TrackN
         return Error(Role)
     }
     if list.len(s.requests) >= int.widen(s.limits.requests) {
+        return Error(Limit)
+    }
+    if !guard_admits(s, track) {
         return Error(Limit)
     }
     let stream = tx_open(s.link, mut io, true)?
@@ -858,12 +1024,13 @@ pub fn fetch[D](mut s: Session, mut io: LinkIo[D], now: u64, track: codec.TrackN
         tx_reset(s.link, mut io, stream, RESET_CANCELLED, 0)
         return Error(Wire(e))
     }
+    let _ = reserve_guard(mut s, track)
     let req = ReqStream(stream: stream, id: id, kind: ReqFetch, local: true, state: Pending,
         track: Some(clone(track)), prefix: None, alias: None, filter: f, priority: priority,
         group_order: group_order, paused: false, sub_obj_timeout_ms: 0, sub_sg_timeout_ms: 0,
         pub_obj_timeout_ms: 0, pub_sg_timeout_ms: 0, default_pub_priority: 128, base_group: None,
         streams_sent: 0, pending_updates: 0, rx_buf: list.with_capacity(128), rx_fin: false,
-        tx_fin: false)
+        tx_fin: false, props: list.new())
     list.push(mut s.requests, take req)
     enqueue_raw(mut s, mut io, stream, take wire, false)
     Ok(RequestId(id))
@@ -901,16 +1068,219 @@ pub fn publish_namespace[D](mut s: Session, mut io: LinkIo[D], now: u64, prefix:
         priority: 128, group_order: Ascending, paused: false, sub_obj_timeout_ms: 0,
         sub_sg_timeout_ms: 0, pub_obj_timeout_ms: 0, pub_sg_timeout_ms: 0,
         default_pub_priority: 128, base_group: None, streams_sent: 0, pending_updates: 0,
-        rx_buf: list.with_capacity(128), rx_fin: false, tx_fin: false)
+        rx_buf: list.with_capacity(128), rx_fin: false, tx_fin: false, props: list.new())
     list.push(mut s.requests, take req)
     enqueue_raw(mut s, mut io, stream, take wire, false)
     Ok(RequestId(id))
 }
 
+/// MOQ-14: answer a peer's pending TRACK_STATUS with REQUEST_OK and FIN (moqt-23 §9.12).
+fn answer_track_status[D](mut s: Session, mut io: LinkIo[D], id: RequestId, largest: Option[
+    codec.Location], properties: List[codec.KeyValue]) {
+    if s.phase == Ended {
+        return
+    }
+    let RequestId(raw_id) = id
+    let Some(idx) = req_by_id(s, raw_id) else {
+        return
+    }
+    if s.requests[idx].local || s.requests[idx].kind != ReqTrackStatus {
+        return
+    }
+    let stream = s.requests[idx].stream
+    let mut ps: List[codec.Param] = list.new()
+    if let Some(l) = largest {
+        list.push(mut ps, LargestObject(l))
+    }
+    let mut wire: Bytes = list.new()
+    if let Ok(()) = codec.write_message(RequestOk(params: take ps, properties: clone(properties)),
+        s.peer_max_control, mut wire) {
+        s.requests[idx].tx_fin = true
+        enqueue_raw(mut s, mut io, stream, take wire, true)
+        remove_request(mut s, mut io, idx)
+    } else {
+        s.requests[idx].tx_fin = true
+        send_request_error(mut s, mut io, stream, REQ_INTERNAL_ERROR, b"status encode")
+        remove_request(mut s, mut io, idx)
+    }
+}
+
+/// MOQ-14: ask the peer for the status of `track` (moqt-23 §9.12). The answer lands in
+/// `status_answers`; a refusal is `Event.Done` with the peer's code.
+fn track_status[D](mut s: Session, mut io: LinkIo[D], now: u64, track: codec.TrackName,
+    include_properties: bool) -> Result[RequestId, MoqError] {
+    s.now = now
+    if s.phase == Ended {
+        return Error(Closed)
+    }
+    if s.role == Publisher {
+        return Error(Role)
+    }
+    if list.len(s.requests) >= int.widen(s.limits.requests) {
+        return Error(Limit)
+    }
+    let stream = tx_open(s.link, mut io, true)?
+    tx_priority(s.link, mut io, stream, quic.Priority(urgency: URGENCY_REQUEST, then_high: 0,
+        order: 0, then: 0))
+    let id = take_local_req_id(mut s)
+    let mut ps: List[codec.Param] = list.new()
+    if !include_properties {
+        list.push(mut ps, IncludeProperties(false))
+    }
+    let mut wire: Bytes = list.new()
+    if let Error(e) = codec.write_message(TrackStatus(id: id, track: clone(track), params: take ps),
+        s.peer_max_control, mut wire) {
+        tx_reset(s.link, mut io, stream, RESET_CANCELLED, 0)
+        return Error(Wire(e))
+    }
+    let mut req = bare_request(stream, id, ReqTrackStatus, true, list.with_capacity(128), false)
+    req.tx_fin = true
+    list.push(mut s.requests, take req)
+    enqueue_raw(mut s, mut io, stream, take wire, true)
+    Ok(RequestId(id))
+}
+
+/// The index of the peer's granted request `id` of `kind`, the only stream MOQ-14 notices use.
+fn granted_peer_request(s: Session, id: RequestId, kind: ReqKind) -> Option[u64] {
+    if s.phase == Ended {
+        return None
+    }
+    let RequestId(raw_id) = id
+    let idx = req_by_id(s, raw_id)?
+    if s.requests[idx].local || s.requests[idx].kind != kind || s.requests[idx].state != Active ||
+        s.requests[idx].tx_fin {
+        return None
+    }
+    Some(idx)
+}
+
+/// MOQ-14: NAMESPACE (`present`) or NAMESPACE_DONE for `suffix` on the peer's granted
+/// SUBSCRIBE_NAMESPACE `id` (moqt-23 §9.15, §9.16).
+fn namespace_notice[D](mut s: Session, mut io: LinkIo[D], id: RequestId, suffix: codec.Namespace,
+    present: bool) {
+    let Some(idx) = granted_peer_request(s, id, ReqSubscribeNamespace) else {
+        return
+    }
+    let stream = s.requests[idx].stream
+    let msg: codec.Message = if present {
+        NamespaceFound(suffix: clone(suffix), params: list.new())
+    } else {
+        NamespaceDone(suffix: clone(suffix))
+    }
+    let mut wire: Bytes = list.new()
+    if let Ok(()) = codec.write_message(msg, s.peer_max_control, mut wire) {
+        enqueue_raw(mut s, mut io, stream, take wire, false)
+    }
+}
+
+/// MOQ-14: PUBLISH_SKIPPED for `track`, named by its suffix, on the peer's granted
+/// SUBSCRIBE_TRACKS `id` (moqt-23 §9.18).
+fn publish_skipped[D](mut s: Session, mut io: LinkIo[D], id: RequestId, track: codec.TrackName) {
+    let Some(idx) = granted_peer_request(s, id, ReqSubscribeTracks) else {
+        return
+    }
+    let stream = s.requests[idx].stream
+    let mut wire: Bytes = list.new()
+    if let Ok(()) = codec.write_message(PublishSkipped(track: clone(track)), s.peer_max_control,
+        mut wire) {
+        enqueue_raw(mut s, mut io, stream, take wire, false)
+    }
+}
+
+/// MOQ-14: open a PUBLISH for `track` answering the peer's SUBSCRIBE_TRACKS `tracks_id`
+/// (moqt-23 §3.6.2, §9.9). `params` are that request's; those a PUBLISH may carry become the
+/// subscription's initial parameters.
+fn offer_track[D](mut s: Session, mut io: LinkIo[D], now: u64, track: codec.TrackName,
+    tracks_id: RequestId, params: List[codec.Param], properties: List[codec.KeyValue]) -> Result[
+    RequestId, MoqError] {
+    s.now = now
+    if s.phase == Ended {
+        return Error(Closed)
+    }
+    if s.role == Subscriber {
+        return Error(Role)
+    }
+    if list.len(s.requests) >= int.widen(s.limits.requests) {
+        return Error(Limit)
+    }
+    let Some(pt) = reserve_pub_track(mut s, track) else {
+        return Error(Limit)
+    }
+    let pub_obj = s.pub_tracks[pt].obj_timeout_ms
+    let pub_sg = s.pub_tracks[pt].sg_timeout_ms
+    let stream = match tx_open(s.link, mut io, true) {
+        Ok(st) => st,
+        Error(e) => {
+            release_unused_pub_track(mut s, track)
+            return Error(e)
+        },
+    }
+    tx_priority(s.link, mut io, stream, quic.Priority(urgency: URGENCY_REQUEST, then_high: 0,
+        order: 0, then: 0))
+    let id = take_local_req_id(mut s)
+    let alias = s.next_alias
+    s.next_alias += 1
+    let mut req = bare_request(stream, id, ReqPublish, true, list.with_capacity(128), false)
+    req.track = Some(clone(track))
+    req.alias = Some(alias)
+    req.pub_obj_timeout_ms = pub_obj
+    req.pub_sg_timeout_ms = pub_sg
+    let mut ps: List[codec.Param] = list.new()
+    for p in params {
+        match p {
+            ObjectDeliveryTimeout(ms) => {
+                req.sub_obj_timeout_ms = ms
+            },
+            SubgroupDeliveryTimeout(ms) => {
+                req.sub_sg_timeout_ms = ms
+            },
+            Paused(b) => {
+                req.paused = b
+            },
+            SubscriberPriority(pr) => {
+                req.priority = pr
+            },
+            LocationFilter(f) => {
+                req.filter = clone(f)
+            },
+            GroupOrder(d) => {
+                req.group_order = d
+            },
+            FillParameters(_) => {},
+            _ => continue,
+        }
+        list.push(mut ps, clone(p))
+    }
+    let RequestId(raw_tracks) = tracks_id
+    list.push(mut ps, SubscribeTracksId(raw_tracks))
+    let mut wire: Bytes = list.new()
+    if let Error(e) = codec.write_message(Publish(id: id, track: clone(track), alias: alias,
+        params: take ps, properties: clone(properties)), s.peer_max_control, mut wire) {
+        tx_reset(s.link, mut io, stream, RESET_CANCELLED, 0)
+        release_unused_pub_track(mut s, track)
+        return Error(Wire(e))
+    }
+    list.push(mut s.requests, take req)
+    enqueue_raw(mut s, mut io, stream, take wire, false)
+    Ok(RequestId(id))
+}
+
+/// The Track Properties the peer sent on request `id` (PUBLISH or SUBSCRIBE_OK).
+fn request_props(s: Session, id: RequestId) -> List[codec.KeyValue] {
+    let RequestId(raw_id) = id
+    match req_by_id(s, raw_id) {
+        Some(idx) => clone(s.requests[idx].props),
+        None => list.new(),
+    }
+}
+
 /// Set publisher-side track delivery timeouts (MOQ-5) for a track published on this session.
 pub fn set_track_timeouts(mut s: Session, track: codec.TrackName, obj_timeout_ms: u64,
     sg_timeout_ms: u64) {
-    let pt = ensure_pub_track(mut s, clone(track))
+    // MOQ-11: at `Limits.tracks` a new track gets no record here; publishing it returns `Limit`.
+    let Some(pt) = reserve_pub_track(mut s, track) else {
+        return
+    }
     s.pub_tracks[pt].obj_timeout_ms = obj_timeout_ms
     s.pub_tracks[pt].sg_timeout_ms = sg_timeout_ms
     for i in 0u64 .. list.len(s.requests) {
@@ -952,6 +1322,8 @@ pub fn end_track[D](mut s: Session, mut io: LinkIo[D], track: codec.TrackName, c
             j += 1
         }
     }
+    // MOQ-11: withdrawal releases the publisher record.
+    release_pub_track(mut s, track)
 }
 
 pub fn cancel[D](mut s: Session, mut io: LinkIo[D], id: RequestId, code: u64) {

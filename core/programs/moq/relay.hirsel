@@ -9,7 +9,9 @@ type RelaySession {
     alive: bool
 }
 
-type PendingKind: key = AuthSubscribe | AuthFetch | AuthPublish
+type PendingKind: key = AuthSubscribe | AuthFetch | AuthPublish | AuthStatus(include: bool)
+    | AuthAdvert(prefix: codec.Namespace) | AuthNamespaces(prefix: codec.Namespace) | AuthTracks(
+    prefix: codec.Namespace, params: List[codec.Param])
 
 type PendingAuth {
     session: u32,
@@ -33,6 +35,27 @@ type UpstreamSub {
     req_id: RequestId
 }
 
+/// A granted PUBLISH_NAMESPACE, SUBSCRIBE_NAMESPACE or SUBSCRIBE_TRACKS (MOQ-14). Each lives
+/// while its request stream does, so `Limits.requests` bounds a session's share of the table.
+type NamespaceGrant {
+    session: u32,
+    id: RequestId,
+    scope: Scope,
+    prefix: codec.Namespace,
+    params: List[codec.Param]
+}
+
+/// A TRACK_STATUS the relay forwarded to a publisher to answer a downstream one (MOQ-14).
+type StatusQuery {
+    pub_session: u32,
+    up_id: RequestId,
+    session: u32,
+    id: RequestId,
+    scope: Scope,
+    track: codec.TrackName,
+    include: bool
+}
+
 const GROUP_OWNERS: u64 = 256
 
 /// Group ownership for publisher switchover at group boundaries (moqt-23 §7.5.1, §7.7.1, M8).
@@ -52,7 +75,15 @@ type RelayTrack {
     // record accept no object, so a forgotten group never changes publisher.
     owner_floor: Option[u64],
     primary_pub: Option[u32],
-    malformed: bool
+    malformed: bool,
+    // Sessions whose authorized PUBLISH of this track is open, with that request.
+    publishers: List[UpstreamSub],
+    // SUBSCRIBE_TRACKS requests already answered for the current publication.
+    offered: List[DownstreamSub],
+    // Largest location received from a publisher (moqt-23 §7.5).
+    largest: Option[codec.Location],
+    // Track Properties of the latest authorized PUBLISH.
+    properties: List[codec.KeyValue]
 }
 
 pub opaque type Relay {
@@ -63,32 +94,34 @@ pub opaque type Relay {
     links: Map[LinkId, u64],
     pending: List[PendingAuth],
     tracks: List[RelayTrack],
+    adverts: List[NamespaceGrant],
+    namespace_subs: List[NamespaceGrant],
+    track_subs: List[NamespaceGrant],
+    status_queries: List[StatusQuery],
     shared_forwards: u64,
     upstream_opened: u64
 }
 
 pub fn relay(limits: RelayLimits) -> Relay {
     Relay(limits: limits, cache: new_cache(limits), sessions: list.new(), next_session: 1,
-        links: map.new(), pending: list.new(), tracks: list.new(), shared_forwards: 0,
-        upstream_opened: 0)
+        links: map.new(), pending: list.new(), tracks: list.new(), adverts: list.new(),
+        namespace_subs: list.new(), track_subs: list.new(), status_queries: list.new(),
+        shared_forwards: 0, upstream_opened: 0)
 }
 
-/// Add a session to the relay under the scope its SETUP decision fixed (MOQ-2), or under `scope`
-/// when the session has no decision yet.
+/// Add a session to the relay under the scope its SETUP decision fixed (MOQ-2, MOQ-13). The
+/// owner calls this only after `accept_setup` granted the session a scope.
 /// A session whose local role is `Subscriber` (i.e. the relay subscribes to a remote publisher)
 /// is automatically registered as an upstream publisher for its scope.
-pub fn relay_add(mut r: Relay, take s: Session, take scope: Scope) -> u32 {
+pub fn relay_add(mut r: Relay, take s: Session) -> u32 {
     if let Some(i) = map.get(r.links, s.link) {
         return r.sessions[i].id
     }
     let id = r.next_session
     r.next_session += 1
     let is_pub = s.role == Subscriber
-    // MOQ-6: a session whose SETUP decision fixed a scope keeps it. `scope` applies only to a
-    // session added before that decision.
-    let granted = match session_scope(s) {
-        Some(take g) => take g,
-        None => take scope,
+    let Some(take granted) = session_scope(s) else {
+        fail("relay_add before the session's SETUP decision")
     }
     map.insert(mut r.links, s.link, list.len(r.sessions))
     list.push(mut r.sessions, RelaySession(id: id, scope: take granted, sess: take s,
@@ -215,7 +248,8 @@ fn ensure_rtrack(mut r: Relay, take scope: Scope, take tr: codec.TrackName) -> u
     }
     list.push(mut r.tracks, RelayTrack(scope: take scope, track: take tr, downstream: list.new(),
         upstream: list.new(), group_owners: list.new(), owner_floor: None, primary_pub: None,
-        malformed: false))
+        malformed: false, publishers: list.new(), offered: list.new(), largest: None,
+        properties: list.new()))
     list.len(r.tracks) - 1
 }
 
@@ -248,8 +282,13 @@ pub fn relay_receive[D](mut r: Relay, mut io: LinkIo[D], now: u64, events: List[
         let mut sevs: List[Event] = list.new()
         receive_link(mut r.sessions[i].sess, mut io, now, addressed.event, mut sevs)
         let mut fins = replace(mut r.sessions[i].sess.finished_rx_subgroups, list.new())
+        let mut answers = replace(mut r.sessions[i].sess.status_answers, list.new())
         for take ev in sevs {
             handle_relay_session_event(mut r, mut io, now, sid, clone(sc), take ev, mut out)
+        }
+        while list.len(answers) > 0 {
+            let (up_id, largest, take props) = list.remove(mut answers, 0)
+            on_relay_status_answer(mut r, mut io, sid, RequestId(up_id), largest, take props)
         }
         while list.len(fins) > 0 {
             let (take tr, grp, sg) = list.remove(mut fins, 0)
@@ -299,14 +338,47 @@ fn handle_relay_session_event[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid:
             list.push(mut out, Authorize(session: sid, id: id, scope: take scope, track: tr,
                 token: tok))
         },
-        Received(take obj) => {
-            on_relay_object(mut r, mut io, now, sid, take scope, take obj, mut out)
+        TrackStatus(id: id, track: tr, include_properties: include, token: tok) => {
+            list.push(mut r.pending, PendingAuth(session: sid, id: id, scope: clone(scope),
+                kind: AuthStatus(include: include), track: clone(tr), filter: NoFilter,
+                from: codec.Location(group: 0, object: 0), to: codec.Location(group: 0, object: 0),
+                priority: 128))
+            list.push(mut out, TrackStatus(session: sid, scope: take scope, id: id, track: tr,
+                include_properties: include, token: tok))
+        },
+        PublishNamespace(id: id, prefix: prefix, token: tok) => {
+            list.push(mut r.pending, PendingAuth(session: sid, id: id, scope: clone(scope),
+                kind: AuthAdvert(prefix: clone(prefix)), track: codec.TrackName(ns: clone(prefix),
+                name: b""), filter: NoFilter, from: codec.Location(group: 0, object: 0),
+                to: codec.Location(group: 0, object: 0), priority: 128))
+            list.push(mut out, PublishNamespace(session: sid, scope: take scope, id: id,
+                prefix: prefix, token: tok))
+        },
+        SubscribeNamespace(id: id, prefix: prefix, token: tok) => {
+            list.push(mut r.pending, PendingAuth(session: sid, id: id, scope: clone(scope),
+                kind: AuthNamespaces(prefix: clone(prefix)), track: codec.TrackName(ns: clone(
+                prefix), name: b""), filter: NoFilter, from: codec.Location(group: 0, object: 0),
+                to: codec.Location(group: 0, object: 0), priority: 128))
+            list.push(mut out, SubscribeNamespace(session: sid, scope: take scope, id: id,
+                prefix: prefix, token: tok))
+        },
+        SubscribeTracks(id: id, prefix: prefix, params: params, token: tok) => {
+            list.push(mut r.pending, PendingAuth(session: sid, id: id, scope: clone(scope),
+                kind: AuthTracks(prefix: clone(prefix), params: clone(params)),
+                track: codec.TrackName(ns: clone(prefix), name: b""), filter: NoFilter,
+                from: codec.Location(group: 0, object: 0), to: codec.Location(group: 0, object: 0),
+                priority: 128))
+            list.push(mut out, SubscribeTracks(session: sid, scope: take scope, id: id,
+                prefix: prefix, params: params, token: tok))
+        },
+        Received(object: take obj, header_at: header_at) => {
+            on_relay_object(mut r, mut io, now, header_at, sid, take scope, take obj, mut out)
         },
         Malformed(track: tr) => {
             terminate_malformed_track(mut r, mut io, take scope, take tr)
         },
-        Done(id: id, ..) => {
-            on_relay_done(mut r, mut io, sid, id)
+        Done(id: id, code: code) => {
+            on_relay_done(mut r, mut io, sid, id, code)
         },
         Closed(code: code) => {
             on_relay_session_closed(mut r, mut io, sid, code, mut out)
@@ -327,8 +399,8 @@ pub fn relay_authorize[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid_in: u32
     let Some(pi) = pidx else {
         return
     }
-    let PendingAuth(session: sid, id: req_id, scope: take sc, kind: kind, track: take tr, filter: _,
-        from: from, to: to, priority: _) = list.remove(mut r.pending, pi)
+    let PendingAuth(session: sid, id: req_id, scope: take sc, kind: take kind, track: take tr,
+        filter: _, from: from, to: to, priority: _) = list.remove(mut r.pending, pi)
     let Some(si) = rsess_index(r, sid) else {
         return
     }
@@ -340,7 +412,7 @@ pub fn relay_authorize[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid_in: u32
             accept(mut r.sessions[si].sess, mut io, req_id, Error(code))
         },
         Ok(()) => {
-            match kind {
+            match take kind {
                 AuthSubscribe => {
                     let ti = ensure_rtrack(mut r, clone(sc), clone(tr))
                     if r.tracks[ti].malformed {
@@ -372,9 +444,62 @@ pub fn relay_authorize[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid_in: u32
                     let _ = send_fetch_stream(mut r.sessions[si].sess, mut io, req_id, entries)
                 },
                 AuthPublish => {
+                    let props = request_props(r.sessions[si].sess, req_id)
                     accept(mut r.sessions[si].sess, mut io, req_id, Ok(()))
                     r.sessions[si].is_publisher = true
-                    let _ = ensure_rtrack(mut r, take sc, take tr)
+                    let ti = ensure_rtrack(mut r, take sc, take tr)
+                    list.push(mut r.tracks[ti].publishers, UpstreamSub(pub_session: sid,
+                        req_id: req_id))
+                    r.tracks[ti].properties = take props
+                    // MOQ-14 (moqt-23 §7.7): each matching SUBSCRIBE_TRACKS hears of it.
+                    for k in 0u64 .. list.len(r.track_subs) {
+                        offer_publication(mut r, mut io, now, ti, k)
+                    }
+                },
+                AuthStatus(include: include) => {
+                    grant_track_status(mut r, mut io, now, sid, req_id, take sc, take tr, include)
+                },
+                AuthAdvert(prefix: take prefix) => {
+                    accept(mut r.sessions[si].sess, mut io, req_id, Ok(()))
+                    let known = namespace_known(r, sc, prefix)
+                    list.push(mut r.adverts, NamespaceGrant(session: sid, id: req_id, scope: clone(
+                        sc), prefix: clone(prefix), params: list.new()))
+                    if !known {
+                        notify_namespace(mut r, mut io, sc, prefix, true)
+                    }
+                    // moqt-23 §7.7: subscriptions under the prefix are routed to this publisher.
+                    for ti in 0u64 .. list.len(r.tracks) {
+                        if r.tracks[ti].scope == sc && !r.tracks[ti].malformed && list.len(
+                            r.tracks[ti].downstream) > 0 && namespace_within(r.tracks[ti].track.ns,
+                            prefix) {
+                            let _ = ensure_upstream_for_pub(mut r, mut io, now, ti, sid)
+                        }
+                    }
+                },
+                AuthNamespaces(prefix: take prefix) => {
+                    accept(mut r.sessions[si].sess, mut io, req_id, Ok(()))
+                    let mut sent: List[codec.Namespace] = list.new()
+                    for a in r.adverts {
+                        if a.scope == sc && namespace_within(a.prefix, prefix) && !list.contains(
+                            sent, a.prefix) {
+                            list.push(mut sent, clone(a.prefix))
+                        }
+                    }
+                    for ns in sent {
+                        namespace_notice(mut r.sessions[si].sess, mut io, req_id, namespace_suffix(
+                            ns, prefix), true)
+                    }
+                    list.push(mut r.namespace_subs, NamespaceGrant(session: sid, id: req_id,
+                        scope: take sc, prefix: take prefix, params: list.new()))
+                },
+                AuthTracks(prefix: take prefix, params: take params) => {
+                    accept(mut r.sessions[si].sess, mut io, req_id, Ok(()))
+                    list.push(mut r.track_subs, NamespaceGrant(session: sid, id: req_id,
+                        scope: take sc, prefix: take prefix, params: take params))
+                    let k = list.len(r.track_subs) - 1
+                    for ti in 0u64 .. list.len(r.tracks) {
+                        offer_publication(mut r, mut io, now, ti, k)
+                    }
                 },
             }
         },
@@ -397,6 +522,13 @@ fn ensure_all_upstreams[D](mut r: Relay, mut io: LinkIo[D], now: u64, ti: u64) -
     for rs in r.sessions {
         if rs.alive && rs.is_publisher && rs.scope == sc {
             list.push(mut pub_ids, rs.id)
+        }
+    }
+    // moqt-23 §7.7: a publisher that advertised a prefix of the track's namespace also matches.
+    for a in r.adverts {
+        if a.scope == sc && namespace_within(r.tracks[ti].track.ns, a.prefix) && !list.contains(
+            pub_ids, a.session) {
+            list.push(mut pub_ids, a.session)
         }
     }
     let mut refused = false
@@ -451,8 +583,8 @@ fn on_relay_subgroup_fin[D](mut r: Relay, mut io: LinkIo[D], now: u64, pub_sess:
     }
 }
 
-fn on_relay_object[D](mut r: Relay, mut io: LinkIo[D], now: u64, pub_sess: u32, take scope: Scope,
-    take obj: Object, mut out: List[RelayEvent]) {
+fn on_relay_object[D](mut r: Relay, mut io: LinkIo[D], now: u64, header_at: u64, pub_sess: u32,
+    take scope: Scope, take obj: Object, mut out: List[RelayEvent]) {
     let tr: codec.TrackName = clone(obj.track)
     let ti = ensure_rtrack(mut r, clone(scope), clone(tr))
     if r.tracks[ti].malformed {
@@ -488,6 +620,13 @@ fn on_relay_object[D](mut r: Relay, mut io: LinkIo[D], now: u64, pub_sess: u32, 
                 if owner_alive {
                     return
                 }
+                // The owner's session ended: this publisher continues the group (§7.7.1).
+                for k in 0u64 .. list.len(r.tracks[ti].group_owners) {
+                    if r.tracks[ti].group_owners[k].group == obj.group {
+                        r.tracks[ti].group_owners[k].pub_session = pub_sess
+                    }
+                }
+                r.tracks[ti].primary_pub = Some(pub_sess)
             }
         },
         None => {
@@ -517,6 +656,14 @@ fn on_relay_object[D](mut r: Relay, mut io: LinkIo[D], now: u64, pub_sess: u32, 
             r.tracks[ti].primary_pub = Some(pub_sess)
         },
     }
+    let at = codec.Location(group: obj.group, object: obj.id)
+    let newer = match r.tracks[ti].largest {
+        Some(prev) => loc_gt(at, prev),
+        None => true,
+    }
+    if newer {
+        r.tracks[ti].largest = Some(at)
+    }
     // Insert into tenant-scoped cache (zero-copy Shared[Bytes] refcount bump).
     cache_insert(mut r.cache, cti, clone(obj), mut out)
     // Fan out zero-copy to every downstream subscriber session of `(scope, track)`.
@@ -535,7 +682,8 @@ fn on_relay_object[D](mut r: Relay, mut io: LinkIo[D], now: u64, pub_sess: u32, 
     for dsid in sent_sessions {
         if let Some(dsi) = rsess_index(r, dsid) {
             if r.sessions[dsi].alive {
-                let _ = publish_at(mut r.sessions[dsi].sess, mut io, now, now, clone(obj), false)
+                let _ = publish_at(mut r.sessions[dsi].sess, mut io, now, header_at, clone(obj),
+                    false)
             }
         }
     }
@@ -582,7 +730,9 @@ fn terminate_malformed_track[D](mut r: Relay, mut io: LinkIo[D], take scope: Sco
     }
 }
 
-fn on_relay_done[D](mut r: Relay, mut io: LinkIo[D], sid: u32, id: RequestId) {
+fn on_relay_done[D](mut r: Relay, mut io: LinkIo[D], sid: u32, id: RequestId, code: u64) {
+    end_namespace_grants(mut r, mut io, sid, Some(id))
+    end_status_queries(mut r, mut io, sid, Some((id, code)))
     // Check if a downstream subscription ended (M11).
     for ti in 0u64 .. list.len(r.tracks) {
         let mut removed = false
@@ -595,18 +745,50 @@ fn on_relay_done[D](mut r: Relay, mut io: LinkIo[D], sid: u32, id: RequestId) {
                 j += 1
             }
         }
+        if removed {
+            // MOQ-11: the relay can no longer forward the track to this session.
+            if let Some(si) = rsess_index(r, sid) {
+                release_pub_track(mut r.sessions[si].sess, r.tracks[ti].track)
+            }
+        }
         if removed && list.len(r.tracks[ti].downstream) == 0 {
             // M11: when the last subscriber of a track leaves, every upstream request ends!
             cancel_track_upstreams(mut r, mut io, ti)
         }
         // Also remove from upstream list if an upstream publisher ended its side.
+        let mut left = false
         let mut k = 0u64
         while k < list.len(r.tracks[ti].upstream) {
             if r.tracks[ti].upstream[k].pub_session == sid && r.tracks[ti].upstream[k].req_id ==
                 id {
                 let _ = list.remove(mut r.tracks[ti].upstream, k)
+                left = true
             } else {
                 k += 1
+            }
+        }
+        if left && list.len(r.tracks[ti].upstream) == 0 {
+            end_track_downstreams(mut r, mut io, ti)
+        }
+        drop_track_publisher(mut r, ti, sid, Some(id))
+    }
+}
+
+/// MOQ-11: the last publisher of the track left, so every downstream subscription ends with
+/// PUBLISH_DONE(TRACK_ENDED) (moqt-23 §12.4) and its session's publisher record is released.
+fn end_track_downstreams[D](mut r: Relay, mut io: LinkIo[D], ti: u64) {
+    let tr: codec.TrackName = clone(r.tracks[ti].track)
+    let mut down_sids: List[u32] = list.new()
+    for d in r.tracks[ti].downstream {
+        if !list.contains(down_sids, d.session) {
+            list.push(mut down_sids, d.session)
+        }
+    }
+    list.clear(mut r.tracks[ti].downstream)
+    for dsid in down_sids {
+        if let Some(dsi) = rsess_index(r, dsid) {
+            if r.sessions[dsi].alive {
+                end_track(mut r.sessions[dsi].sess, mut io, clone(tr), DONE_TRACK_ENDED)
             }
         }
     }
@@ -654,14 +836,381 @@ fn on_relay_session_closed[D](mut r: Relay, mut io: LinkIo[D], sid: u32, code: u
         if removed && list.len(r.tracks[ti].downstream) == 0 {
             cancel_track_upstreams(mut r, mut io, ti)
         }
+        let mut left = false
         let mut k = 0u64
         while k < list.len(r.tracks[ti].upstream) {
             if r.tracks[ti].upstream[k].pub_session == sid {
                 let _ = list.remove(mut r.tracks[ti].upstream, k)
+                left = true
             } else {
                 k += 1
             }
         }
+        if left && list.len(r.tracks[ti].upstream) == 0 {
+            end_track_downstreams(mut r, mut io, ti)
+        }
+        drop_track_publisher(mut r, ti, sid, None)
     }
+    end_namespace_grants(mut r, mut io, sid, None)
+    end_status_queries(mut r, mut io, sid, None)
     list.push(mut out, Ended(session: sid, code: code))
+}
+
+// ---- MOQ-14: TRACK_STATUS, PUBLISH_NAMESPACE, SUBSCRIBE_NAMESPACE and SUBSCRIBE_TRACKS ----
+/// Namespace Prefix Matching (moqt-23 §2.4.2): `prefix`'s fields begin `ns`.
+fn namespace_within(ns: codec.Namespace, prefix: codec.Namespace) -> bool {
+    let codec.Namespace(fields) = view ns
+    let codec.Namespace(head) = view prefix
+    if list.len(head) > list.len(fields) {
+        return false
+    }
+    for i in 0u64 .. list.len(head) {
+        if fields[i] != head[i] {
+            return false
+        }
+    }
+    true
+}
+
+/// The fields of `ns` after `prefix`, which `namespace_within` says it begins with.
+fn namespace_suffix(ns: codec.Namespace, prefix: codec.Namespace) -> codec.Namespace {
+    let codec.Namespace(fields) = view ns
+    let codec.Namespace(head) = view prefix
+    let mut rest: List[Bytes] = list.new()
+    for i in list.len(head) .. list.len(fields) {
+        list.push(mut rest, clone(fields[i]))
+    }
+    Namespace(take rest)
+}
+
+/// Whether an authorized PUBLISH_NAMESPACE for exactly `prefix` is open in `scope`.
+fn namespace_known(r: Relay, scope: Scope, prefix: codec.Namespace) -> bool {
+    for a in r.adverts {
+        if a.scope == scope && a.prefix == prefix {
+            return true
+        }
+    }
+    false
+}
+
+/// NAMESPACE or NAMESPACE_DONE for `ns` to every SUBSCRIBE_NAMESPACE in `scope` it falls under
+/// (moqt-23 §4.2).
+fn notify_namespace[D](mut r: Relay, mut io: LinkIo[D], scope: Scope, ns: codec.Namespace,
+    present: bool) {
+    for k in 0u64 .. list.len(r.namespace_subs) {
+        if r.namespace_subs[k].scope != scope || !namespace_within(ns, r.namespace_subs[k].prefix) {
+            continue
+        }
+        let suffix = namespace_suffix(ns, r.namespace_subs[k].prefix)
+        let id = r.namespace_subs[k].id
+        if let Some(si) = rsess_index(r, r.namespace_subs[k].session) {
+            if r.sessions[si].alive {
+                namespace_notice(mut r.sessions[si].sess, mut io, id, suffix, present)
+            }
+        }
+    }
+}
+
+/// Drop the namespace grants of session `sid`: the one on request `only`, or all of them when
+/// the session closed. A withdrawn advertisement that was the last for its namespace is
+/// reported with NAMESPACE_DONE.
+fn end_namespace_grants[D](mut r: Relay, mut io: LinkIo[D], sid: u32, only: Option[RequestId]) {
+    let mut k = 0u64
+    while k < list.len(r.namespace_subs) {
+        if r.namespace_subs[k].session == sid && (only == None || only == Some(
+            r.namespace_subs[k].id)) {
+            let _ = list.remove(mut r.namespace_subs, k)
+        } else {
+            k += 1
+        }
+    }
+    k = 0
+    while k < list.len(r.track_subs) {
+        if r.track_subs[k].session == sid && (only == None || only == Some(r.track_subs[k].id)) {
+            let _ = list.remove(mut r.track_subs, k)
+        } else {
+            k += 1
+        }
+    }
+    k = 0
+    while k < list.len(r.adverts) {
+        if r.adverts[k].session == sid && (only == None || only == Some(r.adverts[k].id)) {
+            let gone = list.remove(mut r.adverts, k)
+            if !namespace_known(r, gone.scope, gone.prefix) {
+                notify_namespace(mut r, mut io, gone.scope, gone.prefix, false)
+            }
+        } else {
+            k += 1
+        }
+    }
+}
+
+/// Session `sid`'s PUBLISH of track `ti` ended: on request `only`, or every one when the
+/// session closed. The publication is over once no publisher holds it.
+fn drop_track_publisher(mut r: Relay, ti: u64, sid: u32, only: Option[RequestId]) {
+    let mut left = false
+    let mut k = 0u64
+    while k < list.len(r.tracks[ti].publishers) {
+        if r.tracks[ti].publishers[k].pub_session == sid && (only == None || only == Some(
+            r.tracks[ti].publishers[k].req_id)) {
+            let _ = list.remove(mut r.tracks[ti].publishers, k)
+            left = true
+        } else {
+            k += 1
+        }
+    }
+    if left && list.len(r.tracks[ti].publishers) == 0 {
+        list.clear(mut r.tracks[ti].offered)
+    }
+}
+
+/// Whether a track with `properties` passes the TRACK_PROPERTY_FILTERs in `params`
+/// (moqt-23 §3.3.2): ranges are OR'd within a filter, filters of one SetID are AND'd, and
+/// the SetIDs are OR'd. No track filter passes every track.
+fn track_filter_passes(params: List[codec.Param], properties: List[codec.KeyValue]) -> bool {
+    let mut sets: List[(u8, bool)] = list.new()
+    for p in params {
+        let RangeFilter(Ranges(kind: TrackProperties, set: set, property: property,
+            ranges: ranges)) = p else {
+            continue
+        }
+        let mut hit = false
+        for kv in properties {
+            if let Number(kind: kind, value: value) = kv {
+                if kind != property {
+                    continue
+                }
+                for range in ranges {
+                    let below_end = match range.end {
+                        Some(end) => value <= end,
+                        None => true,
+                    }
+                    if value >= range.start && below_end {
+                        hit = true
+                    }
+                }
+            }
+        }
+        let mut found = false
+        for i in 0u64 .. list.len(sets) {
+            let (id, ok) = sets[i]
+            if id == set {
+                sets[i] = (id, ok && hit)
+                found = true
+            }
+        }
+        if !found {
+            list.push(mut sets, (set, hit))
+        }
+    }
+    if list.len(sets) == 0 {
+        return true
+    }
+    for entry in sets {
+        let (_, ok) = entry
+        if ok {
+            return true
+        }
+    }
+    false
+}
+
+/// Answer SUBSCRIBE_TRACKS `k` for the publication of track `ti`, at most once (moqt-23 §3.6,
+/// §7.7): a PUBLISH on its own stream, or PUBLISH_SKIPPED when none can be opened. The
+/// subscriber's own publication, and a track it already subscribes to, get neither.
+fn offer_publication[D](mut r: Relay, mut io: LinkIo[D], now: u64, ti: u64, k: u64) {
+    let sid = r.track_subs[k].session
+    let tracks_id = r.track_subs[k].id
+    if r.tracks[ti].scope != r.track_subs[k].scope || r.tracks[ti].malformed || !namespace_within(
+        r.tracks[ti].track.ns, r.track_subs[k].prefix) {
+        return
+    }
+    let mut published = false
+    for p in r.tracks[ti].publishers {
+        if p.pub_session != sid {
+            published = true
+        }
+    }
+    if !published {
+        return
+    }
+    for o in r.tracks[ti].offered {
+        if o.session == sid && o.id == tracks_id {
+            return
+        }
+    }
+    if !track_filter_passes(r.track_subs[k].params, r.tracks[ti].properties) {
+        return
+    }
+    list.push(mut r.tracks[ti].offered, DownstreamSub(session: sid, id: tracks_id))
+    for d in r.tracks[ti].downstream {
+        if d.session == sid {
+            return
+        }
+    }
+    let Some(si) = rsess_index(r, sid) else {
+        return
+    }
+    if !r.sessions[si].alive {
+        return
+    }
+    let tr: codec.TrackName = clone(r.tracks[ti].track)
+    let params: List[codec.Param] = clone(r.track_subs[k].params)
+    let props: List[codec.KeyValue] = clone(r.tracks[ti].properties)
+    match offer_track(mut r.sessions[si].sess, mut io, now, tr, tracks_id, params, props) {
+        Ok(pid) => {
+            list.push(mut r.tracks[ti].downstream, DownstreamSub(session: sid, id: pid))
+        },
+        Error(_) => {
+            let suffix = namespace_suffix(tr.ns, r.track_subs[k].prefix)
+            publish_skipped(mut r.sessions[si].sess, mut io, tracks_id, codec.TrackName(ns: suffix,
+                name: clone(tr.name)))
+        },
+    }
+}
+
+/// A granted TRACK_STATUS (moqt-23 §7.5, §9.12): answered from the track's upstream
+/// subscriptions when it has one, else asked of one matching publisher.
+fn grant_track_status[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid: u32, id: RequestId,
+    take scope: Scope, take tr: codec.TrackName, include: bool) {
+    let Some(si) = rsess_index(r, sid) else {
+        return
+    }
+    if let Some(ti) = rtrack_index(r, scope, tr) {
+        if r.tracks[ti].malformed {
+            accept(mut r.sessions[si].sess, mut io, id, Error(REQ_MALFORMED_TRACK))
+            return
+        }
+        if list.len(r.tracks[ti].upstream) > 0 || list.len(r.tracks[ti].publishers) > 0 {
+            let largest = r.tracks[ti].largest
+            let props: List[codec.KeyValue] = if include {
+                track_properties(r, ti)
+            } else {
+                list.new()
+            }
+            answer_track_status(mut r.sessions[si].sess, mut io, id, largest, props)
+            return
+        }
+    }
+    let mut pub_ids: List[u32] = list.new()
+    for rs in r.sessions {
+        if rs.alive && rs.is_publisher && rs.scope == scope && rs.id != sid {
+            list.push(mut pub_ids, rs.id)
+        }
+    }
+    for a in r.adverts {
+        if a.scope == scope && a.session != sid && namespace_within(tr.ns, a.prefix) {
+            list.push(mut pub_ids, a.session)
+        }
+    }
+    for pid in pub_ids {
+        let Some(psi) = rsess_index(r, pid) else {
+            continue
+        }
+        if !r.sessions[psi].alive || !is_established(r.sessions[psi].sess) {
+            continue
+        }
+        if let Ok(up_id) = track_status(mut r.sessions[psi].sess, mut io, now, tr, include) {
+            list.push(mut r.status_queries, StatusQuery(pub_session: pid, up_id: up_id,
+                session: sid, id: id, scope: take scope, track: take tr, include: include))
+            return
+        }
+    }
+    accept(mut r.sessions[si].sess, mut io, id, Error(REQ_DOES_NOT_EXIST))
+}
+
+/// The Track Properties the relay holds for track `ti`: those of its PUBLISH, else those of an
+/// upstream SUBSCRIBE_OK.
+fn track_properties(r: Relay, ti: u64) -> List[codec.KeyValue] {
+    if list.len(r.tracks[ti].properties) > 0 {
+        return clone(r.tracks[ti].properties)
+    }
+    for u in r.tracks[ti].upstream {
+        if let Some(psi) = rsess_index(r, u.pub_session) {
+            let props = request_props(r.sessions[psi].sess, u.req_id)
+            if list.len(props) > 0 {
+                return props
+            }
+        }
+    }
+    list.new()
+}
+
+/// A publisher answered the TRACK_STATUS the relay sent it: relay the answer downstream with
+/// the larger of its LARGEST_OBJECT and the relay's own (moqt-23 §7.5).
+fn on_relay_status_answer[D](mut r: Relay, mut io: LinkIo[D], pub_sess: u32, up_id: RequestId,
+    largest: Option[codec.Location], take props: List[codec.KeyValue]) {
+    let mut found: Option[u64] = None
+    for k in 0u64 .. list.len(r.status_queries) {
+        if r.status_queries[k].pub_session == pub_sess && r.status_queries[k].up_id == up_id {
+            found = Some(k)
+            break
+        }
+    }
+    let Some(k) = found else {
+        return
+    }
+    let q = list.remove(mut r.status_queries, k)
+    let mut best = largest
+    if let Some(ti) = rtrack_index(r, q.scope, q.track) {
+        if let Some(own) = r.tracks[ti].largest {
+            let newer = match best {
+                Some(b) => loc_gt(own, b),
+                None => true,
+            }
+            if newer {
+                best = Some(own)
+            }
+        }
+    }
+    let Some(si) = rsess_index(r, q.session) else {
+        return
+    }
+    if !r.sessions[si].alive {
+        return
+    }
+    let sent: List[codec.KeyValue] = if q.include {
+        take props
+    } else {
+        list.new()
+    }
+    answer_track_status(mut r.sessions[si].sess, mut io, q.id, best, sent)
+}
+
+/// End the status queries session `sid` takes part in. `only` names one request that ended
+/// with a code; `None` means the session closed. A query whose publisher is gone fails the
+/// downstream request; one whose requester is gone is cancelled upstream.
+fn end_status_queries[D](mut r: Relay, mut io: LinkIo[D], sid: u32, only: Option[(RequestId,
+    u64)]) {
+    let mut k = 0u64
+    while k < list.len(r.status_queries) {
+        let as_pub = r.status_queries[k].pub_session == sid && match only {
+            Some((id, _)) => r.status_queries[k].up_id == id,
+            None => true,
+        }
+        let as_requester = r.status_queries[k].session == sid && match only {
+            Some((id, _)) => r.status_queries[k].id == id,
+            None => true,
+        }
+        if !as_pub && !as_requester {
+            k += 1
+            continue
+        }
+        let q = list.remove(mut r.status_queries, k)
+        if as_pub {
+            let code = match only {
+                Some((_, c)) => c,
+                None => REQ_DOES_NOT_EXIST,
+            }
+            if let Some(si) = rsess_index(r, q.session) {
+                if r.sessions[si].alive {
+                    accept(mut r.sessions[si].sess, mut io, q.id, Error(code))
+                }
+            }
+        } else if let Some(psi) = rsess_index(r, q.pub_session) {
+            if r.sessions[psi].alive {
+                cancel(mut r.sessions[psi].sess, mut io, q.up_id, RESET_CANCELLED)
+            }
+        }
+    }
 }

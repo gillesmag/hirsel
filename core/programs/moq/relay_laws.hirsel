@@ -257,13 +257,6 @@ fn rig_settle(mut rig: RelayRig, now: u64, auto_auth: bool) {
 /// server-side session to `rig.r` under `scope`. Returns the index into `rig.peers`.
 fn rig_add_peer(mut rig: RelayRig, seed: u64, role: moq.Role, take scope: moq.Scope,
     lim: moq.Limits, now: u64) -> u64 {
-    let offered: moq.Scope = clone(scope)
-    rig_add_peer_offering(mut rig, seed, role, take scope, take offered, lim, now)
-}
-
-/// `rig_add_peer` whose SETUP decision grants `scope` while `relay_add` is offered `offered`.
-fn rig_add_peer_offering(mut rig: RelayRig, seed: u64, role: moq.Role, take scope: moq.Scope,
-    take offered: moq.Scope, lim: moq.Limits, now: u64) -> u64 {
     let idx = list.len(rig.peers)
     let pa = peer_addr(int.narrow(idx))
     let q = result.unwrap(quic.endpoint(provide.random(seed), relay_endpoint_config(4), None))
@@ -297,7 +290,7 @@ fn rig_add_peer_offering(mut rig: RelayRig, seed: u64, role: moq.Role, take scop
     let mut sevs: List[moq.Event] = list.new()
     moq.receive(mut ss, mut rig.io, now + 2, tevs, mut sevs)
     moq.accept_setup(mut ss, mut rig.io, Ok(take scope))
-    let rid = moq.relay_add(mut rig.r, take ss, take offered)
+    let rid = moq.relay_add(mut rig.r, take ss)
     rig.peer_rids[idx] = rid
     rig_settle(mut rig, now + 3, false)
     if role == Publisher {
@@ -472,9 +465,9 @@ fn relay_preserves_stream_order() -> Result[(), ()] {
 
 /// bug: 1,000 subscribers cause more than one upstream SUBSCRIBE per publisher, fan-out copies
 /// payloads, two scopes share an upstream subscription or cache, an unauthorized request
-/// triggers upstream subscribe / cache read, relay_add moves a session out of the scope its
-/// SETUP decision granted, or a downstream SUBSCRIBE is accepted when its upstream request
-/// could not be opened.
+/// triggers upstream subscribe / cache read, the relay acts under another scope than the
+/// session's SETUP decision granted, or a downstream SUBSCRIBE is accepted when its upstream
+/// request could not be opened.
 /// oracle: moqt-23 §7.3, §7.4, §7.5, and MOQ-6 (M4 + M11 relay upstream teardown).
 @test
 fn one_upstream_per_track() -> Result[(), ()] {
@@ -487,8 +480,7 @@ fn one_upstream_per_track() -> Result[(), ()] {
     let sc_b = moq.default_scope(b"tenant-b", b"/live")
     let pub1 = rig_add_peer(mut rig, 1102, Publisher, clone(sc_a), lim, 0)
     let pub_b = rig_add_peer(mut rig, 1103, Publisher, clone(sc_b), lim, 10)
-    // sub_a's SETUP decision granted tenant-a; the relay is then offered tenant-b for it.
-    let sub_a = rig_add_peer_offering(mut rig, 1104, Subscriber, clone(sc_a), clone(sc_b), lim, 20)
+    let sub_a = rig_add_peer(mut rig, 1104, Subscriber, clone(sc_a), lim, 20)
     let sub_b = rig_add_peer(mut rig, 1105, Subscriber, clone(sc_b), lim, 30)
     let tr = track(ns1(b"chan"), b"main")
     // 1. Unauthorized request MUST NOT open upstream SUBSCRIBE or read cache.
@@ -503,7 +495,7 @@ fn one_upstream_per_track() -> Result[(), ()] {
     for ev in rig.events {
         if let Authorize(session: s, id: rid, scope: asc, ..) = ev {
             if asc != sc_a {
-                fail("relay_add replaced the scope the SETUP decision granted")
+                fail("the relay did not act under the scope the SETUP decision granted")
             }
             auth_sid = s
             auth_rid = rid
@@ -771,10 +763,18 @@ fn dedup_and_switchover() -> Result[(), ()] {
     // 3. Switchover at group boundary: pub1 closes, pub2 starts group 2 -> group 2 owned by pub2!
     peer_close(mut rig.peers[pub1], 0, b"pub1 done")
     rig_settle(mut rig, 50, true)
+    let resumed = make_obj(clone(tr), 1, 1, 4, Subgroup, 10, b"g1-o4")
+    peer_publish(mut rig.peers[pub2], 51, resumed, false)
+    rig_settle(mut rig, 52, true)
+    let continued = received_objects(rig.peers[sub1].events)
+    if list.len(continued) != 5 || continued[4].group != 1 || continued[4].id != 4 ||
+        moq.relay_group_publisher(rig.r, clone(sc), clone(tr), 1) != Some(rig.peer_rids[pub2]) {
+        fail("the surviving publisher did not take ownership and continue the same group")
+    }
     peer_publish(mut rig.peers[pub2], 51, make_obj(clone(tr), 2, 0, 0, Subgroup, 10, b"g2-o0"),
         false)
     rig_settle(mut rig, 52, true)
-    if list.len(received_objects(rig.peers[sub1].events)) != 5 {
+    if list.len(received_objects(rig.peers[sub1].events)) != 6 {
         fail("switchover to pub2 at group 2 did not deliver object")
     }
     if moq.relay_group_publisher(rig.r, clone(sc), clone(tr), 2) != Some(rig.peer_rids[pub2]) {
@@ -932,7 +932,7 @@ fn cache_bounded_and_fetch_served() -> Result[(), ()] {
                     saw_unknown = true
                 }
             },
-            Received(o) => {
+            Received(object: o, ..) => {
                 if o.track == tr_a && o.group == 5 {
                     saw_held_g5 = true
                     g5_count += 1
@@ -1017,6 +1017,458 @@ fn cache_fetch_max_group() -> Result[(), ()] {
     }
     if !saw_gap || list.len(received_objects(rig.peers[gap_sub].events)) != 2 {
         fail("FETCH reported an unseen object between two cached ones as nonexistent")
+    }
+    Ok(())
+}
+
+/// bug: a cached group end is retained without paying or refunding its cache charge.
+/// oracle: MOQ-10 requires a positive charge for the end record, and the whole charge
+/// is refunded on eviction. The two empty subgroup objects have identical storage.
+@test
+fn cache_group_ends_follow_eviction() -> Result[(), ()] {
+    let lim = moq_limits()
+    let bounds = moq.RelayLimits(cache_groups: 1, cache_bytes: 65536, per_track_cache_bytes: 65536,
+        max_objects_per_group: 4, max_object_bytes: 4096)
+    let mut rig = new_relay_rig(4161, lim, bounds, 4)
+    let sc = moq.default_scope(b"cache-end.test", b"/moq")
+    let publisher = rig_add_peer(mut rig, 4162, Publisher, clone(sc), lim, 0)
+    let subscriber = rig_add_peer(mut rig, 4163, Subscriber, clone(sc), lim, 10)
+    let tr = track(ns1(b"moq"), b"group-ends")
+    let _ = peer_subscribe(mut rig.peers[subscriber], 20, clone(tr), NoFilter, 10, None)
+    rig_settle(mut rig, 21, true)
+    let _ = peer_accept_subscribes(mut rig.peers[publisher])
+    rig_settle(mut rig, 22, true)
+    peer_publish(mut rig.peers[publisher], 23, make_obj(clone(tr), 1, 0, 0, Subgroup, 10, b""),
+        true)
+    rig_settle(mut rig, 24, true)
+    let ordinary = moq.relay_cache_bytes(rig.r)
+    let mut end = make_obj(clone(tr), 2, 0, 0, Subgroup, 10, b"")
+    end.status = EndOfGroup
+    peer_publish(mut rig.peers[publisher], 25, end, true)
+    rig_settle(mut rig, 26, true)
+    let ended = moq.relay_cache_bytes(rig.r)
+    if ordinary == 0 || ended <= ordinary {
+        fail("the cached end ID did not add to the ordinary object's charge")
+    }
+    list.clear(mut rig.events)
+    peer_publish(mut rig.peers[publisher], 27, make_obj(clone(tr), 3, 0, 0, Subgroup, 10, b""),
+        true)
+    rig_settle(mut rig, 28, true)
+    let mut refunded = false
+    for ev in rig.events {
+        if let Evicted(scope: es, track: et, groups: 1, size: size) = ev {
+            if es == sc && et == tr && size == ended {
+                refunded = true
+            }
+        }
+    }
+    if !refunded || moq.relay_cache_bytes(rig.r) != ordinary {
+        fail("eviction failed to refund the group and its end record")
+    }
+    list.clear(mut rig.peers[subscriber].events)
+    let _ = peer_fetch(mut rig.peers[subscriber], 29, clone(tr), loc(2, 0), loc(2, 1))
+    rig_settle(mut rig, 30, true)
+    for ev in rig.peers[subscriber].events {
+        if let Unknown(track: got, to: last, ..) = ev {
+            if got == tr && last == loc(2, 1) {
+                return Ok(())
+            }
+        }
+    }
+    fail("FETCH did not report the evicted group as unknown")
+}
+
+/// bug: a relay starts the object timer at payload completion, allowing an expired object
+/// through.
+/// oracle: MOQ-13 and moqt-23 §5.2: the timeout runs from the object header.
+@test
+fn relay_object_timeout_from_header() -> Result[(), ()] {
+    let lim = moq_limits()
+    let bounds = moq.RelayLimits(cache_groups: 2, cache_bytes: 65536, per_track_cache_bytes: 65536,
+        max_objects_per_group: 4, max_object_bytes: 4096)
+    let mut rig = new_relay_rig(4171, lim, bounds, 4)
+    let sc = moq.default_scope(b"object-time.test", b"/moq")
+    let publisher = rig_add_peer(mut rig, 4172, Publisher, clone(sc), lim, 0)
+    let subscriber = rig_add_peer(mut rig, 4173, Subscriber, clone(sc), lim, 10)
+    let tr = track(ns1(b"moq"), b"object-time")
+    let _ = peer_subscribe_with(mut rig.peers[subscriber], 20, clone(tr), 10, 3, 0)
+    rig_settle(mut rig, 21, true)
+    let _ = peer_accept_subscribes(mut rig.peers[publisher])
+    rig_settle(mut rig, 22, true)
+    let c = first_quic_conn(rig.peers[publisher].raw)
+    let stream = result.unwrap(quic.open(mut rig.peers[publisher].io.driver.q, c, false))
+    let sh = codec.SubgroupHeader(alias: 0, group: 1, subgroup: ZeroSubgroup, priority: Some(10),
+        properties: false, end_of_group: false, first_object: true)
+    let mut header: Bytes = list.new()
+    result.unwrap(codec.write_subgroup_header(sh, mut header))
+    result.unwrap(codec.write_subgroup_object(codec.SubgroupObject(id: 0, properties: list.new(),
+        length: 1, status: Normal), sh, None, mut header))
+    let _ = result.unwrap(quic.write(mut rig.peers[publisher].io.driver.q, c, stream, header,
+        false))
+    rig_settle(mut rig, 100 * MS_NS, true)
+    let _ = result.unwrap(quic.write(mut rig.peers[publisher].io.driver.q, c, stream, b"x", true))
+    rig_settle(mut rig, 110 * MS_NS, true)
+    peer_publish(mut rig.peers[publisher], 111 * MS_NS, make_obj(clone(tr), 2, 0, 0, Subgroup, 10,
+        b"within timeout"), true)
+    rig_settle(mut rig, 111 * MS_NS, true)
+    let objects = received_objects(rig.peers[subscriber].events)
+    if list.len(objects) != 1 || objects[0].group != 2 {
+        fail("the relay delivered the expired object or discarded the next timely object")
+    }
+    Ok(())
+}
+
+fn peer_refuse(mut p: Peer, id: moq.RequestId, code: u64) {
+    if let Some(mut s) = p.sess {
+        moq.accept(mut s, mut p.io, id, Error(code))
+    }
+}
+
+fn peer_publish_namespace(mut p: Peer, now: u64, prefix: codec.Namespace) -> moq.RequestId {
+    if let Some(mut s) = p.sess {
+        return result.unwrap(moq.publish_namespace(mut s, mut p.io, now, prefix, None))
+    }
+    fail("missing peer session")
+}
+
+/// Opens a request stream on a peer that speaks hand-built control messages and sends `m`.
+fn raw_open(mut p: Peer, m: codec.Message) -> quic.StreamId {
+    let c = first_quic_conn(p.raw)
+    let st = result.unwrap(quic.open(mut p.io.driver.q, c, true))
+    let mut wire: Bytes = list.new()
+    result.unwrap(codec.write_message(m, codec.DEFAULT_MAX_CONTROL, mut wire))
+    let _ = result.unwrap(quic.write(mut p.io.driver.q, c, st, wire, false))
+    st
+}
+
+/// The control messages that arrived on `st` since the last read, and whether FIN followed.
+fn raw_read(mut p: Peer, st: quic.StreamId) -> (List[codec.Message], bool) {
+    let c = first_quic_conn(p.raw)
+    let mut buf: Bytes = list.with_capacity(16384)
+    let fin = match quic.read(mut p.io.driver.q, c, st, mut buf) {
+        Ok((_, f)) => f,
+        Error(_) => fail("the relay reset a request stream"),
+    }
+    let mut msgs: List[codec.Message] = list.new()
+    let mut at = 0u64
+    while at < list.len(buf) {
+        list.push(mut msgs, result.unwrap(codec.read_message(buf, mut at, list.len(buf),
+            codec.DEFAULT_MAX_CONTROL)))
+    }
+    (take msgs, fin)
+}
+
+/// The bidirectional streams the relay opened toward a raw peer.
+fn raw_relay_streams(p: Peer) -> List[quic.StreamId] {
+    let mut out: List[quic.StreamId] = list.new()
+    for ev in p.raw {
+        if let Opened(_, sid) = ev {
+            let quic.StreamId(n) = sid
+            if (n & 3) == 1 {
+                list.push(mut out, sid)
+            }
+        }
+    }
+    take out
+}
+
+fn request_error_code(msgs: List[codec.Message]) -> Option[u64] {
+    if list.len(msgs) != 1 {
+        return None
+    }
+    if let RequestError(code: code, ..) = msgs[0] {
+        return Some(code)
+    }
+    None
+}
+
+fn is_request_ok(m: codec.Message) -> bool {
+    if let RequestOk(..) = m {
+        return true
+    }
+    false
+}
+
+/// The MOQ-14 decisions the relay asked the application for, as (session, request).
+fn rig_take_decisions(mut rig: RelayRig) -> List[(u32, moq.RequestId)] {
+    let mut asked: List[(u32, moq.RequestId)] = list.new()
+    for ev in rig.events {
+        match ev {
+            TrackStatus(session: s, id: id, ..) => {
+                list.push(mut asked, (s, id))
+            },
+            PublishNamespace(session: s, id: id, ..) => {
+                list.push(mut asked, (s, id))
+            },
+            SubscribeNamespace(session: s, id: id, ..) => {
+                list.push(mut asked, (s, id))
+            },
+            SubscribeTracks(session: s, id: id, ..) => {
+                list.push(mut asked, (s, id))
+            },
+            _ => {},
+        }
+    }
+    list.clear(mut rig.events)
+    take asked
+}
+
+/// Grants every decision the relay is waiting for and returns how many there were.
+fn rig_grant_all(mut rig: RelayRig, now: u64) -> u64 {
+    let asked = rig_take_decisions(mut rig)
+    for (s, id) in asked {
+        moq.relay_authorize(mut rig.r, mut rig.io, now, s, id, Ok(()))
+    }
+    rig_settle(mut rig, now, true)
+    list.len(asked)
+}
+
+/// bug: the relay refuses TRACK_STATUS, PUBLISH_NAMESPACE, SUBSCRIBE_NAMESPACE or
+/// SUBSCRIBE_TRACKS, answers one before the application decides, shows a name or track to
+/// another SETUP scope, or offers a subscriber its own publication.
+/// oracle: MOQ-14 and moqt-23 §3.6, §3.6.3, §7.5, §7.7, §9.12 and §9.14 to §9.18: the reply to
+/// each grant and denial, NAMESPACE suffixes relative to the subscribed prefix, and
+/// SUBSCRIBE_TRACKS_ID on each resulting PUBLISH. The requesters send hand-built messages.
+@test
+fn relay_request_decisions() -> Result[(), ()] {
+    let lim = moq_limits()
+    let bounds = moq.RelayLimits(cache_groups: 2, cache_bytes: 65536, per_track_cache_bytes: 65536,
+        max_objects_per_group: 4, max_object_bytes: 4096)
+    let mut rig = new_relay_rig(4181, lim, bounds, 8)
+    let sc = moq.default_scope(b"decide.test", b"/a")
+    let other = moq.default_scope(b"decide.test", b"/b")
+    let publisher = rig_add_peer(mut rig, 4182, Publisher, clone(sc), lim, 0)
+    let subscriber = rig_add_peer(mut rig, 4183, Subscriber, clone(sc), lim, 10)
+    let advertiser = rig_add_peer(mut rig, 4184, Both, clone(sc), lim, 20)
+    // The relay's session toward the asker holds one publisher record (MOQ-11).
+    let one = moq.Limits(requests: 16, tracks: 1, control_bytes: 65535, object_bytes: 65536,
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
+    let asker = rig_add_peer(mut rig, 4185, Both, clone(sc), one, 30)
+    let source = rig_add_peer(mut rig, 4186, Both, clone(sc), lim, 40)
+    let outsider = rig_add_peer(mut rig, 4187, Both, clone(other), lim, 50)
+    // These three speak raw control messages from here on.
+    rig.peers[asker].sess = None
+    rig.peers[source].sess = None
+    rig.peers[outsider].sess = None
+    let asker_rid = rig.peer_rids[asker]
+    // One live track with an upstream subscription; its largest object is (4, 0).
+    let live = track(ns2(b"live", b"cam"), b"video")
+    let _ = peer_subscribe(mut rig.peers[subscriber], 100, clone(live), NoFilter, 10, None)
+    rig_settle(mut rig, 101, true)
+    let _ = peer_accept_subscribes(mut rig.peers[publisher])
+    rig_settle(mut rig, 102, true)
+    peer_publish(mut rig.peers[publisher], 103, make_obj(clone(live), 4, 0, 0, Subgroup, 10,
+        b"frame"), true)
+    rig_settle(mut rig, 104, true)
+    list.clear(mut rig.events)
+    // 1. TRACK_STATUS for the live track: nothing before the grant, then LARGEST_OBJECT and FIN.
+    let mut with_token: List[codec.Param] = list.new()
+    list.push(mut with_token, AuthorizationToken(UseValue(kind: 0, value: b"status")))
+    let st_live = raw_open(mut rig.peers[asker], TrackStatus(id: 0, track: clone(live),
+        params: take with_token))
+    rig_settle(mut rig, 110, true)
+    let mut asked = false
+    let sent_token: Option[Bytes] = Some(b"status")
+    for ev in rig.events {
+        if let TrackStatus(session: es, scope: esc, id: eid, track: et, include_properties: inc,
+            token: tok) = ev {
+            let moq.RequestId(raw_id) = eid
+            asked = es == asker_rid && esc == sc && raw_id == 0 && et == live && inc && tok ==
+                sent_token
+        }
+    }
+    if !asked {
+        fail("TRACK_STATUS did not reach the application with its scope, track and token")
+    }
+    let (early, early_fin) = raw_read(mut rig.peers[asker], st_live)
+    if list.len(early) != 0 || early_fin {
+        fail("the relay answered TRACK_STATUS before the application decided")
+    }
+    if rig_grant_all(mut rig, 111) != 1 {
+        fail("the relay did not hold exactly the TRACK_STATUS decision")
+    }
+    let (status, status_fin) = raw_read(mut rig.peers[asker], st_live)
+    let mut largest: Option[codec.Location] = None
+    if list.len(status) == 1 {
+        if let RequestOk(params: ps, ..) = status[0] {
+            for p in ps {
+                if let LargestObject(l) = p {
+                    largest = Some(l)
+                }
+            }
+        }
+    }
+    if largest != Some(loc(4, 0)) || !status_fin {
+        fail("a granted TRACK_STATUS did not return LARGEST_OBJECT (4, 0) and FIN")
+    }
+    if moq.relay_downstream_count(rig.r) != 1 {
+        fail("TRACK_STATUS created a downstream subscription")
+    }
+    // 2. TRACK_STATUS for a track nobody serves: the publisher is asked only after the grant,
+    // and its refusal comes back as REQUEST_ERROR and FIN.
+    let absent = track(ns1(b"nowhere"), b"none")
+    list.clear(mut rig.peers[publisher].events)
+    let st_absent = raw_open(mut rig.peers[asker], TrackStatus(id: 2, track: clone(absent),
+        params: list.new()))
+    rig_settle(mut rig, 120, true)
+    if list.len(rig.peers[publisher].events) != 0 {
+        fail("the relay queried a publisher before TRACK_STATUS was granted")
+    }
+    let _ = rig_grant_all(mut rig, 121)
+    let mut up_status: Option[moq.RequestId] = None
+    for ev in rig.peers[publisher].events {
+        if let TrackStatus(id: id, track: t, ..) = ev {
+            if t == absent {
+                up_status = Some(id)
+            }
+        }
+    }
+    let Some(up_id) = up_status else {
+        fail("a granted TRACK_STATUS with no upstream subscription did not query the publisher")
+    }
+    peer_refuse(mut rig.peers[publisher], up_id, moq.REQ_DOES_NOT_EXIST)
+    rig_settle(mut rig, 122, true)
+    let (missing, missing_fin) = raw_read(mut rig.peers[asker], st_absent)
+    if request_error_code(missing) != Some(moq.REQ_DOES_NOT_EXIST) || !missing_fin {
+        fail("a failed TRACK_STATUS lookup did not return the publisher's REQUEST_ERROR and FIN")
+    }
+    // 3. A denial carries the application's code.
+    let st_denied = raw_open(mut rig.peers[asker], SubscribeNamespace(id: 4, prefix: ns1(b"live"),
+        params: list.new()))
+    rig_settle(mut rig, 130, true)
+    for (s, id) in rig_take_decisions(mut rig) {
+        moq.relay_authorize(mut rig.r, mut rig.io, 131, s, id, Error(moq.REQ_UNAUTHORIZED))
+    }
+    rig_settle(mut rig, 131, true)
+    let (denied, denied_fin) = raw_read(mut rig.peers[asker], st_denied)
+    if request_error_code(denied) != Some(moq.REQ_UNAUTHORIZED) || !denied_fin {
+        fail("a denied SUBSCRIBE_NAMESPACE did not return the application's code and FIN")
+    }
+    // 4. Namespace and track subscriptions under ("live") in both scopes, before anything
+    // under that prefix is advertised or published.
+    let st_names = raw_open(mut rig.peers[asker], SubscribeNamespace(id: 6, prefix: ns1(b"live"),
+        params: list.new()))
+    let st_tracks = raw_open(mut rig.peers[asker], SubscribeTracks(id: 8, prefix: ns1(b"live"),
+        params: list.new()))
+    let out_names = raw_open(mut rig.peers[outsider], SubscribeNamespace(id: 0, prefix: ns1(
+        b"live"), params: list.new()))
+    let out_tracks = raw_open(mut rig.peers[outsider], SubscribeTracks(id: 2, prefix: ns1(b"live"),
+        params: list.new()))
+    let out_status = raw_open(mut rig.peers[outsider], TrackStatus(id: 4, track: clone(live),
+        params: list.new()))
+    rig_settle(mut rig, 140, true)
+    if rig_grant_all(mut rig, 141) != 5 {
+        fail("the relay did not ask for one decision per namespace, track and status request")
+    }
+    let (names_ok, _) = raw_read(mut rig.peers[asker], st_names)
+    let (tracks_ok, _) = raw_read(mut rig.peers[asker], st_tracks)
+    if list.len(names_ok) != 1 || !is_request_ok(names_ok[0]) || list.len(tracks_ok) != 1 ||
+        !is_request_ok(tracks_ok[0]) {
+        fail("granted SUBSCRIBE_NAMESPACE and SUBSCRIBE_TRACKS were not answered REQUEST_OK alone")
+    }
+    let (out_first, out_fin) = raw_read(mut rig.peers[outsider], out_status)
+    if list.len(out_first) != 1 || is_request_ok(out_first[0]) || !out_fin {
+        fail("TRACK_STATUS saw a track of another SETUP scope")
+    }
+    // 5. PUBLISH_NAMESPACE ("live", "cam"): no routing or notice before the grant; after it the
+    // live subscription is routed to the advertiser and the namespace subscriber hears ("cam").
+    list.clear(mut rig.peers[advertiser].events)
+    let adv_id = peer_publish_namespace(mut rig.peers[advertiser], 150, ns2(b"live", b"cam"))
+    rig_settle(mut rig, 151, true)
+    let (unheard, _) = raw_read(mut rig.peers[asker], st_names)
+    if list.len(unheard) != 0 || list.len(rig.peers[advertiser].events) != 0 {
+        fail("the relay acted on PUBLISH_NAMESPACE before the application decided")
+    }
+    let _ = rig_grant_all(mut rig, 152)
+    let mut routed = false
+    for ev in rig.peers[advertiser].events {
+        match ev {
+            Subscribe(track: t, ..) => {
+                routed = t == live
+            },
+            Done(..) => fail("a granted PUBLISH_NAMESPACE was refused"),
+            _ => {},
+        }
+    }
+    if !routed {
+        fail("the live subscription was not routed to the publisher that advertised its namespace")
+    }
+    let (heard, _) = raw_read(mut rig.peers[asker], st_names)
+    let mut found = false
+    if list.len(heard) == 1 {
+        if let NamespaceFound(suffix: suffix, ..) = heard[0] {
+            found = suffix == ns1(b"cam")
+        }
+    }
+    if !found {
+        fail("the namespace subscriber did not receive NAMESPACE with the suffix (\"cam\")")
+    }
+    // 6. The asker's own publication is not offered back to it.
+    let own = track(ns2(b"live", b"mic"), b"audio")
+    let _ = raw_open(mut rig.peers[asker], Publish(id: 10, track: clone(own), alias: 0,
+        params: list.new(), properties: list.new()))
+    rig_settle(mut rig, 160, true)
+    let (own_notice, _) = raw_read(mut rig.peers[asker], st_tracks)
+    if list.len(raw_relay_streams(rig.peers[asker])) != 0 || list.len(own_notice) != 0 {
+        fail("SUBSCRIBE_TRACKS offered the subscriber its own publication")
+    }
+    // Another session's publication arrives as PUBLISH on its own stream.
+    let screen = track(ns2(b"live", b"cam"), b"screen")
+    let _ = raw_open(mut rig.peers[source], Publish(id: 0, track: clone(screen), alias: 0,
+        params: list.new(), properties: list.new()))
+    rig_settle(mut rig, 170, true)
+    let offers = raw_relay_streams(rig.peers[asker])
+    if list.len(offers) != 1 {
+        fail("a matching publication did not open exactly one PUBLISH stream")
+    }
+    let (offer, _) = raw_read(mut rig.peers[asker], offers[0])
+    let mut tagged = false
+    if list.len(offer) == 1 {
+        if let Publish(track: t, params: ps, ..) = offer[0] {
+            for p in ps {
+                if let SubscribeTracksId(id) = p {
+                    tagged = t == screen && id == 8
+                }
+            }
+        }
+    }
+    if !tagged {
+        fail("the PUBLISH did not name the track with SUBSCRIBE_TRACKS_ID 8")
+    }
+    // With the one publisher record taken, the next publication is reported skipped by suffix.
+    let second = track(ns2(b"live", b"cam"), b"second")
+    let _ = raw_open(mut rig.peers[source], Publish(id: 2, track: clone(second), alias: 1,
+        params: list.new(), properties: list.new()))
+    rig_settle(mut rig, 180, true)
+    let (skipped, _) = raw_read(mut rig.peers[asker], st_tracks)
+    let mut told = false
+    if list.len(skipped) == 1 {
+        if let PublishSkipped(track: t) = skipped[0] {
+            told = t == track(ns1(b"cam"), b"second")
+        }
+    }
+    if !told || list.len(raw_relay_streams(rig.peers[asker])) != 1 {
+        fail("a publication the relay could not offer was not reported PUBLISH_SKIPPED")
+    }
+    // 7. Withdrawing the advertisement ends the namespace for its subscriber.
+    peer_cancel(mut rig.peers[advertiser], adv_id, moq.RESET_CANCELLED)
+    rig_settle(mut rig, 190, true)
+    let (gone, _) = raw_read(mut rig.peers[asker], st_names)
+    let mut done = false
+    if list.len(gone) == 1 {
+        if let NamespaceDone(suffix: suffix) = gone[0] {
+            done = suffix == ns1(b"cam")
+        }
+    }
+    if !done {
+        fail("withdrawing PUBLISH_NAMESPACE did not send NAMESPACE_DONE for (\"cam\")")
+    }
+    // 8. The other scope was granted the same prefixes and saw none of it.
+    let (out_heard, _) = raw_read(mut rig.peers[outsider], out_names)
+    let (out_offered, _) = raw_read(mut rig.peers[outsider], out_tracks)
+    if list.len(out_heard) != 1 || !is_request_ok(out_heard[0]) || list.len(out_offered) != 1 ||
+        !is_request_ok(out_offered[0]) || list.len(raw_relay_streams(rig.peers[outsider])) != 0 {
+        fail("a namespace or publication crossed into another SETUP scope")
     }
     Ok(())
 }

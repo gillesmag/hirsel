@@ -9,8 +9,13 @@ pub type RelayLimits: key {
 }
 
 pub type RelayEvent = Authorize(session: u32, id: RequestId, scope: Scope, track: codec.TrackName,
-    token: Option[Bytes]) | Evicted(scope: Scope, track: codec.TrackName, groups: u32, size: u64)
-    | Ended(session: u32, code: u64)
+    token: Option[Bytes]) | TrackStatus(session: u32, scope: Scope, id: RequestId,
+    track: codec.TrackName, include_properties: bool, token: Option[Bytes]) | PublishNamespace(
+    session: u32, scope: Scope, id: RequestId, prefix: codec.Namespace, token: Option[Bytes])
+    | SubscribeNamespace(session: u32, scope: Scope, id: RequestId, prefix: codec.Namespace,
+    token: Option[Bytes]) | SubscribeTracks(session: u32, scope: Scope, id: RequestId,
+    prefix: codec.Namespace, params: List[codec.Param], token: Option[Bytes]) | Evicted(
+    scope: Scope, track: codec.TrackName, groups: u32, size: u64) | Ended(session: u32, code: u64)
 
 /// One cached object in a group, holding a zero-copy Shared[Bytes] payload and its exact
 /// MEM-24 logical charge.
@@ -19,10 +24,12 @@ type CachedObj {
     charge: u64
 }
 
-/// One cached group of a track, objects sorted ascending by object id.
+/// One cached group of a track, objects sorted ascending by object id. `end` is the group's
+/// final object ID once an end of group was cached; `used` includes its MOQ-10 charge.
 type CacheGroup {
     group: u64,
     objects: List[CachedObj],
+    end: Option[u64],
     used: u64
 }
 
@@ -35,7 +42,6 @@ type CacheTrack {
     evicted_through: Option[u64],
     malformed: bool,
     track_end: Option[codec.Location],
-    group_ends: List[(u64, u64)],
     subgroups: List[SubgroupMeta]
 }
 
@@ -55,6 +61,11 @@ fn new_cache(limits: RelayLimits) -> Cache {
 pub fn object_logical_size(o: Object) -> u64 {
     4 * bytes[CachedObj] + retained_properties(o.properties) + track_storage(o.track) +
         quic.payload_retained_bytes(o.payload)
+}
+
+/// MOQ-10 charge of the final object ID a cached group retains.
+fn group_end_charge() -> u64 {
+    2 * bytes[u64]
 }
 
 fn track_storage(t: codec.TrackName) -> u64 {
@@ -89,8 +100,7 @@ fn ensure_cache_track(mut c: Cache, take scope: Scope, take tr: codec.TrackName)
         return i
     }
     list.push(mut c.tracks, CacheTrack(scope: take scope, track: take tr, groups: list.new(),
-        used: 0, evicted_through: None, malformed: false, track_end: None, group_ends: list.new(),
-        subgroups: list.new()))
+        used: 0, evicted_through: None, malformed: false, track_end: None, subgroups: list.new()))
     list.len(c.tracks) - 1
 }
 
@@ -116,10 +126,11 @@ fn cache_check_object(c: Cache, ti: u64, o: Object) -> CacheCheck {
             return BadTrack
         }
     }
-    for ge in c.tracks[ti].group_ends {
-        let (g, last_o) = ge
-        if g == o.group && o.id > last_o {
-            return BadTrack
+    if let Some(gi) = cache_group_index(c.tracks[ti], o.group) {
+        if let Some(last_o) = c.tracks[ti].groups[gi].end {
+            if o.id > last_o {
+                return BadTrack
+            }
         }
     }
     if o.mode == Subgroup {
@@ -158,7 +169,8 @@ fn evict_oldest_group(mut c: Cache, ti: u64, mut out: List[RelayEvent]) -> bool 
     if list.len(c.tracks[ti].groups) == 0 {
         return false
     }
-    let CacheGroup(group: gid, objects: _, used: sz) = list.remove(mut c.tracks[ti].groups, 0)
+    let CacheGroup(group: gid, objects: _, end: _, used: sz) = list.remove(mut c.tracks[ti].groups,
+        0)
     c.tracks[ti].used -= sz
     c.total_bytes -= sz
     c.evicted_groups += 1
@@ -218,14 +230,18 @@ fn cache_insert(mut c: Cache, ti: u64, take o: Object, mut out: List[RelayEvent]
                 priority: o.publisher_priority, final_obj: None))
         }
     }
-    if o.status == EndOfGroup {
-        list.push(mut c.tracks[ti].group_ends, (o.group, o.id))
-    }
     if o.status == EndOfTrack {
         c.tracks[ti].track_end = Some(codec.Location(group: o.group, object: o.id))
     }
-    let charge = object_logical_size(o)
-    if charge > c.limits.max_object_bytes || charge > c.limits.per_track_cache_bytes || charge >
+    // MOQ-10: an end of group brings its end record into the charge the group must fit.
+    let end_charge = if o.status == EndOfGroup {
+        group_end_charge()
+    } else {
+        0u64
+    }
+    let obj_charge = object_logical_size(o)
+    let charge = int.saturating_add(obj_charge, end_charge)
+    if obj_charge > c.limits.max_object_bytes || charge > c.limits.per_track_cache_bytes || charge >
         c.limits.cache_bytes || c.limits.cache_groups == 0 || c.limits.max_objects_per_group == 0 {
         return
     }
@@ -262,7 +278,7 @@ fn cache_insert(mut c: Cache, ti: u64, take o: Object, mut out: List[RelayEvent]
                     break
                 }
             }
-            let cg = CacheGroup(group: o.group, objects: list.new(), used: 0)
+            let cg = CacheGroup(group: o.group, objects: list.new(), end: None, used: 0)
             list.push(mut c.tracks[ti].groups, take cg)
             let mut m = list.len(c.tracks[ti].groups) - 1
             while m > pos {
@@ -271,6 +287,13 @@ fn cache_insert(mut c: Cache, ti: u64, take o: Object, mut out: List[RelayEvent]
             }
             pos
         },
+    }
+    // Eviction above may have removed and recreated the group, so the end is re-read here.
+    if o.status == EndOfGroup && c.tracks[ti].groups[gi].end == None {
+        c.tracks[ti].groups[gi].end = Some(o.id)
+        c.tracks[ti].groups[gi].used += group_end_charge()
+        c.tracks[ti].used += group_end_charge()
+        c.total_bytes += group_end_charge()
     }
     let max_objs: u64 = int.widen(c.limits.max_objects_per_group)
     if list.len(c.tracks[ti].groups[gi].objects) >= max_objs {
@@ -285,15 +308,15 @@ fn cache_insert(mut c: Cache, ti: u64, take o: Object, mut out: List[RelayEvent]
             break
         }
     }
-    list.push(mut c.tracks[ti].groups[gi].objects, CachedObj(obj: take o, charge: charge))
+    list.push(mut c.tracks[ti].groups[gi].objects, CachedObj(obj: take o, charge: obj_charge))
     let mut m = list.len(c.tracks[ti].groups[gi].objects) - 1
     while m > opos {
         list.swap(mut c.tracks[ti].groups[gi].objects, m - 1, m)
         m -= 1
     }
-    c.tracks[ti].groups[gi].used += charge
-    c.tracks[ti].used += charge
-    c.total_bytes += charge
+    c.tracks[ti].groups[gi].used += obj_charge
+    c.tracks[ti].used += obj_charge
+    c.total_bytes += obj_charge
 }
 
 /// Build FETCH reply entries from cache for `(scope, tr)` covering `[from, to]`.
@@ -328,13 +351,7 @@ fn cache_fetch_entries(c: Cache, scope: Scope, tr: codec.TrackName, from: codec.
             cursor_o = 0
         }
         // The last object ID the group can hold, when an end of group was cached for it.
-        let mut group_last: Option[u64] = None
-        for ge in c.tracks[ti].group_ends {
-            let (eg, last_o) = ge
-            if eg == g {
-                group_last = Some(last_o)
-            }
-        }
+        let group_last = c.tracks[ti].groups[gi].end
         // `past` is set once the object after 2^64 - 1 would be next: nothing is left unseen.
         let mut past = false
         for oi in 0u64 .. list.len(c.tracks[ti].groups[gi].objects) {

@@ -185,9 +185,15 @@ fn first_quic_conn(events: List[quic.Event]) -> quic.ConnectionHandle {
 
 fn establish_native(mut client: Peer, mut server: Peer, limits: moq.Limits, auth: Bytes,
     path: Bytes, tok: Option[Bytes]) {
+    establish_native_limits(mut client, mut server, limits, limits, auth, path, tok)
+}
+
+/// `establish_native` whose client session holds `client_limits` and server session `limits`.
+fn establish_native_limits(mut client: Peer, mut server: Peer, client_limits: moq.Limits,
+    limits: moq.Limits, auth: Bytes, path: Bytes, tok: Option[Bytes]) {
     let cc = result.unwrap(quic.connect(mut client.io.driver.q, 0, MOQ_SERVER_ADDR, "server",
-        moq_pins(), None, moq.transport_config(limits)))
-    let mut cs = native_session(mut client.io, cc, Client, Both, limits)
+        moq_pins(), None, moq.transport_config(client_limits)))
+    let mut cs = native_session(mut client.io, cc, Client, Both, client_limits)
     moq.configure_setup(mut cs, clone(auth), clone(path), clone(tok))
     client.sess = Some(take cs)
     settle_pair(mut client, mut server, 1)
@@ -214,7 +220,7 @@ fn make_obj(take tr: codec.TrackName, group: u64, sg: u64, id: u64, mode: moq.Mo
 fn received_objects(events: List[moq.Event]) -> List[moq.Object] {
     let mut out: List[moq.Object] = list.new()
     for ev in events {
-        if let Received(o) = ev {
+        if let Received(object: o, ..) = ev {
             list.push(mut out, clone(o))
         }
     }
@@ -328,8 +334,8 @@ fn cancel_frees_state() -> Result[(), ()] {
 
 /// bug: MoQ fails to run over WebTransport, accepts SETUP without DATAGRAM extension, fails to
 /// narrow REQUEST_OK/REQUEST_UPDATE per request kind (moq.md:337), accepts malformed tracks, or
-/// lets a second accept_setup replace an established session's scope, or holds a request type
-/// that reaches no application decision, or keeps its SETUP token after the SETUP is sent.
+/// lets a second accept_setup replace an established session's scope, or keeps its SETUP token
+/// after the SETUP is sent.
 /// oracle: docs/spec/moq.md MOQ-1..MOQ-4, MOQ-9, and moqt-23 §6.2, §9.1, §9.3, §9.5, §12.1.
 @test
 fn session_native_webtransport_and_refusals() -> Result[(), ()] {
@@ -362,25 +368,6 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
         if moq.session_scope(ss) != Some(moq.default_scope(b"moq.test", b"/app")) {
             fail("second accept_setup replaced the established session scope")
         }
-    }
-    // A request type with no application decision is refused, not parked.
-    let ns_req = if let Some(mut cs) = client.sess {
-        result.unwrap(moq.publish_namespace(mut cs, mut client.io, 5, ns1(b"announce"), Some(
-            b"ns-secret")))
-    } else {
-        fail("missing client")
-    }
-    settle_pair(mut client, mut server, 6)
-    let mut ns_refused = false
-    for ev in client.events {
-        if let Done(id: id, code: code) = ev {
-            if id == ns_req && code == moq.REQ_NOT_SUPPORTED {
-                ns_refused = true
-            }
-        }
-    }
-    if !ns_refused {
-        fail("PUBLISH_NAMESPACE was held without a decision instead of refused NOT_SUPPORTED")
     }
     let tr = track(ns2(b"ns", b"live"), b"audio")
     let _ = if let Some(mut cs) = client.sess {
@@ -618,13 +605,19 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
         }
     }
     // 7. The SETUP token is gone from the session once the SETUP that carried it is sent.
-    let Some(take sent_setup) = replace(mut oc.sess, None) else {
-        fail("missing oc session")
+    let mut tc = native_client(141)
+    let mut ts = native_server(142, lim)
+    establish_native(mut tc, mut ts, lim, b"moq.test", b"/token", Some(b"tc-setup-token"))
+    if let Some(mut live) = tc.sess {
+        moq.accept_setup(mut live, mut tc.io, Ok(moq.default_scope(b"moq.test", b"/token")))
+    }
+    let Some(take sent_setup) = replace(mut tc.sess, None) else {
+        fail("missing tc session")
     }
     let mut holder = moq.relay(moq.RelayLimits(cache_groups: 1, cache_bytes: 4096,
         per_track_cache_bytes: 4096, max_objects_per_group: 1, max_object_bytes: 1024))
-    let _ = moq.relay_add(mut holder, take sent_setup, moq.default_scope(b"", b""))
-    if moq.relay_contains_bytes(holder, b"oc-setup-token") {
+    let _ = moq.relay_add(mut holder, take sent_setup)
+    if moq.relay_contains_bytes(holder, b"tc-setup-token") {
         fail("session retained its SETUP token after sending SETUP")
     }
     Ok(())
@@ -795,6 +788,272 @@ fn session_object_limits_and_fetch_extremes() -> Result[(), ()] {
             Error(Limit) => {}
             _ => fail("FETCH writer returned Ok after max_buffered refused a range entry"),
         }
+    }
+    Ok(())
+}
+
+fn done_code(events: List[moq.Event], id: moq.RequestId) -> Option[u64] {
+    for ev in events {
+        if let Done(id: got, code: code) = ev {
+            if got == id {
+                return Some(code)
+            }
+        }
+    }
+    None
+}
+
+fn subscribed_tracks(events: List[moq.Event]) -> List[codec.TrackName] {
+    let mut out: List[codec.TrackName] = list.new()
+    for ev in events {
+        if let Subscribe(track: t, ..) = ev {
+            list.push(mut out, clone(t))
+        }
+    }
+    take out
+}
+
+/// bug: a session keeps a receive guard or a publisher record for every track name a peer or
+/// the application ever names, so one session's memory grows without bound; or a full table
+/// refuses a track it already holds, never frees a withdrawn track, or a relay leaves a
+/// subscription open after its last publisher left.
+/// oracle: MOQ-11: at most Limits.tracks distinct tracks per table; a peer opener needing a new
+/// record receives REQUEST_ERROR(UNAVAILABLE) (moqt-23 §12.3, 0xa), a local call returns
+/// Limit, existing tracks continue, withdrawal releases the record, and the last publisher
+/// leaving ends the subscription with PUBLISH_DONE(TRACK_ENDED) (§12.4, 0x2).
+@test
+fn session_track_record_lifetimes() -> Result[(), ()] {
+    let wide = moq_limits()
+    let two = moq.Limits(requests: 16, tracks: 2, control_bytes: 65535, object_bytes: 65536,
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
+    let t1 = track(ns1(b"p11"), b"one")
+    let t2 = track(ns1(b"p11"), b"two")
+    let t3 = track(ns1(b"p11"), b"three")
+    let t4 = track(ns1(b"p11"), b"four")
+    // 1. Publisher records: the serving session admits two tracks, its peer names three.
+    let mut c = native_client(2601)
+    let mut s = native_server(2602, two)
+    establish_native_limits(mut c, mut s, wide, two, b"sec.test", b"/records", None)
+    let mut ids: List[moq.RequestId] = list.new()
+    if let Some(mut cs) = c.sess {
+        let mut wanted: List[codec.TrackName] = list.new()
+        list.push(mut wanted, clone(t1))
+        list.push(mut wanted, clone(t2))
+        list.push(mut wanted, clone(t3))
+        for t in wanted {
+            list.push(mut ids, result.unwrap(moq.subscribe(mut cs, mut c.io, 10, t, NoFilter, 10,
+                None)))
+        }
+    }
+    settle_pair(mut c, mut s, 11)
+    let mut first_two: List[codec.TrackName] = list.new()
+    list.push(mut first_two, clone(t1))
+    list.push(mut first_two, clone(t2))
+    if subscribed_tracks(s.events) != first_two {
+        fail("a full publisher table did not hold exactly its first two tracks")
+    }
+    if done_code(c.events, ids[2]) != Some(moq.REQ_UNAVAILABLE) || done_code(c.events, ids[0]) !=
+        None {
+        fail("the opener needing a third publisher record was not refused UNAVAILABLE")
+    }
+    let mut admitted: List[moq.RequestId] = list.new()
+    for ev in s.events {
+        if let Subscribe(id: id, ..) = ev {
+            list.push(mut admitted, id)
+        }
+    }
+    if let Some(mut ss) = s.sess {
+        for id in admitted {
+            moq.accept(mut ss, mut s.io, id, Ok(()))
+        }
+        match moq.publish(mut ss, mut s.io, 12, make_obj(clone(t4), 1, 0, 0, Subgroup, 10, b"x")) {
+            Error(Limit) => {}
+            _ => fail("a local publication needing a third publisher record did not return Limit"),
+        }
+        result.unwrap(moq.publish(mut ss, mut s.io, 12, make_obj(clone(t1), 1, 0, 0, Subgroup, 10,
+            b"held")))
+    }
+    // The header spans several congestion windows: time moves so acknowledgements flow.
+    for k in 0u64 .. 40 {
+        settle_pair(mut c, mut s, 13 + k * 30 * MS_NS)
+    }
+    let got = received_objects(c.events)
+    if list.len(got) != 1 || got[0].track != t1 {
+        fail("a track already held stopped delivering at capacity")
+    }
+    // Withdrawing one track releases its record for another.
+    list.clear(mut s.events)
+    if let Some(mut ss) = s.sess {
+        moq.end_track(mut ss, mut s.io, clone(t1), moq.DONE_TRACK_ENDED)
+    }
+    settle_pair(mut c, mut s, 14)
+    if let Some(mut cs) = c.sess {
+        let _ = result.unwrap(moq.subscribe(mut cs, mut c.io, 15, clone(t3), NoFilter, 10, None))
+    }
+    settle_pair(mut c, mut s, 16)
+    let mut third: List[codec.TrackName] = list.new()
+    list.push(mut third, clone(t3))
+    if subscribed_tracks(s.events) != third {
+        fail("a withdrawn track did not release its publisher record")
+    }
+    // 2. Receive guards: the requesting session admits two tracks.
+    let mut gc = native_client(2611)
+    let mut gs = native_server(2612, wide)
+    establish_native_limits(mut gc, mut gs, two, wide, b"sec.test", b"/guards", None)
+    if let Some(mut cs) = gc.sess {
+        let _ = result.unwrap(moq.subscribe(mut cs, mut gc.io, 10, clone(t1), NoFilter, 10, None))
+        let _ = result.unwrap(moq.fetch(mut cs, mut gc.io, 10, clone(t2), loc(0, 0), loc(1, 0), 10,
+            Ascending, None))
+        match moq.subscribe(mut cs, mut gc.io, 10, clone(t3), NoFilter, 10, None) {
+            Error(Limit) => {}
+            _ => fail("a local SUBSCRIBE needing a third receive guard did not return Limit"),
+        }
+        match moq.fetch(mut cs, mut gc.io, 10, clone(t3), loc(0, 0), loc(1, 0), 10, Ascending,
+            None) {
+            Error(Limit) => {}
+            _ => fail("a local FETCH needing a third receive guard did not return Limit"),
+        }
+        let _ = result.unwrap(moq.fetch(mut cs, mut gc.io, 10, clone(t1), loc(0, 0), loc(1, 0), 10,
+            Ascending, None))
+    }
+    // 3. A relay ends the subscription when its only publisher leaves.
+    let rlim = moq.RelayLimits(cache_groups: 2, cache_bytes: 65536, per_track_cache_bytes: 65536,
+        max_objects_per_group: 4, max_object_bytes: 4096)
+    let mut rig = new_relay_rig(2621, wide, rlim, 4)
+    let sc = moq.default_scope(b"sec.test", b"/last-publisher")
+    let publisher = rig_add_peer(mut rig, 2622, Publisher, clone(sc), wide, 0)
+    let subscriber = rig_add_peer(mut rig, 2623, Subscriber, clone(sc), wide, 10)
+    let sub = peer_subscribe(mut rig.peers[subscriber], 20, clone(t1), NoFilter, 10, None)
+    rig_settle(mut rig, 21, true)
+    let _ = peer_accept_subscribes(mut rig.peers[publisher])
+    rig_settle(mut rig, 22, true)
+    peer_publish(mut rig.peers[publisher], 23, make_obj(clone(t1), 1, 0, 0, Subgroup, 10, b"x"),
+        true)
+    rig_settle(mut rig, 24, true)
+    if done_code(rig.peers[subscriber].events, sub) != None {
+        fail("the subscription ended while its publisher was present")
+    }
+    peer_close(mut rig.peers[publisher], moq.ERR_NO_ERROR, b"")
+    rig_settle(mut rig, 25, true)
+    if done_code(rig.peers[subscriber].events, sub) != Some(moq.DONE_TRACK_ENDED) {
+        fail("the last publisher left and the subscription did not end with TRACK_ENDED")
+    }
+    Ok(())
+}
+
+/// Appends `v` in the nine-byte vi64 form: 0xff, then eight big-endian bytes (moqt-23 §8.1).
+fn vi9(v: u64, mut out: Bytes) {
+    list.push(mut out, 0xffu8)
+    for i in 0u64 .. 8 {
+        list.push(mut out, int.truncate(v >> ((7 - i) * 8)))
+    }
+}
+
+/// bug: a receiver stops growing its read below the largest legal object header, so a legal
+/// object with full-size properties and nine-byte varints never decodes and parks its stream.
+/// oracle: MOQ-12, moqt-23 §8.1 (any value may take nine bytes), §11.1.2 and Figures 27 and
+/// 29: 4 × 9 + 65,535 = 65,571 bytes for a subgroup object header and 6 × 9 + 1 + 65,535 =
+/// 65,590 for a FETCH object header. Every header byte below is laid out by hand.
+@test
+fn stream_headers_fit_or_refuse_at_bound() -> Result[(), ()] {
+    let lim = moq_limits()
+    // One Key-Value-Pair filling MAX_PROPERTIES: type 0x79 (odd, so a length-prefixed value),
+    // length 65,531 as c0 ff fb, then the value: 1 + 3 + 65,531 = 65,535 bytes.
+    let mut props: Bytes = list.with_capacity(65535)
+    list.push(mut props, 0x79u8)
+    list.push(mut props, 0xc0u8)
+    list.push(mut props, 0xffu8)
+    list.push(mut props, 0xfbu8)
+    for _ in 0u64 .. 65531 {
+        list.push(mut props, 0x5au8)
+    }
+    // 1. Subgroup object: ID delta, properties length, payload length 0 and status Normal.
+    let mut c = native_client(2501)
+    let mut s = native_server(2502, lim)
+    establish_native(mut c, mut s, lim, b"sec.test", b"/header-bound", None)
+    let tr = track(ns1(b"p12"), b"sg")
+    if let Some(mut cs) = c.sess {
+        let _ = result.unwrap(moq.subscribe(mut cs, mut c.io, 10, clone(tr), NoFilter, 10, None))
+    }
+    settle_pair(mut c, mut s, 11)
+    let sid = first_subscribe_id(s.events)
+    if let Some(mut ss) = s.sess {
+        moq.accept(mut ss, mut s.io, sid, Ok(()))
+    }
+    settle_pair(mut c, mut s, 12)
+    let sc = first_quic_conn(s.raw)
+    let st = result.unwrap(quic.open(mut s.io.driver.q, sc, false))
+    let sh = codec.SubgroupHeader(alias: 0, group: 1, subgroup: ZeroSubgroup, priority: Some(10),
+        properties: true, end_of_group: false, first_object: true)
+    let mut wire: Bytes = list.new()
+    result.unwrap(codec.write_subgroup_header(sh, mut wire))
+    let head = list.len(wire)
+    vi9(0, mut wire)
+    vi9(65535, mut wire)
+    list.append(mut wire, props)
+    vi9(0, mut wire)
+    vi9(0, mut wire)
+    if list.len(wire) - head != 65571 {
+        fail("the hand-built subgroup object header is not 65,571 bytes")
+    }
+    if result.unwrap(quic.write(mut s.io.driver.q, sc, st, wire, false)) != list.len(wire) {
+        fail("the stream window did not take the subgroup object header")
+    }
+    // The header spans several congestion windows: time moves so acknowledgements flow.
+    for k in 0u64 .. 40 {
+        settle_pair(mut c, mut s, 13 + k * 30 * MS_NS)
+    }
+    let got = received_objects(c.events)
+    if list.len(got) != 1 || got[0].track != tr || got[0].group != 1 || got[0].id != 0 ||
+        got[0].properties != props {
+        fail("a legal 65,571-byte subgroup object header was not delivered")
+    }
+    // 2. FETCH object: flags 0x3f (object, group, explicit subgroup, priority, properties),
+    // group, subgroup, object, one priority byte, properties length and payload length 1.
+    let mut fc = native_client(2511)
+    let mut fs = native_server(2512, lim)
+    establish_native(mut fc, mut fs, lim, b"sec.test", b"/header-bound-fetch", None)
+    let ftr = track(ns1(b"p12"), b"fetch")
+    let freq = if let Some(mut cs) = fc.sess {
+        result.unwrap(moq.fetch(mut cs, mut fc.io, 10, clone(ftr), loc(0, 0), loc(10, 0), 10,
+            Ascending, None))
+    } else {
+        fail("missing fc")
+    }
+    settle_pair(mut fc, mut fs, 11)
+    let fsid = first_fetch_id(fs.events)
+    if let Some(mut ss) = fs.sess {
+        moq.accept(mut ss, mut fs.io, fsid, Ok(()))
+    }
+    settle_pair(mut fc, mut fs, 12)
+    let moq.RequestId(raw_fid) = freq
+    let fsc = first_quic_conn(fs.raw)
+    let fst = result.unwrap(quic.open(mut fs.io.driver.q, fsc, false))
+    let mut fwire: Bytes = list.new()
+    result.unwrap(codec.write_fetch_header(raw_fid, mut fwire))
+    let fhead = list.len(fwire)
+    vi9(0x3f, mut fwire)
+    vi9(1, mut fwire)
+    vi9(0, mut fwire)
+    vi9(0, mut fwire)
+    list.push(mut fwire, 10u8)
+    vi9(65535, mut fwire)
+    list.append(mut fwire, props)
+    vi9(1, mut fwire)
+    if list.len(fwire) - fhead != 65590 {
+        fail("the hand-built FETCH object header is not 65,590 bytes")
+    }
+    list.push(mut fwire, 0x78u8)
+    if result.unwrap(quic.write(mut fs.io.driver.q, fsc, fst, fwire, true)) != list.len(fwire) {
+        fail("the stream window did not take the FETCH object header")
+    }
+    for k in 0u64 .. 40 {
+        settle_pair(mut fc, mut fs, 13 + k * 30 * MS_NS)
+    }
+    let fgot = received_objects(fc.events)
+    if list.len(fgot) != 1 || fgot[0].track != ftr || fgot[0].group != 1 || fgot[0].id != 0 ||
+        fgot[0].properties != props {
+        fail("a legal 65,590-byte FETCH object header was not delivered")
     }
     Ok(())
 }

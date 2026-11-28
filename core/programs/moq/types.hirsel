@@ -37,9 +37,14 @@ pub type Event = Setup(authority: Bytes, path: Bytes, token: Option[Bytes]) | Su
     id: RequestId, track: codec.TrackName, filter: codec.Filter, priority: u8, token: Option[Bytes])
     | Publish(id: RequestId, track: codec.TrackName, token: Option[Bytes]) | Fetch(id: RequestId,
     track: codec.TrackName, from: codec.Location, to: codec.Location, token: Option[Bytes])
-    | Received(Object) | Unknown(track: codec.TrackName, from: codec.Location, to: codec.Location)
-    | Malformed(track: codec.TrackName) | Done(id: RequestId, code: u64) | Goaway(uri: Bytes)
-    | Closed(code: u64)
+    | TrackStatus(id: RequestId, track: codec.TrackName, include_properties: bool, token: Option[
+    Bytes]) | PublishNamespace(id: RequestId, prefix: codec.Namespace, token: Option[Bytes])
+    | SubscribeNamespace(id: RequestId, prefix: codec.Namespace, token: Option[Bytes])
+    | SubscribeTracks(id: RequestId, prefix: codec.Namespace, params: List[codec.Param],
+    token: Option[Bytes]) | Received(object: Object, header_at: u64) | Unknown(
+    track: codec.TrackName, from: codec.Location, to: codec.Location) | Malformed(
+    track: codec.TrackName) | Done(id: RequestId, code: u64) | Goaway(uri: Bytes) | Closed(
+    code: u64)
 
 pub const ALPN: String = "moqt-23"
 
@@ -228,7 +233,8 @@ pub fn transport_config(limits: Limits) -> quic.TransportConfig {
 
 type SessionPhase: key = Connecting | AwaitingSetup | AwaitingAccept | Established | Ended
 
-type ReqKind: key = ReqSubscribe | ReqPublish | ReqFetch | ReqPublishNamespace
+type ReqKind: key = ReqSubscribe | ReqPublish | ReqFetch | ReqPublishNamespace | ReqTrackStatus
+    | ReqSubscribeNamespace | ReqSubscribeTracks
 
 type ReqState: key = Pending | Active | Closing
 
@@ -256,7 +262,9 @@ type ReqStream {
     pending_updates: u64,
     rx_buf: Bytes,
     rx_fin: bool,
-    tx_fin: bool
+    tx_fin: bool,
+    // Track Properties the peer sent for this request's track (PUBLISH or SUBSCRIBE_OK).
+    props: List[codec.KeyValue]
 }
 
 /// Buffered bytes waiting for QUIC/WT stream credit.
@@ -289,7 +297,8 @@ type EarlyStream {
     stream: LinkStream,
     header: codec.StreamHeader,
     buf: Bytes,
-    fin: bool
+    fin: bool,
+    at: u64
 }
 
 /// An active incoming subgroup data stream.
@@ -302,7 +311,9 @@ type RxSubgroup {
     subgroup_id: Option[u64],
     buf: Bytes,
     fin: bool,
-    pending_obj: Option[codec.SubgroupObject]
+    pending_obj: Option[codec.SubgroupObject],
+    pending_at: u64,
+    seen_at: u64
 }
 
 /// An active incoming fetch data stream.
@@ -314,6 +325,8 @@ type RxFetch {
     buf: Bytes,
     fin: bool,
     pending_obj: Option[codec.FetchObject],
+    pending_at: u64,
+    seen_at: u64,
     last_group: u64,
     last_object: u64,
     has_last: bool
@@ -421,6 +434,8 @@ pub opaque type Session {
     // (request id, group): no new stream opens at or below this group once the request's
     // oldest entry left `dead_subgroups`.
     dead_floors: List[(u64, u64)],
+    // (request id, LARGEST_OBJECT, Track Properties) of each answered local TRACK_STATUS.
+    status_answers: List[(u64, Option[codec.Location], List[codec.KeyValue])],
     pub_tracks: List[PubTrack],
     guards: List[TrackGuard],
     outgoing: List[Outgoing],

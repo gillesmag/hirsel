@@ -121,7 +121,8 @@ fn rig_add_wt_publisher(mut rig: RelayRig, scope: moq.Scope, index: u64, now: u6
     if !moq.is_established(session) {
         fail("WT publisher setup did not complete")
     }
-    (client, moq.relay_add(mut rig.r, take session, clone(scope)))
+    moq.accept_setup(mut session, mut rig.io, Ok(clone(scope)))
+    (client, moq.relay_add(mut rig.r, take session))
 }
 
 /// One relay serves a native subscriber and two MoQ publishers sharing an H3 connection.
@@ -211,8 +212,9 @@ fn mixed_relay_routes_pooled_sessions_and_fences_track() -> Result[(), ()] {
     rig_settle(mut rig, 40 * MS_NS, true)
     assert_pooled_acked(mut rig.peers[wi])
     let rejected = rig_connect_wt(mut rig, wi, 601 * MS_NS, "https://server/refused")
-    let pending = web_session(mut rig.io, rejected, Client, Subscriber, lim)
-    let rid = moq.relay_add(mut rig.r, take pending, clone(sc))
+    let mut pending = web_session(mut rig.io, rejected, Client, Subscriber, lim)
+    moq.accept_setup(mut pending, mut rig.io, Ok(clone(sc)))
+    let rid = moq.relay_add(mut rig.r, take pending)
     rig_settle(mut rig, 602 * MS_NS, true)
     let refused_remote = pooled_request(rig.peers[wi].wt_events)
     peer_wt_answer(mut rig.peers[wi], refused_remote, Refuse(status: 403))
