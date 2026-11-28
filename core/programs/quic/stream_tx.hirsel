@@ -238,6 +238,10 @@ fn control_frames(mut st: Streams, is_confirmed: bool, cap: u64, mut payload: By
         false), cap, mut payload, mut frames) {
         st.uni_limit_pending = false
     }
+    send_stream_limit_notice(mut st.local_bidi_notice, true, st.local_bidi_limit, cap, mut payload,
+        mut frames)
+    send_stream_limit_notice(mut st.local_uni_notice, false, st.local_uni_limit, cap, mut payload,
+        mut frames)
     let room = connection_room(st)
     let mut conn_blocked = false
     for i in 0u64 .. list.len(st.list) {
@@ -287,6 +291,14 @@ fn control_frames(mut st: Streams, is_confirmed: bool, cap: u64, mut payload: By
         list.append(mut payload, st.seam)
         list.clear(mut st.seam)
         list.push(mut frames, Raw)
+    }
+}
+
+fn send_stream_limit_notice(mut notice: StreamLimitNotice, bidi: bool, limit: u64, cap: u64,
+    mut payload: Bytes, mut frames: List[SentFrame]) {
+    if notice == NoticePending && control(StreamsBlocked(bidi: bidi, limit: limit),
+        StreamsBlockedSent(bidi: bidi, limit: limit), cap, mut payload, mut frames) {
+        notice = NoticeReported
     }
 }
 
@@ -530,7 +542,8 @@ fn has_pending_streams(st: Streams) -> bool {
     if !st.ready {
         return false
     }
-    if st.max_data_pending || st.bidi_limit_pending || st.uni_limit_pending || list.len(
+    if st.max_data_pending || st.bidi_limit_pending || st.uni_limit_pending ||
+        st.local_bidi_notice == NoticePending || st.local_uni_notice == NoticePending || list.len(
         st.cids.retire_out) > 0 || list.len(st.seam) > 0 {
         return true
     }
@@ -570,6 +583,7 @@ fn probeable_frame(f: SentFrame) -> bool {
         DatagramSent(_) => false,
         DataBlockedSent => false,
         StreamBlockedSent(_) => false,
+        StreamsBlockedSent(..) => false,
         Raw => false,
         _ => true,
     }
@@ -632,6 +646,15 @@ fn requeue_frame(mut st: Streams, f: SentFrame, abandoned: bool) {
             }
         },
         DataBlockedSent => (),
+        StreamsBlockedSent(bidi: bidi, limit: limit) => {
+            if bidi {
+                if limit == st.local_bidi_limit {
+                    st.local_bidi_notice = NoticePending
+                }
+            } else if limit == st.local_uni_limit {
+                st.local_uni_notice = NoticePending
+            }
+        },
         Raw => (),
         Data(stream: id, offset: offset, len: len, fin: fin) => {
             if let Some(i) = find(st, id) {

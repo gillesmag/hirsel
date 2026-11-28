@@ -460,10 +460,46 @@ fn send_bound() {
     }
 }
 
-/// bug: A peer, or our own writer, can make a connection hold more than its credit or send_bytes.
-/// oracle: QUIC-9 and QUIC-5 bounds with the configured windows; RFC 9000 §4.1 FLOW_CONTROL_ERROR.
+fn stream_open_reports_blocked(bidi: bool, limit: u64) {
+    let mut server_config = stream_transport(64 * KIB, 16 * KIB, 64 * KIB)
+    server_config.max_streams_bidi = limit
+    server_config.max_streams_uni = limit
+    let mut server = stream_server(take server_config)
+    let mut client = qs3_client()
+    let (c, _) = handshake_pair(mut client, mut server, stream_transport(64 * KIB, 16 * KIB, 64 *
+        KIB))
+    for _ in 0u64 .. limit {
+        let _ = result.unwrap(quic.open(mut client, c, bidi))
+    }
+    if let Error(Limit) = quic.open(mut client, c, bidi) {} else {
+        fail("stream open must refuse once the peer's stream limit is reached")
+    }
+    let mut wire: Bytes = list.with_capacity(1200)
+    let mut packets: List[quic.Output] = list.with_capacity(2)
+    let _ = quic.poll(mut client, 2, mut wire, mut packets)
+    quic.committed(mut client, 2, 0)
+    // An abandoned poll leaves a notification owed at the same advertised limit.
+    let mut at_server: List[quic.Event] = list.new()
+    let mut reported = false
+    for d in capture(mut client, 3) {
+        hand(mut server, 3, CLIENT_ADDR, d, mut at_server)
+        if quic.received_streams_blocked(server) == Some((bidi, limit)) {
+            reported = true
+        }
+    }
+    if !reported {
+        fail("a blocked open must send STREAMS_BLOCKED for the peer's advertised limit")
+    }
+}
+
+/// bug: A peer, or our own writer, can make a connection hold more than its credit or
+/// send_bytes. A blocked open can fail to notify the peer, including after abandoning a poll.
+/// oracle: QUIC-9 and QUIC-5 bounds with the configured windows and QUIC-1 commit rules.
+/// RFC 9000 §4.1 defines FLOW_CONTROL_ERROR and §19.14 defines STREAMS_BLOCKED.
 @test
 fn flow_control_bounds_memory() -> Result[(), ()] {
+    stream_open_reports_blocked(true, 1)
+    stream_open_reports_blocked(false, 0)
     receive_bound(256 * KIB)
     receive_bound(1024 * KIB)
     send_bound()

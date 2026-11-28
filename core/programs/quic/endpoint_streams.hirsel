@@ -24,6 +24,13 @@ fn open_in(mut st: Streams, bidi: bool) -> Result[StreamId, QuicError] {
         st.local_uni_opened
     }
     if opened >= limit {
+        if bidi {
+            if st.local_bidi_notice == NoNotice {
+                st.local_bidi_notice = NoticePending
+            }
+        } else if st.local_uni_notice == NoNotice {
+            st.local_uni_notice = NoticePending
+        }
         return Error(Limit)
     }
     let mut id = opened << 2
@@ -44,10 +51,20 @@ fn open_in(mut st: Streams, bidi: bool) -> Result[StreamId, QuicError] {
 
 pub fn open(mut e: Endpoint, c: ConnectionHandle, bidi: bool) -> Result[StreamId, QuicError] {
     let i = stream_slot(mut e, c)?
+    let mut pending = false
+    let mut opened: Result[StreamId, QuicError] = Error(UnknownConnection)
     if let Some(mut conn) = e.connections[i] {
-        return open_in(mut conn.streams, bidi)
+        opened = open_in(mut conn.streams, bidi)
+        pending = if bidi {
+            conn.streams.local_bidi_notice == NoticePending
+        } else {
+            conn.streams.local_uni_notice == NoticePending
+        }
     }
-    Error(UnknownConnection)
+    if pending {
+        enqueue_ready(mut e, i)
+    }
+    opened
 }
 
 fn writable_send(st: Streams, id: u64) -> Result[u64, QuicError] {

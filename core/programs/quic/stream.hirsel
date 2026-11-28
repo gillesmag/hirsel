@@ -99,10 +99,14 @@ type Stream {
     send: Option[Send]
 }
 
+/// A blocked open owes one notice at the current limit until that notice is staged.
+type StreamLimitNotice: key = NoNotice | NoticePending | NoticeReported
+
 /// What a sent packet carried, kept until it is acknowledged or requeued.
 type SentFrame = Data(stream: u64, offset: u64, len: u64, fin: bool) | ResetSent(u64) | StopSent(
     u64) | MaxDataSent | MaxStreamDataSent(u64) | MaxStreamsSent(bool) | DataBlockedSent
-    | StreamBlockedSent(u64) | DatagramSent(u64) | NewCidSent(u64) | RetireSent(u64) | Raw
+    | StreamBlockedSent(u64) | StreamsBlockedSent(bidi: bool, limit: u64) | DatagramSent(u64)
+    | NewCidSent(u64) | RetireSent(u64) | Raw
 
 /// Who queued a datagram: an owner the caller chose (WebTransport uses its session and
 /// generation) and the owner's own tag. drop_datagrams matches both (QUIC-7).
@@ -166,6 +170,8 @@ type Streams {
     local_uni_limit: u64,
     local_bidi_opened: u64,
     local_uni_opened: u64,
+    local_bidi_notice: StreamLimitNotice,
+    local_uni_notice: StreamLimitNotice,
     credit_bidi_local: u64,
     credit_bidi_remote: u64,
     credit_uni: u64,
@@ -193,12 +199,12 @@ fn no_streams() -> Streams {
         uni_opened: 0, bidi_closed: 0, uni_closed: 0, bidi_limit_pending: false,
         uni_limit_pending: false, peer_max_data: 0, sent_data: 0, written_data: 0,
         data_blocked_at: None, held: 0, send_bytes: 0, reset_stream_at: false, local_bidi_limit: 0,
-        local_uni_limit: 0, local_bidi_opened: 0, local_uni_opened: 0, credit_bidi_local: 0,
-        credit_bidi_remote: 0, credit_uni: 0, turn: 0, inflight: list.new(),
-        inflight_frames: list.new(), seam: b"", datagrams: list.new(), staged_datagrams: list.new(),
-        datagram_seq: 0, peer_datagram: 0, datagrams_sent: 0, datagrams_late: 0,
-        datagrams_late_total: 0, datagram_room: 0, datagrams_refused: 0, payload_copied: 0,
-        cids: no_cids())
+        local_uni_limit: 0, local_bidi_opened: 0, local_uni_opened: 0, local_bidi_notice: NoNotice,
+        local_uni_notice: NoNotice, credit_bidi_local: 0, credit_bidi_remote: 0, credit_uni: 0,
+        turn: 0, inflight: list.new(), inflight_frames: list.new(), seam: b"",
+        datagrams: list.new(), staged_datagrams: list.new(), datagram_seq: 0, peer_datagram: 0,
+        datagrams_sent: 0, datagrams_late: 0, datagrams_late_total: 0, datagram_room: 0,
+        datagrams_refused: 0, payload_copied: 0, cids: no_cids())
 }
 
 fn page_count(window: u64) -> u64 {

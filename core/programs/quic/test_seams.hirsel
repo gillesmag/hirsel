@@ -23,6 +23,18 @@ pub fn live_connections(e: Endpoint) -> u64 {
     e.live
 }
 
+/// Read a STREAMS_BLOCKED frame from the last opened 1-RTT packet.
+pub fn received_streams_blocked(e: Endpoint) -> Option[(bool, u64)] {
+    let mut frames = result.unwrap(codec.frames(e.plain, codec.Span(at: 0, len: list.len(e.plain)),
+        OneRtt, 0))
+    while let Some(frame) = result.unwrap(codec.next_frame(e.plain, mut frames)) {
+        if let StreamsBlocked(bidi: bidi, limit: limit) = frame {
+            return Some((bidi, limit))
+        }
+    }
+    None
+}
+
 /// P1-5 seam: set the handle counter near the 2^32 wrap boundary so a law can exercise
 /// handle reuse and wraparound without 2^32 real Initials.
 pub fn set_next_handle(mut e: Endpoint, next: u64) {

@@ -253,9 +253,13 @@ fn receive_max_data(mut st: Streams, handle: ConnectionHandle, limit: u64, mut e
 
 fn receive_max_streams(mut st: Streams, bidi: bool, limit: u64) {
     if bidi {
-        st.local_bidi_limit = order.max(st.local_bidi_limit, limit)
-    } else {
-        st.local_uni_limit = order.max(st.local_uni_limit, limit)
+        if limit > st.local_bidi_limit {
+            st.local_bidi_limit = limit
+            st.local_bidi_notice = NoNotice
+        }
+    } else if limit > st.local_uni_limit {
+        st.local_uni_limit = limit
+        st.local_uni_notice = NoNotice
     }
 }
 
