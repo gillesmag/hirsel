@@ -1768,8 +1768,7 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
     let mut base = cut_page_base(db, holders, staged)?
     let lineage_rows = settle_lineage_kills(cut_lineage_rows(db, delta, branches,
         staged.queue.added)?, db, delta, staged.queue, mut base.locations.packs)?
-    failure_result_from_rep(catalog.over_ceiling(base.account, txn.available_resident(db.accounting,
-        db.call_streams.keyed_credit)))?
+    check_cut_resident(db, delta, base.account)?
     let manifest_bytes = cut_manifest_size(db, delta)
     let d = log_directory(db)?
     let mut next_stamp = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(

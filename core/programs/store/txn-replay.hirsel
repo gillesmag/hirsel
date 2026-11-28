@@ -131,7 +131,10 @@ pub fn journal_apply_ops(file: String, mut ids: u64, mut tree: pages.PageTree, o
                             list.len(bytes_value)) != place.checksum {
                             return Error(format.disk_fault(file, place.offset, Checksum))
                         }
-                        Some(arc.new(types.copied(bytes_value)?))
+                        Some(manifest.disk_allocation(scoped fn() -> Result[Arc[Bytes],
+                            types.Failure] {
+                            Ok(arc.new(types.copied(bytes_value)?))
+                        })?)
                     },
                     None => None,
                 }

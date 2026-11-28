@@ -206,7 +206,8 @@ pub fn validate_bucket_preview(mut client: std.object.Client, locator: history.H
 
 pub fn history_open_checkpoint(mut source: history.ObjectPackRead, head: history.HistoryHead,
     mark: history.HistoryMark, checkpoint_data: Bytes, take page_record: manifest.PageManifest,
-    ceiling: u64) -> Result[(pager.JournalReplay, manifest.LoadedPageStore), types.Failure] waits {
+    ceiling: Option[u64]) -> Result[(pager.JournalReplay, manifest.LoadedPageStore),
+    types.Failure] waits {
     source.locator = history.history_locator(mut source.client, head, mark, checkpoint_data,
         source.deadline)?
     let name = history.history_read_key("m-", mark.manifest)?
@@ -241,7 +242,9 @@ pub fn history_open_checkpoint(mut source: history.ObjectPackRead, head: history
             checkpoint: take inventory))
     }
     replay.next_node = order.max(replay.next_node, cell.get(source.direct_floor))
-    catalog.over_ceiling(journal.journal_account(replay)?, ceiling)?
+    if let Some(ceiling_bytes) = ceiling {
+        catalog.over_ceiling(journal.journal_account(replay)?, ceiling_bytes)?
+    }
     Ok((take replay, take loaded))
 }
 

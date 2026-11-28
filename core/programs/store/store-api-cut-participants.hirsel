@@ -20,6 +20,16 @@ type HolderDelta = NoHolderChange | AddHead(pages.Head, String) | RemoveHead(u64
     pages.Pin) | RemovePins(List[u64]) | ReplacePin(u64, pages.Pin) | ReplaceMain(ProposedMain,
     Option[u64])
 
+fn check_cut_resident(db: Db, delta: HolderDelta, account: u64) -> Result[(), Error] {
+    match delta {
+        NoHolderChange => Ok(()),
+        RemoveHead(_) => Ok(()),
+        RemovePins(_) => Ok(()),
+        _ => failure_result_from_rep(catalog.over_ceiling(account, txn.available_resident(
+            db.accounting, db.call_streams.keyed_credit))),
+    }
+}
+
 fn cut_input(db: Db, delta: HolderDelta) -> manifest.CutInput[in db, in delta] {
     let change: manifest.CutChange = match delta {
         NoHolderChange => CutUnchanged,

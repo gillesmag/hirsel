@@ -933,13 +933,6 @@ fn bucket_m2_law_admit(d: Dir, tasks: Tasks, r: Random, sim: BucketSim) -> Resul
     requested.create = false
     requested.expect = Some(store_key_from_rep(head.store))
     requested.claim_auth = Some(bucket_law_adopt_auth())
-    requested.resident_limit = 0
-    let small = history_open_register(mut source, sim.time, r, requested, "bucket", mut workspace,
-        BUCKET_LAW_OP_MS)
-    if let Error(Full(Resident(_))) = small {} else {
-        fail("the claim did not admit the restored state before fencing")
-    }
-    requested.resident_limit = 1048576
     requested.activation = Some(3)
     let stale = history_open_register(mut source, sim.time, r, requested, "bucket", mut workspace,
         BUCKET_LAW_OP_MS)
@@ -951,6 +944,7 @@ fn bucket_m2_law_admit(d: Dir, tasks: Tasks, r: Random, sim: BucketSim) -> Resul
         mut source.client, mut incumbent, authority, mut workspace, source.deadline))? else {
         fail("the refused open fenced the incumbent")
     }
+    requested.resident_limit = 0
     requested.activation = Some(0)
     let (take claimed, take loaded_state) = history_open_register(mut source, sim.time, r,
         requested, "bucket", mut workspace, BUCKET_LAW_OP_MS)?

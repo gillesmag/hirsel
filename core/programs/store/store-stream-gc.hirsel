@@ -91,9 +91,11 @@ pub fn stream_gc_new(reg: format.StreamRegister) -> StreamGcState {
 // so callers fall back to INDEX frames from `low` (§12.11.10 quarantine).
 pub fn stream_xindex_fetch(mut client: std.object.Client, dir: String, sid: types.HostStreamIdRep,
     meta: format.RegIndex, deadline: u64) -> Result[Option[format.XIndex], types.Failure] waits {
-    let mut name = string.with_capacity(32)
-    stream_xindex_key(mut name, meta.k)
-    let key = stream_key(dir, name)
+    let key = manifest.disk_allocation(scoped fn() -> Result[String, types.Failure] {
+        let mut name = string.with_capacity(32)
+        stream_xindex_key(mut name, meta.k)
+        Ok(stream_key(dir, name))
+    })?
     let mut buf: Bytes = list.new()
     types.capacity(list.try_reserve(mut buf, meta.len))?
     let (take outcome, take back) = std.object.fetch(mut client, key, take buf, deadline)

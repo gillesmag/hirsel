@@ -172,8 +172,8 @@ fn object_follow_replay(mut source: history.ObjectPackRead, latest: history.Hist
                 limits_to_rep(default_limits())))?
             failure_result_from_rep(catalog.over_ceiling(failure_result_from_rep(
                 journal.journal_account(initial))?, ceiling))?
-            return history_rebase_suffix(mut source, latest, old.current.entry, take initial,
-                ceiling)
+            return history_rebase_suffix(mut source, latest, old.current.entry, take initial, Some(
+                ceiling))
         }
     }
     history_paged_capture(mut source, latest, ceiling)

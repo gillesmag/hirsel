@@ -48,7 +48,9 @@ pub fn stream_resolve_404(mut client: std.object.Client, mut lane: StreamLane,
     seq: u64, in_sealed_range: bool, seen_higher_batch: bool, deadline: u64) -> Result[Option[
     TailBatch], types.Failure] waits {
     stream_reg_read(mut lane, mut client, deadline)?
-    let head_key = stream_key(place_prefix, "head")
+    let head_key = types.capacity(bound bytes format.round8(string.byte_len(place_prefix) + 4) {
+        stream_key(place_prefix, "head")
+    })?
     let mut head_scratch: Bytes = list.new()
     types.capacity(list.try_reserve(mut head_scratch, order.max(65776u64, list.len(head_witness))))?
     let _ = history.history_fetch(mut client, head_key, mut head_scratch, deadline)?

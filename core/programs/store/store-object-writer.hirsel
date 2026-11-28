@@ -564,8 +564,7 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
     let mut base = cut_page_base(db, holders, staged)?
     let lineage_rows = settle_lineage_kills(cut_lineage_rows(db, delta, branches,
         staged.queue.added)?, db, delta, staged.queue, mut base.locations.packs)?
-    failure_result_from_rep(catalog.over_ceiling(base.account, txn.available_resident(db.accounting,
-        db.call_streams.keyed_credit)))?
+    check_cut_resident(db, delta, base.account)?
     if let Some(wanted) = target {
         if let Some(problem) = types.journal_floor(wanted.checkpoint, wanted.journal,
             wanted.frame) {

@@ -46,7 +46,7 @@ fn object_floor_loaded(mut source: history.ObjectPackRead, captured: history.His
         return Ok(None)
     }
     let (take recovered, _) = history_open_checkpoint(mut source, captured, mark, raw,
-        take manifest, ceiling)?
+        take manifest, Some(ceiling))?
     let resident = journal.journal_account(recovered)?
     let pager.JournalReplay(state: take state, next_node: stamp, ..) = take recovered
     Ok(Some(follow_capture(captured.store, take state, resident, None, 0, catalog.stamp_after(

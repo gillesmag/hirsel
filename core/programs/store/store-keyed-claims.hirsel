@@ -215,25 +215,26 @@ fn rebuild_keyed_credit(mut db: Db, uncovered: u64, journal_limit: u64) -> Resul
     if list.len(roots.keyed) == 0 {
         return Ok(())
     }
-    let open_slot: u64 = int.widen(txn.CLAIM_OPEN)
-    let mut cursor = std.page.cursor_open(roots.keyed[open_slot].root, None, true, false)
-    let prefix_bytes: Bytes = list.new()
-    let mut credit = format.no_keyed_credit()
-    while let Some((take key, _)) = std.page.cursor_next_key(mut cursor, prefix_bytes) {
-        let op_end = failure_result_from_rep(txn.claim_op_end(key))?
-        let Some(raw_policy) = pages.keyed_lookup(roots.keyed, txn.KEYED_OPS, list.slice(key, 0,
-            op_end)) else {
-            return Error(failure_from_rep(pages.malformed(0)))
+    let credit = disk_allocation(scoped fn() -> Result[format.KeyedCredit, Error] {
+        let open_slot: u64 = int.widen(txn.CLAIM_OPEN)
+        let mut cursor = std.page.cursor_open(roots.keyed[open_slot].root, None, true, false)
+        let prefix_bytes: Bytes = list.new()
+        let mut recovered = format.no_keyed_credit()
+        while let Some((take key, _)) = std.page.cursor_next_key(mut cursor, prefix_bytes) {
+            let op_end = failure_result_from_rep(txn.claim_op_end(key))?
+            let Some(raw_policy) = pages.keyed_lookup(roots.keyed, txn.KEYED_OPS, list.slice(key, 0,
+                op_end)) else {
+                return Error(failure_from_rep(pages.malformed(0)))
+            }
+            let Some(raw_claim) = pages.keyed_lookup(roots.keyed, format.CLAIMS, key) else {
+                return Error(failure_from_rep(pages.malformed(0)))
+            }
+            let policy = read_keyed_policy(raw_policy)?
+            recovered = txn.add_keyed_credit(recovered, claim_terminal_credit(db.accounting.ceiling,
+                policy, list.len(raw_claim)))
         }
-        let Some(raw_claim) = pages.keyed_lookup(roots.keyed, format.CLAIMS, key) else {
-            return Error(failure_from_rep(pages.malformed(0)))
-        }
-        let policy = read_keyed_policy(raw_policy)?
-        credit = txn.add_keyed_credit(credit, claim_terminal_credit(db.accounting.ceiling, policy,
-            list.len(raw_claim)))
-    }
-    failure_result_from_rep(catalog.over_ceiling(int.saturating_add(db.accounting.resident,
-        int.saturating_add(credit.resident, credit.padding)), db.accounting.ceiling))?
+        Ok(recovered)
+    })?
     if let Some(room) = txn.journal_refusal(uncovered, credit.journal, journal_limit) {
         return Error(Full(Journal(room)))
     }

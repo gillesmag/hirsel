@@ -1,5 +1,5 @@
 fn history_load_admitted(mut read_source: history.ObjectPackRead, head: history.HistoryHead,
-    ceiling: u64) -> Result[pager.JournalReplay, Error] waits {
+    ceiling: Option[u64]) -> Result[pager.JournalReplay, Error] waits {
     let (take replay, take checkpoint_state) = history_paged_load(mut read_source, head, ceiling)?
     let owners = disk_allocation(scoped fn() -> Result[Map[manifest.IncomingEdge, u64], Error] {
         Ok(manifest.located_owners(checkpoint_state.manifest))
@@ -10,6 +10,13 @@ fn history_load_admitted(mut read_source: history.ObjectPackRead, head: history.
         list.new())
     read_source.admitted_base = Some(history.recovered_open_base(page_record, take pages))
     Ok(take replay)
+}
+
+fn open_place_prefix(client: std.object.Client) -> Result[String, Error] {
+    disk_allocation(scoped fn() -> Result[String, Error] {
+        let std.object.Bucket(prefix: take prefix_name, ..) = std.object.bucket_config(client)
+        Ok(take prefix_name)
+    })
 }
 
 fn history_claim_matches_pair(expected: Claim, current: history.HistoryPair) -> bool {
@@ -42,13 +49,17 @@ fn history_check_claim_auth(options: Options, current: history.HistoryPair) -> R
             match auth.class {
                 // An operator Adopt is pinned to the first pair it admits:
                 // the open's later iterations check against that pair.
-                Adopt => return Ok(ClaimAuth(expect: Some(claim_from_pair(current)?),
-                    attempt: clone(auth.attempt), class: Adopt)),
+                Adopt => return disk_allocation(scoped fn() -> Result[ClaimAuth, Error] {
+                    Ok(ClaimAuth(expect: Some(claim_from_pair(current)?), attempt: clone(
+                        auth.attempt), class: Adopt))
+                }),
                 _ => return Error(Missing("claim_auth")),
             }
         },
     }
-    Ok(clone(auth))
+    disk_allocation(scoped fn() -> Result[ClaimAuth, Error] {
+        Ok(clone(auth))
+    })
 }
 
 // A validated successor (STORE-SPEC §12.3): the head that replaced the
@@ -182,24 +193,27 @@ fn history_open_existing[T](mut read_source: history.ObjectPackRead, c: Clock, r
     let mut pause = 10u64
     // The slot's grant (epoch, inc, next seq), taken once for the first head.
     let mut granted: Option[(u64, u64, u64)] = None
-    let mut opening: Options = clone(options)
+    let mut opening = disk_allocation(scoped fn() -> Result[Options, Error] {
+        Ok(clone(options))
+    })?
     loop {
         if std.object.deadline_after_ms(read_source.client, 0) >= read_source.deadline {
             return Error(Lost)
         }
         let auth = history_check_open(read_source.client, selected, requested_levels,
             authority_kind, opening)?
-        opening.claim_auth = Some(clone(auth))
+        opening.claim_auth = Some(disk_allocation(scoped fn() -> Result[ClaimAuth, Error] {
+            Ok(clone(auth))
+        })?)
         let reserved = cell.get(read_source.direct_floor)
         let trial = match replace(mut admitted, None) {
             Some((base, take replay)) if selected.head.checkpoint.seq <= base.entry.seq => {
                 if selected.head.floor < base.floor {
                     return Error(failure_from_rep(format.disk_fault("head", 72, Malformed)))
                 }
-                history_rebase_suffix(mut read_source, selected.head, base.entry, take replay,
-                    options.resident_limit)
+                history_rebase_suffix(mut read_source, selected.head, base.entry, take replay, None)
             },
-            _ => history_load_admitted(mut read_source, selected.head, options.resident_limit),
+            _ => history_load_admitted(mut read_source, selected.head, None),
         }
         let replay = match take trial {
             Error(Changed(_)) if cell.get(read_source.direct_floor) > reserved => continue,
@@ -242,7 +256,7 @@ fn history_open_existing[T](mut read_source: history.ObjectPackRead, c: Clock, r
                         return Error(Lost)
                     },
                     None => {
-                        let place_prefix = std.object.bucket_config(read_source.client).prefix
+                        let place_prefix = open_place_prefix(read_source.client)?
                         let (inc, next_seq) = failure_result_from_rep(host_stream.slot_attach(
                             mut attaching, store_key_to_rep(store_key_from_rep(head.store)),
                             head.pair.epoch + 1, place_prefix, limits_to_rep(limits_from_rep(
@@ -305,7 +319,7 @@ fn history_open_existing[T](mut read_source: history.ObjectPackRead, c: Clock, r
 }
 
 fn history_rebase_suffix(mut read_source: history.ObjectPackRead, head: history.HistoryHead,
-    from: pages.HistoryRef, take initial: pager.JournalReplay, ceiling: u64) -> Result[
+    from: pages.HistoryRef, take initial: pager.JournalReplay, ceiling: Option[u64]) -> Result[
     pager.JournalReplay, Error] waits {
     let suffix = failure_result_from_rep(history.history_suffix(mut read_source.client, head, from,
         read_source.deadline))?

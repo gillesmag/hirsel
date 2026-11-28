@@ -68,7 +68,9 @@ fn capture_object_event(mut client: std.object.Client, prefix: String, id: types
                 if let Some(place) = fixed {
                     let ref = history.direct_history_ref(place)
                     let rel = failure_result_from_rep(history.history_read_key("p-", ref))?
-                    let path = host_stream.stream_key(prefix, rel)
+                    let path = disk_allocation(scoped fn() -> Result[String, Error] {
+                        Ok(host_stream.stream_key(prefix, rel))
+                    })?
                     let raw = failure_result_from_rep(history.history_read_object(mut client, path,
                         ref, deadline))?
                     let frame = failure_result_from_rep(history.verify_group_pack(path, id, place,

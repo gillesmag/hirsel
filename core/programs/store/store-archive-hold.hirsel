@@ -218,7 +218,6 @@ fn disk_start_with_mode(d: Dir, c: Clock, r: Random, options: Options, mode: Arc
         forked: take forked, ..) = take replay
     failure_result_from_rep(txn.check_stream_quota(state.tips[0u64].roots.streams,
         options.streams_max))?
-    failure_result_from_rep(catalog.over_ceiling(live_bytes, options.resident_limit))?
     let resident_pages = disk_allocation(scoped fn() -> Result[u64, Error] {
         let roots = failure_result_from_rep(types.capacity(pages.state_roots(state)))?
         Ok(int.saturating_add(manifest.resident_images(roots, Some(view loaded.lists)),
@@ -242,7 +241,7 @@ fn disk_start_with_mode(d: Dir, c: Clock, r: Random, options: Options, mode: Arc
     let kept_receipts = failure_result_from_rep(manifest.cleanup_page_manifest_with_holds(d,
         page_record, take holds))?
     // Fence the removal of an orphan END before making its successor HEADER.
-    let orphan_end = failure_result_from_rep(types.capacity(manifest.disk_path("j-", seq, ".end")))?
+    let orphan_end = failure_result_from_rep(manifest.journal_path(seq, ".end"))?
     let _ = failure_result_from_rep(manifest.disk_remove_optional(d, orphan_end))?
     failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
     let mut creation = failure_result_from_rep(journal.disk_creation_block())?
@@ -467,6 +466,9 @@ fn open_started(tasks: Tasks, d: Dir, c: Clock, r: Random, options: Options,
     let mut db = disk_allocation(scoped fn() -> Result[Db, Error] {
         Ok(empty_db(c, id, options))
     })?
+    let held_options = disk_allocation(scoped fn() -> Result[Options, Error] {
+        Ok(clone(options))
+    })?
     let mut state = take recovered
     let mut reader_state = pager.disk_pager_state(None)
     if std.omap.len(manifest.direct_packs(page_disk).rows.values) != 0 {
@@ -510,7 +512,7 @@ fn open_started(tasks: Tasks, d: Dir, c: Clock, r: Random, options: Options,
     let archive_hold = manifest.recovered_archive_hold(binding_id, None, archive_prev_first,
         take held_receipts)
     db.disk = Some(DiskState(scrub_reader: None, preview: take preview, random: r, open: seq,
-        options: clone(options), transfer: transfer.new_state(),
+        options: take held_options, transfer: transfer.new_state(),
         retention: journal.record_retention(cut_first, recorded_after), packs: take page_disk,
         archive_hold: take archive_hold, pending_binding: None, archiver: None, backend: DirBackend(
         take directory), tasks, tiered: take reader_state))

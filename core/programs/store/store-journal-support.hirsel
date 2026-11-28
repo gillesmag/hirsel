@@ -1,6 +1,6 @@
 pub fn check_list_pack(d: Dir, id: types.StoreKey, seq: u64, next_stamp: u64, offsets: List[u64]) ->
     Result[pages.PagePack, types.Failure] waits {
-    let path = types.capacity(manifest.disk_path("p-", seq, ""))?
+    let path = manifest.paged_pack_path(seq)?
     let opened = manifest.disk_io(host.open(d, path, Read))?
     let mut input = journal_input(take opened, false)?
     let header = manifest.disk_read_header(path, manifest.journal_prefix(mut input, path, 0, 72)?,

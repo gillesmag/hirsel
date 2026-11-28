@@ -95,6 +95,103 @@ fn replay_law_capture(db: Db, d: Dir, c: Clock, floor: u64, wanted: u64) -> Resu
     Ok(())
 }
 
+fn replay_law_lower_resident(root: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    // AP15 charges 260 bytes for the table and 94 per row. The new ceiling
+    // blocks another put while the store holds 128 rows, but allows draining.
+    let limit = 4096u64
+    for change_mode in 0u64 .. 2 {
+        let dir = disk_test_directory(root)
+        let mut options = journal_crash_options()
+        options.limits = Some(small_place_limits())
+        let mut db = open(tasks, dir, c, r, options)?
+        let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+        let mut rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+        let Committed(written) = run(mut db, None, rows, fn(mut tx, rows_h) -> Result[(), Error] {
+            for key in 0u64 .. 128 {
+                put(mut tx, rows_h, key, key + 10)?
+            }
+            Ok(())
+        })? else {
+            fail("resident reopen fixture did not commit")
+        }
+        durable(mut db, written.ticket)?
+        if change_mode == 0 {
+            db.accounting.ceiling = limit
+            edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
+                state.options.resident_limit = limit
+            })
+        } else {
+            close(take db)?
+            options.resident_limit = limit
+            options.limits = None
+            let written_manifest = failure_result_from_rep(manifest.read_page_manifest_bytes(dir))?
+            let undersized = bound bytes 65536 {
+                open_authority(tasks, log_authority(dir), c, r, options)
+            }
+            let Ok(Error(Refusal(error: Full(Allocation(room)), authority: take returned))) =
+                take undersized else {
+                fail(
+                    "an undersized Directory opener must return its Authority and allocation refusal")
+            }
+            if room.requested <= room.available {
+                fail("the refused Directory allocation would fit its grant")
+            }
+            if failure_result_from_rep(manifest.read_page_manifest_bytes(dir))? !=
+                written_manifest {
+                fail("the refused Directory recovery published a manifest")
+            }
+            db = match open_authority(tasks, take returned, c, r, options) {
+                Ok(take opened) => take opened,
+                Error(Refusal(error: Full(Resident(_)), ..)) => fail(
+                    "resident reopen refused already admitted rows"),
+                Error(Refusal(error: take problem, ..)) => return Error(take problem),
+            }
+            rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+        }
+        if accounts(db).logical != 12292 {
+            fail("the lowered resident limit changed the recovered account")
+        }
+        {
+            let read = reader(db, 0)?
+            let snap = snapshot(db)
+            for key in 0u64 .. 128 {
+                if get(read, snap, rows, key)? != Some(key + 10) {
+                    fail("lower resident ceiling lost an admitted row")
+                }
+            }
+        }
+        let add = fn(mut tx: Tx, rows_h: Table[u64, u64]) -> Result[(), Error] {
+            put(mut tx, rows_h, 128, 138)
+        }
+        match run(mut db, None, rows, add)? {
+            Refused(Resident(room)) if room.requested == 12386 && room.available == limit => (),
+            _ => fail("the new resident ceiling must refuse admission while usage exceeds it"),
+        }
+        if get(reader(db, 0)?, snapshot(db), rows, 128)? != None {
+            fail("the refused write left a row")
+        }
+        let Committed(_) = run(mut db, None, rows, fn(mut tx, rows_h) -> Result[(), Error] {
+            for key in 1u64 .. 128 {
+                let _ = delete(mut tx, rows_h, key)?
+            }
+            Ok(())
+        })? else {
+            fail("the new resident ceiling must allow draining admitted rows")
+        }
+        let Committed(granted) = run(mut db, None, rows, add)? else {
+            fail("the new resident ceiling must admit after usage drains")
+        }
+        durable(mut db, granted.ticket)?
+        if accounts(db).logical != 448 || get(reader(db, 0)?, snapshot(db), rows, 128)? != Some(
+            138u64) {
+            fail("the admitted put did not leave the expected rows and account")
+        }
+        close(take db)?
+    }
+    Ok(())
+}
+
 @test
 fn journal_test_live_replay_versions(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
@@ -142,5 +239,6 @@ fn journal_test_live_replay_versions(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     }
     durable(mut db, ticket(admitted))?
     replay_law_capture(db, dir, c, floor, base + 5)?
-    close(take db)
+    close(take db)?
+    replay_law_lower_resident(d, c, r, tasks)
 }

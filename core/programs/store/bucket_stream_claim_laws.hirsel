@@ -1,96 +1,128 @@
 // L90 laws for the claim of an attached Place (STORE-SPEC §12.11.5,
 // §12.11.6). Each oracle is the request log and the register's final body,
 // counted from the spec's own schedule, never the store under test.
-// The claimant B of L90-Q4: X's Place prefix on its own slot, with a
-// resident limit that fits X's history through n - 1 and not through n.
+// L90-Q4's claimant uses a limit that fits the first two rows, but not
+// the third row acknowledged between its pre-scan and the hold.
 type Q4Claimant: send {
     endpoint: std.sim.s3.Endpoint,
     clock: Clock,
     tasks: Tasks,
     r: Random,
     slot: JournalSlot,
-    limit: u64
+    limit: u64,
+    refuse_allocation: bool
 }
 
-// B's open must end `Full(Resident)`. Any other end is the law's failure.
 fn stream_q4_claim(take b: Q4Claimant) -> Result[(), Error] waits {
-    let Q4Claimant(endpoint, clock, tasks, r, slot: take slot, limit) = take b
+    let Q4Claimant(endpoint, clock, tasks, r, slot: take slot, limit, refuse_allocation) = take b
     let client = stream_endpoint_client(endpoint, clock, tasks, 201, "p1/", "us-east-1")?
-    let attached = streamed(object_authority(take client, "bucket", BUCKET_LAW_OP_MS), take slot)?
     let mut options = bucket_order_options(false)
     options.head_poll_ms = 1000
     options.resident_limit = limit
-    match open_authority(tasks, take attached, clock, r, options) {
-        Ok(take db) => {
-            let _ = close(take db)
-            fail("L90-Q4: B served X past a delta it cannot hold")
-        },
-        Error(Refusal(error: take problem, ..)) => match take problem {
-            Full(Resident(_)) => Ok(()),
-            take other => Error(take other),
-        },
+    options.streams_max = Some(1)
+    if refuse_allocation {
+        return stream_q4_allocation(take client, slot, clock, r, options)
     }
+    let attached = streamed(object_authority(take client, "bucket", BUCKET_LAW_OP_MS), take slot)?
+    let mut db = open_authority(tasks, take attached, clock, r, options) ?=> |Refusal(
+        error: take problem, ..)| take problem
+    if bucket_law_rows(mut db)? != 3 {
+        fail("L90-Q4: the claimant lost an acknowledged row")
+    }
+    let new_stream = law_stream_name(b"q4", keyed_time(db))
+    match admit(mut db, new_stream, 0, digest_for("q4")) {
+        Error(Full(Resident(room))) if room.requested > limit && room.available == limit => (),
+        _ => fail("L90-Q4: the claimant did not enforce its ceiling on new admission"),
+    }
+    if bucket_law_rows(mut db)? != 3 {
+        fail("L90-Q4: the refused admission changed the acknowledged rows")
+    }
+    let mut observer = stream_endpoint_client(endpoint, clock, tasks, 202, "", "us-east-1")?
+    let (take marker, _) = std.object.fetch(mut observer, "q4-end", list.new(),
+        std.object.deadline_after_ms(observer, BUCKET_LAW_OP_MS))
+    if let Error(NotFound) = marker {} else {
+        fail("L90-Q4: the marker key was found")
+    }
+    close(take db)
 }
 
-// L90-Q4 (§12.11.5 step 4, §12.11.6 rule b): A acks X's frame n after B's
-// pre-scan and before B's hold applies; B's resident limit fits n - 1 and not
-// n. B returns `Full(Resident)` and writes no H, its row ends Abandoned, A
-// unholds it by (b) and acks X's next commit, and a later claimant C reads n
-// and n + 1. Red for a claimant that cuts its delta at its pre-scan point: it
-// admits n - 1 and serves X. Rule (e): every head PUT B attempts in the window
-// counts, whatever its status, and one token is the row B held, the row B
-// abandoned and the row A's unhold removed; red for a claimant that leaves its
-// hold behind on a failure, or that sends any H after one.
+fn stream_q4_allocation(take client: std.object.Client, slot: JournalSlot, c: Clock, r: Random,
+    options: Options) -> Result[(), Error] waits {
+    let config = history.object_history_config(std.object.bucket_config(client), "bucket")
+    let authority = failure_result_from_rep(history.history_config_bytes(config))?
+    let mut source = history.history_reader(take client, 0)
+    source.writer_claim = true
+    let mut opening = Some(take source)
+    let mut link = Some(failure_result_from_rep(host_stream.slot_link(slot.inner))?)
+    let mut workspace = failure_result_from_rep(history.history_buffers(65536))?
+    let outcome = history_open_with(mut opening, c, r, options, config.levels, 1, take authority,
+        mut workspace, BUCKET_LAW_OP_MS, mut link, fn(_id: StoreId, _epoch: u64, _deferred: bool,
+        _client: std.object.Client, replay: pager.JournalReplay) -> Result[(), Error] {
+        if failure_result_from_rep(journal.journal_account(replay))? <= 2000 {
+            fail("L90-Q4: the allocation attempt ran before the held delta was recovered")
+        }
+        // The claimant's entire task grant is 32 MiB. Its private recovery
+        // state is live, so it cannot reserve another 32 MiB before H.
+        match (bound bytes 33554432 {
+            ()
+        }) {
+            Error(problem) => Error(Full(Allocation(problem))),
+            Ok(()) => fail("L90-Q4: the claimant exceeded its task grant"),
+        }
+    })
+    if let Error(Full(Allocation(room))) = take outcome {
+        if room.requested == 33554432 && room.available < 33554432 {
+            if let Some(_) = opening {
+                return Ok(())
+            }
+        }
+    }
+    fail("L90-Q4: the failed allocation did not return the claimant's transport and refusal")
+}
+
+// A acks X's third row after B's pre-scan. B keeps that row on takeover
+// even though it takes the recovered account past B's own resident limit.
 @test
 fn bucket_stream_claim_admission(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    stream_q4_case(c, r, tasks, false)?;
+    stream_q4_case(c, r, tasks, true)
+}
+
+fn stream_q4_case(c: Clock, r: Random, tasks: Tasks, refuse_allocation: bool) -> Result[(),
+    Error] waits {
     let reg = stream_service_key(string.from("reg"))
-    // PUT 1 of `reg` creates it and PUT 2 elects incarnation 1, so PUT 3 is
-    // B's hold and PUT 4 B's abandon. Each is held at the service until the
-    // law's release GET, so the law reads the held row between them.
-    let mut holds: List[std.sim.s3.Hold] = list.with_capacity(2)
+    // PUT 1 creates the register, PUT 2 elects incarnation 1, and PUT 3 is
+    // B's hold. Park the hold while A commits the third row.
+    let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(reg), from: 3, count: 1,
         until: Requested("GET", "q4-release", 1), then: Apply))
-    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(reg), from: 4, count: 1,
-        until: Requested("GET", "q4-abandon", 1), then: Apply))
     let s = bucket_law_sim_holds(tasks, c, 89, None, list.new(), take holds, std.sim.world.plan(89))
-    let outcome = stream_q4_run(s, tasks, r, reg)
+    let outcome = stream_q4_run(s, tasks, r, reg, refuse_allocation)
     let report = bucket_law_report(take s)
-    let token = outcome?
-    // Between A's attach and A's close the spec's schedule writes `reg` three
-    // times (B's hold, B's abandon, A's unhold) and X's head never.
-    let mut window = false
+    match take outcome {
+        Error(Full(Resident(_))) => fail("L90-Q4: takeover refused already admitted rows"),
+        take other => other?,
+    }
+    let mut released = false
     let mut heads = 0u64
-    let mut regs = 0u64
     for q in report.requests {
-        if q.method == "GET" && q.key == "q4-start" {
-            window = true
+        if q.method == "GET" && q.key == "q4-release" {
+            released = true
         }
         if q.method == "GET" && q.key == "q4-end" {
-            window = false
+            break
         }
-        if window && q.method == "PUT" && q.key == "p1/head" {
+        if q.method == "PUT" && q.key == "p1/head" && released {
             heads += 1
         }
-        if window && q.method == "PUT" && q.status == 200 && q.key == reg {
-            regs += 1
-        }
     }
-    if heads != 0 {
-        fail("L90-Q4: B sent a PUT of X's head after a failed admission")
+    let expected_heads = if refuse_allocation {
+        0u64
+    } else {
+        1u64
     }
-    if regs != 3 {
-        fail("L90-Q4: `reg` was written other than B's hold and abandon and A's unhold")
-    }
-    // A's unhold removed B's Abandoned row.
-    let Some(final) = map.get(report.objects, reg) else {
-        fail("L90-Q4: `reg` is gone")
-    }
-    let body = failure_result_from_rep(manifest.stream_register_decode(final.data,
-        host_stream_id_to_rep(stream_law_sid()), 0))?
-    for row in body.rows {
-        if row.abandoned || row.token == store_key_to_rep(token) {
-            fail("L90-Q4: B's Abandoned row outlived A's unhold")
-        }
+    if heads != expected_heads {
+        fail("L90-Q4: the head publication did not match the claimant's admission")
     }
     Ok(())
 }
@@ -117,16 +149,16 @@ fn stream_q4_one(rows: List[format.RegRow], abandoned: bool, take why: String) -
     Ok(store_key_from_rep(row.token))
 }
 
-fn stream_q4_run(s: BucketSim, tasks: Tasks, r: Random, reg: String) -> Result[StoreId,
-    Error] waits {
+fn stream_q4_run(s: BucketSim, tasks: Tasks, r: Random, reg: String, refuse_allocation: bool) ->
+    Result[(), Error] waits {
     let plan = stream_service_plan(4)
     let mut service = stream_service_start(s, tasks, s.time, r, plan)?
-    // X is made standalone with its table declared, since a schema seal is a
-    // cut and an attached Place does not cut; A then attaches it (§12.11.5,
-    // "No ATTACH").
+    // Declare the table before attaching, since a schema seal is a cut.
     let client_x = stream_service_client(s, tasks, 84, "p1/", "us-east-1")?
+    let mut genesis_options = bucket_order_options(true)
+    genesis_options.limits = Some(small_place_limits())
     let mut made = open_authority(tasks, object_authority(take client_x, "bucket",
-        BUCKET_LAW_OP_MS), s.time, r, bucket_order_options(true)) ?=> |Refusal(error: take problem,
+        BUCKET_LAW_OP_MS), s.time, r, genesis_options) ?=> |Refusal(error: take problem,
         ..)| take problem
     let _ = bucket_law_rows_table(mut made)?
     close(take made)?
@@ -138,53 +170,50 @@ fn stream_q4_run(s: BucketSim, tasks: Tasks, r: Random, reg: String) -> Result[S
     options.head_poll_ms = 1000
     let mut a = open_authority(tasks, take attached_a, s.time, r, options) ?=> |Refusal(
         error: take problem, ..)| take problem
-    stream_service_marker(s, tasks, string.from("q4-start"))?
-    // n = 3: rows 1 and 2 are n - 2 and n - 1, and one row's charge is
-    // r1 - r0, so B's limit holds n - 1 with half a row to spare.
+    // AP15 charges each row 62 + r8(12) + r8(600 + 4 + 2) = 686 bytes.
+    // Two rows and the table's catalog fit 2,000 bytes. Three rows alone do not.
     bucket_law_commit(mut a, 1)?
-    let r0 = a.accounting.resident
     bucket_law_commit(mut a, 2)?
-    let r1 = a.accounting.resident
     let slot_b = journal_slot(mut service)?
     let claimant = Q4Claimant(endpoint: s.endpoint, clock: s.time, tasks, r, slot: take slot_b,
-        limit: r1 + (r1 - r0) / 2)
+        limit: 2000, refuse_allocation)
     let running = task.spawn(tasks, bytes 33554432, take claimant, stream_q4_claim)
-    // B has pre-scanned and sent its hold; A acks n before the hold applies.
     result.unwrap(std.sim.s3.requested(s.endpoint, "PUT", reg, 3))
     bucket_law_commit(mut a, 3)?
     stream_service_marker(s, tasks, string.from("q4-release"))?
-    // B's hold has applied and its abandon waits at the service.
-    result.unwrap(std.sim.s3.requested(s.endpoint, "PUT", reg, 4))
-    let held = stream_q4_one(stream_q4_rows(s, tasks, reg)?, false, string.from(
-        "L90-Q4: `reg` does not hold B's one Held row before its abandon"))?
-    stream_service_marker(s, tasks, string.from("q4-abandon"))?
-    match task.join(take running) {
+    let outcome = task.join(take running)
+    if refuse_allocation {
+        let rows = stream_q4_rows(s, tasks, reg)?
+        let _ = stream_q4_one(rows, true, string.from("L90-Q4: the failed claimant kept its hold"))?
+        bucket_law_commit(mut a, 4)?
+        stream_service_marker(s, tasks, string.from("q4-end"))?
+    }
+    let closed = close(take a)
+    match take outcome {
         Ok(take ended) => ended?,
-        Error(_) => fail("L90-Q4: B's task failed"),
+        Error(_) => fail("L90-Q4: the claimant task failed"),
     }
-    let abandoned = stream_q4_one(stream_q4_rows(s, tasks, reg)?, true, string.from(
-        "L90-Q4: B's row is not the one Abandoned row after B fails"))?
-    if abandoned != held {
-        fail("L90-Q4: B abandoned a token other than the one it held")
+    match take closed {
+        Ok(()) => (),
+        Error(Fenced(_)) => (),
+        Error(take problem) => return Error(take problem),
     }
-    // n + 1 stalls on B's Abandoned row and is acked once A unholds it.
-    bucket_law_commit(mut a, 4)?
-    stream_service_marker(s, tasks, string.from("q4-end"))?
-    close(take a)?
     let slot_c = journal_slot(mut service)?
     let client_c = stream_service_client(s, tasks, 87, "p1/", "us-east-1")?
     let attached_c = streamed(object_authority(take client_c, "bucket", BUCKET_LAW_OP_MS),
         take slot_c)?
-    let mut options_c = bucket_order_options(false)
-    options_c.head_poll_ms = 1000
-    let mut later = open_authority(tasks, take attached_c, s.time, r, options_c) ?=> |Refusal(
-        error: take problem, ..)| take problem
-    if bucket_law_rows(mut later)? != 4 {
-        fail("L90-Q4: a later claimant does not read X through n + 1")
+    let mut later = open_authority(tasks, take attached_c, s.time, r, bucket_order_options(
+        false)) ?=> |Refusal(error: take problem, ..)| take problem
+    let expected_rows = if refuse_allocation {
+        4u64
+    } else {
+        3u64
+    }
+    if bucket_law_rows(mut later)? != expected_rows {
+        fail("L90-Q4: a later open lost acknowledged rows")
     }
     close(take later)?
-    close_journal_service(take service)?
-    Ok(held)
+    close_journal_service(take service)
 }
 
 // The claim reads the stream root by `std.object.set_prefix`, and a listing
@@ -222,6 +251,7 @@ fn bucket_stream_claim_reuses_grant_after_conflict(c: Clock, r: Random, tasks: T
         count: 1, until: Requested("GET", "retry-release", 1), then: Apply))
     let sim = bucket_law_sim_holds(tasks, c, 3267, None, list.new(), take holds, std.sim.world.plan(
         3267))
+    stream_q4_tail_grant(sim, tasks)?
     let mut service = stream_unhold_service(sim, tasks, r, 4)?
     stream_unhold_make_place(sim, tasks, r)?
     let mut incumbent = stream_unhold_open_attached(sim, tasks, r, mut service, 85)?
@@ -261,6 +291,30 @@ fn bucket_stream_claim_reuses_grant_after_conflict(c: Clock, r: Random, tasks: T
         fail("the first claim did not receive the same-pair Conflict")
     }
     Ok(())
+}
+
+fn stream_q4_tail_grant(sim: BucketSim, tasks: Tasks) -> Result[(), Error] waits {
+    let mut client = stream_service_client(sim, tasks, 243, "", "us-east-1")?
+    let deadline = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
+    let id = StoreId(hi: 1, lo: 1)
+    let sid = stream_law_sid()
+    let mut lane = failure_result_from_rep(host_stream.stream_lane(host_stream_id_to_rep(sid), 1, 4,
+        store_key_to_rep(id)))?
+    let mut buffers = failure_result_from_rep(host_stream.stream_tail_buffers())?
+    let start = failure_result_from_rep(types.capacity(pages.main_state(pages.empty_roots(), 0,
+        0)))?
+    let mut replayed = failure_result_from_rep(pager.journal_replay(take start, 0, limits_to_rep(
+        small_place_limits())))?
+    let floor: core.Cell[u64] = cell.new(0)
+    let witness: Bytes = list.new()
+    // A grant of one byte cannot allocate even the batch key.
+    match (bound bytes 1 {
+        stream_tail_batch(floor, mut client, mut lane, mut buffers, "p1/", witness, sid, 1, 1, id,
+            1, 0, 2, false, false, mut replayed, None, deadline)
+    }) {
+        Ok(Error(Full(Allocation(room)))) if room.requested > 1 && room.available == 1 => Ok(()),
+        _ => fail("the claim tail reader must return a typed allocation refusal"),
+    }
 }
 
 // Publish a valid same-pair settle while the claimant waits on its old tag.

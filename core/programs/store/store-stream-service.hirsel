@@ -74,7 +74,10 @@ pub fn stream_lane(sid: types.HostStreamIdRep, authority_kind: u8, max_rows: u64
     })?
     let empty = format.StreamRegister(rev: 0, sid: sid, inc: 0, holder: types.StoreKey(hi: 0,
         lo: 0), collecting: false, low_inc: 0, low_seq: 0, index: None, rows: list.new())
-    Ok(StreamLane(dir: stream_dir(sid), sid, authority_kind, max_rows, inc: 0, holder, seq: 1,
+    let dir = types.capacity(bound bytes 40 {
+        stream_dir(sid)
+    })?
+    Ok(StreamLane(dir: take dir, sid, authority_kind, max_rows, inc: 0, holder, seq: 1,
         reg: take empty, tag: std.object.ETag(octets: [0; 64], len: 0), body: take body,
         compare: take compare, pending: list.new(), stalled: list.new(), latched: None))
 }
@@ -93,7 +96,9 @@ fn stream_latched(lane: StreamLane) -> Result[(), types.Failure] {
 
 pub fn stream_reg_fetch_once(mut client: std.object.Client, dir: String, sid: types.HostStreamIdRep,
     max_rows: u64, deadline: u64) -> Result[format.StreamRegister, types.Failure] waits {
-    let key = stream_key(dir, "reg")
+    let key = types.capacity(bound bytes format.round8(string.byte_len(dir) + 3) {
+        stream_key(dir, "reg")
+    })?
     let room = order.min(format.REG_LIMIT, format.stream_register_bytes(max_rows)) + 88 +
         format.BINDING_BYTES
     let mut raw: Bytes = types.capacity(bound bytes (room + 64) {
@@ -126,7 +131,9 @@ fn stream_stalled(lane: StreamLane, store: types.StoreKey, epoch: u64) -> bool {
 // `Corrupt(Absent)`; a body below the rev already seen is `Regressed`.
 pub fn stream_reg_read(mut lane: StreamLane, mut client: std.object.Client, deadline: u64) ->
     Result[(), types.Failure] waits {
-    let key = stream_key(lane.dir, "reg")
+    let key = types.capacity(bound bytes format.round8(string.byte_len(lane.dir) + 3) {
+        stream_key(lane.dir, "reg")
+    })?
     list.clear(mut lane.compare)
     let (take outcome, take buffer) = std.object.fetch(mut client, key, replace(mut lane.compare,
         list.new()), deadline)

@@ -84,7 +84,7 @@ fn replication_advance(mut writer: ReplicationWriter, entry_version: u64, value:
     let head = history.register_head(writer.register)
     history_apply_entry(writer.source.direct_floor, mut writer.source.client, due,
         history.history_key("e-", head.entry), store_key_from_rep(head.store), head.entry,
-        writer.buffers.packet, mut writer.replay, 1048576)
+        writer.buffers.packet, mut writer.replay, Some(1048576))
 }
 
 fn replication_open_follower(mut ids: Followers, tasks: Tasks, owner: FollowerOwner,
