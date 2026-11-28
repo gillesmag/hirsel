@@ -13,6 +13,7 @@ import hcfg
 PRODUCT = Path(__file__).with_suffix('.hcfg')
 APPLE_TARGETS = PRODUCT.parents[1] / 'native-toolchain/apple-targets.json'
 ASSET = 'hirsel-{tag}-{target}.tar.gz'
+FIXTURE_ASSET = 'hirsel-fixtures-{tag}-{target}.tar.gz'
 
 
 def load():
@@ -93,9 +94,10 @@ def main():
     subcommands.add_parser('installer')
     subcommands.add_parser('target')
     subcommands.add_parser('assets').add_argument('tag')
-    asset = subcommands.add_parser('asset')
-    asset.add_argument('tag')
-    asset.add_argument('target', nargs='?', choices=hosts)
+    for name in ('asset', 'fixture-asset'):
+        asset = subcommands.add_parser(name)
+        asset.add_argument('tag')
+        asset.add_argument('target', nargs='?', choices=hosts)
     for name in ('llvm-path', 'llvm-engine'):
         subcommands.add_parser(name).add_argument('target', nargs='?', choices=hosts)
     for name in ('export-runtimes', 'compare-runtimes'):
@@ -116,8 +118,10 @@ def main():
         case 'assets':
             for target in hosts:
                 print(ASSET.format(tag=args.tag, target=target))
-        case 'asset':
-            print(ASSET.format(tag=args.tag, target=args.target or host_target(hosts)))
+                print(FIXTURE_ASSET.format(tag=args.tag, target=target))
+        case 'asset' | 'fixture-asset':
+            pattern = ASSET if args.command == 'asset' else FIXTURE_ASSET
+            print(pattern.format(tag=args.tag, target=args.target or host_target(hosts)))
         case 'llvm-path':
             print(hosts[args.target or host_target(hosts)]['llvm_library'])
         case 'llvm-engine':

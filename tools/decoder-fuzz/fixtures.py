@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import struct
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parent.parent.parent
 CORPUS = ROOT / "core/tests/decoder-corpus"
 FORMAT15 = ROOT / "core/programs/store/corpus/format-15"
 FORMAT15_SOURCE = ROOT / "core/programs/store/store_corpus_format15.hirsel"
@@ -222,10 +222,10 @@ def selector(stem, case):
     return names.index(f"{surface}:{case['limits']['max_size']}" if surface == "section" else surface)
 
 
-def native_cases(stem):
+def native_cases(stem, corpus=CORPUS):
     """A native cohort's reviewed cases: input, surface selector, partitions and expected observation."""
     cohort = NATIVE[stem]
-    bundle = select(CORPUS / f"{stem}.json", stem, cohort["law"])
+    bundle = select(corpus / f"{stem}.json", stem, cohort["law"])
     cases = []
     for case in bundle["cases"]:
         source = bundle["objects"][case["digest"]]
@@ -260,12 +260,12 @@ def packed(ends):
     return b"".join(struct.pack(">H", end) for end in ends)
 
 
-def native_rows(stem):
+def native_rows(stem, corpus=CORPUS):
     """Rows `id class selector input projection schedules`; a frozen input is `@path`."""
     def field(data):
         return data.hex() or "-"
     rows = []
-    for case in native_cases(stem):
+    for case in native_cases(stem, corpus):
         schedules = ",".join(f"{field(packed(ends))}:{partial}" for ends, partial in zip(case["ends"], case["partials"]))
         source = f"@{case['reference']}" if case["reference"] else field(case["input"])
         rows.append(f"{case['id']} {case['class']} {case['selector']} {source} "
@@ -273,20 +273,29 @@ def native_rows(stem):
     return "".join(rows)
 
 
+def projection_literal(stem, text):
+    prefix = f"const {NATIVE[stem]['constant']}: String ="
+    matches = list(re.finditer(rf'^{re.escape(prefix)}\s*("[^\n]*")$', text, re.MULTILINE))
+    if len(matches) != 1:
+        raise ValueError(f"expected one {prefix} declaration")
+    return matches[0]
+
+
+def check_projection(stem, source, corpus=CORPUS):
+    if projection_literal(stem, source.read_text())[1] != json.dumps(native_rows(stem, corpus)):
+        raise ValueError(f"{source}: stale {NATIVE[stem]['constant']} for {stem}")
+
+
 def project(stem, write):
     """The cohort's projection line; `write` replaces it in the owner source."""
     cohort = NATIVE[stem]
-    prefix = f"const {cohort['constant']}: String = "
-    line = prefix + json.dumps(native_rows(stem))
+    literal = json.dumps(native_rows(stem))
     if write:
         source = ROOT / cohort["source"]
-        lines = source.read_text().split("\n")
-        at = [index for index, text in enumerate(lines) if text.startswith(prefix)]
-        if len(at) != 1:
-            raise ValueError(f"{cohort['source']}: expected one {cohort['constant']} line")
-        lines[at[0]] = line
-        source.write_text("\n".join(lines))
-    return line
+        text = source.read_text()
+        start, end = projection_literal(stem, text).span(1)
+        source.write_text(text[:start] + literal + text[end:])
+    return f"const {cohort['constant']}: String = {literal}"
 
 
 def main():

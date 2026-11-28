@@ -72,7 +72,6 @@ jobs:
       fdata: ${{ steps.profiles.outputs.fdata }}
     env:
       RELEASE_TAG: ${{ needs.plan.outputs.version }}
-      TARGET: ${{ needs.plan.outputs.linux_target }}
       DARWIN_TARGET: ${{ needs.plan.outputs.darwin_target }}
     steps:
       - uses: actions/checkout@v4
@@ -126,7 +125,7 @@ jobs:
             -v "$RUNNER_TEMP/release:/release" \
             -v "$RUNNER_TEMP/darwin:/darwin" \
             -v "$RUNNER_TEMP/ci-cache:/cache" \
-            -e TARGET -e DARWIN_TARGET -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" \
+            -e DARWIN_TARGET -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" \
             "$IMAGE" bash -euxo pipefail -c '
               cleanup() {
                 if [[ -x .buck2/bin/buck2 ]]; then
@@ -150,8 +149,8 @@ jobs:
               tools/toolchain-dist/build --pgo "${profdata[0]}" --bolt "${fdata[0]}" \
                 --local --num-threads 4 --output /tmp/hirsel-prefix
               tools/toolchain-dist/build --check-fresh /tmp/hirsel-prefix
-              asset=$(python3 tools/toolchain-dist/product.py asset "$RELEASE_TAG" "$TARGET")
-              tar -czf "/release/$asset" -C /tmp/hirsel-prefix .
+              tools/toolchain-dist/pack-release --prefix /tmp/hirsel-prefix \
+                --release "$RELEASE_TAG" --output /release
               python3 tools/toolchain-dist/product.py export-runtimes "$DARWIN_TARGET" \
                 /tmp/hirsel-prefix /darwin/runtime-archives
               python3 tools/toolchain-dist/product.py installer > /release/install.sh
@@ -237,8 +236,8 @@ jobs:
             --runtime-archives "$RUNNER_TEMP/darwin-runtime-archives" \
             --output "$RUNNER_TEMP/prefix" --work "$RUNNER_TEMP/build-work"
           mkdir -p "$RUNNER_TEMP/release"
-          asset=$(python3 tools/toolchain-dist/product.py asset "$RELEASE_TAG" "$TARGET")
-          tar -czf "$RUNNER_TEMP/release/$asset" -C "$RUNNER_TEMP/prefix" .
+          tools/toolchain-dist/pack-release --prefix "$RUNNER_TEMP/prefix" \
+            --release "$RELEASE_TAG" --output "$RUNNER_TEMP/release"
           rm -f "$RUNNER_TEMP/build-work/target/dist/hirsel" \
             "$RUNNER_TEMP/build-work/target/dist/hirsel.d"
           du -sh "$RUNNER_TEMP/build-work/target" || true

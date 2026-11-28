@@ -20,6 +20,7 @@ SUITES = (
     ('llvm-arm-m1', 'core-llvm-aarch64-m1', []),
     ('laws-cranelift', 'core-native-laws-cranelift', []),
     ('laws-llvm', 'core-native-laws-llvm', []),
+    ('package-fixtures', 'test-external-fixtures', []),
     ('m2b-host', 'core-m2b-host', []),
 )
 # Python unittest harnesses: their bodies are unittest's count, not libtest lines.
@@ -27,8 +28,8 @@ UNITTEST_SUITES = {'core-native-laws-cranelift', 'core-native-laws-llvm'}
 
 
 # Script gates that print their own body count: m2b.py's workloads and
-# gate_native_laws.py's laws (one per law and engine).
-COUNTED = re.compile(r'\b(?:m2b|native laws): (\d+) passed\b')
+# the native and package fixture gates (one per law and engine).
+COUNTED = re.compile(r'\b(?:m2b|native laws|fixture laws): (\d+) passed\b')
 
 
 def bodies(details, python=False):

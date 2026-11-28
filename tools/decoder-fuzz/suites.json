@@ -1,0 +1,18 @@
+{
+  "stun-binding-vectors": {
+    "engines": ["cranelift", "llvm"],
+    "members": {
+      "stun_ice": {"source": "laws.hirsel", "law": "binding_vectors"}
+    }
+  },
+  "decoder-replay": {
+    "engines": ["cranelift"],
+    "members": {
+      "quic": {"source": "initial_laws.hirsel", "law": "reviewed_crypto_stream", "corpus": "quic-tls"},
+      "webtransport": {"source": "laws.hirsel", "law": "reviewed_qpack", "corpus": "qpack"},
+      "moq": {"source": "totality_laws.hirsel", "law": "reviewed_moq_wire", "corpus": "moq-wire"},
+      "rtp": {"source": "wire_laws.hirsel", "law": "reviewed_rtp_wire", "corpus": "rtp-wire"},
+      "dtls": {"source": "laws.hirsel", "law": "reviewed_dtls_record", "corpus": "dtls-record"}
+    }
+  }
+}

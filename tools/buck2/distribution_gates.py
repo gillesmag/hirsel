@@ -47,6 +47,23 @@ def distribution_license_paths(reads):
     return sorted({path for runtime in sources["host_runtimes"].values() for path in runtime["texts"]})
 
 
+def fixture_gate(out, call, Raw, reads):
+    suites = json.loads(reads.text(reads.root / 'tools/decoder-fuzz/suites.json'))
+    members = {name: fixture for suite in suites.values() for name, fixture in suite['members'].items()}
+    packages = sorted(members.keys() | {'media_bits', 'sframe'})
+    sources = [f'core/programs/{member}/*.{ext}' for member in packages for ext in ('hcfg', 'hirsel')]
+    inputs = ['LICENSE', '//tools/toolchain-dist:fixture_dist.py', '//tools/decoder-fuzz:fixtures.py',
+              '//tools/decoder-fuzz:hirsel-fixtures', '//tools/decoder-fuzz:suites.json']
+    inputs += [f"core/tests/decoder-corpus/{fixture['corpus']}.json" for fixture in members.values() if 'corpus' in fixture]
+    out.append("\n" + call("hirsel_script_test", name="test-external-fixtures", script="tools/tests/external_fixtures.py",
+                            host=True, data=Raw(f'glob({sources!r}) + {inputs!r}'),
+                            files_env={"HIRSEL_FIXTURE_COMPILER": "//:hirsel-core-driver-bin-hirsel",
+                                       "HIRSEL_FIXTURE_LINK_KIT": "//tools/buck2/native-toolchain:kit",
+                                       "HIRSEL_FIXTURE_RUNTIMES": "//:hirsel-core-rt-archives-host",
+                                       "HIRSEL_FIXTURE_EMBED_RUNTIMES": "//:hirsel-core-rt-embed-archives-host",
+                                       "HIRSEL_FIXTURE_EXEC_HELPERS": "//:hirsel-exec-helpers-host"}))
+
+
 def distribution_gates(out, call, Raw, reads, slots):
     for family in ("darwin", "ios"):
         for library in ("libSystem", "CoreFoundation", "Security"):
@@ -79,6 +96,7 @@ def distribution_gates(out, call, Raw, reads, slots):
                             toolchain_packages="//:toolchain-packages",
                             platform_sources=platform_sources,
                             visibility=["PUBLIC"]))
+    fixture_gate(out, call, Raw, reads)
     # The installed Store helpers open Directory grants with openat2.
     out.append("\n" + call("hirsel_script_test", name="store-restore-directory", script="tools/tests/store_restore.py", host=True,
                             data=Raw('glob(["core/programs/store/corpus/format-15/directory/*"])'),

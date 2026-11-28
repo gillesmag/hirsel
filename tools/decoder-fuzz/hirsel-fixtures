@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Run a compiler-owned fixture suite against a locked package member."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from fixtures import check_projection
+
+
+HERE = Path(__file__).resolve().parent
+PAIR = 'hirsel-fixture-pair.json'
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def pairing(hirsel):
+    expected = read(HERE / PAIR)
+    actual = read(hirsel.with_name(PAIR))
+    if expected != actual or expected['version'] != 1:
+        raise ValueError('fixture companion and toolchain prefix identify different builds')
+    with hirsel.open('rb') as stream:
+        if hashlib.file_digest(stream, 'sha256').hexdigest() != actual['hirsel_sha256']:
+            raise ValueError(f'{hirsel}: compiler digest differs from its prefix record')
+    return expected
+
+
+def request(hirsel, package, *args):
+    result = subprocess.run([hirsel, *args], cwd=package, capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(f'{" ".join(map(str, args))} exited {result.returncode}\n{result.stdout}{result.stderr}')
+    return json.loads(result.stdout)
+
+
+def run(suite_name, suite, hirsel, package, work):
+    release = pairing(hirsel)
+    if not suite['engines']:
+        raise ValueError(f'{suite_name}: no engines selected')
+    description = request(hirsel, package, 'config', 'export', 'hirsel.hcfg', '--json')
+    if description['version'] != 1 or description['root'] != 'pkg_v1.Package':
+        raise ValueError(f'{package}: expected a pkg_v1.Package member')
+    member = description['value']
+    name = member['name']
+    major = member['version'].split('.', 1)[0]
+    fixture = suite['members'].get(name.rsplit('/', 1)[-1])
+    if fixture is None or major != '1':
+        raise ValueError(f'{suite_name}: no fixture for {name}@{major}')
+    tests = member['tests']
+    modules = dict(tests['fields'][0]['sources']) if tests['case'] == 'Some' else {}
+    source = fixture['source']
+    if source not in modules:
+        raise ValueError(f'{suite_name}: {package / source} must be a declared test source')
+    if stem := fixture.get('corpus'):
+        check_projection(stem, package / source, HERE / 'corpus')
+    elif not (package / source).is_file():
+        raise ValueError(f'{suite_name}: missing {package / source}')
+    definition = f'{name}@{major}/{modules[source]}/{fixture["law"]}'
+    timeout = ['--test-timeout', '20'] if suite_name == 'stun-binding-vectors' else []
+    work.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=suite_name + '-', dir=work) as location:
+        scratch = Path(location)
+        for engine in suite['engines']:
+            result = request(hirsel, package, 'test', '.', '--frozen', '--exact', definition,
+                             '--backend', engine, '--target', release['target'],
+                             '--rerun', '--test-cache', scratch / 'test-cache', *timeout,
+                             '--store', scratch / 'build', '-o', scratch / engine, '--json')
+            rows = result['tests']
+            if (not result['passed'] or len(rows) != 1 or rows[0]['definition'] != definition
+                    or rows[0]['source'] != 'executed' or rows[0]['passed'] is not True):
+                raise ValueError(f'{suite_name} {engine}: expected one executed passing {definition}, got {rows}')
+            print(f'{suite_name} {engine} {definition}: passed', flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='command', required=True)
+    command = commands.add_parser('run')
+    suites = read(HERE / 'suites.json')
+    command.add_argument('suite', choices=suites)
+    command.add_argument('--hirsel', type=Path, required=True)
+    command.add_argument('--package', type=Path, required=True)
+    command.add_argument('--work', type=Path, required=True)
+    args = parser.parse_args()
+    run(args.suite, suites[args.suite], args.hirsel.resolve(), args.package.resolve(), args.work.resolve())
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        sys.exit(f'hirsel-fixtures: {error}')

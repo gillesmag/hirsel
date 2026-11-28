@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Package a built release prefix and its matching fixture companion."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from fixture_dist import ROOT, sha256, stage
+from product import ASSET, FIXTURE_ASSET, bundled_runtimes, host_target, load, runtime_slots
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--prefix', type=Path, required=True)
+    parser.add_argument('--release', required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    prefix = args.prefix.resolve()
+    output = args.output.resolve()
+    if output.is_relative_to(prefix):
+        parser.error('output must be outside the prefix')
+    product = load()
+    target = host_target(product['hosts'])
+    revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    changed = subprocess.check_output(
+        ['git', 'status', '--porcelain', '--untracked-files=all', '--',
+         'tools/decoder-fuzz', 'core/tests/decoder-corpus', 'LICENSE'], cwd=ROOT)
+    if changed:
+        parser.error('fixture inputs must match the compiler commit')
+    build = json.loads((prefix / 'hirsel-build.json').read_bytes())
+    if (build['commit'] != revision or build['patch_sha256'] != hashlib.sha256(b'').hexdigest()
+            or build['hirsel_sha256'] != sha256(prefix / 'hirsel')):
+        parser.error('prefix must be built from this compiler commit with an unmodified compiler')
+    bundled_runtimes(prefix, target, runtime_slots(product, target))
+    installed = json.loads(subprocess.check_output([prefix / 'hirsel', 'env', '--json']))
+    if installed['version'] != args.release.removeprefix('v') or installed['target'] != target:
+        parser.error(f'{prefix}: expected release {args.release} on {target}')
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='hirsel-release-', dir=output) as work:
+        work = Path(work)
+        companion = work / 'fixtures'
+        stage(prefix, companion, args.release, target, revision)
+        assets = [(prefix, ASSET), (companion, FIXTURE_ASSET)]
+        for directory, pattern in assets:
+            path = work / pattern.format(tag=args.release, target=target)
+            subprocess.run(['tar', '-czf', path, '-C', directory, '.'], check=True)
+        for _, pattern in assets:
+            name = pattern.format(tag=args.release, target=target)
+            (work / name).replace(output / name)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        sys.exit(f'pack-release: {error}')
