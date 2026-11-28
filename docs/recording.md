@@ -497,7 +497,9 @@ registration returns `Spent` with code 0 after spending. A capacity refusal carr
 the requested amount in `value` and the available amount as a `varint` in the
 delivery payload. Other import refusals have zero value and empty payload. Replay
 applies custody and charges against the unit's limit under TLS-8, without reading
-the live spent mark or the send-key registry.
+the live spent mark or the send-key registry. A duplicate send-key refusal advances
+the unit's charge ordinal for the registry entry that live execution admitted and
+refunded.
 
 **Charges released by a run-wide count.** Five charges are released when the last of
 holders that can sit in several units is dropped: an agreement registry entry's 48 bytes

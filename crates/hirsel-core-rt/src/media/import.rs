@@ -137,6 +137,11 @@ unsafe fn import(
         if !ran_live && answer.status == 0 && answer.error.code == 0 {
             // SAFETY: the recorded refusal consumed this holder.
             unsafe { secret::hirsel_core_secret_drop(context, key) };
+            #[cfg(feature = "record")]
+            if answer.error == refusal(IssueError::Spent).error {
+                // The duplicate send-key registration tracked its charge before refunding it.
+                let _ = crate::tape::units::next_made();
+            }
         }
         return answer;
     }
