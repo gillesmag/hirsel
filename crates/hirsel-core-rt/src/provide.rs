@@ -21,14 +21,6 @@ use quiet::{IDLE, SERVERS, register};
 pub(crate) mod random;
 mod replies;
 mod udp;
-use net::net_port;
-pub(crate) use net::{
-    exec_port, grant_child, grant_live, join_socket, port_denials, release_socket, served_rules,
-    socket_live, split_socket, track_derived_word,
-};
-use replies::{answer, unix_reply};
-pub(crate) use udp::release_udp;
-
 use crate::exec_runtime::{Call, ProcCall, SpawnCall};
 use crate::unix_net::{
     SERVED_DATAGRAM_RECV, SERVED_UNIX_LISTEN, UnixField, UnixHandle, UnixOperation, UnixReply,
@@ -37,6 +29,8 @@ use crate::unix_net::{
 use crate::{Context, causes, provider::*};
 #[cfg(test)]
 pub(crate) use clock::hirsel_core_clock_advance_to;
+#[cfg(all(test, feature = "record"))]
+pub(crate) use clock::next_call_id;
 pub(crate) use clock::{ChannelClock, retire_deadline};
 use clock::{ClockCell, call_until};
 use hirsel_core_ids::dir_port::DirOp;
@@ -45,13 +39,19 @@ use hirsel_core_net::{
     exec::{ExecRules, served as exec},
     random_stream::RandomStream,
 };
+use net::net_port;
+pub(crate) use net::{
+    exec_port, grant_child, grant_live, join_socket, port_denials, release_socket, served_rules,
+    socket_live, split_socket, track_derived_word,
+};
+use replies::{answer, unix_reply};
 use std::{
     collections::BTreeMap,
     mem::ManuallyDrop,
     ptr,
     sync::{Mutex, MutexGuard, OnceLock},
 };
-
+pub(crate) use udp::release_udp;
 enum Cell {
     Clock(Mutex<ClockCell>),
     Random(Mutex<RandomStream>),
@@ -724,25 +724,6 @@ const TIMED_OUT: Outcome = Outcome {
     kind: 0,
 };
 
-/// Wait for a queued call's answer until its deadline, or time it out.
-/// # Safety
-/// `request` is the caller's pinned request on this port.
-unsafe fn await_call(port: &Mutex<Port>, request: &Request, token: u64) -> Step {
-    // SAFETY: this call pins its adapter and clock.
-    let until = unsafe { call_until(lock(port).vocab, request) };
-    match unsafe { crate::os_net::deadline(until, token) } {
-        crate::os_net::Due::Passed => {
-            unsafe { collect(port, request, token, Some(timed_out(request.operation))) }
-                .map_or_else(pending, done)
-        }
-        due => Step {
-            kind: STEP_PENDING,
-            deadline_ns: due.host().unwrap_or(0),
-            ..Step::default()
-        },
-    }
-}
-
 fn timed_out(operation: u8) -> Outcome {
     if operation == EXEC_WAIT {
         crate::exec_runtime::failure(2, 0)
@@ -947,8 +928,8 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
         (Cell::Port(port), operation) if operation != CLOSE_CALL && operation != CLOSE_SERVED => {
             // SAFETY: a caller's operation pins its request through delivery.
             let until = unsafe { call_until(lock(port).vocab, request) };
-            let passed =
-                unsafe { crate::os_net::deadline(until, token) } == crate::os_net::Due::Passed;
+            let passed = unsafe { clock::call_deadline(operation, until, token, false) }
+                == crate::os_net::Due::Passed;
             let mut p = lock(port);
             if p.withdrawn || p.stale(request) {
                 drop(p);
@@ -1014,7 +995,7 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
                 drop(p);
                 ready_all(servers);
                 // SAFETY: as above.
-                return unsafe { await_call(port, request, token) };
+                return unsafe { clock::await_call(port, request, token, false) };
             } else {
                 // Not this port's live object of the operation's kind: Denied
                 // (IoError tag 2, NetError tag 1).
@@ -1073,7 +1054,7 @@ unsafe extern "C" fn resume(state: *mut u8, request: *mut Request, token: u64) -
         (Cell::Port(port), _) => match unsafe { collect(port, request, token, None) } {
             Some(outcome) => done(outcome),
             // SAFETY: the caller's request stays pinned while it waits.
-            None => unsafe { await_call(port, request, token) },
+            None => unsafe { clock::await_call(port, request, token, true) },
         },
         _ => Step::default(),
     }

@@ -1,0 +1,216 @@
+use super::*;
+
+unsafe fn record_header(
+    context: *mut Context,
+    config: *const Config,
+    run: &Run,
+    tape_id: [u8; 16],
+) -> Result<Header, Fault> {
+    // SAFETY: startup pins the launch inputs and their owned grants.
+    unsafe {
+        let mut arg = Vec::new();
+        put_varint(&mut arg, (*config).args_len as u64);
+        for i in 0..(*config).args_len {
+            let b = &*(*config).args.add(i);
+            put_varint(&mut arg, b.len as u64);
+            if b.len != 0 {
+                arg.extend_from_slice(std::slice::from_raw_parts(b.data, b.len));
+            }
+        }
+        write_launch(
+            &mut arg,
+            &*(*config).launch,
+            !run.host.is_null(),
+            &run.build,
+        );
+        let mut net_rules = vec![];
+        if !(*(*config).launch).is_describe() {
+            let net = entry::hirsel_core_entry_grant(config, entry::NET, 0);
+            if net != 0 {
+                let handle = entry::hirsel_core_capability_handle(context, net);
+                net_rules.extend_from_slice(crate::net::Rules::from_handle(handle).as_slice());
+            }
+        }
+        let mut secret_grants = Vec::new();
+        let mut cred_grants = Vec::new();
+        if !(*(*config).launch).is_describe() {
+            for i in 0..run.requirements_len {
+                let req = &*run.requirements.add(i);
+                if matches!(req.kind, entry::SECRET | entry::CRED) {
+                    let source = entry::hirsel_core_entry_grant(config, req.kind, req.index);
+                    let handle = entry::hirsel_core_capability_handle(context, source);
+                    if req.kind == entry::SECRET {
+                        secret_grants
+                            .push((*(handle as *const crate::secret::Granted)).record.clone());
+                    } else {
+                        cred_grants.push((*(handle as *const crate::cred::Granted)).record.clone());
+                    }
+                }
+            }
+        }
+        let env = if !(*(*config).launch).is_describe() {
+            let source = entry::hirsel_core_entry_grant(config, entry::ENV, 0);
+            (source != 0).then(|| {
+                let handle = entry::hirsel_core_capability_handle(context, source);
+                crate::env::from_handle(handle).record()
+            })
+        } else {
+            None
+        };
+        Ok(Header {
+            kind: KIND_RUN,
+            tape_id,
+            identity: run.identity.clone(),
+            revision: run.revision,
+            charge_policy: 0,
+            limit: (*config).root_limit,
+            bound: 0,
+            chooser: crate::tasks::recorded_chooser(),
+            arg,
+            net_rules,
+            secret_grants,
+            cred_grants,
+            env,
+        })
+    }
+}
+
+type Helpers = (
+    Vec<crate::tape::helper_replay::Stream>,
+    crate::tape::helper_replay::Run,
+);
+
+pub(super) struct Prepared {
+    pub(super) tape: Tape,
+    pub(super) startup: crate::tape::Startup,
+    pub(super) launch_revision: [u8; 32],
+    pub(super) helpers: Option<Helpers>,
+    pub(super) abort: ReplayAbort,
+}
+
+/// Prepare a captured root before handing it to the unit scheduler.
+/// # Safety
+/// Config and the context's grant registry remain pinned through the run.
+pub(crate) unsafe fn prepare_root(
+    context: *mut Context,
+    config: *const Config,
+    entry: Entry,
+) -> Result<crate::tasks::UnitGroup, u8> {
+    if !std::ptr::fn_addr_eq(entry, invoke as Entry) {
+        return Ok(None);
+    }
+    // SAFETY: this entry's Config contains a pinned Run.
+    unsafe {
+        let run = &mut *(*config).state.cast::<Run>();
+        let expect = Expect {
+            identity: &run.identity,
+            charge_policy: 0,
+            limit: (*config).root_limit,
+            arg: None,
+            across: run.mode == 2,
+        };
+        let abort = ReplayAbort {
+            stderr: run.stderr,
+            sources: run.sources,
+            diagnose: run.mode == 2,
+        };
+        let mut launch_revision = run.revision;
+        let mut helpers = None;
+        let opened = if let Some(mut replay) = run.replay.take() {
+            launch_revision = replay.stored.revision;
+            crate::tape::units::replay::set_across(replay.stored.revision != run.revision);
+            let streams = match replay.helper_streams() {
+                Ok(streams) => streams,
+                Err(e) => return Err(refused(run, e)),
+            };
+            let shared = crate::tape::helper_replay::Run::of(&replay);
+            if replay.chosen().is_ok_and(|(stream, _)| stream != 0) {
+                // `--unit` names a helper: it replays alone, without the root.
+                if let Err(e) = replay.admit(run.revision, &expect) {
+                    return Err(refused(run, e));
+                }
+                crate::tape::helper_replay::start(context, streams, &shared, abort);
+                let failed = crate::tape::units::verdicts::conclude(run.stderr, None);
+                let status = i32::from(crate::tape::replay_delivery::outputs::finish(u8::from(
+                    failed,
+                )));
+                crate::coverage::exiting(status);
+                libc::_exit(status);
+            }
+            helpers = Some((streams, shared));
+            Tape::open_with_startup(run.revision, TapeInput::Replay(replay), &expect)
+        } else {
+            let (dir, name) = match tape_directory(&mut run.sink, &run.path) {
+                Ok(place) => place,
+                Err(error) => return Err(stopped(run, error)),
+            };
+            let mut tape_id = run.record_id.unwrap_or_default();
+            if run.record_id.is_none() {
+                let n = crate::host::sys::random(tape_id.as_mut_ptr(), tape_id.len(), 0);
+                if n != tape_id.len() as isize {
+                    return Err(stopped(run, std::io::Error::last_os_error()));
+                }
+                // The unit recording law uses a fixed tape id.
+                if let Some(v) = std::env::var_os("HIRSEL_TAPE_ID_FIXED") {
+                    tape_id = [0; 16];
+                    tape_id[..8].copy_from_slice(&(v.len() as u64 + 0x5eed).to_le_bytes());
+                }
+            }
+            let header = match record_header(context, config, run, tape_id) {
+                Ok(header) => header,
+                Err(error) => return Err(stopped(run, error)),
+            };
+            Tape::open_with_startup(
+                run.revision,
+                TapeInput::Record {
+                    dir,
+                    name,
+                    header: &header,
+                },
+                &expect,
+            )
+        };
+        let (tape, startup) = match opened {
+            Ok(t) => t,
+            Err(e) => return Err(refused(run, e)),
+        };
+        if run.mode != 0 {
+            tape.set_replay_abort(abort);
+        }
+        let owner = tape.group();
+        run.prepared = Some(Prepared {
+            tape,
+            startup,
+            launch_revision,
+            helpers,
+            abort,
+        });
+        Ok(Some(owner))
+    }
+}
+
+/// Check END after the root task has finished its final scheduler event.
+/// # Safety
+/// Config keeps its original state through completion.
+pub(crate) unsafe fn finish_root(config: *const Config, entry: Entry, failed: u8) -> u8 {
+    if !std::ptr::fn_addr_eq(entry, invoke as Entry) {
+        return failed;
+    }
+    // SAFETY: this entry's Config contains a pinned Run.
+    let run = unsafe { &mut *(*config).state.cast::<Run>() };
+    let Some((tape, ending)) = run.ending.take() else {
+        return failed;
+    };
+    match tape.end_with_truncation(&ending) {
+        Ok(None) if run.mode != 0 => {
+            run.stop = Some(0);
+            0
+        }
+        Ok(Some(truncated)) => {
+            run.record_truncated = Some(truncated);
+            failed
+        }
+        Ok(None) => failed,
+        Err(fault) => stopped(run, fault),
+    }
+}

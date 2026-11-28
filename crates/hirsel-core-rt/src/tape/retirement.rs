@@ -196,6 +196,7 @@ impl Live {
     }
 
     pub(super) fn replay_retirements(&mut self, owner: u64, payer: Payer) -> Vec<(Payer, u64)> {
+        self.fresh_takes();
         let own = units::stream(self);
         let mut refunds = Vec::new();
         let Some(replay) = self.replayer.as_mut().filter(|_| self.fault.is_none()) else {
@@ -206,9 +207,15 @@ impl Live {
             task,
             stream,
             pool,
+            point,
+            count,
         }) = replay.peek()
         {
-            if gap.checked_add(self.schedule.last) != Some(self.schedule.events) || task != owner {
+            if gap.checked_add(self.schedule.last) != Some(self.schedule.events)
+                || task != owner
+                || point != units::point(units::binding())
+                || count != self.takes.count
+            {
                 break;
             }
             if stream != own {

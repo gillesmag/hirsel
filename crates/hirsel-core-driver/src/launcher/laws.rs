@@ -33,6 +33,7 @@ impl Images for Scripts {
             digest: [assembly[0]; 32],
             n_place: 1 << 16,
             prefix: Vec::new(),
+            recording: false,
         })
     }
 
@@ -302,19 +303,10 @@ int main(int argc, char **argv) {
         .unwrap()
         .hash;
     let toolchain = ContentHash([0; 32]);
-    let frame = [recipe.0, toolchain.0, digest.0].concat();
-    let identity = ContentHash::of_parts("hirsel.assembly-record.v1", [frame.as_slice()]);
-    records
-        .put_assembly(
-            &crate::AssemblyRecord {
-                identity,
-                recipe,
-                toolchain,
-                digest,
-            },
-            &bytes,
-        )
-        .unwrap();
+    let record = crate::AssemblyRecord::new(recipe, toolchain, &bytes, false);
+    let identity = record.identity;
+    assert_eq!(record.digest, digest);
+    records.put_assembly(&record, &bytes).unwrap();
     drop(records);
     let replacement = work.join("replacement");
     fs::write(&replacement, b"#!/bin/sh\ntouch incorrectly-executed\n").unwrap();
@@ -920,7 +912,7 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
     );
     let dropped = put(ObjectKind::Recipe, &recipe(vec![], vec![]).encode());
     let assemble = |recipe: ContentHash, image: &[u8]| {
-        let record = crate::AssemblyRecord::new(recipe, ContentHash([0; 32]), image);
+        let record = crate::AssemblyRecord::new(recipe, ContentHash([0; 32]), image, false);
         stores.records().put_assembly(&record, image).unwrap();
         record
     };

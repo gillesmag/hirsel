@@ -63,6 +63,7 @@ fn sframe_send_import_replays_without_its_key() {
                     Mode::Replay => TapeInput::Replay(ReplayInput::open(dir, b"t").unwrap()),
                 };
                 let (tape, startup) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
+                crate::tasks::attach_tape(tape.group());
                 (*(*context).host_files).secret_mac_tape = Some(tape.secret_mac());
                 let [first, again] = grants.each_ref().map(|grant| {
                     let (_, handle) = tape
@@ -94,8 +95,13 @@ fn sframe_send_import_replays_without_its_key() {
                         .unwrap()
                         .register(secret)
                 });
+                let alias = crate::secret::hirsel_core_secret_share(context, first);
                 let schedule = hirsel_core_schedule_import_sframe(context, 0, first, 10);
                 assert_eq!(schedule.error, IoError::OK);
+                let spent_alias = hirsel_core_schedule_import_sframe(context, 0, alias, 10);
+                assert_eq!(spent_alias.error, IoError { tag: 4, code: 1 });
+                assert_eq!(crate::secret::resolve(context, alias).policy.text(), policy);
+                crate::secret::hirsel_core_secret_drop(context, alias);
                 let sealer =
                     hirsel_core_schedule_sframe_sealer(context, schedule.value, 1, 5, 0, 11);
                 assert_eq!(sealer.error, IoError::OK);
@@ -142,6 +148,88 @@ fn sframe_send_import_replays_without_its_key() {
     ] {
         assert!(!file.windows(secret.len()).any(|w| w == secret));
     }
+    assert!(super::test_frames::tape_frames(file).iter().any(|frame| {
+        matches!(frame, Frame::Op { op: MEDIA_CAPTURE, out, .. } if out.error == (4, 1))
+    }));
     // The seal's delivery is what it appended: the ciphertext and tag after the header.
     assert!(file.windows(22).any(|w| w == &unhex(FRAME)[1..]));
+}
+
+fn import_alias(
+    store: &mut Store,
+    mode: Mode,
+    secret: Secret,
+    race: Option<&std::sync::Barrier>,
+) -> IoError {
+    let mut result = None;
+    let mut capture = header(REVISION);
+    capture.kind = KIND_RUN;
+    in_task(mode == Mode::Record, &mut |context| {
+        // SAFETY: the fixture owns its tape and this unit's only designation
+        // of the shared import alias until the import resolves custody.
+        unsafe {
+            let (tape, _) =
+                Tape::open(REVISION, store.dir(), b"t", mode, &capture, &expect()).unwrap();
+            (*(*context).host_files).secret_mac_tape = Some(tape.secret_mac());
+            let key = crate::secret::designate(context, secret.clone());
+            assert_eq!(key.error, IoError::OK);
+            if let Some(race) = race {
+                race.wait();
+            }
+            let answer = hirsel_core_schedule_import_sframe(context, 0, key.value, 10);
+            if answer.error == IoError::OK {
+                let sealer = hirsel_core_schedule_sframe_sealer(context, answer.value, 1, 5, 0, 11);
+                assert_eq!(sealer.error, IoError::OK);
+                hirsel_core_media_drop(context, sealer.value);
+                hirsel_core_media_drop(context, answer.value);
+            } else {
+                assert_eq!(answer.error, IoError { tag: 4, code: 1 });
+                let kept = crate::secret::resolve(context, key.value);
+                assert_eq!(kept.policy.text(), secret.policy.text());
+                crate::secret::hirsel_core_secret_drop(context, key.value);
+            }
+            result = Some(answer.error);
+            tape.end(&ending()).unwrap();
+            (*(*context).host_files).secret_mac_tape = None;
+        }
+    });
+    result.unwrap()
+}
+
+#[test]
+fn a_spent_alias_retains_custody_when_its_winner_is_absent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("base");
+    std::fs::write(&path, BASE).unwrap();
+    let grant = SecretGrant::new(
+        "key",
+        &format!("file:{}", path.display()),
+        "sframe_import(send,4,2)",
+    )
+    .unwrap();
+    let secret = Granted::read(grant, 1).unwrap().secret;
+    let race = std::sync::Barrier::new(2);
+    let recordings = std::thread::scope(|scope| {
+        let runners = [secret.clone(), secret.clone()].map(|alias| {
+            let race = &race;
+            scope.spawn(move || {
+                let mut store = Store::default();
+                let verdict = import_alias(&mut store, Mode::Record, alias, Some(race));
+                (store, verdict)
+            })
+        });
+        runners.map(|runner| runner.join().unwrap())
+    });
+    let [first, second] = recordings.each_ref().map(|(_, verdict)| *verdict);
+    assert!(matches!(
+        (first, second),
+        (IoError::OK, IoError { tag: 4, code: 1 }) | (IoError { tag: 4, code: 1 }, IoError::OK)
+    ));
+    for (mut store, verdict) in recordings {
+        let replay = Secret::new(secret.origin, secret.policy.clone(), None, None);
+        assert_eq!(
+            import_alias(&mut store, Mode::Replay, replay, None),
+            verdict
+        );
+    }
 }

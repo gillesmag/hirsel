@@ -584,6 +584,25 @@ unsafe fn run_config_inner(
                     return Err(crate::run_stop::EndReason::RunStop(stop));
                 }
             }
+            #[cfg(feature = "record")]
+            let tape = match crate::tape::run::prepare_root(context, config, entry) {
+                Ok(tape) => tape,
+                Err(status) => return Ok((status, previous_fd)),
+            };
+            #[cfg(feature = "record")]
+            let failed = crate::tasks::run_root_with_unit_contained(
+                context,
+                invoke,
+                (&mut call as *mut Call).cast(),
+                (&raw mut result).cast(),
+                size_of::<Call>(),
+                size_of::<MainResult>(),
+                config.scheduler,
+                None,
+                tape,
+                Some(&mut |failed| crate::tape::run::finish_root(config, entry, failed)),
+            );
+            #[cfg(not(feature = "record"))]
             let failed = crate::tasks::run_root_contained(
                 context,
                 invoke,

@@ -18,11 +18,9 @@ pub(crate) mod verdicts;
 /// One unit's take-point count and the ordinals of its unit objects.
 #[derive(Default)]
 pub(super) struct Takes {
-    /// In-operation take-point positions reached since the unit's last event
-    /// or non-`TAKE` frame, which `events` and `position` name.
-    count: u64,
+    /// In-operation take points reached since the unit's last event.
+    pub(super) count: u64,
     events: u64,
-    position: u64,
     /// Client ordinal by handle address.
     pub(super) clients: HashMap<usize, u64>,
     /// `Shared` ordinal by node address: its `shared.new`, or its latest
@@ -177,17 +175,10 @@ impl Live {
 
     /// Start a new count when an event or another frame came since the last:
     /// one written, or one a replay took.
-    fn fresh_takes(&mut self) {
-        let position = match (&self.recorder, &self.replayer) {
-            (Some(r), _) => r.encoder.position(),
-            (None, Some(r)) => r.taken,
-            (None, None) => 0,
-        };
-        let t = &mut self.takes;
-        if t.events != self.schedule.events || t.position != position {
-            t.count = 0;
-            t.events = self.schedule.events;
-            t.position = position;
+    pub(super) fn fresh_takes(&mut self) {
+        if self.takes.events != self.schedule.events {
+            self.takes.count = 0;
+            self.takes.events = self.schedule.events;
         }
     }
 
@@ -211,7 +202,6 @@ impl Live {
             count,
             body,
         });
-        self.takes.position = rec.encoder.position();
     }
 
     fn cut(&mut self, why: &'static str) {
@@ -277,8 +267,7 @@ pub(crate) fn current_stream() -> u32 {
 /// The running unit's stream and its next seal (or unwrap) ordinal, counted
 /// in record and replay alike, so a replay designates as its recording did.
 pub(crate) fn next_designation(unwrap: bool) -> (u32, u64) {
-    let group = crate::tasks::current_group();
-    group
+    crate::tasks::provider_group()
         .and_then(|group| {
             group.with(|live| {
                 let stream = stream(live);
@@ -366,7 +355,7 @@ pub(crate) fn refund(from: usize, ordinal: u64, bytes: u64) {
     });
 }
 
-fn point(pump: bool) -> TakePoint {
+pub(super) fn point(pump: bool) -> TakePoint {
     if pump {
         TakePoint::Pump
     } else {

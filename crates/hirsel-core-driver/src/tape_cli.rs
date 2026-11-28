@@ -180,15 +180,29 @@ fn write_text(writer: &mut impl Write, record: Record) -> io::Result<()> {
                     task,
                     stream,
                     pool,
+                    point,
+                    count,
                 } => {
                     writeln!(
                         writer,
-                        "RETIRED gap={gap} task={task} stream={stream} ordinal={} intake={}",
+                        "RETIRED gap={gap} task={task} stream={stream} ordinal={} intake={} point={point:?} count={count}",
                         pool >> 1,
                         pool & 1 != 0
                     )?;
                 }
-                Frame::Wake { gap, task } => writeln!(writer, "WAKE gap={gap} task={task}")?,
+                Frame::Wake { gap, task, reason } => {
+                    writeln!(writer, "WAKE gap={gap} task={task} reason={reason:?}")?
+                }
+                Frame::Observe {
+                    gap,
+                    task,
+                    phase,
+                    point,
+                    ..
+                } => writeln!(
+                    writer,
+                    "OBSERVE gap={gap} task={task} point={point:?} phase={phase:?}"
+                )?,
                 Frame::Turn { gap, task } => writeln!(writer, "TURN gap={gap} task={task}")?,
                 Frame::Cancel { gap, task } => writeln!(writer, "CANCEL gap={gap} task={task}")?,
                 Frame::Choose { gap, index } => writeln!(writer, "CHOOSE gap={gap} index={index}")?,

@@ -161,6 +161,7 @@ fn u4_root_replays_its_helper_takes() {
         }
         let shape: Vec<_> = frames
             .iter()
+            .filter(|f| !matches!(f, Frame::Turn { .. }))
             .map(|f| match f {
                 Frame::Op { op: o, .. } if *o == op::UNIT_SPAWN => "spawn",
                 Frame::Op { .. } => "op",
@@ -176,6 +177,8 @@ fn u4_root_replays_its_helper_takes() {
             ["grant", "grant", "spawn", "spawn", "take", "take", "op", "end"],
             "{backend:?}: {frames:?}"
         );
+        assert_eq!(frames.first(), Some(&Frame::Turn { gap: 0, task: 0 }));
+        let first_take = frames.iter().position(|f| matches!(f, Frame::Take { .. })).unwrap() + 1;
 
         // The intact tape: every stream Sealed, together and root.0 alone.
         for unit in [None, Some("root.0")] {
@@ -226,7 +229,7 @@ fn u4_root_replays_its_helper_takes() {
         let (code, out, err) = u4_replay(&program, &corrupt, Some("root"));
         assert_eq!((code, out.as_str()), (Some(1), ""), "{backend:?}: {err}");
         assert!(
-            err.lines().any(|l| l.starts_with("replay: Diverged(Take) at 5 in root ")
+            err.lines().any(|l| l.starts_with(&format!("replay: Diverged(Take) at {first_take} in root "))
                 && l.contains("no helper with ordinal 99")),
             "{backend:?}: {err}"
         );
@@ -263,8 +266,8 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 ///   `Sealed` in full and with each `--unit` alone. root.0's entry crosses a
 ///   `Tasks` capability, which its own spawn of root.0.0 uses.
 /// - (c) root.0's `TAKE` of root.0.0's end names ordinal 99. root.0's
-///   stream after its entry, by hand: the `UNIT_SPAWN` OP of `inner` (1) and
-///   that `TAKE` (2), so root.0 ends `Diverged(Take) at 2`. The root, which
+///   stream starts with `TURN`, followed by `UNIT_SPAWN` of `inner` and
+///   the edited `TAKE`. root.0 reports `Diverged(Take)` there. The root, which
 ///   takes root.0's end from its own stream, and root.0.0 and root.1 are
 ///   `Sealed`: the replay writes that one line and exits 1.
 /// - (d) root.1's entry names a code descriptor this build has no spawn
@@ -327,6 +330,10 @@ fn u4d_helper_streams_replay_as_units() {
         }
 
         // (c) inner's result, 21, taken by root.0 under ordinal 99.
+        let streams = unit_streams(&path, &backend, &names);
+        let take = streams[1].1.iter().position(|f| {
+            matches!(f, hirsel_tape_format::Frame::Take { .. })
+        }).unwrap() + 1;
         let wrong = u4_patched(&tape, &header.tape_id, paths["root.0"], u4_take_to_99(&[21]));
         let corrupt = dir.path().join(format!("u4d-{backend}-take.tape"));
         std::fs::write(&corrupt, &wrong).unwrap();
@@ -335,7 +342,7 @@ fn u4d_helper_streams_replay_as_units() {
             assert_eq!((code, out.as_str()), (Some(1), ""), "{backend} {unit:?}: {err}");
             let lines: Vec<_> = err.lines().collect();
             assert!(
-                matches!(&lines[..], [l] if l.starts_with("replay: Diverged(Take) at 2 in root.0 ")
+                matches!(&lines[..], [l] if l.starts_with(&format!("replay: Diverged(Take) at {take} in root.0 "))
                     && l.contains("no helper with ordinal 99")),
                 "{backend} {unit:?}: {err}"
             );
@@ -405,22 +412,17 @@ pub fn main(tasks: Tasks, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
 /// - The intact tape (streams root, root.0, root.1) replays `Sealed` in full
 ///   and with each `--unit` alone. Red before: the root's failed end take
 ///   and its `UNIT_CANCEL` were refused (exit 2).
-/// - The root's stream, by hand: the `GRANT`s of `Tasks`, `Clock` and
-///   `Stdout` (1-3), the `UNIT_SPAWN` of `boom` (4), its end `TAKE` (5), the
-///   `UNIT_SPAWN` of `nap` (6), its `UNIT_CANCEL` (7), its end `TAKE` (8),
-///   the write's OP (9) and the `END` (10).
 /// - (e) The failed end `TAKE` names ordinal 99: exactly one line,
-///   `Diverged(Take) at 5 in root`.
+///   `Diverged(Take)` at that frame in the root stream.
 /// - (f) The `UNIT_CANCEL` names object 99: exactly one line,
-///   `Diverged(Object) at 7 in root`.
-/// - (g) root.0's `END` message reads "boon 5": root.0's stream after its
-///   entry holds only that `END` (no host operation), so exactly one line,
-///   `Diverged(Outcome) at 1 in root.0`.
+///   `Diverged(Object)` at that operation.
+/// - (g) root.0's `END` message reads "boon 5": it is the frame after
+///   its root `TURN`, so one line reports `Diverged(Outcome) at 2 in root.0`.
 #[test]
 #[ignore = "explicit native integration target"]
 fn u5_failed_and_cancelled_helper_ends_replay() {
     crate::openat2_required::require();
-    use hirsel_tape_format::Index;
+    use hirsel_tape_format::{Arrival, Frame, HelperOutcome, Index, op};
     use std::os::unix::fs::FileExt;
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -454,6 +456,15 @@ fn u5_failed_and_cancelled_helper_ends_replay() {
             index.paths().map(|(s, n)| (n, s)).collect();
         let names: Vec<_> = paths.keys().map(String::as_str).collect();
         assert_eq!(names, ["root", "root.0", "root.1"], "{backend:?}");
+        let streams = unit_streams(&path, &format!("{backend:?}"), &names);
+        let root = &streams[0].1;
+        let failed = root.iter().position(|frame| {
+            matches!(frame, Frame::Take { body, .. }
+                if matches!(body.arrival(), Arrival::HelperEnd(_, HelperOutcome::Failed(_), ..)))
+        }).expect("failed helper end") + 1;
+        let cancel = root.iter().position(|frame| {
+            matches!(frame, Frame::Op { op: op::UNIT_CANCEL, .. })
+        }).expect("unit cancellation") + 1;
 
         for unit in [None, Some("root"), Some("root.0"), Some("root.1")] {
             let (code, out, err) = u4_replay(&program, &path, unit);
@@ -483,7 +494,7 @@ fn u5_failed_and_cancelled_helper_ends_replay() {
             payload[at + 1] = 99;
             true
         });
-        one_line(&wrong, "failed", "replay: Diverged(Take) at 5 in root ");
+        one_line(&wrong, "failed", &format!("replay: Diverged(Take) at {failed} in root "));
 
         // (f) The UNIT_CANCEL OP: code 167, the object, the empty literal and
         // the Out (status 0, value 0).
@@ -497,7 +508,7 @@ fn u5_failed_and_cancelled_helper_ends_replay() {
             payload[at + 1] = 99;
             true
         });
-        one_line(&wrong, "cancel", "replay: Diverged(Object) at 7 in root ");
+        one_line(&wrong, "cancel", &format!("replay: Diverged(Object) at {cancel} in root "));
 
         // (g) root.0's END message.
         let wrong = u4_patched(&tape, &header.tape_id, paths["root.0"], |payload| {
@@ -507,7 +518,7 @@ fn u5_failed_and_cancelled_helper_ends_replay() {
             payload[at + 3] = b'n';
             true
         });
-        one_line(&wrong, "message", "replay: Diverged(Outcome) at 1 in root.0 ");
+        one_line(&wrong, "message", "replay: Diverged(Outcome) at 2 in root.0 ");
     }
 }
 
@@ -587,13 +598,13 @@ fn u5_items_replay_from_their_takes() {
             );
         };
         // The first CONN_SEND (165) names the client, object 3, with item 5.
-        one_line("send", &[165, 3, 10, 8, 5], 1, "replay: Diverged(Object) at 2 in root ");
+        one_line("send", &[165, 3, 10, 8, 5], 1, &format!("replay: Diverged(Object) at {} in root ", frame_position(&frames[0].1, 2)));
         // The first item TAKE: tag 0, the connection's ordinal 2, item 5.
-        one_line("item", &[0, 2, 8, 5], 1, "replay: Diverged(Take) at 4 in root ");
+        one_line("item", &[0, 2, 8, 5], 1, &format!("replay: Diverged(Take) at {} in root ", frame_position(&frames[0].1, 4)));
         // The inbox's CLOSE (3) names the connection, object 2. A CLOSE is
         // matched by its object, as a provider close is, so the drop that
         // finds none diverges at the frame after it.
-        one_line("close", &[3, 2, 0, 0, 0], 1, "replay: Diverged(Object) at 8 in root ");
+        one_line("close", &[3, 2, 0, 0, 0], 1, &format!("replay: Diverged(Object) at {} in root ", frame_position(&frames[0].1, 8)));
     }
 }
 
@@ -698,9 +709,9 @@ fn u5_secrets_cross_in_items_entries_and_results() {
                 "{backend:?} {name}: {err}"
             );
         };
-        one_line("item", 0, 5, "replay: Diverged(Arg) at 5 in root ");
-        one_line("entry", 1, 1, "replay: Diverged(Arg) at 1 in root.0 ");
-        one_line("result", 0, 7, "replay: Diverged(Arg) at 7 in root ");
+        one_line("item", 0, 5, &format!("replay: Diverged(Arg) at {} in root ", frame_position(&frames[0].1, 5)));
+        one_line("entry", 1, 1, &format!("replay: Diverged(Arg) at {} in root.0 ", frame_position(&frames[1].1, 1)));
+        one_line("result", 0, 7, &format!("replay: Diverged(Arg) at {} in root ", frame_position(&frames[0].1, 7)));
     }
 }
 
@@ -808,9 +819,9 @@ fn u5_key_shares_cross_and_agree() {
                 "{backend:?} {name}: {err}"
             );
         };
-        one_line("item", 0, 5, "replay: Diverged(Arg) at 5 in root ");
-        one_line("entry", 1, 1, "replay: Diverged(Arg) at 1 in root.0 ");
-        one_line("result", 0, 7, "replay: Diverged(Arg) at 7 in root ");
+        one_line("item", 0, 5, &format!("replay: Diverged(Arg) at {} in root ", frame_position(&frames[0].1, 5)));
+        one_line("entry", 1, 1, &format!("replay: Diverged(Arg) at {} in root.0 ", frame_position(&frames[1].1, 1)));
+        one_line("result", 0, 7, &format!("replay: Diverged(Arg) at {} in root ", frame_position(&frames[0].1, 7)));
     }
 }
 
@@ -906,6 +917,13 @@ fn u5_replays_at_another_worker_count() {
             let (code, out, err) = run(&program, &[], Some(&path), recorded);
             assert_eq!((code, out.as_str()), (Some(0), "workers"), "{at}: {err}");
             let frames = unit_streams(&path, &at, &["root", "root.0", "root.0.0"]);
+            for (_, frames) in &frames {
+                assert_eq!(
+                    frames.first(),
+                    Some(&hirsel_tape_format::Frame::Turn { gap: 0, task: 0 }),
+                    "{at}"
+                );
+            }
             let tape = path.to_str().unwrap();
             let argv = ["--hirsel-replay-recording", "same", tape];
             let (code, out, err) = run(&program, &argv, None, replayed);
@@ -914,10 +932,18 @@ fn u5_replays_at_another_worker_count() {
                 (Some(0), "", ""),
                 "{at}: {frames:#?}"
             );
+            for helper in ["root.0", "root.0.0"] {
+                let argv = ["--hirsel-replay-recording", "same", tape, helper];
+                assert_eq!(
+                    run(&program, &argv, None, replayed),
+                    (Some(0), String::new(), String::new()),
+                    "{at} {helper}"
+                );
+            }
         }
         // A helper whose replay diverges ends there while the others run to
         // their verdicts on the one worker: its entry's `Secret` designation
-        // moves to stream 99, so its send (its frame 1) is the one line.
+        // moves to stream 99, so its send after the root TURN is the one line.
         let path = dir.path().join(format!("u5w-{backend:?}-1.tape"));
         let tape = std::fs::read(&path).unwrap();
         let tape_id = hirsel_tape_format::Index::open(|at: u64, b: &mut [u8]| {
@@ -943,7 +969,7 @@ fn u5_replays_at_another_worker_count() {
         assert_eq!((code, out.as_str()), (Some(1), ""), "{backend:?} diverged: {err}");
         let lines: Vec<_> = err.lines().collect();
         assert!(
-            matches!(&lines[..], [l] if l.starts_with("replay: Diverged(Arg) at 1 in root.0 ")),
+            matches!(&lines[..], [l] if l.starts_with("replay: Diverged(Arg) at 2 in root.0 ")),
             "{backend:?} diverged: {err}"
         );
     }

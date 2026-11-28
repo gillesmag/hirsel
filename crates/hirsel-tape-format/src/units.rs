@@ -8,18 +8,18 @@ pub enum TakePoint {
 }
 
 impl TakePoint {
-    pub(super) fn read(c: &mut Cursor<'_>) -> Result<Self, Corrupt> {
-        match c.u8()? {
-            0 => Ok(Self::Operation),
-            1 => Ok(Self::Pump),
-            _ => Err(Corrupt),
+    pub(super) fn from_head(head: u8) -> Self {
+        if head & super::PUMP == 0 {
+            Self::Operation
+        } else {
+            Self::Pump
         }
     }
 
-    pub(super) fn tag(self) -> u8 {
+    pub(super) const fn bit(self) -> u8 {
         match self {
             Self::Operation => 0,
-            Self::Pump => 1,
+            Self::Pump => super::PUMP,
         }
     }
 }

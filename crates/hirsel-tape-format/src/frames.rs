@@ -97,7 +97,7 @@ impl Encoder {
                 }
             }
             Frame::Done { gap, task, out: o } => {
-                out.push(F_DONE);
+                out.push(F_DONE | PUMP);
                 put_varint(out, *gap);
                 self.task(out, start, *task);
                 let op = self
@@ -120,11 +120,17 @@ impl Encoder {
                 args.encode(out);
                 o.encode(*op, out, rest);
             }
-            Frame::Wake { gap, task } | Frame::Cancel { gap, task } | Frame::Turn { gap, task } => {
-                out.push(match f {
-                    Frame::Wake { .. } => F_WAKE,
-                    Frame::Turn { .. } => F_TURN,
-                    _ => F_CANCEL,
+            Frame::Wake { gap, task, reason } => {
+                out.push(F_WAKE | PUMP);
+                put_varint(out, *gap);
+                self.task(out, start, *task);
+                out.push(*reason as u8);
+            }
+            Frame::Cancel { gap, task } | Frame::Turn { gap, task } => {
+                out.push(if matches!(f, Frame::Turn { .. }) {
+                    F_TURN
+                } else {
+                    F_CANCEL | PUMP
                 });
                 put_varint(out, *gap);
                 self.task(out, start, *task);
@@ -134,12 +140,28 @@ impl Encoder {
                 task,
                 stream,
                 pool,
+                point,
+                count,
             } => {
-                out.push(F_RETIRED);
+                out.push(F_RETIRED | point.bit());
                 put_varint(out, *gap);
                 self.task(out, start, *task);
                 out.extend_from_slice(&stream.to_le_bytes());
                 put_varint(out, *pool);
+                put_varint(out, *count);
+            }
+            Frame::Observe {
+                gap,
+                task,
+                point,
+                phase,
+                observation,
+            } => {
+                out.push(F_OBSERVE | point.bit());
+                put_varint(out, *gap);
+                self.task(out, start, *task);
+                out.push(*phase as u8);
+                observation.encode(out);
             }
             Frame::Choose { gap, index } => put_choose(out, *gap, *index),
             Frame::Grant { gap, kind, args } => {
@@ -172,9 +194,8 @@ impl Encoder {
                 count,
                 body,
             } => {
-                out.push(F_TAKE);
+                out.push(F_TAKE | point.bit());
                 put_varint(out, *gap);
-                out.push(point.tag());
                 put_varint(out, *count);
                 put_carrier(out, body.bytes(), rest);
                 if let Some(position) = body.settlement() {
@@ -327,8 +348,25 @@ impl Decoder {
     /// Every complete frame of `payload`, in order. `end` says the block is
     /// the END block, whose last frame must be END and whose only END it is.
     pub fn block(&mut self, payload: &[u8], end: bool) -> Result<Vec<Frame>, Corrupt> {
-        let mut c = Cursor::new(payload);
+        let (frames, status) = self.block_prefix(payload, end);
+        status.map(|()| frames)
+    }
+
+    /// The complete frames preceding a syntax error in a checked block.
+    /// A replay reaches the error only after using those frames.
+    pub fn block_prefix(&mut self, payload: &[u8], end: bool) -> (Vec<Frame>, Result<(), Corrupt>) {
         let mut frames = Vec::new();
+        let status = self.decode_block(payload, end, &mut frames);
+        (frames, status)
+    }
+
+    fn decode_block(
+        &mut self,
+        payload: &[u8],
+        end: bool,
+        frames: &mut Vec<Frame>,
+    ) -> Result<(), Corrupt> {
+        let mut c = Cursor::new(payload);
         // A block's first task-carrying frame names its task (Encoder::new_block).
         self.task = None;
         let mut chooses = [None, None];
@@ -336,12 +374,28 @@ impl Decoder {
         while !c.done() {
             let head = c.u8()?;
             let kind = head & 0x0f;
-            if head & 0xe0 != 0 {
+            let pump = head & PUMP != 0;
+            let allows_pump = matches!(
+                kind,
+                F_DONE | F_WAKE | F_CANCEL | F_OBSERVE | F_RETIRED | F_TAKE
+            );
+            if head & !(0x0f | T | PUMP) != 0
+                || pump && !allows_pump
+                || !pump && matches!(kind, F_DONE | F_WAKE | F_CANCEL)
+            {
                 return Err(Corrupt);
             }
             let has_task = matches!(
                 kind,
-                F_ISSUE | F_DONE | F_OP | F_WAKE | F_CANCEL | F_WAIT | F_RETIRED | F_TURN
+                F_ISSUE
+                    | F_DONE
+                    | F_OP
+                    | F_WAKE
+                    | F_CANCEL
+                    | F_WAIT
+                    | F_RETIRED
+                    | F_TURN
+                    | F_OBSERVE
             );
             if head & T != 0 && !has_task {
                 return Err(Corrupt);
@@ -472,6 +526,7 @@ impl Decoder {
                     Frame::Wake {
                         gap,
                         task: self.task(head, &mut c)?,
+                        reason: WakeReason::read(&mut c)?,
                     }
                 }
                 F_CANCEL => {
@@ -494,6 +549,21 @@ impl Decoder {
                         task,
                         stream,
                         pool,
+                        point: TakePoint::from_head(head),
+                        count: c.varint()?,
+                    }
+                }
+                F_OBSERVE => {
+                    let gap = c.varint()?;
+                    let task = self.task(head, &mut c)?;
+                    let phase = Phase::read(&mut c)?;
+                    let observation = Observation::decode(phase, &mut c)?;
+                    Frame::Observe {
+                        gap,
+                        task,
+                        point: TakePoint::from_head(head),
+                        phase,
+                        observation,
                     }
                 }
                 F_CHOOSE => {
@@ -561,7 +631,7 @@ impl Decoder {
                 F_TAKE => {
                     let kind = CarrierKind::Take {
                         gap: c.varint()?,
-                        point: TakePoint::read(&mut c)?,
+                        point: TakePoint::from_head(head),
                         count: c.varint()?,
                     };
                     let pending = OpenCarrier::start(kind, &mut c)?;
@@ -617,7 +687,7 @@ impl Decoder {
         {
             return Err(Corrupt);
         }
-        Ok(frames)
+        Ok(())
     }
     /// Keep a frame whose payload is short of `needs` until its DATA frames arrive.
     fn complete(&mut self, mut f: Frame, needs: usize) -> Result<Option<Frame>, Corrupt> {

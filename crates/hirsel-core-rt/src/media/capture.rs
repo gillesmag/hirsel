@@ -12,6 +12,9 @@ pub(crate) enum Delivery {
         // send SFrame import the registry's `Spent`. Each consumes the secret.
         refusals: &'static [(u8, u64)],
     },
+    Import {
+        send_key: bool,
+    },
     Scalar {
         max: u64,
     },
@@ -103,7 +106,10 @@ pub(crate) unsafe fn canonical(request: &Request) -> Args {
 /// The operation is MEDIA_CAPTURE with a live descriptor.
 pub(crate) unsafe fn creates_child(request: &Request) -> bool {
     let call = unsafe { &*request.path.cast::<Capture<'_>>() };
-    matches!(call.delivery, Delivery::Child { .. })
+    matches!(
+        call.delivery,
+        Delivery::Child { .. } | Delivery::Import { .. }
+    )
 }
 
 /// Validate the operation's complete delivery before replay touches any caller storage.
@@ -112,7 +118,15 @@ pub(crate) unsafe fn creates_child(request: &Request) -> bool {
 pub(crate) unsafe fn valid(request: &Request, answer: &Out, event: u64) -> bool {
     let call = unsafe { &*request.path.cast::<Capture<'_>>() };
     match (call.delivery, answer.status) {
-        (Delivery::Child { .. }, OK) => answer.value == event && answer.payload.is_empty(),
+        (Delivery::Child { .. } | Delivery::Import { .. }, OK) => {
+            answer.value == event && answer.payload.is_empty()
+        }
+        (Delivery::Import { send_key }, ERROR) => match answer.error {
+            (5, 1) => import_capacity(answer).is_some(),
+            (2, 0 | 1) | (4, 1) => answer.value == 0 && answer.payload.is_empty(),
+            (4, 0) if send_key => answer.value == 0 && answer.payload.is_empty(),
+            _ => false,
+        },
         (Delivery::Scalar { max }, OK) => answer.value <= max && answer.payload.is_empty(),
         (Delivery::Child { refusals }, ERROR) => {
             answer.value == 0 && refusals.contains(&answer.error) && answer.payload.is_empty()
@@ -136,4 +150,13 @@ pub(crate) unsafe fn valid(request: &Request, answer: &Out, event: u64) -> bool 
         }
         _ => false,
     }
+}
+
+pub(crate) fn import_capacity(answer: &Out) -> Option<u64> {
+    if answer.error != (5, 1) {
+        return None;
+    }
+    let mut payload = hirsel_tape_format::Cursor::new(&answer.payload);
+    let available = payload.varint().ok()?;
+    (payload.done() && available < answer.value).then_some(available)
 }

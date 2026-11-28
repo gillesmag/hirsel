@@ -53,6 +53,7 @@ impl Images for Stores {
             executable: ImageFile::Verified(verified),
             digest: record.digest.0,
             n_place: recipe.launch.n_place,
+            recording: record.recording,
             prefix: crate::exec_launch::arguments(&recipe).collect(),
         })
     }

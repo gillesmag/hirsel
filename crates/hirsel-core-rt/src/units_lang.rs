@@ -1019,6 +1019,8 @@ fn helper_main(
             provider,
             Some(&mut lu),
             tape_group(&tape),
+            #[cfg(feature = "record")]
+            None,
         );
         let failed = match outcome {
             Ok(failed) => failed,
@@ -1030,10 +1032,8 @@ fn helper_main(
                 return;
             }
         };
-        // Each connection still retained has its last client in another unit;
-        // the owner holds its charge from the end take on. Its own copy here
-        // goes back to this helper's limit, which ends with it.
-        // So does each `Shared` node made here that another unit still holds.
+        // The owner carries the surviving connection and Shared node charges
+        // until their last release.
         let survivors = lu
             .retained
             .drain()

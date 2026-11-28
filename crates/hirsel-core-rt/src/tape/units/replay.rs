@@ -16,7 +16,7 @@ impl Live {
     }
 
     /// End the replay at `fault`, as a provider issue's replay does.
-    fn stop_replay(&mut self, fault: Fault) {
+    pub(in crate::tape) fn stop_replay(&mut self, fault: Fault) {
         self.fault = Some(refuse(fault));
         self.abort_replay(fault, 0);
     }
@@ -50,12 +50,7 @@ impl Live {
         let closed = crate::tape::close_replay::CloseKey::new(op::CLOSE, object, args)
             .and_then(|key| rep.close(key));
         match closed {
-            // As writing it does, the `CLOSE` starts the take points afresh.
-            Ok(_) => {
-                self.takes.count = 0;
-                self.takes.events = self.schedule.events;
-                self.takes.position = self.replayer.as_ref().unwrap().taken;
-            }
+            Ok(_) => {}
             Err(fault) => self.stop_replay(fault),
         }
     }
@@ -353,11 +348,44 @@ fn due_causes(causes: &[format::Cause<'_>]) -> Vec<DueCause> {
         .collect()
 }
 
+/// Validate the next TAKE's integrity and position before interpreting its arrival.
+fn take_at(live: &mut Live, pump: bool) -> bool {
+    live.fresh_takes();
+    let (events, last, count) = (live.schedule.events, live.schedule.last, live.takes.count);
+    let rep = live.replayer.as_mut().unwrap();
+    let (gap, recorded_point, recorded_count) = match rep.peek() {
+        Ok(Frame::Take {
+            gap, point, count, ..
+        }) => (*gap, *point, *count),
+        Ok(_) => return false,
+        Err(fault) => {
+            live.stop_replay(fault);
+            return false;
+        }
+    };
+    let Some(position) = last.checked_add(gap) else {
+        live.stop_replay(Fault::Corrupt);
+        return false;
+    };
+    match (position, recorded_count).cmp(&(events, count)) {
+        std::cmp::Ordering::Greater => false,
+        std::cmp::Ordering::Equal => recorded_point == point(pump),
+        std::cmp::Ordering::Less => {
+            rep.note_next(format_args!(
+                "TAKE event={events} count={count} kind={}",
+                u8::from(pump)
+            ));
+            let fault = rep.diverged_next(Mismatch::Schedule);
+            live.stop_replay(fault);
+            false
+        }
+    }
+}
+
 /// The `TAKE` due at this take point (`pump`: a scheduler pump, kind 1), if
 /// the stream's next frame is one: what it delivers. `layout` gives a helper
 /// handle's result layout by its key. A take this point passed, one naming
-/// no helper of the unit, or a result of another layout ends the replay
-/// `Diverged(Take)`.
+/// no helper of the unit, or a result of another layout are checked before delivery.
 pub(crate) fn due(
     group: Option<Group>,
     pump: bool,
@@ -371,8 +399,10 @@ pub(crate) fn due(
     });
     replaying(group, |live| {
         let into = into.unwrap();
-        live.fresh_takes();
-        let (events, last, count) = (live.schedule.events, live.schedule.last, live.takes.count);
+        if !take_at(live, pump) {
+            return None;
+        }
+        let events = live.schedule.events;
         let own = super::stream(live);
         let mut objects: Vec<u64> = super::conns(|c| {
             c.values()
@@ -383,38 +413,15 @@ pub(crate) fn due(
         objects.extend(live.takes.clients.values().copied());
         let created = live.objects.len() as u64;
         let rep = live.replayer.as_mut().unwrap();
-        let (gap, at, reached, is_refund) = match rep.peek() {
-            Ok(Frame::Take {
-                gap,
-                point,
-                count,
-                body,
-            }) => (
-                *gap,
-                *point,
-                *count,
-                matches!(body.arrival(), Arrival::Refund(_)),
-            ),
-            _ => return None,
-        };
+        let is_refund = matches!(
+            rep.peek(),
+            Ok(Frame::Take { body, .. }) if matches!(body.arrival(), Arrival::Refund(_))
+        );
         // A drop's `CLOSE` recorded before the take comes first.
         if rep
             .closes
             .unmatched_before(rep.taken + 1, created, &objects)
         {
-            return None;
-        }
-        let position = last.checked_add(gap)?;
-        if position > events || (position == events && (at != point(pump) || reached > count)) {
-            return None;
-        }
-        if position < events || reached < count {
-            rep.note_next(format_args!(
-                "TAKE event={events} count={count} kind={}",
-                u8::from(pump)
-            ));
-            let fault = rep.diverged_next(Mismatch::Take);
-            live.stop_replay(fault);
             return None;
         }
         // Refund takes are consumed at mailbox drains (`refund_due`), not unit pumps.
@@ -428,7 +435,6 @@ pub(crate) fn due(
             unreachable!("the peeked TAKE")
         };
         live.schedule.last = events;
-        live.takes.position = rep.taken;
         let (ordinal, value, residual, survivors) = match body.arrival() {
             Arrival::HelperEnd(ordinal, outcome, residual, survivors) => {
                 let value = match outcome {
@@ -750,9 +756,8 @@ pub(crate) fn withdraw_wins(group: Option<Group>, id: u32) -> bool {
     .unwrap_or(false)
 }
 
-/// Whether the stream's next frame is an in-operation `LastRelease` take at
-/// count 1 (right after a stand-in client's `CLOSE`) when `(stream, ordinal)`
-/// is a kept surviving connection.
+/// Whether the next fold, just after a stand-in client's `CLOSE`, takes
+/// the last release of that surviving connection.
 pub(crate) fn is_last_release_due(group: Option<Group>, stream: u32, ordinal: u64) -> bool {
     replaying(group, |live| {
         let name = format::SurvivorName {
@@ -764,20 +769,21 @@ pub(crate) fn is_last_release_due(group: Option<Group>, stream: u32, ordinal: u6
             return false;
         }
         live.fresh_takes();
-        let (events, last) = (live.schedule.events, live.schedule.last);
-        let own = super::stream(live);
+        let (events, last, reached) =
+            (live.schedule.events, live.schedule.last, live.takes.count);
         let rep = live.replayer.as_mut().unwrap();
         let Ok(&Frame::Take {
             gap,
             point: format::TakePoint::Operation,
-            count: 1,
+            count,
             ref body,
         }) = rep.peek()
         else {
             return false;
         };
         last.checked_add(gap) == Some(events)
-            && matches!(body.arrival(), Arrival::LastRelease(s, ..) if s != own)
+            && reached.checked_add(1) == Some(count)
+            && matches!(body.arrival(), Arrival::LastRelease(s, o, ..) if (s, o) == (stream, ordinal))
     })
     .unwrap_or(false)
 }
@@ -786,8 +792,10 @@ pub(crate) fn is_last_release_due(group: Option<Group>, stream: u32, ordinal: u6
 pub(crate) fn refund_due(group: Group) -> Option<(u64, u64, Frame)> {
     let pump = super::binding();
     replaying(Some(group), |live| {
-        live.fresh_takes();
-        let (events, last, count) = (live.schedule.events, live.schedule.last, live.takes.count);
+        if !take_at(live, pump) {
+            return None;
+        }
+        let events = live.schedule.events;
         let own = super::stream(live);
         let mut objects: Vec<u64> = super::conns(|c| {
             c.values()
@@ -798,17 +806,12 @@ pub(crate) fn refund_due(group: Group) -> Option<(u64, u64, Frame)> {
         objects.extend(live.takes.clients.values().copied());
         let created = live.objects.len() as u64;
         let rep = live.replayer.as_mut().unwrap();
-        let (gap, at, reached, limit, amount) = match rep.peek() {
-            Ok(Frame::Take {
-                gap,
-                point,
-                count,
-                body,
-            }) => match body.arrival() {
-                Arrival::Refund(credit) => (*gap, *point, *count, credit.limit, credit.amount),
+        let (limit, amount) = match rep.peek() {
+            Ok(Frame::Take { body, .. }) => match body.arrival() {
+                Arrival::Refund(credit) => (credit.limit, credit.amount),
                 _ => return None,
             },
-            _ => return None,
+            _ => unreachable!("take_at checked the frame"),
         };
         if rep
             .closes
@@ -816,24 +819,10 @@ pub(crate) fn refund_due(group: Group) -> Option<(u64, u64, Frame)> {
         {
             return None;
         }
-        let position = last.checked_add(gap)?;
-        if position > events || (position == events && (at != point(pump) || reached > count)) {
-            return None;
-        }
-        if position < events || reached < count {
-            rep.note_next(format_args!(
-                "TAKE(Refund) event={events} count={count} kind={}",
-                u8::from(pump)
-            ));
-            let fault = rep.diverged_next(Mismatch::Take);
-            live.stop_replay(fault);
-            return None;
-        }
         let Ok(frame) = rep.next() else {
             unreachable!("the peeked TAKE")
         };
         live.schedule.last = events;
-        live.takes.position = rep.taken;
         Some((limit, amount, frame))
     })
     .flatten()

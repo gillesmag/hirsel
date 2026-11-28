@@ -1,6 +1,38 @@
 use super::*;
 
 #[cfg(feature = "record")]
+pub(crate) fn provider_group() -> Option<crate::tape::schedule::Group> {
+    let task = if CURRENT.get().is_null() {
+        CALLBACK_TASK.get()
+    } else {
+        CURRENT.get()
+    };
+    // SAFETY: the callback's task is pinned for the synchronous callback.
+    unsafe { task.as_ref().and_then(|t| t.group) }
+}
+
+#[cfg(feature = "record")]
+pub(crate) fn provider_pump() -> bool {
+    if !CURRENT.get().is_null() {
+        return false;
+    }
+    // SAFETY: CALLBACK_TASK pins its task during the callback.
+    unsafe {
+        CALLBACK_TASK
+            .get()
+            .as_ref()
+            .is_some_and(|task| task.state != State::Running)
+    }
+}
+
+#[cfg(feature = "record")]
+pub(crate) fn current_group() -> Option<crate::tape::schedule::Group> {
+    let task = CURRENT.get();
+    // SAFETY: CURRENT pins its task, or is null outside a task.
+    unsafe { task.as_ref().and_then(|t| t.group) }
+}
+
+#[cfg(feature = "record")]
 pub(super) unsafe fn live_index(task: *mut Task, group: crate::tape::schedule::Group) -> u64 {
     if group.task == 0 {
         return 0;
@@ -12,11 +44,7 @@ pub(super) unsafe fn live_index(task: *mut Task, group: crate::tape::schedule::G
         // child ordinals in creation order, so only older tasks can rank lower.
         let mut at = (*task).all;
         while !at.is_null() {
-            if (*at).state != State::Ended
-                && (*at)
-                    .group
-                    .is_some_and(|g| g.same(group) && g.task < group.task)
-            {
+            if (*at).state != State::Ended && (*at).group.is_some_and(|g| g.task < group.task) {
                 index += 1;
             }
             at = (*at).all;
@@ -60,8 +88,10 @@ pub(super) fn replay_boundary_for(task: *mut Task, provider_entry: bool) {
         }
         loop {
             match group.turn() {
-                Turn::Fifo | Turn::Deadlock | Turn::Take => return,
-                Turn::Event(Some(id)) | Turn::Retired(id) if id == group.task => return,
+                Turn::Fifo | Turn::Event(_) | Turn::Deadlock | Turn::Take | Turn::Dispatch(_) => {
+                    return;
+                }
+                Turn::Retired(id) if id == group.task => return,
                 Turn::Wait(id) if id == group.task && provider_entry => return,
                 Turn::Wait(id) if id == group.task => {
                     group.fail();
@@ -74,37 +104,20 @@ pub(super) fn replay_boundary_for(task: *mut Task, provider_entry: bool) {
                     group.fail();
                     return;
                 }
-                Turn::Event(Some(id))
-                    if (*(*task).run)
-                        .group_task(group, id)
-                        .as_ref()
-                        .is_none_or(|wanted| wanted.state != State::Ready) =>
-                {
-                    group.fail();
-                    return;
-                }
-                Turn::Event(None) => {
-                    group.fail();
-                    return;
-                }
                 // A FIFO record takes an input only where its task leaves the
                 // processor by itself (poll_event), so this task runs on to that
                 // point; an event first passes the input's position and diverges.
-                // A TURN is the dispatch after that point: a provider operation
-                // that parks with no event of its own reaches it at its park,
-                // after this entry, so it never pauses the running task.
-                Turn::Wake(_)
+                Turn::Wake(..)
                 | Turn::Wait(_)
                 | Turn::Cancel(_)
                 | Turn::Done(_)
+                | Turn::Observe(..)
                 | Turn::Retired(_)
-                | Turn::Dispatch(_)
                     if group.fifo() =>
                 {
                     return;
                 }
                 _ => {
-                    (*task).owns_turn = true;
                     checkpoint();
                 }
             }
@@ -122,7 +135,7 @@ fn tape_boundary(group: Group, ending: bool) {
     let task = CURRENT.get();
     // SAFETY: CURRENT pins the live opener; checkpoint borrows no task fields.
     unsafe {
-        if task.is_null() || !(*task).replay || !(*task).group.is_some_and(|g| g.same(group)) {
+        if task.is_null() || !(*task).replay || (*task).group.is_none() {
             return;
         }
         use crate::tape::schedule::Turn;
@@ -130,7 +143,7 @@ fn tape_boundary(group: Group, ending: bool) {
             match group.turn() {
                 Turn::Fifo | Turn::Event(None | Some(0)) | Turn::Take => return,
                 // As in replay_boundary_for: a FIFO TURN waits for the dispatch.
-                Turn::Dispatch(_) if group.fifo() => return,
+                Turn::Dispatch(_) => return,
                 Turn::Grant if !ending => return,
                 Turn::Finish | Turn::Deadlock => return,
                 Turn::Grant => {
@@ -138,7 +151,6 @@ fn tape_boundary(group: Group, ending: bool) {
                     return;
                 }
                 _ => {
-                    (*task).owns_turn = true;
                     checkpoint();
                 }
             }
@@ -150,24 +162,16 @@ fn tape_boundary(group: Group, ending: bool) {
 pub(crate) fn attach_tape(group: Group) {
     let task = CURRENT.get();
     if !task.is_null() {
-        // SAFETY: CURRENT pins the active task and run through the membership move.
+        // SAFETY: the entry fixture owns the running task and its scheduler.
         unsafe {
-            let tapes = &mut (*(*task).run).tapes;
-            if let Some(old) = (*task).group
-                && let Some(members) = tapes.membership(old)
-            {
-                *members -= 1;
-            }
-            join(tapes, &mut *task, group);
+            (*(*task).run).tape = Some(group);
+            join(&mut *task, group);
         }
     }
 }
 
-/// Make `task` a member of `group`'s tape.
 #[cfg(feature = "record")]
-pub(super) fn join(tapes: &mut Tapes, task: &mut Task, group: Group) {
-    tapes.open(group);
-    *tapes.membership(group).unwrap() += 1;
+pub(super) fn join(task: &mut Task, group: Group) {
     task.group = Some(group);
     task.replay = group.replaying();
     task.arc_runtime |= task.replay;
@@ -178,16 +182,22 @@ pub(super) fn join(tapes: &mut Tapes, task: &mut Task, group: Group) {
 pub(crate) fn detach_tape(group: Group) {
     let task = CURRENT.get();
     if !task.is_null() {
-        // SAFETY: the active task owns the inventory through the tape close.
-        unsafe { (*(*task).run).tapes.close(group) };
+        // SAFETY: the active task owns the scheduler through the seal.
+        unsafe {
+            let tape = &mut (*(*task).run).tape;
+            if tape.is_some_and(|open| open.same(group)) {
+                *tape = None;
+            }
+            if (*task).group.is_some_and(|open| open.same(group)) {
+                (*task).group = None;
+                (*task).replay = false;
+            }
+        }
     }
 }
 
 impl Scheduler {
-    pub(super) unsafe fn live_group_tasks(
-        &self,
-        group: crate::tape::schedule::Group,
-    ) -> Vec<(u64, *mut Task)> {
+    pub(super) unsafe fn live_recorded_tasks(&self) -> Vec<(u64, *mut Task)> {
         let mut live = Vec::new();
         let mut task = self.all;
         // SAFETY: the dispatcher owns the creation list.
@@ -195,7 +205,6 @@ impl Scheduler {
             while !task.is_null() {
                 if (*task).state != State::Ended
                     && let Some(member) = (*task).group
-                    && member.same(group)
                 {
                     live.push((member.task, task));
                 }
@@ -206,16 +215,12 @@ impl Scheduler {
         live
     }
 
-    pub(super) unsafe fn group_task(
-        &self,
-        group: crate::tape::schedule::Group,
-        id: u64,
-    ) -> *mut Task {
+    pub(super) unsafe fn recorded_task(&self, id: u64) -> *mut Task {
         let mut task = self.all;
         // SAFETY: scheduler owns the creation list; retired tasks are unlinked.
         unsafe {
             while !task.is_null() {
-                if (*task).group.is_some_and(|g| g.same(group) && g.task == id) {
+                if (*task).group.is_some_and(|g| g.task == id) {
                     return task;
                 }
                 task = (*task).all;
@@ -224,101 +229,12 @@ impl Scheduler {
         ptr::null_mut()
     }
 
-    /// Whether the replay's wanted `target` starts its turn now. A due `TURN`
-    /// is consumed here, at the dispatch, and must name a task that shares a
-    /// step account; another due frame starts a sharing task only inside a
-    /// paused turn. Under FIFO no boundary pauses a task for a due `TURN`.
-    pub(super) unsafe fn takes_turn(
-        &self,
-        group: Group,
-        target: *mut Task,
-        turn: &crate::tape::schedule::Turn,
-    ) -> bool {
-        // SAFETY: the idle scheduler owns the Ready `target`.
-        unsafe {
-            if let crate::tape::schedule::Turn::Dispatch(_) = turn {
-                if !self.shares_steps(target) {
-                    group.fail();
-                }
-                group.consume_input();
-            } else if self.turn_gated(target) {
-                return false;
-            }
-            (*target).owns_turn = false;
-            true
-        }
-    }
-
-    /// Whether `task` holds a step account another live task of its tape
-    /// group also holds (MEM-30): then the order of its turns against the
-    /// others' decides who spends the account's last steps.
-    pub(super) unsafe fn shares_steps(&self, task: *mut Task) -> bool {
-        // SAFETY: the idle scheduler owns the creation list and each live
-        // task's context.
-        unsafe {
-            let Some(group) = (*task).group else {
-                return false;
-            };
-            let context = &*(*task).context;
-            if context.step_bounds.is_empty() {
-                return false;
-            }
-            let mut at = self.all;
-            while !at.is_null() {
-                if at != task
-                    && (*at).state != State::Ended
-                    && (*at).group.is_some_and(|g| g.same(group))
-                    && crate::steps::shares(context, &*(*at).context)
-                {
-                    return true;
-                }
-                at = (*at).all;
-            }
-            false
-        }
-    }
-
-    /// A replayed task that shares a step account starts a turn only at its
-    /// recorded `TURN`, unless it resumes the turn a tape boundary paused.
-    pub(super) unsafe fn turn_gated(&self, task: *mut Task) -> bool {
-        // SAFETY: as for shares_steps.
-        unsafe { (*task).replay && !(*task).owns_turn && self.shares_steps(task) }
-    }
-
-    /// `selected`, or else the first ready task in queue order that a
-    /// recorded `TURN` does not gate. With none, the replay has diverged.
-    pub(super) unsafe fn ungated(&mut self, selected: *mut Task) -> *mut Task {
-        // SAFETY: idle owns both ready queues; each holds Ready tasks.
-        unsafe {
-            let mut found = selected;
-            if self.turn_gated(selected) {
-                found = ptr::null_mut();
-                'queues: for mut at in [self.head, self.deferred] {
-                    while !at.is_null() {
-                        if !self.turn_gated(at) {
-                            found = at;
-                            break 'queues;
-                        }
-                        at = (*at).ready;
-                    }
-                }
-                if found.is_null() {
-                    (*selected).group.unwrap().fail();
-                    found = selected;
-                }
-            }
-            (*found).owns_turn = false;
-            found
-        }
-    }
-
-    /// A recording records each dispatch of a task sharing a step account.
+    /// Record each new dispatch. A direct continuation keeps its turn.
     pub(super) unsafe fn record_turn(&self, task: *mut Task) {
         // SAFETY: the dispatcher owns the task until it switches to it.
         unsafe {
             if !(*task).replay
                 && let Some(group) = (*task).group
-                && self.shares_steps(task)
             {
                 group.dispatch();
             }
@@ -342,8 +258,7 @@ impl Scheduler {
                     self.wake_cancelled(task);
                 }
             }
-            for index in 0..self.tapes.live.len() {
-                let group = self.tapes.live[index].group;
+            if let Some(group) = self.tape {
                 use crate::tape::schedule::Turn;
                 loop {
                     let turn = group.turn();
@@ -351,22 +266,13 @@ impl Scheduler {
                         break;
                     }
                     let id = match turn {
-                        Turn::Wake(id) | Turn::Cancel(id) | Turn::Done(id) => id,
-                        Turn::Choose(index) => {
-                            let live = self.live_group_tasks(group);
-                            match usize::try_from(index).ok().and_then(|i| live.get(i)) {
-                                Some(&(id, at)) if (*at).state == State::Ready => group.choose(id),
-                                _ => group.fail_choice(
-                                    live.iter()
-                                        .filter(|&&(_, at)| (*at).state == State::Ready)
-                                        .count(),
-                                ),
-                            }
-                            break;
-                        }
+                        Turn::Wake(id, _)
+                        | Turn::Cancel(id)
+                        | Turn::Done(id)
+                        | Turn::Observe(id, _) => id,
                         _ => break,
                     };
-                    let target = self.group_task(group, id);
+                    let target = self.recorded_task(id);
                     if target.is_null() {
                         group.fail();
                         break;
@@ -380,7 +286,22 @@ impl Scheduler {
                             }
                             self.wake_cancelled(target);
                         }
-                        Turn::Wake(_)
+                        Turn::Wake(_, reason)
+                            if (*target).state == State::Provider
+                                && crate::provide::owns(&(*(*target).operation).provider) =>
+                        {
+                            let wake = match reason {
+                                hirsel_tape_format::WakeReason::Ready => Wake::Ready,
+                                hirsel_tape_format::WakeReason::Deadline => Wake::Timer,
+                            };
+                            self.wake_operation(target, wake);
+                            if (*target).state != State::Ready {
+                                // A local waiter can still need quiescence
+                                // before its callback can deliver the wake.
+                                break;
+                            }
+                        }
+                        Turn::Wake(..)
                             if (*target).state == State::Provider
                                 && matches!(
                                     (*(*target).operation).state,
@@ -396,41 +317,24 @@ impl Scheduler {
                                 Wake::Ready,
                             );
                         }
-                        Turn::Wake(_)
+                        Turn::Wake(_, hirsel_tape_format::WakeReason::Deadline)
                             if (*target).channel_tape == ChannelTape::Parked
-                                && ((*target).state.channel_deadline()
-                                    || (*target).state == State::Ready) =>
+                                && (*target).state.channel_deadline() =>
                         {
-                            // This wake was recorded at dispatch. A local send
-                            // may already have put the same wait on the queue.
-                            group.consume_input();
-                            if (*target).state.channel_deadline() {
-                                Waiters::remove(target);
-                                (*target).state = State::Ready;
-                            } else {
-                                self.unlink_ready(target);
-                            }
-                            (*target).channel_tape = ChannelTape::Expired;
-                            (*target).ready = self.head;
-                            if self.tail.is_null() {
-                                self.tail = target;
-                            }
-                            self.head = target;
+                            self.wake_channel_deadline(target);
                         }
-                        // A host-clock deadline on a virtual provider fires in
-                        // `take_timers`, after this turn's readies run.
-                        Turn::Wake(_)
+                        Turn::Done(_)
                             if (*target).state == State::Provider
-                                && crate::provide::owns(&(*(*target).operation).provider)
                                 && matches!(
                                     (*(*target).operation).state,
                                     OperationState::Issued { .. }
                                 ) =>
                         {
-                            break;
+                            self.wake_operation(target, Wake::Ready);
                         }
-                        Turn::Done(_)
+                        Turn::Observe(_, hirsel_tape_format::Phase::Resume)
                             if (*target).state == State::Provider
+                                && crate::provide::owns(&(*(*target).operation).provider)
                                 && matches!(
                                     (*(*target).operation).state,
                                     OperationState::Issued { .. }
@@ -443,37 +347,6 @@ impl Scheduler {
                             break;
                         }
                     }
-                }
-            }
-        }
-    }
-
-    /// Fire any recorded host-clock deadline on a virtual provider once this
-    /// turn's readies have been applied and (under FIFO) no task is runnable.
-    pub(super) unsafe fn take_tape_deadlines(&mut self, readied: bool) {
-        // SAFETY: idle owns tasks and pinned provider operation frames.
-        unsafe {
-            let idle = self.head.is_null() && self.deferred.is_null();
-            for index in 0..self.tapes.live.len() {
-                let group = self.tapes.live[index].group;
-                if group.fifo() {
-                    if !idle {
-                        continue;
-                    }
-                } else if readied {
-                    continue;
-                }
-                while let crate::tape::schedule::Turn::Wake(id) = group.turn() {
-                    let target = self.group_task(group, id);
-                    if target.is_null()
-                        || (*target).state != State::Provider
-                        || !crate::provide::owns(&(*(*target).operation).provider)
-                        || !matches!((*(*target).operation).state, OperationState::Issued { .. })
-                    {
-                        break;
-                    }
-                    group.consume_input();
-                    self.wake_operation(target, Wake::Timer);
                 }
             }
         }

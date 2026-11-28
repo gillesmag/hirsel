@@ -1670,7 +1670,7 @@ fn link_objects(
         address,
         recipe: assembly.map(|(root, _)| root),
         assembly: assembly.map(|(root, toolchain)| {
-            recipe_build::AssemblyRecord::new(root, toolchain, &binary.bytes)
+            recipe_build::AssemblyRecord::new(root, toolchain, &binary.bytes, options.recording)
         }),
         revision,
         compiled: objects.iter().filter(|o| o.compiled).count(),

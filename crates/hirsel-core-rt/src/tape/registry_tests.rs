@@ -118,6 +118,7 @@ fn root_virtual_agreement_verdicts_are_recorded_and_replayed() {
                     Mode::Replay => TapeInput::Replay(ReplayInput::open(dir, b"t").unwrap()),
                 };
                 let (tape, _) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
+                crate::tasks::attach_tape(tape.group());
                 (*(*context).host_files).secret_mac_tape = Some(tape.secret_mac());
                 let registry = Arc::new(AgreementRegistry::default());
                 let mut first = prepare(&registry, 0, 0x31, b);

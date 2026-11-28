@@ -20,12 +20,14 @@ impl Images for TestImages {
             .get(assembly[0] as usize)
             .ok_or("no such image")?
             .clone();
+        let recording = path.file_name().is_some_and(|name| name == "recording");
         Ok(Image {
             path,
             executable: ImageFile::Script,
             digest: [assembly[0]; 32],
             n_place: 1 << 16,
             prefix: Vec::new(),
+            recording,
         })
     }
 
@@ -71,6 +73,39 @@ fn serving_child(group: Group, generation: u64) -> Child {
         group,
         role: Role::Serving(generation),
     }
+}
+
+#[test]
+fn recording_image_requires_capture_to_serve() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path();
+    let state = work.join("state");
+    fs::create_dir(&state).unwrap();
+    let image = script(work, "recording", "touch child-started", true);
+    let mut launcher = Launcher::new(&state, Lifecycle::Leader, || {
+        Ok(TestImages { paths: vec![image] })
+    })
+    .unwrap();
+    let group = grp("capture-required");
+    launcher.handle(Request::Bind(group.clone(), "127.0.0.1:0".into()));
+    launcher.take_events();
+    launcher.handle(start_req(
+        group.clone(),
+        0,
+        work,
+        Mode::Serving(1, serve(1, None)),
+    ));
+    assert_eq!(
+        launcher.take_events(),
+        [Event::Refused(
+            serving_child(group, 1),
+            Refusal::Image(format!(
+                "assembly {}: a recording image serves only while recording",
+                "00".repeat(32),
+            ))
+        )],
+    );
+    assert!(!work.join("child-started").exists());
 }
 
 /// Pipelined exec acknowledgement (perf #7): a slow-exec child does not block an

@@ -1,4 +1,14 @@
 use super::*;
+
+#[cfg(all(test, feature = "record"))]
+pub(crate) unsafe fn next_call_id(context: *mut Context, served: u64) -> u64 {
+    // SAFETY: the deadline fixture borrows a live Served word.
+    let provider = unsafe { files(context) }.registry.file_provider(served);
+    let Cell::Port(port) = (unsafe { cell(provider.state) }) else {
+        unreachable!("a Served word names a port")
+    };
+    lock(port).next_id
+}
 use crate::tasks::channel_clock;
 
 /// Remove the timer a completed I/O operation registered under its token.
@@ -266,4 +276,53 @@ pub unsafe extern "C" fn hirsel_core_clock_set_wall(
         crate::tasks::hirsel_core_ready(token);
     }
     Outcome::default()
+}
+
+/// Wait for a queued call's answer until its deadline, or time it out.
+/// # Safety
+/// `request` is the caller's pinned request on this port.
+pub(super) unsafe fn await_call(
+    port: &Mutex<Port>,
+    request: &Request,
+    token: u64,
+    resume: bool,
+) -> Step {
+    // SAFETY: this call pins its adapter and clock.
+    let until = unsafe { call_until(lock(port).vocab, request) };
+    let due = unsafe { call_deadline(request.operation, until, token, resume) };
+    match due {
+        crate::os_net::Due::Passed => {
+            unsafe { collect(port, request, token, Some(timed_out(request.operation))) }
+                .map_or_else(pending, done)
+        }
+        due => Step {
+            kind: STEP_PENDING,
+            deadline_ns: due.host().unwrap_or(0),
+            ..Step::default()
+        },
+    }
+}
+
+/// # Safety
+/// The caller pins the clock and token for this served operation.
+#[inline(always)]
+pub(super) unsafe fn call_deadline(
+    _operation: u8,
+    until: Option<(Provider, u64, u64)>,
+    token: u64,
+    _resume: bool,
+) -> crate::os_net::Due {
+    #[cfg(feature = "record")]
+    {
+        let phase = if _resume {
+            hirsel_tape_format::Phase::Resume
+        } else {
+            hirsel_tape_format::Phase::Issue
+        };
+        unsafe { crate::tape::observe_deadline(_operation, until, token, phase) }
+    }
+    #[cfg(not(feature = "record"))]
+    unsafe {
+        crate::os_net::deadline(until, token)
+    }
 }

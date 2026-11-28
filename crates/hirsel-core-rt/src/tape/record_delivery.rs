@@ -198,6 +198,8 @@ pub(super) unsafe fn record_out(
         let chosen =
             unsafe { *(*r.path.cast::<crate::tls_server::TlsAcceptRequest>()).protocol_out };
         out.payload = vec![chosen.wrapping_add(1) as u8];
+    } else if r.operation == MEDIA_CAPTURE && o.error == (IoError { tag: 5, code: 1 }) {
+        put_varint(&mut out.payload, o.written);
     } else if ok
         && carries_payload(r.operation)
         && r.buffer.len.saturating_sub(before) > 256

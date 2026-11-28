@@ -12,6 +12,8 @@ hirsel_guard::install!();
 mod arguments;
 mod blocks;
 mod exec;
+mod observations;
+pub use observations::{Deadline, Observation, Phase, WakeReason};
 mod frames;
 #[cfg(test)]
 mod generator_tests;
@@ -36,7 +38,7 @@ pub use units::{
 use std::hash::Hasher;
 use twox_hash::XxHash3_64;
 
-pub const FORMAT: u16 = 18;
+pub const FORMAT: u16 = 19;
 pub const MAGIC: [u8; 3] = *b"HTB";
 /// The tape's last block.
 pub const END: u8 = 2;
@@ -72,6 +74,7 @@ pub const F_WAKE: u8 = 4;
 pub const F_CANCEL: u8 = 5;
 pub const F_CHOOSE: u8 = 6;
 pub const F_GRANT: u8 = 7;
+pub const F_OBSERVE: u8 = 8;
 pub const F_DATA: u8 = 9;
 pub const F_END: u8 = 10;
 pub const F_WAIT: u8 = 11;
@@ -79,11 +82,11 @@ pub const F_WAIT: u8 = 11;
 pub const F_REPEAT: u8 = 12;
 pub const F_RETIRED: u8 = 13;
 pub const F_TAKE: u8 = 14;
-/// The scheduler dispatched a task that shares a step account with another
-/// live task of its unit (MEM-30): the next fiber to spend it.
+/// The scheduler dispatched a task.
 pub const F_TURN: u8 = 15;
 /// The head bit saying a task varint follows.
 pub const T: u8 = 0x10;
+const PUMP: u8 = 0x40;
 
 pub const OK: u8 = 0;
 pub const ERROR: u8 = 1;
@@ -516,8 +519,9 @@ pub enum Frame {
     Wake {
         gap: u64,
         task: u64,
+        reason: WakeReason,
     },
-    /// The dispatch of a task sharing a step account with another live task.
+    /// A task dispatched by the unit scheduler.
     Turn {
         gap: u64,
         task: u64,
@@ -533,6 +537,15 @@ pub enum Frame {
         task: u64,
         stream: u32,
         pool: u64,
+        point: TakePoint,
+        count: u64,
+    },
+    Observe {
+        gap: u64,
+        task: u64,
+        point: TakePoint,
+        phase: Phase,
+        observation: Observation,
     },
     Choose {
         gap: u64,

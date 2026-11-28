@@ -28,11 +28,14 @@ impl Hooks for TapeHooks {
     fn record_retirement(&self, group: Group, stream: u32, pool: u64) {
         group.with(|live| {
             if live.mode == Mode::Record {
+                live.fresh_takes();
                 live.write_input(Frame::Retired {
                     gap: 0,
                     task: group.task,
                     stream,
                     pool,
+                    point: units::point(units::binding()),
+                    count: live.takes.count,
                 });
             }
         });
@@ -87,14 +90,6 @@ impl Hooks for TapeHooks {
     fn turn(&self, group: Group) -> Turn {
         group.with(Live::turn).unwrap_or(Turn::Fifo)
     }
-    fn choose(&self, group: Group, task: u64) {
-        group.with(|live| {
-            let rep = live.replayer.as_mut().unwrap();
-            rep.next().unwrap();
-            live.schedule.last = live.schedule.events;
-            live.schedule.selected = Some(task);
-        });
-    }
     fn dispatch(&self, group: Group) {
         group.with(|live| {
             if live.mode == Mode::Record {
@@ -113,24 +108,30 @@ impl Hooks for TapeHooks {
     fn fail(&self, group: Group, ready: Option<usize>) {
         group.with(|live| live.schedule_fault(ready));
     }
-    fn wake(&self, group: Group, request: *mut Request) {
+    fn wake(&self, group: Group, request: *mut Request, reason: format::WakeReason) {
         group.with(|live| {
             if live.mode == Mode::Record && live.waiting.remove(&(request as usize)).is_some() {
                 live.write_input(Frame::Wake {
                     gap: 0,
                     task: group.task,
+                    reason,
                 });
             }
         });
     }
-    /// A host-clock deadline expired on an issued virtual-provider call.
-    fn wake_deadline(&self, group: Group) {
+    fn wake_local(&self, group: Group, reason: format::WakeReason) {
         group.with(|live| {
             if live.mode == Mode::Record {
                 live.write_input(Frame::Wake {
                     gap: 0,
                     task: group.task,
+                    reason,
                 });
+            } else if matches!(live.turn(), Turn::Wake(task, expected) if task == group.task && expected == reason) {
+                live.replayer.as_mut().unwrap().next().unwrap();
+                live.schedule.last = live.schedule.events;
+            } else {
+                live.schedule_fault(None);
             }
         });
     }
@@ -264,7 +265,6 @@ pub(super) struct Schedule {
     next_task: u64,
     chooser: u8,
     previous: Option<u64>,
-    selected: Option<u64>,
 }
 impl Schedule {
     pub(super) fn chooser(&self) -> u8 {
@@ -277,7 +277,6 @@ impl Schedule {
             next_task: 1,
             chooser,
             previous: Some(0),
-            selected: None,
         }
     }
 
@@ -313,7 +312,7 @@ impl Live {
             return Turn::Fifo;
         };
         let event = if self.schedule.chooser == format::CHOOSER_COMMIT {
-            Turn::Event(self.schedule.selected.or(self.schedule.previous))
+            Turn::Event(self.schedule.previous)
         } else {
             Turn::Fifo
         };
@@ -330,17 +329,24 @@ impl Live {
                     };
                     (gap, turn)
                 }
-                Frame::Wake { gap, task } => (gap, Turn::Wake(task)),
+                Frame::Wake { gap, task, reason } => (gap, Turn::Wake(task, reason)),
                 Frame::Cancel { gap, task } => (gap, Turn::Cancel(task)),
                 Frame::Retired { gap, task, .. } => (gap, Turn::Retired(task)),
                 Frame::Done { gap, task, .. } => (gap, Turn::Done(task)),
+                Frame::Observe {
+                    gap,
+                    task,
+                    phase,
+                    point: format::TakePoint::Pump,
+                    ..
+                } => (gap, Turn::Observe(task, phase)),
                 Frame::Take {
                     gap,
                     point: format::TakePoint::Pump,
                     ..
                 } => (gap, Turn::Take),
-                Frame::Choose { gap, index } if self.schedule.chooser == format::CHOOSER_COMMIT => {
-                    (gap, Turn::Choose(index))
+                Frame::Choose { .. } if self.schedule.chooser == format::CHOOSER_COMMIT => {
+                    return Turn::Event(None);
                 }
                 Frame::Choose { .. } => {
                     self.schedule_fault(None);
@@ -356,11 +362,7 @@ impl Live {
         };
         match self.schedule.last.checked_add(gap) {
             Some(position) if position > self.schedule.events => event,
-            Some(position)
-                if position == self.schedule.events && self.schedule.selected.is_none() =>
-            {
-                turn
-            }
+            Some(position) if position == self.schedule.events => turn,
             None => {
                 self.fault = Some(refuse(Fault::Corrupt));
                 self.abort_replay(Fault::Corrupt, 0);
@@ -379,15 +381,31 @@ impl Live {
         if self.fault.is_some() {
             return;
         }
-        if self.schedule.chooser == format::CHOOSER_COMMIT {
-            if self.mode == Mode::Record && self.schedule.previous != Some(task) {
-                self.write_input(Frame::Choose {
-                    gap: 0,
-                    index: index(),
-                });
+        if self.schedule.chooser == format::CHOOSER_COMMIT && self.schedule.previous != Some(task) {
+            let index = index();
+            if self.mode == Mode::Record {
+                self.write_input(Frame::Choose { gap: 0, index });
+            } else {
+                let rep = self.replayer.as_mut().unwrap();
+                match rep.peek() {
+                    Ok(Frame::Choose {
+                        gap,
+                        index: recorded,
+                    }) if self.schedule.at(*gap) && *recorded == index => {
+                        rep.next().unwrap();
+                        self.schedule.last = self.schedule.events;
+                    }
+                    Err(fault) => {
+                        self.stop_replay(fault);
+                        return;
+                    }
+                    _ => {
+                        self.schedule_fault(None);
+                        return;
+                    }
+                }
             }
             self.schedule.previous = Some(task);
-            self.schedule.selected = None;
         }
         self.schedule.events += 1;
     }
@@ -410,7 +428,8 @@ impl Live {
             | Frame::Cancel { gap: g, .. }
             | Frame::Retired { gap: g, .. }
             | Frame::Choose { gap: g, .. }
-            | Frame::Done { gap: g, .. } => *g = gap,
+            | Frame::Done { gap: g, .. }
+            | Frame::Observe { gap: g, .. } => *g = gap,
             _ => unreachable!(),
         }
         self.schedule.last = self.schedule.events;
@@ -432,4 +451,107 @@ pub(super) fn member(cell: &Cell, generation: u32) -> bool {
         Some(group) => ptr::eq(group.cell, cell) && group.generation == generation,
         None => !crate::tasks::has_provider_task(),
     }
+}
+
+pub(super) unsafe extern "C" fn wait(state: *mut u8, r: *mut Request, token: u64) -> Wait {
+    // TLS sinks have only immediate frames in both modes.
+    if secret::inline_sink(unsafe { (*r).operation }).is_some() {
+        return Wait::default();
+    }
+    let cell = cell_of(state);
+    // SAFETY: the driver pins this request for the entire operation.
+    let h = unsafe { (*r).handle };
+    let key = r as usize;
+    let mut s = cell.state.lock().unwrap();
+    if s.generation != generation_of(h) {
+        return Wait::default();
+    }
+    let generation = s.generation;
+    let Some(live) = s.live.as_mut() else {
+        return Wait::default();
+    };
+    if live.fault.is_some() {
+        return Wait::default();
+    }
+    if !schedule::member(cell, generation) {
+        let live = s.live.as_mut().unwrap();
+        live.fault = Some(refuse(Fault::Diverged(Divergence {
+            at: live.replayer.as_ref().map_or(1, |r| r.taken + 1),
+            kind: Mismatch::Schedule,
+        })));
+        return Wait::default();
+    }
+    let live = s.live.as_mut().unwrap();
+    let task = schedule::task(cell);
+    if live.mode == Mode::Replay {
+        if is_close(unsafe { (*r).operation }) {
+            return Wait::default();
+        }
+        if live.waiting.contains_key(&key) {
+            return Wait {
+                kind: WAIT_PARK,
+                deadline_ns: 0,
+            };
+        }
+        let rep = live.replayer.as_mut().unwrap();
+        let result = match rep.peek() {
+            Ok(Frame::Wait { gap, task: t }) if *t == task && live.schedule.at(*gap) => {
+                rep.next().unwrap();
+                live.schedule.last = live.schedule.events;
+                live.waiting.insert(key, task);
+                return Wait {
+                    kind: WAIT_PARK,
+                    deadline_ns: 0,
+                };
+            }
+            Ok(Frame::Choose { gap, .. })
+                if live.schedule.chooser() == format::CHOOSER_COMMIT && live.schedule.at(*gap) =>
+            {
+                // This choice is checked by the issue's commit, after WAIT is ready.
+                return Wait::default();
+            }
+            Ok(Frame::Observe {
+                task: t,
+                point: format::TakePoint::Operation,
+                ..
+            }) if *t == task => {
+                return Wait::default();
+            }
+            Ok(Frame::Op { task: t, .. } | Frame::Issue { task: t, .. }) if *t == task => {
+                return Wait::default();
+            }
+            Ok(_) => {
+                rep.note_next(format_args!("WAIT task={task}"));
+                rep.diverged_next(Mismatch::Schedule)
+            }
+            Err(f) => f,
+        };
+        live.fault = Some(refuse(result));
+        live.abort_replay(result, unsafe { (*r).site });
+        return Wait::default();
+    }
+    let inner = live.objects[ordinal_of(h) - 1].inner.unwrap();
+    drop(s);
+    // SAFETY: forward with the source's handle and restore the pinned request.
+    let w = unsafe {
+        (*r).handle = source_handle(&*r, inner);
+        let w = if denial(&*r).is_some() {
+            Wait::default()
+        } else {
+            (inner.provider.wait)(inner.provider.state, r, token)
+        };
+        (*r).handle = h;
+        w
+    };
+    if w.kind != WAIT_READY {
+        let mut s = cell.state.lock().unwrap();
+        let live = s.live.as_mut().unwrap();
+        if live.waiting.insert(key, task).is_none() {
+            live.write_input(Frame::Wait { gap: 0, task });
+            if live.fault.is_some() {
+                return Wait::default();
+            }
+        }
+    }
+    w
 }

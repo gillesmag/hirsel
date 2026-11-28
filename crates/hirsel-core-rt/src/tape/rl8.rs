@@ -8,12 +8,8 @@
 //! - gap: "the gap of events since the previous frame, as a `WAKE` does";
 //!   a `TAKE` is a frame, so a second take with no event between has gap 0.
 //! - count: "the number of in-operation take-point positions the unit's code
-//!   reached since its last event or frame"; each `conn.try_receive` pump is
-//!   one ("inside an operation, each pump of ... `conn.try_receive`"), and so
-//!   is a release that takes (an inbox's cleaning). Takes recorded for one
-//!   position share its count ("Replay applies every `TAKE` recorded for a
-//!   position when it reaches that position ... with that count"), so the
-//!   "frame" that starts a new count is any frame but a `TAKE`.
+//!   reached since its last event"; each `conn.try_receive` pump is
+//!   one, as is a release that takes. Takes at one position share its count.
 //! - point kind: 1 at a scheduler pump, which "adds nothing to the count; a
 //!   take there carries the count the unit has reached".
 //! - `CONN_TRY_SEND` is format 13's `OP` ("Their frames are format 13's
@@ -555,4 +551,77 @@ fn rl8_refund_take_replays_and_holds_foreign_posts() {
             );
         }
     });
+}
+
+#[test]
+fn rl8_credit_at_either_fold_preserves_capacity() {
+    for early in [true, false] {
+        let mut store = Store::default();
+        let mut capture = header(REVISION);
+        capture.kind = KIND_RUN;
+
+        for mode in [Mode::Record, Mode::Replay] {
+            let mut admitted = None;
+            super::in_task(mode == Mode::Record, &mut |context| {
+                // SAFETY: the unit pins the context and its funding through the fold.
+                unsafe {
+                    let (tape, _) =
+                        Tape::open(REVISION, store.dir(), b"t", mode, &capture, &expect()).unwrap();
+                    let child = (*context).current.reserve(64).unwrap();
+                    let block = crate::block::Block::paid(
+                        &*context,
+                        child.payer.get(),
+                        Some(16),
+                        16,
+                        8,
+                        crate::block::PLAIN,
+                    )
+                    .unwrap();
+                    let mut post = Some(Foreign(block));
+                    for first in [true, false] {
+                        if mode == Mode::Record && first == early {
+                            let mut post = post.take();
+                            std::thread::spawn(move || {
+                                let mut other = Store::default();
+                                let mut header = header(REVISION);
+                                header.kind = KIND_RUN;
+                                in_task(true, &mut |_| {
+                                    let (tape, _) = Tape::open(
+                                        REVISION,
+                                        other.dir(),
+                                        b"t",
+                                        Mode::Record,
+                                        &header,
+                                        &expect(),
+                                    )
+                                    .unwrap();
+                                    drop(post.take());
+                                    tape.end(&Ending::returned(&[])).unwrap();
+                                });
+                            })
+                            .join()
+                            .unwrap();
+                        }
+                        (*context).current.drain_in_operation();
+                        if first {
+                            admitted = Some(match child.unit_charge(56) {
+                                Ok(payer) => {
+                                    payer.unit_refund(56);
+                                    Ok(())
+                                }
+                                Err(available) => Err(available),
+                            });
+                        }
+                    }
+                    if let Some(unposted) = post {
+                        // The isolated replay has no foreign sender.
+                        std::mem::forget(unposted);
+                    }
+                    assert_eq!(child.available(), 64);
+                    tape.end(&Ending::returned(&[])).unwrap();
+                }
+            });
+            assert_eq!(admitted.unwrap(), if early { Ok(()) } else { Err(48) });
+        }
+    }
 }

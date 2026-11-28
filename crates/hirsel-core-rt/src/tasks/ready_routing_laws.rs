@@ -73,8 +73,6 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             warm: ptr::null_mut(),
             provider: SchedulerProvider::default(),
             script: None,
-            #[cfg(feature = "record")]
-            script_groups: Vec::new(),
             readies: Readies::for_unit(crate::units::current()),
             ready_tokens: Vec::new(),
             ready_arms: Vec::new(),
@@ -82,7 +80,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             #[cfg(feature = "record")]
             outside_cancels: Vec::new(),
             #[cfg(feature = "record")]
-            tapes: Tapes::default(),
+            tape: None,
             net: ptr::null_mut(),
             probes_left: LIVE_PROBE_INTERVAL,
             parked: WaitArms::default(),
@@ -117,8 +115,6 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
                     replay: false,
                     #[cfg(feature = "record")]
                     latest_pair: false,
-                    #[cfg(feature = "record")]
-                    owns_turn: false,
                     polls_left: POLLS_PER_TURN,
                     context: &mut context,
                     owned_context: None,

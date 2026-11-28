@@ -1,5 +1,5 @@
 //! Generation-end wakeup and host-resource teardown for `tasks.rs` (EMB-3).
-use super::{Body, CURRENT, Scheduler, SchedulerProvider, State, Task, UnitGroup, WAITERS};
+use super::{Body, CURRENT, Scheduler, SchedulerProvider, State, Task, WAITERS};
 use crate::{
     Context,
     run_stop::{EndReason, Stop},
@@ -48,7 +48,7 @@ pub(crate) unsafe fn run_root_contained(
 ) -> Result<u8, EndReason> {
     // SAFETY: the caller pins all root operands for the run.
     unsafe {
-        super::run_root_with_unit_contained(
+        run_root_with_unit_contained(
             context,
             body,
             argument,
@@ -58,8 +58,60 @@ pub(crate) unsafe fn run_root_contained(
             provider,
             None,
             Default::default(),
+            #[cfg(feature = "record")]
+            None,
         )
     }
+}
+
+/// The tape group a helper's root task records in, when its spawner records.
+#[cfg(feature = "record")]
+pub(crate) type UnitGroup = Option<super::Group>;
+#[cfg(not(feature = "record"))]
+pub(crate) type UnitGroup = ();
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn run_root_with_unit_contained(
+    context: *mut Context,
+    body: Body,
+    argument: *mut u8,
+    destination: *mut u8,
+    input_bytes: usize,
+    result_bytes: usize,
+    provider: SchedulerProvider,
+    unit: Option<&mut crate::units_lang::LangUnit>,
+    group: UnitGroup,
+    #[cfg(feature = "record")] after_dispatch: Option<&mut dyn FnMut(u8) -> u8>,
+) -> Result<u8, crate::run_stop::EndReason> {
+    let _children = crate::units::running().is_none().then(UnitThreads::enter);
+    // SAFETY: forwarded caller contract.
+    let ended = unsafe {
+        super::run_root_scheduler(
+            context,
+            body,
+            argument,
+            destination,
+            input_bytes,
+            result_bytes,
+            provider,
+            unit,
+            group,
+        )
+    };
+    // FAIL-17: the root task's stack is gone; code the run's teardown runs on
+    // this context, on another stack, is refused nothing.
+    // SAFETY: the caller pins the context through the run.
+    unsafe {
+        (*context).stack_limit = 0;
+        (*context).stack_floor = 0;
+    }
+    #[cfg(feature = "record")]
+    if let Some(finish) = after_dispatch {
+        // The launcher collects verdicts before joining tied helper threads.
+        // A diverged helper publishes its verdict and then stays parked.
+        return ended.map(finish);
+    }
+    ended
 }
 
 thread_local! {

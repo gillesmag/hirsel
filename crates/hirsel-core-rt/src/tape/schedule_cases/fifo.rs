@@ -1,0 +1,286 @@
+use super::*;
+use crate::provider::CLOSE;
+
+struct Case {
+    early: bool,
+    competing: bool,
+    move_close: bool,
+    source: Provider,
+    tape: *const Tape,
+    completion: u64,
+    completions: [u64; 2],
+    received: Vec<u8>,
+    full: Vec<u8>,
+}
+
+unsafe extern "C" fn wait(_: *mut u8, _: *mut Request, _: u64) -> Wait {
+    Wait::default()
+}
+
+unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) -> Step {
+    // SAFETY: issue owns the request through this transition.
+    if unsafe { (*request).operation } == CLOSE {
+        return done(Outcome::default());
+    }
+    // SAFETY: the root pins this case until both tasks join.
+    let case = unsafe { &mut *state.cast::<Case>() };
+    if case.competing {
+        // SAFETY: the request's mode identifies the pinned sender.
+        let sender = unsafe { (*request).mode } as usize;
+        case.completions[sender] = token;
+        return pending();
+    }
+    case.completion = token;
+    if case.early {
+        hirsel_core_ready(token);
+    }
+    pending()
+}
+
+unsafe extern "C" fn resume(_: *mut u8, _: *mut Request, _: u64) -> Step {
+    done(Outcome::default())
+}
+
+unsafe extern "C" fn abort(_: *mut u8, _: *mut Request, _: u64, _: u8) -> Outcome {
+    unreachable!("neither sender is cancelled")
+}
+
+#[derive(Clone, Copy)]
+struct Sender {
+    channel: *mut Channel,
+    case: *mut Case,
+    clock: (Provider, u64),
+    independent: (Provider, u64),
+    label: u8,
+}
+
+unsafe extern "C" fn send(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
+    // SAFETY: the root transfers one sender and pins the clock and case until join.
+    unsafe {
+        let Sender {
+            channel,
+            case,
+            clock,
+            independent,
+            mut label,
+        } = input.cast::<Sender>().read();
+        if (*case).competing {
+            let mut sleep = request(
+                SLEEP_UNTIL,
+                u8::from(label == b'B'),
+                clock.1,
+                &[],
+                empty_buffer(),
+            );
+            crate::provider::drive(context, &clock.0, &mut sleep, None);
+            let result = hirsel_core_try_send(channel, &raw mut label);
+            assert!(result <= 1, "expected success or Full, got {result}");
+            if result == 1 {
+                (*case).full.push(label);
+            }
+            hirsel_core_sender_drop(channel);
+            return 0;
+        }
+        if label == b'B' {
+            let mut sleep = request(SLEEP_UNTIL, 0, clock.1, &[], empty_buffer());
+            crate::provider::drive(context, &clock.0, &mut sleep, None);
+        } else {
+            let close = || {
+                let mut close = request(CLOSE, 0, independent.1, &[], empty_buffer());
+                crate::provider::drive(context, &independent.0, &mut close, None);
+            };
+            if !(*case).move_close {
+                close();
+            }
+            checkpoint();
+            if (*case).move_close {
+                close();
+            }
+            if !(*case).early && (*case).completion != 0 {
+                hirsel_core_ready((*case).completion);
+            }
+        }
+        hirsel_core_send(context, channel, &raw mut label, 0);
+        hirsel_core_sender_drop(channel);
+        0
+    }
+}
+
+unsafe extern "C" fn root(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
+    // SAFETY: the fixture pins the case, tape, and source until the root exits.
+    unsafe {
+        let case = input.cast::<*mut Case>().read();
+        let clock = (&*(*case).tape)
+            .on_tape(crate::entry::CLOCK, ((*case).source, 0))
+            .unwrap();
+        let independent = (&*(*case).tape)
+            .on_tape(crate::entry::DIR, ((*case).source, 0))
+            .unwrap();
+        let capacity = if (*case).competing { 1 } else { 2 };
+        let queue = hirsel_core_channel_new(context, capacity, value::<u8>(1), 0);
+        let mut tasks = Vec::new();
+        for label in [b'B', b'A'] {
+            let mut argument = Sender {
+                channel: hirsel_core_channel_sender(queue.sender),
+                case,
+                clock,
+                independent,
+                label,
+            };
+            tasks.push(
+                hirsel_core_spawn(
+                    context,
+                    0,
+                    2048,
+                    (&raw mut argument).cast(),
+                    send,
+                    layout::<Sender>(),
+                    0,
+                )
+                .task,
+            );
+        }
+        hirsel_core_sender_drop(queue.sender);
+        if (*case).competing {
+            checkpoint();
+            if (*case).completions[0] != 0 {
+                for sender in if (*case).early { [0, 1] } else { [1, 0] } {
+                    hirsel_core_ready((*case).completions[sender]);
+                }
+            }
+            for task in tasks.drain(..) {
+                hirsel_core_join(context, task, ptr::null_mut(), 0);
+            }
+        }
+        for _ in 0..capacity {
+            let mut label = 0;
+            if hirsel_core_receive(context, queue.receiver, &raw mut label, 0).transferred {
+                (*case).received.push(label);
+            }
+        }
+        for task in tasks {
+            hirsel_core_join(context, task, ptr::null_mut(), 0);
+        }
+        hirsel_core_receiver_drop(context, queue.receiver);
+        0
+    }
+}
+
+pub(super) fn run(early: bool, bytes: Option<&[u8]>) -> (Store, Result<(), Fault>, Vec<u8>) {
+    let (store, verdict, received, _) = run_senders(early, false, bytes);
+    (store, verdict, received)
+}
+
+fn run_senders(
+    early: bool,
+    competing: bool,
+    bytes: Option<&[u8]>,
+) -> (Store, Result<(), Fault>, Vec<u8>, Vec<u8>) {
+    let mut store = Store::default();
+    if let Some(bytes) = bytes {
+        store.files.insert(b"t".to_vec(), bytes.to_vec());
+    }
+    let mode = if bytes.is_some() {
+        Mode::Replay
+    } else {
+        Mode::Record
+    };
+    let mut header = header(REVISION);
+    header.kind = KIND_RUN;
+    header.chooser = format::CHOOSER_FIFO;
+    // SAFETY: the directory provider pins the store for the capture.
+    let (tape, _) =
+        unsafe { Tape::open(REVISION, store.dir(), b"t", mode, &header, &expect()) }.unwrap();
+
+    let mut case = Case {
+        early,
+        competing,
+        move_close: bytes.is_some(),
+        tape: &raw const tape,
+        source: Provider {
+            state: ptr::null_mut(),
+            wait,
+            issue,
+            resume,
+            abort,
+            deliver: crate::provider::deliver,
+        },
+        completion: 0,
+        completions: [0; 2],
+        received: Vec::new(),
+        full: Vec::new(),
+    };
+    let mut input = &raw mut case;
+    case.source.state = input.cast();
+    let mut context = Context::new(1 << 20);
+    causes::task_start(&mut context).unwrap();
+    // SAFETY: all state stays pinned and tasks have no result storage.
+    unsafe {
+        run_root_with_unit_contained(
+            &mut context,
+            root,
+            (&raw mut input).cast(),
+            ptr::null_mut(),
+            size_of::<*mut Case>(),
+            0,
+            SchedulerProvider::default(),
+            None,
+            Some(tape.group()),
+            None,
+        )
+        .unwrap();
+    }
+    let result = tape.end(&ending());
+    (store, result, case.received, case.full)
+}
+
+#[test]
+fn competing_completions_pick_the_winner_of_one_free_slot() {
+    for (early, winner, loser) in [(true, b'A', b'B'), (false, b'B', b'A')] {
+        let (store, verdict, received, full) = run_senders(early, true, None);
+        assert_eq!(verdict, Ok(()));
+        assert_eq!(
+            (received.as_slice(), full.as_slice()),
+            (&[winner][..], &[loser][..])
+        );
+        let (_, verdict, received, full) = run_senders(early, true, Some(store.file()));
+        assert_eq!(verdict, Ok(()));
+        assert_eq!(
+            (received.as_slice(), full.as_slice()),
+            (&[winner][..], &[loser][..])
+        );
+    }
+}
+
+#[test]
+fn fifo_completion_keeps_its_side_of_the_silent_checkpoint() {
+    for (early, want) in [(true, b"BA"), (false, b"AB")] {
+        let (store, result, received) = run(early, None);
+        assert_eq!(result, Ok(()));
+        assert_eq!(received, want);
+        let (_, result, received) = run(early, Some(store.file()));
+        assert_eq!(result, Ok(()));
+        assert_eq!(received, want);
+
+        let (header, mut frames) = super::frames(store.file());
+        assert_eq!(frames[0], Frame::Turn { task: 0, gap: 0 });
+        if early {
+            let done = frames
+                .iter()
+                .position(|frame| matches!(frame, Frame::Done { task: 1, .. }))
+                .unwrap();
+            // B's recorded completion made it ready, but A was already first.
+            let Frame::Turn { task, .. } = &mut frames[done + 1] else {
+                panic!("a dispatch follows the completion");
+            };
+            assert_eq!(*task, 2);
+            *task = 1;
+            replay_schedule_fault(
+                &encode(&header, &frames),
+                format::CHOOSER_FIFO,
+                "fifo-checkpoint",
+                Some(done as u64 + 2),
+            );
+        }
+    }
+}

@@ -94,6 +94,7 @@ pub(crate) struct Image {
     executable: ImageFile,
     pub(crate) digest: [u8; 32],
     pub(crate) n_place: u64,
+    recording: bool,
     /// The recipe's runtime prefix words (`--hirsel-exec=` approvals).
     pub(crate) prefix: Vec<String>,
 }
@@ -515,7 +516,7 @@ impl<I: Images> Launcher<I> {
 
     fn start(&mut self, launch: Launch) {
         let child = launch.child();
-        match self.supervisor.check_start(&launch) {
+        let image = match self.supervisor.check_start(&launch, &mut self.objects) {
             StartCheck::Existing(phase, install_reply) => {
                 self.emit(Event::Launched(child.clone(), phase));
                 if let Some(reply) = install_reply {
@@ -525,12 +526,7 @@ impl<I: Images> Launcher<I> {
             }
             StartCheck::Pending => return,
             StartCheck::Refused(why) => return self.emit(Event::Refused(child, why)),
-            StartCheck::Ready => {}
-        }
-        let image = match self.objects.claim_image(&launch) {
-            None => return self.emit(Event::Refused(child, Refusal::Held)),
-            Some(Err(why)) => return self.emit(Event::Refused(child, Refusal::Image(why))),
-            Some(Ok(image)) => image,
+            StartCheck::Ready(image) => image,
         };
         let mut notices = Vec::new();
         self.supervisor

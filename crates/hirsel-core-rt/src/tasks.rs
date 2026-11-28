@@ -28,7 +28,8 @@ mod storage;
 mod timers;
 pub use stop::run_root;
 pub(crate) use stop::{
-    host_operation, on_host_stack, run_root_contained, spawn_unit_thread, wake_all_waiters,
+    UnitGroup, host_operation, on_host_stack, run_root_contained, run_root_with_unit_contained,
+    spawn_unit_thread, wake_all_waiters,
 };
 use timers::{Timer, TimerHeap};
 mod transfer;
@@ -147,9 +148,6 @@ pub struct Task {
     replay: bool,
     #[cfg(feature = "record")]
     latest_pair: bool,
-    /// Replay paused this task's turn at a tape boundary; it resumes with no `TURN`.
-    #[cfg(feature = "record")]
-    owns_turn: bool,
     polls_left: u32,
     context: *mut Context,
     owned_context: Option<Context>,
@@ -391,68 +389,6 @@ impl Waiters {
 #[cfg(feature = "record")]
 use crate::tape::schedule::Group;
 
-#[cfg(feature = "record")]
-struct LiveTape {
-    group: Group,
-    opened: u64,
-    members: usize,
-}
-
-#[cfg(feature = "record")]
-#[derive(Default)]
-struct Tapes {
-    live: Vec<LiveTape>,
-    next_open: u64,
-    // Opening a tape links its scheduler input path, including task ordering.
-    take_inputs: Option<unsafe fn(&mut Scheduler, bool)>,
-}
-
-#[cfg(feature = "record")]
-impl Tapes {
-    fn open(&mut self, group: Group) {
-        let opened = self.next_open;
-        self.next_open = opened
-            .checked_add(1)
-            .unwrap_or_else(|| stop::stop_static(b"TapeSlots"));
-        self.live.push(LiveTape {
-            group,
-            opened,
-            members: 0,
-        });
-        self.take_inputs = Some(Scheduler::take_tape_inputs);
-    }
-
-    fn membership(&mut self, group: Group) -> Option<&mut usize> {
-        self.live
-            .iter_mut()
-            .find(|entry| entry.group.same(group))
-            .map(|entry| &mut entry.members)
-    }
-
-    fn close(&mut self, group: Group) {
-        if let Some(index) = self.live.iter().position(|entry| entry.group.same(group)) {
-            self.live.swap_remove(index);
-            if self.live.is_empty() {
-                self.take_inputs = None;
-            }
-        }
-    }
-
-    fn seal_deadlock(&mut self) -> Option<(String, crate::tape::Fault)> {
-        self.live
-            .drain(..)
-            .filter_map(|entry| {
-                entry
-                    .group
-                    .seal_deadlock()
-                    .err()
-                    .map(|deadlock| (entry.opened, deadlock))
-            })
-            .min_by_key(|(opened, _)| *opened)
-            .map(|(_, deadlock)| deadlock)
-    }
-}
-
 /// # Safety
 /// The idle serial dispatcher has exclusive custody of the root and its heap.
 unsafe fn trim_run_heap(root: *mut Task) {
@@ -488,8 +424,6 @@ struct Scheduler {
     provider: SchedulerProvider,
     #[cfg(any(test, feature = "testing"))]
     script: Option<Arc<crate::schedule_script::ScheduleScript>>,
-    #[cfg(all(feature = "record", any(test, feature = "testing")))]
-    script_groups: Vec<crate::tape::schedule::Group>,
     readies: Arc<Readies>,
     ready_tokens: Vec<u64>,
     ready_arms: Vec<ReadyArm>,
@@ -499,7 +433,7 @@ struct Scheduler {
     #[cfg(feature = "record")]
     outside_cancels: Vec<*mut Task>,
     #[cfg(feature = "record")]
-    tapes: Tapes,
+    tape: Option<Group>,
     net: *mut hirsel_core_net::Sockets,
     /// Events left before a live run's next in-task kernel probe.
     probes_left: u32,
@@ -641,32 +575,35 @@ impl Scheduler {
     unsafe fn pop(&mut self) -> *mut Task {
         // SAFETY: only the idle scheduler manipulates the ready queues.
         unsafe {
-            #[cfg(feature = "record")]
-            for entry in &self.tapes.live {
-                let group = entry.group;
-                use crate::tape::schedule::Turn;
-                let turn = group.turn();
-                let wanted = match turn {
-                    Turn::Wait(id) | Turn::Event(Some(id)) | Turn::Dispatch(id) => Some(id),
-                    Turn::Retired(id) if !group.fifo() => Some(id),
-                    Turn::Grant | Turn::Finish => Some(0),
-                    _ => None,
-                };
-                if let Some(id) = wanted {
-                    let target = self.group_task(group, id);
-                    if !target.is_null()
-                        && (*target).state == State::Ready
-                        && self.takes_turn(group, target, &turn)
-                    {
-                        return self.unlink_ready(target);
-                    }
-                }
-            }
             // The FIFO identity retains the old ready order, including the
             // deferred queue for pollers.
             if self.head.is_null() {
                 self.head = std::mem::replace(&mut self.deferred, ptr::null_mut());
                 self.tail = std::mem::replace(&mut self.deferred_tail, ptr::null_mut());
+            }
+            #[cfg(feature = "record")]
+            if let Some(tape) = self.tape
+                && tape.replaying()
+                && tape.check().is_ok()
+            {
+                use crate::tape::schedule::Turn;
+                if let Turn::Dispatch(id) = tape.turn() {
+                    let selected = if tape.fifo() {
+                        self.head
+                    } else {
+                        self.recorded_task(id)
+                    };
+                    if selected.as_ref().is_some_and(|task| {
+                        task.state == State::Ready
+                            && task.group.is_some_and(|owner| owner.task == id)
+                    }) {
+                        tape.consume_input();
+                        return self.unlink_ready(selected);
+                    }
+                    tape.fail();
+                } else if !self.head.is_null() {
+                    tape.fail();
+                }
             }
             if self.head.is_null() {
                 return ptr::null_mut();
@@ -685,14 +622,9 @@ impl Scheduler {
             #[cfg(any(test, feature = "testing"))]
             if let Some(script) = self.script.clone() {
                 let selected = self.scripted_task(&script);
-                #[cfg(feature = "record")]
-                let selected = self.ungated(selected);
                 return self.unlink_ready(selected);
             }
-            let selected = self.head;
-            #[cfg(feature = "record")]
-            let selected = self.ungated(selected);
-            self.unlink_ready(selected)
+            self.unlink_ready(self.head)
         }
     }
 
@@ -708,15 +640,7 @@ impl Scheduler {
                 if group.replaying() || group.fifo() {
                     return self.head;
                 }
-                let domain = self
-                    .script_groups
-                    .iter()
-                    .position(|g| g.same(group))
-                    .unwrap_or_else(|| {
-                        self.script_groups.push(group);
-                        self.script_groups.len() - 1
-                    });
-                let live = self.live_group_tasks(group);
+                let live = self.live_recorded_tasks();
                 let runnable: Vec<_> = live
                     .iter()
                     .enumerate()
@@ -724,7 +648,7 @@ impl Scheduler {
                         ((*task).state == State::Ready).then_some(index)
                     })
                     .collect();
-                return live[script.choose_task(domain as u64, live.len(), &runnable)].1;
+                return live[script.choose_task(0, live.len(), &runnable)].1;
             }
 
             let mut runnable = Vec::new();
@@ -805,11 +729,11 @@ impl Scheduler {
     /// rule that readiness wins a tie with a deadline (net-proposal-999 D3).
     unsafe fn capture_wakes(&mut self, captured: &mut Vec<ReadyArm>, net_timeout: i32) {
         #[cfg(feature = "record")]
-        let take_inputs = self.tapes.take_inputs;
+        let tape = self.tape;
         #[cfg(feature = "record")]
-        if let Some(take_inputs) = take_inputs {
+        if tape.is_some() {
             // SAFETY: idle owns every task and operation frame.
-            unsafe { take_inputs(self, false) };
+            unsafe { self.take_tape_inputs(false) };
         }
         self.poll_net(net_timeout);
         if !self.lang.is_null() {
@@ -839,9 +763,9 @@ impl Scheduler {
         // this turn's cancels, so replay takes it here: a task cancelled in
         // the same turn is still queued ahead of the one the input readies.
         #[cfg(feature = "record")]
-        if let Some(take_inputs) = take_inputs {
+        if tape.is_some() {
             // SAFETY: idle owns every task and operation frame.
-            unsafe { take_inputs(self, true) };
+            unsafe { self.take_tape_inputs(true) };
         }
         if self.readies.pending.swap(false, Ordering::Acquire) {
             std::mem::swap(&mut self.ready_tokens, &mut *self.readies.lock());
@@ -878,6 +802,9 @@ impl Scheduler {
             #[cfg(feature = "record")]
             if (*task).channel_tape == ChannelTape::Parked {
                 (*task).channel_tape = ChannelTape::Expired;
+                if let Some(group) = (*task).group {
+                    group.wake_local(hirsel_tape_format::WakeReason::Deadline);
+                }
             }
             #[cfg(feature = "prof")]
             prof_wake(task, WakeSource::Timer, ptr::null_mut(), 0);
@@ -933,7 +860,6 @@ impl Scheduler {
         unsafe {
             let mut captured = std::mem::take(&mut self.ready_arms);
             self.capture_wakes(&mut captured, net_timeout);
-            let readied = !captured.is_empty();
             for ready in captured.drain(..) {
                 #[cfg(any(test, feature = "testing"))]
                 if let Some(script) = &self.script {
@@ -946,12 +872,6 @@ impl Scheduler {
             release_ready_scratch(&mut captured, ready_scratch_bytes());
             self.ready_arms = captured;
             self.take_timers();
-            #[cfg(feature = "record")]
-            if !self.tapes.live.is_empty() {
-                self.take_tape_deadlines(readied);
-            }
-            #[cfg(not(feature = "record"))]
-            let _ = readied;
         }
     }
 
@@ -982,7 +902,7 @@ impl Scheduler {
 
     fn stop_quiescent(&mut self) {
         #[cfg(feature = "record")]
-        if let Some((unit, fault)) = self.tapes.seal_deadlock() {
+        if let Some((unit, fault)) = self.tape.take().and_then(|tape| tape.seal_deadlock().err()) {
             let mut line = crate::tape::format_verdict(fault, 0, &unit);
             line.push('\n');
             // SAFETY: stderr is fd 2 and `line` is valid for its length.
@@ -1267,7 +1187,16 @@ impl Scheduler {
                         WAIT_READY => {
                             #[cfg(feature = "record")]
                             if let Some(group) = (*task).group {
-                                group.wake(request);
+                                let reason = if wake == Wake::Timer {
+                                    hirsel_tape_format::WakeReason::Deadline
+                                } else {
+                                    hirsel_tape_format::WakeReason::Ready
+                                };
+                                if crate::provide::owns(&p) {
+                                    group.wake_local(reason);
+                                } else {
+                                    group.wake(request, reason);
+                                }
                             }
                             self.runnable(
                                 task,
@@ -1306,6 +1235,13 @@ impl Scheduler {
                                 Resume,
                                 (p.resume)(p.state, request, token)
                             );
+                            #[cfg(feature = "record")]
+                            if step.kind == STEP_DONE
+                                && crate::provide::owns(&p)
+                                && let Some(group) = (*task).group
+                            {
+                                group.wake_local(hirsel_tape_format::WakeReason::Ready);
+                            }
                             self.stepped(task, step);
                         }
                         Wake::Cancel | Wake::Timer => {
@@ -1319,7 +1255,7 @@ impl Scheduler {
                                 && crate::provide::owns(&p)
                                 && let Some(group) = (*task).group
                             {
-                                group.wake_deadline();
+                                group.wake_local(hirsel_tape_format::WakeReason::Deadline);
                             }
                             let outcome = provider_callback!(
                                 token,
@@ -2545,7 +2481,10 @@ pub(crate) fn before_provider_entry() {
 #[path = "tasks_tape.rs"]
 mod tape_tasks;
 #[cfg(feature = "record")]
-pub(crate) use tape_tasks::{attach_tape, before_tape_frame, detach_tape, group_index};
+pub(crate) use tape_tasks::{
+    attach_tape, before_tape_frame, current_group, detach_tape, group_index, provider_group,
+    provider_pump,
+};
 #[cfg(feature = "record")]
 use tape_tasks::{live_index, replay_boundary, replay_boundary_for};
 
@@ -2842,17 +2781,6 @@ pub(crate) fn recorded_chooser() -> u8 {
 pub(crate) fn has_provider_task() -> bool {
     !CURRENT.get().is_null() || !CALLBACK_TASK.get().is_null()
 }
-#[cfg(feature = "record")]
-pub(crate) fn provider_group() -> Option<crate::tape::schedule::Group> {
-    let task = if CURRENT.get().is_null() {
-        CALLBACK_TASK.get()
-    } else {
-        CURRENT.get()
-    };
-    // SAFETY: the callback's task is pinned for the synchronous callback.
-    unsafe { task.as_ref().and_then(|t| t.group) }
-}
-
 /// Whether the running task has exclusive custody of this heap.
 pub(crate) fn owns_current_heap(heap: &Arc<crate::task_heap::Heap>) -> bool {
     let task = CURRENT.get();
@@ -2865,12 +2793,6 @@ pub(crate) fn owns_current_heap(heap: &Arc<crate::task_heap::Heap>) -> bool {
     }
 }
 
-#[cfg(feature = "record")]
-pub(crate) fn current_group() -> Option<crate::tape::schedule::Group> {
-    let task = CURRENT.get();
-    // SAFETY: CURRENT pins its task, or is null outside a task.
-    unsafe { task.as_ref().and_then(|t| t.group) }
-}
 pub(crate) fn attach_net(
     sockets: *mut hirsel_core_net::Sockets,
     poller: Arc<hirsel_core_net::Poller>,
@@ -2913,24 +2835,11 @@ pub(crate) fn flow_script() -> Option<(Arc<crate::schedule_script::ScheduleScrip
     let Some(task) = (unsafe { task.as_ref() }) else {
         return installed().map(|script| (script, UNTAPED));
     };
-    let run = unsafe { &mut *task.run };
-    let script = run.script.clone()?;
+    let script = unsafe { (*task.run).script.clone()? };
     #[cfg(feature = "record")]
-    {
-        let Some(group) = task.group else {
-            return Some((script, UNTAPED));
-        };
-        let domain = run
-            .script_groups
-            .iter()
-            .position(|g| g.same(group))
-            .unwrap_or_else(|| {
-                run.script_groups.push(group);
-                run.script_groups.len() - 1
-            });
-        Some((script, domain as u64))
+    if task.group.is_some() {
+        return Some((script, 0));
     }
-    #[cfg(not(feature = "record"))]
     Some((script, UNTAPED))
 }
 /// Whether a task is running on this thread (tests assert where callbacks run).
@@ -3102,10 +3011,7 @@ pub(crate) unsafe fn park_unit_alone(task: *mut Task, spin: impl FnOnce() -> boo
     unsafe {
         let run = &mut *(*task).run;
         #[cfg(feature = "record")]
-        if !run.tapes.live.is_empty()
-            || run.tapes.take_inputs.is_some()
-            || !run.outside_cancels.is_empty()
-        {
+        if run.tape.is_some() || !run.outside_cancels.is_empty() {
             return false;
         }
         if !run.net.is_null()
@@ -3511,12 +3417,6 @@ unsafe extern "C" fn start(first: *mut u8, _: *mut u8) -> ! {
         #[cfg(feature = "prof")]
         prof_state(task, State::Ended, Reason::None, 0);
         (*task).state = State::Ended;
-        #[cfg(feature = "record")]
-        if let Some(group) = (*task).group
-            && let Some(members) = (*(*task).run).tapes.membership(group)
-        {
-            *members -= 1;
-        }
         Waiters::wake_all(
             &raw mut (*task).waiters,
             #[cfg(feature = "prof")]
@@ -3525,51 +3425,6 @@ unsafe extern "C" fn start(first: *mut u8, _: *mut u8) -> ! {
         switch_to_idle_exit(task);
         std::hint::unreachable_unchecked();
     }
-}
-
-/// The tape group a helper's root task records in, when its spawner records.
-#[cfg(feature = "record")]
-pub(crate) type UnitGroup = Option<Group>;
-#[cfg(not(feature = "record"))]
-pub(crate) type UnitGroup = ();
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) unsafe fn run_root_with_unit_contained(
-    context: *mut Context,
-    body: Body,
-    argument: *mut u8,
-    destination: *mut u8,
-    input_bytes: usize,
-    result_bytes: usize,
-    provider: SchedulerProvider,
-    unit: Option<&mut crate::units_lang::LangUnit>,
-    group: UnitGroup,
-) -> Result<u8, crate::run_stop::EndReason> {
-    let _children = crate::units::running()
-        .is_none()
-        .then(stop::UnitThreads::enter);
-    // SAFETY: forwarded caller contract.
-    let ended = unsafe {
-        run_root_scheduler(
-            context,
-            body,
-            argument,
-            destination,
-            input_bytes,
-            result_bytes,
-            provider,
-            unit,
-            group,
-        )
-    };
-    // FAIL-17: the root task's stack is gone; code the run's teardown runs on
-    // this context, on another stack, is refused nothing.
-    // SAFETY: the caller pins the context through the run.
-    unsafe {
-        (*context).stack_limit = 0;
-        (*context).stack_floor = 0;
-    }
-    ended
 }
 
 /// The root scheduler loop of [`run_root_with_unit_contained`].
@@ -3612,8 +3467,6 @@ unsafe fn run_root_scheduler(
         provider,
         #[cfg(any(test, feature = "testing"))]
         script: crate::schedule_script::installed(),
-        #[cfg(all(feature = "record", any(test, feature = "testing")))]
-        script_groups: Vec::new(),
         readies: Readies::in_run(
             view.or_else(|| root_member.as_ref().map(Member::view))
                 .unwrap(),
@@ -3624,7 +3477,7 @@ unsafe fn run_root_scheduler(
         #[cfg(feature = "record")]
         outside_cancels: Vec::new(),
         #[cfg(feature = "record")]
-        tapes: Tapes::default(),
+        tape: group,
         net: ptr::null_mut(),
         probes_left: LIVE_PROBE_INTERVAL,
         parked: WaitArms::default(),
@@ -3667,8 +3520,6 @@ unsafe fn run_root_scheduler(
         replay: false,
         #[cfg(feature = "record")]
         latest_pair: false,
-        #[cfg(feature = "record")]
-        owns_turn: false,
         polls_left: POLLS_PER_TURN,
         context,
         owned_context: None,
@@ -3716,9 +3567,8 @@ unsafe fn run_root_scheduler(
         _recipe_pins: Box::default(),
         sanitizer: hirsel_stack::sanitizer::FiberState::new(),
     });
-    // A recorded helper's root task runs in its own tape group.
     #[cfg(feature = "record")]
-    group.inspect(|&g| tape_tasks::join(&mut run.tapes, &mut root, g));
+    group.inspect(|&g| tape_tasks::join(&mut root, g));
     #[cfg(not(feature = "record"))]
     let () = group;
     crate::backing_observation::observe!(
@@ -3800,7 +3650,7 @@ impl RunPtr {
                     // Ready tokens are still applied before any expired timer.
                     let run = &mut *run;
                     #[cfg(feature = "record")]
-                    let no_live_tapes = run.tapes.live.is_empty();
+                    let no_live_tapes = run.tape.is_none();
                     #[cfg(not(feature = "record"))]
                     let no_live_tapes = true;
                     let wait_for_net = !run.net.is_null()
@@ -3858,12 +3708,6 @@ impl RunPtr {
                             break;
                         }
                     }
-                }
-                #[cfg(feature = "record")]
-                if (*task).channel_tape == ChannelTape::Expired
-                    && let Some(group) = (*task).group
-                {
-                    group.wake_deadline();
                 }
                 #[cfg(feature = "record")]
                 if popped {
@@ -3953,8 +3797,6 @@ unsafe fn spawn_in(
             replay: false,
             #[cfg(feature = "record")]
             latest_pair: false,
-            #[cfg(feature = "record")]
-            owns_turn: false,
             polls_left: POLLS_PER_TURN,
             context: ptr::null_mut(),
             owned_context: Some(child_context),
@@ -4002,9 +3844,6 @@ unsafe fn spawn_in(
         if let Some(group) = (*task).group {
             (*task).replay = group.replaying();
             (*task).arc_runtime = (*task).replay;
-            if let Some(members) = (*run).tapes.membership(group) {
-                *members += 1;
-            }
         }
         (*task).arc_hooks = (*run).arc_hooks(&*task);
         (*task).context = (*task).owned_context.as_mut().unwrap();

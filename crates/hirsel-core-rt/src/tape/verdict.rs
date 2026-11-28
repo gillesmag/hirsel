@@ -24,7 +24,8 @@ impl std::fmt::Display for FrameEvidence<'_> {
         match self.0 {
             Frame::Wait { gap, task }
             | Frame::Done { gap, task, .. }
-            | Frame::Wake { gap, task }
+            | Frame::Wake { gap, task, .. }
+            | Frame::Observe { gap, task, .. }
             | Frame::Turn { gap, task }
             | Frame::Cancel { gap, task }
             | Frame::Retired { gap, task, .. } => write!(f, "task={task} gap={gap}"),
@@ -72,6 +73,7 @@ impl FrameEvidence<'_> {
             Frame::Done { .. } => "DONE",
             Frame::Op { .. } => "OP",
             Frame::Wake { .. } => "WAKE",
+            Frame::Observe { .. } => "OBSERVE",
             Frame::Turn { .. } => "TURN",
             Frame::Cancel { .. } => "CANCEL",
             Frame::Retired { .. } => "RETIRED",

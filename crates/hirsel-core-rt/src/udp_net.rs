@@ -36,7 +36,6 @@ const OVERSIZE: u8 = 12;
 const EXHAUSTED: u8 = 13;
 
 pub(crate) use served::valid_creation;
-
 pub(crate) fn is_socket(key: u64) -> bool {
     key & HANDLE != 0 && key < HANDLE * 2
 }
@@ -45,6 +44,8 @@ pub(crate) struct Allowance {
     left: AtomicU64,
     per_socket: u64,
     next: AtomicU64,
+    #[cfg(feature = "record")]
+    replay_next: AtomicU64,
     charges: Mutex<BTreeMap<u64, Weak<ChargeCell>>>,
 }
 
@@ -61,10 +62,20 @@ impl Default for Allowance {
                 Err(std::env::VarError::NotUnicode(_)) => stop_allowance(),
             }
         };
+        let next = 1;
+        #[cfg(all(feature = "testing", feature = "record"))]
+        let next =
+            if std::env::var_os("HIRSEL_TEST_UDP_EXHAUSTED").is_some_and(|value| value == "1") {
+                HANDLE
+            } else {
+                next
+            };
         Self {
             left: AtomicU64::new(bytes),
             per_socket: crate::host::sys::udp_queue_bytes().unwrap_or(u64::MAX),
-            next: AtomicU64::new(1),
+            next: AtomicU64::new(next),
+            #[cfg(feature = "record")]
+            replay_next: AtomicU64::new(1),
             charges: Mutex::default(),
         }
     }
@@ -832,10 +843,17 @@ unsafe fn create(
             rules,
             key: if served {
                 let handles = members.map_or(1, |n| 1 + u64::from(n.get()));
-                let Some(key) = run_state((*files).registry.run_grants())
-                    .allowance
-                    .handles(handles)
-                else {
+                let allowance = &run_state((*files).registry.run_grants()).allowance;
+                #[cfg(feature = "record")]
+                let key = crate::tape::observe_handles(
+                    operation,
+                    handles,
+                    || allowance.handles(handles),
+                    || HANDLE | allowance.replay_next.fetch_add(handles, Ordering::Relaxed),
+                );
+                #[cfg(not(feature = "record"))]
+                let key = allowance.handles(handles);
+                let Some(key) = key else {
                     return fail(signal(EXHAUSTED));
                 };
                 key

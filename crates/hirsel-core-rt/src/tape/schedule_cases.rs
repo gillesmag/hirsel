@@ -1,11 +1,18 @@
 //! S2 cases live in S1's bypass-law body, so the existing acceptance selector
 //! runs the scheduling and no-host laws together.
 use super::{tests::*, *};
-
+mod callback;
 pub(crate) mod channel_deadline;
+mod fifo;
+mod ports;
+mod precedence;
+mod timeline_laws;
 use crate::{Context, causes, channel::*, schedule_script::ScheduleScript, tasks::*};
 use channel_deadline::{layout, value};
 use std::{collections::BTreeSet, ptr::NonNull, sync::Arc};
+use timeline_laws::{
+    arc_switch, clean_arc, closed_sites, latest_pair, live_index_ignores_parks, positioned_wait,
+};
 
 struct Script {
     waited: BTreeSet<u64>,
@@ -296,11 +303,8 @@ pub(super) fn run() {
     live_index_ignores_parks();
     arc_switch();
     aliased_pipe();
-    positioned_end();
     closed_sites(false);
     closed_sites(true);
-    outside_cases();
-    let _ = ();
     for chooser in [format::CHOOSER_FIFO, format::CHOOSER_COMMIT] {
         for pending in [false, true] {
             let recorded = run_case(None, chooser, pending, false);
@@ -449,7 +453,7 @@ fn grant_gap_vector() {
     unsafe {
         assert_eq!((p.wait)(p.state, &mut r, 1).kind, WAIT_UNTIL);
         assert_eq!((p.wait)(p.state, &mut r, 1).kind, WAIT_READY);
-        group.wake(&mut r);
+        group.wake(&mut r, format::WakeReason::Ready);
         let step = (p.issue)(p.state, &mut r, 1);
         assert_eq!((p.deliver)(p.state, &mut r, step.outcome).value, 17);
     }
@@ -477,7 +481,7 @@ fn grant_gap_vector() {
     unsafe {
         assert_eq!((p.wait)(p.state, &mut r, 2).kind, WAIT_PARK);
     }
-    assert!(matches!(group.turn(), schedule::Turn::Wake(0)));
+    assert!(matches!(group.turn(), schedule::Turn::Wake(0, _)));
     group.consume_input();
     unsafe {
         let step = (p.issue)(p.state, &mut r, 2);
@@ -485,171 +489,6 @@ fn grant_gap_vector() {
     }
     assert_eq!(tape.end(&ending()), Ok(()));
     assert_eq!(store.file(), expected);
-}
-
-struct Outside {
-    store: Store,
-    replay: bool,
-    cancel: bool,
-    phase: u8,
-    result: Option<Result<(), Fault>>,
-    capacity: u64,
-    outcome: u8,
-}
-unsafe extern "C" fn outside_worker(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
-    // SAFETY: the supervisor pins Outside until it joins this child.
-    unsafe {
-        let case = &mut **input.cast::<*mut Outside>();
-        let mode = if case.replay {
-            Mode::Replay
-        } else {
-            Mode::Record
-        };
-        let (tape, _) = Tape::open(
-            REVISION,
-            case.store.dir(),
-            b"t",
-            mode,
-            &header(REVISION),
-            &expect(),
-        )
-        .unwrap();
-        let sub = tape
-            .on_tape(
-                crate::entry::CLOCK,
-                (
-                    Provider {
-                        state: ptr::null_mut(),
-                        wait: forever,
-                        issue: crate::provider::immediate::resume,
-                        resume: crate::provider::immediate::resume,
-                        abort: crate::provider::immediate::abort,
-                        deliver: crate::provider::deliver,
-                    },
-                    0,
-                ),
-            )
-            .unwrap();
-        case.phase = 1;
-        if case.cancel {
-            let mut r = request(SLEEP_UNTIL, 0, sub.1, &[], empty_buffer());
-            case.outcome = hirsel_core_host(context, &sub.0, &mut r).status;
-        } else {
-            checkpoint();
-            case.capacity = (*context).current.available();
-            let allocation = crate::block::Block::new(&*context, Some(3000), 1, 8);
-            assert!(
-                allocation.is_err(),
-                "outside refund cannot enlarge the fresh reservation"
-            );
-        }
-        case.result = Some(tape.end(&ending()));
-        case.phase = 2;
-        0
-    }
-}
-unsafe extern "C" fn forever(_: *mut u8, _: *mut Request, _: u64) -> Wait {
-    Wait {
-        kind: WAIT_PARK,
-        deadline_ns: 0,
-    }
-}
-unsafe extern "C" fn outside_root(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
-    // SAFETY: the root owns the child and parent-funded block until both end.
-    unsafe {
-        let case = *input.cast::<*mut Outside>();
-        let outside_bytes = crate::block::Block::new(&*context, Some(4096), 1, 8).unwrap();
-        let mut argument = case;
-        let child = hirsel_core_spawn(
-            context,
-            0,
-            2048,
-            (&mut argument as *mut *mut Outside).cast(),
-            outside_worker,
-            layout::<*mut Outside>(),
-            0,
-        )
-        .task;
-        assert!(!child.is_null());
-        loop {
-            if (*case).phase != 0 {
-                break;
-            }
-            checkpoint();
-        }
-        if (*case).cancel {
-            hirsel_core_cancel(context, child);
-        }
-        // Refund into the supervisor's limit, while the worker's tape is open.
-        drop(outside_bytes);
-        hirsel_core_join(context, child, ptr::null_mut(), 0);
-    }
-    0
-}
-fn outside_cases() {
-    for cancel in [false, true] {
-        let mut case = Outside {
-            store: Store::default(),
-            replay: false,
-            cancel,
-            phase: 0,
-            result: None,
-            capacity: 0,
-            outcome: 0,
-        };
-        let mut first = None;
-        for replay in [false, true] {
-            case.replay = replay;
-            case.phase = 0;
-            case.result = None;
-            let mut context = Context::new(1 << 20);
-            let mut files = crate::host_file::Files::default();
-            context.host_files = &mut files;
-            causes::task_start(&mut context).unwrap();
-            let mut input: *mut Outside = &mut case;
-            // SAFETY: case and registry stay pinned until all children have joined.
-            unsafe {
-                assert_eq!(
-                    run_root(
-                        &mut context,
-                        outside_root,
-                        (&mut input as *mut *mut Outside).cast(),
-                        ptr::null_mut(),
-                        size_of::<*mut Outside>(),
-                        0,
-                        SchedulerProvider::default()
-                    ),
-                    0
-                );
-            }
-            assert_eq!(
-                case.result,
-                Some(Ok(())),
-                "outside_cancel={cancel}, replay={replay}"
-            );
-            let observed = (case.capacity, case.outcome);
-            if let Some(first) = first {
-                assert_eq!(observed, first);
-            } else {
-                first = Some(observed);
-            }
-            if cancel {
-                assert_eq!(case.outcome, 1);
-            }
-        }
-        let (_, frames) = frames(case.store.file());
-        assert_eq!(
-            frames
-                .iter()
-                .filter(|f| matches!(f, Frame::Cancel { .. }))
-                .count(),
-            usize::from(cancel)
-        );
-        assert!(
-            !frames.iter().any(|f| matches!(f, Frame::Wake { .. })),
-            "cancellation closes WAIT without WAKE"
-        );
-    }
 }
 
 fn gap(frame: &mut Frame) -> Option<&mut u64> {
@@ -680,10 +519,10 @@ enum Scenario {
     Closed { site: u64, grant: bool },
     Wait { between: bool },
     Latest,
+    CancelWait,
     Index,
     Arc,
     Pipe { reverse: bool },
-    Seal { after_send: bool },
 }
 
 struct Timeline {
@@ -692,11 +531,13 @@ struct Timeline {
     scenario: Scenario,
     mode: Mode,
     chooser: u8,
+    tape: *const Tape,
     result: Option<Result<(), Fault>>,
     events: Vec<Event>,
     arc_last: Option<bool>,
     arc_unique: Option<bool>,
     arc_refund: u64,
+    refused: Option<(u64, u64)>,
     writers: [libc::c_int; 2],
     pipe: Vec<u8>,
     before_join: Option<u8>,
@@ -715,21 +556,18 @@ unsafe extern "C" fn actor(context: *mut Context, _: *mut u8, input: *mut u8) ->
     // SAFETY: the fixture pins its timeline and transfers one receiver to this task.
     unsafe {
         let actor = input.cast::<Actor>().read();
-        let record = (*actor.timeline).mode == Mode::Record;
         match (*actor.timeline).scenario {
             Scenario::Closed { site, grant } => {
                 if grant {
                     hirsel_core_check_cancel(context, 3);
-                    if record && site == 11 {
+                    if site == 11 {
                         checkpoint();
                     }
                 }
                 let first =
                     hirsel_core_receive(context, actor.channel, NonNull::dangling().as_ptr(), 11);
                 let status = if first.status == 0 {
-                    if record {
-                        checkpoint();
-                    }
+                    checkpoint();
                     hirsel_core_receive(context, actor.channel, NonNull::dangling().as_ptr(), 22)
                         .status
                 } else {
@@ -738,10 +576,22 @@ unsafe extern "C" fn actor(context: *mut Context, _: *mut u8, input: *mut u8) ->
                 hirsel_core_receiver_drop(context, actor.channel);
                 status
             }
-            Scenario::Wait { .. } | Scenario::Latest => {
+            Scenario::Wait { .. } | Scenario::Latest | Scenario::CancelWait => {
                 let (provider, handle) = actor.provider;
                 let mut r = request(SLEEP_UNTIL, 0, handle, &[], empty_buffer());
-                hirsel_core_host(context, &provider, &mut r).status
+                let available = (*context).current.available();
+                let status = hirsel_core_host(context, &provider, &mut r).status;
+                if matches!((*actor.timeline).scenario, Scenario::CancelWait) {
+                    let refused = match (*context).current.unit_charge(available + 1) {
+                        Ok(payer) => {
+                            payer.unit_refund(available + 1);
+                            u64::MAX
+                        }
+                        Err(available) => available,
+                    };
+                    (*actor.timeline).refused = Some((available, refused));
+                }
+                status
             }
             Scenario::Index => {
                 if actor.number == 1 {
@@ -757,18 +607,6 @@ unsafe extern "C" fn actor(context: *mut Context, _: *mut u8, input: *mut u8) ->
                 } else {
                     hirsel_core_check_cancel(context, 22)
                 }
-            }
-            Scenario::Seal { after_send } => {
-                hirsel_core_check_cancel(context, 1);
-                if record && !after_send {
-                    checkpoint();
-                }
-                hirsel_core_try_send(actor.channel, NonNull::dangling().as_ptr());
-                if record && after_send {
-                    checkpoint();
-                }
-                hirsel_core_sender_drop(actor.channel);
-                0
             }
             Scenario::Pipe { .. } => {
                 let (provider, handle) = actor.provider;
@@ -802,21 +640,28 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
         let record = (*timeline).mode == Mode::Record;
         let mut header = header(REVISION);
         header.chooser = (*timeline).chooser;
-        let (tape, _) = Tape::open(
-            REVISION,
-            (*timeline).store.dir(),
-            b"t",
-            (*timeline).mode,
-            &header,
-            &expect(),
-        )
-        .unwrap();
+        let opened = if (*timeline).tape.is_null() {
+            Some(
+                Tape::open(
+                    REVISION,
+                    (*timeline).store.dir(),
+                    b"t",
+                    (*timeline).mode,
+                    &header,
+                    &expect(),
+                )
+                .unwrap()
+                .0,
+            )
+        } else {
+            None
+        };
+        let tape = opened.as_ref().unwrap_or_else(|| &*(*timeline).tape);
         let mut node = std::sync::atomic::AtomicU64::new(1);
         let node = (&raw mut node).cast();
         let mut latest = ptr::null_mut();
         let mut arc_block = None;
         let mut second = ptr::null_mut();
-        let mut receiver = ptr::null_mut();
         let mut sender = ptr::null_mut();
         let mut input = match (*timeline).scenario {
             Scenario::Closed { .. } | Scenario::Index => {
@@ -834,7 +679,7 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
                     number: 1,
                 }
             }
-            Scenario::Wait { .. } | Scenario::Latest => {
+            Scenario::Wait { .. } | Scenario::Latest | Scenario::CancelWait => {
                 if matches!((*timeline).scenario, Scenario::Latest) {
                     latest = crate::latest::hirsel_core_latest_new(context, node, clean_arc).latest;
                 }
@@ -859,17 +704,6 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
                     channel: ptr::null_mut(),
                     provider: ((*timeline).script.provider(), 0),
                     node: node.as_ptr(),
-                    number: 1,
-                }
-            }
-            Scenario::Seal { .. } => {
-                let queue = hirsel_core_channel_new(context, 1, value::<()>(0), 0);
-                receiver = queue.receiver;
-                Actor {
-                    timeline,
-                    channel: queue.sender,
-                    provider: ((*timeline).script.provider(), 0),
-                    node,
                     number: 1,
                 }
             }
@@ -906,6 +740,8 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
                 actor
             }
         };
+        let parent_block = matches!((*timeline).scenario, Scenario::CancelWait)
+            .then(|| crate::block::Block::new(&*context, Some(16), 16, 8).unwrap());
         let task = hirsel_core_spawn(
             context,
             0,
@@ -918,21 +754,8 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
         .task;
         let mut held = ptr::null_mut();
         match (*timeline).scenario {
-            Scenario::Seal { .. } => {
-                if record {
-                    checkpoint();
-                }
-                (*timeline).result = Some(tape.end(&ending()));
-                (*timeline).before_join = Some(hirsel_core_try_receive(
-                    receiver,
-                    NonNull::dangling().as_ptr(),
-                ));
-                hirsel_core_join(context, task, NonNull::dangling().as_ptr(), 0);
-                hirsel_core_receiver_drop(context, receiver);
-                return 0;
-            }
             Scenario::Closed { site, grant } => {
-                if record && (grant || site == 22) {
+                if grant || site == 22 {
                     checkpoint();
                 }
                 if grant {
@@ -943,11 +766,11 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
             }
             Scenario::Wait { between } => {
                 hirsel_core_check_cancel(context, 1);
-                if between && (record || (*timeline).chooser == format::CHOOSER_FIFO) {
+                if between {
                     checkpoint();
                 }
                 hirsel_core_check_cancel(context, 2);
-                if !between && (record || (*timeline).chooser == format::CHOOSER_FIFO) {
+                if !between {
                     checkpoint();
                 }
                 hirsel_core_check_cancel(context, 3);
@@ -956,13 +779,18 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
                 }
             }
             Scenario::Latest => {
-                if record || (*timeline).chooser == format::CHOOSER_FIFO {
-                    checkpoint();
-                }
+                checkpoint();
                 held = crate::latest::hirsel_core_latest_read(latest);
                 if record {
                     hirsel_core_ready((*timeline).script.armed.unwrap());
                 }
+            }
+            Scenario::CancelWait => {
+                checkpoint();
+                let available = (*context).current.available();
+                drop(parent_block);
+                assert_eq!((*context).current.available(), available + 16);
+                hirsel_core_cancel(context, task);
             }
             Scenario::Index => {
                 input.number = 2;
@@ -976,17 +804,13 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
                     0,
                 )
                 .task;
-                if record {
-                    checkpoint();
-                }
+                checkpoint();
                 hirsel_core_join(context, other, ptr::null_mut(), 0);
                 hirsel_core_send(context, sender, NonNull::dangling().as_ptr(), 0);
                 hirsel_core_sender_drop(sender);
             }
             Scenario::Arc => {
-                if record {
-                    checkpoint();
-                }
+                checkpoint();
                 (*timeline).arc_unique = Some(crate::counted::try_unwrap(arc_block.unwrap(), true));
             }
             Scenario::Pipe { .. } => {
@@ -1006,7 +830,9 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
             crate::counted::decrement(NonNull::new_unchecked(held), true);
             crate::latest::hirsel_core_latest_drop(context, latest);
         }
-        (*timeline).result = Some(tape.end(&ending()));
+        if let Some(tape) = opened {
+            (*timeline).result = Some(tape.end(&ending()));
+        }
         0
     }
 }
@@ -1030,11 +856,13 @@ fn timeline(scenario: Scenario, chooser: u8, bytes: Option<&[u8]>) -> Timeline {
             Mode::Record
         },
         chooser,
+        tape: ptr::null(),
         result: None,
         events: vec![],
         arc_last: None,
         arc_unique: None,
         arc_refund: 0,
+        refused: None,
         writers: [-1; 2],
         pipe: vec![],
         before_join: None,
@@ -1059,10 +887,23 @@ fn timeline(scenario: Scenario, chooser: u8, bytes: Option<&[u8]>) -> Timeline {
     let mut files = crate::host_file::Files::default();
     context.host_files = &mut files;
     causes::task_start(&mut context).unwrap();
+    let tape = if matches!(scenario, Scenario::CancelWait) {
+        let mut h = header(REVISION);
+        h.chooser = chooser;
+        // SAFETY: the fixture pins the store until the tape seals.
+        let (tape, _) =
+            unsafe { Tape::open(REVISION, t.store.dir(), b"t", t.mode, &h, &expect()) }.unwrap();
+        Some(tape)
+    } else {
+        None
+    };
+    if let Some(tape) = &tape {
+        t.tape = tape;
+    }
     let mut input = &raw mut t;
     // SAFETY: the fixture pins each borrowed object through run_root.
     let mut execute = || unsafe {
-        run_root(
+        run_root_with_unit_contained(
             &mut context,
             timeline_root,
             (&raw mut input).cast(),
@@ -1074,7 +915,11 @@ fn timeline(scenario: Scenario, chooser: u8, bytes: Option<&[u8]>) -> Timeline {
                 event: Some(trace),
                 ..SchedulerProvider::default()
             },
+            None,
+            tape.as_ref().map(Tape::group),
+            None,
         )
+        .unwrap()
     };
     let status = if bytes.is_none() && matches!(scenario, Scenario::Pipe { reverse: true }) {
         Arc::new(ScheduleScript::new(0).with_schedule_prefix(0, vec![2])).install(execute)
@@ -1082,6 +927,9 @@ fn timeline(scenario: Scenario, chooser: u8, bytes: Option<&[u8]>) -> Timeline {
         execute()
     };
     assert_eq!(status, 0);
+    if let Some(tape) = tape {
+        t.result = Some(tape.end(&ending()));
+    }
     if let Some((mut reader, writer, other)) = pipe {
         use std::io::Read;
         drop(writer);
@@ -1091,167 +939,35 @@ fn timeline(scenario: Scenario, chooser: u8, bytes: Option<&[u8]>) -> Timeline {
     t
 }
 
-fn closed_sites(grant: bool) {
-    let chooser = format::CHOOSER_COMMIT;
-    let mut tapes = Vec::new();
-    for site in [11, 22] {
-        let scenario = Scenario::Closed { site, grant };
-        let record = timeline(scenario, chooser, None);
-        let replay = timeline(scenario, chooser, Some(record.store.file()));
-        for run in [record, replay] {
-            assert_eq!(run.result, Some(Ok(())), "grant={grant} site={site}");
-            let sites: Vec<_> = run
-                .events
-                .iter()
-                .filter(|e| e.kind == crate::tasks::CANCELLED)
-                .map(|e| e.value)
-                .collect();
-            assert_eq!(sites, [site], "grant={grant}");
-            tapes.push(run.store.file().to_vec());
-        }
-    }
-    assert_ne!(
-        tapes[0], tapes[2],
-        "the two cancellation sites need distinct tapes"
-    );
-}
-
-fn positioned_wait() {
-    for chooser in [format::CHOOSER_FIFO, format::CHOOSER_COMMIT] {
-        let mut tapes = Vec::new();
-        for between in [true, false] {
-            let scenario = Scenario::Wait { between };
-            let record = timeline(scenario, chooser, None);
-            let bytes = record.store.file();
-            let (header, all) = frames(bytes);
-            let wait = all
-                .iter()
-                .position(|f| matches!(f, Frame::Wait { .. }))
-                .unwrap();
-            let wake = all
-                .iter()
-                .position(|f| matches!(f, Frame::Wake { .. }))
-                .unwrap();
-            assert_eq!(
-                all[wait],
-                Frame::Wait {
-                    gap: if between { 2 } else { 3 },
-                    task: 1
-                }
-            );
-            assert_eq!(
-                all[wake],
-                Frame::Wake {
-                    gap: if between { 2 } else { 1 },
-                    task: 1
-                }
-            );
-            let replay = timeline(scenario, chooser, Some(bytes));
-            assert_eq!(
-                replay.result,
-                Some(Ok(())),
-                "chooser {chooser}, between {between}"
-            );
-            assert_eq!(replay.script.calls, 0);
-            for dropped in [wait, wake] {
-                let mut changed = all.clone();
-                omit(&mut changed, dropped);
-                replay_schedule_fault(
-                    &encode(&header, &changed),
-                    chooser,
-                    if between {
-                        "wait-between"
-                    } else {
-                        "wait-after"
-                    },
-                    Some(wake as u64 + u64::from(dropped == wake)),
-                );
-            }
-            tapes.push(bytes.to_vec());
-        }
-        assert_ne!(tapes[0], tapes[1]);
-    }
-}
-
-unsafe extern "C" fn clean_arc(
-    _: *mut Context,
-    place: *mut u8,
-    _: *mut u64,
-    _: *mut crate::counted::Worklist,
-) -> bool {
-    // SAFETY: Latest supplies its owned node in a live slot. The fixture owns
-    // the backing stack storage independently of its count.
-    unsafe {
-        crate::counted::decrement(NonNull::new_unchecked(place.cast::<*mut u8>().read()), true)
-    };
-    true
-}
-
-fn latest_pair() {
-    for chooser in [format::CHOOSER_FIFO, format::CHOOSER_COMMIT] {
-        let record = timeline(Scenario::Latest, chooser, None);
-        let bytes = record.store.file();
-        let replay = timeline(Scenario::Latest, chooser, Some(bytes));
-        assert_eq!(replay.result, Some(Ok(())));
-        let (header, all) = frames(bytes);
-        let wake = all
+#[test]
+fn cancelling_a_provider_wait_does_not_wake_it_or_credit_its_reservation() {
+    let scenario = Scenario::CancelWait;
+    let chooser = format::CHOOSER_FIFO;
+    let recorded = timeline(scenario, chooser, None);
+    let bytes = recorded.store.file();
+    let (_, frames) = frames(bytes);
+    assert_eq!(frames.first(), Some(&Frame::Turn { gap: 0, task: 0 }));
+    assert!(
+        frames
             .iter()
-            .position(|f| matches!(f, Frame::Wake { .. }))
-            .unwrap();
-        assert_eq!(all[wake], Frame::Wake { gap: 2, task: 1 });
-        for delta in [-1, 1] {
-            let mut changed = all.clone();
-            *gap(&mut changed[wake]).unwrap() = (2i64 + delta) as u64;
-            replay_schedule_fault(
-                &encode(&header, &changed),
-                chooser,
-                "latest",
-                Some(wake as u64 + 1),
-            );
-        }
-    }
-}
-
-fn live_index_ignores_parks() {
-    let chooser = format::CHOOSER_COMMIT;
-    let record = timeline(Scenario::Index, chooser, None);
-    let bytes = record.store.file();
-    assert_eq!(
-        frames(bytes).1.first(),
-        Some(&Frame::Choose { gap: 3, index: 2 })
+            .any(|f| matches!(f, Frame::Wait { task: 1, .. }))
     );
-    let replay = timeline(Scenario::Index, chooser, Some(bytes));
-    assert_eq!(replay.result, Some(Ok(())));
-    for run in [record, replay] {
+    assert!(!frames.iter().any(|f| matches!(f, Frame::Wake { .. })));
+    let replayed = timeline(scenario, chooser, Some(bytes));
+    // The wait callback runs at entry and at cancellation, with no issue.
+    assert_eq!(recorded.script.calls, 2);
+    assert_eq!(replayed.script.calls, 0);
+    assert_eq!(replayed.refused, recorded.refused);
+    for run in [recorded, replayed] {
+        assert_eq!(run.result, Some(Ok(())));
+        let (before, refused) = run.refused.unwrap();
+        assert_eq!(refused, before);
         assert_eq!(
             run.events
                 .iter()
-                .find(|event| event.kind == CHECK_CANCEL)
-                .unwrap()
-                .task,
-            3
-        );
-    }
-}
-
-fn arc_switch() {
-    let chooser = format::CHOOSER_COMMIT;
-    let record = timeline(Scenario::Arc, chooser, None);
-    let replay = timeline(Scenario::Arc, chooser, Some(record.store.file()));
-    for run in [record, replay] {
-        assert_eq!(run.result, Some(Ok(())));
-        assert_eq!(run.arc_last, Some(false));
-        assert_eq!(run.arc_unique, Some(true));
-        assert_eq!(run.arc_refund, 8);
-        let event_values: Vec<_> = run
-            .events
-            .iter()
-            .filter(|event| matches!(event.kind, ARC_SHARE | ARC_RELEASE | ARC_UNWRAP))
-            .map(|event| (event.kind, event.value))
-            .collect();
-        assert_eq!(
-            event_values,
-            [(ARC_SHARE, 2), (ARC_RELEASE, 0), (ARC_UNWRAP, 1)]
+                .filter(|e| e.kind == crate::tasks::CANCELLED)
+                .count(),
+            1
         );
     }
 }
@@ -1303,37 +1019,9 @@ fn aliased_pipe() {
     assert_ne!(tapes[0], tapes[1]);
 }
 
-fn positioned_end() {
-    let chooser = format::CHOOSER_COMMIT;
-    let mut tapes = Vec::new();
-    for after_send in [false, true] {
-        let expected = if after_send { 0 } else { 1 };
-        let scenario = Scenario::Seal { after_send };
-        let record = timeline(scenario, chooser, None);
-        let bytes = record.store.file();
-        let expected_gap = if after_send { 3 } else { 1 };
-        assert_eq!(
-            frames(bytes).1.last(),
-            Some(&Frame::End {
-                gap: expected_gap,
-                ending: ending()
-            }),
-        );
-        let replay = timeline(scenario, chooser, Some(bytes));
-        for run in [&record, &replay] {
-            assert_eq!(run.result, Some(Ok(())));
-            assert_eq!(run.before_join, Some(expected));
-        }
-        tapes.push(bytes.to_vec());
-    }
-    assert_ne!(tapes[0], tapes[1]);
-}
-
 struct Quiescence {
     dir: (Provider, u64),
     mode: Mode,
-    end_last: bool,
-    reorder: bool,
 }
 
 fn quiescence_header(id: u8) -> Header {
@@ -1369,18 +1057,6 @@ unsafe extern "C" fn park_at_quiescence(context: *mut Context, _: *mut u8, input
     unsafe {
         let case = &**input.cast::<*const Quiescence>();
         let q = hirsel_core_channel_new(context, 1, value::<()>(0), 0);
-        let spare = case.reorder.then(|| {
-            Tape::open(
-                REVISION,
-                case.dir,
-                b"spare",
-                Mode::Record,
-                &quiescence_header(3),
-                &expect(),
-            )
-            .unwrap()
-            .0
-        });
         let (x, _) = Tape::open(
             REVISION,
             case.dir,
@@ -1390,49 +1066,27 @@ unsafe extern "C" fn park_at_quiescence(context: *mut Context, _: *mut u8, input
             &expect(),
         )
         .unwrap();
-        let _y = if case.end_last {
-            let r = hirsel_core_channel_new(context, 1, value::<()>(0), 0);
-            let mut receiver = r.receiver;
-            let waiter = hirsel_core_spawn(
-                context,
-                0,
-                0,
-                (&raw mut receiver).cast(),
-                wait_channel,
-                layout::<*mut Channel>(),
-                0,
-            );
-            let child = hirsel_core_spawn(
-                context,
-                0,
-                8,
-                NonNull::dangling().as_ptr(),
-                end_child,
-                layout::<()>(),
-                0,
-            );
-            assert!(!waiter.task.is_null() && !child.task.is_null());
-            None
-        } else {
-            for _ in 0..7 {
-                assert_eq!(hirsel_core_check_cancel(context, 0), 0);
-            }
-            Some(
-                Tape::open(
-                    REVISION,
-                    case.dir,
-                    b"y",
-                    case.mode,
-                    &quiescence_header(2),
-                    &expect(),
-                )
-                .unwrap()
-                .0,
-            )
-        };
-        // Removal swaps the last open cell to the front. X remains the older
-        // of the two live generations in both inventory orders.
-        drop(spare);
+        let r = hirsel_core_channel_new(context, 1, value::<()>(0), 0);
+        let mut receiver = r.receiver;
+        let waiter = hirsel_core_spawn(
+            context,
+            0,
+            0,
+            (&raw mut receiver).cast(),
+            wait_channel,
+            layout::<*mut Channel>(),
+            0,
+        );
+        let child = hirsel_core_spawn(
+            context,
+            0,
+            8,
+            NonNull::dangling().as_ptr(),
+            end_child,
+            layout::<()>(),
+            0,
+        );
+        assert!(!waiter.task.is_null() && !child.task.is_null());
         hirsel_core_receive(context, q.receiver, NonNull::dangling().as_ptr(), 11);
         drop(x);
         panic!("the receive has no sender that could run");
@@ -1450,18 +1104,13 @@ fn quiescence_child() {
         store.close_to = Some(directory.to_owned());
         Mode::Record
     } else {
-        for name in ["x", "y"] {
-            if let Ok(bytes) = std::fs::read(directory.join(name)) {
-                store.files.insert(name.as_bytes().to_vec(), bytes);
-            }
-        }
+        let bytes = std::fs::read(directory.join("x")).unwrap();
+        store.files.insert(b"x".to_vec(), bytes);
         Mode::Replay
     };
     let args = Quiescence {
         dir: store.dir(),
         mode,
-        end_last: case.contains("last"),
-        reorder: case.contains("swap"),
     };
     let mut input = &raw const args;
     let mut context = Context::new(1 << 20);
@@ -1501,7 +1150,7 @@ fn run_quiescence(dir: &std::path::Path, mode: &str, expected: &str) {
 }
 
 #[test]
-fn deadlock_seals_each_live_tape_after_the_last_runnable_task() {
+fn deadlock_seals_after_the_last_runnable_task() {
     let last = tempfile::tempdir().unwrap();
     run_quiescence(last.path(), "last-record", "Deadlock");
     let bytes = std::fs::read(last.path().join("x")).unwrap();
@@ -1516,22 +1165,6 @@ fn deadlock_seals_each_live_tape_after_the_last_runnable_task() {
         })
     );
     run_quiescence(last.path(), "last-replay", "Deadlock");
-
-    let two = tempfile::tempdir().unwrap();
-    run_quiescence(two.path(), "two-record", "Deadlock");
-    let x = std::fs::read(two.path().join("x")).unwrap();
-    let y = std::fs::read(two.path().join("y")).unwrap();
-    // Moving the opener to Y leaves X with no members, but seven events.
-    for (bytes, events) in [(&x, 7), (&y, 0)] {
-        assert_eq!(
-            frames(bytes).1,
-            [Frame::End {
-                gap: events,
-                ending: Ending::deadlock(events)
-            }]
-        );
-    }
-    run_quiescence(two.path(), "two-replay", "Deadlock");
 }
 
 #[test]
@@ -1559,6 +1192,7 @@ fn schedule_fault_child() {
             .result
         }
         "latest" => timeline(Scenario::Latest, chooser, Some(&bytes)).result,
+        "fifo-checkpoint" => Some(fifo::run(true, Some(&bytes)).1),
         _ => unreachable!("unknown case"),
     };
     let Some(Err(Fault::Diverged(Divergence {

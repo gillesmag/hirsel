@@ -377,6 +377,18 @@ fn rl9_streams(
 
 /// The streams of a recording whose units are `names`, in index order: each
 /// one's entry and frames.
+/// Convert a position among a fixture's operations to its position in the tape.
+fn frame_position(frames: &[hirsel_tape_format::Frame], ordinal: usize) -> usize {
+    frames
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| !matches!(f, hirsel_tape_format::Frame::Turn { .. }))
+        .nth(ordinal - 1)
+        .expect("fixture frame")
+        .0
+        + 1
+}
+
 fn unit_streams(
     path: &Path,
     at: &str,

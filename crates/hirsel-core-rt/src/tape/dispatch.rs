@@ -15,12 +15,11 @@ pub(super) trait Hooks: Sync {
     fn child(&self, group: Group) -> Group;
     fn event(&self, group: Group, index: &dyn Fn() -> u64, ended: bool);
     fn turn(&self, group: Group) -> Turn;
-    fn choose(&self, group: Group, task: u64);
     fn dispatch(&self, group: Group);
     fn replaying(&self, group: Group) -> bool;
     fn fail(&self, group: Group, ready: Option<usize>);
-    fn wake(&self, group: Group, request: *mut Request);
-    fn wake_deadline(&self, group: Group);
+    fn wake(&self, group: Group, request: *mut Request, reason: hirsel_tape_format::WakeReason);
+    fn wake_local(&self, group: Group, reason: hirsel_tape_format::WakeReason);
     fn cancel(&self, group: Group, source: Option<Group>) -> bool;
     fn consume_input(&self, group: Group);
     fn record_retirement(&self, group: Group, stream: u32, pool: u64);
@@ -85,10 +84,7 @@ impl Group {
     pub fn turn(self) -> Turn {
         self.cell.hooks.turn(self)
     }
-    pub fn choose(self, task: u64) {
-        self.cell.hooks.choose(self, task);
-    }
-    /// Record the dispatch of this task, which shares a step account.
+    /// Record the dispatch of this task.
     pub fn dispatch(self) {
         self.cell.hooks.dispatch(self);
     }
@@ -98,14 +94,11 @@ impl Group {
     pub fn fail(self) {
         self.cell.hooks.fail(self, None);
     }
-    pub fn fail_choice(self, ready: usize) {
-        self.cell.hooks.fail(self, Some(ready));
+    pub fn wake(self, request: *mut Request, reason: hirsel_tape_format::WakeReason) {
+        self.cell.hooks.wake(self, request, reason);
     }
-    pub fn wake(self, request: *mut Request) {
-        self.cell.hooks.wake(self, request);
-    }
-    pub fn wake_deadline(self) {
-        self.cell.hooks.wake_deadline(self);
+    pub fn wake_local(self, reason: hirsel_tape_format::WakeReason) {
+        self.cell.hooks.wake_local(self, reason);
     }
     pub fn cancel(self, source: Option<Self>) -> bool {
         self.cell.hooks.cancel(self, source)
@@ -125,19 +118,19 @@ impl Group {
 pub(crate) enum Turn {
     Fifo,
     Event(Option<u64>),
-    Choose(u64),
     Wait(u64),
     Grant,
     Finish,
     Deadlock,
-    Wake(u64),
+    Wake(u64, hirsel_tape_format::WakeReason),
     Cancel(u64),
     Retired(u64),
     Done(u64),
+    Observe(u64, hirsel_tape_format::Phase),
     /// A unit's `TAKE` at a scheduler pump (point kind 1) is due: the
     /// scheduler pumps the unit instead of waiting.
     Take,
-    /// A `TURN` is due: the scheduler dispatches this task (MEM-30).
+    /// The next dispatch selects this task.
     Dispatch(u64),
 }
 

@@ -602,6 +602,9 @@ pub(crate) enum Due {
     Passed,
     /// Not reached; the scheduler's timer fires at this host deadline.
     Host(u64),
+    /// A replay supplies the expiry at a later scheduler pump.
+    #[cfg(feature = "record")]
+    RecordedHost,
     /// Not reached; the clock itself readies the operation's token when it is
     /// (a virtual clock's `advance_to`). No host timer stands in for it.
     Clock,

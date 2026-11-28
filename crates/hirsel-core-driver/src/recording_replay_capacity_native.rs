@@ -98,7 +98,7 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     assert_eq!(lines.len(), OUTERS, "{stderr}");
     for (i, line) in lines.into_iter().enumerate() {
         assert!(
-            line.starts_with(&format!("replay: Diverged(Take) at 2 in root.{i} "))
+            line.starts_with(&format!("replay: Diverged(Take) at 3 in root.{i} "))
                 && line.contains("no helper with ordinal 99"),
             "{line}"
         );

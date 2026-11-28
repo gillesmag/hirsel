@@ -9,6 +9,7 @@ pub(super) struct FrameReader {
     retained_block: Option<Retained<'static>>,
     decoder: Decoder,
     frames: std::vec::IntoIter<Frame>,
+    corrupt_after_frames: bool,
 }
 
 impl FrameReader {
@@ -27,6 +28,7 @@ impl FrameReader {
             retained_block: None,
             decoder,
             frames: Default::default(),
+            corrupt_after_frames: false,
         };
         reader.keep_block_storage();
         Ok(reader)
@@ -59,6 +61,9 @@ impl FrameReader {
                 }
                 return Ok(frame);
             }
+            if self.corrupt_after_frames {
+                return Err(Fault::Corrupt);
+            }
             self.retained_block = None;
             Self::take_block_storage(&mut self.blocks);
             let decoded = match self
@@ -71,10 +76,11 @@ impl FrameReader {
                     at,
                     kind: Mismatch::Extra,
                 })),
-                Ok(Some((flags, payload))) => self
-                    .decoder
-                    .block(payload, flags & END != 0)
-                    .map_err(Fault::from),
+                Ok(Some((flags, payload))) => {
+                    let (frames, status) = self.decoder.block_prefix(payload, flags & END != 0);
+                    self.corrupt_after_frames = status.is_err();
+                    Ok(frames)
+                }
             };
             self.keep_block_storage();
             self.frames = decoded?.into_iter();
@@ -91,6 +97,9 @@ impl FrameReader {
             if self.frames.as_slice().first().is_some() {
                 return Err(Fault::Corrupt);
             }
+            if self.corrupt_after_frames {
+                return Err(Fault::Corrupt);
+            }
             self.retained_block = None;
             Self::take_block_storage(&mut self.blocks);
             let decoded = match self
@@ -100,10 +109,11 @@ impl FrameReader {
                 Err(ReadError::Format(s)) => Err(Fault::stopped(s, 0)),
                 Err(ReadError::Source(e)) => Err(Fault::Io(e)),
                 Ok(None) => Err(Fault::Truncated(0)),
-                Ok(Some((flags, payload))) => self
-                    .decoder
-                    .block(payload, flags & END != 0)
-                    .map_err(Fault::from),
+                Ok(Some((flags, payload))) => {
+                    let (frames, status) = self.decoder.block_prefix(payload, flags & END != 0);
+                    self.corrupt_after_frames = status.is_err();
+                    Ok(frames)
+                }
             };
             self.keep_block_storage();
             self.frames = decoded?.into_iter();

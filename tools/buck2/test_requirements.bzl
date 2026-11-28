@@ -231,5 +231,7 @@ OPENAT2_TEST_CASES = {
         "native::tests::cli_replays_resolution_without_resolver",
         "native::tests::cli_replays_public_reach",
         "native::tests::run_tape_replays_process_stop",
-    ] + DEV_TEST_CASES + [case for case in NATIVE_EXEC_TEST_CASES if case.startswith("native::tests::")],
+    ] + DEV_TEST_CASES + [case for case in NATIVE_EXEC_TEST_CASES if case.startswith("native::tests::")] + [
+        "native::tests::standalone_helper_replays_served_udp_admission",
+    ],
 }

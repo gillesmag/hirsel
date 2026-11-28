@@ -69,6 +69,80 @@ unsafe extern "C" fn publish(_: *mut Context, _: *mut u8, input: *mut u8) -> u8 
     0
 }
 
+struct TimedSend {
+    sender: *mut Channel,
+    hand: u64,
+    send_first: bool,
+}
+
+unsafe extern "C" fn send_near_deadline(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
+    // SAFETY: the receiver keeps the pair of channel ends and the clock live
+    // until this child joins. Only the child advances the clock.
+    unsafe {
+        let job = input.cast::<TimedSend>().read();
+        let send = || {
+            let mut item = 26u64;
+            assert_eq!(hirsel_core_try_send(job.sender, (&raw mut item).cast()), 0);
+        };
+        if job.send_first {
+            send();
+        }
+        crate::provide::hirsel_core_clock_advance_to(context, job.hand, 1, 0);
+        if !job.send_first {
+            checkpoint();
+            send();
+        }
+    }
+    0
+}
+
+unsafe fn competing_deadline(context: *mut Context, send_first: bool) {
+    // SAFETY: this task owns the channel ends and supplies a live ClockHand
+    // until the sender joins.
+    unsafe {
+        let clock = crate::provide::hirsel_core_provide_clock(context, 0, 0, 0);
+        let queue = hirsel_core_channel_new(context, 1, value::<u64>(8), 0);
+        let mut job = TimedSend {
+            sender: queue.sender,
+            hand: clock.written,
+            send_first,
+        };
+        let task = hirsel_core_spawn(
+            context,
+            0,
+            2048,
+            (&raw mut job).cast(),
+            send_near_deadline,
+            layout::<TimedSend>(),
+            0,
+        )
+        .task;
+        assert!(!task.is_null());
+        let mut item = 0u64;
+        let outcome = hirsel_core_receive_until(
+            context,
+            queue.receiver,
+            (&raw mut item).cast(),
+            1,
+            clock.value,
+            1,
+            0,
+        );
+        assert_eq!(
+            (outcome.status, outcome.kind, item),
+            if send_first { (0, 0, 26) } else { (0, 1, 0) },
+        );
+        let joined = hirsel_core_join(context, task, ptr::null_mut(), 0);
+        assert_eq!((joined.status, joined.kind), (0, 0));
+        if !send_first {
+            let after = hirsel_core_receive(context, queue.receiver, (&raw mut item).cast(), 0);
+            assert_eq!((after.status, after.transferred, item), (0, true, 26));
+        }
+        hirsel_core_sender_drop(queue.sender);
+        hirsel_core_receiver_drop(context, queue.receiver);
+    }
+}
+
 unsafe extern "C" fn run(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
     // SAFETY: this run owns every borrowed provider, sender, task and result.
     unsafe {
@@ -126,6 +200,8 @@ unsafe extern "C" fn run(context: *mut Context, _: *mut u8, input: *mut u8) -> u
         assert_eq!((joined.status, joined.kind), (0, 0));
         hirsel_core_sender_drop(q.sender);
         hirsel_core_receiver_drop(context, q.receiver);
+        competing_deadline(context, true);
+        competing_deadline(context, false);
         case.result = Some(tape.end(&ending()));
     }
     0

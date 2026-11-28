@@ -3,8 +3,8 @@
 use super::places::{read_child_outputs, read_report};
 use super::ready::{CHANGE, NONE, READ, Readiness, ReadyEvent, Watch};
 use super::session::{
-    Child, ChildState, End, Event, Group, HostCommand, HostReply, InstallKind, Launch, Mode, Phase,
-    Refusal, Role, Status, Wire,
+    Child, ChildState, End, Event, Group, HostCommand, HostReply, Launch, Mode, Phase, Refusal,
+    Role, Status, Wire,
 };
 use super::spawn::{PreparedChild, RunningChild, cleanup_cgroup, spawn_child};
 use super::{Conn, Image, readable, spawn};
@@ -27,13 +27,8 @@ pub(super) enum GroupAdmitState {
     Active,
 }
 
-/// Result of checking a `Request::Start` against existing child and listener state.
-pub(super) enum StartCheck {
-    Existing(Phase, Option<HostReply>),
-    Pending,
-    Refused(Refusal),
-    Ready,
-}
+mod start;
+pub(super) use start::StartCheck;
 
 /// Notices emitted by [`ChildSupervisor`] for request orchestration and object lifecycle.
 pub(super) enum ChildNotice {
@@ -250,36 +245,6 @@ impl ChildSupervisor {
             && self.group_live_count(group) == 0
         {
             notices.push(ChildNotice::Event(Event::Retired(group.clone())));
-        }
-    }
-
-    pub(super) fn check_start(&self, launch: &Launch) -> StartCheck {
-        let child = launch.child();
-        if let Some(kept) = self.children.get(&child) {
-            return StartCheck::Existing(kept.state.phase.clone(), kept.install_reply.clone());
-        }
-        if self.pending.contains_key(&child) || self.queued_signals.contains_key(&child) {
-            return StartCheck::Pending;
-        }
-        let refusal = match self.listeners.get(&launch.group) {
-            None => Some(Refusal::UnknownGroup),
-            Some(listener) if listener.retiring => Some(Refusal::Retiring),
-            Some(_) if launch.assembly.len() != 32 => Some(Refusal::Mismatch),
-            Some(_)
-                if launch.recording.as_ref().is_some_and(|r| {
-                    r.id.len() != 16 || !matches!(launch.mode, Mode::Serving(..))
-                }) =>
-            {
-                Some(Refusal::Mismatch)
-            }
-            Some(_) if matches!(launch.mode, Mode::Install(_, InstallKind::Standalone(0), _)) => {
-                Some(Refusal::Mismatch)
-            }
-            Some(_) => None,
-        };
-        match refusal {
-            Some(why) => StartCheck::Refused(why),
-            None => StartCheck::Ready,
         }
     }
 

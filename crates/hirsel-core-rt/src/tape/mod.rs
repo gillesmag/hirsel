@@ -22,8 +22,11 @@ mod exec;
 mod file;
 pub(crate) mod helper;
 mod managed;
+mod observations;
 mod record_delivery;
+pub(crate) use observations::{observe_deadline, observe_handles};
 mod recorder;
+mod replayer;
 mod retirement;
 pub(crate) use retirement::{Retirement, ServedPool, register_udp_retirements, served_udp_pools};
 mod replay_delivery;
@@ -294,7 +297,7 @@ fn cell() -> &'static Cell {
         }),
         provider: Provider {
             state: ptr::null_mut(),
-            wait,
+            wait: schedule::wait,
             issue: dispatch::issue,
             resume,
             abort,
@@ -491,93 +494,6 @@ impl Live {
         units::verdicts::conclude(abort.stderr, Some(line));
         // SAFETY: the replay ends here.
         unsafe { libc::_exit(1) };
-    }
-}
-
-impl Replayer {
-    fn peek(&mut self) -> Result<&Frame, Fault> {
-        if self.lookahead.is_none() {
-            self.lookahead = Some(self.next()?);
-            self.taken -= 1;
-        }
-        Ok(self.lookahead.as_ref().unwrap())
-    }
-
-    fn next(&mut self) -> Result<Frame, Fault> {
-        loop {
-            let at = self.taken + 1;
-            let frame = match self.lookahead.take() {
-                Some(frame) => frame,
-                None => self.reader.next(at)?,
-            };
-            self.taken = at;
-            match CloseKey::record(&frame)? {
-                Some(key) => self.closes.observe(key, at, frame, true)?,
-                None => return Ok(frame),
-            }
-        }
-    }
-
-    fn close(&mut self, key: CloseKey) -> Result<Out, Fault> {
-        while !self.closes.contains(key) && self.lookahead.is_none() {
-            let at = self.taken + 1;
-            let frame = self.reader.next(at)?;
-            match CloseKey::record(&frame)? {
-                Some(recorded) => {
-                    self.taken = at;
-                    self.closes.observe(recorded, at, frame, true)?;
-                }
-                None => self.lookahead = Some(frame),
-            }
-        }
-        match self.closes.take(key)? {
-            Some(out) => Ok(out),
-            None => Err(self.diverged_next(Mismatch::Object)),
-        }
-    }
-
-    /// A divergence at the frame `next` returned last.
-    fn diverged(&self, kind: Mismatch) -> Fault {
-        Fault::Diverged(Divergence {
-            at: self.taken,
-            kind,
-        })
-    }
-    #[cold]
-    fn compared(
-        &mut self,
-        kind: Mismatch,
-        frame: &Frame,
-        observed: std::fmt::Arguments<'_>,
-    ) -> Fault {
-        let expected = FrameEvidence(frame);
-        self.comparison = Some(format!(
-            "frame {}; expected {expected}; observed {observed}",
-            expected.kind()
-        ));
-        self.diverged(kind)
-    }
-
-    #[cold]
-    fn note_next(&mut self, observed: std::fmt::Arguments<'_>) {
-        self.comparison = Some(match self.lookahead.as_ref() {
-            Some(frame) => {
-                let expected = FrameEvidence(frame);
-                format!(
-                    "frame {}; expected {expected}; observed {observed}",
-                    expected.kind()
-                )
-            }
-            None => format!("frame unavailable; expected unavailable; observed {observed}"),
-        });
-    }
-
-    /// A divergence at the frame after the last one taken.
-    fn diverged_next(&self, kind: Mismatch) -> Fault {
-        Fault::Diverged(Divergence {
-            at: self.taken + 1,
-            kind,
-        })
     }
 }
 
@@ -786,6 +702,7 @@ impl Tape {
             Mode::Replay => TapeInput::Replay(unsafe { ReplayInput::open(dir, name)? }),
         };
         let (tape, stored) = unsafe { Self::open_with_startup(revision, input, expect)? };
+        crate::tasks::attach_tape(tape.group());
         Ok((tape, stored.arg))
     }
 
@@ -938,7 +855,6 @@ impl Tape {
         };
         (s.generation, s.live) = (generation, Some(live));
         drop(s);
-        crate::tasks::attach_tape(schedule::Group::root(cell, generation));
         Ok((
             Tape {
                 cell,
@@ -1313,95 +1229,6 @@ unsafe fn source_handle(request: &Request, inner: Inner) -> u64 {
 
 /// A first non-ready answer opens W explicitly. Subsequent callbacks keep
 /// that WAIT open until the scheduler records WAKE, or cancellation closes W.
-unsafe extern "C" fn wait(state: *mut u8, r: *mut Request, token: u64) -> Wait {
-    // TLS sinks have only immediate frames in both modes.
-    if secret::inline_sink(unsafe { (*r).operation }).is_some() {
-        return Wait::default();
-    }
-    let cell = cell_of(state);
-    // SAFETY: the driver pins this request for the entire operation.
-    let h = unsafe { (*r).handle };
-    let key = r as usize;
-    let mut s = cell.state.lock().unwrap();
-    if s.generation != generation_of(h) {
-        return Wait::default();
-    }
-    let generation = s.generation;
-    let Some(live) = s.live.as_mut() else {
-        return Wait::default();
-    };
-    if live.fault.is_some() {
-        return Wait::default();
-    }
-    if !schedule::member(cell, generation) {
-        let live = s.live.as_mut().unwrap();
-        live.fault = Some(refuse(Fault::Diverged(Divergence {
-            at: live.replayer.as_ref().map_or(1, |r| r.taken + 1),
-            kind: Mismatch::Schedule,
-        })));
-        return Wait::default();
-    }
-    let live = s.live.as_mut().unwrap();
-    let task = schedule::task(cell);
-    if live.mode == Mode::Replay {
-        if is_close(unsafe { (*r).operation }) {
-            return Wait::default();
-        }
-        if live.waiting.contains_key(&key) {
-            return Wait {
-                kind: WAIT_PARK,
-                deadline_ns: 0,
-            };
-        }
-        let rep = live.replayer.as_mut().unwrap();
-        let result = match rep.peek() {
-            Ok(Frame::Wait { gap, task: t }) if *t == task && live.schedule.at(*gap) => {
-                rep.next().unwrap();
-                live.schedule.last = live.schedule.events;
-                live.waiting.insert(key, task);
-                return Wait {
-                    kind: WAIT_PARK,
-                    deadline_ns: 0,
-                };
-            }
-            Ok(Frame::Op { task: t, .. } | Frame::Issue { task: t, .. }) if *t == task => {
-                return Wait::default();
-            }
-            Ok(_) => {
-                rep.note_next(format_args!("WAIT task={task}"));
-                rep.diverged_next(Mismatch::Schedule)
-            }
-            Err(f) => f,
-        };
-        live.fault = Some(refuse(result));
-        live.abort_replay(result, unsafe { (*r).site });
-        return Wait::default();
-    }
-    let inner = live.objects[ordinal_of(h) - 1].inner.unwrap();
-    drop(s);
-    // SAFETY: forward with the source's handle and restore the pinned request.
-    let w = unsafe {
-        (*r).handle = source_handle(&*r, inner);
-        let w = if denial(&*r).is_some() {
-            Wait::default()
-        } else {
-            (inner.provider.wait)(inner.provider.state, r, token)
-        };
-        (*r).handle = h;
-        w
-    };
-    if w.kind != WAIT_READY {
-        let mut s = cell.state.lock().unwrap();
-        let live = s.live.as_mut().unwrap();
-        if live.waiting.insert(key, task).is_none() {
-            live.write_input(Frame::Wait { gap: 0, task });
-            if live.fault.is_some() {
-                return Wait::default();
-            }
-        }
-    }
-    w
-}
 
 fn done(outcome: Outcome) -> Step {
     Step {
@@ -1602,7 +1429,12 @@ unsafe fn replay(
                 None
             }
         }
-        Frame::End { .. } => Some(Mismatch::Missing),
+        Frame::Observe {
+            task: expected,
+            point: format::TakePoint::Operation,
+            ..
+        } if *expected == task => Some(Mismatch::Op),
+        Frame::End { .. } | Frame::HelperEnd { .. } => Some(Mismatch::Extra),
         _ => Some(Mismatch::Schedule),
     };
     if let Some(kind) = mismatch {

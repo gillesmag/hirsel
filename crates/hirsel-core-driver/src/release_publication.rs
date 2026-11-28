@@ -40,19 +40,54 @@ pub struct AssemblyRecord {
     pub recipe: ContentHash,
     pub toolchain: ContentHash,
     pub digest: ContentHash,
+    pub recording: bool,
 }
 
 impl AssemblyRecord {
-    pub(crate) fn new(recipe: ContentHash, toolchain: ContentHash, bytes: &[u8]) -> Self {
+    pub(crate) fn new(
+        recipe: ContentHash,
+        toolchain: ContentHash,
+        bytes: &[u8],
+        recording: bool,
+    ) -> Self {
         let digest = crate::native_debug::ImageDigest::Assembly.hash(bytes);
-        let frame = [recipe.0, toolchain.0, digest.0].concat();
-        let identity = ContentHash::of_parts("hirsel.assembly-record.v1", [frame.as_slice()]);
-        Self {
-            identity,
+        let mut record = Self {
+            identity: ContentHash([0; 32]),
             recipe,
             toolchain,
             digest,
-        }
+            recording,
+        };
+        record.identity = Self::key(&record.encode());
+        record
+    }
+
+    pub(crate) fn encode(&self) -> [u8; 97] {
+        let mut bytes = [0; 97];
+        bytes[..32].copy_from_slice(&self.recipe.0);
+        bytes[32..64].copy_from_slice(&self.toolchain.0);
+        bytes[64..96].copy_from_slice(&self.digest.0);
+        bytes[96] = u8::from(self.recording);
+        bytes
+    }
+
+    pub(crate) fn decode(identity: ContentHash, bytes: &[u8; 97]) -> Option<Self> {
+        let recording = match bytes[96] {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        (Self::key(bytes) == identity).then(|| Self {
+            identity,
+            recipe: ContentHash(bytes[..32].try_into().unwrap()),
+            toolchain: ContentHash(bytes[32..64].try_into().unwrap()),
+            digest: ContentHash(bytes[64..96].try_into().unwrap()),
+            recording,
+        })
+    }
+
+    fn key(bytes: &[u8; 97]) -> ContentHash {
+        ContentHash::of_parts("hirsel.assembly-record.v2", [bytes.as_slice()])
     }
 }
 

@@ -75,6 +75,7 @@ fn kdf_grants_charge_before_issue_and_replay_without_keys() {
                     Mode::Replay => TapeInput::Replay(ReplayInput::open(dir, b"t").unwrap()),
                 };
                 let (tape, startup) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
+                crate::tasks::attach_tape(tape.group());
                 let [ikm, password] = grants.each_ref().map(|grant| {
                     let (_, handle) = tape
                         .on_tape(crate::entry::SECRET, (MAC_PROVIDER, 0))
@@ -320,6 +321,7 @@ fn no_key_in_recording() {
                     Mode::Replay => TapeInput::Replay(ReplayInput::open(dir, b"t").unwrap()),
                 };
                 let (tape, startup) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
+                crate::tasks::attach_tape(tape.group());
                 let (_, handle) = tape
                     .on_tape(crate::entry::SECRET, (MAC_PROVIDER, 0))
                     .unwrap();

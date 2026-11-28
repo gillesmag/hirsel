@@ -9,17 +9,17 @@ const ID: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 fn root_header() -> Vec<u8> {
     // The published example, including the published check.
     [
-        b"\x00HTB\0\0\0\0\0\0\0\0\0\0\0\0\x4b\0\0\0\x12\0\x01".as_slice(),
+        b"\x00HTB\0\0\0\0\0\0\0\0\0\0\0\0\x4b\0\0\0\x13\0\x01".as_slice(),
         &ID,
         &[0; 37],
         b"\0\0\x01\0\0\0\0\0",
         &[0; 11],
-        b"\xdc\xd0\x35\x8d\x4b\x5f\xeb\x19",
+        b"\xac\x81\x19\x4c\x71\xa9\xfb\x09",
     ]
     .concat()
 }
 
-const EXAMPLE_END: &[u8] = b"\x02HTB\0\0\0\0\x01\0\0\0\0\0\0\0\x19\0\0\0\x0e\0\x01\0\x0a\x0a\x09\0\x30\0\0\0\0\0\0\0\x0a\0\0\0\x04\0\0\0\0\x91\x50\x4f\xbc\x0f\x1f\x01\x54";
+const EXAMPLE_END: &[u8] = b"\x02HTB\0\0\0\0\x01\0\0\0\0\0\0\0\x1b\0\0\0\x4e\0\0\x0a\x0a\x09\0\x30\0\0\0\0\0\0\0\x1f\0\0\x0a\0\0\0\x04\0\0\0\0\x09\xa4\xa4\xd0\x2a\xb8\x53\x6d";
 const ROOT_END: &[u8] = b"\x0a\0\0\0\x04\0\0\0\0";
 
 fn read(tape: &[u8]) -> impl Fn(u64, &mut [u8]) -> Result<usize, Infallible> + '_ {
@@ -178,7 +178,7 @@ fn index_cases() {
 }
 
 fn take(point: u8, body: &[u8]) -> Vec<u8> {
-    let mut frame = vec![14, 0, point, 0, body.len() as u8, body.len() as u8];
+    let mut frame = vec![14 | (point << 6), 0, 0, body.len() as u8, body.len() as u8];
     frame.extend(body);
     frame
 }
@@ -321,7 +321,7 @@ fn take_cases() {
     listener.extend([0; 19]);
     // A malformed direction inside a continued value corrupts just its stream.
     let first = [
-        vec![14, 0, 0, 0, listener.len() as u8, 7],
+        vec![14, 0, 0, listener.len() as u8, 7],
         listener[..7].to_vec(),
     ]
     .concat();
@@ -424,7 +424,7 @@ fn port_delivery() {
     let issue = [0x11, 7, 59, 1, 0];
     // Call 42: written 1, then the nine call words 1..=9 lead the payload.
     let words: Vec<u8> = (1..=9u64).flat_map(u64::to_le_bytes).collect();
-    let mut first = vec![2, 0, 0, 42, 1];
+    let mut first = vec![0x42, 0, 0, 42, 1];
     first.extend(varint(65_539));
     first.extend(varint(65_536));
     first.extend(&words);
@@ -465,14 +465,14 @@ fn port_delivery() {
     );
     for done in [
         // A nonzero total with an empty first chunk.
-        &[2, 0, 0, 42, 1, 72, 0][..],
+        &[0x42, 0, 0, 42, 1, 72, 0][..],
         // A call shorter than its nine words.
-        &[[2, 0, 0, 42, 1, 71, 71].as_slice(), &[0; 71]].concat(),
+        &[[0x42, 0, 0, 42, 1, 71, 71].as_slice(), &[0; 71]].concat(),
         // `None` with a call id or a payload.
-        &[2, 0, 0, 42, 0, 0, 0],
-        &[2, 0, 0, 0, 0, 1, 1, 0],
+        &[0x42, 0, 0, 42, 0, 0, 0],
+        &[0x42, 0, 0, 0, 0, 1, 1, 0],
         // `written` past 1.
-        &[[2, 0, 0, 42, 2, 72, 72].as_slice(), &[0; 72]].concat(),
+        &[[0x42, 0, 0, 42, 2, 72, 72].as_slice(), &[0; 72]].concat(),
     ] {
         assert_eq!(
             Decoder::default().block(&[issue.as_slice(), done].concat(), false),
@@ -480,7 +480,10 @@ fn port_delivery() {
         );
     }
     let none = Decoder::default()
-        .block(&[issue.as_slice(), &[2, 0, 0, 0, 0, 0, 0]].concat(), false)
+        .block(
+            &[issue.as_slice(), &[0x42, 0, 0, 0, 0, 0, 0]].concat(),
+            false,
+        )
         .unwrap();
     assert!(matches!(
         &none[1],
@@ -488,7 +491,7 @@ fn port_delivery() {
     ));
     // Total 73, a first chunk of 72, then a DATA of 2 overruns it.
     let mut decoder = Decoder::default();
-    let overrun = [[2, 0, 0, 42, 1, 73, 72].as_slice(), &words].concat();
+    let overrun = [[0x42, 0, 0, 42, 1, 73, 72].as_slice(), &words].concat();
     assert!(
         decoder
             .block(&[issue.as_slice(), &overrun].concat(), false)
@@ -601,7 +604,7 @@ fn entry_and_end() {
 }
 
 #[test]
-fn format_18_bytes_rl6() {
+fn format_19_bytes_rl6() {
     let root = root_header();
     let source = [root.clone(), EXAMPLE_END.to_vec()].concat();
     let (mut index, header) = Index::open(read(&source)).unwrap();
@@ -616,6 +619,7 @@ fn format_18_bytes_rl6() {
             body,
             ..
         },
+        Frame::Turn { gap: 0, task: 0 },
         Frame::End { .. },
     ] = frames.as_slice()
     else {
@@ -636,13 +640,11 @@ fn format_18_bytes_rl6() {
     assert_eq!(block(&ID, 2, 1, &reencoded), EXAMPLE_END);
 
     let mut old = root[..root.len() - 8].to_vec();
-    old.drain(4..8);
-    old[16] = 13;
-    let mut old_end = wire(0, 1, 2, ROOT_END);
-    old_end.truncate(old_end.len() - 8);
-    old_end.drain(4..8);
-    let old_tape = [sealed(old), sealed(old_end)].concat();
-    assert!(Index::open(read(&old_tape)).is_err());
+    old[20] = 18;
+    assert!(matches!(
+        Index::open(read(&sealed(old))),
+        Err(ReadError::Format(Stop::UnsupportedFormat(18)))
+    ));
 
     index_cases();
     take_cases();

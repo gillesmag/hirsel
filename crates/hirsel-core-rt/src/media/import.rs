@@ -1,5 +1,5 @@
 //! Import a traffic direction, an SRTP master or an SFrame base key from Secret storage.
-use super::schedule::{Schedule, admit, owned, refusal, track, track_as};
+use super::schedule::{Schedule, admit, before_issue, owned, refusal, track, track_as};
 use crate::{
     Context,
     provider::{IoError, Outcome},
@@ -65,56 +65,52 @@ unsafe fn import(
     // SAFETY: the source owns one live holder and passes it exclusively.
     unsafe { crate::process::deny_describe_capability(context) };
     let import = unsafe { secret::resolve(context, key) };
-    // A send SFrame import admits its registry entry with the schedule.
-    let entry = match import.policy.import() {
-        Some(ImportUse::Sframe(SframeDirection::Send { .. })) if kind == ImportKind::Sframe => {
-            REGISTRY_CHARGE
-        }
-        _ => 0,
+    let Some(authority) = import
+        .policy
+        .import()
+        .filter(|authority| authority.kind() == kind)
+    else {
+        return Outcome {
+            error: IoError { tag: 1, code: 1 },
+            ..Outcome::default()
+        };
     };
-    let prepared = import.begin_import(kind, || {
+    let send_key = matches!(authority, ImportUse::Sframe(SframeDirection::Send { .. }));
+    let prepare = || {
         let shape = ImportProfile::from_case(kind, profile, suite).ok_or(IssueError::Invalid)?;
-        let requested = SCHEDULE_CHARGE + entry;
-        // SAFETY: the context is running during pre-admission.
+        let requested = SCHEDULE_CHARGE + if send_key { REGISTRY_CHARGE } else { 0 };
+        // SAFETY: the context is running during admission.
         let mut charge =
             admit(unsafe { &*context }, requested).map_err(|available| IssueError::Capacity {
                 requested,
                 available,
             })?;
-        let entry = (entry != 0).then(|| charge.partition(entry));
+        let entry = send_key.then(|| charge.partition(REGISTRY_CHARGE));
         Ok((shape, charge, entry))
-    });
-    let (authority, (shape, charge, mut entry), spending) = match prepared {
-        Ok(prepared) => prepared,
-        Err(error) => {
-            let mut outcome = match error {
-                ImportRefusal::Denied => Outcome {
-                    error: IoError { tag: 1, code: 0 },
-                    ..Outcome::default()
-                },
-                ImportRefusal::Spent => refusal(IssueError::Spent),
-                ImportRefusal::BeforeIssue(error) => refusal(error),
-            };
-            outcome.error.code = 1; // Custody returned before issue.
-            return outcome;
-        }
     };
-    // SAFETY: the spent mark committed and this consumes the guest holder.
-    unsafe { secret::hirsel_core_secret_drop(context, key) };
-    #[cfg(feature = "record")]
-    let send_key = entry.is_some();
-    let mut state = None;
-    let mut derive = || {
+    let mut schedule = None;
+    let mut ran_live = false;
+    let mut execute = || {
+        ran_live = true;
+        let (authority, (shape, charge, entry), spending) = match import.begin_import(kind, prepare)
+        {
+            Ok(prepared) => prepared,
+            Err(ImportRefusal::Denied) => unreachable!("local use was checked before issue"),
+            Err(ImportRefusal::Spent) => return before_issue(IssueError::Spent),
+            Err(ImportRefusal::BeforeIssue(error)) => return before_issue(error),
+        };
+        // SAFETY: the spent mark committed and this consumes the caller's holder.
+        unsafe { secret::hirsel_core_secret_drop(context, key) };
         spending.bytes(|bytes| {
             let Some(bytes) = bytes else {
-                unreachable!("a replay must supply the opaque delivery")
+                unreachable!("a replay must supply the import delivery")
             };
-            let Ok(schedule) = shape.import(authority, Some(bytes)) else {
+            let Ok(state) = shape.import(authority, Some(bytes)) else {
                 return refusal(IssueError::Invalid);
             };
-            if let Some(charge) = entry.take() {
+            if let Some(entry) = entry {
                 // SAFETY: the context is running; the entry lasts for the run.
-                let paid = track_as(unsafe { &*context }, charge, super::REGISTRY_ENTRY);
+                let paid = track_as(unsafe { &*context }, entry, super::REGISTRY_ENTRY);
                 let registry = unsafe {
                     &super::run_state((*(*context).host_files).registry.run_grants()).send_keys
                 };
@@ -122,91 +118,77 @@ unsafe fn import(
                     return refusal(IssueError::Spent);
                 }
             }
-            state = Some(schedule);
+            schedule = Some((state, charge));
             Outcome::default()
         })
     };
-    let origin = {
-        #[cfg(feature = "record")]
-        {
-            if import.origin.opaque()
-                && unsafe { (*(*context).host_files).secret_mac_tape.is_some() }
-            {
-                use super::capture::{self, Delivery};
-                use crate::provider::Buffer;
-                let operation = match kind {
-                    ImportKind::Traffic => 2,
-                    ImportKind::Srtp => 16,
-                    ImportKind::Sframe => 20,
-                };
-                let mut designation = Vec::new();
-                import.origin.put(&mut designation);
-                let policy = import.policy.text();
-                let args = capture::arguments(
-                    operation,
-                    0,
-                    &[
-                        &designation,
-                        &profile.to_le_bytes(),
-                        &suite.to_le_bytes(),
-                        policy.as_bytes(),
-                    ],
-                );
-                let mut empty = Buffer {
-                    data: std::ptr::null_mut(),
-                    len: 0,
-                    capacity: 0,
-                };
-                // SAFETY: the borrowed context and import bytes live through this issue.
-                let answer = unsafe {
-                    capture::issue(
-                        context,
-                        operation,
-                        args,
-                        Delivery::Child {
-                            refusals: if send_key {
-                                &[(2, 0), (4, 0)]
-                            } else {
-                                &[(2, 0)]
-                            },
-                        },
-                        &mut empty,
-                        |_| derive(),
-                        site,
-                    )
-                };
-                if answer.status != 0 || answer.error != IoError::OK {
-                    return answer;
-                }
-                answer.value
-            } else {
-                let answer = derive();
-                if answer.error != IoError::OK {
-                    return answer;
-                }
-                0
-            }
+    #[cfg(feature = "record")]
+    let answer = if unsafe { (*(*context).host_files).secret_mac_tape.is_some() } {
+        use super::capture::{self, Delivery};
+        let operation = match kind {
+            ImportKind::Traffic => 2,
+            ImportKind::Srtp => 16,
+            ImportKind::Sframe => 20,
+        };
+        let mut designation = Vec::new();
+        import.origin.put(&mut designation);
+        let policy = import.policy.text();
+        let args = capture::arguments(
+            operation,
+            0,
+            &[
+                &designation,
+                &profile.to_le_bytes(),
+                &suite.to_le_bytes(),
+                policy.as_bytes(),
+            ],
+        );
+        let mut output = crate::provider::Buffer {
+            data: std::ptr::null_mut(),
+            len: 0,
+            capacity: 0,
+        };
+        // SAFETY: this operation is synchronous and pins its closure and operands.
+        unsafe {
+            capture::issue(
+                context,
+                operation,
+                args,
+                Delivery::Import { send_key },
+                &mut output,
+                |_| execute(),
+                site,
+            )
         }
-        #[cfg(not(feature = "record"))]
-        {
-            let _ = site;
-            let answer = derive();
-            if answer.error != IoError::OK {
-                return answer;
-            }
-            0
-        }
+    } else {
+        execute()
     };
-    drop(spending);
-    if let Some(charge) = entry {
-        // A replayed send import: its entry is held as live, never looked up.
-        // SAFETY: the context is running; the entry lasts for the run.
-        let paid = track_as(unsafe { &*context }, charge, super::REGISTRY_ENTRY);
-        unsafe { super::run_state((*(*context).host_files).registry.run_grants()) }
-            .send_keys
-            .replayed(paid);
+    #[cfg(not(feature = "record"))]
+    let answer = {
+        let _ = site;
+        execute()
+    };
+    if answer.status != 0 || answer.error != IoError::OK {
+        if !ran_live && answer.status == 0 && answer.error.code == 0 {
+            // SAFETY: the recorded refusal consumed this holder.
+            unsafe { secret::hirsel_core_secret_drop(context, key) };
+        }
+        return answer;
     }
-    let state = state.unwrap_or_else(|| shape.import(authority, None).unwrap());
+    let (state, charge) = schedule.unwrap_or_else(|| {
+        // Replay applies the recorded admission without reading the alias-shared mark.
+        let (shape, charge, entry) = prepare().expect("recorded import admission");
+        // SAFETY: the successful recorded import consumed this holder.
+        unsafe { secret::hirsel_core_secret_drop(context, key) };
+        if let Some(entry) = entry {
+            let paid = track_as(unsafe { &*context }, entry, super::REGISTRY_ENTRY);
+            unsafe { super::run_state((*(*context).host_files).registry.run_grants()) }
+                .send_keys
+                .replayed(paid);
+        }
+        (shape.import(authority, None).unwrap(), charge)
+    });
+    let origin = answer.value;
     // SAFETY: this call still owns the admitted charge, tied to its running context.
     let charge = track(unsafe { &*context }, charge);
     let profile = match kind {

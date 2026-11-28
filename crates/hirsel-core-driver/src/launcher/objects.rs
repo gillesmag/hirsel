@@ -45,7 +45,7 @@ impl Records {
 
     pub(crate) fn put_assembly(&self, record: &AssemblyRecord, bytes: &[u8]) -> io::Result<()> {
         write_record(&self.image_path(record.digest), bytes, 0o500, true)?;
-        let payload = [record.recipe.0, record.toolchain.0, record.digest.0].concat();
+        let payload = record.encode();
         write_record(
             &self.key("assemblies", record.identity),
             &payload,
@@ -55,19 +55,17 @@ impl Records {
     }
 
     pub(crate) fn assembly(&self, identity: ContentHash) -> io::Result<AssemblyRecord> {
-        let [recipe, toolchain, digest] = read_hashes(&self.key("assemblies", identity))?;
-        let payload = [recipe.0, toolchain.0, digest.0].concat();
-        if ContentHash::of_parts("hirsel.assembly-record.v1", [payload.as_slice()]) != identity {
+        let mut file = File::open(self.key("assemblies", identity))?;
+        let mut bytes = [0; 97];
+        file.read_exact(&mut bytes)?;
+        if file.read(&mut [0])? != 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "assembly record key",
+                "assembly record length",
             ));
         }
-        Ok(AssemblyRecord {
-            identity,
-            recipe,
-            toolchain,
-            digest,
+        AssemblyRecord::decode(identity, &bytes).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "assembly record key or mode")
         })
     }
 
@@ -140,18 +138,6 @@ impl Records {
     fn key(&self, directory: &str, hash: ContentHash) -> PathBuf {
         self.root.join(directory).join(hash.to_string())
     }
-}
-
-fn read_hashes<const N: usize>(path: &Path) -> io::Result<[ContentHash; N]> {
-    let mut file = File::open(path)?;
-    let mut hashes = [ContentHash([0; 32]); N];
-    for hash in &mut hashes {
-        file.read_exact(&mut hash.0)?;
-    }
-    if file.read(&mut [0])? != 0 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "record length"));
-    }
-    Ok(hashes)
 }
 
 fn write_record(path: &Path, bytes: &[u8], mode: u32, immutable: bool) -> io::Result<()> {

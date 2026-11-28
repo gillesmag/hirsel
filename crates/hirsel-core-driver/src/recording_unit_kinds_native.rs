@@ -106,7 +106,7 @@ fn u5_items_with_sequences_replay_by_case() {
         assert_eq!((code, out.as_str()), (Some(1), ""), "{backend:?}: {err}");
         let lines: Vec<_> = err.lines().collect();
         assert!(
-            matches!(&lines[..], [l] if l.starts_with("replay: Diverged(Arg) at 8 in root ")),
+            matches!(&lines[..], [l] if l.starts_with(&format!("replay: Diverged(Arg) at {} in root ", frame_position(&frames[0].1, 8)))),
             "{backend:?}: {err} {:#?}",
             frames[0].1
         );
@@ -273,6 +273,83 @@ fn u5_survivors_and_refunds_replay() {
                     "{at}: {err} {root:#?}"
                 );
             }
+        }
+    }
+}
+
+const SERVED_UDP_HELPER: &str = r#"
+fn open(take net: Net) -> bool waits {
+    match host.udp_open(net, false, UdpOptions(slots: 1, slot_bytes: 1536)) {
+        Ok(take socket) => {
+            drop(take socket)
+            true
+        },
+        Error(Exhausted) => false,
+        _ => fail("unexpected UDP open result"),
+    }
+}
+
+fn serve(take tasks: Tasks) -> bool waits {
+    let (net, take port) = provide.net(bytes 4096)
+    let mut served = take port
+    let client = task.spawn(tasks, bytes 65536, net, open)
+    let admitted = match provide.next(mut served) {
+        Some(take call) => {
+            match provide.net_op(call) {
+                UdpOpen(..) => (),
+                _ => fail("expected a UDP open"),
+            }
+            let addr = Addr(ip: V4(0), port: 0)
+            result.unwrap(provide.reply(mut served, take call,
+                provide.net_reply(UdpSockets(first: 1, count: 1, addr))))
+            true
+        },
+        None => false,
+    }
+    if result.unwrap(task.join(take client)) != admitted { fail("reservation and provider entry disagree") }
+    admitted
+}
+
+pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
+    let t = result.unwrap(task.spawn_unit(tasks, bytes 131072, tasks, serve))
+    let admitted = result.unwrap(task.join(take t))
+    result.unwrap(stdout.write(out, if admitted { "reserved" } else { "exhausted" }))
+    Ok(())
+}
+"#;
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn standalone_helper_replays_served_udp_admission() {
+    crate::openat2_required::require();
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = std::env::var_os("HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE")
+        .expect("scripted recording runtime archive");
+    let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(runtime);
+    for backend in [Backend::Cranelift, Backend::Llvm] {
+        for (recorded, replayed, expected) in [("0", "1", "reserved"), ("1", "0", "exhausted")] {
+            let envs = [("HIRSEL_TEST_UDP_EXHAUSTED", recorded), ("HIRSEL_UNTIED", "1")];
+            let tape = rl9_record_configured(
+                SERVED_UDP_HELPER,
+                dir.path(),
+                expected,
+                (backend, expected),
+                &["Tasks", "Stdout"],
+                |options| options.runtime = runtime.clone(),
+                &envs,
+            );
+            let output = Command::new(tape.with_extension(""))
+                .args(["--hirsel-replay-recording", "same", tape.to_str().unwrap(), "root.0"])
+                .env_remove("HIRSEL_RECORD")
+                .env("HIRSEL_TEST_UDP_EXHAUSTED", replayed)
+                .env("HIRSEL_UNTIED", "4")
+                .output()
+                .unwrap();
+            assert_eq!(
+                (output.status.code(), output.stdout.as_slice(), output.stderr.as_slice()),
+                (Some(0), &b""[..], &b""[..]),
+                "{backend:?} {expected}"
+            );
         }
     }
 }

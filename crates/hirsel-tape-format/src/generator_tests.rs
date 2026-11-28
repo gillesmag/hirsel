@@ -432,13 +432,19 @@ fn generated_frame_variants_round_trip() {
     let entropy = bytes(&mut random, PAYLOAD_CHUNK + 1);
     for frame in [
         Frame::Wait { gap: 3, task: 9 },
-        Frame::Wake { gap: 4, task: 9 },
+        Frame::Wake {
+            gap: 4,
+            task: 9,
+            reason: WakeReason::Ready,
+        },
         Frame::Cancel { gap: 5, task: 9 },
         Frame::Retired {
             gap: 6,
             task: 9,
             stream: 3,
             pool: 2,
+            point: TakePoint::Operation,
+            count: 8,
         },
         Frame::Choose { gap: 7, index: 2 },
     ] {

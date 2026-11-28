@@ -2110,21 +2110,21 @@ pub fn main(out: Stdout) -> Result[(), Exit] {
         diagnose: true,
     };
 
-    // (a) Send different bytes at frame 3 -> Diverged(Arg) at 3.
+    // (a) Send different bytes at frame 4 -> Diverged(Arg) at 4.
     let other_bytes = base.replace("\"beta\"", "\"gamma\"");
     let bin = build(&other_bytes, "arg", Some(diag.clone()));
     let (code, out, err) = tape_run(&bin, &[], None);
     assert_eq!((code, out), (Some(1), String::new()), "arg: {err}");
-    assert!(err.contains("replay: Diverged(Arg) at 3"), "arg: {err}");
+    assert!(err.contains("replay: Diverged(Arg) at 4"), "arg: {err}");
 
-    // (b) Omit the second send -> END reached at frame 3 -> Diverged(Extra) at 3.
+    // (b) Omit the second send -> END reached at frame 4 -> Diverged(Extra) at 4.
     let omitted = base.replace("    result.unwrap(stdout.write(out, \"beta\"))\n", "");
     let bin = build(&omitted, "omit", Some(diag.clone()));
     let (code, out, err) = tape_run(&bin, &[], None);
     assert_eq!((code, out), (Some(1), String::new()), "omit: {err}");
-    assert!(err.contains("replay: Diverged(Extra) at 3"), "omit: {err}");
+    assert!(err.contains("replay: Diverged(Extra) at 4"), "omit: {err}");
 
-    // (c) Send an extra write after beta -> commit at frame 4 where tape has END -> Diverged(Schedule) at 4.
+    // (c) Send an extra write after beta -> commit at frame 5 where tape has END -> Diverged(Schedule) at 5.
     let extra = base.replace(
         "    Ok(())",
         "    result.unwrap(stdout.write(out, \"gamma\"))\n    Ok(())",
@@ -2133,7 +2133,7 @@ pub fn main(out: Stdout) -> Result[(), Exit] {
     let (code, out, err) = tape_run(&bin, &[], None);
     assert_eq!((code, out), (Some(1), String::new()), "extra: {err}");
     assert!(
-        err.contains("replay: Diverged(Schedule) at 4"),
+        err.contains("replay: Diverged(Schedule) at 5"),
         "extra: {err}"
     );
 }
