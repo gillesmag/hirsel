@@ -30,14 +30,13 @@ These are the defaults for the profile. TLS-7 gives the endpoint override syntax
 | IMDS address and port | `169.254.169.254:80` |
 | Requested IMDS token lifetime | 21,600 seconds |
 | STS endpoint and trust | `sts.amazonaws.com:443`, system roots |
-| Supported RSA modulus range | 2,048 through 4,096 bits |
 | Host P-256 generation candidate limit | 100 |
 | Initial credential key ID and token buffer sizes | 128 and 4,096 bytes |
 | Credential refresh window and initial retry delay | 300 s and 100 ms |
-| SFrame import base-key length range | 16 through 64 bytes |
+| SFrame import base-key length limit | 64 bytes |
 | SFrame KID block bit limit | 16 |
 | SFrame ratchet step limit per call | 65,536 |
-| Server certificate chain entry and body limits | 8 entries and 65,535 bytes |
+| Server certificate chain entry limit | 8 entries |
 
 ## Types
 
@@ -243,8 +242,8 @@ All of these stay pinned until delivery.
 The callbacks work like the other socket operations:
 
 - `issue` makes the first nonblocking attempt.
-- When rustls needs the socket, the attempt returns `Pending` with the step's deadline,
-  and registers readable or writable interest, whichever the session wants.
+- If the handshake must wait for a socket read or write, the attempt registers interest
+  in that readiness and returns `Pending` with the step's deadline.
 - Each readiness runs `resume`.
 - `abort(Cancel)` gives `Aborted` and `abort(Deadline)` gives `TimedOut`. Both close the
   socket and free the session inside the callback.
@@ -485,8 +484,7 @@ memory or a buffer that the program can see.
 **Virtual streams.** A TLS half of a `Net` made by `provide.net` ([core](core.md#provide))
 was verified by its server, not by a trust rule the run was granted, so it never satisfies
 a granted secret: `send_secret` on it gives `Denied` before issue when any element of
-`secrets` is opaque (from an entry grant, or derived or unwrapped from one; key operations,
-below), whatever its patterns, and the server sees nothing. A `Secret` made by
+`secrets` is opaque (see Key operations below), whatever its patterns, and the server sees nothing. A `Secret` made by
 `secret.seal` passes the two checks above as usual. Its server receives the operation as
 `SendSecret` with `wire` and `marks` as payload fields 1 and 2 and each element of `secrets`
 itself, narrowed to the stream's verified name, and never its bytes
@@ -525,10 +523,13 @@ policy and public arguments, plus that delivery.
 **Key operations.** `wrap` and `unwrap` bind a secret's bytes and policy under a
 key-encryption key (KEK). `sign` returns a signature.
 
-A secret is **opaque** when the program never held its bytes: one from an entry grant, one
-made by a derivation sink from an opaque parent, or one unwrapped under an opaque KEK.
-A sealed secret, and one derived from or unwrapped under one that is not opaque, is not. The program holds a sealed KEK's bytes and could open the blob itself, so
-wrapping an opaque secret under a KEK that is not opaque is `Denied`.
+A secret is **opaque** when the program never held its bytes. Entry grants,
+terminal input from `stdin.read_secret`, fetched keys (TLS-7) and P-256 keys
+generated with a host `Random` (TLS-8) are opaque. Sealed secrets and P-256
+keys generated with a virtual `Random` are non-opaque. A derived secret inherits
+its parent's opacity and an unwrapped secret inherits its KEK's opacity.
+Wrapping an opaque secret under a non-opaque KEK gives `Denied` because the
+program could open the blob itself.
 
 `wrap(kek, s, out)` appends to the spare capacity of `out` the blob
 
@@ -554,7 +555,7 @@ the plaintext length the blob's header implies (0 for a blob too short for one).
 refunds it. On success it is the new secret's seal charge: it is refunded when the last
 designation of the unwrapped bytes is released, and the bytes are zeroed then.
 
-`sign(key, alg, msg)` appends the signature of `msg` to the spare of `out` and answers its
+`sign(key, alg, r, msg, mut out)` appends the signature of `msg` to the spare of `out` and answers its
 length. The key's bytes are a PKCS#8 private key (RFC 5958), given by the grant or the
 seal, and `sign(<alg>)` in its policy fixes the algorithm:
 
@@ -562,7 +563,7 @@ seal, and `sign(<alg>)` in its policy fixes the algorithm:
 | --- | --- | --- | --- |
 | `Ed25519` | Ed25519 (RFC 8032 §5.1) | PKCS#8 v1 or v2 with the RFC 8410 OID | 64 bytes |
 | `P256` | ECDSA over P-256 with SHA-256 (JWS `ES256`). Host `Random` supplies fresh randomness. Virtual `Random` selects RFC 6979 | PKCS#8 with an RFC 5915 EC key | 64 bytes, `r ‖ s` |
-| `Rs256` | RSASSA-PKCS1-v1_5 with SHA-256 (RFC 8017 §8.2, JWS `RS256`) | PKCS#8 RSA key within the supported RSA modulus range | the modulus length |
+| `Rs256` | RSASSA-PKCS1-v1_5 with SHA-256 (RFC 8017 §8.2, JWS `RS256`) | PKCS#8 RSA key with a modulus of 2,048 through 4,096 bits, the range the signing provider accepts | the modulus length |
 
 The results, decided in this order:
 
@@ -816,8 +817,14 @@ current limit, and a refusal raises `Capacity` with nothing sent. The storage is
 when the `Scram` is consumed or dropped, or at once when the operation fails, since no
 `Scram` then exists. Nothing else is admitted.
 
-**Issue.** Apply SASLprep (RFC 4013 §2). For PostgreSQL interoperability, use the
-original bytes when they are invalid UTF-8 or contain a prohibited code point.
+**Issue.** Prepare the SCRAM password with SASLprep. For UTF-8 input
+in the Unicode 3.2 repertoire, map the characters, normalize with NFKC, then
+apply the prohibited-output and bidirectional checks to the normalized text.
+For PostgreSQL interoperability, use the original bytes if the input is invalid
+UTF-8 or contains an unassigned code point, or if preparation fails or yields
+an empty password. [RFC 5802 §3](https://www.rfc-editor.org/rfc/rfc5802#section-3),
+[RFC 4013 §2](https://www.rfc-editor.org/rfc/rfc4013#section-2),
+[PostgreSQL SCRAM authentication](https://www.postgresql.org/docs/current/sasl-authentication.html).
 Use the exact GS2 header and server-first bytes. For `p=`, channel-binding data
 is the stream's binding value. For `n` and `y` it is empty. Compute and encode
 the client-final message under RFC 5802 §§3, 5–7 with RFC 7677 §3's hash.
@@ -953,7 +960,8 @@ services send.
 
 On success, the access key id is appended to `key_id` and the session token to `token`,
 and the result is the secret key together with the expiry, in nanoseconds since the Unix
-epoch. The caller compares it with `host.wall_ms(c) * 1000000`. The failures are:
+epoch. Given a `Clock` named `clock`, the caller compares the expiry with
+`host.wall_ms(clock) * 1000000`. The failures are:
 
 - `Room(key_id, token)`: the spare capacity of `key_id` or `token` is less than the byte
   length of that value. It holds both lengths, and the call writes neither string and makes
@@ -1013,11 +1021,12 @@ pub fn from_secret(take access_key_id: String, take secret: Secret, take session
 
 `credentials` reserves the initial credential key ID and token buffer sizes.
 On `Room` it reserves both reported lengths and fetches once more. `from_secret`
-sets `expires_ns` to `u64` max for a static key. The refresh policy belongs with the
-SigV4 `Signer`. It fetches within the credential refresh window and doubles the
-delay after each retry, starting at the initial retry delay. It validates the
-new credentials with a signed bucket `HEAD` before replacing the old set, which
-remains usable until expiry.
+sets `expires_ns` to `u64` max for a static key. The object client fetches
+within the credential refresh window and validates the new credentials with a
+signed bucket `HEAD` before replacing the old set. On failure it keeps the old
+set until replacement or expiry and retries with exponential backoff from the
+initial retry delay, capped at the refresh window. The SigV4 `Signer` uses
+wall time to rotate the date-derived signing key.
 
 ### TLS-8: Packet ciphers and key agreement
 
@@ -1184,7 +1193,7 @@ operation is exactly where `host.random` calls of those lengths would have left 
   key never meets the host backend for a draw.
 - **No mixing.** `sign(P256)` with an opaque key and a virtual `Random` is `Denied` before
   issue. An opaque key is signed only with host randomness. A key drawn virtually may be
-  signed with a host `Random`, through ring. The PKCS#8 template is ring's, so ring parses it.
+  signed with a host `Random`.
 
 **Simulation.** Host and virtual P-256 signing accept the same PKCS#8 v1 inputs,
 including documents beyond the fixed template from `p256_key`. The algorithm is
@@ -1295,8 +1304,10 @@ them. That holds for a grant, a seal and an unwrap, and for every import kind. T
 mark covers every designation of those bytes, the ones `share` and `narrow` made included,
 in every unit. A later import of spent bytes is `Spent`. The mark is run-wide state that
 another unit can change, so an import issues before it reads the mark, and `Spent` is a
-delivery ([unit recordings](../recording.md#unit-recordings)). Checking the mark
-and setting it are one transition of the run, atomic across units and across every
+delivery ([unit recordings](../recording.md#unit-recordings)). When recording
+is enabled, the delivery identifies the result and whether the caller retains
+the secret. Standalone replay uses that delivery without consulting the shared
+mark or the send-key registry. Live, checking and setting the mark are atomic across units and across every
 designation of the bytes, so two imports racing in two units through two aliases give one
 schedule and one `Spent`. The import results, in this order, which is the imports' own and
 takes precedence over the general order above:
@@ -1316,8 +1327,9 @@ takes precedence over the general order above:
 - `Invalid` as a delivery, with the bytes spent and the secret consumed. For `import_srtp`
   the length is not the profile's master key length (16, 16 or 32) plus 14, or plus 12 for
   the AEAD profiles. For `import_traffic` it is not the suite's HashLen. For `import_sframe`
-  it is outside the SFrame import base-key length range. RFC 9605 §4.4.2 leaves
-  the base-key length to the application.
+  it is shorter than 16 bytes, the HKDF key-material floor, or exceeds the
+  SFrame import base-key length limit. RFC 9605 §4.4.2 leaves this length to
+  the application.
 - For an `sframe_import(send,..)` import only, `Spent` as a delivery, with the bytes spent
   and the secret consumed: the run's **send-key registry** already holds the bytes'
   fingerprint (sender ownership, below). Refund both charges. Invalid-length
@@ -1640,7 +1652,9 @@ construction refunds everything it admitted before it returns.
 | `p256_key`'s document | `round_up_8(138 + 32)` | when its last designation is released (TLS-5) |
 | the AAD scratch | `len(buf span) + len(extra)` | at the call's return |
 
-Every TLS-8 operation takes one step and never waits. The ratchet step limit
+Every TLS-8 operation takes one call step and never waits. Signing also takes
+the work steps for its algorithm and message length under
+[MEM-30](budgets.md#mem-30-step-bounds). The ratchet step limit
 bounds work per call. Packet lengths do not add a per-byte step charge.
 
 **Replay and recording.** Whether key material can be recomputed on replay is a property of
@@ -1698,7 +1712,7 @@ as follows. A ledger changes only in the rows that say so.
 | `p256_key`, host | `Random`, policy, spare | public point and designation origin | as above; the designation has no bytes |
 | `sign` | key designation, algorithm, `Random` identity, `msg` by the canonical-arguments rule, `out`'s spare | the signature or a refusal | `out` gains the signature |
 | `tls13`, `dtls12` | share origin, profile, suite, side, epoch, `peer`, randoms and hashes | the schedule's origin, or `Invalid` or `Issued` | the share is consumed and its 64 refunded. On success the registry gains an entry with the live share count, and the schedule has no secrets when opaque; a virtual one computes its secrets as live, after the recorded verdict. A refusal refunds as live |
-| `import_srtp`, `import_traffic`, `import_sframe` | designation, profile or suite | schedule origin, or `Spent`, `Invalid` or `Capacity` | the mark is never read. After a delivery other than `Spent` or a profile `Invalid`, the 512 bytes are admitted against the replay's own limit, as live, and a delivered `Capacity` is that admission's result; the bytes are marked spent where live marked them; the schedule's direction comes from the designation's policy. The two `Spent`s differ. A spent mark's `Spent` returns the secret before issue and is decided on replay as live, from the marks. The registry's `Spent` consumes the secret, and the send-key registry is never consulted on replay: it is a delivery, and after an `import_sframe` success of a `send` use the entry's 48 bytes are admitted with the 512, as live |
+| `import_srtp`, `import_traffic`, `import_sframe` | designation, profile or suite | schedule origin or refusal, including custody | Follow the Imports rule for custody and charging against the replay's own limit. |
 | `application` | schedule origin, `finished_hash` | done or a refusal | the stage changes as live |
 | `key_update` | schedule origin, `local` | done or a refusal | the generation of that direction changes and its old ledger retires, refunding its entries, as live |
 | `retire` | schedule origin, space | done or a refusal | the space is spent and its ledgers retire, refunding their entries, as live |
@@ -1836,8 +1850,8 @@ the connection, and has no other host effect:
 2. `Tls(Chain)` if `chain` is empty, exceeds the server certificate chain entry
    limit, or contains an entry other than exactly one DER X.509 `Certificate`
    (RFC 5280 §4.1) with no trailing bytes. The same refusal applies when
-   `4 + Σ(5 + DER length)` exceeds the server certificate body limit. This
-   measures the Certificate message body under RFC 8446 §4.4.2. The check
+   `4 + Σ(5 + DER length)` exceeds 65,535 bytes, the largest RFC 8446 §4.4.2
+   Certificate message body that `tls.connect` reads. The check
    examines only the outer structure and verifies no signature.
 3. `alpn` breaks TLS-1's limits: `Tls(Alpn)`.
 
@@ -1882,8 +1896,9 @@ can receive what the run may send there. `tls_serve` is authority to be the iden
 to be it at an address: a program with `Listen` on loopback only can relay bytes it
 received elsewhere into its own listener.
 
-**`tls_serve` and other uses on one key.** A policy may hold `tls_serve` together with any
-other use. The case that matters is `sign(<alg>)`. A self-signed certificate is signed by
+**`tls_serve` and other uses on one key.** A policy may combine `tls_serve`
+with other ordinary uses. An import use must stand alone (TLS-5). One ordinary
+use is `sign(<alg>)`. A self-signed certificate is signed by
 its own key. So a program that mints its server identity calls
 `p256_key(r, "tls_serve sign(p256)", …)`, builds the certificate with `std.x509_build`,
 narrows the key to `tls_serve`, and drops the key that can still sign (TLS-8). For Ed25519
