@@ -26,7 +26,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "core/tools"))
 from operator_fixture import group_spec, pin_host, submit_fixture
 from bench_cpus import busy_percent, cpu_list, cpu_ticks, sibling_cpus
-from timing_shield import BOARD, REGIMES, RESERVED, hold, in_timing_slice, local_host, scoped_command
+from timing_shield import BOARD, REGIMES, RESERVED, cgroup, hold, in_timing_slice, local_host, scoped_command
 
 PLACES = 64
 SETTLE_SECONDS = 5
@@ -34,6 +34,8 @@ QUIET_SECONDS = 20
 HOST_IDLE_MS = 120_000
 CHURN_IDLE_MS = 50
 CHURN_CYCLES = 1000
+CHURN_SAMPLE_CYCLES = (1, 250, 500, 750, 1000)
+CHURN_MEMORY_FIELDS = ("anon", "file", "kernel", "slab")
 METRICS = {
     "pss_kib": ("Pss", "KiB"),
     "dirty_swap_kib": ("Private_Dirty + Swap", "KiB"),
@@ -305,7 +307,16 @@ def resource_counts(pid):
     return {"threads": len(list((proc / "task").iterdir())), "fds": len(list((proc / "fd").iterdir()))}
 
 
+def churn_memory_sample(scope, cycle):
+    # Both memory.stat and memory.current report bytes.
+    counts = dict(line.split() for line in (scope / "memory.stat").read_text().splitlines())
+    return {"cycle": cycle, **{field: int(counts[field]) for field in CHURN_MEMORY_FIELDS},
+            "current": int((scope / "memory.current").read_text())}
+
+
 def churn(compiler, scratch):
+    scope = cgroup()
+    memory_samples = []
     recipe = publish(compiler, scratch)
     state = scratch / "host"
     state.mkdir(mode=0o700)
@@ -342,10 +353,12 @@ def churn(compiler, scratch):
             finally:
                 connection.close()
             wait_until(cold, f"cycle {cycle}: Place did not idle")
+            if cycle in CHURN_SAMPLE_CYCLES:
+                memory_samples.append(churn_memory_sample(scope, cycle))
         if host_pids() != pids:
             raise RuntimeError("platform processes changed during churn")
         end = [resource_counts(pid) for pid in pids]
-    return {"cycles": CHURN_CYCLES, "before": start, "after": end}
+    return {"cycles": CHURN_CYCLES, "before": start, "after": end, "memory_samples": memory_samples}
 
 
 def idle_instructions(pids):
