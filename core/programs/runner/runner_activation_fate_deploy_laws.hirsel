@@ -10,6 +10,47 @@ fn settle_refused(checked: Result[(), store.DeployError]) -> bool {
     }
 }
 
+fn refuse_newer_prepared(mut db: store.Db, scratch: Dir, clock: Clock, tasks: Tasks,
+    options: store.Options, activation: Bytes) -> () waits {
+    let mut submitted = result.unwrap(decode_description(activation))
+    let (marker, supported) = submitted.layout
+    let newer = supported + 1u32
+    submitted.layout = (marker, newer)
+    let description = result.unwrap(encode_describe(submitted))
+    let release = trigger_scan_law_bytes(32u64, 3u8)
+    let digest = trigger_scan_law_bytes(32u64, 4u8)
+    let attempt = trigger_scan_law_bytes(16u64, 6u8)
+    let at = result.unwrap(activation_version(db))
+    let copying = result.unwrap(store.begin_export_copy(mut db, scratch, clone(attempt), at))
+    let exported = result.unwrap(store.export_copy(take copying))
+    let mut source = result.unwrap(store.open_export(exported.dir, clock, clone(attempt), clone(
+        options)))
+    let mut declaration = result.unwrap(store.declare_export(source, tasks, None))
+    result.unwrap(trigger_law_schema(mut declaration))
+    let staged = result.unwrap(store.finish_export_declaration(source, take declaration))
+    result.unwrap(store.write_prepared(mut source, staged, exported.dir, store.PreparedTarget(
+        describe: clone(description), release: clone(release), digest: clone(digest),
+        resident_limit: options.resident_limit, pack_bytes: options.pack_bytes,
+        checkpoint_bytes: options.checkpoint_bytes, journal_limit: options.journal_limit,
+        limits: options.limits)))
+    let codec: std.codec.Codec[Settlement] = std.codec.of()
+    let mut fates: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, Settlement(choices: fate.none(), rows: list.new()),
+        mut fates))
+    // A closed inbox makes any attempted reservation fail instead of waiting for a reply.
+    let (head, _): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    match host_import(head, exported, description, release, digest, fates) {
+        Error(Store(UnsupportedDescribeVersion(found, expected))) if found == newer && expected ==
+            supported => (),
+        _ => fail("Import did not refuse the newer Describe before reservation"),
+    }
+    store.release_export(mut db, attempt)
+    if result.unwrap(activation_version(db)) != at || result.unwrap(current_description(db)) !=
+        Some(clone(activation)) {
+        fail("Refusing the newer Describe changed the active release")
+    }
+}
+
 @test
 fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
     let dir = triggers.law_directory(d)
@@ -26,7 +67,11 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     }
     let (rows, _) = fate_law_setup(mut db, t, h, reg1, r1)
     let before = fate_law_bytes(db, t, rows)
-    let activation = result.unwrap(current_description(db))
+    let activation = option.unwrap(result.unwrap(current_description(db)))
+    refuse_newer_prepared(mut db, d, c, tasks, options, activation)
+    if fate_law_bytes(db, t, rows) != before {
+        fail("The active release could not read its rows after the refused import")
+    }
     let attempt = trigger_scan_law_bytes(16u64, 5u8)
     let at = result.unwrap(activation_version(db))
     let copying = result.unwrap(store.begin_export_copy(mut db, d, clone(attempt), at))
@@ -104,7 +149,7 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
         true
     }))
     if installed != exported_version + 1u64 || store.version(store.snapshot(db)) != installed ||
-        result.unwrap(current_description(db)) == activation {
+        result.unwrap(current_description(db)) == Some(activation) {
         fail("L70 (e): the cutover is not the one commit after the export")
     }
     for (id, attempt_number) in[(rows.a, 1u64), (rows.b, 2u64), (rows.f, 1u64)] {

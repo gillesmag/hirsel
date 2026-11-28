@@ -450,6 +450,64 @@ fn parked_share_blocks_head() -> bool {
         byte_count: int.widen(item_bytes))
 }
 
+fn raise_bytes_first() -> bool {
+    let target = CreditAmount(calls: 2u64, byte_count: 4000u64)
+    let mut window = call_window(1u64, WindowWant(calls: 2u32, byte_count: 4000u64,
+        head_bytes: 1000u32))
+    window.share = target
+    // The head costs 10,420 B. The remaining 3,000 item bytes cost 6,000 B,
+    // leaving 420 B of backing, short of a second call.
+    match plan_credit_raise(window, target, 16840u64) {
+        Raised(grant) => grant == CreditAmount(calls: 1u64, byte_count: 4000u64),
+        WaitForHead => false,
+    }
+}
+
+fn large_head_release() -> bool {
+    let small = CreditAmount(calls: 1u64, byte_count: PLACE_WINDOW_BYTES / 4u64)
+    let small_want = WindowWant(calls: 1u32, byte_count: small.byte_count, head_bytes: int.narrow(
+        small.byte_count))
+    let empty_want = WindowWant(calls: 0u32, byte_count: 0u64, head_bytes: 0u32)
+    // This ledger fixture allows one frame to carry an item as large as the place window.
+    let head = PLACE_WINDOW_BYTES
+    let mut book = place_credit(8u64, 2u64, WIRE_SESSION_CEILING, WIRE_SESSION_CEILING)
+    for caller in 1u8 .. 5u8 {
+        let mut key: Bytes = list.with_capacity(1u64)
+        list.push(mut key, caller)
+        let epoch = credit_join(mut book, take key, small_want)
+        let grants = credit_raises(mut book)
+        if list.len(grants) != 1u64 || grants[0u64].0 != epoch || !credit_arrived(mut book, epoch,
+            small) || credit_window_update(mut book, epoch, small, empty_want) == InvalidWindow ||
+            !credit_window_balanced(book) {
+            return false
+        }
+    }
+    let oldest = credit_join(mut book, b"large", WindowWant(calls: 1u32, byte_count: head,
+        head_bytes: int.narrow(head)))
+    for epoch in 1u64 .. 5u64 {
+        if credit_window_update(mut book, epoch, small, small_want) == InvalidWindow {
+            return false
+        }
+        credit_finished(mut book, epoch, small)
+        if !credit_window_balanced(book) {
+            return false
+        }
+        let grants = credit_raises(mut book)
+        if !credit_window_balanced(book) {
+            return false
+        }
+        if epoch < 4u64 {
+            if list.len(grants) != 0u64 {
+                return false
+            }
+        } else {
+            return list.len(grants) == 1u64 && grants[0u64].0 == oldest && credit_available(book,
+                oldest) == CreditAmount(calls: 1u64, byte_count: head)
+        }
+    }
+    false
+}
+
 fn credit_head_demands() -> bool {
     let amount = CreditAmount(calls: 1u64, byte_count: 100u64)
     let want = WindowWant(calls: 1u32, byte_count: 100u64, head_bytes: 100u32)
@@ -521,10 +579,10 @@ fn fragmented_credit_at_floor() -> bool {
 
 @test
 fn test_wire_session(tasks: Tasks, clock: Clock) -> Result[(), ()] waits {
-    if idle_floor_fifo() && parked_share_blocks_head() && credit_head_demands() &&
-        fragmented_credit_at_floor() && law_serving_budget() && law_subscription_room_refunded() &&
-        law_session_records(tasks) && law_pool_holds_writer_bytes(tasks, clock) &&
-        law_children_joined_on_close(tasks) {
+    if idle_floor_fifo() && parked_share_blocks_head() && raise_bytes_first() &&
+        large_head_release() && credit_head_demands() && fragmented_credit_at_floor() &&
+        law_serving_budget() && law_subscription_room_refunded() && law_session_records(tasks) &&
+        law_pool_holds_writer_bytes(tasks, clock) && law_children_joined_on_close(tasks) {
         Ok(())
     } else {
         Error(())
