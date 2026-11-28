@@ -55,7 +55,7 @@ impl ObjectKind {
     }
 
     /// The kind's code in a pack index.
-    fn code(self) -> u8 {
+    pub(crate) fn code(self) -> u8 {
         match self {
             Self::Body => 0,
             Self::Annex => 1,
@@ -64,6 +64,18 @@ impl ObjectKind {
             Self::ForeignArchive => 4,
             Self::Value => 5,
         }
+    }
+
+    pub(crate) fn from_code(code: u8) -> Option<Self> {
+        Some(match code {
+            0 => Self::Body,
+            1 => Self::Annex,
+            2 => Self::Group,
+            3 => Self::Recipe,
+            4 => Self::ForeignArchive,
+            5 => Self::Value,
+            _ => return None,
+        })
     }
 
     fn domain(self) -> Option<&'static str> {

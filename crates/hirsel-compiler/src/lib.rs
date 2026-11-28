@@ -20,8 +20,10 @@ use std::time::{Duration, Instant};
 pub mod check_library;
 pub mod grant;
 mod host;
+mod publication;
 pub mod read_source;
 mod worker;
+pub use publication::{PUBLICATION_WORKER, PublishRequest};
 
 pub use check_library::{
     AuthorityCard, AuthorityVerdict, CarriedAuthority, CheckLibraryCaps, CheckLibraryRequest,

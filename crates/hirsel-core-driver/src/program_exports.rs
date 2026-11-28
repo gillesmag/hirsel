@@ -8,6 +8,12 @@ use std::sync::Arc;
 
 pub(crate) use hirsel_core_resolve::{ProgramExport, ProgramExportRole};
 
+pub(crate) fn adapter_identity(member: &hirsel_core_ir::Identity) -> hirsel_core_ir::Identity {
+    let mut adapter = member.clone();
+    adapter.definition.0.name.push_str("$pack_export");
+    adapter
+}
+
 /// PACK-14/15 export metadata and sealed adapter CoreIR for a closed top-level function.
 #[derive(Clone)]
 pub struct PackExportDecl {

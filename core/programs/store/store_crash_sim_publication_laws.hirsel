@@ -203,6 +203,10 @@ fn disk_publication_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args,
             if also_held != second {
                 return Error(Exit(status: 82))
             }
+        } else {
+            let mut measured: Bytes = clone(b"PUBLICATION ACCOUNT ")
+            list.put_word_le(mut measured, accounts(db).logical)
+            stdout.write_bytes(out, measured) ?=> |_| Exit(status: 82)
         }
     } else if phase == "write" {
         if releasing {
@@ -240,8 +244,17 @@ fn disk_publication_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args,
                 Error(RevisionUnknown) => true,
                 _ => false,
             }
-            if !csim_publication_read(db, first, b"first", shared) || (!(absent && !required_new) &&
-                !csim_publication_read(db, second, b"second", shared)) {
+            let Some(account) = args.get(argv, 3u64) else {
+                return Error(Exit(status: 84))
+            }
+            let before = int.parse_uint(account, 10u32) ?=> |_| Exit(status: 84)
+            let settled = accounts(db).logical
+            let correct = if required_new {
+                csim_publication_read(db, second, b"second", shared) && settled > before
+            } else {
+                absent && settled == before
+            }
+            if !csim_publication_read(db, first, b"first", shared) || !correct {
                 return Error(Exit(status: 84))
             }
         }

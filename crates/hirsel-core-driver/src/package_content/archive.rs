@@ -1,5 +1,7 @@
 use super::*;
-use crate::publication_closure::{LIBRARY, MAGIC, VERSION};
+use crate::publication_closure::{BundleReader, Key, LIBRARY, write_header};
+#[cfg(test)]
+use crate::publication_closure::{MAGIC, VERSION};
 use std::io::{self, BufRead, BufReader, Read};
 use zstd_safe::{CCtx, CParameter, DCtx, DParameter, InBuffer, OutBuffer};
 
@@ -57,10 +59,7 @@ impl PackageArchive {
         }
         let mut out = Writer::new(ARCHIVE_LIMIT);
         check_library_closure(head, entries)?;
-        out.raw(MAGIC);
-        out.raw(&[VERSION, LIBRARY]);
-        out.raw(&head.0);
-        out.number(entries.len());
+        write_header(key(head), entries.len(), |bytes| out.raw(bytes));
         let mut encoder = frame_encoder()?;
         let mut compressed = Vec::new();
         let mut total = 0;
@@ -75,8 +74,7 @@ impl PackageArchive {
             encoder
                 .compress2(&mut compressed, bytes)
                 .map_err(zstd_safe::get_error_name)?;
-            out.raw(&[LIBRARY]);
-            out.raw(&root.0);
+            key(*root).write(|bytes| out.raw(bytes));
             out.frame(&compressed);
             if out.exceeded {
                 break;
@@ -95,28 +93,15 @@ impl PackageArchive {
     /// Decodes a bounded archive from a file or an HTTP response. Each entry's root is
     /// hashed as bytes come out of its decompressor.
     pub(crate) fn read(reader: impl Read, toolchain: bool) -> Result<(Self, usize), String> {
-        let mut input = BufReader::new(reader.take(ARCHIVE_LIMIT as u64 + 1));
-        let mut magic = [0; MAGIC.len()];
-        input.read_exact(&mut magic).map_err(|e| e.to_string())?;
-        if &magic != MAGIC {
-            return Err("Unsupported(closure bundle magic)".into());
-        }
-        let mut version = [0];
-        input.read_exact(&mut version).map_err(|e| e.to_string())?;
-        if version[0] != VERSION {
-            return Err("Unsupported(closure bundle version)".into());
-        }
-        let head = library_key(&mut input)?;
-        let mut offset = MAGIC.len() + 1 + 33;
-        let count = number(&mut input, offset)?;
+        let mut input = BundleReader::open(BufReader::new(reader), ARCHIVE_LIMIT)?;
+        let head = Root(input.key(|kind| kind == LIBRARY)?.digest);
+        let count = input.number()?;
         if count == 0 {
             return Err("no packages".into());
         }
         if count > PACKAGE_LIMIT {
             return Err(format!("over the limit of {PACKAGE_LIMIT} packages"));
         }
-        offset += number_len(count);
-        let mut last = None;
         let mut entries = BTreeMap::new();
         let mut total = 0;
         let mut decoder = DCtx::try_create().ok_or("could not allocate a Zstandard decoder")?;
@@ -124,24 +109,10 @@ impl PackageArchive {
             .set_parameter(DParameter::WindowLogMax(WINDOW_LOG))
             .map_err(zstd_safe::get_error_name)?;
         for index in 0..count {
-            let claimed = library_key(&mut input)?;
-            ordered(last.as_ref(), &claimed, "closure keys", &claimed)?;
-            last = Some(claimed);
-            offset += 33;
-            let len = number(&mut input, offset)?;
-            offset += number_len(len);
-            if len > ARCHIVE_LIMIT.saturating_sub(offset) {
-                return Err(format!("over the limit of {ARCHIVE_LIMIT} bytes"));
-            }
-            let (root, encoded) = entry(
-                (&mut input).take(len as u64),
-                Some(len),
-                &mut total,
-                &mut decoder,
-                |_, _, _| {},
-            )
-            .map_err(|error| format!("bad compressed entry {index}: {error}"))?;
-            offset += len;
+            let (claimed, len, payload) = input.entry(|kind| kind == LIBRARY)?;
+            let claimed = Root(claimed.digest);
+            let (root, encoded) = entry(payload, Some(len), &mut total, &mut decoder, |_, _, _| {})
+                .map_err(|error| format!("bad compressed entry {index}: {error}"))?;
             if root != claimed {
                 return Err(format!(
                     "closure key {claimed} does not match computed {root}"
@@ -150,12 +121,7 @@ impl PackageArchive {
             let content = Content::decode_as(&encoded, toolchain && root == head)?;
             entries.insert(root, Library { content, encoded });
         }
-        if !input.fill_buf().map_err(|e| e.to_string())?.is_empty() {
-            if offset == ARCHIVE_LIMIT {
-                return Err(format!("over the limit of {ARCHIVE_LIMIT} bytes"));
-            }
-            return Err(format!("trailing bytes at {offset}"));
-        }
+        let offset = input.end()?;
         check_library_closure(head, &entries)?;
         Ok((Self { head, entries }, offset))
     }
@@ -190,28 +156,11 @@ impl Library {
     }
 }
 
-fn library_key(input: &mut impl Read) -> Result<Root, String> {
-    let mut kind = [0];
-    input.read_exact(&mut kind).map_err(|e| e.to_string())?;
-    if kind[0] != LIBRARY {
-        return Err(format!("Unsupported(library closure kind {})", kind[0]));
+fn key(root: Root) -> Key {
+    Key {
+        kind: LIBRARY,
+        digest: root.0,
     }
-    let mut digest = [0; 32];
-    input.read_exact(&mut digest).map_err(|e| e.to_string())?;
-    Ok(Root(digest))
-}
-
-fn number(input: &mut impl Read, offset: usize) -> Result<usize, String> {
-    read_number(offset, usize::MAX as u64, || {
-        let mut byte = [0];
-        input.read_exact(&mut byte).map_err(|e| e.to_string())?;
-        Ok(byte[0])
-    })
-    .map(|n| n as usize)
-}
-
-fn number_len(n: usize) -> usize {
-    (usize::BITS - n.leading_zeros()).div_ceil(7).max(1) as usize
 }
 
 fn entry(

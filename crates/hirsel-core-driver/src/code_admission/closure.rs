@@ -11,7 +11,7 @@ use hirsel_core_ir::normal::{DecodedBody, Slot};
 use hirsel_core_ir::release_recipe::{
     Backend, Export, ForeignFunction, GrantKind, ObjectRef, Recipe, Role,
 };
-use hirsel_core_ir::{Identity, Param};
+use hirsel_core_ir::{Callee, Identity, Param};
 use hirsel_core_layout::{Scalar, Ty};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -159,6 +159,34 @@ pub(super) fn check_bindings(
         roots.push(member);
     }
     let entry = main.ok_or(AdmissionError::Binding("missing Serve export named main"))?;
+    let mut adapters = BTreeMap::new();
+    if recipe
+        .exports
+        .iter()
+        .any(|export| export.role == Role::Publish)
+    {
+        for (group, entries) in members.iter().enumerate() {
+            for (member, indexed) in entries.iter().enumerate() {
+                budget.check()?;
+                if let Some(body) = indexed.body.map(|body| &bodies[body])
+                    && body.decoded.module.functions[0].pack_export
+                {
+                    charge_rows::<(&Identity, MemberIndex)>(budget, 4)?;
+                    adapters.insert(&body.identity, MemberIndex { group, member });
+                }
+            }
+        }
+    }
+    charge_rows::<MemberIndex>(budget, roots.len())?;
+    let mut dispatch_roots = roots.clone();
+    for (export, root) in recipe.exports.iter().zip(&mut dispatch_roots) {
+        if export.role == Role::Publish
+            && let Some(&adapter) =
+                adapters.get(&crate::program_exports::adapter_identity(&export.identity))
+        {
+            *root = adapter;
+        }
+    }
     let mut foreign = ForeignIndex::new(recipe, budget)?;
 
     charge_rows::<usize>(budget, groups.len() * 3)?;
@@ -169,7 +197,7 @@ pub(super) fn check_bindings(
     let member_count = addresses.len();
     charge_map::<&Identity, BoundIdentity>(budget, member_count)?;
     let mut identities = HashMap::with_capacity(member_count);
-    for root in &roots {
+    for root in roots.iter().chain(&dispatch_roots) {
         if require_object(closure, ObjectKind::Group, recipe.groups[root.group].hash)? {
             pending.push(root.group);
         }
@@ -312,11 +340,22 @@ pub(super) fn check_bindings(
     if let Some(address) = foreign.extra() {
         return Err(AdmissionError::Extra(address));
     }
-    for (export, root) in recipe.exports.iter().zip(&roots) {
+    for ((export, root), dispatch) in recipe.exports.iter().zip(&roots).zip(&dispatch_roots) {
         let body = members[root.group][root.member]
             .body
             .expect("walked export");
         check_export(recipe, export, &bodies[body])?;
+        if export.role == Role::Publish {
+            if root.group == dispatch.group && root.member == dispatch.member {
+                return Err(AdmissionError::Unsupported(
+                    "publication has no PACK-15 adapter",
+                ));
+            }
+            let adapter = &bodies[members[dispatch.group][dispatch.member]
+                .body
+                .expect("walked adapter")];
+            check_adapter(adapter, export, budget)?;
+        }
     }
     if let Some(reason) = binding {
         return Err(AdmissionError::Binding(reason));
@@ -379,7 +418,36 @@ pub(super) fn check_bindings(
     for body in bodies {
         check_engine_tags(&body.decoded, backend, semantics, budget)?;
     }
-    export_groups(roots, &out, retained)
+    export_groups(dispatch_roots, &out, retained)
+}
+
+fn check_adapter(
+    adapter: &Body,
+    export: &Export,
+    budget: &Debit<'_>,
+) -> Result<(), AdmissionError> {
+    let module = &adapter.decoded.module;
+    let Some(body) = module.functions[0].body.as_ref() else {
+        return Err(AdmissionError::Binding("missing Publish adapter body"));
+    };
+    let member =
+        adapter.slots.iter().zip(&adapter.decoded.slots).find_map(
+            |(slot, decoded)| match *decoded {
+                Slot::External(function) if slot.identity == export.identity => Some(function),
+                _ => None,
+            },
+        );
+    for call in &body.calls {
+        budget.check()?;
+        if let Callee::Direct(function) = call.callee
+            && Some(function) == member
+        {
+            return Ok(());
+        }
+    }
+    Err(AdmissionError::Binding(
+        "Publish adapter does not call its member",
+    ))
 }
 
 fn check_export(recipe: &Recipe, export: &Export, body: &Body) -> Result<(), AdmissionError> {

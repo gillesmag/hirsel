@@ -10,7 +10,7 @@ use std::io;
 use std::sync::Arc;
 
 #[path = "module_link.rs"]
-mod link;
+pub(super) mod link;
 
 fn build_error(error: impl std::fmt::Display) -> NativeStop {
     NativeStop::Link(format!("module: {error}"))
@@ -20,11 +20,7 @@ fn emit_export_adapter(
     export: &PackExportDecl,
     options: &NativeOptions,
 ) -> Result<Vec<u8>, NativeStop> {
-    let instance = Identity::plain(DefPath(hirsel_core_ids::ItemPath {
-        package: export.path.0.package.clone(),
-        modules: export.path.0.modules.clone(),
-        name: format!("{}$pack_export", export.path.0.name),
-    }));
+    let instance = crate::program_exports::adapter_identity(&Identity::plain(export.path.clone()));
     let object_key = ContentHash::of_parts(
         "hirsel.pack-export-object.v1",
         [

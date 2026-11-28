@@ -1,9 +1,13 @@
 //! Bounded admission of attested release recipes on a host's control socket.
 
+mod bundle;
 mod closure;
 #[cfg(test)]
 pub(crate) mod code_store;
 mod exchange;
+#[path = "../owner_publications.rs"]
+mod owner_publications;
+pub use owner_publications::{OwnerPublications, RetainedPublication};
 #[cfg(test)]
 mod operation_tags;
 mod reservation;
@@ -13,6 +17,9 @@ mod wf_laws;
 pub use crate::code_store::ObjectKind;
 use crate::code_store::{CodeStore, Object};
 use crate::publication_closure::ExactClosure;
+pub(crate) use bundle::frame_limit as publication_bundle_limit;
+pub(crate) use bundle::publication_entries;
+pub use bundle::{admit_bundle, export_bundle};
 pub(crate) use exchange::send_release_until;
 pub use exchange::{ControlConnection, send_release};
 pub use reservation::AdmissionStore;

@@ -408,7 +408,7 @@ implement is `Unsupported`. There are three roles:
 |---|---|---|---|---|
 | `Serve` | exactly one, named `main` | PROG-3's entry | the grant bindings, approved by the operator for each deploy or by the caller of `hirsel run` | a launch of the assembled executable: `hirsel run`, the host's describe, preview, prepare and serving children, a standalone install |
 | `Replay` | zero or more, one per Place pairing the package offers for replay | `pub fn NAME() -> runner.ReplayEntry[G, H]`, no parameters and not `waits` | none, ever | `hirsel replay --candidate`<!-- doc-ref: planned --> on a package the local principal names (below, "Replay of a served call") |
-| `Publish` | zero or more, each a function the package publishes for invocation by name | a `pub fn`, not `waits`, whose parameter and result types have a PACK-15 adapter and that takes no capability parameter | none: no grant binding names it | [CAC-5 (not yet built)](#restore-and-replay-not-yet-built) |
+| `Publish` | zero or more, each a function the package publishes for invocation by name | a `pub fn`, not `waits`, whose parameter and result types have a PACK-15 adapter and that takes no capability parameter | none: no grant binding names it | [CAC-5](#restore-and-invoke) |
 
 Roles are compared exactly, also between exports of equal signature: a `Replay` export is
 never launched as a program, and `main` is never run by replay, even when `main`
@@ -463,6 +463,10 @@ parameter count to cover every lowered ABI input. The host checks the export dig
 the decoded member's ABI and annex. It requires a public, non-waiting declaration with a
 zero capability mask for both roles. For Replay, it also requires zero source parameters
 and checks the lowered result type for the toolchain runner's `ReplayEntry`.
+A Publish export's compiler-generated PACK-15 adapter is a separate member in the recipe
+closure. Its identity appends `$pack_export` to the exported member's name. Admission
+includes the adapter in the Publish closure and verifies its call binds the declared member.
+The adapter is never itself an export row.
 
 The host checks both version fields on admission and when restoring an assembly record.
 It refuses v4 and v5 recipes and v6 recipes with a different normal-form version as
@@ -843,7 +847,8 @@ duplicate, out-of-order, malformed or wrong-kind entries refuse before admission
 Pack writes a library bundle from canonical objects. Archive, URL and Git admission use
 the same reader and verifier. Recreate an unsupported archive from its source objects.
 The confined registry worker supplies its explicit inventory of expanded library objects
-to CAC-2. Local recipe admission and the launcher's missing-object exchange supply the
+to CAC-2. A retained recipe is admitted directly from its bundle. Local recipe
+admission and the launcher's missing-object exchange supply the
 typed recipe inventory to CAC-2. A cache can supply bytes for a listed object. The
 verifier never discovers unlisted members through the cache.
 
@@ -868,6 +873,9 @@ bundle. An authorized resolution racing release either acquires the entire closu
 that operation or answers `RevisionUnknown` before dispatch. After release commits,
 every new resolution of that reference answers `RevisionUnknown`, including after
 recovery or a new hold on the same root. Releasing one hold preserves every other hold.
+In a Directory Store the durable MANIFEST decides the hold and its charge together.
+A cut before that decision leaves both absent. A cut after it preserves both even
+when the reply is lost.
 
 The Store reports held bytes per reference as the sum of the canonical object lengths
 reachable from it, once per typed key (expanded C for a library). Two holds can report
@@ -877,9 +885,7 @@ If the ordinary Store data budget cannot fund a hold, the Store refuses the hold
 before acknowledgement. The operator sets retention duration, payer, caps and
 availability terms outside Hirsel.
 
-<!-- BEGIN deferred CAC rules -->
-
-### Restore and replay (not yet built)
+### Restore and invoke
 
 **CAC-5. Restore, invoke and replay.** A supported host can restore a retained R
 under ordinary release admission. Only a publisher authorized by the owner for that
@@ -891,7 +897,13 @@ its compiler-checked [PACK-15 adapter](packing.md#pack-15-the-typed-export-adapt
 The selected member runs on typed arguments without activating the release's main.
 The host refuses a private sibling before dispatch even with its correct address and
 a signature equal to the export's. It also refuses a Serve or Replay row presented as Publish. Importing bytes confers no publisher or invocation authority.
-The receiving host admits native code under [PACK-1](packing.md#pack-1-trust).
+The compiler worker takes the acquired CAC-1 recipe bundle and exact export
+selection as its only program inputs. The receiving host admits its local compiler's
+native module under [PACK-1](packing.md#pack-1-trust).
+
+<!-- BEGIN deferred CAC rules -->
+
+### Retained incident replay (not yet built)
 
 A retained incident comes only from explicit recording of the affected start.
 The offline host admits the pinned recording image under its own native trust and

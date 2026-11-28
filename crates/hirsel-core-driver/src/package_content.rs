@@ -616,12 +616,8 @@ impl Writer {
         }
     }
 
-    fn number(&mut self, mut number: usize) {
-        while number >= 128 {
-            self.raw(&[(number as u8 & 127) | 128]);
-            number >>= 7;
-        }
-        self.raw(&[number as u8]);
+    fn number(&mut self, number: usize) {
+        crate::publication_closure::write_number(number, |bytes| self.raw(bytes));
     }
 
     fn frame(&mut self, bytes: &[u8]) {
@@ -649,27 +645,7 @@ impl Writer {
     }
 }
 
-fn read_number(
-    start: usize,
-    max: u64,
-    mut byte: impl FnMut() -> Result<u8, String>,
-) -> Result<u64, String> {
-    let mut value = 0u64;
-    for shift in (0..=63).step_by(7) {
-        let byte = byte()?;
-        if shift == 63 && byte > 1 {
-            break;
-        }
-        value |= u64::from(byte & 127) << shift;
-        if byte & 128 == 0 {
-            if (shift != 0 && byte == 0) || value > max {
-                break;
-            }
-            return Ok(value);
-        }
-    }
-    Err(format!("bad number at byte {start}"))
-}
+use crate::publication_closure::read_number;
 
 struct Reader<'a> {
     data: &'a [u8],

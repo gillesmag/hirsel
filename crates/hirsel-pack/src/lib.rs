@@ -16,7 +16,9 @@ use hirsel_core_rt::{
 use hirsel_mod::Mask;
 
 mod place;
+mod publication;
 pub use place::{DispatchError, Place, PlaceError, PlaceSlot};
+pub use publication::{PublicationRefusal, invoke_publication};
 pub mod rows;
 pub mod runtime;
 

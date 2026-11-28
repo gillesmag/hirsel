@@ -11,6 +11,9 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[path = "publication_laws.rs"]
+mod publication_laws;
+
 enum Compile {
     Normal,
     Capped,

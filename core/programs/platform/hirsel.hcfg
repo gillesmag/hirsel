@@ -39,6 +39,7 @@ pkg_v1.Package(
         ("store-tool-bucket.hirsel", "store_tool"),
         ("store-tool-archive.hirsel", "store_tool"),
         ("store-tool-preview.hirsel", "store_tool"),
+        ("store-tool-publication.hirsel", "store_tool"),
         ("local.hirsel", "local"),
         ("local-bucket.hirsel", "local"),
         ("local-shards.hirsel", "local"),

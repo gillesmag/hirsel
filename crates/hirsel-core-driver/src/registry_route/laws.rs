@@ -50,7 +50,9 @@ fn witnesses() -> [Key<'static>; 2] {
 
 mod config;
 pub(crate) use config::route;
+mod publication;
 use config::{route_row, routes};
+pub(crate) use publication::publication_dependency;
 
 pub(crate) fn note(authority: &str, log: Log, size: u64, root: Hash, time: Option<u64>) -> Vec<u8> {
     let origin = format!("{authority}/{}", log.prefix());

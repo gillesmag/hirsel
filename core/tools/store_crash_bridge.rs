@@ -184,6 +184,11 @@ impl Bridge {
                     ..Outcome::default()
                 };
             }
+            if self.phase == 0
+                && let Some(raw) = data[..len].strip_prefix(b"PUBLICATION ACCOUNT ")
+            {
+                self.floor = u64::from_le_bytes(raw.try_into().expect("publication account width"));
+            }
             // The late-write cases' new owner acknowledges its own commits.
             if self.phase == 1 || (self.phase == 3 && self.late.is_some()) {
                 if &data[..len] == b"DONE" {

@@ -9,7 +9,7 @@ use crate::code_store::{CodeStore, ObjectKind};
 use crate::foreign_archive::{LinkArchives, archive_ref, contained, recipe_code, select};
 use hirsel_core_ir::{
     FuncId,
-    address::{Binding, Group, builtin_semantics_number},
+    address::{Binding, Group, Member, builtin_semantics_number},
     decode::Debit,
     normal::{self, Annex, ExportDeclaration, Slot},
     release_recipe::{
@@ -21,8 +21,11 @@ use hirsel_core_ir::{
 use hirsel_core_resolve::{ForeignArchiveCapture, ForeignCode, ForeignModuleCapture};
 #[path = "release_assembly.rs"]
 mod assembly;
+#[path = "publication_dispatch.rs"]
+mod dispatch;
 use assembly::launch_options;
 pub(crate) use assembly::{LIBRARY_OBJECTS, parse_root};
+pub(crate) use dispatch::run_publication_worker;
 #[path = "release_recipe_foreign.rs"]
 mod foreign;
 pub(crate) use foreign::{display_grants, foreign_grant_lines, foreign_grant_refusal};
@@ -313,7 +316,8 @@ impl CheckProduct {
                     crate::ProgramExportRole::Replay => Role::Replay,
                     crate::ProgramExportRole::Publish => Role::Publish,
                 };
-                let meta = self.pack_exports[&declared.path]
+                let pack = &self.pack_exports[&declared.path];
+                let meta = pack
                     .declaration
                     .as_ref()
                     .expect("the checked export has a source declaration");
@@ -337,6 +341,11 @@ impl CheckProduct {
                     ),
                     identity: identity.clone(),
                 });
+                if role == Role::Publish {
+                    let (group, body) = publish_adapter(pack, store, &released.addresses)?;
+                    groups.insert(group.hash, group);
+                    bodies.insert(body.body.hash, body);
+                }
                 toolchain.extend(
                     released
                         .addresses
@@ -542,6 +551,50 @@ impl CheckProduct {
             addresses,
         })
     }
+}
+
+fn publish_adapter(
+    export: &crate::PackExportDecl,
+    store: &CodeStore,
+    addresses: &BTreeMap<Identity, ContentHash>,
+) -> Result<(ObjectRef, BodyRef), NativeStop> {
+    let module = &export.module;
+    let root = module
+        .functions
+        .iter()
+        .position(|function| function.pack_export)
+        .expect("a checked PackExportDecl has an adapter");
+    let sources = SourceMap::default();
+    let (body, annex) =
+        normal::encode_with_annex(module, FuncId(root as u32), &sources.positions());
+    let code = BodyRef {
+        body: store.put(ObjectKind::Body, &body.bytes)?,
+        annex: store.put(ObjectKind::Annex, &annex.encode())?,
+    };
+    let slots = body
+        .slots
+        .iter()
+        .map(|slot| {
+            let identity = slot.identity(module);
+            if let Some(number) = builtin_semantics_number(&identity.definition) {
+                return Ok(Binding::Builtin(number));
+            }
+            addresses
+                .get(&identity)
+                .copied()
+                .map(Binding::External)
+                .ok_or_else(|| {
+                    NativeStop::Entry(format!("Publish adapter missing {}", identity.definition))
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let group = Group {
+        members: vec![Member {
+            body: code.body.hash,
+            slots,
+        }],
+    };
+    Ok((store.put(ObjectKind::Group, &group.encode())?, code))
 }
 
 fn store_values<'a>(

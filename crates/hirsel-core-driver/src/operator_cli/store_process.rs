@@ -3,6 +3,7 @@ use std::{
     fs::File,
     io,
     os::{fd::AsRawFd, unix::process::CommandExt},
+    path::Path,
     process::{Command, Stdio},
 };
 
@@ -11,7 +12,11 @@ pub(crate) fn command(
     source: &File,
     destination: &File,
 ) -> Result<Command, Box<dyn std::error::Error>> {
-    let mut command = Command::new(super::installed(helper)?);
+    Ok(command_for(&super::installed(helper)?, source, destination))
+}
+
+pub(crate) fn command_for(helper: &Path, source: &File, destination: &File) -> Command {
+    let mut command = Command::new(helper);
     for role in [
         "HIRSEL_ARCHIVE_READ",
         "HIRSEL_ARCHIVE_HOLD",
@@ -36,5 +41,5 @@ pub(crate) fn command(
             Ok(())
         });
     }
-    Ok(command)
+    command
 }

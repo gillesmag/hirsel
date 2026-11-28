@@ -1,0 +1,173 @@
+use super::*;
+use crate::code_admission::admit_bundle;
+use crate::native::module::link;
+use hirsel_compiler::PublishRequest;
+use std::io::{BufRead, Read, Write};
+
+/// Resolve a Store export under ordinary admission, then check the exact file-declared
+/// Publish row before compiling its adapter.
+fn prepare_publication_call(
+    bundle: &[u8],
+    request: &PublishRequest,
+    limits: &AdmissionLimits,
+) -> Result<Vec<u8>, NativeStop> {
+    let release = admit_bundle(bundle, request.recipe, limits, &NativeSemantics)
+        .map_err(|error| NativeStop::Entry(error.to_string()))?;
+    let rows = &release.recipe().exports;
+    let index = rows
+        .binary_search_by(|export| export.name.cmp(&request.name))
+        .ok()
+        .filter(|&index| {
+            let row = &rows[index];
+            row.role == Role::Publish
+                && row.address == request.address
+                && row.signature == request.signature
+        })
+        .ok_or_else(|| NativeStop::Entry("requested hash is not a Publish export".into()))?;
+    let export = &rows[index];
+    let identity = export.identity.clone();
+    let adapter = crate::program_exports::adapter_identity(&identity);
+    let mut publication = Publication::from_verified_export(release, index);
+    let signature = publication.units[&identity]
+        .annex
+        .3
+        .as_ref()
+        .expect("checked export declaration")
+        .adapter;
+    let backend = match publication.recipe.launch.backend {
+        wire::Backend::Cranelift => Backend::Cranelift,
+        wire::Backend::Llvm => Backend::Llvm,
+    };
+    let options = module_options(backend, publication.recipe.launch.target.clone());
+    let target = hirsel_core_layout::Target::from_triple(&options.target)
+        .ok_or_else(|| NativeStop::Entry(format!("unsupported target {}", options.target)))?;
+    let sources = bind_annexes(
+        &mut publication.units,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        true,
+        None,
+    )?
+    .sources;
+    let revisions: Vec<_> = publication
+        .addresses
+        .iter()
+        .map(|(id, &address)| {
+            (
+                hirsel_core_ir::revision_symbol(id.digest()),
+                hirsel_core_ir::code_revision(address).0,
+            )
+        })
+        .collect();
+    let support =
+        crate::native_entry::emit_module_support_with_sites(target, &sources, &[], &revisions)
+            .map_err(NativeStop::Link)?;
+    let mut objects = vec![support];
+    let mut adapter_symbol = None;
+    let mut descriptor = None;
+    for (id, unit) in &publication.units {
+        let module = unit.module();
+        let symbols = module.link_symbols();
+        if *id == adapter {
+            adapter_symbol = Some(symbols[0].clone());
+            descriptor = module.functions[0].body.as_ref().and_then(|body| {
+                body.insts.iter().any(|inst| {
+                    matches!(inst, hirsel_core_ir::Inst::DescriptorRef { function, .. } if *function == FuncId(0))
+                }).then(|| module.descriptor_symbol(FuncId(0), &symbols[0]))
+            });
+        }
+        let object = emit_unit(module, || symbols, &options, publication.addresses[id], id)
+            .map_err(|message| NativeStop::Emit {
+                definition: id.definition.clone(),
+                message,
+            })?;
+        objects.push(object.bytes);
+    }
+    let entry = request.address;
+    let root = link::Root {
+        identity: Some(entry),
+        symbol: adapter_symbol.as_deref().expect("checked adapter"),
+        descriptor: descriptor.as_deref(),
+        signature,
+        waits: false,
+    };
+    let header = hirsel_mod::Header {
+        target,
+        backend: match options.backend {
+            Backend::Cranelift => hirsel_mod::Backend::Cranelift,
+            Backend::Llvm => hirsel_mod::Backend::Llvm,
+        },
+        policy: 0,
+        abi: hirsel_mod::abi(),
+        compiler: crate::reuse::compiler_identity(),
+        coreir: request.module_root(),
+        text_align: 64,
+        data_align: 64,
+    };
+    let site_bytes =
+        crate::native_entry::encode_module_sources(&sources).map_err(NativeStop::Link)?;
+    let inputs = objects.iter().map(Vec::as_slice).collect::<Vec<_>>();
+    let image = link::link(header, &inputs, &[root], site_bytes).map_err(NativeStop::Module)?;
+    Ok(image.encode())
+}
+
+pub(crate) fn run_publication_worker() -> i32 {
+    let run = || -> Result<(), Box<dyn std::error::Error>> {
+        let limits = crate::launcher::admit::limits();
+        let input = io::stdin().lock();
+        let mut input =
+            input.take(crate::code_admission::publication_bundle_limit(&limits)? as u64 + 1);
+        let mut request = Vec::new();
+        input.read_until(b'\n', &mut request)?;
+        let request = serde_json::from_slice(&request)?;
+        let mut bundle = Vec::new();
+        input.read_to_end(&mut bundle)?;
+        if input.limit() == 0 {
+            return Err("publication compiler input exceeds its limit".into());
+        }
+        let image = prepare_publication_call(&bundle, &request, &limits)?;
+        io::stdout().lock().write_all(&image)?;
+        Ok(())
+    };
+    match run() {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("{error}");
+            1
+        }
+    }
+}
+
+fn module_options(backend: Backend, target: String) -> NativeOptions {
+    NativeOptions {
+        backend,
+        target,
+        output_kind: OutputKind::Module,
+        optimize: false,
+        recording: false,
+        store_teardown: false,
+        coverage: None,
+        replay: None,
+        debug_lines: true,
+        runtime: PathBuf::new(),
+        link: super::super::Link::Driver(PathBuf::new()),
+        cas: PathBuf::new(),
+        output: PathBuf::new(),
+        module_exports: Vec::new(),
+        root_limit: 0,
+        place_allowance: None,
+        instance_limit: 0,
+        directories: Vec::new(),
+        grant_mask: 0,
+        net_rules: Vec::new(),
+        unix_roots: BTreeMap::new(),
+        secret_grants: Vec::new(),
+        cred_grants: Vec::new(),
+        foreign_grants: BTreeSet::new(),
+        exec_grants: Vec::new(),
+        env_patterns: None,
+        logical_charge_report: None,
+        remote: None,
+        observed: None,
+    }
+}

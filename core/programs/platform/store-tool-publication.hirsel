@@ -1,0 +1,69 @@
+type PublicationInput: codec {
+    root: store.PublicationKey,
+    members: List[(store.PublicationKey, Bytes)]
+}
+
+fn publication_refusal(err: Stderr, problem: store.PublicationError) -> Result[(), Exit] waits {
+    match problem {
+        RevisionUnknown => Error(Exit(status: 66u8)),
+        Store(Held) => held_writer(err),
+        Store(inner) => refused(err, store_refusal(inner)),
+    }
+}
+
+fn publication_action(verb: String, from: Dir, input: Dir, c: Clock, r: Random, tasks: Tasks,
+    out: Stdout, err: Stderr, argv: Args) -> Result[(), Exit] waits {
+    let room = int.parse_uint(operand(argv, 1u64)?, 10u32) ?=> |_| usage()
+    let input_bytes = int.parse_uint(operand(argv, 2u64)?, 10u32) ?=> |_| usage()
+    let mut options = match store.sized(Directory, room) {
+        Ok(take sized) => take sized,
+        Error(_) => return refused(err, "Full"),
+    }
+    let create = verb == "publication-retain-create"
+    options.create = create
+    let wire = std.file.read_bounded(input, "input", input_bytes) ?=> |_| Exit(status: 74u8)
+    let mut db = match store.open(tasks, from, c, r, options) {
+        Ok(take opened) => take opened,
+        Error(Held) => return held_writer(err),
+        Error(e) => return refused(err, store_refusal(e)),
+    }
+    let hold_codec: std.codec.Codec[store.PublicationHold] = std.codec.of()
+    let answer: Bytes = if create || verb == "publication-retain" {
+        let input_codec: std.codec.Codec[PublicationInput] = std.codec.of()
+        let request: PublicationInput = std.codec.decode(input_codec, wire) ?=> |_| Exit(
+            status: 65u8)
+        let PublicationInput(root, members: take rows) = take request
+        let mut members: List[store.PublicationMember] = list.with_capacity(list.len(rows))
+        for take row in take rows {
+            let (take key, take canonical) = take row
+            list.push(mut members, store.PublicationMember(key: take key,
+                canonical: take canonical))
+        }
+        let held = match store.retain_publication(mut db, root, members) {
+            Ok(reference) => reference,
+            Error(e) => return refused(err, store_refusal(e)),
+        }
+        let mut encoded: Bytes = list.new()
+        std.codec.encode(hold_codec, held, mut encoded) ?=> |_| Exit(status: 74u8)
+        take encoded
+    } else {
+        let hold: store.PublicationHold = std.codec.decode(hold_codec, wire) ?=> |_| Exit(
+            status: 65u8)
+        if verb == "publication-export" {
+            match store.export_publication(db, hold) {
+                Ok(take bundle) => take bundle,
+                Error(problem) => return publication_refusal(err, problem),
+            }
+        } else {
+            if let Error(problem) = store.release_publication(mut db, hold) {
+                return publication_refusal(err, problem)
+            }
+            b""
+        }
+    }
+    if let Error(e) = store.close(take db) {
+        return refused(err, store_refusal(e))
+    }
+    stdout.write_bytes(out, answer) ?=> |_| Exit(status: 74u8)
+    Ok(())
+}

@@ -10,6 +10,9 @@ fn compiler_worker(args: &[String]) -> Option<fn() -> i32> {
     match arg.as_str() {
         check_library::WORKER_ARG => Some(check_library::run_worker),
         hirsel_compiler::read_source::WORKER_ARG => Some(read_source::run_worker),
+        hirsel_compiler::PUBLICATION_WORKER => {
+            Some(crate::native::recipe_build::run_publication_worker)
+        }
         _ => None,
     }
 }

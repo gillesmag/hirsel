@@ -184,15 +184,23 @@ impl Publication {
 
     /// Consume admission's decoded data. Host callers retain the collection
     /// lease until the assembly record and image are durably rooted.
-    pub fn from_verified(mut release: VerifiedRelease) -> Self {
-        let link_archives = std::mem::take(&mut release.link_archives);
-        let (root, recipe, groups, decoded, reached) = release.into_parts();
-        let entry_index = recipe
+    pub fn from_verified(release: VerifiedRelease) -> Self {
+        let entry_index = release
+            .recipe()
             .exports
             .iter()
             .position(|export| export.role == Role::Serve)
             .expect("an admitted recipe has main");
-        let serving = &reached[entry_index];
+        Self::from_verified_export(release, entry_index)
+    }
+
+    pub(in crate::native) fn from_verified_export(
+        mut release: VerifiedRelease,
+        entry_index: usize,
+    ) -> Self {
+        let link_archives = std::mem::take(&mut release.link_archives);
+        let (root, recipe, groups, decoded, reached) = release.into_parts();
+        let selected = &reached[entry_index];
         let mut bodies: BTreeMap<_, _> = recipe
             .bodies
             .iter()
@@ -203,7 +211,7 @@ impl Publication {
         let mut units = BTreeMap::new();
         let mut addresses = BTreeMap::new();
         for (index, (reference, group)) in recipe.groups.iter().zip(groups).enumerate() {
-            if serving.binary_search(&index).is_err() {
+            if selected.binary_search(&index).is_err() {
                 continue;
             }
             for (i, member) in group.members.into_iter().enumerate() {

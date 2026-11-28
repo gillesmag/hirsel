@@ -22,6 +22,46 @@ pub(crate) fn run(
     cancelled: &AtomicBool,
     write: impl FnOnce(&mut BufWriter<&mut ChildStdin>) -> std::io::Result<()> + Send,
 ) -> Result<Reply, Refusal> {
+    run_with(
+        service,
+        arg,
+        caps,
+        diagnostics_limit,
+        cancelled,
+        write,
+        true,
+    )
+}
+
+/// Use the existing PACK-3 module process caps. Registry admission has a
+/// distinct confinement contract for a shared registry service.
+pub(crate) fn run_module(
+    service: &Service,
+    arg: &str,
+    caps: Caps,
+    diagnostics_limit: usize,
+    write: impl FnOnce(&mut BufWriter<&mut ChildStdin>) -> std::io::Result<()> + Send,
+) -> Result<Reply, Refusal> {
+    run_with(
+        service,
+        arg,
+        caps,
+        diagnostics_limit,
+        &AtomicBool::new(false),
+        write,
+        false,
+    )
+}
+
+fn run_with(
+    service: &Service,
+    arg: &str,
+    caps: Caps,
+    diagnostics_limit: usize,
+    cancelled: &AtomicBool,
+    write: impl FnOnce(&mut BufWriter<&mut ChildStdin>) -> std::io::Result<()> + Send,
+    confine_registry: bool,
+) -> Result<Reply, Refusal> {
     if cancelled.load(Ordering::Acquire) {
         return Err(unavailable("cancelled"));
     }
@@ -56,9 +96,22 @@ pub(crate) fn run(
         memory_bytes: caps.memory_bytes,
         file_bytes: caps.output_bytes.saturating_add(1),
     };
-    let confinement = host::Confinement::prepare(&spec).map_err(unavailable)?;
+    let confinement = confine_registry
+        .then(|| host::Confinement::prepare(&spec))
+        .transpose()
+        .map_err(unavailable)?;
 
-    let mut command = confinement.command(arg);
+    let mut command = if let Some(confinement) = &confinement {
+        confinement.command(arg)
+    } else {
+        let mut command = std::process::Command::new(&service.worker);
+        command.arg(arg);
+        let cpu = spec.cpu_seconds;
+        let file = spec.file_bytes;
+        // SAFETY: these are the same async-signal-safe cap setters as PACK-3.
+        unsafe { command.pre_exec(move || host::confine(cpu, file)) };
+        command
+    };
     command
         .env_clear()
         .env("HIRSEL_MEMORY_LIMIT", caps.memory_bytes.to_string())
@@ -164,7 +217,12 @@ pub(crate) fn run(
     match (status.code(), status.signal()) {
         (Some(0), _) => {}
         (Some(MEMORY_STATUS), _) => return Err(Refusal::Limit(Limit::Memory)),
-        _ if confinement.memory_limit_hit() => return Err(Refusal::Limit(Limit::Memory)),
+        _ if confinement
+            .as_ref()
+            .is_some_and(host::Confinement::memory_limit_hit) =>
+        {
+            return Err(Refusal::Limit(Limit::Memory));
+        }
         (_, Some(libc::SIGXCPU)) => return Err(Refusal::Limit(Limit::Cpu)),
         (_, Some(libc::SIGXFSZ)) => return Err(Refusal::Limit(Limit::Output)),
         _ => {}

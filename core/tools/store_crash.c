@@ -395,6 +395,7 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,
     }
     int reopen=orphan_end || checkpoint_reopen || late || eio_reopen;
     int read_only=!strcmp(scenario,"read-only");
+    int publication=!strcmp(scenario,"publication-retain");
     uint64_t original_manifest=0;
     uint8_t status=0;
     uint64_t total_runs=load_only?1:(reopen && !recovery_failure?4:3);
@@ -403,6 +404,7 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,
         store_crash_phase(state,phase);
         if(phase==2 && read_only) store_crash_expect_read_only(state);
         if(phase==1 && read_only && input->args_len==4) original_manifest=store_crash_manifest_inode(state);
+        if(phase==1 && publication) original_manifest=store_crash_manifest_inode(state);
         cancellation.phase=phase; window.phase=phase;
         /* Law 8 opens at midnight, noon and the following midnight. */
         park_wall_ms=!strcmp(scenario,"steps-park")?1000+phase*UINT64_C(43200000):0;
@@ -421,6 +423,13 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,
         int torn_manifest=phase==2 && read_only && input->args_len==4
             && store_crash_manifest_inode(state)!=original_manifest;
         const char *expected=store_crash_acked(state)||torn_manifest?"new":"prefix";
+        if(phase==2 && publication) {
+            int committed=store_crash_manifest_inode(state)!=original_manifest;
+            if(store_crash_acked(state) && !committed) {
+                fprintf(stderr,"publication acknowledged before its MANIFEST was durable\n");status=120;break;
+            }
+            expected=committed?"new":"old";
+        }
         if(false_ack && phase==2) {
             if(!store_crash_intercepted(state) || store_crash_acked(state)) {status=120;break;}
             fprintf(stderr,"W2 false ack: no durable creation, requiring new\n");
