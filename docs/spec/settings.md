@@ -79,9 +79,9 @@ applied template, must match the recorded value or the open refuses with
 the field's typed refusal, which is `LimitsDiffer` for the Store's frame,
 value and meta limits. If two creators race, only one creates the Store.
 The other checks its explicit choices against that Store's recorded values.
-Registering an existing entry with a different recovery choice refuses with
-a typed refusal that names the entry. A different recovery choice requires
-a new entry name.
+An entry's recovery choice is part of its entry key (RUNNER-SPEC §1.2
+"Identity"), so changing it registers a different entry and a Want for the
+old key gets `Placed(Gone)`.
 
 A limit below the obligations already granted is accepted. New admissions
 use the new limit at once. Outstanding terminal credits, resident rows,
