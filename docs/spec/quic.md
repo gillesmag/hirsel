@@ -27,7 +27,7 @@ local bounds selected by the profile.
 | `TransportConfig.cc` | `Cubic` |
 | `TransportConfig.max_gaps` | 32 disjoint ranges per stream |
 | `active_connection_id_limit` advertised locally | 8 CIDs |
-| Retry token lifetime, NEW_TOKEN lifetime | 10 seconds and 10 minutes, respectively |
+| Retry token lifetime | 10 seconds |
 | `MAX_PROBES`, `PMTU_RAISE_TIMER` | 3 losses per size and 600 seconds (RFC 8899 §§5.1.1–5.1.2) |
 | Credit update threshold | Half the receive window |
 | Local `max_ack_delay` | 25 ms (RFC 9000 §18.2) |
@@ -146,10 +146,11 @@ pub type Pin = Spki(Inline[u8, 32]) | Cert(Inline[u8, 32])
 
 A destination CID selects the connection. The caller uses its handle. `receive_datagram`
 takes the NET-16 peer, ECN and borrowed range `buf[at, at + len)` and needs no local
-address. It removes header protection inside that range, which changes those bytes, and
-keeps no reference to the buffer. Pass only complete datagrams. `timeout` runs timers due
-at `now`. `poll` returns the next deadline and appends one ordered `Transmit` per datagram
-in `out`. Its `at` and `len` select the bytes, and `send_at` is the earliest send time. QUIC-10 describes NET-16 batching.
+address. It removes header protection inside that range, opens the ciphertext directly
+into endpoint-owned scratch and keeps no reference to the buffer. Pass only complete
+datagrams. `timeout` runs timers due at `now`. `poll` returns the next deadline and
+appends one ordered `Transmit` per datagram in `out`. Its `at` and `len` select the bytes,
+and `send_at` is the earliest send time. QUIC-10 describes NET-16 batching.
 
 `committed(e, now, k)` reports the prefix UDP accepted. Only those packets start loss
 timers and consume congestion and anti-amplification credit. The endpoint skips the
@@ -242,8 +243,17 @@ holds at most `max(1, connections)` such replies and sends none beyond that.
 3. For any unsupported nonzero version, a server sends one Version Negotiation packet
    if the datagram meets the QUIC minimum size. Otherwise it drops it. A client drops it.
 4. A server drops an Initial below the QUIC minimum, measured across the entire datagram (§14.1).
-5. For an unknown destination CID, a server Initial goes to QUIC-4 admission, limits
-   before Retry. A short header goes to QUIC-4 stateless reset. Drop other unmatched packets.
+5. For an unknown destination CID, a short header goes to QUIC-4 stateless reset.
+   Only a client Initial at a server can start a connection. Drop other unmatched packets.
+   - Drop an Initial with a destination CID shorter than eight bytes unless it carries a
+     valid Retry token. After Retry, the client uses the server's Retry SCID (§7.2).
+   - If a Retry token fails validation, the refusal code is `INVALID_TOKEN`, even at an
+     admission limit (§8.1.2). Otherwise, reaching either QUIC-4 limit gives
+     `CONNECTION_REFUSED`. In both cases the server queues an Initial CONNECTION_CLOSE
+     only if the packet authenticates under its Initial keys. It keeps no connection
+     state (§10.2.3).
+   - With room under both limits, the server sends Retry if the Initial is tokenless
+     and the QUIC-4 policy calls for it. Otherwise admission proceeds to packet opening.
 6. Drop a packet too short to supply the header-protection sample (RFC 9001 §5.4.2).
    Recover the packet number against the largest authenticated receive number in its space
    (RFC 9000 §17.1 and Appendix A.3).
@@ -315,26 +325,23 @@ rebinding a non-probing packet from a new address starts PATH_CHALLENGE. Data wa
 PATH_RESPONSE, and the budget applies to the new path until then. Congestion state resets unless only the port changed (§§9.3–9.4). The
 client keeps its path. Active migration and `preferred_address` are unsupported.
 
-An address token encodes `type ‖ salt ‖ sealed`. A Retry token (`0x01`) binds client IP
-and port, original DCID and Retry SCID. A NEW_TOKEN token (`0x02`) binds client IP.
-Each token uses a fresh
-16-byte salt from `Random` and ChaCha20-Poly1305 with a zero nonce. The 32-byte sealing
-key is derived with HKDF-SHA256 from `token_key`, the salt and `"hirsel quic token" ‖ type`.
-The AAD is `type ‖ salt ‖ address ‖ Retry SCID`. The address includes the port and the
-SCID is present only for Retry. The plaintext is the original DCID for Retry, then the
-issue time. The server recomputes the AAD from the Initial that presents the token, whose
-DCID is the Retry SCID. A wrong binding, or age past the token's lifetime, invalidates
-it. An invalid Retry token gives `INVALID_TOKEN`. An invalid NEW_TOKEN is ignored
-(RFC 9000 §§8.1.2–8.1.3), and so is a token with any other type octet. A valid NEW_TOKEN
-can validate an Initial on another endpoint sharing the key through the end of its lifetime.
+A Retry token encodes `type ‖ salt ‖ sealed`, with type octet `0x01` and a fresh
+16-byte salt from `Random`. An Initial with any other token type counts as tokenless.
+The server derives a 32-byte key with HKDF-SHA256 from `token_key`, the salt and
+`"hirsel quic token" ‖ type`. It seals the original DCID followed by the issue time
+with ChaCha20-Poly1305 and a zero nonce. The AAD is `type ‖ salt ‖ address ‖ Retry SCID`.
+The server checks the binding using the presenting Initial's source IP and port and its
+DCID. A failed binding or an age past the token lifetime invalidates the token.
 
-`RetryPolicy` decides whether a tokenless Initial receives Retry: never, always, or
-with `Above(n)` while at least `n` handshakes are in progress. `endpoint` returns
-`Config` for `Above(n)` with `n ≥ unvalidated`, `unvalidated > connections`,
+The server never sends NEW_TOKEN. A client accepts a valid NEW_TOKEN frame, acknowledges
+the packet carrying it and discards the token (RFC 9000 §§8.1.3 and 19.7).
+
+For a tokenless Initial eligible for Retry under QUIC-2, `Always` sends Retry,
+`Never` skips it and `Above(n)` sends it while at least `n` handshakes are in progress.
+`endpoint` returns `Config` for `Above(n)` with `n ≥ unvalidated`, `unvalidated > connections`,
 `members = 0`, `member ≥ members` or a `cid_len` outside 3 to 20. Retry uses the v1
 integrity tag in RFC 9001 §5.8. `connections` bounds live connections per endpoint and
-`unvalidated` bounds handshakes in progress. A new Initial over either limit receives
-an Initial CONNECTION_CLOSE with `CONNECTION_REFUSED` and leaves no connection state.
+`unvalidated` bounds handshakes in progress.
 
 ## QUIC-5: Streams and flow control
 
@@ -368,8 +375,9 @@ backoff and persistent congestion. Recovery uses the peer's `max_ack_delay`. `cc
 selects NewReno or CUBIC with HyStart++. Pacing spreads a window over a smoothed RTT,
 subject to the pacer burst. `poll` reports `Wake` at the next paced send time.
 
-An ack-eliciting packet makes an ACK due at the next `poll` (RFC 9000 §13.2.1). The
-endpoint advertises the profile `max_ack_delay`. It forgets the oldest received
+Under this profile, one ack-eliciting packet makes an ACK due at the next `poll`
+(RFC 9000 §§13.2.1–13.2.2). The endpoint advertises the profile `max_ack_delay`.
+It forgets the oldest received
 range when a new one would exceed its per-space ACK range limit and bounds the ranges it advertises
 by the same limit (RFC 9000 §13.2.3). NET-16 supplies received ECN marks. ACK_ECN
 validates the path under RFC 9000 §13.4.2. A validated CE increase elicits the loss
@@ -429,6 +437,18 @@ in each direction, and QUIC-7 bounds endpoint receive events. Sent-packet record
 bounded by the congestion window in packets plus PTO probes. The CRYPTO receive limit
 bounds both bytes ahead of the read position and a single reassembled handshake message,
 per encryption level. Exceeding it gives `CRYPTO_BUFFER_EXCEEDED`.
+
+Table allocation can raise the local `Capacity` failure defined by [MEM-21](budgets.md)
+at each of these points. QUIC sends no CONNECTION_CLOSE for that failure.
+
+- At connection start, the endpoint reserves recovery tables. On refusal a client
+  sends no Initial and a server sends no reply to the incoming Initial.
+- At application-key installation, the endpoint reserves receive pages, tables for
+  in-flight application data and CID tables. On refusal the handshake stops before
+  `Connected`. The peer receives no 1-RTT packets from this endpoint.
+- At stream creation, the endpoint reserves a page index for a receive direction and
+  send-piece tables for a send direction. On refusal the peer sees no frame opening
+  a local stream and receives no ACK for a packet whose processing needed the new stream.
 
 Wire checks use the slice's length. Retained memory follows [MEM-24](budgets.md).
 Each holder pays the whole backing's capacity rounded up to eight bytes plus the shared
