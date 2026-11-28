@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Pack a toolchain member whose workspace dependency carries authority."""
+"""Check package trust when packing members and building from source."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import json
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'core/programs/webrtc_sfu'))
+from service import run as sfu
+
 
 class ToolchainPackages(unittest.TestCase):
     def test_pack_member_with_authority(self):
@@ -43,6 +47,13 @@ class ToolchainPackages(unittest.TestCase):
             self.assertNotEqual(untrusted.returncode, 0)
             self.assertIn('core@1/log/samples` is private', untrusted.stderr)
             self.assertFalse((root / 'untrusted.hpkg').exists())
+
+            source_inputs = sfu.inputs(root, store)
+            untrusted = subprocess.run([compiler, 'check', '--source-core', '--inputs', source_inputs,
+                                        '--store', root / 'check-store'], capture_output=True, text=True)
+            self.assertNotEqual(untrusted.returncode, 0)
+            self.assertIn('core@1/log/samples` is private', untrusted.stderr)
+
             programs = Path(os.environ['HIRSEL_PACK_PROGRAMS']).resolve()
             subprocess.run([sys.executable, programs, 'pack', compiler, sources, output, work,
                             'store', 'runner'], cwd=root, check=True)
@@ -52,6 +63,18 @@ class ToolchainPackages(unittest.TestCase):
             self.assertEqual(bindings, {name: {'case': 'Toolchain', 'fields': {
                 'package': name, 'major': 1, 'authority': []}} for name in ('std', 'store')})
             self.assertEqual({path.name for path in output.iterdir()}, {'store-1.hpkg', 'runner-1.hpkg'})
+
+    def test_source_core_service(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            web = work / 'web'
+            web.mkdir()
+            compiler = Path(os.environ['HIRSEL_PACK_COMPILER']).resolve()
+            runtime = Path(os.environ['HIRSEL_CORE_RT_ARCHIVE']).resolve()
+            subprocess.run([compiler, 'check', '--source-core', '--inputs', sfu.inputs(work),
+                            '--entry', 'hirsel.ai/webrtc_sfu_service@1/main/main',
+                            '--store', work / 'check-store'], check=True)
+            sfu.build(compiler, work, web, runtime=runtime)
 
 
 if __name__ == '__main__':

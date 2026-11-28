@@ -74,10 +74,18 @@ def distribution_gates(out, call, Raw, reads, slots):
                             embed=True))
     out.append("\n" + call("hirsel_toolchain_packages", name="toolchain-packages", hirsel="//:hirsel-core-driver-bin-hirsel",
                             packages=toolchain_packages(reads, reads.root)))
+    sfu_packages = ("dtls", "media_bits", "moq", "quic", "rtp", "rtp_jitter", "runner", "sframe",
+                    "srtp", "store", "stun_ice", "turn", "webrtc_sfu", "webtransport")
+    sources = ["core/core/**/*.hirsel", "core/std/**/*.hirsel"]
+    sources += [f"core/programs/{name}/**/{pattern}" for name in sfu_packages
+                for pattern in ("*.hirsel", "hirsel.hcfg")]
+    inputs = ["//tools/toolchain-dist:hcfg.py", "core/programs/webrtc_sfu/service/run.py"]
     out.append("\n" + call("hirsel_script_test", name="test-toolchain-packages", script="tools/tests/toolchain_packages.py",
-                            data=Raw('glob(["core/core/**/*.hirsel", "core/std/**/*.hirsel"], exclude = ["core/std/tests/**"]) + ["//tools/toolchain-dist:hcfg.py"]'),
+                            data=Raw(f'glob({sources!r}, exclude = ["core/std/tests/**"]) + {inputs!r}'),
                             files_env={"HIRSEL_PACK_COMPILER": "//:hirsel-core-driver-bin-hirsel",
-                                       "HIRSEL_PACK_PROGRAMS": "//tools/toolchain-dist:toolchain_programs.py"},
+                                       "HIRSEL_PACK_PROGRAMS": "//tools/toolchain-dist:toolchain_programs.py",
+                                       "HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export",
+                                       "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
                             extra_env={"HIRSEL_JOBS": "1"}))
     runtimes = {flag: "//:hirsel-core-rt" + slot["buck_suffix"] + "-archives"
                 for flag, slot in slots.items()}

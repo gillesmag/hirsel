@@ -62,7 +62,7 @@ def manifest_for(fixture, source, service=False):
     store_root = ROOT / "core/programs/store"
     store_sources = hcfg.package(store_root)["sources"]
     base["packages"].extend([
-        {"package": store, "dependencies": [core, std],
+        {"package": store, "dependencies": [core, std], "toolchain": True,
          "sources": [{"file": str(store_root / file), "modules": [module], "signatures": False}
                      for file, module in store_sources.items()]},
         {"package": {"name": "bench", "version": "1"}, "dependencies": [core, std, store],

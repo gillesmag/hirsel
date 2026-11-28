@@ -52,8 +52,11 @@ def inputs(work, root_package=PROGRAM):
             dependencies.append(visit(directory / dep["path"]) if "path" in dep else {"name": name, "version": str(dep["major"])})
         program = manifest.get("program", {}).get("module")
         package = {"name": manifest["name"], "version": str(manifest["version"].split(".")[0])}
-        # Only the checkout's runner supplies the launch words needed by sdk ts.
-        toolchain = directory == (ROOT / "core/programs/runner").resolve()
+        toolchain = (
+            package["name"] in ("runner", "store")
+            and package["version"] == "1"
+            and directory == (ROOT / "core/programs" / package["name"]).resolve()
+        )
         packages.append({"package": package, "dependencies": dependencies, "toolchain": toolchain, "sources": [
             {"file": str(directory / file), "modules": module.split("."), "signatures": False}
             for file, module in manifest["sources"].items()
@@ -68,20 +71,23 @@ def inputs(work, root_package=PROGRAM):
     return path
 
 
-def build(compiler, work, web, prefix=()):
+def build(compiler, work, web, prefix=(), *, runtime=None):
     work.mkdir(parents=True, exist_ok=True)
     executable = work / "sfu"
     with tempfile.TemporaryDirectory(prefix="sfu-source-", dir=work) as scratch:
         libraries = Path(scratch)
         package = package_workspace(libraries)
-        subprocess.run([
+        command = [
             *prefix, compiler, "build", package, "--libraries", libraries,
             "--source-core", "--store", work / "compiler-store", "--dir", web,
             "--grant", "Tasks", "--grant", "Clock", "--grant", "Random", "--grant", "Stdout",
             "--grant", "Net=Listen 127.0.0.1/32 0-65535;UdpBind 127.0.0.1/32 0-65535;UdpSend 127.0.0.1/32 1-65535;"
                        "Connect 127.0.0.1/32 1-65535",
             "--limit", str(4 << 30), "-o", executable,
-        ], check=True, cwd=ROOT)
+        ]
+        if runtime is not None:
+            command += ["--runtime", runtime]
+        subprocess.run(command, check=True, cwd=ROOT)
     return executable
 
 
