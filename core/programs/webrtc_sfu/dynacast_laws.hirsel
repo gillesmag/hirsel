@@ -180,7 +180,9 @@ fn dynacast_mask() -> Result[(), router.RouterError] {
     let mut log: List[Wire] = list.new()
     let mut f = four_units(150)
     let room = room_id()
-    let _ = settle_four(mut f, 0, Open(room: room, limits: room_limits()), mut log)
+    let mut limits = room_limits()
+    limits.pause_delay_ms = router.DEFAULT_PAUSE_DELAY_MS
+    let _ = settle_four(mut f, 0, Open(room: room, limits: limits), mut log)
     let mut p = browser_with(mut f.u1, 151, 1, simulcast_offer())
     let mut v = browser_with(mut f.u1, 152, 2, single_offer(b"v", b"", list.new()))
     let mut audio_offer = minimal_head(b" a")

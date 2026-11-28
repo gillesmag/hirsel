@@ -171,8 +171,8 @@ fn media_plan(s: Settings, repair: webrtc_sfu.peer.RepairProfile, repair_slots: 
     let tracks: u32 = int.widen(s.down_tracks)
     let ids = int.saturating_mul(s.participants, 4u16)
     let limits = webrtc_sfu.router.RoomLimits(participants: s.participants, ids: ids,
-        publications: 8, down_tracks: tracks, audio_forward: s.audio_forward, pause_delay_ms: 1000,
-        pause: false)
+        publications: 8, down_tracks: tracks, audio_forward: s.audio_forward,
+        pause_delay_ms: webrtc_sfu.router.DEFAULT_PAUSE_DELAY_MS, pause: false)
     let mut transport = webrtc_sfu.peer.DTLS_DEFAULT
     transport.mtu = s.dtls_mtu
     transport.max_message = s.dtls_message_bytes

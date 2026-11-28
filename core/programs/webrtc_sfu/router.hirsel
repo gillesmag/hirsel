@@ -363,6 +363,9 @@ pub opaque type Router {
 /// The maximum encodings per publication and the stride of RTP-11 source IDs.
 pub const ENCODINGS_MAX: u64 = 4
 
+/// Default delay before an unwanted encoding leaves the published mask.
+pub const DEFAULT_PAUSE_DELAY_MS: u32 = 5000
+
 const RING_SLOT: u64 = 1500
 
 const MIN_INTERVAL_NS: u64 = 100000000
