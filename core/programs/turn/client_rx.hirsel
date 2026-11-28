@@ -78,12 +78,31 @@ fn pick_algorithm(packet: Bytes, v: stun_ice.Range) -> Option[Algorithm] {
     }
 }
 
+/// Whether packet's integrity attribute verifies under key.
+fn tag_holds(mut c: Client, packet: Bytes, take key: Secret) -> Result[bool, TurnError] {
+    let have = list.len(c.scratch)
+    if have < list.len(packet) {
+        list.try_reserve(mut c.scratch, list.len(packet) - have) ?=> Capacity
+        list.fill(mut c.scratch, list.len(packet), 0)
+    }
+    match stun_ice.verify_key(packet, Long(take key), mut c.scratch) {
+        Ok(_) => Ok(true),
+        Error(Mac(e)) => Error(Mac(e)),
+        Error(_) => Ok(false),
+    }
+}
+
+/// Taken: the transaction retries with integrity. Unusable: the challenge lacks what a
+/// retry needs. BadTag: it carries an integrity attribute its own realm's key refuses.
+type Challenge = Taken | Unusable | BadTag
+
 /// A 401 or 438 to a request without integrity: take REALM, NONCE and the algorithm,
-/// derive the key once for that realm and algorithm, and retry tx. false: discard it.
-fn take_challenge(mut c: Client, i: u64, packet: Bytes, fields: List[stun_ice.Attr]) -> Result[bool,
-    TurnError] {
+/// derive the key once for that realm and algorithm, check any integrity attribute the
+/// challenge carries under that key, and retry tx.
+fn take_challenge(mut c: Client, i: u64, packet: Bytes, fields: List[stun_ice.Attr],
+    integrity: stun_ice.Integrity) -> Result[Challenge, TurnError] {
     let (Some(realm), Some(n)) = (find(fields, stun_ice.REALM), find(fields, stun_ice.NONCE)) else {
-        return Ok(false)
+        return Ok(Unusable)
     }
     let cookie = match cookie_of(packet, n.lo, n.hi) {
         Some(k) => k,
@@ -92,18 +111,18 @@ fn take_challenge(mut c: Client, i: u64, packet: Bytes, fields: List[stun_ice.At
     let listed = if cookie.algorithms {
         // RFC 8489 section 9.2.5: the bit without the attribute is a bid-down.
         let Some(l) = find(fields, stun_ice.PASSWORD_ALGORITHMS) else {
-            return Ok(false)
+            return Ok(Unusable)
         }
         Some(l)
     } else {
         if c.seen_algorithms {
-            return Ok(false)
+            return Ok(Unusable)
         }
         None
     }
     let algorithm = if let Some(l) = listed {
         let Some(a) = pick_algorithm(packet, l) else {
-            return Ok(false)
+            return Ok(Unusable)
         }
         a
     } else {
@@ -121,6 +140,20 @@ fn take_challenge(mut c: Client, i: u64, packet: Bytes, fields: List[stun_ice.At
         None
     } else {
         Some(client_key(c.password, c.username, realm_bytes, algorithm)?)
+    }
+    if integrity != NoIntegrity {
+        let mut checking: Option[Secret] = None
+        if let Some(k) = key {
+            checking = Some(secret.share(k))
+        } else if let Some(k) = c.key {
+            checking = Some(secret.share(k))
+        }
+        let Some(take k) = take checking else {
+            return Ok(BadTag)
+        }
+        if !tag_holds(mut c, packet, take k)? {
+            return Ok(BadTag)
+        }
     }
     list.clear(mut c.algorithms)
     if let Some(l) = listed {
@@ -140,7 +173,7 @@ fn take_challenge(mut c: Client, i: u64, packet: Bytes, fields: List[stun_ice.At
     }
     c.txs[i].authed = true
     c.txs[i].fresh = true
-    Ok(true)
+    Ok(Taken)
 }
 
 fn ended(mut c: Client, i: u64) -> Job {
@@ -198,16 +231,23 @@ fn succeeded(mut c: Client, i: u64, packet: Bytes, fields: List[stun_ice.Attr], 
     Ok(Control)
 }
 
-fn failed(mut c: Client, i: u64, code: u16, now_ns: u64) -> Result[Received, TurnError] {
+/// How a final error to Allocate or Refresh closes the client (TURN-6).
+fn closing(code: u16) -> Failure {
     if code == 437 {
-        return Error(fail(mut c, Mismatch))
+        Mismatch
+    } else if code == 441 || code == 401 {
+        Credentials
+    } else {
+        Rejected(code)
     }
-    if code == 441 {
-        return Error(fail(mut c, Credentials))
-    }
+}
+
+/// A final error: it closes the client for Allocate and Refresh. For CreatePermission and
+/// ChannelBind every code is a counted refusal that drops the permission or channel.
+fn failed(mut c: Client, i: u64, code: u16, now_ns: u64) -> Result[Received, TurnError] {
     match ended(mut c, i) {
-        AllocateJob => Error(fail(mut c, Rejected(code))),
-        RefreshJob(_) => Error(fail(mut c, Rejected(code))),
+        AllocateJob => Error(fail(mut c, closing(code))),
+        RefreshJob(_) => Error(fail(mut c, closing(code))),
         PermitJob(peer) => {
             c.discards.refused += 1
             drop_perm(mut c, peer)
@@ -250,42 +290,43 @@ fn response(mut c: Client, now: Now, h: stun_ice.Header, packet: Bytes) -> Resul
     } else {
         0u16
     }
-    if tx.authed && integrity != NoIntegrity {
-        let have = list.len(c.scratch)
-        if have < list.len(packet) {
-            list.try_reserve(mut c.scratch, list.len(packet) - have) ?=> Capacity
-            list.fill(mut c.scratch, list.len(packet), 0)
-        }
+    // Every supplied integrity attribute is checked. A challenge to a request without
+    // integrity is checked in take_challenge, under the key its own realm selects.
+    let first_challenge = !tx.authed && (code == 401 || code == 438)
+    if integrity != NoIntegrity && !first_challenge {
         let mut held: Option[Secret] = None
         if let Some(k) = c.key {
             held = Some(secret.share(k))
         }
         let key = match take held {
             Some(k) => k,
-            None => return discard_unauthenticated(mut c),
+            None => {
+                if tx.authed {
+                    return discard_unauthenticated(mut c)
+                }
+                c.discards.tampered += 1
+                return Ok(Discarded)
+            },
         }
-        match stun_ice.verify_key(packet, Long(take key), mut c.scratch) {
-            Ok(_) => (),
-            Error(BadIntegrity) => {
-                c.discards.tampered += 1
-                return Ok(Discarded)
-            },
-            Error(Mac(e)) => return Error(Mac(e)),
-            Error(_) => {
-                c.discards.tampered += 1
-                return Ok(Discarded)
-            },
+        if !tag_holds(mut c, packet, take key)? {
+            c.discards.tampered += 1
+            return Ok(Discarded)
         }
     }
     // Credential challenges can arrive before the server verified the request.
-    if code == 401 || (code == 438 && !tx.authed) {
-        if tx.authed {
-            return Error(fail(mut c, Credentials))
+    if first_challenge {
+        return match take_challenge(mut c, i, packet, fields, integrity)? {
+            Taken => Ok(Control),
+            Unusable => discard_unauthenticated(mut c),
+            BadTag => {
+                c.discards.tampered += 1
+                Ok(Discarded)
+            },
         }
-        if !take_challenge(mut c, i, packet, fields)? {
-            return discard_unauthenticated(mut c)
-        }
-        return Ok(Control)
+    }
+    // A second 401 for the same credentials is final.
+    if code == 401 {
+        return failed(mut c, i, 401, now.mono_ns)
     }
     if code == 438 {
         let Some(n) = find(fields, stun_ice.NONCE) else {

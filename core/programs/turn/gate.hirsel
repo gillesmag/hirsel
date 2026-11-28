@@ -25,9 +25,11 @@ pub type GateCounts {
     derivations: u64
 }
 
-/// The allocation a request arrives on: its username and the key derived at its Allocate.
+/// The allocation a request arrives on: its username, and the password algorithm and key
+/// fixed at its Allocate.
 pub type Held {
     username: Bytes,
+    algorithm: Algorithm,
     key: Secret
 }
 
@@ -46,10 +48,13 @@ pub type Verified {
 /// Dropped: discarded and counted.
 pub type Admit = Authentic(Verified) | Reply(u64) | Dropped
 
+/// One source slot's counters for the current second. Derivations are counted per ingress
+/// transport, so spoofed UDP sources cannot spend a stream client's budget.
 type Slot {
     second: u64,
     challenges: u16,
-    derivations: u16
+    udp_derivations: u16,
+    stream_derivations: u16
 }
 
 type Revoked {
@@ -96,7 +101,8 @@ pub fn gate(take c: GateConfig, rnd: Random, take master: Secret, take nonce_key
     let mut slots: List[Slot] = list.new()
     list.try_reserve(mut slots, count) ?=> Capacity
     for _ in 0u64 .. count {
-        list.push(mut slots, Slot(second: 0, challenges: 0, derivations: 0))
+        list.push(mut slots, Slot(second: 0, challenges: 0, udp_derivations: 0,
+            stream_derivations: 0))
     }
     let k0 = draw_u64(rnd)
     let k1 = draw_u64(rnd)
@@ -170,7 +176,7 @@ fn slot_of(g: Gate, a: Addr) -> u64 {
 
 fn fresh_slot(mut g: Gate, i: u64, second: u64) {
     if g.slots[i].second != second {
-        g.slots[i] = Slot(second: second, challenges: 0, derivations: 0)
+        g.slots[i] = Slot(second: second, challenges: 0, udp_derivations: 0, stream_derivations: 0)
     }
 }
 
@@ -193,11 +199,20 @@ fn challenge(mut g: Gate, o: Origin, now: Now) -> bool {
 fn derivation(mut g: Gate, o: Origin, now: Now) -> bool {
     let i = slot_of(g, o.client)
     fresh_slot(mut g, i, now.mono_ns / SECOND_NS)
-    if g.slots[i].derivations >= g.c.derive_per_source_s {
+    let spent = if stream_of(o) {
+        g.slots[i].stream_derivations
+    } else {
+        g.slots[i].udp_derivations
+    }
+    if spent >= g.c.derive_per_source_s {
         g.counts.throttled += 1
         return false
     }
-    g.slots[i].derivations += 1
+    if stream_of(o) {
+        g.slots[i].stream_derivations += 1
+    } else {
+        g.slots[i].udp_derivations += 1
+    }
     true
 }
 
@@ -432,12 +447,16 @@ pub fn admit(mut g: Gate, now: Now, o: Origin, local: Addr, packet: Bytes, exist
     if t > now_ms {
         return challenge_reply(mut g, r, 438, true, now, o, local, mut out, mut scratch)
     }
-    // 6. The key: the allocation's own, or one derivation within the source's budget.
+    // 6. The key: the allocation's own under the algorithm fixed at its Allocate, or one
+    // derivation within the source's budget for the ingress transport.
     let username = list.slice(packet, name.lo, name.hi)
     let mut same = false
     let mut held_key: Option[Secret] = None
     if let Some(h) = existing {
         if list.compare_bytes(h.username, username) == Equal {
+            if h.algorithm != algorithm {
+                return challenge_reply(mut g, r, 401, true, now, o, local, mut out, mut scratch)
+            }
             same = true
             held_key = Some(secret.share(h.key))
         }

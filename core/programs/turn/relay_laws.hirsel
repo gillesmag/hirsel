@@ -102,6 +102,43 @@ fn nonce_for(mut rl: turn.Relay, now: turn.Now, rnd: Random, o: turn.Origin) -> 
     value_of(reply, stun_ice.NONCE)
 }
 
+/// bug: use the held key when a later request selects a different password algorithm.
+/// oracle: TURN-5 step 6 and RFC 8489 section 9.2.2 fix the key algorithm at Allocate.
+@test
+fn allocation_password_algorithm() -> Result[(), turn.TurnError] {
+    let rnd = provide.random(114)
+    for offered in[0u8, 1u8] {
+        let mut rl = new_relay(relay_config(), list_of1(POOL_1), 114)
+        let origin = udp(HOST_A)
+        let nonce = nonce_for(mut rl, at(1000), rnd, origin)
+        let (algorithm, tag): (turn.Algorithm, stun_ice.Integrity) = if offered == 0 {
+            (Md5, Sha1)
+        } else {
+            (Sha256, Sha256)
+        }
+        let alloc = request(stun_ice.ALLOCATE, 1, username(), nonce, offered, user_key(algorithm),
+            tag)
+        if code_of(exchange(mut rl, at(1000), rnd, origin, alloc)) != 0 {
+            fail("the initial password algorithm did not allocate")
+        }
+        let changed = request(stun_ice.REFRESH, 2, username(), nonce, 1 - offered, user_key(
+            algorithm), tag)
+        let refusal = exchange(mut rl, at(1001), rnd, origin, changed)
+        if code_of(refusal) != 401 {
+            fail("an algorithm change on a live allocation did not get a 401 challenge")
+        }
+        let Some(_) = find(refusal, stun_ice.NONCE) else {
+            fail("the 401 did not carry a replacement nonce")
+        }
+        let matching = request(stun_ice.REFRESH, 3, username(), nonce, offered, user_key(algorithm),
+            tag)
+        if code_of(exchange(mut rl, at(1002), rnd, origin, matching)) != 0 {
+            fail("the original password algorithm no longer works")
+        }
+    }
+    Ok(())
+}
+
 /// The SHA-256 key of the credential minted for subject, expiring at 1700000000.
 fn minted_key(subject: Bytes) -> Secret {
     let mut name: Bytes = list.new()

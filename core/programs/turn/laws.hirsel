@@ -238,7 +238,7 @@ fn serve(mut rl: Relay, now: turn.Now, packet: Bytes, mut reply: Bytes) -> Resul
         Dropped => Ok(0),
         Reply(m) => Ok(m),
         Authentic(v) => {
-            if h.method == stun_ice.CHANNEL_BIND && rl.refuse != 0 {
+            if rl.refuse != 0 {
                 let mut b = stun_ice.start(h.method, Failure, h.transaction, mut reply) ?=> Wire
                 stun_ice.add_error(mut b, rl.refuse, mut reply) ?=> Wire
                 return turn.sign(v, take b, mut reply, mut scratch)
@@ -254,8 +254,8 @@ fn serve(mut rl: Relay, now: turn.Now, packet: Bytes, mut reply: Bytes) -> Resul
             }
             let n = turn.sign(v, take b, mut reply, mut scratch)?
             if h.method == stun_ice.ALLOCATE {
-                rl.held = Some(turn.Held(username: value_of(packet, USERNAME), key: secret.share(
-                    v.key)))
+                rl.held = Some(turn.Held(username: value_of(packet, USERNAME),
+                    algorithm: v.algorithm, key: secret.share(v.key)))
             }
             Ok(n)
         },
@@ -301,9 +301,9 @@ fn expires(cl: turn.Client) -> u64 {
     }
 }
 
-/// A 401 to the client's first request, from the request's own transaction.
-fn challenge_for(first_msg: Bytes, code: u16, nonce: Bytes, algorithms: Bytes, tampered: bool) ->
-    Bytes {
+/// A credential error with the request's own transaction.
+fn challenge_for(first_msg: Bytes, code: u16, nonce: Bytes, algorithms: Bytes, take key: Option[
+    Secret]) -> Bytes {
     let h = result.unwrap(stun_ice.header(first_msg))
     let mut out = buffer(512)
     let mut scratch = buffer(512)
@@ -314,9 +314,8 @@ fn challenge_for(first_msg: Bytes, code: u16, nonce: Bytes, algorithms: Bytes, t
     if list.len(algorithms) > 0 {
         result.unwrap(stun_ice.add(mut b, stun_ice.PASSWORD_ALGORITHMS, algorithms, mut out))
     }
-    let n = if tampered {
-        result.unwrap(stun_ice.finish(take b, Sha256, Long(forged_key()), false, mut out,
-            mut scratch))
+    let n = if let Some(take k) = take key {
+        result.unwrap(stun_ice.finish(take b, Sha256, Long(take k), false, mut out, mut scratch))
     } else {
         result.unwrap(stun_ice.finish(take b, NoIntegrity, Short(b""), false, mut out, mut scratch))
     }
@@ -327,10 +326,52 @@ fn challenge_for(first_msg: Bytes, code: u16, nonce: Bytes, algorithms: Bytes, t
 fn first_request(mut cl: turn.Client, now: turn.Now, rnd: Random) -> Result[Bytes, turn.TurnError] {
     let mut out = buffer(512)
     let Send(n) = turn.poll(mut cl, now, rnd, mut out)? else {
-        fail("turn.client did not start with Allocate")
+        fail("the client did not send a request")
     }
     list.truncate(mut out, n)
     Ok(out)
+}
+
+/// bug: accept an integrity-tagged challenge to an unsigned request without verifying it.
+/// oracle: TURN-5 discards a bad tag and preserves the transaction on either transport.
+@test
+fn supplied_challenge_tag() -> Result[(), turn.TurnError] {
+    let rnd = provide.random(93)
+    let offered = b"\x00\x02\x00\x00\x00\x01\x00\x00"
+    let nonce = b"obMatJos2gAAAf//499k954d6OL34oL9FSTvy64sA"
+    for over_stream in[false, true] {
+        for code in[401u16, 438u16] {
+            let mut cfg = turn.client_defaults()
+            if over_stream {
+                cfg.transport = Stream
+            }
+            let mut cl = turn.client(cfg, SERVER, username(), user_password())?
+            let sent = first_request(mut cl, at(1000), rnd)?
+            let mut bad = challenge_for(sent, code, nonce, offered, Some(forged_key()))
+            let mut out = buffer(512)
+            let Discarded = turn.receive(mut cl, at(1001), rnd, mut bad)? else {
+                fail("a bad tag on the response to an unsigned request was accepted")
+            }
+            let deadline = if over_stream {
+                40500 * MS
+            } else {
+                1500 * MS
+            }
+            if wake_of(turn.poll(mut cl, at(1001), rnd, mut out)?) != deadline ||
+                turn.client_discards(cl).tampered != 1 {
+                fail("a bad tag was not counted or changed the original transaction deadline")
+            }
+            let mut good = challenge_for(sent, code, nonce, offered, Some(user_key(Sha256)))
+            let Control = turn.receive(mut cl, at(1002), rnd, mut good)? else {
+                fail("the pending transaction refused a subsequent valid challenge")
+            }
+            let retry = first_request(mut cl, at(1002), rnd)?
+            let Some(_) = find(retry, stun_ice.MESSAGE_INTEGRITY_SHA256) else {
+                fail("the accepted challenge did not produce a signed retry")
+            }
+        }
+    }
+    Ok(())
 }
 
 /// bug: hash the username without the realm, or send USERNAME beside USERHASH when the
@@ -345,7 +386,7 @@ fn userhash_vector() -> Result[(), turn.TurnError] {
     let first = first_request(mut cl, at(1000), rnd)?
     // Cookie features "wAAA": bit 0 (Password algorithms) and bit 1 (Username anonymity).
     let challenge = challenge_for(first, 401, b"obMatJos2wAAAf//499k954d6OL34oL9FSTvy64sA",
-        b"\x00\x02\x00\x00\x00\x01\x00\x00", false)
+        b"\x00\x02\x00\x00\x00\x01\x00\x00", None)
     let mut packet = take challenge
     if let Control = turn.receive(mut cl, at(1001), rnd, mut packet)? {} else {
         fail("anonymity challenge not taken")
@@ -465,7 +506,7 @@ fn bid_down_refused() -> Result[(), turn.TurnError] {
     let mut cl = turn.client(turn.client_defaults(), SERVER, username(), user_password())?
     let first = first_request(mut cl, at(1000), rnd)?
     let challenge = challenge_for(first, 401, b"obMatJos2gAAAf//499k954d6OL34oL9FSTvy64sA", b"",
-        false)
+        None)
     let mut packet = take challenge
     if let Discarded = turn.receive(mut cl, at(1001), rnd, mut packet)? {} else {
         fail("cookie bit without PASSWORD-ALGORITHMS taken")
@@ -479,12 +520,12 @@ fn bid_down_refused() -> Result[(), turn.TurnError] {
     }
     let offer_nonce = b"obMatJos2gAAAf//499k954d6OL34oL9FSTvy64sA"
     let mut offered = challenge_for(first, 401, offer_nonce, b"\x00\x02\x00\x00\x00\x01\x00\x00",
-        false)
+        None)
     let Control = turn.receive(mut cl, at(1001), rnd, mut offered)? else {
         fail("client refused the SHA-256 offer")
     }
     let authenticated = first_request(mut cl, at(1001), rnd)?
-    let mut changed = challenge_for(authenticated, 438, offer_nonce, b"\x00\x01\x00\x00", false)
+    let mut changed = challenge_for(authenticated, 438, offer_nonce, b"\x00\x01\x00\x00", None)
     let Discarded = turn.receive(mut cl, at(1002), rnd, mut changed)? else {
         fail("client accepted a stale-nonce challenge that removed SHA-256")
     }
@@ -511,7 +552,8 @@ fn flood(mut g: turn.Gate, now: turn.Now, from: Addr, packet: Bytes, count: u64,
             Authentic(v) => {
                 authentic += 1
                 if let None = held {
-                    held = Some(turn.Held(username: username(), key: secret.share(v.key)))
+                    held = Some(turn.Held(username: username(), algorithm: v.algorithm,
+                        key: secret.share(v.key)))
                 }
             },
             _ => (),
@@ -674,7 +716,7 @@ fn challenge_exchange() -> Result[(), turn.TurnError] {
     let next_nonce = b"obMatJos2gAAAf//499k954d6OL34oL9FSTvy64sA"
     for code in[401u16, 438u16] {
         let mut bad_reply = challenge_for(sent, code, next_nonce,
-            b"\x00\x02\x00\x00\x00\x01\x00\x00", true)
+            b"\x00\x02\x00\x00\x00\x01\x00\x00", Some(forged_key()))
         let Discarded = turn.receive(mut checking, at(1002), rnd, mut bad_reply)? else {
             fail("a credential error with a tampered tag changed the transaction")
         }
@@ -807,6 +849,84 @@ fn lifetimes_exact() -> Result[(), turn.TurnError] {
         fail("lapsed channel number not free 300 s after it lapsed")
     }
     relay_lifetimes(rnd)
+}
+
+fn terminal_peer_refusal(rnd: Random, code: u16, method: u16) -> Result[bool, turn.TurnError] {
+    let mut cfg = turn.client_defaults()
+    cfg.lifetime_s = 3600
+    let mut cl = turn.client(cfg, SERVER, username(), user_password())?
+    let mut rl = relay_for(config(), 94)
+    let now = at(1000)
+    let _ = drive(mut cl, mut rl, now, rnd)?
+    let channel = turn.bind(mut cl, PEER_1, now)?
+    let _ = drive(mut cl, mut rl, now, rnd)?
+    let lo = turn.HEADROOM
+    let mut slot = buffer(lo + 4)
+    let channel_frame = turn.send_to(mut cl, PEER_1, mut slot, lo, lo + 1)?
+    let channel_on_wire: u16 = list.word_be(slot, channel_frame.lo)
+    if channel_on_wire != channel {
+        fail("the initial ChannelBind did not install a channel")
+    }
+    let renewal = if method == stun_ice.CHANNEL_BIND {
+        let _ = drive(mut cl, mut rl, at(241000), rnd)?
+        let _ = drive(mut cl, mut rl, at(481000), rnd)?
+        at(541000)
+    } else {
+        at(241000)
+    }
+    let sent = first_request(mut cl, renewal, rnd)?
+    if result.unwrap(stun_ice.header(sent)).method != method {
+        fail("the wrong peer transaction reached its renewal")
+    }
+    let mut reply = buffer(512)
+    rl.refuse = code
+    let n = serve(mut rl, renewal, sent, mut reply)?
+    list.truncate(mut reply, n)
+    if let Ok(Discarded) = turn.receive(mut cl, renewal, rnd, mut reply) {} else {
+        return Ok(false)
+    }
+    if turn.client_discards(cl).refused != 1 || expires(cl) != 3601 * S {
+        return Ok(false)
+    }
+    let framed = turn.send_to(mut cl, PEER_1, mut slot, lo, lo + 1)
+    if method == stun_ice.CHANNEL_BIND {
+        let Ok(range) = framed else {
+            return Ok(false)
+        }
+        let h = stun_ice.header(list.slice(slot, range.lo, range.hi)) ?=> Wire
+        Ok(h.method == stun_ice.SEND && h.class == Indication)
+    } else {
+        if let Error(Unpermitted(peer)) = framed {
+            Ok(peer == PEER_1)
+        } else {
+            Ok(false)
+        }
+    }
+}
+
+/// bug: close the allocation on a terminal 401, 437 or 441 for a peer job.
+/// oracle: TURN-6 counts a refusal, drops the permission or lapses the channel and
+/// preserves the allocation. A refused channel falls back to a Send indication.
+@test
+fn terminal_peer_refusals() -> Result[(), turn.TurnError] {
+    let rnd = provide.random(95)
+    let mut failures = string.from("peer job refusals mishandled (method/code)")
+    let mut passed = true
+    for method in[stun_ice.CREATE_PERMISSION, stun_ice.CHANNEL_BIND] {
+        for code in[401u16, 437u16, 441u16] {
+            if !terminal_peer_refusal(rnd, code, method)? {
+                passed = false
+                string.push(mut failures, " ")
+                string.push_u64(mut failures, int.widen(method))
+                string.push(mut failures, "/")
+                string.push_u64(mut failures, int.widen(code))
+            }
+        }
+    }
+    if !passed {
+        fail(take failures)
+    }
+    Ok(())
 }
 
 /// One refusal-sweep run's call count, the budget that bounds one of them, and the next

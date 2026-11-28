@@ -38,7 +38,7 @@ pub type ClientState = Allocating | Allocated(Allocation) | Closed(Failure)
 
 pub type Received = Data(Addr, stun_ice.Range) | Control | Discarded
 
-/// refused counts the 403, 443 and 508 answers that dropped a permission or channel.
+/// refused counts the final error answers that dropped a permission or channel.
 pub type ClientDiscards {
     malformed: u64,
     stray: u64,

@@ -247,7 +247,8 @@ fn serve_request(mut r: Relay, now: Now, rnd: Random, o: Origin, local: Addr, h:
     if let Some(i) = on {
         let mut username: Bytes = list.with_capacity(list.len(r.leases[i].held.username))
         list.append(mut username, r.leases[i].held.username)
-        existing = Some(Held(username: take username, key: secret.share(r.leases[i].held.key)))
+        existing = Some(Held(username: take username, algorithm: r.leases[i].held.algorithm,
+            key: secret.share(r.leases[i].held.key)))
     }
     let admitted = admit(mut r.g, now, o, local, packet, existing, mut r.fields, mut out,
         mut r.scratch)

@@ -39,6 +39,51 @@ fn allocate_as(mut rl: turn.Relay, now: turn.Now, rnd: Random, o: turn.Origin, e
     exchange(mut rl, now, rnd, o, signed_by(name, take key, stun_ice.ALLOCATE, low, n, extras))
 }
 
+/// bug: a UDP request from a colliding source exhausts the stream's derivation budget.
+/// oracle: TURN-5 gives each transport its own counter per slot and whole second.
+@test
+fn transport_derivation_budgets() -> Result[(), turn.TurnError] {
+    let rnd = provide.random(144)
+    let mut cfg = relay_config()
+    cfg.sources = 1
+    cfg.derive_per_source_s = 1
+    let mut rl = new_relay(take cfg, list_of2(POOL_1, POOL_2), 144)
+    let now = at(1000)
+    let udp_first = udp(HOST_A)
+    let udp_next = udp(HOST_B)
+    let stream_first = turn.Origin(ingress: Stream(1), client: HOST_C)
+    let stream_next = turn.Origin(ingress: Stream(2), client: HOST_D)
+    turn.connected(mut rl, 1, SERVER, HOST_C, now)?
+    turn.connected(mut rl, 2, SERVER, HOST_D, now)?
+    let nonce = nonce_for(mut rl, now, rnd, udp_first)
+    let bad = request(stun_ice.ALLOCATE, 1, username(), nonce, 1, forged_key(), Sha256)
+    if code_of(exchange(mut rl, now, rnd, udp_first, bad)) != 401 {
+        fail("a UDP request with a bad tag should spend one derivation and receive 401")
+    }
+    let next_udp_nonce = nonce_for(mut rl, now, rnd, udp_next)
+    let next_udp = alice(stun_ice.ALLOCATE, 2, next_udp_nonce, list_of1(udp_transport()))
+    let mut out = buffer(0)
+    let Nothing = offer(mut rl, now, rnd, udp_next, next_udp, mut out) else {
+        fail("a second UDP source in the slot escaped the derivation limit")
+    }
+    let n = nonce_for(mut rl, now, rnd, stream_first)
+    let first = alice(stun_ice.ALLOCATE, 3, n, list_of1(udp_transport()))
+    if code_of(exchange(mut rl, now, rnd, stream_first, first)) != 0 {
+        fail("the spent UDP budget prevented a stream allocation")
+    }
+    let next_stream_nonce = nonce_for(mut rl, now, rnd, stream_next)
+    let next_stream = alice(stun_ice.REFRESH, 4, next_stream_nonce, list.new())
+    let Nothing = offer(mut rl, now, rnd, stream_next, next_stream, mut out) else {
+        fail("a second stream source in the slot escaped the derivation limit")
+    }
+    let later = at(2000)
+    if code_of(exchange(mut rl, later, rnd, udp_next, next_udp)) != 0 || code_of(exchange(mut rl,
+        later, rnd, stream_next, next_stream)) != 437 {
+        fail("both budgets should reset at the start of the next second")
+    }
+    Ok(())
+}
+
 /// A relay with one IPv4 allocation from HOST_A and one IPv6 allocation from HOST_B.
 type Both {
     rl: turn.Relay,

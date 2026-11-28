@@ -554,7 +554,7 @@ fn allocate(mut r: Relay, now: Now, rnd: Random, o: Origin, v: Verified, h: stun
     list.append(mut username, list.slice(packet, u.lo, u.hi))
     let mut owned_subject: Bytes = list.with_capacity(list.len(subject))
     list.append(mut owned_subject, subject)
-    let held = Held(username: take username, key: secret.share(v.key))
+    let held = Held(username: take username, algorithm: v.algorithm, key: secret.share(v.key))
     add_lease(mut r, Lease(origin: o, relayed: relayed, family: family, held: take held,
         subject: take owned_subject, tx: h.transaction, partial: partial, expires_ns: expires,
         grants: list.new(), bindings: list.new()))
