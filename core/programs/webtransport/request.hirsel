@@ -33,63 +33,81 @@ fn session_readable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, mut o
     }
 }
 
-/// The next HEADERS frame on a request or response stream: Ok(None) until it is whole.
-/// Unknown frame types before it are skipped (RFC 9114 §9).
+/// Read exactly through the next HEADERS frame, leaving subsequent bytes in QUIC.
+/// Unknown frames before HEADERS are skipped (RFC 9114 §9).
 fn next_headers(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64) -> Result[Option[Bytes],
     Fault] {
     let c = w.conns[i].handle
     let id = w.conns[i].sessions[k].id
-    let most = request_bound(w.limits)
+    let incomplete = StreamFault(h3_wire.H3_REQUEST_INCOMPLETE)
     loop {
-        let ended = match read_more(mut e, c, id, mut w.conns[i].sessions[k].buf) {
-            Ok(f) => f,
-            Error(_) => true,
-        }
-        let full = list.len(w.conns[i].sessions[k].buf) == list.capacity(w.conns[i].sessions[k].buf)
-        loop {
-            let avail = list.len(w.conns[i].sessions[k].buf)
-            if w.conns[i].sessions[k].skip > 0 {
-                let n = order.min(w.conns[i].sessions[k].skip, avail)
-                list.drop_prefix(mut w.conns[i].sessions[k].buf, n)
-                w.conns[i].sessions[k].skip -= n
-                if w.conns[i].sessions[k].skip > 0 {
-                    break
+        if let Some(take partial) = replace(mut w.conns[i].sessions[k].field_section, None) {
+            let mut section = take partial
+            let ended = match read_more(mut e, c, id, mut section) {
+                Ok(fin) => fin,
+                Error(_) => true,
+            }
+            if list.len(section) < list.capacity(section) {
+                if ended {
+                    return Error(incomplete)
                 }
-                continue
+                w.conns[i].sessions[k].field_section = Some(take section)
+                return Ok(None)
             }
-            let Some(h) = h3_wire.read_head(w.conns[i].sessions[k].buf, 0, avail) else {
-                break
+            return Ok(Some(take section))
+        }
+        if w.conns[i].sessions[k].skip > 0 {
+            let mut discarded: Bytes = list.with_capacity(order.min(w.conns[i].sessions[k].skip,
+                list.capacity(w.conns[i].sessions[k].buf)))
+            let (n, fin) = match quic.read(mut e, c, id, mut discarded) {
+                Ok(r) => r,
+                Error(_) => return Error(incomplete),
             }
-            if h.kind == h3_wire.FRAME_HEADERS {
-                if h.len > most {
-                    return Error(StreamFault(h3_wire.H3_MESSAGE_ERROR))
+            w.conns[i].sessions[k].skip -= n
+            if fin {
+                return Error(incomplete)
+            }
+            if n == 0 {
+                return Ok(None)
+            }
+            continue
+        }
+        let kind = match w.conns[i].sessions[k].frame_kind {
+            Some(n) => n,
+            None => {
+                match pull_varint(mut e, c, id, mut w.conns[i].sessions[k].buf) {
+                    Got(n) => {
+                        list.clear(mut w.conns[i].sessions[k].buf)
+                        w.conns[i].sessions[k].frame_kind = Some(n)
+                        n
+                    },
+                    More => return Ok(None),
+                    Ended => return Error(incomplete),
                 }
-                if avail < h.head + h.len {
-                    break
-                }
-                let mut section: Bytes = list.with_capacity(h.len)
-                list.append(mut section, list.slice(w.conns[i].sessions[k].buf, h.head, h.head +
-                    h.len))
-                list.drop_prefix(mut w.conns[i].sessions[k].buf, h.head + h.len)
-                return Ok(Some(take section))
+            },
+        }
+        let length = match pull_varint(mut e, c, id, mut w.conns[i].sessions[k].buf) {
+            Got(n) => n,
+            More => return Ok(None),
+            Ended => return Error(incomplete),
+        }
+        w.conns[i].sessions[k].frame_kind = None
+        list.clear(mut w.conns[i].sessions[k].buf)
+        if kind == h3_wire.FRAME_HEADERS {
+            if length > request_bound(w.limits) {
+                return Error(StreamFault(h3_wire.H3_MESSAGE_ERROR))
             }
-            let unexpected = h.kind == h3_wire.FRAME_DATA || h.kind == h3_wire.FRAME_SETTINGS ||
-                h.kind == h3_wire.FRAME_GOAWAY || h.kind == h3_wire.FRAME_MAX_PUSH_ID || h.kind ==
-                h3_wire.FRAME_CANCEL_PUSH || h.kind == h3_wire.FRAME_PUSH_PROMISE || h.kind ==
-                h3_wire.SIGNAL_WT_BIDI || h3_wire.reserved_frame(h.kind)
-            if unexpected {
-                // RFC 9114 §4.1, §7.2: a frame out of place on a request stream.
-                return Error(ConnectionFault(h3_wire.H3_FRAME_UNEXPECTED))
-            }
-            list.drop_prefix(mut w.conns[i].sessions[k].buf, h.head)
-            w.conns[i].sessions[k].skip = h.len
+            w.conns[i].sessions[k].field_section = Some(list.with_capacity(length))
+            continue
         }
-        if ended {
-            return Error(StreamFault(h3_wire.H3_REQUEST_INCOMPLETE))
+        let unexpected = kind == h3_wire.FRAME_DATA || kind == h3_wire.FRAME_SETTINGS || kind ==
+            h3_wire.FRAME_GOAWAY || kind == h3_wire.FRAME_MAX_PUSH_ID || kind ==
+            h3_wire.FRAME_CANCEL_PUSH || kind == h3_wire.FRAME_PUSH_PROMISE || kind ==
+            h3_wire.SIGNAL_WT_BIDI || h3_wire.reserved_frame(kind)
+        if unexpected {
+            return Error(ConnectionFault(h3_wire.H3_FRAME_UNEXPECTED))
         }
-        if !full {
-            return Ok(None)
-        }
+        w.conns[i].sessions[k].skip = length
     }
 }
 
@@ -203,19 +221,9 @@ fn request(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, take fields: L
     }
     let per: u64 = int.widen(w.limits.sessions_per_connection)
     let all: u64 = int.widen(w.limits.sessions)
-    let code = if draft == None {
-        // A client that lacks a requirement sends only malformed sessions (draft-17 §3.1).
-        h3_wire.H3_MESSAGE_ERROR
-    } else if !flow(w, i) && live_here(w.conns[i]) > 0 {
-        // draft-17 §5.1: without flow control a connection holds one session.
-        h3_wire.H3_REQUEST_REJECTED
-    } else if pending(w.conns[i]) >= limit {
-        h3_wire.H3_REQUEST_REJECTED
-    } else {
-        0
-    }
-    if code != 0 {
-        refuse_stream(mut e, c, id, code)
+    // draft-17 §5.1: without flow control a connection holds one session.
+    if (!flow(w, i) && live_here(w.conns[i]) > 0) || pending(w.conns[i]) >= limit {
+        refuse_stream(mut e, c, id, h3_wire.H3_REQUEST_REJECTED)
         end_session(mut w, mut e, i, k, false, 0, list.new(), mut out)
         return
     }
@@ -433,16 +441,26 @@ fn parse_request(fields: List[qpack.Field], limits: Limits, draft: Option[Draft]
     let Some(target) = path else {
         return Error(())
     }
-    if !present(scheme) {
+    let Some(scheme_value) = scheme else {
         return Error(())
     }
     let required = match draft {
         Some(Legacy2b603742) => b"webtransport",
         Some(Legacy07c671706a) => b"webtransport",
-        _ => b"webtransport-h3",
+        Some(Draft17) => b"webtransport-h3",
+        None => {
+            // A WebTransport CONNECT without its prerequisites is malformed (WT-1).
+            if p == b"webtransport" || p == b"webtransport-h3" {
+                return Error(())
+            }
+            return Ok(Answer(501))
+        },
     }
     if p != required {
         return Ok(Answer(501))
+    }
+    if scheme_value != b"https" {
+        return Error(())
     }
     let authority_text = text(a)?
     let path_text = text(target)?
@@ -721,7 +739,6 @@ fn response(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, fields: List[
         w.conns[i].sessions[k].phase = Live
         list.push(mut out, Ready(s: s, protocol: take protocol))
         if adopt(mut w, mut e, i, k, mut out) {
-            // Bytes already read past the response are capsules.
             live_readable(mut w, mut e, i, k, mut out)
         }
         return false

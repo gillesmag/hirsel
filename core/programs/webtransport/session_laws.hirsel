@@ -77,6 +77,11 @@ fn limits(header_bytes: u32, pending_connects: u16, require_origin: bool) -> web
 
 fn server_side(take l: webtransport.Limits, driven: bool) -> Side {
     let t = webtransport.transport(l)
+    server_with_transport(take l, driven, take t)
+}
+
+fn server_with_transport(take l: webtransport.Limits, driven: bool, take t: quic.TransportConfig) ->
+    Side {
     let q = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((identity(),
         take t))))
     Side(q: take q, wt: webtransport.endpoint(take l), driven: driven, raw: list.new(),
@@ -354,9 +359,21 @@ fn refusals() -> Result[(), ()] {
     refused_row(limits(1024, 4, false), hex_text("00 04 07 33 01 ac7cf000 01"), connect_fields(
         b"webtransport-h3", Some(b"server"), good), 0, 0x10e,
         "an unsupported WebTransport codepoint")
+    refused_row(limits(1024, 4, true), hex_text("00 04 05 ab603742 01"), connect_fields(
+        b"webtransport", Some(b"elsewhere"), None), 0, 0x10e,
+        "a browser WebTransport request without H3_DATAGRAM")
+    refused_row(limits(1024, 4, true), hex_text(CLIENT_CONTROL_NO_DATAGRAM), connect_fields(
+        b"webtransport-h3", Some(b"server"), None), 0, 0x10e,
+        "a draft-17 request without H3_DATAGRAM or Origin")
     // RFC 9114 §4.3.1: no :authority is malformed, H3_MESSAGE_ERROR.
     refused_row(limits(1024, 4, false), control, connect_fields(b"webtransport-h3", None, None), 0,
         0x10e, "no :authority")
+    {
+        let mut fields = connect_fields(b"webtransport-h3", Some(b"server"), good)
+        fields[2] = field(b":scheme", b"http")
+        refused_row(limits(1024, 4, false), control, fields, 0, 0x10e,
+            "a WebTransport request with an http scheme")
+    }
     // WT-3 step 3: an :authority outside Limits.authorities is 404.
     refused_row(limits(1024, 4, false), control, connect_fields(b"webtransport-h3", Some(
         b"elsewhere"), None), 404, 0, "an unknown :authority")

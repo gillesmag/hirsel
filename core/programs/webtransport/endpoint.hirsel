@@ -70,7 +70,8 @@ type Owned {
     send: bool
 }
 
-/// buf holds the CONNECT stream's unread bytes; skip is the rest of a frame being skipped.
+/// Before acceptance, buf holds a varint and field_section holds its HEADERS payload.
+/// After acceptance buf holds unread CONNECT bytes. skip is the rest of a frame being skipped.
 /// Live, data_left is the rest of a DATA frame's payload, whose bytes are capsules
 /// (RFC 9297 §3) gathered in caps; cap_skip is the rest of a capsule being skipped.
 type Session {
@@ -78,6 +79,8 @@ type Session {
     draft: Draft,
     phase: Phase,
     buf: Bytes,
+    frame_kind: Option[u64],
+    field_section: Option[Bytes],
     skip: u64,
     data_left: u64,
     caps: Bytes,
@@ -219,9 +222,10 @@ fn new_conn(handle: quic.ConnectionHandle, client: bool) -> Conn {
 const CAPSULE_MAX: u64 = 1048
 
 fn new_session(id: quic.StreamId, take phase: Phase, cap: u64) -> Session {
-    Session(id: id, draft: Draft17, phase: take phase, buf: list.with_capacity(cap), skip: 0,
-        data_left: 0, caps: list.with_capacity(CAPSULE_MAX), cap_skip: 0, drained: false,
-        streams: list.new(), rx: credit(0, 0, 0), tx: credit(0, 0, 0))
+    Session(id: id, draft: Draft17, phase: take phase, buf: list.with_capacity(cap),
+        frame_kind: None, field_section: None, skip: 0, data_left: 0, caps: list.with_capacity(
+        CAPSULE_MAX), cap_skip: 0, drained: false, streams: list.new(), rx: credit(0, 0, 0),
+        tx: credit(0, 0, 0))
 }
 
 /// Whether the application holds this session: it was emitted as Requested (server) or
@@ -361,6 +365,7 @@ fn start(mut w: Endpoint, mut e: quic.Endpoint, i: u64, mut out: List[Event]) {
     let c = w.conns[i].handle
     let mut pairs: List[(u64, u64)] = list.new()
     let header: u64 = int.widen(w.limits.header_bytes)
+    list.push(mut pairs, (h3_wire.SETTINGS_QPACK_MAX_TABLE_CAPACITY, 0))
     list.push(mut pairs, (h3_wire.SETTINGS_MAX_FIELD_SECTION_SIZE, header))
     if !w.conns[i].client {
         list.push(mut pairs, (h3_wire.SETTINGS_ENABLE_CONNECT_PROTOCOL, 1))

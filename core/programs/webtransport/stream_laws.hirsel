@@ -78,15 +78,19 @@ fn read_all(mut server: Side, s: webtransport.SessionHandle, id: quic.StreamId) 
 }
 
 /// bug: streams that arrive before their session are kept without bound, or are lost
-/// instead of handed over, or a refused session's buffered streams are left open.
+/// instead of handed over, or a refusal leaves them open. The server can also release
+/// CONNECT stream credit for early capsules before it accepts the request.
 /// oracle: draft-17 §4.6: past the buffer a stream is rejected with
 /// WT_BUFFERED_STREAM_REJECTED, the buffered ones belong to the session once it is
-/// accepted, and nothing waits for a session that will never be.
+/// accepted, and nothing waits for a session that will never be. WT-3 step 4 keeps
+/// CONNECT bytes after HEADERS unread until the server accepts.
 @test
 fn buffered_streams_bounded() -> Result[(), ()] {
     let l = limits(1024, 4, false)
     let buffered: u64 = int.widen(l.buffered)
-    let mut server = server_side(clone(l), true)
+    let mut t = webtransport.transport(l)
+    t.initial_max_stream_data = 256
+    let mut server = server_with_transport(clone(l), true, take t)
     let mut client = client_side(clone(l), false)
     let c = raw_client(mut client, mut server, l)
     let _ = raw_streams(mut client, c, hex_text(CLIENT_CONTROL_FLOW), false)
@@ -109,13 +113,39 @@ fn buffered_streams_bounded() -> Result[(), ()] {
             "a stream past the buffer is rejected, the rest are kept")
     }
     let first = send_request(mut client, c, connect_good())
+    // An early WT_DRAIN_SESSION followed by a greased HTTP/3 frame that fills the window.
+    let mut early = hex_text("00 05 800078ae 00 21 4200")
+    for _ in 0u64 .. 512 {
+        list.push(mut early, 0)
+    }
+    let written = result.unwrap(quic.write(mut client.q, c, first, early, false))
+    if written < 7 || written == list.len(early) {
+        fail("the early DATA fits but exhausts the initial CONNECT stream credit")
+    }
     settle(mut client, mut server, 3)
     let hs = requested_handles(server.app)
     expect(list.len(hs), 1, "the CONNECT is Requested")
     expect(list.len(streams_of(server.app, hs[0])), 0, "no stream is handed over before Accept")
+    expect(result.unwrap(quic.write(mut client.q, c, first, b"\x00", false)), 0,
+        "unanswered CONNECT does not release stream credit for early DATA")
     accept_session(mut server, hs[0])
     settle(mut client, mut server, 4)
     expect(status_of(mut client, c, first), 200, "the session is accepted")
+    expect(result.unwrap(quic.write(mut client.q, c, first, b"\x00", false)), 1,
+        "acceptance releases CONNECT stream credit")
+    let mut ready = false
+    let mut drained = false
+    for event in server.app {
+        if let Ready(s: s, ..) = event {
+            ready = s == hs[0]
+        }
+        if let Draining(s) = event {
+            drained = ready && s == hs[0]
+        }
+    }
+    if !drained {
+        fail("the early drain is delivered after Ready")
+    }
     let got = streams_of(server.app, hs[0])
     expect(list.len(got), buffered, "the buffered streams are handed over on Accept")
     for n in 0u64 .. buffered {

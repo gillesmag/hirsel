@@ -19,7 +19,7 @@ fn same(a: u64, b: u64, take what: String) {
 
 /// bug: A WT-1 codepoint, an RFC 9114/9204/9220/9297 registry value or the draft-17 §4.4
 /// application-code mapping is mistyped, so a peer reads our settings, capsules or errors
-/// as something else.
+/// as something else, or the control stream omits the zero capacity required by WT-6.
 /// oracle: draft-ietf-webtrans-http3-17 §4.2, §4.3, §4.4 (Figure 4) and §9; RFC 9114 §6.2,
 /// §7.2, §8.1, §11.2; RFC 9204 §4.2, §5, §6; RFC 9220 §3; RFC 9297 §2.1.1, §3.2, §5.
 /// Values copied by hand from the documents.
@@ -108,6 +108,20 @@ fn codepoints_match_draft() -> Result[(), ()] {
     if h3_wire.application_code_of(0x52e4a40fa8fa) != Some(30u32) || h3_wire.application_code_of(
         0x52e5ac983162) != Some(0xffffffffu32) {
         fail("the inverse of draft-17 Figure 4")
+    }
+    let l = limits(1024, 4, false)
+    let mut server = server_side(clone(l), true)
+    let mut client = client_side(clone(l), false)
+    let c = raw_client(mut client, mut server, l)
+    let mut control: Bytes = list.with_capacity(128)
+    let id: quic.StreamId = StreamId(3)
+    let _ = result.unwrap(quic.read(mut client.q, c, id, mut control))
+    let head = option.unwrap(h3_wire.read_head(control, 1, list.len(control)))
+    same(head.kind, 0x04, "the control stream starts with SETTINGS")
+    let settings = result.unwrap(h3_wire.read_settings(control, 1 + head.head, 1 + head.head +
+        head.len))
+    if h3_wire.setting(settings, 0x01) != Some(0u64) {
+        fail("SETTINGS explicitly advertises zero QPACK table capacity")
     }
     Ok(())
 }
