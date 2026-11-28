@@ -516,6 +516,7 @@ fn on_observed_change(mut a: CascadeAdapter, mut hub: LinkHub, now: router.Monot
                 let rname: Bytes = clone(a.rooms[ri].room_name)
                 purge_repair_fenced(mut a, rname, pid, ep)
                 let boot = router.boot_time(a.clock)
+                send_applied_fences(mut a, mut hub, ri, boot)
                 flush_pending_fence_acks(mut a, mut hub, boot)
             }
         },

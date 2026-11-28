@@ -453,6 +453,7 @@ fn partition_fence_fails_closed(tasks: Tasks) -> Result[(), ()] waits {
 
 // ---- K2: fence_reaches_every_node ----
 type K2HomeOut: send {
+    early_wire_fence: bool,
     revoke_ok: bool,
     acks_seen: u64,
     rejoin_fenced: bool,
@@ -486,6 +487,7 @@ fn k2_home_task(take cfg: K3HomeCfg) -> K2HomeOut waits {
     let mut revoke_seq: Option[u64] = None
     let mut revoke_ok = false
     let mut acks = 0u64
+    let mut early_wire_fence = false
     let mut events: List[cascade.LinkEvent] = list.new()
     let end = 1600 * MS
     while host.mono_ns(home_clock) < end {
@@ -504,6 +506,11 @@ fn k2_home_task(take cfg: K3HomeCfg) -> K2HomeOut waits {
         if revoke_seq == None && ms >= 500 {
             let fseq = result.unwrap(cascade.begin_revoke(mut n.a, mut hub, mut dir, b"room-k2", 5,
                 1))
+            for tr in cascade.take_fence_trace(mut n.a) {
+                if tr.kind == TraceFence && tr.seq == fseq {
+                    early_wire_fence = true
+                }
+            }
             // Before local router applies Revoke, poll_revoke MUST return false!
             if cascade.poll_revoke(mut n.a, mut hub, b"room-k2", fseq, router.boot_time(
                 home_clock)) {
@@ -571,10 +578,10 @@ fn k2_home_task(take cfg: K3HomeCfg) -> K2HomeOut waits {
         Error(Term(t)) => t == 2,
         _ => false,
     }
-    K2HomeOut(revoke_ok: revoke_ok, acks_seen: acks, rejoin_fenced: rejoin_fenced,
-        dropped_fenced: dropped_f, dropped_edge_waited: dropped_edge_waited,
-        stale_home_err_term: stale_err, new_home_fenced_rejoin: new_fenced_rejoin,
-        new_home_dropped_media: new_dropped)
+    K2HomeOut(early_wire_fence: early_wire_fence, revoke_ok: revoke_ok, acks_seen: acks,
+        rejoin_fenced: rejoin_fenced, dropped_fenced: dropped_f,
+        dropped_edge_waited: dropped_edge_waited, stale_home_err_term: stale_err,
+        new_home_fenced_rejoin: new_fenced_rejoin, new_home_dropped_media: new_dropped)
 }
 
 fn k2_edge_task(take cfg: K7EdgeCfg) -> K2EdgeOut waits {
@@ -639,7 +646,8 @@ fn k2_edge_task(take cfg: K7EdgeCfg) -> K2EdgeOut waits {
         rejoin_refused_fenced: rejoin_refused, dropped_fenced: stale_after_fenced)
 }
 
-/// bug: revoke returns before local `router.Observer` and every edge acknowledge, allows a
+/// bug: the home sends Fence before applying RTC-7 locally, or revoke returns before its
+/// `router.Observer` and every edge acknowledge, allows a
 /// fenced participant to rejoin or send media, forgets an unlinked edge in the grant ledger,
 /// loses a committed fence across home failover, or fails to return `Err(Term)` when the
 /// home lost its term.
@@ -679,6 +687,9 @@ fn fence_reaches_every_node(tasks: Tasks) -> Result[(), ()] waits {
     let ea = result.unwrap(task.join(take t_a))
     let eb = result.unwrap(task.join(take t_b))
     result.unwrap(task.join(take net_task))
+    if hs.early_wire_fence {
+        fail("home sent Fence before its local RTC-7 barrier")
+    }
     if !hs.revoke_ok || hs.acks_seen != 2 || !hs.rejoin_fenced {
         fail("revoke did not wait for both edges' FenceAcks or hold locally on home")
     }

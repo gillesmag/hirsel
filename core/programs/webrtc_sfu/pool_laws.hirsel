@@ -173,14 +173,41 @@ fn answers_of(mut u: units.Unit, room: peer.RoomId, refused: bool) -> u64 {
     n
 }
 
+fn cascade_revoke_order() -> Result[(), router.RouterError] {
+    let mut w = three_units(2958)
+    units.set_cascade(mut w.u0, option.unwrap(units.virtual_unit(2)))?
+    let room = option.unwrap(units.next_room(mut w.u0))
+    let mut log: List[Wire] = list.new()
+    let _ = settle(mut w, 0, Open(room: room, limits: room_limits()), mut log)
+    let who = gen_of(7)
+    units.begin(mut w.u0, 0, Revoke(room: room, id: 7, epoch: 1))?
+    // Unit 2 stands in for the cascade observer. Unit 1 has not turned yet.
+    units.take_control(mut w.u2, 0)
+    if router.fenced(units.router_of(w.u2), room, who) {
+        fail("cascade got the revoke before the media unit applied it")
+    }
+    units.take_control(mut w.u1, 0)
+    units.take_control(mut w.u0, 0)
+    units.take_control(mut w.u2, 0)
+    units.take_control(mut w.u0, 0)
+    if !router.fenced(units.router_of(w.u2), room, who) {
+        fail("cascade did not get the revoke after the media unit acknowledged it")
+    }
+    let _ = option.unwrap(units.finished(mut w.u0, room))?
+    Ok(())
+}
+
 /// bug: one room's revoke waits for another room's control backlog (one call in
 /// flight pool-wide), or a control post that finds a full inbox is lost or faults
-/// the pool, so its call never returns.
+/// the pool, so its call never returns. A cascade door applying Revoke too early can
+/// send Fence while a local media unit still routes the participant.
 /// oracle: docs/spec/webrtc.md RTC-10 W37 and The control plane, by hand: one call
 /// per room, `inflight` ordinary calls across the pool, fences outside the window,
-/// and a refused post made again at the next fence point.
+/// and a refused post made again at the next fence point. CAS-4 requires the home
+/// to complete its local RTC-7 fence before its cascade door can send Fence.
 @test
 fn pool_revoke_waits_for_no_other_room() -> Result[(), router.RouterError] {
+    cascade_revoke_order()?
     // Three ordinary calls in flight at once. Unit 1's control inbox holds
     // inflight + rooms = 4 orders.
     let plane = units.Plane(inflight: 3, rooms: 1, media_take: 1024)

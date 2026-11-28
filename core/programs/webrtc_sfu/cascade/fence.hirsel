@@ -19,8 +19,7 @@ pub type PendingRevoke {
     fence_seq: u64,
     participant: u64,
     epoch: u64,
-    committed: bool,
-    started_ms: router.BootMs
+    sent: bool
 }
 
 pub type LeaseLedgerEntry {
@@ -28,7 +27,6 @@ pub type LeaseLedgerEntry {
     peer: NodeId,
     handle: Option[quic.ConnectionHandle],
     room_num: u32,
-    linked: bool,
     fence_table_acked: bool,
     fence_table_seq: u64,
     fence_table_covers_seq: u64,
@@ -342,23 +340,37 @@ pub fn on_home_edge_attached(mut a: CascadeAdapter, mut hub: LinkHub, ri: u64,
     let li = ensure_lease(mut a.fence, rname)
     let ft_seq = a.rooms[ri].next_ctrl_seq
     a.rooms[ri].next_ctrl_seq += 1
-    let covers_seq = a.fence.leases[li].next_fence_seq - 1
+    let issued_seq = a.fence.leases[li].next_fence_seq - 1
+    let mut covers_seq = issued_seq
+    for pr in a.fence.pending_revokes {
+        if !pr.sent && pr.term == term && list.compare_bytes(pr.room_name, rname) == Equal {
+            covers_seq = pr.fence_seq - 1
+            break
+        }
+    }
+    let pending = if covers_seq < issued_seq {
+        Some(issued_seq)
+    } else {
+        None
+    }
     let existing = find_ledger(a.fence, rname, peer)
     match existing {
         Some(idx) => {
             a.fence.ledger[idx].handle = Some(h)
             a.fence.ledger[idx].room_num = rn
-            a.fence.ledger[idx].linked = true
             a.fence.ledger[idx].fence_table_acked = !a.fence.leases[li].enforced
             a.fence.ledger[idx].fence_table_seq = ft_seq
             a.fence.ledger[idx].fence_table_covers_seq = covers_seq
+            if pending != None {
+                a.fence.ledger[idx].pending_fence_seq = pending
+            }
         },
         None => {
             list.push(mut a.fence.ledger, LeaseLedgerEntry(room_name: clone(rname), peer: peer,
-                handle: Some(h), room_num: rn, linked: true,
-                fence_table_acked: !a.fence.leases[li].enforced, fence_table_seq: ft_seq,
-                fence_table_covers_seq: covers_seq, last_grant_ms: router.BootMs(ms: 0),
-                has_grant: false, pending_fence_seq: None, acked_fence_seq: 0))
+                handle: Some(h), room_num: rn, fence_table_acked: !a.fence.leases[li].enforced,
+                fence_table_seq: ft_seq, fence_table_covers_seq: covers_seq,
+                last_grant_ms: router.BootMs(ms: 0), has_grant: false, pending_fence_seq: pending,
+                acked_fence_seq: 0))
         },
     }
     if a.fence.leases[li].enforced {
@@ -408,7 +420,6 @@ pub fn on_link_lost(mut a: CascadeAdapter, h: quic.ConnectionHandle) {
     // Grant ledger outlives the link (CAS-5): mark unlinked, never remove!
     for i in 0u64 .. list.len(a.fence.ledger) {
         if a.fence.ledger[i].handle == Some(h) {
-            a.fence.ledger[i].linked = false
             a.fence.ledger[i].handle = None
         }
     }
@@ -446,11 +457,8 @@ pub fn reattach_edge_room(mut a: CascadeAdapter, mut hub: LinkHub, room_name: By
     Ok(rn)
 }
 
-/// CAS-4 step 0-2: Start a cross-node `revoke(room, participant, epoch)` on Home.
-/// Commits the fence to `RoomDirectory` first (compare-and-set on term), proposes
-/// `Change.Revoke` for local RTC-7 barrier, discards staged packets + room datagrams +
-/// repair history, and sends `Fence` on urgency-0 link control stream to EVERY linked edge
-/// while marking EVERY ledger entry (linked OR unlinked) as pending `fseq` (blocks renewals!).
+/// Commit the revoke and propose the home fence. The accepted local order releases
+/// each wire fence. The grant ledger retains outstanding grants across link loss.
 pub fn begin_revoke(mut a: CascadeAdapter, mut hub: LinkHub, mut dir: RoomDirectory,
     room_name: Bytes, participant: u64, epoch: u64) -> Result[u64, CascadeError] waits {
     let Some(ri) = find_room(a, room_name) else {
@@ -464,7 +472,6 @@ pub fn begin_revoke(mut a: CascadeAdapter, mut hub: LinkHub, mut dir: RoomDirect
         Error(Stale(term: t)) => return Error(Term(t)),
         Error(_) => return Error(Router(Suspended)),
     }
-    let boot = router.boot_time(a.clock)
     let now = router.monotonic_time(a.clock)
     // Step 1: propose local RTC-7 Revoke barrier and immediately purge staged/queued media & repair.
     list.push(mut a.changes, Revoke(room: room, id: participant, epoch: epoch))
@@ -474,26 +481,50 @@ pub fn begin_revoke(mut a: CascadeAdapter, mut hub: LinkHub, mut dir: RoomDirect
     let li = ensure_lease(mut a.fence, room_name)
     let fseq = a.fence.leases[li].next_fence_seq
     a.fence.leases[li].next_fence_seq += 1
-    // Step 2: send Fence to every linked edge in the grant ledger, and mark EVERY
-    // entry in the ledger (linked OR unlinked) as pending `fseq` (blocks renewals!).
     for idx in 0u64 .. list.len(a.fence.ledger) {
-        if list.compare_bytes(a.fence.ledger[idx].room_name, room_name) != Equal {
-            continue
-        }
-        a.fence.ledger[idx].pending_fence_seq = Some(fseq)
-        if a.fence.ledger[idx].linked {
-            if let Some(eh) = a.fence.ledger[idx].handle {
-                let ern = a.fence.ledger[idx].room_num
-                list.push(mut a.fence.trace, FenceTrace(kind: TraceFence, room_num: ern, term: term,
-                    seq: fseq, at_ms: boot.ms))
-                let _ = send_control(mut hub, eh, Fence(room_num: ern, term: term, seq: fseq,
-                    participant: participant, epoch: epoch))
-            }
+        if list.compare_bytes(a.fence.ledger[idx].room_name, room_name) == Equal {
+            a.fence.ledger[idx].pending_fence_seq = Some(fseq)
         }
     }
     list.push(mut a.fence.pending_revokes, PendingRevoke(room_name: clone(room_name), term: term,
-        fence_seq: fseq, participant: participant, epoch: epoch, committed: true, started_ms: boot))
+        fence_seq: fseq, participant: participant, epoch: epoch, sent: false))
     Ok(fseq)
+}
+
+fn send_applied_fences(mut a: CascadeAdapter, mut hub: LinkHub, ri: u64, boot: router.BootMs) {
+    let room = a.rooms[ri].room
+    let name: Bytes = clone(a.rooms[ri].room_name)
+    let term = a.rooms[ri].term
+    for i in 0u64 .. list.len(a.fence.pending_revokes) {
+        let (fseq, participant, epoch) = {
+            let pr = a.fence.pending_revokes[i]
+            if pr.sent || pr.term != term || list.compare_bytes(pr.room_name, name) != Equal {
+                continue
+            }
+            (pr.fence_seq, pr.participant, pr.epoch)
+        }
+        if !router.observer_fenced(a.obs, room, Gen(id: participant, epoch: epoch)) {
+            return
+        }
+        for j in 0u64 .. list.len(a.fence.ledger) {
+            if list.compare_bytes(a.fence.ledger[j].room_name, name) != Equal {
+                continue
+            }
+            let Some(h) = a.fence.ledger[j].handle else {
+                continue
+            }
+            let rn = a.fence.ledger[j].room_num
+            if let Ok(()) = send_control(mut hub, h, Fence(room_num: rn, term: term, seq: fseq,
+                participant: participant, epoch: epoch)) {
+                list.push(mut a.fence.trace, FenceTrace(kind: TraceFence, room_num: rn, term: term,
+                    seq: fseq, at_ms: boot.ms))
+            } else {
+                close_link(mut hub, h, ERR_MALFORMED_CTRL)
+                on_link_lost(mut a, h)
+            }
+        }
+        a.fence.pending_revokes[i].sent = true
+    }
 }
 
 /// CAS-4 step 4 / CAS-5: Advance pending revokes at `boot` (Home's lease clock).
@@ -505,11 +536,9 @@ pub fn poll_revoke(mut a: CascadeAdapter, mut hub: LinkHub, room_name: Bytes, fe
     let Some(ri) = find_room(a, room_name) else {
         return false
     }
-    let room = a.rooms[ri].room
-    // Local RTC-7 barrier must hold in `router.Observer` before revoke can settle.
     for pr in a.fence.pending_revokes {
         if pr.fence_seq == fence_seq && list.compare_bytes(pr.room_name, room_name) == Equal {
-            if !router.observer_fenced(a.obs, room, Gen(id: pr.participant, epoch: pr.epoch)) {
+            if !pr.sent {
                 return false
             }
             break
@@ -531,8 +560,7 @@ pub fn poll_revoke(mut a: CascadeAdapter, mut hub: LinkHub, room_name: Bytes, fe
             continue
         }
         if !a.fence.ledger[i].has_grant {
-            // Edge was never granted a lease in this term; cannot forward media.
-            a.fence.ledger[i].pending_fence_seq = None
+            // No lease to wait out. The fence still blocks grants until acknowledged.
             i += 1
             continue
         }

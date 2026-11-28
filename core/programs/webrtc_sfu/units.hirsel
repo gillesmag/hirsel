@@ -667,6 +667,7 @@ fn answered(mut u: Unit, now: u64, room: peer.RoomId, seq: u64, from: u16, take 
     u.calls[i].change = Some(given)
     u.calls[i].fmtp = clone(fmtp)
     let home = u.calls[i].home
+    let cascade = revoke_door(u, given)
     let n: u64 = list.len(u.doors)
     for k in 0u64 .. n {
         let to: u16 = int.narrow(k)
@@ -677,17 +678,42 @@ fn answered(mut u: Unit, now: u64, room: peer.RoomId, seq: u64, from: u16, take 
             let _ = router.apply_with_fmtp(mut u.r, now, given, fmtp, mut u.out)
         } else {
             u.calls[i].waiting = u.calls[i].waiting | (1 << k)
-            order(mut u, i, to)
+            if cascade != Some(to) {
+                order(mut u, i, to)
+            }
         }
     }
     complete(mut u, i)
+}
+
+// A cascade door can send a fence or its acknowledgement upon receiving Revoke.
+// Dispatch its order after the other units have applied the local barrier.
+fn revoke_door(u: Unit, change: router.Change) -> Option[u16] {
+    if let Revoke(..) = change {
+        let v = u.cascade?
+        return Some(virtual_index(v))
+    }
+    None
 }
 
 // A call every unit has acknowledged is over: its answer waits for `finished`, and
 // its room may admit its next change.
 fn complete(mut u: Unit, i: u64) {
     if u.calls[i].waiting != 0 {
-        return
+        let Some(change) = u.calls[i].change else {
+            return
+        }
+        let Some(to) = revoke_door(u, change) else {
+            return
+        }
+        if u.calls[i].waiting != 1u64 << int.widen(to) {
+            return
+        }
+        if let Some(Ok(_)) = u.calls[i].answer {
+            order(mut u, i, to)
+            return
+        }
+        u.calls[i].waiting = 0
     }
     let Some(change) = replace(mut u.calls[i].change, None) else {
         return
