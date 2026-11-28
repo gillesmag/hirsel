@@ -17,19 +17,14 @@ draft revisions identify the editions.
 | Transport-wide sequence numbers and feedback | [draft-holmer-rmcat-transport-wide-cc-extensions-01 §§2–3](https://datatracker.ietf.org/doc/html/draft-holmer-rmcat-transport-wide-cc-extensions-01#section-2) |
 | Congestion control | Delay-based model of [draft-ietf-rmcat-gcc-02 §5](https://datatracker.ietf.org/doc/html/draft-ietf-rmcat-gcc-02#section-5), with the detector, loss model and probing policy of RTP-9 |
 | VP8, VP9 and H.264 payload descriptors | [RFC 7741 §4](https://www.rfc-editor.org/rfc/rfc7741#section-4), [RFC 9628 §4.2](https://www.rfc-editor.org/rfc/rfc9628#section-4.2), [RFC 6184 §§5.1, 5.7–5.8](https://www.rfc-editor.org/rfc/rfc6184#section-5.1) |
-| AV1 dependency descriptor | [AOMedia RTP Payload Format for AV1, edition 1.0.0, Appendix A](https://aomediacodec.github.io/av1-rtp-spec#appendix-a-dependency-descriptor-rtp-header-extension) |
+| AV1 dependency descriptor | [AOMedia RTP Payload Format for AV1](https://aomedia.org/specifications/av1/), [edition 1.0.0](https://api.github.com/repos/AOMediaCodec/av1-rtp-spec/releases/212954030), Appendix A |
 | Video repair | Browser FlexFEC-03, single-SSRC short mask, [draft-ietf-payload-flexible-fec-scheme-03 §§4.2, 6.2–6.3](https://datatracker.ietf.org/doc/html/draft-ietf-payload-flexible-fec-scheme-03#section-4.2). RTP-14 specifies the mask indexing. |
 
-RTP-3 uses the experimental extensions defined by the [libwebrtc edition
-shipped with Chromium 130.0.6723.58][webrtc]. Their wire definitions are
-[absolute send time][ast], [playout delay][delay], [absolute capture time][act]
-and [video layers allocation 00][vla].
-
-[webrtc]: https://chromium.googlesource.com/chromium/src/+/refs/tags/130.0.6723.58/third_party/webrtc
-[ast]: https://webrtc.googlesource.com/src/+/branch-heads/6723/docs/native-code/rtp-hdrext/abs-send-time/README.md
-[delay]: https://webrtc.googlesource.com/src/+/branch-heads/6723/docs/native-code/rtp-hdrext/playout-delay/README.md
-[act]: https://webrtc.googlesource.com/src/+/branch-heads/6723/docs/native-code/rtp-hdrext/abs-capture-time/README.md
-[vla]: https://webrtc.googlesource.com/src/+/branch-heads/6723/docs/native-code/rtp-hdrext/video-layers-allocation00/README.md
+RTP-3 uses the libwebrtc edition pinned by the
+[Chromium 130.0.6723.58 dependency manifest](https://chromium.googlesource.com/chromium/src/+/refs/tags/130.0.6723.58/DEPS).
+The [reference implementation's extension definitions at that commit](https://webrtc.googlesource.com/src/+/28b793b4dd275bf2b901b87e01c0ee8d4f5732fc/docs/native-code/rtp-hdrext/)
+give the wire formats in the `README.md` files for `abs-send-time`,
+`playout-delay`, `abs-capture-time` and `video-layers-allocation00`.
 
 ## Boundaries
 
@@ -41,7 +36,7 @@ keys or sockets.
 The session authenticates incoming RTP and RTCP before any input can change
 stream state. Stateless readers may inspect unauthenticated bytes. SRTP uses
 RTP-1 to locate the clear header and RTP-2 to estimate the packet index.
-Each state-changing packet operation takes the authenticated extended index.
+Each state-changing RTP packet operation takes the authenticated extended index.
 [DTLS and SRTP](dtls.md) own protection and replay. The caller obtains frame
 facts from `media_bits`. The [forwarding service](webrtc.md) owns negotiation,
 routing, subscriber authority, layer selection and revocation.
@@ -245,7 +240,7 @@ return a range in the packet without allocating a string.
 | `DependencyDescriptor` | `https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension` | 3–255 bytes. Returns the unchanged range for `media_bits.dependency` to read against the stream's structure. |
 | `Mid` | RFC 9143 §15.2 | 1–255 SDP token characters per RFC 8866 §9. |
 | `Rid`, `RepairedRid` | RFC 8852 §3 | 1–255 ASCII alphanumerics. An underscore legal in SDP cannot appear in the wire ID. |
-| `VideoOrientation` | `urn:3gpp:video-orientation` | Carries the basic CVO octet unchanged. The forwarder does not rotate the picture. |
+| `VideoOrientation` | `urn:3gpp:video-orientation` | The reader and writer carry the basic CVO octet unchanged, including reserved bits. The low two bits give the rotation. The forwarder leaves the picture as received. |
 | `PlayoutDelay` | `http://www.webrtc.org/experiments/rtp-hdrext/playout-delay` | Returns the 12-bit minimum and maximum in wire units. Rejects reversed bounds. |
 | `AbsCaptureTime` | `http://www.webrtc.org/experiments/rtp-hdrext/abs-capture-time` | Returns the NTP capture time and optional signed clock offset. Accepts the 8- and 16-byte forms. |
 | `VideoLayersAllocation` | `http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00` | Returns an `Allocation`. Rejects a truncated field, an incomplete or surplus size trailer, a rate above the maximum allocation target rate, or a stream index beyond the last active stream. |
@@ -366,10 +361,12 @@ SSRC, skipping RFC 3550 Appendix A.1 probation. RTX arrivals count on their
 own SSRC. Delivery of the original or a repair belongs to RTP-6.
 
 A packet at least the dropout threshold ahead or the misorder threshold
-behind the highest is `Held` and contributes nothing yet. A successor at the
-held index plus one returns `Restarted`, counting the held packet as the
-first of the restarted statistics. Any other packet clears the hold and
-is counted normally. RTP-2 owns the crypto index.
+behind the highest is out of range. Follow the restart test in RFC 3550
+Appendix A.1. An in-range packet counts normally and leaves the hold intact.
+An out-of-range packet at the held index plus one returns `Restarted` and
+counts both packets, starting at the held index. Any other out-of-range
+packet becomes the held packet and returns `Held` without being counted.
+RTP-2 owns the crypto index.
 
 Reports use RFC 3550 §6.4.1 and Appendix A.3 for expected, interval fraction,
 signed cumulative loss, extended highest, LSR and DLSR. Count duplicates
@@ -398,7 +395,7 @@ as a subscriber report.
 ```hirsel signatures rtp/loss
 // module loss
 pub type NackConfig { window: u32, retry_ns: u64, tries: u8, max_age_ns: u64 }
-pub type Gap: key = Tracked | Reset
+pub type Gap: key = Tracked | BelowWindow | Reset
 pub type Due: key = Done(Option[u64]) | More
 pub opaque type Losses
 pub opaque type Keyframes
@@ -420,7 +417,9 @@ clear the same missing index. Repeated arrivals have no further effect.
 `on_packet` tracks intervening missing indices on a forward advance. If the
 number missing exceeds `window`, it discards earlier gaps and returns
 `Reset`. The caller asks for a keyframe. An older arrival only clears its
-own index within the window. An index outside the window answers `Reset`. RTP-12 owns admission of the window.
+own index within the window. An arrival below the window returns
+`BelowWindow`, leaves the window intact and triggers no keyframe request.
+RTP-12 owns admission of the window.
 
 An index is due immediately, then after the greater of `retry_ns` and the
 available RTT. At `tries` requests or age `max_age_ns` it expires without
@@ -582,11 +581,11 @@ statuses actually written. With nothing pending, `write` returns zero.
 ```hirsel signatures rtp/bwe
 // module bwe
 pub type Usage: key = Normal | Overuse | Underuse
-pub type Config { start_bps: u64, min_bps: u64, max_bps: u64 }
+pub type Config { start_bps: u64, min_bps: u64, max_bps: u64, arrival_slots: u32 }
 pub opaque type Bwe
 
-pub fn bwe(c: Config) -> Bwe
-pub fn on_acked(mut b: Bwe, acked: View[List[twcc.Acked]], now_ns: u64, rtt_ns: Option[u64])
+pub fn bwe(c: Config) -> Result[Bwe, Capacity]
+pub fn on_acked(mut b: Bwe, acked: View[List[twcc.Acked]], now_ns: u64, rtt_ns: Option[u64]) -> Result[(), Capacity]
 pub fn target(b: Bwe) -> u64
 pub type Cluster: key { id: u32, rate_bps: u64, packets: u32, min_ns: u64 }
 pub fn probe(mut b: Bwe, want_bps: u64, now_ns: u64) -> Option[Cluster]
@@ -609,10 +608,11 @@ each send time half up to a whole millisecond relative to the first send
 seen. Keep arrival times in microseconds. Skip packets sent before that
 origin or before the current group's first send. A packet joins if its send
 time equals the group's latest send, or if its propagation delta is negative,
-its arrival delta is within the burst arrival interval and its arrival is
-within the burst duration of the first. The propagation delta is the arrival delta
-less the send delta, both taken from the group's latest times. Otherwise begin a group only when the send interval from the group's
-first packet exceeds the arrival-group send interval.
+its arrival delta is at most the burst arrival interval and the time since
+the group's first arrival is less than the burst duration. The propagation
+delta is the arrival delta less the send delta, both taken from the group's
+latest times. Otherwise begin a group only when the send interval from the
+group's first packet exceeds the arrival-group send interval.
 
 Use the latest send and arrival times in each group. Two successive completed
 groups supply a send and arrival delta. The later arrival is the detector
@@ -641,8 +641,11 @@ above threshold plus the adaptation margin skips adaptation but advances
 the update time.
 
 The acknowledged rate `R` counts bytes strictly after the latest remote
-arrival minus the acked-rate window. Divide their bits by the span from the
-oldest included arrival to the latest, floored at the minimum span. Once an
+arrival minus the acked-rate window. The caller chooses `arrival_slots` at
+construction. If the window would retain more than that many arrivals after
+the batch, `on_acked` returns `Capacity` and leaves the controller unchanged.
+Divide the retained bits by the span from the oldest included arrival to
+the latest, floored at the minimum span. Once an
 arrival exists, run rate control once per feedback batch after taking its
 packets. Start in Increase. Overuse selects Decrease, Underuse selects Hold.
 Normal moves Decrease to Hold and Hold to Increase, and keeps Increase.
@@ -722,9 +725,9 @@ configured loss candidate factors. A repeated candidate cannot win a tie
 against its first occurrence. Each candidate is capped at the greater of the
 working rate and the following upper bound. Start with the least of
 `max_bps`, the recovery limit while loss-limited, the instant bound and `A`.
-Add the acked rate times whole milliseconds since the last reduction,
-capped at the ramp-up interval, divided by 1,000. Choose the first maximum
-objective and its inherent loss.
+If an acked rate and a last reduction exist, cap the elapsed time since
+that reduction at the ramp-up interval. Add `acked · floor(elapsed_ns / 1,000,000) / 1,000`
+to the bound. Choose the first maximum objective and its inherent loss.
 
 A winner below the working rate records a reduction at the observation end.
 Average loss above the winner's inherent loss prevents a rise. While
@@ -732,8 +735,8 @@ loss-limited, cap the winner at the recovery limit within the recovery
 interval after its window opens. On a loss-limited increase with an acked
 rate, cap it at the larger of the working rate and `acked · growth_factor`.
 Use the held growth factor if there is a hold rate and `acked` is below
-the hold comparison factor times that rate. A winner equal to the working
-rate in Decreasing takes the next whole bit/s.
+the hold comparison factor times that rate. If this growth cap brings an
+increase back to the working rate in Decreasing, add one bit/s.
 
 Set `lower = max(min_bps, acked)` (just `min_bps` without an acked rate),
 and `bounded = max(min(winner, A, instant_bound), lower)`. If this cuts the
@@ -760,10 +763,11 @@ and probe measurement, once an acked rate exists, apply these rules in order.
 2. A measured probe sets `L` and the working rate to `A`.
 3. Record the acked rate and update from this batch and `A`.
 
-The delay response reduces the target on a growing queue. During idle periods
-the detector threshold decays to its floor. The loss response settles near
-the policed rate on a congested link without a queue and sustains the offered
-rate under steady random loss on a link with room.
+The delay response reduces the target on a growing queue. Under steady
+uncongested traffic the detector threshold decays to its floor as detector
+points arrive. The loss response settles near the policed rate on a congested
+link without a queue and sustains the offered rate under steady random loss
+on a link with room.
 
 ### Probing
 
@@ -776,8 +780,10 @@ to `probe_sent(id, index)`. Probe padding uses the RTX identity if available,
 otherwise the RTP-11 media padding position after a frame end.
 
 Members have strictly increasing transport indices. Ignore a wrong ID, a
-non-increasing index or a member beyond the cluster's reserve. The reserve
-accounts for `rate · duration / (8 · minimum_probe_bytes) + 2` members.
+non-increasing index or a member beyond the cluster's reserve. Reserve the
+greater of the cluster's packet minimum and
+`floor(rate · duration / (8 · minimum_probe_bytes)) + 2` members, with rate
+in bit/s and duration in seconds.
 Membership ends at the first packet meeting both the minimum count and
 duration since the first send, judged from feedback send times. Media count
 toward that boundary. The pacer can therefore send probes beyond the end
@@ -812,7 +818,7 @@ pub fn probe[Q](mut p: Pacer[Q], c: bwe.Cluster, now_ns: u64)
 pub fn cluster[Q](p: Pacer[Q]) -> Option[u32]
 pub fn push[Q](mut p: Pacer[Q], stream: u32, class: Class, size: u32, now_ns: u64, take q: Q) -> Result[(), Q]
 pub fn poll[Q](mut p: Pacer[Q], now_ns: u64) -> Next[Q]
-pub fn remove[Q](mut p: Pacer[Q], stream: u32, mut out: List[Q]) -> u64
+pub fn remove[Q](mut p: Pacer[Q], stream: u32, max: u32, mut out: List[Q]) -> Result[u64, Capacity]
 ```
 
 The pacer takes RTP byte counts before protection, including headers. Admit
@@ -837,6 +843,7 @@ the named time is paid.
 | Condition in priority order | Result |
 |---|---|
 | Audio queued | Send the oldest audio even with debt. |
+| Effective pacing rate zero | Return `Idle`. Paced packets stay queued with no send deadline until the rate or queue changes. |
 | Other packet queued | Once media debt clears, send the oldest of the highest class, in order Retransmit, Video, Padding. Otherwise wait for that debt. |
 | Active probe cluster | With media debt clear, return `Probe(id, pad)`. Otherwise wait. |
 | Padding rate set | With both debts clear, return `Pad(pad)`. Otherwise wait until both clear. |
@@ -851,11 +858,13 @@ header length as the padding count.
 duration. It ends at the first probe satisfying both its packet count and
 minimum duration. `cluster` returns the active ID so media leaving meanwhile
 can contribute to RTP-9. Each probe's local send time is the answering poll's
-time. A running cluster with empty queues still yields a probe or wait.
+time. A running cluster with a positive rate and empty queues still yields
+a probe or wait.
 
 Non-audio sends respect the debt, with at most one packet beyond the pacing
-rate times the interval. `remove(stream)` hands back every queued value for
-that stream and returns the count.
+rate times the interval. `remove` appends every queued value for the stream
+to `out` and returns the count. If the count exceeds `max` or the spare
+slots in `out`, it returns `Capacity` with queue and output intact.
 
 ## RTP-11: Stream rewriting and layer switching
 
@@ -919,11 +928,12 @@ payload interpretation.
 | H.264 | Start must begin an access unit. A FU start alone is insufficient. An IDR requires usable SPS and PPS for this source already on the leg or carried with it. |
 | AV1 | Every indication except Not Present sets the target's need. Switch requires a Switch indication and forwarded dependencies according to its protecting chains. Without a protecting chain only a keyframe establishes a switch. |
 
-For H.264 the caller passes the adapter `after_end`: the immediately
-preceding source index arrived and ended an access unit by marker or
-timestamp change. A
-missing predecessor makes `start` false and can delay a switch. It leaves the
-decision for packets of an existing frame intact. Track parameter sets per
+For H.264 the caller passes `after_end` to the adapter. It is true for the
+first packet of a source and the first packet after a restart. Otherwise it
+is true only if the last recorded source index immediately precedes this
+packet and either carried the marker or had a different timestamp. A
+missing predecessor then makes `start` false and can delay a switch. The
+decision for packets of an existing frame still applies. Track parameter sets per
 source and leg, including those carried by the pending packet. Discard the
 old source's leg sets at a switch. Matching parameter-set IDs from another
 source cannot make an IDR decodable.
@@ -931,8 +941,8 @@ source cannot make an IDR decodable.
 [RTC-6](webrtc.md#rtc-6-layers-dynacast-and-active-speakers) owns target
 numbering. `rtp` tests bits without inferring quality from their numbers.
 At frame start the adapter marks targets contained by the current target
-as switchable, including lower temporal targets for VP8 and H.264. Fewer
-switch bits delay the switch until the next eligible frame.
+as switchable, including lower temporal targets for VP8. Fewer switch bits
+delay the switch until the next eligible frame.
 
 `target(Off)` stops forwarding. `Layer(source, i)` outside the 32-bit mask
 returns `Unrepresentable`. Within a source the new target needs a start
@@ -966,17 +976,18 @@ A forwardable packet below the highest sealed index returns `Late(index, ts)`.
 SRTP's sender cannot seal it on the media SSRC. Send it as RTX with that OSN
 when negotiated, otherwise drop it. [TLS-8](tls.md#tls-8-packet-ciphers-and-key-agreement)
 
-`pad` uses the next outgoing index and latest forwarded timestamp only after
+`pad` uses the next outgoing index and highest forwarded timestamp only after
 a frame end on an open, current stream. Otherwise it returns `None`.
 `paddable` predicts that result. Later source indices, starting just above
 the highest seen, shift up one place. Earlier packets retain their ranges.
 
 ### Timestamps and reports
 
-The extended outgoing media timestamp never goes back. Within a generation the output is `ts − offset`, modulo `2^32` on the wire.
-Preserve every source timestamp difference. At a switch, `switch_index`
-returns the first output index of the new generation for RTP-7's history
-gate. The first new output follows the last output index by one.
+Within a generation the output is `ts − offset`, modulo `2^32` on the wire.
+This preserves source timestamp differences, including zero and negative
+differences (RFC 3550 §5.1). `last_out` is the highest extended timestamp
+forwarded so far. At a switch, `switch_index` returns the first output
+index of the new generation for RTP-7's history gate. The first new output follows the last output index by one.
 
 Keep the latest SR and arrival time for each current or pending source only.
 Extend the SR timestamp with RTP-2 against that source's latest presented
@@ -992,13 +1003,14 @@ unusable.
   the old source's offset places the result on the subscriber's timeline.
 - Otherwise use `last_out + floor((at_ns − last_at_ns) · clock / 10⁹)`.
 - Clamp to at least `last_out + 1`. B's offset is its accepted timestamp
-  less this anchor. Preserve B's differences from there.
+  less this anchor.
 
 `sr_timestamp(now_ns)` consumes the sender report opportunity. With no packet
 forwarded since the last report it returns `None` for an RR. With a usable
 current SR it returns `rtp + floor((now_ns − sr_at_ns) · clock / 10⁹) − offset`.
 Without one it returns `last_out + floor((now_ns − last_sent_ns) · clock /
-10⁹)`. The last send time here is the packet's presentation time. Both
+10⁹)`. Use the presentation time of the latest packet that set or equalled
+`last_out` for `last_sent_ns` and `last_at_ns`. Both
 answers wrap to 32 bits. A report time before the anchor uses signed floor.
 
 ### Codec counters
@@ -1024,13 +1036,14 @@ decision has left the `slots` window gives `Full`.
 
 ## RTP-12: State, charges and close
 
-Constructors for histories, logs, pacers, loss windows, rewrite ranges and
-frames, and codec counters require positive sizes. Zero gives `Capacity`.
+Constructors for histories, logs, pacers, loss windows, BWE arrival windows,
+rewrite ranges and frames, and codec counters require positive sizes. Zero
+gives `Capacity`.
 A RED ring at depth zero keeps nothing and charges nothing. Each constructor
 admits its complete charge or returns `Capacity`; drop refunds it. Compute
 charges with checked arithmetic rounded up to whole bytes. For a loss window
-the bitmap costs `ceil(window / 8)` plus 17 bytes per index for two times
-and the retry count. [MEM-24](budgets.md#mem-24-logical-charges)
+the bitmap costs `8 · ceil(window / 64)` bytes. Add 17 bytes per index for
+two times and the retry count. [MEM-24](budgets.md#mem-24-logical-charges)
 
 Per-packet operations allocate nothing, grow no list and admit no charge.
 The caller supplies space for output lists. Each append operation takes an
@@ -1039,9 +1052,10 @@ owns the partial-result and retry contract. RTP-8 owns feedback refusal
 and cursor retention. RTP-9 owns per-cluster reservation.
 
 At the forwarding service's revocation fence, close the rewrite, clear the
-history and remove the stream's queued packets. These operations complete
-synchronously. Later packets drop, no earlier NACK can retrieve an entry and
-the caller gets all queued values back. Dropping the remaining per-stream
+history and remove the stream's queued packets. Supply a bound and spare
+output slots sufficient to return every queued value for that stream in one
+`remove` call. These operations complete synchronously. Later packets drop
+and no earlier NACK can retrieve an entry. Dropping the remaining per-stream
 state refunds its charge. Once the fence completes, no pending packet for
 that stream can leave. Other streams are unaffected.
 
@@ -1049,12 +1063,12 @@ that stream can leave. Other streams are unaffected.
 
 ```hirsel signatures rtp/red
 // module red
-pub type Error: key = Short | Overrun
+pub type Error: key = Short | Overrun | Capacity
 pub type Block { pt: u8, offset: u16, at: u64, len: u64 }
 pub const MAX_OFFSET: u32 = 16383
 pub const MAX_BLOCK: u64 = 1023
 
-pub fn parse(pkt: Bytes, from: u64, len: u64, mut out: List[Block]) -> Result[(), Error]
+pub fn parse(pkt: Bytes, from: u64, len: u64, max: u32, mut out: List[Block]) -> Result[(), Error]
 pub fn primary(pkt: Bytes, from: u64, len: u64) -> Result[Block, Error]
 
 pub opaque type Ring
@@ -1074,11 +1088,13 @@ RTC-5 owns session mapping, choice of loss samples and per-leg negotiation.
 
 `parse` returns RFC 2198 §3 block views into the supplied range in wire order,
 with payload type, timestamp offset (zero for the primary), byte offset and
-length. It clears the output first. Empty input, an incomplete header or
-no final header is `Short`. Redundant lengths extending beyond the payload
-give `Overrun`. On either error the output is empty. A zero-length primary
-is valid. `primary` checks the same range and returns only the primary.
-Both readers are stateless.
+length. Empty input, an incomplete header or no final header is `Short`.
+Redundant lengths extending beyond the payload give `Overrun`. On either
+wire error the output is empty. A zero-length primary is valid. For a valid
+payload, count all blocks including the primary. If the count exceeds `max`
+or the reserved slots in `out`, return `Capacity` with the output intact.
+On success replace the output with the block views. `primary` checks the
+same range and returns only the primary. Both readers are stateless.
 
 A stream's ring retains primaries by extended index. A depth above the
 maximum ring depth gives `Capacity`; depth zero is defined by RTP-12.
@@ -1130,8 +1146,8 @@ pub fn size(p: Policy, c: Class) -> u8
 Use draft-03 §4.2 figure 10 with R and F clear, one protected SSRC, zero
 reserved bits and only the first 15-bit mask word (K set). In browser wire
 order its first data bit covers SN base itself: a packet at offset `d`
-sets `0x4000 >> d`. This follows the draft's §3.2 definition of bit `i`
-and the browser reader, where §4.2 also describes an offset of `j + 1`.
+sets `0x4000 >> d`. The browser reader follows the draft's §3.2 indexing
+(`base + i`). Section 4.2 describes the same mask as `base + j + 1`.
 The 20-byte header and parity body follow §§6.2–6.3. XOR the header recovery
 fields and the bytes after the fixed RTP header, zero-extending shorter
 packets. With exactly one loss, XOR the other members into the repair and
