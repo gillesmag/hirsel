@@ -1,4 +1,4 @@
-use super::{Error, Reader};
+use super::{Error, Reader, Recovery};
 
 pub struct HttpDefault {
     pub definition: u64,
@@ -117,6 +117,12 @@ pub(super) fn generate(
             let mut key = entry.identity.clone();
             key.extend(entry.args_fp.to_le_bytes());
             key.extend(entry.result_fp.to_le_bytes());
+            // Match Runner's entry_key, including the recovery option tag.
+            key.push(match entry.recovery {
+                None => 0,
+                Some(Recovery::Recovered) => 1,
+                Some(Recovery::Unrecovered) => 2,
+            });
             (key, (i, entry))
         })
         .collect::<std::collections::BTreeMap<_, _>>();
