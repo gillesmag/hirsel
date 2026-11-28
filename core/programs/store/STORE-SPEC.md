@@ -696,7 +696,7 @@ pub fn admit(mut db: Db, stream: StreamKey, p: u64, d: RequestDigest) -> Result[
 pub type Stored { reply: Bytes }   // v2.30 AN2: the saved reply, unchanged
 ```
 
-**S7. Recovered stream positions.** The head reserves an eligible position in this open before running the call. Its move-only `Completion` identifies the stream, position, digest and reservation. The reservation consumes no branch version and writes no journal frame. Only the holder can finish it. A parked attempt keeps its reservation. Releasing a failed reservation makes the position eligible again for either digest, subject to the floors and limits below.
+**S7. Recovered stream positions.** The head reserves an eligible position in this open before running the call. Its move-only `Completion` identifies the stream, position, digest and reservation. The reservation consumes no branch version, writes no journal frame and issues no durability ticket. The terminal receipt carries the ticket that covers the call. Only the holder can finish it. A parked attempt keeps its reservation. Releasing a failed reservation makes the position eligible again for either digest, subject to the floors and limits below.
 
 A stream row's key is `issuer u8 ‖ subject length u8 ‖ subject ‖ t u64 BE ‖ n u64 BE`. The subject is at most 64 bytes. The metadata for its Caller uses the same prefix with no stamp. The stream row holds the latest completed position, its request digest and its exact encoded reply (§2.4, AH3). The caller row holds a little-endian u64 row count and an optional floor encoded as a tag byte and, when present, the two big-endian words.
 
@@ -724,7 +724,7 @@ For a missing row at p = 0, apply the Caller's floor before considering admissio
 
 **Terminal commit (AL1, AE2, AE3).** `serve` or `conclude` consumes the live reservation. A completion that no longer owns the position cannot publish a reply (`Missing("reply")`). One logical COMMIT per completed recovered call binds the position and digest, stores the reply, and publishes the successful Store writes. For a returned `Error(E)` or a concluded fault, the Store discards application writes and commits the terminal reply with the stream bookkeeping. A gone entry consumes its position the same way without running a body. The proposed commit settles outstanding charges before the resident check (AF1) and observes the journal cap (§11.1). A refusal before publication leaves the retained stream and application data as they were. An uncertain handoff follows the poison and reopen rules.
 
-**Crash cuts (S7).** If the recovered prefix ends before the terminal COMMIT, the caller retries against the preceding row or an empty stream. The original request can run fresh. A different request can win that position first, in which case the original gets `RequestMismatch` while the winner is retained. If the prefix includes the terminal COMMIT but the reply was lost, a matching retry gets the exact saved reply while the row is retained. Both cuts preserve at-most-once Store effects. A fresh execution obtains its own `CallInfo` under §1.7. Its version is the prospective terminal commit's version, and its seed follows from that version, branch and Store identity. Neither value is reserved across a crash. A duplicate returns the retained bytes without obtaining a new execution context. H3 gates delivery on durability.
+**Crash cuts (S7).** If the recovered prefix ends before the terminal COMMIT, the caller retries against the preceding row or an empty stream. The original request can run fresh. A different request can win that position first, in which case the original gets `RequestMismatch` while the winner is retained. If the prefix includes the terminal COMMIT but the reply was lost, a matching retry gets the exact saved reply while the row is retained. Both cuts preserve at-most-once Store effects. A fresh execution obtains its own `CallInfo` under §1.7. If the attempt reads branch head version `v`, `info(mut tx).id.version` is `v + 1`. Section 1.7 derives the seed from the Store identity, branch and `v + 1`. A retry at the same base sees the same version and seed. Intervening commits can change both. A duplicate returns the retained bytes without obtaining a new execution context. H3 gates delivery on durability.
 
 **Client positions (P1–P3).**
 
@@ -1083,7 +1083,7 @@ Keyed claims reserve journal bytes as specified by [HTTP K-7](../../../docs/spec
 
 **Size.** A one-key put on the plan's workload (8-byte user key, 4-byte table prefix, 32-byte value) is 16 + 4 + 8 + 8 + 1 + 1 + 4 + 1 + 4 + 12 + 4 + 34 = **97 bytes** (the value is 2 bytes of schema number and 32 codec bytes, D1). The old store wrote 2,528 log bytes for the same commit (STORE-RECORD.md, historical cost targets). BY READING arithmetic.
 
-**Stream value (AH3).** In the journal and in a pack leaf the value is `position u64 LE ‖ request digest [32] ‖ reply bytes`. The enclosing value length gives the reply length. The reply starts at offset 40. A leaf entry with an S-byte key and an R-byte reply takes `(4 + S) + (4 + 40 + R)` bytes. The recorded-call op uses the same value (§11.1 AP1a). The HEADER selects this grammar under §11.1 AP1.
+**Stream value (AH3).** In the journal and in a pack leaf the value is `position u64 LE ‖ request digest [32] ‖ reply bytes`. The enclosing value length gives the reply length. The first 8 bytes hold the position and the next 32 hold the digest. The reply starts at offset 40, with no state tag. A leaf entry with an S-byte key and an R-byte reply takes `(4 + S) + (4 + 40 + R)` bytes. The recorded-call op uses the same value (§11.1 AP1a). The HEADER selects this grammar under §11.1 AP1.
 
 **END (kind 0x0012, MUST)**, in `j-<seq>.end` after its HEADER, payload 8 bytes:
 
@@ -2540,7 +2540,7 @@ Integers are little-endian unless marked BE, as in §2. "str" and "bytes" have �
 
 ### 11.1 Format word, kinds and limits
 
-**AP1. The folded stream layout uses format word 17 (§2.4 AH3).** Open returns `Unsupported(format)` at the first HEADER with any other word (§13.1). On Directory this precedes LOCK, cleanup, rotation and worker startup. On Bucket it precedes claim. This also refuses a Store containing pending admissions in an older format, before it reads a row or changes any bytes. A newly created Store has an empty stream inventory.
+**AP1. The folded stream layout uses format word 17 (§2.4 AH3).** Open returns `Unsupported(format)` at the first HEADER with any other word (§13.1). On Directory this precedes LOCK, cleanup, rotation and worker startup. On Bucket it precedes claim. This also refuses a Store containing pending admissions in an older format, before it reads a row or changes any bytes. To deploy on the new format, the operator provisions a fresh Store, which starts with an empty stream inventory. Open itself leaves the refused Store intact.
 
 **Kinds of format 3:**
 
