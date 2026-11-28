@@ -33,4 +33,10 @@ pkg_v1.Package(
             authority: [Net, Clock, Random, Tasks, Secret],
         )),
     ],
+    program: Some(Program(module: Some("runner_crash"), exports: Some([
+        ("bucket", Export(role: Replay, module: Some("runner_crash"), function: "bucket_replay")),
+        ("cold", Export(role: Replay, module: Some("runner_crash"), function: "cold_replay")),
+        ("disk", Export(role: Replay, module: Some("runner_crash"), function: "disk_replay")),
+        ("jwt", Export(role: Replay, module: Some("runner_crash"), function: "jwt_replay")),
+    ]))),
 )

@@ -98,6 +98,73 @@ def crash_inputs(root):
     return inputs(root, package='store-crash', with_tests=('store', 'runner'))
 
 
+def place_fixture(work, corpus, entry, exports=None):
+    """Materialize the law's chosen sources as a named workspace for a Place build."""
+    package_name, target = entry.split('@', 1)
+    _, module, function = target.split('/', 2)
+    packages = corpus['packages']
+    paths = {p['package']['name']: p['package']['name'].rsplit('/', 1)[-1]
+             for p in packages if p['package']['name'] not in ('core', 'std')}
+    libraries = work / 'libraries'
+    libraries.mkdir(parents=True)
+    programs = libraries / 'programs'
+    programs.mkdir()
+    # The corpus already says which package roots the fixture trusts. Moving
+    # to package manifests keeps the same corpus package identities and sources.
+    hcfg.workspace(programs, paths.values())
+    for package in packages:
+        name = package['package']['name']
+        sources = package['sources']
+        if name in ('core', 'std'):
+            for row in sources:
+                destination = (libraries / name).joinpath(*row['modules']).with_suffix('.hirsel')
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(row['file'], destination)
+            continue
+        directory = programs / paths[name]
+        directory.mkdir()
+        source_rows = []
+        for row in sources:
+            source = Path(row['file'])
+            filename = source.name
+            if (directory / filename).exists():
+                filename = f'{len(source_rows)}-{filename}'
+            shutil.copyfile(source, directory / filename)
+            source_rows.append(f'({json.dumps(filename)}, {json.dumps(".".join(row["modules"]))})')
+        # Raw compiler inputs had no dependency authority policy. This test
+        # workspace gives the same capabilities under explicit Path bindings.
+        authority = '[Args, Compiler, Clock, Random, Tasks, Stdin, Stdout, Stderr, Dir, Net, Exec, Foreign, Secret, Cred, Env, Process]'
+        dependencies = []
+        for dependency in package['dependencies']:
+            dep = dependency['name']
+            major = dependency['version']
+            if dep == 'core':
+                continue
+            if dep == 'std':
+                dependencies.append('("std", Toolchain(package: "std", major: 1, authority: []))')
+            else:
+                alias = paths[dep]
+                dependencies.append(f'("{alias}", Path(package: "{dep}", major: {major}, '
+                                    f'path: "../{alias}", authority: {authority}))')
+        fields = ''
+        if name == package_name:
+            if exports is None:
+                declared = hcfg.package(Path(sources[0]['file']).parent)['program']['exports']
+                exports = [(label, hcfg.option(row['module']) or 'main', row['function'])
+                           for label, row in declared if row['role']['case'] == 'Replay']
+            rows = ', '.join(f'("{label}", Export(role: Replay, module: Some("{mod}"), function: "{fn}"))'
+                             for label, mod, fn in exports)
+            fields = (f'program: Some(Program(module: Some("{module}"), function: Some("{function}"),'
+                      f' exports: Some([{rows}]))),')
+        tag = package['package']['version']
+        (directory / 'hirsel.hcfg').write_text(
+            f'pkg_v1.Package(name: "{name}", version: "{tag}.0.0", charge: ChargeV1,\n'
+            f'    sources: [{", ".join(source_rows)}],\n'
+            f'    dependencies: [{", ".join(dependencies)}],\n'
+            f'    {fields}\n)\n')
+    return [str(programs / paths[package_name]), '--libraries', str(libraries)]
+
+
 DEPENDENT_CONTROLS = ('journal_input_refused', 'holder_table_refused', 'declare_state_refused',
                       'pack_disk_state_refused', 'pager_state_refused', 'disk_pager_state_refused',
                       'record_retention_refused', 'dir_journal_state_refused',

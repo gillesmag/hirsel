@@ -525,7 +525,9 @@ def cli_dev_restores_subscription():
             authority: [Dir, Net, Clock, Random, Stderr, Process, Tasks, Args, Secret, Cred],
         )),
     ],
-    program: Some(Program(module: Some("main"), function: Some("main"))),
+    program: Some(Program(exports: Some([
+        ("replay", Export(role: Replay, function: "replay")),
+    ]))),
 )
 ''')
         for package in ('store', 'runner'):

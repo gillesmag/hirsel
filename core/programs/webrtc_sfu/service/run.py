@@ -12,6 +12,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -20,7 +21,6 @@ import hcfg
 
 PROGRAM = Path(__file__).resolve().parent
 ROOT = PROGRAM.parents[3]
-ENTRY = "hirsel.ai/webrtc_sfu_service@1/main/main"
 N_PLACE = "1048576"
 
 
@@ -71,15 +71,44 @@ def inputs(work, root_package=PROGRAM):
 def build(compiler, work, web, prefix=()):
     work.mkdir(parents=True, exist_ok=True)
     executable = work / "sfu"
-    subprocess.run([
-        *prefix, compiler, "build", "--source-core", "--inputs", inputs(work), "--store", work / "compiler-store",
-        "--entry", ENTRY, "--dir", web,
-        "--grant", "Tasks", "--grant", "Clock", "--grant", "Random", "--grant", "Stdout",
-        "--grant", "Net=Listen 127.0.0.1/32 0-65535;UdpBind 127.0.0.1/32 0-65535;UdpSend 127.0.0.1/32 1-65535;"
-                   "Connect 127.0.0.1/32 1-65535",
-        "--limit", str(4 << 30), "-o", executable,
-    ], check=True, cwd=ROOT)
+    with tempfile.TemporaryDirectory(prefix="sfu-source-", dir=work) as scratch:
+        libraries = Path(scratch)
+        package = package_workspace(libraries)
+        subprocess.run([
+            *prefix, compiler, "build", package, "--libraries", libraries,
+            "--source-core", "--store", work / "compiler-store", "--dir", web,
+            "--grant", "Tasks", "--grant", "Clock", "--grant", "Random", "--grant", "Stdout",
+            "--grant", "Net=Listen 127.0.0.1/32 0-65535;UdpBind 127.0.0.1/32 0-65535;UdpSend 127.0.0.1/32 1-65535;"
+                       "Connect 127.0.0.1/32 1-65535",
+            "--limit", str(4 << 30), "-o", executable,
+        ], check=True, cwd=ROOT)
     return executable
+
+
+def package_workspace(libraries):
+    """Copy the service with its checked package declarations and path dependencies."""
+    programs = libraries / "programs"
+    source_root = ROOT / "core/programs"
+    members = set()
+
+    def copy(directory):
+        relative = directory.relative_to(source_root)
+        if relative in members:
+            return
+        members.add(relative)
+        for filename in hcfg.package_files(directory):
+            dst = programs / relative / filename
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(directory / filename, dst)
+        for dependency in hcfg.package(directory)["dependencies"].values():
+            if "path" in dependency:
+                copy((directory / dependency["path"]).resolve())
+
+    for library_name in ("core", "std"):
+        (libraries / library_name).symlink_to(ROOT / "core" / library_name, target_is_directory=True)
+    copy(PROGRAM)
+    hcfg.workspace(programs, sorted(str(member) for member in members))
+    return programs / PROGRAM.relative_to(source_root)
 
 
 def same_executable(left, right):

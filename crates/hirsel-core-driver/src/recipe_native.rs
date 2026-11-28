@@ -191,7 +191,7 @@ impl CheckProduct {
         n_place: u64,
     ) -> Result<Publication, NativeStop> {
         let _phase = crate::meter::trace::span("recipe publication");
-        reached.require()?;
+        self.check_program_export_reach(entry, reached, options)?;
         if options.recording
             && let Some(stop) = reached.recording_stop(self, entry)?
         {

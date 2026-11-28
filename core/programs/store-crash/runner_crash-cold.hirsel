@@ -61,6 +61,10 @@ fn cold_place(mut r: runner.Registry[(), ColdHandles]) -> Result[(), runner.Regi
     runner.transact(mut r, code.describe(cold_probe), 131072u64, runner.DEFAULT_STEPS)
 }
 
+pub fn cold_replay() -> runner.ReplayEntry[(), ColdHandles] {
+    runner.replay_entry(code.describe(cold_place), code.describe(cold_schema), None, N_PLACE)
+}
+
 pub fn cold_wake_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net,
     process: Process, errors: Stderr) -> Result[(), Exit] waits {
     let serve = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended,

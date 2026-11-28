@@ -136,6 +136,7 @@ pub(crate) struct Package {
     pub(crate) test_sources: BTreeMap<String, Vec<String>>,
     pub(crate) dependencies: BTreeMap<String, Dependency>,
     pub(crate) entry: DefPath,
+    pub(crate) exports: BTreeMap<String, crate::ProgramExport>,
     pub(crate) tests: Option<cfg::Tests>,
     /// `[program]`'s run configuration, when it declares any of its keys.
     pub(crate) program: Option<cfg::Program>,
@@ -270,6 +271,32 @@ impl Manifest {
             ));
         }
         let entry = DefPath::from_full(&format!("{id}/{}/{function}", modules.join("/"))).unwrap();
+        let exports = program
+            .iter()
+            .flat_map(|program| program.exports.iter().flatten())
+            .map(|(name, export)| {
+                let field = format!("program.exports.{name}");
+                if name.is_empty() || name == "main" {
+                    return Err(format!("{field}: invalid export name {name:?}"));
+                }
+                let module = export.module.as_deref().unwrap_or("main");
+                let modules = module_path(module)
+                    .ok_or_else(|| format!("{field}.module: {module:?} is not a module path"))?;
+                let function = &export.function;
+                if module_path(function).is_none_or(|parts| parts.len() != 1) {
+                    return Err(format!(
+                        "{field}.function: {function:?} is not an identifier"
+                    ));
+                }
+                let path =
+                    DefPath::from_full(&format!("{id}/{}/{function}", modules.join("/"))).unwrap();
+                let role = match export.role {
+                    cfg::Role::Replay => crate::ProgramExportRole::Replay,
+                    cfg::Role::Publish => crate::ProgramExportRole::Publish,
+                };
+                Ok((name.clone(), crate::ProgramExport { path, role }))
+            })
+            .collect::<Result<BTreeMap<_, _>, String>>()?;
         if package.sources.is_empty() {
             return Err("sources: a package lists at least one source".into());
         }
@@ -381,6 +408,7 @@ impl Manifest {
             entry,
             tests,
             program: program.filter(|p| p.limit.is_some() || p.grants.is_some()),
+            exports,
             foreign,
         })
     }

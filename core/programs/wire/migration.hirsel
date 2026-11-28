@@ -24,6 +24,10 @@ fn candidate_schema(mut d: store.Declare) -> Result[Handles, store.Error] {
     Ok(Handles(rows: store.finish(mut d, take rows)?))
 }
 
+pub fn replay() -> runner.ReplayEntry[(), Handles] {
+    runner.replay_entry(code.describe(place), code.describe(candidate_schema), None, 1048576u64)
+}
+
 fn seed(d: Dir, c: Clock, random: Random, tasks: Tasks) -> Result[(), store.Error] waits {
     let options = result.unwrap(store.sized(Directory, 2147483648u64))
     let mut db = store.open(tasks, d, c, random, options)?

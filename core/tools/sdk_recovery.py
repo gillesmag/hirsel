@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 from std_native import ROOT, source_manifest
+from store_tests import place_fixture
 
 
 def main():
@@ -21,11 +22,12 @@ def main():
     tests = ROOT / 'core/programs/runner/tests'
     with tempfile.TemporaryDirectory(prefix='hirsel-sdk-recovery-') as tmp:
         work = Path(tmp)
-        manifest = work / 'inputs.json'
-        manifest.write_text(json.dumps(source_manifest(ROOT, 'runner', ['runner'], tests / 'client_recovery_place.hirsel')))
+        corpus = source_manifest(ROOT, 'runner', ['runner'], tests / 'client_recovery_place.hirsel')
+        package = place_fixture(work / 'fixture', corpus, 'runner@1/runner/recovery_main',
+                                [('replay', 'runner', 'recovery_replay')])
         executable = work / 'place'
-        command = [compiler, 'build', '--source-core', '--source-std', '--inputs', manifest,
-                   '--entry', 'runner@1/runner/recovery_main', '--runtime', args.runtime.resolve(),
+        command = [compiler, 'build', *package, '--source-core', '--source-std',
+                   '--runtime', args.runtime.resolve(),
                    '--store', work / 'compiler', '--limit', '268435456', '--dir', work, '-o', executable]
         for capability in ('Clock', 'Random', 'Tasks', 'Stdin', 'Stdout',
                            'Net=Listen 127.0.0.0/8 0-65535'):

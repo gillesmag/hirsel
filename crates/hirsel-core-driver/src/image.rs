@@ -583,6 +583,7 @@ fn source_package_image_uses_the_captured_text_and_name() {
             foreign: ContentHash::of_bytes(b"changed foreign stamp"),
             published_bindings: BTreeMap::new(),
             foreign_inputs: BTreeMap::new(),
+            program_exports: BTreeMap::new(),
             aliases: BTreeMap::new(),
         })
     ));

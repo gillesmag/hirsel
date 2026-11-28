@@ -15,6 +15,7 @@ import time
 
 from case_progress import run_case
 from store_crash_tests import checked, run_crashes
+from store_tests import place_fixture
 
 
 def b64(data):
@@ -66,8 +67,10 @@ def no_jwt_at_rest(args, work, engine, selection, row):
     directory = work / f'{name}-{engine}-disk'
     directory.mkdir()
     binary = work / f'{name}-{engine}'
-    command = [str(args.compiler.resolve()), 'build', '--inputs', str(selection), '--source-core',
-               '--source-std', '--entry', 'hirsel.ai/store_crash@1/runner_crash/no_jwt_at_rest', '--backend', engine,
+    package = place_fixture(work / f'{name}-{engine}-package', json.loads(selection.read_text()),
+                            'hirsel.ai/store_crash@1/runner_crash/no_jwt_at_rest')
+    command = [str(args.compiler.resolve()), 'build', *package, '--source-core',
+               '--source-std', '--backend', engine,
                '--runtime', str(args.runtime.resolve()), '--store', str(work / f'l68-objects-{engine}'),
                '--limit', str(64 * 1024 * 1024), '--dir', str(directory), '-o', str(binary),
                '--grant', 'Clock', '--grant', 'Tasks', '--grant', 'Random',
@@ -92,8 +95,10 @@ def no_secret_at_rest(args, work, engine, selection, row):
     directory = work / f'{name}-{engine}-disk'
     directory.mkdir()
     binary = work / f'{name}-{engine}'
-    command = [str(args.compiler.resolve()), 'build', '--inputs', str(selection), '--source-core',
-               '--source-std', '--entry', 'hirsel.ai/store_crash@1/runner_crash/no_secret_at_rest', '--backend', engine,
+    package = place_fixture(work / f'{name}-{engine}-package', json.loads(selection.read_text()),
+                            'hirsel.ai/store_crash@1/runner_crash/no_secret_at_rest')
+    command = [str(args.compiler.resolve()), 'build', *package, '--source-core',
+               '--source-std', '--backend', engine,
                '--runtime', str(args.runtime.resolve()), '--store', str(work / f'l31-objects-{engine}'),
                '--limit', str(64 * 1024 * 1024), '--dir', str(directory), '-o', str(binary),
                '--grant', 'Clock', '--grant', 'Tasks', '--grant', 'Random',

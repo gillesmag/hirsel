@@ -46,7 +46,16 @@ pub type Program {
     function: Option[String],
     limit: Option[u64],
     grants: Option[List[Grant]],
+    exports: Option[Map[String, Export]],
 }
+
+pub type Export {
+    role: Role,
+    module: Option[String],
+    function: String,
+}
+
+pub type Role = Replay | Publish
 
 pub type Tests {
     sources: Map[String, String],

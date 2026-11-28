@@ -33,6 +33,10 @@ fn schema(mut d: store.Declare) -> Result[(), store.Error] {
     Ok(())
 }
 
+pub fn replay() -> runner.ReplayEntry[(), ()] {
+    runner.replay_entry(code.describe(room), code.describe(schema), None, 1048576u64)
+}
+
 fn asset(path: Bytes) -> Option[std.wsock.Asset] {
     let mut end = list.len(path)
     for i in 0u64 .. list.len(path) {

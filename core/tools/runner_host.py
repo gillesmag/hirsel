@@ -14,7 +14,7 @@ import time
 from urllib.request import urlopen
 
 from case_progress import run_case
-from store_tests import inputs
+from store_tests import inputs, place_fixture
 from store_crash_tests import checked
 
 
@@ -247,9 +247,11 @@ def bucket_processes(work, engine, compiler, runtime, cc, manifest_path, limit):
 
     executable = work / 'bucket-place'
     native = (['--runtime', str(runtime.resolve())] if runtime else []) + (['--cc', str(cc.resolve())] if cc else [])
-    command = [compiler, 'build', '--inputs', str(manifest_path), '--source-core', '--source-std',
+    package = place_fixture(work / 'fixture', json.loads(manifest_path.read_text()),
+                            'hirsel.ai/store_crash@1/runner_crash/bucket_main')
+    command = [compiler, 'build', *package, '--source-core', '--source-std',
                '--backend', engine, *native, '--store', str(work / 'publish-cache'),
-               '--entry', 'hirsel.ai/store_crash@1/runner_crash/bucket_main', '--limit', str(limit),
+               '--limit', str(limit),
                '--grant', 'Net=Resolve 127.0.0.1;Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535',
                '--grant', 'Secret:key=env:HIRSEL_BUCKET_T1_KEY kdf', '-o', str(executable)]
     for capability in ('Clock', 'Random', 'Tasks', 'Process', 'Stderr', 'Stdin', 'Stdout'):
@@ -616,9 +618,12 @@ def runner_idle_stop(args, work, engines, row, base, native_run, dir_for):
                 passed=code == 0 and [test['definition'] for test in tests] == [definition]
                 and all(test.get('passed') for test in tests), result=report)
         child = work / f'wake-report-{engine}'
-        command = [str(args.compiler.resolve()), 'build', '--inputs', str(base), '--source-core',
+        package = place_fixture(work / f'wake-report-{engine}-package', json.loads(base.read_text()),
+                                'runner@1/runner_calls/wake_report_main',
+                                [('replay', 'runner_calls', 'wake_report_replay')])
+        command = [str(args.compiler.resolve()), 'build', *package, '--source-core',
                    '--source-std', '--backend', engine, '--runtime', str(args.runtime.resolve()),
-                   '--store', str(store), '--entry', 'runner@1/runner_calls/wake_report_main',
+                   '--store', str(store),
                    '--limit', str(64 * 1024 * 1024), '--dir', str(dir_for(store)),
                    '--grant', 'Net=Listen 127.0.0.0/8 0-65535', '-o', str(child)]
         for capability in ('Clock', 'Tasks', 'Random', 'Process', 'Stderr'):

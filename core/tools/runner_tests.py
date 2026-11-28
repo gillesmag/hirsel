@@ -35,7 +35,7 @@ from case_progress import run_case
 from std_native import ROOT, simulation_support
 from runner_rest import crash_part, no_jwt_at_rest, no_secret_at_rest
 from runner_host import BUCKET_HOST_LAWS, cold_wake_trigger, cutover_survives_host_loss, runner_idle_stop, unpinned, wait_ready, welcome_n_place
-from store_tests import crash_inputs, runner_inputs
+from store_tests import crash_inputs, place_fixture, runner_inputs
 from store_crash_tests import checked, run_crashes
 
 
@@ -143,10 +143,15 @@ def charged(args, root, work, engine, module, modes, figure, cc=None, entry=None
     inputs_path = manifest(root, work, module, extra=extra)
     binary = work / f'{module}_{engine}'
     charges = work / f'{module}_{engine}.json'
-    command = [str(args.compiler.resolve()), 'build', '--inputs', str(inputs_path), '--source-core',
+    definition = f"runner@1/{entry or module + '/main'}"
+    package = ['--inputs', str(inputs_path), '--entry', definition]
+    if module in ('runner_rss', 'runner_cover'):
+        package = place_fixture(work / f'{module}-{engine}-package', json.loads(inputs_path.read_text()),
+                                definition, [('replay', module, 'replay')])
+    command = [str(args.compiler.resolve()), 'build', *package, '--source-core',
                '--source-std', '--backend', engine, '--runtime', str(args.observed.resolve()),
                '--store', str(work / f'store-{module}-{engine}'), '--grant', 'Clock',
-               '--grant', 'Random', '--entry', f"runner@1/{entry or module + '/main'}",
+               '--grant', 'Random',
                '--logical-charge-report', str(charges), '-o', str(binary)]
     if module in ('runner_rss', 'runner_cover'):
         command += ['--grant', 'Tasks', '--grant', 'Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535']
@@ -344,16 +349,6 @@ HOST_LAWS = ('two_recipes_one_digest', 'pinned_recording_uses_retained_image', '
 
 def host_law(args, root, work, engine, name):
     manifest_path = manifest(root, work, name, crash=True)
-    sources = json.loads(manifest_path.read_text())
-    for package in sources['packages']:
-        for source in package['sources']:
-            path = Path(source['file'])
-            frozen = work / 'sources' / path.relative_to(root)
-            frozen.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, frozen)
-            source['file'] = str(frozen)
-    manifest_path.write_text(json.dumps(sources))
-
     compiler = str(args.compiler.resolve())
     if name in BUCKET_HOST_LAWS:
         return BUCKET_HOST_LAWS[name](work, engine, compiler, args.runtime, args.cc, manifest_path, 268435456)
@@ -366,10 +361,11 @@ def host_law(args, root, work, engine, name):
 
     recovery_law = name == 'cutover_survives_host_loss'
     entry = {'cutover_survives_host_loss': 'identity_main', 'cold_wake_trigger': 'cold_wake_main'}.get(name, 'host_main')
+    package = place_fixture(work / 'fixture', json.loads(manifest_path.read_text()),
+                            f'hirsel.ai/store_crash@1/runner_crash/{entry}')
 
     def publish(n_place, root_limit=268435456):
-        command = [compiler, 'build', '--emit', 'recipe', '--inputs', str(manifest_path), '--source-core', '--source-std',
-                   '--entry', f'hirsel.ai/store_crash@1/runner_crash/{entry}',
+        command = [compiler, 'build', '--emit', 'recipe', *package, '--source-core', '--source-std',
                    '--backend', engine,
                    '--code-store', str(publish_store), '--store', str(work / 'publish-cache'),
                    '--limit', str(root_limit), '--n-place', str(n_place), '--dir', 'live',

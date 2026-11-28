@@ -1,3 +1,7 @@
+pub fn wake_report_replay() -> runner.ReplayEntry[(), Hd] {
+    runner.replay_entry(code.describe(place), code.describe(schema), None, N_PLACE)
+}
+
 pub fn wake_report_main(a: Args, process: Process, err: Stderr, d: Dir, c: Clock, r: Random,
     tasks: Tasks, n: Net) -> Result[(), Exit] waits {
     let run = scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {

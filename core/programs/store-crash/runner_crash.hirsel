@@ -91,6 +91,11 @@ fn place(mut r: Calls) -> Result[(), runner.RegisterError] {
 
 const N_PLACE: u64 = 1048576u64
 
+pub fn disk_replay() -> runner.ReplayEntry[(), Hd] {
+    runner.replay_entry(code.describe(place), code.describe(schema), Some(code.describe(migrate)),
+        N_PLACE)
+}
+
 fn key_of(id: View[Bytes]) -> Bytes {
     let mut key: Bytes = list.new()
     list.append(mut key, id)

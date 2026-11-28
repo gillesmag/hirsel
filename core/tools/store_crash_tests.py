@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 from case_progress import run_case
+from store_tests import place_fixture
 
 SCENARIOS = ('checkpoint', 'gap', 'oversize', 'schema', 'refusal', 'genesis', 'branches', 'migrate', 'install', 'read-only', 'window', 'index-build', 'catch-up')
 # A Tiered store's floor (cache, cut pins, dirty and pager task inside
@@ -191,8 +192,11 @@ def build_crash(root, compiler, runtime, bridge, cc, manifest, work, engine, ent
                           ' -Wl,--wrap=hirsel_core_receive -Wl,--wrap=hirsel_core_join\n'))
     wrapper.chmod(0o755)
     executable = build / 'store'
-    command = [str(compiler.resolve()), 'build', '--inputs', str(manifest), '--source-core', '--source-std',
-               '--entry', entry, '--backend',
+    package = ['--inputs', str(manifest), '--entry', entry]
+    if entry.startswith('hirsel.ai/store_crash@1/runner_crash/'):
+        package = place_fixture(build / 'fixture', json.loads(manifest.read_text()), entry)
+    command = [str(compiler.resolve()), 'build', *package, '--source-core', '--source-std',
+               '--backend',
                'llvm' if engine == 'llvm-release' else engine, '--runtime', str(runtime.resolve()),
                '--cc', str(wrapper), '--store', str(build / 'objects'), '--limit', str(limit),
                *entry_grants(manifest, entry, build), '-o', str(executable), '--json']

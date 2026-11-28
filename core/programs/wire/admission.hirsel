@@ -108,6 +108,10 @@ fn place(mut r: Reg) -> Result[(), runner.RegisterError] {
     runner.retain_gone(mut r, retired())
 }
 
+pub fn replay() -> runner.ReplayEntry[Random, H] {
+    runner.replay_entry(code.describe(place), schema_descriptor(), None, 1048576u64)
+}
+
 type Server: send {
     net: Net,
     clock: Clock,

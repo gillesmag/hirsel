@@ -232,6 +232,10 @@ fn held(program: &Program<'_>, ty: TyId, active: &mut BTreeSet<TyId>) -> u32 {
     result
 }
 
+pub(crate) fn holds_capability(program: &Program<'_>, ty: TyId) -> bool {
+    held(program, ty, &mut BTreeSet::new()) & !FUNCTION != 0
+}
+
 #[cfg(test)]
 #[path = "card_tests.rs"]
 mod tests;

@@ -26,4 +26,8 @@ pkg_v1.Package(
             authority: [Dir, Net, Clock, Random, Stdout, Stderr, Tasks, Args, Secret, Cred],
         )),
     ],
+    program: Some(Program(module: Some("admission"), exports: Some([
+        ("admission", Export(role: Replay, module: Some("admission"), function: "replay")),
+        ("migration", Export(role: Replay, module: Some("migration"), function: "replay")),
+    ]))),
 )

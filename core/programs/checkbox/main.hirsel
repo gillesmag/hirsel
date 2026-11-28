@@ -78,6 +78,10 @@ fn place(mut registry: Registry) -> Result[(), runner.RegisterError] {
         runner.DEFAULT_STEPS)
 }
 
+pub fn replay() -> runner.ReplayEntry[(), Handles] {
+    runner.replay_entry(code.describe(place), code.describe(schema), None, N_PLACE)
+}
+
 fn asset(path: Bytes) -> Option[std.wsock.Asset] {
     if path == string.as_bytes("/") {
         return Some(std.wsock.Asset(name: string.from("index.html"), content_type: string.from(

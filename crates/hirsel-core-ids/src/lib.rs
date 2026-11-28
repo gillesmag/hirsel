@@ -224,6 +224,17 @@ pub struct ItemPath {
     pub modules: Vec<String>,
     pub name: String,
 }
+impl ItemPath {
+    /// The toolchain Runner functions where a Place's registry meets its schema.
+    pub fn is_toolchain_registration(&self, supplied_by_toolchain: bool) -> bool {
+        self.package.is_toolchain_runner(supplied_by_toolchain)
+            && self.modules == ["runner"]
+            && matches!(
+                self.name.as_str(),
+                "describe_response" | "head_prepare_registered"
+            )
+    }
+}
 /// Stable definition identity, unaffected by source positions, hashes or intern order (PROG-5).
 #[derive(
     serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd,

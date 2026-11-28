@@ -86,6 +86,21 @@ pub struct PackageNamespace {
 
     #[serde(skip)]
     pub foreign_inputs: std::collections::BTreeMap<Vec<String>, ForeignModuleCapture>,
+    /// The selected package's declarations. Like entry grants, these do not enter C.
+    #[serde(skip)]
+    pub program_exports: std::collections::BTreeMap<String, ProgramExport>,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct ProgramExport {
+    pub path: hirsel_core_ids::DefPath,
+    pub role: ProgramExportRole,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+pub enum ProgramExportRole {
+    Replay,
+    Publish,
 }
 #[derive(Clone, Debug)]
 pub struct ForeignArchiveCapture {

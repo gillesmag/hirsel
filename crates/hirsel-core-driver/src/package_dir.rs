@@ -429,6 +429,10 @@ impl PackageDir {
                 package.namespace.as_mut().unwrap().authority = rows;
             }
             if &id == selected {
+                if let Some(member) = selected_member {
+                    package.namespace.as_mut().unwrap().program_exports =
+                        member.package.exports.clone();
+                }
                 main = Some(package);
             } else {
                 dependencies.push(package);
@@ -606,6 +610,7 @@ impl PackageDir {
                 root: root.map(|root| ContentHash(root.0)),
                 foreign: content.foreign_stamp(),
                 foreign_inputs: content.foreign.clone(),
+                program_exports: BTreeMap::new(),
                 published_bindings,
                 aliases,
             }),

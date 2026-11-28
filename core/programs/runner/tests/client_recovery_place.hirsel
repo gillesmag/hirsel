@@ -208,6 +208,11 @@ fn recovery_inspect(directory: Dir, clock: Clock, out: Stdout, options: store.Op
     result.unwrap(stdout.write(out, counts))
 }
 
+pub fn recovery_replay() -> ReplayEntry[(), RecoveryTables] {
+    replay_entry(code.describe(recovery_place), code.describe(recovery_schema), None,
+        RECOVERY_PLACE_BYTES)
+}
+
 pub fn recovery_main(root: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks, argv: Args,
     input: Stdin, out: Stdout) -> Result[(), Exit] waits {
     launch_server(argv, clock, code.describe(recovery_place), code.describe(recovery_schema),

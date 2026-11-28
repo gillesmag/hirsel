@@ -39,7 +39,7 @@ pub(crate) use link::direct_link;
 pub use object_product::ObjectProduct;
 mod options;
 pub use options::BuildProduct;
-pub use options::NativeOptions;
+pub use options::{Link, NativeOptions, ReplayPlan};
 
 pub const TARGET: &str = "x86_64-unknown-linux-gnu";
 
@@ -73,33 +73,6 @@ impl std::str::FromStr for Backend {
         }
     }
 }
-/// Where a native link's link editor and its argv come from.
-#[derive(Clone, Debug)]
-pub enum Link {
-    /// Capture the link recipe through this C driver (`--cc`, or the pinned
-    /// LLVM's clang for a compiler that is not installed).
-    Driver(PathBuf),
-    /// The recipe an installation bundled: its own `bin/ld.lld`
-    /// and its link kit. No C driver runs.
-    Installed(PathBuf),
-}
-impl Link {
-    /// Tests drive the C driver they link through directly.
-    #[cfg(test)]
-    pub(crate) fn driver(&self) -> &Path {
-        match self {
-            Link::Driver(driver) => driver,
-            Link::Installed(_) => panic!("tests link through a C driver"),
-        }
-    }
-}
-/// Replay configuration for the launcher-only `hirsel replay` / `test --replay` path.
-#[derive(Clone, Debug, Serialize)]
-pub struct ReplayPlan {
-    pub path: String,
-    pub diagnose: bool,
-}
-
 pub(crate) const DEFAULT_INSTANCE_LIMIT: usize = 65_536;
 pub(crate) const DEFAULT_ROOT_LIMIT: u64 = 64 * 1024 * 1024;
 
@@ -677,6 +650,7 @@ impl CheckProduct {
         reached: &Reachable<'_>,
         options: &NativeOptions,
     ) -> Result<BuildProduct, NativeStop> {
+        self.check_program_export_reach(entry, reached, options)?;
         let options = &options.with_bound_exec()?;
         let mut refused = BTreeSet::new();
         let mut rebuild = BTreeSet::new();

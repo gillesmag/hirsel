@@ -100,6 +100,10 @@ fn drive(take d: D) -> () waits {
     let _ = task.join(take session)
 }
 
+pub fn replay() -> runner.ReplayEntry[(), Hd] {
+    runner.replay_entry(code.describe(place), code.describe(schema), None, 1048576u64)
+}
+
 pub fn main(clock: Clock, random: Random, tasks: Tasks, argv: Args, net: Net) -> Result[(),
     Exit] waits {
     let Some(m) = args.get(argv, 0) else {

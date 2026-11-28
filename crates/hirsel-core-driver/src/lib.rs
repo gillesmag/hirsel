@@ -40,6 +40,8 @@ mod callable_variants;
 #[cfg(test)]
 mod carried_law;
 mod check_index;
+mod check_request;
+pub use check_request::CheckRequest;
 mod comptime;
 mod coverage;
 mod executable;
@@ -137,108 +139,6 @@ pub fn package(name: &str) -> PackageId {
         version: "1".into(),
     }
 }
-/// All producers are enumerated before any stage runs. Explicit manifests can select
-/// another source convention; the CLI's directory convention names a module per file.
-#[derive(Clone)]
-pub struct CheckRequest {
-    pub inputs: CorpusManifest,
-    pub store: PathBuf,
-    pub library: LibraryInput,
-    pub entry: Option<DefPath>,
-    /// The directory of the explicit manifest `inputs` was read from. A
-    /// diagnostic and a native site name a file of the request by its path
-    /// relative to it, so two files of one module have two names. Without a
-    /// manifest a file is named by its module, as the directory convention
-    /// gives each file a module of its own.
-    pub manifest: Option<PathBuf>,
-}
-impl CheckRequest {
-    pub(crate) fn capture_sources(&mut self) -> io::Result<()> {
-        for package in &mut self.inputs.packages {
-            for source in &mut package.sources {
-                if source.captured.is_none() {
-                    source.captured = Some(hirsel_core_resolve::CapturedSource {
-                        bytes: source.read()?,
-                        name: source.name(self.manifest.as_deref())?,
-                        test: false,
-                    });
-                }
-            }
-        }
-        Ok(())
-    }
-    fn source_std(root: &Path) -> io::Result<PackageManifest> {
-        let mut manifest = PackageManifest::directory(root, package("std"), true)?;
-        manifest.dependencies.push(package("core"));
-        Ok(manifest)
-    }
-
-    fn library_packages(
-        libraries: Option<&Path>,
-        needs_std: bool,
-    ) -> io::Result<Vec<PackageManifest>> {
-        let core = match libraries {
-            Some(root) => PackageManifest::directory(&root.join("core"), package("core"), true)?,
-            None => PackageProduct::bundled_manifest(Path::new("core/core")),
-        };
-        let mut packages = vec![core];
-        if needs_std {
-            packages.push(match libraries {
-                Some(root) => Self::source_std(&root.join("std"))?,
-                None => PackageProduct::bundled_std_manifest(Path::new("core/std")),
-            });
-        }
-        Ok(packages)
-    }
-
-    pub fn libraries(libraries: &Path, store: &Path) -> io::Result<Self> {
-        Self::library_request(Some(libraries), store)
-    }
-
-    pub(crate) fn library_request(libraries: Option<&Path>, store: &Path) -> io::Result<Self> {
-        Ok(Self {
-            manifest: None,
-            inputs: CorpusManifest {
-                core: package("core"),
-                packages: Self::library_packages(libraries, true)?,
-            },
-            store: store.to_owned(),
-            library: LibraryInput::Sources,
-            entry: None,
-        })
-    }
-
-    pub fn program(dir: &Path, libraries: &Path, store: &Path) -> io::Result<Self> {
-        Self::directory(dir, libraries, store)
-    }
-
-    pub fn directory(dir: &Path, libraries: &Path, store: &Path) -> io::Result<Self> {
-        Self::from_app(package_dir::PackageDir::open(dir)?, Some(libraries), store)
-    }
-
-    pub(crate) fn from_app(
-        mut app: package_dir::PackageDir,
-        libraries: Option<&Path>,
-        store: &Path,
-    ) -> io::Result<Self> {
-        if let Some(root) = libraries {
-            app.trust_library_root(root);
-        }
-        let mut packages = Self::library_packages(libraries, app.needs_std())?;
-        packages.extend(app.dependencies);
-        packages.push(app.package);
-        Ok(Self {
-            manifest: app.manifest,
-            inputs: CorpusManifest {
-                core: package("core"),
-                packages,
-            },
-            store: store.to_owned(),
-            library: LibraryInput::Sources,
-            entry: Some(app.entry),
-        })
-    }
-}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FileProduct {
     pub(crate) test_source: bool,
@@ -266,20 +166,12 @@ pub struct ResourceRefusal {
     pub message: String,
 }
 
-/// PACK-14/15 export metadata and sealed adapter CoreIR for a closed top-level function.
-#[derive(Clone)]
-pub struct PackExportDecl {
-    pub path: DefPath,
-    pub adapter_symbol: String,
-    pub entry_identity: ContentHash,
-    pub descriptor_symbol: Option<String>,
-    pub signature: ContentHash,
-    pub waits: bool,
-    pub module: Arc<hirsel_core_ir::Module>,
-}
-
 pub use body::DefinitionProduct;
 mod body;
+mod program_exports;
+pub use program_exports::PackExportDecl;
+use program_exports::{ProgramExport, ProgramExportRole};
+
 #[derive(Clone)]
 pub struct CheckProduct {
     authority: reachability::authority::Facts,
@@ -307,6 +199,7 @@ pub struct CheckProduct {
     test_entries: BTreeMap<DefPath, Result<native::EntryDecl, String>>,
     /// Closed `pub fn` and entry PACK-14/15 exports captured during check.
     pub pack_exports: BTreeMap<DefPath, PackExportDecl>,
+    pub(crate) program_exports: Option<BTreeMap<String, ProgramExport>>,
     headers: Arc<reuse::Headers>,
     /// Each computed constant's evaluation, by path and target (LANG-20).
     constant_values: Arc<comptime::Values>,
@@ -336,6 +229,7 @@ impl CheckProduct {
             native_entry: None,
             test_entries: BTreeMap::new(),
             pack_exports: BTreeMap::new(),
+            program_exports: None,
             headers: Arc::default(),
             constant_values: Arc::default(),
         }
@@ -476,6 +370,7 @@ impl Driver {
             .iter()
             .map(|s| (&s.0, s.1, s.3, &s.4, s.5))
             .collect();
+        let program_exports = program_exports::declared(&request);
         let snapshot = ContentHash::of_bytes(&encode(&(
             environment,
             source_stamps,
@@ -483,6 +378,7 @@ impl Driver {
             produce,
             reachable_only,
             &request.entry,
+            &program_exports,
         ))?);
         let store = self.check_store(&request.store)?;
         meter.finish("load/request identity and store");
@@ -1073,8 +969,12 @@ impl Driver {
                     result.test_entries.insert(path, decl);
                 }
                 let fd = &p.fns[f];
-                let want_export =
-                    request.entry.as_ref() == Some(&fd.path) || pack_exports.contains(&fd.path);
+                let want_export = request.entry.as_ref() == Some(&fd.path)
+                    || pack_exports.contains(&fd.path)
+                    || program_exports
+                        .iter()
+                        .flatten()
+                        .any(|(_, x)| x.path == fd.path);
                 if want_export
                     && fd.body.is_some()
                     && !fd.is_test
@@ -1101,6 +1001,16 @@ impl Driver {
                     }
                 }
             }
+            let test_sources = modules
+                .iter()
+                .zip(&sources)
+                .filter_map(|(module, source)| source.5.then_some(module.source));
+            if let Err(error) =
+                program_exports::check(program_exports.as_ref(), &p, &result, test_sources)
+            {
+                return Err(checked::RejectedCheck::with_product(result, error));
+            }
+            result.program_exports = program_exports;
             diagnostics::resolve_method_edits(&p, &mut result.diagnostics);
             if let Some((_, editor)) = &mut editor {
                 editor.declarations(&p);

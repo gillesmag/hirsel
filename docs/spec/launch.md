@@ -412,12 +412,11 @@ implement is `Unsupported`. There are three roles:
 
 Roles are compared exactly, also between exports of equal signature: a `Replay` export is
 never launched as a program, and `main` is never run by replay, even when `main`
-takes no parameters. A program whose closure includes the runner's Place code (the `place`
-bit, "Describe launch") and reaches no foreign function may declare `Replay` exports; none is required, because no Store holds a call for one
-to replay (RUNNER-SPEC §7). A program without the `place` bit, and a
-program that reaches foreign code, which is never replayed
-([FFI-8](foreign.md#ffi-8-a-program-that-reaches-foreign-code-is-never-recorded-replayed-or-reused)),
-has an empty `Replay` set. No host pairs a `Replay` export with an activation.
+takes no parameters. A selected entry whose closure sets the `place` bit ("Describe launch")
+may declare optional `Replay` exports if its release reaches no foreign function. A selected
+entry that registers a Place requires a package manifest. Reaching Runner transport code
+can set the `place` bit without registering a Place. No host pairs a `Replay` export with
+an activation.
 
 **Authority.** Knowing an export grants nothing. Its name, its member's address or identity,
 R and the image digest are names: holding one lets a

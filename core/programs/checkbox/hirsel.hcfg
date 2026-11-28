@@ -13,4 +13,7 @@ pkg_v1.Package(
             authority: [Dir, Net, Clock, Random, Stderr, Process, Tasks, Args, Secret, Cred],
         )),
     ],
+    program: Some(Program(exports: Some([
+        ("replay", Export(role: Replay, function: "replay")),
+    ]))),
 )

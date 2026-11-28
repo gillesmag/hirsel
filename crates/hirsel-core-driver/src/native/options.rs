@@ -1,5 +1,32 @@
 use super::*;
 
+/// Where a native link's link editor and its argv come from.
+#[derive(Clone, Debug)]
+pub enum Link {
+    /// Capture the link recipe through this C driver (`--cc`, or the pinned
+    /// LLVM's clang for a compiler that is not installed).
+    Driver(PathBuf),
+    /// The recipe an installation bundled: its own `bin/ld.lld`
+    /// and its link kit. No C driver runs.
+    Installed(PathBuf),
+}
+impl Link {
+    /// Tests drive the C driver they link through directly.
+    #[cfg(test)]
+    pub(crate) fn driver(&self) -> &Path {
+        match self {
+            Link::Driver(driver) => driver,
+            Link::Installed(_) => panic!("tests link through a C driver"),
+        }
+    }
+}
+/// Replay configuration for the launcher-only `hirsel replay` / `test --replay` path.
+#[derive(Clone, Debug, Serialize)]
+pub struct ReplayPlan {
+    pub path: String,
+    pub diagnose: bool,
+}
+
 /// Runtime and linker inputs are explicit, independently produced artifacts.
 #[derive(Clone)]
 pub struct NativeOptions {

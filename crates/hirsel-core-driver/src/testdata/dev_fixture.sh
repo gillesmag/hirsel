@@ -33,7 +33,7 @@ manifest="$workspace/runner/hirsel.hcfg"
 sed '/^    sources: \[$/a\
         ("dev_place.hirsel", "runner"),
 /^pkg_v1.Package($/a\
-    program: Some(Program(module: Some("runner"), function: Some("dev_fixture"))),
+    program: Some(Program(module: Some("runner"), function: Some("dev_fixture"), exports: Some([("replay", Export(role: Replay, module: Some("runner"), function: "dev_fixture_replay"))]))),
 ' "$manifest" > "$manifest.new"
 mv "$manifest.new" "$manifest"
 chmod -R u+w "$workspace"
