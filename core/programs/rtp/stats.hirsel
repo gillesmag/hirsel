@@ -81,7 +81,7 @@ pub fn on_packet(mut r: Received, index: u64, ts: i64, at_ns: u64) -> Seen {
     }
     if far {
         if let Some((h, held_transit)) = r.held {
-            if index == h + 1 {
+            if index > h && index - h == 1 {
                 // Restart as if the held packet were the first.
                 r.base = h
                 r.highest = index
@@ -98,7 +98,6 @@ pub fn on_packet(mut r: Received, index: u64, ts: i64, at_ns: u64) -> Seen {
         r.held = Some((index, now))
         return Held
     }
-    r.held = None
     if index > r.highest {
         r.highest = index
     }

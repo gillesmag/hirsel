@@ -993,7 +993,7 @@ fn twcc_chunks() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: Misread a NACK FCI entry, extend its PID or BLP bits against the wrong cycle, pack due losses into the wrong pairs, ask for an index that arrived or left the window, answer Tracked for an arrival below the window, or lose retry state when the output is short.
+/// bug: Misread a NACK FCI entry, extend its PID or BLP bits against the wrong cycle, pack due losses into the wrong pairs, ask for an index that arrived or left the window, misclassify an arrival below the window, or change retry state on that arrival or when the output is short.
 /// oracle: str0m src/rtp/rtcp/nack.rs:134-155 and RFC 4585 section 6.2.1. 196618 is cycle 3, sequence 10; 65436 - 10 > 32768, so PID 65436 is cycle 2: 196508, and BLP 0x8009 sets bits 0, 3 and 15: +1, +4 and +16. Packing is RTP-6's greedy rule, by hand.
 @test
 fn nack_pairs() -> Result[(), ()] {

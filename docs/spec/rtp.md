@@ -395,7 +395,7 @@ as a subscriber report.
 ```hirsel signatures rtp/loss
 // module loss
 pub type NackConfig { window: u32, retry_ns: u64, tries: u8, max_age_ns: u64 }
-pub type Gap: key = Tracked | Reset
+pub type Gap: key = Tracked | BelowWindow | Reset
 pub type Due: key = Done(Option[u64]) | More
 pub opaque type Losses
 pub opaque type Keyframes

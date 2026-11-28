@@ -278,8 +278,8 @@ fn take_head[Q](mut p: Pacer[Q], k: u64) -> Q {
 
 pub fn poll[Q](mut p: Pacer[Q], now_ns: u64) -> Next[Q] {
     let r = rate(p, now_ns)
-    // A zero rate holds zero debt.
-    if !float.gt(r, 0.0) {
+    let stopped = !float.gt(r, 0.0)
+    if stopped {
         p.debt = 0.0
     }
     if p.padding_bps == 0 {
@@ -305,6 +305,9 @@ pub fn poll[Q](mut p: Pacer[Q], now_ns: u64) -> Next[Q] {
         let q = take_head(mut p, 0)
         charge(mut p, size, r)
         return Send(q)
+    }
+    if stopped {
+        return Idle
     }
     let free = !float.gt(p.debt, 0.0)
     let mut k = 1u64

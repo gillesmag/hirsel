@@ -5,7 +5,7 @@ pub type NackConfig {
     max_age_ns: u64
 }
 
-pub type Gap: key = Tracked | Reset
+pub type Gap: key = Tracked | BelowWindow | Reset
 
 pub type Due: key = Done(Option[u64]) | More
 
@@ -85,7 +85,7 @@ pub fn on_packet(mut l: Losses, index: u64, at_ns: u64) -> Gap {
         return Tracked
     }
     if l.highest - index > w {
-        return Reset
+        return BelowWindow
     }
     std.bitset.clear(mut l.missing, index % w)
     Tracked

@@ -60,8 +60,8 @@ fn pacer_remove_refusal_preserves_queue() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: Send video before the debt allows, charge a send twice or never, hold audio behind video or skip its charge, answer Idle with packets queued, drop a packet silently when full, lose an entry on remove, or keep a debt at a zero rate, where it never drains.
-/// oracle: RTP-10's debt arithmetic, by hand. Pacing is 2.5 * 400 kbit/s = 1 Mbit/s, 125 bytes per ms; three 1,250-byte packets take 30 ms, inside the 100 ms limit. Scenario 1: each adds 1,250 bytes, 10 ms of drain: they leave at 0, 10 and 20 ms. A poll at 5 ms finds 625 bytes left and waits to 10 ms. Scenario 2: at 5 ms the debt is 1,250 - 625 = 625, the audio leaves and makes it 875, 7 ms of drain: video 2 at 12 ms, video 3 at 22 ms. Two slots refuse a third push; after remove frees one, the audio (250 bytes, 2 ms) leaves first and the video waits to 2 ms. With no queue limit, a rate set to 0 with 1,250 bytes owed holds no debt, so the second video leaves at once; padding at 400 kbit/s then owes nothing and is max(200, 400,000 / 8,000) = 200 bytes, 20 header + 180 pad.
+/// bug: Send video before the debt allows, charge a send twice or never, hold audio behind video or skip its charge, answer Idle with packets queued at a positive rate, drop a packet silently when full, lose an entry on remove, or carry pacing debt through a zero-rate poll.
+/// oracle: RTP-10's debt arithmetic, by hand. Pacing is 2.5 * 400 kbit/s = 1 Mbit/s, 125 bytes per ms; three 1,250-byte packets take 30 ms, inside the 100 ms limit. Scenario 1: each adds 1,250 bytes, 10 ms of drain: they leave at 0, 10 and 20 ms. A poll at 5 ms finds 625 bytes left and waits to 10 ms. Scenario 2: at 5 ms the debt is 1,250 - 625 = 625, the audio leaves and makes it 875, 7 ms of drain: video 2 at 12 ms, video 3 at 22 ms. Two slots refuse a third push; after remove frees one, the audio (250 bytes, 2 ms) leaves first and the video waits to 2 ms. Polling at zero clears debt, so the second video leaves as soon as the rate returns. Its padding debt at 400 kbit/s takes 25 ms to clear, then padding is max(200, 400,000 / 8,000) = 200 bytes, 20 header + 180 pad.
 @test
 fn pacer_spacing() -> Result[(), ()] {
     let ms = 1000000u64
@@ -106,8 +106,29 @@ fn pacer_spacing() -> Result[(), ()] {
     expect_next(mut halted, 0, Send(1))
     expect_next(mut halted, 0, Wait(10 * ms))
     pacer.set_rate(mut halted, 0, 0)
+    expect_next(mut halted, 0, Idle)
+    pacer.set_rate(mut halted, 400000, 400000)
     expect_next(mut halted, 0, Send(2))
-    pacer.set_rate(mut halted, 0, 400000)
-    expect_next(mut halted, 0, Pad(180))
+    expect_next(mut halted, 0, Wait(25 * ms))
+    expect_next(mut halted, 25 * ms, Pad(180))
+    Ok(())
+}
+
+/// bug: Let a queued video packet leave without pacing when the effective rate is zero.
+/// oracle: RTP-10 with no queue-time boost and a zero media rate. Poll returns Idle even with video queued and positive padding rate. Both slots stay subject to admission, and the queued audio can leave ahead of the video. Restoring a positive media rate releases the video.
+@test
+fn zero_rate_holds_video() -> Result[(), ()] {
+    let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(2, 2.5, 0, 20))
+    pacer.set_rate(mut p, 0, 400000)
+    result.unwrap(pacer.push(mut p, 7, Video, 1250, 0, 1u64))
+    expect_next(mut p, 0, Idle)
+    result.unwrap(pacer.push(mut p, 9, Audio, 250, 0, 2u64))
+    let Error(3) = pacer.push(mut p, 7, Video, 1250, 0, 3u64) else {
+        fail("a full zero-rate pacer took a packet or lost it")
+    }
+    expect_next(mut p, 0, Send(2))
+    expect_next(mut p, 0, Idle)
+    pacer.set_rate(mut p, 400000, 400000)
+    expect_next(mut p, 0, Send(1))
     Ok(())
 }
