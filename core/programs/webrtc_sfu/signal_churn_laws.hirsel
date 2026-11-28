@@ -247,9 +247,11 @@ fn late_joiner_learns_publications(tasks: Tasks) -> Result[(), router.RouterErro
     Ok(())
 }
 
-/// bug: a dropped initial answer strands the peer, and a duplicate starts or refuses a build.
+/// bug: a dropped initial answer strands the peer, a duplicate starts or refuses a build,
+/// or an oversized offer to an occupied seat is treated as an ordinary conflict.
 /// oracle: exactly one session and publication, one original answer and one identical replay.
-/// Both the SDP bytes and the version distinguish conflicting offers.
+/// Both the SDP bytes and the version distinguish conflicting offers. RTC-8 refuses
+/// a 32,001-byte offer with code 11 and the incoming version, preserving the admission.
 @test
 fn initial_offer_replays_answer(tasks: Tasks) -> Result[(), router.RouterError] waits {
     let (net, clock, take served) = sim_net(tasks, 16000)
@@ -263,6 +265,15 @@ fn initial_offer_replays_answer(tasks: Tasks) -> Result[(), router.RouterError] 
         fail("an in-flight offer retry duplicated the session or produced an early reply")
     }
     until_idle(mut r)
+    let mut oversized: Bytes = list.new()
+    list.fill(mut oversized, 32001, 0x61u8)
+    say_as(mut r, 2, Offer(9, take oversized))
+    let Some((oversize_to, oversize_code, oversize_request)) = list.pop(mut r.refused) else {
+        fail("the oversized offer was not refused")
+    }
+    if oversize_to != 2 || oversize_code != 11 || oversize_request != ForOffer(9) {
+        fail("the oversized offer did not get RTC-8's size refusal")
+    }
     say_as(mut r, 2, Offer(7, browser_offer()))
     say_as(mut r, 2, Offer(7, b"different"))
     say_as(mut r, 2, Offer(8, browser_offer()))

@@ -28,6 +28,7 @@ type Sig {
     pubs: List[(u32, u64)],
     fenced: List[(u32, u64, u64)],
     refused: List[(u32, u32, signal.Request)],
+    glare: List[(u32, u64)],
     answered: List[u32],
     answers: List[(u32, u64, Bytes)],
     subscribed: List[(u32, u64, u8, Bytes, u64)],
@@ -91,6 +92,7 @@ fn read_room_out(mut r: Sig) {
             ToPeer(p, take s) => match take s {
                 Published(q, id, _, _) => list.push(mut r.told, (p, int.narrow(q), id)),
                 Refused(c, req) => list.push(mut r.refused, (p, c, req)),
+                Glare(v) => list.push(mut r.glare, (p, v)),
                 Subscribed(id, section, take mid, epoch) => list.push(mut r.subscribed, (p, id,
                     section, take mid, epoch)),
                 Answer(v, take text) => {
@@ -315,9 +317,9 @@ fn adapter_room(net: Net, clock: Clock, seed: u64, loss: Loss) -> Sig waits {
     let mut l = law_ledger(2, 2)
     result.unwrap(signal.reserve_room(mut l, room_id(), revoke_limits()))
     Sig(h: take h, a: take a, l: take l, out: list.new(), members: list.new(), pubs: list.new(),
-        fenced: list.new(), refused: list.new(), answered: list.new(), answers: list.new(),
-        subscribed: list.new(), offers: list.new(), settled: list.new(), told: list.new(),
-        unpublished: list.new(), loss: loss, revoking: list.new())
+        fenced: list.new(), refused: list.new(), glare: list.new(), answered: list.new(),
+        answers: list.new(), subscribed: list.new(), offers: list.new(), settled: list.new(),
+        told: list.new(), unpublished: list.new(), loss: loss, revoking: list.new())
 }
 
 fn seam_on(mut h: Hall, k: u16, limit: u64) {
@@ -693,6 +695,13 @@ fn reoffer_run(net: Net, clock: Clock) waits {
     if p != 2 || version != next_version(r, 2) {
         fail("the re-offer went to another peer or at another version than the next")
     }
+    say_as(mut r, 2, Offer(version + 10, browser_offer()))
+    let Some((to, held)) = list.pop(mut r.glare) else {
+        fail("the colliding offer did not get Glare")
+    }
+    if to != 2 || held != version || list.len(r.refused) != 0 {
+        fail("the glare reply did not name peer 2's outstanding server offer")
+    }
     say_as(mut r, 2, Answer(version + 1, b"answer"))
     talk_through(mut r)
     let mut fenced_at = list.len(r.h.seen)
@@ -762,9 +771,11 @@ fn reoffer_run(net: Net, clock: Clock) waits {
 /// Part is `Refused(Suspended)`. Seeded: (b) is red on a scratch roster seeded from
 /// the pre-gap one, (c) on a comparison made at the Part head.
 /// bug (re-offer): the adapter drops a re-offer raised on another unit, keeps a
-/// participant whose re-offer was refused, or rejoins it on another id.
+/// participant whose re-offer was refused, rejoins it on another id, or lets a
+/// colliding client offer replace the outstanding server offer.
 /// oracle: RTC-4 by hand: peer 2's packet on its down-track SSRC from peer 1 yields
-/// one `Offer` at origin version 2 to peer 2 only; an answer at version 3 yields one
+/// one `Offer` at origin version 2 to peer 2 only. RTC-2 gives its colliding offer
+/// `Glare(2)` and keeps the server offer outstanding. An answer at version 3 yields one
 /// `Fenced(2, e)` at peer 2's admitted epoch, fenced on all three units, after which
 /// no RTP goes to or comes from peer 2 while peers 1 and 3 keep reaching each other;
 /// peer 2's next offer builds at its id and an epoch above e.

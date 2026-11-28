@@ -19,17 +19,22 @@ fn signal[M](mut a: Adapter[M], p: u32, take s: Signal, mut out: List[runner.roo
     let g: peer.Gen = Gen(id: a.seats[i].id, epoch: a.seats[i].epoch)
     match take s {
         Offer(version, take sdp_text) => {
-            if a.seats[i].stage != Waiting {
-                if version != a.seats[i].version || list.len(sdp_text) > OFFER_MAX ||
-                    std.sha256.hash(sdp_text) != a.seats[i].offer_digest {
-                    to_peer(a, p, Refused(code(Exists), req), mut out)
-                } else if a.seats[i].stage == Live {
-                    to_peer(a, p, Answer(version, copied(a.seats[i].initial_answer)), mut out)
-                }
-                return
-            }
             if list.len(sdp_text) > OFFER_MAX {
                 to_peer(a, p, Refused(REFUSED_OFFER_TOO_LARGE, req), mut out)
+                return
+            }
+            let stage = a.seats[i].stage
+            if stage != Waiting {
+                if version == a.seats[i].version && std.sha256.hash(sdp_text) ==
+                    a.seats[i].offer_digest {
+                    if stage == Live {
+                        to_peer(a, p, Answer(version, copied(a.seats[i].initial_answer)), mut out)
+                    }
+                } else if let Some(offered) = a.seats[i].offered {
+                    to_peer(a, p, Glare(offered), mut out)
+                } else {
+                    to_peer(a, p, Refused(code(Exists), req), mut out)
+                }
                 return
             }
             let publish = a.seats[i].rights.publish
