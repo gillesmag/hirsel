@@ -12,20 +12,10 @@
     "raise_revision": 2,
     "reason": "hirsel-fmt-width-wrap-3525"
   },
-  "core/programs/platform/platform_laws.hirsel": {
-    "lines": 1835,
-    "reason": "store-sync-1906"
-  },
-  "core/programs/postgres/postgres.hirsel": {
-    "lines": 1152
-  },
   "core/programs/runner/runner.hirsel": {
     "lines": 3930,
     "raise_revision": 10,
     "reason": "hirsel-fmt-width-wrap-3525"
-  },
-  "core/programs/search/unicode.hirsel": {
-    "lines": 1936
   },
   "core/programs/store/store.hirsel": {
     "lines": 2320,
@@ -62,30 +52,15 @@
     "raise_revision": 18,
     "reason": "hirsel-fmt-width-wrap-3525"
   },
-  "core/std/omap.hirsel": {
-    "lines": 1398,
-    "raise_revision": 1,
-    "reason": "std-omap-nth-2975"
-  },
   "core/std/page.hirsel": {
     "lines": 4377,
     "raise_revision": 24,
     "reason": "hirsel-fmt-width-wrap-3525"
   },
-  "core/std/prop.hirsel": {
-    "lines": 1749,
-    "raise_revision": 2,
-    "reason": "fail17-stack-build-3208: FAIL-17 Stack cause, entry stack check and root stack teardown"
-  },
   "core/std/regex.hirsel": {
     "lines": 14424,
     "raise_revision": 2,
     "reason": "hirsel-fmt-width-wrap-3525"
-  },
-  "core/std/sim/s3.hirsel": {
-    "lines": 1452,
-    "raise_revision": 9,
-    "reason": "sim-multinode-c1c3-2974"
   },
   "core/std/tests/codec.hirsel": {
     "lines": 2892,
@@ -96,32 +71,6 @@
     "lines": 2077,
     "raise_revision": 4,
     "reason": "hirsel-fmt-width-wrap-3525"
-  },
-  "core/std/tests/json.hirsel": {
-    "lines": 1341,
-    "raise_revision": 1,
-    "reason": "fuzz-s7-host-and-native-cohorts-3452 adds the reviewed json cohort's owner law beside the JSON fixtures"
-  },
-  "core/std/tests/list.hirsel": {
-    "lines": 1503
-  },
-  "core/std/tests/omap.hirsel": {
-    "lines": 1194,
-    "raise_revision": 1,
-    "reason": "std-omap-nth-2975"
-  },
-  "core/std/tests/provide_parity.hirsel": {
-    "lines": 1444,
-    "raise_revision": 1,
-    "reason": "net18-s2-2481"
-  },
-  "core/std/tests/string.hirsel": {
-    "lines": 1522,
-    "raise_revision": 1,
-    "reason": "std-micro-prims-2019"
-  },
-  "core/std/zstd.hirsel": {
-    "lines": 1410
   },
   "core/tools/runner_tests.py": {
     "lines": 1445,
