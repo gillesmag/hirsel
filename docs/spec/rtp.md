@@ -610,8 +610,8 @@ seen. Keep arrival times in microseconds. Skip packets sent before that
 origin or before the current group's first send. A packet joins if its send
 time equals the group's latest send, or if its propagation delta is negative,
 its arrival delta is within the burst arrival interval and its arrival is
-within the burst duration of the first. Both deltas use the group's latest
-times. Otherwise begin a group only when the send interval from the group's
+within the burst duration of the first. The propagation delta is the arrival delta
+less the send delta, both taken from the group's latest times. Otherwise begin a group only when the send interval from the group's
 first packet exceeds the arrival-group send interval.
 
 Use the latest send and arrival times in each group. Two successive completed
@@ -621,7 +621,8 @@ accumulated delay by their respective coefficients, then sum. Fit smoothed delay
 arrival minus the first point's arrival. Keep the trend window ordered by
 arrival, inserting after equal times and dropping its first point on overflow.
 Only a full window yields a least-squares slope. Retain the previous slope
-for zero variance in arrival.
+for zero variance in arrival. Classification and threshold adaptation run
+only on a full window. Earlier points still count as seen.
 
 The modified trend is the slope times the trend gain times the smaller of
 points seen and the gain count ceiling (the count itself saturates at the
@@ -675,7 +676,9 @@ Normal moves Decrease to Hold and Hold to Increase, and keeps Increase.
 
 LossBasedBweV2 operates on whole bit/s, nanoseconds and bytes. Let `Q = 2^16`.
 Probabilities, logarithms and weights use Q16. Integer divisions truncate
-toward zero, including intermediate divisions. For positive input `x`,
+toward zero, including intermediate divisions. A decimal factor from Settings
+applied to a rate uses its exact integer ratio, multiplying before dividing. A
+comparison against a factored rate is exact, with no division. For positive input `x`,
 the Q16 logarithm uses `top = floor(log₂ x)` and a shift that normalizes its
 top bit to bit 16. For each of 16 fractional log₂ bits, square and shift
 right by 16. If the result is at least `2Q`, halve it and set the bit.
@@ -744,11 +747,11 @@ if loss-limited and `L < bounded` (also equality in Increasing), else
 Decreasing. Entry to Decreasing begins a hold at `bounded` until observation
 end plus the hold duration. Double the duration for the next hold, up to
 the hold ceiling. In the remaining case enter DelayBased, clear the hold and
-restore its initial duration. Set `L = bounded`. While Increasing or
-Decreasing, open a recovery window if absent or older than the recovery
+restore its initial duration. Set `L = bounded`. Loss-limited means Increasing
+or Decreasing. While loss-limited, open a recovery window if absent or older than the recovery
 interval. Its limit is `max(recovery_floor, working_rate · recovery_factor)`.
 
-`L` starts in DelayBased at the initial inherent loss. After rate control
+`L` starts in DelayBased with the initial inherent loss. After rate control
 and probe measurement, once an acked rate exists, apply these rules in order.
 
 1. During the start phase, measured from the first `on_acked` in local time,
@@ -916,8 +919,9 @@ payload interpretation.
 | H.264 | Start must begin an access unit. A FU start alone is insufficient. An IDR requires usable SPS and PPS for this source already on the leg or carried with it. |
 | AV1 | Every indication except Not Present sets the target's need. Switch requires a Switch indication and forwarded dependencies according to its protecting chains. Without a protecting chain only a keyframe establishes a switch. |
 
-For H.264, `after_end` requires the immediately preceding source index to
-have arrived and to end an access unit by marker or timestamp change. A
+For H.264 the caller passes the adapter `after_end`: the immediately
+preceding source index arrived and ended an access unit by marker or
+timestamp change. A
 missing predecessor makes `start` false and can delay a switch. It leaves the
 decision for packets of an existing frame intact. Track parameter sets per
 source and leg, including those carried by the pending packet. Discard the
