@@ -2,6 +2,10 @@
 
 Store admission, recovery and durable publication are defined in the [Store specification](../store/STORE-SPEC.md).
 
+A **place** runs one application against its Store. Its **activation** identifies the release that may open that Store. The **head** owns the writer and releases durable results. The **publisher** evaluates subscriptions at released snapshots. A **session** binds a Caller to a connection. Its **owner** orders client sends, acknowledgements and publication to that client.
+
+This specification defines the [session protocol](#sessions), [place lifecycle](#operating), [platform host integration](#host) and [JWT binding](#jwt). The [launch specification](../../../docs/spec/launch.md) owns launcher commands and operator procedure.
+
 ## Settings
 
 The table names policy values at their owners. The declaration or constructor determines how each value is supplied.
@@ -33,7 +37,7 @@ The table names policy values at their owners. The declaration or constructor de
 | Credit share and reclaim delay (§3.1) | Max-min, 30 s |
 | Outcome frame reserve (§3.1) | 41,200 B |
 
-## 0. Rules (normative)
+## 0. Rules
 
 1. **The runner is a library.** Its module is `runner`, in package `runner`, which binds package `store`. Core gains no runner declaration.
 2. **An entry is a top-level function, or an instance of a generic one at closed type arguments, registered by its `StaticFn` (v2.51).** It has one of four kinds:
@@ -259,6 +263,8 @@ The budget `n` is set per entry by the place at registration, never by the clien
 **Liveness premise.** A client re-sends every position it has no final answer for (after `Abandoned`, `Overloaded`, or a reconnect). A client that gives up on p leaves p+1 waiting until its own deadline.
 
 **P3, another process.** The session speaks §3's frames. One pending stored call per stream is the store's rule (S7). Section 3 bounds the connection’s outstanding work. H1–H4 and V1–V5 hold for any client.
+
+<a id="sessions"></a>
 
 ## 3. Sessions, principals and frames
 
@@ -541,7 +547,7 @@ Tags 12, 13 and 14 encode Window, Credit and WindowRefused. Tags 0 through 11 re
   3. **Fences (v2.19, v2.19.1; v2.45: one barrier).** The publisher takes the round's `Arc`s from their reservations, then publishes `Fence{prior: old latest, latest: b}` for each session subscribed to a view with a read-set hit in step 2, a hit on an ended entry included, each session once, and then R = b once (§3 "The release check", "The publisher's order"). A Cover-only hit moves no fence. Before these fences the publisher stages each joined session's room grants with version b, so a changed `Grant` takes effect with R = b (§4 "Rooms"). Nothing of round b is offered before this step ends.
   4. Each session with groups, or with outcomes from the drained Releases, gets one update for the group containing its content `{version: b, complete, groups}` (each group the view's delta or full-image bytes, spliced behind the session's `sub`; none for a due subscriber, §3 "Repair") and its `Told`s in its owner's inbox. The owner builds one Batch or Reset with one outcome row for every send still owed, including local joins and sessions without subscriptions (§3).
 - **The Caller (v2.25).** Every run of a `query_as` body, at G2's re-run, G3's Subscribe and a repair, gets the Caller in the subscription's input, which is the subscribing session's. A `query` body gets none. (v2.45) A `query_as` view is shared only by sessions whose Callers' codec bytes are equal, so the Caller a run gets is every subscriber's.
-- **G3. Subscribe** (and a v2.20 repair, §3) joins the live view of its view key with no run when the view is validated through the current base (§3 "Joining"), or makes a view and runs the query with `look` at the publisher's base (v2.45, §3 "Shared views"), and sends its full result, value and slot rows, at that version, **whole in one Batch whose `complete` names the sub, an empty result included** (v2.11, F11). No row for that sub is sent before that Batch. When several initial results each fit but do not fit together, they go in separate Batches at the same version. `Failed` or `Refused` answers `Ended` at the base, and the run's partial read log stays indexed as an ended entry (§3).
+- **G3. Subscribe** (also used for a repair, §3) joins the live view of its view key with no run when the view is validated through the current base (§3 "Joining"), or makes a view and runs the query with `look` at the publisher's base (v2.45, §3 "Shared views"), and sends its full result, value and slot rows, at that version, **whole in one Batch whose `complete` names the sub, an empty result included** (v2.11, F11). No row for that sub is sent before that Batch. When several initial results each fit but do not fit together, they go in separate Batches at the same version. `Failed` or `Refused` answers `Ended` at the base, and the run's partial read log stays indexed as an ended entry (§3).
   - **The base is defined by inbox order (v2.12).** It is the version of the last `Released` the publisher took from `PubIn` before this `Subscribed`. Releases taken after it reach this subscription as G2 rounds.
   - **A room membership (v2.58)** is a G3 Subscribe of the room's admission view with argument A, refused as §4 "Rooms" says. Its `Grant` and slot rows arrive in this Batch, and it joins the roster only through the relay (§4 "Rooms").
 
@@ -876,6 +882,8 @@ Store checkpoints leave the published version unchanged and preserve the changes
 | D9 (v2.24, RULED R6 by Sam on 2026-11-21) | How a wire call gets authority, and who authenticates | (a) **a copied `G: plain + send` per call; the application binds the Caller** (v2.67: amended to a fresh `G` per call from the place's `call` mint; a plain copy is one such mint) ; (b) one movable `G` consumed by the first call; (c) a shareable `Arc[G]` or a badge per Caller (DROPPED, D3: never to be proposed again); (d) runner-side token checks or policy (DROPPED) | **(a)**. A movable `G` stays trigger-only and never reaches the wire (v2.67: withdrawn; a movable `G` reaches a wire call only as the value minted for that call; v2.69: only for the granted entries `Grants.call` lists). The runner has no authentication or authorization (rule 13) | (a): authority is a plain value passed like any other argument; access is ordinary application code |
 | D7 (new) | Where compute entries run, given that each needs a Registry | **(a)** each session runs `place` and holds its own Registry (495 B per entry, built; 0.9 ms per connection at 1,000 entries, probe); **(b)** a pool of k compute tasks, each with one Registry, shared by all sessions | **(c)** (v2.43): one Registry per serving task, used by every session through the allocation pool, where compute already ran. (a) held 1,000 equal Registries at 1,000 sessions. Before v2.43, (a): the Registry is in the session's account, so memory is bounded per session, and no compute request waits in a queue shared with other sessions. (b) bounds Registry memory by k instead of by connections, at the price of a cross-session queue. v2.4: hang isolation was no argument on the single-worker runtime; v2.7: with D5 (a) built a hung body stops only its own call, so it favours (a). | (a) treats compute like the head treats transact: one account per caller. Revisit only if a place has thousands of entries and thousands of sessions (1,000 × 1,000 ≈ 500 MB). |
 
+<a id="operating"></a>
+
 ## 12. Operating a place (new in v2.15)
 
 This section adds what a place needs in order to be run by a supervisor:
@@ -1188,6 +1196,8 @@ The head task owns the Db, so it drives the store's upkeep itself, one bounded s
 - **Law (Store 4.1).** `schedule_laws.hirsel`, on the simulated clock. `expiry_sweep_keeps_time_and_limits`: before a sweep every expired row is visible by scan and point read; each sweep deletes exactly the hand-named rows its row or byte limit allows, in (time, key) order; a row is never deleted one ms before its time and is gone after the first sweep at it; a row with no expiry stays; afterwards a second index agrees and a full walk finds nothing. `head_sweeps_expired_rows`: the head, with nothing calling the sweep, publishes one release per sweep at walls 1199, 1200 and 5000, each serving exactly the rows not yet due. Red on a read-time filter and on a sweep that ignores its limits.
 - **Law.** `test_head_builds_demoted_index` (runner-upkeep-law.hirsel): an index demoted before the head serves is `Public` again after the head runs, with no call of the build step in the law, and the head's last release serves it (429 rows under value 3 of 3,000 rows k ↦ k mod 7, by hand). `test_head_sweeps_log_retention` (the same file, Store 1.6): a Log of 10 entries declared `Keep(3)` holds [7, 10) after the head runs, with no call of the sweep in the law, and so does the head's last release (10 − 3 = 7, by hand). `test_head_steps_projector` (v2.80): a projector registered before the head serves has, in the head's last release, one generation holding exactly the source's 300 rows k ↦ k mod 7, with no call of the step in the law; red when the head never steps. The walker's laws are STORE-SPEC L41 (viii) and `test_index_walker_*` (location_laws.hirsel); the interleaved tour is `disk_test_scrub_interleaved`.
 - **Law (R4).** `head_interleaves_projector_under_load` queues 33 requests before the head starts. Each recovered request commits its write and reply together. With no idle turns, the head binds the projector after 32 commits, then publishes a generation covering 32 rows before the 33rd request.
+
+<a id="host"></a>
 
 ## 14. Cold places under the platform host (new in v2.26)
 
@@ -1609,6 +1619,8 @@ A fleet host has no operator upload. It answers the launcher's `Need` from the f
 - **Refusals.** A source blob (`BlobKey`) or a hash that is not 32 bytes is `Unfetchable`. A failed GET, `NotFound` included, is `Bucket(key, error)`. In either case nothing is sent for that part, and the caller releases the attempt.
 - Which admissions are answered from the bucket, rather than by an operator connection, is the fleet deploy's choice (fleet.md Phase 3). This section gives it the feed.
 - **Law** `bucket_fetch_need` (§14.7).
+
+<a id="jwt"></a>
 
 ## 15. JWT bindings (new in v2.60; Runner D4)
 
