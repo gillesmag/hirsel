@@ -446,10 +446,21 @@ fn l32_link_that_leaves_the_package() {
         &format!("git:https://alpha.test/fortyone#{rev}/wrap/hirsel.hcfg: sources: \"wrap.hirsel\" does not resolve to a regular file"),
     );
 
-    // A top-level entry named `json/json.hirsel` is never what `json/json.hirsel` names.
+    // GIT-9 refuses a tree entry whose name holds `/`, even when the package never walks it.
     let (repo, rev) = built(r1_tree().named("json/json.hirsel", Node::File(PACKAGE_Y_SOURCE.into())));
+    let tree = {
+        let (_, commit) = &repo.objects.0[&rev];
+        std::str::from_utf8(&commit[5..45]).unwrap().to_owned()
+    };
     server.serve("alpha.test/slash", repo);
-    writes_w("slash", "slash", &rev);
+    app_at(&law, "slash");
+    let manifest = manifest_text(&law, "slash");
+    PackageLaw::refuse(
+        server.add(&law, "slash", &["git+https://alpha.test/slash?dir=wrap#v1"]),
+        &format!("git:https://alpha.test/slash#{rev}/wrap sent a bad pack: object {tree} is not a well-formed tree"),
+    );
+    assert_eq!(manifest_text(&law, "slash"), manifest);
+    assert!(!law.path("slash/hirsel.lock").exists());
 
     // `up` leads out of `wrap` although the final file is inside.
     let (repo, rev) = built(

@@ -731,8 +731,8 @@ chain of 40 links inside `wrap` gives W; with 41 it is refused as `does not reso
 regular file`. Three more cases:
 
 - r1 with an extra top-level tree entry named `json/json.hirsel`, holding `jy`'s source (a
-  server-built tree; Git never writes a name with `/`): the add still writes W and the lock
-  still pins X, because a path is looked up one component at a time;
+  server-built tree; Git never writes a name with `/`): the add is refused as a bad pack,
+  because GIT-9 admits no `/` in a tree entry name;
 - `wrap/up` is a link to `..` and `wrap/wrap.hirsel` a link to `up/wrap/real.hirsel`, with
   `wrap/real.hirsel` holding the bytes: refused as `"wrap.hirsel" resolves outside the
   package`, although the final file is inside, as L12 is for a member;

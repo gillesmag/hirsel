@@ -171,7 +171,7 @@ impl Snapshot {
             let nul = rest.iter().position(|b| *b == 0).ok_or_else(malformed)?;
             let name = rest[..nul].to_vec();
             rest = &rest[nul + 1..];
-            if name.is_empty() || rest.len() < length {
+            if name.is_empty() || name.contains(&b'/') || rest.len() < length {
                 return Err(malformed());
             }
             let entry = Oid::from_bytes(&rest[..length]);
