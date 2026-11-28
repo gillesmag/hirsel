@@ -318,7 +318,7 @@ fn run_k1_drift_arm(tasks: Tasks, seed: u64, home_ppm: i64, edge_ppm: i64) waits
 /// honours an expired lease after suspend, or an old home / transitive-lease edge sends
 /// after a new home claims the next term and revokes, or a late grant answering an
 /// older request extends a lease. A home change can also lose earlier committed epochs.
-/// oracle: docs/spec/sfu_cascade.md K1, CAS-1, CAS-5 worked by hand at d = 200 ppm.
+/// oracle: docs/spec/sfu_cascade.md K1, CAS-1, CAS-5 with the default 1,000 ppm bound and clocks at ±200 ppm.
 @test
 fn partition_fence_fails_closed(tasks: Tasks) -> Result[(), ()] waits {
     // Part A1: Edge B fast (+200 ppm), Home slow (-200 ppm).

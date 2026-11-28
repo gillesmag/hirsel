@@ -163,14 +163,14 @@ fn sim_directory_no_dual_holders_across_suspend(tasks: Tasks, random: Random) ->
 }
 
 /// bug: Grant a new term immediately after a Directory[K] Place takeover without waiting W = ceil(L_max*(1+d)/(1-d)) on the replacement host's boot_ns, or stall same-term incumbent renewals during quarantine.
-/// oracle: docs/spec/fleet.md FLT-5 D1/D3/D4 durable takeover quarantine with SFU profile (L = 24s, d = 200 ppm, W = 24_009_601_921 ns).
+/// oracle: docs/spec/fleet.md FLT-5 D1/D3/D4 durable takeover quarantine with SFU profile (L = 24s, d = 1,000 ppm, W = 24_048_048_049 ns).
 @test
 fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()] waits {
     let ms: u64 = 1000000
     let sfu_l: u64 = directory.SFU_LEASE_NS
     let drift_ppm: u64 = directory.DEFAULT_DRIFT_PPM
-    // Exact W for SFU profile: ceil(24_000_000_000 * 1_000_200 / 999_800) = 24_009_601_921 ns.
-    let expected_w: u64 = 24009601921
+    // Exact W for SFU profile: ceil(24_000_000_000 * 1_001_000 / 999_000) = 24_048_048_049 ns.
+    let expected_w: u64 = 24048048049
     let w = result.unwrap(directory.lease_wait_ns(sfu_l, drift_ppm))
     if w != expected_w {
         fail("FLT-5 SFU W mismatch")
@@ -266,9 +266,8 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
     } else {
         fail("D4 VIOLATION: new term granted during takeover quarantine")
     }
-    // Just BEFORE W elapses on D2 (takeover was at t=1s; D2 runs +200ppm so W = 24.0096s takes ~24.0048s real time -> t=25.0048s).
-    // At t = 25,000ms (24.000s after takeover, D2 elapsed ~24.0048s < 24.0096s): STILL Quarantined!
-    host.sleep_until(clk_world, 25000 * ms)
+    // At t = 25,043 ms, D2's +200 ppm clock has advanced 24,047.8086 ms since takeover, less than W.
+    host.sleep_until(clk_world, 25043 * ms)
     let still_q = directory.durable_claim(mut db, handles, sess2, clk_d2, directory.ClaimReq(
         key: 8u64,
         holder_node: 2,
@@ -282,8 +281,8 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
     if let Error(Quarantined(_)) = still_q {} else {
         fail("D4 VIOLATION: new term granted before full W elapsed (missing drift factor)")
     }
-    // At t = 25,020ms: D2 elapsed ~24.0248s > W -> quarantine lifted! Room 8 claim succeeds cleanly!
-    host.sleep_until(clk_world, 25020 * ms)
+    // At t = 25,044 ms, D2 has advanced 24,048.8088 ms. Quarantine has lifted and room 8 can be claimed.
+    host.sleep_until(clk_world, 25044 * ms)
     let ok_8 = result.unwrap(directory.durable_claim(mut db, handles, sess2, clk_d2,
         directory.ClaimReq(
         key: 8u64,
@@ -298,7 +297,7 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
     if ok_8.term != 1 || ok_8.dir_epoch != 2 {
         fail("new term claim on room 8 failed after quarantine wait W")
     }
-    // Meanwhile room 7 was renewed by A at t=5s for 24s -> MUST still be Held at t=25.02s!
+    // Room 7 is still held by A, which renewed at t = 5 s for 24 s.
     let held_7 = directory.durable_claim(mut db, handles, sess2, clk_d2, directory.ClaimReq(
         key: 7u64,
         holder_node: 2,
@@ -312,7 +311,7 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
     if let Error(Held(_)) = held_7 {} else {
         fail("room 7 renewed during quarantine was prematurely stolen before its new W elapsed")
     }
-    // Advance past A's renewed lease (t=5s + 24.02s = t=29.05s): A's holder lease expired, B wins term 2!
+    // At t = 29.05 s, A's renewed lease and D2's exclusion wait have elapsed. B can claim term 2.
     host.sleep_until(clk_world, 29050 * ms)
     if directory.holder_holds_lease(lease_a, clk_a) {
         fail("Holder A still believed renewed lease was valid after W elapsed")

@@ -5,8 +5,8 @@
 // Measures all lease windows strictly on the suspend-inclusive elapsed clock (`std.clock.boot_ns`).
 pub const DIR_PPM: u64 = 1000000
 
-/// Fleet default clock drift bound: 200 ppm (0.02%).
-pub const DEFAULT_DRIFT_PPM: u64 = 200
+/// Fleet default clock drift bound: 1,000 ppm (0.1%).
+pub const DEFAULT_DRIFT_PPM: u64 = 1000
 
 /// Hard safety ceiling on accepted fleet drift bound: 10,000 ppm (1%).
 pub const MAX_DRIFT_PPM: u64 = 10000

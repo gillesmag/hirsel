@@ -24,7 +24,7 @@ pub type DirError = Stale(term: u64) | Held(until_ms: u64) | Unknown | Unavailab
 
 pub const DEFAULT_LEASE_MS: u32 = 2000
 
-pub const DEFAULT_DRIFT_PPM: u32 = 200
+pub const DEFAULT_DRIFT_PPM: u32 = 1000
 
 pub const DEFAULT_GUARD_MS: u32 = 5
 
