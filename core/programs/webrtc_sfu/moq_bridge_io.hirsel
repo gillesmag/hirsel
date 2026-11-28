@@ -24,7 +24,8 @@ pub type BridgeLink: cross {
     transport_bytes: u64
 }
 
-pub type StartError: cross = Config | Bind(NetError) | Capacity(Capacity) | Quic(quic.QuicError) | Router(router.RouterError) | Spawn
+pub type StartError: cross = Config | Bind(NetError) | Capacity(Capacity) | Quic(quic.QuicError)
+    | Router(router.RouterError) | Spawn
 
 pub type Running {
     doors: units.Doors,
@@ -51,7 +52,8 @@ type Start: cross {
 }
 
 /// Price the bridge's fixed buffers and caller-funded transport state.
-pub fn listener_bytes(l: BridgeLink, plane: units.Plane, queues: units.MediaQueues, total: u16) -> u64 {
+pub fn listener_bytes(l: BridgeLink, plane: units.Plane, queues: units.MediaQueues, total: u16) ->
+    u64 {
     let depth = units.control_slots(l.config.unit, total, plane)
     let controls = seq_price(bytes[units.ControlMessage], order.max(4, depth))
     let width: u64 = int.widen(queues.datagram_bytes)
@@ -61,7 +63,9 @@ pub fn listener_bytes(l: BridgeLink, plane: units.Plane, queues: units.MediaQueu
     let UdpOptions(slots: slots, slot_bytes: stride) = socket
     let net_bytes: u64 = (int.widen(slots) : u64) * int.widen(stride)
     let rings = units.virtual_inbox_bytes(l.config.unit, total, plane, queues)
-    let buffers = seq_price(1, 64 * width) + seq_price(bytes[UdpPacket], 64) + seq_price(1, SEND_BATCH * int.widen(l.endpoint.max_mtu)) + seq_price(bytes[UdpTx], SEND_BATCH) + seq_price(bytes[quic.Output], SEND_BATCH)
+    let buffers = seq_price(1, 64 * width) + seq_price(bytes[UdpPacket], 64) + seq_price(1,
+        SEND_BATCH * int.widen(l.endpoint.max_mtu)) + seq_price(bytes[UdpTx], SEND_BATCH) +
+        seq_price(bytes[quic.Output], SEND_BATCH)
     int.saturating_add(l.transport_bytes, rings + net_bytes + buffers + controls + 65536)
 }
 
@@ -74,13 +78,19 @@ pub fn listener_valid(l: BridgeLink, index: u16, queues: units.MediaQueues) -> b
             return false
         }
     }
-    l.config.unit == index && l.config.window > 0 && l.config.window <= 32768 && l.config.max_frame_bytes != 0 && l.config.max_frame_bytes <= l.moq.object_bytes && l.links != 0 && l.transport_bytes != 0 && l.endpoint.max_mtu <= queues.datagram_bytes
+    l.config.unit == index && l.config.window > 0 && l.config.window <= 32768 &&
+        l.config.max_frame_bytes != 0 && l.config.max_frame_bytes <= l.moq.object_bytes &&
+        l.links != 0 && l.transport_bytes != 0 && l.endpoint.max_mtu <= queues.datagram_bytes
 }
 
-pub fn start(tasks: Tasks, net: Net, clock: Clock, random: Random, take listener: BridgeLink, plane: units.Plane, queues: units.MediaQueues, timing: units.Timing, total: u16, grant: u64, until: u64) -> Result[Running, StartError] waits {
-    let c: Result[(Client[Result[Hello, StartError]], Inbox[Result[Hello, StartError]]), Capacity] = conn.new(1, bytes 0)
+pub fn start(tasks: Tasks, net: Net, clock: Clock, random: Random, take listener: BridgeLink,
+    plane: units.Plane, queues: units.MediaQueues, timing: units.Timing, total: u16, grant: u64,
+    until: u64) -> Result[Running, StartError] waits {
+    let c: Result[(Client[Result[Hello, StartError]], Inbox[Result[Hello, StartError]]), Capacity] =
+        conn.new(1, bytes 0)
     let (hello, take inbox) = c ?=> |cap| Capacity(cap)
-    let args = Start(listener: take listener, hello: take hello, net: net, clock: clock, random: random, plane: plane, queue: queues, timing: timing, total: total, until: until)
+    let args = Start(listener: take listener, hello: take hello, net: net, clock: clock,
+        random: random, plane: plane, queue: queues, timing: timing, total: total, until: until)
     let work = task.spawn_unit(tasks, bytes grant, take args, run) ?=> |_| Spawn
     match conn.receive(inbox) {
         Ok(Ok(take h)) => {
@@ -107,21 +117,30 @@ type Bound {
     hello: Hello
 }
 
-fn bind(take l: BridgeLink, n: Net, r: Random, q: units.MediaQueues, plane: units.Plane, total: u16) -> Result[Bound, StartError] waits {
-    let BridgeLink(bind: at, config: cfg, endpoint: take ep, certificate: take leaf, key: take signing_key, algorithm: alg, web_origin: take web_origin, moq: limits, links: links, authority: take authority, path: take path, transport_bytes: _) = take l
+fn bind(take l: BridgeLink, n: Net, clock: Clock, r: Random, q: units.MediaQueues,
+    plane: units.Plane, total: u16) -> Result[Bound, StartError] waits {
+    let BridgeLink(bind: at, config: cfg, endpoint: take ep, certificate: take leaf,
+        key: take signing_key, algorithm: alg, web_origin: take web_origin, moq: limits,
+        links: links, authority: take authority, path: take path, transport_bytes: _) = take l
     let Some(options) = units.udp_options(q.socket_slots, q.datagram_bytes) else {
         return Error(Config)
     }
     let mut chain: List[Bytes] = list.with_capacity(1)
     list.push(mut chain, take leaf)
-    let identity: quic.handshake.Identity = Identity(chain: take chain, key: take signing_key, alg: alg)
+    let identity: quic.handshake.Identity = Identity(chain: take chain, key: take signing_key,
+        alg: alg)
     let (take web, take transport) = match take web_origin {
         Some(take origin) => {
             let mut origins: List[String] = list.with_capacity(1)
             list.push(mut origins, take origin)
             let mut authorities: List[String] = list.with_capacity(1)
             list.push(mut authorities, clone(authority))
-            let web_limits = webtransport.Limits(authorities: take authorities, origins: take origins, require_origin: true, sessions: links, sessions_per_connection: links, pending_connects: links, streams_bidi: int.widen(limits.requests), streams_uni: int.widen(limits.requests), data: limits.max_buffered, buffered: limits.max_early_streams, buffered_datagrams: limits.max_early_streams, header_bytes: limits.control_bytes)
+            let web_limits = webtransport.Limits(authorities: take authorities,
+                origins: take origins, require_origin: true, sessions: links,
+                sessions_per_connection: links, pending_connects: links, streams_bidi: int.widen(
+                limits.requests), streams_uni: int.widen(limits.requests),
+                data: limits.max_buffered, buffered: limits.max_early_streams,
+                buffered_datagrams: limits.max_early_streams, header_bytes: limits.control_bytes)
             let mut t = webtransport.transport(web_limits)
             list.push(mut t.alpn, moq.ALPN)
             (Some(webtransport.endpoint(take web_limits)), take t)
@@ -131,16 +150,20 @@ fn bind(take l: BridgeLink, n: Net, r: Random, q: units.MediaQueues, plane: unit
     let mtu = ep.max_mtu
     let server = quic.endpoint(r, take ep, Some((take identity, take transport))) ?=> |e| Quic(e)
     let (take socket, local) = host.udp_bind(n, at, options) ?=> |e| Bind(e)
-    let (take doors, take control_in, take media) = units.inboxes_with(local, cfg.unit, total, plane, q) ?=> |e| Router(e)
+    let (take doors, take control_in, take media) = units.inboxes_with(local, cfg.unit, total,
+        plane, q) ?=> |e| Router(e)
     let c: Result[(Client[units.Doors], Inbox[units.Doors]), Capacity] = conn.new(64, bytes 0)
     let (roster, take siblings) = c ?=> |cap| Capacity(cap)
-    let b = bridge(cfg, take server, take web, mtu, limits, int.widen(links), take authority, take path)
-    Ok(Bound(b: take b, socket: take socket, control: take control_in, media: take media, siblings: take siblings, hello: Hello(doors: take doors, roster: roster)))
+    let b = bridge(clock, cfg, take server, take web, mtu, limits, int.widen(links), take authority,
+        take path)
+    Ok(Bound(b: take b, socket: take socket, control: take control_in, media: take media,
+        siblings: take siblings, hello: Hello(doors: take doors, roster: roster)))
 }
 
 fn run(take s: Start) waits {
-    let Start(listener: take l, hello: take report, net: net, clock: clock, random: r, plane: plane, queue: queues, timing: timing, total: total, until: until) = take s
-    let result = bind(take l, net, r, queues, plane, total)
+    let Start(listener: take l, hello: take report, net: net, clock: clock, random: r, plane: plane,
+        queue: queues, timing: timing, total: total, until: until) = take s
+    let result = bind(take l, net, clock, r, queues, plane, total)
     let opened = match take result {
         Ok(take b) => take b,
         Error(take e) => {
@@ -148,7 +171,8 @@ fn run(take s: Start) waits {
             return
         },
     }
-    let Bound(b: take initial, socket: take bound_socket, control: take orders, media: take media, siblings: take siblings, hello: take out) = take opened
+    let Bound(b: take initial, socket: take bound_socket, control: take orders, media: take media,
+        siblings: take siblings, hello: take out) = take opened
     if let Error(_) = conn.send(report, Ok(take out)) {
         return
     }
@@ -224,7 +248,8 @@ fn run(take s: Start) waits {
     }
 }
 
-fn ring(mut socket: UdpSocket, clock: Clock, timeout: u64, doors: List[units.Doors], mut rung: u64) waits {
+fn ring(mut socket: UdpSocket, clock: Clock, timeout: u64, doors: List[units.Doors],
+    mut rung: u64) waits {
     if rung == 0 {
         return
     }
@@ -262,7 +287,8 @@ fn socket_events(mut b: Bridge, now: u64, qev: List[quic.Event]) {
                 quic.close(mut b.io.driver.q, c, moq.ERR_INTERNAL_ERROR, b"bridge link limit")
             } else if protocol == "h3" {
                 if let None = b.io.driver.w {
-                    quic.close(mut b.io.driver.q, c, moq.ERR_PROTOCOL_VIOLATION, b"WebTransport disabled")
+                    quic.close(mut b.io.driver.q, c, moq.ERR_PROTOCOL_VIOLATION,
+                        b"WebTransport disabled")
                     continue
                 }
                 list.push(mut h3, clone(ev))
@@ -286,7 +312,8 @@ fn web_events(mut b: Bridge, now: u64, events: List[webtransport.Event]) {
     for ev in events {
         match ev {
             Requested(s, req) => {
-                let valid = req.authority == b.authority && req.path == b.path && list.any(req.protocols, fn(p: String) -> bool {
+                let valid = req.authority == b.authority && req.path == b.path && list.any(
+                    req.protocols, fn(p: String) -> bool {
                     p == moq.ALPN
                 })
                 let verdict: webtransport.Verdict = if valid {
@@ -317,12 +344,13 @@ fn web_events(mut b: Bridge, now: u64, events: List[webtransport.Event]) {
     moq.publisher_receive(mut b.publisher, mut b.io, now, addressed)
 }
 
-pub fn admit(mut b: Bridge, now: u64) {
+pub fn admit(mut b: Bridge) {
+    let boot = router.boot_time(b.clock)
     let tracks = view (b.tracks)
     let obs = view (b.r)
     moq.publisher_admit(mut b.publisher, mut b.io, scoped fn(name: moq.codec.TrackName) -> bool {
         list.any(tracks, scoped fn(t: BridgeTrack) -> bool {
-            t.moq_track == name && router.observer_routing_allowed(obs, t.seat.room, now / 1000000)
+            t.moq_track == name && router.observer_routing_allowed(obs, t.seat.room, boot)
         })
     })
 }
@@ -342,7 +370,7 @@ pub fn stage(mut b: Bridge, now: u64) -> Option[u64] {
     let mut qev: List[quic.Event] = list.new()
     quic.timeout(mut b.io.driver.q, now, mut qev)
     socket_events(mut b, now, qev)
-    admit(mut b, now)
+    admit(mut b)
     let mut web: List[webtransport.Event] = list.new()
     let next = if let Some(mut w) = b.io.driver.w {
         webtransport.poll(mut w, mut b.io.driver.q, now, mut web)
@@ -368,12 +396,14 @@ pub fn staged_count(b: Bridge) -> u64 {
 
 /// The socket owner reports only the prefix accepted by udp_send. QUIC abandons
 /// the rest. No caller can keep a retryable copy of the sealed suffix.
-pub fn send(mut b: Bridge, clock: Clock, mut socket: UdpSocket, deadline: u64, limit: u64) -> u64 waits {
+pub fn send(mut b: Bridge, clock: Clock, mut socket: UdpSocket, deadline: u64, limit: u64) ->
+    u64 waits {
     let n = order.min(list.len(b.send.tx), limit)
     if n == 0 {
         return 0
     }
-    let sent = match host.udp_send(mut socket, b.send.wire, list.slice(b.send.tx, 0, n), At(clock, deadline)) {
+    let sent = match host.udp_send(mut socket, b.send.wire, list.slice(b.send.tx, 0, n), At(clock,
+        deadline)) {
         Ok(k) => k,
         Error(_) => 0,
     }

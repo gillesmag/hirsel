@@ -3,8 +3,8 @@
 *Specified 2026-11-26 (sfu-pool-media-w2-spec-2888, Media Wave 2 package 4 of 4); design
 review media-w2-spec-fix-2918. KS1 to KS4 implement links, forwarding, repair, and
 fences and leases against `sim_directory`. KS5 adds the three-node Boat harness for
-K10. The built directory and K10 harness use monotonic time. Fleet's
-suspend-inclusive lease profile is specified in [FLT-5](fleet.md#flt-5-dedicated-directoryk-places-archetype-b).
+K10. The directory, cascade adapter, router and K10 harness use suspend-inclusive
+time for leases and monotonic time for transport and media.
 Rules CAS-1 to CAS-8 and laws K1 to K10 apply.*
 
 `sfu_cascade` lets one room span several SFU nodes. Participants join the node nearest
@@ -288,12 +288,12 @@ A fence must not wait forever for an edge it cannot reach, and it must not retur
 edge might still be forwarding. Leases resolve both (Design review, O1). Below, `d` is
 `drift_ppm / 10⁶` and `L` is `lease_ms`.
 
-- **The lease clock.** Every lease time in this chapter is read from a clock that keeps
-  counting while the host is suspended: `CLOCK_BOOTTIME` on Linux, not
-  `CLOCK_MONOTONIC`, which stops during suspend. A host clock that does not advance while a
-  VM is paused, and does not step forward on resume, is a drift outside `drift_ppm`: the
-  guarantee does not cover a node whose VM is live-paused while it holds a lease, and
-  cascade nodes must not be paused that way.
+- **The lease clock.** The directory, home and edges read lease time from
+  `std.clock.boot_ns`, which counts host suspend using `CLOCK_BOOTTIME` on Linux and
+  `mach_continuous_time` on macOS. The adapter and media units check deadlines against
+  that clock. QUIC, socket deadlines and media timing use monotonic time. Pausing a VM
+  whose boot clock does not count the pause falls outside `drift_ppm`. Cascade nodes
+  must not be paused that way while they hold a lease.
 - **Leases.** An edge may forward media of a room (to its local subscribers and up the link)
   only while it holds a lease from the home. It asks for renewal every `L / 3` with
   `LeaseRequest(room, term, seq)`; `seq` rises with each request. The home answers

@@ -88,11 +88,13 @@ fn gather(mut l: Watched, out: peer.Outbox, k: u64, body: Bytes) {
 // keep the source's timestamp difference, and, with `markers`, each keeps its marker.
 // A VP8 leg's picture IDs step by one at each new frame, with no gap at a switch or
 // for a frame the leg drops (RTP-11's Compact counters).
-fn expect_leg(l: Watched, want: Bytes, packets: List[Bytes], markers: bool, gap_at: u64, what: String) {
+fn expect_leg(l: Watched, want: Bytes, packets: List[Bytes], markers: bool, gap_at: u64,
+    what: String) {
     expect_taken(l.t, l.vp8, want, packets, markers, gap_at, what)
 }
 
-fn expect_taken(l: Taken, vp8: bool, want: Bytes, packets: List[Bytes], markers: bool, gap_at: u64, what: String) {
+fn expect_taken(l: Taken, vp8: bool, want: Bytes, packets: List[Bytes], markers: bool, gap_at: u64,
+    what: String) {
     let mut ok = list.len(l.got) == list.len(want)
     if ok {
         for j in 0u64 .. list.len(want) {
@@ -129,7 +131,8 @@ fn expect_taken(l: Taken, vp8: bool, want: Bytes, packets: List[Bytes], markers:
         } else {
             1
         }
-        if h.seq != plus(prev.seq, step) || (a.ssrc == b.ssrc && h.ts != later(prev.ts, int.wrapping_sub(b.ts, a.ts))) {
+        if h.seq != plus(prev.seq, step) || (a.ssrc == b.ssrc && h.ts != later(prev.ts,
+            int.wrapping_sub(b.ts, a.ts))) {
             fail(string.from(what))
         }
         if vp8 {
@@ -247,7 +250,7 @@ fn vp8_hand(seq: u16, ts: u32, marker: bool, body: Bytes) -> Bytes {
 }
 
 fn vp8_legs() {
-    let mut r = router.router(provide.random(140))
+    let mut r = router.router(provide.random(140), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), room_limits()))
     let mut out = result.unwrap(peer.outbox(65536, 64))
     let room = room_id()
@@ -257,28 +260,38 @@ fn vp8_legs() {
     let mut u = leg_of(mut r, 147, receiving(mid_d()), 4, true)
     let pa = result.unwrap(router.publish(mut r, room, p.who, 0))
     let mut now = 10 * MS
-    result.unwrap(router.subscribe(mut r, room, s.c.who, pa, 0, Layer(encoding: 0, spatial: 0, temporal: 255), now, mut out))
-    result.unwrap(router.subscribe(mut r, room, t.c.who, pa, 0, Layer(encoding: 2, spatial: 0, temporal: 0), now, mut out))
-    result.unwrap(router.subscribe(mut r, room, u.c.who, pa, 0, Layer(encoding: 1, spatial: 0, temporal: 0), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, s.c.who, pa, 0, Layer(encoding: 0, spatial: 0,
+        temporal: 255), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, t.c.who, pa, 0, Layer(encoding: 2, spatial: 0,
+        temporal: 0), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, u.c.who, pa, 0, Layer(encoding: 1, spatial: 0,
+        temporal: 0), now, mut out))
     peer.clear_outbox(mut out)
     let mut packets = vectors.vp8_simulcast()
     // 39: S = 1 with partition index 1 (RFC 7741 section 4.2) of picture 27492, TID 1,
     // Y = 1, whose first packet (sequence 3248) was lost. 40 and 41: picture 27493,
     // TID 1, Y = 1, an interframe (tag P = 1) in two packets.
-    list.push(mut packets, vp8_hand(3249, 3004469738, true, b"\x91\xe0\xeb\x64\x97\x60\x9b\x01\x00\x00"))
-    list.push(mut packets, vp8_hand(3250, 3004474238, false, b"\x90\xe0\xeb\x65\x97\x60\x31\x01\x00\x00"))
-    list.push(mut packets, vp8_hand(3251, 3004474238, true, b"\x80\xe0\xeb\x65\x97\x60\x9b\x01\x00\x00"))
+    list.push(mut packets, vp8_hand(3249, 3004469738, true,
+        b"\x91\xe0\xeb\x64\x97\x60\x9b\x01\x00\x00"))
+    list.push(mut packets, vp8_hand(3250, 3004474238, false,
+        b"\x90\xe0\xeb\x65\x97\x60\x31\x01\x00\x00"))
+    list.push(mut packets, vp8_hand(3251, 3004474238, true,
+        b"\x80\xe0\xeb\x65\x97\x60\x9b\x01\x00\x00"))
     // Arrival order across the three SSRCs is the law's; each SSRC keeps its own order.
-    let order = b"\x04\x03\x06\x0b\x00\x01\x02\x05\x07\x08\x09\x0a\x13\x0c\x0d\x0e\x0f\x10\x11\x12\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29"
+    let order =
+        b"\x04\x03\x06\x0b\x00\x01\x02\x05\x07\x08\x09\x0a\x13\x0c\x0d\x0e\x0f\x10\x11\x12\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29"
     for j in 0u64 .. list.len(order) {
         if j == 3 {
-            result.unwrap(router.set_target(mut r, room, s.c.who, pa, Layer(encoding: 2, spatial: 0, temporal: 255), now, mut out))
+            result.unwrap(router.set_target(mut r, room, s.c.who, pa, Layer(encoding: 2, spatial: 0,
+                temporal: 255), now, mut out))
         }
         if j == 20 {
-            result.unwrap(router.set_target(mut r, room, t.c.who, pa, Layer(encoding: 2, spatial: 0, temporal: 1), now, mut out))
+            result.unwrap(router.set_target(mut r, room, t.c.who, pa, Layer(encoding: 2, spatial: 0,
+                temporal: 1), now, mut out))
         }
         if j == 39 {
-            result.unwrap(router.set_target(mut r, room, u.c.who, pa, Layer(encoding: 1, spatial: 0, temporal: 1), now, mut out))
+            result.unwrap(router.set_target(mut r, room, u.c.who, pa, Layer(encoding: 1, spatial: 0,
+                temporal: 1), now, mut out))
         }
         peer.clear_outbox(mut out)
         let k: u64 = int.widen(order[j])
@@ -290,19 +303,25 @@ fn vp8_legs() {
         gather(mut u, out, k, body)
         peer.clear_outbox(mut out)
     }
-    expect_leg(s, b"\x04\x0b\x00\x01\x02\x05\x07\x08\x09\x0c\x0d\x0e\x0f\x10\x14\x15\x18\x19\x1a\x1b\x1f\x20\x21\x22\x23", packets, true, 0, "VP8 q to f: the old source until f's five-packet keyframe, then all of f")
-    expect_leg(t, b"\x00\x01\x02\x05\x07\x0c\x0d\x0e\x0f\x10\x18\x19\x1a\x1b\x1f\x20\x21\x22\x23", packets, true, 0, "VP8 f T0 to T1: the raise waits for the Y = 1 frame at 31")
-    expect_leg(u, b"\x03\x06\x11\x12\x1c\x1d\x28\x29", packets, true, 6, "VP8 h T0 to T1: S = 1 with a nonzero partition index starts no frame")
+    expect_leg(s,
+        b"\x04\x0b\x00\x01\x02\x05\x07\x08\x09\x0c\x0d\x0e\x0f\x10\x14\x15\x18\x19\x1a\x1b\x1f\x20\x21\x22\x23",
+        packets, true, 0,
+        "VP8 q to f: the old source until f's five-packet keyframe, then all of f")
+    expect_leg(t, b"\x00\x01\x02\x05\x07\x0c\x0d\x0e\x0f\x10\x18\x19\x1a\x1b\x1f\x20\x21\x22\x23",
+        packets, true, 0, "VP8 f T0 to T1: the raise waits for the Y = 1 frame at 31")
+    expect_leg(u, b"\x03\x06\x11\x12\x1c\x1d\x28\x29", packets, true, 6,
+        "VP8 h T0 to T1: S = 1 with a nonzero partition index starts no frame")
 }
 
 fn h264_receiving() -> Bytes {
     let mut b = minimal_head(b" d")
-    list.append(mut b, b"m=video 9 UDP/TLS/RTP/SAVPF 102\na=mid:d\na=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid\na=rtcp-mux\na=recvonly\na=rtpmap:102 H264/90000\na=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f\na=rtcp-fb:102 nack\na=rtcp-fb:102 nack pli\n")
+    list.append(mut b,
+        b"m=video 9 UDP/TLS/RTP/SAVPF 102\na=mid:d\na=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid\na=rtcp-mux\na=recvonly\na=rtpmap:102 H264/90000\na=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f\na=rtcp-fb:102 nack\na=rtcp-fb:102 nack pli\n")
     take b
 }
 
 fn h264_legs() {
-    let mut r = router.router(provide.random(150))
+    let mut r = router.router(provide.random(150), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), room_limits()))
     let mut out = result.unwrap(peer.outbox(65536, 64))
     let room = room_id()
@@ -311,17 +330,22 @@ fn h264_legs() {
     let mut down = leg_of(mut r, 155, h264_receiving(), 3, false)
     let pa = result.unwrap(router.publish(mut r, room, p.who, 0))
     let mut now = 10 * MS
-    result.unwrap(router.subscribe(mut r, room, up.c.who, pa, 0, Layer(encoding: 0, spatial: 0, temporal: 0), now, mut out))
-    result.unwrap(router.subscribe(mut r, room, down.c.who, pa, 0, Layer(encoding: 2, spatial: 0, temporal: 0), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, up.c.who, pa, 0, Layer(encoding: 0, spatial: 0,
+        temporal: 0), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, down.c.who, pa, 0, Layer(encoding: 2, spatial: 0,
+        temporal: 0), now, mut out))
     peer.clear_outbox(mut out)
     let packets = vectors.h264_simulcast()
-    let order = b"\x0a\x00\x01\x02\x07\x03\x04\x05\x06\x08\x09\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e"
+    let order =
+        b"\x0a\x00\x01\x02\x07\x03\x04\x05\x06\x08\x09\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e"
     for j in 0u64 .. list.len(order) {
         if j == 1 {
-            result.unwrap(router.set_target(mut r, room, up.c.who, pa, Layer(encoding: 2, spatial: 0, temporal: 0), now, mut out))
+            result.unwrap(router.set_target(mut r, room, up.c.who, pa, Layer(encoding: 2,
+                spatial: 0, temporal: 0), now, mut out))
         }
         if j == 4 {
-            result.unwrap(router.set_target(mut r, room, down.c.who, pa, Layer(encoding: 1, spatial: 0, temporal: 0), now, mut out))
+            result.unwrap(router.set_target(mut r, room, down.c.who, pa, Layer(encoding: 1,
+                spatial: 0, temporal: 0), now, mut out))
         }
         peer.clear_outbox(mut out)
         let k: u64 = int.widen(order[j])
@@ -332,12 +356,15 @@ fn h264_legs() {
         gather(mut down, out, k, body)
         peer.clear_outbox(mut out)
     }
-    expect_leg(up, b"\x0a\x00\x01\x02\x03\x04\x05\x06\x0b\x0c\x0d\x10\x11\x12\x15\x16\x17\x1a\x1b\x1c", packets, true, 0, "H.264 q to f: f's STAP-A and its six-packet IDR, then all of f")
-    expect_leg(down, b"\x00\x01\x02\x07\x08\x09\x0e\x13\x18\x1d", packets, true, 0, "H.264 f to h mid-IDR: h's STAP-A (its SPS ends in a zero byte) switches at once")
+    expect_leg(up,
+        b"\x0a\x00\x01\x02\x03\x04\x05\x06\x0b\x0c\x0d\x10\x11\x12\x15\x16\x17\x1a\x1b\x1c",
+        packets, true, 0, "H.264 q to f: f's STAP-A and its six-packet IDR, then all of f")
+    expect_leg(down, b"\x00\x01\x02\x07\x08\x09\x0e\x13\x18\x1d", packets, true, 0,
+        "H.264 f to h mid-IDR: h's STAP-A (its SPS ends in a zero byte) switches at once")
 }
 
 fn vp9_legs() {
-    let mut r = router.router(provide.random(160))
+    let mut r = router.router(provide.random(160), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), room_limits()))
     let mut out = result.unwrap(peer.outbox(65536, 64))
     let room = room_id()
@@ -347,15 +374,20 @@ fn vp9_legs() {
     let mut two = leg_of(mut r, 167, vp9_offer(b"y", b"a=recvonly"), 4, false)
     let pv = result.unwrap(router.publish(mut r, room, p.who, 0))
     let mut now = 10 * MS
-    result.unwrap(router.subscribe(mut r, room, wide.c.who, pv, 0, Layer(encoding: 0, spatial: 0, temporal: 0), now, mut out))
-    result.unwrap(router.subscribe(mut r, room, fast.c.who, pv, 0, Layer(encoding: 0, spatial: 0, temporal: 0), now, mut out))
-    result.unwrap(router.subscribe(mut r, room, two.c.who, pv, 0, Layer(encoding: 0, spatial: 1, temporal: 0), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, wide.c.who, pv, 0, Layer(encoding: 0, spatial: 0,
+        temporal: 0), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, fast.c.who, pv, 0, Layer(encoding: 0, spatial: 0,
+        temporal: 0), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, two.c.who, pv, 0, Layer(encoding: 0, spatial: 1,
+        temporal: 0), now, mut out))
     peer.clear_outbox(mut out)
     let packets = vectors.vp9_l3t3()
     for k in 0u64 .. list.len(packets) {
         if k == 11 {
-            result.unwrap(router.set_target(mut r, room, wide.c.who, pv, Layer(encoding: 0, spatial: 2, temporal: 2), now, mut out))
-            result.unwrap(router.set_target(mut r, room, fast.c.who, pv, Layer(encoding: 0, spatial: 0, temporal: 2), now, mut out))
+            result.unwrap(router.set_target(mut r, room, wide.c.who, pv, Layer(encoding: 0,
+                spatial: 2, temporal: 2), now, mut out))
+            result.unwrap(router.set_target(mut r, room, fast.c.who, pv, Layer(encoding: 0,
+                spatial: 0, temporal: 2), now, mut out))
         }
         peer.clear_outbox(mut out)
         give(mut r, now, mut p, packets[k], mut out)
@@ -366,13 +398,16 @@ fn vp9_legs() {
         gather(mut two, out, k, body)
         peer.clear_outbox(mut out)
     }
-    expect_leg(wide, b"\x00\x13\x26", packets, false, 0, "VP9 S0T0 to S2T2: the U pictures' S2 frames are inter-picture, so no spatial switch")
+    expect_leg(wide, b"\x00\x13\x26", packets, false, 0,
+        "VP9 S0T0 to S2T2: the U pictures' S2 frames are inter-picture, so no spatial switch")
     // RTC-6 allows a temporal up-switch from T only at the first layer frame above T
     // after a U = 1 picture at or below T. After picture 2440 that is packet 7 (TID 2),
     // which passes before the target changes, so picture 2442 (TID 1) does not switch,
     // though RFC 9628 would allow it. The next is packet 26, after picture 2444.
-    expect_leg(fast, b"\x00\x13\x1a\x1e\x22\x26\x2c", packets, false, 0, "VP9 S0T0 to S0T2: the switch waits for the first TID above 0 after the next U = 1 TID 0 picture")
-    expect_leg(two, b"\x00\x01\x02\x13\x14\x15\x26\x27\x28", packets, false, 0, "VP9 S1T0: both lower spatial layer frames of each TID 0 picture")
+    expect_leg(fast, b"\x00\x13\x1a\x1e\x22\x26\x2c", packets, false, 0,
+        "VP9 S0T0 to S0T2: the switch waits for the first TID above 0 after the next U = 1 TID 0 picture")
+    expect_leg(two, b"\x00\x01\x02\x13\x14\x15\x26\x27\x28", packets, false, 0,
+        "VP9 S1T0: both lower spatial layer frames of each TID 0 picture")
     // RFC 9628 section 4.2's E bit, decoded independently from the capture: each leg's
     // picture ends at its own spatial layer's frame (wide stays at S0).
     expect_marks(wide.t, b"\x00\x13\x26", "VP9 S0 markers")
@@ -384,7 +419,8 @@ fn vp9_legs() {
 // targets in (S, T) order, 3 chains), re-encoded field by field with the targets
 // reversed (d' = 8 - d), as packet 0's 95-byte two-byte-form element at offset 33.
 fn av1_reversed(plain: Bytes) -> Bytes {
-    let dd = b"\xc1\x00\x01\x80\x08\x14\x85\x21\x4f\xff\xea\xaa\xaa\xbc\xf2\x4c\x30\x43\x0c\x10\xfe\xa0\x2a\xa8\x0f\x24\x03\x04\x00\xc1\x00\x2a\x00\x0a\x80\x02\x40\x00\x40\x00\x10\x00\x0d\x95\x49\x26\xe0\x82\xb0\x4a\x09\x41\xb8\x20\xac\x12\x82\x50\x3f\xea\x19\x74\x00\x0c\xa8\x64\x33\x0e\x22\x22\x22\xec\xa8\x65\x53\x04\x22\x42\x30\xec\xa8\x77\x53\x01\x3f\x00\xb3\x02\x7f\x01\x67\x04\xff\x02\xcf"
+    let dd =
+        b"\xc1\x00\x01\x80\x08\x14\x85\x21\x4f\xff\xea\xaa\xaa\xbc\xf2\x4c\x30\x43\x0c\x10\xfe\xa0\x2a\xa8\x0f\x24\x03\x04\x00\xc1\x00\x2a\x00\x0a\x80\x02\x40\x00\x40\x00\x10\x00\x0d\x95\x49\x26\xe0\x82\xb0\x4a\x09\x41\xb8\x20\xac\x12\x82\x50\x3f\xea\x19\x74\x00\x0c\xa8\x64\x33\x0e\x22\x22\x22\xec\xa8\x65\x53\x04\x22\x42\x30\xec\xa8\x77\x53\x01\x3f\x00\xb3\x02\x7f\x01\x67\x04\xff\x02\xcf"
     let mut b = copy_of(plain)
     if b[31] != 13 || b[32] != 95 {
         fail("the captured AV1 keyframe's descriptor element moved")
@@ -399,14 +435,16 @@ fn av1_reversed(plain: Bytes) -> Bytes {
 fn av1_rtx_offer() -> Bytes {
     let mut b = minimal_head(b" y")
     list.append(mut b, minimal_video(b"45 46", b"y", true))
-    list.append(mut b, b"a=recvonly\na=extmap-allow-mixed\na=extmap:3 https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension\na=rtpmap:45 AV1/90000\na=rtcp-fb:45 nack\na=rtcp-fb:45 nack pli\na=rtpmap:46 rtx/90000\na=fmtp:46 apt=45\n")
+    list.append(mut b,
+        b"a=recvonly\na=extmap-allow-mixed\na=extmap:3 https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension\na=rtpmap:45 AV1/90000\na=rtcp-fb:45 nack\na=rtcp-fb:45 nack pli\na=rtpmap:46 rtx/90000\na=fmtp:46 apt=45\n")
     take b
 }
 
 // RFC 4588 section 4: leg `l`'s NACK of its `j`-th packet is answered on its RTX SSRC
 // with the OSN, then that packet's payload, with its timestamp and marker, and with
 // the descriptor the media packet carried (the leg's frame number, not the source's).
-fn expect_repair(mut r: router.Router, now: u64, pv: router.PublicationId, mut l: Watched, j: u64, packets: List[Bytes], mut out: peer.Outbox, take what: String) {
+fn expect_repair(mut r: router.Router, now: u64, pv: router.PublicationId, mut l: Watched, j: u64,
+    packets: List[Bytes], mut out: peer.Outbox, take what: String) {
     let (m, repair) = option.unwrap(router.track_ssrcs(r, room_id(), l.c.who, pv))
     let x = option.unwrap(repair)
     let h = l.t.heads[j]
@@ -419,14 +457,16 @@ fn expect_repair(mut r: router.Router, now: u64, pv: router.PublicationId, mut l
         Some(v) => v,
         None => list.new(),
     }
-    if g.h.ssrc != x || g.h.pt != 46 || g.h.ts != h.ts || g.h.marker != h.marker || osn != h.seq || !same(list.slice(body, 2, list.len(body)), body_of(packets[l.t.got[j]])) || !same(dd, l.t.dds[j]) {
+    if g.h.ssrc != x || g.h.pt != 46 || g.h.ts != h.ts || g.h.marker != h.marker || osn != h.seq ||
+        !same(list.slice(body, 2, list.len(body)), body_of(packets[l.t.got[j]])) || !same(dd,
+        l.t.dds[j]) {
         fail(take what)
     }
     peer.clear_outbox(mut out)
 }
 
 fn av1_legs(reversed: bool) {
-    let mut r = router.router(provide.random(170))
+    let mut r = router.router(provide.random(170), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), room_limits()))
     let mut out = result.unwrap(peer.outbox(65536, 64))
     let room = room_id()
@@ -440,11 +480,16 @@ fn av1_legs(reversed: bool) {
     let pv = result.unwrap(router.publish(mut r, room, p.who, 0))
     let now0 = 10 * MS
     let mut now = now0
-    result.unwrap(router.subscribe(mut r, room, a.c.who, pv, 0, Layer(encoding: 0, spatial: 0, temporal: 0), now, mut out))
-    result.unwrap(router.subscribe(mut r, room, b.c.who, pv, 0, Layer(encoding: 0, spatial: 1, temporal: 1), now, mut out))
-    result.unwrap(router.subscribe(mut r, room, c.c.who, pv, 0, Layer(encoding: 0, spatial: 2, temporal: 2), now, mut out))
-    result.unwrap(router.subscribe(mut r, room, d.c.who, pv, 0, Layer(encoding: 0, spatial: 1, temporal: 255), now, mut out))
-    result.unwrap(router.subscribe(mut r, room, e.c.who, pv, 0, Layer(encoding: 0, spatial: 2, temporal: 2), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, a.c.who, pv, 0, Layer(encoding: 0, spatial: 0,
+        temporal: 0), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, b.c.who, pv, 0, Layer(encoding: 0, spatial: 1,
+        temporal: 1), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, c.c.who, pv, 0, Layer(encoding: 0, spatial: 2,
+        temporal: 2), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, d.c.who, pv, 0, Layer(encoding: 0, spatial: 1,
+        temporal: 255), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, e.c.who, pv, 0, Layer(encoding: 0, spatial: 2,
+        temporal: 2), now, mut out))
     peer.clear_outbox(mut out)
     let mut packets = vectors.av1_l3t3()
     if reversed {
@@ -471,9 +516,12 @@ fn av1_legs(reversed: bool) {
         list.push(mut all, k)
     }
     expect_leg(a, b"\x00\x11\x29", packets, false, 0, "AV1 S0T0: the S0 T0 frames 1, 13 and 25")
-    expect_leg(b, b"\x00\x01\x09\x0a\x11\x12\x13\x14\x21\x22\x29\x2a\x2b\x2c", packets, false, 0, "AV1 S1T1: the frames decode target (1, 1) needs")
+    expect_leg(b, b"\x00\x01\x09\x0a\x11\x12\x13\x14\x21\x22\x29\x2a\x2b\x2c", packets, false, 0,
+        "AV1 S1T1: the frames decode target (1, 1) needs")
     expect_leg(c, all, packets, false, 0, "AV1 S2T2: every frame")
-    expect_leg(d, b"\x00\x01\x05\x06\x09\x0a\x0d\x0e\x11\x12\x13\x14\x1c\x1d\x21\x22\x25\x26\x29\x2a\x2b\x2c\x35\x36", packets, false, 0, "AV1 S1T255: decode target (1, 2), the greatest at or below")
+    expect_leg(d,
+        b"\x00\x01\x05\x06\x09\x0a\x0d\x0e\x11\x12\x13\x14\x1c\x1d\x21\x22\x25\x26\x29\x2a\x2b\x2c\x35\x36",
+        packets, false, 0, "AV1 S1T255: decode target (1, 2), the greatest at or below")
     // The markers LiveKit's dependency-descriptor selector sets on the same legs
     // (videolayerselector, run over this capture outside the repository, 2635).
     expect_marks(a.t, b"\x00\x11\x29", "AV1 S0T0 markers")
@@ -488,8 +536,10 @@ fn av1_legs(reversed: bool) {
     expect_dd(e.t, packets, "AV1 S2T2 with RTX")
     // Repairs of the keyframe's first packet (the descriptor with its structure) and of
     // capture packet 9 (the source's frame number has wrapped to 0; the leg's is 7).
-    expect_repair(mut r, now, pv, mut e, 0, packets, mut out, "AV1 RTX repair of the structure packet")
-    expect_repair(mut r, now + MS, pv, mut e, 9, packets, mut out, "AV1 RTX repair across the frame number wrap")
+    expect_repair(mut r, now, pv, mut e, 0, packets, mut out,
+        "AV1 RTX repair of the structure packet")
+    expect_repair(mut r, now + MS, pv, mut e, 9, packets, mut out,
+        "AV1 RTX repair across the frame number wrap")
 }
 
 /// bug: build the H.264 `after_end` or parameter sets of a pending source from the

@@ -60,18 +60,22 @@ fn probe_room(seed: u64, limits: router.RoomLimits, rtx: Bytes) -> Probed {
 
 // The same, with the subscriber's session starting its estimate at `start_bps`.
 fn probe_room_from(seed: u64, limits: router.RoomLimits, rtx: Bytes, start_bps: u64) -> Probed {
-    let mut r = router.router(provide.random(seed))
+    let mut r = router.router(provide.random(seed), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), limits))
     let out = result.unwrap(peer.outbox(262144, 256))
     let p = admit(mut r, seed + 1, simulcast_offer(), 1)
     let mut offer = minimal_head(b" d")
     recv_section(mut offer, b"d", b"96", rtx, b"1", b"3")
-    let s = admit_limits(mut r, seed + 2, offer, 2, peer.PeerLimits(sections: 8, down_tracks: 4, rtx_bytes: 1048576, pacer_packets: 64, start_bps: start_bps, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR))
+    let s = admit_limits(mut r, seed + 2, offer, 2, peer.PeerLimits(sections: 8, down_tracks: 4,
+        rtx_bytes: 1048576, pacer_packets: 64, start_bps: start_bps,
+        dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR))
     let mut seqs: List[u16] = list.new()
     for k in 0u16 .. 3u16 {
         list.push(mut seqs, 100 * k)
     }
-    Probed(r: take r, out: take out, p: take p, s: take s, log: result.unwrap(rtp.twcc.recv_log(1024)), credit: POLICE_DEPTH * 8 * 1000000000, filled: 0, media: 0, seqs: take seqs, heard: list.new())
+    Probed(r: take r, out: take out, p: take p, s: take s, log: result.unwrap(rtp.twcc.recv_log(
+        1024)), credit: POLICE_DEPTH * 8 * 1000000000, filled: 0, media: 0, seqs: take seqs,
+        heard: list.new())
 }
 
 // The publisher's packet of encoding `e` (0 q, 1 h, 2 f) at `now`: `size` bytes up to
@@ -83,7 +87,8 @@ fn publish_one(mut w: Probed, e: u64, size: u64, now: u64) {
 }
 
 // The same from publisher `p`, filled with `fill`.
-fn publish_from(mut r: router.Router, mut p: Client, mut seqs: List[u16], e: u64, size: u64, fill: u8, now: u64, mut out: peer.Outbox) {
+fn publish_from(mut r: router.Router, mut p: Client, mut seqs: List[u16], e: u64, size: u64,
+    fill: u8, now: u64, mut out: peer.Outbox) {
     let rids =[b"q", b"h", b"f"]
     let mut body = vp8_key()
     while list.len(body) + 20 < size {
@@ -105,7 +110,8 @@ fn arrive(mut w: Probed, now: u64) {
         if to != w.s.at {
             continue
         }
-        w.credit = order.min(w.credit + (now - w.filled) * POLICE_BPS, POLICE_DEPTH * 8 * 1000000000)
+        w.credit = order.min(w.credit + (now - w.filled) * POLICE_BPS, POLICE_DEPTH * 8 *
+            1000000000)
         w.filled = now
         let cost = len * 8 * 1000000000
         if cost > w.credit {
@@ -170,7 +176,8 @@ fn run(mut w: Probed, shape: Shape, target: router.Target, feedback: bool, until
 }
 
 // The same, with f silent from `quiet` ms until `back` ms.
-fn run_gap(mut w: Probed, shape: Shape, target: router.Target, feedback: bool, until: u64, quiet: u64, back: u64) {
+fn run_gap(mut w: Probed, shape: Shape, target: router.Target, feedback: bool, until: u64,
+    quiet: u64, back: u64) {
     let room = room_id()
     let pa = result.unwrap(router.publish(mut w.r, room, w.p.who, 0))
     let sub = SUBSCRIBE_AT * MS
@@ -342,7 +349,8 @@ fn initial_probes_retry_each_second() -> Result[(), router.RouterError] {
 }
 
 fn pause_limits(pause: bool) -> router.RoomLimits {
-    router.RoomLimits(participants: 16, ids: 16, publications: 8, down_tracks: 8, audio_forward: 0, pause_delay_ms: 5000, pause: pause)
+    router.RoomLimits(participants: 16, ids: 16, publications: 8, down_tracks: 8, audio_forward: 0,
+        pause_delay_ms: 5000, pause: pause)
 }
 
 /// bug: let the opt-in pause also apply when the room does not declare it (2651's stall again), keep a paused leg out of the probe's want so it never resumes, or forward a paused leg's media.
@@ -492,7 +500,7 @@ const FILL_AF: u8 = 0x63
 // gives no feedback. Returns what it heard.
 fn two_publishers(seed: u64, until: u64, a_f: u64, start_bps: u64) -> List[Heard] {
     let room = room_id()
-    let mut r = router.router(provide.random(seed))
+    let mut r = router.router(provide.random(seed), test_lease_clock())
     result.unwrap(router.open_room(mut r, room, room_limits()))
     let out = result.unwrap(peer.outbox(262144, 256))
     let mut a = admit(mut r, seed + 1, simulcast_offer(), 1)
@@ -500,14 +508,18 @@ fn two_publishers(seed: u64, until: u64, a_f: u64, start_bps: u64) -> List[Heard
     let mut offer = minimal_head(b" d e")
     recv_section(mut offer, b"d", b"96", b"97", b"1", b"3")
     recv_section(mut offer, b"e", b"96", b"97", b"1", b"3")
-    let s = admit_limits(mut r, seed + 2, offer, 2, peer.PeerLimits(sections: 8, down_tracks: 4, rtx_bytes: 1048576, pacer_packets: 64, start_bps: start_bps, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR))
+    let s = admit_limits(mut r, seed + 2, offer, 2, peer.PeerLimits(sections: 8, down_tracks: 4,
+        rtx_bytes: 1048576, pacer_packets: 64, start_bps: start_bps,
+        dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR))
     let mut a_seqs: List[u16] = list.new()
     let mut seqs: List[u16] = list.new()
     for k in 0u16 .. 3u16 {
         list.push(mut a_seqs, 100 * k)
         list.push(mut seqs, 100 * k)
     }
-    let mut w = Probed(r: take r, out: take out, p: take p, s: take s, log: result.unwrap(rtp.twcc.recv_log(1024)), credit: POLICE_DEPTH * 8 * 1000000000, filled: 0, media: 0, seqs: take seqs, heard: list.new())
+    let mut w = Probed(r: take r, out: take out, p: take p, s: take s, log: result.unwrap(
+        rtp.twcc.recv_log(1024)), credit: POLICE_DEPTH * 8 * 1000000000, filled: 0, media: 0,
+        seqs: take seqs, heard: list.new())
     let pa = result.unwrap(router.publish(mut w.r, room, a.who, 0))
     let pb = result.unwrap(router.publish(mut w.r, room, w.p.who, 0))
     let sub = SUBSCRIBE_AT * MS

@@ -35,8 +35,10 @@ fn recording_keeps_every_frame_on_the_sender_clock() -> Result[(), ()] {
         list.push(mut reports, 0u64)
         send(mut r, streams, 0, 3 * NS, reports, drops)
         finish(mut r)
-        expect(r.files[file_of(r, AUDIO)], streams[0], without(range(0, 101), 95), WALL0, "audio frames differ from those sent")
-        expect(r.files[file_of(r, VIDEO)], streams[1], range(0, 60), WALL0, "video frames differ from those sent")
+        expect(r.files[file_of(r, AUDIO)], streams[0], without(range(0, 101), 95), WALL0,
+            "audio frames differ from those sent")
+        expect(r.files[file_of(r, VIDEO)], streams[1], range(0, 60), WALL0,
+            "video frames differ from those sent")
     }
     Ok(())
 }
@@ -96,7 +98,8 @@ fn loss_asks_a_key_frame_and_skips_to_it() -> Result[(), ()] {
     finish(mut r)
     let asked = list.any(r.posts, scoped fn(p: webrtc_sfu.router.Post) -> bool {
         match p.carried.carry {
-            Key(room: room, publication: pub_id, encoding: 0, why: Loss) => p.to == 0 && room == ROOM && pub_id == VIDEO,
+            Key(room: room, publication: pub_id, encoding: 0, why: Loss) => p.to == 0 && room ==
+                ROOM && pub_id == VIDEO,
             _ => false,
         }
     })
@@ -105,7 +108,8 @@ fn loss_asks_a_key_frame_and_skips_to_it() -> Result[(), ()] {
     }
     let mut kept = range(0, 10)
     list.append(mut kept, range(30, 60))
-    expect(r.files[file_of(r, VIDEO)], streams[0], kept, WALL0, "frames after the loss written before the key frame")
+    expect(r.files[file_of(r, VIDEO)], streams[0], kept, WALL0,
+        "frames after the loss written before the key frame")
     Ok(())
 }
 
@@ -171,7 +175,8 @@ fn suspend_drops_buffered_media() -> Result[(), ()] {
     order(mut r, Suspend(room: ROOM, cause: Lease, on: false))
     send(mut r, streams, 45 * NS / 30, 3 * NS, reports, none)
     finish(mut r)
-    expect(r.files[file_of(r, VIDEO)], streams[0], range(0, 28), WALL0, "media buffered before the suspension landed after it")
+    expect(r.files[file_of(r, VIDEO)], streams[0], range(0, 28), WALL0,
+        "media buffered before the suspension landed after it")
     Ok(())
 }
 
@@ -181,14 +186,21 @@ fn suspend_drops_buffered_media() -> Result[(), ()] {
 @test
 fn late_recorder_discards_frames_from_the_previous_target() -> Result[(), ()] {
     let mut obs = webrtc_sfu.router.new_observer(1)
-    result.unwrap(webrtc_sfu.router.observer_apply(mut obs, ROOM, 1, Open(room: ROOM, limits: limits())))
-    result.unwrap(webrtc_sfu.router.observer_apply(mut obs, ROOM, 2, Admit(who: webrtc_sfu.peer.Participant(gen: PUBLISHER, room: ROOM), home: 0)))
-    result.unwrap(webrtc_sfu.router.observer_apply(mut obs, ROOM, 3, Admit(who: webrtc_sfu.peer.Participant(gen: SEAT, room: ROOM), home: 1)))
-    result.unwrap(webrtc_sfu.router.observer_apply(mut obs, ROOM, 4, Publish(room: ROOM, who: PUBLISHER, section: 0, id: AUDIO, shape: shape(Opus))))
+    result.unwrap(webrtc_sfu.router.observer_apply(mut obs, ROOM, 1, Open(room: ROOM,
+        limits: limits())))
+    result.unwrap(webrtc_sfu.router.observer_apply(mut obs, ROOM, 2, Admit(
+        who: webrtc_sfu.peer.Participant(gen: PUBLISHER, room: ROOM), home: 0)))
+    result.unwrap(webrtc_sfu.router.observer_apply(mut obs, ROOM, 3, Admit(
+        who: webrtc_sfu.peer.Participant(gen: SEAT, room: ROOM), home: 1)))
+    result.unwrap(webrtc_sfu.router.observer_apply(mut obs, ROOM, 4, Publish(room: ROOM,
+        who: PUBLISHER, section: 0, id: AUDIO, shape: shape(Opus))))
     let play: webrtc_sfu.router.Target = Layer(encoding: 0, spatial: 0, temporal: 0)
-    result.unwrap(webrtc_sfu.router.observer_apply(mut obs, ROOM, 5, Subscribe(room: ROOM, who: SEAT, p: AUDIO, section: 0, target: play)))
+    result.unwrap(webrtc_sfu.router.observer_apply(mut obs, ROOM, 5, Subscribe(room: ROOM,
+        who: SEAT, p: AUDIO, section: 0, target: play)))
     let cfg = record.Config(window: 512, max_wait_us: 400000, pending: 64)
-    let mut r = Rig(rec: record.recorder(cfg, take obs), seq: 5, now: 1000000000, files: list.new(), posts: list.new())
+    let (clock, _) = provide.clock(0, 0)
+    let mut r = Rig(rec: record.recorder(clock, cfg, take obs), seq: 5, now: 1000000000,
+        files: list.new(), posts: list.new())
     collect(mut r)
     let file = file_of(r, AUDIO)
     let a = stream(AUDIO, Opus, opus_frames(), 2400, 10, 0)

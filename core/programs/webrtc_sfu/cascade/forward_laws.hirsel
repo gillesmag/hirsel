@@ -24,13 +24,15 @@ const K_ROOM: peer.RoomId = RoomId(1)
 fn make_canon_rtp(codec: sdp.Codec, seq: u16, ts: u32, ssrc: u32, payload_len: u64) -> Bytes {
     let mut out: Bytes = list.with_capacity(12 + payload_len)
     let w = rtp.ext.writer()
-    let _ = result.unwrap(rtp.header.write(rtp.header.Fields(marker: true, pt: cascade.canon_pt(codec), seq: seq, ts: ts, ssrc: ssrc), view w, mut out))
+    let _ = result.unwrap(rtp.header.write(rtp.header.Fields(marker: true, pt: cascade.canon_pt(
+        codec), seq: seq, ts: ts, ssrc: ssrc), view w, mut out))
     list.fill(mut out, payload_len, 0x90u8)
     take out
 }
 
 fn k_room_limits() -> router.RoomLimits {
-    router.RoomLimits(participants: 64, ids: 64, publications: 4, down_tracks: 64, audio_forward: 0, pause_delay_ms: 5000, pause: false)
+    router.RoomLimits(participants: 64, ids: 64, publications: 4, down_tracks: 64, audio_forward: 0,
+        pause_delay_ms: 5000, pause: false)
 }
 
 // ---- Shared KNode harness: real `router.Router` (Unit 0) + `cascade.CascadeAdapter` (Unit 1) ----
@@ -59,9 +61,12 @@ type KNode {
     keys_seen: List[(peer.RoomId, router.PublicationId, u8, rtp.loss.Why)]
 }
 
-fn new_knode(seed: u64, nid: cascade.NodeId, lim: cascade.LinkLimits) -> KNode {
+fn new_knode(clock: Clock, seed: u64, nid: cascade.NodeId, lim: cascade.LinkLimits) -> KNode {
     let empty: Bytes = list.new()
-    KNode(r: router.on_unit(provide.random(seed), 0), a: cascade.cascade_adapter(1, nid, lim), obs2: router.new_observer(2), out: result.unwrap(peer.outbox(262144, 256)), empty: shared.new(take empty), seqs: list.new(), delivered: list.new(), sr_seen: list.new(), keys_seen: list.new())
+    KNode(r: router.on_unit(provide.random(seed), clock, 0), a: cascade.cascade_adapter(clock, 1,
+        nid, lim), obs2: router.new_observer(2), out: result.unwrap(peer.outbox(262144, 256)),
+        empty: shared.new(take empty), seqs: list.new(), delivered: list.new(), sr_seen: list.new(),
+        keys_seen: list.new())
 }
 
 fn knode_next_seq(mut n: KNode, room: peer.RoomId) -> u64 {
@@ -76,27 +81,32 @@ fn knode_next_seq(mut n: KNode, room: peer.RoomId) -> u64 {
     1
 }
 
-fn knode_apply(mut n: KNode, mut hub: cascade.LinkHub, now_ns: u64, c: router.Change) -> Result[router.Answer, router.RouterError] {
+fn knode_apply(mut n: KNode, mut hub: cascade.LinkHub, now_ns: u64, c: router.Change) -> Result[
+    router.Answer, router.RouterError] {
     let ans = router.apply(mut n.r, now_ns, c, mut n.out)?
     let resolved: router.Change = match c {
         PublishRemote(room: room, who: who, section: sec, id: _, shape: sh, via: via) => match ans {
-            Shaped(id: assigned, shape: _) => PublishRemote(room: room, who: who, section: sec, id: assigned, shape: sh, via: via),
+            Shaped(id: assigned, shape: _) => PublishRemote(room: room, who: who, section: sec,
+                id: assigned, shape: sh, via: via),
             _ => c,
         },
         Publish(room: room, who: who, section: sec, id: id, shape: _) => match ans {
-            Shaped(id: assigned, shape: sh) => Publish(room: room, who: who, section: sec, id: assigned, shape: Some(sh)),
+            Shaped(id: assigned, shape: sh) => Publish(room: room, who: who, section: sec,
+                id: assigned, shape: Some(sh)),
             _ => c,
         },
         other => other,
     }
     let room = router.change_room(resolved)
     let seq = knode_next_seq(mut n, room)
-    let _ = cascade.control(mut n.a, mut hub, now_ns, Order(room: room, seq: seq, change: resolved))
+    let _ = cascade.control(mut n.a, mut hub, router.MonotonicNs(ns: now_ns), Order(room: room,
+        seq: seq, change: resolved))
     let _ = router.observer_apply(mut n.obs2, room, seq, resolved)
     Ok(ans)
 }
 
-fn knode_sync_unit2_wants(mut n: KNode, room: peer.RoomId, pub_id: router.PublicationId, now_ns: u64) {
+fn knode_sync_unit2_wants(mut n: KNode, room: peer.RoomId, pub_id: router.PublicationId,
+    now_ns: u64) {
     let Some(info) = router.observer_publication(n.obs2, room, pub_id) else {
         return
     }
@@ -109,48 +119,63 @@ fn knode_sync_unit2_wants(mut n: KNode, room: peer.RoomId, pub_id: router.Public
             }
         }
     }
-    let carried = router.Carried(carry: Wanted(room: room, publication: pub_id, src: info.owner, unit: 2, mask: mask), packet: shared.share(n.empty))
+    let carried = router.Carried(carry: Wanted(room: room, publication: pub_id, src: info.owner,
+        unit: 2, mask: mask), packet: shared.share(n.empty))
     let _ = router.accept(mut n.r, now_ns, take carried, mut n.out)
 }
 
-fn knode_open_room(mut n: KNode, mut hub: cascade.LinkHub, room: peer.RoomId, lim: router.RoomLimits, now_ns: u64) {
+fn knode_open_room(mut n: KNode, mut hub: cascade.LinkHub, room: peer.RoomId,
+    lim: router.RoomLimits, now_ns: u64) {
     let _ = result.unwrap(knode_apply(mut n, mut hub, now_ns, Open(room: room, limits: lim)))
 }
 
-fn knode_publish_synthetic(mut n: KNode, mut hub: cascade.LinkHub, room: peer.RoomId, who: peer.Gen, section: u8, id: router.PublicationId, codec: sdp.Codec, encodings: u8, now_ns: u64) -> router.PublicationId {
-    let _ = knode_apply(mut n, mut hub, now_ns, Admit(who: peer.Participant(gen: who, room: room), home: 2))
+fn knode_publish_synthetic(mut n: KNode, mut hub: cascade.LinkHub, room: peer.RoomId, who: peer.Gen,
+    section: u8, id: router.PublicationId, codec: sdp.Codec, encodings: u8, now_ns: u64) ->
+    router.PublicationId {
+    let _ = knode_apply(mut n, mut hub, now_ns, Admit(who: peer.Participant(gen: who, room: room),
+        home: 2))
     let shape = router.Shape(codec: codec, pli: true, fir: true, encodings: encodings)
-    let ans = result.unwrap(knode_apply(mut n, mut hub, now_ns, PublishRemote(room: room, who: who, section: section, id: id, shape: shape, via: 3)))
+    let ans = result.unwrap(knode_apply(mut n, mut hub, now_ns, PublishRemote(room: room, who: who,
+        section: section, id: id, shape: shape, via: 3)))
     match ans {
         Shaped(id: assigned, shape: _) => assigned,
         _ => id,
     }
 }
 
-fn knode_subscribe(mut n: KNode, mut hub: cascade.LinkHub, room: peer.RoomId, sub_id: u64, pub_id: router.PublicationId, encoding: u8, now_ns: u64) {
+fn knode_subscribe(mut n: KNode, mut hub: cascade.LinkHub, room: peer.RoomId, sub_id: u64,
+    pub_id: router.PublicationId, encoding: u8, now_ns: u64) {
     let sub: peer.Gen = Gen(id: sub_id, epoch: 1)
-    let _ = knode_apply(mut n, mut hub, now_ns, Admit(who: peer.Participant(gen: sub, room: room), home: 2))
+    let _ = knode_apply(mut n, mut hub, now_ns, Admit(who: peer.Participant(gen: sub, room: room),
+        home: 2))
     let target: router.Target = Layer(encoding: encoding, spatial: 0, temporal: 0)
-    let _ = knode_apply(mut n, mut hub, now_ns, Subscribe(room: room, who: sub, p: pub_id, section: 0, target: target))
+    let _ = knode_apply(mut n, mut hub, now_ns, Subscribe(room: room, who: sub, p: pub_id,
+        section: 0, target: target))
     knode_sync_unit2_wants(mut n, room, pub_id, now_ns)
 }
 
-fn knode_unsubscribe(mut n: KNode, mut hub: cascade.LinkHub, room: peer.RoomId, sub_id: u64, pub_id: router.PublicationId, now_ns: u64) {
+fn knode_unsubscribe(mut n: KNode, mut hub: cascade.LinkHub, room: peer.RoomId, sub_id: u64,
+    pub_id: router.PublicationId, now_ns: u64) {
     let sub: peer.Gen = Gen(id: sub_id, epoch: 1)
     let _ = knode_apply(mut n, mut hub, now_ns, Unsubscribe(room: room, who: sub, p: pub_id))
     knode_sync_unit2_wants(mut n, room, pub_id, now_ns)
 }
 
-fn knode_inject_media(mut n: KNode, mut hub: cascade.LinkHub, room: peer.RoomId, pub_id: router.PublicationId, owner: peer.Gen, encoding: u8, take pkt: Bytes, now_ns: u64) {
-    let _ = router.inject_remote_media(mut n.r, now_ns, room, pub_id, owner, encoding, cascade.canon_slice(take pkt), mut n.out)
+fn knode_inject_media(mut n: KNode, mut hub: cascade.LinkHub, room: peer.RoomId,
+    pub_id: router.PublicationId, owner: peer.Gen, encoding: u8, take pkt: Bytes, now_ns: u64) {
+    let _ = router.inject_remote_media(mut n.r, now_ns, room, pub_id, owner, encoding,
+        cascade.canon_slice(take pkt), mut n.out)
     knode_pump(mut n, mut hub, now_ns)
 }
 
-fn knode_inject_sr(mut n: KNode, mut hub: cascade.LinkHub, room: peer.RoomId, pub_id: router.PublicationId, owner: peer.Gen, encoding: u8, sr: cascade.SrTiming, now_ns: u64) {
+fn knode_inject_sr(mut n: KNode, mut hub: cascade.LinkHub, room: peer.RoomId,
+    pub_id: router.PublicationId, owner: peer.Gen, encoding: u8, sr: cascade.SrTiming,
+    now_ns: u64) {
     let hi_w: u64 = int.widen(sr.ntp_hi)
     let lo_w: u64 = int.widen(sr.ntp_lo)
     let ntp: u64 = (hi_w << 32u64) | lo_w
-    let info = rtp.rtcp.SenderInfo(ssrc: 0, ntp: ntp, rtp: sr.rtp_ts, packets: sr.packets, octets: sr.octets)
+    let info = rtp.rtcp.SenderInfo(ssrc: 0, ntp: ntp, rtp: sr.rtp_ts, packets: sr.packets,
+        octets: sr.octets)
     let _ = router.inject_remote_sr(mut n.r, now_ns, room, pub_id, owner, encoding, info)
     knode_pump(mut n, mut hub, now_ns)
 }
@@ -181,7 +206,7 @@ fn knode_pump(mut n: KNode, mut hub: cascade.LinkHub, now_ns: u64) {
             for take p in take posts_r {
                 let router.Post(to: to, carried: take carried) = take p
                 if to == 1 {
-                    cascade.carried(mut n.a, mut hub, now_ns, take carried)
+                    cascade.carried(mut n.a, mut hub, router.MonotonicNs(ns: now_ns), take carried)
                 } else if to == 2 {
                     let router.Carried(carry: take carry, packet: _) = take carried
                     match take carry {
@@ -192,13 +217,16 @@ fn knode_pump(mut n: KNode, mut hub: cascade.LinkHub, now_ns: u64) {
                                     if let Layer(encoding: e, ..) = d.target {
                                         if e == m.encoding {
                                             let Gen(id: sid, epoch: _) = d.sub
-                                            list.push(mut n.delivered, KDelivered(room: room, subscriber: sid, pub_id: pub_id, owner: src, encoding: m.encoding, seq: seq, ts: m.ts))
+                                            list.push(mut n.delivered, KDelivered(room: room,
+                                                subscriber: sid, pub_id: pub_id, owner: src,
+                                                encoding: m.encoding, seq: seq, ts: m.ts))
                                         }
                                     }
                                 }
                             }
                         },
-                        Sender(room: room, publication: pub_id, owner: _, source: src, info: info) => {
+                        Sender(room: room, publication: pub_id, owner: _, source: src,
+                            info: info) => {
                             list.push(mut n.sr_seen, (room, pub_id, src, info))
                         },
                         Key(room: room, publication: pub_id, encoding: enc, why: why) => {
@@ -215,8 +243,9 @@ fn knode_pump(mut n: KNode, mut hub: cascade.LinkHub, now_ns: u64) {
     }
 }
 
-fn knode_step(mut n: KNode, mut hub: cascade.LinkHub, take events: List[cascade.LinkEvent], now_ns: u64) {
-    cascade.handle_events(mut n.a, mut hub, take events, now_ns / MS)
+fn knode_step(mut n: KNode, mut hub: cascade.LinkHub, take events: List[cascade.LinkEvent],
+    now_ns: u64) {
+    cascade.handle_events(mut n.a, mut hub, take events, router.MonotonicNs(ns: now_ns))
     let _ = router.poll(mut n.r, now_ns, mut n.out)
     knode_pump(mut n, mut hub, now_ns)
 }
@@ -284,11 +313,13 @@ type K3EdgeBStats: send {
 }
 
 fn k3_home_task(take cfg: K3HomeCfg) -> K3HomeStats waits {
-    let K3HomeCfg(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c, pins: take pins) = take cfg
+    let K3HomeCfg(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c,
+        pins: take pins) = take cfg
     let mut sock = take given
     let lim = cascade.default_link_limits()
-    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(3001), lim, rebuild_id(take k, take c), take pins, 8))
-    let mut n = new_knode(3011, nid, lim)
+    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(3001), lim, rebuild_id(take k,
+        take c), take pins, 8))
+    let mut n = new_knode(clock, 3011, nid, lim)
     let mut rlim = k_room_limits()
     rlim.pause_delay_ms = 200
     knode_open_room(mut n, mut hub, K_ROOM, rlim, 0)
@@ -297,12 +328,14 @@ fn k3_home_task(take cfg: K3HomeCfg) -> K3HomeStats waits {
     let pub1_key = cascade.PubKey(participant: 1, epoch: 1, pub_slot: 1)
     let mut home_subbed = false
     let mut home_unsubbed = false
-    let mut stats = K3HomeStats(fwd_enc0: 0, fwd_enc1: 0, fwd_enc2: 0, fwd_total: 0, reflected_to_b: 0, home_local_delivered: 0)
+    let mut stats = K3HomeStats(fwd_enc0: 0, fwd_enc1: 0, fwd_enc2: 0, fwd_total: 0,
+        reflected_to_b: 0, home_local_delivered: 0)
     let mut events: List[cascade.LinkEvent] = list.new()
     let end = 2500 * MS
     while host.mono_ns(clock) < end {
         let now = host.mono_ns(clock)
-        result.unwrap(cascade.drive_links(mut hub, clock, mut sock, order.min(now + 10 * MS, end), mut events))
+        result.unwrap(cascade.drive_links(mut hub, clock, mut sock, order.min(now + 10 * MS, end),
+            mut events))
         let cur = host.mono_ns(clock)
         knode_step(mut n, mut hub, take events, cur)
         events = list.new()
@@ -346,28 +379,33 @@ fn k3_home_task(take cfg: K3HomeCfg) -> K3HomeStats waits {
 }
 
 fn k3_edge_a_task(take cfg: K3EdgeACfg) -> K3EdgeAStats waits {
-    let K3EdgeACfg(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c, home_id: hid, home_addr: haddr, home_pin: hpin) = take cfg
+    let K3EdgeACfg(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c,
+        home_id: hid, home_addr: haddr, home_pin: hpin) = take cfg
     let mut sock = take given
     let lim = cascade.default_link_limits()
     let id1 = rebuild_id(secret.share(k), clone(c))
     let id2 = rebuild_id(take k, take c)
-    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(3002), lim, take id1, node_pins(hid, clone(hpin)), 4))
-    let mut n = new_knode(3012, nid, lim)
+    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(3002), lim, take id1,
+        node_pins(hid, clone(hpin)), 4))
+    let mut n = new_knode(clock, 3012, nid, lim)
     let mut rlim = k_room_limits()
     rlim.pause_delay_ms = 100
     knode_open_room(mut n, mut hub, K_ROOM, rlim, 0)
-    let h_home = result.unwrap(cascade.dial_addr(mut hub, hid, haddr, single_pin(hpin), 0, take id2))
+    let h_home = result.unwrap(cascade.dial_addr(mut hub, hid, haddr, single_pin(hpin), 0,
+        take id2))
     let mut attached = false
     let mut subscribed = false
     let mut unsubbed_low = false
     let pub1 = cascade.PubKey(participant: 1, epoch: 1, pub_slot: 1)
     let pub2 = cascade.PubKey(participant: 1, epoch: 1, pub_slot: 2)
-    let mut stats = K3EdgeAStats(sub_low_total: 0, sub_mid_total: 0, sub_high_total: 0, pub2_total: 0, sr_matched: false)
+    let mut stats = K3EdgeAStats(sub_low_total: 0, sub_mid_total: 0, sub_high_total: 0,
+        pub2_total: 0, sr_matched: false)
     let mut events: List[cascade.LinkEvent] = list.new()
     let end = 2500 * MS
     while host.mono_ns(clock) < end {
         let now = host.mono_ns(clock)
-        result.unwrap(cascade.drive_links(mut hub, clock, mut sock, order.min(now + 10 * MS, end), mut events))
+        result.unwrap(cascade.drive_links(mut hub, clock, mut sock, order.min(now + 10 * MS, end),
+            mut events))
         let mut got_up = false
         for ev in events {
             if let LinkUp(handle: h, ..) = ev {
@@ -380,7 +418,8 @@ fn k3_edge_a_task(take cfg: K3EdgeACfg) -> K3EdgeAStats waits {
         knode_step(mut n, mut hub, take events, cur)
         events = list.new()
         if got_up && !attached {
-            let _ = result.unwrap(cascade.attach_edge_room(mut n.a, mut hub, K_ROOM, b"room-k3", h_home, 1, rlim))
+            let _ = result.unwrap(cascade.attach_edge_room(mut n.a, mut hub, K_ROOM, b"room-k3",
+                h_home, 1, rlim))
             knode_pump(mut n, mut hub, cur)
             attached = true
         }
@@ -429,17 +468,20 @@ fn k3_edge_a_task(take cfg: K3EdgeACfg) -> K3EdgeAStats waits {
 }
 
 fn k3_edge_b_task(take cfg: K3EdgeBCfg) -> K3EdgeBStats waits {
-    let K3EdgeBCfg(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c, home_id: hid, home_addr: haddr, home_pin: hpin) = take cfg
+    let K3EdgeBCfg(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c,
+        home_id: hid, home_addr: haddr, home_pin: hpin) = take cfg
     let mut sock = take given
     let lim = cascade.default_link_limits()
     let id1 = rebuild_id(secret.share(k), clone(c))
     let id2 = rebuild_id(take k, take c)
-    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(3003), lim, take id1, node_pins(hid, clone(hpin)), 4))
-    let mut n = new_knode(3013, nid, lim)
+    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(3003), lim, take id1,
+        node_pins(hid, clone(hpin)), 4))
+    let mut n = new_knode(clock, 3013, nid, lim)
     let mut rlim = k_room_limits()
     rlim.pause_delay_ms = 100
     knode_open_room(mut n, mut hub, K_ROOM, rlim, 0)
-    let h_home = result.unwrap(cascade.dial_addr(mut hub, hid, haddr, single_pin(hpin), 0, take id2))
+    let h_home = result.unwrap(cascade.dial_addr(mut hub, hid, haddr, single_pin(hpin), 0,
+        take id2))
     let mut attached = false
     let mut admit_asked = false
     let mut published_ok = false
@@ -447,12 +489,14 @@ fn k3_edge_b_task(take cfg: K3EdgeBCfg) -> K3EdgeBStats waits {
     let mut pub2_id: router.PublicationId = PublicationId(0)
     let mut sent_count = 0u16
     let mut next_send_ns = 700 * MS
-    let mut stats = K3EdgeBStats(admitted_id: 0, sent_enc0: 0, sent_enc1: 0, sent_enc2: 0, sent_total: 0, paused_after_delay: false)
+    let mut stats = K3EdgeBStats(admitted_id: 0, sent_enc0: 0, sent_enc1: 0, sent_enc2: 0,
+        sent_total: 0, paused_after_delay: false)
     let mut events: List[cascade.LinkEvent] = list.new()
     let end = 2500 * MS
     while host.mono_ns(clock) < end {
         let now = host.mono_ns(clock)
-        result.unwrap(cascade.drive_links(mut hub, clock, mut sock, order.min(now + 10 * MS, end), mut events))
+        result.unwrap(cascade.drive_links(mut hub, clock, mut sock, order.min(now + 10 * MS, end),
+            mut events))
         let mut got_up = false
         for ev in events {
             if let LinkUp(handle: h, ..) = ev {
@@ -465,7 +509,8 @@ fn k3_edge_b_task(take cfg: K3EdgeBCfg) -> K3EdgeBStats waits {
         knode_step(mut n, mut hub, take events, cur)
         events = list.new()
         if got_up && !attached {
-            let _ = result.unwrap(cascade.attach_edge_room(mut n.a, mut hub, K_ROOM, b"room-k3", h_home, 1, rlim))
+            let _ = result.unwrap(cascade.attach_edge_room(mut n.a, mut hub, K_ROOM, b"room-k3",
+                h_home, 1, rlim))
             knode_pump(mut n, mut hub, cur)
             attached = true
         }
@@ -478,8 +523,10 @@ fn k3_edge_b_task(take cfg: K3EdgeBCfg) -> K3EdgeBStats waits {
                 stats.admitted_id = adm.participant
                 if !published_ok {
                     let who: peer.Gen = Gen(id: adm.participant, epoch: adm.epoch)
-                    pub1_id = knode_publish_synthetic(mut n, mut hub, K_ROOM, who, 0, PublicationId(1), Vp8, 3, cur)
-                    pub2_id = knode_publish_synthetic(mut n, mut hub, K_ROOM, who, 1, PublicationId(2), Vp8, 1, cur)
+                    pub1_id = knode_publish_synthetic(mut n, mut hub, K_ROOM, who, 0, PublicationId(
+                        1), Vp8, 3, cur)
+                    pub2_id = knode_publish_synthetic(mut n, mut hub, K_ROOM, who, 1, PublicationId(
+                        2), Vp8, 1, cur)
                     knode_pump(mut n, mut hub, cur)
                     published_ok = true
                 }
@@ -490,7 +537,9 @@ fn k3_edge_b_task(take cfg: K3EdgeBCfg) -> K3EdgeBStats waits {
             let sc_u32: u32 = int.widen(sent_count)
             let ts: u32 = 90000u32 + sc_u32 * 3000u32
             if sent_count == 0 {
-                knode_inject_sr(mut n, mut hub, K_ROOM, pub1_id, who, 0, cascade.SrTiming(ntp_hi: 0x11223344, ntp_lo: 0x55667788, rtp_ts: 90000, packets: 1, octets: 200), cur)
+                knode_inject_sr(mut n, mut hub, K_ROOM, pub1_id, who, 0, cascade.SrTiming(
+                    ntp_hi: 0x11223344, ntp_lo: 0x55667788, rtp_ts: 90000, packets: 1, octets: 200),
+                    cur)
             }
             for enc in 0u8 .. 3u8 {
                 let enc_u32: u32 = int.widen(enc)
@@ -537,7 +586,8 @@ fn one_copy_per_layer_per_node(tasks: Tasks) -> Result[(), ()] waits {
     let mut config = std.sim.udp.defaults()
     config.delay_ns = 5 * MS
     let (take sim_world, clock) = std.sim.world.new(303, 0, 0)
-    let (vnet, take net_task) = std.sim.udp.start(tasks, config, std.sim.world.plan_from(script, 0), take sim_world, clock, list.new(), 2097152)
+    let (vnet, take net_task) = std.sim.udp.start(tasks, config, std.sim.world.plan_from(script, 0),
+        take sim_world, clock, list.new(), 2097152)
     let mut dir = cascade.sim_directory(clock, cascade.DEFAULT_DRIFT_PPM)
     let (take hk, take hc) = result.unwrap(signal.unit_certificate(provide.random(311), clock))
     let home_pin: quic.handshake.Pin = Cert(std.sha256.hash(hc))
@@ -556,9 +606,14 @@ fn one_copy_per_layer_per_node(tasks: Tasks) -> Result[(), ()] waits {
     let (take s_a, _) = result.unwrap(host.udp_bind(vnet, K3_EDGE_A_ADDR, K_SOCKET))
     let (take s_b, _) = result.unwrap(host.udp_bind(vnet, K3_EDGE_B_ADDR, K_SOCKET))
     let pins = cascade.peer_pins(dir)
-    let t_home = task.spawn(tasks, bytes 16777216, K3HomeCfg(clock: clock, socket: take s_home, node_id: home_id, key: take hk, cert: take hc, pins: take pins), k3_home_task)
-    let t_a = task.spawn(tasks, bytes 16777216, K3EdgeACfg(clock: clock, socket: take s_a, node_id: a_id, key: take ak, cert: take ac, home_id: home_id, home_addr: K3_HOME_ADDR, home_pin: clone(home_pin)), k3_edge_a_task)
-    let t_b = task.spawn(tasks, bytes 16777216, K3EdgeBCfg(clock: clock, socket: take s_b, node_id: b_id, key: take bk, cert: take bc, home_id: home_id, home_addr: K3_HOME_ADDR, home_pin: take home_pin), k3_edge_b_task)
+    let t_home = task.spawn(tasks, bytes 16777216, K3HomeCfg(clock: clock, socket: take s_home,
+        node_id: home_id, key: take hk, cert: take hc, pins: take pins), k3_home_task)
+    let t_a = task.spawn(tasks, bytes 16777216, K3EdgeACfg(clock: clock, socket: take s_a,
+        node_id: a_id, key: take ak, cert: take ac, home_id: home_id, home_addr: K3_HOME_ADDR,
+        home_pin: clone(home_pin)), k3_edge_a_task)
+    let t_b = task.spawn(tasks, bytes 16777216, K3EdgeBCfg(clock: clock, socket: take s_b,
+        node_id: b_id, key: take bk, cert: take bc, home_id: home_id, home_addr: K3_HOME_ADDR,
+        home_pin: take home_pin), k3_edge_b_task)
     let h_s = result.unwrap(task.join(take t_home))
     let a_s = result.unwrap(task.join(take t_a))
     let b_s = result.unwrap(task.join(take t_b))
@@ -576,12 +631,15 @@ fn one_copy_per_layer_per_node(tasks: Tasks) -> Result[(), ()] waits {
         fail("home reflected remote packets back to source edge B")
     }
     if h_s.home_local_delivered == 0 {
-        fail("home local subscriber did not receive edge B's remote publication via router.inject_remote_media")
+        fail(
+            "home local subscriber did not receive edge B's remote publication via router.inject_remote_media")
     }
     if !b_s.paused_after_delay {
-        fail("edge B did not pause publication after last subscriber departed and pause_delay_ms elapsed")
+        fail(
+            "edge B did not pause publication after last subscriber departed and pause_delay_ms elapsed")
     }
-    if a_s.sub_low_total != 500 || a_s.sub_mid_total != 0 || a_s.sub_high_total != 10 || a_s.pub2_total != 0 {
+    if a_s.sub_low_total != 500 || a_s.sub_mid_total != 0 || a_s.sub_high_total != 10 ||
+        a_s.pub2_total != 0 {
         fail("edge A local router fanout did not deliver 50x10 low, 1x10 high, 0 mid, 0 pub2")
     }
     if !a_s.sr_matched {
@@ -604,7 +662,8 @@ type ShaperCfg: send {
 }
 
 fn shaper_task(take cfg: ShaperCfg) -> u64 waits {
-    let ShaperCfg(clock: clock, sock_home: take sh, sock_edge: take se, home_addr: haddr, edge_addr: eaddr, bps: bps, burst: burst, end_ns: end_ns) = take cfg
+    let ShaperCfg(clock: clock, sock_home: take sh, sock_edge: take se, home_addr: haddr,
+        edge_addr: eaddr, bps: bps, burst: burst, end_ns: end_ns) = take cfg
     let mut s_home = take sh
     let mut s_edge = take se
     let mut tokens = burst
@@ -624,7 +683,8 @@ fn shaper_task(take cfg: ShaperCfg) -> u64 waits {
         // Forward Home -> Edge A subject to 1 Mbit/s token bucket.
         list.clear(mut buf)
         list.clear(mut pkts)
-        if let Ok(n) = host.udp_recv(mut s_home, mut buf, mut pkts, At(clock, order.min(now + 2 * MS, end_ns))) {
+        if let Ok(n) = host.udp_recv(mut s_home, mut buf, mut pkts, At(clock, order.min(now + 2 *
+            MS, end_ns))) {
             list.clear(mut tx)
             for i in 0u64 .. n {
                 let UdpPacket(at: at, len: len, ..) = pkts[i]
@@ -642,7 +702,8 @@ fn shaper_task(take cfg: ShaperCfg) -> u64 waits {
         // Forward Edge A -> Home (ACKs / control) without shaping.
         list.clear(mut buf)
         list.clear(mut pkts)
-        if let Ok(n) = host.udp_recv(mut s_edge, mut buf, mut pkts, At(clock, order.min(host.mono_ns(clock) + 1 * MS, end_ns))) {
+        if let Ok(n) = host.udp_recv(mut s_edge, mut buf, mut pkts, At(clock, order.min(
+            host.mono_ns(clock) + 1 * MS, end_ns))) {
             list.clear(mut tx)
             for i in 0u64 .. n {
                 let UdpPacket(at: at, len: len, ..) = pkts[i]
@@ -676,12 +737,14 @@ type K7EdgeStats: send {
 }
 
 fn k7_home_task(take cfg: K3HomeCfg) -> K7HomeStats waits {
-    let K3HomeCfg(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c, pins: take pins) = take cfg
+    let K3HomeCfg(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c,
+        pins: take pins) = take cfg
     let mut sock = take given
     let mut lim = cascade.default_link_limits()
     lim.link_bytes = 262144
-    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(7001), lim, rebuild_id(take k, take c), take pins, 8))
-    let mut n = new_knode(7011, nid, lim)
+    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(7001), lim, rebuild_id(take k,
+        take c), take pins, 8))
+    let mut n = new_knode(clock, 7011, nid, lim)
     let r_shaped: peer.RoomId = RoomId(1)
     let r_clean: peer.RoomId = RoomId(2)
     knode_open_room(mut n, mut hub, r_shaped, k_room_limits(), 0)
@@ -689,8 +752,10 @@ fn k7_home_task(take cfg: K3HomeCfg) -> K7HomeStats waits {
     result.unwrap(cascade.open_home_room(mut n.a, r_shaped, b"room-shaped", 1, k_room_limits()))
     result.unwrap(cascade.open_home_room(mut n.a, r_clean, b"room-clean", 1, k_room_limits()))
     let owner: peer.Gen = Gen(id: 1, epoch: 1)
-    let p_shaped = knode_publish_synthetic(mut n, mut hub, r_shaped, owner, 0, PublicationId(1), Vp8, 3, 0)
-    let p_clean = knode_publish_synthetic(mut n, mut hub, r_clean, owner, 0, PublicationId(1), Vp8, 3, 0)
+    let p_shaped = knode_publish_synthetic(mut n, mut hub, r_shaped, owner, 0, PublicationId(1),
+        Vp8, 3, 0)
+    let p_clean = knode_publish_synthetic(mut n, mut hub, r_clean, owner, 0, PublicationId(1), Vp8,
+        3, 0)
     knode_pump(mut n, mut hub, 0)
     let a_id = cascade.node_id(b"edge-a-k7")
     let b_id = cascade.node_id(b"edge-b-k7")
@@ -706,7 +771,8 @@ fn k7_home_task(take cfg: K3HomeCfg) -> K7HomeStats waits {
     let end = 3600 * MS
     while host.mono_ns(clock) < end {
         let now = host.mono_ns(clock)
-        result.unwrap(cascade.drive_links(mut hub, clock, mut sock, order.min(now + 5 * MS, end), mut events))
+        result.unwrap(cascade.drive_links(mut hub, clock, mut sock, order.min(now + 5 * MS, end),
+            mut events))
         let cur = host.mono_ns(clock)
         knode_step(mut n, mut hub, take events, cur)
         events = list.new()
@@ -752,7 +818,11 @@ fn k7_home_task(take cfg: K3HomeCfg) -> K7HomeStats waits {
     }
     let ha = option.unwrap(cascade.find_link(hub, a_id))
     let hb = option.unwrap(cascade.find_link(hub, b_id))
-    K7HomeStats(shaped_max_enc: cascade.link_max_encoding(n.a, ha), shaped_shed: cascade.link_shed_packets(n.a, ha), ceil1_allowed_e0: ceil1_e0, ceil1_allowed_e1: ceil1_e1, ceil1_sent_e2: ceil1_e2, clean_max_enc: cascade.link_max_encoding(n.a, hb), clean_shed: cascade.link_shed_packets(n.a, hb), clean_enc0: clean_e0, clean_enc1: clean_e1, clean_enc2: clean_e2)
+    K7HomeStats(shaped_max_enc: cascade.link_max_encoding(n.a, ha),
+        shaped_shed: cascade.link_shed_packets(n.a, ha), ceil1_allowed_e0: ceil1_e0,
+        ceil1_allowed_e1: ceil1_e1, ceil1_sent_e2: ceil1_e2,
+        clean_max_enc: cascade.link_max_encoding(n.a, hb), clean_shed: cascade.link_shed_packets(
+        n.a, hb), clean_enc0: clean_e0, clean_enc1: clean_e1, clean_enc2: clean_e2)
 }
 
 type K7EdgeCfg: send {
@@ -769,15 +839,18 @@ type K7EdgeCfg: send {
 }
 
 fn k7_edge_task(take cfg: K7EdgeCfg) -> K7EdgeStats waits {
-    let K7EdgeCfg(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c, home_id: hid, dial_addr: daddr, home_pin: hpin, room_name: rname, seed: seed) = take cfg
+    let K7EdgeCfg(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c,
+        home_id: hid, dial_addr: daddr, home_pin: hpin, room_name: rname, seed: seed) = take cfg
     let mut sock = take given
     let lim = cascade.default_link_limits()
     let id1 = rebuild_id(secret.share(k), clone(c))
     let id2 = rebuild_id(take k, take c)
-    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(seed), lim, take id1, node_pins(hid, clone(hpin)), 4))
-    let mut n = new_knode(seed + 10, nid, lim)
+    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(seed), lim, take id1,
+        node_pins(hid, clone(hpin)), 4))
+    let mut n = new_knode(clock, seed + 10, nid, lim)
     knode_open_room(mut n, mut hub, K_ROOM, k_room_limits(), 0)
-    let h_home = result.unwrap(cascade.dial_addr(mut hub, hid, daddr, single_pin(hpin), 0, take id2))
+    let h_home = result.unwrap(cascade.dial_addr(mut hub, hid, daddr, single_pin(hpin), 0,
+        take id2))
     let mut attached = false
     let mut subbed = false
     let pub1 = cascade.PubKey(participant: 1, epoch: 1, pub_slot: 1)
@@ -786,7 +859,8 @@ fn k7_edge_task(take cfg: K7EdgeCfg) -> K7EdgeStats waits {
     let end = 3600 * MS
     while host.mono_ns(clock) < end {
         let now = host.mono_ns(clock)
-        result.unwrap(cascade.drive_links(mut hub, clock, mut sock, order.min(now + 10 * MS, end), mut events))
+        result.unwrap(cascade.drive_links(mut hub, clock, mut sock, order.min(now + 10 * MS, end),
+            mut events))
         let mut got_up = false
         for ev in events {
             if let LinkUp(handle: h, ..) = ev {
@@ -799,7 +873,8 @@ fn k7_edge_task(take cfg: K7EdgeCfg) -> K7EdgeStats waits {
         knode_step(mut n, mut hub, take events, cur)
         events = list.new()
         if got_up && !attached {
-            let _ = result.unwrap(cascade.attach_edge_room(mut n.a, mut hub, K_ROOM, clone(rname), h_home, 1, k_room_limits()))
+            let _ = result.unwrap(cascade.attach_edge_room(mut n.a, mut hub, K_ROOM, clone(rname),
+                h_home, 1, k_room_limits()))
             knode_pump(mut n, mut hub, cur)
             attached = true
         }
@@ -838,7 +913,8 @@ fn congested_link_costs_its_rooms(tasks: Tasks) -> Result[(), ()] waits {
     let mut config = std.sim.udp.defaults()
     config.delay_ns = 10 * MS
     let (take sim_world, clock) = std.sim.world.new(707, 0, 0)
-    let (vnet, take net_task) = std.sim.udp.start(tasks, config, std.sim.world.plan_from(script, 0), take sim_world, clock, list.new(), 2097152)
+    let (vnet, take net_task) = std.sim.udp.start(tasks, config, std.sim.world.plan_from(script, 0),
+        take sim_world, clock, list.new(), 2097152)
     let mut dir = cascade.sim_directory(clock, cascade.DEFAULT_DRIFT_PPM)
     let (take hk, take hc) = result.unwrap(signal.unit_certificate(provide.random(711), clock))
     let home_pin: quic.handshake.Pin = Cert(std.sha256.hash(hc))
@@ -858,10 +934,18 @@ fn congested_link_costs_its_rooms(tasks: Tasks) -> Result[(), ()] waits {
     let (take s_sh_h, _) = result.unwrap(host.udp_bind(vnet, K7_SHAPER_HOME_ADDR, K_SOCKET))
     let (take s_sh_e, _) = result.unwrap(host.udp_bind(vnet, K7_SHAPER_EDGE_ADDR, K_SOCKET))
     let pins = cascade.peer_pins(dir)
-    let t_shaper = task.spawn(tasks, bytes 2097152, ShaperCfg(clock: clock, sock_home: take s_sh_h, sock_edge: take s_sh_e, home_addr: K7_HOME_ADDR, edge_addr: K7_EDGE_A_ADDR, bps: 1000000, burst: 8192, end_ns: 3600 * MS), shaper_task)
-    let t_home = task.spawn(tasks, bytes 12582912, K3HomeCfg(clock: clock, socket: take s_home, node_id: home_id, key: take hk, cert: take hc, pins: take pins), k7_home_task)
-    let t_a = task.spawn(tasks, bytes 12582912, K7EdgeCfg(clock: clock, socket: take s_a, node_id: a_id, key: take ak, cert: take ac, home_id: home_id, dial_addr: K7_SHAPER_EDGE_ADDR, home_pin: clone(home_pin), room_name: b"room-shaped", seed: 7002), k7_edge_task)
-    let t_b = task.spawn(tasks, bytes 12582912, K7EdgeCfg(clock: clock, socket: take s_b, node_id: b_id, key: take bk, cert: take bc, home_id: home_id, dial_addr: K7_HOME_ADDR, home_pin: take home_pin, room_name: b"room-clean", seed: 7003), k7_edge_task)
+    let t_shaper = task.spawn(tasks, bytes 2097152, ShaperCfg(clock: clock, sock_home: take s_sh_h,
+        sock_edge: take s_sh_e, home_addr: K7_HOME_ADDR, edge_addr: K7_EDGE_A_ADDR, bps: 1000000,
+        burst: 8192, end_ns: 3600 * MS), shaper_task)
+    let t_home = task.spawn(tasks, bytes 12582912, K3HomeCfg(clock: clock, socket: take s_home,
+        node_id: home_id, key: take hk, cert: take hc, pins: take pins), k7_home_task)
+    let t_a = task.spawn(tasks, bytes 12582912, K7EdgeCfg(clock: clock, socket: take s_a,
+        node_id: a_id, key: take ak, cert: take ac, home_id: home_id,
+        dial_addr: K7_SHAPER_EDGE_ADDR, home_pin: clone(home_pin), room_name: b"room-shaped",
+        seed: 7002), k7_edge_task)
+    let t_b = task.spawn(tasks, bytes 12582912, K7EdgeCfg(clock: clock, socket: take s_b,
+        node_id: b_id, key: take bk, cert: take bc, home_id: home_id, dial_addr: K7_HOME_ADDR,
+        home_pin: take home_pin, room_name: b"room-clean", seed: 7003), k7_edge_task)
     let shaped_drops = result.unwrap(task.join(take t_shaper))
     let hs = result.unwrap(task.join(take t_home))
     let ea = result.unwrap(task.join(take t_a))
@@ -874,7 +958,8 @@ fn congested_link_costs_its_rooms(tasks: Tasks) -> Result[(), ()] waits {
         fail("home did not lower layers on the 1 Mbit/s shaped link")
     }
     if hs.ceil1_sent_e2 != 0 || (hs.ceil1_allowed_e0 > 0 && hs.ceil1_allowed_e1 == 0) {
-        fail("numeric ceiling 1 did not allow both encoding 0 and encoding 1 while shedding encoding 2")
+        fail(
+            "numeric ceiling 1 did not allow both encoding 0 and encoding 1 while shedding encoding 2")
     }
     if hs.clean_max_enc != cascade.MAX_ENC_INDEX || hs.clean_shed != 0 {
         fail("congestion on the shaped link spilled over to the unshaped link")
@@ -896,16 +981,20 @@ fn congested_link_costs_its_rooms(tasks: Tasks) -> Result[(), ()] waits {
 /// ledger (`bound bytes cost.cascade`), `signal.Ledger` with `ledger_cascade`, and `limits.rooms`.
 @test
 fn attach_cost_is_exact() -> Result[(), ()] {
-    let session = peer.PeerLimits(sections: 4, down_tracks: 4, rtx_bytes: 65536, pacer_packets: 16, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR)
+    let session = peer.PeerLimits(sections: 4, down_tracks: 4, rtx_bytes: 65536, pacer_packets: 16,
+        start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR)
     let mut link_lim = cascade.default_link_limits()
     link_lim.rooms = 2
     link_lim.layers = 8
-    let small = router.RoomLimits(participants: 2, ids: 2, publications: 1, down_tracks: 2, audio_forward: 0, pause_delay_ms: 5000, pause: false)
-    let wide = router.RoomLimits(participants: 16, ids: 16, publications: 2, down_tracks: 8, audio_forward: 0, pause_delay_ms: 5000, pause: false)
+    let small = router.RoomLimits(participants: 2, ids: 2, publications: 1, down_tracks: 2,
+        audio_forward: 0, pause_delay_ms: 5000, pause: false)
+    let wide = router.RoomLimits(participants: 16, ids: 16, publications: 2, down_tracks: 8,
+        audio_forward: 0, pause_delay_ms: 5000, pause: false)
     let (_, clock) = std.sim.world.new(808, 0, 0)
     let (take hk, take hc) = result.unwrap(signal.unit_certificate(provide.random(811), clock))
     let nid = cascade.node_id(b"home-k8")
-    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(812), link_lim, rebuild_id(take hk, take hc), list.new(), 4))
+    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(812), link_lim, rebuild_id(
+        take hk, take hc), list.new(), 4))
     let v_casc = option.unwrap(units.virtual_unit(1))
     for lim in[small, wide] {
         let cost = signal.room_cost_cascade(lim, session, link_lim)
@@ -923,12 +1012,14 @@ fn attach_cost_is_exact() -> Result[(), ()] {
             fail("attached room budget did not preallocate exact RTP-12 histories")
         }
         // 2. Real `CascadeAdapter` room open + lease enable + 1-hop history allocations fit inside `bound bytes cost.cascade`.
-        let mut real_a = cascade.cascade_adapter(1, nid, link_lim)
-        let _ = cascade.control(mut real_a, mut hub, 0, Order(room: RoomId(1), seq: 1, change: Open(room: RoomId(1), limits: lim)))
+        let mut real_a = cascade.cascade_adapter(clock, 1, nid, link_lim)
+        let _ = cascade.control(mut real_a, mut hub, router.MonotonicNs(ns: 0), Order(room: RoomId(
+            1), seq: 1, change: Open(room: RoomId(1), limits: lim)))
         let real_ok = bound bytes cost.cascade {
             let r = cascade.open_home_room(mut real_a, RoomId(1), b"room-real", 1, lim)
             if let Ok(()) = r {
-                cascade.enable_leases(mut real_a, b"room-real", 10000, list.new())
+                cascade.enable_leases(mut real_a, b"room-real", router.BootMs(ms: 10000),
+                    list.new())
                 let key = cascade.PubKey(participant: 1, epoch: 1, pub_slot: 1)
                 let pkt = cascade.canon_slice(make_canon_rtp(Vp8, 1, 90000, 0x1, 32))
                 cascade.repair_record(mut real_a, 0, key, 0, 1, take pkt, 1000)
@@ -947,7 +1038,8 @@ fn attach_cost_is_exact() -> Result[(), ()] {
         result.unwrap(signal.ledger_cascade(mut l, v_casc, projection + cost.cascade))
         let room: peer.RoomId = RoomId(1)
         result.unwrap(signal.reserve_room(mut l, room, lim))
-        let _ = option.unwrap(signal.reserve_session(mut l, peer.Participant(gen: Gen(id: 1, epoch: 1), room: room)))
+        let _ = option.unwrap(signal.reserve_session(mut l, peer.Participant(gen: Gen(id: 1,
+            epoch: 1), room: room)))
         let before_attach = signal.ledger_free(l, 1)
         if before_attach != cost.cascade {
             fail("cascade virtual unit headroom before attach did not equal cost.cascade")
@@ -956,7 +1048,8 @@ fn attach_cost_is_exact() -> Result[(), ()] {
         if signal.ledger_free(l, 1) != 0 {
             fail("reserve_cascade did not charge exactly cost.cascade on the cascade virtual unit")
         }
-        let Error(Bytes(unit: 1, need: need, free: had)) = signal.reserve_cascade(mut l, room, 2, cost.cascade) else {
+        let Error(Bytes(unit: 1, need: need, free: had)) = signal.reserve_cascade(mut l, room, 2,
+            cost.cascade) else {
             fail("over-budget cascade attach was not refused Bytes on unit 1")
         }
         if need != cost.cascade || had != 0 {
@@ -968,7 +1061,7 @@ fn attach_cost_is_exact() -> Result[(), ()] {
         }
     }
     // Verify `limits.rooms` refusal by name (`RoomsLimit`).
-    let mut a = cascade.cascade_adapter(1, nid, link_lim)
+    let mut a = cascade.cascade_adapter(clock, 1, nid, link_lim)
     result.unwrap(cascade.open_home_room(mut a, RoomId(1), b"r1", 1, small))
     result.unwrap(cascade.open_home_room(mut a, RoomId(2), b"r2", 1, small))
     let Error(RoomsLimit) = cascade.open_home_room(mut a, RoomId(3), b"r3", 1, small) else {

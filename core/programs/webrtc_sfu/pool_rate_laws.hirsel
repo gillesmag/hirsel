@@ -2,7 +2,8 @@
 const RATE_PPS: u32 = 50
 
 // A browser of `room` joined to `r` from `addr_of(id)`.
-fn rate_client(mut r: router.Router, seed: u64, offer: Bytes, id: u64, room: peer.RoomId) -> Client {
+fn rate_client(mut r: router.Router, seed: u64, offer: Bytes, id: u64, room: peer.RoomId) ->
+    Client {
     let at = addr_of(int.narrow(id))
     let who = peer.Participant(gen: gen_of(id), room: room)
     let Rig(p: take p, c: _, cs: take cs, out: _) = established_with(seed, offer, who, at, 64)
@@ -22,7 +23,8 @@ type RatePair {
     s: Client
 }
 
-fn rate_pair(mut r: router.Router, seed: u64, id: u64, room: peer.RoomId, mut out: peer.Outbox) -> RatePair {
+fn rate_pair(mut r: router.Router, seed: u64, id: u64, room: peer.RoomId, mut out: peer.Outbox) ->
+    RatePair {
     let p = rate_client(mut r, seed, session_offer(), id, room)
     let s = rate_client(mut r, seed + 4, rate_receiver(), id + 1, room)
     let pa = result.unwrap(router.publish(mut r, room, p.who, 0))
@@ -51,7 +53,7 @@ fn offer_to(mut r: router.Router, now: u64, c: Client, packet: Bytes, mut out: p
 /// b's publisher's address at 10 x `RATE_PPS`: each of b's 75 is routed.
 @test
 fn pool_over_rate_publisher_costs_its_room() -> Result[(), router.RouterError] {
-    let mut r = router.router(provide.random(380))
+    let mut r = router.router(provide.random(380), test_lease_clock())
     let a: peer.RoomId = RoomId(7)
     let b: peer.RoomId = RoomId(8)
     result.unwrap(router.open_room(mut r, a, room_limits()))

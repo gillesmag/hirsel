@@ -38,7 +38,8 @@ pub type RelayLink {
     revokes: Sender[RelayRevoke]
 }
 
-pub type ServeError = Router(router.RouterError) | Bind(NetError) | Identity | Spawn | Units | Timers | Queues | Bridge(bridge.StartError) | Cascade(cascade.StartError)
+pub type ServeError = Router(router.RouterError) | Bind(NetError) | Identity | Spawn | Units
+    | Timers | Queues | Bridge(bridge.StartError) | Cascade(cascade.StartError)
 
 /// The pool's unit deadlines, active polling interval, signaling retry policy, and
 /// how long a room stays continuously empty before `PoolReport.Empty` is raised.
@@ -50,10 +51,15 @@ pub type ServiceTiming: key {
     empty_idle_ns: u64
 }
 
-pub const DEFAULT_TIMING: ServiceTiming = ServiceTiming(udp: units.DEFAULT_TIMING, active_tick_ns: 5000000, rejoin_initial_ns: 1000000000, rejoin_max_ns: 8000000000, empty_idle_ns: 30000000000)
+pub const DEFAULT_TIMING: ServiceTiming = ServiceTiming(udp: units.DEFAULT_TIMING,
+    active_tick_ns: 5000000, rejoin_initial_ns: 1000000000, rejoin_max_ns: 8000000000,
+    empty_idle_ns: 30000000000)
 
 fn timing_valid(t: ServiceTiming) -> bool {
-    t.udp.control_send_ns != 0 && t.udp.media_send_ns != 0 && t.active_tick_ns != 0 && t.active_tick_ns <= t.udp.idle_poll_ns && t.udp.idle_poll_ns <= units.DEFAULT_TIMING.idle_poll_ns && t.rejoin_initial_ns != 0 && t.rejoin_initial_ns <= t.rejoin_max_ns
+    t.udp.control_send_ns != 0 && t.udp.media_send_ns != 0 && t.active_tick_ns != 0 &&
+        t.active_tick_ns <= t.udp.idle_poll_ns && t.udp.idle_poll_ns <=
+        units.DEFAULT_TIMING.idle_poll_ns && t.rejoin_initial_ns != 0 && t.rejoin_initial_ns <=
+        t.rejoin_max_ns
 }
 
 // What the entry moves into unit `index`'s task.
@@ -140,7 +146,8 @@ pub fn unit_certificate(r: Random, clock: Clock) -> Result[(Secret, Bytes), Serv
     let Some(end) = std.time.from_unix(now + 30 * 86400, 0) else {
         return Error(Identity)
     }
-    let der = std.x509_build.self_signed_p256(key, r, point, serial(r), "hirsel-sfu", start, end) ?=> |_| Identity
+    let der = std.x509_build.self_signed_p256(key, r, point, serial(r), "hirsel-sfu", start,
+        end) ?=> |_| Identity
     Ok((take key, take der))
 }
 
@@ -174,17 +181,21 @@ fn wait_until(wake: Option[u64], now: u64, tick_ns: u64, until: u64) -> u64 {
 // Unit `s.index` (not 0): bind, report, take the roster, then turn and build until
 // `s.until`.
 fn unit_task(take s: Start) -> Result[(), ServeError] waits {
-    let Start(index: index, units: n, bind: bind, net: net, clock: clock, random: random, hello: take hello, policy: take policy, session: session, plane: plane, rates: rates, pool: bounds, timing: timing, queues: queues, until: until) = take s
+    let Start(index: index, units: n, bind: bind, net: net, clock: clock, random: random,
+        hello: take hello, policy: take policy, session: session, plane: plane, rates: rates,
+        pool: bounds, timing: timing, queues: queues, until: until) = take s
     let Some(options) = units.udp_options(queues.socket_slots, queues.datagram_bytes) else {
         return Error(Queues)
     }
     let (take socket, at) = host.udp_bind(net, bind, options) ?=> |e| Bind(e)
-    let (doors, take control, take media) = units.inboxes_with(at, index, n, plane, queues) ?=> |take e| Router(e)
+    let (doors, take control, take media) = units.inboxes_with(at, index, n, plane,
+        queues) ?=> |take e| Router(e)
     let rc: Result[(Client[Sibling], Inbox[Sibling]), Capacity] = conn.new(64, bytes ROSTER_BYTES)
     let (roster, take siblings) = rc ?=> |c| Router(Capacity(c))
     let bc: Result[(Client[Build], Inbox[Build]), Capacity] = conn.new(64, bytes BUILDS_BYTES)
     let (builds, take wanted) = bc ?=> |c| Router(Capacity(c))
-    if let Error(_) = conn.send(hello, Hello(index: index, doors: take doors, roster: take roster, builds: take builds)) {
+    if let Error(_) = conn.send(hello, Hello(index: index, doors: take doors, roster: take roster,
+        builds: take builds)) {
         return Error(Units)
     }
     let mut all: List[units.Doors] = list.new()
@@ -200,7 +211,8 @@ fn unit_task(take s: Start) -> Result[(), ServeError] waits {
     let Some(take report) = done else {
         return Error(Units)
     }
-    let mut u = units.unit_with(random, index, all, take control, take media, queues, plane) ?=> |take e| Router(e)
+    let mut u = units.unit_with(random, clock, index, all, take control, take media, queues,
+        plane) ?=> |take e| Router(e)
     units.reserve_pool(mut u, bounds)
     units.set_timing(mut u, timing.udp)
     units.set_rates(mut u, rates)
@@ -212,7 +224,8 @@ fn unit_task(take s: Start) -> Result[(), ServeError] waits {
         if now >= until {
             break
         }
-        wake = units.turn(mut u, clock, mut sock, wait_until(wake, now, timing.active_tick_ns, until)) ?=> |take e| Router(e)
+        wake = units.turn(mut u, clock, mut sock, wait_until(wake, now, timing.active_tick_ns,
+            until)) ?=> |take e| Router(e)
         while let Ok(b) = conn.try_receive(wanted) {
             if !units.take_build(mut u, b.who.room) {
                 continue
@@ -260,12 +273,16 @@ type RoomClient[M: send] {
 /// and the room's entries in flight.
 pub const ROOM_CLIENT_BYTES: u64 = 8388608
 
-fn room_client_task[M: codec + send](tasks: Tasks, room: peer.RoomId, take dial: runner.room_client.Dial, take ready: Sender[peer.RoomId], clock: Clock, timing: ServiceTiming, until: u64) -> Option[RoomClient[M]] {
+fn room_client_task[M: codec + send](tasks: Tasks, room: peer.RoomId,
+    take dial: runner.room_client.Dial, take ready: Sender[peer.RoomId], clock: Clock,
+    timing: ServiceTiming, until: u64) -> Option[RoomClient[M]] {
     let (entries_to, entries): (Sender[Entry[M]], Receiver[Entry[M]]) = channel.new(ROOM_OUT)
     let (outs, outs_from): (Sender[Outgoing[M]], Receiver[Outgoing[M]]) = channel.new(ROOM_OUT)
-    let start = ClientStart(room: room, dial: take dial, entries: take entries_to, ready: take ready, outs: take outs_from, clock: clock, timing: timing, until: until)
+    let start = ClientStart(room: room, dial: take dial, entries: take entries_to,
+        ready: take ready, outs: take outs_from, clock: clock, timing: timing, until: until)
     match task.try_spawn(tasks, bytes ROOM_CLIENT_BYTES, take start, run_room_client) {
-        Ok(take t) => Some(RoomClient(room: room, entries: take entries, outs: take outs, quitting: false, task: Some(take t))),
+        Ok(take t) => Some(RoomClient(room: room, entries: take entries, outs: take outs,
+            quitting: false, task: Some(take t))),
         Error(_) => None,
     }
 }
@@ -275,7 +292,8 @@ fn room_client_task[M: codec + send](tasks: Tasks, room: peer.RoomId, take dial:
 // unit 0 hands it. Every blocking call is here, so a slow relay or a rejoin backoff
 // delays only this room.
 fn run_room_client[M: codec + send](take s: ClientStart[M]) waits {
-    let ClientStart(room: room, dial: take dial, entries: take entries, ready: take ready, outs: take outs, clock: clock, timing: timing, until: until) = take s
+    let ClientStart(room: room, dial: take dial, entries: take entries, ready: take ready,
+        outs: take outs, clock: clock, timing: timing, until: until) = take s
     let mut joined: Option[runner.room_client.Room[M]] = None
     let mut down = true
     let mut retry_at = 0u64
@@ -296,7 +314,8 @@ fn run_room_client[M: codec + send](take s: ClientStart[M]) waits {
                 joined = Some(take c)
             } else {
                 let first: runner.room_client.Dial = clone(dial)
-                let entry: Result[runner.room_client.Room[M], runner.room_client.RoomError] = runner.room_client.join(take first)
+                let entry: Result[runner.room_client.Room[M], runner.room_client.RoomError] =
+                    runner.room_client.join(take first)
                 match take entry {
                     Ok(take r) => {
                         joined = Some(take r)
@@ -321,7 +340,8 @@ fn run_room_client[M: codec + send](take s: ClientStart[M]) waits {
                     _ => {
                         down = true
                         retry_at = int.saturating_add(now, retry_ns)
-                        retry_ns = order.min(int.saturating_mul(retry_ns, 2u64), timing.rejoin_max_ns)
+                        retry_ns = order.min(int.saturating_mul(retry_ns, 2u64),
+                            timing.rejoin_max_ns)
                     },
                 }
             }
@@ -380,7 +400,10 @@ fn run_room_client[M: codec + send](take s: ClientStart[M]) waits {
 /// order and hands each room client its messages without waiting. A one-room service is
 /// a pool with one `Open` queued.
 pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] waits {
-    let Pool(tasks: tasks, net: net, clock: clock, random: random, binds: binds, policy: policy, session: session, limits: limits, timing: timing, queues: queues, orders: take orders, reports: take reports, until: until, relay: take linked, bridge: take bridge_link, cascade: take cascade_link) = take p
+    let Pool(tasks: tasks, net: net, clock: clock, random: random, binds: binds, policy: policy,
+        session: session, limits: limits, timing: timing, queues: queues, orders: take orders,
+        reports: take reports, until: until, relay: take linked, bridge: take bridge_link,
+        cascade: take cascade_link) = take p
     let n = limits.units
     if n == 0 || n > router.UNITS_MAX || list.len(binds) != int.widen(n) {
         return Error(Units)
@@ -400,7 +423,8 @@ pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] wa
     let Some(options) = units.udp_options(queues.socket_slots, queues.datagram_bytes) else {
         return Error(Queues)
     }
-    let plane = units.Plane(inflight: limits.inflight, rooms: limits.rooms, media_take: limits.media_take)
+    let plane = units.Plane(inflight: limits.inflight, rooms: limits.rooms,
+        media_take: limits.media_take)
     let rates = router.Rates(room_pps: limits.room_pps, open_pps: limits.open_pps)
     let mut roster_limits = limits
     let mut virtual_door: Option[units.VirtualUnit] = None
@@ -434,17 +458,20 @@ pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] wa
     if let Some(l) = bridge_link {
         bridge_fixed = bridge.listener_bytes(l, plane, queues, total)
         if bridge_fixed == 0xffffffffffffffff || bridge_fixed > limits.unit_bytes {
-            return Error(Router(Capacity(Capacity(requested: bridge_fixed, available: limits.unit_bytes))))
+            return Error(Router(Capacity(Capacity(requested: bridge_fixed,
+                available: limits.unit_bytes))))
         }
     }
     let mut cascade_fixed = 0u64
     if let Some(cl) = cascade_link {
         cascade_fixed = cascade.listener_bytes(cl, plane, queues, total)
         if cascade_fixed == 0xffffffffffffffff || cascade_fixed > limits.unit_bytes {
-            return Error(Router(Capacity(Capacity(requested: cascade_fixed, available: limits.unit_bytes))))
+            return Error(Router(Capacity(Capacity(requested: cascade_fixed,
+                available: limits.unit_bytes))))
         }
     }
-    let bounds = router.pool_bounds(int.widen(total), int.widen(limits.rooms), int.widen(limits.sessions), session)
+    let bounds = router.pool_bounds(int.widen(total), int.widen(limits.rooms), int.widen(
+        limits.sessions), session)
     for k in 0u16 .. n {
         let fixed = pool_unit_bytes(k, roster_limits, session, queues)
         if fixed == 0xffffffffffffffff || fixed > limits.unit_bytes {
@@ -452,23 +479,29 @@ pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] wa
         }
     }
     let (take socket, at) = host.udp_bind(net, binds[0], options) ?=> |e| Bind(e)
-    let (doors0, take control, take media) = units.inboxes_with(at, 0, total, plane, queues) ?=> |take e| Router(e)
+    let (doors0, take control, take media) = units.inboxes_with(at, 0, total, plane,
+        queues) ?=> |take e| Router(e)
     let bridge_run = match take bridge_link {
-        Some(take l) => Some(bridge.start(tasks, net, clock, random, take l, plane, queues, timing.udp, total, limits.unit_bytes, until) ?=> |take e| Bridge(e)),
+        Some(take l) => Some(bridge.start(tasks, net, clock, random, take l, plane, queues,
+            timing.udp, total, limits.unit_bytes, until) ?=> |take e| Bridge(e)),
         None => None,
     }
     let cascade_run = match take cascade_link {
-        Some(take cl) => Some(cascade.start_cascade(tasks, net, clock, random, take cl, plane, queues, timing.udp, total, limits.unit_bytes, until) ?=> |take e| Cascade(e)),
+        Some(take cl) => Some(cascade.start_cascade(tasks, net, clock, random, take cl, plane,
+            queues, timing.udp, total, limits.unit_bytes, until) ?=> |take e| Cascade(e)),
         None => None,
     }
     let hc: Result[(Client[Hello], Inbox[Hello]), Capacity] = conn.new(64, bytes HELLO_BYTES)
     let (hello, take hellos) = hc ?=> |c| Router(Capacity(c))
-    let dc: Result[(Client[Finished], Inbox[Finished]), Capacity] = conn.new(1024, bytes FINISHED_BYTES)
+    let dc: Result[(Client[Finished], Inbox[Finished]), Capacity] = conn.new(1024,
+        bytes FINISHED_BYTES)
     let (done, take finished) = dc ?=> |c| Router(Capacity(c))
     let mut running: List[Task[Result[(), ServeError]]] = list.new()
     for k in 1u16 .. n {
         let terms: sdp.Policy = clone(policy)
-        let start = Start(index: k, units: total, bind: binds[int.widen(k)], net: net, clock: clock, random: random, hello: conn.client(hello), policy: take terms, session: session, plane: plane, rates: rates, pool: bounds, timing: timing, queues: queues, until: until)
+        let start = Start(index: k, units: total, bind: binds[int.widen(k)], net: net, clock: clock,
+            random: random, hello: conn.client(hello), policy: take terms, session: session,
+            plane: plane, rates: rates, pool: bounds, timing: timing, queues: queues, until: until)
         match task.spawn_unit(tasks, bytes limits.unit_bytes, take start, unit_task) {
             Ok(take t) => list.push(mut running, take t),
             Error(_) => return Error(Spawn),
@@ -534,12 +567,14 @@ pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] wa
     }
     for r in rosters {
         for k in 0u64 .. list.len(all) {
-            if let Error(_) = conn.send(r, Sibling(index: int.narrow(k), doors: dup(all[k]), done: conn.client(done))) {
+            if let Error(_) = conn.send(r, Sibling(index: int.narrow(k), doors: dup(all[k]),
+                done: conn.client(done))) {
                 return Error(Units)
             }
         }
     }
-    let mut u = units.unit_with(random, 0, all, take control, take media, queues, plane) ?=> |take e| Router(e)
+    let mut u = units.unit_with(random, clock, 0, all, take control, take media, queues,
+        plane) ?=> |take e| Router(e)
     if let Some(v) = virtual_door {
         units.set_virtual(mut u, v) ?=> |take e| Router(e)
     }
@@ -570,7 +605,8 @@ pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] wa
         revokes_to = Some(take to)
     }
     let ready_slots: u64 = int.widen(limits.rooms)
-    let (ready_to, ready): (Sender[peer.RoomId], Receiver[peer.RoomId]) = channel.new(ready_slots + 1)
+    let (ready_to, ready): (Sender[peer.RoomId], Receiver[peer.RoomId]) = channel.new(ready_slots +
+        1)
     let mut clients: List[RoomClient[M]] = list.new()
     let mut quit: List[Task[()]] = list.new()
     let mut sock = take socket
@@ -580,26 +616,31 @@ pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] wa
         if now >= until {
             break
         }
-        wake = units.turn(mut u, clock, mut sock, wait_until(wake, now, timing.active_tick_ns, until)) ?=> |take e| Router(e)
+        wake = units.turn(mut u, clock, mut sock, wait_until(wake, now, timing.active_tick_ns,
+            until)) ?=> |take e| Router(e)
         let after = host.mono_ns(clock)
         wall_rooms(mut pool, host.wall_ms(clock) / 1000)
         // The application's orders.
         while let Ok(o) = channel.try_receive(orders) {
             match take o {
                 Open(name: name, dial: take dial, limits: room_limits, embed: take embed) => {
-                    let Some(room) = open_room(mut pool, mut u, name, room_limits, take embed) else {
+                    let Some(room) = open_room(mut pool, mut u, name, room_limits,
+                        take embed) else {
                         continue
                     }
-                    let started: Option[RoomClient[M]] = room_client_task(tasks, room, take dial, channel.sender(ready_to), clock, timing, until)
+                    let started: Option[RoomClient[M]] = room_client_task(tasks, room, take dial,
+                        channel.sender(ready_to), clock, timing, until)
                     let Some(take c) = take started else {
                         return Error(Spawn)
                     }
                     list.push(mut clients, take c)
                 },
                 Close(name: name) => close_room(mut pool, name),
-                AttachBridge(name: name, max_frame_bytes: cap) => attach_bridge(mut pool, name, bridge_window, cap),
+                AttachBridge(name: name, max_frame_bytes: cap) => attach_bridge(mut pool, name,
+                    bridge_window, cap),
                 DetachBridge(name: name) => detach_bridge(mut pool, name),
-                AttachCascade(name: name, home: is_home, term: term) => attach_cascade(mut pool, name, cascade_limits, is_home, term),
+                AttachCascade(name: name, home: is_home, term: term) => attach_cascade(mut pool,
+                    name, cascade_limits, is_home, term),
                 DetachCascade(name: name) => detach_cascade(mut pool, name),
             }
         }
@@ -732,27 +773,34 @@ pub type RoomCost {
 pub fn room_cost(limits: router.RoomLimits, session: peer.PeerLimits) -> RoomCost {
     let session_bytes = int.saturating_add(peer.session_heap(session), peer.dtls_heap(session))
     let per_session = int.saturating_add(router.member_bytes(limits, session), session_bytes)
-    RoomCost(replicated: router.room_replicated(limits), per_session: per_session, per_remote: router.remote_bytes(session), control: control_bytes(limits), bridge: 0, cascade: 0)
+    RoomCost(replicated: router.room_replicated(limits), per_session: per_session,
+        per_remote: router.remote_bytes(session), control: control_bytes(limits), bridge: 0,
+        cascade: 0)
 }
 
 /// Price a room including its per-link cascade attach cost (CAS-6, K8).
-pub fn room_cost_cascade(limits: router.RoomLimits, session: peer.PeerLimits, link_limits: cascade.LinkLimits) -> RoomCost {
+pub fn room_cost_cascade(limits: router.RoomLimits, session: peer.PeerLimits,
+    link_limits: cascade.LinkLimits) -> RoomCost {
     let mut c = room_cost(limits, session)
     c.cascade = cascade.cascade_room_cost(limits, link_limits)
     c
 }
 
 /// Price a room including its MOQ-8 bridge reassembly buffer budget (RTC-10, MOQ-8).
-pub fn room_cost_bridge(limits: router.RoomLimits, session: peer.PeerLimits, window: u64, max_frame_bytes: u64) -> RoomCost {
+pub fn room_cost_bridge(limits: router.RoomLimits, session: peer.PeerLimits, window: u64,
+    max_frame_bytes: u64) -> RoomCost {
     let mut c = room_cost(limits, session)
     c.bridge = bridge.bridge_room_cost(limits, window, max_frame_bytes)
     c
 }
 
 /// Fixed grant a media unit needs before it opens any room.
-pub fn pool_unit_bytes(index: u16, limits: PoolLimits, session: peer.PeerLimits, queues: units.MediaQueues) -> u64 {
-    let plane = units.Plane(inflight: limits.inflight, rooms: limits.rooms, media_take: limits.media_take)
-    let bounds = router.pool_bounds(int.widen(limits.units), int.widen(limits.rooms), int.widen(limits.sessions), session)
+pub fn pool_unit_bytes(index: u16, limits: PoolLimits, session: peer.PeerLimits,
+    queues: units.MediaQueues) -> u64 {
+    let plane = units.Plane(inflight: limits.inflight, rooms: limits.rooms,
+        media_take: limits.media_take)
+    let bounds = router.pool_bounds(int.widen(limits.units), int.widen(limits.rooms), int.widen(
+        limits.sessions), session)
     let unit = units.fixed_bytes(index, limits.units, plane, queues, bounds)
     int.saturating_add(unit, serve_bytes(index, limits.rooms))
 }
@@ -765,7 +813,9 @@ fn control_bytes(limits: router.RoomLimits) -> u64 {
     let participants: u64 = int.widen(limits.participants)
     let pubs = participants * int.widen(limits.publications)
     let client = option.unwrap(charge.task(0, ROOM_CLIENT_BYTES))
-    bytes[Adapter[u8]] + priced(bytes[Seat], ids) + priced(bytes[(peer.Gen, u32)], ids) + priced(bytes[Build], participants) + priced(bytes[(peer.Gen, u16)], participants) + priced(bytes[Pub], pubs) + client
+    bytes[Adapter[u8]] + priced(bytes[Seat], ids) + priced(bytes[(peer.Gen, u32)], ids) + priced(
+        bytes[Build], participants) + priced(bytes[(peer.Gen, u16)], participants) + priced(
+        bytes[Pub], pubs) + client
 }
 
 /// What unit `index` holds for the pool besides its own unit state (`units.fixed_bytes`):

@@ -31,11 +31,13 @@ type K4EdgeBOut: send {
 }
 
 fn k4_home_task(take cfg: K3HomeCfg) -> K4HomeOut waits {
-    let K3HomeCfg(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c, pins: take pins) = take cfg
+    let K3HomeCfg(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c,
+        pins: take pins) = take cfg
     let mut sock = take given
     let lim = cascade.default_link_limits()
-    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(4001), lim, rebuild_id(take k, take c), take pins, 8))
-    let mut n = new_knode(4011, nid, lim)
+    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(4001), lim, rebuild_id(take k,
+        take c), take pins, 8))
+    let mut n = new_knode(clock, 4011, nid, lim)
     knode_open_room(mut n, mut hub, K_ROOM, k_room_limits(), 0)
     result.unwrap(cascade.open_home_room(mut n.a, K_ROOM, b"room-k4", 1, k_room_limits()))
     let pub1 = cascade.PubKey(participant: 1, epoch: 1, pub_slot: 1)
@@ -44,7 +46,8 @@ fn k4_home_task(take cfg: K3HomeCfg) -> K4HomeOut waits {
     let end = 1700 * MS
     while host.mono_ns(clock) < end {
         let now = host.mono_ns(clock)
-        result.unwrap(cascade.drive_links(mut hub, clock, mut sock, order.min(now + 4 * MS, end), mut events))
+        result.unwrap(cascade.drive_links(mut hub, clock, mut sock, order.min(now + 4 * MS, end),
+            mut events))
         let cur = host.mono_ns(clock)
         knode_step(mut n, mut hub, take events, cur)
         events = list.new()
@@ -66,19 +69,23 @@ fn k4_home_task(take cfg: K3HomeCfg) -> K4HomeOut waits {
         }
     }
     let rc = cascade.repair_counts(n.a)
-    K4HomeOut(held_all: held == int.widen(K4_PACKETS), nacks_received: rc.nacks_received, nacks_answered: rc.nacks_answered, pli_forwarded: rc.pli_forwarded)
+    K4HomeOut(held_all: held == int.widen(K4_PACKETS), nacks_received: rc.nacks_received,
+        nacks_answered: rc.nacks_answered, pli_forwarded: rc.pli_forwarded)
 }
 
 fn k4_edge_a_task(take cfg: K3EdgeACfg) -> K4EdgeAOut waits {
-    let K3EdgeACfg(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c, home_id: hid, home_addr: haddr, home_pin: hpin) = take cfg
+    let K3EdgeACfg(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c,
+        home_id: hid, home_addr: haddr, home_pin: hpin) = take cfg
     let mut sock = take given
     let lim = cascade.default_link_limits()
     let id1 = rebuild_id(secret.share(k), clone(c))
     let id2 = rebuild_id(take k, take c)
-    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(4002), lim, take id1, node_pins(hid, clone(hpin)), 4))
-    let mut n = new_knode(4012, nid, lim)
+    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(4002), lim, take id1,
+        node_pins(hid, clone(hpin)), 4))
+    let mut n = new_knode(clock, 4012, nid, lim)
     knode_open_room(mut n, mut hub, K_ROOM, k_room_limits(), 0)
-    let h_home = result.unwrap(cascade.dial_addr(mut hub, hid, haddr, single_pin(hpin), 0, take id2))
+    let h_home = result.unwrap(cascade.dial_addr(mut hub, hid, haddr, single_pin(hpin), 0,
+        take id2))
     let mut attached = false
     let mut subbed = false
     let mut probed_nacks = false
@@ -91,7 +98,8 @@ fn k4_edge_a_task(take cfg: K3EdgeACfg) -> K4EdgeAOut waits {
     let end = 1700 * MS
     while host.mono_ns(clock) < end {
         let now = host.mono_ns(clock)
-        result.unwrap(cascade.drive_links(mut hub, clock, mut sock, order.min(now + 4 * MS, end), mut events))
+        result.unwrap(cascade.drive_links(mut hub, clock, mut sock, order.min(now + 4 * MS, end),
+            mut events))
         let mut got_up = false
         for ev in events {
             if let LinkUp(handle: h, ..) = ev {
@@ -104,7 +112,8 @@ fn k4_edge_a_task(take cfg: K3EdgeACfg) -> K4EdgeAOut waits {
         knode_step(mut n, mut hub, take events, cur)
         events = list.new()
         if got_up && !attached {
-            let _ = result.unwrap(cascade.attach_edge_room(mut n.a, mut hub, K_ROOM, b"room-k4", h_home, 1, k_room_limits()))
+            let _ = result.unwrap(cascade.attach_edge_room(mut n.a, mut hub, K_ROOM, b"room-k4",
+                h_home, 1, k_room_limits()))
             knode_pump(mut n, mut hub, cur)
             attached = true
         }
@@ -126,12 +135,17 @@ fn k4_edge_a_task(take cfg: K3EdgeACfg) -> K4EdgeAOut waits {
                 }
             }
             // Two subscribers NACK every packet Edge A already holds.
-            let _ = cascade.handle_local_nack(mut n.a, mut hub, b"room-k4", pub1, 0, clone(held_seqs), cur)
-            let _ = cascade.handle_local_nack(mut n.a, mut hub, b"room-k4", pub1, 0, take held_seqs, cur)
+            let _ = cascade.handle_local_nack(mut n.a, mut hub, b"room-k4", pub1, 0, clone(
+                held_seqs), router.MonotonicNs(ns: cur))
+            let _ = cascade.handle_local_nack(mut n.a, mut hub, b"room-k4", pub1, 0, take held_seqs,
+                router.MonotonicNs(ns: cur))
             // Three subscribers NACK every missing packet: only the first triggers an upstream NACK.
-            let r1 = cascade.handle_local_nack(mut n.a, mut hub, b"room-k4", pub1, 0, clone(missing_seqs), cur)
-            let r2 = cascade.handle_local_nack(mut n.a, mut hub, b"room-k4", pub1, 0, clone(missing_seqs), cur)
-            let r3 = cascade.handle_local_nack(mut n.a, mut hub, b"room-k4", pub1, 0, clone(missing_seqs), cur)
+            let r1 = cascade.handle_local_nack(mut n.a, mut hub, b"room-k4", pub1, 0, clone(
+                missing_seqs), router.MonotonicNs(ns: cur))
+            let r2 = cascade.handle_local_nack(mut n.a, mut hub, b"room-k4", pub1, 0, clone(
+                missing_seqs), router.MonotonicNs(ns: cur))
+            let r3 = cascade.handle_local_nack(mut n.a, mut hub, b"room-k4", pub1, 0, clone(
+                missing_seqs), router.MonotonicNs(ns: cur))
             dup_suppressed = r1.already_asked + r2.already_asked + r3.already_asked
             probed_nacks = true
         }
@@ -154,19 +168,24 @@ fn k4_edge_a_task(take cfg: K3EdgeACfg) -> K4EdgeAOut waits {
         }
     }
     let rc = cascade.repair_counts(n.a)
-    K4EdgeAOut(initial_received: initial_rx, missing_initial: list.len(missing_seqs), local_hits: rc.local_hits, upstream_nacks_sent: rc.upstream_nacks_sent, dup_suppressed: dup_suppressed, recovered_after_nack: recovered)
+    K4EdgeAOut(initial_received: initial_rx, missing_initial: list.len(missing_seqs),
+        local_hits: rc.local_hits, upstream_nacks_sent: rc.upstream_nacks_sent,
+        dup_suppressed: dup_suppressed, recovered_after_nack: recovered)
 }
 
 fn k4_edge_b_task(take cfg: K3EdgeBCfg) -> K4EdgeBOut waits {
-    let K3EdgeBCfg(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c, home_id: hid, home_addr: haddr, home_pin: hpin) = take cfg
+    let K3EdgeBCfg(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c,
+        home_id: hid, home_addr: haddr, home_pin: hpin) = take cfg
     let mut sock = take given
     let lim = cascade.default_link_limits()
     let id1 = rebuild_id(secret.share(k), clone(c))
     let id2 = rebuild_id(take k, take c)
-    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(4003), lim, take id1, node_pins(hid, clone(hpin)), 4))
-    let mut n = new_knode(4013, nid, lim)
+    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(4003), lim, take id1,
+        node_pins(hid, clone(hpin)), 4))
+    let mut n = new_knode(clock, 4013, nid, lim)
     knode_open_room(mut n, mut hub, K_ROOM, k_room_limits(), 0)
-    let h_home = result.unwrap(cascade.dial_addr(mut hub, hid, haddr, single_pin(hpin), 0, take id2))
+    let h_home = result.unwrap(cascade.dial_addr(mut hub, hid, haddr, single_pin(hpin), 0,
+        take id2))
     let mut attached = false
     let mut admit_asked = false
     let mut pub_ok = false
@@ -178,7 +197,8 @@ fn k4_edge_b_task(take cfg: K3EdgeBCfg) -> K4EdgeBOut waits {
     let end = 1700 * MS
     while host.mono_ns(clock) < end {
         let now = host.mono_ns(clock)
-        result.unwrap(cascade.drive_links(mut hub, clock, mut sock, order.min(now + 4 * MS, end), mut events))
+        result.unwrap(cascade.drive_links(mut hub, clock, mut sock, order.min(now + 4 * MS, end),
+            mut events))
         let mut got_up = false
         for ev in events {
             if let LinkUp(handle: h, ..) = ev {
@@ -191,7 +211,8 @@ fn k4_edge_b_task(take cfg: K3EdgeBCfg) -> K4EdgeBOut waits {
         knode_step(mut n, mut hub, take events, cur)
         events = list.new()
         if got_up && !attached {
-            let _ = result.unwrap(cascade.attach_edge_room(mut n.a, mut hub, K_ROOM, b"room-k4", h_home, 1, k_room_limits()))
+            let _ = result.unwrap(cascade.attach_edge_room(mut n.a, mut hub, K_ROOM, b"room-k4",
+                h_home, 1, k_room_limits()))
             knode_pump(mut n, mut hub, cur)
             attached = true
         }
@@ -204,7 +225,8 @@ fn k4_edge_b_task(take cfg: K3EdgeBCfg) -> K4EdgeBOut waits {
                 pub_owner_id = adm.participant
                 if !pub_ok {
                     let who: peer.Gen = Gen(id: adm.participant, epoch: adm.epoch)
-                    pub_id = knode_publish_synthetic(mut n, mut hub, K_ROOM, who, 0, PublicationId(1), Vp8, 1, cur)
+                    pub_id = knode_publish_synthetic(mut n, mut hub, K_ROOM, who, 0, PublicationId(
+                        1), Vp8, 1, cur)
                     knode_pump(mut n, mut hub, cur)
                     pub_ok = true
                 }
@@ -239,9 +261,12 @@ fn repair_is_edge_local(tasks: Tasks) -> Result[(), ()] waits {
     let mut config = std.sim.udp.defaults()
     config.delay_ns = 5 * MS
     let (take sim_world, clock) = std.sim.world.new(404, 0, 0)
-    let (vnet, take net_task) = std.sim.udp.start(tasks, config, std.sim.world.plan_from(script, 0), take sim_world, clock, list.new(), 2097152)
+    let (vnet, take net_task) = std.sim.udp.start(tasks, config, std.sim.world.plan_from(script, 0),
+        take sim_world, clock, list.new(), 2097152)
     // Apply 5% loss on the Home -> Edge A directed link ONLY (B -> Home is lossless).
-    result.unwrap(std.sim.udp.link(vnet, K4_HOME_ADDR.ip, K4_EDGE_A_ADDR.ip, Impaired(std.sim.udp.Impairment(loss: 50000, delay_ns: 5 * MS, jitter_ns: 0, reorder: 0, reorder_ns: 0, duplicate: 0))))
+    result.unwrap(std.sim.udp.link(vnet, K4_HOME_ADDR.ip, K4_EDGE_A_ADDR.ip, Impaired(
+        std.sim.udp.Impairment(loss: 50000, delay_ns: 5 * MS, jitter_ns: 0, reorder: 0,
+        reorder_ns: 0, duplicate: 0))))
     let mut dir = cascade.sim_directory(clock, cascade.DEFAULT_DRIFT_PPM)
     let (take hk, take hc) = result.unwrap(signal.unit_certificate(provide.random(411), clock))
     let home_pin: quic.handshake.Pin = Cert(std.sha256.hash(hc))
@@ -259,9 +284,14 @@ fn repair_is_edge_local(tasks: Tasks) -> Result[(), ()] waits {
     let (take s_a, _) = result.unwrap(host.udp_bind(vnet, K4_EDGE_A_ADDR, K_SOCKET))
     let (take s_b, _) = result.unwrap(host.udp_bind(vnet, K4_EDGE_B_ADDR, K_SOCKET))
     let pins = cascade.peer_pins(dir)
-    let t_home = task.spawn(tasks, bytes 14680064, K3HomeCfg(clock: clock, socket: take s_home, node_id: home_id, key: take hk, cert: take hc, pins: take pins), k4_home_task)
-    let t_a = task.spawn(tasks, bytes 14680064, K3EdgeACfg(clock: clock, socket: take s_a, node_id: a_id, key: take ak, cert: take ac, home_id: home_id, home_addr: K4_HOME_ADDR, home_pin: clone(home_pin)), k4_edge_a_task)
-    let t_b = task.spawn(tasks, bytes 14680064, K3EdgeBCfg(clock: clock, socket: take s_b, node_id: b_id, key: take bk, cert: take bc, home_id: home_id, home_addr: K4_HOME_ADDR, home_pin: take home_pin), k4_edge_b_task)
+    let t_home = task.spawn(tasks, bytes 14680064, K3HomeCfg(clock: clock, socket: take s_home,
+        node_id: home_id, key: take hk, cert: take hc, pins: take pins), k4_home_task)
+    let t_a = task.spawn(tasks, bytes 14680064, K3EdgeACfg(clock: clock, socket: take s_a,
+        node_id: a_id, key: take ak, cert: take ac, home_id: home_id, home_addr: K4_HOME_ADDR,
+        home_pin: clone(home_pin)), k4_edge_a_task)
+    let t_b = task.spawn(tasks, bytes 14680064, K3EdgeBCfg(clock: clock, socket: take s_b,
+        node_id: b_id, key: take bk, cert: take bc, home_id: home_id, home_addr: K4_HOME_ADDR,
+        home_pin: take home_pin), k4_edge_b_task)
     let hs = result.unwrap(task.join(take t_home))
     let ea = result.unwrap(task.join(take t_a))
     let eb = result.unwrap(task.join(take t_b))
@@ -288,7 +318,8 @@ fn repair_is_edge_local(tasks: Tasks) -> Result[(), ()] waits {
         fail("a NACK crossed two links and reached edge B's publisher")
     }
     if hs.pli_forwarded != 1 || eb.pli_received != 1 {
-        fail("home did not coalesce local + remote PLIs through router.Keyframes to 1 SwitchReq to edge B")
+        fail(
+            "home did not coalesce local + remote PLIs through router.Keyframes to 1 SwitchReq to edge B")
     }
     Ok(())
 }

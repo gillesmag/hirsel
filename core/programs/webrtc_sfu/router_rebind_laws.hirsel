@@ -20,11 +20,14 @@ const HALF: u64 = 0x80000000
 fn three_sections() -> Bytes {
     let mut b = minimal_head(b" a b c")
     list.append(mut b, minimal_video(b"96", b"a", true))
-    list.append(mut b, b"a=sendonly\na=rtpmap:96 VP8/90000\na=rtcp-fb:96 nack\na=rtcp-fb:96 nack pli\n")
+    list.append(mut b,
+        b"a=sendonly\na=rtpmap:96 VP8/90000\na=rtcp-fb:96 nack\na=rtcp-fb:96 nack pli\n")
     list.append(mut b, minimal_video(b"96", b"b", true))
-    list.append(mut b, b"a=sendonly\na=rtpmap:96 VP8/90000\na=rtcp-fb:96 nack\na=rtcp-fb:96 nack pli\n")
+    list.append(mut b,
+        b"a=sendonly\na=rtpmap:96 VP8/90000\na=rtcp-fb:96 nack\na=rtcp-fb:96 nack pli\n")
     list.append(mut b, minimal_video(b"96", b"c", true))
-    list.append(mut b, b"a=sendonly\na=rtpmap:96 VP8/90000\na=rtcp-fb:96 nack\na=rtcp-fb:96 nack pli\n")
+    list.append(mut b,
+        b"a=sendonly\na=rtpmap:96 VP8/90000\na=rtcp-fb:96 nack\na=rtcp-fb:96 nack pli\n")
     take b
 }
 
@@ -33,7 +36,8 @@ fn vp8_rest() -> Bytes {
     b"\x00\x77\x77\x77"
 }
 
-fn piece(mut cs: srtp.Session, ssrc: u32, seq: u16, ts: u32, mid: Bytes, marker: bool, body: Bytes) -> Bytes {
+fn piece(mut cs: srtp.Session, ssrc: u32, seq: u16, ts: u32, mid: Bytes, marker: bool,
+    body: Bytes) -> Bytes {
     let mut m = rtp.ext.map(OneOnly)
     result.unwrap(rtp.ext.bind(mut m, 1, Mid))
     let mut w = rtp.ext.writer()
@@ -46,16 +50,19 @@ fn piece(mut cs: srtp.Session, ssrc: u32, seq: u16, ts: u32, mid: Bytes, marker:
     b
 }
 
-fn send(mut r: router.Router, now: u64, mut p: Client, ssrc: u32, mid: Bytes, seq: u16, ts: u32, marker: bool, body: Bytes, mut out: peer.Outbox) {
+fn send(mut r: router.Router, now: u64, mut p: Client, ssrc: u32, mid: Bytes, seq: u16, ts: u32,
+    marker: bool, body: Bytes, mut out: peer.Outbox) {
     let packet = piece(mut p.cs, ssrc, seq, ts, mid, marker, body)
     feed(mut r, now, p.who, p.at, packet, mut out)
 }
 
 // The publisher's SR for `ssrc`, with its CNAME (RFC 3550 section 6.4.1).
-fn sender_report(mut r: router.Router, now: u64, mut p: Client, ssrc: u32, ntp: u64, at: u32, mut out: peer.Outbox) {
+fn sender_report(mut r: router.Router, now: u64, mut p: Client, ssrc: u32, ntp: u64, at: u32,
+    mut out: peer.Outbox) {
     let mut b: Bytes = list.with_capacity(1500)
     let empty: List[rtp.rtcp.Block] = list.new()
-    let _ = result.unwrap(rtp.rtcp.write_sr(rtp.rtcp.SenderInfo(ssrc: ssrc, ntp: ntp, rtp: at, packets: 1, octets: 1), view empty, mut b))
+    let _ = result.unwrap(rtp.rtcp.write_sr(rtp.rtcp.SenderInfo(ssrc: ssrc, ntp: ntp, rtp: at,
+        packets: 1, octets: 1), view empty, mut b))
     let _ = result.unwrap(rtp.rtcp.write_cname(ssrc, b"browser", mut b))
     feed(mut r, now, p.who, p.at, sealed_rtcp(mut p.cs, take b), mut out)
 }
@@ -145,7 +152,8 @@ fn w7_shut(mut r: router.Router, who: peer.Gen) -> bool {
 // The subscriber's answer to the re-offer: its own offer's lines as the DTLS client,
 // with the fingerprint of the certificate it handshook with (party `client_seed`).
 fn w7_answer(client_seed: u64) -> Bytes {
-    let mut b: Bytes = b"v=0\no=- 5 10 IN IP4 0.0.0.0\ns=-\nt=0 0\na=group:BUNDLE d\na=ice-ufrag:remote\na=ice-pwd:remote-pass-0123456789abcd\na=fingerprint:sha-256 1F:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00\na=setup:active\na=tls-id:remote-association\n"
+    let mut b: Bytes =
+        b"v=0\no=- 5 10 IN IP4 0.0.0.0\ns=-\nt=0 0\na=group:BUNDLE d\na=ice-ufrag:remote\na=ice-pwd:remote-pass-0123456789abcd\na=fingerprint:sha-256 1F:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00\na=setup:active\na=tls-id:remote-association\n"
     recv_section(mut b, b"d", b"96", b"97", b"1", b"3")
     let mut d = sdp.description()
     result.unwrap(sdp.parse(b, mut d))
@@ -164,7 +172,7 @@ fn w7_answer(client_seed: u64) -> Bytes {
 // with `cross` true three publishers own one each, the router presents no rebound
 // publication's SR before its switch, and the switches take the arrival rule.
 fn rebind_run(cross: bool, seed: u64) {
-    let mut r = router.router(provide.random(seed))
+    let mut r = router.router(provide.random(seed), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), room_limits()))
     let room = room_id()
     let mut out = result.unwrap(peer.outbox(65536, 64))
@@ -207,16 +215,19 @@ fn rebind_run(cross: bool, seed: u64) {
     for k in 0u16 .. 4u16 {
         let wide: u32 = int.widen(k)
         let at: u64 = int.widen(k)
-        send(mut r, (10 + at) * MS, mut pubs[0], RA, b"a", 1000 + k, TA + 3000 * wide, true, vp8_key(), mut out)
+        send(mut r, (10 + at) * MS, mut pubs[0], RA, b"a", 1000 + k, TA + 3000 * wide, true,
+            vp8_key(), mut out)
         let g = one(received(mut s, out), "each A frame reaches the leg once")
         if k == 0 {
             o = g.h.seq
             t = g.h.ts
         }
-        on_leg(g, m, plus(o, k), later(t, 3000 * wide), "A's numbering and timing carry over unchanged")
+        on_leg(g, m, plus(o, k), later(t, 3000 * wide),
+            "A's numbering and timing carry over unchanged")
         peer.clear_outbox(mut out)
         if k == 1 {
-            result.unwrap(router.set_target(mut r, room, s.who, pa, Layer(encoding: 0, spatial: 0, temporal: 2), 11 * MS, mut out))
+            result.unwrap(router.set_target(mut r, room, s.who, pa, Layer(encoding: 0, spatial: 0,
+                temporal: 2), 11 * MS, mut out))
         }
     }
     // Off: two frames go nowhere and use no outgoing number.
@@ -224,15 +235,18 @@ fn rebind_run(cross: bool, seed: u64) {
     send(mut r, 14 * MS, mut pubs[0], RA, b"a", 1004, TA + 12000, true, vp8_key(), mut out)
     send(mut r, 15 * MS, mut pubs[0], RA, b"a", 1005, TA + 15000, true, vp8_key(), mut out)
     nothing(mut s, out, "a leg at Off sent a frame")
-    result.unwrap(router.set_target(mut r, room, s.who, pa, Layer(encoding: 0, spatial: 0, temporal: 1), 15 * MS, mut out))
+    result.unwrap(router.set_target(mut r, room, s.who, pa, Layer(encoding: 0, spatial: 0,
+        temporal: 1), 15 * MS, mut out))
     peer.clear_outbox(mut out)
     // Layer(1) from Off at 16 ms takes the arrival rule (Off forgets every SR): the last
     // output t + 9000 at 13 ms plus 3 ms at 90 kHz.
     send(mut r, 16 * MS, mut pubs[0], RA, b"a", 1006, TA + 18000, true, vp8_key(), mut out)
-    on_leg(one(received(mut s, out), "the resume frame"), m, plus(o, 4), later(t, 9270), "the resume from Off")
+    on_leg(one(received(mut s, out), "the resume frame"), m, plus(o, 4), later(t, 9270),
+        "the resume from Off")
     peer.clear_outbox(mut out)
     send(mut r, 17 * MS, mut pubs[0], RA, b"a", 1007, TA + 21000, true, vp8_key(), mut out)
-    on_leg(one(received(mut s, out), "A after the resume"), m, plus(o, 5), later(t, 12270), "A keeps its new offset")
+    on_leg(one(received(mut s, out), "A after the resume"), m, plus(o, 5), later(t, 12270),
+        "A keeps its new offset")
     peer.clear_outbox(mut out)
     // A's SR: capture 10 ms after its frame at TA + 21000.
     sender_report(mut r, 18 * MS, mut pubs[0], RA, NTP0, TA + 21900, mut out)
@@ -245,7 +259,8 @@ fn rebind_run(cross: bool, seed: u64) {
     }
     peer.clear_outbox(mut out)
     send(mut r, 21 * MS, mut pubs[0], RA, b"a", 1008, TA + 24000, true, vp8_key(), mut out)
-    on_leg(one(received(mut s, out), "A while B is pending"), m, plus(o, 6), later(t, 15270), "A forwards until B's keyframe")
+    on_leg(one(received(mut s, out), "A while B is pending"), m, plus(o, 6), later(t, 15270),
+        "A forwards until B's keyframe")
     peer.clear_outbox(mut out)
     // B's SR, half a second of NTP after A's, 10 ms before B's first frame.
     sender_report(mut r, 22 * MS, mut pubs[ob], RB, NTP0 + HALF, TB - 900, mut out)
@@ -260,15 +275,18 @@ fn rebind_run(cross: bool, seed: u64) {
     } else {
         59070
     }
-    on_leg(one(received(mut s, out), "B's first packet"), m, plus(o, 7), later(t, anchor_b), "the switch to B")
+    on_leg(one(received(mut s, out), "B's first packet"), m, plus(o, 7), later(t, anchor_b),
+        "the switch to B")
     peer.clear_outbox(mut out)
     send(mut r, 25 * MS, mut pubs[ob], RB, b"b", 0, TB, true, vp8_rest(), mut out)
-    on_leg(one(received(mut s, out), "B's second packet"), m, plus(o, 8), later(t, anchor_b), "B's first frame keeps one timestamp")
+    on_leg(one(received(mut s, out), "B's second packet"), m, plus(o, 8), later(t, anchor_b),
+        "B's first frame keeps one timestamp")
     peer.clear_outbox(mut out)
     send(mut r, 26 * MS, mut pubs[0], RA, b"a", 1009, TA + 27000, true, vp8_key(), mut out)
     nothing(mut s, out, "A reached the leg after the switch to B")
     send(mut r, 27 * MS, mut pubs[ob], RB, b"b", 1, TB + 3000, true, vp8_key(), mut out)
-    on_leg(one(received(mut s, out), "B after its switch"), m, plus(o, 9), later(t, anchor_b + 3000), "B's numbering")
+    on_leg(one(received(mut s, out), "B after its switch"), m, plus(o, 9), later(t, anchor_b +
+        3000), "B's numbering")
     peer.clear_outbox(mut out)
     // B to C, the same way.
     send(mut r, 28 * MS, mut pubs[oc], RC, b"c", 39999, TC - 3000, true, vp8_delta(), mut out)
@@ -276,7 +294,8 @@ fn rebind_run(cross: bool, seed: u64) {
     result.unwrap(router.rebind(mut r, room, s.who, pb, pc, base, 30 * MS, mut out))
     peer.clear_outbox(mut out)
     send(mut r, 31 * MS, mut pubs[ob], RB, b"b", 2, TB + 6000, true, vp8_key(), mut out)
-    on_leg(one(received(mut s, out), "B while C is pending"), m, plus(o, 10), later(t, anchor_b + 6000), "B forwards until C's keyframe")
+    on_leg(one(received(mut s, out), "B while C is pending"), m, plus(o, 10), later(t, anchor_b +
+        6000), "B forwards until C's keyframe")
     peer.clear_outbox(mut out)
     sender_report(mut r, 32 * MS, mut pubs[oc], RC, NTP0 + 2 * HALF, TC - 1800, mut out)
     send(mut r, 33 * MS, mut pubs[oc], RC, b"c", 40000, TC, true, vp8_key(), mut out)
@@ -287,10 +306,12 @@ fn rebind_run(cross: bool, seed: u64) {
     } else {
         104970
     }
-    on_leg(one(received(mut s, out), "C's first frame"), m, plus(o, 11), later(t, anchor_c), "the switch to C")
+    on_leg(one(received(mut s, out), "C's first frame"), m, plus(o, 11), later(t, anchor_c),
+        "the switch to C")
     peer.clear_outbox(mut out)
     send(mut r, 34 * MS, mut pubs[oc], RC, b"c", 40001, TC + 3000, true, vp8_key(), mut out)
-    on_leg(one(received(mut s, out), "C after its switch"), m, plus(o, 12), later(t, anchor_c + 3000), "C's numbering")
+    on_leg(one(received(mut s, out), "C after its switch"), m, plus(o, 12), later(t, anchor_c +
+        3000), "C's numbering")
     peer.clear_outbox(mut out)
     if router.track_ssrcs(r, room, s.who, pc) != Some((m, Some(x))) {
         fail("the down-track's SSRCs changed before any collision")
@@ -320,11 +341,13 @@ fn rebind_run(cross: bool, seed: u64) {
     }
     let mut d = sdp.description()
     result.unwrap(sdp.parse(text, mut d))
-    if d.setup != ActPass || list.compare_bytes(d.ice_ufrag, b"server") != Equal || list.len(d.sections) != 1 {
+    if d.setup != ActPass || list.compare_bytes(d.ice_ufrag, b"server") != Equal || list.len(
+        d.sections) != 1 {
         fail("the re-offer changed the session's offer lines")
     }
     let named = d.sections[0].ssrcs
-    if list.len(named) != 2 || !listed(named, m2) || !listed(named, x2) || listed(named, m) || listed(named, x) {
+    if list.len(named) != 2 || !listed(named, m2) || !listed(named, x2) || listed(named, m) ||
+        listed(named, x) {
         fail("the re-offer does not name exactly the fresh SSRCs")
     }
     if list.len(d.sections[0].rtx_pairs) != 1 || d.sections[0].rtx_pairs[0] != (m2, x2) {
@@ -343,10 +366,12 @@ fn rebind_run(cross: bool, seed: u64) {
     nothing(mut s, out, "a delta frame started the fresh stream")
     send(mut r, 402 * MS, mut pubs[oc], RC, b"c", 40003, TC + 9000, true, vp8_key(), mut out)
     let first = one(received(mut s, out), "the fresh stream's keyframe")
-    on_leg(first, m2, first.h.seq, first.h.ts, "the keyframe after the collision is not on the fresh SSRC")
+    on_leg(first, m2, first.h.seq, first.h.ts,
+        "the keyframe after the collision is not on the fresh SSRC")
     peer.clear_outbox(mut out)
     send(mut r, 403 * MS, mut pubs[oc], RC, b"c", 40004, TC + 12000, true, vp8_key(), mut out)
-    on_leg(one(received(mut s, out), "the fresh stream's next frame"), m2, plus(first.h.seq, 1), later(first.h.ts, 3000), "the fresh stream's numbering")
+    on_leg(one(received(mut s, out), "the fresh stream's next frame"), m2, plus(first.h.seq, 1),
+        later(first.h.ts, 3000), "the fresh stream's numbering")
     peer.clear_outbox(mut out)
     if cross {
         // An answer naming another version is refused: the control unit hears `Shut`,
@@ -391,14 +416,16 @@ fn offered_now(mut r: router.Router, who: peer.Gen) -> Option[(u64, sdp.Descript
 // The SSRCs the subscriber hears its leg on: the publisher sends four keyframes from
 // `seq` at `now` ms, then the subscriber NACKs the second. The media SSRC is the one
 // the frames arrive on, the RTX SSRC the one the repair arrives on.
-fn heard_pair(mut r: router.Router, mut pub_: Client, mut s: Client, seq: u16, now: u64, mut out: peer.Outbox) -> (u32, u32) {
+fn heard_pair(mut r: router.Router, mut pub_: Client, mut s: Client, seq: u16, now: u64,
+    mut out: peer.Outbox) -> (u32, u32) {
     peer.clear_outbox(mut out)
     let mut heard = 0u32
     let mut second = 0u16
     for k in 0u16 .. 4u16 {
         let ts: u32 = int.widen(k)
         let at: u64 = int.widen(k)
-        let packet = media_carrying(mut pub_.cs, MEDIA_SSRC, seq + k, 3000 * ts, b"a", 96, vp8_key())
+        let packet = media_carrying(mut pub_.cs, MEDIA_SSRC, seq + k, 3000 * ts, b"a", 96,
+            vp8_key())
         feed(mut r, (now + at) * MS, pub_.who, pub_.at, packet, mut out)
         let g = one(received(mut s, out), "each frame reaches the leg once")
         heard = g.h.ssrc
@@ -426,14 +453,16 @@ fn heard_pair(mut r: router.Router, mut pub_: Client, mut s: Client, seq: u16, n
 
 fn names_pair(d: sdp.Description, m: u32, x: u32) -> bool {
     let named = d.sections[0].ssrcs
-    list.len(d.sections) == 1 && d.sections[0].dir == SendOnly && list.len(named) == 2 && listed(named, m) && listed(named, x) && list.len(d.sections[0].rtx_pairs) == 1 && d.sections[0].rtx_pairs[0] == (m, x)
+    list.len(d.sections) == 1 && d.sections[0].dir == SendOnly && list.len(named) == 2 && listed(
+        named, m) && listed(named, x) && list.len(d.sections[0].rtx_pairs) == 1 &&
+        d.sections[0].rtx_pairs[0] == (m, x)
 }
 
 /// bug: never tell the subscriber its down-track's SSRCs, so a browser sees the leg's RTX stream unsignalled and cannot tie it to the media (no `a=ssrc-group:FID`): every subscribe without FlexFEC, which is every Firefox subscribe; announce a re-subscribed leg's old pair; or re-offer for a leg with no RTX pair to announce.
 /// oracle: RFC 4588 section 8.1 (FID groups the original and the RTX SSRC), RFC 8829 section 5.2.1 (a sending section names its SSRCs) and RTC-4 by hand, the pair taken from the wire: the SSRC the leg's frames arrive on and the SSRC a NACK's repair arrives on. A subscribe on an RTX section raises one offer at origin version 2 whose one section is sendonly with exactly those two `a=ssrc` lines and `a=ssrc-group:FID` with the media SSRC first. Answered, an unsubscribe raises none (the next offer drops the ended track); a re-subscribe draws a fresh pair, announced at version 3 without the old one. A video section without RTX and an audio section have no pair, and their subscribes raise no offer.
 @test
 fn subscribe_announces_rtx_pair() -> Result[(), router.RouterError] {
-    let mut r = router.router(provide.random(190))
+    let mut r = router.router(provide.random(190), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), room_limits()))
     let room = room_id()
     let mut out = result.unwrap(peer.outbox(65536, 64))

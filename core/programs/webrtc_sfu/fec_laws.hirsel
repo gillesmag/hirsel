@@ -2,15 +2,18 @@
 // A Chromium receiving video section: VP8 on 96, RTX on 97, FlexFEC-03 on 49 as
 // Chromium offers it, MID on 1, TWCC on 3 and rtcp-rsize. `dir` is its direction.
 fn fec_section(mut b: Bytes, dir: Bytes) {
-    list.append(mut b, b"m=video 9 UDP/TLS/RTP/SAVPF 96 97 49\na=mid:d\na=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\na=rtcp-mux\na=rtcp-rsize\na=")
+    list.append(mut b,
+        b"m=video 9 UDP/TLS/RTP/SAVPF 96 97 49\na=mid:d\na=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\na=rtcp-mux\na=rtcp-rsize\na=")
     list.append(mut b, dir)
-    list.append(mut b, b"\na=rtpmap:96 VP8/90000\na=rtcp-fb:96 nack\na=rtcp-fb:96 transport-cc\na=rtpmap:97 rtx/90000\na=fmtp:97 apt=96\na=rtpmap:49 flexfec-03/90000\na=rtcp-fb:49 transport-cc\na=fmtp:49 repair-window=10000000\n")
+    list.append(mut b,
+        b"\na=rtpmap:96 VP8/90000\na=rtcp-fb:96 nack\na=rtcp-fb:96 transport-cc\na=rtpmap:97 rtx/90000\na=fmtp:97 apt=96\na=rtpmap:49 flexfec-03/90000\na=rtcp-fb:49 transport-cc\na=fmtp:49 repair-window=10000000\n")
 }
 
 // The browser's answer to the router's re-offer, from the client whose certificate is
 // `party(client_seed)`.
 fn fec_answer(client_seed: u64) -> Bytes {
-    let mut b: Bytes = b"v=0\no=- 5 10 IN IP4 0.0.0.0\ns=-\nt=0 0\na=group:BUNDLE d\na=ice-ufrag:remote\na=ice-pwd:remote-pass-0123456789abcd\na=fingerprint:sha-256 1F:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00\na=setup:active\na=tls-id:remote-association\n"
+    let mut b: Bytes =
+        b"v=0\no=- 5 10 IN IP4 0.0.0.0\ns=-\nt=0 0\na=group:BUNDLE d\na=ice-ufrag:remote\na=ice-pwd:remote-pass-0123456789abcd\na=fingerprint:sha-256 1F:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00\na=setup:active\na=tls-id:remote-association\n"
     fec_section(mut b, b"recvonly")
     let mut d = sdp.description()
     result.unwrap(sdp.parse(b, mut d))
@@ -102,7 +105,8 @@ fn fec_offsets(fec: Bytes, ssrc_m: u32, n0: u16) -> List[u64] {
 // (libwebrtc ForwardErrorCorrection: XOR bytes 0-1, the lengths less 12, the
 // timestamps and bytes 12 on into the repair's fields, then FinishPacketRecovery sets
 // V = 2, the length, the sequence number and the protected SSRC).
-fn recover(fec: Bytes, offsets: List[u64], kept: List[Bytes], lost: u64, ssrc_m: u32, n0: u16) -> Bytes {
+fn recover(fec: Bytes, offsets: List[u64], kept: List[Bytes], lost: u64, ssrc_m: u32, n0: u16) ->
+    Bytes {
     let mut b0 = fec[0]
     let mut b1 = fec[1]
     let mut length: u16 = list.word_be(fec, 2)
@@ -138,13 +142,15 @@ fn recover(fec: Bytes, offsets: List[u64], kept: List[Bytes], lost: u64, ssrc_m:
 fn fec_report(mut cs: srtp.Session, ssrc_m: u32, fraction: u8) -> Bytes {
     let mut b: Bytes = list.with_capacity(1500)
     let mut blocks: List[rtp.rtcp.Block] = list.new()
-    list.push(mut blocks, rtp.rtcp.Block(ssrc: ssrc_m, fraction: fraction, lost: 0, highest: 0, jitter: 0, lsr: 0, dlsr: 0))
+    list.push(mut blocks, rtp.rtcp.Block(ssrc: ssrc_m, fraction: fraction, lost: 0, highest: 0,
+        jitter: 0, lsr: 0, dlsr: 0))
     let _ = result.unwrap(rtp.rtcp.write_rr(CLIENT_SSRC, view blocks, mut b))
     sealed_rtcp(mut cs, take b)
 }
 
 // Everything the subscriber receives from `from` up to `to`, polled each millisecond.
-fn fec_drain(mut r: router.Router, from: u64, to: u64, mut s: Client, mut out: peer.Outbox, mut wire: List[Got]) {
+fn fec_drain(mut r: router.Router, from: u64, to: u64, mut s: Client, mut out: peer.Outbox,
+    mut wire: List[Got]) {
     let mut now = from
     while now <= to {
         peer.clear_outbox(mut out)
@@ -170,7 +176,7 @@ fn has_offset(xs: List[u64], x: u64) -> bool {
 /// oracle: draft-ietf-payload-flexible-fec-scheme-03 section 4.2 and libwebrtc's FlexFEC-03 reader, ZeroMutableExtensions and FinishPacketRecovery, re-derived here as the law's own decoder; RTP-14 F3 and F4 by hand: at loss fraction 20/256 a keyframe goes in groups of 2 and a base-layer frame in groups of 4, closed at the frame's marker, so frames of 4 (key), 4 and 6 packets make groups {0,1} {2,3} {4..7} {8..11} {12,13} and five repairs. The seeded schedule drops 0 and 3 (first and marker of key groups), 6 (middle), 13 (marker of a short group) and 9 and 10 (two in one group): FEC recovers 0, 3, 6 and 13 bit-exactly with the transport number zeroed, the receiver NACKs only 9 and 10 when the next frame starts or the stream ends, and each NACKed packet comes back as exactly one RTX.
 @test
 fn flexfec_recovers_drops_without_nack() -> Result[(), router.RouterError] {
-    let mut r = router.router(provide.random(170))
+    let mut r = router.router(provide.random(170), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), room_limits()))
     let mut out = result.unwrap(peer.outbox(65536, 64))
     let mut pub_ = admit(mut r, 171, session_offer(), 1)
@@ -213,7 +219,8 @@ fn flexfec_recovers_drops_without_nack() -> Result[(), router.RouterError] {
     for (frame, size) in[(0u32, 4u64), (1u32, 4u64), (2u32, 6u64)] {
         for k in 0u64 .. size {
             let seq: u16 = int.truncate(500 + offset)
-            let packet = frame_packet(mut pub_.cs, seq, 3000 * frame, k + 1 == size, frame_body(frame == 0, k, offset))
+            let packet = frame_packet(mut pub_.cs, seq, 3000 * frame, k + 1 == size, frame_body(
+                frame == 0, k, offset))
             peer.clear_outbox(mut out)
             feed(mut r, now, pub_.who, pub_.at, packet, mut out)
             for g in received(mut s, out) {
@@ -275,7 +282,8 @@ fn flexfec_recovers_drops_without_nack() -> Result[(), router.RouterError] {
             highest = order.max(highest, o)
         } else if g.h.ssrc == f {
             repairs += 1
-            if g.h.pt != 49 || option.unwrap(ext_value(g, 1, Mid)) != b"d" || ext_value(g, 3, TransportSeq) == None {
+            if g.h.pt != 49 || option.unwrap(ext_value(g, 1, Mid)) != b"d" || ext_value(g, 3,
+                TransportSeq) == None {
                 fail("a repair lacks the FlexFEC type, the leg's MID or a transport number")
             }
             let fec = payload_of(g)
@@ -290,7 +298,8 @@ fn flexfec_recovers_drops_without_nack() -> Result[(), router.RouterError] {
                 let lost = missing[0]
                 let got = recover(fec, offsets, kept, lost, m, n0)
                 if !same(got, lost_pkts[lost]) {
-                    fail("a recovered packet differs from the one lost_pkts with its transport number zeroed")
+                    fail(
+                        "a recovered packet differs from the one lost_pkts with its transport number zeroed")
                 }
                 list.push(mut recovered, lost)
                 list.push(mut have, lost)
@@ -348,7 +357,7 @@ fn flexfec_recovers_drops_without_nack() -> Result[(), router.RouterError] {
 /// oracle: RTC-4 and RTC-7 by hand: the session bounds live down-tracks, and an unsubscribe ends the track. With `down_tracks: 4` the session holds at most 3 * 4 + 2 = 14 send streams (media, RTX and FlexFEC per track, control and a spare); each round here seals a fresh media SSRC and a fresh FlexFEC SSRC, so ten rounds seal 20 while one track is live. Every round's keyframe of two packets must reach the subscriber on the media SSRC its re-offer names and close one FlexFEC group (RTP-14 F4: a keyframe group closes at its marker), so one repair on PT 49 follows on the paired FEC SSRC.
 @test
 fn flexfec_churn_keeps_legs_sending() -> Result[(), router.RouterError] {
-    let mut r = router.router(provide.random(180))
+    let mut r = router.router(provide.random(180), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), room_limits()))
     let mut out = result.unwrap(peer.outbox(65536, 64))
     let mut pub_ = admit(mut r, 181, session_offer(), 1)

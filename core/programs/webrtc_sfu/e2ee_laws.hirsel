@@ -452,7 +452,8 @@ fn e2_frames_equal(kind: E2Kind, a: Bytes, b: Bytes) -> bool {
 // encrypted, as sent, it carries (a router forwards frame bytes unchanged), named by
 // the first capture whose cleartext frame bytes equal that one's, so captures that
 // differ only in their descriptors name one source in every run; 999 when none.
-fn e2_source(kind: E2Kind, p: Bytes, from: u64, to: u64, sources: List[Bytes], plain: List[Bytes]) -> u64 {
+fn e2_source(kind: E2Kind, p: Bytes, from: u64, to: u64, sources: List[Bytes], plain: List[
+    Bytes]) -> u64 {
     let block = list.slice(p, from, to)
     for k in 0u64 .. list.len(sources) {
         if e2_frames_equal(kind, block, sources[k]) {
@@ -468,7 +469,8 @@ fn e2_source(kind: E2Kind, p: Bytes, from: u64, to: u64, sources: List[Bytes], p
 
 // Record what `out` sent: to the publisher (`up`), to each leg, or elsewhere. A video
 // payload is one block, an Opus frame or each RED block another.
-fn e2_record(mut t: E2Trace, kind: E2Kind, out: peer.Outbox, up: Addr, mut legs: List[Client], sources: List[Bytes], plain: List[Bytes]) {
+fn e2_record(mut t: E2Trace, kind: E2Kind, out: peer.Outbox, up: Addr, mut legs: List[Client],
+    sources: List[Bytes], plain: List[Bytes]) {
     for tx in out.pkts {
         let UdpTx(to, at, len, ecn: _) = tx
         let raw = copy_of(list.slice(out.data, at, at + len))
@@ -628,11 +630,16 @@ fn e2_vp8_scene() -> E2Video {
     list.push(mut changes, E2Change(at: 20, leg: 1, target: e2_layer(2, 0, 1)))
     list.push(mut changes, E2Change(at: 39, leg: 2, target: e2_layer(1, 0, 1)))
     let mut packets = vectors.vp8_simulcast()
-    list.push(mut packets, vp8_hand(3249, 3004469738, true, b"\x91\xe0\xeb\x64\x97\x60\x9b\x01\x00\x00"))
-    list.push(mut packets, vp8_hand(3250, 3004474238, false, b"\x90\xe0\xeb\x65\x97\x60\x31\x01\x00\x00"))
-    list.push(mut packets, vp8_hand(3251, 3004474238, true, b"\x80\xe0\xeb\x65\x97\x60\x9b\x01\x00\x00"))
-    let order = b"\x04\x03\x06\x0b\x00\x01\x02\x05\x07\x08\x09\x0a\x13\x0c\x0d\x0e\x0f\x10\x11\x12\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29"
-    E2Video(kind: E2Vp8, seed: 140, publisher: vectors.vp8_simulcast_offer(), legs: take legs, first: take first, changes: take changes, packets: take packets, order: order)
+    list.push(mut packets, vp8_hand(3249, 3004469738, true,
+        b"\x91\xe0\xeb\x64\x97\x60\x9b\x01\x00\x00"))
+    list.push(mut packets, vp8_hand(3250, 3004474238, false,
+        b"\x90\xe0\xeb\x65\x97\x60\x31\x01\x00\x00"))
+    list.push(mut packets, vp8_hand(3251, 3004474238, true,
+        b"\x80\xe0\xeb\x65\x97\x60\x9b\x01\x00\x00"))
+    let order =
+        b"\x04\x03\x06\x0b\x00\x01\x02\x05\x07\x08\x09\x0a\x13\x0c\x0d\x0e\x0f\x10\x11\x12\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29"
+    E2Video(kind: E2Vp8, seed: 140, publisher: vectors.vp8_simulcast_offer(), legs: take legs,
+        first: take first, changes: take changes, packets: take packets, order: order)
 }
 
 fn e2_h264_scene() -> E2Video {
@@ -645,8 +652,10 @@ fn e2_h264_scene() -> E2Video {
     let mut changes: List[E2Change] = list.new()
     list.push(mut changes, E2Change(at: 1, leg: 0, target: e2_layer(2, 0, 0)))
     list.push(mut changes, E2Change(at: 4, leg: 1, target: e2_layer(1, 0, 0)))
-    let order = b"\x0a\x00\x01\x02\x07\x03\x04\x05\x06\x08\x09\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e"
-    E2Video(kind: E2H264, seed: 150, publisher: vectors.h264_simulcast_offer(), legs: take legs, first: take first, changes: take changes, packets: vectors.h264_simulcast(), order: order)
+    let order =
+        b"\x0a\x00\x01\x02\x07\x03\x04\x05\x06\x08\x09\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e"
+    E2Video(kind: E2H264, seed: 150, publisher: vectors.h264_simulcast_offer(), legs: take legs,
+        first: take first, changes: take changes, packets: vectors.h264_simulcast(), order: order)
 }
 
 fn e2_vp9_scene() -> E2Video {
@@ -663,7 +672,8 @@ fn e2_vp9_scene() -> E2Video {
     list.push(mut changes, E2Change(at: 11, leg: 1, target: e2_layer(0, 0, 2)))
     let packets = vectors.vp9_l3t3()
     let order = e2_ascending(list.len(packets))
-    E2Video(kind: E2Vp9, seed: 160, publisher: vectors.vp9_l3t3_offer(), legs: take legs, first: take first, changes: take changes, packets: packets, order: order)
+    E2Video(kind: E2Vp9, seed: 160, publisher: vectors.vp9_l3t3_offer(), legs: take legs,
+        first: take first, changes: take changes, packets: packets, order: order)
 }
 
 fn e2_av1_scene() -> E2Video {
@@ -681,13 +691,14 @@ fn e2_av1_scene() -> E2Video {
     list.push(mut changes, E2Change(at: 20, leg: 2, target: e2_layer(0, 0, 1)))
     let packets = vectors.av1_l3t3()
     let order = e2_ascending(list.len(packets))
-    E2Video(kind: E2Av1, seed: 170, publisher: vectors.av1_l3t3_offer(), legs: take legs, first: take first, changes: take changes, packets: packets, order: order)
+    E2Video(kind: E2Av1, seed: 170, publisher: vectors.av1_l3t3_offer(), legs: take legs,
+        first: take first, changes: take changes, packets: packets, order: order)
 }
 
 // One run of a scene: the publisher sends the captures in the scene's order, each
 // packet's encrypted bytes scrambled by `mode`, while the legs' targets change.
 fn e2_run_video(s: E2Video, mode: E2Mode) -> E2Trace {
-    let mut r = router.router(provide.random(s.seed))
+    let mut r = router.router(provide.random(s.seed), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), room_limits()))
     let mut out = result.unwrap(peer.outbox(65536, 64))
     let room = room_id()
@@ -726,7 +737,8 @@ fn e2_run_video(s: E2Video, mode: E2Mode) -> E2Trace {
     for j in 0u64 .. list.len(s.order) {
         for c in s.changes {
             if c.at == j {
-                result.unwrap(router.set_target(mut r, room, legs[c.leg].who, pa, c.target, now, mut out))
+                result.unwrap(router.set_target(mut r, room, legs[c.leg].who, pa, c.target, now,
+                    mut out))
             }
         }
         let k: u64 = int.widen(s.order[j])
@@ -773,7 +785,8 @@ fn e2_red_of(pt: u8, frames: List[Bytes], k: u64, n: u64) -> Bytes {
 }
 
 fn e2_run_audio(mode: E2Mode) -> E2Trace {
-    let RedRoom(r: take routed, publisher: take publisher, red: take red, plain: take plain, ssrc: ssrc) = red_room(2684)
+    let RedRoom(r: take routed, publisher: take publisher, red: take red, plain: take plain,
+        ssrc: ssrc) = red_room(2684)
     let mut r = take routed
     let mut sender = take publisher
     let mut out = result.unwrap(peer.outbox(65536, 64))
@@ -813,7 +826,8 @@ fn e2_run_audio(mode: E2Mode) -> E2Trace {
         } else {
             1
         }
-        let packet = media_carrying(mut sender.cs, MEDIA_SSRC, int.truncate(k), int.truncate(960 * k), b"a", 63, e2_red_of(111, frames, k, n))
+        let packet = media_carrying(mut sender.cs, MEDIA_SSRC, int.truncate(k), int.truncate(960 *
+            k), b"a", 63, e2_red_of(111, frames, k, n))
         feed(mut r, now, sender.who, sender.at, packet, mut out)
         e2_record(mut t, E2Audio, out, up, mut legs, frames, cleartext)
         e2_notices(mut t, mut r)

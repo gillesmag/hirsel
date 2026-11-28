@@ -615,11 +615,11 @@ pub fn send_staged(mut hub: LinkHub, clock: Clock, mut sock: UdpSocket, deadline
 
 /// Abandon any polled-but-uncommitted UDP batch (`quic.committed(0)`) so a fence or
 /// lease expiry purges requeued datagrams before the next poll (CAS-4, CAS-5).
-pub fn discard_staged(mut hub: LinkHub, now: u64) -> u64 {
+pub fn discard_staged(mut hub: LinkHub, now: router.MonotonicNs) -> u64 {
     let n = list.len(hub.send.tx)
     if n != 0 {
         hub.discarded_staged += n
-        quic.committed(mut hub.ep, now, 0)
+        quic.committed(mut hub.ep, now.ns, 0)
         list.clear(mut hub.send.wire)
         list.clear(mut hub.send.tx)
     }

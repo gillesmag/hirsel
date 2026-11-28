@@ -47,6 +47,7 @@ type BridgeTrack {
 }
 
 pub opaque type Bridge {
+    clock: Clock,
     r: router.Observer,
     rooms: List[Attached],
     config: BridgeConfig,
@@ -81,7 +82,8 @@ fn decimal_bytes(n: u64) -> Bytes {
 
 /// MOQ-8 track name: namespace `(room, participant)` (CAS-2 canonical participant id),
 /// name `<kind>/<section>/<rid>`.
-pub fn track_name(room: peer.RoomId, owner: peer.Gen, codec: sdp.Codec, section: u8, encoding: u8) -> moq.codec.TrackName {
+pub fn track_name(room: peer.RoomId, owner: peer.Gen, codec: sdp.Codec, section: u8,
+    encoding: u8) -> moq.codec.TrackName {
     let peer.RoomId(rn) = room
     let peer.Gen(id: pid, epoch: _) = owner
     let mut ns_fields: List[Bytes] = list.with_capacity(2)
@@ -96,7 +98,8 @@ pub fn track_name(room: peer.RoomId, owner: peer.Gen, codec: sdp.Codec, section:
     let enc_u64: u64 = int.widen(encoding)
     let rid = decimal_bytes(enc_u64)
     let media_section = decimal_bytes(int.widen(section))
-    let mut name: Bytes = list.with_capacity(list.len(kind) + 2 + list.len(media_section) + list.len(rid))
+    let mut name: Bytes = list.with_capacity(list.len(kind) + 2 + list.len(media_section) +
+        list.len(rid))
     list.append(mut name, kind)
     list.push(mut name, 0x2f)
     list.append(mut name, media_section)
@@ -133,10 +136,14 @@ pub fn bridge_room_cost(limits: router.RoomLimits, window: u64, max_frame_bytes:
 
 /// Build a mixed-transport publisher. The configured authority and path identify
 /// this broadcast endpoint. Its room attachments determine which tracks it offers.
-pub fn bridge(config: BridgeConfig, take q: quic.Endpoint, take w: Option[webtransport.Endpoint], mtu: u16, limits: moq.Limits, most: u64, take authority: String, take path: String) -> Bridge {
+pub fn bridge(clock: Clock, config: BridgeConfig, take q: quic.Endpoint, take w: Option[
+    webtransport.Endpoint], mtu: u16, limits: moq.Limits, most: u64, take authority: String,
+    take path: String) -> Bridge {
     let empty: Bytes = list.new()
-    let p = moq.publisher(limits, most, clone(string.as_bytes(authority)), clone(string.as_bytes(path)))
+    let p = moq.publisher(limits, most, clone(string.as_bytes(authority)), clone(string.as_bytes(
+        path)))
     Bridge(
+        clock: clock,
         r: router.new_observer(config.unit),
         rooms: list.new(),
         config: config,
@@ -149,8 +156,11 @@ pub fn bridge(config: BridgeConfig, take q: quic.Endpoint, take w: Option[webtra
         publisher: take p,
         authority: take authority,
         path: take path,
-        send: SendBatch(wire: list.with_capacity(SEND_BATCH * int.widen(mtu)), tx: list.with_capacity(SEND_BATCH), outputs: list.with_capacity(SEND_BATCH)),
-        counts: BridgeCounts(stale: 0, unwanted: 0, oversized: 0, window_overflow: 0, published: 0, fenced_tracks: 0, fenced_streams: 0, dropped_datagrams: 0, discarded_staged: 0, keys: 0),
+        send: SendBatch(wire: list.with_capacity(SEND_BATCH * int.widen(mtu)),
+            tx: list.with_capacity(SEND_BATCH), outputs: list.with_capacity(SEND_BATCH)),
+        counts: BridgeCounts(stale: 0, unwanted: 0, oversized: 0, window_overflow: 0, published: 0,
+            fenced_tracks: 0, fenced_streams: 0, dropped_datagrams: 0, discarded_staged: 0,
+            keys: 0),
     )
 }
 
@@ -187,7 +197,8 @@ fn room_at(b: Bridge, room: peer.RoomId) -> Option[u64] {
 
 /// Install at the latest accepted sequence. The projection is already current
 /// because this virtual door participates from pool startup.
-fn attach(mut b: Bridge, now: u64, room: peer.RoomId, max_frame_bytes: u64) -> Result[(), router.RouterError] {
+fn attach(mut b: Bridge, now: u64, room: peer.RoomId, max_frame_bytes: u64) -> Result[(),
+    router.RouterError] {
     if router.observer_sequence(b.r, room) == None {
         return Error(NoRoom)
     }
@@ -216,7 +227,8 @@ fn detach(mut b: Bridge, now: u64, room: peer.RoomId) -> Result[(), router.Route
 pub fn control(mut b: Bridge, now: u64, take c: router.Control) -> Option[router.Control] {
     match take c {
         Order(room: room, seq: seq, change: change) => {
-            let was_allowed = router.observer_routing_allowed(b.r, room, now / 1000000)
+            let boot = router.boot_time(b.clock)
+            let was_allowed = router.observer_routing_allowed(b.r, room, boot)
             let answer = router.observer_apply(mut b.r, room, seq, change)
             if let Ok(_) = answer {
                 if let Close(..) = change {
@@ -224,7 +236,7 @@ pub fn control(mut b: Bridge, now: u64, take c: router.Control) -> Option[router
                         let _ = list.remove(mut b.rooms, k)
                     }
                 }
-                if was_allowed && !router.observer_routing_allowed(b.r, room, now / 1000000) {
+                if was_allowed && !router.observer_routing_allowed(b.r, room, boot) {
                     if let Suspend(..) = change {
                         pause_room(mut b, now, room)
                     }
@@ -263,7 +275,8 @@ fn pause_room(mut b: Bridge, now: u64, room: peer.RoomId) {
 pub fn carried(mut b: Bridge, now: u64, take msg: router.Carried) {
     let router.Carried(carry: carry, packet: packet) = take msg
     match carry {
-        Media(room: room, publication: p, src: src, m: m, ..) => on_media(mut b, now, room, p, src, m, packet),
+        Media(room: room, publication: p, src: src, m: m, ..) => on_media(mut b, now, room, p, src,
+            m, packet),
         _ => {
             b.counts.unwanted += 1
         },
@@ -272,8 +285,9 @@ pub fn carried(mut b: Bridge, now: u64, take msg: router.Carried) {
 
 /// Advance jitter buffers so completed frames whose holes timed out are emitted.
 pub fn poll_jitter(mut b: Bridge, now: u64) {
+    let boot = router.boot_time(b.clock)
     for i in 0u64 .. list.len(b.tracks) {
-        if !router.observer_routing_allowed(b.r, b.tracks[i].seat.room, now / 1000000) {
+        if !router.observer_routing_allowed(b.r, b.tracks[i].seat.room, boot) {
             continue
         }
         rtp_jitter.jitter.poll(mut b.tracks[i].jitter, now / 1000, mut b.events)
@@ -291,8 +305,10 @@ fn settle_tracks(mut b: Bridge, now: u64, room: peer.RoomId) {
             continue
         }
         let target = b.tracks[i].target
-        let kept = room_at(b, t.room) != None && list.any(downs, scoped fn(d: router.DownInfo) -> bool {
-            d.room == t.room && d.publication == t.publication && d.sub == t.sub && d.target == target
+        let kept = room_at(b, t.room) != None && list.any(downs, scoped fn(d: router.DownInfo) ->
+            bool {
+            d.room == t.room && d.publication == t.publication && d.sub == t.sub && d.target ==
+                target
         })
         if kept && !router.observer_fenced(b.r, t.room, t.owner) {
             i += 1
@@ -338,7 +354,8 @@ fn open_track(mut b: Bridge, d: router.DownInfo, max_frame_bytes: u64) {
     }
     let j = new_jitter(b.config, depack_codec)
     list.push(mut b.tracks, BridgeTrack(
-        seat: BridgeSeat(room: d.room, publication: d.publication, sub: d.sub, owner: info.owner, home: info.home),
+        seat: BridgeSeat(room: d.room, publication: d.publication, sub: d.sub, owner: info.owner,
+            home: info.home),
         depack_codec: depack_codec,
         video: video,
         target: d.target,
@@ -364,12 +381,14 @@ fn close_track(mut b: Bridge, i: u64, now: u64) {
     b.counts.dropped_datagrams += dropped
     if t.mask != 0 {
         let unit = b.config.unit
-        post_bare(mut b, t.seat.home, Wanted(room: t.seat.room, publication: t.seat.publication, src: t.seat.owner, unit: unit, mask: 0))
+        post_bare(mut b, t.seat.home, Wanted(room: t.seat.room, publication: t.seat.publication,
+            src: t.seat.owner, unit: unit, mask: 0))
     }
 }
 
 fn new_jitter(c: BridgeConfig, codec: rtp_jitter.depack.Codec) -> rtp_jitter.jitter.Jitter {
-    rtp_jitter.jitter.new(rtp_jitter.jitter.Config(codec: codec, window: c.window, max_wait_us: c.max_wait_us))
+    rtp_jitter.jitter.new(rtp_jitter.jitter.Config(codec: codec, window: c.window,
+        max_wait_us: c.max_wait_us))
 }
 
 fn restart_track(mut b: Bridge, i: u64) {
@@ -389,12 +408,14 @@ fn send_want(mut b: Bridge, i: u64) {
     b.tracks[i].mask = mask
     let t = b.tracks[i].seat
     let unit = b.config.unit
-    post_bare(mut b, t.home, Wanted(room: t.room, publication: t.publication, src: t.owner, unit: unit, mask: mask))
+    post_bare(mut b, t.home, Wanted(room: t.room, publication: t.publication, src: t.owner,
+        unit: unit, mask: mask))
 }
 
 fn post_bare(mut b: Bridge, to: u16, take carry: router.Carry) {
     let packet = shared.share(b.empty)
-    list.push(mut b.posts, router.Post(to: to, carried: router.Carried(carry: take carry, packet: packet)))
+    list.push(mut b.posts, router.Post(to: to, carried: router.Carried(carry: take carry,
+        packet: packet)))
 }
 
 fn ask_key(mut b: Bridge, i: u64) {
@@ -406,9 +427,11 @@ fn ask_key(mut b: Bridge, i: u64) {
     post_bare(mut b, t.home, Key(room: t.room, publication: t.publication, encoding: e, why: Loss))
 }
 
-fn on_media(mut b: Bridge, now: u64, room: peer.RoomId, p: router.PublicationId, src: peer.Gen, m: peer.MediaIn, packet: Bytes) {
+fn on_media(mut b: Bridge, now: u64, room: peer.RoomId, p: router.PublicationId, src: peer.Gen,
+    m: peer.MediaIn, packet: Bytes) {
     // RTC-7 step 4: drop media of any fenced generation or suspended room on arrival.
-    if router.observer_fenced(b.r, room, src) || !router.observer_routing_allowed(b.r, room, now / 1000000) {
+    if router.observer_fenced(b.r, room, src) || !router.observer_routing_allowed(b.r, room,
+        router.boot_time(b.clock)) {
         b.counts.stale += 1
         return
     }
@@ -424,7 +447,8 @@ fn on_media(mut b: Bridge, now: u64, room: peer.RoomId, p: router.PublicationId,
         let Layer(encoding: e, ..) = b.tracks[i].target else {
             continue
         }
-        if e != m.encoding || m.payload_at > list.len(packet) || m.payload_len > list.len(packet) - m.payload_at || m.payload_len > peer.SLOT {
+        if e != m.encoding || m.payload_at > list.len(packet) || m.payload_len > list.len(packet) -
+            m.payload_at || m.payload_len > peer.SLOT {
             continue
         }
         taken = true
@@ -446,7 +470,8 @@ fn on_media(mut b: Bridge, now: u64, room: peer.RoomId, p: router.PublicationId,
         }
         let mut payload: Bytes = list.with_capacity(m.payload_len)
         list.append(mut payload, list.slice(packet, m.payload_at, m.payload_at + m.payload_len))
-        rtp_jitter.jitter.push(mut b.tracks[i].jitter, seq, m.ts, m.marker, take payload, now / 1000, mut b.events)
+        rtp_jitter.jitter.push(mut b.tracks[i].jitter, seq, m.ts, m.marker, take payload, now /
+            1000, mut b.events)
         deliver_frames(mut b, i, now)
     }
     if !taken {
@@ -509,9 +534,12 @@ fn publish_frame(mut b: Bridge, i: u64, now: u64, key: bool, take data: Bytes) {
         40
     }
     let send_stream = b.config.mode == StreamsOnly || b.config.mode == StreamsAndDatagrams
-    let send_dg = b.config.mode == DatagramsOnly || (b.config.mode == StreamsAndDatagrams && list.len(shared_payload) <= 900)
+    let send_dg = b.config.mode == DatagramsOnly || (b.config.mode == StreamsAndDatagrams &&
+        list.len(shared_payload) <= 900)
     if send_stream {
-        let obj = moq.Object(track: clone(tr), group: g, subgroup: 0, id: oid, mode: Subgroup, publisher_priority: prio, status: Normal, properties: b"", payload: quic.payload_whole(shared.share(shared_payload)))
+        let obj = moq.Object(track: clone(tr), group: g, subgroup: 0, id: oid, mode: Subgroup,
+            publisher_priority: prio, status: Normal, properties: b"", payload: quic.payload_whole(
+            shared.share(shared_payload)))
         moq.publisher_send(mut b.publisher, mut b.io, now, obj)
     }
     if send_dg {
@@ -522,7 +550,9 @@ fn publish_frame(mut b: Bridge, i: u64, now: u64, key: bool, take data: Bytes) {
         } else {
             oid
         }
-        let obj = moq.Object(track: clone(tr), group: g, subgroup: 0, id: dg_oid, mode: Datagram, publisher_priority: prio, status: Normal, properties: b"", payload: quic.payload_whole(shared.share(shared_payload)))
+        let obj = moq.Object(track: clone(tr), group: g, subgroup: 0, id: dg_oid, mode: Datagram,
+            publisher_priority: prio, status: Normal, properties: b"", payload: quic.payload_whole(
+            shared.share(shared_payload)))
         moq.publisher_send(mut b.publisher, mut b.io, now, obj)
     }
     b.counts.published += 1

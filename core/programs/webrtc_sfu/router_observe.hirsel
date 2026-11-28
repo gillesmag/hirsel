@@ -18,7 +18,8 @@ pub type PublicationInfo: key {
 
 // ---- Readers ----
 /// The media and RTX SSRCs of `who`'s down-track of a publication, on its home unit.
-pub fn track_ssrcs(r: Router, room: peer.RoomId, who: peer.Gen, p: PublicationId) -> Option[(u32, Option[u32])] {
+pub fn track_ssrcs(r: Router, room: peer.RoomId, who: peer.Gen, p: PublicationId) -> Option[(u32,
+    Option[u32])] {
     let di = down_at(r, room, who, p)?
     let mi = member_at(r, room, who)?
     peer.track_ssrcs(r.members[mi].session, r.downs[di].track)
@@ -62,7 +63,7 @@ type ObservedRoom {
     id: peer.RoomId,
     seq: u64,
     causes: u8,
-    lease: Option[(u64, u32)],
+    lease: Option[(BootMs, u32)],
     seats: List[ObservedSeat],
     publications: List[ObservedPublication],
     downs: List[DownInfo]
@@ -85,7 +86,9 @@ pub fn observer_room_bytes(limits: RoomLimits) -> u64 {
     let ids: u64 = int.widen(limits.ids)
     let pubs: u64 = int.widen(limits.publications)
     let downs: u64 = int.widen(limits.down_tracks)
-    4 * bytes[ObservedRoom] + observed_bytes(bytes[ObservedSeat], ids) + observed_bytes(bytes[ObservedPublication], participants * pubs) + 2 * observed_bytes(bytes[DownInfo], participants * downs)
+    4 * bytes[ObservedRoom] + observed_bytes(bytes[ObservedSeat], ids) + observed_bytes(
+        bytes[ObservedPublication], participants * pubs) + 2 * observed_bytes(bytes[DownInfo],
+        participants * downs)
 }
 
 fn observed_bytes(element: u64, limit: u64) -> u64 {
@@ -150,7 +153,8 @@ pub fn observer_downs(o: Observer, room: peer.RoomId) -> List[DownInfo] {
     }
 }
 
-pub fn observer_publication(o: Observer, room: peer.RoomId, p: PublicationId) -> Option[PublicationInfo] {
+pub fn observer_publication(o: Observer, room: peer.RoomId, p: PublicationId) -> Option[
+    PublicationInfo] {
     let i = observed_room(o, room)?
     for x in o.rooms[i].publications {
         if x.id == p {
@@ -160,7 +164,8 @@ pub fn observer_publication(o: Observer, room: peer.RoomId, p: PublicationId) ->
     None
 }
 
-pub fn observer_publications(o: Observer, room: peer.RoomId) -> List[(PublicationId, PublicationInfo)] {
+pub fn observer_publications(o: Observer, room: peer.RoomId) -> List[(PublicationId,
+    PublicationInfo)] {
     let mut out: List[(PublicationId, PublicationInfo)] = list.new()
     if let Some(i) = observed_room(o, room) {
         for x in o.rooms[i].publications {
@@ -182,7 +187,7 @@ pub fn observer_fences(o: Observer, room: peer.RoomId) -> List[(u64, u64)] {
     take out
 }
 
-pub fn observer_lease(o: Observer, room: peer.RoomId) -> Option[(u64, u32)] {
+pub fn observer_lease(o: Observer, room: peer.RoomId) -> Option[(BootMs, u32)] {
     let i = observed_room(o, room)?
     o.rooms[i].lease
 }
@@ -230,13 +235,13 @@ pub fn observer_fenced(o: Observer, room: peer.RoomId, who: peer.Gen) -> bool {
     }
 }
 
-pub fn observer_set_lease(mut o: Observer, room: peer.RoomId, lease: Option[(u64, u32)]) {
+pub fn observer_set_lease(mut o: Observer, room: peer.RoomId, lease: Option[(BootMs, u32)]) {
     if let Some(i) = observed_room(o, room) {
         o.rooms[i].lease = lease
     }
 }
 
-pub fn observer_routing_allowed(o: Observer, room: peer.RoomId, now_ms: u64) -> bool {
+pub fn observer_routing_allowed(o: Observer, room: peer.RoomId, now: BootMs) -> bool {
     let Some(i) = observed_room(o, room) else {
         return false
     }
@@ -244,14 +249,15 @@ pub fn observer_routing_allowed(o: Observer, room: peer.RoomId, now_ms: u64) -> 
         return false
     }
     match o.rooms[i].lease {
-        Some((deadline, guard)) => int.saturating_add(now_ms, int.widen(guard)) <= deadline,
+        Some((deadline, guard)) => !lease_deadline_passed(now, deadline, guard),
         None => true,
     }
 }
 
 /// Apply an Order after its first unit has accepted it. Refused calls may
 /// leave sequence gaps. A live room may only move to a higher sequence.
-pub fn observer_apply(mut o: Observer, room: peer.RoomId, seq: u64, c: Change) -> Result[Answer, RouterError] {
+pub fn observer_apply(mut o: Observer, room: peer.RoomId, seq: u64, c: Change) -> Result[Answer,
+    RouterError] {
     if change_room(c) != room || seq == 0 {
         return Error(NoRoom)
     }
@@ -261,7 +267,8 @@ pub fn observer_apply(mut o: Observer, room: peer.RoomId, seq: u64, c: Change) -
             return Error(Exists)
         }
         list.try_reserve(mut o.rooms, 1) ?=> |cap| Capacity(cap)
-        list.push(mut o.rooms, ObservedRoom(id: room, seq: seq, causes: 0, lease: None, seats: list.new(), publications: list.new(), downs: list.new()))
+        list.push(mut o.rooms, ObservedRoom(id: room, seq: seq, causes: 0, lease: None,
+            seats: list.new(), publications: list.new(), downs: list.new()))
         return Ok(Done)
     }
     let Some(i) = present else {
@@ -296,7 +303,8 @@ fn project(mut r: ObservedRoom, home: u16, c: Change) -> Result[Answer, RouterEr
                 r.seats[i].active = Some((who.gen, h))
             } else {
                 list.try_reserve(mut r.seats, 1) ?=> |cap| Capacity(cap)
-                list.push(mut r.seats, ObservedSeat(id: id, active: Some((who.gen, h)), fence: None))
+                list.push(mut r.seats, ObservedSeat(id: id, active: Some((who.gen, h)),
+                    fence: None))
             }
         },
         Publish(who: who, id: id, shape: shape, section: section, ..) => {
@@ -307,7 +315,8 @@ fn project(mut r: ObservedRoom, home: u16, c: Change) -> Result[Answer, RouterEr
                 return Error(NoPublication)
             }
             list.try_reserve(mut r.publications, 1) ?=> |cap| Capacity(cap)
-            list.push(mut r.publications, ObservedPublication(id: id, info: PublicationInfo(owner: who, home: h, shape: s, section: section, origin: Local)))
+            list.push(mut r.publications, ObservedPublication(id: id, info: PublicationInfo(
+                owner: who, home: h, shape: s, section: section, origin: Local)))
             return Ok(Shaped(id: id, shape: s))
         },
         PublishRemote(who: who, id: id, shape: s, section: section, via: via, ..) => {
@@ -315,13 +324,15 @@ fn project(mut r: ObservedRoom, home: u16, c: Change) -> Result[Answer, RouterEr
                 return Error(NoParticipant)
             }
             list.try_reserve(mut r.publications, 1) ?=> |cap| Capacity(cap)
-            list.push(mut r.publications, ObservedPublication(id: id, info: PublicationInfo(owner: who, home: 0, shape: s, section: section, origin: Remote(via: via))))
+            list.push(mut r.publications, ObservedPublication(id: id, info: PublicationInfo(
+                owner: who, home: 0, shape: s, section: section, origin: Remote(via: via))))
             return Ok(Shaped(id: id, shape: s))
         },
         Subscribe(room: room, who: who, p: p, target: target, ..) => {
             if observed_home(r, who) == Some(home) {
                 list.try_reserve(mut r.downs, 1) ?=> |cap| Capacity(cap)
-                list.push(mut r.downs, DownInfo(room: room, sub: who, publication: p, target: target))
+                list.push(mut r.downs, DownInfo(room: room, sub: who, publication: p,
+                    target: target))
             }
         },
         Retarget(who: who, p: p, target: target, ..) => {
@@ -382,7 +393,8 @@ fn project(mut r: ObservedRoom, home: u16, c: Change) -> Result[Answer, RouterEr
     Ok(Done)
 }
 
-fn project_target(mut r: ObservedRoom, who: peer.Gen, from: PublicationId, to: PublicationId, target: Target) {
+fn project_target(mut r: ObservedRoom, who: peer.Gen, from: PublicationId, to: PublicationId,
+    target: Target) {
     for i in 0u64 .. list.len(r.downs) {
         if r.downs[i].sub == who && r.downs[i].publication == from {
             r.downs[i].publication = to

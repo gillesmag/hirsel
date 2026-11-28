@@ -10,7 +10,8 @@ const MUTE_SSRC: u32 = 0x23000000
 fn simulcast_offer() -> Bytes {
     let mut b = minimal_head(b" s")
     list.append(mut b, minimal_video(b"96", b"s", true))
-    list.append(mut b, b"a=sendonly\na=rtpmap:96 VP8/90000\na=rtcp-fb:96 nack\na=rtcp-fb:96 nack pli\na=extmap:2 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id\na=rid:q send\na=rid:h send\na=rid:f send\na=simulcast:send q;h;f\n")
+    list.append(mut b,
+        b"a=sendonly\na=rtpmap:96 VP8/90000\na=rtcp-fb:96 nack\na=rtcp-fb:96 nack pli\na=extmap:2 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id\na=rid:q send\na=rid:h send\na=rid:f send\na=simulcast:send q;h;f\n")
     take b
 }
 
@@ -113,7 +114,8 @@ fn asked(mut c: Client, out: peer.Outbox, ssrc: u32) -> Asked {
     a
 }
 
-fn send_rid(mut r: router.Router, now: u64, mut p: Client, seq: u16, ts: u32, e: u32, body: Bytes, mut out: peer.Outbox) {
+fn send_rid(mut r: router.Router, now: u64, mut p: Client, seq: u16, ts: u32, e: u32, body: Bytes,
+    mut out: peer.Outbox) {
     let rid = if e == 0 {
         b"q"
     } else if e == 1 {
@@ -125,7 +127,8 @@ fn send_rid(mut r: router.Router, now: u64, mut p: Client, seq: u16, ts: u32, e:
     feed(mut r, now, p.who, p.at, packet, mut out)
 }
 
-fn send_one(mut r: router.Router, now: u64, mut p: Client, ssrc: u32, mid: Bytes, seq: u16, body: Bytes, mut out: peer.Outbox) {
+fn send_one(mut r: router.Router, now: u64, mut p: Client, ssrc: u32, mid: Bytes, seq: u16,
+    body: Bytes, mut out: peer.Outbox) {
     let ts: u32 = int.widen(seq)
     let packet = media_carrying(mut p.cs, ssrc, seq, 3000 * ts, mid, 96, body)
     feed(mut r, now, p.who, p.at, packet, mut out)
@@ -148,7 +151,7 @@ fn only_key(mut c: Client, out: peer.Outbox, ssrc: u32, take what: String) {
 /// LSR is 13,108/65,536 s before the middle of NTP 1 s, so the round trip is 200.012 ms.
 @test
 fn keyframe_request_coalesces_across_subscribers() -> Result[(), router.RouterError] {
-    let mut r = router.router(provide.random(90))
+    let mut r = router.router(provide.random(90), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), room_limits()))
     let mut out = result.unwrap(peer.outbox(65536, 64))
     let room = room_id()
@@ -208,7 +211,8 @@ fn keyframe_request_coalesces_across_subscribers() -> Result[(), router.RouterEr
     let lost = asked(mut p1, out, E0 + 2)
     plis += lost.plis
     firs += list.len(lost.firs)
-    if list.len(received(mut s1, out)) != 0 || list.len(received(mut s2, out)) != 0 || list.len(received(mut s3, out)) != 0 {
+    if list.len(received(mut s1, out)) != 0 || list.len(received(mut s2, out)) != 0 || list.len(
+        received(mut s3, out)) != 0 {
         fail("a switching leg forwarded encoding 2 before its keyframe")
     }
     peer.clear_outbox(mut out)
@@ -243,7 +247,8 @@ fn keyframe_request_coalesces_across_subscribers() -> Result[(), router.RouterEr
     // Its round trip moves to 200.012 ms, more than a quarter above 100 ms.
     let (down, _) = option.unwrap(router.track_ssrcs(r, room, p2.who, pa))
     let mut blocks: List[rtp.rtcp.Block] = list.new()
-    list.push(mut blocks, rtp.rtcp.Block(ssrc: down, fraction: 0, lost: 0, highest: 0, jitter: 0, lsr: 65536 - 13108, dlsr: 0))
+    list.push(mut blocks, rtp.rtcp.Block(ssrc: down, fraction: 0, lost: 0, highest: 0, jitter: 0,
+        lsr: 65536 - 13108, dlsr: 0))
     let mut rr: Bytes = list.with_capacity(1500)
     let _ = result.unwrap(rtp.rtcp.write_rr(CLIENT_SSRC, view blocks, mut rr))
     let _ = result.unwrap(rtp.rtcp.write_cname(CLIENT_SSRC, b"browser", mut rr))
@@ -335,7 +340,8 @@ fn svc_packet(predicted: bool, spatial: u8, picture: u8) -> Bytes {
     b
 }
 
-fn svc_send(mut r: router.Router, now: u64, mut p: Client, seq: u16, ts: u32, frame: Bytes, marker: bool, mut out: peer.Outbox) {
+fn svc_send(mut r: router.Router, now: u64, mut p: Client, seq: u16, ts: u32, frame: Bytes,
+    marker: bool, mut out: peer.Outbox) {
     let mut m = rtp.ext.map(OneOnly)
     result.unwrap(rtp.ext.bind(mut m, 1, Mid))
     let mut w = rtp.ext.writer()
@@ -359,7 +365,7 @@ fn svc_send(mut r: router.Router, now: u64, mut p: Client, seq: u16, ts: u32, fr
 /// its target and closes the frame up (RTP-11), and `unmapped` counts it once.
 @test
 fn router_maps_vp9_layers() -> Result[(), router.RouterError] {
-    let mut r = router.router(provide.random(110))
+    let mut r = router.router(provide.random(110), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), room_limits()))
     let mut out = result.unwrap(peer.outbox(65536, 64))
     let room = room_id()
@@ -369,15 +375,18 @@ fn router_maps_vp9_layers() -> Result[(), router.RouterError] {
     let pv = result.unwrap(router.publish(mut r, room, p.who, 0))
     // One packet per millisecond, so each has left the legs' pacers before the next (RTP-10).
     let mut now = 10 * MS
-    result.unwrap(router.subscribe(mut r, room, both.who, pv, 0, Layer(encoding: 0, spatial: 1, temporal: 0), now, mut out))
-    result.unwrap(router.subscribe(mut r, room, base.who, pv, 0, Layer(encoding: 0, spatial: 0, temporal: 0), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, both.who, pv, 0, Layer(encoding: 0, spatial: 1,
+        temporal: 0), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, base.who, pv, 0, Layer(encoding: 0, spatial: 0,
+        temporal: 0), now, mut out))
     peer.clear_outbox(mut out)
     let mut seen_both: List[Got] = list.new()
     let mut seen_base: List[Got] = list.new()
     let mut seq = 500u16
     for (picture, ts) in[(5u8, 3000u32), (6u8, 6000u32)] {
         for spatial in 0u8 .. 2u8 {
-            svc_send(mut r, now, mut p, seq, ts, svc_packet(picture == 6, spatial, picture), spatial == 1, mut out)
+            svc_send(mut r, now, mut p, seq, ts, svc_packet(picture == 6, spatial, picture),
+                spatial == 1, mut out)
             seq += 1
             now += MS
             for g in received(mut both, out) {
@@ -400,7 +409,8 @@ fn router_maps_vp9_layers() -> Result[(), router.RouterError] {
         let step: u16 = int.narrow(k)
         let pic: u32 = int.narrow(k / 2)
         let h = seen_both[k].h
-        if h.seq != plus(a0.seq, step) || h.ts != later(a0.ts, 3000 * pic) || h.marker != (k % 2 == 1) {
+        if h.seq != plus(a0.seq, step) || h.ts != later(a0.ts, 3000 * pic) || h.marker != (k % 2 ==
+            1) {
             fail("the spatial-layer leg's numbering or picture timestamps")
         }
     }
@@ -408,7 +418,8 @@ fn router_maps_vp9_layers() -> Result[(), router.RouterError] {
     if b1.seq != plus(b0.seq, 1) || b1.ts != later(b0.ts, 3000) {
         fail("the base-layer leg is not numbered without gaps")
     }
-    if !same(payload_of(seen_base[0]), svc_packet(false, 0, 5)) || !same(payload_of(seen_both[1]), svc_packet(false, 1, 5)) {
+    if !same(payload_of(seen_base[0]), svc_packet(false, 0, 5)) || !same(payload_of(seen_both[1]),
+        svc_packet(false, 1, 5)) {
         fail("a VP9 leg got another layer frame than the one its target needs")
     }
     // Picture 7 also carries a layer frame with SID 4, above the map: neither leg
@@ -416,13 +427,15 @@ fn router_maps_vp9_layers() -> Result[(), router.RouterError] {
     let before = router.counts(r)
     let mut late_both: List[Got] = list.new()
     let mut late_base: List[Got] = list.new()
-    for (picture, ts, spatial) in[(7u8, 9000u32, 0u8), (7u8, 9000u32, 1u8), (7u8, 9000u32, 4u8), (8u8, 12000u32, 0u8), (8u8, 12000u32, 1u8)] {
+    for (picture, ts, spatial) in[(7u8, 9000u32, 0u8), (7u8, 9000u32, 1u8), (7u8, 9000u32, 4u8), (
+        8u8, 12000u32, 0u8), (8u8, 12000u32, 1u8)] {
         let frame = if spatial == 4 {
             svc_high(picture)
         } else {
             svc_packet(true, spatial, picture)
         }
-        svc_send(mut r, now, mut p, seq, ts, frame, spatial == 4 || (picture == 8 && spatial == 1), mut out)
+        svc_send(mut r, now, mut p, seq, ts, frame, spatial == 4 || (picture == 8 && spatial == 1),
+            mut out)
         seq += 1
         now += MS
         for g in received(mut both, out) {
@@ -446,7 +459,8 @@ fn router_maps_vp9_layers() -> Result[(), router.RouterError] {
             fail("the spatial-layer leg left a gap for the layer above the map")
         }
     }
-    if late_base[0].h.seq != plus(b0.seq, 2) || late_base[1].h.seq != plus(b0.seq, 3) || late_base[1].h.ts != later(b0.ts, 9000) {
+    if late_base[0].h.seq != plus(b0.seq, 2) || late_base[1].h.seq != plus(b0.seq, 3) ||
+        late_base[1].h.ts != later(b0.ts, 9000) {
         fail("the base-layer leg left a gap for the layer above the map")
     }
     let after = router.counts(r)
@@ -476,7 +490,8 @@ fn av1_offer(mid: Bytes, dir: Bytes) -> Bytes {
     let mut b = minimal_head(bundle)
     list.append(mut b, minimal_video(b"45", mid, true))
     list.append(mut b, dir)
-    list.append(mut b, b"\na=extmap-allow-mixed\na=extmap:3 https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension\na=rtpmap:45 AV1/90000\na=rtcp-fb:45 nack\na=rtcp-fb:45 nack pli\n")
+    list.append(mut b,
+        b"\na=extmap-allow-mixed\na=extmap:3 https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension\na=rtpmap:45 AV1/90000\na=rtcp-fb:45 nack\na=rtcp-fb:45 nack pli\n")
     take b
 }
 
@@ -578,7 +593,8 @@ fn av1_leg(seen: List[Got], want: Bytes) -> bool {
         let k: u64 = int.widen(want[j])
         let h = seen[j].h
         let step: u16 = int.narrow(j)
-        if h.seq != plus(first.seq, step) || h.ts != later(first.ts, av1_ts(k) - 3000) || !same(payload_of(seen[j]), av1_payload(k)) {
+        if h.seq != plus(first.seq, step) || h.ts != later(first.ts, av1_ts(k) - 3000) || !same(
+            payload_of(seen[j]), av1_payload(k)) {
             return false
         }
     }
@@ -601,7 +617,7 @@ fn av1_leg(seen: List[Got], want: Bytes) -> bool {
 /// The AV1 payloads are hand-built aggregation headers, not captured.
 @test
 fn router_maps_av1_targets() -> Result[(), router.RouterError] {
-    let mut r = router.router(provide.random(120))
+    let mut r = router.router(provide.random(120), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), room_limits()))
     let mut out = result.unwrap(peer.outbox(65536, 64))
     let room = room_id()
@@ -612,10 +628,14 @@ fn router_maps_av1_targets() -> Result[(), router.RouterError] {
     let mut d = admit(mut r, 129, av1_offer(b"y", b"a=recvonly"), 5)
     let pv = result.unwrap(router.publish(mut r, room, p.who, 0))
     let mut now = 10 * MS
-    result.unwrap(router.subscribe(mut r, room, a.who, pv, 0, Layer(encoding: 0, spatial: 0, temporal: 0), now, mut out))
-    result.unwrap(router.subscribe(mut r, room, b.who, pv, 0, Layer(encoding: 0, spatial: 1, temporal: 1), now, mut out))
-    result.unwrap(router.subscribe(mut r, room, c.who, pv, 0, Layer(encoding: 0, spatial: 2, temporal: 2), now, mut out))
-    result.unwrap(router.subscribe(mut r, room, d.who, pv, 0, Layer(encoding: 0, spatial: 1, temporal: 255), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, a.who, pv, 0, Layer(encoding: 0, spatial: 0,
+        temporal: 0), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, b.who, pv, 0, Layer(encoding: 0, spatial: 1,
+        temporal: 1), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, c.who, pv, 0, Layer(encoding: 0, spatial: 2,
+        temporal: 2), now, mut out))
+    result.unwrap(router.subscribe(mut r, room, d.who, pv, 0, Layer(encoding: 0, spatial: 1,
+        temporal: 255), now, mut out))
     peer.clear_outbox(mut out)
     let mut seen_a: List[Got] = list.new()
     let mut seen_b: List[Got] = list.new()

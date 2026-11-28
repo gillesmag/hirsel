@@ -4,7 +4,9 @@
 /// - `Layers`: forward the router's coalesced published wanted mask upstream as `WantedMask`.
 /// - `Key`: forward the router's coalesced keyframe request upstream as `SwitchReq`.
 /// - `Sender`: forward a local publication's RTCP Sender Report over the room stream.
-pub fn carried(mut a: CascadeAdapter, mut hub: LinkHub, now_ns: u64, take msg: router.Carried) {
+pub fn carried(mut a: CascadeAdapter, mut hub: LinkHub, now: router.MonotonicNs,
+    take msg: router.Carried) {
+    let now_ns = now.ns
     let now_ms = now_ns / 1000000
     let router.Carried(carry: take carry, packet: take packet) = take msg
     match take carry {
@@ -16,7 +18,7 @@ pub fn carried(mut a: CascadeAdapter, mut hub: LinkHub, now_ns: u64, take msg: r
                 a.fence.dropped_fenced_media += 1
                 return
             }
-            if !router.observer_routing_allowed(a.obs, room, now_ms) {
+            if !router.observer_routing_allowed(a.obs, room, router.boot_time(a.clock)) {
                 a.fence.dropped_expired_media += 1
                 return
             }
@@ -90,7 +92,9 @@ pub fn carried(mut a: CascadeAdapter, mut hub: LinkHub, now_ns: u64, take msg: r
                             let rseq = a.rooms[ri].next_room_seq
                             a.rooms[ri].next_room_seq += 1
                             a.repair.counts.pli_forwarded += 1
-                            let _ = send_room_msg(mut hub, src_h, src_rn, SwitchReq(room_num: src_rn, term: term, seq: rseq, layer_num: src_ln, fir: fir))
+                            let _ = send_room_msg(mut hub, src_h, src_rn, SwitchReq(
+                                room_num: src_rn, term: term, seq: rseq, layer_num: src_ln,
+                                fir: fir))
                             return
                         }
                     }
@@ -115,7 +119,8 @@ pub fn carried(mut a: CascadeAdapter, mut hub: LinkHub, now_ns: u64, take msg: r
             let key = pub_key_of(owner, pub_id)
             let ntp_hi: u32 = int.truncate(sr_info.ntp >> 32u64)
             let ntp_lo: u32 = int.truncate(sr_info.ntp)
-            let sr = SrTiming(ntp_hi: ntp_hi, ntp_lo: ntp_lo, rtp_ts: sr_info.rtp, packets: sr_info.packets, octets: sr_info.octets)
+            let sr = SrTiming(ntp_hi: ntp_hi, ntp_lo: ntp_lo, rtp_ts: sr_info.rtp,
+                packets: sr_info.packets, octets: sr_info.octets)
             if a.rooms[ri].role == Edge {
                 let Some(h) = a.rooms[ri].home_handle else {
                     return
@@ -128,7 +133,9 @@ pub fn carried(mut a: CascadeAdapter, mut hub: LinkHub, now_ns: u64, take msg: r
                 if let Some(ln) = find_local_upstream_layer(a.rooms[ri], pub_id, enc) {
                     let seq = a.rooms[ri].next_room_seq
                     a.rooms[ri].next_room_seq += 1
-                    let _ = send_room_msg(mut hub, h, rn, SenderReport(room_num: rn, term: term, seq: seq, layer_num: ln, ntp_hi: sr.ntp_hi, ntp_lo: sr.ntp_lo, rtp_ts: sr.rtp_ts, packets: sr.packets, octets: sr.octets))
+                    let _ = send_room_msg(mut hub, h, rn, SenderReport(room_num: rn, term: term,
+                        seq: seq, layer_num: ln, ntp_hi: sr.ntp_hi, ntp_lo: sr.ntp_lo,
+                        rtp_ts: sr.rtp_ts, packets: sr.packets, octets: sr.octets))
                 }
                 return
             }
@@ -156,10 +163,12 @@ fn send_upstream_wanted_if_changed(mut a: CascadeAdapter, mut hub: LinkHub, ri: 
     let term = a.rooms[ri].term
     let seq = a.rooms[ri].next_room_seq
     a.rooms[ri].next_room_seq += 1
-    let _ = send_room_msg(mut hub, src_h, src_rn, WantedMask(room_num: src_rn, term: term, seq: seq, participant: key.participant, epoch: key.epoch, pub_slot: key.pub_slot, mask: mask))
+    let _ = send_room_msg(mut hub, src_h, src_rn, WantedMask(room_num: src_rn, term: term, seq: seq,
+        participant: key.participant, epoch: key.epoch, pub_slot: key.pub_slot, mask: mask))
 }
 
-fn forward_sr_to_edges(mut a: CascadeAdapter, mut hub: LinkHub, ri: u64, skip: Option[quic.ConnectionHandle], key: PubKey, encoding: u8, sr: SrTiming) {
+fn forward_sr_to_edges(mut a: CascadeAdapter, mut hub: LinkHub, ri: u64, skip: Option[
+    quic.ConnectionHandle], key: PubKey, encoding: u8, sr: SrTiming) {
     let term = a.rooms[ri].term
     let bit: u8 = int.narrow(1u64 << int.widen(encoding))
     for ei in 0u64 .. list.len(a.rooms[ri].edges) {
@@ -173,7 +182,8 @@ fn forward_sr_to_edges(mut a: CascadeAdapter, mut hub: LinkHub, ri: u64, skip: O
         let rn = a.rooms[ri].edges[ei].room_num
         let mut target_ln: Option[u32] = None
         for oi in 0u64 .. list.len(a.rooms[ri].edges[ei].outbound_layers) {
-            if a.rooms[ri].edges[ei].outbound_layers[oi].key == key && a.rooms[ri].edges[ei].outbound_layers[oi].encoding == encoding {
+            if a.rooms[ri].edges[ei].outbound_layers[oi].key == key &&
+                a.rooms[ri].edges[ei].outbound_layers[oi].encoding == encoding {
                 target_ln = Some(a.rooms[ri].edges[ei].outbound_layers[oi].layer_num)
                 break
             }
@@ -181,12 +191,16 @@ fn forward_sr_to_edges(mut a: CascadeAdapter, mut hub: LinkHub, ri: u64, skip: O
         if let Some(ln) = target_ln {
             let seq = a.rooms[ri].next_room_seq
             a.rooms[ri].next_room_seq += 1
-            let _ = send_room_msg(mut hub, h, rn, SenderReport(room_num: rn, term: term, seq: seq, layer_num: ln, ntp_hi: sr.ntp_hi, ntp_lo: sr.ntp_lo, rtp_ts: sr.rtp_ts, packets: sr.packets, octets: sr.octets))
+            let _ = send_room_msg(mut hub, h, rn, SenderReport(room_num: rn, term: term, seq: seq,
+                layer_num: ln, ntp_hi: sr.ntp_hi, ntp_lo: sr.ntp_lo, rtp_ts: sr.rtp_ts,
+                packets: sr.packets, octets: sr.octets))
         }
     }
 }
 
-fn forward_to_edges(mut a: CascadeAdapter, mut hub: LinkHub, ri: u64, skip: Option[quic.ConnectionHandle], key: PubKey, encoding: u8, seq: u16, ts: u32, take rtp_pkt: quic.PayloadSlice, now_ms: u64) {
+fn forward_to_edges(mut a: CascadeAdapter, mut hub: LinkHub, ri: u64, skip: Option[
+    quic.ConnectionHandle], key: PubKey, encoding: u8, seq: u16, ts: u32,
+    take rtp_pkt: quic.PayloadSlice, now_ms: u64) {
     let bit: u8 = int.narrow(1u64 << int.widen(encoding))
     for ei in 0u64 .. list.len(a.rooms[ri].edges) {
         let h = a.rooms[ri].edges[ei].handle
@@ -211,15 +225,18 @@ fn forward_to_edges(mut a: CascadeAdapter, mut hub: LinkHub, ri: u64, skip: Opti
             }
         }
         if let Some(ln) = target_ln {
-            send_and_log(mut a, mut hub, h, rn, ln, encoding, seq, ts, quic.payload_share(rtp_pkt), now_ms)
+            send_and_log(mut a, mut hub, h, rn, ln, encoding, seq, ts, quic.payload_share(rtp_pkt),
+                now_ms)
         }
     }
 }
 
-fn send_and_log(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle, rn: u32, ln: u32, encoding: u8, seq: u16, ts: u32, take rtp_pkt: quic.PayloadSlice, now_ms: u64) {
+fn send_and_log(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle, rn: u32, ln: u32,
+    encoding: u8, seq: u16, ts: u32, take rtp_pkt: quic.PayloadSlice, now_ms: u64) {
     match send_media(mut hub, h, rn, ln, take rtp_pkt) {
         Ok(()) => {
-            list.push(mut a.forward_logs, ForwardLog(handle: h, room_num: rn, layer_num: ln, encoding: encoding, seq: seq, ts: ts))
+            list.push(mut a.forward_logs, ForwardLog(handle: h, room_num: rn, layer_num: ln,
+                encoding: encoding, seq: seq, ts: ts))
         },
         Error(Quic(Limit)) => {
             note_link_limit_drop(mut a, h, now_ms)
@@ -229,9 +246,11 @@ fn send_and_log(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandl
 }
 
 /// Process a batch of `LinkEvent`s from `LinkHub` into `CascadeAdapter`.
-pub fn handle_events(mut a: CascadeAdapter, mut hub: LinkHub, take events: List[LinkEvent], now_ms: u64) {
+pub fn handle_events(mut a: CascadeAdapter, mut hub: LinkHub, take events: List[LinkEvent],
+    now: router.MonotonicNs) {
+    let now_ms = now.ns / 1000000
     poll_congestion(mut a, hub, now_ms)
-    enforce_leases(mut a, mut hub, now_ms)
+    enforce_leases(mut a, mut hub, now)
     for take ev in take events {
         match take ev {
             LinkUp(handle: h, ..) => {
@@ -243,32 +262,39 @@ pub fn handle_events(mut a: CascadeAdapter, mut hub: LinkHub, take events: List[
                     list.push(mut a.fence.detached_malformed, rn)
                 }
             },
-            ControlIn(handle: h, msg: take msg) => on_ctrl_msg(mut a, mut hub, h, take msg, now_ms),
-            RoomIn(handle: h, room_num: rn, msg: take msg) => on_room_msg(mut a, mut hub, h, rn, take msg, now_ms * 1000000),
-            MediaIn(handle: h, room_num: rn, layer_num: ln, layer: take info, rtp: take pkt) => on_media_in(mut a, mut hub, h, rn, ln, take info, take pkt, now_ms),
+            ControlIn(handle: h, msg: take msg) => on_ctrl_msg(mut a, mut hub, h, take msg, now),
+            RoomIn(handle: h, room_num: rn, msg: take msg) => on_room_msg(mut a, mut hub, h, rn,
+                take msg, now),
+            MediaIn(handle: h, room_num: rn, layer_num: ln, layer: take info, rtp: take pkt) =>
+                on_media_in(mut a, mut hub, h, rn, ln, take info, take pkt, now),
             _ => (),
         }
     }
-    flush_pending_fence_acks(mut a, mut hub, now_ms)
-    step_edge_leases(mut a, mut hub, now_ms)
+    let boot = router.boot_time(a.clock)
+    flush_pending_fence_acks(mut a, mut hub, boot)
+    step_edge_leases(mut a, mut hub, boot)
 }
 
-fn on_ctrl_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle, take msg: LinkMsg, now_ms: u64) {
+fn on_ctrl_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle, take msg: LinkMsg,
+    now: router.MonotonicNs) {
     match take msg {
         Attach(room_num: rn, term: term, seq: seq, room_name: name) => {
             let Some(ri) = find_room(a, name) else {
                 a.attach_refusals += 1
-                let _ = send_control(mut hub, h, AttachAck(room_num: rn, term: term, seq: seq, ok: false, reason: REFUSE_UNKNOWN_ROOM))
+                let _ = send_control(mut hub, h, AttachAck(room_num: rn, term: term, seq: seq,
+                    ok: false, reason: REFUSE_UNKNOWN_ROOM))
                 return
             }
             if term < a.rooms[ri].term {
                 a.attach_refusals += 1
-                let _ = send_control(mut hub, h, AttachAck(room_num: rn, term: a.rooms[ri].term, seq: seq, ok: false, reason: REFUSE_STALE_TERM))
+                let _ = send_control(mut hub, h, AttachAck(room_num: rn, term: a.rooms[ri].term,
+                    seq: seq, ok: false, reason: REFUSE_STALE_TERM))
                 return
             }
             if link_room_count(hub, h) >= int.widen(a.limits.rooms) {
                 a.attach_refusals += 1
-                let _ = send_control(mut hub, h, AttachAck(room_num: rn, term: a.rooms[ri].term, seq: seq, ok: false, reason: REFUSE_ROOMS_LIMIT))
+                let _ = send_control(mut hub, h, AttachAck(room_num: rn, term: a.rooms[ri].term,
+                    seq: seq, ok: false, reason: REFUSE_ROOMS_LIMIT))
                 return
             }
             let Some(peer) = link_peer(hub, h) else {
@@ -290,16 +316,20 @@ fn on_ctrl_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
                 recompute_room_demand(mut a, ri)
             }
             let _ = attach_room_stream(mut hub, h, rn, a.rooms[ri].term, false)
-            list.push(mut a.rooms[ri].edges, EdgeAttachment(peer: peer, handle: h, room_num: rn, attached: true, outbound_layers: list.new(), wanted: list.new()))
+            list.push(mut a.rooms[ri].edges, EdgeAttachment(peer: peer, handle: h, room_num: rn,
+                attached: true, outbound_layers: list.new(), wanted: list.new()))
             let ei = list.len(a.rooms[ri].edges) - 1
-            let _ = send_control(mut hub, h, AttachAck(room_num: rn, term: a.rooms[ri].term, seq: seq, ok: true, reason: REFUSE_OK))
-            on_home_edge_attached(mut a, mut hub, ri, h, rn, peer, now_ms)
+            let _ = send_control(mut hub, h, AttachAck(room_num: rn, term: a.rooms[ri].term,
+                seq: seq, ok: true, reason: REFUSE_OK))
+            let boot = router.boot_time(a.clock)
+            on_home_edge_attached(mut a, mut hub, ri, h, rn, peer, boot)
             // Announce all existing local publications from `router.Observer` and remote publications to this edge.
             let room = a.rooms[ri].room
             for (pub_id, info) in router.observer_publications(a.obs, room) {
                 if info.origin != Remote(via: a.unit) {
                     let key = pub_key_of(info.owner, pub_id)
-                    announce_pub_to_edge(mut a, mut hub, ri, ei, key, info.shape.codec, info.shape.encodings)
+                    announce_pub_to_edge(mut a, mut hub, ri, ei, key, info.shape.codec,
+                        info.shape.encodings)
                 }
             }
             let n_remote = list.len(a.rooms[ri].remote_links)
@@ -331,7 +361,8 @@ fn on_ctrl_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
                 send_upstream_wanted_if_changed(mut a, mut hub, ri, pi)
             }
         },
-        Layer(room_num: rn, term: term, seq: _, layer_num: ln, participant: p, epoch: ep, kind: kind, rid: wire_rid) => {
+        Layer(room_num: rn, term: term, seq: _, layer_num: ln, participant: p, epoch: ep,
+            kind: kind, rid: wire_rid) => {
             let Some(ri) = find_room_by_link(a, h, rn) else {
                 return
             }
@@ -356,7 +387,10 @@ fn on_ctrl_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
                 None => {
                     let sec = a.rooms[ri].next_remote_section
                     a.rooms[ri].next_remote_section += 1
-                    list.push(mut a.rooms[ri].remote_links, RemoteLink(key: key, kind: kind, total_encodings: total_encodings, local_section: sec, pub_id: None, proposed: false, source_handle: h, source_room_num: rn, layers: list.new(), published_mask: 0, last_sent_mask: 0))
+                    list.push(mut a.rooms[ri].remote_links, RemoteLink(key: key, kind: kind,
+                        total_encodings: total_encodings, local_section: sec, pub_id: None,
+                        proposed: false, source_handle: h, source_room_num: rn, layers: list.new(),
+                        published_mask: 0, last_sent_mask: 0))
                     list.len(a.rooms[ri].remote_links) - 1
                 },
             }
@@ -370,7 +404,8 @@ fn on_ctrl_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
                 }
             }
             if !updated_layer {
-                list.push(mut a.rooms[ri].remote_links[pi].layers, RemoteLayer(encoding: encoding, rid: clone(user_rid), layer_num: ln, last_sr: None))
+                list.push(mut a.rooms[ri].remote_links[pi].layers, RemoteLayer(encoding: encoding,
+                    rid: clone(user_rid), layer_num: ln, last_sr: None))
             }
             // Propose `Admit` (if remote participant is not yet seated) + `PublishRemote` once per RemoteLink
             // when the room is not suspended (re-checked automatically when suspension lifts).
@@ -389,8 +424,10 @@ fn on_ctrl_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
                     let seq = a.rooms[ri].next_ctrl_seq
                     a.rooms[ri].next_ctrl_seq += 1
                     let out_rid = encode_pub_rid(pub_slot, encoding, total_encodings, user_rid)
-                    if let Ok(out_ln) = announce_layer(mut hub, eh, ern, a.rooms[ri].term, seq, p, ep, kind, out_rid) {
-                        list.push(mut a.rooms[ri].edges[ei].outbound_layers, OutboundLayer(key: key, encoding: encoding, layer_num: out_ln))
+                    if let Ok(out_ln) = announce_layer(mut hub, eh, ern, a.rooms[ri].term, seq, p,
+                        ep, kind, out_rid) {
+                        list.push(mut a.rooms[ri].edges[ei].outbound_layers, OutboundLayer(key: key,
+                            encoding: encoding, layer_num: out_ln))
                     }
                 }
                 recompute_key_demand(mut a, ri, key)
@@ -398,11 +435,12 @@ fn on_ctrl_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
                 send_upstream_wanted_if_changed(mut a, mut hub, ri, pi)
             }
         },
-        other => on_fence_ctrl_msg(mut a, mut hub, h, take other, now_ms),
+        other => on_fence_ctrl_msg(mut a, mut hub, h, take other, now),
     }
 }
 
-fn on_room_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle, rn: u32, take msg: RoomMsg, now_ns: u64) {
+fn on_room_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle, rn: u32,
+    take msg: RoomMsg, now: router.MonotonicNs) {
     let Some(ri) = find_room_by_link(a, h, rn) else {
         return
     }
@@ -414,7 +452,9 @@ fn on_room_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
                 return
             }
             if hint != 0 && router.observer_fenced(a.obs, room, Gen(id: hint, epoch: 1)) {
-                let _ = send_room_msg(mut hub, h, rn, AdmitResp(room_num: rn, term: a.rooms[ri].term, seq: seq, req_id: req_id, ok: false, participant: hint, epoch: 1, reason: REFUSE_FENCED))
+                let _ = send_room_msg(mut hub, h, rn, AdmitResp(room_num: rn,
+                    term: a.rooms[ri].term, seq: seq, req_id: req_id, ok: false, participant: hint,
+                    epoch: 1, reason: REFUSE_FENCED))
                 return
             }
             let pid = if hint != 0 {
@@ -431,16 +471,20 @@ fn on_room_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
                 a.rooms[ri].next_admit_id = id + 1
                 id
             }
-            let _ = send_room_msg(mut hub, h, rn, AdmitResp(room_num: rn, term: a.rooms[ri].term, seq: seq, req_id: req_id, ok: true, participant: pid, epoch: 1, reason: REFUSE_OK))
+            let _ = send_room_msg(mut hub, h, rn, AdmitResp(room_num: rn, term: a.rooms[ri].term,
+                seq: seq, req_id: req_id, ok: true, participant: pid, epoch: 1, reason: REFUSE_OK))
         },
-        AdmitResp(room_num: _, term: term, seq: _, req_id: req_id, ok: ok, participant: p, epoch: ep, reason: why) => {
+        AdmitResp(room_num: _, term: term, seq: _, req_id: req_id, ok: ok, participant: p,
+            epoch: ep, reason: why) => {
             if term < a.rooms[ri].term {
                 a.fence.stale_msgs_ignored += 1
                 return
             }
-            list.push(mut a.admitted, AdmittedPeer(req_id: req_id, ok: ok, participant: p, epoch: ep, reason: why))
+            list.push(mut a.admitted, AdmittedPeer(req_id: req_id, ok: ok, participant: p,
+                epoch: ep, reason: why))
         },
-        WantedMask(room_num: _, term: term, seq: _, participant: p, epoch: ep, pub_slot: ps, mask: mask) => {
+        WantedMask(room_num: _, term: term, seq: _, participant: p, epoch: ep, pub_slot: ps,
+            mask: mask) => {
             if term < a.rooms[ri].term {
                 a.fence.stale_msgs_ignored += 1
                 return
@@ -456,7 +500,8 @@ fn on_room_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
                 recompute_key_demand(mut a, ri, key)
             }
         },
-        SenderReport(room_num: _, term: term, seq: _, layer_num: ln, ntp_hi: hi, ntp_lo: lo, rtp_ts: ts, packets: pkts, octets: octs) => {
+        SenderReport(room_num: _, term: term, seq: _, layer_num: ln, ntp_hi: hi, ntp_lo: lo,
+            rtp_ts: ts, packets: pkts, octets: octs) => {
             if term < a.rooms[ri].term {
                 return
             }
@@ -481,8 +526,10 @@ fn on_room_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
                             let hi_w: u64 = int.widen(hi)
                             let lo_w: u64 = int.widen(lo)
                             let ntp: u64 = (hi_w << 32u64) | lo_w
-                            let info = rtp.rtcp.SenderInfo(ssrc: 0, ntp: ntp, rtp: ts, packets: pkts, octets: octs)
-                            post_carried(mut a, 0, Sender(room: room, publication: pub_id, owner: owner, source: src, info: info))
+                            let info = rtp.rtcp.SenderInfo(ssrc: 0, ntp: ntp, rtp: ts,
+                                packets: pkts, octets: octs)
+                            post_carried(mut a, 0, Sender(room: room, publication: pub_id,
+                                owner: owner, source: src, info: info))
                         }
                         return
                     }
@@ -493,7 +540,7 @@ fn on_room_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
             if term < a.rooms[ri].term {
                 return
             }
-            on_remote_nack(mut a, mut hub, ri, h, rn, ln, take seqs, now_ns)
+            on_remote_nack(mut a, mut hub, ri, h, rn, ln, take seqs, now)
         },
         SwitchReq(room_num: _, term: term, seq: _, layer_num: ln, fir: fir) => {
             if term < a.rooms[ri].term {
@@ -505,7 +552,8 @@ fn on_room_msg(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
     }
 }
 
-fn on_media_in(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle, rn: u32, ln: u32, take info: LayerInfo, take pkt: quic.PayloadSlice, now_ms: u64) {
+fn on_media_in(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle, rn: u32, ln: u32,
+    take info: LayerInfo, take pkt: quic.PayloadSlice, now: router.MonotonicNs) {
     let Some(ri) = find_room_by_link(a, h, rn) else {
         return
     }
@@ -520,7 +568,7 @@ fn on_media_in(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
         a.fence.dropped_fenced_media += 1
         return
     }
-    if !router.observer_routing_allowed(a.obs, room, now_ms) {
+    if !router.observer_routing_allowed(a.obs, room, router.boot_time(a.clock)) {
         a.fence.dropped_expired_media += 1
         return
     }
@@ -530,9 +578,10 @@ fn on_media_in(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
         Ok(hdr) => (hdr.seq, hdr.ts),
         Error(_) => (0u16, 0u32),
     }
-    repair_record(mut a, ri, key, encoding, seq, quic.payload_share(pkt), now_ms * 1000000)
+    repair_record(mut a, ri, key, encoding, seq, quic.payload_share(pkt), now.ns)
     if a.rooms[ri].role == Home {
-        forward_to_edges(mut a, mut hub, ri, Some(h), key, encoding, seq, ts, quic.payload_share(pkt), now_ms)
+        forward_to_edges(mut a, mut hub, ri, Some(h), key, encoding, seq, ts, quic.payload_share(
+            pkt), now.ns / 1000000)
     }
     // Deliver into `router.Router` (Unit 0) as `Carry.RemoteMedia` with zero payload copy.
     let mut target_pub: Option[router.PublicationId] = None
@@ -543,7 +592,8 @@ fn on_media_in(mut a: CascadeAdapter, mut hub: LinkHub, h: quic.ConnectionHandle
         }
     }
     if let Some(pub_id) = target_pub {
-        post_carried(mut a, 0, RemoteMedia(room: room, publication: pub_id, src: owner, encoding: encoding, slice: take pkt))
+        post_carried(mut a, 0, RemoteMedia(room: room, publication: pub_id, src: owner,
+            encoding: encoding, slice: take pkt))
     }
     let _ = ln
 }

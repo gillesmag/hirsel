@@ -14,7 +14,8 @@ pub type CascadeLink: cross {
     transport_bytes: u64
 }
 
-pub type StartError: cross = Config | Bind(NetError) | Capacity(Capacity) | Link(LinkError) | Router(router.RouterError) | Spawn
+pub type StartError: cross = Config | Bind(NetError) | Capacity(Capacity) | Link(LinkError)
+    | Router(router.RouterError) | Spawn
 
 pub type Running {
     doors: units.Doors,
@@ -48,7 +49,8 @@ fn io_seq_price(element: u64, cap: u64) -> u64 {
 }
 
 /// Price the cascade virtual unit's fixed buffers and caller-funded transport state.
-pub fn listener_bytes(l: CascadeLink, plane: units.Plane, queues: units.MediaQueues, total: u16) -> u64 {
+pub fn listener_bytes(l: CascadeLink, plane: units.Plane, queues: units.MediaQueues, total: u16) ->
+    u64 {
     let depth = units.control_slots(l.unit, total, plane)
     let controls = io_seq_price(bytes[units.ControlMessage], order.max(4, depth))
     let width: u64 = int.widen(queues.datagram_bytes)
@@ -58,18 +60,25 @@ pub fn listener_bytes(l: CascadeLink, plane: units.Plane, queues: units.MediaQue
     let UdpOptions(slots: slots, slot_bytes: stride) = socket
     let net_bytes: u64 = (int.widen(slots) : u64) * int.widen(stride)
     let rings = units.virtual_inbox_bytes(l.unit, total, plane, queues)
-    let buffers = io_seq_price(1, 64 * width) + io_seq_price(bytes[UdpPacket], 64) + io_seq_price(1, LINK_SEND_BATCH * 1472) + io_seq_price(bytes[UdpTx], LINK_SEND_BATCH) + io_seq_price(bytes[quic.Output], LINK_SEND_BATCH)
+    let buffers = io_seq_price(1, 64 * width) + io_seq_price(bytes[UdpPacket], 64) + io_seq_price(1,
+        LINK_SEND_BATCH * 1472) + io_seq_price(bytes[UdpTx], LINK_SEND_BATCH) + io_seq_price(
+        bytes[quic.Output], LINK_SEND_BATCH)
     int.saturating_add(l.transport_bytes, rings + net_bytes + buffers + controls + 65536)
 }
 
 pub fn listener_valid(l: CascadeLink, index: u16, queues: units.MediaQueues) -> bool {
-    l.unit == index && l.limits.rooms != 0 && l.limits.layers != 0 && l.limits.lease_ms != 0 && l.max_connections != 0 && l.transport_bytes != 0 && queues.datagram_bytes >= 1472
+    l.unit == index && l.limits.rooms != 0 && l.limits.layers != 0 && l.limits.lease_ms != 0 &&
+        l.max_connections != 0 && l.transport_bytes != 0 && queues.datagram_bytes >= 1472
 }
 
-pub fn start_cascade(tasks: Tasks, net: Net, clock: Clock, random: Random, take listener: CascadeLink, plane: units.Plane, queues: units.MediaQueues, timing: units.Timing, total: u16, grant: u64, until: u64) -> Result[Running, StartError] waits {
-    let c: Result[(Client[Result[Hello, StartError]], Inbox[Result[Hello, StartError]]), Capacity] = conn.new(1, bytes 0)
+pub fn start_cascade(tasks: Tasks, net: Net, clock: Clock, random: Random,
+    take listener: CascadeLink, plane: units.Plane, queues: units.MediaQueues, timing: units.Timing,
+    total: u16, grant: u64, until: u64) -> Result[Running, StartError] waits {
+    let c: Result[(Client[Result[Hello, StartError]], Inbox[Result[Hello, StartError]]), Capacity] =
+        conn.new(1, bytes 0)
     let (hello, take inbox) = c ?=> |cap| Capacity(cap)
-    let args = Start(listener: take listener, hello: take hello, net: net, clock: clock, random: random, plane: plane, queue: queues, timing: timing, total: total, until: until)
+    let args = Start(listener: take listener, hello: take hello, net: net, clock: clock,
+        random: random, plane: plane, queue: queues, timing: timing, total: total, until: until)
     let work = task.spawn_unit(tasks, bytes grant, take args, run) ?=> |_| Spawn
     match conn.receive(inbox) {
         Ok(Ok(take h)) => {
@@ -97,14 +106,18 @@ type Bound {
     hello: Hello
 }
 
-fn bind(take l: CascadeLink, n: Net, r: Random, q: units.MediaQueues, plane: units.Plane, total: u16) -> Result[Bound, StartError] waits {
-    let CascadeLink(bind: at, unit: unit, node: local_node, limits: limits, certificate: take leaf, key: take signing_key, algorithm: alg, cert_pins: take raw_pins, max_connections: max_conn, transport_bytes: _) = take l
+fn bind(take l: CascadeLink, n: Net, clock: Clock, r: Random, q: units.MediaQueues,
+    plane: units.Plane, total: u16) -> Result[Bound, StartError] waits {
+    let CascadeLink(bind: at, unit: unit, node: local_node, limits: limits, certificate: take leaf,
+        key: take signing_key, algorithm: alg, cert_pins: take raw_pins, max_connections: max_conn,
+        transport_bytes: _) = take l
     let Some(options) = units.udp_options(q.socket_slots, q.datagram_bytes) else {
         return Error(Config)
     }
     let mut chain: List[Bytes] = list.with_capacity(1)
     list.push(mut chain, take leaf)
-    let identity: quic.handshake.Identity = Identity(chain: take chain, key: take signing_key, alg: alg)
+    let identity: quic.handshake.Identity = Identity(chain: take chain, key: take signing_key,
+        alg: alg)
     let mut pins: List[PeerPins] = list.with_capacity(list.len(raw_pins))
     for (pnode, digest) in raw_pins {
         let mut ps: List[quic.handshake.Pin] = list.with_capacity(1)
@@ -113,11 +126,14 @@ fn bind(take l: CascadeLink, n: Net, r: Random, q: units.MediaQueues, plane: uni
     }
     let hub = link_hub(local_node, r, limits, take identity, take pins, max_conn) ?=> |e| Link(e)
     let (take socket, local) = host.udp_bind(n, at, options) ?=> |e| Bind(e)
-    let (take doors, take control_in, take media) = units.inboxes_with(local, unit, total, plane, q) ?=> |e| Router(e)
+    let (take doors, take control_in, take media) = units.inboxes_with(local, unit, total, plane,
+        q) ?=> |e| Router(e)
     let c: Result[(Client[units.Doors], Inbox[units.Doors]), Capacity] = conn.new(64, bytes 0)
     let (roster, take siblings) = c ?=> |cap| Capacity(cap)
-    let adapter = cascade_adapter(unit, local_node, limits)
-    Ok(Bound(adapter: take adapter, hub: take hub, socket: take socket, control: take control_in, media: take media, siblings: take siblings, hello: Hello(doors: take doors, roster: roster)))
+    let adapter = cascade_adapter(clock, unit, local_node, limits)
+    Ok(Bound(adapter: take adapter, hub: take hub, socket: take socket, control: take control_in,
+        media: take media, siblings: take siblings, hello: Hello(doors: take doors,
+        roster: roster)))
 }
 
 fn earlier_opt(a: Option[u64], b: Option[u64]) -> Option[u64] {
@@ -129,8 +145,9 @@ fn earlier_opt(a: Option[u64], b: Option[u64]) -> Option[u64] {
 }
 
 fn run(take s: Start) waits {
-    let Start(listener: take l, hello: take report, net: net, clock: clock, random: r, plane: plane, queue: queues, timing: timing, total: total, until: until) = take s
-    let result = bind(take l, net, r, queues, plane, total)
+    let Start(listener: take l, hello: take report, net: net, clock: clock, random: r, plane: plane,
+        queue: queues, timing: timing, total: total, until: until) = take s
+    let result = bind(take l, net, clock, r, queues, plane, total)
     let opened = match take result {
         Ok(take b) => take b,
         Error(take e) => {
@@ -138,7 +155,9 @@ fn run(take s: Start) waits {
             return
         },
     }
-    let Bound(adapter: take initial, hub: take init_hub, socket: take bound_socket, control: take orders, media: take media, siblings: take siblings, hello: take out) = take opened
+    let Bound(adapter: take initial, hub: take init_hub, socket: take bound_socket,
+        control: take orders, media: take media, siblings: take siblings, hello: take out) =
+        take opened
     if let Error(_) = conn.send(report, Ok(take out)) {
         return
     }
@@ -169,7 +188,7 @@ fn run(take s: Start) waits {
             Ok(n) => n,
             Error(_) => 0,
         }
-        let now = host.mono_ns(clock)
+        let now = router.monotonic_time(clock)
         while let Ok(take msg) = conn.try_receive(orders) {
             let units.ControlMessage(step: take step, opus_fmtp: _) = take msg
             if let Some(take answer) = control(mut adapter, mut hub, now, take step) {
@@ -186,13 +205,14 @@ fn run(take s: Start) waits {
         for i in 0u64 .. got {
             let UdpPacket(peer: from, at: at, len: len, truncated: truncated, ecn: ecn) = packets[i]
             if !truncated && len != 0 {
-                receive_datagram(mut hub, now, from, ecn, mut rx, at, len, mut events)
+                receive_datagram(mut hub, now.ns, from, ecn, mut rx, at, len, mut events)
             }
         }
         let link_events = replace(mut events, list.new())
-        handle_events(mut adapter, mut hub, take link_events, now / 1000000)
+        handle_events(mut adapter, mut hub, take link_events, now)
         for take ch in take_changes(mut adapter) {
-            list.push(mut acks, units.ControlMessage(step: CascadePropose(change: take ch), opus_fmtp: None))
+            list.push(mut acks, units.ControlMessage(step: CascadePropose(change: take ch),
+                opus_fmtp: None))
         }
         while list.len(acks) != 0 {
             let a_msg = list.remove(mut acks, 0)
@@ -216,19 +236,20 @@ fn run(take s: Start) waits {
         }
         ring_doors(mut socket, clock, timing.control_send_ns, doors, mut rung)
         list.clear(mut events)
-        wake = stage_links(mut hub, now, mut events)
+        wake = stage_links(mut hub, now.ns, mut events)
         let timeout_events = replace(mut events, list.new())
         if list.len(timeout_events) != 0 {
-            handle_events(mut adapter, mut hub, take timeout_events, now / 1000000)
+            handle_events(mut adapter, mut hub, take timeout_events, now)
         }
         // Recheck lease expiry right before committing the staged batch to the socket.
-        enforce_leases(mut adapter, mut hub, host.mono_ns(clock) / 1000000)
+        enforce_leases(mut adapter, mut hub, router.monotonic_time(clock))
         let deadline = int.saturating_add(host.mono_ns(clock), timing.media_send_ns)
         let _ = send_staged(mut hub, clock, mut socket, deadline, 0xffffffffffffffff)
     }
 }
 
-fn ring_doors(mut socket: UdpSocket, clock: Clock, timeout: u64, doors: List[units.Doors], mut rung: u64) waits {
+fn ring_doors(mut socket: UdpSocket, clock: Clock, timeout: u64, doors: List[units.Doors],
+    mut rung: u64) waits {
     if rung == 0 {
         return
     }

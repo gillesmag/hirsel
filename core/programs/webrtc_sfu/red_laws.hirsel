@@ -89,13 +89,15 @@ fn red_published(mut cs: srtp.Session, k: u64) -> Bytes {
     } else {
         1u64
     }
-    media_carrying(mut cs, MEDIA_SSRC, int.truncate(k), int.truncate(960 * k), b"a", 63, red_of(111, k, n))
+    media_carrying(mut cs, MEDIA_SSRC, int.truncate(k), int.truncate(960 * k), b"a", 63, red_of(111,
+        k, n))
 }
 
 fn red_report(mut cs: srtp.Session, source: u32, fraction: u8) -> Bytes {
     let mut b: Bytes = list.with_capacity(1500)
     let mut blocks: List[rtp.rtcp.Block] = list.new()
-    list.push(mut blocks, rtp.rtcp.Block(ssrc: source, fraction: fraction, lost: 0, highest: 0, jitter: 0, lsr: 0, dlsr: 0))
+    list.push(mut blocks, rtp.rtcp.Block(ssrc: source, fraction: fraction, lost: 0, highest: 0,
+        jitter: 0, lsr: 0, dlsr: 0))
     let _ = result.unwrap(rtp.rtcp.write_rr(CLIENT_SSRC, view blocks, mut b))
     let _ = result.unwrap(rtp.rtcp.write_cname(CLIENT_SSRC, b"browser", mut b))
     sealed_rtcp(mut cs, take b)
@@ -110,7 +112,7 @@ type RedRoom {
 }
 
 fn red_room(seed: u64) -> RedRoom {
-    let mut r = router.router(provide.random(seed))
+    let mut r = router.router(provide.random(seed), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), room_limits()))
     let mut out = result.unwrap(peer.outbox(65536, 64))
     let publisher = admit(mut r, seed + 1, red_publisher(), 1)
@@ -171,7 +173,8 @@ fn red_steps_down_on_a_clean_leg() -> Result[(), router.RouterError] {
             let mut slot = packet
             let before = ingress_room()
             let attempt = bound bytes 32 {
-                router.receive(mut room.r, now, room_id(), room.publisher.who, room.publisher.at, mut slot, mut out)
+                router.receive(mut room.r, now, room_id(), room.publisher.who, room.publisher.at,
+                    mut slot, mut out)
             }
             match attempt {
                 Ok(verdict) => verdict?,
@@ -294,7 +297,8 @@ fn red_listen(take end: RedListener) -> RedHeard waits {
                 count = 0
                 let mut b: Bytes = list.with_capacity(128)
                 let mut blocks: List[rtp.rtcp.Block] = list.new()
-                list.push(mut blocks, rtp.rtcp.Block(ssrc: ssrc, fraction: fraction, lost: 0, highest: int.truncate(top), jitter: 0, lsr: 0, dlsr: 0))
+                list.push(mut blocks, rtp.rtcp.Block(ssrc: ssrc, fraction: fraction, lost: 0,
+                    highest: int.truncate(top), jitter: 0, lsr: 0, dlsr: 0))
                 let _ = result.unwrap(rtp.rtcp.write_rr(CLIENT_SSRC, view blocks, mut b))
                 let _ = result.unwrap(rtp.rtcp.write_cname(CLIENT_SSRC, b"browser", mut b))
                 red_send_datagram(mut socket, SFU_TX, b)
@@ -391,16 +395,20 @@ fn red_count_leg(heard: RedHeard, opus_pt: u8, red_pt: u8, from: u64) -> RedCoun
 fn red_bursty(tasks: Tasks, enter: u64, seed: u64, sends_red: bool) -> (RedCount, RedCount) waits {
     let mut config = std.sim.udp.defaults()
     config.delay_ns = 20 * MS
-    config.loss = std.sim.udp.Loss(good_to_bad: enter, bad_to_good: 500000, good_loss: 0, bad_loss: 1000000)
+    config.loss = std.sim.udp.Loss(good_to_bad: enter, bad_to_good: 500000, good_loss: 0,
+        bad_loss: 1000000)
     let (network, take port) = provide.net(bytes 1048576)
     let (take sim_world, clock) = std.sim.world.new(seed, 0, 0)
-    let server = std.sim.udp.Server(config, plan: std.sim.world.plan(seed), world: take sim_world, clock, tasks, port: take port, captures: list.new())
+    let server = std.sim.udp.Server(config, plan: std.sim.world.plan(seed), world: take sim_world,
+        clock, tasks, port: take port, captures: list.new())
     let served = task.spawn(tasks, bytes 8388608, take server, std.sim.udp.serve)
     let (take sfu, _) = result.unwrap(host.udp_bind(network, SFU_TX, RED_SOCKET))
     let (take red_socket, _) = result.unwrap(host.udp_bind(network, RED_RX, RED_SOCKET))
     let (take plain_socket, _) = result.unwrap(host.udp_bind(network, PLAIN_RX, RED_SOCKET))
-    let red_task = task.spawn(tasks, bytes 16777216, RedListener(socket: take red_socket, clock), red_listen)
-    let plain_task = task.spawn(tasks, bytes 16777216, RedListener(socket: take plain_socket, clock), red_listen)
+    let red_task = task.spawn(tasks, bytes 16777216, RedListener(socket: take red_socket, clock),
+        red_listen)
+    let plain_task = task.spawn(tasks, bytes 16777216, RedListener(socket: take plain_socket,
+        clock), red_listen)
     let mut socket = take sfu
     let mut room = red_room(seed)
     let mut out = result.unwrap(peer.outbox(65536, 64))
@@ -443,7 +451,8 @@ fn red_bursty(tasks: Tasks, enter: u64, seed: u64, sends_red: bool) -> (RedCount
         let packet = if sends_red {
             red_published(mut room.publisher.cs, k)
         } else {
-            media_carrying(mut room.publisher.cs, MEDIA_SSRC, int.truncate(k), int.truncate(960 * k), b"a", 111, red_frame_of(k))
+            media_carrying(mut room.publisher.cs, MEDIA_SSRC, int.truncate(k), int.truncate(960 *
+                k), b"a", 111, red_frame_of(k))
         }
         feed(mut room.r, now, room.publisher.who, room.publisher.at, packet, mut out)
         for g in received(mut room.red, out) {

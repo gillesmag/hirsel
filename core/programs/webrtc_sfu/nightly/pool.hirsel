@@ -14,9 +14,12 @@ const N3_VIDEO_SSRC: u32 = 0x71000001
 
 const N3_AUDIO_SSRC: u32 = 0x71000002
 
-const N3_SESSION: peer.PeerLimits = peer.PeerLimits(sections: 2, down_tracks: 2, rtx_bytes: 1500, pacer_packets: 16, start_bps: 2000000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR)
+const N3_SESSION: peer.PeerLimits = peer.PeerLimits(sections: 2, down_tracks: 2, rtx_bytes: 1500,
+    pacer_packets: 16, start_bps: 2000000, dtls_transport: peer.DTLS_DEFAULT,
+    repair_profile: peer.DEFAULT_REPAIR)
 
-const N3_ROOM: router.RoomLimits = router.RoomLimits(participants: 4, ids: 5, publications: 2, down_tracks: 2, audio_forward: 0, pause_delay_ms: 5000, pause: false)
+const N3_ROOM: router.RoomLimits = router.RoomLimits(participants: 4, ids: 5, publications: 2,
+    down_tracks: 2, audio_forward: 0, pause_delay_ms: 5000, pause: false)
 
 type N3Bind {
     sock: UdpSocket,
@@ -54,19 +57,22 @@ fn n3_offer(publisher: bool) -> Bytes {
         b"a=recvonly\n"
     }
     list.append(mut offer, dir)
-    list.append(mut offer, b"a=rtpmap:96 VP8/90000\nm=audio 9 UDP/TLS/RTP/SAVPF 111\na=mid:a\na=rtcp-mux\na=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid\na=rtpmap:111 opus/48000/2\n")
+    list.append(mut offer,
+        b"a=rtpmap:96 VP8/90000\nm=audio 9 UDP/TLS/RTP/SAVPF 111\na=mid:a\na=rtcp-mux\na=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid\na=rtpmap:111 opus/48000/2\n")
     list.append(mut offer, dir)
     take offer
 }
 
-fn n3_units(net: Net, mut homes: List[Addr]) -> List[N3Unit] waits {
-    let plane = units.Plane(inflight: signal.INFLIGHT, rooms: int.narrow(N3_ROOMS), media_take: 1024)
+fn n3_units(net: Net, clock: Clock, mut homes: List[Addr]) -> List[N3Unit] waits {
+    let plane = units.Plane(inflight: signal.INFLIGHT, rooms: int.narrow(N3_ROOMS),
+        media_take: 1024)
     let mut binds: List[N3Bind] = list.with_capacity(N3_UNITS)
     let mut doors: List[units.Doors] = list.with_capacity(N3_UNITS)
     for k in 0u64 .. N3_UNITS {
         let addr = Addr(ip: V4(0x7f000001), port: int.narrow(6000 + k))
         let (take sock, home) = result.unwrap(host.udp_bind(net, addr, SOCK))
-        let (take door, take control, take inbox) = result.unwrap(units.inboxes(home, int.narrow(k), int.narrow(N3_UNITS), plane))
+        let (take door, take control, take inbox) = result.unwrap(units.inboxes(home, int.narrow(k),
+            int.narrow(N3_UNITS), plane))
         list.push(mut homes, home)
         list.push(mut doors, take door)
         list.push(mut binds, N3Bind(sock: take sock, control: take control, inbox: take inbox))
@@ -76,7 +82,8 @@ fn n3_units(net: Net, mut homes: List[Addr]) -> List[N3Unit] waits {
     for take b in take binds {
         let N3Bind(sock: take sock, control: take control, inbox: take inbox) = take b
         let k = list.len(pool)
-        let mut u = result.unwrap(units.unit(provide.random(30390 + k), int.narrow(k), doors, take control, take inbox, 524288, 1024, plane))
+        let mut u = result.unwrap(units.unit(provide.random(30390 + k), clock, int.narrow(k), doors,
+            take control, take inbox, 524288, 1024, plane))
         units.reserve_pool(mut u, router.pool_bounds(N3_UNITS, N3_ROOMS, per_unit, N3_SESSION))
         list.push(mut pool, N3Unit(unit: take u, sock: take sock))
     }
@@ -107,24 +114,32 @@ fn n3_room(mut pool: List[N3Unit], net: Net, home: Addr, k: u64, r: u64) -> N3Ro
     let mut clients: List[N3Peer] = list.with_capacity(4)
     for i in 1u64 .. 5 {
         let addr = Addr(ip: V4(0x7f000002), port: int.narrow(10000 + r * 4 + i))
-        let (take sock, at) = result.unwrap(host.udp_bind(net, addr, UdpOptions(slots: 64, slot_bytes: 1536)))
+        let (take sock, at) = result.unwrap(host.udp_bind(net, addr, UdpOptions(slots: 64,
+            slot_bytes: 1536)))
         let who = peer.Participant(gen: gen_of(i), room: room)
-        let Rig(p: take p, c: _, cs: take cs, out: _) = established_limits(30400 + 16 * r + 4 * i, n3_offer(i == 1), who, at, N3_SESSION, b"server")
+        let Rig(p: take p, c: _, cs: take cs, out: _) = established_limits(30400 + 16 * r + 4 * i,
+            n3_offer(i == 1), who, at, N3_SESSION, b"server")
         result.unwrap(units.park(mut pool[k].unit, take p))
         let _ = n3_setup_call(mut pool, Admit(who: who, home: int.narrow(k)))
-        list.push(mut clients, N3Peer(sock: take sock, srtp: take cs, video_seq: 0, audio_seq: 0, video_packets: 0, frames: 0, audio: 0))
+        list.push(mut clients, N3Peer(sock: take sock, srtp: take cs, video_seq: 0, audio_seq: 0,
+            video_packets: 0, frames: 0, audio: 0))
     }
-    let video = published(n3_setup_call(mut pool, Publish(room: room, who: gen_of(1), section: 0, id: PublicationId(0), shape: None)))
-    let audio = published(n3_setup_call(mut pool, Publish(room: room, who: gen_of(1), section: 1, id: PublicationId(0), shape: None)))
+    let video = published(n3_setup_call(mut pool, Publish(room: room, who: gen_of(1), section: 0,
+        id: PublicationId(0), shape: None)))
+    let audio = published(n3_setup_call(mut pool, Publish(room: room, who: gen_of(1), section: 1,
+        id: PublicationId(0), shape: None)))
     let base: router.Target = Layer(encoding: 0, spatial: 0, temporal: 0)
     for i in 2u64 .. 5 {
-        let _ = n3_setup_call(mut pool, Subscribe(room: room, who: gen_of(i), p: video, section: 0, target: base))
-        let _ = n3_setup_call(mut pool, Subscribe(room: room, who: gen_of(i), p: audio, section: 1, target: base))
+        let _ = n3_setup_call(mut pool, Subscribe(room: room, who: gen_of(i), p: video, section: 0,
+            target: base))
+        let _ = n3_setup_call(mut pool, Subscribe(room: room, who: gen_of(i), p: audio, section: 1,
+            target: base))
     }
     N3Room(room: room, home: home, peers: take clients)
 }
 
-fn n3_packet(mut src: N3Peer, clock: Clock, to: Addr, fields: rtp.header.Fields, mid: Bytes, prefix: Option[u8], payload: Bytes) waits {
+fn n3_packet(mut src: N3Peer, clock: Clock, to: Addr, fields: rtp.header.Fields, mid: Bytes,
+    prefix: Option[u8], payload: Bytes) waits {
     let mut ext = rtp.ext.writer()
     let mut map = rtp.ext.map(OneOnly)
     result.unwrap(rtp.ext.bind(mut map, 1, Mid))
@@ -138,7 +153,8 @@ fn n3_packet(mut src: N3Peer, clock: Clock, to: Addr, fields: rtp.header.Fields,
     let _ = result.unwrap(srtp.protect_rtp(mut src.srtp, mut packet))
     let mut tx: List[UdpTx] = list.with_capacity(1)
     list.push(mut tx, UdpTx(to: to, at: 0, len: list.len(packet), ecn: 0))
-    if let Ok(1) = host.udp_send(mut src.sock, packet, tx, At(clock, host.mono_ns(clock) + MS)) {} else {
+    if let Ok(1) = host.udp_send(mut src.sock, packet, tx, At(clock, host.mono_ns(clock) +
+        MS)) {} else {
         fail("N3 publisher could not send a packet")
     }
 }
@@ -149,7 +165,8 @@ fn n3_send(mut room: N3Room, clock: Clock, slot: u64, index: u64) waits {
     if (slot + index / N3_UNITS) % 2 == 0 {
         let seq = room.peers[0].audio_seq
         // A 20 ms Opus silence packet, on its own clock.
-        n3_packet(mut room.peers[0], clock, to, rtp.header.Fields(marker: false, pt: 111, seq: seq, ts: 960u32 * int.widen(seq), ssrc: N3_AUDIO_SSRC), b"a", None, b"\xf8\xff\xfe")
+        n3_packet(mut room.peers[0], clock, to, rtp.header.Fields(marker: false, pt: 111, seq: seq,
+            ts: 960u32 * int.widen(seq), ssrc: N3_AUDIO_SSRC), b"a", None, b"\xf8\xff\xfe")
         room.peers[0].audio_seq += 1
     }
     let frame = step * 30 / N3_TICKS
@@ -167,7 +184,9 @@ fn n3_send(mut room: N3Room, clock: Clock, slot: u64, index: u64) waits {
             0
         }
         let seq = room.peers[0].video_seq
-        n3_packet(mut room.peers[0], clock, to, rtp.header.Fields(marker: end == list.len(body), pt: 96, seq: seq, ts: int.narrow(3000 * frame), ssrc: N3_VIDEO_SSRC), b"v", Some(descriptor), list.slice(body, at, end))
+        n3_packet(mut room.peers[0], clock, to, rtp.header.Fields(marker: end == list.len(body),
+            pt: 96, seq: seq, ts: int.narrow(3000 * frame), ssrc: N3_VIDEO_SSRC), b"v", Some(
+            descriptor), list.slice(body, at, end))
         room.peers[0].video_seq += 1
         at = end
     }
@@ -176,7 +195,8 @@ fn n3_send(mut room: N3Room, clock: Clock, slot: u64, index: u64) waits {
 fn n3_receive(mut client: N3Peer, clock: Clock, mut data: Bytes, mut batch: List[UdpPacket]) waits {
     list.clear(mut data)
     list.clear(mut batch)
-    let count = match host.udp_recv(mut client.sock, mut data, mut batch, At(clock, host.mono_ns(clock) + 1)) {
+    let count = match host.udp_recv(mut client.sock, mut data, mut batch, At(clock, host.mono_ns(
+        clock) + 1)) {
         Ok(n) => n,
         Error(TimedOut) => 0,
         Error(_) => fail("N3 receiver socket failed"),
@@ -229,7 +249,7 @@ fn n3_metric(mut line: String, key: String, value: u64) {
 pub fn main(tasks: Tasks, wall: Clock, out: Stdout) -> Result[(), Exit] waits {
     let (net, clock, take sim) = sim_net(tasks, 3039)
     let mut homes: List[Addr] = list.with_capacity(N3_UNITS)
-    let mut pool = n3_units(net, mut homes)
+    let mut pool = n3_units(net, clock, mut homes)
     let mut rooms: List[N3Room] = list.with_capacity(N3_ROOMS)
     for i in 0u64 .. N3_ROOMS {
         let k = i % N3_UNITS
@@ -260,7 +280,8 @@ pub fn main(tasks: Tasks, wall: Clock, out: Stdout) -> Result[(), Exit] waits {
             }
             if step == 0 && window > 1 {
                 pending = Some(host.mono_ns(wall))
-                result.unwrap(units.begin(mut pool[0].unit, host.mono_ns(clock), Revoke(room: revoked, id: 1, epoch: 1)))
+                result.unwrap(units.begin(mut pool[0].unit, host.mono_ns(clock), Revoke(
+                    room: revoked, id: 1, epoch: 1)))
             }
             n3_turns(mut pool, clock, wall, mut slowest)
             if let Some(at) = pending {

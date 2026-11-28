@@ -34,7 +34,9 @@ pub type RepairState {
 }
 
 pub fn new_repair_state() -> RepairState {
-    RepairState(layers: list.new(), counts: RepairCounts(local_hits: 0, local_misses: 0, upstream_nacks_sent: 0, nacks_received: 0, nacks_answered: 0, nacks_unanswered: 0, pli_forwarded: 0))
+    RepairState(layers: list.new(), counts: RepairCounts(local_hits: 0, local_misses: 0,
+        upstream_nacks_sent: 0, nacks_received: 0, nacks_answered: 0, nacks_unanswered: 0,
+        pli_forwarded: 0))
 }
 
 pub fn repair_counts(a: CascadeAdapter) -> RepairCounts {
@@ -43,27 +45,32 @@ pub fn repair_counts(a: CascadeAdapter) -> RepairCounts {
 
 fn find_layer_history(rs: RepairState, room_name: Bytes, key: PubKey, encoding: u8) -> Option[u64] {
     for i in 0u64 .. list.len(rs.layers) {
-        if rs.layers[i].key == key && rs.layers[i].encoding == encoding && list.compare_bytes(rs.layers[i].room_name, room_name) == Equal {
+        if rs.layers[i].key == key && rs.layers[i].encoding == encoding && list.compare_bytes(
+            rs.layers[i].room_name, room_name) == Equal {
             return Some(i)
         }
     }
     None
 }
 
-fn ensure_layer_history(mut rs: RepairState, room_name: Bytes, key: PubKey, encoding: u8) -> Option[u64] {
+fn ensure_layer_history(mut rs: RepairState, room_name: Bytes, key: PubKey, encoding: u8) -> Option[
+    u64] {
     if let Some(i) = find_layer_history(rs, room_name, key, encoding) {
         return Some(i)
     }
-    let res: Result[rtp.history.History[quic.PayloadSlice], Capacity] = rtp.history.history(LAYER_HISTORY_SLOTS, LAYER_HISTORY_AGE_NS)
+    let res: Result[rtp.history.History[quic.PayloadSlice], Capacity] = rtp.history.history(
+        LAYER_HISTORY_SLOTS, LAYER_HISTORY_AGE_NS)
     let Ok(take h) = res else {
         return None
     }
-    list.push(mut rs.layers, LayerHistory(room_name: clone(room_name), key: key, encoding: encoding, history: take h, asked: list.new()))
+    list.push(mut rs.layers, LayerHistory(room_name: clone(room_name), key: key, encoding: encoding,
+        history: take h, asked: list.new()))
     Some(list.len(rs.layers) - 1)
 }
 
 /// Store one canonical RTP packet (`quic.PayloadSlice`) in this node's 1-hop history.
-pub fn repair_record(mut a: CascadeAdapter, ri: u64, key: PubKey, encoding: u8, seq: u16, take pkt: quic.PayloadSlice, now_ns: u64) {
+pub fn repair_record(mut a: CascadeAdapter, ri: u64, key: PubKey, encoding: u8, seq: u16,
+    take pkt: quic.PayloadSlice, now_ns: u64) {
     let rname: Bytes = clone(a.rooms[ri].room_name)
     let Some(hi) = ensure_layer_history(mut a.repair, rname, key, encoding) else {
         return
@@ -76,7 +83,8 @@ pub fn repair_record(mut a: CascadeAdapter, ri: u64, key: PubKey, encoding: u8, 
 pub fn purge_repair_fenced(mut a: CascadeAdapter, room_name: Bytes, participant: u64, epoch: u64) {
     let mut i = 0u64
     while i < list.len(a.repair.layers) {
-        let m = a.repair.layers[i].key.participant == participant && a.repair.layers[i].key.epoch <= epoch && list.compare_bytes(a.repair.layers[i].room_name, room_name) == Equal
+        let m = a.repair.layers[i].key.participant == participant && a.repair.layers[i].key.epoch <=
+            epoch && list.compare_bytes(a.repair.layers[i].room_name, room_name) == Equal
         if m {
             let _ = list.remove(mut a.repair.layers, i)
         } else {
@@ -98,7 +106,8 @@ pub fn purge_repair_room(mut a: CascadeAdapter, room_name: Bytes) {
 }
 
 /// Check whether this node's RTP-12 history currently holds `seq` for `(room, key, encoding)`.
-pub fn history_holds(a: CascadeAdapter, room_name: Bytes, key: PubKey, encoding: u8, seq: u16) -> bool {
+pub fn history_holds(a: CascadeAdapter, room_name: Bytes, key: PubKey, encoding: u8, seq: u16) ->
+    bool {
     let Some(hi) = find_layer_history(a.repair, room_name, key, encoding) else {
         return false
     }
@@ -130,13 +139,15 @@ fn mark_asked(mut asked: List[u16], seq: u16) {
 /// - Every missing `seq` is asked of the upstream node **once per sequence number** over the
 ///   room stream (`asked_upstream`). A second local NACK for the same missing `seq` is NOT
 ///   asked upstream again (`already_asked`).
-pub fn handle_local_nack(mut a: CascadeAdapter, mut hub: LinkHub, room_name: Bytes, key: PubKey, encoding: u8, seqs: List[u16], now_ns: u64) -> LocalRepairResult {
+pub fn handle_local_nack(mut a: CascadeAdapter, mut hub: LinkHub, room_name: Bytes, key: PubKey,
+    encoding: u8, seqs: List[u16], now: router.MonotonicNs) -> LocalRepairResult {
     let Some(ri) = find_room(a, room_name) else {
         return LocalRepairResult(answered_local: 0, asked_upstream: 0, already_asked: 0)
     }
     let room = a.rooms[ri].room
     let owner: peer.Gen = Gen(id: key.participant, epoch: key.epoch)
-    if router.observer_fenced(a.obs, room, owner) || !router.observer_routing_allowed(a.obs, room, now_ns / 1000000) {
+    if router.observer_fenced(a.obs, room, owner) || !router.observer_routing_allowed(a.obs, room,
+        router.boot_time(a.clock)) {
         return LocalRepairResult(answered_local: 0, asked_upstream: 0, already_asked: 0)
     }
     let Some(hi) = ensure_layer_history(mut a.repair, room_name, key, encoding) else {
@@ -147,7 +158,7 @@ pub fn handle_local_nack(mut a: CascadeAdapter, mut hub: LinkHub, room_name: Byt
     let mut to_ask: List[u16] = list.new()
     for seq in seqs {
         let idx: u64 = int.widen(seq)
-        let hit = match rtp.history.get(mut a.repair.layers[hi].history, idx, now_ns, 0) {
+        let hit = match rtp.history.get(mut a.repair.layers[hi].history, idx, now.ns, 0) {
             Found(_) => true,
             _ => false,
         }
@@ -175,7 +186,8 @@ pub fn handle_local_nack(mut a: CascadeAdapter, mut hub: LinkHub, room_name: Byt
                     a.rooms[ri].next_room_seq += 1
                     asked_count = list.len(to_ask)
                     a.repair.counts.upstream_nacks_sent += asked_count
-                    let _ = send_room_msg(mut hub, h, rn, Nack(room_num: rn, term: term, seq: rseq, layer_num: ln, rtp_seqs: take to_ask))
+                    let _ = send_room_msg(mut hub, h, rn, Nack(room_num: rn, term: term, seq: rseq,
+                        layer_num: ln, rtp_seqs: take to_ask))
                 }
             }
         }
@@ -200,13 +212,14 @@ fn find_remote_layer_num(room: RoomBinding, key: PubKey, encoding: u8) -> Option
 /// Guards on live lease and unfenced owner, then answers ONLY from this node's own
 /// RTP-12 `quic.PayloadSlice` history with zero payload copies, or not at all.
 /// A NACK NEVER crosses two links (home never forwards an edge's NACK to another edge).
-pub fn on_remote_nack(mut a: CascadeAdapter, mut hub: LinkHub, ri: u64, h: quic.ConnectionHandle, rn: u32, ln: u32, rtp_seqs: List[u16], now_ns: u64) {
+pub fn on_remote_nack(mut a: CascadeAdapter, mut hub: LinkHub, ri: u64, h: quic.ConnectionHandle,
+    rn: u32, ln: u32, rtp_seqs: List[u16], now: router.MonotonicNs) {
     a.repair.counts.nacks_received += list.len(rtp_seqs)
     if a.rooms[ri].role != Home {
         return
     }
     let room = a.rooms[ri].room
-    if !router.observer_routing_allowed(a.obs, room, now_ns / 1000000) {
+    if !router.observer_routing_allowed(a.obs, room, router.boot_time(a.clock)) {
         a.fence.dropped_expired_media += list.len(rtp_seqs)
         return
     }
@@ -235,7 +248,8 @@ pub fn on_remote_nack(mut a: CascadeAdapter, mut hub: LinkHub, ri: u64, h: quic.
     }
     for seq in rtp_seqs {
         let idx: u64 = int.widen(seq)
-        let pkt_opt: Option[quic.PayloadSlice] = match rtp.history.get(mut a.repair.layers[hi].history, idx, now_ns, 0) {
+        let pkt_opt: Option[quic.PayloadSlice] = match rtp.history.get(
+            mut a.repair.layers[hi].history, idx, now.ns, 0) {
             Found(_) => match rtp.history.entry(a.repair.layers[hi].history, idx) {
                 Some(p) => Some(quic.payload_share(p)),
                 None => None,
@@ -278,7 +292,8 @@ pub fn on_switch_req(mut a: CascadeAdapter, ri: u64, h: quic.ConnectionHandle, l
         if let Some((pub_id, enc)) = target {
             if let Some(info) = router.observer_publication(a.obs, room, pub_id) {
                 a.repair.counts.pli_forwarded += 1
-                post_carried(mut a, info.home, Key(room: room, publication: pub_id, encoding: enc, why: why))
+                post_carried(mut a, info.home, Key(room: room, publication: pub_id, encoding: enc,
+                    why: why))
             }
         }
         return
@@ -300,7 +315,8 @@ pub fn on_switch_req(mut a: CascadeAdapter, ri: u64, h: quic.ConnectionHandle, l
     // Check local/non-cascade publications in `router.Observer`.
     for (pub_id, info) in router.observer_publications(a.obs, room) {
         if info.origin != Remote(via: a.unit) && pub_key_of(info.owner, pub_id) == key {
-            post_carried(mut a, info.home, Key(room: room, publication: pub_id, encoding: enc, why: why))
+            post_carried(mut a, info.home, Key(room: room, publication: pub_id, encoding: enc,
+                why: why))
             return
         }
     }
@@ -318,7 +334,8 @@ pub fn on_switch_req(mut a: CascadeAdapter, ri: u64, h: quic.ConnectionHandle, l
 }
 
 /// Read the latest forwarded SR timing for `(key, encoding)` in `room_name`.
-pub fn remote_sr(a: CascadeAdapter, room_name: Bytes, key: PubKey, encoding: u8) -> Option[SrTiming] {
+pub fn remote_sr(a: CascadeAdapter, room_name: Bytes, key: PubKey, encoding: u8) -> Option[
+    SrTiming] {
     let ri = find_room(a, room_name)?
     for p in a.rooms[ri].remote_links {
         if p.key == key {

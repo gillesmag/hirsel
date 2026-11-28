@@ -72,7 +72,8 @@ fn wall_of(start: i64, ticks: u64, rate: u64) -> i64 {
     WALL0 + start + t * NS / r
 }
 
-fn stream(publication: webrtc_sfu.router.PublicationId, codec: webrtc_sfu.sdp.Codec, fixtures: List[Fixture], rtp0: u32, seq0: u64, start: i64) -> Stream {
+fn stream(publication: webrtc_sfu.router.PublicationId, codec: webrtc_sfu.sdp.Codec, fixtures: List[
+    Fixture], rtp0: u32, seq0: u64, start: i64) -> Stream {
     let audio = codec == Opus
     let rate = if audio {
         48000u64
@@ -84,7 +85,8 @@ fn stream(publication: webrtc_sfu.router.PublicationId, codec: webrtc_sfu.sdp.Co
     } else {
         3000u64
     }
-    let mut s = Stream(publication: publication, rate: rate, rtp0: rtp0, start: start, step: step, frames: list.new(), packets: list.new())
+    let mut s = Stream(publication: publication, rate: rate, rtp0: rtp0, start: start, step: step,
+        frames: list.new(), packets: list.new())
     let mut index = seq0
     for k in 0u64 .. list.len(fixtures) {
         let ts: u32 = int.wrapping_add(rtp0, (int.truncate(k * step) : u32))
@@ -104,15 +106,18 @@ fn stream(publication: webrtc_sfu.router.PublicationId, codec: webrtc_sfu.sdp.Co
         }
         for take entry in payloads {
             let (take payload, marker) = take entry
-            list.push(mut s.packets, Packet(index: index, ts: ts, marker: marker, payload: take payload, frame: k))
+            list.push(mut s.packets, Packet(index: index, ts: ts, marker: marker,
+                payload: take payload, frame: k))
             index += 1
         }
-        list.push(mut s.frames, Sent(index: k, wall: wall_of(start, k * step, rate), ts: ts, key: fixtures[k].key || audio, data: take data))
+        list.push(mut s.frames, Sent(index: k, wall: wall_of(start, k * step, rate), ts: ts,
+            key: fixtures[k].key || audio, data: take data))
     }
     s
 }
 
-fn split(mut out: List[(Bytes, bool)], data: Bytes, room: u64, head: scoped fn(bool, bool) -> Bytes) {
+fn split(mut out: List[(Bytes, bool)], data: Bytes, room: u64, head: scoped fn(bool, bool) ->
+    Bytes) {
     let n = list.len(data)
     let mut at = 0u64
     while at < n {
@@ -326,7 +331,8 @@ type Rig {
 }
 
 fn limits() -> webrtc_sfu.router.RoomLimits {
-    webrtc_sfu.router.RoomLimits(participants: 8, ids: 8, publications: 8, down_tracks: 8, audio_forward: 0, pause_delay_ms: 5000, pause: false)
+    webrtc_sfu.router.RoomLimits(participants: 8, ids: 8, publications: 8, down_tracks: 8,
+        audio_forward: 0, pause_delay_ms: 5000, pause: false)
 }
 
 fn collect(mut rig: Rig) {
@@ -337,7 +343,9 @@ fn collect(mut rig: Rig) {
     let output = record.take_output(mut rig.rec)
     for take o in output {
         match take o {
-            Opened(file: id, room: _, publication: p, owner: _, format: format) => list.push(mut rig.files, File(id: id, publication: p, format: format, data: list.new(), closed: false)),
+            Opened(file: id, room: _, publication: p, owner: _, format: format) => list.push(
+                mut rig.files, File(id: id, publication: p, format: format, data: list.new(),
+                closed: false)),
             Wrote(file: id, data: take chunk) => {
                 for k in 0u64 .. list.len(rig.files) {
                     if rig.files[k].id == id {
@@ -362,9 +370,9 @@ fn collect(mut rig: Rig) {
 fn order(mut rig: Rig, take change: webrtc_sfu.router.Change) {
     rig.seq += 1
     let seq = rig.seq
-    let now = rig.now
     let room = webrtc_sfu.router.change_room(change)
-    let Some(Ack(room: acked_room, seq: acked, unit: unit, answer: answer)) = record.control(mut rig.rec, now, Order(room: room, seq: seq, change: take change)) else {
+    let Some(Ack(room: acked_room, seq: acked, unit: unit, answer: answer)) = record.control(
+        mut rig.rec, Order(room: room, seq: seq, change: take change)) else {
         fail("an order was not acknowledged")
     }
     if acked_room != room || acked != seq || unit != 1 {
@@ -384,18 +392,22 @@ fn shape(codec: webrtc_sfu.sdp.Codec) -> Option[webrtc_sfu.router.Shape] {
 /// `audio`), and the recorder's seat (home 1) subscribes to both.
 fn setup(video: Option[webrtc_sfu.sdp.Codec], audio: bool) -> Rig {
     let config = record.Config(window: 512, max_wait_us: 400000, pending: 64)
-    let rec = record.recorder(config, webrtc_sfu.router.new_observer(1))
+    let (clock, _) = provide.clock(0, 0)
+    let rec = record.recorder(clock, config, webrtc_sfu.router.new_observer(1))
     let mut r = Rig(rec: take rec, seq: 0, now: 1000000000, files: list.new(), posts: list.new())
     order(mut r, Open(room: ROOM, limits: limits()))
     order(mut r, Admit(who: webrtc_sfu.peer.Participant(gen: PUBLISHER, room: ROOM), home: 0))
     order(mut r, Admit(who: webrtc_sfu.peer.Participant(gen: SEAT, room: ROOM), home: 1))
     if audio {
         order(mut r, Publish(room: ROOM, who: PUBLISHER, section: 0, id: AUDIO, shape: shape(Opus)))
-        order(mut r, Subscribe(room: ROOM, who: SEAT, p: AUDIO, section: 0, target: Layer(encoding: 0, spatial: 0, temporal: 0)))
+        order(mut r, Subscribe(room: ROOM, who: SEAT, p: AUDIO, section: 0, target: Layer(
+            encoding: 0, spatial: 0, temporal: 0)))
     }
     if let Some(codec) = video {
-        order(mut r, Publish(room: ROOM, who: PUBLISHER, section: 1, id: VIDEO, shape: shape(codec)))
-        order(mut r, Subscribe(room: ROOM, who: SEAT, p: VIDEO, section: 1, target: Layer(encoding: 0, spatial: 0, temporal: 0)))
+        order(mut r, Publish(room: ROOM, who: PUBLISHER, section: 1, id: VIDEO, shape: shape(
+            codec)))
+        order(mut r, Subscribe(room: ROOM, who: SEAT, p: VIDEO, section: 1, target: Layer(
+            encoding: 0, spatial: 0, temporal: 0)))
     }
     r
 }
@@ -403,12 +415,17 @@ fn setup(video: Option[webrtc_sfu.sdp.Codec], audio: bool) -> Rig {
 fn media(mut rig: Rig, s: Stream, k: u64) {
     let p = s.packets[k]
     let PublicationId(n) = s.publication
-    let m = webrtc_sfu.peer.MediaIn(section: 0, encoding: 0, ssrc: int.truncate(n * 1000), index: p.index, pt: 96, ts: p.ts, wide: 0, reset: false, marker: p.marker, payload_at: 0, payload_len: list.len(p.payload), audio_level: None, voice: None, layer: None, dd_at: 0, dd_len: 0, orientation: None, capture: None, plan: None)
+    let m = webrtc_sfu.peer.MediaIn(section: 0, encoding: 0, ssrc: int.truncate(n * 1000),
+        index: p.index, pt: 96, ts: p.ts, wide: 0, reset: false, marker: p.marker, payload_at: 0,
+        payload_len: list.len(p.payload), audio_level: None, voice: None, layer: None, dd_at: 0,
+        dd_len: 0, orientation: None, capture: None, plan: None)
     let mut packet: Bytes = list.new()
     list.append(mut packet, p.payload)
-    let carry: webrtc_sfu.router.Carry = Media(room: ROOM, publication: s.publication, src: PUBLISHER, m: m, handle: 0, speaking: false, rate: s.rate, dropped: 0)
+    let carry: webrtc_sfu.router.Carry = Media(room: ROOM, publication: s.publication,
+        src: PUBLISHER, m: m, handle: 0, speaking: false, rate: s.rate, dropped: 0)
     let now = rig.now
-    record.carried(mut rig.rec, now, webrtc_sfu.router.Carried(carry: carry, packet: shared.new(take packet)))
+    record.carried(mut rig.rec, now, webrtc_sfu.router.Carried(carry: carry, packet: shared.new(
+        take packet)))
     collect(mut rig)
 }
 
@@ -424,10 +441,13 @@ fn ntp(wall: i64) -> u64 {
 fn report(mut rig: Rig, s: Stream, k: u64) {
     let f = s.frames[k]
     let PublicationId(n) = s.publication
-    let info = rtp.rtcp.SenderInfo(ssrc: int.truncate(n * 1000), ntp: ntp(f.wall), rtp: f.ts, packets: 0, octets: 0)
-    let carry: webrtc_sfu.router.Carry = Sender(room: ROOM, publication: s.publication, owner: PUBLISHER, source: int.truncate(n * 4), info: info)
+    let info = rtp.rtcp.SenderInfo(ssrc: int.truncate(n * 1000), ntp: ntp(f.wall), rtp: f.ts,
+        packets: 0, octets: 0)
+    let carry: webrtc_sfu.router.Carry = Sender(room: ROOM, publication: s.publication,
+        owner: PUBLISHER, source: int.truncate(n * 4), info: info)
     let empty: Bytes = list.new()
-    record.carried(mut rig.rec, rig.now, webrtc_sfu.router.Carried(carry: carry, packet: shared.new(take empty)))
+    record.carried(mut rig.rec, rig.now, webrtc_sfu.router.Carried(carry: carry, packet: shared.new(
+        take empty)))
     collect(mut rig)
 }
 
@@ -465,7 +485,8 @@ fn read_back(f: File) -> List[Read] {
             let mut pages = 0u64
             while at < list.len(f.data) {
                 let mut got: Bytes = list.new()
-                let page = result.unwrap(media_container.ogg.demux(mut logical, f.data, at, scoped fn(p: Bytes, _starts: bool, _ends: bool) {
+                let page = result.unwrap(media_container.ogg.demux(mut logical, f.data, at,
+                    scoped fn(p: Bytes, _starts: bool, _ends: bool) {
                     list.append(mut got, p)
                 }))
                 if pages == 0 {
@@ -476,35 +497,42 @@ fn read_back(f: File) -> List[Read] {
                 } else if pages > 1 {
                     let granule: i64 = int.narrow(media_container.ogg.header(page).granule)
                     let samples: i64 = int.narrow(960u64)
-                    list.push(mut out, Read(at: (granule - samples) * 125000 / 6, key: true, data: take got))
+                    list.push(mut out, Read(at: (granule - samples) * 125000 / 6, key: true,
+                        data: take got))
                 }
                 pages += 1
                 at = media_container.ogg.next(page)
             }
         },
         Webm => {
-            let init = result.unwrap(media_container.webm.read_init(f.data, 0, scoped fn(_t: media_container.webm.TrackInfo, _c: Bytes, _p: Bytes) {}))
+            let init = result.unwrap(media_container.webm.read_init(f.data, 0, scoped fn(
+                _t: media_container.webm.TrackInfo, _c: Bytes, _p: Bytes) {}))
             let scale: i64 = int.narrow(init.timestamp_scale)
             let mut at = init.next_element
             while at < list.len(f.data) {
-                at = result.unwrap(media_container.webm.read_cluster(f.data, at, list.len(f.data), true, scoped fn(frame: media_container.webm.Frame, payload: Bytes) {
+                at = result.unwrap(media_container.webm.read_cluster(f.data, at, list.len(f.data),
+                    true, scoped fn(frame: media_container.webm.Frame, payload: Bytes) {
                     let mut data: Bytes = list.new()
                     list.append(mut data, payload)
-                    list.push(mut out, Read(at: frame.timestamp * scale, key: frame.key, data: take data))
+                    list.push(mut out, Read(at: frame.timestamp * scale, key: frame.key,
+                        data: take data))
                 }))
             }
         },
         Mp4 => {
             let mut defaults = media_container.mp4.Defaults(duration: 0, size: 0, flags: 0)
-            let mut at = result.unwrap(media_container.mp4.read_init(f.data, 0, true, scoped fn(_t: media_container.mp4.Track, d: media_container.mp4.Defaults, _e: Bytes) {
+            let mut at = result.unwrap(media_container.mp4.read_init(f.data, 0, true, scoped fn(
+                _t: media_container.mp4.Track, d: media_container.mp4.Defaults, _e: Bytes) {
                 defaults = d
             }))
             while at < list.len(f.data) {
-                at = result.unwrap(media_container.mp4.read_fragment(f.data, at, true, defaults, scoped fn(t: media_container.mp4.Timing, payload: Bytes) {
+                at = result.unwrap(media_container.mp4.read_fragment(f.data, at, true, defaults,
+                    scoped fn(t: media_container.mp4.Timing, payload: Bytes) {
                     let mut data: Bytes = list.new()
                     list.append(mut data, payload)
                     let decode: i64 = int.narrow(t.decode_time)
-                    list.push(mut out, Read(at: decode * NS / 90000, key: (t.flags & 0x01010000) == 0, data: take data))
+                    list.push(mut out, Read(at: decode * NS / 90000, key: (t.flags & 0x01010000) ==
+                        0, data: take data))
                 }))
             }
         },
@@ -525,7 +553,8 @@ fn lost(drops: List[(u64, u64)], s: Stream, k: u64) -> bool {
 /// packet 20 ms after its frame's capture and each stream's packets swapped
 /// in pairs. A stream's first sender report goes before its frame `report_at`.
 /// Packets of the frames in `drops` (publication, frame) are lost.
-fn send(mut rig: Rig, streams: List[Stream], from: i64, to: i64, report_at: List[u64], drops: List[(u64, u64)]) {
+fn send(mut rig: Rig, streams: List[Stream], from: i64, to: i64, report_at: List[u64], drops: List[(
+    u64, u64)]) {
     let mut next: List[u64] = list.new()
     let mut reported: List[bool] = list.new()
     for s in streams {
@@ -564,7 +593,8 @@ fn send(mut rig: Rig, streams: List[Stream], from: i64, to: i64, report_at: List
             report(mut rig, streams[i], report_at[i])
         }
         // Pairs go swapped when both belong to the window being sent.
-        let pair = k + 1 < list.len(streams[i].packets) && streams[i].frames[streams[i].packets[k + 1].frame].wall - WALL0 < to
+        let pair = k + 1 < list.len(streams[i].packets) && streams[i].frames[streams[i].packets[k +
+            1].frame].wall - WALL0 < to
         if pair {
             if !lost(drops, streams[i], k + 1) {
                 media(mut rig, streams[i], k + 1)
@@ -614,7 +644,8 @@ fn expect(f: File, s: Stream, kept: List[u64], origin: i64, what: String) {
         let sent = s.frames[kept[j]]
         let want = sent.wall - origin
         let got = read[j].at
-        if got - want > tol || want - got > tol || read[j].data != sent.data || read[j].key != sent.key {
+        if got - want > tol || want - got > tol || read[j].data != sent.data || read[j].key !=
+            sent.key {
             fail(clone(what))
         }
         if j > 0 && got < read[j - 1].at {

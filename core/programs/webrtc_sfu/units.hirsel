@@ -80,7 +80,10 @@ type Held {
     msgs: List[router.Carried]
 }
 
-pub type Event = Fenced(peer.Participant) | Fault(room: peer.RoomId, error: router.RouterError) | Layers(room: peer.RoomId, publication: router.PublicationId, mask: u8) | Speakers(room: peer.RoomId, top: Inline[u64, 8], count: u8) | Offer(who: peer.Participant, version: u64, text: Bytes) | Shut(who: peer.Participant)
+pub type Event = Fenced(peer.Participant) | Fault(room: peer.RoomId, error: router.RouterError)
+    | Layers(room: peer.RoomId, publication: router.PublicationId, mask: u8) | Speakers(
+    room: peer.RoomId, top: Inline[u64, 8], count: u8) | Offer(who: peer.Participant, version: u64,
+    text: Bytes) | Shut(who: peer.Participant)
 
 pub opaque type Unit {
     r: router.Router,
@@ -135,7 +138,9 @@ pub type MediaQueues: key {
 
 const RECEIVE_BATCH: u64 = 64
 
-pub const DEFAULT_MEDIA_QUEUES: MediaQueues = MediaQueues(ingress_packets: 1024, ingress_bytes: 4194304, egress_packets: 1024, egress_bytes: 1048576, socket_slots: 256, datagram_bytes: int.narrow(peer.SLOT))
+pub const DEFAULT_MEDIA_QUEUES: MediaQueues = MediaQueues(ingress_packets: 1024,
+    ingress_bytes: 4194304, egress_packets: 1024, egress_bytes: 1048576, socket_slots: 256,
+    datagram_bytes: int.narrow(peer.SLOT))
 
 /// Let each homed session contribute a batch to a burst. The baseline covers
 /// smaller units and retains the independently funded ingress and egress rooms.
@@ -156,7 +161,8 @@ pub fn media_queues(sessions: u32) -> MediaQueues {
 /// NET-16 reserves 256 bytes in each receive slot for metadata. Slots are aligned
 /// to 8 bytes and have a minimum stride of 1,536 bytes.
 pub fn udp_options(slots: u32, datagram_bytes: u16) -> Option[UdpOptions] {
-    if slots == 0 || slots > 32768 || slots & (slots - 1) != 0 || datagram_bytes == 0 || datagram_bytes > 65507 {
+    if slots == 0 || slots > 32768 || slots & (slots - 1) != 0 || datagram_bytes == 0 ||
+        datagram_bytes > 65507 {
         return None
     }
     let width: u32 = int.widen(datagram_bytes)
@@ -168,7 +174,8 @@ pub fn queues_valid(q: MediaQueues) -> bool {
     let Some(_) = udp_options(q.socket_slots, q.datagram_bytes) else {
         return false
     }
-    q.ingress_packets != 0 && q.ingress_packets < 4194304 && q.ingress_bytes < 1099511627776 && q.egress_packets != 0 && q.egress_bytes >= int.widen(q.datagram_bytes)
+    q.ingress_packets != 0 && q.ingress_packets < 4194304 && q.ingress_bytes < 1099511627776 &&
+        q.egress_packets != 0 && q.egress_bytes >= int.widen(q.datagram_bytes)
 }
 
 // CONC-17 reserves the connection header, its inline slots and its content room.
@@ -180,7 +187,8 @@ fn connection_bytes(element: u64, slots: u64, content: u64) -> u64 {
 /// and media inboxes at their byte budgets, its outbox, its receive, batch and slot
 /// buffers, `socket`'s slots, and its router's row lists at `pool`
 /// (`router.reserve_pool`). Its ledger starts at its `unit_bytes` less this.
-pub fn fixed_bytes(index: u16, units: u16, plane: Plane, q: MediaQueues, pool: router.PoolBounds) -> u64 {
+pub fn fixed_bytes(index: u16, units: u16, plane: Plane, q: MediaQueues, pool: router.PoolBounds) ->
+    u64 {
     if !queues_valid(q) {
         return 0xffffffffffffffff
     }
@@ -188,10 +196,12 @@ pub fn fixed_bytes(index: u16, units: u16, plane: Plane, q: MediaQueues, pool: r
         return 0xffffffffffffffff
     }
     let boxes = virtual_inbox_bytes(index, units, plane, q)
-    let packet_bytes = int.saturating_add(priced(bytes[UdpTx], q.egress_packets), priced(bytes[peer.Tag], q.egress_packets))
+    let packet_bytes = int.saturating_add(priced(bytes[UdpTx], q.egress_packets), priced(
+        bytes[peer.Tag], q.egress_packets))
     let out = int.saturating_add(priced(1, q.egress_bytes), packet_bytes)
     let width: u64 = int.widen(q.datagram_bytes)
-    let buffers = priced(1, RECEIVE_BATCH * width) + priced(bytes[UdpPacket], RECEIVE_BATCH) + priced(1, width)
+    let buffers = priced(1, RECEIVE_BATCH * width) + priced(bytes[UdpPacket], RECEIVE_BATCH) +
+        priced(1, width)
     let UdpOptions(slots: n, slot_bytes: each) = socket
     let slots: u64 = int.widen(n)
     let rows = match router.pool_bytes(pool) {
@@ -203,7 +213,8 @@ pub fn fixed_bytes(index: u16, units: u16, plane: Plane, q: MediaQueues, pool: r
 }
 
 pub fn virtual_inbox_bytes(index: u16, units: u16, plane: Plane, q: MediaQueues) -> u64 {
-    connection_bytes(bytes[ControlMessage], control_slots(index, units, plane), 0) + connection_bytes(bytes[router.Carried], q.ingress_packets, q.ingress_bytes)
+    connection_bytes(bytes[ControlMessage], control_slots(index, units, plane), 0) +
+        connection_bytes(bytes[router.Carried], q.ingress_packets, q.ingress_bytes)
 }
 
 /// Reserve the unit's router row lists at `pool` before it serves any room (RTC-10
@@ -243,30 +254,38 @@ pub fn control_slots(index: u16, units: u16, plane: Plane) -> u64 {
 
 /// One unit's inboxes and doors. `addr` is the address of the socket it will run on;
 /// the control inbox is sized by `control_slots`.
-pub fn inboxes(addr: Addr, index: u16, units: u16, plane: Plane) -> Result[(Doors, Inbox[ControlMessage], Inbox[router.Carried]), router.RouterError] {
+pub fn inboxes(addr: Addr, index: u16, units: u16, plane: Plane) -> Result[(Doors, Inbox[
+    ControlMessage], Inbox[router.Carried]), router.RouterError] {
     inboxes_with(addr, index, units, plane, DEFAULT_MEDIA_QUEUES)
 }
 
-pub fn inboxes_with(addr: Addr, index: u16, units: u16, plane: Plane, q: MediaQueues) -> Result[(Doors, Inbox[ControlMessage], Inbox[router.Carried]), router.RouterError] {
+pub fn inboxes_with(addr: Addr, index: u16, units: u16, plane: Plane, q: MediaQueues) -> Result[(
+    Doors, Inbox[ControlMessage], Inbox[router.Carried]), router.RouterError] {
     let slots = control_slots(index, units, plane)
     // Control payloads are inline. Shared Opus parameters keep their original charge.
-    let c: Result[(Client[ControlMessage], Inbox[ControlMessage]), Capacity] = conn.new(slots, bytes 0)
+    let c: Result[(Client[ControlMessage], Inbox[ControlMessage]), Capacity] = conn.new(slots,
+        bytes 0)
     let (control, take control_in) = c ?=> |x| Capacity(x)
-    let m: Result[(Client[router.Carried], Inbox[router.Carried]), Capacity] = conn.new(q.ingress_packets, bytes q.ingress_bytes)
+    let m: Result[(Client[router.Carried], Inbox[router.Carried]), Capacity] = conn.new(
+        q.ingress_packets, bytes q.ingress_bytes)
     let (media, take media_in) = m ?=> |x| Capacity(x)
     Ok((Doors(control: control, media: media, addr: addr), take control_in, take media_in))
 }
 
 /// Unit `index` of `list.len(doors)` units, over its own inboxes. `doors` names every
 /// unit's doors in unit order, its own included.
-pub fn unit(r: Random, index: u16, doors: List[Doors], take control: Inbox[ControlMessage], take media: Inbox[router.Carried], out_bytes: u64, out_packets: u64, plane: Plane) -> Result[Unit, router.RouterError] {
+pub fn unit(r: Random, clock: Clock, index: u16, doors: List[Doors], take control: Inbox[
+    ControlMessage], take media: Inbox[router.Carried], out_bytes: u64, out_packets: u64,
+    plane: Plane) -> Result[Unit, router.RouterError] {
     let mut queues = DEFAULT_MEDIA_QUEUES
     queues.egress_bytes = out_bytes
     queues.egress_packets = out_packets
-    unit_with(r, index, doors, take control, take media, queues, plane)
+    unit_with(r, clock, index, doors, take control, take media, queues, plane)
 }
 
-pub fn unit_with(r: Random, index: u16, doors: List[Doors], take control: Inbox[ControlMessage], take media: Inbox[router.Carried], q: MediaQueues, plane: Plane) -> Result[Unit, router.RouterError] {
+pub fn unit_with(r: Random, clock: Clock, index: u16, doors: List[Doors], take control: Inbox[
+    ControlMessage], take media: Inbox[router.Carried], q: MediaQueues, plane: Plane) -> Result[
+    Unit, router.RouterError] {
     if list.len(doors) > int.widen(router.UNITS_MAX) {
         return Error(Limit(int.widen(router.UNITS_MAX)))
     }
@@ -280,9 +299,16 @@ pub fn unit_with(r: Random, index: u16, doors: List[Doors], take control: Inbox[
     list.try_reserve(mut slot, width) ?=> |c| Capacity(c)
     let mut all: List[Doors] = list.new()
     for d in doors {
-        list.push(mut all, Doors(control: conn.client(d.control), media: conn.client(d.media), addr: d.addr))
+        list.push(mut all, Doors(control: conn.client(d.control), media: conn.client(d.media),
+            addr: d.addr))
     }
-    Ok(Unit(r: router.on_unit(r, index), index: index, virtual_mask: 0, virtual: None, cascade: None, bridge_replies: list.new(), cascade_replies: list.new(), doors: take all, control: take control, media: take media, out: take out, rx: take rx, batch: take batch, slot: take slot, datagram_bytes: width, rung: 0, acks: list.new(), counts: UnitCounts(media: 0, asks: 0, replies: 0, forged: 0, full: 0, refused: 0, truncated: 0), limit: 0, tapping: false, tap: list.new(), plane: plane, timing: DEFAULT_TIMING, last_room: 0, calls: list.new(), cursor: None, ordinary: 0, held: list.new(), events: list.new()))
+    Ok(Unit(r: router.on_unit(r, clock, index), index: index, virtual_mask: 0, virtual: None,
+        cascade: None, bridge_replies: list.new(), cascade_replies: list.new(), doors: take all,
+        control: take control, media: take media, out: take out, rx: take rx, batch: take batch,
+        slot: take slot, datagram_bytes: width, rung: 0, acks: list.new(), counts: UnitCounts(
+        media: 0, asks: 0, replies: 0, forged: 0, full: 0, refused: 0, truncated: 0), limit: 0,
+        tapping: false, tap: list.new(), plane: plane, timing: DEFAULT_TIMING, last_room: 0,
+        calls: list.new(), cursor: None, ordinary: 0, held: list.new(), events: list.new()))
 }
 
 pub fn router_of(u: Unit) -> View[router.Router] in u {
@@ -319,7 +345,8 @@ pub fn take_tap(mut u: Unit) -> List[Sent] {
 /// Take the events since the last call: `Fenced` after a revoke returns (RTC-7).
 /// Hand a participant's answer to its re-offer to the session's home unit (RTC-4), on
 /// the control unit.
-pub fn answer_reoffer(mut u: Unit, room: peer.RoomId, who: peer.Gen, version: u64, take text: Bytes) -> Result[(), router.RouterError] {
+pub fn answer_reoffer(mut u: Unit, room: peer.RoomId, who: peer.Gen, version: u64,
+    take text: Bytes) -> Result[(), router.RouterError] {
     router.answer_reoffer(mut u.r, room, who, version, take text)?
     deal(mut u)
     Ok(())
@@ -415,7 +442,9 @@ fn calls_of(mut u: Unit, room: peer.RoomId) -> u64 {
     if let Some(i) = calls_at(u, room) {
         return i
     }
-    list.push(mut u.calls, Calls(room: room, seq: 0, pending: list.new(), change: None, home: 0, rest: false, fence: false, waiting: 0, unposted: 0, fmtp: None, answer: None, answers: list.new()))
+    list.push(mut u.calls, Calls(room: room, seq: 0, pending: list.new(), change: None, home: 0,
+        rest: false, fence: false, waiting: 0, unposted: 0, fmtp: None, answer: None,
+        answers: list.new()))
     list.len(u.calls) - 1
 }
 
@@ -484,14 +513,16 @@ fn admit(mut u: Unit, now: u64) {
 
 fn start_call(mut u: Unit, now: u64, i: u64, c: router.Change, fence: bool) {
     let change: router.Change = match c {
-        Publish(room: room, who: who, section: section, id: _, shape: _) => Publish(room: room, who: who, section: section, id: router.next_publication(mut u.r), shape: None),
+        Publish(room: room, who: who, section: section, id: _, shape: _) => Publish(room: room,
+            who: who, section: section, id: router.next_publication(mut u.r), shape: None),
         PublishRemote(room: room, who: who, section: section, id: id, shape: shape, via: via) => {
             let assigned = if id == PublicationId(0) {
                 router.next_publication(mut u.r)
             } else {
                 id
             }
-            PublishRemote(room: room, who: who, section: section, id: assigned, shape: shape, via: via)
+            PublishRemote(room: room, who: who, section: section, id: assigned, shape: shape,
+                via: via)
         },
         other => other,
     }
@@ -529,7 +560,8 @@ fn start_call(mut u: Unit, now: u64, i: u64, c: router.Change, fence: bool) {
 /// The next answer of `room`'s calls, once every unit a call waits on has
 /// acknowledged it; answers come in the order the calls were admitted. A revoke's
 /// answer is followed by `Event.Fenced` (RTC-7).
-pub fn finished(mut u: Unit, room: peer.RoomId) -> Option[Result[router.Answer, router.RouterError]] {
+pub fn finished(mut u: Unit, room: peer.RoomId) -> Option[Result[router.Answer,
+    router.RouterError]] {
     let i = calls_at(u, room)?
     if list.len(u.calls[i].answers) == 0 {
         return None
@@ -537,12 +569,14 @@ pub fn finished(mut u: Unit, room: peer.RoomId) -> Option[Result[router.Answer, 
     let Done(change: change, answer: take a) = list.remove(mut u.calls[i].answers, 0)
     if let Ok(_) = a {
         if let Revoke(room: _, id: id, epoch: epoch) = change {
-            list.push(mut u.events, Fenced(peer.Participant(gen: Gen(id: id, epoch: epoch), room: room)))
+            list.push(mut u.events, Fenced(peer.Participant(gen: Gen(id: id, epoch: epoch),
+                room: room)))
         }
     }
     // A room no longer open with nothing pending, in flight or unanswered keeps no
     // record: room ids are never reused.
-    let idle = list.len(u.calls[i].pending) == 0 && list.len(u.calls[i].answers) == 0 && !flying(u.calls[i])
+    let idle = list.len(u.calls[i].pending) == 0 && list.len(u.calls[i].answers) == 0 && !flying(
+        u.calls[i])
     if idle && !router.room_open(u.r, room) {
         let _ = list.remove(mut u.calls, i)
     }
@@ -559,7 +593,8 @@ fn order(mut u: Unit, i: u64, to: u16) {
     let bit: u64 = 1 << k
     let room = u.calls[i].room
     let seq = u.calls[i].seq
-    match conn.try_send(u.doors[k].control, ControlMessage(step: Order(room: room, seq: seq, change: c), opus_fmtp: clone(u.calls[i].fmtp))) {
+    match conn.try_send(u.doors[k].control, ControlMessage(step: Order(room: room, seq: seq,
+        change: c), opus_fmtp: clone(u.calls[i].fmtp))) {
         Ok(()) => {
             u.calls[i].unposted = u.calls[i].unposted & ~bit
             u.rung = u.rung | bit
@@ -590,7 +625,8 @@ fn repost(mut u: Unit) {
 }
 
 // One unit's answer to `room`'s call in flight.
-fn answered(mut u: Unit, now: u64, room: peer.RoomId, seq: u64, from: u16, take a: Result[router.Answer, router.RouterError], fmtp: Option[Shared[Bytes]]) {
+fn answered(mut u: Unit, now: u64, room: peer.RoomId, seq: u64, from: u16, take a: Result[
+    router.Answer, router.RouterError], fmtp: Option[Shared[Bytes]]) {
     let Some(i) = calls_at(u, room) else {
         return
     }
@@ -624,7 +660,8 @@ fn answered(mut u: Unit, now: u64, room: peer.RoomId, seq: u64, from: u16, take 
     }
     u.calls[i].answer = Some(take a)
     let given: router.Change = match change {
-        Publish(room: _, who: who, section: section, id: id, shape: _) => Publish(room: room, who: who, section: section, id: id, shape: shape),
+        Publish(room: _, who: who, section: section, id: id, shape: _) => Publish(room: room,
+            who: who, section: section, id: id, shape: shape),
         other => other,
     }
     u.calls[i].change = Some(given)
@@ -682,16 +719,24 @@ pub fn take_control(mut u: Unit, now: u64) {
                 let published = applied_opus_fmtp(u, c, a)
                 ack(mut u, room, seq, take a, take published)
             },
-            Ok(ControlMessage(step: Ack(room: room, seq: seq, unit: k, answer: a), opus_fmtp: fmtp)) => answered(mut u, now, room, seq, k, a, fmtp),
-            Ok(ControlMessage(step: Fault(room: room, unit: _, error: take e), opus_fmtp: _)) => list.push(mut u.events, Fault(room: room, error: take e)),
-            Ok(ControlMessage(step: BridgeAck(room: room, serial: serial, unit: from, answer: take a), opus_fmtp: _)) => {
-                if u.index == 0 && u.virtual == virtual_unit(from) && u.virtual != None && router.room_open(u.r, room) {
-                    list.push(mut u.bridge_replies, BridgeReply(room: room, serial: serial, answer: take a))
+            Ok(ControlMessage(step: Ack(room: room, seq: seq, unit: k, answer: a),
+                opus_fmtp: fmtp)) => answered(mut u, now, room, seq, k, a, fmtp),
+            Ok(ControlMessage(step: Fault(room: room, unit: _, error: take e), opus_fmtp: _)) =>
+                list.push(mut u.events, Fault(room: room, error: take e)),
+            Ok(ControlMessage(step: BridgeAck(room: room, serial: serial, unit: from,
+                answer: take a), opus_fmtp: _)) => {
+                if u.index == 0 && u.virtual == virtual_unit(from) && u.virtual != None &&
+                    router.room_open(u.r, room) {
+                    list.push(mut u.bridge_replies, BridgeReply(room: room, serial: serial,
+                        answer: take a))
                 }
             },
-            Ok(ControlMessage(step: CascadeAck(room: room, serial: serial, unit: from, answer: take a), opus_fmtp: _)) => {
-                if u.index == 0 && u.cascade == virtual_unit(from) && u.cascade != None && router.room_open(u.r, room) {
-                    list.push(mut u.cascade_replies, CascadeReply(room: room, serial: serial, answer: take a))
+            Ok(ControlMessage(step: CascadeAck(room: room, serial: serial, unit: from,
+                answer: take a), opus_fmtp: _)) => {
+                if u.index == 0 && u.cascade == virtual_unit(from) && u.cascade != None &&
+                    router.room_open(u.r, room) {
+                    list.push(mut u.cascade_replies, CascadeReply(room: room, serial: serial,
+                        answer: take a))
                 }
             },
             Ok(ControlMessage(step: CascadePropose(change: change), opus_fmtp: _)) => {
@@ -723,16 +768,19 @@ pub fn take_control(mut u: Unit, now: u64) {
     }
 }
 
-fn applied_opus_fmtp(u: Unit, c: router.Change, answer: Result[router.Answer, router.RouterError]) -> Option[Shared[Bytes]] {
+fn applied_opus_fmtp(u: Unit, c: router.Change, answer: Result[router.Answer,
+    router.RouterError]) -> Option[Shared[Bytes]] {
     if let Ok(Shaped(id: _, shape: _)) = answer {
         return router.published_opus_fmtp(u.r, c)
     }
     None
 }
 
-fn ack(mut u: Unit, room: peer.RoomId, seq: u64, take a: Result[router.Answer, router.RouterError], take fmtp: Option[Shared[Bytes]]) {
+fn ack(mut u: Unit, room: peer.RoomId, seq: u64, take a: Result[router.Answer, router.RouterError],
+    take fmtp: Option[Shared[Bytes]]) {
     let index = u.index
-    list.push(mut u.acks, ControlMessage(step: Ack(room: room, seq: seq, unit: index, answer: take a), opus_fmtp: take fmtp))
+    list.push(mut u.acks, ControlMessage(step: Ack(room: room, seq: seq, unit: index,
+        answer: take a), opus_fmtp: take fmtp))
     retry_acks(mut u)
 }
 
@@ -768,7 +816,8 @@ pub fn take_media(mut u: Unit, now: u64) {
             Ok(take m) => {
                 taken += 1
                 match m.carry {
-                    Media(room: _, publication: _, src: _, m: _, handle: _, speaking: _, rate: _, dropped: _) => {
+                    Media(room: _, publication: _, src: _, m: _, handle: _, speaking: _, rate: _,
+                        dropped: _) => {
                         u.counts.media += 1
                     },
                     Ask(room: _, publication: _, src: _, dst: _, ask: _) => {
@@ -862,7 +911,8 @@ fn route_held(mut u: Unit, now: u64) {
 }
 
 /// Route one datagram that `from` sent to this unit's socket.
-pub fn take_datagram(mut u: Unit, now: u64, from: Addr, data: Bytes) -> Result[(), router.RouterError] {
+pub fn take_datagram(mut u: Unit, now: u64, from: Addr, data: Bytes) -> Result[(),
+    router.RouterError] {
     if list.len(data) == 0 {
         if !sibling(u, from) {
             u.counts.forged += 1
@@ -899,9 +949,12 @@ fn deal(mut u: Unit) {
     // The control unit's RTC-6 notices become events.
     for take n in router.take_notices(mut u.r) {
         match take n {
-            Layers(room: room, publication: p, mask: mask) => list.push(mut u.events, Layers(room: room, publication: p, mask: mask)),
-            Speakers(room: room, top: top, count: count) => list.push(mut u.events, Speakers(room: room, top: top, count: count)),
-            Offer(who: who, version: version, text: take text) => list.push(mut u.events, Offer(who: who, version: version, text: take text)),
+            Layers(room: room, publication: p, mask: mask) => list.push(mut u.events, Layers(
+                room: room, publication: p, mask: mask)),
+            Speakers(room: room, top: top, count: count) => list.push(mut u.events, Speakers(
+                room: room, top: top, count: count)),
+            Offer(who: who, version: version, text: take text) => list.push(mut u.events, Offer(
+                who: who, version: version, text: take text)),
             Shut(who: who) => list.push(mut u.events, Shut(who: who)),
             // A worker's fault goes to the control unit with its acknowledgements,
             // which are retried, never dropped, when its inbox is full.
@@ -910,7 +963,8 @@ fn deal(mut u: Unit) {
                     list.push(mut u.events, Fault(room: room, error: take e))
                 } else {
                     let index = u.index
-                    list.push(mut u.acks, ControlMessage(step: Fault(room: room, unit: index, error: take e), opus_fmtp: None))
+                    list.push(mut u.acks, ControlMessage(step: Fault(room: room, unit: index,
+                        error: take e), opus_fmtp: None))
                     retry_acks(mut u)
                 }
             },
@@ -940,7 +994,7 @@ fn deal(mut u: Unit) {
 /// step 2: `out` and the uncommitted suffix alike), and answer how many to pass to
 /// `udp_send`.
 pub fn ready(mut u: Unit) -> u64 {
-    let _ = router.purge(u.r, mut u.out)
+    let _ = router.purge_for_send(u.r, mut u.out)
     let n = list.len(u.out.pkts)
     if u.limit != 0 && n > u.limit {
         u.limit
@@ -950,19 +1004,9 @@ pub fn ready(mut u: Unit) -> u64 {
 }
 
 /// CAS-5: Set a room's lease deadline on this media unit, checked where media leaves.
-pub fn set_lease_deadline(mut u: Unit, room: peer.RoomId, deadline_ms: Option[u64], guard_ms: u32) {
+pub fn set_lease_deadline(mut u: Unit, room: peer.RoomId, deadline_ms: Option[router.BootMs],
+    guard_ms: u32) {
     router.set_lease_deadline(mut u.r, room, deadline_ms, guard_ms)
-}
-
-/// CAS-5: Send-step pre-check at `now_ms`: drops fenced and lease-expired media before `udp_send`.
-pub fn ready_at(mut u: Unit, now_ms: u64) -> u64 {
-    let _ = router.purge_at(u.r, now_ms, mut u.out)
-    let n = list.len(u.out.pkts)
-    if u.limit != 0 && n > u.limit {
-        u.limit
-    } else {
-        n
-    }
 }
 
 /// The send step's second half: the first `k` datagrams were committed. What
@@ -975,7 +1019,8 @@ fn advance(mut u: Unit, k: u64, sent: bool) {
     if sent && u.tapping {
         for i in 0u64 .. k {
             let UdpTx(to, at, len, ecn: _) = u.out.pkts[i]
-            list.push(mut u.tap, Sent(to: to, tag: u.out.tags[i], data: copy_out(u.out.data, at, len)))
+            list.push(mut u.tap, Sent(to: to, tag: u.out.tags[i], data: copy_out(u.out.data, at,
+                len)))
         }
     }
     let n = list.len(u.out.pkts)

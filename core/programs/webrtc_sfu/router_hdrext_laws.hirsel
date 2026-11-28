@@ -4,7 +4,8 @@
 fn oriented_offer() -> Bytes {
     let mut b = minimal_head(b" s")
     list.append(mut b, minimal_video(b"96", b"s", true))
-    list.append(mut b, b"a=sendonly\na=rtpmap:96 VP8/90000\na=rtcp-fb:96 nack\na=rtcp-fb:96 nack pli\na=extmap:2 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id\na=extmap:3 urn:3gpp:video-orientation\na=extmap:4 http://www.webrtc.org/experiments/rtp-hdrext/abs-capture-time\na=rid:q send\na=rid:h send\na=rid:f send\na=simulcast:send q;h;f\n")
+    list.append(mut b,
+        b"a=sendonly\na=rtpmap:96 VP8/90000\na=rtcp-fb:96 nack\na=rtcp-fb:96 nack pli\na=extmap:2 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id\na=extmap:3 urn:3gpp:video-orientation\na=extmap:4 http://www.webrtc.org/experiments/rtp-hdrext/abs-capture-time\na=rid:q send\na=rid:h send\na=rid:f send\na=simulcast:send q;h;f\n")
     take b
 }
 
@@ -14,7 +15,8 @@ fn oriented_offer() -> Bytes {
 fn oriented_viewer() -> Bytes {
     let mut b = minimal_head(b" d")
     recv_section(mut b, b"d", b"96", b"", b"1", b"")
-    list.append(mut b, b"a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay\na=extmap:6 urn:3gpp:video-orientation\na=extmap:7 http://www.webrtc.org/experiments/rtp-hdrext/abs-capture-time\n")
+    list.append(mut b,
+        b"a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay\na=extmap:6 urn:3gpp:video-orientation\na=extmap:7 http://www.webrtc.org/experiments/rtp-hdrext/abs-capture-time\n")
     take b
 }
 
@@ -37,7 +39,8 @@ fn capture_bytes(k: u64) -> Bytes {
 
 // One frame of encoding e, sent as one marked packet with the frame's capture time
 // and, when `cvo` is given, the CVO byte.
-fn send_oriented(mut r: router.Router, now: u64, mut p: Client, k: u64, e: u32, body: Bytes, cvo: Option[u8], mut out: peer.Outbox) {
+fn send_oriented(mut r: router.Router, now: u64, mut p: Client, k: u64, e: u32, body: Bytes,
+    cvo: Option[u8], mut out: peer.Outbox) {
     let rid = if e == 0 {
         b"q"
     } else if e == 1 {
@@ -71,7 +74,8 @@ fn send_oriented(mut r: router.Router, now: u64, mut p: Client, k: u64, e: u32, 
 
 // Frame k on all three encodings, as a simulcast encoder sends one capture; each
 // payload ends with its encoding's index.
-fn capture(mut r: router.Router, now: u64, mut p: Client, k: u64, key: bool, cvo: Option[u8], mut out: peer.Outbox) {
+fn capture(mut r: router.Router, now: u64, mut p: Client, k: u64, key: bool, cvo: Option[u8],
+    mut out: peer.Outbox) {
     for e in 0u32 .. 3u32 {
         let body = if key {
             vp8_key()
@@ -88,7 +92,8 @@ fn capture(mut r: router.Router, now: u64, mut p: Client, k: u64, key: bool, cvo
 // takes a frame's rotation from its last packet and reads a packet without CVO as 0
 // degrees), the playout delay bytes `delay` when set, and the publisher's
 // abs-capture-time unchanged.
-fn expect_frame(mut s: Client, out: peer.Outbox, k: u64, from: u8, only: bool, cvo: u8, delay: Option[Bytes], take what: String) {
+fn expect_frame(mut s: Client, out: peer.Outbox, k: u64, from: u8, only: bool, cvo: u8,
+    delay: Option[Bytes], take what: String) {
     let got = received(mut s, out)
     let mut byte: Bytes = list.new()
     list.push(mut byte, cvo)
@@ -132,7 +137,7 @@ fn expect_frame(mut s: Client, out: peer.Outbox, k: u64, from: u8, only: bool, c
 /// oracle: 3GPP TS 26.114 section 7.4.5 for the CVO byte (R1 R0 = 01 is 90 degrees), libwebrtc's receiver (rtp_video_stream_receiver2.cc: a frame's rotation is its last packet's, 0 without CVO), and libwebrtc's playout-delay and abs-capture-time READMEs at b2946b39, each value written by hand above.
 @test
 fn rotation_survives_a_layer_switch() -> Result[(), router.RouterError] {
-    let mut r = router.router(provide.random(120))
+    let mut r = router.router(provide.random(120), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), room_limits()))
     let mut out = result.unwrap(peer.outbox(65536, 64))
     let room = room_id()
@@ -152,7 +157,8 @@ fn rotation_survives_a_layer_switch() -> Result[(), router.RouterError] {
     let delay: Option[Bytes] = Some(b"\x00\xa0\x64")
     now = 20 * MS
     capture(mut r, now, mut p, 1, false, None, mut out)
-    expect_frame(mut s, out, 1, 0, true, 1, delay, "a delta frame without CVO was forwarded unrotated")
+    expect_frame(mut s, out, 1, 0, true, 1, delay,
+        "a delta frame without CVO was forwarded unrotated")
     peer.clear_outbox(mut out)
     now = 30 * MS
     result.unwrap(router.set_target(mut r, room, s.who, pa, mid, now, mut out))
@@ -173,7 +179,8 @@ fn rotation_survives_a_layer_switch() -> Result[(), router.RouterError] {
     peer.clear_outbox(mut out)
     now = 50 * MS
     capture(mut r, now, mut p, 4, false, None, mut out)
-    expect_frame(mut s, out, 4, 1, true, 1, delay, "a delta after the switch was forwarded unrotated")
+    expect_frame(mut s, out, 4, 1, true, 1, delay,
+        "a delta after the switch was forwarded unrotated")
     peer.clear_outbox(mut out)
     // The rotation changes to 0 degrees on a delta frame, then holds.
     now = 60 * MS

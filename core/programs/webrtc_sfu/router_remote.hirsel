@@ -9,7 +9,8 @@ fn remote_clock(c: sdp.Codec) -> u32 {
 
 /// Register a remote-origin publication homed on unit 0 with `Origin.Remote(via)`.
 /// Remote encodings start off (`on: false`) and turn on only when local or remote demand arrives.
-fn add_remote_publication(mut r: Router, room: peer.RoomId, who: peer.Gen, section: u8, id: PublicationId, shape: Shape, via: u16) -> Result[Shape, RouterError] {
+fn add_remote_publication(mut r: Router, room: peer.RoomId, who: peer.Gen, section: u8,
+    id: PublicationId, shape: Shape, via: u16) -> Result[Shape, RouterError] {
     if via >= UNITS_MAX {
         return Error(Limit(int.widen(UNITS_MAX)))
     }
@@ -40,7 +41,11 @@ fn add_remote_publication(mut r: Router, room: peer.RoomId, who: peer.Gen, secti
     let mut encodings: List[Encoding] = list.new()
     list.try_reserve(mut encodings, ENCODINGS_MAX) ?=> |c| Capacity(c)
     for _ in 0u8 .. shape.encodings {
-        list.push(mut encodings, Encoding(ssrc: 0, keyframes: rtp.loss.keyframes(shape.fir, MIN_INTERVAL_NS), interval: MIN_INTERVAL_NS, vp9: media_bits.unit.vp9_layers(), rate: 0, counted: 0, planned: 0, idle: false, empty: 0, wanting: 0, demand: 0, on: false, since: None, remote_seq: None, remote_ts: 0, structure: media_bits.dependency.empty(), structure_frame: None, last: None, last_ts: 0, last_marker: false))
+        list.push(mut encodings, Encoding(ssrc: 0, keyframes: rtp.loss.keyframes(shape.fir,
+            MIN_INTERVAL_NS), interval: MIN_INTERVAL_NS, vp9: media_bits.unit.vp9_layers(), rate: 0,
+            counted: 0, planned: 0, idle: false, empty: 0, wanting: 0, demand: 0, on: false,
+            since: None, remote_seq: None, remote_ts: 0, structure: media_bits.dependency.empty(),
+            structure_frame: None, last: None, last_ts: 0, last_marker: false))
     }
     let depth = if shape.codec == Opus {
         rtp.red.MAX_DISTANCE
@@ -50,7 +55,11 @@ fn add_remote_publication(mut r: Router, room: peer.RoomId, who: peer.Gen, secti
     let red = rtp.red.ring(depth) ?=> |c| Capacity(c)
     list.try_reserve(mut r.publications, 1) ?=> |c| Capacity(c)
     let empty_fmtp = shared.share(r.empty)
-    list.push(mut r.publications, Publication(id: id, owner: who, origin: Remote(via: via), home: 0, room: room, section: section, codec: shape.codec, opus_fmtp: take empty_fmtp, pli: shape.pli, fir: shape.fir, encodings: take encodings, ring: Ring(slots: list.new(), handles: list.new()), red: take red, local: 0, clock: remote_clock(shape.codec), window: None, voice: quiet(), dropped: 0, orientation: None))
+    list.push(mut r.publications, Publication(id: id, owner: who, origin: Remote(via: via), home: 0,
+        room: room, section: section, codec: shape.codec, opus_fmtp: take empty_fmtp,
+        pli: shape.pli, fir: shape.fir, encodings: take encodings, ring: Ring(slots: list.new(),
+        handles: list.new()), red: take red, local: 0, clock: remote_clock(shape.codec),
+        window: None, voice: quiet(), dropped: 0, orientation: None))
     r.roster[si].publications += 1
     Ok(shape)
 }
@@ -90,7 +99,7 @@ fn router_canon_ext_map() -> rtp.ext.ExtMap {
 }
 
 fn remote_plan(a: rtp.ext.Allocation) -> peer.Plan {
-    let mut p = peer.Plan(stream: a.stream, active: 0, kbps:[0u32; 4])
+    let mut p = peer.Plan(stream: a.stream, active: 0, kbps: [0u32; 4])
     for s in 0u64 .. 4 {
         if a.masks[s] == 0 {
             continue
@@ -107,7 +116,9 @@ fn remote_plan(a: rtp.ext.Allocation) -> peer.Plan {
 /// CAS-2/CAS-3: Inject one canonical RTP packet from a remote-origin publication
 /// (`Origin.Remote`) directly from an owned `quic.PayloadSlice` into `router_route.spread`.
 /// All RTP payload and extension offsets are 0-relative within `quic.payload_bytes(pkt)`.
-pub fn inject_remote_media(mut r: Router, now: u64, room: peer.RoomId, publication: PublicationId, src: peer.Gen, encoding: u8, take pkt: quic.PayloadSlice, mut out: peer.Outbox) -> Result[(), RouterError] {
+pub fn inject_remote_media(mut r: Router, now: u64, room: peer.RoomId, publication: PublicationId,
+    src: peer.Gen, encoding: u8, take pkt: quic.PayloadSlice, mut out: peer.Outbox) -> Result[(),
+    RouterError] {
     let Some(ri) = room_at(r, room) else {
         count_stale(mut r, None)
         return Ok(())
@@ -116,7 +127,7 @@ pub fn inject_remote_media(mut r: Router, now: u64, room: peer.RoomId, publicati
         count_stale(mut r, Some(ri))
         return Ok(())
     }
-    if lease_expired_room(r, room, now / 1000000) {
+    if lease_expired_room(r, room, boot_time(r.clock)) {
         count_stale(mut r, Some(ri))
         return Ok(())
     }
@@ -226,7 +237,11 @@ pub fn inject_remote_media(mut r: Router, now: u64, room: peer.RoomId, publicati
     } else {
         None
     }
-    let m = peer.MediaIn(section: r.publications[pi].section, encoding: encoding, ssrc: h.ssrc, index: idx, pt: h.pt, ts: h.ts, wide: wide, reset: false, marker: h.marker, payload_at: pay_at, payload_len: pay_len, audio_level: audio_level, voice: voice, layer: layer, dd_at: dd_at, dd_len: dd_len, orientation: orientation, capture: capture, plan: plan)
+    let m = peer.MediaIn(section: r.publications[pi].section, encoding: encoding, ssrc: h.ssrc,
+        index: idx, pt: h.pt, ts: h.ts, wide: wide, reset: false, marker: h.marker,
+        payload_at: pay_at, payload_len: pay_len, audio_level: audio_level, voice: voice,
+        layer: layer, dd_at: dd_at, dd_len: dd_len, orientation: orientation, capture: capture,
+        plan: plan)
     r.publications[pi].encodings[e].ssrc = h.ssrc
     let end = pay_at + pay_len
     measure(mut r, pi, e, end, now, mut out)?
@@ -242,7 +257,8 @@ pub fn inject_remote_media(mut r: Router, now: u64, room: peer.RoomId, publicati
 
 /// CAS-3: Deliver a remote publication's RTCP Sender Report to local down-tracks on this
 /// unit and fan it out to other local units holding down-tracks (never back to `via`).
-pub fn inject_remote_sr(mut r: Router, now: u64, room: peer.RoomId, publication: PublicationId, owner: peer.Gen, encoding: u8, info: rtp.rtcp.SenderInfo) -> Result[(), RouterError] {
+pub fn inject_remote_sr(mut r: Router, now: u64, room: peer.RoomId, publication: PublicationId,
+    owner: peer.Gen, encoding: u8, info: rtp.rtcp.SenderInfo) -> Result[(), RouterError] {
     let Some(ri) = room_at(r, room) else {
         count_stale(mut r, None)
         return Ok(())
@@ -279,7 +295,8 @@ pub fn inject_remote_sr(mut r: Router, now: u64, room: peer.RoomId, publication:
     remote = remote & ~(1u64 << int.widen(r.unit))
     for u in 0u64 .. 64 {
         if (remote >> u) & 1 == 1 {
-            post_bare(mut r, int.narrow(u), Sender(room: room, publication: publication, owner: owner, source: src, info: info))
+            post_bare(mut r, int.narrow(u), Sender(room: room, publication: publication,
+                owner: owner, source: src, info: info))
         }
     }
     Ok(())
@@ -287,7 +304,8 @@ pub fn inject_remote_sr(mut r: Router, now: u64, room: peer.RoomId, publication:
 
 /// Request a keyframe for `publication` encoding `encoding`, coalesced through the
 /// publication's single `rtp.loss.Keyframes` throttle on its home unit.
-pub fn request_keyframe(mut r: Router, now: u64, room: peer.RoomId, publication: PublicationId, encoding: u8, why: rtp.loss.Why, mut out: peer.Outbox) -> Result[(), RouterError] {
+pub fn request_keyframe(mut r: Router, now: u64, room: peer.RoomId, publication: PublicationId,
+    encoding: u8, why: rtp.loss.Why, mut out: peer.Outbox) -> Result[(), RouterError] {
     let Some(pi) = publication_at(r, room, publication) else {
         return Error(NoPublication)
     }
@@ -297,7 +315,8 @@ pub fn request_keyframe(mut r: Router, now: u64, room: peer.RoomId, publication:
 /// RTC-6 keyframe requests: one `Keyframes` per publication encoding coalesces every
 /// down-track's ask. `Switch` asks for a FIR when the publisher negotiated `ccm fir`;
 /// otherwise, and for `Loss`, a PLI, sent only when it negotiated `nack pli`.
-fn keyframe(mut r: Router, now: u64, pi: u64, encoding: u8, why: rtp.loss.Why, mut out: peer.Outbox) -> Result[(), RouterError] {
+fn keyframe(mut r: Router, now: u64, pi: u64, encoding: u8, why: rtp.loss.Why,
+    mut out: peer.Outbox) -> Result[(), RouterError] {
     let e: u64 = int.widen(encoding)
     if e >= list.len(r.publications[pi].encodings) {
         return Ok(())
@@ -327,7 +346,8 @@ fn keyframe(mut r: Router, now: u64, pi: u64, encoding: u8, why: rtp.loss.Why, m
             if v != r.unit {
                 let room = r.publications[pi].room
                 let id = r.publications[pi].id
-                post_bare(mut r, v, Key(room: room, publication: id, encoding: encoding, why: out_why))
+                post_bare(mut r, v, Key(room: room, publication: id, encoding: encoding,
+                    why: out_why))
             }
         }
         return Ok(())

@@ -33,7 +33,8 @@ fn voiced(mut cs: srtp.Session, n: u64, level: u8, v: bool) -> Bytes {
     let mut w = rtp.ext.writer()
     result.unwrap(rtp.ext.put(mut w, m, Mid, b"a", 0, 1))
     result.unwrap(rtp.ext.put_level(mut w, m, v, level))
-    let f = rtp.header.Fields(marker: false, pt: 111, seq: int.truncate(n), ts: int.truncate(960 * n), ssrc: MEDIA_SSRC)
+    let f = rtp.header.Fields(marker: false, pt: 111, seq: int.truncate(n), ts: int.truncate(960 *
+        n), ssrc: MEDIA_SSRC)
     let mut b: Bytes = list.with_capacity(1500)
     let _ = result.unwrap(rtp.header.write(f, view w, mut b))
     list.append(mut b, b"\xfc\xff\xfe")
@@ -42,7 +43,8 @@ fn voiced(mut cs: srtp.Session, n: u64, level: u8, v: bool) -> Bytes {
 }
 
 fn speaker_limits(n: u8) -> router.RoomLimits {
-    router.RoomLimits(participants: 16, ids: 16, publications: 8, down_tracks: 8, audio_forward: n, pause_delay_ms: 5000, pause: false)
+    router.RoomLimits(participants: 16, ids: 16, publications: 8, down_tracks: 8, audio_forward: n,
+        pause_delay_ms: 5000, pause: false)
 }
 
 // Round `k` of 20 ms packets falls at 10 ms + 20 ms k.
@@ -50,7 +52,8 @@ fn round_at(k: u64) -> u64 {
     10 * MS + 20 * MS * k
 }
 
-fn scores_are(r: router.Router, ps: List[router.PublicationId], want: Inline[i64, 4], take what: String) {
+fn scores_are(r: router.Router, ps: List[router.PublicationId], want: Inline[i64, 4],
+    take what: String) {
     for i in 0u64 .. 4u64 {
         if router.speaker_score(r, room_id(), ps[i]) != Some(want[i]) {
             fail(take what)
@@ -103,7 +106,7 @@ fn w12_packet(p: u64, k: u64) -> Option[(u64, u8)] {
 /// oracle: RTC-6 by hand (oracle-w12-w13.py in the S6 lane dir repeats it from the formula alone): window 1 gives 2/3 of amp(10) = 13816, of floor(6554 · 8/20) = 2621 → 1747, and of floor(4135 · 9/20) = 1860 and floor(2325 · 16/20) = 1860 → 1240 each (floats 1860.77 and 1860.24 would order them); window 2 gives 13816 + floor(6908 · 2/3) = 18421, 0 below 160 ms, and 1240 + floor(620 · 2/3) = 1653; then 1791 and 1837. Ticks fall on 400 ms: [1, 2, 3, 4] at 800 ms, [1, 3, 4] at 1,200 ms, [3, 4] at 1,600 ms once participant 1's last packet (810 ms) is 800 ms old, and nothing at 2,000 ms.
 @test
 fn active_speaker_scores() -> Result[(), router.RouterError] {
-    let mut r = router.router(provide.random(120))
+    let mut r = router.router(provide.random(120), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), speaker_limits(0)))
     let mut out = result.unwrap(peer.outbox(65536, 64))
     let mut cs: List[Client] = list.new()
@@ -157,7 +160,8 @@ fn active_speaker_scores() -> Result[(), router.RouterError] {
             scores_are(r, ps,[13816i64, 1747i64, 1240i64, 1240i64], "window 1 scores")
         }
         if k == 40 {
-            scores_are(r, ps,[18421i64, 0i64, 1653i64, 1653i64], "window 2 scores: the reordered packet changes nothing and 160 ms is the floor")
+            scores_are(r, ps,[18421i64, 0i64, 1653i64, 1653i64],
+                "window 2 scores: the reordered packet changes nothing and 160 ms is the floor")
         }
         if k == 60 {
             scores_are(r, ps,[18421i64, 0i64, 1791i64, 1791i64], "window 3 scores")
@@ -240,7 +244,7 @@ fn w13_level(p: u64, k: u64) -> u8 {
 /// oracle: RTC-6 by hand: the rank schedule of `forwards` (window scores 2/3 of amp(5), amp(10), amp(15), amp(25), then amp(0) for speaker 4); outbound numbers run first, first + 1, … per down-track over every forwarded packet; the level byte's low seven bits are the publisher's; on `vad=on` legs `V` is the publisher's raw bit for speakers 1 (1) and 2 (0), which negotiated vad, and the speaking state (1) for 3 and 4, whose raw bits are 0 and 1; `vad=off` writes 0, and the absent leg has no level element.
 @test
 fn audio_forward_gate() -> Result[(), router.RouterError] {
-    let mut r = router.router(provide.random(130))
+    let mut r = router.router(provide.random(130), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), speaker_limits(2)))
     let mut out = result.unwrap(peer.outbox(65536, 64))
     let mut talkers: List[Client] = list.new()
@@ -391,7 +395,7 @@ fn quiet_heard(p: u64, k: u64) -> bool {
 /// oracle: RTC-6 by hand, and Jitsi's loudest-N routing (DominantSpeakerIdentification.updateLoudestList ranks every endpoint by smoothed energy, with no speaking threshold). Windows of 20 packets of 960 ticks close at rounds 20, 40 and 60; the first packet adds no duration, so each window counts 19,200 ticks against the 7,680 floor. Window 1: the loud one's score 2/3 of amp(10) = 13,816 (speaking); the quiet one's murmur 2/3 of amp(45) = 246 and the faint one's 2/3 of amp(80) = 4 (scores 0: not speaking); the silent one's 0 (level 127 is not audible). So from round 20 the loud one takes one slot and the free one goes to the quiet one (246 > 4); the silent one never has a slot. Window 2 keeps the loud one speaking (19 of 20 packets at -10 dBov: 19,687, score 17,730). Window 3 has no active packet, so its score is 0 at its own round-60 packet, which is held: two slots are free from round 60, for the quiet (328) and the faint (6) one. The listener never hears more than two.
 @test
 fn quiet_speakers_fill_free_slots() -> Result[(), router.RouterError] {
-    let mut r = router.router(provide.random(170))
+    let mut r = router.router(provide.random(170), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), speaker_limits(2)))
     let mut out = result.unwrap(peer.outbox(65536, 64))
     let mut talkers: List[Client] = list.new()
@@ -404,7 +408,8 @@ fn quiet_speakers_fill_free_slots() -> Result[(), router.RouterError] {
     let base: router.Target = Layer(encoding: 0, spatial: 0, temporal: 0)
     let mut ssrcs: Inline[u32, 4] =[0u32; 4]
     for p in 0u64 .. 4u64 {
-        result.unwrap(router.subscribe(mut r, room_id(), l.who, ps[p], int.narrow(p), base, 0, mut out))
+        result.unwrap(router.subscribe(mut r, room_id(), l.who, ps[p], int.narrow(p), base, 0,
+            mut out))
         let (m, _) = option.unwrap(router.track_ssrcs(r, room_id(), l.who, ps[p]))
         ssrcs[p] = m
     }
@@ -456,7 +461,7 @@ fn quiet_speakers_fill_free_slots() -> Result[(), router.RouterError] {
 /// oracle: once a 400 ms window closes, the only sender with audible media takes the one forwarding slot. Measured 127 is silent. Missing levels neither set a speaker score nor appear in outgoing RTP.
 @test
 fn audio_forward_without_level() -> Result[(), router.RouterError] {
-    let mut r = router.router(provide.random(180))
+    let mut r = router.router(provide.random(180), test_lease_clock())
     result.unwrap(router.open_room(mut r, room_id(), speaker_limits(1)))
     let mut out = result.unwrap(peer.outbox(65536, 64))
     let mut silent = admit(mut r, 181, speaker_offer(b" vad=on"), 1)
@@ -478,7 +483,8 @@ fn audio_forward_without_level() -> Result[(), router.RouterError] {
             fail("measured level 127 took the forwarding slot")
         }
         peer.clear_outbox(mut out)
-        let packet = media_carrying(mut active.cs, MEDIA_SSRC, int.truncate(k), int.truncate(960 * k), b"a", 111, b"\x78\x30\x2c\x33")
+        let packet = media_carrying(mut active.cs, MEDIA_SSRC, int.truncate(k), int.truncate(960 *
+            k), b"a", 111, b"\x78\x30\x2c\x33")
         feed(mut r, now, active.who, active.at, packet, mut out)
         let got = received(mut listener, out)
         if k >= 20 {
@@ -490,7 +496,8 @@ fn audio_forward_without_level() -> Result[(), router.RouterError] {
             fail("the gate opened before the first window closed")
         }
     }
-    if router.speaker_score(r, room_id(), muted) != Some(0) || router.speaker_score(r, room_id(), unleveled) != Some(0) {
+    if router.speaker_score(r, room_id(), muted) != Some(0) || router.speaker_score(r, room_id(),
+        unleveled) != Some(0) {
         fail("silent or unmeasured audio changed the speaker score")
     }
     Ok(())

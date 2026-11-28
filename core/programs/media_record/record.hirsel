@@ -16,7 +16,9 @@ pub type Config {
 
 /// The recorder's files: a track's file opens when its down-track appears,
 /// gets chunk in file order, and closes when the down-track ends.
-pub type Output = Opened(file: u64, room: webrtc_sfu.peer.RoomId, publication: webrtc_sfu.router.PublicationId, owner: webrtc_sfu.peer.Gen, format: files.Format) | Wrote(file: u64, data: Bytes) | Closed(file: u64)
+pub type Output = Opened(file: u64, room: webrtc_sfu.peer.RoomId,
+    publication: webrtc_sfu.router.PublicationId, owner: webrtc_sfu.peer.Gen, format: files.Format)
+    | Wrote(file: u64, data: Bytes) | Closed(file: u64)
 
 /// What the recorder dropped: media a fence or a suspension covers or that
 /// came from a stale owner (`stale`), media of no recorded encoding
@@ -77,6 +79,7 @@ type Track {
 }
 
 pub opaque type Recorder {
+    clock: Clock,
     r: webrtc_sfu.router.Observer,
     config: Config,
     tracks: List[Track],
@@ -94,9 +97,13 @@ pub opaque type Recorder {
 
 const NS: i64 = 1000000000
 
-pub fn recorder(config: Config, take observer: webrtc_sfu.router.Observer) -> Recorder {
+pub fn recorder(clock: Clock, config: Config, take observer: webrtc_sfu.router.Observer) ->
+    Recorder {
     let empty: Bytes = list.new()
-    let mut rec = Recorder(r: take observer, config: config, tracks: list.new(), posts: list.new(), output: list.new(), next_file: 1, origin: None, counts: Counts(stale: 0, unwanted: 0, dropped: 0, early: 0, overflow: 0, keys: 0), events: list.new(), buffer: list.new(), empty: shared.new(take empty))
+    let mut rec = Recorder(clock: clock, r: take observer, config: config, tracks: list.new(),
+        posts: list.new(), output: list.new(), next_file: 1, origin: None, counts: Counts(stale: 0,
+        unwanted: 0, dropped: 0, early: 0, overflow: 0, keys: 0), events: list.new(),
+        buffer: list.new(), empty: shared.new(take empty))
     let rooms = webrtc_sfu.router.observer_rooms(rec.r)
     for room in rooms {
         settle(mut rec, room)
@@ -122,10 +129,12 @@ pub fn take_output(mut rec: Recorder) -> List[Output] {
 /// and answered with this unit's `Ack`; its files are settled first, so a
 /// track whose down-track the change ended is closed, and nothing a fence or
 /// a suspension covers lands in a file after the acknowledgement (RTC-7).
-pub fn control(mut rec: Recorder, now: u64, take c: webrtc_sfu.router.Control) -> Option[webrtc_sfu.router.Control] {
+pub fn control(mut rec: Recorder, take c: webrtc_sfu.router.Control) -> Option[
+    webrtc_sfu.router.Control] {
     match take c {
         Order(room: order_room, seq: seq, change: take change) => {
-            let allowed = webrtc_sfu.router.observer_routing_allowed(rec.r, order_room, now / 1000000)
+            let allowed = webrtc_sfu.router.observer_routing_allowed(rec.r, order_room,
+                webrtc_sfu.router.boot_time(rec.clock))
             let paused = match change {
                 Suspend(room: room, cause: _, on: true) if allowed => Some(room),
                 _ => None,
@@ -153,8 +162,10 @@ pub fn control(mut rec: Recorder, now: u64, take c: webrtc_sfu.router.Control) -
 pub fn carried(mut rec: Recorder, now: u64, take msg: webrtc_sfu.router.Carried) {
     let webrtc_sfu.router.Carried(carry: carry, packet: packet) = take msg
     match carry {
-        Media(room: room, publication: p, src: src, m: m, handle: _, speaking: _, rate: _, dropped: _) => media(mut rec, now, room, p, src, m, packet),
-        Sender(room: room, publication: p, owner: owner, source: source, info: info) => sender(mut rec, now, room, p, owner, source, info),
+        Media(room: room, publication: p, src: src, m: m, handle: _, speaking: _, rate: _,
+            dropped: _) => media(mut rec, now, room, p, src, m, packet),
+        Sender(room: room, publication: p, owner: owner, source: source, info: info) => sender(
+            mut rec, room, p, owner, source, info),
         _ => {
             rec.counts.unwanted += 1
         },
@@ -163,8 +174,9 @@ pub fn carried(mut rec: Recorder, now: u64, take msg: webrtc_sfu.router.Carried)
 
 /// Release frames whose holes waited long enough (rtp_jitter `poll`).
 pub fn poll(mut rec: Recorder, now: u64) {
+    let boot = webrtc_sfu.router.boot_time(rec.clock)
     for i in 0u64 .. list.len(rec.tracks) {
-        if !webrtc_sfu.router.observer_routing_allowed(rec.r, rec.tracks[i].seat.room, now / 1000000) {
+        if !webrtc_sfu.router.observer_routing_allowed(rec.r, rec.tracks[i].seat.room, boot) {
             restart(mut rec, i)
             continue
         }
@@ -257,13 +269,18 @@ fn open(mut rec: Recorder, d: webrtc_sfu.router.DownInfo) {
     rec.next_file += 1
     let format = files.format(writer)
     let j = buffer(rec.config, codec)
-    list.push(mut rec.tracks, Track(seat: Seat(room: d.room, publication: d.publication, sub: d.sub, owner: info.owner, home: info.home), video: video, file: file, writer: take writer, codec: codec, rate: rate, target: d.target, mask: 0, encoding: None, jitter: take j, syncs: take syncs, needs_key: video, anchor: None, last: None, pending: list.new()))
-    list.push(mut rec.output, Opened(file: file, room: d.room, publication: d.publication, owner: info.owner, format: format))
+    list.push(mut rec.tracks, Track(seat: Seat(room: d.room, publication: d.publication, sub: d.sub,
+        owner: info.owner, home: info.home), video: video, file: file, writer: take writer,
+        codec: codec, rate: rate, target: d.target, mask: 0, encoding: None, jitter: take j,
+        syncs: take syncs, needs_key: video, anchor: None, last: None, pending: list.new()))
+    list.push(mut rec.output, Opened(file: file, room: d.room, publication: d.publication,
+        owner: info.owner, format: format))
     want(mut rec, list.len(rec.tracks) - 1)
 }
 
 fn buffer(config: Config, codec: rtp_jitter.depack.Codec) -> rtp_jitter.jitter.Jitter {
-    rtp_jitter.jitter.new(rtp_jitter.jitter.Config(codec: codec, window: config.window, max_wait_us: config.max_wait_us))
+    rtp_jitter.jitter.new(rtp_jitter.jitter.Config(codec: codec, window: config.window,
+        max_wait_us: config.max_wait_us))
 }
 
 // Close track `i`: with `flush`, its buffer gives up its holes and its whole
@@ -282,7 +299,8 @@ fn close(mut rec: Recorder, i: u64, flush: bool) {
     list.push(mut rec.output, Closed(file: t.file))
     if t.mask != 0 {
         let unit = webrtc_sfu.router.observer_unit(rec.r)
-        post_bare(mut rec, t.seat.home, Wanted(room: t.seat.room, publication: t.seat.publication, src: t.seat.owner, unit: unit, mask: 0))
+        post_bare(mut rec, t.seat.home, Wanted(room: t.seat.room, publication: t.seat.publication,
+            src: t.seat.owner, unit: unit, mask: 0))
     }
 }
 
@@ -309,12 +327,14 @@ fn want(mut rec: Recorder, i: u64) {
     rec.tracks[i].mask = mask
     let t = rec.tracks[i].seat
     let unit = webrtc_sfu.router.observer_unit(rec.r)
-    post_bare(mut rec, t.home, Wanted(room: t.room, publication: t.publication, src: t.owner, unit: unit, mask: mask))
+    post_bare(mut rec, t.home, Wanted(room: t.room, publication: t.publication, src: t.owner,
+        unit: unit, mask: mask))
 }
 
 fn post_bare(mut rec: Recorder, to: u16, take carry: webrtc_sfu.router.Carry) {
     let packet = shared.share(rec.empty)
-    list.push(mut rec.posts, webrtc_sfu.router.Post(to: to, carried: webrtc_sfu.router.Carried(carry: take carry, packet: packet)))
+    list.push(mut rec.posts, webrtc_sfu.router.Post(to: to, carried: webrtc_sfu.router.Carried(
+        carry: take carry, packet: packet)))
 }
 
 fn ask_key(mut rec: Recorder, i: u64) {
@@ -323,12 +343,17 @@ fn ask_key(mut rec: Recorder, i: u64) {
     }
     let t = rec.tracks[i].seat
     rec.counts.keys += 1
-    post_bare(mut rec, t.home, Key(room: t.room, publication: t.publication, encoding: e, why: Loss))
+    post_bare(mut rec, t.home, Key(room: t.room, publication: t.publication, encoding: e,
+        why: Loss))
 }
 
 // ---- Media ----
-fn media(mut rec: Recorder, now: u64, room: webrtc_sfu.peer.RoomId, p: webrtc_sfu.router.PublicationId, src: webrtc_sfu.peer.Gen, m: webrtc_sfu.peer.MediaIn, packet: Bytes) {
-    if webrtc_sfu.router.observer_fenced(rec.r, room, src) || !webrtc_sfu.router.observer_routing_allowed(rec.r, room, now / 1000000) {
+fn media(mut rec: Recorder, now: u64, room: webrtc_sfu.peer.RoomId,
+    p: webrtc_sfu.router.PublicationId, src: webrtc_sfu.peer.Gen, m: webrtc_sfu.peer.MediaIn,
+    packet: Bytes) {
+    if webrtc_sfu.router.observer_fenced(rec.r, room, src) ||
+        !webrtc_sfu.router.observer_routing_allowed(rec.r, room, webrtc_sfu.router.boot_time(
+        rec.clock)) {
         rec.counts.stale += 1
         return
     }
@@ -358,7 +383,8 @@ fn media(mut rec: Recorder, now: u64, room: webrtc_sfu.peer.RoomId, p: webrtc_sf
         let mut payload: Bytes = list.with_capacity(m.payload_len)
         list.append(mut payload, list.slice(packet, m.payload_at, m.payload_at + m.payload_len))
         let seq: u16 = int.truncate(m.index)
-        rtp_jitter.jitter.push(mut rec.tracks[i].jitter, seq, m.ts, m.marker, take payload, now / 1000, mut rec.events)
+        rtp_jitter.jitter.push(mut rec.tracks[i].jitter, seq, m.ts, m.marker, take payload, now /
+            1000, mut rec.events)
         deliver(mut rec, i)
     }
     if !taken {
@@ -366,8 +392,11 @@ fn media(mut rec: Recorder, now: u64, room: webrtc_sfu.peer.RoomId, p: webrtc_sf
     }
 }
 
-fn sender(mut rec: Recorder, now: u64, room: webrtc_sfu.peer.RoomId, p: webrtc_sfu.router.PublicationId, owner: webrtc_sfu.peer.Gen, source: u32, info: rtp.rtcp.SenderInfo) {
-    if webrtc_sfu.router.observer_fenced(rec.r, room, owner) || !webrtc_sfu.router.observer_routing_allowed(rec.r, room, now / 1000000) {
+fn sender(mut rec: Recorder, room: webrtc_sfu.peer.RoomId, p: webrtc_sfu.router.PublicationId,
+    owner: webrtc_sfu.peer.Gen, source: u32, info: rtp.rtcp.SenderInfo) {
+    if webrtc_sfu.router.observer_fenced(rec.r, room, owner) ||
+        !webrtc_sfu.router.observer_routing_allowed(rec.r, room, webrtc_sfu.router.boot_time(
+        rec.clock)) {
         rec.counts.stale += 1
         return
     }
@@ -376,7 +405,8 @@ fn sender(mut rec: Recorder, now: u64, room: webrtc_sfu.peer.RoomId, p: webrtc_s
         return
     }
     for i in 0u64 .. list.len(rec.tracks) {
-        if rec.tracks[i].seat.room != room || rec.tracks[i].seat.publication != p || rec.tracks[i].seat.owner != owner {
+        if rec.tracks[i].seat.room != room || rec.tracks[i].seat.publication != p ||
+            rec.tracks[i].seat.owner != owner {
             continue
         }
         rtp_jitter.sync.on_sr(mut rec.tracks[i].syncs[e], info.ntp, info.rtp)
@@ -384,7 +414,8 @@ fn sender(mut rec: Recorder, now: u64, room: webrtc_sfu.peer.RoomId, p: webrtc_s
             Some(x) => Some(int.widen(x)),
             None => None,
         }
-        if current == Some(e) && rec.tracks[i].anchor == None && list.len(rec.tracks[i].pending) != 0 {
+        if current == Some(e) && rec.tracks[i].anchor == None && list.len(rec.tracks[i].pending) !=
+            0 {
             let waiting = replace(mut rec.tracks[i].pending, list.new())
             for take f in waiting {
                 let Pending(ts: ts, key: key, data: take data) = take f
