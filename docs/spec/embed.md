@@ -6,11 +6,6 @@ program, call its exports, cancel observation and stop the runtime. Apple target
 define the macOS and iOS static-library targets. The iOS simulator is qualified under
 [EMB-9](#emb-9-qualification).
 
-**The host survives Hirsel.** An embedded runtime runs inside an application that Hirsel
-does not own. A Hirsel fault, run stop or refusal ends the runtime, reports to the host
-and leaves the host process running (EMB-3). EMB-3 lists the few cases that still end the
-process, with the reason each cannot be contained.
-
 ## EMB-1: Output kinds
 
 [CLI output kinds](cli.md#output-kinds) defines what `hirsel build` can emit and how
@@ -38,11 +33,7 @@ that a member defines, other than an EMB-4 export or the anchor, is renamed in e
 that defines or references it. The new name is `_hirsel_<b>_<name>` (Mach-O) or
 `hirsel_<b>_<name>` (ELF), where `<b>` is the first 16 hexadecimal digits of the build key.
 A symbol that no member defines keeps its name: it is an import from the C library or a
-framework. The renaming is one `llvm-objcopy --redefine-syms` <!-- doc-ref: external -->
-pass per member, over one map computed from all members' symbol tables, so a reference and
-its definition always get the same new name. This was checked with the pinned llvm-objcopy
-23.1.5 on an `arm64-apple-ios26.0` object: the definition and its references are renamed,
-and `LC_BUILD_VERSION` is kept.
+framework. References and definitions use the same renamed symbol.
 
 **The anchor.** Each library defines one product symbol, `hirsel_embed_v1_anchor_<b>`, a
 one-byte constant. It is defined in the same archive member as every `hirsel_embed_v1_*`
@@ -84,25 +75,9 @@ remain undefined. If no library defines it at link time, ELF and Mach-O resolve 
 null. Rust std's optional probes check for null before they call. A reference from
 any program or foreign member must resolve even if that reference is weak.
 
-**Cache keys.** The output kind is a field of every key that names a native product, so an
-archive and an executable of the same program never answer for each other:
-
-| Key (domain string) | Where | Change |
-|---|---|---|
-| `hirsel.core-build.v1` | the link build key (`crates/hirsel-core-driver/src/native_link.rs`, `build_key`) | becomes `.v2`, with a field `output: OutputKind` after `link_mode`; `hirsel.core-executable.v10`, keyed over it, becomes `.v11` |
-| `hirsel.recipe-final-link.v4` | the recipe final link (`crates/hirsel-core-driver/src/native.rs`, `link_objects`) | becomes `.v5`, keyed over `(assembly, output)` instead of `assembly` |
-| `hirsel.incremental-link-frame.v2` | the resident compiler's link frame, from which it patches its last link (`crates/hirsel-core-driver/src/native.rs`, `crate::incremental_link`) | becomes `.v3`, with a field `output` after `target`. A static-library build never patches: it rewrites the archive from its members. The field also guarantees that a frame of one kind is never read for the other |
-
-Some keys do not change:
-
-- The resident parse and symbol memos (`hirsel.resident-parse.v1`,
-  `hirsel.resident-symbols.v1`) are front-end products that do not depend on the output
-  kind, and keep their keys.
-- The launcher's `hirsel.assembly-record.v1` frame is not a product key. The launcher runs
-  only executables, and an archive never enters it.
-
-Old keys are not migrated: a build with the new keys misses and rebuilds. The kind is a full
-field, never a suffix on a path or a flag folded into `link_mode`.
+**Product identity.** A cached executable cannot answer an archive request, and
+a cached archive cannot answer an executable request. The archive is identified
+by its inputs and selected output kind.
 
 **The target and kind table.** Which kinds a target builds is one exhaustive table in the
 layout crate (`Target::admits(self, OutputKind) -> Result<(), Refusal>`), consulted at
@@ -118,68 +93,26 @@ request validation (EMB-8):
 
 ## EMB-2: Apple target records
 
-Every Apple fact that depends on the platform variant or its floor comes from one record per
-variant, in one file: `tools/native-toolchain/apple-targets.json`.
-Nothing else in the repository spells an Apple floor, a platform number or an Apple LLVM
-triple.
+The [Apple target records](../../tools/native-toolchain/apple-targets.json)
+own the platform and CPU selection. The `apple_deployment_floor` setting selects the minimum
+OS for each variant. Toolchain metadata and generated SDKs derive their platform from that
+record.
 
 | Field | `macos` | `ios` | `ios-simulator` |
 |---|---|---|---|
 | `triple` (Hirsel, the only accepted spelling) | `aarch64-apple-darwin` | `aarch64-apple-ios` | `aarch64-apple-ios-sim` |
-| `floor` | `26.0` | `26.0` | `26.0` |
-| `macho_platform` (`LC_BUILD_VERSION`) | 1 (`PLATFORM_MACOS`) | 2 (`PLATFORM_IOS`) | 7 (`PLATFORM_IOSSIMULATOR`) |
+| `macho_platform` ([Mach-O `LC_BUILD_VERSION`](https://github.com/llvm/llvm-project/blob/main/llvm/include/llvm/BinaryFormat/MachO.h)) | 1 (`PLATFORM_MACOS`) | 2 (`PLATFORM_IOS`) | 7 (`PLATFORM_IOSSIMULATOR`) |
 | `platform_version_name` (linker) | `macos` | `ios` | `ios-simulator` |
 | `llvm_os` | `macos` | `ios` | `ios` with environment `simulator` |
 | `deployment_env` | `MACOSX_DEPLOYMENT_TARGET` | `IPHONEOS_DEPLOYMENT_TARGET` | `IPHONEOS_DEPLOYMENT_TARGET` |
 | `swiftpm_platform` | `macOS` | `iOS` | `iOS` |
 | `xcframework_slice` | `macos-arm64` | `ios-arm64` | `ios-arm64-simulator` |
 
-The file also holds one table, `cpu_by_floor`. For each platform family (`macos`, `ios`)
-and floor, it gives the oldest CPU that the floor admits:
-
-| Family | Floor | CPU | Why |
-|---|---|---|---|
-| `macos` | `26.0` | `apple-m1` | macOS 26 runs on Apple silicon from M1 |
-| `ios` | `26.0` | `apple-a12` | the iOS triples cover iPadOS, and iPadOS 26 is believed to run on A12 iPads. This is not confirmed against Apple's device list. A12 is the safe subset, since it lacks only DotProd relative to A13 |
-
-**Derived values.** Each of these is computed from the record and nowhere written by hand:
-
-- the LLVM and Cranelift triple: `arm64-apple-<llvm_os><floor>`, plus `-simulator` for the
-  simulator (`arm64-apple-ios26.0-simulator`);
-- the linker flag `-platform_version <platform_version_name> <floor> <floor>`
-  <!-- doc-ref: external --> and the C compiler's `--target`;
-- the `LC_BUILD_VERSION` `minos` that Hirsel's own objects carry, and the FFI-3 admission
-  floor for foreign archive members (EMB-8);
-- `Target::cpu()` and the Cranelift and LLVM feature sets, from `cpu_by_floor`;
-- the SwiftPM `platforms:` entry and the XCFramework `Info.plist` rows (EMB-5);
-- the deployment environment variable that the foreign C recipe sets.
-
-**How the copies are generated.** `python3 tools/buck2/sync.py` reads the record and writes
-two generated copies:
-
-- the Rust table that the layout crate includes,
-  `crates/hirsel-core-layout/src/apple_records.rs`;
-- the Starlark constants that the toolchain rules load,
-  `tools/buck2/toolchains/apple.bzl`.
-
-Shell recipes take the values as arguments from those rules. The `--check`
-<!-- doc-ref: external --> mode rejects a stale generated file, as it does for `pins.bzl`.
-This replaces today's `DARWIN_FLOOR` copies and the `tools/check_target.py` rule that ties
-them together. `sync.py` refuses a record whose `(family, floor)` has no `cpu_by_floor`
-row, so a floor change can never leave the CPU baseline behind.
-
-**Changing a floor.** For a floor that already has a `cpu_by_floor` row, the change is one
-edit of `floor` and a regeneration. A new floor needs its row as well. The oldest admitted
-CPU is a fact about Apple's device support, not about the version number, and a lower floor
-can admit an older CPU with fewer features.
-
-**Why 26.0.** The macOS floor is 26.0 because macOS 26 is the first release whose kernel
-enforces `O_RESOLVE_BENEATH` (macOS decision D2). The iOS floor is 26.0 for the same reason,
-for device and simulator alike. iOS runs the same XNU kernel, which has
-`O_RESOLVE_BENEATH` and `ENOTCAPABLE`. So `Dir` confinement on iOS uses the macOS code path
-and is enforced by the kernel; there is no userspace path walk. The device gate's first law
-(EMB-9) checks that this holds on hardware. Its signed run qualifies this fixed floor; it
-does not choose a floor.
+The declared floor chooses the CPU and features, the compiler triple and linker
+platform, the Mach-O minimum OS, and the platform metadata in the generated Swift
+package. [FFI-3](foreign.md#ffi-3-archives-are-admitted-by-their-pin-before-linking)
+owns matching foreign object admission. `Dir` confinement at the supported floor
+uses the kernel's `O_RESOLVE_BENEATH` check.
 
 ## EMB-3: Embedded launch
 
@@ -187,9 +120,8 @@ An **embedded launch** runs a runner program inside a host process that the prog
 own. It makes concrete the [launch](launch.md) rule "an embedded runtime receives its launch
 identity from its embedder before entry".
 
-**The embed slot.** Each target's toolchain carries a second runtime archive, the **embed
-slot**. It is built from the same runtime crates without the `standalone` feature. Without
-`standalone`, the runtime does not own the process:
+**The embed slot.** Each supported target supplies an embed runtime archive.
+The runtime runs within the host process and observes these boundaries:
 
 - It uses the host's allocator (the C library's `malloc`), never its own global allocator.
 - It installs one process-wide signal action, for `SIGSEGV` (and `SIGBUS` on Darwin), and
@@ -198,22 +130,11 @@ slot**. It is built from the same runtime crates without the `standalone` featur
   ([PACK-9](packing.md#pack-9-frame-information-and-the-pc-table)), under the same rules;
   a breakpoint trap that reaches the default action is raised again, so the process ends
   with `SIGTRAP`.
-- It never calls `exit` or `_exit`. Every startup refusal (including baseline-safe x86-64
-  ISA detection, which returns `UnsupportedCpu` instead of calling `std::process::exit`),
-  every run stop (including refused stack growth), a place's `Fail`, a stop by the host and
-  spontaneous teardown end the runtime and are reported to the host (EMB-4). The process
-  goes on. No embed-slot code path calls `exit` or `_exit`. The archive may still import
-  them through Rust std members that Hirsel never calls, so the law is behavioural
- , not a symbol
-  listing.
-- It never changes the process-wide `SIGPIPE` disposition. Socket sends suppress `SIGPIPE`
-  per socket (`SO_NOSIGPIPE` on Darwin, `MSG_NOSIGNAL` on Linux). Pipe writes for `Exec`
-  stdin (admitted on Linux and macOS) suppress `SIGPIPE` without altering the host's
-  `SIGPIPE` disposition or any host thread's signal mask: on macOS the pipe write end sets
-  `F_SETNOSIGPIPE`; on Linux the calling runtime worker blocks `SIGPIPE` around `writev`,
-  drains a thread-pending `SIGPIPE` with zero-timeout `sigtimedwait` when `writev` fails
-  with `EPIPE`, and restores its thread mask. Writing to a closed child pipe therefore
-  delivers `Reset` ([exec](exec.md)) while the host process continues even under `SIG_DFL`.
+- Startup refusals, run stops, Place failures and host-requested or spontaneous teardown
+  finish the runtime generation and report through EMB-4.
+- Socket and pipe writes leave the host's `SIGPIPE` disposition and host threads' signal
+  masks intact. A write to a closed child pipe returns `Reset`
+  ([EXEC-5](exec.md#exec-5-wait-and-signal)).
 - It reads no environment variable, argument vector or inherited descriptor — neither for
   grants (`Dir`, `Secret` or any other capability), nor for ISA detection, nor during
   startup.
@@ -355,72 +276,20 @@ the reason it cannot be contained, and no other Hirsel outcome may end the host:
 4. A fault on a host thread, or anywhere outside a guarded Hirsel stack. It is passed to the
    host's previous action, and that action decides.
 
-**Faults and signal stacks.** Fiber stacks grow by a fault handler: a fault below a stack's
-writable part makes the next pages writable. So the handler is required, not optional, in
-every slot. The embed slot sets it up as follows.
+**Faults and signal stacks.** The runtime installs its fault action once per
+process. For an unrelated fault it preserves the host's preceding action,
+including its mask, reset behavior and signature, as defined by
+[POSIX `sigaction`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/sigaction.html).
+A synchronous hardware fault whose preceding action is `SIG_IGN` takes the
+default action. POSIX leaves that combination undefined.
 
-- **One installation per process.** The first `start` in the process installs the handler,
-  on its calling thread, while the registry is in `Starting` (EMB-4), so no two starts
-  install concurrently.
-
-  For each signal, the runtime first reads the current action and publishes it, with a
-  release store, into a static **previous-action slot**. Then it installs its own action
-  with `SA_SIGINFO | SA_ONSTACK`. If the action that `sigaction` reports as replaced
-  differs from the one published, the runtime publishes the replaced action instead.
-
-  The handler reads the slot with an acquire load, so it never reads an unpublished slot.
-  The implementation today installs before it records (`PREVIOUS` in
-  `crates/hirsel-core-rt/src/fiber.rs`), so a fault in that window ends the process as
-  `Signal`. Slice 2s removes that window.
-
-  If a host changes these actions concurrently with the first `start`, the chain order is
-  undefined, as with any two libraries installing at once.
-- **Never removed, never reinstalled.** The handler stays installed after `stop`, because
-  another library may have chained after it. After `stop` no Hirsel stack is guarded, so
-  every fault passes through.
-
-  A later `start` checks that the installed action is still Hirsel's. If it is not, that
-  `start` refuses with `FaultHandlerReplaced` and installs nothing. Reinstalling would make
-  Hirsel chain to a handler that may itself chain back to Hirsel. A host that installs its
-  own handler after Hirsel must chain to the action it replaced, as every chaining library
-  does.
-- **Unrelated faults keep the host's disposition and flags.** A signal that is not on a
-  recoverable guarded Hirsel stack (including any fault on a host thread, any fault on a
-  non-recoverable native foreign stack, and any software-raised signal) is forwarded to the
-  previous action according to whether it was a synchronous hardware fault (such as
-  `SEGV_MAPERR`, `SEGV_ACCERR`, `BUS_ADRERR` or `BUS_OBJERR`) or a software-raised signal
-  (`kill`, `raise`, `pthread_kill`, `sigqueue`), preserving the previous action's flags:
-  - **Previous action is `SIG_IGN`.** For a software-raised signal, the handler returns at
-    once and leaves Hirsel's handler installed, so the process continues and fiber stack
-    growth keeps working. Ignoring a synchronous hardware fault is undefined in POSIX and
-    is treated as `SIG_DFL` below.
-  - **Previous action is `SIG_DFL`.** For a synchronous hardware fault, the handler
-    restores `SIG_DFL` and returns so the faulting instruction repeats under `SIG_DFL`. For
-    a software-raised signal (which has no faulting instruction to repeat), the handler
-    restores `SIG_DFL`, unblocks the signal, and re-raises it on the current thread so the
-    process terminates with that signal instead of dropping it and disarming Hirsel.
-  - **Previous action is a custom handler.** Before calling it, the handler blocks
-    `previous.sa_mask` (plus the delivered signal itself unless `previous.sa_flags` sets
-    `SA_NODEFER`) with `pthread_sigmask`, and restores the prior thread mask on return. If
-    `previous.sa_flags` sets `SA_RESETHAND`, the handler atomically replaces the saved
-    previous-action slot with `SIG_DFL` before invoking it (one-shot semantics while
-    keeping Hirsel's handler installed). It then invokes the previous handler with that
-    handler's own signature (`SA_SIGINFO` three-argument or single-argument). Crash
-    reporters installed by the host therefore see host faults with their expected mask and
-    flags.
-- **Signal stacks are per runtime worker.** Each runtime worker thread installs its own
-  alternate signal stack when it starts, and restores the previous one before it exits.
-  The handler needs an alternate stack because a guard fault leaves the faulting stack
-  unusable.
-
-  No ABI function installs, changes or reads a host thread's signal stack. On a host
-  thread, the handler runs only for a fault that is not on a guarded Hirsel stack, and it
-  chains at once.
-
-  Today `fiber::arm` installs an alternate stack on whichever thread calls it (`ALTERNATE`
-  in `fiber.rs`). In the embed slot, only worker start calls it.
-- **No Mach exception port** is installed. Whether the chained handler is sound under a
-  debugger that takes Mach exceptions first is a device-gate question (EMB-9).
+The action remains installed after teardown so later handlers can still chain
+through it. A subsequent `start` refuses with `FaultHandlerReplaced` if the host
+replaced the action. A host that installs a handler after Hirsel must chain to
+the action it replaces. Concurrent replacement during the first installation
+leaves the order undefined. Only runtime workers use runtime alternate signal
+stacks. ABI calls leave host threads' signal stacks unchanged. The runtime
+installs no Mach exception port.
 
 **Run stops end the runtime, not the process.** In the embed slot, every
 [FAIL-15](failure.md#fail-15-run-stops) run stop ends the **runtime generation** (EMB-4).
@@ -436,13 +305,10 @@ differs is how it ends:
    this generation. Every other worker observes the recorded end at its next scheduling
    point (a task switch, a park or a provider completion) — and in pure Hirsel code with no
    `bound steps`, through the embed slot's cooperative step check below — and leaves the
-   same way. In the embed slot, every task without an explicit step bound initializes its
-   `steps` countdown (`Inst::Step`, [MEM-30](budgets.md#mem-30-step-bounds)) to 65,536
-   instead of `2^62`; when the cold step handler fires with no step bound current, it loads
-   the generation's atomic end flag. If no end is recorded, it reloads 65,536 and returns
-   without emitting a scheduling event or ending a slice (preserving CONC-10 and MEM-30);
-   if an end is recorded, it returns a stop to the worker's scheduler immediately. A
-   provider call blocked in the host finishes, and its result is discarded. Every provider
+   same way. Pure Hirsel code without a step bound checks for termination every
+   `embed_stop_poll_steps` steps. The check does not create a scheduling event or
+   a slice end ([MEM-30](budgets.md#mem-30-step-bounds)).
+   A provider call blocked in the host finishes, and its result is discarded. Every provider
    wait is bounded by its deadline or by the runtime's cancellation of host waits at a
    generation end, as at a standalone run's end (and `SecTrust` runs on an independently
    owned job, EMB-7, so teardown never blocks on it). Audited native foreign code is the
@@ -460,65 +326,13 @@ differs is how it ends:
    code `HIRSEL_END_RUN_STOP` and the stop's name as the reason (EMB-4). Nothing is written
    to stderr.
 
-How a stop leaves depends on where it is raised:
-
-- **In ordinary code.** A stop raised in ordinary runtime or provider code is a value
-  returned to the worker's scheduling point. Examples are `HostMemory` when the C allocator
-  or a stack pre-commit refuses memory, a counter overflow, and `Deadlock`. Every lock
-  guard on the way is released as its owner returns. In the embed slot, no stop site
-  diverges through `crate::process::stop`. Slice 2s turns each of those sites into a
-  returned stop.
-- **On the guard page (recoverable Hirsel stack).** The per-worker fault descriptor
-  distinguishes **recoverable** Hirsel fiber stacks from **non-recoverable native** foreign
-  stacks (`Stack::call`). A fault on a recoverable stack's hard guard page is stack
-  exhaustion, the stop `Stack`. The handler cannot return into the faulting frame. It
-  records `Stack` through an async-signal-safe atomic handoff (first stop wins, no lock, no
-  allocation, no stdio) and rewrites the interrupted context so that the thread resumes at
-  the worker's stop entry, on the worker's own stack. This abandons the fiber stack, as a
-  fiber switch would. A fault on a non-recoverable native foreign stack's guard page never
-  rewrites the context: it chains to the host's previous action (termination by the host,
-  item 3 above). Standalone, a recoverable guard fault exits through `process::stop`
-  (`fiber.rs`, the `fault` handler).
-- **On refused stack growth.** A fault below a recoverable stack's committed low-water mark
-  (`guard_end <= addr < low_word`) grows the stack with `mprotect`. If `mprotect` fails
-  inside the signal handler, the runtime fails closed:
-  - It never returns to the faulting instruction (which would fault again) and never
-    advances `low_word`.
-  - Because the guard rule below forbids any locked or libc/allocator frame from faulting
-    on growth, abandoning the faulting Hirsel frame is sound. The handler records
-    `HostMemory` through the same async-signal-safe atomic handoff, marks the faulting
-    stack **retired** via an async-signal-safe flag, and rewrites the interrupted context
-    to resume at the worker's stop entry on the worker's own stack.
-  - The unit and its generation abort with `HIRSEL_END_RUN_STOP` and reason `"HostMemory"`
-    (named in EMB-8), leaving the host app alive.
-  - **Region retirement.** A stack whose `mprotect` failed (in the handler or in
-    `fiber::room` below) is retired: it is never trimmed, never re-`mmap`ped, and never
-    returned to `Stock` or `units::Memory`. At generation teardown, once all workers have
-    left Hirsel code, its entire `[base, base + len)` reservation is unmapped whole with
-    `munmap`. No half-mapped region is ever reused by another fiber or a later generation.
-  - If `mprotect` fails on a **non-recoverable native** foreign stack, the handler never
-    abandons native frames: it forwards to the host's previous fault action (item 3 above).
-
-**The guard rule.** Abandoning a frame at a guard fault or refused-growth fault is sound
-only if that frame holds no lock and is not inside the C library or the allocator. So only
-two kinds of code may run into the guard page or an uncommitted growth page:
-
-- generated Hirsel code;
-- runtime code that holds no lock and calls no C library or allocator function.
-
-Every runtime path on a fiber stack that calls the C library or the allocator, or takes a
-lock, does one of two things *before* taking the lock or entering libc or the allocator:
-
-- ensures `bound` bytes of **already-writable** stack below the current stack pointer via
-  `fiber::room(bound)` (checking distance to the committed low-water mark `*low_word(top)`,
-  not merely distance to the hard guard page). If `bound` does not fit above the hard guard
-  page, `fiber::room` raises `Stack` as an ordinary returned stop. If `bound` fits above
-  the guard page but crosses `low_word`, `fiber::room` pre-commits the needed pages with
-  `mprotect` in ordinary code *before* any lock is taken; if that `mprotect` fails, it
-  marks the stack retired and raises `HostMemory` as an ordinary returned stop. Once the
-  check succeeds, the protected path cannot fault on either the hard guard or growth.
-- switches to the worker's host stack (which is already writable for the protected path and
-  never takes a recoverable growth fault inside a lock or libc).
+Each task uses the build's catchable user-stack allowance under
+[FAIL-17](failure.md#fail-17-stack-exhaustion). A hard guard fault on a recoverable
+Hirsel stack ends the runtime with `Stack`. A growth or mapping refusal ends it with `HostMemory`.
+The failed stack is retired and fully released when the generation ends. An unrelated
+fault or a fault during non-recoverable foreign execution follows the host action.
+The runtime keeps growth faults out of lock-held or native allocator frames so a
+recoverable fault can end the generation without abandoning a lock.
 
 **What runs.** The embedded program is a runner program: it declares
 `runner = { major = 1 }`. It is launched as one place with
@@ -533,14 +347,14 @@ target is not among them.
 |---|---|
 | `digest` | 32 bytes, or empty. The generated bindings pass the SHA-256 of the static library that the toolchain wrote (EMB-5). It is diagnostic only, as for every launch: the release identity is `revision`, `n_place` and the exports, never the digest. An empty digest is `Unavailable("embedded, not supplied")`. The runtime never hashes `current_exe` or the host's image. |
 | `n_place` | The place size, as for every launch. Registration runs under it at `start`: a place that does not fit refuses `start` with `PlaceCapacity(Room)`, with [launch](launch.md#describe-launch)'s registration semantics. |
-| `grants` | The grant text, in the grammar `hirsel run` takes, subject to the embedded grant-source restrictions below (no environment, working directory or inherited descriptor for any grant). A grant the target cannot honour was refused at build (EMB-7, EMB-8). A grant outside the program's declared wants is refused at `start`. |
+| `grants` | The grant text, in the grammar `hirsel run` takes, subject to the embedded grant-source restrictions below (no environment, working directory or inherited descriptor for any grant). EMB-7 and EMB-8 define build and start refusals for unsupported grants. A grant outside the program's declared wants is refused at `start`. |
 | `dir_bases` | The bases of the launcher-resolved directory forms (below). |
 | `exec_helper` | The absolute path of `hirsel-exec-helper`, or empty. Read only when the grant text holds an `Exec` grant ("Exec in an embedded launch" below). |
 | `store_dir` | An absolute path to the Place's store directory. The host creates it, and it must persist across launches (on iOS, under Application Support, never under Caches). The runtime opens it once, as the launcher does. |
 | `client_bytes` | The bound on the runtime's host-client storage (EMB-4 "Host-client storage"). Must be at least the read/control progress floor, or `start` refuses with `ClientBytesTooSmall`. |
 | `start_timeout_ms` | Positive millisecond bound on `start` reaching Ready (`0` is `HIRSEL_ABI_MISMATCH`). If registration does not reach Ready before expiry, `start` signals generation end (interrupting provider waits and pure Hirsel loops via the embed step check), joins workers, releases resources and refuses with `PlaceTimedOut` (subject only to the native foreign-code liveness boundary above). |
 
-The target is the immutable target record of the slice the library was compiled for. The
+The target is the immutable record of the library's compilation target. The
 runtime passes it to the launch internally, and `Welcome.target` reports it. It is never an
 embedder value, so a binding cannot claim a target its library was not built for
 ([launch](launch.md) is amended to match).
@@ -865,7 +679,7 @@ The client sends a call on a leased lane at its wire identity `(stream, position
 `abandon` removes the observer. The lane stays occupied until the client consumes
 the terminal result, which it discards.
 
-A host id reused after `abandon` gets a new observer and a new call on an available lane.
+A host id submitted again after `abandon` gets a new observer and a new call on an available lane.
 So a late result for the abandoned call is never delivered to the reused id, and never
 suppresses the new call's outcome. Subscriptions and rooms keep the same separation
 between the host id and the protocol sub id.
@@ -879,7 +693,7 @@ exactly one of three ways:
 
 The rule for a race between `abandon` and delivery is fixed. If the outcome callback has
 started, or has run, when `abandon` takes the session's lock, `abandon` returns
-`HIRSEL_NOT_LIVE` and the outcome is (or was) delivered. Otherwise `abandon` detaches the
+`HIRSEL_NOT_LIVE` and delivery can proceed. Otherwise `abandon` detaches the
 observer and returns `HIRSEL_OK`. `abandon` never waits for a callback.
 
 Subscriptions and rooms follow the same rule. A subscription ends with `sub_ended`, a
@@ -983,7 +797,7 @@ Some semantics are pinned beyond the types:
   `to`.
 - **Never blocking.** `room_set` and `room_send` never block. A value set before membership
   is stored, and becomes the member's first state. A message sent before membership, or
-  with more than one Live frame (64 KiB) unsent, is dropped and reported as `Lost(1)`, as
+  with an unsent frame beyond the room limit in [SDK Rooms](sdk.md#rooms), is dropped and reported as `Lost(1)`, as
   in sdk.md.
 - **Bounds.** A state or message over the room's registered bound returns
   `HIRSEL_OVER_BOUND`, and nothing is sent. The server would close the session with 1002
@@ -1079,9 +893,10 @@ Host-client storage holds:
 - each callback's bytes waiting for the delivery thread.
 
 **Read/control progress reserve.** At `start`, the runtime partitions `config.client_bytes`
-into a fixed **progress reserve** (at least `max_frame + 14` bytes for one inbound frame
-plus fixed control/terminal notification room for `SubEnd.ClientCapacity` and
-`session_ended`) and the **admissible pool** (`client_bytes - progress_reserve`). If
+into a **progress reserve** and the **admissible pool** (`client_bytes - progress_reserve`).
+The reserve covers the Runner frame limit `max_frame`, the maximum
+[WebSocket frame header](https://www.rfc-editor.org/rfc/rfc6455#section-5.2), and
+`embed_terminal_reserve` for `SubEnd.ClientCapacity` and `session_ended`. If
 `config.client_bytes` is smaller than the progress reserve, `start` refuses with
 `ClientBytesTooSmall`. Producer admissions draw only from the admissible pool, never from
 the progress reserve, so a full admissible pool can never starve the inbound read that
@@ -1099,12 +914,12 @@ The account is charged in four ways:
   refusal: a runner refusal arrives as a `Refused` outcome or a `SessionEnd`, and program
   capacity arrives as `Failed(OutOfBytes)` in an outcome.
 - **Reading.** The client reads an inbound frame from a session's dial into the reserved
-  progress slot (or additional `max_frame + 14` bytes from the admissible pool). Control
+  progress slot or equivalent space from the admissible pool. Control
   and call-completion frames (`Done`, `Ended`, `Welcome`, `Placed`) can therefore always be
   read, applied and refunded even when the admissible pool is full. If applying a frame
   would queue callback bytes that the admissible pool cannot hold (such as a stalled
   delivery callback), the client pauses further reads after that frame until callbacks
-  drain; the dial's 16 frame slots per direction then fill (RUNNER §14.11), and the Place's
+  drain; the dial queues defined in [Runner §14.11](../../core/programs/runner/RUNNER-SPEC.md) then fill, and the Place's
   existing backpressure and slow-reader rules apply, exactly as for a TCP client that stops
   reading. The client never drops a frame.
 - **Images.** Applying a Batch charges its growth to the admissible pool. A Batch that the
@@ -1175,16 +990,9 @@ and each library's anchor forces its export member into the link (EMB-1). So lin
 fails the host's link with a duplicate symbol, in either order. That is the intended
 diagnostic. The archive digest stays diagnostic only.
 
-**Versioning.** `HIRSEL_EMBED_ABI` is the ABI version, and every export's name carries it
-(`hirsel_embed_v1_`).
-
-- **Additive changes keep the version.** These are a new function, a new status or end code,
-  a new `SubEnd`, `RoomEvent` or `SessionEnd` variant appended at the end, and a field
-  appended to a struct whose size is passed. A host must treat an unknown status, code or
-  variant as a terminal error of its kind. The validation rules above make an appended
-  field safe in both directions.
-- **Any other change is a new version** with new names, so a host generated for one version
-  never calls another version's function by mistake.
+**ABI identity.** `HIRSEL_EMBED_ABI` identifies the ABI. Every export carries that
+version in its name (`hirsel_embed_v1_`). A host treats an unknown status, end code
+or variant as a terminal error of its kind.
 
 ## EMB-5: Swift bindings and the XCFramework
 
@@ -1203,11 +1011,8 @@ is the library's target, and `launch.digest` is empty. A library cannot contain 
 digest; the digest is the generated bindings' constant (EMB-3). Each entry keeps its
 `revision`.
 
-This spec decides that the evaluator's Describe gives the same entries, codecs and
-fingerprints as the native Describe; that is not checked here. Both run the same
-registration code. Slice 3 carries the law that decides it: on Linux, the evaluator
-manifest's binding projection must equal the native Describe manifest's. If it fails, the
-static-library kind waits until it holds.
+Evaluator and native Describe produce the same binding projection for the
+same program, target and configuration.
 
 **The binding projection** is its own format. It is the part of a manifest that a binding
 depends on: everything except `launch` and each entry's `revision`. It is a compact UTF-8
@@ -1263,7 +1068,7 @@ list names:
 Keys are sorted and there are no timestamps, so the XCFramework is a pure function of its
 inputs. The simulator slice is arm64 only; an x86_64 simulator is not a target.
 `Package.swift` declares a binary target for the XCFramework and a source target for the
-Swift files, with `platforms` from the records (`.iOS("26.0")`, `.macOS("26.0")`).
+Swift files. Its `platforms` use the EMB-2 deployment floors.
 
 **The Swift surface.** It follows the TypeScript stubs (sdk.md section 4), with Swift types.
 
@@ -1280,9 +1085,8 @@ Swift files, with `platforms` from the records (`.iOS("26.0")`, `.macOS("26.0")`
   anchor reference survives `-O` and whole-module optimization. It passes the generated
   `abi`, the projection fingerprint and the running slice's library digest. There is one
   generated constant per slice, chosen by `#if targetEnvironment(simulator)` and
-  `#if os(...)`. `clientBytes` defaults to 64 MiB and `startTimeoutMs` defaults to 10,000
-  ms (matching `launch.md`'s `--place-timeout`), both written in the generated signature,
-  never hidden.
+  `#if os(...)`. The generated signature exposes `swift_client_bytes`
+  as `clientBytes` and `swift_start_timeout_ms` as `startTimeoutMs`.
 
   A refused start throws an error carrying the status, and for `HIRSEL_REFUSED`, the
   reason. `runtime.open(credential:)` returns a `Session`. `runtime.stop()` is `async`.
@@ -1312,7 +1116,8 @@ Swift files, with `platforms` from the records (`.iOS("26.0")`, `.macOS("26.0")`
     move the box to `Resolved` and throw at once.
 - **Subscriptions.** `api.subscribe.<module>.<name>(args, buffer:) ->
   AsyncThrowingStream<Change, Error>` yields one decoded `Change` per callback. Its buffer
-  is `.bufferingOldest(buffer)`, with a default of 1,024 changes written in the signature.
+  is `.bufferingOldest(buffer)`. The generated signature uses the
+  `swift_event_buffer` default when the host omits `buffer`.
 
   If a yield finds the buffer full, the stream finishes with `ClientCapacity`, and the
   binding unsubscribes. A slow consumer thus gets an explicit end, never a dropped change.
@@ -1335,17 +1140,12 @@ run live in the host repository (`gillesmag/hirsel-ios`).
 
 ## EMB-6: Link-kit rows for iOS
 
-The link kit (`tools/native-toolchain/README.md`, "Link kit") gains one TBD v4 stub set per
+The link kit (`tools/native-toolchain/README.md`, "Link kit") supplies a TextAPI TBD v4 stub set per
 iOS variant, generated from Hirsel-authored symbol lists, as the macOS rows are. Nothing is
 copied from an Apple SDK, and no Apple file is shipped.
 
-- **Lists.** `darwin/<library>.symbols` stays the macOS list. The iOS lists are
-  `ios/<library>.symbols` <!-- doc-ref: planned -->, shared by both iOS variants.
-
-  Each iOS list starts as the macOS list minus what EMB-7 refuses or replaces on iOS:
-  process creation, `proc_pidinfo`, `pthread_fchdir_np`, the routing socket and the macOS
-  Keychain root read. It adds the Security and CoreFoundation names that `Trust.System`
-  uses on iOS (EMB-7). Adding a name is a reviewed one-line change, as for macOS.
+- **Lists.** The two iOS variants use the same symbol allowlist. EMB-7 defines
+  which providers and Security and CoreFoundation imports the allowlist supports.
 - **Stubs.** The stubs are `libSystem.tbd`, with install name `/usr/lib/libSystem.B.dylib`,
   and `CoreFoundation.tbd` and `Security.tbd`, with their framework install names. Each has
   `targets` `arm64-ios` (device) or `arm64-ios-simulator` (simulator).
@@ -1357,15 +1157,8 @@ copied from an Apple SDK, and no Apple file is shipped.
   enters every iOS build key, as it does for other targets.
 - The import audit (EMB-1) checks a static library's undefined symbols against these stubs.
 
-Zig's `libSystem.tbd`, against which the macOS list is checked, lists no iOS targets. So the
-iOS names cannot be checked on Linux; they are checked on the Mac.
-
-An ordinary link extracts only the members it needs, so a fixture link cannot certify every
-listed name. Instead the simulator gate (EMB-9) builds a **symbol reference fixture**: one
-object generated from the iOS lists that references every listed name. It links that object
-with Apple's linker against the iOS SDK, once for the device and once for the simulator. A
-name the SDK does not export fails that link. The same gate links the fixture's archive
-into a host and runs it.
+[EMB-9](#emb-9-qualification) links the complete iOS symbol allowlist against
+the device and simulator SDKs.
 
 ## EMB-7: Capabilities on iOS
 
@@ -1402,11 +1195,9 @@ embedded program sees exactly what a standalone program started without activati
 | TCP connect and listen, UDP, DNS, clocks, files under granted directories, the store | provided, by the Darwin providers. They use only public BSD and Mach interfaces. The device gate qualifies each. | none |
 
 **`Trust.System` on iOS.** iOS gives an app no readable system root store; its public route
-to the system roots is trust evaluation. So the iOS `System` verifier is Apple's platform
-verifier, as `rustls-platform-verifier` uses it on Apple targets. `Roots(b)` keeps the
-existing verifier, which trusts exactly `b` and never consults SecTrust.
+to the system roots is [Apple SecTrust](https://developer.apple.com/documentation/security/sectrustevaluatewitherror(_:_:)). `Roots(b)` trusts exactly `b`.
 
-The TLS-1 checks before issue keep their order: socket origin, name, ALPN, `Roots` bundle,
+The TLS-1 checks before issue run in this order: socket origin, name, ALPN, `Roots` bundle,
 then the TLS-3 rule cover. The cover check includes the rule's trust kind and, for `Roots`,
 the exact digest. A `System` handshake under a `Roots=` rule is `Denied` before any provider
 call, as on every target.
@@ -1478,8 +1269,7 @@ host's root store.
 Hirsel itself checks no revocation, and network fetch is off. But the iOS evaluator still
 applies its own local trust policy. That policy may include revocation and distrust data
 the system already holds, and its certificate-transparency requirements. A chain that
-policy rejects gets the mapped code above, usually `Invalid`. [tls](tls.md) is amended to
-say so.
+policy rejects gets the mapped code above, usually `Invalid`.
 
 On macOS, `Trust.System` uses the Keychain roots read through
 `rustls-native-certs`, at `crates/hirsel-core-rt/src/os_tls.rs` (`system_roots`; the
@@ -1494,9 +1284,9 @@ waste:
 | Refusal | Where | Kind |
 |---|---|---|
 | a command that runs its image given `--emit staticlib`, or `sdk swift` given `--emit` | request validation, first | `Unsupported(command, kind, "this command runs what it builds")` |
-| target named in the wrong spelling (`arm64-apple-ios`, `aarch64-apple-ios18.0`) | request validation, where `--target` is resolved | unknown target, listing the accepted triples |
+| target named in the wrong spelling (`arm64-apple-ios`, or a triple with an OS version suffix) | request validation, where `--target` is resolved | unknown target, listing the accepted triples |
 | (target, output kind) not in the EMB-1 table, such as `--emit exe` for an iOS target | request validation, before installation lookup | `Unsupported(target, kind, why)` |
-| no embed slot for the target in the installation | installation lookup | `MissingRuntime(target, "embed")`, as a missing runtime slot is today |
+| no embed slot for the target in the installation | installation lookup | `MissingRuntime(target, "embed")` |
 | reached `Exec` or Unix operation on iOS (EMB-7) | front, by reach | PROG-6 `target.unsupported(why)` with the reaching path |
 | foreign archive member for the wrong platform or a later floor | FFI-3 admission, before the link or archive | the FFI-3 member diagnostic (EMB-2's `macho_platform` and `floor`) |
 | import that no link-kit stub exports | the import audit (EMB-1), before the archive is written | `UnlistedImport(name, member)` |
@@ -1509,22 +1299,28 @@ The last three rows are the only ones after the build. They concern the host's i
 arguments, grants, directories and store) and host-memory availability during execution,
 not the build's.
 
-**FFI-3 on iOS.** The Mach-O member rows of [FFI-3](foreign.md) apply to both iOS targets
-with the platform and floor from the record:
-
-- **Platform.** A member's `LC_BUILD_VERSION` must name the target's `macho_platform`: 2
-  for the device, 7 for the simulator. A device member is refused for the simulator, and
-  the other way round.
-- **Minimum version.** The member's minimum version must be no later than the target's
-  `floor`. A member built for a later minimum is refused, because it could use an
-  interface the floor lacks. A member with an earlier minimum is admitted: it runs on the
-  floor.
-
-Hirsel's own objects carry exactly the floor. Foreign and prebuilt runtime members (`ring`'s
-C and assembly objects among them) carry their own minimum, no later than the floor.
+[FFI-3](foreign.md#ffi-3-archives-are-admitted-by-their-pin-before-linking)
+uses the variant and floor in EMB-2 for Mach-O archive admission. A device
+object cannot link into a simulator archive or vice versa.
 
 ## EMB-9: Qualification
 
 The [Mac workflow](../../.github/workflows/mac-ci.yml) owns the simulator and macOS gates.
 [Embedding verification](../../tools/tests/embed/VERIFICATION.md) lists their oracles and
 the signed-device qualification criteria.
+
+## Settings
+
+| Setting | Default | Owner |
+|---|---|---|
+| `apple_deployment_floor` | 26.0 for each supported Apple variant | EMB-2 |
+| `embed_stop_poll_steps` | 65,536 steps | EMB-3 |
+| `embed_terminal_reserve` | 8,192 bytes | EMB-4 |
+| `swift_client_bytes` | 64 MiB | EMB-5 |
+| `swift_start_timeout_ms` | 10,000 ms | EMB-5 |
+| `swift_event_buffer` | 1,024 events per stream | EMB-5 |
+
+## Deferred designs (not built)
+
+Signed physical-device qualification covers the iOS floor, fault handling under a debugger,
+clocks, memory and recovery. See [EMB-9 verification](../../tools/tests/embed/VERIFICATION.md).

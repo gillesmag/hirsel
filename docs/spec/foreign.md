@@ -93,15 +93,14 @@ foreign: Some([
 ]),
 ```
 
-- `symbols` is the module's **symbol prefix**. It is 1 to 32 bytes of ASCII letters, digits
-  and `_`, and it starts with a letter. Foreign function `f` is the C symbol whose name is the
+- `symbols` is the module's **symbol prefix**. It is nonempty, uses ASCII letters, digits and `_`, starts with a letter, and is at most
+  `foreign_symbol_prefix_max_bytes` bytes. Foreign function `f` is the C symbol whose name is the
   prefix followed by `f`. In the SQLite wrapper, `native.open_memory` names `hsq_open_memory`. Two foreign
   modules in one program with the same prefix are refused here, at the second prefix, with
   the first one as the causal site.
 - `archives` is the **archive table**. It has one row per full target triple, for example
-  `x86_64-unknown-linux-gnu`. The libc is part of the triple, so a later
-  `x86_64-unknown-linux-musl` row is a new row with its own archive and digest, and the table's
-  format does not change. A target is 1 to 64 bytes of `[a-z0-9_.-]`. Two rows with one target
+  `x86_64-unknown-linux-gnu`. The libc is part of the triple. A target is nonempty, uses `[a-z0-9_.-]` and is at most
+  `foreign_target_max_bytes` bytes. Two rows with one target
   are refused, at the second row. The table's order in the manifest means nothing: the rows
   are taken, encoded and listed in diagnostics in ascending order of target bytewise. `file`
   follows the path rules of the packages chapter, ends in `.a`, and is read and captured
@@ -165,21 +164,16 @@ The member, symbol, feature, prefix and ABI rows of the table are written for an
 (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`). The other rows, and the import
 check, apply to every target.
 
-**Mach-O members** (`aarch64-apple-darwin`; macOS decision D1). For a Mach-O
-target the ELF rows are replaced by these, with the same diagnostics. Names are LLVM's
-`BinaryFormat/MachO.h`. A symbol `S` in a diagnostic is its C name, without the leading `_`,
-and a feature `X` is the first in load-command order (a segment's sections where its command
-stands), then in symbol order. The target's **floor** is macOS 26.0 (macOS decision D2), the first
-release whose kernel enforces `O_RESOLVE_BENEATH`; a Mac law that shows an earlier release
-enforcing it lowers the floor to that release. The floor and the platform number come from
-the target's Apple record ([EMB-2](embed.md#emb-2-apple-target-records)). For the iOS
-targets these rows apply with that record's platform (iOS 2 for `aarch64-apple-ios`, iOS
-simulator 7 for `aarch64-apple-ios-sim`) and floor in place of macOS and 26.0
-([EMB-8](embed.md#emb-8-refusals)).
+**Mach-O members.** These rows apply to each Apple target with the same diagnostics
+as the corresponding ELF rows. Names are from
+[LLVM's Mach-O definitions](https://llvm.org/doxygen/BinaryFormat_2MachO_8h_source.html).
+A diagnostic uses the C symbol name without the leading `_`. The first invalid feature
+is reported in load-command order, including each segment's sections, then in symbol order.
+The target's platform number and floor come from [EMB-2](embed.md#emb-2-apple-target-records).
 
-| check | ELF row it replaces |
+| check | Corresponding ELF row |
 |---|---|
-| every member is a 64-bit Mach-O relocatable object (`MH_MAGIC_64`, `MH_OBJECT`) with `CPU_TYPE_ARM64` and `CPU_SUBTYPE_ARM64_ALL` (arm64, never arm64e), whose `LC_BUILD_VERSION` names platform macOS and a minimum version no later than the target's floor, macOS 26.0 | the `ET_REL` row |
+| every member is a 64-bit Mach-O relocatable object (`MH_MAGIC_64`, `MH_OBJECT`) with `CPU_TYPE_ARM64` and `CPU_SUBTYPE_ARM64_ALL` (arm64, never arm64e), whose `LC_BUILD_VERSION` names the target's platform and a minimum version no later than its floor | the `ET_REL` row |
 | every load command is `LC_SEGMENT_64`, `LC_SYMTAB`, `LC_DYSYMTAB`, `LC_BUILD_VERSION`, `LC_DATA_IN_CODE` or `LC_LINKER_OPTIMIZATION_HINT`. `LC_LINKER_OPTION`, which asks the linker to load a library or framework, is refused like every other command | none; the feature `load command NAME` |
 | each reached symbol S is defined in one member as an external (`N_EXT`) symbol of type `N_SECT` in a section with `S_ATTR_SOME_INSTRUCTIONS` or `S_ATTR_PURE_INSTRUCTIONS`, under its C name with the platform's leading `_`, and the index's entry names that member | the `STB_GLOBAL`/`STT_FUNC` row |
 | each section's type (the low byte of its flags) is `S_REGULAR`, `S_ZEROFILL`, `S_CSTRING_LITERALS`, `S_4BYTE_LITERALS`, `S_8BYTE_LITERALS`, `S_16BYTE_LITERALS`, `S_LITERAL_POINTERS`, `S_COALESCED`, `S_THREAD_LOCAL_REGULAR`, `S_THREAD_LOCAL_ZEROFILL`, `S_THREAD_LOCAL_VARIABLES` or `S_THREAD_LOCAL_VARIABLE_POINTERS`. So `S_MOD_INIT_FUNC_POINTERS`, `S_MOD_TERM_FUNC_POINTERS`, `S_INIT_FUNC_OFFSETS`, `S_THREAD_LOCAL_INIT_FUNCTION_POINTERS`, `S_INTERPOSING` and `S_DTRACE_DOF` are refused, and so is a section in segment `__LLVM` (bitcode). No symbol has `N_SYMBOL_RESOLVER`, the Mach-O indirect function | the object-feature row; `X` adds `section SEG,SECT of type TYPE` and `symbol resolver S` |
@@ -198,8 +192,7 @@ archive, the runtime, the program's generated objects, or another link input of 
 and nothing else. Otherwise: `FFI-3: archive F of P for T: member N imports S, which no
 admitted input defines`, for the first such import in ascending order of module definition
 identity, then member, then symbol table order. On `aarch64-apple-darwin` the only system library is the libSystem
-stub, generated from the Hirsel-owned libSystem allowlist
-(macOS decision D3). The Security and CoreFoundation stubs that the runtime links for
+stub, generated from the Hirsel-owned libSystem allowlist. The Security and CoreFoundation stubs that the runtime links for
 `Trust.System` define nothing an archive may import.
 That allowlist leaves out `fsync` and `fdatasync`, which on macOS return before the drive
 has flushed. A C library that calls them is refused for Darwin with the symbol named. Its
@@ -213,7 +206,7 @@ foreign function, in ascending order of C symbol bytewise, each
 `S MODE (P1, P2, ...) -> RESULT` and a line feed. `MODE` is `waits` or `stack`. The
 parameters are those after the `Foreign` one, in order: a scalar as its type name (`u8` ..
 `f64`), `bytes` for an immutable loan, `mut bytes` for an exclusive one, `handle K` for a
-handle in use, `take K` for a release, and `dir` for slice 2's `Dir`, where `K` is the handle
+handle in use, `take K` for a release, and `dir` for a `Dir`, where `K` is the handle
 kind's definition identity (FFI-6). With no parameters the list is `()`. `RESULT` is `()`, a
 scalar's type name, or `new K` for `Option[foreign.Ptr[K]]`. So `sqlite`'s close is the line
 `hsq_close waits (take hirsel.ai/sqlite@1/sqlite/DbHandle) -> i32`. `hirsel inspect --foreign-header P`
@@ -221,27 +214,18 @@ prints, for the foreign module `P`, a C header with each function's prototype as
 table gives it, and a macro `HIRSEL_ABI_TEXT` whose expansion is one `static`, `__attribute__((used))`
 definition, placed in section `.hirsel_abi` (`__TEXT,__hirsel_abi` on Mach-O), of a `const char` array holding the module's ABI text with no
 terminating zero. The adapter includes that header, so its C compiler checks every definition
-against the prototype the Hirsel header implies, and it expands `HIRSEL_ABI_TEXT` once. The
-FFI-3 check then binds the audited object to the headers that call it: a header changed from
-`u64` to `bytes`, or `handle` to `take`, no longer matches the archive it was audited with.
+against the prototype the Hirsel header implies, and it expands `HIRSEL_ABI_TEXT` once. FFI-3 refuses an archive whose ABI text differs from the headers that call it.
 In a build from a code store the check reads each function's header text from its foreign
 leaf, and `F` in these diagnostics is `object E`, `E` the archive's SHA-256. Every check of
 this table runs wherever an archive enters a link: a build from source, `hirsel build
 --recipe` and a host's assembly.
 
-The driver links the bytes it checked, and nothing else. The bytes are taken from the capture
-the package resolution made ([packages](packages.md#1-canonical-library-content)): a member's
-captured file, the archive bytes of a published package's verified `C`, or, for a build from a
-code store, the store's object after its hash is checked. No row's path is opened again. The
-driver writes the bytes into a memory file it creates for this build and seals it against every
-write, shrink and grow (on Linux a `memfd` with `F_SEAL_WRITE`, `F_SEAL_SHRINK`, `F_SEAL_GROW`
-and `F_SEAL_SEAL`). It runs the checks above on the sealed file, hashes it, and gives the
-linker that file alone, by its descriptor path. So no process, the build user's own included,
-can change what the linker reads after the check. A host that cannot seal a file refuses a
-foreign-reaching build with `FFI-3: this host cannot seal staged archives`, before writing
-any object.
+The linker reads exactly the captured and verified bytes. The driver seals the
+capture against writes, shrinking and growing before it checks the bytes. It
+refuses a foreign-reaching build with `FFI-3: this host cannot seal staged archives`
+if the host cannot seal the capture.
 
-The **release recipe** ([launch](launch.md#release-recipe-and-host-assembly)) gains two parts.
+The **release recipe** ([launch](launch.md#release-recipe-and-host-assembly)) has two foreign parts.
 The **foreign modules** part has one record, a **foreign leaf**, per foreign module that the
 entry's closure reaches, in strictly ascending order of the module's identity encoding. A
 leaf holds its module's definition path as a text, with the components escaped as in PROG-9,
@@ -423,7 +407,7 @@ steps on the table, each one atomic under the run's table lock, which is never h
 runs:
 
 1. **Preflight.** Before any C runs, the run checks every argument in parameter order: the
-   handle checks below, and slice 2's `Dir` check. On the first that fails it raises the
+   handle checks below, and the `Dir` check. On the first that fails it raises the
    failure at the call and changes nothing: no handle changes state, no slot is reserved, no
    C runs and no helper is taken. When every check passes, every handle argument becomes in
    flight and, when the result is a handle, a table slot is reserved, at once.
@@ -484,13 +468,13 @@ never used after one.
 ### FFI-7: Host stack and `waits`
 
 A foreign function not declared `waits` runs on the native stack of the thread that runs the
-calling task, with at least 1 MiB of that stack free at entry. It holds that thread until it
+calling task, with at least `native_call_stack_min` bytes free at entry. It holds that thread until it
 returns, so the native contract requires it to be bounded and not to block. It is not a
 cancellation point.
 
 A foreign function declared `waits` runs on a **helper**, a thread of the run's helper pool,
-with at least 1 MiB of native stack, while the issuing task is parked. The pool has 4
-helpers. They are created before `main` runs when the program's reach holds a `waits` foreign
+with at least `native_call_stack_min` bytes of native stack while the issuing task is parked.
+The pool has `native_foreign_helpers` helpers. They are created before `main` runs when the program's reach holds a `waits` foreign
 function. When the host refuses one, the run does not start, and it reports
 `foreign helpers: R` ([PROG-3](programs.md#prog-3-entry)). A `waits` call goes through these
 steps in order:
@@ -523,12 +507,11 @@ it is an outstanding operation under [FAIL-15](failure.md#fail-15-run-stops)'s `
 rule. A task at step 3, or a release waiting for an in-flight use, waits only on issued
 calls, so the run is never deadlocked while one waits. **Progress** is a clause of the native
 contract (FFI-1): an issued call finishes without waiting for any foreign call that has not
-been issued, its own package's releases included. So four issued calls never wait for a
-fifth, and the queue always moves. A package whose native library needs one call to wait for
-another unissued one, such as a lock released only by a later call, cannot be audited for v1.
+been issued, its own package's releases included. An issued call cannot wait for a queued call to take a helper. A package whose native library needs one call to wait for
+another unissued one, such as a lock released only by a later call, does not meet FFI-1.
 SQLite meets it: two calls on one connection wait only for each other's issued C on the
 connection's mutex, it has no busy handler, its only sleep is the finite WAL read retry on
-the Directory VFS, and its file locks never block (slice 2).
+the Directory VFS, and its file locks never block.
 While a helper runs, the other tasks keep running. **Shutdown with a call in flight**: a run
 ends only after its tasks end, and a task parked in a `waits` call ends only after delivery.
 Its own cancellation and cleanup wait for C as well
@@ -550,23 +533,13 @@ native time or memory bounded relies on its package's audited bounds. Hirsel cha
 
 ### FFI-8: A program that reaches foreign code is never recorded, replayed or reused
 
-An entry is **foreign-reaching** when its checked reach holds a function of a native foreign
-module. A function of a contained module does not make it foreign-reaching (FFI-14). The reach
-here is the slot closure of [PROG-10](programs.md#prog-10-code-addresses): every call, function
-value and descriptor in retained code, and the finalizer of every type that a value in that
-code can hold. So indirect calls through a Hirsel function value, generic dictionaries,
-closures and implicit finalizers all count. A foreign function is itself only ever called
-(FFI-2), so the closure reaches every foreign function that the entry's code could run. The
-property is conservative: a call on a path that never runs still counts. The driver keeps the
-**foreign summary**, the set of reached foreign functions, in the validated reach result. It
-holds the summary both for a fresh walk and for a reach-record hit, and the record's key covers
-the summary, so a hit never returns a stale one. Every decision below is taken from that
-summary before any build output is written and before any native code runs. Each refusal names
-the reached foreign function `G` with the least definition identity, and its site is one call
-of `G` in the reach: in the instance of least identity that calls `G`, its first call of `G`
-in canonical traversal order, which is source order of the call's byte offset. `E` is the
-entry. From a recipe, with no source, the summary is the set of functions of the recipe's
-foreign leaves (FFI-3), and the site is `E`'s.
+An entry is **foreign-reaching** if its checked [PROG-10](programs.md#prog-10-code-addresses)
+closure contains a native foreign function. The closure includes indirect calls, retained
+descriptors and finalizers, even on paths the run never takes. Each refusal names the
+reached native function `G` with the least definition identity. Its site is the first
+call to `G` in source offset order in the least-identity instance that calls it.
+For a source-free recipe, the decision uses its native leaves and the site is the entry.
+`E` names the entry.
 
 | command | outcome |
 |---|---|
@@ -574,7 +547,7 @@ foreign leaves (FFI-3), and the site is `E`'s.
 | `hirsel tape replay app --tape PATH`, with or without `--diagnose` | exits 2, before reading the tape, with `replay: refused: FFI-8: a recording build cannot reach foreign code: E reaches G` |
 | `hirsel test --replay`: each selected foreign-reaching test | fails before its live recording half is built, with that test's line ending in `refused: FFI-8: a recording build cannot reach foreign code: E reaches G`. The other tests run as usual. |
 | A recording group (`hirsel deploy --create SPEC` with `recording` enabled in `host_v1.Group`): a creation or deploy whose recipe has a foreign leaf | `deploy --create` refuses it before it creates the recording directory or connects, exiting 2 with `FFI-8: a recording build cannot reach foreign code: E reaches G`. A deploy to an existing recording group is refused at the recipe's admission, after admission step 1 and before any object is fetched, assembled, published, previewed or launched, as `Failed(Denied)` with `FFI-8: a recording build cannot reach foreign code: E reaches G`. The same check runs on every assembly with the recording runtime, and on a cached assembly record before it is used. |
-| `hirsel tape replay --state HOST_STATE --tape TAPE` | reads only the tape's routing header, resolves the recording ID through its pin to the assembly record, and checks that record's recipe. A recipe with a foreign leaf exits 2 with `replay: refused: FFI-8: …` before any record of the tape is read and before the image runs. Since a recording host never assembles such a recipe, this refusal means the host state was changed outside the host. |
+| `hirsel tape replay --state HOST_STATE --tape TAPE` | reads only the tape's routing header, resolves the recording ID through its pin to the assembly record, and checks that record's recipe. A recipe with a foreign leaf exits 2 with `replay: refused: FFI-8: …` before any record of the tape is read and before the image runs. |
 | `hirsel test`: a foreign-reaching test | gets no pass key. It neither looks up nor publishes a cached pass ([PROG-4](programs.md#prog-4-tests)). It always runs, and it is never reported as reused. |
 
 There is no recording form that leaves foreign calls out. A recording without a foreign call's
@@ -582,9 +555,7 @@ result and its handle transitions could be replayed to `Sealed` while having cha
 run computed, so a recording build of a foreign-reaching program is refused outright. A test
 that reaches foreign code is not fixed by its program and configuration alone, because the
 native code may observe anything, so a pass is never reused. Archive pins do not make native
-results deterministic. A later modelled exception, a checked provider contract that records a
-foreign call's inputs, returned and mutated bytes, handle transitions, issue and delivery, is
-reserved ([reserved](reserved.md), R5).
+results deterministic.
 
 ### FFI-9: Foreign code in addresses and revisions
 
@@ -599,8 +570,7 @@ the address, and each caller's address and revision ([PROG-9](programs.md#prog-9
 is the same on every target, and it changes when any target's archive changes, when a row is
 added or when the header or prefix changes. A revision names the code a call runs on every
 target, so adding a musl row changes the revisions of the functions that reach that module.
-The domain `hirsel.code-foreign.v1` is added by this chapter. A contained function's address
-is FFI-16's.
+See FFI-16 for contained function addresses.
 
 ## The `sqlite` package
 
@@ -644,9 +614,8 @@ and `sqlite3_os_end`, and it registers its VFSes itself. SQLite gets no ambient 
   needs the time binds a value from `Clock`.
 - No busy handler is installed, so a busy database returns `SQLITE_BUSY` at once. The memory
   VFS's `xSleep` returns at once, having slept 0 microseconds. The Directory VFS's `xSleep`
-  sleeps the requested microseconds with `nanosleep` and returns them: its only
-  caller is SQLite's finite WAL read retry, whose delays total under 10 seconds before it
-  returns `SQLITE_PROTOCOL`, and it runs on the call's helper thread, never a scheduler
+  sleeps the requested microseconds with `nanosleep` and returns them: SQLite calls it during its finite WAL read retry before returning
+  `SQLITE_PROTOCOL`, and it runs on the call's helper thread, never a scheduler
   thread. File locks stay nonblocking.
 - `xDlOpen` and the other loader hooks are null.
 - **The authorizer.** Right after a connection opens, the adapter installs, with
@@ -703,7 +672,8 @@ except `errstr`, and every `e` is an error buffer:
   the adapter never calls a SQLite routine that reads to a terminator (`sqlite3_exec`
   included). Before C runs, the wrapper refuses a `sql` that holds a zero byte with
   `SqliteError(code: 1, message: "sqlite: SQL holds a zero byte")` and one longer than
-  `2^31 − 1` bytes with `SqliteError(code: 18, message: "sqlite: SQL is too long")`
+  the [SQLite signed C length field](https://www.sqlite.org/c3ref/prepare.html) can represent with
+  `SqliteError(code: 18, message: "sqlite: SQL is too long")`
   (`SQLITE_TOOBIG`); the adapter makes the same two checks and returns the same codes. `exec`
   loops `sqlite3_prepare_v3(db, p, n, 0, &st, &tail)` over the remaining bytes: it steps each
   statement to `SQLITE_DONE`, finalizes it, and goes on from `tail` until no bytes remain; a
@@ -717,7 +687,8 @@ except `errstr`, and every `e` is an error buffer:
   `prepare` never returns a statement record over a null `sqlite3_stmt *`.
 - **Indexes and lengths.** A parameter index is 1 or more and a column index is less than the
   statement's column count. The wrapper checks both before C runs: a bind index of 0 or above
-  `2^31 − 1` gives `SqliteError(code: 25, message: "sqlite: parameter index out of range")`
+  the [SQLite signed C index](https://www.sqlite.org/c3ref/bind_blob.html) can represent gives
+  `SqliteError(code: 25, message: "sqlite: parameter index out of range")`
   (`SQLITE_RANGE`). Bytes and text are bound with `sqlite3_bind_blob64` and
   `sqlite3_bind_text64` with the `uint64_t` length and `SQLITE_TRANSIENT`, so SQLite copies
   them before the bind returns and keeps no loaned pointer, and a length SQLite does not take
@@ -737,25 +708,22 @@ except `errstr`, and every `e` is an error buffer:
   `column_len` returns −1 with the error in `e`, and `column_bytes` returns that error. The
   wrapper then grows `out` by the length with `list.fill`, and `column_copy` writes exactly
   `len(out) − start` bytes at `start`, from the same value, and returns 0, or
-  `SQLITE_MISUSE` (21) when the column's length is no longer that. Both run while the task
+  `SQLITE_MISUSE` (21) when the column's length differs. Both run while the task
   holds `mut s`, so no other call on the statement runs between them. An empty blob and `NULL`
   are told apart by `column_kind`.
-- **Errors.** Every native function that can fail, other than a release, takes a last parameter
-  `mut e: Bytes`, an **error buffer** that the wrapper's private `error_buffer()` makes as 260
-  zero bytes with `list.fill`. A native function with an `i32` result returns the extended
-  result code. On failure the adapter writes that code's 32 bits as 4 little-endian bytes at
-  offset 0, then the bytes of the message from offset 4: at most 256 of them, cut at a UTF-8
-  character boundary, and the rest stays zero. It writes nothing into a buffer shorter than
-  260 bytes. `open_memory`'s and `prepare`'s `None` means failure, and its code is in the
-  buffer. The wrapper's private `read_error(e)` reads the code as `let c: u32 =
-  list.word_le(e, 0)` and `int.truncate` to `i32`, and the message as the bytes from offset 4
-  up to the first zero byte at an offset from 4 to 259, or to offset 260 when there is none.
-  It converts them with `string.from_utf8`, and uses `"sqlite: error text is not UTF-8"`
-  when they are not UTF-8 and `"sqlite: no error text"` when there are none. A `SqliteError`
-  is that code and message. A release's code `rc` that is not 0 becomes
-  `SqliteError(code: rc, message: m)` with `m` from `errstr(f, rc, mut e)`, which writes
-  `sqlite3_errstr(rc)` into a fresh error buffer the same way, after the release has been
-  issued and delivered; the wrapper's private `release_error(f, rc)` does this.
+- **Errors.** `SqliteError` carries the extended result code and the message.
+  The adapter truncates the message at a UTF-8 character boundary within
+  `sqlite_error_text_max_bytes`. It reports `"sqlite: error text is not UTF-8"`
+  for invalid UTF-8 and `"sqlite: no error text"` for an empty message. A release
+  with a nonzero result uses `sqlite3_errstr` for its message after release.
+
+  Except for releases, a fallible adapter function takes an error buffer `mut e: Bytes`.
+  It requires room for a little-endian `i32` followed by `sqlite_error_text_max_bytes`
+  message bytes. The wrapper supplies a zero-filled buffer. On failure the adapter
+  writes the code and message, leaving the unused suffix zero. It writes nothing if the
+  buffer is too short. An `i32` return carries the code directly. When `open_memory` or
+  `prepare` returns `None`, the wrapper reads the code from the buffer. It reads the
+  message through the first zero byte or the end of the buffer.
 - **Release.** `close` and `finalize` release through the control record (above). Each
   consumes its handle whatever it returns (FFI-6). The public `close` and `finalize` end their
   resource by a whole destructure, so its finalizer does not run
@@ -778,16 +746,14 @@ except `errstr`, and every `e` is an error buffer:
   It then returns `Error(SqliteError(code: 7, message: "sqlite: no capacity for the handle"))`,
   where 7 is `SQLITE_NOMEM`.
 - **Native bounds.** A query's native time and SQLite's heap are not charged (FFI-7).
-  `sqlite3_interrupt`, progress-handler budgets and a heap limit are later work
-  ([reserved](reserved.md), R5).
 
 ### Databases in a granted directory
 
-Slice 2 adds persistent databases under a granted `Dir`. Every file that SQLite opens, deletes
+Persistent databases use a granted `Dir`. Every file that SQLite opens, deletes
 or checks for the database goes through that directory: the database, its rollback journal,
 its WAL and its `-shm`. Temporary files never reach a directory.
 
-- **A new ABI form.** A foreign parameter `d: Dir` passes to C two parameters,
+- **Directory ABI.** A foreign parameter `d: Dir` passes to C two parameters,
   `int d_fd, uint32_t d_flags`; its ABI text is `dir`. `d_fd` is a new `O_RDONLY |
   O_DIRECTORY | O_CLOEXEC` descriptor for the directory, which can be synced, and which the
   callee owns from then on and must close exactly once. Bit 0 of `d_flags` is set when the
@@ -799,7 +765,8 @@ its WAL and its `-shm`. Temporary files never reach a directory.
   error.
 - **API.** `pub fn open(f: Foreign[Sqlite], d: Dir, name: String) -> Result[Db, SqliteError]
   waits`, over `native.open(f, d, name: Bytes, mut e) -> Option[foreign.Ptr[DbHandle]] waits`.
-  `name` is 1 to 200 bytes of `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_` and `-`. It does not start
+  `name` is nonempty and at most `sqlite_leaf_max_bytes` bytes. It uses only
+  `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_` and `-`. It does not start
   with `.`, and it does not end with `-journal`, `-wal` or `-shm`. Any other name gives
   `SqliteError(code: 14, message: "sqlite: name is not one leaf in the directory")`
   (`SQLITE_CANTOPEN`) before C runs. A read-only `Dir` opens with `SQLITE_OPEN_READONLY`.
@@ -832,7 +799,7 @@ its WAL and its `-shm`. Temporary files never reach a directory.
   call, with no read-only retry (SQLite's own Unix VFS retries; this one does not); files are
   opened `O_RDONLY`; `xDelete` gives `SQLITE_IOERR_DELETE`; and `xShmMap` gives
   `SQLITE_IOERR_SHMOPEN`. SQLite opens a WAL only with `SQLITE_OPEN_READWRITE |
-  SQLITE_OPEN_CREATE`, so a WAL database cannot be read through a read-only `Dir` in v1: its
+  SQLITE_OPEN_CREATE`, so a WAL database cannot be read through a read-only `Dir`: its
   first statement fails with `SQLITE_CANTOPEN`, and `open` itself succeeds, because SQLite
   reads nothing until then. A rollback database can be read.
 - **File methods.** Offset reads that zero-fill short reads, writes, `ftruncate`, `fsync` for
@@ -850,14 +817,15 @@ its WAL and its `-shm`. Temporary files never reach a directory.
   `openat2`, maps each region it is asked for with `MAP_SHARED`, and locks with `F_OFD_SETLK`
   on its own descriptor over SQLite's shm lock slots, so two connections, in one process or
   two, see one WAL index and exclude each other. An opener first queries the dead-man byte
-  (offset 128 of the `-shm` file, as SQLite's Unix VFS uses) with `F_OFD_GETLK`, as SQLite's
+  (offset 128 of the `-shm` file, as in the
+  [SQLite Unix VFS](https://sqlite.org/src/file?name=src/os_unix.c)) with `F_OFD_GETLK`, as SQLite's
   `unixLockSharedMemory` does. If another descriptor holds it shared, the opener is admitted
   without truncating. If one holds it exclusive, the open gives `SQLITE_BUSY`, because that
   first opener may have died before its truncation finished, and SQLite retries. If it is
   free, the opener takes it exclusive (`SQLITE_BUSY` if it loses that race) and truncates the
   file to zero, so a stale index from a crash is never read. Every admitted opener then holds
   the byte shared. To extend the file for a new region, the adapter writes the last byte of
-  each new 4096-byte page, as SQLite's Unix VFS does, never `ftruncate`, so the file's size
+  each new `sqlite_shm_allocation_page_bytes`-byte allocation unit before mapping, so the file's size
   never runs ahead of the pages written: a full disk gives `SQLITE_IOERR_SHMSIZE` there, before
   the region is mapped, rather than `SIGBUS` on a later store. Like SQLite's, this does not
   make every later fault of the mapping impossible. `xDeviceCharacteristics` reports 0, so
@@ -872,7 +840,7 @@ its WAL and its `-shm`. Temporary files never reach a directory.
 - **Refused selection.** URI filenames are off globally (`SQLITE_USE_URI=0`, no
   `SQLITE_CONFIG_URI`) and in every open, so `file:` and `vfs=` have no meaning and name a
   leaf, which the leaf rule refuses. The authorizer denies `ATTACH` and `DETACH`, so `VACUUM`
-  and `VACUUM INTO` fail with `SQLITE_AUTH` as in slice 1.
+  and `VACUUM INTO` fail with `SQLITE_AUTH`.
 
 ## Laws
 
@@ -946,23 +914,13 @@ build. Sites and `P`, `F` and `S` are as in FFI-3.
 | for each reached foreign function, `S` is exported as a function whose core type is the one FFI-12 derives from the header; when any reached function has a `Bytes` parameter, `<prefix>loan_area` is exported as `[i32] -> [i32]` | `FFI-11: module F of P does not export S, declared at SITE`, or `… exports S as T, but its header gives U` |
 | it has exactly one custom section `hirsel_abi`, and for each reached function its line equals the ABI text line, with `MODE` set to `contained` | `FFI-11: module F of P has no ABI text`, or `… the ABI of S is L, but its header declares A` |
 
-**Admitted features.** The admitted features are one constant of the pinned `wasmparser`
-(0.254, the version Wasmtime 48.0.10 requires): `WASM2 | TAIL_CALL | EXTENDED_CONST` with
-`GC_TYPES` removed. `WASM2` is the WebAssembly 2.0 core set: mutable globals, bulk memory,
-reference types, sign-extension operators, non-trapping float-to-int conversions, multi-value
-and fixed-width SIMD (`WasmFeatures::WASM2` in wasmparser's `src/features.rs` <!-- doc-ref: external -->). With `GC_TYPES` off,
-`funcref` is the only reference type: `externref` needs `GC_TYPES` (wasmparser's `MVP` constant
-holds it), so a module with an `externref` table, global or parameter is refused by
-validation, whatever reference types otherwise admit. The engine's `Config` first turns every
-feature off by name (`Config::wasm_features(WasmFeatures::all(), false)`) and then turns on
-exactly this constant, so nothing comes from Wasmtime's defaults (Wasmtime builds its set from
-`WASM3` and its cargo features, then applies the `wasm_*` calls: `Config::features`,
-`crates/wasmtime/src/config.rs` <!-- doc-ref: external --> lines 2516-2578). The admission
-check's validator is given the same constant. Everything else is refused by validation:
-threads, with shared memory and atomics; relaxed SIMD; memory64; multi-memory; exception
-handling; GC; function references; stack switching; wide arithmetic; custom page sizes; and
-the component model. A pin move that adds a proposal to Wasmtime's defaults admits nothing
-new.
+**Admitted features.** Hirsel accepts the
+[WebAssembly 2.0 core instruction set](https://www.w3.org/TR/wasm-core-2/),
+tail calls and extended constants. Its validator excludes `GC_TYPES`, so
+`funcref` is the only reference type and `externref` is refused. Threads, shared
+memory, atomics, relaxed SIMD, memory64, multi-memory, exception handling, GC,
+function references, stack switching, wide arithmetic, custom page sizes and
+components are outside the admitted set.
 
 A contained module adds no link input and is never handed to the system linker. The driver
 reads its bytes from the package resolution's capture, checks them in a sealed memory file, as
@@ -1073,7 +1031,7 @@ is (FAIL-12), and the handle is still consumed exactly once. The task's next cal
 one bad input costs that task one instance. It never costs a later caller a wrong answer.
 
 **Bytes.** Linear memory is charged to the program's limits. At instantiation, the module's
-initial memory, of 65,536 bytes per page, is admitted against the limit current at the call,
+initial memory, in [WebAssembly pages](https://www.w3.org/TR/wasm-core-2/#memory-instances), is admitted against the limit current at the call,
 along with its initial tables at 8 bytes per element. A refusal raises `Capacity(c)` at the
 call (MEM-21). Nothing is instantiated and no module code runs. Each `memory.grow` and
 `table.grow` admits its growth against the limit current at the contained call that executes
@@ -1086,69 +1044,40 @@ refuses the pages a granted grow needs stops the run with `HostMemory` (FAIL-15)
 for any engine memory. The run reserves the address space before the call, so the guest
 never sees that refusal.
 
-Only linear memory and tables are charged. The call's fiber stack (below), the instance's
-context and its address-space reservation are host memory outside every limit, as FFI-6's
-handle table is. Each instance reserves 4 GiB plus a 32 MiB guard of address space, so a
-process holds about 30,000 live instances in a 47-bit user address space; the next
-instantiation's reservation is refused by the host and stops the run with `HostMemory`. A
-program that needs more live instances spawns fewer tasks that call contained code.
+Only linear memory and tables enter program byte limits. The fiber stack,
+instance context and address reservation are host memory. Each memory32 instance
+reserves its WebAssembly address range plus `contained_memory_guard`. A host
+reservation or growth refusal stops the run with `HostMemory`.
 
-**Slot reuse.** A discarded instance's linear-memory reservation and its fiber stack go back to
-a per-process idle cache, and the next instantiation or call takes one before it maps a new
-one. A returned linear-memory slot is reset by mapping fresh anonymous `PROT_NONE` pages over
-the whole range it opened (`mmap` with `MAP_FIXED`), so the next instance sees zero bytes, its
-own initial size and nothing accessible past it; its grows are charged from its own grant, as a
-fresh reservation's are. Tables, globals and the instance's context are never cached: Wasmtime
-makes them new for every instance. A returned fiber stack keeps its bytes, as Wasmtime's own
-stack pool does without `async_stack_zeroing`: guest code cannot address the native stack. Each cache holds at
-most `min(root limit / 2 MiB, 1024)` idle slots; a slot past that is unmapped. The cache never
-holds a live instance's slot, so the live-instance ceiling above is unchanged. A refused
-reservation, page grant or grow on a cached slot stops the run with `HostMemory`, as on a fresh
-one.
+**Slot reuse.** Each new instance sees zeroed linear memory at its initial size.
+Globals, tables and handles are fresh. Growth is charged to the new instance's grant
+even when the host reuses a reservation. The idle stack and memory caches each keep
+at most the smaller of `contained_idle_slot_max` and the root byte limit divided
+by `contained_fiber_stack_bytes`.
 
-**Steps.** A contained call takes one step, as every foreign call does (FFI-2). Before anything
-is copied in, it takes one step for each 16 KiB, or part, of each loan it copies in, and one
-more for each 16 KiB, or part, of each exclusive loan it will copy back, as `crc32c.update`
-does (MEM-30). So a 4 GiB loan costs what a 4 GiB checksum costs, not one step. Then it takes
-⌈`u` / 16⌉ steps, where `u` is the Wasmtime fuel that the call consumes in its **entries**:
-instantiation with `_initialize`, `loan_area`, and the function itself. The fuel cost of each
-operator is the **pinned cost table**, which is Wasmtime 48.0.10's `default_operator_cost`.
-`nop`, `drop` and the structural control operators (`block`, `loop`, `unreachable`, `return`,
-`else`, `end`) cost 0, and every other operator costs 1. On top of that flat cost, the table's
-`VariableOperatorCost::new()` charges 1 per byte of `memory.copy`, `memory.fill` and
-`memory.init`, and 1 per element of `table.copy`, `table.fill`, `table.init` and `table.grow`.
-It charges nothing per page of `memory.grow`, whose growth is admitted against the bytes limit
-(`crates/environ/src/tunables.rs` <!-- doc-ref: external --> in
-Wasmtime 48.0.10). The driver passes it with `Config::operator_cost`, so a later Wasmtime
-default cannot move it. The rate of 16 fuel per step keeps a step close in size to a Hirsel
-loop iteration.
+**Steps.** The ordinary foreign call charge is FFI-2's. Before copying a loan,
+the call charges for copy-in and for any exclusive copy-back as
+[MEM-30](budgets.md#mem-30-step-bounds) charges byte loans. The call then charges
+the ceiling of each entry's fuel divided by `contained_fuel_per_step`.
+Entries include instantiation with `_initialize`, `loan_area` and the foreign
+function. The toolchain selects one operator cost table per build.
+Structural control operators, `nop` and `drop` cost no fuel. Other operators
+cost one fuel unit plus one per byte of a bulk memory copy, fill or initialization,
+or one per element of a bulk table copy, fill, initialization or growth.
+`memory.grow` uses the byte admission rule above for its pages.
 
-**Fuel checks.** The Wasmtime source cited in this paragraph and the next is
-`crates/cranelift/src/func_environ.rs` <!-- doc-ref: external --> and
-`crates/wasmtime/src/runtime/` <!-- doc-ref: external --> at tag v48.0.10. Compiled code adds
-each operator's cost to a counter held in a register and compares it with the fuel only at a
-**fuel check**: at each function entry (`fuel_function_entry`), at each loop header
-(`translate_loop_header`), and before each bulk operation whose cost is not a constant of at
-most 128 (`pre_translate_bulk_op`, func_environ.rs:5002-5066). A bulk operation's whole cost
-is added before its check, so an operation the fuel cannot pay never runs. Nothing is checked
-at a return: a function with no loop and no call adds its cost when it returns
-(`fuel_function_exit`, func_environ.rs:481-486). The counter is written to the store only
-before a call, a return or `unreachable`, and on the way into the out-of-fuel path
-(func_environ.rs:514-525 and 627-660).
+**Fuel checks.** Fuel checks occur at function entry, loop headers and before
+bulk operations whose cost is dynamic or exceeds 128 fuel, as specified by
+[Wasmtime's `pre_translate_bulk_op`](https://docs.rs/crate/wasmtime-internal-cranelift/48.0.10/source/src/func_environ.rs#5002).
+A checked bulk operation must have its full fuel before it executes. A straight-line return
+or trap settles the charge under Bounds and FFI-14.
 
-**Granules.** Each entry runs as a Wasmtime async call on a store configured with
-`Store::fuel_async_yield_interval(G)`, where the **granule** `G` is 16,384 fuel, 1,024 steps.
-Before each entry the run sets the store's fuel with `Store::set_fuel` to `F + 1`, where `F` is
-16 × the steps left in the current bound (at most `2^64 − 2`), or to `2^64 − 1` with no bound
-current. So each entry starts a fresh granule, whatever earlier entries consumed. Wasmtime
-injects at most `G` fuel at a time and keeps the rest in a reserve. When a fuel check finds the
-injected fuel spent, `out_of_gas` refills it from the reserve with the smaller of `G` and what
-the reserve holds, then yields (`out_of_gas`, vm/libcalls.rs:676-687; `refuel` and `set_fuel`,
-store.rs:1506-1538). A **granule end** is each point at which the entry's future returns
-pending. Nothing else in an entry returns pending: the resource limiter (FFI-13 Bytes) and the
-null imports are synchronous. Between an entry's start and its first granule end, and between
-two granule ends, at least `G` fuel is consumed. At a bulk operation it can be far more,
-because one check pays the whole operation and the entry returns pending once.
+**Granules.** The fuel granule `G` is `contained_granule_steps` times
+`contained_fuel_per_step`. Each entry starts with a fresh granule. Its fuel
+allowance is `F + 1`, with `F` equal to the remaining bound steps times
+`contained_fuel_per_step`, capped at `u64::MAX - 2`. With no bound, its fuel is
+`u64::MAX`. A granule end counts at least one granule of executed fuel. A bulk
+operation can debit more than one granule at that point.
 
 **Bounds.** With a bound current, the store holds exactly one unit of fuel more than the bound
 pays for. A call **runs out** in three cases:
@@ -1166,20 +1095,19 @@ pays for. A call **runs out** in three cases:
 A call that runs out raises `OutOfTime` at its call site (MEM-30). Its result is dropped,
 nothing is copied back, the instance is discarded, and the call takes exactly the steps its
 bound had left. An `isolate` does not catch it there. The bound's scope does. A call that does
-not run out takes ⌈`u` / 16⌉ steps for its exact `u`, and the next entry's `F` is computed
+not run out takes ⌈`u` / `contained_fuel_per_step`⌉ steps for its exact `u`, and the next entry's `F` is computed
 after them. So a contained call never takes more steps than its bound has left, and its work
 past the bound is at most one straight-line run: the operators after its last fuel check, up to
 the next check or the return. A bulk operation that would pass the bound is stopped before it
-runs. With no bound current, the store holds `2^64 − 1` fuel. A refused `table.grow` is charged
+runs. With no bound current, the store holds `u64::MAX` fuel. A refused `table.grow` is charged
 for the elements requested, so a call can spend that fuel. `Trap::OutOfFuel` with no bound current
 fails the call with `Fail("contained trap: out of fuel")` and discards the instance (FFI-14).
 
 **Slice ends.** The entry's future holds the store, so the run cannot read the fuel at a
-granule end. It counts each granule end as exactly `G` fuel, 1,024 steps, toward the task's
-step count. While a bound is current, if that count has crossed a multiple of 65,536 since the
-task's last slice end, the task takes exactly one slice end there (MEM-30), and the scheduler
-may run another task before it polls the entry again. With no bound current, it polls again at
-once. When the entry ends, the run adds the steps that the granule ends did not count: at a
+granule end. It counts each granule end as exactly `contained_granule_steps` steps.
+While a bound is current, when that count crosses the next slice boundary
+defined by [MEM-30](budgets.md#mem-30-step-bounds), the task takes exactly one slice end there (MEM-30), and the scheduler
+may run another task before the entry resumes. There are no slice ends without a bound. When the entry ends, the run adds the steps that the granule ends did not count: at a
 return, the exact steps less those counted; at a trap, the trap's steps (FFI-14) less those
 counted. The task's next slice end then follows MEM-30 from the new count. So inside a
 contained call a slice end can fall late, by the fuel that bulk operations consumed past
@@ -1187,30 +1115,10 @@ their granule's `G`, and there is at most one slice end per granule end. Where a
 falls is a function of the code path alone, so it is the same on every run of one build. A
 bound's exhaustion is never late, because the store's fuel decides it.
 
-This mechanism was checked with a scratch program against Wasmtime 48.0.10 on x86-64 Linux,
-with `G` = 16,384 and fuel reset before each entry. A loop of 10⁶ iterations consumed 9,000,006
-fuel and returned pending 549 times (⌊9,000,006 / `G`⌋ = 549). A 128 KiB `memory.fill`
-consumed 131,077 fuel and returned pending once. A function of 4,000 straight-line operators
-(2,000 adds), called with fuel 33, returned normally and `get_fuel` read 0. The same `memory.fill`, called
-with fuel 1,601, raised `Trap::OutOfFuel`, and the first byte of memory was unchanged. A loop
-of 10⁵ iterations that then divided by zero left a stored consumption of 885,007 against
-884,736 counted from 54 granule ends (true consumption about 900,000).
-
-Wasmtime's `consume_fuel` docs say fuel "can be used to deterministically prevent
-infinitely-executing WebAssembly code", and its `epoch_interruption` docs say epoch
-interruptions "are not deterministic" and that fuel "should be used when _deterministic_
-yielding or trapping is needed". Epoch interruption is not used.
-
-**Stack.** A contained call runs on a Wasmtime async fiber stack of 2 MiB
-(`Config::async_stack_size`), with `Config::max_wasm_stack` set to 1 MiB. A guest that recurses
-past that traps as `stack overflow`. It does not touch the task's thread stack, so the docs'
-warning that exhausting the thread stack "typically leads to an abort of the process" does not
-apply. The fiber stack is host memory outside every limit, like FFI-6's handle table (FFI-13
-Bytes). The overflow point is the stack pointer at the entry less `max_wasm_stack`
-(`crates/wasmtime/src/runtime/func.rs` <!-- doc-ref: external --> lines 1578-1579), so the depth at which a guest
-overflows, and the steps it has taken there, depend on the frames below it. On the fiber those
-are Wasmtime's own frames, the same in every run of one build. Two targets may differ, which
-SEM-8's per-build scope allows.
+**Stack.** The contained call runs on a fiber of `contained_fiber_stack_bytes`
+with a guest allowance of `contained_guest_stack_bytes`. Exhausting that allowance
+traps as `stack overflow`. The fiber is host memory. The guest's overflow point
+and its charged steps are deterministic within a build ([SEM-8](semantics.md#sem-8-determinism)).
 
 ### FFI-14: Determinism, traps and replay
 
@@ -1237,8 +1145,8 @@ Nothing else enters it. The engine is configured to make that true:
   answer (FFI-13).
 
 **Traps.** A trap ends the call, discards the instance (FFI-13) and fails the call with
-`Fail("contained trap: X")` at the call site. `X` is taken from this closed list of Wasmtime
-48.0.10's `Trap`:
+`Fail("contained trap: X")` at the call site. The table maps
+[Wasmtime traps](https://docs.wasmtime.dev/api/wasmtime/enum.Trap.html) to Hirsel failures.
 
 | Wasmtime `Trap` | `X` |
 |---|---|
@@ -1268,31 +1176,20 @@ traps." The store's value lags the code: it holds the counter as last written, a
 return, `unreachable` or a granule end (FFI-13 Fuel checks). So a loop with no call writes it
 only at its granule ends. Let `s` be the fuel the store reports consumed at the trap entry
 (`F + 1 − get_fuel`, or `2^64 − 1 − get_fuel` with no bound). The entry is charged `s + G`
-fuel, and with a bound current at most `F`: the trapping call takes ⌈(`s` + `G`) / 16⌉ steps
+fuel, and with a bound current at most `F`: the trapping call takes ⌈(`s` + `G`) / `contained_fuel_per_step`⌉ steps
 for that entry, capped at the steps its bound has left, beside its other entries' exact steps
 and its copy steps. Since `s` is at least the fuel counted at the entry's granule ends, a
 trapping call gets less than one granule plus one straight-line run of work free. That run
-can span one 7,654,321-byte function body, about 478,000 steps. A caller that catches the trap
+can span an entire function body. A caller that catches the trap
 and calls again under `bound steps n` does `O(n)` work.
 `s` is a function of the code path alone. It is the same on every run of one build (law FW8),
 and nothing compares it across builds (SEM-8).
 
-**Replay.** A program is **native-reaching** when its checked reach holds a function of a
-native foreign module (FFI-8 then applies, and nothing below does). A program that reaches only
-contained modules is recorded, replayed and given reused test passes like any program with no
-foreign code:
-
-- a contained call is not a replay point (CAP-8). It reads no input that the run did not
-  compute, so replay recomputes it and nothing is recorded for it;
-- its steps, slice ends, charges, refusals and failures are SEM-8 observables, and they are
-  the same on every run of one build;
-- a test that calls contained code takes `Foreign[I]` (Grants, below), so it is not a test
-  that takes no parameters, and PROG-4 never reuses its pass. The driver agrees: it keeps a
-  pass only for a test with no parameters whose reach holds no foreign function. A test that
-  reaches contained code is run every time.
-
-A program that reaches both kinds is native-reaching, and FFI-8 refuses its recording build in
-full.
+**Replay.** A program reaching native code follows FFI-8. A contained-only call
+runs again during tape replay from the same program values without its own tape
+record. Its steps, slice ends, charges, refusals and failures follow SEM-8.
+[PROG-4](programs.md#prog-4-tests) owns pass reuse. A test taking
+`Foreign[I]` runs on each invocation.
 
 **Grants.** A contained interface's `Foreign[I]` gives no process authority. So FFI-1's and
 FFI-4's launch rules do not apply to it: no `--grant` is needed on the command line, no
@@ -1304,112 +1201,28 @@ the only call without a capability.
 
 ### FFI-15: Wasmtime, compilation and caching
 
-**The pin.** Hirsel embeds the `wasmtime` crate at exactly `=48.0.10`, with default features
-off, in two builds. The driver builds it with `cranelift` and `std`, so it can validate and
-precompile. The runtime builds it with `runtime`, `async` and `std` only, so it can load,
-instantiate and call. `Engine::precompile_module` exists only with `cranelift` (or `winch`) on
-(`crates/wasmtime/src/engine.rs` <!-- doc-ref: external --> line 675), so an image holds no code generator, and "the run never compiles" is a fact
-of its link, not a promise. Wasmtime calls every release that is a multiple of 12 an LTS,
-"supported for 24 months", and security fixes are "guaranteed to be backported to all supported
-releases". A pin moves only to a later patch of 48, or to the next LTS. The pin is a toolchain
-input, so a change moves the toolchain image identity, and with it every contained object key
-(below). The native backend's Cranelift (`=0.136.3`, the Wasmtime 49 line) is a separate pin.
-Wasmtime 48 brings its own Cranelift (`0.135`), so the driver builds two Cranelifts. The runtime
-builds none of Wasmtime's. Both pins stay.
+The toolchain compiles contained modules for their selected target. The
+artifact carries the target CPU baseline, canonical NaN behavior and the
+admitted features and fuel pricing of FFI-11 and FFI-13. The embedded runtime
+loads the image's own compiled artifact. It refuses an incompatible artifact,
+and creates or writes no executable pages to load it. On Linux, a contained
+Wasm trap stays within its instance and a fault outside Wasm follows the
+runtime's ordinary action.
 
-Containment rests on Wasmtime's validator, its Cranelift lowering and its runtime. An
-advisory against this configuration moves the pin, and every image that holds a contained
-artifact is rebuilt and redeployed.
-
-**Configuration.** One function in the toolchain writes the `Config`, and both builds call it.
-Its settings are of two kinds.
-
-- **Compile settings**, which shape the artifact and which only the driver's engine reads:
-  `cranelift_nan_canonicalization(true)`; and `target(T)` for the build's target, with the CPU
-  features named in full, never taken from the host. Wasmtime's `target` docs say
-  "target-specific flags (such as CPU features) will not be inferred by default". The x86-64
-  features are the native backend's baseline for `T`, and AArch64 uses the base Armv8.0-A set.
-  Cranelift's NaN canonicalization is a shared flag that a load does not check
-  (`check_compatible_with_shared_flag`, engine.rs:436-520, lists `enable_nan_canonicalization`
-  among the flags that "don't change semantics" for loading). So the artifact's code carries it,
-  and the runtime need not repeat it.
-- **Engine settings**, which both engines set identically: `consume_fuel(true)` with the pinned
-  cost table (`Config::operator_cost`); `epoch_interruption(false)`; the admitted features of
-  FFI-11, set by name; `memory_init_cow(false)`; `signals_based_traps(true)` with the default
-  4 GiB reservation and 32 MiB guard; `max_wasm_stack(1 MiB)` and `async_stack_size(2 MiB)`.
-  A load checks the artifact's triple, its shared and ISA flags, its tunables (fuel, the cost
-  table, the reservation, the guard, signals-based traps and `memory_init_cow` among them) and
-  its features against the runtime's engine, and refuses a mismatch
-  (`check_compatible`, `crates/wasmtime/src/engine/serialization.rs` <!-- doc-ref: external -->
-  lines 204-211 and 278-445). The two stack sizes are runtime settings that no artifact
-  records. The runtime's engine also sets the custom code memory (Loading, below).
-
-**Signals.** Signals-based traps stay on. Turning them off makes code "up to 2x slower", and it
-also needs Cranelift's heap Spectre mitigations off, since those "rely on faults from loading
-from the null address". On Linux, Wasmtime installs handlers for `SIGSEGV`, `SIGBUS` and
-`SIGILL`, and `SIGFPE` on x86-64. It saves each previous action and passes a fault outside Wasm
-code to it (`crates/wasmtime/src/runtime/vm/sys/unix/signals.rs` <!-- doc-ref: external -->,
-48.0.10), so the runtime installs its own handlers first and Wasmtime's chain to them. On macOS
-it uses Mach exception ports, Wasmtime's default there, which forward "any non-guest faults" to
-the process-level handlers. That the two meet correctly on Linux is law FW28: a guest
-out-of-bounds trap on one scheduler thread while another overflows a Hirsel stack, each
-reported as its own rule says.
-
-**Compiling and cross-compiling.** The driver compiles each contained module once per target,
-with `Engine::precompile_module` on an engine configured for that target. The same code builds
-`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` artifacts on any host, because Wasmtime's `target` "can be used, for example, to cross-compile from one
-platform to another". A cross build never creates a `Module` for a foreign target: it only
-precompiles.
-
-**What the image ships, and loading.** The artifact is one object of the link: the bytes that
-`precompile_module` returned, unchanged, placed in a read-and-execute segment of the image
-(`PT_LOAD` with `R E` on ELF) and aligned to 64 KiB. The artifact's own
-text section is aligned within it to the target's page size as Wasmtime sees it: 4 KiB on
-x86-64, 64 KiB on AArch64 Linux (`page_size_align`,
-`crates/environ/src/compile/mod.rs` <!-- doc-ref: external --> lines 370-394). So the text
-lands on an executable page boundary in the image. The runtime's `Config` holds a custom code
-memory (`Config::with_custom_code_memory`, config.rs:1731) whose `required_alignment` is that
-page size and whose `publish_executable` changes no protection, because the pages are already
-executable; on AArch64 it performs the instruction-cache maintenance the target needs, and
-`unpublish_executable` is never called. At the task's first call, the run loads the artifact in
-place with `Module::deserialize_raw`, passing the object's address and length. Wasmtime wraps
-that memory as externally owned, which supports no virtual-memory operation, so without a
-custom code memory its publish step fails with "this target requires virtual memory to be
-enabled" (`CodeMemory::publish`, `crates/wasmtime/src/runtime/code_memory.rs` <!-- doc-ref: external -->
-lines 415-475, the bail at 452; `MmapVec::supports_virtual_memory`, vm/mmap_vec.rs:157-164). With it, publish
-calls the custom memory and writes nothing to the text. An artifact whose text has relocations
-is refused at load (code_memory.rs:178-192), and `precompile_module` makes none. So no
-executable memory is mapped or written at run time, on any target.
-
-Wasmtime marks `deserialize_raw` `unsafe` because a modified artifact can run arbitrary code,
-and says it may be "considered safe" only for the unmodified output of `precompile_module`.
-The image is the toolchain's own output, as its native code is. The run never deserializes
-bytes from a cache, a package or the network.
-
-**Caching.** A compiled artifact is a build part. It is kept in the driver's part cache, under
-the key `H("hirsel.contained-object.v1", m ‖ t ‖ k ‖ i)`. `m` is the module's 32-byte pin. `t`
-is the target triple as a text. `k` is the compiler identity (`docs/building.md`, "Compiler
-identity"): the driver's source closure and pins, which fix the engine configuration
-`compile::engine` builds for `t`, with its Cranelift and ISA flags, tunables, cost table and
-features. `i` is the toolchain image identity. The test pass key holds both. Wasmtime's own
-`Engine::precompile_compatibility_hash` is not used: it is built only with the `runtime`
-feature, which the driver leaves off. A toolchain rebuilt with a patched Cranelift, still at
-version 48.0.10, changes `k` or `i`, so its key misses. Since the pin is in the key, the cache
-follows the package identity: two packages with one module share an entry, and a changed
-module misses. The cache is trusted as every compiled part is. It is the build user's own
-output, and nothing guards it against that user ("trust our own implementation"). A contained
-artifact comes only from the build user's own part cache, or is compiled in place. Kiln RE and
-the code store carry module bytes, never artifacts, and compiled artifacts are never moved
-between hosts. In a recipe build, the module's bytes come from the code store, checked by hash,
-and are compiled there. No signature binds an artifact.
+**Caching.** The part key is `H("hirsel.contained-object.v1", m ‖ t ‖ k ‖ i)`.
+`m` is the module's 32-byte pin, `t` the target triple text, `k` the compiler
+identity and `i` the toolchain image identity. A build uses its build user's
+part cache or compiles the verified module locally. Code stores and remote
+execution receive the pinned Wasm module bytes. A recipe build verifies those
+bytes before compiling them. The runtime loads compiled code from its image
+and does not load code bytes supplied directly by a package, store or peer.
 
 ### FFI-16: Contained code in addresses and recipes
 
 A contained foreign function's code address is `H("hirsel.code-contained.v1", e ‖ s ‖ x ‖ m)`.
 `e`, `s` and `x` are as in FFI-9, and `m` is the module's 32-byte pin. So a caller's address
 and revision change when the module's bytes, its header or its prefix change. The address is
-the same on every target, because one module serves every target. The domain is new, so a
-contained function never shares an address with a native one.
+the same on every target, because one module serves every target. The domain distinguishes these addresses from FFI-9 addresses.
 
 The release recipe's foreign leaf ([FFI-3](#ffi-3-archives-are-admitted-by-their-pin-before-linking),
 [launch](launch.md#release-recipe-and-host-assembly)) carries a containment byte between its
@@ -1425,3 +1238,29 @@ and root. Host assembly compiles the pinned module for its target (FFI-15).
 The [contained module harness](../../crates/hirsel-core-driver/src/test_run_contained.rs)
 and [Wasm fixture](../../core/programs/wasm_laws/) own these cases.
 [Contained verification](../../core/programs/wasm_laws/VERIFICATION.md) lists their oracles.
+
+## Settings
+
+| Setting | Default | Owner |
+|---|---|---|
+| `foreign_symbol_prefix_max_bytes` | 32 bytes | FFI-2 |
+| `foreign_target_max_bytes` | 64 bytes | FFI-2 |
+| `native_call_stack_min` | 1 MiB | FFI-7 |
+| `native_foreign_helpers` | 4 helpers | FFI-7 |
+| `sqlite_leaf_max_bytes` | 200 bytes | SQLite directory API |
+| `sqlite_error_text_max_bytes` | 256 bytes | SQLite adapter |
+| `sqlite_shm_allocation_page_bytes` | 4096 bytes | SQLite WAL index |
+| `contained_memory_guard` | 32 MiB | FFI-13 |
+| `contained_idle_slot_max` | 1024 slots per cache | FFI-13 |
+| `contained_fiber_stack_bytes` | 2 MiB | FFI-13 |
+| `contained_guest_stack_bytes` | 1 MiB | FFI-13 |
+| `contained_fuel_per_step` | 16 fuel units per step | FFI-13 |
+| `contained_granule_steps` | 1024 steps | FFI-13 |
+
+## Deferred designs (not built)
+
+Darwin qualification for contained Wasm includes target artifact identity, executable
+mapping and Mach exception handling. Native callbacks and out-of-process foreign
+workers are reserved in [R5](reserved.md).
+SQLite cancellation via `sqlite3_interrupt`, progress-handler budgets and a heap
+limit are also deferred.

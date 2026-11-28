@@ -1,46 +1,24 @@
 # Compute
 
-Archetype C compute placement lives exclusively in this
-specification and never inside `fleet@1`
-([FLT-1](fleet.md#flt-1-three-workload-archetypes),
-[FLT-3](fleet.md#flt-3-control-place-fleet1-and-controller-takeover)).
-
 `compute@1` defines worker, credit desk and dispatcher reducers for Archetype C
-elastic remote workloads. Workers alone admit work against their capacity vectors.
-`fleet@1` neither tracks compute slots nor sits on the create path.
+([FLT-1](fleet.md#flt-1-three-workload-archetypes)).
 
-A **principal** is the owner of grants on whose behalf compute runs. Every create names exactly
-one principal; the principal's grants bound what the execution may do, and its hard
-concurrency limit (COMP-2) bounds how many of its executions may be live at once.
+A **principal** owns the grants under which compute runs. Each create names one principal.
+[COMP-2](#comp-2-worker-only-admission-and-the-capacity-ledger) defines its hard limit.
 
 ## COMP-1: Separation from Archetypes A and B
 
-Compute shares the single binary and enrolled hosts with Archetypes A (durable `Place`) and B
-(ephemeral `Directory[K]` units), while isolating both their safety authority and their runtime
-liveness:
+Compute admission is separate from durable `Place` and ephemeral `Directory[K]`
+admission.
 
 - **Credential and authority separation.** Compute roles hold **no `fleet@1` write credential**
   and **no Place claim authority** (`ClaimAuth`, `ORIGIN`, or `Directory[K]` term grants). A
   compromised or faulty compute role cannot move a Place, authorize a writer, reassign a room, or
-  act as a takeover witness. Compute modules must not import the Archetype A move kernel's
-  `OutboxCmd` or `Key` (`core/programs/fleet/types.hirsel`), enforced as a build-time boundary
-  check.
+  act as a takeover witness.
 - **Disjoint host budgets.** Each enrolled host carries two strictly disjoint resource budgets set
   in its enrollment record: `place_reserve` (for Archetypes A and B) and `compute_pool` (for
   Archetype C). Borrowing in either direction is forbidden; resizing either budget is an explicit
   operator drain-then-resize action.
-- **Separate QUIC endpoints and a bounded control path.** Control traffic (`fleet@1` heartbeats,
-  move commands, clearance, and `Directory[K]` lease renewals) and compute data-plane traffic run
-  on **separate [QUIC](quic.md) endpoints** with separate drive tasks and reserved CPU and
-  transport turns for control traffic. Every queue the two share below the endpoints (socket send
-  buffers, the host's egress queue discipline) serves control traffic at strict priority, so a
-  control packet waits behind at most one compute packet already in transmission per shared
-  queue on the sending host. The control-path service delay `d_ctl` is therefore bounded by the
-  number of shared queues, their link rates, and the largest compute packet, not by compute load.
-  Control deadlines (heartbeat suspicion, lease renewal) carry at least `d_ctl` of slack, so a
-  saturating compute burst never delays heartbeats past their deadline, causes false suspicion,
-  or trips [FLT-4](fleet.md#flt-4-scoped-takeover-barrier-membership-routing-and-drain)'s
-  correlated-disruption breaker (`ControlLiveness`, COMP-9).
 
 ## COMP-2: Worker-only admission and the capacity ledger
 
@@ -164,9 +142,9 @@ predecessor, and two plans built from the same predecessor can never both be sig
   attestation that the host process and every compute child on the host are dead and cannot
   start again holding the rights record (the host is powered off and its rights record erased
   before any host process runs again). A retired host identifier is never re-enrolled (COMP-6), and a worker whose
-  current signed roster does not list its host never opens (COMP-5). The retirement acts as the
+  active signed roster does not list its host never opens (COMP-5). The retirement acts as the
   donor's acknowledgement for every right that worker held, charged rights included, since none
-  of its executions can still run.
+  of its executions remain live.
 
 `NoOverLimit`: for every principal `p` and cell `c`, the number of live admitted executions of
 `p` in `c` never exceeds the effective `allocation[p][c]` (COMP-8). It follows from `EscrowBalance` and
@@ -187,7 +165,7 @@ offer. The desk assigns neither slots from capacity reports nor overcommitted sl
 Three reducers own the placement state:
 
 - **Worker.** Owns its physical slots and mints exact, single-use credits only for capacity it
-  has reserved (COMP-2 hold), within a bounded per-class window `W`. Credit ordinals are drawn
+  has reserved (COMP-2 hold), within the per-class `offer_window`. Credit ordinals are drawn
   from a per-`run` counter that only increases: every minted ordinal is fresh for its `run`, each
   credit `CreditId { worker_run, ordinal }` names one slot, an `Offer` may batch credits with
   consecutive ordinals, and each ordinal redeems at most once. A worker whose counter would wrap stops
@@ -208,8 +186,7 @@ Three reducers own the placement state:
   tag while that head stays ready. Grant the head with the smallest stored tag, breaking ties
   by lowest principal ID. Set `F_prev[p]` and `V` to its tag, then stamp the next head if ready.
   A principal returning from idle starts at `V`. Tags are exact rationals (pairs of integers,
-  FLT-7 K4), never floats. *(Team size, such
-  as 3 hosts per team, is a non-normative deployment configuration parameter.)*
+  FLT-7 K4). The enrolled roster supplies desk team membership.
 - **Dispatcher.** Runs in the trusted host process (never inside untrusted user code). Parks
   waiting creates within a bounded per-principal pending cap until a grant arrives or the caller's
   deadline expires; sends the create directly to the granted worker and returns the handle.
@@ -252,10 +229,10 @@ start-concurrency term, and "right" its COMP-2 charge `(slot, generation)` of pr
 
 | Transition | From | Guard | Effect |
 |---|---|---|---|
-| **Mint** | `SlotFree` | in-flight offers and starts for the class `< W`; not cordoned, overloaded, or closed; incremental vector fits `residual` | debit the hold; draw a fresh ordinal `o`; `SlotOffered(o, owner_epoch, desk_session)`; emit `Offer(class, slot, CreditId { local_run, o }, owner_epoch, desk_session, principals with free > 0)` to the sole active desk owner |
+| **Mint** | `SlotFree` | in-flight offers and starts for the class below `offer_window`; not cordoned, overloaded, or closed; incremental vector fits `residual` | debit the hold; draw a fresh ordinal `o`; `SlotOffered(o, owner_epoch, desk_session)`; emit `Offer(class, slot, CreditId { local_run, o }, owner_epoch, desk_session, principals with free > 0)` to the sole active desk owner |
 | **Redeem** | `SlotOffered(o, _, _)` | caller authenticated; grant names `CreditId { local_run, o }`; every other COMP-2 per-create check passes, including `free[p] > 0` | advance the slot's `generation`; convert the hold to occupancy; move one right of `p` from `free` to `charged` under `(slot, generation)`; `SlotStarting(generation, p, inert)` with `inert` true for an `effectful` create; send the launch command to the launcher (`OneLiveCredit`, `SingleUse`) |
 | **RedeemRefused** | `SlotOffered(o, _, _)` | caller authenticated; grant names `CreditId { local_run, o }`; another COMP-2 per-create check fails | as **Withdraw**; answer the matching definitive refusal (`WorkerLimitRefusal` when `free[p] = 0`) |
-| **Withdraw** | `SlotOffered(o, e, s)` | stream reset of session `s`; `Abandon(slot, CreditId { local_run, o }, s)`; drain; overload; owner **Handoff**; or the offer's local hold `h`, timed from Mint, expires (the worker then mints a fresh credit at once if the slot is still fundable) | return the hold; `SlotFree`; ordinal `o` is permanently invalid (`WithdrawIsFinal`) |
+| **Withdraw** | `SlotOffered(o, e, s)` | stream reset of session `s`; `Abandon(slot, CreditId { local_run, o }, s)`; drain; overload; owner **Handoff**; or `offer_hold_time` expires after Mint (the worker then mints a fresh credit at once if the slot is still fundable) | return the hold; `SlotFree`; ordinal `o` is permanently invalid (`WithdrawIsFinal`) |
 | **Started** | `SlotStarting(g, p, inert)` | launcher reports the child of `(slot, g)` started | return the start term; `SlotInert(g, p)` if `inert`, else `SlotActive(g, p)` |
 | **Activate** | `SlotInert(g, p)` | authenticated activation naming the live `(run, slot, g)` and passing COMP-6 checks | start user code holding grants; `SlotActive(g, p)` |
 | **ActivateReplay** | `SlotActive(g, p)` | activation naming the live `(run, slot, g)` | no state change; answer `Activated` (idempotent; user code never starts twice) |
@@ -290,11 +267,11 @@ state with exactly that `generation`; any other event of these kinds is a no-op
 - **Exclusive-pop handoff under asymmetric partitions.** Under an asymmetric partition where
   worker `W` can reach team members `A` and `B`, `W`'s current owner is `A`, and dispatcher `D`
   can reach `B` but not `A`:
-  1. Standby member `B` accepts `D`'s `Ask` (after `D` cannot reach `A` or exhausts its park
-     interval) and signals unmet demand to eligible workers over bounded, authenticated demand
-     subscriptions.
+  1. Standby member `B` accepts `D`'s `Ask` after `D` cannot reach `A` or exhausts
+     `placement_park_time`, then signals unmet demand to eligible workers over
+     bounded, authenticated demand subscriptions.
   2. While `W` holds unredeemed offers at `A` and sustained competing demand persists at
-     reachable member `B` for a bounded local hold, `W` executes the **Handoff** transition
+     reachable member `B` for `offer_hold_time`, `W` executes the **Handoff** transition
      above: `W` withdraws every unredeemed credit held by `A`, increments `owner_epoch`, and
      sends `AssumeOwner(shard, owner_epoch)` with fresh offers to `B`.
   3. **Who owns the pop and how `A` is fenced:** a desk member may execute the pop transition
@@ -313,7 +290,7 @@ state with exactly that `generation`; any other event of these kinds is a no-op
   member `B` for `W` and `D`, (ii) a working direct `D -> W` route, (iii) one-way message delay
   at most `delta`, (iv) local service delay at most `sigma` for any ready event at `W`, `B`, and
   `D` (a ready handoff, offer, or grant is processed within `sigma`), (v) detection delay at most
-  `phi`, (vi) local offer hold `h` strictly above `2 * delta + 2 * sigma` (normal grant delivery
+  `phi`, (vi) `offer_hold_time` (`h`) strictly above `2 * delta + 2 * sigma` (normal grant delivery
   and redemption), and (vii) for re-offer, funded capacity and a free right on `W` for an
   eligible waiting principal, with that demand persisting until the bound. A permanent partition
   intentionally strands rights (COMP-2); no bound applies across it.
@@ -325,12 +302,12 @@ state with exactly that `generation`; any other event of these kinds is a no-op
   **`WorkerCapacityRefusal`** or **`WorkerLimitRefusal`**. Its cause is the desk's last answer:
   `PlaceNoCredit` (no ready matching-class offer) or `PlaceNoRight` (ready matching-class offers,
   none with a right for the principal); a parked create whose deadline expires, or whose `Ask`
-  goes unanswered for the dispatcher's local placement timeout, takes the cause of the last desk
+  goes unanswered for `placement_timeout` (COMP-4), takes the cause of the last desk
   answer it saw, or `PlaceNoCredit` if it saw none. COMP-4 maps these to caller outcomes. In
   simulation and telemetry, a terminal `Refused(Capacity)` counts as a **false `Overloaded`** if
   and only if at least one physically idle, eligible, compatible slot with a free right for the
   principal existed in the cell at that terminal refusal.
-- **Placement safety invariants (proved in Veil / checked in TLC and Quint, COMP-9):**
+- **Placement safety invariants:**
   - `OneLiveCredit`: for each slot, at most one credit can redeem, and only while `SlotOffered`.
   - `SingleUse`: a credit transitions a slot out of `SlotOffered` by Redeem at most once across
     all runs.
@@ -430,21 +407,21 @@ definitive first-send refusal from the worker permits a new attempt within budge
 
 ### Coordinator exchange budget and total outcomes
 
-- **Three worker exchanges and one spill, in one invocation.** Each coordinator invocation
-  receives a fixed budget of at most **3 worker exchanges** (counting failed sends, status
-  lookups, and pinned replays; debited before send and never replenished on reconnect, partial
-  batch, or progress) and at most **1 cross-cell spill** (COMP-8). The home invocation keeps sole
-  control across a spill: it asks the remote cell's placement tier for a grant and sends to the
-  remote worker itself, from the same budget, so no second coordinator and no second budget
-  exist. Placement asks (COMP-3) have their own budget of at most **5** per invocation, debited
-  before send: one for each worker exchange it funds with a grant (at most 3), plus one terminal
-  miss in each of at most two cells (home and spill).
-- **Finite local resolution.** Every exchange has a local timeout delivered as a `Timeout` event
-  (K5): a placement `Ask` after the placement timeout `t_place`, a worker exchange after the
-  exchange timeout `t_ex`. A create with no caller deadline is therefore resolved within
-  `5 * t_place + 3 * t_ex` plus local service. A timed-out placement exchange is a
-  `PlacementMiss`. A timed-out worker exchange whose create was sent is ambiguous: a local
-  timeout ends the wait and never proves that the worker did nothing.
+- **One budget per invocation.** Each coordinator invocation can issue at most
+  `worker_exchange_limit` worker exchanges, including failed sends, status lookups
+  and pinned replays. It debits before sending. Reconnect, partial batches and
+  progress cannot refill the budget. The same coordinator and budget apply after
+  a spill (COMP-8). The placement ask limit is `worker_exchange_limit` plus the
+  maximum number of cells allowed by COMP-8. The coordinator debits each ask
+  before sending it. This allows one ask per funded exchange and one terminal
+  miss per visited cell.
+- **Finite local resolution.** A placement ask times out after `placement_timeout`,
+  and a worker exchange after `worker_exchange_timeout`, each through a `Timeout`
+  event (FLT-7 K5). With no caller deadline,
+  the local resolution bound is the placement ask limit times `placement_timeout`
+  plus `worker_exchange_limit` times `worker_exchange_timeout`, plus local service.
+  A timed-out placement is a `PlacementMiss`. An unanswered sent create may have
+  run even if its exchange times out.
 - **Coordinator death.** The coordinator is volatile. A coordinator that dies ends that internal
   invocation as `Undecided`, loses all authority to retry, and may drop its reply to the caller.
 - **Total outcomes for a living coordinator (`TotalOutcome`).** Every living, scheduled
@@ -503,8 +480,29 @@ vector under COMP-2.
   permitted only after the home placement tier answered `PlaceNoCredit` or `PlaceNoRight` for that
   create. The spilled request carries a `spilled` mark and its source cell, and a receiving cell
   never forwards a marked request again.
+
 ## COMP-9: Verification
 
 The [Fleet placement simulator](../../core/programs/fleet/placement_sim.hirsel) exercises
 the reducers. [Compute verification](../../core/programs/fleet/COMPUTE-VERIFICATION.md)
 lists the safety obligations and placement oracles.
+
+## Settings
+
+| Setting | Default or required input | Owner |
+|---|---|---|
+| `offer_window` | Class profile input | COMP-3 |
+| `placement_park_time` | Placement profile input | COMP-3 |
+| `offer_hold_time` | Placement profile input subject to COMP-3's delivery bound | COMP-3 |
+| `worker_exchange_limit` | 3 exchanges per invocation | COMP-4 |
+| `placement_timeout` | Placement profile input | COMP-4 |
+| `worker_exchange_timeout` | Placement profile input | COMP-4 |
+
+## Deferred designs (not built)
+
+The live Compute transport over enrolled hosts needs separate control and data
+admission. Its shared queues must let a control packet wait behind at most one
+Compute packet in transmission per queue. Control deadline slack covers service
+time for those packets at the corresponding link rates. See the
+[Compute verification obligations](../../core/programs/fleet/COMPUTE-VERIFICATION.md)
+for `ControlLiveness`.

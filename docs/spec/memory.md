@@ -2,25 +2,10 @@
 
 ## Memory model
 
-1. **The type decides who frees.** An ordinary `type` is plain or own under [OWN-1](ownership.md#own-1-representation-is-declared-once)
-   and [OWN-2](ownership.md#own-2-type-summaries). An own value has one owner and is freed
-   when that owner goes away ([OWN-3](ownership.md#own-3-kinds)). Sharing is opt-in and counted (`Rc`, `Arc`),
-   resources stay resources, loans stay loans.
-2. **`@compact(W) type` declares region data** ([MEM-2](#mem-2-region-data)): a document that
-   dies together lives in one region and is freed at once, with no per-node walk. It is the one
-   way to declare region data; there is no `stable` keyword and no `@twin`.
-3. **Construction in place where it keeps custody** ([MEM-31](#mem-31-construction-in-place),
-   a performance target): a fresh value returned to the caller or put into a container slot
-   is built in that destination when the destination is known at construction; otherwise it
-   is built locally and moved, and a move never copies out-of-line data.
-4. **Servers get a per-request scratch region**, closed when the handler returns
-   ([HTTP-6](http.md#http-6-the-anchored-request-and-the-read-buffer)).
-5. **Speed is the engine's, not the language's** ([MEM-32](#mem-32-engine-obligations), a
-   performance target): a per-task size-class allocator, a demand-sized first region chunk,
-   per-type pools inside a region, and no teardown walk for plain data. Charges are logical
-   upper bounds, deterministic per build ([MEM-24](budgets.md#mem-24-logical-charges),
-   [MEM-28](budgets.md#mem-28-charges-are-an-upper-bound)); a program that fits its logical
-   charges fits on every engine.
+[OWN-3](ownership.md#own-3-kinds) defines ownership kinds.
+[MEM-2](#mem-2-region-data) defines region data.
+[MEM-24](budgets.md#mem-24-logical-charges) and
+[MEM-28](budgets.md#mem-28-charges-are-an-upper-bound) define allocation charges.
 
 ## Regions and region data
 
@@ -129,7 +114,7 @@ destination's `W`, whatever the literal's own declaration says. A put evaluates 
 fields left to right without writing, then checks each `Link` child's identity in
 depth-first field order, then the size and width, and only then writes. A child with
 another destination's identity, and a writer that returns such a root, fail with `Bounds`;
-this check is one comparison per link and comes before the size check. A put that does not
+the identity check comes before the size check. A put that does not
 fit in what is left of `n`, or one in which a count, a link distance or the used prefix
 would exceed `2^b − 1` for that `W` (MEM-9), writes nothing, returns `Error(Overflow())` and
 leaves the destination usable for a smaller put. The `Child[T]` that `w` returns is the root: the builder holds the
@@ -177,17 +162,16 @@ each giving the `Child[U]` of the complete value:
 - `emit(take w, x)` writes all of `U` in one operation: for a compact `U`, `x` is a
   construction literal of `U`, written in declaration order; for a scalar, `bool` or
   `char`, a value; for a plain tuple or record, its literal; for `Text`, a view of a
-  `String`, whose bytes are copied after one fit check (`text.as_string` reads a `Text` as
+  `String`, whose bytes are copied after a fit check (`text.as_string` reads a `Text` as
   one); for `FixedSpan[T]`, a view of a `List[T]`. A field's operand in a literal may be
   `emit(f)`, where `f` is a scoped callback that takes the field's writer and returns its
   child; `f` runs, and its captures are lent, only while that field is written
   ([OWN-21](ownership.md#own-21-scoped-callbacks)). `emit(f)` is written nowhere else.
 - `writer.close(take w)` completes a `Text`, `SeqSpan` or `IndexedSpan` written piece by
-  piece, whose header was reserved when its writer was made. Closing an `IndexedSpan`
-  checks that its whole table fits, then writes it in one walk of the elements.
+  piece. Closing an `IndexedSpan` checks the whole table fits before storing it.
 
 Before closing, `writer.scalar(mut w, c)` appends a `char` to a `Text`,
-`writer.push(mut w, s)` appends the bytes of a view of a `String` after one fit check, and
+`writer.push(mut w, s)` appends the bytes of a view of a `String` after a fit check, and
 `writer.append(mut w, f)` calls `f` once with a writer for the sequence's next element; `w`
 is lent to that call alone, and the count advances only when `f` returns the element's
 child. `writer.completed(w, i)`, which walks `i` elements, and `writer.last_completed(w)`, in
@@ -329,13 +313,12 @@ A compact value is one contiguous allocation (a **blob**) of at most `2^b − 1`
 `b` is `W`'s bit width, laid out with fields in declaration order, each at the next byte
 with no padding. A compact type's fields are scalars, `bool`, `char`, other compact types
 (inline), `Text`, `FixedSpan[T]`, `SeqSpan[T]`, `IndexedSpan[T]` (MEM-12), and `Link[U]`
-(MEM-10); an `Inline` array is not one in v1. A compact type held inline or as a link
+(MEM-10). An `Inline` array cannot be a compact field. A compact type held inline or as a link
 target is encoded with its holder's `W`, and a view of it, however it is projected, passed,
 returned or copied, keeps that `W`, its blob and its offset in the blob; a `Text` or
 sequence that is not inside a compact type is encoded with `W = u64`. Every compact type's smallest encoding is at least
 one byte; a type that can encode to zero bytes is refused. Compact values are built only
-through MEM-3, MEM-4 and MEM-17. Compact layout is the only layout a program can declare in v1;
-every other layout is private ([MEM-13](#mem-13-own-layout)).
+through MEM-3, MEM-4 and MEM-17. Compact types are the only layouts a program can declare. Other layouts are private ([MEM-13](#mem-13-own-layout)).
 
 The language fixes, and an engine's backend may rely on: scalars little-endian at their
 written width; `bool` one byte, 0 or 1; `char` its scalar value as a `u32`; floats their
@@ -362,8 +345,7 @@ the `W`-width byte distance back from the field to its target; `Option[Link[U]]`
 for `None`. Links are formed only from the `Child` values of MEM-4; a child is complete
 before its parent is put, and every encoding is at least one byte, so every distance is at
 least 1 and in bounds. Reading a link field through a view of its holder yields a view of
-the target, at the cost of one load and one subtraction with no check; a link is never a
-value apart from its field, and no integer converts to one. A blob that may hold a link is moved or
+the target. A link exists only as a field. No integer converts to a link. A blob that may hold a link is moved or
 copied only whole (MEM-4, MEM-17), so its links stay valid. Edges to other blobs or regions are region
 fields of an own type (MEM-6).
 
@@ -388,8 +370,7 @@ variant of a published value is impossible (MEM-5); a new value is built instead
 elements at a stride of `T`'s logical size; an element's bytes are the encoding of MEM-9
 when `T` is a scalar, `bool`, `char`, or a tuple or record of these, and private otherwise.
 `Text` is a `W`-width byte count, then that many bytes of valid UTF-8
-([SEM-3](semantics.md#sem-3-text)). `span.get(s, i)` returns `Option[T]` after one bounds
-test; `s[i]` fails with `Bounds` instead.
+([SEM-3](semantics.md#sem-3-text)). `span.get(s, i)` returns `None` for an out-of-range index. `s[i]` fails with `Bounds`.
 
 `SeqSpan[T]` holds elements of a `packed` type, each of its own size: a `W`-width count, a
 `W`-width **byte length** (of the elements), then the elements back to back in order.
@@ -397,8 +378,8 @@ test; `s[i]` fails with `Bounds` instead.
 first element byte to each element; its own byte length excludes the table, and the byte
 length of a sequence holding it includes it. So an `IndexedSpan[T]` is read where a `SeqSpan[T]` is
 expected ([LANG-11](language.md#lang-11-typing-is-local)), and skipping any value costs work fixed by its type, never by its contents.
-`seq.len(s)` reads the count, `seq.nth(s, i)` walks `i` elements, `indexed.get(s, i)` makes
-one bounds test and one load, and `for` visits the elements in order
+`seq.len(s)` returns the count. `seq.nth(s, i)` takes work proportional to `i`.
+`indexed.get(s, i)` takes constant work. `for` visits the elements in order
 ([SEM-6](semantics.md#sem-6-iteration)); neither is indexable
 ([LANG-21](language.md#lang-21-operators)). They are written only by the
 writers of MEM-4. `seq.index_in(r, s)` builds a separate `SeqIndex` of `s` in `r`, read in
@@ -412,9 +393,7 @@ else is. So every packed encoding has positive size and holds no capability, cal
 scoped, own or counted part: `()`, `Never`, callables, capabilities and `Inline` are not
 packed. The test reads every arm and field, those behind a sequence header included. It is
 **streamable** when it is packed and no `Link` appears in it at any depth, sequence elements
-included; `Link`'s empty holds set does not decide this. Both are bounds (OWN-4) that
-summaries compute once per declaration group; neither is declared, and `FixedSpan[T]` keeps
-its own `T: plain` domain. A
+included; `Link`'s empty holds set does not decide this. Both are computed bounds under OWN-4. `FixedSpan[T]` requires `T: plain`. A
 compact type may contain itself through a sequence, whose header ends its layout (OWN-2),
 when every such cycle keeps its type arguments; inline it still may not.
 
@@ -434,19 +413,13 @@ fn first(xs: SeqSpan[u64]) -> u64 { xs[0] }                 // refused: LANG-21,
 
 ### MEM-13: Own layout
 
-Own types are capacity-based: a record holds its fields inline, a variant reserves room for
-its largest payload, `Box[T]` holds one block made by `box.new(take x)`, and `List`,
-`String` and `Map` hold a block with a length and a capacity. Growing a collection may move
-its block, which is safe because a view freezes it
-([OWN-10](ownership.md#own-10-freezes)). Field order, padding, alignment, how a variant stores its tag and the native
-calling convention, including how several scalar results are returned, are private to the
-implementation and may differ between engines ([SEM-8](semantics.md#sem-8-determinism)). A
-type that contains itself inline is refused by
-[OWN-2](ownership.md#own-2-type-summaries).
+A program observes owned storage through its logical charges
+([MEM-24](budgets.md#mem-24-logical-charges)), its ownership and its views.
+[OWN-10](ownership.md#own-10-freezes) freezes a viewed collection.
+[OWN-2](ownership.md#own-2-type-summaries) refuses a type that contains itself inline.
+Field order, padding, alignment, variant representation and calling conventions are private
+to an engine under [SEM-8](semantics.md#sem-8-determinism).
 
-```hirsel
-type Tree { label: String, kids: List[Tree] }
-```
 ```hirsel
 type Chain = End | Link(u64, Chain)                       // refused: OWN-2, use Box[Chain]
 ```
@@ -498,8 +471,7 @@ add a holder:
 
 - **Count 1 means `h` alone.** Every holder is a slot, a field, an element or a `Latest`
   root that holds the node, and `h` is one of them, so a count of 1 leaves none other, in
-  this task or any other. There are no weak counted references in v1
-  ([reserved](reserved.md#not-in-v1)); if they are added, the test must also find none.
+  this task or any other. See [Reserved](reserved.md#not-in-v1) for weak counted references.
 - **`h` is a writable place.** It is lent `mut` ([OWN-11](ownership.md#own-11-call-arguments)),
   so an `Arc` reached through a view, a region value or another counted value cannot be
   passed: an `Arc` field of a shared payload has count 1 and is reachable by every holder of
@@ -565,8 +537,7 @@ fn reach(mut p: Arc[Pair]) -> Option[()] {
 `share(h)` adds a holder. Counts are 64-bit. A count never wraps and never becomes
 permanent: an increment past `2^64 − 1` is a run stop
 ([FAIL-15](failure.md#fail-15-run-stops)), so `share` returns no error. Dropping a holder
-decrements the count; at zero the payload is released with a worklist that uses constant
-stack, allocates nothing and cannot fail, and each node is refunded as it is freed
+decrements the count; at zero the payload is released without allocating or failing. Each node is refunded as it is freed
 ([T4](ownership.md#own-26-the-transition-table)). No user code runs during a release
 because shareable payloads hold no resources. `try_unwrap(take h) -> Result[T, Rc[T]]`
 returns the payload without copying when the count is 1, and otherwise returns `h`
@@ -596,7 +567,7 @@ nothing is allocated for it. `clone_in(r, x) -> U
 in r` copies a region value `x` into `r`. A compact value or sequence is never
 re-encoded at `U`'s own `W`; which bytes are copied follows its type, with no check at run
 time. A value of a streamable type (MEM-12) is copied as exactly its own bytes at its `W`,
-as the root of a new blob, admitting its length rounded up to 8. Any other compact value,
+as the root of a new blob, charged under [MEM-24](budgets.md#mem-24-logical-charges). Any other compact value,
 which may hold a `Link`, is copied as the whole used blob, keeping the selected value's
 offset. A streamable value is complete once it can be viewed, so it may be cloned while its
 blob is still being written (MEM-4); a value that may hold a link is viewed only in a
@@ -636,20 +607,10 @@ fn size(key: Bytes) -> u64 { let k = clone(key); list.len(k) }
 
 ### MEM-18: Pools are library code
 
-v1 has no brands and no language rule for pools. A pool is an ordinary library type over
-core operations, in the manner of a generational arena: a `pub opaque` type
-([PROG-2](programs.md#prog-2-visibility)) holding a `List` of slots, each with a 64-bit
-generation and an `Option` value, and an identity from `unique.new()`. A handle is plain
-data: the pool's `Unique`, an index and a generation. Every access compares all three and
-reports a stale handle as the library's error; removal is an explicit operation that
-advances the slot's generation; a slot whose generation reaches its maximum is retired,
-never wrapped; dropping the pool cleans what is still in it by ordinary cleanup
-([FAIL-8](failure.md#fail-8-exit-edge-cleanup)). A `Unique` is plain, so cloning a pool
-copies its identity, and a handle of the original also resolves in the copy. The core
-operations a pool needs are `unique.new`, `list.with_capacity`, `list.push`, `list.get`,
-`list.set`, `list.len`, `replace` and checked arithmetic. Against static brands this costs
-one more comparison per access and a handle of 24 bytes instead of 16; brands that elide
-the identity check are reserved ([reserved](reserved.md)).
+Pools are library types. A generational arena can use a `Unique` to distinguish pools
+and compare a handle's pool, index and generation to find stale handles. If a library
+clones a pool while copying its `Unique`, the original handles also resolve in the
+copy. [Reserved](reserved.md#not-in-v1) lists static brands.
 
 `Unique` is an opaque plain type with the bound `key` and no other: `unique.new()` returns a
 value unequal to every other `Unique` made in the run, admits nothing and cannot fail.
@@ -668,12 +629,12 @@ fn older(a: Unique, b: Unique) -> bool { a < b }            // refused: LANG-21,
 
 ### MEM-29: Append-only logs and task-local cells
 
-A `Cell[T]` is an own, task-local, opaque handle of 8 bytes to a separately admitted node
+A `Cell[T]` is an own, task-local, opaque handle to a separately admitted node
 that owns one `T`. It is never `send`, `shareable`, `key`, `ordered` or `codec`, and it is
 never cloned ([MEM-17](#mem-17-clone)): it holds an opaque owner, and its element's holds.
 What the node owns is state that no view exposes ([OWN-8](ownership.md#own-8-views)):
 every operation takes a view of the handle and writes only the node and what it owns,
-never the handle's 8 bytes, so no byte a view of the handle exposes changes.
+so no byte a view of the handle exposes changes.
 
 A `Log[E: inert]` is a library type, not a primitive: core's `log` module declares it
 `pub opaque type Log[E: inert] { entries: Cell[List[E]] }`, with ordinary bodies over the
@@ -695,8 +656,7 @@ arguments under [OWN-19](ownership.md#own-19-scoped-values). A scoped argument a
 fails its `inert` bound ([LANG-12](language.md#lang-12-generics), OWN-4), as does an
 opaque owner such as `Causes`.
 
-**Logs.** A log is charged as its cell: the 24-byte node of a `Cell[List[E]]`. No
-operation reads, counts, clears or iterates its entries.
+**Logs.** [MEM-24](budgets.md#mem-24-logical-charges) defines the charge.
 
 - `log.new() -> Log[E]` admits the node.
 - `log.append(l: Log[E], take e: E)` takes a view of the log and pushes `e` through
@@ -708,9 +668,7 @@ operation reads, counts, clears or iterates its entries.
   storage into the `List` without admitting, and frees and refunds the node. Dropping a
   log cleans its entries in append order, then frees and refunds the node.
 
-**Cells.** A cell's node is a `Box[T]`'s: its logical size is `T`'s rounded up to 8
-([MEM-24](budgets.md#mem-24-logical-charges)), so a `Cell[List[E]]` is charged the 24
-bytes a `Log[E]` is, and a `Cell[()]` nothing.
+**Cells.** [MEM-24](budgets.md#mem-24-logical-charges) defines the node charge.
 
 - `cell.new(take v: T) -> Cell[T]` admits the node before it takes `v`; a refused
   admission raises `Capacity` and leaves `v` the caller's.
@@ -729,7 +687,7 @@ bytes a `Log[E]` is, and a `Cell[()]` nothing.
   blocks keeping their payers, and frees and refunds the node. Dropping a cell drops its
   payload, then frees and refunds the node.
 
-While `f` runs no expression names `c`, so `with` needs no flag and no `Option`:
+While `f` runs no expression can reach `c`:
 
 - `f` is a plain `fn` and captures nothing ([LANG-13](language.md#lang-13-callables)).
 - `a` holds no view and no scoped value, and no argument of the call may move the owner
@@ -785,87 +743,16 @@ fn again(take c: Cell[u64]) -> u64 {
 }
 ```
 
-## Performance targets
-
-This section is not normative. MEM-31 and MEM-32 are performance targets for native engines:
-they say what a fast engine does, and nothing a program observes depends on them. They keep
-their numbers so that benchmarks and engine notes can cite them.
+## Engine references
 
 ### MEM-31: Construction in place
 
-Target, not a rule. A value's **inline bytes** are the bytes MEM-13 holds in its owner: a record's fields, a
-variant's payload, and the pointer, length and capacity of a `Box`, `List`, `String` or `Map`,
-never the blocks they point to. A native engine aims to write a fresh value's inline bytes
-directly into its destination, with no temporary of the value and no copy of it, in three
-cases:
-
-- **Results.** The operand of `return`, or a body's result reached through blocks and `if`
-  and `match` arms, is built in the caller's receiving place. So is a local that every exit
-  of the body that reaches it returns whole.
-- **Container slots.** The element or entry argument of a core operation that stores it into
-  a collection (`list.push`, `list.set`, `map.insert` and the like, [core](core.md)) is built
-  in its slot when that slot exists without a new admission: spare capacity, or the element
-  being set.
-- **Fields.** A literal's field operand that is itself fresh is built inside the literal's
-  own destination.
-
-Any other value is built in a local place and moved. What follows in this paragraph and the
-next is not a target: it restates rules that bind every engine whether or not it builds in
-place. A move copies only inline bytes: the
-blocks a value owns move with their pointer, are never copied, and are never re-admitted, so
-a move never allocates and never fails ([OWN-6](ownership.md#own-6-let-take-and-copy)). The destination's
-owner is the owner the value would have after that move, so building in place never changes
-custody: a result built in the caller's place and then sent from a path that does not return
-it is moved out like any other value.
-
-Nothing a program observes depends on which case applies. Fields are evaluated left to right
-into their owners as [T1.1](ownership.md#own-26-the-transition-table) says; every allocation is
-admitted where its row says; a collection admits its growth after its arguments are evaluated
-and before it commits, and nothing is admitted earlier or speculatively because the
-destination is known; an assignment does not overwrite its old value before its right side
-succeeds ([OWN-12](ownership.md#own-12-assignment)). A failure before completion leaves the
-destination as it was, each survivor with the owner
-[FAIL-7](failure.md#fail-7-one-owner-per-survivor) names, and a pending result is cleaned in
-[FAIL-9](failure.md#fail-9-pending-results)'s order whether or not it was built in place.
-Charges, refusal points, cleanup order and output therefore do not depend on whether a value
-was built in place; only the instructions and the bytes copied differ. No conformance test
-checks which case an engine took: a missed case, such as a container slot built locally and
-moved in, is a performance bug.
+[OWN-6](ownership.md#own-6-let-take-and-copy) defines moves.
+[OWN-26](ownership.md#own-26-the-transition-table) and
+[FAIL-9](failure.md#fail-9-pending-results) define admission, custody and cleanup.
+See the [implementation map](../internal/map-index.md) for native placement.
 
 ### MEM-32: Engine obligations
 
-Targets, not rules. They describe the native engines Hirsel aims for; the reference evaluator
-need not meet them, and no program can observe whether an engine does. Charges stay within
-their logical bounds whatever an engine's layout
-([MEM-28](budgets.md#mem-28-charges-are-an-upper-bound)), and everything
-[SEM-8](semantics.md#sem-8-determinism) makes observable is unaffected by them. Each target
-names the count a benchmark or an engine test can measure; missing one is a performance bug,
-not a conformance failure:
-
-- **A size-class allocator per task.** Own blocks (`Box` nodes, collection storage, counted
-  nodes, closure environments) come from the allocating task's allocator, by size class, with
-  no process-wide lock on the allocation or free path. A block freed by another task returns
-  without a process-wide lock too. Count: a loop that allocates and frees blocks of one size
-  class makes no request to the operating system after its first iteration.
-- **A demand-sized first region chunk.** A region's first chunk is sized to its first
-  allocation, rounded up to the allocator's granule, never a fixed size; later chunks grow
-  geometrically. Count: a region whose allocations total `n` bytes reserves at most `2n` bytes
-  plus one granule.
-- **Pools inside a region.** A region keeps allocations of one fixed size and alignment
-  together, so `k` such allocations occupy `k` × their size with no header per allocation,
-  apart from the slack at a chunk's end. Count: reserved bytes minus occupied bytes in a
-  region is at most its chunks' end slack.
-- **Regions reuse their storage.** A closing region returns its chunks to its task's
-  allocator, and the next region the task opens takes them first, so a region opened and
-  closed per request or per iteration is a rewind. Count: a loop that opens a region, makes
-  the same allocations in it and closes it makes no request to the operating system after its
-  first iteration.
-- **No teardown walk for plain data.** Dropping a value visits only the parts that have
-  cleanup: storage whose elements are plain (`List[u64]`, `String`, a `Map` of plain keys and
-  values) is freed without visiting its elements, and closing a region frees its chunks
-  without visiting any value in them, because region data has no cleanup. Count: dropping a
-  `List[T]` of plain `T` and length `n`, or closing a region holding `n` values, does work
-  independent of `n`.
-
-Size classes, chunk sizes, pools and their placement are private
-([MEM-9](#mem-9-compact-types), [MEM-13](#mem-13-own-layout)).
+[MEM-28](budgets.md#mem-28-charges-are-an-upper-bound) defines the logical charge
+bound. [SEM-8](semantics.md#sem-8-determinism) defines what a program can observe.
