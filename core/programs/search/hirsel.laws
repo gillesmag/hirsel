@@ -1,8 +1,8 @@
 hirsel.laws 1
 search@1/example/find_document src=1f148327e3f27502 sig=4771d8fe9f9abe42 run=b1818af2b24835d3 bug=- oracle=- rows=pending
-search@1/tests/block_max_differential src=71c8f2c2989b2014 sig=4a0539df9497a78c run=b1818af2b24835d3 bug=3227d9ee6098eb7d oracle=3198b63929895f76 rows=pending
-search@1/tests/bm25_histories src=9267c6fa551b02e8 sig=825d392db1631950 run=b1818af2b24835d3 bug=0c5220c1d57d6b6f oracle=3198b63929895f76 rows=pending
-search@1/tests/filtered_top_k src=aef4445771417984 sig=9a540d836fdb4325 run=b1818af2b24835d3 bug=- oracle=- rows=pending
-search@1/tests/read_only_search_form_b_law src=a090d308f4082ffe sig=e1211e881c71f3a0 run=ea720f3846592392 bug=7f2ff24c33aaa243 oracle=86f8a649ffeff023 rows=pending
-search@1/tests/search_merge_page src=db7dda92c5077c24 sig=7ddb401fd03170da run=b1818af2b24835d3 bug=- oracle=- rows=pending
-search@1/tests/snapshot_bm25 src=8e907c7162b95d85 sig=b3f78b7dd7458f90 run=b1818af2b24835d3 bug=- oracle=- rows=pending
+search@1/tests/block_max_differential src=71c8f2c2989b2014 sig=1e70cc0edc0b011c run=b1818af2b24835d3 bug=3227d9ee6098eb7d oracle=3198b63929895f76 rows=pending
+search@1/tests/bm25_histories src=9267c6fa551b02e8 sig=ac71589288b3e517 run=b1818af2b24835d3 bug=0c5220c1d57d6b6f oracle=3198b63929895f76 rows=pending
+search@1/tests/filtered_top_k src=aef4445771417984 sig=e7eb066ae29b8d87 run=b1818af2b24835d3 bug=- oracle=- rows=pending
+search@1/tests/read_only_search_form_b_law src=a090d308f4082ffe sig=425953466713c86f run=ea720f3846592392 bug=7f2ff24c33aaa243 oracle=86f8a649ffeff023 rows=pending
+search@1/tests/search_merge_page src=db7dda92c5077c24 sig=87bd6c2dee8daa77 run=b1818af2b24835d3 bug=- oracle=- rows=pending
+search@1/tests/snapshot_bm25 src=8e907c7162b95d85 sig=00f5983e9313d379 run=b1818af2b24835d3 bug=- oracle=- rows=pending
