@@ -344,8 +344,8 @@ raise the epoch. A participant hint alone confers no such authority.
 
 ## Not built
 
-Until a cascade directory authority is available to the serving pool, the
-pool refuses a cascade configuration.
+Until a cascade directory authority is available, starting the serving pool
+with `Pool.cascade` set returns `ServeError.CascadeUnavailable`.
 
 ## Settings
 

@@ -920,12 +920,14 @@ single track even across repeated announcements.
 
 Each offer fits in one room message. RTC-1's text limit is also `signal.OFFER_MAX`.
 Refuse an oversized offer with `Refused(11, ForOffer(version))` before any build,
-including on an occupied seat: the size refusal takes precedence over `Exists`.
+including on an occupied seat, where code 11 takes precedence over both `Glare`
+and `Exists`.
 The seat retains its initial version and SHA-256 digest. An identical retry during
 build or admission shares the in-flight build. Once live, it receives the original
-answer bytes. Retain at most `OFFER_MAX` answer bytes for this admission. A different
-version or SDP on an occupied seat receives `Exists` under the incoming version.
-A re-offer on a live session follows RTC-2, including glare.
+answer bytes. Retain at most `OFFER_MAX` answer bytes for this admission. If the
+version or SDP differs and a server offer is pending, reply with `Glare` carrying
+the server offer's version ([RTC-2](#rtc-2-offer-and-answer)). Otherwise, refuse
+the competing offer with `Exists` under the incoming version.
 
 `Subscribe` selects the first free send section of the publication's kind.
 No available section gives `Limit`. A pending or active subscription to the same
@@ -1047,8 +1049,8 @@ One pool serves all rooms on a fixed set of session-eligible units and UDP ports
 The application submits orders and reads reports through `signal.serve_pool`.
 A single-room service uses the same entry point with one `Open` order.
 
-```hirsel signatures webrtc_sfu/signal_pool
-// module signal_pool
+```hirsel signatures webrtc_sfu/signal
+// module signal
 pub type PoolLimits {
     units: u16,
     unit_bytes: u64,
@@ -1060,14 +1062,14 @@ pub type PoolLimits {
     open_pps: Option[u32]
 }
 pub type RoomName: key = RoomName(Inline[u8, 32])
-pub type PoolOrder[M]: send = Open(name: RoomName, dial: runner.room_client.Dial, limits: router.RoomLimits, embed: Embed[M]) | Close(name: RoomName) | AttachBridge(name: RoomName, max_frame_bytes: u64) | DetachBridge(name: RoomName) | AttachCascade(name: RoomName, home: bool, term: u64) | DetachCascade(name: RoomName)
-pub type PoolReport: send = Opened(name: RoomName, room: peer.RoomId) | Refused(name: RoomName, why: PoolRefusal) | Occupied(name: RoomName, room: peer.RoomId) | Empty(name: RoomName, room: peer.RoomId, idle_ns: u64) | Closed(name: RoomName, room: peer.RoomId, why: CloseWhy) | BridgeAttached(name: RoomName, room: peer.RoomId) | BridgeDetached(name: RoomName, room: peer.RoomId) | BridgeRefused(name: RoomName, why: PoolRefusal) | CascadeAttached(name: RoomName, room: peer.RoomId) | CascadeDetached(name: RoomName, room: peer.RoomId) | CascadeRefused(name: RoomName, why: PoolRefusal)
+pub type PoolOrder[M]: send = Open(name: RoomName, dial: runner.room_client.Dial, limits: router.RoomLimits, embed: Embed[M]) | Close(name: RoomName) | AttachBridge(name: RoomName, max_frame_bytes: u64) | DetachBridge(name: RoomName)
+pub type PoolReport: send = Opened(name: RoomName, room: peer.RoomId) | Refused(name: RoomName, why: PoolRefusal) | Occupied(name: RoomName, room: peer.RoomId) | Empty(name: RoomName, room: peer.RoomId, idle_ns: u64) | Closed(name: RoomName, room: peer.RoomId, why: CloseWhy) | BridgeAttached(name: RoomName, room: peer.RoomId) | BridgeDetached(name: RoomName, room: peer.RoomId) | BridgeRefused(name: RoomName, why: PoolRefusal)
 pub type PoolRefusal: send = Rooms | Bytes(unit: u16, need: u64, free: u64) | Exists | Limits(router.RouterError)
 pub type CloseWhy: send = Asked | Fault(router.RouterError)
 ```
 
-```hirsel signatures webrtc_sfu/signal_serve
-// module signal_serve
+```hirsel signatures webrtc_sfu/signal
+// module signal
 pub type Pool[M] {
     tasks: Tasks,
     net: Net,
@@ -1109,7 +1111,7 @@ pub fn room_cost(limits: router.RoomLimits, session: peer.PeerLimits) -> RoomCos
 
 The application chooses an opaque 32-byte `RoomName`. Each open room has one
 adapter and room membership on the control unit (unit 0). `relay` supplies TURN
-credentials. `bridge` and `cascade` configure the optional virtual units.
+credentials.
 
 ### Accepted changes and room identity
 
@@ -1122,8 +1124,8 @@ matching down-tracks. A late attachment sees the projection through the latest
 accepted sequence, then subsequent changes. Stale orders on a live room are
 refused. An absent room is fenced.
 
-```hirsel signatures webrtc_sfu/router_observe
-// module router_observe
+```hirsel signatures webrtc_sfu/router
+// module router
 pub opaque type Observer
 pub fn new_observer(home: u16) -> Observer
 pub fn observer_sequence(o: Observer, room: peer.RoomId) -> Option[u64]
@@ -1134,10 +1136,10 @@ pub fn observer_fenced(o: Observer, room: peer.RoomId, who: peer.Gen) -> bool
 pub fn observer_routing_allowed(o: Observer, room: peer.RoomId, now: BootMs) -> bool
 ```
 
-Virtual doors follow session-eligible doors. `UNITS_MAX` includes the control unit
-and each configured virtual door. At least one session-eligible unit is required.
-Their maximum is `UNITS_MAX` minus the number of virtual doors. Only those eligible
-can home a session. Unit 0 validates virtual subscriptions and remote publications
+In the serving pool, the optional bridge door follows the session-eligible doors.
+`UNITS_MAX` includes the control unit and the bridge door when configured. At
+least one session-eligible unit is required. Only eligible units can home a
+session. Unit 0 validates virtual subscriptions and remote publications
 (`Change.PublishRemote`, `Origin.Remote(via)`) before accepting them. Virtual units
 acknowledge at their own fence points. Their control inbox, media inbox and doorbell
 carry ordered control and `router.Carried` media, layers, keyframes and sender reports.
@@ -1163,15 +1165,14 @@ fence, removes the seat and refunds attachment bytes. Close waits for the room
 fence and refunds attachment and projection. Replies identify the room incarnation
 and request serial. [MoQ bridge](moq.md)
 
-With `Pool.cascade` the cascade task and doors start with the pool. Open reserves
-the observer projection. `AttachCascade` reserves `RoomCost.cascade` on the
-virtual unit and sends `Control.CascadeOrder`. An absent cascade gives `NoParticipant`,
-an absent room `NoRoom`, duplicate attach `Exists`, insufficient ledger bytes
-`Bytes`. Detach discards staged packets and queued link datagrams, clears demand,
-purges repair histories and refunds the attachment on `CascadeAck`. Close refunds
-the attachment and projection after the room fence. Revoke can reserve a fence for
-an absent ID up to `RoomLimits.ids`. `SetLease` updates each unit's room lease
-deadline and purges expired outbox entries. [Cascade CAS-2, CAS-5 and CAS-6](sfu_cascade.md)
+If `Pool.cascade` is set, `serve_pool` returns `ServeError.CascadeUnavailable`
+before it starts a cascade task, creates a door or charges the ledger.
+
+On revoke, the cascade adapter applies the local fence, discards staged output
+and queued room datagrams, and purges repair history for the fenced admission
+before acknowledging the order. Revoke can fence an absent ID up to
+`RoomLimits.ids`. `SetLease` updates the room's lease deadline and guard on each
+routing unit and purges expired outbox entries. [Cascade fence and lease rules](sfu_cascade.md#cas-4-the-cross-node-fence)
 
 Count non-service seats only (`room_peers` excludes the service's own `you` and
 `former` numbers). Emit `Empty(name, room, idle_ns)` once after continuous
@@ -1187,8 +1188,8 @@ refunds complete before `Closed(name, room, Asked)`.
 `room_cost(limits, session)` prices reservations from the allocation bounds.
 `unit_bytes` is the grant per session-eligible unit. The ledger deducts fixed
 cost before admitting rooms. An insufficient fixed grant refuses startup with
-`Router(Capacity(..))`. Virtual units deduct their sockets, inboxes, work buffers
-and configured transport budgets from their own grants.
+`Router(Capacity(..))`. The optional bridge unit deducts its sockets, inboxes, work
+buffers and configured transport budget from its grant.
 
 | RoomCost term | Reservation |
 | --- | --- |
@@ -1197,11 +1198,9 @@ and configured transport budgets from their own grants.
 | `per_remote` | Per remote subscription, headroom on the subscriber's unit for shared plaintext up to its pacer bound. The originating unit retains the charge for a shared buffer until its final reference drops. |
 | `control` | Adapter, room membership and client task grant (`ROOM_CLIENT_BYTES`), channels and pending builds within the room bounds. |
 | `bridge` | Optional attached bridge's layer records, bounded RTP jitter windows, frame budget and depacketization scratch. |
-| `cascade` | Attached cascade link's per-room state. |
+| `cascade` | `signal.room_cost_cascade` prices the adapter's per-room, per-link state under [CAS-6](sfu_cascade.md#cas-6-memory-and-bounds). `reserve_cascade` and `release_cascade` charge and refund that amount on the cascade virtual unit. |
 
 The ordinary `signal.room_cost` returns zero for the optional attachments.
-`Open` reserves each configured virtual unit's observer projection. Reserve the
-optional attachment terms on their respective virtual ledgers at attach.
 
 `units.fixed_bytes` includes control and media inbox budgets, outbox, receive,
 batch and slot buffers, socket slots and `router.pool_bytes`. `signal.serve_bytes`
@@ -1230,8 +1229,10 @@ scratch. Each session remembers every SSRC it draws.
 Unit 0 serializes reservations before posting allocating work. `Open` needs a
 room slot and enough free bytes on every eligible unit for its room share plus
 one participant. The room share is `replicated`, plus `control` on unit 0.
-A configured virtual unit must fit its projection. Reserve only the shares at Open. Failure gives `Refused(Rooms)` or `Refused(Bytes(unit,
-need, free))` without a partial allocation. Reserve a join when queuing its
+When a bridge is configured, its unit must also fit the room's observer
+projection. `Open` reserves only the room shares and that projection. Failure
+gives `Refused(Rooms)` or `Refused(Bytes(unit, need, free))` without a partial
+allocation. Reserve a join when queuing its
 `Build`. Refund on failure or discard. A remote subscription reserves its own
 term. Concurrent requests cannot both consume the same free bytes. Admission
 never evicts an existing reservation.
