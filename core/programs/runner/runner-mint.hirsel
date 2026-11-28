@@ -296,14 +296,14 @@ fn adapt_granted[G: send, A, R](take j: Job[G, A, R]) -> Outcome waits {
     }
 }
 
-// The registry key of a call is the entry's identity and two fingerprints.
 fn call_grant_allows[G: send, H: shareable + inert + send](grant: CallGrant[G], r: Registry[G, H],
     key: Bytes) -> bool {
-    let n = list.len(key)
+    let Some(at) = registered_ordinal(r, key) else {
+        return false
+    }
+    let identity = view r.t.rows[at].mark
     for entry in r.t.exported {
-        let identity = view entry.described.identity
-        let size = list.len(identity)
-        if size + 16u64 == n && list.slice(key, 0u64, size) == identity {
+        if entry.described.identity == identity {
             return triggers.lists_granted(grant.entries, identity, entry.described.args)
         }
     }
