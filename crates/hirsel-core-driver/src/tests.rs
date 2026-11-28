@@ -65,9 +65,9 @@ fn runner_launch_fixture(directory: &Path, runner_override: Option<&Path>) -> Ar
     let mut request =
         CheckRequest::libraries(&root.join("core"), &directory.join("store")).unwrap();
     // Bind only the store and runner members exercised by the launch fixture.
-    let store = package_dir::PackageDir::open(&root.join("core/programs/store"))
-        .unwrap()
-        .package;
+    let mut store = package_dir::PackageDir::open(&root.join("core/programs/store")).unwrap();
+    store.trust_library_root(&root.join("core")); // Installed Store, as the driver binds it.
+    let store = store.package;
     let directory = root.join("core/programs/runner");
     let hirsel_config_schema::pkg_v1::Package { sources, .. } =
         hirsel_config_schema::read_file(&directory.join("hirsel.hcfg")).unwrap();
