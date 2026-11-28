@@ -1,5 +1,5 @@
 // RTP-13: RFC 2198 redundant audio data, pure and sans-IO.
-pub type Error: key = Short | Overrun
+pub type Error: key = Short | Overrun | Capacity
 
 /// One block of a RED payload: its payload type, its timestamp offset behind the
 /// packet's timestamp (0 for the primary) and where its bytes lie in the buffer the
@@ -19,16 +19,12 @@ pub const MAX_BLOCK: u64 = 1023
 /// The most past primaries a writer carries (RTP-13).
 pub const MAX_DISTANCE: u8 = 2
 
-// Walk the headers of the RED payload `pkt[from .. from + len]`. Each block found
-// is pushed to `out` in payload order when `collect`, the primary last; a header
-// or a block length that runs past the payload is refused before any is pushed.
-fn walk(pkt: Bytes, from: u64, len: u64, collect: bool, mut out: List[Block]) -> Result[Block,
-    Error] {
+// Validate the header chain and locate the primary.
+fn layout(pkt: Bytes, from: u64, len: u64) -> Result[(u64, Block), Error] {
     if from > list.len(pkt) || len > list.len(pkt) - from || len == 0 {
         return Error(Short)
     }
     let end = from + len
-    // First pass: find the end of the headers and the sum of the redundant lengths.
     let mut at = from
     let mut redundant: u64 = 0
     while (pkt[at] & 128) != 0 {
@@ -47,48 +43,47 @@ fn walk(pkt: Bytes, from: u64, len: u64, collect: bool, mut out: List[Block]) ->
     if redundant > end - data {
         return Error(Overrun)
     }
-    // Second pass: emit the blocks with their positions.
+    let last = Block(pt: pkt[at] & 127, offset: 0, at: data + redundant, len: end - data -
+        redundant)
+    Ok((at, last))
+}
+
+/// Replace `out` with the RED block views, oldest first and the primary last.
+/// Wire errors empty the output. Capacity refusal leaves it intact.
+pub fn parse(pkt: Bytes, from: u64, len: u64, max: u32, mut out: List[Block]) -> Result[(), Error] {
+    let (at, last) = match layout(pkt, from, len) {
+        Ok(value) => value,
+        Error(e) => {
+            list.clear(mut out)
+            return Error(e)
+        },
+    }
+    let count = (at - from) / 4 + 1
+    if count > int.widen(max) || count > list.capacity(out) {
+        return Error(Capacity)
+    }
+    list.clear(mut out)
     let mut h = from
-    let mut d = data
+    let mut d = at + 1
     while h < at {
         let b1: u16 = int.widen(pkt[h + 1])
         let b2: u16 = int.widen(pkt[h + 2])
-        let low: u64 = int.widen(pkt[h + 2])
         let b3: u64 = int.widen(pkt[h + 3])
-        let size = ((low & 3) << 8) | b3
+        let high: u64 = int.widen(b2 & 3)
+        let size = (high << 8) | b3
         let block = Block(pt: pkt[h] & 127, offset: (b1 << 6) | (b2 >> 2), at: d, len: size)
-        if collect {
-            list.push(mut out, block)
-        }
+        list.push(mut out, block)
         d += size
         h += 4
     }
-    let last = Block(pt: pkt[at] & 127, offset: 0, at: d, len: end - d)
-    if collect {
-        list.push(mut out, last)
-    }
-    Ok(last)
-}
-
-/// Every block of the RED payload `pkt[from .. from + len]`, oldest first and the
-/// primary last, as views into `pkt` written to `out` (cleared first). A payload
-/// whose headers or block lengths run past its end is refused and `out` is left
-/// empty.
-pub fn parse(pkt: Bytes, from: u64, len: u64, mut out: List[Block]) -> Result[(), Error] {
-    list.clear(mut out)
-    match walk(pkt, from, len, true, mut out) {
-        Ok(_) => Ok(()),
-        Error(e) => {
-            list.clear(mut out)
-            Error(e)
-        },
-    }
+    list.push(mut out, last)
+    Ok(())
 }
 
 /// The primary block of a RED payload, checked as `parse` checks it, with no list.
 pub fn primary(pkt: Bytes, from: u64, len: u64) -> Result[Block, Error] {
-    let mut none: List[Block] = list.new()
-    walk(pkt, from, len, false, mut none)
+    let (_, block) = layout(pkt, from, len)?
+    Ok(block)
 }
 
 /// The last primaries of one source by index, in fixed slots reserved when the

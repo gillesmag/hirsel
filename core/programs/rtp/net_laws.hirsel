@@ -424,8 +424,10 @@ fn cc_sender(take end: CcSender) -> Targets waits {
     let CcSender(socket: take owned, clock, to, offer_ns, want_bps, run_ns) = take end
     let mut socket = take owned
     let m = transport_map()
-    let mut log = result.unwrap(twcc.send_log(8192))
-    let mut b = bwe.bwe(bwe.Config(start_bps: 300000, min_bps: 30000, max_bps: 10000000))
+    let slots = 8192u32
+    let mut log = result.unwrap(twcc.send_log(slots))
+    let mut b = result.unwrap(bwe.bwe(bwe.Config(start_bps: 300000, min_bps: 30000,
+        max_bps: 10000000, arrival_slots: slots)))
     let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(1024, 2.5, 0, int.truncate(HEADER)))
     pacer.set_rate(mut p, bwe.target(b), 0)
     let mut targets = Targets(at: list.new(), bps: list.new())
@@ -435,7 +437,7 @@ fn cc_sender(take end: CcSender) -> Targets waits {
     let mut filled = 0u64
     let mut sent = 0u64
     let mut rtx_seq = 0u16
-    let mut acked: List[twcc.Acked] = list.with_capacity(8192)
+    let mut acked: List[twcc.Acked] = list.with_capacity(int.widen(slots))
     let mut data: Bytes = list.with_capacity(16384)
     let mut packets: List[UdpPacket] = list.with_capacity(8)
     loop {
@@ -503,9 +505,9 @@ fn cc_sender(take end: CcSender) -> Targets waits {
                     let mut cursor = 0u64
                     while let Some(fb) = result.unwrap(rtcp.next(pkt, mut cursor)) {
                         if let Twcc(_, _) = fb.item {
-                            let _ = result.unwrap(twcc.on_feedback(mut log, pkt, fb, 8192,
+                            let _ = result.unwrap(twcc.on_feedback(mut log, pkt, fb, slots,
                                 mut acked))
-                            bwe.on_acked(mut b, view acked, at, None)
+                            result.unwrap(bwe.on_acked(mut b, view acked, at, None))
                             list.clear(mut acked)
                             pacer.set_rate(mut p, bwe.target(b), 0)
                             list.push(mut targets.at, at)

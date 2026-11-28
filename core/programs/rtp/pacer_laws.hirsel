@@ -24,6 +24,42 @@ fn three_video(slots: u32) -> pacer.Pacer[u64] {
     p
 }
 
+/// bug: Let remove exceed the output bound, unlink packets on refusal or return only part of a revoked stream's queue.
+/// oracle: RTP-10 and RTP-12. The short output retains its sentinel and a single retry returns 11 and 12, leaving only the other stream's 21 queued.
+@test
+fn pacer_remove_refusal_preserves_queue() -> Result[(), ()] {
+    let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(3, 2.5, 0, 20))
+    pacer.set_rate(mut p, 400000, 0)
+    result.unwrap(pacer.push(mut p, 1, Audio, 100, 0, 11))
+    result.unwrap(pacer.push(mut p, 2, Video, 100, 0, 21))
+    result.unwrap(pacer.push(mut p, 1, Video, 100, 0, 12))
+    let mut short: List[u64] = list.with_capacity(1)
+    list.push(mut short, 99)
+    let Error(spare) = pacer.remove(mut p, 1, 3, mut short) else {
+        fail("removal accepted an undersized output")
+    }
+    if spare.requested != 2 || spare.available != 0 {
+        fail("removal reported the wrong spare capacity")
+    }
+    if list.len(short) != 1 || short[0] != 99 {
+        fail("a short removal changed the output")
+    }
+    let mut out: List[u64] = list.with_capacity(3)
+    let Error(limit) = pacer.remove(mut p, 1, 1, mut out) else {
+        fail("removal accepted an undersized bound")
+    }
+    if limit.requested != 2 || limit.available != 1 || list.len(out) != 0 {
+        fail("bound refusal changed the output or reported the wrong bounds")
+    }
+    if result.unwrap(pacer.remove(mut p, 1, 3, mut out)) != 2 || list.len(out) != 2 || out[0] !=
+        11 || out[1] != 12 {
+        fail("revocation did not return both values in one call")
+    }
+    expect_next(mut p, 0, Send(21))
+    expect_next(mut p, 1000000, Idle)
+    Ok(())
+}
+
 /// bug: Send video before the debt allows, charge a send twice or never, hold audio behind video or skip its charge, answer Idle with packets queued, drop a packet silently when full, lose an entry on remove, or keep a debt at a zero rate, where it never drains.
 /// oracle: RTP-10's debt arithmetic, by hand. Pacing is 2.5 * 400 kbit/s = 1 Mbit/s, 125 bytes per ms; three 1,250-byte packets take 30 ms, inside the 100 ms limit. Scenario 1: each adds 1,250 bytes, 10 ms of drain: they leave at 0, 10 and 20 ms. A poll at 5 ms finds 625 bytes left and waits to 10 ms. Scenario 2: at 5 ms the debt is 1,250 - 625 = 625, the audio leaves and makes it 875, 7 ms of drain: video 2 at 12 ms, video 3 at 22 ms. Two slots refuse a third push; after remove frees one, the audio (250 bytes, 2 ms) leaves first and the video waits to 2 ms. With no queue limit, a rate set to 0 with 1,250 bytes owed holds no debt, so the second video leaves at once; padding at 400 kbit/s then owes nothing and is max(200, 400,000 / 8,000) = 200 bytes, 20 header + 180 pad.
 @test
@@ -53,8 +89,9 @@ fn pacer_spacing() -> Result[(), ()] {
     let Error(3) = pacer.push(mut full, 7, Video, 1250, 0, 3) else {
         fail("a full pacer took a packet or lost it")
     }
-    let mut out: List[u64] = list.new()
-    if pacer.remove(mut full, 7, mut out) != 1 || list.len(out) != 1 || out[0] != 1 {
+    let mut out: List[u64] = list.with_capacity(1)
+    if result.unwrap(pacer.remove(mut full, 7, 1, mut out)) != 1 || list.len(out) != 1 || out[0] !=
+        1 {
         fail("remove of the video stream")
     }
     result.unwrap(pacer.push(mut full, 7, Video, 1250, 0, 4))

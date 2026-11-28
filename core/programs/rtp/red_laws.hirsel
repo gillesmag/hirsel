@@ -26,12 +26,37 @@ fn expect_block(got: red.Block, pt: u8, offset: u16, at: u64, len: u64, take wha
     }
 }
 
+/// bug: Clear or grow the output before refusing a valid RED packet with too many blocks.
+/// oracle: RTP-13. The three-block Opus chain exceeds a one-block output, which must retain its sentinel.
+@test
+fn red_parse_refusal_preserves_output() -> Result[(), ()] {
+    let mut blocks: List[red.Block] = list.with_capacity(1)
+    list.push(mut blocks, red.Block(pt: 7, offset: 320, at: 8, len: 14))
+    let chain = opus_chain()
+    let Error(Capacity) = red.parse(chain, 0, list.len(chain), 3, mut blocks) else {
+        fail("RED parse accepted an undersized output")
+    }
+    if list.len(blocks) != 1 {
+        fail("a short RED parse changed the output length")
+    }
+    expect_block(blocks[0], 7, 320, 8, 14, "a short RED parse replaced the sentinel")
+    let mut bounded: List[red.Block] = list.with_capacity(3)
+    list.push(mut bounded, blocks[0])
+    let Error(Capacity) = red.parse(chain, 0, list.len(chain), 2, mut bounded) else {
+        fail("RED parse accepted an undersized bound")
+    }
+    if list.len(bounded) != 1 {
+        fail("a RED bound refusal changed the output length")
+    }
+    expect_block(bounded[0], 7, 320, 8, 14, "a RED bound refusal replaced the sentinel")
+    Ok(())
+}
+
 fn red_refused(pkt: Bytes, want: red.Error, take what: String) {
     let mut blocks: List[red.Block] = list.with_capacity(4)
     list.push(mut blocks, red.Block(pt: 0, offset: 0, at: 0, len: 0))
-    let matched = match red.parse(pkt, 0, list.len(pkt), mut blocks) {
-        Error(Short) => want == Short,
-        Error(Overrun) => want == Overrun,
+    let matched = match red.parse(pkt, 0, list.len(pkt), 4, mut blocks) {
+        Error(reason) => want == reason,
         Ok(_) => false,
     }
     if !matched || list.len(blocks) != 0 {
@@ -49,7 +74,7 @@ fn red_refused(pkt: Bytes, want: red.Error, take what: String) {
 fn red_parse() -> Result[(), ()] {
     let mut blocks: List[red.Block] = list.with_capacity(4)
     let rfc = rfc_example()
-    result.unwrap(red.parse(rfc, 3, list.len(rfc) - 3, mut blocks))
+    result.unwrap(red.parse(rfc, 3, list.len(rfc) - 3, 4, mut blocks))
     if list.len(blocks) != 2 {
         fail("the RFC example has two blocks")
     }
@@ -58,7 +83,7 @@ fn red_parse() -> Result[(), ()] {
     expect_block(result.unwrap(red.primary(rfc, 3, list.len(rfc) - 3)), 5, 0, 22, 6,
         "primary alone")
     let chain = opus_chain()
-    result.unwrap(red.parse(chain, 0, list.len(chain), mut blocks))
+    result.unwrap(red.parse(chain, 0, list.len(chain), 4, mut blocks))
     if list.len(blocks) != 3 {
         fail("the chain has three blocks")
     }
@@ -69,11 +94,11 @@ fn red_parse() -> Result[(), ()] {
     let mut wide: Bytes = list.with_capacity(1030)
     list.append(mut wide, b"\xef\xff\xff\xff\x6f")
     list.fill(mut wide, 1024, 7u8)
-    result.unwrap(red.parse(wide, 0, list.len(wide), mut blocks))
+    result.unwrap(red.parse(wide, 0, list.len(wide), 4, mut blocks))
     expect_block(blocks[0], 111, 16383, 5, 1023, "every offset and length bit")
     expect_block(blocks[1], 111, 0, 1028, 1, "a 1-byte primary")
     // A primary of zero bytes is legal (RFC 2198 leaves its length to the packet).
-    result.unwrap(red.parse(b"\x6f", 0, 1, mut blocks))
+    result.unwrap(red.parse(b"\x6f", 0, 1, 4, mut blocks))
     expect_block(blocks[0], 111, 0, 1, 0, "an empty primary")
     red_refused(b"", Short, "no payload")
     red_refused(b"\xef\x1e\x00", Short, "a cut redundant header")
@@ -116,7 +141,7 @@ fn red_write_round_trip() -> Result[(), ()] {
     let two = red_written(r, 9, 2920, b"PRIME", 2, 0)
     red_same(two, b"\xef\x1e\x00\x03\xef\x0f\x00\x02\x6fabcdePRIME", "distance 2")
     let mut blocks: List[red.Block] = list.with_capacity(4)
-    result.unwrap(red.parse(two, 0, list.len(two), mut blocks))
+    result.unwrap(red.parse(two, 0, list.len(two), 4, mut blocks))
     if list.len(blocks) != 3 || list.slice(two, blocks[0].at, blocks[0].at + blocks[0].len) !=
         b"abc" || list.slice(two, blocks[1].at, blocks[1].at + blocks[1].len) != b"de" ||
         list.slice(two, blocks[2].at, blocks[2].at + blocks[2].len) != b"PRIME" {
@@ -268,8 +293,9 @@ fn red_reencode(pkt: Bytes, blocks: List[red.Block]) -> Bytes {
 }
 
 fn red_decode_total_law(pkt: Bytes) -> Result[(), String] {
-    let mut blocks: List[red.Block] = list.new()
-    let p_res = red.parse(pkt, 0, list.len(pkt), mut blocks)
+    let max: u32 = int.narrow(list.len(pkt) / 4 + 1)
+    let mut blocks: List[red.Block] = list.with_capacity(int.widen(max))
+    let p_res = red.parse(pkt, 0, list.len(pkt), max, mut blocks)
     let pri_res = red.primary(pkt, 0, list.len(pkt))
     match (p_res, pri_res) {
         (Ok(()), Ok(pri)) => {
@@ -353,8 +379,8 @@ fn red_write_total_law(d: RedWriteDraw) -> Result[(), String] {
     if n != list.len(out) {
         return Error(string.from("red.write length mismatch"))
     }
-    let mut blocks: List[red.Block] = list.new()
-    if let Error(_) = red.parse(out, 0, n, mut blocks) {
+    let mut blocks: List[red.Block] = list.with_capacity(3)
+    if let Error(_) = red.parse(out, 0, n, 3, mut blocks) {
         return Error(string.from("red.parse refused red.write output"))
     }
     if red_reencode(out, blocks) != out {

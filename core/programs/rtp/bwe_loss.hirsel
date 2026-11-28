@@ -92,11 +92,13 @@ fn lmax(a: i64, b: i64) -> i64 {
     }
 }
 
-fn loss_bwe(min: i64, max: i64, start: i64) -> LossBwe {
-    LossBwe(min: min, max: max, state: DelayBased, part_size: 0, part_lost: 0, last: None, count: 0,
-        window: list.with_capacity(OBSERVATION_SLOTS), upper: None, reduced: None, recovering: None,
-        limit: None, bw: start, inherent: INITIAL_INHERENT, estimate: start, acked: None,
-        delay: None, hold_at: None, hold_ns: HOLD_NS, hold_rate: None)
+fn loss_bwe(min: i64, max: i64, start: i64) -> Result[LossBwe, Capacity] {
+    let mut window: List[Observation] = list.new()
+    list.try_reserve(mut window, OBSERVATION_SLOTS)?
+    Ok(LossBwe(min: min, max: max, state: DelayBased, part_size: 0, part_lost: 0, last: None,
+        count: 0, window: take window, upper: None, reduced: None, recovering: None, limit: None,
+        bw: start, inherent: INITIAL_INHERENT, estimate: start, acked: None, delay: None,
+        hold_at: None, hold_ns: HOLD_NS, hold_rate: None))
 }
 
 // str0m's set_bandwidth_estimate.

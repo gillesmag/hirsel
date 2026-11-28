@@ -6,15 +6,41 @@ fn flat_packet(k: u64) -> List[twcc.Acked] {
     acked
 }
 
+/// bug: Accept an arrival past a full rate window or let refused feedback alter the next estimate.
+/// oracle: RTP-9. The accepted packets at 0, 10 and 520 ms each raise A by 1,000 bit/s. The last expires both earlier arrivals, and the intervening packet at 20 ms must have no effect.
+@test
+fn acked_window_refusal_is_atomic() -> Result[(), ()] {
+    let mut b = result.unwrap(bwe(Config(start_bps: 10000, min_bps: 10000, max_bps: 1000000,
+        arrival_slots: 2)))
+    let p0 = flat_packet(0)
+    let p1 = flat_packet(1)
+    let p2 = flat_packet(2)
+    let p52 = flat_packet(52)
+    result.unwrap(on_acked(mut b, view p0, 0, None))
+    result.unwrap(on_acked(mut b, view p1, 10000000, None))
+    let Error(cap) = on_acked(mut b, view p2, 20000000, Some(100000000u64)) else {
+        fail("a full arrival window took another packet")
+    }
+    if cap.requested != 3 || cap.available != 2 {
+        fail("arrival window refusal reported the wrong bounds")
+    }
+    result.unwrap(on_acked(mut b, view p52, 520000000, None))
+    if target(b) != 13000 {
+        fail("refused feedback changed the next estimate")
+    }
+    Ok(())
+}
+
 /// bug: Group packets 10 ms apart together, update the threshold before the window is full, take the wrong time since the last update, or adapt or clamp the threshold off RTP-9's recurrence.
 /// oracle: RTP-9's recurrence, by hand. Packet k is sent and arrives at 10k ms, so every packet is its own group, every delay change is 0 and every answer is Normal. Delta k (groups k-1 and k) is formed when packet k+1 arrives, so the window of 20 fills at packet 21: gamma stays 12.5 (dt 0), then 12.5 - 0.039 * 12.5 * 10 = 7.625 at packet 22, then 7.625 * 0.61 = 4.65125, clamped to 6.0, at packet 23.
 @test
 fn trendline_flat() -> Result[(), ()] {
-    let mut b = bwe(Config(start_bps: 1000000, min_bps: 10000, max_bps: 100000000))
+    let mut b = result.unwrap(bwe(Config(start_bps: 1000000, min_bps: 10000, max_bps: 100000000,
+        arrival_slots: 24)))
     let mut k = 0u64
     while k < 24 {
         let pkt = flat_packet(k)
-        on_acked(mut b, view pkt, k * 10000000, None)
+        result.unwrap(on_acked(mut b, view pkt, k * 10000000, None))
         if b.usage != Normal {
             fail("a flat link answered other than Normal")
         }
@@ -39,7 +65,8 @@ fn trendline_flat() -> Result[(), ()] {
 /// oracle: str0m 2ada76a src/bwe/delay/trendline.rs:323-388 (test_overuse), whose constants are RTP-9's: 25 deltas of 1 ms send and arrival at 5g ms + 40i us (threshold clock 100g ms), then (send 5, arrival 17) at 25 ms, (5, 18) at 25.14 ms and (8, 22) at 25.25 ms (clock 600 ms): Normal after the warm-up, then Normal, Normal, Overuse. Rechecked by an independent Python transcription of RTP-9's text.
 @test
 fn trendline_overuse() -> Result[(), ()] {
-    let mut b = bwe(Config(start_bps: 1000000, min_bps: 10000, max_bps: 100000000))
+    let mut b = result.unwrap(bwe(Config(start_bps: 1000000, min_bps: 10000, max_bps: 100000000,
+        arrival_slots: 24)))
     let mut g = 0i64
     while g < 5 {
         let mut i = 0i64
@@ -71,7 +98,8 @@ fn trendline_overuse() -> Result[(), ()] {
 /// oracle: RTP-9, by hand. A first Normal with R = 600,000 only stamps the time (A = 1,000,000 >= 1.5 R + 10,000 = 910,000). A second at t = 1 s with R = 1,000,000, no average yet: exp(ln 1.08) is 1.08 in f64 (the true value is 3.6e-19 from it), (1.08 - 1) * 1,000,000 rounds to 80,000, so A = 1,080,000 exactly. Overuse with R = 800,000 at 1.5 s (500 ms >= the 100 ms default interval): A = min(1,080,000, 0.85 * 800,000) = 680,000, exactly in f64, below L (still 1,000,000), so target() = 680,000.
 @test
 fn aimd_steps() -> Result[(), ()] {
-    let mut b = bwe(Config(start_bps: 1000000, min_bps: 10000, max_bps: 100000000))
+    let mut b = result.unwrap(bwe(Config(start_bps: 1000000, min_bps: 10000, max_bps: 100000000,
+        arrival_slots: 24)))
     control(mut b, Normal, 600000.0, 0)
     if !float.eq(b.a, 1000000.0) || b.changed != Some(0u64) {
         fail("a capped increase changed A or missed its stamp")
@@ -93,7 +121,8 @@ fn aimd_steps() -> Result[(), ()] {
 // lost has bit m set when member m (1 to 16, in send order) is lost.
 fn probe_case(limited: bool, lost: u64) -> Bwe {
     let ms = 1000000u64
-    let mut b = bwe(Config(start_bps: 1000000, min_bps: 10000, max_bps: 100000000))
+    let mut b = result.unwrap(bwe(Config(start_bps: 1000000, min_bps: 10000, max_bps: 100000000,
+        arrival_slots: 24)))
     let Some(c) = probe(mut b, 3000000, 0) else {
         fail("no cluster for a want above the target")
     }
@@ -141,7 +170,7 @@ fn probe_case(limited: bool, lost: u64) -> Bwe {
             arrived_us: arrived))
         k += 1
     }
-    on_acked(mut b, view acked, 20 * ms, None)
+    result.unwrap(on_acked(mut b, view acked, 20 * ms, None))
     b
 }
 
@@ -162,7 +191,8 @@ fn probe_result() -> Result[(), ()] {
         fail("a cluster with 75% received gave a result")
     }
     let ms = 1000000u64
-    let mut six = bwe(Config(start_bps: 300000, min_bps: 10000, max_bps: 100000000))
+    let mut six = result.unwrap(bwe(Config(start_bps: 300000, min_bps: 10000, max_bps: 100000000,
+        arrival_slots: 6)))
     let Some(c) = probe(mut six, 426667, 0) else {
         fail("no cluster for a want above the target")
     }
@@ -177,7 +207,7 @@ fn probe_result() -> Result[(), ()] {
             arrived_us: Some(int.narrow(4000 * k))))
         k += 1
     }
-    on_acked(mut six, view acked, 25 * ms, None)
+    result.unwrap(on_acked(mut six, view acked, 25 * ms, None))
     if six.probing != None || float.to_bits64(six.a) != float.to_bits64(400000.0) {
         fail("the sixth member of a six-member reserve")
     }
@@ -232,14 +262,14 @@ fn state_code(s: LossState) -> u8 {
 /// oracle: str0m 2ada76a src/bwe/loss_controller.rs run offline (vectors/loss_vector.py builds the file standalone and prints these tables) over the same packets: 110 steps of 100 ms in five phases at 1%, 8%, 30%, 0% and 3% loss, packet g lost when (g * 7919) % 1000 is below the per mille. States agree exactly; the estimate within 0.1% or 2 bit/s, and the inherent loss within 0.0005, for the f64 against Q16 rounding. The candidate bound's ramp-up term is RTP-9's, by hand: 1.999999 ms since the reduction is 1 whole ms, so the bound is 10,000,000 + 1,000,000 * 1 / 1,000 = 10,001,000.
 @test
 fn loss_vector() -> Result[(), ()] {
-    let mut ramp = loss_bwe(30000, 10000000, 3000000)
+    let mut ramp = result.unwrap(loss_bwe(30000, 10000000, 3000000))
     ramp.acked = Some(1000000)
     ramp.reduced = Some(0)
     ramp.last = Some(1999999)
     if candidate_upper(ramp) != 10001000 {
         fail("ramp-up time not in whole milliseconds")
     }
-    let mut l = loss_bwe(30000, 10000000, 3000000)
+    let mut l = result.unwrap(loss_bwe(30000, 10000000, 3000000))
     let mut g = 0u64
     let mut k = 0u64
     for ph in VECTOR_PHASES {

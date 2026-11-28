@@ -3,7 +3,8 @@ pub type Usage: key = Normal | Overuse | Underuse
 pub type Config {
     start_bps: u64,
     min_bps: u64,
-    max_bps: u64
+    max_bps: u64,
+    arrival_slots: u32
 }
 
 pub type Cluster: key {
@@ -73,6 +74,8 @@ pub opaque type Bwe {
     stamped: Option[i64],
     usage: Usage,
     // Acked rate.
+    arrival_slots: u64,
+    newest: Option[i64],
     window: List[Arrived],
     // Rate control.
     state: State,
@@ -127,22 +130,34 @@ fn ms_of_us(us: i64) -> f64 {
 }
 
 /// The heap bytes `bwe` reserves beyond the `Bwe` value (RTC-10 `room_cost`): the
-/// delay trend's points and the loss estimator's observation window.
-pub fn bwe_heap() -> u64 {
-    option.unwrap(charge.seq(bytes[Point], WINDOW + 1)) + option.unwrap(charge.seq(
-        bytes[Observation], OBSERVATION_SLOTS))
+/// delay trend's points, acknowledged arrivals and loss estimator's observations.
+pub fn bwe_heap(arrival_slots: u32) -> u64 {
+    // The first list.try_reserve allocates at least four elements.
+    let slots: u64 = order.max(4, int.widen(arrival_slots))
+    option.unwrap(charge.seq(bytes[Point], WINDOW + 1)) + option.unwrap(charge.seq(bytes[Arrived],
+        slots)) + option.unwrap(charge.seq(bytes[Observation], OBSERVATION_SLOTS))
 }
 
-pub fn bwe(c: Config) -> Bwe {
+pub fn bwe(c: Config) -> Result[Bwe, Capacity] {
+    let slots: u64 = int.widen(c.arrival_slots)
+    if slots == 0 {
+        return Error(Capacity(requested: 0, available: 0))
+    }
+    let mut points: List[Point] = list.new()
+    let mut window: List[Arrived] = list.new()
+    list.try_reserve(mut points, WINDOW + 1)?
+    list.try_reserve(mut window, slots)?
+    let loss = loss_bwe(int.narrow(c.min_bps), int.narrow(c.max_bps), int.narrow(order.min(
+        order.max(c.start_bps, c.min_bps), c.max_bps)))?
     let min: f64 = float.from_int(c.min_bps)
     let max: f64 = float.from_int(c.max_bps)
     let start: f64 = float.from_int(c.start_bps)
-    Bwe(min: min, max: max, origin: None, current: None, previous: None, seen: 0, accumulated: 0.0,
-        smoothed: 0.0, zero: None, points: list.with_capacity(WINDOW + 1), gamma: 12.5, trend: 0.0,
-        over: None, stamped: None, usage: Normal, window: list.new(), state: Increase, a: clamp(
-        start, min, max), changed: None, rtt: None, avg: None, var: 0.4, loss: loss_bwe(int.narrow(
-        c.min_bps), int.narrow(c.max_bps), int.narrow(order.min(order.max(c.start_bps, c.min_bps),
-        c.max_bps))), first: None, next_id: 0, probing: None, members: list.new())
+    Ok(Bwe(min: min, max: max, origin: None, current: None, previous: None, seen: 0,
+        accumulated: 0.0, smoothed: 0.0, zero: None, points: take points, gamma: 12.5, trend: 0.0,
+        over: None, stamped: None, usage: Normal, arrival_slots: slots, newest: None,
+        window: take window, state: Increase, a: clamp(start, min, max), changed: None, rtt: None,
+        avg: None, var: 0.4, loss: take loss, first: None, next_id: 0, probing: None,
+        members: list.new()))
 }
 
 // The delay estimate as whole bit/s.
@@ -161,7 +176,9 @@ pub fn target(b: Bwe) -> u64 {
     }
 }
 
-pub fn on_acked(mut b: Bwe, acked: View[List[twcc.Acked]], now_ns: u64, rtt_ns: Option[u64]) {
+pub fn on_acked(mut b: Bwe, acked: View[List[twcc.Acked]], now_ns: u64, rtt_ns: Option[u64]) ->
+    Result[(), Capacity] {
+    let rate = update_window(mut b, acked)?
     if let Some(r) = rtt_ns {
         b.rtt = Some(r)
     }
@@ -174,7 +191,6 @@ pub fn on_acked(mut b: Bwe, acked: View[List[twcc.Acked]], now_ns: u64, rtt_ns: 
                 lost += 1
             }
             Some(at) => {
-                arrive(mut b, at, p.size)
                 group(mut b, p.sent_ns, at)
             }
         }
@@ -189,19 +205,18 @@ pub fn on_acked(mut b: Bwe, acked: View[List[twcc.Acked]], now_ns: u64, rtt_ns: 
         }
     }
     let usage = b.usage
-    let rate = acked_rate(mut b)
     if let Some(r) = rate {
         control(mut b, usage, r, now_ns)
     }
     let probed = measure(mut b, now_ns)
     let Some(r) = rate else {
-        return
+        return Ok(())
     }
     // Loss (RTP-9), as str0m's SendSideBandwidthEstimator composes it.
     let a: i64 = int.narrow(delay_bps(b))
     if now_ns >= first && now_ns - first <= START_NS && 1000 * lost <= list.len(acked) {
         loss_set(mut b.loss, a)
-        return
+        return Ok(())
     }
     if probed {
         loss_set(mut b.loss, a)
@@ -209,6 +224,7 @@ pub fn on_acked(mut b: Bwe, acked: View[List[twcc.Acked]], now_ns: u64, rtt_ns: 
     let acked_bps: u64 = result.unwrap(float.to_int(r))
     b.loss.acked = Some(int.narrow(acked_bps))
     loss_update(mut b.loss, acked, a)
+    Ok(())
 }
 
 const START_NS: u64 = 2000000000
@@ -385,44 +401,69 @@ fn threshold(mut b: Bwe, m: f64, clock: i64) {
     b.gamma = clamp(b.gamma + k * (size - b.gamma) * fmin(elapsed, 100.0), 6.0, 600.0)
 }
 
-// Acked rate (RTP-9): arrivals in the last 500 ms of remote time.
-fn arrive(mut b: Bwe, at: i64, size: u32) {
-    list.push(mut b.window, Arrived(at: at, size: size))
-}
-
-fn acked_rate(mut b: Bwe) -> Option[f64] {
-    if list.len(b.window) == 0 {
-        return None
-    }
-    let mut newest = b.window[0].at
-    let mut i = 0u64
-    while i < list.len(b.window) {
-        if b.window[i].at > newest {
-            newest = b.window[i].at
+// Use the final batch cutoff for both old and incoming arrivals (RTP-9).
+fn update_window(mut b: Bwe, acked: View[List[twcc.Acked]]) -> Result[Option[f64], Capacity] {
+    let mut latest = b.newest
+    for p in acked {
+        if let Some(at) = p.arrived_us {
+            latest = Some(match latest {
+                Some(t) => order.max(t, at),
+                None => at,
+            })
         }
-        i += 1
     }
-    let mut kept = 0u64
+    let Some(newest) = latest else {
+        return Ok(None)
+    }
+    let mut retained = 0u64
     let mut oldest = newest
     let mut total = 0u64
-    i = 0
-    while i < list.len(b.window) {
-        let e = b.window[i]
-        if e.at > newest - 500000 {
-            b.window[kept] = e
-            kept += 1
-            let size: u64 = int.widen(e.size)
-            total += size
-            if e.at < oldest {
-                oldest = e.at
+    for e in b.window {
+        if in_window(e.at, newest) {
+            retained += 1
+            oldest = order.min(oldest, e.at)
+            total += int.widen(e.size)
+        }
+    }
+    let mut requested = retained
+    for p in acked {
+        if let Some(at) = p.arrived_us {
+            if in_window(at, newest) {
+                requested += 1
+                oldest = order.min(oldest, at)
             }
         }
-        i += 1
     }
-    list.truncate(mut b.window, kept)
+    if requested > b.arrival_slots {
+        return Error(Capacity(requested: requested, available: b.arrival_slots))
+    }
+    b.newest = latest
+    if retained < list.len(b.window) {
+        let mut kept = 0u64
+        for i in 0u64 .. list.len(b.window) {
+            let e = b.window[i]
+            if in_window(e.at, newest) {
+                b.window[kept] = e
+                kept += 1
+            }
+        }
+        list.truncate(mut b.window, retained)
+    }
+    for p in acked {
+        if let Some(at) = p.arrived_us {
+            if in_window(at, newest) {
+                list.push(mut b.window, Arrived(at: at, size: p.size))
+                total += int.widen(p.size)
+            }
+        }
+    }
     let span = fmax(ms_of_us(newest - oldest), 150.0)
-    let bits: f64 = float.from_int(total * 8)
-    Some(bits * 1000.0 / span)
+    let octets: f64 = float.from_int(total)
+    Ok(Some(octets * 8000.0 / span))
+}
+
+fn in_window(at: i64, newest: i64) -> bool {
+    int.saturating_sub(newest, at) < 500000
 }
 
 // Rate control (RTP-9). r is the acked rate in bit/s.

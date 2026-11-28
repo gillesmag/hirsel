@@ -331,6 +331,7 @@ pub opaque type PeerSession {
     cname: Bytes,
     recv_log: rtp.twcc.RecvLog,
     send_log: rtp.twcc.SendLog,
+    acked: List[rtp.twcc.Acked],
     bwe: rtp.bwe.Bwe,
     rtt: Option[u64],
     // RTC-6 probing: the transport numbers assigned so far (the next one's extended
@@ -539,9 +540,12 @@ pub fn session_heap(limits: PeerLimits) -> u64 {
     let n: u64 = int.widen(limits.pacer_packets)
     let tracks: u64 = int.widen(limits.down_tracks)
     let paced: Option[Paced] = None
+    // The first list.try_reserve allocates at least four elements.
+    let acked_slots: u64 = order.max(4, int.widen(window.packets))
     let mut sum = seq_of(bytes[Section], int.widen(limits.sections))
     sum += rtp.twcc.recv_log_heap(window.packets) + rtp.twcc.send_log_heap(window.packets) + seq_of(
-        1, CNAME_BYTES) + rtp.bwe.bwe_heap() + stun_ice.lite_heap(1)
+        1, CNAME_BYTES) + rtp.bwe.bwe_heap(window.packets) + seq_of(bytes[rtp.twcc.Acked],
+        acked_slots) + stun_ice.lite_heap(1)
     sum += rtp.pacer.pacer_heap(limits.pacer_packets, paced)
     sum += seq_of(bytes[Bytes], n) + n * seq_of(1, SLOT) + seq_of(bytes[u32], n) + seq_of(
         bytes[Paced], n)
@@ -601,6 +605,10 @@ pub fn open(take local: sdp.LocalEnd, take cert: dtls.Identity, r: Random, base:
     let ice = stun_ice.lite(take credentials, take bases) ?=> |take e| Ice(e)
     let recv_log = rtp.twcc.recv_log(window.packets) ?=> |c| Capacity(c)
     let send_log = rtp.twcc.send_log(window.packets) ?=> |c| Capacity(c)
+    let mut acked: List[rtp.twcc.Acked] = list.new()
+    list.try_reserve(mut acked, int.widen(window.packets)) ?=> |c| Capacity(c)
+    let bwe = rtp.bwe.bwe(rtp.bwe.Config(start_bps: limits.start_bps, min_bps: 30000,
+        max_bps: 20000000, arrival_slots: window.packets)) ?=> |c| Capacity(c)
     let mut cname: Bytes = list.with_capacity(CNAME_BYTES)
     list.append(mut cname, b"hirsel-sfu")
     let pacer: rtp.pacer.Pacer[Paced] = rtp.pacer.pacer(limits.pacer_packets, PACE_FACTOR,
@@ -626,8 +634,7 @@ pub fn open(take local: sdp.LocalEnd, take cert: dtls.Identity, r: Random, base:
         drops: no_drops(), inbound: list.new(), tracks: list.with_capacity(int.widen(
         limits.down_tracks)), track_slots: take slots, used: list.with_capacity(ssrcs(limits)),
         control: 0, cname: take cname, recv_log: take recv_log, send_log: take send_log,
-        bwe: rtp.bwe.bwe(rtp.bwe.Config(start_bps: limits.start_bps, min_bps: 30000,
-        max_bps: 20000000)), rtt: None, numbered: 0, probe_from: 0, probe_first: None,
+        acked: take acked, bwe: take bwe, rtt: None, numbered: 0, probe_from: 0, probe_first: None,
         probe_last: 0, next_report: 0, next_feedback: 0, collided: list.new(), pkt: list.new(),
         word: list.new(), dd: list.new(), red: list.new(), repair: list.new(),
         ext: rtp.ext.writer(), pacer: take pacer, slab: take slab, free: take free,
