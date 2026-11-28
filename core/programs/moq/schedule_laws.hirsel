@@ -256,6 +256,22 @@ fn delivery_timeouts_start_and_stop_apart() -> Result[(), ()] {
         fail(
             "OBJECT_DELIVERY_TIMEOUT did not send 40ms object or failed to suppress 60ms/follow-up")
     }
+    //    An object handed over exactly 50 ms after its header has not exceeded 50 ms.
+    let tb = t0 + 700 * MS_NS
+    if let Some(mut ss) = s1.sess {
+        result.unwrap(moq.publish_at(mut ss, mut s1.io, tb + 50 * MS_NS, tb, make_obj(clone(tr1),
+            600, 0, 0, Subgroup, 10, b"at-50ms"), true))
+    }
+    settle_pair(mut c1, mut s1, tb + 51 * MS_NS)
+    let mut saw_edge = false
+    for o in received_objects(c1.events) {
+        if o.group == 600 {
+            saw_edge = true
+        }
+    }
+    if !saw_edge {
+        fail("an object whose elapsed time equals OBJECT_DELIVERY_TIMEOUT was timed out")
+    }
     //    512 further subgroups time out. Subgroup (2, 0) still opens no stream afterwards.
     let t1 = t0 + 1000 * MS_NS
     for g in 3u64 .. 515 {
@@ -377,7 +393,8 @@ fn delivery_timeouts_start_and_stop_apart() -> Result[(), ()] {
         if moq.timed_out_objects(ss) != 3 {
             fail("both 0 with max_timeout_ms 500 did not apply 500ms cap")
         }
-        // Datagram with OBJECT 100ms + SUBGROUP 30ms -> dropped at 30ms, sent at 20ms.
+        // Datagram with OBJECT 100ms + SUBGROUP 30ms -> sent at 20ms and at exactly 30ms,
+        // dropped at 31ms.
         let dg_props = make_props_timeout(100, 30)
         let dg_ok = moq.Object(track: clone(tr_dg), group: 1, subgroup: 0, id: 0, mode: Datagram,
             publisher_priority: 10, status: Normal, properties: clone(dg_props),
@@ -387,10 +404,15 @@ fn delivery_timeouts_start_and_stop_apart() -> Result[(), ()] {
             payload: quic.payload_whole(shared.new(b"dg-late")))
         result.unwrap(moq.publish_at(mut ss, mut s3.io, base_t + 20 * MS_NS, base_t, take dg_ok,
             false))
-        result.unwrap(moq.publish_at(mut ss, mut s3.io, base_t + 30 * MS_NS, base_t, take dg_late,
+        result.unwrap(moq.publish_at(mut ss, mut s3.io, base_t + 30 * MS_NS, base_t, clone(dg_late),
+            false))
+        if moq.timed_out_objects(ss) != 3 {
+            fail("a datagram whose elapsed time equals its 30ms timeout was dropped")
+        }
+        result.unwrap(moq.publish_at(mut ss, mut s3.io, base_t + 31 * MS_NS, base_t, take dg_late,
             false))
         if moq.timed_out_objects(ss) != 4 {
-            fail("datagram with OBJECT 100ms and SUBGROUP 30ms was not dropped at 30ms")
+            fail("datagram with OBJECT 100ms and SUBGROUP 30ms was not dropped past 30ms")
         }
     }
     Ok(())

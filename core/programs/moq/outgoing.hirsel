@@ -175,7 +175,7 @@ fn flush_outgoing[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream) -> b
         return true
     }
     if let Some(dl) = s.outgoing[i].obj_deadline {
-        if s.now >= dl {
+        if s.now > dl {
             let rel = s.outgoing[i].reliable
             abort_buffered(mut s, mut io, stream, rel)
             s.timed_out_objects += 1

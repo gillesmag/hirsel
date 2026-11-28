@@ -222,7 +222,7 @@ fn poll_subgroup_timeouts[D](mut s: Session, mut io: LinkIo[D], now: u64) -> Opt
     while j < list.len(s.outgoing) {
         match s.outgoing[j].obj_deadline {
             Some(at) => {
-                if now >= at {
+                if now > at {
                     let st = s.outgoing[j].stream
                     let rel = s.outgoing[j].reliable
                     tx_reset(s.link, mut io, st, RESET_DELIVERY_TIMEOUT, rel)
@@ -230,9 +230,11 @@ fn poll_subgroup_timeouts[D](mut s: Session, mut io: LinkIo[D], now: u64) -> Opt
                     mark_tx_subgroup_dead(mut s, st)
                     s.timed_out_objects += 1
                 } else {
+                    // An object expires once its elapsed time exceeds the timeout (§5.2).
+                    let wake = int.saturating_add(at, 1)
                     next = match next {
-                        None => Some(at),
-                        Some(cur) => Some(order.min(cur, at)),
+                        None => Some(wake),
+                        Some(cur) => Some(order.min(cur, wake)),
                     }
                     j += 1
                 }
@@ -381,8 +383,8 @@ pub fn publish_at[D](mut s: Session, mut io: LinkIo[D], now: u64, born_ns: u64, 
                     s.requests[ri].sub_sg_timeout_ms, s.limits.max_timeout_ms))
             },
         }
-        let elapsed_ms = if now > born_ns {
-            (now - born_ns) / 1000000
+        let elapsed_ns = if now > born_ns {
+            now - born_ns
         } else {
             0u64
         }
@@ -394,7 +396,7 @@ pub fn publish_at[D](mut s: Session, mut io: LinkIo[D], now: u64, born_ns: u64, 
             } else {
                 order.min(eff_obj_ms, eff_sg_ms)
             }
-            if dg_limit > 0 && elapsed_ms >= dg_limit {
+            if dg_limit > 0 && elapsed_ns > int.saturating_mul(dg_limit, 1000000) {
                 s.timed_out_objects += 1
                 ri += 1
                 continue
@@ -415,7 +417,7 @@ pub fn publish_at[D](mut s: Session, mut io: LinkIo[D], now: u64, born_ns: u64, 
                 ri += 1
                 continue
             }
-            if eff_obj_ms > 0 && elapsed_ms >= eff_obj_ms {
+            if eff_obj_ms > 0 && elapsed_ns > int.saturating_mul(eff_obj_ms, 1000000) {
                 if let Some(si) = existing_sg {
                     let st = s.tx_subgroups[si].stream
                     let rel = s.tx_subgroups[si].header_len
