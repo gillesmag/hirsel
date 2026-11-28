@@ -83,6 +83,13 @@ Place writes the same journal and checkpoints as an unrecorded one. `hirsel tape
 re-runs the start offline, on the same build or, with `--backend` or `--release`, on another
 build of the same revision (below).
 
+| Entry point | Where recording starts |
+|---|---|
+| VOPR seed replay | The campaign starts a recording executable for the seed. The executable opens its root group before the guest entry can spawn. The campaign process owns no task on that scheduler. [Seed runner](../tools/sim-campaign) |
+| VOPR cross-backend witness (PLANNED) | The tape witness records the Cranelift program entry and replays that entry on LLVM in a separate invocation. The shipped second witness checks a journal. [Second witness](../core/tools/vopr_second_witness.py) |
+| `hirsel dev` | Dev starts a separate Place process. Its command has no tape option and its launcher removes inherited recording variables. For a local capture, use the serving-start command above. [Command options](../crates/hirsel-core-driver/src/cli.rs) · [Dev launcher](../crates/hirsel-core-driver/src/launcher/dev.rs) |
+| Serving incident | An explicitly recorded serving start opens the Place root group before guest code runs. A platform recording group passes the destination to that process. Retained-incident replay by pinned code publication is planned. Exact replay requires the explicit tape of the affected start and its build. [Launcher](../crates/hirsel-core-driver/src/launcher/spawn.rs) · [Root entry](../crates/hirsel-core-rt/src/tape/run.rs) |
+
 ## What a recording holds
 
 A recording holds the values the run receives at the replay point, in the run's order:
@@ -325,7 +332,8 @@ Replay uses the following precedence at one position.
    An independent drop with no remaining match on a complete tape gives
    `Diverged(Extra)` at the drop. At two ends, check for unused independent closes
    (`Diverged(Missing)`), then check the domain coordinates and waiter state required
-   by that ending (`Diverged(Schedule)`). Finally compare the outcome and helper
+   by that ending, including whether its groups can detach under
+   [local scheduler order](#local-scheduler-order) (`Diverged(Schedule)`). Finally compare the outcome and helper
    residual for `Diverged(Outcome)`.
 3. For a due action, check whether its group, task, scheduler phase and local
    coordinates can occur at the next ordinal. Failure gives `Diverged(Schedule)`.
@@ -731,8 +739,34 @@ scheduler state share one **ordering domain**. The domain is the logical schedul
 the unit, including its deferred tasks and all groups connected through shared state.
 A worker running two independent units gives each its own domain. Changing workers does not change the domain.
 
+**Admission.** While a domain records or replays, every live local task belongs
+to an open group participating in that recording or replay. A parked task is live.
+At an explicit open, count the opener in the requested group and check the other
+tasks on that scheduler. Membership names the open generation. A reference to an
+ended generation gives no coverage. At a fresh unit entry the root is the only task.
+
+If a live local task lacks coverage, refuse the open with `MixedScheduler`
+before creating or replacing the output, publishing a header, moving the opener
+or taking an ordinal. The diagnostic identifies the uncovered task by its
+scheduler-local task id. For a child of an untaped supervisor it reads, for example,
+`MixedScheduler: local task 0 has no open group. Record the supervisor's entry before it spawns the child.`
+Only a separate explicit request can record that entry. Refusal leaves the run
+on its ordinary scheduler with its original ready queues and provider deliveries.
+
+A local child inherits its parent's open group at spawn. Moving the running opener
+from one open group to another transfers membership at the new header. A group
+with no live tasks can remain open. Ending the last group ends domain ordering,
+including when local tasks will continue. If ending or dropping a group would
+leave a live task uncovered while another group continues, capture stops for the
+whole local domain immediately before detachment. The recorder reports
+`MixedScheduler` with that task's id and leaves the open streams truncated,
+without an `END` for the rejected seal. The live run continues. A sink failure
+likewise limits replay to the common readable prefix. At deadlock all groups
+can seal together at the same quiescence decision, each at its ordered ending.
+
 The domain numbers its actions consecutively from one. An action is entry into a
-recorded group, a dispatch, or the application of an ordered logical frame. A dispatch
+recorded group, selection of a member for dispatch, or application of an ordered
+logical frame. A dispatch
 is one action, represented by one `TURN` at selection, before the task runs. This
 includes an eventful turn, an eventless checkpoint, a park, and a dispatch of the same
 task again. Continuing in place consumes no ordinal. Sharing a step bound still
@@ -755,11 +789,15 @@ The launcher opens one recording group per unit. Its stream covers every local
 task the entry owns, from entry through end. An embedding can open additional group
 tapes on that scheduler. Each has its own header and records its members in its
 own names, even when two groups both name a task zero. A dispatch belongs to the
-group at selection. A task that opens a new group while running finishes the same
-dispatch. Later frames use the group that owns their operation. An embedding
+group at selection. A task that opens a group while running finishes the same
+dispatch. A first attachment inside a running turn starts at the header and
+assigns no ordinal to the selection that preceded it. Later frames use the group that owns their operation. An embedding
 replays the participating tapes together, from the same initial local state and
-attachments. Every effect of an outside participant on that state must be supplied
-at the replay point. A missing required member gives `Truncated` at its entry. A
+attachments. An outside participant reaches the domain through a provider or a
+[unit crossing](#what-each-stream-holds) with a specified recording. A separate
+worker or OS thread does not make an alias of a local channel, task handle,
+step account or cell such a crossing. An embedding must isolate that state or
+refuse the binding before exposing it. A missing required member gives `Truncated` at its entry. A
 helper unit has its own local state, entry and ordinal sequence, including for
 `--unit`.
 
@@ -773,8 +811,8 @@ ordinal never authorizes skipping a ready head, injecting an input early or adva
 a per-stream event gap. During the selected turn, operations match their frames at
 their own sites. Multiple admissions in one pump take distinct ordinals. Record and
 replay add no program event for any ordinal. With recording off the live scheduler
-does no order tracking, including no branch, counter read or comparison at dispatch
-or admission.
+does no membership scan or order tracking. The ordinary spawn, dispatch, pump and
+local object paths acquire no recording branch, counter read or comparison.
 
 A fault stops the shared domain at the position given by the [replay verdicts](#replay-verdicts).
 Independent units keep their own verdicts.
@@ -790,14 +828,26 @@ request directly uses the completion's `DONE`; a separate deadline wake uses
 `WAKE`. Program file I/O uses its issue and recorded result. Recording-file I/O
 affects the readable prefix through block sequence, checks and truncation.
 
-| Sources of relative order | What determines the observable result |
+| Scheduler or shared-state shape | Admission or source of replay order |
 |---|---|
-| Dispatch vs. completion, cancellation, readiness, timer or scheduler-pump take; several arrivals in one pump | The domain orders each admission at its effect and each dispatch at selection. This also fixes ready and deferred queue position. |
-| Dispatch vs. dispatch; local channel send, receive, close or waiter wake; task spawn, join, cancellation, shared steps, limits and local virtual cells | Each selected task runs to its ordinary boundary. Local mutations run in program order within that turn. A synchronous wake enqueues at the operation that caused it. |
-| In-operation takes, including refunds, helper settlement and retirement | The running turn, stream event gap, take-point kind and count locate the application. Ordinals break ties. An empty in-operation visit still increments its count. |
-| Provider wait, issue, immediate result, grants, choices, unit operations and end (including deadlock) | Ordered logical frames belong to the domain. Quiescence is checked after earlier dispatches and admissions. A choice expanded from `REPEAT` has its own position. |
-| An independent handle drop, payload chunks and block interleaving | A drop matched by operation, ordinal and part changes only ownership. Ordered UDP close, refunds and retirement retain their positions. `DATA` belongs to its carrier. File write order never schedules a task. |
-| Separate units exchanging messages, helper results, handles, shared charges or cancellation | Each receiver applies its own recorded entry, take or retirement. The sender checks its operation and recorded result. Crossed virtual providers and run-wide marks supply the result in the observing unit. Replay drops live posts and never decides a refund by recounting holders. |
+| [Root or helper entry](../crates/hirsel-core-rt/src/tasks.rs), including a tape opened before a scheduler starts | Bind the group to its own root at entry. A scheduler-less provider call has no local dispatch. A stream already bound to a domain cannot be rebound to another scheduler. |
+| [Local spawn](../crates/hirsel-core-rt/src/tasks.rs), including siblings born before attachment | A member's child receives its group-relative id before it becomes ready. An existing uncovered sibling, ready or waiting, refuses the open. An ended child can leave an owned result in the reproducible initial state. |
+| [Attach, move or detach](../crates/hirsel-core-rt/src/tasks_tape.rs) | Apply the admission and end rules above even when groups reuse a task id or a cell slot. Replay merges admitted headers and frames by domain ordinal. |
+| [Supervisor checkpoint, cancel or join](../crates/hirsel-core-rt/src/tape/schedule_cases.rs) | A live untaped parent refuses child-only capture even when it only waits for the child. In an admitted run the parent's turn positions the checkpoint, join or cancellation request. The target group applies an outside cancellation once at its `CANCEL`. |
+| [Ready and deferred queues, silent parks and direct resumptions](../crates/hirsel-core-rt/src/tasks.rs) | `TURN` names the selected member. A poll observes the same peers, FIFO promotes the same queue, and a commit choice uses the group's live-task index. A continuation in place retains its turn. |
+| [Scheduler pump and provider callbacks](../crates/hirsel-core-rt/src/tasks_tape.rs) | Before dispatch, apply each effective `CANCEL`, `WAKE`, `DONE`, `TAKE` or `RETIRED` in ordinal order. A callback acting for a parked member uses the group that owns its operation. Stale posts and empty polls have no ordinal. |
+| [Timer heap](../crates/hirsel-core-rt/src/tasks/timers.rs) and [virtual clock channel arms](../crates/hirsel-core-rt/src/tasks/channel_clock.rs) | A deadline `WAKE` removes the waiter where expiry changes eligibility. A direct completion uses `DONE`. A read inside a recomputed transition follows the observation rule below. |
+| [Local channel](../crates/hirsel-core-rt/src/channel.rs), including a parked send, last sender and receiver cleanup | Member turns order publication, removal, available room, close and synchronous wake in park order. Admission excludes an untaped task even when both sends fit and the only observable difference is their order. |
+| [Latest value](../crates/hirsel-core-rt/src/latest.rs) and [counted ownership](../crates/hirsel-core-rt/src/counted.rs) | The owning turn orders publish/read and the associated count change, uniqueness, cleanup and release. An untaped local holder cannot remain a live task at admission. |
+| [Task handles and wait queues](../crates/hirsel-core-rt/src/tasks.rs) | Spawn, completion, join, abandonment and cancellation run at the member turn or admission that changes the target. Waking a joiner retains the enqueue order. |
+| [Step accounts](../crates/hirsel-core-rt/src/steps.rs) | Each participant spends shared steps in its selected turn. A parked holder counts at admission even if it has yet to spend a step. |
+| [Limits and refunds](../crates/hirsel-core-rt/src/limit.rs) | Local charges and credits run at their causing actions. Foreign credits apply at the paying unit's refund `TAKE` or pool `RETIRED`. A refund to another reservation supplies no capacity to this one. |
+| [Virtual cells and served ports](../crates/hirsel-core-rt/src/provide/cells.rs) | Members recompute uncrossed cell updates in turn order. A typed unit crossing positions the change to recorded issues and deliveries, including waits already registered at the crossing. |
+| [Quiescence](../crates/hirsel-core-rt/src/tasks/quiet.rs) and group endings | A parked task still participates. Check an idle answer or deadlock after the preceding admissions and turns. Match each open stream's ending, including an empty group's. |
+| [Independent units](../crates/hirsel-core-rt/src/units_lang.rs), including helpers on one worker | The entry, receiver's take, returned operation result, crossed capability, run-wide mark outcome or recorded credit carries the effect. Take-point kind, gap and count order in-operation folds. Empty visits still count. |
+| [Parallel flow jobs](../crates/hirsel-core-rt/src/tasks_beside.rs) | The caller waits for the jobs, which cannot park and have exclusive access to their own data. The caller observes the completed work on return. Worker placement adds no local task or dispatch. |
+| [Provider and file effects](#what-a-recording-holds), grants and choices | Check the ordered issue, immediate result or delivery. An expanded choice has its own ordinal. Independent handle drops match by operation, object ordinal and part. Ordered UDP close keeps its ordinal. |
+| [Payloads and physical blocks](#unit-stream-format) | `DATA` belongs to its carrier. File order never schedules a task. A cut stream supplies only its prefix. |
 
 ### Observations inside replayed operations
 
@@ -1190,7 +1240,8 @@ choices; both bits are clear and its first choice immediately follows the previo
 ordinal. A writer splits the run at an intervening action, including a dispatch. These order fields do not
 change a stream's frame positions, event gaps or take-point counts. An explicit zero
 skip, ordinal overflow, duplicate ordinal in a domain, or a hole among complete
-participating streams is `Corrupt`. Exhausting the ordinal during capture truncates
+participating streams is `Corrupt`. A refused open contributes neither a header
+nor a skip. Exhausting the ordinal during capture truncates
 the recording before wraparound.
 
 **`OBSERVE` frames.** Kind 8 carries the domain prefix, event gap `varint`, optional
@@ -1467,6 +1518,9 @@ recording. It runs against a controlled provider that the run's configuration ch
 | **Divergence ends replay at its position** | a replay that continues past a mismatch, or reports it to the program | Record a run, then replay it with the program edited to keep a dropped handle open, omit its last send, send different bytes, or read into a buffer too small for a recorded delivery. Each replay ends `Diverged` at the exact frame position, exits 1, and records zero provider calls. Replays that move an independent unordered drop or read into a larger buffer still end `Sealed`. |
 | **FIFO arrival order at one event coordinate** (PLANNED) | replay takes a completion on the wrong side of a silent dispatch | In the tape replay harness, record both orders at one event coordinate. Deliver the completion before FIFO dispatches the deferred receiver in one run and after the receiver parks in the other. Replay each tape and check the order of dispatch and delivery against its recording. With unshared FIFO tasks A then B, have A drop an independent taped handle and requeue at an eventless checkpoint. Check that A has exactly one `TURN` before B's clock `OP`. Move the drop to A's resumption on replay and require `Sealed`. |
 | **Cross-group completion and silent checkpoint** (PLANNED) | a due completion takes the same side of a foreign turn in both replays | Start with A in X ready and B in Y waiting on an issued request. Admit B at the pump before A's eventless checkpoint dispatch in one recording and at the following pump in the other. A and B then send their labels to one two-slot local channel. Admitting B before A is dispatched yields B,A. Admitting B after A returns yields A,B. Replay each capture offline, reverse the order of the group inventory, and require its own pair and `Sealed`. |
+| **Untaped supervisor and local channel** (PLANNED) | a child-only capture omits a live parent or reserves holes for its turns | Stage untaped A ready and child B opening a group. B would await a provider completion. A checkpoints and both send to a two-slot channel. In both early and late completion scripts require the open to refuse with A's id and the supervisor-entry remedy, before any header or ordinal. Continue unrecorded and check B,A and A,B against the same respective runs without an open request. Explicitly record A from entry and open B's group on that domain. Require both offline replays to seal with their own pair. |
+| **Admission over a group's lifetime** (PLANNED) | a parked peer escapes the open check or a stale generation survives a close | Try opening with the untaped supervisor parked on join. Require the same refusal. With two admitted groups, end one with a live member and drop one with a live member in separate captures. Require the domain prefix to replay as `Truncated` before any uncovered dispatch. Check that closing an empty group permits the other to seal and that a last-group end permits subsequent unrecorded work. |
+| **Supervisor cancellation and refund** (PLANNED) | child-only refusal masks loss of cancellation or credit isolation | Exercise both outside-supervisor cases at the admitted supervisor entry, moving the child to a second group. Cancel its provider wait and require one target `CANCEL` with no `WAKE`. Refund the parent's block while the child is live and require the child's available bytes and failed allocation to match on replay. |
 | **Same-pump admissions in different groups** (PLANNED) | stream iteration order decides which waiter runs first | With two issued waits in different groups and neither task ready, admit both completions in one pump, in each order. Their first sends contend for one free channel slot. Require each replay to reproduce the corresponding winner and loser and seal, including when both groups reuse task id zero. |
 | **Dispatch and pump order across frame families** (PLANNED) | an eventful dispatch, wake, cancel, take or retirement bypasses the domain cursor | In the scheduler harness, put a foreign eventful FIFO head ahead of a marked task. Check both dispatch identities and require a wrong FIFO head to diverge. Place a deadline wake on either side of a competing send, and a refund take or retirement on either side of a competing admission. Check the channel result and available bytes against each capture. Visit two retirement folds at one event coordinate in one turn, with a capacity check between them. Record the credit at each fold in turn and require the corresponding capacity result. A cross-group cancellation during a turn applies once. |
 | **Domain encoding and independent units** (PLANNED) | lost skips across blocks, ambiguous group joins, or a worker-wide ordinal | Round-trip interleaved group entries, a skipped ordinal across a block, an unordered close with a continued payload on an adjacent frame, and choices separated by another group's action. Check duplicate and missing ordinals in a complete domain and a truncated member prefix. Replay a helper alone on another worker count and require `Sealed`. |
