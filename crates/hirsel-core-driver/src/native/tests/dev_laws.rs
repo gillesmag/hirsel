@@ -277,9 +277,14 @@ impl Fixture {
     }
 
     fn vectors(&self) {
+        // The workspace's library root, as `hirsel dev` gets it: its Store is the
+        // toolchain's, so Store's private witness sampling resolves.
+        let libraries = self.law.path("libraries");
         let row = PackageLaw::pass(self.law.run(&[
             "test",
             "runner",
+            "--libraries",
+            libraries.to_str().unwrap(),
             "--source-core",
             "--source-std",
             "--backend",

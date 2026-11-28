@@ -51,7 +51,7 @@ impl PackageLaw {
         let mut args = arguments.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         args.extend(["--package-store".into(), self.path(store).to_str().unwrap().into()]);
         if matches!(arguments[0], "check" | "test" | "run" | "build" | "inspect" | "laws") {
-            if !arguments.contains(&"--recipe") {
+            if !arguments.contains(&"--recipe") && !arguments.contains(&"--libraries") {
                 args.extend(["--libraries".into(), self.libraries.to_str().unwrap().into()]);
             }
             args.extend(["--store".into(), self.path("compiler-store").to_str().unwrap().into()]);
