@@ -71,6 +71,7 @@ impl Describe {
                 (1, 1) => Some(match r.count()? {
                     0 => Recovery::Recovered,
                     1 => Recovery::Unrecovered,
+                    2 => Recovery::Participating,
                     _ => return Err("Malformed: reply recovery".into()),
                 }),
                 (1, _) | (_, 1..) => return Err("Malformed: entry recovery option".into()),

@@ -43,6 +43,17 @@ pub fn init_partition_tx[K](mut tx: store.Tx, h: DirectoryHandles[K], cfg: Direc
     Ok(session)
 }
 
+/// H7 takeover hook body for a Place that owns one partition: genesis on an empty Store,
+/// takeover on every later writer open.
+pub fn open_writer_tx[K](mut tx: store.Tx, h: DirectoryHandles[K], cfg: DirectoryConfig, min_key: K,
+    max_key: K, boot_ns: u64) -> Result[DirSession, DirError] {
+    let current = store.cell_fetch(tx, h.meta) ?=> |_| StoreErr
+    match current {
+        Some(_) => start_takeover_session(mut tx, h, boot_ns),
+        None => init_partition_tx(mut tx, h, cfg, min_key, max_key, boot_ns),
+    }
+}
+
 /// H7 takeover hook body. The exclusive open installs the session after this transaction commits.
 pub fn start_takeover_session[K](mut tx: store.Tx, h: DirectoryHandles[K], boot_ns: u64) -> Result[
     DirSession, DirError] {

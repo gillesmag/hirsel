@@ -10,4 +10,4 @@ auth@1/laws/revoke_open_response src=a030f0e5d77789cc sig=83b9db0c13aa5c0f run=e
 auth@1/laws/scoped_invalidation src=5f27d46e94f1c4a4 sig=a398082d607e39f5 run=2f2681ca48ebe043 bug=- oracle=- rows=pending
 auth@1/laws/scoped_token_limits src=8fe705c9828ed7dd sig=b7c2757c9dea3ffd run=2c429cb51b7fff22 bug=- oracle=- rows=pending
 auth@1/laws/session_lifecycle src=5bd857938427dc54 sig=b24479f11a7926b9 run=7338608ae6c89dee bug=- oracle=- rows=pending
-auth@1/laws/transact_authority src=3653004a31603602 sig=b675cdd6999d1d14 run=2f2681ca48ebe043 bug=- oracle=- rows=pending
+auth@1/laws/transact_authority src=3653004a31603602 sig=6c9f3cd22766197c run=2f2681ca48ebe043 bug=- oracle=- rows=pending

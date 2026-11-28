@@ -21,8 +21,6 @@ pub type Fault: codec + send = Raised(u32) | OutOfBytes(Room) | OutOfTime(u64) |
 pub type Outcome: codec + send = Returned(Bytes) | Failed(Fault) | Refused(Refusal) | Abandoned
     | InDoubt
 
-pub type Recovery: codec + key + shareable + send = Recovered | Unrecovered
-
 pub type Described: codec + shareable + send {
     kind: Kind,
     identity: Bytes,
@@ -1523,6 +1521,7 @@ type Head[G: send, H: shareable + inert + send] {
     // (STORE-SPEC §13.3a). Their streams count as running.
     parked: List[ParkedCall],
     recovery: Option[Box[RecoverClaims]],
+    session: Option[Bytes],
     upkeep: Upkeep
 }
 

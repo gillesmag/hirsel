@@ -122,6 +122,7 @@ pub(super) fn generate(
                 None => 0,
                 Some(Recovery::Recovered) => 1,
                 Some(Recovery::Unrecovered) => 2,
+                Some(Recovery::Participating) => 3,
             });
             (key, (i, entry))
         })

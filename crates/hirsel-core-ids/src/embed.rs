@@ -135,6 +135,14 @@ pub enum EntryKind {
 pub enum Recovery {
     Recovered,
     Unrecovered,
+    Participating,
+}
+
+impl Recovery {
+    /// Whether the call travels once as a connection-local item (RUNNER-SPEC H5, H6).
+    pub fn local(self) -> bool {
+        !matches!(self, Self::Recovered)
+    }
 }
 
 impl EntryKind {
@@ -240,6 +248,9 @@ pub fn parse_manifest(manifest_json: &[u8]) -> Result<ParsedManifest, String> {
             }
             (EntryKind::Transact, Some(JsonValue::String(policy))) if policy == "unrecovered" => {
                 Some(Recovery::Unrecovered)
+            }
+            (EntryKind::Transact, Some(JsonValue::String(policy))) if policy == "participating" => {
+                Some(Recovery::Participating)
             }
             (kind, Some(JsonValue::Null)) if kind != EntryKind::Transact => None,
             _ => return Err(format!("manifest entry {idx} has invalid recovery policy")),

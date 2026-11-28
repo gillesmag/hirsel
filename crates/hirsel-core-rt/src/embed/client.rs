@@ -122,6 +122,7 @@ impl ClientEngine {
                 recovery: e.recovery.map(|recovery| match recovery {
                     hirsel_core_ids::embed::Recovery::Recovered => Recovery::Recovered,
                     hirsel_core_ids::embed::Recovery::Unrecovered => Recovery::Unrecovered,
+                    hirsel_core_ids::embed::Recovery::Participating => Recovery::Participating,
                 }),
             })
             .collect();

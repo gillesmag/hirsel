@@ -200,6 +200,7 @@ pub fn wants(keys: List[Bytes]) -> List[runner.Want] {
             0u8 => None,
             1u8 => Some(Recovered),
             2u8 => Some(Unrecovered),
+            3u8 => Some(Participating),
             _ => fail("invalid entry recovery tag"),
         }
         list.push(mut ws, runner.Want(identity: take id, args_fp: af, result_fp: rf,

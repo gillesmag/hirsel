@@ -55,26 +55,31 @@ fn transact_body[H: shareable + inert + send, Env: inert + send, A, R, E](mut tx
     match std.codec.decode(env.entry.args, env.raw) {
         Ok(take a) => {
             let res = (env.entry.run)(mut tx, env.handles, env.caller, take a, env.entry.env)
-            let kept = match res {
-                Ok(_) => true,
-                Error(_) => false
-            }
-            let mut out: Bytes = list.new()
-            match std.codec.put_result(res, env.entry.reply, env.entry.error, mut out) {
-                Ok(()) => {
-                    let length = list.len(out)
-                    if length > MAX_RETURNED_BYTES {
-                        Exhausted(Capacity(requested: length, available: MAX_RETURNED_BYTES))
-                    } else if kept {
-                        Commit(take out)
-                    } else {
-                        Abort(take out)
-                    }
-                },
-                Error(_) => fail("runner: unrepresentable reply count"),
-            }
+            ran_result(res, env.entry.reply, env.entry.error)
         },
         Error(e) => Refuse(Malformed(bad(e))),
+    }
+}
+
+fn ran_result[R, E](res: Result[R, E], reply: std.codec.Codec[R], error: std.codec.Codec[E]) ->
+    Ran {
+    let kept = match res {
+        Ok(_) => true,
+        Error(_) => false
+    }
+    let mut out: Bytes = list.new()
+    match std.codec.put_result(res, reply, error, mut out) {
+        Ok(()) => {
+            let length = list.len(out)
+            if length > MAX_RETURNED_BYTES {
+                Exhausted(Capacity(requested: length, available: MAX_RETURNED_BYTES))
+            } else if kept {
+                Commit(take out)
+            } else {
+                Abort(take out)
+            }
+        },
+        Error(_) => fail("runner: unrepresentable reply count"),
     }
 }
 
@@ -89,6 +94,10 @@ fn run_local_transact[H: shareable + inert + send, Env: inert + send, A, R, E](m
     let ran = bound bytes env.1 {
         transact_body(mut tx, env.0)
     }
+    local_outcome(take ran)
+}
+
+fn local_outcome(take ran: Result[Ran, Capacity]) -> Result[Outcome, Outcome] {
     match take ran {
         Ok(Commit(take payload)) => Ok(Returned(take payload)),
         Ok(Abort(take payload)) => Error(Returned(take payload)),

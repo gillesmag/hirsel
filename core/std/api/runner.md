@@ -157,6 +157,24 @@ Only the head runs it, in a store run under the entry's n: `Ok` commits and its
 reply is written with the effects; `Error` aborts the effects and the store keeps the
 reply alone in the aborted run's frame.
 
+`transact_unrecovered(mut r, f, n, s)` registers the same body without a stream position.
+The caller sends the call once and gets `LocallyUnknown` when the reply is lost after the
+send. `transact_participating(mut r, f, n, s)` registers
+`fn(mut store.Tx, H, Caller, u64, S, take A) -> Result[R, E]`. The `u64` is the head's
+`std.clock.boot_ns` reading for this call, taken once before the body first runs, and `S`
+is the session of this writer open. `takeover(mut r, hook)` registers the one hook
+`fn(mut store.Tx, H, u64) -> Result[S, E]` that the head runs on every exclusive writer
+open, after recovery and before it admits a call. Its `Ok` commits and becomes the session.
+An `Error` refuses the open
+([RUNNER-SPEC §3.2](../../programs/runner/RUNNER-SPEC.md#32-participating-head-stamp-and-takeover)).
+
+In the Hirsel client, `client.unrecovered_entry(f)` and `client.participating_entry(f)`
+describe these entries for `client.call`. A call whose connection ends after its send
+returns `Error(LocallyUnknown)` and closes the client, so later calls return
+`Error(Closed)` and the item is never sent again. `fixture.relay(tasks, network, upstream)`
+is a law fixture that forwards one TCP address to another. After `relay_cut`, the relay
+forwards the next request bytes, drops the reply bytes that follow and ends the connection.
+
 A reply commits with its effects, and nothing else about the call is stored: no key,
 arguments, code identity or bounds. To re-run served calls later, the operator records the
 serving process ([recording](../../../docs/recording.md)) and replays its tape with

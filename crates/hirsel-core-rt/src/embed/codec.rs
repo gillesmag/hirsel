@@ -214,6 +214,14 @@ pub struct Want {
 pub enum Recovery {
     Recovered,
     Unrecovered,
+    Participating,
+}
+
+impl Recovery {
+    /// Whether the call travels once as a connection-local item (RUNNER-SPEC H5, H6).
+    pub fn local(self) -> bool {
+        !matches!(self, Self::Recovered)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -560,6 +568,7 @@ impl Frame {
                         w.put_u32(match tag {
                             Recovery::Recovered => 0,
                             Recovery::Unrecovered => 1,
+                            Recovery::Participating => 2,
                         });
                     });
                 });
@@ -750,6 +759,7 @@ impl Frame {
                         recovery: r.take_option(|r| match r.take_u32()? {
                             0 => Ok(Recovery::Recovered),
                             1 => Ok(Recovery::Unrecovered),
+                            2 => Ok(Recovery::Participating),
                             _ => Err(DecodeErr("invalid recovery tag")),
                         })?,
                     })

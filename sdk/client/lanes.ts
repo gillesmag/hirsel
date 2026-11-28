@@ -70,7 +70,8 @@ export function timeCall(clock: Clock, observe: NonNullable<Options['onCallTimin
   };
 }
 
-export const unrecovered = (w: Want) => w.recovery.tag === 'Some' && w.recovery.value.tag === 'Unrecovered';
+// A call sent once as a LocalItem: an unrecovered entry, participating or not (RUNNER-SPEC H5, H6).
+export const unrecovered = (w: Want) => w.recovery.tag === 'Some' && w.recovery.value.tag !== 'Recovered';
 export const callSize = (call: QueuedCall) => unrecovered(call.want) ? localItemBytes(call.args) : callItemBytes(call.args);
 
 export function callDemand(lanes: Iterable<Lane>, local: Iterable<QueuedCall>, queue: Iterable<QueuedCall>): WindowWant {

@@ -63,7 +63,7 @@ fn test_head_builds_demoted_index(random: Random, tasks: Tasks) -> Result[(), st
     let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
         r: take entries, h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(),
         group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, upkeep: upkeep())
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep())
     let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
         upkeep_law_finish)
     let mut no_triggers: Option[triggers.Tables] = None
@@ -112,7 +112,7 @@ fn test_head_sweeps_log_retention(random: Random, tasks: Tasks) -> Result[(), st
     let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
         r: take entries, h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(),
         group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, upkeep: upkeep())
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep())
     let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
         upkeep_law_finish)
     let mut no_triggers: Option[triggers.Tables] = None
@@ -155,7 +155,7 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> R
     let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
         r: take entries, h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(),
         group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, upkeep: upkeep())
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep())
     for count in 1u64 .. 3u64 {
         let _ = upkeep_scrub(mut hd)?
         let _ = upkeep_walk(mut hd)?
@@ -185,7 +185,7 @@ fn upkeep_law_serve(take db: store.Db, take clock_handle: ClockHand, tasks: Task
     let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
         r: take entries, h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(),
         group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, upkeep: upkeep())
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep())
     let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
         upkeep_law_finish)
     let mut no_triggers: Option[triggers.Tables] = None
@@ -340,7 +340,7 @@ fn head_interleaves_projector_under_load(random: Random) -> Result[(), store.Err
         r: take entries, h: arc.new(store.copy_env(rows)), out: take out, busy: map.new(),
         waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false,
         minted: 0u64, cut: false, trigger_drive: None, parked: list.new(), recovery: None,
-        upkeep: upkeep())
+        session: None, upkeep: upkeep())
     let mut no_triggers: Option[triggers.Tables] = None
     let _ = serve_head(mut head, take from_head, None, mut no_triggers)?
     let Head(db: take kept, ..) = take head

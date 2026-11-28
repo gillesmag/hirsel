@@ -331,7 +331,7 @@ fn head_sweeps_expired_rows(random: Random, tasks: Tasks) -> Result[(), store.Er
     let mut hd = Head(db: take made, publish_images: true, anonymous: anonymous_streams(),
         r: take entries, h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(),
         group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, upkeep: upkeep())
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep())
     let driving = task.spawn(tasks, bytes 65536u64, (take control, take to_head), expiry_law_drive)
     let mut no_triggers: Option[triggers.Tables] = None
     let _ = serve_head(mut hd, take from_head, None, mut no_triggers)?

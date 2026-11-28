@@ -27,7 +27,7 @@ pub type PartitionMeta: codec + key + send {
 }
 
 /// One exclusive writer open. Its deadlines are meaningful only in that open's clock domain.
-pub type DirSession: send {
+pub type DirSession: codec + send {
     dir_epoch: u64,
     takeover_boot_ns: u64,
     quarantine_until_boot_ns: u64

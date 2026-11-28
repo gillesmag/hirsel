@@ -350,6 +350,13 @@ fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: R
             return Error(take problem)
         },
     }
+    let session = match open_takeover(mut owned, r, h) {
+        Ok(take established) => take established,
+        Error(take problem) => {
+            let _ = close_store(take owned);
+            return Error(take problem)
+        },
+    }
     let shared = arc.new(take h)
     let mut images = false
     for row in r.slots {
@@ -371,7 +378,7 @@ fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: R
         h: take shared, out: take out, busy: map.new(), waiting: list.new(), group: list.new(),
         last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
         trigger_drive: take trigger_drive, parked: list.new(), recovery: take recovery,
-        upkeep: upkeep())
+        session: take session, upkeep: upkeep())
     Ok((take hd, take publisher_task))
 }
 

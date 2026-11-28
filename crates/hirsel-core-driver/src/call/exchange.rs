@@ -13,7 +13,10 @@ pub(super) fn exchange(
     argument: Vec<u8>,
     options: &Options,
 ) -> Result<Value, Error> {
-    let local = matches!(entry.recovery, Some(Recovery::Unrecovered));
+    let local = matches!(
+        entry.recovery,
+        Some(Recovery::Unrecovered | Recovery::Participating)
+    );
     if local && options.stream.is_some() {
         return Err("--stream is unavailable for an unrecovered transaction".into());
     }

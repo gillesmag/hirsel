@@ -165,8 +165,10 @@ fn check_http_binding[G: send, H: shareable + inert + send](reg: Registry[G, H],
     }
     let entry_index = find_binding_entry(reg.t.exported, binding.entry) ?=> |_| NoEntry
     let entry = view reg.t.exported[entry_index]
-    if let Some(Unrecovered) = entry.described.recovery {
-        return Error(Mode)
+    match entry.described.recovery {
+        Some(Unrecovered) => return Error(Mode),
+        Some(Participating) => return Error(Mode),
+        _ => (),
     }
     validate_http_address(reg.t.bindings, binding, entry.described.kind)?
     let description = (validator.description)() ?=> |_| Shape(0u8, 0u8)

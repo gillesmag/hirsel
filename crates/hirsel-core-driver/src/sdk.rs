@@ -260,6 +260,7 @@ pub struct Exported {
 pub enum Recovery {
     Recovered,
     Unrecovered,
+    Participating,
 }
 
 impl Recovery {
@@ -267,6 +268,7 @@ impl Recovery {
         match self {
             Self::Recovered => "Recovered",
             Self::Unrecovered => "Unrecovered",
+            Self::Participating => "Participating",
         }
     }
 }

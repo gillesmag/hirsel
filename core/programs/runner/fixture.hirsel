@@ -667,3 +667,117 @@ pub fn seen_at(mut c: Client, sub: u32, version: u64, within_ms: u64) -> Result[
     let rows: List[runner.SubRow] = clone(c.subs[at].rows)
     Ok(Seen(version: c.version, rows: take rows))
 }
+
+type RelayPipe: send {
+    from: ReadHalf,
+    to: WriteHalf,
+    cut: RelayCut
+}
+
+// The request pipe arms on the caller's message and tells the reply pipe as it forwards the
+// next request bytes. The reply pipe drops what arrives after that and ends.
+type RelayCut: send = Request(Receiver[()], Sender[()]) | Reply(Receiver[()])
+
+fn relay_close(take half: WriteHalf) {}
+
+// Copies bytes one way.
+fn relay_pipe(take pipe: RelayPipe) waits {
+    let RelayPipe(from: take from, to: take to, cut: take cut) = take pipe
+    let mut input = take from
+    let mut output = take to
+    let mut packet: Bytes = list.with_capacity(65536)
+    loop {
+        list.clear(mut packet)
+        match host.recv_bounded(mut input, mut packet, 65536, Never) {
+            Ok(0) => return,
+            Ok(_) => (),
+            Error(_) => return,
+        }
+        match view cut {
+            Request(armed, lost) => {
+                if let Ok(()) = channel.try_receive(armed) {
+                    let _ = channel.try_send(lost, ())
+                }
+            },
+            Reply(lost) => {
+                if let Ok(()) = channel.try_receive(lost) {
+                    // The client's side ends. The place's side stays readable until the place
+                    // closes it, so the place still runs and answers the forwarded request.
+                    relay_close(take output)
+                    while let Ok(count) = host.recv_bounded(mut input, mut packet, 65536, Never) {
+                        if count == 0 {
+                            return
+                        }
+                        list.clear(mut packet)
+                    }
+                    return
+                }
+            },
+        }
+        let mut sent = 0u64
+        while sent < list.len(packet) {
+            match host.send_pair(mut output, list.slice(packet, sent, list.len(packet)), b"",
+                Never) {
+                Ok(count) => {
+                    sent += count
+                },
+                Error(_) => return,
+            }
+        }
+    }
+}
+
+type RelayJob: send {
+    listener: Listener,
+    upstream: Addr,
+    network: Net,
+    tasks: Tasks,
+    cut: Receiver[()]
+}
+
+fn relay_run(take job: RelayJob) waits {
+    let RelayJob(listener: take listening, upstream: upstream, network: network, tasks: tasks,
+        cut: take cut) = take job
+    let mut listener = take listening
+    let (take near, _) = result.unwrap(host.accept(mut listener, Never))
+    let far = result.unwrap(host.connect(network, upstream, Never))
+    let (take near_in, take near_out) = net.split(take near)
+    let (take far_in, take far_out) = net.split(take far)
+    let (lost, losing): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let replies = task.spawn(tasks, bytes 1048576u64, RelayPipe(from: take far_in,
+        to: take near_out, cut: Reply(take losing)), relay_pipe)
+    relay_pipe(RelayPipe(from: take near_in, to: take far_out, cut: Request(take cut, take lost)))
+    let _ = task.join(take replies)
+}
+
+// One TCP connection to a place, for a law that loses a reply in transit (RUNNER-SPEC L75).
+pub opaque type Relay {
+    address: Addr,
+    cut: Sender[()],
+    running: Task[()]
+}
+
+pub fn relay(tasks: Tasks, network: Net, upstream: Addr) -> Result[Relay, NetError] waits {
+    let (take listener, address) = host.listen(network, Addr(ip: V4(0x7f000001u32), port: 0u16),
+        1u16)?
+    let (cut, cutting): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let running = task.spawn(tasks, bytes 2097152u64, RelayJob(listener: take listener,
+        upstream: upstream, network: network, tasks: tasks, cut: take cutting), relay_run)
+    Ok(Relay(address: address, cut: take cut, running: take running))
+}
+
+pub fn relay_address(r: Relay) -> Addr {
+    r.address
+}
+
+// The client's next request is forwarded. The place's bytes after it are dropped and the
+// client's connection ends.
+pub fn relay_cut(r: Relay) {
+    let _ = channel.try_send(r.cut, ())
+}
+
+// Returns once the client has closed its side.
+pub fn relay_end(take r: Relay) waits {
+    let Relay(running: take running, ..) = take r
+    let _ = task.join(take running)
+}

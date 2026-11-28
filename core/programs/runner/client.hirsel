@@ -1,6 +1,9 @@
 // Client for a place's WIRE entries. One-shot callers read and write inline.
 // A following stream can park on transport frames, external changes or its heartbeat.
+// LocallyUnknown: an unrecovered call was cut after its one send. It may have run, and it is
+// never sent again (RUNNER-SPEC §1.2, H5).
 pub type CallError: send = Deadline(u64) | Closed | Protocol(String) | WindowRefused(u32, u32)
+    | LocallyUnknown
     | Decode(std.codec.DecodeError) | Full(Capacity)
 
 pub type Answer[R] = Returned(R) | Failed(runner.Fault) | Refused(runner.Refusal) | Abandoned
@@ -49,6 +52,8 @@ pub opaque type Client {
     // The client's one call stream, minted at connect (wire_client.mint_stream).
     stream: store.StreamId,
     next_p: u64,
+    // The last connection-local id an unrecovered call used (H5).
+    next_local: u64,
     next_sub: u32,
     subs: Map[u32, Sub],
     version: u64,
@@ -60,6 +65,8 @@ pub opaque type Client {
 pub opaque type Callee[A, R]: shareable + send {
     key: Bytes,
     kind: runner.Kind,
+    // An unrecovered entry: its call travels once as a LocalItem (H5).
+    local: bool,
     args: std.codec.Codec[A],
     reply: std.codec.Codec[R]
 }
@@ -70,8 +77,13 @@ pub fn entry_key[A, R](e: Callee[A, R]) -> Bytes {
 
 fn callee[F, A, R](f: StaticFn[F], kind: runner.Kind, args: std.codec.Codec[A],
     reply: std.codec.Codec[R]) -> Callee[A, R] {
+    recovery_callee(f, kind, Recovered, args, reply)
+}
+
+fn recovery_callee[F, A, R](f: StaticFn[F], kind: runner.Kind, recovery: runner.Recovery,
+    args: std.codec.Codec[A], reply: std.codec.Codec[R]) -> Callee[A, R] {
     let derived = if kind == Transact {
-        runner.transact_key(f, Recovered, args, reply)
+        runner.transact_key(f, recovery, args, reply)
     } else {
         runner.attempt_key(f, args, reply)
     }
@@ -79,7 +91,11 @@ fn callee[F, A, R](f: StaticFn[F], kind: runner.Kind, args: std.codec.Codec[A],
         Ok(take k) => take k,
         Error(_) => fail("client: entry schema has no fingerprint")
     }
-    Callee(key: take key, kind: kind, args: args, reply: reply)
+    let local = match recovery {
+        Recovered => false,
+        _ => kind == Transact,
+    }
+    Callee(key: take key, kind: kind, local: local, args: args, reply: reply)
 }
 
 pub fn compute_entry[A: codec, R: codec](f: StaticFn[fn(take A) -> Result[R, Capacity]]) -> Callee[
@@ -97,6 +113,17 @@ pub fn transact_entry[H, A: codec, R: codec, E: codec](f: StaticFn[fn(mut store.
     callee(f, Transact, std.codec.of(), std.codec.of())
 }
 
+pub fn unrecovered_entry[H, A: codec, R: codec, E: codec](f: StaticFn[fn(mut store.Tx, H,
+    runner.Caller, take A) -> Result[R, E]]) -> Callee[A, Result[R, E]] {
+    recovery_callee(f, Transact, Unrecovered, std.codec.of(), std.codec.of())
+}
+
+// The head supplies the boot stamp and the session; the caller sends only A (H6).
+pub fn participating_entry[H, S, A: codec, R: codec, E: codec](f: StaticFn[fn(mut store.Tx, H,
+    runner.Caller, u64, S, take A) -> Result[R, E]]) -> Callee[A, Result[R, E]] {
+    recovery_callee(f, Transact, Participating, std.codec.of(), std.codec.of())
+}
+
 fn query_callee[F, H: send, A: codec, R: codec](f: StaticFn[F], declared: runner.Slots[H]) ->
     Callee[A, R] {
     let args: std.codec.Codec[A] = std.codec.of()
@@ -105,7 +132,7 @@ fn query_callee[F, H: send, A: codec, R: codec](f: StaticFn[F], declared: runner
     let identity = code.identity(f)
     let key = runner.entry_key(identity, result.unwrap(std.codec.schema_fingerprint(args)),
         std.codec.fingerprint_of(schema), None)
-    Callee(key: take key, kind: Query, args: args, reply: reply)
+    Callee(key: take key, kind: Query, local: false, args: args, reply: reply)
 }
 
 pub fn query_entry[H: send, A: codec, R: codec](f: StaticFn[fn(store.Tx, H, take A) -> Result[
@@ -167,7 +194,7 @@ fn client_over(take made: Result[(std.wsock.Reader, std.wsock.Writer, std.wsock.
     }, next_p: match resume {
         Some(r) => r.next,
         None => 0u64,
-    }, next_sub: 0u32, subs: map.new(), version: 0u64, clock: clock, window: window))
+    }, next_local: 0u64, next_sub: 0u32, subs: map.new(), version: 0u64, clock: clock, window: window))
 }
 
 // `client_at` on an in-process place, through the dialer its host's lease holds
@@ -333,7 +360,7 @@ fn receive_following(c: Client) -> In waits {
 fn consume(mut c: Client, take next: In) -> Result[bool, CallError] waits {
     match take next {
         Frame(take f) => {
-            let _ = step(mut c, take f, None)?
+            let _ = step(mut c, take f, Nothing)?
             Ok(false)
         },
         Ping(p) => {
@@ -351,15 +378,28 @@ fn consume(mut c: Client, take next: In) -> Result[bool, CallError] waits {
     }
 }
 
-fn step(mut c: Client, take f: runner.Frame, want: Option[u64]) -> Result[Option[runner.Done],
+type Awaited = Position(u64) | Local(u64) | Nothing
+
+fn step(mut c: Client, take f: runner.Frame, want: Awaited) -> Result[Option[runner.Outcome],
     CallError] {
     match take f {
-        Batch(version, take complete, take groups, take done, _) => {
+        Batch(version, take complete, take groups, take done, take local) => {
             let rows = runner.publication_rows(take groups)
             apply(mut c, version, complete, take rows)
             for take d in take done {
-                if d.stream == c.stream && want == Some(d.p) {
-                    return Ok(Some(take d))
+                let runner.Done(stream: stream, p: p, outcome: take outcome, ..) = take d
+                if let Position(wanted) = want {
+                    if stream == c.stream && wanted == p {
+                        return Ok(Some(take outcome))
+                    }
+                }
+            }
+            for take row in take local {
+                let runner.LocalDone(id: id, outcome: take outcome) = take row
+                if let Local(wanted) = want {
+                    if wanted == id {
+                        return Ok(Some(take outcome))
+                    }
                 }
             }
         },
@@ -412,12 +452,19 @@ pub fn call[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a: A, deadl
     let Some(slot) = slot_of(c, e.key) else {
         return Ok(Replied(answer: Refused(NoEntry), version: c.version))
     }
+    if let None = c.input {
+        return Error(Closed)
+    }
     let arg = encoded(e.args, a)?
     let p = c.next_p
     let on_stream = c.stream
     let ms: u64 = int.widen(deadline_ms)
     let until = std.clock.deadline_after_ms(host.mono_ns(c.clock), ms)
-    let amount = 36u64 + list.len(arg)
+    let amount = (if e.local {
+        20u64
+    } else {
+        36u64
+    }) + list.len(arg)
     if !wire_client.can_send(c.window, amount) {
         let epoch = c.window.epoch
         let spent_calls = c.window.spent_calls
@@ -426,31 +473,65 @@ pub fn call[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a: A, deadl
             head_bytes: int.narrow(amount)), spent_calls, spent_bytes))?
         while !wire_client.can_send(c.window, amount) {
             let next = direct(mut c, until, ms)?
-            let _ = step(mut c, take next, None)?
+            let _ = step(mut c, take next, Nothing)?
         }
     }
     c.window.spent_calls += 1u64
     c.window.spent_bytes += amount
+    if e.local {
+        // H5: the one send. Whatever cuts the call from here on leaves it LocallyUnknown.
+        c.next_local += 1u64
+        let id = c.next_local
+        let mut items: List[runner.LocalItem] = list.with_capacity(1u64)
+        list.push(mut items, runner.LocalItem(id: id, slot: slot, deadline_ms: deadline_ms,
+            arg: take arg))
+        if let Error(_) = write(mut c, Call(list.new(), take items)) {
+            c.input = None
+            return Error(LocallyUnknown)
+        }
+        loop {
+            let heard = match direct(mut c, until, ms) {
+                Ok(take f) => step(mut c, take f, Local(id)),
+                Error(_) => Error(Closed),
+            }
+            match take heard {
+                Ok(Some(Abandoned)) => return Error(LocallyUnknown),
+                Ok(Some(take outcome)) => return replied(c, e, take outcome),
+                Ok(None) => (),
+                Error(_) => {
+                    // The connection carries nothing more, so no later call can follow this one
+                    // onto it.
+                    c.input = None
+                    return Error(LocallyUnknown)
+                },
+            }
+        }
+    }
     write(mut c, runner.single_call(on_stream, p, slot, deadline_ms, take arg))?
     loop {
         let f = direct(mut c, until, ms)?
-        if let Some(r) = step(mut c, take f, Some(p))? {
-            if wire_client.consumed(e.kind, r.outcome) {
+        if let Some(take outcome) = step(mut c, take f, Position(p))? {
+            if wire_client.consumed(e.kind, outcome) {
                 c.next_p = p + 1u64
             }
-            let answer = match r.outcome {
-                Returned(b) => match std.codec.decode(e.reply, b) {
-                    Ok(take value) => Returned(take value),
-                    Error(d) => return Error(Decode(d)),
-                },
-                Failed(fault) => Failed(clone(fault)),
-                Refused(why) => Refused(why),
-                Abandoned => Abandoned,
-                InDoubt => return Error(Protocol("InDoubt")),
-            }
-            return Ok(Replied(answer: take answer, version: c.version))
+            return replied(c, e, take outcome)
         }
     }
+}
+
+fn replied[A, R](c: Client, e: Callee[A, R], take outcome: runner.Outcome) -> Result[Replied[R],
+    CallError] {
+    let answer = match take outcome {
+        Returned(b) => match std.codec.decode(e.reply, b) {
+            Ok(take value) => Returned(take value),
+            Error(d) => return Error(Decode(d)),
+        },
+        Failed(take fault) => Failed(take fault),
+        Refused(why) => Refused(why),
+        Abandoned => Abandoned,
+        InDoubt => return Error(Protocol("InDoubt")),
+    }
+    Ok(Replied(answer: take answer, version: c.version))
 }
 
 fn opened(c: Client, sub: u32, version: u64) -> Result[bool, CallError] {
@@ -465,7 +546,7 @@ fn wait_until(mut c: Client, sub: u32, version: u64, within_ms: u64) -> Result[(
     let until = std.clock.deadline_after_ms(host.mono_ns(c.clock), within_ms)
     while !opened(c, sub, version)? {
         let f = direct(mut c, until, within_ms)?
-        let _ = step(mut c, take f, None)?
+        let _ = step(mut c, take f, Nothing)?
     }
     Ok(())
 }

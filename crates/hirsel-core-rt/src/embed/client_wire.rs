@@ -309,7 +309,9 @@ impl ClientEngine {
             }
         }
         while let Some(call) = st.call_queue.front() {
-            let local = self.wants[call.want as usize].recovery == Some(Recovery::Unrecovered);
+            let local = self.wants[call.want as usize]
+                .recovery
+                .is_some_and(Recovery::local);
             let size = (if local { 20 } else { 36 }) + call.args.len() as u64;
             if !self.can_send(st, size) {
                 break;
@@ -417,12 +419,14 @@ impl ClientEngine {
             add(20 + inflight.args.len() as u64, false);
         }
         for queued in &st.call_queue {
-            let overhead =
-                if self.wants[queued.want as usize].recovery == Some(Recovery::Unrecovered) {
-                    20
-                } else {
-                    36
-                };
+            let overhead = if self.wants[queued.want as usize]
+                .recovery
+                .is_some_and(Recovery::local)
+            {
+                20
+            } else {
+                36
+            };
             add(overhead + queued.args.len() as u64, true);
         }
         want

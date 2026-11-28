@@ -196,11 +196,25 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
         (Refused(Overloaded), None)
     } else if host.mono_ns(clock) >= deadline {
         (Refused(Deadline), None)
-    } else if let Some(Transact(_, _, _, adapters)) = registered_adapter(hd.r, key) {
-        let Some(run) = adapters.local else {
-            return Error(Missing("unrecovered transaction"))
+    } else if let Some(entry) = registered_adapter(hd.r, key) {
+        let ran = match entry {
+            Transact(_, _, _, adapters) => {
+                let Some(run) = adapters.local else {
+                    return Error(Missing("unrecovered transaction"))
+                }
+                run(mut hd.db, hd.h, caller, take arg)?
+            },
+            Participating(_, _, run) => {
+                let Some(session) = view hd.session else {
+                    return Error(Missing("takeover session"))
+                }
+                // H6: one read per logical call. Store retries inside `run` reuse it.
+                let stamp = std.clock.boot_ns(store.claim_clock(hd.db))
+                (run.go)(mut hd.db, hd.h, caller, stamp, session, take arg)?
+            },
+            _ => return Error(Missing("unrecovered transaction")),
         }
-        match run(mut hd.db, hd.h, caller, take arg)? {
+        match take ran {
             Committed(store.Done(value: take value, ticket: ticket, ..)) => (take value, Some(
                 ticket)),
             Aborted(store.Undone(value: take value, ticket: ticket)) => (take value, ticket),

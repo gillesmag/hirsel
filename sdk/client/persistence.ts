@@ -188,7 +188,8 @@ const streamKey = (name: unknown) => typeof name === 'string' && /^(?:pending-)?
 function want(w: Want): boolean {
   return !!w && w.identity instanceof Uint8Array && u64(w.args_fp) && u64(w.result_fp)
     && (w.recovery?.tag === 'None' || (w.recovery?.tag === 'Some' &&
-      (w.recovery.value?.tag === 'Recovered' || w.recovery.value?.tag === 'Unrecovered')));
+      (w.recovery.value?.tag === 'Recovered' || w.recovery.value?.tag === 'Unrecovered'
+        || w.recovery.value?.tag === 'Participating')));
 }
 function pending(p: Pending, r: StreamRecord): boolean {
   return p.p === r.next && want(p.want)

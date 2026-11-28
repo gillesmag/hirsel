@@ -2,7 +2,7 @@ import type {Caller, StreamId} from './persistence.js';
 
 // The wire frames and the values they carry (hirsel.5).
 export type Option<T> = {tag: 'None'} | {tag: 'Some'; value: T};
-export type Recovery = {tag: 'Recovered' | 'Unrecovered'};
+export type Recovery = {tag: 'Recovered' | 'Unrecovered' | 'Participating'};
 export interface Want {
   readonly identity: Uint8Array; readonly args_fp: bigint; readonly result_fp: bigint; readonly recovery: Option<Recovery>;
 }

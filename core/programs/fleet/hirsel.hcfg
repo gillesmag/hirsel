@@ -12,6 +12,7 @@ pkg_v1.Package(
         ("links.hirsel", "roster"),
         ("health.hirsel", "roster"),
         ("peer_rpc.hirsel", "roster"),
+        ("directory_place.hirsel", "directory"),
         ("live_move.hirsel", "live"),
         ("live_control.hirsel", "live"),
         ("scale_sim.hirsel", "scale_sim"),
@@ -37,6 +38,7 @@ pkg_v1.Package(
             ("laws.hirsel", "laws"),
             ("sim_laws.hirsel", "laws"),
             ("directory_laws.hirsel", "laws"),
+            ("directory_place_laws.hirsel", "laws"),
             ("roster_laws.hirsel", "laws"),
             ("cluster_laws.hirsel", "laws"),
             ("move_laws.hirsel", "laws"),
@@ -45,6 +47,25 @@ pkg_v1.Package(
         root_limit: Some(134217728),
         grants: [Clock, Random, Tasks],
         runs: [
+            ("hirsel.ai/fleet@1/laws/head_stamp_provenance", TestRun(
+                root_limit: Some(268435456),
+                grant_change: Some(ReplaceNonDir([
+                    Random,
+                    Tasks,
+                    Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                ])),
+            )),
+            ("hirsel.ai/fleet@1/laws/writer_open_quarantine", TestRun(
+                root_limit: Some(268435456),
+                grant_change: Some(ReplaceAll([
+                    Dir("."),
+                    Random,
+                    Tasks,
+                    Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                ])),
+            )),
             ("hirsel.ai/fleet@1/laws/sim_fleet_scale_1000_hosts", TestRun(root_limit: Some(536870912))),
             ("hirsel.ai/fleet@1/laws/sim_sm1_trace_export_ndjson_and_itf", TestRun(grant_change: Some(ReplaceNonDir([Stdout])))),
             ("hirsel.ai/fleet@1/laws/fleet_expired_udp_polls_keep_draining", TestRun(

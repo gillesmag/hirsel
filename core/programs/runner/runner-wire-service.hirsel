@@ -271,10 +271,12 @@ fn wire_plan_local[G: send, H: shareable + inert + send](s: WireSession[G], r: R
     if let Gone = known {
         return Ok(LocalRefusal(id, Failed(Gone)))
     }
-    let Some(Transact(_, _, _, adapters)) = registered_adapter(r, key) else {
-        return Ok(LocalRefusal(id, Refused(Malformed(Bad(kind: 6u32, at: 0u64)))))
+    let unrecovered = match registered_adapter(r, key) {
+        Some(Transact(_, _, _, adapters)) => !none(adapters.local),
+        Some(Participating(..)) => true,
+        _ => false,
     }
-    if none(adapters.local) {
+    if !unrecovered {
         return Ok(LocalRefusal(id, Refused(Malformed(Bad(kind: 6u32, at: 0u64)))))
     }
     let amount = list.len(arg)
@@ -367,6 +369,7 @@ pub fn entry_key(identity: View[Bytes], args_fp: u64, result_fp: u64, recovery: 
         None => list.push(mut key, 0u8),
         Some(Recovered) => list.push(mut key, 1u8),
         Some(Unrecovered) => list.push(mut key, 2u8),
+        Some(Participating) => list.push(mut key, 3u8),
     }
     take key
 }
@@ -454,6 +457,8 @@ fn wire_plan_call[G: send, H: shareable + inert + send](mut s: WireSession[G], r
                 } else {
                     return Ok(PlanRefusal(stream, p, Malformed(Bad(kind: 6u32, at: 0u64))))
                 },
+                Some(Participating(..)) => return Ok(PlanRefusal(stream, p, Malformed(Bad(
+                    kind: 6u32, at: 0u64)))),
                 None => Durable,
                 _ => Uncallable,
             }

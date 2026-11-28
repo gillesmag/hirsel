@@ -9,6 +9,7 @@ type Slot[G: send, H: shareable + inert + send]: send = Compute(own[send] fn(Byt
     Option[Refusal], TransactAdapters[H]) | Query(u64, u64, QueryEntry[H]) | Fenced(u64, u64,
     own[send] fn(mut store.Db, H, triggers.Tables, triggers.Attempt, Bytes) -> Result[store.Outcome[
     Outcome, FencedRefusal], store.Error] waits)
+    | Participating(u64, u64, StampedRun[H])
 
 // One granted call's launcher, made from its slot where the Registry is and called by the
 // task that holds the grant (§3 "One Registry").
@@ -53,19 +54,20 @@ pub opaque type Registry[G: send, H: shareable + inert + send]: send {
     seen: u64,
     slots: List[RegisteredSlot[G, H]],
     trigger_tables: Option[own[send] fn(H) -> triggers.Tables],
+    takeover: Option[TakeoverRun[H]],
 }
 
 pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
     let empty: Template[G] = Template(exported: list.new(), rows: list.new(), by_key: map.new(),
         bindings: list.new(), keyed: map.new(), gone: map.new())
     Registry(t: arc.new(take empty), replay: false, at: 0u64, seen: 0u64, slots: list.new(),
-        trigger_tables: None)
+        trigger_tables: None, takeover: None)
 }
 
 // A fresh Registry that makes adapters against `t`.
 fn replaying[G: send, H: shareable + inert + send](t: Arc[Template[G]]) -> Registry[G, H] {
     Registry(t: arc.share(t), replay: true, at: 0u64, seen: 0u64, slots: list.new(),
-        trigger_tables: None)
+        trigger_tables: None, takeover: None)
 }
 
 // Changes the Template; a shared one is copied first (arc.update), so no other Registry
