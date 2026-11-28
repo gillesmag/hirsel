@@ -59,9 +59,17 @@ impl SframeDirection {
 
     /// Whether `kid` lies in a send block. A receive import has no block.
     pub fn in_block(self, kid: u64) -> bool {
+        self.overlaps(kid, kid)
+    }
+
+    /// Whether a nonempty inclusive KID range intersects the send block.
+    pub(crate) fn overlaps(self, first: u64, last: u64) -> bool {
         match self {
             Self::Receive => false,
-            Self::Send { kid: first, bits } => kid >> bits == first >> bits,
+            Self::Send { kid, bits } => {
+                let block = kid >> bits;
+                first >> bits <= block && block <= last >> bits
+            }
         }
     }
 

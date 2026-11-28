@@ -179,6 +179,7 @@ pub enum HostOp {
     StderrSize = 258,
     CheckLibrary = hirsel_core_ids::host_op::CHECK_LIBRARY as isize,
     CompilerReadSource = hirsel_core_ids::host_op::COMPILER_READ_SOURCE as isize,
+    ScheduleSframeSendOverlaps = hirsel_core_ids::host_op::SCHEDULE_SFRAME_SEND_OVERLAPS as isize,
 }
 
 mod authority;
@@ -344,6 +345,7 @@ impl HostOp {
         HostOp::CredFetch,
         HostOp::CheckLibrary,
         HostOp::CompilerReadSource,
+        HostOp::ScheduleSframeSendOverlaps,
         HostOp::NetNarrowResolve,
         HostOp::UnixConnect,
         HostOp::UnixListen,
@@ -630,7 +632,9 @@ impl HostOp {
             | HostOp::ScheduleSrtp
             | HostOp::ScheduleImportSframe
             | HostOp::ScheduleSframeRatchet => (vec![V(u64_); 2], outcome),
-            HostOp::ScheduleSframeOpener => (vec![V(u64_); 3], outcome),
+            HostOp::ScheduleSframeOpener | HostOp::ScheduleSframeSendOverlaps => {
+                (vec![V(u64_); 3], outcome)
+            }
             HostOp::ScheduleSframeSealer => (vec![V(u64_); 4], outcome),
             HostOp::ScheduleFinished | HostOp::ScheduleVerifyFinished => {
                 (vec![V(u64_), V(u64_), V(p), V(p)], outcome)
@@ -780,6 +784,7 @@ impl HostOp {
                 | HostOp::ScheduleImportSframe
                 | HostOp::ScheduleSframeSealer
                 | HostOp::ScheduleSframeOpener
+                | HostOp::ScheduleSframeSendOverlaps
                 | HostOp::ScheduleSframeRatchet
                 | HostOp::ScheduleSealer
                 | HostOp::ScheduleOpener

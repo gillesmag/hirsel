@@ -617,6 +617,7 @@ tags!(HostOp {
     192 => StderrSize,
     193 => CheckLibrary,
     194 => CompilerReadSource,
+    195 => ScheduleSframeSendOverlaps,
 });
 
 tags!(RaiseCause {

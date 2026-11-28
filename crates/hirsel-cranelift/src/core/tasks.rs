@@ -329,6 +329,7 @@ impl Function<'_, '_, '_> {
                     | HostOp::ScheduleImportSframe
                     | HostOp::ScheduleSframeSealer
                     | HostOp::ScheduleSframeOpener
+                    | HostOp::ScheduleSframeSendOverlaps
                     | HostOp::ScheduleSframeRatchet
                     | HostOp::ScheduleSealer
                     | HostOp::ScheduleOpener

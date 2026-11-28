@@ -86,6 +86,31 @@ pub unsafe extern "C" fn hirsel_core_schedule_sframe_sealer(
 /// # Safety
 /// The schedule is live and borrowed for the call.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_schedule_sframe_send_overlaps(
+    _context: *mut Context,
+    schedule: u64,
+    first_kid: u64,
+    count: u64,
+    _site: u64,
+) -> Outcome {
+    // SAFETY: the checked caller lends the schedule through this call.
+    let schedule = unsafe { loan::<Schedule>(schedule) };
+    match schedule
+        .state
+        .sframe()
+        .and_then(|sframe| sframe.send_overlaps(first_kid, count))
+    {
+        Ok(overlaps) => Outcome {
+            value: overlaps.into(),
+            ..Outcome::default()
+        },
+        Err(error) => refusal(error),
+    }
+}
+
+/// # Safety
+/// The schedule is live and borrowed for the call.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_schedule_sframe_opener(
     context: *mut Context,
     schedule: u64,

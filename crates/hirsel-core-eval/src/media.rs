@@ -148,6 +148,19 @@ impl Machine<'_> {
             HostOp::ScheduleSframeSealer | HostOp::ScheduleSframeOpener => {
                 Ok(self.sframe_child(payer, op, a))
             }
+            HostOp::ScheduleSframeSendOverlaps => {
+                let Payload::Schedule(schedule) = &self.host.world.media[a[0] as usize]
+                    .as_ref()
+                    .unwrap()
+                    .payload
+                else {
+                    unreachable!()
+                };
+                Ok(schedule
+                    .sframe()
+                    .and_then(|sframe| sframe.send_overlaps(a[1], a[2]))
+                    .map_or_else(issue_error, |overlaps| vec![overlaps.into(), 0, 0, 0]))
+            }
             HostOp::ScheduleApplication
             | HostOp::ScheduleKeyUpdate
             | HostOp::ScheduleRetire

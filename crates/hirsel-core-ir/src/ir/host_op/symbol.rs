@@ -81,6 +81,7 @@ impl HostOp {
             Self::ScheduleImportSframe => "hirsel_core_schedule_import_sframe",
             Self::ScheduleSframeSealer => "hirsel_core_schedule_sframe_sealer",
             Self::ScheduleSframeOpener => "hirsel_core_schedule_sframe_opener",
+            Self::ScheduleSframeSendOverlaps => "hirsel_core_schedule_sframe_send_overlaps",
             Self::ScheduleSframeRatchet => "hirsel_core_schedule_sframe_ratchet",
             Self::ScheduleSealer => "hirsel_core_schedule_sealer",
             Self::ScheduleOpener => "hirsel_core_schedule_opener",

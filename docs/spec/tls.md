@@ -1090,6 +1090,7 @@ pub fn next_opener(s: Schedule) -> Result[Opener, ScheduleError]
 pub fn header_mask(s: Schedule, space: Space, local: bool) -> Result[HeaderMask, ScheduleError]
 pub fn sframe_sealer(mut s: Schedule, steps: u64, kid: u64, floor: u64) -> Result[Sealer, ScheduleError]
 pub fn sframe_opener(s: Schedule, ahead: u64, kid: u64) -> Result[Opener, ScheduleError]
+pub fn sframe_send_overlaps(s: Schedule, first_kid: u64, count: u64) -> Result[bool, ScheduleError]
 pub fn sframe_ratchet(mut s: Schedule, steps: u64) -> Result[(), ScheduleError]
 
 // module packet
@@ -1229,7 +1230,7 @@ the registry entry's admissions.
 | `srtp` | a `dtls12` schedule | `Invalid` |
 | `finished`, `verify_finished` | `tls13` and `dtls12` schedules | `Invalid` |
 | `sealer`, `opener`, `header_mask` | a space the schedule holds, in a direction it holds | `Invalid` |
-| `sframe_sealer`, `sframe_opener`, `sframe_ratchet` | an `import_sframe` schedule | `Invalid`. An SFrame schedule holds no `Space`, so `sealer`, `opener`, `header_mask` and `inspect` are `Invalid` on it, as is every row above |
+| `sframe_sealer`, `sframe_opener`, `sframe_send_overlaps`, `sframe_ratchet` | an `import_sframe` schedule | `Invalid`. An SFrame schedule holds no `Space`, so `sealer`, `opener`, `header_mask` and `inspect` are `Invalid` on it, as is every row above |
 
 The constructors and transitions:
 
@@ -1488,6 +1489,12 @@ reservations and the framing are the `sframe` library's
   the send block. `Capacity(c)` for a refused opener charge. Any number may be
   issued. A receiver commits the candidate with `sframe_ratchet(s, ahead)` only
   after authenticating the frame (SFRAME-8).
+- **`sframe_send_overlaps(s, first_kid, count)`** borrows an SFrame schedule and
+  reports whether its send block intersects the `count` KIDs starting at
+  `first_kid`. A receive-only schedule returns false for a valid range.
+  An empty range, a range containing a KID above `2^64 − 1`, or a non-SFrame
+  schedule gives `Invalid`. The query issues no key and leaves the schedule
+  unchanged.
 - **Packets.** The profile table, below, has SFrame's row. A sealer's `seq` is the CTR, and
   its `floor` is the first CTR it may seal: 0 for a fresh key, the stored reservation ceiling
   for a resumed one (SFRAME-5). An opener's `domain` is 0, and `Range` otherwise. Lifetime

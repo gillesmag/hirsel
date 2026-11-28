@@ -411,6 +411,7 @@ operations! {
     ("schedule", "import_sframe", Lane::Runtime(Kernel::Media(HostOp::ScheduleImportSframe)), "A", "sframe-import-build-2702", false),
     ("schedule", "sframe_sealer", Lane::Runtime(Kernel::Media(HostOp::ScheduleSframeSealer)), "A", "sframe-import-build-2702", false),
     ("schedule", "sframe_opener", Lane::Runtime(Kernel::Media(HostOp::ScheduleSframeOpener)), "A", "sframe-import-build-2702", false),
+    ("schedule", "sframe_send_overlaps", Lane::Runtime(Kernel::Media(HostOp::ScheduleSframeSendOverlaps)), "A", "schedule-sframe-overlap-query-3626", false),
     ("schedule", "sframe_ratchet", Lane::Runtime(Kernel::Media(HostOp::ScheduleSframeRatchet)), "A", "sframe-import-build-2702", false),
     ("schedule", "opener", Lane::Runtime(Kernel::Media(HostOp::ScheduleOpener)), "A", "media-w0-crypto-build-2282", false),
     ("schedule", "next_opener", Lane::Runtime(Kernel::Media(HostOp::ScheduleNextOpener)), "A", "quic-qs0-tls-peek-2931", false),

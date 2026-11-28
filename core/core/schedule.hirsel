@@ -85,4 +85,8 @@ pub fn sframe_sealer(mut s: Schedule, steps: u64, kid: u64, floor: u64) -> Resul
 
 pub fn sframe_opener(s: Schedule, ahead: u64, kid: u64) -> Result[packet.Opener, ScheduleError]
 
+/// Whether the SFrame send block intersects the next `count` KIDs starting at `first_kid`.
+/// An empty range or one containing a KID beyond u64 returns Invalid.
+pub fn sframe_send_overlaps(s: Schedule, first_kid: u64, count: u64) -> Result[bool, ScheduleError]
+
 pub fn sframe_ratchet(mut s: Schedule, steps: u64) -> Result[(), ScheduleError]

@@ -119,6 +119,20 @@ fn invalid_opener(s: schedule.Schedule, ahead: u64, kid: u64) -> bool {
     }
 }
 
+fn send_overlap(s: schedule.Schedule, first: u64, count: u64, expected: bool) -> bool {
+    match schedule.sframe_send_overlaps(s, first, count) {
+        Ok(overlaps) => overlaps == expected,
+        _ => false,
+    }
+}
+
+fn invalid_overlap(s: schedule.Schedule, first: u64, count: u64) -> bool {
+    match schedule.sframe_send_overlaps(s, first, count) {
+        Error(Invalid) => true,
+        _ => false,
+    }
+}
+
 fn invalid_ratchet(mut s: schedule.Schedule, steps: u64) -> bool {
     match schedule.sframe_ratchet(mut s, steps) {
         Error(Invalid) => true,
@@ -128,13 +142,21 @@ fn invalid_ratchet(mut s: schedule.Schedule, steps: u64) -> bool {
 
 // bug: two sealers for one step and KID, a ledger keyed on the KID alone across steps,
 // a block bound off by one, an opener inside the block, a sealer on a receive import,
-// a step bound off by one, or a refusal that admits a ledger entry.
+// a step bound off by one, a refusal that admits a ledger entry, or an overlap
+// query that includes a touching edge or issues a key.
 // oracle: TLS-8 SFrame ownership rules, by hand: send(4,2) owns the 2^2 KIDs 4 to 7, and
 // send(2^64-2^16,16) the last block; a sealer admits 1040, 16 of it its ledger entry.
+// The first sealer must still produce PC12's step-0 KID 4 frame.
 // expect: run sframe_ownership_and_directions() = true
 fn sframe_ownership_and_directions() -> bool {
     let mut s = import(base(), "sframe_import(send,4,2)")
-    let first = result.unwrap(schedule.sframe_sealer(mut s, 0, 4, 0))
+    let overlaps = result.unwrap(bound bytes 0 {
+        send_overlap(s, 3, 2, true) && send_overlap(s, 7, 2, true) && send_overlap(s, 0, 12,
+            true) && send_overlap(s, 0, 2, false) && send_overlap(s, 2, 2, false) && send_overlap(s,
+            8, 2, false) && invalid_overlap(s, 4, 0) && invalid_overlap(s, 18446744073709551615, 2)
+    })
+    let mut first = result.unwrap(schedule.sframe_sealer(mut s, 0, 4, 0))
+    let first_wire = frame(mut first, 0, "40", hirsel(), unhex(""))
     let twice = issued_sealer(mut s, 0, 4)
     drop(take first)
     let after_drop = issued_sealer(mut s, 0, 4)
@@ -164,9 +186,15 @@ fn sframe_ownership_and_directions() -> bool {
     let receive = invalid_sealer(mut r, 0, 0) && invalid_sealer(mut r, 0, 4)
     let mut last = import("101112131415161718191a1b1c1d1e1f",
         "sframe_import(send,18446744073709486080,16)")
+    let top_overlap = send_overlap(last, 18446744073709486080, 65536, true) && send_overlap(last,
+        18446744073709551615, 1, true)
     let top = result.unwrap(schedule.sframe_sealer(mut last, 0, 18446744073709551615, 0))
     drop(take top)
-    twice && after_drop && outside && inside && steps && again && refunds && receive
+    let quic = result.unwrap(schedule.quic_initial(Client, unhex("8394c8f03e515708")))
+    let directions = send_overlap(r, 4, 4, false) && invalid_overlap(quic, 4, 4)
+    overlaps && first_wire == unhex("40bc3483bd855c43d811deeb3085fc86274cff324394b9") && twice &&
+        after_drop && outside && inside && steps && again && refunds && receive && top_overlap &&
+        directions
 }
 
 // The refusal's TLS-8 tag: Denied 1, Invalid 2, Issued 3, Spent 4, Capacity 5.

@@ -119,7 +119,7 @@ pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
         HostOp::ScheduleSealer => &["u64", "u64", "u64", "u64"],
         HostOp::ScheduleSealerPair => &["u64"; 6],
         HostOp::ScheduleImportSframe | HostOp::ScheduleSframeRatchet => &["u64", "u64"],
-        HostOp::ScheduleSframeOpener => &["u64"; 3],
+        HostOp::ScheduleSframeOpener | HostOp::ScheduleSframeSendOverlaps => &["u64"; 3],
         HostOp::ScheduleSframeSealer => &["u64"; 4],
         HostOp::ScheduleNextOpener => &["u64"],
         HostOp::ScheduleOpener | HostOp::ScheduleSpaceInfo => &["u64", "u64"],

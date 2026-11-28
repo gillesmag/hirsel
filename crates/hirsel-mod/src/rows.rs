@@ -245,6 +245,7 @@ macro_rules! rows {
             hirsel_core_schedule_sframe_opener Provider,
             hirsel_core_schedule_sframe_ratchet Provider,
             hirsel_core_schedule_sframe_sealer Provider,
+            hirsel_core_schedule_sframe_send_overlaps Provider,
             hirsel_core_schedule_space_info Provider,
             hirsel_core_schedule_srtp Provider,
             hirsel_core_schedule_tls13 Provider,

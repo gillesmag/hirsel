@@ -204,6 +204,15 @@ impl<C> Sframe<C> {
         Ok(())
     }
 
+    /// Checks the send block against `count` KIDs starting at `first_kid`.
+    pub fn send_overlaps(&self, first_kid: u64, count: u64) -> Result<bool, IssueError> {
+        let last = count
+            .checked_sub(1)
+            .and_then(|offset| first_kid.checked_add(offset))
+            .ok_or(IssueError::Invalid)?;
+        Ok(self.direction.overlaps(first_kid, last))
+    }
+
     /// An opener for `kid` under the base key `ahead` steps on, ratcheted on a
     /// copy that is erased before return. The schedule does not move.
     pub fn opener(&self, ahead: u64, kid: u64, charge: C) -> SframeOpener<C> {

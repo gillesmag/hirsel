@@ -1,6 +1,28 @@
 use super::*;
 
 impl FunctionEmitter<'_> {
+    /// A task's entry buffer: the adapter code word, then the wrapped input at
+    /// its offset.
+    pub(super) fn task_input(&mut self, x: TypeId, code: &Value, value: &Value) -> (Value, u64) {
+        let (bytes, _) = self.place_layout(PlaceTy::Declared(x));
+        let offset = task_entry::input_offset(self.module, self.recipes, x);
+        let packed = self.temp(Type::bytes(bytes + offset));
+        self.store(&Type::Ptr, code, &packed, 8);
+        if bytes != 0 {
+            let data = self.offset(&packed, offset);
+            self.runtime_void(
+                "llvm.memcpy.p0.p0.i64",
+                &[
+                    ptr(data),
+                    ptr(value.clone()),
+                    word(int(bytes)),
+                    arg(Type::I1, FALSE),
+                ],
+            );
+        }
+        (packed, offset)
+    }
+
     /// A `ValueLayout`'s words before its cleanup: bytes, alignment and
     /// logical size. A task input's bytes and alignment cover its entry's
     /// code word.

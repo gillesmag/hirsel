@@ -149,6 +149,7 @@ impl HostOp {
             | Self::ScheduleSealerPair
             | Self::ScheduleSframeSealer
             | Self::ScheduleSframeOpener
+            | Self::ScheduleSframeSendOverlaps
             | Self::ScheduleSframeRatchet
             | Self::ScheduleSealer
             | Self::ScheduleOpener

@@ -114,6 +114,7 @@ impl HostOp {
             HostOp::ScheduleImportSframe => "schedule_import_sframe",
             HostOp::ScheduleSframeSealer => "schedule_sframe_sealer",
             HostOp::ScheduleSframeOpener => "schedule_sframe_opener",
+            HostOp::ScheduleSframeSendOverlaps => "schedule_sframe_send_overlaps",
             HostOp::ScheduleSframeRatchet => "schedule_sframe_ratchet",
             HostOp::ScheduleSealer => "schedule_sealer",
             HostOp::ScheduleOpener => "schedule_opener",

@@ -80,7 +80,10 @@ impl Cx<'_, '_, '_> {
                                 cx.runtime_store(field, &[], word, part, n);
                             }
                         }
-                    } else if op == HostOp::ScheduleVerifyFinished {
+                    } else if matches!(
+                        op,
+                        HostOp::ScheduleVerifyFinished | HostOp::ScheduleSframeSendOverlaps
+                    ) {
                         if let Some(valid) = cx.runtime_compare(word, value, 1, n) {
                             cx.runtime_store(out, &[], Ty::Scalar(Scalar::Bool), valid, n);
                         }
