@@ -2,7 +2,7 @@ import type {HttpReply} from './delivery.js';
 import type {Clock} from './browser.js';
 import type {CallTiming, EntryKind, Options} from './client.js';
 import {equal} from './image.js';
-import {maxU64, recover, type HttpRequest, type Installation, type Lease, type Pending, type StreamRecord} from './persistence.js';
+import {maxU64, recover, sameCaller, type Caller, type HttpRequest, type Installation, type Lease, type Pending, type StreamRecord} from './persistence.js';
 import {callHeader, callItemBytes, callsMax, localItemBytes,
   type CallItem, type Done, type Frame, type LocalItem, type Outcome, type SendWindow, type Want, type WindowWant} from './wire.js';
 
@@ -25,8 +25,16 @@ export interface Lane {
 }
 export interface Completion { lane: Lane; outcome: Outcome<Uint8Array>; advance: boolean; retire?: boolean; http?: HttpReply }
 
-export const sameWant = (a: Want, b: Want) => equal(a.identity, b.identity) && a.args_fp === b.args_fp
-  && a.result_fp === b.result_fp && (a.recovery.tag === 'None'
+export function ownsLanes(streams: Installation['streams'], lanes: Iterable<Lane>, caller: Caller | null): boolean {
+  for (const {stream} of lanes) {
+    const record = streams[stream];
+    if (!record || !sameCaller(record.caller, caller)) return false;
+  }
+  return true;
+}
+
+export const sameWant = (a: Want, b: Want) => a.args_fp === b.args_fp && a.result_fp === b.result_fp
+  && equal(a.identity, b.identity) && (a.recovery.tag === 'None'
     ? b.recovery.tag === 'None' : b.recovery.tag === 'Some' && a.recovery.value.tag === b.recovery.value.tag);
 export const copyWant = (w: Want): Want => ({identity: new Uint8Array(w.identity), args_fp: w.args_fp, result_fp: w.result_fp,
   recovery: w.recovery.tag === 'Some' ? {tag: 'Some', value: {tag: w.recovery.value.tag}} : {tag: 'None'}});
@@ -77,7 +85,8 @@ export function callDemand(lanes: Iterable<Lane>, local: Iterable<QueuedCall>, q
   }
   for (const call of local) { calls++; bytes += localItemBytes(call.args); }
   for (const call of queue) {
-    if (call.http || calls >= callsMax) continue;
+    if (calls >= callsMax) break;
+    if (call.http) continue;
     calls++;
     const size = callSize(call);
     bytes += size;

@@ -74,7 +74,12 @@ export function mergeLayer(layer: Layer, patch: Layer): void {
   }
 }
 
-export const equal = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
+export function equal(a: Uint8Array, b: Uint8Array): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 export const key = (b: Uint8Array) => Array.from(b, n => n.toString(16).padStart(2, '0')).join('');
 
 type ImageValue = {raw: Uint8Array; decoded: unknown};

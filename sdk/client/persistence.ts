@@ -1,4 +1,5 @@
 import type {Want} from './client.js';
+import {equal} from './image.js';
 
 export interface Caller { readonly issuer: number; readonly subject: Uint8Array }
 export interface HttpRequest { readonly path: string; readonly body?: string }
@@ -67,14 +68,15 @@ export function randomGeneration(): bigint {
   return bytes.reduce((n, b) => (n << 32n) | BigInt(b), 0n);
 }
 export function intact(s: Installation): boolean {
-  return s.version === RECOVERY_VERSION && typeof s.installation === 'bigint' &&
-    typeof s.generation === 'bigint' && s.directory.every(n => {
-    if (!Object.hasOwn(s.streams, n)) return false;
-    const record = s.streams[n];
-    return record.caller === null
-      ? record.next === 0n && !record.pending
-      : validCaller(record.caller);
-  });
+  if (s.version !== RECOVERY_VERSION || typeof s.installation !== 'bigint' ||
+      typeof s.generation !== 'bigint') return false;
+  const {directory, streams} = s;
+  for (const name of directory) {
+    if (!Object.hasOwn(streams, name)) return false;
+    const {caller, next, pending} = streams[name];
+    if (caller === null ? next !== 0n || !!pending : !validCaller(caller)) return false;
+  }
+  return true;
 }
 
 export function encodeState(value: Installation | StatePatch): string {
@@ -239,8 +241,7 @@ export async function replaceStream(storage: Storage, state: Installation, previ
 }
 
 export const sameCaller = (a: Caller | null, b: Caller | null) =>
-  a === null || b === null ? a === b : a.issuer === b.issuer && a.subject.length === b.subject.length
-    && a.subject.every((byte, i) => byte === b.subject[i]);
+  a === b || (a !== null && b !== null && a.issuer === b.issuer && equal(a.subject, b.subject));
 // Leases the first free stream, and every other free stream of its Caller that still holds a
 // call, so each recovered call resumes on its own lane; else a new empty stream. Empty when
 // none can be leased.

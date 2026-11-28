@@ -80,13 +80,13 @@ export class SendWindow {
     this.spentBytes += BigInt(bytes);
   }
 
-  request(want: WindowWant, forfeit: boolean): Extract<Frame, {tag: 'Window'}> | undefined {
+  request(want: WindowWant): Extract<Frame, {tag: 'Window'}> | undefined {
     const changed = want.calls !== this.want?.calls || want.byte_count !== this.want?.byte_count || want.head_bytes !== this.want?.head_bytes;
     const room = this.available();
     const keepCalls = BigInt(Math.min(want.calls, this.grant.share_calls));
     const keepBytes = want.byte_count < this.grant.share_bytes ? want.byte_count : this.grant.share_bytes;
-    const calls = forfeit && room.calls > keepCalls ? room.calls - keepCalls : 0n;
-    const bytes = forfeit && room.bytes > keepBytes ? room.bytes - keepBytes : 0n;
+    const calls = room.calls > keepCalls ? room.calls - keepCalls : 0n;
+    const bytes = room.bytes > keepBytes ? room.bytes - keepBytes : 0n;
     if (!changed && calls === 0n && bytes === 0n) return;
     this.spentCalls += calls;
     this.spentBytes += bytes;

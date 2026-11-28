@@ -11,7 +11,7 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
     // The forwarded request channel closed (InboxEnded); the head ends once idle.
     let mut ended = false
     let mut reported: Option[((u64, u64, bool), (u64, u64, u64, u64, u64, u64))] = None
-    let mut waiting: List[List[Req]] = list.new()
+    let mut waiting: Deque[List[Req]] = deque.new()
     let mut take_waiter = false
     let group_limit = store.manage_journal_groups(mut head.db)
     head.upkeep.project_checked = store.main_commit_version(head.db)
@@ -74,7 +74,7 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                 continue
             }
         }
-        let next = if take_waiter && list.len(waiting) != 0u64 {
+        let next = if take_waiter && deque.len(waiting) != 0u64 {
             head_batch_item(mut waiting)
         } else {
             match replace(mut input, None) {
@@ -101,8 +101,14 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                 held_write = held_write || list.len(head.waiting) != 0u64
             },
             Some(RunRequests(take requests)) => {
-                if list.len(requests) != 0u64 {
-                    list.push(mut waiting, take requests)
+                let mut batch = take requests
+                let count = list.len(batch)
+                if count != 0u64 {
+                    // Reverse once so each round takes the next request from the tail.
+                    for i in 0u64 .. count / 2u64 {
+                        list.swap(mut batch, i, count - 1u64 - i)
+                    }
+                    deque.push_back(mut waiting, take batch)
                 }
                 continue
             },
@@ -345,14 +351,11 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
     }
 }
 
-fn head_batch_item(mut waiting: List[List[Req]]) -> Option[HeadInput] {
-    if list.len(waiting) == 0u64 {
-        return None
-    }
-    let mut batch = list.remove(mut waiting, 0u64)
-    let first = list.remove(mut batch, 0u64)
+fn head_batch_item(mut waiting: Deque[List[Req]]) -> Option[HeadInput] {
+    let mut batch = deque.pop_front(mut waiting)?
+    let first = option.unwrap(list.pop(mut batch))
     if list.len(batch) != 0u64 {
-        list.push(mut waiting, take batch)
+        deque.push_back(mut waiting, take batch)
     }
     Some(RunRequest(take first))
 }

@@ -20,7 +20,7 @@ import {callHeader, callItemBytes, callsMax, Inbox, localItemBytes, SendWindow,
   type Option, type Outcome, type Part, type Refusal, type Room, type SlotRow, type SubscriptionEnd, type Want,
   type WindowWant, type WireOutcome} from './wire.js';
 export type {Codec, Done, Entry, Fault, Frame, Group, Option, Outcome, Part, Refusal, Room, SlotRow, SubscriptionEnd, Want} from './wire.js';
-import {buildCallFrame, callDemand, copyWant, deadlineRefused, expired, owner, pendingFor, recoverLanes, resolveBinding, sameWant, settle, takeCalls, timeCall,
+import {buildCallFrame, callDemand, copyWant, deadlineRefused, expired, owner, ownsLanes, pendingFor, recoverLanes, resolveBinding, sameWant, settle, takeCalls, timeCall,
   type Binding, type Completion, type Lane, type Leased, type QueuedCall, type Waiter} from './lanes.js';
 import {authorization, httpVerdict, sendHttp, type HttpAttempt, type HttpReply} from './delivery.js';
 export type {HttpReply} from './delivery.js';
@@ -173,7 +173,7 @@ export class Client implements Transport {
         await this.stop('Fenced', 'LocallyUnknown'); return;
       }
       if (state.installation !== this.installationId || state.generation !== this.generation ||
-          [...this.lanes.values()].some(({stream}) => !state.streams[stream] || !sameCaller(state.streams[stream].caller, this.caller))) {
+          !ownsLanes(state.streams, this.lanes.values(), this.caller)) {
         await this.stop('Fenced', 'LocallyUnknown'); return;
       }
       return await fn(state);
@@ -458,10 +458,11 @@ export class Client implements Transport {
         ? {tag: 'Returned', value: JSON.parse(new TextDecoder().decode(outcome.value)) as HttpReply} : outcome);
   }
   private queueCall(want: Want, args: Uint8Array, options?: CallOptions, http?: HttpRequest): Promise<Outcome<Uint8Array>> {
-    const copied = copyWant(want), arg = new Uint8Array(args), {optimistic, signal, deadlineMs} = options ?? {};
+    const {optimistic, signal, deadlineMs} = options ?? {};
     if (signal?.aborted) return Promise.reject(signal.reason);
+    const binding = http ? undefined : resolveBinding(this.wants, this.kinds, want);
+    const copied = binding ? this.wants[binding.slot] : copyWant(want), arg = new Uint8Array(args);
     const timing = this.options.onCallTiming && timeCall(this.clock, this.options.onCallTiming);
-    const binding = http ? undefined : resolveBinding(this.wants, this.kinds, copied);
     // Shown on the calling tick when Ready; the queued step still decides whether the call is sent.
     let overlay = optimistic && this.state === 'Ready' && binding ? this.addOverlay(optimistic) : undefined;
     let queued = false;
@@ -578,11 +579,11 @@ export class Client implements Transport {
   private async pump(): Promise<void> {
     if (this.phase.tag !== 'Ready' || !this.window) return;
     const {epoch} = this.phase, window = this.window;
-    const request = window.request(this.callDemand(), false);
-    if (request) this.writeFrame(request, epoch);
     await this.sendLanes();
     if (!current(this.phase, {epoch})) return;
-    for (const call of this.calls) if (expired(call, this.clock.now())) await this.drop(call, {});
+    for (const call of this.calls) {
+      if (call.deadlineAt !== undefined && expired(call, this.clock.now())) await this.drop(call, {});
+    }
     const {stored: take, local} = takeCalls(this.calls, window);
     if (take.length > 0) {
       await this.installation(async state => {
@@ -593,8 +594,8 @@ export class Client implements Transport {
       this.sendCallFrame(epoch, [], local);
     }
     if (!current(this.phase, {epoch})) return;
-    const demand = this.callDemand();
-    const update = window.request(demand, true);
+    // Spend existing credit first, then report the remaining demand and return excess.
+    const update = window.request(this.callDemand());
     if (update) this.writeFrame(update, epoch);
   }
   // One pump runs after the work already queued, so calls and answers arriving together share its writes.
@@ -655,8 +656,8 @@ export class Client implements Transport {
     if (!window) return;
     const room = window.available();
     let count = local.length, bytes = local.reduce((sum, call) => sum + localItemBytes(call.args), 0);
-    for (const lane of [...this.lanes.values()]) {
-      if (lane.call && expired(lane.call, this.clock.now())) await this.drop(lane.call, {}, state);
+    for (const lane of this.lanes.values()) {
+      if (lane.call?.deadlineAt !== undefined && expired(lane.call, this.clock.now())) await this.drop(lane.call, {}, state);
       const pending = lane.record.pending;
       if (!pending || (this.phase.tag === 'Ready' &&
           (this.phase.attempts.get(lane.id)?.attempt.tag ?? 'Idle') !== 'Idle')) continue;
