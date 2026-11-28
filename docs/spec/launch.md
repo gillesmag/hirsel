@@ -408,7 +408,7 @@ implement is `Unsupported`. There are three roles:
 |---|---|---|---|---|
 | `Serve` | exactly one, named `main` | PROG-3's entry | the grant bindings, approved by the operator for each deploy or by the caller of `hirsel run` | a launch of the assembled executable: `hirsel run`, the host's describe, preview, prepare and serving children, a standalone install |
 | `Replay` | zero or more, one per Place pairing the package offers for replay | `pub fn NAME() -> runner.ReplayEntry[G, H]`, no parameters and not `waits` | none, ever | `hirsel replay --candidate`<!-- doc-ref: planned --> on a package the local principal names (below, "Replay of a served call") |
-| `Publish` | zero or more, each a function the package publishes for invocation by name | a `pub fn`, not `waits`, whose parameter and result types have a PACK-15 adapter and that takes no capability parameter | none: no grant binding names it | only an explicit owner authorization over the exact (R, name, `Publish`) (below, "Authority"); the invocation path is not specified yet, so no host invokes one today |
+| `Publish` | zero or more, each a function the package publishes for invocation by name | a `pub fn`, not `waits`, whose parameter and result types have a PACK-15 adapter and that takes no capability parameter | none: no grant binding names it | [CAC-5 (not yet built)](#content-addressed-publications-not-yet-built) |
 
 Roles are compared exactly, also between exports of equal signature: a `Replay` export is
 never launched as a program, and `main` is never run by replay, even when `main`
@@ -426,24 +426,7 @@ the offline replay runtime with no grant; the factory takes no parameter, so it 
 capability (CAP-4), and the replay runtime supplies none to the code it returns: the only
 handles that code receives are the projected witness Store's. No wire
 request, Place, session, deploy request or other export can invoke a `Serve` or `Replay`
-export. A `Publish` export is the only kind a request may ever invoke, and only under this
-rule: the request names an export, and the name serves discovery alone; what runs is the
-exact publication and member the owner authorized, pinned as (R, name, `Publish`) with its
-member identity and closed signature, never the newest member with that name. A member that
-is not a declared `Publish` export is refused, even when the request gives its correct
-address, identity or hash, and so is a `Serve` or `Replay` export named as one. Who may
-invoke a `Publish` export is an explicit owner authorization, never the ability to name it.
-The Store-side invocation path, and what such a call may touch, are not specified here; a
-v6 host admits `Publish` exports (step 6 walks their closures) and invokes none. A later role
-is added as one more row of this table with its own signature, grant and authorization
-rules. Its tag is new to the closed set, so under the one-reader rule it is a new recipe
-version; the export row (name, role, member identity, address, closed signature) keeps its
-shape. The export directory may also later map each (name, role) to an **entry digest** E, the
-domain-separated hash of a per-entry manifest holding that export's member address, closed
-signature and adapter, its exact closure with annexes and bound values, and its ABI,
-semantics and authority requirements. R then authenticates the choice of E for the release.
-Resolution verifies that edge before admitting E under the caller's own authority, and E,
-like R, grants nothing. Neither extension adds a second export mechanism.
+export. Only the `Publish` role is eligible for request dispatch.
 
 The grant bindings follow `main`'s capability parameters in declaration order. Each binding
 gives the parameter's ordinal, its kind, and the values that parameter receives, in order and
@@ -670,10 +653,10 @@ host that does not answer exits 75 "temporarily unavailable"; a reader error is 
 (FFI-8), and runs the verified image from the host image store. Replay takes the
 arguments and launch metadata from the recording.
 
-**Replay of a served call.** No Store holds a call record (RUNNER-SPEC §7, STORE AP1a),
-so no host resolves recorded code, and an activation has no replay identity, selection digest
-or owner replay pin. A served call is re-run only from a tape of its serving start, which carries the recorded image
-itself ("Recording a group" below; [recording](../recording.md)).
+**Replay of a served call.** A serving Store keeps only the reply-recovery state its
+entry declares (RUNNER-SPEC §7, STORE AP1a). To replay a serving start, the operator
+supplies its explicit tape. For a recording group, the host resolves the tape's
+recording ID to the pinned assembly and reads its verified image as described above.
 
 - **Materialize.** For `hirsel replay --candidate`<!-- doc-ref: planned -->, the offline driver lowers the closure of the selected `Replay` export,
   verifying each final CoreIR module as assembly does, and links it with the replay runtime.
@@ -813,6 +796,116 @@ sorted grant strings, and object lengths; admission is bounded before the host a
 objects; a raw R is the caller's attestation; assembly records replace one record per digest;
 and host stores follow the publication order above. Pre-1.0, no recipe had been published, so
 nothing migrates.
+
+## Content-addressed publications (not yet built)
+
+<!-- BEGIN deferred CAC rules -->
+
+**CAC-1. Closure bundle.** A package archive, a code publication export and a retained
+incident export use one envelope. Its fields, in order, are the eight ASCII bytes
+`HIRSCLOS`, version byte 1, the typed root, a nonzero entry count, and that many
+entries. A typed key is one kind byte followed by the 32 digest bytes. An entry is
+its typed key, its payload length in bytes and its payload. Counts and lengths are
+minimal unsigned LEB128 for u64. Entries are in strictly increasing byte order of
+typed key. The root occurs exactly once. The last payload ends at end of input.
+
+| Kind byte | Payload and digest |
+|---|---|
+| 0 body, 1 annex, 2 group, 3 recipe, 4 foreign archive, 5 value | The canonical object bytes and digest of that kind under [release admission](#release-recipe-and-host-assembly). The recipe key is R. |
+| 6 library | One Zstandard frame under [Packages §7](packages.md#7-package-archives-fetching-and-the-store). The key is P over the expanded C under [Packages §1](packages.md#1-canonical-library-content). |
+| 7 incident | The assembly-record digest followed by the tape digest, each 32 bytes. Hash the concatenation as one part under `hirsel.retained-incident.v1` with PROG-10 framing. |
+| 8 assembly record | The assembly record's three digests in order (R, toolchain fingerprint, image digest), hashed as one part under `hirsel.assembly-record.v1`. |
+| 9 recording image, 10 tape | The exact file bytes, keyed by ordinary SHA-256 within each kind. The tape has the [recording format](../recording.md#format). |
+
+Only library, recipe and incident are bundle roots. An unsupported envelope version,
+kind or root kind refuses as `Unsupported`. The recipient checks the expected root
+kind and digest supplied by its caller. Re-encoding a library frame preserves P.
+The envelope carries no invocation grant, publisher credentials or Store hold.
+
+**CAC-2. One verifier.** Every bundle consumer runs the same exact-closure verifier.
+It checks lengths against the receiving operation's byte, count and decode limits
+before allocation and during expansion. A limit gives an explicit resource refusal.
+It verifies each typed digest and canonical payload and derives the required set
+from the root. Each member comes from the bundle even on a warm host. Missing, extra,
+duplicate, out-of-order, malformed or wrong-kind entries refuse before admission.
+
+- For a library, follow every exact and floor binding at its tested P. Check the child's
+  identity and exclude toolchain bindings. Registry admission also checks floor history
+  and the compiler interface under [Registry §2](registry.md#2-compiler-admission).
+  The resolved lock, including any floor substitution, follows [Packages §8](packages.md#8-hirsellock).
+- For a recipe, use the per-export typed reachability and binding checks of release
+  admission, including paired annexes, bound values and the selected foreign artifacts.
+  Compare the union with the recipe inventory and bundle entries. A recursive group's
+  internal links belong to that group. One entry suffices for an object shared by exports.
+- An incident reaches its assembly record and tape. The record reaches its recipe and
+  recording image. The fingerprint identifies the assembly environment. The recording
+  pin for the affected start binds the tape's recording ID to this assembly at capture.
+  Exact replay also checks the tape's build digest under CAC-5.
+
+The single reader excludes `hirsel.package-archive.v2` (head-first compressed entries),
+including its `PackageArchive` writer and reader in
+`crates/hirsel-core-driver/src/package_content/archive.rs`. Unsupported bundles
+require recreation from their source objects. Code publications have no separate bundle framing.
+CAC-2 owns the completeness checks listed below.
+
+| Superseded verifier | Scope of deletion |
+|---|---|
+| `PackageArchive::verify` in `crates/hirsel-core-driver/src/package_content.rs` | Package-only tested-root walk and missing/extra comparison. Archive, URL and Git admission use CAC-2. |
+| `verify_graph` in `crates/hirsel-core-driver/src/check_library.rs` | Independent package completeness walk in the confined compiler worker. Its cycle, identity, toolchain and authenticated history checks apply to the verified graph. |
+| `closure::check` in `crates/hirsel-core-driver/src/code_admission/closure.rs`, called by `verify_release` in `crates/hirsel-core-driver/src/code_admission/mod.rs` | Independent recipe completeness comparison. Its typed edge derivation, CoreIR, export, value, ABI and backend checks remain release admission rules. Local admission and the launcher's missing-object exchange supply their assembled inventory to the same verifier. |
+
+**CAC-3. Authority over copies.** The registry controls distribution of its public copies
+under [Registry §4](registry.md#4-bucket-commit-and-recovery). The package cache owns its
+verified entries and can evict them. A Store owns the closure it explicitly agrees to
+hold. A registry takedown denies fresh distribution even if another Store holds the same
+bytes. Cache eviction, registry status and release of a hold each affect only their own
+authority. Import into a different Store requires its own admission and acknowledgement.
+Scoped Git acquisition uses [GIT-1](packages.md#git-sources) independently of registry availability.
+
+**CAC-4. Durable hold.** An authorized retain operation names an exact typed root. On
+success the Store returns a reference identifying this hold in this Store. The Store
+acknowledges only after the complete verified closure and its hold survive recovery.
+Every admission refusal precedes acknowledgement. Until the owner explicitly releases
+the hold, collection preserves every member through recovery and loss of the source,
+launcher roots or local caches. Export under a live hold produces a self-contained CAC-1
+bundle. An authorized resolution racing release either acquires the entire closure for
+that operation or answers `RevisionUnknown` before dispatch. After release commits,
+every new resolution of that reference answers `RevisionUnknown`, including after
+recovery or a new hold on the same root. Releasing one hold preserves every other hold.
+
+The Store reports held bytes per reference as the sum of the canonical object lengths
+reachable from it, once per typed key (expanded C for a library). Two holds can report
+the same bytes. Ordinary Store accounting charges the stored data. The Store binds retention settings
+at open under [SET-1 to SET-4](settings.md). The hosting operator owns the deployment's
+availability policy.
+
+| Setting | Default and effect |
+|---|---|
+| `store.retention.window` | No scheduled release. A configured duration tells the operator's policy when to issue explicit release. Elapsed time alone cannot invalidate a hold. |
+| `store.retention.payer` | The Store's ordinary charge account. An operator may assign a payer for a new hold. |
+| `store.retention.byte_limit` | The Store's applicable data budget. An additional byte ceiling limits new holds. A smaller ceiling preserves acknowledged holds. |
+| `host.retention.availability` | No advertised availability commitment. The operator may publish its service terms for this deployment. |
+
+**CAC-5. Restore, invoke and replay.** A supported host can restore a retained R
+under ordinary release admission. Only a publisher authorized by the owner for that
+publication may bind its checked file-derived exports. The caller needs separate owner
+authorization for the selected export under [Exports](#release-recipe-and-host-assembly). Discovery
+may return a name. Dispatch resolves the live hold and the exact (R, name, Publish)
+row, including member identity, address and closed signature, before calling through
+its compiler-checked [PACK-15 adapter](packing.md#pack-15-the-typed-export-adapter).
+The selected member runs on typed arguments without activating the release's main.
+The host refuses a private sibling before dispatch even with its correct address and
+a signature equal to the export's. It also refuses a Serve or Replay row presented as Publish. Importing bytes confers no publisher or invocation authority.
+The receiving host admits native code under [PACK-1](packing.md#pack-1-trust).
+
+A retained incident comes only from explicit recording of the affected start.
+The offline host admits the pinned recording image under its own native trust and
+checks its build against the tape before replay. A different build or unsupported
+layout refuses exact replay. The pinned build's single tape reader supplies the
+recorded inputs and checks the outcome under [Recording](../recording.md).
+An entry's reply-recovery choice creates no incident and captures no tape.
+
+<!-- END deferred CAC rules -->
 
 ## Preview launch
 

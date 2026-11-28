@@ -88,7 +88,7 @@ build of the same revision (below).
 | VOPR seed replay | The campaign starts a recording executable for the seed. The executable opens its root group before the guest entry can spawn. The campaign process owns no task on that scheduler. [Seed runner](../tools/sim-campaign) |
 | VOPR cross-backend witness (PLANNED) | The tape witness records the Cranelift program entry and replays that entry on LLVM in a separate invocation. The shipped second witness checks a journal. [Second witness](../core/tools/vopr_second_witness.py) |
 | `hirsel dev` | Dev starts a separate Place process. Its command has no tape option and its launcher removes inherited recording variables. For a local capture, use the serving-start command above. [Command options](../crates/hirsel-core-driver/src/cli.rs) · [Dev launcher](../crates/hirsel-core-driver/src/launcher/dev.rs) |
-| Serving incident | An explicitly recorded serving start opens the Place root group before guest code runs. A platform recording group passes the destination to that process. Retained-incident replay by pinned code publication is planned. Exact replay requires the explicit tape of the affected start and its build. [Launcher](../crates/hirsel-core-driver/src/launcher/spawn.rs) · [Root entry](../crates/hirsel-core-rt/src/tape/run.rs) |
+| Serving incident | An explicitly recorded serving start opens the Place root group before guest code runs. A platform recording group passes the destination to that process. See [CAC-5 (not yet built)](spec/launch.md#content-addressed-publications-not-yet-built) for a retained incident. [Launcher](../crates/hirsel-core-driver/src/launcher/spawn.rs) · [Root entry](../crates/hirsel-core-rt/src/tape/run.rs) |
 
 ## What a recording holds
 

@@ -522,6 +522,8 @@ edge, §8 its pin in the lock, and §10 its root in the check environment.
 
 ## 7. Package archives, fetching and the store
 
+See [CAC-1 and CAC-2 (not yet built)](launch.md#content-addressed-publications-not-yet-built) for the shared closure bundle.
+
 **Archive.** Encode the text `hirsel.package-archive.v2` as in §1, the nonzero
 package count, then each entry's byte length and compressed bytes. Entry 0 is the
 head. Remaining entries appear in strictly ascending root order. Together they

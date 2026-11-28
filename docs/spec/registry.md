@@ -252,6 +252,8 @@ manifest or lock write.
 
 ## 4. Bucket commit and recovery
 
+For the authority over exported copies, see [CAC-3 (not yet built)](launch.md#content-addressed-publications-not-yet-built).
+
 Use a bucket with strongly consistent per-key reads, conditional creation and strong ETags.
 Writers read the bucket directly. One witnessed checkpoint CAS publishes a nonempty batch in
 one log. Search, listings, label reservations, and the existence of a blob or a cosignature

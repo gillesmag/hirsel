@@ -25,6 +25,8 @@ See [MEM-20](../../../docs/spec/budgets.md#mem-20-limit-records-and-hand-over) a
 See [Store history](STORE-HISTORY.md) for the version entries, CHANGES sections and
 review references cited below.
 
+For retained publications and incidents, see [CAC-4 (not yet built)](../../../docs/spec/launch.md#content-addressed-publications-not-yet-built).
+
 ## 1. API
 
 **Conventions.**
