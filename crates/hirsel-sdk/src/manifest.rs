@@ -1,4 +1,7 @@
-use super::{BindingIr, Describe, Error, binding::BindingEntry};
+use super::{
+    BindingIr, Describe, Error,
+    binding::{BindingEntry, EntryBinding},
+};
 use serde_json::{Value, json};
 
 /// Serialize the Describe schemas in the documented SDK manifest format.
@@ -44,21 +47,20 @@ fn entry_json(entry: &BindingEntry<'_>) -> Value {
     let mut value = json!({
         "module": module,
         "name": name,
-        "kind": entry.kind,
-        "recovery": entry.recovery,
+        "kind": entry.kind(),
+        "recovery": entry.recovery(),
         "identity": entry.identity,
         "revision": entry.revision,
         "args_fp": entry.args_fp.to_string(),
         "result_fp": entry.result_fp.to_string(),
         "args": entry.args,
-        "result": entry.result,
-        "slots": entry.slots,
+        "result": entry.result(),
+        "slots": entry.slots(),
     });
-    if let Some(room) = &entry.room {
-        value["room"] = json!(room);
-    }
-    if let Some(payload) = &entry.event_payload {
-        value["event"] = json!({"payload":payload});
+    match &entry.binding {
+        EntryBinding::Room { room, .. } => value["room"] = json!(room),
+        EntryBinding::Event { payload, .. } => value["event"] = json!({"payload":payload}),
+        _ => {}
     }
     value
 }

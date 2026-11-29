@@ -103,6 +103,7 @@ pub(super) fn generate(
     description: &super::BindingIr<'_>,
     files: &mut std::collections::BTreeMap<String, String>,
 ) -> Result<(), Error> {
+    use super::EntryBinding;
     use serde_json::json;
     use std::fmt::Write;
 
@@ -133,17 +134,21 @@ pub(super) fn generate(
         let &(index, entry) = entries
             .get(&binding.entry)
             .ok_or("Malformed: HTTP binding references an unknown entry")?;
-        if entry.kind == super::EntryKind::Room {
-            return Err("Malformed: an HTTP binding names a room entry".into());
-        }
-        if entry.kind == super::EntryKind::Event && binding.mode != "subscribe" {
-            return Err("Malformed: event entries require HTTP Subscribe".into());
-        }
-        let event = &entry.event_payload;
+        let event = match &entry.binding {
+            EntryBinding::Room { .. } => {
+                return Err("Malformed: an HTTP binding names a room entry".into());
+            }
+            EntryBinding::Event { .. } if binding.mode != "subscribe" => {
+                return Err("Malformed: event entries require HTTP Subscribe".into());
+            }
+            EntryBinding::Event { payload, .. } => Some(payload),
+            _ => None,
+        };
+        let is_query = matches!(entry.binding, EntryBinding::Query(_));
         let args = &entry.args;
-        let result = &entry.result;
+        let result = entry.result();
         let projections: Vec<_> = entry
-            .slots
+            .slots()
             .iter()
             .map(|slot| {
                 json!({
@@ -161,7 +166,7 @@ pub(super) fn generate(
             "fields": binding.fields.iter().map(|f| [&f.name, f.source]).collect::<Vec<_>>(),
             "args": [json!(args.root), json!(args.definitions)],
             "result": [json!(result.root), json!(result.definitions)],
-            "query": entry.kind == super::EntryKind::Query,
+            "query": is_query,
             "projections": projections,
             "okStatus": binding.ok_status,
             "errorStatus": binding.error_status,
@@ -180,7 +185,7 @@ pub(super) fn generate(
             let mut rows = Vec::new();
             let mut slot_types = Vec::new();
             let mut key_types = Vec::new();
-            for (slot_index, slot) in entry.slots.iter().enumerate() {
+            for (slot_index, slot) in entry.slots().iter().enumerate() {
                 let slot_name = json!(slot.name);
                 let key = format!("codec.Key{index}_{slot_index}");
                 let row = format!("codec.RowValue{index}_{slot_index}");
@@ -230,8 +235,8 @@ pub(super) fn generate(
             "stream" => format!(
                 "HttpResult<codec.Result{index}> | Exclude<Outcome<never>, {{tag: 'Returned'}}>"
             ),
-            _ if entry.kind == super::EntryKind::Query => {
-                let rows = entry.slots.iter().enumerate().map(|(slot_index, slot)| {
+            _ if is_query => {
+                let rows = entry.slots().iter().enumerate().map(|(slot_index, slot)| {
                     format!("HttpRow<{}, codec.Key{index}_{slot_index}, codec.RowValue{index}_{slot_index}>", json!(slot.name))
                 }).collect::<Vec<_>>();
                 let row = if rows.is_empty() {

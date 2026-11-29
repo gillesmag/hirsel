@@ -11,7 +11,8 @@ pub mod binding;
 pub mod compute;
 pub mod contract;
 mod protocol;
-use binding::{BindingIr, EntryKind, SlotKind};
+use binding::{BindingIr, EntryBinding, QueryBinding, RoomBinding};
+pub use binding::{EntryKind, SlotKind};
 mod describe;
 mod http;
 mod manifest;
@@ -291,7 +292,7 @@ impl Schema {
 }
 
 pub struct Exported {
-    pub kind: u32,
+    pub kind: EntryKind,
     pub identity: Vec<u8>,
     pub args: Vec<u8>,
     pub result: Vec<u8>,
@@ -332,72 +333,10 @@ pub struct DeclaredCollection {
 #[derive(PartialEq, Eq)]
 pub struct ExportedSlot {
     pub name: String,
-    pub kind: u32,
+    pub kind: SlotKind,
     pub key: Vec<u8>,
     pub key_json: Vec<u8>,
     pub value: Vec<u8>,
-}
-
-pub struct QuerySchemas {
-    value: Schema,
-    slots: Vec<QuerySlot>,
-}
-
-pub struct EventSchemas {
-    query: QuerySchemas,
-    payload: Schema,
-}
-
-impl EventSchemas {
-    pub fn describe_types(self, name: impl Fn(&Schema) -> String) -> (String, Vec<Schema>) {
-        let payload = name(&self.payload);
-        let (mut description, mut schemas) = self.query.describe_types(name);
-        description.push_str(&format!(", event: {payload}"));
-        schemas.push(self.payload);
-        (description, schemas)
-    }
-}
-
-impl QuerySchemas {
-    pub fn describe_types(self, name: impl Fn(&Schema) -> String) -> (String, Vec<Schema>) {
-        let mut description = name(&self.value);
-        let mut schemas = vec![self.value];
-        for slot in self.slots {
-            description.push_str(&format!(
-                ", {}: rows[{}, {}]",
-                slot.name,
-                name(&slot.key),
-                name(&slot.row)
-            ));
-            schemas.extend([slot.key, slot.row]);
-        }
-        (description, schemas)
-    }
-}
-
-/// A Room entry's schemas: the admission view's Grant value and slots, then
-/// the room's State and Message codecs and its bounds (runner.room).
-pub struct RoomSchemas {
-    query: QuerySchemas,
-    state: Schema,
-    message: Schema,
-    peers: u32,
-    state_max: u32,
-    message_max: u32,
-}
-
-impl RoomSchemas {
-    pub fn describe_types(self, name: impl Fn(&Schema) -> String) -> (String, Vec<Schema>) {
-        let types = format!(
-            ", state: {}, message: {}",
-            name(&self.state),
-            name(&self.message)
-        );
-        let (mut description, mut schemas) = self.query.describe_types(name);
-        description.push_str(&types);
-        schemas.extend([self.state, self.message]);
-        (description, schemas)
-    }
 }
 
 #[derive(serde::Serialize)]
@@ -411,7 +350,7 @@ pub struct QuerySlot {
 }
 
 impl Exported {
-    pub fn event_schemas(&self) -> Result<EventSchemas, Error> {
+    pub fn event_schemas(&self) -> Result<(QueryBinding, Schema), Error> {
         if self.args_fp != codec_fingerprint(&self.args)
             || self.result_fp != codec_fingerprint(&self.result)
         {
@@ -437,24 +376,20 @@ impl Exported {
         if Schema::read(&self.args)?.key {
             return Err("Malformed: event topic needs a value schema".into());
         }
-        Ok(EventSchemas {
-            query: self.query_schemas()?,
-            payload,
-        })
+        Ok((self.query_schemas()?, payload))
     }
 
-    pub fn query_schemas(&self) -> Result<QuerySchemas, Error> {
+    pub fn query_schemas(&self) -> Result<QueryBinding, Error> {
         let value = Schema::read(&self.value)?;
         if value.key {
             return Err("Malformed: query result needs a value schema".into());
         }
         let mut slots = Vec::new();
         for slot in &self.slots {
-            let (kind, key) = match slot.kind {
-                0 => (SlotKind::Table, Schema::read(&slot.key)?),
-                2 => (SlotKind::Log, Schema::read(&slot.key)?),
-                1 if slot.key.is_empty() => (SlotKind::Cell, Schema::read(&[4, 0, 0, 0, 0, 0])?),
-                _ => return Err("Malformed: query slot kind or key schema".into()),
+            let key = match slot.kind {
+                SlotKind::Table | SlotKind::Log => Schema::read(&slot.key)?,
+                SlotKind::Cell if slot.key.is_empty() => Schema::read(&[4, 0, 0, 0, 0, 0])?,
+                SlotKind::Cell => return Err("Malformed: cell slot carries a key schema".into()),
             };
             let row = Schema::read(&slot.value)?;
             let key_json = Schema::read(&slot.key_json)?;
@@ -464,19 +399,19 @@ impl Exported {
                 );
             }
             slots.push(QuerySlot {
-                kind,
+                kind: slot.kind,
                 key_json,
                 name: slot.name.clone(),
                 key,
                 row,
             });
         }
-        Ok(QuerySchemas { value, slots })
+        Ok(QueryBinding { value, slots })
     }
 
     /// The Room `Described.result`: the codec of (value, slots, state schema,
     /// message schema, peers, state bound, message bound).
-    pub fn room_schemas(&self) -> Result<RoomSchemas, Error> {
+    pub fn room_schemas(&self) -> Result<(QueryBinding, RoomBinding), Error> {
         let mut r = Reader {
             bytes: &self.result,
             at: 0,
@@ -503,14 +438,14 @@ impl Exported {
         if state.key || message.key {
             return Err("Malformed: room state and message need value schemas".into());
         }
-        Ok(RoomSchemas {
-            query: self.query_schemas()?,
+        let room = RoomBinding {
             state,
             message,
             peers,
             state_max,
             message_max,
-        })
+        };
+        Ok((self.query_schemas()?, room))
     }
 }
 
@@ -587,7 +522,7 @@ fn generate_with_frame(
     ));
     entries.push_str("export const want = [\n");
     for entry in &ir.entries {
-        let recovery = match entry.recovery {
+        let recovery = match entry.recovery() {
             Some(kind) => format!("{{tag:'Some',value:{{tag:'{}'}}}}", kind.wire_name()),
             None => "{tag:'None'}".into(),
         };
@@ -600,7 +535,7 @@ fn generate_with_frame(
     }
     entries.push_str("];\nexport const recovery = Object.freeze(want.map(entry => entry.recovery.tag === 'None' ? null : entry.recovery.value.tag.toLowerCase()));\nexport const kind = Object.freeze([");
     for entry in &ir.entries {
-        entries.push_str(&format!("{},", json!(entry.kind)));
+        entries.push_str(&format!("{},", json!(entry.kind())));
     }
     entries.push_str("]);\nexport function bind(client) {\nconst call = Object.create(null), subscribe = Object.create(null), subscribeDecoded = Object.create(null), room = Object.create(null);\nconst ns = (root, path) => path.reduce((o, k) => o[k] ??= Object.create(null), root);\n");
     let mut calls = StubTypes::default();
@@ -616,25 +551,40 @@ fn generate_with_frame(
         let path = &entry.path;
         let (name, module) = path.split_last().expect("stub path has a module");
         let at = |root: &str| format!("ns({root},{})[{}]", json!(module), json!(name));
-        if matches!(
-            entry.kind,
-            EntryKind::Query | EntryKind::Room | EntryKind::Event
-        ) {
-            if entry.kind == EntryKind::Query {
+        let query = match &entry.binding {
+            EntryBinding::Compute { result }
+            | EntryBinding::Transact { result, .. }
+            | EntryBinding::Granted { result } => {
+                let result_name = format!("Result{i}");
+                js.push_str(&result.javascript(&result_name));
+                dts.push_str(&result.declarations(&result_name));
+                entries.push_str(&format!("{} = (args,options) => client.call(want[{i}],codec.{arg_name}.encode(args),codec.{result_name}.decode,options);\n", at("call")));
+                calls.insert(
+                    path,
+                    format!("(args: codec.{arg_name}, options?: CallOptions) => Promise<Outcome<codec.{result_name}>>"),
+                );
+                continue;
+            }
+            EntryBinding::Query(query)
+            | EntryBinding::Room { query, .. }
+            | EntryBinding::Event { query, .. } => query,
+        };
+        {
+            if let EntryBinding::Query(_) = entry.binding {
                 entries.push_str(&format!("{} = (args,onChange,onEnd) => client.subscribe(want[{i}],codec.{arg_name}.encode(args),onChange,onEnd);\n", at("subscribe")));
                 subscriptions.insert(path, format!(
                     "(args: codec.{arg_name}, onChange: (sub: Subscription, change: Change<Uint8Array, Record<number, SlotRow>>) => void, onEnd?: (reason: SubscriptionEnd) => void) => Subscription"
                 ));
             }
             let value = format!("Value{i}");
-            js.push_str(&entry.result.javascript(&value));
-            dts.push_str(&entry.result.declarations(&value));
+            js.push_str(&query.value.javascript(&value));
+            dts.push_str(&query.value.declarations(&value));
             let mut names = Vec::new();
             let mut key_codecs = Vec::new();
             let mut row_codecs = Vec::new();
             let mut slot_types = Vec::new();
             let mut slot_keys = Vec::new();
-            for (s, slot) in entry.slots.iter().enumerate() {
+            for (s, slot) in query.slots.iter().enumerate() {
                 let key = format!("Key{i}_{s}");
                 let row = format!("RowValue{i}_{s}");
                 js.push_str(&slot.key.javascript(&key));
@@ -658,15 +608,15 @@ fn generate_with_frame(
             );
             let slots = format!("{{ {} }}", slot_types.join("; "));
             let keys = format!("{{ {} }}", slot_keys.join("; "));
-            if let Some(payload) = &entry.event_payload {
+            if let EntryBinding::Event { payload, .. } = &entry.binding {
                 has_events = true;
                 let payload_name = format!("Payload{i}");
                 js.push_str(&payload.javascript(&payload_name));
                 dts.push_str(&payload.declarations(&payload_name));
                 js.push_str(&format!(
                     "export const EventGroup{i} = makeEventGroup({}, {}, {}, {});\n",
-                    entry.result.root,
-                    json!(entry.result.definitions),
+                    query.value.root,
+                    json!(query.value.definitions),
                     payload.root,
                     json!(payload.definitions),
                 ));
@@ -686,7 +636,7 @@ fn generate_with_frame(
                 ));
                 continue;
             }
-            if let Some(live) = &entry.room {
+            if let EntryBinding::Room { room: live, .. } = &entry.binding {
                 let (state, message) = (format!("State{i}"), format!("Message{i}"));
                 js.push_str(&live.state.javascript(&state));
                 js.push_str(&live.message.javascript(&message));
@@ -710,16 +660,6 @@ fn generate_with_frame(
             ));
             let sub = format!("Subscription<codec.{value}, {slots}, {keys}>");
             decoded.insert(path, format!("(args: codec.{arg_name}, onChange: (sub: {sub}, change: Change<codec.{value}, {slots}>) => void, onEnd?: (reason: SubscriptionEnd) => void) => {sub}"));
-        } else {
-            let result = &entry.result;
-            let result_name = format!("Result{i}");
-            js.push_str(&result.javascript(&result_name));
-            dts.push_str(&result.declarations(&result_name));
-            entries.push_str(&format!("{} = (args,options) => client.call(want[{i}],codec.{arg_name}.encode(args),codec.{result_name}.decode,options);\n", at("call")));
-            calls.insert(
-                path,
-                format!("(args: codec.{arg_name}, options?: CallOptions) => Promise<Outcome<codec.{result_name}>>"),
-            );
         }
     }
     entries.push_str("return {call,subscribe,subscribeDecoded,room};\n}\n");

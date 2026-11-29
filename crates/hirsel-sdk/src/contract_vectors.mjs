@@ -24,7 +24,7 @@ assert.equal(clientContractDigest, null);
 const reset = {tag:'Reset', values:[12n, [], [{id:9n, outcome:{tag:'Returned', value:Uint8Array.of(42)}}]]};
 const resetBytes = '08000000 0c00000000000000 00000000 01000000 0900000000000000 00000000 01000000 2a';
 vector(Frame, reset, resetBytes);
-// CLIENT-SPEC step schema: Received(epoch, Frame) and an operation-tagged Send.
+// CLIENT-SPEC step schema: Received(attempt, Frame) and an operation-tagged Send.
 vector(StepInput, {tag:'Received', values:[3n, reset]}, '01000000 0300000000000000 ' + resetBytes);
 vector(StepEffect, {operation:5n, request:{tag:'Send',value:{tag:'Unsubscribe',value:17}}},
   '0500000000000000 01000000 03000000 11000000');

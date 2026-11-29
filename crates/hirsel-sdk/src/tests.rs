@@ -5,7 +5,7 @@ fn scalar(op: u8) -> Vec<u8> {
 }
 fn entry(module: &str, name: &str) -> Exported {
     Exported {
-        kind: 0,
+        kind: EntryKind::Compute,
         identity: format!("\x02app@1/{module}/{name}(take u64)->u64").into_bytes(),
         args: scalar(6),
         result: scalar(6),
@@ -136,26 +136,26 @@ fn sdk_stub_paths_namespace_by_module() {
 #[test]
 fn sdk_generation_preserves_identity_fingerprints_and_entry_kinds() {
     let mut query = entry("m", "rows");
-    query.kind = 2;
+    query.kind = EntryKind::Query;
     query.value = scalar(0);
     query.slots = vec![
         ExportedSlot {
             name: "data".into(),
-            kind: 0,
+            kind: SlotKind::Table,
             key: vec![4, 0, 0, 0, 0, 6],
             key_json: scalar(6),
             value: scalar(13),
         },
         ExportedSlot {
             name: "other".into(),
-            kind: 1,
+            kind: SlotKind::Cell,
             key: vec![],
             key_json: scalar(0),
             value: scalar(5),
         },
     ];
     let mut computed = entry("m", "total");
-    computed.kind = 2;
+    computed.kind = EntryKind::Query;
     computed.value = scalar(6);
     let d = Describe {
         digest: vec![1, 2],

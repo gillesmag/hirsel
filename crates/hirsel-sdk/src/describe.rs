@@ -1,6 +1,6 @@
 use super::{
-    DeclaredCollection, Describe, Error, Exported, ExportedSlot, Hook, HttpBinding, Reader,
-    Recovery,
+    DeclaredCollection, Describe, EntryKind, Error, Exported, ExportedSlot, Hook, HttpBinding,
+    Reader, Recovery, SlotKind,
 };
 use sha2::{Digest, Sha256};
 
@@ -9,7 +9,7 @@ const DESCRIBE_MAGIC: usize = u32::MAX as usize;
 pub(super) fn read_slot(r: &mut Reader<'_>) -> Result<ExportedSlot, Error> {
     Ok(ExportedSlot {
         name: r.name()?,
-        kind: r.count()? as u32,
+        kind: SlotKind::try_from(r.count()? as u32)?,
         key: r.bytes()?,
         key_json: r.bytes()?,
         value: r.bytes()?,
@@ -72,21 +72,20 @@ impl Describe {
         let mut exported = Vec::new();
         for _ in 0..n {
             let export_start = r.at;
-            let kind = r.count()? as u32;
-            if kind > 5 {
-                return Err("Malformed: entry kind".into());
-            }
+            let kind = EntryKind::try_from(r.count()? as u32)?;
             let identity_bytes = r.bytes()?;
             let args = r.bytes()?;
             let result = r.bytes()?;
             let recovery = match (kind, r.count()?) {
-                (1, 1) => Some(match r.count()? {
+                (EntryKind::Transact, 1) => Some(match r.count()? {
                     0 => Recovery::Recovered,
                     1 => Recovery::Unrecovered,
                     2 => Recovery::Participating,
                     _ => return Err("Malformed: reply recovery".into()),
                 }),
-                (1, _) | (_, 1..) => return Err("Malformed: entry recovery option".into()),
+                (EntryKind::Transact, _) | (_, 1..) => {
+                    return Err("Malformed: entry recovery option".into());
+                }
                 (_, 0) => None,
             };
             let mut entry = Exported {
@@ -112,11 +111,14 @@ impl Describe {
                 slots_wire.push(&r.bytes[slots_start..r.at]);
             }
             entry.value = r.bytes()?;
-            if !matches!(kind, 2 | 4 | 5) && (!entry.slots.is_empty() || !entry.value.is_empty()) {
-                return Err("Malformed: call entry carries query schemas".into());
-            }
-            if kind == 5 {
-                entry.event_schemas()?;
+            match kind {
+                EntryKind::Event => drop(entry.event_schemas()?),
+                EntryKind::Query | EntryKind::Room => {}
+                EntryKind::Compute | EntryKind::Transact | EntryKind::Granted => {
+                    if !entry.slots.is_empty() || !entry.value.is_empty() {
+                        return Err("Malformed: call entry carries query schemas".into());
+                    }
+                }
             }
             exported.push(entry);
         }

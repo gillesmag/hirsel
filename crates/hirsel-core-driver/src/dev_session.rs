@@ -203,7 +203,7 @@ impl Session {
             }
             let Ok(path) = entry_path(&old) else { continue };
             let mut candidates = release.describe.exported.iter().filter(|entry| {
-                entry.kind == 2
+                entry.kind == hirsel_sdk::EntryKind::Query
                     && entry.args_fp == args_fp
                     && entry_path(&entry.identity).ok() == Some(path)
             });

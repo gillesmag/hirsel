@@ -135,7 +135,9 @@ fn render(bytes: &[u8]) -> Result<String, Error> {
         writeln!(
             out,
             "entry {} {name} {:x} {:x} {revision}",
-            entry.kind, entry.args_fp, entry.result_fp
+            entry.kind.tag(),
+            entry.args_fp,
+            entry.result_fp
         )?;
     }
     for hook in description.hooks {

@@ -105,24 +105,25 @@ impl ClientSchema {
             record!(defs, "Open", "required":list(&capability), "hard":budget, "reserve":budget);
         let scope = record!(defs, "Scope", "place":bytes, "history":bytes, "principal":caller);
         let position = record!(defs, "Position", "stream":stream, "p":u64_ty);
-        let lifecycle =
-            sum!(defs, "IntentPhase", "Queued"[], "Preparing"[], "Persisted"[], "Sent"[]);
-        let pending = record!(defs, "PendingIntent", "intent":bytes, "order":u64_ty, "phase":lifecycle,
-            "entry":want, "arguments":option(&bytes), "position":option(&position));
-        let verdict = sum!(defs, "FateOutcome", "Runner"[outcome], "LocallyUnknown"[], "RequestMismatch"[],
+        // A persisted or sent intent holds a position on its StreamState's stream.
+        let lifecycle = sum!(defs, "IntentPhase", "Queued"[], "Preparing"[], "Persisted"[u64_ty], "Sent"[u64_ty]);
+        let pending = record!(defs, "PendingIntent", "intent":bytes, "order":u64_ty, "entry":want,
+            "arguments":bytes, "phase":lifecycle);
+        // Runner(outcome, deliveryVersion): only a delivered outcome has a version.
+        let verdict = sum!(defs, "FateOutcome", "Runner"[outcome, u64_ty], "LocallyUnknown"[],
             "LocalRefusal"[json!([13])]);
-        let fate = record!(defs, "Fate", "intent":bytes, "outcome":verdict, "deliveryVersion":option(&u64_ty));
+        let fate = record!(defs, "Fate", "intent":bytes, "outcome":verdict);
         let event = record!(defs, "Occurrence", "sub":u32_ty, "order":u32_ty, "payload":bytes);
         let recovery =
             record!(defs, "RecoveryIdentity", "scope":scope, "intent":bytes, "position":position);
         let capacity =
             record!(defs, "CapacityEnd", "required":budget, "hard":budget, "owed":list(&recovery));
-        let reason = sum!(defs, "EndReason", "Subscription"[outcome], "Closed"[], "Capacity"[capacity],
+        let reason = sum!(defs, "EndReason", "Subscription"[u32_ty, outcome], "Closed"[], "Capacity"[capacity],
             "CapabilityUnavailable"[capability], "Malformed"[], "Fenced"[], "StorageUnavailable"[]);
         let batch = record!(defs, "PublishedBatch", "version":option(&u64_ty), "complete":list(&u32_ty),
             "groups":list(&group), "events":list(&event), "fates":list(&fate));
         let gap = record!(defs, "PublishedGap", "after":option(&u64_ty), "handles":list(&u32_ty), "fates":list(&fate));
-        let ended = record!(defs, "PublishedEnd", "handle":option(&u32_ty), "reason":reason, "fates":list(&fate));
+        let ended = record!(defs, "PublishedEnd", "reason":reason, "fates":list(&fate));
         let publication = sum!(
             defs,
             "Publication",
