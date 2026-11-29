@@ -1,0 +1,3 @@
+# Equivalent to filetime's version probe with the pinned Rust 1.99 toolchain.
+buildscript.run = false
+cfgs = ["rust_199"]

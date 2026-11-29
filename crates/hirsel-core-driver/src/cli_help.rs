@@ -134,6 +134,13 @@ pub(crate) fn describe(command: &CommandSpec) -> serde_json::Value {
                 "package edit planned, applied, refused or held",
                 true,
             ),
+            ReadContract::Version => ("none", "local", "installation identity observed", false),
+            ReadContract::Upgrade => (
+                "toolchain",
+                "local",
+                "toolchain release resolved or request refused",
+                false,
+            ),
             ReadContract::Help => ("none", "local", "command schema read", false),
             ReadContract::Workloads => ("host", "operator_uid", "group page read", false),
             ReadContract::Workload => ("host_or_dev", "operator_uid", "serving state read", false),
@@ -162,7 +169,8 @@ pub(crate) fn describe(command: &CommandSpec) -> serde_json::Value {
             ReadContract::Operation => ("host", "operator_uid", "catalog row read", true),
         };
         let mode = match contract {
-            ReadContract::Deploy
+            ReadContract::Upgrade
+            | ReadContract::Deploy
             | ReadContract::Decision
             | ReadContract::Restore
             | ReadContract::PackageEdit => "submit",
@@ -177,12 +185,17 @@ pub(crate) fn describe(command: &CommandSpec) -> serde_json::Value {
         };
         let excludes: &[&[&str]] = if command.name == "deploy" {
             &[&["DIR", "--recipe"], &["--source", "--recipe"]]
+        } else if matches!(contract, ReadContract::Upgrade) {
+            &[&["--check", "--dry-run"], &["--version", "--prerelease"]]
         } else {
             &[]
         };
         spec["result"] = json!({"type":"finite", "v":1, "contract":mode,
             "target_kind":target, "authority":authority, "completion":predicate,
             "receipt":receipt, "credential_bearing":false, "mutually_exclusive":excludes});
+        if matches!(contract, ReadContract::Upgrade) {
+            spec["result"]["modes"] = json!({"--check":"read","--dry-run":"plan"});
+        }
         if matches!(
             contract,
             ReadContract::Deploy | ReadContract::Decision | ReadContract::Operation

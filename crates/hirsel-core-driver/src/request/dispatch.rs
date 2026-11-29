@@ -48,6 +48,11 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
         Err(error) => {
             use crate::cli::ParseError;
             let name = crate::cli::command_path(&args);
+            if matches!(name, "version" | "upgrade") {
+                return conclude(Outcome::Exit(crate::operator_cli::upgrade::invalid_parse(
+                    name, &args, error, json,
+                )));
+            }
             if matches!(name, "add" | "update") {
                 let plan = args
                     .iter()
@@ -107,6 +112,12 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
         crate::cli::Action::Invoke(invocation) => invocation,
     };
     match invocation {
+        Invocation::Version(request) => {
+            conclude(Outcome::Exit(crate::operator_cli::upgrade::version(request)))
+        }
+        Invocation::Upgrade(request) => {
+            conclude(Outcome::Exit(crate::operator_cli::upgrade::upgrade(request)))
+        }
         Invocation::SettingsDescribe(request) => {
             match request.positional.as_deref() {
                 None => {

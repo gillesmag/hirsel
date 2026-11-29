@@ -499,3 +499,8 @@ pub fn compiler_executable() -> io::Result<PathBuf> {
     let path = CStr::from_bytes_until_nul(&bytes).map_err(io::Error::other)?;
     Ok(PathBuf::from(OsStr::from_bytes(path.to_bytes())))
 }
+
+/// Metadata for the executable identified by the host's running image lookup.
+pub fn compiler_executable_metadata(executable: &Path) -> io::Result<std::fs::Metadata> {
+    executable.metadata()
+}

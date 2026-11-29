@@ -1,0 +1,15 @@
+[package]
+name = "hirsel-http"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "=0.8.5"
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider"] }
+
+[dev-dependencies]
+hirsel-guard = { path = "../hirsel-guard" }

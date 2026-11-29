@@ -500,18 +500,6 @@ impl Transport {
 
 /// The host's roots, the proxy from the environment, and the package source stall bound.
 fn http_agent(workers: Option<usize>) -> ureq::Agent {
-    use ureq::tls::{Certificate, RootCerts, TlsConfig};
-    let system_roots = rustls_native_certs::load_native_certs();
-    let roots = RootCerts::from(
-        system_roots
-            .certs
-            .iter()
-            .map(|der| Certificate::from_der(der.as_ref()).to_owned()),
-    );
-    let tls = TlsConfig::builder()
-        .root_certs(roots)
-        .unversioned_rustls_crypto_provider(rustls::crypto::ring::default_provider().into())
-        .build();
     let mut builder = ureq::Agent::config_builder().max_idle_connections_per_host(
         hirsel_config_schema::launch::FETCH_WORKERS.default.unwrap() as usize,
     );
@@ -521,7 +509,7 @@ fn http_agent(workers: Option<usize>) -> ureq::Agent {
             .max_idle_connections_per_host(workers);
     }
     builder
-        .tls_config(tls)
+        .tls_config(hirsel_http::native_tls())
         .timeout_per_read(Some(std::time::Duration::from_secs(60)))
         .build()
         .new_agent()

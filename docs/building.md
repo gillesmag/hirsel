@@ -16,12 +16,19 @@ capabilities. The driver's internals are in
 ## The installation
 
 Install the toolchain on Linux x86_64 (glibc 2.28+) or macOS arm64 (Apple Silicon,
-macOS 26+) with `curl -fsSL https://hirsel.ai/install.sh | sh`. The installed toolchain
-ships the Linux x86_64/aarch64 and macOS arm64 targets. Re-run the installer
-to upgrade, or set `HIRSEL_VERSION` to pin a specific release tag.
-The supported install channel is `curl | sh`. macOS binaries are ad-hoc signed, not
-notarized; a browser-downloaded tarball keeps the browser's quarantine attribute, so run
-`xattr -dr com.apple.quarantine <dir>` after unpacking it.
+macOS 26+) with `curl -fsSL https://hirsel.ai/install.sh | sh`. Re-run
+the installer to install a new release. Set `HIRSEL_VERSION` on the shell
+side of the pipe to pin the release.
+
+```sh
+curl -fsSL https://hirsel.ai/install.sh | env HIRSEL_VERSION=v0.4.1-pre sh
+```
+
+The standalone installer exposes `~/.hirsel/bin/hirsel` by default. Set
+`HIRSEL_INSTALL_DIR` on the shell side of the pipe to install at a specific
+prefix. Use your package manager for an installation that it owns. The shipped
+macOS binaries carry ad-hoc signatures. macOS may enforce quarantine and
+Gatekeeper policy on files acquired through a browser.
 
 An installation is a relocatable prefix containing `hirsel`, the published `core` and `std`
 images (including prebuilt release standard-library objects), the toolchain packages, target
@@ -46,6 +53,13 @@ Your program binds a bundled library by major version in `hirsel.hcfg`, for exam
 
 See section 2 of [Packages](spec/packages.md). `buck2 build //:hirsel-toolchain` packs
 each one from its directory under `core/programs/`, binding its dependencies by major.
+
+`hirsel version` shows the local installation and `hirsel version --json`
+reports the same facts for scripts. On a managed prefix, use `hirsel upgrade
+--check` to discover a release or `hirsel upgrade --dry-run` to see the asset,
+checksum and target prefix. These options leave the installation untouched.
+See the [CLI contract](spec/cli.md#toolchain-version-and-upgrade) for exits and
+release selection.
 
 `hirsel --version` prints the toolchain version, compiler identity and registered
 runtime archive identities by target.

@@ -446,3 +446,8 @@ pub fn prefault_capture(bytes: &mut [std::mem::MaybeUninit<u8>]) {
 }
 
 pub use std::env::current_exe as compiler_executable;
+
+/// Metadata for the executable identified by the host's running image lookup.
+pub fn compiler_executable_metadata(_executable: &Path) -> io::Result<std::fs::Metadata> {
+    std::fs::metadata("/proc/self/exe")
+}

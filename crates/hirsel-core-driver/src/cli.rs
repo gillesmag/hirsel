@@ -104,6 +104,10 @@ macro_rules! commands {
 }
 
 commands! {
+    "version", "version [--json]", "Show the running Hirsel installation.";
+        [Version] Version(VersionOption), None: HELP, Json as Once;
+    "upgrade", "upgrade [--check | --dry-run] [--version <ver> | --prerelease] [--json]", "Check or plan a toolchain upgrade.";
+        [Upgrade] Upgrade(UpgradeOption), None: HELP, UpgradeCheck as Once, UpgradeDryRun as Once, UpgradeVersion as Once, UpgradePrerelease as Once, Json as Once;
     "help", "help [COMMAND PATH] [--json]", "Show commands or help for one command.";
         [Help] Help(HelpOption), Many: HELP, Json;
     "op", "op <get|decide>", "Inspect an operator request.";

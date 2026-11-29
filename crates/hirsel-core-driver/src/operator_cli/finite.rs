@@ -40,6 +40,25 @@ impl Display for Failure {
 impl std::error::Error for Failure {}
 
 impl Failure {
+    pub(crate) fn distribution(failure: hirsel_distribution::Failure) -> Self {
+        let exit = match failure.code.exit() {
+            1 => Exit::Negative,
+            2 => Exit::Invalid,
+            _ => Exit::Blocked,
+        };
+        Self {
+            exit,
+            code: failure.code.name(),
+            detail: failure.detail,
+            field: failure.field,
+            retry: if matches!(exit, Exit::Blocked) {
+                "read"
+            } else {
+                "none"
+            },
+        }
+    }
+
     pub(crate) fn input(field: &'static str, detail: impl Display) -> Self {
         Self {
             exit: Exit::Invalid,

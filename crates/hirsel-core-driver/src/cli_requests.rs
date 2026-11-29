@@ -1,6 +1,20 @@
 //! Typed arguments shared by commands with the same interpreter.
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VersionOption {
+    Json,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpgradeOption {
+    UpgradeCheck,
+    UpgradeDryRun,
+    UpgradeVersion(String),
+    UpgradePrerelease,
+    Json,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HelpOption {
     Json,
 }

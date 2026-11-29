@@ -3,6 +3,63 @@
 Run `hirsel help` for the command catalog. Use `hirsel help <command>` for
 the options accepted by a command.
 
+## Toolchain version and upgrade
+
+`hirsel --version` prints the compiler version, compiler identity, documentation
+URL and all registered runtime identities. It accepts no additional arguments.
+
+`hirsel version [--json]` inspects the running executable before project
+discovery. It makes no network requests and writes no files. The human output
+starts with `hirsel <version>`, then prints one row each for `commit`,
+`compiler`, `toolchain sha256`, `target`, `prefix`, `install` and `receipt`.
+Unknown facts print `unknown`. An absent receipt prints `none`. Source builds
+use the driver crate's version when no release version was embedded.
+
+With `--json`, the finite v1 document has command `version`, contract `read`,
+null `target` and `operation`, and outcome `Observed` with effect `none`.
+The result contains `version`, `commit`, `compiler`, `toolchain_sha256`,
+`target`, `install_prefix`, `install_method` and `receipt`. The whole-archive
+digest is available from a verified local receipt. Unavailable facts are null.
+Non-UTF-8 paths are null in JSON and byte-escaped in terminal output.
+Install methods are `standalone`, `legacy-standalone`, `homebrew`, `pacman`,
+`nix`, `dev-checkout` and `unknown`. An inactive managed binary reports its own
+receipt. Malformed or mismatched ownership records yield `unknown`.
+
+`hirsel upgrade [--check | --dry-run] [--version <ver> | --prerelease] [--json]`
+checks the local owner before accessing release metadata. Each option may
+appear once. The mode options are mutually exclusive, as are the release
+options. A pin accepts an exact SemVer 2.0 version with an optional leading
+`v`. Check and dry-run resolve the selected host asset and verify its checksum
+row. They download no toolchain archive and make no changes to the prefix.
+Use one of these modes in builds that only support upgrade inspection.
+
+By default Hirsel reads the published stable channel, falling back to the
+latest release if stable is absent. `--prerelease` reads the latest channel
+even when it points to a stable release. Automatic selection never downgrades
+or switches between different tags of equal SemVer precedence. An exact pin
+bypasses the channel file and may select an older version or another build of
+the same version. A recorded tag with a different checksum is refused. Release
+discovery uses static HTTPS metadata and does not list releases over the
+GitHub API. An unavailable channel or manifest is a failure.
+
+Check returns 1 with a result when a change is available. Dry-run returns 0
+and prints the selected version, asset, expected SHA-256 and prefix. Both
+return 0 for an equal or newer local installation. The finite JSON document
+has command `upgrade`, contract `read` for check or `plan` for dry-run, the
+host triple in `target` when known and null `operation`. The result contains
+`status,current,selected,channel,prefix,asset,sha256`. Versions omit the
+leading `v`. Channel is `default`, `prerelease` or `exact`. Status is
+`current`, `ahead`, `available` or `planned`. A plan with a change has
+outcome `Planned`. Reads have outcome `Observed`. Both have effect `none`.
+
+Failures carry a null result and a typed error. Ownership, host and integrity
+refusals exit 1 with `Refused`. Invalid arguments and inactive installations
+exit 2 with `Invalid`. Transient transport and filesystem failures exit 75
+with `Blocked`. JSON output is one compact document and newline with no
+progress messages. Recovery text is in `next`. Externally managed installations
+are refused locally with the appropriate package-manager action when known.
+A legacy standalone installation must be enrolled through the shell installer.
+
 ## Operator reads
 
 `hirsel op get host/CATALOG/REQUEST [--wait[=DURATION]] [--context NAME|/ABSOLUTE/FILE] [--json]`

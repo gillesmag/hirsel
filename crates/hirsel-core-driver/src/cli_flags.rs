@@ -100,6 +100,10 @@ flags! {
     ProfMinDeltaPct ["--min-delta-pct"] "PERCENT" => "Omit matched functions below this absolute change (default 1.0).";
     ProfTimeout ["--timeout-ms"] "MS" => "Interrupt the statement after this many milliseconds (default 5000).";
     ProfFormat ["--format"] "pprof" => "Write standard pprof protobuf.";
+    UpgradeCheck ["--check"] => "Check whether a toolchain change is available.";
+    UpgradeDryRun ["--dry-run"] => "Show the selected asset and checksum.";
+    UpgradeVersion ["--version"] "<ver>" => "Select an exact SemVer release, including an older release.";
+    UpgradePrerelease ["--prerelease"] => "Select the latest release, including prereleases.";
     Json ["--json"] => "Print structured JSON.";
     SourceCore ["--source-core"] => "Check supplied core and std sources.";
     SourceStd ["--source-std"] => "Check std from source instead of its product.";

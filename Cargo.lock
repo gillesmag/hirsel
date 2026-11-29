@@ -736,6 +736,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
+name = "filetime"
+version = "0.2.30"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
+dependencies = [
+ "cfg-if",
+ "libc",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1042,6 +1052,7 @@ dependencies = [
  "hirsel-core-syntax",
  "hirsel-cranelift",
  "hirsel-data",
+ "hirsel-distribution",
  "hirsel-guard",
  "hirsel-host-tools",
  "hirsel-intern",
@@ -1296,6 +1307,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-distribution"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "hirsel-guard",
+ "hirsel-http",
+ "rustix",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tar",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "hirsel-exec-helper"
 version = "0.1.0"
 dependencies = [
@@ -1318,6 +1346,16 @@ dependencies = [
  "hirsel-guard",
  "libc",
  "object 0.40.0",
+]
+
+[[package]]
+name = "hirsel-http"
+version = "0.1.0"
+dependencies = [
+ "hirsel-guard",
+ "rustls",
+ "rustls-native-certs",
+ "ureq",
 ]
 
 [[package]]
@@ -1412,13 +1450,12 @@ dependencies = [
  "hirsel-core-syntax",
  "hirsel-guard",
  "hirsel-host-tools",
+ "hirsel-http",
  "hirsel-reviewed-corpus",
  "libc",
  "miniz_oxide",
  "ring",
  "rustix",
- "rustls",
- "rustls-native-certs",
  "serde",
  "serde_json",
  "sha1-checked",
@@ -2335,6 +2372,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "tar"
+version = "0.4.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f6221d9a6003c78398e3b239969f352578258df48c8eb051caadae0015bc840"
+dependencies = [
+ "filetime",
+ "libc",
 ]
 
 [[package]]
