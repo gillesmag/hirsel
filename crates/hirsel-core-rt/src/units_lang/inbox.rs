@@ -158,7 +158,7 @@ pub unsafe extern "C" fn hirsel_core_conn_receive_until(
     at: u64,
     site: u64,
 ) -> ReceiveOutcome {
-    let deadline = (present != 0).then(|| crate::channel::ReceiveDeadline::new(clock, at));
+    let deadline = (present != 0).then(|| crate::host_input::ReceiveDeadline::new(clock, at));
     // SAFETY: by the contract; this form never parks returning.
     unsafe { conn_receive::<false>(context, inbox, dest, site, true, false, deadline) }
         .unwrap_or_else(|| unreachable!())
@@ -198,7 +198,7 @@ unsafe fn conn_receive<const REC: bool>(
     site: u64,
     wait: bool,
     resumed: bool,
-    mut deadline: Option<crate::channel::ReceiveDeadline>,
+    mut deadline: Option<crate::host_input::ReceiveDeadline>,
 ) -> Option<ReceiveOutcome> {
     use hirsel_core_layout::event::{CHANNEL_CLOSED, CHANNEL_EMPTY};
     // Receive events use the implicit inbox. Its arrivals carry the

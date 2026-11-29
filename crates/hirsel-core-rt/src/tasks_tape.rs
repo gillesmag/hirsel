@@ -244,7 +244,10 @@ impl Scheduler {
     /// Record writes a turn's inputs in two places: CANCEL before its
     /// cancels, then WAKE and DONE at its readiness. Replay takes each at the
     /// same place: `readiness` false takes only CANCEL, true takes the rest.
-    pub(super) unsafe fn take_tape_inputs(&mut self, readiness: bool) {
+    pub(crate) unsafe fn take_tape_inputs(&mut self, phase: crate::host_input::WakePhase) {
+        if self.tape.is_none() {
+            return;
+        }
         // SAFETY: idle owns tasks; retirement removes queued requests.
         unsafe {
             for task in std::mem::take(&mut self.outside_cancels) {
@@ -262,7 +265,9 @@ impl Scheduler {
                 use crate::tape::schedule::Turn;
                 loop {
                     let turn = group.turn();
-                    if !readiness && !matches!(turn, Turn::Cancel(_)) {
+                    if phase == crate::host_input::WakePhase::Cancellation
+                        && !matches!(turn, Turn::Cancel(_))
+                    {
                         break;
                     }
                     let id = match turn {

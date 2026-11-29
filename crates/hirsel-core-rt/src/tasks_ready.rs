@@ -1,11 +1,11 @@
 #[cfg(test)]
 use super::ReadyArm;
 
-pub(super) fn ready_scratch_bytes() -> usize {
+pub(crate) fn ready_scratch_bytes() -> usize {
     crate::units::memory().map_or(4096, |memory| memory.ready_scratch_bytes())
 }
 
-pub(super) fn release_ready_scratch<T>(scratch: &mut Vec<T>, bytes: usize) {
+pub(crate) fn release_ready_scratch<T>(scratch: &mut Vec<T>, bytes: usize) {
     if scratch.capacity() > bytes / size_of::<T>() {
         *scratch = Vec::new();
     }

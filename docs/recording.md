@@ -841,6 +841,10 @@ The payer receives foreign refund credits at its mailbox drain. At a task
 bind the credit belongs to the pump. Inside an operation it belongs to the
 take point reached by that operation.
 
+At a scheduler pump the input boundary applies outside cancellations before
+effective readiness and applies expired timers last. Each live ready keeps the
+identity of the parked operation captured for this turn.
+
 For a provider transition supplied in full, the first pre-issue park uses `WAIT`,
 an immediate result uses `OP`, and a pending issue uses `ISSUE` and its later `DONE`.
 An outside refusal returned before queueing is an immediate result. A failure after

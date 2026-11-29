@@ -404,7 +404,7 @@ unsafe fn trim_run_heap(root: *mut Task) {
 
 use stop::{recycle_ended, release_idle, switch_to_idle, switch_to_idle_exit, switch_to_task};
 
-struct Scheduler {
+pub(crate) struct Scheduler {
     #[cfg(feature = "prof")]
     prof_id: u64,
     share_heap: bool,
@@ -712,29 +712,7 @@ impl Scheduler {
         }
     }
 
-    /// One scheduler turn's wakes, before any pop: cancellation requests, then
-    /// readiness, then expired timers.
-    ///
-    /// A cancellation request takes effect at its CANCEL event, which the
-    /// requesting task emitted before this turn. A ready takes effect at the
-    /// turn that takes it: that is the wake's moment (REPLAY-SPEC section 3,
-    /// step 3), wherever and whenever `hirsel_core_ready` was called. So every
-    /// request recorded before the turn precedes every ready taken at it, and a
-    /// cancel and a ready pending together (with or without events between
-    /// them) resolve to the cancellation: W fails Cancelled with no issue, I
-    /// aborts with Cancel. The order is a function of the recorded events and
-    /// the turn, so replay reproduces it. A ready taken at an earlier turn has
-    /// already woken the operation, and a later request applies at the task's
-    /// next cancellation point (CONC-7). Readiness before timers is the network
-    /// rule that readiness wins a tie with a deadline (net-proposal-999 D3).
-    unsafe fn capture_wakes(&mut self, captured: &mut Vec<ReadyArm>, net_timeout: i32) {
-        #[cfg(feature = "record")]
-        let tape = self.tape;
-        #[cfg(feature = "record")]
-        if tape.is_some() {
-            // SAFETY: idle owns every task and operation frame.
-            unsafe { self.take_tape_inputs(false) };
-        }
+    pub(crate) unsafe fn poll_arrivals_and_cancels(&mut self, net_timeout: i32) {
         self.poll_net(net_timeout);
         if !self.lang.is_null() {
             self.readies.port_pending.store(false, Ordering::Relaxed);
@@ -759,14 +737,9 @@ impl Scheduler {
                 }
             }
         }
-        // A recorded WAKE or DONE was written by the readiness below, after
-        // this turn's cancels, so replay takes it here: a task cancelled in
-        // the same turn is still queued ahead of the one the input readies.
-        #[cfg(feature = "record")]
-        if tape.is_some() {
-            // SAFETY: idle owns every task and operation frame.
-            unsafe { self.take_tape_inputs(true) };
-        }
+    }
+
+    pub(crate) fn capture_posted(&mut self, captured: &mut Vec<ReadyArm>) {
         if self.readies.pending.swap(false, Ordering::Acquire) {
             std::mem::swap(&mut self.ready_tokens, &mut *self.readies.lock());
             self.parked.capture(self.ready_tokens.drain(..), captured);
@@ -844,7 +817,7 @@ impl Scheduler {
         }
     }
 
-    unsafe fn take_timers(&mut self) {
+    pub(crate) unsafe fn take_timers(&mut self) {
         if !self.timers.root.is_null() {
             #[cfg(test)]
             let sample = TIMER_SAMPLE.get();
@@ -855,24 +828,17 @@ impl Scheduler {
         }
     }
 
-    unsafe fn take_wakes(&mut self, net_timeout: i32) {
-        // SAFETY: the cooperative scheduler owns this whole dispatch turn.
-        unsafe {
-            let mut captured = std::mem::take(&mut self.ready_arms);
-            self.capture_wakes(&mut captured, net_timeout);
-            for ready in captured.drain(..) {
-                #[cfg(any(test, feature = "testing"))]
-                if let Some(script) = &self.script {
-                    script.pause(crate::schedule_script::PausePoint::ReadinessTaken {
-                        token: ready.token,
-                    });
-                }
-                self.apply_ready(ready);
-            }
-            release_ready_scratch(&mut captured, ready_scratch_bytes());
-            self.ready_arms = captured;
-            self.take_timers();
+    pub(crate) fn ready_batch(&mut self) -> &mut Vec<ReadyArm> {
+        &mut self.ready_arms
+    }
+
+    pub(crate) unsafe fn deliver_posted(&mut self, ready: ReadyArm) {
+        #[cfg(any(test, feature = "testing"))]
+        if let Some(script) = &self.script {
+            script.pause(crate::schedule_script::PausePoint::ReadinessTaken { token: ready.token });
         }
+        // SAFETY: the input owner pins the same parked operation until delivery.
+        unsafe { self.apply_ready(ready) };
     }
 
     /// A wait on something outside the run: a sync's ready still to come or a host provider's.
