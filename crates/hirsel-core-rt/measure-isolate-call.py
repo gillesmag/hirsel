@@ -230,11 +230,22 @@ def parked_sample(exe, shape, count, env):
             if proc.stdout.readline().strip() != 'ready':
                 return {'failed': proc.stderr.read().strip(), 'exit': proc.wait()}
             wait_parked(pid)
-            return read_mappings(pid)
+            sample = read_mappings(pid)
+            if shape < 2:
+                # Every helper must answer its own wake: a count that did not
+                # all register and resume is a failed sample, never a smaller one.
+                proc.stdin.write('\n')
+                proc.stdin.flush()
+                woken = proc.stdout.readline().strip()
+                if woken != 'woken':
+                    return {'failed': f'{count} parked waits did not all wake: {woken!r} '
+                                      f'{proc.stderr.read().strip()}', 'exit': proc.wait()}
+                sample['registered_waits'] = count
+            return sample
         finally:
             try:
                 proc.stdin.close()
-                proc.wait(timeout=10)
+                proc.wait(timeout=60)
             except subprocess.TimeoutExpired:
                 comm = subprocess.run(['ps', '-o', 'comm=', '-p', pid],
                                       capture_output=True, text=True).stdout.strip()
@@ -257,15 +268,7 @@ def measure_parked(engine, exe, env):
             sample = stable_sample(lambda: parked_sample(exe, shape, count, env))
             samples[count] = sample
             if 'failed' in sample:
-                print(f'{engine} {name} {count}: {sample["failed"]}', flush=True)
-                match = re.search(r'max_units=(\d+)', sample['failed'])
-                if count != PARKED_50K or not match:
-                    raise RuntimeError(f'parked fixture stopped at {count}: {sample["failed"]}')
-                # The admission count includes the root Unit.
-                count = int(match[1]) - 1
-                sample = stable_sample(lambda: parked_sample(exe, shape, count, env))
-                samples[count] = sample
-            if 'failed' in sample:
+                # The witness is the full count: a run that cannot hold it fails.
                 raise RuntimeError(f'parked fixture stopped at {count}: {sample["failed"]}')
             if count:
                 base = samples[0]

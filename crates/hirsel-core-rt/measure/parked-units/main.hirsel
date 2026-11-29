@@ -1,22 +1,36 @@
 // Shape 0 parks one empty helper per Unit. Shape 1 keeps 1024 payload bytes
 // live across the receive. Shape 2 holds a registered compute Place per list
 // entry. All dormant Places share the same code and have never run a call.
-fn parked(take live: bool) -> u64 waits {
+//
+// A helper hands the root the client of its own inbox and then receives on
+// it, so the root holds one wake path per helper. The root prints `ready`
+// once it holds every client; the sample is taken once the process is quiet,
+// when each helper waits on an empty inbox. On release the root sends each
+// helper its own number, joins it and compares the answer, and prints
+// `woken <n>` only when every one of the n waits answered with its payload.
+type Seat: cross {
+    home: Client[Client[u64]],
+    live: bool,
+}
+
+fn parked(take seat: Seat) -> u64 waits {
+    let Seat(home: take home, live: live) = take seat
     let mut state: Bytes = list.new()
     if live {
-        list.fill(mut state, 1024u64, 1u8)
+        list.fill(mut state, 1024u64, 7u8)
     }
-    let (keep, inbox): (Client[u8], Inbox[u8]) = result.unwrap(conn.new(1u64, bytes 0u64))
-    let got = conn.receive(inbox)
-    let _ = conn.try_send(keep, 0u8)
-    let base: u64 = if live {
-        int.widen(state[0])
+    let (keep, inbox): (Client[u64], Inbox[u64]) = result.unwrap(conn.new(1u64, bytes 0u64))
+    if let Error(_) = conn.send(home, take keep) {
+        return 0u64
+    }
+    let got = match conn.receive(inbox) {
+        Ok(v) => v,
+        Error(_) => return 0u64,
+    }
+    if live {
+        got + int.widen(state[1023u64])
     } else {
-        0u64
-    }
-    match got {
-        Ok(v) => base + int.widen(v),
-        Error(_) => base,
+        got
     }
 }
 
@@ -52,21 +66,46 @@ pub fn main(tasks: Tasks, input: Stdin, out: Stdout, argv: Args) -> Result[(), E
             return Error(Exit(status: 1))
         }
     } else {
-        let unit_bytes = if shape == 1u64 {
+        let live = shape == 1u64
+        let unit_bytes = if live {
             4096u64
         } else {
             1024u64
         }
+        let (home, reports): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(conn.new(
+            1u64, bytes 0u64))
         let mut handles: List[Task[u64]] = list.with_capacity(n)
+        let mut wakes: List[Client[u64]] = list.with_capacity(n)
         for _ in 0u64 .. n {
-            let handle = result.unwrap(task.spawn_unit(tasks, bytes unit_bytes, shape == 1u64,
-                parked))
+            let seat = Seat(home: conn.client(home), live: live)
+            let handle = match task.spawn_unit(tasks, bytes unit_bytes, take seat, parked) {
+                Ok(take h) => take h,
+                Error(_) => return Error(Exit(status: 3)),
+            }
             list.push(mut handles, take handle)
+            list.push(mut wakes, result.unwrap(conn.receive(reports)))
         }
         await_sample(input, out)
-        if list.len(handles) != n {
+        let extra: u64 = if live {
+            7u64
+        } else {
+            0u64
+        }
+        let mut woken = 0u64
+        for _ in 0u64 .. n {
+            let wake = option.unwrap(list.pop(mut wakes))
+            let handle = option.unwrap(list.pop(mut handles))
+            let payload = n - woken
+            result.unwrap(conn.send(wake, payload))
+            if result.unwrap(task.join(take handle)) != payload + extra {
+                return Error(Exit(status: 1))
+            }
+            woken = woken + 1u64
+        }
+        if woken != n {
             return Error(Exit(status: 1))
         }
+        result.unwrap(stdout.write(out, "woken\n"))
     }
     Ok(())
 }

@@ -1010,6 +1010,27 @@ Exclude only the shared image paid once. The target is at most 512 B per Place a
 25 MiB total on both 4 KiB Linux and 16 KiB Apple Silicon. The 64-byte hot slot in the
 design is part of that total. G8a/b cover parked Units separately.
 
+## PACK-18: Parked Unit density
+
+A parked Unit is one whose every task waits on something another Unit or the host
+settles. G8a and G8b count the cost of 50,000 of them above a pool that holds none.
+The witness is exact: the fixture spawns 50,000 helper Units, and each one hands the
+root the client of its own inbox and then receives on that inbox. The root holds
+50,000 clients before the sample, so every helper has a wake path. The sample reads
+the process's mappings once it is quiet, when each helper waits on an empty inbox. The
+root then sends every helper a number of its own, joins it and compares the answer.
+A run in which any helper fails to spawn, to register or to answer with its own
+payload fails the gate. A smaller count is never reported in place of 50,000.
+
+G8a parks helpers that hold no state of their own. G8b parks helpers that each keep
+1 KiB of live bytes across the receive and read them after the wake. Both report the
+empty pool's resident bytes and mappings apart from the growth the 50,000 Units add.
+The mapping count is the growth alone. Pinned reactor ring pages belong to the pool's
+fixed cost and are named with it.
+
+G4 times one wake: from the sender's commit of the item to the first instruction the
+woken Unit runs. A wake on a warm pool makes no mapping call.
+
 ## Gates
 
 The [slot activation law](../../crates/hirsel-code/src/tests.rs) checks
@@ -1020,6 +1041,9 @@ The [slot activation law](../../crates/hirsel-code/src/tests.rs) checks
 | G1a | compiled uncontained loaded call versus matched static direct call: at most 5 extra instructions and 2 ns |
 | G1c | bound-slot dispatch to first instruction at most 100 ns p50; `activate` at most 10 µs p99 with 16 workers dispatching; no shared-line write per call |
 | G3 | load of a cached 8 KiB module with 200 fixups at most 50 µs p50 and 250 µs p99; compile and load of an unseen 300-line release through Cranelift at most 30 ms p50 |
+| G4 | wake of a parked Unit to its first instruction at most 1 µs p50 and 3 µs p99, with no mapping call (PACK-18) |
+| G8a | 50,000 parked Units holding no state: at most 64 MiB and 256 mappings of growth, code in at most 4 mappings (PACK-18) |
+| G8b | 50,000 parked Units each holding 1 KiB live: at most 100 MiB and 256 mappings of growth (PACK-18) |
 | G8c | 50,000 dormant sync/dispatch Places, at most 512 B/Place and 25 MiB all-in above the shared image (PACK-17) |
 | G10 | hostile compiles: no pack host exit |
 | G11 | hostile runtime: no pack host exit other than the PACK-9 fault stop; dead cohorts fault |
