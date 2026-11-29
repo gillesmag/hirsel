@@ -684,6 +684,10 @@ its execution has ended leaves without running further. An embedded execution's 
 reported to its embedder and the process goes on. A process's own run exits with status
 102, as FAIL-15 says.
 
+A funding domain follows its bound Unit across worker threads. A registration or
+retirement running outside a Unit uses its own thread as the funding owner and
+parks on that thread. This rule also applies while the host runs an untied pool.
+
 A pack host's workers bind the Unit's execution for each turn. A recycled Unit ID
 belongs to the execution that next claims it. A stop wakes that execution's Units
 and waiters. The pool continues dispatching Units for other Places.

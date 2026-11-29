@@ -51,7 +51,10 @@ pub unsafe fn bind(unit: *mut ()) {
 #[inline(always)]
 pub fn funding_owner() -> usize {
     if untied() {
-        return identity();
+        let unit = current();
+        if !unit.is_null() {
+            return unit.addr();
+        }
     }
     THREAD.with(|v| ptr::from_ref(v).addr())
 }

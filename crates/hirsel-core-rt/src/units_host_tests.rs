@@ -81,6 +81,14 @@ fn run_host_pool_case() {
         exercise_place_stop(plan, pollers, case == "reused-stop");
         return;
     }
+    if case == "off-pool-funding" {
+        let result = launch_planned(plan, pollers, &|| u8::from(!off_pool_refunds()), 0).unwrap();
+        assert_eq!(
+            result, 0,
+            "each registration worker must post the other worker's refund"
+        );
+        return;
+    }
     let action = || {
         #[cfg(feature = "record")]
         if case == "verdicts" {
@@ -256,7 +264,7 @@ fn exercise_place_stop(plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Polle
     assert_eq!(SECOND_ENDED.load(Ordering::Acquire), 1);
 }
 
-fn check_place_stop(case: &str) {
+fn check_host_case(case: &str) {
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -374,10 +382,48 @@ fn stack_budget_exhaustion_stops_only_its_own_place() {
 
 #[test]
 fn stop_one_place_preserves_sibling_units() {
-    check_place_stop("sibling-stop");
+    check_host_case("sibling-stop");
 }
 
 #[test]
 fn stop_one_place_preserves_reused_sibling_unit() {
-    check_place_stop("reused-stop");
+    check_host_case("reused-stop");
+}
+
+#[test]
+fn off_pool_registration_workers_settle_separately() {
+    check_host_case("off-pool-funding");
+}
+
+fn off_pool_refunds() -> bool {
+    use crate::run_stop::ContainedWorker;
+    use hirsel_rt_kernel::funding::charge::{Charge, ChargeCell};
+    use std::sync::{Barrier, mpsc};
+
+    let (to_left, left) = mpsc::channel();
+    let (to_right, right) = mpsc::channel();
+    let settled = Barrier::new(2);
+    let settled = &settled;
+    std::thread::scope(|scope| {
+        let check = |send: mpsc::Sender<Arc<ChargeCell>>,
+                     receive: mpsc::Receiver<Arc<ChargeCell>>| {
+            ContainedWorker::scope(move |_| {
+                assert!(hirsel_rt_kernel::unit::untied() && running().is_none());
+                let funding = crate::limit::Scheduler::root(128);
+                // SAFETY: each worker owns its domain for both charge and drain.
+                let payer = unsafe { funding.payer() };
+                payer.admit(Some(32)).unwrap();
+                send.send(ChargeCell::new(Charge::new(payer, 32))).unwrap();
+                drop(receive.recv().unwrap());
+                settled.wait();
+                let posted = funding.pending() && funding.available() == 96;
+                funding.drain();
+                posted && funding.available() == 128
+            })
+            .unwrap()
+        };
+        let peer = scope.spawn(move || check(to_left, right));
+        let local = check(to_right, left);
+        peer.join().unwrap() && local
+    })
 }

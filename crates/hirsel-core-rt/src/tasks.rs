@@ -723,7 +723,7 @@ impl Scheduler {
                 hirsel_rt_kernel::readiness::quiescence::Decision::Park => {}
             }
         }
-        if hirsel_rt_kernel::unit::untied() {
+        if crate::units::running().is_some() {
             if vacate && self.mounted == 0 {
                 return Some(deadline);
             }
@@ -2247,7 +2247,7 @@ pub(crate) unsafe fn park_unit_alone(
     returnable: bool,
     spin: impl FnOnce() -> bool,
 ) -> bool {
-    if task.is_null() || !hirsel_rt_kernel::unit::untied() || !CALLBACK_TASK.get().is_null() {
+    if task.is_null() || crate::units::running().is_none() || !CALLBACK_TASK.get().is_null() {
         return false;
     }
     // SAFETY: the running task pins its run; only this thread uses it.
@@ -2767,7 +2767,7 @@ impl RunPtr {
                             && run.cancels.is_empty()
                             && !run.readies.has_pending()
                             && (run.has_outside_wait() || run.lang_waits());
-                        let untied = hirsel_rt_kernel::unit::untied();
+                        let untied = crate::units::running().is_some();
                         if wait_for_net {
                             trim_run_heap(root);
                         }

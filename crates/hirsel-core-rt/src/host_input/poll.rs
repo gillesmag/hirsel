@@ -4,7 +4,7 @@ use hirsel_rt_kernel::tasks::clock::HostDeadline;
 
 impl Scheduler {
     pub(in crate::tasks) fn poll_net(&mut self, timeout: i32) {
-        if !self.net.is_null() && hirsel_rt_kernel::unit::untied() {
+        if !self.net.is_null() && crate::units::running().is_some() {
             let readies = &self.readies;
             let net = self.net;
             // SAFETY: the run pins its registry; no task runs during polling.
