@@ -103,6 +103,12 @@ def python_gates(out, call, Raw):
     out.append("\n" + call("hirsel_script_test", name="test-upgrade-read", script="tools/tests/upgrade_read.py",
                            host=True, needs_llvm=False, data=["//tools/toolchain-dist:fixtures/synthetic_releases.py"],
                            files_env={"HIRSEL_UPGRADE_TEST_DRIVER": "//:hirsel-core-driver-bin-hirsel"}))
+    out.append("\n" + call("hirsel_script_test", name="test-upgrade-apply", script="tools/tests/upgrade_apply.py",
+                           host=True, needs_llvm=False,
+                           data=["tools/tests/upgrade_read.py", "//tools/toolchain-dist:fixtures/synthetic_releases.py"],
+                           files_env={"HIRSEL_UPGRADE_TEST_DRIVER": "//:hirsel-core-driver-bin-hirsel",
+                                      "HIRSEL_UPGRADE_TEST_WORKER": "//:hirsel-distribution-bin-hirsel-install",
+                                      "HIRSEL_UPGRADE_TEST_FAULT_WORKER": "//:hirsel-distribution-example-fault-worker"}))
     out.append("\n" + call("hirsel_script_test", name="test-buck2-client", script="tools/tests/buck2_client.py",
                            files_env=exporter, data=["//tools/buck2:bootstrap.py", "//tools/buck2:bootstrap_store.py", "//tools/buck2:bootstrap_llvm.py",
                                  "//tools/buck2:client.py", "//tools/buck2:generated.py", "//tools/buck2:merging.py",

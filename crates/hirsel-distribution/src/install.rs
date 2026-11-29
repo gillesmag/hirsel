@@ -12,8 +12,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const RECEIPT: &str = "install-receipt.json";
-const STATE: &str = ".install";
+pub(crate) const RECEIPT: &str = "install-receipt.json";
+pub(crate) const STATE: &str = ".install";
 const RECORD_LIMIT: u64 = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -57,7 +57,7 @@ pub struct Owner {
     pub install_id: String,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Receipt {
     pub v: u8,
@@ -72,14 +72,14 @@ pub struct Receipt {
     pub path: ReceiptPath,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ReceiptPath {
     pub policy: PathPolicy,
     pub status: PathStatus,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum PathPolicy {
     Manage,
@@ -87,7 +87,7 @@ pub enum PathPolicy {
     Preserve,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum PathStatus {
     Skipped,
@@ -98,7 +98,7 @@ pub enum PathStatus {
 
 pub type TagHistory = BTreeMap<String, Digest>;
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct History {
     pub v: u8,
@@ -244,9 +244,9 @@ impl Active {
 }
 
 #[derive(Deserialize)]
-struct BuildRecord {
-    commit: String,
-    hirsel_sha256: Digest,
+pub(crate) struct BuildRecord {
+    pub(crate) commit: String,
+    pub(crate) hirsel_sha256: Digest,
 }
 
 fn build_record(root: &Path) -> Option<BuildRecord> {
@@ -368,7 +368,7 @@ fn standalone(
     })
 }
 
-fn validate_receipt(
+pub(crate) fn validate_receipt(
     receipt: &Receipt,
     id: &str,
     prefix: &Path,
@@ -394,7 +394,7 @@ fn validate_receipt(
     Ok(())
 }
 
-fn valid_hex(s: &str, len: usize) -> bool {
+pub(crate) fn valid_hex(s: &str, len: usize) -> bool {
     s.len() == len
         && s.bytes()
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
@@ -465,7 +465,7 @@ fn read_record<T: DeserializeOwned>(path: &Path, require_owner: bool) -> io::Res
     serde_json::from_slice(&bytes).map_err(io::Error::other)
 }
 
-fn forbidden_prefix(prefix: &Path) -> bool {
+pub(crate) fn forbidden_prefix(prefix: &Path) -> bool {
     !prefix.is_absolute()
         || prefix.parent().is_none()
         || std::env::var_os("HOME")
@@ -505,7 +505,7 @@ fn refused(
     }
 }
 
-fn unknown(path: &Path, detail: String) -> Failure {
+pub(crate) fn unknown(path: &Path, detail: String) -> Failure {
     let path = display_path(path);
     Failure {
         next: vec!["hirsel version --json".into(),
@@ -521,7 +521,7 @@ fn install_command(prefix: &Path) -> String {
     )
 }
 
-fn shell_quote(text: &str) -> String {
+pub(crate) fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 

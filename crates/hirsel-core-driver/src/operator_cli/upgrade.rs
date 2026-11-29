@@ -4,8 +4,8 @@ use crate::{
     operator_cli::finite::{Envelope, Failure as CliFailure},
 };
 use hirsel_distribution::{
-    Channel, Code, Failure, Identity, Install, ReleaseSource, Status, UpgradeFacts, VersionFacts,
-    display_path,
+    Change, Channel, Code, Effect, Failure, Identity, Install, ReleaseSource, Status, UpgradeFacts,
+    VersionFacts, display_path, worker,
 };
 use serde_json::json;
 use std::path::Path;
@@ -151,7 +151,7 @@ pub(crate) fn upgrade(request: Request<UpgradeOption>) -> i32 {
     let target = crate::host::HOST_TARGET.triple();
     let mut envelope = Envelope::read("upgrade");
     envelope.contract = mode.contract();
-    let (channel, active, plan, status) = match read(options, mode, target) {
+    let (channel, active, plan, status, source) = match read(options, mode, target) {
         Ok(values) => values,
         Err(failure) => {
             if failure.code != Code::InvalidInput {
@@ -165,11 +165,40 @@ pub(crate) fn upgrade(request: Request<UpgradeOption>) -> i32 {
         current: Some(active.tag.version()),
         selected: plan.selected.version(),
         channel: channel.name(),
-        prefix: Some(active.prefix),
+        prefix: Some(active.prefix.clone()),
         asset: &plan.asset,
         sha256: plan.sha256,
     };
     envelope.target = json!(target);
+    if mode == Mode::Apply && status == Status::Available {
+        let applied = match worker::install(
+            &source,
+            &plan,
+            &active.prefix,
+            Some(&active.receipt),
+            active.receipt.path.policy,
+            "hirsel upgrade",
+            &(),
+        ) {
+            Ok(applied) => applied,
+            Err(failure) => return fail(envelope, failure, machine),
+        };
+        envelope.outcome = json!({"kind":"Installed","effect":"committed"});
+        let mut result = json!(facts);
+        result["status"] = json!(match &applied.change {
+            Change::Current => "recovered",
+            Change::Upgraded(_) => "upgraded",
+            Change::Downgraded(_) => "downgraded",
+            Change::Installed => "installed",
+        });
+        result["notes"] = json!(applied.notes);
+        envelope.result = result;
+        if machine {
+            return envelope.render(true);
+        }
+        worker::report(&applied, &plan.selected, &active.prefix);
+        return 0;
+    }
     if status == Status::Available {
         envelope.exit = 1;
     } else if status == Status::Planned {
@@ -208,6 +237,7 @@ fn read(
         hirsel_distribution::Active,
         hirsel_distribution::Plan,
         Status,
+        ReleaseSource,
     ),
     Failure,
 > {
@@ -235,13 +265,8 @@ fn read(
         (None, false) => Channel::Default,
     };
     let active = resolve_install(true)?.into_active()?;
-    if mode == Mode::Apply {
-        return Err(Failure::input(
-            "mode",
-            "this Hirsel build supports --check and --dry-run",
-        ));
-    }
-    let plan = ReleaseSource::published().resolve(&channel, target)?;
+    let source = ReleaseSource::published();
+    let plan = source.resolve(&channel, target)?;
     let status = plan.status(
         &channel,
         Some((&active.tag, active.receipt.archive_sha256)),
@@ -249,12 +274,16 @@ fn read(
         mode == Mode::DryRun,
     )?;
     active.check_retained(&plan)?;
-    Ok((channel, active, plan, status))
+    Ok((channel, active, plan, status, source))
 }
 
 fn fail(mut envelope: Envelope<'_>, mut failure: Failure, machine: bool) -> i32 {
+    envelope.outcome["effect"] = json!(failure.effect.name());
     if !machine {
         eprintln!("hirsel: {}: {}", failure.code.name(), failure.detail);
+        if failure.effect != Effect::None {
+            eprintln!("effect {}", failure.effect.name());
+        }
         for next in &failure.next {
             eprintln!("{next}");
         }

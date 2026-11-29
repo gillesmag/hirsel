@@ -21,6 +21,7 @@ COMPILER = """#!/usr/bin/env python3
 import json
 from pathlib import Path
 import sys
+import time
 
 root = Path(__file__).resolve().parent
 version = {version!r}
@@ -28,6 +29,8 @@ target = {target!r}
 if sys.argv[1:] == ["--version"]:
     if {smoke_failure!r}:
         sys.exit("synthetic smoke failure")
+    if not (root / "lib/libLLVM.so").is_file():
+        sys.exit("hirsel: error while loading shared libraries: libLLVM.so")
     print("hirsel " + version)
     print("compiler synthetic-release-fixture")
     print("docs https://hirsel.ai")
@@ -36,8 +39,12 @@ elif sys.argv[1:] == ["env", "--json"]:
                           installed_root=str(root), target=target,
                           products={{name: dict(registered=True, directory=str(root / "products" / name))
                                      for name in ("core", "std")}})))
-elif sys.argv[1:] == ["synthetic-resource"]:
-    print((root / {resource!r}).read_text(), end="")
+elif sys.argv[1:2] == ["synthetic-resource"]:
+    # Resolve the root once, then open a sibling late, as a running compiler does.
+    # The generation name comes from that root, not from this script's text, so
+    # one process reports exactly one tree.
+    time.sleep(float(sys.argv[2]) if len(sys.argv) > 2 else 0)
+    print(root.name, (root / {resource!r}).read_text(), end="")
 else:
     sys.exit("unknown synthetic fixture command")
 """
@@ -50,9 +57,19 @@ def _member(archive, path, data, mode=0o644):
     archive.addfile(info, io.BytesIO(data))
 
 
-def write_release(directory, version, targets=TARGETS, *,
-                  reported_version=None, reported_target=None, smoke_failure=False):
-    """Write the host archives and sums for one tag to an asset directory."""
+def _link(archive, path, target):
+    link = tarfile.TarInfo(path)
+    link.type = tarfile.SYMTYPE
+    link.linkname = target
+    archive.addfile(link)
+
+
+def write_release(directory, version, targets=TARGETS, *, reported_version=None,
+                  reported_target=None, smoke_failure=False, omit=(), extra=None):
+    """Write the host archives and sums for one tag to an asset directory.
+
+    `omit` drops members by path; `extra(archive)` appends raw members.
+    """
     directory.mkdir(parents=True, exist_ok=True)
     rows = []
     for target in targets:
@@ -63,24 +80,29 @@ def write_release(directory, version, targets=TARGETS, *,
         with asset.open("wb") as output, gzip.GzipFile(
             fileobj=output, filename="", mode="wb", mtime=0
         ) as compressed, tarfile.open(fileobj=compressed, mode="w") as archive:
-            _member(archive, "hirsel", compiler, 0o755)
-            _member(archive, RESOURCE, f"SYNTHETIC Hirsel {version} for {target}\n".encode())
-            _member(archive, "SYNTHETIC-RELEASE-FIXTURE", b"Test data only.\n")
+            def member(path, data, mode=0o644):
+                if path not in omit:
+                    _member(archive, path, data, mode)
+            member("hirsel", compiler, 0o755)
+            member(RESOURCE, f"SYNTHETIC Hirsel {version} for {target}\n".encode())
+            member("SYNTHETIC-RELEASE-FIXTURE", b"Test data only.\n")
             build = dict(synthetic=True, commit="0" * 40,
                          hirsel_sha256=hashlib.sha256(compiler).hexdigest())
-            _member(archive, "hirsel-build.json", json.dumps(build).encode())
-            registration = dict(synthetic=True, products={name: f"products/{name}"
-                                                         for name in ("core", "std")})
-            _member(archive, "hirsel-core-toolchain.json", json.dumps(registration).encode())
+            member("hirsel-build.json", json.dumps(build).encode())
+            registration = dict(version=8, synthetic=True, source_targets=[], runtimes=[],
+                                products={name: f"products/{name}" for name in ("core", "std")},
+                                exec_helpers={}, links={})
+            member("hirsel-core-toolchain.json", json.dumps(registration).encode())
             for name in ("core", "std"):
-                _member(archive, f"products/{name}/SYNTHETIC", b"Test product.\n")
+                member(f"products/{name}/SYNTHETIC", b"Test product.\n")
+            member("lib/libLLVM.so.23", b"SYNTHETIC LLVM\n")
+            _link(archive, "lib/libLLVM.so", "libLLVM.so.23")
             if target == "aarch64-apple-darwin":
                 kit = "libexec/hirsel/darwin-foreign"
-                _member(archive, f"{kit}/darwin-cc", b"#!/bin/sh\nexit 0\n", 0o755)
-                link = tarfile.TarInfo(f"{kit}/darwin-cxx")
-                link.type = tarfile.SYMTYPE
-                link.linkname = "darwin-cc"
-                archive.addfile(link)
+                member(f"{kit}/darwin-cc", b"#!/bin/sh\nexit 0\n", 0o755)
+                _link(archive, f"{kit}/darwin-cxx", "darwin-cc")
+            if extra:
+                extra(archive)
         rows.append(f"{hashlib.sha256(asset.read_bytes()).hexdigest()}  {asset.name}\n")
     sums = "".join(rows).encode()
     (directory / "SHA256SUMS").write_bytes(sums)

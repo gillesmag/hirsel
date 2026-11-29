@@ -1,0 +1,425 @@
+//! The private `hirsel-install-<target>` worker behind the bootstrap script,
+//! and the in-process apply used by `hirsel upgrade`.
+//!
+//! `prepare` resolves, preflights and downloads without touching the prefix.
+//! `apply` reopens those private inputs, rehashes the archive descriptor and
+//! runs the prefix transaction. `uninstall` removes an owned installation.
+use crate::{
+    Applied, Change, Channel, Code, Digest, Failure, Hooks, Locked, PathPolicy, Plan, Receipt,
+    ReleaseSource, Request, Result, Status, Tag, display_path, fsx, install::shell_quote,
+    release::checksum, transaction::Recovery,
+};
+use rustix::fs::{Mode, OFlags, open};
+use serde::{Deserialize, Serialize};
+use std::{
+    ffi::OsString,
+    fs::File,
+    io::Write,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+};
+
+use crate::host::HOST;
+
+const PLAN: &str = "plan.json";
+const SUMS: &str = "SHA256SUMS";
+const ARCHIVE: &str = "archive.tar.gz";
+const EXPECTED: &str = "expected-sha256";
+const READY: &str = "ready";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Prepared {
+    v: u8,
+    prefix: PathBuf,
+    target: String,
+    tag: Tag,
+    asset: String,
+    sha256: Digest,
+    path: PathPolicy,
+    expect: Option<Receipt>,
+}
+
+/// Download `plan` privately and run the transaction against the receipt the
+/// caller planned from. The CLI calls this in-process.
+pub fn install(
+    source: &ReleaseSource,
+    plan: &Plan,
+    prefix: &Path,
+    expect: Option<&Receipt>,
+    path: PathPolicy,
+    installed_by: &'static str,
+    hooks: &dyn Hooks,
+) -> Result<Applied> {
+    let private = tempfile::Builder::new()
+        .prefix("hirsel-download-")
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir()
+        .map_err(fsx::io_failure("create private download directory"))?;
+    let mut archive = source
+        .download(plan, private.path(), Default::default())?
+        .into_file();
+    let locked = Locked::open(prefix, &plan.target, expect.is_none())?
+        .ok_or_else(|| Failure::new(Code::StaleInstall, "the installation disappeared"))?;
+    locked.apply(
+        Request {
+            plan,
+            archive: &mut archive,
+            installed_by,
+            path,
+            expect,
+        },
+        hooks,
+    )
+}
+
+/// Run the worker with `args` (without argv[0]) and return its exit status.
+pub fn main(args: Vec<OsString>, hooks: &dyn Hooks) -> i32 {
+    let mut args = args.into_iter();
+    let result = match args.next().as_ref().and_then(|verb| verb.to_str()) {
+        Some("prepare") => options(args).and_then(prepare),
+        Some("apply") => options(args).and_then(|options| apply(options, hooks)),
+        Some("uninstall") => options(args).and_then(|options| uninstall(options, hooks)),
+        _ => Err(Failure::input(
+            "arguments",
+            "usage: hirsel-install prepare|apply|uninstall [options]",
+        )),
+    };
+    match result {
+        Ok(code) => code,
+        Err(failure) => {
+            eprintln!(
+                "hirsel-install: {}: {}",
+                failure.code.name(),
+                failure.detail
+            );
+            if failure.effect != crate::Effect::None {
+                eprintln!("effect {}", failure.effect.name());
+            }
+            for next in &failure.next {
+                eprintln!("next {next}");
+            }
+            failure.code.exit()
+        }
+    }
+}
+
+#[derive(Default)]
+struct Options {
+    dir: Option<PathBuf>,
+    check: bool,
+    dry_run: bool,
+    version: Option<String>,
+    prerelease: bool,
+    prefix: Option<PathBuf>,
+    no_modify_path: bool,
+    asset_base: Option<String>,
+}
+
+fn options(args: impl Iterator<Item = OsString>) -> Result<Options> {
+    let mut options = Options::default();
+    let mut args = args.peekable();
+    let invalid = |detail: String| Failure::input("arguments", detail);
+    while let Some(arg) = args.next() {
+        let flag = arg
+            .to_str()
+            .ok_or_else(|| invalid("arguments must be UTF-8".into()))?
+            .to_owned();
+        let mut value = || {
+            args.next()
+                .ok_or_else(|| invalid(format!("{flag} requires a value")))
+        };
+        match flag.as_str() {
+            "--dir" => options.dir = Some(value()?.into()),
+            "--prefix" => options.prefix = Some(value()?.into()),
+            "--version" => {
+                let text = value()?;
+                options.version = Some(
+                    text.into_string()
+                        .map_err(|_| invalid("--version must be UTF-8".into()))?,
+                );
+            }
+            "--asset-base" => {
+                let text = value()?;
+                options.asset_base = Some(
+                    text.into_string()
+                        .map_err(|_| invalid("--asset-base must be UTF-8".into()))?,
+                );
+            }
+            "--check" => options.check = true,
+            "--dry-run" => options.dry_run = true,
+            "--prerelease" => options.prerelease = true,
+            "--no-modify-path" => options.no_modify_path = true,
+            other => return Err(invalid(format!("unknown option {other}"))),
+        }
+    }
+    if options.check && options.dry_run {
+        return Err(Failure::input(
+            "mode",
+            "--check and --dry-run are mutually exclusive",
+        ));
+    }
+    if options.version.is_some() && options.prerelease {
+        return Err(Failure::input(
+            "version",
+            "--version and --prerelease are mutually exclusive",
+        ));
+    }
+    Ok(options)
+}
+
+fn prefix(options: &Options) -> Result<PathBuf> {
+    if let Some(prefix) = &options.prefix {
+        return Ok(prefix.clone());
+    }
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|home| home.is_absolute())
+        .ok_or_else(|| Failure::input("prefix", "HOME is not set; pass --prefix"))?;
+    Ok(home.join(".hirsel"))
+}
+
+fn private_dir(options: &Options) -> Result<&Path> {
+    let dir = options
+        .dir
+        .as_deref()
+        .ok_or_else(|| Failure::input("dir", "--dir names the private working directory"))?;
+    let meta = dir
+        .symlink_metadata()
+        .map_err(|error| Failure::filesystem("inspect private directory", error))?;
+    if !dir.is_absolute()
+        || !meta.is_dir()
+        || meta.mode() & 0o077 != 0
+        || meta.uid() != rustix::process::geteuid().as_raw()
+    {
+        return Err(Failure::new(
+            Code::UnownedPrefix,
+            "--dir must be an absolute private directory",
+        ));
+    }
+    Ok(dir)
+}
+
+fn source(options: &Options) -> Result<ReleaseSource> {
+    match options.asset_base.as_deref() {
+        None => Ok(ReleaseSource::published()),
+        Some(base) if base.starts_with("file://") => {
+            ReleaseSource::pinned_directory(Path::new(&base["file://".len()..]))
+        }
+        Some(base) => ReleaseSource::pinned_https(base),
+    }
+}
+
+fn prepare(options: Options) -> Result<i32> {
+    let dir = private_dir(&options)?.to_owned();
+    let channel = match (&options.version, options.prerelease) {
+        (Some(version), _) => Channel::Exact(version.parse()?),
+        (None, true) => Channel::Prerelease,
+        (None, false) => Channel::Default,
+    };
+    let (prefix, active) = Locked::inspect(&prefix(&options)?, HOST)?;
+    let source = source(&options)?;
+    let plan = source.resolve(&channel, HOST)?;
+    let current = active
+        .as_ref()
+        .map(|active| (&active.tag, active.receipt.archive_sha256));
+    let history = active
+        .as_ref()
+        .map(|active| active.history.clone())
+        .unwrap_or_default();
+    let status = plan.status(&channel, current, &history, options.dry_run)?;
+    if let Some(active) = &active {
+        active.check_retained(&plan)?;
+    }
+    let selected = plan.selected.version();
+    let shown = display_path(&prefix);
+    let was = active
+        .as_ref()
+        .map(|active| active.tag.version().to_string());
+    match (status, &was) {
+        (Status::Current, Some(current)) => {
+            println!("Hirsel {current} is up to date.");
+            return Ok(0);
+        }
+        (Status::Ahead, Some(current)) => {
+            println!("Keeping Hirsel {current} (selected {selected}).");
+            return Ok(0);
+        }
+        _ => {}
+    }
+    if options.check {
+        match &was {
+            None => println!("Hirsel {selected} is available to install."),
+            Some(current) => println!("Hirsel {current} → {selected} is available."),
+        }
+        return Ok(1);
+    }
+    if options.dry_run {
+        match &was {
+            None => println!("Would install Hirsel {selected} in {shown}."),
+            Some(current) => println!("Would install Hirsel {selected} (was {current})."),
+        }
+        println!("asset {}", plan.asset);
+        println!("sha256 {}", plan.sha256);
+        return Ok(0);
+    }
+    let path = match (&active, options.no_modify_path) {
+        (Some(active), _) => active.receipt.path.policy,
+        (None, true) => PathPolicy::NoModify,
+        (None, false) => PathPolicy::Manage,
+    };
+    let archive = source.download(&plan, &dir, Default::default())?;
+    archive
+        .persist_noclobber(dir.join(ARCHIVE))
+        .map_err(|error| Failure::filesystem("keep downloaded archive", error.error))?;
+    let prepared = Prepared {
+        v: 1,
+        prefix,
+        target: HOST.into(),
+        tag: plan.selected.clone(),
+        asset: plan.asset.clone(),
+        sha256: plan.sha256,
+        path,
+        expect: active.map(|active| active.receipt),
+    };
+    let mut record = serde_json::to_vec(&prepared).expect("plan serializes");
+    record.push(b'\n');
+    for (name, bytes) in [
+        (PLAN, record),
+        (SUMS, plan.sums.clone()),
+        (EXPECTED, format!("{}\n", plan.sha256).into_bytes()),
+        (READY, Vec::new()),
+    ] {
+        private_file(&dir.join(name), &bytes)?;
+    }
+    Ok(0)
+}
+
+fn private_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(OFlags::NOFOLLOW.bits() as i32)
+        .open(path)
+        .and_then(|mut file| file.write_all(bytes))
+        .map_err(|error| Failure::filesystem("write prepared plan", error))
+}
+
+fn private_input(dir: &Path, name: &str) -> Result<File> {
+    let fd = open(
+        dir.join(name).as_path(),
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|error| Failure::filesystem("open prepared plan", error.into()))?;
+    let file = File::from(fd);
+    let meta = file
+        .metadata()
+        .map_err(|error| Failure::filesystem("inspect prepared plan", error))?;
+    if !meta.is_file()
+        || meta.mode() & 0o077 != 0
+        || meta.uid() != rustix::process::geteuid().as_raw()
+    {
+        return Err(Failure::new(
+            Code::UnownedPrefix,
+            format!("{name} is not a private prepared file"),
+        ));
+    }
+    Ok(file)
+}
+
+fn read_input(dir: &Path, name: &str) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    private_input(dir, name)?
+        .take(1 << 20)
+        .read_to_end(&mut bytes)
+        .map_err(|error| Failure::filesystem("read prepared plan", error))?;
+    Ok(bytes)
+}
+
+fn apply(options: Options, hooks: &dyn Hooks) -> Result<i32> {
+    let dir = private_dir(&options)?;
+    read_input(dir, READY)?;
+    let prepared: Prepared = serde_json::from_slice(&read_input(dir, PLAN)?)
+        .map_err(|_| Failure::input("dir", "prepared plan is malformed"))?;
+    if prepared.v != 1 || prepared.target != HOST || prepared.asset != prepared.tag.asset(HOST) {
+        return Err(Failure::input(
+            "dir",
+            "prepared plan is for a different worker",
+        ));
+    }
+    let sums = read_input(dir, SUMS)?;
+    if checksum(&sums, &prepared.asset, &prepared.tag, HOST)? != prepared.sha256 {
+        return Err(Failure::integrity("prepared sums disagree with the plan"));
+    }
+    let plan = Plan {
+        selected: prepared.tag.clone(),
+        target: HOST.into(),
+        sha256: prepared.sha256,
+        asset: prepared.asset.clone(),
+        sums,
+    };
+    let mut archive = private_input(dir, ARCHIVE)?;
+    let locked = Locked::open(&prepared.prefix, HOST, prepared.expect.is_none())?
+        .ok_or_else(|| Failure::new(Code::StaleInstall, "the installation disappeared"))?;
+    let applied = locked.apply(
+        Request {
+            plan: &plan,
+            archive: &mut archive,
+            installed_by: "install.sh",
+            path: prepared.path,
+            expect: prepared.expect.as_ref(),
+        },
+        hooks,
+    )?;
+    report(&applied, &plan.selected, locked.prefix());
+    Ok(0)
+}
+
+/// Human outcome lines shared by the worker and `hirsel upgrade`.
+pub fn report(applied: &Applied, selected: &Tag, prefix: &Path) {
+    let selected = selected.version();
+    if let Some(Recovery::Completed(tag)) = &applied.recovered {
+        println!(
+            "Recovered the interrupted installation of Hirsel {}.",
+            tag.version()
+        );
+    }
+    match &applied.change {
+        Change::Current => println!("Hirsel {selected} is up to date."),
+        Change::Installed => println!("Installed Hirsel {selected} in {}.", display_path(prefix)),
+        Change::Upgraded(old) => println!("Upgraded Hirsel {} to {selected}.", old.version()),
+        Change::Downgraded(old) => println!("Installed Hirsel {selected} (was {}).", old.version()),
+    }
+    for note in &applied.notes {
+        println!("{note}");
+    }
+}
+
+fn uninstall(options: Options, hooks: &dyn Hooks) -> Result<i32> {
+    let prefix = prefix(&options)?;
+    let Some(locked) = Locked::open(&prefix, HOST, false)? else {
+        println!("Hirsel is not installed in {}.", display_path(&prefix));
+        return Ok(0);
+    };
+    let Some(removed) = locked.uninstall(options.no_modify_path, hooks)? else {
+        println!(
+            "Hirsel is not installed in {}.",
+            display_path(locked.prefix())
+        );
+        return Ok(0);
+    };
+    println!("Removed Hirsel from {}.", display_path(locked.prefix()));
+    for kept in &removed.kept {
+        println!(
+            "Kept {} (not installed by Hirsel).",
+            shell_quote(&display_path(kept))
+        );
+    }
+    for note in &removed.notes {
+        println!("{note}");
+    }
+    Ok(0)
+}

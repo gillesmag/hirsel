@@ -1,8 +1,15 @@
-//! Read-only release planning and admission of verified toolchain archives.
+//! Release planning, admission of verified toolchain archives and the
+//! prefix transaction shared by `hirsel upgrade` and the install worker.
 mod archive;
+mod fsx;
+mod host;
 mod install;
+mod path;
 mod release;
+mod transaction;
 mod transport;
+mod tree;
+pub mod worker;
 
 pub use archive::{ArchiveLimits, Member, MemberKind, extract, verify_archive};
 pub use install::{
@@ -10,6 +17,7 @@ pub use install::{
     ReceiptPath, TagHistory, display_path,
 };
 pub use release::{Channel, Digest, Plan, Status, Tag, UpgradeFacts, VersionFacts};
+pub use transaction::{Applied, Barrier, Change, Hooks, Locked, Removed, Request};
 pub use transport::ReleaseSource;
 
 use serde::Serialize;
@@ -64,12 +72,33 @@ impl Code {
     }
 }
 
+/// What a failed mutation left published. `Committed` means the new tree is
+/// active; `Unknown` means the commit point could not be read back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Effect {
+    #[default]
+    None,
+    Committed,
+    Unknown,
+}
+
+impl Effect {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Committed => "committed",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Failure {
     pub code: Code,
     pub detail: String,
     pub field: Option<&'static str>,
     pub next: Vec<String>,
+    pub effect: Effect,
 }
 
 impl Failure {
@@ -79,6 +108,7 @@ impl Failure {
             detail: detail.into(),
             field: None,
             next: Vec::new(),
+            effect: Effect::None,
         }
     }
 
@@ -95,11 +125,15 @@ impl Failure {
 
     pub(crate) fn filesystem(phase: &str, error: io::Error) -> Self {
         let code = match error.kind() {
-            io::ErrorKind::StorageFull => Code::NoSpace,
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Code::NoSpace,
             io::ErrorKind::Interrupted => Code::Interrupted,
             _ => Code::Filesystem,
         };
         Self::new(code, format!("{phase}: {error}"))
+    }
+
+    pub(crate) fn with_effect(self, effect: Effect) -> Self {
+        Self { effect, ..self }
     }
 }
 

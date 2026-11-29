@@ -75,7 +75,6 @@ appear once. The mode options are mutually exclusive, as are the release
 options. A pin accepts an exact SemVer 2.0 version with an optional leading
 `v`. Check and dry-run resolve the selected host asset and verify its checksum
 row. They download no toolchain archive and make no changes to the prefix.
-Use one of these modes in builds that only support upgrade inspection.
 
 By default Hirsel reads the published stable channel, falling back to the
 latest release if stable is absent. `--prerelease` reads the latest channel
@@ -103,6 +102,32 @@ with `Blocked`. JSON output is one compact document and newline with no
 progress messages. Recovery text is in `next`. Externally managed installations
 are refused locally with the appropriate package-manager action when known.
 A legacy standalone installation must be enrolled through the shell installer.
+
+Without a mode, `hirsel upgrade` applies an available change to the prefix of
+the running compiler. It downloads the verified archive into a private
+temporary directory, extracts it under `.install/`, runs the staged compiler's
+`--version` and `env --json` in a clean environment, and publishes the tree as
+`versions/<version>` with its receipt and member inventory. One atomic rename
+of `current` is the commit point. Running processes keep the generation they
+started from, and earlier generations stay on disk. A tag already published in
+the prefix is reused after its tree matches the recorded inventory. Upgrades
+never edit shell startup files.
+
+One writer holds the prefix's `.install/lock`. A second writer fails at once
+with exit 75 instead of waiting. The journal `.install/pending.json` records
+the old and new `current` targets before any change. The next writer, or the
+next `hirsel upgrade`, compares them with `current`: the old target discards
+the partial work, the new target finishes the bookkeeping, and any other
+target exits 2 as a stale installation. Reads never recover.
+
+The apply document has contract `submit` and outcome `Installed` with effect
+`committed`. Its result adds `status`, one of `installed`, `upgraded`,
+`downgraded` or `recovered`, and `notes` to the read fields. A failure before
+the commit has effect `none` and leaves the prefix's visible files unchanged,
+except that a generation published before a failed commit stays for reuse. A
+failure after the commit, such as a failed sync, reports effect `committed`.
+Full disks, interrupted downloads, contention and other filesystem failures
+exit 75.
 
 ## Operator reads
 

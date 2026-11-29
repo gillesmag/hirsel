@@ -116,6 +116,8 @@ def answer(server, tls, host):
         body = f"{len(body):x}\r\n".encode() + body + b"\r\n0\r\n\r\n"
     elif framing == "truncated":
         parts.append(f"Content-Length: {len(body) + 4}\r\n")
+    elif framing == "oversized":
+        parts.append(f"Content-Length: {3 << 30}\r\n")
     else:
         parts.append(f"Content-Length: {len(body)}\r\n")
     tls.sendall("".join(parts).encode() + b"\r\n" + body)
