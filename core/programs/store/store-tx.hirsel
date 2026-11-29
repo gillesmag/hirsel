@@ -23,6 +23,9 @@ pub opaque scoped type BodyDraft {
     info: CallInfo
 }
 
+/// Gives `body` the draft's `Tx` for one call. The draft holds no state while
+/// `body` runs, so a failure that leaves `body` ends the attempt: a caller
+/// that bounds the body's bytes does so inside `body`.
 pub fn apply_body[R](mut draft: BodyDraft, writes: WriteIndexes, body: scoped[view] fn(mut Tx) ->
     R) -> R {
     let Some(take state) = replace(mut draft.state, None) else {
