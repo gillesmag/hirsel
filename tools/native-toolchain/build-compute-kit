@@ -121,11 +121,16 @@ def install(args):
         resources = library / "clang" / major / "include"
         for path in (*resources.glob("__stddef*.h"), resources / "stddef.h", resources / "stdint.h"):
             shutil.copyfile(path, kit / "include" / path.name)
-        shutil.copy2(llvm / "bin/clang", kit / "bin/clang")
+        clang = kit / "bin/clang"
+        shutil.copy2(llvm / "bin/clang", clang)
         if args.host == "x86_64-unknown-linux-gnu":
             (kit / "lib").mkdir()
             for name in ("libLLVM.so.23.1", "libclang-cpp.so.23.1"):
                 shutil.copy2(library / name, kit / "lib" / name)
+        else:
+            # The pinned Darwin clang loads only system libraries.
+            subprocess.run(["install_name_tool", "-delete_rpath", "@loader_path/../lib", clang], check=True)
+            subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", clang], check=True)
         build_guest_runtime(tree, llvm / "bin", kit / "compute-rt.a")
         src = linker(tree, args.host, work, args.local, args.jobs)
         try:
