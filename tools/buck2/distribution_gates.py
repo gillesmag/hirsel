@@ -14,6 +14,21 @@ def release_product(reads):
     return hcfg.product(path)
 
 
+def toolchain_package(reads, package, packages):
+    """The archive name of toolchain package `package` and the toolchain
+    packages its manifest binds, as their action's inputs."""
+    path = reads.root / "core/programs" / package / "hirsel.hcfg"
+    reads.bytes(path)
+    manifest = hcfg.read(path, "pkg_v1.Package")
+    deps = []
+    for _, dependency in manifest["dependencies"]:
+        bound = dependency["fields"]["package"]
+        if bound != "std":
+            assert bound in packages, f"{path}: {bound} is not a toolchain package"
+            deps.append(bound)
+    return f"{manifest['name']}-{manifest['version'].split('.')[0]}.hpkg", deps
+
+
 def archive_slots(reads):
     return {name: slot for name, slot in release_product(reads)["runtime_slots"].items()
             if "buck_suffix" in slot}
@@ -108,10 +123,16 @@ def distribution_gates(out, call, Raw, reads, slots):
     out.append("\n" + call("hirsel_core_runtime_archives", name="hirsel-core-rt-ios-embed-archives",
                             library="//:hirsel-core-rt-embed", archive_name="libhirsel_core_rt.a",
                             embed=True))
-    out.append("\n" + call("hirsel_toolchain_packages", name="toolchain-packages", hirsel="//:hirsel-core-driver-bin-hirsel",
-                            packages=toolchain_packages(reads, reads.root)))
+    packages = toolchain_packages(reads, reads.root)
+    for package in packages:
+        archive, deps = toolchain_package(reads, package, packages)
+        out.append("\n" + call("hirsel_toolchain_package", name=f"toolchain-package-{package}",
+                                hirsel="//:hirsel-core-driver-bin-hirsel", package=package, archive=archive,
+                                deps=[f":toolchain-package-{dep}" for dep in deps]))
+    out.append("\n" + call("hirsel_toolchain_packages", name="toolchain-packages",
+                            packages=[f":toolchain-package-{package}" for package in packages]))
     out.append("\n" + call("hirsel_toolchain_packages", name="place-starter-packages",
-                            hirsel="//:hirsel-core-driver-bin-hirsel", packages=["store", "runner", "jwtbind"]))
+                            packages=[f":toolchain-package-{package}" for package in ("store", "runner", "jwtbind")]))
     sfu_packages = ("dtls", "lease_directory", "media_bits", "moq", "quic", "rtp", "rtp_jitter", "runner", "sframe",
                     "srtp", "store", "stun_ice", "turn", "webrtc_sfu", "webtransport")
     sources = ["core/core/**/*.hirsel", "core/std/**/*.hirsel"]

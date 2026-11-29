@@ -57,13 +57,18 @@ def helper_args(grants, values):
     return args
 
 
-def pack(compiler, sources, output, work, names):
+def pack(compiler, sources, output, work, names, installed=()):
+    """Pack each package sources/<name>, in order, as output/<name>-<major>.hpkg.
+    A package binds the toolchain packages packed before it and the archives
+    in `installed`, which must hold its whole toolchain dependency closure."""
     output.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work, prefix='prefix-') as directory:
         prefix = Path(directory)
         subprocess.run([compiler, 'std-product', '--install', prefix],
                        stdout=subprocess.DEVNULL, check=True)
+        for archive in installed:
+            shutil.copyfile(archive, prefix / 'core-packages' / archive.name)
         libraries = prefix / 'libraries'
         (libraries / 'programs').mkdir(parents=True)
         for library in ('core', 'std'):
@@ -170,7 +175,10 @@ def helpers(product, root, source, work, host_image, retain_image):
 if __name__ == '__main__':
     command, *args = sys.argv[1:]
     if command == 'pack':
-        pack(*map(Path, args[:4]), args[4:])
+        # pack COMPILER SOURCES OUTPUT WORK NAME... [-- INSTALLED.hpkg...]
+        rest = args[4:] + ['--'] * ('--' not in args)
+        split = rest.index('--')
+        pack(*map(Path, args[:4]), rest[:split], [Path(archive) for archive in rest[split + 1:]])
     elif command == 'helpers':
         helpers(*map(Path, args))
     elif command == 'store-retain':

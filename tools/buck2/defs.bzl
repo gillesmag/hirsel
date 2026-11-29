@@ -651,30 +651,44 @@ def _program_sources(ctx, name, sources):
         for src in sources
     })
 
-def _toolchain_packages_impl(ctx):
-    # The toolchain packages other than std, each
-    # packed alone from core/programs/<name> as <name>-<major>.hpkg with its dependencies bound
-    # from the toolchain, by tools/toolchain-dist/toolchain_programs.py.
+# archives: the archive of a toolchain package and of each toolchain package
+# it binds, directly or through another, by archive name.
+ToolchainPackageInfo = provider(fields = ["archives"])
+
+def _toolchain_package_impl(ctx):
+    # One toolchain package other than std, packed alone from
+    # core/programs/<package> as <package>-<major>.hpkg by
+    # tools/toolchain-dist/toolchain_programs.py. Its toolchain dependencies
+    # come in as their own actions' archives, so each package is its own
+    # cached remote action and independent packages pack in parallel.
     sources = ctx.actions.symlinked_dir("library-sources", {
         src.short_path.removeprefix("core/"): src
         for src in ctx.attrs.sources
     })
-    packages = ctx.actions.declare_output("packages", dir = True)
+    archive = ctx.actions.declare_output(ctx.attrs.archive)
+    installed = {}
+    for dep in ctx.attrs.deps:
+        installed.update(dep[ToolchainPackageInfo].archives)
     ctx.actions.run(
-        cmd_args("/bin/sh", "-c", SCRATCH_SH + 'p=$1 c=$2 s=$3 o=$4; shift 4; exec python3 "$p" pack "$c" "$s" "$o" "$scratch" "$@"', "sh",
+        cmd_args("/bin/sh", "-c", SCRATCH_SH + 'p=$1 c=$2 s=$3 o=$4 n=$5; shift 5; exec python3 "$p" pack "$c" "$s" "$(dirname "$o")" "$scratch" "$n" -- "$@"', "sh",
                  ctx.attrs._programs, ctx.attrs.hirsel[DefaultInfo].default_outputs[0],
-                 cmd_args(sources, format = "{}/programs"), packages.as_output(), ctx.attrs.packages,
+                 cmd_args(sources, format = "{}/programs"), archive.as_output(), ctx.attrs.package,
+                 [installed[name] for name in sorted(installed)],
                  hidden = [ctx.attrs._hcfg] + ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
         env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
         category = "toolchain_packages",
+        identifier = ctx.attrs.package,
     )
-    return [DefaultInfo(default_output = packages)]
+    installed[ctx.attrs.archive] = archive
+    return [DefaultInfo(default_output = archive), ToolchainPackageInfo(archives = installed)]
 
-_toolchain_packages = rule(
-    impl = _toolchain_packages_impl,
+_toolchain_package = rule(
+    impl = _toolchain_package_impl,
     attrs = {
         "hirsel": attrs.dep(),
-        "packages": attrs.list(attrs.string()),
+        "package": attrs.string(),
+        "archive": attrs.string(),
+        "deps": attrs.list(attrs.dep(providers = [ToolchainPackageInfo])),
         "sources": attrs.list(attrs.source()),
         "_llvm_libraries": attrs.dep(default = "toolchains//:llvm-libraries"),
         "_hcfg": attrs.source(default = "root//tools/toolchain-dist:hcfg.py"),
@@ -682,11 +696,23 @@ _toolchain_packages = rule(
     },
 )
 
-def hirsel_toolchain_packages(name, hirsel, packages):
+def hirsel_toolchain_package(name, hirsel, package, archive, deps):
     sources = native.glob(["core/core/**/*.hirsel", "core/std/**/*.hirsel"], exclude = ["core/std/tests/**"])
-    for package in packages:
-        sources += native.glob(["core/programs/{}/**/*.hirsel".format(package)]) + ["core/programs/{}/hirsel.hcfg".format(package)]
-    _toolchain_packages(name = name, hirsel = hirsel, packages = packages, sources = sources)
+    sources += native.glob(["core/programs/{}/**/*.hirsel".format(package)]) + ["core/programs/{}/hirsel.hcfg".format(package)]
+    _toolchain_package(name = name, hirsel = hirsel, package = package, archive = archive, deps = deps, sources = sources)
+
+def _toolchain_packages_impl(ctx):
+    # The archives of the listed toolchain packages and of everything they
+    # bind, as one directory of <name>-<major>.hpkg; links only, no action.
+    archives = {}
+    for dep in ctx.attrs.packages:
+        archives.update(dep[ToolchainPackageInfo].archives)
+    return [DefaultInfo(default_output = ctx.actions.symlinked_dir("packages", archives))]
+
+hirsel_toolchain_packages = rule(
+    impl = _toolchain_packages_impl,
+    attrs = {"packages": attrs.list(attrs.dep(providers = [ToolchainPackageInfo]))},
+)
 
 def _dev_fixture_cache_impl(ctx):
     # The content store ($XDG_CACHE_HOME/hirsel/cas) after the dev_laws
