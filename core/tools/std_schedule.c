@@ -7,6 +7,37 @@
 #include "hirsel_core_rt_host.h"
 #include <stdio.h>
 #include <unistd.h>
+#ifdef ARC_RELEASES_AFTER_CAPACITY
+/* In a single-task law, observe the cleanup after its one refused admission. */
+struct Trace {
+    size_t refusals, count;
+    char releases[ARC_RELEASES_AFTER_CAPACITY + 1];
+};
+
+static void event(void *state, HirselCoreEvent e) {
+    struct Trace *trace = state;
+    if (e.kind == HIRSEL_CORE_EVENT_CAPACITY) trace->refusals++;
+    if (trace->refusals && e.kind == HIRSEL_CORE_EVENT_ARC_RELEASE &&
+        trace->count < ARC_RELEASES_AFTER_CAPACITY)
+        trace->releases[trace->count++] = '0' + e.value;
+}
+
+uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,
+    const HirselCoreView *names, const HirselCoreSourceTable *sources, HirselCoreEntry entry) {
+    (void)names;
+    HirselCoreOpenProcess open = hirsel_core_os_process_new(input);
+    if (!open.process) return HIRSEL_CORE_NOT_STARTED;
+    hirsel_core_os_process_set_sources(open.process, sources);
+    HirselCoreProcessConfig cfg = *hirsel_core_os_process_config(open.process);
+    struct Trace trace = {0};
+    cfg.scheduler.state = &trace;
+    cfg.scheduler.event = event;
+    uint8_t status = hirsel_core_run(&cfg, entry);
+    hirsel_core_os_process_free(open.process);
+    dprintf(2, "Arc releases after %zu capacity refusals: %s\n", trace.refusals, trace.releases);
+    return status;
+}
+#else
 #ifndef SEEDS
 #define SEEDS 32
 #endif
@@ -52,3 +83,4 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,
     }
     return 0;
 }
+#endif

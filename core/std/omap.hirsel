@@ -755,14 +755,9 @@ fn edit_owned_arc[K: ordered + shareable + send, V: shareable + send](mut ids: u
             let mut boundaries_changed = {
                 at == 0 && before_minimum(node, k)
             }
-            let total = list.len(node.kids)
             let old_size = node.kids[at].size
-            list.swap(mut node.kids, at, total - 1)
-            let mut selected = option.unwrap(list.pop(mut node.kids))
-            let right = edit_owned_arc(mut ids, mut replaced, mut selected, incoming)
-            let mut size = selected.size
-            list.push(mut node.kids, take selected)
-            list.swap(mut node.kids, at, total - 1)
+            let right = edit_owned_arc(mut ids, mut replaced, mut node.kids[at], incoming)
+            let mut size = node.kids[at].size
             if let Some(take r) = take right {
                 boundaries_changed = true
                 size += r.size
@@ -815,30 +810,18 @@ fn try_replace_unique[K: ordered + shareable + send, V: shareable + send](mut id
             if !hit {
                 return None
             }
-            let total = list.len(node.rows)
-            list.swap(mut node.rows, at, total - 1)
-            let mut row = option.unwrap(list.pop(mut node.rows))
-            let old = arc.with_unique(mut row, scoped fn(mut data: Entry[K, V]) -> Replaced[K, V] {
+            arc.with_unique(mut node.rows[at], scoped fn(mut data: Entry[K, V]) -> Replaced[K, V] {
                 let (take key, take value) = option.unwrap(replace(mut pending, None))
                 data.key = take key
                 let old = replace(mut data.value, take value)
                 Replaced(value: Moved(take old))
             })
-            list.push(mut node.rows, take row)
-            list.swap(mut node.rows, at, total - 1)
-            take old
         } else {
             let at = match pending {
                 Some((k, _)) => child_index_node(node, k),
                 None => return None
             }
-            let total = list.len(node.kids)
-            list.swap(mut node.kids, at, total - 1)
-            let mut child = option.unwrap(list.pop(mut node.kids))
-            let old = try_replace_unique(mut ids, mut child, mut pending)
-            list.push(mut node.kids, take child)
-            list.swap(mut node.kids, at, total - 1)
-            take old
+            try_replace_unique(mut ids, mut node.kids[at], mut pending)
         }
         if let Some(_) = old {
             ids += 1

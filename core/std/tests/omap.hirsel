@@ -957,6 +957,40 @@ fn owned_unique_reuses_nodes() -> bool {
     }
 }
 
+// Three leaves contain 22, 22 and 21 even keys. Key 45 descends into the
+// unique middle leaf. The bound pays for the incoming Arc, then refuses 352
+// bytes to double the 22-slot leaf backing.
+// After refusal, the temporary row share drops first. Then cleanup releases
+// the root, its separators and their three row shares, the retained left
+// child, and finally the unique middle child before the retained right child.
+// expect: arc releases after capacity 01100001
+// expect: run owned_non_tail_capacity_unwind() = true
+fn owned_non_tail_capacity_unwind() -> bool {
+    let refused = caught(isolate(fn() -> Result[(omap.OMap[u64, u64], Option[omap.Replaced[u64,
+        u64]]), Capacity] {
+        let mut ids = 0u64
+        let mut keys: List[u64] = list.with_capacity(65)
+        for i in 0u64 .. 65 {
+            list.push(mut keys, 2 * i)
+        }
+        let m = omap.from_sorted(mut ids, keys, keys)
+        let (take left, take right) = {
+            let root = option.unwrap(omap.root(m))
+            (option.unwrap(omap.node_child(root, 0)), option.unwrap(omap.node_child(root, 2)))
+        }
+        let changed = bound bytes 24 {
+            omap.insert_owned(mut ids, take m, 45, 999)
+        }
+        drop(take right)
+        drop(take left)
+        take changed
+    }))
+    match refused {
+        Some(c) => c.requested == 352 && c.available == 0,
+        None => false
+    }
+}
+
 // 1100 keys force leaf and branch splits. For values i+1, i+2 and i+3,
 // arithmetic-series sums are 605550, 606650 and 607750 respectively.
 // The first overwrite is unique; the second keeps an independent version.

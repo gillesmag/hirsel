@@ -386,7 +386,15 @@ def test_observation(case, result, entry, *, replay=False):
         return False, f'test aggregate disagrees with its outcome: exit {result.returncode}, {test!r}'
     if replay and (result.returncode != 0 or test['status'] != 0):
         return True, f"replay did not seal: test exited {test['status']}: {test['stderr']}"
-    output = subprocess.CompletedProcess([], test['status'], test['stdout'].encode(), test['stderr'].encode())
+    stderr = test['stderr']
+    if (wanted := case.arc_releases_after_capacity) is not None:
+        observed = re.search(r'Arc releases after (\d+) capacity refusals: ([01]*)\n\Z', stderr)
+        if observed is None:
+            return True, f'Arc release observation missing: {stderr!r}'
+        if observed.groups() != ('1', wanted):
+            return True, f'{observed[0].strip()}; expected one refusal and prefix {wanted!r}'
+        stderr = stderr[:observed.start()]
+    output = subprocess.CompletedProcess([], test['status'], test['stdout'].encode(), stderr.encode())
     return True, observation(case, output)
 
 
@@ -416,6 +424,19 @@ def evaluator_observation(case, result):
             return True, 'evaluator output differs'
         if expected['kind'] == 'returned' and report.get('used') != 0:
             return True, f"evaluator returned with {report.get('used')} bytes admitted"
+    if (wanted := case.arc_releases_after_capacity) is not None:
+        refused = False
+        releases = []
+        for kind, _, _, value in report.get('events', []):
+            if kind == 17:  # CAPACITY
+                if refused:
+                    return True, 'expected one capacity refusal'
+                refused = True
+            elif refused and kind == 12 and len(releases) < len(wanted):  # ARC_RELEASE
+                releases.append(str(value))
+        actual = ''.join(releases)
+        if actual != wanted:
+            return True, f'Arc releases after capacity: {actual!r}; expected prefix {wanted!r}'
     return True, None
 
 
@@ -662,14 +683,15 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                 elif case.argv is not None:
                     command.extend(['--entry', entry])
                 else:
-                    command.extend(['--test-timeout', str(timeout)])
+                    command.extend(['--exact', entry, '--test-timeout', str(timeout)])
                     if '(compiler)' not in case.call and case.reviewed_id is None:
                         command.extend(['--dir', str(host)])
                 compiler_worker = (compiler or evaluator) if '(compiler)' in case.call else None
                 if evaluating:
                     law_started = time.monotonic()
                     result = resident.evaluate(inputs, entry, instructions=case.evaluator_instructions, progress=progress,
-                                               root_limit=case.root_limit, compiler_worker=compiler_worker)
+                                               root_limit=case.root_limit, compiler_worker=compiler_worker,
+                                               events=case.arc_releases_after_capacity is not None)
                     row['ran'], row['cause'] = evaluator_observation(case, result)
                     try:
                         row['revision'] = json.loads(result.stdout).get('revision')
@@ -703,9 +725,6 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                                         'core-check-895' if not row['ran'] else 'core-form-883')
                     save_row(rows, row, output)
                     continue
-                # Runner program modules bring their own standalone @tests.
-                if case.package == 'runner':
-                    command.extend(['--filter', entry])
                 if target:
                     command.extend(['--target', target])
                 if emulator:
@@ -761,7 +780,11 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                         wrapped.extend(['hirsel_core_host_rename', 'getrandom'])
                     scripts.append(('std_host.c', [f'-DFIRST={case.first_write}', f'-DFIRST_OP={case.host_op}'],
                                     wrapped))
-                if case.schedule:
+                if (releases := case.arc_releases_after_capacity) is not None:
+                    command.append('--rerun')
+                    scripts.append(('std_schedule.c', [f'-DARC_RELEASES_AFTER_CAPACITY={len(releases)}'],
+                                    ['hirsel_core_os_run_with_sources']))
+                elif case.schedule:
                     seeds, most = case.schedule
                     if schedule_runtime is not None:
                         command[command.index('--runtime') + 1] = str(schedule_runtime)

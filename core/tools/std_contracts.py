@@ -36,6 +36,7 @@ class Contract:
     # A per-law reason why the evaluator cannot run this native contract.
     native_only: str | None = None
     argv: tuple[str, ...] | None = None
+    arc_releases_after_capacity: str | None = None
 
     reviewed_id: str | None = None
     reviewed_source: str = ""
@@ -160,6 +161,7 @@ def discover(root, filters):
         evaluator_instructions = 1_000_000_000
         native_only = None
         argv = None
+        arc_releases_after_capacity = None
         for line, text in enumerate(source.splitlines(), 1):
             if text.startswith("// test-argv: "):
                 argv = json.loads(text.removeprefix("// test-argv: "))
@@ -188,6 +190,10 @@ def discover(root, filters):
                 stdout = json.loads(text.removeprefix("// expect: stdout ")).encode()
             if text.startswith("// expect: stderr "):
                 stderr = json.loads(text.removeprefix("// expect: stderr ")).encode()
+            if text.startswith("// expect: arc releases after capacity "):
+                arc_releases_after_capacity = text.removeprefix("// expect: arc releases after capacity ")
+                if not re.fullmatch(r'[01]+', arc_releases_after_capacity):
+                    raise ValueError(f'{file}:{line}: expected a prefix of Arc release outcomes (0 or 1)')
             if text.startswith("// host: first_write "):
                 words = text.removeprefix("// host: first_write ").split()
                 first_write = int(words[0])
@@ -223,8 +229,10 @@ def discover(root, filters):
                 raise ValueError(f'{file}:{line}: no function for {call}')
             package = 'runner' if file.parent == root / 'core/programs/runner/tests' else file.relative_to(root).parts[1]
             case = Contract(file, line, call, expected, bool(re.search(r'\bwaits\b', header[1])), stdout, stderr, first_write, test_of, host_op, package, reference_reason, engine_fact, schedule, root_limit, evaluator_instructions, run_env, fixture,
-                            native_only=native_only, argv=tuple(argv or ()) if takes_args else None)
+                            native_only=native_only, argv=tuple(argv or ()) if takes_args else None,
+                            arc_releases_after_capacity=arc_releases_after_capacity)
             argv = None
+            arc_releases_after_capacity = None
             schedule = None
             root_limit = 64 << 20
             evaluator_instructions = 1_000_000_000
