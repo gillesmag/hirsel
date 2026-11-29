@@ -97,7 +97,13 @@ fn index(archive: &Content, mut bounds: Budget, out: &mut Reply) -> Result<(), i
         metadata(out, ordinal, name, file)?;
         out.bytes(text.as_bytes())?;
         let mut symbols = Symbols::default();
-        let parsed = parse(text, ParseMode::Source, &mut symbols);
+        // A foreign module's interface is bodiless signatures, as the compiler reads it.
+        let mode = if archive.foreign.contains_key(&file.module) {
+            ParseMode::Foreign
+        } else {
+            ParseMode::Source
+        };
+        let parsed = parse(text, mode, &mut symbols);
         if !parsed.diagnostics.is_empty() || parsed.resource_refusal.is_some() {
             return Err(MALFORMED_ARCHIVE);
         }
@@ -240,5 +246,79 @@ pub(super) fn write(archive: &Content, request: &[u8], limit: u64) -> io::Result
             Ok(0)
         }
         Err(code) => Ok(code),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::package_content::{ForeignCode, ForeignModule, Id};
+    use crate::package_manifest::name::Version;
+    use bytes::Bytes;
+    use std::collections::BTreeMap;
+
+    fn source(module: &str, text: &str) -> Source {
+        Source {
+            module: vec![module.to_owned()],
+            bytes: Bytes::copy_from_slice(text.as_bytes()),
+        }
+    }
+
+    /// A published native-codec library declares its foreign module with bodiless
+    /// signatures. Discovery must index it as the compiler reads it, not refuse the root.
+    #[test]
+    fn foreign_module_members_index_with_their_declarations() {
+        let mut files = BTreeMap::new();
+        files.insert(
+            "codec.hirsel".to_owned(),
+            source("codec", "pub fn open() -> u64 {\n    1\n}\n"),
+        );
+        files.insert(
+            "native.hirsel".to_owned(),
+            source("native", "pub fn create(rate: i32) -> i32\n"),
+        );
+        let mut foreign = BTreeMap::new();
+        foreign.insert(
+            vec!["native".to_owned()],
+            ForeignModule {
+                symbols: "codec_".to_owned(),
+                code: ForeignCode::Native(BTreeMap::new()),
+            },
+        );
+        let archive = Content {
+            id: Id {
+                name: "acme.dev/codec".to_owned(),
+                major: 1,
+            },
+            version: Version {
+                major: 1,
+                minor: 0,
+                patch: 0,
+                pre: String::new(),
+            },
+            bindings: BTreeMap::new(),
+            files,
+            foreign,
+        };
+        let bounds = Budget {
+            files: 8,
+            bytes: 1 << 20,
+            file_bytes: 1 << 20,
+            lines: 1 << 10,
+            line_bytes: 1 << 10,
+            exports: 8,
+        };
+        let mut out = Reply {
+            data: Vec::new(),
+            limit: 1 << 20,
+        };
+        assert_eq!(index(&archive, bounds, &mut out), Ok(()));
+        let tail = &out.data[out.data.len() - 4 - "create".len() - 4..];
+        assert_eq!(
+            &tail[..4],
+            &6u32.to_le_bytes(),
+            "foreign export name length"
+        );
+        assert_eq!(&tail[4..10], b"create");
     }
 }
