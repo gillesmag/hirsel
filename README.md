@@ -218,6 +218,7 @@ build against an installed toolchain.
 - [websocket](https://github.com/hirsel-lang/websocket) (`hirsel.ai/websocket`), an RFC 6455 client for external feeds.
 - [redis](https://github.com/hirsel-lang/redis) (`hirsel.ai/redis`) — Redis client and binary-safe RESP2 and RESP3 codec with explicit resource limits.
 - [formats](https://github.com/hirsel-lang/formats) (`hirsel.ai/cbor`) — public data-format libraries, starting with bounded CBOR decoding and deterministic encoding.
+- [math](https://github.com/hirsel-lang/math) (`hirsel.ai/math`) — double-precision geometry, linear algebra, FFTs, statistics, and probability distributions.
 - [lash-hirsel](https://github.com/hirsel-lang/lash-hirsel) — durable LLM agent harness and its notes example app.
 - [hirsel-gallery](https://github.com/hirsel-lang/hirsel-gallery) — showcase apps and examples.
 - [hirsel-site](https://github.com/hirsel-lang/hirsel-site) — the hirsel.ai website, written in Hirsel.
