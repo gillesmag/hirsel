@@ -16,6 +16,7 @@ def regular_run():
         "mac_driver_inputs": {"result": "success"},
         "mac_driver_build": {"result": "success"},
         "mac_driver": {"result": "success", "outputs": {"tests": "success"}},
+        "mac_compute": {"result": "success"},
         "nightly_cross": {"result": "skipped"},
         "nightly_native": {"result": "skipped"},
     }
@@ -51,8 +52,9 @@ class AggregateTest(unittest.TestCase):
             "mac_reason": "fixture build deliberately skipped",
             "mac_driver_inputs_reason": "negative control needs no fixtures",
             "mac_driver_build_reason": "negative control needs no binaries",
+            "mac_compute_reason": "negative control needs no compute toolchain",
         })
-        for job in ("cross", "mac", "mac_driver_inputs", "mac_driver_build", "mac_driver"):
+        for job in ("cross", "mac", "mac_driver_inputs", "mac_driver_build", "mac_driver", "mac_compute"):
             jobs[job] = {"result": "skipped"}
         failures, _ = aggregate(jobs)
         self.assertEqual(set(failures), {"mac-cross", "mac-mac_driver"})

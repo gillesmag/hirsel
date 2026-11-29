@@ -31,6 +31,7 @@ jobs:
       mac_driver_inputs_reason: ${{ steps.plan.outputs.mac_driver_inputs_reason }}
       mac_driver_build_reason: ${{ steps.plan.outputs.mac_driver_build_reason }}
       mac_driver_reason: ${{ steps.plan.outputs.mac_driver_reason }}
+      mac_compute_reason: ${{ steps.plan.outputs.mac_compute_reason }}
       nightly_cross_reason: ${{ steps.plan.outputs.nightly_reason }}
       nightly_native_reason: ${{ steps.plan.outputs.nightly_reason }}
     steps:
@@ -42,6 +43,7 @@ jobs:
         id: plan
         env:
           CONTROL: ${{ inputs.control || 'none' }}
+          EVENT: ${{ github.event_name }}
           SCHEDULE: ${{ github.event.schedule }}
         run: |
           {
@@ -51,14 +53,19 @@ jobs:
                 echo 'cross_reason=The platform negative control needs no image artifacts.'
                 echo 'mac_driver_inputs_reason=The platform negative control needs no driver fixtures.'
                 echo 'mac_driver_build_reason=The platform negative control needs no driver binaries.'
+                echo 'mac_compute_reason=The platform negative control needs no compute toolchain.'
                 echo 'mac_driver_reason=The platform negative control exercises the Mac laws job.'
                 ;;
               unexplained-skip)
                 echo 'mac_reason=The aggregator negative control skips the Linux image build.'
                 echo 'mac_driver_inputs_reason=The aggregator negative control needs no driver fixtures.'
                 echo 'mac_driver_build_reason=The aggregator negative control needs no driver binaries.'
+                echo 'mac_compute_reason=The aggregator negative control needs no compute toolchain.'
                 ;;
             esac
+            if [[ "$EVENT" != workflow_dispatch ]]; then
+              echo 'mac_compute_reason=The freestanding Wasm toolchain is qualified on manual runs.'
+            fi
             if [[ "$SCHEDULE" == '30 3 * * *' ]]; then
               echo 'cross_reason=Mac laws run separately from the nightly corpus comparison.'
               echo 'mac_reason=Mac laws run separately from the nightly corpus comparison.'
@@ -226,20 +233,6 @@ jobs:
           LLVM_SYS_231_PREFIX="$GITHUB_WORKSPACE/tools/buck2/toolchains/llvm-files" \
             python3 tools/ci/mac_native.py build-driver "$RUNNER_TEMP/driver-binaries" "$RUNNER_TEMP/driver-inputs"
           tar -cf "$RUNNER_TEMP/mac-driver-binaries.tar" -C "$RUNNER_TEMP/driver-binaries" .
-      - name: Build freestanding Wasm with the installed compiler
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.control == 'none' }}
-        run: |
-          compiler="$RUNNER_TEMP/driver-binaries/compiler"
-          prefix="$RUNNER_TEMP/compute-prefix"
-          "$compiler" core-product --install "$prefix"
-          "$compiler" std-product --install "$prefix"
-          python3 tools/toolchain-dist/toolchain_programs.py pack "$compiler" core/programs \
-            "$prefix/core-packages" "$RUNNER_TEMP/compute-packages" store doc
-          tools/native-toolchain/build-compute-kit aarch64-apple-darwin \
-            tools/buck2/toolchains/llvm-files "$prefix" "$RUNNER_TEMP/compute-kit" --local --jobs 4
-          PYTHONPATH=tools/toolchain-dist python3 -c \
-            'from pathlib import Path; from compute_smoke import check; import sys; check(Path(sys.argv[1]), Path(sys.argv[2]))' \
-            "$prefix/hirsel" "$RUNNER_TEMP"
       - uses: actions/upload-artifact@v4
         with:
           name: mac-driver-binaries
@@ -306,6 +299,41 @@ jobs:
           keychain="$RUNNER_TEMP/hirsel-ci.keychain-db"
           if [[ -f "$keychain" ]]; then security delete-keychain "$keychain"; fi
           git diff --exit-code
+
+  mac_compute:
+    name: Qualify freestanding Wasm on the Mac
+    needs: [plan, mac_driver_build]
+    if: ${{ needs.plan.outputs.mac_compute_reason == '' }}
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Assert arm64 macOS 26
+        run: tools/ci/mac_assert.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-driver-binaries
+          path: ${{ runner.temp }}
+      - name: Build freestanding Wasm with the installed compiler
+        run: |
+          python3 tools/buck2/bootstrap_llvm.py
+          mkdir "$RUNNER_TEMP/driver-binaries"
+          tar -xf "$RUNNER_TEMP/mac-driver-binaries.tar" -C "$RUNNER_TEMP/driver-binaries"
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          printf -- '-isysroot\n"%s"\n' "$sdk" > tools/buck2/toolchains/llvm-files/bin/clang.cfg
+          compiler="$RUNNER_TEMP/driver-binaries/compiler"
+          prefix="$RUNNER_TEMP/compute-prefix"
+          "$compiler" core-product --install "$prefix"
+          "$compiler" std-product --install "$prefix"
+          python3 tools/toolchain-dist/toolchain_programs.py pack "$compiler" core/programs \
+            "$prefix/core-packages" "$RUNNER_TEMP/compute-packages" store doc
+          tools/native-toolchain/build-compute-kit aarch64-apple-darwin \
+            tools/buck2/toolchains/llvm-files "$prefix" "$RUNNER_TEMP/compute-kit" --local --jobs 4
+          PYTHONPATH=tools/toolchain-dist python3 -c \
+            'from pathlib import Path; from compute_smoke import check; import sys; check(Path(sys.argv[1]), Path(sys.argv[2]))' \
+            "$prefix/hirsel" "$RUNNER_TEMP"
 
   nightly_cross:
     name: Build the nightly corpus on Linux
@@ -466,7 +494,7 @@ jobs:
 
   aggregate:
     name: Strict Mac CI result
-    needs: [plan, cross, mac, mac_driver_inputs, mac_driver_build, mac_driver, nightly_cross, nightly_native]
+    needs: [plan, cross, mac, mac_driver_inputs, mac_driver_build, mac_driver, mac_compute, nightly_cross, nightly_native]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
