@@ -195,8 +195,8 @@ class BoardCompletion(unittest.TestCase):
     def board_fixture(self, out, omit_edit=False, sample_status="ok", missing_s4=None):
         board = Board(out, "abcd1234" * 5)
         evidence = out / "s4.json"
-        evidence.write_text(json.dumps({name: {"status": "ok", "counts": board_rows.S4_COUNTS[name]}
-                                        for name in ("sdk/steady/one", "durable/retry") if name != missing_s4}))
+        evidence.write_text(json.dumps({name: {"status": "ok", "counts": counts}
+                                        for name, counts in board_rows.S4_COUNTS.items() if name != missing_s4}))
         board.ingest_s4(evidence)
         board.report["counter_identity"] = {"cpu_model": "fixture"}
         board.report["size_measurement"] = {

@@ -1,0 +1,168 @@
+// keynote-2's bank-transfer backend as a Hirsel place (store-bench Tier 2a, METHOD.md §16).
+// One table, accounts: u32 id -> u64 balance. Four transact entries, each answered only after
+// the commit is durable (RUNNER-SPEC L61 / invariant 7, METHOD.md §16.2):
+//   seed(start, count, balance)   puts `count` accounts from `start`, all at `balance`
+//   transfer(from_id, to_id, amount)  debits and credits atomically; refuses an overdraft or an
+//                                 unknown id by returning Error, which aborts (no write)
+//   get_account(id)               the balance, None if absent
+//   verify(initial)               count, sum, min and how many differ from `initial`
+// The client names each entry by its function name (sdk ts bindings).
+
+const N_PLACE: u64 = 1048576u64
+
+type Handles: shareable + send {
+    accounts: store.Table[u32, u64]
+}
+
+type Registry = runner.Registry[(), Handles]
+
+type Seed: codec {
+    start: u32,
+    count: u32,
+    balance: u64
+}
+
+type Transfer: codec {
+    from_id: u32,
+    to_id: u32,
+    amount: u64
+}
+
+type TransferError: codec + send = Insufficient | NoAccount(u32)
+
+type Totals: codec {
+    count: u64,
+    sum: u64,
+    min: u64,
+    changed: u64
+}
+
+fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
+    let balance: std.codec.Codec[u64] = std.codec.of()
+    let table = store.declare_table(mut d, "accounts", std.codec.key_u32(), balance)?
+    let accounts = store.finish(mut d, take table)?
+    Ok(Handles(accounts: accounts))
+}
+
+fn seed(mut tx: store.Tx, h: Handles, _author: runner.Caller, take s: Seed) -> Result[u32, Never] {
+    let mut i = 0u32
+    while i < s.count {
+        result.unwrap(store.put(mut tx, h.accounts, s.start + i, s.balance))
+        i += 1u32
+    }
+    Ok(s.count)
+}
+
+fn transfer(mut tx: store.Tx, h: Handles, _author: runner.Caller, take t: Transfer) -> Result[(), TransferError] {
+    let Some(from) = result.unwrap(store.fetch(tx, h.accounts, t.from_id)) else {
+        return Error(NoAccount(t.from_id))
+    }
+    let Some(to) = result.unwrap(store.fetch(tx, h.accounts, t.to_id)) else {
+        return Error(NoAccount(t.to_id))
+    }
+    if from < t.amount {
+        return Error(Insufficient)
+    }
+    if t.from_id == t.to_id {
+        return Ok(())
+    }
+    result.unwrap(store.put(mut tx, h.accounts, t.from_id, from - t.amount))
+    result.unwrap(store.put(mut tx, h.accounts, t.to_id, to + t.amount))
+    Ok(())
+}
+
+fn get_account(mut tx: store.Tx, h: Handles, _author: runner.Caller, take id: u32) -> Result[Option[u64], Never] {
+    Ok(result.unwrap(store.fetch(tx, h.accounts, id)))
+}
+
+fn verify(mut tx: store.Tx, h: Handles, _author: runner.Caller, take initial: u64) -> Result[Totals, Never] {
+    let mut count = 0u64
+    let mut sum = 0u64
+    let mut min = 18446744073709551615u64
+    let mut changed = 0u64
+    let mut rows = result.unwrap(store.range(tx, h.accounts, Unbounded, Unbounded))
+    while let Some((_, balance)) = result.unwrap(store.next_in(tx, mut rows)) {
+        count += 1u64
+        sum += balance
+        if balance < min {
+            min = balance
+        }
+        if balance != initial {
+            changed += 1u64
+        }
+    }
+    Ok(Totals(count: count, sum: sum, min: min, changed: changed))
+}
+
+// Body byte budgets: a transfer touches two rows; seed puts up to 10,000 rows per call and
+// verify walks the whole table, so both get 256 MiB.
+const SMALL: u64 = 65536u64
+const LARGE: u64 = 268435456u64
+
+fn place(mut registry: Registry) -> Result[(), runner.RegisterError] {
+    runner.transact_recovered(mut registry, code.describe(transfer), SMALL, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut registry, code.describe(get_account), SMALL, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut registry, code.describe(seed), LARGE, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut registry, code.describe(verify), LARGE, runner.DEFAULT_STEPS)
+}
+
+type Settings {
+    listen: Addr
+}
+
+fn settings(a: Args) -> Result[Settings, Exit] {
+    let invalid = Exit(status: 2u8)
+    let mut listen = Addr(ip: V4(0x7f000001u32), port: 4110u16)
+    let mut i = 0u64
+    while i < args.len(a) {
+        let name = option.unwrap(args.get(a, i))
+        if name == "--hirsel-install" || std.string.starts_with(name, "--hirsel-activation=") {
+            i += 1u64
+            continue
+        }
+        let Some(value) = args.get(a, i + 1u64) else {
+            return Error(invalid)
+        }
+        if name == "--listen" {
+            let Some((address, port_text)) = std.string.split_once(value, ":") else {
+                return Error(invalid)
+            }
+            let Some(ip) = std.ingress_policy.parse_ip(address) else {
+                return Error(invalid)
+            }
+            let Ok(port) = (int.parse(port_text) : Result[u16, ParseError]) else {
+                return Error(invalid)
+            }
+            listen = Addr(ip: ip, port: port)
+        } else {
+            return Error(invalid)
+        }
+        i += 2u64
+    }
+    Ok(Settings(listen: listen))
+}
+
+const STOP_GRACE_MS: u64 = 5000u64
+
+fn config(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, take selection: runner.Selection, listen: Addr) -> runner.PlaceConfig[(), Handles, ()] {
+    runner.PlaceConfig(backing: Disk(directory), sizes: store.derived_sizes(), selection: take selection, place: code.describe(place), n_place: N_PLACE, on_migrate: None, schema: code.describe(schema), session: runner.wire_defaults(65536u64), max_sessions: runner.WIRE_OWNER_LIMIT, proxies: list.new(), n_publisher: 67108864u64, listen: Tcp(listen), net: n, tasks: tasks, clock: c, random: random, stop: runner.Stop(lag_ms: 0u64, grace_ms: STOP_GRACE_MS), wire: Some(runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()), triggers: None, idle: None)
+}
+
+fn start(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args, errors: Stderr, take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+    let selected = runner.launch_selection(a) ?=> Usage
+    let Settings(listen: listen) = settings(a) ?=> Usage
+    let configured = config(n, directory, c, random, tasks, take selected, listen)
+    let ended = runner.operate_report(take configured, take stop, result.unwrap(runner.status_root()), None, errors) ?=> Start
+    Ok(ended)
+}
+
+pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args, process: Process, errors: Stderr) -> Result[(), Exit] waits {
+    runner.main(a, process, errors, tasks, c, code.describe(place), code.describe(schema), scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+        if let Some(take candidate) = runner.launch_prepare_args(a) ?=> Usage {
+            let runner.PrepareArgs(attempt: take attempt, digest: take digest, fates: take fates) = take candidate
+            let configured = config(n, directory, c, random, tasks, Reopen, Addr(ip: V4(0x7f000001u32), port: 0u16))
+            return Ok(runner.prepare_place(take configured, take attempt, take digest, take fates, errors) ?=> Start)
+        }
+        start(n, directory, c, random, tasks, a, errors, take stop)
+    })
+}

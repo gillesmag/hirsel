@@ -13,6 +13,7 @@ the lock's hashes and this file."""
 import argparse
 from contextlib import ExitStack
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -29,6 +30,7 @@ import hcfg
 
 WORKSPACE = ROOT / "core" / "programs"
 S4_COUNTS = {
+    "transfer/body": {"fetches": 8192, "puts": 8192, "admissions": 4096},
     "sdk/steady/one": {"argumentEncodes": 1, "resultDecodes": 1, "callEncodes": 1,
                        "batchDecodes": 1, "sends": 1, "clones": 0, "logicalWrites": 3},
     "durable/retry": {"executed_cases": 3, "failed_cases": 0},
@@ -344,9 +346,61 @@ def run_durable_counts(compiler, logs, env, scratch):
     return row | {"status": status, "reason": ". ".join(problems)}
 
 
+def transfer_count_row(stdout, error=None):
+    row = {"status": "incomplete", "workload": "keynote2-distinct-account-pairs-v1",
+           "observations": dict.fromkeys(("instructions_per_transfer", "steps", "copy_bytes", "backing_allocations"))}
+    expected = S4_COUNTS["transfer/body"]
+    try:
+        evidence = json.loads(stdout)
+        counts = evidence["counts"]
+        observations = evidence["observations"]
+        if (evidence["status"] not in ("ok", "failed") or evidence["workload"] != row["workload"]
+                or counts.keys() != expected.keys() or observations.keys() != row["observations"].keys()
+                or any(type(value) is not int or value < 0 for value in counts.values())
+                or any(value is not None and (type(value) not in (int, float) or not 0 <= value < math.inf)
+                       for value in observations.values())):
+            raise ValueError("wrong workload, evidence status, counts or observations")
+    except (AttributeError, KeyError, TypeError, ValueError) as problem:
+        return row | {"reason": f"{error or 'invalid fixed transfer evidence'} ({problem})"}
+    row["counts"] = counts
+    row["observations"] = observations
+    failures = [f"{metric}={counts[metric]}, expected {target}" for metric, target in expected.items()
+                if counts[metric] != target]
+    if failures:
+        return row | {"status": "failed", "reason": ", ".join(failures)}
+    if evidence["status"] == "failed":
+        return row | {"reason": error or "fixed transfer producer reported failure"}
+    return row | ({"reason": error} if error else {"status": "ok"})
+
+
+def run_transfer_counts(compiler, logs, env, scratch):
+    output = logs / "transfer.stdout"
+    error = None
+    try:
+        target = "root//:bench-store-transfer"
+        targets = subprocess.check_output([ROOT / ".buck2/bin/buck2", "build", "-j4", "--show-json-output",
+                                           target], cwd=ROOT, text=True)
+        fixture = ROOT / json.loads(targets)[target]
+        command = [sys.executable, fixture / "producer.py",
+                   "--compiler", compiler, "--runtime", fixture / "libhirsel_core_rt.a",
+                   "--node", fixture / "node/bin/node", "--typescript", fixture / "typescript.tgz",
+                   "--node-types", fixture / "node-types.tgz", "--undici-types", fixture / "undici-types.tgz",
+                   "--out", Path(env["TMPDIR"]) / "transfer-producer",
+                   "--compile-store", scratch / "transfer-compile-store"]
+        with output.open("w") as stdout, output.with_suffix(".stderr").open("w") as stderr:
+            status = subprocess.run(command, cwd=ROOT, stdout=stdout, stderr=stderr, env=env).returncode
+        if status:
+            error = f"fixed transfer producer exit {status}. See the nightly log."
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as problem:
+        print(f"fixed transfer producer failed: {problem}", file=sys.stderr)
+        error = "fixed transfer producer failed. See the nightly log."
+    return transfer_count_row(output.read_text() if output.is_file() else "", error)
+
+
 def collect_s4(compiler, logs, env, scratch):
     logs.mkdir(parents=True)
     rows = {
+        "transfer/body": run_transfer_counts(compiler, logs, env, scratch),
         "sdk/steady/one": run_sdk_counts(compiler, logs),
         "durable/retry": run_durable_counts(compiler, logs, env, scratch),
     }

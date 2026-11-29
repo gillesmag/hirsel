@@ -61,7 +61,11 @@ def render(report, expected, density_goal):
             row = rows.get(name, {})
             sample = row.get("samples", {}).get("hirsel", {})
             counts = ", ".join(f"{metric}={sample[metric]:,}" for metric in row.get("metrics", ()))
-            lines.append(f"| S4/{name} | {item['status']} | {counts} | {row.get('reason', '')} |")
+            details = [row["reason"]] if row.get("reason") else []
+            for metric, value in row.get("observations", {}).items():
+                summary = "unavailable" if value is None else f"{value:,}"
+                details.append(f"{metric.replace('_', ' ')} {summary}")
+            lines.append(f"| S4/{name} | {item['status']} | {counts} | {', '.join(details)} |")
     notes = [f"- {row['goal']}/{row['row']}. {row['notes']}"
              for row in report["rows"] if row.get("notes")]
     if notes:

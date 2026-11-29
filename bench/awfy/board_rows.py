@@ -36,7 +36,7 @@ def read_s4(path, commit):
         if row["status"] == "ok" and counts != S4_COUNTS[name]:
             raise ValueError(f"S4/{name}: passing verdict requires exact counts")
         yield {
-            **{key: row[key] for key in ("status", "workload", "reason", "cases") if key in row},
+            **{key: row[key] for key in ("status", "workload", "reason", "cases", "observations") if key in row},
             "goal": "S4", "row": name, "commit": commit,
             "expected_counts": S4_COUNTS[name], "metrics": tuple(counts),
             "samples": {"hirsel": {**counts, "status": row["status"]}} if counts else {},

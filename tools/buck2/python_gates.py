@@ -4,6 +4,18 @@
 def python_gates(out, call, Raw):
     exporter = {"HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export"}
     product = ["//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py", "//tools/toolchain-dist:product.hcfg"]
+    out.append("\n" + call("filegroup", name="bench-store-transfer", copy=False, srcs={
+        "hirsel.hcfg": "bench/store-transfer/hirsel.hcfg",
+        "main.hirsel": "bench/store-transfer/main.hirsel",
+        "producer.py": "bench/store-transfer/producer.py",
+        "symbols.py": "bench/store-transfer/symbols.py",
+        "transfer-client.ts": "bench/store-transfer/transfer-client.ts",
+        "libhirsel_core_rt.a": "//:core-driver-runtime-pic",
+        "node": "//tools/buck2:sdk-node",
+        "typescript.tgz": "//tools/buck2:sdk-typescript",
+        "node-types.tgz": "//tools/buck2:sdk-node-types",
+        "undici-types.tgz": "//tools/buck2:sdk-undici-types",
+    }))
     out.append("\n" + call("hirsel_script_test", name="test-affected", script="tools/tests/affected.py", host=True,
                            data=["tools/affected", "//tools/toolchain-dist:hcfg.py"], files_env=exporter))
     out.append("\n" + call("hirsel_script_test", name="test-board-freshness",
@@ -76,6 +88,7 @@ def python_gates(out, call, Raw):
         ("bench-awfy-measure", "bench/awfy/test_measure.py"),
         ("bench-awfy-receipt", "bench/awfy/test_receipt.py"),
         ("bench-awfy-weekly", "bench/awfy/test_weekly.py"),
+        ("bench-store-transfer-producer", "bench/store-transfer/test_producer.py"),
         ("test-langarena", "core/langarena/test_run.py"),
         ("test-langarena-peak", "core/langarena/layout/test_peak.py"),
         ("test-langarena-service-build", "core/langarena/layout/test_service_build.py"),
