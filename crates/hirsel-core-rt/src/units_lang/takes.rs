@@ -90,7 +90,7 @@ impl super::LangUnit {
 #[cfg(feature = "record")]
 #[cold]
 #[inline(never)]
-pub(super) unsafe fn take(u: &mut LangUnit, took: &Took, id: usize) {
+pub(crate) unsafe fn take(u: &mut LangUnit, took: &Took, id: usize) {
     let Some(group) = u.tape() else {
         return;
     };
@@ -159,7 +159,7 @@ pub(super) unsafe fn take(u: &mut LangUnit, took: &Took, id: usize) {
 
 #[cfg(not(feature = "record"))]
 #[inline(always)]
-pub(super) unsafe fn take(_: &mut super::LangUnit, _: &super::Took, _: usize) {}
+pub(crate) unsafe fn take(_: &mut super::LangUnit, _: &super::Took, _: usize) {}
 
 /// `conn.new`: the connection's ordinal, then its client's.
 #[cfg(feature = "record")]

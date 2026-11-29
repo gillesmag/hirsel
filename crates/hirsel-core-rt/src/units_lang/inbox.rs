@@ -110,9 +110,9 @@ impl LangUnit {
     pub(super) fn on_released(&mut self, took: Vec<Released>) {
         self.reach();
         let wake = self.waits > 0;
-        for (t, id, _) in took {
+        for release in took {
             // SAFETY: a release runs in a commit that owns the unit.
-            unsafe { on_take(self, t, id, wake) };
+            unsafe { crate::host_input::UnitArrival::released(self, release, wake) };
         }
         // SAFETY: as above.
         unsafe { pump(self) };
@@ -236,22 +236,11 @@ unsafe fn conn_receive<const REC: bool>(
                 // A position whether or not anything is pending.
                 u.reach();
             }
-            #[cfg(any(test, feature = "testing"))]
-            let pending = u.ctx.port.pending() || u.ctx.has_reached();
-            #[cfg(not(any(test, feature = "testing")))]
-            let pending = u.ctx.port.pending();
-            // A replaying unit's items come from its TAKEs, due at this point.
-            #[cfg(feature = "record")]
-            let pending = pending || u.ctx.parking;
-            if c.side().taken.is_empty() && pending {
-                // A lone item for this inbox is all the port holds, so no
-                // other wait of this unit (a helper, another task) has
-                // anything to take from it.
-                if u.ctx.take_single_item(c) {
-                    takes::take(u, &Took::Item, Arc::as_ptr(c) as usize);
+            if c.side().taken.is_empty() && crate::host_input::unit_pending(u) {
+                if crate::host_input::UnitArrival::single_item(u, c).is_some() {
                     take_sockets(u, &*inbox);
                 } else {
-                    pump_for(u, waited);
+                    crate::host_input::pump_unit(u, waited);
                 }
             }
             let received = input.receive_cross(|bytes, flat, content, sockets| {

@@ -101,7 +101,7 @@ pub(super) unsafe fn install_arrived_sockets(
 /// the next `TAKE` at the same position).
 /// # Safety
 /// As `pump`.
-pub(super) unsafe fn take_one(u: &mut LangUnit) -> bool {
+pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
     let Some(group) = u.tape().filter(|group| group.replaying()) else {
         return false;
     };

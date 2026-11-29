@@ -205,28 +205,7 @@ unsafe fn drop_root_unit(u: *mut LangUnit) {
 /// next publish readies the scheduler. Runs in a commit.
 pub(crate) unsafe fn pump(u: &mut LangUnit) {
     // SAFETY: the caller owns the unit for this commit.
-    unsafe { pump_for(u, false) };
-}
-
-unsafe fn pump_for(u: &mut LangUnit, receiving: bool) {
-    let wake_inboxes = u.waits > usize::from(receiving);
-    loop {
-        #[cfg(feature = "record")]
-        let took_replay = unsafe { replay::take_one(u) };
-        while let Some((took, _a)) = u.ctx.take() {
-            let id = u.ctx.took_ident;
-            unsafe { on_take(u, took, id, wake_inboxes) };
-        }
-        #[cfg(feature = "record")]
-        if took_replay {
-            continue;
-        }
-        #[cfg(any(test, feature = "testing", feature = "record"))]
-        u.ctx.hold_published();
-        if u.ctx.port.arm() {
-            return;
-        }
-    }
+    unsafe { crate::host_input::pump_unit(u, false) };
 }
 
 /// Wake what waits on one take.
@@ -234,10 +213,14 @@ unsafe fn pump_for(u: &mut LangUnit, receiving: bool) {
 /// The caller owns the unit for this commit; every registered frame and
 /// handle is pinned while registered.
 #[inline(always)]
-unsafe fn on_take(u: &mut LangUnit, took: Took, id: usize, wake_inboxes: bool) {
+pub(crate) unsafe fn on_take(
+    u: &mut LangUnit,
+    arrival: crate::host_input::UnitArrival,
+    wake_inboxes: bool,
+) {
+    let (took, id) = arrival.into_parts();
     // SAFETY: by the contract.
     unsafe {
-        takes::take(u, &took, id);
         match took {
             Took::Item | Took::Close | Took::SealAnswer => {
                 if let Some(&h) = u.inboxes.get(&id) {
