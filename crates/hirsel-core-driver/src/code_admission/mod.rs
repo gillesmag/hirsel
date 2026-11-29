@@ -478,6 +478,7 @@ impl AdmissionStore {
             &Debit<'_>,
         ) -> Result<R, AdmissionError>,
     ) -> Result<AdmittedRelease<'_, R>, AdmissionError> {
+        let offer = crate::meter::trace::span("admission offer and reservation");
         let mut exchange = Exchange::new(connection, deadline);
         let (root, recipe_bytes) = exchange.recipe(limits.recipe_bytes)?;
         check_recipe_hash(&recipe_bytes, root)?;
@@ -509,8 +510,12 @@ impl AdmissionStore {
         };
         let objects = listed_objects(&recipe, limits, &held)?;
         let mut reservation = self.reserve(root, objects, limits.outstanding, &held)?;
+        drop(offer);
+        let transfer_span = crate::meter::trace::span("admission object transfer");
         transfer(&mut exchange, &mut reservation, limits.object_bytes, &held)?;
 
+        drop(transfer_span);
+        let _verification = crate::meter::trace::span("admission verification");
         let release = verify(root, recipe_bytes, recipe, &reservation, &held)?;
         exchange.check_deadline()?;
         Ok(AdmittedRelease {
@@ -546,6 +551,7 @@ fn verify_release(
         let raw = load(ObjectKind::Group, object, budget)?;
         Ok(Group::decode(&raw, budget)?)
     })?;
+    let decode = crate::meter::trace::span("admission decode bodies and contracts");
     let bodies = decode_rows(&recipe.bodies, budget, |pair, budget| {
         let raw = load(ObjectKind::Body, &pair.body, budget)?;
         let body = normal::decode(&raw, budget)?;
@@ -554,6 +560,8 @@ fn verify_release(
         let annex = Annex::decode(&raw, &body.module, budget)?;
         Body::new(body, annex, budget)
     })?;
+    drop(decode);
+    let bindings = crate::meter::trace::span("admission check bindings");
     check_foreign_archive_bindings(&recipe, &budget.scratch(), &mut closure)?;
     let export_groups =
         closure::check_bindings(&recipe, &groups, &bodies, semantics, budget, &mut closure)?;
@@ -568,9 +576,12 @@ fn verify_release(
         return Err(AdmissionError::Extra(extra.hash));
     }
     drop((closure, inventory_memory));
+    drop(bindings);
+    let core = crate::meter::trace::span("admission verify Core");
     for body in &bodies {
         verify_core(&body.decoded.module, &budget.scratch())?;
     }
+    drop(core);
     let link_archives = closure::verify_archives(&recipe, budget, load)?;
     budget.check()?;
     Ok(VerifiedRelease {

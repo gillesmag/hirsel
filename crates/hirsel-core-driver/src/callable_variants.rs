@@ -14,6 +14,11 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static PREPARE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) mod origins;
 mod recipes;
 
@@ -54,25 +59,7 @@ struct Demand {
     carries: bool,
 }
 
-/// Whether function `f` of `m` takes known code a caller can bind: an immutable
-/// callable parameter, or a viewed record holding a code word.
-pub(crate) fn takes_code(m: &Module, f: FuncId) -> bool {
-    let function = &m.functions[f.index()];
-    function
-        .body
-        .as_ref()
-        .is_some_and(|b| !b.callable_parameters.is_empty())
-        || m.signatures[function.signature.index()]
-            .params
-            .iter()
-            .any(|p| match p {
-                Param::Address {
-                    place: PlaceTy::Declared(t),
-                    loan: Loan::View,
-                } => origins::holds_code(&m.types, TypeRef(t.0)),
-                _ => false,
-            })
-}
+pub(crate) use origins::takes_code;
 pub(crate) fn prepare<'m>(
     modules: &mut Vec<Cow<'m, Module>>,
     reached: &[Identity],
@@ -99,6 +86,8 @@ pub(crate) fn prepare_inputs<'m>(
     limit: usize,
     mut input: impl FnMut(&Identity) -> Result<(FuncId, ContentHash, bool), NativeStop>,
 ) -> Result<Vec<ContentHash>, NativeStop> {
+    #[cfg(test)]
+    PREPARE_CALLS.set(PREPARE_CALLS.get() + 1);
     let mut originals = BTreeMap::new();
     let mut bodies = BTreeMap::new();
     let mut eligible = BTreeSet::new();
@@ -350,7 +339,9 @@ impl Work<'_, '_> {
             return Rc::new(Vec::new());
         }
         let mut keys = Vec::new();
-        if let Some(body) = function.body.as_ref() {
+        if let Some(body) = function.body.as_ref()
+            && takes_code(m, t.function)
+        {
             let signature = &m.signatures[function.signature.index()];
             let recipes = self.recipes(t.unit);
             let entry = body.blocks[0].params.get(&body.pools.values).unwrap();

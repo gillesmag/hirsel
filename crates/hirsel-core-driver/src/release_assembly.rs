@@ -538,16 +538,23 @@ impl Publication {
         let emitter = emitter(&options, tools.runtime, &target)?;
         use std::os::unix::ffi::OsStrExt;
         let image = archive::toolchain_image(&options, tools.image)?;
-        let fingerprint = key(
-            "hirsel.assembly-environment.v3",
+        let codegen = key(
+            "hirsel.release-codegen.v1",
             &(
                 std.as_ref().map(|std| std.key),
                 // The bodies the program imports shape its code.
                 std.as_ref().and_then(|std| std.lent.key()),
-                emitter,
+                (emitter, optimised.then_some(options.instance_limit)),
+                tools.environment,
+                options.output_kind,
+            ),
+        )?;
+        let fingerprint = key(
+            "hirsel.assembly-environment.v4",
+            &(
+                codegen,
                 image,
                 tools.runtime,
-                tools.environment,
                 link.identity,
                 options.debug_lines,
                 options.recording,
@@ -593,16 +600,12 @@ impl Publication {
         // The recipe names the entire bound closure, including the bodies,
         // annexes, values, builtin bindings, foreign archives, and launch
         // grants. The fingerprint names the emitter and external link inputs.
-        // Coverage needs its object rows. Release LLVM counts its specialized
-        // variants while building them.
+        // Coverage needs its object rows.
         let mut assembly = link::Assembly {
             identity: (self.root, fingerprint),
             early_miss: None,
         };
-        if options.output_kind == OutputKind::Executable
-            && std.is_none()
-            && options.coverage.is_none()
-        {
+        if options.output_kind == OutputKind::Executable && options.coverage.is_none() {
             let key = assembly.key(&options)?;
             if let Some(binary) = crate::native_debug::detached::NativeImage::load(&store, key)? {
                 return link::deliver(
@@ -653,7 +656,10 @@ impl Publication {
                 entry,
                 std,
                 &options,
-                tools.runtime,
+                (
+                    tools.runtime,
+                    Some(key("hirsel.release-program.v1", &(self.root, codegen))?),
+                ),
                 &store,
                 options.output_kind == OutputKind::Executable
                     && link.uses_hirsel_launcher(&options.link),

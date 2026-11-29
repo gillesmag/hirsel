@@ -26,7 +26,6 @@ impl Assembly {
 #[derive(Default)]
 pub(super) struct Work {
     pub compiled: usize,
-    pub private_variants: usize,
     pub linked: bool,
     pub coverage: Option<Arc<hirsel_core_ir::coverage::Fragment>>,
     pub reach: crate::reach::ReachCounters,
@@ -41,7 +40,7 @@ pub(super) fn deliver(
     work: Work,
 ) -> Result<BuildProduct, NativeStop> {
     let product = BuildProduct {
-        private_variants: work.private_variants,
+        private_variants: binary.private_variants,
         executable: options.output.clone(),
         identity,
         address,

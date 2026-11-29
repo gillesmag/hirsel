@@ -297,6 +297,10 @@ impl Worker {
                         }
                     }
                 };
+                let trace = hirsel_core_driver::meter::trace::enabled();
+                if trace {
+                    hirsel_core_driver::meter::trace::begin();
+                }
                 let note = work(
                     &admission,
                     id,
@@ -311,6 +315,9 @@ impl Worker {
                     deadline,
                     &tell,
                 );
+                if trace {
+                    hirsel_core_driver::meter::trace::finish();
+                }
                 if let Some(note) = note {
                     tell(note);
                 }

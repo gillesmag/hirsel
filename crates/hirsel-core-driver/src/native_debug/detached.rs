@@ -60,6 +60,7 @@ fn deliver(path: &Path, image: &[u8], debug: &[u8], source: Option<&File>) -> io
 /// A linked executable and its detached debug file: in a content store, two
 /// blobs named, in that order, by the record under the link key.
 pub(crate) struct NativeImage {
+    pub(crate) private_variants: usize,
     pub(crate) bytes: Arc<Vec<u8>>,
     pub(crate) debug: Vec<u8>,
     /// The blobs the checked bytes were read from or written to, which
@@ -69,10 +70,11 @@ pub(crate) struct NativeImage {
 }
 
 impl NativeImage {
-    pub(crate) fn new(bytes: Arc<Vec<u8>>, debug: Vec<u8>) -> Self {
+    pub(crate) fn new(bytes: Arc<Vec<u8>>, debug: Vec<u8>, private_variants: usize) -> Self {
         Self {
             bytes,
             debug,
+            private_variants,
             blobs: None,
         }
     }
@@ -82,12 +84,21 @@ impl NativeImage {
     /// again.
     pub(crate) fn load(store: &crate::Store, key: ContentHash) -> io::Result<Option<Self>> {
         let _phase = crate::meter::trace::span("executable cache probe");
-        let Some([(bytes, image), (debug, detached)]) = store.get_keyed_blobs(key)? else {
+        let Some((private_variants, image, detached)) =
+            store.get(key)?.and_then(|bytes| crate::decode(&bytes))
+        else {
+            return Ok(None);
+        };
+        let Some((bytes, image)) = store.open_blob(image)? else {
+            return Ok(None);
+        };
+        let Some((debug, detached)) = store.open_blob(detached)? else {
             return Ok(None);
         };
         Ok(Some(Self {
             bytes: Arc::new(bytes),
             debug,
+            private_variants,
             blobs: Some([image, detached]),
         }))
     }
@@ -103,7 +114,10 @@ impl NativeImage {
         };
         let image = store.write_blob(bares[0], &self.bytes)?;
         let detached = store.write_blob(bares[1], &self.debug)?;
-        store.put_keyed_bares(key, &bares)?;
+        store.put_keyed(
+            key,
+            &crate::encode(&(self.private_variants, bares[0], bares[1]))?,
+        )?;
         self.blobs = Some([image, detached]);
         Ok(())
     }

@@ -319,6 +319,69 @@ mod assembly_environment {
     use crate::{code_store::CodeStore, native::recipe_build::Publication};
 
     #[test]
+    fn release_image_hit_skips_callable_preparation() {
+        let dir = tempfile::tempdir().unwrap();
+        let code = CodeStore::new(dir.path().join("code"));
+        let mut options = native_options(Backend::Llvm, dir.path());
+        options.optimize = true;
+        let assemble = |status, standalone| {
+            let source = format!(
+                "fn apply[T: plain](x: T, f: fn(T) -> T) -> T {{ f(x) }}\n\
+                fn id(x: u8) -> u8 {{ x }}\npub fn main() -> Result[(), Exit] {{ Error(Exit(status: apply({status}u8, id))) }}"
+            );
+            let release = build_identity::publish(&source, dir.path(), &options, &code);
+            let release = Publication::open(
+                &code,
+                release.root,
+                &crate::code_admission::limits::local_admission_limits(),
+            )
+            .unwrap();
+            crate::callable_variants::PREPARE_CALLS.set(0);
+            let product = if standalone {
+                release.assemble(&options, Default::default())
+            } else {
+                release.assemble_image(&options, Default::default(), None)
+            }
+            .unwrap();
+            let calls = crate::callable_variants::PREPARE_CALLS.get();
+            assert_eq!(
+                Command::new(&product.executable).status().unwrap().code(),
+                Some(status)
+            );
+            (product, calls)
+        };
+        let (prepared, cold_work) = assemble(7, true);
+        assert!(prepared.linked && cold_work > 0 && prepared.private_variants > 0);
+        let (first, host_work) = assemble(7, false);
+        assert_ne!(first.identity, prepared.identity);
+        assert!(first.linked);
+        assert_eq!((host_work, first.compiled), (0, 0));
+        assert_eq!(first.private_variants, prepared.private_variants);
+
+        // With only the exact image available, a late parts probe must miss.
+        let store = Store::cas(&options.cas).unwrap();
+        let mut removed = 0;
+        for (path, key) in crate::store::collect::records(&options.cas) {
+            if store
+                .get(key)
+                .unwrap()
+                .is_some_and(|p| release::is_unit_record(&p))
+            {
+                std::fs::remove_file(path).unwrap();
+                removed += 1;
+            }
+        }
+        assert!(removed > 0);
+        let (repeat, warm_work) = assemble(7, false);
+        assert_eq!(repeat.private_variants, prepared.private_variants);
+        assert_eq!(repeat.identity, first.identity);
+        assert_eq!((warm_work, repeat.compiled, repeat.linked), (0, 0, false));
+        let (edited, edit_work) = assemble(8, false);
+        assert_ne!(edited.identity, first.identity);
+        assert!(edited.linked && edit_work > 0);
+    }
+
+    #[test]
     fn runtime_archive_change() {
         let dir = tempfile::tempdir().unwrap();
         let code = CodeStore::new(dir.path().join("code"));

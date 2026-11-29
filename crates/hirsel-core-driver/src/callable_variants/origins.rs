@@ -74,22 +74,44 @@ pub(crate) fn code_words(shapes: &[Row], recipes: &[RecipeRow], t: TypeRef) -> V
     out
 }
 
+/// Whether function `f` of `m` takes known code a caller can bind: an immutable
+/// callable parameter, or a viewed record holding a code word.
+pub(crate) fn takes_code(m: &Module, f: FuncId) -> bool {
+    let function = &m.functions[f.index()];
+    function
+        .body
+        .as_ref()
+        .is_some_and(|b| !b.callable_parameters.is_empty())
+        || m.signatures[function.signature.index()]
+            .params
+            .iter()
+            .any(|p| match p {
+                Param::Address {
+                    place: PlaceTy::Declared(t),
+                    loan: Loan::View,
+                } => holds_code(&m.types, TypeRef(t.0)),
+                _ => false,
+            })
+}
+
 /// Whether a value of declared type `t` holds a code word.
 pub(super) fn holds_code(shapes: &[Row], t: TypeRef) -> bool {
-    fn walk(shapes: &[Row], t: TypeRef, depth: usize) -> bool {
-        depth < 64
-            && shapes
-                .get(t.index())
-                .and_then(|s| s.fields(None))
-                .is_some_and(|fields| {
-                    fields.iter().any(|f| match f.ty {
-                        FieldTy::Fn | FieldTy::OwnFn | FieldTy::Borrow => true,
-                        FieldTy::Inline(r) => walk(shapes, r, depth + 1),
-                        _ => false,
-                    })
-                })
+    let mut pending = vec![t];
+    let mut visited = BTreeSet::new();
+    while let Some(t) = pending.pop() {
+        if visited.insert(t)
+            && let Some(fields) = shapes.get(t.index()).and_then(|s| s.fields(None))
+        {
+            for field in fields {
+                match field.ty {
+                    FieldTy::Fn | FieldTy::OwnFn | FieldTy::Borrow => return true,
+                    FieldTy::Inline(row) => pending.push(row),
+                    _ => {}
+                }
+            }
+        }
     }
-    walk(shapes, t, 0)
+    false
 }
 
 /// The entry parameters whose place no write touches during the call, with

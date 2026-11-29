@@ -289,13 +289,13 @@ impl CheckProduct {
             )?
             .units;
         drop(reached);
-        let runtime = inputs.toolchain.runtime;
+        let generator = (inputs.toolchain.runtime, None);
         let library = self.image.as_ref().map(|image| image.store_root());
         let std = std_release::std_side(&units, &root, library.as_deref(), options)?;
         units.retain(|identity, _| identity == &root || !std.roots.contains(identity));
         recipe_build::bind_annexes(&mut units, &BTreeMap::new(), &std.points, true, None)?;
         let store = Store::cas(&options.cas)?;
-        Ok(release::release_objects(units, &root, std, options, runtime, &store, false)?.objects)
+        Ok(release::release_objects(units, &root, std, options, generator, &store, false)?.objects)
     }
     /// The reached instances' objects in link order, and for a Cranelift
     /// development build whose walk drafted a reach record, their table.
@@ -1566,7 +1566,8 @@ fn link_objects(
             )
             .map_err(bind_error)?
         };
-        let mut binary = NativeImage::new(bytes, debug);
+        let private_variants = objects.iter().map(|o| o.private_variants).sum();
+        let mut binary = NativeImage::new(bytes, debug, private_variants);
         binary.publish(&store, link_key)?;
         (binary, true)
     };
@@ -1583,7 +1584,6 @@ fn link_objects(
         address,
         assembly,
         link::Work {
-            private_variants: objects.iter().map(|o| o.private_variants).sum(),
             compiled: objects.iter().filter(|o| o.compiled).count(),
             linked,
             coverage,

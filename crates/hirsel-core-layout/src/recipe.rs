@@ -58,7 +58,7 @@ impl PhysicalLayout {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Recipe {
     pub layout: Layout,
     /// charge-v1 logical size (MEM-24): no padding; an own variant is 8 plus its
@@ -114,7 +114,7 @@ impl Recipe {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Layout {
     Fixed(Fixed),
     Compact(CompactSet),
@@ -122,7 +122,7 @@ pub enum Layout {
 
 /// A compact type's encodings. A compact value held inline or as a link target is
 /// encoded with its holder's width (MEM-9), so a type has one encoding per width.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct CompactSet {
     pub declared: Width,
     /// Indexed by `Width::index`.
@@ -141,7 +141,7 @@ impl CompactSet {
 /// Where a variant keeps which case it is, and how the case is encoded there. Every
 /// consumer reads a case through [`read_case`] and writes one through [`case_word`];
 /// nothing else interprets a tag word.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Tag {
     pub offset: u64,
     /// The word's width in bytes: 1, 2 or 4 for a direct tag (the smallest that
@@ -151,7 +151,7 @@ pub struct Tag {
     pub encoding: Encoding,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Encoding {
     /// The word is the case ordinal.
     Direct,
@@ -172,7 +172,7 @@ pub enum Encoding {
 /// 2^(8 × width)) in the `width`-byte little-endian word at `offset`. Each field type
 /// states its own once ([`field_niche`]); a variant with one dataful case spends
 /// some on its other cases (MEM-13 keeps this private).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Niche {
     pub offset: u64,
     pub width: u64,
@@ -266,7 +266,7 @@ pub fn case_of(tag: &Tag, word: u64) -> u32 {
     read_case(tag, &mut Words, word) as u32
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Fixed {
     pub size: u64,
     pub align: u64,
@@ -279,7 +279,7 @@ pub struct Fixed {
 }
 
 /// Where a compact field starts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Pos {
     /// A constant byte offset from the value's start.
     At(u64),
@@ -288,7 +288,7 @@ pub enum Pos {
 }
 
 /// How many bytes a compact field occupies.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Size {
     Fixed(u64),
     /// `W` count, then `count * stride` bytes: a `FixedSpan`, or a `Text` (stride 1).
@@ -306,13 +306,13 @@ pub enum Size {
     Inline(TypeRef),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct CField {
     pub pos: Pos,
     pub size: Size,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Compact {
     pub width: Width,
     pub tag: Option<Tag>,
@@ -323,7 +323,7 @@ pub struct Compact {
 }
 
 /// One owned field a value's cleanup visits, in cleanup order.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct FieldDrop {
     pub field: u32,
     pub offset: u64,
@@ -358,7 +358,7 @@ pub struct FieldDrop {
 /// one step for the finalizer, step 0 of the row, then its fields' steps. A
 /// resource, a handle and an `own fn` are one step each. So a cursor names the
 /// same point whichever engine built the glue.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DropRecipe {
     pub finalizer: Option<FuncRef>,
     /// One list for a record, one per case.

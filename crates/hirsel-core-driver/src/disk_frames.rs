@@ -44,7 +44,7 @@ fn damaged_disk_bytes_are_a_miss() {
     let image = b"\x7fELF linked image".as_slice();
     let debug = b"\x7fELF detached debug".as_slice();
     let link_key = ContentHash::of_bytes(b"link key");
-    crate::native_debug::detached::NativeImage::new(image.to_vec().into(), debug.to_vec())
+    crate::native_debug::detached::NativeImage::new(image.to_vec().into(), debug.to_vec(), 0)
         .publish(&store, link_key)
         .unwrap();
     let swaps = |kind: &str| match kind {

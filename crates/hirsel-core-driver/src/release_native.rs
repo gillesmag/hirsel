@@ -183,6 +183,16 @@ struct Parts {
 }
 const PARTS_SCHEMA: u32 = 6;
 
+/// The checked release unit selected by a publication's code-generation inputs.
+/// Link-only settings (including the standalone Place allowance) do not change it.
+#[derive(Serialize, Deserialize)]
+struct ReleaseUnit {
+    parts: ContentHash,
+    closed_image: bool,
+    launch_digest_unused: bool,
+    private_variants: usize,
+}
+
 type Held = (
     ContentHash,
     crate::store::Bare,
@@ -377,7 +387,7 @@ pub(super) fn join_modules(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn emit_release_image(
+fn emit_release_image(
     instance: &Identity,
     reached: &[Identity],
     body_identities: &[ContentHash],
@@ -391,7 +401,7 @@ pub(super) fn emit_release_image(
         ContentHash,
         &LentBodies,
     ),
-) -> Result<Emitted, NativeStop> {
+) -> Result<(ReleaseUnit, Parts, Vec<Held>), NativeStop> {
     joined.external_call_sites = !options.foreign_grants.is_empty();
     joined.law_observation = options.recording;
     joined.track_pack_owners = options.output_kind != hirsel_core_layout::OutputKind::Executable;
@@ -461,7 +471,7 @@ pub(super) fn emit_release_image(
                     .iter()
                     .any(|call| call.callee == Callee::Runtime(RtOp::LaunchWord))
             });
-    let mut private_variants = joined
+    let private_variants = joined
         .code_variants
         .keys()
         .filter(|f| joined.functions[f.index()].body.is_some())
@@ -619,6 +629,26 @@ pub(super) fn emit_release_image(
             (record, held)
         }
     };
+    Ok((
+        ReleaseUnit {
+            parts: unit,
+            closed_image: contained,
+            launch_digest_unused,
+            private_variants,
+        },
+        record,
+        held,
+    ))
+}
+
+fn emitted(
+    instance: &Identity,
+    shared: &Store,
+    unit: ReleaseUnit,
+    record: Parts,
+    held: Vec<Held>,
+) -> Emitted {
+    let mut private_variants = unit.private_variants;
     let Parts {
         sites,
         debug_sites,
@@ -641,14 +671,14 @@ pub(super) fn emit_release_image(
             compiled,
         })
         .collect();
-    Ok(Emitted {
+    Emitted {
         objects,
-        closed_image: contained,
-        launch_digest_unused,
+        closed_image: unit.closed_image,
+        launch_digest_unused: unit.launch_digest_unused,
         release_sites: sites,
         release_debug_sites: debug_sites,
         remarks,
-    })
+    }
 }
 
 /// The release objects of `units`, which hold `entry`'s closure apart from
@@ -659,10 +689,70 @@ pub(super) fn release_objects(
     entry: &Identity,
     std: StdSide,
     options: &NativeOptions,
-    runtime: ContentHash,
+    (runtime, codegen): (ContentHash, Option<ContentHash>),
     store: &Store,
     closed_executable: bool,
 ) -> Result<Emitted, NativeStop> {
+    let selection = codegen
+        .filter(|_| {
+            options.coverage.is_none() && std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE").is_none()
+        })
+        .map(|codegen| {
+            key(
+                "hirsel.release-unit-selection.v1",
+                &(codegen, entry, closed_executable, partition_bound()),
+            )
+        })
+        .transpose()?;
+    let selected = match selection {
+        Some(key) => store
+            .get(crate::store::remote::bind(options, key))?
+            .and_then(|bytes| decode::<ReleaseUnit>(&bytes)),
+        None => None,
+    };
+    let cached = match selected {
+        Some(unit) => {
+            load_parts(store, unit.parts, false)?.map(|(parts, held)| (unit, parts, held))
+        }
+        None => None,
+    };
+    let (unit, parts, held) = match cached {
+        Some(hit) => {
+            drop(units);
+            hit
+        }
+        None => {
+            let prepared = prepare_release_unit(
+                units,
+                entry,
+                &std,
+                options,
+                runtime,
+                store,
+                closed_executable,
+            )?;
+            if let Some(selection) = selection {
+                store
+                    .put_keyed_value(crate::store::remote::bind(options, selection), &prepared.0)?;
+            }
+            prepared
+        }
+    };
+    let mut emitted = emitted(entry, store, unit, parts, held);
+    let linked = std.objects(&emitted.objects, options)?;
+    emitted.objects.extend(linked);
+    Ok(emitted)
+}
+
+fn prepare_release_unit(
+    units: BTreeMap<Identity, Unit>,
+    entry: &Identity,
+    std: &StdSide,
+    options: &NativeOptions,
+    runtime: ContentHash,
+    store: &Store,
+    closed_executable: bool,
+) -> Result<(ReleaseUnit, Parts, Vec<Held>), NativeStop> {
     let reached = units.keys().cloned().collect::<Vec<_>>();
     let mut units = units;
     // A coverage build's unit decisions, by the symbol its anchors name.
@@ -702,7 +792,7 @@ pub(super) fn release_objects(
         .coverage
         .is_some()
         .then(|| std::sync::Arc::new(rebound));
-    let mut emitted = emit_release_image(
+    emit_release_image(
         entry,
         &reached,
         &body_keys,
@@ -712,10 +802,7 @@ pub(super) fn release_objects(
         store,
         closed_executable,
         (&std.summaries, std.key, &std.lent),
-    )?;
-    let linked = std.objects(&emitted.objects, options)?;
-    emitted.objects.extend(linked);
-    Ok(emitted)
+    )
 }
 
 #[cfg(test)]

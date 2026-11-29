@@ -52,12 +52,6 @@ impl Store {
         self.put_keyed(key, &encode_bare(bare))?;
         Ok(bare)
     }
-    /// Publish a record under `key` naming `bares`, blobs already written,
-    /// in order.
-    pub(crate) fn put_keyed_bares(&self, key: ContentHash, bares: &[Bare]) -> io::Result<()> {
-        let payload: Vec<u8> = bares.iter().flat_map(|bare| encode_bare(*bare)).collect();
-        self.put_keyed(key, &payload)
-    }
     /// The blob the record under `key` names, with its bytes, when both
     /// check.
     pub(crate) fn get_keyed_blob(&self, key: ContentHash) -> io::Result<Option<(Bare, Vec<u8>)>> {
@@ -81,28 +75,6 @@ impl Store {
             }
         }
         Ok(false)
-    }
-    /// The `N` blobs the record under `key` names, each read whole with the
-    /// file it was read from, when the record and every blob check.
-    pub(crate) fn get_keyed_blobs<const N: usize>(
-        &self,
-        key: ContentHash,
-    ) -> io::Result<Option<[(Vec<u8>, File); N]>> {
-        let Some(record) = self.get(key)? else {
-            return Ok(None);
-        };
-        if record.len() != N * 40 {
-            return Ok(None);
-        }
-        let mut blobs = Vec::with_capacity(N);
-        for named in record.chunks_exact(40) {
-            let bare = decode_bare(named).expect("a 40-byte name");
-            match self.open_blob(bare)? {
-                Some(blob) => blobs.push(blob),
-                None => return Ok(None),
-            }
-        }
-        Ok(blobs.try_into().ok())
     }
     /// A blob's bytes when they pass their check: a blob damaged, or
     /// swapped for another's, is a miss.
