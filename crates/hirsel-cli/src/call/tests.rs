@@ -100,6 +100,42 @@ fn call_wrong_typed_flags_refuse_before_any_connection() {
     assert_eq!(attempt(&["--label", "x"]), "missing --n u64");
 }
 
+#[test]
+fn call_malformed_tags_refuse_as_wrong_typed_arguments() {
+    // A sum Choice with one variant, Pick(u8), and no type arguments.
+    let choice = Schema::read(
+        b"\x03\x01\x00\x00\x00\x06\x00\x00\x00Choice\x00\x00\x00\x00\
+          \x01\x01\x00\x00\x00\x00\x04\x00\x00\x00Pick\x01\x00\x00\x00\x03\
+          \x13\x00\x00\x00\x00",
+    )
+    .unwrap();
+    let option = Schema::read(&[3, 0, 0, 0, 0, 16, 3]).unwrap();
+    let result = Schema::read(&[3, 0, 0, 0, 0, 17, 3, 3]).unwrap();
+    for (schema, name) in [
+        (choice, "Choice"),
+        (option, "Option[u8]"),
+        (result, "Result[u8, u8]"),
+    ] {
+        for malformed in [
+            "null",
+            r#""Pick""#,
+            "0",
+            "false",
+            "[]",
+            "{}",
+            r#"{"tag":null}"#,
+            r#"{"tag":7}"#,
+            r#"{"tag":"Unknown"}"#,
+        ] {
+            let error = arguments(&schema, &["--arg".into(), malformed.into()]).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("value expected {name}, got {malformed}")
+            );
+        }
+    }
+}
+
 /// One `exchange` against a scripted hirsel.7 server that grants one call and
 /// `grant` bytes, places the entry, then ends its side. Returns the client's
 /// error, the demand in its Hello (calls, bytes, head) and the length of each

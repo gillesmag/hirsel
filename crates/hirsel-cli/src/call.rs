@@ -550,8 +550,9 @@ fn tagged<'a>(value: &'a Value, at: &str) -> Result<(&'a str, &'a Map<String, Va
     let object = value
         .as_object()
         .ok_or_else(|| format!("{at}: expected {{\"tag\": ...}}"))?;
-    let tag = object["tag"]
-        .as_str()
+    let tag = object
+        .get("tag")
+        .and_then(Value::as_str)
         .ok_or_else(|| format!("{at}: expected a string \"tag\""))?;
     Ok((tag, object))
 }
@@ -668,15 +669,13 @@ fn write(
             }
         }
         16 | 17 => {
-            let (tag, object) = tagged(value, at)?;
+            let (tag, object) = tagged(value, at).map_err(|_| wrong())?;
             let names = if op == 16 {
                 ["None", "Some"]
             } else {
                 ["Ok", "Error"]
             };
-            let index = names.iter().position(|n| *n == tag).ok_or_else(|| {
-                format!("{at}: tag \"{tag}\" is not {} or {}", names[0], names[1])
-            })?;
+            let index = names.iter().position(|n| *n == tag).ok_or_else(wrong)?;
             count(index, out, at)?;
             if op == 16 && index == 0 {
                 only_keys(object, &["tag"], at)?;
@@ -728,20 +727,14 @@ fn write(
                     }
                 }
                 _ => {
-                    let (tag, object) = tagged(value, at)?;
+                    let (tag, object) = tagged(value, at).map_err(|_| wrong())?;
                     let variants = d["body"].as_array().ok_or("Malformed: schema")?;
-                    let index = variants
+                    let (index, variant) = variants
                         .iter()
-                        .position(|v| v["removed"] != true && v["name"] == tag)
-                        .ok_or_else(|| {
-                            format!(
-                                "{at}: tag \"{tag}\" is not a variant of {}",
-                                type_name(t, defs)
-                            )
-                        })?;
-                    let fields = variants[index]["fields"]
-                        .as_array()
-                        .ok_or("Malformed: schema")?;
+                        .enumerate()
+                        .find(|(_, v)| v["removed"] != true && v["name"] == tag)
+                        .ok_or_else(wrong)?;
+                    let fields = variant["fields"].as_array().ok_or("Malformed: schema")?;
                     count(index, out, at)?;
                     let at = format!("{at}.{tag}");
                     match fields.len() {
