@@ -88,3 +88,54 @@ pub(super) fn run_runner_launch(
     );
     eval::run_launch(&module, entry, &[0, 1, 2], 64 * 1024 * 1024, &[], &launch)
 }
+
+#[test]
+fn runner_describe_capture_matches_reply_schema() {
+    let directory = tempfile::tempdir().unwrap();
+    let product = runner_launch_fixture(directory.path(), None);
+    let report = run_runner_launch(&product, "law_main", 1024 * 1024, true);
+    assert_eq!(report.outcome, eval::Outcome::Returned(vec![0]));
+    let describe = hirsel_sdk::Describe::read(&report.stdout).unwrap();
+    assert_eq!(describe.digest, [7; 32]);
+    assert_eq!(describe.target, "test-target");
+    assert_eq!(describe.n_place, 1024 * 1024);
+    assert!(describe.revision.is_empty());
+    assert!(describe.tables.is_empty());
+    assert!(describe.bindings.is_empty());
+    assert!(describe.hooks.is_empty());
+
+    let [compute, transact] = describe.exported.as_slice() else {
+        panic!("expected a compute and a transact export");
+    };
+    assert_eq!(compute.kind, hirsel_sdk::EntryKind::Compute);
+    assert!(
+        compute
+            .identity
+            .starts_with(b"\x02runner@1/runner_launch/echo(")
+    );
+    assert!(compute.recovery.is_none());
+    assert_eq!(transact.kind, hirsel_sdk::EntryKind::Transact);
+    assert!(
+        transact
+            .identity
+            .starts_with(b"\x02runner@1/runner_launch/transaction(")
+    );
+    assert!(matches!(
+        transact.recovery,
+        Some(hirsel_sdk::Recovery::Recovered)
+    ));
+
+    const U64_SCHEMA: [u8; 6] = [3, 0, 0, 0, 0, 6];
+    const U64_FP: u64 = 0x8dbfb7fd6918702c;
+    for export in &describe.exported {
+        assert_eq!(export.args, U64_SCHEMA);
+        assert_eq!(export.args_fp, U64_FP);
+        assert!(export.revision.is_empty());
+        assert!(export.slots.is_empty());
+        assert!(export.value.is_empty());
+    }
+    assert_eq!(compute.result, U64_SCHEMA);
+    assert_eq!(compute.result_fp, U64_FP);
+    assert_eq!(transact.result, [3, 0, 0, 0, 0, 17, 6, 1]); // Result[u64, bool].
+    assert_eq!(transact.result_fp, 0xebc2239a2dc21ea8);
+}

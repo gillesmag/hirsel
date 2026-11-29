@@ -72,62 +72,6 @@ fn runner_describe_launch_is_bounded_and_precedes_serve() {
     assert_eq!(ordinary.outcome, eval::Outcome::Returned(vec![71]));
     assert!(ordinary.stdout.is_empty());
 }
-#[test]
-fn runner_describe_capture_matches_reply_schema() {
-    let directory = tempfile::tempdir().unwrap();
-    let product = runner_launch_fixture(directory.path(), None);
-    let report = run_runner_launch(&product, "law_main", 1024 * 1024, true);
-    assert_eq!(report.outcome, eval::Outcome::Returned(vec![0]));
-    let mut wire = report.stdout.as_slice();
-    fn count(wire: &mut &[u8]) -> usize {
-        let value = u32::from_le_bytes(wire[..4].try_into().unwrap()) as usize;
-        *wire = &wire[4..];
-        value
-    }
-    fn bytes<'a>(wire: &mut &'a [u8]) -> &'a [u8] {
-        let len = count(wire);
-        let value = &wire[..len];
-        *wire = &wire[len..];
-        value
-    }
-    assert_eq!(bytes(&mut wire), &[7; 32]);
-    assert_eq!(bytes(&mut wire), b"test-target");
-    assert_eq!(
-        u64::from_le_bytes(wire[..8].try_into().unwrap()),
-        1024 * 1024
-    );
-    wire = &wire[8..];
-    assert!(bytes(&mut wire).is_empty()); // The evaluator fixture has no release revision.
-    assert_eq!(count(&mut wire), 2);
-    assert_eq!(count(&mut wire), 0); // Described.kind = Compute.
-    assert!(bytes(&mut wire).starts_with(b"\x02runner@1/runner_launch/echo("));
-    let args = bytes(&mut wire);
-    let result = bytes(&mut wire);
-    assert_eq!(args, result);
-    assert_eq!(args, &[3, 0, 0, 0, 0, 6]);
-    const U64_FP: u64 = 0x8dbfb7fd6918702c;
-    assert_eq!(&wire[..8], &U64_FP.to_le_bytes());
-    assert_eq!(&wire[8..16], &U64_FP.to_le_bytes());
-    wire = &wire[16..];
-    assert!(bytes(&mut wire).is_empty()); // The evaluator fixture has no code revision.
-    assert_eq!(count(&mut wire), 0); // A call declares no slots...
-    assert!(bytes(&mut wire).is_empty()); // ...and no query value.
-    assert_eq!(count(&mut wire), 1); // Transact.
-    assert!(bytes(&mut wire).starts_with(b"\x02runner@1/runner_launch/transaction("));
-    assert_eq!(bytes(&mut wire), &[3, 0, 0, 0, 0, 6]);
-    // Result[u64,bool], including its Result opcode 17 and error arm bool=1.
-    assert_eq!(bytes(&mut wire), &[3, 0, 0, 0, 0, 17, 6, 1]);
-    assert_eq!(&wire[..8], &U64_FP.to_le_bytes());
-    assert_eq!(&wire[8..16], &0xebc2239a2dc21ea8u64.to_le_bytes());
-    wire = &wire[16..];
-    assert!(bytes(&mut wire).is_empty());
-    assert_eq!(count(&mut wire), 0);
-    assert!(bytes(&mut wire).is_empty());
-    assert_eq!(count(&mut wire), 0); // No declared tables.
-    assert_eq!(count(&mut wire), 0); // No HTTP bindings.
-    assert!(wire.is_empty());
-}
-
 /// A body record runs like the checked body, and every product's module hash
 /// is the `hirsel.core-ir.v1` hash of its module's whole serialization: fresh, reopened from
 /// the store, demanded from an image, and the helper for modules no record
