@@ -20,29 +20,22 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
-static _Atomic int g_fail_disk_writes = 0;
+static _Atomic bool fail_next_write_at;
 
-extern ssize_t __real_pwrite(int fd, const void *buf, size_t count, off_t offset);
-extern ssize_t __real_pwritev(int fd, const struct iovec *iov, int iovcnt, off_t offset);
+extern HirselCoreHostOutcome __real_hirsel_core_host_at(
+    HirselCoreContext *, uint8_t, uint64_t, uint64_t, HirselCoreBuffer *, uint64_t);
 
-ssize_t __wrap_pwrite(int fd, const void *buf, size_t count, off_t offset) {
-    if (fd > 2 && atomic_load_explicit(&g_fail_disk_writes, memory_order_acquire)) {
-        errno = ENOSPC;
-        return -1;
+HirselCoreHostOutcome __wrap_hirsel_core_host_at(
+    HirselCoreContext *context, uint8_t op, uint64_t handle, uint64_t offset,
+    HirselCoreBuffer *operand, uint64_t site) {
+    enum { WRITE_AT = 38, IO_OTHER = 5 }; /* hirsel_core_rt_host.h */
+    if (op == WRITE_AT && atomic_exchange(&fail_next_write_at, false)) {
+        return (HirselCoreHostOutcome){ .error = { IO_OTHER, ENOSPC } };
     }
-    return __real_pwrite(fd, buf, count, offset);
-}
-
-ssize_t __wrap_pwritev(int fd, const struct iovec *iov, int iovcnt, off_t offset) {
-    if (fd > 2 && atomic_load_explicit(&g_fail_disk_writes, memory_order_acquire)) {
-        errno = ENOSPC;
-        return -1;
-    }
-    return __real_pwritev(fd, iov, iovcnt, offset);
+    return __real_hirsel_core_host_at(context, op, handle, offset, operand, site);
 }
 
 extern int32_t hirsel_embed_harness_register(
@@ -584,9 +577,7 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
     }
 
     if (strcmp(mode, "m2-transient-poison") == 0) {
-        /* Commit key 20 ("durable"), then inject transient ENOSPC via __wrap_pwrite/pwritev
-         * so the open store Db poisons and ends with HIRSEL_END_PLACE_FAILED; clear the fault,
-         * stop, restart on the same store_dir, and verify start succeeds & key 20 is intact! */
+        /* A failed journal write poisons the open store. Restart must recover key 20. */
         rt_rec r1; rt_rec_init(&r1);
         hirsel_embed_config cfg1 = make_cfg(fp, store_dir, grants, dir_bases, 16ULL << 20, PROGRESS_FLOOR + (1ULL << 20), &r1);
         hirsel_runtime rt1 = { 0 };
@@ -601,12 +592,12 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
         assert(hirsel_embed_v1_call(sess1, 1, ENTRY_PUT, (hirsel_bytes){ req, n }, 5000) == HIRSEL_OK);
         wait_outcomes(&s1, 1);
 
-        /* Inject transient ENOSPC on disk writes and issue a second commit to poison Db! */
-        atomic_store_explicit(&g_fail_disk_writes, 1, memory_order_release);
+        /* Fail one WriteAt before the host chooses a syscall or an io_uring entry. */
+        atomic_store(&fail_next_write_at, true);
         n = enc_put_req(req, 21, (const uint8_t *)"poison-trigger", 14);
         (void)hirsel_embed_v1_call(sess1, 2, ENTRY_PUT, (hirsel_bytes){ req, n }, 5000);
         wait_rt_ended(&r1);
-        atomic_store_explicit(&g_fail_disk_writes, 0, memory_order_release);
+        assert(!atomic_load(&fail_next_write_at));
         printf("poison_code=%u poison_reason=%s\n", r1.code, r1.reason);
         assert(r1.code == HIRSEL_END_PLACE_FAILED);
         assert(hirsel_embed_v1_stop(rt1) == HIRSEL_OK);

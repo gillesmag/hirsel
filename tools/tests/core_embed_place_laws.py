@@ -340,7 +340,7 @@ class EmbedRealPlaceLaws(unittest.TestCase):
         cc_wrap = cls.dir / "cc-embed"
         cc_wrap.write_text(
             f"#!/bin/sh\nexec {shlex.quote(str(cls.cc))} \"$@\" {shlex.quote(str(host_obj))} "
-            "-Wl,--wrap=hirsel_core_os_run_with_sources,--wrap=pwrite,--wrap=pwritev\n"
+            "-Wl,--wrap=hirsel_core_os_run_with_sources,--wrap=hirsel_core_host_at\n"
         )
         cc_wrap.chmod(0o755)
 
