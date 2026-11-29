@@ -1,0 +1,233 @@
+pub fn fused32(a: u32, b: u32, c: u32) -> u32 {
+    float.to_bits32(float.mul_add(float.from_bits32(a), float.from_bits32(b), float.from_bits32(c)))
+}
+
+pub fn fused64(a: u64, b: u64, c: u64) -> u64 {
+    float.to_bits64(float.mul_add(float.from_bits64(a), float.from_bits64(b), float.from_bits64(c)))
+}
+
+pub fn separate32(a: u32, b: u32, c: u32) -> u32 {
+    float.to_bits32(float.from_bits32(a) * float.from_bits32(b) + float.from_bits32(c))
+}
+
+pub fn separate64(a: u64, b: u64, c: u64) -> u64 {
+    float.to_bits64(float.from_bits64(a) * float.from_bits64(b) + float.from_bits64(c))
+}
+
+pub fn quotient(a: i64, b: i64) -> i64 {
+    a / b
+}
+
+pub fn remainder(a: i64, b: i64) -> i64 {
+    a % b
+}
+
+fn invoke(f: fn(u64) -> u64, n: u64) -> u64 {
+    f(n)
+}
+
+fn count(n: u64) -> u64 {
+    if n == 0 {
+        0
+    } else {
+        1 + invoke(count, n - 1)
+    }
+}
+
+pub fn recurse(n: u64) -> u64 {
+    count(n)
+}
+
+type Mixed {
+    marker: u8,
+    number: u64,
+    callback: Option[fn(u64) -> u64],
+    tail: u16,
+}
+
+fn mixed_value(n: u64, present: bool) -> Mixed {
+    let callback: Option[fn(u64) -> u64] = if present {
+        Some(count)
+    } else {
+        None
+    }
+    Mixed(marker: 5, number: n, callback: callback, tail: 513)
+}
+
+pub fn mixed(n: u64, present: bool) -> u64 {
+    let r = mixed_value(n, present)
+    let a: u64 = int.widen(r.marker)
+    let b: u64 = int.widen(r.tail)
+    let tag: u64 = match r.callback {
+        Some(_) => 10,
+        None => 20
+    }
+    r.number + a + b + tag
+}
+
+pub fn zst_length(n: u64) -> u64 {
+    let mut xs: List[()] = list.new()
+    list.fill(mut xs, n, ())
+    list.len(xs)
+}
+
+pub fn bounded_steps(n: u64) -> u64 {
+    match (bound steps n {
+        count(2)
+    }) {
+        Ok(v) => v,
+        Error(_) => 99,
+    }
+}
+
+pub fn bounded_bytes(n: u64, capacity: u64) -> u64 {
+    match (bound bytes n {
+        let items: List[u32] = list.with_capacity(capacity)
+        list.capacity(items)
+    }) {
+        Ok(v) => v,
+        Error(e) => e.available,
+    }
+}
+
+pub fn max64(a: u64, b: u64) -> u64 {
+    float.to_bits64(std.float.max(float.from_bits64(a), float.from_bits64(b)))
+}
+
+pub fn min64(a: u64, b: u64) -> u64 {
+    float.to_bits64(std.float.min(float.from_bits64(a), float.from_bits64(b)))
+}
+
+pub fn max32(a: u32, b: u32) -> u32 {
+    float.to_bits32(std.float.max_f32(float.from_bits32(a), float.from_bits32(b)))
+}
+
+pub fn min32(a: u32, b: u32) -> u32 {
+    float.to_bits32(std.float.min_f32(float.from_bits32(a), float.from_bits32(b)))
+}
+
+pub fn narrow(a: u64) -> u32 {
+    float.to_bits32(float.narrow(float.from_bits64(a)))
+}
+
+pub fn to_i32(a: u64) -> i64 {
+    let value: Result[i32, FloatError] = float.to_int(float.from_bits64(a))
+    match value {
+        Ok(i) => int.widen(i),
+        Error(NaN) => 2147483648,
+        Error(OutOfRange) => 2147483649,
+    }
+}
+
+fn apply_capture(f: scoped[view] fn(u64) -> u64, x: u64) -> u64 {
+    f(x)
+}
+
+pub fn captured(n: u64) -> u64 {
+    apply_capture(fn(x: u64) -> u64 {
+        x + n
+    }, 7)
+}
+
+pub fn allocate_twice(capacity: u64) -> u64 {
+    let first = {
+        let values: List[u32] = list.with_capacity(capacity)
+        list.capacity(values)
+    }
+    let second: List[u32] = list.with_capacity(capacity)
+    first + list.capacity(second)
+}
+
+pub fn checked_index(i: u64) -> u64 {
+    let values: Inline[u64, 2] =[37, 53]
+    values[i]
+}
+
+pub fn isolated_index(i: u64) -> u64 {
+    match isolate(fn() -> u64 {
+        checked_index(i)
+    }) {
+        Ok(Ok(value)) => value,
+        Ok(Error(causes)) => {
+            for c in causes {
+                return match c.kind {
+                    Bounds => 17,
+                    _ => 18
+                }
+            }
+            19
+        },
+        Error(e) => e.available,
+    }
+}
+
+pub fn step_isolate(n: u64) -> u64 {
+    match (bound steps n {
+        isolated_index(0)
+    }) {
+        Ok(value) => value,
+        Error(e) => e.steps,
+    }
+}
+
+resource type OnDrop {
+    divisor: u64
+} drop(r) {
+    let _ = 7u64 / r.divisor
+}
+
+pub fn cleanup_failure(i: u64, divisor: u64) -> u64 {
+    let guard = result.unwrap(OnDrop(divisor: divisor))
+    checked_index(i) + guard.divisor
+}
+
+pub fn reserve(n: u64) -> u64 {
+    let mut data: List[u32] = list.new()
+    match list.try_reserve(mut data, n) {
+        Ok(_) => list.capacity(data),
+        Error(e) => e.available,
+    }
+}
+
+pub fn cycle_allocations(iterations: u64) -> u64 {
+    let mut i: u64 = 0
+    let mut total: u64 = 0
+    while i < iterations {
+        let first: List[u32] = list.with_capacity(4096)
+        let second: List[u32] = list.with_capacity(8192)
+        total += list.capacity(first) + list.capacity(second)
+        i += 1
+    }
+    let large: List[u32] = list.with_capacity(16384)
+    total + list.capacity(large)
+}
+
+pub fn fill_last(n: u64) -> u8 {
+    let mut data: Bytes = list.new()
+    list.fill(mut data, n, 37)
+    data[n - 1]
+}
+
+pub fn spin(forever: bool) -> u64 {
+    while forever {}
+    42
+}
+
+pub fn returned_payer(inner: u64) -> u64 {
+    match (bound bytes 64 {
+        let mut block: List[u32] = match (bound bytes inner {
+            let items: List[u32] = list.with_capacity(8)
+            take items
+        }) {
+            Ok(take items) => take items,
+            Error(e) => return e.available,
+        }
+        let held = list.capacity(block)
+        block = list.new()
+        let full: List[u32] = list.with_capacity(16)
+        held + list.capacity(block) + list.capacity(full)
+    }) {
+        Ok(value) => value,
+        Error(e) => e.available,
+    }
+}

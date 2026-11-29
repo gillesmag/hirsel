@@ -1,0 +1,311 @@
+//! Run the freestanding FW corpus with the pinned compute kit and raw Wasmtime.
+#[path = "wasm_compute/instance.rs"]
+mod instance;
+#[path = "wasm_compute/numeric.rs"]
+mod numeric;
+use hirsel_core_driver::{
+    CheckRequest, Driver, Meter,
+    compute::{ComputeKit, ComputeProfile},
+};
+use hirsel_core_ids::DefPath;
+use instance::Raw;
+use std::{
+    error::Error,
+    path::{Path, PathBuf},
+};
+hirsel_guard::install!();
+
+const PROFILE: ComputeProfile = ComputeProfile {
+    memory_pages: 4,
+    stack_bytes: 16 * 1024,
+    cleanup_bytes: 4096,
+};
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let [checkout, kit] = args.as_slice() else {
+        return Err("expected CHECKOUT COMPUTE_KIT".into());
+    };
+    let checkout = Path::new(checkout).canonicalize()?;
+    let kit = ComputeKit {
+        directory: PathBuf::from(kit).canonicalize()?,
+        clang: checkout.join("tools/buck2/toolchains/llvm-files/bin/clang"),
+    };
+    let groups: &[(&str, &[&str])] = &[
+        ("numeric and layout", ROOTS),
+        (
+            "budgets",
+            &[
+                "bounded_steps",
+                "bounded_bytes",
+                "allocate_twice",
+                "zst_length",
+                "checked_index",
+                "isolated_index",
+                "step_isolate",
+                "cleanup_failure",
+                "reserve",
+                "cycle_allocations",
+                "returned_payer",
+                "fill_last",
+                "spin",
+            ],
+        ),
+        ("captured closure", &["captured"]),
+    ];
+    let mut failures = Vec::new();
+    for &(group, names) in groups {
+        match exercise(&checkout, &kit, group, names) {
+            Ok(()) => {}
+            Err(error) => failures.push(format!("{group}: {error}")),
+        }
+    }
+    if let Err(e) = numeric::check(&kit) {
+        failures.push(format!("generated min/max: {e}"));
+    }
+    if !failures.is_empty() {
+        return Err(failures.join("\n").into());
+    }
+    Ok(())
+}
+
+const ROOTS: &[&str] = &[
+    "fused32",
+    "fused64",
+    "separate32",
+    "separate64",
+    "quotient",
+    "remainder",
+    "recurse",
+    "mixed",
+    "max32",
+    "min32",
+    "max64",
+    "min64",
+    "narrow",
+    "to_i32",
+];
+
+fn exercise(
+    checkout: &Path,
+    kit: &ComputeKit,
+    group: &str,
+    names: &[&str],
+) -> Result<(), Box<dyn Error>> {
+    let libraries = checkout.join("core");
+    let corpus = libraries.join("programs/wasm_laws");
+    let temp = tempfile::tempdir()?;
+    let mut driver = Driver::default();
+    let mut meter = Meter::new(false);
+    let mut request = CheckRequest::program(&corpus, &libraries, &temp.path().join("app"))?;
+    let roots = names
+        .iter()
+        .map(|name| DefPath::from_full(&format!("hirsel.ai/wasm_laws@1/compute/{name}")).unwrap())
+        .collect::<Vec<_>>();
+    let pkg = roots[0].0.package.clone();
+    request.entry = None;
+    let (desc, bytes) = driver.compile_compute(request, &pkg, &roots, kit, PROFILE, &mut meter)?;
+    let mut raw = Raw::new(&bytes)?;
+    let mut calls = 0;
+    let mut run = |name: &str,
+                   args: &[u64],
+                   steps: u64,
+                   expected: (u32, u64)|
+     -> Result<(), Box<dyn Error>> {
+        let id = desc
+            .exports
+            .iter()
+            .position(|e| e.definition.0.name == name)
+            .unwrap();
+        let actual = raw.invoke(id, args, 65536, steps)?;
+        assert_eq!(actual, expected, "{name} {args:x?}");
+        if actual.0 == 1 {
+            assert_ne!(raw.word(1)?, 0, "{name} has no failure site");
+        }
+        calls += 1;
+        Ok(())
+    };
+    match group {
+        "numeric and layout" => {
+            let f32 = [0x3f800001, 0x3f7ffffe, 0xbf800000];
+            let f64 = [0x3ff0000000000001, 0x3feffffffffffffe, 0xbff0000000000000];
+            run("fused32", &f32, 100, (0, 0xa8800000))?;
+            run("separate32", &f32, 100, (0, 0))?;
+            run("fused64", &f64, 100, (0, 0xb970000000000000))?;
+            run("separate64", &f64, 100, (0, 0))?;
+            for (fused, separate, inf, qnan, canonical) in [
+                ("fused32", "separate32", 0x7f800000, 0xffc00012, 0x7fc00000),
+                (
+                    "fused64",
+                    "separate64",
+                    0x7ff0000000000000,
+                    0xfff8000000000012,
+                    0x7ff8000000000000,
+                ),
+            ] {
+                run(fused, &[inf, 0, 0], 100, (0, canonical))?;
+                run(separate, &[qnan, 0, 0], 100, (0, canonical))?;
+            }
+            run("quotient", &[8, 2], 100, (0, 4))?;
+            run("quotient", &[8, 0], 100, (1, 2))?;
+            run("quotient", &[8, 2], 100, (0, 4))?;
+            run("quotient", &[1 << 63, u64::MAX], 100, (1, 0))?;
+            run("remainder", &[1 << 63, u64::MAX], 100, (0, 0))?;
+            run("recurse", &[5], 100, (0, 5))?;
+            run("recurse", &[100000], 3, (1, 7))?;
+            run("recurse", &[100000], u64::MAX, (1, 8))?;
+            run("recurse", &[5], 100, (0, 5))?;
+            run("mixed", &[1000, 0], 100, (0, 1538))?;
+            run("mixed", &[1000, 1], 100, (0, 1528))?;
+            for (min, max, qnan, snan, canonical, minus_zero, inf) in [
+                (
+                    "min32", "max32", 0xffc00012, 0x7f800001, 0x7fc00000, 0x80000000, 0x7f800000,
+                ),
+                (
+                    "min64",
+                    "max64",
+                    0xfff8000000000012,
+                    0x7ff0000000000001,
+                    0x7ff8000000000000,
+                    0x8000000000000000,
+                    0x7ff0000000000000,
+                ),
+            ] {
+                for (a, b, lo, hi) in [
+                    (0, minus_zero, minus_zero, 0),
+                    (qnan, minus_zero, minus_zero, minus_zero),
+                    (snan, 1, 1, 1),
+                    (qnan, snan, canonical, canonical),
+                    (1, inf, 1, inf),
+                ] {
+                    for args in [[a, b], [b, a]] {
+                        run(min, &args, 100, (0, lo))?;
+                        run(max, &args, 100, (0, hi))?;
+                    }
+                }
+            }
+            for (wide, narrow) in [
+                (0x3ff0000010000000, 0x3f800000),
+                (0x3ff0000030000000, 0x3f800002),
+                (0x36a0000000000000, 1),
+                (0xfff0000000000001, 0x7fc00000),
+            ] {
+                run("narrow", &[wide], 100, (0, narrow))?;
+            }
+            for (wide, integer) in [
+                (0x41dfffffffc00000, 2147483647),
+                (0xc1e0000000000000, 0xffffffff80000000),
+                (0x41e0000000000000, 2147483649),
+                (0x7ff0000000000000, 2147483649),
+                (0x7ff0000000000001, 2147483648),
+            ] {
+                run("to_i32", &[wide], 100, (0, integer))?;
+            }
+        }
+        "budgets" => {
+            run("bounded_steps", &[0], 100, (0, 99))?;
+            run("bounded_steps", &[80], 100, (0, 2))?;
+            run("bounded_steps", &[u64::MAX], 100, (0, 99))?;
+            run("bounded_bytes", &[32, 8], 100, (0, 8))?;
+            run("bounded_bytes", &[31, 8], 100, (1, 6))?;
+            run("bounded_bytes", &[65537, 8], 100, (0, 65536))?;
+            run("allocate_twice", &[16384], 100, (0, 32768))?;
+            run("allocate_twice", &[16385], 100, (1, 6))?;
+            run("zst_length", &[0x1_0000_0001], u64::MAX, (0, 0x1_0000_0001))?;
+            run("checked_index", &[0], 100, (0, 37))?;
+            run("checked_index", &[2], 100, (1, 1))?;
+            run("checked_index", &[0], 100, (0, 37))?;
+            run("isolated_index", &[0], 100, (0, 37))?;
+            run("isolated_index", &[2], 100, (0, 17))?;
+            run("isolated_index", &[0], 100, (0, 37))?;
+            for (budget, value) in [(0, 0), (2, 2), (80, 37)] {
+                run("step_isolate", &[budget], 100, (0, value))?;
+            }
+            for (room, expected) in [(32, (0, 24)), (31, (1, 6)), (64, (0, 24)), (65, (0, 64))] {
+                run("returned_payer", &[room], 100, expected)?;
+            }
+            run("reserve", &[4], 100, (0, 4))?;
+            run("reserve", &[16385], 100, (0, 65536))?;
+            run(
+                "cycle_allocations",
+                &[2000],
+                u64::MAX,
+                (0, 2000 * 12288 + 16384),
+            )?;
+            run("fill_last", &[8192], 4, (0, 37))?;
+            run("fill_last", &[8192], 3, (1, 7))?;
+            run("spin", &[0], 3, (0, 42))?;
+            run("spin", &[1], 3, (1, 7))?;
+            run("spin", &[0], 3, (0, 42))?;
+            run("cleanup_failure", &[0, 1], 100, (0, 38))?;
+            run("cleanup_failure", &[0, 0], 100, (1, 2))?;
+            run("cleanup_failure", &[2, 0], 100, (1, 1))?;
+            let id = |name| {
+                desc.exports
+                    .iter()
+                    .position(|e| e.definition.0.name == name)
+                    .unwrap()
+            };
+            let sites = raw.cause_sites(&[1, 2])?;
+            let text = std::fs::read_to_string(corpus.join("compute.hirsel"))?;
+            for (word, declaration, expression, name) in [
+                (
+                    sites[0],
+                    "pub fn checked_index",
+                    "values[i]",
+                    "checked_index",
+                ),
+                (
+                    sites[1],
+                    "resource type OnDrop",
+                    "7u64 / r.divisor",
+                    "OnDrop",
+                ),
+            ] {
+                assert_eq!(
+                    raw.site_path(word)?,
+                    format!("hirsel.ai/wasm_laws@1/compute/{name}")
+                );
+                let offset = text
+                    .split_once(declaration)
+                    .unwrap()
+                    .1
+                    .find(expression)
+                    .unwrap()
+                    + declaration.len();
+                assert_eq!(word as u32 as usize, offset);
+            }
+            assert_eq!(raw.invoke(id("spin"), &[1], 65536, 3)?, (1, 7));
+            assert_eq!(raw.word(2)?, 3);
+            calls += 1;
+            assert_eq!(
+                raw.invoke(id("cleanup_failure"), &[0, 1], 65536, 100)?,
+                (0, 38)
+            );
+            assert_eq!(
+                raw.invoke(id("bounded_bytes"), &[31, 8], 65536, 100)?,
+                (1, 6)
+            );
+            assert_eq!((raw.word(2)?, raw.word(3)?), (32, 31));
+            let alloc = id("allocate_twice");
+            for i in 0..2000 {
+                let count = 8192 + 8192 * (i % 2);
+                assert_eq!(raw.invoke(alloc, &[count], 65536, 100)?, (0, 2 * count));
+            }
+            assert_eq!(raw.invoke(alloc, &[65536], u64::MAX, 100)?.0, 2);
+            assert_eq!(raw.invoke(alloc, &[1], u64::MAX, 100)?.0, 2);
+            assert_eq!(
+                Raw::new(&bytes)?.invoke(alloc, &[1], u64::MAX, 100)?,
+                (0, 2)
+            );
+            calls += 2005;
+        }
+        "captured closure" => run("captured", &[5], 100, (0, 12))?,
+        _ => unreachable!(),
+    }
+    println!(
+        "{group}: {calls} Wasmtime invocations passed in {} module bytes",
+        bytes.len()
+    );
+    Ok(())
+}

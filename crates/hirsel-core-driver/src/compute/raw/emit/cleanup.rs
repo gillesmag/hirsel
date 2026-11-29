@@ -1,0 +1,121 @@
+// Fixed recipes expand at link time. A user finalizer suspends and resumes
+// through the ordinary dispatcher, even when cleanup is already unwinding.
+use super::*;
+use hirsel_core_layout::{Encoding, Handle, TypeRef};
+
+impl Code<'_> {
+    pub(super) fn drop_value(
+        &mut self,
+        ty: TypeId,
+        address: AddressId,
+        fail: Option<BlockId>,
+    ) -> Result<()> {
+        if self.module.types[ty.index()].repr != Repr::Resource
+            && self.recipes[ty.index()].drop.is_none()
+        {
+            return Ok(());
+        }
+        writeln!(self.out, "f->drop_failed = 0;").unwrap();
+        self.drop_field(
+            &FieldTy::Inline(TypeRef(ty.0)),
+            &a(address),
+            &mut Vec::new(),
+        )?;
+        writeln!(self.out, "if (f->drop_failed) {{ {} }}", failure(fail)).unwrap();
+        Ok(())
+    }
+
+    fn drop_field(&mut self, field: &FieldTy, p: &str, active: &mut Vec<TypeRef>) -> Result<()> {
+        match field {
+            FieldTy::Handle(Handle::Causes) => {
+                writeln!(self.out, "drop_chain((Cell *)(uintptr_t)load({p},4));").unwrap()
+            }
+            FieldTy::Seq(_)
+                if hirsel_core_layout::terminal(&self.module.types, self.recipes, field) =>
+            {
+                writeln!(self.out, "drop_sequence({p});").unwrap()
+            }
+            FieldTy::Inline(t) => {
+                let row = &self.module.types[t.index()];
+                let resource = row.repr == Repr::Resource;
+                if !resource && self.recipes[t.index()].drop.is_none() {
+                    return Ok(());
+                }
+                if active.contains(t) {
+                    return Err(io::Error::other(
+                        "unavailable recursive compute drop recipe",
+                    ));
+                }
+                active.push(*t);
+                let base = if resource {
+                    format!("(addr)load({p},4)")
+                } else {
+                    p.into()
+                };
+                if let Some(hook) = row.finalizer {
+                    let label = self.body.insts.len() + self.drop_resumes.len() + 1;
+                    self.drop_resumes.push(label);
+                    if resource {
+                        writeln!(self.out, "finalizer_begin({base});").unwrap();
+                    }
+                    writeln!(self.out,"exchange[0] = {base}; frame->pc = {label}; enter{}(0); return;\ndrop{label}: f->drop_failed |= invocation.failed;",hook.0).unwrap();
+                    if resource {
+                        writeln!(self.out, "finalizer_end({base});").unwrap();
+                    }
+                }
+                if let Some(drop) = &self.recipes[t.index()].drop {
+                    let Layout::Fixed(layout) = &self.recipes[t.index()].layout else {
+                        return Err(io::Error::other("compact drop recipe"));
+                    };
+                    if drop.fields.len() > 1 {
+                        let tag = layout.tag.unwrap();
+                        writeln!(
+                            self.out,
+                            "{{ word tag = load(({base}) + {}, {});",
+                            tag.offset, tag.width
+                        )
+                        .unwrap();
+                        if let Encoding::Niche {
+                            dataful,
+                            first,
+                            last,
+                            start,
+                        } = tag.encoding
+                        {
+                            writeln!(self.out,"word relative = (uint{}_t)(tag - {start}ull); tag = relative <= {}u ? relative + {first}u : {dataful}u;",tag.width*8,last-first).unwrap();
+                        }
+                        writeln!(self.out, "switch(tag) {{").unwrap();
+                    }
+                    for (case, fields) in drop.fields.iter().enumerate() {
+                        if drop.fields.len() > 1 {
+                            writeln!(self.out, "case {case}: ;").unwrap();
+                        }
+                        for field in fields {
+                            self.drop_field(
+                                &field.ty,
+                                &format!("(({base}) + {})", field.offset),
+                                active,
+                            )?;
+                        }
+                        if drop.fields.len() > 1 {
+                            writeln!(self.out, "break;").unwrap();
+                        }
+                    }
+                    if drop.fields.len() > 1 {
+                        writeln!(self.out, "}} }}").unwrap();
+                    }
+                }
+                if resource {
+                    writeln!(self.out, "free_value({base},0);").unwrap();
+                }
+                active.pop();
+            }
+            _ => {
+                return Err(io::Error::other(format!(
+                    "unavailable compute drop field {field:?}"
+                )));
+            }
+        }
+        Ok(())
+    }
+}

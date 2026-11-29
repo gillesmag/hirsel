@@ -1,0 +1,381 @@
+//! Each function resumes at entry or just after a call. The dispatcher alone
+//! enters a callee, so indirect and mutually recursive calls use guest storage.
+use super::ComputeProfile;
+use hirsel_core_ir::*;
+use hirsel_core_layout::{Layout, PhysicalLayout, RecipeRow, Repr};
+use std::{fmt::Write, io};
+
+mod address;
+mod arithmetic;
+mod cleanup;
+mod instruction;
+mod runtime;
+mod scalar;
+use hirsel_core_layout::FieldTy;
+
+type Result<T> = io::Result<T>;
+const PHYSICAL: PhysicalLayout = PhysicalLayout::Wasm32;
+
+fn size(ty: Ty) -> Result<u64> {
+    match ty {
+        Ty::Ptr => Ok(PHYSICAL.pointer_bytes()),
+        Ty::Scalar(s) => Ok(s.size()),
+        Ty::Vector(_) => Err(io::Error::other("unavailable compute vector lowering")),
+    }
+}
+
+struct Code<'a> {
+    module: &'a Module,
+    recipes: &'a [RecipeRow],
+    function: FuncId,
+    body: &'a Body,
+    out: &'a mut String,
+    drop_resumes: Vec<usize>,
+}
+
+fn canonical_word(ty: Ty, bits: &str) -> Result<String> {
+    let width = size(ty)? * 8;
+    Ok(if ty.is_float() {
+        format!("bits{width}(f{width}({bits}))")
+    } else {
+        format!("(uint{width}_t)({bits})")
+    })
+}
+
+fn v(id: ValueId) -> String {
+    format!("f->v[{}]", id.0)
+}
+fn a(id: AddressId) -> String {
+    format!("f->a[{}]", id.0)
+}
+fn failure(block: Option<BlockId>) -> String {
+    block.map_or_else(|| "goto propagate;".into(), |b| format!("goto b{};", b.0))
+}
+impl Code<'_> {
+    fn site(&self, anchor: Option<Anchor>) -> String {
+        if let Some(anchor) = anchor
+            && !self.module.items[anchor.item.index()].package_is("core", "1")
+        {
+            return format!(
+                "(((word)(addr)(uintptr_t)item{} << 32) | {}u)",
+                anchor.item.0, anchor.start
+            );
+        }
+        let function = &self.module.functions[self.function.index()];
+        if hirsel_core_ir::source::inherits_site(&self.module.instances[function.instance.index()])
+        {
+            "frame->caller_site".into()
+        } else {
+            "0".into()
+        }
+    }
+
+    fn place(&self, ty: PlaceTy) -> Result<(u64, u64)> {
+        Ok(match ty {
+            PlaceTy::Value(t) => (size(t)?, size(t)?),
+            PlaceTy::Declared(t) => match self.module.types[t.index()].repr {
+                Repr::Region | Repr::Resource => (4, 4),
+                _ => match &self.recipes[t.index()].layout {
+                    Layout::Fixed(f) => (f.size, f.align),
+                    Layout::Compact(_) => {
+                        return Err(io::Error::other("compact blob requires a locator"));
+                    }
+                },
+            },
+        })
+    }
+    fn edge(&mut self, e: EdgeId) {
+        let edge = &self.body.edges[e.index()];
+        let args = edge.args.get(&self.body.pools.values).unwrap();
+        let params = self.body.blocks[edge.target.index()]
+            .params
+            .get(&self.body.pools.values)
+            .unwrap();
+        writeln!(self.out, "{{").unwrap();
+        for (i, arg) in args.iter().enumerate() {
+            writeln!(self.out, "word e{i} = {};", v(*arg)).unwrap();
+        }
+        for (i, param) in params.iter().enumerate() {
+            writeln!(self.out, "{} = e{i};", v(*param)).unwrap();
+        }
+        writeln!(self.out, "goto b{}; }}", edge.target.0).unwrap();
+    }
+    fn body(&mut self) -> Result<()> {
+        let n = self.function.0;
+        writeln!(
+            self.out,
+            "typedef struct {{ Frame header; unsigned drop_failed;"
+        )
+        .unwrap();
+        if !self.body.values.is_empty() {
+            writeln!(self.out, "word v[{}];", self.body.values.len()).unwrap();
+        }
+        if !self.body.addresses.is_empty() {
+            writeln!(self.out, "addr a[{}];", self.body.addresses.len()).unwrap();
+        }
+        for obligation in self.body.frame_obligations() {
+            writeln!(self.out, "FrameCharge charge{};", obligation.0).unwrap();
+        }
+        for (i, &slot) in self.body.slots.iter().enumerate() {
+            let (bytes, align) = self.place(slot)?;
+            writeln!(
+                self.out,
+                "_Alignas({align}) unsigned char slot{i}[{}];",
+                bytes.max(1)
+            )
+            .unwrap();
+        }
+        writeln!(self.out, "}} Frame{n};\nstatic void step{n}(Frame *);\nstatic void enter{n}(word site) {{\nFrame{n} *f = (Frame{n}*)push(step{n}, sizeof(Frame{n}));\nif (!f) return; f->header.caller_site = site;").unwrap();
+        for obligation in self.body.frame_obligations() {
+            writeln!(self.out, "f->charge{}.active = 0;", obligation.0).unwrap();
+        }
+        for (i, param) in self.body.blocks[0]
+            .params
+            .get(&self.body.pools.values)
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            let word = canonical_word(self.body.values[param.index()], &format!("exchange[{i}]"))?;
+            writeln!(self.out, "{} = {word};", v(*param)).unwrap();
+        }
+        writeln!(self.out, "}}\nstatic void step{n}(Frame *frame) {{\nFrame{n} *f = (Frame{n}*)frame;\nswitch (frame->pc) {{ case 0: goto b0;").unwrap();
+        for (i, inst) in self.body.insts.iter().enumerate() {
+            if let Inst::Call { call } = inst
+                && !matches!(self.body.calls[call.index()].callee, Callee::Runtime(_))
+            {
+                writeln!(self.out, "case {}: goto resume{i};", i + 1).unwrap();
+            }
+        }
+        writeln!(self.out, "default: goto dispatch_drop; }}").unwrap();
+        for (bi, block) in self.body.blocks.iter().enumerate() {
+            writeln!(self.out, "b{bi}: ;").unwrap();
+            for (j, inst) in block
+                .insts
+                .get(&self.body.insts)
+                .unwrap()
+                .iter()
+                .enumerate()
+            {
+                let i = block.insts.start as usize + j;
+                self.instruction(i, inst).map_err(|e| {
+                    io::Error::other(format!(
+                        "{} at {:?}: {e}",
+                        self.module
+                            .render_instance(self.module.functions[n as usize].instance),
+                        self.body.inst_anchors[i]
+                    ))
+                })?;
+            }
+            match self.body.terminators[bi] {
+                Terminator::Jump(e) => self.edge(e),
+                Terminator::Branch { condition, yes, no } => {
+                    writeln!(self.out, "if ({})", v(condition)).unwrap();
+                    self.edge(yes);
+                    self.edge(no);
+                }
+                Terminator::Switch {
+                    value,
+                    arms,
+                    otherwise,
+                } => {
+                    writeln!(self.out, "switch ({}) {{", v(value)).unwrap();
+                    for arm in arms.get(&self.body.pools.arms).unwrap() {
+                        writeln!(self.out, "case {}ull:", arm.value).unwrap();
+                        self.edge(arm.edge);
+                    }
+                    writeln!(self.out, "default:").unwrap();
+                    self.edge(otherwise);
+                    writeln!(self.out, "}}").unwrap();
+                }
+                Terminator::Return(values) => {
+                    for (i, val) in values
+                        .get(&self.body.pools.values)
+                        .unwrap()
+                        .iter()
+                        .enumerate()
+                    {
+                        writeln!(self.out, "exchange[{i}] = {};", v(*val)).unwrap();
+                    }
+                    writeln!(self.out, "invocation.failed = 0; pop(frame); return;").unwrap();
+                }
+                Terminator::Raise { cause, cleanup } => {
+                    let at = self.site(block.anchor);
+                    match cause {
+                        RaiseCause::Unwrap => writeln!(self.out, "cause(3, {at});").unwrap(),
+                        RaiseCause::Bounds => writeln!(self.out, "cause(1, {at});").unwrap(),
+                        RaiseCause::Capacity {
+                            requested,
+                            available,
+                        } => writeln!(
+                            self.out,
+                            "record({at}, {}, {}, CAUSE_KIND_START + 6, 0);",
+                            v(requested),
+                            v(available)
+                        )
+                        .unwrap(),
+                        RaiseCause::Fail(address) => {
+                            let msg = a(address);
+                            writeln!(
+                                self.out,
+                                "record({at}, load({msg},4), load({msg}+8,8), load({msg}+16,8), 0);"
+                            )
+                            .unwrap();
+                        }
+                    }
+                    writeln!(self.out, "{}", failure(cleanup)).unwrap();
+                }
+                Terminator::Propagate => writeln!(self.out, "goto propagate;").unwrap(),
+                Terminator::Unreachable => writeln!(self.out, "__builtin_unreachable();").unwrap(),
+            }
+        }
+        writeln!(self.out, "dispatch_drop: switch (frame->pc) {{").unwrap();
+        for label in &self.drop_resumes {
+            writeln!(self.out, "case {label}: goto drop{label};").unwrap();
+        }
+        writeln!(self.out, "default: __builtin_unreachable(); }}").unwrap();
+        writeln!(
+            self.out,
+            "propagate: invocation.failed = 1; pop(frame);\n}}"
+        )
+        .unwrap();
+        Ok(())
+    }
+}
+
+pub(super) fn program(
+    module: &Module,
+    exports: &[Identity],
+    profile: ComputeProfile,
+) -> Result<String> {
+    let recipes = PHYSICAL
+        .recipes(&module.types)
+        .map_err(|e| io::Error::other(format!("wasm32 layout: {e:?}")))?;
+    let mut out = format!("#define STACK_BYTES {}u\n", profile.stack_bytes);
+    writeln!(
+        out,
+        "#define MEMORY_BYTES {}ull",
+        u64::from(profile.memory_pages) * 65536
+    )
+    .unwrap();
+    writeln!(out, "#define CLEANUP_BYTES {}u", profile.cleanup_bytes).unwrap();
+    out.push_str(include_str!("runtime.h"));
+    writeln!(
+        out,
+        "#define FRAME_LIST_LINK_BYTES {}u",
+        hirsel_core_layout::FRAME_LIST_LINK_BYTES
+    )
+    .unwrap();
+    out.push_str(include_str!("heap.h"));
+    writeln!(
+        out,
+        "#define CAUSE_KIND_START {}ull\n#define CAUSE_CHARGE {}u",
+        hirsel_core_layout::abi_layout::CAUSE_KIND_START,
+        hirsel_core_layout::charge::CAUSE_CELL
+    )
+    .unwrap();
+    out.push_str(include_str!("causes.h"));
+    out.push_str(include_str!("steps.h"));
+    out.push_str(include_str!("resource.h"));
+    // A live cause refers directly to its item's NUL-terminated path. LTO
+    // and section GC discard strings whose source sites cannot be observed.
+    for (i, item) in module.items.iter().enumerate() {
+        let path = item.to_string();
+        write!(out, "static const char item{i}[] = {{").unwrap();
+        for byte in path.bytes() {
+            write!(out, "{byte},").unwrap();
+        }
+        writeln!(out, "0}};").unwrap();
+    }
+    for (i, data) in module.statics.iter().enumerate() {
+        if let Static::Bytes { align, bytes } = data {
+            write!(
+                out,
+                "static _Alignas({align}) const unsigned char data{i}[] = {{"
+            )
+            .unwrap();
+            for byte in bytes {
+                write!(out, "{byte},").unwrap();
+            }
+            writeln!(out, "0}};").unwrap();
+        }
+    }
+    let max = module
+        .signatures
+        .iter()
+        .map(|s| (s.params.len() + usize::from(s.dest.is_some())).max(s.results.len()))
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    writeln!(
+        out,
+        "static word exchange[{max}];\nword raw_words[{}];",
+        max.max(5)
+    )
+    .unwrap();
+    for (i, fun) in module.functions.iter().enumerate() {
+        if fun.body.is_some() {
+            writeln!(out, "static void enter{i}(word);").unwrap();
+        }
+    }
+    for (i, fun) in module.functions.iter().enumerate() {
+        if let Some(body) = fun.body.as_ref() {
+            Code {
+                module,
+                recipes: &recipes,
+                function: FuncId(i as u32),
+                body,
+                drop_resumes: Vec::new(),
+                out: &mut out,
+            }
+            .body()?;
+        }
+    }
+    // Below the catchable allowance and its cleanup margin, keep enough
+    // physical storage for a refused frame and every acyclic engine frame.
+    writeln!(
+        out,
+        "static _Alignas(16) unsigned char activations[STACK_BYTES + CLEANUP_BYTES"
+    )
+    .unwrap();
+    for (i, f) in module
+        .functions
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.body.is_some())
+    {
+        writeln!(out, "+ ((sizeof(Frame{i}) + 15u) & ~15u)").unwrap();
+        let _ = f;
+    }
+    writeln!(out, "];\nstatic unsigned char *activation_storage(void) {{ return activations; }}\nstatic size_t activation_capacity(void) {{ return sizeof(activations); }}").unwrap();
+    for (i, f) in module.functions.iter().enumerate() {
+        if f.body.as_ref().is_some_and(|b| {
+            b.insts
+                .iter()
+                .any(|inst| matches!(inst, Inst::StackCheck { .. }))
+        }) {
+            writeln!(out, "_Static_assert(sizeof(Frame{i}) <= STACK_BYTES, \"FAIL-17 frame {i} exceeds the stack allowance\");").unwrap();
+        }
+    }
+    writeln!(out,"unsigned raw_call(unsigned id, word bytes, word steps) {{\nif (stopped()) return invocation.status;\ninvocation = (Invocation){{.stack_limit=STACK_BYTES}}; heap_reset(bytes); reset_steps(steps); reset_causes();\nswitch(id) {{").unwrap();
+    for (id, root) in exports.iter().enumerate() {
+        let (i, func) = module
+            .functions
+            .iter()
+            .enumerate()
+            .find(|(_, f)| module.identity(f.instance) == *root && f.body.is_some())
+            .ok_or_else(|| {
+                io::Error::other(format!("missing compute export {}", root.definition))
+            })?;
+        let sig = &module.signatures[func.signature.index()];
+        let args = sig.params.len() + usize::from(sig.dest.is_some());
+        writeln!(
+            out,
+            "case {id}: __builtin_memcpy(exchange,raw_words,{}); enter{i}(0); break;",
+            args * 8
+        )
+        .unwrap();
+    }
+    writeln!(out,"default: return 3; }}\nwhile (invocation.top && !stopped()) invocation.top->resume(invocation.top);\nif (stopped()) return invocation.status;\nif (causes.head) {{ Cell *c = causes.head; raw_words[0]=cell_kind(c); raw_words[1]=c->value[3]; raw_words[2]=c->value[0]; raw_words[3]=c->value[1]; raw_words[4]=(uintptr_t)c; }} else __builtin_memcpy(raw_words,exchange,sizeof(exchange));\nreturn invocation.status; }}").unwrap();
+    Ok(out)
+}

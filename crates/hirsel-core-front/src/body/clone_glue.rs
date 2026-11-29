@@ -110,7 +110,8 @@ impl Derive<'_> {
             // A clone keeps the regions of its region parts (MEM-17): a region value,
             // a root or an element of a cloned container, is copied as its holder,
             // the block pointer, and its block is shared, not copied (FORM #117).
-            copy(c, to, from, hirsel_core_layout::POINTER);
+            let size = c.field_size(&FieldTy::RegionRef(TypeRef(ty.0)));
+            copy_value(c, to, from, size);
             ret(c, &[]);
             return Ok(());
         }
@@ -744,10 +745,6 @@ fn store(c: &mut Code, p: ValueId, value: ValueId) {
     let ty = c.body.values[value.index()];
     let address = c.address(p, PlaceTy::Value(ty));
     c.inst(Inst::Store { address, value });
-}
-fn copy(c: &mut Code, to: ValueId, from: ValueId, size: u64) {
-    let bytes = c.constant(size);
-    copy_value(c, to, from, bytes);
 }
 fn copy_value(c: &mut Code, to: ValueId, from: ValueId, bytes: ValueId) {
     let to = c.address(to, PlaceTy::Value(Ty::Scalar(Scalar::U8)));

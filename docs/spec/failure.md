@@ -418,6 +418,11 @@ functions.
 - **The cause.** `Stack` is a payload-free case of core's `CauseKind` (FAIL-2). Raising it
   admits nothing and uses a cell that is already reserved (FAIL-10). Its PROG-3 line is
   `Stack at SITE`.
+- **Freestanding wasm32.** Direct and indirect user calls use activation records in
+  fixed linear memory. The entry check includes the complete callee frame. The
+  dispatcher runs its cleanup before it resumes the caller. A physical heap
+  exhaustion after logical admission stops the instance with `HostMemory`.
+  A logical byte refusal reports the request and the available credit to the guest.
 - **Who catches it.** It is an ordinary failure. FAIL-8's cleanup runs on every exit edge
   it takes. `isolate` catches it like any other cause (FAIL-16). A bound scope does not
   catch it: neither `bound bytes`, as it does not catch `Capacity` (MEM-25), nor

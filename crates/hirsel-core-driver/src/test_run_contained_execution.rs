@@ -14,7 +14,13 @@ fn contained_calls_run_in_the_tasks_own_instance() {
     }
     let law = PackageLaw::new();
     let fixture = law.libraries.join("programs/wasm_laws");
-    for file in ["hirsel.hcfg", "laws.hirsel", "native.hirsel", "box.wasm"] {
+    for file in [
+        "hirsel.hcfg",
+        "laws.hirsel",
+        "native.hirsel",
+        "compute.hirsel",
+        "box.wasm",
+    ] {
         law.write(
             &format!("wasm_laws/{file}"),
             fs::read(fixture.join(file)).unwrap(),
@@ -264,7 +270,13 @@ fn contained_host_memory_refusal_stops_with_host_memory() {
     }
     let law = PackageLaw::new();
     let fixture = law.libraries.join("programs/wasm_laws");
-    for file in ["hirsel.hcfg", "laws.hirsel", "native.hirsel", "box.wasm"] {
+    for file in [
+        "hirsel.hcfg",
+        "laws.hirsel",
+        "native.hirsel",
+        "compute.hirsel",
+        "box.wasm",
+    ] {
         law.write(
             &format!("wasm_laws/{file}"),
             fs::read(fixture.join(file)).unwrap(),
@@ -396,7 +408,7 @@ fn contained_tests_record_and_replay() {
     }
     let law = PackageLaw::new();
     let fixture = law.libraries.join("programs/wasm_laws");
-    for file in ["laws.hirsel", "native.hirsel", "box.wasm"] {
+    for file in ["laws.hirsel", "native.hirsel", "compute.hirsel", "box.wasm"] {
         law.write(
             &format!("wasm_laws/{file}"),
             std::fs::read(fixture.join(file)).unwrap(),
@@ -406,7 +418,7 @@ fn contained_tests_record_and_replay() {
     let manifest = manifest
         .replace("sources: [", r#"sources: [("other.hirsel", "other"), "#)
         .replace("foreign: Some([", r#"foreign: Some([("other", Native(symbols: "hwo_", archives: [])), "#)
-        .replace("dependencies: [],", r#"dependencies: [], tests: Some(Tests(
+        .replace("charge: ChargeV1,", r#"charge: ChargeV1, tests: Some(Tests(
             sources: [], root_limit: Some(268435456), runs: [],
             grants: [Foreign("hirsel.ai/wasm_laws@1/laws/Box"), Foreign("hirsel.ai/wasm_laws@1/laws/Other"), Tasks, Stdout],
         )),"#);
@@ -644,7 +656,7 @@ fn contained_recipes_pin_their_module() {
         };
         let mut runs = Vec::new();
         for module in [&original, &changed] {
-            for file in ["laws.hirsel", "native.hirsel"] {
+            for file in ["laws.hirsel", "native.hirsel", "compute.hirsel"] {
                 law.write(&format!("wasm_laws/{file}"), fixture(file));
             }
             law.write("wasm_laws/box.wasm", module);

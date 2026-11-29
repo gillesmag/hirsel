@@ -1,12 +1,16 @@
 //! Provenance of callable SSA values across control-flow edges and direct calls.
 use super::*;
+use crate::callable_variants::origins::{self, Origins};
 use hirsel_core_ir::{Arg, Callee, FuncId, Inst, Module, ValueId};
+use hirsel_core_ir::{Loan, Param, PlaceTy, Signature};
+use hirsel_core_layout::{PhysicalLayout, TypeRef};
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 enum Origin {
     Code(ContentHash),
     Value(ContentHash, ValueId),
     Parameter(ContentHash, usize),
+    PlaceWord(ContentHash, usize, u64),
     Unknown,
 }
 
@@ -27,7 +31,12 @@ impl Calls {
         self.inputs.entry(destination).or_default().insert(source);
     }
 
-    pub fn collect(&mut self, module: &Module, chain: &[DefPath]) {
+    pub fn collect(&mut self, module: &Module, chain: &[DefPath]) -> Result<(), String> {
+        let physical = PhysicalLayout::Wasm32;
+        let recipes = physical
+            .recipes(&module.types)
+            .map_err(|e| format!("wasm32 layout: {e:?}"))?;
+
         for row in &module.types {
             for hook in [row.finalizer, row.clone].into_iter().flatten() {
                 self.addressed.insert(module.code_identity(FuncId(hook.0)));
@@ -36,6 +45,21 @@ impl Calls {
         for (index, fun) in module.functions.iter().enumerate() {
             let Some(body) = &fun.body else { continue };
             let own = module.code_identity(FuncId(index as u32));
+            let signature = &module.signatures[fun.signature.index()];
+            let mut origins = Origins::for_layout(module, &recipes, signature, body, physical);
+            let origin = |o| match o {
+                origins::Origin::Function(f) => Origin::Code(module.code_identity(f)),
+                origins::Origin::Parameter(p, off)
+                    if matches!(
+                        parameter(signature, p as usize),
+                        Some(Param::Address { .. })
+                    ) =>
+                {
+                    Origin::PlaceWord(own, p as usize, off)
+                }
+                origins::Origin::Parameter(p, 0) => Origin::Parameter(own, p as usize),
+                _ => Origin::Unknown,
+            };
             let value = |v| Origin::Value(own, v);
             for (i, &param) in body.blocks[0]
                 .params
@@ -74,6 +98,26 @@ impl Calls {
                                 for (n, arg) in
                                     call.args.get(&body.pools.args).unwrap().iter().enumerate()
                                 {
+                                    // Resolve a code word only when the callee receives a
+                                    // frozen typed place. Unknown or overlapping writes and
+                                    // mutable escapes leave the caller's word unbound.
+                                    if let Some(Param::Address {
+                                        place: PlaceTy::Declared(t),
+                                        loan: Loan::View,
+                                    }) = parameter(&module.signatures[call.signature.index()], n)
+                                    {
+                                        for off in origins::code_words(
+                                            &module.types,
+                                            &recipes,
+                                            TypeRef(t.0),
+                                        ) {
+                                            let input = origins
+                                                .word(*arg, off)
+                                                .map(&origin)
+                                                .unwrap_or(Origin::Unknown);
+                                            self.edge(Origin::PlaceWord(target, n, off), input);
+                                        }
+                                    }
                                     let input = match *arg {
                                         Arg::Value(v) => value(v),
                                         Arg::Address(_) => Origin::Unknown,
@@ -96,7 +140,7 @@ impl Calls {
                                 self.uses.push((
                                     own,
                                     i,
-                                    value(v),
+                                    origins.value(v).map(&origin).unwrap_or_else(|| value(v)),
                                     format!("{chain} at {at}: unresolved indirect call"),
                                 ));
                             }
@@ -107,6 +151,7 @@ impl Calls {
                 }
             }
         }
+        Ok(())
     }
 
     /// Resolve the union of all incoming values. A cycle through SSA parameters
@@ -125,7 +170,9 @@ impl Calls {
                     Origin::Code(target) => {
                         targets.insert(target);
                     }
-                    Origin::Parameter(owner, _) if self.addressed.contains(&owner) => {
+                    Origin::Parameter(owner, _) | Origin::PlaceWord(owner, _, _)
+                        if self.addressed.contains(&owner) =>
+                    {
                         return Err(io::Error::other(why.clone()));
                     }
                     other => pending.extend(
@@ -148,4 +195,10 @@ impl Calls {
         table.dedup();
         Ok(table)
     }
+}
+
+fn parameter(signature: &Signature, n: usize) -> Option<&Param> {
+    signature
+        .params
+        .get(n.checked_sub(usize::from(signature.dest.is_some()))?)
 }

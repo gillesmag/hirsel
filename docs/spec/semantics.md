@@ -52,6 +52,11 @@ perform the IEEE 754 quiet comparisons described in [core](core.md#contracts-the
 fn hypotenuse[F: float](x: F, y: F) -> F { float.sqrt(x * x + y * y) }
 ```
 
+Freestanding wasm32 evaluates a separate multiply and add with a rounding at each
+operation. An explicit fused multiply-add rounds once at its result width. Minimum
+and maximum preserve the IEEE ordering of signed zeros. Their number forms return
+the numeric operand when exactly one operand is NaN and the canonical NaN when both are NaN.
+
 ### SEM-3: Text
 
 `char` is a Unicode scalar value; `char.to_u32` and `char.from_u32` (an `Option`, `None` for

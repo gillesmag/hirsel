@@ -1,0 +1,70 @@
+// One instance owns all of these objects. Only the raw call boundary resets them.
+#include <stdint.h>
+#include <stddef.h>
+typedef uint64_t word;
+typedef uint32_t addr;
+typedef struct Frame Frame;
+typedef void (*Resume)(Frame *);
+struct Frame {
+    Resume resume;
+    Frame *parent;
+    word caller_site;
+    unsigned pc;
+};
+typedef struct {
+    Frame *top;
+    unsigned stack_used;
+    unsigned stack_limit;
+    unsigned status;
+    unsigned failed;
+} Invocation;
+static Invocation invocation;
+static unsigned char *activation_storage(void);
+static size_t activation_capacity(void);
+static unsigned stopped(void) { return invocation.status >= 2; }
+static Frame *push(Resume resume, size_t size) {
+    size = (size + 15) & ~(size_t)15;
+    if (size > activation_capacity() - invocation.stack_used) {
+        invocation.status = 4; // Engine reserve exhausted.
+        return 0;
+    }
+    Frame *next = (Frame *)(activation_storage() + invocation.stack_used);
+    next->parent = invocation.top;
+    next->resume = resume;
+    next->pc = 0;
+    invocation.stack_used += size;
+    invocation.top = next;
+    return next;
+}
+static void pop(Frame *f) {
+    invocation.top = f->parent;
+    invocation.stack_used = (unsigned)((unsigned char *)f - activation_storage());
+}
+static float f32(word bits) {
+    uint32_t lo = (uint32_t)bits;
+    return __builtin_bit_cast(float, lo);
+}
+static double f64(word bits) {
+    return __builtin_bit_cast(double, bits);
+}
+static word bits32(float x) {
+    return __builtin_isnan(x) ? 0x7fc00000u : __builtin_bit_cast(uint32_t, x);
+}
+static word bits64(double x) {
+    return __builtin_isnan(x) ? 0x7ff8000000000000ull : __builtin_bit_cast(word, x);
+}
+extern float fmaf(float, float, float);
+extern double fma(double, double, double);
+static unsigned fits(word p, word size) {
+    return p <= MEMORY_BYTES && size <= MEMORY_BYTES - p;
+}
+static word load(word p, unsigned size) {
+    if (!fits(p,size)) { invocation.status = 2; return 0; }
+    word w = 0;
+    __builtin_memcpy(&w, (const void *)(uintptr_t)p, size);
+    return w;
+}
+static void store(word p, word w, unsigned size) {
+    if (!fits(p,size)) { invocation.status = 2; return; }
+    __builtin_memcpy((void *)(uintptr_t)p, &w, size);
+}

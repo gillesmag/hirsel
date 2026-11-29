@@ -2,6 +2,8 @@
 use super::callable_abi::CallableAbi;
 use super::calls::CallScratch;
 use super::*;
+mod words;
+use words::WordOffset;
 
 #[derive(Clone, Copy)]
 pub(super) enum CallFailure {
@@ -556,8 +558,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             (value, self.konst(Ty::Ptr, 0, n))
         } else {
             (
-                self.callable_word(value, 0, n),
-                self.callable_word(value, 8, n),
+                self.callable_word(value, WordOffset::Fixed(0), n),
+                self.callable_word(value, WordOffset::Environment, n),
             )
         };
         let v = self.emit_value_call(
@@ -628,8 +630,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             (Some(value), self.konst(Ty::Ptr, 0, n))
         } else {
             (
-                self.callable_word(Some(value), 0, n),
-                self.callable_word(Some(value), 8, n),
+                self.callable_word(Some(value), WordOffset::Fixed(0), n),
+                self.callable_word(Some(value), WordOffset::Environment, n),
             )
         };
         let v = self.emit_value_call(
@@ -644,30 +646,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
         self.call_scratch.push(scratch);
         v
-    }
-
-    fn callable_word(&mut self, value: Option<ValueId>, offset: u64, n: NodeId) -> Option<ValueId> {
-        let base = value?;
-        if !self.live() {
-            return None;
-        }
-        let offset = self.konst(Ty::Scalar(Scalar::U64), offset, n)?;
-        let address = self.address(
-            AddressBase::Value(base),
-            &[Step::Byte(offset)],
-            PlaceTy::Value(Ty::Ptr),
-            n,
-        );
-        let result = self.value(Ty::Ptr);
-        self.inst(
-            Inst::Read {
-                result,
-                address,
-                mode: ReadMode::Bits,
-            },
-            n,
-        );
-        Some(result)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1891,16 +1869,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let address = self.slot(ty, None, n)?;
         Some(self.pointer(address, n))
     }
-    fn store_word(&mut self, base: ValueId, offset: u64, value: ValueId, n: NodeId) {
-        let offset = self.konst(Ty::Scalar(Scalar::U64), offset, n).unwrap();
-        let address = self.address(
-            AddressBase::Value(base),
-            &[Step::Byte(offset)],
-            PlaceTy::Value(Ty::Ptr),
-            n,
-        );
-        self.inst(Inst::Store { address, value }, n);
-    }
     /// FORM87: a literal's environment belongs to the innermost activation
     /// owning a capture. Intervening closures carry that slot's address.
     fn environment_slot(
@@ -1934,7 +1902,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             offset,
         });
         let environment = frame.environment;
-        self.callable_word(environment, offset, n)
+        self.callable_word(environment, WordOffset::Fixed(offset), n)
     }
 
     fn scoped_value(&mut self, code: ValueId, frame: &CaptureFrame, n: NodeId) -> Option<ValueId> {
@@ -1959,16 +1927,16 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let environment = self.environment_slot(n, owner, frame.words as usize, n)?;
         for capture in captures {
             let pointer = self.capture_address(capture.slot, n)?;
-            self.store_word(environment, capture.offset, pointer, n);
+            self.store_word(environment, WordOffset::Fixed(capture.offset), pointer, n);
         }
         for captured in &frame.environments {
             let pointer =
                 self.environment_slot(captured.literal, captured.owner, captured.words, n)?;
-            self.store_word(environment, captured.offset, pointer, n);
+            self.store_word(environment, WordOffset::Fixed(captured.offset), pointer, n);
         }
         let carrier = self.raw_frame(2, n)?;
-        self.store_word(carrier, 0, code, n);
-        self.store_word(carrier, 8, environment, n);
+        self.store_word(carrier, WordOffset::Fixed(0), code, n);
+        self.store_word(carrier, WordOffset::Environment, environment, n);
         let mut projected = frame.projected.clone();
         for capture in &mut projected {
             capture.path = capture
@@ -2643,8 +2611,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     fn captureless_callable(&mut self, code: ValueId, n: NodeId) -> Option<ValueId> {
         let carrier = self.raw_frame(2, n)?;
         let null = self.konst(Ty::Ptr, 0, n)?;
-        self.store_word(carrier, 0, code, n);
-        self.store_word(carrier, 8, null, n);
+        self.store_word(carrier, WordOffset::Fixed(0), code, n);
+        self.store_word(carrier, WordOffset::Environment, null, n);
         Some(carrier)
     }
     /// The closure body discovers its captures in first-use order. Fill in the
@@ -2755,8 +2723,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
         let carrier = self.pointer(to, n);
-        self.store_word(carrier, 0, code, n);
-        self.store_word(carrier, 8, block, n);
+        self.store_word(carrier, WordOffset::Fixed(0), code, n);
+        self.store_word(carrier, WordOffset::Environment, block, n);
         self.temp(result, Some(carrier));
         let value = Some(carrier);
         (result, value)

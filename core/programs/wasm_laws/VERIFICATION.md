@@ -99,3 +99,19 @@ manifests.
 | **FW29** fuel exhaustion without a bound | a guest fuel trap that aborts the process | On the slow tier, with no bound current, `isolate { tgrow(f, 2^33) }` exhausts Wasmtime's `2^64 − 1` fuel in about ten minutes (each refused `table.grow` is charged `2^32 − 1`). Its isolate returns the primary cause `Fail("contained trap: out of fuel")` and the program prints a line after it. |
 | **FW30** host memory refusal in contained code | an instantiation `mmap`/`mprotect` `ENOMEM` or `OutOfMemory` error that aborts in `trap_text` instead of stopping as `HostMemory` | Under `RLIMIT_AS` = 2 GiB (below Wasmtime's 4 GiB + 64 MiB linear memory reservation), a program prints a line and calls `count(f)`. Under `RLIMIT_DATA` = 96 MiB, it runs one task that calls `count(f)`, so its slot is cached, and then a task under a 192 MiB grant whose instance takes that slot and calls `grow(f, 2048)`. Each stops with status 102 and `run stop: HostMemory` (FFI-13 Bytes, FAIL-15), not `SIGABRT`. |
 | **FW31** a reused linear-memory slot | a cached slot that keeps the previous instance's bytes, its size or its open pages, or that charges a grow against the previous grant | A task under 4 MiB calls `count(f)`, `grow(f, 16)` and `fill_mem(f, 1114112)`, which reads back `0xAB` at page 1. The next task, under `bound bytes 196640` (its initial 131,104 bytes plus one page), takes that slot and reads `count(f)` = 1, `fill_mem(f, 0)` = 0 and `grow(f, 0)` = 2 pages, then `grow(f, 1)` = 2 and `grow(f, 1)` = −1. |
+
+## Freestanding compute
+
+The internal `hirsel-core-driver-example-wasm_compute` runner takes the checkout
+and the host directory produced by `tools/native-toolchain/build-compute-kit`.
+It checks the selected definitions in `compute.hirsel`, links the reached CoreIR
+and runtime with wasm-ld, validates the final module and calls it through raw
+Wasmtime. A failing invocation makes the runner exit unsuccessfully.
+
+The numeric cases compare integer bits after linking, including separate
+multiply/add, fused cancellation, signed zero, NaNs and narrowing boundaries.
+Generated CoreIR also exercises all four min/max operators through memory.
+The layout cases pass a mixed record, both cases of a callable niche, a captured
+closure and a zero-sized list longer than 2³². The failure cases inspect cause
+order and source offsets, exercise indirect recursion and bulk work under step
+bounds, and allocate and free both within a call and across reused invocations.

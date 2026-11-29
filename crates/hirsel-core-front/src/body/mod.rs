@@ -1977,53 +1977,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         self.note_pointer(result, address);
         result
     }
-    /// A held value's native stride or portable logical size. Rigid parameters
-    /// retain the kind of size until mechanical instance materialization.
-    pub(super) fn layout_word(&mut self, query: LayoutQuery, n: NodeId) -> ValueId {
-        let result = self.value(Ty::Scalar(Scalar::U64));
-        self.inst(Inst::LayoutConst { result, query }, n);
-        result
-    }
-    pub(super) fn layout_size(&mut self, ty: TyId, logical: bool, n: NodeId) -> Option<ValueId> {
-        let (id, bits) = match self.rep(ty) {
-            Ok(Rep::Scalar(Ty::Scalar(s))) => (None, s.size()),
-            Ok(Rep::Scalar(Ty::Ptr)) => (None, hirsel_core_layout::POINTER),
-            Ok(Rep::Scalar(Ty::Vector(v))) => (None, v.size()),
-            Ok(Rep::None) => (None, 0),
-            Ok(Rep::Place(id)) => {
-                if !logical {
-                    return Some(self.native_size(id, n));
-                }
-                let bits = held_size(
-                    self.e.module.types[id.index()].repr,
-                    &self.e.recipes[id.index()],
-                    logical,
-                )
-                .expect("only fixed layouts are carried");
-                (Some(id), bits)
-            }
-            Err(what) => {
-                self.gap(n, what);
-                return None;
-            }
-        };
-        let value = self.konst(Ty::Scalar(Scalar::U64), bits, n)?;
-        if let Some(id) = id
-            && self.e.generic_names.contains_key(&id)
-        {
-            self.copies.push(CopySize {
-                value,
-                ty: id,
-                logical,
-            });
-        }
-        Some(value)
-    }
-
-    fn native_size(&mut self, id: TypeId, n: NodeId) -> ValueId {
-        self.layout_word(LayoutQuery::HeldSize(id), n)
-    }
-
     /// Copy the value of row `id` that `from` points at into place `to` (a move or a
     /// copy of plain data: the source needs no cleanup afterwards).
     fn copy_to(&mut self, to: AddressId, from: ValueId, id: TypeId, n: NodeId) {

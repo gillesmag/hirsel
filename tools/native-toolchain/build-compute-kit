@@ -10,6 +10,8 @@ import tarfile
 import tempfile
 import urllib.request
 
+from wasm32.runtime_archive import build as build_guest_runtime
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 HOSTS = {"x86_64-unknown-linux-gnu": "linux_x86_64", "aarch64-apple-darwin": "macos_aarch64"}
@@ -81,6 +83,7 @@ def main():
             subprocess.run([*bazel, "build", *options, *targets], cwd=workspace, check=True)
             out = directory / args.host
             out.mkdir(exist_ok=True)
+            build_guest_runtime(tree, ROOT / "tools/buck2/toolchains/llvm-files/bin", out / "compute-rt.a")
             for target, name in targets.items():
                 files = subprocess.check_output([*bazel, "cquery", *options, "--output=files", target],
                                                 cwd=workspace, text=True).splitlines()

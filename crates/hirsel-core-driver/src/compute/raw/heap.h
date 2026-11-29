@@ -1,0 +1,213 @@
+// Blocks cover [__heap_base, MEMORY_BYTES). A live block carries its original
+// payer even while execution is inside another lexical byte bound.
+typedef struct Payer Payer;
+struct Payer { Payer *parent; word room; };
+// FORM frame-list slots reserve an aligned tail for this link. A record can
+// cross a nested byte bound while the caller's activation still owns the slot.
+typedef struct Lent Lent;
+struct Lent { Lent *next; addr data; Payer *payer; word charge; };
+_Static_assert(sizeof(Lent) <= FRAME_LIST_LINK_BYTES, "frame list link exceeds its slot");
+static Lent *lent;
+
+typedef struct Block Block;
+struct Block {
+    unsigned extent;
+    unsigned previous;
+    Payer *payer;
+    unsigned live;
+    word charge;
+    void *resource;
+};
+extern unsigned char __heap_base[];
+static Payer root_bytes, *current_bytes;
+static addr heap_start(void) { return (uintptr_t)__heap_base; }
+static Block *first_block(void) {
+    word base = heap_start();
+    if (!base || base > MEMORY_BYTES - sizeof(Block)) return 0;
+    return (Block *)(uintptr_t)base;
+}
+
+static void heap_reset(word bytes) {
+    lent = 0;
+    root_bytes = (Payer){0, bytes};
+    current_bytes = &root_bytes;
+    Block *first = first_block();
+    if (!first) return;
+    *first = (Block){.extent = (unsigned)(MEMORY_BYTES - heap_start())};
+}
+static Block *next_block(Block *block) {
+    word next = (uintptr_t)block + (word)block->extent;
+    return next == MEMORY_BYTES ? 0 : (Block *)(uintptr_t)next;
+}
+static void *physical_alloc(word size, unsigned alignment, Payer *payer) {
+    if (alignment < 4) alignment = 4;
+    if (size == 0) size = 1;
+    for (Block *b = first_block(); b; b = next_block(b)) {
+        if (b->live) continue;
+        word start = (uintptr_t)b;
+        word payload = (start + sizeof(Block) + sizeof(addr) + alignment-1) & -(word)alignment;
+        word end = start + b->extent;
+        if (payload >= end || size > end - payload) continue;
+        word used = (payload + size + 7) & ~7ull;
+        if (used <= end && end-used >= sizeof(Block) + 8) {
+            unsigned len = (unsigned)(used - start);
+            Block *suffix = (Block *)(uintptr_t)used;
+            *suffix = (Block){.extent=b->extent-len, .previous=len};
+            b->extent = len;
+            Block *after = next_block(suffix);
+            if (after) after->previous = suffix->extent;
+        }
+        b->live = 1;
+        b->payer = payer;
+        b->resource = 0;
+        ((addr *)(uintptr_t)payload)[-1] = (addr)start;
+        return (void *)(uintptr_t)payload;
+    }
+    invocation.status = 2;
+    return 0;
+}
+static Block *owner(addr payload) { return (Block *)(uintptr_t)((addr *)(uintptr_t)payload)[-1]; }
+static void physical_free(Block *b) {
+    b->live = 0;
+    Block *next = next_block(b);
+    if (next && !next->live) b->extent += next->extent;
+    if (b->previous) {
+        Block *before = (Block *)((unsigned char *)b - b->previous);
+        if (!before->live) { before->extent += b->extent; b = before; }
+    }
+    next = next_block(b);
+    if (next) next->previous = b->extent;
+}
+static addr allocate(word charge, word size, unsigned align, word overflow, word *available) {
+    if (overflow || charge > current_bytes->room) {
+        *available = current_bytes->room;
+        return 0;
+    }
+    *available = 0;
+    addr ptr = (uintptr_t)physical_alloc(size, align, current_bytes);
+    if (ptr) {
+        current_bytes->room -= charge;
+        owner(ptr)->charge = charge;
+    }
+    return ptr;
+}
+static addr lend(addr data, word size, word charge, unsigned overflow, word *available) {
+    if (overflow || charge > current_bytes->room) { *available=current_bytes->room; return 0; }
+    Lent *entry = (Lent *)(uintptr_t)(data + ((size + 7) & ~7ull));
+    *entry = (Lent){lent, data, current_bytes, charge};
+    lent = entry;
+    current_bytes->room -= charge;
+    *available = 0;
+    return data;
+}
+
+static Lent **lent_entry(addr data) {
+    Lent **p = &lent;
+    while (*p && (*p)->data != data) p = &(*p)->next;
+    return p;
+}
+
+static word owned_charge(addr data) {
+    if (data >= heap_start()) return owner(data)->charge;
+    return (*lent_entry(data))->charge;
+}
+
+static void free_owned(addr ptr, word refund) {
+    if (!ptr) return;
+    if (ptr < heap_start()) {
+        Lent **link = lent_entry(ptr);
+        Lent *entry = *link;
+        *link = entry->next;
+        entry->payer->room += refund;
+        return;
+    }
+    Block *b = owner(ptr);
+    b->payer->room += refund;
+    physical_free(b);
+}
+static unsigned enter_bytes(word bytes, word *available) {
+    if (bytes > current_bytes->room) { *available = current_bytes->room; return 0; }
+    *available = 0;
+    Payer *child = physical_alloc(sizeof(Payer), _Alignof(Payer), 0);
+    if (!child) return 0;
+    *child = (Payer){current_bytes,bytes};
+    current_bytes->room -= bytes;
+    current_bytes = child;
+    return 1;
+}
+static void handover(Payer *child, Payer *parent) {
+    parent->room += child->room;
+    child->room = 0;
+    for (Lent *p = lent; p; p=p->next) if (p->payer == child) p->payer = parent;
+    for (Block *b = first_block(); b; b = next_block(b))
+        if (b->live && b->payer == child) b->payer = parent;
+}
+
+static void leave_bytes(void) {
+    Payer *child = current_bytes;
+    current_bytes = child->parent;
+    handover(child, current_bytes);
+    physical_free(owner((addr)(uintptr_t)child));
+}
+
+typedef struct {
+    word charge;
+    unsigned active;
+} FrameCharge;
+
+static unsigned frame_admit(FrameCharge *slot, word charge, unsigned overflow,
+                            unsigned replace, word *available) {
+    if (overflow || charge > current_bytes->room) {
+        *available = current_bytes->room;
+        return 0;
+    }
+    *available = 0;
+    current_bytes->room -= charge;
+    if (replace) current_bytes->room += slot->charge;
+    *slot = (FrameCharge){charge, 1};
+    return 1;
+}
+
+static void frame_refund(FrameCharge *slot) {
+    current_bytes->room += slot->charge;
+    slot->active = 0;
+}
+
+static addr grow(addr carrier, word charge, unsigned overflow, word size,
+                 unsigned alignment, word capacity, word moved, word refund,
+                 word *available) {
+    addr old = load(carrier, sizeof(addr));
+    addr ptr = allocate(charge, size, alignment, overflow, available);
+    if (!ptr) return 0;
+    if (moved > size || !fits(old,moved)) { invocation.status=2; return 0; }
+    if (moved) __builtin_memcpy((void *)(uintptr_t)ptr, (void *)(uintptr_t)old, (size_t)moved);
+    store(carrier, ptr, sizeof(addr));
+    store(carrier + 16, capacity, 8);
+    free_owned(old, refund);
+    return ptr;
+}
+
+// A terminal sequence owns its block exactly while its capacity is positive.
+// The allocator remembers its logical debit independently of the element stride.
+static void drop_sequence(addr carrier) {
+    if (load(carrier + 16, 8)) {
+        addr ptr = load(carrier, sizeof(addr));
+        if (ptr) free_owned(ptr, owned_charge(ptr));
+    }
+}
+
+static void promote_frame(addr carrier, word stride) {
+    addr data = load(carrier,4);
+    if (!data || data >= heap_start()) return;
+    Lent **link = lent_entry(data);
+    Lent *entry = *link;
+    if (!entry) return;
+    word size = load(carrier+16,8) * stride;
+    word prefix = load(carrier+8,8) * stride;
+    addr copy = (uintptr_t)physical_alloc(size,8,entry->payer);
+    if (!copy) return;
+    owner(copy)->charge = entry->charge;
+    if (prefix) __builtin_memcpy((void *)(uintptr_t)copy,(const void *)(uintptr_t)data,prefix);
+    store(carrier,copy,4);
+    *link = entry->next;
+}

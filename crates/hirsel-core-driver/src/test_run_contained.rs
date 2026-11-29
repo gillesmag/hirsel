@@ -169,7 +169,7 @@ fn contained_modules_are_admitted_before_anything_compiles() {
 
     let law = PackageLaw::new();
     let fixture = law.libraries.join("programs/wasm_laws");
-    for file in ["laws.hirsel", "native.hirsel"] {
+    for file in ["laws.hirsel", "native.hirsel", "compute.hirsel"] {
         law.write(
             &format!("wasm_laws/{file}"),
             fs::read(fixture.join(file)).unwrap(),

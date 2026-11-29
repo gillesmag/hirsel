@@ -143,7 +143,7 @@ edges = ["std@1", "store@1"]
 id = "hirsel.ai/wasm_laws@1"
 version = "1.0.0"
 source = "member:wasm_laws"
-edges = []
+edges = ["std@1"]
 
 [[package]]
 id = "hirsel.ai/webtransport_browser_echo@1"

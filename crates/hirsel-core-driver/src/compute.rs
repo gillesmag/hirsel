@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 mod calls;
+mod raw;
+pub use raw::{ComputeKit, ComputeProfile, link_module};
 mod handles;
 mod operations;
 mod schema;
@@ -55,6 +57,7 @@ pub(super) struct Selection<'a> {
     roots: &'a [DefPath],
     package: &'a PackageId,
     descriptor: Option<ComputeDescriptor>,
+    units: Option<&'a mut raw::Units>,
 }
 
 impl Driver {
@@ -68,6 +71,46 @@ impl Driver {
         cached: Option<&ComputeDescriptor>,
         meter: &mut Meter,
     ) -> io::Result<ComputeDescriptor> {
+        self.compute_selection(request, package, roots, grants, cached, meter, None)
+    }
+
+    /// Internal raw-word entry for in-process qualification of a freestanding product.
+    /// The public build and SDK target tables are independent of this entry.
+    pub fn compile_compute(
+        &mut self,
+        request: CheckRequest,
+        package: &PackageId,
+        roots: &[DefPath],
+        kit: &ComputeKit,
+        profile: ComputeProfile,
+        meter: &mut Meter,
+    ) -> io::Result<(ComputeDescriptor, Vec<u8>)> {
+        let mut units = raw::Units::default();
+        let descriptor =
+            self.compute_selection(request, package, roots, &[], None, meter, Some(&mut units))?;
+        let exports = descriptor
+            .exports
+            .iter()
+            .map(|export| Identity::plain(export.definition.clone()))
+            .collect::<Vec<_>>();
+        let module = units.join(&exports)?;
+        Ok((
+            descriptor,
+            raw::link_module(&module, &exports, kit, profile)?,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compute_selection(
+        &mut self,
+        request: CheckRequest,
+        package: &PackageId,
+        roots: &[DefPath],
+        grants: &[GrantBinding],
+        cached: Option<&ComputeDescriptor>,
+        meter: &mut Meter,
+        units: Option<&mut raw::Units>,
+    ) -> io::Result<ComputeDescriptor> {
         let Some(first) = roots.first() else {
             return Err(io::Error::other("compute requires an explicit export"));
         };
@@ -80,6 +123,7 @@ impl Driver {
             roots,
             package,
             descriptor: None,
+            units,
         };
         let product = hirsel_core_ids::published::catch_io(|| {
             self.check_inner::<false>(
@@ -174,7 +218,7 @@ impl Selection<'_> {
             }
         }
         let mut exports = BTreeMap::new();
-        let mut proof = walk::Proof::new(program, product);
+        let mut proof = walk::Proof::new(program, product, self.units.as_deref_mut());
         for path in self.roots {
             if &path.0.package != self.package {
                 return Err(io::Error::other(format!(

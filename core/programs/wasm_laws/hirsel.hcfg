@@ -2,8 +2,8 @@ pkg_v1.Package(
     name: "hirsel.ai/wasm_laws",
     version: "1.0.0",
     charge: ChargeV1,
-    sources: [("laws.hirsel", "laws"), ("native.hirsel", "native"), ("main.hirsel", "main")],
-    dependencies: [],
+    sources: [("laws.hirsel", "laws"), ("native.hirsel", "native"), ("main.hirsel", "main"), ("compute.hirsel", "compute")],
+    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
     foreign: Some([
         ("native", Contained(
             symbols: "hwl_",

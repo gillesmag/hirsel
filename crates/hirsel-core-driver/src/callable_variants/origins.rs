@@ -1,5 +1,5 @@
 //! Conservative code-word provenance, independent of capture values. A code
-//! word is the eight bytes at a known offset of a slot or of a frozen
+//! word is the target pointer width at a known offset of a slot or of a frozen
 //! parameter's place: a callable's carrier, or a callable field of a record.
 //! Joining every write that touches a word keeps loop-local environments
 //! dynamic without guessing a callable after reassignment. A slot any
@@ -7,11 +7,11 @@
 //! unknown offset, moved, grown, its pointer stored, passed on an edge or
 //! returned) is never bound.
 use hirsel_core_ir::*;
-use hirsel_core_layout::{FieldTy, Layout, RecipeRow, Row, TypeRef};
+use hirsel_core_layout::{FieldTy, Layout, PhysicalLayout, RecipeRow, Row, TypeRef};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Origin {
+pub(crate) enum Origin {
     Function(FuncId),
     /// The code word at this byte offset of the entry parameter's frozen
     /// place, or, at offset zero, the value of an immutable callable
@@ -50,7 +50,7 @@ enum Def {
 
 /// Byte offsets of the code words of a value of declared type `t`: each
 /// plain `fn`, `own fn` and borrowed field, through inline records.
-pub(super) fn code_words(shapes: &[Row], recipes: &[RecipeRow], t: TypeRef) -> Vec<u64> {
+pub(crate) fn code_words(shapes: &[Row], recipes: &[RecipeRow], t: TypeRef) -> Vec<u64> {
     fn walk(shapes: &[Row], recipes: &[RecipeRow], t: TypeRef, base: u64, out: &mut Vec<u64>) {
         let (Some(fields), Some(Layout::Fixed(layout))) = (
             shapes.get(t.index()).and_then(|s| s.fields(None)),
@@ -123,8 +123,9 @@ pub(super) fn frozen_parameters(
         .collect()
 }
 
-pub(super) struct Origins<'a> {
+pub(crate) struct Origins<'a> {
     body: &'a Body,
+    physical: PhysicalLayout,
     shapes: &'a [Row],
     recipes: &'a [RecipeRow],
     defs: Vec<Def>,
@@ -148,6 +149,16 @@ impl<'a> Origins<'a> {
         signature: &Signature,
         body: &'a Body,
     ) -> Self {
+        Self::for_layout(module, recipes, signature, body, PhysicalLayout::Native64)
+    }
+
+    pub(crate) fn for_layout(
+        module: &'a Module,
+        recipes: &'a [RecipeRow],
+        signature: &Signature,
+        body: &'a Body,
+        physical: PhysicalLayout,
+    ) -> Self {
         let mut defs = vec![Def::Unknown; body.values.len()];
         for inst in &body.insts {
             match *inst {
@@ -156,7 +167,8 @@ impl<'a> Origins<'a> {
                     result,
                     query: ref query @ (LayoutQuery::HeldSize(_) | LayoutQuery::FieldSize(_)),
                 } if recipes.len() == module.types.len() => {
-                    defs[result.index()] = Def::Const(query.native(&module.types, recipes))
+                    defs[result.index()] =
+                        Def::Const(query.physical(physical, &module.types, recipes))
                 }
                 Inst::FunctionRef { result, function } => {
                     defs[result.index()] = Def::Function(function)
@@ -180,6 +192,7 @@ impl<'a> Origins<'a> {
             .collect();
         let mut s = Self {
             body,
+            physical,
             shapes: &module.types,
             recipes,
             defs,
@@ -213,7 +226,7 @@ impl<'a> Origins<'a> {
                     if let Some(&p) = s.callables.get(&value) {
                         s.used.insert(p);
                     }
-                    let len = width(body.values[value.index()]);
+                    let len = width(body.values[value.index()], physical);
                     s.write(address, Some(len), Source::Value(value));
                 }
                 Inst::Copy { to, from, bytes } => {
@@ -420,7 +433,7 @@ impl<'a> Origins<'a> {
     }
     /// The code word at offset `k` of the place argument `a` points to, or
     /// at offset zero the callable `a` is.
-    pub(super) fn word(&mut self, a: Arg, k: u64) -> Option<Origin> {
+    pub(crate) fn word(&mut self, a: Arg, k: u64) -> Option<Origin> {
         let loc = match a {
             Arg::Value(v) => {
                 if k == 0
@@ -434,7 +447,7 @@ impl<'a> Origins<'a> {
         }?;
         self.cell(loc.root, loc.offset?.checked_add(k)?)
     }
-    pub(super) fn value(&mut self, v: ValueId) -> Option<Origin> {
+    pub(crate) fn value(&mut self, v: ValueId) -> Option<Origin> {
         if let Some(&p) = self.callables.get(&v) {
             return Some(Origin::Parameter(p, 0));
         }
@@ -461,7 +474,7 @@ impl<'a> Origins<'a> {
         if !self.visiting.insert(key) {
             return None;
         }
-        let end = offset.checked_add(8);
+        let end = offset.checked_add(self.physical.pointer_bytes());
         let writes = self.writes.get(&root).cloned().unwrap_or_default();
         let mut result = None;
         for w in writes {
@@ -474,7 +487,9 @@ impl<'a> Origins<'a> {
             let covers = w.start <= offset && end.zip(w_end).is_some_and(|(e, we)| e <= we);
             let origin = match w.source {
                 _ if !covers => None,
-                Source::Value(v) if w.start == offset && w.len == 8 => self.value(v),
+                Source::Value(v) if w.start == offset && w.len == self.physical.pointer_bytes() => {
+                    self.value(v)
+                }
                 Source::Value(_) => None,
                 Source::Copy(from) => self.addresses[from.index()].and_then(|l| {
                     let at = l.offset?.checked_add(offset - w.start)?;
@@ -494,10 +509,10 @@ impl<'a> Origins<'a> {
 }
 
 /// The bytes a value of type `t` occupies when stored.
-fn width(t: Ty) -> u64 {
+fn width(t: Ty, physical: PhysicalLayout) -> u64 {
     match t {
         Ty::Scalar(s) => s.size(),
-        Ty::Ptr => 8,
+        Ty::Ptr => physical.pointer_bytes(),
         Ty::Vector(v) => v.size(),
     }
 }

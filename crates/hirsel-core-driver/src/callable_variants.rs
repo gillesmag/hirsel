@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-mod origins;
+pub(crate) mod origins;
 mod recipes;
 
 #[derive(Clone, Copy, Debug)]

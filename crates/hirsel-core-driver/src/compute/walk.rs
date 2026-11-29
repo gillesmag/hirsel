@@ -5,16 +5,22 @@ use hirsel_core_materialize::{Published, Resolver};
 pub(super) struct Proof<'a, 'p> {
     program: &'a Program<'p>,
     product: &'a CheckProduct,
+    units: Option<&'a mut raw::Units>,
     pub resolver: Resolver,
     pub calls: super::calls::Calls,
     pub bodies: BTreeMap<Identity, ContentHash>,
 }
 
 impl<'a, 'p> Proof<'a, 'p> {
-    pub fn new(program: &'a Program<'p>, product: &'a CheckProduct) -> Self {
+    pub fn new(
+        program: &'a Program<'p>,
+        product: &'a CheckProduct,
+        units: Option<&'a mut raw::Units>,
+    ) -> Self {
         Self {
             program,
             product,
+            units,
             resolver: Resolver::default(),
             calls: Default::default(),
             bodies: BTreeMap::new(),
@@ -116,7 +122,7 @@ impl<'a, 'p> Proof<'a, 'p> {
             return Err(format!("target.unsupported: {reason}"));
         }
         inspect(self.program, module)?;
-        self.calls.collect(module, chain);
+        self.calls.collect(module, chain)?;
         self.resolver.add(&made.children);
         let mut children: Vec<_> = made
             .children
@@ -152,6 +158,19 @@ impl<'a, 'p> Proof<'a, 'p> {
             ),
         )
         .map_err(|e| e.to_string())?;
+        if let Some(units) = &mut self.units {
+            let mut module = made.module.ok_or("missing retained module")?;
+            module
+                .bind_constants(|path| {
+                    self.product
+                        .computed(path, target)
+                        .value
+                        .ok()
+                        .map(|v| v.value.clone())
+                })
+                .map_err(|path| format!("unbound compute constant {path}"))?;
+            units.retain(id, module, made.function, &children);
+        }
         self.bodies.insert(id.clone(), hash);
         Ok(children)
     }

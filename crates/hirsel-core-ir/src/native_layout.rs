@@ -16,12 +16,26 @@ impl LayoutQuery {
     }
 
     pub fn native(&self, shapes: &[Row], recipes: &[RecipeRow]) -> u64 {
+        self.physical(
+            hirsel_core_layout::PhysicalLayout::Native64,
+            shapes,
+            recipes,
+        )
+    }
+
+    pub fn physical(
+        &self,
+        physical: hirsel_core_layout::PhysicalLayout,
+        shapes: &[Row],
+        recipes: &[RecipeRow],
+    ) -> u64 {
+        let stride = |f: &FieldTy| physical.held_size(shapes, recipes, Repr::Own, f).0;
         match self {
-            Self::FieldSize(field) => field_size(shapes, recipes, field).0,
+            Self::FieldSize(field) => stride(field),
             Self::HeldSize(ty) if shapes[ty.index()].repr == hirsel_core_layout::Repr::Region => {
-                hirsel_core_layout::POINTER
+                physical.pointer_bytes()
             }
-            Self::HeldSize(ty) => field_size(shapes, recipes, &FieldTy::Inline(TypeRef(ty.0))).0,
+            Self::HeldSize(ty) => stride(&FieldTy::Inline(TypeRef(ty.0))),
             Self::BlockSize { ty, prefix } => {
                 let Layout::Fixed(layout) = &recipes[ty.index()].layout else {
                     unreachable!("block size of a compact type");
@@ -34,7 +48,7 @@ impl LayoutQuery {
                 }
             }
             Self::FrameCapacity(field) => {
-                let stride = field_size(shapes, recipes, field).0.max(1);
+                let stride = stride(field).max(1);
                 let capacity = hirsel_core_layout::FRAME_LIST_BYTES / stride;
                 if capacity >= 4 { capacity } else { 0 }
             }
