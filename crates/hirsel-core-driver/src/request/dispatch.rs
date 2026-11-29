@@ -223,7 +223,7 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             } else {
                 &["std"]
             };
-            crate::fs::atomic_write(
+            hirsel_pkg::fs::atomic_write(
                 &Path::new(directory).join("hirsel.lock"),
                 crate::package_lock::scaffold(dependencies).as_bytes(),
             )?;

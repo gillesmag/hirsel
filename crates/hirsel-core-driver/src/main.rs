@@ -15,6 +15,6 @@ fn main() {
     // A descriptor this process inherited open across exec (a shell's `3>`)
     // would pass on to every tool it starts. Mark them all close-on-exec, so
     // a child tool inherits stdin, stdout and stderr only.
-    hirsel_core_driver::close_inherited_descriptors();
+    hirsel_host_tools::close_inherited_descriptors();
     hirsel_core_driver::request::main(std::env::args().skip(1).collect())
 }

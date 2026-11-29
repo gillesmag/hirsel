@@ -1,8 +1,8 @@
-use crate::fs::atomic_write;
 use crate::package_content::{Id, Root};
-use crate::package_files::{Captured, FileId, WalkError, open_directory, walk};
 use crate::package_resolve::Resolution;
 use crate::package_workspace::Workspace;
+use hirsel_pkg::fs::atomic_write;
+use hirsel_pkg::package_files::{Captured, FileId, WalkError, open_directory, walk};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -450,7 +450,7 @@ impl Lock {
 
     pub(crate) fn commit(self, workspace: &Workspace) -> std::io::Result<()> {
         if let Some((text, message)) = self.pending {
-            let directory = crate::host::fd_path(&workspace.root)?;
+            let directory = hirsel_host_tools::fd_path(&workspace.root)?;
             atomic_write(&directory.join(NAME), text.as_bytes())?;
             eprintln!("hirsel: {message}");
         }
@@ -480,7 +480,7 @@ pub(crate) struct PackOutput {
 
 impl PackOutput {
     fn path(&self) -> std::io::Result<PathBuf> {
-        Ok(crate::host::fd_path(&self.directory)?.join(&self.name))
+        Ok(hirsel_host_tools::fd_path(&self.directory)?.join(&self.name))
     }
 
     pub(crate) fn write(&self, bytes: &[u8]) -> std::io::Result<()> {

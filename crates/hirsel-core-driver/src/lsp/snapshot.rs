@@ -10,7 +10,6 @@ use super::references::{Key, References};
 use super::rename::Graph;
 use super::workspace::{EditorInputs, Project};
 use crate::package_dir::MANIFEST;
-use crate::package_files::{Captured, FileId};
 use crate::reachability::authority::Cards;
 use crate::{CheckProduct, ContentHash, FileProduct};
 use hirsel_core_ids::{DefPath, PackageId};
@@ -18,6 +17,7 @@ use hirsel_core_resolve::{
     Definition, DefinitionId, DefinitionKind, ResolvedUse, SourceId, Target,
 };
 use hirsel_core_syntax::{Item, NodeKind, ParseMode, Span, TokenId, TokenKind};
+use hirsel_pkg::package_files::{Captured, FileId};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};

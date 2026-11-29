@@ -356,7 +356,7 @@ fn worker_store_path() -> Result<PathBuf, Failure> {
 }
 
 fn discover_installed_std() -> Result<Option<std::sync::Arc<crate::CoreImage>>, Failure> {
-    let Ok(executable) = crate::installation::compiler_executable() else {
+    let Ok(executable) = hirsel_host_tools::compiler_executable() else {
         return Ok(None);
     };
     let installed = match crate::installation::Installed::discover(&executable) {

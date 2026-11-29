@@ -126,7 +126,7 @@ impl Target {
                         "select a context name or an absolute pin file",
                     ));
                 }
-                crate::user_config::path()
+                hirsel_pkg::user_config::path()
                     .ok_or_else(|| Failure::context("no workstation configuration directory"))?
             }
         };
@@ -143,7 +143,7 @@ impl Target {
                 "context must be an operator- or root-owned regular file protected from other writers",
             ));
         }
-        let settings = crate::user_config::decode(input).map_err(Failure::context)?;
+        let settings = hirsel_pkg::user_config::decode(input).map_err(Failure::context)?;
         let name = selected
             .filter(|_| file.is_none())
             .map(str::to_owned)

@@ -86,7 +86,7 @@ pub(crate) fn select<'a>(
 }
 
 pub(crate) struct SealedArchive {
-    file: crate::host::SealedFile,
+    file: hirsel_host_tools::SealedFile,
     /// Its members are Mach-O objects, whose symbols carry a leading `_`.
     macho: bool,
     indexed: BTreeMap<Vec<u8>, IndexedSymbol>,
@@ -769,8 +769,8 @@ impl SealedArchive {
     }
 }
 
-pub(crate) fn seal(bytes: &[u8]) -> std::io::Result<crate::host::SealedFile> {
-    let mut sealed = crate::host::SealedFile::new(c"hirsel-foreign")?;
+pub(crate) fn seal(bytes: &[u8]) -> std::io::Result<hirsel_host_tools::SealedFile> {
+    let mut sealed = hirsel_host_tools::SealedFile::new(c"hirsel-foreign")?;
     sealed.file_mut().write_all(bytes)?;
     sealed.seal()?;
     Ok(sealed)

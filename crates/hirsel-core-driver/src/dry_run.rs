@@ -108,7 +108,7 @@ fn execute(
     };
 
     let mut report = tempfile::tempfile()?;
-    let status = crate::host::release_command(&file, &executable)
+    let status = hirsel_host_tools::release_command(&file, &executable)
         .arg(flag)
         .arg(target)
         .args(invocation.arguments)
@@ -179,7 +179,7 @@ pub(in crate::request) fn copy_store(source: &Path, image: &Path) -> Result<bool
             );
         }
         let mut from = open_file(&entry.path())?;
-        crate::host::clone_file(&mut from, &image.join(entry.file_name()))?;
+        hirsel_host_tools::clone_file(&mut from, &image.join(entry.file_name()))?;
     }
     Ok(true)
 }

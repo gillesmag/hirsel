@@ -190,7 +190,7 @@ pub(crate) fn publish(
 }
 
 fn configured() -> Result<Option<Config>, String> {
-    Ok(crate::user_config::load()?
+    Ok(hirsel_pkg::user_config::load()?
         .and_then(|c| c.cache)
         .map(Config::from))
 }

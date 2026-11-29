@@ -244,7 +244,7 @@ pub(crate) fn operator_uid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
-use crate::host::peer_uid;
+use hirsel_host_tools::peer_uid;
 
 pub(crate) fn check_state(state: &Path) -> io::Result<()> {
     let meta = std::fs::metadata(state)?;
@@ -283,7 +283,7 @@ impl Connection {
     }
 
     pub(crate) fn set_read_timeout(&self, timeout: Option<std::time::Duration>) -> io::Result<()> {
-        crate::host::socket_option(self.stream.set_read_timeout(timeout))
+        hirsel_host_tools::socket_option(self.stream.set_read_timeout(timeout))
     }
 
     pub(crate) fn observe(&mut self, observer: crate::operator_cli::Observer) -> io::Result<()> {

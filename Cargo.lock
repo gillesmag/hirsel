@@ -1041,10 +1041,12 @@ dependencies = [
  "hirsel-cranelift",
  "hirsel-data",
  "hirsel-guard",
+ "hirsel-host-tools",
  "hirsel-intern",
  "hirsel-llvm-lazy",
  "hirsel-mod",
  "hirsel-pack",
+ "hirsel-pkg",
  "hirsel-prof",
  "hirsel-reviewed-corpus",
  "hirsel-sdk",
@@ -1306,6 +1308,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-host-tools"
+version = "0.1.0"
+dependencies = [
+ "hirsel-bundled",
+ "hirsel-guard",
+ "libc",
+ "object 0.40.0",
+]
+
+[[package]]
 name = "hirsel-intern"
 version = "0.1.0"
 dependencies = [
@@ -1340,6 +1352,7 @@ dependencies = [
  "hirsel-core-ir",
  "hirsel-core-layout",
  "hirsel-guard",
+ "hirsel-host-tools",
  "libc",
  "object 0.40.0",
 ]
@@ -1375,6 +1388,17 @@ dependencies = [
  "hirsel-core-rt",
  "hirsel-guard",
  "hirsel-mod",
+ "tempfile",
+]
+
+[[package]]
+name = "hirsel-pkg"
+version = "0.1.0"
+dependencies = [
+ "hirsel-config-schema",
+ "hirsel-guard",
+ "hirsel-host-tools",
+ "libc",
  "tempfile",
 ]
 

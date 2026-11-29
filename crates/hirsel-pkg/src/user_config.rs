@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io;
 use std::path::PathBuf;
 
-pub(crate) fn path() -> Option<PathBuf> {
+pub fn path() -> Option<PathBuf> {
     fn absolute(var: &str) -> Option<PathBuf> {
         std::env::var_os(var)
             .map(PathBuf::from)
@@ -15,12 +15,12 @@ pub(crate) fn path() -> Option<PathBuf> {
         .map(|base| base.join("hirsel/config.hcfg"))
 }
 
-pub(crate) fn decode(input: impl io::Read) -> Result<user_v1::Config, String> {
+pub fn decode(input: impl io::Read) -> Result<user_v1::Config, String> {
     let bytes = hirsel_config_schema::read_bounded(input).map_err(|e| e.to_string())?;
     user_v1::Config::read(&bytes, Limits::default()).map_err(|e| e.to_string())
 }
 
-pub(crate) fn load() -> Result<Option<user_v1::Config>, String> {
+pub fn load() -> Result<Option<user_v1::Config>, String> {
     let Some(path) = path() else { return Ok(None) };
     match File::open(&path) {
         Ok(file) => decode(file)

@@ -368,7 +368,7 @@ fn run_compiler_request(
     if test_command && entry.is_some() {
         return Err("test selects marked functions with --filter or --exact, not --entry".into());
     }
-    let executable = crate::installation::compiler_executable()?;
+    let executable = hirsel_host_tools::compiler_executable()?;
     let installed = crate::installation::Installed::discover(&executable)?;
     let observe = profile
         .as_ref()

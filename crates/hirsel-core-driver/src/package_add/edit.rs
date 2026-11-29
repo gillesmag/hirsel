@@ -202,12 +202,12 @@ pub(crate) fn stage(
 ) -> Result<(), Failure> {
     use crate::package_content::toolchain_major;
     use crate::package_dir::MANIFEST;
-    use crate::package_files::open_directory;
     use crate::package_manifest::{Dependency, Manifest};
     use crate::package_resolve::Resolution;
     use crate::package_store::{PackageStore, Transport};
     use crate::package_workspace::{Workspace, read_manifest};
     use hirsel_bundled::{HELPER_PACKAGES, TOOLCHAIN};
+    use hirsel_pkg::package_files::open_directory;
 
     let original =
         read_manifest(&open_directory(directory)?, directory)?.ok_or("missing staged manifest")?;

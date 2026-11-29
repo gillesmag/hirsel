@@ -23,7 +23,7 @@ pub(crate) fn write(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
 /// and otherwise one copy.
 pub(crate) fn fill(file: &mut File, bytes: &[u8], source: Option<&File>) -> io::Result<()> {
     if let Some(source) = source
-        && crate::host::reflink(file, source)
+        && hirsel_host_tools::reflink(file, source)
     {
         return Ok(());
     }
@@ -44,7 +44,7 @@ pub(crate) fn write_from(
     std::thread::scope(|scope| {
         scope
             .spawn(|| {
-                crate::host::private_descriptors()?;
+                hirsel_host_tools::private_descriptors()?;
                 let mut file = tempfile::NamedTempFile::new_in(parent)?;
                 fill(file.as_file_mut(), bytes, source)?;
                 file.as_file()
@@ -82,7 +82,8 @@ mod tests {
     fn a_written_executable_runs_while_another_thread_forks() {
         let dir = tempfile::tempdir().unwrap();
         let search = std::env::var_os("PATH").unwrap_or_default();
-        let true_path = crate::host::find_program(std::path::Path::new("true"), &search).unwrap();
+        let true_path =
+            hirsel_host_tools::find_program(std::path::Path::new("true"), &search).unwrap();
         let program = std::fs::read(&true_path).unwrap();
         let stop = AtomicBool::new(false);
         let busy = std::thread::scope(|scope| {

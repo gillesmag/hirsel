@@ -3,8 +3,8 @@ use crate::package_content::{
     archive_digest,
 };
 use crate::package_dir::MANIFEST;
-use crate::package_files::{Captured, FileId, WalkError, open_directory, walk};
 use crate::package_manifest::{Dependency, Manifest, Package, SourceLocation};
+use hirsel_pkg::package_files::{Captured, FileId, WalkError, open_directory, walk};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io;
@@ -48,7 +48,7 @@ struct Discovered {
 
 fn parent(directory: &File) -> io::Result<File> {
     // This ascent discovers workspace ownership; it is not a confined walk.
-    crate::host::open_parent(directory)
+    hirsel_host_tools::open_parent(directory)
 }
 
 pub(crate) fn identity(directory: &File) -> io::Result<FileId> {

@@ -2,11 +2,11 @@
 //! on every request, so a request whose PATH names another ld.lld (an earlier
 //! candidate installed since, a test's private LLVM copy) never links through
 //! a recipe another request captured with its own.
-use crate::host::find_program;
 use crate::native::Link;
 use crate::{PackageProduct, Store};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::{Arch, ObjectFormat, Os, Target};
+use hirsel_host_tools::find_program;
 use serde::Serialize;
 use std::ffi::OsStr;
 use std::io;
@@ -119,7 +119,7 @@ impl LinkRecipe {
                                     | "libresolv.so.2"
                                     | "libSystem.tbd"
                             )
-                        ) || crate::host::INSTALLED_LINKER_LIBRARY
+                        ) || hirsel_host_tools::INSTALLED_LINKER_LIBRARY
                             .is_some_and(|library| file.path.ends_with(library)))
             })
             && !self.args.iter().any(|arg| {
@@ -417,7 +417,7 @@ fn installed_toolchain(
     };
     let mut paths = closure.files;
     paths.push(linker.clone());
-    paths.extend(crate::host::INSTALLED_LINKER_LIBRARY.map(|library| root.join(library)));
+    paths.extend(hirsel_host_tools::INSTALLED_LINKER_LIBRARY.map(|library| root.join(library)));
     let real_root = root.canonicalize()?;
     if paths.iter().any(|path| {
         !path
@@ -563,7 +563,7 @@ fn find_llvm_library(cc: &Path) -> Option<PathBuf> {
 /// driver handed to it with `--cc` links with that ld.lld, never with one the
 /// driver finds on PATH.
 fn installed_linker() -> Option<PathBuf> {
-    let executable = crate::installation::compiler_executable().ok()?;
+    let executable = hirsel_host_tools::compiler_executable().ok()?;
     let installed = crate::installation::Installed::discover(&executable).ok()??;
     Some(installed.root.join(INSTALLED_LINKER)).filter(|linker| linker.is_file())
 }
@@ -688,7 +688,7 @@ impl CaptureEnvironment {
         Ok(Self {
             variables,
             directory: std::env::current_dir()?,
-            umask: crate::host::umask()?,
+            umask: hirsel_host_tools::umask()?,
         })
     }
 
@@ -929,12 +929,14 @@ fn clock() -> Option<Reading> {
     static COUNT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     #[cfg(test)]
     let count = match SOURCE.get() {
-        Some((boot, namespace)) => clock_identity(boot, namespace),
-        None => COUNT.get_or_init(crate::host::boot_clock_identity).clone(),
+        Some((boot, namespace)) => hirsel_host_tools::clock_identity(boot, namespace),
+        None => COUNT
+            .get_or_init(hirsel_host_tools::boot_clock_identity)
+            .clone(),
     }?;
     #[cfg(not(test))]
     let count = COUNT
-        .get_or_init(crate::host::boot_clock_identity)
+        .get_or_init(hirsel_host_tools::boot_clock_identity)
         .clone()?;
     #[cfg(test)]
     if let Some(now) = CLOCK.get() {
@@ -944,34 +946,12 @@ fn clock() -> Option<Reading> {
             latest: now,
         });
     }
-    let (earliest, latest) = crate::host::boot_clock()?;
+    let (earliest, latest) = hirsel_host_tools::boot_clock()?;
     Some(Reading {
         clock: count,
         earliest,
         latest,
     })
-}
-
-/// Which count a Linux clock reading belongs to: a boot id (a UUID) and a
-/// time namespace (`time:[inode]`). Anything else is no clock. Darwin names
-/// its count without a namespace (`host::boot_clock_identity`).
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "only the Linux host reads a time namespace")
-)]
-pub(crate) fn clock_identity(boot: Option<&str>, namespace: Option<&str>) -> Option<String> {
-    let boot = boot?.trim();
-    let uuid = boot.len() == 36
-        && boot.char_indices().all(|(at, c)| {
-            if matches!(at, 8 | 13 | 18 | 23) {
-                c == '-'
-            } else {
-                c.is_ascii_hexdigit()
-            }
-        });
-    let inode = namespace?.strip_prefix("time:[")?.strip_suffix(']')?;
-    let namespace = !inode.is_empty() && inode.bytes().all(|b| b.is_ascii_digit());
-    (uuid && namespace).then(|| format!("{boot} time:[{inode}]"))
 }
 
 fn recipe_stat(path: &Path) -> io::Result<RecipeStat> {

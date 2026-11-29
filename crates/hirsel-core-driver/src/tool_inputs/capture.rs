@@ -382,7 +382,7 @@ fn recipe_files(
     paths.extend(configuration);
     let linker_library = match format {
         ObjectFormat::Elf => None,
-        ObjectFormat::MachO => crate::host::INSTALLED_LINKER_LIBRARY,
+        ObjectFormat::MachO => hirsel_host_tools::INSTALLED_LINKER_LIBRARY,
     };
     if let Some(library) = linker_library
         && let Some(root) = linker.parent().and_then(Path::parent)

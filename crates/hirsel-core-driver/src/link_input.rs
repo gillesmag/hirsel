@@ -23,7 +23,7 @@ use std::sync::Arc;
 /// of the separate objects makes. Only checked bytes are written into it, and
 /// once sealed nothing changes them.
 pub(crate) struct Bundle {
-    file: crate::host::SealedFile,
+    file: hirsel_host_tools::SealedFile,
     /// Each member's bytes: offset and length.
     members: Vec<(u64, usize)>,
 }
@@ -86,7 +86,7 @@ impl std::ops::Deref for Members {
 
 /// A [`Bundle`] being written.
 pub(crate) struct BundleWriter {
-    sealed: crate::host::SealedFile,
+    sealed: hirsel_host_tools::SealedFile,
     /// A buffered writer on a second descriptor of `sealed`.
     file: io::BufWriter<File>,
     at: u64,
@@ -96,7 +96,7 @@ pub(crate) struct BundleWriter {
 
 impl BundleWriter {
     pub(crate) fn new(format: ObjectFormat) -> io::Result<Self> {
-        let sealed = crate::host::SealedFile::new(c"hirsel-link")?;
+        let sealed = hirsel_host_tools::SealedFile::new(c"hirsel-link")?;
         let mut file = io::BufWriter::with_capacity(1 << 20, sealed.file().try_clone()?);
         file.write_all(MAGIC)?;
         Ok(Self {

@@ -13,7 +13,7 @@
 //! is refused and runs the request itself. A refusal never stops the server.
 //!
 //! The server listens on `<toolchain>.sock` in the user's runtime directory
-//! (see [`crate::host::runtime_directory`]), named by the content
+//! (see [`hirsel_host_tools::runtime_directory`]), named by the content
 //! identity of its compiler executable, and holds `<toolchain>.lock` there
 //! while it runs. It re-reads its executable's identity on each request and
 //! exits once that changed. A request that panics fails alone: its client is
@@ -105,7 +105,7 @@ impl Toolchain {
                 // The linker has already identified this executable. Read that
                 // immutable note, rather than hashing the whole compiler.
                 crate::installation::link_identity::read(&mut std::fs::File::open(
-                    crate::host::current_image()?,
+                    hirsel_host_tools::current_image()?,
                 )?)
             });
         LOADED
@@ -212,7 +212,7 @@ pub(crate) fn with_socket_path<T: Send>(
     leaf: &Path,
     operation: impl FnOnce(&Path) -> io::Result<T> + Send,
 ) -> io::Result<T> {
-    let path = crate::host::fd_path(directory)?.join(leaf);
+    let path = hirsel_host_tools::fd_path(directory)?.join(leaf);
     if SocketAddr::from_pathname(&path).is_ok() {
         operation(&path)
     } else {
@@ -296,7 +296,7 @@ pub fn submit(args: &[String]) -> Option<i32> {
 }
 
 fn connect(toolchain: Toolchain) -> io::Result<UnixStream> {
-    let directory = std::fs::File::open(crate::host::runtime_directory("hirsel")?)?;
+    let directory = std::fs::File::open(hirsel_host_tools::runtime_directory("hirsel")?)?;
     with_socket_path(&directory, Path::new(&toolchain.file("sock")), |p| {
         UnixStream::connect(p)
     })
@@ -315,7 +315,7 @@ fn try_submit(route: &Route, args: &[String]) -> io::Result<Option<i32>> {
         toolchain,
         env: environment(),
         cwd: std::env::current_dir()?.into_os_string().into_vec(),
-        umask: crate::host::umask()?,
+        umask: hirsel_host_tools::umask()?,
         args: args.to_vec(),
         stop: false,
     };
@@ -507,7 +507,7 @@ fn lock(toolchain: Toolchain) -> io::Result<Option<std::fs::File>> {
         .create(true)
         .truncate(false)
         .write(true)
-        .open(crate::host::runtime_directory("hirsel")?.join(toolchain.file("lock")))?;
+        .open(hirsel_host_tools::runtime_directory("hirsel")?.join(toolchain.file("lock")))?;
     // SAFETY: flock takes the descriptor `file` owns.
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         let error = io::Error::last_os_error();
@@ -603,9 +603,9 @@ pub(crate) fn run(serve: Serve) -> Result<i32, Box<dyn std::error::Error>> {
     }
     let limit = hirsel_guard::limit().unwrap_or(hirsel_guard::DEFAULT_LIMIT);
     let budget = memo::Budget::of(limit, serve.max_memory)?;
-    let directory = std::fs::File::open(crate::host::runtime_directory("hirsel")?)?;
+    let directory = std::fs::File::open(hirsel_host_tools::runtime_directory("hirsel")?)?;
     let leaf = toolchain.file("sock");
-    let socket = crate::host::fd_path(&directory)?.join(&leaf);
+    let socket = hirsel_host_tools::fd_path(&directory)?.join(&leaf);
     let (lock, listener, launched) = if let Some(inherited) = budget::inherited() {
         // This image succeeds one that stopped a request over its budget.
         if inherited.toolchain != toolchain {
@@ -650,7 +650,7 @@ impl Own {
             }),
             directory: std::env::current_dir()?,
             env: environment(),
-            umask: crate::host::umask()?,
+            umask: hirsel_host_tools::umask()?,
         })
     }
 

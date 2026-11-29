@@ -28,7 +28,7 @@
 use crate::{CoreImage, Meter, PackageProduct};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::{BuildTarget, Target};
-pub(crate) use hirsel_llvm_lazy::compiler_executable;
+use hirsel_host_tools::compiler_executable;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -697,7 +697,7 @@ pub(crate) fn publish_product(
             let library = hirsel_llvm_lazy::llvm_library().map_err(|error| {
                 io::Error::other(format!("cannot install the LLVM engine: {error}"))
             })?;
-            let linker = crate::host::installation_linker(kit, library)?;
+            let linker = hirsel_host_tools::installation_linker(kit, library)?;
             let linker_bytes = std::fs::read(&linker).map_err(|error| {
                 io::Error::new(error.kind(), format!("{}: {error}", linker.display()))
             })?;
@@ -825,7 +825,7 @@ fn prebuild(
 /// libraries from there, including when an installer puts it in the prefix's `bin/`.
 fn install_executable(root: &Path) -> io::Result<()> {
     let source = compiler_executable()?;
-    let bytes = crate::host::installed_executable(std::fs::read(&source)?, &source)?;
+    let bytes = hirsel_host_tools::installed_executable(std::fs::read(&source)?, &source)?;
     install_file(&bytes, &root.join(EXECUTABLE), 0o755)
 }
 
@@ -853,7 +853,7 @@ fn install_dependencies_from(source: &Path, installed: &Path, directory: &Path) 
         // Where this object's loader looks besides the system, and the directory
         // the first object came from (the executable's search path serves
         // libraries that name none).
-        let (mut search, needed) = crate::host::loaded_libraries(&bytes, origin)?;
+        let (mut search, needed) = hirsel_host_tools::loaded_libraries(&bytes, origin)?;
         search.push(home.clone());
         for name in needed {
             if !done.insert(name.clone()) {

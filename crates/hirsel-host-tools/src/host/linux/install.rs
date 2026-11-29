@@ -7,7 +7,7 @@ use std::{
 
 /// The installed compiler's bytes: `bytes` with its RPATH rewritten to the
 /// prefix's `lib/` beside it or above it.
-pub(crate) fn installed_executable(mut bytes: Vec<u8>, source: &Path) -> io::Result<Vec<u8>> {
+pub fn installed_executable(mut bytes: Vec<u8>, source: &Path) -> io::Result<Vec<u8>> {
     let rpath = dynamic_strings(&bytes)?
         .into_iter()
         .find(|entry| entry.tag == object::elf::DT_RPATH)
@@ -32,10 +32,7 @@ pub(crate) fn installed_executable(mut bytes: Vec<u8>, source: &Path) -> io::Res
 
 /// The directories a shared object's RUNPATH or RPATH names, with `$ORIGIN`
 /// as `origin`, and the names of the libraries it needs.
-pub(crate) fn loaded_libraries(
-    bytes: &[u8],
-    origin: &Path,
-) -> io::Result<(Vec<PathBuf>, Vec<String>)> {
+pub fn loaded_libraries(bytes: &[u8], origin: &Path) -> io::Result<(Vec<PathBuf>, Vec<String>)> {
     let entries = dynamic_strings(bytes)?;
     let search = entries
         .iter()

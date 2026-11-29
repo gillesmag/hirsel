@@ -42,7 +42,7 @@ impl Compiler {
             .arg(WORKER)
             .stdin(Stdio::from(OwnedFd::from(worker)))
             .stdout(Stdio::from(io::stderr().as_fd().try_clone_to_owned()?));
-        crate::host::die_with_parent(&mut command, libc::SIGTERM);
+        hirsel_host_tools::die_with_parent(&mut command, libc::SIGTERM);
         Ok(Self {
             child: command.spawn()?,
             channel: BufReader::new(parent),

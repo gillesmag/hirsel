@@ -1,0 +1,16 @@
+[package]
+name = "hirsel-pkg"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+hirsel-config-schema = { path = "../hirsel-config-schema" }
+hirsel-host-tools = { path = "../hirsel-host-tools" }
+libc = { version = "0.2", default-features = false }
+tempfile = "3"
+
+[dev-dependencies]
+hirsel-guard = { path = "../hirsel-guard" }

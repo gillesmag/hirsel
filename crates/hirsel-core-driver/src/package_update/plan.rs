@@ -1,5 +1,4 @@
 use crate::package_content::{Content, Id, Root, archive_digest};
-use crate::package_files::Captured;
 use crate::package_lock::{Lock, NAME as LOCK, Row, make_rows, old_rows};
 use crate::package_manifest::{Dependency, Manifest};
 use crate::package_resolve::Resolution;
@@ -7,6 +6,7 @@ use crate::package_workspace::Workspace;
 use crate::reachability::authority::{Cards, names};
 use hirsel_core_resolve::DefinitionKind;
 use hirsel_core_syntax::{NodeKind, ParseMode, Symbols, parse_bytes};
+use hirsel_pkg::package_files::Captured;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

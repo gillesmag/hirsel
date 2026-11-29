@@ -220,7 +220,7 @@ pub(crate) fn start(
     if let Some(activation) = &activation {
         envp.insert(envp.len() - 1, activation.as_ptr());
     }
-    let cwd = crate::package_files::open_directory(workdir)?;
+    let cwd = hirsel_pkg::package_files::open_directory(workdir)?;
     let mut actions = Actions::new()?;
     for &(source, target) in &slots {
         // SAFETY: the actions object is initialized; the descriptor is live.

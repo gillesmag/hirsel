@@ -59,7 +59,7 @@ impl<'a> Staged<'a> {
             name,
             before: before.map(|b| stage(dir, name, &b.bytes)).transpose()?,
             after: stage(dir, name, after)?,
-            path: crate::host::fd_path(dir)?.join(name),
+            path: hirsel_host_tools::fd_path(dir)?.join(name),
         })
     }
 }

@@ -125,8 +125,7 @@ fn compare(
     env: &mut Envelope<'_>,
 ) -> Result<(), Failure> {
     let candidate = std::fs::canonicalize(candidate).map_err(Failure::io)?;
-    let mut command =
-        Command::new(crate::installation::compiler_executable().map_err(Failure::io)?);
+    let mut command = Command::new(hirsel_host_tools::compiler_executable().map_err(Failure::io)?);
     command
         .args(["tape", "replay"])
         .arg(candidate)
@@ -284,7 +283,7 @@ fn recorded(
                 "the selected assembly refuses recording replay",
             )
         })?;
-    let mut command = Command::new(crate::host::fd_path(&image).map_err(Failure::io)?);
+    let mut command = Command::new(hirsel_host_tools::fd_path(&image).map_err(Failure::io)?);
     command
         .args(["--hirsel-replay-recording", "same"])
         .arg(tape)

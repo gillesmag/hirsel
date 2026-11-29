@@ -79,7 +79,7 @@ impl Cache {
     fn new(entries: &[Entry]) -> Self {
         let limit = hirsel_guard::limit().unwrap_or(hirsel_guard::DEFAULT_LIMIT);
         let used = hirsel_guard::data_used()
-            .or_else(|| Some(crate::host::resident_bytes()).filter(|&bytes| bytes != 0));
+            .or_else(|| Some(hirsel_host_tools::resident_bytes()).filter(|&bytes| bytes != 0));
         // Applying a delta holds the base, instructions and result at once.
         // Give the memo a share of the space left after this scratch, leaving
         // room for the object index, snapshot and other packs in the command.

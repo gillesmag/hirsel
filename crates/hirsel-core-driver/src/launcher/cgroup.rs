@@ -11,8 +11,8 @@ use hirsel_core_ids::{cgroup::resolve, hex};
 
 /// Process `pid`'s cgroup v2 directory; this process's when `pid` is `None`.
 fn membership(pid: Option<libc::pid_t>) -> io::Result<PathBuf> {
-    let cgroup = crate::host::cgroup_membership(pid)?;
-    resolve(&crate::host::mountinfo()?, &cgroup)
+    let cgroup = hirsel_host_tools::cgroup_membership(pid)?;
+    resolve(&hirsel_host_tools::mountinfo()?, &cgroup)
 }
 
 /// How the launcher tracks and reaps child process trees (launch.md "Child lifecycle").
@@ -28,13 +28,13 @@ pub(crate) enum Lifecycle {
 /// It has a stable name so a restart in the same delegation can recover it.
 /// Fails when the host has no delegatable cgroup v2 subtree (never falls back silently).
 pub(super) fn delegated(state: &Path) -> io::Result<PathBuf> {
-    let cgroup = crate::host::cgroup_membership(None).map_err(|error| {
+    let cgroup = hirsel_host_tools::cgroup_membership(None).map_err(|error| {
         io::Error::new(
             error.kind(),
             format!("host.lifecycle=managed requires a delegated cgroup v2 subtree: {error}"),
         )
     })?;
-    let mountinfo = crate::host::mountinfo().map_err(|error| {
+    let mountinfo = hirsel_host_tools::mountinfo().map_err(|error| {
         io::Error::new(
             error.kind(),
             format!("host.lifecycle=managed requires a delegated cgroup v2 subtree: {error}"),
@@ -199,7 +199,7 @@ impl Group {
         let launcher = std::process::id() as libc::pid_t;
         loop {
             let mut reaped = false;
-            for pid in crate::host::child_pids(launcher)? {
+            for pid in hirsel_host_tools::child_pids(launcher)? {
                 let membership = match membership(Some(pid)) {
                     Ok(path) => path,
                     Err(error) if error.kind() == io::ErrorKind::NotFound => continue,

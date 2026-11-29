@@ -1,0 +1,87 @@
+#[cfg(target_os = "macos")]
+mod darwin;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+pub use darwin::*;
+#[cfg(target_os = "linux")]
+pub use linux::*;
+
+use std::ffi::OsStr;
+use std::fs::{self, DirBuilder};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+/// Resolve a program path, searching the given PATH for a bare name.
+pub fn find_program(program: &Path, search: &OsStr) -> io::Result<PathBuf> {
+    if program.components().count() > 1 || program.is_absolute() {
+        return fs::canonicalize(program);
+    }
+    std::env::split_paths(search)
+        .map(|directory| directory.join(program))
+        .find(|candidate| {
+            candidate.is_file()
+                && candidate
+                    .metadata()
+                    .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+        })
+        .map(fs::canonicalize)
+        .transpose()?
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("program {} is not on PATH", program.display()),
+            )
+        })
+}
+
+fn check_runtime_directory(path: &Path, uid: libc::uid_t) -> io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0 {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        format!("{} is not a directory private to this user", path.display()),
+    ))
+}
+
+/// Resolve and create a private runtime directory for a Hirsel service.
+/// A relative override is ignored so the result never depends on the cwd.
+pub fn runtime_directory(name: &str) -> io::Result<PathBuf> {
+    // SAFETY: geteuid does not borrow any memory and cannot fail.
+    let uid = unsafe { libc::geteuid() };
+    let root = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| runtime_root(uid).filter(|path| check_runtime_directory(path, uid).is_ok()));
+    let path = match root {
+        Some(root) => root.join(name),
+        None => Path::new("/tmp").join(format!("{name}-{uid}")),
+    };
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&path)?;
+    check_runtime_directory(&path, uid)?;
+    Ok(path)
+}
+
+/// Which count a Linux clock reading belongs to: a boot id (a UUID) and a
+/// time namespace (`time:[inode]`). Anything else is no clock. Darwin names
+/// its count without a namespace (`boot_clock_identity`).
+pub fn clock_identity(boot: Option<&str>, namespace: Option<&str>) -> Option<String> {
+    let boot = boot?.trim();
+    let uuid = boot.len() == 36
+        && boot.char_indices().all(|(at, c)| {
+            if matches!(at, 8 | 13 | 18 | 23) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        });
+    let inode = namespace?.strip_prefix("time:[")?.strip_suffix(']')?;
+    let namespace = !inode.is_empty() && inode.bytes().all(|b| b.is_ascii_digit());
+    (uuid && namespace).then(|| format!("{boot} time:[{inode}]"))
+}

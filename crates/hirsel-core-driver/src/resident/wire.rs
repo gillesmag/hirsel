@@ -57,7 +57,7 @@ pub(super) fn read_message(stream: &mut UnixStream) -> io::Result<(Vec<u8>, Vec<
         header.msg_iovlen = 1;
         header.msg_control = control.as_mut_ptr().cast();
         header.msg_controllen = control.len() as _;
-        let got = crate::host::receive(stream.as_raw_fd(), &mut header);
+        let got = hirsel_host_tools::receive(stream.as_raw_fd(), &mut header);
         if got > 0 {
             let mut cmsg = libc::CMSG_FIRSTHDR(&header);
             while !cmsg.is_null() {

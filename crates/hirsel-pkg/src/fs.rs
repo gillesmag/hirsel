@@ -15,7 +15,7 @@ use std::{
 /// `sync_all` is `fsync` on Linux. On Darwin it is `fcntl(F_FULLFSYNC)` on the
 /// file and on the directory, the durability point the runtime's Darwin seam
 /// (`hirsel-core-rt` `host/darwin/sync.rs`) uses.
-pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())

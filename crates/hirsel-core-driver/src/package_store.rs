@@ -1,11 +1,11 @@
 use crate::package_content::{
     ARCHIVE_LIMIT, CONTENT_LIMIT, Content, Id, Library, PackageArchive, Root,
 };
-use crate::package_files::{FileId, open_directory, walk};
 use crate::package_manifest::SourceLocation;
 use crate::registry_route::{Origin, Routes};
 use crate::registry_verify::status::StatusReplay;
 use bytes::BytesMut;
+use hirsel_pkg::package_files::{FileId, open_directory, walk};
 use rustix::fs::{Mode, OFlags, mkdirat, openat};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -109,8 +109,8 @@ impl PackageStore {
                 return Ok(false);
             }
         }
-        let path = crate::host::fd_path(&shard)?.join(name);
-        crate::fs::atomic_write(&path, encoded)?;
+        let path = hirsel_host_tools::fd_path(&shard)?.join(name);
+        hirsel_pkg::fs::atomic_write(&path, encoded)?;
         directory.sync_all()?;
         Ok(true)
     }
@@ -436,7 +436,7 @@ fn capture_entries(
         return;
     }
     let mut buffer = BytesMut::with_capacity(total);
-    crate::host::prefault_capture(&mut buffer.spare_capacity_mut()[..total]);
+    hirsel_host_tools::prefault_capture(&mut buffer.spare_capacity_mut()[..total]);
     for (root, file, length) in files.drain(..) {
         let tail = buffer.split_off(length + 1);
         results.insert(root, Ok(capture(file, length, root, buffer)));

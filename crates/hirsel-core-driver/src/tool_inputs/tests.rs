@@ -535,7 +535,7 @@ fn a_relocated_installation_keys_the_same_toolchain() {
         std::fs::write(crt_file, b"\x7fELFcrt").unwrap();
         std::fs::write(&linker, b"linker").unwrap();
         std::fs::write(&runtime, b"runtime").unwrap();
-        if let Some(library) = crate::host::INSTALLED_LINKER_LIBRARY {
+        if let Some(library) = hirsel_host_tools::INSTALLED_LINKER_LIBRARY {
             std::fs::write(root.join(library), b"linker library").unwrap();
         }
         let installed = InstalledRecipe {

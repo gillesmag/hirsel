@@ -222,8 +222,11 @@ impl Directory {
         } else {
             let (number, path) = next_directory(&stores)?;
             let dir = open_dir(&path)?;
-            crate::fs::atomic_write(&path.join(MARKER), &marker(&dir)?)?;
-            crate::fs::atomic_write(&stores.join("current"), format!("{number}\n").as_bytes())?;
+            hirsel_pkg::fs::atomic_write(&path.join(MARKER), &marker(&dir)?)?;
+            hirsel_pkg::fs::atomic_write(
+                &stores.join("current"),
+                format!("{number}\n").as_bytes(),
+            )?;
             (path, dir)
         };
         if let Some(sources) = sources {
@@ -231,7 +234,7 @@ impl Directory {
                 check_overlap(&store, source)?;
             }
         }
-        let runtime = crate::host::runtime_directory("hirsel-dev")?;
+        let runtime = hirsel_host_tools::runtime_directory("hirsel-dev")?;
         let (device, inode) = id(&store_dir)?;
         let store_lock = lock(&runtime.join(format!("{device}-{inode}.lock")), |pid| {
             format!(
@@ -348,7 +351,7 @@ impl Directory {
     pub(super) fn save(&self, locator: &Locator) -> Result<(), Error> {
         let bytes = serde_json::to_vec(&(&self.store, id(&self.store_dir)?, locator))?;
         check_state_size(bytes.len() as u64)?;
-        crate::fs::atomic_write(&self.root.join("state.json"), &bytes)?;
+        hirsel_pkg::fs::atomic_write(&self.root.join("state.json"), &bytes)?;
         Ok(())
     }
 }

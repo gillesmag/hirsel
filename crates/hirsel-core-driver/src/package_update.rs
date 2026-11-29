@@ -4,12 +4,12 @@ use crate::package_add::registry_select::YoungTrials;
 use crate::package_add::{acquire_any, current_scope, edit, git, lock_scope, options::Source};
 use crate::package_content::{Id, Root};
 use crate::package_dir::MANIFEST;
-use crate::package_files::{Captured, open_directory, walk};
 use crate::package_lock::{Lock, Mode};
 use crate::package_manifest::{Dependency, Manifest, SourceLocation, name};
 use crate::package_resolve::{Libraries, Resolution, select};
 use crate::package_store::PackageStore;
 use crate::package_workspace::{Workspace, archive_path};
+use hirsel_pkg::package_files::{Captured, open_directory, walk};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -244,7 +244,7 @@ fn directory(workspace: &Workspace, relative: &Path) -> Result<File, Failure> {
     let dir = walk(&workspace.root, relative)
         .and_then(|item| item.directory())
         .map_err(|err| err.explain("workspace", "a directory"))?;
-    Ok(open_directory(&crate::host::fd_path(&dir)?)?)
+    Ok(open_directory(&hirsel_host_tools::fd_path(&dir)?)?)
 }
 
 fn overlay(workspace: &Workspace, cwd: &Path, edits: &[Edit]) -> Result<Workspace, Failure> {

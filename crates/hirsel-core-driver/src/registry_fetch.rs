@@ -765,7 +765,7 @@ fn write_checked(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut payload = Vec::with_capacity(32 + bytes.len());
     payload.extend_from_slice(&Sha256::digest(bytes));
     payload.extend_from_slice(bytes);
-    crate::fs::atomic_write(path, &payload)
+    hirsel_pkg::fs::atomic_write(path, &payload)
 }
 
 fn ensure_directory(path: &Path) -> io::Result<()> {

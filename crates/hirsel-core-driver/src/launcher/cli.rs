@@ -15,11 +15,11 @@ use crate::cli::launch_settings as settings;
 
 fn resolve_lifecycle(value: Option<String>) -> Result<Lifecycle, Box<dyn std::error::Error>> {
     match value.as_deref() {
-        Some("managed") if crate::host::CGROUPS => Ok(Lifecycle::Managed),
+        Some("managed") if hirsel_host_tools::CGROUPS => Ok(Lifecycle::Managed),
         Some("managed") => Err("host.lifecycle=managed requires Linux cgroups".into()),
         Some("leader") => Ok(Lifecycle::Leader),
         Some(_) => Err("host.lifecycle requires managed or leader".into()),
-        None if crate::host::CGROUPS => Err("host.lifecycle is required on Linux".into()),
+        None if hirsel_host_tools::CGROUPS => Err("host.lifecycle is required on Linux".into()),
         None => Ok(Lifecycle::Leader),
     }
 }

@@ -7,16 +7,16 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct FileId(u64, u64);
+pub struct FileId(u64, u64);
 
 impl FileId {
-    pub(crate) fn of(metadata: &Metadata) -> Self {
+    pub fn of(metadata: &Metadata) -> Self {
         Self(metadata.dev(), metadata.ino())
     }
 }
 
 #[derive(Debug)]
-pub(crate) enum WalkError {
+pub enum WalkError {
     Outside,
     Missing,
     WrongType,
@@ -37,7 +37,7 @@ impl From<io::Error> for WalkError {
 }
 
 impl WalkError {
-    pub(crate) fn explain(&self, boundary: &str, object: &str) -> String {
+    pub fn explain(&self, boundary: &str, object: &str) -> String {
         match self {
             Self::Outside => format!("resolves outside the {boundary}"),
             Self::Missing => "does not exist".into(),
@@ -51,7 +51,7 @@ impl WalkError {
     }
 }
 
-pub(crate) fn open_directory(path: &Path) -> io::Result<File> {
+pub fn open_directory(path: &Path) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
     File::options()
         .read(true)
@@ -60,38 +60,40 @@ pub(crate) fn open_directory(path: &Path) -> io::Result<File> {
 }
 
 #[derive(Clone, Eq, PartialEq)]
-pub(crate) struct Captured {
-    pub(crate) bytes: Arc<[u8]>,
-    pub(crate) identity: FileId,
+pub struct Captured {
+    pub bytes: Arc<[u8]>,
+    pub identity: FileId,
 }
 
-pub(crate) struct Walked {
+pub struct Walked {
     file: File,
     metadata: Metadata,
     /// The directory the walk opened the file in, and its name there; none for
     /// the walk's root.
     parent: Option<(File, CString)>,
-    pub(crate) path: PathBuf,
+    pub path: PathBuf,
 }
 
 impl Walked {
-    pub(crate) fn directory(self) -> Result<File, WalkError> {
+    pub fn directory(self) -> Result<File, WalkError> {
         if !self.metadata.is_dir() {
             return Err(WalkError::WrongType);
         }
         Ok(self.file)
     }
 
-    pub(crate) fn reader(self) -> Result<(File, FileId), WalkError> {
+    pub fn reader(self) -> Result<(File, FileId), WalkError> {
         if !self.metadata.is_file() {
             return Err(WalkError::WrongType);
         }
         let identity = FileId::of(&self.metadata);
         let (parent, name) = self.parent.as_ref().ok_or(WalkError::Unsupported)?;
         let file =
-            crate::host::reopen(parent, name, &self.file).map_err(|error| match error.kind() {
-                io::ErrorKind::Unsupported => WalkError::Unsupported,
-                _ => error.into(),
+            hirsel_host_tools::reopen(parent, name, &self.file).map_err(|error| {
+                match error.kind() {
+                    io::ErrorKind::Unsupported => WalkError::Unsupported,
+                    _ => error.into(),
+                }
             })?;
         if FileId::of(&file.metadata()?) != identity {
             return Err(WalkError::Unsupported);
@@ -99,7 +101,7 @@ impl Walked {
         Ok((file, identity))
     }
 
-    pub(crate) fn read_vec(self, limit: usize) -> Result<(Vec<u8>, FileId), WalkError> {
+    pub fn read_vec(self, limit: usize) -> Result<(Vec<u8>, FileId), WalkError> {
         let (file, identity) = self.reader()?;
         let mut bytes = Vec::new();
         file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
@@ -111,7 +113,7 @@ impl Walked {
         Ok((bytes, identity))
     }
 
-    pub(crate) fn read(self, limit: usize) -> Result<Captured, WalkError> {
+    pub fn read(self, limit: usize) -> Result<Captured, WalkError> {
         let (bytes, identity) = self.read_vec(limit)?;
         Ok(Captured {
             bytes: bytes.into(),
@@ -122,10 +124,10 @@ impl Walked {
 
 fn child(parent: &File, name: &std::ffi::OsStr) -> Result<(File, CString), WalkError> {
     let name = CString::new(name.as_bytes()).map_err(|_| WalkError::Missing)?;
-    Ok((crate::host::open_child(parent, &name)?, name))
+    Ok((hirsel_host_tools::open_child(parent, &name)?, name))
 }
 
-pub(crate) fn walk(root: &File, path: &Path) -> Result<Walked, WalkError> {
+pub fn walk(root: &File, path: &Path) -> Result<Walked, WalkError> {
     /// Section 1's bound: at most 40 links are followed on one path.
     const LINKS: usize = 40;
 
@@ -179,7 +181,7 @@ pub(crate) fn walk(root: &File, path: &Path) -> Result<Walked, WalkError> {
                     if links > LINKS {
                         return Err(WalkError::LinkLoop);
                     }
-                    let target = crate::host::link_target(current, &component, &file)?;
+                    let target = hirsel_host_tools::link_target(current, &component, &file)?;
                     steps(&target, &mut pending)?;
                 } else {
                     names.push(&name);

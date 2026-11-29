@@ -173,7 +173,7 @@ pub(crate) struct Routes(BTreeMap<String, Arc<Route>>);
 impl Routes {
     pub(crate) fn load() -> Result<Self, String> {
         Self::from_rows(
-            crate::user_config::load()?
+            hirsel_pkg::user_config::load()?
                 .map(|config| config.routes)
                 .unwrap_or_default(),
         )
@@ -181,7 +181,7 @@ impl Routes {
 
     #[cfg(test)]
     pub(crate) fn parse(input: &str) -> Result<Self, String> {
-        Self::from_rows(crate::user_config::decode(input.as_bytes())?.routes)
+        Self::from_rows(hirsel_pkg::user_config::decode(input.as_bytes())?.routes)
     }
 
     fn from_rows(rows: Vec<user_v1::Route>) -> Result<Self, String> {

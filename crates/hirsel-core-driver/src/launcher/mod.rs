@@ -187,7 +187,7 @@ pub(crate) fn above_launch_slots(fd: RawFd) -> io::Result<OwnedFd> {
 }
 
 fn pipe() -> io::Result<(File, OwnedFd)> {
-    let (read, write) = crate::host::pipe()?;
+    let (read, write) = hirsel_host_tools::pipe()?;
     // The writer is the child's; only the reader is nonblocking.
     // SAFETY: fcntl on an owned descriptor.
     if unsafe { libc::fcntl(read.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
@@ -216,7 +216,7 @@ impl<I: Images> Launcher<I> {
         let lock = lock(state)?;
         let cgroup_root = match lifecycle {
             Lifecycle::Leader => None,
-            Lifecycle::Managed if !crate::host::CGROUPS => {
+            Lifecycle::Managed if !hirsel_host_tools::CGROUPS => {
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
                     "host.lifecycle=managed requires a delegated cgroup v2 subtree",
@@ -226,7 +226,7 @@ impl<I: Images> Launcher<I> {
         };
         if let Some(root) = &cgroup_root {
             cgroup::recover(root)?;
-            crate::host::own_orphans()?;
+            hirsel_host_tools::own_orphans()?;
         }
         let poll = Readiness::new()?;
         let images = open()?;

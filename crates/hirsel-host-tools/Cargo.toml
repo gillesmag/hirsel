@@ -1,0 +1,15 @@
+[package]
+name = "hirsel-host-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+hirsel-bundled = { path = "../hirsel-bundled" }
+libc = { version = "0.2", default-features = false }
+object = { version = "=0.40.0", default-features = false, features = ["elf", "macho", "read_core", "std"] }
+
+[dev-dependencies]
+hirsel-guard = { path = "../hirsel-guard" }

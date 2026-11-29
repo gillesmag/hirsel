@@ -115,7 +115,7 @@ mod build_identity {
     fn test_binaries_take_no_place() {
         use crate::package_content::archive_digest;
         let search = std::env::var_os("PATH").unwrap_or_default();
-        let image = crate::host::find_program(Path::new("true"), &search).unwrap();
+        let image = hirsel_host_tools::find_program(Path::new("true"), &search).unwrap();
         let profile = format!(
             "exec_v1.Policy(profiles: [(\"true\", Profile(image: {:?}, sha256: \"{}\", argv0: \"true\", args: [[]], env: [], dirs: [(\"work\", \"/\")]))])",
             image.to_str().unwrap(),

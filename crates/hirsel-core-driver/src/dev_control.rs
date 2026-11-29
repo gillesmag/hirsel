@@ -108,7 +108,7 @@ fn summary(state: &Session, receipt: Option<&Value>) -> Value {
 fn socket_path(server: &Path) -> io::Result<PathBuf> {
     let identity = fs::metadata(server)?;
     let digest = Sha256::digest(server.as_os_str().as_encoded_bytes());
-    let path = crate::host::runtime_directory("hirsel")?;
+    let path = hirsel_host_tools::runtime_directory("hirsel")?;
     Ok(path.join(format!(
         "dev-{:x}-{:x}-{}.sock",
         identity.dev(),
@@ -180,14 +180,14 @@ impl Drop for Server {
 }
 
 fn serve(mut peer: UnixStream, state: &State) -> io::Result<()> {
-    if crate::host::peer_uid(&peer)? != crate::operator::operator_uid() {
+    if hirsel_host_tools::peer_uid(&peer)? != crate::operator::operator_uid() {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     // Darwin inherits O_NONBLOCK from the listener. Read through the
     // client's half-close under the existing timeout.
     peer.set_nonblocking(false)?;
-    crate::host::socket_option(peer.set_read_timeout(Some(IO_WAIT)))?;
-    crate::host::socket_option(peer.set_write_timeout(Some(IO_WAIT)))?;
+    hirsel_host_tools::socket_option(peer.set_read_timeout(Some(IO_WAIT)))?;
+    hirsel_host_tools::socket_option(peer.set_write_timeout(Some(IO_WAIT)))?;
     let mut request = Vec::new();
     (&mut peer).take(MESSAGE_BYTES).read_to_end(&mut request)?;
     let mut state = state.0.lock().unwrap();
@@ -228,11 +228,14 @@ fn query(socket: &Path, request: &[u8]) -> Result<Option<Value>, Failure> {
         }
         Err(e) => return Err(Failure::io(e)),
     };
-    if crate::host::peer_uid(&stream).map_err(Failure::io)? != crate::operator::operator_uid() {
+    if hirsel_host_tools::peer_uid(&stream).map_err(Failure::io)? != crate::operator::operator_uid()
+    {
         return Err(Failure::input("dev", "dev socket has a different peer UID"));
     }
-    crate::host::socket_option(stream.set_read_timeout(Some(IO_WAIT))).map_err(Failure::io)?;
-    crate::host::socket_option(stream.set_write_timeout(Some(IO_WAIT))).map_err(Failure::io)?;
+    hirsel_host_tools::socket_option(stream.set_read_timeout(Some(IO_WAIT)))
+        .map_err(Failure::io)?;
+    hirsel_host_tools::socket_option(stream.set_write_timeout(Some(IO_WAIT)))
+        .map_err(Failure::io)?;
     let exchange = || -> io::Result<Vec<u8>> {
         stream.write_all(request)?;
         stream.shutdown(std::net::Shutdown::Write)?;

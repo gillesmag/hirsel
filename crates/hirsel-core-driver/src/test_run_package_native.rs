@@ -639,9 +639,9 @@ fn package_bad_compressed_entry() {
     PackageLaw::pass(law.run(&["fetch", "app"]));
     let stored = law.path(&package_entry("packages", PACKAGE_X));
     assert_eq!(std::fs::read(&stored).unwrap(), content);
-    let identity = crate::package_files::FileId::of(&stored.metadata().unwrap());
+    let identity = hirsel_pkg::package_files::FileId::of(&stored.metadata().unwrap());
     PackageLaw::pass(law.run(&["fetch", "app"]));
-    assert!(crate::package_files::FileId::of(&stored.metadata().unwrap()) == identity);
+    assert!(hirsel_pkg::package_files::FileId::of(&stored.metadata().unwrap()) == identity);
 }
 
 #[test]

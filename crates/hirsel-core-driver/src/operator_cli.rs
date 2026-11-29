@@ -69,7 +69,7 @@ const PIN_WAIT: Duration = Duration::from_secs(5);
 const CHUNK: usize = 256 << 10;
 
 pub(crate) fn installed(name: &str) -> Result<PathBuf, Error> {
-    let executable = crate::installation::compiler_executable()?;
+    let executable = hirsel_host_tools::compiler_executable()?;
     let installation = crate::installation::Installed::discover(&executable)?
         .ok_or("hirsel is not running from an installation")?;
     Ok(installation.libexec(name))
@@ -465,7 +465,7 @@ pub(crate) fn replay(invocation: Request<CompilerOption>) -> Result<i32, Error> 
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(gone()),
             Err(error) => return Err(Failure::input("image", error)),
         };
-        let mut command = Command::new(crate::host::fd_path(&image).map_err(Failure::io)?);
+        let mut command = Command::new(hirsel_host_tools::fd_path(&image).map_err(Failure::io)?);
         command
             .arg("--hirsel-replay-recording")
             .arg(if diagnose { "diagnose" } else { "same" })

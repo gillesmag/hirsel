@@ -346,7 +346,7 @@ impl Dev {
     }
 
     fn children(&self) -> Vec<libc::pid_t> {
-        let mut children = crate::host::child_pids(self.child.id() as libc::pid_t).unwrap();
+        let mut children = hirsel_host_tools::child_pids(self.child.id() as libc::pid_t).unwrap();
         children.sort_unstable();
         assert!(!children.is_empty());
         children

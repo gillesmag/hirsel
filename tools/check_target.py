@@ -29,6 +29,7 @@ CRATES = 'crates/'
 HOST_SEAMS = (
     'crates/hirsel-core-rt/src/host/',
     'crates/hirsel-core-driver/src/host/',
+    'crates/hirsel-host-tools/src/host/',
     'crates/hirsel-guard/src/host/',
     'crates/hirsel-compiler/src/host/',
     'crates/hirsel-code/src/host/',

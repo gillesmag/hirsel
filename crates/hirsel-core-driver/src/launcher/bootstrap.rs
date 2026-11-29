@@ -194,7 +194,7 @@ impl Drop for Bootstrap {
     }
 }
 
-pub(super) use crate::host::peer_pid;
+pub(super) use hirsel_host_tools::peer_pid;
 
 #[cfg(test)]
 mod tests {

@@ -231,7 +231,7 @@ pub(crate) fn grant_parameters(decl: &EntryDecl, options: &mut NativeOptions) {
 }
 
 pub(crate) fn affinity_jobs() -> io::Result<NonZeroUsize> {
-    crate::host::available_cpus()
+    hirsel_host_tools::available_cpus()
 }
 
 /// A published release recipe and what its assembly takes, apart from the

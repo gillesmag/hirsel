@@ -35,6 +35,8 @@ const CRATES: &[(&str, Class)] = &[
     ("hirsel-rt-crash-model", Class::TestFixture),
     ("hirsel-build-inputs", Class::Data),
     ("hirsel-bundled", Class::Data),
+    ("hirsel-host-tools", Class::Implementation),
+    ("hirsel-pkg", Class::Implementation),
     ("hirsel-sdk", Class::Data),
     ("hirsel-intern", Class::Data),
     ("hirsel-data", Class::Data),
@@ -112,6 +114,14 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         return Ok(());
     }
     let allowed = match (source, target) {
+        _ if from == "hirsel-host-tools" => to == "hirsel-bundled" && kind == Kind::Production,
+        _ if from == "hirsel-pkg" => {
+            matches!(to, "hirsel-host-tools" | "hirsel-config-schema") && kind == Kind::Production
+        }
+        _ if to == "hirsel-host-tools" => {
+            matches!(from, "hirsel-core-driver" | "hirsel-llvm-lazy") && kind == Kind::Production
+        }
+        _ if to == "hirsel-pkg" => from == "hirsel-core-driver" && kind == Kind::Production,
         _ if from == "hirsel-build-inputs" => {
             to == "hirsel-core-syntax" && kind == Kind::Production
         }

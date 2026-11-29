@@ -202,12 +202,12 @@ impl WorkingSets {
 
     /// Evict other sets until the resident memory fits `max_memory`.
     pub(super) fn fit(&mut self, max_memory: u64) {
-        if self.age.len() <= 1 || crate::host::resident_bytes() <= max_memory {
+        if self.age.len() <= 1 || hirsel_host_tools::resident_bytes() <= max_memory {
             return;
         }
         release_unused_pages();
         self.trim(
-            || crate::host::resident_bytes() > max_memory,
+            || hirsel_host_tools::resident_bytes() > max_memory,
             |id| {
                 release(&|owner, _| owner == id);
                 release_unused_pages();

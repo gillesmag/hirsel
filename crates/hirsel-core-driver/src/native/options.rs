@@ -80,7 +80,7 @@ impl NativeOptions {
         if self.grant_mask & (1 << hirsel_core_ir::release_recipe::GrantKind::Compiler as u8) == 0 {
             return None;
         }
-        crate::installation::compiler_executable().ok()
+        hirsel_host_tools::compiler_executable().ok()
     }
 
     pub(crate) fn llvm_release(&self) -> bool {
